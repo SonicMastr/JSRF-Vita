@@ -72,17 +72,44 @@ Each configure preset carries `architecture` and `toolset` fields with `"strateg
 1. File → Open → Folder… and pick the repo root.
 2. Choose the `win-x86-debug` configure preset in the toolbar.
 3. Build → Build All.
-4. Select `jsrf.exe` as the startup item. Set its arguments (`--xbe "<path to default.xbe>"`) through Debug → Debug and Launch Settings for jsrf. That creates a per-user `.vs/launch.vs.json`, which stays uncommitted.
+4. Select `jsrf.exe` as the startup item. Set its arguments through Debug → Debug and Launch Settings for jsrf. That creates a per-user `.vs/launch.vs.json`, which stays uncommitted. Put the arguments in the jsrf configuration (note the doubled backslashes, which JSON requires):
+   ```json
+   "args": [ "--xbe", "C:\\Users\\jaylo\\Desktop\\JSRF - Jet Set Radio Future (USA).xiso\\default.xbe" ]
+   ```
 
 **CLion**
 1. File → Open… and pick the repo root.
-2. Settings → Build, Execution, Deployment → Toolchains: add a Visual Studio toolchain with Architecture **x86**.
-3. Settings → Build, Execution, Deployment → CMake: enable the `win-x86-debug` preset profile and assign that toolchain to it.
-4. Set the program arguments in the `jsrf` run configuration.
+2. Settings → Build, Execution, Deployment → Toolchains: add a Visual Studio toolchain, pick the **Visual Studio 2022 Community** install (CLion also detects the VS 2026 Build Tools; don't use that one), and set Architecture to **x86**.
+3. Make that toolchain the one the `win-x86-debug` profile uses. CLion imports preset profiles read-only, so you cannot assign a toolchain to the profile in the CMake settings. It uses the preset's `jetbrains.com/clion` vendor `toolchain` key if there is one, and the **Default** toolchain otherwise. Pick one of:
+   - Primary: move the x86 Visual Studio toolchain to the top of the Toolchains list, which makes it the Default. Then, in Settings → Build, Execution, Deployment → CMake, enable the `win-x86-debug` preset profile.
+   - Alternative: create a per-user `CMakeUserPresets.json` in the repo root (gitignored, never commit it) that inherits the preset and names the toolchain. `<toolchain name>` is the name shown in the Toolchains list:
+     ```json
+     {
+       "version": 6,
+       "configurePresets": [
+         { "name": "clion-x86-debug", "inherits": "win-x86-debug",
+           "vendor": { "jetbrains.com/clion": { "toolchain": "<toolchain name>" } } }
+       ]
+     }
+     ```
+     Then enable the `clion-x86-debug` profile.
+4. If CLion auto-created a non-preset profile (its build output goes to `cmake-build-*/`, which is gitignored), disable or delete it so only the preset profile remains.
+5. Set the program arguments in the `jsrf` run configuration.
 
 Notes:
-- IDE builds use Visual Studio 2022's compiler (MSVC 14.44), while `build.ps1` uses the Build Tools install (MSVC 14.51). The code must build warning-free on both.
+- IDE builds use Visual Studio 2022's default toolset (14.38 on this machine; 14.44 also installed), while `build.ps1` uses the Build Tools install (MSVC 14.51). The code must build warning-free on all of them.
 - The host is 32-bit only, so always use an x86 preset/toolchain for `jsrf`. `win-x64-debug` builds only the libraries and their tests.
+- IDEs honour the preset's `binaryDir`, so Visual Studio, CLion and `build.ps1` all share `build/<preset>` while using different compilers and a different cmake. Switching between them forces a full reconfigure and rebuild. If you use more than one, give the IDE its own build directory with a per-user `CMakeUserPresets.json` (gitignored, never commit it). `/out/` is already ignored:
+  ```json
+  {
+    "version": 6,
+    "configurePresets": [
+      { "name": "ide-x86-debug", "inherits": "win-x86-debug",
+        "binaryDir": "${sourceDir}/out/build/${presetName}" }
+    ]
+  }
+  ```
+  Then choose `ide-x86-debug` in the IDE instead of `win-x86-debug`. (In CLion, combine this with the `vendor` key from the example above if you use the toolchain-by-name route.)
 
 ## Toolchain facts
 
