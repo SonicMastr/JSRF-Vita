@@ -306,6 +306,7 @@ public class ExportSymbols extends GhidraScript {
     boolean referencedFromOutsideXdk(Function f) {
         for (Reference r : getReferencesTo(f.getEntryPoint())) {
             Address from = r.getFromAddress();
+            if (!from.isMemoryAddress()) continue;   // e.g. Ghidra's EXTERNAL "Entry Point" pseudo-reference
             Function caller = getFunctionContaining(from);
             if (caller != null) {
                 String lib = libraryOf(caller);
@@ -376,6 +377,7 @@ public class ExportSymbols extends GhidraScript {
     boolean onlyXdkCallers(Function f) {
         int n = 0;
         for (Reference r : getReferencesTo(f.getEntryPoint())) {
+            if (!r.getFromAddress().isMemoryAddress()) continue;
             Function caller = getFunctionContaining(r.getFromAddress());
             if (caller == null) return false;
             String lib = libraryOf(caller);

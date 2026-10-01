@@ -187,6 +187,19 @@ def check_xdk(d):
     expect(by_addr, "xdk.csv", "0x0018E930", name="D3DDevice_SetRenderState_Simple", library="D3D8")
     expect(by_addr, "xdk.csv", "0x00198F10", name="D3DDevice_Swap", library="D3D8", redirect="yes")
     expect(by_addr, "xdk.csv", "0x001A0D9C", name="DirectSoundCreate", library="DSOUND", redirect="yes")
+    expect(by_addr, "xdk.csv", "0x00148023", redirect="no")   # the XBE entry must run unmodified (spec 6.2 step 7)
+    # Invariants of the host's 5-byte JMP patch (overrides must not break them).
+    starts = sorted(int(a, 16) for a in funcs)
+    for a, r in by_addr.items():
+        if r["redirect"] != "yes":
+            continue
+        f = funcs.get(a)
+        if f is not None and f["size"].isdigit() and int(f["size"]) < 5:
+            fail(f"xdk.csv: {a} is redirect=yes but only {f['size']} bytes long")
+        v = int(a, 16)
+        for s in starts:
+            if v < s < v + 5:
+                fail(f"xdk.csv: {a} is redirect=yes but another function starts at 0x{s:08X} inside its 5-byte patch")
     overrides = load(d, "redirect_overrides.csv", ["address", "redirect", "reason"])
     for o in overrides:
         r = by_addr.get(o["address"])

@@ -22,7 +22,7 @@ address,name,library,callconv,redirect,prologue
 0x00147E4E,ExitThread,XAPILIB,unknown,yes,6A00E816FEFFFF
 0x00147E72,XRegisterThreadNotifyRoutine,XAPILIB,unknown,yes,56BEB0DF2200
 0x00147F53,CreateThread,XAPILIB,unknown,yes,558BEC8B450C
-0x00148023,entry,XAPILIB,unknown,yes,A13C0C1E00
+0x00148023,entry,XAPILIB,unknown,no,A13C0C1E00
 0x0014A879,XapiFormatObjectAttributes,XAPILIB,unknown,no,56FF742410
 0x0014AA1A,XapiMapLetterToDirectory,XAPILIB,unknown,yes,558BEC81EC84020000
 0x0014ADA3,XapiBootToDash,XAPILIB,unknown,yes,558BEC81EC000C0000
