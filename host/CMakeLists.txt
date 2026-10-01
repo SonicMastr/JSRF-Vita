@@ -1,5 +1,5 @@
 enable_language(ASM_MASM)  # reserve.asm (host is x86-only, so this selects ml.exe)
-set(CMAKE_ASM_MASM_FLAGS "${CMAKE_ASM_MASM_FLAGS} /nologo")
+set(CMAKE_ASM_MASM_FLAGS "${CMAKE_ASM_MASM_FLAGS} /nologo /quiet")
 add_library(jsrf_host_core STATIC util/file.cpp xbe/xbe.cpp)
 target_include_directories(jsrf_host_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(jsrf_host_core PUBLIC cxx_std_20)
@@ -7,7 +7,7 @@ target_link_libraries(jsrf_host_core PUBLIC xkrnl)
 
 add_executable(jsrf main.cpp reserve.asm)
 target_link_libraries(jsrf PRIVATE jsrf_host_core)
-# Layout flags (spec ง6.1): base the exe at 0x10000 with no relocation so the XBE range 0x11000+ is
+# Layout flags (spec ยง6.1): base the exe at 0x10000 with no relocation so the XBE range 0x11000+ is
 # reserved by the Windows loader; /SECTION:.text,ERW makes the reservation array writable+executable.
 target_link_options(jsrf PRIVATE
   /BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO /INCREMENTAL:NO /SECTION:.text,ERW)

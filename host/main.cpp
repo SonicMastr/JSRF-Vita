@@ -3,8 +3,9 @@
 #include "cli.h"
 #include "loader/address_space.h"
 
-// Defined in reserve.asm; the linker places it at VA 0x11000.
+// Defined in reserve.asm; the linker places the array at VA 0x11000. The _end label is the byte after it.
 extern "C" unsigned char jsrf_xbe_reservation[];
+extern "C" unsigned char jsrf_xbe_reservation_end[];
 
 int main(int argc, char** argv) {
     std::string err;
@@ -14,7 +15,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (opts->check_layout) {
-        if (!host::loader::check_layout(jsrf_xbe_reservation, err)) {
+        if (!host::loader::check_layout(jsrf_xbe_reservation, jsrf_xbe_reservation_end, err)) {
             std::fprintf(stderr, "jsrf: layout check failed: %s\n", err.c_str());
             return 1;
         }

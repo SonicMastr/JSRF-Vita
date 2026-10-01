@@ -6,10 +6,16 @@
 
 namespace host::loader {
 
-bool check_layout(const void* reservation, std::string& err) {
-    if (uintptr_t(reservation) != kXbeLow) {
-        err = "reservation array is at " + symbols::hex8(uint32_t(uintptr_t(reservation))) + ", expected " +
+bool check_layout(const void* reservation_start, const void* reservation_end, std::string& err) {
+    if (uintptr_t(reservation_start) != kXbeLow) {
+        err = "reservation array is at " + symbols::hex8(uint32_t(uintptr_t(reservation_start))) + ", expected " +
               symbols::hex8(kXbeLow) + " (linker did not place .text$00xbe first)";
+        return false;
+    }
+    const uintptr_t size = uintptr_t(reservation_end) - uintptr_t(reservation_start);
+    if (size != kReservationSize) {
+        err = "reservation array is " + symbols::hex8(uint32_t(size)) + " bytes, expected " +
+              symbols::hex8(kReservationSize) + " (the DUP count in reserve.asm and kReservationSize disagree)";
         return false;
     }
     // Walk the range one VirtualQuery region at a time. Every region must come from the exe image
@@ -24,8 +30,8 @@ bool check_layout(const void* reservation, std::string& err) {
         const DWORD p = mbi.Protect;
         const bool rwx = p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY;
         if (mbi.State != MEM_COMMIT || mbi.Type != MEM_IMAGE || !rwx) {
-            err = "region at " + symbols::hex8(uint32_t(a)) + " is not committed RWX image memory (protect " +
-                  symbols::hex8(p) + ")";
+            err = "region at " + symbols::hex8(uint32_t(a)) + " is not committed RWX image memory (state " +
+                  symbols::hex8(mbi.State) + ", type " + symbols::hex8(mbi.Type) + ", protect " + symbols::hex8(p) + ")";
             return false;
         }
         a = uintptr_t(mbi.BaseAddress) + mbi.RegionSize;
