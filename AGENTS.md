@@ -1,0 +1,100 @@
+# AGENTS.md
+
+Guidance for AI agents (and humans) working in this repository.
+
+## What this project is
+
+A native Windows port of *Jet Set Radio Future* (Xbox, NTSC-U, XDK 4134), with a path to other platforms later (GLES 2.0-class devices, PS Vita/GXM).
+
+The approach is an **incremental hybrid**:
+- A 32-bit Windows host (`jsrf.exe`) loads the original `default.xbe` at its original addresses and runs the original x86 code natively.
+- Kernel imports and XDK library functions (D3D8, DSOUND, XAPILIB, XGRAPHC) are redirected to our own reimplementations. Until a replacement exists, they go to logging traps.
+- Game functions are replaced one at a time with readable C++. Each replacement is verified against the original code with differential testing.
+
+The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md`. Implementation plans live in `docs/superpowers/plans/`. If code and spec disagree, the spec wins, and you fix whichever is wrong.
+
+## Rules
+
+1. **Everything stays human-readable.** Write code a person can follow without a debugger:
+   - descriptive names, small functions, one responsibility per file;
+   - no clever tricks where a plain loop or `if` would do.
+2. **Comment anything non-obvious.** If a piece of code is more complex than it looks, add a short comment saying *what* is happening and *why*. This includes:
+   - hand-encoded machine code
+   - magic offsets and XOR keys
+   - Xbox ABI quirks and calling conventions
+   - bit tricks
+   - ordering constraints
+
+   Cite the source of each fact: the spec section, the Ghidra address, or the XDK structure name. Don't comment the obvious: `i++` needs no comment, a byte sequence `0x64 0x8B 0x05` does.
+3. **Never commit game data.** The XBE, ISO, extracted media and save data are user-supplied at runtime. `symbols/` may hold only addresses, names, sizes and short instruction byte sequences used to verify patch sites.
+4. **The spec is binding.** Exact values (addresses, offsets, keys, formats) come from the spec or from verified Ghidra facts. If you find a spec value is wrong, fix the spec in the same change and say so.
+5. **Test first.** Write the failing test, watch it fail, implement, watch it pass. Tests must check real behavior. Build and test output must be warning-free.
+
+## Repository layout
+
+```
+libs/        platform-agnostic libraries (C++17): xkrnl (kernel shim), later xapi, xd3d8, rhi, xdsound, xgraphics, xplat
+host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake KPCR, boot
+tests/       doctest unit tests (tests/host/* only build on x86), integration tests, golden files
+tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py
+symbols/     committed Ghidra exports (CSV, LF, deterministic) + hand-written redirect_overrides.csv, gap_notes.md
+external/    pinned git submodules (doctest)
+docs/        superpowers/specs (design), superpowers/plans (implementation plans)
+scripts/     build.ps1
+```
+
+Dependency direction: `game → xd3d8/xdsound/xapi/xgraphics → rhi/xkrnl → xplat`. Nothing in `libs/` may depend on `host/`.
+
+## Building and testing
+
+Always build through the script. It enters the Visual Studio developer shell for the right architecture. Run each preset in its **own** PowerShell process, because the dev-shell environment accumulates within one process.
+
+```powershell
+& "C:\Users\jaylo\JSRF Decompilation\scripts\build.ps1" -Preset win-x86-debug -Xbe "C:\Users\jaylo\Desktop\JSRF - Jet Set Radio Future (USA).xiso\default.xbe"
+```
+
+| Preset | What it builds |
+|---|---|
+| `win-x86-debug` | host + libs + all tests |
+| `win-x86-release` | same, RelWithDebInfo |
+| `win-x64-debug` | libs + host-independent tests only |
+
+- `-Xbe` sets `JSRF_XBE`. Tests that need the real XBE skip without it.
+- Use `_dupenv_s`, not `std::getenv`. MSVC warns about the latter under `/W4`, and output must stay warning-free.
+
+## Toolchain facts
+
+- MSVC (Visual Studio 18 Build Tools), CMake ≥ 3.28, Ninja, doctest 2.4.11.
+- `jsrf.exe` link flags (layout depends on them): `/BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO /INCREMENTAL:NO /SECTION:.text,ERW`. Incremental linking is disabled in every configuration.
+- Line endings: LF everywhere (`.gitattributes`), CRLF only for `*.ps1`, `*.bat`, `*.cmd`. `symbols/*.csv` must be byte-identical across exports.
+
+## Working with Ghidra
+
+- The Ghidra project holds `default.xbe` at `/JSRF.XBOX`. It is reachable through the Ghidra MCP server.
+- Script execution requires Ghidra to be started with `GHIDRA_MCP_ALLOW_SCRIPTS=1` in its environment. Setting the variable inside `ghidraRun.bat` does not work: `launch.bat` uses `start /I`, which drops it. Set it as a user environment variable instead.
+- The MCP's `run_ghidra_script` only finds scripts in `C:\Users\jaylo\ghidra_scripts` and two other fixed directories. `tools/ghidra/ExportSymbols.java` is the source of truth, so copy it there before every run:
+  ```bash
+  cp "/c/Users/jaylo/JSRF Decompilation/tools/ghidra/ExportSymbols.java" /c/Users/jaylo/ghidra_scripts/ExportSymbols.java
+  ```
+- After any export, run `python tools/validate_symbols.py symbols`. It is also a ctest.
+- Renames in Ghidra follow spec §12.1:
+  - use the real XDK name only when certain;
+  - otherwise use a library prefix plus the Ghidra name (`xapi__FUN_00148023`, `crt__…`);
+  - record every rename in `symbols/gap_notes.md`.
+- Redirect decisions can be forced through `symbols/redirect_overrides.csv`. **Native-root rule:** the XBE entry (`0x00148023`) and the thread start routine (`0x00147FB4`) run natively, so every XDK function they reference must be `redirect=yes`.
+
+## Verified binary facts (spec §4)
+
+| Fact | Value |
+|---|---|
+| Base | `0x00010000` |
+| Entry | `0x00148023` (XAPI startup) |
+| Kernel thunk table | `0x001C3F60`, 120 imports |
+| TLS | directory `0x001E0C2C`, index `-5` |
+| Certificate | title `0x5345000A`, version 1, region 1 |
+
+## Commits
+
+- One logical change per commit. Never amend or rebase shared history.
+- End each message with a `Co-Authored-By:` line naming the model that actually wrote the change.
+- Never `git add -A`. `.claude/` and `.superpowers/` are local scratch and must not be committed.
