@@ -70,6 +70,40 @@ TEST_CASE("parse rejects malformed input") {
     CHECK(err.find("entry point") != std::string::npos);
 }
 
+TEST_CASE("parse rejects malformed TLS directories") {
+    // The synthetic TLS directory is at VA 0x11080 = file 0x1080: raw start +0, raw end +4, zero fill +0x10.
+    auto poke = [](uint32_t raw_start, uint32_t raw_end, uint32_t zero_fill) {
+        auto f = XbeBuilder{}.build();
+        std::memcpy(&f[0x1080], &raw_start, 4);
+        std::memcpy(&f[0x1084], &raw_end, 4);
+        std::memcpy(&f[0x1090], &zero_fill, 4);
+        return f;
+    };
+    Image img;
+    std::string err;
+
+    // (a) inverted range: the wrapped size would otherwise look tiny.
+    auto inverted = poke(0x11010, 0x11000, 0x20);
+    CHECK_FALSE(parse(inverted, img, err));
+    CHECK(err.find("TLS") != std::string::npos);
+
+    // (b) oversized: range plus zero fill exceeds 1 MiB.
+    err.clear();
+    auto oversized = poke(0x100, 0x200000, 0x20);
+    CHECK_FALSE(parse(oversized, img, err));
+    CHECK(err.find("TLS") != std::string::npos);
+
+    // (c) range not backed by file data.
+    err.clear();
+    auto unbacked = poke(0x50000, 0x50010, 0);
+    CHECK_FALSE(parse(unbacked, img, err));
+    CHECK(err.find("TLS") != std::string::npos);
+
+    // An empty template (as in the real game) with a zero fill still parses.
+    auto empty = poke(0, 0, 0x0C);
+    CHECK(parse(empty, img, err));
+}
+
 TEST_CASE("bytes_at maps header and section addresses") {
     const auto file = XbeBuilder{}.build();
     Image img;

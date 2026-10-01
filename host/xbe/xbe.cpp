@@ -5,6 +5,8 @@
 namespace host::xbe {
 namespace {
 
+constexpr uint64_t kMaxTlsBytes = 0x100000;  // 1 MiB cap on the per-thread TLS block
+
 bool rd32(std::span<const uint8_t> f, uint64_t off, uint32_t& v) {
     if (off + 4 > f.size()) return false;
     std::memcpy(&v, f.data() + off, 4);
@@ -164,6 +166,20 @@ bool parse(std::span<const uint8_t> f, Image& img, std::string& err) {
         }
         Tls tls{};
         std::memcpy(&tls, t.data(), 24);
+        // The XBE is untrusted: the template is later copied into an allocation sized by
+        // tls_block_size(), so reject anything that would wrap that math or is not file-backed.
+        if (tls.raw_end < tls.raw_start) {
+            err = "TLS data range is inverted (raw end < raw start)";
+            return false;
+        }
+        if (uint64_t(tls.raw_end - tls.raw_start) + tls.zero_fill + 15 > kMaxTlsBytes) {
+            err = "TLS block is too large";
+            return false;
+        }
+        if (tls.raw_end > tls.raw_start && img.bytes_at(tls.raw_start, tls.raw_end - tls.raw_start).empty()) {
+            err = "TLS data template is not file-backed";
+            return false;
+        }
         img.tls = tls;
     }
     return true;
