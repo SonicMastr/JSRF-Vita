@@ -29,6 +29,7 @@ add_library(doctest INTERFACE)
 target_include_directories(doctest SYSTEM INTERFACE ${CMAKE_SOURCE_DIR}/external/doctest)
 
 enable_testing()
+add_subdirectory(libs/xkrnl)
 if(JSRF_BUILD_HOST)
   add_subdirectory(host)
 endif()

@@ -5,3 +5,6 @@ target_compile_definitions(jsrf_tests PRIVATE
   JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
   JSRF_EXPECTED_POINTER_SIZE=${CMAKE_SIZEOF_VOID_P})
 add_test(NAME unit COMMAND jsrf_tests)
+
+target_sources(jsrf_tests PRIVATE xkrnl/test_exports.cpp)
+target_link_libraries(jsrf_tests PRIVATE xkrnl)
