@@ -455,7 +455,7 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 Column notes for `xdk.csv`:
 - **`library`:** `D3D8`, `DSOUND`, `XAPILIB`, `XGRAPHC` or `CRT`.
   - It's decided by section first (`D3D` → D3D8, `DSOUND` → DSOUND, `XGRPH` → XGRAPHC, `XPP` → XAPILIB).
-  - Otherwise by name prefix: `D3D`/`CDevice`/`CMiniport`/`d3d__` → D3D8; `DirectSound`/`CDirectSound`/`IDirectSound`/`CMcpx`/`DSound`/`XAudio`/`dsound__` → DSOUND; `XG`/`xgraph__` → XGRAPHC; `_`/`?`/`crt__` → CRT; anything else named → XAPILIB.
+  - Otherwise by name prefix: `D3D`/`CDevice`/`CMiniport`/`d3d__` → D3D8; `DirectSound`/`CDirectSound`/`IDirectSound`/`CMcpx`/`DSound`/`XAudio`/`dsound__` → DSOUND; `XG` (but not `XGet`)/`xgraph__` → XGRAPHC; `_`/`?`/`crt__` → CRT; anything else named → XAPILIB.
 - **`callconv`:** `stdcall`, `cdecl`, `thiscall`, `fastcall` or `unknown`, taken from Ghidra. `unknown` is allowed in M0, because traps don't depend on it. It gets resolved when each replacement is written.
 - **`redirect`:** `yes` if the function is referenced (call or data) from a non-XDK function, or from data outside the XDK sections. Otherwise `no`. Exceptions:
   - CRT is always `no`, because the original CRT runs.
