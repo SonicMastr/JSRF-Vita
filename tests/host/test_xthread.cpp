@@ -48,6 +48,8 @@ TEST_CASE("init_xbox_thread fills the fake KPCR/KTHREAD the way JSRF's CRT reads
     std::memcpy(code, crt, sizeof crt);
     REQUIRE(host::patch::rewrite_fs_site(code, 6, arena, fake_kpcr_tls_slot(), err));
     CHECK(reinterpret_cast<uint32_t(__cdecl*)()>(code)() == addr(t->tls_block.data()));
+
+    set_current_fake_kpcr(nullptr);  // `t` is about to be destroyed; do not leave the TLS slot dangling
 }
 
 TEST_CASE("init_xbox_thread copies the TLS template and rejects out-of-range indexes") {
@@ -60,6 +62,16 @@ TEST_CASE("init_xbox_thread copies the TLS template and rejects out-of-range ind
     CHECK(t->tls_block[4] == 0);
 
     const host::xbe::Tls huge{0, 0x1000, 0, 0, 0, 0};   // index -1025: outside the 64-slot array
+    const uint32_t stack_base_before = rd(t->kpcr, kpcr_off::StackBase);
+    const uint32_t tls_data_before = rd(t->kthread, kthread_off::TlsData);
+    REQUIRE(stack_base_before != 0);
     CHECK_FALSE(init_xbox_thread(*t, &huge, {}, err));
     CHECK(err.find("TLS index") != std::string::npos);
+
+    // A rejected re-init must not disturb the already-installed thread.
+    CHECK(rd(t->kpcr, kpcr_off::StackBase) == stack_base_before);
+    CHECK(rd(t->kthread, kthread_off::TlsData) == tls_data_before);
+    CHECK(std::memcmp(t->tls_block.data(), tmpl, 4) == 0);
+
+    set_current_fake_kpcr(nullptr);
 }
