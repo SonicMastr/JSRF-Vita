@@ -126,7 +126,9 @@ bool parse(std::span<const uint8_t> f, Image& img, std::string& err) {
     }
 
     // XBE_CERTIFICATE offsets: 0x08 title id, 0x0C title name (up to 40 UTF-16 chars), 0x9C allowed media,
-    // 0xA0 region, 0xA4 ratings, 0xA8 disk number, 0xAC version. The structure is 0xB0 bytes in total here.
+    // 0xA0 region, 0xA4 ratings, 0xA8 disk number, 0xAC version. The XDK 4134 XBE_CERTIFICATE is 0x1D0
+    // bytes (LAN key at 0xB0, signature key 0xC0, alternate signature keys 0xD0-0x1D0), but the parser only
+    // needs, and bounds-checks, the first 0xB0 bytes.
     // The real game's values are in spec §4 (title 0x5345000A, region 1, version 1, allowed media 2).
     uint64_t c = 0;
     if (!hdr_off(img.cert_address, 0xB0, c)) {
@@ -163,7 +165,8 @@ bool parse(std::span<const uint8_t> f, Image& img, std::string& err) {
         img.libraries.push_back(std::move(lib));
     }
 
-    // Retail and debug XBEs differ only in the XOR keys, and there is no flag saying which kind this is.
+    // For this parser's purposes retail and debug XBEs differ only in the XOR keys, and no header flag says
+    // which kind this is.
     // So decode with the retail keys and accept that if the entry point lands in an executable section
     // (a wrong key gives a random address); otherwise try the debug keys (spec §6.2 step 1).
     auto executable = [&](uint32_t va) {

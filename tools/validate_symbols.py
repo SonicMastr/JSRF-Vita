@@ -13,10 +13,11 @@ from pathlib import Path
 
 # Every address column is written as 0x%08X: "0x", then exactly 8 UPPERCASE hex digits (spec §12.1).
 ADDR = re.compile(r"^0x[0-9A-F]{8}$")
-# Names Ghidra generates for switch cases, jump labels and the like (the same set as isGeneratedName() in
-# ExportSymbols.java). They are never library function names, so a function with one must not be origin
-# "xdk". FUN_ and thunk_FUN_ are left out on purpose: an unnamed function inside an XDK section is
-# legitimately origin "xdk", because the section decides the library first (spec §12.1).
+# Names Ghidra generates for switch cases, jump labels and the like. This is a SUBSET of isGeneratedName()
+# in ExportSymbols.java: FUN_ and thunk_FUN_ are intentionally omitted, because an unnamed function inside
+# an XDK section is legitimately origin "xdk" (the section decides the library first, spec §12.1) and this
+# check does not look at sections. The listed names are never library function names, so a function with
+# one must not be origin "xdk".
 GENERATED = re.compile(r"^(caseD_|switchD_|LAB_)|^default$")
 # XBE sections that hold only XDK library code (spec §4). Same set as XDK_SECTIONS in ExportSymbols.java.
 XDK_SECTIONS = {"D3D", "DSOUND", "XGRPH", "XPP"}
@@ -79,7 +80,7 @@ def expect(by_addr, file, addr, **fields):
 def check_functions(d):
     rows = load(d, "functions.csv", ["address", "size", "name", "section", "origin"])
     check_sorted("functions.csv", rows)
-    # Spec 4: the XBE has 5,988 functions, so a much smaller export means the Ghidra analysis was incomplete.
+    # spec §4: the XBE has 5,988 functions, so a much smaller export means the Ghidra analysis was incomplete.
     if len(rows) < 5000:
         fail(f"functions.csv: only {len(rows)} rows, expected more than 5000")
     for r in rows:
@@ -123,7 +124,7 @@ KERNEL_SPOT_CHECKS = {0: (187, "NtClose"), 1: (190, "NtCreateFile"), 15: (16, "E
 
 def check_kernel_imports(d):
     rows = load(d, "kernel_imports.csv", ["slot", "thunk_address", "ordinal", "name"])
-    # Spec 4: the kernel thunk table has exactly 120 imports.
+    # spec §4: the kernel thunk table has exactly 120 imports.
     if len(rows) != 120:
         fail(f"kernel_imports.csv: {len(rows)} rows, expected 120")
     seen = set()
@@ -172,7 +173,7 @@ def check_fs_accesses(d):
         if r["function_address"] and not ADDR.match(r["function_address"]):
             fail(f"fs_accesses.csv: {r['address']} bad function_address")
         tib += r["class"] == "tib"
-    # Spec 4: about 1,000 fs: instructions, most of them fs:[0] SEH frame setup/teardown; far fewer tib
+    # spec §4: about 1,000 fs: instructions, most of them fs:[0] SEH frame setup/teardown; far fewer tib
     # rows means the instruction scan missed code.
     if tib < 800:
         fail(f"fs_accesses.csv: only {tib} tib rows, expected at least 800 (SEH frames)")

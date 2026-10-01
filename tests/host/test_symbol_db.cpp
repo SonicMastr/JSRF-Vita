@@ -27,7 +27,8 @@ TEST_CASE("SymbolDb loads every symbols file and answers address queries") {
           "0x00198F10,D3DDevice_Swap,D3D8,stdcall,yes,558BEC83EC\n");
     // Row 1 is the real CRT site 0x17E40E: mov eax, fs:[0x28] (64 A1 + disp32), class kpcr, quoted
     // disassembly containing a comma. Row 2 is register-relative: 64 8B 0C 85 00 00 00 00 =
-    // mov ecx, fs:[eax*4] (modrm 0C + SIB 85 = [eax*4 + disp32]), so no offset and no function: "dynamic".
+    // mov ecx, fs:[eax*4] (modrm 0C + SIB 85 = [eax*4 + disp32]), so there is no fixed offset: class "dynamic".
+    // (The empty function columns are just how this row was written.)
     write(dir / "fs_accesses.csv",
           "address,length,bytes,disasm,fs_offset,function_address,function,class\n"
           "0x0017E40E,6,64A128000000,\"MOV EAX,FS:[0x28]\",0x00000028,0x0017E3F8,FUN_0017E3F8,kpcr\n"

@@ -116,7 +116,8 @@ bool parse_hex_bytes(std::string_view s, std::vector<uint8_t>& out) {
     out.clear();
     if (s.size() % 2 != 0) return false;
     for (size_t i = 0; i < s.size(); i += 2) {
-        // Parse exactly two digits at a time; "p != end" rejects a pair whose second character is not a hex digit, such as "1G".
+        // Parse exactly two digits at a time; "p != end" rejects a pair whose second character is not a
+        // hex digit, such as "1G".
         uint8_t b = 0;
         const auto [p, ec] = std::from_chars(s.data() + i, s.data() + i + 2, b, 16);
         if (ec != std::errc{} || p != s.data() + i + 2) return false;

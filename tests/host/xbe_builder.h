@@ -67,7 +67,8 @@ struct XbeBuilder {
         w16(0x40C, 4134);
         w16(0x40E, 0x4001);
         // Section raw data: a byte pattern (7 is coprime with 256, so i*7+1 takes a different value for each
-        // of 256 consecutive i, and a shifted or truncated copy shows up in tests), then the thunk table and the TLS directory written over it.
+        // of 256 consecutive i, and a shifted or truncated copy shows up in tests), then the thunk table and
+        // the TLS directory written over it.
         for (uint32_t i = 0; i < section_raw_size; ++i) f[0x1000 + i] = uint8_t(i * 7 + 1);
         const uint32_t th = 0x1000 + (thunk - 0x11000);
         // Thunk entries are 0x80000000 | kernel ordinal: 0xBB = 187 NtClose, 0x9C = 156 KeTickCount.

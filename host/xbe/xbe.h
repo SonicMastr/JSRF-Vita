@@ -53,7 +53,7 @@ struct Certificate {
 struct Image {
     // base/size_of_headers/size_of_image/cert_address/tls_address/stack_size come straight from the header;
     // entry_point and kernel_thunk_address are the decoded (un-XOR-ed) addresses. All are virtual addresses
-    // except the sizes. Spec 4 lists the values for the real game.
+    // except the sizes. Spec §4 lists the values for the real game.
     uint32_t base = 0, size_of_headers = 0, size_of_image = 0, cert_address = 0, stack_size = 0, tls_address = 0;
     uint32_t entry_point = 0, kernel_thunk_address = 0;
     bool debug_keys = false;  // true when the entry/thunk addresses only decoded with the debug keys

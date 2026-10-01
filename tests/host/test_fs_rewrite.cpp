@@ -79,7 +79,8 @@ TEST_CASE("rewritten fs: loads and stores hit the fake KPCR and preserve flags")
     uint32_t v34 = 0;
     std::memcpy(&v34, kpcr + 0x34, 4);
     CHECK(v34 == 0xA5A5A5A5);
-    // stc (F9, set carry); mov eax, fs:[0x28]; setc al (0F 92 C0); movzx eax, al (0F B6 C0); ret  -> carry survives the stub
+    // stc (F9, set carry); mov eax, fs:[0x28]; setc al (0F 92 C0); movzx eax, al (0F B6 C0); ret
+    // -> carry survives the stub
     CHECK(call(make_rewritten(arena, {0xF9, 0x64, 0xA1, 0x28, 0, 0, 0, 0x0F, 0x92, 0xC0, 0x0F, 0xB6, 0xC0, 0xC3}, 1, 6)) ==
           1);
 }

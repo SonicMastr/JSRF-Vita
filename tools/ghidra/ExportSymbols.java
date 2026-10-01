@@ -73,7 +73,8 @@ public class ExportSymbols extends GhidraScript {
 
     /**
      * True for names Ghidra generates for unnamed code (the game's own code has no symbols). Such a name
-     * carries no library information, so these functions count as "game" (spec §12.1).
+     * carries no library information, so outside the XDK sections these functions count as "game"
+     * (spec §12.1); inside an XDK section libraryOf() has already decided the library from the section.
      */
     static boolean isGeneratedName(String n) {
         return n.startsWith("FUN_") || n.startsWith("thunk_FUN_") || n.startsWith("caseD_")
@@ -418,8 +419,10 @@ public class ExportSymbols extends GhidraScript {
 
     /**
      * Hex of the first instructions of f, whole instructions only, until at least MIN_PATCH_BYTES are
-     * covered. The host checks these bytes before writing its JMP, and writing 5 bytes then never cuts an
-     * instruction in half. If Ghidra has no instruction at an address, raw bytes are used instead.
+     * covered. The host compares these bytes with the XBE before writing its 5-byte JMP. Taking whole
+     * instructions guarantees that the byte check covers every instruction the JMP touches (and would let a
+     * later trampoline relocate them). The JMP itself may overwrite only part of the last instruction; the
+     * leftover bytes after it never execute. If Ghidra has no instruction at an address, raw bytes are used.
      */
     String prologue(Function f) throws Exception {
         StringBuilder sb = new StringBuilder();

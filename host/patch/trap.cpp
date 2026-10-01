@@ -11,7 +11,8 @@ host::patch::TrapHandler g_handler = nullptr;
 }
 
 // C++ side of a trap: forwards to the registered handler (host/boot.cpp installs one that logs and exits).
-// Without a handler it stops in the debugger (spec §6.3).
+// Without a handler it always calls __debugbreak(); the break-if-debugger-else-exit behaviour of spec §6.3
+// is the handler's job (host/boot.cpp on_trap).
 extern "C" void __cdecl jsrf_trap_dispatch(uint32_t id, uint32_t return_address) {
     if (g_handler) {
         g_handler(id, return_address);
@@ -24,8 +25,11 @@ extern "C" void __cdecl jsrf_trap_dispatch(uint32_t id, uint32_t return_address)
 //   [esp]   = trap id (pushed by the stub)
 //   [esp+4] = return address of whoever called the trapped function
 // It calls jsrf_trap_dispatch(id, return_address) (cdecl: arguments pushed right to left, caller pops them),
-// then unwinds the stack to the state the original function would have returned from. Only eax/ecx/edx are
-// used, which cdecl allows to be clobbered; the trapped function's own arguments are never looked at.
+// then returns to the caller with a plain `ret`, without popping the trapped function's arguments. That is
+// only correct for caller-pops (cdecl) targets; for stdcall or stack-argument fastcall targets the caller's
+// stack would be off by the argument size. The production handler exits the process, so this return path
+// is only reached by tests and by handlers that return. Only eax/ecx/edx are used, which cdecl allows to be
+// clobbered; the trapped function's own arguments are never looked at.
 // Naked, so the compiler adds no prologue and the stack layout above holds. extern "C" so the stubs and the
 // asm can refer to it by an unmangled name.
 extern "C" __declspec(naked) void jsrf_trap_common() {
@@ -52,8 +56,9 @@ uint32_t TrapTable::make_stub(TrapInfo info) {
     infos_.push_back(std::move(info));
     // The stub is 10 bytes:  68 <id: 4 bytes>   push imm32 id
     //                        E9 <rel32>         jmp jsrf_trap_common
-    // (the JMP's offset is computed from the address of the JMP itself, p + 5). `push` + `jmp` leaves the
-    // caller's return address directly above the id, which is what jsrf_trap_common expects.
+    // (the rel32 is relative to the end of the JMP, p + 10; encode_rel32 is given the JMP's own start, p + 5,
+    // and adds the 5 itself). `push` + `jmp` leaves the caller's return address directly above the id,
+    // which is what jsrf_trap_common expects.
     uint8_t* p = arena_.alloc(10);
     p[0] = 0x68;  // push imm32
     std::memcpy(p + 1, &id, 4);
