@@ -29,35 +29,69 @@ std::string describe(uint32_t addr) {
     return g_syms ? g_syms->describe(addr) : std::string("?");
 }
 
+// Thread id of the thread currently running crash_filter, or 0 if none has entered it yet.
+volatile LONG g_crash_owner = 0;
+
+// Writes g_dump_path and logs the outcome; every failure is logged with GetLastError() because a
+// missing dump is otherwise silent.
+void write_minidump(EXCEPTION_POINTERS* ep) {
+    HANDLE f = CreateFileW(g_dump_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) {
+        log::write_crash("  cannot create minidump %ls (error %lu)", g_dump_path.c_str(), GetLastError());
+        return;
+    }
+    // ClientPointers = FALSE: the EXCEPTION_POINTERS live in this process, not in a remote client.
+    MINIDUMP_EXCEPTION_INFORMATION mei{GetCurrentThreadId(), ep, FALSE};
+    const BOOL ok =
+        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f, MiniDumpNormal, &mei, nullptr, nullptr);
+    const DWORD error = ok ? 0 : GetLastError();
+    CloseHandle(f);
+    if (ok) {
+        log::write_crash("  minidump written to %ls", g_dump_path.c_str());
+    } else {
+        log::write_crash("  MiniDumpWriteDump to %ls failed (error 0x%08lX)", g_dump_path.c_str(), error);
+    }
+}
+
 // Registered with SetUnhandledExceptionFilter, NOT AddVectoredExceptionHandler (spec §6.5): the
 // game's own SEH frames and C++ exceptions are first-chance exceptions that must reach the game's
 // handlers. A vectored handler would see them first and report a "crash" for normal control flow.
 // This filter only runs once nothing in the process has handled the exception.
+//
+// Every line goes through log::write_crash, which never allocates and never blocks on the logger's
+// mutex: the crash may have happened inside log::write while this very thread held that mutex.
 LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
+    // Re-entrancy guard. A fault inside this filter (or a nested C++ exception thrown from it) would
+    // re-enter it on the same thread; a second thread crashing at the same time would run it
+    // concurrently. Only the first thread to claim g_crash_owner reports.
+    const DWORD self = GetCurrentThreadId();
+    const LONG previous_owner = InterlockedCompareExchange(&g_crash_owner, LONG(self), 0);
+    if (previous_owner == LONG(self)) return EXCEPTION_EXECUTE_HANDLER;  // we faulted while reporting: just die
+    if (previous_owner != 0) Sleep(INFINITE);  // another thread is reporting; it will terminate the process
+
     const EXCEPTION_RECORD* rec = ep->ExceptionRecord;
     const CONTEXT* ctx = ep->ContextRecord;
     const uint32_t at = uint32_t(uintptr_t(rec->ExceptionAddress));
-    log::write(log::Level::Error, "CRASH exception 0x%08lX at 0x%08X [%s]", rec->ExceptionCode, at, describe(at).c_str());
+    // Raw code/address line first, before describe() allocates a std::string, so something is logged
+    // even if the heap is what broke.
+    log::write_crash("CRASH exception 0x%08lX at 0x%08X", rec->ExceptionCode, at);
+    log::write_crash("  in [%s]", describe(at).c_str());
     // For an access violation, ExceptionInformation[0] is 0 = read, 1 = write (8 = DEP) and
     // ExceptionInformation[1] is the address that was touched.
     if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2) {
-        log::write(log::Level::Error, "  %s of address 0x%08X", rec->ExceptionInformation[0] ? "write" : "read",
-                   uint32_t(rec->ExceptionInformation[1]));
+        log::write_crash("  %s of address 0x%08X", rec->ExceptionInformation[0] ? "write" : "read",
+                         uint32_t(rec->ExceptionInformation[1]));
     }
-    log::write(log::Level::Error, "  eax=%08lX ebx=%08lX ecx=%08lX edx=%08lX esi=%08lX edi=%08lX", ctx->Eax, ctx->Ebx,
-               ctx->Ecx, ctx->Edx, ctx->Esi, ctx->Edi);
-    log::write(log::Level::Error, "  eip=%08lX esp=%08lX ebp=%08lX efl=%08lX", ctx->Eip, ctx->Esp, ctx->Ebp, ctx->EFlags);
+    log::write_crash("  eax=%08lX ebx=%08lX ecx=%08lX edx=%08lX esi=%08lX edi=%08lX", ctx->Eax, ctx->Ebx, ctx->Ecx,
+                     ctx->Edx, ctx->Esi, ctx->Edi);
+    log::write_crash("  eip=%08lX esp=%08lX ebp=%08lX efl=%08lX", ctx->Eip, ctx->Esp, ctx->Ebp, ctx->EFlags);
     for (uint32_t ret : walk_ebp_chain(ctx->Ebp, 32)) {
-        log::write(log::Level::Error, "  at 0x%08X [%s]", ret, describe(ret).c_str());
+        log::write_crash("  at 0x%08X [%s]", ret, describe(ret).c_str());
     }
-    HANDLE f = CreateFileW(g_dump_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f != INVALID_HANDLE_VALUE) {
-        MINIDUMP_EXCEPTION_INFORMATION mei{GetCurrentThreadId(), ep, FALSE};
-        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f, MiniDumpNormal, &mei, nullptr, nullptr);
-        CloseHandle(f);
-        log::write(log::Level::Error, "  minidump written to %s", g_dump_path.string().c_str());
-    }
+    write_minidump(ep);
     log::flush();
+    // Run the filter's handler: the process terminates with the exception code as its exit code, which is
+    // distinct from the 0x7A exit code used for traps.
     return EXCEPTION_EXECUTE_HANDLER;
 }
 

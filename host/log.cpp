@@ -2,6 +2,9 @@
 
 #include <windows.h>
 
+#include <io.h>
+#include <share.h>
+
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -37,11 +40,12 @@ std::string format_line(uint64_t ms, uint32_t tid, Level level, std::string_view
 bool init(const std::filesystem::path& file, std::string& err) {
     std::lock_guard lock(g_mutex);
     if (g_file) std::fclose(g_file);
-    // _wfopen_s rather than _wfopen: the latter raises C4996 under MSVC, and the path is a wide string.
-    // "wb" truncates, and binary mode keeps the '\n' we append from becoming "\r\n".
-    g_file = nullptr;
-    if (_wfopen_s(&g_file, file.c_str(), L"wb") != 0 || !g_file) {
-        g_file = nullptr;
+    // _wfsopen with _SH_DENYWR: other processes may still read the log while jsrf.exe runs (e.g. tail it),
+    // but nobody else can write it. _wfopen_s would open it with no sharing at all. The wide variant keeps
+    // non-ASCII paths working. "wb" truncates, and binary mode stops
+    // the CRT turning the newline we append into CR LF.
+    g_file = _wfsopen(file.c_str(), L"wb", _SH_DENYWR);
+    if (!g_file) {
         err = "cannot open log file " + file.string();
         return false;
     }
@@ -64,6 +68,41 @@ void write(Level level, const char* fmt, ...) {
     std::lock_guard lock(g_mutex);
     std::fputs(line.c_str(), stderr);
     if (g_file) std::fputs(line.c_str(), g_file);
+    // Flush warnings and errors immediately so the most important lines survive a crash path that
+    // bypasses the exception filter (e.g. TerminateProcess, a stack overflow).
+    if (level >= Level::Warn) {
+        std::fflush(stderr);
+        if (g_file) std::fflush(g_file);
+    }
+}
+
+void write_crash(const char* fmt, ...) {
+    // No heap and no std::string here: the process may be crashing because the heap is corrupt.
+    char msg[512];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(msg, sizeof msg, fmt, ap);  // always NUL-terminates; truncates if too long
+    va_end(ap);
+
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_start);
+    char line[640];
+    // Same layout as format_line(), duplicated because format_line returns a std::string.
+    int len = std::snprintf(line, sizeof line, "[%llu][%u] ERROR: %s\n", static_cast<unsigned long long>(ms.count()),
+                            GetCurrentThreadId(), msg);
+    if (len <= 0) return;
+    if (len >= int(sizeof line)) len = int(sizeof line) - 1;
+
+    // try_lock: the crashing thread might itself hold g_mutex (fault inside write()), and blocking on it
+    // would deadlock. If we cannot take it we write unlocked; lines may interleave but are not lost.
+    std::unique_lock lock(g_mutex, std::try_to_lock);
+    if (lock.owns_lock() && g_file) std::fflush(g_file);  // keep earlier buffered lines ahead of ours
+
+    DWORD written = 0;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, DWORD(len), &written, nullptr);
+    if (g_file) {
+        // Bypass the CRT buffer: write straight to the file's OS handle.
+        WriteFile(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(g_file))), line, DWORD(len), &written, nullptr);
+    }
 }
 
 void flush() {
