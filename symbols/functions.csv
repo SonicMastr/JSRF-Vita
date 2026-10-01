@@ -3921,7 +3921,7 @@ address,size,name,section,origin
 0x00148991,28,FUN_00148991,.text,game
 0x001489AD,143,xapi__FUN_001489AD,.text,xdk
 0x00148A3C,1022,xapi__FUN_00148A3C,.text,xdk
-0x00148E3A,47,FUN_00148e3a,.text,game
+0x00148E3A,47,xapi__FUN_00148E3A,.text,xdk
 0x00148E69,286,xapi__FUN_00148E69,.text,xdk
 0x00148F87,391,xapi__FUN_00148F87,.text,xdk
 0x0014910E,682,xapi__FUN_0014910E,.text,xdk
@@ -3932,9 +3932,9 @@ address,size,name,section,origin
 0x0014A11B,19,xapi__FUN_0014A11B,.text,xdk
 0x0014A12E,1729,xapi__FUN_0014A12E,.text,xdk
 0x0014A7EF,22,xapi__FUN_0014A7EF,.text,xdk
-0x0014A805,28,FUN_0014a805,.text,game
+0x0014A805,28,xapi__FUN_0014A805,.text,xdk
 0x0014A821,23,FUN_0014a821,.text,game
-0x0014A838,6,FUN_0014a838,.text,game
+0x0014A838,6,xapi__FUN_0014A838,.text,xdk
 0x0014A83E,29,FUN_0014a83e,.text,game
 0x0014A85B,30,FUN_0014a85b,.text,game
 0x0014A879,40,XapiFormatObjectAttributes,.text,xdk

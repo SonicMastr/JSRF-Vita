@@ -66,6 +66,7 @@ Columns: address | old name | new name | evidence.
 | 0x001485F2 | FUN_001485f2 | xapi__FUN_001485F2 | iteration 2: same heap block; RtlCompareMemoryUlong (677 bytes, free-block scan); callers xapi__FUN_00148A3C, xapi__FUN_00148F87, xapi__FUN_00149F5E |
 | 0x001489AD | FUN_001489ad | xapi__FUN_001489AD | between entry and XapiFormatObjectAttributes; statically linked Rtl-style heap (the XBE imports no Rtl heap functions from the kernel); calls NtFreeVirtualMemory; caller FUN_0014a805 |
 | 0x00148A3C | FUN_00148a3c | xapi__FUN_00148A3C | between entry and XapiFormatObjectAttributes; statically linked Rtl-style heap (the XBE imports no Rtl heap functions from the kernel); free-list coalescing with RtlCompareMemoryUlong; sole caller FUN_0014a12e |
+| 0x00148E3A | FUN_00148e3a | xapi__FUN_00148E3A | heap exception (controller ruling, outside the sandwich rule): decompiled as RtlSizeHeap (reads the block header at -0x10/-0x0B/-0x0A/-0x18, returns -1 if the in-use bit is clear); 47 bytes; sole caller is CRT FUN_0017e807 (_msize-shaped) which would otherwise call it natively on blocks from the redirected allocator |
 | 0x00148E69 | FUN_00148e69 | xapi__FUN_00148E69 | between entry and XapiFormatObjectAttributes; statically linked Rtl-style heap (the XBE imports no Rtl heap functions from the kernel); commits pages with NtAllocateVirtualMemory; callers FUN_00148f87 and FUN_001493b8 |
 | 0x00148F87 | FUN_00148f87 | xapi__FUN_00148F87 | between entry and XapiFormatObjectAttributes; statically linked Rtl-style heap (the XBE imports no Rtl heap functions from the kernel); NtAllocateVirtualMemory/NtFreeVirtualMemory; sole caller FUN_001497dc |
 | 0x0014910E | FUN_0014910e | xapi__FUN_0014910E | between entry and XapiFormatObjectAttributes; statically linked Rtl-style heap (the XBE imports no Rtl heap functions from the kernel); NtFreeVirtualMemory; sole caller FUN_00149f5e |
@@ -76,6 +77,8 @@ Columns: address | old name | new name | evidence.
 | 0x0014A11B | FUN_0014a11b | xapi__FUN_0014A11B | iteration 2: between xapi__FUN_00149F5E and XapiFormatObjectAttributes (heap block); RtlLeaveCriticalSection wrapper; sole caller xapi__FUN_00149F5E |
 | 0x0014A12E | FUN_0014a12e | xapi__FUN_0014A12E | iteration 2: same heap block; 1672 bytes, calls xapi__FUN_001497DC, xapi__FUN_00148A3C, xapi__FUN_00149F5E and NtFreeVirtualMemory (reallocate/free-shaped); sole caller is CRT FUN_0017e64c |
 | 0x0014A7EF | FUN_0014a7ef | xapi__FUN_0014A7EF | iteration 2: same heap block; RtlLeaveCriticalSection wrapper; sole caller FUN_0014a12e |
+| 0x0014A805 | FUN_0014a805 | xapi__FUN_0014A805 | heap exception (controller ruling): decompiled as HeapDestroy (calls xapi__FUN_001489AD, SetLastError(6) on failure, returns the success flag); 28 bytes; sole caller game FUN_001436d0. A native destroy of a redirected heap would corrupt state |
+| 0x0014A838 | FUN_0014a838 | xapi__FUN_0014A838 | heap exception (controller ruling): decompiled as GetProcessHeap (`mov eax,[0x27DCD4]; ret`, 6 bytes, so still above the 5-byte patch minimum and redirect=yes); 22 callers (game allocators, CRT FUN_0017c900/FUN_0017c965/FUN_0017e64c/FUN_0017e807/FUN_00180d39). The M2 xapi replacement must fill the process-heap global 0x0027DCD4 because native code may read it directly |
 | 0x0014A8A1 | FUN_0014a8a1 | xapi__FUN_0014A8A1 | iteration 2: between XapiFormatObjectAttributes and xapi__FUN_0014A8D0; 46 bytes, no calls; callers xapi__FUN_00145B64, xapi__FUN_00145BA8, xapi__FUN_00145C28 (timeout conversion helper for the wait/sleep wrappers) |
 | 0x0014A8D0 | FUN_0014a8d0 | xapi__FUN_0014A8D0 | between XapiFormatObjectAttributes and XapiMapLetterToDirectory; NtOpenFile, NtQueryVolumeInformationFile, NtClose; callers XMountUtilityDrive and XapiInitProcess |
 | 0x0014A933 | FUN_0014a933 | xapi__FUN_0014A933 | same neighbors; NtCreateFile, NtWriteFile, NtQueryInformationFile, XGetSectionSize; sole caller XapiMapLetterToDirectory |
@@ -99,11 +102,11 @@ Columns: address | old name | new name | evidence.
 
 | Address | Old | New | Evidence |
 |---|---|---|---|
-| 0x0014B6C4 | FUN_0014b6c4 | (left as game) | Looks like the XDK section-by-name lookup (walks the XBE section table comparing names, SetLastError(0x490) on a miss) and sits next to XGetSectionSize, but it lies between _rtinit (CRT) and XGetSectionSize (XAPILIB), so it is not in the same-library sandwich list and the brief's rename rule does not apply. Same for its neighbors FUN_0014b6c0, FUN_0014b72b, FUN_0014b74c. Follow-up for M2: treat as XAPI section helpers |
+| 0x0014B6C4 | FUN_0014b6c4 | (left as game) | Looks like the XDK section-by-name lookup (walks the XBE section table comparing names, SetLastError(0x490) on a miss) and sits next to XGetSectionSize, but it lies between _rtinit (CRT) and XGetSectionSize (XAPILIB), so it is not in the same-library sandwich list and the brief's rename rule does not apply. Same for its neighbors FUN_0014b6c0, FUN_0014b72b, FUN_0014b74c. These four are internal to the redirected XapiInitProcess/XapiMapLetterToDirectory and unreachable once those are redirected |
 
 ## Iteration limit
 
-The renames changed the lists; the one allowed second pass renamed 18 more functions. Six new candidates appeared after that pass and are left untouched (iteration budget used): FUN_00146c58, FUN_00146cfe, FUN_00146d42, FUN_00148381, FUN_00148897, FUN_00148991. All lie inside the XAPILIB block.
+The renames changed the lists; the one allowed second pass renamed 18 more functions. Six new candidates appeared after that pass and are left untouched (iteration budget used): FUN_00146c58, FUN_00146cfe, FUN_00146d42, FUN_00148381, FUN_00148897, FUN_00148991. These are probably XAPI internals, labelled game - do not pick for decompilation.
 
 ## Header-page references outside XDK (M2 notes)
 
@@ -118,3 +121,35 @@ The XBE header page (0x10000) holds the host's PE header at runtime, so any nati
 | 0x0014B6DC | FUN_0014b6c4 | 0x0001011C | READ of the header's NumberOfSections |
 | 0x0014B6E2 | FUN_0014b6c4 | 0x00010120 | READ of the header's PointerToSectionTable |
 | 0x0014B6EF | FUN_0014b6c4 | 0x0001035C | READ of the section-name pointer (offset +0x14) of a section header (0x10348 + 0x14), inside the section-table scan loop |
+
+
+## Native-root rule
+
+`xapi__FUN_00148023` (the XBE entry) and `xapi__FUN_00147FB4` (the thread start routine it passes to CreateThread) run natively (spec 6.2.7) and stay redirect=no. Every XDK function they reference (call or data reference), other than each other, must therefore be redirect=yes so the host replaces it (spec 7.3). Naming these two functions made the callees' only non-XDK callers disappear, so the plain rule flipped two of them to no; `redirect_overrides.csv` forces them back.
+
+References found with Ghidra (callees and operands of both functions):
+
+| Root | Referenced XDK function | redirect | How |
+|---|---|---|---|
+| 0x00148023 | xapi__FUN_00145585 (0x00145585) | yes | by the plain rule (game and CRT callers) |
+| 0x00148023 | CreateThread (0x00147F53) | yes | by the plain rule |
+| 0x00148023 | xapi__FUN_00147FB4 | no | the other root (data reference, `push 0x147fb4`); stays no |
+| 0x00148023 | XapiBootToDash (0x0014ADA3) | yes | OVERRIDE |
+| 0x00147FB4 | XapiInitProcess (0x0014AE08) | yes | OVERRIDE |
+| 0x00147FB4 | XapiBootToDash (0x0014ADA3) | yes | OVERRIDE |
+| 0x00147FB4 | _cinit (0x0014B4B5), _rtinit (0x0014B50D) | no | CRT is always redirect=no; the original CRT runs |
+| 0x00147FB4 | FUN_0006f9e0 | n/a | game function (the game entry), not XDK |
+
+Overrides added to `redirect_overrides.csv`: 0x0014ADA3 (XapiBootToDash) and 0x0014AE08 (XapiInitProcess), both `yes`. 0x00148023 and 0x00147FB4 are deliberately not overridden.
+
+## redirect changes against the pre-gap-fill export (43f15b7)
+
+40 rows gained redirect=yes (all newly prefixed rows with game callers or heap/exception roots); 3 existing rows are now redirect=no. In all three the only callers are XDK functions, so they are reachable only from redirected XAPI code:
+
+| Function | Callers (verified in Ghidra) | Why no |
+|---|---|---|
+| GetTimeZoneInformation (0x00147A3A) | xapi__FUN_00147B96 only | FUN_00147B96's sole caller is xapi__FUN_00147BEC (GetLocalTime-shaped, redirect=yes) |
+| XapiMapLetterToDirectory (0x0014AA1A) | XMountMUA (XPP section, XDK) and xapi__FUN_0014AD4E | FUN_0014AD4E's sole caller is XapiInitProcess (now redirect=yes) |
+| XGetSectionSize (0x0014B76A) | XapiMapLetterToDirectory and xapi__FUN_0014A933 | both XDK; FUN_0014A933's sole caller is XapiMapLetterToDirectory |
+
+XapiBootToDash and XapiInitProcess also lost yes in the first fix attempt (their game-labelled callers became XDK); the native-root overrides restore them. Separately, xapi__FUN_001489AD (heap destroy worker) is redirect=no because its sole caller is now xapi__FUN_0014A805 (HeapDestroy, redirect=yes); it was not yes in 43f15b7.
