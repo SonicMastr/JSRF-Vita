@@ -1,4 +1,5 @@
 #pragma once
+// Bridge between rewritten fs: instructions and the per-thread fake KPCR (spec §6.2 steps 5 and 6).
 #include <cstdint>
 
 namespace host::runtime {

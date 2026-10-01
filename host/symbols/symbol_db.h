@@ -7,11 +7,15 @@
 
 namespace host::symbols {
 
+// One row of functions.csv. `origin` is "xdk", "crt" or "game"; `size` is in bytes.
 struct FunctionSym {
     uint32_t address = 0, size = 0;
     std::string name, section, origin;
 };
 
+// One row of xdk.csv: an XDK/CRT function. `redirect` is true when the host must replace it (spec §12.1
+// column notes). `prologue` is the original first instruction-aligned bytes (at least 5), which the patcher
+// compares against the XBE before overwriting them with a JMP.
 struct XdkSym {
     uint32_t address = 0;
     std::string name, library, callconv;
@@ -19,14 +23,19 @@ struct XdkSym {
     std::vector<uint8_t> prologue;
 };
 
+// One row of fs_accesses.csv: an instruction with an FS segment prefix. `bytes` is the original
+// instruction, checked before the site is rewritten.
 struct FsAccess {
     uint32_t address = 0, length = 0;
     std::vector<uint8_t> bytes;
-    int64_t fs_offset = -1;         // -1 for class "dynamic"
+    int64_t fs_offset = -1;         // -1 for class "dynamic" (register-relative, so no fixed offset)
     uint32_t function_address = 0;  // 0 when not inside a function
     std::string function, cls;      // cls: "tib" | "kpcr" | "dynamic"
 };
 
+// One row of kernel_imports.csv: a slot of the XBE's kernel thunk table (spec §4: table at 0x001C3F60).
+// `ordinal` is the xboxkrnl export number, i.e. the thunk entry with its 0x80000000 flag bit removed;
+// `name` is the label Ghidra gave the slot (validate_symbols.py requires it to be non-empty).
 struct KernelImport {
     uint32_t slot = 0, thunk_address = 0, ordinal = 0;
     std::string name;
@@ -34,7 +43,8 @@ struct KernelImport {
 
 class SymbolDb {
 public:
-    // Loads functions.csv, xdk.csv, fs_accesses.csv and kernel_imports.csv from dir.
+    // Loads functions.csv, xdk.csv, fs_accesses.csv and kernel_imports.csv from dir. (header_refs.csv and
+    // xdk_coverage.md are only used by the validator and humans.)
     bool load(const std::filesystem::path& dir, std::string& err);
     // Inserts a function, keeping functions() sorted by address.
     void add_function(FunctionSym f);

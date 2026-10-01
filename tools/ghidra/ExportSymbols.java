@@ -2,6 +2,16 @@
 // Usage: one script argument = output directory (spaces allowed; all args are joined),
 // or no arguments to be prompted. Output is deterministic: address order, LF, UTF-8.
 // Spec: docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md §12.1
+//
+// Writes, into the output directory:
+//   functions.csv       every function: address, size, name, section, origin (xdk | crt | game)
+//   kernel_imports.csv  the decoded kernel thunk table (slot, address, ordinal, name)
+//   fs_accesses.csv     every instruction with an FS prefix, classified tib | kpcr | dynamic
+//   header_refs.csv     references into the XBE header page from code that is not replaced
+//   xdk.csv             the XDK/CRT functions, with the redirect decision and patch prologue bytes
+//   xdk_coverage.md     a human-readable audit of what is named, unnamed or suspicious
+// The host (host/symbols/symbol_db.cpp) and tools/validate_symbols.py consume these files.
+// Everything is written in ascending address order so a re-run is byte-identical (spec §12.1 acceptance).
 // @category JSRF
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
@@ -29,7 +39,11 @@ import java.util.Set;
 import java.util.TreeMap;
 
 public class ExportSymbols extends GhidraScript {
+    // XBE sections that hold only XDK library code (spec §4): D3D8, DSOUND, XGRAPHC and XPP (XAPI peripherals).
+    // A function in one of these sections belongs to that library whatever it is called.
     static final Set<String> XDK_SECTIONS = Set.of("D3D", "DSOUND", "XGRPH", "XPP");
+    // The XBE header stores the kernel thunk table address XOR-ed with a key (spec §4). Same constants as
+    // host/xbe/xbe.h. Retail is tried first; the debug key is the fallback for dev-kit XBEs.
     static final long THUNK_KEY_RETAIL = 0x5B6D40B6L;
     static final long THUNK_KEY_DEBUG = 0xEFB1F152L;
 
@@ -57,7 +71,10 @@ public class ExportSymbols extends GhidraScript {
 
     // ---- classification (spec §12.1, xdk.csv column notes) ----------------
 
-    /** True for names Ghidra generates for unnamed code (the game's own code has no symbols). */
+    /**
+     * True for names Ghidra generates for unnamed code (the game's own code has no symbols). Such a name
+     * carries no library information, so these functions count as "game" (spec §12.1).
+     */
     static boolean isGeneratedName(String n) {
         return n.startsWith("FUN_") || n.startsWith("thunk_FUN_") || n.startsWith("caseD_")
                 || n.startsWith("switchD_") || n.startsWith("LAB_") || n.equals("default");
@@ -65,19 +82,32 @@ public class ExportSymbols extends GhidraScript {
 
     /** Library a function belongs to, or null for game code. */
     static String libraryOf(String name, String section) {
+        // Ghidra's Function ID analyzer matches code against a library-signature database. When several
+        // library functions share the same hash it cannot pick one and names the function
+        // "FID_conflict:<one candidate>". The candidate is still a library name (e.g. a CRT "__ld12tod"),
+        // so strip the marker before applying the prefix rules below (spec §12.1, xdk.csv column notes);
+        // otherwise the "anything else named -> XAPILIB" fallback would misfile CRT functions.
         if (name.startsWith("FID_conflict:")) name = name.substring("FID_conflict:".length());
+        // Decided by section first (spec §12.1), so unnamed helpers inside an XDK section still get the
+        // right library; only .text and the other sections fall through to name prefixes.
         if (section.equals("D3D")) return "D3D8";
         if (section.equals("DSOUND")) return "DSOUND";
         if (section.equals("XGRPH")) return "XGRAPHC";
         if (section.equals("XPP")) return "XAPILIB";
         if (isGeneratedName(name)) return null;
+        // Name prefixes for XDK code in .text (spec §12.1). "d3d__", "dsound__", "xgraph__" and "crt__" are
+        // the prefixes WE add when naming a function by library without knowing its real name (AGENTS.md).
         if (name.startsWith("D3D") || name.startsWith("CDevice") || name.startsWith("CMiniport")
                 || name.startsWith("d3d__")) return "D3D8";
         if (name.startsWith("DirectSound") || name.startsWith("CDirectSound") || name.startsWith("IDirectSound")
                 || name.startsWith("CMcpx") || name.startsWith("DSound") || name.startsWith("XAudio")
                 || name.startsWith("dsound__")) return "DSOUND";
+        // "XGet..." is XAPI (e.g. XGetDevices), not XGRAPHC, hence the exclusion.
         if ((name.startsWith("XG") && !name.startsWith("XGet")) || name.startsWith("xgraph__")) return "XGRAPHC";
+        // CRT names are C symbols with a leading underscore or MSVC-mangled C++ names starting with "?".
         if (name.startsWith("_") || name.startsWith("?") || name.startsWith("crt__")) return "CRT";
+        // Any other real name is assumed to be XAPILIB. Known limit (spec §12.1): once game functions get
+        // real names this fallback would misfile them; revisit before game renaming starts.
         return "XAPILIB";
     }
 
@@ -90,17 +120,24 @@ public class ExportSymbols extends GhidraScript {
         return libraryOf(f.getName(), sectionOf(f.getEntryPoint()));
     }
 
+    /** functions.csv origin column: game code has no library; CRT is "crt"; the other libraries are "xdk". */
     static String originOf(String library) {
         if (library == null) return "game";
         return library.equals("CRT") ? "crt" : "xdk";
     }
 
+    /** Bytes from the entry point to the last byte of the function body. */
     static long sizeOf(Function f) {
         return f.getBody().getMaxAddress().subtract(f.getEntryPoint()) + 1;
     }
 
     // ---- output helpers ---------------------------------------------------
 
+    /**
+     * CSV-quotes a field only when it contains a comma, a double quote or a newline (quotes doubled).
+     * This is the rule the host's parser (host/symbols/csv.cpp) and validate_symbols.py read; disassembly
+     * text such as "MOV EAX,FS:[0x28]" contains a comma and so comes out quoted.
+     */
     static String q(String s) {
         if (s.contains(",") || s.contains("\"") || s.contains("\n")) {
             return "\"" + s.replace("\"", "\"\"") + "\"";
@@ -112,6 +149,7 @@ public class ExportSymbols extends GhidraScript {
         return String.format("0x%08X", v);
     }
 
+    /** Writes UTF-8 with LF line ends regardless of platform (spec §12.1: LF, byte-identical across exports). */
     void writeCsv(String file, String header, List<String> rows) throws Exception {
         try (Writer w = Files.newBufferedWriter(new File(outDir, file).toPath(), StandardCharsets.UTF_8)) {
             w.write(header);
@@ -127,7 +165,10 @@ public class ExportSymbols extends GhidraScript {
 
     void exportFunctions() throws Exception {
         List<String> rows = new ArrayList<>();
+        // getFunctions(true) iterates in ascending address order, which keeps the output sorted.
         for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
+            // External functions are Ghidra's placeholders for imported symbols (the kernel exports). They
+            // are not located in the XBE image, so they have no address or size to export.
             if (f.isExternal()) continue;
             String section = sectionOf(f.getEntryPoint());
             rows.add(String.join(",", hex8(f.getEntryPoint().getOffset()), Long.toString(sizeOf(f)),
@@ -138,6 +179,11 @@ public class ExportSymbols extends GhidraScript {
 
     // ---- kernel_imports.csv -----------------------------------------------
 
+    /**
+     * Address of the kernel thunk table. XBE header offset 0x158 holds it XOR-ed with a key (spec §4: the
+     * game's table is at 0x001C3F60). If the retail decode does not land in mapped memory, the XBE was
+     * linked with the debug key.
+     */
     long thunkTableAddress() throws Exception {
         Memory mem = currentProgram.getMemory();
         long base = currentProgram.getImageBase().getOffset();
@@ -147,6 +193,11 @@ public class ExportSymbols extends GhidraScript {
         return enc ^ THUNK_KEY_DEBUG;
     }
 
+    /**
+     * Name of the kernel export a thunk slot imports. Preferred source: the external reference that
+     * Ghidra's XBE loader attaches to the slot (its label is the export name). Fallback: the slot's own
+     * label, minus Ghidra's "PTR_" data prefix; an auto-generated "DAT_" label carries no name at all.
+     */
     String kernelImportName(Address slot) {
         for (Reference r : getReferencesFrom(slot)) {
             if (r instanceof ExternalReference) {
@@ -164,10 +215,14 @@ public class ExportSymbols extends GhidraScript {
         Memory mem = currentProgram.getMemory();
         long thunk = thunkTableAddress();
         List<String> rows = new ArrayList<>();
+        // The table is an array of 32-bit entries ended by a zero entry (120 imports for this game, spec §4).
+        // 1024 is only a safety bound against a damaged table.
         for (int slot = 0; slot < 1024; slot++) {
             Address a = toAddr(thunk + 4L * slot);
             long v = mem.getInt(a) & 0xFFFFFFFFL;
             if (v == 0) break;
+            // Each entry is 0x80000000 | ordinal on disk (high bit = "import by ordinal"); the host replaces
+            // it with a pointer at boot. Mask the flag off to get the ordinal.
             rows.add(String.join(",", Integer.toString(slot), hex8(a.getOffset()),
                     Long.toString(v & 0x7FFFFFFFL), q(kernelImportName(a))));
         }
@@ -176,11 +231,16 @@ public class ExportSymbols extends GhidraScript {
 
     // ---- fs_accesses.csv --------------------------------------------------
 
+    /**
+     * True for x86 legacy prefix bytes: segment overrides ES 26, CS 2E, SS 36, DS 3E, FS 64, GS 65;
+     * operand-size 66; address-size 67; LOCK F0; REPNE F2; REP F3.
+     */
     static boolean isPrefix(int x) {
         return x == 0x26 || x == 0x2E || x == 0x36 || x == 0x3E || x == 0x64 || x == 0x65
                 || x == 0x66 || x == 0x67 || x == 0xF0 || x == 0xF2 || x == 0xF3;
     }
 
+    /** Little-endian 32-bit value at b[i], or -1 if fewer than four bytes remain. */
     static long le32(byte[] b, int i) {
         if (i + 4 > b.length) return -1;
         return (b[i] & 0xFFL) | (b[i + 1] & 0xFFL) << 8 | (b[i + 2] & 0xFFL) << 16 | (b[i + 3] & 0xFFL) << 24;
@@ -195,6 +255,14 @@ public class ExportSymbols extends GhidraScript {
     /**
      * For an instruction with an FS segment prefix, returns {disp32} for an absolute fs:[disp32] operand
      * or {-1} for register-relative addressing. Returns null when there is no FS prefix.
+     *
+     * Only the operand's addressing form is decoded, which is all the host needs (spec §6.2 step 5):
+     * after the prefixes comes the opcode (0F introduces a two-byte opcode), then either a bare 32-bit
+     * address (opcodes A0-A3, the "mov accumulator, moffs" forms) or a modrm byte. Modrm layout is
+     * mod(2 bits) | reg(3) | rm(3); mod=00 with rm=101 means "absolute [disp32]", and every other mod/rm
+     * combination is register-relative (possibly with a SIB byte). The code assumes a modrm byte follows
+     * any other opcode; if one does not, the site is wrongly reported "dynamic", which is the safe side
+     * because the host refuses to start when a dynamic site is not in a redirected function.
      */
     static long[] decodeFs(byte[] b) {
         int i = 0;
@@ -209,6 +277,7 @@ public class ExportSymbols extends GhidraScript {
             if (i >= b.length) return null;
             op = 0x0F00 | (b[i++] & 0xFF);
         }
+        // A0 mov al, moffs8 / A1 mov eax, moffs32 / A2 mov moffs8, al / A3 mov moffs32, eax.
         if (op >= 0xA0 && op <= 0xA3) return new long[] { le32(b, i) };   // moffs32 forms
         if (i >= b.length) return null;
         int modrm = b[i] & 0xFF;
@@ -223,6 +292,11 @@ public class ExportSymbols extends GhidraScript {
             long[] fs = decodeFs(b);
             if (fs == null) continue;
             long disp = fs[0];
+            // tib:     fs:[0] is the SEH exception-list head. It sits at offset 0 in both the Xbox KPCR and
+            //          the Windows TEB (NT_TIB.ExceptionList), so it runs natively (spec §4, ~1000 sites).
+            // kpcr:    any other fixed offset (e.g. 0x24 Irql, 0x28 CurrentThread, 0x04 StackBase) means
+            //          something different on Windows, so the host rewrites these sites (spec §4, §6.2).
+            // dynamic: register-relative; cannot be rewritten statically.
             String cls = disp < 0 ? "dynamic" : (disp == 0 ? "tib" : "kpcr");
             Function f = getFunctionContaining(ins.getAddress());
             long fAddr = f == null ? 0 : f.getEntryPoint().getOffset();
@@ -238,11 +312,17 @@ public class ExportSymbols extends GhidraScript {
 
     record HeaderRef(long from, long to, String row, boolean readWrite) {}
 
+    /**
+     * References into the XBE header page (base .. base+0xFFF). At runtime that page holds the host's own PE
+     * header, so game or CRT code that reads it would see the wrong data (spec §6.1). XDK code is skipped
+     * because it is replaced; the CRT is kept because it keeps running natively.
+     */
     void exportHeaderRefs() throws Exception {
         long base = currentProgram.getImageBase().getOffset();
         AddressSet page = new AddressSet(toAddr(base), toAddr(base + 0xFFF));
         ReferenceManager rm = currentProgram.getReferenceManager();
         List<HeaderRef> refs = new ArrayList<>();
+        // Walk the addresses in the page that are the target of some reference, then list the sources.
         AddressIterator it = rm.getReferenceDestinationIterator(page, true);
         while (it.hasNext()) {
             Address to = it.next();
@@ -262,6 +342,7 @@ public class ExportSymbols extends GhidraScript {
                         type.equals("READ") || type.equals("WRITE")));
             }
         }
+        // Sort explicitly: the iteration order above is by destination, but the file is sorted by source.
         refs.sort(Comparator.comparingLong(HeaderRef::from).thenComparingLong(HeaderRef::to));
         List<String> rows = new ArrayList<>();
         for (HeaderRef h : refs) {
@@ -273,10 +354,18 @@ public class ExportSymbols extends GhidraScript {
 
     // ---- xdk.csv ----------------------------------------------------------
 
+    // A redirect overwrites the function entry with a 5-byte JMP rel32, so a function needs >= 5 bytes.
     static final int MIN_PATCH_BYTES = 5;
     /** "0x%08X name (size)" of library functions too small to patch (read by the coverage report). */
     final List<String> tooSmall = new ArrayList<>();
 
+    /**
+     * Reads the hand-maintained redirect_overrides.csv (address,redirect,reason) from the output
+     * directory: address -> "yes" | "no". Overrides beat the computed decision (spec §12.1), e.g. to force
+     * redirect=yes for XDK functions that the natively-run XBE entry (0x00148023) and thread start routine
+     * (0x00147FB4) call (AGENTS.md "native-root rule"). The reason column may contain commas, hence the
+     * split limit of 3.
+     */
     Map<Long, String> loadOverrides() throws Exception {
         Map<Long, String> m = new HashMap<>();
         File f = new File(outDir, "redirect_overrides.csv");
@@ -291,6 +380,7 @@ public class ExportSymbols extends GhidraScript {
         return m;
     }
 
+    /** Ghidra's calling-convention name mapped to the spelling used in xdk.csv; anything else is "unknown". */
     static String callconv(Function f) {
         String c = f.getCallingConventionName();
         if (c == null) return "unknown";
@@ -303,10 +393,18 @@ public class ExportSymbols extends GhidraScript {
         }
     }
 
+    /**
+     * The redirect rule (spec §12.1): a function must be redirected if it is referenced (call or data) from
+     * code that is not XDK, or from data outside the XDK sections. "Not XDK" includes the CRT, because the
+     * original CRT runs natively and calls into the XDK.
+     */
     boolean referencedFromOutsideXdk(Function f) {
         for (Reference r : getReferencesTo(f.getEntryPoint())) {
             Address from = r.getFromAddress();
-            if (!from.isMemoryAddress()) continue;   // e.g. Ghidra's EXTERNAL "Entry Point" pseudo-reference
+            // Skip references that do not originate in program memory. Ghidra adds a synthetic reference
+            // from its EXTERNAL space to the program entry point; it is not a real caller and would make
+            // the XBE entry look "referenced from outside".
+            if (!from.isMemoryAddress()) continue;
             Function caller = getFunctionContaining(from);
             if (caller != null) {
                 String lib = libraryOf(caller);
@@ -318,6 +416,11 @@ public class ExportSymbols extends GhidraScript {
         return false;
     }
 
+    /**
+     * Hex of the first instructions of f, whole instructions only, until at least MIN_PATCH_BYTES are
+     * covered. The host checks these bytes before writing its JMP, and writing 5 bytes then never cuts an
+     * instruction in half. If Ghidra has no instruction at an address, raw bytes are used instead.
+     */
     String prologue(Function f) throws Exception {
         StringBuilder sb = new StringBuilder();
         Address a = f.getEntryPoint();
@@ -343,6 +446,9 @@ public class ExportSymbols extends GhidraScript {
             if (lib == null) continue;
             long addr = f.getEntryPoint().getOffset();
             long size = sizeOf(f);
+            // Spec §12.1: CRT is never redirected (the original CRT runs), functions shorter than 5 bytes
+            // cannot hold the JMP and run natively, everything else follows the reference rule. An
+            // override then wins over all of that.
             boolean yes = !lib.equals("CRT") && size >= MIN_PATCH_BYTES && referencedFromOutsideXdk(f);
             if (!lib.equals("CRT") && size < MIN_PATCH_BYTES) tooSmall.add(hex8(addr) + " " + f.getName() + " (" + size + " bytes)");
             String ov = overrides.get(addr);
@@ -360,10 +466,12 @@ public class ExportSymbols extends GhidraScript {
         return isGeneratedName(name);
     }
 
+    /** True for names we gave ourselves in the form <library>__<ghidra name> (spec §12.1, AGENTS.md). */
     static boolean isPrefixed(String name) {
         return name.matches("^(xapi|d3d|dsound|xgraph|crt)__.*");
     }
 
+    /** True if f references any slot of the kernel thunk table [thunkLo, thunkHi): it calls a kernel import. */
     boolean callsKernel(Function f, long thunkLo, long thunkHi) {
         for (Instruction ins : currentProgram.getListing().getInstructions(f.getBody(), true)) {
             for (Reference r : ins.getReferencesFrom()) {
@@ -374,6 +482,7 @@ public class ExportSymbols extends GhidraScript {
         return false;
     }
 
+    /** True if f has at least one caller and every caller is XDK code (so f is probably library-internal). */
     boolean onlyXdkCallers(Function f) {
         int n = 0;
         for (Reference r : getReferencesTo(f.getEntryPoint())) {
@@ -393,6 +502,7 @@ public class ExportSymbols extends GhidraScript {
         String[] libs = new String[all.size()];
         for (int i = 0; i < all.size(); i++) libs[i] = libraryOf(all.get(i));
 
+        // [thunkLo, thunkHi) is the thunk table: walk to its zero terminator.
         long thunkLo = thunkTableAddress();
         long thunkHi = thunkLo;
         while ((currentProgram.getMemory().getInt(toAddr(thunkHi)) & 0xFFFFFFFFL) != 0) thunkHi += 4;
@@ -412,9 +522,13 @@ public class ExportSymbols extends GhidraScript {
                 if (isUnnamed(name) && XDK_SECTIONS.contains(sec)) inXdkSections.add(desc + " (" + sec + ")");
                 continue;
             }
+            // Only unnamed .text functions can hide library code (unnamed ones in XDK sections were handled
+            // above); the three heuristics below flag them for manual review (spec §12.1, deliverable 2).
             if (!sec.equals(".text")) continue;
             if (callsKernel(f, thunkLo, thunkHi)) kernelCallers.add(desc);
             if (onlyXdkCallers(f)) xdkOnlyCallers.add(desc);
+            // "Sandwiched": walk to the nearest named library function on each side; if both belong to the
+            // same library and are within 0x2000 bytes, this function is probably part of that library.
             int p = i - 1, n = i + 1;
             while (p >= 0 && (libs[p] == null || isUnnamed(all.get(p).getName()))) p--;
             while (n < all.size() && (libs[n] == null || isUnnamed(all.get(n).getName()))) n++;
@@ -424,6 +538,8 @@ public class ExportSymbols extends GhidraScript {
                 sandwiched.add(desc + " (between " + all.get(p).getName() + " and " + all.get(n).getName() + ", " + libs[p] + ")");
             }
         }
+        // Dynamic fs: sites inside redirected functions vanish behind the JMP, so only the others are a
+        // problem for the host (spec §12.1 acceptance).
         List<String> dynamicOutside = new ArrayList<>();
         for (long[] s : dynamicFsSites) {
             if (!redirected.contains(s[1])) dynamicOutside.add(hex8(s[0]) + " in function " + hex8(s[1]));

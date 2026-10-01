@@ -1,11 +1,15 @@
 cmake_minimum_required(VERSION 3.28)
 project(jsrf LANGUAGES C CXX)
 
+# MSVC only: the host depends on MSVC-specific features (inline __asm in host/patch/trap.cpp, MASM for
+# host/reserve.asm, and the link.exe flags that pin the XBE address range in host/CMakeLists.txt).
 if(NOT MSVC)
   message(FATAL_ERROR "jsrf currently builds with MSVC only; use scripts/build.ps1")
 endif()
 
-# The preset says which architecture it expects; catch configuring in the wrong dev shell.
+# The preset says which architecture it expects; catch configuring in the wrong dev shell. Both the x86
+# and x64 presets use the same "cl" compiler name, so only the dev shell (scripts/build.ps1) decides the
+# target, and pointer size is the reliable way to detect a mismatch.
 if(JSRF_EXPECT_ARCH STREQUAL "x86" AND NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
   message(FATAL_ERROR "preset expects x86 but the compiler targets x64 (wrong developer shell?)")
 endif()
@@ -13,14 +17,20 @@ if(JSRF_EXPECT_ARCH STREQUAL "x64" AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "preset expects x64 but the compiler targets x86 (wrong developer shell?)")
 endif()
 
-# jsrf.exe's fixed layout depends on no incremental-link thunks anywhere.
+# jsrf.exe's fixed layout depends on no incremental-link thunks anywhere (spec §6.1, 12.2): incremental
+# linking inserts jump thunks and padding that would move code away from the XBE range at 0x11000.
 set(CMAKE_EXE_LINKER_FLAGS_DEBUG "/DEBUG /INCREMENTAL:NO")
 set(CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO "/DEBUG /INCREMENTAL:NO")
+# Static CRT (/MT, or /MTd in Debug): jsrf.exe and the tests carry the C++ runtime inside the exe instead of
+# depending on the Visual C++ redistributable DLLs.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # C/C++ only: host/reserve.asm goes through ml.exe, which rejects these cl.exe options.
 add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/W4;/permissive-;/utf-8;/Zc:__cplusplus;/external:W0>")
+# WIN32_LEAN_AND_MEAN trims <windows.h>; NOMINMAX stops it defining min/max macros that break std::min/max.
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX)
 
+# The host loads a 32-bit Xbox executable at its original addresses, so it can only be built as 32-bit
+# Windows code (spec §5.3, 6.1). On x64 only the platform-agnostic libraries and their tests are built.
 set(JSRF_BUILD_HOST OFF)
 if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
   set(JSRF_BUILD_HOST ON)
@@ -29,6 +39,7 @@ endif()
 add_library(doctest INTERFACE)
 target_include_directories(doctest SYSTEM INTERFACE ${CMAKE_SOURCE_DIR}/external/doctest)
 
+# `ctest` runs everything registered with add_test(), including the Python symbols validator below.
 enable_testing()
 add_subdirectory(libs/xkrnl)
 if(JSRF_BUILD_HOST)
@@ -36,6 +47,7 @@ if(JSRF_BUILD_HOST)
 endif()
 add_subdirectory(tests)
 
+# Checks the committed symbols/*.csv exports against the format rules and verified binary facts (spec §4, 12.1).
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME validate_symbols
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/validate_symbols.py ${CMAKE_SOURCE_DIR}/symbols)

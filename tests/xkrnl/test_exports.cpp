@@ -23,9 +23,10 @@ TEST_CASE("find_kernel_export returns names, kinds and conventions") {
     CHECK(tick->kind == ExportKind::Data);
     CHECK(tick->data_size == 4);
 
+    // Fastcall (args in ECX/EDX) for Kf*, cdecl for the varargs DbgPrint; 256 = 16 keys x 16 bytes.
     CHECK(find_kernel_export(160)->conv == CallConv::Fastcall);   // KfRaiseIrql
     CHECK(find_kernel_export(8)->conv == CallConv::Cdecl);        // DbgPrint
     CHECK(find_kernel_export(354)->data_size == 256);             // XboxAlternateSignatureKeys
-    CHECK(find_kernel_export(5) == nullptr);                      // not imported by JSRF
+    CHECK(find_kernel_export(5) == nullptr);                      // between imported ordinals 4 and 8, not imported
     CHECK(find_kernel_export(9999) == nullptr);
 }

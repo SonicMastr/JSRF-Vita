@@ -13,7 +13,17 @@ constexpr CallConv Fc = CallConv::Fastcall;
 constexpr CallConv C = CallConv::Cdecl;
 constexpr CallConv X = CallConv::None;
 
-// Data sizes: OBJECT_TYPE 0x1C, XBOX_HARDWARE_INFO 8, keys 16 (alternate keys 16 x 16), pointers/ULONGs 4.
+// One row per kernel import of default.xbe (the 120 slots of the thunk table, spec §4), in ordinal order.
+// Columns: ordinal, name, kind, calling convention, data size in bytes (data exports only).
+// Calling conventions: __stdcall unless noted. The Kf*/Iof*/Obf* functions are __fastcall (arguments in
+// ECX/EDX) and DbgPrint is __cdecl because it takes a variable argument list.
+// Data sizes, from the XDK structure each export holds:
+//   0x1C  OBJECT_TYPE (ExEventObjectType, PsThreadObjectType): 7 DWORD fields
+//   8     XBOX_HARDWARE_INFO (XboxHardwareInfo)
+//   16    one 16-byte key (XboxHDKey, XboxSignatureKey)
+//   256   XboxAlternateSignatureKeys: 16 alternate keys x 16 bytes
+//   4     everything else: a ULONG (KeTickCount, HalDiskCachePartitionCount, HalBootSMCVideoMode) or a
+//         pointer (LaunchDataPage)
 constexpr KernelExport kExports[] = {
     {1, "AvGetSavedDataAddress", F, S, 0},
     {2, "AvSendTVEncoderOption", F, S, 0},
@@ -144,6 +154,8 @@ ExportTable kernel_exports() {
 }
 
 const KernelExport* find_kernel_export(uint32_t ordinal) {
+    // kExports is sorted by ordinal (checked by the unit test), so a binary search finds the first entry
+    // with ordinal >= the requested one; it is a match only if the ordinal is equal.
     const KernelExport* end = kExports + std::size(kExports);
     const KernelExport* it = std::lower_bound(kExports, end, ordinal,
         [](const KernelExport& e, uint32_t o) { return e.ordinal < o; });

@@ -68,6 +68,9 @@ DWORD WINAPI entry_thread(LPVOID param) {
     log::write(log::Level::Info, "calling XBE entry point %s", symbols::hex8(img.entry_point).c_str());
     // The entry (0x148023 in this XBE) is a plain function ending in RET, so __cdecl with no arguments works.
     reinterpret_cast<void(__cdecl*)()>(uintptr_t(img.entry_point))();
+    // Returning here is only terminal while CreateThread is still a trap. The XBE entry creates the main
+    // game thread with CreateThread and then returns (spec §4), so once CreateThread is implemented (M2) the
+    // host must keep the process alive after this point (wait for the game thread) instead of exiting.
     log::write(log::Level::Info, "XBE entry point returned");
     return 0;
 }
@@ -119,15 +122,17 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     g_traps = &traps;
     patch::set_trap_handler(&on_trap);
 
-    // Steps 7-9: patch the code. The ORDER matters: fs: rewrites first, then XDK redirects, then kernel
-    // thunks.
-    //  - fs: sites inside functions that are about to be redirected are skipped (the whole function body
-    //    is replaced, so rewriting inside it would be pointless), hence the redirected set is computed
-    //    first and passed to the fs: pass.
-    //  - Each pass verifies the original bytes at its patch sites before writing. With this order, an
-    //    overlap between two kinds of patch (e.g. an fs: site inside a redirect's 5-byte JMP prologue)
-    //    makes the later pass fail its byte check, so the problem is reported loudly instead of
-    //    silently corrupting code.
+    // Steps 7-9: patch the code. fs: rewrites run first, then XDK redirects, then kernel thunks.
+    //  - The fs: pass must know the redirect set: fs: sites inside functions that are about to be redirected
+    //    are skipped (the whole function body is replaced, so rewriting inside it would be pointless).
+    //    That is why the redirected set is computed first and passed to the fs: pass.
+    //  - The two code passes verify the original bytes at their patch sites before writing. A site that
+    //    overlaps a redirect's 5-byte JMP prologue can only come from a misattributed site (an fs:
+    //    instruction recorded under the wrong function, since the fs: pass already skips sites in redirected
+    //    functions). With fs: first, the redirect pass then fails its prologue check, so the problem is
+    //    reported loudly instead of silently corrupting code.
+    //  - The kernel-thunk pass is not order-sensitive: it rewrites entries of the thunk data table
+    //    (spec §4: 0x001C3F60), which no code patch overlaps.
     const auto redirected = patch::redirect_targets(syms.xdk());
     size_t fs_sites = 0;
     if (!patch::apply_fs_rewrites(syms.fs_accesses(), redirected, mem, arena, runtime::fake_kpcr_tls_slot(), fs_sites,

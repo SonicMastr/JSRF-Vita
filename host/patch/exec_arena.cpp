@@ -12,7 +12,9 @@ ExecArena::~ExecArena() {
 }
 
 uint8_t* ExecArena::alloc(size_t size) {
-    size = (size + 15) & ~size_t(15);
+    size = (size + 15) & ~size_t(15);  // round up to 16 so every stub starts 16-byte aligned
+    // Start a new chunk when the current one is too small (the leftover tail is abandoned). A request bigger
+    // than the standard chunk gets a chunk of its own.
     if (size > left_) {
         const size_t chunk = std::max(kChunk, size);
         auto* p = static_cast<uint8_t*>(VirtualAlloc(nullptr, chunk, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));

@@ -10,6 +10,8 @@ namespace {
 host::patch::TrapHandler g_handler = nullptr;
 }
 
+// C++ side of a trap: forwards to the registered handler (host/boot.cpp installs one that logs and exits).
+// Without a handler it stops in the debugger (spec §6.3).
 extern "C" void __cdecl jsrf_trap_dispatch(uint32_t id, uint32_t return_address) {
     if (g_handler) {
         g_handler(id, return_address);
@@ -18,17 +20,24 @@ extern "C" void __cdecl jsrf_trap_dispatch(uint32_t id, uint32_t return_address)
     }
 }
 
-// Entered with [esp] = trap id (pushed by the stub), [esp+4] = return address of the trapped call.
+// Shared tail of every trap stub. Entered by `jmp` from the stub, so on entry:
+//   [esp]   = trap id (pushed by the stub)
+//   [esp+4] = return address of whoever called the trapped function
+// It calls jsrf_trap_dispatch(id, return_address) (cdecl: arguments pushed right to left, caller pops them),
+// then unwinds the stack to the state the original function would have returned from. Only eax/ecx/edx are
+// used, which cdecl allows to be clobbered; the trapped function's own arguments are never looked at.
+// Naked, so the compiler adds no prologue and the stack layout above holds. extern "C" so the stubs and the
+// asm can refer to it by an unmangled name.
 extern "C" __declspec(naked) void jsrf_trap_common() {
     __asm {
-        mov eax, [esp]
-        mov ecx, [esp+4]
-        push ecx
-        push eax
+        mov eax, [esp]           // eax = trap id
+        mov ecx, [esp+4]         // ecx = return address of the trapped call
+        push ecx                 // 2nd argument: return_address
+        push eax                 // 1st argument: id
         call jsrf_trap_dispatch
-        add esp, 8
-        add esp, 4
-        ret
+        add esp, 8               // pop the two arguments
+        add esp, 4               // pop the id pushed by the stub; [esp] is now the caller's return address
+        ret                      // return to the caller (only reached if the handler returns)
     }
 }
 
@@ -41,6 +50,10 @@ void set_trap_handler(TrapHandler handler) {
 uint32_t TrapTable::make_stub(TrapInfo info) {
     const uint32_t id = uint32_t(infos_.size());
     infos_.push_back(std::move(info));
+    // The stub is 10 bytes:  68 <id: 4 bytes>   push imm32 id
+    //                        E9 <rel32>         jmp jsrf_trap_common
+    // (the JMP's offset is computed from the address of the JMP itself, p + 5). `push` + `jmp` leaves the
+    // caller's return address directly above the id, which is what jsrf_trap_common expects.
     uint8_t* p = arena_.alloc(10);
     p[0] = 0x68;  // push imm32
     std::memcpy(p + 1, &id, 4);

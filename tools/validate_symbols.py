@@ -11,8 +11,14 @@ import re
 import sys
 from pathlib import Path
 
+# Every address column is written as 0x%08X: "0x", then exactly 8 UPPERCASE hex digits (spec §12.1).
 ADDR = re.compile(r"^0x[0-9A-F]{8}$")
+# Names Ghidra generates for switch cases, jump labels and the like (the same set as isGeneratedName() in
+# ExportSymbols.java). They are never library function names, so a function with one must not be origin
+# "xdk". FUN_ and thunk_FUN_ are left out on purpose: an unnamed function inside an XDK section is
+# legitimately origin "xdk", because the section decides the library first (spec §12.1).
 GENERATED = re.compile(r"^(caseD_|switchD_|LAB_)|^default$")
+# XBE sections that hold only XDK library code (spec §4). Same set as XDK_SECTIONS in ExportSymbols.java.
 XDK_SECTIONS = {"D3D", "DSOUND", "XGRPH", "XPP"}
 problems = []
 
@@ -28,6 +34,7 @@ def load(dirpath, name, header):
         fail(f"{name}: missing")
         return []
     raw = path.read_bytes()
+    # The committed exports must be LF-only so that re-running the export is byte-identical (spec §12.1).
     if b"\r" in raw:
         fail(f"{name}: contains CR characters (must be LF only)")
     rows = list(csv.reader(io.StringIO(raw.decode("utf-8"), newline="")))
@@ -44,6 +51,8 @@ def load(dirpath, name, header):
 
 
 def check_sorted(name, rows, key="address", unique=True):
+    # Rows must be in ascending address order (spec §12.1). unique=False allows repeated addresses, which
+    # header_refs.csv has when one instruction makes several references.
     prev = -1
     for r in rows:
         a = r[key]
@@ -57,6 +66,7 @@ def check_sorted(name, rows, key="address", unique=True):
 
 
 def expect(by_addr, file, addr, **fields):
+    # Asserts that the row at `addr` exists and has the given column values (a verified Ghidra fact).
     r = by_addr.get(addr)
     if r is None:
         fail(f"{file}: expected a row at {addr}")
@@ -69,6 +79,7 @@ def expect(by_addr, file, addr, **fields):
 def check_functions(d):
     rows = load(d, "functions.csv", ["address", "size", "name", "section", "origin"])
     check_sorted("functions.csv", rows)
+    # Spec 4: the XBE has 5,988 functions, so a much smaller export means the Ghidra analysis was incomplete.
     if len(rows) < 5000:
         fail(f"functions.csv: only {len(rows)} rows, expected more than 5000")
     for r in rows:
@@ -76,6 +87,11 @@ def check_functions(d):
             fail(f"functions.csv: {r['address']} has bad origin {r['origin']!r}")
         if not r["size"].isdigit() or int(r["size"]) <= 0:
             fail(f"functions.csv: {r['address']} has bad size {r['size']!r}")
+    # "FID_conflict:<name>" is Ghidra's Function ID analyzer marking an ambiguous library match; the
+    # exporter strips the marker before classifying (ExportSymbols.libraryOf, spec §12.1). These checks make
+    # sure that happened: a stripped name starting with "_" or "?" is a CRT name, and any other
+    # FID_conflict function may only be "xdk" when it sits in an XDK section (otherwise the name-prefix
+    # fallback "anything else -> XAPILIB" has misfiled it).
     for r in rows:
         name, addr = r["name"], r["address"]
         if name.startswith("FID_conflict:"):
@@ -88,26 +104,33 @@ def check_functions(d):
         elif GENERATED.match(name) and r["origin"] == "xdk":
             fail(f"functions.csv: {addr} generated name {name!r} must not be origin xdk")
     by_addr = {r["address"]: r for r in rows}
+    # Spot checks of functions Ghidra's XBE loader named from the XDK 4134 symbols (spec §4): a D3D8 function
+    # that takes its arguments in registers, the D3D frame-present call and DSOUND's creation entry point.
     expect(by_addr, "functions.csv", "0x0018E930", name="D3DDevice_SetRenderState_Simple", section="D3D", origin="xdk")
     expect(by_addr, "functions.csv", "0x00198F10", name="D3DDevice_Swap", origin="xdk")
     expect(by_addr, "functions.csv", "0x001A0D9C", name="DirectSoundCreate", origin="xdk")
+    # The XBE entry point (spec §4) is XAPI's startup routine and must exist as a function.
     if "0x00148023" not in by_addr:
         fail("functions.csv: no function at the XBE entry point 0x00148023")
 
 
-# slot -> (ordinal, name), decoded from the raw thunk table (spec §4).
+# slot -> (ordinal, name), decoded from the raw thunk table at 0x001C3F60 (spec §4; slot 0 = ordinal 187
+# NtClose is also the spec §12.1 acceptance criterion). They cover a function, a data export
+# (ExEventObjectType, 16) and the last slot.
 KERNEL_SPOT_CHECKS = {0: (187, "NtClose"), 1: (190, "NtCreateFile"), 15: (16, "ExEventObjectType"),
                       119: (95, "KeBugCheck")}
 
 
 def check_kernel_imports(d):
     rows = load(d, "kernel_imports.csv", ["slot", "thunk_address", "ordinal", "name"])
+    # Spec 4: the kernel thunk table has exactly 120 imports.
     if len(rows) != 120:
         fail(f"kernel_imports.csv: {len(rows)} rows, expected 120")
     seen = set()
     for i, r in enumerate(rows):
         if r["slot"] != str(i):
             fail(f"kernel_imports.csv: row {i} has slot {r['slot']}")
+        # Slots are consecutive 4-byte entries starting at the thunk table address 0x001C3F60 (spec §4).
         want = f"0x{0x001C3F60 + 4 * i:08X}"
         if r["thunk_address"] != want:
             fail(f"kernel_imports.csv: slot {i} thunk_address {r['thunk_address']}, expected {want}")
@@ -131,6 +154,8 @@ def check_fs_accesses(d):
     header = ["address", "length", "bytes", "disasm", "fs_offset", "function_address", "function", "class"]
     rows = load(d, "fs_accesses.csv", header)
     check_sorted("fs_accesses.csv", rows)
+    # class tib = fs:[0] (left alone), kpcr = other fixed offset (rewritten), dynamic = register-relative.
+    # bytes are the instruction's hex bytes, so they must be 2 hex digits per byte of `length`.
     tib = 0
     for r in rows:
         if r["class"] not in {"tib", "kpcr", "dynamic"}:
@@ -147,9 +172,17 @@ def check_fs_accesses(d):
         if r["function_address"] and not ADDR.match(r["function_address"]):
             fail(f"fs_accesses.csv: {r['address']} bad function_address")
         tib += r["class"] == "tib"
+    # Spec 4: about 1,000 fs: instructions, most of them fs:[0] SEH frame setup/teardown; far fewer tib
+    # rows means the instruction scan missed code.
     if tib < 800:
         fail(f"fs_accesses.csv: only {tib} tib rows, expected at least 800 (SEH frames)")
     by_addr = {r["address"]: r for r in rows}
+    # The CRT's TLS access sequence (spec §4: 0x17E3F8-0x17E42F) and XAPI's thread-id helper:
+    #   0x17E3F8  movzx eax, byte fs:[0x24]   (64 0F B6 05 24 00 00 00)  KPCR.Irql
+    #   0x17E40E  mov eax, fs:[0x28]          (64 A1 28 00 00 00)        Prcb.CurrentThread
+    #   0x17E41F  mov ecx, fs:[0x04]          (64 8B 0D 04 00 00 00)     NT_TIB.StackBase
+    #   0x147FA7  mov eax, fs:[0x28]          (64 A1 28 00 00 00)        XAPI's thread-id helper, which then
+    #                                                                    reads [CurrentThread + 0x12C]
     expect(by_addr, "fs_accesses.csv", "0x0017E3F8", length="8", bytes="640FB60524000000", fs_offset="0x00000024", **{"class": "kpcr"})
     expect(by_addr, "fs_accesses.csv", "0x0017E40E", length="6", bytes="64A128000000", fs_offset="0x00000028", **{"class": "kpcr"})
     expect(by_addr, "fs_accesses.csv", "0x0017E41F", length="7", bytes="648B0D04000000", fs_offset="0x00000004", **{"class": "kpcr"})
@@ -160,6 +193,7 @@ def check_header_refs(d):
     rows = load(d, "header_refs.csv", ["address", "function", "target", "ref_type"])
     check_sorted("header_refs.csv", rows, unique=False)
     for r in rows:
+        # Targets are in the XBE header page: base 0x10000 up to 0x10FFF (spec §6.1, 12.1).
         if not ADDR.match(r["target"]) or not (0x10000 <= int(r["target"], 16) <= 0x10FFF):
             fail(f"header_refs.csv: {r['address']} target {r['target']!r} outside the header page")
 
@@ -176,19 +210,26 @@ def check_xdk(d):
             fail(f"xdk.csv: {a} bad callconv {r['callconv']!r}")
         if r["redirect"] not in {"yes", "no"}:
             fail(f"xdk.csv: {a} bad redirect {r['redirect']!r}")
+        # The prologue covers whole instructions totalling at least the 5 bytes of a JMP rel32 (spec §12.1).
         if not re.fullmatch(r"(?:[0-9A-F]{2}){5,}", r["prologue"]):
             fail(f"xdk.csv: {a} prologue must be at least 5 hex bytes")
+        # The original CRT runs natively, so it is never redirected (spec §12.1).
         if r["library"] == "CRT" and r["redirect"] != "no":
             fail(f"xdk.csv: {a} is CRT but redirect={r['redirect']}")
         f = funcs.get(a)
         if f is None or f["origin"] not in {"xdk", "crt"}:
             fail(f"xdk.csv: {a} is not an xdk/crt function in functions.csv")
     by_addr = {r["address"]: r for r in rows}
+    # Same spot-check functions as in functions.csv. Swap and DirectSoundCreate are entry points the game
+    # calls, so they must be redirect=yes (spec §12.1: "every game-reachable XDK entry point").
     expect(by_addr, "xdk.csv", "0x0018E930", name="D3DDevice_SetRenderState_Simple", library="D3D8")
     expect(by_addr, "xdk.csv", "0x00198F10", name="D3DDevice_Swap", library="D3D8", redirect="yes")
     expect(by_addr, "xdk.csv", "0x001A0D9C", name="DirectSoundCreate", library="DSOUND", redirect="yes")
-    expect(by_addr, "xdk.csv", "0x00148023", redirect="no")   # the XBE entry must run unmodified (spec 6.2 step 7)
-    # Invariants of the host's 5-byte JMP patch (overrides must not break them).
+    # The XBE entry (XAPI startup) runs natively as the first guest code (spec §6.2 step 7), so patching it
+    # away would break boot. The thread start routine 0x00147FB4 is the other native root (AGENTS.md).
+    expect(by_addr, "xdk.csv", "0x00148023", redirect="no")
+    # Invariants of the host's 5-byte JMP patch (overrides must not break them): the function must be at
+    # least 5 bytes long, and no other function may start inside the 5 bytes being overwritten.
     starts = sorted(int(a, 16) for a in funcs)
     for a, r in by_addr.items():
         if r["redirect"] != "yes":
@@ -200,6 +241,7 @@ def check_xdk(d):
         for s in starts:
             if v < s < v + 5:
                 fail(f"xdk.csv: {a} is redirect=yes but another function starts at 0x{s:08X} inside its 5-byte patch")
+    # Every hand-written override must actually have taken effect in the generated xdk.csv.
     overrides = load(d, "redirect_overrides.csv", ["address", "redirect", "reason"])
     for o in overrides:
         r = by_addr.get(o["address"])
@@ -207,6 +249,8 @@ def check_xdk(d):
             fail(f"redirect_overrides.csv: {o['address']} override not reflected in xdk.csv")
     # Every kpcr fs: site the host will rewrite (i.e. not inside a redirect=yes function) must use a
     # form host/patch/fs_rewrite.cpp supports: A1/A3 moffs, or 8B/89/0FB6/0FB7 with modrm 00-reg-101, reg != ESP.
+    # In hex: prefix 64, then A1 | A3 | (8B | 89 | 0FB6 | 0FB7) followed by a modrm byte of mod=00, rm=101.
+    # The modrm values 05,0D,15,1D,2D,35,3D are reg = EAX,ECX,EDX,EBX,EBP,ESI,EDI; 25 (ESP) is excluded.
     supported = re.compile(r"^64(A1|A3|8B(05|0D|15|1D|2D|35|3D)|89(05|0D|15|1D|2D|35|3D)|0FB[67](05|0D|15|1D|2D|35|3D))")
     redirected = {a for a, r in by_addr.items() if r["redirect"] == "yes"}
     fs_header = ["address", "length", "bytes", "disasm", "fs_offset", "function_address", "function", "class"]
@@ -216,6 +260,7 @@ def check_xdk(d):
 
 
 def check_coverage(d):
+    # xdk_coverage.md is generated prose, not data; only its presence and title are checked.
     p = d / "xdk_coverage.md"
     if not p.exists():
         fail("xdk_coverage.md: missing")

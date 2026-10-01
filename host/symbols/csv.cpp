@@ -20,7 +20,7 @@ bool parse_csv(std::string_view t, CsvTable& out, std::string& err) {
     std::vector<std::string> rec;
     std::string field;
     bool in_quotes = false;
-    size_t line = 1;
+    size_t line = 1;  // only for error messages
     auto end_field = [&] {
         rec.push_back(std::move(field));
         field.clear();
@@ -33,6 +33,8 @@ bool parse_csv(std::string_view t, CsvTable& out, std::string& err) {
     for (size_t i = 0; i < t.size(); ++i) {
         const char c = t[i];
         if (in_quotes) {
+            // Inside quotes everything is literal (commas, CR, LF) except a quote: "" is an escaped quote,
+            // a single " ends the quoted section.
             if (c == '"') {
                 if (i + 1 < t.size() && t[i + 1] == '"') {
                     field.push_back('"');
@@ -45,6 +47,8 @@ bool parse_csv(std::string_view t, CsvTable& out, std::string& err) {
                 field.push_back(c);
             }
         } else if (c == '"') {
+            // A quote may only open a field. One in the middle of an unquoted field (ab"c) is malformed
+            // CSV, and silently accepting it would hide a corrupted export.
             if (!field.empty()) {
                 err = "line " + std::to_string(line) + ": quote inside an unquoted field";
                 return false;
@@ -65,6 +69,7 @@ bool parse_csv(std::string_view t, CsvTable& out, std::string& err) {
         err = "unterminated quoted field";
         return false;
     }
+    // A final record with no trailing newline still counts; a trailing newline alone adds no empty row.
     if (!field.empty() || !rec.empty()) end_record();
     if (records.empty()) {
         err = "empty CSV";
@@ -94,6 +99,8 @@ bool load_csv(const std::filesystem::path& path, CsvTable& out, std::string& err
 
 std::optional<uint32_t> parse_u32(std::string_view s) {
     int base = 10;
+    // std::from_chars does not accept a "0x" prefix itself, so strip it and switch to base 16.
+    // "0x" alone (size 2) is left as-is and then fails to parse as decimal.
     if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
         s.remove_prefix(2);
         base = 16;
@@ -109,6 +116,7 @@ bool parse_hex_bytes(std::string_view s, std::vector<uint8_t>& out) {
     out.clear();
     if (s.size() % 2 != 0) return false;
     for (size_t i = 0; i < s.size(); i += 2) {
+        // Parse exactly two digits at a time; "p != end" rejects a pair whose second character is not a hex digit, such as "1G".
         uint8_t b = 0;
         const auto [p, ec] = std::from_chars(s.data() + i, s.data() + i + 2, b, 16);
         if (ec != std::errc{} || p != s.data() + i + 2) return false;

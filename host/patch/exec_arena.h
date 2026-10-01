@@ -5,7 +5,9 @@
 
 namespace host::patch {
 
-// Bump allocator over RWX pages for generated stubs. Memory lives until the arena is destroyed.
+// Bump allocator over RWX pages for generated stubs (trap stubs, fs: stubs). Memory lives until the arena
+// is destroyed, so stub addresses patched into the XBE stay valid. It must be RWX because the stubs are
+// machine code written at run time.
 class ExecArena {
 public:
     ExecArena() = default;
@@ -23,6 +25,8 @@ private:
     size_t left_ = 0;
 };
 
+// Tells the CPU that [p, p+n) was just written as code. x86 keeps its instruction cache coherent on its
+// own, but the Windows API asks for this after generating code, so every patcher calls it.
 void flush_icache(const void* p, size_t n);
 
 }  // namespace host::patch

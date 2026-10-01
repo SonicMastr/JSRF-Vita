@@ -21,8 +21,13 @@ TEST_CASE("SymbolDb loads every symbols file and answers address queries") {
           "0x00148023,90,xapi__FUN_00148023,.text,xdk\n");
     write(dir / "xdk.csv",
           "address,name,library,callconv,redirect,prologue\n"
+          // Prologues are synthetic 5-byte sequences: A1 <abs32> = mov eax, [moffs32]; and
+          // 55 8B EC 83 EC = push ebp; mov ebp, esp; sub esp, ... (the imm8 byte is left out).
           "0x00148023,xapi__FUN_00148023,XAPILIB,unknown,no,A13C0C1E00\n"
           "0x00198F10,D3DDevice_Swap,D3D8,stdcall,yes,558BEC83EC\n");
+    // Row 1 is the real CRT site 0x17E40E: mov eax, fs:[0x28] (64 A1 + disp32), class kpcr, quoted
+    // disassembly containing a comma. Row 2 is register-relative: 64 8B 0C 85 00 00 00 00 =
+    // mov ecx, fs:[eax*4] (modrm 0C + SIB 85 = [eax*4 + disp32]), so no offset and no function: "dynamic".
     write(dir / "fs_accesses.csv",
           "address,length,bytes,disasm,fs_offset,function_address,function,class\n"
           "0x0017E40E,6,64A128000000,\"MOV EAX,FS:[0x28]\",0x00000028,0x0017E3F8,FUN_0017E3F8,kpcr\n"
@@ -47,11 +52,12 @@ TEST_CASE("SymbolDb loads every symbols file and answers address queries") {
     REQUIRE(db.kernel_imports().size() == 1);
     CHECK(db.kernel_imports()[0].ordinal == 187);
 
+    // xapi__FUN_00148023 covers [0x148023, 0x14807D): 90 bytes = 0x5A.
     CHECK(db.function_containing(0x00148023)->name == "xapi__FUN_00148023");
     CHECK(db.function_containing(0x00148064)->name == "xapi__FUN_00148023");
     CHECK(db.function_containing(0x0014807D) == nullptr);   // one past the end (0x148023 + 90)
     CHECK(db.function_containing(0x00010000) == nullptr);
-    CHECK(db.describe(0x00148064) == "xapi__FUN_00148023+0x41");
+    CHECK(db.describe(0x00148064) == "xapi__FUN_00148023+0x41");  // 0x148064 - 0x148023 = 0x41
     CHECK(db.describe(0x00011000) == "FUN_00011000");
     CHECK(db.describe(0x00200000) == "0x00200000");
 }

@@ -28,6 +28,7 @@ bool open_table(const std::filesystem::path& dir, const char* file, std::initial
     return true;
 }
 
+// Parses one numeric cell; names the file in the error so a bad row is easy to find.
 bool u32_field(const std::string& s, uint32_t& v, const char* file, std::string& err) {
     const auto p = parse_u32(s);
     if (!p) {
@@ -58,6 +59,7 @@ bool SymbolDb::load(const std::filesystem::path& dir, std::string& err) {
         f.origin = r[c[4]];
         functions_.push_back(std::move(f));
     }
+    // The export is already address-sorted, but function_containing() relies on it, so do not trust the file.
     std::sort(functions_.begin(), functions_.end(), [](auto& a, auto& b) { return a.address < b.address; });
 
     if (!open_table(dir, "xdk.csv", {"address", "name", "library", "callconv", "redirect", "prologue"}, t, c, err))
@@ -88,6 +90,8 @@ bool SymbolDb::load(const std::filesystem::path& dir, std::string& err) {
             err = "fs_accesses.csv: bad bytes at " + r[c[0]];
             return false;
         }
+        // Empty fs_offset (class "dynamic") and empty function_address (site outside any function) are
+        // legal; they keep the defaults -1 and 0.
         if (!r[c[3]].empty()) {
             uint32_t off = 0;
             if (!u32_field(r[c[3]], off, "fs_accesses.csv", err)) return false;
@@ -113,12 +117,15 @@ bool SymbolDb::load(const std::filesystem::path& dir, std::string& err) {
 }
 
 void SymbolDb::add_function(FunctionSym f) {
+    // upper_bound keeps the vector sorted: insert after every function whose address is <= f.address.
     auto it = std::upper_bound(functions_.begin(), functions_.end(), f.address,
                                [](uint32_t a, const FunctionSym& s) { return a < s.address; });
     functions_.insert(it, std::move(f));
 }
 
 const FunctionSym* SymbolDb::function_containing(uint32_t addr) const {
+    // upper_bound finds the first function starting after addr; the one before it is the only candidate
+    // that can contain addr. 64-bit sum so address + size cannot wrap.
     auto it = std::upper_bound(functions_.begin(), functions_.end(), addr,
                                [](uint32_t a, const FunctionSym& s) { return a < s.address; });
     if (it == functions_.begin()) return nullptr;
