@@ -4,21 +4,21 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <memory>
 #include <span>
+#include <utility>
+#include <vector>
 
 #include "loader/address_space.h"
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
 #include "log.h"
-#include "patch/exec_arena.h"
 #include "patch/redirect.h"
 #include "patch/trap.h"
 #include "runtime/crash.h"
 #include "runtime/fs_tls.h"
+#include "runtime/host_runtime.h"
 #include "runtime/xthread.h"
 #include "symbols/csv.h"
-#include "symbols/symbol_db.h"
 #include "util/file.h"
 #include "xbe/xbe.h"
 
@@ -33,14 +33,15 @@ constexpr UINT kTrapExitCode = 0x7A;               // spec §6.3 "a distinct cod
 constexpr uint32_t kMinEntryStack = 0x40000;
 
 // The trap handler is a plain function pointer (it is called from asm), so it reaches the symbol and trap
-// tables through these globals. boot() sets them before any guest code runs.
-const symbols::SymbolDb* g_syms = nullptr;
-const patch::TrapTable* g_traps = nullptr;
+// tables through this global. boot() sets it before any guest code runs. The runtime is never freed
+// (HostRuntime::create), so the pointer stays valid for the life of the process.
+const runtime::HostRuntime* g_runtime = nullptr;
 
 // Called by every trap stub (spec §6.3): log the trap, then stop the process. This is not a crash
 // context, so it uses the normal logger.
 void on_trap(uint32_t id, uint32_t return_address) {
-    log::write(log::Level::Error, "%s", patch::format_trap(g_traps->info(id), return_address, g_syms).c_str());
+    log::write(log::Level::Error, "%s",
+               patch::format_trap(g_runtime->traps().info(id), return_address, &g_runtime->symbols()).c_str());
     log::flush();
     if (IsDebuggerPresent()) __debugbreak();
     ExitProcess(kTrapExitCode);
@@ -51,7 +52,8 @@ std::string describe_cert(const xbe::Certificate& c) {
            std::to_string(c.region);
 }
 
-// Everything the entry thread needs; lives on boot()'s stack while boot() waits for the thread.
+// Everything the entry thread needs. Lives on boot()'s stack, which is enough: boot() waits for the thread
+// to finish. The runtime it points into is process-lifetime.
 struct EntryContext {
     const xbe::Image* img = nullptr;
     runtime::XboxThread* thread = nullptr;
@@ -90,11 +92,16 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
         return 1;
     };
 
-    // Step 2: read and parse the XBE.
+    // Everything the patched XBE points into lives in one process-lifetime runtime (see HostRuntime::create
+    // for why it is never freed), so boot() returning does not pull the stubs out from under guest code.
+    runtime::HostRuntime& rt = runtime::HostRuntime::create();
+    g_runtime = &rt;
+
+    // Step 2: read and parse the XBE. The runtime keeps the file bytes, the parsed image and a header copy.
     std::vector<uint8_t> file;
     if (!read_file(o.xbe, file, err)) return fail(err);
-    xbe::Image img;
-    if (!xbe::parse(file, img, err)) return fail("XBE: " + err);
+    if (!rt.load_xbe(std::move(file), err)) return fail("XBE: " + err);
+    const xbe::Image& img = rt.image();
     const std::string cert = describe_cert(img.cert);
     log::write(log::Level::Info, "XBE %s: %s, entry %s, kernel thunks %s%s", o.xbe.string().c_str(), cert.c_str(),
                symbols::hex8(img.entry_point).c_str(), symbols::hex8(img.kernel_thunk_address).c_str(),
@@ -106,7 +113,7 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     }
 
     // Step 4: load symbols. Step 5: confirm the OS loader reserved the XBE range for us (spec §6.1).
-    symbols::SymbolDb syms;
+    symbols::SymbolDb& syms = rt.symbols();
     if (!syms.load(o.symbols, err)) return fail("symbols: " + err);
     if (!loader::check_layout(reservation_start, reservation_end, err)) return fail("address-space layout: " + err);
 
@@ -116,10 +123,6 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
 
     // All trap stubs are created, and the trap handler is set, before the entry thread starts: trap.h
     // says make_stub / set_trap_handler are not thread-safe against concurrent traps.
-    patch::ExecArena arena;
-    patch::TrapTable traps(arena);
-    g_syms = &syms;
-    g_traps = &traps;
     patch::set_trap_handler(&on_trap);
 
     // Steps 7-9: patch the code. fs: rewrites run first, then XDK redirects, then kernel thunks.
@@ -133,15 +136,16 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     //    reported loudly instead of silently corrupting code.
     //  - The kernel-thunk pass is not order-sensitive: it rewrites entries of the thunk data table
     //    (spec §4: 0x001C3F60), which no code patch overlaps.
+    //  - Both code passes record the bytes they overwrite in the runtime's patch log (spec §12.2 item 5).
     const auto redirected = patch::redirect_targets(syms.xdk());
     size_t fs_sites = 0;
-    if (!patch::apply_fs_rewrites(syms.fs_accesses(), redirected, mem, arena, runtime::fake_kpcr_tls_slot(), fs_sites,
-                                  err))
+    if (!patch::apply_fs_rewrites(syms.fs_accesses(), redirected, mem, rt.arena(), runtime::fake_kpcr_tls_slot(),
+                                  fs_sites, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
-    if (!patch::apply_xdk_redirects(syms.xdk(), mem, traps, err)) return fail(err + " (" + cert + ")");
-    loader::KernelData kernel_data;
+    if (!patch::apply_xdk_redirects(syms.xdk(), mem, rt.traps(), err, &rt.patch_log()))
+        return fail(err + " (" + cert + ")");
     size_t kernel_imports = 0;
-    if (!loader::patch_kernel_thunks(mem, img.kernel_thunk_address, traps, kernel_data, kernel_imports, err))
+    if (!loader::patch_kernel_thunks(mem, img.kernel_thunk_address, rt.traps(), rt.kernel_data(), kernel_imports, err))
         return fail(err + " (" + cert + ")");
     log::write(log::Level::Info, "patched %zu fs: sites, %zu XDK functions, %zu kernel imports", fs_sites,
                redirected.size(), kernel_imports);
@@ -150,9 +154,8 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     runtime::install_crash_handler(&syms, o.log_file.parent_path() / "jsrf-crash.dmp");
 
     // Step 11: run the original entry point on its own thread (spec §6.2 step 7). The XboxThread is
-    // self-referential and must keep a fixed address, hence the heap allocation.
-    auto thread = std::make_unique<runtime::XboxThread>();
-    EntryContext ctx{&img, thread.get(), {}};
+    // self-referential and must keep a fixed address; it lives in the runtime, which is never moved.
+    EntryContext ctx{&img, &rt.entry_thread(), {}};
     const uint32_t stack = std::max(img.stack_size, kMinEntryStack);
     HANDLE h = CreateThread(nullptr, stack, &entry_thread, &ctx, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (!h) return fail("CreateThread for the XBE entry point failed");

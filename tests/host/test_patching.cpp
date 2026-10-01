@@ -70,8 +70,13 @@ TEST_CASE("apply_xdk_redirects verifies prologues and jumps into traps") {
     };
     CHECK(patch::redirect_targets(xdk) == std::set<uint32_t>{va});
     std::string err;
-    REQUIRE_MESSAGE(patch::apply_xdk_redirects(xdk, span, traps, err), err);
+    std::vector<patch::PatchRecord> log;
+    REQUIRE_MESSAGE(patch::apply_xdk_redirects(xdk, span, traps, err, &log), err);
     CHECK(code[0] == 0xE9);
+    // The patch log keeps the 5 bytes the JMP overwrote (spec §12.2 item 5), so the patch could be undone.
+    REQUIRE(log.size() == 1);
+    CHECK(log[0].address == va);
+    CHECK(log[0].original == std::vector<uint8_t>(prologue, prologue + 5));
     REQUIRE(traps.size() == 1);
     CHECK(traps.info(0).name == "D3DDevice_Swap");
     CHECK(traps.info(0).value == va);
@@ -83,8 +88,9 @@ TEST_CASE("apply_xdk_redirects verifies prologues and jumps into traps") {
     patch::set_trap_handler(nullptr);
 
     // A second pass sees E9 instead of the prologue and must refuse.
-    CHECK_FALSE(patch::apply_xdk_redirects(xdk, span, traps, err));
+    CHECK_FALSE(patch::apply_xdk_redirects(xdk, span, traps, err, &log));
     CHECK(err.find("prologue mismatch") != std::string::npos);
+    CHECK(log.size() == 1);   // the refused pass logged nothing new
 }
 
 TEST_CASE("apply_fs_rewrites rewrites kpcr sites, skips tib and redirected, rejects stray dynamic") {
@@ -115,8 +121,14 @@ TEST_CASE("apply_fs_rewrites rewrites kpcr sites, skips tib and redirected, reje
     const std::set<uint32_t> redirected = {va + 0x20};
     size_t n = 0;
     std::string err;
-    REQUIRE_MESSAGE(patch::apply_fs_rewrites(sites, redirected, span, arena, runtime::fake_kpcr_tls_slot(), n, err), err);
+    std::vector<patch::PatchRecord> log;
+    REQUIRE_MESSAGE(
+        patch::apply_fs_rewrites(sites, redirected, span, arena, runtime::fake_kpcr_tls_slot(), n, err, &log), err);
     CHECK(n == 1);
+    // Only the rewritten site is logged, with its original 6 instruction bytes (spec §12.2 item 5).
+    REQUIRE(log.size() == 1);
+    CHECK(log[0].address == va);
+    CHECK(log[0].original == std::vector<uint8_t>(load28, load28 + 6));
     CHECK(code[0x00] == 0xE8);                          // rewritten
     CHECK(std::memcmp(code + 0x10, push0, 7) == 0);     // tib: untouched
     CHECK(std::memcmp(code + 0x20, load28, 7) == 0);    // redirected function: untouched

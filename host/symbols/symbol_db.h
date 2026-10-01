@@ -48,7 +48,9 @@ public:
     bool load(const std::filesystem::path& dir, std::string& err);
     // Inserts a function, keeping functions() sorted by address.
     void add_function(FunctionSym f);
-    // The function whose [address, address + size) contains addr, or nullptr.
+    // The latest-starting function whose [address, address + size) covers addr, or nullptr. Extents can
+    // nest or overlap (7 cases in the real data), and only the latest-starting candidate is checked, so an
+    // address in the tail of an outer function, past the end of an inner one, returns nullptr.
     const FunctionSym* function_containing(uint32_t addr) const;
     // "name" at a function start, "name+0x41" inside one, otherwise "0x%08X".
     std::string describe(uint32_t addr) const;

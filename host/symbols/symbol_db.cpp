@@ -100,6 +100,13 @@ bool SymbolDb::load(const std::filesystem::path& dir, std::string& err) {
         if (!r[c[4]].empty() && !u32_field(r[c[4]], a.function_address, "fs_accesses.csv", err)) return false;
         a.function = r[c[5]];
         a.cls = r[c[6]];
+        // apply_fs_rewrites treats every class other than tib and dynamic as kpcr, so a typo here would
+        // silently turn into a rewrite. Reject anything but the three classes the exporter writes.
+        if (a.cls != "tib" && a.cls != "kpcr" && a.cls != "dynamic") {
+            err = "fs_accesses.csv: unknown class '" + a.cls + "' at " + r[c[0]] +
+                  " (expected tib, kpcr or dynamic)";
+            return false;
+        }
         fs_.push_back(std::move(a));
     }
 

@@ -44,8 +44,9 @@ bool init_xbox_thread(XboxThread& t, const xbe::Tls* tls, std::span<const uint8_
     t.tls_block.assign(size, 0);
     std::copy_n(tls_template.begin(), std::min<size_t>(tls_template.size(), size), t.tls_block.begin());
     if (tls) {
-        // The CRT (0x17E3F8) loads the block with "mov eax, fs:[4]; mov eax, [eax + tls_index*4]". StackBase
-        // points one past slots[], so the negative tls_index (-5 in JSRF) selects slots[64 + tls_index].
+        // The CRT (0x17E3F8) finds the block with "mov ecx, fs:[4]; mov edi, [ecx + eax*4]; add edi, 8", where
+        // eax = [_tls_index]. StackBase points one past slots[], so the negative tls_index (-5 in JSRF)
+        // selects slots[64 + tls_index].
         t.slots[64 + tls_index] = addr(t.tls_block.data());
     }
 

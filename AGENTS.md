@@ -64,9 +64,9 @@ Always build through the script. It enters the Visual Studio developer shell for
 
 ## Opening in an IDE
 
-Visual Studio 2022 and CLion both read `CMakePresets.json` directly, so there is no `.sln` to generate. Never commit IDE state (`.vs/`, `.idea/`, `CMakeUserPresets.json`); all three are in `.gitignore`.
+Visual Studio 2022 and CLion both read `CMakePresets.json` directly, so there is no `.sln` to generate. Never commit IDE state (`.vs/`, `.idea/`, `CMakeUserPresets.json`); all four (including `cmake-build-*/`) are in `.gitignore`.
 
-Each configure preset carries `architecture` and `toolset` fields with `"strategy": "external"`. They tell the IDE which compiler environment to set up (x86 target, 64-bit host tools), because an IDE does not enter the developer shell the way `scripts/build.ps1` does. Without them Visual Studio opens an x64 environment and the root `CMakeLists.txt` arch guard rejects `win-x86-*` ("preset expects x86 but the compiler targets x64"). `external` means CMake itself ignores both fields, so command-line builds through `build.ps1` behave exactly as before. The `microsoft.com/VisualStudioSettings/CMake/1.0` vendor block just tells Visual Studio the presets are for a Windows host.
+Each configure preset carries `architecture` and `toolset` fields with `"strategy": "external"`. They tell the IDE which compiler environment to set up (x86 target, 64-bit host tools), because an IDE does not enter the developer shell the way `scripts/build.ps1` does. Without them Visual Studio opens an x64 environment and the root `CMakeLists.txt` arch guard rejects `win-x86-*` ("preset expects x86 but the compiler targets x64"). `external` means CMake itself ignores both fields, so command-line builds through `build.ps1` behave exactly as before. The `microsoft.com/VisualStudioSettings/CMake/1.0` vendor block only keeps Visual Studio from hiding the presets when a WSL or remote target is selected.
 
 **Visual Studio 2022**
 1. File → Open → Folder… and pick the repo root.

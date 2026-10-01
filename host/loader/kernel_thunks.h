@@ -10,7 +10,8 @@
 
 namespace host::loader {
 
-// Zeroed storage for kernel data exports (KeTickCount, XboxHardwareInfo, ...). Must outlive the game.
+// Zeroed storage for kernel data exports (KeTickCount, XboxHardwareInfo, ...). Must outlive the game:
+// HostRuntime owns the instance and never frees it.
 struct KernelData {
     std::vector<std::unique_ptr<uint8_t[]>> blocks;
 };

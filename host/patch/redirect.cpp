@@ -34,12 +34,13 @@ std::set<uint32_t> redirect_targets(const std::vector<symbols::XdkSym>& xdk) {
 }
 
 bool apply_fs_rewrites(const std::vector<symbols::FsAccess>& sites, const std::set<uint32_t>& redirected,
-                       loader::VaSpan mem, ExecArena& arena, uint32_t tls_slot, size_t& rewritten, std::string& err) {
+                       loader::VaSpan mem, ExecArena& arena, uint32_t tls_slot, size_t& rewritten, std::string& err,
+                       std::vector<PatchRecord>* log) {
     rewritten = 0;
     std::string dynamic;
     for (const auto& s : sites) {
-        // tib sites (fs:[0] exception chain, fs:[4] stack base, ...) are served by the real Windows
-        // TEB and need no rewrite. Sites inside redirected functions disappear behind the JMP that
+        // tib sites (fs:[0], the SEH exception chain, which sits at the same offset in the Xbox KPCR and the
+        // Windows TEB) need no rewrite. Sites inside redirected functions disappear behind the JMP that
         // apply_xdk_redirects writes, so rewriting them would just clobber bytes that pass owns.
         // function_address 0 (site outside any function) is never in `redirected`.
         if (s.cls == "tib" || redirected.count(s.function_address)) continue;
@@ -61,6 +62,8 @@ bool apply_fs_rewrites(const std::vector<symbols::FsAccess>& sites, const std::s
             return false;
         }
         if (!rewrite_fs_site(p, s.length, arena, tls_slot, err)) return false;
+        // The bytes were verified equal to s.bytes above, so the CSV copy is the original instruction.
+        if (log) log->push_back({s.address, s.bytes});
         ++rewritten;
     }
     if (!dynamic.empty()) {
@@ -71,7 +74,7 @@ bool apply_fs_rewrites(const std::vector<symbols::FsAccess>& sites, const std::s
 }
 
 bool apply_xdk_redirects(const std::vector<symbols::XdkSym>& xdk, loader::VaSpan mem, TrapTable& traps,
-                         std::string& err) {
+                         std::string& err, std::vector<PatchRecord>* log) {
     for (const auto& x : xdk) {
         if (!x.redirect) continue;
         uint8_t* p = mem.ptr(x.address, uint32_t(x.prologue.size()));
@@ -89,6 +92,8 @@ bool apply_xdk_redirects(const std::vector<symbols::XdkSym>& xdk, loader::VaSpan
         // as the original function would have seen them (see TrapHandler's "called from" in trap.h).
         const uint32_t stub = traps.make_stub({TrapKind::Xdk, x.name, x.address});
         const auto jmp = encode_rel32(kOpJmpRel32, uintptr_t(p), stub);
+        // Only the JMP's 5 bytes are overwritten, so only those need backing up (the prologue was just verified).
+        if (log) log->push_back({x.address, std::vector<uint8_t>(p, p + jmp.size())});
         write_with_nops(p, jmp, jmp.size());
         flush_icache(p, jmp.size());
     }

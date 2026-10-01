@@ -92,7 +92,8 @@ LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
     write_minidump(ep);
     // No log::flush() here: it locks the logger mutex, which the crashing thread may already own (a fault
     // inside log::write), or which a parked second crashing thread may own - either way it would throw or
-    // hang. write_crash writes straight to the OS handles, so there is nothing left to flush.
+    // hang. write_crash writes straight to the OS handles, so the crash lines above are on disk. Earlier
+    // buffered log lines may be lost (see log::write_crash).
     // EXCEPTION_EXECUTE_HANDLER makes the process terminate with the exception code as its exit code,
     // which is distinct from the 0x7A exit code used for traps.
     return EXCEPTION_EXECUTE_HANDLER;

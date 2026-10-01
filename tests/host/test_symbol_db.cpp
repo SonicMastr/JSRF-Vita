@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 #include <xkrnl/exports.h>
 #include "symbols/symbol_db.h"
@@ -8,7 +9,7 @@
 using namespace host::symbols;
 namespace fs = std::filesystem;
 
-static void write(const fs::path& p, const char* text) {
+static void write(const fs::path& p, const std::string& text) {
     std::ofstream(p, std::ios::binary) << text;
 }
 
@@ -68,6 +69,31 @@ TEST_CASE("SymbolDb::load reports a missing file") {
     std::string err;
     CHECK_FALSE(db.load(fs::temp_directory_path() / "jsrf_no_such_dir", err));
     CHECK(err.find("functions.csv") != std::string::npos);
+}
+
+TEST_CASE("SymbolDb::load rejects an unknown fs: access class") {
+    const fs::path dir = fs::temp_directory_path() / "jsrf_symdb_badclass_test";
+    fs::create_directories(dir);
+    write(dir / "functions.csv", "address,size,name,section,origin\n");
+    write(dir / "xdk.csv", "address,name,library,callconv,redirect,prologue\n");
+    write(dir / "kernel_imports.csv", "slot,thunk_address,ordinal,name\n");
+    // 64 A1 28 00 00 00 = mov eax, fs:[0x28]; "kmpcr" is a typo of "kpcr" that apply_fs_rewrites would
+    // otherwise treat as kpcr by default.
+    const std::string header = "address,length,bytes,disasm,fs_offset,function_address,function,class\n";
+    const std::string row_prefix = "0x0017E40E,6,64A128000000,x,0x00000028,0x0017E3F8,FUN_0017E3F8,";
+    write(dir / "fs_accesses.csv", header + row_prefix + "kmpcr\n");
+    SymbolDb db;
+    std::string err;
+    CHECK_FALSE(db.load(dir, err));
+    CHECK(err.find("0x0017E40E") != std::string::npos);
+    CHECK(err.find("kmpcr") != std::string::npos);
+
+    // The three real classes load fine.
+    for (const char* cls : {"tib", "kpcr", "dynamic"}) {
+        write(dir / "fs_accesses.csv", header + row_prefix + cls + "\n");
+        CHECK_MESSAGE(db.load(dir, err), cls, ": ", err);
+    }
+    fs::remove_all(dir);
 }
 
 TEST_CASE("committed symbols/kernel_imports.csv agrees with the xkrnl export table") {

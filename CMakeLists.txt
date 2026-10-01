@@ -17,7 +17,7 @@ if(JSRF_EXPECT_ARCH STREQUAL "x64" AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "preset expects x64 but the compiler targets x86 (wrong developer shell?)")
 endif()
 
-# jsrf.exe's fixed layout depends on no incremental-link thunks anywhere (spec §6.1, 12.2): incremental
+# jsrf.exe's fixed layout depends on no incremental-link thunks anywhere (spec §6.1, §12.2): incremental
 # linking puts an incremental-link thunk table at the start of .text, which would push the .text$00xbe
 # reservation array off VA 0x11000 (spec §12.2).
 set(CMAKE_EXE_LINKER_FLAGS_DEBUG "/DEBUG /INCREMENTAL:NO")
