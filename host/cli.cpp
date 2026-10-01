@@ -1,0 +1,58 @@
+#include "cli.h"
+
+#include <windows.h>
+
+#include <string_view>
+
+namespace host {
+
+const char* const kUsage =
+    "usage: jsrf --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>]\n"
+    "       jsrf --check-layout\n";
+
+std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
+    Options o;
+    bool have_data = false;
+    // Defaults that live next to the executable.
+    o.userdata = exe_dir / "userdata";
+    o.log_file = exe_dir / "jsrf.log";
+    o.symbols = exe_dir / "symbols";
+    for (int i = 1; i < argc; ++i) {  // argv[0] is the program name
+        const std::string_view a = argv[i];
+        if (a == "--check-layout") {
+            o.check_layout = true;
+            continue;
+        }
+        // Every remaining flag takes one value; pick which field that value goes into.
+        std::filesystem::path* target = nullptr;
+        if (a == "--xbe") target = &o.xbe;
+        else if (a == "--data") target = &o.data, have_data = true;
+        else if (a == "--userdata") target = &o.userdata;
+        else if (a == "--log") target = &o.log_file;
+        else if (a == "--symbols") target = &o.symbols;
+        if (!target) {
+            err = "unknown argument " + std::string(a);
+            return std::nullopt;
+        }
+        if (i + 1 >= argc) {
+            err = std::string(a) + " needs a value";
+            return std::nullopt;
+        }
+        *target = argv[++i];
+    }
+    if (!o.check_layout && o.xbe.empty()) {
+        err = "--xbe is required";
+        return std::nullopt;
+    }
+    // The game media normally sits beside default.xbe, so --data defaults to the XBE folder.
+    if (!have_data) o.data = o.xbe.parent_path();
+    return o;
+}
+
+std::filesystem::path exe_dir() {
+    wchar_t buf[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    return std::filesystem::path(std::wstring(buf, n)).parent_path();
+}
+
+}  // namespace host
