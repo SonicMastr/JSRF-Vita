@@ -5,17 +5,22 @@
 // @category JSRF
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.address.AddressIterator;
+import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.symbol.ExternalReference;
 import ghidra.program.model.symbol.Reference;
+import ghidra.program.model.symbol.ReferenceManager;
 import ghidra.program.model.symbol.Symbol;
 import java.io.File;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
@@ -26,6 +31,11 @@ public class ExportSymbols extends GhidraScript {
 
     private File outDir;
 
+    /** {instructionAddress, functionAddressOr0} of every class=dynamic fs: site (read by the coverage report). */
+    final List<long[]> dynamicFsSites = new ArrayList<>();
+    /** header_refs.csv rows whose ref_type is READ or WRITE (read by the coverage report). */
+    final List<String> headerReadWriteRows = new ArrayList<>();
+
     @Override
     public void run() throws Exception {
         String[] args = getScriptArgs();
@@ -34,6 +44,8 @@ public class ExportSymbols extends GhidraScript {
         outDir.mkdirs();
         exportFunctions();
         exportKernelImports();
+        exportFsAccesses();
+        exportHeaderRefs();
         println("JSRF symbols exported to " + outDir);
     }
 
@@ -154,5 +166,102 @@ public class ExportSymbols extends GhidraScript {
                     Long.toString(v & 0x7FFFFFFFL), q(kernelImportName(a))));
         }
         writeCsv("kernel_imports.csv", "slot,thunk_address,ordinal,name", rows);
+    }
+
+    // ---- fs_accesses.csv --------------------------------------------------
+
+    static boolean isPrefix(int x) {
+        return x == 0x26 || x == 0x2E || x == 0x36 || x == 0x3E || x == 0x64 || x == 0x65
+                || x == 0x66 || x == 0x67 || x == 0xF0 || x == 0xF2 || x == 0xF3;
+    }
+
+    static long le32(byte[] b, int i) {
+        if (i + 4 > b.length) return -1;
+        return (b[i] & 0xFFL) | (b[i + 1] & 0xFFL) << 8 | (b[i + 2] & 0xFFL) << 16 | (b[i + 3] & 0xFFL) << 24;
+    }
+
+    static String hexBytes(byte[] b) {
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format("%02X", x & 0xFF));
+        return sb.toString();
+    }
+
+    /**
+     * For an instruction with an FS segment prefix, returns {disp32} for an absolute fs:[disp32] operand
+     * or {-1} for register-relative addressing. Returns null when there is no FS prefix.
+     */
+    static long[] decodeFs(byte[] b) {
+        int i = 0;
+        boolean fs = false;
+        while (i < b.length && isPrefix(b[i] & 0xFF)) {
+            if ((b[i] & 0xFF) == 0x64) fs = true;
+            i++;
+        }
+        if (!fs || i >= b.length) return null;
+        int op = b[i++] & 0xFF;
+        if (op == 0x0F) {
+            if (i >= b.length) return null;
+            op = 0x0F00 | (b[i++] & 0xFF);
+        }
+        if (op >= 0xA0 && op <= 0xA3) return new long[] { le32(b, i) };   // moffs32 forms
+        if (i >= b.length) return null;
+        int modrm = b[i] & 0xFF;
+        if ((modrm >> 6) == 0 && (modrm & 7) == 5) return new long[] { le32(b, i + 1) };
+        return new long[] { -1 };
+    }
+
+    void exportFsAccesses() throws Exception {
+        List<String> rows = new ArrayList<>();
+        for (Instruction ins : currentProgram.getListing().getInstructions(true)) {
+            byte[] b = ins.getBytes();
+            long[] fs = decodeFs(b);
+            if (fs == null) continue;
+            long disp = fs[0];
+            String cls = disp < 0 ? "dynamic" : (disp == 0 ? "tib" : "kpcr");
+            Function f = getFunctionContaining(ins.getAddress());
+            long fAddr = f == null ? 0 : f.getEntryPoint().getOffset();
+            if (cls.equals("dynamic")) dynamicFsSites.add(new long[] { ins.getAddress().getOffset(), fAddr });
+            rows.add(String.join(",", hex8(ins.getAddress().getOffset()), Integer.toString(b.length), hexBytes(b),
+                    q(ins.toString()), disp < 0 ? "" : hex8(disp), f == null ? "" : hex8(fAddr),
+                    f == null ? "" : q(f.getName()), cls));
+        }
+        writeCsv("fs_accesses.csv", "address,length,bytes,disasm,fs_offset,function_address,function,class", rows);
+    }
+
+    // ---- header_refs.csv --------------------------------------------------
+
+    record HeaderRef(long from, long to, String row, boolean readWrite) {}
+
+    void exportHeaderRefs() throws Exception {
+        long base = currentProgram.getImageBase().getOffset();
+        AddressSet page = new AddressSet(toAddr(base), toAddr(base + 0xFFF));
+        ReferenceManager rm = currentProgram.getReferenceManager();
+        List<HeaderRef> refs = new ArrayList<>();
+        AddressIterator it = rm.getReferenceDestinationIterator(page, true);
+        while (it.hasNext()) {
+            Address to = it.next();
+            for (Reference r : getReferencesTo(to)) {
+                Address from = r.getFromAddress();
+                Function f = getFunctionContaining(from);
+                if (f != null) {
+                    String lib = libraryOf(f);
+                    if (lib != null && !lib.equals("CRT")) continue;   // XDK code is replaced
+                } else if (XDK_SECTIONS.contains(sectionOf(from))) {
+                    continue;
+                }
+                String type = r.getReferenceType().getName();
+                String row = String.join(",", hex8(from.getOffset()), f == null ? "" : q(f.getName()),
+                        hex8(to.getOffset()), type);
+                refs.add(new HeaderRef(from.getOffset(), to.getOffset(), row,
+                        type.equals("READ") || type.equals("WRITE")));
+            }
+        }
+        refs.sort(Comparator.comparingLong(HeaderRef::from).thenComparingLong(HeaderRef::to));
+        List<String> rows = new ArrayList<>();
+        for (HeaderRef h : refs) {
+            rows.add(h.row());
+            if (h.readWrite()) headerReadWriteRows.add(h.row());
+        }
+        writeCsv("header_refs.csv", "address,function,target,ref_type", rows);
     }
 }

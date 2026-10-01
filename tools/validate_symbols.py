@@ -127,7 +127,44 @@ def check_kernel_imports(d):
                 fail(f"kernel_imports.csv: slot {slot} is {r['ordinal']} {r['name']!r}, expected {ordinal} {name}")
 
 
-CHECKS = [check_functions, check_kernel_imports]
+def check_fs_accesses(d):
+    header = ["address", "length", "bytes", "disasm", "fs_offset", "function_address", "function", "class"]
+    rows = load(d, "fs_accesses.csv", header)
+    check_sorted("fs_accesses.csv", rows)
+    tib = 0
+    for r in rows:
+        if r["class"] not in {"tib", "kpcr", "dynamic"}:
+            fail(f"fs_accesses.csv: {r['address']} bad class {r['class']!r}")
+        if not re.fullmatch(r"[0-9A-F]+", r["bytes"]) or len(r["bytes"]) != 2 * int(r["length"]):
+            fail(f"fs_accesses.csv: {r['address']} bytes/length mismatch")
+        if r["class"] == "dynamic":
+            if r["fs_offset"] != "":
+                fail(f"fs_accesses.csv: {r['address']} dynamic row must have empty fs_offset")
+        elif not ADDR.match(r["fs_offset"]):
+            fail(f"fs_accesses.csv: {r['address']} bad fs_offset {r['fs_offset']!r}")
+        elif (r["fs_offset"] == "0x00000000") != (r["class"] == "tib"):
+            fail(f"fs_accesses.csv: {r['address']} class {r['class']} does not match offset {r['fs_offset']}")
+        if r["function_address"] and not ADDR.match(r["function_address"]):
+            fail(f"fs_accesses.csv: {r['address']} bad function_address")
+        tib += r["class"] == "tib"
+    if tib < 800:
+        fail(f"fs_accesses.csv: only {tib} tib rows, expected at least 800 (SEH frames)")
+    by_addr = {r["address"]: r for r in rows}
+    expect(by_addr, "fs_accesses.csv", "0x0017E3F8", length="8", bytes="640FB60524000000", fs_offset="0x00000024", **{"class": "kpcr"})
+    expect(by_addr, "fs_accesses.csv", "0x0017E40E", length="6", bytes="64A128000000", fs_offset="0x00000028", **{"class": "kpcr"})
+    expect(by_addr, "fs_accesses.csv", "0x0017E41F", length="7", bytes="648B0D04000000", fs_offset="0x00000004", **{"class": "kpcr"})
+    expect(by_addr, "fs_accesses.csv", "0x00147FA7", fs_offset="0x00000028", **{"class": "kpcr"})
+
+
+def check_header_refs(d):
+    rows = load(d, "header_refs.csv", ["address", "function", "target", "ref_type"])
+    check_sorted("header_refs.csv", rows, unique=False)
+    for r in rows:
+        if not ADDR.match(r["target"]) or not (0x10000 <= int(r["target"], 16) <= 0x10FFF):
+            fail(f"header_refs.csv: {r['address']} target {r['target']!r} outside the header page")
+
+
+CHECKS = [check_functions, check_kernel_imports, check_fs_accesses, check_header_refs]
 
 
 def main():
