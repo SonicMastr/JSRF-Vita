@@ -1,0 +1,18 @@
+# Game binaries and assets are never committed (user-supplied at runtime)
+*.xbe
+*.iso
+*.xiso
+/media/
+/Media/
+/userdata/
+
+# Build output
+/build/
+/out/
+*.log
+*.dmp
+
+# Editor/IDE
+.vs/
+.vscode/
+*.user

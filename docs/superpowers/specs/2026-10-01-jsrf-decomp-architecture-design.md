@@ -1,0 +1,479 @@
+# JSRF Native Port — Architecture & First Sub-Project (M0 + M1) Design
+
+- **Date:** 2026-10-01
+- **Status:** Draft for review
+- **Scope:** Umbrella architecture for the whole project, plus the detailed design of the first sub-project (M0 Foundation & Ghidra prep + M1 Host boots to first trap). Every later milestone gets its own spec → plan → implementation cycle.
+
+---
+
+## 1. Summary
+
+We are porting *Jet Set Radio Future* (Xbox, NTSC-U, XDK 4134) to run natively on Windows, with a path to other platforms (GLES 2.0-class devices and a native PS Vita/GXM backend later).
+
+The approach is an **incremental hybrid**. A 32-bit Windows host loads the original XBE at its original addresses and runs the original x86 code natively. Its kernel imports and the statically linked XDK libraries (D3D8, DSOUND, XAPILIB, XGRAPHC) are redirected to our own platform-agnostic reimplementations. Game functions are then replaced one by one with decompiled, readable C++. Each replacement is verified against the original code, which is still resident in memory, through **differential testing**: per-function A/B comparison, and whole-game lockstep input replay with automatic bisection.
+
+The end state is a clean, functionally equivalent C++ source port. It does **not** byte-match the original. Once 100% of the game code is replaced, the hybrid host is no longer needed, and the same libraries and game code build for x64 and for non-x86 platforms.
+
+## 2. Goals and non-goals
+
+**Goals**
+- G1. The game runs natively on Windows (x86 hybrid first).
+- G2. Abstraction libraries for xboxkrnl, XAPILIB, D3D8, XGRAPHC and DSOUND that are platform-agnostic and reusable, with SDL3 as the first platform backend.
+- G3. A minimal render hardware interface (RHI) whose core maps onto GLES 2.0, GXM and SDL3 GPU.
+- G4. Readable, functionally equivalent C++ for all game code, with each function verified against the original.
+- G5. Something runs at every milestone, so progress is observable and testable.
+
+**Non-goals**
+- Byte-matching (MSVC 7.0) decompilation.
+- Low-level emulation of NV2A, MCPX or the Xbox hardware. We reimplement at the API level (HLE).
+- Running other Xbox titles. Library coverage is driven by what JSRF uses. Generality is welcome but never required.
+- Shipping any game binaries or assets. The user supplies their own `default.xbe` and extracted disc contents.
+- Online/Xbox Live features. JSRF has none.
+
+## 3. Key decisions
+
+| # | Decision | Rationale |
+|---|---|---|
+| D1 | **Clean functional port, not byte-matching** | Fastest path to native and easiest to port. Byte-matching only proves the Xbox build. Float, undefined-behavior and timing drift come back when compiling for a new platform anyway. |
+| D2 | **Incremental hybrid host** (original x86 runs natively in a 32-bit Windows process) | The game runs before any game code is decompiled. Every decompiled function is tested in the real game. Same approach as re3/reVC. |
+| D3 | **Differential testing** (A/B per function plus lockstep replay with auto-bisect) | Provides confidence comparable to byte-matching, but on behavior, without the matching cost. |
+| D4 | **HLE at the XDK API boundary** | Replace D3D8, DSOUND, XAPI and XGRAPHC wholesale at their public functions. The kernel internals those libraries used (IRQL, DPCs, interrupts, PCI, GPU instance memory) become unreachable. |
+| D5 | **Minimal RHI with lowest-common-denominator features (GLES 2.0 / GXM / SDL3 GPU), extras gated by `Caps`** | The user plans a native GXM backend. An Xbox-era renderer needs nothing more than that. |
+| D6 | **SDL3 first**: SDL3 GPU for the first RHI backend; SDL3 for window, input, audio out and threads | Portable from day one, and matches the user's request. |
+| D7 | **Shaders translated offline into precompiled packs** (with a dev-only runtime fallback) | GXM wants precompiled shaders. JSRF's shaders are a finite set stored in the XBE and media. |
+| D8 | **C++17 for libs and game code; C++20 allowed in host and tools only** | Keeps the code that will go to Vita on conservative compilers. |
+
+## 4. Facts about the binary (verified in Ghidra, 2026-10-01)
+
+Program `/JSRF.XBOX` → `default.xbe`. Retail XBE.
+
+- **Image:** base `0x00010000`, headers `0x988` bytes, image size `0x278620` (ends `0x00288620`).
+- **Entry point:** `0x00148023`, retail XOR key `0xA8FC57AB`. This is XAPI's startup routine.
+- **Kernel thunk table:** `0x001C3F60`, retail key `0x5B6D40B6`, at the start of `.rdata`. **120** kernel imports.
+- **TLS directory:** `0x001E0C2C`. Raw data is empty, zero-fill is `0x0C` bytes, TLS index is at `0x00264850`, no callbacks.
+- **Stack size** from the header: `0x10000`.
+- **Library versions:** every library is XDK build **4134** (`0x1026`):
+
+| Library | Build |
+|---|---|
+| XAPILIB | 4134 |
+| D3D8 | 4134 (QFE 2) |
+| DSOUND | 4134 |
+| XBOXKRNL | 4134 |
+| LIBCMT | 4134 |
+| LIBCPMT | 4134 (the game is C++) |
+| XGRAPHC | 4134 |
+
+- **Sections:**
+
+| Section | Range | Contents |
+|---|---|---|
+| `.text` | `0x11000–0x18CB2F` | game, XAPILIB, CRT |
+| `D3D` | `0x18CB40–0x19E337` | D3D8 |
+| `DSOUND` | `0x19E340–0x1BA89B` | DSOUND |
+| `MMATRIX` | `0x1BA8A0–0x1BBAAF` | math library (treated as game code unless identified) |
+| `XGRPH` | `0x1BBAC0–0x1BC7BB` | XGRAPHC |
+| `XPP` | `0x1BC7C0–0x1C3F57` | XAPI peripheral/XInput |
+| `.rdata` | `0x1C3F60–` | read-only data |
+| `.data` | `0x1EB760–` | data |
+| `DOLBY` | `0x27E080–` | MCPX DSP image (ignored) |
+| `$$XTIMAGE`, `$$XSIMAGE` | | title and save images |
+
+- **Function count:** 5,988 functions. The XBE loader has already applied XDK symbol names for a large part of the XDK. For example:
+  - about 115 `D3D*` functions (including `D3DDevice_SetRenderState_Simple`, `CDevice_KickOff`, `D3D_SetPushBufferSize`),
+  - about 125 DSOUND functions (`DirectSoundCreate`, `CDirectSound*`, `IDirectSoundBuffer_*`, `CMcpx*`),
+  - the XAPI and XInput entry points (`XapiInitProcess`, `XInputGetState`, `XMountUtilityDrive`, `CreateThread`, ...),
+  - XGRAPHC (`XGSetVertexBufferHeader`, `XGCompressRect`, ...),
+  - parts of the CRT (`___CxxFrameHandler`, `_atexit`, ...).
+  - Game functions are all unnamed (`FUN_*`).
+- **`fs:` segment usage:** about 1,000 `fs:`-prefixed instructions. The large majority are `fs:[0]` SEH frame setup and teardown from C++ exception handling. Xbox KPCR and Windows TEB both start with `NT_TIB`, so these run natively. Only about **10 sites** use KPCR-specific offsets (`fs:[0x20]`, `fs:[0x28]`):
+  - `0x1463xx–0x147Fxx`, mostly XAPI (replaced),
+  - `0x17E40E` and `0x17E49A` (CRT),
+  - `0x192521` (D3D, replaced).
+- **XBE header page reads:** the reads of the header's certificate pointer (`0x10118`) all come from XAPI functions (`XapiInitProcess`, `XLaunchNewImageA`, `XMountMUA`, `XapiSelectCachePartition`, `XCalculateSignatureBegin`, `XapiBootToDash`), and all of them are replaced.
+
+## 5. Architecture
+
+### 5.1 Repository layout
+
+```
+jsrf/
+  CMakeLists.txt, CMakePresets.json
+  libs/
+    xplat/        platform layer interface + SDL3 impl (Vita impl later)
+    xkrnl/        xboxkrnl shim
+    xapi/         XAPILIB
+    xgraphics/    XGRAPHC (pure C++, no deps)
+    xd3d8/        Xbox D3D8 API on top of rhi
+    rhi/          minimal render interface + backends/sdlgpu (gles2, gxm later)
+    xshader/      NV2A vertex-program / combiner / fixed-function → IR → GLSL ES / HLSL-Cg
+    xdsound/      Xbox DSOUND API + software mixer
+  host/           Windows x86 only: loader, patcher, traps, hooks, diff-test harness
+  game/           decompiled JSRF C++, each function tagged with its original address
+  tools/
+    ghidra/       Ghidra scripts (Java GhidraScripts): audit, export
+    shaderc/      offline shader pack builder (M5)
+  symbols/        committed exports from Ghidra (CSV, LF, sorted by address)
+  tests/          unit and integration tests (doctest)
+  external/       pinned git submodules (SDL3, doctest, ...)
+  docs/superpowers/specs/, docs/superpowers/plans/
+```
+
+### 5.2 Dependency rules
+
+```
+game → xd3d8, xdsound, xapi, xgraphics
+xd3d8 → rhi, xgraphics, xshader
+xdsound → xkrnl, xplat
+xapi → xkrnl, xplat
+xkrnl → xplat
+rhi backends → platform graphics API (SDL3 GPU now)
+host → everything above (Windows x86 only)
+```
+
+- Nothing in `libs/` or `game/` may include or depend on `host/`. Hybrid-only facilities (hooks, `ORIG<>` calls into original code) sit behind a header that compiles to nothing outside the hybrid build.
+- `libs/` must compile for x86 and x64 from day one. The x64 preset builds libs and tests only.
+
+### 5.3 Toolchain and build
+
+- CMake ≥ 3.28 + Ninja. MSVC 2022 (v143) or clang-cl.
+- Presets: `win-x86-debug`, `win-x86-release` (host + libs + tests), `win-x64-debug` (libs + tests only).
+- Tests: doctest. Tests that need the real XBE read its path from the `JSRF_XBE` env var and skip when it isn't set.
+- Third-party code is pinned as git submodules under `external/`. SDL3 is added in M2, when `xplat` is first needed.
+
+## 6. Host runtime (`host/`, Windows x86 only)
+
+### 6.1 Address space
+
+- **XBE range reservation.** The host executable is linked at `/BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO`. Its image contains a zero-filled, RWX section covering the XBE sections `0x11000–0x288620`, so the Windows loader reserves the XBE range before anything else can take it. Runtime `VirtualAlloc` of that range is unreliable, because the OS often places the environment block and process parameters there.
+- **PE header page.** The page at `0x10000` keeps the host's own PE headers. Windows needs them for SEH validation and module queries. The XBE header (`0x988` bytes) is kept as a **copy** owned by the host, and our XAPI reads that copy. Any non-XDK reads of the header page found by the M0 audit are patched to point at the copy.
+- **SEH.** `/SAFESEH:NO` and an executable image section let the original code's `fs:[0]` SEH frames and `___CxxFrameHandler` work through native Windows exception dispatch.
+- **Memory placement.** `xkrnl` allocations default to below `0x80000000`, so original code that relies on pointer high bits keeps working under LAA.
+
+### 6.2 Boot sequence
+
+1. **Parse the XBE.** Decode the entry point and thunk table with the retail keys, and fall back to the debug keys with a warning.
+2. **Map sections.** Copy each section's raw data to its virtual address, zero the tails, and apply page protections.
+3. **Patch kernel thunks.** Each `0x80000000 | ordinal` entry becomes a pointer into `xkrnl`. Data exports (`KeTickCount`, `XboxHardwareInfo`, `LaunchDataPage`, `ExEventObjectType`, `PsThreadObjectType`, `XboxHDKey`, the signature keys, `HalDiskCachePartitionCount`, ...) point at host-owned variables.
+4. **Redirect XDK functions.** Every function marked for redirection in `symbols/xdk.csv` gets a 5-byte `JMP` to its replacement. When the calling convention isn't standard (for example `D3DDevice_SetRenderState_Simple` with `ecx`/`edx`), the jump goes through an asm thunk. Replacements that don't exist yet jump to a **trap**.
+5. **Rewrite `fs:` accesses.** Each KPCR-offset `fs:` instruction outside redirected code (from `symbols/fs_accesses.csv`) is rewritten into a call to a stub that reads a per-thread fake KPCR/KTHREAD block backed by Windows TLS. Each block holds only the fields Xbox code reads: TLS data pointer, current thread, and so on. `fs:[0..0x18]` (`NT_TIB`) is left alone.
+6. **TLS.** For every thread that runs Xbox code, allocate a TLS block from the XBE template (raw size plus zero-fill) and store its pointer where the rewritten accesses expect it.
+7. **Run the entry point.** Start the original entry on a new thread with the header's stack size (can be raised by configuration). The original startup and CRT run unmodified, and reach our code through the redirected functions.
+
+### 6.3 Traps
+
+- Each unimplemented kernel ordinal or XDK function gets a tiny stub: `push <id>; jmp trap_common`.
+- `trap_common` logs `TRAP <kind> <name> (ordinal/addr) called from <caller addr> [<caller symbol>]` with the thread id. It then breaks into the debugger if one is attached, and otherwise exits with a distinct code.
+- Every run is deterministic up to the first trap.
+
+### 6.4 Game-function replacement (used from M3 onward; the mechanism is built in M7)
+
+- **Declaring a replacement:** `JSRF_REPLACE(0x0010C2B0, Player_UpdateGrind)` registers a replacement. At boot the host patches a `JMP` over the original.
+- **Calling original code:** `ORIG<void(__thiscall*)(Player*)>(0x00123456)` calls a function that hasn't been decompiled yet.
+- **Toggling:** `replacements.toml` enables or disables individual replacements without rebuilding, for bisecting.
+
+### 6.5 Crash handling
+
+A vectored exception handler:
+- symbolizes the faulting address and the stack walk through `symbols/functions.csv` and the replacement registry ("in original `FUN_0012ab40`" or "in replaced `Player_UpdateGrind`"),
+- dumps registers,
+- writes a minidump.
+
+## 7. Platform and system libraries
+
+**General rule: implement on demand.** Every kernel ordinal and XDK function starts as a trap. The traps hit during boot and play decide what gets implemented next. Pure XDK functions that are still in the binary (XGRAPHC helpers and the like) are A/B-tested against the original code.
+
+### 7.1 `xplat`
+
+A thin C API with the implementation selected at compile time (SDL3 first). It covers:
+- window and video mode, plus the native handles the RHI backends need,
+- event pump,
+- raw gamepad and keyboard state,
+- audio output (`xplat_audio_open(rate, channels, callback)`),
+- threads, mutex, condition variable, TLS, sleep,
+- host file I/O and directory listing,
+- monotonic time in ns.
+
+It contains no Xbox semantics.
+
+### 7.2 `xkrnl`
+
+- **Object manager:** handles map to typed objects (file, event, semaphore, mutant, thread, timer, symbolic link). Auto- and manual-reset events, `NtWaitForMultipleObjectsEx`, alertable waits and timeouts are all built on condition variables.
+- **Filesystem path mapping:**
+
+| Xbox path | Host path |
+|---|---|
+| `\Device\CdRom0` (D:) | user-supplied extracted disc dir (read-only) |
+| `\Device\Harddisk0\Partition1` (E:) | `<userdata>/hdd/` |
+| cache partitions (Z:) | `<userdata>/cache/` |
+| title and user data (T:, U:) | `<userdata>/hdd/TDATA/<titleid>/`, `<userdata>/hdd/UDATA/<titleid>/` |
+| memory units | `<userdata>/mu<N>/` |
+
+- **Memory:** `Mm*` and `Nt*VirtualMemory` become ordinary allocations below 2 GB. Contiguous memory is just aligned memory, and `MmGetPhysicalAddress` is identity.
+- **Time:** comes from `xplat`. In replay mode, all time sources are driven by the frame counter.
+- **Crypto:** `XcSHA*` is SHA-1. HMAC is used for save signatures.
+- **Exit paths:** `HalReturnToFirmware` and `XLaunchNewImage` either exit cleanly or relaunch.
+- **Calling conventions:** kernel exports are `__stdcall`, except `KfRaiseIrql`, `KfLowerIrql`, `ObfDereferenceObject` and `IofCompleteRequest`, which are `__fastcall`.
+
+### 7.3 `xapi`
+
+- **Win32 subset:** files and find, threads, events, critical sections, `Heap*`, `Tls*`, QPC and `GetTickCount`, `OutputDebugString`.
+- **Process and drives:** `XapiInitProcess` using our XBE header copy, `XMountUtilityDrive`, `XMountMU`/`XUnmountMU`.
+- **Saves:** `XCreateSaveGame`, `XFindFirstSaveGame` and the rest of the save-game family.
+- **System queries:** `XGetLanguage`, `XGetVideoFlags` (exposes the widescreen flag), `XGetAVPack`.
+- **Launching:** `XLaunchNewImage`, `XapiBootToDash`.
+- **Input:** `XInitDevices`, `XGetDevices`, `XGetDeviceChanges`, `XInputOpen`/`Close`/`GetCapabilities`/`GetState`/`SetState`/`Poll`.
+- **Pad mapping:** SDL gamepad and keyboard map to the Xbox `XINPUT_GAMEPAD`:
+  - digital face buttons become 0 or 255 on the 8-bit analog fields,
+  - triggers stay analog,
+  - Black and White map to the shoulder buttons.
+- **Replay:** input recording and playback hook in at this boundary.
+
+### 7.4 `xgraphics`
+
+- **Functions:** `XGSwizzleRect`, `XGUnswizzleRect`, `XGSwizzleBox`, `XGIsSwizzledFormat`, `XGBytesPerPixelFromFormat`, the `XGSet*Header` family, `XGCompressRect` (only if the game needs it at runtime), plus whatever else the M0 audit finds.
+- **Shape:** pure C++, shared with `xd3d8`.
+
+## 8. Audio (`xdsound`)
+
+- **API:** the flat functions the binary calls:
+  - `DirectSoundCreate`, `DirectSoundDoWork`,
+  - `IDirectSound_*` (including 3D listener, `SetI3DL2Listener`, effects image download as a no-op),
+  - `IDirectSoundBuffer_*` (play/stop/loop, volume, frequency/pitch, 3D parameters, mixbins, headroom, `SetBufferData`, lock),
+  - `IDirectSoundStream_*` (`XMEDIAPACKET` submission, completion events and status). These are only implemented if the M6 audit finds the game calls them. The current symbol set shows buffers only.
+- **Mixer:** float at 48 kHz.
+  - Per-voice resampling (linear first) and millibel volume.
+  - 3D distance attenuation, cone and pan.
+  - Mixbin routing to stereo or 5.1.
+  - A simple reverb parameterized from I3DL2.
+- **Decoders:** PCM 8/16 and Xbox ADPCM.
+- **DSP image:** the `DOLBY` section and the MCPX DSP image are ignored.
+- **Threading:** the mixer runs in the `xplat` audio callback. Callbacks and events the game can see are signaled from a separate DSOUND worker thread, never from the audio callback.
+- **Determinism:** in replay mode, positions and stream progress follow a virtual audio clock tied to the frame counter.
+
+## 9. Rendering
+
+### 9.1 `rhi`: minimal render interface
+
+**Rule:** every core feature must map cleanly onto GLES 2.0, GXM and SDL3 GPU. Anything beyond that is gated by `Caps`. The API is immediate-style, and each backend caches its own pipeline objects (SDL GPU pipelines, GXM patched programs).
+
+```cpp
+namespace rhi {
+struct Caps { bool tex_dxt, tex_depth, rt_readback; int max_tex_size, max_vs_vec4, max_tex_units; };
+Texture create_texture(const TextureDesc&);  // 2D | cube, mips. RGBA8, RGB565, RGBA5551, RGBA4444,
+                                             // L8, A8, LA8; DXT1/3/5 and D16/D24S8 via Caps
+void    update_texture(Texture, int face, int mip, Rect, const void* pixels, int pitch);
+Buffer  create_buffer(BufferKind /*vertex | index16*/, size_t, Usage /*static | dynamic*/);
+void    update_buffer(Buffer, size_t offset, size_t size, const void*);
+Target  create_target(Texture color, Texture depth);   // null target = backbuffer
+Program load_program(const ProgramKey&);              // from the precompiled shader pack
+void begin_frame(); void begin_pass(Target, const ClearOp&);
+void set_viewport(const Viewport&); void set_scissor(const Rect&);
+void set_state(const RenderState&);  // blend (separate alpha), color mask, depth, stencil, cull, depth bias
+void set_program(Program);
+void set_uniforms(Stage, int first_vec4, int count, const float*);
+void set_texture(int unit, Texture, const Sampler&);
+void set_vertex_buffer(Buffer, const VertexLayout&, size_t offset); // ≤ 8 attribs: f32, u8n, s16, s16n
+void set_index_buffer(Buffer);                                       // 16-bit only
+void draw(Prim /*tri list|strip, line list|strip, points*/, int first, int count);
+void draw_indexed(Prim, int first, int count);                        // no base vertex
+void end_pass(); void present();
+void push_marker(const char*); void pop_marker();
+}
+```
+
+These are left out on purpose and handled in `xd3d8`:
+
+- **Primitives:**
+  - fans, quads, quad strips, polygons and line loops become indexed lists (SDL GPU has no fans),
+  - point sprites become CPU-expanded quads.
+- **Fixed-function state:** alpha test and fog go into the shader key.
+- **Formats:** BGRA and exotic vertex formats are converted on upload.
+- **Base vertex:** dropped, because GLES2 lacks it. The vertex buffer offset is used instead.
+- **32-bit indices:** not needed, since Xbox D3D only has 16-bit indices.
+
+### 9.2 `xd3d8`
+
+**API surface**
+- We implement the flat functions the binary calls (`D3DDevice_*`, `D3DResource_*`, `D3DTexture_*`, `D3DSurface_*`, `D3DVertexBuffer_*`, `D3D_*`).
+- XDK C++ methods are inline wrappers that are already compiled into the game.
+
+**Resource layout**
+- `D3DResource {Common, Data, Lock}` and `D3DPixelContainer {Format, Size}` keep their exact Xbox layout, because game code and XGRAPHC read and write those fields directly.
+- Backend objects live in a side table keyed by resource pointer.
+- `Data` points at CPU memory we own.
+
+**Dirty tracking**
+- **Explicit:** `Lock`/`Unlock`.
+- **Direct writes:** Xbox memory is unified, so games also write without locking. The Windows host catches those with `MEM_WRITE_WATCH`. Portable builds hash the resource when it's bound, within a per-frame budget.
+
+**Texture upload**
+- **Swizzled formats:** unswizzled via `xgraphics`.
+- **P8:** expanded to RGBA8 using the palette, and uploaded again whenever the palette changes.
+- **BGRA:** converted to RGBA.
+- **DXT:** passed through when supported, otherwise decoded on the CPU.
+- **Linear formats (`D3DFMT_LIN_*`):** NV2A addresses these with **unnormalized texel coordinates**. That becomes a per-stage shader-key flag that rescales the coordinates. These textures are clamp-only with no mips.
+
+**Framebuffer aliasing**
+- Games often make textures whose `Data` points into render-target memory.
+- A range table of render-target memory redirects such a bind to the target's color texture.
+
+**Vertex formats**
+- `D3DCOLOR` is fixed with a shader swizzle.
+- `NORMPACKED3` (11:11:10), `FLOAT2H` and `PBYTE*` are converted on the CPU at upload, cached per (buffer, declaration).
+- `*UP` draws and `Begin`/`SetVertexData*`/`End` go through a dynamic ring buffer.
+
+**Push buffer and inlined state**
+- Device state is mirrored in Xbox-layout globals, kept at their original addresses wherever inlined game code accesses them.
+- NV2A methods that inlined code writes into the push buffer are drained at the next `xd3d8` entry point by a small method decoder. It handles only the subset the game emits, and logs unknown methods once.
+- The exact subset is found by a Ghidra investigation in M3.
+
+**Present and timing**
+- `Swap`/`Present` maps to `rhi::present`.
+- A host timer emulates the 60 Hz vblank, driving `BlockUntilVerticalBlank` and `SetVerticalBlankCallback`.
+
+**Resolution and aspect**
+- Internal resolution scale is a config option: viewport, scissor and XYZRHW vertices are scaled.
+- 16:9 output follows `XGetVideoFlags`.
+
+### 9.3 `xshader`
+
+**Front ends** (all lower into one small IR):
+1. **NV2A vertex program microcode.** Includes MAC+ILU dual issue, `c[-96..95]` and `a0` relative addressing, and the position fix-up that undoes the screen-space viewport transform NV2A expects.
+2. **Fixed-function vertex keys:** transforms, up to 8 lights, texgen, fog, vertex blending.
+3. **Register combiners** (`D3DPIXELSHADERDEF`): 8 general stages plus the final combiner, the per-stage texture modes, and NV2A input mappings and signed clamping emulated in float.
+4. **Fixed-function texture stage states, lowered to combiner definitions** (as Xbox D3D itself does), so there is a single pixel front end.
+
+**Back ends:**
+- **GLSL ES 1.00** for GLES2.
+- **A shared HLSL/Cg subset:** goes to SDL_shadercross for SPIR-V/DXIL/MSL on SDL GPU, and to `psp2cgc` for GXM.
+
+**Keys and packs**
+- `ProgramKey` = (vertex microcode hash or FF vertex key, pixel key covering combiner def + texture modes + alpha-test func + fog + linear-texture flags).
+- `shaders.pak` is built offline per backend from two sources:
+  - shaders extracted statically from the XBE and media,
+  - `shaders/observed.json`, where dev runs log every key they see.
+- **Runtime misses:**
+  - Dev builds on SDL GPU translate and compile unknown keys at runtime, then append them to `observed.json`.
+  - Release and GXM builds use a magenta fallback shader and log the miss.
+
+**Uniform limits:** the translator only declares the constant range a shader actually uses. GLES2 only guarantees 128 vertex vec4, against NV2A's 192. Shaders that still exceed that are deferred to the GLES2 backend work. The reference interpreter (§10) is the candidate fallback.
+
+## 10. Verification strategy
+
+| Layer | Method |
+|---|---|
+| Library units (swizzle, ADPCM, path mapping, object waits, XBE parsing, patching) | doctest unit tests |
+| Pure XDK functions still in the binary (XGRAPHC, XAPI helpers) | A/B against the original code through the host harness |
+| Game functions, no external side effects | **A/B mode.** Snapshot `.data`/`.bss` plus the regions the args point to. Run the original, capture, restore, run the replacement, diff. Report the first mismatch (function, offset, bytes). Sampled every Nth call. |
+| Game functions, everything else | **Lockstep replay.** Record input per frame. Time and the audio clock are deterministic. A pristine run (no replacements) produces per-frame hashes of game-logic state. Runs with replacements are compared against it, and divergence triggers **auto-bisection** over `replacements.toml`. |
+| Renderer | **D3D trace capture and replay.** A frame's `xd3d8` call stream plus resource contents is replayed through `rhi` without the game, giving golden-image tests per backend. |
+| Shader translator | A reference CPU interpreter for NV2A vertex programs and combiners, checked against the translated shaders on sample inputs. |
+| Fidelity | At milestones, compare by eye against xemu or hardware, then keep the result as a golden image. RenderDoc markers wrap every Xbox draw. |
+
+## 11. Milestones
+
+Each milestone gets its own spec → plan → implementation cycle (M0 and M1 share this one).
+
+| # | Milestone | Exit criteria |
+|---|---|---|
+| M0 | Foundation & Ghidra prep | Repo builds (x86 + x64 presets). The XDK naming audit is complete, with a per-library coverage report. `symbols/*.csv` is exported, and exports are identical across reruns. |
+| M1 | Host boots to first trap | `jsrf.exe` maps the XBE, patches thunks, redirects all XDK entry points to traps, rewrites KPCR `fs:` sites, runs the entry point, and produces the **same first-trap log line on every run**. |
+| M2 | Kernel + XAPI boot path | The game reaches `Direct3D_CreateDevice` reading the user's extracted `D:\Media`. |
+| M3 | First pixels | Boot logos and title screen render (shading may be wrong). |
+| M4 | Input, saves, replay | Menus can be navigated and a stage entered. A recorded session replays identically with no replacements active. |
+| M5 | Shaders | A Tokyo-to stage renders correctly (cel shading, outlines). Golden-image tests exist. |
+| M6 | Audio | Music and SFX play correctly, and lockstep still holds. |
+| M7 | Diff-test harness | A planted bad replacement is caught and auto-bisected. |
+| M8 | Playable on Windows | The game can be finished start to end on the hybrid host. |
+| Ongoing | Game decomp | All original game code replaced, which unlocks x64 and the GLES2 and GXM backends. |
+
+- Decomp work may start alongside M3, but verified decomp depends on M7.
+- The Vita/GXM port is gated on 100% decomp, because the hybrid host cannot run on ARM.
+
+## 12. First sub-project: M0 + M1 (detailed)
+
+### 12.1 M0: Foundation & Ghidra prep
+
+**Deliverables**
+
+1. **Repository skeleton:**
+   - git repo, `.gitignore`, CMake + presets as in §5.3,
+   - doctest submodule,
+   - library targets are created only when first needed. M0 creates `host/` (a placeholder executable) and `tests/`. `libs/xkrnl` (export table only) arrives in M1. Until then the x64 preset builds the tests only.
+2. **Ghidra scripts** (`tools/ghidra/`, Java `GhidraScript`s). They can run from the Script Manager, headless (`analyzeHeadless … -process default.xbe -noanalysis -postScript`), or through the MCP `run_ghidra_script` once `GHIDRA_MCP_ALLOW_SCRIPTS=1` is set.
+   - `AuditXdkCoverage.java` produces `symbols/xdk_coverage.md`. For each library it counts named versus unnamed functions:
+     - D3D8, DSOUND, XGRAPHC and XPP are counted by section membership.
+     - XAPILIB and the CRT inside `.text` are counted by name prefix plus heuristics.
+     - It also lists **suspect gaps**: unnamed functions that call kernel imports, unnamed functions that are only called from XDK functions, and unnamed functions inside XDK sections.
+   - `ExportFunctions.java` produces `symbols/functions.csv`.
+   - `ExportXdk.java` produces `symbols/xdk.csv`.
+   - `ExportFsAccesses.java` produces `symbols/fs_accesses.csv`.
+   - `ExportHeaderRefs.java` produces `symbols/header_refs.csv`: references into `0x10000–0x10FFF` from functions that are not XDK.
+3. **Gap filling.** Name the remaining XDK functions the audit flags, by hand in Ghidra, using xrefs, strings and the XDK 4134 API shape. Optionally run XbSymbolDatabase directly for a second opinion.
+4. **Committed exports** in `symbols/`.
+
+**Formats**
+- All files are CSV, LF line endings, sorted by address, with a header row and `0x%08X` addresses.
+
+| File | Columns |
+|---|---|
+| `functions.csv` | `address,size,name,section,origin`. `origin` is one of `xdk`, `crt`, `game`, `unknown`. |
+| `xdk.csv` | `address,name,library,callconv,redirect,prologue`. `prologue` is the hex of the first ≥5 instruction-aligned bytes, which the patcher verifies before overwriting. `library` is one of `D3D8`, `DSOUND`, `XAPILIB`, `XGRAPHC`, `LIBCMT`, `LIBCPMT`. `callconv` is one of `stdcall`, `cdecl`, `thiscall`, `fastcall`, `custom:<reg list>`. `redirect` is `yes` for public entry points the game can reach, or `no` for internals reached only through redirected entry points. CRT functions are `redirect=no` by default (the original CRT runs). |
+| `fs_accesses.csv` | `address,length,bytes,disasm,fs_offset,function,class`. `class` is `tib` (offset < `0x1C`, left alone) or `kpcr` (rewritten). |
+| `header_refs.csv` | `address,function,target,access`. |
+
+**Acceptance**
+- `cmake --preset win-x86-debug && cmake --build --preset win-x86-debug && ctest` passes. The same holds for `win-x64-debug`.
+- Running the export scripts twice produces byte-identical `symbols/*.csv`.
+- `xdk_coverage.md` shows every function in the `D3D`, `DSOUND`, `XGRPH` and `XPP` sections either named, or listed with a justification (for example "internal helper, unreachable once its callers are redirected").
+- Every game-reachable XDK entry point is present in `xdk.csv` with `redirect=yes` and a calling convention.
+
+### 12.2 M1: Host boots to first trap
+
+**Deliverables**
+
+1. **`host/xbe`:** XBE parser with header, certificate, sections, library versions, TLS and thunk decoding (retail keys, debug fallback). Unit-tested on a synthetic XBE built inside the test, and on the real XBE when `JSRF_XBE` is set.
+2. **Address-space layout:**
+   - `jsrf.exe` linked per §6.1, with a post-build check (`dumpbin /headers`) that fails the build unless the reservation section covers `0x11000–0x288620`, and a runtime check with `VirtualQuery`.
+   - **Spike first:** prove the linker layout. If one exe can't guarantee it, the fallback is a tiny `jsrf.exe` whose image is only the reservation plus a stub entry, with all host code in `jsrf_host.dll`.
+3. **`host/loader`:** maps sections, applies protections, keeps the XBE header copy.
+4. **`libs/xkrnl` export table:** ordinal → name, kind (function/data) and calling convention for every xboxkrnl export used by this XBE (all 120). In M1 every function entry is a trap. Data exports point at zero-initialized host variables of the correct size.
+5. **`host/patch`:**
+   - a JMP patcher with an original-bytes backup, verified against the expected prologue bytes from `xdk.csv`,
+   - the trap stub generator,
+   - the `fs:` rewriter for `class=kpcr` rows, verified against the recorded `bytes` before patching.
+6. **`host/thread`:** per-thread fake KPCR/KTHREAD and TLS block setup for the Xbox entry thread.
+7. **`host/crash`:** vectored exception handler that symbolizes through `functions.csv`.
+8. **CLI:** `jsrf.exe --xbe <path> --data <dir> [--userdata <dir>] [--log <file>]`. Logging goes to stderr plus a file, as `[ms][tid] LEVEL: msg`.
+
+**Acceptance**
+- Unit tests pass: XBE parse and decode, thunk decode, patcher, trap stub, `fs:` rewriter on synthetic code buffers.
+- With `JSRF_XBE` set, an integration test runs `jsrf.exe` and asserts the first `TRAP` line matches `tests/golden/m1_first_trap.txt`. It passes on 5 consecutive runs.
+- No access violation or unhandled exception happens before the first trap.
+- If a patch site's bytes don't match `symbols/*.csv` (wrong XBE or a regional variant), the host refuses to run and prints a clear error that includes the XBE's certificate title ID and version.
+
+### 12.3 Out of scope for M0 + M1
+
+- Any real kernel or XAPI behavior (M2).
+- SDL3, windows, rendering, audio, input.
+- `JSRF_REPLACE`/`ORIG<>`, A/B mode and replay (M7, with the replay plumbing in M4).
+
+## 13. Risks and open questions
+
+| # | Risk / question | Mitigation / when resolved |
+|---|---|---|
+| R1 | The linker can't put the reservation section at RVA `0x1000` | M1 spike, with the exe-stub + DLL fallback (§12.2). |
+| R2 | Inlined D3D in game code writes push-buffer methods and device globals directly | M3 Ghidra investigation sizes the method decoder. Device globals stay at their original addresses. |
+| R3 | Threads (loader, audio) make lockstep replay noisy | Hash game-logic state only. Virtual audio clock. Deterministic time in replay. |
+| R4 | GLES2 vertex uniform limit (128 vec4) against NV2A's 192 | Only declare the used range. Deferred to the GLES2 backend spec. The reference interpreter is the fallback candidate. |
+| R5 | Some XDK internals were inlined or LTCG'd into game code, so they're invisible to signatures | The M0 gap audit, plus traps catching any unknown reach-ins at runtime. |
+| R6 | Game code relies on the Xbox memory map (64 MB, pointer high bits) | Allocate below 2 GB. Investigate if crashes point there. |
+| R7 | x87 precision differences once code is decompiled | Keep x87 semantics (`/arch:IA32`, or explicit `long double` where needed) in physics/collision until verified. Lockstep catches drift. |
+| R8 | Regional or revision variants of the XBE | Target this exact XBE (NTSC-U, cert title/version recorded at M1). The patch-site byte verification refuses anything else. |
+
+## 14. Legal and asset handling
+
+- The repository never contains the XBE, ISO, extracted media or any copyrighted game data. `.gitignore` excludes `*.xbe`, `*.iso`, `*.xiso`, media directories and user data.
+- `symbols/` contains only addresses, names, sizes and instruction bytes needed for patch verification (a few bytes per site). No code or data is copied out of the binary.
+- At runtime the user points the host at their own `default.xbe` and extracted disc contents.
