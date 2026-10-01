@@ -81,8 +81,11 @@ void write_crash(const char* fmt, ...) {
     char msg[512];
     va_list ap;
     va_start(ap, fmt);
-    std::vsnprintf(msg, sizeof msg, fmt, ap);  // always NUL-terminates; truncates if too long
+    const int formatted = std::vsnprintf(msg, sizeof msg, fmt, ap);  // truncates (and NUL-terminates) if too long
     va_end(ap);
+    // A negative result means formatting failed (e.g. a %ls argument that cannot be converted), and the
+    // buffer contents are then unspecified. Log the raw format string instead of using it.
+    if (formatted < 0) std::snprintf(msg, sizeof msg, "(crash message could not be formatted: %s)", fmt);
 
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_start);
     char line[640];
@@ -93,7 +96,10 @@ void write_crash(const char* fmt, ...) {
     if (len >= int(sizeof line)) len = int(sizeof line) - 1;
 
     // try_lock: the crashing thread might itself hold g_mutex (fault inside write()), and blocking on it
-    // would deadlock. If we cannot take it we write unlocked; lines may interleave but are not lost.
+    // would deadlock. If we cannot take it we write without it. Only the crash lines are guaranteed in
+    // that case: Debug/Info lines still sitting in the CRT buffer may appear after them, or be lost.
+    // This relies on MSVC STL behaviour - try_lock on a non-recursive std::mutex the calling thread
+    // already owns returns false instead of deadlocking - which the standard leaves undefined.
     std::unique_lock lock(g_mutex, std::try_to_lock);
     if (lock.owns_lock() && g_file) std::fflush(g_file);  // keep earlier buffered lines ahead of ours
 

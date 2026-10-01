@@ -58,8 +58,9 @@ void write_minidump(EXCEPTION_POINTERS* ep) {
 // handlers. A vectored handler would see them first and report a "crash" for normal control flow.
 // This filter only runs once nothing in the process has handled the exception.
 //
-// Every line goes through log::write_crash, which never allocates and never blocks on the logger's
-// mutex: the crash may have happened inside log::write while this very thread held that mutex.
+// Every line goes through log::write_crash, which does not allocate and only try-locks the logger's
+// mutex: the crash may have happened inside log::write while this very thread held that mutex. For the
+// same reason this function must never call anything that takes that mutex blocking (log::write, flush).
 LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
     // Re-entrancy guard. A fault inside this filter (or a nested C++ exception thrown from it) would
     // re-enter it on the same thread; a second thread crashing at the same time would run it
@@ -89,9 +90,11 @@ LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
         log::write_crash("  at 0x%08X [%s]", ret, describe(ret).c_str());
     }
     write_minidump(ep);
-    log::flush();
-    // Run the filter's handler: the process terminates with the exception code as its exit code, which is
-    // distinct from the 0x7A exit code used for traps.
+    // No log::flush() here: it locks the logger mutex, which the crashing thread may already own (a fault
+    // inside log::write), or which a parked second crashing thread may own - either way it would throw or
+    // hang. write_crash writes straight to the OS handles, so there is nothing left to flush.
+    // EXCEPTION_EXECUTE_HANDLER makes the process terminate with the exception code as its exit code,
+    // which is distinct from the 0x7A exit code used for traps.
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
