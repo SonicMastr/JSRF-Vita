@@ -37,7 +37,7 @@ The end state is a clean, functionally equivalent C++ source port. It does **not
 | D1 | **Clean functional port, not byte-matching** | Fastest path to native and easiest to port. Byte-matching only proves the Xbox build. Float, undefined-behavior and timing drift come back when compiling for a new platform anyway. |
 | D2 | **Incremental hybrid host** (original x86 runs natively in a 32-bit Windows process) | The game runs before any game code is decompiled. Every decompiled function is tested in the real game. Same approach as re3/reVC. |
 | D3 | **Differential testing** (A/B per function plus lockstep replay with auto-bisect) | Provides confidence comparable to byte-matching, but on behavior, without the matching cost. |
-| D4 | **HLE at the XDK API boundary** | Replace D3D8, DSOUND, XAPI and XGRAPHC wholesale at their public functions. The kernel internals those libraries used (IRQL, DPCs, interrupts, PCI, GPU instance memory) become unreachable. |
+| D4 | **HLE at the XDK API boundary for hardware-facing libraries** | Replace D3D8, DSOUND, XGRAPHC and XAPI's XPP section (USB/input/memory units) wholesale at their public functions. The kernel internals those libraries used (IRQL, DPCs, interrupts, PCI, GPU instance memory) become unreachable. *Amended by M2-D1* (`2026-10-01-m2-kernel-xapi-boot-design.md`): the rest of XAPI runs natively on a faithful `xkrnl` and is decompiled later like game code. |
 | D5 | **Minimal RHI with lowest-common-denominator features (GLES 2.0 / GXM / SDL3 GPU), extras gated by `Caps`** | The user plans a native GXM backend. An Xbox-era renderer needs nothing more than that. |
 | D6 | **SDL3 first**: SDL3 GPU for the first RHI backend; SDL3 for window, input, audio out and threads | Portable from day one, and matches the user's request. |
 | D7 | **Shaders translated offline into precompiled packs** (with a dev-only runtime fallback) | GXM wants precompiled shaders. JSRF's shaders are a finite set stored in the XBE and media. |
@@ -240,8 +240,15 @@ It contains no Xbox semantics.
 
 ### 7.3 `xapi`
 
+> **Amended by M2-D1** (`2026-10-01-m2-kernel-xapi-boot-design.md`). Everything in XAPI except the XPP section (USB, input, memory units) runs **natively** on `xkrnl`:
+> - the Win32 subset, process start and drives, saves, system queries, launching;
+> - its behavior comes from the original code plus a faithful kernel;
+> - it is decompiled later like game code, and verified with A/B and lockstep testing.
+>
+> `libs/xapi` only holds the XPP replacements: M2 stubs, then real input and memory units in M4. The input bullets below still apply. The other bullets now describe behavior that native XAPI provides through `xkrnl`, not code we write in `xapi`.
+
 - **Win32 subset:** files and find, threads, events, critical sections, `Heap*`, `Tls*`, QPC and `GetTickCount`, `OutputDebugString`.
-- **Process and drives:** `XapiInitProcess` using our XBE header copy, `XMountUtilityDrive`, `XMountMU`/`XUnmountMU`.
+- **Process and drives:** `XapiInitProcess` reading the XBE header at `0x10000` (M2-D3), `XMountUtilityDrive`, `XMountMU`/`XUnmountMU`.
 - **Saves:** `XCreateSaveGame`, `XFindFirstSaveGame` and the rest of the save-game family.
 - **System queries:** `XGetLanguage`, `XGetVideoFlags` (exposes the widescreen flag), `XGetAVPack`.
 - **Launching:** `XLaunchNewImage`, `XapiBootToDash`.
