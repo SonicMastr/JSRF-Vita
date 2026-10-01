@@ -12,6 +12,7 @@ $arch = if ($Preset -like "*x64*") { "x64" } else { "x86" }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products * -property installationPath
 if (-not $vs) { throw "Visual Studio with C++ tools not found (vswhere returned nothing)" }
+$env:PATH = "$(Split-Path $vswhere);$env:PATH"
 Import-Module (Join-Path $vs "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=$arch -host_arch=x64" | Out-Null
 
