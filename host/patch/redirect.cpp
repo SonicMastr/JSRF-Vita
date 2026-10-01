@@ -1,0 +1,98 @@
+#include "patch/redirect.h"
+
+#include <cstring>
+
+#include "patch/fs_rewrite.h"
+#include "patch/x86.h"
+#include "symbols/csv.h"
+
+namespace host::patch {
+namespace {
+
+std::string hex_bytes(const uint8_t* p, size_t n) {
+    static const char* d = "0123456789ABCDEF";
+    std::string s;
+    for (size_t i = 0; i < n; ++i) {
+        s.push_back(d[p[i] >> 4]);
+        s.push_back(d[p[i] & 15]);
+    }
+    return s;
+}
+
+// A JMP rel32 is 5 bytes, so the recorded prologue must cover at least that much: the jump may only
+// overwrite bytes the symbol table has verified.
+constexpr size_t kJmpRel32Length = 5;
+
+}  // namespace
+
+std::set<uint32_t> redirect_targets(const std::vector<symbols::XdkSym>& xdk) {
+    std::set<uint32_t> out;
+    for (const auto& x : xdk) {
+        if (x.redirect) out.insert(x.address);
+    }
+    return out;
+}
+
+bool apply_fs_rewrites(const std::vector<symbols::FsAccess>& sites, const std::set<uint32_t>& redirected,
+                       loader::VaSpan mem, ExecArena& arena, uint32_t tls_slot, size_t& rewritten, std::string& err) {
+    rewritten = 0;
+    std::string dynamic;
+    for (const auto& s : sites) {
+        // tib sites (fs:[0] exception chain, fs:[4] stack base, ...) are served by the real Windows
+        // TEB and need no rewrite. Sites inside redirected functions disappear behind the JMP that
+        // apply_xdk_redirects writes, so rewriting them would just clobber bytes that pass owns.
+        // function_address 0 (site outside any function) is never in `redirected`.
+        if (s.cls == "tib" || redirected.count(s.function_address)) continue;
+        if (s.cls == "dynamic") {
+            // fs:[reg+disp] cannot be rewritten statically. Collect them all so the error lists every one.
+            dynamic += " " + symbols::hex8(s.address);
+            continue;
+        }
+        uint8_t* p = mem.ptr(s.address, s.length);
+        if (!p) {
+            err = "fs: site " + symbols::hex8(s.address) + " is outside the mapped image";
+            return false;
+        }
+        // The CSV records the original instruction bytes; a mismatch means a stale export or a
+        // double application, and rewriting blindly would corrupt code.
+        if (s.bytes.size() != s.length || std::memcmp(p, s.bytes.data(), s.length) != 0) {
+            err = "fs: site " + symbols::hex8(s.address) + " bytes mismatch: expected " +
+                  hex_bytes(s.bytes.data(), s.bytes.size()) + ", found " + hex_bytes(p, s.length);
+            return false;
+        }
+        if (!rewrite_fs_site(p, s.length, arena, tls_slot, err)) return false;
+        ++rewritten;
+    }
+    if (!dynamic.empty()) {
+        err = "register-relative (dynamic) fs: accesses outside redirected functions:" + dynamic;
+        return false;
+    }
+    return true;
+}
+
+bool apply_xdk_redirects(const std::vector<symbols::XdkSym>& xdk, loader::VaSpan mem, TrapTable& traps,
+                         std::string& err) {
+    for (const auto& x : xdk) {
+        if (!x.redirect) continue;
+        uint8_t* p = mem.ptr(x.address, uint32_t(x.prologue.size()));
+        if (!p || x.prologue.size() < kJmpRel32Length) {
+            err = "XDK function " + x.name + " at " + symbols::hex8(x.address) + " cannot be patched";
+            return false;
+        }
+        // Also what rejects a second application: the entry then starts with E9, not the prologue.
+        if (std::memcmp(p, x.prologue.data(), x.prologue.size()) != 0) {
+            err = "prologue mismatch at " + symbols::hex8(x.address) + " (" + x.name + "): expected " +
+                  hex_bytes(x.prologue.data(), x.prologue.size()) + ", found " + hex_bytes(p, x.prologue.size());
+            return false;
+        }
+        // `jmp stub` rather than `call`: the caller's return address and stack arguments stay exactly
+        // as the original function would have seen them (see TrapHandler's "called from" in trap.h).
+        const uint32_t stub = traps.make_stub({TrapKind::Xdk, x.name, x.address});
+        const auto jmp = encode_rel32(kOpJmpRel32, uintptr_t(p), stub);
+        write_with_nops(p, jmp, jmp.size());
+        flush_icache(p, jmp.size());
+    }
+    return true;
+}
+
+}  // namespace host::patch
