@@ -164,7 +164,53 @@ def check_header_refs(d):
             fail(f"header_refs.csv: {r['address']} target {r['target']!r} outside the header page")
 
 
-CHECKS = [check_functions, check_kernel_imports, check_fs_accesses, check_header_refs]
+def check_xdk(d):
+    rows = load(d, "xdk.csv", ["address", "name", "library", "callconv", "redirect", "prologue"])
+    check_sorted("xdk.csv", rows)
+    funcs = {r["address"]: r for r in load(d, "functions.csv", ["address", "size", "name", "section", "origin"])}
+    for r in rows:
+        a = r["address"]
+        if r["library"] not in {"D3D8", "DSOUND", "XAPILIB", "XGRAPHC", "CRT"}:
+            fail(f"xdk.csv: {a} bad library {r['library']!r}")
+        if r["callconv"] not in {"stdcall", "cdecl", "thiscall", "fastcall", "unknown"}:
+            fail(f"xdk.csv: {a} bad callconv {r['callconv']!r}")
+        if r["redirect"] not in {"yes", "no"}:
+            fail(f"xdk.csv: {a} bad redirect {r['redirect']!r}")
+        if not re.fullmatch(r"(?:[0-9A-F]{2}){5,}", r["prologue"]):
+            fail(f"xdk.csv: {a} prologue must be at least 5 hex bytes")
+        if r["library"] == "CRT" and r["redirect"] != "no":
+            fail(f"xdk.csv: {a} is CRT but redirect={r['redirect']}")
+        f = funcs.get(a)
+        if f is None or f["origin"] not in {"xdk", "crt"}:
+            fail(f"xdk.csv: {a} is not an xdk/crt function in functions.csv")
+    by_addr = {r["address"]: r for r in rows}
+    expect(by_addr, "xdk.csv", "0x0018E930", name="D3DDevice_SetRenderState_Simple", library="D3D8")
+    expect(by_addr, "xdk.csv", "0x00198F10", name="D3DDevice_Swap", library="D3D8", redirect="yes")
+    expect(by_addr, "xdk.csv", "0x001A0D9C", name="DirectSoundCreate", library="DSOUND", redirect="yes")
+    overrides = load(d, "redirect_overrides.csv", ["address", "redirect", "reason"])
+    for o in overrides:
+        r = by_addr.get(o["address"])
+        if r is None or r["redirect"] != o["redirect"]:
+            fail(f"redirect_overrides.csv: {o['address']} override not reflected in xdk.csv")
+    # Every kpcr fs: site the host will rewrite (i.e. not inside a redirect=yes function) must use a
+    # form host/patch/fs_rewrite.cpp supports: A1/A3 moffs, or 8B/89/0FB6/0FB7 with modrm 00-reg-101, reg != ESP.
+    supported = re.compile(r"^64(A1|A3|8B(05|0D|15|1D|2D|35|3D)|89(05|0D|15|1D|2D|35|3D)|0FB[67](05|0D|15|1D|2D|35|3D))")
+    redirected = {a for a, r in by_addr.items() if r["redirect"] == "yes"}
+    fs_header = ["address", "length", "bytes", "disasm", "fs_offset", "function_address", "function", "class"]
+    for s in load(d, "fs_accesses.csv", fs_header):
+        if s["class"] == "kpcr" and s["function_address"] not in redirected and not supported.match(s["bytes"]):
+            fail(f"fs_accesses.csv: kpcr site {s['address']} ({s['disasm']}) uses a form the rewriter does not support")
+
+
+def check_coverage(d):
+    p = d / "xdk_coverage.md"
+    if not p.exists():
+        fail("xdk_coverage.md: missing")
+    elif not p.read_text(encoding="utf-8").startswith("# XDK coverage"):
+        fail("xdk_coverage.md: must start with '# XDK coverage'")
+
+
+CHECKS = [check_functions, check_kernel_imports, check_fs_accesses, check_header_refs, check_xdk, check_coverage]
 
 
 def main():

@@ -21,8 +21,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 public class ExportSymbols extends GhidraScript {
     static final Set<String> XDK_SECTIONS = Set.of("D3D", "DSOUND", "XGRPH", "XPP");
@@ -46,6 +50,8 @@ public class ExportSymbols extends GhidraScript {
         exportKernelImports();
         exportFsAccesses();
         exportHeaderRefs();
+        Set<Long> redirected = exportXdk();
+        exportCoverage(redirected);
         println("JSRF symbols exported to " + outDir);
     }
 
@@ -263,5 +269,196 @@ public class ExportSymbols extends GhidraScript {
             if (h.readWrite()) headerReadWriteRows.add(h.row());
         }
         writeCsv("header_refs.csv", "address,function,target,ref_type", rows);
+    }
+
+    // ---- xdk.csv ----------------------------------------------------------
+
+    static final int MIN_PATCH_BYTES = 5;
+    /** "0x%08X name (size)" of library functions too small to patch (read by the coverage report). */
+    final List<String> tooSmall = new ArrayList<>();
+
+    Map<Long, String> loadOverrides() throws Exception {
+        Map<Long, String> m = new HashMap<>();
+        File f = new File(outDir, "redirect_overrides.csv");
+        if (!f.exists()) return m;
+        List<String> lines = Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
+        for (int i = 1; i < lines.size(); i++) {
+            String line = lines.get(i).trim();
+            if (line.isEmpty()) continue;
+            String[] p = line.split(",", 3);
+            m.put(Long.decode(p[0]), p[1]);
+        }
+        return m;
+    }
+
+    static String callconv(Function f) {
+        String c = f.getCallingConventionName();
+        if (c == null) return "unknown";
+        switch (c) {
+            case "__stdcall": return "stdcall";
+            case "__cdecl": return "cdecl";
+            case "__thiscall": return "thiscall";
+            case "__fastcall": return "fastcall";
+            default: return "unknown";
+        }
+    }
+
+    boolean referencedFromOutsideXdk(Function f) {
+        for (Reference r : getReferencesTo(f.getEntryPoint())) {
+            Address from = r.getFromAddress();
+            Function caller = getFunctionContaining(from);
+            if (caller != null) {
+                String lib = libraryOf(caller);
+                if (lib == null || lib.equals("CRT")) return true;
+            } else if (!XDK_SECTIONS.contains(sectionOf(from))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    String prologue(Function f) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        Address a = f.getEntryPoint();
+        int n = 0;
+        while (n < MIN_PATCH_BYTES) {
+            Instruction ins = getInstructionAt(a);
+            byte[] b = ins == null ? getBytes(a, MIN_PATCH_BYTES - n) : ins.getBytes();
+            sb.append(hexBytes(b));
+            n += b.length;
+            a = a.add(b.length);
+        }
+        return sb.toString();
+    }
+
+    /** Writes xdk.csv; returns the entry addresses with redirect=yes. */
+    Set<Long> exportXdk() throws Exception {
+        Map<Long, String> overrides = loadOverrides();
+        Set<Long> redirected = new HashSet<>();
+        List<String> rows = new ArrayList<>();
+        for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
+            if (f.isExternal()) continue;
+            String lib = libraryOf(f);
+            if (lib == null) continue;
+            long addr = f.getEntryPoint().getOffset();
+            long size = sizeOf(f);
+            boolean yes = !lib.equals("CRT") && size >= MIN_PATCH_BYTES && referencedFromOutsideXdk(f);
+            if (!lib.equals("CRT") && size < MIN_PATCH_BYTES) tooSmall.add(hex8(addr) + " " + f.getName() + " (" + size + " bytes)");
+            String ov = overrides.get(addr);
+            if (ov != null) yes = ov.equals("yes");
+            if (yes) redirected.add(addr);
+            rows.add(String.join(",", hex8(addr), q(f.getName()), lib, callconv(f), yes ? "yes" : "no", prologue(f)));
+        }
+        writeCsv("xdk.csv", "address,name,library,callconv,redirect,prologue", rows);
+        return redirected;
+    }
+
+    // ---- xdk_coverage.md ----------------------------------------------------
+
+    static boolean isUnnamed(String name) {
+        return isGeneratedName(name);
+    }
+
+    static boolean isPrefixed(String name) {
+        return name.matches("^(xapi|d3d|dsound|xgraph|crt)__.*");
+    }
+
+    boolean callsKernel(Function f, long thunkLo, long thunkHi) {
+        for (Instruction ins : currentProgram.getListing().getInstructions(f.getBody(), true)) {
+            for (Reference r : ins.getReferencesFrom()) {
+                long to = r.getToAddress().getOffset();
+                if (to >= thunkLo && to < thunkHi) return true;
+            }
+        }
+        return false;
+    }
+
+    boolean onlyXdkCallers(Function f) {
+        int n = 0;
+        for (Reference r : getReferencesTo(f.getEntryPoint())) {
+            Function caller = getFunctionContaining(r.getFromAddress());
+            if (caller == null) return false;
+            String lib = libraryOf(caller);
+            if (lib == null || lib.equals("CRT")) return false;
+            n++;
+        }
+        return n > 0;
+    }
+
+    void exportCoverage(Set<Long> redirected) throws Exception {
+        List<Function> all = new ArrayList<>();
+        for (Function f : currentProgram.getFunctionManager().getFunctions(true)) if (!f.isExternal()) all.add(f);
+        String[] libs = new String[all.size()];
+        for (int i = 0; i < all.size(); i++) libs[i] = libraryOf(all.get(i));
+
+        long thunkLo = thunkTableAddress();
+        long thunkHi = thunkLo;
+        while ((currentProgram.getMemory().getInt(toAddr(thunkHi)) & 0xFFFFFFFFL) != 0) thunkHi += 4;
+
+        Map<String, int[]> counts = new TreeMap<>();   // library -> {total, named, prefixed, unnamed}
+        List<String> inXdkSections = new ArrayList<>(), kernelCallers = new ArrayList<>(),
+                xdkOnlyCallers = new ArrayList<>(), sandwiched = new ArrayList<>();
+        for (int i = 0; i < all.size(); i++) {
+            Function f = all.get(i);
+            String name = f.getName();
+            String sec = sectionOf(f.getEntryPoint());
+            String desc = hex8(f.getEntryPoint().getOffset()) + " " + name;
+            if (libs[i] != null) {
+                int[] c = counts.computeIfAbsent(libs[i], k -> new int[4]);
+                c[0]++;
+                c[isUnnamed(name) ? 3 : isPrefixed(name) ? 2 : 1]++;
+                if (isUnnamed(name) && XDK_SECTIONS.contains(sec)) inXdkSections.add(desc + " (" + sec + ")");
+                continue;
+            }
+            if (!sec.equals(".text")) continue;
+            if (callsKernel(f, thunkLo, thunkHi)) kernelCallers.add(desc);
+            if (onlyXdkCallers(f)) xdkOnlyCallers.add(desc);
+            int p = i - 1, n = i + 1;
+            while (p >= 0 && (libs[p] == null || isUnnamed(all.get(p).getName()))) p--;
+            while (n < all.size() && (libs[n] == null || isUnnamed(all.get(n).getName()))) n++;
+            if (p >= 0 && n < all.size() && libs[p].equals(libs[n])
+                    && f.getEntryPoint().subtract(all.get(p).getEntryPoint()) <= 0x2000
+                    && all.get(n).getEntryPoint().subtract(f.getEntryPoint()) <= 0x2000) {
+                sandwiched.add(desc + " (between " + all.get(p).getName() + " and " + all.get(n).getName() + ", " + libs[p] + ")");
+            }
+        }
+        List<String> dynamicOutside = new ArrayList<>();
+        for (long[] s : dynamicFsSites) {
+            if (!redirected.contains(s[1])) dynamicOutside.add(hex8(s[0]) + " in function " + hex8(s[1]));
+        }
+
+        StringBuilder md = new StringBuilder();
+        md.append("# XDK coverage\n\nGenerated by `tools/ghidra/ExportSymbols.java`; do not edit by hand.\n\n");
+        md.append("| Library | Total | Named | Prefixed | Unnamed |\n|---|---|---|---|---|\n");
+        for (Map.Entry<String, int[]> e : counts.entrySet()) {
+            int[] c = e.getValue();
+            md.append("| ").append(e.getKey()).append(" | ").append(c[0]).append(" | ").append(c[1])
+              .append(" | ").append(c[2]).append(" | ").append(c[3]).append(" |\n");
+        }
+        section(md, "Unnamed functions in XDK sections",
+                "XDK-internal helpers whose library is known from the section. They are only reached through "
+                + "XDK entry points, which are redirected; any that are referenced from outside the XDK are "
+                + "already redirect=yes and trap.", inXdkSections);
+        section(md, "Unnamed .text functions that call kernel imports",
+                "Candidates for XAPILIB/CRT code; game code rarely calls the kernel directly.", kernelCallers);
+        section(md, "Unnamed .text functions called only from XDK functions", "Likely library internals.", xdkOnlyCallers);
+        section(md, "Unnamed .text functions between two named functions of the same library",
+                "Within 0x2000 bytes of both neighbors.", sandwiched);
+        section(md, "Library functions too small to patch (run natively)", "Fewer than 5 bytes.", tooSmall);
+        section(md, "Register-relative fs: accesses outside redirected functions",
+                "The host refuses to start while this list is non-empty; each needs an investigation note in gap_notes.md.",
+                dynamicOutside);
+        section(md, "Header-page READ/WRITE references outside XDK",
+                "Non-XDK code reading the XBE header page at 0x10000, which holds the host's PE header at runtime.",
+                headerReadWriteRows);
+        try (Writer w = Files.newBufferedWriter(new File(outDir, "xdk_coverage.md").toPath(), StandardCharsets.UTF_8)) {
+            w.write(md.toString());
+        }
+    }
+
+    static void section(StringBuilder md, String title, String note, List<String> items) {
+        md.append("\n## ").append(title).append(" (").append(items.size()).append(")\n\n").append(note).append("\n\n");
+        if (items.isEmpty()) md.append("_none_\n");
+        for (String s : items) md.append("- ").append(s).append("\n");
     }
 }
