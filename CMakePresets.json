@@ -1,0 +1,29 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": { "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl" }
+    },
+    { "name": "win-x86-debug", "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "JSRF_EXPECT_ARCH": "x86" } },
+    { "name": "win-x86-release", "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "JSRF_EXPECT_ARCH": "x86" } },
+    { "name": "win-x64-debug", "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "JSRF_EXPECT_ARCH": "x64" } }
+  ],
+  "buildPresets": [
+    { "name": "win-x86-debug", "configurePreset": "win-x86-debug" },
+    { "name": "win-x86-release", "configurePreset": "win-x86-release" },
+    { "name": "win-x64-debug", "configurePreset": "win-x64-debug" }
+  ],
+  "testPresets": [
+    { "name": "win-x86-debug", "configurePreset": "win-x86-debug", "output": { "outputOnFailure": true } },
+    { "name": "win-x86-release", "configurePreset": "win-x86-release", "output": { "outputOnFailure": true } },
+    { "name": "win-x64-debug", "configurePreset": "win-x64-debug", "output": { "outputOnFailure": true } }
+  ]
+}

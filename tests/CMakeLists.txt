@@ -1,0 +1,7 @@
+add_executable(jsrf_tests test_main.cpp test_smoke.cpp)
+target_link_libraries(jsrf_tests PRIVATE doctest)
+target_compile_features(jsrf_tests PRIVATE cxx_std_20)
+target_compile_definitions(jsrf_tests PRIVATE
+  JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  JSRF_EXPECTED_POINTER_SIZE=${CMAKE_SIZEOF_VOID_P})
+add_test(NAME unit COMMAND jsrf_tests)
