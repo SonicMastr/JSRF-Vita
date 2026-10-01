@@ -29,6 +29,11 @@ The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp
 3. **Never commit game data.** The XBE, ISO, extracted media and save data are user-supplied at runtime. `symbols/` may hold only addresses, names, sizes and short instruction byte sequences used to verify patch sites.
 4. **The spec is binding.** Exact values (addresses, offsets, keys, formats) come from the spec or from verified Ghidra facts. If you find a spec value is wrong, fix the spec in the same change and say so.
 5. **Test first.** Write the failing test, watch it fail, implement, watch it pass. Tests must check real behavior. Build and test output must be warning-free.
+6. **Keep `README.md` current.** It is the user-facing guide to building and running. Update it in the same change whenever any of these change:
+   - build steps, prerequisites or presets;
+   - command-line options or exit codes;
+   - log output a user relies on;
+   - what the current milestone does.
 
 ## Repository layout
 
