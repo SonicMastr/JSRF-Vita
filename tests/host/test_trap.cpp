@@ -1,0 +1,48 @@
+#include <doctest/doctest.h>
+
+#include "patch/exec_arena.h"
+#include "patch/trap.h"
+#include "symbols/symbol_db.h"
+
+using namespace host::patch;
+
+namespace {
+uint32_t g_id = 0xFFFFFFFF;
+uint32_t g_ret = 0;
+int g_calls = 0;
+void record(uint32_t id, uint32_t ret) {
+    g_id = id;
+    g_ret = ret;
+    ++g_calls;
+}
+}  // namespace
+
+TEST_CASE("trap stubs pass their id and the caller's return address to the handler") {
+    ExecArena arena;
+    TrapTable traps(arena);
+    const uint32_t a = traps.make_stub({TrapKind::Kernel, "NtClose", 187});
+    const uint32_t b = traps.make_stub({TrapKind::Xdk, "D3DDevice_Swap", 0x00198F10});
+    REQUIRE(traps.size() == 2);
+    CHECK(traps.info(1).name == "D3DDevice_Swap");
+    set_trap_handler(&record);
+
+    g_calls = 0;
+    reinterpret_cast<void(__cdecl*)()>(uintptr_t(b))();
+    CHECK(g_calls == 1);
+    CHECK(g_id == 1);
+    CHECK(g_ret != 0);
+
+    reinterpret_cast<void(__cdecl*)()>(uintptr_t(a))();
+    CHECK(g_calls == 2);
+    CHECK(g_id == 0);
+    set_trap_handler(nullptr);
+}
+
+TEST_CASE("format_trap describes kernel and xdk traps") {
+    host::symbols::SymbolDb syms;
+    syms.add_function({0x00148023, 90, "xapi__FUN_00148023", ".text", "xdk"});
+    CHECK(format_trap({TrapKind::Kernel, "NtClose", 187}, 0x00148064, &syms) ==
+          "TRAP kernel NtClose (ordinal 187) called from 0x00148064 [xapi__FUN_00148023+0x41]");
+    CHECK(format_trap({TrapKind::Xdk, "CreateThread", 0x00147F53}, 0x00148064, nullptr) ==
+          "TRAP xdk CreateThread (0x00147F53) called from 0x00148064");
+}
