@@ -23,6 +23,9 @@ struct TrapInfo {
 using TrapHandler = void (*)(uint32_t trap_id, uint32_t return_address);
 
 // Global handler called by every stub. With no handler set, a trap executes __debugbreak().
+// "called from" is the nearest return address on the stack: for an XDK function reached by a tail JMP
+// it is the tail-caller's caller. All stubs must be created and the handler set before any guest thread
+// runs: make_stub / set_trap_handler are not thread-safe against concurrent traps.
 void set_trap_handler(TrapHandler handler);
 
 class TrapTable {
