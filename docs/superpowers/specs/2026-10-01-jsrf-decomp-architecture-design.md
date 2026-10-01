@@ -94,7 +94,7 @@ Program `/JSRF.XBOX` → `default.xbe`. Retail XBE.
   - XAPI's thread-id helper at `0x147FA7` reads `[CurrentThread+0x12C]`.
   - Other sites are in XAPI (`0x1463xx–0x147Fxx`) and D3D (`0x192521`), which are replaced anyway.
 - **Entry point behavior:** the entry at `0x148023` is XAPI startup code. It computes the TLS size from the TLS directory and writes a **negative** TLS index to `0x264850`. For this XBE that's `-((align16(raw + zerofill)) + 4) / 4 = -5`. It then creates the main game thread with `CreateThread(..., 0x147FB4, ...)` and returns.
-- **Certificate:** title ID `0x4553000A` ("Jet Set Radio Future"), region `1` (NA), version `1`, allowed media `2`.
+- **Certificate:** title ID `0x5345000A` ("Jet Set Radio Future"), region `1` (NA), version `1`, allowed media `2`.
 - **XBE header page reads:** the reads of the header's certificate pointer (`0x10118`) all come from XAPI functions (`XapiInitProcess`, `XLaunchNewImageA`, `XMountMUA`, `XapiSelectCachePartition`, `XCalculateSignatureBegin`, `XapiBootToDash`), and all of them are replaced.
 
 ## 5. Architecture
