@@ -38,7 +38,7 @@
 | kernel thunk table | `0x001C3F60`, 120 entries |
 | TLS directory | `0x001E0C2C` (raw 0, zero-fill `0x0C`, index at `0x00264850`) |
 | TLS index | `-5` |
-| certificate | title `0x4553000A`, version `1`, region `1` |
+| certificate | title `0x5345000A`, version `1`, region `1` |
 
 - **Trap exit code:** `0x7A`.
 - **Commits:** end every commit message with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Use `git -c user.email="jaylon@kobo.io" commit ...` if git has no identity configured.
@@ -1828,7 +1828,7 @@ TEST_CASE("real default.xbe matches the spec facts") {
     CHECK(img.kernel_thunk_address == 0x001C3F60);
     CHECK_FALSE(img.debug_keys);
     CHECK(img.sections.size() == 11);
-    CHECK(img.cert.title_id == 0x4553000A);
+    CHECK(img.cert.title_id == 0x5345000A);
     CHECK(img.cert.version == 1);
     CHECK(img.cert.region == 1);
     CHECK(img.cert.title_name == u"Jet Set Radio Future");
@@ -4888,7 +4888,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Boot order** (spec §6.2):
 1. log init
 2. read + parse the XBE
-3. certificate check: title `0x4553000A`, version `1`
+3. certificate check: title `0x5345000A`, version `1`
 4. load symbols
 5. layout check
 6. map sections
@@ -5041,7 +5041,7 @@ int boot(const Options& opts, const void* reservation);
 namespace host {
 namespace {
 
-constexpr uint32_t kExpectedTitleId = 0x4553000A;  // Jet Set Radio Future (NTSC-U), spec §4
+constexpr uint32_t kExpectedTitleId = 0x5345000A;  // Jet Set Radio Future (NTSC-U), spec §4
 constexpr uint32_t kExpectedVersion = 1;
 constexpr UINT kTrapExitCode = 0x7A;
 constexpr uint32_t kMinEntryStack = 0x40000;
@@ -5102,7 +5102,7 @@ int boot(const Options& o, const void* reservation) {
                symbols::hex8(img.entry_point).c_str(), symbols::hex8(img.kernel_thunk_address).c_str(),
                img.debug_keys ? " (debug keys)" : "");
     if (img.cert.title_id != kExpectedTitleId || img.cert.version != kExpectedVersion) {
-        return fail("unsupported XBE (" + cert + "); this host targets JSRF NTSC-U, title 0x4553000A version 1");
+        return fail("unsupported XBE (" + cert + "); this host targets JSRF NTSC-U, title 0x5345000A version 1");
     }
 
     symbols::SymbolDb syms;
