@@ -14,5 +14,7 @@
 
 # Editor/IDE
 .vs/
+.idea/
+CMakeUserPresets.json
 .vscode/
 *.user

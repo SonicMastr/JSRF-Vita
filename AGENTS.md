@@ -62,6 +62,28 @@ Always build through the script. It enters the Visual Studio developer shell for
 - `-Xbe` sets `JSRF_XBE`. Tests that need the real XBE skip without it.
 - Use `_dupenv_s`, not `std::getenv`. MSVC warns about the latter under `/W4`, and output must stay warning-free.
 
+## Opening in an IDE
+
+Visual Studio 2022 and CLion both read `CMakePresets.json` directly, so there is no `.sln` to generate. Never commit IDE state (`.vs/`, `.idea/`, `CMakeUserPresets.json`); all three are in `.gitignore`.
+
+Each configure preset carries `architecture` and `toolset` fields with `"strategy": "external"`. They tell the IDE which compiler environment to set up (x86 target, 64-bit host tools), because an IDE does not enter the developer shell the way `scripts/build.ps1` does. Without them Visual Studio opens an x64 environment and the root `CMakeLists.txt` arch guard rejects `win-x86-*` ("preset expects x86 but the compiler targets x64"). `external` means CMake itself ignores both fields, so command-line builds through `build.ps1` behave exactly as before. The `microsoft.com/VisualStudioSettings/CMake/1.0` vendor block just tells Visual Studio the presets are for a Windows host.
+
+**Visual Studio 2022**
+1. File → Open → Folder… and pick the repo root.
+2. Choose the `win-x86-debug` configure preset in the toolbar.
+3. Build → Build All.
+4. Select `jsrf.exe` as the startup item. Set its arguments (`--xbe "<path to default.xbe>"`) through Debug → Debug and Launch Settings for jsrf. That creates a per-user `.vs/launch.vs.json`, which stays uncommitted.
+
+**CLion**
+1. File → Open… and pick the repo root.
+2. Settings → Build, Execution, Deployment → Toolchains: add a Visual Studio toolchain with Architecture **x86**.
+3. Settings → Build, Execution, Deployment → CMake: enable the `win-x86-debug` preset profile and assign that toolchain to it.
+4. Set the program arguments in the `jsrf` run configuration.
+
+Notes:
+- IDE builds use Visual Studio 2022's compiler (MSVC 14.44), while `build.ps1` uses the Build Tools install (MSVC 14.51). The code must build warning-free on both.
+- The host is 32-bit only, so always use an x86 preset/toolchain for `jsrf`. `win-x64-debug` builds only the libraries and their tests.
+
 ## Toolchain facts
 
 - MSVC (Visual Studio 18 Build Tools), CMake ≥ 3.28, Ninja, doctest 2.4.11.
