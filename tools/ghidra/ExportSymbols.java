@@ -39,13 +39,20 @@ public class ExportSymbols extends GhidraScript {
 
     // ---- classification (spec §12.1, xdk.csv column notes) ----------------
 
+    /** True for names Ghidra generates for unnamed code (the game's own code has no symbols). */
+    static boolean isGeneratedName(String n) {
+        return n.startsWith("FUN_") || n.startsWith("thunk_FUN_") || n.startsWith("caseD_")
+                || n.startsWith("switchD_") || n.startsWith("LAB_") || n.equals("default");
+    }
+
     /** Library a function belongs to, or null for game code. */
     static String libraryOf(String name, String section) {
+        if (name.startsWith("FID_conflict:")) name = name.substring("FID_conflict:".length());
         if (section.equals("D3D")) return "D3D8";
         if (section.equals("DSOUND")) return "DSOUND";
         if (section.equals("XGRPH")) return "XGRAPHC";
         if (section.equals("XPP")) return "XAPILIB";
-        if (name.startsWith("FUN_") || name.startsWith("thunk_FUN_")) return null;
+        if (isGeneratedName(name)) return null;
         if (name.startsWith("D3D") || name.startsWith("CDevice") || name.startsWith("CMiniport")
                 || name.startsWith("d3d__")) return "D3D8";
         if (name.startsWith("DirectSound") || name.startsWith("CDirectSound") || name.startsWith("IDirectSound")

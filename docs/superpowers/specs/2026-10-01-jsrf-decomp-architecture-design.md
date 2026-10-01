@@ -456,6 +456,8 @@ Column notes for `xdk.csv`:
 - **`library`:** `D3D8`, `DSOUND`, `XAPILIB`, `XGRAPHC` or `CRT`.
   - It's decided by section first (`D3D` → D3D8, `DSOUND` → DSOUND, `XGRPH` → XGRAPHC, `XPP` → XAPILIB).
   - Otherwise by name prefix: `D3D`/`CDevice`/`CMiniport`/`d3d__` → D3D8; `DirectSound`/`CDirectSound`/`IDirectSound`/`CMcpx`/`DSound`/`XAudio`/`dsound__` → DSOUND; `XG` (but not `XGet`)/`xgraph__` → XGRAPHC; `_`/`?`/`crt__` → CRT; anything else named → XAPILIB.
+  - Before these prefix rules, a leading `FID_conflict:` is stripped. Ghidra-generated names count as **unnamed** (game): `FUN_`, `thunk_FUN_`, `caseD_`, `switchD_`, `LAB_`, and exactly `default`.
+  - Known limit: once decompiled game functions are renamed in Ghidra, the "anything else named → XAPILIB" fallback will misfile them. That has to be revisited before game renaming starts (M7 at the latest), for example with a `game__` prefix or by keying on the symbol source type.
 - **`callconv`:** `stdcall`, `cdecl`, `thiscall`, `fastcall` or `unknown`, taken from Ghidra. `unknown` is allowed in M0, because traps don't depend on it. It gets resolved when each replacement is written.
 - **`redirect`:** `yes` if the function is referenced (call or data) from a non-XDK function, or from data outside the XDK sections. Otherwise `no`. Exceptions:
   - CRT is always `no`, because the original CRT runs.

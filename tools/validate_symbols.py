@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 
 ADDR = re.compile(r"^0x[0-9A-F]{8}$")
+GENERATED = re.compile(r"^(caseD_|switchD_|LAB_)|^default$")
+XDK_SECTIONS = {"D3D", "DSOUND", "XGRPH", "XPP"}
 problems = []
 
 
@@ -74,6 +76,17 @@ def check_functions(d):
             fail(f"functions.csv: {r['address']} has bad origin {r['origin']!r}")
         if not r["size"].isdigit() or int(r["size"]) <= 0:
             fail(f"functions.csv: {r['address']} has bad size {r['size']!r}")
+    for r in rows:
+        name, addr = r["name"], r["address"]
+        if name.startswith("FID_conflict:"):
+            stripped = name[len("FID_conflict:"):]
+            if stripped.startswith(("_", "?")):
+                if r["origin"] != "crt":
+                    fail(f"functions.csv: {addr} {name!r} has origin {r['origin']!r}, expected 'crt'")
+            elif r["origin"] == "xdk" and r["section"] not in XDK_SECTIONS:
+                fail(f"functions.csv: {addr} {name!r} is origin xdk outside an XDK section")
+        elif GENERATED.match(name) and r["origin"] == "xdk":
+            fail(f"functions.csv: {addr} generated name {name!r} must not be origin xdk")
     by_addr = {r["address"]: r for r in rows}
     expect(by_addr, "functions.csv", "0x0018E930", name="D3DDevice_SetRenderState_Simple", section="D3D", origin="xdk")
     expect(by_addr, "functions.csv", "0x00198F10", name="D3DDevice_Swap", origin="xdk")
@@ -102,13 +115,15 @@ def check_kernel_imports(d):
             fail(f"kernel_imports.csv: slot {i} bad ordinal {r['ordinal']!r}")
             continue
         o = int(r["ordinal"])
+        if not r["name"]:
+            fail(f"kernel_imports.csv: slot {i} has an empty name")
         if o in seen:
             fail(f"kernel_imports.csv: ordinal {o} imported twice")
         seen.add(o)
     for slot, (ordinal, name) in KERNEL_SPOT_CHECKS.items():
         if slot < len(rows):
             r = rows[slot]
-            if r["ordinal"] != str(ordinal) or (r["name"] and r["name"] != name):
+            if r["ordinal"] != str(ordinal) or r["name"] != name:
                 fail(f"kernel_imports.csv: slot {slot} is {r['ordinal']} {r['name']!r}, expected {ordinal} {name}")
 
 
