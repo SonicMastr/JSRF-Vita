@@ -34,3 +34,7 @@ if(JSRF_BUILD_HOST)
   add_subdirectory(host)
 endif()
 add_subdirectory(tests)
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME validate_symbols
+  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/validate_symbols.py ${CMAKE_SOURCE_DIR}/symbols)
