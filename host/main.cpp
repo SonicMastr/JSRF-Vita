@@ -1,5 +1,6 @@
 #include <cstdio>
 
+#include "boot.h"
 #include "cli.h"
 #include "loader/address_space.h"
 
@@ -22,6 +23,5 @@ int main(int argc, char** argv) {
         std::puts("layout OK");
         return 0;
     }
-    std::fputs("jsrf: boot not implemented yet\n", stderr);
-    return 3;
+    return host::boot(*opts, jsrf_xbe_reservation, jsrf_xbe_reservation_end);
 }

@@ -1,0 +1,163 @@
+#include "boot.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+#include <span>
+
+#include "loader/address_space.h"
+#include "loader/kernel_thunks.h"
+#include "loader/loader.h"
+#include "log.h"
+#include "patch/exec_arena.h"
+#include "patch/redirect.h"
+#include "patch/trap.h"
+#include "runtime/crash.h"
+#include "runtime/fs_tls.h"
+#include "runtime/xthread.h"
+#include "symbols/csv.h"
+#include "symbols/symbol_db.h"
+#include "util/file.h"
+#include "xbe/xbe.h"
+
+namespace host {
+namespace {
+
+constexpr uint32_t kExpectedTitleId = 0x5345000A;  // Jet Set Radio Future (NTSC-U), spec §4
+constexpr uint32_t kExpectedVersion = 1;           // certificate version, spec §4
+constexpr UINT kTrapExitCode = 0x7A;               // spec §6.3 "a distinct code"; the integration test expects it
+// The XBE header asks for a 64 KB stack, but on Windows the same stack also runs host code (logging, the
+// trap handler, the crash filter), which needs more room. Spec §6.2 step 7 allows raising the size.
+constexpr uint32_t kMinEntryStack = 0x40000;
+
+// The trap handler is a plain function pointer (it is called from asm), so it reaches the symbol and trap
+// tables through these globals. boot() sets them before any guest code runs.
+const symbols::SymbolDb* g_syms = nullptr;
+const patch::TrapTable* g_traps = nullptr;
+
+// Called by every trap stub (spec §6.3): log the trap, then stop the process. This is not a crash
+// context, so it uses the normal logger.
+void on_trap(uint32_t id, uint32_t return_address) {
+    log::write(log::Level::Error, "%s", patch::format_trap(g_traps->info(id), return_address, g_syms).c_str());
+    log::flush();
+    if (IsDebuggerPresent()) __debugbreak();
+    ExitProcess(kTrapExitCode);
+}
+
+std::string describe_cert(const xbe::Certificate& c) {
+    return "title " + symbols::hex8(c.title_id) + " version " + std::to_string(c.version) + " region " +
+           std::to_string(c.region);
+}
+
+// Everything the entry thread needs; lives on boot()'s stack while boot() waits for the thread.
+struct EntryContext {
+    const xbe::Image* img = nullptr;
+    runtime::XboxThread* thread = nullptr;
+    std::string err;
+};
+
+// Runs on the new thread: gives it a fake KPCR/KTHREAD/TLS (spec §6.2 step 6), then calls the XBE entry point.
+DWORD WINAPI entry_thread(LPVOID param) {
+    auto* ctx = static_cast<EntryContext*>(param);
+    const xbe::Image& img = *ctx->img;
+    std::span<const uint8_t> tls_template;
+    if (img.tls) tls_template = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
+    if (!runtime::init_xbox_thread(*ctx->thread, img.tls ? &*img.tls : nullptr, tls_template, ctx->err)) return 1;
+    log::write(log::Level::Info, "calling XBE entry point %s", symbols::hex8(img.entry_point).c_str());
+    // The entry (0x148023 in this XBE) is a plain function ending in RET, so __cdecl with no arguments works.
+    reinterpret_cast<void(__cdecl*)()>(uintptr_t(img.entry_point))();
+    log::write(log::Level::Info, "XBE entry point returned");
+    return 0;
+}
+
+}  // namespace
+
+int boot(const Options& o, const void* reservation_start, const void* reservation_end) {
+    // Step 1: log init.
+    std::string err;
+    if (!log::init(o.log_file, err)) {
+        std::fprintf(stderr, "jsrf: %s\n", err.c_str());
+        return 1;
+    }
+    auto fail = [](const std::string& msg) {
+        log::write(log::Level::Error, "%s", msg.c_str());
+        log::flush();
+        return 1;
+    };
+
+    // Step 2: read and parse the XBE.
+    std::vector<uint8_t> file;
+    if (!read_file(o.xbe, file, err)) return fail(err);
+    xbe::Image img;
+    if (!xbe::parse(file, img, err)) return fail("XBE: " + err);
+    const std::string cert = describe_cert(img.cert);
+    log::write(log::Level::Info, "XBE %s: %s, entry %s, kernel thunks %s%s", o.xbe.string().c_str(), cert.c_str(),
+               symbols::hex8(img.entry_point).c_str(), symbols::hex8(img.kernel_thunk_address).c_str(),
+               img.debug_keys ? " (debug keys)" : "");
+
+    // Step 3: certificate check. Our symbol files and patches are specific to this exact build.
+    if (img.cert.title_id != kExpectedTitleId || img.cert.version != kExpectedVersion) {
+        return fail("unsupported XBE (" + cert + "); this host targets JSRF NTSC-U, title 0x5345000A version 1");
+    }
+
+    // Step 4: load symbols. Step 5: confirm the OS loader reserved the XBE range for us (spec §6.1).
+    symbols::SymbolDb syms;
+    if (!syms.load(o.symbols, err)) return fail("symbols: " + err);
+    if (!loader::check_layout(reservation_start, reservation_end, err)) return fail("address-space layout: " + err);
+
+    // Step 6: map every XBE section to its original virtual address.
+    const loader::VaSpan mem = loader::xbe_span();
+    if (!loader::map_sections(img, mem, err)) return fail(err);
+
+    // All trap stubs are created, and the trap handler is set, before the entry thread starts: trap.h
+    // says make_stub / set_trap_handler are not thread-safe against concurrent traps.
+    patch::ExecArena arena;
+    patch::TrapTable traps(arena);
+    g_syms = &syms;
+    g_traps = &traps;
+    patch::set_trap_handler(&on_trap);
+
+    // Steps 7-9: patch the code. The ORDER matters: fs: rewrites first, then XDK redirects, then kernel
+    // thunks.
+    //  - fs: sites inside functions that are about to be redirected are skipped (the whole function body
+    //    is replaced, so rewriting inside it would be pointless), hence the redirected set is computed
+    //    first and passed to the fs: pass.
+    //  - Each pass verifies the original bytes at its patch sites before writing. With this order, an
+    //    overlap between two kinds of patch (e.g. an fs: site inside a redirect's 5-byte JMP prologue)
+    //    makes the later pass fail its byte check, so the problem is reported loudly instead of
+    //    silently corrupting code.
+    const auto redirected = patch::redirect_targets(syms.xdk());
+    size_t fs_sites = 0;
+    if (!patch::apply_fs_rewrites(syms.fs_accesses(), redirected, mem, arena, runtime::fake_kpcr_tls_slot(), fs_sites,
+                                  err))
+        return fail(err + " (" + cert + ")");
+    if (!patch::apply_xdk_redirects(syms.xdk(), mem, traps, err)) return fail(err + " (" + cert + ")");
+    loader::KernelData kernel_data;
+    size_t kernel_imports = 0;
+    if (!loader::patch_kernel_thunks(mem, img.kernel_thunk_address, traps, kernel_data, kernel_imports, err))
+        return fail(err + " (" + cert + ")");
+    log::write(log::Level::Info, "patched %zu fs: sites, %zu XDK functions, %zu kernel imports", fs_sites,
+               redirected.size(), kernel_imports);
+
+    // Step 10: crash handler (spec §6.5), installed once patching is done so it can symbolize guest code.
+    runtime::install_crash_handler(&syms, o.log_file.parent_path() / "jsrf-crash.dmp");
+
+    // Step 11: run the original entry point on its own thread (spec §6.2 step 7). The XboxThread is
+    // self-referential and must keep a fixed address, hence the heap allocation.
+    auto thread = std::make_unique<runtime::XboxThread>();
+    EntryContext ctx{&img, thread.get(), {}};
+    const uint32_t stack = std::max(img.stack_size, kMinEntryStack);
+    HANDLE h = CreateThread(nullptr, stack, &entry_thread, &ctx, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (!h) return fail("CreateThread for the XBE entry point failed");
+    WaitForSingleObject(h, INFINITE);
+    DWORD code = 0;
+    GetExitCodeThread(h, &code);
+    CloseHandle(h);
+    if (code != 0) return fail("XBE entry thread failed: " + ctx.err);
+    log::flush();
+    return 0;
+}
+
+}  // namespace host

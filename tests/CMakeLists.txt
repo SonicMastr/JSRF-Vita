@@ -22,3 +22,13 @@ if(JSRF_BUILD_HOST)
   target_link_libraries(jsrf_tests PRIVATE jsrf_host_core)
   target_include_directories(jsrf_tests PRIVATE host)
 endif()
+
+if(JSRF_BUILD_HOST)
+  add_executable(jsrf_integration_tests test_main.cpp integration/test_m1_boot.cpp)
+  target_link_libraries(jsrf_integration_tests PRIVATE doctest)
+  target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
+  target_compile_definitions(jsrf_integration_tests PRIVATE
+    JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}" JSRF_HOST_EXE="$<TARGET_FILE:jsrf>")
+  add_dependencies(jsrf_integration_tests jsrf)
+  add_test(NAME integration COMMAND jsrf_integration_tests)
+endif()
