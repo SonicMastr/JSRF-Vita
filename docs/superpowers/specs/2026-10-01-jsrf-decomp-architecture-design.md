@@ -86,10 +86,15 @@ Program `/JSRF.XBOX` → `default.xbe`. Retail XBE.
   - XGRAPHC (`XGSetVertexBufferHeader`, `XGCompressRect`, ...),
   - parts of the CRT (`___CxxFrameHandler`, `_atexit`, ...).
   - Game functions are all unnamed (`FUN_*`).
-- **`fs:` segment usage:** about 1,000 `fs:`-prefixed instructions. The large majority are `fs:[0]` SEH frame setup and teardown from C++ exception handling. Xbox KPCR and Windows TEB both start with `NT_TIB`, so these run natively. Only about **10 sites** use KPCR-specific offsets (`fs:[0x20]`, `fs:[0x28]`):
-  - `0x1463xx–0x147Fxx`, mostly XAPI (replaced),
-  - `0x17E40E` and `0x17E49A` (CRT),
-  - `0x192521` (D3D, replaced).
+- **`fs:` segment usage:** about 1,000 `fs:`-prefixed instructions. The large majority are `fs:[0]` SEH frame setup and teardown from C++ exception handling. `ExceptionList` is at offset 0 in both the Xbox KPCR and the Windows TEB, so these run natively. A few dozen sites use other offsets, and those **must not** run natively, because their meaning differs from Windows:
+  - `fs:[0x24]` (KPCR `Irql`) and `fs:[0x28]` (`Prcb.CurrentThread`).
+  - `fs:[0x20]` (`Prcb`).
+  - `fs:[0x04]` (`NT_TIB.StackBase`), which Xbox code uses for TLS lookup.
+  - The CRT's TLS access (`0x17E3F8–0x17E42F`, `0x17E486–0x17E4BB`) reads IRQL, then `[CurrentThread+0x28]` (`TlsData`). It then reads `[fs:[0x04] + _tls_index*4] + 8`.
+  - XAPI's thread-id helper at `0x147FA7` reads `[CurrentThread+0x12C]`.
+  - Other sites are in XAPI (`0x1463xx–0x147Fxx`) and D3D (`0x192521`), which are replaced anyway.
+- **Entry point behavior:** the entry at `0x148023` is XAPI startup code. It computes the TLS size from the TLS directory and writes a **negative** TLS index to `0x264850`. For this XBE that's `-((align16(raw + zerofill)) + 4) / 4 = -5`. It then creates the main game thread with `CreateThread(..., 0x147FB4, ...)` and returns.
+- **Certificate:** title ID `0x4553000A` ("Jet Set Radio Future"), region `1` (NA), version `1`, allowed media `2`.
 - **XBE header page reads:** the reads of the header's certificate pointer (`0x10118`) all come from XAPI functions (`XapiInitProcess`, `XLaunchNewImageA`, `XMountMUA`, `XapiSelectCachePartition`, `XCalculateSignatureBegin`, `XapiBootToDash`), and all of them are replaced.
 
 ## 5. Architecture
@@ -153,11 +158,29 @@ host → everything above (Windows x86 only)
 ### 6.2 Boot sequence
 
 1. **Parse the XBE.** Decode the entry point and thunk table with the retail keys, and fall back to the debug keys with a warning.
-2. **Map sections.** Copy each section's raw data to its virtual address, zero the tails, and apply page protections.
+2. **Map sections.** Copy each section's raw data to its virtual address and zero the tails. All sections are mapped at boot, including non-preload sections, so `XeLoadSection` can become a no-op. The whole range stays RWX, since the game doesn't depend on page protections.
 3. **Patch kernel thunks.** Each `0x80000000 | ordinal` entry becomes a pointer into `xkrnl`. Data exports (`KeTickCount`, `XboxHardwareInfo`, `LaunchDataPage`, `ExEventObjectType`, `PsThreadObjectType`, `XboxHDKey`, the signature keys, `HalDiskCachePartitionCount`, ...) point at host-owned variables.
 4. **Redirect XDK functions.** Every function marked for redirection in `symbols/xdk.csv` gets a 5-byte `JMP` to its replacement. When the calling convention isn't standard (for example `D3DDevice_SetRenderState_Simple` with `ecx`/`edx`), the jump goes through an asm thunk. Replacements that don't exist yet jump to a **trap**.
-5. **Rewrite `fs:` accesses.** Each KPCR-offset `fs:` instruction outside redirected code (from `symbols/fs_accesses.csv`) is rewritten into a call to a stub that reads a per-thread fake KPCR/KTHREAD block backed by Windows TLS. Each block holds only the fields Xbox code reads: TLS data pointer, current thread, and so on. `fs:[0..0x18]` (`NT_TIB`) is left alone.
-6. **TLS.** For every thread that runs Xbox code, allocate a TLS block from the XBE template (raw size plus zero-fill) and store its pointer where the rewritten accesses expect it.
+5. **Rewrite `fs:` accesses.** Every `fs:` instruction with a non-zero displacement (`class=kpcr` in `symbols/fs_accesses.csv`) is rewritten into `CALL stub` plus NOP padding, unless it lies inside a redirected function. The per-site stub reads or writes `[fake_kpcr + disp]`. It finds `fake_kpcr` through a Windows TLS slot (`fs:[0xE10 + 4*slot]`, with the slot index required to be < 64), and it touches only the destination register (plus one pushed scratch register for stores), never flags.
+   - Supported forms: `A1`/`A3` (moffs), `8B`/`89` with a disp32 modrm, and `0F B6`/`0F B7` with a disp32 modrm.
+   - Any other form, or `class=dynamic` (register-relative), makes the host refuse to start and list the offending sites.
+   - `fs:[0]` (`class=tib`) is left alone.
+6. **Per-thread fake KPCR/KTHREAD and TLS.** Every thread that runs Xbox code gets a zeroed 4 KB fake KPCR, a zeroed 4 KB fake KTHREAD, a 64-entry TLS slot array, and a TLS block (`align16(raw + zerofill) + 4` bytes, initialized from the template). The fields set are:
+
+   | Structure | Offset | Field | Value |
+   |---|---|---|---|
+   | KPCR | `0x04` | StackBase | `&slots[64]` |
+   | KPCR | `0x08` | StackLimit | `&slots[0]` |
+   | KPCR | `0x18` | Self | the KPCR |
+   | KPCR | `0x1C` | SelfPcr | the KPCR |
+   | KPCR | `0x20` | Prcb | KPCR + `0x28` |
+   | KPCR | `0x24` | Irql | `0` |
+   | KPCR | `0x28` | CurrentThread | the KTHREAD |
+   | KTHREAD | `0x28` | TlsData | the TLS block |
+   | KTHREAD | `0x12C` | UniqueThread | the Windows thread id |
+   | slot array | `64 + tls_index` | | the TLS block |
+
+   `tls_index` is computed with the same formula the XBE entry uses.
 7. **Run the entry point.** Start the original entry on a new thread with the header's stack size (can be raised by configuration). The original startup and CRT run unmodified, and reach our code through the redirected functions.
 
 ### 6.3 Traps
@@ -174,7 +197,7 @@ host → everything above (Windows x86 only)
 
 ### 6.5 Crash handling
 
-A vectored exception handler:
+An unhandled-exception filter. A vectored handler is not used, because the game's own SEH and C++ exceptions are first-chance and must reach the game's handlers. The filter:
 - symbolizes the faulting address and the stack walk through `symbols/functions.csv` and the replacement registry ("in original `FUN_0012ab40`" or "in replaced `Player_UpdateGrind`"),
 - dumps registers,
 - writes a minidump.
@@ -406,11 +429,16 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
      - D3D8, DSOUND, XGRAPHC and XPP are counted by section membership.
      - XAPILIB and the CRT inside `.text` are counted by name prefix plus heuristics.
      - It also lists **suspect gaps**: unnamed functions that call kernel imports, unnamed functions that are only called from XDK functions, and unnamed functions inside XDK sections.
+     - It also lists unnamed `.text` functions sitting between two named functions of the same library (within `0x2000` bytes).
    - `ExportFunctions.java` produces `symbols/functions.csv`.
-   - `ExportXdk.java` produces `symbols/xdk.csv`.
+   - `ExportKernelImports.java` produces `symbols/kernel_imports.csv`, the decoded thunk table.
+   - `ExportXdk.java` produces `symbols/xdk.csv`. It merges the hand-maintained `symbols/redirect_overrides.csv` (`address,redirect,reason`).
    - `ExportFsAccesses.java` produces `symbols/fs_accesses.csv`.
    - `ExportHeaderRefs.java` produces `symbols/header_refs.csv`: references into `0x10000–0x10FFF` from functions that are not XDK.
-3. **Gap filling.** Name the remaining XDK functions the audit flags, by hand in Ghidra, using xrefs, strings and the XDK 4134 API shape. Optionally run XbSymbolDatabase directly for a second opinion.
+3. **Gap filling.** Name the remaining XDK functions the audit flags, by hand in Ghidra (or through the Ghidra MCP), using xrefs, strings and the XDK 4134 API shape.
+   - Use the real XDK name only when it is certain.
+   - Otherwise use a library prefix plus the Ghidra name: `xapi__FUN_00148023`, `d3d__…`, `dsound__…`, `xgraph__…`, `crt__…`. This records the library without guessing.
+   - Optionally run XbSymbolDatabase directly for a second opinion.
 4. **Committed exports** in `symbols/`.
 
 **Formats**
@@ -419,15 +447,29 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 | File | Columns |
 |---|---|
 | `functions.csv` | `address,size,name,section,origin`. `origin` is one of `xdk`, `crt`, `game`, `unknown`. |
-| `xdk.csv` | `address,name,library,callconv,redirect,prologue`. `prologue` is the hex of the first ≥5 instruction-aligned bytes, which the patcher verifies before overwriting. `library` is one of `D3D8`, `DSOUND`, `XAPILIB`, `XGRAPHC`, `LIBCMT`, `LIBCPMT`. `callconv` is one of `stdcall`, `cdecl`, `thiscall`, `fastcall`, `custom:<reg list>`. `redirect` is `yes` for public entry points the game can reach, or `no` for internals reached only through redirected entry points. CRT functions are `redirect=no` by default (the original CRT runs). |
-| `fs_accesses.csv` | `address,length,bytes,disasm,fs_offset,function,class`. `class` is `tib` (offset < `0x1C`, left alone) or `kpcr` (rewritten). |
-| `header_refs.csv` | `address,function,target,access`. |
+| `xdk.csv` | `address,name,library,callconv,redirect,prologue`. See the column notes below. |
+| `kernel_imports.csv` | `slot,thunk_address,ordinal,name`. |
+| `fs_accesses.csv` | `address,length,bytes,disasm,fs_offset,function_address,function,class`. `class` is `tib` (displacement `0`, left alone), `kpcr` (non-zero disp32, rewritten) or `dynamic` (register-relative, unsupported). |
+| `header_refs.csv` | `address,function,target,ref_type`. |
+
+Column notes for `xdk.csv`:
+- **`library`:** `D3D8`, `DSOUND`, `XAPILIB`, `XGRAPHC` or `CRT`.
+  - It's decided by section first (`D3D` → D3D8, `DSOUND` → DSOUND, `XGRPH` → XGRAPHC, `XPP` → XAPILIB).
+  - Otherwise by name prefix: `D3D`/`CDevice`/`CMiniport`/`d3d__` → D3D8; `DirectSound`/`CDirectSound`/`IDirectSound`/`CMcpx`/`DSound`/`XAudio`/`dsound__` → DSOUND; `XG`/`xgraph__` → XGRAPHC; `_`/`?`/`crt__` → CRT; anything else named → XAPILIB.
+- **`callconv`:** `stdcall`, `cdecl`, `thiscall`, `fastcall` or `unknown`, taken from Ghidra. `unknown` is allowed in M0, because traps don't depend on it. It gets resolved when each replacement is written.
+- **`redirect`:** `yes` if the function is referenced (call or data) from a non-XDK function, or from data outside the XDK sections. Otherwise `no`. Exceptions:
+  - CRT is always `no`, because the original CRT runs.
+  - Functions shorter than 5 bytes are `no`, and run natively.
+  - `redirect_overrides.csv` wins over all of the above.
+- **`prologue`:** the hex of the first instruction-aligned bytes covering at least 5 bytes. The patcher verifies them before overwriting.
 
 **Acceptance**
 - `cmake --preset win-x86-debug && cmake --build --preset win-x86-debug && ctest` passes. The same holds for `win-x64-debug`.
 - Running the export scripts twice produces byte-identical `symbols/*.csv`.
 - `xdk_coverage.md` shows every function in the `D3D`, `DSOUND`, `XGRPH` and `XPP` sections either named, or listed with a justification (for example "internal helper, unreachable once its callers are redirected").
-- Every game-reachable XDK entry point is present in `xdk.csv` with `redirect=yes` and a calling convention.
+- Every game-reachable XDK entry point is present in `xdk.csv` with `redirect=yes`, and with a calling convention or `unknown`.
+- `fs_accesses.csv` contains no `dynamic` rows outside redirected functions. Any that exist are listed in `xdk_coverage.md` with an investigation note.
+- `kernel_imports.csv` has 120 rows matching §4. Slot 0 is ordinal 187 `NtClose`, at thunk address `0x001C3F60`.
 
 ### 12.2 M1: Host boots to first trap
 
@@ -435,17 +477,22 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 
 1. **`host/xbe`:** XBE parser with header, certificate, sections, library versions, TLS and thunk decoding (retail keys, debug fallback). Unit-tested on a synthetic XBE built inside the test, and on the real XBE when `JSRF_XBE` is set.
 2. **Address-space layout:**
-   - `jsrf.exe` linked per §6.1, with a post-build check (`dumpbin /headers`) that fails the build unless the reservation section covers `0x11000–0x288620`, and a runtime check with `VirtualQuery`.
+   - `jsrf.exe` linked per §6.1. The reservation is a `0x278000`-byte array in section group `.text$00xbe`, which sorts before compiler code (`.text$mn`), so it starts at RVA `0x1000` (VA `0x11000`). `.text` is made RWX with `/SECTION:.text,ERW`, and `/INCREMENTAL:NO` is set.
+   - `jsrf.exe --check-layout` verifies at runtime that the array address is `0x11000` and, via `VirtualQuery`, that it covers `0x11000–0x288620`. It runs as a ctest.
    - **Spike first:** prove the linker layout. If one exe can't guarantee it, the fallback is a tiny `jsrf.exe` whose image is only the reservation plus a stub entry, with all host code in `jsrf_host.dll`.
-3. **`host/loader`:** maps sections, applies protections, keeps the XBE header copy.
+3. **`host/loader`:** maps all sections (left RWX) and keeps the XBE header copy.
 4. **`libs/xkrnl` export table:** ordinal → name, kind (function/data) and calling convention for every xboxkrnl export used by this XBE (all 120). In M1 every function entry is a trap. Data exports point at zero-initialized host variables of the correct size.
 5. **`host/patch`:**
    - a JMP patcher with an original-bytes backup, verified against the expected prologue bytes from `xdk.csv`,
    - the trap stub generator,
    - the `fs:` rewriter for `class=kpcr` rows, verified against the recorded `bytes` before patching.
 6. **`host/thread`:** per-thread fake KPCR/KTHREAD and TLS block setup for the Xbox entry thread.
-7. **`host/crash`:** vectored exception handler that symbolizes through `functions.csv`.
-8. **CLI:** `jsrf.exe --xbe <path> --data <dir> [--userdata <dir>] [--log <file>]`. Logging goes to stderr plus a file, as `[ms][tid] LEVEL: msg`.
+7. **`host/crash`:** unhandled-exception filter (§6.5) that symbolizes through `functions.csv`, walks the EBP chain and writes a minidump.
+8. **CLI:** `jsrf.exe --xbe <path> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--check-layout]`.
+   - `--data` defaults to the XBE's directory and is unused in M1.
+   - `--symbols` defaults to `<exe dir>/symbols`, which is copied there after the build.
+   - Logging goes to stderr plus a file, as `[ms][tid] LEVEL: msg`.
+   - A trap exits with code `0x7A`.
 
 **Acceptance**
 - Unit tests pass: XBE parse and decode, thunk decode, patcher, trap stub, `fs:` rewriter on synthetic code buffers.
