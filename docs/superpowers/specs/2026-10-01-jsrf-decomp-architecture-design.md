@@ -479,7 +479,9 @@ Column notes for `xdk.csv`:
 
 1. **`host/xbe`:** XBE parser with header, certificate, sections, library versions, TLS and thunk decoding (retail keys, debug fallback). Unit-tested on a synthetic XBE built inside the test, and on the real XBE when `JSRF_XBE` is set.
 2. **Address-space layout:**
-   - `jsrf.exe` linked per §6.1. The reservation is a `0x278000`-byte array in section group `.text$00xbe`, which sorts before compiler code (`.text$mn`), so it starts at RVA `0x1000` (VA `0x11000`). `.text` is made RWX with `/SECTION:.text,ERW`, and `/INCREMENTAL:NO` is set.
+   - `jsrf.exe` linked per §6.1. The reservation is a `0x278000`-byte array in section group `.text$00xbe`, which sorts before compiler code (`.text$mn`), so it starts at RVA `0x1000` (VA `0x11000`).
+     - The array is emitted from MASM (`host/reserve.asm`) as a `'CODE'` segment with `ALIAS(".text$00xbe")`.
+     - It can't come from C++: `#pragma section(..., read, execute)` produces initialized *data* (not `CNT_CODE`), and the linker only `$`-sorts contributions whose attributes match `.text$mn`. The data-flagged version landed in its own section at `0x193000` (spike result, M1). `.text` is made RWX with `/SECTION:.text,ERW`, and `/INCREMENTAL:NO` is set.
    - `jsrf.exe --check-layout` verifies at runtime that the array address is `0x11000` and, via `VirtualQuery`, that it covers `0x11000–0x288620`. It runs as a ctest.
    - **Spike first:** prove the linker layout. If one exe can't guarantee it, the fallback is a tiny `jsrf.exe` whose image is only the reservation plus a stub entry, with all host code in `jsrf_host.dll`.
 3. **`host/loader`:** maps all sections (left RWX) and keeps the XBE header copy.
