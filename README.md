@@ -18,7 +18,7 @@ You need your own copy of the game. No game data is included in, or ever committ
   - **Visual Studio 2026 Build Tools** with the C++ build tools.
 - **CMake 3.28+** and **Ninja**. Both come with Visual Studio; standalone installs work too.
 - **Python 3**. It runs `tools/validate_symbols.py` as part of the tests.
-- **Git**. The repo uses a submodule (doctest).
+- **Git**. The repo uses submodules (doctest and SDL3), so clone with `--recurse-submodules`, or run `git submodule update --init` after cloning.
 - *Only to re-export symbols:* Ghidra 12 with the GhidraMCP plugin. Normal building doesn't need it, because the exported symbols are committed in `symbols/`.
 
 ## Getting the game files
@@ -112,7 +112,7 @@ Each trap line names the missing function and where the game called it from. The
 | Path | Contents |
 |---|---|
 | `host/` | The Windows hybrid host: XBE loader, patching, traps, fake Xbox kernel structures, boot |
-| `libs/` | Platform-agnostic libraries (so far `xkrnl`, the Xbox kernel export table) |
+| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel) |
 | `tools/` | The Ghidra export script and the symbol validator |
 | `symbols/` | Committed symbol exports from Ghidra, plus hand-written overrides and notes |
 | `tests/` | Unit and integration tests |

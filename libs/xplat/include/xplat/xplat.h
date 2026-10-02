@@ -1,0 +1,163 @@
+#ifndef XPLAT_XPLAT_H
+#define XPLAT_XPLAT_H
+/*
+ * xplat: the platform layer under xkrnl (spec M2 §6, M2-D5). A plain C API, so any backend can implement it.
+ *
+ * The reference backend is SDL3 (src/sdl/). The few functions SDL3 has no API for live in src/<os>/, and each
+ * of those files starts with a comment saying why.
+ *
+ * Conventions: paths are UTF-8 and may use '/' or '\\'. Functions returning int return 1 on success and 0 on
+ * failure unless their comment says otherwise.
+ */
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined(_MSC_VER)
+#define XPLAT_NORETURN __declspec(noreturn)
+#else
+#define XPLAT_NORETURN __attribute__((noreturn))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- Threads ---------------------------------------------------------------------------------------------- */
+
+typedef struct xplat_thread xplat_thread;
+typedef int (*xplat_thread_fn)(void* arg);
+
+/* Starts fn(arg) on a new thread with a stack of at least stack_size bytes (0 = the backend's default).
+ * Returns NULL on failure. Every thread must be joined or detached exactly once. */
+xplat_thread* xplat_thread_create(xplat_thread_fn fn, void* arg, size_t stack_size, const char* name);
+/* Waits for the thread to finish, frees it and returns fn's result. */
+int xplat_thread_join(xplat_thread* thread);
+/* Lets the thread run on its own; it is cleaned up when it ends. */
+void xplat_thread_detach(xplat_thread* thread);
+/* An id for the calling thread, unique among running threads. */
+uint64_t xplat_thread_current_id(void);
+
+typedef enum xplat_priority {
+    XPLAT_PRIORITY_LOW,
+    XPLAT_PRIORITY_NORMAL,
+    XPLAT_PRIORITY_HIGH,
+    XPLAT_PRIORITY_TIME_CRITICAL
+} xplat_priority;
+/* Sets the calling thread's scheduling priority. */
+int xplat_thread_set_priority(xplat_priority priority);
+
+/* Ends the calling thread at once, from any call depth (per-OS: SDL3 can only end a thread by returning from
+ * its function). The thread must have been detached; joining it afterwards is not supported. */
+XPLAT_NORETURN void xplat_thread_exit(int code);
+
+void xplat_sleep_ns(uint64_t ns);
+/* Gives up the rest of the calling thread's time slice. */
+void xplat_yield(void);
+
+/* ---- Mutexes and condition variables ------------------------------------------------------------------- */
+
+typedef struct xplat_mutex xplat_mutex;
+/* Mutexes are recursive: the owner may lock again and must unlock as many times. */
+xplat_mutex* xplat_mutex_create(void);
+void xplat_mutex_lock(xplat_mutex* m);
+/* 1 if the mutex is now held by the caller, 0 if another thread holds it. */
+int xplat_mutex_try_lock(xplat_mutex* m);
+void xplat_mutex_unlock(xplat_mutex* m);
+void xplat_mutex_destroy(xplat_mutex* m);
+
+typedef struct xplat_cond xplat_cond;
+xplat_cond* xplat_cond_create(void);
+/* The mutex must be locked exactly once by the caller (not recursively). */
+void xplat_cond_wait(xplat_cond* c, xplat_mutex* m);
+/* 1 if signaled, 0 on timeout. The timeout is rounded up to whole milliseconds. */
+int xplat_cond_wait_timeout_ns(xplat_cond* c, xplat_mutex* m, uint64_t ns);
+void xplat_cond_signal(xplat_cond* c);
+void xplat_cond_broadcast(xplat_cond* c);
+void xplat_cond_destroy(xplat_cond* c);
+
+/* ---- Time --------------------------------------------------------------------------------------------- */
+
+/* Nanoseconds from an arbitrary start; never goes backwards. */
+uint64_t xplat_monotonic_ns(void);
+/* Wall-clock time: nanoseconds since 1970-01-01 00:00:00 UTC. */
+int64_t xplat_utc_ns(void);
+
+/* ---- Files -------------------------------------------------------------------------------------------- */
+
+typedef struct xplat_file xplat_file;
+typedef enum xplat_open_mode {
+    XPLAT_OPEN_READ,          /* existing file, read only */
+    XPLAT_OPEN_READ_WRITE,    /* existing file, read and write */
+    XPLAT_CREATE_READ_WRITE   /* create the file, or empty an existing one; read and write */
+} xplat_open_mode;
+
+/* NULL if the file cannot be opened (for example it does not exist and the mode does not create it). */
+xplat_file* xplat_file_open(const char* path, xplat_open_mode mode);
+/* Bytes read (0 at or past the end), or -1 on error. */
+int64_t xplat_file_read_at(xplat_file* f, uint64_t offset, void* buffer, size_t length);
+/* Bytes written (always `length` on success), or -1 on error. Writing past the end extends the file. */
+int64_t xplat_file_write_at(xplat_file* f, uint64_t offset, const void* buffer, size_t length);
+/* The file's length in bytes, or -1 on error. */
+int64_t xplat_file_size(xplat_file* f);
+/* Truncates or extends the file to `size` bytes (per-OS: SDL3 cannot change a file's length). */
+int xplat_file_set_size(xplat_file* f, uint64_t size);
+int xplat_file_flush(xplat_file* f);
+void xplat_file_close(xplat_file* f);
+
+typedef enum xplat_path_type { XPLAT_PATH_NONE, XPLAT_PATH_FILE, XPLAT_PATH_DIRECTORY } xplat_path_type;
+typedef struct xplat_path_info {
+    xplat_path_type type;
+    uint64_t size;                               /* bytes, files only */
+    int64_t create_ns, modify_ns, access_ns;     /* like xplat_utc_ns */
+} xplat_path_info;
+/* 1 and fills *out if the path exists; 0 (with out->type = XPLAT_PATH_NONE) if it does not. */
+int xplat_stat(const char* path, xplat_path_info* out);
+
+/* Called once per entry (not "." or ".."); return 1 to continue, 0 to stop. */
+typedef int (*xplat_dir_fn)(void* user, const char* name);
+int xplat_list_dir(const char* path, xplat_dir_fn fn, void* user);
+/* Creates the directory and any missing parents. Succeeds if it already exists. */
+int xplat_mkdir(const char* path);
+/* Removes a file or an empty directory. */
+int xplat_remove(const char* path);
+/* Renames a file or directory, replacing an existing file at `to`. */
+int xplat_rename(const char* from, const char* to);
+/* Writes to `out` the path with each component in the case it has on disk, so that a name looked up without
+ * regard to case (like FATX does) also works on case-sensitive host file systems (per-OS). 0 if it does not
+ * fit in out_size bytes. */
+int xplat_resolve_case(const char* path, char* out, size_t out_size);
+
+/* ---- Virtual memory (per-OS: SDL3 has no virtual-memory API) ---------------------------------------- */
+
+enum { XPLAT_VM_NOACCESS = 0, XPLAT_VM_READ = 1, XPLAT_VM_WRITE = 2, XPLAT_VM_EXEC = 4 };
+enum { XPLAT_VM_FREE, XPLAT_VM_RESERVED, XPLAT_VM_COMMITTED };
+
+/* Reserves `size` bytes of address space, inaccessible until committed. With a non-NULL address the reservation
+ * must start exactly there. With below_2gb set, the whole range is below 0x80000000. NULL on failure. */
+void* xplat_vm_reserve(void* address, size_t size, int below_2gb);
+/* Commits pages inside a reservation; committed memory reads as zero until written. */
+int xplat_vm_commit(void* address, size_t size, int prot);
+int xplat_vm_decommit(void* address, size_t size);
+/* Releases a whole reservation; `address` must be what xplat_vm_reserve returned. */
+int xplat_vm_release(void* address);
+/* Changes the protection of committed pages; *old_prot (if not NULL) receives the previous protection. */
+int xplat_vm_protect(void* address, size_t size, int prot, int* old_prot);
+
+typedef struct xplat_vm_region {
+    void* base;              /* start of the run of pages with the same state and protection */
+    void* allocation_base;   /* start of the reservation (NULL for free memory) */
+    size_t size;             /* bytes in the run */
+    int state;               /* XPLAT_VM_FREE / _RESERVED / _COMMITTED */
+    int prot;                /* XPLAT_VM_* bits of committed pages, 0 otherwise */
+    int allocation_prot;     /* protection the reservation was made with */
+} xplat_vm_region;
+int xplat_vm_query(const void* address, xplat_vm_region* out);
+size_t xplat_vm_page_size(void);
+/* Reservations start at multiples of this. */
+size_t xplat_vm_granularity(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* XPLAT_XPLAT_H */

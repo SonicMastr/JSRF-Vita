@@ -1,0 +1,257 @@
+#include <doctest/doctest.h>
+#include <xplat/xplat.h>
+
+#include <atomic>
+#include <cstring>
+#include <filesystem>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+// A fresh, empty folder under %TEMP% for one test case, removed again at the end.
+struct TempDir {
+    fs::path path;
+    TempDir() {
+        path = fs::temp_directory_path() / ("xplat_test_" + std::to_string(std::random_device{}()));
+        fs::create_directories(path);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+    std::string str(const char* child = nullptr) const {
+        const fs::path p = child ? path / child : path;
+        const auto u8 = p.u8string();
+        return std::string(u8.begin(), u8.end());
+    }
+};
+
+int return_arg_times_two(void* arg) {
+    return *static_cast<int*>(arg) * 2;
+}
+
+}  // namespace
+
+TEST_CASE("xplat threads run, join with their result, and have distinct ids") {
+    int value = 21;
+    xplat_thread* t = xplat_thread_create(&return_arg_times_two, &value, 0x40000, "test");
+    REQUIRE(t != nullptr);
+    CHECK(xplat_thread_join(t) == 42);
+
+    static std::atomic<uint64_t> other_id{0};
+    xplat_thread* u = xplat_thread_create([](void*) -> int { other_id = xplat_thread_current_id(); return 0; }, nullptr, 0, "id");
+    REQUIRE(u != nullptr);
+    xplat_thread_join(u);
+    CHECK(other_id != 0);
+    CHECK(other_id != xplat_thread_current_id());
+    CHECK(xplat_thread_set_priority(XPLAT_PRIORITY_NORMAL) == 1);
+}
+
+TEST_CASE("xplat mutexes are recursive and keep other threads out") {
+    xplat_mutex* m = xplat_mutex_create();
+    REQUIRE(m != nullptr);
+    // Recursive: the owner may lock again and must unlock as many times.
+    xplat_mutex_lock(m);
+    xplat_mutex_lock(m);
+    static std::atomic<int> other_got_it{-1};
+    struct Args { xplat_mutex* m; } args{m};
+    xplat_thread* t = xplat_thread_create([](void* p) -> int {
+        auto* a = static_cast<Args*>(p);
+        other_got_it = xplat_mutex_try_lock(a->m);
+        if (other_got_it == 1) xplat_mutex_unlock(a->m);
+        return 0;
+    }, &args, 0, "trylock");
+    xplat_thread_join(t);
+    CHECK(other_got_it == 0);
+    xplat_mutex_unlock(m);
+    xplat_mutex_unlock(m);
+
+    // Mutual exclusion: 4 threads x 10000 increments of a plain int.
+    struct Counter { xplat_mutex* m; int n; } c{m, 0};
+    std::vector<xplat_thread*> threads;
+    for (int i = 0; i < 4; ++i) {
+        threads.push_back(xplat_thread_create([](void* p) -> int {
+            auto* c = static_cast<Counter*>(p);
+            for (int k = 0; k < 10000; ++k) {
+                xplat_mutex_lock(c->m);
+                ++c->n;
+                xplat_mutex_unlock(c->m);
+            }
+            return 0;
+        }, &c, 0, "count"));
+    }
+    for (auto* t2 : threads) xplat_thread_join(t2);
+    CHECK(c.n == 40000);
+    xplat_mutex_destroy(m);
+}
+
+TEST_CASE("xplat condition variables wake a waiter and time out") {
+    struct Shared { xplat_mutex* m; xplat_cond* c; bool ready; bool woke; } s{xplat_mutex_create(), xplat_cond_create(), false, false};
+    xplat_thread* t = xplat_thread_create([](void* p) -> int {
+        auto* s = static_cast<Shared*>(p);
+        xplat_mutex_lock(s->m);
+        while (!s->ready) xplat_cond_wait(s->c, s->m);
+        s->woke = true;
+        xplat_mutex_unlock(s->m);
+        return 0;
+    }, &s, 0, "waiter");
+    xplat_sleep_ns(10'000'000);
+    xplat_mutex_lock(s.m);
+    s.ready = true;
+    xplat_cond_signal(s.c);
+    xplat_mutex_unlock(s.m);
+    xplat_thread_join(t);
+    CHECK(s.woke);
+
+    xplat_mutex_lock(s.m);
+    const uint64_t before = xplat_monotonic_ns();
+    CHECK(xplat_cond_wait_timeout_ns(s.c, s.m, 50'000'000) == 0);
+    const uint64_t waited = xplat_monotonic_ns() - before;
+    xplat_mutex_unlock(s.m);
+    CHECK(waited >= 45'000'000);
+    xplat_cond_destroy(s.c);
+    xplat_mutex_destroy(s.m);
+}
+
+TEST_CASE("xplat time is monotonic and UTC is after 2020") {
+    const uint64_t a = xplat_monotonic_ns();
+    xplat_sleep_ns(2'000'000);
+    const uint64_t b = xplat_monotonic_ns();
+    CHECK(b - a >= 1'500'000);
+    CHECK(xplat_utc_ns() > int64_t(1577836800) * 1'000'000'000);   // 2020-01-01T00:00:00Z
+    xplat_yield();
+}
+
+TEST_CASE("xplat files: create, write, read, resize, stat, list, rename, remove") {
+    TempDir dir;
+    const std::string sub = dir.str("a/b");
+    REQUIRE(xplat_mkdir(sub.c_str()) == 1);   // creates the missing parent "a" too
+    const std::string file = sub + "/file.bin";
+
+    xplat_file* f = xplat_file_open(file.c_str(), XPLAT_CREATE_READ_WRITE);
+    REQUIRE(f != nullptr);
+    CHECK(xplat_file_write_at(f, 0, "hello", 5) == 5);
+    CHECK(xplat_file_write_at(f, 10, "x", 1) == 1);   // writing past the end leaves a gap
+    CHECK(xplat_file_size(f) == 11);
+    char buf[16] = {};
+    CHECK(xplat_file_read_at(f, 1, buf, 4) == 4);
+    CHECK(std::string(buf, 4) == "ello");
+    CHECK(xplat_file_read_at(f, 11, buf, 4) == 0);    // at the end: nothing to read, not an error
+    CHECK(xplat_file_set_size(f, 3) == 1);
+    CHECK(xplat_file_size(f) == 3);
+    CHECK(xplat_file_flush(f) == 1);
+    xplat_file_close(f);
+
+    xplat_path_info info{};
+    REQUIRE(xplat_stat(file.c_str(), &info) == 1);
+    CHECK(info.type == XPLAT_PATH_FILE);
+    CHECK(info.size == 3);
+    CHECK(info.modify_ns > 0);
+    REQUIRE(xplat_stat(sub.c_str(), &info) == 1);
+    CHECK(info.type == XPLAT_PATH_DIRECTORY);
+
+    f = xplat_file_open(file.c_str(), XPLAT_OPEN_READ);
+    REQUIRE(f != nullptr);
+    CHECK(xplat_file_read_at(f, 0, buf, 3) == 3);
+    CHECK(std::string(buf, 3) == "hel");
+    xplat_file_close(f);
+
+    std::set<std::string> names;
+    CHECK(xplat_list_dir(sub.c_str(), [](void* user, const char* name) -> int {
+        static_cast<std::set<std::string>*>(user)->insert(name);
+        return 1;
+    }, &names) == 1);
+    CHECK(names == std::set<std::string>{"file.bin"});
+
+    const std::string renamed = sub + "/renamed.bin";
+    CHECK(xplat_rename(file.c_str(), renamed.c_str()) == 1);
+    CHECK(xplat_stat(file.c_str(), &info) == 0);
+    CHECK(info.type == XPLAT_PATH_NONE);
+    CHECK(xplat_remove(sub.c_str()) == 0);            // not empty
+    CHECK(xplat_remove(renamed.c_str()) == 1);
+    CHECK(xplat_remove(sub.c_str()) == 1);
+    CHECK(xplat_file_open(file.c_str(), XPLAT_OPEN_READ) == nullptr);
+}
+
+TEST_CASE("xplat_resolve_case finds a file whatever the case of the name") {
+    TempDir dir;
+    xplat_file* f = xplat_file_open(dir.str("Mixed.TXT").c_str(), XPLAT_CREATE_READ_WRITE);
+    REQUIRE(f != nullptr);
+    xplat_file_close(f);
+    char resolved[1024];
+    REQUIRE(xplat_resolve_case(dir.str("mixed.txt").c_str(), resolved, sizeof resolved) == 1);
+    xplat_file* g = xplat_file_open(resolved, XPLAT_OPEN_READ);
+    CHECK(g != nullptr);
+    if (g) xplat_file_close(g);
+    char tiny[4];
+    CHECK(xplat_resolve_case(dir.str("mixed.txt").c_str(), tiny, sizeof tiny) == 0);   // does not fit
+}
+
+TEST_CASE("xplat virtual memory: reserve below 2 GB, commit, protect, query, release") {
+    const size_t gran = xplat_vm_granularity();
+    const size_t page = xplat_vm_page_size();
+    CHECK(gran >= page);
+    void* p = xplat_vm_reserve(nullptr, 4 * gran, 1);
+    REQUIRE(p != nullptr);
+    CHECK(uintptr_t(p) + 4 * gran <= 0x80000000u);
+
+    xplat_vm_region r{};
+    REQUIRE(xplat_vm_query(p, &r) == 1);
+    CHECK(r.state == XPLAT_VM_RESERVED);
+    CHECK(r.allocation_base == p);
+
+    REQUIRE(xplat_vm_commit(p, page, XPLAT_VM_READ | XPLAT_VM_WRITE) == 1);
+    static_cast<uint8_t*>(p)[0] = 0x5A;
+    REQUIRE(xplat_vm_query(p, &r) == 1);
+    CHECK(r.state == XPLAT_VM_COMMITTED);
+    CHECK(r.prot == (XPLAT_VM_READ | XPLAT_VM_WRITE));
+    CHECK(r.size == page);
+
+    int old = 0;
+    REQUIRE(xplat_vm_protect(p, page, XPLAT_VM_READ, &old) == 1);
+    CHECK(old == (XPLAT_VM_READ | XPLAT_VM_WRITE));
+    REQUIRE(xplat_vm_query(p, &r) == 1);
+    CHECK(r.prot == XPLAT_VM_READ);
+    CHECK(static_cast<uint8_t*>(p)[0] == 0x5A);
+
+    REQUIRE(xplat_vm_decommit(p, page) == 1);
+    REQUIRE(xplat_vm_query(p, &r) == 1);
+    CHECK(r.state == XPLAT_VM_RESERVED);
+    REQUIRE(xplat_vm_release(p) == 1);
+    REQUIRE(xplat_vm_query(p, &r) == 1);
+    CHECK(r.state == XPLAT_VM_FREE);
+
+    // A requested address: reserve exactly where the previous block was.
+    void* q = xplat_vm_reserve(p, gran, 0);
+    CHECK(q == p);
+    if (q) xplat_vm_release(q);
+}
+
+namespace {
+std::atomic<bool> g_before_exit{false};
+std::atomic<bool> g_after_exit{false};
+void exit_from_deep_inside(int depth) {
+    if (depth == 0) xplat_thread_exit(3);
+    exit_from_deep_inside(depth - 1);
+}
+}  // namespace
+
+TEST_CASE("xplat_thread_exit ends a thread from inside nested calls") {
+    xplat_thread* t = xplat_thread_create([](void*) -> int {
+        g_before_exit = true;
+        exit_from_deep_inside(5);
+        g_after_exit = true;   // never reached
+        return 0;
+    }, nullptr, 0, "exit");
+    REQUIRE(t != nullptr);
+    xplat_thread_detach(t);   // required before xplat_thread_exit (see xplat.h)
+    for (int i = 0; i < 200 && !g_before_exit; ++i) xplat_sleep_ns(1'000'000);
+    xplat_sleep_ns(50'000'000);
+    CHECK(g_before_exit);
+    CHECK_FALSE(g_after_exit);
+}

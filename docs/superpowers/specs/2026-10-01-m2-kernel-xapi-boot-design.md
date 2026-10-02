@@ -33,7 +33,7 @@
 | M2-D2 | **`redirect=yes` means "may be redirected".** The host applies a per-library policy and a replacement registry (§5). | Native XAPI needs most XAPI entry points left unpatched. |
 | M2-D3 | **The XBE header really lives at VA `0x10000`.** After Windows loads `jsrf.exe`, the host copies the XBE header over its own PE-header page. | Native XAPI follows pointers starting at `[0x10118]` (certificate at `0x10178`, section headers at `0x10348`). A copy elsewhere can't serve those pointer chains. Windows reads our PE header only at load time. Cxbx-Reloaded does the same. A spike proves it first (§8, task 3). |
 | M2-D4 | **I/O completes synchronously.** `Nt{Read,Write}File` finish before returning. They fill `IO_STATUS_BLOCK`, signal the event, and queue the APC if one was given. `STATUS_PENDING` is never returned. | Simple and deterministic. Revisit only if a trap or hang shows a dependency. |
-| M2-D5 | **`xplat` is SDL3 first, with small per-OS backends** for what SDL3 doesn't cover: virtual memory, setting a file's size, precise sleeps. | User decision (SDL3). SDL3 has no virtual-memory API. |
+| M2-D5 | **`xplat` is SDL3 first, with small per-OS backends** for what SDL3 doesn't cover: virtual memory, setting a file's size, ending a thread from inside code that never returns. (Precise sleeps turned out to be covered by SDL3's SDL_DelayPrecise.) | User decision (SDL3). SDL3 has no virtual-memory API. |
 | M2-D6 | **Trap-driven completion.** A fixed set of foundation tasks implements the kernel families the boot path obviously needs (§8). After that, a trap loop implements whatever the next trap names, one TDD cycle per function, until the frontier is `Direct3D_CreateDevice`. | Ghidra can't follow the boot path statically: `main` (`0x0006F9E0`) reaches D3D through virtual calls. |
 | M2-D7 | **Inside implemented functions, unsupported flags or info classes return `STATUS_NOT_IMPLEMENTED`** and log one warning per (function, value). They don't trap. Unimplemented *functions* still trap. | Keeps missing behavior visible without trapping on every detail. |
 
@@ -197,11 +197,11 @@ A C API, so the same header works for any backend. The SDL3 backend is written i
 
 | Area | Functions | Backend |
 |---|---|---|
-| Threads | `xplat_thread_create(fn, arg, stack_size)`, `_join`, `_current_id`, `_set_priority`, `xplat_sleep_ns`, `xplat_yield` | SDL3 |
+| Threads | `xplat_thread_create(fn, arg, stack_size, name)`, `_join`, `_detach`, `_current_id`, `_set_priority`, `_exit`, `xplat_sleep_ns`, `xplat_yield` | SDL3; `_exit` per-OS |
 | Sync | `xplat_mutex_*` (create, lock, try_lock, unlock, destroy), `xplat_cond_*` (create, wait, wait_timeout_ns, signal, broadcast, destroy) | SDL3 |
 | Time | `xplat_monotonic_ns`, `xplat_utc_ns` | SDL3 |
 | Files | `xplat_file_open(path, flags)`, `_read_at`, `_write_at`, `_size`, `_set_size`, `_flush`, `_close`; `xplat_stat`, `xplat_list_dir`, `xplat_mkdir`, `xplat_remove`, `xplat_rename`, `xplat_resolve_case` | SDL3, with per-OS backends for `set_size` and `resolve_case` |
-| Virtual memory | `xplat_vm_reserve(size, below_2gb)`, `_commit`, `_decommit`, `_release`, `_protect`, `_query` | per-OS backend (Win32) |
+| Virtual memory | `xplat_vm_reserve(address, size, below_2gb)`, `_commit`, `_decommit`, `_release`, `_protect`, `_query`, `_page_size`, `_granularity` | per-OS backend (Win32) |
 
 Each per-OS backend file starts with a comment explaining why SDL3 isn't enough there.
 

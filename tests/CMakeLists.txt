@@ -9,6 +9,9 @@ add_test(NAME unit COMMAND jsrf_tests)
 target_sources(jsrf_tests PRIVATE xkrnl/test_exports.cpp)
 target_link_libraries(jsrf_tests PRIVATE xkrnl)
 
+target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp)
+target_link_libraries(jsrf_tests PRIVATE xplat)
+
 if(JSRF_BUILD_HOST)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)
   target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp)

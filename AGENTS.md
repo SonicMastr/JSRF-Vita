@@ -38,12 +38,12 @@ The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp
 ## Repository layout
 
 ```
-libs/        platform-agnostic libraries (C++17): xkrnl (kernel shim), later xapi, xd3d8, rhi, xdsound, xgraphics, xplat
+libs/        platform-agnostic libraries (C++17): xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), later xapi, xd3d8, rhi, xdsound, xgraphics
 host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake KPCR, boot
 tests/       doctest unit tests (tests/host/* only build on x86), integration tests, golden files
 tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py
 symbols/     committed Ghidra exports (CSV, LF, deterministic) + hand-written redirect_overrides.csv, gap_notes.md
-external/    pinned git submodules (doctest)
+external/    pinned git submodules (doctest, SDL3 at release-3.4.16)
 docs/        superpowers/specs (design), superpowers/plans (implementation plans)
 scripts/     build.ps1
 ```
