@@ -82,6 +82,14 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
         return 1;
     };
 
+    // \Device\CdRom0 (the disc, mapped to D: by XAPI's startup) is the --data folder (spec M2 §4.5, §1 criterion 2).
+    // The kernel does not check a link's target, so a missing folder would only show up later as failed game opens.
+    std::error_code data_error;
+    if (!std::filesystem::is_directory(o.data, data_error)) {
+        return fail("--data folder " + o.data.string() + " does not exist or is not a folder; it must hold the game's "
+                    "files (the disc contents), by default the folder that holds default.xbe");
+    }
+
     // Everything the patched XBE points into lives in one process-lifetime runtime (see HostRuntime::create
     // for why it is never freed), so boot() returning does not pull the stubs out from under guest code.
     runtime::HostRuntime& rt = runtime::HostRuntime::create();

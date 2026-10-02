@@ -97,10 +97,18 @@ TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs")
         CHECK(code == 0x7A);
         REQUIRE_MESSAGE(!expected.empty(), "tests/golden/boot_frontier.txt is missing; first trap line was: ", line);
         CHECK(line == expected);
-        // Exit criterion 2 (as amended in spec M2 section 1): the disc device is mounted. The first D:\Media read is
-        // D:\Media\Font\TNRoman.bin (0x0005F426 in FUN_0005F350), which the game opens only after the device-creation
-        // call at 0x0005F3FC that reaches Direct3D_CreateDevice, so it belongs to M3.
-        CHECK(text.find("IoCreateSymbolicLink \"\\??\\D:\" -> \"\\Device\\CdRom0\": 0x00000000") != std::string::npos);
+        // Exit criterion 2 (as amended in spec M2 section 1). XAPI's startup maps D: to the disc device (which resolves
+        // to the --data folder; the host refuses a missing one, see the refusal test below), and mounts the title's
+        // save folders and the utility drive on the hard disk after real file I/O under --userdata. The first
+        // D:\Media read is D:\Media\Font\TNRoman.bin (0x0005F426 in FUN_0005F350), which the game opens only after
+        // the device-creation call at 0x0005F3FC that reaches Direct3D_CreateDevice, so it belongs to M3.
+        for (const char* link : {"\"\\??\\D:\" -> \"\\Device\\CdRom0\"",
+                                 "\"\\??\\T:\" -> \"\\Device\\Harddisk0\\partition1\\TDATA\\5345000a\"",
+                                 "\"\\??\\U:\" -> \"\\Device\\Harddisk0\\partition1\\UDATA\\5345000a\"",
+                                 "\"\\??\\Z:\" -> \"\\Device\\Harddisk0\\Partition5\""}) {
+            CHECK_MESSAGE(text.find(std::string("IoCreateSymbolicLink ") + link + ": 0x00000000") != std::string::npos,
+                          "missing or failed link ", link);
+        }
         // Exit criterion 3: exactly one trap, the frontier, and no crash (CRASH is checked above).
         CHECK(text.find("TRAP ") == text.rfind("TRAP "));
     }
@@ -157,6 +165,24 @@ TEST_CASE("boot: jsrf.exe refuses to run when a patch site does not match symbol
     CHECK(refusal_line_found);
 
     fs::remove_all(symbols_copy, ec);
+    fs::remove(log, ec);
+}
+
+// Spec M2 §1 criterion 2: \Device\CdRom0 resolves to the --data folder, so a --data folder that does not exist is
+// refused before anything runs. The XBE is never read (the check comes first), so this needs no game files.
+TEST_CASE("boot: jsrf.exe refuses a --data folder that does not exist") {
+    const fs::path missing = unique_temp_path("jsrf_no_such_data_folder");
+    const fs::path log = unique_temp_path("jsrf_missing_data").replace_extension(".log");
+    std::error_code ec;
+    fs::remove_all(missing, ec);
+    fs::remove(log, ec);
+    const DWORD code = run(L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + (missing / "default.xbe").wstring() +
+                           L"\" --data \"" + missing.wstring() + L"\" --log \"" + log.wstring() + L"\"");
+    const std::string text = read_all(log);
+    INFO("exit code ", code, ", log:\n", text);
+    CHECK(code == 1);
+    CHECK(text.find("--data folder") != std::string::npos);
+    CHECK(text.find(missing.string()) != std::string::npos);   // the message names the folder it could not find
     fs::remove(log, ec);
 }
 

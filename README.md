@@ -70,7 +70,7 @@ To work in an IDE (Visual Studio 2022 or CLion), open the repository folder dire
 | Option | Meaning | Default |
 |---|---|---|
 | `--xbe <path>` | The game's `default.xbe` (required) | none |
-| `--data <dir>` | Folder holding the game's `Media` (maps to the Xbox `D:` drive) | the XBE's folder |
+| `--data <dir>` | Folder holding the game's `Media` (maps to the Xbox `D:` drive). It must exist; the host refuses to start otherwise. | the XBE's folder |
 | `--userdata <dir>` | Saves, cache and other writable data: `hdd\` (the hard disk's partition 1), `cache\<n>\` (cache partitions 3-5) and `partition0.bin`, the whole-disk image where the game keeps its cache-partition table. Delete the folder, or at least `partition0.bin`, to make the game set up (format) its cache partition again. | `userdata\` next to `jsrf.exe` |
 | `--log <file>` | Log file. Lines are also printed to the console. | `jsrf.log` next to `jsrf.exe` |
 | `--symbols <dir>` | Symbol tables exported from Ghidra | `symbols\` next to `jsrf.exe` |
@@ -81,7 +81,7 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | `0` | Ran to completion |
-| `1` | Refused to start; the log says why (for example a wrong XBE, or symbol data that doesn't match it) |
+| `1` | Refused to start; the log says why (for example a wrong XBE, a `--data` folder that doesn't exist, or symbol data that doesn't match it) |
 | `2` | Bad command line |
 | `0x7A` (122) | Stopped at a trap: the game called something not implemented yet |
 
@@ -94,7 +94,7 @@ Exit codes:
 - *native*: original XAPI functions that run unmodified;
 - *kernel ... implemented*: kernel functions and variables we provide.
 
-The run ends with a `TRAP` line naming the first missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt` (`Direct3D_CreateDevice`, the end of M2). A few hardware-free D3D8 functions the game calls before it run unmodified on purpose; `symbols/gap_notes.md` lists them and why. The next implementation step starts from there.
+The run ends with a `TRAP` line naming the first missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt` (`Direct3D_CreateDevice`, the end of M2); the next implementation step (M3, the Direct3D library) starts from there. A few hardware-free D3D8 functions the game calls before it run unmodified on purpose; `symbols/gap_notes.md` lists them and why.
 
 If the host crashes instead, the log contains a `CRASH` block with registers and a symbolized stack, and `jsrf-crash.dmp` is written next to the log.
 
@@ -108,7 +108,7 @@ If the host crashes instead, the log contains a `CRASH` block with registers and
 | `validate_symbols` | The committed `symbols/*.csv` match their format and the verified binary facts |
 | `layout_check` | `jsrf.exe` really owns VA `0x11000`–`0x288620` |
 | `header_overwrite` | A process linked like `jsrf.exe` turns its own PE header page into the XBE/PE hybrid header (XBE header bytes plus `"MZ"`, `e_lfanew` and a copy of the NT headers) and checks that SEH, minidumps, TLS and module queries still work (spec M2-D3) |
-| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, and checks that each run stops at the frontier trap in `tests/golden/boot_frontier.txt`, plus that the host refuses a corrupted patch table and that a crash on a guest thread reaches the crash filter (this one needs no game files) |
+| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, and checks that each run stops at the frontier trap in `tests/golden/boot_frontier.txt` with exactly one `TRAP` line, no `CRASH` and exit code 122, and that the `D:`, `T:`, `U:` and `Z:` links were created; it also checks that the host refuses a corrupted patch table, that it refuses a `--data` folder that doesn't exist (no game files needed) and that a crash on a guest thread reaches the crash filter (also no game files) |
 
 ## Repository layout
 

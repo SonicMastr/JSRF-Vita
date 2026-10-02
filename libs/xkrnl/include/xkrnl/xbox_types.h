@@ -309,8 +309,8 @@ struct PARTITION_INFORMATION {
     BOOLEAN RewritePartition;
 };
 
-// No host pointers and only 32-bit members, so this is checked on every host (win-x64 too), not only under
-// XKRNL_XBOX_LAYOUT.
+// No host pointers, only 32-bit integers and a byte array, so this is checked on every host (win-x64 too), not only
+// under XKRNL_XBOX_LAYOUT.
 static_assert(sizeof(XBE_SECTION_HEADER) == 0x38 && offsetof(XBE_SECTION_HEADER, VirtualAddress) == 4 &&
                   offsetof(XBE_SECTION_HEADER, SectionNameAddress) == 0x14 &&
                   offsetof(XBE_SECTION_HEADER, SectionReferenceCount) == 0x18 &&
