@@ -478,7 +478,7 @@ address,name,library,callconv,redirect,prologue
 0x00199830,D3D_GetAdapterModeCount,D3D8,unknown,no,83EC085355
 0x001998D0,D3D_EnumAdapterModes,D3D8,unknown,no,83EC088B4C2410
 0x00199A30,D3D_GetDeviceCaps,D3D8,unknown,yes,8B44240485C0
-0x00199A60,D3D_CheckDeviceFormat,D3D8,unknown,yes,8B44240485C0
+0x00199A60,D3D_CheckDeviceFormat,D3D8,unknown,no,8B44240485C0
 0x00199AE0,FUN_00199ae0,D3D8,unknown,yes,8B44240485C0
 0x00199B40,D3D_AllocContiguousMemory,D3D8,unknown,yes,8B4424088B4C2404
 0x00199B60,MmFreeContiguousMemory,D3D8,unknown,yes,FF254C401C00

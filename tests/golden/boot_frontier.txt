@@ -1,1 +1,1 @@
-TRAP xdk D3D_CheckDeviceFormat (0x00199A60) called from 0x00156A62 [FUN_00156a30+0x32]
+TRAP xdk FUN_00199ae0 (0x00199AE0) called from 0x00156A75 [FUN_00156a30+0x45]
