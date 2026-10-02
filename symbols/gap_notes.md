@@ -169,3 +169,4 @@ The game calls some D3D8 functions before `Direct3D_CreateDevice` (0x0018E460). 
 | Function | Address | Ghidra evidence | Kernel imports it uses |
 |---|---|---|---|
 | FUN_00199820 | 0x00199820 | `MOV EAX,1; RET 4`, no memory access. Called at 0x00155409 (`push 0; call; mov [0x2650DC],eax`) | none |
+| D3D_GetAdapterModeCount | 0x00199830 | Counts matching rows of the static display-mode table at 0x0019A728 (12-byte rows, via FUN_001935DF 0x001935DF) against the AV capabilities word. Only memory reads, plus the `AvSendTVEncoderOption` import below. Called at 0x001569A8 by FUN_001569a0 | `AvSendTVEncoderOption(0, 6, 0, &0x0019DEC0)` (ordinal 2, slot 0x001C4100), from CMiniport_GetDisplayCapabilities (0x001935C0), which caches the result in 0x0019DEC0 |

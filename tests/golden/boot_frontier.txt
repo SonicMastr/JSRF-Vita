@@ -1,1 +1,1 @@
-TRAP xdk D3D_GetAdapterModeCount (0x00199830) called from 0x001569AD [FUN_001569a0+0xD]
+TRAP kernel AvSendTVEncoderOption (ordinal 2) called from 0x001935D9 [CMiniport_GetDisplayCapabilities+0x19]

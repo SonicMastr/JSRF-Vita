@@ -475,7 +475,7 @@ address,name,library,callconv,redirect,prologue
 0x00199760,D3DDevice_CreateVertexBuffer,D3D8,unknown,yes,566A0C6A40
 0x001997C0,D3DVertexBuffer_Lock,D3D8,unknown,yes,538A5C2418
 0x00199820,FUN_00199820,D3D8,unknown,no,B801000000
-0x00199830,D3D_GetAdapterModeCount,D3D8,unknown,yes,83EC085355
+0x00199830,D3D_GetAdapterModeCount,D3D8,unknown,no,83EC085355
 0x001998D0,D3D_EnumAdapterModes,D3D8,unknown,yes,83EC088B4C2410
 0x00199A30,D3D_GetDeviceCaps,D3D8,unknown,yes,8B44240485C0
 0x00199A60,D3D_CheckDeviceFormat,D3D8,unknown,yes,8B44240485C0
