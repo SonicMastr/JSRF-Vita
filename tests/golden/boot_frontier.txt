@@ -1,1 +1,1 @@
-TRAP xdk FUN_00199ae0 (0x00199AE0) called from 0x00156A75 [FUN_00156a30+0x45]
+TRAP xdk D3D_GetDeviceCaps (0x00199A30) called from 0x00156AD7 [FUN_00156ab0+0x27]
