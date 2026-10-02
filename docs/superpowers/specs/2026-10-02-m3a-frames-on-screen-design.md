@@ -22,8 +22,8 @@
 Nothing the game draws is visible yet: the window shows the game's clear colour. Making the draws real is M3b.
 
 **Exit criteria** (all must hold):
-1. **Title screen reached.** `jsrf.exe --xbe <default.xbe> --hidden-window` with a fresh `--userdata` logs the first open of `D:\Media\Title\Title*.dat`, the title loader's file. The open goes through the game's `A:\` alias, which the loader at `0x00025DD0` rewrites to `D:`. On 5 consecutive runs the same ordered list of `D:\Media\Title\*` opens comes before it.
-2. **No trap, no crash.** No `TRAP` and no `CRASH` until 20 s after criterion 1's log line, and at least 1,000 frames presented by then.
+1. **Title screen reached.** `jsrf.exe --xbe <default.xbe> --hidden-window` with a fresh `--userdata` logs the namespace's open line for `\Device\CdRom0\Media\Title\Title*.dat`, the title loader's file. The open goes through the game's `A:\` alias, which the loader at `0x00025DD0` rewrites to `D:`. On 5 consecutive runs the same ordered list of `\Media\Title\` opens comes before it.
+2. **No trap, no crash.** No `TRAP` and no `CRASH` until 20 s after criterion 1's log line, and at least 1,000 frames presented by then. The run ends through `--run-for` (§5.2).
 3. **Pacing.**
    - The presented-frame rate over any 10 s window after the title is reached is 59.94 Hz ± 5%.
    - The game's `QueryPerformanceCounter` time stays within 1% of host time over the same window.
@@ -150,7 +150,7 @@ host (jsrf.exe) ──► xd3d8, xdsound, xapi ──► rhi, xkrnl ──► xp
 | `libs/xd3d8` | new | The D3D8 replacements (§4.3). |
 | `libs/xdsound` | new | Silent DirectSound (§4.4). |
 | `libs/xapi` | changed | `QueryPerformanceCounter`/`Frequency` replacements (M3a-D6). |
-| `libs/xkrnl` | changed | The vblank source (§4.6), `NtUserIoApcDispatcher`, and kernel functions the trap loop needs. |
+| `libs/xkrnl` | changed | `NtUserIoApcDispatcher`, a public `xkrnl/log.h` (`log`, `warn_once`) for the new libraries, `Kernel::wait_for_exit_for`, and kernel functions the trap loop needs. |
 | `host` | changed | Registers the new replacements, runs the render loop on the main thread, and adds `--hidden-window`. |
 
 All libraries are C++17. `xd3d8` and `xdsound` must not include `<windows.h>`.
@@ -180,7 +180,7 @@ std::unique_ptr<Backend> create_null_backend();   // validates and counts comman
 
 - **Entry points:** one replacement per §3.2 function, registered through an `xd3d8_replacements()` table like `xapi::xpp_replacements()`.
   - Each function's convention is set in Ghidra and re-exported, so the registry's check against `xdk.csv` holds.
-  - The register-convention `SetRenderState_Simple` gets a naked x86 thunk in a `src/x86/` file, the only place that may use inline assembly. A comment cites the call sites.
+  - `SetRenderState_Simple` takes its two arguments in ECX and EDX, which is exactly `__fastcall` (`CallConv::Fastcall`). A function whose register use fits none of stdcall, fastcall or cdecl gets a naked x86 thunk in a `src/x86/` file, the only place that may use inline assembly (risk M3a-R6).
 - **Device:** created by `Direct3D_CreateDevice` from `D3DPRESENT_PARAMETERS`: 640×480, 2 back buffers, `PresentationInterval` ONE. It writes the out pointer the game passes (`DAT_002650D4`). The device is our own object behind that opaque pointer.
 - **Resources:** keep their Xbox layout (`D3DResource {Common, Data, Lock}`, `D3DPixelContainer {Format, Size}`, `D3DVertexBuffer`, `D3DIndexBuffer`, `D3DSurface` with its `Parent`), with `static_assert`s on every offset.
   - Our kernel maps physical addresses one-to-one (`MmGetPhysicalAddress`, M2 §4.4), so `Data` holds the memory's address.
@@ -207,7 +207,7 @@ std::unique_ptr<Backend> create_null_backend();   // validates and counts comman
   If the queue is full, the older pending frame is dropped and counted. The game is never blocked on the GPU.
 - **Vblank:**
   - `SetVerticalBlankCallback` stores the guest callback (cdecl `void(D3DVBLANKDATA*)`).
-  - `BlockUntilVerticalBlank` waits on the kernel's vblank event (§4.6).
+  - `BlockUntilVerticalBlank` waits until the next field time (§4.6).
   - `FUN_0018D660` returns InVBlank and ScanLine from the vblank clock, with InVBlank true for the first 1/20 of each field. *(verify)* that it is the raster-status function.
 - **Gamma ramp, transforms, lights, material and viewport:** stored and returned by their getters.
 - **Tiles:** `SetTile`/`GetTile` store the `D3DTILE` per slot.
@@ -249,14 +249,16 @@ std::unique_ptr<Backend> create_null_backend();   // validates and counts comman
   - An SDL GPU initialisation failure is a startup refusal (exit 1) that logs SDL's error.
   - `--hidden-window` creates the window hidden, so tests run without a visible window but still use the real backend.
 
-### 4.6 Vblank source and timing (`xkrnl`, `xapi`)
+### 4.6 Vblank source and timing (`xd3d8`, `xkrnl`, `xapi`)
 
-- **Vblank timer:** a periodic kernel timer with period 1/59.94 s (166,834 × 100 ns, rounded) and a DPC, running on M2's timer/DPC thread. Each DPC:
-  1. increments the field count;
-  2. pulses the vblank event;
-  3. if a guest callback is set, calls it with a `D3DVBLANKDATA {VBlank, Swap, Flags}`.
+- **Vblank source** (`libs/xd3d8/src/vblank.cpp`, built on the kernel functions the guest also calls; no new kernel interface):
+  - **Clock:** field `n` starts at `T0 + n × 10,010,000 / 60` × 100 ns, where `T0` is the kernel interrupt time at `Direct3D_CreateDevice`. That is 59.94 Hz. The time is computed as `T0 + (n × 10,010,000) / 60` in 64-bit integers, so rounding never accumulates.
+  - **Timer:** a `KTIMER` and a `KDPC` (`KeInitializeTimerEx`, `KeInitializeDpc`). The DPC re-arms the timer with `KeSetTimer` at the next field's start, so it runs on M2's timer/DPC thread. Each DPC:
+    1. increments the field count;
+    2. if a guest callback is set, calls it with a `D3DVBLANKDATA {VBlank, Swap, Flags}`.
 
-  The callback runs at DISPATCH_LEVEL on a thread with a full guest context, like the Xbox's vblank DPC. `xd3d8` starts the timer at `Direct3D_CreateDevice`, through a small kernel interface: `xkrnl::detail::start_vblank(callback)`.
+    The callback runs at DISPATCH_LEVEL on a thread with a full guest context, like the Xbox's vblank DPC.
+  - **Waiting:** `BlockUntilVerticalBlank` and `Swap` (interval ONE) call `KeDelayExecutionThread` until the next field's start time. Any number of threads can wait this way, and a waiting thread can still be suspended through the kernel.
 - **`QueryPerformanceFrequency`:** returns 733,333,333.
 - **`QueryPerformanceCounter`:** returns `host_qpc × 733,333,333 / host_frequency`. It is computed in 128-bit or split arithmetic so it cannot overflow, and it is monotonic.
 - **`NtUserIoApcDispatcher(ApcContext, IoStatusBlock, Reserved)`:** calls the completion routine `ApcContext` with `(RtlNtStatusToDosError(Status), Information, IoStatusBlock)`, as XAPI's `ReadFileEx` expects (`0x00146375`–`0x001463C5`). The plan re-checks the argument order in Ghidra.
@@ -272,20 +274,20 @@ std::unique_ptr<Backend> create_null_backend();   // validates and counts comman
   - the shadow slot of every setter, against the offsets the plan records from the original code;
   - the `SetRenderState_Simple` method map;
   - shader handle tables;
-  - `Swap` against a fake vblank clock (blocks to the next field; queue full drops the oldest);
+  - the vblank field arithmetic as pure functions (field start times, the next field after a time), and `Swap` blocking to the next field and dropping the oldest frame when the queue is full;
   - draw counting;
   - `Clear` → `ClearOp`.
 - **`xdsound`:** with a controllable clock, the cursor advances, wraps in the loop region, stops one-shots at their end, and `Stop` clears PLAYING at once. Also `Lock` segments and effect-data round-trips.
-- **Timing:** the vblank DPC rate and callback arguments, against a fake clock; the QPC scale and monotonicity; `NtUserIoApcDispatcher` arguments.
+- **Timing:** the vblank DPC rate over about 0.5 s of real time and the callback arguments; the QPC scale and monotonicity; `NtUserIoApcDispatcher` arguments.
 - **Registry:** every new entry's convention matches `xdk.csv`. The table-exactness pattern of `test_xpp.cpp` (name → function → convention) applies to `xd3d8` and `xdsound` too.
 
 ### 5.2 Integration test
 
-`tests/integration/test_boot.cpp` runs `jsrf.exe --hidden-window` with a fresh `--userdata` 5 times. Each run:
-- stops at criterion 2's time limit (the host's new `--run-for <seconds after title>` option ends the process with exit code 0 and logs `run-for elapsed`);
-- checks criteria 1–3 from the log.
+`tests/integration/test_boot.cpp` runs `jsrf.exe --hidden-window --run-for <seconds>` with a fresh `--userdata` 5 times.
+- `--run-for` counts from the start of the boot. When it elapses, the host logs `run-for elapsed` and ends the process with `ExitProcess(0)`.
+- Each run checks criteria 1–3 from the log, using the log's millisecond timestamps for the 20 s window.
 
-The golden file `tests/golden/boot_frontier.txt` gives way to `tests/golden/title_path.txt`, the ordered list of `D:\Media\Title\*` opens.
+The golden file `tests/golden/boot_frontier.txt` gives way to `tests/golden/title_path.txt`, the ordered list of `\Media\Title\` opens.
 
 ### 5.3 Trap loop
 
@@ -297,7 +299,8 @@ The same procedure as M2-D6, on the way from `CreateDevice` to the title screen,
 - `d3d: CreateDevice 640x480, 2 back buffers, interval ONE`.
 - `d3d: first <DrawVertices|DrawIndexedVertices|…> (prim <n>, <count>)`: once per kind.
 - `frame <n>: <fps> fps, game QPC drift <x>%`: every 600 frames, the measurement for criterion 3.
-- `title: first open of <path>`: logged by the namespace when a path matches `\Media\Title\Title`. It is criterion 1's marker.
+- The namespace's existing open lines (`NtCreateFile "<object path>" -> "<host path>": <status>`) are criterion 1's marker, so no new line is needed.
+- `run-for elapsed` (§5.2).
 
 ## 6. Risks
 
@@ -308,7 +311,7 @@ The same procedure as M2-D6, on the way from `CreateDevice` to the title screen,
 | M3a-R3 | SDL GPU needs Direct3D 12 or Vulkan. | A clear startup refusal. The `null` backend keeps unit tests independent of the GPU. |
 | M3a-R4 | The CRI threads depend on vblank timing and thread priorities. The busy thread `0x0013B180` runs at HIGHEST; the server thread runs at IDLE and is only resumed by the vsync threads. If audio threads starve or spin, the game hits CRI's `adxm_goto_mwidle_border` timeout (`0x0013B110`). | Guest thread priorities map to host priorities. M2 maps them; the plan checks HIGHEST and IDLE are honoured. `BlockUntilVerticalBlank` really blocks, and the timer/DPC thread runs at high host priority (M2's deferred finding 9 now matters). |
 | M3a-R5 | More kernel, XAPI or XPP gaps lie on the path. The survey found only `NtUserIoApcDispatcher`. | The trap loop (§5.3). |
-| M3a-R6 | Some of the 103 functions need a convention the registry does not support yet, such as `SetRenderState_Simple`'s ECX/EDX. | A naked thunk per register convention (§4.3), and the registry learns a "custom" convention that checks the `xdk.csv` row. |
+| M3a-R6 | Some of the 103 functions need a convention the registry does not support yet. (`SetRenderState_Simple`'s ECX/EDX is plain fastcall.) | The plan's first task classifies every function. Any that fits no supported convention gets a naked thunk (§4.3), and the registry learns `CallConv::Custom`, which matches only functions listed in `symbols/custom_conventions.csv` with their register evidence. |
 
 ## 7. Execution order (for the plan)
 
@@ -319,8 +322,8 @@ The same procedure as M2-D6, on the way from `CreateDevice` to the title screen,
    - add the XGRAPHC overrides (M3a-D7).
 2. **`xplat` window and event pump, plus `--hidden-window`.**
 3. **`rhi`:** `FrameList`, the executor, the `null` backend, then the `sdlgpu` backend (clear and present). The host render loop, with a test-only frame source.
-4. **Kernel and XAPI:** the vblank timer and event, `NtUserIoApcDispatcher`, and the QPC replacements.
-5. **`xd3d8` device and present:** `CreateDevice`, back buffer and depth surface, `Clear`, `Swap`, vblank callback, raster status. The frontier moves past `CreateDevice`.
+4. **Kernel and XAPI:** `xkrnl/log.h`, `Kernel::wait_for_exit_for`, `NtUserIoApcDispatcher`, and the QPC replacements.
+5. **`xd3d8` device and present:** the vblank source, `CreateDevice`, back buffer and depth surface, `Clear`, `Swap`, vblank callback, raster status. The frontier moves past `CreateDevice`.
 6. **`xd3d8` resources:** create, register, lock, reference counts, tiles and surfaces.
 7. **`xd3d8` state and shaders:** setters with their shadow slots, `SetRenderState_Simple`, transforms, lights, shaders and constants.
 8. **`xd3d8` draws:** no-op draws with counting, and immediate mode.
