@@ -798,7 +798,7 @@ _none_
 
 ## Header-page READ/WRITE references outside XDK (3)
 
-Non-XDK code reading the XBE header page at 0x10000. At runtime that page is the M2-D3 hybrid (the XBE header plus "MZ", e_lfanew and a copy of the NT headers), so these reads see the real XBE header.
+Non-XDK code reading the XBE header page at 0x10000. At runtime that page is the M2-D3 hybrid (the XBE header plus "MZ", e_lfanew and a copy of the NT headers), so these reads see the real XBE header, except for bytes 0x000-0x001 and 0x03C-0x03F and anything past the XBE header's 0x988 bytes (M2 spec section 3.2); a read of those would need a patch.
 
 - 0x0014B6DC,FUN_0014b6c4,0x0001011C,READ
 - 0x0014B6E2,FUN_0014b6c4,0x00010120,READ

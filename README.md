@@ -6,7 +6,7 @@ A native Windows port of *Jet Set Radio Future* (Xbox, NTSC-U), built incrementa
 2. Xbox kernel and XDK library calls are redirected to our own reimplementations.
 3. Game functions are replaced, one at a time, with readable C++ that is verified against the original.
 
-**Status: milestone M2.** The host runs the game's original startup code (native XAPI on our own Xbox kernel, with real threads, files and memory) up to its first Direct3D call, `Direct3D_CreateDevice`, where it stops with a trap; the few Direct3D functions the game calls before that only read static tables and run unmodified. Nothing is drawn yet: Direct3D is milestone M3. The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones) and the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md).
+**Status: milestone M2.** The host runs the game's original startup code (native XAPI on our own Xbox kernel, with real threads, files and memory) up to `Direct3D_CreateDevice`, where it stops with a trap; the few Direct3D functions the game calls before that are hardware-free and run unmodified. Nothing is drawn yet: Direct3D is milestone M3. The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones) and the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md).
 
 You need your own copy of the game. No game data is included in, or ever committed to, this repository.
 
@@ -87,15 +87,15 @@ Exit codes:
 
 When the guest itself asks to reboot, return to the dashboard or shut down (`HalReturnToFirmware` / `HalInitiateShutdown`), `jsrf.exe` logs `guest stopped: ...`, flushes the log and exits with 0 straight away (`ExitProcess`), even if other guest threads are still running.
 
-**What you'll see.** The log shows, in this order:
+**What you'll see.** The log shows these lines, in this order, except where noted:
 - the XBE being identified;
 - the patch counts line:
 
       patched 24 fs: sites; XDK: 6 registered, 175 trapped, 66 native; kernel: 98 implemented, 22 trapped
 
   *Registered*: XDK functions replaced by our code. *Trapped*: functions that stop the game with a trap until they are implemented. *Native*: original XAPI functions that run unmodified. *Kernel ... implemented*: kernel functions and variables we provide. The numbers move as the project progresses;
-- the entry point being called, the game's main thread being created, and the entry thread ending;
-- XAPI's startup mapping the drives, one line per call with the Xbox path, the host path and the status: it opens the hard disk's partition 1 (`hdd\`), links `D:` (`IoCreateSymbolicLink "\??\D:" -> "\Device\CdRom0"`), creates the title's `TDATA` and `UDATA` folders under `hdd\` and links `T:` and `U:` to them, then opens `partition0` and reads the cache-partition table (`NtReadFile "\Device\Harddisk0\Partition0": first read ...`). On a first run with a fresh `--userdata` it then formats cache partition 5 (`format \Device\Harddisk0\Partition5: emptied ...`); later runs with the same `--userdata` skip the format. Last it links `Z:` (the utility drive) to that partition. No file under `D:\Media` is read yet: the game opens its first one only after `Direct3D_CreateDevice`;
+- the entry point being called, the game's main thread being created, and the entry thread ending. These lines come from the entry thread. The game's main thread (the next bullet) starts at the same time, so its lines can come before the entry thread's last two;
+- XAPI's startup mapping the drives, on the game's main thread. Opens print the Xbox path, the host path and the status (`NtOpenFile` / `NtCreateFile`), and links print the link, its target and the status (`IoCreateSymbolicLink`). It opens the hard disk's partition 1 (`hdd\`), links `D:` (`IoCreateSymbolicLink "\??\D:" -> "\Device\CdRom0"`), creates the title's `TDATA` and `UDATA` folders and their `5345000a` subfolders under `hdd\` and links `T:` and `U:` to the `5345000a` folders. In `UDATA\5345000a` it creates `TitleMeta.xbx`, `TitleImage.xbx` and `SaveImage.xbx`. Then it opens `partition0` and reads the cache-partition table (`NtReadFile "\Device\Harddisk0\Partition0": first read ...`). On a first run with a fresh `--userdata` it formats cache partition 5 (`format \Device\Harddisk0\Partition5: emptied ...`); later runs with the same `--userdata` skip the format. Last it links `Z:` (the utility drive) to that partition. No file under `D:\Media` is read yet: the game opens its first one only after `Direct3D_CreateDevice`;
 - this line, after which the process exits with code `0x7A`:
 
       TRAP xdk Direct3D_CreateDevice (0x0018E460) called from 0x00156D19 [FUN_00156ab0+0x269]

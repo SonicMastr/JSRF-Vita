@@ -316,8 +316,10 @@ public class ExportSymbols extends GhidraScript {
     /**
      * References into the XBE header page (base .. base+0xFFF). At runtime that page is the M2-D3 hybrid
      * (the XBE header plus "MZ", e_lfanew and a copy of the NT headers; M2 spec §3.2), so native reads of
-     * the XBE header fields work. XDK code is skipped because it is replaced; the CRT is kept because it
-     * keeps running natively, and the list shows which native code depends on the header.
+     * the XBE header fields work, except for bytes 0x000-0x001 and 0x03C-0x03F and anything past the XBE
+     * header's 0x988 bytes, which the hybrid changes. XDK code is skipped because it is not game code to
+     * decompile; most of it (XAPI) runs natively and reads the header too. The CRT is kept, and the list shows
+     * which native code depends on the header.
      */
     void exportHeaderRefs() throws Exception {
         long base = currentProgram.getImageBase().getOffset();
@@ -333,7 +335,7 @@ public class ExportSymbols extends GhidraScript {
                 Function f = getFunctionContaining(from);
                 if (f != null) {
                     String lib = libraryOf(f);
-                    if (lib != null && !lib.equals("CRT")) continue;   // XDK code is replaced
+                    if (lib != null && !lib.equals("CRT")) continue;   // XDK code is not listed here
                 } else if (XDK_SECTIONS.contains(sectionOf(from))) {
                     continue;
                 }
@@ -571,7 +573,7 @@ public class ExportSymbols extends GhidraScript {
                 "The host refuses to start while this list is non-empty; each needs an investigation note in gap_notes.md.",
                 dynamicOutside);
         section(md, "Header-page READ/WRITE references outside XDK",
-                "Non-XDK code reading the XBE header page at 0x10000. At runtime that page is the M2-D3 hybrid (the XBE header plus \"MZ\", e_lfanew and a copy of the NT headers), so these reads see the real XBE header.",
+                "Non-XDK code reading the XBE header page at 0x10000. At runtime that page is the M2-D3 hybrid (the XBE header plus \"MZ\", e_lfanew and a copy of the NT headers), so these reads see the real XBE header, except for bytes 0x000-0x001 and 0x03C-0x03F and anything past the XBE header's 0x988 bytes (M2 spec section 3.2); a read of those would need a patch.",
                 headerReadWriteRows);
         try (Writer w = Files.newBufferedWriter(new File(outDir, "xdk_coverage.md").toPath(), StandardCharsets.UTF_8)) {
             w.write(md.toString());

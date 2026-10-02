@@ -144,14 +144,14 @@ The workflow of the M2 trap loop (plan `docs/superpowers/plans/2026-10-01-m2-ker
 1. Run `jsrf.exe` and read the `TRAP` line.
 2. In Ghidra, check the function's callers: arguments pushed, the callee's `RET n` or register use, which structure fields are read. Write that evidence as a comment above the declaration.
 3. Kernel function: write a failing test in `tests/xkrnl/` using Xbox-layout structures (`libs/xkrnl/include/xkrnl/xbox_types.h`, every structure with `static_assert`s), implement it in its family file under `libs/xkrnl/src/`, declare it in `functions.h` with `XBOXAPI` / `XFASTCALL` / `XCDECL`, and add an `implementation_entry` row in `implementations.cpp` (the registry checks the convention against `exports.cpp`).
-4. XDK replacement (XPP stubs, later D3D/DSOUND): set the calling convention on the function in Ghidra and re-export, so `xdk.csv`'s `callconv` column matches the registry entry; the host refuses to patch a registered function whose `xdk.csv` convention differs.
+4. XDK replacement (XPP stubs, later D3D/DSOUND): put it in its library under `libs/` (the XPP stubs are in `libs/xapi/src/xpp.cpp`), register it with a row in that library's replacement list (`xpp_replacements()`), test it in `tests/xapi/`, and make sure its `xdk.csv` row says `redirect=yes`: the host refuses to boot when a registration matches no `redirect=yes` row. Set the calling convention on the function in Ghidra and re-export, so `xdk.csv`'s `callconv` column matches the registry entry; the host refuses to patch a registered function whose `xdk.csv` convention differs.
 5. A D3D8 function that traps before `Direct3D_CreateDevice` may be made native instead, with a `redirect=no` row in `symbols/redirect_overrides.csv`, only when Ghidra shows it hardware-free: no GPU MMIO (`0xFD000000+`), no push buffer, no device state that exists only after `CreateDevice`, and no callee that would trap. Put the Ghidra evidence in the row's `reason` column and list the function in `symbols/gap_notes.md` (spec M2 §1 criterion 1; at most 8 overrides, six so far).
 6. Unsupported flags or information classes inside an implemented function return `STATUS_NOT_IMPLEMENTED` and call `detail::warn_once` (spec M2-D7).
 7. Run the boot five times, update `tests/golden/boot_frontier.txt`, run both presets, commit.
 
 Kernel rules that are easy to break:
 - Lock order: the dispatch lock (raising to DISPATCH_LEVEL), then the timer-queue lock, then the dispatcher lock. Never call guest code while holding the dispatcher lock. Never take the dispatcher lock recursively.
-- Everything the guest can hold a pointer to comes from the low pool or `xplat_vm_reserve(..., below_2gb = 1)`: below `0x80000000`.
+- Every address the kernel hands out to the guest (kernel objects, fake KPCRs, TLS areas, data exports, pool, virtual memory) comes from the low pool or `xplat_vm_reserve(..., below_2gb = 1)`: below `0x80000000`. The exception is a guest thread's stack: it comes from `xplat_thread_create` (`libs/xkrnl/src/ps_thread.cpp`), and the guest holds pointers into it.
 - `xkrnl` and `xapi` never include `<windows.h>` (only `libs/xkrnl/src/x86/`), and the kernel's constant headers (`status.h`, `mm_constants.h`, `io_constants.h`) must never meet it: it defines the same names as macros.
 
 ## Verified binary facts (spec §4)
@@ -165,7 +165,7 @@ Kernel rules that are easy to break:
 | Certificate | title `0x5345000A`, version 1, region 1 |
 | XAPI thread startup | `0x00147EBB` (`xapi__FUN_00147EBB`), SystemRoutine of every CreateThread |
 | TLS area | `align16(raw + zero fill) + 4` bytes = `0x14`; StackBase = TlsData + size |
-| XBE header | copied to `0x00010000` over jsrf.exe's PE header (spec M2-D3) |
+| XBE header | at `0x00010000` on a hybrid page: the XBE header plus `"MZ"`/`e_lfanew` and a copy of the NT headers, so SEH and minidumps keep working (spec M2-D3, §3.2) |
 
 ## Commits
 
