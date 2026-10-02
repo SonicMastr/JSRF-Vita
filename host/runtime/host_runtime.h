@@ -46,6 +46,10 @@ public:
     // Bytes [0, size_of_headers) of the XBE file, which are the headers as mapped at the base address
     // (spec §12.2 item 3). Separate storage from file_, so it stays valid whatever happens to that buffer.
     const std::vector<uint8_t>& xbe_header_copy() const { return header_copy_; }
+    // jsrf.exe's own PE header page as Windows loaded it, saved before boot() turns the page into the XBE/PE hybrid
+    // header (spec M2 §3.2), so diagnostics can still read it.
+    const std::vector<uint8_t>& pe_header_backup() const { return pe_header_backup_; }
+    std::vector<uint8_t>& pe_header_backup() { return pe_header_backup_; }
     const symbols::SymbolDb& symbols() const { return symbols_; }
     const patch::TrapTable& traps() const { return traps_; }
     // Original bytes of every instruction the patchers overwrote (spec §12.2 item 5), in patch order.
@@ -66,6 +70,7 @@ private:
     std::vector<uint8_t> file_;
     xbe::Image image_;
     std::vector<uint8_t> header_copy_;
+    std::vector<uint8_t> pe_header_backup_;
     symbols::SymbolDb symbols_;
     patch::ExecArena arena_;
     patch::TrapTable traps_{arena_};

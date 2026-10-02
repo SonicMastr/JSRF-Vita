@@ -11,6 +11,7 @@
 #include "loader/address_space.h"
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
+#include "loader/xbe_header.h"
 #include "log.h"
 #include "patch/redirect.h"
 #include "patch/trap.h"
@@ -102,6 +103,20 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     symbols::SymbolDb& syms = rt.symbols();
     if (!syms.load(o.symbols, err)) return fail("symbols: " + err);
     if (!loader::check_layout(reservation_start, reservation_end, err)) return fail("address-space layout: " + err);
+
+    // Spec M2-D3: native XAPI follows pointers into the XBE header at its original address (the certificate
+    // pointer at 0x10118, CreateThread's default stack size at 0x10130), so the header must really be at 0x10000.
+    // That is jsrf.exe's own PE header page. Windows still reads it while dispatching exceptions, so the page
+    // becomes a hybrid: the XBE header with "MZ", e_lfanew and a copy of the NT headers kept for Windows (spec M2
+    // §3.2; the header_overwrite test proves SEH, minidumps, TLS and module queries keep working). It must
+    // happen before guest code runs and after the layout check.
+    auto* const module_base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+    if (uintptr_t(module_base) != img.base) {
+        return fail("jsrf.exe is loaded at " + symbols::hex8(uint32_t(uintptr_t(module_base))) +
+                    ", not at the XBE base " + symbols::hex8(img.base));
+    }
+    if (!loader::install_xbe_header(module_base, rt.xbe_header_copy(), rt.pe_header_backup(), err))
+        return fail("XBE header: " + err);
 
     // Step 6: map every XBE section to its original virtual address.
     const loader::VaSpan mem = loader::xbe_span();

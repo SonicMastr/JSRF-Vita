@@ -48,13 +48,21 @@
 - **Exit codes.** On the signal, `jsrf.exe` exits with code 0, unless the guest requested a reboot or dashboard, which is code 0 plus a log line. Trap code `0x7A` and crash behavior are unchanged.
 
 ### 3.2 XBE header at `0x10000` (M2-D3)
-- **The copy.** After layout checks and before patching, the host makes page `0x10000` writable and copies the XBE header (`size_of_headers` = `0x988` bytes) over it. It zeroes the rest of the page and leaves the page RW.
+- **The copy (a hybrid page).** After layout checks and before patching, the host makes page `0x10000` writable and writes a page that is both the XBE header and a valid PE header for Windows, and leaves the page RW:
+  - `0x000-0x001` is `"MZ"` instead of `"XB"`;
+  - `0x002-0x03B` is XBE header bytes (the rest of the magic, then the RSA signature, which nothing in the running game reads);
+  - `0x03C-0x03F` is `e_lfanew`, the offset of the NT headers copy below, instead of four signature bytes;
+  - `0x040-0x987` is the XBE header (`size_of_headers` = `0x988` bytes), unchanged, so XAPI's reads at `0x10118`, `0x10124`, `0x10130-0x10138` and the section headers still work;
+  - from `align8(size_of_headers)` is a copy of `jsrf.exe`'s original NT headers (`"PE\0\0"`, file header, optional header, section table);
+  - the rest of the page is zero.
+  The host refuses to boot if the original PE header is invalid, if the XBE header plus the NT copy do not fit in the page, or if a data directory of the original header points into the page.
 - **`HostRuntime` keeps the original PE header bytes**, so diagnostics can still read them.
-- **What the spike must prove** (any failure → stop and rule):
+- **What the spike must prove** (any failure → stop and rule). Amendment: the first exception after a plain XBE-header overwrite crashed (Windows validates SEH handlers through the in-memory PE header), so the page keeps "MZ" and `e_lfanew` and a relocated copy of the NT headers.
   - a guest-style SEH frame (`fs:[0]` chain plus `___CxxFrameHandler`-style handler) still dispatches;
   - `MiniDumpWriteDump` still produces a loadable dump;
   - `thread_local` and Windows TLS still work in new threads;
-  - `GetModuleHandle(nullptr)`, `GetModuleFileName` and `exe_dir()` still work.
+  - `GetModuleHandle(nullptr)`, `GetModuleFileName` and `exe_dir()` still work;
+  - `ImageNtHeader(base)` (DbgHelp) still finds the NT headers.
 - **Fallback if the spike fails:** patch the absolute header reads, and relocate a copy of the header with rebased pointers.
 
 ### 3.3 Replacement registry and patch policy (M2-D2)
