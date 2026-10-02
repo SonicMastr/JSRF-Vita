@@ -137,3 +137,107 @@ TEST_CASE("an alertable wait delivers queued user APCs and returns STATUS_USER_A
     CHECK(g_apc_context == &marker);
     CHECK(g_apc_iosb == &iosb);
 }
+
+TEST_CASE("an INFINITE relative interval (INT64_MIN, as XAPI's SleepEx builds it) waits forever") {
+    // XAPI's SleepEx (0x00145C43) builds 0x8000000000000000 for INFINITE. Negating it overflows, and the
+    // 100 ns -> ns conversion wraps, so a naive deadline is "now" and the wait times out at once.
+    KernelFixture f;
+    KEVENT e = make_event(NotificationEvent, false);
+    LARGE_INTEGER forever{INT64_MIN};
+    std::thread setter([&] {
+        xplat_sleep_ns(20'000'000);
+        KeSetEvent(&e, 0, FALSE);
+    });
+    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &forever) == STATUS_WAIT_0);
+    setter.join();
+}
+
+TEST_CASE("huge relative and absolute timeouts saturate to forever instead of wrapping") {
+    KernelFixture f;
+    KEVENT e = make_event(NotificationEvent, false);
+    LARGE_INTEGER huge_relative{-(INT64_MAX / 2)};   // ~1.4e18 ticks: x100 overflows 64 bits
+    LARGE_INTEGER huge_absolute{INT64_MAX};          // the year 30828
+    std::thread setter([&] {
+        xplat_sleep_ns(60'000'000);
+        KeSetEvent(&e, 0, FALSE);
+    });
+    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &huge_relative) == STATUS_WAIT_0);
+    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &huge_absolute) == STATUS_WAIT_0);   // notification: still signaled
+    setter.join();
+}
+
+TEST_CASE("a future absolute timeout times out after about that long") {
+    KernelFixture f;
+    KEVENT e = make_event(NotificationEvent, false);
+    LARGE_INTEGER in_30_ms{detail::system_time_100ns() + 300'000};
+    const uint64_t before = xplat_monotonic_ns();
+    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &in_30_ms) == STATUS_TIMEOUT);
+    const uint64_t elapsed = xplat_monotonic_ns() - before;
+    CHECK(elapsed >= 20'000'000);
+    CHECK(elapsed < 2'000'000'000);
+}
+
+TEST_CASE("WaitAll consumes every synchronization event it waited for") {
+    KernelFixture f;
+    HANDLE a = nullptr, b = nullptr;
+    REQUIRE(NtCreateEvent(&a, nullptr, SynchronizationEvent, TRUE) == STATUS_SUCCESS);
+    REQUIRE(NtCreateEvent(&b, nullptr, SynchronizationEvent, TRUE) == STATUS_SUCCESS);
+    HANDLE both[2] = {a, b};
+    LARGE_INTEGER zero{0};
+    CHECK(NtWaitForMultipleObjectsEx(2, both, WaitAll, 1, FALSE, &zero) == STATUS_WAIT_0);
+    CHECK(NtWaitForSingleObject(a, FALSE, &zero) == STATUS_TIMEOUT);   // both were reset by the wait
+    CHECK(NtWaitForSingleObject(b, FALSE, &zero) == STATUS_TIMEOUT);
+    NtClose(a);
+    NtClose(b);
+}
+
+TEST_CASE("an APC queued from another thread wakes an infinite alertable wait") {
+    KernelFixture f;
+    detail::ThreadContext& self = detail::current_thread();
+    KEVENT e = make_event(NotificationEvent, false);
+    int marker = 0;
+    IO_STATUS_BLOCK iosb{};
+    g_apc_calls = 0;
+    std::thread queuer([&] {
+        xplat_sleep_ns(30'000'000);
+        detail::state().dispatcher.queue_user_apc(self, detail::UserApc{&record_apc, &marker, &iosb});
+    });
+    // The 5 s limit only keeps a broken wake-up from hanging the test run; the APC arrives after 30 ms.
+    LARGE_INTEGER limit = relative_ms(5000);
+    CHECK(KeWaitForSingleObject(&e, 0, 1, TRUE, &limit) == STATUS_USER_APC);
+    queuer.join();
+    CHECK(g_apc_calls == 1);
+}
+
+TEST_CASE("user APCs are delivered only to alertable waits in user mode") {
+    KernelFixture f;
+    detail::ThreadContext& self = detail::current_thread();
+    int marker = 0;
+    IO_STATUS_BLOCK iosb{};
+    detail::state().dispatcher.queue_user_apc(self, detail::UserApc{&record_apc, &marker, &iosb});
+    KEVENT e = make_event(NotificationEvent, false);
+    LARGE_INTEGER zero{0};
+    g_apc_calls = 0;
+    CHECK(KeWaitForSingleObject(&e, 0, /*KernelMode*/ 0, TRUE, &zero) == STATUS_TIMEOUT);
+    CHECK(g_apc_calls == 0);
+    CHECK(KeWaitForSingleObject(&e, 0, /*UserMode*/ 1, TRUE, &zero) == STATUS_USER_APC);
+    CHECK(g_apc_calls == 1);
+}
+
+TEST_CASE("a wait that can block is refused at DISPATCH_LEVEL; a poll is fine") {
+    // Sleeping at DISPATCH_LEVEL would keep the dispatch lock while asleep; NT forbids it. The kernel aborts on it,
+    // so the rule is tested as a predicate (detail::wait_may_block) plus the allowed poll through the real call.
+    LARGE_INTEGER zero{0};
+    LARGE_INTEGER one_ms = relative_ms(1);
+    CHECK(detail::wait_may_block(PASSIVE_LEVEL, nullptr));
+    CHECK(detail::wait_may_block(APC_LEVEL, &one_ms));
+    CHECK_FALSE(detail::wait_may_block(DISPATCH_LEVEL, nullptr));
+    CHECK_FALSE(detail::wait_may_block(DISPATCH_LEVEL, &one_ms));
+    CHECK(detail::wait_may_block(DISPATCH_LEVEL, &zero));
+
+    KernelFixture f;
+    KEVENT e = make_event(NotificationEvent, false);
+    REQUIRE(KfRaiseIrql(DISPATCH_LEVEL) == PASSIVE_LEVEL);
+    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &zero) == STATUS_TIMEOUT);
+    KfLowerIrql(PASSIVE_LEVEL);
+}

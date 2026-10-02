@@ -127,6 +127,10 @@ ThreadContext* ThreadManager::create(uint32_t tls_size, bool guest_thread) {
     t->tls_size = tls_size;
     t->unique_id = guest_thread ? next_id_.fetch_add(4) : 0;
     t->wake = xplat_cond_create();
+    if (!t->wake) {
+        destroy(t);
+        return nullptr;
+    }
     init_kpcr(*t);
     return t;
 }

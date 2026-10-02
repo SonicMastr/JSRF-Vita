@@ -9,7 +9,8 @@ namespace xkrnl {
 // ---- Objects and handles (src/ob.cpp) ----
 // Checked in Ghidra (default.xbe):
 //   NtClose: XAPI's CloseHandle (0x00145585): push handle; call [0x001C3F60].
-//   ObReferenceObjectByHandle: XAPI's GetThreadPriority helper (0x00147CC0): push &object; push [PsThreadObjectType
+//   ObReferenceObjectByHandle: XAPI's SetThreadPriority (0x00147CC0; it maps 15 to 16 and -15 to -16, then calls
+//     KeSetBasePriorityThread through [0x001C4068] at 0x00147CF2): push &object; push [PsThreadObjectType
 //     slot 0x001C406C]; push handle; call [0x001C4034]. The type is the value held in the data thunk, so
 //     ExEventObjectType and PsThreadObjectType must be the kernel's own OBJECT_TYPE addresses (ruling R3).
 //   ObfDereferenceObject: same function, 0x00147CF8: mov ecx, <the object pointer>;

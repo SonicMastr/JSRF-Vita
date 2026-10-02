@@ -28,7 +28,9 @@ using ULONG_PTR = uintptr_t;
 using SIZE_T = uintptr_t;
 using ACCESS_MASK = uint32_t;
 using KIRQL = uint8_t;
-using KPROCESSOR_MODE = int8_t;   // KernelMode = 0, UserMode = 1
+using KPROCESSOR_MODE = int8_t;
+constexpr KPROCESSOR_MODE kKernelMode = 0;   // the XDK's KernelMode and UserMode
+constexpr KPROCESSOR_MODE kUserMode = 1;
 using HANDLE = void*;
 using PVOID = void*;
 

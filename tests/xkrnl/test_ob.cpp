@@ -48,16 +48,25 @@ TEST_CASE("handles are multiples of 4, carry the object's type, and closing free
 
 TEST_CASE("an object stays alive after its handle is closed while a reference remains") {
     KernelFixture f;
+    detail::KernelState& k = detail::state();
+    detail::current_thread();   // the waits below adopt this thread: let that allocation happen before measuring
     HANDLE h = nullptr;
     REQUIRE(NtCreateEvent(&h, nullptr, SynchronizationEvent, FALSE) == STATUS_SUCCESS);
     PVOID body = nullptr;
     REQUIRE(ObReferenceObjectByHandle(h, nullptr, &body) == STATUS_SUCCESS);
+    const size_t pool_with_event = k.pool.bytes_in_use();
+    const OBJECT_HEADER* header = detail::ObjectManager::header_of(body);
     REQUIRE(NtClose(h) == STATUS_SUCCESS);
+    // Our reference keeps the object: the handle's reference is gone, the memory is not.
+    CHECK(header->PointerCount == 1);
+    CHECK(header->HandleCount == 0);
+    CHECK(k.pool.bytes_in_use() == pool_with_event);
     // Still usable through the pointer: signal it and wait on it.
     CHECK(KeSetEvent(static_cast<KEVENT*>(body), 0, FALSE) == 0);
     LARGE_INTEGER zero{0};
     CHECK(KeWaitForSingleObject(body, 0, 0, FALSE, &zero) == STATUS_WAIT_0);
     ObfDereferenceObject(body);
+    CHECK(k.pool.bytes_in_use() < pool_with_event);   // the last reference went: the memory was freed
 }
 
 TEST_CASE("named events are not supported yet (ruling R6)") {

@@ -71,8 +71,13 @@ KernelState* state_or_null();
 void log(LogLevel level, const char* format, ...);
 
 // Raise or lower `t`'s IRQL, taking or releasing the dispatch lock when crossing DISPATCH_LEVEL (src/ke_irql.cpp).
+// NT bugchecks on a "raise" that lowers or a "lower" that raises; so does the host (it aborts with a message),
+// because either would leave the dispatch lock taken or released the wrong number of times.
 KIRQL raise_irql(ThreadContext& t, KIRQL new_irql);
 void lower_irql(ThreadContext& t, KIRQL new_irql);
+// The rules above as predicates, so tests can check them without killing the test process.
+bool is_valid_raise(KIRQL current, KIRQL target);
+bool is_valid_lower(KIRQL current, KIRQL target);
 
 // An implemented function met something it does not support (M2-D7: a flag or information class, which then
 // returns STATUS_NOT_IMPLEMENTED; or a request it can only partly honor). Logs a warning once per (function, value),
