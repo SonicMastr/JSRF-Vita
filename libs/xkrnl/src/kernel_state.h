@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "data_exports.h"
 #include "io_namespace.h"
@@ -78,6 +79,9 @@ struct KernelState {
     // (function, value) pairs warn_once has already logged.
     std::mutex warned_lock;
     std::set<std::pair<std::string, uint32_t>> warned;
+    // HalRegisterShutdownNotification registrations (src/hal.cpp).
+    std::mutex shutdown_lock;
+    std::vector<PVOID> shutdown_registrations;
 };
 
 KernelState& state();           // the current kernel; aborts the process if there is none

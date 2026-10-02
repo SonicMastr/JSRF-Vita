@@ -1,1 +1,1 @@
-TRAP kernel RtlEnterCriticalSection (ordinal 277) called from 0x00147C7A [XapiCallThreadNotifyRoutines+0xF]
+TRAP kernel XeLoadSection (ordinal 327) called from 0x0014B737 [FUN_0014b72b+0xC]

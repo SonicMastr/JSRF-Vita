@@ -42,9 +42,17 @@ constexpr BOOLEAN FALSE = 0;
 #ifndef TRUE
 constexpr BOOLEAN TRUE = 1;
 #endif
+// The IRQL levels have the same values and names as the macros <windows.h> (winnt.h) defines, so they are skipped
+// the same way when it is included first (the x86-only files under src/x86/ and their tests do that).
+#ifndef PASSIVE_LEVEL
 constexpr KIRQL PASSIVE_LEVEL = 0;
+#endif
+#ifndef APC_LEVEL
 constexpr KIRQL APC_LEVEL = 1;
+#endif
+#ifndef DISPATCH_LEVEL
 constexpr KIRQL DISPATCH_LEVEL = 2;
+#endif
 
 // ---- Basic structures ----------------------------------------------------------------------------------------
 
@@ -150,6 +158,20 @@ struct RTL_CRITICAL_SECTION {
     LONG LockCount;                      // -1 when free; otherwise threads holding or waiting, minus 1
     LONG RecursionCount;
     HANDLE OwningThread;                 // the owner's KTHREAD
+};
+
+// TIME_FIELDS: a broken-down time (RtlTimeToTimeFields). Weekday: 0 = Sunday. XAPI copies it field by field into a
+// SYSTEMTIME, with Weekday (+0x0E here) landing at wDayOfWeek (+4) (Ghidra: xapi__FUN_00147750 at 0x00147750).
+struct TIME_FIELDS {
+    CSHORT Year, Month, Day, Hour, Minute, Second, Milliseconds, Weekday;
+};
+
+// XBOX_HARDWARE_INFO (the XboxHardwareInfo data export, 8 bytes per libs/xkrnl/src/exports.cpp).
+struct XBOX_HARDWARE_INFO {
+    ULONG Flags;
+    UCHAR GpuRevision;
+    UCHAR McpRevision;
+    UCHAR Reserved[2];
 };
 
 // ---- Objects --------------------------------------------------------------------------------------------------
@@ -280,7 +302,10 @@ static_assert(sizeof(KTIMER) == 40 && offsetof(KTIMER, DueTime) == 0x10 && offse
 static_assert(sizeof(RTL_CRITICAL_SECTION) == 28 && offsetof(RTL_CRITICAL_SECTION, LockCount) == 0x10 &&
                   offsetof(RTL_CRITICAL_SECTION, RecursionCount) == 0x14 &&
                   offsetof(RTL_CRITICAL_SECTION, OwningThread) == 0x18, "RTL_CRITICAL_SECTION");
-static_assert(sizeof(OBJECT_TYPE) == 0x1C && offsetof(OBJECT_TYPE, PoolTag) == 0x18, "OBJECT_TYPE");
+static_assert(sizeof(TIME_FIELDS) == 16 && offsetof(TIME_FIELDS, Weekday) == 0x0E, "TIME_FIELDS");
+static_assert(sizeof(XBOX_HARDWARE_INFO) == 8 && offsetof(XBOX_HARDWARE_INFO, GpuRevision) == 4 &&
+                  offsetof(XBOX_HARDWARE_INFO, McpRevision) == 5, "XBOX_HARDWARE_INFO");
+static_assert(sizeof(OBJECT_TYPE) == 0x1C&& offsetof(OBJECT_TYPE, PoolTag) == 0x18, "OBJECT_TYPE");
 static_assert(sizeof(OBJECT_HEADER) == 0x10 && offsetof(OBJECT_HEADER, Type) == 8, "OBJECT_HEADER: body at +0x10");
 static_assert(sizeof(MEMORY_BASIC_INFORMATION) == 28 && offsetof(MEMORY_BASIC_INFORMATION, RegionSize) == 0x0C &&
                   offsetof(MEMORY_BASIC_INFORMATION, State) == 0x10 && offsetof(MEMORY_BASIC_INFORMATION, Type) == 0x18,

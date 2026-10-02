@@ -1,0 +1,81 @@
+// Critical sections (spec M2 §4.6), using the Xbox RTL_CRITICAL_SECTION layout and the NT protocol, so guest code
+// that looks at the fields sees what it expects:
+//   - LockCount starts at -1 (free). Every Enter increments it and every Leave decrements it, so a value above 0
+//     means other threads are waiting;
+//   - RecursionCount counts the owner's nested Enters;
+//   - OwningThread is the owner's KTHREAD;
+//   - the embedded synchronization event wakes one waiter when the owner leaves.
+//
+// Enter is for PASSIVE_LEVEL only, like the Xbox's: the contended wait is a non-alertable kernel-mode wait, which
+// Dispatcher::wait refuses at DISPATCH_LEVEL (src/ke_dispatcher.h).
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
+#include "kernel_state.h"
+#include "xkrnl/functions.h"
+
+namespace xkrnl {
+namespace {
+
+// Interlocked +1 / -1 on a guest LONG, returning the new value. Guest code may use LOCK-prefixed instructions on the
+// same field, so these must be real atomic read-modify-writes.
+LONG atomic_increment(LONG* value) {
+#if defined(_MSC_VER)
+    return _InterlockedIncrement(reinterpret_cast<volatile long*>(value));
+#else
+    return __atomic_add_fetch(value, 1, __ATOMIC_SEQ_CST);
+#endif
+}
+
+LONG atomic_decrement(LONG* value) {
+#if defined(_MSC_VER)
+    return _InterlockedDecrement(reinterpret_cast<volatile long*>(value));
+#else
+    return __atomic_sub_fetch(value, 1, __ATOMIC_SEQ_CST);
+#endif
+}
+
+}  // namespace
+
+void XBOXAPI RtlInitializeCriticalSection(RTL_CRITICAL_SECTION* CriticalSection) {
+    detail::init_dispatcher_header(CriticalSection->Synchronization, EventSynchronizationObject,
+                                   sizeof(KEVENT) / 4, 0);
+    CriticalSection->LockCount = -1;
+    CriticalSection->RecursionCount = 0;
+    CriticalSection->OwningThread = nullptr;
+}
+
+void XBOXAPI RtlEnterCriticalSection(RTL_CRITICAL_SECTION* CriticalSection) {
+    detail::ThreadContext& self = detail::current_thread();
+    HANDLE const me = self.kthread;
+    if (atomic_increment(&CriticalSection->LockCount) == 0) {
+        // It was -1: free. Take it.
+        CriticalSection->OwningThread = me;
+        CriticalSection->RecursionCount = 1;
+        return;
+    }
+    if (CriticalSection->OwningThread == me) {
+        ++CriticalSection->RecursionCount;   // nested Enter by the owner
+        return;
+    }
+    // Held by another thread: wait for the event its Leave sets, then take over.
+    DISPATCHER_HEADER* event = &CriticalSection->Synchronization;
+    detail::state().dispatcher.wait(self, &event, 1, WaitAny, false, kKernelMode, nullptr);
+    CriticalSection->OwningThread = me;
+    CriticalSection->RecursionCount = 1;
+}
+
+void XBOXAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION* CriticalSection) {
+    if (--CriticalSection->RecursionCount > 0) {
+        atomic_decrement(&CriticalSection->LockCount);   // a nested Leave: still owned
+        return;
+    }
+    CriticalSection->OwningThread = nullptr;
+    if (atomic_decrement(&CriticalSection->LockCount) >= 0) {
+        // Someone is waiting: wake exactly one (a synchronization event resets when it satisfies a wait).
+        detail::state().dispatcher.set_event(*reinterpret_cast<KEVENT*>(&CriticalSection->Synchronization));
+    }
+}
+
+}  // namespace xkrnl

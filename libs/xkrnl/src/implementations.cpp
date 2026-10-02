@@ -80,6 +80,29 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(137, &KeRemoveQueueDpc),
         detail::implementation_entry(149, &KeSetTimer),
         detail::implementation_entry(151, &KeStallExecutionProcessor),
+        // Settings, HAL, Rtl, Xc (task 10)
+        detail::implementation_entry(24, &ExQueryNonVolatileSetting),
+        detail::implementation_entry(47, &HalRegisterShutdownNotification),
+        detail::implementation_entry(49, &HalReturnToFirmware),
+        detail::implementation_entry(269, &RtlCompareMemoryUlong),
+        detail::implementation_entry(277, &RtlEnterCriticalSection),
+        detail::implementation_entry(279, &RtlEqualString),
+        detail::implementation_entry(289, &RtlInitAnsiString),
+        detail::implementation_entry(291, &RtlInitializeCriticalSection),
+        detail::implementation_entry(294, &RtlLeaveCriticalSection),
+        detail::implementation_entry(301, &RtlNtStatusToDosError),
+        detail::implementation_entry(304, &RtlTimeFieldsToTime),
+        detail::implementation_entry(305, &RtlTimeToTimeFields),
+        detail::implementation_entry(335, &XcSHAInit),
+        detail::implementation_entry(336, &XcSHAUpdate),
+        detail::implementation_entry(337, &XcSHAFinal),
+        detail::implementation_entry(358, &HalIsResetOrShutdownPending),
+        detail::implementation_entry(360, &HalInitiateShutdown),
+#if defined(_M_IX86)
+        // Forwarded to ntdll (src/x86/rtl_seh.cpp)
+        detail::implementation_entry(302, &RtlRaiseException),
+        detail::implementation_entry(312, &RtlUnwind),
+#endif
     };
     return table;
 }

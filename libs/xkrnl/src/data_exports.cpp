@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "xkrnl/exports.h"
+#include "xkrnl/xbox_types.h"
 
 namespace xkrnl::detail {
 namespace {
@@ -15,6 +16,19 @@ void set_initial_value(uint32_t ordinal, void* storage) {
             std::memcpy(storage, &partitions, sizeof partitions);
             break;
         }
+        case data_ordinal::HalBootSMCVideoMode: {
+            const ULONG hdtv_pack = 1;   // SMC_VIDEO_MODE_HDTV: the AV pack that allows 480p
+            std::memcpy(storage, &hdtv_pack, sizeof hdtv_pack);
+            break;
+        }
+        case data_ordinal::XboxHardwareInfo: {
+            // Retail revisions as Cxbx-Reloaded reports them: NV2A A2, MCPX X3. Flags 0: no debug or arcade bits.
+            const XBOX_HARDWARE_INFO info{0, 0xA2, 0xD3, {0, 0}};
+            std::memcpy(storage, &info, sizeof info);
+            break;
+        }
+        // XboxHDKey, XboxSignatureKey and XboxAlternateSignatureKeys stay zero: saves are not valid on a real Xbox
+        // (spec M2 §4.6). LaunchDataPage stays null: no other title launched this one.
         default: break;
     }
 }

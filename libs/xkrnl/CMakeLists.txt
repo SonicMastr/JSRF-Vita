@@ -2,7 +2,9 @@
 add_library(xkrnl STATIC
   src/data_exports.cpp
   src/ex_pool.cpp
+  src/ex_settings.cpp
   src/exports.cpp
+  src/hal.cpp
   src/implementations.cpp
   src/io_directory.cpp
   src/io_file.cpp
@@ -18,7 +20,15 @@ add_library(xkrnl STATIC
   src/mm.cpp
   src/ob.cpp
   src/ps_thread.cpp
-  src/thread_context.cpp)
+  src/rtl.cpp
+  src/rtl_critical_section.cpp
+  src/thread_context.cpp
+  src/xc_sha1.cpp)
 target_include_directories(xkrnl PUBLIC include PRIVATE src)
 target_compile_features(xkrnl PUBLIC cxx_std_17)
 target_link_libraries(xkrnl PRIVATE xplat)
+
+# The SEH forwards jump straight into ntdll (spec M2 §4.6), so they exist only for 32-bit Windows.
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  target_sources(xkrnl PRIVATE src/x86/rtl_seh.cpp)
+endif()

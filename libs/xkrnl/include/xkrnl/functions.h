@@ -260,4 +260,74 @@ void XBOXAPI KeInitializeTimerEx(KTIMER* Timer, ULONG Type);
 BOOLEAN XBOXAPI KeSetTimer(KTIMER* Timer, LARGE_INTEGER DueTime, KDPC* Dpc);   // DueTime by value: two dwords
 BOOLEAN XBOXAPI KeCancelTimer(KTIMER* Timer);
 
+// ---- Settings and HAL (src/ex_settings.cpp, src/hal.cpp) ----
+// Checked in Ghidra (default.xbe), all stdcall:
+//   ExQueryNonVolatileSetting: XAPI's wrapper xapi__FUN_001473BC (0x001473BC) at 0x001473CF pushes 0 (ResultLength,
+//     which may therefore be NULL), 4 (ValueLength), &value, &type, 0xA (XC_PARENTAL_CONTROL_GAMES); a negative result
+//     gives 0. The call goes through the stub at 0x0014B78E (jmp [0x001C4038]).
+//   HalReturnToFirmware: XapiBootToDash (0x0014ADA3) at 0x0014AE01: push 4; call [0x001C4050]; int3. Also
+//     xapi__FUN_001474ED (XLaunchNewImage's tail) at 0x00147521: push 2. One argument, never returns.
+//   HalInitiateShutdown: the deferred routine at 0x0014B439 (the DPC XAPI registers with KeInitializeDpc) calls
+//     [0x001C40C0] at 0x0014B442 with nothing pushed.
+//   HalIsResetOrShutdownPending: FUN_001BF632 (0x001BF632) at 0x001BF647: call [0x001C40B4];
+//     TEST AL,AL. No arguments.
+//   HalRegisterShutdownNotification: FUN_00194EEF (D3D code) at 0x00195080: push 0 (Register);
+//     push &registration (this + 0x1A0); call [0x001C40D8].
+NTSTATUS XBOXAPI ExQueryNonVolatileSetting(ULONG ValueIndex, ULONG* Type, PVOID Value, ULONG ValueLength,
+                                           ULONG* ResultLength);
+void XBOXAPI HalReturnToFirmware(ULONG Routine);
+void XBOXAPI HalInitiateShutdown();
+BOOLEAN XBOXAPI HalIsResetOrShutdownPending();
+void XBOXAPI HalRegisterShutdownNotification(PVOID ShutdownRegistration, BOOLEAN Register);
+
+// ---- Rtl (src/rtl.cpp, src/rtl_critical_section.cpp) ----
+// Checked in Ghidra (default.xbe), all stdcall:
+//   RtlInitAnsiString: FUN_0014B3B1 (0x0014B3B1) at 0x0014B3C2 pushes the source, then &destination.
+//   RtlEqualString: FUN_0014B6C4 (0x0014B6C4) at 0x0014B702 pushes 1 (CaseInSensitive), &String2, &String1; the
+//     result is tested with TEST AL,AL.
+//   RtlCompareMemoryUlong: the heap code xapi__FUN_00148A3C (0x00148A3C) at 0x00148B54 pushes 0xFEEEFEEE (Pattern),
+//     the length, then the pointer (it checks freed memory for the fill pattern).
+//   RtlTimeToTimeFields / RtlTimeFieldsToTime: xapi__FUN_00147750 (0x00147750, 0x0014776C) pushes &TIME_FIELDS, then
+//     &time (so the arguments are Time, TimeFields); xapi__FUN_001477BB (0x001477BB, 0x00147803) pushes &time, then
+//     &TIME_FIELDS (TimeFields, Time) and tests AL; FALSE makes it set STATUS_INVALID_PARAMETER.
+//   RtlNtStatusToDosError: XapiSetLastNTError (0x00146457) at 0x0014645B: push status; call [0x001C3FD4]; the
+//     result is stored as the thread's last error.
+//   RtlInitializeCriticalSection / RtlEnterCriticalSection / RtlLeaveCriticalSection: one pointer each. The heap
+//     code xapi__FUN_001493B8 initializes its lock at 0x00149734; XapiCallThreadNotifyRoutines (0x00147C6B)
+//     enters at 0x00147C74 and leaves at 0x00147C97, with the section at 0x0022DFB0.
+void XBOXAPI RtlInitAnsiString(ANSI_STRING* DestinationString, const char* SourceString);
+BOOLEAN XBOXAPI RtlEqualString(const STRING* String1, const STRING* String2, BOOLEAN CaseInSensitive);
+SIZE_T XBOXAPI RtlCompareMemoryUlong(PVOID Source, SIZE_T Length, ULONG Pattern);
+void XBOXAPI RtlTimeToTimeFields(const LARGE_INTEGER* Time, TIME_FIELDS* TimeFields);
+BOOLEAN XBOXAPI RtlTimeFieldsToTime(const TIME_FIELDS* TimeFields, LARGE_INTEGER* Time);
+ULONG XBOXAPI RtlNtStatusToDosError(NTSTATUS Status);
+void XBOXAPI RtlInitializeCriticalSection(RTL_CRITICAL_SECTION* CriticalSection);
+void XBOXAPI RtlEnterCriticalSection(RTL_CRITICAL_SECTION* CriticalSection);
+void XBOXAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION* CriticalSection);
+
+// ---- SHA-1 (src/xc_sha1.cpp) ----
+// Checked in Ghidra (default.xbe), all stdcall, from XAPI's XCalculateSignature code. The stubs are one-instruction
+// jumps at 0x0014B77C (XcSHAUpdate), 0x0014B782 (XcSHAInit) and 0x0014B788 (XcSHAFinal):
+//   XcSHAInit: xapi__FUN_00146A43 (0x00146A43) at 0x00146A8E pushes the context.
+//   XcSHAUpdate: the same function at 0x00146A9C pushes 0x40 (Length), the buffer, the context.
+//   XcSHAFinal: xapi__FUN_00146AA5 (0x00146AA5) at 0x00146AF1 pushes a 20-byte digest buffer (EBP-0x14), then the
+//     context.
+//   The context is the SHA state XAPI reserves inside the 0x7C-byte block XCalculateSignatureBegin
+//     (xapi__FUN_00146B52, 0x00146B52) allocates: 4 bytes of flags, 4 of key pointer, then the context at +8, so
+//     0x74 = 116 bytes, exactly the XDK's A_SHA_CTX.
+void XBOXAPI XcSHAInit(UCHAR* Context);
+void XBOXAPI XcSHAUpdate(UCHAR* Context, UCHAR* Input, ULONG Length);
+void XBOXAPI XcSHAFinal(UCHAR* Context, UCHAR* Digest);
+
+#if defined(_M_IX86)
+// ---- SEH, forwarded to ntdll (src/x86/rtl_seh.cpp) ----
+// Checked in Ghidra (default.xbe), both stdcall:
+//   RtlRaiseException: XAPI's RaiseException (0x00147DF8) at 0x00147E43 pushes &record, a 0x50-byte
+//     EXCEPTION_RECORD it builds (code, flags, NULL chain, address, count, up to 15 parameters).
+//   RtlUnwind: __global_unwind2 (0x0017C2F8; the call at 0x0017C30B goes through the stub at 0x0018694A, a
+//     jmp [0x001C4138]) pushes 0 (ReturnValue), 0 (ExceptionRecord), the target IP, then the target frame.
+void XBOXAPI RtlUnwind(PVOID TargetFrame, PVOID TargetIp, PVOID ExceptionRecord, PVOID ReturnValue);
+void XBOXAPI RtlRaiseException(PVOID ExceptionRecord);
+#endif
+
 }  // namespace xkrnl
