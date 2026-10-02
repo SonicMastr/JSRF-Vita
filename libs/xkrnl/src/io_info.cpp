@@ -1,12 +1,9 @@
 // NtQueryInformationFile, NtSetInformationFile and NtQueryVolumeInformationFile (spec M2 §4.5). Supported classes:
 // position, standard, basic, network-open, end-of-file, allocation, disposition and rename; volume size and full
 // size. Any other class returns STATUS_NOT_IMPLEMENTED with a warning (M2-D7).
-#include <cstring>
-
 #include "io_constants.h"
 #include "io_file.h"
 #include "kernel_state.h"
-#include "time_util.h"
 #include "xkrnl/functions.h"
 #include "xkrnl/status.h"
 
@@ -21,10 +18,6 @@ struct FileFacts {
     ULONG attributes = 0;
 };
 
-LARGE_INTEGER xbox_time(int64_t unix_ns) {
-    return LARGE_INTEGER{unix_ns / 100 + kUnixEpochIn100ns};
-}
-
 FileFacts facts_of(const FileObject& f) {
     FileFacts facts;
     xplat_path_info info{};
@@ -38,15 +31,19 @@ FileFacts facts_of(const FileObject& f) {
         const int64_t size = xplat_file_size(f.file);   // includes writes not yet seen by stat
         if (size >= 0) facts.size = uint64_t(size);
     }
-    facts.attributes = f.directory ? FILE_ATTRIBUTE_DIRECTORY : 0;
-    if (f.device->read_only) facts.attributes |= FILE_ATTRIBUTE_READONLY;
-    if (facts.attributes == 0) facts.attributes = FILE_ATTRIBUTE_NORMAL;
+    facts.attributes = file_attributes(*f.device, f.directory);
     return facts;
 }
 
-// Files occupy whole clusters on FATX.
-int64_t allocation_size(uint64_t size) {
-    return int64_t((size + kClusterSize - 1) / kClusterSize * kClusterSize);
+int list_found_entry(void* user, const char*) {
+    *static_cast<bool*>(user) = true;
+    return 0;   // one entry is enough: stop
+}
+
+bool directory_is_empty(const std::string& host_path) {
+    bool found = false;
+    xplat_list_dir(host_path.c_str(), &list_found_entry, &found);
+    return !found;
 }
 
 template <typename T>
@@ -84,6 +81,9 @@ NTSTATUS rename_file(KernelState& k, FileObject& f, const FILE_RENAME_INFORMATIO
     }
     if (!f.directory) {
         f.file = xplat_file_open(f.host_path.c_str(), f.writable ? XPLAT_OPEN_READ_WRITE : XPLAT_OPEN_READ);
+        // The file is renamed but this handle lost its host file (something else opened it in the meantime). Report
+        // the failure: later reads and writes on the handle fail with STATUS_FILE_CLOSED.
+        if (!f.file) return STATUS_ACCESS_DENIED;
     }
     return renamed ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
 }
@@ -170,6 +170,10 @@ NTSTATUS XBOXAPI NtSetInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStat
         case FileDispositionInformation:
             if (auto* p = detail::info_as<FILE_DISPOSITION_INFORMATION>(FileInformation, Length, status)) {
                 if (f->device->read_only) status = STATUS_MEDIA_WRITE_PROTECTED;
+                // FATX will not delete a directory that has entries; the host would only notice at close, where
+                // there is nobody to tell.
+                else if (p->DeleteFile && f->directory && !detail::directory_is_empty(f->host_path))
+                    status = STATUS_DIRECTORY_NOT_EMPTY;
                 else f->delete_on_close = p->DeleteFile != 0;
             }
             break;

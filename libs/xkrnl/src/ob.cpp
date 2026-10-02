@@ -29,6 +29,10 @@ ObjectManager::ObjectManager(LowPool& pool) : pool_(pool) {
     make_type(symbolic_link_type, "SymbolicLink", 0x626D7953); // 'Symb'
 }
 
+ObjectManager::~ObjectManager() {
+    for (size_t slot = 0; slot < handles_.size(); ++slot) close(reinterpret_cast<HANDLE>(uintptr_t((slot + 1) * 4)));
+}
+
 OBJECT_HEADER* ObjectManager::header_of(const void* body) {
     auto* bytes = const_cast<uint8_t*>(static_cast<const uint8_t*>(body));
     return reinterpret_cast<OBJECT_HEADER*>(bytes - sizeof(OBJECT_HEADER));

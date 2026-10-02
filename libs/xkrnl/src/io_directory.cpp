@@ -8,7 +8,6 @@
 #include "io_constants.h"
 #include "io_file.h"
 #include "kernel_state.h"
-#include "time_util.h"
 #include "xkrnl/functions.h"
 #include "xkrnl/status.h"
 
@@ -29,8 +28,11 @@ int list_into(void* user, const char* name) {
 std::vector<std::string> scan(const std::string& host_dir, const std::string& mask) {
     std::vector<std::string> names;
     xplat_list_dir(host_dir.c_str(), &list_into, &names);
+    // Host names over the FATX limit are not shown (see kMaxFatxNameLength).
     names.erase(std::remove_if(names.begin(), names.end(),
-                               [&](const std::string& n) { return !wildcard_match(mask, n); }),
+                               [&](const std::string& n) {
+                                   return n.size() > kMaxFatxNameLength || !wildcard_match(mask, n);
+                               }),
                 names.end());
     std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
         return lower_case(a) < lower_case(b);
@@ -41,18 +43,16 @@ std::vector<std::string> scan(const std::string& host_dir, const std::string& ma
 void fill_entry(const FileObject& dir, const std::string& name, FILE_DIRECTORY_INFORMATION& e) {
     xplat_path_info info{};
     xplat_stat((dir.host_path + "/" + name).c_str(), &info);
-    const LARGE_INTEGER written{info.modify_ns / 100 + kUnixEpochIn100ns};
+    const LARGE_INTEGER written = xbox_time(info.modify_ns);
     e.NextEntryOffset = 0;   // one entry per call
     e.FileIndex = 0;
-    e.CreationTime = LARGE_INTEGER{info.create_ns / 100 + kUnixEpochIn100ns};
-    e.LastAccessTime = LARGE_INTEGER{info.access_ns / 100 + kUnixEpochIn100ns};
+    e.CreationTime = xbox_time(info.create_ns);
+    e.LastAccessTime = xbox_time(info.access_ns);
     e.LastWriteTime = written;
     e.ChangeTime = written;
     e.EndOfFile.QuadPart = int64_t(info.size);
-    e.AllocationSize.QuadPart = int64_t((info.size + kClusterSize - 1) / kClusterSize * kClusterSize);
-    ULONG attributes = info.type == XPLAT_PATH_DIRECTORY ? FILE_ATTRIBUTE_DIRECTORY : 0;
-    if (dir.device->read_only) attributes |= FILE_ATTRIBUTE_READONLY;
-    e.FileAttributes = attributes ? attributes : FILE_ATTRIBUTE_NORMAL;
+    e.AllocationSize.QuadPart = allocation_size(info.size);
+    e.FileAttributes = file_attributes(*dir.device, info.type == XPLAT_PATH_DIRECTORY);
     e.FileNameLength = ULONG(name.size());
     std::memcpy(e.FileName, name.data(), name.size());
 }

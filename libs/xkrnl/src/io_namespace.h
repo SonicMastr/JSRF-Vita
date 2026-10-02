@@ -31,7 +31,7 @@ constexpr uint32_t kSectorsPerCluster = 32;
 constexpr uint32_t kClusterSize = kBytesPerSector * kSectorsPerCluster;
 
 // The object namespace (spec M2 §4.5): the devices, and the \??\ symbolic links the guest creates (XAPI makes
-// \??\D: itself; see Task 8 notes). Names compare without regard to case, like the Xbox kernel's object names.
+// \??\D: itself, XapiInitProcess at 0x0014AE77). Names compare without regard to case, like the Xbox kernel's object names.
 // Thread-safe.
 class Namespace {
 public:
@@ -40,8 +40,9 @@ public:
     NTSTATUS create_link(const std::string& name, const std::string& target);   // COLLISION if it exists
     NTSTATUS delete_link(const std::string& name);                              // NAME_NOT_FOUND if missing
     bool link_target(const std::string& name, std::string& target) const;
-    // Follows links (at most 8 deep) to a device. Fails with OBJECT_NAME_INVALID for relative paths and ".."
-    // components, and OBJECT_PATH_NOT_FOUND for paths that reach no device.
+    // Follows links (at most 8 deep) to a device. Fails with OBJECT_NAME_INVALID for relative paths and for name
+    // components a host could misread (".." or any '/', ':' and reserved host device names, see io_namespace.cpp),
+    // and OBJECT_PATH_NOT_FOUND for paths that reach no device.
     NTSTATUS resolve(const std::string& xbox_path, ResolvedPath& out) const;
     // The host path of a resolved path (case resolved through xplat_resolve_case).
     std::string host_path(const ResolvedPath& p) const;

@@ -5,6 +5,7 @@
 
 #include "io_constants.h"
 #include "kernel_state.h"
+#include "time_util.h"
 #include "xkrnl/functions.h"
 #include "xkrnl/status.h"
 
@@ -12,9 +13,17 @@ namespace xkrnl {
 namespace detail {
 namespace {
 
-bool wants_write(ACCESS_MASK access) {
-    return (access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE |
-                      FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA)) != 0;
+// Rights that change the file's contents. Only these need the host file opened for writing, which on Windows
+// excludes every other opener (xplat_file_open's sharing notes).
+bool wants_data_write(ACCESS_MASK access) {
+    return (access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA)) != 0;
+}
+
+// Rights that change anything about the file or its directory entry. A read-only device refuses all of them, but
+// DELETE, FILE_WRITE_ATTRIBUTES and FILE_WRITE_EA alone (XAPI's DeleteFile 0x00145D84 asks for DELETE, 0x10000;
+// SetFileAttributes 0x00145CDE for 0x100100) only need a shared read handle on the host.
+bool wants_any_write(ACCESS_MASK access) {
+    return wants_data_write(access) || (access & (DELETE | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA)) != 0;
 }
 
 bool parent_exists(const std::string& host_path) {
@@ -33,7 +42,9 @@ NTSTATUS open_on_host(FileObject& f, ACCESS_MASK access, ULONG disposition, ULON
     if (!device.read_only) xplat_mkdir(device.host_root.c_str());
     const bool want_directory = options & FILE_DIRECTORY_FILE;
     const bool want_file = options & FILE_NON_DIRECTORY_FILE;
-    const bool write = wants_write(access);
+    const bool write = wants_data_write(access);
+    const bool any_write = wants_any_write(access);
+    const bool delete_requested = (options & FILE_DELETE_ON_CLOSE) != 0;
     xplat_path_info info{};
     const bool exists = xplat_stat(f.host_path.c_str(), &info) == 1;
     const bool is_directory = exists && info.type == XPLAT_PATH_DIRECTORY;
@@ -44,7 +55,8 @@ NTSTATUS open_on_host(FileObject& f, ACCESS_MASK access, ULONG disposition, ULON
         if (!is_directory && want_directory) return STATUS_NOT_A_DIRECTORY;
         const bool truncate =
             disposition == FILE_SUPERSEDE || disposition == FILE_OVERWRITE || disposition == FILE_OVERWRITE_IF;
-        if ((write || truncate) && device.read_only) return STATUS_MEDIA_WRITE_PROTECTED;
+        // Deleting on close counts as a write: it must never remove a disc file.
+        if ((any_write || truncate || delete_requested) && device.read_only) return STATUS_MEDIA_WRITE_PROTECTED;
         if (is_directory) {
             if (truncate) return STATUS_INVALID_PARAMETER;   // a directory cannot be emptied like a file
             f.directory = true;
@@ -76,6 +88,25 @@ NTSTATUS open_on_host(FileObject& f, ACCESS_MASK access, ULONG disposition, ULON
     return STATUS_SUCCESS;
 }
 
+// Creates the File object for `where` and opens the host file into it. On success the handle is inserted and
+// `information` is the IO_STATUS_BLOCK Information value.
+NTSTATUS open_object(KernelState& k, const ResolvedPath& where, ACCESS_MASK access, ULONG disposition, ULONG options,
+                     HANDLE* handle, std::string& host, ULONG_PTR& information) {
+    void* body = k.ob.create(k.ob.file_type, sizeof(FileObject));
+    if (!body) return STATUS_INSUFFICIENT_RESOURCES;
+    auto* f = new (body) FileObject();
+    f->device = where.device;
+    f->xbox_path = k.ns.xbox_path(where);
+    f->host_path = host = k.ns.host_path(where);
+    NTSTATUS status = open_on_host(*f, access, disposition, options, information);
+    if (nt_success(status)) status = k.ob.insert_handle(body, handle);
+    // Only now may closing the object delete the host file. Setting it earlier would let a failed open (a COLLISION
+    // on an existing file, a refused write to the disc) delete the file that was already there.
+    if (nt_success(status)) f->delete_on_close = (options & FILE_DELETE_ON_CLOSE) != 0;
+    k.ob.dereference(body);   // success: the handle holds it; failure: this destroys it
+    return status;
+}
+
 // The shared body of NtCreateFile and NtOpenFile. ShareAccess, FileAttributes and AllocationSize are accepted and
 // ignored: the guest's handles share freely, the host decides attributes, and files grow as written.
 NTSTATUS create_file(const char* function, HANDLE* handle, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
@@ -84,25 +115,17 @@ NTSTATUS create_file(const char* function, HANDLE* handle, ACCESS_MASK access, O
     KernelState& k = state();
     std::string requested;
     ResolvedPath where;
-    NTSTATUS status = object_path(k, attributes, requested);
-    if (nt_success(status)) status = k.ns.resolve(requested, where);
     std::string host = "(not resolved)";
     ULONG_PTR information = 0;
-    if (nt_success(status)) {
-        void* body = k.ob.create(k.ob.file_type, sizeof(FileObject));
-        if (!body) {
-            status = STATUS_INSUFFICIENT_RESOURCES;
-        } else {
-            auto* f = new (body) FileObject();
-            f->device = where.device;
-            f->xbox_path = k.ns.xbox_path(where);
-            f->host_path = host = k.ns.host_path(where);
-            f->delete_on_close = (options & FILE_DELETE_ON_CLOSE) != 0;
-            status = open_on_host(*f, access, disposition, options, information);
-            if (nt_success(status)) status = k.ob.insert_handle(body, handle);
-            k.ob.dereference(body);   // success: the handle holds it; failure: this destroys it
-        }
+    NTSTATUS status = STATUS_SUCCESS;
+    const ULONG unsupported = options & ~kSupportedCreateOptions;
+    if (unsupported) {
+        warn_once(function, unsupported, "unsupported CreateOptions bits; returning STATUS_NOT_IMPLEMENTED");
+        status = STATUS_NOT_IMPLEMENTED;
     }
+    if (nt_success(status)) status = object_path(k, attributes, requested);
+    if (nt_success(status)) status = k.ns.resolve(requested, where);
+    if (nt_success(status)) status = open_object(k, where, access, disposition, options, handle, host, information);
     // One line per open (spec M2 §4.5): Xbox path as given, host path, status.
     log(LogLevel::Info, "%s \"%s\" -> \"%s\": 0x%08X", function, requested.c_str(), host.c_str(), unsigned(status));
     iosb->Status = status;
@@ -110,8 +133,22 @@ NTSTATUS create_file(const char* function, HANDLE* handle, ACCESS_MASK access, O
     return status;
 }
 
-bool use_file_position(const LARGE_INTEGER* offset) {
-    return !offset || offset->QuadPart == kUseFilePointerPosition;
+// Where a read or write starts: the explicit ByteOffset, the file position (no offset, or the "use the file
+// position" value), or for a write the end of the file. Any other negative offset is invalid.
+NTSTATUS choose_offset(const FileObject& f, const LARGE_INTEGER* given, bool for_write, uint64_t& offset) {
+    if (!given || given->QuadPart == kUseFilePointerPosition) {
+        offset = f.position;
+        return STATUS_SUCCESS;
+    }
+    if (given->QuadPart == kWriteToEndOfFile && for_write) {
+        const int64_t size = xplat_file_size(f.file);
+        if (size < 0) return STATUS_UNSUCCESSFUL;
+        offset = uint64_t(size);
+        return STATUS_SUCCESS;
+    }
+    if (given->QuadPart < 0) return STATUS_INVALID_PARAMETER;
+    offset = uint64_t(given->QuadPart);
+    return STATUS_SUCCESS;
 }
 
 }  // namespace
@@ -119,8 +156,26 @@ bool use_file_position(const LARGE_INTEGER* offset) {
 void destroy_file_object(void* body) {
     auto* f = static_cast<FileObject*>(body);
     if (f->file) xplat_file_close(f->file);
-    if (f->delete_on_close) xplat_remove(f->host_path.c_str());
+    if (f->delete_on_close && !xplat_remove(f->host_path.c_str())) {
+        // Nothing can be returned to the guest from here (the last close already succeeded), so say so in the log.
+        log(LogLevel::Warn, "File \"%s\": could not delete \"%s\" on close", f->xbox_path.c_str(),
+            f->host_path.c_str());
+    }
     f->~FileObject();
+}
+
+LARGE_INTEGER xbox_time(int64_t unix_ns) {
+    return LARGE_INTEGER{unix_ns / 100 + kUnixEpochIn100ns};
+}
+
+int64_t allocation_size(uint64_t size) {
+    return int64_t((size + kClusterSize - 1) / kClusterSize * kClusterSize);
+}
+
+ULONG file_attributes(const Device& device, bool directory) {
+    ULONG attributes = directory ? FILE_ATTRIBUTE_DIRECTORY : 0;
+    if (device.read_only) attributes |= FILE_ATTRIBUTE_READONLY;
+    return attributes ? attributes : FILE_ATTRIBUTE_NORMAL;
 }
 
 FileRef::FileRef(KernelState& k, HANDLE handle) : k_(k) {
@@ -188,9 +243,11 @@ NTSTATUS XBOXAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE Apc
     if (!f) return f.status();
     if (f->directory) return STATUS_INVALID_DEVICE_REQUEST;
     std::lock_guard<std::mutex> guard(f->lock);
-    const uint64_t offset = detail::use_file_position(ByteOffset) ? f->position : uint64_t(ByteOffset->QuadPart);
+    if (!f->file) return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_FILE_CLOSED, 0);
+    uint64_t offset = 0;
+    NTSTATUS status = detail::choose_offset(*f, ByteOffset, /*for_write=*/false, offset);
+    if (!nt_success(status)) return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, status, 0);
     const int64_t n = xplat_file_read_at(f->file, offset, Buffer, Length);
-    NTSTATUS status = STATUS_SUCCESS;
     ULONG_PTR information = 0;
     if (n < 0) {
         status = STATUS_UNSUCCESSFUL;
@@ -199,7 +256,7 @@ NTSTATUS XBOXAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE Apc
     } else {
         information = ULONG_PTR(n);
         f->position = offset + uint64_t(n);
-        if (!f->first_read_logged) {
+        if (n > 0 && !f->first_read_logged) {
             // One line per file: the evidence for spec M2 §1 exit criterion 2 without flooding the log.
             f->first_read_logged = true;
             detail::log(LogLevel::Info, "NtReadFile \"%s\": first read of %lld bytes at offset %llu",
@@ -220,9 +277,11 @@ NTSTATUS XBOXAPI NtWriteFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE Ap
         return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, refused, 0);
     }
     std::lock_guard<std::mutex> guard(f->lock);
-    const uint64_t offset = detail::use_file_position(ByteOffset) ? f->position : uint64_t(ByteOffset->QuadPart);
+    if (!f->file) return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_FILE_CLOSED, 0);
+    uint64_t offset = 0;
+    NTSTATUS status = detail::choose_offset(*f, ByteOffset, /*for_write=*/true, offset);
+    if (!nt_success(status)) return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, status, 0);
     const int64_t n = xplat_file_write_at(f->file, offset, Buffer, Length);
-    NTSTATUS status = STATUS_SUCCESS;
     ULONG_PTR information = 0;
     if (n < 0) {
         status = STATUS_UNSUCCESSFUL;

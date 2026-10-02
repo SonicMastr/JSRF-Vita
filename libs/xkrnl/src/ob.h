@@ -28,6 +28,10 @@ inline HANDLE current_thread_handle() {
 class ObjectManager {
 public:
     explicit ObjectManager(LowPool& pool);
+    // Closes every handle still open, so objects with host resources run their destroy procedures: a File object
+    // holds an OS file handle, which on Windows keeps the file locked until it is closed. Objects that are only
+    // referenced by pointer (no handle) are not destroyed; their memory goes with the pool.
+    ~ObjectManager();
     ObjectManager(const ObjectManager&) = delete;
     ObjectManager& operator=(const ObjectManager&) = delete;
 

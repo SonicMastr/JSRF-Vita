@@ -61,6 +61,48 @@ TEST_CASE("NtOpenSymbolicLinkObject and NtQuerySymbolicLinkObject return a link'
     CHECK(NtOpenSymbolicLinkObject(&h, missing.get()) == STATUS_OBJECT_NAME_NOT_FOUND);
 }
 
+TEST_CASE("name components that could leave the device's folder or reach a host object are invalid") {
+    KernelFixture f;
+    XString d("\\??\\D:"), cdrom("\\Device\\CdRom0"), e("\\??\\E:"), hdd("\\Device\\Harddisk0\\Partition1");
+    XString z("\\??\\Z:"), escaping("\\Device\\CdRom0\\..\\..");
+    REQUIRE(IoCreateSymbolicLink(d.get(), cdrom.get()) == STATUS_SUCCESS);
+    REQUIRE(IoCreateSymbolicLink(e.get(), hdd.get()) == STATUS_SUCCESS);
+    REQUIRE(IoCreateSymbolicLink(z.get(), escaping.get()) == STATUS_SUCCESS);
+
+    detail::Namespace& ns = detail::state().ns;
+    detail::ResolvedPath r;
+    for (const char* bad : {"\\??\\D:\\Media/../../x",       // '/' separates components on a Windows host
+                            "\\??\\E:\\../../x",
+                            "\\??\\Z:\\x",                     // a link target that climbs out
+                            "\\??\\E:\\save.dat:stream",       // an NTFS alternate data stream
+                            "\\??\\E:\\NUL", "\\??\\E:\\nul.txt", "\\??\\E:\\Con", "\\??\\E:\\dir\\COM1",
+                            "\\??\\E:\\lpt9.log", "\\??\\E:\\aux ", "\\??\\E:\\PRN",
+                            "\\??\\E:\\a*b", "\\??\\E:\\what?", "\\??\\E:\\a|b", "\\??\\E:\\...",
+                            "\\??\\E:\\x\\..\\y"}) {
+        CHECK_MESSAGE(ns.resolve(bad, r) == STATUS_OBJECT_NAME_INVALID, bad);
+    }
+    // Names that only look like those are fine.
+    for (const char* good : {"\\??\\E:\\nullable.txt", "\\??\\E:\\console", "\\??\\E:\\com10", "\\??\\E:\\a.b.c",
+                             "\\??\\E:\\save.dat", "\\??\\E:\\.\\x"}) {
+        CHECK_MESSAGE(ns.resolve(good, r) == STATUS_SUCCESS, good);
+    }
+}
+
+TEST_CASE("a device whose host folder is not configured is not mapped") {
+    Config none;   // data_dir and userdata_dir are empty
+    detail::Namespace nothing(none);
+    detail::ResolvedPath r;
+    CHECK(nothing.resolve("\\Device\\CdRom0\\x", r) == STATUS_OBJECT_PATH_NOT_FOUND);
+    CHECK(nothing.resolve("\\Device\\Harddisk0\\Partition1\\x", r) == STATUS_OBJECT_PATH_NOT_FOUND);
+    CHECK(nothing.resolve("\\Device\\Harddisk0\\Partition3\\x", r) == STATUS_OBJECT_PATH_NOT_FOUND);
+
+    Config disc_only;
+    disc_only.data_dir = "somewhere";
+    detail::Namespace partial(disc_only);
+    CHECK(partial.resolve("\\Device\\CdRom0\\x", r) == STATUS_SUCCESS);
+    CHECK(partial.resolve("\\Device\\Harddisk0\\Partition1\\x", r) == STATUS_OBJECT_PATH_NOT_FOUND);
+}
+
 TEST_CASE("HalDiskCachePartitionCount starts at 3 (spec M2 §4.5)") {
     KernelFixture f;
     uint32_t count = 0;

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "io_constants.h"
 #include "io_file.h"
@@ -29,6 +30,35 @@ TEST_CASE("wildcard_match: '*' and '?' without regard to case") {
     CHECK(detail::wildcard_match("a*c", "abbbc"));
     CHECK_FALSE(detail::wildcard_match("a*c", "ab"));
     CHECK(detail::wildcard_match("*.*", "x.y"));
+}
+
+TEST_CASE("NtQueryDirectoryFile skips names longer than FATX allows (42 characters)") {
+    KernelFixture f;
+    XString d("\\??\\D:"), cdrom("\\Device\\CdRom0");
+    REQUIRE(IoCreateSymbolicLink(d.get(), cdrom.get()) == STATUS_SUCCESS);
+    const std::string longest(42, 'a'), too_long(43, 'b');
+    std::ofstream(f.root / "data" / "short.txt", std::ios::binary) << "";
+    std::ofstream(f.root / "data" / longest, std::ios::binary) << "";
+    std::ofstream(f.root / "data" / too_long, std::ios::binary) << "";
+    XPath dir("\\??\\D:\\");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtOpenFile(&h, GENERIC_READ, dir.get(), &iosb, FILE_SHARE_READ, FILE_DIRECTORY_FILE) == STATUS_SUCCESS);
+    alignas(8) uint8_t buffer[0x200];
+    std::vector<std::string> seen;
+    XString all("*");
+    NTSTATUS status = NtQueryDirectoryFile(h, nullptr, nullptr, nullptr, &iosb, buffer, sizeof buffer,
+                                           FileDirectoryInformation, all.get(), FALSE);
+    while (status == STATUS_SUCCESS) {
+        seen.push_back(entry_name(buffer));
+        status = NtQueryDirectoryFile(h, nullptr, nullptr, nullptr, &iosb, buffer, sizeof buffer,
+                                      FileDirectoryInformation, nullptr, FALSE);
+    }
+    CHECK(status == STATUS_NO_MORE_FILES);
+    REQUIRE(seen.size() == 2);
+    CHECK(seen[0] == longest);
+    CHECK(seen[1] == "short.txt");
+    NtClose(h);
 }
 
 TEST_CASE("NtQueryDirectoryFile returns one matching entry per call, sorted, then no more files") {

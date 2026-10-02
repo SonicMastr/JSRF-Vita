@@ -21,10 +21,24 @@ constexpr ULONG_PTR FILE_OVERWRITTEN = 3;
 
 // CreateOptions / OpenOptions.
 constexpr ULONG FILE_DIRECTORY_FILE = 0x00000001;
+constexpr ULONG FILE_WRITE_THROUGH = 0x00000002;
+constexpr ULONG FILE_SEQUENTIAL_ONLY = 0x00000004;
+constexpr ULONG FILE_NO_INTERMEDIATE_BUFFERING = 0x00000008;
 constexpr ULONG FILE_SYNCHRONOUS_IO_ALERT = 0x00000010;
 constexpr ULONG FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020;
 constexpr ULONG FILE_NON_DIRECTORY_FILE = 0x00000040;
+constexpr ULONG FILE_RANDOM_ACCESS = 0x00000800;
 constexpr ULONG FILE_DELETE_ON_CLOSE = 0x00001000;
+constexpr ULONG FILE_OPEN_FOR_BACKUP_INTENT = 0x00004000;
+constexpr ULONG FILE_OPEN_FOR_FREE_SPACE_QUERY = 0x00800000;
+// The CreateOptions bits XAPI's CreateFile, FindFirstFile and GetDiskFreeSpaceEx (0x001455A3, 0x00145E7E, 0x0014646E)
+// and XAPI's volume query (0x0014A8D0) can produce. They are hints to the file system, except the directory,
+// non-directory and delete-on-close ones, which the kernel acts on. Any other bit returns STATUS_NOT_IMPLEMENTED.
+constexpr ULONG kSupportedCreateOptions = FILE_DIRECTORY_FILE | FILE_WRITE_THROUGH | FILE_SEQUENTIAL_ONLY |
+                                          FILE_NO_INTERMEDIATE_BUFFERING | FILE_SYNCHRONOUS_IO_ALERT |
+                                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_RANDOM_ACCESS |
+                                          FILE_DELETE_ON_CLOSE | FILE_OPEN_FOR_BACKUP_INTENT |
+                                          FILE_OPEN_FOR_FREE_SPACE_QUERY;
 
 // Access rights.
 constexpr ACCESS_MASK FILE_READ_DATA = 0x0001;
@@ -63,6 +77,9 @@ constexpr ULONG FileFsFullSizeInformation = 7;
 // ByteOffset.QuadPart that means "use the file position" (LowPart FILE_USE_FILE_POINTER_POSITION = 0xFFFFFFFE,
 // HighPart -1).
 constexpr int64_t kUseFilePointerPosition = -2;
+// ByteOffset.QuadPart that means "write at the end of the file" (FILE_WRITE_TO_END_OF_FILE, LowPart 0xFFFFFFFF,
+// HighPart -1). Valid for writes only.
+constexpr int64_t kWriteToEndOfFile = -1;
 
 // OBJECT_ATTRIBUTES.RootDirectory value for the DOS devices directory "\??" (the XDK's ObDosDevicesDirectory()).
 // XAPI's CreateFile, FindFirstFile and GetDiskFreeSpaceEx pass it with a name like "D:\dir\file"

@@ -1,15 +1,19 @@
 #include <doctest/doctest.h>
 #include <xkrnl/functions.h>
 #include <xkrnl/status.h>
+#include <xplat/xplat.h>
 
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "io_constants.h"
+#include "io_file.h"
 #include "kernel_fixture.h"
 #include "kernel_state.h"
 
@@ -254,4 +258,297 @@ TEST_CASE("every open is logged with the Xbox path, the host path and the status
     }
     CHECK(opens == 1);
     CHECK(first_reads == 1);   // only the first read is logged
+}
+
+TEST_CASE("a zero-length read does not use up the first-read log line") {
+    {
+        std::lock_guard<std::mutex> guard(g_log_lock);
+        g_log.clear();
+    }
+    KernelFixture f(HostHooks{nullptr, &capture_log});
+    link_drives();
+    write_host_file(f.root / "data" / "b.bin", "data");
+    XPath p("\\??\\D:\\b.bin");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtOpenFile(&h, GENERIC_READ, p.get(), &iosb, 0, 0) == STATUS_SUCCESS);
+    char buf[4];
+    LARGE_INTEGER zero{0};
+    REQUIRE(NtReadFile(h, nullptr, nullptr, nullptr, &iosb, buf, 0, &zero) == STATUS_SUCCESS);
+    CHECK(iosb.Information == 0);
+    REQUIRE(NtReadFile(h, nullptr, nullptr, nullptr, &iosb, buf, 4, &zero) == STATUS_SUCCESS);
+    NtClose(h);
+    std::lock_guard<std::mutex> guard(g_log_lock);
+    int first_reads = 0;
+    for (const std::string& line : g_log)
+        if (line.rfind("NtReadFile \"\\Device\\CdRom0\\b.bin\": first read of 4 bytes at offset 0", 0) == 0) ++first_reads;
+    CHECK(first_reads == 1);
+}
+
+TEST_CASE("FILE_DELETE_ON_CLOSE deletes only after a successful open, and never on the disc") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "data" / "keep.bin", "disc");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    XPath disc("\\??\\D:\\keep.bin");
+    CHECK(NtOpenFile(&h, GENERIC_READ, disc.get(), &iosb, 0, FILE_DELETE_ON_CLOSE) == STATUS_MEDIA_WRITE_PROTECTED);
+    CHECK(NtCreateFile(&h, GENERIC_READ | DELETE, disc.get(), &iosb, nullptr, 0, 0, FILE_OPEN, FILE_DELETE_ON_CLOSE) ==
+          STATUS_MEDIA_WRITE_PROTECTED);
+    CHECK(fs::exists(f.root / "data" / "keep.bin"));
+
+    // A COLLISION open with the flag must not delete the file that is already there.
+    write_host_file(f.root / "userdata" / "hdd" / "mine.dat", "x");
+    XPath mine("\\??\\E:\\mine.dat");
+    CHECK(NtCreateFile(&h, GENERIC_WRITE, mine.get(), &iosb, nullptr, 0, 0, FILE_CREATE, FILE_DELETE_ON_CLOSE) ==
+          STATUS_OBJECT_NAME_COLLISION);
+    CHECK(fs::exists(f.root / "userdata" / "hdd" / "mine.dat"));
+
+    // A successful open with the flag does delete on close.
+    XPath temp("\\??\\E:\\temp.dat");
+    REQUIRE(NtCreateFile(&h, GENERIC_WRITE | DELETE, temp.get(), &iosb, nullptr, 0, 0, FILE_CREATE,
+                         FILE_DELETE_ON_CLOSE) == STATUS_SUCCESS);
+    CHECK(fs::exists(f.root / "userdata" / "hdd" / "temp.dat"));
+    NtClose(h);
+    CHECK_FALSE(fs::exists(f.root / "userdata" / "hdd" / "temp.dat"));
+}
+
+TEST_CASE("a path cannot leave the device's host folder, whatever the host's separators") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "secret.txt", "outside");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    XPath slash("\\??\\D:\\Media/../../secret.txt");
+    CHECK(NtOpenFile(&h, GENERIC_READ, slash.get(), &iosb, 0, 0) == STATUS_OBJECT_NAME_INVALID);
+    XPath hdd("\\??\\E:\\../../secret.txt");
+    CHECK(NtOpenFile(&h, GENERIC_READ, hdd.get(), &iosb, 0, 0) == STATUS_OBJECT_NAME_INVALID);
+    XPath stream("\\??\\E:\\save.dat:hidden");
+    CHECK(NtCreateFile(&h, GENERIC_WRITE, stream.get(), &iosb, nullptr, 0, 0, FILE_CREATE, 0) ==
+          STATUS_OBJECT_NAME_INVALID);
+    XPath device_name("\\??\\E:\\nul");
+    CHECK(NtCreateFile(&h, GENERIC_WRITE, device_name.get(), &iosb, nullptr, 0, 0, FILE_OPEN_IF, 0) ==
+          STATUS_OBJECT_NAME_INVALID);
+    // The same through RootDirectory = the DOS devices directory (what XAPI passes).
+    XString dos_name("E:\\a/../../secret.txt");
+    OBJECT_ATTRIBUTES attributes{dos_devices_directory(), dos_name.get(), OBJ_CASE_INSENSITIVE};
+    CHECK(NtOpenFile(&h, GENERIC_READ, &attributes, &iosb, 0, 0) == STATUS_OBJECT_NAME_INVALID);
+}
+
+TEST_CASE("a DELETE-only open shares the file with other readers; a data-write open does not need to") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "userdata" / "hdd" / "old.dat", "x");
+    XPath p("\\??\\E:\\old.dat");
+    HANDLE reader = nullptr, deleter = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtOpenFile(&reader, GENERIC_READ, p.get(), &iosb, FILE_SHARE_READ, 0) == STATUS_SUCCESS);
+    // XAPI's DeleteFile (0x00145D84) opens with access DELETE only (0x10000, share 7).
+    REQUIRE(NtOpenFile(&deleter, DELETE, p.get(), &iosb, 7, 0) == STATUS_SUCCESS);
+    FILE_DISPOSITION_INFORMATION disposition{TRUE};
+    REQUIRE(NtSetInformationFile(deleter, &iosb, &disposition, sizeof disposition, FileDispositionInformation) ==
+            STATUS_SUCCESS);
+    NtClose(reader);
+    NtClose(deleter);   // the last close removes the file
+    CHECK_FALSE(fs::exists(f.root / "userdata" / "hdd" / "old.dat"));
+}
+
+TEST_CASE("two read opens of one file work at the same time") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "data" / "twice.bin", "abcd");
+    XPath p("\\??\\D:\\twice.bin");
+    HANDLE a = nullptr, b = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtOpenFile(&a, GENERIC_READ, p.get(), &iosb, FILE_SHARE_READ, 0) == STATUS_SUCCESS);
+    REQUIRE(NtOpenFile(&b, GENERIC_READ, p.get(), &iosb, FILE_SHARE_READ, 0) == STATUS_SUCCESS);
+    char buf[4] = {};
+    LARGE_INTEGER two{2};
+    REQUIRE(NtReadFile(a, nullptr, nullptr, nullptr, &iosb, buf, 2, &two) == STATUS_SUCCESS);
+    CHECK(std::string(buf, 2) == "cd");
+    REQUIRE(NtReadFile(b, nullptr, nullptr, nullptr, &iosb, buf, 2, nullptr) == STATUS_SUCCESS);   // b has its own position
+    CHECK(std::string(buf, 2) == "ab");
+    NtClose(a);
+    NtClose(b);
+}
+
+TEST_CASE("unknown CreateOptions bits are refused with a warning (M2-D7)") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "data" / "o.bin", "x");
+    XPath p("\\??\\D:\\o.bin");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    CHECK(NtOpenFile(&h, GENERIC_READ, p.get(), &iosb, 0, 0x100) == STATUS_NOT_IMPLEMENTED);
+    CHECK(h == nullptr);
+    // The bits XAPI derives from the Win32 flags are all accepted (0x001455A3, 0x00145E7E, 0x0014A8D0).
+    const ULONG known = FILE_WRITE_THROUGH | FILE_SEQUENTIAL_ONLY | FILE_NO_INTERMEDIATE_BUFFERING |
+                        FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT | FILE_RANDOM_ACCESS |
+                        FILE_OPEN_FOR_BACKUP_INTENT;
+    REQUIRE(NtOpenFile(&h, GENERIC_READ, p.get(), &iosb, 0, known) == STATUS_SUCCESS);
+    NtClose(h);
+}
+
+TEST_CASE("ByteOffset: -2 is the file position, -1 appends to a write, other negative values are invalid") {
+    KernelFixture f;
+    link_drives();
+    XPath p("\\??\\E:\\offsets.dat");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtCreateFile(&h, GENERIC_READ | GENERIC_WRITE, p.get(), &iosb, nullptr, 0, 0, FILE_CREATE, 0) ==
+            STATUS_SUCCESS);
+    LARGE_INTEGER zero{0}, end{-1}, bad{-5}, position{-2};
+    REQUIRE(NtWriteFile(h, nullptr, nullptr, nullptr, &iosb, const_cast<char*>("abc"), 3, &zero) == STATUS_SUCCESS);
+    REQUIRE(NtWriteFile(h, nullptr, nullptr, nullptr, &iosb, const_cast<char*>("def"), 3, &end) == STATUS_SUCCESS);
+    REQUIRE(NtWriteFile(h, nullptr, nullptr, nullptr, &iosb, const_cast<char*>("ghi"), 3, &position) == STATUS_SUCCESS);
+    CHECK(NtWriteFile(h, nullptr, nullptr, nullptr, &iosb, const_cast<char*>("x"), 1, &bad) == STATUS_INVALID_PARAMETER);
+    char buf[16] = {};
+    CHECK(NtReadFile(h, nullptr, nullptr, nullptr, &iosb, buf, 1, &end) == STATUS_INVALID_PARAMETER);   // not for reads
+    CHECK(NtReadFile(h, nullptr, nullptr, nullptr, &iosb, buf, 1, &bad) == STATUS_INVALID_PARAMETER);
+    REQUIRE(NtReadFile(h, nullptr, nullptr, nullptr, &iosb, buf, 9, &zero) == STATUS_SUCCESS);
+    CHECK(std::string(buf, iosb.Information) == "abcdefghi");
+    NtClose(h);
+}
+
+TEST_CASE("FILE_SUPERSEDE empties a file, FILE_OVERWRITE needs one to exist") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "userdata" / "hdd" / "s.dat", "xyz");
+    XPath p("\\??\\E:\\s.dat");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtCreateFile(&h, GENERIC_WRITE, p.get(), &iosb, nullptr, 0, 0, FILE_SUPERSEDE, 0) == STATUS_SUCCESS);
+    CHECK(iosb.Information == FILE_SUPERSEDED);
+    NtClose(h);
+    CHECK(fs::file_size(f.root / "userdata" / "hdd" / "s.dat") == 0);
+    XPath missing("\\??\\E:\\none.dat");
+    CHECK(NtCreateFile(&h, GENERIC_WRITE, missing.get(), &iosb, nullptr, 0, 0, FILE_OVERWRITE, 0) ==
+          STATUS_OBJECT_NAME_NOT_FOUND);
+    REQUIRE(NtCreateFile(&h, GENERIC_WRITE, missing.get(), &iosb, nullptr, 0, 0, FILE_SUPERSEDE, 0) == STATUS_SUCCESS);
+    CHECK(iosb.Information == FILE_CREATED);   // nothing to supersede
+    NtClose(h);
+}
+
+TEST_CASE("NtFlushBuffersFile succeeds on files and directories and rejects a closed handle") {
+    KernelFixture f;
+    link_drives();
+    XPath p("\\??\\E:\\flush.dat"), dir("\\??\\E:\\");
+    HANDLE file = nullptr, directory = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtCreateFile(&file, GENERIC_WRITE, p.get(), &iosb, nullptr, 0, 0, FILE_CREATE, 0) == STATUS_SUCCESS);
+    REQUIRE(NtOpenFile(&directory, GENERIC_READ, dir.get(), &iosb, 0, FILE_DIRECTORY_FILE) == STATUS_SUCCESS);
+    CHECK(NtFlushBuffersFile(file, &iosb) == STATUS_SUCCESS);
+    CHECK(NtFlushBuffersFile(directory, &iosb) == STATUS_SUCCESS);
+    NtClose(file);
+    CHECK(NtFlushBuffersFile(file, &iosb) == STATUS_INVALID_HANDLE);
+    NtClose(directory);
+}
+
+TEST_CASE("renaming onto an existing file needs ReplaceIfExists") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "userdata" / "hdd" / "from.dat", "from");
+    write_host_file(f.root / "userdata" / "hdd" / "to.dat", "to");
+    XPath p("\\??\\E:\\from.dat");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtOpenFile(&h, GENERIC_READ | GENERIC_WRITE, p.get(), &iosb, 0, 0) == STATUS_SUCCESS);
+    XString target("\\??\\E:\\to.dat");
+    FILE_RENAME_INFORMATION keep{FALSE, nullptr, *target.get()};
+    CHECK(NtSetInformationFile(h, &iosb, &keep, sizeof keep, FileRenameInformation) == STATUS_OBJECT_NAME_COLLISION);
+    CHECK(fs::exists(f.root / "userdata" / "hdd" / "from.dat"));
+    char buf[4] = {};
+    LARGE_INTEGER zero{0};
+    REQUIRE(NtReadFile(h, nullptr, nullptr, nullptr, &iosb, buf, 4, &zero) == STATUS_SUCCESS);   // still open and usable
+    CHECK(std::string(buf, iosb.Information) == "from");
+    FILE_RENAME_INFORMATION replace{TRUE, nullptr, *target.get()};
+    REQUIRE(NtSetInformationFile(h, &iosb, &replace, sizeof replace, FileRenameInformation) == STATUS_SUCCESS);
+    CHECK_FALSE(fs::exists(f.root / "userdata" / "hdd" / "from.dat"));
+    NtClose(h);   // the open handle shares nothing on Windows, so read the file only after it is closed
+    std::ifstream in(f.root / "userdata" / "hdd" / "to.dat", std::ios::binary);
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(content == "from");
+}
+
+TEST_CASE("RootDirectory may be an open directory; a file or an unknown handle is refused") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "userdata" / "hdd" / "folder" / "inside.txt", "in");
+    XPath dir("\\??\\E:\\folder");
+    HANDLE directory = nullptr, h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtOpenFile(&directory, GENERIC_READ, dir.get(), &iosb, 0, FILE_DIRECTORY_FILE) == STATUS_SUCCESS);
+    XString name("inside.txt");
+    OBJECT_ATTRIBUTES relative{directory, name.get(), OBJ_CASE_INSENSITIVE};
+    REQUIRE(NtOpenFile(&h, GENERIC_READ, &relative, &iosb, 0, 0) == STATUS_SUCCESS);
+    char buf[2] = {};
+    LARGE_INTEGER zero{0};
+    REQUIRE(NtReadFile(h, nullptr, nullptr, nullptr, &iosb, buf, 2, &zero) == STATUS_SUCCESS);
+    CHECK(std::string(buf, 2) == "in");
+    // A file is not a directory.
+    HANDLE file_root = h;
+    XString other("x");
+    OBJECT_ATTRIBUTES under_file{file_root, other.get(), OBJ_CASE_INSENSITIVE};
+    HANDLE h2 = nullptr;
+    CHECK(NtOpenFile(&h2, GENERIC_READ, &under_file, &iosb, 0, 0) == STATUS_NOT_A_DIRECTORY);
+    NtClose(h);
+    NtClose(directory);
+    OBJECT_ATTRIBUTES closed{directory, other.get(), OBJ_CASE_INSENSITIVE};
+    CHECK(NtOpenFile(&h2, GENERIC_READ, &closed, &iosb, 0, 0) == STATUS_INVALID_HANDLE);
+}
+
+TEST_CASE("a file whose host handle is gone (a failed rename reopen) fails reads and writes instead of crashing") {
+    KernelFixture f;
+    link_drives();
+    XPath p("\\??\\E:\\gone.dat");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtCreateFile(&h, GENERIC_READ | GENERIC_WRITE, p.get(), &iosb, nullptr, 0, 0, FILE_CREATE, 0) ==
+            STATUS_SUCCESS);
+    {
+        detail::FileRef ref(detail::state(), h);
+        REQUIRE(ref);
+        xplat_file_close(ref->file);
+        ref->file = nullptr;
+    }
+    char buf[2] = {};
+    LARGE_INTEGER zero{0};
+    CHECK(NtReadFile(h, nullptr, nullptr, nullptr, &iosb, buf, 2, &zero) == STATUS_FILE_CLOSED);
+    CHECK(NtWriteFile(h, nullptr, nullptr, nullptr, &iosb, buf, 2, &zero) == STATUS_FILE_CLOSED);
+    NtClose(h);
+}
+
+TEST_CASE("deleting a directory that is not empty is refused when the disposition is set") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "userdata" / "hdd" / "full" / "x.dat", "x");
+    fs::create_directories(f.root / "userdata" / "hdd" / "empty");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    FILE_DISPOSITION_INFORMATION disposition{TRUE};
+    XPath full("\\??\\E:\\full"), empty("\\??\\E:\\empty");
+    REQUIRE(NtOpenFile(&h, DELETE, full.get(), &iosb, 7, FILE_DIRECTORY_FILE) == STATUS_SUCCESS);
+    CHECK(NtSetInformationFile(h, &iosb, &disposition, sizeof disposition, FileDispositionInformation) ==
+          STATUS_DIRECTORY_NOT_EMPTY);
+    NtClose(h);
+    CHECK(fs::exists(f.root / "userdata" / "hdd" / "full" / "x.dat"));
+    REQUIRE(NtOpenFile(&h, DELETE, empty.get(), &iosb, 7, FILE_DIRECTORY_FILE) == STATUS_SUCCESS);
+    CHECK(NtSetInformationFile(h, &iosb, &disposition, sizeof disposition, FileDispositionInformation) ==
+          STATUS_SUCCESS);
+    NtClose(h);
+    CHECK_FALSE(fs::exists(f.root / "userdata" / "hdd" / "empty"));
+}
+
+TEST_CASE("handles still open when the kernel is destroyed are closed, so the host files are released") {
+    KernelFixture f;
+    link_drives();
+    XPath p("\\??\\E:\\open.dat");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtCreateFile(&h, GENERIC_READ | GENERIC_WRITE, p.get(), &iosb, nullptr, 0, 0, FILE_CREATE, 0) ==
+            STATUS_SUCCESS);
+    f.kernel.reset();   // a leaked host handle would keep the file locked on Windows
+    std::error_code ec;
+    fs::remove(f.root / "userdata" / "hdd" / "open.dat", ec);
+    CHECK_FALSE(ec);
 }

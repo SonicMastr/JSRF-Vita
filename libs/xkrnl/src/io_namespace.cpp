@@ -28,14 +28,38 @@ bool has_component_prefix(const std::string& path, const std::string& prefix) {
     return path.size() == prefix.size() || path[prefix.size()] == '\\';
 }
 
-// Splits on '\', dropping empty and "." components; fails on "..", which could leave the device's folder.
+// Windows device names that name a host device in any folder, with or without an extension ("nul.txt" is NUL).
+bool is_reserved_host_name(const std::string& component) {
+    std::string base = lower_case(component.substr(0, component.find('.')));
+    while (!base.empty() && base.back() == ' ') base.pop_back();   // Windows ignores trailing spaces: "aux " is AUX
+    if (base == "nul" || base == "con" || base == "prn" || base == "aux" || base == "conin$" || base == "conout$")
+        return true;
+    return base.size() == 4 && (base.compare(0, 3, "com") == 0 || base.compare(0, 3, "lpt") == 0) && base[3] >= '1' &&
+           base[3] <= '9';
+}
+
+// Whether one component of a guest path may name a file on the host. The guest sees FATX, which forbids '/', ':',
+// '*', '?', '"', '<', '>', '|' and control characters, but the host is Windows: there '/' also separates components
+// ("Media/../../x" would leave the device's folder), ':' starts an NTFS alternate data stream ("save.dat:x"), and
+// the reserved device names open the host's NUL, CON, COM1, ... A name made of only dots and spaces ("..", "...")
+// is rejected too, because the host strips the trailing dots and spaces and may treat it as a parent folder.
+bool is_valid_component(const std::string& part) {
+    if (part.find_first_of("/:*?\"<>|") != std::string::npos) return false;
+    for (unsigned char c : part) {
+        if (c < 0x20) return false;
+    }
+    if (part.find_first_not_of(". ") == std::string::npos) return false;
+    return !is_reserved_host_name(part);
+}
+
+// Splits on '\', dropping empty and "." components; fails on any component is_valid_component() refuses.
 bool normalize(const std::string& path, std::string& out) {
     out.clear();
     size_t start = 0;
     while (start <= path.size()) {
         const size_t end = std::min(path.find('\\', start), path.size());
         const std::string part = path.substr(start, end - start);
-        if (part == "..") return false;
+        if (part != "." && !part.empty() && !is_valid_component(part)) return false;
         if (!part.empty() && part != ".") {
             if (!out.empty()) out += '\\';
             out += part;
@@ -61,7 +85,10 @@ std::string lower_case(std::string s) {
 }
 
 Namespace::Namespace(const Config& config) {
-    devices_.push_back({"\\Device\\CdRom0", config.data_dir, true, kDiscBytes, 0});
+    // A device whose host folder is not configured is left out. With an empty root its host paths would start at
+    // "/" (the drive root), which the guest must never reach.
+    if (!config.data_dir.empty()) devices_.push_back({"\\Device\\CdRom0", config.data_dir, true, kDiscBytes, 0});
+    if (config.userdata_dir.empty()) return;
     devices_.push_back({"\\Device\\Harddisk0\\Partition1", config.userdata_dir + "/hdd", false, kPartition1Bytes,
                         kPartition1Bytes / 2});
     // Partitions 3-5 are the cache partitions (HalDiskCachePartitionCount = 3). Partition 2, the Xbox system

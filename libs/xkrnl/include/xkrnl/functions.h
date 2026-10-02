@@ -166,8 +166,11 @@ ULONG XBOXAPI ExQueryPoolBlockSize(PVOID PoolBlock);
 // Checked in Ghidra (default.xbe), all stdcall:
 //   IoCreateSymbolicLink: XapiInitProcess (0x0014AE08) at 0x0014AE77: push &"\Device\CdRom0" (OBJECT_STRING at
 //     0x0022DFEC); push &"\??\D:" (0x0022DFE4); call. It accepts STATUS_OBJECT_NAME_COLLISION as success.
-//   IoDeleteSymbolicLink, NtOpenSymbolicLinkObject, NtQuerySymbolicLinkObject: no call site in the XBE's own code that
-//     the boot reaches; the signatures follow the XDK prototypes.
+//   IoDeleteSymbolicLink: XUnmountAlternateTitleA (0x00146851): builds "\??\%c:" in an OBJECT_STRING, calls it with
+//     that one argument.
+//   NtOpenSymbolicLinkObject / NtQuerySymbolicLinkObject: XLaunchNewImageA (0x00147532): NtOpenSymbolicLinkObject(
+//     &handle, &ObjectAttributes) with RootDirectory 0 and the name "\??\D:"; then NtQuerySymbolicLinkObject(handle,
+//     &{Length 0, MaximumLength 0x208, Buffer}, NULL), so ReturnedLength may be NULL; then NtClose.
 NTSTATUS XBOXAPI IoCreateSymbolicLink(OBJECT_STRING* SymbolicLinkName, OBJECT_STRING* DeviceName);
 NTSTATUS XBOXAPI IoDeleteSymbolicLink(OBJECT_STRING* SymbolicLinkName);
 NTSTATUS XBOXAPI NtOpenSymbolicLinkObject(HANDLE* LinkHandle, OBJECT_ATTRIBUTES* ObjectAttributes);
@@ -191,7 +194,7 @@ NTSTATUS XBOXAPI NtQuerySymbolicLinkObject(HANDLE LinkHandle, OBJECT_STRING* Lin
 //   NtQueryVolumeInformationFile: GetDiskFreeSpaceEx: class 3 (FileFsSizeInformation, 0x18 bytes).
 //   NtQueryDirectoryFile: FindFirstFile: Length 0x148, class 1 (FileDirectoryInformation), FileMask an
 //     OBJECT_STRING (a "*.*" mask is passed as an empty string), RestartScan 0.
-//   NtFlushBuffersFile: no call site reached by the boot; the signature follows the XDK prototype.
+//   NtFlushBuffersFile: FlushFileBuffers (xapi__FUN_00146310, 0x00146310): NtFlushBuffersFile(handle, &IoStatusBlock).
 NTSTATUS XBOXAPI NtCreateFile(HANDLE* FileHandle, ACCESS_MASK DesiredAccess, OBJECT_ATTRIBUTES* ObjectAttributes,
                               IO_STATUS_BLOCK* IoStatusBlock, LARGE_INTEGER* AllocationSize, ULONG FileAttributes,
                               ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions);
