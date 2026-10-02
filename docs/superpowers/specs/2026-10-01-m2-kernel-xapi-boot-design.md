@@ -202,7 +202,7 @@
 
 ## 5. XPP stubs (`libs/xapi/src/xpp.cpp`)
 
-These are hardware-facing XAPI entry points that report "nothing attached". Only the ones a trap actually hits get added; each gets a Ghidra calling-convention check and a registry entry.
+These are hardware-facing XAPI entry points that report "nothing attached". The six below are added up front, before any trap hits them: the plan registers the known XPP set ahead of the trap loop, so the boot does not stop on each one in turn. Any other XPP entry point is added only when a trap hits it. Each stub gets a Ghidra calling-convention check and a registry entry.
 
 | Function | Stub behavior |
 |---|---|
@@ -211,7 +211,7 @@ These are hardware-facing XAPI entry points that report "nothing attached". Only
 | `XGetDeviceChanges` | returns FALSE |
 | `XInputOpen` | returns NULL, last error `ERROR_DEVICE_NOT_CONNECTED` |
 | `XInputGetState` | returns `ERROR_DEVICE_NOT_CONNECTED` |
-| `XMountMU` | returns `ERROR_DEVICE_NOT_CONNECTED` |
+| `XMountMUA` | returns `ERROR_DEVICE_NOT_CONNECTED` |
 
 Real input and memory units come in M4. Most of XPP's ~185 unnamed functions are USB internals that become unreachable once the entry points are replaced.
 

@@ -149,11 +149,22 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     }
 
     // The XPP stubs (spec M2 §5). They report errors through the game's own SetLastError, which runs natively.
+    // The stubs call SetLastError as stdcall with one argument (0x00146429 ends in `RET 4`), so the row must say
+    // stdcall, and it must be the only row of that name.
     const symbols::XdkSym* set_last_error = nullptr;
+    size_t set_last_error_rows = 0;
     for (const symbols::XdkSym& x : syms.xdk()) {
-        if (x.name == "SetLastError") set_last_error = &x;
+        if (x.name == "SetLastError") {
+            set_last_error = &x;
+            ++set_last_error_rows;
+        }
     }
-    if (!set_last_error) return fail("symbols: xdk.csv has no SetLastError, which the XPP stubs need");
+    if (set_last_error_rows != 1)
+        return fail("symbols: xdk.csv must have exactly one SetLastError row for the XPP stubs, found " +
+                    std::to_string(set_last_error_rows));
+    if (set_last_error->callconv != "stdcall")
+        return fail("symbols: xdk.csv lists SetLastError as " + set_last_error->callconv +
+                    ", but the XPP stubs call it as stdcall");
     xapi::set_services(xapi::Services{reinterpret_cast<void(XBOXAPI*)(uint32_t)>(uintptr_t(set_last_error->address))});
     for (const xapi::XdkReplacement& r : xapi::xpp_replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
@@ -172,6 +183,13 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     //    (spec §4: 0x001C3F60), which no code patch overlaps.
     //  - Both code passes record the bytes they overwrite in the runtime's patch log (spec §12.2 item 5).
     const std::vector<patch::XdkDecision> plan = patch::plan_xdk(syms, registry);
+    // SetLastError must run natively: the XPP stubs call into it. Registered or Trapped would mean the stubs call a JMP
+    // back into the host (a registered replacement or a trap stub) instead of the game's own function. plan_xdk is the
+    // earliest point at which the policy outcome is known, so the check is here and not next to the lookup above.
+    for (const patch::XdkDecision& d : plan) {
+        if (d.sym == set_last_error && d.outcome != patch::XdkOutcome::Native)
+            return fail("policy: SetLastError (0x00146429) is not run natively, but the XPP stubs call it");
+    }
     size_t fs_sites = 0;
     if (!patch::apply_fs_rewrites(syms.fs_accesses(), patch::patched_functions(plan), mem, rt.arena(),
                                   runtime::fake_kpcr_tls_slot(), fs_sites, err, &rt.patch_log()))

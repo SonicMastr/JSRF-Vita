@@ -14,6 +14,9 @@ namespace xapi {
 struct Services {
     // The game's own XAPI SetLastError (0x00146429 in JSRF, which runs natively), so an error a stub reports is the
     // one GetLastError returns. May be null (tests).
+    // Calling convention: stdcall with 1 argument. The function ends in `RET 4` (0x00146454), and its callers
+    // (0x001C3BFE, 0x001C3C09) push the argument and do no stack cleanup after the CALL (Ghidra, default.xbe). The
+    // host refuses to boot unless symbols/xdk.csv lists SetLastError as stdcall (host/boot.cpp).
     void(XBOXAPI* set_last_error)(uint32_t error) = nullptr;
 };
 void set_services(const Services& services);

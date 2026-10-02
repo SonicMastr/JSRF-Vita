@@ -48,8 +48,11 @@ uint32_t XBOXAPI XInputGetState(void*, void*) {
     return kErrorDeviceNotConnected;
 }
 
-// XMountMUA (0x001BE7DE): `RET 0xC`, stdcall with 3 arguments.
-uint32_t XBOXAPI XMountMUA(uint32_t, uint32_t, char*) {
+// XMountMUA (0x001BE7DE): `RET 0xC`, stdcall with 3 arguments. On entry the original clears the optional `drive`
+// out-parameter (`TEST EAX,EAX` / `AND byte ptr [EAX],0` at 0x001BE7EA-0x001BE7EE) and writes a drive letter into it
+// only on success (0x001BE8BE), so a failed mount leaves it 0.
+uint32_t XBOXAPI XMountMUA(uint32_t, uint32_t, char* drive) {
+    if (drive) *drive = 0;
     return kErrorDeviceNotConnected;
 }
 
