@@ -62,7 +62,8 @@ address,name,library,callconv,redirect,prologue
 0x00147A3A,GetTimeZoneInformation,XAPILIB,unknown,no,558BEC83EC28
 0x00147B96,xapi__FUN_00147B96,XAPILIB,unknown,no,558D6C248C
 0x00147BEC,xapi__FUN_00147BEC,XAPILIB,unknown,yes,558BEC83EC28
-0x00147C6B,XapiCallThreadNotifyRoutines,XAPILIB,unknown,yes,535657BBB0DF2200
+0x00147C6B,XapiCallThreadNotifyRoutines,XAPILIB,unknown,no,535657BBB0DF2200
+0x00147CA3,UnhandledExceptionFilter,XAPILIB,unknown,yes,A1DCDC2700
 0x00147CC0,SetThreadPriority,XAPILIB,unknown,yes,558BEC8D4508
 0x00147D12,GetThreadPriority,XAPILIB,unknown,yes,558BEC8D4508
 0x00147D66,SetThreadPriorityBoost,XAPILIB,unknown,yes,558BEC8D4508
@@ -71,6 +72,7 @@ address,name,library,callconv,redirect,prologue
 0x00147DF8,RaiseException,XAPILIB,unknown,yes,558BEC83EC50
 0x00147E4E,ExitThread,XAPILIB,unknown,yes,6A00E816FEFFFF
 0x00147E72,XRegisterThreadNotifyRoutine,XAPILIB,unknown,yes,56BEB0DF2200
+0x00147EBB,xapi__FUN_00147EBB,XAPILIB,unknown,no,6A1868880B1E00
 0x00147F53,CreateThread,XAPILIB,unknown,yes,558BEC8B450C
 0x00147FA7,xapi__FUN_00147FA7,XAPILIB,unknown,yes,64A128000000
 0x00147FB4,xapi__FUN_00147FB4,XAPILIB,unknown,no,E84F2E0000

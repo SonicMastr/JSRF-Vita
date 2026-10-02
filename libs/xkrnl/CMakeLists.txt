@@ -8,6 +8,7 @@ add_library(xkrnl STATIC
   src/ke_irql.cpp
   src/low_pool.cpp
   src/ob.cpp
+  src/ps_thread.cpp
   src/thread_context.cpp)
 target_include_directories(xkrnl PUBLIC include PRIVATE src)
 target_compile_features(xkrnl PUBLIC cxx_std_17)

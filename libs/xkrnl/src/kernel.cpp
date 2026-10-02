@@ -120,14 +120,11 @@ namespace {
 // creates the main game thread and returns (spec §4), so the guest normally keeps running after this.
 int entry_thread_main(void* arg) {
     auto* t = static_cast<ThreadContext*>(arg);
-    KernelState& k = *t->owner;
     bind_current_thread(*t);
     log(LogLevel::Info, "calling XBE entry point 0x%08X", unsigned(reinterpret_cast<uintptr_t>(t->host_entry)));
     t->host_entry();
     log(LogLevel::Info, "XBE entry point returned");
-    unbind_current_thread();
-    k.threads.destroy(t);
-    k.exit.guest_thread_exited();
+    finish_guest_thread(*t, 0);
     return 0;
 }
 

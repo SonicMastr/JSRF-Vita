@@ -23,6 +23,14 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(235, &NtWaitForMultipleObjectsEx),
         detail::implementation_entry(246, &ObReferenceObjectByHandle),
         detail::implementation_entry(250, &ObfDereferenceObject),
+        // Threads (task 6)
+        detail::implementation_entry(124, &KeQueryBasePriorityThread),
+        detail::implementation_entry(143, &KeSetBasePriorityThread),
+        detail::implementation_entry(144, &KeSetDisableBoostThread),
+        detail::implementation_entry(224, &NtResumeThread),
+        detail::implementation_entry(231, &NtSuspendThread),
+        detail::implementation_entry(255, &PsCreateSystemThreadEx),
+        detail::implementation_entry(258, &PsTerminateSystemThread),
     };
     return table;
 }

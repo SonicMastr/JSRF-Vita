@@ -68,6 +68,14 @@ NTSTATUS ObjectManager::insert_handle(void* body, HANDLE* out) {
 
 NTSTATUS ObjectManager::reference_by_handle(HANDLE handle, const OBJECT_TYPE* type, void** body) {
     *body = nullptr;
+    if (handle == current_thread_handle()) {
+        // NtCurrentThread(): the calling thread's own object. It is not in the handle table.
+        void* self = current_thread().kthread;
+        if (type && type != thread_type.guest) return STATUS_OBJECT_TYPE_MISMATCH;
+        reference(self);
+        *body = self;
+        return STATUS_SUCCESS;
+    }
     std::lock_guard<std::mutex> guard(lock_);
     const size_t slot = slot_of(handle);
     if (slot == SIZE_MAX || !handles_[slot]) return STATUS_INVALID_HANDLE;

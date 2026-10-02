@@ -62,4 +62,31 @@ KIRQL XFASTCALL KfRaiseIrql(KIRQL NewIrql);   // NewIrql in CL, the old IRQL ret
 void XFASTCALL KfLowerIrql(KIRQL NewIrql);    // NewIrql in CL
 KIRQL XBOXAPI KeRaiseIrqlToDpcLevel();
 
+// ---- Threads (src/ps_thread.cpp) ----
+// Checked in Ghidra (default.xbe):
+//   PsCreateSystemThreadEx: XAPI's CreateThread (0x00147F53): 10 arguments pushed before call [0x001C4088] at
+//     0x00147F8C: &ThreadHandle, 0 (extension size), stack size, TlsDataSize ([0x0027DCE0]), lpThreadId,
+//     StartRoutine, StartContext, CreateSuspended (dwCreationFlags >> 2 & 1), 0 (DebuggerThread), 0x147EBB
+//     (SystemRoutine). RET 0x18 is XAPI's own; the kernel function is stdcall.
+//   PsTerminateSystemThread: the end of XAPI's thread startup (0x00147EBB..0x00147F52): push exit code;
+//     call [0x001C4084]; int3.
+//   NtSuspendThread / NtResumeThread: XAPI's SuspendThread (0x00147DAC) and ResumeThread (0x00147DD2): push
+//     &count (the argument slot, which receives the previous count); push handle; call [0x001C4078] / [0x001C407C].
+//   KeSetBasePriorityThread: XAPI's SetThreadPriority (0x00147CC0) at 0x00147CF2: push increment; push thread
+//     (the object ObReferenceObjectByHandle returned); call [0x001C4068]. The result is unused there.
+//   KeQueryBasePriorityThread: XAPI's GetThreadPriority (0x00147D12) at 0x00147D30: push thread; call [0x001C4070];
+//     the result is the increment.
+//   KeSetDisableBoostThread: XAPI's SetThreadPriorityBoost (0x00147D66) at 0x00147D8C: push (disable != 0);
+//     push thread; call [0x001C4074].
+NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtensionSize, ULONG KernelStackSize,
+                                        ULONG TlsDataSize, HANDLE* ThreadId, PKSTART_ROUTINE StartRoutine,
+                                        PVOID StartContext, BOOLEAN CreateSuspended, BOOLEAN DebuggerThread,
+                                        PKSYSTEM_ROUTINE SystemRoutine);
+void XBOXAPI PsTerminateSystemThread(NTSTATUS ExitStatus);   // never returns
+NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCount);
+NTSTATUS XBOXAPI NtResumeThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCount);
+LONG XBOXAPI KeSetBasePriorityThread(PVOID Thread, LONG Increment);   // returns the old increment
+LONG XBOXAPI KeQueryBasePriorityThread(PVOID Thread);
+ULONG XBOXAPI KeSetDisableBoostThread(PVOID Thread, ULONG Disable);   // returns the old value
+
 }  // namespace xkrnl

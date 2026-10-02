@@ -125,10 +125,11 @@
      - XAPI's `CreateThread` (`0x00147F53`) passes `0x00147EBB` as `SystemRoutine`, and the user routine plus `lpParameter` as `StartRoutine` / `StartContext`.
      - The default stack size comes from the XBE header field at `0x00010130`, which is more evidence for M2-D3.
      - `0x00147EBB` never returns: it ends the thread with `PsTerminateSystemThread`.
-- **Exiting.** `PsTerminateSystemThread` and returning from the start routine both exit the thread, signal the thread object, and release its thread context (`detail::ThreadContext`).
-- **Suspend and resume.** `NtSuspendThread` and `NtResumeThread` map to the host equivalents.
-- **Priorities.** `KeSetBasePriorityThread`, `KeQueryBasePriorityThread` and `KeSetDisableBoostThread` are stored in the KTHREAD and mapped to host priorities.
-- **Ghidra cleanup.** Create and prefix the function at `0x00147EBB` (`xapi__FUN_00147EBB`, the thread startup that contains kpcr site `0x00147ECB`), record it in `gap_notes.md`, and re-export.
+- **Exiting.** `PsTerminateSystemThread` and returning from the start routine both exit the thread, signal the thread object, and release its thread context (`detail::ThreadContext`). A thread that ends above PASSIVE_LEVEL is logged as an error and lowered first, so it cannot keep the dispatch lock.
+- **Suspend and resume.** A thread created suspended waits at a start gate until NtResumeThread brings its suspend count to 0. Suspending a thread that is already running returns STATUS_NOT_IMPLEMENTED (M2-D7): SDL3 cannot stop another thread.
+- **Priorities.** KeSetBasePriorityThread, KeQueryBasePriorityThread and KeSetDisableBoostThread keep their values in the kernel's thread context (the KTHREAD offsets are not modeled). A priority is applied to the host thread when it is set on the calling thread, or when a thread that has not started yet starts.
+- **Thread ids.** UniqueThread, and the id PsCreateSystemThreadEx returns, are kernel-assigned multiples of 4 (the entry thread is 4), so they are the same on every run.
+- **Ghidra cleanup.** Create and prefix the function at `0x00147EBB` (`xapi__FUN_00147EBB`, the thread startup that contains kpcr site `0x00147ECB`), record it in `gap_notes.md`, and re-export. Done in task 6.
 
 ### 4.4 Memory
 - **Virtual memory.** `NtAllocateVirtualMemory`, `NtFreeVirtualMemory`, `NtProtectVirtualMemory` and `NtQueryVirtualMemory` map to `xplat` virtual memory, constrained below `0x80000000` (spec §6.1). The constraint is enforced and tested.

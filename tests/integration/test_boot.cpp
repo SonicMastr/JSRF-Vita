@@ -146,3 +146,18 @@ TEST_CASE("boot: jsrf.exe refuses to run when a patch site does not match symbol
     fs::remove_all(symbols_copy, ec);
     fs::remove(log, ec);
 }
+
+// Spec M2 §7: a crash on a thread created through PsCreateSystemThreadEx must reach the host's crash filter (an M1
+// carry-over). Needs no game files, so it always runs.
+TEST_CASE("boot: a crash on a guest thread produces a CRASH block") {
+    const fs::path log = unique_temp_path("jsrf_crash_probe").replace_extension(".log");
+    std::error_code ec;
+    fs::remove(log, ec);
+    const DWORD code = run(L"\"" + fs::path(JSRF_CRASH_PROBE_EXE).wstring() + L"\" \"" + log.wstring() + L"\"");
+    const std::string text = read_all(log);
+    INFO("exit code ", code, ", log:\n", text);
+    CHECK(code == 0xC0000005);   // EXCEPTION_ACCESS_VIOLATION: the filter lets the process die with the code
+    CHECK(text.find("CRASH") != std::string::npos);
+    fs::remove(log, ec);
+    fs::remove(log.parent_path() / "jsrf_crash_probe.dmp", ec);
+}

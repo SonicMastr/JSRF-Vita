@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <vector>
 
@@ -47,7 +48,7 @@ struct ThreadContext {
     // outright, but then MSVC warns about the padding at the end of the struct.)
     uint8_t kpcr[kKpcrSize] = {};
     KernelState* owner = nullptr;         // the kernel that created this context
-    uint8_t* kthread = nullptr;           // kKthreadSize zeroed bytes (the KTHREAD/ETHREAD)
+    uint8_t* kthread = nullptr;           // the body of the thread object: KTHREAD/ETHREAD, kKthreadSize bytes
     uint8_t* tls_area = nullptr;          // the pool block that holds the TLS area
     uint8_t* tls_data = nullptr;          // KTHREAD.TlsData, inside tls_area
     uint32_t tls_size = 0;
@@ -57,6 +58,19 @@ struct ThreadContext {
     xplat_cond* wake = nullptr;
     std::vector<UserApc> apcs;
     bool adopted = false;                 // a host thread the kernel did not create (see current_thread)
+    // Set by PsCreateSystemThreadEx (null for the entry thread and adopted threads).
+    PKSTART_ROUTINE start_routine = nullptr;
+    PVOID start_context = nullptr;
+    PKSYSTEM_ROUTINE system_routine = nullptr;
+    // CreateSuspended: the thread waits at its start gate while this is above 0 (ruling R5). This and `started`
+    // are guarded by the dispatcher lock.
+    ULONG suspend_count = 0;
+    bool started = false;
+    // KeSetBasePriorityThread's increment, kept here (ruling R5). `priority_pending`: set before the thread
+    // started, so the thread applies it to itself at its start gate.
+    LONG base_priority = 0;
+    bool priority_pending = false;
+    ULONG disable_boost = 0;   // KeSetDisableBoostThread; the host has no equivalent, so it is only remembered
 };
 // The "16-byte aligned" claim on ThreadContext::kpcr relies on it being the first member.
 static_assert(offsetof(ThreadContext, kpcr) == 0, "kpcr must be the first member of ThreadContext");
@@ -80,6 +94,11 @@ ThreadContext* current_thread_or_null();
 // installed, because no patched guest code runs on it.
 ThreadContext& current_thread();
 
+// The end of a guest thread (spec M2 §4.3): lowers a leftover IRQL, signals its thread object, frees the context and
+// counts the thread as exited. The host thread must end right after (return from its thread function, or
+// xplat_thread_exit).
+void finish_guest_thread(ThreadContext& t, NTSTATUS exit_status);
+
 // Creates and destroys thread contexts. Thread-safe.
 class ThreadManager {
 public:
@@ -93,12 +112,21 @@ public:
     void destroy(ThreadContext* t);
     // Creates a context for a host thread the kernel did not start and remembers it, to free it with the kernel.
     ThreadContext* adopt();
+    // The context whose thread object body is `kthread`, or nullptr once that thread has ended. Call it with the
+    // dispatcher lock held and keep the lock while using the result: finish_guest_thread() calls forget() under that
+    // lock, so a context found this way cannot be freed before the lock is released.
+    ThreadContext* find(const void* kthread) const;
+    // Makes find() stop returning `t`. Call with the dispatcher lock held, before destroy().
+    void forget(const ThreadContext* t);
 
 private:
     KernelState& owner_;
     LowPool& pool_;
     std::mutex adopted_lock_;
     std::vector<ThreadContext*> adopted_;
+    // Context by thread object body. Lock order: the dispatcher lock, then this one.
+    mutable std::mutex by_object_lock_;
+    std::map<const void*, ThreadContext*> by_object_;
     // Xbox thread ids look like handles: multiples of 4, never 0.
     std::atomic<uint32_t> next_id_{4};
 };

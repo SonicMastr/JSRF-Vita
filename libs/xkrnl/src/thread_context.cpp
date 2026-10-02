@@ -7,6 +7,7 @@
 #include <new>
 
 #include "kernel_state.h"
+#include "ke_dispatcher.h"
 
 namespace xkrnl::detail {
 namespace {
@@ -115,7 +116,9 @@ ThreadContext* ThreadManager::create(uint32_t tls_size, bool guest_thread) {
     if (!memory) return nullptr;
     auto* t = new (memory) ThreadContext();
     t->owner = &owner_;
-    t->kthread = static_cast<uint8_t*>(pool_.alloc(kKthreadSize));
+    // The KTHREAD is the body of the thread object (spec M2 §4.1). The context owns the object's first pointer
+    // reference until the thread ends; handles add their own.
+    t->kthread = static_cast<uint8_t*>(owner_.ob.create(owner_.ob.thread_type, kKthreadSize));
     // 16 spare bytes let tls_data sit 4 bytes below a 16-byte boundary, so the block XAPI copies the template into
     // (tls_data + 4) is 16-byte aligned. Pool blocks are 16-aligned, so tls_area + 12 does that.
     t->tls_area = static_cast<uint8_t*>(pool_.alloc(size_t(tls_size) + 16));
@@ -132,12 +135,31 @@ ThreadContext* ThreadManager::create(uint32_t tls_size, bool guest_thread) {
         return nullptr;
     }
     init_kpcr(*t);
+    // The thread object is waitable: signaled once the thread has ended. (Size is the XDK's object size in dwords;
+    // nothing reads it.)
+    init_dispatcher_header(*reinterpret_cast<DISPATCHER_HEADER*>(t->kthread), ThreadObject, 0, 0);
+    std::lock_guard<std::mutex> guard(by_object_lock_);
+    by_object_[t->kthread] = t;
     return t;
+}
+
+ThreadContext* ThreadManager::find(const void* kthread) const {
+    std::lock_guard<std::mutex> guard(by_object_lock_);
+    const auto it = by_object_.find(kthread);
+    return it == by_object_.end() ? nullptr : it->second;
+}
+
+void ThreadManager::forget(const ThreadContext* t) {
+    std::lock_guard<std::mutex> guard(by_object_lock_);
+    by_object_.erase(t->kthread);
 }
 
 void ThreadManager::destroy(ThreadContext* t) {
     if (!t) return;
-    pool_.free(t->kthread);
+    if (t->kthread) {
+        forget(t);   // normally already done by finish_guest_thread; harmless twice
+        owner_.ob.dereference(t->kthread);   // open handles keep the object alive after this
+    }
     pool_.free(t->tls_area);
     if (t->wake) xplat_cond_destroy(t->wake);
     t->~ThreadContext();
