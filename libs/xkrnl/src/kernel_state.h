@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "data_exports.h"
+#include "io_namespace.h"
 #include "ke_dispatcher.h"
 #include "low_pool.h"
 #include "mm.h"
@@ -63,6 +64,7 @@ struct KernelState {
     std::recursive_mutex dispatch_lock;
     DataExports data;
     PageAllocations pages;
+    Namespace ns;   // the devices and \?? links (spec M2 §4.5)
     ExitSignal exit;
     ThreadManager threads;
     // (function, value) pairs warn_once has already logged.

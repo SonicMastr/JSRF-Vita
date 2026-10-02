@@ -186,6 +186,58 @@ struct MEMORY_BASIC_INFORMATION {
     ULONG Type;      // MEM_PRIVATE, or 0 for free memory
 };
 
+// ---- File information (NtQuery/SetInformationFile, NtQueryDirectoryFile, NtQueryVolumeInformationFile) ----
+// Times are LARGE_INTEGERs in 100 ns since 1601-01-01 UTC. Names are 8-bit characters on the Xbox (OCHAR): XAPI's
+// FindFirstFile copy (xapi__FUN_00145E12, 0x00145E12) moves FileNameLength bytes from offset 0x40 byte by byte.
+
+struct FILE_BASIC_INFORMATION {
+    LARGE_INTEGER CreationTime, LastAccessTime, LastWriteTime, ChangeTime;
+    ULONG FileAttributes;
+};
+struct FILE_STANDARD_INFORMATION {
+    LARGE_INTEGER AllocationSize, EndOfFile;
+    ULONG NumberOfLinks;
+    BOOLEAN DeletePending, Directory;
+};
+struct FILE_POSITION_INFORMATION {
+    LARGE_INTEGER CurrentByteOffset;
+};
+struct FILE_END_OF_FILE_INFORMATION {
+    LARGE_INTEGER EndOfFile;
+};
+struct FILE_ALLOCATION_INFORMATION {
+    LARGE_INTEGER AllocationSize;
+};
+struct FILE_DISPOSITION_INFORMATION {
+    BOOLEAN DeleteFile;
+};
+// Xbox version: the new name is an OBJECT_STRING, not an inline wide-character array as on NT.
+struct FILE_RENAME_INFORMATION {
+    BOOLEAN ReplaceIfExists;
+    HANDLE RootDirectory;
+    OBJECT_STRING FileName;
+};
+struct FILE_NETWORK_OPEN_INFORMATION {
+    LARGE_INTEGER CreationTime, LastAccessTime, LastWriteTime, ChangeTime, AllocationSize, EndOfFile;
+    ULONG FileAttributes;
+};
+struct FILE_DIRECTORY_INFORMATION {
+    ULONG NextEntryOffset;
+    ULONG FileIndex;
+    LARGE_INTEGER CreationTime, LastAccessTime, LastWriteTime, ChangeTime, EndOfFile, AllocationSize;
+    ULONG FileAttributes;
+    ULONG FileNameLength;   // bytes
+    char FileName[1];       // FileNameLength characters, not NUL-terminated
+};
+struct FILE_FS_SIZE_INFORMATION {
+    LARGE_INTEGER TotalAllocationUnits, AvailableAllocationUnits;
+    ULONG SectorsPerAllocationUnit, BytesPerSector;
+};
+struct FILE_FS_FULL_SIZE_INFORMATION {
+    LARGE_INTEGER TotalAllocationUnits, CallerAvailableAllocationUnits, ActualAvailableAllocationUnits;
+    ULONG SectorsPerAllocationUnit, BytesPerSector;
+};
+
 #if XKRNL_XBOX_LAYOUT
 static_assert(sizeof(LARGE_INTEGER) == 8 && alignof(LARGE_INTEGER) == 8, "LARGE_INTEGER");
 static_assert(sizeof(LIST_ENTRY) == 8, "LIST_ENTRY");
@@ -208,6 +260,18 @@ static_assert(sizeof(OBJECT_HEADER) == 0x10 && offsetof(OBJECT_HEADER, Type) == 
 static_assert(sizeof(MEMORY_BASIC_INFORMATION) == 28 && offsetof(MEMORY_BASIC_INFORMATION, RegionSize) == 0x0C &&
                   offsetof(MEMORY_BASIC_INFORMATION, State) == 0x10 && offsetof(MEMORY_BASIC_INFORMATION, Type) == 0x18,
               "MEMORY_BASIC_INFORMATION");
+static_assert(sizeof(FILE_BASIC_INFORMATION) == 40 && offsetof(FILE_BASIC_INFORMATION, FileAttributes) == 0x20,
+              "FILE_BASIC_INFORMATION");
+static_assert(sizeof(FILE_STANDARD_INFORMATION) == 24 && offsetof(FILE_STANDARD_INFORMATION, NumberOfLinks) == 0x10 &&
+                  offsetof(FILE_STANDARD_INFORMATION, Directory) == 0x15, "FILE_STANDARD_INFORMATION");
+static_assert(sizeof(FILE_RENAME_INFORMATION) == 16 && offsetof(FILE_RENAME_INFORMATION, FileName) == 8,
+              "FILE_RENAME_INFORMATION");
+static_assert(sizeof(FILE_NETWORK_OPEN_INFORMATION) == 56 &&
+                  offsetof(FILE_NETWORK_OPEN_INFORMATION, FileAttributes) == 0x30, "FILE_NETWORK_OPEN_INFORMATION");
+static_assert(offsetof(FILE_DIRECTORY_INFORMATION, FileAttributes) == 0x38 &&
+                  offsetof(FILE_DIRECTORY_INFORMATION, FileName) == 0x40, "FILE_DIRECTORY_INFORMATION");
+static_assert(sizeof(FILE_FS_SIZE_INFORMATION) == 24, "FILE_FS_SIZE_INFORMATION");
+static_assert(sizeof(FILE_FS_FULL_SIZE_INFORMATION) == 32, "FILE_FS_FULL_SIZE_INFORMATION");
 #endif
 
 }  // namespace xkrnl

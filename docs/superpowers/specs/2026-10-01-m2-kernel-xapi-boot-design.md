@@ -144,10 +144,10 @@
 
 ### 4.5 Object namespace and file system
 - **Namespace:**
-  - `\Device\CdRom0`, `\Device\Harddisk0\Partition{1..5}` and `\??\` symbolic links.
-  - Links are created by XAPI itself (`IoCreateSymbolicLink`, called from `XapiInitProcess`) and removed with `IoDeleteSymbolicLink`.
+  - `\Device\CdRom0`, `\Device\Harddisk0\Partition1` and `Partition3`–`5` (partition 2, the Xbox system partition, is not mapped), and `\??\` symbolic links.
+  - Links are created by XAPI itself (`IoCreateSymbolicLink`, called from `XapiInitProcess`) and removed with `IoDeleteSymbolicLink`. `XapiInitProcess` creates `\??\D:` -> `\Device\CdRom0` itself (0x0014AE77); the kernel creates no links.
   - `NtOpenSymbolicLinkObject` and `NtQuerySymbolicLinkObject` are supported.
-  - `OBJECT_ATTRIBUTES` resolution follows `RootDirectory` plus `ObjectName` through the links to a device and a relative path.
+  - `OBJECT_ATTRIBUTES` resolution follows `RootDirectory` plus `ObjectName` through the links to a device and a relative path. XAPI's `CreateFile`, `FindFirstFile` and `GetDiskFreeSpaceEx` (0x001455A3, 0x00145E7E, 0x0014646E) pass `RootDirectory` = `(HANDLE)-3`, the DOS devices directory (`ObDosDevicesDirectory()`), with a name like `D:\dir\file`; that resolves as `\??\D:\dir\file`. Any other `RootDirectory` must be an open directory handle.
 - **Device mapping:**
 
   | Device | Host location | Notes |
@@ -165,7 +165,8 @@
   - `NtQueryDirectoryFile`: `*` and `?` wildcards, restart scan.
   - `NtFlushBuffersFile`, and `NtClose` on files.
   - `NtDeviceIoControlFile`: disk geometry and partition info as traps demand. Values are plausible for a 64 MB cache partition.
-- **Logging.** Every `NtCreateFile` / `NtOpenFile` logs one INFO line (Xbox path → host path, status). That gives exit criterion 2 its evidence.
+- **Logging.** Every `NtCreateFile` / `NtOpenFile` logs one INFO line (Xbox path → host path, status). That gives exit criterion 2 its evidence. The first successful `NtReadFile` of each file object is logged too (`NtReadFile "<device path>": first read of N bytes at offset X`), which is the evidence for exit criterion 2.
+- **Not supported in M2:** named objects (an `ObjectName` passed to `NtCreateEvent`) and `OBJECT_ATTRIBUTES.RootDirectory` values that are neither the DOS devices directory nor an open directory. A bad root fails the call (`STATUS_INVALID_HANDLE`, with a one-time warning; M2-D7); the trap loop adds support if the boot path needs it.
 
 ### 4.6 Time, settings, firmware and Rtl
 - **Time:**

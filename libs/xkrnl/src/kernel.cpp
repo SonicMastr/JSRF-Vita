@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <utility>
 
+#include "io_file.h"
 #include "kernel_state.h"
 #include "xkrnl/kernel.h"
 
@@ -90,7 +91,12 @@ KernelState::KernelState(Config c, HostHooks h)
       pool(kLowPoolCapacity),
       ob(pool),
       data(pool, ob),
-      threads(*this, pool) {}
+      ns(config),
+      threads(*this, pool) {
+    // Object types whose bodies hold host-side C++ objects need a destroy procedure to run their destructors.
+    ob.file_type.destroy = &destroy_file_object;
+    ob.symbolic_link_type.destroy = &destroy_link_object;
+}
 
 KernelState& state() {
     KernelState* s = g_current.load();

@@ -17,7 +17,7 @@ target_link_libraries(jsrf_tests PRIVATE xplat)
 # Kernel tests may look at internal state (libs/xkrnl/src) to check what the guest would see.
 target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp xkrnl/test_implementations.cpp
   xkrnl/test_types.cpp xkrnl/test_ob.cpp xkrnl/test_dispatcher.cpp xkrnl/test_irql.cpp xkrnl/test_threads.cpp
-  xkrnl/test_memory.cpp)
+  xkrnl/test_memory.cpp xkrnl/test_namespace.cpp xkrnl/test_files.cpp xkrnl/test_directory.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
 
 if(JSRF_BUILD_HOST)

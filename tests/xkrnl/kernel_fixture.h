@@ -56,3 +56,14 @@ struct XString {
 inline xkrnl::LARGE_INTEGER relative_ms(int64_t ms) {
     return xkrnl::LARGE_INTEGER{-ms * 10000};
 }
+
+// OBJECT_ATTRIBUTES for an absolute Xbox path, for the file functions.
+struct XPath {
+    XString name;
+    xkrnl::OBJECT_ATTRIBUTES attributes;
+    explicit XPath(std::string path)
+        : name(std::move(path)), attributes{nullptr, name.get(), xkrnl::OBJ_CASE_INSENSITIVE} {}
+    XPath(const XPath&) = delete;
+    XPath& operator=(const XPath&) = delete;
+    xkrnl::OBJECT_ATTRIBUTES* get() { return &attributes; }
+};

@@ -4,6 +4,10 @@ add_library(xkrnl STATIC
   src/ex_pool.cpp
   src/exports.cpp
   src/implementations.cpp
+  src/io_directory.cpp
+  src/io_file.cpp
+  src/io_info.cpp
+  src/io_namespace.cpp
   src/kernel.cpp
   src/ke_dispatcher.cpp
   src/ke_irql.cpp

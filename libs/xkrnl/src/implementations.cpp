@@ -52,6 +52,20 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(199, &NtFreeVirtualMemory),
         detail::implementation_entry(204, &NtProtectVirtualMemory),
         detail::implementation_entry(217, &NtQueryVirtualMemory),
+        // Object namespace and files (task 8)
+        detail::implementation_entry(67, &IoCreateSymbolicLink),
+        detail::implementation_entry(69, &IoDeleteSymbolicLink),
+        detail::implementation_entry(190, &NtCreateFile),
+        detail::implementation_entry(198, &NtFlushBuffersFile),
+        detail::implementation_entry(202, &NtOpenFile),
+        detail::implementation_entry(203, &NtOpenSymbolicLinkObject),
+        detail::implementation_entry(207, &NtQueryDirectoryFile),
+        detail::implementation_entry(211, &NtQueryInformationFile),
+        detail::implementation_entry(215, &NtQuerySymbolicLinkObject),
+        detail::implementation_entry(218, &NtQueryVolumeInformationFile),
+        detail::implementation_entry(219, &NtReadFile),
+        detail::implementation_entry(226, &NtSetInformationFile),
+        detail::implementation_entry(236, &NtWriteFile),
     };
     return table;
 }

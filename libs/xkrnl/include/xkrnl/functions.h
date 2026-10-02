@@ -162,4 +162,54 @@ PVOID XBOXAPI ExAllocatePoolWithTag(ULONG NumberOfBytes, ULONG Tag);
 void XBOXAPI ExFreePool(PVOID P);
 ULONG XBOXAPI ExQueryPoolBlockSize(PVOID PoolBlock);
 
+// ---- Object namespace (src/io_namespace.cpp) ----
+// Checked in Ghidra (default.xbe), all stdcall:
+//   IoCreateSymbolicLink: XapiInitProcess (0x0014AE08) at 0x0014AE77: push &"\Device\CdRom0" (OBJECT_STRING at
+//     0x0022DFEC); push &"\??\D:" (0x0022DFE4); call. It accepts STATUS_OBJECT_NAME_COLLISION as success.
+//   IoDeleteSymbolicLink, NtOpenSymbolicLinkObject, NtQuerySymbolicLinkObject: no call site in the XBE's own code that
+//     the boot reaches; the signatures follow the XDK prototypes.
+NTSTATUS XBOXAPI IoCreateSymbolicLink(OBJECT_STRING* SymbolicLinkName, OBJECT_STRING* DeviceName);
+NTSTATUS XBOXAPI IoDeleteSymbolicLink(OBJECT_STRING* SymbolicLinkName);
+NTSTATUS XBOXAPI NtOpenSymbolicLinkObject(HANDLE* LinkHandle, OBJECT_ATTRIBUTES* ObjectAttributes);
+NTSTATUS XBOXAPI NtQuerySymbolicLinkObject(HANDLE LinkHandle, OBJECT_STRING* LinkTarget, ULONG* ReturnedLength);
+
+// ---- Files (src/io_file.cpp, src/io_info.cpp, src/io_directory.cpp) ----
+// Checked in Ghidra (default.xbe), all stdcall, from XAPI's wrappers:
+//   NtCreateFile: CreateFile (xapi__FUN_001455A3, 0x001455A3): pushes CreateOptions, CreateDisposition, ShareAccess,
+//     FileAttributes (& 0x7FA7), AllocationSize (0), &IoStatusBlock, &ObjectAttributes, DesiredAccess (| 0x100080),
+//     &FileHandle. Its OBJECT_ATTRIBUTES has RootDirectory (HANDLE)-3, the DOS devices directory, and ObjectName
+//     "D:\dir\file" with no "\??\" prefix. The Win32 dispositions map to 1 OPEN, 2 CREATE, 3 OPEN_IF, 4 OVERWRITE,
+//     5 OVERWRITE_IF; the result's Information 3 (OVERWRITTEN) and 1 (OPENED) become ERROR_ALREADY_EXISTS.
+//   NtOpenFile: FindFirstFile (xapi__FUN_00145E7E, 0x00145E7E): access 0x100001, share 3, options 0x4021
+//     (DIRECTORY_FILE | SYNCHRONOUS_IO_NONALERT | 0x4000); the directory name keeps its trailing backslash.
+//     GetDiskFreeSpaceEx (xapi__FUN_0014646E, 0x0014646E): options 0x800021.
+//   NtReadFile / NtWriteFile: ReadFile / WriteFile (xapi__FUN_00145F8B / xapi__FUN_00146078): push ByteOffset,
+//     Length, Buffer, IoStatusBlock, ApcContext, ApcRoutine, Event, FileHandle. A PENDING result would make XAPI wait
+//     on the handle, but M2-D4 never returns it.
+//   NtQueryInformationFile / NtSetInformationFile: SetFilePointer (xapi__FUN_0014614E, 0x0014614E): class 14
+//     (FilePositionInformation, 8 bytes) and class 0x22 (FileNetworkOpenInformation, 0x38 bytes).
+//   NtQueryVolumeInformationFile: GetDiskFreeSpaceEx: class 3 (FileFsSizeInformation, 0x18 bytes).
+//   NtQueryDirectoryFile: FindFirstFile: Length 0x148, class 1 (FileDirectoryInformation), FileMask an
+//     OBJECT_STRING (a "*.*" mask is passed as an empty string), RestartScan 0.
+//   NtFlushBuffersFile: no call site reached by the boot; the signature follows the XDK prototype.
+NTSTATUS XBOXAPI NtCreateFile(HANDLE* FileHandle, ACCESS_MASK DesiredAccess, OBJECT_ATTRIBUTES* ObjectAttributes,
+                              IO_STATUS_BLOCK* IoStatusBlock, LARGE_INTEGER* AllocationSize, ULONG FileAttributes,
+                              ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions);
+NTSTATUS XBOXAPI NtOpenFile(HANDLE* FileHandle, ACCESS_MASK DesiredAccess, OBJECT_ATTRIBUTES* ObjectAttributes,
+                            IO_STATUS_BLOCK* IoStatusBlock, ULONG ShareAccess, ULONG OpenOptions);
+NTSTATUS XBOXAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
+                            IO_STATUS_BLOCK* IoStatusBlock, PVOID Buffer, ULONG Length, LARGE_INTEGER* ByteOffset);
+NTSTATUS XBOXAPI NtWriteFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
+                             IO_STATUS_BLOCK* IoStatusBlock, PVOID Buffer, ULONG Length, LARGE_INTEGER* ByteOffset);
+NTSTATUS XBOXAPI NtFlushBuffersFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock);
+NTSTATUS XBOXAPI NtQueryInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock, PVOID FileInformation,
+                                        ULONG Length, ULONG FileInformationClass);
+NTSTATUS XBOXAPI NtSetInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock, PVOID FileInformation,
+                                      ULONG Length, ULONG FileInformationClass);
+NTSTATUS XBOXAPI NtQueryVolumeInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock, PVOID FsInformation,
+                                              ULONG Length, ULONG FsInformationClass);
+NTSTATUS XBOXAPI NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
+                                      IO_STATUS_BLOCK* IoStatusBlock, PVOID FileInformation, ULONG Length,
+                                      ULONG FileInformationClass, OBJECT_STRING* FileMask, BOOLEAN RestartScan);
+
 }  // namespace xkrnl
