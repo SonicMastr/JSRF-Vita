@@ -1,1 +1,1 @@
-TRAP xdk D3D_EnumAdapterModes (0x001998D0) called from 0x001569E2 [FUN_001569a0+0x42]
+TRAP xdk D3D_CheckDeviceFormat (0x00199A60) called from 0x00156A62 [FUN_00156a30+0x32]
