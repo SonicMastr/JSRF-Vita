@@ -46,6 +46,14 @@ struct StandInPage {
     StandInPage(const StandInPage&) = delete;
     StandInPage& operator=(const StandInPage&) = delete;
 
+    // Changes bytes of the stand-in header after construction (the page is read-only, so lift that briefly).
+    void poke(size_t offset, const void* bytes, size_t length) {
+        DWORD old = 0;
+        REQUIRE(VirtualProtect(page, kPage, PAGE_READWRITE, &old));
+        std::memcpy(page + offset, bytes, length);
+        REQUIRE(VirtualProtect(page, kPage, PAGE_READONLY, &old));
+    }
+
     static size_t nt_size() {
         return 4 + sizeof(IMAGE_FILE_HEADER) + sizeof(IMAGE_OPTIONAL_HEADER32) + sizeof(IMAGE_SECTION_HEADER);
     }
@@ -103,41 +111,87 @@ TEST_CASE("install_xbe_header aligns the NT header copy to 8 bytes") {
     CHECK(std::all_of(stand_in.page + 0x985, stand_in.page + 0x988, [](uint8_t b) { return b == 0; }));   // padding
 }
 
-TEST_CASE("install_xbe_header refuses, leaving the page untouched") {
+namespace {
+
+// Runs install_xbe_header on a stand-in page that should be refused, and checks the error text, that the page bytes
+// are unchanged and that its protection is still read-only.
+void check_refused(StandInPage& stand_in, const std::vector<uint8_t>& header, const char* expected_error) {
+    const std::vector<uint8_t> before(stand_in.page, stand_in.page + kPage);
     std::vector<uint8_t> saved;
     std::string err;
+    CHECK_FALSE(host::loader::install_xbe_header(stand_in.page, header, saved, err));
+    CHECK_MESSAGE(err.find(expected_error) != std::string::npos, err);
+    CHECK(std::equal(before.begin(), before.end(), stand_in.page));
+    MEMORY_BASIC_INFORMATION mbi{};
+    REQUIRE(VirtualQuery(stand_in.page, &mbi, sizeof mbi) != 0);
+    CHECK(mbi.Protect == PAGE_READONLY);
+}
 
+}  // namespace
+
+TEST_CASE("install_xbe_header refuses, leaving the page and its protection untouched") {
     SUBCASE("an XBE header larger than the page") {
         StandInPage stand_in;
-        const std::vector<uint8_t> before(stand_in.page, stand_in.page + kPage);
-        CHECK_FALSE(host::loader::install_xbe_header(stand_in.page, fake_xbe_header(0x1001), saved, err));
-        CHECK(err.find("does not fit") != std::string::npos);
-        CHECK(std::equal(before.begin(), before.end(), stand_in.page));
+        check_refused(stand_in, fake_xbe_header(0x1001), "does not fit");
     }
     SUBCASE("an XBE header too big to leave room for the NT headers") {
         StandInPage stand_in;
-        const std::vector<uint8_t> before(stand_in.page, stand_in.page + kPage);
-        CHECK_FALSE(host::loader::install_xbe_header(stand_in.page, fake_xbe_header(0x1000 - 8), saved, err));
-        CHECK(err.find("does not fit") != std::string::npos);
-        CHECK(std::equal(before.begin(), before.end(), stand_in.page));
+        check_refused(stand_in, fake_xbe_header(0x1000 - 8), "does not fit");
     }
     SUBCASE("an empty XBE header") {
         StandInPage stand_in;
-        CHECK_FALSE(host::loader::install_xbe_header(stand_in.page, {}, saved, err));
-        CHECK(err.find("does not fit") != std::string::npos);
+        check_refused(stand_in, {}, "does not fit");
     }
-    SUBCASE("a page that is not a PE header") {
+    SUBCASE("an XBE header smaller than the DOS header") {
+        StandInPage stand_in;
+        check_refused(stand_in, fake_xbe_header(0x20), "DOS header");
+    }
+    SUBCASE("a page without MZ") {
         StandInPage stand_in(0, 0, /*with_mz=*/false);
-        const std::vector<uint8_t> before(stand_in.page, stand_in.page + kPage);
-        CHECK_FALSE(host::loader::install_xbe_header(stand_in.page, fake_xbe_header(0x988), saved, err));
-        CHECK(err.find("PE header") != std::string::npos);
-        CHECK(std::equal(before.begin(), before.end(), stand_in.page));
+        check_refused(stand_in, fake_xbe_header(0x988), "PE header");
+    }
+    SUBCASE("a page without the PE signature") {
+        StandInPage stand_in;
+        const uint32_t not_pe = 0x00004550 + 1;   // one past "PE", so not the signature
+        stand_in.poke(kOriginalNtOffset, &not_pe, sizeof not_pe);
+        check_refused(stand_in, fake_xbe_header(0x988), "PE header");
+    }
+    SUBCASE("an e_lfanew outside the page") {
+        StandInPage stand_in;
+        const uint32_t far_away = 0x2000;
+        stand_in.poke(0x3C, &far_away, sizeof far_away);
+        check_refused(stand_in, fake_xbe_header(0x988), "PE header");
+    }
+    SUBCASE("a negative e_lfanew") {
+        StandInPage stand_in;
+        const uint32_t negative = 0xFFFFFFF0u;
+        stand_in.poke(0x3C, &negative, sizeof negative);
+        check_refused(stand_in, fake_xbe_header(0x988), "PE header");
+    }
+    SUBCASE("an e_lfanew at the end of the page, with no room for the file header") {
+        StandInPage stand_in;
+        const uint32_t at_end = 0xFE8;
+        stand_in.poke(0x3C, &at_end, sizeof at_end);
+        check_refused(stand_in, fake_xbe_header(0x988), "PE header");
+    }
+    SUBCASE("a header whose optional header is not PE32") {
+        StandInPage stand_in;
+        const uint16_t pe32_plus = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+        stand_in.poke(kOriginalNtOffset + 4 + sizeof(IMAGE_FILE_HEADER), &pe32_plus, sizeof pe32_plus);
+        check_refused(stand_in, fake_xbe_header(0x988), "PE32");
+    }
+    SUBCASE("a header with no optional header at all, at the end of the page") {
+        StandInPage stand_in;
+        const uint32_t at_end = 0xFE8;   // PE signature + file header fill the page to its last byte
+        stand_in.poke(0x3C, &at_end, sizeof at_end);
+        const uint32_t signature = IMAGE_NT_SIGNATURE;
+        stand_in.poke(at_end, &signature, sizeof signature);
+        const uint8_t zeros[sizeof(IMAGE_FILE_HEADER)] = {};   // NumberOfSections 0, SizeOfOptionalHeader 0
+        stand_in.poke(at_end + 4, zeros, sizeof zeros);
+        check_refused(stand_in, fake_xbe_header(0x988), "PE32");
     }
     SUBCASE("a data directory that points into the header page") {
         StandInPage stand_in(/*directory_rva=*/0x400, /*directory_size=*/0x20);
-        const std::vector<uint8_t> before(stand_in.page, stand_in.page + kPage);
-        CHECK_FALSE(host::loader::install_xbe_header(stand_in.page, fake_xbe_header(0x988), saved, err));
-        CHECK(err.find("data directory") != std::string::npos);
-        CHECK(std::equal(before.begin(), before.end(), stand_in.page));
+        check_refused(stand_in, fake_xbe_header(0x988), "data directory");
     }
 }

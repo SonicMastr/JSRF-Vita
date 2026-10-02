@@ -43,7 +43,7 @@ endif()
 
 if(JSRF_BUILD_HOST)
   # Spec M2 §3.2 spike, kept as a permanent test: a process linked like jsrf.exe (same base and SEH flags)
-  # overwrites its own PE header page with an XBE header, then checks SEH, minidumps, TLS and module queries.
+  # turns its own PE header page into the XBE/PE hybrid header, then checks SEH, minidumps, TLS and module queries.
   add_executable(jsrf_header_spike spike/header_overwrite.cpp)
   target_link_libraries(jsrf_header_spike PRIVATE jsrf_host_core)
   target_include_directories(jsrf_header_spike PRIVATE host)

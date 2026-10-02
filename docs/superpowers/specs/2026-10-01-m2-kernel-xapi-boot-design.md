@@ -31,7 +31,7 @@
 |---|---|---|
 | M2-D1 | **Native XAPI on a faithful kernel.** Original XAPI code runs natively. We implement the Xbox kernel functions it uses, with Xbox-exact structures and semantics. Only hardware-facing XAPI (the XPP section) is replaced. XAPI is decompiled later like game code, verified with the same A/B and lockstep testing. | Far fewer functions to write than hand-writing XAPI. Xbox-exact behavior comes for free. It fits the per-thread fake KPCR. Once XAPI is decompiled, `xkrnl` + `xplat` becomes the single platform boundary for every port. **Amends umbrella D4 and §7.3.** |
 | M2-D2 | **`redirect=yes` means "may be redirected".** The host applies a per-library policy and a replacement registry (§5). | Native XAPI needs most XAPI entry points left unpatched. |
-| M2-D3 | **The XBE header really lives at VA `0x10000`.** After Windows loads `jsrf.exe`, the host copies the XBE header over its own PE-header page. | Native XAPI follows pointers starting at `[0x10118]` (certificate at `0x10178`, section headers at `0x10348`). A copy elsewhere can't serve those pointer chains. Windows reads our PE header only at load time. Cxbx-Reloaded does the same. A spike proves it first (§8, task 3). |
+| M2-D3 | **The XBE header really lives at VA `0x10000`.** After Windows loads `jsrf.exe`, the host turns its own PE-header page into a hybrid: the XBE header, plus `"MZ"`, `e_lfanew` and a copy of the NT headers (§3.2). | Native XAPI follows pointers starting at `[0x10118]` (certificate at `0x10178`, section headers at `0x10348`). A copy elsewhere can't serve those pointer chains. Windows does not read our PE header only at load time: exception dispatch validates SEH handlers through it, thread creation reads the stack sizes from the optional header, and per-thread TLS setup reads the TLS directory. A plain overwrite crashed the first exception (spike, §8 task 3), so the page keeps a valid PE header alongside the XBE header. Cxbx-Reloaded does the same. |
 | M2-D4 | **I/O completes synchronously.** `Nt{Read,Write}File` finish before returning. They fill `IO_STATUS_BLOCK`, signal the event, and queue the APC if one was given. `STATUS_PENDING` is never returned. | Simple and deterministic. Revisit only if a trap or hang shows a dependency. |
 | M2-D5 | **`xplat` is SDL3 first, with small per-OS backends** for what SDL3 doesn't cover: virtual memory, setting a file's size, ending a thread from inside code that never returns. (Precise sleeps turned out to be covered by SDL3's SDL_DelayPrecise.) | User decision (SDL3). SDL3 has no virtual-memory API. |
 | M2-D6 | **Trap-driven completion.** A fixed set of foundation tasks implements the kernel families the boot path obviously needs (§8). After that, a trap loop implements whatever the next trap names, one TDD cycle per function, until the frontier is `Direct3D_CreateDevice`. | Ghidra can't follow the boot path statically: `main` (`0x0006F9E0`) reaches D3D through virtual calls. |
@@ -240,7 +240,7 @@ Each per-OS backend file starts with a comment explaining why SDL3 isn't enough 
 Fixed foundation tasks, in order:
 1. SDL3 submodule and the `xplat` API with tests.
 2. Lifetime: `HostRuntime` owns threads and kernel state, and `boot()` waits for the process-exit signal. The low-address pool (§4.4) arrives here, because thread contexts need it; task 7 adds the memory functions.
-3. **Spike:** overwrite the PE header page with the XBE header, and run the §3.2 checks. Stop and rule on failure.
+3. **Spike:** put the XBE header on the PE header page, and run the §3.2 checks. Stop and rule on failure. A plain overwrite failed (the first exception crashed), and the ruling was the hybrid page of §3.2, which passes.
 4. Replacement registry, patch policy, the `fs:` skip fix, and the new startup counts line.
 5. Kernel core: NTSTATUS codes, Xbox structures with `static_assert`s, objects and handles, the dispatcher, IRQL.
 6. Threads, including the guest-thread crash test and the `0x00147EBB` Ghidra cleanup with re-export.
@@ -266,7 +266,7 @@ Fixed foundation tasks, in order:
 
 | # | Risk | Mitigation |
 |---|---|---|
-| M2-R1 | Overwriting our own PE header breaks something Windows reads later | Task 3 spike with permanent tests. Fallback: patch absolute header reads plus a relocated copy with rebased pointers. |
+| M2-R1 | Overwriting our own PE header breaks something Windows reads later | Task 3 spike with permanent tests. **Materialized:** a plain overwrite crashed the first exception. Resolved with the hybrid page of §3.2 (XBE header plus `"MZ"`, `e_lfanew` and a copy of the NT headers); the spike and its permanent test pass. The old fallback (patch absolute header reads plus a relocated copy with rebased pointers) was not needed. |
 | M2-R2 | Native XAPI touches kernel layouts we don't model (`OBJECT_HEADER`, KTHREAD fields such as LastError, KPRCB) | Xbox-exact layouts with `static_assert`s. Every trap-loop Ghidra check records the fields touched. Untouched fields stay zero, as on a fresh Xbox. |
 | M2-R3 | Code depends on asynchronous I/O returning `STATUS_PENDING` | M2-D4 is documented. Revisit if a trap or hang shows it. |
 | M2-R4 | Several game threads make the frontier trap nondeterministic | The integration test requires the same frontier line on 5 runs. Investigate races if it flakes; don't paper over them. |

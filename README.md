@@ -105,6 +105,7 @@ Each trap line names the missing function and where the game called it from. The
 | `unit` | doctest unit tests for the libraries and host components |
 | `validate_symbols` | The committed `symbols/*.csv` match their format and the verified binary facts |
 | `layout_check` | `jsrf.exe` really owns VA `0x11000`–`0x288620` |
+| `header_overwrite` | A process linked like `jsrf.exe` turns its own PE header page into the XBE/PE hybrid header (XBE header bytes plus `"MZ"`, `e_lfanew` and a copy of the NT headers) and checks that SEH, minidumps, TLS and module queries still work (spec M2-D3) |
 | `integration` | Needs `-Xbe`. Boots the real XBE five times and checks that each run stops at the expected first trap, plus that the host refuses a corrupted patch table |
 
 ## Repository layout

@@ -1,7 +1,8 @@
 // Spec M2 §3.2 spike, kept as a permanent test (ctest "header_overwrite"). This executable is linked like
-// jsrf.exe (base 0x10000, fixed, no SafeSEH table). It overwrites its own PE header page with an XBE header
-// (M2-D3), then checks that what Windows might still need from that page keeps working. Each check prints
-// PASS or FAIL, and the exit code is the number of failures.
+// jsrf.exe (base 0x10000, fixed, no SafeSEH table). It turns its own PE header page into the XBE/PE hybrid
+// header (M2-D3: XBE header bytes, "MZ", e_lfanew and a copy of the NT headers), then checks that what Windows
+// still reads from that page keeps working. Each check prints PASS or FAIL, and the exit code is the number of
+// failures. A plain XBE-header overwrite crashed the first exception, which is why the page is a hybrid.
 #include <windows.h>
 #include <dbghelp.h>
 #include <intrin.h>
@@ -129,8 +130,8 @@ bool module_queries_work() {
 }  // namespace
 
 int main() {
-    // Overwrite our own header with a synthetic XBE header. Only the first 0x988 bytes are used, JSRF's
-    // size_of_headers (spec §4); the rest of the page is zeroed, exactly as boot() does in jsrf.exe.
+    // Turn our own header page into the hybrid with a synthetic XBE header, exactly as boot() does in jsrf.exe. Only
+    // the first 0x988 bytes are used, JSRF's size_of_headers (spec §4).
     const std::vector<uint8_t> xbe = XbeBuilder{}.build();
     auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
     std::vector<uint8_t> saved;
@@ -144,7 +145,10 @@ int main() {
     report("the header page holds the XBE header after the DOS fields",
            std::memcmp(base + 0x40, xbe.data() + 0x40, 0x988 - 0x40) == 0 && std::memcmp(base + 2, "EH", 2) == 0);
     const IMAGE_NT_HEADERS* nt_headers = ImageNtHeader(base);
-    report("ImageNtHeader finds the copied NT headers", nt_headers != nullptr && nt_headers->Signature == IMAGE_NT_SIGNATURE);
+    // The NT headers copy follows the 0x988-byte header (already 8-byte aligned).
+    report("ImageNtHeader finds the copied NT headers at base + 0x988",
+           nt_headers == reinterpret_cast<const IMAGE_NT_HEADERS*>(base + 0x988) &&
+               nt_headers->Signature == IMAGE_NT_SIGNATURE);
     report("SEH through a hand-registered fs:[0] frame", raw_seh_dispatches());
     report("C++ exceptions", cxx_exceptions_work());
     report("MiniDumpWriteDump writes a dump DbgHelp can read back", minidump_is_readable());

@@ -48,18 +48,26 @@ bool locate_nt_headers(const std::vector<uint8_t>& page, NtHeadersSpan& nt, std:
     }
     nt = {e_lfanew, size};
 
-    // Data directories live at the end of the optional header: IMAGE_OPTIONAL_HEADER32::DataDirectory.
+    // The optional header must be a PE32 one. Its Magic is its first field, so it can only be read if the optional
+    // header is at least that big (and then it lies inside the page, as checked above).
     const uint32_t optional_offset = e_lfanew + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER);
-    const uint32_t directories_offset = optional_offset + offsetof(IMAGE_OPTIONAL_HEADER32, DataDirectory);
-    const uint32_t directories_room =
-        file.SizeOfOptionalHeader > offsetof(IMAGE_OPTIONAL_HEADER32, DataDirectory)
-            ? (file.SizeOfOptionalHeader - uint32_t(offsetof(IMAGE_OPTIONAL_HEADER32, DataDirectory))) /
-                  uint32_t(sizeof(IMAGE_DATA_DIRECTORY))
-            : 0;
-    const uint32_t declared = read_at<DWORD>(page, optional_offset + offsetof(IMAGE_OPTIONAL_HEADER32, NumberOfRvaAndSizes));
+    if (file.SizeOfOptionalHeader < sizeof(WORD) ||
+        read_at<WORD>(page, optional_offset + offsetof(IMAGE_OPTIONAL_HEADER32, Magic)) != IMAGE_NT_OPTIONAL_HDR32_MAGIC) {
+        err = "the existing page is not a valid PE header (the optional header is not PE32)";
+        return false;
+    }
+
+    // Data directories live at the end of the optional header: IMAGE_OPTIONAL_HEADER32::DataDirectory, preceded by
+    // the NumberOfRvaAndSizes count. A header too small to hold the count has no directories to scan.
+    constexpr uint32_t kDirectoriesOffset = offsetof(IMAGE_OPTIONAL_HEADER32, DataDirectory);
+    if (file.SizeOfOptionalHeader < kDirectoriesOffset) return true;
+    const uint32_t declared =
+        read_at<DWORD>(page, optional_offset + offsetof(IMAGE_OPTIONAL_HEADER32, NumberOfRvaAndSizes));
+    const uint32_t directories_room = (file.SizeOfOptionalHeader - kDirectoriesOffset) / sizeof(IMAGE_DATA_DIRECTORY);
     const uint32_t count = std::min({declared, directories_room, uint32_t(IMAGE_NUMBEROF_DIRECTORY_ENTRIES)});
     for (uint32_t i = 0; i < count; ++i) {
-        const auto directory = read_at<IMAGE_DATA_DIRECTORY>(page, directories_offset + i * sizeof(IMAGE_DATA_DIRECTORY));
+        const auto directory =
+            read_at<IMAGE_DATA_DIRECTORY>(page, optional_offset + kDirectoriesOffset + i * sizeof(IMAGE_DATA_DIRECTORY));
         if (directory.Size != 0 && directory.VirtualAddress < kHeaderPageSize) {
             err = "data directory " + std::to_string(i) + " of the existing PE header points into the header page (RVA " +
                   std::to_string(directory.VirtualAddress) + ")";
@@ -77,34 +85,54 @@ bool install_xbe_header(uint8_t* page, std::span<const uint8_t> xbe_header, std:
         err = "an XBE header of " + std::to_string(xbe_header.size()) + " bytes does not fit the 0x1000-byte header page";
         return false;
     }
+    if (xbe_header.size() < sizeof(IMAGE_DOS_HEADER)) {
+        err = "an XBE header of " + std::to_string(xbe_header.size()) + " bytes is smaller than the 0x40-byte DOS header";
+        return false;
+    }
+
+    // Validate everything first. The page is readable as Windows mapped it, so a refusal changes nothing,
+    // not even its protection.
+    const std::vector<uint8_t> original(page, page + kHeaderPageSize);
+    NtHeadersSpan nt;
+    if (!locate_nt_headers(original, nt, err)) return false;
+    const uint32_t new_nt_offset = align_up_8(uint32_t(xbe_header.size()));
+    if (new_nt_offset + nt.size > kHeaderPageSize) {
+        err = "an XBE header of " + std::to_string(xbe_header.size()) + " bytes plus the " + std::to_string(nt.size) +
+              "-byte PE NT headers does not fit the 0x1000-byte header page";
+        return false;
+    }
     DWORD old_protect = 0;
     if (!VirtualProtect(page, kHeaderPageSize, PAGE_READWRITE, &old_protect)) {
         err = "cannot make the header page writable (error " + std::to_string(GetLastError()) + ")";
         return false;
     }
-    const std::vector<uint8_t> original(page, page + kHeaderPageSize);
-
-    NtHeadersSpan nt;
-    if (!locate_nt_headers(original, nt, err)) {
-        VirtualProtect(page, kHeaderPageSize, old_protect, &old_protect);
-        return false;
-    }
-    const uint32_t new_nt_offset = align_up_8(uint32_t(xbe_header.size()));
-    if (new_nt_offset + nt.size > kHeaderPageSize) {
-        err = "an XBE header of " + std::to_string(xbe_header.size()) + " bytes plus the " + std::to_string(nt.size) +
-              "-byte PE NT headers does not fit the 0x1000-byte header page";
-        VirtualProtect(page, kHeaderPageSize, old_protect, &old_protect);
-        return false;
-    }
-
     saved_page = original;
-    std::memset(page, 0, kHeaderPageSize);
-    std::memcpy(page, xbe_header.data(), xbe_header.size());
-    // Windows' view of the page: "MZ" and a pointer to the NT headers (see the layout in xbe_header.h).
+
+    // The finished page, built on the side: XBE header, "MZ", e_lfanew, NT headers copy, zeros elsewhere.
+    std::vector<uint8_t> hybrid(kHeaderPageSize, 0);
+    std::memcpy(hybrid.data(), xbe_header.data(), xbe_header.size());
     const WORD dos_magic = IMAGE_DOS_SIGNATURE;
-    std::memcpy(page, &dos_magic, sizeof dos_magic);
-    std::memcpy(page + kELfanewOffset, &new_nt_offset, sizeof new_nt_offset);
-    std::memcpy(page + new_nt_offset, original.data() + nt.offset, nt.size);
+    std::memcpy(hybrid.data(), &dos_magic, sizeof dos_magic);
+    std::memcpy(hybrid.data() + kELfanewOffset, &new_nt_offset, sizeof new_nt_offset);
+    std::memcpy(hybrid.data() + new_nt_offset, original.data() + nt.offset, nt.size);
+
+    // Other threads can run while we write (the process is already multi-threaded: SDL, the kernel's timers), and
+    // Windows reads this page whenever any of them dispatches an exception. So the page must hold a valid MZ,
+    // e_lfanew and NT headers at every moment:
+    //  1. the NT headers copy goes to its new offset first (nothing points at it yet);
+    //  2. e_lfanew is switched to it with one aligned 4-byte store, so a reader sees the old or the new pointer,
+    //     never a mix; both lead to complete NT headers;
+    //  3. only then are the XBE bytes written around "MZ" (0x00-0x01) and e_lfanew (0x3C-0x3F), which are never
+    //     cleared, and the rest of the page zeroed.
+    const auto copy_from_hybrid = [&](uint32_t from, uint32_t to) {
+        std::memcpy(page + from, hybrid.data() + from, to - from);
+    };
+    copy_from_hybrid(new_nt_offset, new_nt_offset + nt.size);
+    static_assert(sizeof(LONG) == sizeof(uint32_t));
+    InterlockedExchange(reinterpret_cast<volatile LONG*>(page + kELfanewOffset), LONG(new_nt_offset));
+    copy_from_hybrid(2, uint32_t(kELfanewOffset));                    // rest of the XBE magic, then the RSA signature
+    copy_from_hybrid(uint32_t(kELfanewOffset) + 4, new_nt_offset);    // XBE header from 0x40, then padding zeros
+    copy_from_hybrid(new_nt_offset + nt.size, kHeaderPageSize);       // zeros after the NT headers copy
     return true;
 }
 
