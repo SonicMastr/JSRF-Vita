@@ -6,7 +6,7 @@ A native Windows port of *Jet Set Radio Future* (Xbox, NTSC-U), built incrementa
 2. Xbox kernel and XDK library calls are redirected to our own reimplementations.
 3. Game functions are replaced, one at a time, with readable C++ that is verified against the original.
 
-**Status: milestone M2 in progress.** The host loads and patches the XBE, runs the original startup code (native XAPI on our own Xbox kernel) and stops at the first call that isn't implemented yet. M2 ends when that call is `Direct3D_CreateDevice`. Nothing is playable yet. The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones) and the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md).
+**Status: milestone M2 in progress.** The host loads and patches the XBE, runs the original startup code (native XAPI on our own Xbox kernel) and stops at the first call that isn't implemented yet. M2 ends when that call is `Direct3D_CreateDevice`, and the run has reached that point. Nothing is playable yet. The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones) and the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md).
 
 You need your own copy of the game. No game data is included in, or ever committed to, this repository.
 
@@ -87,14 +87,14 @@ Exit codes:
 
 **What you'll see.** The log shows the XBE being identified, then a line counting what was patched. For example (the numbers move as M2 progresses):
 
-    patched 24 fs: sites; XDK: 6 registered, 181 trapped, 66 native; kernel: 95 implemented, 25 trapped
+    patched 24 fs: sites; XDK: 6 registered, 175 trapped, 66 native; kernel: 98 implemented, 22 trapped
 
 - *registered*: XDK functions replaced by our code;
 - *trapped*: functions that stop the game with a trap until they are implemented;
 - *native*: original XAPI functions that run unmodified;
 - *kernel ... implemented*: kernel functions and variables we provide.
 
-The run ends with a `TRAP` line naming the first missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt`. The next implementation step starts from there.
+The run ends with a `TRAP` line naming the first missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt` (`Direct3D_CreateDevice`, the end of M2). A few hardware-free D3D8 functions the game calls before it run unmodified on purpose; `symbols/gap_notes.md` lists them and why. The next implementation step starts from there.
 
 If the host crashes instead, the log contains a `CRASH` block with registers and a symbolized stack, and `jsrf-crash.dmp` is written next to the log.
 

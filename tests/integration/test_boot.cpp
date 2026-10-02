@@ -97,6 +97,12 @@ TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs")
         CHECK(code == 0x7A);
         REQUIRE_MESSAGE(!expected.empty(), "tests/golden/boot_frontier.txt is missing; first trap line was: ", line);
         CHECK(line == expected);
+        // Exit criterion 2 (as amended in spec M2 section 1): the disc device is mounted. The first D:\Media read is
+        // D:\Media\Font\TNRoman.bin (0x0005F426 in FUN_0005F350), which the game opens only after the device-creation
+        // call at 0x0005F3FC that reaches Direct3D_CreateDevice, so it belongs to M3.
+        CHECK(text.find("IoCreateSymbolicLink \"\\??\\D:\" -> \"\\Device\\CdRom0\": 0x00000000") != std::string::npos);
+        // Exit criterion 3: exactly one trap, the frontier, and no crash (CRASH is checked above).
+        CHECK(text.find("TRAP ") == text.rfind("TRAP "));
     }
     std::error_code ec;
     fs::remove(log, ec);
