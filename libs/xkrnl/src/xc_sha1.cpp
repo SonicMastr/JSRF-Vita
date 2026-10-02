@@ -82,7 +82,8 @@ Sha1State load(const UCHAR* context) {
     std::memcpy(&s, context, sizeof s);
     // The context is guest memory: if the guest skipped XcSHAInit, block_used can be anything, and update() uses it as
     // an index into `block`. Keep it inside the block (0..63) so a bad context gives a wrong digest, not a host
-    // buffer overrun. XAPI always calls XcSHAInit first (Ghidra: 0x00146A8E, 0x00146AF1).
+    // buffer overrun. XAPI always calls XcSHAInit first (Ghidra: the calls to the stub at 0x0014B782 are at
+    // 0x00146A8E and 0x00146AF7).
     s.block_used &= 63;
     return s;
 }

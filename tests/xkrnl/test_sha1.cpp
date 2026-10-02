@@ -57,17 +57,27 @@ TEST_CASE("XcSHA* handle the padding boundaries and one big update") {
     CHECK(sha1_of(std::string(1000000, 'a'), 1000000) == "34aa973cd4c4daa4f61eeb2bdbad27316534016f");
 }
 
-TEST_CASE("XcSHAUpdate survives a context that was never initialized") {
+TEST_CASE("XcSHAUpdate keeps a garbage block_used inside the block") {
     KernelFixture f;
-    // The context is guest memory. Garbage in it must not send the host's copy loop past its own buffer.
-    uint8_t context[116];
-    std::memset(context, 0xFF, sizeof context);
+    // The context is guest memory, so a guest that skipped XcSHAInit can leave anything in it. The state's
+    // block_used word (a uint32 at offset 96: 5 hash words, padding, a uint64 byte count, a 64-byte block; see
+    // Sha1State in src/xc_sha1.cpp) must be reduced to 0..63. All-0xFF reads as 0xFFFFFFFF, which reduces to 63, so
+    // that context must behave exactly like one with block_used preset to 63.
+    constexpr size_t kBlockUsedOffset = 96;
+    uint8_t garbage[116];
+    std::memset(garbage, 0xFF, sizeof garbage);
+    uint8_t preset[116];
+    std::memset(preset, 0xFF, sizeof preset);
+    const uint32_t sixty_three = 63;
+    std::memcpy(preset + kBlockUsedOffset, &sixty_three, sizeof sixty_three);
+
     uint8_t input[200];
     std::memset(input, 'x', sizeof input);
-    uint8_t digest[20] = {};
-    // An unchecked block_used of 0xFFFFFFFF would make the host copy write far outside its block (a crash on the
-    // 64-bit build, silent stack damage on 32-bit), so this is a smoke test.
-    XcSHAUpdate(context, input, sizeof input);
-    XcSHAFinal(context, digest);
-    CHECK(true);   // reaching here without a crash is the check
+    uint8_t garbage_digest[20] = {};
+    uint8_t preset_digest[20] = {};
+    XcSHAUpdate(garbage, input, sizeof input);
+    XcSHAFinal(garbage, garbage_digest);
+    XcSHAUpdate(preset, input, sizeof input);
+    XcSHAFinal(preset, preset_digest);
+    CHECK(hex(garbage_digest, 20) == hex(preset_digest, 20));
 }
