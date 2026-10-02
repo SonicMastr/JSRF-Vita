@@ -6,7 +6,7 @@ A native Windows port of *Jet Set Radio Future* (Xbox, NTSC-U), built incrementa
 2. Xbox kernel and XDK library calls are redirected to our own reimplementations.
 3. Game functions are replaced, one at a time, with readable C++ that is verified against the original.
 
-**Status: milestone M2 in progress.** The host loads and patches the XBE, runs the original startup code (native XAPI on our own Xbox kernel) and stops at the first call that isn't implemented yet. M2 ends when that call is `Direct3D_CreateDevice`, and the run has reached that point. Nothing is playable yet. The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones) and the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md).
+**Status: milestone M2.** The host runs the game's original startup code (native XAPI on our own Xbox kernel, with real threads, files and memory) up to its first Direct3D call, `Direct3D_CreateDevice`, where it stops with a trap; the few Direct3D functions the game calls before that only read static tables and run unmodified. Nothing is drawn yet: Direct3D is milestone M3. The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones) and the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md).
 
 You need your own copy of the game. No game data is included in, or ever committed to, this repository.
 
@@ -70,8 +70,8 @@ To work in an IDE (Visual Studio 2022 or CLion), open the repository folder dire
 | Option | Meaning | Default |
 |---|---|---|
 | `--xbe <path>` | The game's `default.xbe` (required) | none |
-| `--data <dir>` | Folder holding the game's `Media` (maps to the Xbox `D:` drive). It must exist; the host refuses to start otherwise. | the XBE's folder |
-| `--userdata <dir>` | Saves, cache and other writable data: `hdd\` (the hard disk's partition 1), `cache\<n>\` (cache partitions 3-5) and `partition0.bin`, the whole-disk image where the game keeps its cache-partition table. Delete the folder, or at least `partition0.bin`, to make the game set up (format) its cache partition again. | `userdata\` next to `jsrf.exe` |
+| `--data <dir>` | Folder with the game's files (`Media` inside it), mapped read-only to the Xbox `D:` drive. It must exist; the host refuses to start otherwise. | the XBE's folder |
+| `--userdata <dir>` | Writable Xbox drives, created on first use: `hdd\` is the hard disk's partition 1 (saves), `cache\3` to `cache\5` are the cache partitions, and `partition0.bin` is the whole-disk image where the game keeps its cache-partition table. Delete the folder, or at least `partition0.bin`, to make the game set up (format) its cache partition again. | `userdata\` next to `jsrf.exe` |
 | `--log <file>` | Log file. Lines are also printed to the console. | `jsrf.log` next to `jsrf.exe` |
 | `--symbols <dir>` | Symbol tables exported from Ghidra | `symbols\` next to `jsrf.exe` |
 | `--check-layout` | Only verify that the XBE address range is reserved correctly, then exit | none |
@@ -85,16 +85,22 @@ Exit codes:
 | `2` | Bad command line |
 | `0x7A` (122) | Stopped at a trap: the game called something not implemented yet |
 
-**What you'll see.** The log shows the XBE being identified, then a line counting what was patched. For example (the numbers move as M2 progresses):
+When the guest itself asks to reboot, return to the dashboard or shut down (`HalReturnToFirmware` / `HalInitiateShutdown`), `jsrf.exe` logs `guest stopped: ...` and exits with 0.
 
-    patched 24 fs: sites; XDK: 6 registered, 175 trapped, 66 native; kernel: 98 implemented, 22 trapped
+**What you'll see.** The log shows, in this order:
+- the XBE being identified;
+- the patch counts line:
 
-- *registered*: XDK functions replaced by our code;
-- *trapped*: functions that stop the game with a trap until they are implemented;
-- *native*: original XAPI functions that run unmodified;
-- *kernel ... implemented*: kernel functions and variables we provide.
+      patched 24 fs: sites; XDK: 6 registered, 175 trapped, 66 native; kernel: 98 implemented, 22 trapped
 
-The run ends with a `TRAP` line naming the first missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt` (`Direct3D_CreateDevice`, the end of M2); the next implementation step (M3, the Direct3D library) starts from there. A few hardware-free D3D8 functions the game calls before it run unmodified on purpose; `symbols/gap_notes.md` lists them and why.
+  *Registered*: XDK functions replaced by our code. *Trapped*: functions that stop the game with a trap until they are implemented. *Native*: original XAPI functions that run unmodified. *Kernel ... implemented*: kernel functions and variables we provide. The numbers move as the project progresses;
+- the entry point being called, the game's main thread being created, and the entry thread ending;
+- XAPI's startup mapping the drives, one line per call with the Xbox path, the host path and the status: it opens the hard disk's partition 1 (`hdd\`), links `D:` (`IoCreateSymbolicLink "\??\D:" -> "\Device\CdRom0"`), creates the title's `TDATA` and `UDATA` folders under `hdd\` and links `T:` and `U:` to them, then opens `partition0` and reads the cache-partition table (`NtReadFile "\Device\Harddisk0\Partition0": first read ...`). On a first run with a fresh `--userdata` it then formats cache partition 5 (`format \Device\Harddisk0\Partition5: emptied ...`); later runs with the same `--userdata` skip the format. Last it links `Z:` (the utility drive) to that partition. No file under `D:\Media` is read yet: the game opens its first one only after `Direct3D_CreateDevice`;
+- this line, after which the process exits with code `0x7A`:
+
+      TRAP xdk Direct3D_CreateDevice (0x0018E460) called from 0x00156D19 [FUN_00156ab0+0x269]
+
+Each trap line names the missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt`; it is the end of M2, and the next implementation step (M3, the Direct3D library) starts from there.
 
 If the host crashes instead, the log contains a `CRASH` block with registers and a symbolized stack, and `jsrf-crash.dmp` is written next to the log.
 

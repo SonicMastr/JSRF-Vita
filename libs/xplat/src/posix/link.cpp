@@ -1,5 +1,5 @@
-// Why this is per-OS: SDL3's path functions follow links, so they cannot tell a link from the thing it points to.
-// POSIX stat() follows symbolic links; lstat() describes the link itself.
+// Why this is per-OS: SDL3 has no call that describes a link itself. SDL_GetPathInfo (behind xplat_stat) follows a
+// link, as POSIX stat() does; lstat() describes the link itself.
 #include <sys/stat.h>
 
 #include "xplat/xplat.h"

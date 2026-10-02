@@ -1,5 +1,5 @@
-// Why this is per-OS: SDL3's path functions follow links, so they cannot tell a link from the folder it points to
-// (SDL_GetPathInfo reports a link to a directory as a directory).
+// Why this is per-OS: SDL3 has no call that describes a link itself. SDL_GetPathInfo (behind xplat_stat) follows a
+// link, so it reports a link to a directory as a directory.
 #include <windows.h>
 
 #include <string>

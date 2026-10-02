@@ -314,9 +314,10 @@ public class ExportSymbols extends GhidraScript {
     record HeaderRef(long from, long to, String row, boolean readWrite) {}
 
     /**
-     * References into the XBE header page (base .. base+0xFFF). At runtime that page holds the host's own PE
-     * header, so game or CRT code that reads it would see the wrong data (spec §6.1). XDK code is skipped
-     * because it is replaced; the CRT is kept because it keeps running natively.
+     * References into the XBE header page (base .. base+0xFFF). At runtime that page is the M2-D3 hybrid
+     * (the XBE header plus "MZ", e_lfanew and a copy of the NT headers; M2 spec §3.2), so native reads of
+     * the XBE header fields work. XDK code is skipped because it is replaced; the CRT is kept because it
+     * keeps running natively, and the list shows which native code depends on the header.
      */
     void exportHeaderRefs() throws Exception {
         long base = currentProgram.getImageBase().getOffset();
@@ -570,7 +571,7 @@ public class ExportSymbols extends GhidraScript {
                 "The host refuses to start while this list is non-empty; each needs an investigation note in gap_notes.md.",
                 dynamicOutside);
         section(md, "Header-page READ/WRITE references outside XDK",
-                "Non-XDK code reading the XBE header page at 0x10000, which holds the host's PE header at runtime.",
+                "Non-XDK code reading the XBE header page at 0x10000. At runtime that page is the M2-D3 hybrid (the XBE header plus \"MZ\", e_lfanew and a copy of the NT headers), so these reads see the real XBE header.",
                 headerReadWriteRows);
         try (Writer w = Files.newBufferedWriter(new File(outDir, "xdk_coverage.md").toPath(), StandardCharsets.UTF_8)) {
             w.write(md.toString());

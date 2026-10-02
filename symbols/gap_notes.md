@@ -112,7 +112,7 @@ The renames changed the lists; the one allowed second pass renamed 18 more funct
 
 ## Header-page references outside XDK (M2 notes)
 
-The XBE header page (0x10000) holds the host's PE header at runtime, so any native read returns PE data. `xapi__FUN_00146B52` is now an XDK function (it is reached only through XCalculateSignatureBegin, which is redirected), so its reads left the header_refs list. `FUN_0014b6c4` is still listed in xdk_coverage.md.
+The XBE header page (0x10000) is the M2-D3 hybrid at runtime (the XBE header at its original offsets, plus "MZ", `e_lfanew` and a copy of the NT headers; M2 spec §3.2), so a native read of an XBE header field returns the real XBE data. (In M1 the page held the host's PE header; this list was written then.) `xapi__FUN_00146B52` is now an XDK function (it is reached only through XCalculateSignatureBegin, which is redirected), so its reads left the header_refs list. `FUN_0014b6c4` is still listed in xdk_coverage.md.
 
 | Site | Function | Target | What it reads |
 |---|---|---|---|

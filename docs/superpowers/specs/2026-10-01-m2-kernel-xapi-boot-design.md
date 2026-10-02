@@ -1,7 +1,7 @@
 # M2: Kernel + XAPI Boot Path — Design
 
 - **Date:** 2026-10-01
-- **Status:** Draft for review
+- **Status:** Implemented (plan docs/superpowers/plans/2026-10-01-m2-kernel-xapi-boot.md; trap loop record in docs/superpowers/notes/2026-10-01-m2-trap-loop.md)
 - **Parent spec:** `docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md` (the umbrella design). This document details milestone M2 (§11) and amends decision D4 (§3) and §7.3.
 - **Starting point:** M0 and M1 are merged. `jsrf.exe` boots the real XBE to its first trap, `TRAP xdk CreateThread (0x00147F53) called from 0x00148064`. Carry-over items are in `docs/superpowers/notes/2026-10-01-m0-m1-carryover.md`.
 
@@ -159,7 +159,7 @@
   | `Partition1` | `<userdata>/hdd/` | |
   | `Partition3`–`5` | `<userdata>/cache/<n>/` | `HalDiskCachePartitionCount` = 3. A format (below) empties the folder. |
 
-- **Raw volumes.** A device name with nothing after it, not even a trailing `\` (`\Device\Harddisk0\Partition3`, or `\??\Z:` resolving to it), opens the device itself; with a trailing `\` it opens the root directory (as NT does). A raw volume of a partition or the disc reads zeros; the partition's discards writes (counting them), the disc's refuses them (`STATUS_MEDIA_WRITE_PROTECTED`). Reads and writes cannot pass the device's size (`STATUS_END_OF_FILE`, `STATUS_DISK_FULL`), and "write at the end of the file" is `STATUS_INVALID_PARAMETER`. A raw handle cannot be opened as a directory, deleted on close, deleted, renamed or resized. Only the raw volumes take the two requests below.
+- **Raw volumes.** A device name with nothing after it, not even a trailing `\` (`\Device\Harddisk0\Partition3`, or `\??\Z:` resolving to it), opens the device itself; with a trailing `\` it opens the root directory (as NT does). A raw volume of a partition or the disc reads zeros; the partition's discards writes (counting them), the disc's refuses them (`STATUS_MEDIA_WRITE_PROTECTED`). Reads and writes cannot pass the device's size (`STATUS_END_OF_FILE`, `STATUS_DISK_FULL`), and "write at the end of the file" is `STATUS_INVALID_PARAMETER`. A raw handle cannot be opened as a directory or deleted on close. It refuses every information class except `FilePositionInformation` (query and set) with `STATUS_INVALID_DEVICE_REQUEST`, so it cannot be deleted, renamed, resized or time-stamped either. Only the raw volumes take the two requests below.
 - **Cache-partition setup (risk M2-R5, handled).** The XBE's init flags make `XapiInitProcess` (0x0014AE08) call `XMountUtilityDrive` (0x00146766); if it fails the game quits through `XapiBootToDash` / `HalReturnToFirmware`, silently. It does this:
   1. `XapiSelectCachePartition` (0x00146562) opens `\Device\Harddisk0\partition0`, reads 0x200 bytes at offset 0x800 (the cache-partition table: magic 0x97315286, version 2, 12-byte entries of title id, partition index and valid flag), picks a partition in 3..2+`HalDiskCachePartitionCount`, flags whether the title is new, writes the table back and closes. `partition0.bin` keeps the table between runs, so the first run of a fresh `--userdata` formats and later runs do not.
   2. If a format is needed, `xapi__FUN_0014AF17` (0x0014AF17) opens the raw volume `\Device\Harddisk0\Partition<n>` (access 0x100003, share 0, options 0x18), sends `IOCTL_DISK_GET_DRIVE_GEOMETRY` (0x70000, 0x18-byte `DISK_GEOMETRY`, `BytesPerSector` at +0x14) and `IOCTL_DISK_GET_PARTITION_INFO` (0x74004, 0x20-byte `PARTITION_INFORMATION`, `PartitionLength` at +8), writes a FATX superblock, FAT and root directory from offset 0, and sends `FSCTL_DISMOUNT_VOLUME` (0x90020).
@@ -226,7 +226,7 @@ A C API, so the same header works for any backend. The SDL3 backend is written i
 | Threads | `xplat_thread_create(fn, arg, stack_size, name)`, `_join`, `_detach`, `_current_id`, `_set_priority`, `_exit`, `xplat_sleep_ns`, `xplat_yield` | SDL3; `_exit` per-OS |
 | Sync | `xplat_mutex_*` (create, lock, try_lock, unlock, destroy), `xplat_cond_*` (create, wait, wait_timeout_ns, signal, broadcast, destroy) | SDL3 |
 | Time | `xplat_monotonic_ns`, `xplat_utc_ns` | SDL3 |
-| Files | `xplat_file_open(path, mode)`, `_read_at`, `_write_at`, `_size`, `_set_size`, `_flush`, `_close`; `xplat_stat`, `xplat_list_dir`, `xplat_mkdir`, `xplat_remove`, `xplat_rename`, `xplat_resolve_case` | SDL3, with per-OS backends for `set_size` and `resolve_case` |
+| Files | `xplat_file_open(path, mode)`, `_read_at`, `_write_at`, `_size`, `_set_size`, `_flush`, `_close`; `xplat_stat`, `xplat_is_link`, `xplat_list_dir`, `xplat_mkdir`, `xplat_remove`, `xplat_rename`, `xplat_resolve_case` | SDL3, with per-OS backends for `set_size`, `resolve_case` and `is_link` (SDL3 cannot tell a link from what it points to: `xplat_stat` follows links, `xplat_is_link` looks at the path itself) |
 | Virtual memory | `xplat_vm_reserve(address, size, below_2gb)`, `_commit`, `_decommit`, `_release`, `_protect`, `_query`, `_page_size`, `_granularity` | per-OS backend (Win32) |
 
 Each per-OS backend file starts with a comment explaining why SDL3 isn't enough there.

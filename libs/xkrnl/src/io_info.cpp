@@ -1,6 +1,10 @@
 // NtQueryInformationFile, NtSetInformationFile and NtQueryVolumeInformationFile (spec M2 §4.5). Supported classes:
 // position, standard, basic, network-open, end-of-file, allocation, disposition and rename; volume size and full
 // size. Any other class returns STATUS_NOT_IMPLEMENTED with a warning (M2-D7).
+// A handle to a raw volume (\Device\Harddisk0\Partition<n>, the whole disk, the disc) stands for a device, not the
+// host folder or file behind it. It accepts only FilePositionInformation, query and set; every other class returns
+// STATUS_INVALID_DEVICE_REQUEST, so a handle to the device cannot delete, rename, resize or time-stamp its host
+// storage.
 #include "io_constants.h"
 #include "io_file.h"
 #include "kernel_state.h"

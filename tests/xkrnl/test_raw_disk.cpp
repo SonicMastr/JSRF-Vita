@@ -22,7 +22,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// XapiSelectCachePartition's NtOpenFile of the whole disk (0x00146562): access 0xC0100000 (GENERIC_READ |
+// XapiSelectCachePartition's NtOpenFile of the whole disk (the function is 0x00146562, the call is at 0x0014659F): access 0xC0100000 (GENERIC_READ |
 // GENERIC_WRITE | SYNCHRONIZE), share 3, options 0x10.
 NTSTATUS open_partition0(HANDLE& h, IO_STATUS_BLOCK& iosb) {
     XPath disk("\\Device\\Harddisk0\\Partition0");
