@@ -99,6 +99,7 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(358, &HalIsResetOrShutdownPending),
         detail::implementation_entry(360, &HalInitiateShutdown),
         // Task 12: trap loop
+        detail::implementation_entry(2, &AvSendTVEncoderOption),
         detail::implementation_entry(327, &XeLoadSection),
         detail::implementation_entry(328, &XeUnloadSection),
 #if defined(_M_IX86)

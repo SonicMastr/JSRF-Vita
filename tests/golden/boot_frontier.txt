@@ -1,1 +1,1 @@
-TRAP kernel AvSendTVEncoderOption (ordinal 2) called from 0x001935D9 [CMiniport_GetDisplayCapabilities+0x19]
+TRAP xdk D3D_EnumAdapterModes (0x001998D0) called from 0x001569E2 [FUN_001569a0+0x42]

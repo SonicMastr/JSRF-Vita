@@ -1,0 +1,63 @@
+// AvSendTVEncoderOption (spec M2 §4.6): commands for the console's TV encoder. D3D sends them while it sets up the
+// display. Only the capabilities query is supported; the host has no TV encoder, so every other option is reported as
+// unsupported (M2-D7).
+#include <cstring>
+
+#include "kernel_state.h"
+#include "xkrnl/functions.h"
+#include "xkrnl/status.h"
+
+namespace xkrnl {
+namespace {
+
+constexpr ULONG kQueryAvCapabilities = 6;   // AV_QUERY_AV_CAPABILITIES (Ghidra: 0x001935D0 pushes 6)
+
+// ExQueryNonVolatileSetting indexes (src/ex_settings.cpp).
+constexpr ULONG kSettingVideoFlags = 0x008;        // XC_VIDEO_FLAGS
+constexpr ULONG kSettingFactoryAvRegion = 0x103;   // XC_FACTORY_AV_REGION
+
+// The SMC's AV-pack code (HalBootSMCVideoMode) mapped to the AV_PACK_* value D3D works with. D3D's display-mode table
+// (default.xbe 0x0019A728, 12-byte rows whose first word is "flags | standard | pack") uses the AV_PACK_* values:
+// its 480p HDTV rows carry 4, VGA rows 5.
+ULONG av_pack_for_smc_video_mode(ULONG smc_video_mode) {
+    switch (smc_video_mode) {
+        case 0: return 3;   // SCART
+        case 1: return 4;   // HDTV (component)
+        case 2: return 5;   // VGA
+        case 3: return 2;   // RFU
+        case 4: return 6;   // S-Video
+        case 6: return 1;   // standard (composite)
+        default: return 0;  // none / unknown
+    }
+}
+
+// AV_QUERY_AV_CAPABILITIES: the low byte is the AV pack, the next byte the video standard (0x100 NTSC-M), and the
+// upper bits are the refresh-rate flag (0x400000 = 60 Hz) and the user's video flags (0x80000 = 480p allowed). The
+// standard and refresh bits come from the factory AV region, the flags from XC_VIDEO_FLAGS; both are the values
+// ExQueryNonVolatileSetting reports. For this console the result is 0x00480104, the first word of the 640x480 480p
+// HDTV row in D3D's mode table.
+ULONG av_capabilities() {
+    ULONG smc_video_mode = 0;
+    std::memcpy(&smc_video_mode, detail::state().data.get(detail::data_ordinal::HalBootSMCVideoMode),
+                sizeof smc_video_mode);
+    ULONG type = 0, region = 0, video_flags = 0, length = 0;
+    ExQueryNonVolatileSetting(kSettingFactoryAvRegion, &type, &region, sizeof region, &length);
+    ExQueryNonVolatileSetting(kSettingVideoFlags, &type, &video_flags, sizeof video_flags, &length);
+    return av_pack_for_smc_video_mode(smc_video_mode) | region | video_flags;
+}
+
+}  // namespace
+
+NTSTATUS XBOXAPI AvSendTVEncoderOption(PVOID RegisterBase, ULONG Option, ULONG Param, ULONG* Result) {
+    (void)RegisterBase;   // the encoder's register window; there is no encoder to talk to
+    (void)Param;
+    if (Option != kQueryAvCapabilities) {
+        detail::warn_once("AvSendTVEncoderOption", Option, "unsupported TV encoder option; returning STATUS_NOT_IMPLEMENTED");
+        return STATUS_NOT_IMPLEMENTED;
+    }
+    if (!Result) return STATUS_INVALID_PARAMETER;
+    *Result = av_capabilities();
+    return STATUS_SUCCESS;
+}
+
+}  // namespace xkrnl

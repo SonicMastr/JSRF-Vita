@@ -1,5 +1,6 @@
 # The Xbox kernel (spec M2 §4): portable C++17 on top of xplat.
 add_library(xkrnl STATIC
+  src/av.cpp
   src/data_exports.cpp
   src/ex_pool.cpp
   src/ex_settings.cpp
