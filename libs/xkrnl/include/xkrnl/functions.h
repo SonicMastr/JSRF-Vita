@@ -332,11 +332,18 @@ NTSTATUS XBOXAPI XeLoadSection(XBE_SECTION_HEADER* Section);
 NTSTATUS XBOXAPI XeUnloadSection(XBE_SECTION_HEADER* Section);
 
 // ---- TV encoder (src/av.cpp) ----
-// Checked in Ghidra (default.xbe), stdcall with four arguments (RegisterBase, Option, Param, Result*); the slot is
-// 0x001C4100. CMiniport_GetDisplayCapabilities (0x001935C0) at 0x001935D3 pushes &cache (0x0019DEC0), 0, 6, 0 and
-// ignores the return value; D3DDevice_SetFlickerFilter (0x0018CED8) pushes 0, filter, 0xB, device+0x2268; FUN_00194EEF
-// (0x00194F0E) pushes 0, 1, 9, ...; FUN_00198670 (0x001986FA, 0x0019870F) uses options 0xB, 0xF (Result* = a stack
-// slot) and 9. Only option 6 is answered.
+// Checked in Ghidra (default.xbe): stdcall with four arguments (RegisterBase, Option, Param, Result*), slot 0x001C4100;
+// every call site pushes four values and does not clean the stack. Eight call sites, none of which reads EAX
+// afterwards (the XDK prototype is VOID; the NTSTATUS here is only visible to host tests):
+//   0x001935D3 CMiniport_GetDisplayCapabilities (NULL, 6, 0, &cache 0x0019DEC0)
+//   0x0018CED8 D3DDevice_SetFlickerFilter       (device+0x2268, 0xB, filter, 0)
+//   0x0018CF31 D3DDevice_SetSoftDisplayFilter   (device+0x2268, 0xE, enable, 0)
+//   0x00191A9D CDevice_FreeFrameBuffers         (register base, 9, 1, 0)
+//   0x00194F0E FUN_00194EEF                     (register base, 9, 1, 0)
+//   0x001986FA FUN_00198670                     (register base, 0xB, 0, 0)
+//   0x0019870F FUN_00198670                     (register base, 0xF, 0, &local; the local is read back at 0x00198717)
+//   0x0019876A FUN_00198670                     (register base, 9, 0, 0)
+// Only option 6 is answered; the others return STATUS_NOT_IMPLEMENTED, zero *Result and warn once (M2-D7).
 NTSTATUS XBOXAPI AvSendTVEncoderOption(PVOID RegisterBase, ULONG Option, ULONG Param, ULONG* Result);
 
 #if defined(_M_IX86)
