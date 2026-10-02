@@ -1,1 +1,1 @@
-TRAP xdk FUN_00199820 (0x00199820) called from 0x0015540E [0x0015540E]
+TRAP xdk D3D_GetAdapterModeCount (0x00199830) called from 0x001569AD [FUN_001569a0+0xD]

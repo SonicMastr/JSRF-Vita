@@ -161,3 +161,11 @@ Overrides added to `redirect_overrides.csv`: 0x0014ADA3 (XapiBootToDash) and 0x0
 | XGetSectionSize (0x0014B76A) | XapiMapLetterToDirectory and xapi__FUN_0014A933 | both XDK; FUN_0014A933's sole caller is XapiMapLetterToDirectory |
 
 XapiBootToDash and XapiInitProcess also lost yes in the first fix attempt (their game-labelled callers became XDK); the native-root overrides restore them. Separately, xapi__FUN_001489AD (heap destroy worker) is redirect=no because its sole caller is now xapi__FUN_0014A805 (HeapDestroy, redirect=yes); it was not yes in 43f15b7.
+
+## D3D8 functions that run natively before Direct3D_CreateDevice (M2 task 12)
+
+The game calls some D3D8 functions before `Direct3D_CreateDevice` (0x0018E460). Under the M2 policy a `redirect=yes` D3D8 function with no replacement traps, so each function that is hardware-free runs natively instead, through a `redirect=no` row in `redirect_overrides.csv` (spec M2 §1 criterion 1 and §8 amendments). Hardware-free means, checked in Ghidra for the function and every callee: no access to the GPU range (0xFD000000+), no push-buffer writes, no state that exists only after CreateDevice, no call to an XDK function that would trap (kernel imports are allowed). M3 replaces all of them. At most 8 overrides are allowed.
+
+| Function | Address | Ghidra evidence | Kernel imports it uses |
+|---|---|---|---|
+| FUN_00199820 | 0x00199820 | `MOV EAX,1; RET 4`, no memory access. Called at 0x00155409 (`push 0; call; mov [0x2650DC],eax`) | none |

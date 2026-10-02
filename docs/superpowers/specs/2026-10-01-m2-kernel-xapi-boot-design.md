@@ -13,6 +13,7 @@
 
 **Exit criteria** (all must hold):
 1. **Frontier.** `jsrf.exe --xbe <default.xbe>` stops at `TRAP xdk Direct3D_CreateDevice (0x0018E460) called from …`, deterministically on 5 consecutive runs. This is the integration test's new golden line.
+   - *Amendment (plan task 12, controller ruling).* The game calls a few D3D8 functions before `Direct3D_CreateDevice` (the first is `FUN_00199820` at `0x00199820`, called from `0x0015540E`). Each one that Ghidra shows to be hardware-free (no GPU MMIO at `0xFD000000+`, no push-buffer writes, no state that only exists after `CreateDevice`, no calls to XDK functions that would trap; kernel imports are fine and are implemented as usual) runs natively: it gets a `redirect=no` row in `symbols/redirect_overrides.csv` whose `reason` cites the Ghidra evidence, and `gap_notes.md` lists it. M3 replaces them with the real D3D8 library. If a D3D8 function before `CreateDevice` is not hardware-free, or more than 8 overrides would be needed, the first such trap becomes the M2 frontier instead.
 2. **Disc reads.** The log shows at least one file under `D:\Media` opened and read successfully through `NtCreateFile` / `NtReadFile`.
 3. **No crash, no unexpected trap.** No `CRASH` block, and no trap other than the frontier.
 4. **Unit tests.** Every implemented kernel function has a unit test using Xbox-layout structures.
@@ -275,7 +276,8 @@ Fixed foundation tasks, in order:
 
     Limits:
     - **Iteration cap.** Stop after 25 iterations without reaching the frontier and report.
-    - **Out of scope.** Stop and report immediately if a trap names a D3D, DSOUND or XGRAPHC function before `Direct3D_CreateDevice`, or needs a subsystem this spec doesn't cover.
+    - **Out of scope.** Stop and report immediately if a trap names a DSOUND or XGRAPHC function before `Direct3D_CreateDevice`, or needs a subsystem this spec doesn't cover.
+    - **D3D8 before `Direct3D_CreateDevice`** (amended). A D3D8 trap before the frontier is not an automatic stop. If Ghidra shows the function and every callee are hardware-free (§1 criterion 1 lists the tests), add a `redirect=no` override row justified in Ghidra, so the function runs natively, and carry on. Stop and report, with no override, if the function is not hardware-free or if more than 8 overrides would be needed; the first D3D8 trap then becomes the M2 frontier.
 13. Docs: README (the new frontier behavior and the startup counts line), AGENTS.md (the registry and policy workflow), and the umbrella-spec amendments (D4, §7.3).
 
 ## 9. Risks
