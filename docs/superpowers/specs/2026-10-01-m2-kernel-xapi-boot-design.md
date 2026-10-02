@@ -40,7 +40,7 @@
 ## 3. Structural changes to the host
 
 ### 3.1 Process lifetime and exit
-- **Runtime ownership.** `HostRuntime` (added in M1's final fix wave) also owns every guest thread's `XboxThread`, the kernel's object table, and the timer/DPC/tick threads.
+- **Runtime ownership.** `HostRuntime` (added in M1's final fix wave) also owns every guest thread's thread context (`detail::ThreadContext`), the kernel's object table, and the timer/DPC/tick threads.
 - **Exit signal.** `boot()` no longer returns when the entry function returns. It waits on a process-exit signal, raised by any of:
   - `HalReturnToFirmware` or `HalInitiateShutdown`, including `XapiBootToDash` and `XLaunchNewImage` running natively and calling them;
   - every guest thread having exited;
@@ -104,7 +104,7 @@
   - **Thread objects:** signaled on exit.
   - **Signal calls:** `KeSetEvent`, `NtSetEvent`, `NtClearEvent` and `NtCreateEvent`; the rest as traps demand.
 - **IRQL.** `KfRaiseIrql`, `KfLowerIrql` and `KeRaiseIrqlToDpcLevel` update the Irql byte at fake-KPCR `+0x24`. While a thread is at DISPATCH_LEVEL or above, it holds a **global recursive dispatch lock**. That reproduces the single-core Xbox guarantee that nothing else runs at DISPATCH level, which XAPI relies on as a lock.
-- **DPCs and timers.** `KeInitializeDpc`, `KeInsertQueueDpc`, `KeRemoveQueueDpc`, `KeInitializeTimerEx`, `KeSetTimer` and `KeCancelTimer` run on one host **timer/DPC thread**. It has its own `XboxThread`, runs at Irql = DISPATCH, and calls guest DPC routines with the documented arguments.
+- **DPCs and timers.** `KeInitializeDpc`, `KeInsertQueueDpc`, `KeRemoveQueueDpc`, `KeInitializeTimerEx`, `KeSetTimer` and `KeCancelTimer` run on one host **timer/DPC thread**. It has its own thread context (`detail::ThreadContext`), runs at Irql = DISPATCH, and calls guest DPC routines with the documented arguments.
 - **Hardware stays traps:** `KeConnectInterrupt`, `KeDisconnectInterrupt`, `KeInitializeInterrupt`, `HalGetInterruptVector`, `KeSynchronizeExecution`, `HalReadWritePCISpace`, `MmClaimGpuInstanceMemory`, `Av*`. Only D3D, DSOUND and XPP reach them, and those are replaced.
 
 ### 4.3 Threads
@@ -118,7 +118,7 @@
      - XAPI's `CreateThread` (`0x00147F53`) passes `0x00147EBB` as `SystemRoutine`, and the user routine plus `lpParameter` as `StartRoutine` / `StartContext`.
      - The default stack size comes from the XBE header field at `0x00010130`, which is more evidence for M2-D3.
      - `0x00147EBB` never returns: it ends the thread with `PsTerminateSystemThread`.
-- **Exiting.** `PsTerminateSystemThread` and returning from the start routine both exit the thread, signal the thread object, and release the `XboxThread`.
+- **Exiting.** `PsTerminateSystemThread` and returning from the start routine both exit the thread, signal the thread object, and release its thread context (`detail::ThreadContext`).
 - **Suspend and resume.** `NtSuspendThread` and `NtResumeThread` map to the host equivalents.
 - **Priorities.** `KeSetBasePriorityThread`, `KeQueryBasePriorityThread` and `KeSetDisableBoostThread` are stored in the KTHREAD and mapped to host priorities.
 - **Ghidra cleanup.** Create and prefix the function at `0x00147EBB` (`xapi__FUN_00147EBB`, the thread startup that contains kpcr site `0x00147ECB`), record it in `gap_notes.md`, and re-export.

@@ -1,11 +1,12 @@
 #pragma once
 // The Xbox kernel (xboxkrnl.exe) reimplemented as a C++ object (spec M2 §4). This is the host-facing API; the
-// functions the guest calls are declared in xkrnl/functions.h.
+// functions the guest calls will be declared in xkrnl/functions.h (added with the first kernel functions).
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 #include "xkrnl/callconv.h"
 
@@ -70,6 +71,8 @@ using EntryPoint = void(XCDECL*)();
 class Kernel {
 public:
     Kernel(Config config, HostHooks hooks);
+    // Destroy a kernel only after wait_for_exit() has returned and no guest thread is still running: guest
+    // threads use the kernel's state (pool, thread contexts) until they end.
     ~Kernel();
     Kernel(const Kernel&) = delete;
     Kernel& operator=(const Kernel&) = delete;

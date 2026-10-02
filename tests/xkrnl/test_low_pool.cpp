@@ -29,6 +29,20 @@ TEST_CASE("LowPool hands out zeroed, 16-byte aligned blocks below 2 GB") {
     pool.free(nullptr);  // ignored
 }
 
+TEST_CASE("LowPool refuses sizes that would wrap when rounded up") {
+    LowPool pool(1 << 16);
+    CHECK(pool.alloc(SIZE_MAX) == nullptr);
+    CHECK(pool.alloc(SIZE_MAX - 7) == nullptr);
+    CHECK(pool.alloc(size_t(0xFFFFFFF1u)) == nullptr);   // rounds to 0 in 32-bit arithmetic
+    // The pool is unharmed: blocks are still distinct and nothing is recorded as in use.
+    CHECK(pool.bytes_in_use() == 0);
+    void* a = pool.alloc(16);
+    void* b = pool.alloc(16);
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    CHECK(a != b);
+}
+
 TEST_CASE("LowPool merges freed neighbours and reports exhaustion") {
     LowPool pool(1 << 16);   // rounded up to the allocation granularity (64 KB on Windows)
     void* a = pool.alloc(1000);

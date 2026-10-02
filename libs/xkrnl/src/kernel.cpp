@@ -22,7 +22,13 @@ constexpr size_t kLowPoolCapacity = size_t(32) << 20;
 
 }  // namespace
 
-ExitSignal::ExitSignal() : lock_(xplat_mutex_create()), changed_(xplat_cond_create()) {}
+ExitSignal::ExitSignal() : lock_(xplat_mutex_create()), changed_(xplat_cond_create()) {
+    // Both can return NULL; nothing can wait for the guest without them, so stop loudly like LowPool does.
+    if (!lock_ || !changed_) {
+        std::fprintf(stderr, "xkrnl: cannot create the process-exit signal's mutex or condition variable\n");
+        std::abort();
+    }
+}
 
 ExitSignal::~ExitSignal() {
     xplat_cond_destroy(changed_);

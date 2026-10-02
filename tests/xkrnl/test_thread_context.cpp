@@ -57,10 +57,27 @@ TEST_CASE("init_kpcr and init_tls_like_xapi lay out an Xbox thread") {
     CHECK(std::all_of(t->tls_data + 8, t->tls_data + 0x14, [](uint8_t b) { return b == 0; }));
     CHECK((reinterpret_cast<uintptr_t>(t->tls_data) + 4) % 16 == 0);
     CHECK(reinterpret_cast<uintptr_t>(t->kpcr) < 0x80000000u);
+    CHECK(reinterpret_cast<uintptr_t>(t->kpcr) % 16 == 0);
 
     ThreadContext* u = k.threads.create(0x14);
     REQUIRE(u != nullptr);
     CHECK(u->unique_id != t->unique_id);
     k.threads.destroy(u);
     k.threads.destroy(t);
+}
+
+TEST_CASE("thread contexts reject TLS sizes that would wrap the allocation size") {
+    Kernel kernel(Config{}, HostHooks{});
+    kernel.make_current();
+    KernelState& k = state();
+    CHECK(k.threads.create(0xFFFFFFF8u) == nullptr);
+    CHECK(k.threads.create(kMaxTlsSize + 1) == nullptr);
+    CHECK(k.pool.bytes_in_use() == 0);   // the rejected requests allocated nothing
+    ThreadContext* t = k.threads.create(kMaxTlsSize);
+    CHECK(t != nullptr);
+    k.threads.destroy(t);
+    // A template too big for the 32-bit formula saturates instead of wrapping, so create() still rejects it.
+    TlsTemplate huge;
+    huge.zero_fill = 0xFFFFFFFFu;
+    CHECK(xapi_tls_size(huge) == 0xFFFFFFFFu);
 }

@@ -76,9 +76,11 @@ bool parse(std::span<const uint8_t> file, Image& out, std::string& err);
 // TLS index the XBE startup code computes and stores at Tls::index_address (spec §4). It is negative:
 // -(align16(raw size + zero fill) + 4) / 4, which is -5 for this game (data 0, zero fill 0x0C).
 // Xbox code looks the block up through [fs:[0x04] + index*4] (spec §4), and fs:[0x04] is the fake KPCR's
-// StackBase = &slots[64], so the block pointer must live in slot 64 + index (spec §6.2 step 6).
+// StackBase, which xkrnl sets to the end of the thread's TLS area (TlsData + tls_block_size), so the block
+// pointer is the area's first dword (spec M2 §4.3).
 int32_t tls_index(const Tls& tls);
-// Bytes of per-thread TLS storage: align16(raw size + zero fill) + 4.
+// Bytes of per-thread TLS storage: align16(raw size + zero fill) + 4. xkrnl computes the same size itself
+// (detail::xapi_tls_size) from the template it is given; this one is kept for tests and host-side checks.
 uint32_t tls_block_size(const Tls& tls);
 
 }  // namespace host::xbe

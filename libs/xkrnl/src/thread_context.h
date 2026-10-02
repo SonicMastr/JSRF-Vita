@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 #include "low_pool.h"
@@ -13,6 +14,11 @@ struct KernelState;
 // Host threads also run host code (logging, the crash filter, the trap handler), so every guest thread gets at
 // least this much stack, whatever the guest asked for (spec M2 §4.3; M1 used the same minimum).
 constexpr uint32_t kMinStack = 0x40000;
+
+// Upper bound on one thread's TLS area. A real XBE's is a few dozen bytes; the host rejects XBEs whose TLS block
+// exceeds the same 1 MiB (host/xbe/xbe.cpp kMaxTlsBytes), and guest-chosen sizes (XAPI's TlsDataSize) must not be
+// able to wrap the 32-bit size arithmetic in ThreadManager::create.
+constexpr uint32_t kMaxTlsSize = 0x100000;
 
 // One Xbox thread as the kernel sees it (spec M2 §4.3). The context lives in the low pool, so every address the
 // guest can read out of its fake KPCR is below 2 GB.
@@ -36,8 +42,11 @@ struct ThreadContext {
     uint32_t unique_id = 0;               // ETHREAD.UniqueThread, which is also the Xbox thread id
     EntryPoint host_entry = nullptr;      // the XBE entry point (entry thread only)
 };
+// The "16-byte aligned" claim on ThreadContext::kpcr relies on it being the first member.
+static_assert(offsetof(ThreadContext, kpcr) == 0, "kpcr must be the first member of ThreadContext");
 
 // TLS area size the XBE entry computes for a template (0x00148023): align16(raw size + zero fill) + 4.
+// Saturates at UINT32_MAX instead of wrapping, so an oversized template is rejected by ThreadManager::create.
 uint32_t xapi_tls_size(const TlsTemplate& tls);
 // Fills the fake KPCR and the KTHREAD fields of `t` (spec M2 §4.3 step 1). kthread and tls_data must be set.
 void init_kpcr(ThreadContext& t);
@@ -56,7 +65,7 @@ class ThreadManager {
 public:
     ThreadManager(KernelState& owner, LowPool& pool) : owner_(owner), pool_(pool) {}
     // A context with its fake KPCR filled in (init_kpcr), a zeroed KTHREAD and a zeroed TLS area of tls_size
-    // bytes; nullptr if the pool is full.
+    // bytes; nullptr if the pool is full or tls_size is above kMaxTlsSize.
     ThreadContext* create(uint32_t tls_size);
     void destroy(ThreadContext* t);
 

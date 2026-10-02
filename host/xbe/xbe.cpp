@@ -199,8 +199,8 @@ bool parse(std::span<const uint8_t> f, Image& img, std::string& err) {
         }
         Tls tls{};
         std::memcpy(&tls, t.data(), 24);
-        // The XBE is untrusted: the template is later copied into an allocation sized by
-        // tls_block_size(), so reject anything that would wrap that math or is not file-backed.
+        // The XBE is untrusted: the template is later copied into a TLS area whose size xkrnl computes the same
+        // way as tls_block_size(), so reject anything that would wrap that math or is not file-backed.
         if (tls.raw_end < tls.raw_start) {
             err = "TLS data range is inverted (raw end < raw start)";
             return false;

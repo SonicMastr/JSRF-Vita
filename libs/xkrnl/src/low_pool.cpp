@@ -28,7 +28,9 @@ LowPool::~LowPool() {
 }
 
 void* LowPool::alloc(size_t size) {
-    if (size == 0) return nullptr;
+    // A size above the whole pool can never fit. Checking before rounding also keeps round_up from wrapping to 0
+    // on 32-bit hosts, where a guest-chosen size near 4 GB would otherwise "fit" as an empty block.
+    if (size == 0 || size > capacity_) return nullptr;
     const size_t length = round_up(size, kAlign);
     std::lock_guard<std::mutex> guard(lock_);
     for (auto it = free_.begin(); it != free_.end(); ++it) {

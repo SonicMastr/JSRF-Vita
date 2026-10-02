@@ -13,6 +13,9 @@ namespace {
 // a kernel that has since been destroyed (tests create one kernel per case); a stale pointer is never read.
 thread_local ThreadContext* t_current = nullptr;
 thread_local uint64_t t_current_generation = 0;
+// The install hook of the kernel that bound this thread, kept so unbind can clear the KPCR even when that kernel
+// is no longer the current one.
+thread_local void (*t_install_kpcr)(void*) = nullptr;
 
 // Every pointer stored here comes from the low pool, which is below 2 GB, so it fits the 32-bit Xbox fields.
 uint32_t addr32(const void* p) {
@@ -30,7 +33,9 @@ uint32_t align16(uint32_t v) {
 }  // namespace
 
 uint32_t xapi_tls_size(const TlsTemplate& tls) {
-    return align16(uint32_t(tls.raw.size()) + tls.zero_fill) + 4;
+    const uint64_t data = uint64_t(tls.raw.size()) + tls.zero_fill;
+    const uint64_t size = (data + 15) / 16 * 16 + 4;
+    return size > UINT32_MAX ? UINT32_MAX : uint32_t(size);
 }
 
 void init_kpcr(ThreadContext& t) {
@@ -58,14 +63,13 @@ void init_tls_like_xapi(ThreadContext& t, const TlsTemplate& tls) {
 void bind_current_thread(ThreadContext& t) {
     t_current = &t;
     t_current_generation = t.owner->generation;
-    if (t.owner->hooks.install_kpcr) t.owner->hooks.install_kpcr(t.kpcr);
+    t_install_kpcr = t.owner->hooks.install_kpcr;
+    if (t_install_kpcr) t_install_kpcr(t.kpcr);
 }
 
 void unbind_current_thread() {
-    if (current_thread_or_null()) {
-        KernelState& k = state();
-        if (k.hooks.install_kpcr) k.hooks.install_kpcr(nullptr);
-    }
+    if (t_install_kpcr) t_install_kpcr(nullptr);
+    t_install_kpcr = nullptr;
     t_current = nullptr;
     t_current_generation = 0;
 }
@@ -76,6 +80,7 @@ ThreadContext* current_thread_or_null() {
 }
 
 ThreadContext* ThreadManager::create(uint32_t tls_size) {
+    if (tls_size > kMaxTlsSize) return nullptr;   // also keeps tls_size + 16 below from wrapping
     void* memory = pool_.alloc(sizeof(ThreadContext));
     if (!memory) return nullptr;
     auto* t = new (memory) ThreadContext();
