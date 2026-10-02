@@ -232,4 +232,32 @@ NTSTATUS XBOXAPI NtFsControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTIN
                                  IO_STATUS_BLOCK* IoStatusBlock, ULONG FsControlCode, PVOID InputBuffer,
                                  ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength);
 
+// ---- Time (src/ke_time.cpp) ----
+// Checked in Ghidra (default.xbe), all stdcall:
+//   KeDelayExecutionThread: Sleep (xapi__FUN_00145C28, 0x00145C28) pushes Interval, Alertable, WaitMode (1) and
+//     calls through the thunk at 0x001C3FB0. It builds 0x80000000_00000000 (INT64_MIN) at 0x00145C43 for INFINITE.
+//   KeQuerySystemTime: xapi__FUN_00146F4B (0x00146F4B) and others push one pointer.
+//   KeQueryInterruptTime: no arguments; the caller at 0x001BF771 reads the 64-bit result from EAX and EDX.
+//   KeStallExecutionProcessor: 0x001A1BD5 pushes 0x2710 (10000 microseconds), one argument.
+void XBOXAPI KeQuerySystemTime(LARGE_INTEGER* CurrentTime);
+uint64_t XBOXAPI KeQueryInterruptTime();   // 64-bit result in EDX:EAX
+NTSTATUS XBOXAPI KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, LARGE_INTEGER* Interval);
+void XBOXAPI KeStallExecutionProcessor(ULONG MicroSeconds);
+
+// ---- DPCs and timers (src/ke_timer_dpc.cpp) ----
+// Checked in Ghidra (default.xbe), all stdcall:
+//   KeInitializeDpc: 0x0014B44B pushes DeferredContext (0), DeferredRoutine (0x0014B439), Dpc (0x0027DC80).
+//   KeInsertQueueDpc: 0x001A2665..0x001A2670 pushes SystemArgument2 (0), SystemArgument1 (0), Dpc.
+//   KeRemoveQueueDpc, KeCancelTimer: one pointer (0x001A213F, 0x001A2132).
+//   KeInitializeTimerEx: 0x0014B44B pushes Type (0) and Timer (0x0027DCA0).
+//   KeSetTimer: 0x001A215F pushes four dwords: Dpc, DueTime high ([EAX+0x1C]), DueTime low ([EAX+0x18]), Timer. The
+//     64-bit DueTime is passed by value, so the callee pops 16 bytes (RET 0x10), which is what a stdcall function
+//     taking (KTIMER*, LARGE_INTEGER, KDPC*) does. 0x001BF7E7 pushes the constant -1000000 (100 ms relative).
+void XBOXAPI KeInitializeDpc(KDPC* Dpc, PKDEFERRED_ROUTINE DeferredRoutine, PVOID DeferredContext);
+BOOLEAN XBOXAPI KeInsertQueueDpc(KDPC* Dpc, PVOID SystemArgument1, PVOID SystemArgument2);
+BOOLEAN XBOXAPI KeRemoveQueueDpc(KDPC* Dpc);
+void XBOXAPI KeInitializeTimerEx(KTIMER* Timer, ULONG Type);
+BOOLEAN XBOXAPI KeSetTimer(KTIMER* Timer, LARGE_INTEGER DueTime, KDPC* Dpc);   // DueTime by value: two dwords
+BOOLEAN XBOXAPI KeCancelTimer(KTIMER* Timer);
+
 }  // namespace xkrnl

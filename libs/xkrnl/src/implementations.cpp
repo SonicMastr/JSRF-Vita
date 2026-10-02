@@ -69,6 +69,17 @@ const std::vector<Implementation>& implementations() {
         // Raw disk access (task 8b)
         detail::implementation_entry(196, &NtDeviceIoControlFile),
         detail::implementation_entry(200, &NtFsControlFile),
+        // Time, DPCs, timers (task 9)
+        detail::implementation_entry(97, &KeCancelTimer),
+        detail::implementation_entry(99, &KeDelayExecutionThread),
+        detail::implementation_entry(107, &KeInitializeDpc),
+        detail::implementation_entry(113, &KeInitializeTimerEx),
+        detail::implementation_entry(119, &KeInsertQueueDpc),
+        detail::implementation_entry(125, &KeQueryInterruptTime),
+        detail::implementation_entry(128, &KeQuerySystemTime),
+        detail::implementation_entry(137, &KeRemoveQueueDpc),
+        detail::implementation_entry(149, &KeSetTimer),
+        detail::implementation_entry(151, &KeStallExecutionProcessor),
     };
     return table;
 }

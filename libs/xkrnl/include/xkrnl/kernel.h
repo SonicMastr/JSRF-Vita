@@ -101,6 +101,11 @@ public:
     // threads XAPI creates (spec M2 §4.3), and its host stack is at least detail::kMinStack bytes.
     bool start_entry_thread(EntryPoint entry, uint32_t stack_size, std::string& err);
 
+    // Starts the kernel's service threads: the 1 ms KeTickCount updater and the timer/DPC thread (spec M2 §4.2,
+    // §4.6). The host calls it once before starting the entry thread. Calling it again does nothing. They stop when
+    // the kernel is destroyed.
+    void start_services();
+
     // Blocks until every guest thread has exited or the guest asked to stop (spec M2 §3.1).
     ExitReason wait_for_exit();
 

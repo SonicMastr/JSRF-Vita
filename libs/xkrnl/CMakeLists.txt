@@ -12,6 +12,8 @@ add_library(xkrnl STATIC
   src/kernel.cpp
   src/ke_dispatcher.cpp
   src/ke_irql.cpp
+  src/ke_time.cpp
+  src/ke_timer_dpc.cpp
   src/low_pool.cpp
   src/mm.cpp
   src/ob.cpp

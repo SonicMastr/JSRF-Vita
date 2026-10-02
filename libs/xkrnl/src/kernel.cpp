@@ -86,13 +86,15 @@ ExitReason ExitSignal::wait() {
 
 KernelState::KernelState(Config c, HostHooks h)
     : generation(g_next_generation.fetch_add(1)),
+      boot_ns(xplat_monotonic_ns()),
       config(std::move(c)),
       hooks(h),
       pool(kLowPoolCapacity),
       ob(pool),
       data(pool, ob),
       ns(config),
-      threads(*this, pool) {
+      threads(*this, pool),
+      timers(*this) {
     // Object types whose bodies hold host-side C++ objects need a destroy procedure to run their destructors.
     ob.file_type.destroy = &destroy_file_object;
     ob.symbolic_link_type.destroy = &destroy_link_object;
@@ -164,6 +166,10 @@ Kernel::~Kernel() {
     // Guest threads use the kernel's state until their last instruction in it (ExitSignal::guest_thread_exited), so
     // wait for them before anything is torn down or made non-current (they still call state() and log()).
     state_->exit.wait_until_no_guest_threads();
+    // The service threads call state() and log() too (a DPC raises IRQL), so stop them before this kernel stops being
+    // current. Guest threads are gone by now, so nothing is left that could be waiting for a timer.
+    state_->ticks.stop();
+    state_->timers.stop();
     detail::KernelState* self = state_.get();
     detail::g_current.compare_exchange_strong(self, nullptr);
 }
@@ -195,6 +201,11 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
     // xplat_thread_exit, after which joining is not supported.
     xplat_thread_detach(host_thread);
     return true;
+}
+
+void Kernel::start_services() {
+    state_->ticks.start(*state_);
+    state_->timers.start();
 }
 
 void* Kernel::data_export(uint32_t ordinal) {

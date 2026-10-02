@@ -14,4 +14,9 @@ inline int64_t system_time_100ns() {
     return xplat_utc_ns() / 100 + kUnixEpochIn100ns;
 }
 
+struct KernelState;
+// Interrupt time: 100 ns units since the kernel started, from the monotonic clock (KeQueryInterruptTime). KTIMER due
+// times are kept in these units.
+uint64_t interrupt_time_100ns(const KernelState& k);
+
 }  // namespace xkrnl::detail

@@ -11,10 +11,12 @@
 #include "data_exports.h"
 #include "io_namespace.h"
 #include "ke_dispatcher.h"
+#include "ke_timer_dpc.h"
 #include "low_pool.h"
 #include "mm.h"
 #include "ob.h"
 #include "thread_context.h"
+#include "time_util.h"
 #include "xkrnl/kernel.h"
 
 namespace xkrnl::detail {
@@ -53,6 +55,8 @@ struct KernelState {
 
     // Tells this kernel apart from earlier ones that lived at the same address (see current_thread_or_null).
     const uint64_t generation;
+    // xplat_monotonic_ns() when the kernel was created: interrupt time counts from here (src/ke_time.cpp).
+    const uint64_t boot_ns;
     const Config config;
     const HostHooks hooks;
     // Members are constructed in this order, and everything after the pool allocates from it. The thread manager
@@ -67,6 +71,10 @@ struct KernelState {
     Namespace ns;   // the devices and \?? links (spec M2 §4.5)
     ExitSignal exit;
     ThreadManager threads;
+    // Service threads (Kernel::start_services). Declared after `threads` so they are destroyed (stopped) first:
+    // the timer/DPC thread uses a thread context.
+    TimerQueue timers;
+    TickCounter ticks;
     // (function, value) pairs warn_once has already logged.
     std::mutex warned_lock;
     std::set<std::pair<std::string, uint32_t>> warned;

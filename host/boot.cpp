@@ -196,6 +196,8 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // (spec M2 §3.1): every guest thread has exited, or the guest asked to return to the firmware or shut down. A
     // trap or a crash ends the process directly instead.
     const auto entry = reinterpret_cast<xkrnl::EntryPoint>(uintptr_t(img.entry_point));
+    // The tick thread and the timer/DPC thread must run before any guest code reads KeTickCount or sets a timer.
+    rt.kernel().start_services();
     if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
     const xkrnl::ExitReason reason = rt.kernel().wait_for_exit();
     log::write(log::Level::Info, "guest stopped: %s", xkrnl::describe(reason));
