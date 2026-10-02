@@ -21,21 +21,36 @@ void insert_locked(std::deque<KDPC*>& queue, KDPC& dpc, PVOID argument1, PVOID a
     queue.push_back(&dpc);
 }
 
-// KeSetTimer's due time in interrupt-time units: negative is relative, positive is absolute system time. Anything
-// that does not fit in 64 bits becomes kTimerNever instead of wrapping around to "already due".
+// KeSetTimer's due time in interrupt-time units: negative is relative, positive is absolute system time. (XAPI's
+// infinite sleep, INT64_MIN at 0x00145C43, does not come through here: it goes to KeDelayExecutionThread.)
+//
+// The distance from now is computed as an unsigned magnitude, because -due overflows for INT64_MIN. That magnitude
+// is at most 2^63 (100 ns units, about 29000 years) and `now` is far below 2^63, so the sum cannot wrap around to
+// "already due": an extreme due time is just a very distant one.
 uint64_t due_interrupt_time(const KernelState& k, int64_t due) {
     const uint64_t now = interrupt_time_100ns(k);
     uint64_t ticks;   // how far from now, in 100 ns
     if (due < 0) {
-        // The magnitude is computed unsigned: -due overflows for INT64_MIN, which is what XAPI's SleepEx builds for
-        // INFINITE (0x8000000000000000, at 0x00145C43).
         ticks = uint64_t(0) - uint64_t(due);
     } else {
         const int64_t remaining = due - system_time_100ns();
         if (remaining <= 0) return now;
         ticks = uint64_t(remaining);
     }
-    return ticks > kTimerNever - now ? kTimerNever : now + ticks;
+    return now + ticks;
+}
+
+// Removes `entry` from `container`, which must hold it. A stale Inserted flag (the guest re-initialized or copied an
+// object while it was queued, which is a guest bug) would otherwise make erase(end()) undefined behavior.
+template <typename Container, typename Entry>
+void erase_entry(Container& container, Entry* entry, const char* what) {
+    auto it = std::find(container.begin(), container.end(), entry);
+    if (it == container.end()) {
+        std::fprintf(stderr, "xkrnl: a %s is marked queued but is not in the queue (re-initialized while queued?)\n",
+                     what);
+        std::abort();
+    }
+    container.erase(it);
 }
 
 }  // namespace
@@ -59,6 +74,11 @@ void TimerQueue::start() {
     stop_ = false;
     xplat_mutex_unlock(lock_);
     thread_ = xplat_thread_create(&TimerQueue::run, this, 0, "xbox timers and DPCs");
+    if (!thread_) {
+        // Without it no timer expires and no DPC runs, and the guest would hang with nothing in the log.
+        std::fprintf(stderr, "xkrnl: cannot create the timer/DPC thread\n");
+        std::abort();
+    }
 }
 
 void TimerQueue::stop() {
@@ -91,7 +111,7 @@ BOOLEAN TimerQueue::cancel_timer(KTIMER& timer) {
     xplat_mutex_lock(lock_);
     const BOOLEAN was_armed = timer.Header.Inserted;
     if (was_armed) {
-        timers_.erase(std::find(timers_.begin(), timers_.end(), &timer));
+        erase_entry(timers_, &timer, "KTIMER");
         timer.Header.Inserted = FALSE;
     }
     xplat_mutex_unlock(lock_);
@@ -113,7 +133,7 @@ BOOLEAN TimerQueue::remove_dpc(KDPC& dpc) {
     xplat_mutex_lock(lock_);
     const bool queued = dpc.Inserted;
     if (queued) {
-        dpcs_.erase(std::find(dpcs_.begin(), dpcs_.end(), &dpc));
+        erase_entry(dpcs_, &dpc, "KDPC");
         dpc.Inserted = FALSE;
     }
     xplat_mutex_unlock(lock_);
@@ -131,22 +151,44 @@ void TimerQueue::expire_due_timers(uint64_t now) {
         timer.Header.Inserted = FALSE;
         k_.dispatcher.signal(timer.Header);
         if (timer.Dpc && !timer.Dpc->Inserted) {
-            // Like the Xbox kernel, the DPC gets the due time as its two system arguments (low part, high part).
-            insert_locked(dpcs_, *timer.Dpc, reinterpret_cast<PVOID>(uintptr_t(uint32_t(timer.DueTime))),
-                          reinterpret_cast<PVOID>(uintptr_t(uint32_t(timer.DueTime >> 32))));
+            // The timer's DPC gets the system time at expiry as SystemArgument1 (low dword) and SystemArgument2
+            // (high dword), as NT's KiTimerListExpire does (WRK ntos/ke/dpcsup.c). JSRF's only native timer DPC,
+            // 0x0014B439, ignores them (it reads no stack argument before its RET 0x10).
+            const uint64_t system_now = uint64_t(system_time_100ns());
+            insert_locked(dpcs_, *timer.Dpc, reinterpret_cast<PVOID>(uintptr_t(uint32_t(system_now))),
+                          reinterpret_cast<PVOID>(uintptr_t(uint32_t(system_now >> 32))));
         }
     }
 }
 
+bool TimerQueue::take_next_dpc(DpcCall& call) {
+    xplat_mutex_lock(lock_);
+    const bool found = !dpcs_.empty();
+    if (found) {
+        KDPC* dpc = dpcs_.front();
+        dpcs_.pop_front();
+        // Off the queue exactly when it is taken, so KeRemoveQueueDpc and KeInsertQueueDpc see the truth for every
+        // DPC still waiting, and the routine can queue itself again. The fields are copied here, under the lock,
+        // because another thread may insert the DPC again (rewriting its arguments) as soon as Inserted is clear.
+        dpc->Inserted = FALSE;
+        call = {dpc, dpc->DeferredRoutine, dpc->DeferredContext, dpc->SystemArgument1, dpc->SystemArgument2};
+    }
+    xplat_mutex_unlock(lock_);
+    return found;
+}
+
 void TimerQueue::run_queued_dpcs(ThreadContext& self) {
-    // DISPATCH_LEVEL first (this waits for any other thread at DISPATCH_LEVEL), then take the queue.
+    // DISPATCH_LEVEL first (this waits for any other thread at DISPATCH_LEVEL), then take DPCs one at a time. Only
+    // as many as were queued when this round started: a DPC that queues itself again runs in the next round, after
+    // the dispatch lock has been let go, so it cannot keep other threads out of DISPATCH_LEVEL forever.
     raise_irql(self, DISPATCH_LEVEL);
     xplat_mutex_lock(lock_);
-    std::deque<KDPC*> ready;
-    ready.swap(dpcs_);
-    for (KDPC* dpc : ready) dpc->Inserted = FALSE;   // off the queue before it runs, so it can queue itself again
+    size_t remaining_in_round = dpcs_.size();
     xplat_mutex_unlock(lock_);
-    for (KDPC* dpc : ready) dpc->DeferredRoutine(dpc, dpc->DeferredContext, dpc->SystemArgument1, dpc->SystemArgument2);
+    DpcCall call;
+    while (remaining_in_round-- > 0 && take_next_dpc(call)) {
+        call.routine(call.dpc, call.context, call.argument1, call.argument2);
+    }
     lower_irql(self, PASSIVE_LEVEL);
 }
 
@@ -172,7 +214,7 @@ int TimerQueue::run(void* arg) {
         if (q->timers_.empty()) {
             xplat_cond_wait(q->changed_, q->lock_);
         } else {
-            uint64_t next = kTimerNever;
+            uint64_t next = kNoDueTime;
             for (const KTIMER* t : q->timers_) next = std::min<uint64_t>(next, t->DueTime);
             // `next` is in the future (expire_due_timers took everything due). Capped so the conversion to
             // nanoseconds cannot overflow; a timer that far off just wakes the thread early to look again.
