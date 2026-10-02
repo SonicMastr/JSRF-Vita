@@ -78,12 +78,18 @@ TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs")
     const fs::path golden = fs::path(JSRF_SOURCE_DIR) / "tests" / "golden" / "boot_frontier.txt";
     const std::string expected = fs::exists(golden) ? trim(read_all(golden)) : std::string();
     const fs::path log = unique_temp_path("jsrf_boot").replace_extension(".log");
+    // Every run gets a fresh, empty --userdata: the guest keeps its cache-partition table in userdata/partition0.bin
+    // and formats a partition only when the table has no entry for the title, so a reused folder would make runs after
+    // the first differ from the first (Task 8b).
+    const fs::path userdata = unique_temp_path("jsrf_boot_userdata");
     for (int i = 0; i < 5; ++i) {
         std::error_code ec;
         fs::remove(log, ec);   // error_code overload: a locked log fails the CHECK instead of throwing
         CHECK_MESSAGE(!ec, "cannot remove ", log.string(), ": ", ec.message());
+        fs::remove_all(userdata, ec);
+        CHECK_MESSAGE(!ec, "cannot remove ", userdata.string(), ": ", ec.message());
         const DWORD code = run(L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
-                               L"\" --log \"" + log.wstring() + L"\"");
+                               L"\" --userdata \"" + userdata.wstring() + L"\" --log \"" + log.wstring() + L"\"");
         const std::string text = read_all(log);
         const std::string line = first_trap_line(text);
         INFO("run ", i, ", exit code ", code, ", log:\n", text);
@@ -94,6 +100,7 @@ TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs")
     }
     std::error_code ec;
     fs::remove(log, ec);
+    fs::remove_all(userdata, ec);
 }
 
 TEST_CASE("boot: jsrf.exe refuses to run when a patch site does not match symbols/ (spec §12.2 acceptance)") {

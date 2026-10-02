@@ -146,6 +146,12 @@ NTSTATUS XBOXAPI NtSetInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStat
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
     std::lock_guard<std::mutex> guard(f->lock);
+    // A raw volume stands for a whole device: its host folder or disk file must not be deleted, renamed or resized
+    // through a handle to it.
+    if (f->raw_volume && (FileInformationClass == FileDispositionInformation ||
+                          FileInformationClass == FileRenameInformation ||
+                          FileInformationClass == FileEndOfFileInformation))
+        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
     NTSTATUS status = STATUS_SUCCESS;
     switch (FileInformationClass) {
         case FilePositionInformation:

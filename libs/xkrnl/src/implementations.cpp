@@ -66,6 +66,9 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(219, &NtReadFile),
         detail::implementation_entry(226, &NtSetInformationFile),
         detail::implementation_entry(236, &NtWriteFile),
+        // Raw disk access (task 8b)
+        detail::implementation_entry(196, &NtDeviceIoControlFile),
+        detail::implementation_entry(200, &NtFsControlFile),
     };
     return table;
 }

@@ -215,4 +215,21 @@ NTSTATUS XBOXAPI NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PIO_APC_R
                                       IO_STATUS_BLOCK* IoStatusBlock, PVOID FileInformation, ULONG Length,
                                       ULONG FileInformationClass, OBJECT_STRING* FileMask, BOOLEAN RestartScan);
 
+// ---- Raw disk access (src/io_raw.cpp) ----
+// Checked in Ghidra (default.xbe), both stdcall with ten arguments, from the cache-partition format
+// xapi__FUN_0014AF17 (0x0014AF17), called by XMountUtilityDrive (0x00146766):
+//   NtDeviceIoControlFile: the call through ESI at 0x0014AF7A pushes OutputBufferLength 0x18, OutputBuffer
+//     (&geometry), InputBufferLength 0, InputBuffer 0, IoControlCode 0x70000, &IoStatusBlock, ApcContext 0,
+//     ApcRoutine 0, Event 0, FileHandle. At 0x0014AFB6 the same call has code 0x74004 and a 0x20-byte
+//     output. DISK_GEOMETRY.BytesPerSector is read at +0x14 (0x0014AF91) and PARTITION_INFORMATION.PartitionLength at
+//     +8 (0x0014AFFA).
+//   NtFsControlFile: 0x0014B20A pushes four zeros (OutputBuffer, OutputBufferLength, InputBuffer,
+//     InputBufferLength), code 0x90020 (FSCTL_DISMOUNT_VOLUME), &IoStatusBlock, three zeros and the handle.
+NTSTATUS XBOXAPI NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
+                                       IO_STATUS_BLOCK* IoStatusBlock, ULONG IoControlCode, PVOID InputBuffer,
+                                       ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength);
+NTSTATUS XBOXAPI NtFsControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
+                                 IO_STATUS_BLOCK* IoStatusBlock, ULONG FsControlCode, PVOID InputBuffer,
+                                 ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength);
+
 }  // namespace xkrnl

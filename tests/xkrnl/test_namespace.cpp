@@ -88,6 +88,30 @@ TEST_CASE("name components that could leave the device's folder or reach a host 
     }
 }
 
+TEST_CASE("a device name with no trailing backslash is the raw volume; with one, its root directory (Task 8b)") {
+    KernelFixture f;
+    XString z("\\??\\Z:"), cache("\\Device\\Harddisk0\\Partition3");
+    REQUIRE(IoCreateSymbolicLink(z.get(), cache.get()) == STATUS_SUCCESS);
+    detail::Namespace& ns = detail::state().ns;
+    detail::ResolvedPath r;
+    for (const char* raw : {"\\Device\\Harddisk0\\Partition3", "\\device\\harddisk0\\PARTITION3", "\\??\\Z:",
+                            "\\Device\\CdRom0"}) {
+        REQUIRE_MESSAGE(ns.resolve(raw, r) == STATUS_SUCCESS, raw);
+        CHECK_MESSAGE(r.raw_volume, raw);
+        CHECK_MESSAGE(r.relative.empty(), raw);
+    }
+    for (const char* directory : {"\\Device\\Harddisk0\\Partition3\\", "\\??\\Z:\\", "\\Device\\Harddisk0\\Partition3\\x"}) {
+        REQUIRE_MESSAGE(ns.resolve(directory, r) == STATUS_SUCCESS, directory);
+        CHECK_MESSAGE(!r.raw_volume, directory);
+    }
+    // Partition 0 is the whole disk: raw access only.
+    REQUIRE(ns.resolve("\\Device\\Harddisk0\\Partition0", r) == STATUS_SUCCESS);
+    CHECK(r.raw_volume);
+    CHECK(r.device->raw_only);
+    CHECK(ns.resolve("\\Device\\Harddisk0\\Partition0\\", r) == STATUS_OBJECT_PATH_NOT_FOUND);
+    CHECK(ns.resolve("\\Device\\Harddisk0\\Partition0\\x", r) == STATUS_OBJECT_PATH_NOT_FOUND);
+}
+
 TEST_CASE("a device whose host folder is not configured is not mapped") {
     Config none;   // data_dir and userdata_dir are empty
     detail::Namespace nothing(none);

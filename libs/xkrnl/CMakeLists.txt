@@ -8,6 +8,7 @@ add_library(xkrnl STATIC
   src/io_file.cpp
   src/io_info.cpp
   src/io_namespace.cpp
+  src/io_raw.cpp
   src/kernel.cpp
   src/ke_dispatcher.cpp
   src/ke_irql.cpp

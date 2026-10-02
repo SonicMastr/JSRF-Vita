@@ -238,6 +238,31 @@ struct FILE_FS_FULL_SIZE_INFORMATION {
     ULONG SectorsPerAllocationUnit, BytesPerSector;
 };
 
+// ---- Disk IOCTL output (NtDeviceIoControlFile) ----
+
+// DISK_GEOMETRY, the output of IOCTL_DISK_GET_DRIVE_GEOMETRY. xapi__FUN_0014AF17 (0x0014AF17) passes a 0x18-byte
+// buffer and reads BytesPerSector at +0x14.
+struct DISK_GEOMETRY {
+    LARGE_INTEGER Cylinders;
+    ULONG MediaType;   // MEDIA_TYPE: FixedMedia (12) for a hard disk
+    ULONG TracksPerCylinder;
+    ULONG SectorsPerTrack;
+    ULONG BytesPerSector;
+};
+
+// PARTITION_INFORMATION, the output of IOCTL_DISK_GET_PARTITION_INFO. xapi__FUN_0014AF17 passes a 0x20-byte buffer
+// and reads PartitionLength (a LARGE_INTEGER at +8).
+struct PARTITION_INFORMATION {
+    LARGE_INTEGER StartingOffset;
+    LARGE_INTEGER PartitionLength;
+    ULONG HiddenSectors;
+    ULONG PartitionNumber;
+    UCHAR PartitionType;
+    BOOLEAN BootIndicator;
+    BOOLEAN RecognizedPartition;
+    BOOLEAN RewritePartition;
+};
+
 #if XKRNL_XBOX_LAYOUT
 static_assert(sizeof(LARGE_INTEGER) == 8 && alignof(LARGE_INTEGER) == 8, "LARGE_INTEGER");
 static_assert(sizeof(LIST_ENTRY) == 8, "LIST_ENTRY");
@@ -275,6 +300,9 @@ static_assert(offsetof(FILE_DIRECTORY_INFORMATION, FileAttributes) == 0x38 &&
                   offsetof(FILE_DIRECTORY_INFORMATION, FileName) == 0x40, "FILE_DIRECTORY_INFORMATION");
 static_assert(sizeof(FILE_FS_SIZE_INFORMATION) == 24, "FILE_FS_SIZE_INFORMATION");
 static_assert(sizeof(FILE_FS_FULL_SIZE_INFORMATION) == 32, "FILE_FS_FULL_SIZE_INFORMATION");
+static_assert(sizeof(DISK_GEOMETRY) == 0x18 && offsetof(DISK_GEOMETRY, BytesPerSector) == 0x14, "DISK_GEOMETRY");
+static_assert(sizeof(PARTITION_INFORMATION) == 0x20 && offsetof(PARTITION_INFORMATION, PartitionLength) == 8 &&
+                  offsetof(PARTITION_INFORMATION, PartitionType) == 0x18, "PARTITION_INFORMATION");
 #endif
 
 }  // namespace xkrnl

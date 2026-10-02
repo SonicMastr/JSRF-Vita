@@ -191,7 +191,7 @@ TEST_CASE("synchronous I/O signals the event and queues the completion routine (
 TEST_CASE("NtQueryVolumeInformationFile reports each device's size") {
     KernelFixture f;
     link_drives();
-    XPath cache("\\Device\\Harddisk0\\Partition3");
+    XPath cache("\\Device\\Harddisk0\\Partition3\\");   // the trailing '\\' makes it the root directory
     HANDLE h = nullptr;
     IO_STATUS_BLOCK iosb{};
     REQUIRE(NtOpenFile(&h, GENERIC_READ, cache.get(), &iosb, 0, FILE_DIRECTORY_FILE) == STATUS_SUCCESS);
@@ -208,6 +208,53 @@ TEST_CASE("NtQueryVolumeInformationFile reports each device's size") {
     CHECK(NtQueryVolumeInformationFile(h, &iosb, &size, sizeof size, 1 /* FileFsVolumeInformation */) ==
           STATUS_NOT_IMPLEMENTED);
     NtClose(h);
+}
+
+TEST_CASE("FILE_OPEN_FOR_FREE_SPACE_QUERY is accepted: GetDiskFreeSpaceEx's open (0x001464AD, 0x0014A900, 0x001468ED)") {
+    KernelFixture f;
+    link_drives();
+    // XAPI opens "D:\\" with RootDirectory (HANDLE)-3, access 0x100001, share 3, options 0x800021 (DIRECTORY_FILE |
+    // SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_FREE_SPACE_QUERY), then asks for FileFsSizeInformation (0x0014646E).
+    XString name("D:\\");
+    OBJECT_ATTRIBUTES attributes{dos_devices_directory(), name.get(), OBJ_CASE_INSENSITIVE};
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtOpenFile(&h, SYNCHRONIZE | FILE_READ_DATA, &attributes, &iosb, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       0x00800021) == STATUS_SUCCESS);
+    FILE_FS_SIZE_INFORMATION size{};
+    REQUIRE(NtQueryVolumeInformationFile(h, &iosb, &size, sizeof size, FileFsSizeInformation) == STATUS_SUCCESS);
+    CHECK(size.TotalAllocationUnits.QuadPart > 0);
+    NtClose(h);
+}
+
+TEST_CASE("a RootDirectory handle that is not a file is refused with a type mismatch") {
+    KernelFixture f;
+    link_drives();
+    HANDLE event = nullptr, h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtCreateEvent(&event, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
+    XString name("x");
+    OBJECT_ATTRIBUTES under_event{event, name.get(), OBJ_CASE_INSENSITIVE};
+    CHECK(NtOpenFile(&h, GENERIC_READ, &under_event, &iosb, 0, 0) == STATUS_OBJECT_TYPE_MISMATCH);
+    NtClose(event);
+}
+
+TEST_CASE("a refused open still logs the Xbox path that was asked for") {
+    {
+        std::lock_guard<std::mutex> guard(g_log_lock);
+        g_log.clear();
+    }
+    KernelFixture f(HostHooks{nullptr, &capture_log});
+    link_drives();
+    XPath p("\\??\\D:\\o.bin");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    CHECK(NtOpenFile(&h, GENERIC_READ, p.get(), &iosb, 0, 0x100) == STATUS_NOT_IMPLEMENTED);
+    std::lock_guard<std::mutex> guard(g_log_lock);
+    int lines = 0;
+    for (const std::string& line : g_log)
+        lines += line.rfind("NtOpenFile \"\\??\\D:\\o.bin\" -> \"", 0) == 0 && line.find(": 0xC0000002") != std::string::npos;
+    CHECK(lines == 1);
 }
 
 TEST_CASE("XAPI names files relative to the DOS devices directory, RootDirectory (HANDLE)-3 (0x001455A3)") {

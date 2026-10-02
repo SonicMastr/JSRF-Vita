@@ -17,8 +17,10 @@ namespace {
 
 constexpr int kMaxLinkDepth = 8;
 
-// Plausible sizes (spec M2 §4.5): a dual-layer DVD, a retail-sized partition 1, and 64 MB cache partitions.
+// Plausible sizes (spec M2 §4.5): a dual-layer DVD, an 8 GB retail disk, a retail-sized partition 1, and 64 MB
+// cache partitions.
 constexpr uint64_t kDiscBytes = 7'825'162'240;
+constexpr uint64_t kDiskBytes = 8ull << 30;
 constexpr uint64_t kPartition1Bytes = 4'882'432'000;
 constexpr uint64_t kCachePartitionBytes = 64ull << 20;
 
@@ -89,14 +91,18 @@ Namespace::Namespace(const Config& config) {
     // "/" (the drive root), which the guest must never reach.
     if (!config.data_dir.empty()) devices_.push_back({"\\Device\\CdRom0", config.data_dir, true, kDiscBytes, 0});
     if (config.userdata_dir.empty()) return;
+    // The whole disk, a raw device only: XapiSelectCachePartition (0x00146562) keeps the cache-partition table at
+    // offset 0x800 of it. Its bytes live in one host file.
+    devices_.push_back({"\\Device\\Harddisk0\\Partition0", config.userdata_dir + "/partition0.bin", false,
+                        kDiskBytes, 0, 0, /*raw_only=*/true});
     devices_.push_back({"\\Device\\Harddisk0\\Partition1", config.userdata_dir + "/hdd", false, kPartition1Bytes,
-                        kPartition1Bytes / 2});
+                        kPartition1Bytes / 2, 1});
     // Partitions 3-5 are the cache partitions (HalDiskCachePartitionCount = 3). Partition 2, the Xbox system
     // partition, is not mapped (ruling R6).
     for (int n = 3; n <= 5; ++n) {
         devices_.push_back({"\\Device\\Harddisk0\\Partition" + std::to_string(n),
                             config.userdata_dir + "/cache/" + std::to_string(n), false, kCachePartitionBytes,
-                            kCachePartitionBytes});
+                            kCachePartitionBytes, uint32_t(n)});
     }
 }
 
@@ -137,9 +143,13 @@ NTSTATUS Namespace::resolve(const std::string& xbox_path, ResolvedPath& out) con
         for (const Device& d : devices_) {
             const std::string name = lower_case(d.name);
             if (!has_component_prefix(low, name)) continue;
+            // What follows the device name decides raw or directory: nothing at all is the raw volume.
+            const std::string rest = path.substr(name.size());
             std::string relative;
-            if (!normalize(path.substr(name.size()), relative)) return STATUS_OBJECT_NAME_INVALID;
-            out = ResolvedPath{&d, relative};
+            if (!normalize(rest, relative)) return STATUS_OBJECT_NAME_INVALID;
+            const bool raw = rest.empty();
+            if (d.raw_only && !raw) return STATUS_OBJECT_PATH_NOT_FOUND;   // the whole disk has no file system
+            out = ResolvedPath{&d, relative, raw};
             return STATUS_SUCCESS;
         }
         return STATUS_OBJECT_PATH_NOT_FOUND;

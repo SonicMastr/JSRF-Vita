@@ -15,14 +15,22 @@ struct Device {
     std::string name;        // "\Device\CdRom0"; compared without regard to case
     std::string host_root;   // UTF-8 host folder, '/' separators, no trailing '/'
     bool read_only = false;
-    uint64_t total_bytes = 0;   // what NtQueryVolumeInformationFile reports
+    uint64_t total_bytes = 0;   // what NtQueryVolumeInformationFile and the disk IOCTLs report
     uint64_t free_bytes = 0;
+    uint32_t partition_number = 0;   // N of "Partition<N>"; 0 for the disc and the whole disk
+    // The whole disk (Partition0) has no file system: only the raw device can be opened, and host_root is the host
+    // file that holds its bytes rather than a folder.
+    bool raw_only = false;
 };
 
 // Where an Xbox path ends up: a device and the path below it.
 struct ResolvedPath {
     const Device* device = nullptr;
     std::string relative;    // '\' separators, no leading or trailing '\'; empty for the device root
+    // The path names the device itself, with nothing after it, not even a trailing '\': the raw volume that disk
+    // tools open (xapi__FUN_0014AF17 opens "\Device\Harddisk0\Partition3"). With a trailing '\' the same device
+    // is its root directory (xapi__FUN_0014A8D0 opens "\Device\Harddisk0\Partition3\").
+    bool raw_volume = false;
 };
 
 // FATX allocation unit: 32 sectors of 512 bytes.

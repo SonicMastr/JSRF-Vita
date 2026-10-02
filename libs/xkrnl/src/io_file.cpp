@@ -4,6 +4,7 @@
 #include <new>
 
 #include "io_constants.h"
+#include "io_raw.h"
 #include "kernel_state.h"
 #include "time_util.h"
 #include "xkrnl/functions.h"
@@ -12,19 +13,6 @@
 namespace xkrnl {
 namespace detail {
 namespace {
-
-// Rights that change the file's contents. Only these need the host file opened for writing, which on Windows
-// excludes every other opener (xplat_file_open's sharing notes).
-bool wants_data_write(ACCESS_MASK access) {
-    return (access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA)) != 0;
-}
-
-// Rights that change anything about the file or its directory entry. A read-only device refuses all of them, but
-// DELETE, FILE_WRITE_ATTRIBUTES and FILE_WRITE_EA alone (XAPI's DeleteFile 0x00145D84 asks for DELETE, 0x10000;
-// SetFileAttributes 0x00145CDE for 0x100100) only need a shared read handle on the host.
-bool wants_any_write(ACCESS_MASK access) {
-    return wants_data_write(access) || (access & (DELETE | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA)) != 0;
-}
 
 bool parent_exists(const std::string& host_path) {
     const size_t slash = host_path.find_last_of("/\\");
@@ -37,6 +25,7 @@ bool parent_exists(const std::string& host_path) {
 // `f` and the IO_STATUS_BLOCK Information value.
 NTSTATUS open_on_host(FileObject& f, ACCESS_MASK access, ULONG disposition, ULONG options, ULONG_PTR& information) {
     if (disposition > FILE_OVERWRITE_IF) return STATUS_INVALID_PARAMETER;
+    if (f.raw_volume) return open_raw_volume(f, access, disposition, options, information);
     const Device& device = *f.device;
     // A hard-disk folder is made on first use, so a fresh userdata folder works.
     if (!device.read_only) xplat_mkdir(device.host_root.c_str());
@@ -96,6 +85,7 @@ NTSTATUS open_object(KernelState& k, const ResolvedPath& where, ACCESS_MASK acce
     if (!body) return STATUS_INSUFFICIENT_RESOURCES;
     auto* f = new (body) FileObject();
     f->device = where.device;
+    f->raw_volume = where.raw_volume;
     f->xbox_path = k.ns.xbox_path(where);
     f->host_path = host = k.ns.host_path(where);
     NTSTATUS status = open_on_host(*f, access, disposition, options, information);
@@ -118,12 +108,13 @@ NTSTATUS create_file(const char* function, HANDLE* handle, ACCESS_MASK access, O
     std::string host = "(not resolved)";
     ULONG_PTR information = 0;
     NTSTATUS status = STATUS_SUCCESS;
+    // The name first, so that even a refused open is logged with the path that was asked for.
+    status = object_path(k, attributes, requested);
     const ULONG unsupported = options & ~kSupportedCreateOptions;
-    if (unsupported) {
+    if (nt_success(status) && unsupported) {
         warn_once(function, unsupported, "unsupported CreateOptions bits; returning STATUS_NOT_IMPLEMENTED");
         status = STATUS_NOT_IMPLEMENTED;
     }
-    if (nt_success(status)) status = object_path(k, attributes, requested);
     if (nt_success(status)) status = k.ns.resolve(requested, where);
     if (nt_success(status)) status = open_object(k, where, access, disposition, options, handle, host, information);
     // One line per open (spec M2 §4.5): Xbox path as given, host path, status.
@@ -133,8 +124,9 @@ NTSTATUS create_file(const char* function, HANDLE* handle, ACCESS_MASK access, O
     return status;
 }
 
-// Where a read or write starts: the explicit ByteOffset, the file position (no offset, or the "use the file
-// position" value), or for a write the end of the file. Any other negative offset is invalid.
+}  // namespace
+
+// Where a read or write starts: see io_file.h.
 NTSTATUS choose_offset(const FileObject& f, const LARGE_INTEGER* given, bool for_write, uint64_t& offset) {
     if (!given || given->QuadPart == kUseFilePointerPosition) {
         offset = f.position;
@@ -151,7 +143,24 @@ NTSTATUS choose_offset(const FileObject& f, const LARGE_INTEGER* given, bool for
     return STATUS_SUCCESS;
 }
 
-}  // namespace
+// Only data-write rights need the host file opened for writing. DELETE, FILE_WRITE_ATTRIBUTES and FILE_WRITE_EA
+// alone (XAPI's DeleteFile 0x00145D84 asks for DELETE, 0x10000; SetFileAttributes 0x00145CDE for 0x100100) only
+// need a shared read handle on the host.
+bool wants_data_write(ACCESS_MASK access) {
+    return (access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA)) != 0;
+}
+
+bool wants_any_write(ACCESS_MASK access) {
+    return wants_data_write(access) || (access & (DELETE | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA)) != 0;
+}
+
+void note_first_read(FileObject& f, int64_t bytes, uint64_t offset) {
+    if (bytes <= 0 || f.first_read_logged) return;
+    // One line per file object: it shows which files the game reads (spec M2 §4.5) without flooding the log.
+    f.first_read_logged = true;
+    log(LogLevel::Info, "NtReadFile \"%s\": first read of %lld bytes at offset %llu", f.xbox_path.c_str(),
+        static_cast<long long>(bytes), static_cast<unsigned long long>(offset));
+}
 
 void destroy_file_object(void* body) {
     auto* f = static_cast<FileObject*>(body);
@@ -243,6 +252,8 @@ NTSTATUS XBOXAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE Apc
     if (!f) return f.status();
     if (f->directory) return STATUS_INVALID_DEVICE_REQUEST;
     std::lock_guard<std::mutex> guard(f->lock);
+    if (f->raw_volume)
+        return detail::raw_read(k, *f, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset);
     if (!f->file) return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_FILE_CLOSED, 0);
     uint64_t offset = 0;
     NTSTATUS status = detail::choose_offset(*f, ByteOffset, /*for_write=*/false, offset);
@@ -256,12 +267,7 @@ NTSTATUS XBOXAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE Apc
     } else {
         information = ULONG_PTR(n);
         f->position = offset + uint64_t(n);
-        if (n > 0 && !f->first_read_logged) {
-            // One line per file: the evidence for spec M2 §1 exit criterion 2 without flooding the log.
-            f->first_read_logged = true;
-            detail::log(LogLevel::Info, "NtReadFile \"%s\": first read of %lld bytes at offset %llu",
-                        f->xbox_path.c_str(), static_cast<long long>(n), static_cast<unsigned long long>(offset));
-        }
+        detail::note_first_read(*f, n, offset);
     }
     return detail::complete_io(k, Event, ApcRoutine, ApcContext, IoStatusBlock, status, information);
 }
@@ -277,6 +283,8 @@ NTSTATUS XBOXAPI NtWriteFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE Ap
         return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, refused, 0);
     }
     std::lock_guard<std::mutex> guard(f->lock);
+    if (f->raw_volume)
+        return detail::raw_write(k, *f, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset);
     if (!f->file) return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_FILE_CLOSED, 0);
     uint64_t offset = 0;
     NTSTATUS status = detail::choose_offset(*f, ByteOffset, /*for_write=*/true, offset);
