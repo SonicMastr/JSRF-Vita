@@ -118,6 +118,33 @@ TEST_CASE("xplat condition variables wake a waiter and time out") {
     xplat_mutex_destroy(s.m);
 }
 
+TEST_CASE("xplat_cond_wait_timeout_ns with a huge timeout waits for the signal instead of timing out at once") {
+    // 2^64 - 1 ns plus the rounding in the millisecond conversion used to wrap around to a zero-length wait.
+    struct Shared { xplat_mutex* m; xplat_cond* c; bool ready; bool timed_out; } s{xplat_mutex_create(), xplat_cond_create(), false, false};
+    xplat_thread* t = xplat_thread_create([](void* p) -> int {
+        auto* s = static_cast<Shared*>(p);
+        xplat_mutex_lock(s->m);
+        while (!s->ready) {
+            if (xplat_cond_wait_timeout_ns(s->c, s->m, UINT64_MAX) == 0) {
+                s->timed_out = true;
+                break;
+            }
+        }
+        xplat_mutex_unlock(s->m);
+        return 0;
+    }, &s, 0, "huge_wait");
+    REQUIRE(t != nullptr);
+    xplat_sleep_ns(20'000'000);
+    xplat_mutex_lock(s.m);
+    s.ready = true;
+    xplat_cond_signal(s.c);
+    xplat_mutex_unlock(s.m);
+    xplat_thread_join(t);
+    CHECK_FALSE(s.timed_out);
+    xplat_cond_destroy(s.c);
+    xplat_mutex_destroy(s.m);
+}
+
 TEST_CASE("xplat time is monotonic and UTC is after 2020") {
     const uint64_t a = xplat_monotonic_ns();
     xplat_sleep_ns(2'000'000);
@@ -125,6 +152,30 @@ TEST_CASE("xplat time is monotonic and UTC is after 2020") {
     CHECK(b - a >= 1'500'000);
     CHECK(xplat_utc_ns() > int64_t(1577836800) * 1'000'000'000);   // 2020-01-01T00:00:00Z
     xplat_yield();
+}
+
+TEST_CASE("xplat_sleep_ns sleeps long enough, 0 returns at once, and huge values really sleep") {
+    // A sleep longer than the precise tail, so the coarse and the precise parts are both used.
+    const uint64_t before = xplat_monotonic_ns();
+    xplat_sleep_ns(30'000'000);
+    CHECK(xplat_monotonic_ns() - before >= 29'000'000);
+
+    const uint64_t zero_before = xplat_monotonic_ns();
+    xplat_sleep_ns(0);
+    CHECK(xplat_monotonic_ns() - zero_before < 20'000'000);
+
+    // UINT64_MAX used to wrap to a zero-length sleep. The sleeper below never wakes up in this test: it is a
+    // detached thread that the process takes down on exit.
+    static std::atomic<bool> woke_up{false};
+    xplat_thread* t = xplat_thread_create([](void*) -> int {
+        xplat_sleep_ns(UINT64_MAX);
+        woke_up = true;
+        return 0;
+    }, nullptr, 0, "sleeper");
+    REQUIRE(t != nullptr);
+    xplat_thread_detach(t);
+    xplat_sleep_ns(100'000'000);
+    CHECK_FALSE(woke_up);
 }
 
 TEST_CASE("xplat files: create, write, read, resize, stat, list, rename, remove") {
@@ -235,6 +286,15 @@ TEST_CASE("xplat virtual memory: reserve below 2 GB, commit, protect, query, rel
 namespace {
 std::atomic<bool> g_before_exit{false};
 std::atomic<bool> g_after_exit{false};
+std::atomic<bool> g_thread_local_destroyed{false};
+
+// Its destructor only runs if the thread ends through the C runtime (thread_local destructors run there),
+// which tells a thread that really exited from one that is stuck or was killed.
+struct ThreadLocalCanary {
+    ~ThreadLocalCanary() { g_thread_local_destroyed = true; }
+    void touch() {}
+};
+
 void exit_from_deep_inside(int depth) {
     if (depth == 0) xplat_thread_exit(3);
     exit_from_deep_inside(depth - 1);
@@ -243,6 +303,8 @@ void exit_from_deep_inside(int depth) {
 
 TEST_CASE("xplat_thread_exit ends a thread from inside nested calls") {
     xplat_thread* t = xplat_thread_create([](void*) -> int {
+        static thread_local ThreadLocalCanary canary;
+        canary.touch();   // makes the thread create its canary
         g_before_exit = true;
         exit_from_deep_inside(5);
         g_after_exit = true;   // never reached
@@ -250,8 +312,8 @@ TEST_CASE("xplat_thread_exit ends a thread from inside nested calls") {
     }, nullptr, 0, "exit");
     REQUIRE(t != nullptr);
     xplat_thread_detach(t);   // required before xplat_thread_exit (see xplat.h)
-    for (int i = 0; i < 200 && !g_before_exit; ++i) xplat_sleep_ns(1'000'000);
-    xplat_sleep_ns(50'000'000);
+    for (int i = 0; i < 1000 && !g_thread_local_destroyed; ++i) xplat_sleep_ns(1'000'000);
     CHECK(g_before_exit);
     CHECK_FALSE(g_after_exit);
+    CHECK(g_thread_local_destroyed);   // the thread really ended, through the C runtime
 }

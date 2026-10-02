@@ -50,14 +50,16 @@ int xplat_thread_set_priority(xplat_priority priority);
  * its function). The thread must have been detached; joining it afterwards is not supported. */
 XPLAT_NORETURN void xplat_thread_exit(int code);
 
+/* Sleeps for at least `ns` nanoseconds, with about microsecond accuracy. Any value is accepted, and huge values
+ * really do sleep (UINT64_MAX is about 584 years). 0 gives up the time slice, like NT's zero-length delay. */
 void xplat_sleep_ns(uint64_t ns);
-/* Gives up the rest of the calling thread's time slice. */
+/* Gives up the rest of the calling thread's time slice to another ready thread, if there is one. */
 void xplat_yield(void);
 
 /* ---- Mutexes and condition variables ------------------------------------------------------------------- */
 
 typedef struct xplat_mutex xplat_mutex;
-/* Mutexes are recursive: the owner may lock again and must unlock as many times. */
+/* Mutexes are recursive: the owner may lock again and must unlock as many times. NULL on failure. */
 xplat_mutex* xplat_mutex_create(void);
 void xplat_mutex_lock(xplat_mutex* m);
 /* 1 if the mutex is now held by the caller, 0 if another thread holds it. */
@@ -66,10 +68,12 @@ void xplat_mutex_unlock(xplat_mutex* m);
 void xplat_mutex_destroy(xplat_mutex* m);
 
 typedef struct xplat_cond xplat_cond;
+/* NULL on failure. */
 xplat_cond* xplat_cond_create(void);
 /* The mutex must be locked exactly once by the caller (not recursively). */
 void xplat_cond_wait(xplat_cond* c, xplat_mutex* m);
-/* 1 if signaled, 0 on timeout. The timeout is rounded up to whole milliseconds. */
+/* 1 if signaled, 0 on timeout. The timeout is rounded up to whole milliseconds and capped at about 24.8 days
+ * (INT32_MAX ms), so UINT64_MAX means "wait that long", not "do not wait". */
 int xplat_cond_wait_timeout_ns(xplat_cond* c, xplat_mutex* m, uint64_t ns);
 void xplat_cond_signal(xplat_cond* c);
 void xplat_cond_broadcast(xplat_cond* c);
@@ -91,7 +95,12 @@ typedef enum xplat_open_mode {
     XPLAT_CREATE_READ_WRITE   /* create the file, or empty an existing one; read and write */
 } xplat_open_mode;
 
-/* NULL if the file cannot be opened (for example it does not exist and the mode does not create it). */
+/* NULL if the file cannot be opened (for example it does not exist and the mode does not create it).
+ *
+ * Sharing (SDL3 on Windows fixes this; it cannot be changed here): a handle opened for writing shares nothing, a
+ * handle opened for reading only shares reading, and nothing ever shares deletion. So while a file is open:
+ * a second XPLAT_OPEN_READ_WRITE / XPLAT_CREATE_READ_WRITE open of it fails, a read-write open of a file that is
+ * open for reading fails, and xplat_remove / xplat_rename of it fail. Several read-only opens work together. */
 xplat_file* xplat_file_open(const char* path, xplat_open_mode mode);
 /* Bytes read (0 at or past the end), or -1 on error. */
 int64_t xplat_file_read_at(xplat_file* f, uint64_t offset, void* buffer, size_t length);
@@ -133,7 +142,8 @@ enum { XPLAT_VM_NOACCESS = 0, XPLAT_VM_READ = 1, XPLAT_VM_WRITE = 2, XPLAT_VM_EX
 enum { XPLAT_VM_FREE, XPLAT_VM_RESERVED, XPLAT_VM_COMMITTED };
 
 /* Reserves `size` bytes of address space, inaccessible until committed. With a non-NULL address the reservation
- * must start exactly there. With below_2gb set, the whole range is below 0x80000000. NULL on failure. */
+ * starts there, rounded down to xplat_vm_granularity() like NT does (so check the result). With below_2gb set,
+ * the whole range is below 0x80000000. NULL on failure. */
 void* xplat_vm_reserve(void* address, size_t size, int below_2gb);
 /* Commits pages inside a reservation; committed memory reads as zero until written. */
 int xplat_vm_commit(void* address, size_t size, int prot);

@@ -200,7 +200,7 @@ A C API, so the same header works for any backend. The SDL3 backend is written i
 | Threads | `xplat_thread_create(fn, arg, stack_size, name)`, `_join`, `_detach`, `_current_id`, `_set_priority`, `_exit`, `xplat_sleep_ns`, `xplat_yield` | SDL3; `_exit` per-OS |
 | Sync | `xplat_mutex_*` (create, lock, try_lock, unlock, destroy), `xplat_cond_*` (create, wait, wait_timeout_ns, signal, broadcast, destroy) | SDL3 |
 | Time | `xplat_monotonic_ns`, `xplat_utc_ns` | SDL3 |
-| Files | `xplat_file_open(path, flags)`, `_read_at`, `_write_at`, `_size`, `_set_size`, `_flush`, `_close`; `xplat_stat`, `xplat_list_dir`, `xplat_mkdir`, `xplat_remove`, `xplat_rename`, `xplat_resolve_case` | SDL3, with per-OS backends for `set_size` and `resolve_case` |
+| Files | `xplat_file_open(path, mode)`, `_read_at`, `_write_at`, `_size`, `_set_size`, `_flush`, `_close`; `xplat_stat`, `xplat_list_dir`, `xplat_mkdir`, `xplat_remove`, `xplat_rename`, `xplat_resolve_case` | SDL3, with per-OS backends for `set_size` and `resolve_case` |
 | Virtual memory | `xplat_vm_reserve(address, size, below_2gb)`, `_commit`, `_decommit`, `_release`, `_protect`, `_query`, `_page_size`, `_granularity` | per-OS backend (Win32) |
 
 Each per-OS backend file starts with a comment explaining why SDL3 isn't enough there.
