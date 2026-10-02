@@ -42,7 +42,7 @@
 - Unsupported arguments inside an implemented function follow M2-D7: call `warn_once` and return the Xbox error. A missing function keeps trapping.
 - Every task that can change what the boot reaches ends by running `jsrf.exe` 5 times, each with a fresh unique `--userdata` temp folder (deleted afterwards), and recording the result.
 - Never commit game data (XBE, ISO, extracted media, saves). `README.md` stays current (AGENTS.md rule 6).
-- Line endings are LF. Commit with `git -c user.email="jaylon@kobo.io" commit`, ending the message with `Co-Authored-By: <the model that wrote the change> <noreply@anthropic.com>`. Never `git add -A`, and never add `.claude/`, `.superpowers/` or `.codex/`.
+- Line endings are LF. Commit with `git -c user.email="jaylon@kobo.io" commit`, ending the message with `Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>` (the commit snippets below show Anthropic's; a Codex model uses its own, AGENTS.md "Commits"). Never `git add -A`. Never add anything under `.claude/` or `.codex/` except their `agents/` folders, and never add `.superpowers/`.
 
 ## Plan rulings (decisions this plan makes inside the spec)
 

@@ -44,11 +44,39 @@ tests/       doctest unit tests (tests/host/* only build on x86), integration te
 tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py
 symbols/     committed Ghidra exports (CSV, LF, deterministic) + hand-written redirect_overrides.csv, gap_notes.md
 external/    pinned git submodules (doctest, SDL3 at release-3.4.16)
-docs/        superpowers/specs (design), superpowers/plans (implementation plans)
+docs/        superpowers/specs (design), superpowers/plans (implementation plans), superpowers/notes (binary facts, trap-loop records)
 scripts/     build.ps1
+.claude/agents/, .codex/agents/   the shared agent definitions for Claude Code and Codex (see below)
 ```
 
 Dependency direction: `game → xd3d8/xdsound/xapi/xgraphics → rhi/xkrnl → xplat`. Nothing in `libs/` may depend on `host/`.
+
+## Working with Claude Code and Codex
+
+Both tools work in this repository from the same instructions and follow the same process.
+
+- **Instructions.** This file is the single source.
+  - Codex reads `AGENTS.md` directly.
+  - Claude Code reads `CLAUDE.md`, which only imports this file (`@AGENTS.md`).
+  - Put every project rule here, never in `CLAUDE.md` or in a tool's own config.
+- **Agent definitions.** Subagent-driven work uses two agents, defined once for each tool:
+  - `sdd-implementer` implements one task of a plan: test first, commits, a report file.
+  - `sdd-reviewer` reviews one task's diff or one fix round, read-only.
+
+  Claude Code's are `.claude/agents/*.md`, with model and effort in the frontmatter. Codex's are `.codex/agents/*.toml`, with reasoning effort and instructions. Change both together; each file names its twin.
+- **What is committed.** Only those two `agents/` folders. Everything else under `.claude/` and `.codex/` (settings, permissions, session state) is per user and ignored, as is `.superpowers/`.
+- **Ghidra MCP.** Each user configures the Ghidra MCP server in their own tool config, and no machine paths are committed. The server is the `bridge_mcp_ghidra.py` bridge that ships with the Ghidra MCP plugin.
+  - Claude Code: `claude mcp add`, stored in `~/.claude.json`.
+  - Codex: a `[mcp_servers.ghidra]` table in `~/.codex/config.toml`.
+
+  Each client prefixes MCP tool names its own way (Claude Code shows `mcp__ghidra__run_ghidra_script`). Docs and plans that use a prefixed name mean that server's tool (`run_ghidra_script`, `decompile_function`, ...).
+- **How work is organised.**
+  1. A design is written as a spec in `docs/superpowers/specs/`.
+  2. The spec gets an implementation plan in `docs/superpowers/plans/`.
+  3. The plan is executed subagent-driven: a controller session dispatches `sdd-implementer` for each task and `sdd-reviewer` after each one, runs fix rounds, and ends with a whole-branch review. This is the superpowers `subagent-driven-development` skill; the superpowers plugin exists for both tools.
+  4. The controller keeps its ledger in `.superpowers/sdd/<plan-name>/progress.md`, which is local.
+
+  Anything another session or the other tool must know goes into the spec, the plan or `docs/superpowers/notes/`, never only into the ledger or a tool's private memory. So far implementers run on a mid-tier model at high effort and reviewers on the strongest model at the highest effort.
 
 ## Building and testing
 
@@ -124,7 +152,7 @@ Notes:
 
 ## Working with Ghidra
 
-- The Ghidra project holds `default.xbe` at `/JSRF.XBOX`. It is reachable through the Ghidra MCP server.
+- The Ghidra project holds `default.xbe` at `/JSRF.XBOX`. It is reachable through the Ghidra MCP server; each user configures the server for their tool (see "Working with Claude Code and Codex").
 - Script execution requires Ghidra to be started with `GHIDRA_MCP_ALLOW_SCRIPTS=1` in its environment. Setting the variable inside `ghidraRun.bat` does not work: `launch.bat` uses `start /I`, which drops it. Set it as a user environment variable instead.
 - The MCP's `run_ghidra_script` only finds scripts in `C:\Users\jaylo\ghidra_scripts` and two other fixed directories. `tools/ghidra/ExportSymbols.java` is the source of truth, so copy it there before every run:
   ```bash
@@ -171,4 +199,5 @@ Kernel rules that are easy to break:
 
 - One logical change per commit. Never amend or rebase shared history.
 - End each message with a `Co-Authored-By:` line naming the model that actually wrote the change.
-- Never `git add -A`. `.claude/` and `.superpowers/` are local scratch and must not be committed.
+- The `Co-Authored-By:` line names the actual model, whichever tool ran it, with that vendor's no-reply address; for example `Claude Opus 5.5 <noreply@anthropic.com>`.
+- Never `git add -A`. Inside `.claude/` and `.codex/` only the `agents/` folders are committed; `.superpowers/` is local scratch. `.gitignore` enforces both.
