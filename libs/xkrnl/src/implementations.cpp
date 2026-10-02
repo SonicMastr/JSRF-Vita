@@ -98,6 +98,9 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(337, &XcSHAFinal),
         detail::implementation_entry(358, &HalIsResetOrShutdownPending),
         detail::implementation_entry(360, &HalInitiateShutdown),
+        // Task 12: trap loop
+        detail::implementation_entry(327, &XeLoadSection),
+        detail::implementation_entry(328, &XeUnloadSection),
 #if defined(_M_IX86)
         // Forwarded to ntdll (src/x86/rtl_seh.cpp)
         detail::implementation_entry(302, &RtlRaiseException),

@@ -23,7 +23,8 @@ add_library(xkrnl STATIC
   src/rtl.cpp
   src/rtl_critical_section.cpp
   src/thread_context.cpp
-  src/xc_sha1.cpp)
+  src/xc_sha1.cpp
+  src/xe_section.cpp)
 target_include_directories(xkrnl PUBLIC include PRIVATE src)
 target_compile_features(xkrnl PUBLIC cxx_std_17)
 target_link_libraries(xkrnl PRIVATE xplat)
