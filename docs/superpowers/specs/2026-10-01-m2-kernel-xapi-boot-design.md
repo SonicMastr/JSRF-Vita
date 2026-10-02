@@ -9,7 +9,7 @@
 
 ## 1. Goal and exit criteria
 
-**Goal:** get JSRF's original startup code all the way to its first Direct3D call, with real threads, real file I/O (the disc device is the user's extracted disc folder; the title's save folders and the utility drive are really created on the emulated hard disk), real memory and real synchronization. The first read of a disc file happens after the first Direct3D call, so it belongs to M3 (criterion 2).
+**Goal:** get JSRF's original startup code all the way to its first Direct3D call, with real threads, real file I/O (the disc device is the user's extracted disc folder; the title's save folders and the utility drive are really created on the emulated hard disk), real memory and real synchronization. The first read of a disc file happens after `Direct3D_CreateDevice`, so it belongs to M3 (criterion 2).
 
 **Exit criteria** (all must hold):
 1. **Frontier.** `jsrf.exe --xbe <default.xbe>` stops at `TRAP xdk Direct3D_CreateDevice (0x0018E460) called from …`, deterministically on 5 consecutive runs. This is the integration test's new golden line.
@@ -114,7 +114,7 @@
 - **IRQL.** `KfRaiseIrql`, `KfLowerIrql` and `KeRaiseIrqlToDpcLevel` update the Irql byte at fake-KPCR `+0x24`. While a thread is at DISPATCH_LEVEL or above, it holds a **global recursive dispatch lock**. That reproduces the single-core Xbox guarantee that nothing else runs at DISPATCH level, which XAPI relies on as a lock.
 - **DPCs and timers.** `KeInitializeDpc`, `KeInsertQueueDpc`, `KeRemoveQueueDpc`, `KeInitializeTimerEx`, `KeSetTimer` and `KeCancelTimer` run on one host **timer/DPC thread**. It has its own thread context (`detail::ThreadContext`), runs at Irql = DISPATCH, and calls guest DPC routines with the documented arguments.
   The DPC thread raises to DISPATCH_LEVEL before it takes DPCs off the queue (lock order: dispatch lock, then the timer-queue lock, then the dispatcher lock), so no DPC runs while another thread is at DISPATCH_LEVEL. Timers are one-shot: only KeSetTimerEx sets a period, and JSRF does not import it. KeSetTimer converts its due time with unsigned arithmetic, so an extreme value such as INT64_MIN becomes a due time about 29000 years away instead of wrapping to "already due". (XAPI's own INT64_MIN, the infinite sleep, goes to KeDelayExecutionThread, not KeSetTimer.) When a timer expires, its DPC gets the system time at expiry as SystemArgument1 (low dword) and SystemArgument2 (high dword), as NT does. DPCs are taken off the queue one at a time, so KeRemoveQueueDpc and KeInsertQueueDpc stay accurate for DPCs still waiting.
-- **Hardware stays traps:** `KeConnectInterrupt`, `KeDisconnectInterrupt`, `KeInitializeInterrupt`, `HalGetInterruptVector`, `KeSynchronizeExecution`, `HalReadWritePCISpace`, `MmClaimGpuInstanceMemory`, `Av*`. Only D3D, DSOUND and XPP reach them, and those are replaced.
+- **Hardware stays traps:** `KeConnectInterrupt`, `KeDisconnectInterrupt`, `KeInitializeInterrupt`, `HalGetInterruptVector`, `KeSynchronizeExecution`, `HalReadWritePCISpace`, `MmClaimGpuInstanceMemory`, `Av*` (except `AvSendTVEncoderOption`, §4.6). Only D3D, DSOUND and XPP reach them; the hardware-free D3D8 functions that run natively before `Direct3D_CreateDevice` (§1 criterion 1) reach only `AvSendTVEncoderOption`, and the rest is replaced.
 
 ### 4.3 Threads
 - **Creating.** `PsCreateSystemThreadEx` creates a host thread through `xplat`, with stack = max(requested, host minimum `0x40000`). On the new thread:

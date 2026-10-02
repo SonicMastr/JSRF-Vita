@@ -26,10 +26,12 @@ TEST_CASE("AvSendTVEncoderOption(AV_QUERY_AV_CAPABILITIES) needs a Result pointe
 }
 
 TEST_CASE("AvSendTVEncoderOption maps each SMC video mode to its AV_PACK value") {
-    // The SMC codes are the ones XGetVideoFlags (0x0014732C) and XGetAudioFlags (0x00147378) switch on: 0 SCART,
-    // 1 HDTV (the only code that keeps the HDTV video-flag bits), 3 RFU (audio forced to mono), 6 standard
-    // (composite). That corroborates those four; 2 (VGA) and 4 (S-Video) are the usual SMC codes, and 5 is unused.
-    // The AV_PACK values are those D3D's mode table uses: HDTV rows carry 4, VGA rows 5 (default.xbe 0x0019A728).
+    // What default.xbe supports (Ghidra): only SMC 1 = HDTV = AV_PACK 4. D3D's 640x480 480p row (0x0019A758, word
+    // 0x00480104) carries pack 4, and XGetVideoFlags (0x0014732C) keeps the HDTV bits only for SMC 1, 5 and 7 or more
+    // while clearing them for 0, 2, 3, 4 and 6. XGetAudioFlags (0x00147378) treats 3 (forces 1) and 6 (clears the
+    // upper word) specially. The remaining names and values (0 SCART -> 3, 2 VGA -> 5, 3 RFU -> 2, 4 S-Video -> 6,
+    // 6 standard -> 1, anything else -> 0) are the XDK's, from documentation, not from the XBE; this test pins them
+    // so a change is deliberate.
     struct Case {
         ULONG smc_video_mode;
         ULONG expected_pack;

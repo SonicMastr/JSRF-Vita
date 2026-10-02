@@ -13,6 +13,34 @@ TEST_CASE("log lines carry time, thread and level") {
     CHECK(host::log::format_line(0, 1, host::log::Level::Info, "hi") == "[0][1] INFO: hi");
 }
 
+TEST_CASE("parse_cli: --data defaults to the XBE's folder, which is the current folder for a bare filename") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    {
+        // `jsrf --xbe default.xbe`: parent_path() of a bare filename is empty, but the host refuses a --data folder
+        // that does not exist, and an empty path does not name one.
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->data == ".");
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "game/default.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->data == "game");
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "../game/default.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->data == "../game");
+    }
+}
+
 TEST_CASE("parse_cli applies defaults and validates flags") {
     const std::filesystem::path exe = "C:/jsrf/bin";
     std::string err;

@@ -18,9 +18,14 @@ constexpr ULONG kSettingVideoFlags = 0x008;        // XC_VIDEO_FLAGS
 constexpr ULONG kSettingFactoryAvRegion = 0x103;   // XC_FACTORY_AV_REGION
 constexpr ULONG kDefaultAvRegion = 0x00400100;     // NTSC-M (0x100) at 60 Hz (0x400000), the table's value
 
-// The SMC's AV-pack code (HalBootSMCVideoMode) mapped to the AV_PACK_* value D3D works with. D3D's display-mode table
-// (default.xbe 0x0019A728, 12-byte rows whose first word is "flags | standard | pack") uses the AV_PACK_* values:
-// its 480p HDTV rows carry 4, VGA rows 5.
+// The SMC's AV-pack code (HalBootSMCVideoMode) mapped to the AV_PACK_* value D3D works with.
+// What default.xbe shows (Ghidra): D3D's display-mode table (0x0019A728, 12-byte rows whose first word is
+// "flags | standard | pack") has a 640x480 480p row, with the 480p flag 0x80000, whose pack byte is 4 (row 4, word
+// 0x00480104). XGetVideoFlags (0x0014732C) keeps the HDTV video-flag bits only for SMC codes 1, 5 and 7 or more and
+// clears them for 0, 2, 3, 4 and 6; XGetAudioFlags (0x00147378) forces its result to 1 for code 3 and clears the upper
+// word of the audio flags for code 6. So the XBE supports only "SMC 1 is the HDTV pack and maps to AV_PACK 4".
+// The other names (0 SCART, 2 VGA, 3 RFU, 4 S-Video, 6 standard) and AV_PACK values (3, 5, 2, 6, 1) are the XDK's,
+// from documentation, not from the XBE.
 ULONG av_pack_for_smc_video_mode(ULONG smc_video_mode) {
     switch (smc_video_mode) {
         case 0: return 3;   // SCART
