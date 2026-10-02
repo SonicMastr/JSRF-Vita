@@ -12,13 +12,17 @@ target_link_libraries(jsrf_tests PRIVATE xkrnl)
 target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp)
 target_link_libraries(jsrf_tests PRIVATE xplat)
 
+# Kernel tests may look at internal state (libs/xkrnl/src) to check what the guest would see.
+target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp)
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
+
 if(JSRF_BUILD_HOST)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)
   target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp)
   target_sources(jsrf_tests PRIVATE host/test_csv.cpp host/test_symbol_db.cpp)
   target_sources(jsrf_tests PRIVATE host/test_trap.cpp)
   target_sources(jsrf_tests PRIVATE host/test_fs_rewrite.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_xthread.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_kernel_fs.cpp)
   target_sources(jsrf_tests PRIVATE host/test_log_cli.cpp host/test_crash.cpp)
   target_sources(jsrf_tests PRIVATE host/test_loader.cpp)
   target_sources(jsrf_tests PRIVATE host/test_patching.cpp host/test_host_runtime.cpp)

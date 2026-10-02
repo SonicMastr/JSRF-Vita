@@ -231,7 +231,7 @@ Each per-OS backend file starts with a comment explaining why SDL3 isn't enough 
 
 Fixed foundation tasks, in order:
 1. SDL3 submodule and the `xplat` API with tests.
-2. Lifetime: `HostRuntime` owns threads and kernel state, and `boot()` waits for the process-exit signal.
+2. Lifetime: `HostRuntime` owns threads and kernel state, and `boot()` waits for the process-exit signal. The low-address pool (§4.4) arrives here, because thread contexts need it; task 7 adds the memory functions.
 3. **Spike:** overwrite the PE header page with the XBE header, and run the §3.2 checks. Stop and rule on failure.
 4. Replacement registry, patch policy, the `fs:` skip fix, and the new startup counts line.
 5. Kernel core: NTSTATUS codes, Xbox structures with `static_assert`s, objects and handles, the dispatcher, IRQL.

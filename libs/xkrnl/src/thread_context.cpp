@@ -1,0 +1,106 @@
+#include "thread_context.h"
+
+#include <algorithm>
+#include <cstring>
+#include <new>
+
+#include "kernel_state.h"
+
+namespace xkrnl::detail {
+namespace {
+
+// The calling thread's Xbox thread. The generation tells a context of the current kernel from one left behind by
+// a kernel that has since been destroyed (tests create one kernel per case); a stale pointer is never read.
+thread_local ThreadContext* t_current = nullptr;
+thread_local uint64_t t_current_generation = 0;
+
+// Every pointer stored here comes from the low pool, which is below 2 GB, so it fits the 32-bit Xbox fields.
+uint32_t addr32(const void* p) {
+    return uint32_t(reinterpret_cast<uintptr_t>(p));
+}
+
+void put32(uint8_t* base, uint32_t offset, uint32_t value) {
+    std::memcpy(base + offset, &value, 4);
+}
+
+uint32_t align16(uint32_t v) {
+    return (v + 15u) & ~15u;
+}
+
+}  // namespace
+
+uint32_t xapi_tls_size(const TlsTemplate& tls) {
+    return align16(uint32_t(tls.raw.size()) + tls.zero_fill) + 4;
+}
+
+void init_kpcr(ThreadContext& t) {
+    std::memset(t.kpcr, 0, sizeof t.kpcr);
+    put32(t.kpcr, kpcr_off::StackBase, addr32(t.tls_data + t.tls_size));   // TLS indexing base, see ThreadContext
+    put32(t.kpcr, kpcr_off::StackLimit, addr32(t.tls_data));               // unread; kept below StackBase
+    put32(t.kpcr, kpcr_off::Self, addr32(t.kpcr));
+    put32(t.kpcr, kpcr_off::SelfPcr, addr32(t.kpcr));
+    put32(t.kpcr, kpcr_off::Prcb, addr32(t.kpcr + kpcr_off::PrcbData));
+    t.kpcr[kpcr_off::Irql] = 0;   // PASSIVE_LEVEL
+    put32(t.kpcr, kpcr_off::CurrentThread, addr32(t.kthread));
+    put32(t.kthread, kthread_off::TlsData, addr32(t.tls_data));
+    put32(t.kthread, kthread_off::UniqueThread, t.unique_id);
+}
+
+void init_tls_like_xapi(ThreadContext& t, const TlsTemplate& tls) {
+    if (t.tls_size < 4) return;   // no room even for the pointer slot
+    uint8_t* block = t.tls_data + 4;
+    put32(t.tls_data, 0, addr32(block));
+    const size_t n = std::min<size_t>(tls.raw.size(), t.tls_size - 4);
+    if (n) std::memcpy(block, tls.raw.data(), n);
+    // The zero fill needs nothing: the area came zeroed from the pool.
+}
+
+void bind_current_thread(ThreadContext& t) {
+    t_current = &t;
+    t_current_generation = t.owner->generation;
+    if (t.owner->hooks.install_kpcr) t.owner->hooks.install_kpcr(t.kpcr);
+}
+
+void unbind_current_thread() {
+    if (current_thread_or_null()) {
+        KernelState& k = state();
+        if (k.hooks.install_kpcr) k.hooks.install_kpcr(nullptr);
+    }
+    t_current = nullptr;
+    t_current_generation = 0;
+}
+
+ThreadContext* current_thread_or_null() {
+    const KernelState* k = state_or_null();
+    return (k && t_current && t_current_generation == k->generation) ? t_current : nullptr;
+}
+
+ThreadContext* ThreadManager::create(uint32_t tls_size) {
+    void* memory = pool_.alloc(sizeof(ThreadContext));
+    if (!memory) return nullptr;
+    auto* t = new (memory) ThreadContext();
+    t->owner = &owner_;
+    t->kthread = static_cast<uint8_t*>(pool_.alloc(kKthreadSize));
+    // 16 spare bytes let tls_data sit 4 bytes below a 16-byte boundary, so the block XAPI copies the template into
+    // (tls_data + 4) is 16-byte aligned. Pool blocks are 16-aligned, so tls_area + 12 does that.
+    t->tls_area = static_cast<uint8_t*>(pool_.alloc(size_t(tls_size) + 16));
+    if (!t->kthread || !t->tls_area) {
+        destroy(t);
+        return nullptr;
+    }
+    t->tls_data = t->tls_area + 12;
+    t->tls_size = tls_size;
+    t->unique_id = next_id_.fetch_add(4);
+    init_kpcr(*t);
+    return t;
+}
+
+void ThreadManager::destroy(ThreadContext* t) {
+    if (!t) return;
+    pool_.free(t->kthread);
+    pool_.free(t->tls_area);
+    t->~ThreadContext();
+    pool_.free(t);
+}
+
+}  // namespace xkrnl::detail

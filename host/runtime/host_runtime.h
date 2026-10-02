@@ -1,6 +1,9 @@
 #pragma once
 // Everything the host keeps alive for as long as guest code can run (spec §6.2, §12.2 items 3 and 5).
+#include <xkrnl/kernel.h>
+
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -8,20 +11,19 @@
 #include "patch/exec_arena.h"
 #include "patch/redirect.h"
 #include "patch/trap.h"
-#include "runtime/xthread.h"
 #include "symbols/symbol_db.h"
 #include "xbe/xbe.h"
 
 namespace host::runtime {
 
 // Owns the state that the patched XBE points into. The patched code holds raw addresses of the trap and
-// fs: stubs (ExecArena), of the kernel data storage (KernelData), and of the entry thread's fake
-// KPCR (XboxThread); the trap handler and crash filter hold the SymbolDb and TrapTable. None of it may
+// fs: stubs (ExecArena), of the kernel data storage (KernelData), and of the kernel's objects and fake
+// KPCRs (xkrnl::Kernel); the trap handler and crash filter hold the SymbolDb and TrapTable. None of it may
 // die while guest code can still run, which includes the time the process spends exiting.
 //
 // Create it with create() for real use. Member order matters: arena_ must precede traps_, which keeps a
 // reference to it. The object is neither copyable nor movable: image_.file points into file_, and
-// entry_thread_ is self-referential (see XboxThread).
+// the kernel's guest threads hold pointers into it.
 class HostRuntime {
 public:
     HostRuntime() = default;
@@ -54,7 +56,10 @@ public:
     patch::ExecArena& arena() { return arena_; }
     patch::TrapTable& traps() { return traps_; }
     loader::KernelData& kernel_data() { return kernel_data_; }
-    XboxThread& entry_thread() { return entry_thread_; }
+    // The Xbox kernel (spec M2 §3.1). boot() creates it once the XBE is loaded, because it needs the XBE's TLS
+    // template and the user's folders. Like everything else here it is never destroyed.
+    void create_kernel(xkrnl::Config config, xkrnl::HostHooks hooks);
+    xkrnl::Kernel& kernel() { return *kernel_; }
     std::vector<patch::PatchRecord>& patch_log() { return patch_log_; }
 
 private:
@@ -65,7 +70,7 @@ private:
     patch::ExecArena arena_;
     patch::TrapTable traps_{arena_};
     loader::KernelData kernel_data_;
-    XboxThread entry_thread_;
+    std::unique_ptr<xkrnl::Kernel> kernel_;
     std::vector<patch::PatchRecord> patch_log_;
 };
 

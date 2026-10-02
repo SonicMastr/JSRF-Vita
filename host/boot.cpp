@@ -2,9 +2,9 @@
 
 #include <windows.h>
 
-#include <algorithm>
 #include <cstdio>
-#include <span>
+#include <filesystem>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -17,10 +17,10 @@
 #include "runtime/crash.h"
 #include "runtime/fs_tls.h"
 #include "runtime/host_runtime.h"
-#include "runtime/xthread.h"
 #include "symbols/csv.h"
 #include "util/file.h"
 #include "xbe/xbe.h"
+#include <xkrnl/kernel.h>
 
 namespace host {
 namespace {
@@ -28,9 +28,6 @@ namespace {
 constexpr uint32_t kExpectedTitleId = 0x5345000A;  // Jet Set Radio Future (NTSC-U), spec §4
 constexpr uint32_t kExpectedVersion = 1;           // certificate version, spec §4
 constexpr UINT kTrapExitCode = 0x7A;               // spec §6.3 "a distinct code"; the integration test expects it
-// The XBE header asks for a 64 KB stack, but on Windows the same stack also runs host code (logging, the
-// trap handler, the crash filter), which needs more room. Spec §6.2 step 7 allows raising the size.
-constexpr uint32_t kMinEntryStack = 0x40000;
 
 // The trap handler is a plain function pointer (it is called from asm), so it reaches the symbol and trap
 // tables through this global. boot() sets it before any guest code runs. The runtime is never freed
@@ -52,29 +49,18 @@ std::string describe_cert(const xbe::Certificate& c) {
            std::to_string(c.region);
 }
 
-// Everything the entry thread needs. Lives on boot()'s stack, which is enough: boot() waits for the thread
-// to finish. The runtime it points into is process-lifetime.
-struct EntryContext {
-    const xbe::Image* img = nullptr;
-    runtime::XboxThread* thread = nullptr;
-    std::string err;
-};
+// The kernel's log lines go to the host log at the same level.
+void kernel_log(xkrnl::LogLevel level, const char* message) {
+    log::Level l = log::Level::Info;
+    if (level == xkrnl::LogLevel::Warn) l = log::Level::Warn;
+    if (level == xkrnl::LogLevel::Error) l = log::Level::Error;
+    log::write(l, "%s", message);
+}
 
-// Runs on the new thread: gives it a fake KPCR/KTHREAD/TLS (spec §6.2 step 6), then calls the XBE entry point.
-DWORD WINAPI entry_thread(LPVOID param) {
-    auto* ctx = static_cast<EntryContext*>(param);
-    const xbe::Image& img = *ctx->img;
-    std::span<const uint8_t> tls_template;
-    if (img.tls) tls_template = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
-    if (!runtime::init_xbox_thread(*ctx->thread, img.tls ? &*img.tls : nullptr, tls_template, ctx->err)) return 1;
-    log::write(log::Level::Info, "calling XBE entry point %s", symbols::hex8(img.entry_point).c_str());
-    // The entry (0x148023 in this XBE) is a plain function ending in RET, so __cdecl with no arguments works.
-    reinterpret_cast<void(__cdecl*)()>(uintptr_t(img.entry_point))();
-    // Returning here is only terminal while CreateThread is still a trap. The XBE entry creates the main
-    // game thread with CreateThread and then returns (spec §4), so once CreateThread is implemented (M2) the
-    // host must keep the process alive after this point (wait for the game thread) instead of exiting.
-    log::write(log::Level::Info, "XBE entry point returned");
-    return 0;
+// The kernel takes UTF-8 paths (xplat's convention).
+std::string utf8(const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return std::string(s.begin(), s.end());
 }
 
 }  // namespace
@@ -121,6 +107,19 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     const loader::VaSpan mem = loader::xbe_span();
     if (!loader::map_sections(img, mem, err)) return fail(err);
 
+    // The kernel (spec M2 §4) is part of the runtime too: guest threads call into it until the process ends.
+    // Its log lines go to our log, and its fake KPCRs are installed in the TLS slot the fs: stubs read.
+    xkrnl::Config kernel_config;
+    kernel_config.data_dir = utf8(o.data);
+    kernel_config.userdata_dir = utf8(o.userdata);
+    if (img.tls) {
+        // The span points into the runtime's copy of the XBE file, which lives as long as the kernel.
+        kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
+        kernel_config.tls.zero_fill = img.tls->zero_fill;
+    }
+    rt.create_kernel(std::move(kernel_config), xkrnl::HostHooks{&runtime::set_current_fake_kpcr, &kernel_log});
+    rt.kernel().make_current();
+
     // All trap stubs are created, and the trap handler is set, before the entry thread starts: trap.h
     // says make_stub / set_trap_handler are not thread-safe against concurrent traps.
     patch::set_trap_handler(&on_trap);
@@ -153,17 +152,13 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // Step 10: crash handler (spec §6.5), installed once patching is done so it can symbolize guest code.
     runtime::install_crash_handler(&syms, o.log_file.parent_path() / "jsrf-crash.dmp");
 
-    // Step 11: run the original entry point on its own thread (spec §6.2 step 7). The XboxThread is
-    // self-referential and must keep a fixed address; it lives in the runtime, which is never moved.
-    EntryContext ctx{&img, &rt.entry_thread(), {}};
-    const uint32_t stack = std::max(img.stack_size, kMinEntryStack);
-    HANDLE h = CreateThread(nullptr, stack, &entry_thread, &ctx, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
-    if (!h) return fail("CreateThread for the XBE entry point failed");
-    WaitForSingleObject(h, INFINITE);
-    DWORD code = 0;
-    GetExitCodeThread(h, &code);
-    CloseHandle(h);
-    if (code != 0) return fail("XBE entry thread failed: " + ctx.err);
+    // Step 11: run the original entry point on an Xbox thread (spec §6.2 step 7), then wait until the guest stops
+    // (spec M2 §3.1): every guest thread has exited, or the guest asked to return to the firmware or shut down. A
+    // trap or a crash ends the process directly instead.
+    const auto entry = reinterpret_cast<xkrnl::EntryPoint>(uintptr_t(img.entry_point));
+    if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
+    const xkrnl::ExitReason reason = rt.kernel().wait_for_exit();
+    log::write(log::Level::Info, "guest stopped: %s", xkrnl::describe(reason));
     log::flush();
     return 0;
 }
