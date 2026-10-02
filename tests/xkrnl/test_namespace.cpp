@@ -32,7 +32,7 @@ TEST_CASE("paths resolve through \\?? links to a device, without regard to case 
 
     CHECK(ns.resolve("\\??\\D:Media", r) == STATUS_OBJECT_PATH_NOT_FOUND);   // "D:Media" is not "D:" then "\Media"
     CHECK(ns.resolve("\\??\\D:\\..\\outside", r) == STATUS_OBJECT_NAME_INVALID);
-    CHECK(ns.resolve("\\Device\\Harddisk0\\Partition2\\x", r) == STATUS_OBJECT_PATH_NOT_FOUND);   // ruling R6
+    CHECK(ns.resolve("\\Device\\Harddisk0\\Partition2\\x", r) == STATUS_OBJECT_PATH_NOT_FOUND);   // spec M2 §4.5: Partition2 is not mapped
     CHECK(ns.resolve("relative\\path", r) == STATUS_OBJECT_NAME_INVALID);
 
     CHECK(IoDeleteSymbolicLink(t.get()) == STATUS_SUCCESS);
@@ -88,7 +88,7 @@ TEST_CASE("name components that could leave the device's folder or reach a host 
     }
 }
 
-TEST_CASE("a device name with no trailing backslash is the raw volume; with one, its root directory (Task 8b)") {
+TEST_CASE("a device name with no trailing backslash is the raw volume; with one, its root directory (spec M2 §4.5)") {
     KernelFixture f;
     XString z("\\??\\Z:"), cache("\\Device\\Harddisk0\\Partition3");
     REQUIRE(IoCreateSymbolicLink(z.get(), cache.get()) == STATUS_SUCCESS);

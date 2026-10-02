@@ -587,3 +587,60 @@ TEST_CASE("handles still open when the kernel is destroyed are closed, so the ho
     fs::remove(f.root / "userdata" / "hdd" / "open.dat", ec);
     CHECK_FALSE(ec);
 }
+
+TEST_CASE("renaming onto a device or a drive root is refused, and the file stays (final M2 review, Minor 5)") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "userdata" / "hdd" / "keep.dat", "keep");
+    XPath p("\\??\\E:\\keep.dat");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtOpenFile(&h, GENERIC_READ | GENERIC_WRITE, p.get(), &iosb, 0, 0) == STATUS_SUCCESS);
+    // ReplaceIfExists is set: an unchecked target would be handed to the host's rename as the partition's folder.
+    for (const char* target : {"\\Device\\Harddisk0\\Partition1", "\\Device\\Harddisk0\\Partition1\\", "\\??\\E:\\"}) {
+        XString name(target);
+        FILE_RENAME_INFORMATION rename_info{TRUE, nullptr, *name.get()};
+        INFO("target ", target);
+        CHECK(NtSetInformationFile(h, &iosb, &rename_info, sizeof rename_info, FileRenameInformation) ==
+              STATUS_INVALID_PARAMETER);
+    }
+    NtClose(h);
+    CHECK(fs::exists(f.root / "userdata" / "hdd" / "keep.dat"));
+}
+
+// Status block rule (io_file.h, complete_io): once the handle is valid, a failure is also written to the status block.
+TEST_CASE("a read, write or directory query that is refused still fills the status block (final M2 review, Minor 9)") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "userdata" / "hdd" / "folder" / "inside.txt", "in");
+    HANDLE directory = nullptr, file = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    XPath dir_path("\\??\\E:\\folder"), file_path("\\??\\E:\\folder\\inside.txt");
+    REQUIRE(NtOpenFile(&directory, GENERIC_READ, dir_path.get(), &iosb, 0, FILE_DIRECTORY_FILE) == STATUS_SUCCESS);
+    REQUIRE(NtOpenFile(&file, GENERIC_READ, file_path.get(), &iosb, 0, 0) == STATUS_SUCCESS);
+    char buffer[64] = {};
+    LARGE_INTEGER zero{0};
+    const NTSTATUS untouched = 0x7EADBEEF;
+
+    iosb.Status = untouched;
+    CHECK(NtReadFile(directory, nullptr, nullptr, nullptr, &iosb, buffer, 4, &zero) == STATUS_INVALID_DEVICE_REQUEST);
+    CHECK(iosb.Status == STATUS_INVALID_DEVICE_REQUEST);
+    iosb.Status = untouched;
+    CHECK(NtWriteFile(directory, nullptr, nullptr, nullptr, &iosb, buffer, 4, &zero) == STATUS_INVALID_DEVICE_REQUEST);
+    CHECK(iosb.Status == STATUS_INVALID_DEVICE_REQUEST);
+    iosb.Status = untouched;
+    CHECK(NtQueryDirectoryFile(file, nullptr, nullptr, nullptr, &iosb, buffer, sizeof buffer, FileDirectoryInformation,
+                               nullptr, TRUE) == STATUS_INVALID_PARAMETER);
+    CHECK(iosb.Status == STATUS_INVALID_PARAMETER);
+    iosb.Status = untouched;
+    CHECK(NtQueryDirectoryFile(directory, nullptr, nullptr, nullptr, &iosb, buffer, sizeof buffer, 0x7777, nullptr,
+                               TRUE) == STATUS_NOT_IMPLEMENTED);
+    CHECK(iosb.Status == STATUS_NOT_IMPLEMENTED);
+    // A handle that is not open never reaches a file system: nothing is written.
+    iosb.Status = untouched;
+    CHECK(NtReadFile(reinterpret_cast<HANDLE>(uintptr_t(0x7777)), nullptr, nullptr, nullptr, &iosb, buffer, 4, &zero) ==
+          STATUS_INVALID_HANDLE);
+    CHECK(iosb.Status == untouched);
+    NtClose(file);
+    NtClose(directory);
+}

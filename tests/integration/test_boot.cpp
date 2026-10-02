@@ -80,7 +80,7 @@ TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs")
     const fs::path log = unique_temp_path("jsrf_boot").replace_extension(".log");
     // Every run gets a fresh, empty --userdata: the guest keeps its cache-partition table in userdata/partition0.bin
     // and formats a partition only when the table has no entry for the title, so a reused folder would make runs after
-    // the first differ from the first (Task 8b).
+    // the first differ from the first (spec M2 §4.5, "Cache-partition setup").
     const fs::path userdata = unique_temp_path("jsrf_boot_userdata");
     for (int i = 0; i < 5; ++i) {
         std::error_code ec;

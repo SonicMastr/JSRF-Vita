@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "host_listing.h"
 #include "io_constants.h"
 #include "kernel_state.h"
 #include "xkrnl/functions.h"
@@ -34,18 +35,12 @@ NTSTATUS open_disk_image(FileObject& f, bool write) {
     return STATUS_SUCCESS;
 }
 
-int collect_name(void* user, const char* name) {
-    static_cast<std::vector<std::string>*>(user)->push_back(name);
-    return 1;
-}
-
 // Deletes everything inside `folder` and keeps the folder. False if something could not be deleted (for example a
 // file that is still open, which Windows will not delete). A link (symbolic link or junction) is removed itself and
 // never entered: xplat_stat shows a link to a directory as a directory, and walking into it would delete files
 // outside the partition's folder.
 bool remove_contents(const std::string& folder) {
-    std::vector<std::string> names;
-    xplat_list_dir(folder.c_str(), &collect_name, &names);
+    const std::vector<std::string> names = list_host_directory(folder);
     bool all_removed = true;
     for (const std::string& name : names) {
         const std::string path = folder + "/" + name;

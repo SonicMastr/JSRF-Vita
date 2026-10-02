@@ -29,10 +29,6 @@ void put32(uint8_t* base, uint32_t offset, uint32_t value) {
     std::memcpy(base + offset, &value, 4);
 }
 
-uint32_t align16(uint32_t v) {
-    return (v + 15u) & ~15u;
-}
-
 }  // namespace
 
 uint32_t xapi_tls_size(const TlsTemplate& tls) {
@@ -101,8 +97,8 @@ ThreadManager::~ThreadManager() {
     for (ThreadContext* t : adopted_) destroy(t);
 }
 
-ThreadContext* ThreadManager::adopt() {
-    ThreadContext* t = create(0, /*guest_thread=*/false);
+ThreadContext* ThreadManager::adopt(uint32_t tls_size) {
+    ThreadContext* t = create(tls_size, /*guest_thread=*/false);
     if (!t) return nullptr;
     t->adopted = true;
     t->started = true;   // a host thread that is already running has no start gate

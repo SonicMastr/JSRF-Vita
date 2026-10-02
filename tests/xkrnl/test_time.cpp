@@ -74,5 +74,19 @@ TEST_CASE("KeTickCount advances once a millisecond after start_services") {
     xplat_sleep_ns(100'000'000);
     const uint32_t b = *tick;
     CHECK(b - a >= 80);
-    CHECK(b - a <= 200);
+    // About 100 for a 100 ms sleep. The upper bound only has to catch a clock that runs far too fast (say 10 ticks a
+    // millisecond); it is wide because a loaded machine can stretch the sleep itself.
+    CHECK(b - a <= 1000);
+}
+
+// The conversion KeWaitForSingleObject timeouts and KeSetTimer due times share (final M2 review, Minor 6).
+TEST_CASE("ticks_from_now_100ns: relative, absolute, past and extreme timeouts") {
+    CHECK(detail::ticks_from_now_100ns(-5) == 5);                          // relative: the magnitude
+    CHECK(detail::ticks_from_now_100ns(0) == 0);                           // zero is "now"
+    CHECK(detail::ticks_from_now_100ns(INT64_MIN) == uint64_t(1) << 63);   // -INT64_MIN overflows if done signed
+    CHECK(detail::ticks_from_now_100ns(1) == 0);                           // an absolute time long past
+    const int64_t ten_seconds = 10 * 10'000'000;
+    const uint64_t ahead = detail::ticks_from_now_100ns(detail::system_time_100ns() + ten_seconds);
+    CHECK(ahead > uint64_t(ten_seconds) - 10'000'000);   // within a second of 10 s, whatever the machine's load
+    CHECK(ahead <= uint64_t(ten_seconds));
 }

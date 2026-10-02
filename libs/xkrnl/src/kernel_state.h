@@ -61,7 +61,7 @@ struct KernelState {
     const Config config;
     const HostHooks hooks;
     // Members are constructed in this order, and everything after the pool allocates from it. The thread manager
-    // comes after the object manager because thread objects are objects (Task 6); it is destroyed first.
+    // comes after the object manager because thread objects are objects (spec M2 §4.1, §4.3); it is destroyed first.
     LowPool pool;
     ObjectManager ob;
     Dispatcher dispatcher;

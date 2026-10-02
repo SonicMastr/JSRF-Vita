@@ -98,7 +98,7 @@ Namespace::Namespace(const Config& config) {
     devices_.push_back({"\\Device\\Harddisk0\\Partition1", config.userdata_dir + "/hdd", false, kPartition1Bytes,
                         kPartition1Bytes / 2, 1});
     // Partitions 3-5 are the cache partitions (HalDiskCachePartitionCount = 3). Partition 2, the Xbox system
-    // partition, is not mapped (ruling R6).
+    // partition, is not mapped (spec M2 §4.5).
     for (int n = 3; n <= 5; ++n) {
         devices_.push_back({"\\Device\\Harddisk0\\Partition" + std::to_string(n),
                             config.userdata_dir + "/cache/" + std::to_string(n), false, kCachePartitionBytes,

@@ -23,11 +23,15 @@ bool raise_and_catch() {
 // run the termination handlers of every frame below a catching frame, which is what this checks.
 int g_termination_handler_runs = 0;
 bool g_termination_was_abnormal = false;
+void* g_chain_head_after_unwind = nullptr;   // fs:[0] read right after RtlUnwind returns, still inside the inner frame
 
 // An inner SEH frame with a termination handler, which asks RtlUnwind to unwind down to `target_frame`.
 __declspec(noinline) void unwind_inner_frame_to(void* target_frame) {
     __try {
         xkrnl::RtlUnwind(target_frame, nullptr, nullptr, nullptr);
+        // Read here, before this function's own epilogue restores fs:[0]: only an RtlUnwind that really unlinked the
+        // frames leaves `target_frame` at the head. If it did nothing, the head is this function's own registration.
+        g_chain_head_after_unwind = reinterpret_cast<void*>(__readfsdword(0));
     } __finally {
         ++g_termination_handler_runs;
         g_termination_was_abnormal = g_termination_was_abnormal || AbnormalTermination();
@@ -39,8 +43,7 @@ __declspec(noinline) bool unwind_to_outer_frame() {
     __try {
         void* outer_frame = reinterpret_cast<void*>(__readfsdword(0));
         unwind_inner_frame_to(outer_frame);
-        // The unwind removed the inner frame from the chain, so the outer frame is the head again.
-        return reinterpret_cast<void*>(__readfsdword(0)) == outer_frame;
+        return g_chain_head_after_unwind == outer_frame;   // the unwind made the outer frame the head of the chain
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -55,7 +58,10 @@ TEST_CASE("RtlRaiseException raises a real SEH exception") {
 TEST_CASE("RtlUnwind runs the termination handlers of the frames it unwinds and unlinks them") {
     g_termination_handler_runs = 0;
     g_termination_was_abnormal = false;
-    CHECK(unwind_to_outer_frame());
+    g_chain_head_after_unwind = nullptr;
+    CHECK(unwind_to_outer_frame());   // the inner frame left the fs:[0] chain
+    // At least once: with MSVC the __finally runs twice, once abnormally during the unwind and once normally when
+    // execution resumes after the RtlUnwind call and leaves the __try.
     CHECK(g_termination_handler_runs >= 1);
-    CHECK(g_termination_was_abnormal);
+    CHECK(g_termination_was_abnormal);   // the run during the unwind is what separates a working RtlUnwind from a no-op
 }

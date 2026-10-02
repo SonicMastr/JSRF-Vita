@@ -213,7 +213,7 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     patch::XdkCounts xdk_counts;
     if (!patch::apply_xdk_plan(plan, registry, mem, rt.traps(), xdk_counts, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
-    // Data exports point at the kernel's own storage (spec M2 §4.4, ruling R3): ExEventObjectType and
+    // Data exports point at the kernel's own storage (spec M2 §4.4): ExEventObjectType and
     // PsThreadObjectType are its type objects, the rest are variables in its low pool.
     const loader::DataExportStorage data_storage = [&rt](const xkrnl::KernelExport& e) -> void* {
         return rt.kernel().data_export(e.ordinal);

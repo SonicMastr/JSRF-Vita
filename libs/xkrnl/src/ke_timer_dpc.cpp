@@ -24,20 +24,10 @@ void insert_locked(std::deque<KDPC*>& queue, KDPC& dpc, PVOID argument1, PVOID a
 // KeSetTimer's due time in interrupt-time units: negative is relative, positive is absolute system time. (XAPI's
 // infinite sleep, INT64_MIN at 0x00145C43, does not come through here: it goes to KeDelayExecutionThread.)
 //
-// The distance from now is computed as an unsigned magnitude, because -due overflows for INT64_MIN. That magnitude
-// is at most 2^63 (100 ns units, about 29000 years) and `now` is far below 2^63, so the sum cannot wrap around to
-// "already due": an extreme due time is just a very distant one.
+// The distance from now (ticks_from_now_100ns) is at most 2^63 (100 ns units, about 29000 years) and `now` is far
+// below 2^63, so the sum cannot wrap around to "already due": an extreme due time is just a very distant one.
 uint64_t due_interrupt_time(const KernelState& k, int64_t due) {
-    const uint64_t now = interrupt_time_100ns(k);
-    uint64_t ticks;   // how far from now, in 100 ns
-    if (due < 0) {
-        ticks = uint64_t(0) - uint64_t(due);
-    } else {
-        const int64_t remaining = due - system_time_100ns();
-        if (remaining <= 0) return now;
-        ticks = uint64_t(remaining);
-    }
-    return now + ticks;
+    return interrupt_time_100ns(k) + ticks_from_now_100ns(due);
 }
 
 // Removes `entry` from `container`, which must hold it. A stale Inserted flag (the guest re-initialized or copied an
@@ -180,7 +170,9 @@ bool TimerQueue::take_next_dpc(DpcCall& call) {
 void TimerQueue::run_queued_dpcs(ThreadContext& self) {
     // DISPATCH_LEVEL first (this waits for any other thread at DISPATCH_LEVEL), then take DPCs one at a time. Only
     // as many as were queued when this round started: a DPC that queues itself again runs in the next round, after
-    // the dispatch lock has been let go, so it cannot keep other threads out of DISPATCH_LEVEL forever.
+    // the dispatch lock has been let go. That gives other threads a chance to take the lock between rounds. It is
+    // not a guarantee: the lock is a std::recursive_mutex, which is not fair, so this thread can take it straight
+    // back.
     raise_irql(self, DISPATCH_LEVEL);
     xplat_mutex_lock(lock_);
     size_t remaining_in_round = dpcs_.size();
@@ -194,12 +186,15 @@ void TimerQueue::run_queued_dpcs(ThreadContext& self) {
 
 int TimerQueue::run(void* arg) {
     auto* q = static_cast<TimerQueue*>(arg);
-    // DPC routines are guest code and may read fs:, so this thread has its own Xbox thread context and fake KPCR.
-    ThreadContext* self = q->k_.threads.adopt();
+    // DPC routines are guest code and may read fs:, so this thread has its own Xbox thread context and fake KPCR. It
+    // gets the XBE's TLS layout like every guest thread, so a DPC that reaches the CRT's TLS ([StackBase +
+    // _tls_index*4]) finds a real area and not the bytes in front of a pool block (final M2 review, Minor 2).
+    ThreadContext* self = q->k_.threads.adopt(xapi_tls_size(q->k_.config.tls));
     if (!self) {
         std::fprintf(stderr, "xkrnl: cannot create a thread context for the timer/DPC thread\n");
         std::abort();
     }
+    init_tls_like_xapi(*self, q->k_.config.tls);
     bind_current_thread(*self);
     xplat_mutex_lock(q->lock_);
     while (!q->stop_) {

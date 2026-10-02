@@ -6,12 +6,9 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "align.h"
+
 namespace xkrnl::detail {
-namespace {
-size_t round_up(size_t v, size_t a) {
-    return (v + a - 1) / a * a;
-}
-}  // namespace
 
 LowPool::LowPool(size_t capacity) : capacity_(round_up(capacity, xplat_vm_granularity())) {
     base_ = static_cast<uint8_t*>(xplat_vm_reserve(nullptr, capacity_, 1));

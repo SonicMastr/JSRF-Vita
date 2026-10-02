@@ -1,5 +1,7 @@
-// Why this is per-OS: SDL3 has no call that describes a link itself. SDL_GetPathInfo (behind xplat_stat) follows a
-// link, so it reports a link to a directory as a directory.
+// Why this is per-OS: SDL3 has no call that describes a link itself. SDL_GetPathInfo (behind xplat_stat) calls stat()
+// on POSIX, which follows a link. On Windows it calls GetFileAttributesExW (SDL_sysfsops.c), which returns the link's
+// own attributes and does not look at FILE_ATTRIBUTE_REPARSE_POINT, so a directory link is reported as a directory
+// (a file symlink as a file, with the link's own size and times). Either way a link to a directory looks like one.
 #include <windows.h>
 
 #include <string>

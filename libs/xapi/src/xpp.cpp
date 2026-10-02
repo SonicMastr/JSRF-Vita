@@ -18,7 +18,7 @@ void set_services(const Services& services) {
 }
 
 // Calling-convention evidence for all six stubs: the `RET n` at the end of each original function in default.xbe
-// (Ghidra, Task 11 Step 1). The convention is stdcall (callee pops n bytes) and n/4 is the argument count.
+// (Ghidra, spec M2 §5). The convention is stdcall (callee pops n bytes) and n/4 is the argument count.
 
 // XInitDevices (0x001BD5FA): a 5-byte `JMP 0x001BCBCC`; the target ends in `RET 8`, so stdcall with 2 arguments.
 void XBOXAPI XInitDevices(uint32_t, void*) {
@@ -49,8 +49,11 @@ uint32_t XBOXAPI XInputGetState(void*, void*) {
 }
 
 // XMountMUA (0x001BE7DE): `RET 0xC`, stdcall with 3 arguments. On entry the original clears the optional `drive`
-// out-parameter (`TEST EAX,EAX` / `AND byte ptr [EAX],0` at 0x001BE7EA-0x001BE7EE) and writes a drive letter into it
-// only on success (0x001BE8BE), so a failed mount leaves it 0.
+// out-parameter (`TEST EAX,EAX` / `AND byte ptr [EAX],0` at 0x001BE7EA-0x001BE7EE). It writes a drive letter into it
+// in two places: after a successful mount (0x001BE8BE, behind a null check) and when the unit is already mounted
+// (a bit is set in the mask at 0x00261798): that path stores the letter at 0x001BE814 with no null check and returns
+// 0x55 (ERROR_ALREADY_ASSIGNED). A mount that fails otherwise leaves the out-parameter 0. This stub never mounts, so
+// it only ever sees the failure case.
 uint32_t XBOXAPI XMountMUA(uint32_t, uint32_t, char* drive) {
     if (drive) *drive = 0;
     return kErrorDeviceNotConnected;

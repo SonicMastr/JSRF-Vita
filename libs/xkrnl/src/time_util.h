@@ -14,6 +14,19 @@ inline int64_t system_time_100ns() {
     return xplat_utc_ns() / 100 + kUnixEpochIn100ns;
 }
 
+// How far from now a timeout is, in 100 ns units, for the two places that take Xbox timeouts (KeWaitForSingleObject
+// and friends, KeSetTimer): negative is relative, positive is an absolute system time, and 0 is "now". An absolute time
+// that has already passed is 0.
+//
+// The magnitude is unsigned because -timeout overflows a signed value for INT64_MIN, which is exactly what XAPI's
+// SleepEx builds for INFINITE (0x8000000000000000, at 0x00145C43). The result is at most 2^63. Callers add it to
+// their own clock and must keep that sum from wrapping.
+inline uint64_t ticks_from_now_100ns(int64_t timeout) {
+    if (timeout < 0) return uint64_t(0) - uint64_t(timeout);
+    const int64_t remaining = timeout - system_time_100ns();
+    return remaining <= 0 ? 0 : uint64_t(remaining);
+}
+
 struct KernelState;
 // Interrupt time: 100 ns units since the kernel started, from the monotonic clock (KeQueryInterruptTime). KTIMER due
 // times are kept in these units.

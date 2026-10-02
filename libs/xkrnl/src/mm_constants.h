@@ -12,6 +12,7 @@ constexpr ULONG MEM_DECOMMIT = 0x4000;
 constexpr ULONG MEM_RELEASE = 0x8000;
 constexpr ULONG MEM_FREE = 0x10000;
 constexpr ULONG MEM_PRIVATE = 0x20000;
+constexpr ULONG MEM_RESET = 0x80000;      // "the contents are no longer needed"; valid on the Xbox, not supported here
 constexpr ULONG MEM_TOP_DOWN = 0x100000;   // a placement hint
 constexpr ULONG MEM_NOZERO = 0x800000;     // Xbox only: "do not zero the pages"
 

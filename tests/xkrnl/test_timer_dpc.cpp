@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <thread>
 
 #include "kernel_fixture.h"
@@ -321,4 +322,37 @@ TEST_CASE("a DPC can signal an event a thread is waiting on") {
     LARGE_INTEGER two_seconds = relative_ms(2000);
     CHECK(KeWaitForSingleObject(&event, 0, 0, FALSE, &two_seconds) == STATUS_WAIT_0);
     queuer.join();
+}
+
+// A DPC routine is guest code on the DPC thread with that thread's fake KPCR installed, so a CRT TLS access
+// ([StackBase + _tls_index*4], spec M2 §4.3) must find a real TLS area, laid out like every guest thread's.
+std::atomic<uint32_t> g_dpc_tls_size{~0u};
+std::atomic<bool> g_dpc_tls_laid_out{false};
+
+void XBOXAPI inspect_dpc_thread_tls(KDPC*, PVOID, PVOID, PVOID) {
+    detail::ThreadContext& self = detail::current_thread();
+    uint32_t stack_base = 0;
+    uint32_t first_dword = 0;
+    std::memcpy(&stack_base, self.kpcr + kpcr_off::StackBase, 4);
+    std::memcpy(&first_dword, self.tls_data, 4);
+    g_dpc_tls_laid_out = stack_base == uint32_t(uintptr_t(self.tls_data)) + self.tls_size &&
+                         first_dword == uint32_t(uintptr_t(self.tls_data)) + 4;
+    g_dpc_tls_size = self.tls_size;
+    ++g_dpc_runs;
+}
+
+TEST_CASE("the timer/DPC thread has a TLS area laid out like a guest thread's (final M2 review, Minor 2)") {
+    static const uint8_t raw[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+    Config config;
+    config.tls = TlsTemplate{raw, 0x0C};
+    Kernel kernel(std::move(config), HostHooks{});
+    kernel.make_current();
+    kernel.start_services();
+    g_dpc_runs = 0;
+    KDPC dpc{};
+    KeInitializeDpc(&dpc, &inspect_dpc_thread_tls, nullptr);
+    KeInsertQueueDpc(&dpc, nullptr, nullptr);
+    REQUIRE(wait_for_runs(1));
+    CHECK(g_dpc_tls_size == 0x14);   // the same size xapi_tls_size() gives the template
+    CHECK(g_dpc_tls_laid_out);
 }

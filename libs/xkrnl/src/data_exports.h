@@ -22,7 +22,7 @@ constexpr uint32_t XboxAlternateSignatureKeys = 354;
 constexpr uint32_t HalBootSMCVideoMode = 356;
 }  // namespace data_ordinal
 
-// The kernel's exported variables (ruling R3). The host points the XBE's data thunk slots at this storage, which is
+// The kernel's exported variables (spec M2 §4.4). The host points the XBE's data thunk slots at this storage, which is
 // in the low pool and created on first use. Thread-safe.
 class DataExports {
 public:

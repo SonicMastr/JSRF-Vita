@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstring>
 
+#include "host_listing.h"
 #include "io_constants.h"
 #include "io_file.h"
 #include "kernel_state.h"
@@ -19,15 +20,9 @@ bool same_letter(char a, char b) {
     return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
 }
 
-int list_into(void* user, const char* name) {
-    static_cast<std::vector<std::string>*>(user)->push_back(name);
-    return 1;
-}
-
 // Lists the directory and keeps the names matching `mask`, sorted without regard to case.
 std::vector<std::string> scan(const std::string& host_dir, const std::string& mask) {
-    std::vector<std::string> names;
-    xplat_list_dir(host_dir.c_str(), &list_into, &names);
+    std::vector<std::string> names = list_host_directory(host_dir);
     // Host names over the FATX limit are not shown (see kMaxFatxNameLength).
     names.erase(std::remove_if(names.begin(), names.end(),
                                [&](const std::string& n) {
@@ -88,11 +83,12 @@ NTSTATUS XBOXAPI NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PIO_APC_R
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
-    if (!f->directory) return STATUS_INVALID_PARAMETER;
+    if (!f->directory)
+        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_PARAMETER, 0);
     if (FileInformationClass != FileDirectoryInformation) {
         detail::warn_once("NtQueryDirectoryFile", FileInformationClass,
                           "unsupported information class; returning STATUS_NOT_IMPLEMENTED");
-        return STATUS_NOT_IMPLEMENTED;
+        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_NOT_IMPLEMENTED, 0);
     }
     std::lock_guard<std::mutex> guard(f->lock);
     const bool new_scan = !f->scanned || RestartScan;

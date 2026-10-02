@@ -69,7 +69,7 @@ TEST_CASE("an object stays alive after its handle is closed while a reference re
     CHECK(k.pool.bytes_in_use() < pool_with_event);   // the last reference went: the memory was freed
 }
 
-TEST_CASE("named events are not supported yet (ruling R6)") {
+TEST_CASE("named events are not supported yet (spec M2 §4.5)") {
     KernelFixture f;
     XString name("\\BaseNamedObjects\\test");
     OBJECT_ATTRIBUTES attributes{nullptr, name.get(), OBJ_CASE_INSENSITIVE};
@@ -78,7 +78,7 @@ TEST_CASE("named events are not supported yet (ruling R6)") {
     CHECK(h == nullptr);
 }
 
-TEST_CASE("data exports are kernel-owned storage below 2 GB (rulings R3, M2 §4.4)") {
+TEST_CASE("data exports are kernel-owned storage below 2 GB (spec M2 §4.4)") {
     KernelFixture f;
     void* event_type = f.kernel->data_export(16);
     void* thread_type = f.kernel->data_export(259);

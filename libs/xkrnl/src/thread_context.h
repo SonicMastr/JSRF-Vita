@@ -62,12 +62,12 @@ struct ThreadContext {
     PKSTART_ROUTINE start_routine = nullptr;
     PVOID start_context = nullptr;
     PKSYSTEM_ROUTINE system_routine = nullptr;
-    // CreateSuspended: the thread waits at its start gate while this is above 0 (ruling R5). This and `started`
+    // CreateSuspended: the thread waits at its start gate while this is above 0 (spec M2 §4.3). This and `started`
     // are guarded by the dispatcher lock. `started` means the thread is past its start gate and running; the entry
     // thread and adopted host threads have no gate, so they are marked started when they are set up.
     ULONG suspend_count = 0;
     bool started = false;
-    // KeSetBasePriorityThread's increment, kept here (ruling R5). `priority_pending`: set before the thread
+    // KeSetBasePriorityThread's increment, kept here (spec M2 §4.3). `priority_pending`: set before the thread
     // started, so the thread applies it to itself at its start gate.
     LONG base_priority = 0;
     bool priority_pending = false;
@@ -111,8 +111,10 @@ public:
     // guest threads get stay the same on every run, whatever the service threads do.
     ThreadContext* create(uint32_t tls_size, bool guest_thread = true);
     void destroy(ThreadContext* t);
-    // Creates a context for a host thread the kernel did not start and remembers it, to free it with the kernel.
-    ThreadContext* adopt();
+    // Creates a context for a host thread the kernel did not start and remembers it, to free it with the kernel. The
+    // TLS area is `tls_size` bytes of zeros: the default 0 suits threads that never run guest code. A thread that does
+    // (the timer/DPC thread, which calls guest DPC routines) needs the XBE's TLS size and init_tls_like_xapi.
+    ThreadContext* adopt(uint32_t tls_size = 0);
     // The context whose thread object body is `kthread`, or nullptr once that thread has ended. Call it with the
     // dispatcher lock held and keep the lock while using the result: finish_guest_thread() calls forget() under that
     // lock, so a context found this way cannot be freed before the lock is released.
@@ -120,8 +122,13 @@ public:
     // Makes find() stop returning `t`. A context other threads can look up (a running guest thread) must be
     // forgotten with the dispatcher lock held, in the same critical section that signals its thread object
     // (finish_guest_thread), so no caller is still using it afterwards. destroy() calls it without that lock, which
-    // is safe for contexts nobody can find: ones never published (a create or start failure) and adopted ones
-    // (destroyed with the kernel, when no thread runs).
+    // is safe for contexts that no other thread can look up:
+    //  - A create or start failure in PsCreateSystemThreadEx / start_entry_thread. create() did enter the context in
+    //    by_object_, and the failed PsCreateSystemThreadEx did give it a handle, but find() needs the thread object's
+    //    address and only a handle (or the object itself) yields that. The handle exists only inside the failing
+    //    call: it is written to the caller's out-parameter and closed again before the call returns, and no host
+    //    thread was started, so no other thread has seen it.
+    //  - Adopted contexts (destroyed with the kernel, when no thread runs).
     void forget(const ThreadContext* t);
 
 private:

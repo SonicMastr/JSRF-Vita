@@ -65,6 +65,12 @@ NTSTATUS object_path(KernelState& k, const OBJECT_ATTRIBUTES* attributes, std::s
 // M2-D4: every request finishes before the call returns. Like a completed Xbox request this fills the status block
 // and, on success, signals the event and queues the completion routine for the calling thread (it runs during the
 // thread's next alertable wait). Returns `status`.
+//
+// The status block rule for every I/O function (final M2 review, Minor 9): once the handle has been resolved to a
+// File object, the request exists, so every outcome, success or failure, goes through here and fills the status block
+// (Information 0 on failure). A call that cannot resolve its handle (STATUS_INVALID_HANDLE, a handle of another type)
+// returns that status and leaves the block alone, because on NT no request was ever started. NtCreateFile and
+// NtOpenFile have no handle to resolve, so they fill the block for every outcome, including a bad name.
 NTSTATUS complete_io(KernelState& k, HANDLE event, PIO_APC_ROUTINE apc, PVOID apc_context, IO_STATUS_BLOCK* iosb,
                      NTSTATUS status, ULONG_PTR information);
 

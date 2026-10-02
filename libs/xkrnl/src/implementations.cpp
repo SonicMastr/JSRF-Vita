@@ -8,7 +8,7 @@ namespace xkrnl {
 
 const std::vector<Implementation>& implementations() {
     static const std::vector<Implementation> table = {
-        // Objects, events, waits, IRQL (task 5)
+        // Objects, events, waits, IRQL (spec M2 §4.1, §4.2)
         detail::implementation_entry(129, &KeRaiseIrqlToDpcLevel),
         detail::implementation_entry(145, &KeSetEvent),
         detail::implementation_entry(159, &KeWaitForSingleObject),
@@ -23,7 +23,7 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(235, &NtWaitForMultipleObjectsEx),
         detail::implementation_entry(246, &ObReferenceObjectByHandle),
         detail::implementation_entry(250, &ObfDereferenceObject),
-        // Threads (task 6)
+        // Threads (spec M2 §4.3)
         detail::implementation_entry(124, &KeQueryBasePriorityThread),
         detail::implementation_entry(143, &KeSetBasePriorityThread),
         detail::implementation_entry(144, &KeSetDisableBoostThread),
@@ -31,7 +31,7 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(231, &NtSuspendThread),
         detail::implementation_entry(255, &PsCreateSystemThreadEx),
         detail::implementation_entry(258, &PsTerminateSystemThread),
-        // Memory and pool (task 7)
+        // Memory and pool (spec M2 §4.4)
         detail::implementation_entry(14, &ExAllocatePool),
         detail::implementation_entry(15, &ExAllocatePoolWithTag),
         detail::implementation_entry(17, &ExFreePool),
@@ -52,7 +52,7 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(199, &NtFreeVirtualMemory),
         detail::implementation_entry(204, &NtProtectVirtualMemory),
         detail::implementation_entry(217, &NtQueryVirtualMemory),
-        // Object namespace and files (task 8)
+        // Object namespace and files (spec M2 §4.5)
         detail::implementation_entry(67, &IoCreateSymbolicLink),
         detail::implementation_entry(69, &IoDeleteSymbolicLink),
         detail::implementation_entry(190, &NtCreateFile),
@@ -66,10 +66,10 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(219, &NtReadFile),
         detail::implementation_entry(226, &NtSetInformationFile),
         detail::implementation_entry(236, &NtWriteFile),
-        // Raw disk access (task 8b)
+        // Raw disk access (spec M2 §4.5, "Raw volumes")
         detail::implementation_entry(196, &NtDeviceIoControlFile),
         detail::implementation_entry(200, &NtFsControlFile),
-        // Time, DPCs, timers (task 9)
+        // Time, DPCs, timers (spec M2 §4.2, §4.6)
         detail::implementation_entry(97, &KeCancelTimer),
         detail::implementation_entry(99, &KeDelayExecutionThread),
         detail::implementation_entry(107, &KeInitializeDpc),
@@ -80,7 +80,7 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(137, &KeRemoveQueueDpc),
         detail::implementation_entry(149, &KeSetTimer),
         detail::implementation_entry(151, &KeStallExecutionProcessor),
-        // Settings, HAL, Rtl, Xc (task 10)
+        // Settings, HAL, Rtl, Xc (spec M2 §4.6)
         detail::implementation_entry(24, &ExQueryNonVolatileSetting),
         detail::implementation_entry(47, &HalRegisterShutdownNotification),
         detail::implementation_entry(49, &HalReturnToFirmware),
@@ -98,7 +98,7 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(337, &XcSHAFinal),
         detail::implementation_entry(358, &HalIsResetOrShutdownPending),
         detail::implementation_entry(360, &HalInitiateShutdown),
-        // Task 12: trap loop
+        // Added while walking the boot path to the frontier trap (spec M2 §1, §7)
         detail::implementation_entry(2, &AvSendTVEncoderOption),
         detail::implementation_entry(327, &XeLoadSection),
         detail::implementation_entry(328, &XeUnloadSection),

@@ -32,6 +32,6 @@ TEST_CASE("init_dispatcher_header makes an empty, self-linked wait list") {
     CHECK(e.Header.WaitListHead.Blink == &e.Header.WaitListHead);
     CHECK(detail::is_waitable(e.Header));
     DISPATCHER_HEADER mutant{};
-    mutant.Type = 2;   // MutantObject: nothing in JSRF's imports creates one (ruling R4)
+    mutant.Type = 2;   // MutantObject: nothing in JSRF's imports creates one (spec M2 §4.1)
     CHECK_FALSE(detail::is_waitable(mutant));
 }

@@ -25,7 +25,7 @@ xplat_priority host_priority(LONG increment) {
     return XPLAT_PRIORITY_NORMAL;
 }
 
-// CreateSuspended (ruling R5): wait here until NtResumeThread brings the suspend count to 0. Then apply a priority
+// CreateSuspended (spec M2 §4.3 "Suspend and resume"): wait here until NtResumeThread brings the suspend count to 0. Then apply a priority
 // that was set before the thread started; the host can only change the calling thread's priority.
 void pass_start_gate(ThreadContext& t) {
     KernelState& k = *t.owner;
@@ -169,7 +169,7 @@ NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCoun
     ULONG previous = 0;
     const NTSTATUS status = detail::with_thread(k, body, [&previous](detail::ThreadContext* t) -> NTSTATUS {
         if (!t) return STATUS_SUCCESS;   // the thread has ended: nothing to hold (previous stays 0)
-        // Only a thread still at its start gate can be held (ruling R5): the host cannot stop a running thread.
+        // Only a thread still at its start gate can be held (spec M2 §4.3, M2-D7): the host cannot stop a running thread.
         if (t->started) return STATUS_NOT_IMPLEMENTED;
         previous = t->suspend_count++;
         return STATUS_SUCCESS;
@@ -178,7 +178,7 @@ NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCoun
         if (PreviousSuspendCount) *PreviousSuspendCount = previous;
     } else {
         detail::warn_once("NtSuspendThread", 0,
-                          "cannot suspend a running thread (ruling R5); returning STATUS_NOT_IMPLEMENTED");
+                          "cannot suspend a running thread (spec M2 §4.3); returning STATUS_NOT_IMPLEMENTED");
     }
     k.ob.dereference(body);
     return status;

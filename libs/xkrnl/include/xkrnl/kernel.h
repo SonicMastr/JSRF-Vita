@@ -110,7 +110,7 @@ public:
     ExitReason wait_for_exit();
 
     // Storage for kernel data export `ordinal` (KeTickCount, ExEventObjectType, ...), in the low pool and valid for
-    // the kernel's life; nullptr if `ordinal` is not a data export JSRF imports (spec M2 §4.4, ruling R3).
+    // the kernel's life; nullptr if `ordinal` is not a data export JSRF imports (spec M2 §4.4).
     void* data_export(uint32_t ordinal);
 
 private:

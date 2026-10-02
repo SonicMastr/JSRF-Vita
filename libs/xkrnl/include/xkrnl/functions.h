@@ -12,7 +12,7 @@ namespace xkrnl {
 //   ObReferenceObjectByHandle: XAPI's SetThreadPriority (0x00147CC0; it maps 15 to 16 and -15 to -16, then calls
 //     KeSetBasePriorityThread through [0x001C4068] at 0x00147CF2): push &object; push [PsThreadObjectType
 //     slot 0x001C406C]; push handle; call [0x001C4034]. The type is the value held in the data thunk, so
-//     ExEventObjectType and PsThreadObjectType must be the kernel's own OBJECT_TYPE addresses (ruling R3).
+//     ExEventObjectType and PsThreadObjectType must be the kernel's own OBJECT_TYPE addresses (spec M2 §4.1, §4.4).
 //   ObfDereferenceObject: same function, 0x00147CF8: mov ecx, <the object pointer>;
 //     call [0x001C4030] (fastcall, object in ECX).
 NTSTATUS XBOXAPI NtClose(HANDLE Handle);

@@ -14,7 +14,7 @@ struct KernelState;
 
 // Fills a dispatcher header: no waiters (the wait list points at itself), the given type, size and state.
 void init_dispatcher_header(DISPATCHER_HEADER& header, UCHAR type, UCHAR size_in_dwords, LONG signal_state);
-// Whether a thread can wait on this header: events, threads and timers (ruling R4).
+// Whether a thread can wait on this header: events, threads and timers (spec M2 §4.1 "Types").
 bool is_waitable(const DISPATCHER_HEADER& header);
 // The header a thread waits on for the object `body`, or nullptr if the object cannot be waited on. File objects
 // count as always signaled, because their I/O completes before the call that started it returns (M2-D4).

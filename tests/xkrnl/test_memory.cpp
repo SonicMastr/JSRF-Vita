@@ -4,6 +4,7 @@
 #include <xplat/xplat.h>
 
 #include <cstring>
+#include <string>
 
 #include "kernel_fixture.h"
 #include "mm_constants.h"
@@ -350,4 +351,56 @@ TEST_CASE("Mm allocations are page allocations: alignment, limits and foreign po
     MmFreeContiguousMemory(block);
     CHECK(ExQueryPoolBlockSize(block) == 64);
     ExFreePool(block);
+}
+
+namespace {
+// Collects warnings, to see that an implemented function reports what it does not support (M2-D7).
+struct WarningCapture {
+    static std::string& text() {
+        static std::string s;
+        return s;
+    }
+    static void hook(LogLevel level, const char* message) {
+        if (level == LogLevel::Warn) text() += std::string(message) + "\n";
+    }
+};
+}  // namespace
+
+TEST_CASE("NtQueryVirtualMemory refuses an address at or above 2 GB (final M2 review, Minor 3)") {
+    KernelFixture f;
+    MEMORY_BASIC_INFORMATION info{};
+    CHECK(NtQueryVirtualMemory(reinterpret_cast<PVOID>(uintptr_t(0x80000000)), &info) == STATUS_INVALID_PARAMETER);
+    CHECK(NtQueryVirtualMemory(reinterpret_cast<PVOID>(uintptr_t(0xFFFFFFFF)), &info) == STATUS_INVALID_PARAMETER);
+}
+
+TEST_CASE("MmSetAddressProtect leaves the kernel's pool and addresses at or above 2 GB alone (final M2 review, Minor 3)") {
+    WarningCapture::text().clear();
+    HostHooks hooks;
+    hooks.log = &WarningCapture::hook;
+    KernelFixture f(hooks);
+    // A pool block is the kernel's own memory (below 2 GB only because of how the host is built): making it read-only
+    // would break the kernel.
+    void* block = ExAllocatePoolWithTag(64, 0x74736574);
+    REQUIRE(block != nullptr);
+    MmSetAddressProtect(block, 64, PAGE_READONLY);
+    CHECK(MmQueryAddressProtect(block) == PAGE_READWRITE);
+    ExFreePool(block);
+    // A range that reaches 2 GB is a kernel address on the Xbox: refused with a warning, not passed to the host.
+    MmSetAddressProtect(reinterpret_cast<PVOID>(uintptr_t(0x7FFFF000)), 0x2000, PAGE_READONLY);
+    MmSetAddressProtect(reinterpret_cast<PVOID>(uintptr_t(0x80000000)), 0x1000, PAGE_READONLY);
+    CHECK(WarningCapture::text().find("MmSetAddressProtect") != std::string::npos);
+    CHECK(WarningCapture::text().find("2 GB") != std::string::npos);
+}
+
+TEST_CASE("NtAllocateVirtualMemory reports MEM_RESET as unsupported but other unknown bits as invalid (final review, Minor 4)") {
+    WarningCapture::text().clear();
+    HostHooks hooks;
+    hooks.log = &WarningCapture::hook;
+    KernelFixture f(hooks);
+    PVOID base = nullptr;
+    SIZE_T size = 0x1000;
+    CHECK(NtAllocateVirtualMemory(&base, 0, &size, MEM_RESET, PAGE_READWRITE) == STATUS_NOT_IMPLEMENTED);
+    CHECK(WarningCapture::text().find("MEM_RESET") != std::string::npos);
+    size = 0x1000;
+    CHECK(NtAllocateVirtualMemory(&base, 0, &size, MEM_RESERVE | 0x00400000, PAGE_READWRITE) == STATUS_INVALID_PARAMETER);
 }

@@ -110,7 +110,7 @@ struct DISPATCHER_HEADER {
     LIST_ENTRY WaitListHead;
 };
 
-// XDK KOBJECTS values JSRF's imports can create or initialize (ruling R4).
+// XDK KOBJECTS values JSRF's imports can create or initialize (spec M2 §4.1 "Types").
 enum KOBJECTS : UCHAR {
     EventNotificationObject = 0,
     EventSynchronizationObject = 1,

@@ -2,9 +2,10 @@
 // position, standard, basic, network-open, end-of-file, allocation, disposition and rename; volume size and full
 // size. Any other class returns STATUS_NOT_IMPLEMENTED with a warning (M2-D7).
 // A handle to a raw volume (\Device\Harddisk0\Partition<n>, the whole disk, the disc) stands for a device, not the
-// host folder or file behind it. It accepts only FilePositionInformation, query and set; every other class returns
-// STATUS_INVALID_DEVICE_REQUEST, so a handle to the device cannot delete, rename, resize or time-stamp its host
-// storage.
+// host folder or file behind it. For NtQueryInformationFile and NtSetInformationFile it accepts only
+// FilePositionInformation; every other file information class returns STATUS_INVALID_DEVICE_REQUEST, so a handle to
+// the device cannot delete, rename, resize or time-stamp its host storage. NtQueryVolumeInformationFile is a question
+// about the volume and still answers FileFsSize / FileFsFullSize on a raw handle.
 #include "io_constants.h"
 #include "io_file.h"
 #include "kernel_state.h"
@@ -68,6 +69,10 @@ NTSTATUS rename_file(KernelState& k, FileObject& f, const FILE_RENAME_INFORMATIO
     if (nt_success(status)) status = k.ns.resolve(path, where);
     if (!nt_success(status)) return status;
     if (where.device != f.device) return STATUS_NOT_SAME_DEVICE;
+    // A device or a drive root cannot be the new name of anything. Without this the target would be the partition's
+    // host folder, and with ReplaceIfExists the result would depend on the host's rename rules (Windows refuses; a
+    // POSIX rename() would replace an empty folder).
+    if (where.raw_volume || where.relative.empty()) return STATUS_INVALID_PARAMETER;
     if (f.device->read_only) return STATUS_MEDIA_WRITE_PROTECTED;
     const std::string new_host = k.ns.host_path(where);
     xplat_path_info info{};

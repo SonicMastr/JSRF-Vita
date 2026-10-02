@@ -250,7 +250,8 @@ NTSTATUS XBOXAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE Apc
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
-    if (f->directory) return STATUS_INVALID_DEVICE_REQUEST;
+    if (f->directory)
+        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
     std::lock_guard<std::mutex> guard(f->lock);
     if (f->raw_volume)
         return detail::raw_read(k, *f, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset);
@@ -277,7 +278,8 @@ NTSTATUS XBOXAPI NtWriteFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE Ap
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
-    if (f->directory) return STATUS_INVALID_DEVICE_REQUEST;
+    if (f->directory)
+        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
     if (!f->writable) {
         const NTSTATUS refused = f->device->read_only ? STATUS_MEDIA_WRITE_PROTECTED : STATUS_ACCESS_DENIED;
         return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, refused, 0);

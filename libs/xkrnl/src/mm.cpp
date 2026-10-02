@@ -8,9 +8,11 @@
 //
 // Address range: guest addresses at or above 0x80000000 are kernel addresses on the Xbox (spec M2 §4.4), so every
 // Nt*VirtualMemory call that takes an address refuses a range that is not entirely below 2 GB. That check also stops
-// a 32-bit `base + size` from wrapping around before it is rounded up to pages.
+// a 32-bit `base + size` from wrapping around before it is rounded up to pages. (NtQueryVirtualMemory takes one
+// address and checks that. MmSetAddressProtect applies the same range rule and also leaves the kernel's pool alone.)
 #include <xplat/xplat.h>
 
+#include "align.h"
 #include "kernel_state.h"
 #include "mm_constants.h"
 #include "xkrnl/functions.h"
@@ -19,13 +21,6 @@
 namespace xkrnl {
 namespace detail {
 namespace {
-
-uintptr_t round_down(uintptr_t v, size_t a) {
-    return v / a * a;
-}
-uintptr_t round_up(uintptr_t v, size_t a) {
-    return (v + a - 1) / a * a;
-}
 
 // The range [base, base + size) lies entirely below 2 GB. Written so that nothing can overflow.
 bool in_guest_range(uintptr_t base, size_t size) {
@@ -179,6 +174,12 @@ NTSTATUS XBOXAPI NtAllocateVirtualMemory(PVOID* BaseAddress, ULONG_PTR ZeroBits,
     if (protection != STATUS_SUCCESS) return protection;
     // MEM_TOP_DOWN and MEM_NOZERO are hints: placement is ours to choose, and fresh pages are always zero.
     const ULONG type = AllocationType & ~(MEM_TOP_DOWN | MEM_NOZERO);
+    // A valid flag the host cannot honor is a gap to report (M2-D7); a bit that means nothing is just invalid.
+    if ((type & MEM_RESET) != 0) {
+        detail::warn_once("NtAllocateVirtualMemory", AllocationType,
+                          "MEM_RESET is not supported; returning STATUS_NOT_IMPLEMENTED");
+        return STATUS_NOT_IMPLEMENTED;
+    }
     if (*RegionSize == 0 || type == 0 || (type & ~(MEM_RESERVE | MEM_COMMIT)) != 0) return STATUS_INVALID_PARAMETER;
     const size_t page = xplat_vm_page_size();
     uintptr_t base = uintptr_t(*BaseAddress);
@@ -253,6 +254,9 @@ NTSTATUS XBOXAPI NtProtectVirtualMemory(PVOID* BaseAddress, SIZE_T* RegionSize, 
 }
 
 NTSTATUS XBOXAPI NtQueryVirtualMemory(PVOID BaseAddress, MEMORY_BASIC_INFORMATION* MemoryInformation) {
+    // Like the other Nt*VirtualMemory functions: addresses from 2 GB up are kernel addresses on the Xbox, and the host
+    // memory that happens to sit there is not the guest's to look at.
+    if (!detail::in_guest_range(uintptr_t(BaseAddress), 1)) return STATUS_INVALID_PARAMETER;
     xplat_vm_region r{};
     if (!xplat_vm_query(BaseAddress, &r)) return STATUS_INVALID_PARAMETER;
     MEMORY_BASIC_INFORMATION& m = *MemoryInformation;
@@ -324,6 +328,21 @@ ULONG XBOXAPI MmFreeSystemMemory(PVOID BaseAddress, ULONG /*NumberOfBytes*/) {
 void XBOXAPI MmSetAddressProtect(PVOID BaseAddress, ULONG NumberOfBytes, ULONG NewProtect) {
     int prot = 0;
     if (!detail::mm_protection("MmSetAddressProtect", NewProtect, prot)) return;
+    // The same range rule as NtProtectVirtualMemory. The kernel's own pool is refused too: it is below 2 GB only
+    // because of how the host is built, and on the Xbox it is kernel memory a title cannot reprotect. The pages from
+    // MmAllocateContiguousMemory / MmAllocateSystemMemory are allowed: changing their protection is what this
+    // function is for.
+    if (!detail::in_guest_range(uintptr_t(BaseAddress), NumberOfBytes)) {
+        detail::warn_once("MmSetAddressProtect", uint32_t(uintptr_t(BaseAddress)),
+                          "the range is not entirely below 2 GB; left as it was");
+        return;
+    }
+    const uint8_t* last_byte = static_cast<const uint8_t*>(BaseAddress) + (NumberOfBytes ? NumberOfBytes - 1 : 0);
+    if (detail::state().pool.contains(BaseAddress) || detail::state().pool.contains(last_byte)) {
+        detail::warn_once("MmSetAddressProtect", uint32_t(uintptr_t(BaseAddress)),
+                          "the range is in the kernel's own pool; left as it was");
+        return;
+    }
     if (!xplat_vm_protect(BaseAddress, NumberOfBytes, prot, nullptr)) {
         detail::warn_once("MmSetAddressProtect", NewProtect, "could not change the protection; left as it was");
     }

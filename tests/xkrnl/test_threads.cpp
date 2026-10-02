@@ -120,7 +120,7 @@ TEST_CASE("without a SystemRoutine the StartRoutine runs directly, and returning
     NtClose(thread);
 }
 
-TEST_CASE("a suspended thread starts when its suspend count reaches zero (ruling R5)") {
+TEST_CASE("a suspended thread starts when its suspend count reaches zero (spec M2 §4.3)") {
     KernelFixture f;
     g_runs = 0;
     HANDLE thread = nullptr;

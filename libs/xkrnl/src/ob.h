@@ -35,7 +35,7 @@ public:
     ObjectManager(const ObjectManager&) = delete;
     ObjectManager& operator=(const ObjectManager&) = delete;
 
-    // The built-in types (ruling R4). The guest sees event_type and thread_type through the ExEventObjectType and
+    // The built-in types (spec M2 §4.1 "Types"). The guest sees event_type and thread_type through the ExEventObjectType and
     // PsThreadObjectType data exports.
     ObjectType event_type, thread_type, file_type, symbolic_link_type;
 

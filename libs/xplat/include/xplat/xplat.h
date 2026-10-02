@@ -125,7 +125,8 @@ int xplat_stat(const char* path, xplat_path_info* out);
 
 /* 1 if the path itself is a link (a symbolic link, or on Windows a junction or any other reparse point), not the
  * thing it points to; 0 if it is not, or does not exist. Per-OS because SDL3 cannot tell: xplat_stat uses
- * SDL_GetPathInfo, which follows a link and so reports a link to a directory as a directory. Code that walks
+ * SDL_GetPathInfo, which follows a link on POSIX (stat) and on Windows reads the link's own attributes without
+ * checking the reparse-point bit; either way a link to a directory is reported as a directory. Code that walks
  * folders must check xplat_is_link before descending, or it reaches outside the folder it was given.
  * xplat_remove (SDL_RemovePath) does not follow a link: it removes the link itself and leaves the target alone. */
 int xplat_is_link(const char* path);

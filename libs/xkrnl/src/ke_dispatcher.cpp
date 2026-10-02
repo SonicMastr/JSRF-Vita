@@ -21,18 +21,8 @@ thread_local bool t_holds_dispatcher_lock = false;
 std::optional<uint64_t> deadline_for(const LARGE_INTEGER* timeout) {
     if (!timeout) return std::nullopt;
     const uint64_t now = xplat_monotonic_ns();
-    const int64_t t = timeout->QuadPart;
-    if (t == 0) return now;   // poll
-    uint64_t ticks;           // how long to wait, in 100 ns
-    if (t < 0) {
-        // Relative. The magnitude is computed unsigned: -t overflows for INT64_MIN, which is exactly what XAPI's
-        // SleepEx builds for INFINITE (0x8000000000000000, at 0x00145C43).
-        ticks = uint64_t(0) - uint64_t(t);
-    } else {
-        const int64_t remaining = t - system_time_100ns();   // absolute system time
-        if (remaining <= 0) return now;
-        ticks = uint64_t(remaining);
-    }
+    const uint64_t ticks = ticks_from_now_100ns(timeout->QuadPart);   // how long to wait, in 100 ns
+    if (ticks == 0) return now;   // a poll, or an absolute time that has passed
     // More than fits in 64 bits of nanoseconds (about 584 years) is as good as forever; converting it would wrap.
     if (ticks > (UINT64_MAX - now) / 100) return std::nullopt;
     return now + ticks * 100;
@@ -222,7 +212,7 @@ NTSTATUS XBOXAPI NtCreateEvent(HANDLE* EventHandle, OBJECT_ATTRIBUTES* ObjectAtt
     *EventHandle = nullptr;
     if (ObjectAttributes && ObjectAttributes->ObjectName) {
         detail::warn_once("NtCreateEvent", 0,
-                          "named events are not supported (ruling R6); returning STATUS_NOT_IMPLEMENTED");
+                          "named events are not supported (spec M2 §4.5); returning STATUS_NOT_IMPLEMENTED");
         return STATUS_NOT_IMPLEMENTED;
     }
     if (EventType != NotificationEvent && EventType != SynchronizationEvent) return STATUS_INVALID_PARAMETER;
