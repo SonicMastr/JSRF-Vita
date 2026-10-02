@@ -2,25 +2,30 @@
 
 #include <windows.h>
 
-#include <algorithm>
 #include <cstdio>
-#include <span>
+#include <filesystem>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "loader/address_space.h"
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
+#include "loader/xbe_header.h"
 #include "log.h"
+#include "patch/policy.h"
 #include "patch/redirect.h"
+#include "patch/registry.h"
 #include "patch/trap.h"
 #include "runtime/crash.h"
 #include "runtime/fs_tls.h"
+#include "runtime/guest_exit.h"
 #include "runtime/host_runtime.h"
-#include "runtime/xthread.h"
 #include "symbols/csv.h"
 #include "util/file.h"
 #include "xbe/xbe.h"
+#include <xapi/xpp.h>
+#include <xkrnl/kernel.h>
 
 namespace host {
 namespace {
@@ -28,9 +33,6 @@ namespace {
 constexpr uint32_t kExpectedTitleId = 0x5345000A;  // Jet Set Radio Future (NTSC-U), spec §4
 constexpr uint32_t kExpectedVersion = 1;           // certificate version, spec §4
 constexpr UINT kTrapExitCode = 0x7A;               // spec §6.3 "a distinct code"; the integration test expects it
-// The XBE header asks for a 64 KB stack, but on Windows the same stack also runs host code (logging, the
-// trap handler, the crash filter), which needs more room. Spec §6.2 step 7 allows raising the size.
-constexpr uint32_t kMinEntryStack = 0x40000;
 
 // The trap handler is a plain function pointer (it is called from asm), so it reaches the symbol and trap
 // tables through this global. boot() sets it before any guest code runs. The runtime is never freed
@@ -52,29 +54,18 @@ std::string describe_cert(const xbe::Certificate& c) {
            std::to_string(c.region);
 }
 
-// Everything the entry thread needs. Lives on boot()'s stack, which is enough: boot() waits for the thread
-// to finish. The runtime it points into is process-lifetime.
-struct EntryContext {
-    const xbe::Image* img = nullptr;
-    runtime::XboxThread* thread = nullptr;
-    std::string err;
-};
+// The kernel's log lines go to the host log at the same level.
+void kernel_log(xkrnl::LogLevel level, const char* message) {
+    log::Level l = log::Level::Info;
+    if (level == xkrnl::LogLevel::Warn) l = log::Level::Warn;
+    if (level == xkrnl::LogLevel::Error) l = log::Level::Error;
+    log::write(l, "%s", message);
+}
 
-// Runs on the new thread: gives it a fake KPCR/KTHREAD/TLS (spec §6.2 step 6), then calls the XBE entry point.
-DWORD WINAPI entry_thread(LPVOID param) {
-    auto* ctx = static_cast<EntryContext*>(param);
-    const xbe::Image& img = *ctx->img;
-    std::span<const uint8_t> tls_template;
-    if (img.tls) tls_template = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
-    if (!runtime::init_xbox_thread(*ctx->thread, img.tls ? &*img.tls : nullptr, tls_template, ctx->err)) return 1;
-    log::write(log::Level::Info, "calling XBE entry point %s", symbols::hex8(img.entry_point).c_str());
-    // The entry (0x148023 in this XBE) is a plain function ending in RET, so __cdecl with no arguments works.
-    reinterpret_cast<void(__cdecl*)()>(uintptr_t(img.entry_point))();
-    // Returning here is only terminal while CreateThread is still a trap. The XBE entry creates the main
-    // game thread with CreateThread and then returns (spec §4), so once CreateThread is implemented (M2) the
-    // host must keep the process alive after this point (wait for the game thread) instead of exiting.
-    log::write(log::Level::Info, "XBE entry point returned");
-    return 0;
+// The kernel takes UTF-8 paths (xplat's convention).
+std::string utf8(const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return std::string(s.begin(), s.end());
 }
 
 }  // namespace
@@ -91,6 +82,14 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
         log::flush();
         return 1;
     };
+
+    // \Device\CdRom0 (the disc, mapped to D: by XAPI's startup) is the --data folder (spec M2 §4.5, §1 criterion 2).
+    // The kernel does not check a link's target, so a missing folder would only show up later as failed game opens.
+    std::error_code data_error;
+    if (!std::filesystem::is_directory(o.data, data_error)) {
+        return fail("--data folder " + o.data.string() + " does not exist or is not a folder; it must hold the game's "
+                    "files (the disc contents), by default the folder that holds default.xbe");
+    }
 
     // Everything the patched XBE points into lives in one process-lifetime runtime (see HostRuntime::create
     // for why it is never freed), so boot() returning does not pull the stubs out from under guest code.
@@ -117,55 +116,130 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     if (!syms.load(o.symbols, err)) return fail("symbols: " + err);
     if (!loader::check_layout(reservation_start, reservation_end, err)) return fail("address-space layout: " + err);
 
+    // Spec M2-D3: native XAPI follows pointers into the XBE header at its original address (the certificate
+    // pointer at 0x10118, CreateThread's default stack size at 0x10130), so the header must really be at 0x10000.
+    // That is jsrf.exe's own PE header page. Windows still reads it while dispatching exceptions, so the page
+    // becomes a hybrid: the XBE header with "MZ", e_lfanew and a copy of the NT headers kept for Windows (spec M2
+    // §3.2; the header_overwrite test proves SEH, minidumps, TLS and module queries keep working). It must
+    // happen before guest code runs and after the layout check.
+    auto* const module_base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+    if (uintptr_t(module_base) != img.base) {
+        return fail("jsrf.exe is loaded at " + symbols::hex8(uint32_t(uintptr_t(module_base))) +
+                    ", not at the XBE base " + symbols::hex8(img.base));
+    }
+    if (!loader::install_xbe_header(module_base, rt.xbe_header_copy(), rt.pe_header_backup(), err))
+        return fail("XBE header: " + err);
+
     // Step 6: map every XBE section to its original virtual address.
     const loader::VaSpan mem = loader::xbe_span();
     if (!loader::map_sections(img, mem, err)) return fail(err);
+
+    // The kernel (spec M2 §4) is part of the runtime too: guest threads call into it until the process ends.
+    // Its log lines go to our log, and its fake KPCRs are installed in the TLS slot the fs: stubs read.
+    xkrnl::Config kernel_config;
+    kernel_config.data_dir = utf8(o.data);
+    kernel_config.userdata_dir = utf8(o.userdata);
+    if (img.tls) {
+        // The span points into the runtime's copy of the XBE file, which lives as long as the kernel.
+        kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
+        kernel_config.tls.zero_fill = img.tls->zero_fill;
+    }
+    rt.create_kernel(std::move(kernel_config), xkrnl::HostHooks{&runtime::set_current_fake_kpcr, &kernel_log});
+    rt.kernel().make_current();
 
     // All trap stubs are created, and the trap handler is set, before the entry thread starts: trap.h
     // says make_stub / set_trap_handler are not thread-safe against concurrent traps.
     patch::set_trap_handler(&on_trap);
 
-    // Steps 7-9: patch the code. fs: rewrites run first, then XDK redirects, then kernel thunks.
-    //  - The fs: pass must know the redirect set: fs: sites inside functions that are about to be redirected
-    //    are skipped (the whole function body is replaced, so rewriting inside it would be pointless).
-    //    That is why the redirected set is computed first and passed to the fs: pass.
-    //  - The two code passes verify the original bytes at their patch sites before writing. A site that
-    //    overlaps a redirect's 5-byte JMP prologue can only come from a misattributed site (an fs:
-    //    instruction recorded under the wrong function, since the fs: pass already skips sites in redirected
-    //    functions). With fs: first, the redirect pass then fails its prologue check, so the problem is
-    //    reported loudly instead of silently corrupting code.
+    // The replacement registry (spec M2 §3.3): every kernel function xkrnl implements, then the XDK replacements.
+    patch::Registry registry;
+    for (const xkrnl::Implementation& impl : xkrnl::implementations()) {
+        if (!registry.add_kernel(impl.ordinal, impl.function, impl.conv, err)) return fail("registry: " + err);
+    }
+
+    // The XPP stubs (spec M2 §5). They report errors through the game's own SetLastError, which runs natively.
+    // The stubs call SetLastError as stdcall with one argument (0x00146429 ends in `RET 4`), so the row must say
+    // stdcall, and it must be the only row of that name.
+    const symbols::XdkSym* set_last_error = nullptr;
+    size_t set_last_error_rows = 0;
+    for (const symbols::XdkSym& x : syms.xdk()) {
+        if (x.name == "SetLastError") {
+            set_last_error = &x;
+            ++set_last_error_rows;
+        }
+    }
+    if (set_last_error_rows != 1)
+        return fail("symbols: xdk.csv must have exactly one SetLastError row for the XPP stubs, found " +
+                    std::to_string(set_last_error_rows));
+    if (set_last_error->callconv != "stdcall")
+        return fail("symbols: xdk.csv lists SetLastError as " + set_last_error->callconv +
+                    ", but the XPP stubs call it as stdcall");
+    xapi::set_services(xapi::Services{reinterpret_cast<void(XBOXAPI*)(uint32_t)>(uintptr_t(set_last_error->address))});
+    for (const xapi::XdkReplacement& r : xapi::xpp_replacements()) {
+        if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
+    }
+
+    // Steps 7-9: patch the code. The policy decides each XDK function first (spec M2 §3.3); then fs: rewrites run,
+    // then XDK patches, then kernel thunks.
+    //  - The fs: pass skips the functions that get a JMP (registered or trapped): their bodies are replaced, so
+    //    rewriting inside them would be pointless. Natively-run XAPI functions (GetLastError, SetLastError, ...)
+    //    keep their bodies, so their fs: sites are rewritten.
+    //  - The two code passes verify the original bytes at their patch sites before writing. A site that overlaps
+    //    a JMP's 5 bytes can only come from a misattributed fs: site (recorded under the wrong function). With
+    //    fs: first, the XDK pass then fails its prologue check, so the problem is reported loudly instead of
+    //    silently corrupting code.
     //  - The kernel-thunk pass is not order-sensitive: it rewrites entries of the thunk data table
     //    (spec §4: 0x001C3F60), which no code patch overlaps.
     //  - Both code passes record the bytes they overwrite in the runtime's patch log (spec §12.2 item 5).
-    const auto redirected = patch::redirect_targets(syms.xdk());
+    const std::vector<patch::XdkDecision> plan = patch::plan_xdk(syms, registry);
+    // SetLastError must run natively: the XPP stubs call into it. Registered or Trapped would mean the stubs call a JMP
+    // back into the host (a registered replacement or a trap stub) instead of the game's own function. plan_xdk is the
+    // earliest point at which the policy outcome is known, so the check is here and not next to the lookup above.
+    for (const patch::XdkDecision& d : plan) {
+        if (d.sym == set_last_error && d.outcome != patch::XdkOutcome::Native)
+            return fail("policy: SetLastError (0x00146429) is not run natively, but the XPP stubs call it");
+    }
     size_t fs_sites = 0;
-    if (!patch::apply_fs_rewrites(syms.fs_accesses(), redirected, mem, rt.arena(), runtime::fake_kpcr_tls_slot(),
-                                  fs_sites, err, &rt.patch_log()))
+    if (!patch::apply_fs_rewrites(syms.fs_accesses(), patch::patched_functions(plan), mem, rt.arena(),
+                                  runtime::fake_kpcr_tls_slot(), fs_sites, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
-    if (!patch::apply_xdk_redirects(syms.xdk(), mem, rt.traps(), err, &rt.patch_log()))
+    // A registration that no plan row uses (misspelled name, or a redirect=no function) would silently do nothing.
+    const std::vector<std::string> unused = patch::unused_xdk_registrations(plan, registry);
+    if (!unused.empty()) {
+        std::string names;
+        for (const std::string& name : unused) names += " " + name;
+        return fail("registered XDK functions that no redirect=yes xdk.csv row matches:" + names);
+    }
+    patch::XdkCounts xdk_counts;
+    if (!patch::apply_xdk_plan(plan, registry, mem, rt.traps(), xdk_counts, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
-    size_t kernel_imports = 0;
-    if (!loader::patch_kernel_thunks(mem, img.kernel_thunk_address, rt.traps(), rt.kernel_data(), kernel_imports, err))
+    // Data exports point at the kernel's own storage (spec M2 §4.4): ExEventObjectType and
+    // PsThreadObjectType are its type objects, the rest are variables in its low pool.
+    const loader::DataExportStorage data_storage = [&rt](const xkrnl::KernelExport& e) -> void* {
+        return rt.kernel().data_export(e.ordinal);
+    };
+    loader::KernelThunkCounts kernel_counts;
+    if (!loader::patch_kernel_thunks(mem, img.kernel_thunk_address, registry, rt.traps(), data_storage, kernel_counts,
+                                     err))
         return fail(err + " (" + cert + ")");
-    log::write(log::Level::Info, "patched %zu fs: sites, %zu XDK functions, %zu kernel imports", fs_sites,
-               redirected.size(), kernel_imports);
+    // The startup counts line (spec M2 §3.3). Data exports count as implemented: they point at real storage.
+    log::write(log::Level::Info, "patched %zu fs: sites; XDK: %zu registered, %zu trapped, %zu native; kernel: %zu "
+               "implemented, %zu trapped", fs_sites, xdk_counts.registered, xdk_counts.trapped, xdk_counts.native,
+               kernel_counts.implemented + kernel_counts.data, kernel_counts.trapped);
 
     // Step 10: crash handler (spec §6.5), installed once patching is done so it can symbolize guest code.
     runtime::install_crash_handler(&syms, o.log_file.parent_path() / "jsrf-crash.dmp");
 
-    // Step 11: run the original entry point on its own thread (spec §6.2 step 7). The XboxThread is
-    // self-referential and must keep a fixed address; it lives in the runtime, which is never moved.
-    EntryContext ctx{&img, &rt.entry_thread(), {}};
-    const uint32_t stack = std::max(img.stack_size, kMinEntryStack);
-    HANDLE h = CreateThread(nullptr, stack, &entry_thread, &ctx, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
-    if (!h) return fail("CreateThread for the XBE entry point failed");
-    WaitForSingleObject(h, INFINITE);
-    DWORD code = 0;
-    GetExitCodeThread(h, &code);
-    CloseHandle(h);
-    if (code != 0) return fail("XBE entry thread failed: " + ctx.err);
-    log::flush();
-    return 0;
+    // Step 11: run the original entry point on an Xbox thread (spec §6.2 step 7), then wait until the guest stops
+    // (spec M2 §3.1): every guest thread has exited, or the guest asked to return to the firmware or shut down. A
+    // trap or a crash ends the process directly instead.
+    const auto entry = reinterpret_cast<xkrnl::EntryPoint>(uintptr_t(img.entry_point));
+    // The tick thread and the timer/DPC thread must run before any guest code reads KeTickCount or sets a timer.
+    rt.kernel().start_services();
+    if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
+    // The process ends inside end_process_after_guest_stop (exit code 0), not by returning: guest threads may still
+    // be running (spec M2 §3.1).
+    runtime::end_process_after_guest_stop(rt.kernel().wait_for_exit());
 }
 
 }  // namespace host

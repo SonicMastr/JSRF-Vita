@@ -1,3 +1,9 @@
 address,redirect,reason
 0x0014ADA3,yes,"called from natively-run startup 0x00148023 and 0x00147FB4 (native-root rule, spec 6.2.7/7.3)"
 0x0014AE08,yes,"called from natively-run startup 0x00147FB4 (native-root rule, spec 6.2.7/7.3)"
+0x00199820,no,"D3D8 FUN_00199820 runs natively before CreateDevice: MOV EAX,1; RET 4, no hardware access (Ghidra 0x00199820; spec M2 8 amendment)"
+0x00199830,no,"D3D8 D3D_GetAdapterModeCount runs natively before CreateDevice: counts rows of the static mode table at 0x0019A728 using the AV capabilities from CMiniport_GetDisplayCapabilities (0x001935C0, kernel import AvSendTVEncoderOption); no GPU access (Ghidra 0x00199830 0x001935DF 0x001935C0; spec M2 8 amendment)"
+0x001998D0,no,"D3D8 D3D_EnumAdapterModes runs natively before CreateDevice: reads the static mode table at 0x0019A728 (FUN_001935DF) and writes a D3DDISPLAYMODE through FUN_00193580 (pure flag arithmetic); no GPU access (Ghidra 0x001998D0 0x001935DF 0x00193580; spec M2 8 amendment)"
+0x00199A60,no,"D3D8 D3D_CheckDeviceFormat runs natively before CreateDevice: validates adapter 0 / device type 1 and looks the format up in the static flag table at 0x0019A058; no GPU access (Ghidra 0x00199A60; spec M2 8 amendment)"
+0x00199AE0,no,"D3D8 FUN_00199AE0 (D3D CheckDepthStencilMatch-shaped) runs natively before CreateDevice: validates adapter 0 / device type 1 and tests bits in the static table at 0x0019A058; no callees, no GPU access (Ghidra 0x00199AE0; spec M2 8 amendment)"
+0x00199A30,no,"D3D8 D3D_GetDeviceCaps runs natively before CreateDevice: validates adapter 0 / device type 1, then REP MOVSD-copies the static 0x35-dword D3DCAPS8 template at 0x0022E480 (initialised in the XBE .data) through D3DDevice_GetDeviceCaps 0x0018CB40; no GPU access (Ghidra 0x00199A30 0x0018CB40; spec M2 8 amendment)"

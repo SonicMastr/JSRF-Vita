@@ -10,7 +10,7 @@
 
 We are porting *Jet Set Radio Future* (Xbox, NTSC-U, XDK 4134) to run natively on Windows, with a path to other platforms (GLES 2.0-class devices and a native PS Vita/GXM backend later).
 
-The approach is an **incremental hybrid**. A 32-bit Windows host loads the original XBE at its original addresses and runs the original x86 code natively. Its kernel imports and the statically linked XDK libraries (D3D8, DSOUND, XAPILIB, XGRAPHC) are redirected to our own platform-agnostic reimplementations. Game functions are then replaced one by one with decompiled, readable C++. Each replacement is verified against the original code, which is still resident in memory, through **differential testing**: per-function A/B comparison, and whole-game lockstep input replay with automatic bisection.
+The approach is an **incremental hybrid**. A 32-bit Windows host loads the original XBE at its original addresses and runs the original x86 code natively. Its kernel imports and the statically linked XDK libraries (D3D8, DSOUND, XAPILIB, XGRAPHC) are redirected to our own platform-agnostic reimplementations (*amended by M2-D1:* XAPILIB outside its XPP section runs natively on our kernel instead). Game functions are then replaced one by one with decompiled, readable C++. Each replacement is verified against the original code, which is still resident in memory, through **differential testing**: per-function A/B comparison, and whole-game lockstep input replay with automatic bisection.
 
 The end state is a clean, functionally equivalent C++ source port. It does **not** byte-match the original. Once 100% of the game code is replaced, the hybrid host is no longer needed, and the same libraries and game code build for x64 and for non-x86 platforms.
 
@@ -37,7 +37,7 @@ The end state is a clean, functionally equivalent C++ source port. It does **not
 | D1 | **Clean functional port, not byte-matching** | Fastest path to native and easiest to port. Byte-matching only proves the Xbox build. Float, undefined-behavior and timing drift come back when compiling for a new platform anyway. |
 | D2 | **Incremental hybrid host** (original x86 runs natively in a 32-bit Windows process) | The game runs before any game code is decompiled. Every decompiled function is tested in the real game. Same approach as re3/reVC. |
 | D3 | **Differential testing** (A/B per function plus lockstep replay with auto-bisect) | Provides confidence comparable to byte-matching, but on behavior, without the matching cost. |
-| D4 | **HLE at the XDK API boundary** | Replace D3D8, DSOUND, XAPI and XGRAPHC wholesale at their public functions. The kernel internals those libraries used (IRQL, DPCs, interrupts, PCI, GPU instance memory) become unreachable. |
+| D4 | **HLE at the XDK API boundary for hardware-facing libraries** | Replace D3D8, DSOUND, XGRAPHC and XAPI's XPP section (USB/input/memory units) wholesale at their public functions. The kernel internals those libraries used (IRQL, DPCs, interrupts, PCI, GPU instance memory) become unreachable. *Amended by M2-D1* (`2026-10-01-m2-kernel-xapi-boot-design.md`): the rest of XAPI runs natively on a faithful `xkrnl` and is decompiled later like game code. |
 | D5 | **Minimal RHI with lowest-common-denominator features (GLES 2.0 / GXM / SDL3 GPU), extras gated by `Caps`** | The user plans a native GXM backend. An Xbox-era renderer needs nothing more than that. |
 | D6 | **SDL3 first**: SDL3 GPU for the first RHI backend; SDL3 for window, input, audio out and threads | Portable from day one, and matches the user's request. |
 | D7 | **Shaders translated offline into precompiled packs** (with a dev-only runtime fallback) | GXM wants precompiled shaders. JSRF's shaders are a finite set stored in the XBE and media. |
@@ -92,10 +92,10 @@ Program `/JSRF.XBOX` → `default.xbe`. Retail XBE.
   - `fs:[0x04]` (`NT_TIB.StackBase`), which Xbox code uses for TLS lookup.
   - The CRT's TLS access (`0x17E3F8–0x17E42F`, `0x17E486–0x17E4BB`) reads IRQL, then `[CurrentThread+0x28]` (`TlsData`). It then reads `[fs:[0x04] + _tls_index*4] + 8`.
   - XAPI's thread-id helper at `0x147FA7` reads `[CurrentThread+0x12C]`.
-  - Other sites are in XAPI (`0x1463xx–0x147Fxx`) and D3D (`0x192521`), which are replaced anyway.
+  - Other sites are in XAPI (`0x1463xx–0x147Fxx`) and D3D (`0x192521`). D3D is replaced. *Amended by M2-D1:* most of XAPI now runs natively, so its sites are rewritten like the CRT's (M2 spec §3.3).
 - **Entry point behavior:** the entry at `0x148023` is XAPI startup code. It computes the TLS size from the TLS directory and writes a **negative** TLS index to `0x264850`. For this XBE that's `-((align16(raw + zerofill)) + 4) / 4 = -5`. It then creates the main game thread with `CreateThread(..., 0x147FB4, ...)` and returns.
 - **Certificate:** title ID `0x5345000A` ("Jet Set Radio Future"), region `1` (NA), version `1`, allowed media `2`.
-- **XBE header page reads:** the reads of the header's certificate pointer (`0x10118`) all come from XAPI functions (`XapiInitProcess`, `XLaunchNewImageA`, `XMountMUA`, `XapiSelectCachePartition`, `XCalculateSignatureBegin`, `XapiBootToDash`), and all of them are replaced.
+- **XBE header page reads:** the reads of the header's certificate pointer (`0x10118`) all come from XAPI functions (`XapiInitProcess`, `XLaunchNewImageA`, `XMountMUA`, `XapiSelectCachePartition`, `XCalculateSignatureBegin`, `XapiBootToDash`), and all of them are replaced. *Amended by M2-D1/M2-D3:* these functions now run natively, except the XPP ones (`XMountMUA`), and read the real header at `0x10000`.
 
 ## 5. Architecture
 
@@ -151,7 +151,7 @@ host → everything above (Windows x86 only)
 ### 6.1 Address space
 
 - **XBE range reservation.** The host executable is linked at `/BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO`. Its image contains a zero-filled, RWX section covering the XBE sections `0x11000–0x288620`, so the Windows loader reserves the XBE range before anything else can take it. Runtime `VirtualAlloc` of that range is unreliable, because the OS often places the environment block and process parameters there.
-- **PE header page.** The page at `0x10000` keeps the host's own PE headers. Windows needs them for SEH validation and module queries. The XBE header (`0x988` bytes) is kept as a **copy** owned by the host, and our XAPI reads that copy. Any non-XDK reads of the header page found by the M0 audit are patched to point at the copy.
+- **PE header page.** *Amended by M2-D3* (`2026-10-01-m2-kernel-xapi-boot-design.md` §3.2): the page at `0x10000` is a hybrid. The XBE header (`0x988` bytes) really lives there, at its original offsets, so native XAPI and the CRT read it directly. The page also carries `"MZ"`, `e_lfanew` and a copy of `jsrf.exe`'s NT headers, which Windows needs for SEH validation, thread creation and module queries. No read of the header page is patched.
 - **SEH.** `/SAFESEH:NO` and an executable image section let the original code's `fs:[0]` SEH frames and `___CxxFrameHandler` work through native Windows exception dispatch.
 - **Memory placement.** `xkrnl` allocations default to below `0x80000000`, so original code that relies on pointer high bits keeps working under LAA.
 
@@ -160,27 +160,12 @@ host → everything above (Windows x86 only)
 1. **Parse the XBE.** Decode the entry point and thunk table with the retail keys, and fall back to the debug keys with a warning.
 2. **Map sections.** Copy each section's raw data to its virtual address and zero the tails. All sections are mapped at boot, including non-preload sections, so `XeLoadSection` can become a no-op. The whole range stays RWX, since the game doesn't depend on page protections.
 3. **Patch kernel thunks.** Each `0x80000000 | ordinal` entry becomes a pointer into `xkrnl`. Data exports (`KeTickCount`, `XboxHardwareInfo`, `LaunchDataPage`, `ExEventObjectType`, `PsThreadObjectType`, `XboxHDKey`, the signature keys, `HalDiskCachePartitionCount`, ...) point at host-owned variables.
-4. **Redirect XDK functions.** Every function marked for redirection in `symbols/xdk.csv` gets a 5-byte `JMP` to its replacement. When the calling convention isn't standard (for example `D3DDevice_SetRenderState_Simple` with `ecx`/`edx`), the jump goes through an asm thunk. Replacements that don't exist yet jump to a **trap**.
+4. **Redirect XDK functions.** Every function marked for redirection in `symbols/xdk.csv` gets a 5-byte `JMP` to its replacement. When the calling convention isn't standard (for example `D3DDevice_SetRenderState_Simple` with `ecx`/`edx`), the jump goes through an asm thunk. Replacements that don't exist yet jump to a **trap**. *Amended by M2-D2* (M2 spec §3.3): `redirect=yes` only means "may be redirected". A registered replacement gets the `JMP`; an unregistered XAPILIB function outside the XPP section is left alone and runs natively; an unregistered XPP, D3D8, DSOUND or XGRAPHC function gets the trap.
 5. **Rewrite `fs:` accesses.** Every `fs:` instruction with a non-zero displacement (`class=kpcr` in `symbols/fs_accesses.csv`) is rewritten into `CALL stub` plus NOP padding, unless it lies inside a redirected function. The per-site stub reads or writes `[fake_kpcr + disp]`. It finds `fake_kpcr` through a Windows TLS slot (`fs:[0xE10 + 4*slot]`, with the slot index required to be < 64), and it touches only the destination register (plus one pushed scratch register for stores), never flags.
    - Supported forms: `A1`/`A3` (moffs), `8B`/`89` with a disp32 modrm, and `0F B6`/`0F B7` with a disp32 modrm.
    - Any other form, or `class=dynamic` (register-relative), makes the host refuse to start and list the offending sites.
    - `fs:[0]` (`class=tib`) is left alone.
-6. **Per-thread fake KPCR/KTHREAD and TLS.** Every thread that runs Xbox code gets a zeroed 4 KB fake KPCR, a zeroed 4 KB fake KTHREAD, a 64-entry TLS slot array, and a TLS block (`align16(raw + zerofill) + 4` bytes, initialized from the template). The fields set are:
-
-   | Structure | Offset | Field | Value |
-   |---|---|---|---|
-   | KPCR | `0x04` | StackBase | `&slots[64]` |
-   | KPCR | `0x08` | StackLimit | `&slots[0]` |
-   | KPCR | `0x18` | Self | the KPCR |
-   | KPCR | `0x1C` | SelfPcr | the KPCR |
-   | KPCR | `0x20` | Prcb | KPCR + `0x28` |
-   | KPCR | `0x24` | Irql | `0` |
-   | KPCR | `0x28` | CurrentThread | the KTHREAD |
-   | KTHREAD | `0x28` | TlsData | the TLS block |
-   | KTHREAD | `0x12C` | UniqueThread | the Windows thread id |
-   | slot array | `64 + tls_index` | | the TLS block |
-
-   `tls_index` is computed with the same formula the XBE entry uses.
+6. **Per-thread fake KPCR/KTHREAD and TLS.** Every thread that runs Xbox code gets a zeroed fake KPCR and KTHREAD and a TLS area, all below 2 GB. *Amended by M2:* the exact layout (field offsets, the TLS area of `align16(raw + zero fill) + 4` bytes with `StackBase` = `TlsData` + that size, kernel-assigned thread ids) is specified in the M2 spec §4.3 (`2026-10-01-m2-kernel-xapi-boot-design.md`). M1's separate 64-entry `slots[]` array and the Windows thread id in `UniqueThread` no longer exist.
 7. **Run the entry point.** Start the original entry on a new thread with the header's stack size (can be raised by configuration). The original startup and CRT run unmodified, and reach our code through the redirected functions.
 
 ### 6.3 Traps
@@ -240,8 +225,15 @@ It contains no Xbox semantics.
 
 ### 7.3 `xapi`
 
+> **Amended by M2-D1** (`2026-10-01-m2-kernel-xapi-boot-design.md`). Everything in XAPI except the XPP section (USB, input, memory units) runs **natively** on `xkrnl`:
+> - the Win32 subset, process start and drives, saves, system queries, launching;
+> - its behavior comes from the original code plus a faithful kernel;
+> - it is decompiled later like game code, and verified with A/B and lockstep testing.
+>
+> `libs/xapi` only holds the XPP replacements: M2 stubs, then real input and memory units in M4. The input bullets below still apply. The other bullets now describe behavior that native XAPI provides through `xkrnl`, not code we write in `xapi`.
+
 - **Win32 subset:** files and find, threads, events, critical sections, `Heap*`, `Tls*`, QPC and `GetTickCount`, `OutputDebugString`.
-- **Process and drives:** `XapiInitProcess` using our XBE header copy, `XMountUtilityDrive`, `XMountMU`/`XUnmountMU`.
+- **Process and drives:** `XapiInitProcess` reading the XBE header at `0x10000` (M2-D3), `XMountUtilityDrive`, `XMountMU`/`XUnmountMU`.
 - **Saves:** `XCreateSaveGame`, `XFindFirstSaveGame` and the rest of the save-game family.
 - **System queries:** `XGetLanguage`, `XGetVideoFlags` (exposes the widescreen flag), `XGetAVPack`.
 - **Launching:** `XLaunchNewImage`, `XapiBootToDash`.
@@ -402,7 +394,7 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 |---|---|---|
 | M0 | Foundation & Ghidra prep | Repo builds (x86 + x64 presets). The XDK naming audit is complete, with a per-library coverage report. `symbols/*.csv` is exported, and exports are identical across reruns. |
 | M1 | Host boots to first trap | `jsrf.exe` maps the XBE, patches thunks, redirects all XDK entry points to traps, rewrites KPCR `fs:` sites, runs the entry point, and produces the **same first-trap log line on every run**. |
-| M2 | Kernel + XAPI boot path | The game reaches `Direct3D_CreateDevice` reading the user's extracted `D:\Media`. |
+| M2 | Kernel + XAPI boot path | The game reaches `Direct3D_CreateDevice` on native XAPI over our kernel, with a real `--data` folder behind `D:` (the game creates the device before its first `D:\Media` read, so that read is M3's; M2 spec §1 criterion 2). |
 | M3 | First pixels | Boot logos and title screen render (shading may be wrong). |
 | M4 | Input, saves, replay | Menus can be navigated and a stage entered. A recorded session replays identically with no replacements active. |
 | M5 | Shaders | A Tokyo-to stage renders correctly (cel shading, outlines). Golden-image tests exist. |

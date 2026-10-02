@@ -44,8 +44,13 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         err = "--xbe is required";
         return std::nullopt;
     }
-    // The game media normally sits beside default.xbe, so --data defaults to the XBE folder.
-    if (!have_data) o.data = o.xbe.parent_path();
+    // The game media normally sits beside default.xbe, so --data defaults to the XBE folder. A bare filename has an
+    // empty parent_path(), which would name no folder at all (boot() refuses a --data folder that does not exist), so
+    // that case means the current folder.
+    if (!have_data) {
+        o.data = o.xbe.parent_path();
+        if (o.data.empty()) o.data = ".";
+    }
     return o;
 }
 

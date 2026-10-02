@@ -3892,6 +3892,7 @@ address,size,name,section,origin
 0x00147B96,86,xapi__FUN_00147B96,.text,xdk
 0x00147BEC,127,xapi__FUN_00147BEC,.text,xdk
 0x00147C6B,56,XapiCallThreadNotifyRoutines,.text,xdk
+0x00147CA3,29,UnhandledExceptionFilter,.text,xdk
 0x00147CC0,82,SetThreadPriority,.text,xdk
 0x00147D12,84,GetThreadPriority,.text,xdk
 0x00147D66,70,SetThreadPriorityBoost,.text,xdk
@@ -3901,6 +3902,7 @@ address,size,name,section,origin
 0x00147E4E,18,ExitThread,.text,xdk
 0x00147E60,18,FUN_00147e60,.text,game
 0x00147E72,73,XRegisterThreadNotifyRoutine,.text,xdk
+0x00147EBB,152,xapi__FUN_00147EBB,.text,xdk
 0x00147F53,84,CreateThread,.text,xdk
 0x00147FA7,13,xapi__FUN_00147FA7,.text,xdk
 0x00147FB4,111,xapi__FUN_00147FB4,.text,xdk

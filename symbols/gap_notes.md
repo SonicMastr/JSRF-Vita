@@ -53,8 +53,10 @@ Columns: address | old name | new name | evidence.
 | 0x00147830 | FUN_00147830 | xapi__FUN_00147830 | same neighbors; RtlTimeToTimeFields/RtlTimeFieldsToTime; sole caller GetTimeZoneInformation |
 | 0x00147B96 | FUN_00147b96 | xapi__FUN_00147B96 | iteration 2: between GetTimeZoneInformation and xapi__FUN_00147BEC; calls GetTimeZoneInformation and __allmul; sole caller xapi__FUN_00147BEC |
 | 0x00147BEC | FUN_00147bec | xapi__FUN_00147BEC | between GetTimeZoneInformation and XapiCallThreadNotifyRoutines; KeQuerySystemTime, RtlTimeToTimeFields, FUN_00147b96 (GetLocalTime-shaped); sole caller game FUN_00073440 |
+| 0x00147CA3 | (no function; undefined bytes) | UnhandledExceptionFilter | function created by Ghidra as a side effect of creating the function at 0x00147EBB (it is a call target of that function's SEH handler); the name was assigned by Ghidra, not by us (an existing label). 29 bytes. XAPI's unhandled-exception filter, called from 0x00147F3C inside the SEH filter at 0x00147F39 (the handler is the separate code at 0x00147F42, `MOV ESP,[EBP-0x18]`): returns EXCEPTION_CONTINUE_SEARCH unless a top-level filter was stored at [0x0027DCDC] (`mov eax,[0x27dcdc]` at its entry), so a crash on a game thread reaches the host crash filter. Only xref: 0x00147F3C |
 | 0x00147DAC | FUN_00147dac | xapi__FUN_00147DAC | between SetThreadPriorityBoost and RaiseException; NtSuspendThread plus XapiSetLastNTError (SuspendThread-shaped) |
 | 0x00147DD2 | FUN_00147dd2 | xapi__FUN_00147DD2 | same neighbors; NtResumeThread plus XapiSetLastNTError (ResumeThread-shaped) |
+| 0x00147EBB | (no function; undefined bytes) | xapi__FUN_00147EBB | function created here (152 bytes in functions.csv, the range 0x147EBB-0x147F52; Ghidra's own flow body is 140 bytes because the 12 bytes of SEH filter/handler code at 0x147F39-0x147F44 are reached only through the scope table 0x001E0B88, not by flow; 0x147F45-0x147F52 is reached by normal flow, `jmp 0x147f45` at 0x00147F37); Ghidra auto-named it XapiThreadStartup, renamed to follow spec 12.1. XAPI's thread startup: CreateThread (0x00147F53) passes it as PsCreateSystemThreadEx's SystemRoutine (push 0x147ebb at 0x00147F65). Builds an SEH frame (scope table 0x001E0B88), reads fs:[0x28] at 0x00147ECB, sets up TLS from the XBE template, calls the notify routines and StartRoutine, ends with PsTerminateSystemThread. Runs natively (spec M2 4.3) |
 | 0x00147FA7 | FUN_00147fa7 | xapi__FUN_00147FA7 | between CreateThread and the entry; 13 bytes, `mov eax,fs:[0x28]; mov eax,[eax+0x12c]; ret` (field read through the KPCR, thread-id helper); callers FUN_0017e3f8 and FUN_0017e58f (CRT block). Controller ruling |
 | 0x00147FB4 | (no function; undefined bytes) | xapi__FUN_00147FB4 | function created here (111 bytes, 0x147FB4-0x148022); it is the thread start routine the entry passes to CreateThread (push 0x147fb4 at 0x148056); reads fs:[0x20], fs:[0x28], fs:[0x4]. Stays redirect=no. Controller ruling |
 | 0x00148023 | entry | xapi__FUN_00148023 | XBE entry point; computes TLS index from the TLS directory and calls CreateThread (spec §4). Stays redirect=no (the entry runs natively) |
@@ -110,7 +112,7 @@ The renames changed the lists; the one allowed second pass renamed 18 more funct
 
 ## Header-page references outside XDK (M2 notes)
 
-The XBE header page (0x10000) holds the host's PE header at runtime, so any native read returns PE data. `xapi__FUN_00146B52` is now an XDK function (it is reached only through XCalculateSignatureBegin, which is redirected), so its reads left the header_refs list. `FUN_0014b6c4` is still listed in xdk_coverage.md.
+The XBE header page (0x10000) is the M2-D3 hybrid at runtime (the XBE header at its original offsets, plus "MZ", `e_lfanew` and a copy of the NT headers; M2 spec §3.2), so a native read of an XBE header field returns the real XBE data. (In M1 the page held the host's PE header; this list was written then.) `xapi__FUN_00146B52` is now an XDK function (it is reached only through XCalculateSignatureBegin, an XDK function), so its reads left the header_refs list. XDK code is not listed in header_refs.csv, but it is not all replaced: XCalculateSignatureBegin is an unregistered `redirect=yes` XAPILIB function and runs natively, reading the header page like any other native code (see the M2 policy note above). Its reads are of real XBE header fields (0x10118, the certificate), which the hybrid page keeps. `FUN_0014b6c4` is still listed in xdk_coverage.md.
 
 | Site | Function | Target | What it reads |
 |---|---|---|---|
@@ -122,6 +124,10 @@ The XBE header page (0x10000) holds the host's PE header at runtime, so any nati
 | 0x0014B6E2 | FUN_0014b6c4 | 0x00010120 | READ of the header's PointerToSectionTable |
 | 0x0014B6EF | FUN_0014b6c4 | 0x0001035C | READ of the section-name pointer (offset +0x14) of a section header (0x10348 + 0x14), inside the section-table scan loop |
 
+
+## Redirect change after creating 0x00147EBB (M2 task 6)
+
+Creating the function at 0x00147EBB flipped `XapiCallThreadNotifyRoutines` (0x00147C6B) from redirect=yes to redirect=no. It has three callers: 0x00147E50 (in ExitThread, XDK) and 0x00147F22 and 0x00147F32 (both in the thread startup). The last two sat in undefined bytes, which the redirect rule counts as non-XDK code, hence yes. They are now inside the XDK function `xapi__FUN_00147EBB`, so no non-XDK code references 0x00147C6B any more and the plain rule gives no. No behavior change: under the M2 policy XAPILIB functions run natively whether they are redirect=yes (decision Native, no registry entry) or redirect=no (Untouched). The same re-export added `UnhandledExceptionFilter` (0x00147CA3, redirect=yes, also native), see the table above.
 
 ## Native-root rule
 
@@ -142,6 +148,8 @@ References found with Ghidra (callees and operands of both functions):
 
 Overrides added to `redirect_overrides.csv`: 0x0014ADA3 (XapiBootToDash) and 0x0014AE08 (XapiInitProcess), both `yes`. 0x00148023 and 0x00147FB4 are deliberately not overridden.
 
+**M2 policy (spec M2-D2, §3.3, §3.4).** Since M2, `redirect=yes` means "may be redirected", not "is redirected". The host patches a `redirect=yes` function only when the replacement registry has it, or when it is in the XPP section or in D3D8, DSOUND or XGRAPHC (then it traps). Every other `redirect=yes` XAPILIB function, including the two overrides above, runs natively. The native-root rule still holds as stated; no override changes are needed.
+
 ## redirect changes against the pre-gap-fill export (43f15b7)
 
 40 rows gained redirect=yes (all newly prefixed rows with game callers or heap/exception roots); 3 existing rows are now redirect=no. In all three the only callers are XDK functions, so they are reachable only from redirected XAPI code:
@@ -153,3 +161,16 @@ Overrides added to `redirect_overrides.csv`: 0x0014ADA3 (XapiBootToDash) and 0x0
 | XGetSectionSize (0x0014B76A) | XapiMapLetterToDirectory and xapi__FUN_0014A933 | both XDK; FUN_0014A933's sole caller is XapiMapLetterToDirectory |
 
 XapiBootToDash and XapiInitProcess also lost yes in the first fix attempt (their game-labelled callers became XDK); the native-root overrides restore them. Separately, xapi__FUN_001489AD (heap destroy worker) is redirect=no because its sole caller is now xapi__FUN_0014A805 (HeapDestroy, redirect=yes); it was not yes in 43f15b7.
+
+## D3D8 functions that run natively before Direct3D_CreateDevice (M2 task 12)
+
+The game calls some D3D8 functions before `Direct3D_CreateDevice` (0x0018E460). Under the M2 policy a `redirect=yes` D3D8 function with no replacement traps, so each function that is hardware-free runs natively instead, through a `redirect=no` row in `redirect_overrides.csv` (spec M2 §1 criterion 1 and §8 amendments). Hardware-free means, checked in Ghidra for the function and every callee: no access to the GPU range (0xFD000000+), no push-buffer writes, no state that exists only after CreateDevice, no call to an XDK function that would trap (kernel imports are allowed). M3 replaces all of them. At most 8 overrides are allowed.
+
+| Function | Address | Ghidra evidence | Kernel imports it uses |
+|---|---|---|---|
+| FUN_00199820 | 0x00199820 | `MOV EAX,1; RET 4`, no memory access. Called at 0x00155409 (`push 0; call; mov [0x2650DC],eax`) | none |
+| D3D_GetAdapterModeCount | 0x00199830 | Counts matching rows of the static display-mode table at 0x0019A728 (12-byte rows, via FUN_001935DF 0x001935DF) against the AV capabilities word. Only memory reads, plus the `AvSendTVEncoderOption` import below. Called at 0x001569A8 by FUN_001569a0 | `AvSendTVEncoderOption(0, 6, 0, &0x0019DEC0)` (ordinal 2, slot 0x001C4100), from CMiniport_GetDisplayCapabilities (0x001935C0), which caches the result in 0x0019DEC0 |
+| D3D_EnumAdapterModes | 0x001998D0 | Same table scan as D3D_GetAdapterModeCount, then fills the caller's D3DDISPLAYMODE (width, height, refresh 50 or 60, Flags via FUN_00193580 at 0x00193580, which is only bit tests on the row flags, and Format from `Mode & 3` through the jump table at 0x00199A14). The adapter argument is ignored; returns D3DERR_INVALIDCALL (0x8876086C) when `Mode >> 2` is past the end of the matching rows. Called at 0x001569DD by FUN_001569a0. Callees FUN_001935DF, CMiniport_GetDisplayCapabilities and FUN_00193580 are already redirect=no. | the same `AvSendTVEncoderOption` option 6 |
+| D3D_CheckDeviceFormat | 0x00199A60 | `RET 0x18` (six arguments). Rejects adapter != 0 (0x8876086C) and device type != 1 (0x8876086B), then tests format bits in the static byte table at 0x0019A058; returns 0 or D3DERR_NOTAVAILABLE (0x8876086A). Reads only its arguments and that table. Called at 0x00156A5D by FUN_00156a30. | none |
+| FUN_00199AE0 | 0x00199AE0 | `RET 0x14` (five arguments, shaped like CheckDepthStencilMatch; the name stays unknown). Rejects adapter != 0 (0x8876086C) and device type != 1 (0x8876086B), then tests the byte table at 0x0019A058 (the one D3D_CheckDeviceFormat uses); returns 0 or 0x8876086A. No callees. Called at 0x00156A70 by FUN_00156a30. | none |
+| D3D_GetDeviceCaps | 0x00199A30 | `RET 0xC` (Adapter, DeviceType, D3DCAPS8*). Rejects adapter != 0 (0x8876086C) and device type != 1 (0x8876086B), then calls D3DDevice_GetDeviceCaps (0x0018CB40, already redirect=no: `REP MOVSD`, 0x35 dwords from 0x0022E480 to the caller's buffer) and returns 0. The source is a static D3DCAPS8 template in .data, filled in the XBE file (DeviceType 1, non-zero caps), not device state. Called at 0x00156AD2 by FUN_00156ab0 with the buffer at 0x00265000. | none |

@@ -18,9 +18,9 @@ constexpr uint32_t kMaxThunkSlots = 1024;
 
 }  // namespace
 
-bool patch_kernel_thunks(VaSpan mem, uint32_t thunk_va, patch::TrapTable& traps, KernelData& data, size_t& patched,
-                         std::string& err) {
-    patched = 0;
+bool patch_kernel_thunks(VaSpan mem, uint32_t thunk_va, const patch::Registry& registry, patch::TrapTable& traps,
+                         const DataExportStorage& data_storage, KernelThunkCounts& counts, std::string& err) {
+    counts = {};
     for (uint32_t slot = 0; slot < kMaxThunkSlots; ++slot) {
         uint8_t* p = mem.ptr(thunk_va + 4 * slot, 4);
         if (!p) {
@@ -41,17 +41,27 @@ bool patch_kernel_thunks(VaSpan mem, uint32_t thunk_va, patch::TrapTable& traps,
             err = "unknown kernel ordinal " + std::to_string(ordinal) + " in thunk slot " + std::to_string(slot);
             return false;
         }
-        // Function imports are called through the thunk, so they point at a trap stub. Data imports
-        // (KeTickCount etc.) are read through the thunk, so they point at storage of the right size.
+        // Function imports are called through the thunk, so they point at code: the registered implementation,
+        // or a trap stub. Data imports (KeTickCount etc.) are read through the thunk, so they point at storage.
         uint32_t target = 0;
         if (e->kind == xkrnl::ExportKind::Function) {
-            target = traps.make_stub({patch::TrapKind::Kernel, e->name, ordinal});
+            if (const patch::Replacement* r = registry.kernel(ordinal)) {
+                target = r->target;
+                ++counts.implemented;
+            } else {
+                target = traps.make_stub({patch::TrapKind::Kernel, e->name, ordinal});
+                ++counts.trapped;
+            }
         } else {
-            data.blocks.push_back(std::make_unique<uint8_t[]>(e->data_size));   // value-initialized: zeroed
-            target = uint32_t(uintptr_t(data.blocks.back().get()));
+            void* storage = data_storage(*e);
+            if (!storage) {
+                err = std::string("no storage for kernel data export ") + e->name;
+                return false;
+            }
+            target = uint32_t(uintptr_t(storage));
+            ++counts.data;
         }
         std::memcpy(p, &target, 4);
-        ++patched;
     }
     err = "kernel thunk table has no terminator within " + std::to_string(kMaxThunkSlots) + " slots";
     return false;

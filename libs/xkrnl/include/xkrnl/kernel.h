@@ -1,0 +1,120 @@
+#pragma once
+// The Xbox kernel (xboxkrnl.exe) reimplemented as a C++ object (spec M2 §4). This is the host-facing API; the
+// functions the guest calls will be declared in xkrnl/functions.h (added with the first kernel functions).
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "xkrnl/callconv.h"
+#include "xkrnl/exports.h"
+
+namespace xkrnl {
+
+namespace detail {
+struct KernelState;
+}
+
+enum class LogLevel : uint8_t { Info, Warn, Error };
+
+// What only the host can do, handed to the kernel when it is created.
+struct HostHooks {
+    // Makes `kpcr` the calling thread's fake KPCR, so rewritten fs: instructions read it (the host keeps it in a
+    // TLS slot, spec §6.2 step 5); nullptr clears it. May itself be null where no patched guest code runs (tests).
+    void (*install_kpcr)(void* kpcr) = nullptr;
+    // Receives every kernel log line, without a trailing newline. Null drops them.
+    void (*log)(LogLevel level, const char* message) = nullptr;
+};
+
+// A read-only view of bytes owned by someone else. This library is C++17, which has no std::span, so this is the
+// small part of it that is needed. It converts from an array and from anything with data() and size(), which
+// includes std::span<const uint8_t> in C++20 code (the host).
+class ByteView {
+public:
+    ByteView() = default;
+    ByteView(const uint8_t* data, size_t size) : data_(data), size_(size) {}
+    template <size_t N>
+    ByteView(const uint8_t (&array)[N]) : data_(array), size_(N) {}
+    template <typename Container,
+              typename = std::enable_if_t<std::is_convertible_v<decltype(std::declval<const Container&>().data()),
+                                                                const uint8_t*>>>
+    ByteView(const Container& c) : data_(c.data()), size_(c.size()) {}
+
+    const uint8_t* data() const { return data_; }
+    size_t size() const { return size_; }
+
+private:
+    const uint8_t* data_ = nullptr;
+    size_t size_ = 0;
+};
+
+// The XBE's TLS template (spec §4: TLS directory at 0x001E0C2C), which the entry thread's TLS is built from.
+struct TlsTemplate {
+    ByteView raw;                   // initialized TLS data; must outlive the kernel
+    uint32_t zero_fill = 0;         // bytes of zeros that follow it
+};
+
+struct Config {
+    std::string data_dir;       // host folder behind \Device\CdRom0 (the Xbox D: drive), UTF-8
+    std::string userdata_dir;   // host folder holding the hard-disk partitions, UTF-8
+    TlsTemplate tls;
+};
+
+// Why the guest stopped (spec M2 §3.1).
+enum class ExitReason : uint8_t { AllThreadsExited, ReturnToFirmware, Shutdown };
+const char* describe(ExitReason reason);
+
+// The XBE entry point: a plain function that takes nothing and ends in RET (0x00148023, spec §4).
+using EntryPoint = void(XCDECL*)();
+
+// One kernel function xkrnl implements: the host points the XBE's thunk slot for `ordinal` at `function`
+// (spec M2 §3.3). `conv` comes from the function's own type (see implementation_entry.h).
+struct Implementation {
+    uint16_t ordinal;
+    const void* function;
+    CallConv conv;
+};
+
+// Every implemented kernel function. The order is not significant: rows are grouped by function family, in
+// ordinal order within a group.
+const std::vector<Implementation>& implementations();
+
+class Kernel {
+public:
+    Kernel(Config config, HostHooks hooks);
+    // Waits until every guest thread has finished its last access to the kernel, then destroys it: guest threads
+    // use the kernel's state (pool, thread contexts) until they end. A guest thread that never ends blocks the
+    // destructor, including a thread created suspended and never resumed (callers must resume or finish their
+    // threads). Call wait_for_exit() first when the guest should be given time to stop on its own.
+    ~Kernel();
+    Kernel(const Kernel&) = delete;
+    Kernel& operator=(const Kernel&) = delete;
+
+    // Makes this the kernel the guest-callable functions use. One kernel is current at a time; destroying the
+    // current kernel leaves none current.
+    void make_current();
+
+    // Runs `entry` on a new Xbox thread. Its TLS is set up the way XAPI's thread startup (0x00147EBB) sets up the
+    // threads XAPI creates (spec M2 §4.3), and its host stack is at least detail::kMinStack bytes.
+    bool start_entry_thread(EntryPoint entry, uint32_t stack_size, std::string& err);
+
+    // Starts the kernel's service threads: the 1 ms KeTickCount updater and the timer/DPC thread (spec M2 §4.2,
+    // §4.6). The host calls it once before starting the entry thread. Calling it again does nothing. They stop when
+    // the kernel is destroyed.
+    void start_services();
+
+    // Blocks until every guest thread has exited or the guest asked to stop (spec M2 §3.1).
+    ExitReason wait_for_exit();
+
+    // Storage for kernel data export `ordinal` (KeTickCount, ExEventObjectType, ...), in the low pool and valid for
+    // the kernel's life; nullptr if `ordinal` is not a data export JSRF imports (spec M2 §4.4).
+    void* data_export(uint32_t ordinal);
+
+private:
+    std::unique_ptr<detail::KernelState> state_;
+};
+
+}  // namespace xkrnl

@@ -1,0 +1,93 @@
+#pragma once
+// One fresh kernel per test case, current while the fixture lives, with its own temporary data and userdata
+// folders (spec M2 §7: kernel tests call the kernel functions directly, with Xbox-layout structures).
+#include <xkrnl/kernel.h>
+#include <xkrnl/xbox_types.h>
+
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <string>
+#include <system_error>
+#include <vector>
+
+struct KernelFixture {
+    std::filesystem::path root;
+    std::unique_ptr<xkrnl::Kernel> kernel;
+
+    explicit KernelFixture(xkrnl::HostHooks hooks = {}) {
+        root = std::filesystem::temp_directory_path() / ("xkrnl_test_" + std::to_string(std::random_device{}()));
+        std::filesystem::create_directories(root / "data");
+        std::filesystem::create_directories(root / "userdata");
+        xkrnl::Config config;
+        config.data_dir = utf8(root / "data");
+        config.userdata_dir = utf8(root / "userdata");
+        kernel = std::make_unique<xkrnl::Kernel>(std::move(config), hooks);
+        kernel->make_current();
+    }
+    ~KernelFixture() {
+        kernel.reset();
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+    KernelFixture(const KernelFixture&) = delete;
+    KernelFixture& operator=(const KernelFixture&) = delete;
+
+    static std::string utf8(const std::filesystem::path& p) {
+        const auto s = p.u8string();
+        return std::string(s.begin(), s.end());
+    }
+};
+
+// Creates a host file with `text` in it, and the folders above it.
+inline void write_host_file(const std::filesystem::path& p, const std::string& text) {
+    std::filesystem::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary) << text;
+}
+
+// The kernel's log lines, for tests that look at them: pass HostHooks{nullptr, &capture_log} to the fixture. Clear
+// g_log first; every test case starts its own kernel but the buffer is shared.
+inline std::mutex g_log_lock;
+inline std::vector<std::string> g_log;
+inline void capture_log(xkrnl::LogLevel, const char* line) {
+    std::lock_guard<std::mutex> guard(g_log_lock);
+    g_log.push_back(line);
+}
+inline int count_log_lines_starting_with(const std::string& prefix) {
+    std::lock_guard<std::mutex> guard(g_log_lock);
+    int n = 0;
+    for (const std::string& line : g_log) n += line.rfind(prefix, 0) == 0;
+    return n;
+}
+
+// An OBJECT_STRING over its own copy of `text`, for passing Xbox names to kernel functions.
+struct XString {
+    std::string text;
+    xkrnl::OBJECT_STRING str{};
+    explicit XString(std::string t) : text(std::move(t)) {
+        str.Length = xkrnl::USHORT(text.size());
+        str.MaximumLength = xkrnl::USHORT(text.size());
+        str.Buffer = text.data();
+    }
+    XString(const XString&) = delete;
+    XString& operator=(const XString&) = delete;
+    xkrnl::OBJECT_STRING* get() { return &str; }
+};
+
+// Relative timeouts are negative counts of 100 ns.
+inline xkrnl::LARGE_INTEGER relative_ms(int64_t ms) {
+    return xkrnl::LARGE_INTEGER{-ms * 10000};
+}
+
+// OBJECT_ATTRIBUTES for an absolute Xbox path, for the file functions.
+struct XPath {
+    XString name;
+    xkrnl::OBJECT_ATTRIBUTES attributes;
+    explicit XPath(std::string path)
+        : name(std::move(path)), attributes{nullptr, name.get(), xkrnl::OBJ_CASE_INSENSITIVE} {}
+    XPath(const XPath&) = delete;
+    XPath& operator=(const XPath&) = delete;
+    xkrnl::OBJECT_ATTRIBUTES* get() { return &attributes; }
+};

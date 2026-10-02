@@ -1,0 +1,42 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <utility>
+
+namespace xkrnl::detail {
+
+// Memory below 2 GB for everything the guest can hold a pointer to: fake KPCRs, TLS areas, kernel objects, data
+// exports and pool allocations (spec M2 §4.4). Xbox code may treat addresses with the top bit set as kernel
+// addresses, and the fake KPCR keeps pointers in 32-bit fields, so these must stay below 0x80000000.
+//
+// One region of `capacity` bytes is reserved and committed up front. Blocks are handed out first-fit from a free
+// list kept outside the region, and merged with free neighbours when released. Every block is 16-byte aligned and
+// zero-filled. Thread-safe.
+class LowPool {
+public:
+    // Aborts the process if the region cannot be reserved: nothing works without it.
+    explicit LowPool(size_t capacity);
+    ~LowPool();
+    LowPool(const LowPool&) = delete;
+    LowPool& operator=(const LowPool&) = delete;
+
+    void* alloc(size_t size);               // nullptr if size is 0 or no free block is big enough
+    void free(void* p);                     // p must be a live block from alloc(); nullptr is ignored
+    size_t size_of(const void* p) const;    // the size passed to alloc(), or 0 if p is not a live block's start
+    bool contains(const void* p) const;     // p lies inside the pool's region
+    size_t bytes_in_use() const;            // sum of live blocks, after rounding
+
+private:
+    static constexpr size_t kAlign = 16;
+
+    uint8_t* base_ = nullptr;
+    size_t capacity_ = 0;
+    mutable std::mutex lock_;
+    std::map<size_t, size_t> free_;                       // offset -> length; sorted, so neighbours are adjacent
+    std::map<size_t, std::pair<size_t, size_t>> used_;    // offset -> (length, size the caller asked for)
+    size_t in_use_ = 0;
+};
+
+}  // namespace xkrnl::detail

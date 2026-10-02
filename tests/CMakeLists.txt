@@ -5,30 +5,73 @@ target_compile_definitions(jsrf_tests PRIVATE
   JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
   JSRF_EXPECTED_POINTER_SIZE=${CMAKE_SIZEOF_VOID_P})
 add_test(NAME unit COMMAND jsrf_tests)
+# A hang (for example a guest thread left blocked, which ~Kernel waits for) must fail the test, not stall the run.
+set_tests_properties(unit PROPERTIES TIMEOUT 600)
 
 target_sources(jsrf_tests PRIVATE xkrnl/test_exports.cpp)
 target_link_libraries(jsrf_tests PRIVATE xkrnl)
 
+target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp)
+target_link_libraries(jsrf_tests PRIVATE xplat)
+
+# Kernel tests may look at internal state (libs/xkrnl/src) to check what the guest would see.
+target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp xkrnl/test_implementations.cpp
+  xkrnl/test_types.cpp xkrnl/test_ob.cpp xkrnl/test_dispatcher.cpp xkrnl/test_irql.cpp xkrnl/test_threads.cpp
+  xkrnl/test_memory.cpp xkrnl/test_namespace.cpp xkrnl/test_files.cpp xkrnl/test_directory.cpp xkrnl/test_raw_disk.cpp
+  xkrnl/test_time.cpp xkrnl/test_timer_dpc.cpp xkrnl/test_settings_hal.cpp xkrnl/test_rtl.cpp xkrnl/test_sha1.cpp xkrnl/test_xe_section.cpp xkrnl/test_av.cpp)
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
+
+target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp)
+target_link_libraries(jsrf_tests PRIVATE xapi)
+
 if(JSRF_BUILD_HOST)
+  # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
+  target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)
   target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp)
   target_sources(jsrf_tests PRIVATE host/test_csv.cpp host/test_symbol_db.cpp)
   target_sources(jsrf_tests PRIVATE host/test_trap.cpp)
   target_sources(jsrf_tests PRIVATE host/test_fs_rewrite.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_xthread.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_kernel_fs.cpp)
   target_sources(jsrf_tests PRIVATE host/test_log_cli.cpp host/test_crash.cpp)
   target_sources(jsrf_tests PRIVATE host/test_loader.cpp)
   target_sources(jsrf_tests PRIVATE host/test_patching.cpp host/test_host_runtime.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_xbe_header.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_registry_policy.cpp)
   target_link_libraries(jsrf_tests PRIVATE jsrf_host_core)
   target_include_directories(jsrf_tests PRIVATE host)
 endif()
 
 if(JSRF_BUILD_HOST)
-  add_executable(jsrf_integration_tests test_main.cpp integration/test_m1_boot.cpp)
+  # Spec M2 §7: a tiny program that crashes on a guest thread, run by the integration tests.
+  add_executable(jsrf_crash_probe probes/guest_thread_crash.cpp)
+  target_link_libraries(jsrf_crash_probe PRIVATE jsrf_host_core)
+  target_compile_features(jsrf_crash_probe PRIVATE cxx_std_20)
+
+  # Spec M2 §3.1: a guest-requested exit with another guest thread still logging.
+  add_executable(jsrf_exit_probe probes/guest_exit.cpp)
+  target_link_libraries(jsrf_exit_probe PRIVATE jsrf_host_core)
+  target_compile_features(jsrf_exit_probe PRIVATE cxx_std_20)
+
+  add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp)
   target_link_libraries(jsrf_integration_tests PRIVATE doctest)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
   target_compile_definitions(jsrf_integration_tests PRIVATE
-    JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}" JSRF_HOST_EXE="$<TARGET_FILE:jsrf>")
-  add_dependencies(jsrf_integration_tests jsrf)
+    JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}" JSRF_HOST_EXE="$<TARGET_FILE:jsrf>"
+    JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>" JSRF_EXIT_PROBE_EXE="$<TARGET_FILE:jsrf_exit_probe>")
+  add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   add_test(NAME integration COMMAND jsrf_integration_tests)
+  set_tests_properties(integration PROPERTIES TIMEOUT 900)   # a stalled boot fails instead of hanging the run
+endif()
+
+if(JSRF_BUILD_HOST)
+  # Spec M2 §3.2 spike, kept as a permanent test: a process linked like jsrf.exe (same base and SEH flags)
+  # turns its own PE header page into the XBE/PE hybrid header, then checks SEH, minidumps, TLS and module queries.
+  add_executable(jsrf_header_spike spike/header_overwrite.cpp)
+  target_link_libraries(jsrf_header_spike PRIVATE jsrf_host_core)
+  target_include_directories(jsrf_header_spike PRIVATE host)
+  target_compile_features(jsrf_header_spike PRIVATE cxx_std_20)
+  target_link_options(jsrf_header_spike PRIVATE
+    /BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO /INCREMENTAL:NO)
+  add_test(NAME header_overwrite COMMAND jsrf_header_spike)
 endif()

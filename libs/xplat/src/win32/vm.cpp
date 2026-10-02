@@ -1,0 +1,113 @@
+// Why this is per-OS: SDL3 has no virtual-memory API. This maps xplat_vm_* onto VirtualAlloc and friends.
+#include <windows.h>
+
+#include "xplat/xplat.h"
+
+namespace {
+
+// The highest address below_2gb reservations may reach (spec M2 §4.4: guest-visible memory stays below 2 GB).
+constexpr uintptr_t k2GB = 0x80000000u;
+
+DWORD to_win32(int prot) {
+    const bool r = prot & XPLAT_VM_READ, w = prot & XPLAT_VM_WRITE, x = prot & XPLAT_VM_EXEC;
+    // Windows has no write-only pages, so write implies read.
+    if (x) return w ? PAGE_EXECUTE_READWRITE : (r ? PAGE_EXECUTE_READ : PAGE_EXECUTE);
+    if (w) return PAGE_READWRITE;
+    if (r) return PAGE_READONLY;
+    return PAGE_NOACCESS;
+}
+
+int from_win32(DWORD p) {
+    switch (p & 0xFF) {   // the low byte is the access; higher bits are modifiers like PAGE_GUARD
+        case PAGE_READONLY: return XPLAT_VM_READ;
+        case PAGE_READWRITE:
+        case PAGE_WRITECOPY: return XPLAT_VM_READ | XPLAT_VM_WRITE;
+        case PAGE_EXECUTE: return XPLAT_VM_EXEC;
+        case PAGE_EXECUTE_READ: return XPLAT_VM_READ | XPLAT_VM_EXEC;
+        case PAGE_EXECUTE_READWRITE:
+        case PAGE_EXECUTE_WRITECOPY: return XPLAT_VM_READ | XPLAT_VM_WRITE | XPLAT_VM_EXEC;
+        default: return XPLAT_VM_NOACCESS;
+    }
+}
+
+SYSTEM_INFO system_info() {
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return si;
+}
+
+uintptr_t align_up(uintptr_t v, uintptr_t a) {
+    return (v + a - 1) / a * a;
+}
+
+// Walks the address space from the bottom and reserves the first free gap below 2 GB that fits. Another
+// thread can take a gap between VirtualQuery and VirtualAlloc, so a failed reservation just moves on.
+void* reserve_below_2gb(size_t size) {
+    const SYSTEM_INFO si = system_info();
+    const uintptr_t granularity = si.dwAllocationGranularity;
+    uintptr_t p = uintptr_t(si.lpMinimumApplicationAddress);
+    while (p < k2GB && size <= k2GB - p) {
+        MEMORY_BASIC_INFORMATION mbi;
+        if (VirtualQuery(reinterpret_cast<void*>(p), &mbi, sizeof mbi) == 0) break;
+        const uintptr_t region_end = uintptr_t(mbi.BaseAddress) + mbi.RegionSize;
+        if (mbi.State == MEM_FREE) {
+            const uintptr_t start = align_up(p, granularity);
+            if (start + size <= region_end && start + size <= k2GB) {
+                void* r = VirtualAlloc(reinterpret_cast<void*>(start), size, MEM_RESERVE, PAGE_NOACCESS);
+                if (r) return r;
+            }
+        }
+        p = region_end;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+extern "C" void* xplat_vm_reserve(void* address, size_t size, int below_2gb) {
+    if (address) {
+        if (below_2gb && (uintptr_t(address) >= k2GB || size > k2GB - uintptr_t(address))) return nullptr;
+        return VirtualAlloc(address, size, MEM_RESERVE, PAGE_NOACCESS);
+    }
+    if (below_2gb) return reserve_below_2gb(size);
+    return VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_NOACCESS);
+}
+
+extern "C" int xplat_vm_commit(void* address, size_t size, int prot) {
+    return VirtualAlloc(address, size, MEM_COMMIT, to_win32(prot)) ? 1 : 0;
+}
+
+extern "C" int xplat_vm_decommit(void* address, size_t size) {
+    return VirtualFree(address, size, MEM_DECOMMIT) ? 1 : 0;
+}
+
+extern "C" int xplat_vm_release(void* address) {
+    return VirtualFree(address, 0, MEM_RELEASE) ? 1 : 0;
+}
+
+extern "C" int xplat_vm_protect(void* address, size_t size, int prot, int* old_prot) {
+    DWORD old = 0;
+    if (!VirtualProtect(address, size, to_win32(prot), &old)) return 0;
+    if (old_prot) *old_prot = from_win32(old);
+    return 1;
+}
+
+extern "C" int xplat_vm_query(const void* address, xplat_vm_region* out) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (VirtualQuery(address, &mbi, sizeof mbi) == 0) return 0;
+    out->base = mbi.BaseAddress;
+    out->allocation_base = mbi.State == MEM_FREE ? nullptr : mbi.AllocationBase;
+    out->size = mbi.RegionSize;
+    out->state = mbi.State == MEM_COMMIT ? XPLAT_VM_COMMITTED : mbi.State == MEM_RESERVE ? XPLAT_VM_RESERVED : XPLAT_VM_FREE;
+    out->prot = mbi.State == MEM_COMMIT ? from_win32(mbi.Protect) : XPLAT_VM_NOACCESS;
+    out->allocation_prot = mbi.State == MEM_FREE ? XPLAT_VM_NOACCESS : from_win32(mbi.AllocationProtect);
+    return 1;
+}
+
+extern "C" size_t xplat_vm_page_size(void) {
+    return system_info().dwPageSize;
+}
+
+extern "C" size_t xplat_vm_granularity(void) {
+    return system_info().dwAllocationGranularity;
+}

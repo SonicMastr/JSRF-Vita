@@ -1,0 +1,219 @@
+#include <xplat/xplat.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <utility>
+
+#include "io_file.h"
+#include "kernel_state.h"
+#include "xkrnl/kernel.h"
+
+namespace xkrnl {
+namespace detail {
+namespace {
+
+std::atomic<KernelState*> g_current{nullptr};
+std::atomic<uint64_t> g_next_generation{1};
+
+// Room for the fake KPCRs, kernel objects, data exports and ExAllocatePool blocks of one game (spec M2 §4.4).
+constexpr size_t kLowPoolCapacity = size_t(32) << 20;
+
+}  // namespace
+
+ExitSignal::ExitSignal() : lock_(xplat_mutex_create()), changed_(xplat_cond_create()) {
+    // Both can return NULL; nothing can wait for the guest without them, so stop loudly like LowPool does.
+    if (!lock_ || !changed_) {
+        std::fprintf(stderr, "xkrnl: cannot create the process-exit signal's mutex or condition variable\n");
+        std::abort();
+    }
+}
+
+ExitSignal::~ExitSignal() {
+    xplat_cond_destroy(changed_);
+    xplat_mutex_destroy(lock_);
+}
+
+void ExitSignal::request(ExitReason reason) {
+    xplat_mutex_lock(lock_);
+    if (!requested_) {
+        requested_ = true;
+        reason_ = reason;
+        xplat_cond_broadcast(changed_);
+    }
+    xplat_mutex_unlock(lock_);
+}
+
+void ExitSignal::guest_thread_starting() {
+    xplat_mutex_lock(lock_);
+    ++live_threads_;
+    xplat_mutex_unlock(lock_);
+}
+
+void ExitSignal::guest_thread_start_failed() {
+    xplat_mutex_lock(lock_);
+    --live_threads_;
+    xplat_mutex_unlock(lock_);
+}
+
+void ExitSignal::guest_thread_exited() {
+    // Everything happens in one critical section: once the count reaches 0 a destroying Kernel may free this object
+    // (wait_until_no_guest_threads), so nothing may touch it after the unlock.
+    xplat_mutex_lock(lock_);
+    if (--live_threads_ == 0 && !requested_) {
+        requested_ = true;
+        reason_ = ExitReason::AllThreadsExited;
+    }
+    xplat_cond_broadcast(changed_);
+    xplat_mutex_unlock(lock_);
+}
+
+void ExitSignal::wait_until_no_guest_threads() {
+    xplat_mutex_lock(lock_);
+    while (live_threads_ > 0) xplat_cond_wait(changed_, lock_);
+    xplat_mutex_unlock(lock_);
+}
+
+ExitReason ExitSignal::wait() {
+    xplat_mutex_lock(lock_);
+    while (!requested_) xplat_cond_wait(changed_, lock_);
+    const ExitReason reason = reason_;
+    xplat_mutex_unlock(lock_);
+    return reason;
+}
+
+KernelState::KernelState(Config c, HostHooks h)
+    : generation(g_next_generation.fetch_add(1)),
+      boot_ns(xplat_monotonic_ns()),
+      config(std::move(c)),
+      hooks(h),
+      pool(kLowPoolCapacity),
+      ob(pool),
+      data(pool, ob),
+      ns(config),
+      threads(*this, pool),
+      timers(*this) {
+    // Object types whose bodies hold host-side C++ objects need a destroy procedure to run their destructors.
+    ob.file_type.destroy = &destroy_file_object;
+    ob.symbolic_link_type.destroy = &destroy_link_object;
+}
+
+KernelState& state() {
+    KernelState* s = g_current.load();
+    if (!s) {
+        std::fprintf(stderr, "xkrnl: a kernel function was called with no current kernel\n");
+        std::abort();
+    }
+    return *s;
+}
+
+KernelState* state_or_null() {
+    return g_current.load();
+}
+
+void log(LogLevel level, const char* format, ...) {
+    KernelState* s = state_or_null();
+    if (!s || !s->hooks.log) return;
+    char line[512];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    s->hooks.log(level, line);
+}
+
+void warn_once(const char* function, uint32_t value, const char* what) {
+    KernelState& k = state();
+    {
+        std::lock_guard<std::mutex> guard(k.warned_lock);
+        if (!k.warned.insert({function, value}).second) return;
+    }
+    log(LogLevel::Warn, "%s: %s (value 0x%X)", function, what, value);
+}
+
+namespace {
+
+// Host thread function of the entry thread: run the XBE entry, then count the thread as exited. The XBE entry
+// creates the main game thread and returns (spec §4), so the guest normally keeps running after this.
+int entry_thread_main(void* arg) {
+    auto* t = static_cast<ThreadContext*>(arg);
+    bind_current_thread(*t);
+    log(LogLevel::Info, "calling XBE entry point 0x%08X", unsigned(reinterpret_cast<uintptr_t>(t->host_entry)));
+    t->host_entry();
+    log(LogLevel::Info, "XBE entry point returned");
+    finish_guest_thread(*t, 0);
+    return 0;
+}
+
+}  // namespace
+}  // namespace detail
+
+const char* describe(ExitReason reason) {
+    switch (reason) {
+        case ExitReason::AllThreadsExited: return "every guest thread exited";
+        case ExitReason::ReturnToFirmware: return "the guest returned to the firmware (reboot or dashboard)";
+        case ExitReason::Shutdown: return "the guest shut the console down";
+    }
+    return "unknown";
+}
+
+Kernel::Kernel(Config config, HostHooks hooks)
+    : state_(std::make_unique<detail::KernelState>(std::move(config), hooks)) {}
+
+Kernel::~Kernel() {
+    // Guest threads use the kernel's state until their last instruction in it (ExitSignal::guest_thread_exited), so
+    // wait for them before anything is torn down or made non-current (they still call state() and log()).
+    state_->exit.wait_until_no_guest_threads();
+    // The service threads call state() and log() too (a DPC raises IRQL), so stop them before this kernel stops being
+    // current. Guest threads are gone by now, so nothing is left that could be waiting for a timer.
+    state_->ticks.stop();
+    state_->timers.stop();
+    detail::KernelState* self = state_.get();
+    detail::g_current.compare_exchange_strong(self, nullptr);
+}
+
+void Kernel::make_current() {
+    detail::g_current = state_.get();
+}
+
+bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::string& err) {
+    detail::KernelState& k = *state_;
+    detail::ThreadContext* t = k.threads.create(detail::xapi_tls_size(k.config.tls));
+    if (!t) {
+        err = "cannot create a thread context (pool full, TLS too large, or no condition variable)";
+        return false;
+    }
+    detail::init_tls_like_xapi(*t, k.config.tls);
+    t->host_entry = entry;
+    t->started = true;   // no start gate; set before the thread exists, so no lock is needed
+    k.exit.guest_thread_starting();
+    xplat_thread* host_thread =
+        xplat_thread_create(&detail::entry_thread_main, t, std::max(stack_size, detail::kMinStack), "xbe entry");
+    if (!host_thread) {
+        k.exit.guest_thread_start_failed();
+        k.threads.destroy(t);
+        err = "cannot create the entry thread";
+        return false;
+    }
+    // Detached: the kernel tracks the thread's end itself (ExitSignal), and guest threads may end through
+    // xplat_thread_exit, after which joining is not supported.
+    xplat_thread_detach(host_thread);
+    return true;
+}
+
+void Kernel::start_services() {
+    state_->ticks.start(*state_);
+    state_->timers.start();
+}
+
+void* Kernel::data_export(uint32_t ordinal) {
+    return state_->data.get(ordinal);
+}
+
+ExitReason Kernel::wait_for_exit() {
+    return state_->exit.wait();
+}
+
+}  // namespace xkrnl

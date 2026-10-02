@@ -9,6 +9,10 @@ HostRuntime& HostRuntime::create() {
     return *new HostRuntime();
 }
 
+void HostRuntime::create_kernel(xkrnl::Config config, xkrnl::HostHooks hooks) {
+    kernel_ = std::make_unique<xkrnl::Kernel>(std::move(config), hooks);
+}
+
 bool HostRuntime::load_xbe(std::vector<uint8_t> file, std::string& err) {
     file_ = std::move(file);
     // image_.file is a span over file_, so file_ must not change after this parse.

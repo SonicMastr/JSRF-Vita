@@ -3,7 +3,7 @@ set(CMAKE_ASM_MASM_FLAGS "${CMAKE_ASM_MASM_FLAGS} /nologo /quiet")
 add_library(jsrf_host_core STATIC util/file.cpp xbe/xbe.cpp)
 target_include_directories(jsrf_host_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(jsrf_host_core PUBLIC cxx_std_20)
-target_link_libraries(jsrf_host_core PUBLIC xkrnl)
+target_link_libraries(jsrf_host_core PUBLIC xkrnl xapi)
 
 add_executable(jsrf main.cpp reserve.asm)
 target_link_libraries(jsrf PRIVATE jsrf_host_core)
@@ -11,17 +11,22 @@ target_link_libraries(jsrf PRIVATE jsrf_host_core)
 # reserved by the Windows loader; /SECTION:.text,ERW makes the reservation array writable+executable.
 target_link_options(jsrf PRIVATE
   /BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO /INCREMENTAL:NO /SECTION:.text,ERW)
-add_custom_command(TARGET jsrf POST_BUILD
+# The host reads symbols/ next to jsrf.exe. A custom target (not a POST_BUILD step of jsrf) copies them, so an edit to
+# symbols/*.csv alone reaches the build directory without relinking jsrf; a stale copy would hide the edit.
+add_custom_target(jsrf_symbols ALL
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/symbols $<TARGET_FILE_DIR:jsrf>/symbols)
+add_dependencies(jsrf jsrf_symbols)
 add_test(NAME layout_check COMMAND jsrf --check-layout)
 target_sources(jsrf_host_core PRIVATE patch/x86.cpp patch/exec_arena.cpp)
 target_sources(jsrf_host_core PRIVATE symbols/csv.cpp symbols/symbol_db.cpp)
 target_sources(jsrf_host_core PRIVATE patch/trap.cpp)
 target_sources(jsrf_host_core PRIVATE patch/fs_rewrite.cpp runtime/fs_tls.cpp)
-target_sources(jsrf_host_core PRIVATE runtime/xthread.cpp)
 target_sources(jsrf_host_core PRIVATE log.cpp cli.cpp runtime/crash.cpp)
 target_link_libraries(jsrf_host_core PUBLIC Dbghelp)
 target_sources(jsrf_host_core PRIVATE loader/address_space.cpp loader/loader.cpp)
 target_sources(jsrf_host_core PRIVATE loader/kernel_thunks.cpp patch/redirect.cpp)
 target_sources(jsrf_host_core PRIVATE runtime/host_runtime.cpp)
 target_sources(jsrf_host_core PRIVATE boot.cpp)
+target_sources(jsrf_host_core PRIVATE loader/xbe_header.cpp)
+target_sources(jsrf_host_core PRIVATE patch/registry.cpp patch/policy.cpp)
+target_sources(jsrf_host_core PRIVATE runtime/guest_exit.cpp)

@@ -25,6 +25,18 @@ set(CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO "/DEBUG /INCREMENTAL:NO")
 # Static CRT (/MT, or /MTd in Debug): jsrf.exe and the tests carry the C++ runtime inside the exe instead of
 # depending on the Visual C++ redistributable DLLs.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# SDL3 (external/SDL, pinned at tag release-3.4.16; spec M2 §6). It is added before the project-wide warning
+# options below on purpose: a subdirectory inherits the directory's compile options as they are when it is
+# added, so SDL's own sources keep SDL's warning level instead of our /W4. It is added after
+# CMAKE_MSVC_RUNTIME_LIBRARY so it uses the same static CRT as everything else. Only the static library is built.
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/SDL EXCLUDE_FROM_ALL SYSTEM)
+
 # C/C++ only: host/reserve.asm goes through ml.exe, which rejects these cl.exe options.
 add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/W4;/permissive-;/utf-8;/Zc:__cplusplus;/external:W0>")
 # WIN32_LEAN_AND_MEAN trims <windows.h>; NOMINMAX stops it defining min/max macros that break std::min/max.
@@ -42,7 +54,9 @@ target_include_directories(doctest SYSTEM INTERFACE ${CMAKE_SOURCE_DIR}/external
 
 # `ctest` runs everything registered with add_test(), including the Python symbols validator below.
 enable_testing()
+add_subdirectory(libs/xplat)
 add_subdirectory(libs/xkrnl)
+add_subdirectory(libs/xapi)
 if(JSRF_BUILD_HOST)
   add_subdirectory(host)
 endif()
