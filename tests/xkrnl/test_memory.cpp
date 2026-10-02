@@ -105,6 +105,9 @@ TEST_CASE("contiguous memory is aligned, sized in pages, identity-mapped and fre
     std::memset(p, 1, 5000);
     MmLockUnlockBufferPages(p, 5000, FALSE);   // no-ops: the host never pages memory out
     MmPersistContiguousMemory(p, 5000, TRUE);
+    MmLockUnlockPhysicalPage(MmGetPhysicalAddress(p), FALSE);   // a no-op too: the allocation is unchanged
+    CHECK(MmQueryAllocationSize(p) == 0x2000);
+    CHECK(static_cast<unsigned char*>(p)[4999] == 1);
     MmFreeContiguousMemory(p);
     CHECK(MmQueryAllocationSize(p) == 0);
 
