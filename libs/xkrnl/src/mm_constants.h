@@ -26,4 +26,8 @@ constexpr ULONG PAGE_GUARD = 0x100;
 constexpr ULONG PAGE_NOCACHE = 0x200;
 constexpr ULONG PAGE_WRITECOMBINE = 0x400;
 
+// Guest addresses at or above this are kernel addresses on the Xbox (spec M2 §4.4); the host hands out nothing there
+// and the Nt*VirtualMemory functions refuse ranges that reach it.
+constexpr size_t kGuestAddressLimit = 0x80000000u;
+
 }  // namespace xkrnl

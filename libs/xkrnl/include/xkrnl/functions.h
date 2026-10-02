@@ -94,10 +94,14 @@ ULONG XBOXAPI KeSetDisableBoostThread(PVOID Thread, ULONG Disable);   // returns
 //   NtAllocateVirtualMemory: XAPI's VirtualAlloc (0x00145A2F) at 0x00145A42: push Protect; push AllocationType;
 //     push &RegionSize; push 0 (ZeroBits); push &BaseAddress. It returns the updated *BaseAddress on success. The
 //     heap code (0x001493B8) reserves with (MEM_RESERVE, PAGE_READWRITE) at 0x001495F3, then commits inside the
-//     reservation with (MEM_COMMIT, PAGE_READWRITE) at 0x0014962C.
+//     reservation with (MEM_COMMIT, PAGE_READWRITE) at 0x0014962C. Its large-block allocator
+//     (xapi__FUN_001497DC) calls at 0x00149E4A with BaseAddress NULL, AllocationType MEM_COMMIT | (zero ? 0 :
+//     MEM_NOZERO), PAGE_READWRITE and no MEM_RESERVE: NT treats that as reserve and commit in one go.
 //   NtFreeVirtualMemory: XAPI's VirtualFree (0x00145A5D) at 0x00145A7E: push FreeType; push &RegionSize;
 //     push &BaseAddress. XAPI itself returns STATUS_INVALID_PARAMETER (0xC000000D) when MEM_RELEASE (0x8000) comes
-//     with a non-zero size. The heap code releases with MEM_RELEASE (0x8000) at 0x0014964D.
+//     with a non-zero size. The heap code releases with MEM_RELEASE (0x8000) at 0x0014964D. Its realloc
+//     (xapi__FUN_0014A12E) at 0x0014A2D6 trims a large block with MEM_RELEASE on &(block + new size), a non-zero tail
+//     size and no reservation base: a partial release inside one allocation.
 //   NtProtectVirtualMemory: XAPI's VirtualProtect (0x00145A99) at 0x00145AAB: push OldProtect; push NewProtect;
 //     push &RegionSize; push &BaseAddress.
 //   NtQueryVirtualMemory: the heap code at 0x00149557: push &mbi; push BaseAddress (two arguments only: the Xbox

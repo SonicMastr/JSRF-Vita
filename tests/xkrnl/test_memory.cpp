@@ -66,9 +66,8 @@ TEST_CASE("pages are committed inside a reservation and decommitted again") {
     SIZE_T zero = 0;
     CHECK(NtFreeVirtualMemory(&middle, &zero, MEM_RELEASE) == STATUS_FREE_VM_NOT_AT_BASE);
     PVOID start = base;
-    SIZE_T nonzero = 0x1000;
-    CHECK(NtFreeVirtualMemory(&start, &nonzero, MEM_RELEASE) == STATUS_INVALID_PARAMETER);
     CHECK(NtFreeVirtualMemory(&start, &zero, MEM_RELEASE) == STATUS_SUCCESS);
+    CHECK(zero == 0x100000);   // the whole reservation, reported back
 }
 
 TEST_CASE("NtProtectVirtualMemory returns the old protection; unsupported protections are refused") {
@@ -92,14 +91,14 @@ TEST_CASE("NtProtectVirtualMemory returns the old protection; unsupported protec
           STATUS_INVALID_PAGE_PROTECTION);
     PVOID release = base;
     SIZE_T zero = 0;
-    NtFreeVirtualMemory(&release, &zero, MEM_RELEASE);
+    CHECK(NtFreeVirtualMemory(&release, &zero, MEM_RELEASE) == STATUS_SUCCESS);
 }
 
 TEST_CASE("contiguous memory is aligned, sized in pages, identity-mapped and freed") {
     KernelFixture f;
-    void* p = MmAllocateContiguousMemoryEx(5000, 0, 0xFFFFFFFF, 0x1000, PAGE_READWRITE | PAGE_WRITECOMBINE);
+    void* p = MmAllocateContiguousMemoryEx(5000, 0, 0xFFFFFFFF, 0x10000, PAGE_READWRITE | PAGE_WRITECOMBINE);
     REQUIRE(p != nullptr);
-    CHECK(uintptr_t(p) % 0x1000 == 0);
+    CHECK(uintptr_t(p) % 0x10000 == 0);
     CHECK(below_2gb(p, 5000));
     CHECK(MmQueryAllocationSize(p) == 0x2000);
     CHECK(MmGetPhysicalAddress(p) == uintptr_t(p));
@@ -137,4 +136,215 @@ TEST_CASE("pool blocks come from the low pool and remember their size") {
     CHECK(q != p);
     ExFreePool(p);
     ExFreePool(q);
+}
+
+// ---- Fix round 1 -----------------------------------------------------------------------------------------------
+
+TEST_CASE("MEM_COMMIT with a NULL base reserves and commits, as the game's heap relies on (0x00149E4A)") {
+    KernelFixture f;
+    PVOID base = nullptr;
+    SIZE_T size = 0x80020;
+    REQUIRE(NtAllocateVirtualMemory(&base, 0, &size, MEM_COMMIT | MEM_NOZERO, PAGE_READWRITE) == STATUS_SUCCESS);
+    REQUIRE(base != nullptr);
+    CHECK(size == 0x81000);
+    CHECK(below_2gb(base, size));
+    MEMORY_BASIC_INFORMATION info{};
+    REQUIRE(NtQueryVirtualMemory(base, &info) == STATUS_SUCCESS);
+    CHECK(info.State == MEM_COMMIT);
+    std::memset(base, 0x5A, size);
+    SIZE_T zero = 0;
+    CHECK(NtFreeVirtualMemory(&base, &zero, MEM_RELEASE) == STATUS_SUCCESS);
+}
+
+TEST_CASE("page protections: cache modifiers are dropped, PAGE_GUARD is not implemented, other bits are invalid") {
+    KernelFixture f;
+    PVOID base = nullptr;
+    SIZE_T size = 0x2000;
+    REQUIRE(NtAllocateVirtualMemory(&base, 0, &size, MEM_RESERVE | MEM_COMMIT,
+                                    PAGE_READWRITE | PAGE_NOCACHE | PAGE_WRITECOMBINE) == STATUS_SUCCESS);
+    MEMORY_BASIC_INFORMATION info{};
+    REQUIRE(NtQueryVirtualMemory(base, &info) == STATUS_SUCCESS);
+    CHECK(info.Protect == PAGE_READWRITE);
+
+    PVOID refused = nullptr;
+    SIZE_T refused_size = 0x1000;
+    CHECK(NtAllocateVirtualMemory(&refused, 0, &refused_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD) ==
+          STATUS_NOT_IMPLEMENTED);
+    CHECK(NtAllocateVirtualMemory(&refused, 0, &refused_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | 0x10000000) ==
+          STATUS_INVALID_PAGE_PROTECTION);
+    CHECK(refused == nullptr);
+
+    PVOID at = base;
+    SIZE_T length = 0x1000;
+    ULONG old = 0;
+    CHECK(NtProtectVirtualMemory(&at, &length, PAGE_READONLY | PAGE_GUARD, &old) == STATUS_NOT_IMPLEMENTED);
+    CHECK(NtProtectVirtualMemory(&at, &length, PAGE_READONLY | 0x10000000, &old) == STATUS_INVALID_PAGE_PROTECTION);
+    REQUIRE(NtQueryVirtualMemory(base, &info) == STATUS_SUCCESS);
+    CHECK(info.Protect == PAGE_READWRITE);   // untouched by the refused calls
+
+    CHECK(MmAllocateSystemMemory(0x1000, PAGE_READWRITE | PAGE_GUARD) == nullptr);
+    CHECK(MmAllocateContiguousMemoryEx(0x1000, 0, 0xFFFFFFFF, 0, PAGE_READWRITE | PAGE_GUARD) == nullptr);
+    void* p = MmAllocateSystemMemory(0x1000, PAGE_READWRITE);
+    REQUIRE(p != nullptr);
+    MmSetAddressProtect(p, 0x1000, PAGE_READONLY | PAGE_GUARD);   // no-op
+    CHECK(MmQueryAddressProtect(p) == PAGE_READWRITE);
+    CHECK(MmFreeSystemMemory(p, 0x1000) == 1);
+
+    SIZE_T zero = 0;
+    CHECK(NtFreeVirtualMemory(&base, &zero, MEM_RELEASE) == STATUS_SUCCESS);
+}
+
+TEST_CASE("ZeroBits above 1 is not implemented; 0 and 1 are satisfied because everything is below 2 GB") {
+    KernelFixture f;
+    for (ULONG_PTR zero_bits : {ULONG_PTR(0), ULONG_PTR(1)}) {
+        PVOID base = nullptr;
+        SIZE_T size = 0x1000;
+        REQUIRE(NtAllocateVirtualMemory(&base, zero_bits, &size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) ==
+                STATUS_SUCCESS);
+        CHECK(below_2gb(base, size));
+        SIZE_T release_size = 0;
+        CHECK(NtFreeVirtualMemory(&base, &release_size, MEM_RELEASE) == STATUS_SUCCESS);
+    }
+    PVOID base = nullptr;
+    SIZE_T size = 0x1000;
+    CHECK(NtAllocateVirtualMemory(&base, 2, &size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == STATUS_NOT_IMPLEMENTED);
+    CHECK(base == nullptr);
+}
+
+TEST_CASE("MEM_RELEASE of part of an allocation decommits those pages; the reservation stays until released whole") {
+    KernelFixture f;
+    PVOID base = nullptr;
+    SIZE_T size = 0x10000;
+    REQUIRE(NtAllocateVirtualMemory(&base, 0, &size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    auto* bytes = static_cast<uint8_t*>(base);
+
+    // What the game's realloc does (0x0014A2D6): release the tail of a block.
+    PVOID tail = bytes + 0x8000;
+    SIZE_T tail_size = 0x8000;
+    CHECK(NtFreeVirtualMemory(&tail, &tail_size, MEM_RELEASE) == STATUS_SUCCESS);
+    CHECK(tail == bytes + 0x8000);
+    CHECK(tail_size == 0x8000);
+    MEMORY_BASIC_INFORMATION info{};
+    REQUIRE(NtQueryVirtualMemory(bytes + 0x8000, &info) == STATUS_SUCCESS);
+    CHECK(info.State == MEM_RESERVE);   // address space stays reserved
+    REQUIRE(NtQueryVirtualMemory(base, &info) == STATUS_SUCCESS);
+    CHECK(info.State == MEM_COMMIT);
+    CHECK(info.RegionSize == 0x8000);
+
+    // A range that leaves the allocation is refused; size 0 away from the base is not a full release.
+    PVOID outside = bytes + 0x8000;
+    SIZE_T outside_size = 0x10000;
+    CHECK(NtFreeVirtualMemory(&outside, &outside_size, MEM_RELEASE) == STATUS_MEMORY_NOT_ALLOCATED);
+    PVOID middle = bytes + 0x2000;
+    SIZE_T zero = 0;
+    CHECK(NtFreeVirtualMemory(&middle, &zero, MEM_RELEASE) == STATUS_FREE_VM_NOT_AT_BASE);
+
+    CHECK(NtFreeVirtualMemory(&base, &zero, MEM_RELEASE) == STATUS_SUCCESS);
+    CHECK(zero == 0x10000);
+}
+
+TEST_CASE("MEM_DECOMMIT with size 0 decommits from the base to the end of the reservation") {
+    KernelFixture f;
+    PVOID base = nullptr;
+    SIZE_T size = 0x10000;
+    REQUIRE(NtAllocateVirtualMemory(&base, 0, &size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    auto* bytes = static_cast<uint8_t*>(base);
+    PVOID at = bytes + 0x4123;
+    SIZE_T zero = 0;
+    REQUIRE(NtFreeVirtualMemory(&at, &zero, MEM_DECOMMIT) == STATUS_SUCCESS);
+    CHECK(at == bytes + 0x4000);
+    CHECK(zero == 0xC000);
+    MEMORY_BASIC_INFORMATION info{};
+    REQUIRE(NtQueryVirtualMemory(bytes + 0x4000, &info) == STATUS_SUCCESS);
+    CHECK(info.State == MEM_RESERVE);
+    REQUIRE(NtQueryVirtualMemory(base, &info) == STATUS_SUCCESS);
+    CHECK(info.State == MEM_COMMIT);
+    CHECK(info.RegionSize == 0x4000);
+    zero = 0;
+    CHECK(NtFreeVirtualMemory(&base, &zero, MEM_RELEASE) == STATUS_SUCCESS);
+}
+
+TEST_CASE("ranges that reach 2 GB or wrap around 32 bits are refused") {
+    KernelFixture f;
+    PVOID base = reinterpret_cast<PVOID>(0x00400800);
+    SIZE_T huge = 0xFFFFFFFF;
+    CHECK(NtAllocateVirtualMemory(&base, 0, &huge, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == STATUS_INVALID_PARAMETER);
+    huge = 0xFFFFFFFF;
+    CHECK(NtAllocateVirtualMemory(&base, 0, &huge, MEM_COMMIT, PAGE_READWRITE) == STATUS_INVALID_PARAMETER);
+    huge = 0xFFFFFFFF;
+    CHECK(NtFreeVirtualMemory(&base, &huge, MEM_DECOMMIT) == STATUS_INVALID_PARAMETER);
+    huge = 0xFFFFFFFF;
+    CHECK(NtFreeVirtualMemory(&base, &huge, MEM_RELEASE) == STATUS_INVALID_PARAMETER);
+    ULONG old = 0;
+    huge = 0xFFFFFFFF;
+    CHECK(NtProtectVirtualMemory(&base, &huge, PAGE_READONLY, &old) == STATUS_INVALID_PARAMETER);
+    PVOID anywhere = nullptr;
+    huge = 0xFFFFF001;   // would round up to 0 in 32 bits
+    CHECK(NtAllocateVirtualMemory(&anywhere, 0, &huge, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) ==
+          STATUS_INVALID_PARAMETER);
+    CHECK(MmAllocateSystemMemory(0xFFFFF001, PAGE_READWRITE) == nullptr);
+    CHECK(MmAllocateContiguousMemory(0xFFFFFFFF) == nullptr);
+
+    // Addresses at or above 2 GB are kernel addresses on the Xbox: no allocation, release, decommit or protect there.
+    PVOID high = reinterpret_cast<PVOID>(uintptr_t(0x80001000));
+    SIZE_T length = 0x1000;
+    CHECK(NtAllocateVirtualMemory(&high, 0, &length, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) ==
+          STATUS_INVALID_PARAMETER);
+    CHECK(NtFreeVirtualMemory(&high, &length, MEM_DECOMMIT) == STATUS_INVALID_PARAMETER);
+    SIZE_T zero = 0;
+    CHECK(NtFreeVirtualMemory(&high, &zero, MEM_RELEASE) == STATUS_INVALID_PARAMETER);
+    CHECK(NtProtectVirtualMemory(&high, &length, PAGE_READONLY, &old) == STATUS_INVALID_PARAMETER);
+}
+
+TEST_CASE("a reservation at an explicit base starts on the allocation granularity") {
+    KernelFixture f;
+    // Find a free, granularity-aligned spot by reserving and releasing one.
+    PVOID spot = nullptr;
+    SIZE_T size = 0x20000;
+    REQUIRE(NtAllocateVirtualMemory(&spot, 0, &size, MEM_RESERVE, PAGE_NOACCESS) == STATUS_SUCCESS);
+    CHECK(uintptr_t(spot) % xplat_vm_granularity() == 0);
+    PVOID release = spot;
+    SIZE_T zero = 0;
+    REQUIRE(NtFreeVirtualMemory(&release, &zero, MEM_RELEASE) == STATUS_SUCCESS);
+
+    PVOID base = static_cast<uint8_t*>(spot) + 0x2345;
+    SIZE_T length = 0x1000;
+    REQUIRE(NtAllocateVirtualMemory(&base, 0, &length, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    CHECK(base == spot);           // rounded down to the granularity
+    CHECK(length == 0x4000);       // up to the end of the page that holds 0x2345 + 0x1000
+    zero = 0;
+    CHECK(NtFreeVirtualMemory(&base, &zero, MEM_RELEASE) == STATUS_SUCCESS);
+}
+
+TEST_CASE("Mm allocations are page allocations: alignment, limits and foreign pointers") {
+    KernelFixture f;
+    // Alignment beyond the allocation granularity cannot be promised.
+    CHECK(MmAllocateContiguousMemoryEx(0x1000, 0, 0xFFFFFFFF, uint32_t(xplat_vm_granularity()) * 2, PAGE_READWRITE) ==
+          nullptr);
+
+    // NtFreeVirtualMemory must not release memory that PageAllocations owns (it would be released again at exit).
+    void* p = MmAllocateContiguousMemory(0x2000);
+    REQUIRE(p != nullptr);
+    PVOID release = p;
+    SIZE_T zero = 0;
+    CHECK(NtFreeVirtualMemory(&release, &zero, MEM_RELEASE) == STATUS_MEMORY_NOT_ALLOCATED);
+    PVOID inside = static_cast<uint8_t*>(p) + 0x1000;
+    SIZE_T length = 0x1000;
+    CHECK(NtFreeVirtualMemory(&inside, &length, MEM_DECOMMIT) == STATUS_MEMORY_NOT_ALLOCATED);
+    CHECK(MmQueryAllocationSize(p) == 0x2000);
+    MmFreeContiguousMemory(p);
+    CHECK(MmQueryAllocationSize(p) == 0);
+
+    // The same for the low pool's region.
+    void* block = ExAllocatePool(64);
+    REQUIRE(block != nullptr);
+    PVOID pool_block = block;
+    zero = 0;
+    CHECK(NtFreeVirtualMemory(&pool_block, &zero, MEM_RELEASE) != STATUS_SUCCESS);
+
+    // Freeing something that is not ours does nothing.
+    CHECK(MmFreeSystemMemory(block, 64) == 0);
+    MmFreeContiguousMemory(block);
+    CHECK(ExQueryPoolBlockSize(block) == 64);
+    ExFreePool(block);
 }

@@ -18,6 +18,7 @@ public:
     void* allocate(size_t bytes, int xplat_prot);   // nullptr on failure
     bool free(void* p, size_t* length);             // false if p is not the start of one of ours
     size_t size_of(const void* p) const;            // 0 if p is not the start of one of ours
+    bool contains(const void* p) const;             // p lies anywhere inside one of ours
 
 private:
     mutable std::mutex lock_;

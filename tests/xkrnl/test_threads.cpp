@@ -43,6 +43,31 @@ OBJECT_TYPE* thread_type(KernelFixture& f) {
     return static_cast<OBJECT_TYPE*>(f.kernel->data_export(259));   // PsThreadObjectType
 }
 
+// The event that report_start_then_wait (below) blocks on; tests create and set it.
+HANDLE g_release_event = nullptr;
+
+// Lets a guest thread that waits on g_release_event (and may still be suspended) run to its end, either when the
+// test releases it on purpose or when a failed REQUIRE unwinds the test. ~Kernel waits for guest threads, so a
+// thread left blocked by a failed check would hang the whole suite instead of failing the test.
+struct ThreadReleaser {
+    HANDLE thread;
+    HANDLE release_event;   // set on release; null for a thread that does not wait on an event
+    bool armed = true;
+    explicit ThreadReleaser(HANDLE t, HANDLE event = g_release_event) : thread(t), release_event(event) {}
+    ThreadReleaser(const ThreadReleaser&) = delete;
+    ThreadReleaser& operator=(const ThreadReleaser&) = delete;
+    ~ThreadReleaser() { release(); }
+    void release() {
+        if (!armed) return;
+        armed = false;
+        if (release_event != nullptr) NtSetEvent(release_event, nullptr);
+        // Resume until the suspend count is zero. Resuming a thread that is not suspended reports 0. The count
+        // cannot exceed 0x7F (the NT limit), which bounds the loop even if a resume stops lowering it.
+        ULONG previous = 0;
+        for (int i = 0; i < 0x7F && NtResumeThread(thread, &previous) == STATUS_SUCCESS && previous > 0; ++i) {}
+    }
+};
+
 struct LogCapture {
     static std::string& text() {
         static std::string s;
@@ -101,6 +126,7 @@ TEST_CASE("a suspended thread starts when its suspend count reaches zero (ruling
     HANDLE thread = nullptr;
     REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &record_run, nullptr, TRUE, FALSE, nullptr) ==
             STATUS_SUCCESS);
+    ThreadReleaser releaser(thread, nullptr);   // no event: it only has to be resumed if a check below fails
     xplat_sleep_ns(50'000'000);
     CHECK(g_runs == 0);
     ULONG previous = 99;
@@ -173,7 +199,6 @@ namespace {
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_pending_seen{true};
 std::atomic<int> g_priority_seen{-1};
-HANDLE g_release_event = nullptr;
 
 void XBOXAPI report_start_then_wait(PVOID) {
     detail::ThreadContext& self = detail::current_thread();
@@ -195,26 +220,6 @@ void XBOXAPI slow_sleeping_routine(PVOID) {
     xplat_sleep_ns(100'000'000);
     g_slow_routine_done = true;
 }
-
-// Lets a guest thread that waits on g_release_event (and may still be suspended) run to its end, either when the
-// test releases it on purpose or when a failed REQUIRE unwinds the test. ~Kernel waits for guest threads, so a
-// thread left blocked by a failed check would hang the whole suite instead of failing the test.
-struct ThreadReleaser {
-    HANDLE thread;
-    bool armed = true;
-    explicit ThreadReleaser(HANDLE t) : thread(t) {}
-    ThreadReleaser(const ThreadReleaser&) = delete;
-    ThreadReleaser& operator=(const ThreadReleaser&) = delete;
-    ~ThreadReleaser() { release(); }
-    void release() {
-        if (!armed) return;
-        armed = false;
-        NtSetEvent(g_release_event, nullptr);
-        // Resume until the suspend count is zero. Resuming a thread that is not suspended reports 0.
-        ULONG previous = 0;
-        while (NtResumeThread(thread, &previous) == STATUS_SUCCESS && previous > 0) {}
-    }
-};
 
 PVOID thread_body(HANDLE thread, KernelFixture& f) {
     PVOID body = nullptr;

@@ -133,8 +133,13 @@
 
 ### 4.4 Memory
 - **Virtual memory.** `NtAllocateVirtualMemory`, `NtFreeVirtualMemory`, `NtProtectVirtualMemory` and `NtQueryVirtualMemory` map to `xplat` virtual memory, constrained below `0x80000000` (spec §6.1). The constraint is enforced and tested.
+  - A range that is not entirely below `0x80000000` (or whose `base + size` wraps) returns `STATUS_INVALID_PARAMETER`.
+  - `MEM_COMMIT` with a NULL base reserves and commits in one call, as NT does. The game's XAPI heap does this for large blocks (`0x00149E4A`).
+  - `MEM_RELEASE` with a non-zero size releases part of an allocation, as NT allows; the game's realloc trims a block this way (`0x0014A2D6`). Windows cannot release part of a reservation, so those pages are decommitted and the address space stays reserved until the whole reservation is released (base at the allocation base, size 0). `MEM_DECOMMIT` with size 0 decommits from the base to the end of the reservation.
+  - Memory owned by `MmAllocateContiguousMemory`/`MmAllocateSystemMemory` and the low-address pool is refused by `NtFreeVirtualMemory` (`STATUS_MEMORY_NOT_ALLOCATED`), because the kernel releases it itself.
+  - Protections: the cache modifiers are dropped; `PAGE_GUARD` and `ZeroBits` above 1 return `STATUS_NOT_IMPLEMENTED` with a one-time warning (M2-D7); `AllocationProtect` in `NtQueryVirtualMemory` reports `PAGE_NOACCESS` for reserved memory because `xplat` reserves it that way.
 - **Contiguous memory.** `MmAllocateContiguousMemory(Ex)` returns aligned allocations. `MmFreeContiguousMemory` frees them. `MmGetPhysicalAddress` is identity. `MmQueryAllocationSize` reads a side table. `MmLockUnlockBufferPages`, `MmLockUnlockPhysicalPage` and `MmPersistContiguousMemory` are no-ops. `Mm{Allocate,Free}SystemMemory` and `Mm{Set,Query}AddressProtect` map to virtual memory.
-- **Pool.** `ExAllocatePool(WithTag)`, `ExFreePool` and `ExQueryPoolBlockSize` use a host heap with a size header.
+- **Pool.** `ExAllocatePool(WithTag)`, `ExFreePool` and `ExQueryPoolBlockSize` use the low-address pool below. `LowPool` keeps each block's size in a table outside its region, so there is no header in the guest's memory. A request of 0 bytes, or more than the pool holds, returns NULL.
 - **Low-address pool.** Kernel data exports and kernel objects come from a host pool allocated below 2 GB (an M1 carry-over). Data exports are created and owned by the kernel from task 5 on, because ExEventObjectType and PsThreadObjectType must be its own type objects.
 
 ### 4.5 Object namespace and file system
