@@ -80,12 +80,12 @@ Exit codes:
 
 | Code | Meaning |
 |---|---|
-| `0` | Ran to completion |
+| `0` | The guest asked to stop (see below) |
 | `1` | Refused to start; the log says why (for example a wrong XBE, a `--data` folder that doesn't exist, or symbol data that doesn't match it) |
 | `2` | Bad command line |
 | `0x7A` (122) | Stopped at a trap: the game called something not implemented yet |
 
-When the guest itself asks to reboot, return to the dashboard or shut down (`HalReturnToFirmware` / `HalInitiateShutdown`), `jsrf.exe` logs `guest stopped: ...` and exits with 0.
+When the guest itself asks to reboot, return to the dashboard or shut down (`HalReturnToFirmware` / `HalInitiateShutdown`), `jsrf.exe` logs `guest stopped: ...`, flushes the log and exits with 0 straight away (`ExitProcess`), even if other guest threads are still running.
 
 **What you'll see.** The log shows, in this order:
 - the XBE being identified;
@@ -114,7 +114,7 @@ If the host crashes instead, the log contains a `CRASH` block with registers and
 | `validate_symbols` | The committed `symbols/*.csv` match their format and the verified binary facts |
 | `layout_check` | `jsrf.exe` really owns VA `0x11000`–`0x288620` |
 | `header_overwrite` | A process linked like `jsrf.exe` turns its own PE header page into the XBE/PE hybrid header (XBE header bytes plus `"MZ"`, `e_lfanew` and a copy of the NT headers) and checks that SEH, minidumps, TLS and module queries still work (spec M2-D3) |
-| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, and checks that each run stops at the frontier trap in `tests/golden/boot_frontier.txt` with exactly one `TRAP` line, no `CRASH` and exit code 122, and that the `D:`, `T:`, `U:` and `Z:` links were created; it also checks that the host refuses a corrupted patch table, that it refuses a `--data` folder that doesn't exist (no game files needed) and that a crash on a guest thread reaches the crash filter (also no game files) |
+| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, and checks that each run stops at the frontier trap in `tests/golden/boot_frontier.txt` with exactly one `TRAP` line, no `CRASH` and exit code 122, and that the `D:`, `T:`, `U:` and `Z:` links were created; it also checks that the host refuses a corrupted patch table, that it refuses a `--data` folder that doesn't exist (no game files needed), that a crash on a guest thread reaches the crash filter, and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
 
 ## Repository layout
 

@@ -200,3 +200,24 @@ TEST_CASE("boot: a crash on a guest thread produces a CRASH block") {
     fs::remove(log, ec);
     fs::remove(log.parent_path() / "jsrf_crash_probe.dmp", ec);
 }
+
+// Final M2 review, Important 1: when the guest asks to return to the firmware, the process must end with exit code 0
+// and "guest stopped" in the log even though another guest thread is logging at that moment. Before the fix, boot()
+// and main() returned normally, so the CRT's shutdown ran under the running thread (the probe in that mode exited with
+// 0xC0000005). Needs no game files, so it always runs.
+TEST_CASE("boot: a guest exit request ends the process cleanly while another guest thread is logging") {
+    const fs::path log = unique_temp_path("jsrf_exit_probe").replace_extension(".log");
+    std::error_code ec;
+    for (int i = 0; i < 3; ++i) {
+        fs::remove(log, ec);
+        const DWORD code = run(L"\"" + fs::path(JSRF_EXIT_PROBE_EXE).wstring() + L"\" \"" + log.wstring() + L"\"");
+        const std::string text = read_all(log);
+        INFO("run ", i, ", exit code ", code);
+        CHECK(code == 0);
+        CHECK(text.find("guest stopped: ") != std::string::npos);
+        CHECK(text.find("CRASH") == std::string::npos);
+        // The probe's static object logs from its destructor, which only the CRT's shutdown runs: ExitProcess skips it.
+        CHECK(text.find("CRT static destructors ran") == std::string::npos);
+    }
+    fs::remove(log, ec);
+}

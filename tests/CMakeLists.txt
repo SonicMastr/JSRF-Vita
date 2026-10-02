@@ -48,13 +48,18 @@ if(JSRF_BUILD_HOST)
   target_link_libraries(jsrf_crash_probe PRIVATE jsrf_host_core)
   target_compile_features(jsrf_crash_probe PRIVATE cxx_std_20)
 
+  # Final M2 review, Important 1: a guest-requested exit with another guest thread still logging.
+  add_executable(jsrf_exit_probe probes/guest_exit.cpp)
+  target_link_libraries(jsrf_exit_probe PRIVATE jsrf_host_core)
+  target_compile_features(jsrf_exit_probe PRIVATE cxx_std_20)
+
   add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp)
   target_link_libraries(jsrf_integration_tests PRIVATE doctest)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
   target_compile_definitions(jsrf_integration_tests PRIVATE
     JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}" JSRF_HOST_EXE="$<TARGET_FILE:jsrf>"
-    JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>")
-  add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe)
+    JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>" JSRF_EXIT_PROBE_EXE="$<TARGET_FILE:jsrf_exit_probe>")
+  add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   add_test(NAME integration COMMAND jsrf_integration_tests)
   set_tests_properties(integration PROPERTIES TIMEOUT 900)   # a stalled boot fails instead of hanging the run
 endif()

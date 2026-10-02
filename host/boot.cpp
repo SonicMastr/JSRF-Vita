@@ -19,6 +19,7 @@
 #include "patch/trap.h"
 #include "runtime/crash.h"
 #include "runtime/fs_tls.h"
+#include "runtime/guest_exit.h"
 #include "runtime/host_runtime.h"
 #include "symbols/csv.h"
 #include "util/file.h"
@@ -236,10 +237,9 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // The tick thread and the timer/DPC thread must run before any guest code reads KeTickCount or sets a timer.
     rt.kernel().start_services();
     if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
-    const xkrnl::ExitReason reason = rt.kernel().wait_for_exit();
-    log::write(log::Level::Info, "guest stopped: %s", xkrnl::describe(reason));
-    log::flush();
-    return 0;
+    // The process ends inside end_process_after_guest_stop (exit code 0), not by returning: guest threads may still
+    // be running (final M2 review, Important 1).
+    runtime::end_process_after_guest_stop(rt.kernel().wait_for_exit());
 }
 
 }  // namespace host
