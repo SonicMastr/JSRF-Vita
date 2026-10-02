@@ -155,7 +155,7 @@ struct KTIMER {
 // RTL_CRITICAL_SECTION (Xbox version): a synchronization event followed by NT-style counters.
 struct RTL_CRITICAL_SECTION {
     DISPATCHER_HEADER Synchronization;   // a synchronization event; waiters block on it
-    LONG LockCount;                      // -1 when free; otherwise threads holding or waiting, minus 1
+    LONG LockCount;                      // -1 when free; otherwise unmatched Enters (owner re-entries included) minus 1
     LONG RecursionCount;
     HANDLE OwningThread;                 // the owner's KTHREAD
 };
@@ -305,7 +305,7 @@ static_assert(sizeof(RTL_CRITICAL_SECTION) == 28 && offsetof(RTL_CRITICAL_SECTIO
 static_assert(sizeof(TIME_FIELDS) == 16 && offsetof(TIME_FIELDS, Weekday) == 0x0E, "TIME_FIELDS");
 static_assert(sizeof(XBOX_HARDWARE_INFO) == 8 && offsetof(XBOX_HARDWARE_INFO, GpuRevision) == 4 &&
                   offsetof(XBOX_HARDWARE_INFO, McpRevision) == 5, "XBOX_HARDWARE_INFO");
-static_assert(sizeof(OBJECT_TYPE) == 0x1C&& offsetof(OBJECT_TYPE, PoolTag) == 0x18, "OBJECT_TYPE");
+static_assert(sizeof(OBJECT_TYPE) == 0x1C && offsetof(OBJECT_TYPE, PoolTag) == 0x18, "OBJECT_TYPE");
 static_assert(sizeof(OBJECT_HEADER) == 0x10 && offsetof(OBJECT_HEADER, Type) == 8, "OBJECT_HEADER: body at +0x10");
 static_assert(sizeof(MEMORY_BASIC_INFORMATION) == 28 && offsetof(MEMORY_BASIC_INFORMATION, RegionSize) == 0x0C &&
                   offsetof(MEMORY_BASIC_INFORMATION, State) == 0x10 && offsetof(MEMORY_BASIC_INFORMATION, Type) == 0x18,

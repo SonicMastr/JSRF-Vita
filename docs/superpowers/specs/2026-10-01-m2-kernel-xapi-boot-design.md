@@ -185,7 +185,7 @@
   - `KeTickCount` (a data export read directly by guest code) is updated every 1 ms by a host tick thread.
   - `KeDelayExecutionThread` sleeps, alertable if requested.
   - `KeStallExecutionProcessor` busy-waits.
-- **Settings.** `ExQueryNonVolatileSetting` answers from a small host config with defaults: English, NTSC-M, 480p-capable, widescreen off, no parental control. Unknown setting IDs return `STATUS_OBJECT_NAME_NOT_FOUND` plus a one-time warning.
+- **Settings.** `ExQueryNonVolatileSetting` answers from a fixed table of defaults (the values of a retail NTSC-U console set up in English): English, NTSC-M, 480p-capable, widescreen off, no parental control. Reading them from a host config file is later work; M2 has no override. Unknown setting IDs return `STATUS_OBJECT_NAME_NOT_FOUND` plus a one-time warning.
 - **Hardware data exports.** `XboxHardwareInfo` gets plausible retail values. `XboxHDKey`, `XboxSignatureKey` and `XboxAlternateSignatureKeys` are zero, so saves won't be valid on a real Xbox. `LaunchDataPage` is null.
 - **Firmware and shutdown:**
   - `HalReturnToFirmware` and `HalInitiateShutdown` raise the process-exit signal.

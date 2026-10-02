@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "kernel_fixture.h"
+#include "kernel_state.h"
 
 using namespace xkrnl;
 
@@ -72,7 +73,25 @@ TEST_CASE("hardware data exports have retail values") {
 
 TEST_CASE("HalRegisterShutdownNotification stores and removes registrations") {
     KernelFixture f;
+    detail::KernelState& k = detail::state();
     uint8_t registration[16] = {};   // HAL_SHUTDOWN_REGISTRATION: routine, priority, list entry
+    uint8_t other[16] = {};
+    CHECK(k.shutdown_registrations.empty());
+
     HalRegisterShutdownNotification(registration, TRUE);
+    REQUIRE(k.shutdown_registrations.size() == 1);
+    CHECK(k.shutdown_registrations[0] == registration);
+
+    HalRegisterShutdownNotification(other, TRUE);
+    REQUIRE(k.shutdown_registrations.size() == 2);
+    CHECK(k.shutdown_registrations[1] == other);
+
     HalRegisterShutdownNotification(registration, FALSE);
+    REQUIRE(k.shutdown_registrations.size() == 1);
+    CHECK(k.shutdown_registrations[0] == other);   // only the named registration went
+
+    HalRegisterShutdownNotification(registration, FALSE);   // an unknown pointer changes nothing
+    CHECK(k.shutdown_registrations.size() == 1);
+    HalRegisterShutdownNotification(other, FALSE);
+    CHECK(k.shutdown_registrations.empty());
 }

@@ -13,6 +13,9 @@ namespace {
 constexpr int64_t kTicksPerMillisecond = 10'000;   // 100 ns units
 constexpr int64_t kMillisecondsPerDay = 86'400'000;
 
+// The largest millisecond count whose value in 100 ns ticks still fits a signed 64-bit LARGE_INTEGER (30828-09-14).
+constexpr int64_t kMaxMilliseconds = INT64_MAX / kTicksPerMillisecond;
+
 // Days between 1970-01-01 and a date in the proleptic Gregorian calendar (H. Hinnant's days_from_civil).
 constexpr int64_t days_from_civil(int64_t y, int m, int d) {
     y -= m <= 2;
@@ -39,6 +42,9 @@ void civil_from_days(int64_t z, int64_t& y, int& m, int& d) {
 // Days from 1601-01-01 (Xbox time zero) to 1970-01-01.
 constexpr int64_t kDays1601To1970 = -days_from_civil(1601, 1, 1);
 static_assert(kDays1601To1970 == 134774, "the NT epoch is 134774 days before the Unix epoch");
+// ... which is the same epoch gap as time_util.h's, in 100 ns ticks.
+static_assert(kDays1601To1970 * kMillisecondsPerDay * kTicksPerMillisecond == detail::kUnixEpochIn100ns,
+              "the day count and the tick count of the 1601-1970 gap must agree");
 
 bool is_leap(int64_t y) {
     return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
@@ -49,7 +55,9 @@ int days_in_month(int64_t y, int m) {
     return m == 2 && is_leap(y) ? 29 : days[m - 1];
 }
 
-// ASCII-only upper-casing, enough for the object and file names the kernel compares.
+// ASCII-only upper-casing, a deliberate subset: the Xbox's RtlUpperChar also folds Latin-1 (0xE0-0xFE except 0xF7),
+// but the only XAPI caller of RtlEqualString, XGetSectionHandle (0x0014B6C4), compares XBE section names, which are
+// ASCII. Extend this if a caller with non-ASCII names appears.
 unsigned char upcase(unsigned char c) {
     return (c >= 'a' && c <= 'z') ? static_cast<unsigned char>(c - 'a' + 'A') : c;
 }
@@ -163,8 +171,13 @@ BOOLEAN XBOXAPI RtlTimeFieldsToTime(const TIME_FIELDS* TimeFields, LARGE_INTEGER
         t.Milliseconds < 0 || t.Milliseconds > 999)
         return FALSE;
     const int64_t days = days_from_civil(t.Year, t.Month, t.Day) + kDays1601To1970;
+    // The guest chooses the year (any CSHORT), so check before multiplying: a signed 64-bit count of 100 ns runs out in
+    // the year 30828. `days` is at most about 1.2e7 here, so the millisecond count below cannot overflow itself; it
+    // is then compared with the largest count whose tick value fits.
+    if (days > kMaxMilliseconds / kMillisecondsPerDay) return FALSE;
     const int64_t ms = days * kMillisecondsPerDay + t.Hour * 3'600'000LL + t.Minute * 60'000LL + t.Second * 1000LL +
                        t.Milliseconds;
+    if (ms > kMaxMilliseconds) return FALSE;
     Time->QuadPart = ms * kTicksPerMillisecond;   // Weekday is ignored, as on the Xbox
     return TRUE;
 }

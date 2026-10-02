@@ -1,7 +1,7 @@
 // Critical sections (spec M2 §4.6), using the Xbox RTL_CRITICAL_SECTION layout and the NT protocol, so guest code
 // that looks at the fields sees what it expects:
-//   - LockCount starts at -1 (free). Every Enter increments it and every Leave decrements it, so a value above 0
-//     means other threads are waiting;
+//   - LockCount starts at -1 (free). Every Enter increments it and every Leave decrements it, so it is the number of
+//     unmatched Enters minus 1. That counts the owner's nested Enters as well as other threads waiting;
 //   - RecursionCount counts the owner's nested Enters;
 //   - OwningThread is the owner's KTHREAD;
 //   - the embedded synchronization event wakes one waiter when the owner leaves.

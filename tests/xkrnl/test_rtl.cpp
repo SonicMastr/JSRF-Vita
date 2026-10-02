@@ -31,6 +31,13 @@ TEST_CASE("RtlCompareMemoryUlong counts the bytes before the first mismatch") {
     const uint32_t words[4] = {0x11111111, 0x11111111, 0x22222222, 0x11111111};
     CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(words), sizeof words, 0x11111111) == 8);
     CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(words), 8, 0x11111111) == 8);
+    // A full match returns the whole length.
+    const uint32_t same[3] = {0xFEEEFEEE, 0xFEEEFEEE, 0xFEEEFEEE};
+    CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(same), sizeof same, 0xFEEEFEEE) == sizeof same);
+    // A Length that is not a multiple of 4 ignores the partial ULONG at the end: 7 bytes -> one whole ULONG.
+    CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(same), 7, 0xFEEEFEEE) == 4);
+    CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(same), 3, 0xFEEEFEEE) == 0);
+    CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(same), 0, 0xFEEEFEEE) == 0);
 }
 
 TEST_CASE("RtlTimeToTimeFields and RtlTimeFieldsToTime convert both ways") {
@@ -64,6 +71,51 @@ TEST_CASE("RtlTimeToTimeFields and RtlTimeFieldsToTime convert both ways") {
 
     TIME_FIELDS bad{2001, 2, 29, 0, 0, 0, 0, 0};   // 2001 is not a leap year
     CHECK(RtlTimeFieldsToTime(&bad, &time) == FALSE);
+}
+
+namespace {
+// RtlTimeFieldsToTime takes the fields by pointer; this lets a test pass a temporary.
+BOOLEAN convert(TIME_FIELDS fields, LARGE_INTEGER& time) {
+    return RtlTimeFieldsToTime(&fields, &time);
+}
+}  // namespace
+
+TEST_CASE("RtlTimeFieldsToTime knows the century leap-year rules") {
+    KernelFixture f;
+    LARGE_INTEGER time{};
+    CHECK(convert(TIME_FIELDS{1900, 2, 29, 0, 0, 0, 0, 0}, time) == FALSE);   // divisible by 100, not 400
+    CHECK(convert(TIME_FIELDS{2100, 2, 29, 0, 0, 0, 0, 0}, time) == FALSE);
+    CHECK(convert(TIME_FIELDS{2000, 2, 29, 0, 0, 0, 0, 0}, time) == TRUE);    // divisible by 400
+    CHECK(convert(TIME_FIELDS{2004, 2, 29, 0, 0, 0, 0, 0}, time) == TRUE);
+    CHECK(convert(TIME_FIELDS{1900, 2, 28, 0, 0, 0, 0, 0}, time) == TRUE);
+}
+
+TEST_CASE("RtlTimeFieldsToTime rejects fields out of range") {
+    KernelFixture f;
+    LARGE_INTEGER time{};
+    CHECK(convert(TIME_FIELDS{2000, 1, 1, 24, 0, 0, 0, 0}, time) == FALSE);   // hour
+    CHECK(convert(TIME_FIELDS{2000, 1, 1, 0, 60, 0, 0, 0}, time) == FALSE);   // minute
+    CHECK(convert(TIME_FIELDS{2000, 1, 1, 0, 0, 60, 0, 0}, time) == FALSE);   // second
+    CHECK(convert(TIME_FIELDS{2000, 1, 1, 0, 0, 0, 1000, 0}, time) == FALSE); // milliseconds
+    CHECK(convert(TIME_FIELDS{2000, 1, 1, 0, 0, -1, 0, 0}, time) == FALSE);   // negative second
+    CHECK(convert(TIME_FIELDS{2000, 13, 1, 0, 0, 0, 0, 0}, time) == FALSE);   // month
+    CHECK(convert(TIME_FIELDS{2000, 1, 0, 0, 0, 0, 0, 0}, time) == FALSE);    // day
+    CHECK(convert(TIME_FIELDS{1600, 12, 31, 0, 0, 0, 0, 0}, time) == FALSE);  // before the epoch
+    CHECK(convert(TIME_FIELDS{2000, 1, 1, 23, 59, 59, 999, 0}, time) == TRUE);
+}
+
+TEST_CASE("RtlTimeFieldsToTime rejects years whose 64-bit count would overflow") {
+    // The 64-bit count of 100 ns runs out in the year 30828; the guest passes any CSHORT year (XAPI's
+    // SystemTimeToFileTime, 0x001477BB, forwards the caller's SYSTEMTIME unchecked).
+    KernelFixture f;
+    LARGE_INTEGER time{};
+    CHECK(convert(TIME_FIELDS{30827, 12, 31, 23, 59, 59, 999, 0}, time) == TRUE);
+    CHECK(time.QuadPart > 0);
+    CHECK(convert(TIME_FIELDS{30829, 1, 1, 0, 0, 0, 0, 0}, time) == FALSE);
+    CHECK(convert(TIME_FIELDS{32767, 12, 31, 23, 59, 59, 999, 0}, time) == FALSE);
+    // The last representable instant is 30828-09-14 02:48:05.477; one millisecond later does not fit.
+    CHECK(convert(TIME_FIELDS{30828, 9, 14, 2, 48, 5, 477, 0}, time) == TRUE);
+    CHECK(convert(TIME_FIELDS{30828, 9, 14, 2, 48, 5, 478, 0}, time) == FALSE);
 }
 
 TEST_CASE("RtlNtStatusToDosError maps the statuses the kernel returns") {
