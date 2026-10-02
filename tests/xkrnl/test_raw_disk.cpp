@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "io_constants.h"
+#include "../directory_link.h"
 #include "io_raw.h"
 #include "kernel_fixture.h"
 #include "kernel_state.h"
@@ -20,25 +21,6 @@ using namespace xkrnl;
 namespace fs = std::filesystem;
 
 namespace {
-
-std::mutex g_log_lock;
-std::vector<std::string> g_log;
-void capture_log(LogLevel, const char* line) {
-    std::lock_guard<std::mutex> guard(g_log_lock);
-    g_log.push_back(line);
-}
-
-int count_log_lines_starting_with(const std::string& prefix) {
-    std::lock_guard<std::mutex> guard(g_log_lock);
-    int n = 0;
-    for (const std::string& line : g_log) n += line.rfind(prefix, 0) == 0;
-    return n;
-}
-
-void write_host_file(const fs::path& p, const std::string& text) {
-    fs::create_directories(p.parent_path());
-    std::ofstream(p, std::ios::binary) << text;
-}
 
 // XapiSelectCachePartition's NtOpenFile of the whole disk (0x00146562): access 0xC0100000 (GENERIC_READ |
 // GENERIC_WRITE | SYNCHRONIZE), share 3, options 0x10.
@@ -50,7 +32,7 @@ NTSTATUS open_partition0(HANDLE& h, IO_STATUS_BLOCK& iosb) {
 
 // xapi__FUN_0014AF17's NtOpenFile of the raw volume (0x0014AF44): access 0x100003 (SYNCHRONIZE | FILE_READ_DATA |
 // FILE_WRITE_DATA), share 0, options 0x18.
-NTSTATUS open_raw_volume(const char* path, HANDLE& h, IO_STATUS_BLOCK& iosb) {
+NTSTATUS open_like_format(const char* path, HANDLE& h, IO_STATUS_BLOCK& iosb) {
     XPath volume(path);
     return NtOpenFile(&h, SYNCHRONIZE | FILE_READ_DATA | FILE_WRITE_DATA, volume.get(), &iosb, 0,
                       FILE_SYNCHRONOUS_IO_ALERT | FILE_NO_INTERMEDIATE_BUFFERING);
@@ -153,11 +135,11 @@ TEST_CASE("a path without a trailing backslash opens the volume itself, with one
     }
 }
 
-TEST_CASE("the IOCTLs xapi__FUN_0014AF17 sends describe the device (0x0014AF5D, 0x0014AFB6)") {
+TEST_CASE("the IOCTLs xapi__FUN_0014AF17 sends describe the device (0x0014AF7A, 0x0014AFB6)") {
     KernelFixture f;
     HANDLE h = nullptr;
     IO_STATUS_BLOCK iosb{};
-    REQUIRE(open_raw_volume("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
+    REQUIRE(open_like_format("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
 
     // NtDeviceIoControlFile(h, 0, 0, 0, &iosb, 0x70000, 0, 0, &geometry, 0x18)
     DISK_GEOMETRY geometry{};
@@ -195,7 +177,7 @@ TEST_CASE("IOCTL errors: small output buffer, unknown code, a handle that is not
     KernelFixture f;
     HANDLE h = nullptr, dir = nullptr;
     IO_STATUS_BLOCK iosb{};
-    REQUIRE(open_raw_volume("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
+    REQUIRE(open_like_format("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
     DISK_GEOMETRY geometry{};
     PARTITION_INFORMATION partition{};
     CHECK(NtDeviceIoControlFile(h, nullptr, nullptr, nullptr, &iosb, IOCTL_DISK_GET_DRIVE_GEOMETRY, nullptr, 0,
@@ -231,7 +213,7 @@ TEST_CASE("formatting a cache partition: raw writes, then FSCTL_DISMOUNT_VOLUME 
 
     HANDLE h = nullptr;
     IO_STATUS_BLOCK iosb{};
-    REQUIRE(open_raw_volume("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
+    REQUIRE(open_like_format("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
     // The superblock, the FAT and the root directory are written from offset 0 in 4096-byte pieces; the volume
     // takes and discards them.
     std::vector<uint8_t> chunk(4096, 0xFF);
@@ -259,13 +241,103 @@ TEST_CASE("formatting a cache partition: raw writes, then FSCTL_DISMOUNT_VOLUME 
     NtClose(h);
 }
 
+TEST_CASE("a format touches only its own partition's folder") {
+    KernelFixture f;
+    const fs::path userdata = f.root / "userdata";
+    write_host_file(userdata / "cache" / "3" / "mine.dat", "mine");
+    write_host_file(userdata / "cache" / "4" / "neighbour.dat", "neighbour");
+    write_host_file(userdata / "cache" / "5" / "other" / "deep.dat", "deep");
+    write_host_file(userdata / "hdd" / "save.dat", "save");
+    write_host_file(userdata / "stray.txt", "directly in userdata");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    // The whole disk file is made by opening it; give it contents a format must not disturb.
+    REQUIRE(open_partition0(h, iosb) == STATUS_SUCCESS);
+    LARGE_INTEGER at{0x800};
+    char table[8] = "TABLE!!";
+    REQUIRE(NtWriteFile(h, nullptr, nullptr, nullptr, &iosb, table, sizeof table, &at) == STATUS_SUCCESS);
+    NtClose(h);
+
+    REQUIRE(open_like_format("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
+    std::vector<uint8_t> chunk(4096, 0xFF);
+    LARGE_INTEGER zero{0};
+    REQUIRE(NtWriteFile(h, nullptr, nullptr, nullptr, &iosb, chunk.data(), ULONG(chunk.size()), &zero) == STATUS_SUCCESS);
+    REQUIRE(NtFsControlFile(h, nullptr, nullptr, nullptr, &iosb, FSCTL_DISMOUNT_VOLUME, nullptr, 0, nullptr, 0) ==
+            STATUS_SUCCESS);
+    NtClose(h);
+
+    CHECK(fs::is_empty(userdata / "cache" / "3"));
+    CHECK(fs::exists(userdata / "cache" / "4" / "neighbour.dat"));
+    CHECK(fs::exists(userdata / "cache" / "5" / "other" / "deep.dat"));
+    CHECK(fs::exists(userdata / "hdd" / "save.dat"));
+    CHECK(fs::exists(userdata / "stray.txt"));
+    CHECK(fs::exists(userdata / "partition0.bin"));
+    REQUIRE(open_partition0(h, iosb) == STATUS_SUCCESS);
+    char again[8] = {};
+    REQUIRE(NtReadFile(h, nullptr, nullptr, nullptr, &iosb, again, sizeof again, &at) == STATUS_SUCCESS);
+    CHECK(std::string(again, 7) == "TABLE!!");   // the disk's contents are untouched
+    NtClose(h);
+}
+
+TEST_CASE("a format removes a directory link inside the partition without following it") {
+    KernelFixture f;
+    const fs::path userdata = f.root / "userdata";
+    const fs::path outside = f.root / "outside";
+    write_host_file(outside / "precious.dat", "precious");
+    write_host_file(outside / "deeper" / "also.dat", "also");
+    write_host_file(userdata / "cache" / "3" / "mine.dat", "mine");
+    if (!make_directory_link(userdata / "cache" / "3" / "link", outside)) {
+        MESSAGE("cannot create a symbolic link or a junction here; skipping");
+        return;
+    }
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(open_like_format("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
+    std::vector<uint8_t> chunk(4096, 0xFF);
+    LARGE_INTEGER zero{0};
+    REQUIRE(NtWriteFile(h, nullptr, nullptr, nullptr, &iosb, chunk.data(), ULONG(chunk.size()), &zero) == STATUS_SUCCESS);
+    CHECK(NtFsControlFile(h, nullptr, nullptr, nullptr, &iosb, FSCTL_DISMOUNT_VOLUME, nullptr, 0, nullptr, 0) ==
+          STATUS_SUCCESS);
+    NtClose(h);
+    CHECK(fs::exists(outside / "precious.dat"));          // the link's target is untouched
+    CHECK(fs::exists(outside / "deeper" / "also.dat"));
+    CHECK(fs::is_empty(userdata / "cache" / "3"));        // the link itself is gone, with everything else
+}
+
+TEST_CASE("a raw handle answers no file information except its position") {
+    KernelFixture f;
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(open_like_format("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
+    FILE_STANDARD_INFORMATION standard{};
+    FILE_BASIC_INFORMATION basic{};
+    FILE_NETWORK_OPEN_INFORMATION network{};
+    CHECK(NtQueryInformationFile(h, &iosb, &standard, sizeof standard, FileStandardInformation) ==
+          STATUS_INVALID_DEVICE_REQUEST);
+    CHECK(NtQueryInformationFile(h, &iosb, &basic, sizeof basic, FileBasicInformation) ==
+          STATUS_INVALID_DEVICE_REQUEST);
+    CHECK(NtQueryInformationFile(h, &iosb, &network, sizeof network, FileNetworkOpenInformation) ==
+          STATUS_INVALID_DEVICE_REQUEST);
+    FILE_POSITION_INFORMATION position{};
+    std::vector<uint8_t> chunk(512, 0);
+    LARGE_INTEGER at{512};
+    REQUIRE(NtWriteFile(h, nullptr, nullptr, nullptr, &iosb, chunk.data(), ULONG(chunk.size()), &at) == STATUS_SUCCESS);
+    REQUIRE(NtQueryInformationFile(h, &iosb, &position, sizeof position, FilePositionInformation) == STATUS_SUCCESS);
+    CHECK(position.CurrentByteOffset.QuadPart == 1024);
+    FILE_POSITION_INFORMATION start{{0}};
+    CHECK(NtSetInformationFile(h, &iosb, &start, sizeof start, FilePositionInformation) == STATUS_SUCCESS);
+    FILE_BASIC_INFORMATION times{};
+    CHECK(NtSetInformationFile(h, &iosb, &times, sizeof times, FileBasicInformation) == STATUS_INVALID_DEVICE_REQUEST);
+    NtClose(h);
+}
+
 TEST_CASE("dismounting a volume nothing was written to leaves its folder alone") {
     KernelFixture f;
     const fs::path cache = f.root / "userdata" / "cache" / "4";
     write_host_file(cache / "keep.dat", "keep");
     HANDLE h = nullptr;
     IO_STATUS_BLOCK iosb{};
-    REQUIRE(open_raw_volume("\\Device\\Harddisk0\\Partition4", h, iosb) == STATUS_SUCCESS);
+    REQUIRE(open_like_format("\\Device\\Harddisk0\\Partition4", h, iosb) == STATUS_SUCCESS);
     REQUIRE(NtFsControlFile(h, nullptr, nullptr, nullptr, &iosb, FSCTL_DISMOUNT_VOLUME, nullptr, 0, nullptr, 0) ==
             STATUS_SUCCESS);
     CHECK(fs::exists(cache / "keep.dat"));
@@ -287,7 +359,7 @@ TEST_CASE("the disc's raw volume reads zeros and refuses writes; a raw volume en
     CHECK(NtWriteFile(h, nullptr, nullptr, nullptr, &iosb, data, sizeof data, &zero) == STATUS_MEDIA_WRITE_PROTECTED);
     NtClose(h);
 
-    REQUIRE(open_raw_volume("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
+    REQUIRE(open_like_format("\\Device\\Harddisk0\\Partition3", h, iosb) == STATUS_SUCCESS);
     LARGE_INTEGER last_sector{(64ll << 20) - 512}, end{64ll << 20}, append{-1};
     uint8_t sector[512];
     REQUIRE(NtReadFile(h, nullptr, nullptr, nullptr, &iosb, sector, sizeof sector, &last_sector) == STATUS_SUCCESS);

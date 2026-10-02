@@ -8,7 +8,10 @@ if(WIN32)
   target_sources(xplat PRIVATE
     src/win32/thread_exit.cpp
     src/win32/file_size.cpp
+    src/win32/link.cpp
     src/win32/vm.cpp)
+else()
+  target_sources(xplat PRIVATE src/posix/link.cpp)
 endif()
 target_include_directories(xplat PUBLIC include PRIVATE src)
 target_compile_features(xplat PUBLIC cxx_std_17)

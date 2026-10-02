@@ -40,7 +40,9 @@ int collect_name(void* user, const char* name) {
 }
 
 // Deletes everything inside `folder` and keeps the folder. False if something could not be deleted (for example a
-// file that is still open, which Windows will not delete).
+// file that is still open, which Windows will not delete). A link (symbolic link or junction) is removed itself and
+// never entered: xplat_stat shows a link to a directory as a directory, and walking into it would delete files
+// outside the partition's folder.
 bool remove_contents(const std::string& folder) {
     std::vector<std::string> names;
     xplat_list_dir(folder.c_str(), &collect_name, &names);
@@ -48,8 +50,9 @@ bool remove_contents(const std::string& folder) {
     for (const std::string& name : names) {
         const std::string path = folder + "/" + name;
         xplat_path_info info{};
-        if (xplat_stat(path.c_str(), &info) && info.type == XPLAT_PATH_DIRECTORY)
-            all_removed = remove_contents(path) && all_removed;
+        const bool is_real_directory = !xplat_is_link(path.c_str()) && xplat_stat(path.c_str(), &info) &&
+                                       info.type == XPLAT_PATH_DIRECTORY;
+        if (is_real_directory) all_removed = remove_contents(path) && all_removed;
         all_removed = xplat_remove(path.c_str()) && all_removed;
     }
     return all_removed;

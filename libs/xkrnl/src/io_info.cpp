@@ -97,6 +97,9 @@ NTSTATUS XBOXAPI NtQueryInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoSt
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
     std::lock_guard<std::mutex> guard(f->lock);
+    // A raw volume is a device, not the host folder or file behind it: only its position is a fact about the handle.
+    if (f->raw_volume && FileInformationClass != FilePositionInformation)
+        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
     const detail::FileFacts facts = detail::facts_of(*f);
     NTSTATUS status = STATUS_SUCCESS;
     ULONG_PTR written = 0;
@@ -146,11 +149,9 @@ NTSTATUS XBOXAPI NtSetInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStat
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
     std::lock_guard<std::mutex> guard(f->lock);
-    // A raw volume stands for a whole device: its host folder or disk file must not be deleted, renamed or resized
-    // through a handle to it.
-    if (f->raw_volume && (FileInformationClass == FileDispositionInformation ||
-                          FileInformationClass == FileRenameInformation ||
-                          FileInformationClass == FileEndOfFileInformation))
+    // A raw volume stands for a whole device: its host folder or disk file must not be deleted, renamed, resized or
+    // given times through a handle to it. Only the file position can be set.
+    if (f->raw_volume && FileInformationClass != FilePositionInformation)
         return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
     NTSTATUS status = STATUS_SUCCESS;
     switch (FileInformationClass) {

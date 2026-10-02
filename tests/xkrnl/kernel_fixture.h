@@ -5,10 +5,13 @@
 #include <xkrnl/xbox_types.h>
 
 #include <filesystem>
+#include <fstream>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <string>
 #include <system_error>
+#include <vector>
 
 struct KernelFixture {
     std::filesystem::path root;
@@ -37,6 +40,27 @@ struct KernelFixture {
         return std::string(s.begin(), s.end());
     }
 };
+
+// Creates a host file with `text` in it, and the folders above it.
+inline void write_host_file(const std::filesystem::path& p, const std::string& text) {
+    std::filesystem::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary) << text;
+}
+
+// The kernel's log lines, for tests that look at them: pass HostHooks{nullptr, &capture_log} to the fixture. Clear
+// g_log first; every test case starts its own kernel but the buffer is shared.
+inline std::mutex g_log_lock;
+inline std::vector<std::string> g_log;
+inline void capture_log(xkrnl::LogLevel, const char* line) {
+    std::lock_guard<std::mutex> guard(g_log_lock);
+    g_log.push_back(line);
+}
+inline int count_log_lines_starting_with(const std::string& prefix) {
+    std::lock_guard<std::mutex> guard(g_log_lock);
+    int n = 0;
+    for (const std::string& line : g_log) n += line.rfind(prefix, 0) == 0;
+    return n;
+}
 
 // An OBJECT_STRING over its own copy of `text`, for passing Xbox names to kernel functions.
 struct XString {

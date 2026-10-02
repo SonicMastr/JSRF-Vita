@@ -123,6 +123,12 @@ typedef struct xplat_path_info {
 /* 1 and fills *out if the path exists; 0 (with out->type = XPLAT_PATH_NONE) if it does not. */
 int xplat_stat(const char* path, xplat_path_info* out);
 
+/* 1 if the path itself is a link (a symbolic link, or on Windows a junction or any other reparse point), not the
+ * thing it points to; 0 if it is not, or does not exist (per-OS: SDL3 follows links, so xplat_stat reports a link to
+ * a directory as a directory). Code that walks folders must not descend into a link, or it reaches outside the
+ * folder it was given. xplat_remove of a link removes the link only. */
+int xplat_is_link(const char* path);
+
 /* Called once per entry (not "." or ".."); return 1 to continue, 0 to stop. */
 typedef int (*xplat_dir_fn)(void* user, const char* name);
 int xplat_list_dir(const char* path, xplat_dir_fn fn, void* user);

@@ -24,7 +24,7 @@ constexpr ULONG FILE_DIRECTORY_FILE = 0x00000001;
 constexpr ULONG FILE_WRITE_THROUGH = 0x00000002;
 constexpr ULONG FILE_SEQUENTIAL_ONLY = 0x00000004;
 constexpr ULONG FILE_NO_INTERMEDIATE_BUFFERING = 0x00000008;
-constexpr ULONG FILE_SYNCHRONOUS_IO_ALERT = 0x00000010;   // XAPI: 0x10 at 0x0014659F and 0x00146562, 0x18 at 0x0014AF44
+constexpr ULONG FILE_SYNCHRONOUS_IO_ALERT = 0x00000010;   // XAPI: 0x10 in XapiSelectCachePartition (0x00146562; its NtOpenFile call is at 0x0014659F), 0x18 at 0x0014AF44
 constexpr ULONG FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020;
 constexpr ULONG FILE_NON_DIRECTORY_FILE = 0x00000040;
 constexpr ULONG FILE_RANDOM_ACCESS = 0x00000800;
@@ -75,7 +75,7 @@ constexpr ULONG FileFsSizeInformation = 3;
 constexpr ULONG FileFsFullSizeInformation = 7;
 
 // Control codes of the two disk requests XAPI's cache-partition format sends (xapi__FUN_0014AF17, 0x0014AF17).
-constexpr ULONG IOCTL_DISK_GET_DRIVE_GEOMETRY = 0x00070000;   // NtDeviceIoControlFile at 0x0014AF5D
+constexpr ULONG IOCTL_DISK_GET_DRIVE_GEOMETRY = 0x00070000;   // NtDeviceIoControlFile call at 0x0014AF7A
 constexpr ULONG IOCTL_DISK_GET_PARTITION_INFO = 0x00074004;   // NtDeviceIoControlFile at 0x0014AFB6
 constexpr ULONG FSCTL_DISMOUNT_VOLUME = 0x00090020;           // NtFsControlFile at 0x0014B20A
 

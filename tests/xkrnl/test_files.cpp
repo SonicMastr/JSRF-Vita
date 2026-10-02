@@ -29,18 +29,6 @@ void link_drives() {
     REQUIRE(IoCreateSymbolicLink(e.get(), hdd.get()) == STATUS_SUCCESS);
 }
 
-void write_host_file(const fs::path& p, const std::string& text) {
-    fs::create_directories(p.parent_path());
-    std::ofstream(p, std::ios::binary) << text;
-}
-
-std::mutex g_log_lock;
-std::vector<std::string> g_log;
-void capture_log(LogLevel, const char* line) {
-    std::lock_guard<std::mutex> guard(g_log_lock);
-    g_log.push_back(line);
-}
-
 int g_apc_calls = 0;
 void XBOXAPI count_apc(PVOID, IO_STATUS_BLOCK*, ULONG) {
     ++g_apc_calls;

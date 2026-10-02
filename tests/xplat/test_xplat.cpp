@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "../directory_link.h"
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -227,6 +229,29 @@ TEST_CASE("xplat files: create, write, read, resize, stat, list, rename, remove"
     CHECK(xplat_remove(renamed.c_str()) == 1);
     CHECK(xplat_remove(sub.c_str()) == 1);
     CHECK(xplat_file_open(file.c_str(), XPLAT_OPEN_READ) == nullptr);
+}
+
+TEST_CASE("xplat_is_link recognizes a directory link, and nothing else") {
+    TempDir dir;
+    fs::create_directories(dir.path / "real");
+    xplat_file* f = xplat_file_open(dir.str("file.bin").c_str(), XPLAT_CREATE_READ_WRITE);
+    REQUIRE(f != nullptr);
+    xplat_file_close(f);
+    CHECK(xplat_is_link(dir.str("real").c_str()) == 0);
+    CHECK(xplat_is_link(dir.str("file.bin").c_str()) == 0);
+    CHECK(xplat_is_link(dir.str("missing").c_str()) == 0);
+    if (!make_directory_link(dir.path / "link", dir.path / "real")) {
+        MESSAGE("cannot create a symbolic link or a junction here; skipping the positive check");
+        return;
+    }
+    CHECK(xplat_is_link(dir.str("link").c_str()) == 1);
+    // The link is a directory as far as xplat_stat can tell, which is why callers must ask separately.
+    xplat_path_info info{};
+    REQUIRE(xplat_stat(dir.str("link").c_str(), &info) == 1);
+    CHECK(info.type == XPLAT_PATH_DIRECTORY);
+    // Removing the link leaves its target alone.
+    CHECK(xplat_remove(dir.str("link").c_str()) == 1);
+    CHECK(fs::is_directory(dir.path / "real"));
 }
 
 TEST_CASE("xplat_resolve_case finds a file whatever the case of the name") {
