@@ -196,6 +196,26 @@ void XBOXAPI slow_sleeping_routine(PVOID) {
     g_slow_routine_done = true;
 }
 
+// Lets a guest thread that waits on g_release_event (and may still be suspended) run to its end, either when the
+// test releases it on purpose or when a failed REQUIRE unwinds the test. ~Kernel waits for guest threads, so a
+// thread left blocked by a failed check would hang the whole suite instead of failing the test.
+struct ThreadReleaser {
+    HANDLE thread;
+    bool armed = true;
+    explicit ThreadReleaser(HANDLE t) : thread(t) {}
+    ThreadReleaser(const ThreadReleaser&) = delete;
+    ThreadReleaser& operator=(const ThreadReleaser&) = delete;
+    ~ThreadReleaser() { release(); }
+    void release() {
+        if (!armed) return;
+        armed = false;
+        NtSetEvent(g_release_event, nullptr);
+        // Resume until the suspend count is zero. Resuming a thread that is not suspended reports 0.
+        ULONG previous = 0;
+        while (NtResumeThread(thread, &previous) == STATUS_SUCCESS && previous > 0) {}
+    }
+};
+
 PVOID thread_body(HANDLE thread, KernelFixture& f) {
     PVOID body = nullptr;
     REQUIRE(ObReferenceObjectByHandle(thread, thread_type(f), &body) == STATUS_SUCCESS);
@@ -211,6 +231,7 @@ TEST_CASE("suspending a running thread, or the calling thread, returns STATUS_NO
     HANDLE thread = nullptr;
     REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &report_start_then_wait, nullptr, FALSE, FALSE,
                                    nullptr) == STATUS_SUCCESS);
+    ThreadReleaser releaser(thread);   // declared right after the thread exists: no REQUIRE below can strand it
     wait_until(g_started);
     ULONG previous = 99;
     CHECK(NtSuspendThread(thread, &previous) == STATUS_NOT_IMPLEMENTED);
@@ -220,7 +241,7 @@ TEST_CASE("suspending a running thread, or the calling thread, returns STATUS_NO
     CHECK(previous == 0);
     // The test's own (adopted) thread has no start gate either.
     CHECK(NtSuspendThread(detail::current_thread_handle(), &previous) == STATUS_NOT_IMPLEMENTED);
-    NtSetEvent(g_release_event, nullptr);
+    releaser.release();
     LARGE_INTEGER five_seconds = relative_ms(5000);
     REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
     NtClose(thread);
@@ -236,14 +257,17 @@ TEST_CASE("a priority set on a suspended thread is applied when it starts") {
     HANDLE thread = nullptr;
     REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &report_start_then_wait, nullptr, TRUE, FALSE,
                                    nullptr) == STATUS_SUCCESS);
+    ThreadReleaser releaser(thread);   // the thread is suspended: a failed REQUIRE must still resume it
     PVOID body = thread_body(thread, f);
     CHECK(KeSetBasePriorityThread(body, 2) == 0);
     {
         detail::KernelState& k = detail::state();
         k.dispatcher.lock();
         const detail::ThreadContext* t = k.threads.find(body);
-        REQUIRE(t != nullptr);
-        CHECK(t->priority_pending);   // remembered for the start gate: only the thread itself can change its priority
+        CHECK(t != nullptr);
+        if (t != nullptr) {
+            CHECK(t->priority_pending);   // remembered for the start gate: only the thread itself can change its priority
+        }
         k.dispatcher.unlock();
     }
     ULONG previous = 99;
@@ -252,7 +276,7 @@ TEST_CASE("a priority set on a suspended thread is applied when it starts") {
     wait_until(g_started);
     CHECK_FALSE(g_pending_seen);       // the thread applied it at its start gate
     CHECK(g_priority_seen == 2);
-    NtSetEvent(g_release_event, nullptr);
+    releaser.release();
     ObfDereferenceObject(body);
     LARGE_INTEGER five_seconds = relative_ms(5000);
     REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);

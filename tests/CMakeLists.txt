@@ -5,6 +5,8 @@ target_compile_definitions(jsrf_tests PRIVATE
   JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
   JSRF_EXPECTED_POINTER_SIZE=${CMAKE_SIZEOF_VOID_P})
 add_test(NAME unit COMMAND jsrf_tests)
+# A hang (for example a guest thread left blocked, which ~Kernel waits for) must fail the test, not stall the run.
+set_tests_properties(unit PROPERTIES TIMEOUT 600)
 
 target_sources(jsrf_tests PRIVATE xkrnl/test_exports.cpp)
 target_link_libraries(jsrf_tests PRIVATE xkrnl)
@@ -47,6 +49,7 @@ if(JSRF_BUILD_HOST)
     JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>")
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe)
   add_test(NAME integration COMMAND jsrf_integration_tests)
+  set_tests_properties(integration PROPERTIES TIMEOUT 900)   # a stalled boot fails instead of hanging the run
 endif()
 
 if(JSRF_BUILD_HOST)
