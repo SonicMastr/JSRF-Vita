@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,7 +14,9 @@
 #include "loader/loader.h"
 #include "loader/xbe_header.h"
 #include "log.h"
+#include "patch/policy.h"
 #include "patch/redirect.h"
+#include "patch/registry.h"
 #include "patch/trap.h"
 #include "runtime/crash.h"
 #include "runtime/fs_tls.h"
@@ -139,30 +142,46 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // says make_stub / set_trap_handler are not thread-safe against concurrent traps.
     patch::set_trap_handler(&on_trap);
 
-    // Steps 7-9: patch the code. fs: rewrites run first, then XDK redirects, then kernel thunks.
-    //  - The fs: pass must know the redirect set: fs: sites inside functions that are about to be redirected
-    //    are skipped (the whole function body is replaced, so rewriting inside it would be pointless).
-    //    That is why the redirected set is computed first and passed to the fs: pass.
-    //  - The two code passes verify the original bytes at their patch sites before writing. A site that
-    //    overlaps a redirect's 5-byte JMP prologue can only come from a misattributed site (an fs:
-    //    instruction recorded under the wrong function, since the fs: pass already skips sites in redirected
-    //    functions). With fs: first, the redirect pass then fails its prologue check, so the problem is
-    //    reported loudly instead of silently corrupting code.
+    // The replacement registry (spec M2 §3.3): every kernel function xkrnl implements. (XDK replacements are
+    // added in Task 11.)
+    patch::Registry registry;
+    for (const xkrnl::Implementation& impl : xkrnl::implementations()) {
+        if (!registry.add_kernel(impl.ordinal, impl.function, impl.conv, err)) return fail("registry: " + err);
+    }
+
+    // Steps 7-9: patch the code. The policy decides each XDK function first (spec M2 §3.3); then fs: rewrites run,
+    // then XDK patches, then kernel thunks.
+    //  - The fs: pass skips the functions that get a JMP (registered or trapped): their bodies are replaced, so
+    //    rewriting inside them would be pointless. Natively-run XAPI functions (GetLastError, SetLastError, ...)
+    //    keep their bodies, so their fs: sites are rewritten.
+    //  - The two code passes verify the original bytes at their patch sites before writing. A site that overlaps
+    //    a JMP's 5 bytes can only come from a misattributed fs: site (recorded under the wrong function). With
+    //    fs: first, the XDK pass then fails its prologue check, so the problem is reported loudly instead of
+    //    silently corrupting code.
     //  - The kernel-thunk pass is not order-sensitive: it rewrites entries of the thunk data table
     //    (spec §4: 0x001C3F60), which no code patch overlaps.
     //  - Both code passes record the bytes they overwrite in the runtime's patch log (spec §12.2 item 5).
-    const auto redirected = patch::redirect_targets(syms.xdk());
+    const std::vector<patch::XdkDecision> plan = patch::plan_xdk(syms, registry);
     size_t fs_sites = 0;
-    if (!patch::apply_fs_rewrites(syms.fs_accesses(), redirected, mem, rt.arena(), runtime::fake_kpcr_tls_slot(),
-                                  fs_sites, err, &rt.patch_log()))
+    if (!patch::apply_fs_rewrites(syms.fs_accesses(), patch::patched_functions(plan), mem, rt.arena(),
+                                  runtime::fake_kpcr_tls_slot(), fs_sites, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
-    if (!patch::apply_xdk_redirects(syms.xdk(), mem, rt.traps(), err, &rt.patch_log()))
+    patch::XdkCounts xdk_counts;
+    if (!patch::apply_xdk_plan(plan, registry, mem, rt.traps(), xdk_counts, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
-    size_t kernel_imports = 0;
-    if (!loader::patch_kernel_thunks(mem, img.kernel_thunk_address, rt.traps(), rt.kernel_data(), kernel_imports, err))
+    // Data exports point at zeroed host storage for now (Task 5 moves them into the kernel).
+    const loader::DataExportStorage data_storage = [&rt](const xkrnl::KernelExport& e) -> void* {
+        rt.kernel_data().blocks.push_back(std::make_unique<uint8_t[]>(e.data_size));
+        return rt.kernel_data().blocks.back().get();
+    };
+    loader::KernelThunkCounts kernel_counts;
+    if (!loader::patch_kernel_thunks(mem, img.kernel_thunk_address, registry, rt.traps(), data_storage, kernel_counts,
+                                     err))
         return fail(err + " (" + cert + ")");
-    log::write(log::Level::Info, "patched %zu fs: sites, %zu XDK functions, %zu kernel imports", fs_sites,
-               redirected.size(), kernel_imports);
+    // The startup counts line (spec M2 §3.3). Data exports count as implemented: they point at real storage.
+    log::write(log::Level::Info, "patched %zu fs: sites; XDK: %zu registered, %zu trapped, %zu native; kernel: %zu "
+               "implemented, %zu trapped", fs_sites, xdk_counts.registered, xdk_counts.trapped, xdk_counts.native,
+               kernel_counts.implemented + kernel_counts.data, kernel_counts.trapped);
 
     // Step 10: crash handler (spec §6.5), installed once patching is done so it can symbolize guest code.
     runtime::install_crash_handler(&syms, o.log_file.parent_path() / "jsrf-crash.dmp");

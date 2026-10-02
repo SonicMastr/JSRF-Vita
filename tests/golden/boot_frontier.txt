@@ -1,0 +1,1 @@
+TRAP kernel PsCreateSystemThreadEx (ordinal 255) called from 0x00147F92 [CreateThread+0x3F]

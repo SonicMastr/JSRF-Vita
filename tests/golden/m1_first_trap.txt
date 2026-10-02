@@ -1,1 +1,0 @@
-TRAP xdk CreateThread (0x00147F53) called from 0x00148064 [xapi__FUN_00148023+0x41]

@@ -13,7 +13,7 @@ target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp)
 target_link_libraries(jsrf_tests PRIVATE xplat)
 
 # Kernel tests may look at internal state (libs/xkrnl/src) to check what the guest would see.
-target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp)
+target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp xkrnl/test_implementations.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
 
 if(JSRF_BUILD_HOST)
@@ -27,12 +27,13 @@ if(JSRF_BUILD_HOST)
   target_sources(jsrf_tests PRIVATE host/test_loader.cpp)
   target_sources(jsrf_tests PRIVATE host/test_patching.cpp host/test_host_runtime.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe_header.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_registry_policy.cpp)
   target_link_libraries(jsrf_tests PRIVATE jsrf_host_core)
   target_include_directories(jsrf_tests PRIVATE host)
 endif()
 
 if(JSRF_BUILD_HOST)
-  add_executable(jsrf_integration_tests test_main.cpp integration/test_m1_boot.cpp)
+  add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp)
   target_link_libraries(jsrf_integration_tests PRIVATE doctest)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
   target_compile_definitions(jsrf_integration_tests PRIVATE

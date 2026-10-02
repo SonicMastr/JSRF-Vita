@@ -7,8 +7,10 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "xkrnl/callconv.h"
+#include "xkrnl/exports.h"
 
 namespace xkrnl {
 
@@ -67,6 +69,17 @@ const char* describe(ExitReason reason);
 
 // The XBE entry point: a plain function that takes nothing and ends in RET (0x00148023, spec §4).
 using EntryPoint = void(XCDECL*)();
+
+// One kernel function xkrnl implements: the host points the XBE's thunk slot for `ordinal` at `function`
+// (spec M2 §3.3). `conv` comes from the function's own type (see implementation_entry.h).
+struct Implementation {
+    uint16_t ordinal;
+    const void* function;
+    CallConv conv;
+};
+
+// Every implemented kernel function, in ordinal order.
+const std::vector<Implementation>& implementations();
 
 class Kernel {
 public:

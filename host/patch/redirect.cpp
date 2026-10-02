@@ -25,25 +25,18 @@ constexpr size_t kJmpRel32Length = 5;
 
 }  // namespace
 
-std::set<uint32_t> redirect_targets(const std::vector<symbols::XdkSym>& xdk) {
-    std::set<uint32_t> out;
-    for (const auto& x : xdk) {
-        if (x.redirect) out.insert(x.address);
-    }
-    return out;
-}
-
-bool apply_fs_rewrites(const std::vector<symbols::FsAccess>& sites, const std::set<uint32_t>& redirected,
+bool apply_fs_rewrites(const std::vector<symbols::FsAccess>& sites, const std::set<uint32_t>& patched,
                        loader::VaSpan mem, ExecArena& arena, uint32_t tls_slot, size_t& rewritten, std::string& err,
                        std::vector<PatchRecord>* log) {
     rewritten = 0;
     std::string dynamic;
     for (const auto& s : sites) {
         // tib sites (fs:[0], the SEH exception chain, which sits at the same offset in the Xbox KPCR and the
-        // Windows TEB) need no rewrite. Sites inside redirected functions disappear behind the JMP that
-        // apply_xdk_redirects writes, so rewriting them would just clobber bytes that pass owns.
-        // function_address 0 (site outside any function) is never in `redirected`.
-        if (s.cls == "tib" || redirected.count(s.function_address)) continue;
+        // Windows TEB) need no rewrite. Sites inside patched functions disappear behind the JMP that apply_xdk_plan
+        // writes, so rewriting them would just clobber bytes that pass owns. Natively-run XAPI functions are not in
+        // `patched`, so their sites are rewritten (spec M2 §3.3).
+        // function_address 0 (site outside any function) is never in `patched`.
+        if (s.cls == "tib" || patched.count(s.function_address)) continue;
         if (s.cls == "dynamic") {
             // fs:[reg+disp] cannot be rewritten statically. Collect them all so the error lists every one.
             dynamic += " " + symbols::hex8(s.address);
@@ -67,16 +60,22 @@ bool apply_fs_rewrites(const std::vector<symbols::FsAccess>& sites, const std::s
         ++rewritten;
     }
     if (!dynamic.empty()) {
-        err = "register-relative (dynamic) fs: accesses outside redirected functions:" + dynamic;
+        err = "register-relative (dynamic) fs: accesses outside patched functions:" + dynamic;
         return false;
     }
     return true;
 }
 
-bool apply_xdk_redirects(const std::vector<symbols::XdkSym>& xdk, loader::VaSpan mem, TrapTable& traps,
-                         std::string& err, std::vector<PatchRecord>* log) {
-    for (const auto& x : xdk) {
-        if (!x.redirect) continue;
+bool apply_xdk_plan(const std::vector<XdkDecision>& plan, const Registry& registry, loader::VaSpan mem,
+                    TrapTable& traps, XdkCounts& counts, std::string& err, std::vector<PatchRecord>* log) {
+    counts = {};
+    for (const XdkDecision& d : plan) {
+        const symbols::XdkSym& x = *d.sym;
+        if (d.outcome == XdkOutcome::Untouched) continue;
+        if (d.outcome == XdkOutcome::Native) {
+            ++counts.native;
+            continue;
+        }
         uint8_t* p = mem.ptr(x.address, uint32_t(x.prologue.size()));
         if (!p || x.prologue.size() < kJmpRel32Length) {
             err = "XDK function " + x.name + " at " + symbols::hex8(x.address) + " cannot be patched";
@@ -88,10 +87,24 @@ bool apply_xdk_redirects(const std::vector<symbols::XdkSym>& xdk, loader::VaSpan
                   hex_bytes(x.prologue.data(), x.prologue.size()) + ", found " + hex_bytes(p, x.prologue.size());
             return false;
         }
-        // `jmp stub` rather than `call`: the caller's return address and stack arguments stay exactly
-        // as the original function would have seen them (see TrapHandler's "called from" in trap.h).
-        const uint32_t stub = traps.make_stub({TrapKind::Xdk, x.name, x.address});
-        const auto jmp = encode_rel32(kOpJmpRel32, uintptr_t(p), stub);
+        uint32_t target = 0;
+        if (d.outcome == XdkOutcome::Registered) {
+            const Replacement* r = registry.xdk(x.name);
+            if (!r || x.callconv != callconv_name(r->conv)) {
+                err = "XDK function " + x.name + ": xdk.csv callconv is '" + x.callconv + "' but the registry entry is " +
+                      (r ? callconv_name(r->conv) : "missing") +
+                      "; check the convention in Ghidra, set it on the function and re-export symbols/";
+                return false;
+            }
+            target = r->target;
+            ++counts.registered;
+        } else {
+            target = traps.make_stub({TrapKind::Xdk, x.name, x.address});
+            ++counts.trapped;
+        }
+        // `jmp target` rather than `call`: the caller's return address and stack arguments stay exactly as the
+        // original function would have seen them (see TrapHandler's "called from" in trap.h).
+        const auto jmp = encode_rel32(kOpJmpRel32, uintptr_t(p), target);
         // Only the JMP's 5 bytes are overwritten, so only those need backing up (the prologue was just verified).
         if (log) log->push_back({x.address, std::vector<uint8_t>(p, p + jmp.size())});
         write_with_nops(p, jmp, jmp.size());

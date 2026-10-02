@@ -69,15 +69,15 @@ std::string xbe_from_env() {
 
 }  // namespace
 
-TEST_CASE("M1: jsrf.exe reaches the same first trap on 5 consecutive runs") {
+TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs") {
     const std::string xbe = xbe_from_env();
     if (xbe.empty()) {
         MESSAGE("JSRF_XBE not set; skipping");
         return;
     }
-    const fs::path golden = fs::path(JSRF_SOURCE_DIR) / "tests" / "golden" / "m1_first_trap.txt";
+    const fs::path golden = fs::path(JSRF_SOURCE_DIR) / "tests" / "golden" / "boot_frontier.txt";
     const std::string expected = fs::exists(golden) ? trim(read_all(golden)) : std::string();
-    const fs::path log = unique_temp_path("jsrf_m1_boot").replace_extension(".log");
+    const fs::path log = unique_temp_path("jsrf_boot").replace_extension(".log");
     for (int i = 0; i < 5; ++i) {
         std::error_code ec;
         fs::remove(log, ec);   // error_code overload: a locked log fails the CHECK instead of throwing
@@ -89,33 +89,41 @@ TEST_CASE("M1: jsrf.exe reaches the same first trap on 5 consecutive runs") {
         INFO("run ", i, ", exit code ", code, ", log:\n", text);
         CHECK(text.find("CRASH") == std::string::npos);
         CHECK(code == 0x7A);
-        REQUIRE_MESSAGE(!expected.empty(), "tests/golden/m1_first_trap.txt is missing; first trap line was: ", line);
+        REQUIRE_MESSAGE(!expected.empty(), "tests/golden/boot_frontier.txt is missing; first trap line was: ", line);
         CHECK(line == expected);
     }
     std::error_code ec;
     fs::remove(log, ec);
 }
 
-TEST_CASE("M1: jsrf.exe refuses to run when a patch site does not match symbols/ (spec §12.2 acceptance)") {
+TEST_CASE("boot: jsrf.exe refuses to run when a patch site does not match symbols/ (spec §12.2 acceptance)") {
     const std::string xbe = xbe_from_env();
     if (xbe.empty()) {
         MESSAGE("JSRF_XBE not set; skipping");
         return;
     }
     // Work on a copy of the committed symbols so the real files are never touched.
-    const fs::path symbols_copy = unique_temp_path("jsrf_m1_refusal_symbols");
-    const fs::path log = unique_temp_path("jsrf_m1_refusal").replace_extension(".log");
+    const fs::path symbols_copy = unique_temp_path("jsrf_refusal_symbols");
+    const fs::path log = unique_temp_path("jsrf_refusal").replace_extension(".log");
     std::error_code ec;
     fs::remove_all(symbols_copy, ec);
     fs::copy(fs::path(JSRF_SOURCE_DIR) / "symbols", symbols_copy, fs::copy_options::recursive);
 
-    // Flip the first hex digit of the prologue of the first redirect=yes row. The prologue is the last
-    // column, so it starts right after ",yes,". The patcher must see it differ from the XBE's bytes.
+    // Flip the first hex digit of the prologue of the first D3D8 redirect=yes row. D3D8 functions are still
+    // patched (trapped) under the M2 policy, so the patcher must see the prologue differ from the XBE's bytes.
+    // (XAPILIB rows now run natively and are not checked.) Columns: address,name,library,callconv,redirect,prologue.
     const fs::path xdk_csv = symbols_copy / "xdk.csv";
     std::string csv = read_all(xdk_csv);
-    const size_t row = csv.find(",yes,");
-    REQUIRE_MESSAGE(row != std::string::npos, "no redirect=yes row in xdk.csv");
-    char& digit = csv[row + 5];
+    size_t prologue_at = std::string::npos;
+    for (size_t line = 0; line < csv.size() && prologue_at == std::string::npos;) {
+        const size_t end = csv.find('\n', line);
+        const std::string text = csv.substr(line, end - line);
+        if (text.find(",D3D8,") != std::string::npos && text.find(",yes,") != std::string::npos)
+            prologue_at = line + text.rfind(',') + 1;
+        line = end == std::string::npos ? csv.size() : end + 1;
+    }
+    REQUIRE_MESSAGE(prologue_at != std::string::npos, "no D3D8 redirect=yes row in xdk.csv");
+    char& digit = csv[prologue_at];
     digit = (digit == '0') ? '1' : '0';
     std::ofstream(xdk_csv, std::ios::binary) << csv;
 

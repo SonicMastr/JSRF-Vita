@@ -142,6 +142,8 @@ References found with Ghidra (callees and operands of both functions):
 
 Overrides added to `redirect_overrides.csv`: 0x0014ADA3 (XapiBootToDash) and 0x0014AE08 (XapiInitProcess), both `yes`. 0x00148023 and 0x00147FB4 are deliberately not overridden.
 
+**M2 policy (spec M2-D2, §3.3, §3.4).** Since M2, `redirect=yes` means "may be redirected", not "is redirected". The host patches a `redirect=yes` function only when the replacement registry has it, or when it is in the XPP section or in D3D8, DSOUND or XGRAPHC (then it traps). Every other `redirect=yes` XAPILIB function, including the two overrides above, runs natively. The native-root rule still holds as stated; no override changes are needed.
+
 ## redirect changes against the pre-gap-fill export (43f15b7)
 
 40 rows gained redirect=yes (all newly prefixed rows with game callers or heap/exception roots); 3 existing rows are now redirect=no. In all three the only callers are XDK functions, so they are reachable only from redirected XAPI code:

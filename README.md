@@ -6,7 +6,7 @@ A native Windows port of *Jet Set Radio Future* (Xbox, NTSC-U), built incrementa
 2. Xbox kernel and XDK library calls are redirected to our own reimplementations.
 3. Game functions are replaced, one at a time, with readable C++ that is verified against the original.
 
-**Status: milestone M1.** The host loads and patches the XBE, then runs the game's entry point until the first call that isn't implemented yet. That call is `CreateThread`, so nothing is playable yet. The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones).
+**Status: milestone M2 in progress.** The host loads and patches the XBE, runs the original startup code (native XAPI on our own Xbox kernel) and stops at the first call that isn't implemented yet. M2 ends when that call is `Direct3D_CreateDevice`. Nothing is playable yet. The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones) and the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md).
 
 You need your own copy of the game. No game data is included in, or ever committed to, this repository.
 
@@ -85,16 +85,18 @@ Exit codes:
 | `2` | Bad command line |
 | `0x7A` (122) | Stopped at a trap: the game called something not implemented yet |
 
-**What you'll see at milestone M1.** The log shows:
-- the XBE being identified;
-- `patched 17 fs: sites, 253 XDK functions, 120 kernel imports`;
-- this line, after which the process exits with code `0x7A`:
+**What you'll see.** The log shows the XBE being identified, then a line counting what was patched. For example (the numbers move as M2 progresses):
 
-```
-TRAP xdk CreateThread (0x00147F53) called from 0x00148064 [xapi__FUN_00148023+0x41]
-```
+    patched 24 fs: sites; XDK: 0 registered, 187 trapped, 66 native; kernel: 10 implemented, 110 trapped
 
-Each trap line names the missing function and where the game called it from. The next implementation step starts from there. If the host crashes instead, the log contains a `CRASH` block with registers and a symbolized stack, and `jsrf-crash.dmp` is written next to the log.
+- *registered*: XDK functions replaced by our code;
+- *trapped*: functions that stop the game with a trap until they are implemented;
+- *native*: original XAPI functions that run unmodified;
+- *kernel ... implemented*: kernel functions and variables we provide.
+
+The run ends with a `TRAP` line naming the first missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt`. The next implementation step starts from there.
+
+If the host crashes instead, the log contains a `CRASH` block with registers and a symbolized stack, and `jsrf-crash.dmp` is written next to the log.
 
 ## Tests
 
@@ -106,7 +108,7 @@ Each trap line names the missing function and where the game called it from. The
 | `validate_symbols` | The committed `symbols/*.csv` match their format and the verified binary facts |
 | `layout_check` | `jsrf.exe` really owns VA `0x11000`–`0x288620` |
 | `header_overwrite` | A process linked like `jsrf.exe` turns its own PE header page into the XBE/PE hybrid header (XBE header bytes plus `"MZ"`, `e_lfanew` and a copy of the NT headers) and checks that SEH, minidumps, TLS and module queries still work (spec M2-D3) |
-| `integration` | Needs `-Xbe`. Boots the real XBE five times and checks that each run stops at the expected first trap, plus that the host refuses a corrupted patch table |
+| `integration` | Needs `-Xbe`. Boots the real XBE five times and checks that each run stops at the frontier trap in `tests/golden/boot_frontier.txt`, plus that the host refuses a corrupted patch table |
 
 ## Repository layout
 

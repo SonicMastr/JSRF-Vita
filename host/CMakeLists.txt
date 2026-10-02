@@ -25,3 +25,4 @@ target_sources(jsrf_host_core PRIVATE loader/kernel_thunks.cpp patch/redirect.cp
 target_sources(jsrf_host_core PRIVATE runtime/host_runtime.cpp)
 target_sources(jsrf_host_core PRIVATE boot.cpp)
 target_sources(jsrf_host_core PRIVATE loader/xbe_header.cpp)
+target_sources(jsrf_host_core PRIVATE patch/registry.cpp patch/policy.cpp)
