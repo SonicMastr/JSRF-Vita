@@ -46,7 +46,7 @@
   - `HalReturnToFirmware` or `HalInitiateShutdown`, including `XapiBootToDash` and `XLaunchNewImage` running natively and calling them;
   - every guest thread having exited;
   - a trap or crash, which still ends the process directly.
-- **Exit codes.** On the signal, `jsrf.exe` exits with code 0, unless the guest requested a reboot or dashboard, which is code 0 plus a log line. Trap code `0x7A` and crash behavior are unchanged.
+- **Exit codes.** On the signal, `jsrf.exe` exits with code 0, unless the guest requested a reboot or dashboard, which is code 0 plus a log line. Trap code `0x7A` and crash behavior are unchanged. `jsrf.exe` ends the process with `ExitProcess(0)` right after logging `guest stopped: <reason>` and flushing the log, instead of returning from `main()`: other guest threads may still be running, and a normal return would run the CRT's static destructors (closing the log among them) underneath them. A trap ends the process the same way.
 
 ### 3.2 XBE header at `0x10000` (M2-D3)
 - **The copy (a hybrid page).** After layout checks and before patching, the host makes page `0x10000` writable and writes a page that is both the XBE header and a valid PE header for Windows, and leaves the page RW:

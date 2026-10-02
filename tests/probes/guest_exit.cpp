@@ -1,4 +1,4 @@
-// Test helper for the final M2 review, Important 1: a guest-requested exit must end the process without running the
+// Test helper for spec M2 §3.1: a guest-requested exit must end the process without running the
 // CRT's shutdown while other guest threads are still running.
 // Usage: jsrf_exit_probe <log file> [return-from-main]; the optional
 // argument returns from main() the old way, so the difference can be seen by hand.

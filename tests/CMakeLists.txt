@@ -48,7 +48,7 @@ if(JSRF_BUILD_HOST)
   target_link_libraries(jsrf_crash_probe PRIVATE jsrf_host_core)
   target_compile_features(jsrf_crash_probe PRIVATE cxx_std_20)
 
-  # Final M2 review, Important 1: a guest-requested exit with another guest thread still logging.
+  # Spec M2 §3.1: a guest-requested exit with another guest thread still logging.
   add_executable(jsrf_exit_probe probes/guest_exit.cpp)
   target_link_libraries(jsrf_exit_probe PRIVATE jsrf_host_core)
   target_compile_features(jsrf_exit_probe PRIVATE cxx_std_20)

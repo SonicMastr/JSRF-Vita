@@ -80,12 +80,12 @@ Exit codes:
 
 | Code | Meaning |
 |---|---|
-| `0` | The guest asked to stop (see below) |
+| `0` | The guest stopped: it asked to reboot, return to the dashboard or shut down, or every guest thread exited (see below). Also `--check-layout` when the layout is fine |
 | `1` | Refused to start; the log says why (for example a wrong XBE, a `--data` folder that doesn't exist, or symbol data that doesn't match it) |
 | `2` | Bad command line |
 | `0x7A` (122) | Stopped at a trap: the game called something not implemented yet |
 
-When the guest itself asks to reboot, return to the dashboard or shut down (`HalReturnToFirmware` / `HalInitiateShutdown`), `jsrf.exe` logs `guest stopped: ...`, flushes the log and exits with 0 straight away (`ExitProcess`), even if other guest threads are still running.
+When the guest stops — it asks to reboot, return to the dashboard or shut down (`HalReturnToFirmware` / `HalInitiateShutdown`), or its last thread exits — `jsrf.exe` logs `guest stopped: <reason>`, flushes the log and exits with 0 straight away (`ExitProcess`), even if other guest threads are still running.
 
 **What you'll see.** The log shows these lines, in this order, except where noted:
 - the XBE being identified;

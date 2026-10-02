@@ -1,5 +1,5 @@
 #pragma once
-// Rounding to a multiple, shared by the pool, the page allocator and the thread contexts (final M2 review, Minor 6).
+// Rounding to a multiple, shared by the pool, the page allocator and the thread contexts.
 // The callers keep `value + alignment` from wrapping: check a size against its upper limit before rounding it.
 #include <cstdint>
 

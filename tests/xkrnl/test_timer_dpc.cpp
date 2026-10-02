@@ -341,7 +341,7 @@ void XBOXAPI inspect_dpc_thread_tls(KDPC*, PVOID, PVOID, PVOID) {
     ++g_dpc_runs;
 }
 
-TEST_CASE("the timer/DPC thread has a TLS area laid out like a guest thread's (final M2 review, Minor 2)") {
+TEST_CASE("the timer/DPC thread has a TLS area laid out like a guest thread's (spec M2 §4.3)") {
     static const uint8_t raw[4] = {0xDE, 0xAD, 0xBE, 0xEF};
     Config config;
     config.tls = TlsTemplate{raw, 0x0C};

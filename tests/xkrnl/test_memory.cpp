@@ -366,14 +366,14 @@ struct WarningCapture {
 };
 }  // namespace
 
-TEST_CASE("NtQueryVirtualMemory refuses an address at or above 2 GB (final M2 review, Minor 3)") {
+TEST_CASE("NtQueryVirtualMemory refuses an address at or above 2 GB (spec M2 §4.4)") {
     KernelFixture f;
     MEMORY_BASIC_INFORMATION info{};
     CHECK(NtQueryVirtualMemory(reinterpret_cast<PVOID>(uintptr_t(0x80000000)), &info) == STATUS_INVALID_PARAMETER);
     CHECK(NtQueryVirtualMemory(reinterpret_cast<PVOID>(uintptr_t(0xFFFFFFFF)), &info) == STATUS_INVALID_PARAMETER);
 }
 
-TEST_CASE("MmSetAddressProtect leaves the kernel's pool and addresses at or above 2 GB alone (final M2 review, Minor 3)") {
+TEST_CASE("MmSetAddressProtect leaves the kernel's pool and addresses at or above 2 GB alone (spec M2 §4.4)") {
     WarningCapture::text().clear();
     HostHooks hooks;
     hooks.log = &WarningCapture::hook;
@@ -392,7 +392,7 @@ TEST_CASE("MmSetAddressProtect leaves the kernel's pool and addresses at or abov
     CHECK(WarningCapture::text().find("2 GB") != std::string::npos);
 }
 
-TEST_CASE("NtAllocateVirtualMemory reports MEM_RESET as unsupported but other unknown bits as invalid (final review, Minor 4)") {
+TEST_CASE("NtAllocateVirtualMemory reports MEM_RESET as unsupported but other unknown bits as invalid (M2-D7)") {
     WarningCapture::text().clear();
     HostHooks hooks;
     hooks.log = &WarningCapture::hook;

@@ -588,7 +588,7 @@ TEST_CASE("handles still open when the kernel is destroyed are closed, so the ho
     CHECK_FALSE(ec);
 }
 
-TEST_CASE("renaming onto a device or a drive root is refused, and the file stays (final M2 review, Minor 5)") {
+TEST_CASE("renaming onto a device or a drive root is refused, and the file stays (spec M2 §4.5)") {
     KernelFixture f;
     link_drives();
     write_host_file(f.root / "userdata" / "hdd" / "keep.dat", "keep");
@@ -609,7 +609,7 @@ TEST_CASE("renaming onto a device or a drive root is refused, and the file stays
 }
 
 // Status block rule (io_file.h, complete_io): once the handle is valid, a failure is also written to the status block.
-TEST_CASE("a read, write or directory query that is refused still fills the status block (final M2 review, Minor 9)") {
+TEST_CASE("a read, write or directory query that is refused still fills the status block (M2-D4)") {
     KernelFixture f;
     link_drives();
     write_host_file(f.root / "userdata" / "hdd" / "folder" / "inside.txt", "in");

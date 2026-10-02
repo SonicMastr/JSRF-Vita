@@ -238,7 +238,7 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     rt.kernel().start_services();
     if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
     // The process ends inside end_process_after_guest_stop (exit code 0), not by returning: guest threads may still
-    // be running (final M2 review, Important 1).
+    // be running (spec M2 §3.1).
     runtime::end_process_after_guest_stop(rt.kernel().wait_for_exit());
 }
 

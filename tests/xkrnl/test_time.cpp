@@ -79,7 +79,7 @@ TEST_CASE("KeTickCount advances once a millisecond after start_services") {
     CHECK(b - a <= 1000);
 }
 
-// The conversion KeWaitForSingleObject timeouts and KeSetTimer due times share (final M2 review, Minor 6).
+// The conversion KeWaitForSingleObject timeouts and KeSetTimer due times share (spec M2 §4.2).
 TEST_CASE("ticks_from_now_100ns: relative, absolute, past and extreme timeouts") {
     CHECK(detail::ticks_from_now_100ns(-5) == 5);                          // relative: the magnitude
     CHECK(detail::ticks_from_now_100ns(0) == 0);                           // zero is "now"

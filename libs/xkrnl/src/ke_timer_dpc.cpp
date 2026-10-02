@@ -188,7 +188,7 @@ int TimerQueue::run(void* arg) {
     auto* q = static_cast<TimerQueue*>(arg);
     // DPC routines are guest code and may read fs:, so this thread has its own Xbox thread context and fake KPCR. It
     // gets the XBE's TLS layout like every guest thread, so a DPC that reaches the CRT's TLS ([StackBase +
-    // _tls_index*4]) finds a real area and not the bytes in front of a pool block (final M2 review, Minor 2).
+    // _tls_index*4]) finds a real area and not the bytes in front of a pool block (spec M2 §4.3).
     ThreadContext* self = q->k_.threads.adopt(xapi_tls_size(q->k_.config.tls));
     if (!self) {
         std::fprintf(stderr, "xkrnl: cannot create a thread context for the timer/DPC thread\n");
