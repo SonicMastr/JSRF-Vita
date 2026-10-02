@@ -100,7 +100,8 @@ typedef enum xplat_open_mode {
  * Sharing (SDL3 on Windows fixes this; it cannot be changed here): a handle opened for writing shares nothing, a
  * handle opened for reading only shares reading, and nothing ever shares deletion. So while a file is open:
  * a second XPLAT_OPEN_READ_WRITE / XPLAT_CREATE_READ_WRITE open of it fails, a read-write open of a file that is
- * open for reading fails, and xplat_remove / xplat_rename of it fail. Several read-only opens work together. */
+ * open for reading fails, an XPLAT_OPEN_READ open of a file that is open for writing fails, and xplat_remove /
+ * xplat_rename of it fail. Several read-only opens work together. */
 xplat_file* xplat_file_open(const char* path, xplat_open_mode mode);
 /* Bytes read (0 at or past the end), or -1 on error. */
 int64_t xplat_file_read_at(xplat_file* f, uint64_t offset, void* buffer, size_t length);

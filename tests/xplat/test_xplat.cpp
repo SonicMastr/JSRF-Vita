@@ -288,8 +288,8 @@ std::atomic<bool> g_before_exit{false};
 std::atomic<bool> g_after_exit{false};
 std::atomic<bool> g_thread_local_destroyed{false};
 
-// Its destructor only runs if the thread ends through the C runtime (thread_local destructors run there),
-// which tells a thread that really exited from one that is stuck or was killed.
+// Its destructor runs when the thread exits, so the flag it sets tells a thread that really ended from one that
+// is stuck.
 struct ThreadLocalCanary {
     ~ThreadLocalCanary() { g_thread_local_destroyed = true; }
     void touch() {}
@@ -315,5 +315,5 @@ TEST_CASE("xplat_thread_exit ends a thread from inside nested calls") {
     for (int i = 0; i < 1000 && !g_thread_local_destroyed; ++i) xplat_sleep_ns(1'000'000);
     CHECK(g_before_exit);
     CHECK_FALSE(g_after_exit);
-    CHECK(g_thread_local_destroyed);   // the thread really ended, through the C runtime
+    CHECK(g_thread_local_destroyed);   // the thread really ended (it is not stuck)
 }
