@@ -109,9 +109,15 @@
 
 ### 4.3 Threads
 - **Creating.** `PsCreateSystemThreadEx` creates a host thread through `xplat`, with stack = max(requested, host minimum `0x40000`). On the new thread:
-  1. `init_xbox_thread`: fake KPCR, KTHREAD with `UniqueThread`, and a TLS block sized from `TlsDataSize` and initialized from the XBE TLS template.
-  2. Register the thread object.
-  3. Call `StartRoutine(StartContext1, StartContext2)`. The exact convention is confirmed in Ghidra from the caller at `CreateThread` → `0x00147EBB` when implementing.
+  1. Set up the fake KPCR/KTHREAD with the **Xbox TLS layout**:
+     - Allocate a zeroed TLS area of `TlsDataSize` bytes, with `KTHREAD.TlsData` = the area and the fake `StackBase` = area + `TlsDataSize`. That makes the CRT's `[StackBase + _tls_index*4]` land on the area's first dword.
+     - The kernel does **not** copy the TLS template. XAPI's thread startup (`0x00147EBB`, verified in Ghidra) writes `TlsData+4` into the first dword and copies the template to `TlsData+4` itself.
+     - The entry thread gets the same layout, with the same first-dword/template initialization done by the host, since no XAPI startup runs for it.
+     - This replaces M1's separate `slots[]` array.
+  2. Register the thread object, then call `SystemRoutine(StartRoutine, StartContext)` if `SystemRoutine` is non-null, otherwise `StartRoutine(StartContext)`. Both are `__stdcall`.
+     - XAPI's `CreateThread` (`0x00147F53`) passes `0x00147EBB` as `SystemRoutine`, and the user routine plus `lpParameter` as `StartRoutine` / `StartContext`.
+     - The default stack size comes from the XBE header field at `0x00010130`, which is more evidence for M2-D3.
+     - `0x00147EBB` never returns: it ends the thread with `PsTerminateSystemThread`.
 - **Exiting.** `PsTerminateSystemThread` and returning from the start routine both exit the thread, signal the thread object, and release the `XboxThread`.
 - **Suspend and resume.** `NtSuspendThread` and `NtResumeThread` map to the host equivalents.
 - **Priorities.** `KeSetBasePriorityThread`, `KeQueryBasePriorityThread` and `KeSetDisableBoostThread` are stored in the KTHREAD and mapped to host priorities.
