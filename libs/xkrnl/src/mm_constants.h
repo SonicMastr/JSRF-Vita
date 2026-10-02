@@ -1,0 +1,29 @@
+#pragma once
+// Memory constants of the Xbox kernel's Nt*VirtualMemory and Mm* functions. They have the NT names and values, which
+// <windows.h> also defines as macros, so this header (and every file that includes it) must not meet <windows.h>.
+#include "xkrnl/xbox_types.h"
+
+namespace xkrnl {
+
+// AllocationType / FreeType / MEMORY_BASIC_INFORMATION.State and Type.
+constexpr ULONG MEM_COMMIT = 0x1000;
+constexpr ULONG MEM_RESERVE = 0x2000;
+constexpr ULONG MEM_DECOMMIT = 0x4000;
+constexpr ULONG MEM_RELEASE = 0x8000;
+constexpr ULONG MEM_FREE = 0x10000;
+constexpr ULONG MEM_PRIVATE = 0x20000;
+constexpr ULONG MEM_TOP_DOWN = 0x100000;   // a placement hint
+constexpr ULONG MEM_NOZERO = 0x800000;     // Xbox only: "do not zero the pages"
+
+// Page protections. The low byte is the access; the bits above it are modifiers.
+constexpr ULONG PAGE_NOACCESS = 0x01;
+constexpr ULONG PAGE_READONLY = 0x02;
+constexpr ULONG PAGE_READWRITE = 0x04;
+constexpr ULONG PAGE_EXECUTE = 0x10;
+constexpr ULONG PAGE_EXECUTE_READ = 0x20;
+constexpr ULONG PAGE_EXECUTE_READWRITE = 0x40;
+constexpr ULONG PAGE_GUARD = 0x100;
+constexpr ULONG PAGE_NOCACHE = 0x200;
+constexpr ULONG PAGE_WRITECOMBINE = 0x400;
+
+}  // namespace xkrnl

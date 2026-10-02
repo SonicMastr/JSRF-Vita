@@ -173,6 +173,19 @@ struct OBJECT_HEADER {
     ULONG Flags;
 };
 
+// ---- Memory ---------------------------------------------------------------------------------------------------
+
+// MEMORY_BASIC_INFORMATION: what NtQueryVirtualMemory reports about a run of pages.
+struct MEMORY_BASIC_INFORMATION {
+    PVOID BaseAddress;
+    PVOID AllocationBase;
+    ULONG AllocationProtect;
+    SIZE_T RegionSize;
+    ULONG State;     // MEM_COMMIT, MEM_RESERVE or MEM_FREE
+    ULONG Protect;   // PAGE_* (committed pages only)
+    ULONG Type;      // MEM_PRIVATE, or 0 for free memory
+};
+
 #if XKRNL_XBOX_LAYOUT
 static_assert(sizeof(LARGE_INTEGER) == 8 && alignof(LARGE_INTEGER) == 8, "LARGE_INTEGER");
 static_assert(sizeof(LIST_ENTRY) == 8, "LIST_ENTRY");
@@ -192,6 +205,9 @@ static_assert(sizeof(RTL_CRITICAL_SECTION) == 28 && offsetof(RTL_CRITICAL_SECTIO
                   offsetof(RTL_CRITICAL_SECTION, OwningThread) == 0x18, "RTL_CRITICAL_SECTION");
 static_assert(sizeof(OBJECT_TYPE) == 0x1C && offsetof(OBJECT_TYPE, PoolTag) == 0x18, "OBJECT_TYPE");
 static_assert(sizeof(OBJECT_HEADER) == 0x10 && offsetof(OBJECT_HEADER, Type) == 8, "OBJECT_HEADER: body at +0x10");
+static_assert(sizeof(MEMORY_BASIC_INFORMATION) == 28 && offsetof(MEMORY_BASIC_INFORMATION, RegionSize) == 0x0C &&
+                  offsetof(MEMORY_BASIC_INFORMATION, State) == 0x10 && offsetof(MEMORY_BASIC_INFORMATION, Type) == 0x18,
+              "MEMORY_BASIC_INFORMATION");
 #endif
 
 }  // namespace xkrnl

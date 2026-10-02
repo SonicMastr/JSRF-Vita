@@ -11,6 +11,7 @@
 #include "data_exports.h"
 #include "ke_dispatcher.h"
 #include "low_pool.h"
+#include "mm.h"
 #include "ob.h"
 #include "thread_context.h"
 #include "xkrnl/kernel.h"
@@ -61,6 +62,7 @@ struct KernelState {
     // Held by whichever thread is at DISPATCH_LEVEL or above (src/ke_irql.cpp).
     std::recursive_mutex dispatch_lock;
     DataExports data;
+    PageAllocations pages;
     ExitSignal exit;
     ThreadManager threads;
     // (function, value) pairs warn_once has already logged.

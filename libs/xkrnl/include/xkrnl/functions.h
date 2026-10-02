@@ -89,4 +89,73 @@ LONG XBOXAPI KeSetBasePriorityThread(PVOID Thread, LONG Increment);   // returns
 LONG XBOXAPI KeQueryBasePriorityThread(PVOID Thread);
 ULONG XBOXAPI KeSetDisableBoostThread(PVOID Thread, ULONG Disable);   // returns the old value
 
+// ---- Virtual memory (src/mm.cpp) ----
+// Checked in Ghidra (default.xbe); all stdcall:
+//   NtAllocateVirtualMemory: XAPI's VirtualAlloc (0x00145A2F) at 0x00145A42: push Protect; push AllocationType;
+//     push &RegionSize; push 0 (ZeroBits); push &BaseAddress. It returns the updated *BaseAddress on success. The
+//     heap code (0x001493B8) reserves with (MEM_RESERVE, PAGE_READWRITE) at 0x001495F3, then commits inside the
+//     reservation with (MEM_COMMIT, PAGE_READWRITE) at 0x0014962C.
+//   NtFreeVirtualMemory: XAPI's VirtualFree (0x00145A5D) at 0x00145A7E: push FreeType; push &RegionSize;
+//     push &BaseAddress. XAPI itself returns STATUS_INVALID_PARAMETER (0xC000000D) when MEM_RELEASE (0x8000) comes
+//     with a non-zero size. The heap code releases with MEM_RELEASE (0x8000) at 0x0014964D.
+//   NtProtectVirtualMemory: XAPI's VirtualProtect (0x00145A99) at 0x00145AAB: push OldProtect; push NewProtect;
+//     push &RegionSize; push &BaseAddress.
+//   NtQueryVirtualMemory: the heap code at 0x00149557: push &mbi; push BaseAddress (two arguments only: the Xbox
+//     has no class or length). It reads BaseAddress at +0, RegionSize at +0x0C and State at +0x10 (0x10000 = MEM_FREE,
+//     0x1000 = MEM_COMMIT, 0x2000 = MEM_RESERVE), which fixes the layout of MEMORY_BASIC_INFORMATION.
+NTSTATUS XBOXAPI NtAllocateVirtualMemory(PVOID* BaseAddress, ULONG_PTR ZeroBits, SIZE_T* RegionSize,
+                                         ULONG AllocationType, ULONG Protect);
+NTSTATUS XBOXAPI NtFreeVirtualMemory(PVOID* BaseAddress, SIZE_T* RegionSize, ULONG FreeType);
+NTSTATUS XBOXAPI NtProtectVirtualMemory(PVOID* BaseAddress, SIZE_T* RegionSize, ULONG NewProtect, ULONG* OldProtect);
+NTSTATUS XBOXAPI NtQueryVirtualMemory(PVOID BaseAddress, MEMORY_BASIC_INFORMATION* MemoryInformation);
+
+// ---- Contiguous and system memory (src/mm.cpp) ----
+// Checked in Ghidra (default.xbe); all stdcall:
+//   MmAllocateContiguousMemory: 0x00147427 (a XAPI startup function): push 0x1000 (NumberOfBytes); result is NULL on
+//     failure (STATUS_NO_MEMORY, 0xC0000017, is returned by the caller).
+//   MmAllocateContiguousMemoryEx: D3D_AllocContiguousMemory (0x00199B40) at 0x00199B56: push 0x404
+//     (PAGE_READWRITE | PAGE_WRITECOMBINE); push Alignment; push 0x7FFFFFF (HighestAcceptableAddress); push 0
+//     (LowestAcceptableAddress); push NumberOfBytes.
+//   MmFreeContiguousMemory: 0x00199B60, a one-instruction thunk jumping to [0x001C404C]; called with one argument.
+//   MmGetPhysicalAddress: DSOUND at 0x001A54AD: push BaseAddress (one argument).
+//   MmQueryAllocationSize: D3D/DSOUND at 0x00198744 and 0x001A0E5C: push BaseAddress (one argument).
+//   MmLockUnlockBufferPages: DSOUND at 0x001A548D: push 0 (UnlockPages); push NumberOfBytes; push BaseAddress.
+//   MmLockUnlockPhysicalPage: D3D/DSOUND at 0x001C319D: push 1 (UnlockPage); push PhysicalAddress.
+//   MmPersistContiguousMemory: 0x0014744E: push 1 (Persist); push 0x1000 (NumberOfBytes); push BaseAddress.
+//   MmAllocateSystemMemory: XAPI at 0x00145757: push 4 (PAGE_READWRITE); push 0x10000 (NumberOfBytes); NULL means
+//     failure.
+//   MmFreeSystemMemory: XAPI at 0x001457AA: push 0x10000 (NumberOfBytes); push BaseAddress; the result is unused.
+//   MmSetAddressProtect: 0x001BEF26: push NewProtect; push 0x20 (NumberOfBytes); push BaseAddress.
+//   MmQueryAddressProtect: 0x001BEEF9 (a loop over the XBE's section pages at 0x001BEEA9): push VirtualAddress (one
+//     argument); the result's 0x6 bits (READONLY, READWRITE) are tested.
+//   MmLockUnlockPhysicalPage, MmQueryAllocationSize and MmGetPhysicalAddress have callers only in D3D and DSOUND
+//     code (addresses 0x0018xxxx..0x001Cxxxx); those callers are trapped or replaced later, and the signatures
+//     follow the XDK prototypes.
+PVOID XBOXAPI MmAllocateContiguousMemory(ULONG NumberOfBytes);
+PVOID XBOXAPI MmAllocateContiguousMemoryEx(ULONG NumberOfBytes, ULONG_PTR LowestAcceptableAddress,
+                                           ULONG_PTR HighestAcceptableAddress, ULONG Alignment, ULONG ProtectionType);
+void XBOXAPI MmFreeContiguousMemory(PVOID BaseAddress);
+ULONG_PTR XBOXAPI MmGetPhysicalAddress(PVOID BaseAddress);
+ULONG XBOXAPI MmQueryAllocationSize(PVOID BaseAddress);
+void XBOXAPI MmLockUnlockBufferPages(PVOID BaseAddress, ULONG NumberOfBytes, BOOLEAN UnlockPages);
+void XBOXAPI MmLockUnlockPhysicalPage(ULONG_PTR PhysicalAddress, BOOLEAN UnlockPage);
+void XBOXAPI MmPersistContiguousMemory(PVOID BaseAddress, ULONG NumberOfBytes, BOOLEAN Persist);
+PVOID XBOXAPI MmAllocateSystemMemory(ULONG NumberOfBytes, ULONG Protect);
+ULONG XBOXAPI MmFreeSystemMemory(PVOID BaseAddress, ULONG NumberOfBytes);
+void XBOXAPI MmSetAddressProtect(PVOID BaseAddress, ULONG NumberOfBytes, ULONG NewProtect);
+ULONG XBOXAPI MmQueryAddressProtect(PVOID VirtualAddress);
+
+// ---- Pool (src/ex_pool.cpp) ----
+// Checked in Ghidra (default.xbe); all stdcall:
+//   ExAllocatePool: 0x001BCBD4: push 0xB4 (NumberOfBytes); NULL is tested.
+//   ExAllocatePoolWithTag: the DSOUND allocator at 0x001A0DE3, call at 0x001A0DEC: push Tag; push NumberOfBytes (its
+//     callers pass the tag 0x61645344, 'DSda').
+//   ExFreePool: 0x001BCC42: push the block (one argument).
+//   ExQueryPoolBlockSize: the same DSOUND allocator at 0x001A0DF9: push the block; the result (the block's size in
+//     bytes) is used to zero it.
+PVOID XBOXAPI ExAllocatePool(ULONG NumberOfBytes);
+PVOID XBOXAPI ExAllocatePoolWithTag(ULONG NumberOfBytes, ULONG Tag);
+void XBOXAPI ExFreePool(PVOID P);
+ULONG XBOXAPI ExQueryPoolBlockSize(PVOID PoolBlock);
+
 }  // namespace xkrnl
