@@ -1,6 +1,8 @@
 #include "thread_context.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 
@@ -79,7 +81,35 @@ ThreadContext* current_thread_or_null() {
     return (k && t_current && t_current_generation == k->generation) ? t_current : nullptr;
 }
 
-ThreadContext* ThreadManager::create(uint32_t tls_size) {
+ThreadContext& current_thread() {
+    if (ThreadContext* t = current_thread_or_null()) return *t;
+    KernelState& k = state();
+    ThreadContext* t = k.threads.adopt();
+    if (!t) {
+        std::fprintf(stderr, "xkrnl: the kernel pool is full\n");
+        std::abort();
+    }
+    // Not bind_current_thread(): that would install the fake KPCR over the host thread's own fs: slot.
+    t_current = t;
+    t_current_generation = k.generation;
+    return *t;
+}
+
+ThreadManager::~ThreadManager() {
+    // Adopted contexts belong to host threads that never exit through the kernel, so they are freed here.
+    for (ThreadContext* t : adopted_) destroy(t);
+}
+
+ThreadContext* ThreadManager::adopt() {
+    ThreadContext* t = create(0, /*guest_thread=*/false);
+    if (!t) return nullptr;
+    t->adopted = true;
+    std::lock_guard<std::mutex> guard(adopted_lock_);
+    adopted_.push_back(t);
+    return t;
+}
+
+ThreadContext* ThreadManager::create(uint32_t tls_size, bool guest_thread) {
     if (tls_size > kMaxTlsSize) return nullptr;   // also keeps tls_size + 16 below from wrapping
     void* memory = pool_.alloc(sizeof(ThreadContext));
     if (!memory) return nullptr;
@@ -95,7 +125,8 @@ ThreadContext* ThreadManager::create(uint32_t tls_size) {
     }
     t->tls_data = t->tls_area + 12;
     t->tls_size = tls_size;
-    t->unique_id = next_id_.fetch_add(4);
+    t->unique_id = guest_thread ? next_id_.fetch_add(4) : 0;
+    t->wake = xplat_cond_create();
     init_kpcr(*t);
     return t;
 }
@@ -104,6 +135,7 @@ void ThreadManager::destroy(ThreadContext* t) {
     if (!t) return;
     pool_.free(t->kthread);
     pool_.free(t->tls_area);
+    if (t->wake) xplat_cond_destroy(t->wake);
     t->~ThreadContext();
     pool_.free(t);
 }

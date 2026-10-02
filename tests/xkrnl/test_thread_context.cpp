@@ -70,9 +70,10 @@ TEST_CASE("thread contexts reject TLS sizes that would wrap the allocation size"
     Kernel kernel(Config{}, HostHooks{});
     kernel.make_current();
     KernelState& k = state();
+    const size_t pool_before = k.pool.bytes_in_use();   // the object manager's type objects are already there
     CHECK(k.threads.create(0xFFFFFFF8u) == nullptr);
     CHECK(k.threads.create(kMaxTlsSize + 1) == nullptr);
-    CHECK(k.pool.bytes_in_use() == 0);   // the rejected requests allocated nothing
+    CHECK(k.pool.bytes_in_use() == pool_before);   // the rejected requests allocated nothing
     ThreadContext* t = k.threads.create(kMaxTlsSize);
     CHECK(t != nullptr);
     k.threads.destroy(t);

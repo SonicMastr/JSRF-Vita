@@ -77,6 +77,8 @@ KernelState::KernelState(Config c, HostHooks h)
       config(std::move(c)),
       hooks(h),
       pool(kLowPoolCapacity),
+      ob(pool),
+      data(pool, ob),
       threads(*this, pool) {}
 
 KernelState& state() {
@@ -101,6 +103,15 @@ void log(LogLevel level, const char* format, ...) {
     std::vsnprintf(line, sizeof line, format, args);
     va_end(args);
     s->hooks.log(level, line);
+}
+
+void warn_once(const char* function, uint32_t value, const char* what) {
+    KernelState& k = state();
+    {
+        std::lock_guard<std::mutex> guard(k.warned_lock);
+        if (!k.warned.insert({function, value}).second) return;
+    }
+    log(LogLevel::Warn, "%s: %s (value 0x%X)", function, what, value);
 }
 
 namespace {
@@ -166,6 +177,10 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
     // xplat_thread_exit, after which joining is not supported.
     xplat_thread_detach(host_thread);
     return true;
+}
+
+void* Kernel::data_export(uint32_t ordinal) {
+    return state_->data.get(ordinal);
 }
 
 ExitReason Kernel::wait_for_exit() {

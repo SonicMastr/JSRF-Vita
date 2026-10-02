@@ -4,7 +4,6 @@
 
 #include <cstdio>
 #include <filesystem>
-#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -176,10 +175,10 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     patch::XdkCounts xdk_counts;
     if (!patch::apply_xdk_plan(plan, registry, mem, rt.traps(), xdk_counts, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
-    // Data exports point at zeroed host storage until the kernel owns them (spec M2 §4.4).
+    // Data exports point at the kernel's own storage (spec M2 §4.4, ruling R3): ExEventObjectType and
+    // PsThreadObjectType are its type objects, the rest are variables in its low pool.
     const loader::DataExportStorage data_storage = [&rt](const xkrnl::KernelExport& e) -> void* {
-        rt.kernel_data().blocks.push_back(std::make_unique<uint8_t[]>(e.data_size));
-        return rt.kernel_data().blocks.back().get();
+        return rt.kernel().data_export(e.ordinal);
     };
     loader::KernelThunkCounts kernel_counts;
     if (!loader::patch_kernel_thunks(mem, img.kernel_thunk_address, registry, rt.traps(), data_storage, kernel_counts,

@@ -3,8 +3,15 @@
 #include <xplat/xplat.h>
 
 #include <cstdint>
+#include <mutex>
+#include <set>
+#include <string>
+#include <utility>
 
+#include "data_exports.h"
+#include "ke_dispatcher.h"
 #include "low_pool.h"
+#include "ob.h"
 #include "thread_context.h"
 #include "xkrnl/kernel.h"
 
@@ -43,15 +50,33 @@ struct KernelState {
     const uint64_t generation;
     const Config config;
     const HostHooks hooks;
-    // Members are constructed in this order, and everything after the pool allocates from it.
+    // Members are constructed in this order, and everything after the pool allocates from it. The thread manager
+    // comes after the object manager because thread objects are objects (Task 6); it is destroyed first.
     LowPool pool;
+    ObjectManager ob;
+    Dispatcher dispatcher;
+    // Held by whichever thread is at DISPATCH_LEVEL or above (src/ke_irql.cpp).
+    std::recursive_mutex dispatch_lock;
+    DataExports data;
     ExitSignal exit;
     ThreadManager threads;
+    // (function, value) pairs warn_once has already logged.
+    std::mutex warned_lock;
+    std::set<std::pair<std::string, uint32_t>> warned;
 };
 
 KernelState& state();           // the current kernel; aborts the process if there is none
 KernelState* state_or_null();
 // printf-style; one line to the host's log hook.
 void log(LogLevel level, const char* format, ...);
+
+// Raise or lower `t`'s IRQL, taking or releasing the dispatch lock when crossing DISPATCH_LEVEL (src/ke_irql.cpp).
+KIRQL raise_irql(ThreadContext& t, KIRQL new_irql);
+void lower_irql(ThreadContext& t, KIRQL new_irql);
+
+// An implemented function met something it does not support (M2-D7: a flag or information class, which then
+// returns STATUS_NOT_IMPLEMENTED; or a request it can only partly honor). Logs a warning once per (function, value),
+// so the log shows every gap without repeating it. `what` says what was not supported and what happens instead.
+void warn_once(const char* function, uint32_t value, const char* what);
 
 }  // namespace xkrnl::detail

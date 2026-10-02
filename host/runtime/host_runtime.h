@@ -17,7 +17,7 @@
 namespace host::runtime {
 
 // Owns the state that the patched XBE points into. The patched code holds raw addresses of the trap and
-// fs: stubs (ExecArena), of the kernel data storage (KernelData), and of the kernel's objects and fake
+// fs: stubs (ExecArena), and of the kernel's objects (including its data exports) and fake
 // KPCRs (xkrnl::Kernel); the trap handler and crash filter hold the SymbolDb and TrapTable. None of it may
 // die while guest code can still run, which includes the time the process spends exiting.
 //
@@ -59,7 +59,6 @@ public:
     symbols::SymbolDb& symbols() { return symbols_; }
     patch::ExecArena& arena() { return arena_; }
     patch::TrapTable& traps() { return traps_; }
-    loader::KernelData& kernel_data() { return kernel_data_; }
     // The Xbox kernel (spec M2 §3.1). boot() creates it once the XBE is loaded, because it needs the XBE's TLS
     // template and the user's folders. Like everything else here it is never destroyed.
     void create_kernel(xkrnl::Config config, xkrnl::HostHooks hooks);
@@ -74,7 +73,6 @@ private:
     symbols::SymbolDb symbols_;
     patch::ExecArena arena_;
     patch::TrapTable traps_{arena_};
-    loader::KernelData kernel_data_;
     std::unique_ptr<xkrnl::Kernel> kernel_;
     std::vector<patch::PatchRecord> patch_log_;
 };

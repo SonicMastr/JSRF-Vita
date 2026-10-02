@@ -1,0 +1,195 @@
+#pragma once
+// Xbox kernel types and structures, laid out exactly as in the XDK 4134 kernel headers (spec M2 §4). Each structure
+// has static_asserts on its size and field offsets. They only hold where pointers are 32 bits, like on the Xbox
+// (XKRNL_XBOX_LAYOUT); elsewhere the same declarations use native pointers and serve the kernel internally.
+#include <cstddef>
+#include <cstdint>
+
+#include "xkrnl/callconv.h"
+
+#if INTPTR_MAX == INT32_MAX
+#define XKRNL_XBOX_LAYOUT 1
+#else
+#define XKRNL_XBOX_LAYOUT 0
+#endif
+
+namespace xkrnl {
+
+// ---- Scalar types --------------------------------------------------------------------------------------------
+using NTSTATUS = int32_t;
+using BOOLEAN = uint8_t;
+using UCHAR = uint8_t;
+using CCHAR = int8_t;
+using CSHORT = int16_t;
+using USHORT = uint16_t;
+using LONG = int32_t;
+using ULONG = uint32_t;
+using ULONG_PTR = uintptr_t;
+using SIZE_T = uintptr_t;
+using ACCESS_MASK = uint32_t;
+using KIRQL = uint8_t;
+using KPROCESSOR_MODE = int8_t;   // KernelMode = 0, UserMode = 1
+using HANDLE = void*;
+using PVOID = void*;
+
+// TRUE and FALSE as the XDK spells them. <windows.h> defines both as macros with the same values; when it is
+// included first, these are skipped.
+#ifndef FALSE
+constexpr BOOLEAN FALSE = 0;
+#endif
+#ifndef TRUE
+constexpr BOOLEAN TRUE = 1;
+#endif
+constexpr KIRQL PASSIVE_LEVEL = 0;
+constexpr KIRQL APC_LEVEL = 1;
+constexpr KIRQL DISPATCH_LEVEL = 2;
+
+// ---- Basic structures ----------------------------------------------------------------------------------------
+
+// LARGE_INTEGER: a signed 64-bit value. The XDK declares a union with LowPart/HighPart; only QuadPart is used here,
+// and the layout (8 bytes, 8-byte aligned) is the same.
+struct LARGE_INTEGER {
+    int64_t QuadPart;
+};
+
+struct LIST_ENTRY {
+    LIST_ENTRY* Flink;
+    LIST_ENTRY* Blink;
+};
+
+// STRING, also called ANSI_STRING and OBJECT_STRING: counted 8-bit characters, not necessarily NUL-terminated.
+struct STRING {
+    USHORT Length;          // bytes in use
+    USHORT MaximumLength;   // bytes in Buffer
+    char* Buffer;
+};
+using ANSI_STRING = STRING;
+using OBJECT_STRING = STRING;
+
+// OBJECT_ATTRIBUTES (Xbox version): unlike NT, there is no Length, SecurityDescriptor or SecurityQualityOfService.
+struct OBJECT_ATTRIBUTES {
+    HANDLE RootDirectory;
+    OBJECT_STRING* ObjectName;
+    ULONG Attributes;
+};
+constexpr ULONG OBJ_CASE_INSENSITIVE = 0x40;
+
+// IO_STATUS_BLOCK. The XDK's first member is a union of NTSTATUS Status and PVOID Pointer; only Status is used.
+struct IO_STATUS_BLOCK {
+    NTSTATUS Status;
+    ULONG_PTR Information;
+};
+
+// ---- Callbacks the guest hands to the kernel ------------------------------------------------------------------
+struct KDPC;
+using PIO_APC_ROUTINE = void(XBOXAPI*)(PVOID ApcContext, IO_STATUS_BLOCK* IoStatusBlock, ULONG Reserved);
+using PKDEFERRED_ROUTINE = void(XBOXAPI*)(KDPC* Dpc, PVOID DeferredContext, PVOID SystemArgument1,
+                                          PVOID SystemArgument2);
+using PKSTART_ROUTINE = void(XBOXAPI*)(PVOID StartContext);
+using PKSYSTEM_ROUTINE = void(XBOXAPI*)(PKSTART_ROUTINE StartRoutine, PVOID StartContext);
+
+// ---- Dispatcher objects ---------------------------------------------------------------------------------------
+
+// DISPATCHER_HEADER: the start of every object a thread can wait on.
+struct DISPATCHER_HEADER {
+    UCHAR Type;          // a KOBJECTS value
+    UCHAR Absolute;
+    UCHAR Size;          // object size in dwords
+    UCHAR Inserted;
+    LONG SignalState;    // > 0 means signaled
+    LIST_ENTRY WaitListHead;
+};
+
+// XDK KOBJECTS values JSRF's imports can create or initialize (ruling R4).
+enum KOBJECTS : UCHAR {
+    EventNotificationObject = 0,
+    EventSynchronizationObject = 1,
+    ThreadObject = 6,
+    TimerNotificationObject = 8,
+    TimerSynchronizationObject = 9,
+    DpcObject = 19,
+};
+
+// NtCreateEvent's EventType. The values equal the event KOBJECTS above.
+enum EVENT_TYPE : ULONG { NotificationEvent = 0, SynchronizationEvent = 1 };
+// NtWaitForMultipleObjectsEx's WaitType.
+enum WAIT_TYPE : ULONG { WaitAll = 0, WaitAny = 1 };
+// KeInitializeTimerEx's Type: added to TimerNotificationObject to give the KOBJECTS value.
+enum TIMER_TYPE : ULONG { NotificationTimer = 0, SynchronizationTimer = 1 };
+// MAXIMUM_WAIT_OBJECTS in the XDK; renamed because <windows.h> defines that name as a macro.
+constexpr ULONG kMaximumWaitObjects = 64;
+
+struct KEVENT {
+    DISPATCHER_HEADER Header;
+};
+
+struct KDPC {
+    CSHORT Type;                // DpcObject
+    BOOLEAN Inserted;           // queued and not yet run
+    UCHAR Padding;
+    LIST_ENTRY DpcListEntry;
+    PKDEFERRED_ROUTINE DeferredRoutine;
+    PVOID DeferredContext;
+    PVOID SystemArgument1;
+    PVOID SystemArgument2;
+};
+
+struct KTIMER {
+    DISPATCHER_HEADER Header;
+    uint64_t DueTime;           // interrupt time (100 ns, monotonic) at which it expires
+    LIST_ENTRY TimerListEntry;
+    KDPC* Dpc;                  // queued when it expires; may be null
+    LONG Period;                // milliseconds between expiries; 0 = once
+};
+
+// RTL_CRITICAL_SECTION (Xbox version): a synchronization event followed by NT-style counters.
+struct RTL_CRITICAL_SECTION {
+    DISPATCHER_HEADER Synchronization;   // a synchronization event; waiters block on it
+    LONG LockCount;                      // -1 when free; otherwise threads holding or waiting, minus 1
+    LONG RecursionCount;
+    HANDLE OwningThread;                 // the owner's KTHREAD
+};
+
+// ---- Objects --------------------------------------------------------------------------------------------------
+
+// OBJECT_TYPE. Only the address matters here: it is the type's identity. The guest never calls the procedures.
+struct OBJECT_TYPE {
+    PVOID AllocateProcedure;
+    PVOID FreeProcedure;
+    PVOID CloseProcedure;
+    PVOID DeleteProcedure;
+    PVOID ParseProcedure;
+    PVOID DefaultObject;
+    ULONG PoolTag;
+};
+
+// OBJECT_HEADER: sits right before every object body.
+struct OBJECT_HEADER {
+    LONG PointerCount;
+    LONG HandleCount;
+    OBJECT_TYPE* Type;
+    ULONG Flags;
+};
+
+#if XKRNL_XBOX_LAYOUT
+static_assert(sizeof(LARGE_INTEGER) == 8 && alignof(LARGE_INTEGER) == 8, "LARGE_INTEGER");
+static_assert(sizeof(LIST_ENTRY) == 8, "LIST_ENTRY");
+static_assert(sizeof(STRING) == 8 && offsetof(STRING, Buffer) == 4, "STRING");
+static_assert(sizeof(OBJECT_ATTRIBUTES) == 12 && offsetof(OBJECT_ATTRIBUTES, ObjectName) == 4 &&
+                  offsetof(OBJECT_ATTRIBUTES, Attributes) == 8, "OBJECT_ATTRIBUTES");
+static_assert(sizeof(IO_STATUS_BLOCK) == 8 && offsetof(IO_STATUS_BLOCK, Information) == 4, "IO_STATUS_BLOCK");
+static_assert(sizeof(DISPATCHER_HEADER) == 16 && offsetof(DISPATCHER_HEADER, SignalState) == 4 &&
+                  offsetof(DISPATCHER_HEADER, WaitListHead) == 8, "DISPATCHER_HEADER");
+static_assert(sizeof(KEVENT) == 16, "KEVENT");
+static_assert(sizeof(KDPC) == 28 && offsetof(KDPC, DpcListEntry) == 4 && offsetof(KDPC, DeferredRoutine) == 0x0C &&
+                  offsetof(KDPC, SystemArgument2) == 0x18, "KDPC");
+static_assert(sizeof(KTIMER) == 40 && offsetof(KTIMER, DueTime) == 0x10 && offsetof(KTIMER, TimerListEntry) == 0x18 &&
+                  offsetof(KTIMER, Dpc) == 0x20 && offsetof(KTIMER, Period) == 0x24, "KTIMER");
+static_assert(sizeof(RTL_CRITICAL_SECTION) == 28 && offsetof(RTL_CRITICAL_SECTION, LockCount) == 0x10 &&
+                  offsetof(RTL_CRITICAL_SECTION, RecursionCount) == 0x14 &&
+                  offsetof(RTL_CRITICAL_SECTION, OwningThread) == 0x18, "RTL_CRITICAL_SECTION");
+static_assert(sizeof(OBJECT_TYPE) == 0x1C && offsetof(OBJECT_TYPE, PoolTag) == 0x18, "OBJECT_TYPE");
+static_assert(sizeof(OBJECT_HEADER) == 0x10 && offsetof(OBJECT_HEADER, Type) == 8, "OBJECT_HEADER: body at +0x10");
+#endif
+
+}  // namespace xkrnl

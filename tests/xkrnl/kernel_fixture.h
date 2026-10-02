@@ -1,0 +1,58 @@
+#pragma once
+// One fresh kernel per test case, current while the fixture lives, with its own temporary data and userdata
+// folders (spec M2 §7: kernel tests call the kernel functions directly, with Xbox-layout structures).
+#include <xkrnl/kernel.h>
+#include <xkrnl/xbox_types.h>
+
+#include <filesystem>
+#include <memory>
+#include <random>
+#include <string>
+#include <system_error>
+
+struct KernelFixture {
+    std::filesystem::path root;
+    std::unique_ptr<xkrnl::Kernel> kernel;
+
+    explicit KernelFixture(xkrnl::HostHooks hooks = {}) {
+        root = std::filesystem::temp_directory_path() / ("xkrnl_test_" + std::to_string(std::random_device{}()));
+        std::filesystem::create_directories(root / "data");
+        std::filesystem::create_directories(root / "userdata");
+        xkrnl::Config config;
+        config.data_dir = utf8(root / "data");
+        config.userdata_dir = utf8(root / "userdata");
+        kernel = std::make_unique<xkrnl::Kernel>(std::move(config), hooks);
+        kernel->make_current();
+    }
+    ~KernelFixture() {
+        kernel.reset();
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+    KernelFixture(const KernelFixture&) = delete;
+    KernelFixture& operator=(const KernelFixture&) = delete;
+
+    static std::string utf8(const std::filesystem::path& p) {
+        const auto s = p.u8string();
+        return std::string(s.begin(), s.end());
+    }
+};
+
+// An OBJECT_STRING over its own copy of `text`, for passing Xbox names to kernel functions.
+struct XString {
+    std::string text;
+    xkrnl::OBJECT_STRING str{};
+    explicit XString(std::string t) : text(std::move(t)) {
+        str.Length = xkrnl::USHORT(text.size());
+        str.MaximumLength = xkrnl::USHORT(text.size());
+        str.Buffer = text.data();
+    }
+    XString(const XString&) = delete;
+    XString& operator=(const XString&) = delete;
+    xkrnl::OBJECT_STRING* get() { return &str; }
+};
+
+// Relative timeouts are negative counts of 100 ns.
+inline xkrnl::LARGE_INTEGER relative_ms(int64_t ms) {
+    return xkrnl::LARGE_INTEGER{-ms * 10000};
+}

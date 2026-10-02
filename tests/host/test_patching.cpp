@@ -39,10 +39,10 @@ TEST_CASE("patch_kernel_thunks swaps ordinals for trap stubs and data storage") 
     wr(&mem[0x40], 0x800000BB);   // NtClose (function)
     wr(&mem[0x44], 0x8000009C);   // KeTickCount (data)
     wr(&mem[0x48], 0);
-    loader::KernelData data;
-    const loader::DataExportStorage storage = [&data](const xkrnl::KernelExport& e) -> void* {
-        data.blocks.push_back(std::make_unique<uint8_t[]>(e.data_size));
-        return data.blocks.back().get();
+    std::vector<std::unique_ptr<uint8_t[]>> blocks;   // the test's own storage for data exports
+    const loader::DataExportStorage storage = [&blocks](const xkrnl::KernelExport& e) -> void* {
+        blocks.push_back(std::make_unique<uint8_t[]>(e.data_size));
+        return blocks.back().get();
     };
     patch::Registry registry;
     loader::KernelThunkCounts counts;
@@ -57,8 +57,8 @@ TEST_CASE("patch_kernel_thunks swaps ordinals for trap stubs and data storage") 
     CHECK(traps.info(0).value == 187);
     CHECK((rd(&mem[0x40]) & 0x80000000u) == 0);   // now a stub address, not an ordinal
     const auto* tick = reinterpret_cast<const uint8_t*>(uintptr_t(rd(&mem[0x44])));
-    REQUIRE(data.blocks.size() == 1);
-    CHECK(tick == data.blocks[0].get());
+    REQUIRE(blocks.size() == 1);
+    CHECK(tick == blocks[0].get());
     CHECK(rd(tick) == 0);
 
     wr(&mem[0x40], 0x80000005);   // ordinal 5 is not imported by JSRF

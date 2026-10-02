@@ -2,9 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
 #include <string>
-#include <vector>
 
 #include <xkrnl/exports.h>
 #include "loader/va_span.h"
@@ -12,12 +10,6 @@
 #include "patch/trap.h"
 
 namespace host::loader {
-
-// Zeroed storage for kernel data exports (KeTickCount, XboxHardwareInfo, ...). Must outlive the game:
-// HostRuntime owns the instance and never frees it.
-struct KernelData {
-    std::vector<std::unique_ptr<uint8_t[]>> blocks;
-};
 
 // Gives the storage a data export's thunk slot points at (KeTickCount, ...). It must stay valid for the life of
 // the process. Returns nullptr if there is none.

@@ -89,13 +89,13 @@
 ## 4. The kernel (`libs/xkrnl`)
 
 `xkrnl` is portable C++17 on top of `xplat`. The only x86-specific pieces are the SEH forwards in §4.6.
-- Every function uses Xbox structure layouts exactly, from the XDK 4134 headers: `OBJECT_ATTRIBUTES`, `ANSI_STRING`, `IO_STATUS_BLOCK`, `LARGE_INTEGER`, `DISPATCHER_HEADER`, `KEVENT`, `KSEMAPHORE`, `KMUTANT`, `KTIMER`, `KDPC`, `RTL_CRITICAL_SECTION`, `FILE_*_INFORMATION`.
+- Every function uses Xbox structure layouts exactly, from the XDK 4134 headers: `OBJECT_ATTRIBUTES`, `ANSI_STRING`, `IO_STATUS_BLOCK`, `LARGE_INTEGER`, `DISPATCHER_HEADER`, `KEVENT`, `KTIMER`, `KDPC`, `RTL_CRITICAL_SECTION`, `FILE_*_INFORMATION`.
 - Each structure gets a `static_assert` on size and field offsets, with a comment citing the source.
 
 ### 4.1 Objects and handles
 - **Header and body.** Objects are allocated as an Xbox `OBJECT_HEADER` (PointerCount, HandleCount, Type, Flags) followed by the body. Native XAPI's object calls (`ObReferenceObjectByHandle`, `ObfDereferenceObject`) work on the real layout.
 - **Handle table.** Xbox-style handle values (multiples of 4) map to object pointers. Each handle holds a reference, and `NtClose` releases it.
-- **Types.** Event, Semaphore, Mutant, Timer, Thread, File, SymbolicLink and Device. Type identity is the address of the type object. `ExEventObjectType` and `PsThreadObjectType` are data exports pointing at host-owned type objects.
+- **Types.** Event, Thread, File and SymbolicLink. No import JSRF uses can create, initialize or release a semaphore or mutant, and timers exist only as guest-memory KTIMERs; devices are internal to the namespace (§4.5). Type identity is the address of the type object. `ExEventObjectType` and `PsThreadObjectType` are data exports pointing at host-owned type objects.
 - **Thread object body** is the thread's fake KTHREAD from M1, followed by the ETHREAD fields at the offsets XAPI reads (`UniqueThread` at `+0x12C`).
 
 ### 4.2 Dispatcher: waits, signals, IRQL, DPCs, timers
@@ -105,10 +105,9 @@
   - `KeWaitForSingleObject`, `NtWaitForSingleObject(Ex)`, `NtWaitForMultipleObjectsEx` (WaitAny / WaitAll, up to 64 objects).
   - Timeouts: a negative value is relative, a positive value is absolute (100 ns since 1601), 0 means poll, a null pointer means infinite.
   - Alertable waits deliver queued user APCs.
+  - File objects are always signaled (M2-D4).
 - **Objects and signals:**
   - **Events:** notification and synchronization variants.
-  - **Semaphores:** count with a limit.
-  - **Mutants:** owner, recursion, abandonment.
   - **Thread objects:** signaled on exit.
   - **Signal calls:** `KeSetEvent`, `NtSetEvent`, `NtClearEvent` and `NtCreateEvent`; the rest as traps demand.
 - **IRQL.** `KfRaiseIrql`, `KfLowerIrql` and `KeRaiseIrqlToDpcLevel` update the Irql byte at fake-KPCR `+0x24`. While a thread is at DISPATCH_LEVEL or above, it holds a **global recursive dispatch lock**. That reproduces the single-core Xbox guarantee that nothing else runs at DISPATCH level, which XAPI relies on as a lock.
@@ -135,7 +134,7 @@
 - **Virtual memory.** `NtAllocateVirtualMemory`, `NtFreeVirtualMemory`, `NtProtectVirtualMemory` and `NtQueryVirtualMemory` map to `xplat` virtual memory, constrained below `0x80000000` (spec §6.1). The constraint is enforced and tested.
 - **Contiguous memory.** `MmAllocateContiguousMemory(Ex)` returns aligned allocations. `MmFreeContiguousMemory` frees them. `MmGetPhysicalAddress` is identity. `MmQueryAllocationSize` reads a side table. `MmLockUnlockBufferPages`, `MmLockUnlockPhysicalPage` and `MmPersistContiguousMemory` are no-ops. `Mm{Allocate,Free}SystemMemory` and `Mm{Set,Query}AddressProtect` map to virtual memory.
 - **Pool.** `ExAllocatePool(WithTag)`, `ExFreePool` and `ExQueryPoolBlockSize` use a host heap with a size header.
-- **Low-address pool.** Kernel data exports and kernel objects come from a host pool allocated below 2 GB (an M1 carry-over).
+- **Low-address pool.** Kernel data exports and kernel objects come from a host pool allocated below 2 GB (an M1 carry-over). Data exports are created and owned by the kernel from task 5 on, because ExEventObjectType and PsThreadObjectType must be its own type objects.
 
 ### 4.5 Object namespace and file system
 - **Namespace:**

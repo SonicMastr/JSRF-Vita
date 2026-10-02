@@ -87,7 +87,7 @@ Exit codes:
 
 **What you'll see.** The log shows the XBE being identified, then a line counting what was patched. For example (the numbers move as M2 progresses):
 
-    patched 24 fs: sites; XDK: 0 registered, 187 trapped, 66 native; kernel: 10 implemented, 110 trapped
+    patched 24 fs: sites; XDK: 0 registered, 187 trapped, 66 native; kernel: 24 implemented, 96 trapped
 
 - *registered*: XDK functions replaced by our code;
 - *trapped*: functions that stop the game with a trap until they are implemented;
