@@ -142,8 +142,8 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // says make_stub / set_trap_handler are not thread-safe against concurrent traps.
     patch::set_trap_handler(&on_trap);
 
-    // The replacement registry (spec M2 §3.3): every kernel function xkrnl implements. (XDK replacements are
-    // added in Task 11.)
+    // The replacement registry (spec M2 §3.3): every kernel function xkrnl implements. XDK replacements are
+    // registered here as they are added (spec M2 §5).
     patch::Registry registry;
     for (const xkrnl::Implementation& impl : xkrnl::implementations()) {
         if (!registry.add_kernel(impl.ordinal, impl.function, impl.conv, err)) return fail("registry: " + err);
@@ -166,10 +166,17 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     if (!patch::apply_fs_rewrites(syms.fs_accesses(), patch::patched_functions(plan), mem, rt.arena(),
                                   runtime::fake_kpcr_tls_slot(), fs_sites, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
+    // A registration that no plan row uses (misspelled name, or a redirect=no function) would silently do nothing.
+    const std::vector<std::string> unused = patch::unused_xdk_registrations(plan, registry);
+    if (!unused.empty()) {
+        std::string names;
+        for (const std::string& name : unused) names += " " + name;
+        return fail("registered XDK functions that no redirect=yes xdk.csv row matches:" + names);
+    }
     patch::XdkCounts xdk_counts;
     if (!patch::apply_xdk_plan(plan, registry, mem, rt.traps(), xdk_counts, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
-    // Data exports point at zeroed host storage for now (Task 5 moves them into the kernel).
+    // Data exports point at zeroed host storage until the kernel owns them (spec M2 §4.4).
     const loader::DataExportStorage data_storage = [&rt](const xkrnl::KernelExport& e) -> void* {
         rt.kernel_data().blocks.push_back(std::make_unique<uint8_t[]>(e.data_size));
         return rt.kernel_data().blocks.back().get();

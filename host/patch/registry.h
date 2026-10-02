@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 #include <xkrnl/exports.h>
 
@@ -15,8 +16,9 @@ struct Replacement {
     xkrnl::CallConv conv = xkrnl::CallConv::None;
 };
 
-// "stdcall", "fastcall", "cdecl" or "none": the spelling xdk.csv's callconv column uses
-// (tools/ghidra/ExportSymbols.java, callconv()).
+// "stdcall", "fastcall" or "cdecl": the spelling xdk.csv's callconv column uses for these conventions
+// (tools/ghidra/ExportSymbols.java, callconv(), which also emits "thiscall" and "unknown"). "none" is returned only
+// for CallConv::None, which never matches a CSV row.
 const char* callconv_name(xkrnl::CallConv conv);
 
 class Registry {
@@ -32,6 +34,8 @@ public:
     const Replacement* xdk(const std::string& name) const;
     size_t kernel_size() const { return kernel_.size(); }
     size_t xdk_size() const { return xdk_.size(); }
+    // Every registered XDK function name, sorted.
+    std::vector<std::string> xdk_names() const;
 
 private:
     std::map<uint32_t, Replacement> kernel_;

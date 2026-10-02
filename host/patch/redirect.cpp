@@ -90,9 +90,13 @@ bool apply_xdk_plan(const std::vector<XdkDecision>& plan, const Registry& regist
         uint32_t target = 0;
         if (d.outcome == XdkOutcome::Registered) {
             const Replacement* r = registry.xdk(x.name);
-            if (!r || x.callconv != callconv_name(r->conv)) {
+            if (!r) {
+                err = "plan and registry disagree: no replacement for XDK function " + x.name;
+                return false;
+            }
+            if (x.callconv != callconv_name(r->conv)) {
                 err = "XDK function " + x.name + ": xdk.csv callconv is '" + x.callconv + "' but the registry entry is " +
-                      (r ? callconv_name(r->conv) : "missing") +
+                      callconv_name(r->conv) +
                       "; check the convention in Ghidra, set it on the function and re-export symbols/";
                 return false;
             }

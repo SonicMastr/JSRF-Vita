@@ -1,5 +1,5 @@
 // The kernel functions xkrnl implements (spec M2 §3.3). The host registers each row; every other function import
-// keeps its trap stub. Rows are grouped by the task that added them and kept in ordinal order within a group.
+// keeps its trap stub. Rows are grouped by function family and kept in ordinal order within a group.
 #include "implementation_entry.h"
 #include "xkrnl/kernel.h"
 

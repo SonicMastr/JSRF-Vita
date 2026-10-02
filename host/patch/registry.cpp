@@ -41,6 +41,13 @@ bool Registry::add_xdk(const std::string& name, const void* function, xkrnl::Cal
     return true;
 }
 
+std::vector<std::string> Registry::xdk_names() const {
+    std::vector<std::string> names;
+    names.reserve(xdk_.size());
+    for (const auto& entry : xdk_) names.push_back(entry.first);   // std::map iterates in sorted order
+    return names;
+}
+
 const Replacement* Registry::kernel(uint32_t ordinal) const {
     const auto it = kernel_.find(ordinal);
     return it == kernel_.end() ? nullptr : &it->second;

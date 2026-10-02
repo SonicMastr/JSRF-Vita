@@ -141,3 +141,26 @@ TEST_CASE("apply_xdk_plan leaves native code alone, traps or jumps to the replac
     CHECK_FALSE(patch::apply_xdk_plan({{&rows[2], patch::XdkOutcome::Registered}}, reg, span, traps, counts, err));
     CHECK(err.find("callconv") != std::string::npos);
 }
+
+TEST_CASE("unused_xdk_registrations names registered functions the plan never replaces") {
+    patch::Registry reg;
+    std::string err;
+    REQUIRE(reg.add_xdk("XInitDevices", kReplacement, CallConv::Stdcall, err));
+    REQUIRE(reg.add_xdk("XInitDevicez", kReplacement, CallConv::Stdcall, err));     // misspelled: matches no row
+    REQUIRE(reg.add_xdk("Internal", kReplacement, CallConv::Stdcall, err));         // redirect=no: Untouched
+
+    const symbols::XdkSym rows[] = {
+        row(1, "XInitDevices", "XAPILIB", "stdcall", true),
+        row(2, "Internal", "XAPILIB", "stdcall", false),
+    };
+    const std::vector<patch::XdkDecision> plan = {
+        {&rows[0], patch::decide_xdk(rows[0], "XPP", reg)},
+        {&rows[1], patch::decide_xdk(rows[1], ".text", reg)},
+    };
+    CHECK(patch::unused_xdk_registrations(plan, reg) == std::vector<std::string>{"Internal", "XInitDevicez"});
+
+    patch::Registry used;
+    REQUIRE(used.add_xdk("XInitDevices", kReplacement, CallConv::Stdcall, err));
+    const std::vector<patch::XdkDecision> used_plan = {{&rows[0], patch::XdkOutcome::Registered}};
+    CHECK(patch::unused_xdk_registrations(used_plan, used).empty());
+}

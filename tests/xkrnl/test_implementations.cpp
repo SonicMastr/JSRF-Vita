@@ -19,14 +19,10 @@ TEST_CASE("implementation_entry reads the calling convention from the function's
     CHECK(s.ordinal == 187);
     CHECK(s.function == reinterpret_cast<const void*>(&stdcall_function));
     CHECK(s.conv == CallConv::Stdcall);
-#if defined(_M_IX86)
-    CHECK(detail::implementation_entry(160, &fastcall_function).conv == CallConv::Fastcall);
-    CHECK(detail::implementation_entry(8, &cdecl_function).conv == CallConv::Cdecl);
-#else
-    // One calling convention on this target: the entry takes the export table's.
+    // On x86 the three function types differ, so the entry reads the convention from the type. On other targets there
+    // is one convention and the entry takes the export table's. Either way the result is the table's value.
     CHECK(detail::implementation_entry(160, &fastcall_function).conv == CallConv::Fastcall);   // KfRaiseIrql
     CHECK(detail::implementation_entry(8, &cdecl_function).conv == CallConv::Cdecl);           // DbgPrint
-#endif
 }
 
 TEST_CASE("every kernel implementation is a function JSRF imports, with the export table's convention") {

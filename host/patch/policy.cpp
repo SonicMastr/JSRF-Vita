@@ -27,4 +27,16 @@ std::set<uint32_t> patched_functions(const std::vector<XdkDecision>& plan) {
     return out;
 }
 
+std::vector<std::string> unused_xdk_registrations(const std::vector<XdkDecision>& plan, const Registry& registry) {
+    std::set<std::string> replaced;
+    for (const XdkDecision& d : plan) {
+        if (d.outcome == XdkOutcome::Registered) replaced.insert(d.sym->name);
+    }
+    std::vector<std::string> unused;
+    for (const std::string& name : registry.xdk_names()) {
+        if (!replaced.count(name)) unused.push_back(name);
+    }
+    return unused;
+}
+
 }  // namespace host::patch

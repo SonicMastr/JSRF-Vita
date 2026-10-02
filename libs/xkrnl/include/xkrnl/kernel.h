@@ -78,7 +78,8 @@ struct Implementation {
     CallConv conv;
 };
 
-// Every implemented kernel function, in ordinal order.
+// Every implemented kernel function. The order is not significant: rows are grouped by function family, in
+// ordinal order within a group.
 const std::vector<Implementation>& implementations();
 
 class Kernel {
