@@ -23,6 +23,7 @@
 #include "symbols/csv.h"
 #include "util/file.h"
 #include "xbe/xbe.h"
+#include <xapi/xpp.h>
 #include <xkrnl/kernel.h>
 
 namespace host {
@@ -141,11 +142,21 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // says make_stub / set_trap_handler are not thread-safe against concurrent traps.
     patch::set_trap_handler(&on_trap);
 
-    // The replacement registry (spec M2 §3.3): every kernel function xkrnl implements. XDK replacements are
-    // registered here as they are added (spec M2 §5).
+    // The replacement registry (spec M2 §3.3): every kernel function xkrnl implements, then the XDK replacements.
     patch::Registry registry;
     for (const xkrnl::Implementation& impl : xkrnl::implementations()) {
         if (!registry.add_kernel(impl.ordinal, impl.function, impl.conv, err)) return fail("registry: " + err);
+    }
+
+    // The XPP stubs (spec M2 §5). They report errors through the game's own SetLastError, which runs natively.
+    const symbols::XdkSym* set_last_error = nullptr;
+    for (const symbols::XdkSym& x : syms.xdk()) {
+        if (x.name == "SetLastError") set_last_error = &x;
+    }
+    if (!set_last_error) return fail("symbols: xdk.csv has no SetLastError, which the XPP stubs need");
+    xapi::set_services(xapi::Services{reinterpret_cast<void(XBOXAPI*)(uint32_t)>(uintptr_t(set_last_error->address))});
+    for (const xapi::XdkReplacement& r : xapi::xpp_replacements()) {
+        if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
 
     // Steps 7-9: patch the code. The policy decides each XDK function first (spec M2 §3.3); then fs: rewrites run,

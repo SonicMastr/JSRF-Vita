@@ -56,6 +56,7 @@ target_include_directories(doctest SYSTEM INTERFACE ${CMAKE_SOURCE_DIR}/external
 enable_testing()
 add_subdirectory(libs/xplat)
 add_subdirectory(libs/xkrnl)
+add_subdirectory(libs/xapi)
 if(JSRF_BUILD_HOST)
   add_subdirectory(host)
 endif()

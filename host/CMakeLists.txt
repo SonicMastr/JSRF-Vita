@@ -3,7 +3,7 @@ set(CMAKE_ASM_MASM_FLAGS "${CMAKE_ASM_MASM_FLAGS} /nologo /quiet")
 add_library(jsrf_host_core STATIC util/file.cpp xbe/xbe.cpp)
 target_include_directories(jsrf_host_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(jsrf_host_core PUBLIC cxx_std_20)
-target_link_libraries(jsrf_host_core PUBLIC xkrnl)
+target_link_libraries(jsrf_host_core PUBLIC xkrnl xapi)
 
 add_executable(jsrf main.cpp reserve.asm)
 target_link_libraries(jsrf PRIVATE jsrf_host_core)

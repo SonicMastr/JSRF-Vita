@@ -87,7 +87,7 @@ Exit codes:
 
 **What you'll see.** The log shows the XBE being identified, then a line counting what was patched. For example (the numbers move as M2 progresses):
 
-    patched 24 fs: sites; XDK: 0 registered, 187 trapped, 66 native; kernel: 24 implemented, 96 trapped
+    patched 24 fs: sites; XDK: 6 registered, 181 trapped, 66 native; kernel: 95 implemented, 25 trapped
 
 - *registered*: XDK functions replaced by our code;
 - *trapped*: functions that stop the game with a trap until they are implemented;
@@ -115,7 +115,7 @@ If the host crashes instead, the log contains a `CRASH` block with registers and
 | Path | Contents |
 |---|---|
 | `host/` | The Windows hybrid host: XBE loader, patching, traps, fake Xbox kernel structures, boot |
-| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel) |
+| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: stubs for input and memory units) |
 | `tools/` | The Ghidra export script and the symbol validator |
 | `symbols/` | Committed symbol exports from Ghidra, plus hand-written overrides and notes |
 | `tests/` | Unit and integration tests |
