@@ -22,7 +22,7 @@ DISPATCHER_HEADER* waitable_header(KernelState& k, void* body);
 // Whether a thread at `irql` may start a wait with this timeout. Sleeping at DISPATCH_LEVEL or above would keep the
 // dispatch lock (src/ke_irql.cpp) while asleep, so NT only allows a poll (timeout 0) there. Dispatcher::wait aborts
 // when this is false.
-bool wait_may_block(KIRQL irql, const LARGE_INTEGER* timeout);
+bool wait_allowed_at_irql(KIRQL irql, const LARGE_INTEGER* timeout);
 
 // Waits and signals for dispatcher objects (spec M2 §4.2). The guest-visible DISPATCHER_HEADER is the only state:
 // guest code may read SignalState directly, so it is always up to date.

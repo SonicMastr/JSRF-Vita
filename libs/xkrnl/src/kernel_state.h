@@ -71,8 +71,9 @@ KernelState* state_or_null();
 void log(LogLevel level, const char* format, ...);
 
 // Raise or lower `t`'s IRQL, taking or releasing the dispatch lock when crossing DISPATCH_LEVEL (src/ke_irql.cpp).
-// NT bugchecks on a "raise" that lowers or a "lower" that raises; so does the host (it aborts with a message),
-// because either would leave the dispatch lock taken or released the wrong number of times.
+// Checked NT builds bugcheck on a "raise" that lowers or a "lower" that raises (IRQL_NOT_GREATER_OR_EQUAL,
+// IRQL_NOT_LESS_OR_EQUAL). The host aborts with a message in every build, because either would leave the dispatch
+// lock taken or released the wrong number of times.
 KIRQL raise_irql(ThreadContext& t, KIRQL new_irql);
 void lower_irql(ThreadContext& t, KIRQL new_irql);
 // The rules above as predicates, so tests can check them without killing the test process.

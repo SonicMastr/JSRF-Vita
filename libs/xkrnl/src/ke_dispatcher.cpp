@@ -82,7 +82,7 @@ DISPATCHER_HEADER* waitable_header(KernelState& k, void* body) {
     return nullptr;
 }
 
-bool wait_may_block(KIRQL irql, const LARGE_INTEGER* timeout) {
+bool wait_allowed_at_irql(KIRQL irql, const LARGE_INTEGER* timeout) {
     const bool is_poll = timeout && timeout->QuadPart == 0;
     return irql < DISPATCH_LEVEL || is_poll;
 }
@@ -134,7 +134,7 @@ void Dispatcher::sleep_locked(ThreadContext& self, std::optional<uint64_t> timeo
 
 NTSTATUS Dispatcher::wait(ThreadContext& self, DISPATCHER_HEADER* const* objects, uint32_t count, WAIT_TYPE type,
                           bool alertable, KPROCESSOR_MODE wait_mode, const LARGE_INTEGER* timeout) {
-    if (!wait_may_block(self.kpcr[kpcr_off::Irql], timeout)) {
+    if (!wait_allowed_at_irql(self.kpcr[kpcr_off::Irql], timeout)) {
         std::fprintf(stderr, "xkrnl: a wait that can block was started at DISPATCH_LEVEL or above\n");
         std::abort();
     }

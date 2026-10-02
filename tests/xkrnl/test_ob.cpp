@@ -64,7 +64,7 @@ TEST_CASE("an object stays alive after its handle is closed while a reference re
     // Still usable through the pointer: signal it and wait on it.
     CHECK(KeSetEvent(static_cast<KEVENT*>(body), 0, FALSE) == 0);
     LARGE_INTEGER zero{0};
-    CHECK(KeWaitForSingleObject(body, 0, 0, FALSE, &zero) == STATUS_WAIT_0);
+    CHECK(KeWaitForSingleObject(body, 0, kKernelMode, FALSE, &zero) == STATUS_WAIT_0);
     ObfDereferenceObject(body);
     CHECK(k.pool.bytes_in_use() < pool_with_event);   // the last reference went: the memory was freed
 }

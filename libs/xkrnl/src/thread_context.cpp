@@ -86,7 +86,7 @@ ThreadContext& current_thread() {
     KernelState& k = state();
     ThreadContext* t = k.threads.adopt();
     if (!t) {
-        std::fprintf(stderr, "xkrnl: the kernel pool is full\n");
+        std::fprintf(stderr, "xkrnl: cannot create a thread context (pool full, TLS too large, or no condition variable)\n");
         std::abort();
     }
     // Not bind_current_thread(): that would install the fake KPCR over the host thread's own fs: slot.

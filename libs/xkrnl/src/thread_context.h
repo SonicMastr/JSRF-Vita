@@ -86,7 +86,7 @@ public:
     ThreadManager(KernelState& owner, LowPool& pool) : owner_(owner), pool_(pool) {}
     ~ThreadManager();
     // A context with its fake KPCR filled in (init_kpcr), a zeroed KTHREAD and a zeroed TLS area of tls_size
-    // bytes; nullptr if the pool is full or tls_size is above kMaxTlsSize.
+    // bytes; nullptr if the pool is full, tls_size is above kMaxTlsSize, or no condition variable can be created.
     // guest_thread = false (adopted host threads): the context gets no Xbox thread id (UniqueThread 0), so the ids
     // guest threads get stay the same on every run, whatever the service threads do.
     ThreadContext* create(uint32_t tls_size, bool guest_thread = true);

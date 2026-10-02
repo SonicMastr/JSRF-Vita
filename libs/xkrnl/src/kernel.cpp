@@ -159,7 +159,7 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
     detail::KernelState& k = *state_;
     detail::ThreadContext* t = k.threads.create(detail::xapi_tls_size(k.config.tls));
     if (!t) {
-        err = "the kernel pool is full";
+        err = "cannot create a thread context (pool full, TLS too large, or no condition variable)";
         return false;
     }
     detail::init_tls_like_xapi(*t, k.config.tls);

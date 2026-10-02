@@ -36,17 +36,17 @@ TEST_CASE("KeWaitForSingleObject: poll, relative timeout, and a signal from anot
     KernelFixture f;
     KEVENT e = make_event(SynchronizationEvent, false);
     LARGE_INTEGER zero{0};
-    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &zero) == STATUS_TIMEOUT);
+    CHECK(KeWaitForSingleObject(&e, 0, kKernelMode, FALSE, &zero) == STATUS_TIMEOUT);
     LARGE_INTEGER twenty_ms = relative_ms(20);
     const uint64_t before = xplat_monotonic_ns();
-    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &twenty_ms) == STATUS_TIMEOUT);
+    CHECK(KeWaitForSingleObject(&e, 0, kKernelMode, FALSE, &twenty_ms) == STATUS_TIMEOUT);
     CHECK(xplat_monotonic_ns() - before >= 19'000'000);
 
     std::thread setter([&] {
         xplat_sleep_ns(20'000'000);
         KeSetEvent(&e, 0, FALSE);
     });
-    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, nullptr) == STATUS_WAIT_0);   // null timeout: forever
+    CHECK(KeWaitForSingleObject(&e, 0, kKernelMode, FALSE, nullptr) == STATUS_WAIT_0);   // null timeout: forever
     setter.join();
     CHECK(e.Header.SignalState == 0);   // a synchronization event resets when it satisfies a wait
 }
@@ -55,7 +55,7 @@ TEST_CASE("an absolute timeout in the past returns at once") {
     KernelFixture f;
     KEVENT e = make_event(NotificationEvent, false);
     LARGE_INTEGER past{detail::system_time_100ns() - 10'000'000};   // one second ago
-    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &past) == STATUS_TIMEOUT);
+    CHECK(KeWaitForSingleObject(&e, 0, kKernelMode, FALSE, &past) == STATUS_TIMEOUT);
 }
 
 TEST_CASE("a notification event releases every waiter and stays signaled until cleared") {
@@ -79,7 +79,7 @@ TEST_CASE("a notification event releases every waiter and stays signaled until c
     LARGE_INTEGER zero{0};
     CHECK(NtWaitForSingleObject(h, FALSE, &zero) == STATUS_WAIT_0);    // still signaled
     CHECK(NtClearEvent(h) == STATUS_SUCCESS);
-    CHECK(NtWaitForSingleObjectEx(h, 1, FALSE, &zero) == STATUS_TIMEOUT);
+    CHECK(NtWaitForSingleObjectEx(h, kUserMode, FALSE, &zero) == STATUS_TIMEOUT);
     CHECK(NtClose(h) == STATUS_SUCCESS);
 }
 
@@ -108,14 +108,14 @@ TEST_CASE("NtWaitForMultipleObjectsEx: WaitAny returns the index, WaitAll needs 
     REQUIRE(NtCreateEvent(&b, nullptr, NotificationEvent, TRUE) == STATUS_SUCCESS);
     HANDLE both[2] = {a, b};
     LARGE_INTEGER zero{0};
-    CHECK(NtWaitForMultipleObjectsEx(2, both, WaitAny, 1, FALSE, &zero) == STATUS_WAIT_0 + 1);
-    CHECK(NtWaitForMultipleObjectsEx(2, both, WaitAll, 1, FALSE, &zero) == STATUS_TIMEOUT);
+    CHECK(NtWaitForMultipleObjectsEx(2, both, WaitAny, kUserMode, FALSE, &zero) == STATUS_WAIT_0 + 1);
+    CHECK(NtWaitForMultipleObjectsEx(2, both, WaitAll, kUserMode, FALSE, &zero) == STATUS_TIMEOUT);
     REQUIRE(NtSetEvent(a, nullptr) == STATUS_SUCCESS);
-    CHECK(NtWaitForMultipleObjectsEx(2, both, WaitAll, 1, FALSE, &zero) == STATUS_WAIT_0);
+    CHECK(NtWaitForMultipleObjectsEx(2, both, WaitAll, kUserMode, FALSE, &zero) == STATUS_WAIT_0);
     // MAXIMUM_WAIT_OBJECTS is 64; the count is checked before the array is read.
-    CHECK(NtWaitForMultipleObjectsEx(65, both, WaitAny, 1, FALSE, &zero) == STATUS_INVALID_PARAMETER);
+    CHECK(NtWaitForMultipleObjectsEx(65, both, WaitAny, kUserMode, FALSE, &zero) == STATUS_INVALID_PARAMETER);
     HANDLE bad[2] = {a, reinterpret_cast<HANDLE>(uintptr_t(0x7FF0))};
-    CHECK(NtWaitForMultipleObjectsEx(2, bad, WaitAny, 1, FALSE, &zero) == STATUS_INVALID_HANDLE);
+    CHECK(NtWaitForMultipleObjectsEx(2, bad, WaitAny, kUserMode, FALSE, &zero) == STATUS_INVALID_HANDLE);
     NtClose(a);
     NtClose(b);
 }
@@ -129,10 +129,10 @@ TEST_CASE("an alertable wait delivers queued user APCs and returns STATUS_USER_A
     KEVENT e = make_event(NotificationEvent, false);
     LARGE_INTEGER zero{0};
     g_apc_calls = 0;
-    CHECK(KeWaitForSingleObject(&e, 0, 1, FALSE, &zero) == STATUS_TIMEOUT);   // not alertable: the APC waits
+    CHECK(KeWaitForSingleObject(&e, 0, kUserMode, FALSE, &zero) == STATUS_TIMEOUT);   // not alertable: the APC waits
     CHECK(g_apc_calls == 0);
     LARGE_INTEGER one_second = relative_ms(1000);
-    CHECK(KeWaitForSingleObject(&e, 0, 1, TRUE, &one_second) == STATUS_USER_APC);
+    CHECK(KeWaitForSingleObject(&e, 0, kUserMode, TRUE, &one_second) == STATUS_USER_APC);
     CHECK(g_apc_calls == 1);
     CHECK(g_apc_context == &marker);
     CHECK(g_apc_iosb == &iosb);
@@ -148,7 +148,7 @@ TEST_CASE("an INFINITE relative interval (INT64_MIN, as XAPI's SleepEx builds it
         xplat_sleep_ns(20'000'000);
         KeSetEvent(&e, 0, FALSE);
     });
-    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &forever) == STATUS_WAIT_0);
+    CHECK(KeWaitForSingleObject(&e, 0, kKernelMode, FALSE, &forever) == STATUS_WAIT_0);
     setter.join();
 }
 
@@ -157,13 +157,17 @@ TEST_CASE("huge relative and absolute timeouts saturate to forever instead of wr
     KEVENT e = make_event(NotificationEvent, false);
     LARGE_INTEGER huge_relative{-(INT64_MAX / 2)};   // ~1.4e18 ticks: x100 overflows 64 bits
     LARGE_INTEGER huge_absolute{INT64_MAX};          // the year 30828
-    std::thread setter([&] {
-        xplat_sleep_ns(60'000'000);
-        KeSetEvent(&e, 0, FALSE);
-    });
-    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &huge_relative) == STATUS_WAIT_0);
-    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &huge_absolute) == STATUS_WAIT_0);   // notification: still signaled
-    setter.join();
+    // Each wait starts on an unsignaled event and is released by another thread once it is asleep, so the
+    // saturated deadline is really the one the wait used.
+    for (LARGE_INTEGER* timeout : {&huge_relative, &huge_absolute}) {
+        e.Header.SignalState = 0;
+        std::thread setter([&] {
+            xplat_sleep_ns(60'000'000);
+            KeSetEvent(&e, 0, FALSE);
+        });
+        CHECK(KeWaitForSingleObject(&e, 0, kKernelMode, FALSE, timeout) == STATUS_WAIT_0);
+        setter.join();
+    }
 }
 
 TEST_CASE("a future absolute timeout times out after about that long") {
@@ -171,7 +175,7 @@ TEST_CASE("a future absolute timeout times out after about that long") {
     KEVENT e = make_event(NotificationEvent, false);
     LARGE_INTEGER in_30_ms{detail::system_time_100ns() + 300'000};
     const uint64_t before = xplat_monotonic_ns();
-    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &in_30_ms) == STATUS_TIMEOUT);
+    CHECK(KeWaitForSingleObject(&e, 0, kKernelMode, FALSE, &in_30_ms) == STATUS_TIMEOUT);
     const uint64_t elapsed = xplat_monotonic_ns() - before;
     CHECK(elapsed >= 20'000'000);
     CHECK(elapsed < 2'000'000'000);
@@ -184,7 +188,7 @@ TEST_CASE("WaitAll consumes every synchronization event it waited for") {
     REQUIRE(NtCreateEvent(&b, nullptr, SynchronizationEvent, TRUE) == STATUS_SUCCESS);
     HANDLE both[2] = {a, b};
     LARGE_INTEGER zero{0};
-    CHECK(NtWaitForMultipleObjectsEx(2, both, WaitAll, 1, FALSE, &zero) == STATUS_WAIT_0);
+    CHECK(NtWaitForMultipleObjectsEx(2, both, WaitAll, kUserMode, FALSE, &zero) == STATUS_WAIT_0);
     CHECK(NtWaitForSingleObject(a, FALSE, &zero) == STATUS_TIMEOUT);   // both were reset by the wait
     CHECK(NtWaitForSingleObject(b, FALSE, &zero) == STATUS_TIMEOUT);
     NtClose(a);
@@ -202,10 +206,21 @@ TEST_CASE("an APC queued from another thread wakes an infinite alertable wait") 
         xplat_sleep_ns(30'000'000);
         detail::state().dispatcher.queue_user_apc(self, detail::UserApc{&record_apc, &marker, &iosb});
     });
-    // The 5 s limit only keeps a broken wake-up from hanging the test run; the APC arrives after 30 ms.
-    LARGE_INTEGER limit = relative_ms(5000);
-    CHECK(KeWaitForSingleObject(&e, 0, 1, TRUE, &limit) == STATUS_USER_APC);
+    // The wait has no timeout, so only queue_user_apc's wake-up can end it with STATUS_USER_APC. The watchdog just
+    // signals the event after 3 s, so a missing wake-up fails the checks below instead of hanging the test run.
+    std::atomic<bool> finished{false};
+    std::thread watchdog([&] {
+        for (int i = 0; i < 60 && !finished; ++i) xplat_sleep_ns(50'000'000);
+        if (!finished) KeSetEvent(&e, 0, FALSE);
+    });
+    const uint64_t before = xplat_monotonic_ns();
+    const NTSTATUS status = KeWaitForSingleObject(&e, 0, kUserMode, TRUE, nullptr);
+    const uint64_t elapsed = xplat_monotonic_ns() - before;
+    finished = true;
     queuer.join();
+    watchdog.join();
+    CHECK(status == STATUS_USER_APC);
+    CHECK(elapsed < 1'000'000'000);   // woken by the APC at ~30 ms, not by the watchdog
     CHECK(g_apc_calls == 1);
 }
 
@@ -218,26 +233,26 @@ TEST_CASE("user APCs are delivered only to alertable waits in user mode") {
     KEVENT e = make_event(NotificationEvent, false);
     LARGE_INTEGER zero{0};
     g_apc_calls = 0;
-    CHECK(KeWaitForSingleObject(&e, 0, /*KernelMode*/ 0, TRUE, &zero) == STATUS_TIMEOUT);
+    CHECK(KeWaitForSingleObject(&e, 0, kKernelMode, TRUE, &zero) == STATUS_TIMEOUT);
     CHECK(g_apc_calls == 0);
-    CHECK(KeWaitForSingleObject(&e, 0, /*UserMode*/ 1, TRUE, &zero) == STATUS_USER_APC);
+    CHECK(KeWaitForSingleObject(&e, 0, kUserMode, TRUE, &zero) == STATUS_USER_APC);
     CHECK(g_apc_calls == 1);
 }
 
 TEST_CASE("a wait that can block is refused at DISPATCH_LEVEL; a poll is fine") {
     // Sleeping at DISPATCH_LEVEL would keep the dispatch lock while asleep; NT forbids it. The kernel aborts on it,
-    // so the rule is tested as a predicate (detail::wait_may_block) plus the allowed poll through the real call.
+    // so the rule is tested as a predicate (detail::wait_allowed_at_irql) plus the allowed poll through the real call.
     LARGE_INTEGER zero{0};
     LARGE_INTEGER one_ms = relative_ms(1);
-    CHECK(detail::wait_may_block(PASSIVE_LEVEL, nullptr));
-    CHECK(detail::wait_may_block(APC_LEVEL, &one_ms));
-    CHECK_FALSE(detail::wait_may_block(DISPATCH_LEVEL, nullptr));
-    CHECK_FALSE(detail::wait_may_block(DISPATCH_LEVEL, &one_ms));
-    CHECK(detail::wait_may_block(DISPATCH_LEVEL, &zero));
+    CHECK(detail::wait_allowed_at_irql(PASSIVE_LEVEL, nullptr));
+    CHECK(detail::wait_allowed_at_irql(APC_LEVEL, &one_ms));
+    CHECK_FALSE(detail::wait_allowed_at_irql(DISPATCH_LEVEL, nullptr));
+    CHECK_FALSE(detail::wait_allowed_at_irql(DISPATCH_LEVEL, &one_ms));
+    CHECK(detail::wait_allowed_at_irql(DISPATCH_LEVEL, &zero));
 
     KernelFixture f;
     KEVENT e = make_event(NotificationEvent, false);
     REQUIRE(KfRaiseIrql(DISPATCH_LEVEL) == PASSIVE_LEVEL);
-    CHECK(KeWaitForSingleObject(&e, 0, 0, FALSE, &zero) == STATUS_TIMEOUT);
+    CHECK(KeWaitForSingleObject(&e, 0, kKernelMode, FALSE, &zero) == STATUS_TIMEOUT);
     KfLowerIrql(PASSIVE_LEVEL);
 }

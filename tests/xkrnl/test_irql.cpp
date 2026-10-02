@@ -37,7 +37,7 @@ TEST_CASE("only one thread at a time runs at DISPATCH_LEVEL (spec M2 §4.2)") {
     CHECK(other_got_there);
 }
 
-TEST_CASE("only raising to a higher IRQL and lowering to a lower one are valid (NT bugchecks otherwise)") {
+TEST_CASE("only raising to a higher IRQL and lowering to a lower one are valid (checked NT builds bugcheck otherwise)") {
     // The kernel aborts on an invalid change (like the lock-order check), which a test cannot survive, so the
     // rule is tested as a predicate; ke_irql.cpp applies it.
     CHECK(detail::is_valid_raise(PASSIVE_LEVEL, DISPATCH_LEVEL));
