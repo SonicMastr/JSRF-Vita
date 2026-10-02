@@ -33,9 +33,10 @@ void pass_start_gate(ThreadContext& t) {
     while (t.suspend_count > 0) k.dispatcher.sleep_locked(t);
     t.started = true;
     const bool apply = t.priority_pending;
+    const LONG increment = t.base_priority;   // copied under the lock: another thread may change it afterwards
     t.priority_pending = false;
     k.dispatcher.unlock();
-    if (apply) xplat_thread_set_priority(host_priority(t.base_priority));
+    if (apply) xplat_thread_set_priority(host_priority(increment));
 }
 
 // Host thread function of every thread PsCreateSystemThreadEx makes.
@@ -113,11 +114,16 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtens
         }
     }
     if (ThreadId) *ThreadId = reinterpret_cast<HANDLE>(uintptr_t(t->unique_id));
-    const unsigned id = t->unique_id;   // the thread may be gone before the log line below
+    const unsigned id = t->unique_id;   // the new thread may be gone before this function returns
+    // Logged before the host thread starts, so "created" always comes before the thread's own "exited" line.
+    detail::log(LogLevel::Info, "thread %u created: start 0x%08X, system routine 0x%08X%s", id,
+                unsigned(reinterpret_cast<uintptr_t>(StartRoutine)), unsigned(reinterpret_cast<uintptr_t>(SystemRoutine)),
+                CreateSuspended ? ", suspended" : "");
     k.exit.guest_thread_starting();
     xplat_thread* host_thread = xplat_thread_create(&detail::guest_thread_main, t,
                                                     std::max(KernelStackSize, detail::kMinStack), "xbox thread");
     if (!host_thread) {
+        detail::log(LogLevel::Error, "thread %u could not be started (host thread creation failed)", id);
         k.exit.guest_thread_start_failed();
         if (ThreadHandle) k.ob.close(*ThreadHandle);
         k.threads.destroy(t);
@@ -126,9 +132,6 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtens
     // Detached: the thread object is what tells the guest the thread ended, and the thread may end through
     // xplat_thread_exit, after which joining is not supported.
     xplat_thread_detach(host_thread);
-    detail::log(LogLevel::Info, "thread %u created: start 0x%08X, system routine 0x%08X%s", id,
-                unsigned(reinterpret_cast<uintptr_t>(StartRoutine)), unsigned(reinterpret_cast<uintptr_t>(SystemRoutine)),
-                CreateSuspended ? ", suspended" : "");
     return STATUS_SUCCESS;
 }
 

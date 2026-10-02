@@ -166,3 +166,109 @@ TEST_CASE("ThreadManager::find stops returning a thread once it has ended") {
     ObfDereferenceObject(body);
     NtClose(thread);
 }
+
+namespace {
+
+// A start routine for the tests below: reports what the thread saw at its start, then waits for the test to let it end.
+std::atomic<bool> g_started{false};
+std::atomic<bool> g_pending_seen{true};
+std::atomic<int> g_priority_seen{-1};
+HANDLE g_release_event = nullptr;
+
+void XBOXAPI report_start_then_wait(PVOID) {
+    detail::ThreadContext& self = detail::current_thread();
+    // Passing the start gate clears the pending flag after applying the priority to this host thread.
+    g_pending_seen = self.priority_pending;
+    g_priority_seen = int(KeQueryBasePriorityThread(self.kthread));
+    g_started = true;
+    NtWaitForSingleObject(g_release_event, FALSE, nullptr);
+}
+
+void wait_until(const std::atomic<bool>& flag) {
+    for (int i = 0; i < 5000 && !flag; ++i) xplat_sleep_ns(1'000'000);
+    REQUIRE(flag);
+}
+
+std::atomic<bool> g_slow_routine_done{false};
+
+void XBOXAPI slow_sleeping_routine(PVOID) {
+    xplat_sleep_ns(100'000'000);
+    g_slow_routine_done = true;
+}
+
+PVOID thread_body(HANDLE thread, KernelFixture& f) {
+    PVOID body = nullptr;
+    REQUIRE(ObReferenceObjectByHandle(thread, thread_type(f), &body) == STATUS_SUCCESS);
+    return body;
+}
+
+}  // namespace
+
+TEST_CASE("suspending a running thread, or the calling thread, returns STATUS_NOT_IMPLEMENTED") {
+    KernelFixture f;
+    g_started = false;
+    REQUIRE(NtCreateEvent(&g_release_event, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
+    HANDLE thread = nullptr;
+    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &report_start_then_wait, nullptr, FALSE, FALSE,
+                                   nullptr) == STATUS_SUCCESS);
+    wait_until(g_started);
+    ULONG previous = 99;
+    CHECK(NtSuspendThread(thread, &previous) == STATUS_NOT_IMPLEMENTED);
+    CHECK(previous == 99);   // untouched on failure
+    // NtResumeThread on a thread that is not suspended reports 0 and changes nothing.
+    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(previous == 0);
+    // The test's own (adopted) thread has no start gate either.
+    CHECK(NtSuspendThread(detail::current_thread_handle(), &previous) == STATUS_NOT_IMPLEMENTED);
+    NtSetEvent(g_release_event, nullptr);
+    LARGE_INTEGER five_seconds = relative_ms(5000);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    NtClose(thread);
+    NtClose(g_release_event);
+}
+
+TEST_CASE("a priority set on a suspended thread is applied when it starts") {
+    KernelFixture f;
+    g_started = false;
+    g_pending_seen = true;
+    g_priority_seen = -1;
+    REQUIRE(NtCreateEvent(&g_release_event, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
+    HANDLE thread = nullptr;
+    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &report_start_then_wait, nullptr, TRUE, FALSE,
+                                   nullptr) == STATUS_SUCCESS);
+    PVOID body = thread_body(thread, f);
+    CHECK(KeSetBasePriorityThread(body, 2) == 0);
+    {
+        detail::KernelState& k = detail::state();
+        k.dispatcher.lock();
+        const detail::ThreadContext* t = k.threads.find(body);
+        REQUIRE(t != nullptr);
+        CHECK(t->priority_pending);   // remembered for the start gate: only the thread itself can change its priority
+        k.dispatcher.unlock();
+    }
+    ULONG previous = 99;
+    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(previous == 1);
+    wait_until(g_started);
+    CHECK_FALSE(g_pending_seen);       // the thread applied it at its start gate
+    CHECK(g_priority_seen == 2);
+    NtSetEvent(g_release_event, nullptr);
+    ObfDereferenceObject(body);
+    LARGE_INTEGER five_seconds = relative_ms(5000);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    NtClose(thread);
+    NtClose(g_release_event);
+}
+
+TEST_CASE("destroying the kernel waits for guest threads that are still running") {
+    g_slow_routine_done = false;
+    {
+        KernelFixture f;
+        HANDLE thread = nullptr;
+        REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &slow_sleeping_routine, nullptr, FALSE, FALSE, nullptr) ==
+                STATUS_SUCCESS);
+        NtClose(thread);
+        f.kernel.reset();   // the thread is still sleeping in its routine, then goes through finish_guest_thread
+        CHECK(g_slow_routine_done);
+    }
+}

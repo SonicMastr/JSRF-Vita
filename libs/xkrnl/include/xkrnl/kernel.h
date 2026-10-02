@@ -85,8 +85,10 @@ const std::vector<Implementation>& implementations();
 class Kernel {
 public:
     Kernel(Config config, HostHooks hooks);
-    // Destroy a kernel only after wait_for_exit() has returned and no guest thread is still running: guest
-    // threads use the kernel's state (pool, thread contexts) until they end.
+    // Waits until every guest thread has finished its last access to the kernel, then destroys it: guest threads
+    // use the kernel's state (pool, thread contexts) until they end. A guest thread that never ends blocks the
+    // destructor, including a thread created suspended and never resumed (callers must resume or finish their
+    // threads). Call wait_for_exit() first when the guest should be given time to stop on its own.
     ~Kernel();
     Kernel(const Kernel&) = delete;
     Kernel& operator=(const Kernel&) = delete;

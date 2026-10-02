@@ -105,6 +105,7 @@ ThreadContext* ThreadManager::adopt() {
     ThreadContext* t = create(0, /*guest_thread=*/false);
     if (!t) return nullptr;
     t->adopted = true;
+    t->started = true;   // a host thread that is already running has no start gate
     std::lock_guard<std::mutex> guard(adopted_lock_);
     adopted_.push_back(t);
     return t;

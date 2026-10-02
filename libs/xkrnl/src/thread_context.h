@@ -63,7 +63,8 @@ struct ThreadContext {
     PVOID start_context = nullptr;
     PKSYSTEM_ROUTINE system_routine = nullptr;
     // CreateSuspended: the thread waits at its start gate while this is above 0 (ruling R5). This and `started`
-    // are guarded by the dispatcher lock.
+    // are guarded by the dispatcher lock. `started` means the thread is past its start gate and running; the entry
+    // thread and adopted host threads have no gate, so they are marked started when they are set up.
     ULONG suspend_count = 0;
     bool started = false;
     // KeSetBasePriorityThread's increment, kept here (ruling R5). `priority_pending`: set before the thread
@@ -116,7 +117,11 @@ public:
     // dispatcher lock held and keep the lock while using the result: finish_guest_thread() calls forget() under that
     // lock, so a context found this way cannot be freed before the lock is released.
     ThreadContext* find(const void* kthread) const;
-    // Makes find() stop returning `t`. Call with the dispatcher lock held, before destroy().
+    // Makes find() stop returning `t`. A context other threads can look up (a running guest thread) must be
+    // forgotten with the dispatcher lock held, in the same critical section that signals its thread object
+    // (finish_guest_thread), so no caller is still using it afterwards. destroy() calls it without that lock, which
+    // is safe for contexts nobody can find: ones never published (a create or start failure) and adopted ones
+    // (destroyed with the kernel, when no thread runs).
     void forget(const ThreadContext* t);
 
 private:

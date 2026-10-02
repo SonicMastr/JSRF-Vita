@@ -58,10 +58,21 @@ void ExitSignal::guest_thread_start_failed() {
 }
 
 void ExitSignal::guest_thread_exited() {
+    // Everything happens in one critical section: once the count reaches 0 a destroying Kernel may free this object
+    // (wait_until_no_guest_threads), so nothing may touch it after the unlock.
     xplat_mutex_lock(lock_);
-    const bool last = --live_threads_ == 0;
+    if (--live_threads_ == 0 && !requested_) {
+        requested_ = true;
+        reason_ = ExitReason::AllThreadsExited;
+    }
+    xplat_cond_broadcast(changed_);
     xplat_mutex_unlock(lock_);
-    if (last) request(ExitReason::AllThreadsExited);
+}
+
+void ExitSignal::wait_until_no_guest_threads() {
+    xplat_mutex_lock(lock_);
+    while (live_threads_ > 0) xplat_cond_wait(changed_, lock_);
+    xplat_mutex_unlock(lock_);
 }
 
 ExitReason ExitSignal::wait() {
@@ -144,6 +155,9 @@ Kernel::Kernel(Config config, HostHooks hooks)
     : state_(std::make_unique<detail::KernelState>(std::move(config), hooks)) {}
 
 Kernel::~Kernel() {
+    // Guest threads use the kernel's state until their last instruction in it (ExitSignal::guest_thread_exited), so
+    // wait for them before anything is torn down or made non-current (they still call state() and log()).
+    state_->exit.wait_until_no_guest_threads();
     detail::KernelState* self = state_.get();
     detail::g_current.compare_exchange_strong(self, nullptr);
 }
@@ -161,6 +175,7 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
     }
     detail::init_tls_like_xapi(*t, k.config.tls);
     t->host_entry = entry;
+    t->started = true;   // no start gate; set before the thread exists, so no lock is needed
     k.exit.guest_thread_starting();
     xplat_thread* host_thread =
         xplat_thread_create(&detail::entry_thread_main, t, std::max(stack_size, detail::kMinStack), "xbe entry");

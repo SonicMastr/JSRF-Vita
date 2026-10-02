@@ -30,7 +30,10 @@ public:
     // Counted before the host thread is started, so the count cannot reach zero while a thread is being created.
     void guest_thread_starting();
     void guest_thread_start_failed();   // undoes guest_thread_starting() without counting an exit
-    void guest_thread_exited();         // the last one requests AllThreadsExited
+    void guest_thread_exited();         // the last one requests AllThreadsExited; the thread's last kernel access
+    // Blocks until every counted guest thread has called guest_thread_exited(). Unlike wait(), usable any number of
+    // times and independent of exit requests. ~Kernel uses it.
+    void wait_until_no_guest_threads();
     ExitReason wait();
 
 private:
