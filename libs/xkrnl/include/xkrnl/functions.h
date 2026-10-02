@@ -323,8 +323,9 @@ void XBOXAPI XcSHAFinal(UCHAR* Context, UCHAR* Digest);
 // Checked in Ghidra (default.xbe), both stdcall with one pointer argument, the XBE_SECTION_HEADER of the section:
 //   XeLoadSection: FUN_0014B72B (0x0014B72B; RET 4) pushes its argument at 0x0014B730, calls [0x001C40C8] and, when
 //     the result is not negative, returns [section + 4] (VirtualAddress). A negative result goes to
-//     XapiSetLastNTError (0x00146457) and the function returns 0. Callers: XapiMapLetterToDirectory (0x0014AA1A) and
-//     xapi__FUN_0014A933, with the "$$XTINFO" / "$$XTIMAGE" / "$$XSIMAGE" sections.
+//     XapiSetLastNTError (0x00146457) and the function returns 0. Callers: XapiMapLetterToDirectory (0x0014AC4D, only
+//     for "$$XTINFO", which this XBE lacks) and xapi__FUN_0014A933 (load at 0x0014A9CC, unload at 0x0014A9F7), which
+//     XapiMapLetterToDirectory calls for "$$XTIMAGE" (0x0014ACFB) and "$$XSIMAGE" (0x0014AD1E).
 //   XeUnloadSection: FUN_0014B74C (0x0014B74C; RET 4) pushes its argument and calls [0x001C40CC]; negative results go
 //     to XapiSetLastNTError the same way.
 NTSTATUS XBOXAPI XeLoadSection(XBE_SECTION_HEADER* Section);

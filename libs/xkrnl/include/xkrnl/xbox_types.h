@@ -166,19 +166,27 @@ struct TIME_FIELDS {
     CSHORT Year, Month, Day, Hour, Minute, Second, Milliseconds, Weekday;
 };
 
-// XBE_SECTION_HEADER (XDK xbeimage.h): one entry of the XBE's section table, at 0x10348 + 0x38 * index in the guest
-// (Ghidra, default.xbe; spec M2 §3.2). XAPI's section handle (XGetSectionHandle) is a pointer to one of these. The
-// address fields are guest virtual addresses, kept as 32-bit integers so the layout is the same on any host.
+// XBE_SECTION_HEADER (the XDK's XBEIMAGE_SECTION in xbeimage.h; the plan names it XBE_SECTION_HEADER): one entry of the
+// XBE's section table, 0x38 bytes each, at 0x10348 + 0x38 * index in the guest (spec M2 §3.2). XAPI's section handle
+// (XGetSectionHandle) is a pointer to one of these. Ghidra, default.xbe: XGetSectionHandle (FUN_0014B6C4) reads the
+// count at [0x1011C] and the table pointer at [0x10120] (= 0x00010348), steps through it with `IMUL ESI,ESI,0x38` at
+// 0x0014B6E8 and `ADD EDI,0x38` at 0x0014B70C, and compares the section name read from +0x14 (0x0014B6EF). The file
+// bytes at 0x10348 show +0x18 = 0 and the head/tail USHORT pointers at +0x1C / +0x20; section n's tail pointer is
+// section n+1's head pointer. The address fields are guest virtual addresses, kept as 32-bit integers so the layout
+// (and the static_asserts below) are the same on any host.
 struct XBE_SECTION_HEADER {
-    ULONG SectionFlags;               // XBE_SECTION_* bits: writable 1, preload 2, executable 4
+    // Flag bits, as this XBE's sections use them (public XBE format notes): 0x01 writable, 0x02 preload (loaded before
+    // the entry point), 0x04 executable, 0x08 inserted file (the section holds a file such as $$XTIMAGE), 0x10 head
+    // page read-only, 0x20 tail page read-only.
+    ULONG SectionFlags;
     ULONG VirtualAddress;             // where the section is loaded
     ULONG VirtualSize;
     ULONG PointerToRawData;
     ULONG SizeOfRawData;
-    ULONG SectionNameAddress;         // VA of the NUL-terminated name
-    ULONG SectionReferenceCount;      // XeLoadSection / XeUnloadSection count; 0 = not loaded
-    ULONG HeadSharedPageReferenceCountAddress;   // VA of a USHORT: loads of the section's first (shared) page
-    ULONG TailSharedPageReferenceCountAddress;   // VA of a USHORT: loads of its last (shared) page
+    ULONG SectionNameAddress;         // +0x14: VA of the NUL-terminated name
+    ULONG SectionReferenceCount;      // +0x18: XeLoadSection / XeUnloadSection count; 0 = not loaded
+    ULONG HeadSharedPageReferenceCountAddress;   // +0x1C: VA of a USHORT: loads of the section's first (shared) page
+    ULONG TailSharedPageReferenceCountAddress;   // +0x20: VA of a USHORT: loads of its last (shared) page
     UCHAR SectionDigest[20];
 };
 
@@ -301,6 +309,15 @@ struct PARTITION_INFORMATION {
     BOOLEAN RewritePartition;
 };
 
+// No host pointers and only 32-bit members, so this is checked on every host (win-x64 too), not only under
+// XKRNL_XBOX_LAYOUT.
+static_assert(sizeof(XBE_SECTION_HEADER) == 0x38 && offsetof(XBE_SECTION_HEADER, VirtualAddress) == 4 &&
+                  offsetof(XBE_SECTION_HEADER, SectionNameAddress) == 0x14 &&
+                  offsetof(XBE_SECTION_HEADER, SectionReferenceCount) == 0x18 &&
+                  offsetof(XBE_SECTION_HEADER, HeadSharedPageReferenceCountAddress) == 0x1C &&
+                  offsetof(XBE_SECTION_HEADER, TailSharedPageReferenceCountAddress) == 0x20 &&
+                  offsetof(XBE_SECTION_HEADER, SectionDigest) == 0x24, "XBE_SECTION_HEADER");
+
 #if XKRNL_XBOX_LAYOUT
 static_assert(sizeof(LARGE_INTEGER) == 8 && alignof(LARGE_INTEGER) == 8, "LARGE_INTEGER");
 static_assert(sizeof(LIST_ENTRY) == 8, "LIST_ENTRY");
@@ -318,9 +335,6 @@ static_assert(sizeof(KTIMER) == 40 && offsetof(KTIMER, DueTime) == 0x10 && offse
 static_assert(sizeof(RTL_CRITICAL_SECTION) == 28 && offsetof(RTL_CRITICAL_SECTION, LockCount) == 0x10 &&
                   offsetof(RTL_CRITICAL_SECTION, RecursionCount) == 0x14 &&
                   offsetof(RTL_CRITICAL_SECTION, OwningThread) == 0x18, "RTL_CRITICAL_SECTION");
-static_assert(sizeof(XBE_SECTION_HEADER) == 0x38 && offsetof(XBE_SECTION_HEADER, VirtualAddress) == 4 &&
-                  offsetof(XBE_SECTION_HEADER, SectionReferenceCount) == 0x18 &&
-                  offsetof(XBE_SECTION_HEADER, SectionDigest) == 0x24, "XBE_SECTION_HEADER");
 static_assert(sizeof(TIME_FIELDS) == 16 && offsetof(TIME_FIELDS, Weekday) == 0x0E, "TIME_FIELDS");
 static_assert(sizeof(XBOX_HARDWARE_INFO) == 8 && offsetof(XBOX_HARDWARE_INFO, GpuRevision) == 4 &&
                   offsetof(XBOX_HARDWARE_INFO, McpRevision) == 5, "XBOX_HARDWARE_INFO");
