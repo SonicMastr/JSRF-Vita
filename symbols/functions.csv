@@ -4997,7 +4997,7 @@ address,size,name,section,origin
 0x0018D040,164,D3DDevice_Reset,D3D,xdk
 0x0018D0F0,1313,D3DDevice_SetRenderTarget,D3D,xdk
 0x0018D620,51,D3DDevice_GetBackBuffer,D3D,xdk
-0x0018D660,107,d3d8__FUN_0018D660,D3D,xdk
+0x0018D660,107,d3d__FUN_0018D660,D3D,xdk
 0x0018D6D0,231,FUN_0018d6d0,D3D,xdk
 0x0018D7C0,677,D3DDevice_CopyRects,D3D,xdk
 0x0018DA70,40,D3DDevice_GetDepthStencilSurface,D3D,xdk

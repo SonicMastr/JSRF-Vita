@@ -117,14 +117,14 @@ Spec §3, §7 item 1, M3a-D4, M3a-D7, risk M3a-R6; plan ruling P3. The facts com
 **Interfaces:**
 - Consumes: the Ghidra project (`default.xbe`), `tools/ghidra/ExportSymbols.java`, `tools/validate_symbols.py`.
 - Produces: `xdk.csv` rows whose `callconv` is `stdcall` (or `fastcall` for `D3DDevice_SetRenderState_Simple`) for all 142 replaced functions. Tasks 6–10 register them under these exact names:
-  - `d3d8__FUN_0018D660`: the raster-status function, renamed in this task;
+  - `d3d__FUN_0018D660`: the raster-status function, renamed in this task;
   - `dsound__FUN_0019E523`: the DSOUND internal init, renamed in this task;
   - every other function under its current `xdk.csv` name.
 
 - [ ] **Step 1: Rename the unnamed functions (spec §12.1 rule: library prefix plus the Ghidra name)**
 
 In Ghidra, rename:
-- `FUN_0018d660` → `d3d8__FUN_0018D660`;
+- `FUN_0018d660` → `d3d__FUN_0018D660`;
 - `FUN_0019e4bc` → `dsound__FUN_0019E4BC`;
 - `FUN_0019e4c1` → `dsound__FUN_0019E4C1`;
 - `FUN_0019e523` → `dsound__FUN_0019E523`.
@@ -2518,7 +2518,7 @@ TEST_CASE("the raster-status replacement and BlockUntilVerticalBlank follow the 
     D3dFixture f;
     create_jsrf_device();
     D3DRASTER_STATUS st{};
-    CHECK(d3d8__FUN_0018D660(&st) == kS_OK);
+    CHECK(d3d__FUN_0018D660(&st) == kS_OK);
     CHECK((st.InVBlank == 0 || st.InVBlank == 1));
     const uint64_t before = xkrnl::KeQueryInterruptTime();
     D3DDevice_BlockUntilVerticalBlank();
@@ -2587,7 +2587,7 @@ TEST_CASE("xd3d8::replacements lists every replacement with its exact function a
         {"D3DDevice_Swap", stdcall_row(&D3DDevice_Swap)},
         {"D3DDevice_SetVerticalBlankCallback", stdcall_row(&D3DDevice_SetVerticalBlankCallback)},
         {"D3DDevice_BlockUntilVerticalBlank", stdcall_row(&D3DDevice_BlockUntilVerticalBlank)},
-        {"d3d8__FUN_0018D660", stdcall_row(&d3d8__FUN_0018D660)},
+        {"d3d__FUN_0018D660", stdcall_row(&d3d__FUN_0018D660)},
     };
     const auto& table = replacements();
     CHECK(table.size() == expected.size());
@@ -3292,7 +3292,7 @@ void XBOXAPI D3DDevice_Clear(DWORD Count, const D3DRECT* pRects, DWORD Flags, D3
 DWORD XBOXAPI D3DDevice_Swap(DWORD Flags);                                                             // RET 4
 void XBOXAPI D3DDevice_SetVerticalBlankCallback(D3DVBLANKCALLBACK pCallback);                          // RET 4
 void XBOXAPI D3DDevice_BlockUntilVerticalBlank();                                                      // RET 0
-HRESULT XBOXAPI d3d8__FUN_0018D660(D3DRASTER_STATUS* pRasterStatus);   // GetRasterStatus-shaped, RET 4
+HRESULT XBOXAPI d3d__FUN_0018D660(D3DRASTER_STATUS* pRasterStatus);   // GetRasterStatus-shaped, RET 4
 
 }  // namespace xd3d8
 ```
@@ -3519,7 +3519,7 @@ void XBOXAPI D3DDevice_BlockUntilVerticalBlank() {
     detail::device().vblank.wait_for_next_field();
 }
 
-HRESULT XBOXAPI d3d8__FUN_0018D660(D3DRASTER_STATUS* pRasterStatus) {
+HRESULT XBOXAPI d3d__FUN_0018D660(D3DRASTER_STATUS* pRasterStatus) {
     const detail::Device& d = detail::device();
     *pRasterStatus = detail::raster_status_at(d.vblank.clock(), xkrnl::KeQueryInterruptTime());
     return kS_OK;
@@ -3561,7 +3561,7 @@ const std::vector<xkrnl::XdkReplacement>& replacements() {
         stdcall_row("D3DDevice_Swap", &D3DDevice_Swap),
         stdcall_row("D3DDevice_SetVerticalBlankCallback", &D3DDevice_SetVerticalBlankCallback),
         stdcall_row("D3DDevice_BlockUntilVerticalBlank", &D3DDevice_BlockUntilVerticalBlank),
-        stdcall_row("d3d8__FUN_0018D660", &d3d8__FUN_0018D660),
+        stdcall_row("d3d__FUN_0018D660", &d3d__FUN_0018D660),
     };
     return list;
 }

@@ -244,7 +244,7 @@ address,name,library,callconv,redirect,prologue
 0x0018D040,D3DDevice_Reset,D3D8,stdcall,yes,535556578B3DE0DC1900
 0x0018D0F0,D3DDevice_SetRenderTarget,D3D8,stdcall,yes,83EC3C5356
 0x0018D620,D3DDevice_GetBackBuffer,D3D8,stdcall,yes,8B44240483F8FF
-0x0018D660,d3d8__FUN_0018D660,D3D8,stdcall,yes,8B0DE0DC1900
+0x0018D660,d3d__FUN_0018D660,D3D8,stdcall,yes,8B0DE0DC1900
 0x0018D6D0,FUN_0018d6d0,D3D8,unknown,no,51568B35E0DC1900
 0x0018D7C0,D3DDevice_CopyRects,D3D8,stdcall,yes,81ECA0010000
 0x0018DA70,D3DDevice_GetDepthStencilSurface,D3D8,stdcall,yes,A1E0DC1900
