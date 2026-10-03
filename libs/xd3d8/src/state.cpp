@@ -211,24 +211,27 @@ void XBOXAPI D3DDevice_SetTexture(DWORD Stage, D3DBaseTexture* pTexture) {
         return;
     }
     D3DBaseTexture* old = s.textures[Stage];
-    if (pTexture == old) return;   // the format bits cannot change either: no dirty bit
+    // The original has no same-texture check; rebinding the same non-NULL texture changes nothing observable (its format
+    // bits match, so no dirty bit), so that case returns early. NULL never does: below it always sets -1 and ORs 0x4800.
+    if (pTexture && pTexture == old) return;
     // 0x0018DF10: the old texture loses D3D's reference first (and is destroyed if that was its last), then the new
     // one gains one.
     if (old) detail::drop_internal_ref(reinterpret_cast<D3DResource*>(old));
     s.textures[Stage] = pTexture;
     if (!pTexture) {
+        // 0x0018DF59-0x0018DF9B: device+0xC[Stage] = -1 and 0x4800, unconditionally (also NULL -> NULL).
         s.texture_format_bits[Stage] = 0xFFFFFFFFu;
         shadows().or_dirty(0x4800);
         return;
     }
     detail::add_internal_ref(reinterpret_cast<D3DResource*>(pTexture));
-    // 0x4000 only when Format & 0xF4 differs from the stage's last texture. The original ORs another 0x800 when no pixel
-    // shader is set (device+0x370 == 0); the game ORs that mask itself where it matters, and SetPixelShader (a later
-    // task) owns that state.
+    // 0x0018E02B-0x0018E07A: 0x4000 only when Format & 0xF4 differs from the stage's last texture, and then 0x800 as
+    // well when the OLD texture was NULL (the TEST EAX,EAX at 0x0018E04E is on the local saved at 0x0018DF2D, not on
+    // device+0x370).
     const DWORD format_bits = pTexture->Format & 0xF4;
     if (format_bits != s.texture_format_bits[Stage]) {
         s.texture_format_bits[Stage] = format_bits;
-        shadows().or_dirty(0x4000);
+        shadows().or_dirty(old ? 0x4000 : 0x4800);
     }
 }
 

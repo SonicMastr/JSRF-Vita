@@ -229,7 +229,7 @@ TEST_CASE("SetTexture holds internal references and GetTexture2 hands one out") 
     D3DDevice_CreateTexture(16, 16, 1, 0, 0x06, 0, &tex);
     D3DDevice_SetTexture(1, tex);
     CHECK(common_internal_refs(tex->Common) == 1);
-    CHECK(f.shadow(kDirty) == 0x4000);
+    CHECK(f.shadow(kDirty) == 0x4800);   // NULL -> texture: the format bits change and the old texture was NULL
     std::fill(f.d3d_globals.begin(), f.d3d_globals.end(), uint8_t(0));
     D3DDevice_SetTexture(1, tex);   // the same texture again: nothing changes
     CHECK(common_internal_refs(tex->Common) == 1);
@@ -244,6 +244,43 @@ TEST_CASE("SetTexture holds internal references and GetTexture2 hands one out") 
     std::fill(f.d3d_globals.begin(), f.d3d_globals.end(), uint8_t(0));
     D3DDevice_SetTexture(1, nullptr);   // drops the last reference: destroyed
     CHECK(f.shadow(kDirty) == 0x4800);
+}
+
+TEST_CASE("SetTexture's dirty bits follow 0x0018DF10: 0x4800 for NULL, 0x4000 on a format change, +0x800 from NULL") {
+    D3dFixture f;
+    create_jsrf_device();
+    auto clear_dirty = [&] { std::fill(f.d3d_globals.begin(), f.d3d_globals.end(), uint8_t(0)); };
+    D3DTexture* a = nullptr;
+    D3DTexture* b = nullptr;
+    D3DVolumeTexture* volume = nullptr;
+    D3DDevice_CreateTexture(16, 16, 1, 0, 0x06, 0, &a);
+    D3DDevice_CreateTexture(32, 32, 1, 0, 0x0B, 0, &b);   // another format code, same Format & 0xF4 (2D, not a cube)
+    D3DDevice_CreateVolumeTexture(8, 8, 4, 1, 0, 0x06, 0, &volume);   // dimension 3: different Format & 0xF4
+
+    // 0x0018DF53-0x0018DF9B: a NULL texture always sets the format bits to -1 and ORs 0x4800, even on a stage that is
+    // already NULL (the original has no early-out).
+    D3DDevice_SetTexture(0, nullptr);
+    CHECK(f.shadow(kDirty) == 0x4800);
+    clear_dirty();
+    D3DDevice_SetTexture(0, nullptr);
+    CHECK(f.shadow(kDirty) == 0x4800);
+
+    // 0x0018E03A-0x0018E06D: the 0x800 comes from the stage's OLD texture being NULL, not from device+0x370.
+    clear_dirty();
+    D3DDevice_SetTexture(0, a);   // NULL -> a
+    CHECK(f.shadow(kDirty) == 0x4800);
+    clear_dirty();
+    D3DDevice_SetTexture(0, b);   // a -> b, same Format & 0xF4
+    CHECK(f.shadow(kDirty) == 0);
+    clear_dirty();
+    D3DDevice_SetTexture(0, volume);   // b -> volume, different Format & 0xF4, old texture not NULL
+    CHECK(f.shadow(kDirty) == 0x4000);
+    clear_dirty();
+    D3DDevice_SetTexture(0, nullptr);
+    CHECK(f.shadow(kDirty) == 0x4800);
+    D3DResource_Release(a);
+    D3DResource_Release(b);
+    D3DResource_Release(volume);
 }
 
 TEST_CASE("SetStreamSource writes D3D_g_Stream and SetIndices writes the index pointer the game reads") {
