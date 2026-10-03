@@ -309,6 +309,29 @@ TEST_CASE("xplat virtual memory: reserve below 2 GB, commit, protect, query, rel
     if (q) xplat_vm_release(q);
 }
 
+// Regression for the M3a trap loop (docs/superpowers/notes/2026-10-02-m3a-trap-loop.md, row 1): the game reserves
+// thousands of small blocks below 2 GB (each takes a whole allocation-granularity slot). A first-fit search that
+// restarts at the bottom of the address space for every call walks every earlier block, so n calls cost n^2/2
+// VirtualQuery calls: 2400 reservations took 17 s of the first minute of the game and stalled its frames.
+TEST_CASE("xplat virtual memory: many small reservations below 2 GB stay fast") {
+    constexpr int kReservations = 3000;
+    const size_t page = xplat_vm_page_size();
+    std::vector<void*> blocks;
+    blocks.reserve(kReservations);
+    const uint64_t start = xplat_monotonic_ns();
+    for (int i = 0; i < kReservations; ++i) {
+        void* p = xplat_vm_reserve(nullptr, page, 1);
+        if (!p) break;
+        blocks.push_back(p);
+    }
+    const uint64_t elapsed_ms = (xplat_monotonic_ns() - start) / 1'000'000;
+    for (void* p : blocks) xplat_vm_release(p);
+    REQUIRE(blocks.size() == size_t(kReservations));
+    for (void* p : blocks) CHECK(uintptr_t(p) + page <= 0x80000000u);
+    // Linear search cost is a few milliseconds in total; the quadratic walk needs several seconds.
+    CHECK(elapsed_ms < 1000);
+}
+
 namespace {
 std::atomic<bool> g_before_exit{false};
 std::atomic<bool> g_after_exit{false};
