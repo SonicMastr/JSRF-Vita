@@ -2,17 +2,19 @@
 // A kernel with its service threads running (timers and DPCs drive the vblank source), xd3d8 wired to a frame queue
 // the test owns, and the device destroyed at the end so every test case starts without one.
 #include <rhi/rhi.h>
+#include <xplat/xplat.h>
 #include <xd3d8/xd3d8.h>
 
 #include "../xkrnl/kernel_fixture.h"
 #include "device.h"
-#include "timer_resolution.h"
 
 struct D3dFixture : KernelFixture {
-    TimerResolution1ms timer_resolution;   // before the kernel's service threads start sleeping on timers
     rhi::FrameQueue frames{2};
 
     explicit D3dFixture(xkrnl::HostHooks hooks = {}) : KernelFixture(hooks) {
+        // The same precise-timer request the host makes at startup: the unit-test binary has created hidden windows by
+        // now, and without it timed waits wake on the 15.6 ms tick (docs/superpowers/notes/2026-10-02-m3a-surface.md).
+        xplat_request_precise_timers();
         kernel->start_services();
         xd3d8::set_services(xd3d8::Services{&frames});
     }

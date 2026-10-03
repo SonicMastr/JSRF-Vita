@@ -56,6 +56,14 @@ void xplat_sleep_ns(uint64_t ns);
 /* Gives up the rest of the calling thread's time slice to another ready thread, if there is one. */
 void xplat_yield(void);
 
+/* Asks the OS to keep timed waits at 1 ms resolution for the rest of the process (Windows; a no-op elsewhere). Call it
+ * once at startup. SDL already requests 1 ms, but Windows 11 ignores that request for a process whose windows are
+ * all hidden, minimised or occluded, and every timed wait (xplat_cond_wait_timeout_ns, xplat_sleep_ns) then wakes
+ * on the 15.6 ms system tick; the vblank source and Swap would drop fields. This also opts the process out of that
+ * throttling (PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION). It cannot fail visibly: on a Windows without the
+ * throttling API the request is simply not needed. */
+void xplat_request_precise_timers(void);
+
 /* ---- Mutexes and condition variables ------------------------------------------------------------------- */
 
 typedef struct xplat_mutex xplat_mutex;

@@ -79,6 +79,9 @@ std::string utf8(const std::filesystem::path& p) {
 }  // namespace
 
 int boot(const Options& o, const void* reservation_start, const void* reservation_end) {
+    // Keep timed waits at 1 ms even when the window is hidden or minimised: Windows 11 otherwise ignores SDL's timer
+    // request and Swap's vblank waits wake up to 15.6 ms late (docs/superpowers/notes/2026-10-02-m3a-surface.md).
+    xplat_request_precise_timers();
     // Step 1: log init.
     std::string err;
     if (!log::init(o.log_file, err)) {
