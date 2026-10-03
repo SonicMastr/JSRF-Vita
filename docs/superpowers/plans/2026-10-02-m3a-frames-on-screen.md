@@ -52,7 +52,7 @@
 | P2 | `rhi::FrameQueue` lives in `rhi`. The host owns the instance and passes it to `xd3d8` through `xd3d8::Services`. | The queue is between `rhi`'s producer and consumer. `xd3d8` and the host both already depend on `rhi`. |
 | P3 | D3D8 functions the game calls that Task 1 classifies NATIVE-SAFE run natively through `redirect=no` rows in `symbols/redirect_overrides.csv`, each citing its Ghidra evidence. The same goes for the four XGRAPHC functions (spec M3a-D7). | This extends spec M3a-D4 the same way M2 did. Pure functions run as original code, which is more faithful than a reimplementation. The rule for NATIVE-SAFE is in Task 1. |
 | P4 | The window and the SDL GPU device are created on the main thread before the entry thread starts. | A GPU failure then refuses at startup (exit 1, spec §4.5) instead of after the game is running. |
-| P5 | The `frame <n>` pacing line is logged by the host's render loop. Its "game QPC drift" compares the QPC replacement's ticks with host time. | Spec §5.4 and criterion 3. Natively, RDTSC would show about 300% drift. The replacement shows about 0%. |
+| P5 | The `frame <n>` pacing line is logged by the host's render loop. Its "game QPC drift" samples the game's own `QueryPerformanceCounter` entry (XAPI `0x00145560`, called from the main thread after patching) at the start and end of each 600-frame interval and compares the ticks it returns, at the 733.33 MHz frequency, with host time. `FrameStats` takes the tick source as an injected function. | Spec §5.4 and criterion 3. The figure is a real measurement: about 0% with the replacement patched in, clearly wrong (several hundred percent) if the original RDTSC ran. Recomputing it from host time would be 0% whatever the game does. |
 
 ## File structure
 

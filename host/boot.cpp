@@ -241,6 +241,14 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // Step 10: crash handler (spec §6.5), installed once patching is done so it can symbolize guest code.
     runtime::install_crash_handler(&syms, o.log_file.parent_path() / "jsrf-crash.dmp");
 
+    // Looked up before the entry thread starts, so a missing row refuses the boot instead of leaving guest threads
+    // running; the call itself is made by the render loop (below).
+    const symbols::XdkSym* qpc_row = nullptr;
+    for (const symbols::XdkSym& x : syms.xdk())
+        if (x.name == "QueryPerformanceCounter") qpc_row = &x;
+    if (!qpc_row) return fail("symbols: xdk.csv has no QueryPerformanceCounter row");
+    const auto game_qpc = reinterpret_cast<int32_t(XBOXAPI*)(int64_t*)>(uintptr_t(qpc_row->address));
+
     // Step 11: the window and the GPU device, on this (the main) thread, before any guest code runs, so a machine
     // without a usable GPU is refused at startup (spec M3a §4.5, plan ruling P4). `window` and `backend` stay alive
     // until the process ends: boot() never returns from here, every way out below is a [[noreturn]] end_process*.
@@ -259,7 +267,16 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
 
     // Step 13: the render loop until the guest stops (spec M2 §3.1), the window is closed, --run-for elapses or the
     // renderer fails (spec M3a §4.5). Every way out ends the process with ExitProcess: guest threads may still run.
-    FrameStats stats;
+    // The pacing line's "game QPC drift" (spec M3a criterion 3, plan ruling P5) samples the game's own
+    // QueryPerformanceCounter, XAPI 0x00145560: stdcall, `BOOL QueryPerformanceCounter(LARGE_INTEGER*)`, `RET 4`
+    // (xapi/time.h). The patch step above has turned its first bytes into a JMP to our replacement; had the patch
+    // not been applied, this call would run the original RDTSC and the drift would show it. So the render loop, which
+    // starts only after patching, measures what the game's code sees. The address comes from the xdk.csv row.
+    FrameStats stats([game_qpc] {
+        int64_t ticks = 0;
+        game_qpc(&ticks);
+        return uint64_t(ticks);
+    });
     RenderLoopHooks hooks;
     hooks.pump_events = [] { return xplat_pump_events() == 1; };
     hooks.poll_exit = [&rt] { return rt.kernel().wait_for_exit_for(0); };

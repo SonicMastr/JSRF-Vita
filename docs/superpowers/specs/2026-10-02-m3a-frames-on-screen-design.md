@@ -298,7 +298,7 @@ The same procedure as M2-D6, on the way from `CreateDevice` to the title screen,
 - `rhi: SDL GPU device <driver>`: once, at startup.
 - `d3d: CreateDevice 640x480, 2 back buffers, interval ONE`.
 - `d3d: first <DrawVertices|DrawIndexedVertices|…> (prim <n>, <count>)`: once per kind.
-- `frame <n>: <fps> fps, game QPC drift <x>%`: every 600 frames, the measurement for criterion 3.
+- `frame <n>: <fps> fps, game QPC drift <x>%`: every 600 frames, the measurement for criterion 3. The drift samples the game's own `QueryPerformanceCounter` entry (XAPI `0x00145560`, which the patch step redirects to our replacement) at the start and end of the interval, and compares the ticks it returns, divided by 733,333,333, with the host's elapsed time. It is about 0% with the replacement in place and clearly wrong if the original RDTSC ran.
 - The namespace's existing open lines (`NtCreateFile "<object path>" -> "<host path>": <status>`) are criterion 1's marker, so no new line is needed.
 - `run-for elapsed` (§5.2).
 
