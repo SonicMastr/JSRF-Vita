@@ -1,0 +1,47 @@
+#pragma once
+// A kernel with its service threads running (timers and DPCs drive the vblank source), xd3d8 wired to a frame queue
+// the test owns, and the device destroyed at the end so every test case starts without one.
+#include <rhi/rhi.h>
+#include <xd3d8/xd3d8.h>
+
+#include "../xkrnl/kernel_fixture.h"
+#include "device.h"
+#include "timer_resolution.h"
+
+struct D3dFixture : KernelFixture {
+    TimerResolution1ms timer_resolution;   // before the kernel's service threads start sleeping on timers
+    rhi::FrameQueue frames{2};
+
+    explicit D3dFixture(xkrnl::HostHooks hooks = {}) : KernelFixture(hooks) {
+        kernel->start_services();
+        xd3d8::set_services(xd3d8::Services{&frames});
+    }
+    ~D3dFixture() {
+        // Before the kernel goes: the device's vblank timer lives in the kernel's timer queue.
+        xd3d8::detail::destroy_device();
+        xd3d8::set_services(xd3d8::Services{});
+    }
+};
+
+// The present parameters JSRF builds in FUN_00156AB0 (notes §B), the boot configuration.
+inline xd3d8::D3DPRESENT_PARAMETERS jsrf_present_parameters() {
+    xd3d8::D3DPRESENT_PARAMETERS p{};
+    p.BackBufferWidth = 640;
+    p.BackBufferHeight = 480;
+    p.BackBufferFormat = 0x11;              // D3DFMT_LIN_R5G6B5
+    p.BackBufferCount = 2;
+    p.MultiSampleType = 0x11;               // D3DMULTISAMPLE_NONE
+    p.SwapEffect = 3;
+    p.EnableAutoDepthStencil = 1;
+    p.AutoDepthStencilFormat = 0x2E;        // D3DFMT_LIN_D24S8
+    p.FullScreen_PresentationInterval = 1;  // D3DPRESENT_INTERVAL_ONE
+    return p;
+}
+
+// Calls Direct3D_CreateDevice the way 0x00156D14 does: (0, HAL, focus window 0, 0x40, &params, &device).
+inline void create_jsrf_device() {
+    xd3d8::D3DPRESENT_PARAMETERS p = jsrf_present_parameters();
+    void* device = nullptr;
+    REQUIRE(xd3d8::Direct3D_CreateDevice(0, 1, 0, 0x40, &p, &device) == xd3d8::kS_OK);
+    REQUIRE(device != nullptr);
+}

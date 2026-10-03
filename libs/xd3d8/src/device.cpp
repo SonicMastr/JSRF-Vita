@@ -1,0 +1,153 @@
+#include "device.h"
+
+#include <xkrnl/functions.h>
+#include <xkrnl/log.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <new>
+
+#include "guest_ptr.h"
+#include "surfaces.h"
+#include "xd3d8/xd3d8.h"
+
+namespace xd3d8 {
+namespace detail {
+namespace {
+
+Device g_device;
+bool g_created = false;
+
+}  // namespace
+
+Device* current_device() {
+    return g_created ? &g_device : nullptr;
+}
+
+Device& device() {
+    if (!g_created) {
+        std::fprintf(stderr, "xd3d8: a D3D device function was called before Direct3D_CreateDevice\n");
+        std::abort();
+    }
+    return g_device;
+}
+
+void destroy_device() {
+    if (!g_created) return;
+    g_device.vblank.stop();
+    for (D3DSurface* s : {g_device.front, g_device.back[0], g_device.back[1], g_device.depth}) {
+        if (s) destroy_resource(reinterpret_cast<D3DResource*>(s));
+    }
+    if (g_device.token) xkrnl::ExFreePool(g_device.token);
+    // Reconstructed in place: VblankSource holds atomics and a KTIMER, so Device cannot be assigned.
+    g_device.~Device();
+    new (&g_device) Device();
+    g_created = false;
+}
+
+// CreateDevice needs the global before it is "created"; this is the one place that touches it directly.
+Device& device_storage() {
+    return g_device;
+}
+void mark_device_created() {
+    g_created = true;
+}
+
+}  // namespace detail
+
+using detail::Device;
+
+HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, D3DPRESENT_PARAMETERS* p, void** ppDevice) {
+    if (!p || !ppDevice || p->BackBufferCount < 1 || p->BackBufferCount > 2) return kInvalidCall;
+    if (detail::current_device()) {
+        xkrnl::warn_once("Direct3D_CreateDevice", 0, "called twice; the existing device is returned");
+        *ppDevice = detail::device().token;
+        return kS_OK;
+    }
+    Device& d = detail::device_storage();   // not device(): it does not exist yet
+    d.params = *p;
+    const UINT w = p->BackBufferWidth, h = p->BackBufferHeight;
+    // Three colour surfaces: the front buffer and two back buffers (GetBackBuffer -1, 0 and 1, notes §1 row
+    // 0x0018D620). Each carries one internal reference, so the game's GetBackBuffer + Release never frees it.
+    d.front = detail::create_linear_surface(w, h, p->BackBufferFormat, kCommonInternalRefOne);
+    d.back[0] = detail::create_linear_surface(w, h, p->BackBufferFormat, kCommonInternalRefOne);
+    d.back[1] = detail::create_linear_surface(w, h, p->BackBufferFormat, kCommonInternalRefOne);
+    if (p->EnableAutoDepthStencil)
+        d.depth = detail::create_linear_surface(w, h, p->AutoDepthStencilFormat, kCommonInternalRefOne);
+    d.render_target = d.back[0];
+    d.depth_target = d.depth;
+    d.token = xkrnl::ExAllocatePool(16);
+    d.refcount = 1;
+    detail::mark_device_created();
+    d.vblank.start();
+    xkrnl::log(xkrnl::LogLevel::Info, "d3d: CreateDevice %ux%u, %u back buffers, interval %s", w, h,
+               p->BackBufferCount, p->FullScreen_PresentationInterval == kPresentIntervalOne ? "ONE" : "IMMEDIATE");
+    *ppDevice = d.token;
+    return kS_OK;
+}
+
+DWORD XBOXAPI D3DDevice_AddRef() {
+    return ++detail::device().refcount;
+}
+
+DWORD XBOXAPI D3DDevice_Release() {
+    // The Xbox device is never really destroyed while the game runs; the game's teardown loop (0x00155020) only needs
+    // the count to reach 0 and stay there.
+    Device& d = detail::device();
+    if (d.refcount > 0) --d.refcount;
+    return d.refcount;
+}
+
+HRESULT XBOXAPI D3DDevice_Reset(D3DPRESENT_PARAMETERS* p) {
+    // Plan ruling P6: only a reset that changes nothing is supported; the boot path never calls Reset.
+    const D3DPRESENT_PARAMETERS& cur = detail::device().params;
+    if (p && p->BackBufferWidth == cur.BackBufferWidth && p->BackBufferHeight == cur.BackBufferHeight &&
+        p->BackBufferFormat == cur.BackBufferFormat && p->BackBufferCount == cur.BackBufferCount)
+        return kS_OK;
+    xkrnl::warn_once("D3DDevice_Reset", p ? p->BackBufferWidth : 0, "a reset that changes the buffers is not supported");
+    return kInvalidCall;
+}
+
+HRESULT XBOXAPI D3DDevice_GetBackBuffer(INT BackBuffer, DWORD, D3DSurface** pp) {
+    Device& d = detail::device();
+    D3DSurface* s = BackBuffer == -1 ? d.front : BackBuffer == 0 ? d.back[0] : d.back[1];
+    s->Common += 1;   // AddRef: the low 16 bits are the game's references (notes §C)
+    *pp = s;
+    return kS_OK;
+}
+
+HRESULT XBOXAPI D3DDevice_GetDepthStencilSurface(D3DSurface** pp) {
+    Device& d = detail::device();
+    if (!d.depth_target) {
+        *pp = nullptr;
+        return kNotFound;
+    }
+    d.depth_target->Common += 1;
+    *pp = d.depth_target;
+    return kS_OK;
+}
+
+DWORD XBOXAPI D3DResource_Release(D3DResource* r) {
+    // D3DResource_Release (0x00192990): the last game reference releases a surface level's parent texture, and destroys
+    // the resource unless D3D still holds internal references. One deviation: releasing at a count of 0 would borrow
+    // into the type bits in the original; here it warns and changes nothing.
+    const DWORD common = r->Common;
+    if (common_refcount(common) == 0) {
+        xkrnl::warn_once("D3DResource_Release", common, "released a resource with no references; ignored");
+        return 0;
+    }
+    if (common_refcount(common) == 1) {
+        if (common_type(common) == kCommonTypeSurface) {
+            auto* surface = reinterpret_cast<D3DSurface*>(r);
+            if (surface->Parent) D3DResource_Release(detail::guest_ptr<D3DResource>(surface->Parent));
+        }
+        if ((r->Common & kCommonInternalRefMask) == 0) {
+            detail::destroy_resource(r);
+            return 0;
+        }
+    }
+    r->Common -= 1;
+    return common_refcount(r->Common);
+}
+
+}  // namespace xd3d8

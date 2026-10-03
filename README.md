@@ -95,7 +95,7 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
 - the XBE being identified;
 - the patch counts line:
 
-      patched 24 fs: sites; XDK: 7 registered, 163 trapped, 65 native; kernel: 99 implemented, 21 trapped
+      patched 24 fs: sites; XDK: 19 registered, 151 trapped, 65 native; kernel: 99 implemented, 21 trapped
 
   *Registered*: XDK functions replaced by our code. *Trapped*: functions that stop the game with a trap until they are implemented. *Native*: original XAPI functions that run unmodified. *Kernel ... implemented*: kernel functions and variables we provide. The numbers move as the project progresses;
 - the GPU device, created before any game code runs:
@@ -105,11 +105,15 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
   The driver name is `direct3d12` or `vulkan`. If no GPU device can be created the host logs why and exits with 1. Once the game presents frames, the log also gets `frame <n>: <fps> fps, game QPC drift <x>%` every 600 frames. The drift is measured by calling the game's own `QueryPerformanceCounter` (at the start and end of the interval) and comparing the time it reports with host time: about 0% when our replacement is in place;
 - the entry point being called, the game's main thread being created, and the entry thread ending. These lines come from the entry thread. The game's main thread (the next bullet) starts at the same time, so its lines can come before the entry thread's last two;
 - XAPI's startup mapping the drives, on the game's main thread. Opens print the Xbox path, the host path and the status (`NtOpenFile` / `NtCreateFile`), and links print the link, its target and the status (`IoCreateSymbolicLink`). It opens the hard disk's partition 1 (`hdd\`), links `D:` (`IoCreateSymbolicLink "\??\D:" -> "\Device\CdRom0"`), creates the title's `TDATA` and `UDATA` folders and their `5345000a` subfolders under `hdd\` and links `T:` and `U:` to the `5345000a` folders. In `UDATA\5345000a` it creates `TitleMeta.xbx`, `TitleImage.xbx` and `SaveImage.xbx`. Then it opens `partition0` and reads the cache-partition table (`NtReadFile "\Device\Harddisk0\Partition0": first read ...`). On a first run with a fresh `--userdata` it formats cache partition 5 (`format \Device\Harddisk0\Partition5: emptied ...`); later runs with the same `--userdata` skip the format. Last it links `Z:` (the utility drive) to that partition. No file under `D:\Media` is read yet: the game opens its first one only after `Direct3D_CreateDevice`;
+- the device being created, by our Direct3D replacement (`xd3d8`), with the game's present parameters (the vblank source starts here: a 59.94 Hz clock whose timer runs the game's vblank callback, and `Swap` waits for it):
+
+      d3d: CreateDevice 640x480, 2 back buffers, interval ONE
+
 - this line, after which the process exits with code `0x7A`:
 
-      TRAP xdk Direct3D_CreateDevice (0x0018E460) called from 0x00156D19 [FUN_00156ab0+0x269]
+      TRAP xdk D3DDevice_SetRenderState_ZEnable (0x0018F6C0) called from 0x001564C8 [FUN_001564b0+0x18]
 
-Each trap line names the missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt`; it is the end of M2, and the next implementation step (M3, the Direct3D library) starts from there.
+Each trap line names the missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt`; it moves as the Direct3D library (`xd3d8`, milestone M3a) grows, one trapped function at a time.
 
 If the host crashes instead, the log contains a `CRASH` block with registers and a symbolized stack, and `jsrf-crash.dmp` is written next to the log.
 
@@ -130,7 +134,7 @@ If the host crashes instead, the log contains a `CRASH` block with registers and
 | Path | Contents |
 |---|---|
 | `host/` | The Windows hybrid host: XBE loader, patching, traps, fake Xbox kernel structures, boot |
-| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: stubs for input and memory units), `rhi` (the render interface: frame lists, the frame queue, the null and SDL GPU backends) |
+| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: stubs for input and memory units), `rhi` (the render interface: frame lists, the frame queue, the null and SDL GPU backends), `xd3d8` (Xbox Direct3D 8 replacements: the device, Clear/Swap into rhi frames, the 59.94 Hz vblank source) |
 | `tools/` | The Ghidra export script and the symbol validator |
 | `symbols/` | Committed symbol exports from Ghidra, plus hand-written overrides and notes |
 | `tests/` | Unit and integration tests |

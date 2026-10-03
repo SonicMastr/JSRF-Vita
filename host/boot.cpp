@@ -31,6 +31,7 @@
 #include <rhi/rhi.h>
 #include <xapi/time.h>
 #include <xapi/xpp.h>
+#include <xd3d8/xd3d8.h>
 #include <xkrnl/kernel.h>
 #include <xplat/xplat.h>
 
@@ -187,6 +188,12 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     }
     // QueryPerformanceCounter runs on host time (spec M3a-D6); QueryPerformanceFrequency stays native.
     for (const xkrnl::XdkReplacement& r : xapi::time_replacements()) {
+        if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
+    }
+
+    // Direct3D (spec M3a §4.3). Swap hands frames to the main thread's render loop through the runtime's queue.
+    xd3d8::set_services(xd3d8::Services{&rt.frames()});
+    for (const xkrnl::XdkReplacement& r : xd3d8::replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
 
