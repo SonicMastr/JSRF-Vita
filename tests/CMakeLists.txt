@@ -29,7 +29,7 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src
 target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp)
 target_link_libraries(jsrf_tests PRIVATE xapi)
 
-target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp)
+target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp)
 target_link_libraries(jsrf_tests PRIVATE rhi)
 
 if(JSRF_BUILD_HOST)
@@ -41,7 +41,7 @@ if(JSRF_BUILD_HOST)
   target_sources(jsrf_tests PRIVATE host/test_trap.cpp)
   target_sources(jsrf_tests PRIVATE host/test_fs_rewrite.cpp)
   target_sources(jsrf_tests PRIVATE host/test_kernel_fs.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_log_cli.cpp host/test_crash.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_log_cli.cpp host/test_render_loop.cpp host/test_frame_stats.cpp host/test_crash.cpp)
   target_sources(jsrf_tests PRIVATE host/test_loader.cpp)
   target_sources(jsrf_tests PRIVATE host/test_patching.cpp host/test_host_runtime.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe_header.cpp)

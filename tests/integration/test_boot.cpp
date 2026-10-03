@@ -89,12 +89,14 @@ TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs")
         fs::remove_all(userdata, ec);
         CHECK_MESSAGE(!ec, "cannot remove ", userdata.string(), ": ", ec.message());
         const DWORD code = run(L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
-                               L"\" --userdata \"" + userdata.wstring() + L"\" --log \"" + log.wstring() + L"\"");
+                               L"\" --hidden-window --userdata \"" + userdata.wstring() + L"\" --log \"" + log.wstring() + L"\"");
         const std::string text = read_all(log);
         const std::string line = first_trap_line(text);
         INFO("run ", i, ", exit code ", code, ", log:\n", text);
         CHECK(text.find("CRASH") == std::string::npos);
         CHECK(code == 0x7A);
+        // The window and GPU device come up before the entry thread starts (spec M3a §4.5, plan ruling P4).
+        CHECK(text.find("rhi: SDL GPU device ") != std::string::npos);
         REQUIRE_MESSAGE(!expected.empty(), "tests/golden/boot_frontier.txt is missing; first trap line was: ", line);
         CHECK(line == expected);
         // Exit criterion 2 (as amended in spec M2 section 1). XAPI's startup maps D: to the disc device (which resolves
@@ -150,7 +152,7 @@ TEST_CASE("boot: jsrf.exe refuses to run when a patch site does not match symbol
 
     fs::remove(log, ec);
     const DWORD code = run(L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
-                           L"\" --symbols \"" + symbols_copy.wstring() + L"\" --log \"" + log.wstring() + L"\"");
+                           L"\" --hidden-window --symbols \"" + symbols_copy.wstring() + L"\" --log \"" + log.wstring() + L"\"");
     const std::string text = read_all(log);
     INFO("exit code ", code, ", log:\n", text);
     CHECK(code == 1);
@@ -177,7 +179,7 @@ TEST_CASE("boot: jsrf.exe refuses a --data folder that does not exist") {
     fs::remove_all(missing, ec);
     fs::remove(log, ec);
     const DWORD code = run(L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + (missing / "default.xbe").wstring() +
-                           L"\" --data \"" + missing.wstring() + L"\" --log \"" + log.wstring() + L"\"");
+                           L"\" --hidden-window --data \"" + missing.wstring() + L"\" --log \"" + log.wstring() + L"\"");
     const std::string text = read_all(log);
     INFO("exit code ", code, ", log:\n", text);
     CHECK(code == 1);

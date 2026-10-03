@@ -2,19 +2,26 @@
 
 #include <windows.h>
 
+#include <string>
+
 #include "log.h"
 
 namespace host::runtime {
 
-void end_process_after_guest_stop(xkrnl::ExitReason reason) {
-    log::write(log::Level::Info, "guest stopped: %s", xkrnl::describe(reason));
+void end_process(unsigned code, const char* line) {
+    log::write(log::Level::Info, "%s", line);
     log::flush();
     // ExitProcess, not "return from main()", for the same reason the trap path uses it (host/boot.cpp on_trap). A
     // normal return runs the CRT's exit(): static destructors, then every open stdio stream is closed, including the
     // log's. That happens while the guest's other threads are still running: HalInitiateShutdown returns to its
     // caller and HalReturnToFirmware parks only the calling thread. A thread that logged then would write through a
     // closed FILE*. ExitProcess skips the CRT shutdown and terminates the other threads (the log was flushed above).
-    ExitProcess(0);
+    ExitProcess(code);
+}
+
+void end_process_after_guest_stop(xkrnl::ExitReason reason) {
+    const std::string line = std::string("guest stopped: ") + xkrnl::describe(reason);
+    end_process(0, line.c_str());
 }
 
 }  // namespace host::runtime

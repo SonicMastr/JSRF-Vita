@@ -74,6 +74,8 @@ To work in an IDE (Visual Studio 2022 or CLion), open the repository folder dire
 | `--userdata <dir>` | Writable Xbox drives, created on first use: `hdd\` is the hard disk's partition 1 (saves), `cache\3` to `cache\5` are the cache partitions, and `partition0.bin` is the whole-disk image where the game keeps its cache-partition table. Delete the folder, or at least `partition0.bin`, to make the game set up (format) its cache partition again. | `userdata\` next to `jsrf.exe` |
 | `--log <file>` | Log file. Lines are also printed to the console. | `jsrf.log` next to `jsrf.exe` |
 | `--symbols <dir>` | Symbol tables exported from Ghidra | `symbols\` next to `jsrf.exe` |
+| `--hidden-window` | Create the 640×480 window hidden (the integration tests use this, so they open nothing on screen) | window shown |
+| `--run-for <seconds>` | End the process after this many seconds of boot (1 to 86400), with exit code 0 and the log line `run-for elapsed` | run until the guest stops or the window is closed |
 | `--check-layout` | Only verify that the XBE address range is reserved correctly, then exit | none |
 
 Exit codes:
@@ -81,9 +83,11 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | `0` | The guest stopped: it asked to reboot, return to the dashboard or shut down, or every guest thread exited (see below). Also `--check-layout` when the layout is fine |
-| `1` | Refused to start; the log says why (for example a wrong XBE, a `--data` folder that doesn't exist, or symbol data that doesn't match it) |
+| `1` | Refused to start; the log says why (for example a wrong XBE, a `--data` folder that doesn't exist, symbol data that doesn't match it, or no usable GPU: the host needs Direct3D 12 or Vulkan). Also a renderer failure while running (`rhi: ...`) |
 | `2` | Bad command line |
 | `0x7A` (122) | Stopped at a trap: the game called something not implemented yet |
+
+`jsrf.exe` opens a 640×480 window (title `JSRF`) and runs the render loop on the main thread while the game boots on its own threads. Closing the window ends the program with exit code 0 (log line `window closed`). Ctrl+C in the console ends it the same way, because SDL turns it into a quit event. Nothing is drawn yet; the window stays black until the game presents a frame (milestone M3a).
 
 When the guest stops — it asks to reboot, return to the dashboard or shut down (`HalReturnToFirmware` / `HalInitiateShutdown`), or its last thread exits — `jsrf.exe` logs `guest stopped: <reason>`, flushes the log and exits with 0 straight away (`ExitProcess`), even if other guest threads are still running.
 
@@ -94,6 +98,11 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
       patched 24 fs: sites; XDK: 7 registered, 163 trapped, 65 native; kernel: 99 implemented, 21 trapped
 
   *Registered*: XDK functions replaced by our code. *Trapped*: functions that stop the game with a trap until they are implemented. *Native*: original XAPI functions that run unmodified. *Kernel ... implemented*: kernel functions and variables we provide. The numbers move as the project progresses;
+- the GPU device, created before any game code runs:
+
+      rhi: SDL GPU device direct3d12
+
+  The driver name is `direct3d12` or `vulkan`. If no GPU device can be created the host logs why and exits with 1. Once the game presents frames, the log also gets `frame <n>: <fps> fps, game QPC drift <x>%` every 600 frames;
 - the entry point being called, the game's main thread being created, and the entry thread ending. These lines come from the entry thread. The game's main thread (the next bullet) starts at the same time, so its lines can come before the entry thread's last two;
 - XAPI's startup mapping the drives, on the game's main thread. Opens print the Xbox path, the host path and the status (`NtOpenFile` / `NtCreateFile`), and links print the link, its target and the status (`IoCreateSymbolicLink`). It opens the hard disk's partition 1 (`hdd\`), links `D:` (`IoCreateSymbolicLink "\??\D:" -> "\Device\CdRom0"`), creates the title's `TDATA` and `UDATA` folders and their `5345000a` subfolders under `hdd\` and links `T:` and `U:` to the `5345000a` folders. In `UDATA\5345000a` it creates `TitleMeta.xbx`, `TitleImage.xbx` and `SaveImage.xbx`. Then it opens `partition0` and reads the cache-partition table (`NtReadFile "\Device\Harddisk0\Partition0": first read ...`). On a first run with a fresh `--userdata` it formats cache partition 5 (`format \Device\Harddisk0\Partition5: emptied ...`); later runs with the same `--userdata` skip the format. Last it links `Z:` (the utility drive) to that partition. No file under `D:\Media` is read yet: the game opens its first one only after `Direct3D_CreateDevice`;
 - this line, after which the process exits with code `0x7A`:
@@ -114,14 +123,14 @@ If the host crashes instead, the log contains a `CRASH` block with registers and
 | `validate_symbols` | The committed `symbols/*.csv` match their format and the verified binary facts |
 | `layout_check` | `jsrf.exe` really owns VA `0x11000`–`0x288620` |
 | `header_overwrite` | A process linked like `jsrf.exe` turns its own PE header page into the XBE/PE hybrid header (XBE header bytes plus `"MZ"`, `e_lfanew` and a copy of the NT headers) and checks that SEH, minidumps, TLS and module queries still work (spec M2-D3) |
-| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, and checks that each run stops at the frontier trap in `tests/golden/boot_frontier.txt` with exactly one `TRAP` line, no `CRASH` and exit code 122, and that the `D:`, `T:`, `U:` and `Z:` links were created; it also checks that the host refuses a corrupted patch table, that it refuses a `--data` folder that doesn't exist (no game files needed), that a crash on a guest thread reaches the crash filter, and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
+| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, and checks that each run stops at the frontier trap in `tests/golden/boot_frontier.txt` with exactly one `TRAP` line, no `CRASH` and exit code 122, and that the `D:`, `T:`, `U:` and `Z:` links were created and the `rhi: SDL GPU device` line was logged (all runs use `--hidden-window`); it also checks that the host refuses a corrupted patch table, that it refuses a `--data` folder that doesn't exist (no game files needed), that a crash on a guest thread reaches the crash filter, and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | `host/` | The Windows hybrid host: XBE loader, patching, traps, fake Xbox kernel structures, boot |
-| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: stubs for input and memory units) |
+| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: stubs for input and memory units), `rhi` (the render interface: frame lists, the frame queue, the null and SDL GPU backends) |
 | `tools/` | The Ghidra export script and the symbol validator |
 | `symbols/` | Committed symbol exports from Ghidra, plus hand-written overrides and notes |
 | `tests/` | Unit and integration tests |

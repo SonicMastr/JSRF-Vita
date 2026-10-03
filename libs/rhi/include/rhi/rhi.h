@@ -11,6 +11,7 @@
 
 struct xplat_mutex;
 struct xplat_cond;
+struct xplat_window;
 
 namespace rhi {
 
@@ -86,6 +87,11 @@ private:
 };
 
 std::unique_ptr<NullBackend> create_null_backend();
+
+// The SDL3 GPU backend (spec M3a-D3, umbrella D6) presenting to `window`. It must be created, used and destroyed on
+// the thread that created the window: SDL acquires a window's swapchain only on that thread. nullptr with `err` set
+// when no GPU device can be created (no Direct3D 12 or Vulkan driver: risk M3a-R3) or the window cannot be claimed.
+std::unique_ptr<Backend> create_sdlgpu_backend(xplat_window* window, std::string& err);
 
 // A bounded hand-off from one producer (the game's D3D thread) to one consumer (the render thread). Pushing never
 // blocks the game: when the queue is full the oldest pending frame is dropped, because the newest frame is the one

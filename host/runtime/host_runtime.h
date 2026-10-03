@@ -1,5 +1,6 @@
 #pragma once
 // Everything the host keeps alive for as long as guest code can run (spec §6.2, §12.2 items 3 and 5).
+#include <rhi/rhi.h>
 #include <xkrnl/kernel.h>
 
 #include <cstdint>
@@ -64,6 +65,9 @@ public:
     void create_kernel(xkrnl::Config config, xkrnl::HostHooks hooks);
     xkrnl::Kernel& kernel() { return *kernel_; }
     std::vector<patch::PatchRecord>& patch_log() { return patch_log_; }
+    // Frames the game's D3D thread hands to the main thread (spec M3a §4.3). Lives as long as the process, like
+    // everything else the guest can reach.
+    rhi::FrameQueue& frames() { return frames_; }
 
 private:
     std::vector<uint8_t> file_;
@@ -75,6 +79,7 @@ private:
     patch::TrapTable traps_{arena_};
     std::unique_ptr<xkrnl::Kernel> kernel_;
     std::vector<patch::PatchRecord> patch_log_;
+    rhi::FrameQueue frames_{2};
 };
 
 }  // namespace host::runtime

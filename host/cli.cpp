@@ -2,12 +2,13 @@
 
 #include <windows.h>
 
+#include <cstdlib>
 #include <string_view>
 
 namespace host {
 
 const char* const kUsage =
-    "usage: jsrf --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>]\n"
+    "usage: jsrf --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--hidden-window] [--run-for <seconds>]\n"
     "       jsrf --check-layout\n";
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
@@ -21,6 +22,27 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         const std::string_view a = argv[i];
         if (a == "--check-layout") {
             o.check_layout = true;
+            continue;
+        }
+        if (a == "--hidden-window") {
+            o.hidden_window = true;
+            continue;
+        }
+        if (a == "--run-for") {
+            // Whole seconds, 1 to 86400 (a day): a test harness needs a bound, not a duration format.
+            constexpr const char* kRunForError = "--run-for needs a whole number of seconds from 1 to 86400";
+            if (i + 1 >= argc) {
+                err = kRunForError;
+                return std::nullopt;
+            }
+            const std::string value = argv[++i];
+            char* end = nullptr;
+            const long seconds = std::strtol(value.c_str(), &end, 10);
+            if (value.empty() || *end != '\0' || seconds < 1 || seconds > 86400) {
+                err = kRunForError;
+                return std::nullopt;
+            }
+            o.run_for_seconds = uint32_t(seconds);
             continue;
         }
         // Every remaining flag takes one value; pick which field that value goes into.
