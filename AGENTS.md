@@ -175,7 +175,7 @@ The workflow of the M2 trap loop (plan `docs/superpowers/plans/2026-10-01-m2-ker
 4. XDK replacement (XPP stubs, later D3D/DSOUND): put it in its library under `libs/` (the XPP stubs are in `libs/xapi/src/xpp.cpp`), register it with a row in that library's replacement list (`xpp_replacements()`), test it in `tests/xapi/`, and make sure its `xdk.csv` row says `redirect=yes`: the host refuses to boot when a registration matches no `redirect=yes` row. Set the calling convention on the function in Ghidra and re-export, so `xdk.csv`'s `callconv` column matches the registry entry; the host refuses to patch a registered function whose `xdk.csv` convention differs.
 5. A D3D8 function that traps before `Direct3D_CreateDevice` may be made native instead, with a `redirect=no` row in `symbols/redirect_overrides.csv`, only when Ghidra shows it hardware-free: no GPU MMIO (`0xFD000000+`), no push buffer, no device state that exists only after `CreateDevice`, and no callee that would trap. Put the Ghidra evidence in the row's `reason` column and list the function in `symbols/gap_notes.md` (spec M2 §1 criterion 1; at most 8 overrides, six so far).
 6. Unsupported flags or information classes inside an implemented function return `STATUS_NOT_IMPLEMENTED` and call `detail::warn_once` (spec M2-D7).
-7. Run the boot five times, update `tests/golden/boot_frontier.txt`, run both presets, commit.
+7. Run the boot five times (the integration test does, against `tests/golden/title_path.txt`), run both presets, commit.
 
 Kernel rules that are easy to break:
 - Lock order: the dispatch lock (raising to DISPATCH_LEVEL), then the timer-queue lock, then the dispatcher lock. Never call guest code while holding the dispatcher lock. Never take the dispatcher lock recursively.

@@ -122,7 +122,7 @@ From here the game keeps running: the process no longer stops at a trap. It runs
 
       TRAP xdk <function> (<address>) called from <caller> [<caller>]
 
-Each trap line names the missing function and where the game called it from. The point where the boot stops (a trap line, or `RUN-FOR <seconds>` when it no longer traps) is in `tests/golden/boot_frontier.txt`.
+Each trap line names the missing function and where the game called it from. The boot no longer stops at a trap: the integration test (see Tests) checks that the game reaches the title screen and runs 20 seconds past it without one.
 
 If the host crashes instead, the log contains a `CRASH` block with registers and a symbolized stack, and `jsrf-crash.dmp` is written next to the log.
 
@@ -136,7 +136,7 @@ If the host crashes instead, the log contains a `CRASH` block with registers and
 | `validate_symbols` | The committed `symbols/*.csv` match their format and the verified binary facts |
 | `layout_check` | `jsrf.exe` really owns VA `0x11000`–`0x288620` |
 | `header_overwrite` | A process linked like `jsrf.exe` turns its own PE header page into the XBE/PE hybrid header (XBE header bytes plus `"MZ"`, `e_lfanew` and a copy of the NT headers) and checks that SEH, minidumps, TLS and module queries still work (spec M2-D3) |
-| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, and checks that each run ends as `tests/golden/boot_frontier.txt` says (a frontier trap with exactly one `TRAP` line and exit code 122, or `RUN-FOR <seconds>`: no `TRAP`, the process ended by `--run-for` with exit code 0), with no `CRASH`, and that the `D:`, `T:`, `U:` and `Z:` links were created and the `rhi: SDL GPU device` line was logged (all runs use `--hidden-window`); it also checks that the host refuses a corrupted patch table, that it refuses a `--data` folder that doesn't exist (no game files needed), that a crash on a guest thread reaches the crash filter, and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
+| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, `--hidden-window` and `--run-for 27`, and checks the M3a exit criteria on each run: the ordered `\Media\Title\` opens up to the first `Title*.dat` match `tests/golden/title_path.txt` (the `NtCreateFile` lines for `\??\D:\Media\Title\LogoE.dat` and `TitleE.dat`); no `TRAP` and no `CRASH`, and the process ends by `--run-for` with exit code 0 at least 20 s after that open; frame 1000 is presented within 20 s of it; and every `frame <n>` line after it reads 59.94 fps ±5% with a game QPC drift within 1%. It also checks that the `rhi: SDL GPU device` line was logged; that the host refuses a corrupted patch table; that it refuses a `--data` folder that doesn't exist (no game files needed); that a crash on a guest thread reaches the crash filter; and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
 
 ## Repository layout
 

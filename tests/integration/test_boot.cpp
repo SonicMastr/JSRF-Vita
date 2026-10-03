@@ -1,15 +1,25 @@
 #include <doctest/doctest.h>
 #include <windows.h>
 
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 
 namespace {
+
+// How long the title-path test lets each boot run (--run-for), in seconds. Spec M3a section 1 criterion 2 wants 20 s
+// past the first Title*.dat open. Plan Task 11 measured that open at 1237 to 1369 ms after the log starts on five runs
+// (longest 1369 ms, rounded up to 2 s), so the run is 2 + 25 s: the 20 s window plus a 5 s margin. tests/CMakeLists.txt
+// derives the ctest TIMEOUT from this number; change both together.
+constexpr unsigned kRunForSeconds = 2 + 25;
 
 std::string read_all(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -23,21 +33,14 @@ std::string trim(std::string s) {
     return s;
 }
 
-// The log text from "TRAP " to the end of that line (drops the "[ms][tid] ERROR: " prefix).
-std::string first_trap_line(const std::string& log) {
-    const auto pos = log.find("TRAP ");
-    if (pos == std::string::npos) return {};
-    return trim(log.substr(pos, log.find('\n', pos) - pos));
-}
-
-DWORD run(std::wstring cmd) {
+DWORD run(std::wstring cmd, DWORD timeout_ms = 60000) {
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
         return 0xFFFFFFFF;
     // A hang (instead of a trap) must fail the test, not stall it forever.
-    if (WaitForSingleObject(pi.hProcess, 60000) != WAIT_OBJECT_0) {
+    if (WaitForSingleObject(pi.hProcess, timeout_ms) != WAIT_OBJECT_0) {
         TerminateProcess(pi.hProcess, 0xDEAD);
         // TerminateProcess is asynchronous; wait until the process is really gone so it no longer holds
         // the log file open when the caller reads or deletes it.
@@ -69,67 +72,143 @@ std::string xbe_from_env() {
 
 }  // namespace
 
-// tests/golden/boot_frontier.txt holds either the first TRAP line the boot stops at ("TRAP xdk ..."), or, once the boot
-// no longer traps, "RUN-FOR <seconds>": the boot is then run with --run-for and must end by itself with exit code 0.
-TEST_CASE("boot: jsrf.exe reaches the same frontier on 5 consecutive runs") {
+namespace {
+
+// One parsed log line: the "[ms][tid] LEVEL: text" prefix split off.
+struct LogLine {
+    uint64_t ms = 0;
+    std::string text;
+};
+
+std::vector<LogLine> parse_log(const std::string& log) {
+    std::vector<LogLine> lines;
+    std::istringstream in(log);
+    std::string raw;
+    while (std::getline(in, raw)) {
+        if (raw.size() < 3 || raw[0] != '[') continue;
+        LogLine l;
+        l.ms = std::strtoull(raw.c_str() + 1, nullptr, 10);
+        const size_t colon = raw.find(": ");
+        l.text = trim(colon == std::string::npos ? raw : raw.substr(colon + 2));
+        lines.push_back(l);
+    }
+    return lines;
+}
+
+// The object path of a successful open of a file under the game's D:\Media\Title\, or "". The game opens its files
+// through the A:\ alias, which the loader at 0x00025DD0 rewrites to D:, so the open line (io_file.cpp) reads
+// `NtCreateFile "\??\D:\Media\Title\LogoE.dat" -> "<host path>": 0x00000000`. The resolved \Device\CdRom0\... path
+// appears only on the first-read line, so it is not used here. Opens of the Z: cache copies (the folder itself, files
+// that are not there yet) and failed opens do not count.
+std::string title_open(const std::string& text) {
+    if (text.rfind("NtCreateFile \"", 0) != 0 && text.rfind("NtOpenFile \"", 0) != 0) return {};
+    const size_t start = text.find('"') + 1;
+    const size_t end = text.find('"', start);
+    const std::string path = text.substr(start, end - start);
+    const std::string folder = "\\??\\D:\\Media\\Title\\";
+    if (path.size() <= folder.size() || path.compare(0, folder.size(), folder) != 0) return {};
+    if (text.size() < 10 || text.compare(text.size() - 10, 10, "0x00000000") != 0) return {};
+    return path;
+}
+
+// Spec M3a section 1 criterion 1's marker: the title loader's first file, Title*.dat (loader at 0x00039410).
+bool is_title_file(const std::string& path) {
+    const std::string name = path.substr(path.find_last_of('\\') + 1);
+    return name.rfind("Title", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".dat") == 0;
+}
+
+}  // namespace
+
+// Spec M3a section 1 criteria 1-3: the boot reaches the title screen on the same path, runs 20 s past it without a trap
+// or a crash, presents at 59.94 Hz, and the game's clock keeps host time.
+TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and keeps pace") {
     const std::string xbe = xbe_from_env();
     if (xbe.empty()) {
         MESSAGE("JSRF_XBE not set; skipping");
         return;
     }
-    const fs::path golden = fs::path(JSRF_SOURCE_DIR) / "tests" / "golden" / "boot_frontier.txt";
-    const std::string expected = fs::exists(golden) ? trim(read_all(golden)) : std::string();
-    const bool expect_trap = expected.rfind("TRAP ", 0) == 0;
-    std::wstring run_for_argument;   // only when the boot no longer traps
-    if (!expect_trap && expected.rfind("RUN-FOR ", 0) == 0)
-        run_for_argument = L" --run-for " + std::to_wstring(std::stoul(expected.substr(8)));
-    const fs::path log = unique_temp_path("jsrf_boot").replace_extension(".log");
-    // Every run gets a fresh, empty --userdata: the guest keeps its cache-partition table in userdata/partition0.bin
-    // and formats a partition only when the table has no entry for the title, so a reused folder would make runs after
-    // the first differ from the first (spec M2 §4.5, "Cache-partition setup").
-    const fs::path userdata = unique_temp_path("jsrf_boot_userdata");
-    for (int i = 0; i < 5; ++i) {
+    const fs::path golden = fs::path(JSRF_SOURCE_DIR) / "tests" / "golden" / "title_path.txt";
+    std::vector<std::string> expected_path;
+    {
+        std::istringstream g(read_all(golden));
+        for (std::string line; std::getline(g, line);)
+            if (!trim(line).empty()) expected_path.push_back(trim(line));
+    }
+    REQUIRE_MESSAGE(!expected_path.empty(), "tests/golden/title_path.txt is missing or empty");
+    const fs::path log = unique_temp_path("jsrf_title").replace_extension(".log");
+    for (int run_index = 0; run_index < 5; ++run_index) {
+        // Every run gets a fresh, empty --userdata: the guest keeps its cache-partition table in userdata/partition0.bin
+        // and formats a partition only when the table has no entry for the title, so a reused folder would make runs
+        // after the first differ from the first (spec M2 section 4.5, "Cache-partition setup").
+        const fs::path userdata = unique_temp_path("jsrf_title_ud_" + std::to_string(run_index));
         std::error_code ec;
-        fs::remove(log, ec);   // error_code overload: a locked log fails the CHECK instead of throwing
-        CHECK_MESSAGE(!ec, "cannot remove ", log.string(), ": ", ec.message());
         fs::remove_all(userdata, ec);
-        CHECK_MESSAGE(!ec, "cannot remove ", userdata.string(), ": ", ec.message());
-        const DWORD code = run(L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
-                               L"\" --hidden-window --userdata \"" + userdata.wstring() + L"\" --log \"" + log.wstring() + L"\"" +
-                               run_for_argument);
-        const std::string text = read_all(log);
-        const std::string line = first_trap_line(text);
-        INFO("run ", i, ", exit code ", code, ", log:\n", text);
-        CHECK(text.find("CRASH") == std::string::npos);
-        CHECK(code == (expect_trap ? 0x7A : 0));
-        // The window and GPU device come up before the entry thread starts (spec M3a §4.5, plan ruling P4).
-        CHECK(text.find("rhi: SDL GPU device ") != std::string::npos);
-        REQUIRE_MESSAGE(!expected.empty(), "tests/golden/boot_frontier.txt is missing; first trap line was: ", line);
-        if (expect_trap) {
-            CHECK(line == expected);
-        } else {
-            // No trap: the run ends because --run-for elapsed (exit code 0 above), with the game still running.
-            CHECK_MESSAGE(line.empty(), "unexpected trap: ", line);
-            CHECK(text.find("run-for elapsed") != std::string::npos);
+        fs::remove(log, ec);
+        const std::wstring cmd = L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
+                                 L"\" --userdata \"" + userdata.wstring() + L"\" --hidden-window --run-for " +
+                                 std::to_wstring(kRunForSeconds) + L" --log \"" + log.wstring() + L"\"";
+        const DWORD code = run(cmd, (kRunForSeconds + 60) * 1000);
+        const std::string log_text = read_all(log);
+        const std::vector<LogLine> lines = parse_log(log_text);
+        fs::remove_all(userdata, ec);
+        INFO("run ", run_index, ", exit code ", code);
+        CHECK(code == 0);
+        // The window and GPU device come up before the entry thread starts (spec M3a section 4.5, plan ruling P4).
+        CHECK(log_text.find("rhi: SDL GPU device ") != std::string::npos);
+
+        // Criterion 1: the title path, ending at the first Title*.dat open.
+        std::vector<std::string> path;
+        uint64_t title_ms = 0;
+        for (const LogLine& l : lines) {
+            const std::string p = title_open(l.text);
+            if (p.empty()) continue;
+            path.push_back(p);
+            if (is_title_file(p)) {
+                title_ms = l.ms;
+                break;
+            }
         }
-        // Exit criterion 2 (as amended in spec M2 section 1). XAPI's startup maps D: to the disc device (which resolves
-        // to the --data folder; the host refuses a missing one, see the refusal test below), and mounts the title's
-        // save folders and the utility drive on the hard disk after real file I/O under --userdata. The first
-        // D:\Media read is D:\Media\Font\TNRoman.bin (0x0005F426 in FUN_0005F350), which the game opens only after
-        // the device-creation call at 0x0005F3FC that reaches Direct3D_CreateDevice, so it belongs to M3.
-        for (const char* link : {"\"\\??\\D:\" -> \"\\Device\\CdRom0\"",
-                                 "\"\\??\\T:\" -> \"\\Device\\Harddisk0\\partition1\\TDATA\\5345000a\"",
-                                 "\"\\??\\U:\" -> \"\\Device\\Harddisk0\\partition1\\UDATA\\5345000a\"",
-                                 "\"\\??\\Z:\" -> \"\\Device\\Harddisk0\\Partition5\""}) {
-            CHECK_MESSAGE(text.find(std::string("IoCreateSymbolicLink ") + link + ": 0x00000000") != std::string::npos,
-                          "missing or failed link ", link);
+        CHECK(path == expected_path);
+        REQUIRE_MESSAGE(title_ms != 0, "no Title*.dat open in the log");
+
+        // Criterion 2: nothing traps or crashes, the run lasts 20 s past the title, and 1,000 frames are presented by then.
+        // The host prints one pacing line every 600 frames, so no line lands exactly on frame 1000 or on the 20 s mark.
+        // Instead the first line with n >= 1000 is taken, and frame 1000's time is estimated by walking back from it at
+        // the line's own rate: line_ms - (n - 1000) / fps * 1000. That estimate must not be later than title + 20 s.
+        uint64_t end_ms = 0;
+        bool frame_1000_found = false;
+        double frame_1000_ms = 0;
+        std::vector<std::pair<double, double>> pacing;   // (fps, drift %) of every pacing line after the title
+        for (const LogLine& l : lines) {
+            CHECK(l.text.rfind("TRAP ", 0) != 0);
+            CHECK(l.text.find("CRASH") == std::string::npos);
+            if (l.text == "run-for elapsed") end_ms = l.ms;
+            unsigned long long n = 0;
+            double fps = 0, drift = 0;
+            // The host's own format string; sscanf_s needs no size arguments for numbers, and keeps /W4 quiet.
+            if (sscanf_s(l.text.c_str(), "frame %llu: %lf fps, game QPC drift %lf%%", &n, &fps, &drift) != 3) continue;
+            if (l.ms > title_ms) pacing.emplace_back(fps, drift);
+            if (!frame_1000_found && n >= 1000 && fps > 0) {
+                frame_1000_found = true;
+                frame_1000_ms = double(l.ms) - double(n - 1000) / fps * 1000.0;
+            }
         }
-        // Exit criterion 3: at most one trap (the frontier), and no crash (CRASH is checked above).
-        CHECK(text.find("TRAP ") == text.rfind("TRAP "));
+        CHECK(end_ms >= title_ms + 20'000);
+        REQUIRE_MESSAGE(frame_1000_found, "no pacing line at or after frame 1000");
+        CHECK_MESSAGE(frame_1000_ms <= double(title_ms) + 20'000.0, "frame 1000 estimated at ", frame_1000_ms,
+                      " ms, title at ", title_ms, " ms");
+        MESSAGE("run ", run_index, ": title at ", title_ms, " ms, frame 1000 at about ", frame_1000_ms, " ms, ", pacing.size(),
+                " pacing lines");
+
+        // Criterion 3: 59.94 Hz +/- 5%, and the game's clock within 1% of host time, on every pacing line after the title.
+        REQUIRE_MESSAGE(!pacing.empty(), "no pacing line after the title");
+        for (const auto& [fps, drift] : pacing) {
+            CHECK(fps == doctest::Approx(59.94).epsilon(0.05));
+            CHECK(std::abs(drift) <= 1.0);
+        }
     }
     std::error_code ec;
     fs::remove(log, ec);
-    fs::remove_all(userdata, ec);
 }
 
 TEST_CASE("boot: jsrf.exe refuses to run when a patch site does not match symbols/ (spec §12.2 acceptance)") {

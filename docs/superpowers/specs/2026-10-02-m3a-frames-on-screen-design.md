@@ -22,7 +22,7 @@
 Nothing the game draws is visible yet: the window shows the game's clear colour. Making the draws real is M3b.
 
 **Exit criteria** (all must hold):
-1. **Title screen reached.** `jsrf.exe --xbe <default.xbe> --hidden-window` with a fresh `--userdata` logs the namespace's open line for `\Device\CdRom0\Media\Title\Title*.dat`, the title loader's file. The open goes through the game's `A:\` alias, which the loader at `0x00025DD0` rewrites to `D:`. On 5 consecutive runs the same ordered list of `\Media\Title\` opens comes before it.
+1. **Title screen reached.** `jsrf.exe --xbe <default.xbe> --hidden-window` with a fresh `--userdata` logs the namespace's `NtCreateFile` open line for `\??\D:\Media\Title\Title*.dat`, the title loader's file. The open goes through the game's `A:\` alias, which the loader at `0x00025DD0` rewrites to `D:`, so the line shows the path as the game opens it (`\??\D:\...`); the resolved `\Device\CdRom0\...` path appears only on the first-read line. On 5 consecutive runs the same ordered list of `\Media\Title\` opens comes before it.
 2. **No trap, no crash.** No `TRAP` and no `CRASH` until 20 s after criterion 1's log line, and at least 1,000 frames presented by then. The run ends through `--run-for` (§5.2).
 3. **Pacing.**
    - The presented-frame rate over any 10 s window after the title is reached is 59.94 Hz ± 5%.
@@ -299,7 +299,7 @@ The same procedure as M2-D6, on the way from `CreateDevice` to the title screen,
 - `d3d: CreateDevice 640x480, 2 back buffers, interval ONE`.
 - `d3d: first <DrawVertices|DrawIndexedVertices|…> (prim <n>, <count>)`: once per kind.
 - `frame <n>: <fps> fps, game QPC drift <x>%`: every 600 frames, the measurement for criterion 3. The drift samples the game's own `QueryPerformanceCounter` entry (XAPI `0x00145560`, which the patch step redirects to our replacement) at the start and end of the interval, and compares the ticks it returns, divided by 733,333,333, with the host's elapsed time. It is about 0% with the replacement in place and clearly wrong if the original RDTSC ran.
-- The namespace's existing open lines (`NtCreateFile "<object path>" -> "<host path>": <status>`) are criterion 1's marker, so no new line is needed.
+- The namespace's existing open lines (`NtCreateFile "<object path>" -> "<host path>": <status>`) are criterion 1's marker (the open of `\??\D:\Media\Title\Title*.dat`, the path as the game opens it through its alias), so no new line is needed.
 - `run-for elapsed` (§5.2).
 
 ## 6. Risks
