@@ -8,7 +8,8 @@
 
 namespace {
 
-// Where the next below-2 GB search starts (see reserve_below_2gb). Racing threads only make the hint less exact.
+// Where the next below-2 GB search starts (see reserve_below_2gb). Threads racing on it can aim at the same gap; the
+// loser of that race recovers in reserve_in_range, so the hint only decides where a search begins.
 std::atomic<uintptr_t> g_next_search_start{0};
 
 // The highest address below_2gb reservations may reach (spec M2 §4.4: guest-visible memory stays below 2 GB).
@@ -47,7 +48,10 @@ uintptr_t align_up(uintptr_t v, uintptr_t a) {
 }
 
 // Searches [first, last) one VirtualQuery region at a time for a free gap that fits `size` and reserves it. Another
-// thread can take a gap between VirtualQuery and VirtualAlloc, so a failed reservation just moves on.
+// thread can take the gap between our VirtualQuery and our VirtualAlloc. Then `region_end` is stale (the winner's
+// block now sits inside that free region), so jumping to it would skip the rest of a large free region and could
+// report out-of-memory with space left. After a lost race the walk continues one granule further instead, where the
+// next VirtualQuery sees the winner's block and the free space behind it.
 void* reserve_in_range(uintptr_t first, uintptr_t last, size_t size, uintptr_t granularity) {
     uintptr_t p = first;
     while (p < last && size <= last - p) {
@@ -62,6 +66,8 @@ void* reserve_in_range(uintptr_t first, uintptr_t last, size_t size, uintptr_t g
                     g_next_search_start = start + size;   // the next search starts behind this block
                     return r;
                 }
+                p = start + granularity;   // lost the race: look again right here, not at the stale region_end
+                continue;
             }
         }
         p = region_end;
@@ -72,7 +78,9 @@ void* reserve_in_range(uintptr_t first, uintptr_t last, size_t size, uintptr_t g
 // Next-fit: the search starts where the previous reservation ended and wraps to the bottom once. The game reserves
 // thousands of small blocks (each takes a whole allocation-granularity slot); restarting at the bottom every time
 // walked every earlier block, so n calls cost n^2/2 VirtualQuery calls (2400 calls took 17 s, tests/xplat
-// "many small reservations below 2 GB stay fast"). Gaps freed behind the cursor are found again after the wrap.
+// "many small reservations below 2 GB stay fast"). Gaps freed behind the cursor are found again after the wrap. The
+// second pass stops at `cursor + size`, not at `cursor`: a gap that straddles the cursor starts below it and ends
+// above it, and only a bound of cursor + size lets a block of this size start in the part below.
 void* reserve_below_2gb(size_t size) {
     const SYSTEM_INFO si = system_info();
     const uintptr_t granularity = si.dwAllocationGranularity;

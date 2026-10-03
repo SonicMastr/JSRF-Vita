@@ -7,6 +7,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../directory_link.h"
@@ -330,6 +331,34 @@ TEST_CASE("xplat virtual memory: many small reservations below 2 GB stay fast") 
     for (void* p : blocks) CHECK(uintptr_t(p) + page <= 0x80000000u);
     // Linear search cost is a few milliseconds in total; the quadratic walk needs several seconds.
     CHECK(elapsed_ms < 1000);
+}
+
+// Several threads reserve below 2 GB at once while plenty of space remains. A thread that loses the race for the gap
+// the others aimed at must keep searching the rest of that free region; it must not skip it and report failure.
+// (The block size is larger than almost every hole below the search cursor, so only the free region can serve it.)
+TEST_CASE("xplat virtual memory: concurrent reservations below 2 GB do not fail while space remains") {
+    constexpr int kThreads = 6;
+    constexpr int kPerThread = 40;
+    const size_t size = 4 * 1024 * 1024;
+    std::vector<std::vector<void*>> blocks(kThreads);
+    std::atomic<int> failures{0};
+    std::atomic<bool> go{false};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            while (!go) std::this_thread::yield();
+            for (int i = 0; i < kPerThread; ++i) {
+                void* p = xplat_vm_reserve(nullptr, size, 1);
+                if (p) blocks[t].push_back(p); else ++failures;
+            }
+        });
+    }
+    go = true;
+    for (std::thread& th : threads) th.join();
+    for (auto& per_thread : blocks)
+        for (void* p : per_thread) xplat_vm_release(p);
+    // 240 blocks of 4 MB are 960 MB of the 2 GB below the limit, so every request has room.
+    CHECK(failures == 0);
 }
 
 namespace {
