@@ -17,6 +17,7 @@ using LONG = int32_t;
 using BOOL = int32_t;
 using HRESULT = int32_t;
 using D3DCOLOR = uint32_t;   // 0xAARRGGBB
+using BYTE = uint8_t;
 
 constexpr HRESULT kS_OK = 0;
 constexpr HRESULT kInvalidCall = int32_t(0x8876086C);    // D3DERR_INVALIDCALL
@@ -182,6 +183,11 @@ struct D3DRECT {
     LONG x1, y1, x2, y2;
 };
 static_assert(sizeof(D3DRECT) == 0x10);
+
+struct D3DPOINT {
+    LONG x, y;
+};
+static_assert(sizeof(D3DPOINT) == 8);
 
 struct D3DGAMMARAMP {
     uint8_t red[256];

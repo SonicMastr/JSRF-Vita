@@ -37,6 +37,12 @@ TEST_CASE("CreateDevice makes a front buffer, two back buffers and a depth surfa
     REQUIRE(D3DDevice_GetDepthStencilSurface(&depth) == kS_OK);
     CHECK(format_code(depth->Format) == 0x2E);
     CHECK(size_pitch(depth->Size) == 2560);
+
+    // The bound targets hold one internal reference more than the device's own (SetRenderTarget drops it again).
+    CHECK(common_internal_refs(back->Common) == 2);
+    CHECK(common_internal_refs(depth->Common) == 2);
+    CHECK(common_internal_refs(front->Common) == 1);
+    CHECK(common_internal_refs(second->Common) == 1);
 }
 
 TEST_CASE("the game's GetBackBuffer + Release pattern never destroys the device's surfaces") {

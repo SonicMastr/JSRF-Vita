@@ -76,6 +76,10 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, D3DPRESENT_PARA
         d.depth = detail::create_linear_surface(w, h, p->AutoDepthStencilFormat, kCommonInternalRefOne);
     d.render_target = d.back[0];
     d.depth_target = d.depth;
+    // The bound targets hold one more internal reference than the device's own, which SetRenderTarget drops when it
+    // binds something else (targets.cpp).
+    detail::add_internal_ref(reinterpret_cast<D3DResource*>(d.render_target));
+    if (d.depth_target) detail::add_internal_ref(reinterpret_cast<D3DResource*>(d.depth_target));
     d.token = xkrnl::ExAllocatePool(16);
     d.refcount = 1;
     detail::mark_device_created();
@@ -127,7 +131,8 @@ HRESULT XBOXAPI D3DDevice_GetDepthStencilSurface(D3DSurface** pp) {
     return kS_OK;
 }
 
-DWORD XBOXAPI D3DResource_Release(D3DResource* r) {
+DWORD XBOXAPI D3DResource_Release(void* resource) {
+    auto* r = static_cast<D3DResource*>(resource);
     // D3DResource_Release (0x00192990): the last game reference releases a surface level's parent texture, and destroys
     // the resource unless D3D still holds internal references. One deviation: releasing at a count of 0 would borrow
     // into the type bits in the original; here it warns and changes nothing.
@@ -142,7 +147,14 @@ DWORD XBOXAPI D3DResource_Release(D3DResource* r) {
             if (surface->Parent) D3DResource_Release(detail::guest_ptr<D3DResource>(surface->Parent));
         }
         if ((r->Common & kCommonInternalRefMask) == 0) {
-            detail::destroy_resource(r);
+            if ((common & kCommonD3DCreated) != 0) {
+                detail::destroy_resource(r);
+                return 0;
+            }
+            // A header the game built itself (XGSet*Header + Register): the header and its memory stay the game's, so
+            // nothing is freed, but the reference is still dropped. Without this the count would stay at 1 and a later
+            // AddRef would resurrect a "released" resource.
+            r->Common -= 1;
             return 0;
         }
     }

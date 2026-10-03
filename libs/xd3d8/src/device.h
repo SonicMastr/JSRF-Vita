@@ -20,6 +20,7 @@ struct Device {
     D3DSurface* depth = nullptr;          // GetDepthStencilSurface
     D3DSurface* render_target = nullptr;  // the current target: Clear reaches the screen only for the back buffer
     D3DSurface* depth_target = nullptr;
+    D3DTILE tiles[8] = {};                // SetTile/GetTile slots (notes §E); unused slots are all zeros
     rhi::ClearOp frame_clear;             // the clear recorded for the frame being built
     uint64_t frames_presented = 0;
     VblankSource vblank;

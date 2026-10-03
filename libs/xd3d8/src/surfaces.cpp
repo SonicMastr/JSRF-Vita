@@ -1,6 +1,7 @@
 #include "surfaces.h"
 
 #include <xkrnl/functions.h>
+#include <xkrnl/log.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -52,6 +53,23 @@ void destroy_resource(D3DResource* resource) {
         common_type(common) == kCommonTypeSurface && reinterpret_cast<D3DSurface*>(resource)->Parent != 0;
     if (created && !surface_level && resource->Data != 0) xkrnl::MmFreeContiguousMemory(guest_ptr<void>(resource->Data));
     if (created) xkrnl::ExFreePool(resource);
+}
+
+}  // namespace xd3d8::detail
+
+namespace xd3d8::detail {
+
+void add_internal_ref(D3DResource* resource) {
+    resource->Common += kCommonInternalRefOne;
+}
+
+void drop_internal_ref(D3DResource* resource) {
+    if (common_internal_refs(resource->Common) == 0) {
+        xkrnl::warn_once("drop_internal_ref", resource->Common, "dropped an internal reference that was not held");
+        return;
+    }
+    resource->Common -= kCommonInternalRefOne;
+    if ((resource->Common & (kCommonInternalRefMask | kCommonRefCountMask)) == 0) destroy_resource(resource);
 }
 
 }  // namespace xd3d8::detail

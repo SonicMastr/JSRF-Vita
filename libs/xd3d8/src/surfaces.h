@@ -16,4 +16,10 @@ D3DSurface* create_linear_surface(UINT width, UINT height, DWORD format_code, DW
 // the one place that frees.
 void destroy_resource(D3DResource* resource);
 
+// The references D3D itself holds on a bound resource (SetRenderTarget, SetTexture, SetStreamSource, SetIndices:
+// Common += 0x80000; notes §2.2). drop_internal_ref destroys the resource when neither the game nor D3D holds it any
+// more ((Common & 0x78FFFF) == 0, as SetTexture 0x0018DF10 tests).
+void add_internal_ref(D3DResource* resource);
+void drop_internal_ref(D3DResource* resource);
+
 }  // namespace xd3d8::detail
