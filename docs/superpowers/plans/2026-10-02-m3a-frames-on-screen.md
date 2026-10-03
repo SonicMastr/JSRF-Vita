@@ -180,7 +180,7 @@ Before writing each row, read its first bytes in Ghidra and confirm the claim. I
 
 Build `win-x86-debug` (the `jsrf_symbols` target copies the new CSVs) and boot 5 times with a fresh `--userdata` and `--hidden-window` (the option exists from Task 5; until then, without it).
 - Expected: the same frontier `TRAP xdk Direct3D_CreateDevice (0x0018E460) called from 0x00156D19 [FUN_00156ab0+0x269]`.
-- Expected: the counts line's `native` number is 12 higher and its `trapped` number 12 lower than before.
+- Expected: the counts line's `trapped` number is 12 lower than before and its `native` number is unchanged. (The host counts as `native` only `redirect=yes` XAPILIB rows that run natively; a `redirect=no` row is untouched and appears in no count. Observed: 175 to 163 trapped, 66 native both times.)
 
 Record both lines in the commit message.
 
