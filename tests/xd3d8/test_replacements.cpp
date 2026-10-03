@@ -104,6 +104,22 @@ TEST_CASE("xd3d8::replacements lists every replacement with its exact function a
         {"D3DDevice_SetStreamSource", stdcall_row(&D3DDevice_SetStreamSource)},
         {"D3DDevice_SetIndices", stdcall_row(&D3DDevice_SetIndices)},
         {"D3DDevice_SetShaderConstantMode", stdcall_row(&D3DDevice_SetShaderConstantMode)},
+        {"D3DDevice_CreateVertexShader", stdcall_row(&D3DDevice_CreateVertexShader)},
+        {"D3DDevice_DeleteVertexShader", stdcall_row(&D3DDevice_DeleteVertexShader)},
+        {"D3DDevice_SetVertexShader", stdcall_row(&D3DDevice_SetVertexShader)},
+        {"D3DDevice_SetVertexShaderConstant", stdcall_row(&D3DDevice_SetVertexShaderConstant)},
+        {"D3DDevice_CreatePixelShader", stdcall_row(&D3DDevice_CreatePixelShader)},
+        {"D3DDevice_DeletePixelShader", stdcall_row(&D3DDevice_DeletePixelShader)},
+        {"D3DDevice_SetPixelShader", stdcall_row(&D3DDevice_SetPixelShader)},
+        {"D3DDevice_SetPixelShaderConstant", stdcall_row(&D3DDevice_SetPixelShaderConstant)},
+        {"D3DDevice_DrawVertices", stdcall_row(&D3DDevice_DrawVertices)},
+        {"D3DDevice_DrawIndexedVertices", stdcall_row(&D3DDevice_DrawIndexedVertices)},
+        {"D3DDevice_DrawVerticesUP", stdcall_row(&D3DDevice_DrawVerticesUP)},
+        {"D3DDevice_DrawIndexedVerticesUP", stdcall_row(&D3DDevice_DrawIndexedVerticesUP)},
+        {"D3DDevice_Begin", stdcall_row(&D3DDevice_Begin)},
+        {"D3DDevice_End", stdcall_row(&D3DDevice_End)},
+        {"D3DDevice_SetVertexData2f", stdcall_row(&D3DDevice_SetVertexData2f)},
+        {"D3DDevice_SetVertexData4f", stdcall_row(&D3DDevice_SetVertexData4f)},
     };
     const auto& table = replacements();
     CHECK(table.size() == expected.size());
@@ -114,4 +130,10 @@ TEST_CASE("xd3d8::replacements lists every replacement with its exact function a
         CHECK(row.function == it->second.function);
         CHECK(row.conv == it->second.conv);
     }
+}
+
+TEST_CASE("xd3d8 replaces exactly the 92 D3D8 functions of plan Task 1") {
+    // Task 1's table: every D3D8 function the game calls that is not NATIVE-SAFE or already native, 92 in all. The
+    // 12 redirect=no functions are never registered (plan ruling P3).
+    CHECK(xd3d8::replacements().size() == 92);
 }

@@ -33,6 +33,13 @@ struct StateBlock {
     D3DIndexBuffer* indices = nullptr;
     UINT base_vertex = 0;
     DWORD shader_constant_mode = 0;
+    DWORD vertex_shader = 0;                     // SetVertexShader's argument: a handle (bit 0 set) or an FVF code
+    DWORD pixel_shader = 0;                      // SetPixelShader's argument: a handle or 0
+    // device+0x374 in the original: def[0x24] | def[0x20] of the last non-NULL pixel shader set. SetPixelShader(0) ORs
+    // its 0x2000 dirty bit only while this is non-zero (0x00199C0E-0x00199C1F); the NULL path does not clear it.
+    DWORD pixel_shader_flags = 0;
+    float vs_constants[192][4] = {};             // NV2A constants c[-96..95] at index Register + 96
+    float ps_constants[16][4] = {};
 };
 
 }  // namespace xd3d8::detail

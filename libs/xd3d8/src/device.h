@@ -12,6 +12,18 @@
 
 namespace xd3d8::detail {
 
+enum DrawKind { kDrawVertices, kDrawIndexedVertices, kDrawVerticesUP, kDrawIndexedVerticesUP, kDrawBeginEnd,
+                kDrawKinds };
+struct DrawCounters {
+    uint64_t by_kind[kDrawKinds] = {};
+    uint64_t vertices = 0;
+};
+struct ImmediateDraw {   // Begin ... End (0x001996A0, 0x001996E0)
+    bool active = false;
+    DWORD primitive = 0;
+    UINT data_calls = 0;   // SetVertexData2f/4f calls so far; the vertex size is unknown without a declaration
+};
+
 struct Device {
     D3DPRESENT_PARAMETERS params{};
     void* token = nullptr;                // what *ppReturnedDeviceInterface receives (pool memory, < 2 GB)
@@ -26,6 +38,8 @@ struct Device {
     uint64_t frames_presented = 0;
     uint64_t offscreen_clears = 0;        // clears of a target other than the back buffer, which M3a does not draw
     StateBlock state;                     // what the setters recorded for M3b (state.cpp)
+    DrawCounters draws;                   // draws the game issued; M3a only counts them (draws.cpp)
+    ImmediateDraw immediate;
     VblankSource vblank;
 };
 

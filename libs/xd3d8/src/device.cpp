@@ -8,6 +8,7 @@
 #include <new>
 
 #include "guest_ptr.h"
+#include "shaders.h"
 #include "surfaces.h"
 #include "xd3d8/xd3d8.h"
 
@@ -48,6 +49,7 @@ Device& device() {
 }
 
 void destroy_device() {
+    forget_shaders();   // shader records live in the kernel pool, which the next test's kernel replaces
     if (!g_created) return;
     g_device.vblank.stop();
     release_bound_resources(g_device);

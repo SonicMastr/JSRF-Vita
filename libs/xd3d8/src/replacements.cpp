@@ -99,6 +99,23 @@ const std::vector<xkrnl::XdkReplacement>& replacements() {
         stdcall_row("D3DDevice_SetStreamSource", &D3DDevice_SetStreamSource),
         stdcall_row("D3DDevice_SetIndices", &D3DDevice_SetIndices),
         stdcall_row("D3DDevice_SetShaderConstantMode", &D3DDevice_SetShaderConstantMode),
+        // Shaders and draws (shaders.cpp, draws.cpp)
+        stdcall_row("D3DDevice_CreateVertexShader", &D3DDevice_CreateVertexShader),
+        stdcall_row("D3DDevice_DeleteVertexShader", &D3DDevice_DeleteVertexShader),
+        stdcall_row("D3DDevice_SetVertexShader", &D3DDevice_SetVertexShader),
+        stdcall_row("D3DDevice_SetVertexShaderConstant", &D3DDevice_SetVertexShaderConstant),
+        stdcall_row("D3DDevice_CreatePixelShader", &D3DDevice_CreatePixelShader),
+        stdcall_row("D3DDevice_DeletePixelShader", &D3DDevice_DeletePixelShader),
+        stdcall_row("D3DDevice_SetPixelShader", &D3DDevice_SetPixelShader),
+        stdcall_row("D3DDevice_SetPixelShaderConstant", &D3DDevice_SetPixelShaderConstant),
+        stdcall_row("D3DDevice_DrawVertices", &D3DDevice_DrawVertices),
+        stdcall_row("D3DDevice_DrawIndexedVertices", &D3DDevice_DrawIndexedVertices),
+        stdcall_row("D3DDevice_DrawVerticesUP", &D3DDevice_DrawVerticesUP),
+        stdcall_row("D3DDevice_DrawIndexedVerticesUP", &D3DDevice_DrawIndexedVerticesUP),
+        stdcall_row("D3DDevice_Begin", &D3DDevice_Begin),
+        stdcall_row("D3DDevice_End", &D3DDevice_End),
+        stdcall_row("D3DDevice_SetVertexData2f", &D3DDevice_SetVertexData2f),
+        stdcall_row("D3DDevice_SetVertexData4f", &D3DDevice_SetVertexData4f),
     };
     return list;
 }

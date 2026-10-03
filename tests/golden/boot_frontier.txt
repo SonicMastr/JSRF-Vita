@@ -1,1 +1,1 @@
-TRAP xdk D3DDevice_CreateVertexShader (0x0018FF90) called from 0x0014E28F [FUN_0014e240+0x4F]
+TRAP xdk DirectSoundCreate (0x001A0D9C) called from 0x001684B3 [0x001684B3]

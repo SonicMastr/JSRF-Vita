@@ -95,7 +95,7 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
 - the XBE being identified;
 - the patch counts line:
 
-      patched 24 fs: sites; XDK: 83 registered, 87 trapped, 65 native; kernel: 99 implemented, 21 trapped
+      patched 24 fs: sites; XDK: 99 registered, 71 trapped, 65 native; kernel: 99 implemented, 21 trapped
 
   *Registered*: XDK functions replaced by our code. *Trapped*: functions that stop the game with a trap until they are implemented. *Native*: original XAPI functions that run unmodified. *Kernel ... implemented*: kernel functions and variables we provide. The numbers move as the project progresses;
 - the GPU device, created before any game code runs:
@@ -110,9 +110,14 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
       d3d: CreateDevice 640x480, 2 back buffers, interval ONE
 
 - the game's first read from the disc, the font file (`NtCreateFile "\??\D:\Media\Font\TNRoman.bin"`, then `NtReadFile ...: first read of 5632 bytes at offset 0`);
+- once the game draws, one line per kind of draw it uses, the first time it uses it. `xd3d8` counts draws but draws nothing yet (milestone M3b); the numbers are the primitive type and the vertex count (for `Begin/End`, the number of vertex-data calls) of that first draw:
+
+      d3d: first DrawVertices (prim 5, 300)
+
+  The kinds are `DrawVertices`, `DrawIndexedVertices`, `DrawVerticesUP`, `DrawIndexedVerticesUP` and `Begin/End`. The game's first draws come later than the current stop, so none of these lines appears yet;
 - this line, after which the process exits with code `0x7A`:
 
-      TRAP xdk D3DDevice_CreateVertexShader (0x0018FF90) called from 0x0014E28F [FUN_0014e240+0x4F]
+      TRAP xdk DirectSoundCreate (0x001A0D9C) called from 0x001684B3 [0x001684B3]
 
 Each trap line names the missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt`; it moves as the Direct3D library (`xd3d8`, milestone M3a) grows, one trapped function at a time.
 

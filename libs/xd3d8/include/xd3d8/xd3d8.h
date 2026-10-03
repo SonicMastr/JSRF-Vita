@@ -126,4 +126,27 @@ void XBOXAPI D3DDevice_SetStreamSource(UINT StreamNumber, D3DVertexBuffer* pStre
 void XBOXAPI D3DDevice_SetIndices(D3DIndexBuffer* pIndexData, UINT BaseVertexIndex);                 // RET 8
 void XBOXAPI D3DDevice_SetShaderConstantMode(DWORD Mode);                                            // RET 4
 
+// ---- Shaders (shaders.cpp). Prototypes and RET n: notes §1. ----
+HRESULT XBOXAPI D3DDevice_CreateVertexShader(const DWORD* pDeclaration, const DWORD* pFunction, DWORD* pHandle,
+                                             DWORD Usage);                                             // RET 0x10
+void XBOXAPI D3DDevice_DeleteVertexShader(DWORD Handle);                                               // RET 4
+void XBOXAPI D3DDevice_SetVertexShader(DWORD Handle);                                                  // RET 4
+void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, const void* pConstantData, DWORD ConstantCount);  // 0xC
+HRESULT XBOXAPI D3DDevice_CreatePixelShader(const void* pPSDef, DWORD* pHandle);                       // RET 8
+void XBOXAPI D3DDevice_DeletePixelShader(DWORD Handle);                                                // RET 4
+void XBOXAPI D3DDevice_SetPixelShader(DWORD Handle);                                                   // RET 4
+void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, const void* pConstantData, DWORD ConstantCount); // 0xC
+
+// ---- Draws (draws.cpp) ----
+void XBOXAPI D3DDevice_DrawVertices(DWORD PrimitiveType, UINT StartVertex, UINT VertexCount);         // RET 0xC
+void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount, const uint16_t* pIndexData); // 0xC
+void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, const void* pVertexStreamZeroData,
+                                      UINT VertexStreamZeroStride);                                    // RET 0x10
+void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCount, const void* pIndexData,
+                                             const void* pVertexStreamZeroData, UINT VertexStreamZeroStride); // 0x14
+void XBOXAPI D3DDevice_Begin(DWORD PrimitiveType);                                                     // RET 4
+void XBOXAPI D3DDevice_End();                                                                          // RET 0
+void XBOXAPI D3DDevice_SetVertexData2f(INT Register, float a, float b);                               // RET 0xC
+void XBOXAPI D3DDevice_SetVertexData4f(INT Register, float a, float b, float c, float d);             // RET 0x14
+
 }  // namespace xd3d8
