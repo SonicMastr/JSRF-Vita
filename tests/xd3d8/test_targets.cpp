@@ -1,5 +1,6 @@
 // Tiles, render targets and CopyRects (spec M3a §4.3; notes §E, §1 rows 0x0018D0F0, 0x0018D7C0).
 #include <doctest/doctest.h>
+#include <xkrnl/functions.h>
 
 #include <cstring>
 
@@ -43,7 +44,9 @@ TEST_CASE("SetRenderTarget moves Clear's target, and holds a reference on the bo
     CHECK(D3DResource_Release(image) == 0);   // the game's reference is gone, but the device still holds one
     CHECK(image->Data != 0);
     // A clear of a target that is not the back buffer does not reach the screen.
+    CHECK(detail::device().offscreen_clears == 0);
     D3DDevice_Clear(0, nullptr, kClearTarget, 0xFFFFFFFF, 1.0f, 0);
+    CHECK(detail::device().offscreen_clears == 1);   // spec §4.3: clears of other targets are counted
     D3DDevice_Swap(0);
     rhi::FrameList frame;
     REQUIRE(f.frames.pop_wait(frame, 0));
@@ -96,4 +99,30 @@ TEST_CASE("CopyRects skips a rectangle that does not fit either surface and writ
     for (int i = 0; i < 16 * 16; ++i) CHECK(d[i] == 0);
     D3DResource_Release(src);
     D3DResource_Release(dst);
+}
+
+TEST_CASE("a bound surface level keeps its parent texture alive until the target is unbound") {
+    D3dFixture f;
+    create_jsrf_device();
+    // The game's render-texture path (0x0014D3A2 -> 0x0014D3CF -> 0x0014D3D9): GetSurfaceLevel, SetRenderTarget(level),
+    // Release(level). FUN_00192910 adds the internal reference to Parent on the level's 0 -> 1 transition.
+    D3DTexture* tex = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(32, 32, 1, 0, 0x12 /*LIN_A8R8G8B8*/, 0, &tex) == kS_OK);
+    const DWORD tex_data = tex->Data;
+    D3DSurface* level = nullptr;
+    REQUIRE(D3DTexture_GetSurfaceLevel(tex, 0, &level) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(level, nullptr) == kS_OK);
+    CHECK(common_internal_refs(level->Common) == 1);
+    CHECK(common_internal_refs(tex->Common) == 1);   // propagated to the parent
+    CHECK(D3DResource_Release(level) == 0);
+    CHECK(D3DResource_Release(tex) == 0);            // the game lets go of both while the level is still bound
+    CHECK(tex->Data == tex_data);                    // the texture is still alive: it is the render target's memory
+    CHECK(common_internal_refs(tex->Common) == 1);
+    CHECK(xkrnl::MmQueryAllocationSize(detail::guest_ptr<void>(tex_data)) > 0);
+    // FUN_00192A10: on the level's 1 -> 0 transition the parent loses the reference and, with nothing left, is destroyed.
+    D3DSurface* back = nullptr;
+    D3DDevice_GetBackBuffer(0, 0, &back);
+    REQUIRE(D3DDevice_SetRenderTarget(back, nullptr) == kS_OK);
+    CHECK(xkrnl::MmQueryAllocationSize(detail::guest_ptr<void>(tex_data)) == 0);
+    D3DResource_Release(back);
 }

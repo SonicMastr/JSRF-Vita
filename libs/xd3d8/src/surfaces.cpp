@@ -59,17 +59,46 @@ void destroy_resource(D3DResource* resource) {
 
 namespace xd3d8::detail {
 
+namespace {
+
+// A surface level's Parent is the texture it points into (notes §C). The level's internal reference also pins that
+// texture, so a bound level keeps its texture's memory alive after the game releases both.
+D3DResource* surface_parent(D3DResource* resource) {
+    if (common_type(resource->Common) != kCommonTypeSurface) return nullptr;
+    return guest_ptr<D3DResource>(reinterpret_cast<D3DSurface*>(resource)->Parent);
+}
+
+}  // namespace
+
+// FUN_00192910: on a surface's 0 -> 1 transition of the internal count, the Parent gets one too.
 void add_internal_ref(D3DResource* resource) {
+    if (common_internal_refs(resource->Common) == 0) {
+        if (D3DResource* parent = surface_parent(resource)) parent->Common += kCommonInternalRefOne;
+    }
     resource->Common += kCommonInternalRefOne;
 }
 
+// FUN_00192A10: on the 1 -> 0 transition the Parent loses its internal reference and is destroyed when nothing holds it
+// ((Common & 0x78FFFF) == 0); then the resource itself is destroyed if the game holds no reference, else it just loses
+// the count.
 void drop_internal_ref(D3DResource* resource) {
     if (common_internal_refs(resource->Common) == 0) {
         xkrnl::warn_once("drop_internal_ref", resource->Common, "dropped an internal reference that was not held");
         return;
     }
+    if (common_internal_refs(resource->Common) == 1) {
+        if (D3DResource* parent = surface_parent(resource)) {
+            parent->Common -= kCommonInternalRefOne;
+            if ((parent->Common & (kCommonInternalRefMask | kCommonRefCountMask)) == 0) destroy_resource(parent);
+        }
+        // A header the game built itself is not freed by destroy_resource (it is the game's), so it still has to lose
+        // the count; otherwise a later AddRef would find a stale internal reference.
+        if (common_refcount(resource->Common) == 0 && (resource->Common & kCommonD3DCreated) != 0) {
+            destroy_resource(resource);
+            return;
+        }
+    }
     resource->Common -= kCommonInternalRefOne;
-    if ((resource->Common & (kCommonInternalRefMask | kCommonRefCountMask)) == 0) destroy_resource(resource);
 }
 
 }  // namespace xd3d8::detail

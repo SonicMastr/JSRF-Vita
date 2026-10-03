@@ -23,6 +23,7 @@ struct Device {
     D3DTILE tiles[8] = {};                // SetTile/GetTile slots (notes §E); unused slots are all zeros
     rhi::ClearOp frame_clear;             // the clear recorded for the frame being built
     uint64_t frames_presented = 0;
+    uint64_t offscreen_clears = 0;        // clears of a target other than the back buffer, which M3a does not draw
     VblankSource vblank;
 };
 
