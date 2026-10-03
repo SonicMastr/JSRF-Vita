@@ -42,4 +42,4 @@ What the game does afterwards, the same in all five runs (log times of run 1; th
 | 3001 (about 51 s) | 59.64 | 59.64 | 59.64 | 59.64 | 59.63 |
 | 3601 (about 61 s) | 59.95 | 59.94 | 59.95 | 59.94 | 59.95 |
 
-Every 10 s window is within 0.6% of 59.94 Hz (criterion 3 is 5%). The 3001 window (41 s to 51 s, the one that contains the attract-demo preload at 41.5 s) dips to 59.63 to 59.64: one or two frames late in the 600, the same in every run. The 601 window reads 60.1 because it starts about 0.5 s after the first frame (the window is 600 frames from the first presented frame; the first interval includes the start-up).
+Every 10 s window is within 0.6% of 59.94 Hz (criterion 3 is 5%). The 3001 window (41 s to 51 s) is the one that contains the attract-demo preload at 41.5 s; it reads 59.63 to 59.64 in every run, which is about 50 ms (three fields) lost in the window. The 601 window reads 60.04 to 60.15, slightly above 59.94: the line is measured from the first presented frame, and the cause of the small excess in that first window was not investigated.
