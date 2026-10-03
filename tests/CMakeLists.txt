@@ -28,6 +28,9 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src
 target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp)
 target_link_libraries(jsrf_tests PRIVATE xapi)
 
+target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp)
+target_link_libraries(jsrf_tests PRIVATE rhi)
+
 if(JSRF_BUILD_HOST)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
