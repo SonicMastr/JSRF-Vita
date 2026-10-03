@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "buffer.h"
+#include "lock.h"
 #include "clock.h"
 #include "xdsound/xdsound.h"
 
@@ -30,11 +31,13 @@ void free_owned_data(Buffer& b) {
 }  // namespace
 
 DWORD XBOXAPI IDirectSoundBuffer_AddRef(void* p) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_AddRef");
     return b ? ++b->refcount : 0;
 }
 
 DWORD XBOXAPI IDirectSoundBuffer_Release(void* p) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_Release");
     if (!b) return 0;
     if (--b->refcount > 0) return b->refcount;
@@ -45,6 +48,7 @@ DWORD XBOXAPI IDirectSoundBuffer_Release(void* p) {
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_Play(void* p, DWORD, DWORD, DWORD dwFlags) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_Play");
     if (!b) return kDSErrInvalidCall;
     detail::rebase(*b);
@@ -55,6 +59,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_Play(void* p, DWORD, DWORD, DWORD dwFlags) {
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_Stop(void* p) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_Stop");
     if (!b) return kDSErrInvalidCall;
     detail::rebase(*b);   // freeze the cursor where it is
@@ -63,6 +68,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_Stop(void* p) {
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_GetStatus(void* p, DWORD* pdwStatus) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_GetStatus");
     if (!b || !pdwStatus) return kDSErrInvalidCall;
     detail::update(*b);
@@ -71,6 +77,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_GetStatus(void* p, DWORD* pdwStatus) {
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_GetCurrentPosition(void* p, DWORD* pdwPlayCursor, DWORD* pdwWriteCursor) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_GetCurrentPosition");
     if (!b) return kDSErrInvalidCall;
     const DWORD cursor = detail::update(*b);
@@ -80,6 +87,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_GetCurrentPosition(void* p, DWORD* pdwPlayCur
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetCurrentPosition(void* p, DWORD dwNewPosition) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_SetCurrentPosition");
     if (!b) return kDSErrInvalidCall;
     b->position = std::min(dwNewPosition, b->bytes);
@@ -88,6 +96,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetCurrentPosition(void* p, DWORD dwNewPositi
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetLoopRegion(void* p, DWORD dwLoopStart, DWORD dwLoopLength) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_SetLoopRegion");
     if (!b) return kDSErrInvalidCall;
     if (uint64_t(dwLoopStart) + dwLoopLength > b->bytes) {
@@ -102,6 +111,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetLoopRegion(void* p, DWORD dwLoopStart, DWO
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetFrequency(void* p, DWORD dwFrequency) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_SetFrequency");
     if (!b) return kDSErrInvalidCall;
     detail::rebase(*b);   // the cursor so far ran at the old rate
@@ -110,6 +120,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetFrequency(void* p, DWORD dwFrequency) {
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetBufferData(void* p, void* pvBufferData, DWORD dwBufferBytes) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_SetBufferData");
     if (!b) return kDSErrInvalidCall;
     // The buffer plays from the game's memory directly (0x0016C7BA, 0x0016CD59): keep the pointer, do not copy.
@@ -123,6 +134,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetBufferData(void* p, void* pvBufferData, DW
 
 HRESULT XBOXAPI IDirectSoundBuffer_Lock(void* p, DWORD dwOffset, DWORD dwBytes, void** pp1, DWORD* pn1, void** pp2,
                                         DWORD* pn2, DWORD dwFlags) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_Lock");
     if (!b || !pp1 || !pn1) return kDSErrInvalidCall;
     // The flags as CDirectSoundBuffer_Lock (0x0019ECF8) reads them.
@@ -153,6 +165,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_Lock(void* p, DWORD dwOffset, DWORD dwBytes, 
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetVolume(void* p, LONG lVolume) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_SetVolume");
     if (!b) return kDSErrInvalidCall;
     b->volume = lVolume;
@@ -160,6 +173,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetVolume(void* p, LONG lVolume) {
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetHeadroom(void* p, DWORD dwHeadroom) {
+    const detail::ApiLock lock;
     Buffer* b = checked(p, "IDirectSoundBuffer_SetHeadroom");
     if (!b) return kDSErrInvalidCall;
     b->headroom = dwHeadroom;
@@ -169,70 +183,87 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetHeadroom(void* p, DWORD dwHeadroom) {
 // ---- Accepted and ignored: nothing is mixed or spatialised in M3a (spec M3a §4.4). ----
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetLFO(void* p, const void*) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetLFO") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetEG(void* p, const void*) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetEG") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetFilter(void* p, const void*) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetFilter") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetMixBins(void* p, const void*) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetMixBins") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetAllParameters(void* p, const void*, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetAllParameters") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetConeAngles(void* p, DWORD, DWORD, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetConeAngles") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetConeOrientation(void* p, float, float, float, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetConeOrientation") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetConeOutsideVolume(void* p, LONG, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetConeOutsideVolume") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetMaxDistance(void* p, float, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetMaxDistance") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetMinDistance(void* p, float, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetMinDistance") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetMode(void* p, DWORD, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetMode") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetPosition(void* p, float, float, float, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetPosition") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetVelocity(void* p, float, float, float, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetVelocity") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetDistanceFactor(void* p, float, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetDistanceFactor") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetDopplerFactor(void* p, float, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetDopplerFactor") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetRolloffFactor(void* p, float, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetRolloffFactor") ? kDS_OK : kDSErrInvalidCall;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetI3DL2Source(void* p, const void*, DWORD) {
+    const detail::ApiLock lock;
     return checked(p, "IDirectSoundBuffer_SetI3DL2Source") ? kDS_OK : kDSErrInvalidCall;
 }
 

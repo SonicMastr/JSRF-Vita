@@ -40,7 +40,7 @@ target_link_libraries(jsrf_tests PRIVATE xd3d8)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xd3d8/src)
 
 # xdsound tests reach the buffer internals and the replaceable clock (libs/xdsound/src).
-target_sources(jsrf_tests PRIVATE xdsound/test_cursor.cpp xdsound/test_dsound.cpp xdsound/test_replacements.cpp)
+target_sources(jsrf_tests PRIVATE xdsound/test_cursor.cpp xdsound/test_dsound.cpp xdsound/test_replacements.cpp xdsound/test_threads.cpp)
 target_link_libraries(jsrf_tests PRIVATE xdsound)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/src)
 

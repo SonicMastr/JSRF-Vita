@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "buffer.h"
+#include "lock.h"
 #include "xdsound/xdsound.h"
 
 namespace xdsound {
@@ -62,6 +63,7 @@ HRESULT accept_listener_setting(void* pDS, const char* function) {
 }  // namespace
 
 HRESULT XBOXAPI DirectSoundCreate(const void*, void** ppDirectSound, void*) {
+    const detail::ApiLock lock;
     if (!ppDirectSound) return kDSErrInvalidCall;
     void* memory = xkrnl::ExAllocatePool(sizeof(DirectSound));
     if (!memory) return kDSErrOutOfMemory;
@@ -70,11 +72,13 @@ HRESULT XBOXAPI DirectSoundCreate(const void*, void** ppDirectSound, void*) {
 }
 
 DWORD XBOXAPI IDirectSound_AddRef(void* pDS) {
+    const detail::ApiLock lock;
     DirectSound* ds = checked_ds(pDS, "IDirectSound_AddRef");
     return ds ? ++ds->refcount : 0;
 }
 
 DWORD XBOXAPI IDirectSound_Release(void* pDS) {
+    const detail::ApiLock lock;
     DirectSound* ds = checked_ds(pDS, "IDirectSound_Release");
     if (!ds) return 0;
     if (--ds->refcount > 0) return ds->refcount;
@@ -86,12 +90,14 @@ DWORD XBOXAPI IDirectSound_Release(void* pDS) {
 }
 
 HRESULT XBOXAPI IDirectSound_GetCaps(void* pDS, DSCAPS* pDSCaps) {
+    const detail::ApiLock lock;
     if (!checked_ds(pDS, "IDirectSound_GetCaps") || !pDSCaps) return kDSErrInvalidCall;
     *pDSCaps = DSCAPS{kFree2DBuffers, kFree3DBuffers, 0, 0};
     return kDS_OK;
 }
 
 HRESULT XBOXAPI IDirectSound_GetSpeakerConfig(void* pDS, DWORD* pdwSpeakerConfig) {
+    const detail::ApiLock lock;
     if (!checked_ds(pDS, "IDirectSound_GetSpeakerConfig") || !pdwSpeakerConfig) return kDSErrInvalidCall;
     *pdwSpeakerConfig = kDefaultSpeakerConfig;
     return kDS_OK;
@@ -99,6 +105,7 @@ HRESULT XBOXAPI IDirectSound_GetSpeakerConfig(void* pDS, DWORD* pdwSpeakerConfig
 
 HRESULT XBOXAPI IDirectSound_DownloadEffectsImage(void* pDS, const void* pvImageBuffer, DWORD dwImageSize, void*,
                                                   void** ppImageDesc) {
+    const detail::ApiLock lock;
     DirectSound* ds = checked_ds(pDS, "IDirectSound_DownloadEffectsImage");
     if (!ds || !pvImageBuffer) return kDSErrInvalidCall;
     // The game frees its copy of dsstdfx.bin right after the call (0x001681D9-0x001681E6), so keep our own.
@@ -115,6 +122,7 @@ HRESULT XBOXAPI IDirectSound_DownloadEffectsImage(void* pDS, const void* pvImage
 
 HRESULT XBOXAPI IDirectSound_GetEffectData(void* pDS, DWORD dwEffectIndex, DWORD dwOffset, void* pvData,
                                            DWORD dwDataSize) {
+    const detail::ApiLock lock;
     DirectSound* ds = checked_ds(pDS, "IDirectSound_GetEffectData");
     if (!ds || (!pvData && dwDataSize)) return kDSErrInvalidCall;
     auto* out = static_cast<uint8_t*>(pvData);
@@ -129,6 +137,7 @@ HRESULT XBOXAPI IDirectSound_GetEffectData(void* pDS, DWORD dwEffectIndex, DWORD
 
 HRESULT XBOXAPI IDirectSound_SetEffectData(void* pDS, DWORD dwEffectIndex, DWORD dwOffset, const void* pvData,
                                            DWORD dwDataSize, DWORD) {
+    const detail::ApiLock lock;
     DirectSound* ds = checked_ds(pDS, "IDirectSound_SetEffectData");
     if (!ds || (!pvData && dwDataSize)) return kDSErrInvalidCall;
     std::vector<uint8_t>& block = ds->effect_parameters[dwEffectIndex];
@@ -139,10 +148,12 @@ HRESULT XBOXAPI IDirectSound_SetEffectData(void* pDS, DWORD dwEffectIndex, DWORD
 }
 
 HRESULT XBOXAPI IDirectSound_CommitDeferredSettings(void* pDS) {
+    const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_CommitDeferredSettings");
 }
 
 HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pdsbd, void** ppBuffer, void*) {
+    const detail::ApiLock lock;
     if (!checked_ds(pDS, "IDirectSound_CreateSoundBuffer")) return kDSErrInvalidCall;
     if (!pdsbd || !pdsbd->lpwfxFormat || !ppBuffer) return kDSErrInvalidCall;
     void* memory = xkrnl::ExAllocatePool(sizeof(detail::Buffer));
@@ -169,42 +180,51 @@ HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pd
 // ---- Listener settings and per-frame calls: accepted and ignored (spec M3a §4.4) ----
 
 HRESULT XBOXAPI IDirectSound_SetAllParameters(void* pDS, const void*, DWORD) {
+    const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetAllParameters");
 }
 
 HRESULT XBOXAPI IDirectSound_SetDistanceFactor(void* pDS, float, DWORD) {
+    const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetDistanceFactor");
 }
 
 HRESULT XBOXAPI IDirectSound_SetDopplerFactor(void* pDS, float, DWORD) {
+    const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetDopplerFactor");
 }
 
 HRESULT XBOXAPI IDirectSound_SetOrientation(void* pDS, float, float, float, float, float, float, DWORD) {
+    const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetOrientation");
 }
 
 HRESULT XBOXAPI IDirectSound_SetPosition(void* pDS, float, float, float, DWORD) {
+    const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetPosition");
 }
 
 HRESULT XBOXAPI IDirectSound_SetRolloffFactor(void* pDS, float, DWORD) {
+    const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetRolloffFactor");
 }
 
 HRESULT XBOXAPI IDirectSound_SetVelocity(void* pDS, float, float, float, DWORD) {
+    const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetVelocity");
 }
 
 HRESULT XBOXAPI IDirectSound_SetI3DL2Listener(void* pDS, const void*, DWORD) {
+    const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetI3DL2Listener");
 }
 
-// Called every frame after CommitDeferredSettings (0x00168596): the DSP has no work to do here.
+// Called every frame after CommitDeferredSettings (0x00168596): the DSP has no work to do here. It touches no state,
+// so it takes no ApiLock (lock.h).
 void XBOXAPI DirectSoundDoWork() {}
 
 // DSOUND's internal init (0x0019E523, called once at 0x001684B7): it takes DSOUND's critical section and installs
-// function pointers at 0x001BA080..0x001BA09C, none of which exists in this implementation.
+// function pointers at 0x001BA080..0x001BA09C, none of which exists in this implementation. No state, no ApiLock.
 void XBOXAPI dsound__FUN_0019E523() {}
 
 }  // namespace xdsound

@@ -26,6 +26,8 @@ struct Buffer {
     uint64_t position_time = 0;   // the clock at that moment
 };
 
+// Everything below is lock-free and must be called with the ApiLock (lock.h) held.
+
 // The buffer behind a pointer from the game; nullptr if it is not one xdsound created.
 Buffer* as_buffer(void* pointer);
 // Brings `position`/`playing` up to the present (a one-shot that ran past its end stops) and returns the cursor.
