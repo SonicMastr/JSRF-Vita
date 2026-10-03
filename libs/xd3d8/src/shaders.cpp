@@ -21,6 +21,8 @@
 // For handle 0 it ORs 0x4800 (+0x2000 while device+0x374 is non-zero) and re-issues SetRenderState_TextureFactor with
 // [0x0019E2E4] (0x0018ECC0, which with the NULL shader rewrites the same value: no shadow change).
 //
+// SetPixelShaderConstant (0x00199DB0) also writes D3D_g_RenderState: see mirror_constant_into_render_state below.
+//
 // SetVertexShader (0x00190490) always ORs 0x70; it ORs 0x400 only when the new shader +0x10 (the declaration
 // texture-coordinate format bits) differs from the old one, and 0x1200 only when its +4 flags differ. xd3d8 does not
 // build those fields, so it ORs all three every time. The game own writes to 0x0019DED8 only OR bits in, and the
@@ -82,6 +84,52 @@ size_t declaration_dwords(const DWORD* declaration) {
     }
     xkrnl::warn_once("D3DDevice_CreateVertexShader", DWORD(i), "declaration without D3DVSD_END; truncated");
     return kMaxDeclarationDwords;
+}
+
+// One colour channel the way SetPixelShaderConstant packs it (0x00199E00-0x00199F24): clamp to [0, 1] (the compares
+// against 1.0 at 0x001C4578 and 0.0 at 0x001C43D0), v * 255.0 (0x001C4CCC) + 0.5 (0x001C4550), stored as a float,
+// then CVTTSS2SI (0x00192A80, truncating), of which only the low byte is kept. The x87 arithmetic is exact in
+// extended precision before the store rounds it to float; double gives the same single rounding. A NaN passes the
+// clamps unchanged and CVTTSS2SI turns it into 0x80000000, whose low byte is 0.
+uint8_t color_channel(float value) {
+    if (value != value) return 0;
+    if (value > 1.0f) value = 1.0f;
+    else if (value < 0.0f) value = 0.0f;
+    const float scaled = float(double(value) * 255.0 + 0.5);
+    return uint8_t(int32_t(scaled));
+}
+
+// The nibble-packed register maps of a D3DPIXELSHADERDEF: PSC0Mapping (def+0xE4, 8 nibbles), PSC1Mapping (def+0xE8,
+// 8 nibbles) and PSFinalCombinerConstants (def+0xEC, 2 nibbles), the constant register each combiner constant reads.
+constexpr DWORD kPsc0MappingOffset = 0xE4;
+constexpr DWORD kPsc1MappingOffset = 0xE8;
+constexpr DWORD kFinalCombinerOffset = 0xEC;
+// The D3D_g_RenderState states those constants live in: PSC0_0.. = 0x0A, PSC1_0.. = 0x12, PSFinalCombinerConstant0.. = 0x2B.
+constexpr DWORD kPsc0FirstState = 0x0A;
+constexpr DWORD kPsc1FirstState = 0x12;
+constexpr DWORD kFinalCombinerFirstState = 0x2B;
+
+// Writes `color` to state `first_state + i` for every nibble i (of `nibble_count`) of the map at `map_offset` that names
+// `reg`. The original calls SetRenderStateNotInline, which for a state below 0x52 stores [0x0019E0E0 + state * 4] and
+// ORs no dirty bit (0x0018E960-0x0018E97D).
+void write_mapped_states(const PixelShaderRecord& shader, DWORD map_offset, DWORD nibble_count, DWORD first_state,
+                         DWORD reg, DWORD color) {
+    DWORD map;
+    std::memcpy(&map, shader.definition + map_offset, sizeof map);
+    for (DWORD i = 0; i < nibble_count; ++i) {
+        if (((map >> (i * 4)) & 0xF) == reg) shadows().write(kRenderStateBase + (first_state + i) * 4, color);
+    }
+}
+
+// SetPixelShaderConstant for one register (0x00199E00-0x00199FD6): packs the constant into an ARGB D3DCOLOR (x -> R,
+// y -> G, z -> B, w -> A, 0x00199F29-0x00199F43) and writes it to every combiner-constant state the current pixel
+// shader maps to `reg`. Loops at 0x00199F52 (PSC0, 8 nibbles), 0x00199F82 (PSC1, 8) and 0x00199FB0 (final combiner, 2).
+void mirror_constant_into_render_state(const PixelShaderRecord& shader, DWORD reg, const float* xyzw) {
+    const DWORD color = (DWORD(color_channel(xyzw[3])) << 24) | (DWORD(color_channel(xyzw[0])) << 16) |
+                        (DWORD(color_channel(xyzw[1])) << 8) | DWORD(color_channel(xyzw[2]));
+    write_mapped_states(shader, kPsc0MappingOffset, 8, kPsc0FirstState, reg, color);
+    write_mapped_states(shader, kPsc1MappingOffset, 8, kPsc1FirstState, reg, color);
+    write_mapped_states(shader, kFinalCombinerOffset, 2, kFinalCombinerFirstState, reg, color);
 }
 
 }  // namespace
@@ -193,6 +241,15 @@ void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, const void* pConst
         return;
     }
     std::memcpy(s.ps_constants[Register], pConstantData, ConstantCount * 16);
+    const detail::PixelShaderRecord* shader = detail::pixel_shader(s.pixel_shader);
+    if (!shader) {
+        // The original reads [device+0x370]+8 unconditionally (0x00199DBA-0x00199DC0) and would fault.
+        xkrnl::warn_once("D3DDevice_SetPixelShaderConstant", Register,
+                         "no pixel shader is set; the render-state slots are not updated");
+        return;
+    }
+    const float(*constants)[4] = reinterpret_cast<const float(*)[4]>(pConstantData);
+    for (DWORD k = 0; k < ConstantCount; ++k) detail::mirror_constant_into_render_state(*shader, Register + k, constants[k]);
 }
 
 }  // namespace xd3d8

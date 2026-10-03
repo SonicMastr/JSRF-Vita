@@ -151,3 +151,61 @@ TEST_CASE("shader constants outside the register files are ignored with a warnin
     CHECK(count_log_lines_starting_with("D3DDevice_SetVertexShaderConstant") == 1);
     CHECK(count_log_lines_starting_with("D3DDevice_SetPixelShaderConstant") == 1);
 }
+
+namespace {
+
+void set_definition_dword(uint8_t* definition, uint32_t offset, uint32_t value) {
+    std::memcpy(definition + offset, &value, 4);
+}
+
+}  // namespace
+
+TEST_CASE("SetPixelShaderConstant writes the render-state slots the current shader maps the register to") {
+    D3dFixture f;
+    create_jsrf_device();
+    uint8_t def[0xF0] = {};
+    // Register 3 is mapped by PSC0Mapping (def+0xE4) nibbles 0 and 5 (-> states 0x0A and 0x0F), PSC1Mapping (def+0xE8)
+    // nibble 7 (-> state 0x19) and PSFinalCombinerConstants (def+0xEC) nibble 1 (-> state 0x2C). Register 4 is mapped
+    // by PSC0Mapping nibble 2 (-> state 0x0C) only.
+    set_definition_dword(def, 0xE4, 0x00300403);
+    set_definition_dword(def, 0xE8, 0x30000000);
+    set_definition_dword(def, 0xEC, 0x00000030);
+    DWORD handle = 0;
+    REQUIRE(D3DDevice_CreatePixelShader(def, &handle) == kS_OK);
+    D3DDevice_SetPixelShader(handle);
+    const uint32_t dirty_before = f.shadow(0x0019DED8);
+
+    // 0x00199F29-0x00199F43: D3DCOLOR_ARGB(a, r, g, b), each channel (int)(clamp(v, 0, 1) * 255 + 0.5) (CVTTSS2SI
+    // 0x00192A80); x -> R, y -> G, z -> B, w -> A. 0.5 * 255 + 0.5 = 128.0 exactly, 0.25 * 255 + 0.5 = 64.25.
+    const float c3[4] = {1.0f, 0.5f, 0.0f, 0.25f};
+    D3DDevice_SetPixelShaderConstant(3, c3, 1);
+    for (uint32_t state : {0x0Au, 0x0Fu, 0x19u, 0x2Cu}) CHECK(f.shadow(0x0019E0E0 + state * 4) == 0x40FF8000u);
+    CHECK(f.shadow(0x0019E0E0 + 0x0B * 4) == 0);   // not mapped to register 3
+    CHECK(f.shadow(0x0019E0E0 + 0x0C * 4) == 0);   // mapped to register 4, not written yet
+    CHECK(f.shadow(0x0019DED8) == dirty_before);   // SetRenderStateNotInline ORs no dirty bit below state 0x52
+
+    // Out-of-range values clamp to [0, 1]: 2 -> 255, -1 -> 0, 0.2 * 255 + 0.5 = 51.5 truncates to 51.
+    const float c4[4] = {2.0f, -1.0f, 0.2f, 1.0f};
+    D3DDevice_SetPixelShaderConstant(4, c4, 1);
+    CHECK(f.shadow(0x0019E0E0 + 0x0C * 4) == 0xFFFF0033u);
+    CHECK(f.shadow(0x0019E0E0 + 0x0A * 4) == 0x40FF8000u);   // register 3's slots are untouched
+
+    // A count of 2 handles each register in turn (EBP++ at 0x0019A01D).
+    const float both[8] = {0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    D3DDevice_SetPixelShaderConstant(3, both, 2);
+    CHECK(f.shadow(0x0019E0E0 + 0x0A * 4) == 0x00000000u);
+    CHECK(f.shadow(0x0019E0E0 + 0x0C * 4) == 0xFFFFFFFFu);
+    CHECK(detail::device().state.ps_constants[4][0] == 1.0f);
+    D3DDevice_DeletePixelShader(handle);
+}
+
+TEST_CASE("SetPixelShaderConstant without a pixel shader warns, skips the render-state slots and keeps the constant") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device();
+    const float c[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    D3DDevice_SetPixelShaderConstant(3, c, 1);
+    CHECK(count_log_lines_starting_with("D3DDevice_SetPixelShaderConstant") == 1);
+    CHECK(detail::device().state.ps_constants[3][0] == 1.0f);
+    CHECK(f.shadow(0x0019E0E0 + 0x0A * 4) == 0);
+}
