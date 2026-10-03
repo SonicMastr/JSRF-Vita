@@ -1,7 +1,7 @@
 # M3a: Frames on Screen — Design
 
 - **Date:** 2026-10-02
-- **Status:** Draft for review
+- **Status:** Implemented (plan docs/superpowers/plans/2026-10-02-m3a-frames-on-screen.md; trap loop record docs/superpowers/notes/2026-10-02-m3a-trap-loop.md)
 - **Parent spec:** `docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md` (the umbrella design). This document details the first half of milestone M3 (§11, "First pixels"), which is split in two:
   - **M3a** (this spec): the game runs to its title screen;
   - **M3b** (a later spec): the logos and the title screen are visible.
@@ -22,7 +22,7 @@
 Nothing the game draws is visible yet: the window shows the game's clear colour. Making the draws real is M3b.
 
 **Exit criteria** (all must hold):
-1. **Title screen reached.** `jsrf.exe --xbe <default.xbe> --hidden-window` with a fresh `--userdata` logs the namespace's `NtCreateFile` open line for `\??\D:\Media\Title\Title*.dat`, the title loader's file. The open goes through the game's `A:\` alias, which the loader at `0x00025DD0` rewrites to `D:`, so the line shows the path as the game opens it (`\??\D:\...`); the resolved `\Device\CdRom0\...` path appears only on the first-read line. On 5 consecutive runs the same ordered list of `\Media\Title\` opens comes before it.
+1. **Title screen reached.** `jsrf.exe --xbe <default.xbe> --hidden-window` with a fresh `--userdata` logs the namespace's `NtCreateFile` open line for `\??\D:\Media\Title\Title*.dat`, the title loader's file. The open goes through the game's `A:\` alias, which the loader at `0x00025DD0` rewrites to `D:`, so the line shows the path as the game opens it (`\??\D:\...`); the resolved `\Device\CdRom0\...` path appears only on the first-read line. On 5 consecutive runs the same ordered list of `\Media\Title\` opens comes before it. The list counts the successful `\??\D:\Media\Title\<file>` opens only (not opens on the cache drive `Z:`, and not failed opens), as `tests/integration/test_boot.cpp` does; it is `tests/golden/title_path.txt`.
 2. **No trap, no crash.** No `TRAP` and no `CRASH` until 20 s after criterion 1's log line, and at least 1,000 frames presented by then. The run ends through `--run-for` (§5.2).
 3. **Pacing.**
    - The presented-frame rate over any 10 s window after the title is reached is 59.94 Hz ± 5%.
@@ -133,7 +133,7 @@ The game writes and reads these XDK `.data` globals itself, in wrapper methods `
   4. the vblank callback;
   5. scene construction: `dsstdfx.bin` (`0x00118C77`) and about 20 `CreateDirectory("Z:\Media\…")` calls;
   6. the main loop.
-- **Logo and title loaders:** the logo loader `0x00039850` reads `A:\Media\Title\Logo?.dat`. The title loader `0x00039410` reads `Title*.dat`, `Title*.bin` and `playdemo00.dat`, in that order. The order between the logo and title loaders is *(verify)*.
+- **Logo and title loaders:** the logo loader `0x00039850` reads `A:\Media\Title\Logo?.dat`. The title loader `0x00039410` reads `Title*.dat`, `Title*.bin` and `playdemo00.dat`, in that order. The logo loader opens `LogoE.dat` before the title loader opens `TitleE.dat` (verified on 5 runs in the M3a trap loop).
 
 ## 4. Architecture
 
@@ -160,25 +160,31 @@ All libraries are C++17. `xd3d8` and `xdsound` must not include `<windows.h>`.
 ```cpp
 namespace rhi {
 struct ClearOp { bool color; float rgba[4]; bool depth; float z; bool stencil; uint8_t s; };
+enum class Target : uint8_t { Backbuffer };
 enum class Command : uint8_t { BeginFrame, BeginPass, EndPass, Present };
-class FrameList;   // an ordered list of commands with their arguments; move-only
+class FrameList;   // an ordered list of commands with their arguments; a plain copyable value
+std::string validate(const FrameList&);   // "" when valid, else the first broken rule
 class Backend {    // sdlgpu or null
 public:
     virtual ~Backend() = default;
-    virtual bool execute(const FrameList&) = 0;   // false: device lost; the error goes to the log
+    // Validates the list, then runs it. False: invalid list or device lost; `err` says why (the host logs it).
+    virtual bool execute(const FrameList&, std::string& err) = 0;
+    virtual const char* name() const = 0;   // "null", or the GPU driver ("direct3d12", "vulkan")
 };
+class NullBackend : public Backend { /* counts frames and passes, keeps the last clear and command list */ };
+class FrameQueue;   // the bounded hand-off from the game thread to the render thread (§4.3 Swap)
 std::unique_ptr<Backend> create_sdlgpu_backend(xplat_window*, std::string& err);
-std::unique_ptr<Backend> create_null_backend();   // validates and counts commands, for tests
+std::unique_ptr<NullBackend> create_null_backend();   // validates and counts commands, for tests
 }
 ```
 
-- **Recorder:** builds a `FrameList` (`begin_frame`, `begin_pass(backbuffer, ClearOp)`, `end_pass`, `present`).
-- **Validation:** before a backend runs a list, the executor checks it: passes are balanced, at most one `Present` per frame, and it comes last.
+- **Recorder:** builds a `FrameList` (`begin_frame`, `begin_pass(backbuffer, ClearOp)`, `end_pass`, `present`). A `FrameList` is copyable (it is only vectors and a frame number), not move-only.
+- **Validation:** `execute` validates the list first: `BeginFrame` exactly once and first, passes balanced and not nested, and exactly one `Present`, which comes last.
 - **Growth:** M3b adds textures, buffers, programs, state and draws to the same command set. The executor and the recorder keep their shape.
 
 ### 4.3 `xd3d8`
 
-- **Entry points:** one replacement per §3.2 function, registered through an `xd3d8_replacements()` table like `xapi::xpp_replacements()`.
+- **Entry points:** one replacement per §3.2 function, registered through the `xd3d8::replacements()` table like `xapi::xpp_replacements()`.
   - Each function's convention is set in Ghidra and re-exported, so the registry's check against `xdk.csv` holds.
   - `SetRenderState_Simple` takes its two arguments in ECX and EDX, which is exactly `__fastcall` (`CallConv::Fastcall`). A function whose register use fits none of stdcall, fastcall or cdecl gets a naked x86 thunk in a `src/x86/` file, the only place that may use inline assembly (risk M3a-R6).
 - **Device:** created by `Direct3D_CreateDevice` from `D3DPRESENT_PARAMETERS`: 640×480, 2 back buffers, `PresentationInterval` ONE. It writes the out pointer the game passes (`DAT_002650D4`). The device is our own object behind that opaque pointer.
@@ -192,12 +198,12 @@ std::unique_ptr<Backend> create_null_backend();   // validates and counts comman
 - **State:**
   - Each setter writes the XDK shadow slot the original writes: `D3D_g_RenderState[index]`, the deferred arrays and the dirty flags. The plan's first task records the slot for each setter from the original code.
   - It also records the value into the device's state block, which M3b turns into `rhi` state.
-  - `SetRenderState_Simple` maps each of the 17 NV2A method offsets to its render state.
+  - `SetRenderState_Simple` records the NV2A method offset and its value (`StateBlock::simple`, notes §2.1: the original only appends the pair to the push buffer, and the game writes the matching `D3D_g_RenderState` mirror itself). Mapping each of the 17 method offsets to its render state is M3b work.
 - **Shaders:**
   - `CreateVertexShader` copies the declaration and microcode.
   - `CreatePixelShader` copies the `D3DPIXELSHADERDEF`.
   - Handles are returned in the XDK's format: vertex-shader handles have bit 0 set to tell them apart from FVF codes. `Delete*` frees them. `Set*Constant` stores into the device's constant arrays.
-- **Draws:** check their arguments, count them per primitive type, and log the first call of each kind once (§5.4). They record nothing into the `FrameList` in M3a.
+- **Draws:** check their arguments, count them per draw kind (`DrawVertices`, `DrawIndexedVertices`, `DrawVerticesUP`, `DrawIndexedVerticesUP`, `Begin/End`: `Device::draws.by_kind`, plus a vertex total), and log the first call of each kind once (§5.4). They record nothing into the `FrameList` in M3a.
 - **`Clear`:** sets the frame's `ClearOp` when the current render target is the back buffer. Clears of other targets are counted.
 - **`Swap`/`Present`:**
   1. close the frame (`begin_frame`, `begin_pass(backbuffer, last ClearOp)`, `end_pass`, `present`);
@@ -208,7 +214,7 @@ std::unique_ptr<Backend> create_null_backend();   // validates and counts comman
 - **Vblank:**
   - `SetVerticalBlankCallback` stores the guest callback (cdecl `void(D3DVBLANKDATA*)`).
   - `BlockUntilVerticalBlank` waits until the next field time (§4.6).
-  - `FUN_0018D660` returns InVBlank and ScanLine from the vblank clock, with InVBlank true for the first 1/20 of each field. *(verify)* that it is the raster-status function.
+  - `FUN_0018D660` is the raster-status function (`GetRasterStatus`-shaped, notes §1). It returns InVBlank and ScanLine from the vblank clock: a field is 525 lines, line 0 and lines 480 to 524 are vblank (InVBlank 1, ScanLine 0) and lines 1 to 479 are active (`libs/xd3d8/src/vblank.cpp`, `raster_status_at`). The NV2A raises its vblank interrupt at the start of vblank, so real hardware reports vblank from line 480 onwards while the timer fires at line 0; the phase difference is not observable on the boot path (the only spin on this function, wrapper slot 12 at `0x00154BB0`, has no known boot caller).
 - **Gamma ramp, transforms, lights, material and viewport:** stored and returned by their getters.
 - **Tiles:** `SetTile`/`GetTile` store the `D3DTILE` per slot.
 
@@ -234,10 +240,13 @@ std::unique_ptr<Backend> create_null_backend();   // validates and counts comman
   xplat_window* xplat_window_create(const char* title, int w, int h, int hidden);
   void xplat_window_set_title(xplat_window*, const char*);
   void xplat_window_destroy(xplat_window*);
+  void* xplat_window_native(xplat_window*);   // the SDL_Window*, for rhi's backend only
   int  xplat_pump_events(void);   // 1 while running, 0 once the user closed the window
+  const char* xplat_last_error(void);   // the backend's last error on this thread, "" when none
+  void xplat_request_precise_timers(void);   // keep timed waits at 1 ms (notes section I)
   ```
 
-  `rhi`'s SDL GPU backend gets the `SDL_Window*` through an `xplat` accessor that only `rhi` uses.
+  `rhi`'s SDL GPU backend gets the `SDL_Window*` through `xplat_window_native`, which only `rhi` uses. `xplat_request_precise_timers` is called once at the start of `boot()`: Windows 11 ignores a process's 1 ms timer request while all its windows are hidden or occluded, which would make the vblank source drop fields (`docs/superpowers/notes/2026-10-02-m3a-surface.md` section I, "Timer resolution").
 - **Render loop:** after starting the guest, `boot()` runs this on the main thread:
   1. pump events;
   2. take the next `FrameList` from the queue, or wait at most 16 ms for one;
@@ -260,8 +269,8 @@ std::unique_ptr<Backend> create_null_backend();   // validates and counts comman
     The callback runs at DISPATCH_LEVEL on a thread with a full guest context, like the Xbox's vblank DPC.
   - **Waiting:** `BlockUntilVerticalBlank` and `Swap` (interval ONE) call `KeDelayExecutionThread` until the next field's start time. Any number of threads can wait this way, and a waiting thread can still be suspended through the kernel.
 - **`QueryPerformanceFrequency`:** not replaced. It has no `xdk.csv` row and the original (`0x00145571`) already returns the constant 733,333,333 (`0x2BB5C755`), the rate the counter below uses.
-- **`QueryPerformanceCounter`:** returns `host_qpc × 733,333,333 / host_frequency`. It is computed in 128-bit or split arithmetic so it cannot overflow, and it is monotonic.
-- **`NtUserIoApcDispatcher(ApcContext, IoStatusBlock, Reserved)`:** calls the completion routine `ApcContext` with `(RtlNtStatusToDosError(Status), Information, IoStatusBlock)`, as XAPI's `ReadFileEx` expects (`0x00146375`–`0x001463C5`). The argument order was checked in Ghidra (plan Task 4): `ApcContext` is the caller's completion routine and `IoStatusBlock` is its `OVERLAPPED`.
+- **`QueryPerformanceCounter`:** returns `performance_ticks_from_ns(xplat_monotonic_ns())` (`libs/xapi/src/time.cpp`): the host's monotonic nanoseconds scaled to 733,333,333 Hz. The conversion is split so it cannot overflow, and the clock is monotonic.
+- **`NtUserIoApcDispatcher(ApcContext, IoStatusBlock, Reserved)`:** calls the completion routine `ApcContext` with `(error, Information, IoStatusBlock)`, where `error` is `RtlNtStatusToDosError(Status)` for an NT_ERROR status (severity bits `11`) and 0 otherwise, as XAPI's `ReadFileEx` expects (`0x00146375`–`0x001463C5`). The argument order was checked in Ghidra (plan Task 4): `ApcContext` is the caller's completion routine and `IoStatusBlock` is its `OVERLAPPED`.
 
 ## 5. Verification
 
@@ -284,7 +293,7 @@ std::unique_ptr<Backend> create_null_backend();   // validates and counts comman
 ### 5.2 Integration test
 
 `tests/integration/test_boot.cpp` runs `jsrf.exe --hidden-window --run-for <seconds>` with a fresh `--userdata` 5 times.
-- `--run-for` counts from the start of the boot. When it elapses, the host logs `run-for elapsed` and ends the process with `ExitProcess(0)`.
+- `--run-for` counts from the start of the guest's entry thread (`host/boot.cpp`, after the window and GPU device exist), not from process start. When it elapses, the host logs `run-for elapsed` and ends the process with `ExitProcess(0)`.
 - Each run checks criteria 1–3 from the log, using the log's millisecond timestamps for the 20 s window.
 
 The golden file `tests/golden/boot_frontier.txt` gives way to `tests/golden/title_path.txt`, the ordered list of `\Media\Title\` opens.

@@ -10,7 +10,7 @@ struct Options {
     std::filesystem::path xbe, data, userdata, log_file, symbols;
     bool check_layout = false;
     bool hidden_window = false;     // --hidden-window: create the window hidden (tests, spec M3a §4.5)
-    uint32_t run_for_seconds = 0;   // --run-for <s>: end the process after s seconds of boot (spec M3a §5.2); 0 = off
+    uint32_t run_for_seconds = 0;   // --run-for <s>: end the process s seconds after the game starts, counted from the entry thread (spec M3a §5.2); 0 = off
 };
 
 extern const char* const kUsage;
