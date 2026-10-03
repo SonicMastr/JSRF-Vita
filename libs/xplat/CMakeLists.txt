@@ -3,7 +3,8 @@ add_library(xplat STATIC
   src/sdl/thread.cpp
   src/sdl/sync.cpp
   src/sdl/time.cpp
-  src/sdl/file.cpp)
+  src/sdl/file.cpp
+  src/sdl/window.cpp)
 if(WIN32)
   target_sources(xplat PRIVATE
     src/win32/thread_exit.cpp

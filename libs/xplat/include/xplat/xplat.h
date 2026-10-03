@@ -175,6 +175,26 @@ size_t xplat_vm_page_size(void);
 /* Reservations start at multiples of this. */
 size_t xplat_vm_granularity(void);
 
+/* ---- Window (spec M3a §4.5) ----------------------------------------------------------------------------- */
+
+typedef struct xplat_window xplat_window;
+
+/* Creates a window of width x height pixels with a UTF-8 title. hidden = 1 creates it hidden (tests). The first call
+ * starts the backend's video subsystem. The window, xplat_pump_events() and xplat_window_destroy() belong to the
+ * thread that created the window (SDL3 requires this for windows and their events), which in jsrf.exe is the main
+ * thread. Returns NULL on failure, with the reason in xplat_last_error(). */
+xplat_window* xplat_window_create(const char* title, int width, int height, int hidden);
+void xplat_window_set_title(xplat_window* window, const char* title);
+void xplat_window_destroy(xplat_window* window);
+/* The backend's own window handle, for a renderer backend built on the same library: an SDL_Window* for the SDL3
+ * backend. Nothing else should use it. */
+void* xplat_window_native(xplat_window* window);
+/* Handles every pending window event. Returns 1 while the window is open and 0 once the user asked to close it
+ * (the close button, or a quit request); after that it keeps returning 0. */
+int xplat_pump_events(void);
+/* The last error the backend reported on this thread; "" when there is none. Never NULL. */
+const char* xplat_last_error(void);
+
 #ifdef __cplusplus
 }
 #endif

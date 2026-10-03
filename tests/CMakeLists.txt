@@ -14,6 +14,10 @@ target_link_libraries(jsrf_tests PRIVATE xkrnl)
 target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp)
 target_link_libraries(jsrf_tests PRIVATE xplat)
 
+# The window tests push SDL events directly, so they link SDL itself as well as xplat.
+target_sources(jsrf_tests PRIVATE xplat/test_window.cpp)
+target_link_libraries(jsrf_tests PRIVATE SDL3::SDL3-static)
+
 # Kernel tests may look at internal state (libs/xkrnl/src) to check what the guest would see.
 target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp xkrnl/test_implementations.cpp
   xkrnl/test_types.cpp xkrnl/test_ob.cpp xkrnl/test_dispatcher.cpp xkrnl/test_irql.cpp xkrnl/test_threads.cpp
