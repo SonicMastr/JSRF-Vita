@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -108,6 +109,10 @@ public:
 
     // Blocks until every guest thread has exited or the guest asked to stop (spec M2 §3.1).
     ExitReason wait_for_exit();
+
+    // wait_for_exit() with a time limit, for a caller that has other work: the host's render loop polls it with 0
+    // between frames (spec M3a §4.5). nullopt if the guest has not asked to stop within timeout_ns.
+    std::optional<ExitReason> wait_for_exit_for(uint64_t timeout_ns);
 
     // Storage for kernel data export `ordinal` (KeTickCount, ExEventObjectType, ...), in the low pool and valid for
     // the kernel's life; nullptr if `ordinal` is not a data export JSRF imports (spec M2 §4.4).

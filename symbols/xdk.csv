@@ -1,6 +1,6 @@
 address,name,library,callconv,redirect,prologue
 0x0004A8F0,_malloc,CRT,cdecl,no,E95E201300
-0x00145560,QueryPerformanceCounter,XAPILIB,unknown,yes,8B4C24040F31
+0x00145560,QueryPerformanceCounter,XAPILIB,stdcall,yes,8B4C24040F31
 0x00145585,xapi__FUN_00145585,XAPILIB,unknown,yes,FF742404FF15603F1C00
 0x001455A3,xapi__FUN_001455A3,XAPILIB,unknown,yes,558BEC83EC20
 0x0014572E,xapi__FUN_0014572E,XAPILIB,unknown,yes,558D6C24A0

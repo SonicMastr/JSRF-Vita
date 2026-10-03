@@ -24,6 +24,7 @@
 #include "symbols/csv.h"
 #include "util/file.h"
 #include "xbe/xbe.h"
+#include <xapi/time.h>
 #include <xapi/xpp.h>
 #include <xkrnl/kernel.h>
 
@@ -176,6 +177,10 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
                     ", but the XPP stubs call it as stdcall");
     xapi::set_services(xapi::Services{reinterpret_cast<void(XBOXAPI*)(uint32_t)>(uintptr_t(set_last_error->address))});
     for (const xapi::XdkReplacement& r : xapi::xpp_replacements()) {
+        if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
+    }
+    // QueryPerformanceCounter runs on host time (spec M3a-D6); QueryPerformanceFrequency stays native.
+    for (const xkrnl::XdkReplacement& r : xapi::time_replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
 

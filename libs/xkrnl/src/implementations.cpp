@@ -102,6 +102,8 @@ const std::vector<Implementation>& implementations() {
         detail::implementation_entry(2, &AvSendTVEncoderOption),
         detail::implementation_entry(327, &XeLoadSection),
         detail::implementation_entry(328, &XeUnloadSection),
+        // Async I/O completion (spec M3a §4.6)
+        detail::implementation_entry(232, &NtUserIoApcDispatcher),
 #if defined(_M_IX86)
         // Forwarded to ntdll (src/x86/rtl_seh.cpp)
         detail::implementation_entry(302, &RtlRaiseException),

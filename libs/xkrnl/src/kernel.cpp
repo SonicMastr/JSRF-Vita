@@ -84,6 +84,17 @@ ExitReason ExitSignal::wait() {
     return reason;
 }
 
+bool ExitSignal::wait_for(uint64_t timeout_ns, ExitReason& reason) {
+    xplat_mutex_lock(lock_);
+    // One timed wait is enough: a caller that polls (the render loop) calls again, so a spurious wake-up only
+    // returns early.
+    if (!requested_ && timeout_ns > 0) xplat_cond_wait_timeout_ns(changed_, lock_, timeout_ns);
+    const bool requested = requested_;
+    reason = reason_;
+    xplat_mutex_unlock(lock_);
+    return requested;
+}
+
 KernelState::KernelState(Config c, HostHooks h)
     : generation(g_next_generation.fetch_add(1)),
       boot_ns(xplat_monotonic_ns()),
@@ -214,6 +225,12 @@ void* Kernel::data_export(uint32_t ordinal) {
 
 ExitReason Kernel::wait_for_exit() {
     return state_->exit.wait();
+}
+
+std::optional<ExitReason> Kernel::wait_for_exit_for(uint64_t timeout_ns) {
+    ExitReason reason;
+    if (!state_->exit.wait_for(timeout_ns, reason)) return std::nullopt;
+    return reason;
 }
 
 }  // namespace xkrnl

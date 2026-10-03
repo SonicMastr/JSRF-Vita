@@ -1,10 +1,13 @@
 #include <doctest/doctest.h>
+#include <xkrnl/functions.h>
 #include <xkrnl/kernel.h>
 #include <xkrnl/kpcr.h>
 
 #include <atomic>
 #include <cstring>
 #include <string>
+
+#include "kernel_fixture.h"
 
 using namespace xkrnl;
 
@@ -52,4 +55,14 @@ TEST_CASE("Kernel runs the XBE entry on an Xbox thread and reports when every gu
     CHECK(g_entry_ran);
     CHECK(g_layout_ok);
     CHECK(std::string(describe(ExitReason::AllThreadsExited)) == "every guest thread exited");
+}
+
+TEST_CASE("Kernel::wait_for_exit_for times out without a request and reports one once made") {
+    KernelFixture f;
+    CHECK_FALSE(f.kernel->wait_for_exit_for(0).has_value());
+    CHECK_FALSE(f.kernel->wait_for_exit_for(5'000'000).has_value());   // 5 ms
+    xkrnl::HalInitiateShutdown();
+    const auto reason = f.kernel->wait_for_exit_for(0);
+    REQUIRE(reason.has_value());
+    CHECK(*reason == xkrnl::ExitReason::Shutdown);
 }

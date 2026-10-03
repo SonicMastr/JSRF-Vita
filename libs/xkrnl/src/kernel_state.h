@@ -40,6 +40,8 @@ public:
     // times and independent of exit requests. ~Kernel uses it.
     void wait_until_no_guest_threads();
     ExitReason wait();
+    // Like wait(), but gives up after timeout_ns (0 = only look). True, with `reason` set, if exit was requested.
+    bool wait_for(uint64_t timeout_ns, ExitReason& reason);
 
 private:
     xplat_mutex* lock_;

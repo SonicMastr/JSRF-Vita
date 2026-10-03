@@ -91,7 +91,7 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
 - the XBE being identified;
 - the patch counts line:
 
-      patched 24 fs: sites; XDK: 6 registered, 163 trapped, 66 native; kernel: 98 implemented, 22 trapped
+      patched 24 fs: sites; XDK: 7 registered, 163 trapped, 65 native; kernel: 99 implemented, 21 trapped
 
   *Registered*: XDK functions replaced by our code. *Trapped*: functions that stop the game with a trap until they are implemented. *Native*: original XAPI functions that run unmodified. *Kernel ... implemented*: kernel functions and variables we provide. The numbers move as the project progresses;
 - the entry point being called, the game's main thread being created, and the entry thread ending. These lines come from the entry thread. The game's main thread (the next bullet) starts at the same time, so its lines can come before the entry thread's last two;

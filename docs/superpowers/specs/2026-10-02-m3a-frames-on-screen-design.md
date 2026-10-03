@@ -49,7 +49,7 @@ Nothing the game draws is visible yet: the window shows the game's clear colour.
 | M3a-D3 | **SDL3 GPU is the first `rhi` backend**, with a `null` backend for tests. | Umbrella D6. The `null` backend lets every `rhi`/`xd3d8` test run without a GPU. |
 | M3a-D4 | **HLE at the D3D8 and DSOUND entry points the game calls**, registered like M2's XPP stubs. The six hardware-free D3D8 functions M2 runs natively stay native, and D3D8-internal functions keep trapping. | Umbrella D4. The game calls 103 distinct D3D8 functions and never calls the other 160 (§3.1). A trap in an internal function is then a loud bug. |
 | M3a-D5 | **Keep the XDK's D3D shadow globals at their original addresses and coherent.** | Game code reads and writes the render-state arrays inside the D3D data section directly. That is the XDK's inline fast path compiled into the game (§3.3). |
-| M3a-D6 | **Replace XAPI's `QueryPerformanceCounter`/`QueryPerformanceFrequency`.** They return host time in units of the 733,333,333 Hz frequency the game expects. | The original counter is raw `RDTSC` (`0x00145560`) and the frequency is a constant (`0x00145571`). Run natively, game time would run 3–5× too fast on a modern CPU. |
+| M3a-D6 | **Replace XAPI's `QueryPerformanceCounter` only.** It returns host time in units of the 733,333,333 Hz frequency the game expects. `QueryPerformanceFrequency` stays native. | The original counter is raw `RDTSC` (`0x00145560`); run natively, game time would run 3–5× too fast on a modern CPU. The frequency (`0x00145571`) has no `xdk.csv` row and already returns the constant 733,333,333 (`0x2BB5C755`), which is the rate the replacement counter uses, so it needs no replacement (corrected in plan Task 4). |
 | M3a-D7 | **XGRAPHC's four game-called functions run natively** through `symbols/redirect_overrides.csv`: `XGSetSurfaceHeader`, `XGSetVertexBufferHeader`, `XGSetIndexBufferHeader` and `XGCompressRect`. | They are pure CPU code: header fills and DXT compression, whose callees are only CRT and allocator code (§3.6). This uses the same override rule as M2's D3D8 overrides, with Ghidra evidence in each row's `reason`. |
 | M3a-D8 | **Unsupported arguments inside implemented replacements follow M2-D7:** one warning per (function, value), plus the Xbox error result. Unimplemented functions still trap. | Same rule as the kernel. |
 
@@ -149,7 +149,7 @@ host (jsrf.exe) ──► xd3d8, xdsound, xapi ──► rhi, xkrnl ──► xp
 | `libs/rhi` | new | The M3a subset of the umbrella §9.1 interface (§4.2), the `FrameList` recorder and executor, and the `sdlgpu` and `null` backends. |
 | `libs/xd3d8` | new | The D3D8 replacements (§4.3). |
 | `libs/xdsound` | new | Silent DirectSound (§4.4). |
-| `libs/xapi` | changed | `QueryPerformanceCounter`/`Frequency` replacements (M3a-D6). |
+| `libs/xapi` | changed | The `QueryPerformanceCounter` replacement (M3a-D6); `QueryPerformanceFrequency` stays native. |
 | `libs/xkrnl` | changed | `NtUserIoApcDispatcher`, a public `xkrnl/log.h` (`log`, `warn_once`) for the new libraries, `Kernel::wait_for_exit_for`, and kernel functions the trap loop needs. |
 | `host` | changed | Registers the new replacements, runs the render loop on the main thread, and adds `--hidden-window`. |
 
@@ -259,9 +259,9 @@ std::unique_ptr<Backend> create_null_backend();   // validates and counts comman
 
     The callback runs at DISPATCH_LEVEL on a thread with a full guest context, like the Xbox's vblank DPC.
   - **Waiting:** `BlockUntilVerticalBlank` and `Swap` (interval ONE) call `KeDelayExecutionThread` until the next field's start time. Any number of threads can wait this way, and a waiting thread can still be suspended through the kernel.
-- **`QueryPerformanceFrequency`:** returns 733,333,333.
+- **`QueryPerformanceFrequency`:** not replaced. It has no `xdk.csv` row and the original (`0x00145571`) already returns the constant 733,333,333 (`0x2BB5C755`), the rate the counter below uses.
 - **`QueryPerformanceCounter`:** returns `host_qpc × 733,333,333 / host_frequency`. It is computed in 128-bit or split arithmetic so it cannot overflow, and it is monotonic.
-- **`NtUserIoApcDispatcher(ApcContext, IoStatusBlock, Reserved)`:** calls the completion routine `ApcContext` with `(RtlNtStatusToDosError(Status), Information, IoStatusBlock)`, as XAPI's `ReadFileEx` expects (`0x00146375`–`0x001463C5`). The plan re-checks the argument order in Ghidra.
+- **`NtUserIoApcDispatcher(ApcContext, IoStatusBlock, Reserved)`:** calls the completion routine `ApcContext` with `(RtlNtStatusToDosError(Status), Information, IoStatusBlock)`, as XAPI's `ReadFileEx` expects (`0x00146375`–`0x001463C5`). The argument order was checked in Ghidra (plan Task 4): `ApcContext` is the caller's completion routine and `IoStatusBlock` is its `OVERLAPPED`.
 
 ## 5. Verification
 
@@ -322,7 +322,7 @@ The same procedure as M2-D6, on the way from `CreateDevice` to the title screen,
    - add the XGRAPHC overrides (M3a-D7).
 2. **`xplat` window and event pump, plus `--hidden-window`.**
 3. **`rhi`:** `FrameList`, the executor, the `null` backend, then the `sdlgpu` backend (clear and present). The host render loop, with a test-only frame source.
-4. **Kernel and XAPI:** `xkrnl/log.h`, `Kernel::wait_for_exit_for`, `NtUserIoApcDispatcher`, and the QPC replacements.
+4. **Kernel and XAPI:** `xkrnl/log.h`, `Kernel::wait_for_exit_for`, `NtUserIoApcDispatcher`, and the QPC replacement.
 5. **`xd3d8` device and present:** the vblank source, `CreateDevice`, back buffer and depth surface, `Clear`, `Swap`, vblank callback, raster status. The frontier moves past `CreateDevice`.
 6. **`xd3d8` resources:** create, register, lock, reference counts, tiles and surfaces.
 7. **`xd3d8` state and shaders:** setters with their shadow slots, `SetRenderState_Simple`, transforms, lights, shaders and constants.
