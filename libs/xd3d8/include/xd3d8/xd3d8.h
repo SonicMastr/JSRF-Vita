@@ -12,8 +12,14 @@
 
 namespace xd3d8 {
 
+// The XDK's D3D data in the XBE image (spec M3a-D5): D3D_g_pDevice (0x0019DCE0) up to just past D3D_SetPushBufferSize's
+// globals (0x0019E32C). Game code reads and writes slots in here directly (notes survey §2).
+constexpr DWORD kD3DGlobalsBase = 0x0019DCE0;
+constexpr DWORD kD3DGlobalsEnd = 0x0019E340;
+
 struct Services {
     rhi::FrameQueue* frames = nullptr;   // where Swap hands frames to the render thread; null drops them (tests)
+    uint8_t* d3d_globals = nullptr;      // host address of guest 0x0019DCE0 (the mapped XBE), or a test buffer
 };
 void set_services(const Services& services);
 
@@ -68,5 +74,56 @@ void XBOXAPI D3DDevice_SetTile(DWORD Index, const D3DTILE* pTile);              
 HRESULT XBOXAPI D3DDevice_SetRenderTarget(D3DSurface* pRenderTarget, D3DSurface* pNewZStencil);       // RET 8
 HRESULT XBOXAPI D3DDevice_CopyRects(D3DSurface* pSourceSurface, const D3DRECT* pSourceRectsArray, UINT cRects,
                                     D3DSurface* pDestinationSurface, const D3DPOINT* pDestPointsArray); // RET 0x14
+
+// ---- State (state.cpp). Prototypes and RET n: notes §1; shadow slots and dirty bits: notes §2.2. ----
+// Every complex render-state setter is D3DDevice_SetRenderState_<Name>(DWORD Value), RET 4.
+void XBOXAPI D3DDevice_SetRenderState_PSTextureModes(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_VertexBlend(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_FogColor(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_FillMode(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_BackFillMode(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_TwoSidedLighting(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_NormalizeNormals(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_ZEnable(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_StencilEnable(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_StencilFail(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_FrontFace(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_CullMode(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_TextureFactor(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_ZBias(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_LogicOp(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_EdgeAntiAlias(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_MultiSampleAntiAlias(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_MultiSampleMask(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_MultiSampleMode(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_MultiSampleRenderTargetMode(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_ShadowFunc(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_LineWidth(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_Dxt1NoiseEnable(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_YuvEnable(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_OcclusionCullEnable(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_StencilCullEnable(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_RopZCmpAlwaysRead(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_RopZRead(DWORD Value);
+void XBOXAPI D3DDevice_SetRenderState_DoNotCullUncompressed(DWORD Value);
+// ECX = NV2A method, EDX = value; RET 0 (notes §2.1). The only fastcall function in xd3d8.
+void XFASTCALL D3DDevice_SetRenderState_Simple(DWORD Method, DWORD Value);
+void XBOXAPI D3DDevice_SetTextureState_TexCoordIndex(DWORD Stage, DWORD Value);                      // RET 8
+void XBOXAPI D3DDevice_SetTextureState_BumpEnv(DWORD Stage, DWORD Type, DWORD Value);                // RET 0xC
+void XBOXAPI D3DDevice_SetTextureState_BorderColor(DWORD Stage, DWORD Value);                        // RET 8
+void XBOXAPI D3DDevice_SetTextureState_ColorKeyColor(DWORD Stage, DWORD Value);                      // RET 8
+void XBOXAPI D3DDevice_SetTransform(DWORD State, const D3DMATRIX* pMatrix);                          // RET 8
+void XBOXAPI D3DDevice_GetTransform(DWORD State, D3DMATRIX* pMatrix);                                // RET 8
+void XBOXAPI D3DDevice_SetMaterial(const D3DMATERIAL8* pMaterial);                                   // RET 4
+void XBOXAPI D3DDevice_SetLight(DWORD Index, const D3DLIGHT8* pLight);                               // RET 8
+void XBOXAPI D3DDevice_LightEnable(DWORD Index, BOOL Enable);                                        // RET 8
+void XBOXAPI D3DDevice_SetViewport(const D3DVIEWPORT8* pViewport);                                   // RET 4
+HRESULT XBOXAPI D3DDevice_SetGammaRamp(DWORD Flags, const D3DGAMMARAMP* pRamp);                      // RET 8
+void XBOXAPI D3DDevice_GetGammaRamp(D3DGAMMARAMP* pRamp);                                            // RET 4
+void XBOXAPI D3DDevice_SetTexture(DWORD Stage, D3DBaseTexture* pTexture);                            // RET 8
+HRESULT XBOXAPI D3DDevice_GetTexture2(DWORD Stage, D3DBaseTexture** ppTexture);                      // RET 8
+void XBOXAPI D3DDevice_SetStreamSource(UINT StreamNumber, D3DVertexBuffer* pStreamData, UINT Stride); // RET 0xC
+void XBOXAPI D3DDevice_SetIndices(D3DIndexBuffer* pIndexData, UINT BaseVertexIndex);                 // RET 8
+void XBOXAPI D3DDevice_SetShaderConstantMode(DWORD Mode);                                            // RET 4
 
 }  // namespace xd3d8

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 
+#include "state.h"
 #include "vblank.h"
 #include "xd3d8/d3d_types.h"
 
@@ -24,6 +25,7 @@ struct Device {
     rhi::ClearOp frame_clear;             // the clear recorded for the frame being built
     uint64_t frames_presented = 0;
     uint64_t offscreen_clears = 0;        // clears of a target other than the back buffer, which M3a does not draw
+    StateBlock state;                     // what the setters recorded for M3b (state.cpp)
     VblankSource vblank;
 };
 

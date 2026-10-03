@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "device.h"
+#include "shadows.h"
 #include "xd3d8/xd3d8.h"
 
 namespace xd3d8 {
@@ -20,6 +21,7 @@ float channel(D3DCOLOR color, int shift) {
 
 void set_services(const Services& services) {
     g_services = services;
+    detail::shadows().attach(services.d3d_globals);
 }
 
 void XBOXAPI D3DDevice_Clear(DWORD Count, const D3DRECT*, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil) {

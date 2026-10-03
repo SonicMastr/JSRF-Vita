@@ -1,1 +1,1 @@
-TRAP xdk D3DDevice_SetRenderState_ZEnable (0x0018F6C0) called from 0x001564C8 [FUN_001564b0+0x18]
+TRAP xdk D3DDevice_CreateVertexShader (0x0018FF90) called from 0x0014E28F [FUN_0014e240+0x4F]

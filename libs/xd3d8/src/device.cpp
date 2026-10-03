@@ -18,6 +18,21 @@ namespace {
 Device g_device;
 bool g_created = false;
 
+// Drops the references D3D holds on bound textures, streams and indices (SetTexture, SetStreamSource, SetIndices), so
+// a resource the game already released is freed with the device. Touches no shadow: this is teardown, not a setter.
+void release_bound_resources(Device& d) {
+    for (D3DBaseTexture*& texture : d.state.textures) {
+        if (texture) drop_internal_ref(reinterpret_cast<D3DResource*>(texture));
+        texture = nullptr;
+    }
+    for (StreamSlot& stream : d.state.streams) {
+        if (stream.buffer) drop_internal_ref(stream.buffer);
+        stream.buffer = nullptr;
+    }
+    if (d.state.indices) drop_internal_ref(d.state.indices);
+    d.state.indices = nullptr;
+}
+
 }  // namespace
 
 Device* current_device() {
@@ -35,6 +50,7 @@ Device& device() {
 void destroy_device() {
     if (!g_created) return;
     g_device.vblank.stop();
+    release_bound_resources(g_device);
     for (D3DSurface* s : {g_device.front, g_device.back[0], g_device.back[1], g_device.depth}) {
         if (s) destroy_resource(reinterpret_cast<D3DResource*>(s));
     }

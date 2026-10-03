@@ -7,6 +7,8 @@ add_library(xd3d8 STATIC
   src/present.cpp
   src/resources.cpp
   src/targets.cpp
+  src/shadows.cpp
+  src/state.cpp
   src/replacements.cpp)
 target_include_directories(xd3d8 PUBLIC include PRIVATE src)
 target_compile_features(xd3d8 PUBLIC cxx_std_17)

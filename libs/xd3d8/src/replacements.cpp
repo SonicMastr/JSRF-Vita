@@ -9,6 +9,11 @@ xkrnl::XdkReplacement stdcall_row(const char* name, F* function) {
     return xkrnl::XdkReplacement{name, reinterpret_cast<const void*>(function), xkrnl::CallConv::Stdcall};
 }
 
+template <typename F>
+xkrnl::XdkReplacement fastcall_row(const char* name, F* function) {
+    return xkrnl::XdkReplacement{name, reinterpret_cast<const void*>(function), xkrnl::CallConv::Fastcall};
+}
+
 }  // namespace
 
 const std::vector<xkrnl::XdkReplacement>& replacements() {
@@ -46,6 +51,54 @@ const std::vector<xkrnl::XdkReplacement>& replacements() {
         stdcall_row("D3DDevice_SetTile", &D3DDevice_SetTile),
         stdcall_row("D3DDevice_SetRenderTarget", &D3DDevice_SetRenderTarget),
         stdcall_row("D3DDevice_CopyRects", &D3DDevice_CopyRects),
+        // State (state.cpp)
+        stdcall_row("D3DDevice_SetRenderState_PSTextureModes", &D3DDevice_SetRenderState_PSTextureModes),
+        stdcall_row("D3DDevice_SetRenderState_VertexBlend", &D3DDevice_SetRenderState_VertexBlend),
+        stdcall_row("D3DDevice_SetRenderState_FogColor", &D3DDevice_SetRenderState_FogColor),
+        stdcall_row("D3DDevice_SetRenderState_FillMode", &D3DDevice_SetRenderState_FillMode),
+        stdcall_row("D3DDevice_SetRenderState_BackFillMode", &D3DDevice_SetRenderState_BackFillMode),
+        stdcall_row("D3DDevice_SetRenderState_TwoSidedLighting", &D3DDevice_SetRenderState_TwoSidedLighting),
+        stdcall_row("D3DDevice_SetRenderState_NormalizeNormals", &D3DDevice_SetRenderState_NormalizeNormals),
+        stdcall_row("D3DDevice_SetRenderState_ZEnable", &D3DDevice_SetRenderState_ZEnable),
+        stdcall_row("D3DDevice_SetRenderState_StencilEnable", &D3DDevice_SetRenderState_StencilEnable),
+        stdcall_row("D3DDevice_SetRenderState_StencilFail", &D3DDevice_SetRenderState_StencilFail),
+        stdcall_row("D3DDevice_SetRenderState_FrontFace", &D3DDevice_SetRenderState_FrontFace),
+        stdcall_row("D3DDevice_SetRenderState_CullMode", &D3DDevice_SetRenderState_CullMode),
+        stdcall_row("D3DDevice_SetRenderState_TextureFactor", &D3DDevice_SetRenderState_TextureFactor),
+        stdcall_row("D3DDevice_SetRenderState_ZBias", &D3DDevice_SetRenderState_ZBias),
+        stdcall_row("D3DDevice_SetRenderState_LogicOp", &D3DDevice_SetRenderState_LogicOp),
+        stdcall_row("D3DDevice_SetRenderState_EdgeAntiAlias", &D3DDevice_SetRenderState_EdgeAntiAlias),
+        stdcall_row("D3DDevice_SetRenderState_MultiSampleAntiAlias", &D3DDevice_SetRenderState_MultiSampleAntiAlias),
+        stdcall_row("D3DDevice_SetRenderState_MultiSampleMask", &D3DDevice_SetRenderState_MultiSampleMask),
+        stdcall_row("D3DDevice_SetRenderState_MultiSampleMode", &D3DDevice_SetRenderState_MultiSampleMode),
+        stdcall_row("D3DDevice_SetRenderState_MultiSampleRenderTargetMode", &D3DDevice_SetRenderState_MultiSampleRenderTargetMode),
+        stdcall_row("D3DDevice_SetRenderState_ShadowFunc", &D3DDevice_SetRenderState_ShadowFunc),
+        stdcall_row("D3DDevice_SetRenderState_LineWidth", &D3DDevice_SetRenderState_LineWidth),
+        stdcall_row("D3DDevice_SetRenderState_Dxt1NoiseEnable", &D3DDevice_SetRenderState_Dxt1NoiseEnable),
+        stdcall_row("D3DDevice_SetRenderState_YuvEnable", &D3DDevice_SetRenderState_YuvEnable),
+        stdcall_row("D3DDevice_SetRenderState_OcclusionCullEnable", &D3DDevice_SetRenderState_OcclusionCullEnable),
+        stdcall_row("D3DDevice_SetRenderState_StencilCullEnable", &D3DDevice_SetRenderState_StencilCullEnable),
+        stdcall_row("D3DDevice_SetRenderState_RopZCmpAlwaysRead", &D3DDevice_SetRenderState_RopZCmpAlwaysRead),
+        stdcall_row("D3DDevice_SetRenderState_RopZRead", &D3DDevice_SetRenderState_RopZRead),
+        stdcall_row("D3DDevice_SetRenderState_DoNotCullUncompressed", &D3DDevice_SetRenderState_DoNotCullUncompressed),
+        fastcall_row("D3DDevice_SetRenderState_Simple", &D3DDevice_SetRenderState_Simple),
+        stdcall_row("D3DDevice_SetTextureState_TexCoordIndex", &D3DDevice_SetTextureState_TexCoordIndex),
+        stdcall_row("D3DDevice_SetTextureState_BumpEnv", &D3DDevice_SetTextureState_BumpEnv),
+        stdcall_row("D3DDevice_SetTextureState_BorderColor", &D3DDevice_SetTextureState_BorderColor),
+        stdcall_row("D3DDevice_SetTextureState_ColorKeyColor", &D3DDevice_SetTextureState_ColorKeyColor),
+        stdcall_row("D3DDevice_SetTransform", &D3DDevice_SetTransform),
+        stdcall_row("D3DDevice_GetTransform", &D3DDevice_GetTransform),
+        stdcall_row("D3DDevice_SetMaterial", &D3DDevice_SetMaterial),
+        stdcall_row("D3DDevice_SetLight", &D3DDevice_SetLight),
+        stdcall_row("D3DDevice_LightEnable", &D3DDevice_LightEnable),
+        stdcall_row("D3DDevice_SetViewport", &D3DDevice_SetViewport),
+        stdcall_row("D3DDevice_SetGammaRamp", &D3DDevice_SetGammaRamp),
+        stdcall_row("D3DDevice_GetGammaRamp", &D3DDevice_GetGammaRamp),
+        stdcall_row("D3DDevice_SetTexture", &D3DDevice_SetTexture),
+        stdcall_row("D3DDevice_GetTexture2", &D3DDevice_GetTexture2),
+        stdcall_row("D3DDevice_SetStreamSource", &D3DDevice_SetStreamSource),
+        stdcall_row("D3DDevice_SetIndices", &D3DDevice_SetIndices),
+        stdcall_row("D3DDevice_SetShaderConstantMode", &D3DDevice_SetShaderConstantMode),
     };
     return list;
 }

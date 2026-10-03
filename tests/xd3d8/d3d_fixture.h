@@ -5,18 +5,29 @@
 #include <xplat/xplat.h>
 #include <xd3d8/xd3d8.h>
 
+#include <cstring>
+#include <vector>
+
 #include "../xkrnl/kernel_fixture.h"
 #include "device.h"
 
 struct D3dFixture : KernelFixture {
     rhi::FrameQueue frames{2};
+    // Stands in for the XBE's D3D data at 0x0019DCE0-0x0019E340 (spec M3a-D5).
+    std::vector<uint8_t> d3d_globals = std::vector<uint8_t>(xd3d8::kD3DGlobalsEnd - xd3d8::kD3DGlobalsBase, 0);
 
     explicit D3dFixture(xkrnl::HostHooks hooks = {}) : KernelFixture(hooks) {
         // The same precise-timer request the host makes at startup: the unit-test binary has created hidden windows by
         // now, and without it timed waits wake on the 15.6 ms tick (docs/superpowers/notes/2026-10-02-m3a-surface.md).
         xplat_request_precise_timers();
         kernel->start_services();
-        xd3d8::set_services(xd3d8::Services{&frames});
+        xd3d8::set_services(xd3d8::Services{&frames, d3d_globals.data()});
+    }
+    // The shadow dword at guest address `address`, as the game would read it.
+    uint32_t shadow(uint32_t address) const {
+        uint32_t v;
+        std::memcpy(&v, &d3d_globals[address - xd3d8::kD3DGlobalsBase], 4);
+        return v;
     }
     ~D3dFixture() {
         // Before the kernel goes: the device's vblank timer lives in the kernel's timer queue.

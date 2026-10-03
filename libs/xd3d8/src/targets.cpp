@@ -48,6 +48,10 @@ HRESULT XBOXAPI D3DDevice_SetRenderTarget(D3DSurface* pRenderTarget, D3DSurface*
         if (d.depth_target) detail::drop_internal_ref(reinterpret_cast<D3DResource*>(d.depth_target));
         d.depth_target = pNewZStencil;
     }
+    // The tail of the original (0x0018D0F0) resets the viewport to the whole target and ORs the dirty bit 0x100 (notes
+    // §2.2, via SetViewport): {X 0, Y 0, Width 0x7FFFFFFF, Height 0x7FFFFFFF, MinZ 0, MaxZ 1}, clipped to the target.
+    const D3DVIEWPORT8 whole_target{0, 0, 0x7FFFFFFF, 0x7FFFFFFF, 0.0f, 1.0f};
+    D3DDevice_SetViewport(&whole_target);
     return kS_OK;
 }
 

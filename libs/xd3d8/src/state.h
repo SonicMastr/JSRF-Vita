@@ -1,0 +1,38 @@
+#pragma once
+// What the state setters record for M3b (spec M3a §4.3): the device's state block. Nothing reads it in M3a except tests.
+#include <array>
+#include <map>
+
+#include "xd3d8/d3d_types.h"
+
+namespace xd3d8::detail {
+
+struct LightSlot {
+    D3DLIGHT8 light{};
+    bool enabled = false;
+};
+
+struct StreamSlot {
+    D3DVertexBuffer* buffer = nullptr;
+    UINT stride = 0;
+};
+
+struct StateBlock {
+    std::map<DWORD, DWORD> simple;               // SetRenderState_Simple: NV2A method -> value (notes §2.1)
+    std::map<DWORD, DWORD> complex;              // complex setters: shadow address -> value
+    std::array<D3DMATRIX, 10> transforms{};      // D3DTS_VIEW 0, PROJECTION 1, TEXTURE0-3 2-5, WORLD0-3 6-9
+    D3DMATERIAL8 material{};
+    std::map<DWORD, LightSlot> lights;
+    D3DVIEWPORT8 viewport{};                     // as SetViewport stores it: clipped to the render target
+    D3DGAMMARAMP gamma{};
+    std::array<D3DBaseTexture*, 4> textures{};
+    // device+0xC[Stage] in the original: the bound texture's Format & 0xF4, or -1 for none. SetTexture ORs its 0x4000
+    // dirty bit only when this changes (0x0018DF10).
+    std::array<DWORD, 4> texture_format_bits{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+    std::array<StreamSlot, 16> streams{};
+    D3DIndexBuffer* indices = nullptr;
+    UINT base_vertex = 0;
+    DWORD shader_constant_mode = 0;
+};
+
+}  // namespace xd3d8::detail
