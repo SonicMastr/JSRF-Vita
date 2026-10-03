@@ -1,1 +1,1 @@
-TRAP xdk DirectSoundCreate (0x001A0D9C) called from 0x001684B3 [0x001684B3]
+RUN-FOR 20

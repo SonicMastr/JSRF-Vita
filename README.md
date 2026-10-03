@@ -95,7 +95,7 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
 - the XBE being identified;
 - the patch counts line:
 
-      patched 24 fs: sites; XDK: 99 registered, 71 trapped, 65 native; kernel: 99 implemented, 21 trapped
+      patched 24 fs: sites; XDK: 149 registered, 21 trapped, 65 native; kernel: 99 implemented, 21 trapped
 
   *Registered*: XDK functions replaced by our code. *Trapped*: functions that stop the game with a trap until they are implemented. *Native*: original XAPI functions that run unmodified. *Kernel ... implemented*: kernel functions and variables we provide. The numbers move as the project progresses;
 - the GPU device, created before any game code runs:
@@ -114,12 +114,15 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
 
       d3d: first DrawVertices (prim 5, 300)
 
-  The kinds are `DrawVertices`, `DrawIndexedVertices`, `DrawVerticesUP`, `DrawIndexedVerticesUP` and `Begin/End`. The game's first draws come later than the current stop, so none of these lines appears yet;
-- this line, after which the process exits with code `0x7A`:
+  The kinds are `DrawVertices`, `DrawIndexedVertices`, `DrawVerticesUP`, `DrawIndexedVerticesUP` and `Begin/End`. The game's first two draws come within a second of the device being created, and the `Begin/End` line follows later;
+- DirectSound is replaced by `xdsound`, which is silent but keeps time: buffers have real memory and a play cursor that advances in real time, so the game's audio code runs and its threads make progress. Nothing is mixed or heard yet (milestone M6), and the log has no DirectSound lines;
+- the game's first reads of the title screen's files (`Media\Title\LogoE.dat`, `TitleE.dat`, `TitleE.bin`, `playdemo00.dat`), within a second of the device being created. On a first run with a fresh `--userdata` the game also copies its `Media` folder from `D:` to the cache partition `Z:` (many `NtCreateFile` lines for `Z:\Media\...` and their `~` temporary files), which takes about 45 seconds and holds the frame rate below 60 (the `frame <n>` lines show 43 to 54 fps). When it is done the title music is opened (`Media\Z_ADX\BGM\title.adx`) and the game settles at 59.94 fps with a game QPC drift of about 0.00%.
 
-      TRAP xdk DirectSoundCreate (0x001A0D9C) called from 0x001684B3 [0x001684B3]
+From here the game keeps running: the process no longer stops at a trap. It runs until you close the window, or until `--run-for` ends it (log line `run-for elapsed`, exit code 0). Anything the game calls that is still unimplemented stops it with a `TRAP` line and exit code `0x7A`:
 
-Each trap line names the missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt`; it moves as the Direct3D library (`xd3d8`, milestone M3a) grows, one trapped function at a time.
+      TRAP xdk <function> (<address>) called from <caller> [<caller>]
+
+Each trap line names the missing function and where the game called it from. The point where the boot stops (a trap line, or `RUN-FOR <seconds>` when it no longer traps) is in `tests/golden/boot_frontier.txt`.
 
 If the host crashes instead, the log contains a `CRASH` block with registers and a symbolized stack, and `jsrf-crash.dmp` is written next to the log.
 
@@ -133,14 +136,14 @@ If the host crashes instead, the log contains a `CRASH` block with registers and
 | `validate_symbols` | The committed `symbols/*.csv` match their format and the verified binary facts |
 | `layout_check` | `jsrf.exe` really owns VA `0x11000`–`0x288620` |
 | `header_overwrite` | A process linked like `jsrf.exe` turns its own PE header page into the XBE/PE hybrid header (XBE header bytes plus `"MZ"`, `e_lfanew` and a copy of the NT headers) and checks that SEH, minidumps, TLS and module queries still work (spec M2-D3) |
-| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, and checks that each run stops at the frontier trap in `tests/golden/boot_frontier.txt` with exactly one `TRAP` line, no `CRASH` and exit code 122, and that the `D:`, `T:`, `U:` and `Z:` links were created and the `rhi: SDL GPU device` line was logged (all runs use `--hidden-window`); it also checks that the host refuses a corrupted patch table, that it refuses a `--data` folder that doesn't exist (no game files needed), that a crash on a guest thread reaches the crash filter, and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
+| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, and checks that each run ends as `tests/golden/boot_frontier.txt` says (a frontier trap with exactly one `TRAP` line and exit code 122, or `RUN-FOR <seconds>`: no `TRAP`, the process ended by `--run-for` with exit code 0), with no `CRASH`, and that the `D:`, `T:`, `U:` and `Z:` links were created and the `rhi: SDL GPU device` line was logged (all runs use `--hidden-window`); it also checks that the host refuses a corrupted patch table, that it refuses a `--data` folder that doesn't exist (no game files needed), that a crash on a guest thread reaches the crash filter, and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | `host/` | The Windows hybrid host: XBE loader, patching, traps, fake Xbox kernel structures, boot |
-| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: stubs for input and memory units), `rhi` (the render interface: frame lists, the frame queue, the null and SDL GPU backends), `xd3d8` (Xbox Direct3D 8 replacements: the device, Clear/Swap into rhi frames, the 59.94 Hz vblank source) |
+| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: stubs for input and memory units), `rhi` (the render interface: frame lists, the frame queue, the null and SDL GPU backends), `xd3d8` (Xbox Direct3D 8 replacements: the device, Clear/Swap into rhi frames, the 59.94 Hz vblank source), `xdsound` (silent DirectSound that keeps time: buffers, play cursors, the effects image) |
 | `tools/` | The Ghidra export script and the symbol validator |
 | `symbols/` | Committed symbol exports from Ghidra, plus hand-written overrides and notes |
 | `tests/` | Unit and integration tests |

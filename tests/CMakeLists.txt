@@ -39,6 +39,11 @@ target_sources(jsrf_tests PRIVATE xd3d8/test_types.cpp xd3d8/test_vblank.cpp xd3
 target_link_libraries(jsrf_tests PRIVATE xd3d8)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xd3d8/src)
 
+# xdsound tests reach the buffer internals and the replaceable clock (libs/xdsound/src).
+target_sources(jsrf_tests PRIVATE xdsound/test_cursor.cpp xdsound/test_dsound.cpp xdsound/test_replacements.cpp)
+target_link_libraries(jsrf_tests PRIVATE xdsound)
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/src)
+
 if(JSRF_BUILD_HOST)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)

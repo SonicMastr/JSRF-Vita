@@ -69,7 +69,9 @@ std::string xbe_from_env() {
 
 }  // namespace
 
-TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs") {
+// tests/golden/boot_frontier.txt holds either the first TRAP line the boot stops at ("TRAP xdk ..."), or, once the boot
+// no longer traps, "RUN-FOR <seconds>": the boot is then run with --run-for and must end by itself with exit code 0.
+TEST_CASE("boot: jsrf.exe reaches the same frontier on 5 consecutive runs") {
     const std::string xbe = xbe_from_env();
     if (xbe.empty()) {
         MESSAGE("JSRF_XBE not set; skipping");
@@ -77,6 +79,10 @@ TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs")
     }
     const fs::path golden = fs::path(JSRF_SOURCE_DIR) / "tests" / "golden" / "boot_frontier.txt";
     const std::string expected = fs::exists(golden) ? trim(read_all(golden)) : std::string();
+    const bool expect_trap = expected.rfind("TRAP ", 0) == 0;
+    std::wstring run_for_argument;   // only when the boot no longer traps
+    if (!expect_trap && expected.rfind("RUN-FOR ", 0) == 0)
+        run_for_argument = L" --run-for " + std::to_wstring(std::stoul(expected.substr(8)));
     const fs::path log = unique_temp_path("jsrf_boot").replace_extension(".log");
     // Every run gets a fresh, empty --userdata: the guest keeps its cache-partition table in userdata/partition0.bin
     // and formats a partition only when the table has no entry for the title, so a reused folder would make runs after
@@ -89,16 +95,23 @@ TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs")
         fs::remove_all(userdata, ec);
         CHECK_MESSAGE(!ec, "cannot remove ", userdata.string(), ": ", ec.message());
         const DWORD code = run(L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
-                               L"\" --hidden-window --userdata \"" + userdata.wstring() + L"\" --log \"" + log.wstring() + L"\"");
+                               L"\" --hidden-window --userdata \"" + userdata.wstring() + L"\" --log \"" + log.wstring() + L"\"" +
+                               run_for_argument);
         const std::string text = read_all(log);
         const std::string line = first_trap_line(text);
         INFO("run ", i, ", exit code ", code, ", log:\n", text);
         CHECK(text.find("CRASH") == std::string::npos);
-        CHECK(code == 0x7A);
+        CHECK(code == (expect_trap ? 0x7A : 0));
         // The window and GPU device come up before the entry thread starts (spec M3a §4.5, plan ruling P4).
         CHECK(text.find("rhi: SDL GPU device ") != std::string::npos);
         REQUIRE_MESSAGE(!expected.empty(), "tests/golden/boot_frontier.txt is missing; first trap line was: ", line);
-        CHECK(line == expected);
+        if (expect_trap) {
+            CHECK(line == expected);
+        } else {
+            // No trap: the run ends because --run-for elapsed (exit code 0 above), with the game still running.
+            CHECK_MESSAGE(line.empty(), "unexpected trap: ", line);
+            CHECK(text.find("run-for elapsed") != std::string::npos);
+        }
         // Exit criterion 2 (as amended in spec M2 section 1). XAPI's startup maps D: to the disc device (which resolves
         // to the --data folder; the host refuses a missing one, see the refusal test below), and mounts the title's
         // save folders and the utility drive on the hard disk after real file I/O under --userdata. The first
@@ -111,7 +124,7 @@ TEST_CASE("boot: jsrf.exe reaches the same frontier trap on 5 consecutive runs")
             CHECK_MESSAGE(text.find(std::string("IoCreateSymbolicLink ") + link + ": 0x00000000") != std::string::npos,
                           "missing or failed link ", link);
         }
-        // Exit criterion 3: exactly one trap, the frontier, and no crash (CRASH is checked above).
+        // Exit criterion 3: at most one trap (the frontier), and no crash (CRASH is checked above).
         CHECK(text.find("TRAP ") == text.rfind("TRAP "));
     }
     std::error_code ec;
