@@ -356,3 +356,20 @@ TEST_CASE("the timer/DPC thread has a TLS area laid out like a guest thread's (s
     CHECK(g_dpc_tls_size == 0x14);   // the same size xapi_tls_size() gives the template
     CHECK(g_dpc_tls_laid_out);
 }
+
+TEST_CASE("the timer/DPC thread runs at high host priority (spec M3a-R4)") {
+    {
+        std::lock_guard<std::mutex> guard(g_log_lock);
+        g_log.clear();
+    }
+    KernelFixture f(HostHooks{nullptr, &capture_log});
+    f.kernel->start_services();
+    // The thread logs once it has raised itself, so the line is the proof that the host accepted the priority.
+    bool seen = false;
+    for (int i = 0; i < 2000 && !seen; ++i) {
+        seen = count_log_lines_starting_with("timer/DPC thread: host priority HIGH") > 0;
+        if (!seen) xplat_sleep_ns(1'000'000);
+    }
+    CHECK(seen);
+    CHECK(count_log_lines_starting_with("timer/DPC thread: could not raise") == 0);
+}

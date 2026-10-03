@@ -161,27 +161,53 @@ NTSTATUS XBOXAPI NtResumeThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCount
     return STATUS_SUCCESS;
 }
 
+// What this supports (spec M3a-R4):
+//  - A thread that has not started yet (CreateSuspended): the count goes up and the start gate holds it.
+//  - The calling thread suspending itself: the count goes up, and the thread sleeps on its own condition variable
+//    until NtResumeThread brings the count back to 0. CRI's ADX server thread does this at the end of every loop
+//    round (0x0013B2A0: ... call SuspendThread([0x27D0E8]) at 0x0013B30D, target 0x00147DAC = NtSuspendThread; the
+//    handle at 0x27D0E8 is its own), and the vsync threads wake it with ResumeThread. Without this it would run
+//    the loop hot at host IDLE priority. The sleep is the start gate's mechanism (Dispatcher::sleep_locked), which
+//    lets go of the dispatcher lock while asleep.
+//  - Another thread that is already running: STATUS_NOT_IMPLEMENTED. Win32 SuspendThread stops the target wherever
+//    it is, possibly inside the host kernel holding a lock, so a safe version needs an "in kernel" handshake. That
+//    is a later milestone's work; CRI's lock hooks (0x0013B0A0 / 0x0013B0E0) suspend the busy "idle counter" thread
+//    0x0013B180 this way, and for now it keeps running (see the M3a trap-loop note for the measured effect).
 NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCount) {
     detail::KernelState& k = detail::state();
     void* body = nullptr;
     const NTSTATUS lookup = k.ob.reference_by_handle(ThreadHandle, k.ob.thread_type.guest, &body);
     if (!nt_success(lookup)) return lookup;
+    detail::ThreadContext& caller = detail::current_thread();   // a host thread the kernel did not start gets one
     ULONG previous = 0;
-    const NTSTATUS status = detail::with_thread(k, body, [&previous](detail::ThreadContext* t) -> NTSTATUS {
-        if (!t) return STATUS_SUCCESS;   // the thread has ended: nothing to hold (previous stays 0)
-        // Only a thread still at its start gate can be held (spec M2 §4.3, M2-D7): the host cannot stop a running thread.
-        if (t->started) return STATUS_NOT_IMPLEMENTED;
+    bool unsupported = false;
+    k.dispatcher.lock();
+    detail::ThreadContext* t = k.threads.find(body);
+    if (!t) {
+        // The thread has ended: nothing to hold (previous stays 0).
+    } else if (t == &caller) {
+        // NT would only allow this below DISPATCH_LEVEL, since the thread sleeps (the same rule as any wait).
+        if (!detail::wait_allowed_at_irql(t->kpcr[kpcr_off::Irql], nullptr)) {
+            std::fprintf(stderr, "xkrnl: a thread suspended itself at DISPATCH_LEVEL or above\n");
+            std::abort();
+        }
         previous = t->suspend_count++;
-        return STATUS_SUCCESS;
-    });
-    if (status == STATUS_SUCCESS) {
-        if (PreviousSuspendCount) *PreviousSuspendCount = previous;
+        // Sleep until the count is back to 0. Wake-ups can be spurious, so loop on the count, as the start gate does.
+        while (t->suspend_count > 0) k.dispatcher.sleep_locked(*t);
+    } else if (t->started) {
+        unsupported = true;
     } else {
+        previous = t->suspend_count++;   // still at its start gate: the host can hold it there
+    }
+    k.dispatcher.unlock();
+    if (unsupported) {
         detail::warn_once("NtSuspendThread", 0,
-                          "cannot suspend a running thread (spec M2 §4.3); returning STATUS_NOT_IMPLEMENTED");
+                          "cannot suspend another running thread (spec M3a-R4: deferred); returning STATUS_NOT_IMPLEMENTED");
+    } else if (PreviousSuspendCount) {
+        *PreviousSuspendCount = previous;
     }
     k.ob.dereference(body);
-    return status;
+    return unsupported ? STATUS_NOT_IMPLEMENTED : STATUS_SUCCESS;
 }
 
 LONG XBOXAPI KeSetBasePriorityThread(PVOID Thread, LONG Increment) {
