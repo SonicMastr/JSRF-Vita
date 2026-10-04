@@ -89,3 +89,5 @@ What the window showed, sampled about every 0.7 s from the screen (the window br
 So the window shows exactly the game's clear colour, not a fixed black: it fades from black through white (the logo screens) and back, then dark grey, then black at the title. The frames 0 to 370 and 1460 on are black because the game clears to black there, not because nothing is presented. Two clears reach the back buffer each frame (`flags 0xF3, colour 0` and then `flags 0xF0, the colour above`); the later one wins, as on the Xbox. The window title shows the frame count.
 
 `docs/superpowers/notes/2026-10-02-m3a-window.png` is the capture of the white stage (title `JSRF - frame 600`), cropped to the title bar and the client area: a solid white 638x504 image under a dark title bar with the window title, close, maximise and minimise buttons. It shows no game data, only the clear colour the game computes, so it is safe to commit (AGENTS.md rule 3).
+
+Open items carried to M3b and later: 2026-10-03-m3a-carry-overs.md

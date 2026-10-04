@@ -1,0 +1,36 @@
+# M3a carry-overs
+
+Findings from the M3a reviews (plan `docs/superpowers/plans/2026-10-02-m3a-frames-on-screen.md`) that were judged not to block M3a, kept here so M3b and later work can find them. Each has the file and line it concerns as of the M3a branch head.
+
+## Must be handled in M3b (they matter once draws and render-to-texture are real)
+
+- **AddRef with parent recursion.** `D3DDevice_GetDepthStencilSurface` (libs/xd3d8/src/device.cpp, `Common += 1`) does not do what the original 0x0018DA70 does: it calls `D3DResource_AddRef` 0x00192950, which also AddRefs the Parent when a surface's refcount is 0. The same applies to `GetBackBuffer` and a future `GetRenderTarget`. Harmless while the boot binds only the auto depth surface; wrong once a texture level is bound as depth.
+- **Initial viewport.** The original `Direct3D_CreateDevice` → FUN_00192090 → SetRenderTarget 0x0018D0F0, and `D3DDevice_Reset` 0x0018D040 → 0x0018D0F0, leave the viewport at {0,0,640,480,0,1} with dirty bit 0x100. xd3d8 sets `render_target` directly, so `state.viewport` stays zero until the game calls SetViewport.
+- **SetRenderState_Simple mapping.** The 17 NV2A method offsets are recorded as method → value (notes §2.1); M3b needs the method → render-state table.
+- **Draw counting.** `DrawCounters` counts per draw kind, not per primitive type.
+- **Surface notes §2.2 corrections.**
+  - SetVertexShader's dirty bits are conditional in the original (0x001904D4–0x001904EE): 0x400 only when `[old+0x10] != [new+0x10]`, 0x1200 only when `[old+4] != [new+4]`. xd3d8 ORs them every time (a documented superset; the game only ORs into the word).
+  - Draws do write 0x0019DED8: CDevice_SetStateVB (0x00196520) and CDevice_SetStateUP (0x001966EA) rewrite it. The notes and libs/xd3d8/src/draws.cpp:4 say no draw writes a dirty bit.
+- **MultiSampleType in GetDesc.** libs/xd3d8/src/resources.cpp compares with the current render target's Data; the original 0x00192F50 compares with back buffer 0 (device+0x207C). Notes §C states it wrongly too. No effect while MultiSampleType is 0x11.
+- **GPU address-space use.** The D3D12/Vulkan driver loads into the 32-bit process before guest allocations. Contiguous allocations below 2 GB were fine in M3a; recheck when textures become real. Next-fit reservation (libs/xplat/src/win32/vm.cpp) also scatters long-lived blocks over the range below 2 GB.
+
+## Threads and timing
+
+- **Cross-thread NtSuspendThread** of a running thread is still unimplemented (libs/xkrnl/src/ps_thread.cpp). CRI's busy "idle counter" thread 0x0013B180 therefore spins at host HIGH once CRI's lock hooks (0x0013B0A0/0x0013B0E0) first resume it. Pacing held on 2, 4 and 32 logical CPUs (trap-loop note). A safe implementation needs an in-kernel handshake, so a thread is never suspended while holding a host lock. A cross-thread suspend of a thread that has suspended itself could be counted safely today.
+- **Timer/DPC thread priority comment.** libs/xkrnl/src/ke_timer_dpc.cpp:199-202 says HIGH is the top of the guests' range. `host_priority` maps an increment ≥15 to TIME_CRITICAL, and CRI's lock hooks raise the caller to 0xF. Correct the comment, or justify TIME_CRITICAL.
+- **xdsound lock.** The original critical section 0x001BA050 is recursive; xdsound's std::mutex is not. That is safe only while xdsound never calls guest code (M6 mixing must keep it that way). AGENTS.md's "take no other lock while holding one" overstates it: the pool, contiguous-memory and log locks are taken under it. Reword the rule to "only leaf kernel locks".
+
+## Audio (M6)
+
+- `SetCurrentPosition` does not call `detail::update` first, so a one-shot that ran out unobserved restarts from the new position.
+- A playing zero-byte buffer never ends. `SetEffectData`'s size check can wrap on x86 (use uint64_t). Lock writes `*pn2` when `pp2` is NULL. `GetCaps` dwFreeBufferSGEs is 0 (no initialiser found in Ghidra).
+
+## Smaller items (fix when touching the file)
+
+- libs/xd3d8/src/shadows.h `in_region`: `address + 4 <= End` wraps for addresses ≥ 0xFFFFFFFD; use `address <= End - 4`.
+- libs/xd3d8/src/vblank.cpp raster model: vblank is placed at line 0 and lines 480–524; the NV2A raises its interrupt at the start of vblank (spec §4.3 describes the implementation).
+- `SetTile` keeps ZStartTag/ZOffset that 0x0018E160 zeroes when Flags bit 31 is clear. `CreateVolumeTexture` has no Depth bounds. CopyRects uses memcpy where src may equal dst.
+- CreateDevice: BackBufferCount outside 1–2 returns INVALIDCALL without warn_once; interval DEFAULT (0) is treated as IMMEDIATE; an unknown format aborts.
+- Test gaps: FrameQueue wake-up is not timed; the null backend lacks multi-pass tests; the sticky window close is untested; the next-fit wrap pass is untested; the raster-status test only asserts InVBlank ∈ {0,1}; DeletePixelShader's forget is untested.
+- Docs: trap-loop note "every window within 0.3%" versus a 59.64 (−0.5%) row; README's integration row omits the restored D:/T:/U:/Z: link checks; symbols/redirect_overrides.csv's XGCompressRect reason omits 0x0017D716; gap_notes.md rename evidence for 0x0019E4BC/0x0019E523 has small slips.
+- Longer term: export each XDK function's `RET n` stack bytes into xdk.csv and test each replacement's argument count against it. A wrong count in a rarely called stdcall setter would silently corrupt the guest stack.
