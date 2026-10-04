@@ -237,6 +237,27 @@ TEST_CASE("run_batch matches run on edge values: signed zeros, infinities, NaN, 
     check_batch_matches_run(skinning_program(), constants, inputs);
 }
 
+TEST_CASE("run_batch rounds dot products to float32 at every step, as run does") {
+    // 1 + 2^-24 + 2^-24 is 1 in float32 steps and 1 + 2^-23 if the sum is kept wider (test_interpreter.cpp).
+    const float tiny = std::ldexp(1.0f, -24);
+    Program p;
+    p.code = {mac_out(MacOp::Dp3, Output::T0, kXYZW, v(0), c(5)), mac_out(MacOp::Dp4, Output::T1, kXYZW, v(0), c(5))};
+    p.code.back().final = true;
+    float constants[192][4] = {};
+    set_c(constants, 5, 1, 1, 1, 0);
+    std::vector<VertexIn> inputs(kBatchLanes + 1);
+    for (VertexIn& in : inputs) {
+        in.v[0][0] = 1.0f;
+        in.v[0][1] = in.v[0][2] = in.v[0][3] = tiny;
+    }
+    check_batch_matches_run(p, constants, inputs);
+    BatchWorkspace workspace;
+    std::vector<VertexOut> out(inputs.size());
+    REQUIRE(run_batch(prepare(p), constants, inputs.data(), inputs.size(), out.data(), workspace, nullptr));
+    CHECK(out.back().t[0][0] == 1.0f);
+    CHECK(out.back().t[1][0] == 1.0f);
+}
+
 TEST_CASE("run_batch gives the NV2A's start values for registers and outputs the program leaves alone") {
     Program p;
     p.code = {mac_out(MacOp::Mov, Output::T0, kXYZW, r(5)), mac_out(MacOp::Mov, Output::T1, kXYZW, r(12)),

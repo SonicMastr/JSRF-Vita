@@ -205,6 +205,20 @@ TEST_CASE("a zero factor makes mul, mad, dp3 and dp4 give +0, even against inf a
     check4(out.t[3], 0, 0, 0, 6);                // + r0 = 0
 }
 
+TEST_CASE("dp3 and dp4 round every product and every partial sum to float32") {
+    // Spec §4.5: the interpreter runs in float32. 1 + 2^-24 is a tie that rounds to 1 in float32, so adding 2^-24
+    // twice, left to right, leaves 1. Kept wider (x87's extended precision, which MSVC's x86 code can use for a sum of
+    // function results) the sum would be 1 + 2^-23, which is a float: the test tells the two apart.
+    const float tiny = std::ldexp(1.0f, -24);
+    Machine m;
+    m.set_v(0, 1.0f, tiny, tiny, tiny);
+    m.set_c(5, 1, 1, 1, 0);
+    const VertexOut out = m.execute({mac_out(MacOp::Dp3, Output::T0, kXYZW, v(0), c(5)),
+                                     mac_out(MacOp::Dp4, Output::T1, kXYZW, v(0), c(5))});
+    CHECK(out.t[0][0] == 1.0f);
+    CHECK(out.t[1][0] == 1.0f);
+}
+
 TEST_CASE("dual issue: the ILU reads a temp before the paired MAC writes it") {
     Machine m;
     m.set_c(5, 4, 1, 1, 1);

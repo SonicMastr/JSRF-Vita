@@ -94,6 +94,16 @@ void fetch(const Source& s, const Instruction& ins, const Registers& regs, const
     for (int k = 0; k < 4; ++k) out[k] = s.negate ? -reg[s.swizzle[k]] : reg[s.swizzle[k]];
 }
 
+// a.x * b.x + a.y * b.y + ..., left to right, each product and each partial sum rounded to float32 (spec §4.5: the
+// interpreter runs in float32). The assignment to `sum` is what rounds: MSVC's x86 code may keep a chain of additions of
+// function results (mul0 returns in the x87 register when it is not inlined, as in /Ob1 builds) in extended precision,
+// and /fp:precise rounds at assignments.
+float dot_product(const float (&a)[4], const float (&b)[4], int components) {
+    float sum = mul0(a[0], b[0]);
+    for (int k = 1; k < components; ++k) sum = sum + mul0(a[k], b[k]);
+    return sum;
+}
+
 // The MAC's vector result from the sources as they were before the instruction. ARL has none (the caller writes a0).
 bool run_mac(MacOp op, const float (&a)[4], const float (&b)[4], const float (&c)[4], float (&result)[4],
              const char** unsupported) {
@@ -111,10 +121,10 @@ bool run_mac(MacOp op, const float (&a)[4], const float (&b)[4], const float (&c
         for (int k = 0; k < 4; ++k) result[k] = mul0(a[k], b[k]) + c[k];
         return true;
     case MacOp::Dp3:
-        replicate(mul0(a[0], b[0]) + mul0(a[1], b[1]) + mul0(a[2], b[2]), result);
+        replicate(dot_product(a, b, 3), result);
         return true;
     case MacOp::Dp4:
-        replicate(mul0(a[0], b[0]) + mul0(a[1], b[1]) + mul0(a[2], b[2]) + mul0(a[3], b[3]), result);
+        replicate(dot_product(a, b, 4), result);
         return true;
     case MacOp::Min:
         for (int k = 0; k < 4; ++k) result[k] = minimum(a[k], b[k]);

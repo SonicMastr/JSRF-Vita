@@ -66,10 +66,13 @@ inline float maximum(float x, float y) {
 }
 
 // RSQ: 1/sqrt(|x|), with rsq(±0) = +inf and rsq(±inf) = 0 (NV_vertex_program 2.14.1.10.7; xemu _RSQ).
+// The root is assigned before the division so it is rounded to float32 first, as sqrtss would; without the assignment,
+// MSVC's x86 code may divide the x87 register's wider root (see interpreter.cpp dot_product).
 inline float reciprocal_square_root(float x) {
     if (x == 0.0f) return std::numeric_limits<float>::infinity();
     if (std::isinf(x)) return 0.0f;
-    return 1.0f / std::sqrt(std::fabs(x));
+    const float root = std::sqrt(std::fabs(x));
+    return 1.0f / root;
 }
 
 // ARL: a0.x = floor(x) (NV_vertex_program 2.14.1.10.1; facts §4: float32 needs none of xemu's +0.001 bias). Clamped
