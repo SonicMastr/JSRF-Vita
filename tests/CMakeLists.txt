@@ -98,10 +98,10 @@ if(JSRF_BUILD_HOST)
     JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>" JSRF_EXIT_PROBE_EXE="$<TARGET_FILE:jsrf_exit_probe>")
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   add_test(NAME integration COMMAND jsrf_integration_tests)
-  # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (27, in
-  # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (27 + 60) = 435 s. The other cases need under 120 s
-  # together (a boot that is refused, two probes), so 435 + 120 = 555 s, rounded up to 600.
-  set_tests_properties(integration PROPERTIES TIMEOUT 600)
+  # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
+  # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
+  # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
+  set_tests_properties(integration PROPERTIES TIMEOUT 750)
 endif()
 
 if(JSRF_BUILD_HOST)

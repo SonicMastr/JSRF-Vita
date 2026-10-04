@@ -15,11 +15,38 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// How long the title-path test lets each boot run (--run-for), in seconds. Spec M3a section 1 criterion 2 wants 20 s
-// past the first Title*.dat open. Plan Task 11 measured that open at 1237 to 1369 ms after the log starts on five runs
-// (longest 1369 ms, rounded up to 2 s), so the run is 2 + 25 s: the 20 s window plus a 5 s margin. tests/CMakeLists.txt
-// derives the ctest TIMEOUT from this number; change both together.
-constexpr unsigned kRunForSeconds = 2 + 25;
+// How long each title-path boot runs (--run-for), in seconds, counted from the start of the game's entry thread, which
+// begins after the log does (README, "Running"). Spec M3b §5.2 sizes the run to reach presented frame 3000, the first
+// `d3d: draws` line that counts title draws:
+// - xd3d8 logs `d3d: draws` at every 600th presented frame (600, 1200, ..., 3000). The title starts at frame 2462
+//   (survey §1), so frame 3000's line is the first that covers title frames;
+// - frame n is presented about 0.97 + n / 59.94 s after the log starts (M3a trap-loop note §3: the frame 601 pacing
+//   line at about 11 s, frame 3001's at about 51 s). Frame 3000 comes at about 51.0 s; at the slowest pacing that
+//   criterion 3 allows (59.94 - 5% = 56.94 fps) at 0.97 + 3000 / 56.94 = 53.7 s;
+// - 60 s leaves at least 6 s after frame 3000, and covers the last probe (frame 2850, about 48.5 s).
+// tests/CMakeLists.txt derives the ctest TIMEOUT from this number; change both together.
+constexpr unsigned kRunForSeconds = 60;
+
+// The frames read back with --probe-frames, and what each must show (spec M3b §1 criteria 1 and 2). The first five are
+// the midpoints of the boot phases (survey §1: logos 9-370, 371-733, 734-1096, 1097-1459, warning 1460-2422), the last
+// three title frames after 2600. `clear` is the phase's clear colour as the probe line prints it (survey §1, confirmed
+// frame range by frame range in the M3a trap-loop note, "A real window").
+struct ProbeExpectation {
+    uint64_t frame;
+    double min_differs_percent;
+    const char* clear;
+    const char* phase;
+};
+constexpr ProbeExpectation kProbes[] = {
+    {190, 2.0, "000000", "logo 1"},   {550, 2.0, "ffffff", "logo 2"},    {915, 2.0, "000000", "logo 3"},
+    {1280, 2.0, "231f20", "logo 4"},  {1940, 2.0, "000000", "warning"},  {2650, 30.0, "000000", "title"},
+    {2750, 30.0, "000000", "title"},  {2850, 30.0, "000000", "title"},
+};
+constexpr uint64_t kFirstTitleProbe = 2650;
+// A probe line may name a slightly later frame than requested when the frame queue dropped the requested one (plan
+// Task 3 probes the next executed frame then). 30 frames (half a second) keeps every probe inside its phase: the
+// nearest phase end after a probe is 179 frames away (1459 - 1280).
+constexpr uint64_t kProbeSlackFrames = 30;
 
 std::string read_all(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -117,6 +144,56 @@ bool is_title_file(const std::string& path) {
     return name.rfind("Title", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".dat") == 0;
 }
 
+// One `probe frame` line (spec M3b §4.7).
+struct ProbeLine {
+    uint64_t frame = 0;
+    double differs_percent = 0;
+    std::string clear;   // rrggbb, lower case
+    unsigned colours = 0;
+    std::string text;    // the whole line, for failure messages
+};
+
+// Parses rhi::format_probe_line's text: "probe frame <n>: <p>% differs from clear <rrggbb>, <k> colours". The line is
+// searched for rather than required at the start, so a prefix the host's log callback adds does not matter.
+bool parse_probe(const std::string& text, ProbeLine& out) {
+    const size_t at = text.find("probe frame ");
+    if (at == std::string::npos) return false;
+    unsigned long long frame = 0;
+    double percent = 0;
+    char clear[7] = {};
+    unsigned colours = 0;
+    // sscanf_s wants the buffer size after a %[ argument; %6[0-9a-f] reads the six hex digits.
+    if (sscanf_s(text.c_str() + at, "probe frame %llu: %lf%% differs from clear %6[0-9a-f], %u colours", &frame,
+                 &percent, clear, unsigned(sizeof clear), &colours) != 4)
+        return false;
+    out.frame = frame;
+    out.differs_percent = percent;
+    out.clear = clear;
+    out.colours = colours;
+    out.text = text;
+    return true;
+}
+
+// One `d3d: draws` line (spec M3b §4.3 "Counters"): executed and skipped draws, and how many of the skips had reason
+// "range", the only reason criterion 2 allows at the title.
+struct DrawStatsLine {
+    uint64_t executed = 0;
+    uint64_t skipped = 0;
+    uint64_t range = 0;
+};
+
+bool parse_draw_stats(const std::string& text, DrawStatsLine& out) {
+    if (text.rfind("d3d: draws ", 0) != 0) return false;
+    unsigned long long executed = 0, skipped = 0;
+    if (sscanf_s(text.c_str(), "d3d: draws %llu executed, %llu skipped", &executed, &skipped) != 2) return false;
+    out.executed = executed;
+    out.skipped = skipped;
+    // Reasons are listed as "<reason>: <n>" only when nonzero, so a missing "range: " means 0 (xd3d8 format_draw_stats).
+    const size_t range = text.find("range: ");
+    out.range = range == std::string::npos ? 0 : std::strtoull(text.c_str() + range + 7, nullptr, 10);
+    return true;
+}
+
 }  // namespace
 
 // CHECK_MESSAGE that also records the failure in `run_ok`, a variable of the enclosing test (a run that fails keeps
@@ -128,9 +205,11 @@ bool is_title_file(const std::string& path) {
         CHECK_MESSAGE(condition_holds, __VA_ARGS__); \
     } while (0)
 
-// Spec M3a section 1 criteria 1-3: the boot reaches the title screen on the same path, runs 20 s past it without a trap
-// or a crash, presents at 59.94 Hz, and the game's clock keeps host time.
-TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and keeps pace") {
+// Spec M3b §1 criteria 1-3 (and through criterion 3, spec M3a §1 criteria 1-3): five boots, each with a fresh
+// --userdata, reach the title on the same path; the probed frames of every boot phase and of the title are drawn, not
+// just cleared; the title's `d3d: draws` lines skip nothing but "range"; and nothing traps or crashes, presentation
+// keeps 59.94 Hz and the game's clock keeps host time.
+TEST_CASE("boot: jsrf.exe draws the logos, the warning and the title the same way on 5 runs and keeps pace") {
     const std::string xbe = xbe_from_env();
     if (xbe.empty()) {
         MESSAGE("JSRF_XBE not set; skipping");
@@ -144,6 +223,8 @@ TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and ke
             if (!trim(line).empty()) expected_path.push_back(trim(line));
     }
     REQUIRE_MESSAGE(!expected_path.empty(), "tests/golden/title_path.txt is missing or empty");
+    std::wstring probe_list;   // "190,550,...,2850"
+    for (const ProbeExpectation& e : kProbes) probe_list += (probe_list.empty() ? L"" : L",") + std::to_wstring(e.frame);
     for (int run_index = 0; run_index < 5; ++run_index) {
         // One log per run, so a failing run's log is still there afterwards (its path is in the failure output).
         const fs::path log = unique_temp_path("jsrf_title_run" + std::to_string(run_index)).replace_extension(".log");
@@ -157,7 +238,8 @@ TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and ke
         fs::remove(log, ec);
         const std::wstring cmd = L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
                                  L"\" --userdata \"" + userdata.wstring() + L"\" --hidden-window --run-for " +
-                                 std::to_wstring(kRunForSeconds) + L" --log \"" + log.wstring() + L"\"";
+                                 std::to_wstring(kRunForSeconds) + L" --probe-frames " + probe_list + L" --log \"" +
+                                 log.wstring() + L"\"";
         const DWORD code = run(cmd, (kRunForSeconds + 60) * 1000);
         const std::string log_text = read_all(log);
         const std::vector<LogLine> lines = parse_log(log_text);
@@ -165,7 +247,8 @@ TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and ke
         INFO("run ", run_index, ", exit code ", code, ", log: ", log.string());
         CHECK_RUN(code == 0, "jsrf.exe exit code ", code, ", expected 0 (run-for elapsed)");
         // The window and GPU device come up before the entry thread starts (spec M3a section 4.5, plan ruling P4).
-        CHECK_RUN(log_text.find("rhi: SDL GPU device ") != std::string::npos, "no `rhi: SDL GPU device` line in the log");
+        CHECK_RUN(log_text.find("rhi: SDL GPU device direct3d12") != std::string::npos,
+                  "no `rhi: SDL GPU device direct3d12` line in the log");
         // Spec M2 criterion 2 (kept as a regression check): XAPI's startup maps D:, T:, U: and Z: before the game runs.
         for (const char* link : {"\"\\??\\D:\" -> \"\\Device\\CdRom0\"",
                                  "\"\\??\\T:\" -> \"\\Device\\Harddisk0\\partition1\\TDATA\\5345000a\"",
@@ -237,6 +320,51 @@ TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and ke
                 CHECK_RUN(std::abs(drift) <= 1.0, "game QPC drift ", drift, "% is beyond 1%");
             }
         }
+
+        // Spec M3b criteria 1 and 2: each probe reports enough pixels that differ from its frame's clear colour, and
+        // compares with the clear colour of the phase it should fall in (a check that the boot timeline is where the
+        // probes expect it).
+        std::vector<ProbeLine> probes;
+        size_t first_title_probe_line = lines.size();   // index in `lines` of the first probe at or after frame 2650
+        for (size_t i = 0; i < lines.size(); ++i) {
+            ProbeLine p;
+            if (!parse_probe(lines[i].text, p)) continue;
+            probes.push_back(p);
+            if (p.frame >= kFirstTitleProbe && first_title_probe_line == lines.size()) first_title_probe_line = i;
+        }
+        std::string probe_summary;
+        for (const ProbeExpectation& e : kProbes) {
+            const ProbeLine* found = nullptr;
+            for (const ProbeLine& p : probes) {
+                if (p.frame >= e.frame && p.frame < e.frame + kProbeSlackFrames) {
+                    found = &p;
+                    break;
+                }
+            }
+            CHECK_RUN(found != nullptr, "no `probe frame` line for frame ", e.frame, " (", std::string(e.phase), ")");
+            if (!found) continue;
+            probe_summary += "\n  " + found->text;
+            CHECK_RUN(found->differs_percent >= e.min_differs_percent, std::string(e.phase), ": less than ", e.min_differs_percent,
+                      "% of pixels differ from the clear colour: ", found->text);
+            CHECK_RUN(found->clear == e.clear, std::string(e.phase), ": the probe compared with clear ", found->clear, ", expected ",
+                      std::string(e.clear), ": ", found->text);
+        }
+        MESSAGE("run ", run_index, " probes:", probe_summary);
+
+        // Spec M3b criterion 2: the `d3d: draws` lines logged after the first title probe count title frames (frame
+        // 3000's line covers frames up to 3000), and every skip they report must have reason "range" (spec M3b §4.3,
+        // "Allowed skips").
+        int title_draw_lines = 0;
+        for (size_t i = first_title_probe_line; i < lines.size(); ++i) {
+            DrawStatsLine d;
+            if (!parse_draw_stats(lines[i].text, d)) continue;
+            ++title_draw_lines;
+            MESSAGE("run ", run_index, ": ", lines[i].text);
+            CHECK_RUN(d.executed > 0, "a `d3d: draws` line with no executed draws: ", lines[i].text);
+            CHECK_RUN(d.skipped == d.range, "draws skipped for a reason other than \"range\": ", lines[i].text);
+        }
+        CHECK_RUN(title_draw_lines > 0, "no `d3d: draws` line after the first title probe (frame ", kFirstTitleProbe,
+                  "): the run did not reach frame 3000");
 #undef CHECK_RUN
         if (run_ok) {
             std::error_code remove_ec;
