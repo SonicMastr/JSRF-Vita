@@ -28,6 +28,27 @@ TEST_CASE("FrameList::append copies bytes into the arena at 4-byte boundaries") 
     CHECK(f.arena().size() == 6);   // nothing recorded
 }
 
+TEST_CASE("FrameList::allocate reserves arena bytes at 4-byte boundaries for the caller to fill in place") {
+    rhi::FrameList f;
+    const uint8_t three[3] = {1, 2, 3};
+    f.append(three, 3);
+    const rhi::ArenaRange r = f.allocate(8);
+    CHECK(r.offset == 4);   // like append: 3 rounded up to the next multiple of 4
+    CHECK(r.size == 8);
+    REQUIRE(f.arena().size() == 12);
+    uint8_t* bytes = f.arena_bytes(r);
+    REQUIRE(bytes == f.arena().data() + 4);
+    for (uint8_t i = 0; i < 8; ++i) bytes[i] = uint8_t(0xA0 + i);
+    CHECK(f.arena()[4] == 0xA0);
+    CHECK(f.arena()[11] == 0xA7);
+    const rhi::ArenaRange next = f.append(three, 1);   // later data goes after the filled range
+    CHECK(next.offset == 12);
+    CHECK(f.arena()[11] == 0xA7);
+    const rhi::ArenaRange none = f.allocate(0);
+    CHECK(none.size == 0);
+    CHECK(f.arena().size() == 13);   // nothing reserved
+}
+
 TEST_CASE("FrameList records texture commands, clears and draws with their records in order") {
     rhi::FrameList f;
     f.begin_frame(3);

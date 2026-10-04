@@ -7,6 +7,7 @@
 
 #include "../xshader/microcode_builder.h"
 #include "d3d_fixture.h"
+#include "declaration.h"
 #include "frame_builder.h"
 #include "shaders.h"
 #include "vertex_program.h"
@@ -110,6 +111,9 @@ TEST_CASE("CreateVertexShader decodes the program and reads the declaration") {
     CHECK(rec->inputs_ok);
     CHECK(rec->inputs.count == 3);
     CHECK(rec->inputs.size == 32);
+    // Prepared for the batch interpreter at the same time (spec M3b §4.5 "Cost"): the same 12 instructions.
+    CHECK(rec->prepared.code.size() == 12);
+    CHECK(rec->prepared.unsupported == nullptr);
 }
 
 TEST_CASE("CreateVertexShader records a program or declaration xd3d8 cannot use, with a warning") {
@@ -167,6 +171,47 @@ TEST_CASE("record_program_vertices interprets every vertex into pre-transformed 
     CHECK(out[0].uv1[0] == 0.0f);       // oT1 never written
     // The call wrote the viewport constants it used.
     CHECK(detail::device().state.vs_constants[-38 + 96][0] == 320.0f);
+}
+
+TEST_CASE("record_program_vertices gives every vertex of a long draw what run() gives it, in order") {
+    // Several of the interpreter's chunks and blocks, with a partial last one: each output must still be its own
+    // vertex's, converted to clip space as for a single vertex.
+    D3dFixture f;
+    create_jsrf_device();
+    set_full_viewport();
+    const DWORD handle = create_vs144_like_shader();
+    const detail::VertexShaderRecord& shader = *detail::vertex_shader(handle);
+    std::vector<Vertex> vertices(1000);
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        const float t = float(i);
+        vertices[i] = Vertex{{t * 0.5f - 200.0f, 100.0f - t * 0.25f, t * 0.125f}, {0, 0, 1}, {t / 1000.0f, 1.0f - t / 1000.0f}};
+    }
+    rhi::FrameList frame;
+    frame.append("pad", 3);   // the vertices do not start at offset 0
+    rhi::DrawCall call;
+    detail::SkipReason reason = detail::SkipReason::Vsh;
+    detail::Device& d = detail::device();
+    REQUIRE(detail::record_program_vertices(d, shader, reinterpret_cast<const uint8_t*>(vertices.data()), 32,
+                                            uint32_t(vertices.size()), frame, call, reason));
+    REQUIRE(call.vertices.size == vertices.size() * sizeof(detail::ClipVertex));
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        CAPTURE(i);
+        xshader::VertexIn in;
+        detail::fetch_inputs(shader.inputs, reinterpret_cast<const uint8_t*>(&vertices[i]), in);
+        xshader::VertexOut want;
+        REQUIRE(xshader::run(shader.program, d.state.vs_constants, in, want, nullptr));
+        float position[4];
+        detail::hw_to_clip(want.pos, 640.0f, 480.0f, 16777215.0f, position);
+        detail::ClipVertex got;
+        std::memcpy(&got, frame.arena().data() + call.vertices.offset + i * sizeof got, sizeof got);
+        for (int k = 0; k < 4; ++k) CHECK(got.position[k] == position[k]);
+        for (int k = 0; k < 4; ++k) CHECK(got.diffuse[k] == want.d0[k]);
+        for (int k = 0; k < 4; ++k) CHECK(got.specular[k] == want.d1[k]);
+        CHECK(got.uv0[0] == want.t[0][0]);
+        CHECK(got.uv0[1] == want.t[0][1]);
+        CHECK(got.uv1[0] == want.t[1][0]);
+        CHECK(got.uv1[1] == want.t[1][1]);
+    }
 }
 
 TEST_CASE("record_program_vertices skips what it cannot run, with the reason") {

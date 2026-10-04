@@ -62,6 +62,12 @@ public:
     // Copies `size` bytes into the arena, starting at a 4-byte boundary, and returns where they went. size 0 records
     // nothing and returns an empty range.
     ArenaRange append(const void* bytes, size_t size);
+    // Reserves `size` bytes in the arena, placed as append places them, for the caller to fill in place through
+    // arena_bytes() (xd3d8 writes interpreted vertices straight there, with no copy in between; spec M3b §4.5 "Cost").
+    // Their contents are unspecified until written. The pointer stays valid until the next append or allocate, which
+    // may move the arena. size 0 reserves nothing and returns an empty range.
+    ArenaRange allocate(size_t size);
+    uint8_t* arena_bytes(ArenaRange range) { return arena_.data() + range.offset; }
     void create_texture(TextureId id, const TextureDesc& desc);
     void update_texture(TextureId id, uint32_t mip, ArenaRange data);   // one whole mip level, tightly packed
     void destroy_texture(TextureId id);

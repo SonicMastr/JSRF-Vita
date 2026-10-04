@@ -69,7 +69,8 @@ void set4(float out[4], float a, float b, float c, float d) {
 // [-2^64, -2^-64] (0x1F800000 / 0x5F800000 and their negatives; facts §2, §4). NaN stays NaN: garbage vertices
 // (survey §7) may draw garbage, never crash.
 float clamp_w(float w) {
-    const float lo = std::ldexp(1.0f, -64), hi = std::ldexp(1.0f, 64);
+    // 2^-64 and 2^64 as literals: this runs for every interpreted vertex (spec M3b §4.5 "Cost").
+    constexpr float lo = 5.42101086242752217e-20f, hi = 18446744073709551616.0f;
     if (w >= 0.0f) return w < lo ? lo : (w > hi ? hi : w);
     if (w < 0.0f) return w > -lo ? -lo : (w < -hi ? -hi : w);
     return w;

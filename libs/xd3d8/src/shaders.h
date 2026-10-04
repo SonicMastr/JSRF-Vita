@@ -1,6 +1,7 @@
 #pragma once
 // Shader records behind the handles the game holds (spec M3a §4.3; notes §D). A vertex shader's program is decoded and
 // its declaration parsed at creation (spec M3b §4.5); pixel shaders are stored as the combiner definition.
+#include <xshader/batch.h>
 #include <xshader/xshader.h>
 
 #include <cstdint>
@@ -18,6 +19,9 @@ struct VertexShaderRecord {
     // Decoded once, at CreateVertexShader (spec M3b §4.5 "Decoder"). decoded = false: draws skip with "vsh".
     xshader::Program program;
     bool decoded = false;
+    // The same program prepared for the batch interpreter (xshader/batch.h; spec M3b §4.5 "Cost"), which draws run.
+    // `program` stays for reference (tests compare against xshader::run).
+    xshader::PreparedProgram prepared;
     // The declaration's stream-0 registers. inputs_ok = false: draws skip with "decl".
     ShaderInputs inputs;
     bool inputs_ok = false;

@@ -183,6 +183,7 @@ HRESULT XBOXAPI D3DDevice_CreateVertexShader(const DWORD* pDeclaration, const DW
         // Spec M3b §4.5: decoded once here, kept in the record, interpreted at each draw.
         std::string err;
         rec->decoded = xshader::decode(rec->microcode.data(), rec->microcode.size(), rec->program, err);
+        if (rec->decoded) rec->prepared = xshader::prepare(rec->program);
         if (!rec->decoded) {
             const std::string what = "vertex program not decoded (" + err + "); draws with this shader are skipped (vsh)";
             xkrnl::warn_once("D3DDevice_CreateVertexShader", rec->microcode[0], what.c_str());

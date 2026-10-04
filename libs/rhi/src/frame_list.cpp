@@ -23,12 +23,17 @@ void FrameList::present() {
 }
 
 ArenaRange FrameList::append(const void* bytes, size_t size) {
+    const ArenaRange range = allocate(size);
+    if (size != 0) std::memcpy(arena_bytes(range), bytes, size);
+    return range;
+}
+
+ArenaRange FrameList::allocate(size_t size) {
     if (size == 0) return ArenaRange{};
     // Every range starts on a 4-byte boundary. The GPU reads vertices (4-byte floats and colours) and 16-bit indices in
     // place from the uploaded arena, so each element must start naturally aligned.
     const size_t offset = (arena_.size() + 3) & ~size_t(3);
     arena_.resize(offset + size);
-    std::memcpy(arena_.data() + offset, bytes, size);
     return ArenaRange{uint32_t(offset), uint32_t(size)};
 }
 

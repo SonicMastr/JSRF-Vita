@@ -2,15 +2,20 @@
 #include "vertex_program.h"
 
 #include <xkrnl/log.h>
+#include <xplat/xplat.h>
+#include <xshader/batch.h>
 #include <xshader/xshader.h>
 
+#include <algorithm>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "declaration.h"
 #include "default_state.h"
 #include "guest_ptr.h"
+#include "vertex_workers.h"
 
 namespace xd3d8::detail {
 namespace {
@@ -19,20 +24,113 @@ constexpr int kConstantBias = 96;                          // c[-96..95] at inde
 constexpr int kViewportScaleSlot = -38 + kConstantBias;    // 58 = XFCTX_VPSCL (xemu nv2a_regs.h; facts §2)
 constexpr int kViewportOffsetSlot = -37 + kConstantBias;   // 59 = XFCTX_VPOFF
 
+// The clip-space conversion's inputs, the same for every vertex of a draw.
+struct ClipSpace {
+    float width, height, zscale;
+};
+
 // One interpreted vertex in the GPU's pre-transformed format. After the XDK fix-up, oPos.xyz are NV2A window
 // coordinates and oPos.w the clip-space w (facts §2: the tail never writes w). hw_to_clip clamps w away from 0 and
 // infinity as xemu's tail does (vsh-prog.c clampAwayZeroInf; vertex_path.cpp clamp_w), snaps to 1/16 pixel and maps the
 // window coordinates on the full 640x480 surface (ruling R7), so no clamp is needed here. The NV2A samples texture
 // stage n from oTn, so oT0/oT1 become uv0/uv1; .xy only (the game's programs write w = 1 or leave it at 1; projected
 // texture coordinates are not modelled).
-void to_clip_vertex(const xshader::VertexOut& o, float width, float height, float zscale, ClipVertex& v) {
-    hw_to_clip(o.pos, width, height, zscale, v.position);
+void to_clip_vertex(const xshader::VertexOut& o, const ClipSpace& space, ClipVertex& v) {
+    hw_to_clip(o.pos, space.width, space.height, space.zscale, v.position);
     std::memcpy(v.diffuse, o.d0, sizeof v.diffuse);     // already clamped to [0, 1] by the interpreter
     std::memcpy(v.specular, o.d1, sizeof v.specular);
     v.uv0[0] = o.t[0][0];
     v.uv0[1] = o.t[0][1];
     v.uv1[0] = o.t[1][0];
     v.uv1[1] = o.t[1][1];
+}
+
+// The input registers the declaration fills (bit n: v[n]).
+uint16_t declared_registers(const ShaderInputs& inputs) {
+    uint16_t mask = 0;
+    for (uint8_t i = 0; i < inputs.count; ++i) mask |= uint16_t(1u << inputs.registers[i].reg);
+    return mask;
+}
+
+// The interpreter's scratch for one thread: a chunk of fetched inputs, their results, and the batch interpreter's
+// register file. About 75 KB, so it lives on the heap, not on a thread's stack.
+struct ProgramWorkspace {
+    static constexpr size_t kChunk = 4 * xshader::kBatchLanes;   // vertices fetched, run and converted at a time
+    xshader::VertexIn inputs[kChunk];
+    xshader::VertexOut outputs[kChunk];
+    xshader::BatchWorkspace batch;
+};
+
+// Runs the program for `count` vertices from `vertices` (`stride` bytes apart) and writes their ClipVertex values to
+// `out` (bytes in the frame arena), a chunk at a time: fetch, run_batch, convert. The program must be one run_batch
+// accepts (no unsupported op). `ws` belongs to the calling thread.
+void interpret_vertices(const VertexShaderRecord& shader, const float (&constants)[192][4], const uint8_t* vertices,
+                        uint32_t stride, uint32_t count, const ClipSpace& space, uint8_t* out, ProgramWorkspace& ws) {
+    // An input the program reads but the declaration does not fill reads (0, 0, 0, 0), as it did when each draw
+    // started from a fresh VertexIn. fetch_inputs never writes those registers, so clearing them once is enough.
+    const uint16_t undeclared = shader.prepared.inputs_read & uint16_t(~declared_registers(shader.inputs));
+    for (int reg = 0; reg < 16; ++reg) {
+        if ((undeclared & (1u << reg)) == 0) continue;
+        for (xshader::VertexIn& in : ws.inputs) std::memset(in.v[reg], 0, sizeof in.v[reg]);
+    }
+    for (uint32_t first = 0; first < count; first += uint32_t(ProgramWorkspace::kChunk)) {
+        const uint32_t n = std::min(count - first, uint32_t(ProgramWorkspace::kChunk));
+        for (uint32_t i = 0; i < n; ++i) fetch_inputs(shader.inputs, vertices + size_t(first + i) * stride, ws.inputs[i]);
+        xshader::run_batch(shader.prepared, constants, ws.inputs, n, ws.outputs, ws.batch, nullptr);
+        for (uint32_t i = 0; i < n; ++i) {
+            ClipVertex v;
+            to_clip_vertex(ws.outputs[i], space, v);
+            std::memcpy(out + size_t(first + i) * sizeof v, &v, sizeof v);
+        }
+    }
+}
+
+// The threads that share a draw's vertices (vertex_workers.h) and one workspace per thread that runs parts (index 0:
+// the game thread, which records every draw; spec M3b §4.6). Created at the first programmable draw and never
+// destroyed: the process can end while the game thread is inside a draw (--run-for), and tearing the pool down under
+// it would not be safe. Its threads end with the process.
+struct ProgramThreads {
+    VertexWorkers workers;
+    std::vector<std::unique_ptr<ProgramWorkspace>> workspaces;
+
+    explicit ProgramThreads(size_t worker_count) : workers(worker_count) {
+        for (size_t thread = 0; thread <= workers.worker_count(); ++thread)
+            workspaces.push_back(std::make_unique<ProgramWorkspace>());
+    }
+};
+
+ProgramThreads& program_threads() {
+    static ProgramThreads* const threads = new ProgramThreads(default_worker_count(xplat_cpu_count()));
+    return *threads;
+}
+
+// One draw's vertex work, as the pool's job sees it. Everything here is only read while the job runs: the program
+// and declaration (fixed since CreateVertexShader), the constants (the game thread is inside the draw and changes
+// nothing until run() returns), the guest's vertex bytes and the output range in the frame arena (nothing is appended
+// to the arena until run() returns, so it does not move). Each part writes only its own vertices' bytes.
+struct ProgramDraw {
+    const VertexShaderRecord* shader;
+    const float (*constants)[192][4];
+    const uint8_t* vertices;
+    uint32_t stride;
+    ClipSpace space;
+    uint8_t* out;
+    ProgramThreads* threads;
+};
+
+void interpret_part(void* context, uint32_t first, uint32_t count, size_t thread) {
+    const ProgramDraw& draw = *static_cast<const ProgramDraw*>(context);
+    interpret_vertices(*draw.shader, *draw.constants, draw.vertices + size_t(first) * draw.stride, draw.stride, count,
+                       draw.space, draw.out + size_t(first) * sizeof(ClipVertex), *draw.threads->workspaces[thread]);
+}
+
+// Vertices per part: about one part per thread, in whole interpreter blocks, and at least two blocks, since a smaller
+// part costs more to hand to another thread than it saves. A draw no larger than that runs on the game thread alone.
+uint32_t part_size(uint32_t count, size_t thread_count) {
+    constexpr uint32_t kLanes = uint32_t(xshader::kBatchLanes);
+    const uint32_t share = uint32_t((count + thread_count - 1) / thread_count);
+    const uint32_t whole_blocks = (share + kLanes - 1) / kLanes * kLanes;
+    return std::max(whole_blocks, 2 * kLanes);
 }
 
 }  // namespace
@@ -76,28 +174,25 @@ bool record_program_vertices(Device& d, const VertexShaderRecord& shader, const 
         reason = SkipReason::Decl;
         return false;
     }
+    if (shader.prepared.unsupported) {
+        const std::string what = std::string("the vertex program uses ") + shader.prepared.unsupported +
+                                 ", which the interpreter does not implement; draws with it are skipped (vsh)";
+        xkrnl::warn_once("xshader::run", guest_address(&shader), what.c_str());
+        reason = SkipReason::Vsh;
+        return false;
+    }
     write_viewport_constants(d);
     const float width = float(d.params.BackBufferWidth);
     const float height = float(d.params.BackBufferHeight);
-    const float zscale = depth_scale(d);
+    const ClipSpace space{width, height, depth_scale(d)};
 
-    std::vector<ClipVertex> clip(count);
-    xshader::VertexIn in;
-    xshader::VertexOut out;
-    for (uint32_t i = 0; i < count; ++i) {
-        fetch_inputs(shader.inputs, vertices + size_t(i) * stride, in);
-        const char* unsupported = "";
-        if (!xshader::run(shader.program, d.state.vs_constants, in, out, &unsupported)) {
-            const std::string what = std::string("the vertex program uses ") + unsupported +
-                                     ", which the interpreter does not implement; draws with it are skipped (vsh)";
-            xkrnl::warn_once("xshader::run", guest_address(&shader), what.c_str());
-            reason = SkipReason::Vsh;
-            return false;
-        }
-        to_clip_vertex(out, width, height, zscale, clip[i]);
-    }
-
-    call.vertices = frame.append(clip.data(), clip.size() * sizeof(ClipVertex));
+    // The results go straight into the frame's arena (spec M3b §4.5 "Cost"): no per-draw buffer, no second copy.
+    call.vertices = frame.allocate(size_t(count) * sizeof(ClipVertex));
+    // Spec M3b §4.5 "Cost": the draw's vertices are shared among the worker pool and the game thread, which waits for
+    // all of them before it records anything else.
+    ProgramThreads& threads = program_threads();
+    ProgramDraw draw{&shader, &d.state.vs_constants, vertices, stride, space, frame.arena_bytes(call.vertices), &threads};
+    threads.workers.run(&interpret_part, &draw, count, part_size(count, threads.workspaces.size()));
     call.layout = clip_vertex_layout();
     call.viewport = rhi::Viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
     call.program.vertex = rhi::VertexMode::PreTransformed;
