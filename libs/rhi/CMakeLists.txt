@@ -9,7 +9,15 @@ add_library(rhi STATIC
   src/probe.cpp
   src/sdlgpu/sdlgpu_backend.cpp
   src/sdlgpu/program_uniforms.cpp
-  src/sdlgpu/fixed_programs.cpp)
+  src/sdlgpu/fixed_programs.cpp
+  src/sdlgpu/gpu_formats.cpp
+  src/sdlgpu/pipeline_cache.cpp
+  src/sdlgpu/sampler_cache.cpp
+  src/sdlgpu/texture_store.cpp
+  src/sdlgpu/frame_upload.cpp
+  src/sdlgpu/render_target.cpp
+  src/sdlgpu/fixed_resources.cpp
+  src/sdlgpu/frame_probe.cpp)
 target_include_directories(rhi PUBLIC include PRIVATE src)
 target_compile_features(rhi PUBLIC cxx_std_17)
 target_link_libraries(rhi PUBLIC xplat)

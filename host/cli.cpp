@@ -7,8 +7,27 @@
 
 namespace host {
 
+namespace {
+
+// "1500,2700,3000" -> {1500, 2700, 3000}: decimal frame numbers separated by single commas, nothing else.
+bool parse_frame_list(const std::string& text, std::vector<uint64_t>& frames) {
+    frames.clear();
+    size_t start = 0;
+    for (;;) {
+        const size_t comma = text.find(',', start);
+        const std::string item = text.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        if (item.empty() || item.find_first_not_of("0123456789") != std::string::npos) return false;
+        frames.push_back(std::strtoull(item.c_str(), nullptr, 10));
+        if (comma == std::string::npos) return true;
+        start = comma + 1;
+    }
+}
+
+}  // namespace
+
 const char* const kUsage =
     "usage: jsrf --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--hidden-window] [--run-for <seconds>]\n"
+    "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>]\n"
     "       jsrf --check-layout\n";
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
@@ -43,6 +62,23 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
                 return std::nullopt;
             }
             o.run_for_seconds = uint32_t(seconds);
+            continue;
+        }
+        if (a == "--probe-frames") {
+            if (i + 1 >= argc || !parse_frame_list(argv[++i], o.probe_frames)) {
+                err = "--probe-frames needs a comma-separated list of frame numbers";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (a == "--probe-dir") {
+            // The folder must exist: the backend writes into it during the run, so a typo fails at startup instead.
+            std::error_code ec;
+            if (i + 1 >= argc || !std::filesystem::is_directory(argv[i + 1], ec)) {
+                err = "--probe-dir: folder does not exist";
+                return std::nullopt;
+            }
+            o.probe_dir = argv[++i];
             continue;
         }
         // Every remaining flag takes one value; pick which field that value goes into.

@@ -271,7 +271,12 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // until the process ends: boot() never returns from here, every way out below is a [[noreturn]] end_process*.
     xplat_window* window = xplat_window_create("JSRF", 640, 480, o.hidden_window ? 1 : 0);
     if (!window) return fail(std::string("window: ") + xplat_last_error());
-    std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, err);
+    // The frame probe (spec M3b §4.7): the backend reports its lines through the host log, in order with the rest.
+    rhi::SdlGpuOptions gpu_options;
+    gpu_options.probe_frames = o.probe_frames;
+    gpu_options.probe_dir = o.probe_dir;
+    gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
+    std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
     if (!backend) return fail("rhi: " + err);
     log::write(log::Level::Info, "rhi: SDL GPU device %s", backend->name());
 

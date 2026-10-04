@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -154,10 +155,21 @@ private:
 
 std::unique_ptr<NullBackend> create_null_backend();
 
-// The SDL3 GPU backend (spec M3a-D3, umbrella D6) presenting to `window`. It must be created, used and destroyed on
-// the thread that created the window: SDL acquires a window's swapchain only on that thread. nullptr with `err` set
-// when no GPU device can be created (no Direct3D 12 or Vulkan driver: risk M3a-R3) or the window cannot be claimed.
-std::unique_ptr<Backend> create_sdlgpu_backend(xplat_window* window, std::string& err);
+// What the host tells the SDL GPU backend (spec M3b §4.7, M3b-D10).
+struct SdlGpuOptions {
+    // Frame numbers (FrameList::frame_number()) whose back buffer is read back and logged. A listed frame the
+    // FrameQueue dropped is probed at the next frame executed after it.
+    std::vector<uint64_t> probe_frames;
+    std::string probe_dir;                           // where frame_<n>.bmp files go; "" = do not save images
+    std::function<void(const std::string&)> log;     // receives each probe line (the host passes its log)
+};
+
+// The SDL3 GPU backend (spec M3a-D3, M3b §4.2, umbrella D6) presenting to `window`. It must be created, used and
+// destroyed on the thread that created the window: SDL acquires a window's swapchain only on that thread. Frames render
+// into an offscreen 640x480 back buffer that is scaled to the window (plan ruling R2). The device takes DXBC shaders
+// only, which pins Direct3D 12 (spec M3b-D3). nullptr with `err` set when no Direct3D 12 device can be created (risk
+// M3b-R5), the window cannot be claimed, or the fixed programs and back buffer cannot be created.
+std::unique_ptr<Backend> create_sdlgpu_backend(xplat_window* window, const SdlGpuOptions& options, std::string& err);
 
 // Frame probe statistics (spec M3b §4.7, M3b-D10), a pure function: how many pixels of an RGBA8 image differ from the
 // clear colour, and how many distinct colours it has. Only R, G and B are compared and counted: the window shows no
