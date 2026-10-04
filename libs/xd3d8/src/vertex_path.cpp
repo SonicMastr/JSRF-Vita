@@ -2,6 +2,7 @@
 #include "vertex_path.h"
 
 #include <xkrnl/log.h>
+#include <xshader/xshader.h>
 
 #include <cmath>
 #include <cstddef>
@@ -63,17 +64,6 @@ void set4(float out[4], float a, float b, float c, float d) {
     out[1] = b;
     out[2] = c;
     out[3] = d;
-}
-
-// xemu clampAwayZeroInf: w >= 0 (both zeros included, since -0 == 0) goes to [2^-64, 2^64], negative w to
-// [-2^64, -2^-64] (0x1F800000 / 0x5F800000 and their negatives; facts §2, §4). NaN stays NaN: garbage vertices
-// (survey §7) may draw garbage, never crash.
-float clamp_w(float w) {
-    // 2^-64 and 2^64 as literals: this runs for every interpreted vertex (spec M3b §4.5 "Cost").
-    constexpr float lo = 5.42101086242752217e-20f, hi = 18446744073709551616.0f;
-    if (w >= 0.0f) return w < lo ? lo : (w > hi ? hi : w);
-    if (w < 0.0f) return w > -lo ? -lo : (w < -hi ? -hi : w);
-    return w;
 }
 
 }  // namespace
@@ -158,7 +148,10 @@ bool fvf_layout(DWORD fvf, rhi::VertexLayout& layout) {
 }
 
 void hw_to_clip(const float hw[4], float width, float height, float zscale, float clip[4]) {
-    const float w = clamp_w(hw[3]);
+    // w away from 0 and infinity by its sign, -0 to -2^-64 (xemu clampAwayZeroInf; facts §2, §4): the interpreter's
+    // own rule, so rcc and oPos.w can never disagree. NaN stays NaN: garbage vertices (survey §7) may draw garbage,
+    // never crash.
+    const float w = xshader::clamp_away_zero_inf(hw[3]);
     // The NV2A's subpixel grid: window x and y are truncated to 1/16 pixel (xemu roundScreenCoords,
     // trunc(pos * 16) / 16; facts §2). With the 0.53125 bias, an integer D3D x lands exactly on x + 0.5, the pixel
     // centre on D3D12 as on the NV2A.

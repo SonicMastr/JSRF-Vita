@@ -31,8 +31,8 @@ struct ClipSpace {
 
 // One interpreted vertex in the GPU's pre-transformed format. After the XDK fix-up, oPos.xyz are NV2A window
 // coordinates and oPos.w the clip-space w (facts §2: the tail never writes w). hw_to_clip clamps w away from 0 and
-// infinity as xemu's tail does (vsh-prog.c clampAwayZeroInf; vertex_path.cpp clamp_w), snaps to 1/16 pixel and maps the
-// window coordinates on the full 640x480 surface (ruling R7), so no clamp is needed here. The NV2A samples texture
+// infinity as xemu's tail does (vsh-prog.c clampAwayZeroInf, through xshader::clamp_away_zero_inf), snaps to 1/16
+// pixel and maps the window coordinates on the full 640x480 surface (ruling R7), so no clamp is needed here. The NV2A samples texture
 // stage n from oTn, so oT0/oT1 become uv0/uv1; .xy only (the game's programs write w = 1 or leave it at 1; projected
 // texture coordinates are not modelled).
 void to_clip_vertex(const xshader::VertexOut& o, const ClipSpace& space, ClipVertex& v) {

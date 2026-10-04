@@ -166,6 +166,16 @@ TEST_CASE("hw_to_clip divides z by the depth scale and keeps w") {
     CHECK(clip[3] == 4.0f);
 }
 
+TEST_CASE("hw_to_clip clamps w away from zero by its sign, so -0 becomes -2^-64 (facts §4, xemu clampAwayZeroInf)") {
+    const float hw[4] = {320.0f, 240.0f, 0.0f, -0.0f};
+    float clip[4];
+    detail::hw_to_clip(hw, 640, 480, 16777215.0f, clip);
+    CHECK(clip[3] == -std::ldexp(1.0f, -64));
+    const float positive_zero[4] = {320.0f, 240.0f, 0.0f, 0.0f};
+    detail::hw_to_clip(positive_zero, 640, 480, 16777215.0f, clip);
+    CHECK(clip[3] == std::ldexp(1.0f, -64));
+}
+
 TEST_CASE("hw_to_clip truncates x and y to 1/16 pixel, z untouched (xemu roundScreenCoords; facts §2)") {
     // x 320.09 -> trunc(5121.44) / 16 = 320.0625; y 240.03 -> trunc(3840.48) / 16 = 240.
     // ndc.x = 2 * 320.0625 / 640 - 1 = 0.0001953125; ndc.y = 1 - 2 * 240 / 480 = 0.
