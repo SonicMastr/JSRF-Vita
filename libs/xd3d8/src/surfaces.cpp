@@ -1,0 +1,104 @@
+#include "surfaces.h"
+
+#include <xkrnl/functions.h>
+#include <xkrnl/log.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "formats.h"
+#include "guest_ptr.h"
+
+namespace xd3d8::detail {
+namespace {
+
+constexpr DWORD kPageReadWrite = 0x04;            // PAGE_READWRITE
+constexpr DWORD kSurfaceAlignment = 0x1000;
+constexpr DWORD kHighestAddress = 0x7FFFFFFF;     // anywhere below 2 GB
+
+DWORD round_up(DWORD value, DWORD multiple) {
+    return (value + multiple - 1) / multiple * multiple;
+}
+
+}  // namespace
+
+D3DSurface* create_linear_surface(UINT width, UINT height, DWORD format_code, DWORD extra_common) {
+    const FormatInfo info = format_info(format_code);
+    if (!info.known || width == 0 || height == 0 || width > 4096 || height > 4096) {
+        std::fprintf(stderr, "xd3d8: cannot create a %ux%u surface of format 0x%02X\n", width, height, format_code);
+        std::abort();
+    }
+    const DWORD pitch = round_up(width * info.bits_per_pixel / 8, 64);
+    void* data = xkrnl::MmAllocateContiguousMemoryEx(pitch * height, 0, kHighestAddress, kSurfaceAlignment,
+                                                     kPageReadWrite);
+    auto* surface = static_cast<D3DSurface*>(xkrnl::ExAllocatePool(sizeof(D3DSurface)));
+    if (!data || !surface) {
+        std::fprintf(stderr, "xd3d8: out of memory for a %ux%u surface\n", width, height);
+        std::abort();
+    }
+    std::memset(data, 0, pitch * height);
+    std::memset(surface, 0, sizeof *surface);
+    surface->Common = kCommonTypeSurface | kCommonD3DCreated | kCommonSurfaceOwnsMemory | extra_common;
+    surface->Data = guest_address(data);
+    surface->Format = make_format(format_code, 2, 1, 0, 0, 0);
+    surface->Size = make_size(width, height, pitch);
+    return surface;
+}
+
+void destroy_resource(D3DResource* resource) {
+    const DWORD common = resource->Common;
+    const bool created = (common & kCommonD3DCreated) != 0;
+    const bool surface_level =
+        common_type(common) == kCommonTypeSurface && reinterpret_cast<D3DSurface*>(resource)->Parent != 0;
+    if (created && !surface_level && resource->Data != 0) xkrnl::MmFreeContiguousMemory(guest_ptr<void>(resource->Data));
+    if (created) xkrnl::ExFreePool(resource);
+}
+
+}  // namespace xd3d8::detail
+
+namespace xd3d8::detail {
+
+namespace {
+
+// A surface level's Parent is the texture it points into (notes §C). The level's internal reference also pins that
+// texture, so a bound level keeps its texture's memory alive after the game releases both.
+D3DResource* surface_parent(D3DResource* resource) {
+    if (common_type(resource->Common) != kCommonTypeSurface) return nullptr;
+    return guest_ptr<D3DResource>(reinterpret_cast<D3DSurface*>(resource)->Parent);
+}
+
+}  // namespace
+
+// FUN_00192910: on a surface's 0 -> 1 transition of the internal count, the Parent gets one too.
+void add_internal_ref(D3DResource* resource) {
+    if (common_internal_refs(resource->Common) == 0) {
+        if (D3DResource* parent = surface_parent(resource)) parent->Common += kCommonInternalRefOne;
+    }
+    resource->Common += kCommonInternalRefOne;
+}
+
+// FUN_00192A10: on the 1 -> 0 transition the Parent loses its internal reference and is destroyed when nothing holds it
+// ((Common & 0x78FFFF) == 0); then the resource itself is destroyed if the game holds no reference, else it just loses
+// the count.
+void drop_internal_ref(D3DResource* resource) {
+    if (common_internal_refs(resource->Common) == 0) {
+        xkrnl::warn_once("drop_internal_ref", resource->Common, "dropped an internal reference that was not held");
+        return;
+    }
+    if (common_internal_refs(resource->Common) == 1) {
+        if (D3DResource* parent = surface_parent(resource)) {
+            parent->Common -= kCommonInternalRefOne;
+            if ((parent->Common & (kCommonInternalRefMask | kCommonRefCountMask)) == 0) destroy_resource(parent);
+        }
+        // A header the game built itself is not freed by destroy_resource (it is the game's), so it still has to lose
+        // the count; otherwise a later AddRef would find a stale internal reference.
+        if (common_refcount(resource->Common) == 0 && (resource->Common & kCommonD3DCreated) != 0) {
+            destroy_resource(resource);
+            return;
+        }
+    }
+    resource->Common -= kCommonInternalRefOne;
+}
+
+}  // namespace xd3d8::detail

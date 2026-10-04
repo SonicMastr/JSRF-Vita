@@ -99,6 +99,10 @@ Columns: address | old name | new name | evidence.
 | 0x00181036 | FUN_00181036 | crt__FUN_00181036 | between __controlfp and __lseek; 16-byte RtlInitializeCriticalSection wrapper; caller FUN_00181046 |
 | 0x00182161 | FUN_00182161 | crt__FUN_00182161 | between __get_osfhandle and __flush; RtlEnterCriticalSection and CRT lock helpers; callers __close, __lseek, __write, FUN_001828c1 |
 | 0x001821D4 | FUN_001821d4 | crt__FUN_001821D4 | same neighbors; RtlLeaveCriticalSection wrapper; callers FUN_001811ee, FUN_00181489, FUN_0018295f, FUN_00182a73 |
+| 0x0018D660 | FUN_0018d660 | d3d__FUN_0018D660 | in the D3D section between D3DDevice_GetBackBuffer (0x0018D620) and D3DDevice_CopyRects (0x0018D7C0); RET 4 (one argument); decompiled: reads the CRTC scanline register [[D3D_g_pDevice+0x438]+0x600808] & 0x7FF and writes {InVBlank@0, ScanLine@4}, so it is D3DDevice_GetRasterStatus-shaped but the real name is not certain; three callers 0x00154BC7, 0x00154BE5, 0x00154BF7 inside the game's raster-status poll 0x00154BB0 (M3a surface notes, section 1.7 and the per-function table). Replaced in M3a |
+| 0x0019E4BC | FUN_0019e4bc | dsound__FUN_0019E4BC | at the start of the DSOUND section, before IDirectSound_AddRef (0x0019E4C6); body `XOR EAX,EAX; RET 0xC` (0x0019E4BC); one call site 0x001684C5 pushes pds, [wrapper+0x10] and 3, so it is IDirectSound_SetMixBinHeadroom-shaped (a stub) but the real name is not certain. Runs natively (redirect=no override, M3a plan ruling P3) |
+| 0x0019E4C1 | FUN_0019e4c1 | dsound__FUN_0019E4C1 | same neighbors; body `XOR EAX,EAX; RET 4` (0x0019E4C1); one stack argument (the IDirectSound pointer); called at 0x001684D3 (right after DirectSoundCreate) and 0x00168516 (before GetCaps); a no-op stub, real name unknown. Runs natively (redirect=no override, M3a plan ruling P3) |
+| 0x0019E523 | FUN_0019e523 | dsound__FUN_0019E523 | between IDirectSoundBuffer_Release (0x0019E50D) and IDirectSound_GetCaps (0x0019F024); no arguments (`RET`); checks the KPCR Irql byte (FS:[0x24]), takes the critical section 0x001BA050 through kernel imports 0x001C4064/0x001C4060 and installs 8 function pointers at 0x001BA080..0x001BA09C: DSOUND internal init, called once at 0x001684B7; real name unknown. Replaced in M3a |
 
 ## Left as game
 
@@ -164,7 +168,7 @@ XapiBootToDash and XapiInitProcess also lost yes in the first fix attempt (their
 
 ## D3D8 functions that run natively before Direct3D_CreateDevice (M2 task 12)
 
-The game calls some D3D8 functions before `Direct3D_CreateDevice` (0x0018E460). Under the M2 policy a `redirect=yes` D3D8 function with no replacement traps, so each function that is hardware-free runs natively instead, through a `redirect=no` row in `redirect_overrides.csv` (spec M2 §1 criterion 1 and §8 amendments). Hardware-free means, checked in Ghidra for the function and every callee: no access to the GPU range (0xFD000000+), no push-buffer writes, no state that exists only after CreateDevice, no call to an XDK function that would trap (kernel imports are allowed). M3 replaces all of them. At most 8 overrides are allowed.
+The game calls some D3D8 functions before `Direct3D_CreateDevice` (0x0018E460). Under the M2 policy a `redirect=yes` D3D8 function with no replacement traps, so each function that is hardware-free runs natively instead, through a `redirect=no` row in `redirect_overrides.csv` (spec M2 §1 criterion 1 and §8 amendments). Hardware-free means, checked in Ghidra for the function and every callee: no access to the GPU range (0xFD000000+), no push-buffer writes, no state that exists only after CreateDevice, no call to an XDK function that would trap (kernel imports are allowed). M3 replaces all of them. M2 allowed at most 8 overrides; M3a plan ruling P3 extends that, see the next section.
 
 | Function | Address | Ghidra evidence | Kernel imports it uses |
 |---|---|---|---|
@@ -174,3 +178,26 @@ The game calls some D3D8 functions before `Direct3D_CreateDevice` (0x0018E460). 
 | D3D_CheckDeviceFormat | 0x00199A60 | `RET 0x18` (six arguments). Rejects adapter != 0 (0x8876086C) and device type != 1 (0x8876086B), then tests format bits in the static byte table at 0x0019A058; returns 0 or D3DERR_NOTAVAILABLE (0x8876086A). Reads only its arguments and that table. Called at 0x00156A5D by FUN_00156a30. | none |
 | FUN_00199AE0 | 0x00199AE0 | `RET 0x14` (five arguments, shaped like CheckDepthStencilMatch; the name stays unknown). Rejects adapter != 0 (0x8876086C) and device type != 1 (0x8876086B), then tests the byte table at 0x0019A058 (the one D3D_CheckDeviceFormat uses); returns 0 or 0x8876086A. No callees. Called at 0x00156A70 by FUN_00156a30. | none |
 | D3D_GetDeviceCaps | 0x00199A30 | `RET 0xC` (Adapter, DeviceType, D3DCAPS8*). Rejects adapter != 0 (0x8876086C) and device type != 1 (0x8876086B), then calls D3DDevice_GetDeviceCaps (0x0018CB40, already redirect=no: `REP MOVSD`, 0x35 dwords from 0x0022E480 to the caller's buffer) and returns 0. The source is a static D3DCAPS8 template in .data, filled in the XBE file (DeviceType 1, non-zero caps), not device state. Called at 0x00156AD2 by FUN_00156ab0 with the buffer at 0x00265000. | none |
+
+## Native D3D8, XGRAPHC and DSOUND functions added for M3a (M3a task 1)
+
+Spec M3a-D4 and M3a-D7 and M3a plan ruling P3 extend the M2 rule above: every function the game calls that is NATIVE-SAFE (touches only its arguments, a resource header, static tables, game-heap allocation, plain `Mm*` memory or the D3D shadow arrays; never `D3D_g_pDevice`, the static CDevice at 0x0019B200, GPU registers or fences) runs natively through a `redirect=no` row, each citing its Ghidra evidence in `redirect_overrides.csv`. The eight-override cap of M2 no longer applies; this milestone adds twelve rows, eighteen in all. The per-function survey is `docs/superpowers/notes/2026-10-02-m3a-surface.md` (part 2, section 1).
+
+| Function | Address | Library | Why native |
+|---|---|---|---|
+| D3D_SetPushBufferSize | 0x0018E440 | D3D8 | writes only the two globals [0x0019E32C] and [0x0019E328]; never executed at boot |
+| D3DResource_GetType | 0x00192790 | D3D8 | pure switch on Common&0x70000 and Format bits |
+| D3DResource_AddRef | 0x00192950 | D3D8 | Common++ and, for a surface whose own count is 0, a recursive call on the Parent (+0x14); xd3d8 resources use the same Common encoding, so native AddRef and a replaced Release agree |
+| D3D_AllocContiguousMemory | 0x00199B40 | D3D8 | only MmAllocateContiguousMemoryEx(Size, 0, 0x7FFFFFF, Alignment, 0x404), which xkrnl implements |
+| MmFreeContiguousMemory (D3D stub) | 0x00199B60 | D3D8 | a single `JMP [0x001C404C]` to the kernel import |
+| XGSetSurfaceHeader | 0x001BBCA5 | XGRAPHC | fills a D3DSurface header; its only callee FUN_001bbafb (XGRAPHC) is pure |
+| XGSetVertexBufferHeader | 0x001BBCE8 | XGRAPHC | three stores into a D3DVertexBuffer header |
+| XGSetIndexBufferHeader | 0x001BBD00 | XGRAPHC | three stores into a D3DIndexBuffer header |
+| XGCompressRect | 0x001BBE7C | XGRAPHC | DXT compression; callees are CRT or allocator code (0x0017C3E8, 0x0017C61D, 0x0018566A, 0x001865EE, 0x0017D716 thunk) plus FUN_001bbd18 (XGRAPHC, pure) |
+| IDirectSoundBuffer_Unlock | 0x0019E4F2 | DSOUND | `XOR EAX,EAX; RET 0x14`, a no-op in the XDK |
+| dsound__FUN_0019E4BC | 0x0019E4BC | DSOUND | `XOR EAX,EAX; RET 0xC` |
+| dsound__FUN_0019E4C1 | 0x0019E4C1 | DSOUND | `XOR EAX,EAX; RET 4` |
+
+The shader create/delete functions (0x0018FF90, 0x00190380, 0x00199B70, 0x00199BC0) and D3DDevice_CreateIndexBuffer (0x00199720) are also NATIVE-SAFE but are not overridden: `xd3d8` replaces them so one library owns every shader handle and every resource's memory (survey recommendation).
+
+Calling conventions: all 142 replaced functions (92 D3D8 and 50 DSOUND, the rest of the surface the game calls) now carry their convention in `xdk.csv`: `stdcall`, except D3DDevice_SetRenderState_Simple (0x0018E930), which is `fastcall` (ECX = NV2A method, EDX = value, no stack arguments). Three extra `xdk.csv` rows changed from `unknown` to `stdcall`: D3D_CreateStandAloneSurface (0x0018E800), Get2DSurfaceDesc (0x00192F50) and Lock3DSurface (0x001932E0). They are the jump targets of the replaced tail-JMP thunks D3DDevice_CreateImageSurface (0x0018CC50), Get2DSurfaceDesc (0x0018E5D0) and D3DVolumeTexture_LockBox (0x0018E660), and Ghidra shares the convention between a thunk and its target.

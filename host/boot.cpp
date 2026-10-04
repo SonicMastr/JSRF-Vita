@@ -4,6 +4,8 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,12 +13,14 @@
 #include "loader/address_space.h"
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
+#include "frame_stats.h"
 #include "loader/xbe_header.h"
 #include "log.h"
 #include "patch/policy.h"
 #include "patch/redirect.h"
 #include "patch/registry.h"
 #include "patch/trap.h"
+#include "render_loop.h"
 #include "runtime/crash.h"
 #include "runtime/fs_tls.h"
 #include "runtime/guest_exit.h"
@@ -24,8 +28,13 @@
 #include "symbols/csv.h"
 #include "util/file.h"
 #include "xbe/xbe.h"
+#include <rhi/rhi.h>
+#include <xapi/time.h>
 #include <xapi/xpp.h>
+#include <xd3d8/xd3d8.h>
+#include <xdsound/xdsound.h>
 #include <xkrnl/kernel.h>
+#include <xplat/xplat.h>
 
 namespace host {
 namespace {
@@ -71,6 +80,9 @@ std::string utf8(const std::filesystem::path& p) {
 }  // namespace
 
 int boot(const Options& o, const void* reservation_start, const void* reservation_end) {
+    // Keep timed waits at 1 ms even when the window is hidden or minimised: Windows 11 otherwise ignores SDL's timer
+    // request and Swap's vblank waits wake up to 15.6 ms late (docs/superpowers/notes/2026-10-02-m3a-surface.md).
+    xplat_request_precise_timers();
     // Step 1: log init.
     std::string err;
     if (!log::init(o.log_file, err)) {
@@ -178,6 +190,22 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     for (const xapi::XdkReplacement& r : xapi::xpp_replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
+    // QueryPerformanceCounter runs on host time (spec M3a-D6); QueryPerformanceFrequency stays native.
+    for (const xkrnl::XdkReplacement& r : xapi::time_replacements()) {
+        if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
+    }
+
+    // Direct3D (spec M3a §4.3). Swap hands frames to the main thread's render loop through the runtime's queue.
+    // The XBE is mapped at its original addresses (spec §6.1), so the D3D shadow globals are at their guest address.
+    xd3d8::set_services(xd3d8::Services{&rt.frames(), reinterpret_cast<uint8_t*>(uintptr_t(xd3d8::kD3DGlobalsBase))});
+    for (const xkrnl::XdkReplacement& r : xd3d8::replacements()) {
+        if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
+    }
+
+    // DirectSound, silent but keeping time (spec M3a §4.4).
+    for (const xkrnl::XdkReplacement& r : xdsound::replacements()) {
+        if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
+    }
 
     // Steps 7-9: patch the code. The policy decides each XDK function first (spec M2 §3.3); then fs: rewrites run,
     // then XDK patches, then kernel thunks.
@@ -230,16 +258,63 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // Step 10: crash handler (spec §6.5), installed once patching is done so it can symbolize guest code.
     runtime::install_crash_handler(&syms, o.log_file.parent_path() / "jsrf-crash.dmp");
 
-    // Step 11: run the original entry point on an Xbox thread (spec §6.2 step 7), then wait until the guest stops
-    // (spec M2 §3.1): every guest thread has exited, or the guest asked to return to the firmware or shut down. A
-    // trap or a crash ends the process directly instead.
+    // Looked up before the entry thread starts, so a missing row refuses the boot instead of leaving guest threads
+    // running; the call itself is made by the render loop (below).
+    const symbols::XdkSym* qpc_row = nullptr;
+    for (const symbols::XdkSym& x : syms.xdk())
+        if (x.name == "QueryPerformanceCounter") qpc_row = &x;
+    if (!qpc_row) return fail("symbols: xdk.csv has no QueryPerformanceCounter row");
+    const auto game_qpc = reinterpret_cast<int32_t(XBOXAPI*)(int64_t*)>(uintptr_t(qpc_row->address));
+
+    // Step 11: the window and the GPU device, on this (the main) thread, before any guest code runs, so a machine
+    // without a usable GPU is refused at startup (spec M3a §4.5, plan ruling P4). `window` and `backend` stay alive
+    // until the process ends: boot() never returns from here, every way out below is a [[noreturn]] end_process*.
+    xplat_window* window = xplat_window_create("JSRF", 640, 480, o.hidden_window ? 1 : 0);
+    if (!window) return fail(std::string("window: ") + xplat_last_error());
+    std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, err);
+    if (!backend) return fail("rhi: " + err);
+    log::write(log::Level::Info, "rhi: SDL GPU device %s", backend->name());
+
+    // Step 12: run the original entry point on an Xbox thread (spec §6.2 step 7). The tick thread and the timer/DPC
+    // thread must run before any guest code reads KeTickCount or sets a timer.
     const auto entry = reinterpret_cast<xkrnl::EntryPoint>(uintptr_t(img.entry_point));
-    // The tick thread and the timer/DPC thread must run before any guest code reads KeTickCount or sets a timer.
     rt.kernel().start_services();
+    const uint64_t boot_start_ns = xplat_monotonic_ns();
     if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
-    // The process ends inside end_process_after_guest_stop (exit code 0), not by returning: guest threads may still
-    // be running (spec M2 §3.1).
-    runtime::end_process_after_guest_stop(rt.kernel().wait_for_exit());
+
+    // Step 13: the render loop until the guest stops (spec M2 §3.1), the window is closed, --run-for elapses or the
+    // renderer fails (spec M3a §4.5). Every way out ends the process with ExitProcess: guest threads may still run.
+    // The pacing line's "game QPC drift" (spec M3a criterion 3, plan ruling P5) samples the game's own
+    // QueryPerformanceCounter, XAPI 0x00145560: stdcall, `BOOL QueryPerformanceCounter(LARGE_INTEGER*)`, `RET 4`
+    // (xapi/time.h). The patch step above has turned its first bytes into a JMP to our replacement; had the patch
+    // not been applied, this call would run the original RDTSC and the drift would show it. So the render loop, which
+    // starts only after patching, measures what the game's code sees. The address comes from the xdk.csv row.
+    FrameStats stats([game_qpc] {
+        int64_t ticks = 0;
+        game_qpc(&ticks);
+        return uint64_t(ticks);
+    });
+    RenderLoopHooks hooks;
+    hooks.pump_events = [] { return xplat_pump_events() == 1; };
+    hooks.poll_exit = [&rt] { return rt.kernel().wait_for_exit_for(0); };
+    hooks.now_ns = [] { return xplat_monotonic_ns(); };
+    hooks.frame_presented = [window, &stats](uint64_t frames, uint64_t now_ns) {
+        if (frames % 60 == 0) {
+            const std::string title = "JSRF - frame " + std::to_string(frames);
+            xplat_window_set_title(window, title.c_str());
+        }
+        if (const std::optional<std::string> line = stats.on_frame(frames, now_ns))
+            log::write(log::Level::Info, "%s", line->c_str());
+    };
+    const uint64_t deadline = o.run_for_seconds ? boot_start_ns + uint64_t(o.run_for_seconds) * 1'000'000'000 : 0;
+    const LoopResult result = run_render_loop(*backend, rt.frames(), hooks, deadline);
+    switch (result.end) {
+        case LoopEnd::GuestStopped: runtime::end_process_after_guest_stop(result.reason);
+        case LoopEnd::WindowClosed: runtime::end_process(0, "window closed");
+        case LoopEnd::RunForElapsed: runtime::end_process(0, "run-for elapsed");
+        case LoopEnd::BackendFailed: runtime::end_process(1, ("rhi: " + result.error).c_str());
+    }
+    runtime::end_process(1, "render loop ended for an unknown reason");
 }
 
 }  // namespace host

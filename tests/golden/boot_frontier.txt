@@ -1,1 +1,0 @@
-TRAP xdk Direct3D_CreateDevice (0x0018E460) called from 0x00156D19 [FUN_00156ab0+0x269]

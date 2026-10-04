@@ -229,7 +229,7 @@ PVOID thread_body(HANDLE thread, KernelFixture& f) {
 
 }  // namespace
 
-TEST_CASE("suspending a running thread, or the calling thread, returns STATUS_NOT_IMPLEMENTED") {
+TEST_CASE("suspending another running thread returns STATUS_NOT_IMPLEMENTED (cross-thread suspension is deferred)") {
     KernelFixture f;
     g_started = false;
     REQUIRE(NtCreateEvent(&g_release_event, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
@@ -244,13 +244,85 @@ TEST_CASE("suspending a running thread, or the calling thread, returns STATUS_NO
     // NtResumeThread on a thread that is not suspended reports 0 and changes nothing.
     CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
     CHECK(previous == 0);
-    // The test's own (adopted) thread has no start gate either.
-    CHECK(NtSuspendThread(detail::current_thread_handle(), &previous) == STATUS_NOT_IMPLEMENTED);
     releaser.release();
     LARGE_INTEGER five_seconds = relative_ms(5000);
     REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
     NtClose(thread);
     NtClose(g_release_event);
+}
+
+namespace {
+
+// Self-suspend (the CRI server thread's SuspendThread(self) at 0x0013B30D): 0 = not started, 1 = about to suspend,
+// 2 = back from the suspend.
+std::atomic<int> g_self_suspend_phase{0};
+std::atomic<ULONG> g_self_suspend_previous{99};
+std::atomic<NTSTATUS> g_self_suspend_status{-1};
+
+void XBOXAPI suspend_self_once(PVOID) {
+    g_self_suspend_phase = 1;
+    ULONG previous = 99;
+    g_self_suspend_status = NtSuspendThread(detail::current_thread_handle(), &previous);
+    g_self_suspend_previous = previous;
+    g_self_suspend_phase = 2;
+}
+
+void wait_for_phase(int phase) {
+    for (int i = 0; i < 5000 && g_self_suspend_phase < phase; ++i) xplat_sleep_ns(1'000'000);
+    REQUIRE(g_self_suspend_phase >= phase);
+}
+
+}  // namespace
+
+TEST_CASE("a thread that suspends itself blocks until another thread resumes it (CRI server loop, 0x0013B30D)") {
+    KernelFixture f;
+    g_self_suspend_phase = 0;
+    g_self_suspend_previous = 99;
+    g_self_suspend_status = -1;
+    HANDLE thread = nullptr;
+    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &suspend_self_once, nullptr, FALSE, FALSE, nullptr) ==
+            STATUS_SUCCESS);
+    ThreadReleaser releaser(thread, nullptr);   // a failed REQUIRE below must still resume the thread
+    wait_for_phase(1);
+    xplat_sleep_ns(100'000'000);
+    CHECK(g_self_suspend_phase == 1);   // blocked inside NtSuspendThread
+    // The dispatcher lock is free while it is blocked: these calls take it.
+    ULONG previous = 99;
+    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(previous == 1);               // the self-suspend counted once
+    wait_for_phase(2);
+    CHECK(g_self_suspend_status == STATUS_SUCCESS);
+    CHECK(g_self_suspend_previous == 0);   // NT returns the count from before the suspension
+    LARGE_INTEGER five_seconds = relative_ms(5000);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    // Now that the thread has ended, resuming it reports 0 and succeeds.
+    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(previous == 0);
+    NtClose(thread);
+}
+
+TEST_CASE("a self-suspended thread is resumed once per suspension, and a spurious resume does not release it early") {
+    KernelFixture f;
+    g_self_suspend_phase = 0;
+    HANDLE thread = nullptr;
+    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &suspend_self_once, nullptr, FALSE, FALSE, nullptr) ==
+            STATUS_SUCCESS);
+    ThreadReleaser releaser(thread, nullptr);
+    wait_for_phase(1);
+    xplat_sleep_ns(50'000'000);
+    // A resume that does nothing but signal the thread's condition (an unrelated wake-up) must not end the suspension.
+    detail::state().dispatcher.lock();
+    detail::state().dispatcher.wake_waiters();
+    detail::state().dispatcher.unlock();
+    xplat_sleep_ns(50'000'000);
+    CHECK(g_self_suspend_phase == 1);
+    ULONG previous = 99;
+    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(previous == 1);
+    wait_for_phase(2);
+    LARGE_INTEGER five_seconds = relative_ms(5000);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    NtClose(thread);
 }
 
 TEST_CASE("a priority set on a suspended thread is applied when it starts") {

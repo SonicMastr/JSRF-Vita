@@ -11,18 +11,38 @@ set_tests_properties(unit PROPERTIES TIMEOUT 600)
 target_sources(jsrf_tests PRIVATE xkrnl/test_exports.cpp)
 target_link_libraries(jsrf_tests PRIVATE xkrnl)
 
-target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp)
+target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp xplat/test_timers.cpp)
 target_link_libraries(jsrf_tests PRIVATE xplat)
+
+# The window tests push SDL events directly, so they link SDL itself as well as xplat.
+target_sources(jsrf_tests PRIVATE xplat/test_window.cpp)
+target_link_libraries(jsrf_tests PRIVATE SDL3::SDL3-static)
 
 # Kernel tests may look at internal state (libs/xkrnl/src) to check what the guest would see.
 target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp xkrnl/test_implementations.cpp
   xkrnl/test_types.cpp xkrnl/test_ob.cpp xkrnl/test_dispatcher.cpp xkrnl/test_irql.cpp xkrnl/test_threads.cpp
   xkrnl/test_memory.cpp xkrnl/test_namespace.cpp xkrnl/test_files.cpp xkrnl/test_directory.cpp xkrnl/test_raw_disk.cpp
-  xkrnl/test_time.cpp xkrnl/test_timer_dpc.cpp xkrnl/test_settings_hal.cpp xkrnl/test_rtl.cpp xkrnl/test_sha1.cpp xkrnl/test_xe_section.cpp xkrnl/test_av.cpp)
+  xkrnl/test_time.cpp xkrnl/test_timer_dpc.cpp xkrnl/test_settings_hal.cpp xkrnl/test_rtl.cpp xkrnl/test_sha1.cpp xkrnl/test_xe_section.cpp xkrnl/test_av.cpp
+  xkrnl/test_public_log.cpp xkrnl/test_io_apc.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
 
-target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp)
+target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp)
 target_link_libraries(jsrf_tests PRIVATE xapi)
+
+target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp)
+target_link_libraries(jsrf_tests PRIVATE rhi)
+
+# xd3d8 tests look at internal state (libs/xd3d8/src) the way the kernel tests do.
+target_sources(jsrf_tests PRIVATE xd3d8/test_types.cpp xd3d8/test_vblank.cpp xd3d8/test_device.cpp
+  xd3d8/test_present.cpp xd3d8/test_replacements.cpp xd3d8/test_resources.cpp xd3d8/test_targets.cpp
+  xd3d8/test_state.cpp xd3d8/test_shaders.cpp xd3d8/test_draws.cpp)
+target_link_libraries(jsrf_tests PRIVATE xd3d8)
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xd3d8/src)
+
+# xdsound tests reach the buffer internals and the replaceable clock (libs/xdsound/src).
+target_sources(jsrf_tests PRIVATE xdsound/test_api_table.cpp xdsound/test_cursor.cpp xdsound/test_dsound.cpp xdsound/test_replacements.cpp xdsound/test_threads.cpp)
+target_link_libraries(jsrf_tests PRIVATE xdsound)
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/src)
 
 if(JSRF_BUILD_HOST)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
@@ -33,7 +53,7 @@ if(JSRF_BUILD_HOST)
   target_sources(jsrf_tests PRIVATE host/test_trap.cpp)
   target_sources(jsrf_tests PRIVATE host/test_fs_rewrite.cpp)
   target_sources(jsrf_tests PRIVATE host/test_kernel_fs.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_log_cli.cpp host/test_crash.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_log_cli.cpp host/test_render_loop.cpp host/test_frame_stats.cpp host/test_crash.cpp)
   target_sources(jsrf_tests PRIVATE host/test_loader.cpp)
   target_sources(jsrf_tests PRIVATE host/test_patching.cpp host/test_host_runtime.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe_header.cpp)
@@ -61,7 +81,10 @@ if(JSRF_BUILD_HOST)
     JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>" JSRF_EXIT_PROBE_EXE="$<TARGET_FILE:jsrf_exit_probe>")
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   add_test(NAME integration COMMAND jsrf_integration_tests)
-  set_tests_properties(integration PROPERTIES TIMEOUT 900)   # a stalled boot fails instead of hanging the run
+  # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (27, in
+  # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (27 + 60) = 435 s. The other cases need under 120 s
+  # together (a boot that is refused, two probes), so 435 + 120 = 555 s, rounded up to 600.
+  set_tests_properties(integration PROPERTIES TIMEOUT 600)
 endif()
 
 if(JSRF_BUILD_HOST)

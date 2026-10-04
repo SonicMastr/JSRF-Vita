@@ -1,0 +1,85 @@
+// Clear, Swap and the vblank entry points (spec M3a §4.3).
+#include <xkrnl/functions.h>
+#include <xkrnl/log.h>
+
+#include <utility>
+
+#include "device.h"
+#include "shadows.h"
+#include "xd3d8/xd3d8.h"
+
+namespace xd3d8 {
+namespace {
+
+Services g_services;
+
+float channel(D3DCOLOR color, int shift) {
+    return float((color >> shift) & 0xFF) / 255.0f;
+}
+
+}  // namespace
+
+void set_services(const Services& services) {
+    g_services = services;
+    detail::shadows().attach(services.d3d_globals);
+}
+
+void XBOXAPI D3DDevice_Clear(DWORD Count, const D3DRECT*, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil) {
+    detail::Device& d = detail::device();
+    // Only clears of the back buffer reach the screen in M3a; other targets (render textures) come with M3b.
+    if (d.render_target != d.back[0]) {
+        ++d.offscreen_clears;   // counted, not drawn (spec M3a §4.3)
+        return;
+    }
+    if (Count != 0) xkrnl::warn_once("D3DDevice_Clear", Count, "rectangle clears are treated as full clears");
+    rhi::ClearOp& c = d.frame_clear;
+    if (Flags & kClearTarget) {
+        c.color = true;
+        c.rgba[0] = channel(Color, 16);
+        c.rgba[1] = channel(Color, 8);
+        c.rgba[2] = channel(Color, 0);
+        c.rgba[3] = channel(Color, 24);
+    }
+    if (Flags & kClearZBuffer) {
+        c.depth = true;
+        c.z = Z;
+    }
+    if (Flags & kClearStencil) {
+        c.stencil = true;
+        c.s = uint8_t(Stencil);
+    }
+}
+
+DWORD XBOXAPI D3DDevice_Swap(DWORD) {
+    // Every flag the game passes (0, 2 = BYPASSCOPY, 4 = FINISH; notes §2.4) presents the frame; M3a draws nothing
+    // that a flag could change.
+    detail::Device& d = detail::device();
+    rhi::FrameList frame;
+    frame.begin_frame(++d.frames_presented);
+    frame.begin_pass(rhi::Target::Backbuffer, d.frame_clear);
+    frame.end_pass();
+    frame.present();
+    if (g_services.frames) g_services.frames->push(std::move(frame));
+    d.frame_clear = rhi::ClearOp{};
+    d.vblank.note_swap();
+    // PresentationInterval ONE: a real Swap waits for the flip at the next vblank, which is the game's only frame
+    // limiter (notes survey §4 item 5).
+    if (d.params.FullScreen_PresentationInterval == kPresentIntervalOne) d.vblank.wait_for_next_field();
+    return DWORD(d.frames_presented);
+}
+
+void XBOXAPI D3DDevice_SetVerticalBlankCallback(D3DVBLANKCALLBACK pCallback) {
+    detail::device().vblank.set_callback(pCallback);
+}
+
+void XBOXAPI D3DDevice_BlockUntilVerticalBlank() {
+    detail::device().vblank.wait_for_next_field();
+}
+
+HRESULT XBOXAPI d3d__FUN_0018D660(D3DRASTER_STATUS* pRasterStatus) {
+    const detail::Device& d = detail::device();
+    *pRasterStatus = detail::raster_status_at(d.vblank.clock(), xkrnl::KeQueryInterruptTime());
+    return kS_OK;
+}
+
+}  // namespace xd3d8

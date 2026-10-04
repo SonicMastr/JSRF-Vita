@@ -3,16 +3,21 @@ add_library(xplat STATIC
   src/sdl/thread.cpp
   src/sdl/sync.cpp
   src/sdl/time.cpp
-  src/sdl/file.cpp)
+  src/sdl/file.cpp
+  src/sdl/window.cpp)
 if(WIN32)
   target_sources(xplat PRIVATE
     src/win32/thread_exit.cpp
     src/win32/file_size.cpp
     src/win32/link.cpp
-    src/win32/vm.cpp)
+    src/win32/vm.cpp
+    src/win32/timers.cpp)
 else()
-  target_sources(xplat PRIVATE src/posix/link.cpp)
+  target_sources(xplat PRIVATE src/posix/link.cpp src/posix/timers.cpp)
 endif()
 target_include_directories(xplat PUBLIC include PRIVATE src)
 target_compile_features(xplat PUBLIC cxx_std_17)
 target_link_libraries(xplat PRIVATE SDL3::SDL3-static)
+if(WIN32)
+  target_link_libraries(xplat PRIVATE winmm)   # timeBeginPeriod (src/win32/timers.cpp)
+endif()

@@ -196,6 +196,15 @@ int TimerQueue::run(void* arg) {
     }
     init_tls_like_xapi(*self, q->k_.config.tls);
     bind_current_thread(*self);
+    // Spec M3a-R4: the vblank DPC (and so every CRI vsync thread's wake-up) is delivered by this thread. The guest
+    // threads run at host priorities up to HIGH (host_priority() in ps_thread.cpp: CRI's idle-counter thread
+    // 0x0013B180 is HIGHEST), and a DPC that waits behind a busy thread arrives late, which shows up as an uneven
+    // 59.94 Hz. This thread mostly sleeps, so running it at the top of the guests' range costs nothing.
+    if (xplat_thread_set_priority(XPLAT_PRIORITY_HIGH)) {
+        log(LogLevel::Info, "timer/DPC thread: host priority HIGH");
+    } else {
+        log(LogLevel::Warn, "timer/DPC thread: could not raise the host priority (DPCs may run late under load)");
+    }
     xplat_mutex_lock(q->lock_);
     while (!q->stop_) {
         const uint64_t now = interrupt_time_100ns(q->k_);

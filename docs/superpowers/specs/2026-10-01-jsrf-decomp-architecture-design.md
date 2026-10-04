@@ -136,6 +136,8 @@ rhi backends → platform graphics API (SDL3 GPU now)
 host → everything above (Windows x86 only)
 ```
 
+> **Amended by M3a** (`2026-10-02-m3a-frames-on-screen-design.md` §4.1). As built: `xd3d8` depends on `rhi` and `xkrnl` (not yet on `xgraphics` or `xshader`); `xdsound` and `xapi` depend on `xkrnl` (`xapi` also on `xplat`); `rhi` depends on `xplat` and SDL3 only, never on `xkrnl`. The game's `XGRAPHC` functions still run natively (M3a-D7).
+
 - Nothing in `libs/` or `game/` may include or depend on `host/`. Hybrid-only facilities (hooks, `ORIG<>` calls into original code) sit behind a header that compiles to nothing outside the hybrid build.
 - `libs/` must compile for x86 and x64 from day one. The x64 preset builds libs and tests only.
 
@@ -230,7 +232,9 @@ It contains no Xbox semantics.
 > - its behavior comes from the original code plus a faithful kernel;
 > - it is decompiled later like game code, and verified with A/B and lockstep testing.
 >
-> `libs/xapi` only holds the XPP replacements: M2 stubs, then real input and memory units in M4. The input bullets below still apply. The other bullets now describe behavior that native XAPI provides through `xkrnl`, not code we write in `xapi`.
+> `libs/xapi` only holds the XPP replacements: M2 stubs, then real input and memory units in M4. The input bullets below still apply.
+>
+> **Amended by M3a-D6.** `libs/xapi` also holds the one native-XAPI exception: `QueryPerformanceCounter` (`0x00145560`, raw `RDTSC` in the original) is replaced by host monotonic time scaled to the 733,333,333 Hz frequency the game expects; `QueryPerformanceFrequency` stays native. The other bullets now describe behavior that native XAPI provides through `xkrnl`, not code we write in `xapi`.
 
 - **Win32 subset:** files and find, threads, events, critical sections, `Heap*`, `Tls*`, QPC and `GetTickCount`, `OutputDebugString`.
 - **Process and drives:** `XapiInitProcess` reading the XBE header at `0x10000` (M2-D3), `XMountUtilityDrive`, `XMountMU`/`XUnmountMU`.
@@ -269,6 +273,8 @@ It contains no Xbox semantics.
 ## 9. Rendering
 
 ### 9.1 `rhi`: minimal render interface
+
+> **Amended by M3a** (`2026-10-02-m3a-frames-on-screen-design.md` §4.2, M3a-D2). As built, the API below is a *recorder*, not an immediate call interface: the game's thread records each frame into an `rhi::FrameList` (`begin_frame`, `begin_pass`, `end_pass`, `present`), and the host's main thread, which owns the window, takes frames from a bounded `rhi::FrameQueue` (the oldest pending frame is dropped when it is full) and runs them with `Backend::execute(const FrameList&, std::string& err)`. `FrameList` is a plain copyable value and `validate()` requires `BeginFrame` first, balanced passes and exactly one `Present` last. The `sdlgpu` and `null` backends exist. Textures, buffers, programs, state and draws (everything below `end_pass` in the listing) join the same command set in M3b.
 
 **Rule:** every core feature must map cleanly onto GLES 2.0, GXM and SDL3 GPU. Anything beyond that is gated by `Caps`. The API is immediate-style, and each backend caches its own pipeline objects (SDL GPU pipelines, GXM patched programs).
 
@@ -343,9 +349,13 @@ These are left out on purpose and handled in `xd3d8`:
 - NV2A methods that inlined code writes into the push buffer are drained at the next `xd3d8` entry point by a small method decoder. It handles only the subset the game emits, and logs unknown methods once.
 - The exact subset is found by a Ghidra investigation in M3.
 
+> **Amended by M3a** (§4.3, M3a-D5; survey in `docs/superpowers/notes/2026-10-02-m3a-surface.md` §2). The investigation found **no direct push-buffer access from game code**: the only NV2A-method-shaped traffic is the arguments of `SetRenderState_Simple` (ECX = method, EDX = value), so M3a needs no method decoder; it records each (method, value) pair for M3b. The Xbox-layout globals are the D3D shadow globals `0x0019DCE0`-`0x0019E340`, written only through `xd3d8::detail::shadows()` with the slot and dirty bits the original writes. Resource `Data` holds the address of memory from `MmAllocateContiguousMemory` (our kernel maps physical addresses one-to-one), and no side table is needed until M3b creates backend objects.
+
 **Present and timing**
 - `Swap`/`Present` maps to `rhi::present`.
 - A host timer emulates the 60 Hz vblank, driving `BlockUntilVerticalBlank` and `SetVerticalBlankCallback`.
+
+> **Amended by M3a** (§4.3, §4.6). `Swap` closes the frame's `FrameList` (ending in `present`), pushes it to the `FrameQueue`, and with `PresentationInterval` ONE waits for the next field; that wait is the game's only frame limiter. The vblank source is a kernel `KTIMER` and `KDPC` (run by the kernel's timer/DPC thread) on a 59.94 Hz clock (`libs/xd3d8/src/vblank.cpp`), not a separate host timer; it runs the game's vblank callback. The DPC does not wake `BlockUntilVerticalBlank`: each wait sleeps (`KeDelayExecutionThread`) until the next field start of the same 59.94 Hz clock, so any number of threads can wait.
 
 **Resolution and aspect**
 - Internal resolution scale is a config option: viewport, scissor and XYZRHW vertices are scaled.
@@ -395,7 +405,7 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 | M0 | Foundation & Ghidra prep | Repo builds (x86 + x64 presets). The XDK naming audit is complete, with a per-library coverage report. `symbols/*.csv` is exported, and exports are identical across reruns. |
 | M1 | Host boots to first trap | `jsrf.exe` maps the XBE, patches thunks, redirects all XDK entry points to traps, rewrites KPCR `fs:` sites, runs the entry point, and produces the **same first-trap log line on every run**. |
 | M2 | Kernel + XAPI boot path | The game reaches `Direct3D_CreateDevice` on native XAPI over our kernel, with a real `--data` folder behind `D:` (the game creates the device before its first `D:\Media` read, so that read is M3's; M2 spec §1 criterion 2). |
-| M3 | First pixels | Boot logos and title screen render (shading may be wrong). |
+| M3 | First pixels | Boot logos and title screen render (shading may be wrong). Split in two (M3a-D1): **M3a** (done) runs the game to its title screen with the draws accepted as logged no-ops and the window showing the game's clear colour; **M3b** (next) makes the draws real so the logos and title are visible. |
 | M4 | Input, saves, replay | Menus can be navigated and a stage entered. A recorded session replays identically with no replacements active. |
 | M5 | Shaders | A Tokyo-to stage renders correctly (cel shading, outlines). Golden-image tests exist. |
 | M6 | Audio | Music and SFX play correctly, and lockstep still holds. |
@@ -403,6 +413,7 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 | M8 | Playable on Windows | The game can be finished start to end on the hybrid host. |
 | Ongoing | Game decomp | All original game code replaced, which unlocks x64 and the GLES2 and GXM backends. |
 
+- M3a is implemented (spec `2026-10-02-m3a-frames-on-screen-design.md`; trap loop record `docs/superpowers/notes/2026-10-02-m3a-trap-loop.md`). M3b is the next milestone; it needs its own spec.
 - Decomp work may start alongside M3, but verified decomp depends on M7.
 - The Vita/GXM port is gated on 100% decomp, because the hybrid host cannot run on ARM.
 

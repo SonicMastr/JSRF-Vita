@@ -1,0 +1,283 @@
+// State setters (spec M3a §4.3, M3a-D5). Each writes the shadow slot and dirty bits the original writes (notes §2.2),
+// and records the value in the device's state block for M3b. None touches a push buffer: there is none.
+#include <xkrnl/log.h>
+
+#include <algorithm>
+#include <cstring>
+
+#include "device.h"
+#include "guest_ptr.h"
+#include "shadows.h"
+#include "surfaces.h"
+#include "xd3d8/xd3d8.h"
+
+namespace xd3d8 {
+namespace {
+
+using detail::shadows;
+
+// Writes one shadow slot and records it for M3b.
+void write_slot(DWORD slot, DWORD value) {
+    shadows().write(slot, value);
+    detail::device().state.complex[slot] = value;
+}
+
+// A complex render state: one D3D_g_ComplexRenderState slot plus dirty bits (notes §2.2).
+void set_complex(DWORD slot, DWORD value, DWORD dirty) {
+    write_slot(slot, value);
+    shadows().or_dirty(dirty);
+}
+
+// The dirty bits SetTransform ORs per transform state: the byte table at 0x0019A108, read from the XBE (notes §2.2).
+DWORD transform_dirty(DWORD state) {
+    if (state == 0) return 0x1200;
+    if (state >= 2 && state <= 5) return 0x400;
+    return 0x200;   // PROJECTION (1) and the world matrices (6-9)
+}
+
+DWORD float_bits(float f) {
+    DWORD v;
+    std::memcpy(&v, &f, sizeof v);
+    return v;
+}
+
+// Width and height of a surface: Size for linear surfaces, the log2 fields of Format otherwise (notes §C).
+void surface_extent(const D3DSurface& s, DWORD& width, DWORD& height) {
+    if (s.Size != 0) {
+        width = size_width(s.Size);
+        height = size_height(s.Size);
+    } else {
+        width = 1u << format_log2_width(s.Format);
+        height = 1u << format_log2_height(s.Format);
+    }
+}
+
+// The index of the D3D_g_RenderState slot ZBias derives from `Value` is the state number (SetRenderStateNotInline,
+// 0x0018E960: states below 0x52 store to 0x0019E0E0 + state*4 after pushing their NV2A method).
+constexpr DWORD render_state_slot(DWORD state) { return detail::kRenderStateBase + state * 4; }
+
+}  // namespace
+
+void XBOXAPI D3DDevice_SetRenderState_PSTextureModes(DWORD v) { set_complex(0x0019E2B4, v, 0x4000); }
+void XBOXAPI D3DDevice_SetRenderState_VertexBlend(DWORD v) { set_complex(0x0019E2B8, v, 0x200); }
+void XBOXAPI D3DDevice_SetRenderState_FogColor(DWORD v) { set_complex(0x0019E2BC, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_FillMode(DWORD v) { set_complex(0x0019E2C0, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_BackFillMode(DWORD v) { set_complex(0x0019E2C4, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_TwoSidedLighting(DWORD v) { set_complex(0x0019E2C8, v, 0x1000); }
+void XBOXAPI D3DDevice_SetRenderState_NormalizeNormals(DWORD v) { set_complex(0x0019E2CC, v, 0x200); }
+void XBOXAPI D3DDevice_SetRenderState_ZEnable(DWORD v) { set_complex(0x0019E2D0, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_StencilEnable(DWORD v) { set_complex(0x0019E2D4, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_StencilFail(DWORD v) { set_complex(0x0019E2D8, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_FrontFace(DWORD v) { set_complex(0x0019E2DC, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_CullMode(DWORD v) { set_complex(0x0019E2E0, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_TextureFactor(DWORD v) { set_complex(0x0019E2E4, v, 0); }
+
+void XBOXAPI D3DDevice_SetRenderState_ZBias(DWORD v) {
+    // 0x0018EE10: five SetRenderStateNotInline calls, then the slot. Value is read as unsigned (the original adds 2^32
+    // when the signed integer is negative, constant 0x4F800000 at 0x001C4558) and converted to float:
+    //   state 0x4D = -(float)Value * 0.25 (constant 0x3E800000 at 0x001CA59C), state 0x4E = -(float)Value,
+    //   states 0x4F, 0x50, 0x51 = (Value != 0).
+    // The NV2A methods those states push have no counterpart here; the D3D_g_RenderState slots are what the game can
+    // read back (GetRenderState has no range check).
+    const float as_float = static_cast<float>(v);
+    const DWORD nonzero = v != 0 ? 1 : 0;
+    write_slot(render_state_slot(0x4D), float_bits(-as_float * 0.25f));
+    write_slot(render_state_slot(0x4E), float_bits(-as_float));
+    write_slot(render_state_slot(0x4F), nonzero);
+    write_slot(render_state_slot(0x50), nonzero);
+    write_slot(render_state_slot(0x51), nonzero);
+    set_complex(0x0019E2E8, v, 0);
+}
+
+void XBOXAPI D3DDevice_SetRenderState_LogicOp(DWORD v) { set_complex(0x0019E2EC, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_EdgeAntiAlias(DWORD v) { set_complex(0x0019E2F0, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_MultiSampleAntiAlias(DWORD v) { set_complex(0x0019E2F4, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_MultiSampleMask(DWORD v) { set_complex(0x0019E2F8, v, 0); }
+
+void XBOXAPI D3DDevice_SetRenderState_MultiSampleMode(DWORD v) {
+    // 0x0018E8A0: stores the slot, then re-runs SetRenderTarget(current target, current depth) only when the current
+    // target is the back buffer. SetRenderTarget's tail resets the viewport and ORs 0x100 (targets.cpp).
+    set_complex(0x0019E2FC, v, 0);
+    detail::Device& d = detail::device();
+    if (d.render_target == d.back[0]) D3DDevice_SetRenderTarget(d.render_target, d.depth_target);
+}
+
+void XBOXAPI D3DDevice_SetRenderState_MultiSampleRenderTargetMode(DWORD v) {
+    // 0x0018E8D0: the mirror image of MultiSampleMode: re-runs SetRenderTarget only when an offscreen target is bound.
+    set_complex(0x0019E300, v, 0);
+    detail::Device& d = detail::device();
+    if (d.render_target != d.back[0]) D3DDevice_SetRenderTarget(d.render_target, d.depth_target);
+}
+
+void XBOXAPI D3DDevice_SetRenderState_ShadowFunc(DWORD v) { set_complex(0x0019E304, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_LineWidth(DWORD v) { set_complex(0x0019E308, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_Dxt1NoiseEnable(DWORD v) { set_complex(0x0019E30C, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_YuvEnable(DWORD v) { set_complex(0x0019E310, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_OcclusionCullEnable(DWORD v) { set_complex(0x0019E314, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_StencilCullEnable(DWORD v) { set_complex(0x0019E318, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_RopZCmpAlwaysRead(DWORD v) { set_complex(0x0019E31C, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_RopZRead(DWORD v) { set_complex(0x0019E320, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_DoNotCullUncompressed(DWORD v) { set_complex(0x0019E324, v, 0); }
+
+void XFASTCALL D3DDevice_SetRenderState_Simple(DWORD Method, DWORD Value) {
+    // The original only appends (Method, Value) to the push buffer (0x0018E930, notes §2.1); the game writes the
+    // matching D3D_g_RenderState mirror itself right after the call. So: record, and write no shadow slot.
+    detail::device().state.simple[Method] = Value;
+}
+
+void XBOXAPI D3DDevice_SetTextureState_TexCoordIndex(DWORD Stage, DWORD Value) {
+    // 0x0018F060: [Stage*0x80 + 0x19DF50] = Value (D3D_g_DeferredTextureState[Stage*32 + 0x1C]). It also writes a byte
+    // at 0x0022E55D + Stage that only D3D's own push-buffer code reads, and sets a bit of a device word; neither
+    // exists here. The dirty bits are 0x47F: the branch that would add 0x200 (notes §2.2 "0x67F") tests flags left by
+    // an OR of the stage bit into that device word, which is zero only when the stage bit is zero too, so it never
+    // fires.
+    shadows().write(detail::kTextureStateBase + Stage * detail::kTextureStageStride + 0x1C * 4, Value);
+    shadows().or_dirty(0x47F);
+}
+
+void XBOXAPI D3DDevice_SetTextureState_BumpEnv(DWORD Stage, DWORD Type, DWORD Value) {
+    shadows().write(detail::kTextureStateBase + (Stage * 32 + Type) * 4, Value);   // 0x0018F180
+}
+
+void XBOXAPI D3DDevice_SetTextureState_BorderColor(DWORD Stage, DWORD Value) {
+    shadows().write(detail::kTextureStateBase + Stage * detail::kTextureStageStride + 0x1D * 4, Value);   // 0x0018F1F0
+}
+
+void XBOXAPI D3DDevice_SetTextureState_ColorKeyColor(DWORD Stage, DWORD Value) {
+    shadows().write(detail::kTextureStateBase + Stage * detail::kTextureStageStride + 0x1E * 4, Value);   // 0x0018F230
+}
+
+void XBOXAPI D3DDevice_SetTransform(DWORD State, const D3DMATRIX* pMatrix) {
+    detail::StateBlock& s = detail::device().state;
+    if (State >= s.transforms.size()) {
+        xkrnl::warn_once("D3DDevice_SetTransform", State, "transform state past WORLD3; ignored");
+        return;
+    }
+    s.transforms[State] = *pMatrix;
+    shadows().or_dirty(transform_dirty(State));
+}
+
+void XBOXAPI D3DDevice_GetTransform(DWORD State, D3DMATRIX* pMatrix) {
+    const detail::StateBlock& s = detail::device().state;
+    *pMatrix = State < s.transforms.size() ? s.transforms[State] : D3DMATRIX{};
+}
+
+void XBOXAPI D3DDevice_SetMaterial(const D3DMATERIAL8* pMaterial) {
+    detail::device().state.material = *pMaterial;
+    shadows().or_dirty(0x1000);
+}
+
+void XBOXAPI D3DDevice_SetLight(DWORD Index, const D3DLIGHT8* pLight) {
+    detail::device().state.lights[Index].light = *pLight;
+    shadows().or_dirty(0x1000);
+}
+
+void XBOXAPI D3DDevice_LightEnable(DWORD Index, BOOL Enable) {
+    detail::device().state.lights[Index].enabled = Enable != 0;
+    shadows().or_dirty(0x1000);
+}
+
+void XBOXAPI D3DDevice_SetViewport(const D3DVIEWPORT8* pViewport) {
+    // 0x0018DAA0: the stored rectangle is clipped to the current render target (X and Y as given, the far edges at the
+    // target's size). SetRenderTarget passes {0, 0, 0x7FFFFFFF, 0x7FFFFFFF, 0, 1} to mean "the whole target".
+    detail::Device& d = detail::device();
+    DWORD target_width = 0, target_height = 0;
+    surface_extent(*d.render_target, target_width, target_height);
+    const DWORD right = std::min<DWORD>(pViewport->X + pViewport->Width, target_width);
+    const DWORD bottom = std::min<DWORD>(pViewport->Y + pViewport->Height, target_height);
+    D3DVIEWPORT8& stored = d.state.viewport;
+    stored.X = pViewport->X;
+    stored.Y = pViewport->Y;
+    stored.Width = right - pViewport->X;
+    stored.Height = bottom - pViewport->Y;
+    stored.MinZ = pViewport->MinZ;
+    stored.MaxZ = pViewport->MaxZ;
+    shadows().or_dirty(0x100);
+}
+
+HRESULT XBOXAPI D3DDevice_SetGammaRamp(DWORD, const D3DGAMMARAMP* pRamp) {
+    detail::device().state.gamma = *pRamp;   // the RAMDAC programming (0x0018E584) has nothing to talk to
+    return kS_OK;
+}
+
+void XBOXAPI D3DDevice_GetGammaRamp(D3DGAMMARAMP* pRamp) {
+    *pRamp = detail::device().state.gamma;
+}
+
+void XBOXAPI D3DDevice_SetTexture(DWORD Stage, D3DBaseTexture* pTexture) {
+    detail::StateBlock& s = detail::device().state;
+    if (Stage >= s.textures.size()) {
+        xkrnl::warn_once("D3DDevice_SetTexture", Stage, "stage past 3; ignored");
+        return;
+    }
+    D3DBaseTexture* old = s.textures[Stage];
+    // The original has no same-texture check; rebinding the same non-NULL texture changes nothing observable (its format
+    // bits match, so no dirty bit), so that case returns early. NULL never does: below it always sets -1 and ORs 0x4800.
+    if (pTexture && pTexture == old) return;
+    // 0x0018DF10: the old texture loses D3D's reference first (and is destroyed if that was its last), then the new
+    // one gains one.
+    if (old) detail::drop_internal_ref(reinterpret_cast<D3DResource*>(old));
+    s.textures[Stage] = pTexture;
+    if (!pTexture) {
+        // 0x0018DF59-0x0018DF9B: device+0xC[Stage] = -1 and 0x4800, unconditionally (also NULL -> NULL).
+        s.texture_format_bits[Stage] = 0xFFFFFFFFu;
+        shadows().or_dirty(0x4800);
+        return;
+    }
+    detail::add_internal_ref(reinterpret_cast<D3DResource*>(pTexture));
+    // 0x0018E02B-0x0018E07A: 0x4000 only when Format & 0xF4 differs from the stage's last texture, and then 0x800 as
+    // well when the OLD texture was NULL (the TEST EAX,EAX at 0x0018E04E is on the local saved at 0x0018DF2D, not on
+    // device+0x370).
+    const DWORD format_bits = pTexture->Format & 0xF4;
+    if (format_bits != s.texture_format_bits[Stage]) {
+        s.texture_format_bits[Stage] = format_bits;
+        shadows().or_dirty(old ? 0x4000 : 0x4800);
+    }
+}
+
+HRESULT XBOXAPI D3DDevice_GetTexture2(DWORD Stage, D3DBaseTexture** pp) {
+    const detail::StateBlock& s = detail::device().state;
+    D3DBaseTexture* t = Stage < s.textures.size() ? s.textures[Stage] : nullptr;
+    if (t) t->Common += 1;   // D3DResource_AddRef (0x00192950)
+    *pp = t;
+    return kS_OK;
+}
+
+void XBOXAPI D3DDevice_SetStreamSource(UINT n, D3DVertexBuffer* pVB, UINT Stride) {
+    detail::StateBlock& s = detail::device().state;
+    if (n >= s.streams.size()) {
+        xkrnl::warn_once("D3DDevice_SetStreamSource", n, "stream past 15; ignored");
+        return;
+    }
+    detail::StreamSlot& slot = s.streams[n];
+    const bool same_stride = slot.stride == Stride;
+    if (pVB != slot.buffer) {
+        if (pVB) detail::add_internal_ref(pVB);
+        if (slot.buffer) detail::drop_internal_ref(slot.buffer);
+        slot.buffer = pVB;
+    }
+    slot.stride = Stride;
+    // D3D_g_Stream (0x001900D0): Stride at +0, the buffer at +8, 12 bytes per stream.
+    shadows().write(detail::kStreamShadow + n * detail::kStreamStride, Stride);
+    shadows().write(detail::kStreamShadow + n * detail::kStreamStride + 8, pVB ? detail::guest_address(pVB) : 0);
+    shadows().or_dirty(same_stride ? 0x40 : 0x70);
+}
+
+void XBOXAPI D3DDevice_SetIndices(D3DIndexBuffer* pIB, UINT BaseVertexIndex) {
+    detail::StateBlock& s = detail::device().state;
+    if (pIB != s.indices) {
+        if (pIB) detail::add_internal_ref(pIB);
+        if (s.indices) detail::drop_internal_ref(s.indices);
+        s.indices = pIB;
+    }
+    s.base_vertex = BaseVertexIndex;
+    // The game reads this right after (0x00155F1A) and passes it, plus start*2, back to DrawIndexedVertices (notes §A).
+    shadows().write(detail::kIndexDataShadow, pIB ? pIB->Data : 0);
+}
+
+void XBOXAPI D3DDevice_SetShaderConstantMode(DWORD Mode) {
+    detail::device().state.shader_constant_mode = Mode;
+    shadows().or_dirty(0x1600);
+}
+
+}  // namespace xd3d8

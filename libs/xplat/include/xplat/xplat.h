@@ -56,6 +56,14 @@ void xplat_sleep_ns(uint64_t ns);
 /* Gives up the rest of the calling thread's time slice to another ready thread, if there is one. */
 void xplat_yield(void);
 
+/* Asks the OS to keep timed waits at 1 ms resolution for the rest of the process (Windows; a no-op elsewhere). Call it
+ * once at startup. SDL already requests 1 ms, but Windows 11 ignores that request for a process whose windows are
+ * all hidden, minimised or occluded, and every timed wait (xplat_cond_wait_timeout_ns, xplat_sleep_ns) then wakes
+ * on the 15.6 ms system tick; the vblank source and Swap would drop fields. This also opts the process out of that
+ * throttling (PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION). It cannot fail visibly: on a Windows without the
+ * throttling API the request is simply not needed. */
+void xplat_request_precise_timers(void);
+
 /* ---- Mutexes and condition variables ------------------------------------------------------------------- */
 
 typedef struct xplat_mutex xplat_mutex;
@@ -174,6 +182,26 @@ int xplat_vm_query(const void* address, xplat_vm_region* out);
 size_t xplat_vm_page_size(void);
 /* Reservations start at multiples of this. */
 size_t xplat_vm_granularity(void);
+
+/* ---- Window (spec M3a §4.5) ----------------------------------------------------------------------------- */
+
+typedef struct xplat_window xplat_window;
+
+/* Creates a window of width x height pixels with a UTF-8 title. hidden = 1 creates it hidden (tests). The first call
+ * starts the backend's video subsystem. The window, xplat_pump_events() and xplat_window_destroy() belong to the
+ * thread that created the window (SDL3 requires this for windows and their events), which in jsrf.exe is the main
+ * thread. Returns NULL on failure, with the reason in xplat_last_error(). */
+xplat_window* xplat_window_create(const char* title, int width, int height, int hidden);
+void xplat_window_set_title(xplat_window* window, const char* title);
+void xplat_window_destroy(xplat_window* window);
+/* The backend's own window handle, for a renderer backend built on the same library: an SDL_Window* for the SDL3
+ * backend. Nothing else should use it. */
+void* xplat_window_native(xplat_window* window);
+/* Handles every pending window event. Returns 1 while the window is open and 0 once the user asked to close it
+ * (the close button, or a quit request); after that it keeps returning 0. */
+int xplat_pump_events(void);
+/* The last error the backend reported on this thread; "" when there is none. Never NULL. */
+const char* xplat_last_error(void);
 
 #ifdef __cplusplus
 }

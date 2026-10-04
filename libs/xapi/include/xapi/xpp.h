@@ -7,6 +7,7 @@
 
 #include <xkrnl/callconv.h>
 #include <xkrnl/exports.h>
+#include <xkrnl/xdk_replacement.h>
 
 namespace xapi {
 
@@ -21,12 +22,8 @@ struct Services {
 };
 void set_services(const Services& services);
 
-// One stub, named as in symbols/xdk.csv.
-struct XdkReplacement {
-    const char* name;
-    const void* function;
-    xkrnl::CallConv conv;
-};
+// One stub, named as in symbols/xdk.csv (the shared row type, xkrnl/xdk_replacement.h).
+using XdkReplacement = xkrnl::XdkReplacement;
 const std::vector<XdkReplacement>& xpp_replacements();
 
 // The stubs. Parameter names follow the XDK prototypes.

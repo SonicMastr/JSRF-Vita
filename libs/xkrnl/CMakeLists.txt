@@ -9,6 +9,7 @@ add_library(xkrnl STATIC
   src/implementations.cpp
   src/io_directory.cpp
   src/io_file.cpp
+  src/io_apc.cpp
   src/io_info.cpp
   src/io_namespace.cpp
   src/io_raw.cpp
@@ -17,6 +18,7 @@ add_library(xkrnl STATIC
   src/ke_irql.cpp
   src/ke_time.cpp
   src/ke_timer_dpc.cpp
+  src/log.cpp
   src/low_pool.cpp
   src/mm.cpp
   src/ob.cpp

@@ -118,3 +118,31 @@ TEST_CASE("write_crash and write put complete lines in the log file") {
     REQUIRE_MESSAGE(host::log::init("NUL", err), err);
     std::filesystem::remove(path);
 }
+
+TEST_CASE("parse_cli reads --hidden-window and --run-for") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--hidden-window", a4[] = "--run-for", a5[] = "45";
+        char* argv[] = {a0, a1, a2, a3, a4, a5};
+        auto o = host::parse_cli(6, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->hidden_window);
+        CHECK(o->run_for_seconds == 45);
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE(o);
+        CHECK_FALSE(o->hidden_window);
+        CHECK(o->run_for_seconds == 0);   // run until the guest stops or the window closes
+    }
+    for (const char* bad : {"0", "-3", "abc", "86401"}) {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--run-for";
+        std::string value = bad;
+        char* argv[] = {a0, a1, a2, a3, value.data()};
+        CHECK_FALSE(host::parse_cli(5, argv, exe, err).has_value());
+        CHECK(err == "--run-for needs a whole number of seconds from 1 to 86400");
+    }
+}

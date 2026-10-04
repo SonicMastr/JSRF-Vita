@@ -38,17 +38,45 @@ The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp
 ## Repository layout
 
 ```
-libs/        platform-agnostic libraries (C++17): xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP stubs); later xd3d8, rhi, xdsound, xgraphics
+libs/        platform-agnostic libraries (C++17): xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP stubs, QueryPerformanceCounter), rhi (render interface), xd3d8 (Direct3D 8), xdsound (DirectSound); later xgraphics
 host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake KPCR, boot
 tests/       doctest unit tests (tests/host/* only build on x86), integration tests, golden files
 tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py
 symbols/     committed Ghidra exports (CSV, LF, deterministic) + hand-written redirect_overrides.csv, gap_notes.md
 external/    pinned git submodules (doctest, SDL3 at release-3.4.16)
-docs/        superpowers/specs (design), superpowers/plans (implementation plans)
+docs/        superpowers/specs (design), superpowers/plans (implementation plans), superpowers/notes (binary facts, trap-loop records)
 scripts/     build.ps1
+.claude/agents/, .codex/agents/   the shared agent definitions for Claude Code and Codex (see below)
 ```
 
-Dependency direction: `game → xd3d8/xdsound/xapi/xgraphics → rhi/xkrnl → xplat`. Nothing in `libs/` may depend on `host/`.
+Dependency direction: `game → xd3d8/xdsound/xapi/xgraphics → rhi/xkrnl → xplat`. Nothing in `libs/` may depend on `host/`, and `rhi` does not depend on `xkrnl`.
+
+## Working with Claude Code and Codex
+
+Both tools work in this repository from the same instructions and follow the same process.
+
+- **Instructions.** This file is the single source.
+  - Codex reads `AGENTS.md` directly.
+  - Claude Code reads `CLAUDE.md`, which only imports this file (`@AGENTS.md`).
+  - Put every project rule here, never in `CLAUDE.md` or in a tool's own config.
+- **Agent definitions.** Subagent-driven work uses two agents, defined once for each tool:
+  - `sdd-implementer` implements one task of a plan: test first, commits, a report file.
+  - `sdd-reviewer` reviews one task's diff or one fix round, read-only.
+
+  Claude Code's are `.claude/agents/*.md`, with model and effort in the frontmatter. Codex's are `.codex/agents/*.toml`, with reasoning effort and instructions. Change both together; each file names its twin.
+- **What is committed.** Only those two `agents/` folders. Everything else under `.claude/` and `.codex/` (settings, permissions, session state) is per user and ignored, as is `.superpowers/`.
+- **Ghidra MCP.** Each user configures the Ghidra MCP server in their own tool config, and no machine paths are committed. The server is the `bridge_mcp_ghidra.py` bridge that ships with the Ghidra MCP plugin.
+  - Claude Code: `claude mcp add`, stored in `~/.claude.json`.
+  - Codex: a `[mcp_servers.ghidra]` table in `~/.codex/config.toml`.
+
+  Each client prefixes MCP tool names its own way (Claude Code shows `mcp__ghidra__run_ghidra_script`). Docs and plans that use a prefixed name mean that server's tool (`run_ghidra_script`, `decompile_function`, ...).
+- **How work is organised.**
+  1. A design is written as a spec in `docs/superpowers/specs/`.
+  2. The spec gets an implementation plan in `docs/superpowers/plans/`.
+  3. The plan is executed subagent-driven: a controller session dispatches `sdd-implementer` for each task and `sdd-reviewer` after each one, runs fix rounds, and ends with a whole-branch review. This is the superpowers `subagent-driven-development` skill; the superpowers plugin exists for both tools.
+  4. The controller keeps its ledger in `.superpowers/sdd/<plan-name>/progress.md`, which is local.
+
+  Anything another session or the other tool must know goes into the spec, the plan or `docs/superpowers/notes/`, never only into the ledger or a tool's private memory. So far implementers run on a mid-tier model at high effort and reviewers on the strongest model at the highest effort.
 
 ## Building and testing
 
@@ -124,7 +152,7 @@ Notes:
 
 ## Working with Ghidra
 
-- The Ghidra project holds `default.xbe` at `/JSRF.XBOX`. It is reachable through the Ghidra MCP server.
+- The Ghidra project holds `default.xbe` at `/JSRF.XBOX`. It is reachable through the Ghidra MCP server; each user configures the server for their tool (see "Working with Claude Code and Codex").
 - Script execution requires Ghidra to be started with `GHIDRA_MCP_ALLOW_SCRIPTS=1` in its environment. Setting the variable inside `ghidraRun.bat` does not work: `launch.bat` uses `start /I`, which drops it. Set it as a user environment variable instead.
 - The MCP's `run_ghidra_script` only finds scripts in `C:\Users\jaylo\ghidra_scripts` and two other fixed directories. `tools/ghidra/ExportSymbols.java` is the source of truth, so copy it there before every run:
   ```bash
@@ -144,15 +172,18 @@ The workflow of the M2 trap loop (plan `docs/superpowers/plans/2026-10-01-m2-ker
 1. Run `jsrf.exe` and read the `TRAP` line.
 2. In Ghidra, check the function's callers: arguments pushed, the callee's `RET n` or register use, which structure fields are read. Write that evidence as a comment above the declaration.
 3. Kernel function: write a failing test in `tests/xkrnl/` using Xbox-layout structures (`libs/xkrnl/include/xkrnl/xbox_types.h`, every structure with `static_assert`s), implement it in its family file under `libs/xkrnl/src/`, declare it in `functions.h` with `XBOXAPI` / `XFASTCALL` / `XCDECL`, and add an `implementation_entry` row in `implementations.cpp` (the registry checks the convention against `exports.cpp`).
-4. XDK replacement (XPP stubs, later D3D/DSOUND): put it in its library under `libs/` (the XPP stubs are in `libs/xapi/src/xpp.cpp`), register it with a row in that library's replacement list (`xpp_replacements()`), test it in `tests/xapi/`, and make sure its `xdk.csv` row says `redirect=yes`: the host refuses to boot when a registration matches no `redirect=yes` row. Set the calling convention on the function in Ghidra and re-export, so `xdk.csv`'s `callconv` column matches the registry entry; the host refuses to patch a registered function whose `xdk.csv` convention differs.
-5. A D3D8 function that traps before `Direct3D_CreateDevice` may be made native instead, with a `redirect=no` row in `symbols/redirect_overrides.csv`, only when Ghidra shows it hardware-free: no GPU MMIO (`0xFD000000+`), no push buffer, no device state that exists only after `CreateDevice`, and no callee that would trap. Put the Ghidra evidence in the row's `reason` column and list the function in `symbols/gap_notes.md` (spec M2 §1 criterion 1; at most 8 overrides, six so far).
+4. XDK replacement (XPP stubs, `QueryPerformanceCounter`, D3D8, DSOUND): put it in its library under `libs/` and register it with a row in that library's table: `xapi::xpp_replacements()` (`libs/xapi/src/xpp.cpp`), `xapi::time_replacements()` (`libs/xapi/src/time.cpp`), `xd3d8::replacements()` (`libs/xd3d8/src/replacements.cpp`) or `xdsound::replacements()` (`libs/xdsound/src/replacements.cpp`). Test it in `tests/<library>/` (`tests/xapi/`, `tests/xd3d8/`, `tests/xdsound/`). The D3D8 and DSOUND tables each have an exact-table test (`tests/xd3d8/test_replacements.cpp`: 92 rows; `tests/xdsound/test_replacements.cpp`: 50 rows); extend it with every new row. The D3D shadow globals (`0x0019DCE0`-`0x0019E340`) are written only through `xd3d8::detail::shadows()`, with the slot and dirty bits the original writes (`docs/superpowers/notes/2026-10-02-m3a-surface.md` §2.2). Make sure the function's `xdk.csv` row says `redirect=yes`: the host refuses to boot when a registration matches no `redirect=yes` row. Set the calling convention on the function in Ghidra and re-export, so `xdk.csv`'s `callconv` column matches the registry entry; the host refuses to patch a registered function whose `xdk.csv` convention differs.
+5. An XDK function the game calls may run natively instead of being replaced, through a `redirect=no` row in `symbols/redirect_overrides.csv`, only when Ghidra shows it is pure CPU code: no GPU MMIO (`0xFD000000+`), no push buffer, no device state that exists only after `CreateDevice` (the M2 criterion for functions called before it), and no callee that would trap (kernel imports are fine). Put the Ghidra evidence in the row's `reason` column and list the function in `symbols/gap_notes.md`. M2 capped these overrides at 8; M3a plan ruling P3 lifted the cap for D3D8, DSOUND and XGRAPHC functions (spec M3a-D4 and M3a-D7), and there are 18 now.
 6. Unsupported flags or information classes inside an implemented function return `STATUS_NOT_IMPLEMENTED` and call `detail::warn_once` (spec M2-D7).
-7. Run the boot five times, update `tests/golden/boot_frontier.txt`, run both presets, commit.
+7. Run the boot five times (the integration test does, against `tests/golden/title_path.txt`), run both presets, commit.
 
 Kernel rules that are easy to break:
 - Lock order: the dispatch lock (raising to DISPATCH_LEVEL), then the timer-queue lock, then the dispatcher lock. Never call guest code while holding the dispatcher lock. Never take the dispatcher lock recursively.
 - Every address the kernel hands out to the guest (kernel objects, fake KPCRs, TLS areas, data exports, pool, virtual memory) comes from the low pool or `xplat_vm_reserve(..., below_2gb = 1)`: below `0x80000000`. The exception is a guest thread's stack: it comes from `xplat_thread_create` (`libs/xkrnl/src/ps_thread.cpp`), and the guest holds pointers into it.
-- `xkrnl` and `xapi` never include `<windows.h>` (only `libs/xkrnl/src/x86/`), and the kernel's constant headers (`status.h`, `mm_constants.h`, `io_constants.h`) must never meet it: it defines the same names as macros.
+- `xdsound`'s API lock (`libs/xdsound/src/lock.h`) and `rhi`'s `FrameQueue` lock are leaves: take no other lock while holding one, and never call guest code under the `xdsound` lock. The original's DSOUND critical section (`0x001BA050`) is recursive and `std::mutex` is not, so a guest callback that re-entered `xdsound` would deadlock.
+- The vblank callback runs under the dispatch lock at DISPATCH_LEVEL on the timer/DPC thread (`libs/xd3d8/src/vblank.cpp`). It must not wait, and anything it calls must not take a lock that a thread holding the dispatch lock could be waiting for. `VblankSource::stop()` cancels at DISPATCH_LEVEL for the same reason.
+- A thread can suspend itself (`NtSuspendThread` on its own handle sleeps until `NtResumeThread` brings the count to 0: CRI's server loop does this). Suspending another thread that is running returns `STATUS_NOT_IMPLEMENTED` until a later milestone adds an in-kernel handshake (spec M3a-R4).
+- No library includes `<windows.h>` outside its OS-specific source directory (`libs/xkrnl/src/x86/`, `libs/xplat/src/win32/`), and the kernel's constant headers (`status.h`, `mm_constants.h`, `io_constants.h`) must never meet it: it defines the same names as macros.
 
 ## Verified binary facts (spec §4)
 
@@ -166,9 +197,14 @@ Kernel rules that are easy to break:
 | XAPI thread startup | `0x00147EBB` (`xapi__FUN_00147EBB`), SystemRoutine of every CreateThread |
 | TLS area | `align16(raw + zero fill) + 4` bytes = `0x14`; StackBase = TlsData + size |
 | XBE header | at `0x00010000` on a hybrid page: the XBE header plus `"MZ"`/`e_lfanew` and a copy of the NT headers, so SEH and minidumps keep working (spec M2-D3, §3.2) |
+| D3D globals | `0x0019DCE0`-`0x0019E340`: the D3D shadow state (render-state shadows, slot and dirty bits), written only through `xd3d8::detail::shadows()` (`docs/superpowers/notes/2026-10-02-m3a-surface.md` §2.2) |
+| Vblank | counter `0x00265174`, callback `0x0015F9D0` (the game's default vblank callback, run at 59.94 Hz by the `xd3d8` vblank source; spec M3a §3.4 and §4.6, surface notes `docs/superpowers/notes/2026-10-02-m3a-surface.md` §4) |
+| `QueryPerformanceCounter` | `0x00145560`: stdcall, original is RDTSC; replaced by `xapi` with a 733,333,333 Hz counter (`xplat_monotonic_ns`); spec M3a §4.6, surface notes §4 item 8 |
+| `NtUserIoApcDispatcher` | kernel export, ordinal 232 |
 
 ## Commits
 
 - One logical change per commit. Never amend or rebase shared history.
 - End each message with a `Co-Authored-By:` line naming the model that actually wrote the change.
-- Never `git add -A`. `.claude/` and `.superpowers/` are local scratch and must not be committed.
+- The `Co-Authored-By:` line names the actual model, whichever tool ran it, with that vendor's no-reply address; for example `Claude Opus 5.5 <noreply@anthropic.com>`.
+- Never `git add -A`. Inside `.claude/` and `.codex/` only the `agents/` folders are committed; `.superpowers/` is local scratch. `.gitignore` enforces both.

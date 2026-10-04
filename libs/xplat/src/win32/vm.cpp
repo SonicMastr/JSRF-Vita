@@ -1,9 +1,16 @@
 // Why this is per-OS: SDL3 has no virtual-memory API. This maps xplat_vm_* onto VirtualAlloc and friends.
 #include <windows.h>
 
+#include <algorithm>
+#include <atomic>
+
 #include "xplat/xplat.h"
 
 namespace {
+
+// Where the next below-2 GB search starts (see reserve_below_2gb). Threads racing on it can aim at the same gap; the
+// loser of that race recovers in reserve_in_range, so the hint only decides where a search begins.
+std::atomic<uintptr_t> g_next_search_start{0};
 
 // The highest address below_2gb reservations may reach (spec M2 §4.4: guest-visible memory stays below 2 GB).
 constexpr uintptr_t k2GB = 0x80000000u;
@@ -40,26 +47,47 @@ uintptr_t align_up(uintptr_t v, uintptr_t a) {
     return (v + a - 1) / a * a;
 }
 
-// Walks the address space from the bottom and reserves the first free gap below 2 GB that fits. Another
-// thread can take a gap between VirtualQuery and VirtualAlloc, so a failed reservation just moves on.
-void* reserve_below_2gb(size_t size) {
-    const SYSTEM_INFO si = system_info();
-    const uintptr_t granularity = si.dwAllocationGranularity;
-    uintptr_t p = uintptr_t(si.lpMinimumApplicationAddress);
-    while (p < k2GB && size <= k2GB - p) {
+// Searches [first, last) one VirtualQuery region at a time for a free gap that fits `size` and reserves it. Another
+// thread can take the gap between our VirtualQuery and our VirtualAlloc. Then `region_end` is stale (the winner's
+// block now sits inside that free region), so jumping to it would skip the rest of a large free region and could
+// report out-of-memory with space left. After a lost race the walk continues one granule further instead, where the
+// next VirtualQuery sees the winner's block and the free space behind it.
+void* reserve_in_range(uintptr_t first, uintptr_t last, size_t size, uintptr_t granularity) {
+    uintptr_t p = first;
+    while (p < last && size <= last - p) {
         MEMORY_BASIC_INFORMATION mbi;
         if (VirtualQuery(reinterpret_cast<void*>(p), &mbi, sizeof mbi) == 0) break;
         const uintptr_t region_end = uintptr_t(mbi.BaseAddress) + mbi.RegionSize;
         if (mbi.State == MEM_FREE) {
             const uintptr_t start = align_up(p, granularity);
-            if (start + size <= region_end && start + size <= k2GB) {
+            if (start + size <= region_end && start + size <= last) {
                 void* r = VirtualAlloc(reinterpret_cast<void*>(start), size, MEM_RESERVE, PAGE_NOACCESS);
-                if (r) return r;
+                if (r) {
+                    g_next_search_start = start + size;   // the next search starts behind this block
+                    return r;
+                }
+                p = start + granularity;   // lost the race: look again right here, not at the stale region_end
+                continue;
             }
         }
         p = region_end;
     }
     return nullptr;
+}
+
+// Next-fit: the search starts where the previous reservation ended and wraps to the bottom once. The game reserves
+// thousands of small blocks (each takes a whole allocation-granularity slot); restarting at the bottom every time
+// walked every earlier block, so n calls cost n^2/2 VirtualQuery calls (2400 calls took 17 s, tests/xplat
+// "many small reservations below 2 GB stay fast"). Gaps freed behind the cursor are found again after the wrap. The
+// second pass stops at `cursor + size`, not at `cursor`: a gap that straddles the cursor starts below it and ends
+// above it, and only a bound of cursor + size lets a block of this size start in the part below.
+void* reserve_below_2gb(size_t size) {
+    const SYSTEM_INFO si = system_info();
+    const uintptr_t granularity = si.dwAllocationGranularity;
+    const uintptr_t lowest = uintptr_t(si.lpMinimumApplicationAddress);
+    const uintptr_t cursor = std::max(g_next_search_start.load(), lowest);
+    if (void* r = reserve_in_range(cursor, k2GB, size, granularity)) return r;
+    return reserve_in_range(lowest, std::min(cursor + size, k2GB), size, granularity);
 }
 
 }  // namespace

@@ -232,6 +232,13 @@ NTSTATUS XBOXAPI NtFsControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTIN
                                  IO_STATUS_BLOCK* IoStatusBlock, ULONG FsControlCode, PVOID InputBuffer,
                                  ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength);
 
+// Async I/O completion (src/io_apc.cpp, spec M3a §4.6)
+//   NtUserIoApcDispatcher: XAPI's ReadFileEx (xapi__FUN_00146375) passes the thunk slot's value [0x001C3FC8] as the
+//   ApcRoutine of NtReadFile (0x00146397), the caller's completion routine as ApcContext, and the caller's OVERLAPPED
+//   as IoStatusBlock (OVERLAPPED.Internal/InternalHigh are the IO_STATUS_BLOCK). The kernel runs it as a user APC
+//   during the thread's next alertable wait (CRI's SleepEx(0, TRUE)-style waits at 0x00140567, 0x00140BF4).
+void XBOXAPI NtUserIoApcDispatcher(PVOID ApcContext, IO_STATUS_BLOCK* IoStatusBlock, ULONG Reserved);
+
 // ---- Time (src/ke_time.cpp) ----
 // Checked in Ghidra (default.xbe), all stdcall:
 //   KeDelayExecutionThread: Sleep (xapi__FUN_00145C28, 0x00145C28) pushes Interval, Alertable, WaitMode (1) and

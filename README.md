@@ -6,7 +6,7 @@ A native Windows port of *Jet Set Radio Future* (Xbox, NTSC-U), built incrementa
 2. Xbox kernel and XDK library calls are redirected to our own reimplementations.
 3. Game functions are replaced, one at a time, with readable C++ that is verified against the original.
 
-**Status: milestone M2.** The host runs the game's original startup code (native XAPI on our own Xbox kernel, with real threads, files and memory) up to `Direct3D_CreateDevice`, where it stops with a trap; the few Direct3D functions the game calls before that are hardware-free and run unmodified. Nothing is drawn yet: Direct3D is milestone M3. The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones) and the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md).
+**Status: milestone M3a.** The host runs the game from its original startup code through the boot logos to the title screen, in a 640×480 window, on our own Xbox kernel, Direct3D 8 (`xd3d8`) and DirectSound (`xdsound`) replacements. Audio is silent and nothing is drawn yet: the window shows only the game's clear colour (black, then white, then black, then dark grey, then black again at the title: the colour changes in steps as the game's own clears change, and a frame with no colour clear shows black). Drawing is milestone M3b. The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones), the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md) and the [M3a spec](docs/superpowers/specs/2026-10-02-m3a-frames-on-screen-design.md).
 
 You need your own copy of the game. No game data is included in, or ever committed to, this repository.
 
@@ -16,6 +16,7 @@ You need your own copy of the game. No game data is included in, or ever committ
 - One of:
   - **Visual Studio 2022** with the *Desktop development with C++* workload (includes MSVC, MASM and CMake);
   - **Visual Studio 2026 Build Tools** with the C++ build tools.
+- **A GPU with Direct3D 12 or Vulkan support** (the host draws through SDL's GPU API; without one it refuses to start, exit code 1, and the log says `rhi: ...`).
 - **CMake 3.28+** and **Ninja**. Both come with Visual Studio; standalone installs work too.
 - **Python 3**. It runs `tools/validate_symbols.py` as part of the tests.
 - **Git**. The repo uses submodules (doctest and SDL3), so clone with `--recurse-submodules`, or run `git submodule update --init` after cloning.
@@ -47,7 +48,7 @@ cd jsrf-decompilation
 |---|---|
 | `-Preset <name>` | Which preset to use (see below). Default `win-x86-debug`. |
 | `-NoTest` | Build only; don't run the tests. |
-| `-Xbe <path to default.xbe>` | Also run the tests that need the real game (XBE parser facts, boot-to-first-trap, refusal test). Without it they skip. |
+| `-Xbe <path to default.xbe>` | Also run the tests that need the real game (XBE parser facts, the boot-to-title test, refusal tests). Without it they skip. |
 
 | Preset | Builds |
 |---|---|
@@ -74,16 +75,20 @@ To work in an IDE (Visual Studio 2022 or CLion), open the repository folder dire
 | `--userdata <dir>` | Writable Xbox drives, created on first use: `hdd\` is the hard disk's partition 1 (saves), `cache\3` to `cache\5` are the cache partitions, and `partition0.bin` is the whole-disk image where the game keeps its cache-partition table. Delete the folder, or at least `partition0.bin`, to make the game set up (format) its cache partition again. | `userdata\` next to `jsrf.exe` |
 | `--log <file>` | Log file. Lines are also printed to the console. | `jsrf.log` next to `jsrf.exe` |
 | `--symbols <dir>` | Symbol tables exported from Ghidra | `symbols\` next to `jsrf.exe` |
+| `--hidden-window` | Create the 640×480 window hidden (the integration tests use this, so they open nothing on screen) | window shown |
+| `--run-for <seconds>` | End the process this many seconds after the game starts (1 to 86400; counted from the start of the game's entry thread, after the window and GPU device exist), with exit code 0 and the log line `run-for elapsed` | run until the guest stops or the window is closed |
 | `--check-layout` | Only verify that the XBE address range is reserved correctly, then exit | none |
 
 Exit codes:
 
 | Code | Meaning |
 |---|---|
-| `0` | The guest stopped: it asked to reboot, return to the dashboard or shut down, or every guest thread exited (see below). Also `--check-layout` when the layout is fine |
-| `1` | Refused to start; the log says why (for example a wrong XBE, a `--data` folder that doesn't exist, or symbol data that doesn't match it) |
+| `0` | The guest stopped: it asked to reboot, return to the dashboard or shut down, or every guest thread exited (see below). Also: the window was closed (log line `window closed`), Ctrl+C in the console (SDL turns it into a quit event, so it ends the program the same way), and `--run-for` elapsing (log line `run-for elapsed`). Also `--check-layout` when the layout is fine |
+| `1` | Refused to start; the log says why (for example a wrong XBE, a `--data` folder that doesn't exist, symbol data that doesn't match it, or no usable GPU: the host needs Direct3D 12 or Vulkan, and the log says `rhi: ...`). Also a renderer failure while running (`rhi: ...`) |
 | `2` | Bad command line |
 | `0x7A` (122) | Stopped at a trap: the game called something not implemented yet |
+
+`jsrf.exe` opens a 640×480 window and runs the render loop on the main thread while the game boots on its own threads. The window title shows how far the game has got: `JSRF - frame <n>`, updated every 60 frames (about once a second). Closing the window or pressing Ctrl+C in the console ends the program with exit code 0 (log line `window closed`). Each of the game's `Swap` calls presents the colour the game last cleared the back buffer to; nothing else is drawn yet (milestone M3b). On the way to the title screen that colour changes in steps, following the game's own clears: black at first, white from about frame 371 to 733 (the logo screens), black again, dark grey (RGB 35, 31, 32, `0x00231F20`) from about frame 1097 to 1459, and black from about frame 1460 on, which is the title. A frame in which the game does not clear the colour buffer presents black. `docs/superpowers/notes/2026-10-02-m3a-window.png` is a capture of the white stage.
 
 When the guest stops — it asks to reboot, return to the dashboard or shut down (`HalReturnToFirmware` / `HalInitiateShutdown`), or its last thread exits — `jsrf.exe` logs `guest stopped: <reason>`, flushes the log and exits with 0 straight away (`ExitProcess`), even if other guest threads are still running.
 
@@ -91,16 +96,38 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
 - the XBE being identified;
 - the patch counts line:
 
-      patched 24 fs: sites; XDK: 6 registered, 175 trapped, 66 native; kernel: 98 implemented, 22 trapped
+      patched 24 fs: sites; XDK: 149 registered, 21 trapped, 65 native; kernel: 99 implemented, 21 trapped
 
   *Registered*: XDK functions replaced by our code. *Trapped*: functions that stop the game with a trap until they are implemented. *Native*: original XAPI functions that run unmodified. *Kernel ... implemented*: kernel functions and variables we provide. The numbers move as the project progresses;
+- the GPU device, created before any game code runs:
+
+      rhi: SDL GPU device direct3d12
+
+  The driver name is `direct3d12` or `vulkan`. If no GPU device can be created the host logs why and exits with 1. Once the game presents frames, the log also gets `frame <n>: <fps> fps, game QPC drift <x>%` every 600 frames. The drift is measured by calling the game's own `QueryPerformanceCounter` (at the start and end of the interval) and comparing the time it reports with host time: about 0% when our replacement is in place;
 - the entry point being called, the game's main thread being created, and the entry thread ending. These lines come from the entry thread. The game's main thread (the next bullet) starts at the same time, so its lines can come before the entry thread's last two;
-- XAPI's startup mapping the drives, on the game's main thread. Opens print the Xbox path, the host path and the status (`NtOpenFile` / `NtCreateFile`), and links print the link, its target and the status (`IoCreateSymbolicLink`). It opens the hard disk's partition 1 (`hdd\`), links `D:` (`IoCreateSymbolicLink "\??\D:" -> "\Device\CdRom0"`), creates the title's `TDATA` and `UDATA` folders and their `5345000a` subfolders under `hdd\` and links `T:` and `U:` to the `5345000a` folders. In `UDATA\5345000a` it creates `TitleMeta.xbx`, `TitleImage.xbx` and `SaveImage.xbx`. Then it opens `partition0` and reads the cache-partition table (`NtReadFile "\Device\Harddisk0\Partition0": first read ...`). On a first run with a fresh `--userdata` it formats cache partition 5 (`format \Device\Harddisk0\Partition5: emptied ...`); later runs with the same `--userdata` skip the format. Last it links `Z:` (the utility drive) to that partition. No file under `D:\Media` is read yet: the game opens its first one only after `Direct3D_CreateDevice`;
-- this line, after which the process exits with code `0x7A`:
+- XAPI's startup mapping the drives, on the game's main thread. Opens print the Xbox path, the host path and the status (`NtOpenFile` / `NtCreateFile`), and links print the link, its target and the status (`IoCreateSymbolicLink`). It opens the hard disk's partition 1 (`hdd\`), links `D:` (`IoCreateSymbolicLink "\??\D:" -> "\Device\CdRom0"`), creates the title's `TDATA` and `UDATA` folders and their `5345000a` subfolders under `hdd\` and links `T:` and `U:` to the `5345000a` folders. In `UDATA\5345000a` it creates `TitleMeta.xbx`, `TitleImage.xbx` and `SaveImage.xbx`. Then it opens `partition0` and reads the cache-partition table (`NtReadFile "\Device\Harddisk0\Partition0": first read ...`). On a first run with a fresh `--userdata` it formats cache partition 5 (`format \Device\Harddisk0\Partition5: emptied ...`); later runs with the same `--userdata` skip the format. Last it links `Z:` (the utility drive) to that partition. No file under `D:\Media` is read in this stage: the game opens its first one only after `Direct3D_CreateDevice` (below);
+- the device being created, by our Direct3D replacement (`xd3d8`), with the game's present parameters (the vblank source starts here: a 59.94 Hz clock whose timer runs the game's vblank callback, and `Swap` waits for it):
 
-      TRAP xdk Direct3D_CreateDevice (0x0018E460) called from 0x00156D19 [FUN_00156ab0+0x269]
+      d3d: CreateDevice 640x480, 2 back buffers, interval ONE
 
-Each trap line names the missing function and where the game called it from. The current one is in `tests/golden/boot_frontier.txt`; it is the end of M2, and the next implementation step (M3, the Direct3D library) starts from there.
+- the game's first read from the disc, the font file (`NtCreateFile "\??\D:\Media\Font\TNRoman.bin"`, then `NtReadFile ...: first read of 5632 bytes at offset 0`);
+- once the game draws, one line per kind of draw it uses, the first time it uses it. `xd3d8` counts draws but draws nothing yet (milestone M3b); the numbers are the primitive type and the vertex count (for `Begin/End`, the number of vertex-data calls) of that first draw:
+
+      d3d: first DrawIndexedVertices (prim 5, 6)
+      d3d: first DrawVertices (prim 6, 4)
+      d3d: first Begin/End (prim 6, 10)
+
+  The kinds are `DrawVertices`, `DrawIndexedVertices`, `DrawVerticesUP`, `DrawIndexedVerticesUP` and `Begin/End`. These are the lines of a real run (the timings can differ slightly between runs). The first two come within a second of the device being created (about 0.2 s after it in that run), and the `Begin/End` line follows about 42 seconds into the run (42.1 s after the log started in the run recorded in the [trap-loop note](docs/superpowers/notes/2026-10-02-m3a-trap-loop.md));
+- DirectSound is replaced by `xdsound`, which is silent but keeps time: buffers have real memory and a play cursor that advances in real time, so the game's audio code runs and its threads make progress. Nothing is mixed or heard yet (milestone M6), and the log has no DirectSound lines;
+- the game's first reads of the title screen's files (`Media\Title\LogoE.dat`, `TitleE.dat`, `TitleE.bin`, `playdemo00.dat`), within a second of the device being created. On a first run with a fresh `--userdata` the game also copies its `Media` folder from `D:` to the cache partition `Z:` (many `NtCreateFile` lines for `Z:\Media\...` and their `~` temporary files), which runs from about 1 s to 22 s into the run (roughly 150 file operations a second, between frames) and does not disturb the frame rate. The game then runs at about 59.94 fps with a game QPC drift of 0.00%: every 10-second `frame <n>` line reads between 59.6 and 60.2 fps. About 42 seconds in (see the trap-loop note for the measured times), the attract demo's files are loaded (`Player\...`, `Sounds\SE\pv_*.dat`, `Disp\SprNorm1.*`), the title music is opened (`Media\Z_ADX\BGM\title.adx`) and the last of the `d3d: first ...` lines (`Begin/End`) appears. A pacing line looks like:
+
+      frame 1201: 59.94 fps, game QPC drift 0.00%
+
+From here the game keeps running: the process no longer stops at a trap. It runs until you close the window, or until `--run-for` ends it (log line `run-for elapsed`, exit code 0). Anything the game calls that is still unimplemented stops it with a `TRAP` line and exit code `0x7A`:
+
+      TRAP xdk <function> (<address>) called from <caller> [<caller>]
+
+Each trap line names the missing function and where the game called it from. The boot no longer stops at a trap: the integration test (see Tests) checks that the game reaches the title screen and runs 20 seconds past it without one.
 
 If the host crashes instead, the log contains a `CRASH` block with registers and a symbolized stack, and `jsrf-crash.dmp` is written next to the log.
 
@@ -110,18 +137,18 @@ If the host crashes instead, the log contains a `CRASH` block with registers and
 
 | Test | What it checks |
 |---|---|
-| `unit` | doctest unit tests for the libraries and host components |
+| `unit` | doctest unit tests for the libraries and host components: `xplat`, `xkrnl`, `xapi`, and for M3a `rhi` (frame list validation, the frame queue, the null backend, and the SDL GPU backend on a hidden window, skipped on a machine with no Direct3D 12 or Vulkan), `xd3d8` (the device, Clear/Swap, the vblank source, resources, render targets, shaders, state and draws, and an exact table of its 92 replacements) and `xdsound` (buffers, play cursors, worker threads and an exact table of its 50 replacements). The host tests run only in the x86 presets |
 | `validate_symbols` | The committed `symbols/*.csv` match their format and the verified binary facts |
 | `layout_check` | `jsrf.exe` really owns VA `0x11000`–`0x288620` |
 | `header_overwrite` | A process linked like `jsrf.exe` turns its own PE header page into the XBE/PE hybrid header (XBE header bytes plus `"MZ"`, `e_lfanew` and a copy of the NT headers) and checks that SEH, minidumps, TLS and module queries still work (spec M2-D3) |
-| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, and checks that each run stops at the frontier trap in `tests/golden/boot_frontier.txt` with exactly one `TRAP` line, no `CRASH` and exit code 122, and that the `D:`, `T:`, `U:` and `Z:` links were created; it also checks that the host refuses a corrupted patch table, that it refuses a `--data` folder that doesn't exist (no game files needed), that a crash on a guest thread reaches the crash filter, and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
+| `integration` | Needs `-Xbe`. Boots the real XBE five times, each with a fresh `--userdata`, `--hidden-window` and `--run-for 27`, and checks the M3a exit criteria on each run: the ordered `\Media\Title\` opens up to the first `Title*.dat` match `tests/golden/title_path.txt` (the `NtCreateFile` lines for `\??\D:\Media\Title\LogoE.dat` and `TitleE.dat`); no `TRAP` and no `CRASH`, and the process ends by `--run-for` with exit code 0 at least 20 s after that open; frame 1000 is presented within 20 s of it; and every `frame <n>` line after it reads 59.94 fps ±5% with a game QPC drift within 1%. It also checks that the `rhi: SDL GPU device` line was logged; that the host refuses a corrupted patch table; that it refuses a `--data` folder that doesn't exist (no game files needed); that a crash on a guest thread reaches the crash filter; and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | `host/` | The Windows hybrid host: XBE loader, patching, traps, fake Xbox kernel structures, boot |
-| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: stubs for input and memory units) |
+| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: stubs for input and memory units, and `QueryPerformanceCounter`, which reports host time in the Xbox's 733.33 MHz units), `rhi` (the render interface: frame lists, the frame queue, the null and SDL GPU backends), `xd3d8` (Xbox Direct3D 8 replacements: the device, Clear/Swap into rhi frames, the 59.94 Hz vblank source), `xdsound` (silent DirectSound that keeps time: buffers, play cursors, the effects image) |
 | `tools/` | The Ghidra export script and the symbol validator |
 | `symbols/` | Committed symbol exports from Ghidra, plus hand-written overrides and notes |
 | `tests/` | Unit and integration tests |

@@ -19,3 +19,12 @@ cmake-build-*/
 CMakeUserPresets.json
 .vscode/
 *.user
+
+# AI coding agents (Claude Code and Codex; see AGENTS.md, "Working with Claude Code and Codex"). Only the shared
+# agent definitions are committed; settings, permissions and session state stay per user. .superpowers/ holds the
+# subagent-driven-development workspaces (ledgers, briefs, review packages): local scratch.
+.claude/*
+!.claude/agents/
+.codex/*
+!.codex/agents/
+.superpowers/
