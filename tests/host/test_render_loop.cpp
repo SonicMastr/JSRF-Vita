@@ -1,6 +1,10 @@
-// The main thread's render loop (spec M3a §4.5) with the null backend and fake hooks.
+// The main thread's render loop (spec M3a §4.5) with the null backend or a timed fake, and fake hooks.
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
+
+#include <map>
+#include <string>
+#include <vector>
 
 #include "render_loop.h"
 
@@ -78,4 +82,49 @@ TEST_CASE("the render loop stops with the backend's error when a frame fails") {
     const host::LoopResult r = host::run_render_loop(*backend, queue, fake.hooks(), 0);
     CHECK(r.end == host::LoopEnd::BackendFailed);
     CHECK(r.error == "a frame must start with BeginFrame");
+}
+
+namespace {
+
+// A backend whose execute() takes the time listed for each frame number on the test's clock.
+struct TimedBackend : rhi::Backend {
+    uint64_t* clock = nullptr;
+    std::map<uint64_t, uint64_t> execute_ns;   // frame number -> how long its execute takes
+    bool execute(const rhi::FrameList& frame, std::string&) override {
+        *clock += execute_ns[frame.frame_number()];
+        return true;
+    }
+    const char* name() const override { return "timed"; }
+};
+
+}  // namespace
+
+TEST_CASE("the render loop warns when one main-thread step takes longer than 100 ms") {
+    uint64_t clock = 0;
+    TimedBackend backend;
+    backend.clock = &clock;
+    backend.execute_ns = {{1, 150'000'000}, {2, 100'000'000}, {3, 2'000'000}};   // 100 ms exactly is not "longer"
+    rhi::FrameQueue queue(4);
+    for (uint64_t n = 1; n <= 3; ++n) queue.push(frame(n));
+    int pumps = 0;
+    uint64_t frames_seen = 0;
+    std::vector<std::string> warnings;
+    host::RenderLoopHooks hooks;
+    hooks.pump_events = [&] {
+        if (++pumps == 1) clock += 120'000'000;   // the first pump: before any frame was executed
+        if (pumps == 3) clock += 101'000'000;     // the third: after frame 2
+        return true;
+    };
+    hooks.poll_exit = [&]() -> std::optional<xkrnl::ExitReason> {
+        if (frames_seen >= 3) return xkrnl::ExitReason::Shutdown;
+        return std::nullopt;
+    };
+    hooks.now_ns = [&] { return clock; };   // only the steps above move the clock
+    hooks.frame_presented = [&](uint64_t frames, uint64_t) { frames_seen = frames; };
+    hooks.warn = [&](const std::string& line) { warnings.push_back(line); };
+    const host::LoopResult r = host::run_render_loop(backend, queue, hooks, 0);
+    CHECK(r.frames == 3);
+    CHECK(warnings == std::vector<std::string>{"render: event pump took 120 ms at frame 0",
+                                               "render: execute took 150 ms at frame 1",
+                                               "render: event pump took 101 ms at frame 2"});
 }

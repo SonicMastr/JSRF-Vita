@@ -313,6 +313,7 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
         if (const std::optional<std::string> line = stats.on_frame(frames, now_ns))
             log::write(log::Level::Info, "%s", line->c_str());
     };
+    hooks.warn = [](const std::string& line) { log::write(log::Level::Warn, "%s", line.c_str()); };
     const uint64_t deadline = o.run_for_seconds ? boot_start_ns + uint64_t(o.run_for_seconds) * 1'000'000'000 : 0;
     const LoopResult result = run_render_loop(*backend, rt.frames(), hooks, deadline);
     switch (result.end) {
