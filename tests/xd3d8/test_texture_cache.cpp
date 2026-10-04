@@ -1,0 +1,235 @@
+// The texture side table (spec M3b-D6, §4.3 Textures, §4.6): created on first bind, re-uploaded after a Lock,
+// destroyed with the resource; formats converted for rhi or replaced by magenta.
+#include <doctest/doctest.h>
+#include <xgraphics/xgraphics.h>
+
+#include <cstring>
+#include <vector>
+
+#include "d3d_fixture.h"
+#include "frame_builder.h"
+#include "guest_ptr.h"
+#include "resources.h"
+#include "texture_cache.h"
+
+using namespace xd3d8;
+
+namespace {
+
+// Writes `level` of `texture` through LockRect, as the game's upload helper does (survey §6), with byte i =
+// i * 7 + seed, and returns what it wrote.
+std::vector<uint8_t> fill_level(D3DTexture* texture, UINT level, uint8_t seed) {
+    D3DLOCKED_RECT locked{};
+    REQUIRE(D3DTexture_LockRect(texture, level, &locked, nullptr, 0) == kS_OK);
+    const uint32_t bytes = detail::level_layout(*texture, level).bytes;
+    std::vector<uint8_t> data(bytes);
+    for (uint32_t i = 0; i < bytes; ++i) data[i] = uint8_t(i * 7 + seed);
+    std::memcpy(detail::guest_ptr<uint8_t>(locked.pBits), data.data(), bytes);
+    return data;
+}
+
+const uint8_t* arena_at(const rhi::FrameList& frame, rhi::ArenaRange range) {
+    return frame.arena().data() + range.offset;
+}
+
+D3DTexture* create(UINT width, UINT height, UINT levels, DWORD format) {
+    D3DTexture* tex = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(width, height, levels, 0, format, 0, &tex) == kS_OK);
+    return tex;
+}
+
+}  // namespace
+
+TEST_CASE("the first bind of a DXT1 texture creates a BC1 texture and uploads every level unchanged") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(64, 64, 2, 0x0C);
+    const std::vector<uint8_t> level0 = fill_level(tex, 0, 1);
+    const std::vector<uint8_t> level1 = fill_level(tex, 1, 2);
+    rhi::FrameList& frame = detail::frame();
+    const rhi::TextureId id = detail::textures().bind(tex, frame);
+    CHECK(id == 1);
+    REQUIRE(frame.texture_creates().size() == 1);
+    CHECK(frame.texture_creates()[0].id == 1);
+    CHECK(frame.texture_creates()[0].desc.format == rhi::TextureFormat::BC1);
+    CHECK(frame.texture_creates()[0].desc.width == 64);
+    CHECK(frame.texture_creates()[0].desc.height == 64);
+    CHECK(frame.texture_creates()[0].desc.mip_levels == 2);
+    REQUIRE(frame.texture_updates().size() == 2);
+    // Level 0: 64x64 = 16 x 16 blocks of 8 bytes = 2048 bytes. Level 1: 32x32 = 8 x 8 blocks = 512 bytes.
+    const auto& u0 = frame.texture_updates()[0];
+    const auto& u1 = frame.texture_updates()[1];
+    CHECK(u0.id == 1);
+    CHECK(u0.mip == 0);
+    REQUIRE(u0.data.size == 2048);
+    CHECK(std::memcmp(arena_at(frame, u0.data), level0.data(), 2048) == 0);
+    CHECK(u1.mip == 1);
+    REQUIRE(u1.data.size == 512);
+    CHECK(std::memcmp(arena_at(frame, u1.data), level1.data(), 512) == 0);
+    // A second bind of an unchanged texture records nothing.
+    CHECK(detail::textures().bind(tex, frame) == id);
+    CHECK(frame.texture_creates().size() == 1);
+    CHECK(frame.texture_updates().size() == 2);
+    REQUIRE(detail::textures().find(tex));
+    CHECK_FALSE(detail::textures().find(tex)->dirty);
+    // The texture commands make a valid frame.
+    D3DDevice_Swap(0);
+    rhi::FrameList presented;
+    REQUIRE(f.frames.pop_wait(presented, 0));
+    CHECK(rhi::validate(presented).empty());
+}
+
+TEST_CASE("DXT2/3 goes up as BC2 blocks") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(32, 32, 1, 0x0E);
+    const std::vector<uint8_t> level0 = fill_level(tex, 0, 3);
+    rhi::FrameList& frame = detail::frame();
+    detail::textures().bind(tex, frame);
+    REQUIRE(frame.texture_creates().size() == 1);
+    CHECK(frame.texture_creates()[0].desc.format == rhi::TextureFormat::BC2);
+    REQUIRE(frame.texture_updates().size() == 1);
+    // 32x32 = 8 x 8 blocks of 16 bytes = 1024 bytes.
+    REQUIRE(frame.texture_updates()[0].data.size == 1024);
+    CHECK(std::memcmp(arena_at(frame, frame.texture_updates()[0].data), level0.data(), 1024) == 0);
+}
+
+TEST_CASE("a LockRect after the first bind makes the next bind upload every level again") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(64, 64, 2, 0x0C);
+    rhi::FrameList& frame = detail::frame();
+    detail::textures().bind(tex, frame);
+    REQUIRE(frame.texture_updates().size() == 2);
+    const std::vector<uint8_t> changed = fill_level(tex, 1, 9);   // LockRect marks the texture dirty
+    CHECK(detail::textures().find(tex)->dirty);
+    CHECK(detail::textures().bind(tex, frame) == 1);
+    CHECK(frame.texture_creates().size() == 1);                 // same id, no new texture
+    REQUIRE(frame.texture_updates().size() == 4);               // both levels again
+    CHECK(frame.texture_updates()[3].mip == 1);
+    CHECK(std::memcmp(arena_at(frame, frame.texture_updates()[3].data), changed.data(), 512) == 0);
+    // A lock of one of its surface levels writes the same memory, so it marks the texture dirty too.
+    D3DSurface* level = nullptr;
+    REQUIRE(D3DTexture_GetSurfaceLevel(tex, 0, &level) == kS_OK);
+    CHECK_FALSE(detail::textures().find(tex)->dirty);
+    D3DLOCKED_RECT locked{};
+    D3DSurface_LockRect(level, &locked, nullptr, 0);
+    CHECK(detail::textures().find(tex)->dirty);
+    D3DResource_Release(level);
+}
+
+TEST_CASE("swizzled A8R8G8B8 is unswizzled and expanded to RGBA8") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(4, 4, 1, 0x06);
+    // Texel k of the swizzled memory holds B = k, G = k + 16, R = k + 32, A = k + 64.
+    D3DLOCKED_RECT locked{};
+    REQUIRE(D3DTexture_LockRect(tex, 0, &locked, nullptr, 0) == kS_OK);
+    uint8_t* p = detail::guest_ptr<uint8_t>(locked.pBits);
+    for (uint8_t k = 0; k < 16; ++k) {
+        p[4 * k + 0] = k;
+        p[4 * k + 1] = uint8_t(k + 16);
+        p[4 * k + 2] = uint8_t(k + 32);
+        p[4 * k + 3] = uint8_t(k + 64);
+    }
+    rhi::FrameList& frame = detail::frame();
+    detail::textures().bind(tex, frame);
+    REQUIRE(frame.texture_creates().size() == 1);
+    CHECK(frame.texture_creates()[0].desc.format == rhi::TextureFormat::RGBA8);
+    CHECK(frame.texture_creates()[0].desc.mip_levels == 1);
+    REQUIRE(frame.texture_updates().size() == 1);
+    REQUIRE(frame.texture_updates()[0].data.size == 64);   // 16 texels x 4 bytes
+    const uint8_t* rgba = arena_at(frame, frame.texture_updates()[0].data);
+    // Linear texel (x, y) is swizzled texel k = swizzle_offset(x, y, 4, 4) (Task 4's 4x4 table), as R, G, B, A.
+    auto check_texel = [rgba](uint32_t x, uint32_t y, uint8_t k) {
+        const uint8_t* t = rgba + (y * 4 + x) * 4;
+        CHECK(t[0] == k + 32);
+        CHECK(t[1] == k + 16);
+        CHECK(t[2] == k);
+        CHECK(t[3] == k + 64);
+    };
+    check_texel(1, 0, 1);
+    check_texel(0, 1, 2);
+    check_texel(2, 1, 6);
+    check_texel(3, 3, 15);
+    for (uint32_t y = 0; y < 4; ++y)
+        for (uint32_t x = 0; x < 4; ++x) check_texel(x, y, uint8_t(xgraphics::swizzle_offset(x, y, 4, 4)));
+}
+
+TEST_CASE("swizzled X1R5G5B5 of a non-square size is unswizzled and expanded to RGBA8") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(8, 2, 1, 0x03);
+    D3DLOCKED_RECT locked{};
+    REQUIRE(D3DTexture_LockRect(tex, 0, &locked, nullptr, 0) == kS_OK);
+    auto* p = detail::guest_ptr<uint16_t>(locked.pBits);
+    std::memset(p, 0, 32);
+    // 8x2 Morton (Task 4): (7, 1) is texel 15, (4, 0) is texel 8.
+    p[15] = 0x7C00;   // red
+    p[8] = 0x001F;    // blue
+    rhi::FrameList& frame = detail::frame();
+    detail::textures().bind(tex, frame);
+    REQUIRE(frame.texture_updates().size() == 1);
+    REQUIRE(frame.texture_updates()[0].data.size == 64);   // 16 texels x 4 bytes
+    const uint8_t* rgba = arena_at(frame, frame.texture_updates()[0].data);
+    const uint8_t* red = rgba + (1 * 8 + 7) * 4;
+    const uint8_t* blue = rgba + (0 * 8 + 4) * 4;
+    const uint8_t* black = rgba;
+    CHECK((red[0] == 255 && red[1] == 0 && red[2] == 0 && red[3] == 255));
+    CHECK((blue[0] == 0 && blue[1] == 0 && blue[2] == 255 && blue[3] == 255));
+    CHECK((black[0] == 0 && black[1] == 0 && black[2] == 0 && black[3] == 255));
+}
+
+TEST_CASE("a format xd3d8 cannot convert binds one shared opaque magenta texture and warns once per format") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device();
+    D3DTexture* dxt5 = create(16, 16, 1, 0x0F);       // DXT4/5: rhi has no BC3
+    D3DTexture* argb4444 = create(16, 16, 1, 0x04);   // A4R4G4B4: no expander
+    rhi::FrameList& frame = detail::frame();
+    const rhi::TextureId magenta = detail::textures().bind(dxt5, frame);
+    CHECK(magenta != 0);
+    CHECK(detail::textures().bind(dxt5, frame) == magenta);
+    CHECK(detail::textures().bind(argb4444, frame) == magenta);
+    REQUIRE(frame.texture_creates().size() == 1);
+    CHECK(frame.texture_creates()[0].desc.format == rhi::TextureFormat::RGBA8);
+    CHECK(frame.texture_creates()[0].desc.width == 1);
+    CHECK(frame.texture_creates()[0].desc.height == 1);
+    REQUIRE(frame.texture_updates().size() == 1);
+    REQUIRE(frame.texture_updates()[0].data.size == 4);
+    const uint8_t* texel = arena_at(frame, frame.texture_updates()[0].data);
+    CHECK((texel[0] == 255 && texel[1] == 0 && texel[2] == 255 && texel[3] == 255));
+    CHECK(detail::textures().find(dxt5) == nullptr);   // no entry: nothing to destroy for it later
+    CHECK(count_log_lines_starting_with("TextureCache format") == 2);
+}
+
+TEST_CASE("releasing a bound texture records destroy_texture; ids are not reused") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(32, 32, 1, 0x0C);
+    D3DTexture* never_bound = create(32, 32, 1, 0x0C);
+    rhi::FrameList& frame = detail::frame();
+    const rhi::TextureId id = detail::textures().bind(tex, frame);
+    CHECK(D3DResource_Release(tex) == 0);         // the last reference: destroyed
+    REQUIRE(frame.texture_destroys().size() == 1);
+    CHECK(frame.texture_destroys()[0] == id);
+    D3DResource_Release(never_bound);             // never bound: nothing recorded
+    CHECK(frame.texture_destroys().size() == 1);
+    D3DTexture* next = create(32, 32, 1, 0x0C);
+    CHECK(detail::textures().bind(next, frame) == id + 1);
+}
+
+TEST_CASE("a texture released while SetTexture holds it is destroyed when the stage lets it go") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(32, 32, 1, 0x0C);
+    D3DDevice_SetTexture(0, tex);
+    rhi::FrameList& frame = detail::frame();
+    const rhi::TextureId id = detail::textures().bind(tex, frame);
+    D3DResource_Release(tex);                     // D3D's internal reference keeps it alive
+    CHECK(frame.texture_destroys().empty());
+    D3DDevice_SetTexture(0, nullptr);             // drop_internal_ref -> destroy_resource
+    REQUIRE(frame.texture_destroys().size() == 1);
+    CHECK(frame.texture_destroys()[0] == id);
+    CHECK(detail::textures().find(tex) == nullptr);
+}

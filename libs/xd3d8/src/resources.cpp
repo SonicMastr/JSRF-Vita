@@ -13,6 +13,7 @@
 #include "formats.h"
 #include "guest_ptr.h"
 #include "surfaces.h"
+#include "texture_cache.h"
 #include "xd3d8/xd3d8.h"
 
 namespace xd3d8 {
@@ -285,15 +286,19 @@ void describe(const D3DPixelContainer& p, UINT level, D3DSURFACE_DESC* desc) {
 
 HRESULT XBOXAPI D3DTexture_LockRect(D3DTexture* pTexture, UINT Level, D3DLOCKED_RECT* pLockedRect,
                                     const D3DRECT* pRect, DWORD) {
+    detail::mark_texture_dirty(pTexture);   // spec M3b-D6: upload again at the next bind
     return lock_level(pTexture, Level, pLockedRect, pRect, "D3DTexture_LockRect");
 }
 
 HRESULT XBOXAPI D3DSurface_LockRect(D3DSurface* pSurface, D3DLOCKED_RECT* pLockedRect, const D3DRECT* pRect, DWORD) {
+    // A surface level writes its parent texture's memory (Parent, notes §C).
+    if (pSurface->Parent) detail::mark_texture_dirty(guest_ptr<void>(pSurface->Parent));
     return lock_level(reinterpret_cast<D3DPixelContainer*>(pSurface), 0, pLockedRect, pRect, "D3DSurface_LockRect");
 }
 
 HRESULT XBOXAPI D3DVolumeTexture_LockBox(D3DVolumeTexture* pVolume, UINT Level, D3DLOCKED_BOX* out, const void* pBox,
                                          DWORD) {
+    detail::mark_texture_dirty(pVolume);   // spec M3b-D6 (volume textures themselves bind as magenta: never bound, survey §6)
     if (pBox) xkrnl::warn_once("D3DVolumeTexture_LockBox", 1, "a box lock locks the whole level");
     const detail::LevelLayout l = detail::level_layout(*pVolume, Level);
     out->RowPitch = INT(l.pitch);

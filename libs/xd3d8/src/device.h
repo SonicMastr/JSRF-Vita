@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "state.h"
+#include "texture_cache.h"
 #include "vblank.h"
 #include "xd3d8/d3d_types.h"
 
@@ -41,6 +42,7 @@ struct Device {
     StateBlock state;                     // what the setters recorded for M3b (state.cpp)
     DrawCounters draws;                   // draws the game issued; M3a only counts them (draws.cpp)
     ImmediateDraw immediate;
+    TextureCache texture_cache;           // rhi ids of the textures bound so far (spec M3b-D6)
     VblankSource vblank;
 };
 

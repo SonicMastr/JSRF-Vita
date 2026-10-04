@@ -253,3 +253,92 @@ TEST_CASE("a clear inside a pass replaces earlier draws for what it names and ke
     CHECK(gpu.lines == std::vector<std::string>{"probe frame 1: 0.0% differs from clear 00ff00, 1 colours",
                                                 "probe frame 2: 100.0% differs from clear 000000, 1 colours"});
 }
+
+namespace {
+
+// One solid-colour mip chain of a block-compressed texture, level by level. A BC1 block is two RGB565 endpoints and 32
+// index bits; with index bits 0 every texel decodes to endpoint 0, so a block {c0, c1 = 0, indices 0} is the solid
+// colour c0 exactly (565 -> 8-bit expansion maps 31 to 255 and 63 to 255). A BC2 block is 8 bytes of 4-bit alpha
+// (0xFF: opaque) followed by the same colour block.
+std::vector<uint8_t> solid_block_level(const rhi::TextureDesc& desc, uint32_t mip, uint16_t rgb565) {
+    const uint32_t block_bytes = desc.format == rhi::TextureFormat::BC1 ? 8 : 16;
+    std::vector<uint8_t> level(rhi::texture_level_size(desc, mip));
+    for (uint32_t at = 0; at < level.size(); at += block_bytes) {
+        uint8_t* colour = &level[at];
+        if (desc.format == rhi::TextureFormat::BC2) {
+            for (int i = 0; i < 8; ++i) colour[i] = 0xFF;
+            colour += 8;
+        }
+        colour[0] = uint8_t(rgb565 & 0xFF);
+        colour[1] = uint8_t(rgb565 >> 8);
+        // colour[2..3] = endpoint 1 = 0 and colour[4..7] = indices 0: already zero from the vector's initialiser.
+    }
+    return level;
+}
+
+}  // namespace
+
+// Task 6's risk: no earlier test uploaded a BC level or any mip > 0, and SDL's Direct3D 12 upload builds the placed
+// footprint from the region's size, which Direct3D 12 wants a whole number of 4x4 blocks for block-compressed formats
+// (the 2x2 and 1x1 levels of a 16x16 chain are smaller than a block). The title's textures are DXT with 6-8 levels.
+TEST_CASE("BC1 and BC2 textures with a full mip chain down to 1x1 upload and sample every level") {
+    TempDir dir("jsrf_bc_mips_test");
+    rhi::SdlGpuOptions options;
+    for (uint64_t n = 1; n <= 10; ++n) options.probe_frames.push_back(n);
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+
+    // Level 0..4 = 16x16, 8x8, 4x4, 2x2, 1x1 in red, green, blue, white, yellow.
+    const uint16_t colours565[5] = {0xF800, 0x07E0, 0x001F, 0xFFFF, 0xFFE0};
+    const Rgb expected[5] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}, {255, 255, 0}};
+    const rhi::TextureDesc bc1{rhi::TextureFormat::BC1, 16, 16, 5};
+    const rhi::TextureDesc bc2{rhi::TextureFormat::BC2, 16, 16, 5};
+    // A full-screen triangle with 1 texel per pixel at level 0 (40 x 30 repeats of the 16x16 texture over 640x480), so
+    // the sampler's own level of detail is 0 and lod_bias alone picks the level drawn.
+    struct TexturedVertex {
+        float position[4];
+        float uv[2];
+    };
+    const TexturedVertex vertices[3] = {{{-1, -1, 0.5f, 1}, {0, 30}}, {{-1, 3, 0.5f, 1}, {0, -30}},
+                                        {{3, -1, 0.5f, 1}, {80, 30}}};
+
+    for (uint64_t n = 1; n <= 10; ++n) {
+        const rhi::TextureId id = n <= 5 ? 1 : 2;
+        const uint32_t level = uint32_t((n - 1) % 5);
+        gpu.run(frame(
+            n, color_clear(0, 0, 0),
+            [&](rhi::FrameList& f) {
+                if (n != 1) return;
+                for (rhi::TextureId t : {rhi::TextureId(1), rhi::TextureId(2)}) {
+                    const rhi::TextureDesc& desc = t == 1 ? bc1 : bc2;
+                    f.create_texture(t, desc);
+                    for (uint32_t mip = 0; mip < 5; ++mip) {
+                        const std::vector<uint8_t> data = solid_block_level(desc, mip, colours565[mip]);
+                        f.update_texture(t, mip, f.append(data.data(), data.size()));
+                    }
+                }
+            },
+            [&](rhi::FrameList& f) {
+                rhi::DrawCall d;
+                d.program.vertex = rhi::VertexMode::PreTransformed;
+                d.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current,
+                                       rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current};
+                d.layout.stride = sizeof(TexturedVertex);
+                d.layout.count = 2;
+                d.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+                d.layout.attributes[1] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float2, 16};
+                d.textures[0].texture = id;
+                d.textures[0].sampler.min = d.textures[0].sampler.mag = d.textures[0].sampler.mip = rhi::Filter::Point;
+                d.textures[0].sampler.lod_bias = float(level);
+                d.vertices = f.append(vertices, sizeof vertices);
+                d.count = 3;
+                f.draw(d);
+            }));
+        const Rgb got = bmp_pixel(dir.path / ("frame_" + std::to_string(n) + ".bmp"), 320, 240);
+        INFO("texture " << id << " level " << level);
+        CHECK(got.r == expected[level].r);
+        CHECK(got.g == expected[level].g);
+        CHECK(got.b == expected[level].b);
+    }
+}

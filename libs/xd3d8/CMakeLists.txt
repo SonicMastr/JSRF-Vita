@@ -14,7 +14,8 @@ add_library(xd3d8 STATIC
   src/default_state.cpp
   src/draw_state.cpp
   src/frame_builder.cpp
+  src/texture_cache.cpp
   src/replacements.cpp)
 target_include_directories(xd3d8 PUBLIC include PRIVATE src)
 target_compile_features(xd3d8 PUBLIC cxx_std_17)
-target_link_libraries(xd3d8 PUBLIC rhi xkrnl)
+target_link_libraries(xd3d8 PUBLIC rhi xkrnl xgraphics)
