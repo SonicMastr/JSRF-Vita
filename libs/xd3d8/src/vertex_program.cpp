@@ -53,7 +53,8 @@ uint16_t declared_registers(const ShaderInputs& inputs) {
 }
 
 // The interpreter's scratch for one thread: a chunk of fetched inputs, their results, and the batch interpreter's
-// register file. About 75 KB, so it lives on the heap, not on a thread's stack.
+// register file. About 47 KB (the batch interpreter keeps its 24 KB on the heap too), so it lives on the heap, not
+// on a thread's stack.
 struct ProgramWorkspace {
     static constexpr size_t kChunk = 4 * xshader::kBatchLanes;   // vertices fetched, run and converted at a time
     xshader::VertexIn inputs[kChunk];
@@ -124,13 +125,13 @@ void interpret_part(void* context, uint32_t first, uint32_t count, size_t thread
                        draw.space, draw.out + size_t(first) * sizeof(ClipVertex), *draw.threads->workspaces[thread]);
 }
 
-// Vertices per part: about one part per thread, in whole interpreter blocks, and at least two blocks, since a smaller
-// part costs more to hand to another thread than it saves. A draw no larger than that runs on the game thread alone.
+// Vertices per part: about one part per thread, in whole interpreter blocks (at least one). Most of the title's
+// programmable vertices are in draws of 64-256 (facts §10), so parts must be small for every thread to get one; a
+// draw of one block runs on the game thread alone.
 uint32_t part_size(uint32_t count, size_t thread_count) {
     constexpr uint32_t kLanes = uint32_t(xshader::kBatchLanes);
     const uint32_t share = uint32_t((count + thread_count - 1) / thread_count);
-    const uint32_t whole_blocks = (share + kLanes - 1) / kLanes * kLanes;
-    return std::max(whole_blocks, 2 * kLanes);
+    return std::max((share + kLanes - 1) / kLanes * kLanes, kLanes);
 }
 
 }  // namespace

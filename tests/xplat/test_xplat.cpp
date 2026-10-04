@@ -55,6 +55,14 @@ TEST_CASE("xplat threads run, join with their result, and have distinct ids") {
     CHECK(xplat_thread_set_priority(XPLAT_PRIORITY_NORMAL) == 1);
 }
 
+TEST_CASE("xplat_cpu_count reports the machine's logical cores") {
+    const int count = xplat_cpu_count();
+    CHECK(count >= 1);
+    // The C++ library asks the same OS question; it may answer 0 when it cannot tell.
+    const unsigned hardware = std::thread::hardware_concurrency();
+    if (hardware != 0) CHECK(count == int(hardware));
+}
+
 TEST_CASE("xplat mutexes are recursive and keep other threads out") {
     xplat_mutex* m = xplat_mutex_create();
     REQUIRE(m != nullptr);

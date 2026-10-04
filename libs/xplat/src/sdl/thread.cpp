@@ -1,6 +1,7 @@
 // xplat threads on SDL3 (spec M2 §6).
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <thread>
 #include <type_traits>
@@ -44,6 +45,10 @@ extern "C" void xplat_thread_detach(xplat_thread* thread) {
 
 extern "C" uint64_t xplat_thread_current_id(void) {
     return SDL_GetCurrentThreadID();
+}
+
+extern "C" int xplat_cpu_count(void) {
+    return std::max(SDL_GetNumLogicalCPUCores(), 1);
 }
 
 extern "C" int xplat_thread_set_priority(xplat_priority priority) {

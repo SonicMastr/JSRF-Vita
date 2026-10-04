@@ -50,6 +50,9 @@ int xplat_thread_set_priority(xplat_priority priority);
  * its function). The thread must have been detached; joining it afterwards is not supported. */
 XPLAT_NORETURN void xplat_thread_exit(int code);
 
+/* The number of logical CPU cores (hardware threads) the machine has, at least 1. */
+int xplat_cpu_count(void);
+
 /* Sleeps for at least `ns` nanoseconds, with about microsecond accuracy. Any value is accepted, and huge values
  * really do sleep (UINT64_MAX is about 584 years). 0 gives up the time slice, like NT's zero-length delay. */
 void xplat_sleep_ns(uint64_t ns);
