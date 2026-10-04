@@ -44,3 +44,13 @@ Findings from the M3a reviews (plan `docs/superpowers/plans/2026-10-02-m3a-frame
 - Fog, point sprites and vertex blending are not drawn (never enabled before the title). The three single-pixel point draws per title frame draw as size-1 points.
 - A texture updated in the middle of a frame after an earlier draw of that frame used it is not modelled (plan ruling R3).
 - The writer of STENCILPASS ZERO (seen in the census, facts note §8) was not located (facts note §11).
+
+## From the M3b final review (post-merge follow-ups)
+
+- **Bound guest reads by their allocations.** Guest index reads should be bounded by the `SetIndices` buffer's allocation, and texture level reads (libs/xd3d8/src/texture_cache.cpp `upload_levels`) by the texture's allocation. Vertex reads are already bounded and skip with reason `range` (spec M3b §4.6); these two are not, and must not add a new skip reason ("range" covers vertices only).
+- **xshader's MSVC-only flags.** libs/xshader/CMakeLists.txt adds `/O2` for Debug unconditionally inside `$<CONFIG:Debug>`; guard it with `$<CXX_COMPILER_ID:MSVC>` as well before another compiler (GLES/Vita targets) builds the library.
+- **GPU readback tests before M5.** tests/rhi/test_sdlgpu.cpp checks pre-transformed, fixed-function colour, BC textures, stencil and clears on the GPU, but not the lit path, texture-coordinate generation or the BLENDTEXTUREALPHA stage op; add probe readbacks for those before M5 changes the pixel path.
+- **Stride truncation.** libs/xd3d8/src/draw_recorder.cpp:244 stores `uint16_t(stride)`; a stream stride above 65535 is truncated, and the truncated layout can fail the frame's validation, which ends the process. It should be a counted skip with a `warn_once` (spec M3b-D9), not an exit.
+- **Worker sizing on machines with 4 or fewer logical CPUs.** `min(4, logical CPUs − 1)` workers (spec §4.5) plus the game thread leave nothing for CRI's busy "idle counter" thread (see "Cross-thread NtSuspendThread" above) and the render thread. Measured on 4 CPUs in the final fix wave (facts note §10.1); revisit if a 2- or 4-CPU machine misses pacing.
+- **The frame-190 hitch with a shown window.** The final review saw a main-thread hitch around frame 190 when the window is shown (not with `--hidden-window`). Not investigated; the render loop's slow-step warning (`render: <step> took <ms> ms at frame <n>`, README) names it when it passes 100 ms.
+- **Commit 3acf765 does not link on its own.** Mark it `git bisect skip` when bisecting M3b.
