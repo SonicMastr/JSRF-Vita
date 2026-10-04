@@ -14,6 +14,19 @@ TEST_CASE("probe_image counts pixels that differ from the clear colour, and dist
     CHECK(rhi::format_probe_line(12, r, black) == "probe frame 12: 50.0% differs from clear 000000, 3 colours");
 }
 
+TEST_CASE("probe_image tells apart colours that differ in any one bit of any channel") {
+    const float black[4] = {0, 0, 0, 1};
+    // RGB 000000, 00003F, 000040, 00007F, 000080, 010000, 800000, FFFFFF, FFFFFE, then 000040 again: 9 colours. Blue
+    // 3F/40 and 7F/80 sit on either side of 64- and 128-colour boundaries, red on the top bits.
+    const uint8_t rgb[10][3] = {{0, 0, 0},    {0, 0, 0x3F}, {0, 0, 0x40},    {0, 0, 0x7F},    {0, 0, 0x80},
+                                {1, 0, 0},    {0x80, 0, 0}, {255, 255, 255}, {255, 255, 254}, {0, 0, 0x40}};
+    std::vector<uint8_t> pixels;
+    for (const auto& p : rgb) pixels.insert(pixels.end(), {p[0], p[1], p[2], 255});
+    const rhi::ProbeResult r = rhi::probe_image(pixels.data(), 10, 1, black);
+    CHECK(r.colours == 9);
+    CHECK(r.differs_percent == 90.0);   // all but the first
+}
+
 TEST_CASE("probe_image rounds the clear colour to the bytes the target stores") {
     // 64/255, 128/255 and 192/255 are stored as the bytes 0x40, 0x80 and 0xC0.
     const float clear[4] = {64 / 255.0f, 128 / 255.0f, 192 / 255.0f, 1};

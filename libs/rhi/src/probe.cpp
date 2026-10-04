@@ -20,15 +20,19 @@ uint8_t to_byte(float channel) {
 ProbeResult probe_image(const uint8_t* rgba, uint32_t width, uint32_t height, const float clear_rgba[4]) {
     const uint8_t clear[3] = {to_byte(clear_rgba[0]), to_byte(clear_rgba[1]), to_byte(clear_rgba[2])};
     const size_t pixels = size_t(width) * height;
-    std::vector<bool> seen(size_t(1) << 24);   // one flag per 24-bit RGB colour (2 MB)
+    // One bit per 24-bit RGB colour (2 MB), in 64-bit words. Not std::vector<bool>: its proxy references made the
+    // probe take 60-90 ms in Debug builds, long enough to drop three frames from the queue each time (facts §10.1).
+    std::vector<uint64_t> seen((size_t(1) << 24) / 64, 0);
     size_t differing = 0;
     uint32_t colours = 0;
     for (size_t i = 0; i < pixels; ++i) {
         const uint8_t* p = rgba + i * 4;
         if (p[0] != clear[0] || p[1] != clear[1] || p[2] != clear[2]) ++differing;
         const uint32_t rgb = uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | uint32_t(p[2]);
-        if (!seen[rgb]) {
-            seen[rgb] = true;
+        uint64_t& word = seen[rgb / 64];
+        const uint64_t bit = uint64_t(1) << (rgb % 64);
+        if ((word & bit) == 0) {
+            word |= bit;
             ++colours;
         }
     }
