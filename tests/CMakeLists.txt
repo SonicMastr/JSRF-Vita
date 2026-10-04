@@ -45,7 +45,8 @@ target_link_libraries(jsrf_tests PRIVATE xgraphics)
 target_sources(jsrf_tests PRIVATE xd3d8/test_types.cpp xd3d8/test_vblank.cpp xd3d8/test_device.cpp
   xd3d8/test_present.cpp xd3d8/test_replacements.cpp xd3d8/test_resources.cpp xd3d8/test_targets.cpp
   xd3d8/test_state.cpp xd3d8/test_shaders.cpp xd3d8/test_draws.cpp
-  xd3d8/test_default_state.cpp xd3d8/test_draw_state.cpp xd3d8/test_frame_builder.cpp xd3d8/test_texture_cache.cpp)
+  xd3d8/test_default_state.cpp xd3d8/test_draw_state.cpp xd3d8/test_frame_builder.cpp xd3d8/test_texture_cache.cpp
+  xd3d8/test_vertex_path.cpp xd3d8/test_draw_recording.cpp)
 target_link_libraries(jsrf_tests PRIVATE xd3d8)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xd3d8/src)
 

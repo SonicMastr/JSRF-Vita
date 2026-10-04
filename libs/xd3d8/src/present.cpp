@@ -62,6 +62,11 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     rhi::FrameList frame = detail::finish_frame();
     ++d.frames_presented;   // the number frame() gave this frame's BeginFrame
     if (g_services.frames) g_services.frames->push(std::move(frame));
+    // M3b-D9: every 600th presented frame, the draws since the last line, then the counters restart.
+    if (d.frames_presented % detail::kDrawStatsFrames == 0) {
+        xkrnl::log(xkrnl::LogLevel::Info, "%s", detail::format_draw_stats(d.stats).c_str());
+        d.stats = detail::DrawStats{};
+    }
     d.vblank.note_swap();
     // PresentationInterval ONE: a real Swap waits for the flip at the next vblank, which is the game's only frame
     // limiter (notes survey §4 item 5).
