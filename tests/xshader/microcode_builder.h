@@ -68,4 +68,70 @@ inline std::vector<uint32_t> program(std::initializer_list<std::array<uint32_t, 
 constexpr std::array<uint32_t, 4> kFixupMul = {0x00000000, 0x0647401B, 0xC4361BFF, 0x1078E800};
 constexpr std::array<uint32_t, 4> kFixupMad = {0x00000000, 0x0087601B, 0xC400286C, 0x3070E801};
 
+// A hand-built program with vs144's structure (facts §3 "vs144", survey §3): the title logo's shader re-encoded from
+// its description, not copied from the game. 12 instructions:
+//   dp4 r0.x/y/z, v0, c11/c12/c13
+//   dp4 r0.w, v0, c14  +  mov oFog.x, r0.z      (ILU paired; it reads r0.z before the MAC writes r0.w)
+//   mov oD0, c1
+//   mov oT0.xy, v2
+//   dp4 oPos.x/y/z/w, r0, c7/c8/c9/c10
+//   the XDK fix-up (kFixupMul, kFixupMad), which turns clip space into window coordinates (facts §2).
+inline std::vector<uint32_t> vs144_like_program() {
+    auto dp4_r0 = [](uint32_t constant_register, uint32_t mask) {
+        Fields f;
+        f.mac = kMacDp4;
+        f.constant = constant_register + 96;
+        f.a_mux = kMuxInput;     // v0 (input field 0)
+        f.b_mux = kMuxConstant;
+        f.mac_mask = mask;
+        f.out_temp = 0;          // r0
+        return f;
+    };
+    Fields w = dp4_r0(14, 1);
+    w.ilu = kIluMov;
+    w.c_swizzle = kZZZZ;         // C = r0.zzzz (temp r0, mux 1: the defaults)
+    w.out_mask = 8;
+    w.out_address = output_address(5);   // oFog
+    w.out_from_ilu = 1;
+    Fields d0;
+    d0.mac = kMacMov;
+    d0.constant = 1 + 96;
+    d0.a_mux = kMuxConstant;
+    d0.out_mask = 0xF;
+    d0.out_address = output_address(3);  // oD0
+    Fields t0;
+    t0.mac = kMacMov;
+    t0.input = 2;
+    t0.a_mux = kMuxInput;
+    t0.out_mask = 0xC;                   // xy
+    t0.out_address = output_address(9);  // oT0
+    auto dp4_pos = [](uint32_t constant_register, uint32_t mask) {
+        Fields f;
+        f.mac = kMacDp4;
+        f.constant = constant_register + 96;
+        f.b_mux = kMuxConstant;          // A = r0 (the defaults)
+        f.out_mask = mask;
+        f.out_address = output_address(0);   // oPos
+        return f;
+    };
+    return program({encode(dp4_r0(11, 8)), encode(dp4_r0(12, 4)), encode(dp4_r0(13, 2)), encode(w), encode(d0),
+                    encode(t0), encode(dp4_pos(7, 8)), encode(dp4_pos(8, 4)), encode(dp4_pos(9, 2)),
+                    encode(dp4_pos(10, 1)), kFixupMul, kFixupMad});
+}
+
+// The constants the game would set for vs144-like draws, chosen so every step is exact in float32:
+//   c1 = the constant colour;
+//   c11..c14 = a world-view matrix as dp4 rows: r0 = (x, y, z + 5, 1);
+//   c7..c10 = a projection as dp4 rows: clip = (2 r0.x, 2 r0.y, 0.5 r0.z, r0.z).
+// c[-38] and c[-37] are not here: xd3d8 writes them from the viewport (Task 10); the interpreter test sets them.
+struct ConstantValue {
+    int reg;
+    float x, y, z, w;
+};
+inline std::vector<ConstantValue> vs144_like_constants() {
+    return {{1, 0.5f, 0.25f, 1.0f, 0.75f},
+            {7, 2, 0, 0, 0},  {8, 0, 2, 0, 0},  {9, 0, 0, 0.5f, 0}, {10, 0, 0, 1, 0},
+            {11, 1, 0, 0, 0}, {12, 0, 1, 0, 0}, {13, 0, 0, 1, 5},   {14, 0, 0, 0, 1}};
+}
+
 }  // namespace xshader_test

@@ -66,4 +66,32 @@ struct Program {
 // opcode 14 or 15, a used source with mux 0, r13-r15, a constant or invalid output register, ARL writing an output).
 bool decode(const uint32_t* words, size_t word_count, Program& out, std::string& err);
 
+// One vertex's inputs v0-v15, already expanded to four floats from the vertex declaration (xd3d8 does that: FLOAT1-3
+// padded with (0, 0, 1), PBYTE4 bytes / 255; facts §4).
+struct VertexIn {
+    float v[16][4] = {};
+};
+
+// One vertex's outputs. pos is oPos as the program left it: after the XDK fix-up, (x, y, z) are NV2A window
+// coordinates and w the clip-space w (facts §2). d0 and d1 are clamped to [0, 1] with NaN as 1; t are oT0-oT3 and fog
+// is oFog.x, unclamped. Outputs a program never writes come back as the NV2A's (0, 0, 0, 1).
+struct VertexOut {
+    float pos[4] = {0, 0, 0, 1};
+    float d0[4] = {0, 0, 0, 1};
+    float d1[4] = {0, 0, 0, 0};
+    float t[4][4] = {};
+    float fog = 0;
+};
+
+// Runs `program` (from decode()) for one vertex in float32 under the NV2A rules of the facts note §4. constants: c[-96..95]
+// at index register + 96. False, with *unsupported set to the op's name ("dph", "dst", "rcp", "exp", "log", "lit"),
+// for an op outside the implemented set (MAC mov mul add mad dp3 dp4 min max slt sge arl; ILU mov rcc rsq); `out` is
+// then unspecified. `unsupported` may be null.
+bool run(const Program& program, const float (&constants)[192][4], const VertexIn& in, VertexOut& out,
+         const char** unsupported);
+
+// t clamped away from 0 and infinity: to [2^-64, 2^64] when t > 0 or t is +0, otherwise to [-2^64, -2^-64]; NaN stays
+// NaN (facts §4; xemu vsh.c clampAwayZeroInf). rcc uses it, and so does xd3d8 for oPos.w, as xemu's tail does.
+float clamp_away_zero_inf(float t);
+
 }  // namespace xshader
