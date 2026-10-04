@@ -128,33 +128,52 @@ bool uses_arg2(rhi::StageOp op) {
     return op == rhi::StageOp::SelectArg2 || op == rhi::StageOp::Modulate || op == rhi::StageOp::BlendTextureAlpha;
 }
 
+// Whether one colour or alpha operation reads its stage's texture: a used argument is TEXTURE, or the op is
+// BLENDTEXTUREALPHA (which blends by the texture's alpha). The same rule as rhi's program_reads_texture, which the
+// backends and rhi::validate use to decide whether a draw must bind the stage's texture.
 bool operation_uses_texture(rhi::StageOp op, rhi::StageArg arg1, rhi::StageArg arg2) {
     if (op == rhi::StageOp::Disable) return false;
     if (op == rhi::StageOp::BlendTextureAlpha) return true;
     return (uses_arg1(op) && arg1 == rhi::StageArg::Texture) || (uses_arg2(op) && arg2 == rhi::StageArg::Texture);
 }
 
-// One colour or alpha operation of stage `stage`. An op or used argument rhi cannot express warns once and becomes
-// MODULATE(TEXTURE, CURRENT) (spec §4.3). An alpha op of DISABLE under an enabled colour op (D3D leaves it undefined)
-// passes the alpha through.
-void key_operation(DWORD stage, DWORD op, DWORD arg1, DWORD arg2, rhi::StageOp& kop, rhi::StageArg& karg1,
-                   rhi::StageArg& karg2) {
+// One colour or alpha operation of stage `stage`, keyed as rhi expresses it. Returns true when the operation passes
+// CURRENT through instead of computing: either it reads TEXTURE and the stage has no texture (below), or it is an alpha
+// op of DISABLE under an enabled colour op (D3D leaves that undefined; the alpha passes through).
+//
+// "TEXTURE without a texture": 0x00197EF0 returns -1 for a TEXTURE argument when Textures[stage] (0x0019BC78 + 4 *
+// stage) is NULL. The combiner builder 0x00197F90 runs the colour op and the alpha op of a stage separately (the alpha
+// pass loads ALPHAOP and ALPHAARG0-2 from stage + 0x40..0x4C at 0x001983A2 and jumps back to the dispatch at
+// 0x00198030), and after each one tests the op's own result for 0xFF000000 (0x0019835E-0x00198388) and then passes
+// CURRENT through. So the rule is per operation: only the op whose used arguments hit the missing texture becomes
+// CURRENT, and the other op still computes. CURRENT is DIFFUSE on stage 0 (facts §7).
+//
+// An op or used argument rhi cannot express warns once and becomes MODULATE(TEXTURE, CURRENT) (spec §4.3), which in
+// turn passes through when the stage has no texture.
+bool key_operation(DWORD stage, bool has_texture, DWORD op, DWORD arg1, DWORD arg2, rhi::StageOp& kop,
+                   rhi::StageArg& karg1, rhi::StageArg& karg2) {
     const rhi::StageArg current = stage == 0 ? rhi::StageArg::Diffuse : rhi::StageArg::Current;
     if (op == kTopDisable) {
         kop = rhi::StageOp::SelectArg1;
         karg1 = current;
-        return;
+        return true;
     }
     bool ok = map_op(op, kop);
     if (ok && uses_arg1(kop)) ok = map_arg(arg1, stage, karg1);
     if (ok && uses_arg2(kop)) ok = map_arg(arg2, stage, karg2);
-    if (ok) return;
-    xkrnl::warn_once("pixel_key", op | (arg1 << 8) | (arg2 << 16),
-                     "unsupported texture-stage op or argument (value = op | arg1 << 8 | arg2 << 16); drawn as "
-                     "MODULATE(TEXTURE, CURRENT)");
-    kop = rhi::StageOp::Modulate;
-    karg1 = rhi::StageArg::Texture;
-    karg2 = current;
+    if (!ok) {
+        xkrnl::warn_once("pixel_key", op | (arg1 << 8) | (arg2 << 16),
+                         "unsupported texture-stage op or argument (value = op | arg1 << 8 | arg2 << 16); drawn as "
+                         "MODULATE(TEXTURE, CURRENT)");
+        kop = rhi::StageOp::Modulate;
+        karg1 = rhi::StageArg::Texture;
+        karg2 = current;
+    }
+    if (has_texture || !operation_uses_texture(kop, karg1, karg2)) return false;
+    kop = rhi::StageOp::SelectArg1;
+    karg1 = current;
+    karg2 = rhi::StageArg::Current;   // an unused argument: keep the key canonical
+    return true;
 }
 
 // What a stage that passes CURRENT through outputs on stage 0: the diffuse colour, for colour and alpha.
@@ -245,13 +264,16 @@ bool pixel_key(const Device& d, rhi::ProgramKey& key) {
         const DWORD color_op = stage_state(stage, kTssColorOp);
         if (color_op == kTopDisable) break;   // the combiner builder 0x00197F90 stops at the first DISABLE (0x001983E9)
         rhi::StageKey s;
-        key_operation(stage, color_op, stage_state(stage, kTssColorArg1), stage_state(stage, kTssColorArg2), s.color_op,
-                      s.color_arg1, s.color_arg2);
-        key_operation(stage, stage_state(stage, kTssAlphaOp), stage_state(stage, kTssAlphaArg1),
-                      stage_state(stage, kTssAlphaArg2), s.alpha_op, s.alpha_arg1, s.alpha_arg2);
-        // 0x00197EF0 returns -1 for TEXTURE when Textures[stage] (0x0019BC78 + 4 * stage) is NULL, and
-        // 0x0019835E-0x00198388 then make the stage pass CURRENT through. Such a stage is dropped.
-        if (stage_uses_texture(s) && d.state.textures[stage] == nullptr) continue;
+        const bool has_texture = d.state.textures[stage] != nullptr;
+        const bool color_passes =
+            key_operation(stage, has_texture, color_op, stage_state(stage, kTssColorArg1),
+                          stage_state(stage, kTssColorArg2), s.color_op, s.color_arg1, s.color_arg2);
+        const bool alpha_passes =
+            key_operation(stage, has_texture, stage_state(stage, kTssAlphaOp), stage_state(stage, kTssAlphaArg1),
+                          stage_state(stage, kTssAlphaArg2), s.alpha_op, s.alpha_arg1, s.alpha_arg2);
+        // A stage whose two operations both pass CURRENT through changes nothing and is dropped; a stage with one
+        // computing operation stays (see key_operation).
+        if (color_passes && alpha_passes) continue;
         if (stage >= 2) {
             // rhi keys two stages, and stage n keeps D3D stage n's texture slot and coordinates. After the
             // pass-through rule this game never has an active stage past 1 (facts §8).
@@ -273,8 +295,10 @@ rhi::PixelUniforms pixel_uniforms(const Device&) {
 }
 
 bool stage_uses_texture(const rhi::StageKey& s) {
-    return operation_uses_texture(s.color_op, s.color_arg1, s.color_arg2) ||
-           operation_uses_texture(s.alpha_op, s.alpha_arg1, s.alpha_arg2);
+    // Asks rhi, whose program_reads_texture is what rhi::validate and the backends use, by keying the stage as stage 0.
+    rhi::ProgramKey key;
+    key.stages[0] = s;
+    return rhi::program_reads_texture(key, 0);
 }
 
 rhi::Sampler sampler(const Device&, int stage) {

@@ -127,8 +127,13 @@ HRESULT XBOXAPI D3DDevice_Reset(D3DPRESENT_PARAMETERS* p) {
     const D3DPRESENT_PARAMETERS& cur = detail::device().params;
     if (p && p->BackBufferWidth == cur.BackBufferWidth && p->BackBufferHeight == cur.BackBufferHeight &&
         p->BackBufferFormat == cur.BackBufferFormat && p->BackBufferCount == cur.BackBufferCount) {
-        // Spec §4.3: Direct3D_CreateDevice and D3DDevice_Reset perform what 0x001919C0 does.
-        detail::load_default_state(detail::device());
+        // What the original D3DDevice_Reset (0x0018D040) does besides re-creating the frame buffers: SetRenderTarget(
+        // device+0x207C, device+0x2088), the back buffer and the auto depth surface (which also resets the viewport to
+        // the whole target), then Clear(0, NULL, 3, 0, 1.0, 0), a Z + stencil clear. It does not run 0x001919C0 (its
+        // only caller is Direct3D_CreateDevice's init, FUN_00192090), so render and stage state survive a Reset.
+        Device& d = detail::device();
+        D3DDevice_SetRenderTarget(d.back[0], d.depth);
+        D3DDevice_Clear(0, nullptr, kClearZBuffer | kClearStencil, 0, 1.0f, 0);
         return kS_OK;
     }
     xkrnl::warn_once("D3DDevice_Reset", p ? p->BackBufferWidth : 0, "a reset that changes the buffers is not supported");

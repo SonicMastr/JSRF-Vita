@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "d3d_fixture.h"
+#include "frame_builder.h"
 
 using namespace xd3d8;
 
@@ -101,17 +102,35 @@ TEST_CASE("without an auto depth surface ZENABLE defaults to 0") {
     CHECK(render_slot(f, 124) == 0);
 }
 
-TEST_CASE("Reset reloads the default state") {
+TEST_CASE("Reset keeps the render and stage state, resets the viewport and clears Z and stencil (0x0018D040)") {
+    // D3DDevice_Reset (0x0018D040) frees and re-creates the frame buffers, then calls SetRenderTarget(device+0x207C,
+    // device+0x2088) and Clear(0, NULL, 3, 0, 1.0, 0). It never runs 0x001919C0 (whose only caller is 0x00192090,
+    // Direct3D_CreateDevice's init), so the state the game set survives.
     D3dFixture f;
     create_jsrf_device();
-    CHECK(render_slot(f, 92) == 1);             // LIGHTING defaults to 1 (facts §5)
-    CHECK(render_slot(f, 67) == 0x01010101);    // COLORWRITEENABLE: all four channels
     D3DDevice_SetRenderState_CullMode(0);
     f.set_render_state(59, 1);                  // ALPHABLENDENABLE
     f.set_stage_state(0, 12, 2);                // stage 0 COLOROP SELECTARG1
+    const D3DVIEWPORT8 small{10, 20, 300, 200, 0.25f, 0.75f};
+    D3DDevice_SetViewport(&small);
     D3DPRESENT_PARAMETERS same = jsrf_present_parameters();
     REQUIRE(D3DDevice_Reset(&same) == kS_OK);
-    CHECK(render_slot(f, 128) == 0x901);
-    CHECK(render_slot(f, 59) == 0);
-    CHECK(stage_slot(f, 0, 12) == 4);
+    CHECK(render_slot(f, 128) == 0);            // CULLMODE
+    CHECK(render_slot(f, 59) == 1);
+    CHECK(stage_slot(f, 0, 12) == 2);
+    const D3DVIEWPORT8& vp = detail::device().state.viewport;   // SetRenderTarget resets it to the whole target
+    CHECK(vp.X == 0);
+    CHECK(vp.Y == 0);
+    CHECK(vp.Width == 640);
+    CHECK(vp.Height == 480);
+    CHECK(vp.MinZ == 0.0f);
+    CHECK(vp.MaxZ == 1.0f);
+    // Clear(0, NULL, 3, 0, 1.0, 0): a Z + stencil clear in the frame being recorded, no colour clear.
+    REQUIRE(detail::frame().clears().size() == 1);
+    const rhi::ClearOp& clear = detail::frame().clears()[0];
+    CHECK_FALSE(clear.color);
+    CHECK(clear.depth);
+    CHECK(clear.z == 1.0f);
+    CHECK(clear.stencil);
+    CHECK(clear.s == 0);
 }

@@ -20,7 +20,8 @@ constexpr float kScreenSpaceOffset = 0.53125f;
 // Where the tables are: the host address of guest kD3DTablesBase. set_services calls this.
 void attach_default_state_tables(const uint8_t* base);
 
-// Loads the default state into `d`, the current device. Called by Direct3D_CreateDevice and D3DDevice_Reset.
+// Loads the default state into `d`, the current device. Called by Direct3D_CreateDevice only: the original runs
+// 0x001919C0 from CreateDevice's init (FUN_00192090) alone, and D3DDevice_Reset (0x0018D040) leaves the state alone.
 void load_default_state(Device& d);
 
 }  // namespace xd3d8::detail

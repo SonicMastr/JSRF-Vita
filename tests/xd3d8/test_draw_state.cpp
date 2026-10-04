@@ -241,6 +241,54 @@ TEST_CASE("pixel_key, title: stage 1 BLENDTEXTUREALPHA (14) over a textured stag
     CHECK(detail::stage_uses_texture(key.stages[1]));
 }
 
+TEST_CASE("pixel_key: pass-through is per operation (0x00197F90 tests the 0xFF000000 word of each op): colour computes, alpha passes") {
+    D3dFixture f;
+    create_jsrf_device();
+    // Stage 0 is textured. Stage 1 has no texture: its colour op SELECTARG1(DIFFUSE) reads no texture and still
+    // computes, while its alpha op MODULATE(TEXTURE, CURRENT) hits the unbound texture and passes CURRENT through.
+    set_stage(f, 0, kModulate, kTexture, kDiffuse, kModulate, kTexture, kDiffuse);
+    set_stage(f, 1, kSelectArg1, kDiffuse, kCurrent, kModulate, kTexture, kCurrent);
+    bind_texture(0);
+    rhi::ProgramKey key;
+    detail::pixel_key(detail::device(), key);
+    check_stage(key.stages[1], StageOp::SelectArg1, StageArg::Diffuse, StageArg::Current, StageOp::SelectArg1,
+                StageArg::Current, StageArg::Current);
+    CHECK_FALSE(detail::stage_uses_texture(key.stages[1]));
+    CHECK_FALSE(rhi::program_reads_texture(key, 1));   // so a draw binds no texture to stage 1 and rhi::validate agrees
+    CHECK(rhi::program_reads_texture(key, 0));
+}
+
+TEST_CASE("pixel_key: pass-through is per operation: colour passes, alpha computes") {
+    D3dFixture f;
+    create_jsrf_device();
+    set_stage(f, 0, kModulate, kTexture, kDiffuse, kModulate, kTexture, kDiffuse);
+    set_stage(f, 1, kModulate, kTexture, kCurrent, kSelectArg1, kDiffuse, kCurrent);
+    bind_texture(0);
+    rhi::ProgramKey key;
+    detail::pixel_key(detail::device(), key);
+    check_stage(key.stages[1], StageOp::SelectArg1, StageArg::Current, StageArg::Current, StageOp::SelectArg1,
+                StageArg::Diffuse, StageArg::Current);
+    CHECK_FALSE(rhi::program_reads_texture(key, 1));
+}
+
+TEST_CASE("pixel_key: a stage whose operations both pass through is dropped, and stage 0's partial pass keeps it") {
+    D3dFixture f;
+    create_jsrf_device();
+    set_stage(f, 0, kModulate, kTexture, kDiffuse, kModulate, kTexture, kDiffuse);
+    set_stage(f, 1, kModulate, kTexture, kCurrent, kModulate, kTexture, kCurrent);
+    bind_texture(0);   // stage 1 has none: both of its ops pass CURRENT through
+    rhi::ProgramKey key;
+    detail::pixel_key(detail::device(), key);
+    CHECK(key.stages[0].color_op == StageOp::Modulate);
+    CHECK(key.stages[1].color_op == StageOp::Disable);
+    // Stage 0 without a texture: colour SELECTARG1(DIFFUSE) computes, alpha MODULATE(TEXTURE, DIFFUSE) passes DIFFUSE.
+    set_stage(f, 0, kSelectArg1, kDiffuse, kCurrent, kModulate, kTexture, kDiffuse);
+    D3DDevice_SetTexture(0, nullptr);
+    detail::pixel_key(detail::device(), key);
+    check_stage(key.stages[0], StageOp::SelectArg1, StageArg::Diffuse, StageArg::Current, StageOp::SelectArg1,
+                StageArg::Diffuse, StageArg::Current);
+}
+
 TEST_CASE("pixel_key: an untextured stage 0 keeps stage 1 at index 1, so stage 1 keeps its texture slot") {
     D3dFixture f;
     create_jsrf_device();

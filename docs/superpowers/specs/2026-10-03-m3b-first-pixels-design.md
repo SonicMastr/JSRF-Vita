@@ -60,7 +60,7 @@ Exactness of shading is M5's goal, not M3b's.
 | M3b-D4 | **`rhi` becomes the umbrella §9.1 command set, still recorded.** FrameList commands are values; each draw is one self-describing record that carries its state and its uniform blocks (plan rulings R1, R6). Per-frame bulk data (vertices, indices, texture uploads) lives in an arena owned by the FrameList. | M3a-D2's recorded design stays: the main thread never touches guest memory, and the recorded stream is the trace format umbrella §10 wants. |
 | M3b-D5 | **Vertex and index data are copied per draw into the frame arena**, not mirrored as GPU buffers. | The game re-locks dynamic buffers every frame and never calls Unlock (survey §7), so a per-draw copy is always correct with no dirty tracking. It also rebases base-vertex draws, which `rhi` does not support. At about 0.5 MB of indices plus vertices per frame, the cost is acceptable. |
 | M3b-D6 | **Textures upload on first bind and again after a Lock.** A `LockRect` marks the texture dirty, and the next draw that binds it re-uploads. | Every texture write before the title goes through `D3DTexture_LockRect` (survey §6: 1,162 locks, no content change after first bind). The umbrella's write-watch fallback stays deferred (risk M3b-R2). |
-| M3b-D7 | **Load the D3D default state at CreateDevice and Reset** from the XDK's own tables in the mapped XBE. | xd3d8 skips the original default-state setup, so every state the game never sets reads 0, including COLORWRITEENABLE (survey §4). The tables are read at run time, so no game data is copied into source. |
+| M3b-D7 | **Load the D3D default state at CreateDevice** from the XDK's own tables in the mapped XBE. | xd3d8 skips the original default-state setup, so every state the game never sets reads 0, including COLORWRITEENABLE (survey §4). The tables are read at run time, so no game data is copied into source. |
 | M3b-D8 | **Pixel shaders are approximated.** A pixel-shader handle maps to "stage 0 = TEXTURE × DIFFUSE"; fixed-function stages map to a small pixel key with at most two active stages. | Only PS 1 and PS 4 are used (21 character draws a frame), and texture × diffuse draws them recognisably (survey §5). Register combiners are M5. |
 | M3b-D9 | **Skips are counted and logged, never silent.** A draw the design cannot render is skipped with a reason counter, plus `warn_once` for its cause, and reported every 600 frames. A texture in an unsupported format is bound as opaque magenta. | A gap must be visible in the log and on screen. M2-D7 and M3a-D8's warning rule applies. |
 | M3b-D10 | **A frame probe for automated checks.** `--probe-frames` reads back the presented image at chosen frames and logs simple statistics; `--probe-dir` also saves them as BMP files to a folder the user names. | Criteria 1 and 2 need an automated check that frames are not just the clear colour. Saved images stay in the user's folder: they show game art and must never be committed. |
@@ -180,13 +180,15 @@ The `sdlgpu` backend:
 
 ### 4.3 `xd3d8`
 
-**Default state (M3b-D7).** `Direct3D_CreateDevice` and `D3DDevice_Reset` perform what 0x001919C0 does (facts §5), through `detail::shadows()`:
+**Default state (M3b-D7).** `Direct3D_CreateDevice` performs what 0x001919C0 does (facts §5), through `detail::shadows()`. 0x001919C0's only caller is the CreateDevice init (FUN_00192090), so `D3DDevice_Reset` does not run it:
 - identity for all 10 transforms (0 VIEW, 1 PROJECTION, 2–5 TEXTURE0–3, 6–9 WORLD0–3), from 0x0019A170;
 - render states 57–145 from the 89 dwords at 0x0019A5C0, skipping 116 SWAPFILTER and 135 MULTISAMPLEMODE as the original does (both entries are 0xDEADBEEF). The original applies states 117–145 through their complex setters (the pointer table at 0x0019A1B0, which SetRenderStateNotInline indexes as 0x00199FDC + 4·state), so xd3d8 applies them through its own setters, or writes their slots with the values those setters store. Among the defaults: LIGHTING (92) = 1 and COLORWRITEENABLE (67) = 0x01010101;
 - ZENABLE (124) = 1 when the device has an auto depth-stencil surface, else 0, in place of the table's 2;
 - every stage's 32 texture states from the byte table at 0x0019A5A0, then TEXCOORDINDEX = the stage number; then stage 0 gets COLOROP = MODULATE and ALPHAOP = SELECTARG1, and stages 1–3 keep DISABLE;
 - `SetScreenSpaceOffset(0, 0)`, which stores 0.53125 in both components (facts §2);
 - a whole-target viewport (carry-over "initial viewport").
+
+`D3DDevice_Reset` (0x0018D040) leaves render and stage state alone. Besides re-creating the frame buffers it calls `SetRenderTarget(device+0x207C, device+0x2088)` (the back buffer and the auto depth surface; this resets the viewport to the whole target) and `Clear(0, NULL, 3, 0, 1.0, 0)`, a Z + stencil clear, and xd3d8 does the same two calls. (An earlier text of this section had Reset reload the defaults; the binary does not.)
 
 The tables are read from the mapped XBE at run time. Render-state numbers are this binary's (facts §5 table); Cxbx's `X_D3DRS_*` numbering differs and is not used.
 
@@ -202,8 +204,8 @@ The tables are read from the mapped XBE at run time. Render-state numbers are th
 - **Alpha test:** ALPHATESTENABLE, ALPHAFUNC and ALPHAREF go into the pixel key and a uniform.
 - **Pixel key, fixed function:**
   - stages run until COLOROP is DISABLE (1). No stage is ever DISABLE in this game (facts §8): it sets stages 1–3 to MODULATE(TEXTURE, CURRENT), so the next rule is what ends its chains;
-  - a stage whose arguments name TEXTURE with no texture bound passes CURRENT through (0x00197EF0, 0x00197F90);
-  - stages that only pass through are dropped. After this, every fixed-function draw to frame 12300 has at most stages 0 and 1 active;
+  - an operation whose used arguments name TEXTURE with no texture bound passes CURRENT through (0x00197EF0, 0x00197F90). This is per operation, not per stage: 0x00197F90 runs a stage's colour op and its alpha op separately and tests each op's own result for the missing-texture marker (0x0019835E-0x00198388), so the other op of the stage still computes;
+  - stages whose two operations both pass through are dropped. After this, every fixed-function draw to frame 12300 has at most stages 0 and 1 active;
   - more than two active stages → `warn_once`, and stages 3–4 are dropped;
   - CURRENT on stage 0 means DIFFUSE (0x00197EF0).
 
