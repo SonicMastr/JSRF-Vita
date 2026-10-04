@@ -48,6 +48,30 @@ Every 10 s window is within 0.6% of 59.94 Hz (criterion 3 is 5%). The 3001 windo
 
 Before commit 5840693, in three of the first runs launched through the PowerShell tool, `Swap`'s wait for the next vblank overshot by 10 ms or more in about half the calls, for whole minutes (30 to 45 fps), including windows where the game did only 0.4 ms of work per frame and did no file I/O. The precise-timer request (`xplat_request_precise_timers`) was confirmed applied each time. The machine was at about 48% total CPU from other processes (32 logical CPUs) during those runs. No host cause was found; machine load and scheduling are the suspects. After the fix, about 15 runs on the same binary and launch method showed overshoot under 5 ms, and the five runs above and the Task 12 integration runs have every window within 0.6% of 59.94 Hz. If a future session sees flaky 10 s pacing windows, look at timer lateness first (log the actual minus requested wait in `VblankSource::wait_for_next_field`, `libs/xd3d8/src/vblank.cpp`, as a per-window histogram) before suspecting the game or the frame queue.
 
+### CRI thread model, and pacing on few CPUs (final-review fix wave, 2026-10-03)
+
+**Hypothesis.** The lateness above may also have come from CRI's threads (spec M3a-R4), which the host did not model faithfully before this wave:
+
+* The ADX server thread (`0x0013B2A0`, priority IDLE, host LOW) ends every loop round with `SuspendThread(self)` (call at `0x0013B30D`, target `0x00147DAC` = `NtSuspendThread`, its own handle at `[0x27D0E8]`). `NtSuspendThread` returned `STATUS_NOT_IMPLEMENTED` for any started thread, the caller included, so the thread looped hot through the object-manager lock, the dispatcher lock and the log's warn-once lock instead of sleeping until a vsync thread's `ResumeThread`. On a machine with spare cores that costs only a core; on a busy one it competes with the timer/DPC thread and the game thread.
+* The lock hooks `0x0013B0A0` / `0x0013B0E0` call `ResumeThread` and later `SuspendThread` on the busy "idle counter" thread `0x0013B180` (THREAD_PRIORITY_HIGHEST, host HIGH), `[0x27D0E0]`. After the first `ResumeThread` it spins at HIGH for good, because the later `SuspendThread` is a cross-thread suspension of a running thread, which the host cannot do safely (a Win32 `SuspendThread` can stop the target inside the host kernel while it holds a lock).
+* The kernel timer/DPC thread, which delivers the vblank DPC, ran at normal host priority, below that busy thread.
+
+**What changed.** `NtSuspendThread` now supports a thread suspending itself (it counts the suspension and sleeps on its own wake condition until `NtResumeThread` brings the count to 0; the dispatcher lock is let go while asleep). The timer/DPC thread runs at host priority HIGH (log line `timer/DPC thread: host priority HIGH`). Cross-thread suspension of a running thread stays `STATUS_NOT_IMPLEMENTED` (one `WARN` line per run): it needs an "in-kernel" handshake and is deferred to a later milestone. This was not measured as a cause of the earlier lateness (that remains unexplained); the changes only remove the two known defects.
+
+**Measurement.** Machine: AMD Ryzen 9 7950X, 16 cores, 32 logical CPUs. win-x86-debug, build at the fix wave's CRI commit, a fresh `--userdata` each run, `--hidden-window --run-for 30`, started through `cmd /c start /affinity <mask> /wait` (mask 0xF = logical CPUs 0 to 3, mask 0x3 = logical CPUs 0 and 1; the mask was confirmed to reach a child process by reading its `ProcessorAffinity`). Pacing lines (fps, game QPC drift 0.00% in all):
+
+| Window ends at frame | Default (32 CPUs, a 55 s run) | 4 CPUs (0xF) | 2 CPUs (0x3) |
+|---|---|---|---|
+| 601 | 60.05 | 60.04 | 60.08 |
+| 1201 | 59.94 | 59.94 | 59.95 |
+| 1801 | 59.95 | not reached (30 s run) | not reached |
+| 2401 | 59.94 | not reached | not reached |
+| 3001 | 59.64 | not reached | not reached |
+
+Every window is within 0.3% of 59.94 Hz, on 2 CPUs as on 4 and 32 (criterion 3 is 5%). The 3001 window, which holds the attract-demo preload, reads 59.64 as before the change. The five-run integration test (`--run-for 27`, 59.94 Hz +/- 5% on every window) also passes. Only two windows per affinity run were measured; the result shows that two logical CPUs are enough to hold 59.94 Hz through the logo screens and the first title-screen seconds, not a guarantee for slower CPUs.
+
+In the 55 s run the attract demo's first draw of the `Begin/End` kind (`d3d: first Begin/End (prim 6, 10)`) was logged at 42.1 s after the log started, and `Media\Z_ADX\BGM\title.adx` opened at 41.7 s. This is the source of the README's "about 42 seconds".
+
 ## A real window (spec M3a criterion 4, plan Task 13 Step 1)
 
 Run by hand on 2026-10-03, win-x86-debug, a fresh `--userdata`, no `--hidden-window`, `--run-for 25` to 40, Windows 11 with Direct3D 12 (`rhi: SDL GPU device direct3d12`). The window opened at 640x480 client size, its title read `JSRF - frame <n>` and advanced by 60 every second (frame 300, 360, ... 1980 across the run), and the process ended by `run-for elapsed`, exit code 0, with no TRAP or CRASH.

@@ -355,7 +355,7 @@ These are left out on purpose and handled in `xd3d8`:
 - `Swap`/`Present` maps to `rhi::present`.
 - A host timer emulates the 60 Hz vblank, driving `BlockUntilVerticalBlank` and `SetVerticalBlankCallback`.
 
-> **Amended by M3a** (§4.3, §4.6). `Swap` closes the frame's `FrameList` (ending in `present`), pushes it to the `FrameQueue`, and with `PresentationInterval` ONE waits for the next field; that wait is the game's only frame limiter. The vblank source is a kernel `KTIMER` and `KDPC` (run by the kernel's timer/DPC thread) on a 59.94 Hz clock (`libs/xd3d8/src/vblank.cpp`), not a separate host timer; it runs the game's vblank callback and wakes `BlockUntilVerticalBlank`.
+> **Amended by M3a** (§4.3, §4.6). `Swap` closes the frame's `FrameList` (ending in `present`), pushes it to the `FrameQueue`, and with `PresentationInterval` ONE waits for the next field; that wait is the game's only frame limiter. The vblank source is a kernel `KTIMER` and `KDPC` (run by the kernel's timer/DPC thread) on a 59.94 Hz clock (`libs/xd3d8/src/vblank.cpp`), not a separate host timer; it runs the game's vblank callback. The DPC does not wake `BlockUntilVerticalBlank`: each wait sleeps (`KeDelayExecutionThread`) until the next field start of the same 59.94 Hz clock, so any number of threads can wait.
 
 **Resolution and aspect**
 - Internal resolution scale is a config option: viewport, scissor and XYZRHW vertices are scaled.
