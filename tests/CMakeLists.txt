@@ -41,6 +41,10 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
 target_sources(jsrf_tests PRIVATE xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp)
 target_link_libraries(jsrf_tests PRIVATE xgraphics)
 
+# xshader: the NV2A vertex-program decoder and interpreter (spec M3b §4.5); built by every preset.
+target_sources(jsrf_tests PRIVATE xshader/test_decode.cpp)
+target_link_libraries(jsrf_tests PRIVATE xshader)
+
 # xd3d8 tests look at internal state (libs/xd3d8/src) the way the kernel tests do.
 target_sources(jsrf_tests PRIVATE xd3d8/test_types.cpp xd3d8/test_vblank.cpp xd3d8/test_device.cpp
   xd3d8/test_present.cpp xd3d8/test_replacements.cpp xd3d8/test_resources.cpp xd3d8/test_targets.cpp
