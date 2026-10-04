@@ -36,7 +36,7 @@ constexpr DWORD kCullCw = 0x900, kCullCcw = 0x901;
 constexpr DWORD kFvfShadowVolume = 0x042;   // XYZ | DIFFUSE, 16 bytes (survey §2.2)
 constexpr DWORD kFvfXyzrhwQuad = 0x1C4;     // XYZRHW | DIFFUSE | SPECULAR | TEX1 (survey §2.2, facts note §11)
 
-// A render state below 82 set the way the game's inlined SetRenderState does it (for example 0x00151236-0x001512C7):
+// A render state below 82 set the way the game's inlined SetRenderState does it (for example 0x00151239-0x001512C7):
 // SetRenderState_Simple with ECX = 0x40000 | method (a push-buffer header for one dword of that method), then the
 // game's own write of the D3D_g_RenderState slot, which is what xd3d8's draw snapshot reads.
 void set_simple_state(DWORD state, DWORD method, DWORD value) {

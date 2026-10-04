@@ -82,7 +82,7 @@ Summary of the survey; the note has the evidence.
 - **Title, fixed function** (survey §2.2; facts §8):
   - FVFs `0x202` (city, two UV sets), `0x112` (also as a triangle strip from frame 3619), `0x142`, `0x1C2`, `0x042` (stencil shadow volumes) and `0x1118`;
   - the shadow volumes use STENCILPASS INCRSAT and DECRSAT (`0x1E02`/`0x1E03`, the saturating ops; the survey's "INCR/DECR" are these), ZERO and REPLACE (facts §7, §8);
-  - stencil shadow volumes (FVF `0x042`): two passes with ZERO/ONE blending, Z GEQUAL and no Z writes, INCRSAT through one cull winding and DECRSAT through the other, then a full-screen 50%-black XYZRHW quad with stencil LEQUAL ref 1, and a Z+stencil `Clear 0x03` before the title-logo overlay (facts §11);
+  - stencil shadow volumes (FVF `0x042`): (flag 1, the title's case) two passes with ZERO/ONE blending, Z GEQUAL and no Z writes, INCRSAT through one cull winding and DECRSAT through the other, then a full-screen 50%-black XYZRHW quad with stencil LEQUAL ref 1, and a Z+stencil `Clear 0x03` before the title-logo overlay (facts §11);
   - LIGHTING defaults to 1 (facts §5), so every FVF `0x1118` draw, some `0x112` draws and some XYZRHW draws have it set. On the lit fixed-function draws the material's diffuse and ambient are about (1, 1, 1), AMBIENT is `0xFFFFFF` and there is no emissive, so their lit colour saturates to white (facts §8). XYZRHW draws are never lit;
   - WORLD holds view × world, and VIEW stays identity;
   - camera-space-normal texgen with texture matrices on about 42 draws a frame;
