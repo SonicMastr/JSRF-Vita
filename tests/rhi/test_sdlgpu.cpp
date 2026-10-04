@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "rhi_test_helpers.h"
+#include "sdlgpu/frame_upload.h"
 
 namespace {
 
@@ -191,6 +192,59 @@ TEST_CASE("a textured pre-transformed triangle shows its texture, and the probe 
     std::string err;
     CHECK_FALSE(gpu.backend->execute(uses_destroyed, err));
     CHECK(err == "Draw binds texture 1, which does not exist");
+}
+
+TEST_CASE("the frame upload buffers start large enough for the title's texture-load frame") {
+    // That frame's arena is 17,826,268 bytes (facts §10.1); growing to it mid-title cost ~5 ms of the title-start stall.
+    SDL_GPUDevice* device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXBC, false, nullptr);
+    if (!device) {
+        MESSAGE("SDL GPU unavailable, skipping: " << SDL_GetError());
+        return;
+    }
+    {
+        rhi::detail::FrameUpload upload(device);
+        std::string err;
+        CHECK_MESSAGE(upload.initialize(err), err);
+        CHECK(upload.capacity() == rhi::detail::FrameUpload::kInitialCapacity);
+        CHECK(rhi::detail::FrameUpload::kInitialCapacity >= 17'826'268u);
+    }
+    SDL_DestroyGPUDevice(device);
+}
+
+TEST_CASE("draws whose vertices lie on both sides of a texture's bytes in the arena both draw") {
+    // The vertex and index buffer receives only the ranges draws read (frame_upload.h); a texture level between them
+    // goes only to its texture. Draw a covers the left half red, draw b the right half green; a 64x64 RGBA8 level
+    // (16 KiB) sits between their vertices.
+    TempDir dir("jsrf_probe_test");
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {1};
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+    const std::vector<uint8_t> level(64 * 64 * 4, 0x80);
+    using rhi_test::ColorVertex;
+    const auto half = [](float x0, float x1, float r, float g) {
+        return std::vector<ColorVertex>{{{x0, -1, 0.5f, 1}, {r, g, 0, 1}}, {{x0, 1, 0.5f, 1}, {r, g, 0, 1}},
+                                        {{x1, -1, 0.5f, 1}, {r, g, 0, 1}}, {{x1, -1, 0.5f, 1}, {r, g, 0, 1}},
+                                        {{x0, 1, 0.5f, 1}, {r, g, 0, 1}},  {{x1, 1, 0.5f, 1}, {r, g, 0, 1}}};
+    };
+    gpu.run(frame(
+        1, color_clear(0, 0, 0),
+        [](rhi::FrameList& f) { f.create_texture(1, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 64, 64, 1}); },
+        [&](rhi::FrameList& f) {
+            const rhi::DrawCall a = rhi_test::color_draw(f, half(-1, 0, 1, 0));
+            f.update_texture(1, 0, f.append(level.data(), level.size()));
+            const rhi::DrawCall b = rhi_test::color_draw(f, half(0, 1, 0, 1));
+            f.draw(a);
+            f.draw(b);
+        }));
+    CHECK(gpu.lines == std::vector<std::string>{"probe frame 1: 100.0% differs from clear 000000, 2 colours"});
+    const Rgb left = bmp_pixel(dir.path / "frame_1.bmp", 160, 240);
+    CHECK(left.r == 255);
+    CHECK(left.g == 0);
+    const Rgb right = bmp_pixel(dir.path / "frame_1.bmp", 480, 240);
+    CHECK(right.r == 0);
+    CHECK(right.g == 255);
 }
 
 TEST_CASE("a fixed-function indexed quad draws its D3DCOLOR diffuse") {

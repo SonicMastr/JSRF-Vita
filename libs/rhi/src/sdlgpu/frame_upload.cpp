@@ -5,16 +5,40 @@
 
 namespace rhi::detail {
 
+std::vector<ArenaRange> vertex_index_runs(const FrameList& frame) {
+    std::vector<ArenaRange> ranges;
+    for (const DrawCall& d : frame.draws()) {
+        if (d.vertices.size != 0) ranges.push_back(d.vertices);
+        if (d.indices.size != 0) ranges.push_back(d.indices);
+    }
+    std::sort(ranges.begin(), ranges.end(),
+              [](const ArenaRange& a, const ArenaRange& b) { return a.offset < b.offset; });
+    constexpr uint32_t kAlignmentPadding = 3;   // FrameList::append starts each range at a 4-byte boundary
+    std::vector<ArenaRange> runs;
+    for (const ArenaRange& r : ranges) {
+        if (!runs.empty()) {
+            ArenaRange& last = runs.back();
+            const uint32_t last_end = last.offset + last.size;
+            if (r.offset <= last_end + kAlignmentPadding) {
+                last.size = std::max(last_end, r.offset + r.size) - last.offset;
+                continue;
+            }
+        }
+        runs.push_back(r);
+    }
+    return runs;
+}
+
 FrameUpload::~FrameUpload() {
     if (transfer_) SDL_ReleaseGPUTransferBuffer(device_, transfer_);
     if (buffer_) SDL_ReleaseGPUBuffer(device_, buffer_);
 }
 
-// Grows both buffers to hold `size` bytes: at least 1 MiB, in powers of two, so a title frame's ~4 MB arena (spec M3b
-// §4.6) settles after a few frames. The old buffers are released at once; SDL keeps them until the GPU is done.
+// Grows both buffers to hold `size` bytes, in powers of two from kInitialCapacity (initialize() creates them at that
+// size). The old buffers are released at once; SDL keeps them until the GPU is done.
 bool FrameUpload::reserve(uint32_t size, std::string& err) {
     if (size <= capacity_) return true;
-    uint32_t capacity = std::max<uint32_t>(capacity_, 1u << 20);
+    uint32_t capacity = std::max<uint32_t>(capacity_, kInitialCapacity);
     while (capacity < size) capacity *= 2;
     if (transfer_) SDL_ReleaseGPUTransferBuffer(device_, transfer_);
     if (buffer_) SDL_ReleaseGPUBuffer(device_, buffer_);
@@ -54,9 +78,15 @@ bool FrameUpload::record(SDL_GPUCommandBuffer* cmd, const FrameList& frame, cons
     SDL_UnmapGPUTransferBuffer(device_, transfer_);
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-    const SDL_GPUTransferBufferLocation source{transfer_, 0};
-    const SDL_GPUBufferRegion destination{buffer_, 0, size};
-    SDL_UploadToGPUBuffer(copy, &source, &destination, true);   // cycle: the same reason as above
+    // Every run keeps its arena offset in the GPU buffer, so the draws' ranges address it unchanged. Only the first
+    // upload cycles the buffer (the same reason as above); cycling again would drop the runs already uploaded.
+    bool first = true;
+    for (const ArenaRange& run : vertex_index_runs(frame)) {
+        const SDL_GPUTransferBufferLocation source{transfer_, run.offset};
+        const SDL_GPUBufferRegion destination{buffer_, run.offset, run.size};
+        SDL_UploadToGPUBuffer(copy, &source, &destination, first);
+        first = false;
+    }
     for (const TextureUpdate& update : frame.texture_updates()) {
         const TextureDesc* desc = textures.desc(update.id);
         // pixels_per_row and rows_per_layer 0: the data is tightly packed (FrameList::update_texture).

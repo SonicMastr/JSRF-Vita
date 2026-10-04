@@ -1,7 +1,8 @@
 // rhi on SDL3 GPU (spec M3a-D3, M3b §4.2). Each frame:
 //   1. the frame is validated, and its texture commands checked against the textures earlier frames left
 //      (texture_table.h); the textures it creates are created;
-//   2. one copy pass uploads the arena and every texture level the frame updates (plan ruling R3);
+//   2. one copy pass uploads the arena's vertices and indices and every texture level the frame updates (plan ruling
+//      R3);
 //   3. the passes run on the offscreen 640x480 back buffer (plan ruling R2), a Clear inside a pass restarting the
 //      render pass, and each draw binding its own pipeline, viewport, buffers, textures and uniforms (ruling R1);
 //   4. at a probe frame the back buffer is downloaded (spec M3b §4.7);
@@ -54,7 +55,7 @@ public:
     ~SdlGpuBackend() override { SDL_WaitForGPUIdle(owner_.device); }
 
     bool initialize(std::string& err) {
-        if (!fixed_.create(err) || !target_.create(err)) return false;
+        if (!fixed_.create(err) || !target_.create(err) || !upload_.initialize(err)) return false;
         pipelines_ = std::make_unique<PipelineCache>(owner_.device, fixed_.vertex_shader(), fixed_.pixel_shader(),
                                                      RenderTarget::kColorFormat, target_.depth_format());
         return true;

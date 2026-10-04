@@ -1,9 +1,11 @@
 // The SDL GPU backend's pure parts (spec M3b §4.2, §4.7): value mappings, a pipeline's vertex input, the pipeline
-// cache key, the sampler description and the probe schedule. None of these needs a GPU.
+// cache key, the sampler description, the probe schedule and the arena runs a frame uploads to its vertex and index
+// buffer. None of these needs a GPU.
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
 
 #include "sdlgpu/frame_probe.h"
+#include "sdlgpu/frame_upload.h"
 #include "sdlgpu/gpu_formats.h"
 #include "sdlgpu/pipeline_cache.h"
 #include "sdlgpu/sampler_cache.h"
@@ -155,4 +157,51 @@ TEST_CASE("take_due_probes fires once per listed frame, at that frame or the fir
     CHECK_FALSE(take_due_probes(pending, 499));
     CHECK(take_due_probes(pending, 600));
     CHECK(pending.empty());
+}
+
+TEST_CASE("only the arena ranges draws read as vertices or indices go to the vertex and index buffer") {
+    rhi::FrameList f;
+    f.begin_frame(1);
+    const std::vector<uint8_t> level(8192, 0xAB);
+    const std::vector<uint8_t> vertices(96, 1);
+    const std::vector<uint8_t> indices(12, 2);
+    // Texture bytes before, between and after the draws' data, as xd3d8 appends them when a draw binds a texture.
+    f.update_texture(1, 0, f.append(level.data(), level.size()));            // [0, 8192)
+    rhi::DrawCall a;
+    a.vertices = f.append(vertices.data(), vertices.size());                 // [8192, 8288)
+    a.indices = f.append(indices.data(), indices.size());                    // [8288, 8300)
+    f.update_texture(2, 0, f.append(level.data(), level.size()));            // [8300, 16492)
+    rhi::DrawCall b;
+    b.vertices = f.append(vertices.data(), vertices.size());                 // [16492, 16588)
+    rhi::DrawCall c = b;                                                     // a second draw of the same vertices
+    f.update_texture(3, 0, f.append(level.data(), level.size()));
+    f.begin_pass(rhi::Target::Backbuffer, {});
+    f.draw(b);   // out of arena order on purpose
+    f.draw(a);
+    f.draw(c);
+
+    const std::vector<rhi::ArenaRange> runs = vertex_index_runs(f);
+    REQUIRE(runs.size() == 2);
+    CHECK(runs[0].offset == 8192);
+    CHECK(runs[0].size == 108);   // a's vertices and indices touch: one run
+    CHECK(runs[1].offset == 16492);
+    CHECK(runs[1].size == 96);
+}
+
+TEST_CASE("vertex_index_runs joins ranges separated only by alignment padding, and is empty without draws") {
+    rhi::FrameList f;
+    f.begin_frame(1);
+    const uint8_t three[3] = {1, 2, 3};
+    rhi::DrawCall a;
+    a.vertices = f.append(three, 3);   // [0, 3); the next append starts at 4
+    rhi::DrawCall b;
+    b.vertices = f.append(three, 3);   // [4, 7)
+    CHECK(vertex_index_runs(f).empty());
+    f.begin_pass(rhi::Target::Backbuffer, {});
+    f.draw(a);
+    f.draw(b);
+    const std::vector<rhi::ArenaRange> runs = vertex_index_runs(f);
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].offset == 0);
+    CHECK(runs[0].size == 7);
 }
