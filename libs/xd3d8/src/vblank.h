@@ -43,7 +43,9 @@ public:
 
     // Starts the field clock at the current interrupt time and arms the timer for field 1.
     void start();
-    // Cancels the timer and waits for a DPC that is already running to finish. Safe to call when not started.
+    // Cancels the timer and removes the DPC at DISPATCH_LEVEL. DPCs run under the dispatch lock, so this waits for one
+    // that is running and none can start afterwards; the source may be destroyed once it returns. Safe to call when
+    // not started.
     void stop();
     void set_callback(D3DVBLANKCALLBACK callback) { callback_ = callback; }
     void note_swap() { ++swaps_; }
@@ -61,7 +63,6 @@ private:
     xkrnl::KTIMER timer_{};
     xkrnl::KDPC dpc_{};
     std::atomic<bool> running_{false};
-    std::atomic<bool> in_dpc_{false};
     std::atomic<D3DVBLANKCALLBACK> callback_{nullptr};
     std::atomic<uint32_t> fields_{0};
     std::atomic<uint32_t> swaps_{0};

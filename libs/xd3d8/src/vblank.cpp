@@ -50,11 +50,15 @@ void VblankSource::start() {
 
 void VblankSource::stop() {
     if (!running_.exchange(false)) return;
+    // A DPC is taken off the queue and run entirely under the dispatch lock (ke_timer_dpc.cpp run_queued_dpcs: it
+    // raises to DISPATCH_LEVEL before the first dequeue and lowers after the last routine). Raising to DISPATCH_LEVEL
+    // here therefore waits for a DPC that is running or about to run, and while we hold it no DPC can start. That
+    // closes both races: a DPC dequeued but not yet running when we looked, and an arm_next() after the cancel.
+    // running_ is already false, so a DPC that runs after we let go does nothing and does not re-arm.
+    const xkrnl::KIRQL old_irql = xkrnl::KeRaiseIrqlToDpcLevel();
     xkrnl::KeCancelTimer(&timer_);
     xkrnl::KeRemoveQueueDpc(&dpc_);
-    // A DPC that was already running sees running_ == false and does not re-arm; wait for it to leave. Host code
-    // cannot wait on a guest DPC through the dispatcher's internals, so this short stall loop is intended.
-    while (in_dpc_) xkrnl::KeStallExecutionProcessor(100);
+    xkrnl::KfLowerIrql(old_irql);
 }
 
 void VblankSource::arm_next() {
@@ -64,17 +68,14 @@ void VblankSource::arm_next() {
 
 void XBOXAPI VblankSource::on_dpc(xkrnl::KDPC*, xkrnl::PVOID context, xkrnl::PVOID, xkrnl::PVOID) {
     auto* self = static_cast<VblankSource*>(context);
-    self->in_dpc_ = true;
-    if (self->running_) {
-        D3DVBLANKDATA data{};
-        data.VBlank = ++self->fields_;
-        data.Swap = self->swaps_;
-        // Guest code: the game's callback (0x0015F9D0) runs here, at DISPATCH_LEVEL on the timer/DPC thread, which
-        // has a guest thread context, like the Xbox's vblank DPC.
-        if (const D3DVBLANKCALLBACK callback = self->callback_) callback(&data);
-        if (self->running_) self->arm_next();
-    }
-    self->in_dpc_ = false;
+    if (!self->running_) return;   // stop() was called; it may be about to destroy the source
+    D3DVBLANKDATA data{};
+    data.VBlank = ++self->fields_;
+    data.Swap = self->swaps_;
+    // Guest code: the game's callback (0x0015F9D0) runs here, at DISPATCH_LEVEL on the timer/DPC thread, which
+    // has a guest thread context, like the Xbox's vblank DPC.
+    if (const D3DVBLANKCALLBACK callback = self->callback_) callback(&data);
+    if (self->running_) self->arm_next();
 }
 
 void VblankSource::wait_for_next_field() const {

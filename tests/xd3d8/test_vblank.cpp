@@ -84,3 +84,33 @@ TEST_CASE("raster status reports InVBlank for line 0 and lines past the active 4
     CHECK(raster_status_at(c, line_500).InVBlank == 1);
     CHECK(raster_status_at(c, line_500).ScanLine == 0);
 }
+
+namespace {
+
+std::atomic<bool> g_in_callback{false};
+std::atomic<int> g_slow_callbacks{0};
+
+void XCDECL slow_vblank(xd3d8::D3DVBLANKDATA*) {
+    g_in_callback = true;
+    xplat_sleep_ns(3'000'000);   // the DPC holds the dispatch lock (DISPATCH_LEVEL) for this whole time
+    g_in_callback = false;
+    ++g_slow_callbacks;
+}
+
+}  // namespace
+
+TEST_CASE("stop() waits for a running vblank callback, and the source can be destroyed right after it") {
+    D3dFixture f;
+    for (int round = 0; round < 40; ++round) {
+        auto* v = new xd3d8::detail::VblankSource();   // freed below, while the timer/DPC thread may still be around
+        v->set_callback(&slow_vblank);
+        v->start();
+        for (int i = 0; i < 200 && !g_in_callback; ++i) xplat_sleep_ns(1'000'000);
+        v->stop();
+        CHECK_MESSAGE(!g_in_callback, "stop() returned while the callback was still running (round ", round, ")");
+        const int calls = g_slow_callbacks;
+        delete v;   // a DPC still touching the source after stop() would write into freed memory here
+        xplat_sleep_ns(20'000'000);   // more than one field: a timer left armed would call back by now
+        CHECK(g_slow_callbacks == calls);
+    }
+}
