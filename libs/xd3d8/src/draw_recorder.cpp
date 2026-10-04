@@ -85,6 +85,14 @@ std::vector<uint16_t> primitive_indices(PrimConversion conversion, const std::ve
     return pattern;
 }
 
+// The vertex or index count the call draws. For a quad list or a fan the generated pattern is the whole draw: an
+// empty one (a partial quad, a fan of fewer than 3 vertices) draws nothing, and must not fall back to the input
+// vertex count, which would draw a stray triangle or read past the copied vertices. 0 means draw nothing.
+uint32_t draw_count(const DrawSetup& s, const std::vector<uint16_t>& indices, uint32_t n) {
+    if (s.conversion != PrimConversion::Direct) return drawable_count(s.prim, uint32_t(indices.size()));
+    return drawable_count(s.prim, indices.empty() ? n : uint32_t(indices.size()));
+}
+
 // The coordinate set stages 0 and 1 read: TEXCOORDINDEX's low word (facts §7).
 void stage_tex_sets(uint32_t sets[2]) {
     for (DWORD n = 0; n < 2; ++n) sets[n] = stage_state(n, kTssTexCoordIndex) & 0xFFFF;
@@ -159,8 +167,8 @@ void record_draw(Device& d, const DrawRequest& r) {
         return;
     }
     const std::vector<uint16_t> indices = primitive_indices(s.conversion, local, n);
-    const uint32_t count = drawable_count(s.prim, indices.empty() ? n : uint32_t(indices.size()));
-    if (count == 0) return;
+    const uint32_t count = draw_count(s, indices, n);
+    if (count == 0) return;   // nothing to draw: neither executed nor skipped, as for any empty draw
 
     rhi::DrawCall call = begin_call(d, s);
     const uint8_t* first = r.source.base + size_t(lo) * stride;
@@ -202,8 +210,8 @@ void record_immediate(Device& d) {
         return;
     }
     const std::vector<uint16_t> indices = primitive_indices(s.conversion, {}, n);
-    const uint32_t count = drawable_count(s.prim, indices.empty() ? n : uint32_t(indices.size()));
-    if (count == 0) return;
+    const uint32_t count = draw_count(s, indices, n);
+    if (count == 0) return;   // nothing to draw: neither executed nor skipped, as for any empty draw
 
     uint32_t sets[2];
     stage_tex_sets(sets);

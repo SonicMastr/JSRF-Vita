@@ -370,3 +370,37 @@ TEST_CASE("Swap logs the d3d: draws line every 600th presented frame, then count
     CHECK(detail::device().stats.executed == 0);
     CHECK(detail::device().stats.skipped[size_t(detail::SkipReason::Vsh)] == 0);
 }
+
+TEST_CASE("a converted primitive whose generated pattern is empty draws nothing and counts nothing") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorUvVertex quads[8] = {};
+    bind_stream(quads);
+    D3DDevice_SetVertexShader(0x142);
+    // A partial quad (3 vertices) has no whole quad: the NV2A draws nothing, so no triangle from v0..v2 (review of
+    // Task 7). Not a skip either: like any draw with nothing to draw, it counts as neither executed nor skipped.
+    D3DDevice_DrawVertices(8, 0, 3);
+    // The same through indices: {0, 0, 1} is 3 indices, which make no quad.
+    const uint16_t partial[3] = {0, 0, 1};
+    D3DDevice_DrawIndexedVertices(8, 3, partial);
+    // A fan needs 3 vertices.
+    D3DDevice_DrawVertices(7, 0, 2);
+    // Begin/End with 3 vertices of a quad list.
+    D3DDevice_SetVertexShader(0x1C4);
+    D3DDevice_Begin(8);
+    for (int i = 0; i < 3; ++i) D3DDevice_SetVertexData4f(-1, float(i), 0.0f, 0.5f, 1.0f);
+    D3DDevice_End();
+    CHECK(detail::frame().draws().empty());
+    const detail::DrawStats& s = detail::device().stats;
+    CHECK(s.executed == 0);
+    for (size_t i = 0; i < size_t(detail::SkipReason::kCount); ++i) CHECK(s.skipped[i] == 0);
+    // A whole quad plus a partial one still draws the whole quad only.
+    D3DDevice_SetVertexShader(0x142);
+    D3DDevice_DrawVertices(8, 0, 7);
+    CHECK(only_draw().count == 6);
+    // The frame stays valid rhi.
+    D3DDevice_Swap(0);
+    rhi::FrameList presented;
+    REQUIRE(f.frames.pop_wait(presented, 0));
+    CHECK(rhi::validate(presented).empty());
+}
