@@ -1,4 +1,5 @@
-// The D3D default state at CreateDevice and Reset (spec M3b-D7, §4.3; facts §5: what 0x001919C0 does).
+// The D3D default state at CreateDevice only, as Reset keeps the state (spec M3b-D7, §4.3; facts §5: what
+// 0x001919C0 does).
 #include <doctest/doctest.h>
 
 #include <cstring>

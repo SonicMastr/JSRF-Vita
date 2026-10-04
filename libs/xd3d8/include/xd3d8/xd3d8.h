@@ -19,7 +19,8 @@ constexpr DWORD kD3DGlobalsEnd = 0x0019E340;
 
 // The XDK's default-state tables in the XBE image (spec M3b-D7; facts §5), all in the D3D section: the 4x4 identity
 // matrix at 0x0019A170, the texture-stage byte table at 0x0019A5A0 (32 bytes) and the render-state dword table at
-// 0x0019A5C0 (89 dwords, states 57-145, ending at 0x0019A724). xd3d8 reads them at CreateDevice and Reset.
+// 0x0019A5C0 (89 dwords, states 57-145, ending at 0x0019A724). xd3d8 reads them at CreateDevice only: Reset keeps
+// the state (0x0018D040).
 constexpr DWORD kD3DTablesBase = 0x0019A170;
 constexpr DWORD kD3DTablesEnd = 0x0019A724;
 

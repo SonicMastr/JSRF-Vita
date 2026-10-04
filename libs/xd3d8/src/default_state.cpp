@@ -95,7 +95,7 @@ void attach_default_state_tables(const uint8_t* base) {
 }
 
 void load_default_state(Device& d) {
-    // FUN_00192090 (CreateDevice's init) calls SetRenderTarget(device+0x20DC, device+0x20E8), the back buffer and the
+    // FUN_00192090 (CreateDevice's init) calls SetRenderTarget(device+0x207C, device+0x2088), the back buffer and the
     // auto depth surface, just before 0x001919C0; its tail resets the viewport to the whole target (targets.cpp;
     // carry-over "initial viewport").
     D3DDevice_SetRenderTarget(d.back[0], d.depth);
