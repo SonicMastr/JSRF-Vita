@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 #include "rhi/rhi.h"
 
@@ -25,7 +26,12 @@ size_t FrameQueue::push(FrameList&& frame) {
     xplat_mutex_lock(lock_);
     size_t dropped_now = 0;
     if (frames_.size() >= capacity_) {
+        // The oldest frame is not drawn, but its texture commands must still reach the backend (plan ruling R4): they
+        // move to the front of the frame that now runs first, which is the pushed one when the queue holds only one.
+        FrameList oldest = std::move(frames_.front());
         frames_.pop_front();
+        FrameList& next = frames_.empty() ? frame : frames_.front();
+        next.absorb_resources(std::move(oldest));
         ++dropped_;
         dropped_now = 1;
     }

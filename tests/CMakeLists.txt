@@ -29,8 +29,13 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src
 target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp)
 target_link_libraries(jsrf_tests PRIVATE xapi)
 
-target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp)
+target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp
+  rhi/test_frame_commands.cpp rhi/test_validate_draws.cpp rhi/test_null_backend_textures.cpp rhi/test_probe.cpp
+  rhi/test_draw_types.cpp rhi/test_fixed_programs.cpp)
 target_link_libraries(jsrf_tests PRIVATE rhi)
+# rhi tests also reach the backend internals (libs/rhi/src): the fixed programs' blobs and key blocks, and (Task 3) the
+# SDL GPU mappings. Every such include is prefixed (sdlgpu/...), so it cannot pick up a same-named xd3d8 or xkrnl file.
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
 
 # xd3d8 tests look at internal state (libs/xd3d8/src) the way the kernel tests do.
 target_sources(jsrf_tests PRIVATE xd3d8/test_types.cpp xd3d8/test_vblank.cpp xd3d8/test_device.cpp

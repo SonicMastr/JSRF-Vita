@@ -16,6 +16,7 @@ You need your own copy of the game. No game data is included in, or ever committ
 - One of:
   - **Visual Studio 2022** with the *Desktop development with C++* workload (includes MSVC, MASM and CMake);
   - **Visual Studio 2026 Build Tools** with the C++ build tools.
+- **The Windows SDK**, which both Visual Studio options above include. Its `fxc.exe` compiles the renderer's HLSL programs at build time; build from the developer shell (`scripts/build.ps1` enters it) so CMake can find it.
 - **A GPU with Direct3D 12 or Vulkan support** (the host draws through SDL's GPU API; without one it refuses to start, exit code 1, and the log says `rhi: ...`).
 - **CMake 3.28+** and **Ninja**. Both come with Visual Studio; standalone installs work too.
 - **Python 3**. It runs `tools/validate_symbols.py` as part of the tests.

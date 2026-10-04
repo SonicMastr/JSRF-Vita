@@ -1,13 +1,18 @@
 #pragma once
-// rhi: the render interface (umbrella spec §9.1, D5), here the subset milestone M3a needs (spec M3a §4.2): a frame
-// is recorded as a FrameList on the game's thread, handed over through a FrameQueue, and executed by a Backend on
-// the render thread (spec M3a-D2). M3b adds textures, buffers, programs, state and draws to the same command set.
+// rhi: the render interface (umbrella spec §9.1, D5). A frame is recorded as a FrameList on the game's thread, handed
+// over through a FrameQueue, and executed by a Backend on the render thread (spec M3a-D2). M3a recorded passes and
+// clears; M3b adds textures, an arena for bulk data, clears inside a pass and self-describing draws (spec M3b §4.2,
+// plan ruling R1).
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+#include "rhi/draw_types.h"
 
 struct xplat_mutex;
 struct xplat_cond;
@@ -15,7 +20,8 @@ struct xplat_window;
 
 namespace rhi {
 
-// What a pass clears when it begins. rgba is linear 0..1; z is the depth clear value and s the stencil value.
+// What a clear writes. rgba is linear 0..1; z is the depth clear value and s the stencil value. A pass begins with
+// one (begin_pass); a Clear command inside a pass is another (spec M3b §4.2).
 struct ClearOp {
     bool color = false;
     float rgba[4] = {0, 0, 0, 1};
@@ -25,13 +31,26 @@ struct ClearOp {
     uint8_t s = 0;
 };
 
-// Where a pass draws. M3a only ever draws to the back buffer (the window's swapchain image).
+// Where a pass draws. M3a and M3b only ever draw to the back buffer.
 enum class Target : uint8_t { Backbuffer };
 
-enum class Command : uint8_t { BeginFrame, BeginPass, EndPass, Present };
+enum class Command : uint8_t { BeginFrame, BeginPass, EndPass, Present,
+                               CreateTexture, UpdateTexture, DestroyTexture, Clear, Draw };
+
+// The records of the texture commands.
+struct TextureCreate {
+    TextureId id = 0;
+    TextureDesc desc;
+};
+struct TextureUpdate {
+    TextureId id = 0;
+    uint32_t mip = 0;
+    ArenaRange data;              // the whole level, tightly packed (texture_level_size)
+};
 
 // One frame's commands, in order. Arguments live in side vectors so the command list itself stays a flat sequence:
-// the i-th BeginPass uses the i-th pass record.
+// the i-th command of a kind uses the i-th record of that kind (the i-th BeginPass the i-th pass, the i-th Draw
+// draws()[i], and so on).
 class FrameList {
 public:
     void begin_frame(uint64_t frame_number);
@@ -39,11 +58,29 @@ public:
     void end_pass();
     void present();
 
+    // Copies `size` bytes into the arena, starting at a 4-byte boundary, and returns where they went. size 0 records
+    // nothing and returns an empty range.
+    ArenaRange append(const void* bytes, size_t size);
+    void create_texture(TextureId id, const TextureDesc& desc);
+    void update_texture(TextureId id, uint32_t mip, ArenaRange data);   // one whole mip level, tightly packed
+    void destroy_texture(TextureId id);
+    void clear(const ClearOp& op);                                     // inside a pass
+    void draw(const DrawCall& call);                                   // inside a pass
+    // Plan ruling R4: the texture commands of a frame the FrameQueue dropped, with the arena bytes their updates use,
+    // move to the front of this frame (right after its BeginFrame), in their order. Its other commands are discarded.
+    void absorb_resources(FrameList&& dropped);
+
     const std::vector<Command>& commands() const { return commands_; }
     size_t pass_count() const { return passes_.size(); }
     Target pass_target(size_t pass) const { return passes_.at(pass).target; }
     const ClearOp& pass_clear(size_t pass) const { return passes_.at(pass).clear; }
     uint64_t frame_number() const { return frame_number_; }
+    const std::vector<uint8_t>& arena() const { return arena_; }
+    const std::vector<TextureCreate>& texture_creates() const { return texture_creates_; }
+    const std::vector<TextureUpdate>& texture_updates() const { return texture_updates_; }
+    const std::vector<TextureId>& texture_destroys() const { return texture_destroys_; }
+    const std::vector<ClearOp>& clears() const { return clears_; }
+    const std::vector<DrawCall>& draws() const { return draws_; }
 
 private:
     struct Pass {
@@ -53,10 +90,25 @@ private:
     std::vector<Command> commands_;
     std::vector<Pass> passes_;
     uint64_t frame_number_ = 0;
+    std::vector<uint8_t> arena_;
+    std::vector<TextureCreate> texture_creates_;
+    std::vector<TextureUpdate> texture_updates_;
+    std::vector<TextureId> texture_destroys_;
+    std::vector<ClearOp> clears_;
+    std::vector<DrawCall> draws_;
 };
 
-// The ordering rules every backend relies on: BeginFrame exactly once and first; passes neither nested nor left
-// open; exactly one Present, and nothing after it. Returns "" for a valid frame, otherwise the first broken rule.
+// The rules every backend relies on, checked within one frame. Returns "" for a valid frame, otherwise the first
+// broken rule:
+// - ordering: BeginFrame exactly once and first; passes neither nested nor left open; Clear and Draw only inside a
+//   pass; exactly one Present, and nothing after it;
+// - textures: ids are nonzero; a CreateTexture has a nonzero size and mip count; an UpdateTexture has data inside the
+//   arena;
+// - draws: a layout of at most 6 attributes, each inside the stride, no slot twice; vertices (and indices) inside the
+//   arena; an index range of whole 16-bit values; first + count inside the indices or vertices; every index inside the
+//   vertices; a count that fits the primitive (TriangleList a multiple of 3, TriangleStrip >= 3, LineList even,
+//   LineStrip >= 2, PointList >= 1); a texture bound in every slot the program reads (program_reads_texture).
+// What needs earlier frames (does a texture exist, does an update fit its level) is the backends' check at execute.
 std::string validate(const FrameList& frame);
 
 class Backend {
@@ -64,16 +116,29 @@ public:
     virtual ~Backend() = default;
     // Validates `frame`, then runs it. False (with `err` set) if it is invalid or the device failed.
     virtual bool execute(const FrameList& frame, std::string& err) = 0;
-    // "null", or the GPU driver's name ("direct3d12", "vulkan") for the SDL GPU backend.
+    // "null", or the GPU driver's name ("direct3d12") for the SDL GPU backend.
     virtual const char* name() const = 0;
 };
+
+namespace detail {
+// The textures a backend holds across frames (libs/rhi/src/texture_table.h has the checks that use it).
+struct TextureTable {
+    std::unordered_map<TextureId, TextureDesc> alive;
+    std::unordered_set<TextureId> destroyed;   // ids are never reused, so an id that comes back is a recorder bug
+};
+}  // namespace detail
 
 // What the null backend has seen, for tests.
 struct NullBackendStats {
     uint64_t frames = 0;
     uint64_t passes = 0;
-    ClearOp last_clear;
+    ClearOp last_clear;                 // the last pass's begin clear in the most recent frame
     std::vector<Command> last_commands;
+    uint64_t draws = 0;                 // totals over every frame
+    uint64_t clears = 0;                // Clear commands (not pass begins)
+    uint64_t textures_alive = 0;        // created and not yet destroyed, after the most recent frame
+    uint64_t texture_uploads = 0;       // UpdateTexture commands
+    std::vector<DrawCall> last_draws;   // the most recent frame's draws
 };
 
 class NullBackend : public Backend {
@@ -84,6 +149,7 @@ public:
 
 private:
     NullBackendStats stats_;
+    detail::TextureTable textures_;
 };
 
 std::unique_ptr<NullBackend> create_null_backend();
@@ -93,9 +159,25 @@ std::unique_ptr<NullBackend> create_null_backend();
 // when no GPU device can be created (no Direct3D 12 or Vulkan driver: risk M3a-R3) or the window cannot be claimed.
 std::unique_ptr<Backend> create_sdlgpu_backend(xplat_window* window, std::string& err);
 
+// Frame probe statistics (spec M3b §4.7, M3b-D10), a pure function: how many pixels of an RGBA8 image differ from the
+// clear colour, and how many distinct colours it has. Only R, G and B are compared and counted: the window shows no
+// alpha. The clear colour is rounded to bytes the way the GPU stores it.
+struct ProbeResult {
+    double differs_percent;
+    uint32_t colours;
+};
+ProbeResult probe_image(const uint8_t* rgba, uint32_t width, uint32_t height, const float clear_rgba[4]);
+// "probe frame <n>: <p>% differs from clear <rrggbb>, <k> colours", p with one decimal, rrggbb the clear colour's
+// bytes in lowercase hex.
+std::string format_probe_line(uint64_t frame, const ProbeResult& r, const float clear_rgba[4]);
+// The frame's last colour clear, from a pass begin or a Clear command, in command order (spec M3b §4.7). Opaque black
+// when the frame clears no colour.
+void last_color_clear(const FrameList& frame, float rgba[4]);
+
 // A bounded hand-off from one producer (the game's D3D thread) to one consumer (the render thread). Pushing never
 // blocks the game: when the queue is full the oldest pending frame is dropped, because the newest frame is the one
-// worth showing (spec M3a §4.3, Swap). Thread-safe.
+// worth showing (spec M3a §4.3, Swap); the dropped frame's texture commands move into the next frame (plan ruling
+// R4). Thread-safe.
 class FrameQueue {
 public:
     explicit FrameQueue(size_t capacity = 2);
