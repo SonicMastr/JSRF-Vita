@@ -71,6 +71,64 @@ TEST_CASE("the pipeline key ignores the stencil reference and the program key, b
     CHECK_FALSE(pipeline_key(a) == pipeline_key(b));
 }
 
+TEST_CASE("canonical_pipeline_state resets what a disabled blend, stencil, depth test or cull cannot use") {
+    rhi::PipelineState s;
+    s.blend_enable = false;
+    s.src = rhi::BlendFactor::SrcAlpha;
+    s.dst = rhi::BlendFactor::OneMinusSrcAlpha;
+    s.blend_op = rhi::BlendOp::Max;
+    s.stencil.enable = false;
+    s.stencil.func = rhi::CompareFunc::LessEqual;
+    s.stencil.ref = 1;
+    s.stencil.read_mask = 0x0F;
+    s.stencil.write_mask = 0xF0;
+    s.stencil.fail = rhi::StencilOp::Zero;
+    s.stencil.depth_fail = rhi::StencilOp::Invert;
+    s.stencil.pass = rhi::StencilOp::IncrementClamp;
+    s.depth_enable = false;
+    s.depth_func = rhi::CompareFunc::GreaterEqual;
+    s.depth_write = true;
+    s.cull = rhi::CullMode::None;
+    s.front_face = rhi::FrontFace::CounterClockwise;
+    s.color_write_mask = 0x7;   // always used: kept
+
+    const rhi::PipelineState c = canonical_pipeline_state(s);
+    rhi::PipelineState expected;   // the defaults are the canonical don't-care values
+    expected.depth_write = false;  // no depth test, so no depth writes either (PipelineCache::create)
+    expected.color_write_mask = 0x7;
+    CHECK(c == expected);
+}
+
+TEST_CASE("canonical_pipeline_state keeps every field an enabled stage uses") {
+    rhi::PipelineState s;
+    s.blend_enable = true;
+    s.src = rhi::BlendFactor::Zero;
+    s.dst = rhi::BlendFactor::One;
+    s.blend_op = rhi::BlendOp::Subtract;
+    s.stencil.enable = true;
+    s.stencil.func = rhi::CompareFunc::LessEqual;
+    s.stencil.read_mask = 0x0F;
+    s.stencil.write_mask = 0xF0;
+    s.stencil.fail = rhi::StencilOp::Zero;
+    s.stencil.depth_fail = rhi::StencilOp::Invert;
+    s.stencil.pass = rhi::StencilOp::IncrementClamp;
+    s.depth_enable = true;
+    s.depth_func = rhi::CompareFunc::GreaterEqual;
+    s.depth_write = false;
+    s.cull = rhi::CullMode::Back;
+    s.front_face = rhi::FrontFace::CounterClockwise;
+    CHECK(canonical_pipeline_state(s) == s);
+}
+
+TEST_CASE("draws whose states differ only in don't-care fields share a pipeline key") {
+    rhi::DrawCall a;
+    a.pipeline.blend_enable = false;
+    a.pipeline.src = rhi::BlendFactor::SrcAlpha;   // left over from an earlier blended draw
+    rhi::DrawCall b;
+    b.pipeline.blend_enable = false;
+    CHECK(pipeline_key(a) == pipeline_key(b));
+}
+
 TEST_CASE("sampler_info limits a sampler without mipmaps to level 0") {
     rhi::Sampler s;
     s.min = s.mag = rhi::Filter::Linear;

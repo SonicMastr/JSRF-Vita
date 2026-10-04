@@ -18,8 +18,17 @@ constexpr uint32_t kVertexBufferSlot = 0;
 constexpr uint32_t kDefaultsBufferSlot = 1;
 constexpr uint32_t kDefaultsStride = 6 * 16;   // one float4 per AttribSlot
 
+// `state` with every field the GPU cannot use reset to its default, so equivalent states share one pipeline (each
+// pipeline is a Direct3D 12 PSO, created on the render thread at first use; facts §10.1):
+// - blending off: the blend factors and op;
+// - stencil off: the whole stencil state (Direct3D 12 neither tests nor writes the stencil then);
+// - depth test off: the depth function, and depth writes (PipelineCache::create writes depth only with the test on);
+// - no culling: the front face.
+// The stencil reference is always reset: it is set per draw.
+PipelineState canonical_pipeline_state(const PipelineState& state);
+
 struct PipelineKey {
-    PipelineState state;   // with stencil.ref set to 0
+    PipelineState state;   // canonical_pipeline_state of the draw's state
     VertexLayout layout;
     Prim prim = Prim::TriangleList;
 };

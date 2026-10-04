@@ -8,10 +8,26 @@ bool operator==(const PipelineKey& a, const PipelineKey& b) {
     return a.state == b.state && a.layout == b.layout && a.prim == b.prim;
 }
 
+PipelineState canonical_pipeline_state(const PipelineState& state) {
+    const PipelineState defaults;
+    PipelineState c = state;
+    if (!c.blend_enable) {
+        c.src = defaults.src;
+        c.dst = defaults.dst;
+        c.blend_op = defaults.blend_op;
+    }
+    if (!c.stencil.enable) c.stencil = defaults.stencil;
+    c.stencil.ref = 0;
+    if (!c.depth_enable) {
+        c.depth_func = defaults.depth_func;
+        c.depth_write = false;
+    }
+    if (c.cull == CullMode::None) c.front_face = defaults.front_face;
+    return c;
+}
+
 PipelineKey pipeline_key(const DrawCall& draw) {
-    PipelineKey key{draw.pipeline, draw.layout, draw.prim};
-    key.state.stencil.ref = 0;
-    return key;
+    return PipelineKey{canonical_pipeline_state(draw.pipeline), draw.layout, draw.prim};
 }
 
 VertexInput vertex_input(const VertexLayout& layout) {
