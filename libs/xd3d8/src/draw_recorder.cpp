@@ -10,8 +10,10 @@
 #include "fixed_function.h"
 #include "frame_builder.h"
 #include "render_states.h"
+#include "shaders.h"
 #include "texture_cache.h"
 #include "vertex_path.h"
+#include "vertex_program.h"
 
 namespace xd3d8::detail {
 namespace {
@@ -24,6 +26,7 @@ constexpr uint64_t kMaxIndexableVertices = 65536;
 // What a draw settles before it reads any vertex.
 struct DrawSetup {
     FvfInfo fvf;
+    const VertexShaderRecord* program = nullptr;   // a vertex-program draw (spec M3b §4.5); null for an FVF draw
     rhi::Prim prim = rhi::Prim::TriangleList;
     PrimConversion conversion = PrimConversion::Direct;
     rhi::PipelineState pipeline;
@@ -42,11 +45,15 @@ void skip_range(Device& d) {
 // fvf_info or by pipeline_state).
 bool prepare(Device& d, DWORD primitive, DrawSetup& s) {
     if (d.state.vertex_shader & kVertexShaderHandleBit) {
-        xkrnl::warn_once("draw", 0, "a vertex-program draw; skipped until the vertex-program path (reason vsh)");
-        skip(d, SkipReason::Vsh);
-        return false;
-    }
-    if (!fvf_info(d.state.vertex_shader, s.fvf)) {
+        // A vertex program (spec M3b §4.5). vertex_shader() warns once itself about a handle xd3d8 never issued. The
+        // FvfInfo stays empty (stride 0), so record_draw's range check uses the stream stride alone.
+        s.program = vertex_shader(d.state.vertex_shader);
+        if (!s.program) {
+            xkrnl::warn_once("draw", 0, "a vertex-program draw whose handle xd3d8 did not issue; skipped (reason vsh)");
+            skip(d, SkipReason::Vsh);
+            return false;
+        }
+    } else if (!fvf_info(d.state.vertex_shader, s.fvf)) {
         skip(d, SkipReason::Fvf);
         return false;
     }
@@ -172,7 +179,15 @@ void record_draw(Device& d, const DrawRequest& r) {
 
     rhi::DrawCall call = begin_call(d, s);
     const uint8_t* first = r.source.base + size_t(lo) * stride;
-    if (s.fvf.xyzrhw) {
+    if (s.program) {
+        // Spec M3b §4.5: the program runs on the CPU over the used range, already bounds-checked above; the result is
+        // pre-transformed (rulings R5, R7). Nothing is recorded before it succeeds, so a skip leaves the frame as it was.
+        SkipReason reason = SkipReason::Vsh;
+        if (!record_program_vertices(d, *s.program, first, stride, uint32_t(vertex_count), frame(), call, reason)) {
+            skip(d, reason);
+            return;
+        }
+    } else if (s.fvf.xyzrhw) {
         uint32_t sets[2];
         stage_tex_sets(sets);
         const float width = float(d.params.BackBufferWidth), height = float(d.params.BackBufferHeight);
@@ -196,6 +211,12 @@ void record_draw(Device& d, const DrawRequest& r) {
 void record_immediate(Device& d) {
     DrawSetup s;
     if (!prepare(d, d.immediate.primitive, s)) return;
+    if (s.program) {
+        xkrnl::warn_once("D3DDevice_End", d.state.vertex_shader,
+                         "Begin/End with a vertex program is not drawn (the game uses FVF 0x1C4 only); skipped (reason vsh)");
+        skip(d, SkipReason::Vsh);
+        return;
+    }
     if (!s.fvf.xyzrhw) {
         xkrnl::warn_once("D3DDevice_End", d.state.vertex_shader,
                          "Begin/End with a non-XYZRHW FVF is not drawn (the game uses 0x1C4 only); skipped (reason fvf)");

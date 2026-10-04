@@ -33,9 +33,12 @@
 #include <xkrnl/functions.h>
 #include <xkrnl/log.h>
 
+#include <xshader/xshader.h>
+
 #include <cstring>
 #include <new>
 #include <set>
+#include <string>
 
 #include "device.h"
 #include "guest_ptr.h"
@@ -166,8 +169,25 @@ HRESULT XBOXAPI D3DDevice_CreateVertexShader(const DWORD* pDeclaration, const DW
                                              DWORD Usage) {
     auto* rec = detail::new_in_pool<detail::VertexShaderRecord>();
     if (!rec) return kOutOfMemory;
-    if (pDeclaration) rec->declaration.assign(pDeclaration, pDeclaration + detail::declaration_dwords(pDeclaration));
-    if (pFunction) rec->microcode.assign(pFunction, pFunction + detail::program_dwords(pFunction));
+    if (pDeclaration) {
+        rec->declaration.assign(pDeclaration, pDeclaration + detail::declaration_dwords(pDeclaration));
+        DWORD bad_token = 0;
+        rec->inputs_ok = detail::parse_declaration(rec->declaration, rec->inputs, bad_token);
+        if (!rec->inputs_ok)
+            xkrnl::warn_once("D3DDevice_CreateVertexShader", bad_token,
+                             "a declaration token xd3d8 cannot read (it reads stream 0 with FLOAT1-4 and PBYTE4); draws "
+                             "with this shader are skipped (decl)");
+    }
+    if (pFunction) {
+        rec->microcode.assign(pFunction, pFunction + detail::program_dwords(pFunction));
+        // Spec M3b §4.5: decoded once here, kept in the record, interpreted at each draw.
+        std::string err;
+        rec->decoded = xshader::decode(rec->microcode.data(), rec->microcode.size(), rec->program, err);
+        if (!rec->decoded) {
+            const std::string what = "vertex program not decoded (" + err + "); draws with this shader are skipped (vsh)";
+            xkrnl::warn_once("D3DDevice_CreateVertexShader", rec->microcode[0], what.c_str());
+        }
+    }
     rec->usage = Usage;
     const DWORD handle = detail::guest_address(rec) | detail::kVertexShaderTag;   // bit 0: a shader, not an FVF code
     detail::g_vertex_handles.insert(handle);

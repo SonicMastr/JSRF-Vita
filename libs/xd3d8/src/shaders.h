@@ -1,9 +1,12 @@
 #pragma once
-// Shader records behind the handles the game holds (spec M3a §4.3; notes §D). M3a only stores the programs; M3b
-// translates them (umbrella spec §9.3).
+// Shader records behind the handles the game holds (spec M3a §4.3; notes §D). A vertex shader's program is decoded and
+// its declaration parsed at creation (spec M3b §4.5); pixel shaders are stored as the combiner definition.
+#include <xshader/xshader.h>
+
 #include <cstdint>
 #include <vector>
 
+#include "declaration.h"
 #include "xd3d8/d3d_types.h"
 
 namespace xd3d8::detail {
@@ -12,6 +15,12 @@ struct VertexShaderRecord {
     std::vector<DWORD> declaration;   // D3DVSD tokens up to and including D3DVSD_END (0xFFFFFFFF)
     std::vector<DWORD> microcode;     // the XVS program, header included
     DWORD usage = 0;
+    // Decoded once, at CreateVertexShader (spec M3b §4.5 "Decoder"). decoded = false: draws skip with "vsh".
+    xshader::Program program;
+    bool decoded = false;
+    // The declaration's stream-0 registers. inputs_ok = false: draws skip with "decl".
+    ShaderInputs inputs;
+    bool inputs_ok = false;
 };
 
 struct PixelShaderRecord {
