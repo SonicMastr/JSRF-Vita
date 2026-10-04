@@ -85,7 +85,7 @@ microcode dumps were deleted after inspection; no game data is kept.
 
 * 154 programmable vertex shaders are created at boot (frame 0, wrapper 0x0014E28A; the survey said 153 + 1). Every
   header is type **0x2078** ("xvs", none of type 0x7378 screen-space). 10-73 instructions each.
-* Only **18 distinct** shaders are used up to frame 2827, all in the title scene (vs88, vs67, vs76, vs144, vs57, vs15,
+* Only **18 distinct** shaders (the list names 17; the M3b facts note found 19 used to frame 12300, adding vs45 and vs91) are used up to frame 2827, all in the title scene (vs88, vs67, vs76, vs144, vs57, vs15,
   vs30, vs14, vs2, vs21, vs64, vs130, vs32, vs132, vs6, vs127, vs148; ids are creation order). Logos use none.
 * Declarations: one stream, five layouts only:
   `v0=FLOAT3 v1=FLOAT3 v2=FLOAT2` (32 B: vs144, vs148);

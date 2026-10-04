@@ -1,7 +1,7 @@
 # M3b: First Pixels — Design
 
 - **Date:** 2026-10-03
-- **Status:** Design approved; plan to follow.
+- **Status:** Implemented (plan `docs/superpowers/plans/2026-10-04-m3b-first-pixels.md`; facts `docs/superpowers/notes/2026-10-04-m3b-facts.md`; hand check `docs/superpowers/notes/2026-10-04-m3b-hand-check.md`).
 - **Parent spec:** `docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md` (the umbrella design), milestone M3 "First pixels" (§11). M3 is split in two (M3a-D1):
   - **M3a** (`2026-10-02-m3a-frames-on-screen-design.md`, implemented): the game runs to its title screen, and its draws are accepted as no-ops;
   - **M3b** (this spec): the draws are real, so the boot logos, the warning screen and the title screen are visible. Shading may be wrong.
@@ -9,7 +9,7 @@
 - **Evidence:**
   - The render survey `docs/superpowers/notes/2026-10-03-m3b-render-survey.md` comes from a runtime census of every xd3d8 call over 70 s, plus read-only Ghidra checks. "Survey §n" below refers to it.
   - Open items carried from M3a: `docs/superpowers/notes/2026-10-03-m3a-carry-overs.md`.
-  - The facts this design first left open were settled by the plan's first task, in Ghidra and at run time: `docs/superpowers/notes/2026-10-04-m3b-facts.md` ("facts §n" below). This text includes the amendments that note lists, and the M3b plan's rulings R1–R7 where they refine the design.
+  - The facts this design first left open were settled by the plan's first task, in Ghidra and at run time: `docs/superpowers/notes/2026-10-04-m3b-facts.md` ("facts §n" below). This text includes the amendments that note lists, and the M3b plan's rulings R1–R8 where they refine the design.
 
 ---
 
@@ -55,7 +55,7 @@ Exactness of shading is M5's goal, not M3b's.
 | # | Decision | Rationale |
 |---|---|---|
 | M3b-D1 | **M3b delivers the whole title screen, with approximate shading:** logos, warning, the city, the characters and the 3D title logo. | Umbrella M3 exit: "boot logos and title screen render (shading may be wrong)". Fixed function alone would leave out the title logo and the characters, which are 41% of title draws (survey §2.2). User decision. |
-| M3b-D2 | **Hybrid vertex processing.** Fixed-function draws are transformed on the GPU by one precompiled, uniform-driven vertex shader. NV2A vertex programs run in a CPU interpreter (`libs/xshader`) that outputs clip-space vertices. | Fixed function covers 59% of title draws, including the 187k-index city; the GPU does that cheaply. Only about 25k vertices a frame need interpreting. The interpreter is the reference interpreter umbrella §10 asks for, so M5's GPU translator can be checked against it. No runtime shader compiler is needed yet. User decision. |
+| M3b-D2 | **Hybrid vertex processing.** Fixed-function draws are transformed on the GPU by one precompiled, uniform-driven vertex shader. NV2A vertex programs run in a CPU interpreter (`libs/xshader`) that outputs NV2A window coordinates (oPos, plus a clip-space w), which `xd3d8` maps to clip space (§4.5). | Fixed function covers 59% of title draws, including the 187k-index city; the GPU does that cheaply. Only about 25k vertices a frame need interpreting. The interpreter is the reference interpreter umbrella §10 asks for, so M5's GPU translator can be checked against it. No runtime shader compiler is needed yet. User decision. |
 | M3b-D3 | **Fixed, precompiled GPU programs.** A small HLSL program family in `libs/rhi`, compiled at build time by the Windows SDK's `fxc` to DXBC SM 5.1 and embedded in the binary. The SDL GPU device is created for DXBC only, which selects Direct3D 12. | SDL3's D3D12 backend accepts DXBC SM 5.1 (`SDL_GPU_SHADERFORMAT_DXBC`). `fxc` ships with every installed Windows SDK. No new dependency; no binaries committed. Vulkan waits for a SPIR-V path (M5). |
 | M3b-D4 | **`rhi` becomes the umbrella §9.1 command set, still recorded.** FrameList commands are values; each draw is one self-describing record that carries its state and its uniform blocks (plan rulings R1, R6). Per-frame bulk data (vertices, indices, texture uploads) lives in an arena owned by the FrameList. | M3a-D2's recorded design stays: the main thread never touches guest memory, and the recorded stream is the trace format umbrella §10 wants. |
 | M3b-D5 | **Vertex and index data are copied per draw into the frame arena**, not mirrored as GPU buffers. | The game re-locks dynamic buffers every frame and never calls Unlock (survey §7), so a per-draw copy is always correct with no dirty tracking. It also rebases base-vertex draws, which `rhi` does not support. At about 0.5 MB of indices plus vertices per frame, the cost is acceptable. |
@@ -63,7 +63,7 @@ Exactness of shading is M5's goal, not M3b's.
 | M3b-D7 | **Load the D3D default state at CreateDevice** from the XDK's own tables in the mapped XBE. | xd3d8 skips the original default-state setup, so every state the game never sets reads 0, including COLORWRITEENABLE (survey §4). The tables are read at run time, so no game data is copied into source. |
 | M3b-D8 | **Pixel shaders are approximated.** A pixel-shader handle maps to "stage 0 = TEXTURE × DIFFUSE"; fixed-function stages map to a small pixel key with at most two active stages. | Only PS 1 and PS 4 are used (21 character draws a frame), and texture × diffuse draws them recognisably (survey §5). Register combiners are M5. |
 | M3b-D9 | **Skips are counted and logged, never silent.** A draw the design cannot render is skipped with a reason counter, plus `warn_once` for its cause, and reported every 600 frames. A texture in an unsupported format is bound as opaque magenta. | A gap must be visible in the log and on screen. M2-D7 and M3a-D8's warning rule applies. |
-| M3b-D10 | **A frame probe for automated checks.** `--probe-frames` reads back the presented image at chosen frames and logs simple statistics; `--probe-dir` also saves them as BMP files to a folder the user names. | Criteria 1 and 2 need an automated check that frames are not just the clear colour. Saved images stay in the user's folder: they show game art and must never be committed. |
+| M3b-D10 | **A frame probe for automated checks.** `--probe-frames` reads back the frame's offscreen back buffer (plan ruling R2) at chosen frames and logs simple statistics; `--probe-dir` also saves them as BMP files to a folder the user names. | Criteria 1 and 2 need an automated check that frames are not just the clear colour. Saved images stay in the user's folder: they show game art and must never be committed. |
 
 ## 3. What the game draws (survey facts)
 
@@ -88,7 +88,7 @@ Summary of the survey; the note has the evidence.
   - camera-space-normal texgen with texture matrices on about 42 draws a frame;
   - fog is never enabled.
 - **Title, programmable** (survey §3; facts §3, §8):
-  - 19 of the 154 created vertex shaders are used to frame 12300: the 17 the survey lists plus vs45 and vs91 (ids are 1-based creation order). They use five declaration layouts (FLOAT1–3 and PBYTE4);
+  - 19 of the 154 created vertex shaders are used to frame 12300: the 17 the survey lists (its text says "18 distinct" but names 17) plus vs45 and vs91 (ids are 1-based creation order). They use five declaration layouts (FLOAT1–3 and PBYTE4);
   - 11 MAC ops (`mov`, `mul`, `add`, `mad`, `dp3`, `dp4`, `min`, `max`, `slt`, `sge`, `arl`) and 3 ILU ops (`mov`, `rcc`, `rsq`), dual issue and `a0`-relative bone palettes;
   - constants c0–c94; c0 is always (1024, 1, 0, 0.5), which scales the PBYTE4 bone index before `arl`;
   - every shader ends with the XDK viewport fix-up through `c[-38]` and `c[-37]`.
@@ -193,7 +193,7 @@ The `sdlgpu` backend:
 
 The tables are read from the mapped XBE at run time. Render-state numbers are this binary's (facts §5 table); Cxbx's `X_D3DRS_*` numbering differs and is not used.
 
-**Snapshot at each draw.** At each `Draw*`, `End`, and before a `Clear`, xd3d8 builds the `rhi` state from what the game reads back: `D3D_g_RenderState`, the texture-stage shadows, the device transforms, the viewport and the bound textures.
+**Snapshot at each draw.** At each `Draw*` and `End`, xd3d8 builds the `rhi` state from what the game reads back: `D3D_g_RenderState`, the texture-stage shadows, the device transforms, the viewport and the bound textures.
 - **Pipeline state:**
   - blend: ALPHABLENDENABLE, SRCBLEND, DESTBLEND, BLENDOP;
   - COLORWRITEENABLE;
@@ -207,7 +207,8 @@ The tables are read from the mapped XBE at run time. Render-state numbers are th
   - stages run until COLOROP is DISABLE (1). No stage is ever DISABLE in this game (facts §8): it sets stages 1–3 to MODULATE(TEXTURE, CURRENT), so the next rule is what ends its chains;
   - an operation whose used arguments name TEXTURE with no texture bound passes CURRENT through (0x00197EF0, 0x00197F90). This is per operation, not per stage: 0x00197F90 runs a stage's colour op and its alpha op separately and tests each op's own result for the missing-texture marker (0x0019835E-0x00198388), so the other op of the stage still computes;
   - stages whose two operations both pass through are dropped. After this, every fixed-function draw to frame 12300 has at most stages 0 and 1 active;
-  - more than two active stages → `warn_once`, and stages 3–4 are dropped;
+  - more than two active stages → `warn_once`, and D3D stages 2–3 are dropped (stage numbers are the game's, 0-based);
+  - **Stage numbers are kept (plan ruling R8).** `ProgramKey::stages[n]`, `TextureBinding` n, `tex_source[n]` and `tex_matrix[n]` all describe D3D stage n, and nothing is compacted, so there is no remapping table between stages, texture slots and coordinate sets. A pass-through stage 0 becomes SELECTARG1(DIFFUSE) and a pass-through stage 1 becomes Disable. For pre-transformed draws the CPU writes stage n's coordinates into `uv0`/`uv1` and keys `tex_source = {UV0, UV1}`. After the pass-through rule only stages 0 and 1 are ever active in this game (facts §8), so this is exactly "at most two active stages";
   - CURRENT on stage 0 means DIFFUSE (0x00197EF0).
 
   Ops, in the Xbox D3DTOP numbering (facts §7): SELECTARG1 2, SELECTARG2 3, MODULATE 4 and BLENDTEXTUREALPHA 14. Arguments (D3DTA): DIFFUSE 0, CURRENT 1 and TEXTURE 2. Colour and alpha ops are keyed separately. An unsupported op or argument → `warn_once`, and that stage is treated as MODULATE.
@@ -229,9 +230,9 @@ Formats:
 **Vertex path.**
 - **Inputs.** Each draw copies only the range it reads (from the minimum to the maximum index for indexed draws) out of guest memory into the arena. Base vertex is applied during the copy.
 - **Fixed-function draws:**
-  - The FVF decodes as the XDK's parser does (0x0018FA90; bit layout in facts §6) to an `rhi::VertexLayout`: position, normal, diffuse, specular, up to 2 UV sets. The position is XYZ, or XYZB1–B4, whose 1–4 float blend weights follow it and stay out of the layout while VERTEXBLEND is 0. FLOAT1–4 map to f32; D3DCOLOR maps to u8n×4 in BGRA order, which the shader swizzles.
+  - The FVF decodes as the XDK's parser does (0x0018FA90; bit layout in facts §6) to an `rhi::VertexLayout`: position, normal, diffuse, specular, up to 2 UV sets. The position is XYZ, or XYZB1–B5 (position bits 0x002 and 0x006–0x00E; 0x00E is XYZB5), whose 1–5 float blend weights follow it and stay out of the layout while VERTEXBLEND is 0. FLOAT1–4 map to f32; D3DCOLOR maps to u8n×4 in BGRA order, which the shader swizzles.
   - A missing DIFFUSE reads opaque white.
-  - Bits `0x001`, `0x020` and `0x1000` are ignored, as the XDK's parser ignores them: `0x1000` is not an Xbox FVF bit, and FVF `0x1118` is XYZB2 | NORMAL | TEX1, 40 bytes (facts §6). An FVF the parser cannot read (no position, more than 4 UV sets, or bits that are not FVF bits) → `warn_once`, and the draw is skipped with reason "fvf". UV sets past the second count in the stride only; a stage that names one reads set 0, with a `warn_once`.
+  - Bits `0x001`, `0x020` and `0x1000` are ignored, as the XDK's parser ignores them: `0x1000` is not an Xbox FVF bit, and FVF `0x1118` is XYZB2 | NORMAL | TEX1, 40 bytes (facts §6). An FVF the parser cannot read (no position, more than 4 UV sets, or any of the rejected bits 0xE000, which are not Xbox FVF bits) → `warn_once`, and the draw is skipped with reason "fvf". UV sets past the second count in the stride only; a stage that names one reads set 0, with a `warn_once`.
 - **Pre-transformed draws: XYZRHW and vertex programs (plan ruling R7).** The XDK draws XYZRHW vertices with a built-in pass-through vertex program (0x0019A3C8; facts §1), so both kinds of draw reach the NV2A as hardware window coordinates. The CPU maps those to clip space as xemu does, and the draw uses a full-surface viewport `{0, 0, W, H, 0, 1}`, where W × H is the back buffer, 640 × 480:
   - `ndc.x = 2·x_hw/W − 1`, `ndc.y = 1 − 2·y_hw/H`, `depth = z_hw / zscale`, and `clip = (ndc.x·w, ndc.y·w, depth·w, w)`. zscale is the depth buffer's: 16777215 for D24S8, 65535 for D16 (FUN_00192D90; facts §1).
   - x_hw and y_hw are first truncated to 1/16 pixel, as the NV2A's subpixel grid does (xemu `roundScreenCoords`; facts §2). A vertex at an integer D3D coordinate then lands exactly on a pixel centre: D3D12's pixel centres are at +0.5, like the NV2A's.
@@ -329,7 +330,7 @@ Uniform blocks carry the matrices, the light, the material, the ambient colours 
 ### 5.1 Unit tests
 
 - **`xgraphics`:** Morton unswizzle of known patterns at sizes 1×1–1024×1024, including non-square sizes; A8R8G8B8 and X1R5G5B5 expansion.
-- **`rhi`:** `validate()` rules for the new commands; the `null` backend's recorded draws, state and textures; arena bounds; on a real device (skipped without Direct3D 12): stencil masking with ZERO/ONE blending and a mid-frame depth-stencil clear, read back through the frame probe.
+- **`rhi`:** `validate()` rules for the new commands; the `null` backend's recorded draws, state and textures; arena bounds; on a real device (skipped without Direct3D 12): stencil masking with ZERO/ONE blending, and a mid-frame depth-stencil clear that keeps the colour already drawn and resets the stencil (the depth reset is not read back), read back through the frame probe.
 - **`xd3d8`:**
   - the default state after CreateDevice, checked against the tables;
   - state → PipelineState mapping for every value observed in the survey;
@@ -376,7 +377,7 @@ The M3a integration test (`tests/integration/test_boot.cpp`) gets longer runs th
 | M3b-R1 | The CPU interpreter is too slow in the debug build to hold 59.94 Hz at the title (about 29k vertices a frame, 10–73 instructions each). | **Mitigated** (§4.5 "Cost", facts §10). The first interpreter held 22–24 fps on both presets. Now: `xshader` is compiled optimised in every configuration; only the copied vertex range is interpreted; a batch interpreter (`prepare` + `run_batch`, 32-vertex blocks) replaces per-vertex decoding; results go straight into the frame arena; a worker pool shares each draw's vertices. Criterion 3 stays measured on `win-x86-debug`. |
 | M3b-R2 | The game writes texture memory without a Lock after frame 2827, which the survey did not see. | **Retired to frame 12300** (facts §8): a census hashing every bound texture every 300 frames found no change without a Lock (0 of 155 textures). The debug-only check is dropped. The umbrella's write-watch remains the fix if a later scene needs one. |
 | M3b-R3 | Unobserved features appear later in the title demo: render-to-texture (a LIN_R5G6B5 texture and a LIN_D24S8 surface are prepared at frame 0), other shaders, other formats. | **Retired to frame 12300** (facts §8): no render-to-texture, CopyRects, new formats or new primitive types. New since the survey: vs45, vs91 and FVF `0x112` triangle strips, all covered by this design. Anything later is logged and skipped under M3b-D9. |
-| M3b-R4 | The facts the design left open differ from its assumptions: XYZRHW z units, the `c[-38]`/`c[-37]` formula, NV2A `rcc`/`rsq` rules, the default-state loop, FVF bit `0x1000`. | **Settled** by the plan's first task (facts §1–§6), and this text amended in the same commit (AGENTS rule 4). Two assumptions were wrong: PBYTE4 is normalised, and the screen-space offset is 0.53125, not 0. |
+| M3b-R4 | The facts the design left open differ from its assumptions: XYZRHW z units, the `c[-38]`/`c[-37]` formula, NV2A `rcc`/`rsq` rules, the default-state loop, FVF bit `0x1000`. | **Settled** by the plan's first task (facts §1–§6), and this text amended in the same commit (AGENTS rule 4). The assumptions that were wrong: PBYTE4 is normalised; the screen-space offset is 0.53125, not 0; the `c[-38]`/`c[-37]` values come from `0x0018F3B0`, not from the function the design named; ILU `mov` is a real, used operation (46 times in the used shaders); and FVF `0x1118` is not "only lit draws" with an unreadable bit but XYZB2 | NORMAL | TEX1 with bit 0x1000 ignored (facts §3, §4, §6). |
 | M3b-R5 | Direct3D 12 only. | A clear startup refusal (exit 1). SPIR-V for Vulkan arrives with M5's shader pipeline. |
 | M3b-R6 | `fxc` is not found in the build environment. | CMake looks for it in the Windows SDK the developer shell selects (`WindowsSdkVerBinPath`). If it is missing, configuration fails with a message naming the SDK component to install. |
 | M3b-R7 | Per-frame copying of vertices and indices costs more than expected. | Copies are bounded by the draw's range, and the backend's upload buffer is kept across frames. If needed, arena memory is pooled across frames, and static GPU buffers keyed on Lock come later, as `rhi` optimisations behind the same commands. |

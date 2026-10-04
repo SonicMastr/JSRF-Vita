@@ -38,7 +38,7 @@ The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp
 ## Repository layout
 
 ```
-libs/        platform-agnostic libraries (C++17): xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP stubs, QueryPerformanceCounter), rhi (render interface), xd3d8 (Direct3D 8), xdsound (DirectSound); later xgraphics
+libs/        platform-agnostic libraries (C++17): xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP stubs, QueryPerformanceCounter), rhi (render interface: frame lists, SDL GPU + null backends, fixed HLSL programs), xgraphics (swizzle, pixel formats), xshader (NV2A vertex programs: decoder, CPU interpreter), xd3d8 (Direct3D 8), xdsound (DirectSound)
 host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake KPCR, boot
 tests/       doctest unit tests (tests/host/* only build on x86), integration tests, golden files
 tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py
@@ -49,7 +49,7 @@ scripts/     build.ps1
 .claude/agents/, .codex/agents/   the shared agent definitions for Claude Code and Codex (see below)
 ```
 
-Dependency direction: `game → xd3d8/xdsound/xapi/xgraphics → rhi/xkrnl → xplat`. Nothing in `libs/` may depend on `host/`, and `rhi` does not depend on `xkrnl`.
+Dependency direction: `game → xd3d8/xdsound/xapi → rhi/xshader/xgraphics/xkrnl → xplat`. Nothing in `libs/` may depend on `host/`; `rhi` does not depend on `xkrnl`, and `xshader` and `xgraphics` depend on nothing (pure C++, unit-tested on both presets).
 
 ## Working with Claude Code and Codex
 
@@ -148,6 +148,7 @@ Notes:
 
 - MSVC (Visual Studio 18 Build Tools), CMake ≥ 3.28, Ninja, doctest 2.4.11.
 - `jsrf.exe` link flags (layout depends on them): `/BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO /INCREMENTAL:NO /SECTION:.text,ERW`. Incremental linking is disabled in every configuration.
+- `fxc` from the Windows SDK the developer shell selects (`WindowsSdkVerBinPath`) compiles `libs/rhi/src/sdlgpu/shaders/*.hlsl` to DXBC SM 5.1 at build time into the generated header `fixed_shaders.h` (spec M3b-D3). No compiled shader is committed. The SDL GPU device accepts DXBC only, which makes Direct3D 12 a run-time requirement.
 - Line endings: LF everywhere (`.gitattributes`), CRLF only for `*.ps1`, `*.bat`, `*.cmd`. `symbols/*.csv` must be byte-identical across exports.
 
 ## Working with Ghidra
@@ -185,6 +186,14 @@ Kernel rules that are easy to break:
 - A thread can suspend itself (`NtSuspendThread` on its own handle sleeps until `NtResumeThread` brings the count to 0: CRI's server loop does this). Suspending another thread that is running returns `STATUS_NOT_IMPLEMENTED` until a later milestone adds an in-kernel handshake (spec M3a-R4).
 - No library includes `<windows.h>` outside its OS-specific source directory (`libs/xkrnl/src/x86/`, `libs/xplat/src/win32/`), and the kernel's constant headers (`status.h`, `mm_constants.h`, `io_constants.h`) must never meet it: it defines the same names as macros.
 
+Rendering rules (M3b; spec `docs/superpowers/specs/2026-10-03-m3b-first-pixels-design.md`):
+- A draw xd3d8 cannot render is skipped with a `SkipReason` counter and a `warn_once` naming the cause, never silently (spec M3b-D9). The integration test allows only `range` skips at the title; a new reason there is a bug to fix, not a reason to add.
+- Xbox render-state and texture-stage values are NV2A GL enums, numbered as this binary indexes `D3D_g_RenderState` (`docs/superpowers/notes/2026-10-04-m3b-facts.md` §5, §7). Do not take numbers from Cxbx's `X_D3DRS_*`, which is a different numbering.
+- The game writes the `D3D_g_RenderState` slot of every simple state itself after `SetRenderState_Simple`, so the draw snapshot reads the slots (facts note §11); never derive state from the recorded (method, value) pairs.
+- Every NV2A rule the `xshader` interpreter follows (dual issue, `rcc`/`rsq` clamps, `0 × anything`, relative-address bounds, `r12` = `oPos`) is cited from the facts note §4 in the source and has a unit test.
+- Vertex programs run on a pool of worker threads (`VertexWorkers`, `libs/xd3d8/src/vertex_workers.h`: min(4, cores − 1) workers besides the game thread). The game thread splits one draw's vertices into parts, takes part itself and waits until every part is done, so no worker outlives the draw. Hence, while a draw runs: the programs and the constant registers are read-only, each part writes only its own vertices' results (arena slots reserved before the split), and per-thread scratch is indexed by the part's `thread` number. Never touch guest memory from a worker, and never call `run()` from any thread but the game thread. The output must stay bit-identical to a run with no workers.
+- Frame-probe images (`--probe-dir`) show game art: write them only to a folder outside the repository and never commit them (AGENTS rule 3). Notes describe what a frame shows in words.
+
 ## Verified binary facts (spec §4)
 
 | Fact | Value |
@@ -196,6 +205,9 @@ Kernel rules that are easy to break:
 | Certificate | title `0x5345000A`, version 1, region 1 |
 | XAPI thread startup | `0x00147EBB` (`xapi__FUN_00147EBB`), SystemRoutine of every CreateThread |
 | TLS area | `align16(raw + zero fill) + 4` bytes = `0x14`; StackBase = TlsData + size |
+| D3D default state | `0x001919C0` (called by CreateDevice's init `0x00192090`): identity transforms from `0x0019A170`, render states 57–145 from the dword table `0x0019A5C0` (skipping 116 and 135), texture-stage states from the byte table `0x0019A5A0`; facts note §5 |
+| NV2A viewport constants | `c[-38]` / `c[-37]` are the viewport scale/offset registers (`XFCTX_VPSCL` 0x3A, `XFCTX_VPOFF` 0x3B), written by `0x0018F3B0`; for 640×480 (320, −240, 16777215, 0) and (320.53125, 240.53125, 0, 0); facts note §2 |
+| Screen-space offset | `SetScreenSpaceOffset(0, 0)` stores 0.53125 (`0x0019A040`); facts note §2 |
 | XBE header | at `0x00010000` on a hybrid page: the XBE header plus `"MZ"`/`e_lfanew` and a copy of the NT headers, so SEH and minidumps keep working (spec M2-D3, §3.2) |
 | D3D globals | `0x0019DCE0`-`0x0019E340`: the D3D shadow state (render-state shadows, slot and dirty bits), written only through `xd3d8::detail::shadows()` (`docs/superpowers/notes/2026-10-02-m3a-surface.md` §2.2) |
 | Vblank | counter `0x00265174`, callback `0x0015F9D0` (the game's default vblank callback, run at 59.94 Hz by the `xd3d8` vblank source; spec M3a §3.4 and §4.6, surface notes `docs/superpowers/notes/2026-10-02-m3a-surface.md` §4) |
