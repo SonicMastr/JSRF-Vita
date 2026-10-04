@@ -82,6 +82,7 @@ Summary of the survey; the note has the evidence.
 - **Title, fixed function** (survey §2.2; facts §8):
   - FVFs `0x202` (city, two UV sets), `0x112` (also as a triangle strip from frame 3619), `0x142`, `0x1C2`, `0x042` (stencil shadow volumes) and `0x1118`;
   - the shadow volumes use STENCILPASS INCRSAT and DECRSAT (`0x1E02`/`0x1E03`, the saturating ops; the survey's "INCR/DECR" are these), ZERO and REPLACE (facts §7, §8);
+  - stencil shadow volumes (FVF `0x042`): two passes with ZERO/ONE blending, Z GEQUAL and no Z writes, INCRSAT through one cull winding and DECRSAT through the other, then a full-screen 50%-black XYZRHW quad with stencil LEQUAL ref 1, and a Z+stencil `Clear 0x03` before the title-logo overlay (facts §11);
   - LIGHTING defaults to 1 (facts §5), so every FVF `0x1118` draw, some `0x112` draws and some XYZRHW draws have it set. On the lit fixed-function draws the material's diffuse and ambient are about (1, 1, 1), AMBIENT is `0xFFFFFF` and there is no emissive, so their lit colour saturates to white (facts §8). XYZRHW draws are never lit;
   - WORLD holds view × world, and VIEW stays identity;
   - camera-space-normal texgen with texture matrices on about 42 draws a frame;
@@ -328,7 +329,7 @@ Uniform blocks carry the matrices, the light, the material, the ambient colours 
 ### 5.1 Unit tests
 
 - **`xgraphics`:** Morton unswizzle of known patterns at sizes 1×1–1024×1024, including non-square sizes; A8R8G8B8 and X1R5G5B5 expansion.
-- **`rhi`:** `validate()` rules for the new commands; the `null` backend's recorded draws, state and textures; arena bounds.
+- **`rhi`:** `validate()` rules for the new commands; the `null` backend's recorded draws, state and textures; arena bounds; on a real device (skipped without Direct3D 12): stencil masking with ZERO/ONE blending and a mid-frame depth-stencil clear, read back through the frame probe.
 - **`xd3d8`:**
   - the default state after CreateDevice, checked against the tables;
   - state → PipelineState mapping for every value observed in the survey;
@@ -340,6 +341,7 @@ Uniform blocks carry the matrices, the light, the material, the ambient colours 
   - base-vertex rebasing;
   - texture dirty-on-Lock;
   - unsupported cases → skip counters;
+  - the stencil shadow-volume sequence and the mid-frame Z+stencil clear, through the null backend;
   - immediate mode;
   - the `c[-38]`/`c[-37]` values for the 640×480 viewport.
 - **`xshader`:**

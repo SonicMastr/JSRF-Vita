@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -341,4 +342,203 @@ TEST_CASE("BC1 and BC2 textures with a full mip chain down to 1x1 upload and sam
         CHECK(got.g == expected[level].g);
         CHECK(got.b == expected[level].b);
     }
+}
+
+namespace {
+
+// The vertex every pre-transformed draw hands the backend: xd3d8's ClipVertex (plan ruling R5), 64 bytes. The
+// backend sees no other pre-transformed layout in practice, so the test uses the same one.
+struct TestClipVertex {
+    float position[4];   // clip space
+    float diffuse[4];
+    float specular[4];
+    float uv0[2];
+    float uv1[2];
+};
+static_assert(sizeof(TestClipVertex) == 64, "the layout below assumes 64-byte vertices");
+
+rhi::VertexLayout clip_vertex_layout() {
+    rhi::VertexLayout l;
+    l.stride = sizeof(TestClipVertex);
+    l.count = 5;
+    l.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+    l.attributes[1] = {rhi::AttribSlot::Diffuse, rhi::AttribType::Float4, 16};
+    l.attributes[2] = {rhi::AttribSlot::Specular, rhi::AttribType::Float4, 32};
+    l.attributes[3] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float2, 48};
+    l.attributes[4] = {rhi::AttribSlot::Tex1, rhi::AttribType::Float2, 56};
+    return l;
+}
+
+// Untextured: the pixel is the vertex diffuse colour (stage 0 SELECTARG1(DIFFUSE) for colour and alpha).
+rhi::ProgramKey diffuse_only_program() {
+    rhi::ProgramKey k;
+    k.vertex = rhi::VertexMode::PreTransformed;
+    k.stages[0].color_op = rhi::StageOp::SelectArg1;
+    k.stages[0].color_arg1 = rhi::StageArg::Diffuse;
+    k.stages[0].alpha_op = rhi::StageOp::SelectArg1;
+    k.stages[0].alpha_arg1 = rhi::StageArg::Diffuse;
+    return k;
+}
+
+// A full-height quad from clip x0 to x1 as a 4-vertex strip, in the default 640x480 viewport. x = -1 is the target's
+// left edge, -0.5 column 160, 0 column 320 and 1 its right edge, so every edge falls between pixel centres and the
+// covered area is exact: 320 * (x1 - x0) whole columns of 480 pixels.
+void draw_quad(rhi::FrameList& f, float x0, float x1, const float rgba[4], const rhi::PipelineState& pipeline) {
+    TestClipVertex v[4] = {};
+    const float xs[4] = {x0, x1, x0, x1};
+    const float ys[4] = {1.0f, 1.0f, -1.0f, -1.0f};
+    for (int i = 0; i < 4; ++i) {
+        v[i].position[0] = xs[i];
+        v[i].position[1] = ys[i];
+        v[i].position[2] = 0.5f;
+        v[i].position[3] = 1.0f;
+        for (int c = 0; c < 4; ++c) v[i].diffuse[c] = rgba[c];
+    }
+    rhi::DrawCall call;
+    call.pipeline = pipeline;
+    call.program = diffuse_only_program();
+    call.layout = clip_vertex_layout();
+    call.vertices = f.append(v, sizeof v);
+    call.prim = rhi::Prim::TriangleStrip;
+    call.first = 0;
+    call.count = 4;
+    f.draw(call);
+}
+
+constexpr float kWhite[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+
+// No depth test, no blending: draws everywhere it covers.
+rhi::PipelineState plain_pipeline() {
+    rhi::PipelineState p;
+    p.depth_enable = false;
+    p.depth_write = false;
+    return p;
+}
+
+// Writes only stencil, the way the game's shadow passes do (facts note §11): ZERO/ONE blending keeps the colour
+// (src * 0 + dst * 1), and `op` runs on every covered pixel (func ALWAYS, ref 1 for REPLACE).
+rhi::PipelineState stencil_write(rhi::StencilOp op) {
+    rhi::PipelineState p = plain_pipeline();
+    p.blend_enable = true;
+    p.src = rhi::BlendFactor::Zero;
+    p.dst = rhi::BlendFactor::One;
+    p.stencil.enable = true;
+    p.stencil.func = rhi::CompareFunc::Always;
+    p.stencil.ref = 1;
+    p.stencil.pass = op;
+    return p;
+}
+
+// Draws only where `ref func stencil` holds, and leaves the stencil alone.
+rhi::PipelineState stencil_test(rhi::CompareFunc func, uint8_t ref) {
+    rhi::PipelineState p = plain_pipeline();
+    p.stencil.enable = true;
+    p.stencil.func = func;
+    p.stencil.ref = ref;
+    return p;
+}
+
+// What xd3d8 records: the pass begins without a clear, then the game's Clear(0xF3, colour 0 opaque, Z 1, stencil 0)
+// is a clear command inside it.
+void begin_test_frame(rhi::FrameList& f, uint64_t number) {
+    f.begin_frame(number);
+    f.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});
+    rhi::ClearOp all;
+    all.color = true;   // rgba defaults to opaque black
+    all.depth = true;
+    all.z = 1.0f;
+    all.stencil = true;
+    all.s = 0;
+    f.clear(all);
+}
+
+// The game's mid-frame Clear(0x03): depth and stencil, no colour (survey §2.2).
+void clear_depth_stencil(rhi::FrameList& f) {
+    rhi::ClearOp ds;
+    ds.depth = true;
+    ds.z = 1.0f;
+    ds.stencil = true;
+    ds.s = 0;
+    f.clear(ds);
+}
+
+void end_test_frame(rhi::FrameList& f) {
+    f.end_pass();
+    f.present();
+}
+
+}  // namespace
+
+TEST_CASE("the SDL GPU backend applies stencil masks and keeps colour across a mid-frame depth-stencil clear") {
+    xplat_window* window = xplat_window_create("jsrf stencil test", 64, 64, 1);
+    REQUIRE_MESSAGE(window, xplat_last_error());
+    std::mutex lines_lock;
+    std::vector<std::string> lines;
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {1, 2, 3};
+    options.log = [&](const std::string& line) {
+        std::lock_guard<std::mutex> guard(lines_lock);
+        lines.push_back(line);
+    };
+    std::string err;
+    std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, options, err);
+    if (!backend) {
+        MESSAGE("SDL GPU unavailable, skipping: " << err);
+        xplat_window_destroy(window);
+        return;
+    }
+
+    // Frame 1, the shadow-volume technique on a black screen. Stencil after the three stencil-only quads:
+    //   columns   0-159: +1 then -1 = 0;  columns 160-319: +1 = 1;  columns 320-639: -1 clamped at 0 = 0.
+    // The white quad with LEQUAL ref 1 passes where 1 <= stencil: columns 160-319 only, 160 * 480 = 76,800 of 307,200
+    // pixels = 25.0%, 2 colours. A wrapping decrement would leave 255 on the right half (75.0%); colour written by the
+    // ZERO/ONE quads would show white everywhere (100.0%).
+    rhi::FrameList shadow;
+    begin_test_frame(shadow, 1);
+    draw_quad(shadow, 0.0f, 1.0f, kWhite, stencil_write(rhi::StencilOp::DecrementClamp));
+    draw_quad(shadow, -1.0f, 0.0f, kWhite, stencil_write(rhi::StencilOp::IncrementClamp));
+    draw_quad(shadow, -1.0f, -0.5f, kWhite, stencil_write(rhi::StencilOp::DecrementClamp));
+    draw_quad(shadow, -1.0f, 1.0f, kWhite, stencil_test(rhi::CompareFunc::LessEqual, 1));
+    end_test_frame(shadow);
+    CHECK_MESSAGE(backend->execute(shadow, err), err);
+
+    // Frame 2: the left half white, then a depth+stencil clear. The colour must survive: 50.0%, 2 colours (a clear
+    // that also cleared colour would give 0.0%, 1 colour). The probe's reference stays the frame's last *colour*
+    // clear, the black at the start.
+    rhi::FrameList keep_colour;
+    begin_test_frame(keep_colour, 2);
+    draw_quad(keep_colour, -1.0f, 0.0f, kWhite, plain_pipeline());
+    clear_depth_stencil(keep_colour);
+    end_test_frame(keep_colour);
+    CHECK_MESSAGE(backend->execute(keep_colour, err), err);
+
+    // Frame 3: stencil 1 on the left half (invisible), a depth+stencil clear to 0, then a white quad over everything
+    // that passes where the stencil equals 0. With the clear applied that is every pixel: 100.0%, 1 colour. Without it
+    // only the right half: 50.0%, 2 colours.
+    rhi::FrameList reset_stencil;
+    begin_test_frame(reset_stencil, 3);
+    draw_quad(reset_stencil, -1.0f, 0.0f, kWhite, stencil_write(rhi::StencilOp::Replace));
+    clear_depth_stencil(reset_stencil);
+    draw_quad(reset_stencil, -1.0f, 1.0f, kWhite, stencil_test(rhi::CompareFunc::Equal, 0));
+    end_test_frame(reset_stencil);
+    CHECK_MESSAGE(backend->execute(reset_stencil, err), err);
+
+    // One frame that is not probed, then the backend goes: whether a probe is reported in its own execute() or later,
+    // every line has arrived by now.
+    rhi::FrameList idle;
+    begin_test_frame(idle, 4);
+    end_test_frame(idle);
+    CHECK_MESSAGE(backend->execute(idle, err), err);
+    backend.reset();
+    xplat_window_destroy(window);
+
+    std::string all;
+    for (const std::string& line : lines) all += line + "\n";
+    INFO("lines the backend logged:\n", all);
+    const auto logged = [&](const char* line) { return std::find(lines.begin(), lines.end(), line) != lines.end(); };
+    CHECK(logged("probe frame 1: 25.0% differs from clear 000000, 2 colours"));
+    CHECK(logged("probe frame 2: 50.0% differs from clear 000000, 2 colours"));
+    CHECK(logged("probe frame 3: 100.0% differs from clear 000000, 1 colours"));
+    CHECK(std::count_if(lines.begin(), lines.end(),
+                        [](const std::string& l) { return l.rfind("probe frame ", 0) == 0; }) == 3);   // not frame 4
 }
