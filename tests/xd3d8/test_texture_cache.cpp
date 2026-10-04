@@ -1,5 +1,6 @@
-// The texture side table (spec M3b-D6, §4.3 Textures, §4.6): created on first bind, re-uploaded after a Lock,
-// destroyed with the resource; formats converted for rhi or replaced by magenta.
+// The texture side table (spec M3b-D6, §4.3 Textures, §4.6): created at CreateTexture (or at the first bind of a
+// texture made otherwise), uploaded at the first bind and again after a Lock, destroyed with the resource; formats
+// converted for rhi or replaced by magenta.
 #include <doctest/doctest.h>
 #include <xgraphics/xgraphics.h>
 
@@ -40,7 +41,52 @@ D3DTexture* create(UINT width, UINT height, UINT levels, DWORD format) {
 
 }  // namespace
 
-TEST_CASE("the first bind of a DXT1 texture creates a BC1 texture and uploads every level unchanged") {
+TEST_CASE("CreateTexture records the rhi texture at once; the first bind uploads it without creating it again") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(64, 64, 2, 0x0C);
+    rhi::FrameList& frame = detail::frame();
+    // The create is in the frame being recorded when the game called CreateTexture: at load time, not at the title's
+    // first frame (facts §10.1).
+    REQUIRE(frame.texture_creates().size() == 1);
+    CHECK(frame.texture_creates()[0].id == 1);
+    CHECK(frame.texture_creates()[0].desc.format == rhi::TextureFormat::BC1);
+    CHECK(frame.texture_creates()[0].desc.width == 64);
+    CHECK(frame.texture_creates()[0].desc.height == 64);
+    CHECK(frame.texture_creates()[0].desc.mip_levels == 2);
+    CHECK(frame.texture_updates().empty());   // nothing written yet: uploads wait for the first bind
+    REQUIRE(detail::textures().find(tex));
+    CHECK(detail::textures().find(tex)->dirty);
+    fill_level(tex, 0, 1);
+    fill_level(tex, 1, 2);
+    CHECK(detail::textures().bind(tex, frame) == 1);
+    CHECK(frame.texture_creates().size() == 1);
+    CHECK(frame.texture_updates().size() == 2);
+}
+
+TEST_CASE("CreateTexture of a format xd3d8 cannot convert records nothing and leaves the warning to the bind") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device();
+    D3DTexture* dxt5 = create(16, 16, 1, 0x0F);   // DXT4/5: rhi has no BC3
+    CHECK(detail::frame().texture_creates().empty());
+    CHECK(detail::textures().find(dxt5) == nullptr);
+    CHECK(count_log_lines_starting_with("TextureCache") == 0);
+}
+
+TEST_CASE("a texture created before the device exists is created at its first bind") {
+    D3dFixture f;
+    D3DTexture* tex = create(32, 32, 1, 0x0C);
+    create_jsrf_device();
+    rhi::FrameList& frame = detail::frame();
+    CHECK(frame.texture_creates().empty());
+    CHECK(detail::textures().bind(tex, frame) == 1);
+    REQUIRE(frame.texture_creates().size() == 1);
+    CHECK(frame.texture_creates()[0].id == 1);
+    CHECK(frame.texture_updates().size() == 1);
+}
+
+TEST_CASE("the first bind of a DXT1 texture uploads every level unchanged as BC1") {
     D3dFixture f;
     create_jsrf_device();
     D3DTexture* tex = create(64, 64, 2, 0x0C);
@@ -207,16 +253,21 @@ TEST_CASE("releasing a bound texture records destroy_texture; ids are not reused
     D3dFixture f;
     create_jsrf_device();
     D3DTexture* tex = create(32, 32, 1, 0x0C);
-    D3DTexture* never_bound = create(32, 32, 1, 0x0C);
+    D3DTexture* never_bound = create(32, 32, 1, 0x0C);   // created at CreateTexture all the same
     rhi::FrameList& frame = detail::frame();
     const rhi::TextureId id = detail::textures().bind(tex, frame);
     CHECK(D3DResource_Release(tex) == 0);         // the last reference: destroyed
     REQUIRE(frame.texture_destroys().size() == 1);
     CHECK(frame.texture_destroys()[0] == id);
-    D3DResource_Release(never_bound);             // never bound: nothing recorded
-    CHECK(frame.texture_destroys().size() == 1);
+    D3DResource_Release(never_bound);             // never bound, but its rhi texture exists: destroyed too
+    REQUIRE(frame.texture_destroys().size() == 2);
+    CHECK(frame.texture_destroys()[1] == id + 1);
     D3DTexture* next = create(32, 32, 1, 0x0C);
-    CHECK(detail::textures().bind(next, frame) == id + 1);
+    CHECK(detail::textures().bind(next, frame) == id + 2);
+    D3DDevice_Swap(0);
+    rhi::FrameList presented;
+    REQUIRE(f.frames.pop_wait(presented, 0));
+    CHECK(rhi::validate(presented).empty());      // a create and a destroy of the same id in one frame are valid
 }
 
 TEST_CASE("a texture released while SetTexture holds it is destroyed when the stage lets it go") {

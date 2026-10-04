@@ -155,7 +155,10 @@ using detail::guest_ptr;
 
 HRESULT XBOXAPI D3DDevice_CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD, DWORD Format, DWORD,
                                         D3DTexture** pp) {
-    return detail::create_texture(Width, Height, 1, Levels, Format, false, pp);
+    const HRESULT hr = detail::create_texture(Width, Height, 1, Levels, Format, false, pp);
+    // Spec M3b-D6: the rhi texture is created now, at load time, rather than at the first bind (facts §10.1).
+    if (hr == kS_OK) detail::create_texture_early(*pp);
+    return hr;
 }
 
 HRESULT XBOXAPI D3DDevice_CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD, DWORD Format,

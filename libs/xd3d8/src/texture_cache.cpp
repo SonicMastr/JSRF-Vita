@@ -14,15 +14,15 @@
 #include "resources.h"
 
 namespace xd3d8::detail {
-namespace {
-
-// How a bound format reaches rhi.
+// How a bound format reaches rhi (declared in texture_cache.h for TextureCache::add).
 struct Conversion {
     rhi::TextureFormat format = rhi::TextureFormat::RGBA8;
     bool swizzled = false;            // Morton-ordered texels to unswizzle and expand; false: DXT blocks as they are
     uint32_t bytes_per_pixel = 0;     // swizzled formats
     void (*expand)(const void*, uint32_t, uint8_t*) = nullptr;
 };
+
+namespace {
 
 // Xbox D3DFORMAT codes (bits 8-15 of Format; the per-format table at 0x0019A058, formats.h).
 bool conversion_for(DWORD code, Conversion& c) {
@@ -38,25 +38,36 @@ bool conversion_for(DWORD code, Conversion& c) {
     }
 }
 
-// Whether `t` can be converted, and how. Each refusal warns once per format code.
+// Why `t` cannot be converted, or Refusal::None with `c` filled in.
+enum class Refusal { None, Layout, Format, Size };
+Refusal refusal_for(const D3DBaseTexture& t, Conversion& c) {
+    if (t.Size != 0 || format_dimension(t.Format) != 2 || format_is_cube(t.Format)) return Refusal::Layout;
+    const DWORD code = format_code(t.Format);
+    if (!conversion_for(code, c)) return Refusal::Format;
+    const uint32_t width = 1u << format_log2_width(t.Format), height = 1u << format_log2_height(t.Format);
+    // Direct3D 12 needs BC textures whose top level is whole 4x4 blocks; the game's are 32-1024 (survey §6).
+    if (is_dxt(code) && (width % 4 != 0 || height % 4 != 0)) return Refusal::Size;
+    return Refusal::None;
+}
+
+// Whether `t` can be bound, and how. Each refusal warns once per format code.
 bool convertible(const D3DBaseTexture& t, Conversion& c) {
     const DWORD code = format_code(t.Format);
-    if (t.Size != 0 || format_dimension(t.Format) != 2 || format_is_cube(t.Format)) {
-        xkrnl::warn_once("TextureCache layout", code,
-                         "linear, cube and volume textures are not converted; bound as opaque magenta");
-        return false;
+    switch (refusal_for(t, c)) {
+        case Refusal::None:
+            return true;
+        case Refusal::Layout:
+            xkrnl::warn_once("TextureCache layout", code,
+                             "linear, cube and volume textures are not converted; bound as opaque magenta");
+            return false;
+        case Refusal::Format:
+            xkrnl::warn_once("TextureCache format", code, "a texture format xd3d8 cannot convert; bound as opaque magenta");
+            return false;
+        case Refusal::Size:
+            xkrnl::warn_once("TextureCache size", code, "a DXT texture smaller than a 4x4 block; bound as opaque magenta");
+            return false;
     }
-    if (!conversion_for(code, c)) {
-        xkrnl::warn_once("TextureCache format", code, "a texture format xd3d8 cannot convert; bound as opaque magenta");
-        return false;
-    }
-    const uint32_t width = 1u << format_log2_width(t.Format), height = 1u << format_log2_height(t.Format);
-    if (is_dxt(code) && (width % 4 != 0 || height % 4 != 0)) {
-        // Direct3D 12 needs BC textures whose top level is whole 4x4 blocks; the game's are 32-1024 (survey §6).
-        xkrnl::warn_once("TextureCache size", code, "a DXT texture smaller than a 4x4 block; bound as opaque magenta");
-        return false;
-    }
-    return true;
+    return false;
 }
 
 // Records the upload of every level of `t` (spec §4.3: "a bind of a dirty texture uploads every level").
@@ -80,6 +91,24 @@ void upload_levels(const D3DBaseTexture& t, const Conversion& c, const TextureEn
 
 }  // namespace
 
+TextureEntry& TextureCache::add(const D3DBaseTexture* texture, const Conversion& conversion, rhi::FrameList& frame) {
+    TextureEntry e;
+    e.id = next_id_++;
+    e.format = texture->Format;
+    e.width = 1u << format_log2_width(texture->Format);
+    e.height = 1u << format_log2_height(texture->Format);
+    e.levels = std::max<uint32_t>(1, format_levels(texture->Format));
+    frame.create_texture(e.id, rhi::TextureDesc{conversion.format, e.width, e.height, e.levels});
+    return entries_.emplace(texture, e).first->second;
+}
+
+void TextureCache::create(const D3DBaseTexture* texture, rhi::FrameList& frame) {
+    Conversion conversion;
+    // Silent: a texture xd3d8 cannot convert warns at its first bind, the only time it matters.
+    if (entries_.count(texture) != 0 || refusal_for(*texture, conversion) != Refusal::None) return;
+    add(texture, conversion, frame);
+}
+
 rhi::TextureId TextureCache::bind(D3DBaseTexture* texture, rhi::FrameList& frame) {
     if (!texture) return 0;
     auto it = entries_.find(texture);
@@ -91,17 +120,8 @@ rhi::TextureId TextureCache::bind(D3DBaseTexture* texture, rhi::FrameList& frame
     }
     Conversion conversion;
     if (!convertible(*texture, conversion)) return magenta(frame);
-    if (it == entries_.end()) {
-        TextureEntry e;
-        e.id = next_id_++;
-        e.format = texture->Format;
-        e.width = 1u << format_log2_width(texture->Format);
-        e.height = 1u << format_log2_height(texture->Format);
-        e.levels = std::max<uint32_t>(1, format_levels(texture->Format));
-        frame.create_texture(e.id, rhi::TextureDesc{conversion.format, e.width, e.height, e.levels});
-        it = entries_.emplace(texture, e).first;
-    }
-    TextureEntry& e = it->second;
+    // A texture D3DDevice_CreateTexture made has its entry already; one made any other way is created here.
+    TextureEntry& e = it != entries_.end() ? it->second : add(texture, conversion, frame);
     if (e.dirty) {
         upload_levels(*texture, conversion, e, frame);
         e.dirty = false;
@@ -143,6 +163,10 @@ TextureCache& textures() {
 void forget_texture(const void* resource) {
     Device* d = current_device();
     if (d && d->texture_cache.find(resource)) d->texture_cache.forget(resource, frame());
+}
+
+void create_texture_early(const D3DBaseTexture* texture) {
+    if (Device* d = current_device()) d->texture_cache.create(texture, frame());
 }
 
 void mark_texture_dirty(const void* resource) {
