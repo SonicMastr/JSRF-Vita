@@ -6,6 +6,7 @@
 #include <xdsound/xdsound.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <thread>
 
@@ -21,7 +22,10 @@ uint64_t threaded_clock() { return g_threaded_now.load(); }
 
 }  // namespace
 
-TEST_CASE("buffer calls from two threads never show a torn cursor or status") {
+// A smoke test: it cannot detect a missing lock (a data race on these fields shows up as a torn value only by luck, and
+// the cursor maths clamps most of them away). It checks that two threads can use one buffer without crashing and that
+// every value the reader sees is sane. The second test below is the one that fails without the lock.
+TEST_CASE("smoke: buffer calls from two threads never show an out-of-range cursor or status") {
     KernelFixture f;
     detail::set_clock(&threaded_clock);
     void* ds = nullptr;
@@ -50,6 +54,9 @@ TEST_CASE("buffer calls from two threads never show a torn cursor or status") {
         }
     });
 
+    // The reader is running before the game side starts, so the loop below overlaps with at least one read.
+    for (int i = 0; i < 5000 && reads.load() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
     // The game side: starts, stops, retunes and repositions the same buffer while the clock runs.
     for (int i = 0; i < 20000; ++i) {
         g_threaded_now += 5'000 + (i % 7) * 100'000;   // from 0.5 ms to 6 ms per step
@@ -61,7 +68,7 @@ TEST_CASE("buffer calls from two threads never show a torn cursor or status") {
     stop = true;
     reader.join();
 
-    CHECK(reads.load() > 0);
+    CHECK(reads.load() > 0);   // true by construction: the loop above waited for the first read
     CHECK(bad_cursors.load() == 0);
     CHECK(bad_statuses.load() == 0);
     IDirectSoundBuffer_Release(buf);

@@ -133,3 +133,21 @@ TEST_CASE("SetFrequency changes the rate without moving the cursor") {
     CHECK(play == 1764 + 1764);
     IDirectSoundBuffer_Release(buf);
 }
+
+TEST_CASE("after SetFrequency the byte rate scales nAvgBytesPerSec, which is right for Xbox ADPCM too (spec M3a §4.4)") {
+    SoundFixture f;
+    // Xbox ADPCM (format tag 0x69): 36-byte blocks of 64 samples, so bytes per second is not rate * block size.
+    // 44100 Hz * 36 / 64 = 24806 bytes/s (rounded down).
+    WAVEFORMATEX wfx{0x69, 1, 44100, 24806, 36, 4, 0};
+    DSBUFFERDESC desc{0x18, 0, 0x10000, &wfx, nullptr, 0};
+    void* buf = nullptr;
+    REQUIRE(IDirectSound_CreateSoundBuffer(f.ds, &desc, &buf, nullptr) == kDS_OK);
+    REQUIRE(IDirectSoundBuffer_SetFrequency(buf, 22050) == kDS_OK);   // half the format's rate: half the byte rate
+    REQUIRE(IDirectSoundBuffer_Play(buf, 0, 0, 0) == kDS_OK);
+    g_now += 10'000'000;   // one second
+    DWORD play = 0;
+    IDirectSoundBuffer_GetCurrentPosition(buf, &play, nullptr);
+    // 24806 * 22050 / 44100 = 12403 bytes, cut to whole 36-byte blocks. (The rate * block size formula gives 793,800.)
+    CHECK(play == 12403 - 12403 % 36);
+    IDirectSoundBuffer_Release(buf);
+}

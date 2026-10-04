@@ -12,8 +12,11 @@ Buffer* as_buffer(void* pointer) {
 }
 
 DWORD bytes_per_second(const Buffer& b) {
-    // SetFrequency overrides the sample rate; the block size stays the format's.
-    return b.frequency ? b.frequency * b.format.nBlockAlign : b.format.nAvgBytesPerSec;
+    // SetFrequency overrides the sample rate, so the format's byte rate scales with it (spec M3a §4.4). That holds
+    // for PCM and for Xbox ADPCM (format tag 0x69), whose bytes per sample are not a whole number, so rate * block
+    // size would be wrong. 64-bit: both factors are 32-bit.
+    if (b.frequency == 0 || b.format.nSamplesPerSec == 0) return b.format.nAvgBytesPerSec;
+    return DWORD(uint64_t(b.format.nAvgBytesPerSec) * b.frequency / b.format.nSamplesPerSec);
 }
 
 DWORD update(Buffer& b) {
