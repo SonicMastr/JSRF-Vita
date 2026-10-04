@@ -37,6 +37,12 @@ ArenaRange FrameList::allocate(size_t size) {
     return ArenaRange{uint32_t(offset), uint32_t(size)};
 }
 
+void FrameList::reserve(size_t arena_bytes, size_t draw_count) {
+    arena_.reserve(arena_bytes);
+    draws_.reserve(draw_count);
+    commands_.reserve(draw_count + 8);   // a frame's commands are mostly its draws
+}
+
 void FrameList::create_texture(TextureId id, const TextureDesc& desc) {
     texture_creates_.push_back(TextureCreate{id, desc});
     commands_.push_back(Command::CreateTexture);

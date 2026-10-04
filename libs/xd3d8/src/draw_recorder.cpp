@@ -4,6 +4,7 @@
 #include <xkrnl/log.h>
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 #include "draw_state.h"
@@ -79,25 +80,66 @@ bool prepare(Device& d, DWORD primitive, DrawSetup& s) {
     return true;
 }
 
-// The indices the draw records: its own (already rebased to the copied range) or, for quad lists and fans,
-// triangle-list indices built over them (spec §4.3 Primitives). Empty for a direct non-indexed draw. `n` is the
-// number of input indices, or of vertices for a non-indexed draw.
-std::vector<uint16_t> primitive_indices(PrimConversion conversion, const std::vector<uint16_t>& local, uint32_t n) {
-    std::vector<uint16_t> pattern;
-    if (conversion == PrimConversion::QuadListToTriangles) quad_list_indices(n, pattern);
-    else if (conversion == PrimConversion::FanToTriangles) fan_indices(n, pattern);
-    else return local;
-    if (local.empty()) return pattern;   // non-indexed: the pattern indexes the copied vertices directly
-    for (uint16_t& i : pattern) i = local[i];
-    return pattern;
+// The indices a draw records (spec §4.3 Primitives): none for a direct non-indexed draw; the guest's own, rebased to
+// the copied vertex range, for a direct indexed draw (written straight into the arena at submit, since this runs for
+// every index of every draw); for quad lists and fans, triangle-list indices built over them, or over the copied
+// vertices for a non-indexed draw.
+struct DrawIndices {
+    const uint16_t* source = nullptr;   // direct indexed: the guest's indices ...
+    uint32_t source_count = 0;
+    uint16_t base = 0;                  // ... less this (their smallest), when written
+    std::vector<uint16_t> converted;    // quad lists and fans: already rebased
+    uint32_t size() const { return source ? source_count : uint32_t(converted.size()); }
+};
+
+// The smallest and largest of `n` indices (n > 0), with a plain pointer loop.
+void index_range(const uint16_t* indices, uint32_t n, uint16_t& lo, uint16_t& hi) {
+    lo = hi = indices[0];
+    for (uint32_t k = 1; k < n; ++k) {
+        if (indices[k] < lo) lo = indices[k];
+        if (indices[k] > hi) hi = indices[k];
+    }
+}
+
+// `n` is the number of input indices (indexed, `source` non-null, `base` their smallest) or of vertices.
+DrawIndices draw_indices(PrimConversion conversion, const uint16_t* source, uint32_t n, uint16_t base) {
+    DrawIndices out;
+    if (conversion == PrimConversion::Direct) {
+        out.source = source;
+        out.source_count = source ? n : 0;
+        out.base = base;
+        return out;
+    }
+    if (conversion == PrimConversion::QuadListToTriangles) quad_list_indices(n, out.converted);
+    else fan_indices(n, out.converted);
+    if (source)   // the pattern numbers the draw's indices; replace each with the rebased index it names
+        for (uint16_t& i : out.converted) i = uint16_t(source[i] - base);
+    return out;
+}
+
+// Writes the draw's indices into the arena. Direct indexed draws are rebased a chunk at a time through a small buffer
+// and copied in, so the arena is written with memcpy only.
+rhi::ArenaRange write_indices(const DrawIndices& indices, rhi::FrameList& f) {
+    if (!indices.source) return f.append(indices.converted.data(), indices.converted.size() * sizeof(uint16_t));
+    const rhi::ArenaRange range = f.allocate(size_t(indices.source_count) * sizeof(uint16_t));
+    uint8_t* out = f.arena_bytes(range);
+    constexpr uint32_t kChunk = 512;
+    uint16_t rebased[kChunk];
+    for (uint32_t first = 0; first < indices.source_count; first += kChunk) {
+        const uint32_t n = std::min(kChunk, indices.source_count - first);
+        const uint16_t* in = indices.source + first;
+        for (uint32_t k = 0; k < n; ++k) rebased[k] = uint16_t(in[k] - indices.base);
+        std::memcpy(out + size_t(first) * sizeof(uint16_t), rebased, n * sizeof(uint16_t));
+    }
+    return range;
 }
 
 // The vertex or index count the call draws. For a quad list or a fan the generated pattern is the whole draw: an
 // empty one (a partial quad, a fan of fewer than 3 vertices) draws nothing, and must not fall back to the input
 // vertex count, which would draw a stray triangle or read past the copied vertices. 0 means draw nothing.
-uint32_t draw_count(const DrawSetup& s, const std::vector<uint16_t>& indices, uint32_t n) {
-    if (s.conversion != PrimConversion::Direct) return drawable_count(s.prim, uint32_t(indices.size()));
-    return drawable_count(s.prim, indices.empty() ? n : uint32_t(indices.size()));
+uint32_t draw_count(const DrawSetup& s, const DrawIndices& indices, uint32_t n) {
+    if (s.conversion != PrimConversion::Direct) return drawable_count(s.prim, indices.size());
+    return drawable_count(s.prim, n);
 }
 
 // The coordinate set stages 0 and 1 read: TEXCOORDINDEX's low word (facts §7).
@@ -128,9 +170,9 @@ rhi::DrawCall begin_call(const Device& d, const DrawSetup& s) {
 }
 
 // The rest of the call (indices, primitive, textures), then the record.
-void submit(Device& d, const DrawSetup& s, const std::vector<uint16_t>& indices, uint32_t count, rhi::DrawCall& call) {
+void submit(Device& d, const DrawSetup& s, const DrawIndices& indices, uint32_t count, rhi::DrawCall& call) {
     rhi::FrameList& f = frame();
-    if (!indices.empty()) call.indices = f.append(indices.data(), indices.size() * sizeof(uint16_t));
+    if (indices.size() != 0) call.indices = write_indices(indices, f);
     call.prim = s.prim;
     call.first = 0;
     call.count = count;
@@ -156,13 +198,11 @@ void record_draw(Device& d, const DrawRequest& r) {
     // The vertex range the draw reads (spec §4.3 Inputs): min..max index plus the base vertex for indexed draws.
     uint64_t lo = r.first_vertex;
     uint64_t hi = uint64_t(r.first_vertex) + n - 1;
-    std::vector<uint16_t> local;
+    uint16_t smallest = 0, largest = 0;
     if (indexed) {
-        const auto [min_it, max_it] = std::minmax_element(r.indices, r.indices + n);
-        lo = uint64_t(r.first_vertex) + *min_it;
-        hi = uint64_t(r.first_vertex) + *max_it;
-        local.resize(n);
-        for (uint32_t k = 0; k < n; ++k) local[k] = uint16_t(r.indices[k] - *min_it);
+        index_range(r.indices, n, smallest, largest);
+        lo = uint64_t(r.first_vertex) + smallest;
+        hi = uint64_t(r.first_vertex) + largest;
     }
     const uint32_t stride = r.source.stride;
     const uint64_t vertex_count = hi - lo + 1;
@@ -173,7 +213,7 @@ void record_draw(Device& d, const DrawRequest& r) {
         skip_range(d);
         return;
     }
-    const std::vector<uint16_t> indices = primitive_indices(s.conversion, local, n);
+    const DrawIndices indices = draw_indices(s.conversion, r.indices, n, smallest);
     const uint32_t count = draw_count(s, indices, n);
     if (count == 0) return;   // nothing to draw: neither executed nor skipped, as for any empty draw
 
@@ -230,7 +270,7 @@ void record_immediate(Device& d) {
         skip_range(d);
         return;
     }
-    const std::vector<uint16_t> indices = primitive_indices(s.conversion, {}, n);
+    const DrawIndices indices = draw_indices(s.conversion, nullptr, n, 0);
     const uint32_t count = draw_count(s, indices, n);
     if (count == 0) return;   // nothing to draw: neither executed nor skipped, as for any empty draw
 

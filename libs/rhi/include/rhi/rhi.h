@@ -68,6 +68,10 @@ public:
     // may move the arena. size 0 reserves nothing and returns an empty range.
     ArenaRange allocate(size_t size);
     uint8_t* arena_bytes(ArenaRange range) { return arena_.data() + range.offset; }
+    // Makes room for `arena_bytes` of arena and `draw_count` draws without recording anything, so a frame about as
+    // large as the last one fills it without regrowing (xd3d8 passes the previous frame's sizes; spec M3b §4.5
+    // "Cost"). A hint only: more data still fits.
+    void reserve(size_t arena_bytes, size_t draw_count);
     void create_texture(TextureId id, const TextureDesc& desc);
     void update_texture(TextureId id, uint32_t mip, ArenaRange data);   // one whole mip level, tightly packed
     void destroy_texture(TextureId id);

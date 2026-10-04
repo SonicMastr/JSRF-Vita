@@ -50,6 +50,8 @@ struct Device {
     D3DTILE tiles[8] = {};                // SetTile/GetTile slots (notes §E); unused slots are all zeros
     rhi::FrameList recording;             // the frame recorded since the last Swap (frame_builder.cpp)
     bool recording_open = false;          // recording has had BeginFrame + BeginPass and no Present yet
+    size_t last_frame_arena_bytes = 0;    // the last finished frame's arena and draw count, to reserve the next
+    size_t last_frame_draws = 0;          // frame's room (frame_builder.cpp)
     uint64_t frames_presented = 0;
     uint64_t offscreen_clears = 0;        // clears of a target other than the back buffer, which M3a does not draw
     StateBlock state;                     // what the setters recorded for M3b (state.cpp)

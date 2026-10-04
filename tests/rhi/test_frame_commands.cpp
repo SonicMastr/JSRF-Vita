@@ -49,6 +49,20 @@ TEST_CASE("FrameList::allocate reserves arena bytes at 4-byte boundaries for the
     CHECK(f.arena().size() == 13);   // nothing reserved
 }
 
+TEST_CASE("FrameList::reserve makes room without recording anything, so filling it does not move the arena") {
+    rhi::FrameList f;
+    f.reserve(4096, 8);
+    CHECK(f.arena().empty());
+    CHECK(f.draws().empty());
+    CHECK(f.commands().empty());
+    const rhi::ArenaRange first = f.allocate(100);
+    const uint8_t* where = f.arena_bytes(first);
+    f.allocate(3000);   // still inside the reserved room
+    CHECK(f.arena_bytes(first) == where);
+    for (int i = 0; i < 8; ++i) f.draw(rhi::DrawCall{});
+    CHECK(f.draws().capacity() >= 8);
+}
+
 TEST_CASE("FrameList records texture commands, clears and draws with their records in order") {
     rhi::FrameList f;
     f.begin_frame(3);

@@ -246,6 +246,42 @@ TEST_CASE("fixed-function draws read each stage's TEXCOORDINDEX set") {
     CHECK(detail::frame().draws()[1].program.tex_source[0] == rhi::TexSource::UV1);
 }
 
+TEST_CASE("a long indexed draw rebases every one of its indices") {
+    // More indices than the recorder rebases in one go, so the whole list must come through in order.
+    D3dFixture f;
+    create_jsrf_device();
+    static ColorVertex vertices[600];
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_SetIndices(nullptr, 0);
+    std::vector<uint16_t> indices(3000);
+    for (size_t k = 0; k < indices.size(); ++k) indices[k] = uint16_t(100 + (k * 7) % 450);   // 100..549
+    D3DDevice_DrawIndexedVertices(5, UINT(indices.size()), indices.data());
+    const rhi::DrawCall& c = only_draw();
+    CHECK(c.vertices.size == 450 * sizeof(ColorVertex));   // vertices 100..549
+    const std::vector<uint16_t> recorded = indices_of(c);
+    REQUIRE(recorded.size() == indices.size());
+    for (size_t k = 0; k < indices.size(); ++k) REQUIRE(recorded[k] == indices[k] - 100);
+    CHECK(c.count == 3000);
+}
+
+TEST_CASE("an indexed triangle fan rebases its indices, then becomes a triangle list") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorVertex vertices[10] = {};
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_SetIndices(nullptr, 2);   // base vertex 2
+    // Indices {5, 3, 4, 6} + base 2 read vertices 7, 5, 6, 8: the copied range is 5..8, rebased to {2, 0, 1, 3};
+    // the fan (0, 1, 2), (0, 2, 3) over them is {2, 0, 1, 2, 1, 3}.
+    const uint16_t indices[4] = {5, 3, 4, 6};
+    D3DDevice_DrawIndexedVertices(7, 4, indices);
+    const rhi::DrawCall& c = only_draw();
+    CHECK(c.vertices.size == 4 * sizeof(ColorVertex));
+    CHECK(indices_of(c) == std::vector<uint16_t>{2, 0, 1, 2, 1, 3});
+    CHECK(c.count == 6);
+}
+
 TEST_CASE("a quad list (prim 8) becomes an indexed triangle list") {
     D3dFixture f;
     create_jsrf_device();
