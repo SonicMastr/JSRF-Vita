@@ -37,6 +37,10 @@ target_link_libraries(jsrf_tests PRIVATE rhi)
 # SDL GPU mappings. Every such include is prefixed (sdlgpu/...), so it cannot pick up a same-named xd3d8 or xkrnl file.
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
 
+# xgraphics: Morton swizzle and pixel expansion (spec M3b §4.1). Builds on x86 and x64.
+target_sources(jsrf_tests PRIVATE xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp)
+target_link_libraries(jsrf_tests PRIVATE xgraphics)
+
 # xd3d8 tests look at internal state (libs/xd3d8/src) the way the kernel tests do.
 target_sources(jsrf_tests PRIVATE xd3d8/test_types.cpp xd3d8/test_vblank.cpp xd3d8/test_device.cpp
   xd3d8/test_present.cpp xd3d8/test_replacements.cpp xd3d8/test_resources.cpp xd3d8/test_targets.cpp
