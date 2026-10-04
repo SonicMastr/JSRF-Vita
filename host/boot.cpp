@@ -196,8 +196,10 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     }
 
     // Direct3D (spec M3a §4.3). Swap hands frames to the main thread's render loop through the runtime's queue.
-    // The XBE is mapped at its original addresses (spec §6.1), so the D3D shadow globals are at their guest address.
-    xd3d8::set_services(xd3d8::Services{&rt.frames(), reinterpret_cast<uint8_t*>(uintptr_t(xd3d8::kD3DGlobalsBase))});
+    // The XBE is mapped at its original addresses (spec §6.1), so the D3D shadow globals and the default-state tables
+    // (spec M3b-D7) are at their guest addresses.
+    xd3d8::set_services(xd3d8::Services{&rt.frames(), reinterpret_cast<uint8_t*>(uintptr_t(xd3d8::kD3DGlobalsBase)),
+                                        reinterpret_cast<const uint8_t*>(uintptr_t(xd3d8::kD3DTablesBase))});
     for (const xkrnl::XdkReplacement& r : xd3d8::replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }

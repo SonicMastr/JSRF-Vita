@@ -118,15 +118,17 @@ TEST_CASE("MultiSampleMode and RenderTargetMode re-run SetRenderTarget only for 
 TEST_CASE("SetRenderState_Simple writes no shadow slot; the game mirrors those 17 states itself") {
     D3dFixture f;
     create_jsrf_device();
+    const std::vector<uint8_t> before = f.d3d_globals;
     // 0x001507EC-0x001507FA: MOV ECX,0x4037C (shade mode); MOV EDX,ESI; CALL 0x0018E930. notes §2.1.
     D3DDevice_SetRenderState_Simple(0x4037C, 0x1D01);
-    for (size_t i = 0; i < f.d3d_globals.size(); ++i) CHECK(f.d3d_globals[i] == 0);
+    CHECK(f.d3d_globals == before);
     CHECK(detail::device().state.simple.at(0x4037C) == 0x1D01);   // recorded for M3b
 }
 
 TEST_CASE("texture-stage setters write D3D_g_DeferredTextureState at 0x19DEE0 + Stage*0x80 + Type*4") {
     D3dFixture f;
     create_jsrf_device();
+    f.clear_dirty();   // the default state's setters OR their own bits at CreateDevice
     D3DDevice_SetTextureState_TexCoordIndex(2, 0x00010001);
     CHECK(f.shadow(0x0019DF50 + 2 * 0x80) == 0x00010001);
     CHECK(f.shadow(kDirty) == 0x47F);
@@ -141,6 +143,7 @@ TEST_CASE("texture-stage setters write D3D_g_DeferredTextureState at 0x19DEE0 + 
 TEST_CASE("SetTransform/GetTransform round-trip, with the dirty bits of 0x0019A108") {
     D3dFixture f;
     create_jsrf_device();
+    f.clear_dirty();   // the default state's setters OR their own bits at CreateDevice
     D3DMATRIX m{};
     for (int i = 0; i < 16; ++i) m.m[i / 4][i % 4] = float(i);
     D3DDevice_SetTransform(0 /*VIEW*/, &m);
@@ -159,6 +162,7 @@ TEST_CASE("SetTransform/GetTransform round-trip, with the dirty bits of 0x0019A1
 TEST_CASE("material, lights, viewport and gamma are stored and read back") {
     D3dFixture f;
     create_jsrf_device();
+    f.clear_dirty();   // the default state's setters OR their own bits at CreateDevice
     D3DMATERIAL8 mat{};
     mat.Power = 8.0f;
     D3DDevice_SetMaterial(&mat);
@@ -225,6 +229,7 @@ TEST_CASE("SetRenderTarget resets the viewport to the whole new target (0x0018D0
 TEST_CASE("SetTexture holds internal references and GetTexture2 hands one out") {
     D3dFixture f;
     create_jsrf_device();
+    f.clear_dirty();   // the default state's setters OR their own bits at CreateDevice
     D3DTexture* tex = nullptr;
     D3DDevice_CreateTexture(16, 16, 1, 0, 0x06, 0, &tex);
     D3DDevice_SetTexture(1, tex);
@@ -250,6 +255,7 @@ TEST_CASE("SetTexture's dirty bits follow 0x0018DF10: 0x4800 for NULL, 0x4000 on
     D3dFixture f;
     create_jsrf_device();
     auto clear_dirty = [&] { std::fill(f.d3d_globals.begin(), f.d3d_globals.end(), uint8_t(0)); };
+    clear_dirty();   // the default state's setters OR their own bits at CreateDevice
     D3DTexture* a = nullptr;
     D3DTexture* b = nullptr;
     D3DVolumeTexture* volume = nullptr;
@@ -286,6 +292,7 @@ TEST_CASE("SetTexture's dirty bits follow 0x0018DF10: 0x4800 for NULL, 0x4000 on
 TEST_CASE("SetStreamSource writes D3D_g_Stream and SetIndices writes the index pointer the game reads") {
     D3dFixture f;
     create_jsrf_device();
+    f.clear_dirty();   // the default state's setters OR their own bits at CreateDevice
     D3DVertexBuffer* vb = nullptr;
     D3DDevice_CreateVertexBuffer(64, 0, 0, 0, &vb);
     D3DDevice_SetStreamSource(0, vb, 24);
@@ -309,6 +316,7 @@ TEST_CASE("SetStreamSource writes D3D_g_Stream and SetIndices writes the index p
 TEST_CASE("SetShaderConstantMode records the mode and ORs 0x1600") {
     D3dFixture f;
     create_jsrf_device();
+    f.clear_dirty();   // the default state's setters OR their own bits at CreateDevice
     D3DDevice_SetShaderConstantMode(0x10);
     CHECK(detail::device().state.shader_constant_mode == 0x10);
     CHECK(f.shadow(kDirty) == 0x1600);

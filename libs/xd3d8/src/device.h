@@ -34,7 +34,8 @@ struct Device {
     D3DSurface* render_target = nullptr;  // the current target: Clear reaches the screen only for the back buffer
     D3DSurface* depth_target = nullptr;
     D3DTILE tiles[8] = {};                // SetTile/GetTile slots (notes §E); unused slots are all zeros
-    rhi::ClearOp frame_clear;             // the clear recorded for the frame being built
+    rhi::FrameList recording;             // the frame recorded since the last Swap (frame_builder.cpp)
+    bool recording_open = false;          // recording has had BeginFrame + BeginPass and no Present yet
     uint64_t frames_presented = 0;
     uint64_t offscreen_clears = 0;        // clears of a target other than the back buffer, which M3a does not draw
     StateBlock state;                     // what the setters recorded for M3b (state.cpp)

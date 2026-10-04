@@ -8,7 +8,7 @@
 
 using namespace xd3d8;
 
-TEST_CASE("Clear on the back buffer becomes the frame's ClearOp, and Swap hands the frame over") {
+TEST_CASE("Clear on the back buffer becomes a clear command in the frame, and Swap hands the frame over") {
     D3dFixture f;
     create_jsrf_device();
     // 0x0014D06E: Clear(0, NULL, 0xF1 = TARGET|ZBUFFER, color, 1.0f, 0).
@@ -18,7 +18,9 @@ TEST_CASE("Clear on the back buffer becomes the frame's ClearOp, and Swap hands 
     REQUIRE(f.frames.pop_wait(frame, 0));
     CHECK(rhi::validate(frame).empty());
     REQUIRE(frame.pass_count() == 1);
-    const rhi::ClearOp& clear = frame.pass_clear(0);
+    CHECK_FALSE(frame.pass_clear(0).color);   // the pass itself clears nothing; Clear is a command inside it
+    REQUIRE(frame.clears().size() == 1);
+    const rhi::ClearOp& clear = frame.clears()[0];
     CHECK(clear.color);
     CHECK(clear.rgba[0] == doctest::Approx(0x33 / 255.0f));
     CHECK(clear.rgba[1] == doctest::Approx(0x66 / 255.0f));
@@ -36,6 +38,7 @@ TEST_CASE("a frame without a Clear presents with no colour clear") {
     D3DDevice_Swap(0);
     rhi::FrameList frame;
     REQUIRE(f.frames.pop_wait(frame, 0));
+    CHECK(frame.clears().empty());
     CHECK_FALSE(frame.pass_clear(0).color);
 }
 

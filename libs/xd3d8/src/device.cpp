@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <new>
 
+#include "default_state.h"
 #include "guest_ptr.h"
 #include "shaders.h"
 #include "surfaces.h"
@@ -101,6 +102,7 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, D3DPRESENT_PARA
     d.token = xkrnl::ExAllocatePool(16);
     d.refcount = 1;
     detail::mark_device_created();
+    detail::load_default_state(d);   // spec M3b-D7: what 0x001919C0 does inside the original CreateDevice
     d.vblank.start();
     xkrnl::log(xkrnl::LogLevel::Info, "d3d: CreateDevice %ux%u, %u back buffers, interval %s", w, h,
                p->BackBufferCount, p->FullScreen_PresentationInterval == kPresentIntervalOne ? "ONE" : "IMMEDIATE");
@@ -124,8 +126,11 @@ HRESULT XBOXAPI D3DDevice_Reset(D3DPRESENT_PARAMETERS* p) {
     // Plan ruling P6: only a reset that changes nothing is supported; the boot path never calls Reset.
     const D3DPRESENT_PARAMETERS& cur = detail::device().params;
     if (p && p->BackBufferWidth == cur.BackBufferWidth && p->BackBufferHeight == cur.BackBufferHeight &&
-        p->BackBufferFormat == cur.BackBufferFormat && p->BackBufferCount == cur.BackBufferCount)
+        p->BackBufferFormat == cur.BackBufferFormat && p->BackBufferCount == cur.BackBufferCount) {
+        // Spec §4.3: Direct3D_CreateDevice and D3DDevice_Reset perform what 0x001919C0 does.
+        detail::load_default_state(detail::device());
         return kS_OK;
+    }
     xkrnl::warn_once("D3DDevice_Reset", p ? p->BackBufferWidth : 0, "a reset that changes the buffers is not supported");
     return kInvalidCall;
 }

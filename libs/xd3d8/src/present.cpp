@@ -4,7 +4,9 @@
 
 #include <utility>
 
+#include "default_state.h"
 #include "device.h"
+#include "frame_builder.h"
 #include "shadows.h"
 #include "xd3d8/xd3d8.h"
 
@@ -22,17 +24,18 @@ float channel(D3DCOLOR color, int shift) {
 void set_services(const Services& services) {
     g_services = services;
     detail::shadows().attach(services.d3d_globals);
+    detail::attach_default_state_tables(services.d3d_tables);
 }
 
 void XBOXAPI D3DDevice_Clear(DWORD Count, const D3DRECT*, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil) {
     detail::Device& d = detail::device();
-    // Only clears of the back buffer reach the screen in M3a; other targets (render textures) come with M3b.
+    // Only clears of the back buffer reach the screen; the game renders to nothing else (survey §7).
     if (d.render_target != d.back[0]) {
         ++d.offscreen_clears;   // counted, not drawn (spec M3a §4.3)
         return;
     }
     if (Count != 0) xkrnl::warn_once("D3DDevice_Clear", Count, "rectangle clears are treated as full clears");
-    rhi::ClearOp& c = d.frame_clear;
+    rhi::ClearOp c;
     if (Flags & kClearTarget) {
         c.color = true;
         c.rgba[0] = channel(Color, 16);
@@ -48,19 +51,17 @@ void XBOXAPI D3DDevice_Clear(DWORD Count, const D3DRECT*, DWORD Flags, D3DCOLOR 
         c.stencil = true;
         c.s = uint8_t(Stencil);
     }
+    // Each Clear is its own command in the frame's pass (spec M3b §4.3 Clears), so the Z + stencil clear the title
+    // makes before its logo overlay (survey §2.2) lands between the draws it separates.
+    if (c.color || c.depth || c.stencil) detail::frame().clear(c);
 }
 
 DWORD XBOXAPI D3DDevice_Swap(DWORD) {
-    // Every flag the game passes (0, 2 = BYPASSCOPY, 4 = FINISH; notes §2.4) presents the frame; M3a draws nothing
-    // that a flag could change.
+    // Every flag the game passes (0, 2 = BYPASSCOPY, 4 = FINISH; notes §2.4) presents the frame.
     detail::Device& d = detail::device();
-    rhi::FrameList frame;
-    frame.begin_frame(++d.frames_presented);
-    frame.begin_pass(rhi::Target::Backbuffer, d.frame_clear);
-    frame.end_pass();
-    frame.present();
+    rhi::FrameList frame = detail::finish_frame();
+    ++d.frames_presented;   // the number frame() gave this frame's BeginFrame
     if (g_services.frames) g_services.frames->push(std::move(frame));
-    d.frame_clear = rhi::ClearOp{};
     d.vblank.note_swap();
     // PresentationInterval ONE: a real Swap waits for the flip at the next vblank, which is the game's only frame
     // limiter (notes survey §4 item 5).
