@@ -15,6 +15,12 @@
 
 #include "xplat/xplat.h"
 
+// The Windows SDK declares this flag from 10.0.22621 (Windows 11 22H2); older SDKs, which this still has to build with,
+// do not. The value is the documented one (PROCESS_POWER_THROTTLING_STATE.ControlMask bit 2).
+#ifndef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+#define PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION 0x4
+#endif
+
 extern "C" void xplat_request_precise_timers(void) {
     // Once per process: each timeBeginPeriod must be matched by a timeEndPeriod, and this one lasts for the process.
     static std::once_flag once;

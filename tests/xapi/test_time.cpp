@@ -4,6 +4,7 @@
 #include <xplat/xplat.h>
 
 #include <chrono>
+#include <cmath>
 #include <string>
 #include <thread>
 
@@ -26,8 +27,10 @@ TEST_CASE("QueryPerformanceCounter advances at 733.33 MHz of host time and never
     const double host_s = double(xplat_monotonic_ns() - host_start) / 1e9;
     const double game_s = double(second - first) / double(xapi::kXboxPerformanceFrequency);
     CHECK(second > first);
-    // The two reads bracket the host interval, so game time is at least host time minus scheduling noise.
-    CHECK(game_s == doctest::Approx(host_s).epsilon(0.10));
+    // Both clocks measured the same 50 ms (the game's reads and the host's are microseconds apart), so the ratio is 1.
+    // A plain ratio check: doctest::Approx(host_s).epsilon(0.10) would allow +/-10% of (1 + host_s) seconds, which is
+    // about 2 to 3 times the value being compared.
+    CHECK(std::abs(game_s / host_s - 1.0) <= 0.10);
 }
 
 TEST_CASE("time_replacements registers QueryPerformanceCounter as stdcall") {

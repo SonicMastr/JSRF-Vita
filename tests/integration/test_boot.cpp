@@ -119,6 +119,15 @@ bool is_title_file(const std::string& path) {
 
 }  // namespace
 
+// CHECK_MESSAGE that also records the failure in `run_ok`, a variable of the enclosing test (a run that fails keeps
+// its log). `condition_holds` is only a name for the evaluated condition.
+#define CHECK_RUN(condition, ...)                    \
+    do {                                             \
+        const bool condition_holds = (condition);    \
+        if (!condition_holds) run_ok = false;        \
+        CHECK_MESSAGE(condition_holds, __VA_ARGS__); \
+    } while (0)
+
 // Spec M3a section 1 criteria 1-3: the boot reaches the title screen on the same path, runs 20 s past it without a trap
 // or a crash, presents at 59.94 Hz, and the game's clock keeps host time.
 TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and keeps pace") {
@@ -135,8 +144,10 @@ TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and ke
             if (!trim(line).empty()) expected_path.push_back(trim(line));
     }
     REQUIRE_MESSAGE(!expected_path.empty(), "tests/golden/title_path.txt is missing or empty");
-    const fs::path log = unique_temp_path("jsrf_title").replace_extension(".log");
     for (int run_index = 0; run_index < 5; ++run_index) {
+        // One log per run, so a failing run's log is still there afterwards (its path is in the failure output).
+        const fs::path log = unique_temp_path("jsrf_title_run" + std::to_string(run_index)).replace_extension(".log");
+        bool run_ok = true;   // cleared by CHECK_RUN below; a run that passes deletes its log, a failing one keeps it
         // Every run gets a fresh, empty --userdata: the guest keeps its cache-partition table in userdata/partition0.bin
         // and formats a partition only when the table has no entry for the title, so a reused folder would make runs
         // after the first differ from the first (spec M2 section 4.5, "Cache-partition setup").
@@ -151,10 +162,18 @@ TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and ke
         const std::string log_text = read_all(log);
         const std::vector<LogLine> lines = parse_log(log_text);
         fs::remove_all(userdata, ec);
-        INFO("run ", run_index, ", exit code ", code);
-        CHECK(code == 0);
+        INFO("run ", run_index, ", exit code ", code, ", log: ", log.string());
+        CHECK_RUN(code == 0, "jsrf.exe exit code ", code, ", expected 0 (run-for elapsed)");
         // The window and GPU device come up before the entry thread starts (spec M3a section 4.5, plan ruling P4).
-        CHECK(log_text.find("rhi: SDL GPU device ") != std::string::npos);
+        CHECK_RUN(log_text.find("rhi: SDL GPU device ") != std::string::npos, "no `rhi: SDL GPU device` line in the log");
+        // Spec M2 criterion 2 (kept as a regression check): XAPI's startup maps D:, T:, U: and Z: before the game runs.
+        for (const char* link : {"\"\\??\\D:\" -> \"\\Device\\CdRom0\"",
+                                 "\"\\??\\T:\" -> \"\\Device\\Harddisk0\\partition1\\TDATA\\5345000a\"",
+                                 "\"\\??\\U:\" -> \"\\Device\\Harddisk0\\partition1\\UDATA\\5345000a\"",
+                                 "\"\\??\\Z:\" -> \"\\Device\\Harddisk0\\Partition5\""}) {
+            CHECK_RUN(log_text.find(std::string("IoCreateSymbolicLink ") + link + ": 0x00000000") != std::string::npos,
+                      "missing or failed link ", link);
+        }
 
         // Criterion 1: the title path, ending at the first Title*.dat open.
         std::vector<std::string> path;
@@ -168,8 +187,13 @@ TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and ke
                 break;
             }
         }
-        CHECK(path == expected_path);
-        REQUIRE_MESSAGE(title_ms != 0, "no Title*.dat open in the log");
+        {
+            std::string joined;
+            for (const std::string& p : path) joined += (joined.empty() ? "" : " | ") + p;
+            INFO("title path of run ", run_index, ": ", joined);
+            CHECK_RUN(path == expected_path, "the title path differs from tests/golden/title_path.txt");
+        }
+        REQUIRE_MESSAGE(title_ms != 0, "no Title*.dat open in the log (log: ", log.string(), ")");
 
         // Criterion 2: nothing traps or crashes, the run lasts 20 s past the title, and 1,000 frames are presented by then.
         // The host prints one pacing line every 600 frames, so no line lands exactly on frame 1000 or on the 20 s mark.
@@ -180,8 +204,8 @@ TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and ke
         double frame_1000_ms = 0;
         std::vector<std::pair<double, double>> pacing;   // (fps, drift %) of every pacing line after the title
         for (const LogLine& l : lines) {
-            CHECK(l.text.rfind("TRAP ", 0) != 0);
-            CHECK(l.text.find("CRASH") == std::string::npos);
+            CHECK_RUN(l.text.rfind("TRAP ", 0) != 0, "the game trapped: ", l.text);
+            CHECK_RUN(l.text.find("CRASH") == std::string::npos, "the host reported a crash: ", l.text);
             if (l.text == "run-for elapsed") end_ms = l.ms;
             unsigned long long n = 0;
             double fps = 0, drift = 0;
@@ -193,22 +217,34 @@ TEST_CASE("boot: jsrf.exe reaches the title screen the same way on 5 runs and ke
                 frame_1000_ms = double(l.ms) - double(n - 1000) / fps * 1000.0;
             }
         }
-        CHECK(end_ms >= title_ms + 20'000);
+        CHECK_RUN(end_ms >= title_ms + 20'000, "the run ended ", end_ms, " ms in, less than 20 s after the title open at ", title_ms,
+                  " ms");
         REQUIRE_MESSAGE(frame_1000_found, "no pacing line at or after frame 1000");
-        CHECK_MESSAGE(frame_1000_ms <= double(title_ms) + 20'000.0, "frame 1000 estimated at ", frame_1000_ms,
-                      " ms, title at ", title_ms, " ms");
+        CHECK_RUN(frame_1000_ms <= double(title_ms) + 20'000.0, "frame 1000 estimated at ", frame_1000_ms,
+                  " ms, title at ", title_ms, " ms");
         MESSAGE("run ", run_index, ": title at ", title_ms, " ms, frame 1000 at about ", frame_1000_ms, " ms, ", pacing.size(),
                 " pacing lines");
 
         // Criterion 3: 59.94 Hz +/- 5%, and the game's clock within 1% of host time, on every pacing line after the title.
-        REQUIRE_MESSAGE(!pacing.empty(), "no pacing line after the title");
-        for (const auto& [fps, drift] : pacing) {
-            CHECK(fps == doctest::Approx(59.94).epsilon(0.05));
-            CHECK(std::abs(drift) <= 1.0);
+        REQUIRE_MESSAGE(!pacing.empty(), "no pacing line after the title (log: ", log.string(), ")");
+        {
+            std::string values;
+            for (const auto& [fps, drift] : pacing) values += std::to_string(fps) + " fps / " + std::to_string(drift) + "%; ";
+            INFO("pacing lines after the title (fps / game QPC drift): ", values);
+            for (const auto& [fps, drift] : pacing) {
+                // Spec: 59.94 +/- 5%, which is 56.94 to 62.94. (doctest's Approx would add its scale of 1 to the bound.)
+                CHECK_RUN(std::abs(fps - 59.94) <= 0.05 * 59.94, "pacing ", fps, " fps is outside 59.94 +/- 5%");
+                CHECK_RUN(std::abs(drift) <= 1.0, "game QPC drift ", drift, "% is beyond 1%");
+            }
+        }
+#undef CHECK_RUN
+        if (run_ok) {
+            std::error_code remove_ec;
+            fs::remove(log, remove_ec);
+        } else {
+            MESSAGE("run ", run_index, " failed: its log is kept at ", log.string());
         }
     }
-    std::error_code ec;
-    fs::remove(log, ec);
 }
 
 TEST_CASE("boot: jsrf.exe refuses to run when a patch site does not match symbols/ (spec §12.2 acceptance)") {
