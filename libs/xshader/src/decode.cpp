@@ -5,10 +5,14 @@
 #include <cstdio>
 #include <string>
 
+#include "nv2a_ops.h"
 #include "xshader/xshader.h"
 
 namespace xshader {
 namespace {
+
+using detail::mac_reads_b;
+using detail::mac_reads_c;
 
 constexpr uint32_t kProgramTypeXvs = 0x2078;   // header low 16 bits: "xvs" (xemu VSH_VERSION_XVS; facts §3)
 constexpr size_t kWordsPerInstruction = 4;     // 128-bit instructions, D0..D3
@@ -60,21 +64,6 @@ std::string hex(uint32_t value, int digits) {
 bool fail(std::string& err, size_t instruction, const std::string& what) {
     err = "instruction " + std::to_string(instruction) + ": " + what;
     return false;
-}
-
-// Which sources each MAC op reads (facts §3 "Opcode operands", xemu mac_opcode_params[]). Every non-NOP MAC reads A;
-// ADD reads A and C, not B. Every non-NOP ILU reads C.
-bool mac_reads_b(MacOp op) {
-    switch (op) {
-    case MacOp::Mul: case MacOp::Mad: case MacOp::Dp3: case MacOp::Dph: case MacOp::Dp4: case MacOp::Dst:
-    case MacOp::Min: case MacOp::Max: case MacOp::Slt: case MacOp::Sge:
-        return true;
-    default:
-        return false;
-    }
-}
-bool mac_reads_c(MacOp op) {
-    return op == MacOp::Add || op == MacOp::Mad;
 }
 
 // The output register an address names (its low four bits; facts §3 "Output register index"). False for 1, 2 and

@@ -1,7 +1,7 @@
 #pragma once
 // xshader: NV2A vertex programs (spec M3b §4.5; umbrella spec §9.3). decode() turns the XDK's microcode into
-// Instructions once, at CreateVertexShader; the interpreter (Task 9) runs one vertex at a time on the CPU. Portable
-// C++17, no dependencies.
+// Instructions once, at CreateVertexShader; run() interprets one vertex at a time on the CPU and is the reference for
+// the fast path in xshader/batch.h, which draws use. Portable C++17, no dependencies.
 //
 // Bit layout and semantics: docs/superpowers/notes/2026-10-04-m3b-facts.md §3 (xemu vsh-prog.c field_mapping[],
 // checked on all 154 of the game's programs) and §4.

@@ -7,10 +7,19 @@
 #include <cstring>
 #include <limits>
 
+#include "nv2a_ops.h"
 #include "xshader/xshader.h"
 
 namespace xshader {
 namespace {
+
+using detail::address_register;
+using detail::colour_channel;
+using detail::maximum;
+using detail::minimum;
+using detail::mul0;
+using detail::reciprocal_square_root;
+using detail::unimplemented_name;
 
 constexpr size_t kTempCount = 13;     // r0-r11, and r12, which is oPos (xemu vsh-prog.c: "#define R12 oPos")
 constexpr size_t kOPos = 12;
@@ -18,10 +27,6 @@ constexpr size_t kOutputCount = 11;   // Output::Pos .. Output::T3; oPos itself 
 constexpr int kConstantSlots = 192;   // c[-96..95]
 constexpr int kConstantBias = 96;
 const float kZeroVector[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-
-// 2^-64 and 2^64, bit patterns 0x1F800000 and 0x5F800000 (facts §4 "rcc"; xemu vsh.c clampAwayZeroInf).
-constexpr float kSmallest = 5.42101086242752217e-20f;
-constexpr float kLargest = 18446744073709551616.0f;
 
 struct Registers {
     float r[kTempCount][4];
@@ -89,12 +94,6 @@ void fetch(const Source& s, const Instruction& ins, const Registers& regs, const
     for (int k = 0; k < 4; ++k) out[k] = s.negate ? -reg[s.swizzle[k]] : reg[s.swizzle[k]];
 }
 
-// x * y, except that a zero factor gives +0 whatever the other one is, inf and NaN included (NV_vertex_program
-// 2.14.1.11; xemu _MUL tests each component). Facts §4: this holds in MUL, MAD, DP3 and DP4.
-float mul0(float x, float y) {
-    return (x == 0.0f || y == 0.0f) ? 0.0f : x * y;
-}
-
 // The MAC's vector result from the sources as they were before the instruction. ARL has none (the caller writes a0).
 bool run_mac(MacOp op, const float (&a)[4], const float (&b)[4], const float (&c)[4], float (&result)[4],
              const char** unsupported) {
@@ -118,10 +117,10 @@ bool run_mac(MacOp op, const float (&a)[4], const float (&b)[4], const float (&c
         replicate(mul0(a[0], b[0]) + mul0(a[1], b[1]) + mul0(a[2], b[2]) + mul0(a[3], b[3]), result);
         return true;
     case MacOp::Min:
-        for (int k = 0; k < 4; ++k) result[k] = std::min(a[k], b[k]);
+        for (int k = 0; k < 4; ++k) result[k] = minimum(a[k], b[k]);
         return true;
     case MacOp::Max:
-        for (int k = 0; k < 4; ++k) result[k] = std::max(a[k], b[k]);
+        for (int k = 0; k < 4; ++k) result[k] = maximum(a[k], b[k]);
         return true;
     case MacOp::Slt:
         for (int k = 0; k < 4; ++k) result[k] = a[k] < b[k] ? 1.0f : 0.0f;
@@ -129,24 +128,15 @@ bool run_mac(MacOp op, const float (&a)[4], const float (&b)[4], const float (&c
     case MacOp::Sge:
         for (int k = 0; k < 4; ++k) result[k] = a[k] >= b[k] ? 1.0f : 0.0f;
         return true;
-    case MacOp::Dph:   // unused by the game's programs (facts §3 "What the 19 used shaders contain")
-        report(unsupported, "dph");
-        return false;
+    case MacOp::Dph:   // unused by the game's programs (nv2a_ops.h unimplemented_name)
     case MacOp::Dst:
-        report(unsupported, "dst");
+        report(unsupported, unimplemented_name(op));
         return false;
     case MacOp::Nop:
     case MacOp::Arl:
         return true;
     }
     return true;
-}
-
-// RSQ: 1/sqrt(|x|), with rsq(±0) = +inf and rsq(±inf) = 0 (NV_vertex_program 2.14.1.10.7; xemu _RSQ).
-float reciprocal_square_root(float x) {
-    if (x == 0.0f) return std::numeric_limits<float>::infinity();
-    if (std::isinf(x)) return 0.0f;
-    return 1.0f / std::sqrt(std::fabs(x));
 }
 
 // The ILU's result. RCP, RCC, RSQ, EXP and LOG are scalar: they read C's x-swizzle component and replicate the
@@ -162,32 +152,16 @@ bool run_ilu(IluOp op, const float (&c)[4], float (&result)[4], const char** uns
     case IluOp::Rsq:
         replicate(reciprocal_square_root(c[0]), result);
         return true;
-    case IluOp::Rcp:   // only the XDK's XYZRHW pass-through uses it, and xd3d8 does that conversion itself
-        report(unsupported, "rcp");
-        return false;
+    case IluOp::Rcp:   // not implemented (nv2a_ops.h unimplemented_name)
     case IluOp::Exp:
-        report(unsupported, "exp");
-        return false;
     case IluOp::Log:
-        report(unsupported, "log");
-        return false;
     case IluOp::Lit:
-        report(unsupported, "lit");
+        report(unsupported, unimplemented_name(op));
         return false;
     case IluOp::Nop:
         return true;
     }
     return true;
-}
-
-// ARL: a0.x = floor(x) (NV_vertex_program 2.14.1.10.1; facts §4: float32 needs none of xemu's +0.001 bias). Clamped
-// to ±1000 first, far beyond any slot a relative read can reach (0-191), so the int conversion is defined for huge
-// values; NaN fails both tests and becomes -1000, an out-of-range address.
-int address_register(float x) {
-    const float f = std::floor(x);
-    if (!(f >= -1000.0f)) return -1000;
-    if (f > 1000.0f) return 1000;
-    return int(f);
 }
 
 void write_output(Registers& regs, Output o, const float (&value)[4], uint8_t mask) {
@@ -197,13 +171,6 @@ void write_output(Registers& regs, Output o, const float (&value)[4], uint8_t ma
         return;
     }
     write_masked(output_register(regs, o), value, mask);
-}
-
-// Colour outputs reach the rasterizer clamped to [0, 1], NaN as 1 (facts §4 "Output clamps"; xemu vsh.c
-// clamp(NaNToOne(oD0), 0.0, 1.0)). oPos leaves raw: its w clamp belongs to the caller's conversion to clip space.
-float colour_channel(float value) {
-    if (value != value) return 1.0f;
-    return std::min(std::max(value, 0.0f), 1.0f);
 }
 
 void copy_out(const Registers& regs, VertexOut& out) {
@@ -219,8 +186,7 @@ void copy_out(const Registers& regs, VertexOut& out) {
 }  // namespace
 
 float clamp_away_zero_inf(float t) {
-    if (t > 0.0f || (t == 0.0f && !std::signbit(t))) return std::min(std::max(t, kSmallest), kLargest);
-    return std::min(std::max(t, -kLargest), -kSmallest);
+    return detail::clamp_away_zero_inf(t);
 }
 
 bool run(const Program& program, const float (&constants)[192][4], const VertexIn& in, VertexOut& out,
