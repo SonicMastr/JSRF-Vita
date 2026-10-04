@@ -20,6 +20,7 @@ bool poll_briefly(Done done) {
     const uint64_t deadline = xplat_monotonic_ns() + kSpinNs;
     for (unsigned checks = 1;; ++checks) {
         if (done()) return true;
+        xplat_cpu_relax();   // PAUSE: leaves the core to its other hardware thread while this one spins
         if (checks % kChecksPerClockRead == 0 && xplat_monotonic_ns() > deadline) return done();
     }
 }

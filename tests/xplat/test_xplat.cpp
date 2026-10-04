@@ -165,6 +165,14 @@ TEST_CASE("xplat time is monotonic and UTC is after 2020") {
     xplat_yield();
 }
 
+TEST_CASE("xplat_cpu_relax is a spin-loop hint, not a sleep") {
+    // A thousand calls are a thousand PAUSE instructions (tens of nanoseconds each), far below one timer tick: the
+    // spinning thread keeps its time slice.
+    const uint64_t before = xplat_monotonic_ns();
+    for (int i = 0; i < 1000; ++i) xplat_cpu_relax();
+    CHECK(xplat_monotonic_ns() - before < 1'000'000);
+}
+
 TEST_CASE("xplat_sleep_ns sleeps long enough, 0 returns at once, and huge values really sleep") {
     // A sleep longer than the precise tail, so the coarse and the precise parts are both used.
     const uint64_t before = xplat_monotonic_ns();

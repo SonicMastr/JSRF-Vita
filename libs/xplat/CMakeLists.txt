@@ -11,9 +11,10 @@ if(WIN32)
     src/win32/file_size.cpp
     src/win32/link.cpp
     src/win32/vm.cpp
-    src/win32/timers.cpp)
+    src/win32/timers.cpp
+    src/win32/cpu_relax.cpp)
 else()
-  target_sources(xplat PRIVATE src/posix/link.cpp src/posix/timers.cpp)
+  target_sources(xplat PRIVATE src/posix/link.cpp src/posix/timers.cpp src/posix/cpu_relax.cpp)
 endif()
 target_include_directories(xplat PUBLIC include PRIVATE src)
 target_compile_features(xplat PUBLIC cxx_std_17)
