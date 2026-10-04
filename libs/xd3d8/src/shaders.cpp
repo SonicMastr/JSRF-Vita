@@ -5,8 +5,9 @@
 //    0xFFFFFFFF (D3DVSD_END: its top three bits, 0xE0000000, match no handled token type, so 0x0018FCF0 returns). A
 //    D3DVSD_CONST token (top three bits 0x80000000, a constant count in bits 25-28) is followed by count * 4 data
 //    dwords, which both walkers skip without looking at them.
-//  * The program: its first dword is a header, type in the low 16 bits (0x2078 = a normal XVS program, 0x7378 = a
-//    "screen-space" one) and instruction count in the high 16 bits. The original copies count * 4 dwords starting
+//  * The program: its first dword is a header, type in the low 16 bits (0x2078 = "xvs", a normal program; 0x7378 =
+//    "xvss", a vertex state shader; 0x7778 = "xvsw", a read/write shader: xemu vsh_regs.h, M3b facts §3) and
+//    instruction count in the high 16 bits. The original copies count * 4 dwords starting
 //    after the header (0x0018FC80, source pFunction + 4). Each instruction is 16 bytes. xd3d8 keeps the header too, so
 //    a record's microcode is 1 + count * 4 dwords.
 //
