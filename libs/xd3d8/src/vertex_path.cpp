@@ -181,9 +181,11 @@ float depth_scale(const Device& d) {
     const DWORD code = d.depth_target ? format_code(d.depth_target->Format) : 0;
     switch (code) {
         case 0x2A: case 0x2E: return 16777215.0f;   // D24S8, LIN_D24S8: 0x4B7FFFFF
-        case 0x2C: return 65535.0f;                 // D16: 0x477FFF00
-        case 0x2B: case 0x2F: return 1.0e30f;       // F24S8: 0x7149F2CA
-        case 0x2D: return 511.984375f;              // F16: 0x43FFF800
+        // FUN_00192D90 jumps through an 8-entry table at 0x00192DD8 indexed by code - 0x2A: the four swizzled codes
+        // 0x2A-0x2D and their linear twins 0x2E-0x31 share one handler each.
+        case 0x2C: case 0x30: return 65535.0f;      // D16, LIN_D16: 0x477FFF00
+        case 0x2B: case 0x2F: return 1.0e30f;       // F24S8, LIN_F24S8: 0x7149F2CA
+        case 0x2D: case 0x31: return 511.9375f;     // F16, LIN_F16: 0x43FFF800 = 2^8 x 1.99975586
         default:
             // No depth target, or a format FUN_00192D90 has no entry for here: the D24S8 scale. XYZRHW depth does not
             // depend on it (z_hw / zscale = z).

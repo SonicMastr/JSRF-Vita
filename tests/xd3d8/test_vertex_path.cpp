@@ -187,6 +187,30 @@ TEST_CASE("depth_scale follows the depth surface's format (facts §1: FUN_00192D
     CHECK(detail::depth_scale(detail::device()) == 16777215.0f);
 }
 
+TEST_CASE("depth_scale has an entry for every depth format code (facts §1 table)") {
+    D3dFixture f;
+    create_jsrf_device();
+    detail::Device& d = detail::device();
+    REQUIRE(d.depth_target != nullptr);
+    const DWORD low_bits = d.depth_target->Format & 0xFF;   // only the format code (bits 8-15) matters
+    struct {
+        DWORD code;
+        float scale;
+    } cases[] = {{0x2A, 16777215.0f},    // D24S8      0x4B7FFFFF
+                 {0x2E, 16777215.0f},    // LIN_D24S8  0x4B7FFFFF
+                 {0x2C, 65535.0f},       // D16        0x477FFF00
+                 {0x30, 65535.0f},       // LIN_D16    0x477FFF00
+                 {0x2B, 1.0e30f},        // F24S8      0x7149F2CA
+                 {0x2F, 1.0e30f},        // LIN_F24S8  0x7149F2CA
+                 {0x2D, 511.9375f},      // F16        0x43FFF800 (1.99975586 x 2^8)
+                 {0x31, 511.9375f}};     // LIN_F16    0x43FFF800
+    for (const auto& k : cases) {
+        CAPTURE(k.code);
+        d.depth_target->Format = (k.code << 8) | low_bits;
+        CHECK(detail::depth_scale(d) == k.scale);
+    }
+}
+
 TEST_CASE("convert_primitive: Xbox D3DPT 1-10 (facts §9)") {
     rhi::Prim p;
     CHECK(detail::convert_primitive(1, p) == detail::PrimConversion::Direct);
