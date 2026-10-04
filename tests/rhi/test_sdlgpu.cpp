@@ -196,19 +196,23 @@ TEST_CASE("a textured pre-transformed triangle shows its texture, and the probe 
 
 TEST_CASE("the frame upload buffers start large enough for the title's texture-load frame") {
     // That frame's arena is 17,826,268 bytes (facts §10.1); growing to it mid-title cost ~5 ms of the title-start stall.
+    // The window brings SDL's video subsystem up, which the GPU device needs; the device itself claims no window.
+    xplat_window* window = xplat_window_create("jsrf upload test", 64, 64, 1);
+    REQUIRE_MESSAGE(window, xplat_last_error());
     SDL_GPUDevice* device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXBC, false, nullptr);
     if (!device) {
-        MESSAGE("SDL GPU unavailable, skipping: " << SDL_GetError());
-        return;
+        MESSAGE("SDL GPU unavailable, skipping: " << std::string(SDL_GetError()));
+    } else {
+        {
+            rhi::detail::FrameUpload upload(device);
+            std::string err;
+            CHECK_MESSAGE(upload.initialize(err), err);
+            CHECK(upload.capacity() == rhi::detail::FrameUpload::kInitialCapacity);
+            CHECK(rhi::detail::FrameUpload::kInitialCapacity >= 17'826'268u);
+        }
+        SDL_DestroyGPUDevice(device);
     }
-    {
-        rhi::detail::FrameUpload upload(device);
-        std::string err;
-        CHECK_MESSAGE(upload.initialize(err), err);
-        CHECK(upload.capacity() == rhi::detail::FrameUpload::kInitialCapacity);
-        CHECK(rhi::detail::FrameUpload::kInitialCapacity >= 17'826'268u);
-    }
-    SDL_DestroyGPUDevice(device);
+    xplat_window_destroy(window);
 }
 
 TEST_CASE("draws whose vertices lie on both sides of a texture's bytes in the arena both draw") {
