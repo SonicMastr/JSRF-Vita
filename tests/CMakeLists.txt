@@ -110,11 +110,14 @@ if(JSRF_BUILD_HOST)
   # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
   # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
   # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
-  set_tests_properties(integration PROPERTIES TIMEOUT 750)
+  # RESOURCE_LOCK: both tests boot the real game and measure pacing, so ctest must never run them at the same time
+  # (even under ctest -j).
+  set_tests_properties(integration PROPERTIES TIMEOUT 750 RESOURCE_LOCK jsrf_boot)
   add_test(NAME integration_input COMMAND jsrf_integration_tests --test-case=input:*)
   # Seven boots of kRunForSeconds (75, in integration/test_input.cpp: five script runs, a recording run and its
-  # replay), each with up to 60 s of slack: 7 * (75 + 60) = 945 s, rounded up to 960.
-  set_tests_properties(integration_input PROPERTIES TIMEOUT 960)
+  # replay), each with up to 60 s of slack and run()'s extra wait of 5 s for a killed process to go away:
+  # 7 * (75 + 60 + 5) = 980 s, rounded up to 1000.
+  set_tests_properties(integration_input PROPERTIES TIMEOUT 1000 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)
