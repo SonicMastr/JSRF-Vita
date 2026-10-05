@@ -202,6 +202,33 @@ TEST_CASE("swizzled A8R8G8B8 is unswizzled and expanded to RGBA8") {
         for (uint32_t x = 0; x < 4; ++x) check_texel(x, y, uint8_t(xgraphics::swizzle_offset(x, y, 4, 4)));
 }
 
+TEST_CASE("swizzled X8R8G8B8 is unswizzled with its X byte replaced by an opaque alpha") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(2, 2, 1, 0x07);
+    D3DLOCKED_RECT locked{};
+    REQUIRE(D3DTexture_LockRect(tex, 0, &locked, nullptr, 0) == kS_OK);
+    uint8_t* p = detail::guest_ptr<uint8_t>(locked.pBits);
+    // 2x2 Morton: (1, 0) is texel 1, (0, 1) is texel 2. Texel k holds B = k, G = k + 16, R = k + 32, X = 0.
+    for (uint8_t k = 0; k < 4; ++k) {
+        p[4 * k + 0] = k;
+        p[4 * k + 1] = uint8_t(k + 16);
+        p[4 * k + 2] = uint8_t(k + 32);
+        p[4 * k + 3] = 0;
+    }
+    rhi::FrameList& frame = detail::frame();
+    detail::textures().bind(tex, frame);
+    REQUIRE(frame.texture_creates().size() == 1);
+    CHECK(frame.texture_creates()[0].desc.format == rhi::TextureFormat::RGBA8);
+    REQUIRE(frame.texture_updates().size() == 1);
+    REQUIRE(frame.texture_updates()[0].data.size == 16);
+    const uint8_t* rgba = arena_at(frame, frame.texture_updates()[0].data);
+    const uint8_t want_10[4] = {33, 17, 1, 255};   // linear texel 1 = (1, 0) = swizzled texel 1
+    const uint8_t want_01[4] = {34, 18, 2, 255};   // linear texel 2 = (0, 1) = swizzled texel 2
+    CHECK(std::memcmp(rgba + 4, want_10, 4) == 0);
+    CHECK(std::memcmp(rgba + 8, want_01, 4) == 0);
+}
+
 TEST_CASE("swizzled X1R5G5B5 of a non-square size is unswizzled and expanded to RGBA8") {
     D3dFixture f;
     create_jsrf_device();

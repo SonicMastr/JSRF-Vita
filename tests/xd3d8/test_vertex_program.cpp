@@ -164,11 +164,11 @@ TEST_CASE("record_program_vertices interprets every vertex into pre-transformed 
     CHECK(out[0].diffuse[3] == 0.75f);
     CHECK(out[0].specular[0] == 0.0f);  // oD1 never written: the NV2A's (0, 0, 0, 1)
     CHECK(out[0].specular[3] == 1.0f);
-    CHECK(out[0].uv0[0] == 0.25f);      // oT0.xy = v2
-    CHECK(out[0].uv0[1] == 0.75f);
-    CHECK(out[1].uv0[0] == 0.5f);       // each vertex is its own run
-    CHECK(out[1].uv0[1] == 0.125f);
-    CHECK(out[0].uv1[0] == 0.0f);       // oT1 never written
+    CHECK(out[0].uv[0][0] == 0.25f);      // oT0.xy = v2
+    CHECK(out[0].uv[0][1] == 0.75f);
+    CHECK(out[1].uv[0][0] == 0.5f);       // each vertex is its own run
+    CHECK(out[1].uv[0][1] == 0.125f);
+    CHECK(out[0].uv[1][0] == 0.0f);       // oT1 never written
     // The call wrote the viewport constants it used.
     CHECK(detail::device().state.vs_constants[-38 + 96][0] == 320.0f);
 }
@@ -207,10 +207,9 @@ TEST_CASE("record_program_vertices gives every vertex of a long draw what run() 
         for (int k = 0; k < 4; ++k) CHECK(got.position[k] == position[k]);
         for (int k = 0; k < 4; ++k) CHECK(got.diffuse[k] == want.d0[k]);
         for (int k = 0; k < 4; ++k) CHECK(got.specular[k] == want.d1[k]);
-        CHECK(got.uv0[0] == want.t[0][0]);
-        CHECK(got.uv0[1] == want.t[0][1]);
-        CHECK(got.uv1[0] == want.t[1][0]);
-        CHECK(got.uv1[1] == want.t[1][1]);
+        for (int n = 0; n < 4; ++n) {   // all four oTn, w included (spec M5-D5)
+            for (int k = 0; k < 4; ++k) CHECK(got.uv[n][k] == want.t[n][k]);
+        }
     }
 }
 

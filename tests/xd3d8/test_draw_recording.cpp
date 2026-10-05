@@ -131,9 +131,12 @@ TEST_CASE("an XYZRHW indexed triangle list (the logos) becomes one pre-transform
     CHECK(v0.diffuse[2] == doctest::Approx(0x20 / 255.0f));
     CHECK(v0.diffuse[3] == doctest::Approx(0x80 / 255.0f));
     CHECK(v0.specular[3] == 0.0f);
-    CHECK(v0.uv0[0] == 0.25f);                                   // stage 0 reads set 0 (TEXCOORDINDEX 0)
-    CHECK(v0.uv0[1] == 0.75f);
-    CHECK(v0.uv1[0] == 0.0f);                                    // stage 1 reads set 1, which TEX1 lacks
+    CHECK(v0.uv[0][0] == 0.25f);                                   // stage 0 reads set 0 (TEXCOORDINDEX 0)
+    CHECK(v0.uv[0][1] == 0.75f);
+    CHECK(v0.uv[0][2] == 0.0f);                                    // a 2-float set reads (u, v, 0, 1)
+    CHECK(v0.uv[0][3] == 1.0f);
+    CHECK(v0.uv[1][0] == 0.0f);                                    // stage 1 reads set 1, which TEX1 lacks
+    CHECK(v0.uv[3][3] == 1.0f);                                    // so do stages 2 and 3: (0, 0, 0, 1)
     const detail::ClipVertex v3 = clip_vertex(c, 3);
     CHECK(v3.position[0] == doctest::Approx(1.0f));
     CHECK(v3.position[1] == doctest::Approx(-1.0f));
@@ -371,8 +374,8 @@ TEST_CASE("Begin/End with FVF 0x1C4 (the stencil darkening quad) draws its emitt
     CHECK(v1.position[3] == 2.0f);
     CHECK(v1.diffuse[0] == 0.0f);                         // the floats as given, (r, g, b, a)
     CHECK(v1.diffuse[3] == doctest::Approx(0.498f));
-    CHECK(v1.uv0[0] == 1.0f);
-    CHECK(v1.uv0[1] == 0.0f);
+    CHECK(v1.uv[0][0] == 1.0f);
+    CHECK(v1.uv[0][1] == 0.0f);
     CHECK(detail::device().draws.by_kind[detail::kDrawBeginEnd] == 1);
 }
 

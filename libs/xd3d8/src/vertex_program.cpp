@@ -33,16 +33,12 @@ struct ClipSpace {
 // coordinates and oPos.w the clip-space w (facts §2: the tail never writes w). hw_to_clip clamps w away from 0 and
 // infinity as xemu's tail does (vsh-prog.c clampAwayZeroInf, through xshader::clamp_away_zero_inf), snaps to 1/16
 // pixel and maps the window coordinates on the full 640x480 surface (ruling R7), so no clamp is needed here. The NV2A samples texture
-// stage n from oTn, so oT0/oT1 become uv0/uv1; .xy only (the game's programs write w = 1 or leave it at 1; projected
-// texture coordinates are not modelled).
+// stage n from oTn, so oT0-oT3 become uv[0-3], all four components (spec M5-D5: PROJECT2D divides by w).
 void to_clip_vertex(const xshader::VertexOut& o, const ClipSpace& space, ClipVertex& v) {
     hw_to_clip(o.pos, space.width, space.height, space.zscale, v.position);
     std::memcpy(v.diffuse, o.d0, sizeof v.diffuse);     // already clamped to [0, 1] by the interpreter
     std::memcpy(v.specular, o.d1, sizeof v.specular);
-    v.uv0[0] = o.t[0][0];
-    v.uv0[1] = o.t[0][1];
-    v.uv1[0] = o.t[1][0];
-    v.uv1[1] = o.t[1][1];
+    std::memcpy(v.uv, o.t, sizeof v.uv);
 }
 
 // The input registers the declaration fills (bit n: v[n]).

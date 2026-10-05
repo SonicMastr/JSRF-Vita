@@ -333,20 +333,79 @@ TEST_CASE("pixel_key: an unsupported op warns once and the stage becomes MODULAT
     CHECK(count_log_lines_starting_with("pixel_key: unsupported") == 1);
 }
 
-TEST_CASE("pixel_key: a pixel-shader handle keys stage 0 = TEXTURE x DIFFUSE (M3b-D8)") {
+// A pixel-shader definition (D3DPIXELSHADERDEF, 0xF0 bytes) with `stages` general combiners, four PROJECT2D texture
+// stages, MUX_MSB and per-stage constants, and the given stage-0 RGB input and output words.
+struct Definition {
+    uint8_t bytes[0xF0] = {};
+    void set(uint32_t offset, uint32_t value) { std::memcpy(bytes + offset, &value, 4); }
+};
+Definition combiner_definition(uint32_t stages) {
+    Definition d;
+    d.set(0x88, 0xC4C80000);              // PSRGBInputs[0]: V0 * T0
+    d.set(0xB4, 0x000000C0);              // PSRGBOutputs[0]: AB -> R0
+    d.set(0xD4, 0x00011100 | stages);     // PSCombinerCount: MUX_MSB | UNIQUE_C0 | UNIQUE_C1
+    d.set(0xD8, 0x8421);                  // PSTextureModes: four PROJECT2D stages
+    return d;
+}
+
+TEST_CASE("pixel_key: a pixel shader selects the register combiners, with the stages that sample (spec M5-D1)") {
     D3dFixture f;
     create_jsrf_device();
-    uint8_t def[0xF0] = {};
+    Definition def = combiner_definition(1);
     DWORD ps = 0;
-    REQUIRE(D3DDevice_CreatePixelShader(def, &ps) == kS_OK);
+    REQUIRE(D3DDevice_CreatePixelShader(def.bytes, &ps) == kS_OK);
     D3DDevice_SetPixelShader(ps);
     set_stage(f, 0, kSelectArg2, kTexture, kCurrent, kSelectArg2, kTexture, kCurrent);   // ignored under a shader
     bind_texture(0);
+    bind_texture(2);
     rhi::ProgramKey key;
     detail::pixel_key(detail::device(), key);
-    check_stage(key.stages[0], StageOp::Modulate, StageArg::Texture, StageArg::Diffuse, StageOp::Modulate,
-                StageArg::Texture, StageArg::Diffuse);
-    CHECK(key.stages[1].color_op == StageOp::Disable);
+    CHECK(key.combiners);
+    CHECK(key.combiner_textures == 0x5);   // stages 0 and 2 have textures; 1 and 3 read the backend's white texel
+    CHECK(rhi::program_reads_texture(key, 2));
+    CHECK_FALSE(rhi::program_reads_texture(key, 1));
+    D3DDevice_SetPixelShader(0);
+    D3DDevice_DeletePixelShader(ps);
+    rhi::ProgramKey fixed;
+    detail::pixel_key(detail::device(), fixed);
+    CHECK_FALSE(fixed.combiners);
+}
+
+TEST_CASE("combiner_uniforms: the definition from the render states, constants, bump matrices and flags (spec M5-D3)") {
+    D3dFixture f;
+    create_jsrf_device();
+    Definition def = combiner_definition(3);
+    def.set(0xE0, 0x00210000);   // PSInputTexture: stage 2 reads stage 1, stage 3 reads stage 2
+    DWORD ps = 0;
+    REQUIRE(D3DDevice_CreatePixelShader(def.bytes, &ps) == kS_OK);
+    D3DDevice_SetPixelShader(ps);
+    // Every combiner constant maps to register 0 (PSC0Mapping and PSC1Mapping are 0), so c0 of every stage turns red.
+    const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    D3DDevice_SetPixelShaderConstant(0, red, 1);
+    const float bump[4] = {0.5f, 0.25f, -0.25f, 1.0f};
+    for (uint32_t k = 0; k < 4; ++k) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &bump[k], 4);
+        f.set_stage_state(1, 22 + k, bits);   // BUMPENVMAT00, 01, 10, 11 of stage 1
+    }
+    f.set_render_state(93, 1);   // SPECULARENABLE
+    const rhi::CombinerUniforms u = detail::combiner_uniforms(detail::device());
+    CHECK(u.stage_count == 3);
+    CHECK(u.rgb_inputs[0] == 0xC4C80000u);
+    CHECK(u.rgb_outputs[0] == 0x000000C0u);
+    CHECK((u.flags & rhi::kCombinerMuxMsb) != 0);
+    CHECK((u.flags & rhi::kCombinerUniqueC0) != 0);
+    CHECK((u.flags & rhi::kCombinerSpecular) != 0);
+    CHECK((u.flags & rhi::kCombinerFog) == 0);
+    CHECK(((u.flags >> 16) & 0xFF) == 0x21u);
+    for (uint32_t s = 0; s < 4; ++s) CHECK(u.texture_modes[s] == 1u);
+    CHECK(u.c0[0][0] == doctest::Approx(1.0f));
+    CHECK(u.c0[0][1] == doctest::Approx(0.0f));
+    CHECK(u.c0[5][0] == doctest::Approx(1.0f));
+    CHECK(u.c1[2][3] == doctest::Approx(1.0f));
+    CHECK(u.bump[1][0] == 0.5f);
+    CHECK(u.bump[1][2] == -0.25f);
+    CHECK(u.bump[1][3] == 1.0f);
     D3DDevice_SetPixelShader(0);
     D3DDevice_DeletePixelShader(ps);
 }

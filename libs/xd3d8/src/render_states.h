@@ -24,10 +24,14 @@ enum RenderState : DWORD {
     kRsStencilMask = 72,
     kRsStencilWriteMask = 73,
     kRsBlendOp = 74,
+    kRsFogEnable = 82,
     kRsLighting = 92,
+    kRsSpecularEnable = 93,
     kRsAmbient = 105,
     kRsSwapFilter = 116,          // skipped by the default-state loop
     kRsFirstComplex = 117,        // PSTEXTUREMODES: from here on, every state has a complex setter
+    kRsPsTextureModes = 117,      // 5 bits per stage (spec M5-D3)
+    kRsFogColor = 119,
     kRsZEnable = 124,
     kRsStencilEnable = 125,
     kRsStencilFail = 126,
@@ -52,7 +56,7 @@ enum TextureStageState : DWORD {
     kTssAlphaArg1 = 18,
     kTssAlphaArg2 = 19,
     kTssTextureTransformFlags = 21,   // D3DTTFF: 0 DISABLE, 2 COUNT2 (the only value the game sets; facts §7, §8)
-    kTssBumpEnvFirst = 22,        // BUMPENVMAT00 .. BUMPENVLOFFSET are 22-27
+    kTssBumpEnvFirst = 22,        // BUMPENVMAT00 .. BUMPENVLOFFSET are 22-27 (floats, stored as their bits)
     kTssTexCoordIndex = 28,       // low word: coordinate set; high word: generation mode (0x10000 camera-space normal)
     kTssBorderColor = 29,
     kTssColorKeyColor = 30,

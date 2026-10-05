@@ -26,6 +26,11 @@ void a8r8g8b8_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst) {
     for (uint32_t i = 0; i < pixel_count; ++i, s += 4, dst += 4) put(dst, s[2], s[1], s[0], s[3]);
 }
 
+void x8r8g8b8_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst) {
+    const auto* s = static_cast<const uint8_t*>(src);
+    for (uint32_t i = 0; i < pixel_count; ++i, s += 4, dst += 4) put(dst, s[2], s[1], s[0], 255);
+}
+
 void x1r5g5b5_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst) {
     const auto* s = static_cast<const uint8_t*>(src);
     for (uint32_t i = 0; i < pixel_count; ++i, s += 2, dst += 4) {

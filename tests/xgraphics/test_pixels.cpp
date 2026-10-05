@@ -25,6 +25,14 @@ TEST_CASE("a8r8g8b8_to_rgba8 reorders B, G, R, A bytes to R, G, B, A") {
     check_rgba(dst + 4, 0x80, 0x00, 0xFF, 0x01);
 }
 
+TEST_CASE("x8r8g8b8_to_rgba8 reorders B, G, R and makes alpha opaque, whatever the X byte holds") {
+    const uint8_t src[8] = {0x10, 0x20, 0x30, 0x00, 0xFF, 0x00, 0x80, 0x5A};   // two pixels, B G R X each
+    uint8_t dst[8] = {};
+    xgraphics::x8r8g8b8_to_rgba8(src, 2, dst);
+    check_rgba(dst, 0x30, 0x20, 0x10, 0xFF);
+    check_rgba(dst + 4, 0x80, 0x00, 0xFF, 0xFF);
+}
+
 TEST_CASE("x1r5g5b5_to_rgba8 widens 5-bit channels and makes alpha opaque") {
     // 0x4210: R = G = B = 16 -> (16 << 3) | (16 >> 2) = 128 | 4 = 132. Bit 15 is unused (X), so 0x8000 is black.
     const uint16_t src[6] = {0x7FFF, 0x7C00, 0x03E0, 0x001F, 0x4210, 0x8000};

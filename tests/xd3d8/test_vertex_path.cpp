@@ -78,10 +78,16 @@ TEST_CASE("fvf_layout: texture-coordinate sizes, blend weights and the ignored b
     CHECK(l.stride == 40);
     check_attribute(l, 1, AttribSlot::Tex0, AttribType::Float3, 12);
     check_attribute(l, 2, AttribSlot::Tex1, AttribType::Float4, 24);
-    // TEX3: the third set counts in the stride but rhi has two UV slots. 12 + 3 * 8 = 36.
+    // TEX3: the third set goes to Tex2, which stage 2 reads (spec M5-D5). 12 + 3 * 8 = 36.
     REQUIRE(detail::fvf_layout(0x302, l));
     CHECK(l.stride == 36);
-    CHECK(l.count == 3);
+    CHECK(l.count == 4);
+    check_attribute(l, 3, AttribSlot::Tex2, AttribType::Float2, 28);
+    // TEX4: all four sets. 12 + 4 * 8 = 44.
+    REQUIRE(detail::fvf_layout(0x402, l));
+    CHECK(l.stride == 44);
+    CHECK(l.count == 5);
+    check_attribute(l, 4, AttribSlot::Tex3, AttribType::Float2, 36);
     // XYZB1 (0x006): 12 + 4; XYZB4 (0x00C): 12 + 16; 0x00E (five weights): 12 + 20.
     REQUIRE(detail::fvf_layout(0x006, l));
     CHECK(l.stride == 16);
@@ -110,12 +116,14 @@ TEST_CASE("fvf_layout refuses an FVF it cannot read, warning once per code") {
 TEST_CASE("clip_vertex_layout describes ClipVertex") {
     const rhi::VertexLayout l = detail::clip_vertex_layout();
     CHECK(l.stride == sizeof(detail::ClipVertex));
-    CHECK(l.count == 5);
+    CHECK(l.count == 7);
     check_attribute(l, 0, AttribSlot::Position, AttribType::Float4, 0);
     check_attribute(l, 1, AttribSlot::Diffuse, AttribType::Float4, 16);
     check_attribute(l, 2, AttribSlot::Specular, AttribType::Float4, 32);
-    check_attribute(l, 3, AttribSlot::Tex0, AttribType::Float2, 48);
-    check_attribute(l, 4, AttribSlot::Tex1, AttribType::Float2, 56);
+    check_attribute(l, 3, AttribSlot::Tex0, AttribType::Float4, 48);   // spec M5-D5: four sets of four floats
+    check_attribute(l, 4, AttribSlot::Tex1, AttribType::Float4, 64);
+    check_attribute(l, 5, AttribSlot::Tex2, AttribType::Float4, 80);
+    check_attribute(l, 6, AttribSlot::Tex3, AttribType::Float4, 96);
 }
 
 TEST_CASE("xyzrhw_to_clip: window pixels + 0.53125, snapped to 1/16, to clip space, z in [0, 1], w = 1/rhw (R7)") {

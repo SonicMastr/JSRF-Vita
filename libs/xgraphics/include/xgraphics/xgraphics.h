@@ -19,6 +19,7 @@ void unswizzle_rect(const void* swizzled, uint32_t width, uint32_t height, uint3
 
 // Source pixels as they lie in Xbox memory (little-endian); destination 4 bytes per pixel, R, G, B, A.
 void a8r8g8b8_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst);   // src bytes B, G, R, A
+void x8r8g8b8_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst);   // src bytes B, G, R, X; alpha = 255
 void x1r5g5b5_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst);   // bit 15 unused; alpha = 255
 void a1r5g5b5_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst);   // bit 15 alpha: 255 or 0
 void r5g6b5_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst);     // alpha = 255

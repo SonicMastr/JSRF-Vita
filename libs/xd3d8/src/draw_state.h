@@ -13,8 +13,14 @@ namespace xd3d8::detail {
 rhi::PipelineState pipeline_state(const Device& d, bool* unmapped = nullptr);
 
 // The pixel stages and the alpha test of the key (key.stages, key.alpha_test); the vertex fields are the caller's.
-// rhi stage n is D3D stage n. Unsupported ops warn and are approximated, so it always returns true.
+// rhi stage n is D3D stage n. Unsupported ops warn and are approximated, so it always returns true. With a pixel shader
+// set, the key selects the register combiners (key.combiners, key.combiner_textures; spec M5-D1) instead.
 bool pixel_key(const Device& d, rhi::ProgramKey& key);
+
+// The register-combiner configuration of a draw with a pixel shader (spec M5-D3): D3D_g_RenderState[0..56] (the
+// definition's first 0x39 dwords, constants included), PSTEXTUREMODES, PSInputTexture's stage 2/3 fields, each stage's
+// BUMPENVMAT, SPECULARENABLE, FOGENABLE and FOGCOLOR.
+rhi::CombinerUniforms combiner_uniforms(const Device& d);
 
 // ALPHAREF / 255, the alpha test's reference (spec §4.3 "Alpha test").
 rhi::PixelUniforms pixel_uniforms(const Device& d);
