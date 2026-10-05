@@ -10,13 +10,14 @@
 // The fix: every guest thread gets one block from the guest arena (ArenaKind::Stack, so a fixed address on every
 // run) holding two stacks:
 //
-//   block: [guard, no access][host stack][guest stack]
+//   block: [guard, no access][host stack][guard, no access][guest stack]
 //          low addresses                      high addresses (StackBase)
 //
 // Guest code runs on the guest stack. Every guest->host entry the host patched in (kernel thunks, XDK and game
 // replacements) goes through a 10-byte stub, `push target; jmp guest_entry_common`. That routine copies the
-// caller's argument dwords onto the host stack, calls the target there, and puts the guest's ESP back the way the
-// callee's RET n left the copy. Host->guest calls (thread routines, DPC and APC routines, the vblank callback) go
+// caller's argument dwords onto the host stack, calls the target there (EAX, ECX and EDX as the guest left them; ESI,
+// EDI and EBP are not passed, which no supported convention needs), and puts the guest's ESP back the way the callee's
+// RET n left the copy. Host->guest calls (thread routines, DPC and APC routines, the vblank callback) go
 // through call_guest(), which runs the guest function on the guest stack below the last guest frame. Host residue
 // therefore never lands where guest code can read it.
 //

@@ -129,7 +129,9 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         log::write(log::Level::Info, "kernel state slot: %zu KB at %s", state_slot.size >> 10,
                    symbols::hex8(uint32_t(uintptr_t(state_slot.base))).c_str());
     } else {
-        log::write(log::Level::Warn, "kernel state slot: 0x%08X unavailable, the kernel state stays on the heap (--deterministic is refused)",
+        log::write(log::Level::Warn,
+                   "kernel state slot: 0x%08X unavailable, the kernel state stays on the heap "
+                   "(--deterministic is refused)",
                    unsigned(kKernelStateSlotBase));
     }
 
@@ -190,13 +192,18 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     // Deterministic mode (spec M4b-D3) needs the fixed arena (M4b-D2): only then does every run lay memory out alike.
     if (o.deterministic) {
         if (const std::optional<std::string> refusal = deterministic_refusal(arena, state_slot)) return fail(*refusal);
+        // Spec M4b-D13: without separate guest and host stacks a deterministic run would not be comparable.
+        if (!xkrnl::stack_switch_supported())
+            return fail("lockstep: --deterministic needs separate guest and host stacks (spec M4b-D13), which are not "
+                        "available (no Windows TLS slot below 64)");
     }
     kernel_config.deterministic = o.deterministic;
     kernel_config.paced = !o.unpaced;
     kernel_config.data_dir = utf8(o.data);
     kernel_config.userdata_dir = utf8(o.userdata);
     kernel_config.arena = xkrnl::GuestArenaRange{arena.base, arena.size};
-    kernel_config.state_slot = xkrnl::GuestArenaRange{state_slot.base, state_slot.size};   // used only when deterministic
+    // Used only when deterministic.
+    kernel_config.state_slot = xkrnl::GuestArenaRange{state_slot.base, state_slot.size};
     // Spec M4b-D13: a function pointer inside the mapped XBE is guest code, which runs on the guest stack.
     kernel_config.guest_code_begin = img.base;
     kernel_config.guest_code_end = img.base + img.size_of_image;
@@ -260,7 +267,8 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         lockstep_header.deterministic = o.deterministic;
         std::string build_error;
         lockstep_header.host_sha1 = lockstep::host_build_sha1(build_error);
-        if (lockstep_header.host_sha1.empty()) return fail("lockstep: cannot identify this jsrf.exe build: " + build_error);
+        if (lockstep_header.host_sha1.empty())
+            return fail("lockstep: cannot identify this jsrf.exe build: " + build_error);
         std::string cache_error;
         lockstep_header.zcache_warm = lockstep::zcache_warm(o.userdata, &cache_error);
         if (!cache_error.empty())   // logged once: the scan runs once per boot
@@ -357,8 +365,10 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         lockstep::set_cri_glue_services(*glue);
         std::vector<lockstep::GameReplacement> game_replacements = lockstep::deterministic_game_replacements();
         if (switch_stacks) {
-            for (lockstep::GameReplacement& r : game_replacements)
-                r.function = reinterpret_cast<const void*>(uintptr_t(guest_entry_stub(uint32_t(uintptr_t(r.function)))));
+            for (lockstep::GameReplacement& r : game_replacements) {
+                const uint32_t stub = guest_entry_stub(uint32_t(uintptr_t(r.function)));
+                r.function = reinterpret_cast<const void*>(uintptr_t(stub));
+            }
         }
         if (!lockstep::apply_game_patches(syms.game_patches(), game_replacements, mem, err, &rt.patch_log()))
             return fail("lockstep: " + err + " (" + cert + ")");
@@ -422,7 +432,8 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     }
     std::unique_ptr<input::RecordingInput> recorder;
     if (!o.record.empty()) {
-        recorder = input::RecordingInput::create(*input_source, o.record, err, lockstep::format_header(lockstep_header));
+        recorder =
+            input::RecordingInput::create(*input_source, o.record, err, lockstep::format_header(lockstep_header));
         if (!recorder) return fail("input: " + err);
         log::write(log::Level::Info, "input: recording to %s", o.record.string().c_str());
     }

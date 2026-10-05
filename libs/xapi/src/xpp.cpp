@@ -1,5 +1,7 @@
 #include "xapi/xpp.h"
 
+#include <xkrnl/kernel.h>
+
 #include "last_error.h"
 
 namespace xapi {
@@ -15,7 +17,14 @@ constexpr uint32_t kErrorDeviceNotConnected = 1167;   // ERROR_DEVICE_NOT_CONNEC
 namespace detail {
 
 void report_last_error(uint32_t error) {
-    if (g_services.set_last_error) g_services.set_last_error(error);
+    if (!g_services.set_last_error) return;
+    if (xkrnl::on_guest_thread_stacks()) {
+        // Deterministic mode (spec M4b-D13): the game's SetLastError (0x00146429) is guest code, so it runs on the
+        // guest stack.
+        xkrnl::call_guest(reinterpret_cast<const void*>(g_services.set_last_error), &error, 1);
+        return;
+    }
+    g_services.set_last_error(error);
 }
 
 }  // namespace detail

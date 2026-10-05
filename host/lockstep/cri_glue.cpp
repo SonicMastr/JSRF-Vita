@@ -46,7 +46,8 @@ void XCDECL cri_lock() {
 // 0x0013B0E0. --[0x25EFA0]; when it reaches 0: SuspendThread([0x27D0E0]); SetThreadPriority(current, [0x27D0F8]). The
 // SuspendThread is left out with the ResumeThread above.
 void XCDECL cri_unlock() {
-    if (--dword(kCriLockDepth) == 0) g_services.set_thread_priority(calling_thread(), int32_t(dword(kCriSavedPriority)));
+    if (--dword(kCriLockDepth) == 0)
+        g_services.set_thread_priority(calling_thread(), int32_t(dword(kCriSavedPriority)));
 }
 
 // 0x0013B110. [0x25EFA4] = 1; each round raises the server to the lock priority and resumes it, until the server
@@ -141,7 +142,8 @@ std::optional<CriGlueServices> jsrf_cri_glue_services(const symbols::SymbolDb& s
         bool found = false;
         for (const symbols::XdkSym& x : symbols.xdk()) found = found || (x.address == e.address && x.name == e.name);
         if (!found) {
-            err = std::string("xdk.csv has no ") + e.name + " row at the address the CRI glue calls (survey section 9.2)";
+            err = std::string("xdk.csv has no ") + e.name +
+                  " row at the address the CRI glue calls (survey section 9.2)";
             return std::nullopt;
         }
     }

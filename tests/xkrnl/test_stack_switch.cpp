@@ -113,6 +113,11 @@ int XBOXAPI host_outer(int x) {
     return int(call_guest(reinterpret_cast<const void*>(&guest_inner), args, 1));
 }
 
+// A host function that calls another stub while it is on the host stack: the stub's direct path.
+int XBOXAPI host_calls_stub(int x) {
+    return g_sum_stub(x, 10, 100);
+}
+
 // The stubs, made on the main thread before the guest threads start.
 struct Stubs {
     int(XBOXAPI* sum3)(int, int, int);
@@ -122,6 +127,7 @@ struct Stubs {
     int(XBOXAPI* cpp)(int);
     int(XBOXAPI* outer)(int);
     void(XBOXAPI* terminate)(NTSTATUS);
+    int(XBOXAPI* calls_stub)(int);
 };
 Stubs g_stubs{};
 
@@ -129,8 +135,36 @@ void make_stubs() {
     if (g_stubs.sum3) return;
     g_stubs = {stub_for(&host_sum3),  stub_for(&host_cdecl5),           stub_for(&host_fast3),
                stub_for(&host_u64),   stub_for(&host_throws_and_catches), stub_for(&host_outer),
-               stub_for(&PsTerminateSystemThread)};
+               stub_for(&PsTerminateSystemThread), stub_for(&host_calls_stub)};
     g_sum_stub = g_stubs.sum3;
+}
+
+// Guest code that keeps values in the callee-saved registers across a stub call, the way compiled guest code does:
+// EBX, ESI, EDI and EBP must come back unchanged.
+bool callee_saved_registers_survive() {
+    int(XBOXAPI * fn)(int, int, int) = g_sum_stub;
+    uint32_t ebx_after = 0, esi_after = 0, edi_after = 0, ebp_before = 0, ebp_after = 0;
+    __asm {
+        push ebx
+        push esi
+        push edi
+        mov ebp_before, ebp
+        mov ebx, 0x11111111
+        mov esi, 0x22222222
+        mov edi, 0x33333333
+        push 3
+        push 2
+        push 1
+        call fn
+        mov ebx_after, ebx
+        mov esi_after, esi
+        mov edi_after, edi
+        mov ebp_after, ebp
+        pop edi
+        pop esi
+        pop ebx
+    }
+    return ebx_after == 0x11111111u && esi_after == 0x22222222u && edi_after == 0x33333333u && ebp_after == ebp_before;
 }
 
 // ---- The root (guest code).
@@ -147,6 +181,8 @@ struct Results {
     bool nested_guest_side = false;
     bool nested_host_below = false;
     bool seh_caught = false;
+    int direct = 0;
+    bool registers_survive = false;
     uintptr_t block = 0;   // the stack block's offset in the arena
 };
 Results g_results;
@@ -187,6 +223,16 @@ void XBOXAPI root(PVOID) {
     r.nested_host_below = on_host_stack(g_outer_host_sp) && on_host_stack(g_inner_host_sp) &&
                           g_inner_host_sp < g_outer_host_sp;
     r.seh_caught = seh_catches_a_fault();
+    r.direct = g_stubs.calls_stub(1);
+    r.registers_survive = callee_saved_registers_survive();
+}
+
+// ---- With no guest code range, call_guest runs a function where it is called: the thread routine stays on the host
+// stack it was called from.
+bool g_root_on_host_stack = false;
+
+void XBOXAPI records_where_it_runs(PVOID) {
+    g_root_on_host_stack = on_host_stack(here());
 }
 
 // ---- A thread that ends from the host stack, through PsTerminateSystemThread reached by a stub. The root waits for
@@ -251,6 +297,22 @@ TEST_CASE("stack switch: a guest thread runs guest code on the guest stack and h
     CHECK(r.nested_guest_side);
     CHECK(r.nested_host_below);
     CHECK(r.seh_caught);
+    CHECK(r.direct == 111);
+    CHECK(r.registers_survive);
+}
+
+TEST_CASE("stack switch: call_guest runs a function outside the guest code range where it is called") {
+    make_stubs();
+    g_root_on_host_stack = false;
+    KernelFixture f({}, /*deterministic=*/true, /*guest_code_end=*/0);
+    HANDLE h = nullptr;
+    REQUIRE(PsCreateSystemThreadEx(&h, 0, 0, 0, nullptr, &records_where_it_runs, nullptr, FALSE, FALSE, nullptr) ==
+            STATUS_SUCCESS);
+    LARGE_INTEGER ten_seconds;
+    ten_seconds.QuadPart = -100'000'000;
+    REQUIRE(NtWaitForSingleObject(h, FALSE, &ten_seconds) == STATUS_WAIT_0);
+    NtClose(h);
+    CHECK(g_root_on_host_stack);
 }
 
 TEST_CASE("stack switch: the stack block is at the same arena address on every run") {

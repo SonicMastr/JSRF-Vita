@@ -25,8 +25,9 @@ xplat_priority host_priority(LONG increment) {
     return XPLAT_PRIORITY_NORMAL;
 }
 
-// CreateSuspended (spec M2 §4.3 "Suspend and resume"): wait here until NtResumeThread brings the suspend count to 0. Then apply a priority
-// that was set before the thread started; the host can only change the calling thread's priority.
+// CreateSuspended (spec M2 §4.3 "Suspend and resume"): wait here until NtResumeThread brings the suspend count to 0.
+// Then apply a priority that was set before the thread started; the host can only change the calling thread's
+// priority.
 void pass_start_gate(ThreadContext& t) {
     KernelState& k = *t.owner;
     k.dispatcher.lock();
@@ -63,6 +64,11 @@ void run_start_routine(ThreadContext& t) {
     }
 }
 
+void run_start_routine_then_begin_exit(ThreadContext& t) {
+    run_start_routine(t);
+    t.exit_hands_on_token = begin_thread_exit(t, STATUS_SUCCESS);
+}
+
 // Host thread function of every thread PsCreateSystemThreadEx makes.
 int guest_thread_main(void* arg) {
     auto* t = static_cast<ThreadContext*>(arg);
@@ -71,18 +77,21 @@ int guest_thread_main(void* arg) {
     pass_start_gate(*t);
     if (t->owner->token && stack_switch_supported()) {
         // Spec M4b-D13: the stack block is allocated here, after the start gate, while this thread holds the token.
-        run_on_thread_stacks(*t, t->stack_bytes, &run_start_routine);
+        // The first half of the exit runs on the block too (due DPCs may call guest code); the block is released in
+        // the second half, after the thread has left it.
+        run_on_thread_stacks(*t, t->stack_bytes, &run_start_routine_then_begin_exit);
+        complete_thread_exit(*t, t->exit_hands_on_token);
     } else {
         run_start_routine(*t);
+        finish_guest_thread(*t, STATUS_SUCCESS);
     }
-    finish_guest_thread(*t, STATUS_SUCCESS);
     return 0;
 }
 
-// PsTerminateSystemThread's last step, on the thread's own OS stack (spec M4b-D13: the stack block is released
-// inside finish_guest_thread, so the thread must not be standing on it).
+// PsTerminateSystemThread's last step, on the thread's own OS stack (spec M4b-D13: the stack block is released in
+// complete_thread_exit, so the thread must not be standing on it).
 [[noreturn]] void exit_off_thread_stacks(ThreadContext& t) {
-    finish_guest_thread(t, t.exit_status);
+    complete_thread_exit(t, t.exit_hands_on_token);
     xplat_thread_exit(0);
 }
 
@@ -100,7 +109,7 @@ auto with_thread(KernelState& k, const void* kthread, Use use) {
 
 }  // namespace
 
-void finish_guest_thread(ThreadContext& t, NTSTATUS exit_status) {
+bool begin_thread_exit(ThreadContext& t, NTSTATUS exit_status) {
     KernelState& k = *t.owner;
     log(LogLevel::Info, "thread %u exited with status 0x%08X", t.unique_id, unsigned(exit_status));
     // A thread that ends while raised would keep the dispatch lock for good and hang every thread that later raises
@@ -119,11 +128,16 @@ void finish_guest_thread(ThreadContext& t, NTSTATUS exit_status) {
     if (k.token) k.token->signaled_locked(*object);   // spec M4b-D5: ready whoever waits for this thread
     k.threads.forget(&t);
     // Pre-flight P1 (spec M4b-D5): choose the next holder now (due timers and DPCs run on this thread, which is still
-    // bound and has its context), but hand the token on only after this thread's pool blocks are freed below, so the
-    // next holder's first pool allocations land in the same place on every run.
+    // bound and has its context), but hand the token on only after this thread's memory is freed
+    // (complete_thread_exit), so the next holder's first allocations land in the same place on every run.
     const bool hands_on_token = k.token && k.token->participates(t);
     if (hands_on_token) k.token->exit_choose_locked(t);
     k.dispatcher.unlock();
+    return hands_on_token;
+}
+
+void complete_thread_exit(ThreadContext& t, bool hands_on_token) {
+    KernelState& k = *t.owner;
     unbind_current_thread();
     release_thread_stacks(t);   // spec M4b-D13: arena memory, freed before the hand-on like the pool blocks (P1)
     k.threads.destroy(&t);
@@ -133,6 +147,10 @@ void finish_guest_thread(ThreadContext& t, NTSTATUS exit_status) {
         k.dispatcher.unlock();
     }
     k.exit.guest_thread_exited();   // last: it may let boot() return and the process end
+}
+
+void finish_guest_thread(ThreadContext& t, NTSTATUS exit_status) {
+    complete_thread_exit(t, begin_thread_exit(t, exit_status));
 }
 
 }  // namespace detail
@@ -170,7 +188,8 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtens
     const unsigned id = t->unique_id;   // the new thread may be gone before this function returns
     // Logged before the host thread starts, so "created" always comes before the thread's own "exited" line.
     detail::log(LogLevel::Info, "thread %u created: start 0x%08X, system routine 0x%08X%s", id,
-                unsigned(reinterpret_cast<uintptr_t>(StartRoutine)), unsigned(reinterpret_cast<uintptr_t>(SystemRoutine)),
+                unsigned(reinterpret_cast<uintptr_t>(StartRoutine)),
+                unsigned(reinterpret_cast<uintptr_t>(SystemRoutine)),
                 CreateSuspended ? ", suspended" : "");
     k.exit.guest_thread_starting();
     t->stack_bytes = std::max(KernelStackSize, detail::kMinStack);
@@ -201,7 +220,7 @@ void XBOXAPI PsTerminateSystemThread(NTSTATUS ExitStatus) {
         std::abort();
     }
     if (detail::on_thread_stacks()) {
-        t->exit_status = ExitStatus;
+        t->exit_hands_on_token = detail::begin_thread_exit(*t, ExitStatus);   // on the block (spec M4b-D13)
         detail::leave_thread_stacks(*t, &detail::exit_off_thread_stacks);
     }
     detail::finish_guest_thread(*t, ExitStatus);
@@ -274,7 +293,8 @@ NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCoun
     k.dispatcher.unlock();
     if (unsupported) {
         detail::warn_once("NtSuspendThread", 0,
-                          "cannot suspend another running thread (spec M3a-R4: deferred); returning STATUS_NOT_IMPLEMENTED");
+                          "cannot suspend another running thread (spec M3a-R4: deferred); "
+                          "returning STATUS_NOT_IMPLEMENTED");
     } else if (PreviousSuspendCount) {
         *PreviousSuspendCount = previous;
     }

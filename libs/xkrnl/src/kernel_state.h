@@ -56,7 +56,8 @@ private:
 };
 
 struct KernelState {
-    // in_fixed_slot: the object was placement-constructed in its own reservation (src/state_storage.cpp).
+    // in_fixed_slot: the object was placement-constructed in the host's state slot (Config::state_slot,
+    // src/state_storage.cpp).
     KernelState(Config config, HostHooks hooks, bool in_fixed_slot = false);
     // The dispatcher keeps a pointer to `token`, which is destroyed before it: the destructor body clears that pointer.
     ~KernelState();

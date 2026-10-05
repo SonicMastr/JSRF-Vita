@@ -3,6 +3,8 @@
 // mm_constants.h or io_constants.h.
 #include <windows.h>
 
+#include <intrin.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -123,10 +125,11 @@ extern "C" __declspec(naked) void xkrnl_guest_entry_common() {
         lea ecx, [esi+ecx+28]            ; where the return address goes so that RET leaves ESP as RET n would
         mov ebp, [esi+28]
         mov [ecx], ebp
+        mov dword ptr [esi+24], 0        ; the target is a host address: leave none behind on the guest stack
         mov edi, [esi+12]
         mov ebp, [esi+20]
+        mov esi, [esi+16]                ; the save area is read in full before ESP moves above it
         mov esp, ecx
-        mov esi, [esi+16]
         ret
     direct:
         pop edx
@@ -262,11 +265,13 @@ struct BodyCall {
 
 // What the OS's own thread start does with an exception nobody handled: give the process's unhandled-exception
 // filter (the host's crash filter, spec §6.5) its turn, then end the process with the exception code.
+// Under a debugger UnhandledExceptionFilter answers EXCEPTION_CONTINUE_SEARCH, and the search goes on to the OS's
+// final handler, which gives the debugger its second chance.
 int top_level_filter(EXCEPTION_POINTERS* info) {
     const LONG verdict = UnhandledExceptionFilter(info);
-    if (verdict == EXCEPTION_CONTINUE_EXECUTION) return EXCEPTION_CONTINUE_EXECUTION;
-    TerminateProcess(GetCurrentProcess(), info->ExceptionRecord->ExceptionCode);
-    return EXCEPTION_CONTINUE_SEARCH;
+    if (verdict == EXCEPTION_EXECUTE_HANDLER)
+        TerminateProcess(GetCurrentProcess(), info->ExceptionRecord->ExceptionCode);
+    return verdict;
 }
 
 void __cdecl guarded_body(void* arg) {
@@ -321,10 +326,14 @@ void run_on_thread_stacks(ThreadContext& t, uint32_t guest_stack_bytes, void (*b
     ThreadStacks& s = t.stacks;
     const size_t granule = 0x10000;
     const size_t guest = (size_t(guest_stack_bytes) + granule - 1) / granule * granule;
-    const size_t total = kStackGuardBytes + kHostStackBytes + guest;
-    const std::optional<uintptr_t> base = k.arena.reserve(total, granule, ArenaKind::Stack, XPLAT_VM_READ | XPLAT_VM_WRITE);
-    if (!base || !k.arena.commit(*base + kStackGuardBytes, total - kStackGuardBytes, XPLAT_VM_READ | XPLAT_VM_WRITE,
-                                 ArenaKind::Stack)) {
+    // [guard][host stack][guard][guest stack]: the second guard makes a guest stack overflow fault instead of
+    // overwriting the host stack's top frames.
+    const size_t total = kStackGuardBytes + kHostStackBytes + kStackGuardBytes + guest;
+    const int rw = XPLAT_VM_READ | XPLAT_VM_WRITE;
+    const std::optional<uintptr_t> base = k.arena.reserve(total, granule, ArenaKind::Stack, rw);
+    const uintptr_t guest_low = base ? *base + total - guest : 0;
+    if (!base || !k.arena.commit(*base + kStackGuardBytes, kHostStackBytes, rw, ArenaKind::Stack) ||
+        !k.arena.commit(guest_low, guest, rw, ArenaKind::Stack)) {
         std::fprintf(stderr, "xkrnl: cannot allocate a %zu-byte stack block for thread %u\n", total, t.unique_id);
         std::abort();
     }
@@ -374,7 +383,11 @@ uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count) {
     const Config& c = state().config;
     const uintptr_t a = uintptr_t(fn);
     const bool guest_code = a >= c.guest_code_begin && a < c.guest_code_end;
-    if (sw && guest_code) return xkrnl_call_on_guest_stack(sw, fn, args, count);
+    // Only host code on the host stack switches: host code that the guest reached without a stub runs on the guest
+    // stack, below the frames guest_sp points under, and switching there would overwrite them.
+    const uintptr_t sp = uintptr_t(_AddressOfReturnAddress());
+    const bool on_host_stack = sw && sp >= sw->host_low && sp < sw->host_high;
+    if (on_host_stack && guest_code) return xkrnl_call_on_guest_stack(sw, fn, args, count);
     return xkrnl_call_on_current_stack(fn, args, count);
 }
 

@@ -181,6 +181,12 @@ void run_entry_point(ThreadContext& t) {
     }
 }
 
+void run_entry_point_then_begin_exit(ThreadContext& t) {
+    run_entry_point(t);
+    log(LogLevel::Info, "XBE entry point returned");
+    t.exit_hands_on_token = begin_thread_exit(t, 0);
+}
+
 // Host thread function of the entry thread: run the XBE entry, then count the thread as exited. The XBE entry
 // creates the main game thread and returns (spec §4), so the guest normally keeps running after this.
 int entry_thread_main(void* arg) {
@@ -194,12 +200,14 @@ int entry_thread_main(void* arg) {
     }
     log(LogLevel::Info, "calling XBE entry point 0x%08X", unsigned(reinterpret_cast<uintptr_t>(t->host_entry)));
     if (t->owner->token && stack_switch_supported()) {
-        run_on_thread_stacks(*t, t->stack_bytes, &run_entry_point);   // spec M4b-D13
+        // Spec M4b-D13: the first half of the exit runs on the block, the second after leaving it.
+        run_on_thread_stacks(*t, t->stack_bytes, &run_entry_point_then_begin_exit);
+        complete_thread_exit(*t, t->exit_hands_on_token);
     } else {
         run_entry_point(*t);
+        log(LogLevel::Info, "XBE entry point returned");
+        finish_guest_thread(*t, 0);
     }
-    log(LogLevel::Info, "XBE entry point returned");
-    finish_guest_thread(*t, 0);
     return 0;
 }
 
