@@ -1,10 +1,11 @@
 #pragma once
 #include "cli.h"
+#include "guest_arena.h"
 
 namespace host {
 
 // Loads, patches and starts the XBE (spec §6.2). It returns only for a failure before the guest starts (exit code 1:
-// a bad XBE or symbols, a missing --data folder, a layout problem, or no usable GPU, which is refused at startup with
+// a bad XBE or symbols, a missing --data folder, a layout problem, no 512 MB below 2 GB to reserve for the guest arena, or no usable GPU, which is refused at startup with
 // `rhi: ...` before the entry thread starts, spec M3a §4.5). Once the guest runs, the process always ends inside boot(),
 // through ExitProcess because guest threads may still be running. The exit codes after the guest has started:
 //   0x7A  a trap (the guest called something not implemented), from the trap handler;
@@ -14,6 +15,6 @@ namespace host {
 //   0     --run-for elapsed (log line `run-for elapsed`);
 //   1     the renderer failed while running (`rhi: ...`).
 // `reservation_start`/`reservation_end` bound jsrf.exe's .text$00xbe array (see loader::check_layout).
-int boot(const Options& opts, const void* reservation_start, const void* reservation_end);
+int boot(const Options& opts, const GuestArenaReservation& arena, const void* reservation_start, const void* reservation_end);
 
 }  // namespace host

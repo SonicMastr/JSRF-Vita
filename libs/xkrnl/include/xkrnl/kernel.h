@@ -58,10 +58,25 @@ struct TlsTemplate {
     uint32_t zero_fill = 0;         // bytes of zeros that follow it
 };
 
+// A range of address space the host reserved for the guest arena (spec M4b-D2): reserved, not committed.
+struct GuestArenaRange {
+    void* base = nullptr;   // null: the kernel reserves its own
+    size_t size = 0;
+};
+
+// Guest address and bytes.
+struct MemoryRun {
+    uint32_t base = 0;
+    uint32_t size = 0;
+};
+
 struct Config {
     std::string data_dir;       // host folder behind \Device\CdRom0 (the Xbox D: drive), UTF-8
     std::string userdata_dir;   // host folder holding the hard-disk partitions, UTF-8
     TlsTemplate tls;
+    // The guest arena's address range (spec M4b-D2), reserved but not committed: jsrf.exe reserves 512 MB at
+    // 0x10000000 first thing in main(). Left null, the kernel reserves its own 96 MB anywhere below 2 GB (tests).
+    GuestArenaRange arena;
 };
 
 // Why the guest stopped (spec M2 §3.1).
@@ -117,6 +132,9 @@ public:
     // Storage for kernel data export `ordinal` (KeTickCount, ExEventObjectType, ...), in the low pool and valid for
     // the kernel's life; nullptr if `ordinal` is not a data export JSRF imports (spec M2 §4.4).
     void* data_export(uint32_t ordinal);
+
+    // The committed pages of every NtAllocateVirtualMemory reservation, in address order (spec M4b-D8 "heap").
+    std::vector<MemoryRun> committed_virtual_memory() const;
 
 private:
     std::unique_ptr<detail::KernelState> state_;

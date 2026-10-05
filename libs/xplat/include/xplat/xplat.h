@@ -170,6 +170,9 @@ enum { XPLAT_VM_FREE, XPLAT_VM_RESERVED, XPLAT_VM_COMMITTED };
  * starts there, rounded down to xplat_vm_granularity() like NT does (so check the result). With below_2gb set,
  * the whole range is below 0x80000000. NULL on failure. */
 void* xplat_vm_reserve(void* address, size_t size, int below_2gb);
+/* Reserves `size` bytes exactly at `address`, which must be a multiple of xplat_vm_granularity(); NULL if any of that
+ * range is taken or the address is not aligned (it is never moved or rounded). The guest arena (spec M4b-D2). */
+void* xplat_vm_reserve_fixed(void* address, size_t size);
 /* Commits pages inside a reservation; committed memory reads as zero until written. */
 int xplat_vm_commit(void* address, size_t size, int prot);
 int xplat_vm_decommit(void* address, size_t size);

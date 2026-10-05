@@ -20,8 +20,12 @@ LowPool::LowPool(size_t capacity) : capacity_(round_up(capacity, xplat_vm_granul
     free_[0] = capacity_;
 }
 
+LowPool::LowPool(uint8_t* region, size_t capacity) : base_(region), capacity_(capacity), owns_region_(false) {
+    free_[0] = capacity_;
+}
+
 LowPool::~LowPool() {
-    if (base_) xplat_vm_release(base_);
+    if (base_ && owns_region_) xplat_vm_release(base_);
 }
 
 void* LowPool::alloc(size_t size) {

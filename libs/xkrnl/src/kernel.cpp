@@ -21,6 +21,18 @@ std::atomic<uint64_t> g_next_generation{1};
 // Room for the fake KPCRs, kernel objects, data exports and ExAllocatePool blocks of one game (spec M2 §4.4).
 constexpr size_t kLowPoolCapacity = size_t(32) << 20;
 
+// The low pool is the arena's first 32 MB, committed read/write/execute up front as before (plan ruling R1; spec M2
+// §4.4: the Xbox CPU has no no-execute bit and ExAllocatePool memory comes from here).
+uint8_t* carve_low_pool(GuestArena& arena) {
+    const int rwx = XPLAT_VM_READ | XPLAT_VM_WRITE | XPLAT_VM_EXEC;
+    if (!arena.reserve_at(arena.base(), kLowPoolCapacity, ArenaKind::Pool, rwx) ||
+        !arena.commit(arena.base(), kLowPoolCapacity, rwx, ArenaKind::Pool)) {
+        std::fprintf(stderr, "xkrnl: cannot place the %zu-byte kernel pool in the guest arena\n", kLowPoolCapacity);
+        std::abort();
+    }
+    return reinterpret_cast<uint8_t*>(arena.base());
+}
+
 }  // namespace
 
 ExitSignal::ExitSignal() : lock_(xplat_mutex_create()), changed_(xplat_cond_create()) {
@@ -100,7 +112,9 @@ KernelState::KernelState(Config c, HostHooks h)
       boot_ns(xplat_monotonic_ns()),
       config(std::move(c)),
       hooks(h),
-      pool(kLowPoolCapacity),
+      arena_range(config.arena),
+      arena(arena_range.base(), arena_range.size()),
+      pool(carve_low_pool(arena), kLowPoolCapacity),
       ob(pool),
       data(pool, ob),
       ns(config),
@@ -221,6 +235,13 @@ void Kernel::start_services() {
 
 void* Kernel::data_export(uint32_t ordinal) {
     return state_->data.get(ordinal);
+}
+
+std::vector<MemoryRun> Kernel::committed_virtual_memory() const {
+    std::vector<MemoryRun> runs;
+    for (const detail::ArenaRun& r : state_->arena.committed_runs(detail::ArenaKind::Virtual))
+        runs.push_back({uint32_t(r.base), uint32_t(r.size)});   // the arena is below 2 GB
+    return runs;
 }
 
 ExitReason Kernel::wait_for_exit() {

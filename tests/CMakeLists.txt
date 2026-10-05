@@ -28,7 +28,7 @@ target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_cont
   xkrnl/test_types.cpp xkrnl/test_ob.cpp xkrnl/test_dispatcher.cpp xkrnl/test_irql.cpp xkrnl/test_threads.cpp
   xkrnl/test_memory.cpp xkrnl/test_namespace.cpp xkrnl/test_files.cpp xkrnl/test_directory.cpp xkrnl/test_raw_disk.cpp
   xkrnl/test_time.cpp xkrnl/test_timer_dpc.cpp xkrnl/test_settings_hal.cpp xkrnl/test_rtl.cpp xkrnl/test_sha1.cpp xkrnl/test_xe_section.cpp xkrnl/test_av.cpp
-  xkrnl/test_public_log.cpp xkrnl/test_io_apc.cpp)
+  xkrnl/test_public_log.cpp xkrnl/test_io_apc.cpp xkrnl/test_arena.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
 
 target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp xapi/test_xinput.cpp)
@@ -95,6 +95,13 @@ if(JSRF_BUILD_HOST)
   add_executable(jsrf_exit_probe probes/guest_exit.cpp)
   target_link_libraries(jsrf_exit_probe PRIVATE jsrf_host_core)
   target_compile_features(jsrf_exit_probe PRIVATE cxx_std_20)
+
+  # Spec M4b-R3: the fixed guest arena range (0x10000000, 512 MB) is free in a fresh process.
+  add_executable(jsrf_arena_probe probes/arena_probe.cpp)
+  target_link_libraries(jsrf_arena_probe PRIVATE jsrf_host_core)
+  target_compile_features(jsrf_arena_probe PRIVATE cxx_std_20)
+  target_link_options(jsrf_arena_probe PRIVATE /LARGEADDRESSAWARE)
+  add_test(NAME arena_fixed_base COMMAND jsrf_arena_probe)
 
   add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp)
   # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser (host/input/script.h).

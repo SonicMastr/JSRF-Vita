@@ -84,7 +84,7 @@ std::string utf8(const std::filesystem::path& p) {
 
 }  // namespace
 
-int boot(const Options& o, const void* reservation_start, const void* reservation_end) {
+int boot(const Options& o, const GuestArenaReservation& arena, const void* reservation_start, const void* reservation_end) {
     // Keep timed waits at 1 ms even when the window is hidden or minimised: Windows 11 otherwise ignores SDL's timer
     // request and Swap's vblank waits wake up to 15.6 ms late (docs/superpowers/notes/2026-10-02-m3a-surface.md).
     xplat_request_precise_timers();
@@ -99,6 +99,12 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
         log::flush();
         return 1;
     };
+
+    // The guest arena (spec M4b-D2), reserved by main() before anything else.
+    if (!arena.base) return fail("arena: cannot reserve 512 MB below 2 GB for the guest");
+    if (!arena.fixed) log::write(log::Level::Warn, "arena: fixed base unavailable, lockstep disabled");
+    log::write(log::Level::Info, "arena: %zu MB at %s", arena.size >> 20,
+               symbols::hex8(uint32_t(uintptr_t(arena.base))).c_str());
 
     // \Device\CdRom0 (the disc, mapped to D: by XAPI's startup) is the --data folder (spec M2 §4.5, §1 criterion 2).
     // The kernel does not check a link's target, so a missing folder would only show up later as failed game opens.
@@ -156,6 +162,7 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     xkrnl::Config kernel_config;
     kernel_config.data_dir = utf8(o.data);
     kernel_config.userdata_dir = utf8(o.userdata);
+    kernel_config.arena = xkrnl::GuestArenaRange{arena.base, arena.size};
     if (img.tls) {
         // The span points into the runtime's copy of the XBE file, which lives as long as the kernel.
         kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);

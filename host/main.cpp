@@ -9,6 +9,8 @@ extern "C" unsigned char jsrf_xbe_reservation[];
 extern "C" unsigned char jsrf_xbe_reservation_end[];
 
 int main(int argc, char** argv) {
+    // Spec M4b-D2: before anything else can map memory, so the fixed range is still free.
+    const host::GuestArenaReservation arena = host::reserve_guest_arena();
     std::string err;
     const auto opts = host::parse_cli(argc, argv, host::exe_dir(), err);
     if (!opts) {
@@ -23,5 +25,5 @@ int main(int argc, char** argv) {
         std::puts("layout OK");
         return 0;
     }
-    return host::boot(*opts, jsrf_xbe_reservation, jsrf_xbe_reservation_end);
+    return host::boot(*opts, arena, jsrf_xbe_reservation, jsrf_xbe_reservation_end);
 }

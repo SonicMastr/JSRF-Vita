@@ -9,12 +9,12 @@
 #include <utility>
 #include <vector>
 
+#include "arena.h"
 #include "data_exports.h"
 #include "io_namespace.h"
 #include "ke_dispatcher.h"
 #include "ke_timer_dpc.h"
 #include "low_pool.h"
-#include "mm.h"
 #include "ob.h"
 #include "thread_context.h"
 #include "time_util.h"
@@ -62,15 +62,18 @@ struct KernelState {
     const uint64_t boot_ns;
     const Config config;
     const HostHooks hooks;
-    // Members are constructed in this order, and everything after the pool allocates from it. The thread manager
-    // comes after the object manager because thread objects are objects (spec M2 §4.1, §4.3); it is destroyed first.
+    // The guest arena (spec M4b-D2): its range, the allocator over it, and the low pool carved out of its first 32 MB
+    // (plan ruling R1). Members are constructed in this order, and everything after the pool allocates from it. The
+    // thread manager comes after the object manager because thread objects are objects (spec M2 §4.1, §4.3); it is
+    // destroyed first.
+    ArenaReservation arena_range;
+    GuestArena arena;
     LowPool pool;
     ObjectManager ob;
     Dispatcher dispatcher;
     // Held by whichever thread is at DISPATCH_LEVEL or above (src/ke_irql.cpp).
     std::recursive_mutex dispatch_lock;
     DataExports data;
-    PageAllocations pages;
     Namespace ns;   // the devices and \?? links (spec M2 §4.5)
     ExitSignal exit;
     ThreadManager threads;

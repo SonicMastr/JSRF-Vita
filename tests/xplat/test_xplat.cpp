@@ -411,3 +411,18 @@ TEST_CASE("xplat_thread_exit ends a thread from inside nested calls") {
     CHECK_FALSE(g_after_exit);
     CHECK(g_thread_local_destroyed);   // the thread really ended (it is not stuck)
 }
+
+TEST_CASE("xplat_vm_reserve_fixed reserves exactly at the address or not at all (spec M4b-D2)") {
+    const size_t granularity = xplat_vm_granularity();
+    // Find a free spot: reserve anywhere, then give it back.
+    void* spot = xplat_vm_reserve(nullptr, 4 * granularity, 1);
+    REQUIRE(spot != nullptr);
+    REQUIRE(xplat_vm_release(spot));
+    void* fixed = xplat_vm_reserve_fixed(spot, 4 * granularity);
+    CHECK(fixed == spot);
+    CHECK(xplat_vm_reserve_fixed(spot, granularity) == nullptr);   // taken now
+    // Not on the granularity: refused, not rounded down the way xplat_vm_reserve rounds.
+    CHECK(xplat_vm_reserve_fixed(static_cast<uint8_t*>(spot) + 0x1000, granularity) == nullptr);
+    CHECK(xplat_vm_reserve_fixed(nullptr, granularity) == nullptr);
+    REQUIRE(xplat_vm_release(fixed));
+}

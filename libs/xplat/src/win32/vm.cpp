@@ -101,6 +101,18 @@ extern "C" void* xplat_vm_reserve(void* address, size_t size, int below_2gb) {
     return VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_NOACCESS);
 }
 
+extern "C" void* xplat_vm_reserve_fixed(void* address, size_t size) {
+    // VirtualAlloc would round an unaligned address down to the granularity; a fixed reservation must start exactly
+    // where it was asked to, so an unaligned one is refused instead.
+    if (!address || uintptr_t(address) % system_info().dwAllocationGranularity != 0) return nullptr;
+    void* r = VirtualAlloc(address, size, MEM_RESERVE, PAGE_NOACCESS);
+    if (r && r != address) {
+        VirtualFree(r, 0, MEM_RELEASE);
+        return nullptr;
+    }
+    return r;
+}
+
 extern "C" int xplat_vm_commit(void* address, size_t size, int prot) {
     return VirtualAlloc(address, size, MEM_COMMIT, to_win32(prot)) ? 1 : 0;
 }

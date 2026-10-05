@@ -7,6 +7,7 @@
 #include <string>
 
 #include "kernel_fixture.h"
+#include "kernel_state.h"
 #include "mm_constants.h"
 
 using namespace xkrnl;
@@ -326,7 +327,7 @@ TEST_CASE("Mm allocations are page allocations: alignment, limits and foreign po
     CHECK(MmAllocateContiguousMemoryEx(0x1000, 0, 0xFFFFFFFF, uint32_t(xplat_vm_granularity()) * 2, PAGE_READWRITE) ==
           nullptr);
 
-    // NtFreeVirtualMemory must not release memory that PageAllocations owns (it would be released again at exit).
+    // NtFreeVirtualMemory must not release Mm* memory (it would be released again at exit).
     void* p = MmAllocateContiguousMemory(0x2000);
     REQUIRE(p != nullptr);
     PVOID release = p;
@@ -403,4 +404,64 @@ TEST_CASE("NtAllocateVirtualMemory reports MEM_RESET as unsupported but other un
     CHECK(WarningCapture::text().find("MEM_RESET") != std::string::npos);
     size = 0x1000;
     CHECK(NtAllocateVirtualMemory(&base, 0, &size, MEM_RESERVE | 0x00400000, PAGE_READWRITE) == STATUS_INVALID_PARAMETER);
+}
+
+TEST_CASE("NtQueryVirtualMemory answers from the arena: each reservation is its own allocation (spec M4b-D2)") {
+    KernelFixture f;
+    PVOID a = nullptr, b = nullptr;
+    SIZE_T size_a = 0x10000, size_b = 0x10000;
+    REQUIRE(NtAllocateVirtualMemory(&a, 0, &size_a, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    REQUIRE(NtAllocateVirtualMemory(&b, 0, &size_b, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    REQUIRE(uintptr_t(b) == uintptr_t(a) + 0x10000);   // first fit: back to back
+    MEMORY_BASIC_INFORMATION info{};
+    REQUIRE(NtQueryVirtualMemory(static_cast<uint8_t*>(b) + 0x10, &info) == STATUS_SUCCESS);
+    // The arena is one OS reservation, so VirtualQuery would name the arena's base here.
+    CHECK(info.AllocationBase == b);
+    CHECK(info.AllocationProtect == PAGE_READWRITE);   // the reservation's own protection, not the OS's NOACCESS
+    CHECK(info.RegionSize == 0x10000);
+    REQUIRE(NtQueryVirtualMemory(a, &info) == STATUS_SUCCESS);
+    CHECK(info.RegionSize == 0x10000);                 // stops at a's end, although b's pages look the same
+    PVOID release = b;
+    SIZE_T zero = 0;
+    REQUIRE(NtFreeVirtualMemory(&release, &zero, MEM_RELEASE) == STATUS_SUCCESS);
+    CHECK(zero == 0x10000);
+    REQUIRE(NtQueryVirtualMemory(a, &info) == STATUS_SUCCESS);
+    CHECK(info.State == MEM_COMMIT);                   // a is untouched
+    release = a;
+    zero = 0;
+    CHECK(NtFreeVirtualMemory(&release, &zero, MEM_RELEASE) == STATUS_SUCCESS);
+}
+
+TEST_CASE("Mm memory is page-aligned, honours a larger alignment, and shares the arena with the pool (amendment A7)") {
+    KernelFixture f;
+    void* p = MmAllocateContiguousMemory(0x1000);
+    void* q = MmAllocateContiguousMemory(0x1000);
+    REQUIRE(p != nullptr);
+    REQUIRE(q != nullptr);
+    CHECK(uintptr_t(q) == uintptr_t(p) + 0x1000);   // page alignment: no 64 KB granule per allocation any more
+    void* aligned = MmAllocateContiguousMemoryEx(0x1000, 0, 0xFFFFFFFF, 0x10000, PAGE_READWRITE);
+    REQUIRE(aligned != nullptr);
+    CHECK(uintptr_t(aligned) % 0x10000 == 0);
+    void* block = ExAllocatePool(16);
+    REQUIRE(block != nullptr);
+    const detail::GuestArena& arena = detail::state().arena;
+    CHECK(arena.contains(p));
+    CHECK(arena.contains(block));
+    CHECK(uintptr_t(block) < uintptr_t(p));                // the pool is the arena's first 32 MB (ruling R1)
+    CHECK(uintptr_t(block) - arena.base() < (size_t(32) << 20));
+    MmFreeContiguousMemory(aligned);
+    MmFreeContiguousMemory(q);
+    MmFreeContiguousMemory(p);
+    ExFreePool(block);
+}
+
+TEST_CASE("an explicit-base reservation must name free arena space (amendment A7)") {
+    KernelFixture f;
+    const detail::GuestArena& arena = detail::state().arena;
+    // Just below the arena, or just past it when the arena starts too low (pre-flight P8: test arenas can sit anywhere
+    // below 2 GB, including at the top, where "past the end" would leave the guest range).
+    const uintptr_t outside = arena.base() >= 0x20000 ? arena.base() - 0x10000 : arena.base() + arena.size();
+    PVOID base = reinterpret_cast<PVOID>(outside);
+    SIZE_T size = 0x10000;
+    CHECK(NtAllocateVirtualMemory(&base, 0, &size, MEM_RESERVE, PAGE_READWRITE) == STATUS_CONFLICTING_ADDRESSES);
 }
