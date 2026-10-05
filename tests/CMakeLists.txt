@@ -18,6 +18,11 @@ target_link_libraries(jsrf_tests PRIVATE xplat)
 target_sources(jsrf_tests PRIVATE xplat/test_window.cpp)
 target_link_libraries(jsrf_tests PRIVATE SDL3::SDL3-static)
 
+# xplat input (spec M4a §4.1): the pure pad and key map (libs/xplat/src/sdl/input_map.h, hence the include folder) and
+# the SDL path with a virtual gamepad and pushed key events. Every include from it is prefixed (sdl/...).
+target_sources(jsrf_tests PRIVATE xplat/test_pad_input.cpp)
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xplat/src)
+
 # Kernel tests may look at internal state (libs/xkrnl/src) to check what the guest would see.
 target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp xkrnl/test_implementations.cpp
   xkrnl/test_types.cpp xkrnl/test_ob.cpp xkrnl/test_dispatcher.cpp xkrnl/test_irql.cpp xkrnl/test_threads.cpp

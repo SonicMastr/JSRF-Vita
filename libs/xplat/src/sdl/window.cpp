@@ -3,6 +3,7 @@
 
 #include <atomic>
 
+#include "sdl/input_internal.h"
 #include "xplat/xplat.h"
 
 struct xplat_window {
@@ -54,7 +55,9 @@ extern "C" int xplat_pump_events(void) {
     while (SDL_PollEvent(&event)) {
         if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
             g_close_requested = true;
+        xplat_sdl::input_handle_event(event);   // gamepads plugged in or out, keys (spec M4a-D7)
     }
+    xplat_sdl::input_publish();   // the per-port snapshot the game's thread reads
     return g_close_requested ? 0 : 1;
 }
 
