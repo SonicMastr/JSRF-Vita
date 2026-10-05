@@ -1,4 +1,4 @@
-// Frame probe statistics (spec M3b §4.7, M3b-D10).
+// Frame probe statistics (spec M3b §4.7, M3b-D10) and the difference hash (spec M5-D6).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -13,6 +13,42 @@ namespace {
 uint8_t to_byte(float channel) {
     const float clamped = std::min(1.0f, std::max(0.0f, channel));
     return uint8_t(std::lround(clamped * 255.0f));
+}
+
+// The dHash grid (spec M5-D6): 9 columns give 8 horizontal neighbour comparisons per row, 8 rows give 64 bits.
+constexpr uint32_t kHashColumns = 9;
+constexpr uint32_t kHashRows = 8;
+
+// The cell holding pixel i when `size` pixels are split into `cells`: the c with c * size / cells <= i <
+// (c + 1) * size / cells (integer division), which is (i * cells + cells - 1) / size.
+uint32_t cell_of(uint32_t i, uint32_t size, uint32_t cells) {
+    return uint32_t((uint64_t(i) * cells + cells - 1) / size);
+}
+
+// The image's dHash (rhi.h). Luminance is kept in integers, 299 R + 587 G + 114 B (the BT.601 weights times 1000),
+// and two cells' means are compared by cross-multiplying their sums and pixel counts, so no rounding enters. An empty
+// cell (in an image narrower than 9 or shorter than 8 pixels) has sum and count 0, so it never compares brighter.
+uint64_t difference_hash(const uint8_t* rgba, uint32_t width, uint32_t height) {
+    uint64_t sum[kHashRows][kHashColumns] = {};
+    uint64_t count[kHashRows][kHashColumns] = {};
+    for (uint32_t y = 0; y < height; ++y) {
+        const uint32_t row = cell_of(y, height, kHashRows);
+        for (uint32_t x = 0; x < width; ++x) {
+            const uint32_t column = cell_of(x, width, kHashColumns);
+            const uint8_t* p = rgba + (size_t(y) * width + x) * 4;
+            sum[row][column] += 299u * p[0] + 587u * p[1] + 114u * p[2];
+            ++count[row][column];
+        }
+    }
+    uint64_t hash = 0;
+    for (uint32_t r = 0; r < kHashRows; ++r) {
+        for (uint32_t c = 0; c + 1 < kHashColumns; ++c) {
+            // mean(c) > mean(c + 1), compared as sum(c) * count(c + 1) > sum(c + 1) * count(c).
+            if (sum[r][c] * count[r][c + 1] > sum[r][c + 1] * count[r][c])
+                hash |= uint64_t(1) << (r * (kHashColumns - 1) + c);
+        }
+    }
+    return hash;
 }
 
 }  // namespace
@@ -39,14 +75,17 @@ ProbeResult probe_image(const uint8_t* rgba, uint32_t width, uint32_t height, co
     ProbeResult result{};
     result.differs_percent = pixels == 0 ? 0.0 : 100.0 * double(differing) / double(pixels);
     result.colours = colours;
+    result.dhash = difference_hash(rgba, width, height);
     return result;
 }
 
 std::string format_probe_line(uint64_t frame, const ProbeResult& r, const float clear_rgba[4]) {
-    char line[128];
-    std::snprintf(line, sizeof line, "probe frame %llu: %.1f%% differs from clear %02x%02x%02x, %u colours",
+    char line[160];
+    std::snprintf(line, sizeof line,
+                  "probe frame %llu: %.1f%% differs from clear %02x%02x%02x, %u colours, dhash %016llx",
                   static_cast<unsigned long long>(frame), r.differs_percent, unsigned(to_byte(clear_rgba[0])),
-                  unsigned(to_byte(clear_rgba[1])), unsigned(to_byte(clear_rgba[2])), unsigned(r.colours));
+                  unsigned(to_byte(clear_rgba[1])), unsigned(to_byte(clear_rgba[2])), unsigned(r.colours),
+                  static_cast<unsigned long long>(r.dhash));
     return line;
 }
 

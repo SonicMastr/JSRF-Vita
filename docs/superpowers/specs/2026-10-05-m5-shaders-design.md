@@ -60,6 +60,7 @@
 | M5-D5 | **Four texture stages and four 4-component coordinate sets end to end.** rhi's `TextureBinding textures[4]`, `AttribSlot::Tex2/Tex3`, the interpolants `uv0..uv3 : float4`; xd3d8's `ClipVertex` carries oT0–oT3 whole (projective w included); fixed-function vertices pass UV sets 0–3 through. The fixed-function stage path keeps its two stages (M3b). | PROJECT2D divides by w, and the combiner programs read T2 and T3. |
 | M5-D6 | **Golden frames are stored as hashes only.** A 64-bit dHash per probe frame (luminance downscaled to 9×8, a bit per horizontal neighbour comparison) is compared within a Hamming distance of 6, which tolerates driver rounding and catches a changed shading or a missing outline. No image, thumbnail or pixel statistic is committed. | Probe images show game art (AGENTS rule 3). A dHash cannot be turned back into the picture, yet it changes when the shading or the geometry does. |
 | M5-D7 | **The reference interpreter lives in `libs/xshader`**, next to the vertex-program interpreter. It is pure C++17 with no dependencies, and it is tested on both presets. | The umbrella §10 row asks for a CPU reference for vertex programs *and* combiners; one place for NV2A shader semantics. |
+| M5-D8 | **The frame queue never drops a probed frame.** The host gives the `--probe-frames` list to `FrameQueue::keep`. When the queue is full it drops the oldest frame that is not listed, and when every pending frame is listed it holds one more than its capacity. The game never waits. The probe line carries the dHash: `probe frame <n>: ..., <k> colours, dhash <16 hex digits>`. | An unpaced run produces frames faster than the render thread at times, and a dropped probe frame was probed at the next executed one (M3b), so its golden hash would change from run to run. Keeping the few listed frames costs nothing else, and the M3b title-path test can now require the exact frame. Logging the hash lets the test read only the log, with no image on disk. |
 
 ### 2.1 Combiner semantics (M5-D2)
 - **Input byte:** register in bits 0–3, channel in bit 4 (RGB/blue = 0, alpha = 1), mapping in bits 5–7.
@@ -89,12 +90,13 @@
   - PROJECT2D, NONE and PASSTHRU texels;
   - BUMPENVMAP offsets;
   - two of the game's program structures worked by hand (a 4-texture cel-shading chain, and the dot-product program).
-- **GPU (`tests/rhi/test_sdlgpu_combiner.cpp`):** for each of a set of combiner configurations, draw a full-screen quad whose textures are 1×1 colours and whose vertex colours are fixed. Read the frame back and compare it with `xshader::combiner` within 2/255.
+- **GPU (`tests/rhi/test_sdlgpu.cpp`, "the combiner path draws what xshader::combiner computes"):** for each of a set of combiner configurations, draw a full-screen quad whose textures are 1×1 colours and whose vertex colours are fixed. Read the frame back and compare it with `xshader::combiner` within 2/255.
 - **xd3d8 (`tests/xd3d8/…`):**
   - the combiner configuration is built from render states 0–56, 117 and the stage states;
   - SetPixelShaderConstant reaches the configuration;
   - the four texture bindings, the four coordinate sets, and format 0x7.
-- **Integration:** `integration_render` (criterion 5) and the hand check (criterion 4), written in `docs/superpowers/notes/2026-10-05-m5-hand-check.md`.
+- **Probe and queue (`tests/rhi/test_probe.cpp`, `tests/rhi/test_frame_queue.cpp`):** the dHash's grid, bit order and luminance weights; a listed frame is never dropped (M5-D8).
+- **Integration:** `integration_render` (criterion 5; `tests/integration/test_render.cpp`, golden values in `tests/golden/render_hashes.txt`) and the hand check (criterion 4), written in `docs/superpowers/notes/2026-10-05-m5-hand-check.md`.
 
 ## 4. Execution order
 

@@ -13,9 +13,10 @@
 
 namespace rhi::detail {
 
-// Removes from `pending` (sorted) every frame number up to `frame` and says whether there was one. A listed frame the
-// FrameQueue dropped (it drops frames when the render thread falls behind) is thereby probed at the next frame that
-// is executed, and each listed number is probed at most once.
+// Removes from `pending` (sorted) every frame number up to `frame` and says whether there was one. A listed frame that
+// was never executed (the FrameQueue drops frames when the render thread falls behind, unless they were given to
+// FrameQueue::keep, spec M5-D8) is thereby probed at the next frame that is executed, and each listed number is probed
+// at most once.
 bool take_due_probes(std::vector<uint64_t>& pending, uint64_t frame);
 
 class FrameProbe {

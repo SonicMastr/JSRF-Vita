@@ -167,8 +167,9 @@ std::unique_ptr<NullBackend> create_null_backend();
 
 // What the host tells the SDL GPU backend (spec M3b §4.7, M3b-D10).
 struct SdlGpuOptions {
-    // Frame numbers (FrameList::frame_number()) whose back buffer is read back and logged. A listed frame the
-    // FrameQueue dropped is probed at the next frame executed after it.
+    // Frame numbers (FrameList::frame_number()) whose back buffer is read back and logged. The host also lists them
+    // with FrameQueue::keep (spec M5-D8), so the queue never drops one; a listed frame that is never executed anyway
+    // (a queue without the list, as in tests) is probed at the next frame executed after it.
     std::vector<uint64_t> probe_frames;
     std::string probe_dir;                           // where frame_<n>.bmp files go; "" = do not save images
     std::function<void(const std::string&)> log;     // receives each probe line (the host passes its log)
@@ -184,13 +185,19 @@ std::unique_ptr<Backend> create_sdlgpu_backend(xplat_window* window, const SdlGp
 // Frame probe statistics (spec M3b §4.7, M3b-D10), a pure function: how many pixels of an RGBA8 image differ from the
 // clear colour, and how many distinct colours it has. Only R, G and B are compared and counted: the window shows no
 // alpha. The clear colour is rounded to bytes the way the GPU stores it.
+//
+// dhash is the image's 64-bit difference hash (spec M5-D6), which the golden-frame test compares within a Hamming
+// distance. The image is split into a grid of 9 columns by 8 rows: cell column c covers x in [c * width / 9,
+// (c + 1) * width / 9), row r covers y in [r * height / 8, (r + 1) * height / 8). Each cell's mean luminance is
+// 0.299 R + 0.587 G + 0.114 B. Bit 8 * r + c is set when cell (c, r) is brighter than cell (c + 1, r).
 struct ProbeResult {
     double differs_percent;
     uint32_t colours;
+    uint64_t dhash;
 };
 ProbeResult probe_image(const uint8_t* rgba, uint32_t width, uint32_t height, const float clear_rgba[4]);
-// "probe frame <n>: <p>% differs from clear <rrggbb>, <k> colours", p with one decimal, rrggbb the clear colour's
-// bytes in lowercase hex.
+// "probe frame <n>: <p>% differs from clear <rrggbb>, <k> colours, dhash <h>", p with one decimal, rrggbb the clear
+// colour's bytes and h the 16-digit dHash, both in lowercase hex.
 std::string format_probe_line(uint64_t frame, const ProbeResult& r, const float clear_rgba[4]);
 // The frame's last colour clear, from a pass begin or a Clear command, in command order (spec M3b §4.7). Opaque black
 // when the frame clears no colour.
@@ -198,8 +205,9 @@ void last_color_clear(const FrameList& frame, float rgba[4]);
 
 // A bounded hand-off from one producer (the game's D3D thread) to one consumer (the render thread). Pushing never
 // blocks the game: when the queue is full the oldest pending frame is dropped, because the newest frame is the one
-// worth showing (spec M3a §4.3, Swap); the dropped frame's texture commands move into the next frame (plan ruling
-// R4). Thread-safe.
+// worth showing (spec M3a §4.3, Swap); the dropped frame's texture commands move into the frame after it (plan ruling
+// R4). Frames listed with keep() are never dropped (spec M5-D8): the oldest frame not listed goes instead, and when
+// every pending frame is listed the queue holds one more than its capacity. Thread-safe.
 class FrameQueue {
 public:
     explicit FrameQueue(size_t capacity = 2);
@@ -207,6 +215,8 @@ public:
     FrameQueue(const FrameQueue&) = delete;
     FrameQueue& operator=(const FrameQueue&) = delete;
 
+    // The frame numbers never to drop: the probed frames (spec M5-D8). Set once, before the first push.
+    void keep(std::vector<uint64_t> frame_numbers);
     // Returns how many frames were dropped to make room: 0, or 1 when the queue was full.
     size_t push(FrameList&& frame);
     // Takes the oldest frame, waiting up to timeout_ns for one (0 = do not wait). False on timeout.
@@ -215,6 +225,7 @@ public:
 
 private:
     size_t capacity_;
+    std::vector<uint64_t> kept_;   // sorted
     std::deque<FrameList> frames_;
     uint64_t dropped_ = 0;
     xplat_mutex* lock_;

@@ -19,16 +19,29 @@
 
 namespace {
 
-// A hidden window and the SDL GPU backend on it. `lines` collects what the backend logs (the probe lines).
+// A probe line without its ", dhash <h>" ending (spec M5-D6). These tests are about what is drawn; the dHash has its
+// own tests (test_probe.cpp) and is checked here only where a test asks for it.
+std::string without_dhash(const std::string& line) {
+    const size_t at = line.find(", dhash ");
+    return at == std::string::npos ? line : line.substr(0, at);
+}
+
+// A hidden window and the SDL GPU backend on it. `lines` collects what the backend logs (the probe lines) without their
+// dHash, which `dhashes` keeps (16 hex digits each).
 struct GpuFixture {
     xplat_window* window = nullptr;
     std::unique_ptr<rhi::Backend> backend;
     std::vector<std::string> lines;
+    std::vector<std::string> dhashes;
 
     explicit GpuFixture(rhi::SdlGpuOptions options = {}) {
         window = xplat_window_create("jsrf sdlgpu test", 64, 64, 1);
         REQUIRE_MESSAGE(window, xplat_last_error());
-        options.log = [this](const std::string& line) { lines.push_back(line); };
+        options.log = [this](const std::string& line) {
+            lines.push_back(without_dhash(line));
+            const size_t at = line.find(", dhash ");
+            if (at != std::string::npos) dhashes.push_back(line.substr(at + 8));
+        };
         std::string err;
         backend = rhi::create_sdlgpu_backend(window, options, err);
         if (!backend) MESSAGE("SDL GPU unavailable, skipping: " << err);
@@ -174,6 +187,8 @@ TEST_CASE("a textured pre-transformed triangle shows its texture, and the probe 
             f.draw(d);
         }));
     CHECK(gpu.lines == std::vector<std::string>{"probe frame 1: 100.0% differs from clear 000000, 4 colours"});
+    // Red left of green on top and blue left of white below: luminance rises left to right, so no dHash bit is set.
+    CHECK(gpu.dhashes == std::vector<std::string>{"0000000000000000"});
     const std::filesystem::path bmp = dir.path / "frame_1.bmp";
     REQUIRE(std::filesystem::exists(bmp));
     const Rgb top_left = bmp_pixel(bmp, 160, 120);
@@ -538,7 +553,7 @@ TEST_CASE("the SDL GPU backend applies stencil masks and keeps colour across a m
     options.probe_frames = {1, 2, 3};
     options.log = [&](const std::string& line) {
         std::lock_guard<std::mutex> guard(lines_lock);
-        lines.push_back(line);
+        lines.push_back(without_dhash(line));
     };
     std::string err;
     std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, options, err);
