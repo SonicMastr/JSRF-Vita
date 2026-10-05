@@ -27,7 +27,7 @@ void insert_locked(std::deque<KDPC*>& queue, KDPC& dpc, PVOID argument1, PVOID a
 // The distance from now (ticks_from_now_100ns) is at most 2^63 (100 ns units, about 29000 years) and `now` is far
 // below 2^63, so the sum cannot wrap around to "already due": an extreme due time is just a very distant one.
 uint64_t due_interrupt_time(const KernelState& k, int64_t due) {
-    return interrupt_time_100ns(k) + ticks_from_now_100ns(due);
+    return interrupt_time_100ns(k) + ticks_from_now_100ns(k, due);
 }
 
 // Removes `entry` from `container`, which must hold it. A stale Inserted flag (the guest re-initialized or copied an
@@ -130,6 +130,31 @@ BOOLEAN TimerQueue::remove_dpc(KDPC& dpc) {
     return queued ? TRUE : FALSE;
 }
 
+std::optional<uint64_t> TimerQueue::earliest_due_100ns() {
+    xplat_mutex_lock(lock_);
+    std::optional<uint64_t> earliest;
+    for (const KTIMER* t : timers_) {
+        if (!earliest || t->DueTime < *earliest) earliest = t->DueTime;
+    }
+    xplat_mutex_unlock(lock_);
+    return earliest;
+}
+
+bool TimerQueue::has_queued_dpcs() {
+    xplat_mutex_lock(lock_);
+    const bool queued = !dpcs_.empty();
+    xplat_mutex_unlock(lock_);
+    return queued;
+}
+
+void TimerQueue::service(ThreadContext& self, uint64_t now_100ns) {
+    xplat_mutex_lock(lock_);
+    expire_due_timers(now_100ns);
+    const bool dpcs_waiting = !dpcs_.empty();
+    xplat_mutex_unlock(lock_);
+    if (dpcs_waiting) run_queued_dpcs(self);
+}
+
 void TimerQueue::expire_due_timers(uint64_t now) {
     for (size_t i = 0; i < timers_.size();) {
         KTIMER& timer = *timers_[i];
@@ -144,7 +169,7 @@ void TimerQueue::expire_due_timers(uint64_t now) {
             // The timer's DPC gets the system time at expiry as SystemArgument1 (low dword) and SystemArgument2
             // (high dword), as NT's KiTimerListExpire does (WRK ntos/ke/dpcsup.c). JSRF's only native timer DPC,
             // 0x0014B439, ignores them (it reads no stack argument before its RET 0x10).
-            const uint64_t system_now = uint64_t(system_time_100ns());
+            const uint64_t system_now = uint64_t(system_time_100ns(k_));
             insert_locked(dpcs_, *timer.Dpc, reinterpret_cast<PVOID>(uintptr_t(uint32_t(system_now))),
                           reinterpret_cast<PVOID>(uintptr_t(uint32_t(system_now >> 32))));
         }
@@ -173,7 +198,9 @@ void TimerQueue::run_queued_dpcs(ThreadContext& self) {
     // the dispatch lock has been let go. That gives other threads a chance to take the lock between rounds. It is
     // not a guarantee: the lock is a std::recursive_mutex, which is not fair, so this thread can take it straight
     // back.
-    raise_irql(self, DISPATCH_LEVEL);
+    // service() runs on guest threads too, which may be at APC_LEVEL: restore the level raised from (pre-flight P20).
+    // The timer/DPC thread is always at PASSIVE_LEVEL, so for it this is the same as before.
+    const KIRQL old_irql = raise_irql(self, DISPATCH_LEVEL);
     xplat_mutex_lock(lock_);
     size_t remaining_in_round = dpcs_.size();
     xplat_mutex_unlock(lock_);
@@ -181,7 +208,7 @@ void TimerQueue::run_queued_dpcs(ThreadContext& self) {
     while (remaining_in_round-- > 0 && take_next_dpc(call)) {
         call.routine(call.dpc, call.context, call.argument1, call.argument2);
     }
-    lower_irql(self, PASSIVE_LEVEL);
+    lower_irql(self, old_irql);
 }
 
 int TimerQueue::run(void* arg) {

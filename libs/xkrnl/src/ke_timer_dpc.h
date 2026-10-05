@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <vector>
 
 #include "xkrnl/xbox_types.h"
@@ -63,6 +64,13 @@ public:
     BOOLEAN cancel_timer(KTIMER& timer);   // TRUE if it was armed
     BOOLEAN insert_dpc(KDPC& dpc, PVOID argument1, PVOID argument2);   // FALSE if already queued
     BOOLEAN remove_dpc(KDPC& dpc);                                       // TRUE if it was queued
+
+    // Deterministic mode (spec M4b-D4, D5) has no timer thread: the thread that moves the clock asks for the earliest
+    // due time, then calls service() at the new time. service() expires what is due and runs the queued DPCs on
+    // `self` at DISPATCH_LEVEL. Call it with no kernel lock held and below DISPATCH_LEVEL (it raises; lock order).
+    std::optional<uint64_t> earliest_due_100ns();   // nullopt when no timer is armed
+    bool has_queued_dpcs();                          // a DPC is waiting to run (pre-flight P7)
+    void service(ThreadContext& self, uint64_t now_100ns);
 
 private:
     static int run(void* self);

@@ -3,6 +3,7 @@
 #include <xplat/xplat.h>
 
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -18,6 +19,7 @@
 #include "ob.h"
 #include "thread_context.h"
 #include "time_util.h"
+#include "virtual_clock.h"
 #include "xkrnl/kernel.h"
 
 namespace xkrnl::detail {
@@ -87,6 +89,9 @@ struct KernelState {
     // HalRegisterShutdownNotification registrations (src/hal.cpp).
     std::mutex shutdown_lock;
     std::vector<PVOID> shutdown_registrations;
+    // Deterministic mode only (spec M4b-D4); null in normal mode, which is how every time function tells the modes
+    // apart. Declared last: destroyed first, after ~Kernel has waited for every guest thread.
+    std::unique_ptr<VirtualClock> clock;
 };
 
 KernelState& state();           // the current kernel; aborts the process if there is none

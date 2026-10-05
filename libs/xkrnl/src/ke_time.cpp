@@ -13,7 +13,23 @@ namespace xkrnl {
 namespace detail {
 
 uint64_t interrupt_time_100ns(const KernelState& k) {
+    if (k.clock) return k.clock->now_ns() / 100;   // spec M4b-D4: the kernel's own reads never step the clock
     return (xplat_monotonic_ns() - k.boot_ns) / 100;
+}
+
+int64_t system_time_100ns(const KernelState& k) {
+    if (k.clock) return kDeterministicEpoch100ns + int64_t(k.clock->now_ns() / 100);
+    return system_time_100ns();
+}
+
+uint64_t ticks_from_now_100ns(const KernelState& k, int64_t timeout) {
+    if (timeout < 0) return uint64_t(0) - uint64_t(timeout);   // relative: as ticks_from_now_100ns(int64_t)
+    const int64_t remaining = timeout - system_time_100ns(k);
+    return remaining <= 0 ? 0 : uint64_t(remaining);
+}
+
+uint64_t read_virtual_ns(KernelState& k) {
+    return k.clock->read_ns();
 }
 
 TickCounter::~TickCounter() {
@@ -54,11 +70,13 @@ int TickCounter::run(void* self) {
 }  // namespace detail
 
 void XBOXAPI KeQuerySystemTime(LARGE_INTEGER* CurrentTime) {
-    CurrentTime->QuadPart = detail::system_time_100ns();
+    CurrentTime->QuadPart = detail::system_time_100ns(detail::state());
 }
 
 uint64_t XBOXAPI KeQueryInterruptTime() {
-    return detail::interrupt_time_100ns(detail::state());
+    detail::KernelState& k = detail::state();
+    if (k.clock) return detail::read_virtual_ns(k) / 100;   // spec M4b-D4 (b): a guest read steps the clock
+    return detail::interrupt_time_100ns(k);
 }
 
 NTSTATUS XBOXAPI KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, LARGE_INTEGER* Interval) {
@@ -71,6 +89,12 @@ NTSTATUS XBOXAPI KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alerta
 }
 
 void XBOXAPI KeStallExecutionProcessor(ULONG MicroSeconds) {
+    detail::KernelState& k = detail::state();
+    if (k.clock) {
+        // Spec M4b-D4: a stall moves virtual time on by its length instead of busy-waiting on the host clock.
+        k.clock->advance_by(uint64_t(MicroSeconds) * 1000);
+        return;
+    }
     // A busy-wait, like the Xbox's: callers use it for short hardware delays and expect no reschedule.
     const uint64_t end = xplat_monotonic_ns() + uint64_t(MicroSeconds) * 1000;
     while (xplat_monotonic_ns() < end) {

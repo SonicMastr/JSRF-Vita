@@ -123,6 +123,9 @@ KernelState::KernelState(Config c, HostHooks h)
     // Object types whose bodies hold host-side C++ objects need a destroy procedure to run their destructors.
     ob.file_type.destroy = &destroy_file_object;
     ob.symbolic_link_type.destroy = &destroy_link_object;
+    if (config.deterministic) {
+        clock = std::make_unique<VirtualClock>(static_cast<volatile uint32_t*>(data.get(data_ordinal::KeTickCount)));
+    }
 }
 
 KernelState& state() {
@@ -229,8 +232,28 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
 }
 
 void Kernel::start_services() {
+    // Deterministic mode starts neither thread: the virtual clock writes KeTickCount when it moves, and timers expire
+    // and DPCs run on the thread that moves the clock (spec M4b-D4, D5).
+    if (state_->clock) return;
     state_->ticks.start(*state_);
     state_->timers.start();
+}
+
+std::optional<uint64_t> Kernel::virtual_time_ns() const {
+    if (!state_->clock) return std::nullopt;
+    return state_->clock->now_ns();
+}
+
+std::optional<uint64_t> read_virtual_clock_ns() {
+    detail::KernelState* k = detail::state_or_null();
+    if (!k || !k->clock) return std::nullopt;
+    return detail::read_virtual_ns(*k);
+}
+
+std::optional<uint64_t> virtual_clock_now_ns() {
+    detail::KernelState* k = detail::state_or_null();
+    if (!k || !k->clock) return std::nullopt;
+    return k->clock->now_ns();
 }
 
 void* Kernel::data_export(uint32_t ordinal) {

@@ -27,6 +27,7 @@ add_library(xkrnl STATIC
   src/rtl.cpp
   src/rtl_critical_section.cpp
   src/thread_context.cpp
+  src/virtual_clock.cpp
   src/xc_sha1.cpp
   src/xe_section.cpp)
 target_include_directories(xkrnl PUBLIC include PRIVATE src)

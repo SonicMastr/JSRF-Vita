@@ -177,6 +177,15 @@ LARGE_INTEGER xbox_time(int64_t unix_ns) {
     return LARGE_INTEGER{unix_ns / 100 + kUnixEpochIn100ns};
 }
 
+LARGE_INTEGER file_time(const KernelState& k, int64_t unix_ns) {
+    if (k.clock) {
+        LARGE_INTEGER epoch;
+        epoch.QuadPart = kDeterministicEpoch100ns;
+        return epoch;
+    }
+    return xbox_time(unix_ns);
+}
+
 int64_t allocation_size(uint64_t size) {
     return int64_t((size + kClusterSize - 1) / kClusterSize * kClusterSize);
 }

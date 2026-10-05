@@ -94,6 +94,9 @@ void note_first_read(FileObject& f, int64_t bytes, uint64_t offset);
 // Helpers for turning what the host knows about a file into Xbox values, shared by the information classes and
 // directory listings.
 LARGE_INTEGER xbox_time(int64_t unix_ns);                          // 100 ns since 1601-01-01 UTC
+// A host file time for the guest: xbox_time(unix_ns), or in deterministic mode the epoch for every file (spec M4b-D4,
+// amendment A3), so a run does not depend on when the files were written.
+LARGE_INTEGER file_time(const KernelState& k, int64_t unix_ns);
 int64_t allocation_size(uint64_t size);                            // files occupy whole FATX clusters
 ULONG file_attributes(const Device& device, bool directory);       // never 0: FILE_ATTRIBUTE_NORMAL stands for none
 

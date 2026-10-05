@@ -77,6 +77,12 @@ struct Config {
     // The guest arena's address range (spec M4b-D2), reserved but not committed: jsrf.exe reserves 512 MB at
     // 0x10000000 first thing in main(). Left null, the kernel reserves its own 96 MB anywhere below 2 GB (tests).
     GuestArenaRange arena;
+    // Deterministic mode (spec M4b-D3): the virtual clock (M4b-D4) and the run token (M4b-D5). Off: the host-timed
+    // kernel of M2-M4a, unchanged.
+    bool deterministic = false;
+    // Deterministic mode only. true: before each clock move the moving thread sleeps until host time has caught up, so
+    // a run is watchable (spec M4b §4.2 "Pacing"); false (--unpaced): virtual time runs as fast as the host computes.
+    bool paced = true;
 };
 
 // Why the guest stopped (spec M2 §3.1).
@@ -136,8 +142,19 @@ public:
     // The committed pages of every NtAllocateVirtualMemory reservation, in address order (spec M4b-D8 "heap").
     std::vector<MemoryRun> committed_virtual_memory() const;
 
+    // Deterministic mode: the virtual clock in nanoseconds since the kernel started (read without moving it); nullopt
+    // in normal mode. The render loop counts --run-for with it (plan ruling R10).
+    std::optional<uint64_t> virtual_time_ns() const;
+
 private:
     std::unique_ptr<detail::KernelState> state_;
 };
+
+// For the QPC replacement (xapi, spec M4b-D4): in deterministic mode, a guest-visible read of the current kernel's
+// virtual clock in nanoseconds (it moves the clock 1 us on when the token holder reads, amendment A5); nullopt in normal
+// mode or with no current kernel.
+std::optional<uint64_t> read_virtual_clock_ns();
+// The current kernel's virtual clock without moving it (host code that must not step it); nullopt like above.
+std::optional<uint64_t> virtual_clock_now_ns();
 
 }  // namespace xkrnl

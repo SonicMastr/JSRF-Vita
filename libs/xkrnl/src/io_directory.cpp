@@ -38,11 +38,11 @@ std::vector<std::string> scan(const std::string& host_dir, const std::string& ma
 void fill_entry(const FileObject& dir, const std::string& name, FILE_DIRECTORY_INFORMATION& e) {
     xplat_path_info info{};
     xplat_stat((dir.host_path + "/" + name).c_str(), &info);
-    const LARGE_INTEGER written = xbox_time(info.modify_ns);
+    const LARGE_INTEGER written = file_time(state(), info.modify_ns);
     e.NextEntryOffset = 0;   // one entry per call
     e.FileIndex = 0;
-    e.CreationTime = xbox_time(info.create_ns);
-    e.LastAccessTime = xbox_time(info.access_ns);
+    e.CreationTime = file_time(state(), info.create_ns);
+    e.LastAccessTime = file_time(state(), info.access_ns);
     e.LastWriteTime = written;
     e.ChangeTime = written;
     e.EndOfFile.QuadPart = int64_t(info.size);

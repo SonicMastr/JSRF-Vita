@@ -17,13 +17,16 @@ struct KernelFixture {
     std::filesystem::path root;
     std::unique_ptr<xkrnl::Kernel> kernel;
 
-    explicit KernelFixture(xkrnl::HostHooks hooks = {}) {
+    // deterministic: spec M4b-D3's mode (virtual clock, run token). Never paced: a test must not sleep for pacing.
+    explicit KernelFixture(xkrnl::HostHooks hooks = {}, bool deterministic = false) {
         root = std::filesystem::temp_directory_path() / ("xkrnl_test_" + std::to_string(std::random_device{}()));
         std::filesystem::create_directories(root / "data");
         std::filesystem::create_directories(root / "userdata");
         xkrnl::Config config;
         config.data_dir = utf8(root / "data");
         config.userdata_dir = utf8(root / "userdata");
+        config.deterministic = deterministic;
+        config.paced = false;
         kernel = std::make_unique<xkrnl::Kernel>(std::move(config), hooks);
         kernel->make_current();
     }
