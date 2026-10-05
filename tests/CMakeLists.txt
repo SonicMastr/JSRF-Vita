@@ -96,18 +96,25 @@ if(JSRF_BUILD_HOST)
   target_link_libraries(jsrf_exit_probe PRIVATE jsrf_host_core)
   target_compile_features(jsrf_exit_probe PRIVATE cxx_std_20)
 
-  add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp)
-  target_link_libraries(jsrf_integration_tests PRIVATE doctest)
+  add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp)
+  # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser (host/input/script.h).
+  target_link_libraries(jsrf_integration_tests PRIVATE doctest jsrf_host_core)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
   target_compile_definitions(jsrf_integration_tests PRIVATE
     JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}" JSRF_HOST_EXE="$<TARGET_FILE:jsrf>"
     JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>" JSRF_EXIT_PROBE_EXE="$<TARGET_FILE:jsrf_exit_probe>")
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
-  add_test(NAME integration COMMAND jsrf_integration_tests)
+  # The M4a input boots (test cases named "input: ...") are their own test, integration_input, so this one keeps the
+  # M3b length and timeout below (plan ruling R11).
+  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*)
   # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
   # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
   # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
   set_tests_properties(integration PROPERTIES TIMEOUT 750)
+  add_test(NAME integration_input COMMAND jsrf_integration_tests --test-case=input:*)
+  # Seven boots of kRunForSeconds (75, in integration/test_input.cpp: five script runs, a recording run and its
+  # replay), each with up to 60 s of slack: 7 * (75 + 60) = 945 s, rounded up to 960.
+  set_tests_properties(integration_input PROPERTIES TIMEOUT 960)
 endif()
 
 if(JSRF_BUILD_HOST)
