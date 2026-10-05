@@ -29,6 +29,7 @@
 #include "util/file.h"
 #include "xbe/xbe.h"
 #include <rhi/rhi.h>
+#include <xapi/input.h>
 #include <xapi/time.h>
 #include <xapi/xpp.h>
 #include <xd3d8/xd3d8.h>
@@ -169,7 +170,7 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
         if (!registry.add_kernel(impl.ordinal, impl.function, impl.conv, err)) return fail("registry: " + err);
     }
 
-    // The XPP stubs (spec M2 §5). They report errors through the game's own SetLastError, which runs natively.
+    // The XPP replacements (spec M2 §5, M4a-D2). They report errors through the game's own SetLastError, which runs natively.
     // The stubs call SetLastError as stdcall with one argument (0x00146429 ends in `RET 4`), so the row must say
     // stdcall, and it must be the only row of that name.
     const symbols::XdkSym* set_last_error = nullptr;
@@ -188,6 +189,10 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
                     ", but the XPP stubs call it as stdcall");
     xapi::set_services(xapi::Services{reinterpret_cast<void(XBOXAPI*)(uint32_t)>(uintptr_t(set_last_error->address))});
     for (const xapi::XdkReplacement& r : xapi::xpp_replacements()) {
+        if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
+    }
+    // The XPP input functions (spec M4a §4.3). With no input source set they report no controller, as the M2 stubs did.
+    for (const xkrnl::XdkReplacement& r : xapi::input_replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
     // QueryPerformanceCounter runs on host time (spec M3a-D6); QueryPerformanceFrequency stays native.

@@ -1,7 +1,7 @@
 #pragma once
-// Stubs for XAPI's hardware-facing entry points in the XPP section, the USB, input and memory-unit stack (spec M2
-// §5). They report "nothing attached". The host registers them as XDK replacements; real input and memory units
-// come in M4. Each stub is stdcall, like the XAPI function it replaces (checked in Ghidra; see xpp.cpp).
+// XAPI's memory-unit entry points in the XPP section (spec M2 §5, M4a-D2): the game has no memory unit. The input
+// functions of the same section are in xapi/input.h. Also the services both files use from outside this library.
+// Each function is stdcall, like the XAPI function it replaces (checked in Ghidra; see xpp.cpp).
 #include <cstdint>
 #include <vector>
 
@@ -11,10 +11,10 @@
 
 namespace xapi {
 
-// What the stubs need from outside this library.
+// What the XPP replacements need from outside this library.
 struct Services {
-    // The game's own XAPI SetLastError (0x00146429 in JSRF, which runs natively), so an error a stub reports is the
-    // one GetLastError returns. May be null (tests).
+    // The game's own XAPI SetLastError (0x00146429 in JSRF, which runs natively), so an error a replacement reports is
+    // the one GetLastError returns. May be null (tests).
     // Calling convention: stdcall with 1 argument. The function ends in `RET 4` (0x00146454), and its callers
     // (0x001C3BFE, 0x001C3C09) push the argument and do no stack cleanup after the CALL (Ghidra, default.xbe). The
     // host refuses to boot unless symbols/xdk.csv lists SetLastError as stdcall (host/boot.cpp).
@@ -22,16 +22,13 @@ struct Services {
 };
 void set_services(const Services& services);
 
-// One stub, named as in symbols/xdk.csv (the shared row type, xkrnl/xdk_replacement.h).
+// One replacement, named as in symbols/xdk.csv (the shared row type, xkrnl/xdk_replacement.h).
 using XdkReplacement = xkrnl::XdkReplacement;
+// The memory-unit stubs: XMountMUA, XUnmountMU.
 const std::vector<XdkReplacement>& xpp_replacements();
 
-// The stubs. Parameter names follow the XDK prototypes.
-void XBOXAPI XInitDevices(uint32_t preallocated_type_count, void* preallocated_types);
-uint32_t XBOXAPI XGetDevices(void* device_type);
-int32_t XBOXAPI XGetDeviceChanges(void* device_type, uint32_t* insertions, uint32_t* removals);
-void* XBOXAPI XInputOpen(void* device_type, uint32_t port, uint32_t slot, void* polling_parameters);
-uint32_t XBOXAPI XInputGetState(void* device, void* state);
+// Parameter names follow the XDK prototypes.
 uint32_t XBOXAPI XMountMUA(uint32_t port, uint32_t slot, char* drive);
+uint32_t XBOXAPI XUnmountMU(uint32_t port, uint32_t slot);
 
 }  // namespace xapi

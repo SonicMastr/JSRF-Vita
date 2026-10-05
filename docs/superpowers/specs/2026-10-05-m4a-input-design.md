@@ -53,7 +53,7 @@ host → xapi (input.cpp) → xplat (input) ; xapi::InputSource implemented by h
 ```
 
 - **`libs/xplat`** gains an input section: initialise SDL's gamepad subsystem with the window; the existing event pump (`xplat_pump_events`) also reads gamepads and keys; per-port snapshots in Xbox gamepad terms (`xplat_pad_state`: 16-bit digital buttons, 8 analog bytes, 4 thumbs) behind a mutex; connected-port mask and a change counter per port (`xplat_input_port_generation`, plan ruling R2); rumble passthrough. The keyboard map (M4a-D5) lives here. SDL headers stay inside xplat.
-- **`libs/xapi`**: `input.cpp` with the nine replacements and the Xbox structures (`XINPUT_GAMEPAD`, `XINPUT_STATE`, `XINPUT_CAPABILITIES`, `XINPUT_FEEDBACK`, `XDEVICE_PREALLOC_TYPE` as used) with `static_assert`s; a device-handle table (4 ports); `xapi::InputSource` (interface: `connected_mask()`, `state(port, poll_index)`, `rumble(port, left, right)`), set by the host through `xapi::set_input_source`.
+- **`libs/xapi`**: `input.cpp` with the nine replacements and the Xbox structures (`XINPUT_GAMEPAD`, `XINPUT_STATE`, `XINPUT_CAPABILITIES`, `XINPUT_FEEDBACK`, `XDEVICE_PREALLOC_TYPE` as used) with `static_assert`s (`xapi/xinput_types.h`); a device-handle table (4 ports); `xapi::InputSource` (interface: `connected_mask()`, `port_generation(port)` (plan ruling R2), `state(port, poll_index)`, `rumble(port, left, right)`), set by the host through `xapi::set_input_source`.
 - **Host**: `host/input/` with `LiveInput` (xplat snapshots), `ScriptInput` (parsed script), `RecordingInput` (wraps another source and writes every change). CLI options `--input-script <file>`, `--record <file>`.
 
 ### 4.2 Script format
@@ -78,12 +78,13 @@ Plain text, one change per line, comments with `#`:
 ### 4.3 XPP semantics
 
 - `XGetDevices(gamepad)`: the source's connected mask (bit n = port n). `XGetDevices(MU)`: 0.
-- `XGetDeviceChanges(type, &ins, &rem)`: the bits that appeared/disappeared since the last call for that type; TRUE when either is nonzero.
+- `XGetDeviceChanges(type, &ins, &rem)`: the bits that appeared/disappeared since the last report for that type; TRUE when either is nonzero. A port whose `port_generation` changed while it stayed connected counts as both removed and inserted, and `XGetDevices` makes its result the new baseline, as XAPI does (0x001BD621, 0x001BD5FF; plan ruling R2).
 - `XInputOpen(gamepad, port, slot, prealloc)`: a handle (pool memory, below 2 GB) for a connected port; NULL and `ERROR_DEVICE_NOT_CONNECTED` (via SetLastError semantics as the XDK does) otherwise. `XInputClose` frees it.
 - `XInputGetCapabilities`: SubType 1 (gamepad); all 16 wButtons bits, analog bytes 0xFF, thumbs 0xFFFF; rumble 0xFFFF/0xFFFF.
-- `XInputPoll`: returns 0 (no-op; the source is polled by XInputGetState).
-- `XInputGetState(h, s)`: fills `XINPUT_STATE` from the source at this port's poll index, increments the index; `dwPacketNumber` increments when the state changed; returns 0, or `ERROR_DEVICE_NOT_CONNECTED` for a removed port.
-- `XInputSetState`: M4a-D8.
+- `XInputPoll`: returns 0 (no-op; the source is polled by XInputGetState), or `ERROR_DEVICE_NOT_CONNECTED` for a removed port, as the original does (0x001C3EBD).
+- `XInputGetState(h, s)`: fills `XINPUT_STATE` from the source at this port's poll index, increments the index; `dwPacketNumber` increments when the state changed; returns 0, or `ERROR_DEVICE_NOT_CONNECTED` for a removed port. A removed port's call copies the last state reported and does not advance the index (plan ruling R5). A handle XInputOpen did not return gets ERROR_INVALID_PARAMETER and a warning, in every input function.
+- `XInputSetState`: M4a-D8; returns 0. The motor speeds go to the source; live input keeps the last value per port in xplat and rumbles the gamepad from the main thread (plan ruling R7).
+- `XUnmountMU`: returns `ERROR_INVALID_DRIVE` (15), the original's result for a unit that is not mounted (0x001BE912); `XMountMUA` never mounts one (plan ruling R6).
 
 ## 5. Verification
 

@@ -31,7 +31,7 @@ target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_cont
   xkrnl/test_public_log.cpp xkrnl/test_io_apc.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
 
-target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp)
+target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp xapi/test_xinput.cpp)
 target_link_libraries(jsrf_tests PRIVATE xapi)
 
 target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp

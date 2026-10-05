@@ -1,52 +1,31 @@
 #include "xapi/xpp.h"
 
+#include "last_error.h"
+
 namespace xapi {
 namespace {
 
 Services g_services;
 
+constexpr uint32_t kErrorInvalidDrive = 15;           // ERROR_INVALID_DRIVE (0xF)
 constexpr uint32_t kErrorDeviceNotConnected = 1167;   // ERROR_DEVICE_NOT_CONNECTED (0x48F in the game's code)
 
-void report_error(uint32_t error) {
+}  // namespace
+
+namespace detail {
+
+void report_last_error(uint32_t error) {
     if (g_services.set_last_error) g_services.set_last_error(error);
 }
 
-}  // namespace
+}  // namespace detail
 
 void set_services(const Services& services) {
     g_services = services;
 }
 
-// Calling-convention evidence for all six stubs: the `RET n` at the end of each original function in default.xbe
-// (Ghidra, spec M2 §5). The convention is stdcall (callee pops n bytes) and n/4 is the argument count.
-
-// XInitDevices (0x001BD5FA): a 5-byte `JMP 0x001BCBCC`; the target ends in `RET 8`, so stdcall with 2 arguments.
-void XBOXAPI XInitDevices(uint32_t, void*) {
-    // There is no USB stack to start: no devices will ever be found.
-}
-
-// XGetDevices (0x001BD5FF): `RET 4`, stdcall with 1 argument.
-uint32_t XBOXAPI XGetDevices(void*) {
-    return 0;   // the bitmask of ports with a device of this type: none
-}
-
-// XGetDeviceChanges (0x001BD621): `RET 0xC`, stdcall with 3 arguments.
-int32_t XBOXAPI XGetDeviceChanges(void*, uint32_t* insertions, uint32_t* removals) {
-    if (insertions) *insertions = 0;
-    if (removals) *removals = 0;
-    return 0;   // FALSE: nothing was plugged in or out
-}
-
-// XInputOpen (0x001C3BA1): `RET 0x10`, stdcall with 4 arguments.
-void* XBOXAPI XInputOpen(void*, uint32_t, uint32_t, void*) {
-    report_error(kErrorDeviceNotConnected);
-    return nullptr;
-}
-
-// XInputGetState (0x001C3E14): `RET 8`, stdcall with 2 arguments.
-uint32_t XBOXAPI XInputGetState(void*, void*) {
-    return kErrorDeviceNotConnected;
-}
+// Calling-convention evidence: the `RET n` at the end of each original function in default.xbe (Ghidra). The
+// convention is stdcall (callee pops n bytes) and n/4 is the argument count.
 
 // XMountMUA (0x001BE7DE): `RET 0xC`, stdcall with 3 arguments. On entry the original clears the optional `drive`
 // out-parameter (`TEST EAX,EAX` / `AND byte ptr [EAX],0` at 0x001BE7EA-0x001BE7EE). It writes a drive letter into it
@@ -59,14 +38,17 @@ uint32_t XBOXAPI XMountMUA(uint32_t, uint32_t, char* drive) {
     return kErrorDeviceNotConnected;
 }
 
+// XUnmountMU (0x001BE8ED): `RET 8` (0x001BE9D6), stdcall with 2 arguments (port, slot). The original returns 0xF
+// (ERROR_INVALID_DRIVE, `PUSH 0xF; POP EAX` at 0x001BE912) when the unit's bit in the mounted mask 0x00261798 is
+// clear. XMountMUA above never mounts a unit, so that is the only case (plan ruling R6).
+uint32_t XBOXAPI XUnmountMU(uint32_t, uint32_t) {
+    return kErrorInvalidDrive;
+}
+
 const std::vector<XdkReplacement>& xpp_replacements() {
     static const std::vector<XdkReplacement> list = {
-        {"XInitDevices", reinterpret_cast<const void*>(&XInitDevices), xkrnl::CallConv::Stdcall},
-        {"XGetDevices", reinterpret_cast<const void*>(&XGetDevices), xkrnl::CallConv::Stdcall},
-        {"XGetDeviceChanges", reinterpret_cast<const void*>(&XGetDeviceChanges), xkrnl::CallConv::Stdcall},
-        {"XInputOpen", reinterpret_cast<const void*>(&XInputOpen), xkrnl::CallConv::Stdcall},
-        {"XInputGetState", reinterpret_cast<const void*>(&XInputGetState), xkrnl::CallConv::Stdcall},
         {"XMountMUA", reinterpret_cast<const void*>(&XMountMUA), xkrnl::CallConv::Stdcall},
+        {"XUnmountMU", reinterpret_cast<const void*>(&XUnmountMU), xkrnl::CallConv::Stdcall},
     };
     return list;
 }
