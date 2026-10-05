@@ -1,7 +1,7 @@
 # M5: Shaders (NV2A register combiners) — Design
 
 - **Date:** 2026-10-05
-- **Status:** Draft. The decisions were taken by the controller under the user's standing instruction to finish the project autonomously; the work runs inline (AGENTS "How work is organised").
+- **Status:** Implemented. The decisions were taken by the controller under the user's standing instruction to finish the project autonomously; the work ran inline (AGENTS "How work is organised"). The hand check is `docs/superpowers/notes/2026-10-05-m5-hand-check.md`.
 - **Parent spec:** umbrella `2026-10-01-jsrf-decomp-architecture-design.md`, milestone M5 "Shaders" (§11): *a Tokyo-to stage renders correctly (cel shading, outlines); golden-image tests exist.* §10, row "Shader translator": a reference CPU interpreter, checked against the translated shaders on sample inputs.
 - **Starting point:** M4b is merged. Every draw renders through rhi's fixed program family (M3b): up to two texture stages, a few D3DTOP operations, and an approximation of every game pixel shader as `texture × diffuse` (M3b-D8).
 

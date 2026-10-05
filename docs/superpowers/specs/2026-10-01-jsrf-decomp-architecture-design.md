@@ -394,6 +394,8 @@ These are left out on purpose and handled in `xd3d8`:
 
 > **Amended by M3b** (§4.4, §4.5, M3b-D2, M3b-D8). The first `xshader` piece is the NV2A vertex-program decoder and **CPU interpreter** (`xshader::decode`, `xshader::run`), built before any translator. It is the reference interpreter §10 asks for, and xd3d8 runs it for every vertex-program draw (about 25k vertices a frame at the title), through a batch interpreter spread over a small worker pool. Fixed-function vertex processing runs on the GPU through `rhi`'s fixed programs, and fixed-function texture stages map to a two-stage pixel key rather than to combiner definitions; pixel shaders are approximated as texture × diffuse. The SDL GPU device takes **DXBC only**. The translator front ends, the combiner front end, `shaders.pak` and SPIR-V (Vulkan) arrive with M5.
 
+> **Amended by M5** (M5-D1, M5-D7). Pixel shaders are not translated: one precompiled pixel program interprets each shader's register-combiner configuration from a uniform block, and `xshader::combiner` is the CPU reference it is tested against. There is still no `shaders.pak` and no SPIR-V; per-shader translation (and a pack) is left to the backend that needs it (GXM).
+
 ## 10. Verification strategy
 
 | Layer | Method |
@@ -417,13 +419,13 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 | M2 | Kernel + XAPI boot path | The game reaches `Direct3D_CreateDevice` on native XAPI over our kernel, with a real `--data` folder behind `D:` (the game creates the device before its first `D:\Media` read, so that read is M3's; M2 spec §1 criterion 2). |
 | M3 | First pixels | Boot logos and title screen render (shading may be wrong). Split in two (M3a-D1): **M3a** (done) runs the game to its title screen with the draws accepted as logged no-ops and the window showing the game's clear colour; **M3b** (done) makes the draws real, so the logos, the warning and the title are visible. |
 | M4 | Input, saves, replay | Menus can be navigated and a stage entered. A recorded session replays identically with no replacements active. Split in two (M4-D1): **M4a** (implemented; the Enter/Z keyboard path verified by injected key presses, a human visual and gamepad look pending, see `docs/superpowers/notes/2026-10-05-m4a-hand-check.md`) brings real input in, live or from a script, with recording and input-level replay, and enters the GG's Garage; **M4b** (implemented, spec `2026-10-05-m4b-lockstep-design.md`) adds deterministic runs and lockstep replay with per-frame state hashes; the save round trip moved to M4c (M4b-D1) and then into **M8**: the first save comes after the opening tutorial, which needs a gameplay script (`docs/superpowers/notes/2026-10-05-m4c-save-exploration.md`). |
-| M5 | Shaders | A Tokyo-to stage renders correctly (cel shading, outlines). Golden-image tests exist. |
+| M5 | Shaders | A Tokyo-to stage renders correctly (cel shading, outlines). Golden-image tests exist. **M5** (implemented, spec `2026-10-05-m5-shaders-design.md`): the game's pixel shaders run as emulated register combiners in one uniform-driven GPU program, checked against a CPU reference; the golden frames are dHashes of the title, the attract demo, the GG's Garage and the first gameplay frame (`integration_render`). A Tokyo-to stage after the tutorial needs a gameplay script and is checked with M8; the attract demo draws the city with the same shaders. |
 | M6 | Audio | Music and SFX play correctly, and lockstep still holds. |
 | M7 | Diff-test harness | A planted bad replacement is caught and auto-bisected. |
 | M8 | Playable on Windows | The game can be finished start to end on the hybrid host, and a save written by one run loads in another (the round trip moved here from M4c). |
 | Ongoing | Game decomp | All original game code replaced, which unlocks x64 and the GLES2 and GXM backends. |
 
-- M3a, M3b, M4a and M4b are implemented (specs `2026-10-02-m3a-frames-on-screen-design.md`, `2026-10-03-m3b-first-pixels-design.md`, `2026-10-05-m4a-input-design.md` and `2026-10-05-m4b-lockstep-design.md`; records in `docs/superpowers/notes/`). The save round trip is part of M8 (M4c exploration note). M5 (shaders) is next; it needs its own spec.
+- M3a, M3b, M4a, M4b and M5 are implemented (specs `2026-10-02-m3a-frames-on-screen-design.md`, `2026-10-03-m3b-first-pixels-design.md`, `2026-10-05-m4a-input-design.md`, `2026-10-05-m4b-lockstep-design.md` and `2026-10-05-m5-shaders-design.md`; records in `docs/superpowers/notes/`). The save round trip is part of M8 (M4c exploration note). M6 (audio) is next; it needs its own spec.
 - Decomp work may start alongside M3, but verified decomp depends on M7.
 - The Vita/GXM port is gated on 100% decomp, because the hybrid host cannot run on ARM.
 
