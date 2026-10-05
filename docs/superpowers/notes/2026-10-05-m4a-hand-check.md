@@ -13,7 +13,7 @@ not exercised in the game.
 
 The script starts `jsrf.exe` with **live input** (no `--input-script`), a visible window, a fresh `--userdata`,
 `--run-for 75`, `--record` and `--probe-dir` to a temp folder. It brings the window to the foreground (an Alt tap, then
-`SetForegroundWindow`; it checks the foreground window before every tap, so a key never goes to another application)
+`SetForegroundWindow`; it checks the foreground window before every tap, so only the Alt tap that requests focus can reach another window)
 and sends key taps with `SendInput` (virtual key plus scan code, 150 ms down): **Enter** every 1.7 s from 25 s into the
 run until the log shows the g_park BGM open, then **Z** about once a second. Enter is the keyboard's START and Z its A
 (README, Input).
@@ -39,8 +39,9 @@ Two runs (one with an earlier copy of the script, one with the committed script)
   key was sent). These descriptions are from the first run's frames; the second run's frames were not looked at (only
   their probe lines, 100.0%, were).
 
-What this does not show: the A presses that advanced the talk text are inferred from the recording and from the player
-being under control in the frames; no frame was captured during the talk.
+What this does not show: the A presses that advanced the talk text are inferred from the recording's A changes and from
+the HUD in the frames (the game was in a stage); whether the player was under control was not tested, and no frame was
+captured during the talk.
 
 ## What each automated test covers (and nothing more)
 

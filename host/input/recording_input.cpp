@@ -21,7 +21,8 @@ RecordingInput::~RecordingInput() {
 }
 
 // Every line is flushed at once: jsrf.exe ends with ExitProcess (host/runtime/guest_exit.cpp), which runs no
-// destructor, so buffered lines would be lost. Changes are rare (a few per second at most), so this costs nothing.
+// destructor, so buffered lines would be lost. Analog sticks can change on many polls, but flushing one short line at
+// a time is still cheap next to a 16 ms game tick.
 void RecordingInput::write_line(const ScriptLine& line) {
     std::fputs((format_line(line) + "\n").c_str(), out_);
     std::fflush(out_);

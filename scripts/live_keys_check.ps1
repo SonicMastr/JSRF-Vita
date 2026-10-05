@@ -7,11 +7,11 @@
   taps Enter (the keyboard's START) every 1.7 s from 25 s into the run until the log shows the New Game load (the
   g_park BGM open), then taps Z (the keyboard's A) about once a second. The keys are real keyboard input (SendInput
   with a virtual key and a scan code), so they reach SDL through the window's message loop exactly as typed keys do.
-  A key is sent only while the jsrf window is the foreground window, so it cannot land in another application; if the
-  window cannot be brought to the foreground the tap is skipped and counted.
+  A key is sent only while the jsrf window is the foreground window, so only the Alt tap that requests focus can reach
+  another window; if the window cannot be brought to the foreground the tap is skipped and counted.
 
-  The game's log and the --record file show what the game read. Success is the log lines `input: source live`,
-  `input: port 0 connected`, then the g_park.adx open and the Partition5 first reads of mssn0101.bin and Stg00_.bin
+  The game's log and the --record file show what the game read. The script does not evaluate them; check by hand that
+  the log has the lines `input: source live`, `input: port 0 connected`, then the g_park.adx open and the Partition5 first reads of mssn0101.bin and Stg00_.bin
   in that order (the same marker as tests/integration/test_input.cpp), and a recording with START and A changes.
 
   The machine must be otherwise idle and unlocked, and the window must be allowed to take focus. Outputs go to the

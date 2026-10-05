@@ -45,7 +45,7 @@ tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_
 symbols/     committed Ghidra exports (CSV, LF, deterministic) + hand-written redirect_overrides.csv, gap_notes.md
 external/    pinned git submodules (doctest, SDL3 at release-3.4.16)
 docs/        superpowers/specs (design), superpowers/plans (implementation plans), superpowers/notes (binary facts, trap-loop records)
-scripts/     build.ps1
+scripts/     build.ps1, live_keys_check.ps1 (injected-key check of the live keyboard input; needs an idle, unlocked desktop)
 .claude/agents/, .codex/agents/   the shared agent definitions for Claude Code and Codex (see below)
 ```
 
@@ -196,7 +196,7 @@ Rendering rules (M3b; spec `docs/superpowers/specs/2026-10-03-m3b-first-pixels-d
 
 Input rules (M4a; spec `docs/superpowers/specs/2026-10-05-m4a-input-design.md`):
 - The XPP input functions never know where input comes from: they call `xapi::InputSource`, which the host sets once before the game starts (`LiveInput`, `ScriptInput`, or a `RecordingInput` around either).
-- SDL gamepad and keyboard calls stay on the main thread (`xplat_pump_events`); the game's thread reads xplat's per-port snapshot under its mutex (M4a-D7). Rumble requests are queued and applied by the next pump.
+- SDL gamepad and keyboard calls stay on the main thread (`xplat_pump_events`); the game's thread reads xplat's per-port snapshot under its mutex (M4a-D7). The last rumble request per port is applied by the next pump.
 - Scripts are keyed by the per-port `XInputGetState` poll index (M4a-D4), not by frames. A script or recording holds only button timings, so it may be committed; recordings of a whole session belong outside the repository.
 - The keyboard map is M4a-D5 with White/Black on Left/Right Shift (plan ruling R1); change README's key table with it.
 
