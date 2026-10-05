@@ -211,6 +211,65 @@ int xplat_pump_events(void);
 /* The last error the backend reported on this thread; "" when there is none. Never NULL. */
 const char* xplat_last_error(void);
 
+/* ---- Input (spec M4a §4.1, M4a-D5 to D8) ---------------------------------------------------------------- */
+
+/* Xbox controller ports. */
+enum { XPLAT_INPUT_PORTS = 4 };
+
+/* Digital buttons: the bits of the Xbox XINPUT_GAMEPAD.wButtons (XDK xbox.h, XINPUT_GAMEPAD_DPAD_UP ...). */
+enum {
+    XPLAT_PAD_DPAD_UP = 0x0001,
+    XPLAT_PAD_DPAD_DOWN = 0x0002,
+    XPLAT_PAD_DPAD_LEFT = 0x0004,
+    XPLAT_PAD_DPAD_RIGHT = 0x0008,
+    XPLAT_PAD_START = 0x0010,
+    XPLAT_PAD_BACK = 0x0020,
+    XPLAT_PAD_LEFT_THUMB = 0x0040,
+    XPLAT_PAD_RIGHT_THUMB = 0x0080
+};
+/* Indexes into xplat_pad_state.analog: the Xbox's analog buttons in XINPUT_GAMEPAD.bAnalogButtons order (XDK xbox.h,
+ * XINPUT_GAMEPAD_A ... XINPUT_GAMEPAD_RIGHT_TRIGGER). */
+enum {
+    XPLAT_PAD_A = 0,
+    XPLAT_PAD_B = 1,
+    XPLAT_PAD_X = 2,
+    XPLAT_PAD_Y = 3,
+    XPLAT_PAD_BLACK = 4,
+    XPLAT_PAD_WHITE = 5,
+    XPLAT_PAD_LEFT_TRIGGER = 6,
+    XPLAT_PAD_RIGHT_TRIGGER = 7
+};
+
+/* One port's pad in Xbox gamepad terms (M4a-D5): digital buttons, eight analog bytes (0 to 255; A, B, X, Y, Black and
+ * White are always 0 or 255) and thumbsticks from -32768 to 32767 with Y up positive. */
+typedef struct xplat_pad_state {
+    uint16_t buttons;
+    uint8_t analog[8];
+    int16_t thumb_lx, thumb_ly, thumb_rx, thumb_ry;
+} xplat_pad_state;
+
+/* Starts input on the window's thread, after xplat_window_create (SDL3 delivers gamepad and keyboard events there).
+ * From then on xplat_pump_events() also reads gamepads and keys and publishes one snapshot per port (M4a-D7):
+ *  - SDL gamepads take ports 0-3 in connection order (the lowest port without a gamepad); a fifth is not used;
+ *  - the keyboard is port 0 whenever no gamepad is on port 0 (M4a-D6), with the key map of M4a-D5.
+ * Gamepads are read even while the window has no focus (plan ruling R8). Returns 1 with gamepads, or 0 when SDL's
+ * gamepad subsystem cannot start (the reason is in xplat_last_error()); the keyboard works either way. A second call
+ * changes nothing and returns the first call's result. */
+int xplat_input_init(void);
+/* Closes the gamepads and stops input; every port reads as empty afterwards. Same thread as xplat_input_init. */
+void xplat_input_shutdown(void);
+/* The functions below may be called from any thread: they read the snapshot the last xplat_pump_events() published. */
+/* Bit n set: port n has a device. 0 before xplat_input_init. */
+uint32_t xplat_input_connected_mask(void);
+/* A change counter per port (plan ruling R2): it grows by one whenever a device arrives on the port or leaves it,
+ * including a gamepad taking port 0 from the keyboard and giving it back. 0 for a port out of range. */
+uint32_t xplat_input_port_generation(int port);
+/* 1 and the port's state in *out when the port has a device; 0 and a neutral *out (all zero) otherwise. */
+int xplat_input_pad_state(int port, xplat_pad_state* out);
+/* Sets a port's rumble motors (left = low-frequency, right = high-frequency, 0 to 65535). The next xplat_pump_events()
+ * hands them to the gamepad (SDL_RumbleGamepad); on the keyboard, or a port without a device, nothing happens. */
+void xplat_input_rumble(int port, uint16_t left, uint16_t right);
+
 #ifdef __cplusplus
 }
 #endif

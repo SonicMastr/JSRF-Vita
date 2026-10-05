@@ -27,7 +27,7 @@ bool parse_frame_list(const std::string& text, std::vector<uint64_t>& frames) {
 
 const char* const kUsage =
     "usage: jsrf --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--hidden-window] [--run-for <seconds>]\n"
-    "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>]\n"
+    "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>] [--input-script <file>] [--record <file>]\n"
     "       jsrf --check-layout\n";
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
@@ -88,6 +88,8 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         else if (a == "--userdata") target = &o.userdata;
         else if (a == "--log") target = &o.log_file;
         else if (a == "--symbols") target = &o.symbols;
+        else if (a == "--input-script") target = &o.input_script;
+        else if (a == "--record") target = &o.record;
         if (!target) {
             err = "unknown argument " + std::string(a);
             return std::nullopt;
@@ -101,6 +103,26 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
     if (!o.check_layout && o.xbe.empty()) {
         err = "--xbe is required";
         return std::nullopt;
+    }
+    // Input files (spec M4a §4.2) are checked here so a typo fails before the window and the GPU device exist. The
+    // script's contents are parsed by boot(), which logs a bad line with its number.
+    std::error_code ec;
+    if (!o.input_script.empty() && !std::filesystem::is_regular_file(o.input_script, ec)) {
+        err = "--input-script: file does not exist";
+        return std::nullopt;
+    }
+    if (!o.record.empty()) {
+        const std::filesystem::path folder = o.record.parent_path();
+        if (!folder.empty() && !std::filesystem::is_directory(folder, ec)) {
+            err = "--record: folder does not exist";
+            return std::nullopt;
+        }
+        // Recording into the script being played would empty it before it is read.
+        if (!o.input_script.empty() &&
+            std::filesystem::weakly_canonical(o.record, ec) == std::filesystem::weakly_canonical(o.input_script, ec)) {
+            err = "--record must name a different file than --input-script";
+            return std::nullopt;
+        }
     }
     // The game media normally sits beside default.xbe, so --data defaults to the XBE folder. A bare filename has an
     // empty parent_path(), which would name no folder at all (boot() refuses a --data folder that does not exist), so

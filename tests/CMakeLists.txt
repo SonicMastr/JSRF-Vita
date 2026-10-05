@@ -18,6 +18,11 @@ target_link_libraries(jsrf_tests PRIVATE xplat)
 target_sources(jsrf_tests PRIVATE xplat/test_window.cpp)
 target_link_libraries(jsrf_tests PRIVATE SDL3::SDL3-static)
 
+# xplat input (spec M4a §4.1): the pure pad and key map (libs/xplat/src/sdl/input_map.h, hence the include folder) and
+# the SDL path with a virtual gamepad and pushed key events. Every include from it is prefixed (sdl/...).
+target_sources(jsrf_tests PRIVATE xplat/test_pad_input.cpp)
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xplat/src)
+
 # Kernel tests may look at internal state (libs/xkrnl/src) to check what the guest would see.
 target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp xkrnl/test_implementations.cpp
   xkrnl/test_types.cpp xkrnl/test_ob.cpp xkrnl/test_dispatcher.cpp xkrnl/test_irql.cpp xkrnl/test_threads.cpp
@@ -26,7 +31,7 @@ target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_cont
   xkrnl/test_public_log.cpp xkrnl/test_io_apc.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
 
-target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp)
+target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp xapi/test_xinput.cpp)
 target_link_libraries(jsrf_tests PRIVATE xapi)
 
 target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp
@@ -75,6 +80,7 @@ if(JSRF_BUILD_HOST)
   target_sources(jsrf_tests PRIVATE host/test_patching.cpp host/test_host_runtime.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe_header.cpp)
   target_sources(jsrf_tests PRIVATE host/test_registry_policy.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_input_script.cpp host/test_input_sources.cpp)
   target_link_libraries(jsrf_tests PRIVATE jsrf_host_core)
   target_include_directories(jsrf_tests PRIVATE host)
 endif()
@@ -90,18 +96,28 @@ if(JSRF_BUILD_HOST)
   target_link_libraries(jsrf_exit_probe PRIVATE jsrf_host_core)
   target_compile_features(jsrf_exit_probe PRIVATE cxx_std_20)
 
-  add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp)
-  target_link_libraries(jsrf_integration_tests PRIVATE doctest)
+  add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp)
+  # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser (host/input/script.h).
+  target_link_libraries(jsrf_integration_tests PRIVATE doctest jsrf_host_core)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
   target_compile_definitions(jsrf_integration_tests PRIVATE
     JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}" JSRF_HOST_EXE="$<TARGET_FILE:jsrf>"
     JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>" JSRF_EXIT_PROBE_EXE="$<TARGET_FILE:jsrf_exit_probe>")
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
-  add_test(NAME integration COMMAND jsrf_integration_tests)
+  # The M4a input boots (test cases named "input: ...") are their own test, integration_input, so this one keeps the
+  # M3b length and timeout below (plan ruling R11).
+  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*)
   # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
   # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
   # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
-  set_tests_properties(integration PROPERTIES TIMEOUT 750)
+  # RESOURCE_LOCK: both tests boot the real game and measure pacing, so ctest must never run them at the same time
+  # (even under ctest -j).
+  set_tests_properties(integration PROPERTIES TIMEOUT 750 RESOURCE_LOCK jsrf_boot)
+  add_test(NAME integration_input COMMAND jsrf_integration_tests --test-case=input:*)
+  # Seven boots of kRunForSeconds (75, in integration/test_input.cpp: five script runs, a recording run and its
+  # replay), each with up to 60 s of slack and run()'s extra wait of 5 s for a killed process to go away:
+  # 7 * (75 + 60 + 5) = 980 s, rounded up to 1000.
+  set_tests_properties(integration_input PROPERTIES TIMEOUT 1000 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

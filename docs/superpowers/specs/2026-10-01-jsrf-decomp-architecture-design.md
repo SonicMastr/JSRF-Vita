@@ -236,6 +236,8 @@ It contains no Xbox semantics.
 >
 > **Amended by M3a-D6.** `libs/xapi` also holds the one native-XAPI exception: `QueryPerformanceCounter` (`0x00145560`, raw `RDTSC` in the original) is replaced by host monotonic time scaled to the 733,333,333 Hz frequency the game expects; `QueryPerformanceFrequency` stays native. The other bullets now describe behavior that native XAPI provides through `xkrnl`, not code we write in `xapi`.
 
+> **Amended by M4a** (`2026-10-05-m4a-input-design.md`). The input functions are replaced in `libs/xapi/src/input.cpp` over `xapi::InputSource`, which the host implements (live SDL gamepads and keyboard, input scripts, recordings); `XMountMUA` and `XUnmountMU` are stubs that report no memory unit. The keyboard puts White/Black on Left/Right Shift (M4a plan ruling R1). Replay at this boundary is input-level only; lockstep replay is M4b.
+
 - **Win32 subset:** files and find, threads, events, critical sections, `Heap*`, `Tls*`, QPC and `GetTickCount`, `OutputDebugString`.
 - **Process and drives:** `XapiInitProcess` reading the XBE header at `0x10000` (M2-D3), `XMountUtilityDrive`, `XMountMU`/`XUnmountMU`.
 - **Saves:** `XCreateSaveGame`, `XFindFirstSaveGame` and the rest of the save-game family.
@@ -414,14 +416,14 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 | M1 | Host boots to first trap | `jsrf.exe` maps the XBE, patches thunks, redirects all XDK entry points to traps, rewrites KPCR `fs:` sites, runs the entry point, and produces the **same first-trap log line on every run**. |
 | M2 | Kernel + XAPI boot path | The game reaches `Direct3D_CreateDevice` on native XAPI over our kernel, with a real `--data` folder behind `D:` (the game creates the device before its first `D:\Media` read, so that read is M3's; M2 spec §1 criterion 2). |
 | M3 | First pixels | Boot logos and title screen render (shading may be wrong). Split in two (M3a-D1): **M3a** (done) runs the game to its title screen with the draws accepted as logged no-ops and the window showing the game's clear colour; **M3b** (done) makes the draws real, so the logos, the warning and the title are visible. |
-| M4 | Input, saves, replay | Menus can be navigated and a stage entered. A recorded session replays identically with no replacements active. |
+| M4 | Input, saves, replay | Menus can be navigated and a stage entered. A recorded session replays identically with no replacements active. Split in two (M4-D1): **M4a** (implemented; the Enter/Z keyboard path verified by injected key presses, a human visual and gamepad look pending, see `docs/superpowers/notes/2026-10-05-m4a-hand-check.md`) brings real input in, live or from a script, with recording and input-level replay, and enters the GG's Garage; **M4b** adds lockstep replay and the save round trip. |
 | M5 | Shaders | A Tokyo-to stage renders correctly (cel shading, outlines). Golden-image tests exist. |
 | M6 | Audio | Music and SFX play correctly, and lockstep still holds. |
 | M7 | Diff-test harness | A planted bad replacement is caught and auto-bisected. |
 | M8 | Playable on Windows | The game can be finished start to end on the hybrid host. |
 | Ongoing | Game decomp | All original game code replaced, which unlocks x64 and the GLES2 and GXM backends. |
 
-- M3a and M3b are implemented (specs `2026-10-02-m3a-frames-on-screen-design.md` and `2026-10-03-m3b-first-pixels-design.md`; records in `docs/superpowers/notes/`). M4 is the next milestone; it needs its own spec.
+- M3a, M3b and M4a are implemented (specs `2026-10-02-m3a-frames-on-screen-design.md`, `2026-10-03-m3b-first-pixels-design.md` and `2026-10-05-m4a-input-design.md`; records in `docs/superpowers/notes/`). M4b (lockstep replay and saves) is next; it needs its own spec.
 - Decomp work may start alongside M3, but verified decomp depends on M7.
 - The Vita/GXM port is gated on 100% decomp, because the hybrid host cannot run on ARM.
 

@@ -31,3 +31,5 @@ target_sources(jsrf_host_core PRIVATE loader/xbe_header.cpp)
 target_sources(jsrf_host_core PRIVATE patch/registry.cpp patch/policy.cpp)
 target_sources(jsrf_host_core PRIVATE runtime/guest_exit.cpp)
 target_sources(jsrf_host_core PRIVATE render_loop.cpp frame_stats.cpp)
+target_sources(jsrf_host_core PRIVATE input/script.cpp input/script_input.cpp input/recording_input.cpp
+  input/live_input.cpp)
