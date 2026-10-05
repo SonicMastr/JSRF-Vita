@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,7 @@ struct LockstepEnv {
     GuestBytes bytes;
     std::function<uint32_t*(uint32_t address)> writable_dword;     // --poke's target
     std::function<std::vector<xkrnl::MemoryRun>()> heap_runs;      // Kernel::committed_virtual_memory
+    std::function<std::vector<xkrnl::StackRange>()> stack_ranges;  // Kernel::guest_stack_ranges (M4b-D12); empty = none
     std::function<void(const std::string& line)> log;
     std::function<void(unsigned code, const std::string& line)> stop;   // jsrf.exe: runtime::end_process
 };
@@ -46,11 +48,13 @@ public:
     void on_frame(uint64_t frame);
 
 private:
+    void warn_about_stacks_outside_window(const std::vector<xkrnl::StackRange>& stacks);
     FrameLockstep(LockstepOptions options, LockstepEnv env) : options_(std::move(options)), env_(std::move(env)) {}
     LockstepOptions options_;
     LockstepEnv env_;
     std::unique_ptr<HashLogWriter> writer_;
     std::unique_ptr<HashComparer> comparer_;
+    std::set<uint32_t> checked_stack_threads_;   // thread ids whose stack was checked against the window
 };
 
 }  // namespace host::lockstep

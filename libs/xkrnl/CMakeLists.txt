@@ -27,6 +27,8 @@ add_library(xkrnl STATIC
   src/rtl.cpp
   src/rtl_critical_section.cpp
   src/run_token.cpp
+  src/stack_ranges.cpp
+  src/state_storage.cpp
   src/thread_context.cpp
   src/virtual_clock.cpp
   src/xc_sha1.cpp

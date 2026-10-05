@@ -41,6 +41,11 @@ uint64_t xplat_thread_current_id(void);
  * registers cannot be read. For diagnostics (the lockstep watchdog, spec M4b-D10): the thread stops for a moment
  * wherever it is. */
 int xplat_thread_sample_pc(uint64_t thread_id, uint64_t* pc);
+/* The calling thread's host stack as the address range [*low, *high) the OS gave it (per-OS: SDL3 has no API for it;
+ * Windows GetCurrentThreadStackLimits). 1 on success. 0 when the platform cannot say, or when the range does not fit
+ * 32 bits (a 64-bit process), with the outputs unchanged. The lockstep hash (spec M4b-D12) uses it to recognise
+ * pointers into guest thread stacks. */
+int xplat_thread_stack_range(uint32_t* low, uint32_t* high);
 
 typedef enum xplat_priority {
     XPLAT_PRIORITY_LOW,

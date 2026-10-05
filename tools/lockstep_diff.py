@@ -6,6 +6,9 @@ usage: lockstep_diff.py <dump folder A> <dump folder B>
 Each folder holds <region>.bin and map.txt, as `jsrf.exe --dump-frame <n> --dump-dir <folder>` writes them; map.txt
 lists each region's runs of guest memory in the order its .bin file holds them:
     <region> 0x<offset in the .bin> 0x<guest address> 0x<size>
+It may also hold `stack <thread id> 0x<low> 0x<high>` lines (the guest thread stacks of that run, spec M4b-D12). They are
+informational: the .bin files already have pointers into those stacks replaced by thread id and depth, so the tool
+ignores them.
 Prints "first difference at 0x<addr> (<region> +0x<offset>): 0x<a> vs 0x<b>" (offset within the region's .bin) and
 exits 1 when the dumps differ; prints "no difference" and exits 0 when they are equal; exits 2 on a usage or file
 error. Regions are compared in log order (game_globals, game_object, heap). Runs at different addresses or of different
@@ -24,6 +27,8 @@ def read_map(folder):
         if not line or line.startswith("#"):
             continue
         fields = line.split()
+        if fields[0] == "stack":
+            continue
         if len(fields) != 4 or fields[0] not in runs:
             raise ValueError(f"{folder / 'map.txt'}: line {number}: expected '<region> <offset> <address> <size>'")
         runs[fields[0]].append(tuple(int(f, 16) for f in fields[1:]))

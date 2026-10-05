@@ -7,6 +7,9 @@
 //                 minus the game object's profiling dwords (the game object lives in the heap; pre-flight P3).
 // Excluded bytes are hashed as zeros. Never hashed: the low pool (host pointers), Mm* memory (D3D and DSOUND
 // resources), stacks, and the globals above 0x0025B760.
+// Spec M4b-D12: guest thread stacks are placed by the OS, differently on every run (M4b-R2), and game memory holds
+// pointers into them. Before hashing or dumping, every such pointer is replaced by its depth below the top of its stack
+// (normalize_stack_pointer), which is the same on every run of the same build.
 #include <xkrnl/kernel.h>
 
 #include <cstdint>
@@ -31,10 +34,24 @@ struct GuestRange {
     uint32_t begin = 0;   // guest addresses [begin, end), hashed as zero
     uint32_t end = 0;
 };
+// Stack-pointer normalisation (spec M4b-D12). A dword v with kStackWindowLow <= v < kStackWindowHigh whose distance below
+// the next 64 KB boundary, (0x10000 - (v & 0xFFFF)) & 0xFFFF, is at most kStackBand becomes 0xC0000000 | that distance.
+// The OS reserves guest thread stacks in whole 64 KB blocks, so every stack top is such a boundary and a pointer into
+// the top kStackBand bytes of any stack gets the same value in every run, wherever the OS put the stack. The rule does
+// not look at where this run's stacks are, so game data that merely looks like a stack pointer (values read from
+// files; ~180 of them in the heap) hashes the same in every run too, instead of changing with the stack layout.
+constexpr uint32_t kStackWindowLow = 0x08000000;    // the OS put guest stacks anywhere in 0x093F0000-0x0F450000 (survey §10.0)
+constexpr uint32_t kStackWindowHigh = 0x10000000;   // the guest arena starts here
+constexpr uint32_t kStackBand = 0x8000;             // pointers deeper than this below a stack top are not normalised
+uint32_t normalize_stack_pointer(uint32_t dword);
+// Applies normalize_stack_pointer to every aligned dword of bytes[0, size); a trailing partial dword is left alone.
+void normalize_stack_pointers(uint8_t* bytes, size_t size);
+
 struct Region {
     std::string name;
     std::vector<GuestRun> runs;
-    std::vector<GuestRange> zeroed;   // sorted
+    std::vector<GuestRange> zeroed;          // sorted
+    bool normalize_stack_pointers = false;   // spec M4b-D12; frame_regions sets it on every region
 };
 
 // Where guest bytes are: the identity in jsrf.exe (the XBE and the arena are mapped at their guest addresses), buffers
@@ -46,7 +63,7 @@ uint32_t read_guest_dword(const GuestBytes& memory, uint32_t address);   // 0 if
 std::vector<Region> frame_regions(const GuestBytes& memory, const std::vector<xkrnl::MemoryRun>& heap);
 // Ruling R7: each run's address and size as two words, then its bytes with the zeroed ranges as zeros.
 uint64_t hash_region(const Region& region, const GuestBytes& memory);
-// One run's bytes as the hash sees them (the frame dump writes these).
+// One run's bytes as the hash sees them: stack pointers normalised, excluded ranges zero (the frame dump writes these).
 std::vector<uint8_t> run_bytes(const Region& region, const GuestRun& run, const GuestBytes& memory);
 // The game tick of spec M4b-D8: *(*(0x0022FCE0) + 0x87E0), or 0 before the game object exists.
 uint32_t game_tick(const GuestBytes& memory);

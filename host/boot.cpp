@@ -265,6 +265,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
         env.bytes = [](uint32_t address, uint32_t) { return reinterpret_cast<const uint8_t*>(uintptr_t(address)); };
         env.writable_dword = [](uint32_t address) { return reinterpret_cast<uint32_t*>(uintptr_t(address)); };
         env.heap_runs = [&rt] { return rt.kernel().committed_virtual_memory(); };
+        env.stack_ranges = [&rt] { return rt.kernel().guest_stack_ranges(); };   // spec M4b-D12
         env.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
         env.stop = [](unsigned code, const std::string& line) { runtime::end_process(code, line.c_str()); };
         // Never freed: Swap calls it until the process ends.

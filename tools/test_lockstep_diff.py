@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lockstep_diff  # noqa: E402
 
 
-def write_dump(folder, regions):
+def write_dump(folder, regions, stacks=()):
     """regions: {name: [(address, bytes), ...]}; writes <name>.bin and map.txt the way jsrf.exe --dump-frame does."""
     lines = ["# jsrf-lockstep-dump 1", "# frame 3 tick 7"]
     for name in lockstep_diff.REGIONS:
@@ -17,6 +17,8 @@ def write_dump(folder, regions):
             lines.append(f"{name} 0x{len(data):08X} 0x{address:08X} 0x{len(content):08X}")
             data += content
         (folder / f"{name}.bin").write_bytes(data)
+    for thread_id, low, high in stacks:
+        lines.append(f"stack {thread_id} 0x{low:08X} 0x{high:08X}")
     (folder / "map.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -63,6 +65,13 @@ class LockstepDiffTest(unittest.TestCase):
         self.assertEqual(lockstep_diff.first_difference(self.a, self.b),
                          "layout differs in heap: 0x12000000+0x8 vs 0x12010000+0x8")
         self.assertEqual(self.run_main(self.a, self.b), 1)
+
+    def test_stack_lines_in_the_map_are_ignored(self):
+        # The stacks sit at different addresses in the two runs; the normalised bytes are equal, so the dumps are equal.
+        write_dump(self.a, {"heap": [(0x12000000, bytes(8))]}, stacks=[(5, 0x0B000000, 0x0B100000)])
+        write_dump(self.b, {"heap": [(0x12000000, bytes(8))]}, stacks=[(5, 0x0A3F0000, 0x0A4F0000), (6, 0x0C000000, 0x0C040000)])
+        self.assertIsNone(lockstep_diff.first_difference(self.a, self.b))
+        self.assertEqual(self.run_main(self.a, self.b), 0)
 
     def test_usage_and_missing_files(self):
         self.assertEqual(lockstep_diff.main(["lockstep_diff.py"]), 2)

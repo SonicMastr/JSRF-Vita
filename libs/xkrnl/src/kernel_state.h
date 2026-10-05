@@ -18,6 +18,7 @@
 #include "low_pool.h"
 #include "ob.h"
 #include "run_token.h"
+#include "stack_ranges.h"
 #include "thread_context.h"
 #include "time_util.h"
 #include "virtual_clock.h"
@@ -55,12 +56,14 @@ private:
 };
 
 struct KernelState {
-    KernelState(Config config, HostHooks hooks);
+    // in_fixed_slot: the object was placement-constructed in its own reservation (src/state_storage.cpp).
+    KernelState(Config config, HostHooks hooks, bool in_fixed_slot = false);
     // The dispatcher keeps a pointer to `token`, which is destroyed before it: the destructor body clears that pointer.
     ~KernelState();
     KernelState(const KernelState&) = delete;
     KernelState& operator=(const KernelState&) = delete;
 
+    const bool in_fixed_slot;
     // Tells this kernel apart from earlier ones that lived at the same address (see current_thread_or_null).
     const uint64_t generation;
     // xplat_monotonic_ns() when the kernel was created: interrupt time counts from here (src/ke_time.cpp).
@@ -82,6 +85,8 @@ struct KernelState {
     Namespace ns;   // the devices and \?? links (spec M2 §4.5)
     ExitSignal exit;
     ThreadManager threads;
+    // Every guest thread's host stack range (spec M4b-D12).
+    StackRanges stack_ranges;
     // Service threads (Kernel::start_services). Declared after `threads` so they are destroyed (stopped) first:
     // the timer/DPC thread uses a thread context.
     TimerQueue timers;

@@ -49,6 +49,7 @@ void pass_start_gate(ThreadContext& t) {
 int guest_thread_main(void* arg) {
     auto* t = static_cast<ThreadContext*>(arg);
     bind_current_thread(*t);
+    record_current_stack(t->owner->stack_ranges, t->unique_id);   // spec M4b-D12
     pass_start_gate(*t);
     if (t->system_routine) {
         t->system_routine(t->start_routine, t->start_context);   // XAPI's 0x00147EBB never returns from here

@@ -9,6 +9,7 @@
 
 #include "io_file.h"
 #include "kernel_state.h"
+#include "state_storage.h"
 #include "xkrnl/kernel.h"
 
 namespace xkrnl {
@@ -107,8 +108,9 @@ bool ExitSignal::wait_for(uint64_t timeout_ns, ExitReason& reason) {
     return requested;
 }
 
-KernelState::KernelState(Config c, HostHooks h)
-    : generation(g_next_generation.fetch_add(1)),
+KernelState::KernelState(Config c, HostHooks h, bool fixed_slot)
+    : in_fixed_slot(fixed_slot),
+      generation(g_next_generation.fetch_add(1)),
       boot_ns(xplat_monotonic_ns()),
       config(std::move(c)),
       hooks(h),
@@ -175,6 +177,7 @@ namespace {
 int entry_thread_main(void* arg) {
     auto* t = static_cast<ThreadContext*>(arg);
     bind_current_thread(*t);
+    record_current_stack(t->owner->stack_ranges, t->unique_id);   // spec M4b-D12
     if (KernelState& k = *t->owner; k.token) {   // spec M4b-D5: run only while holding the token
         k.dispatcher.lock();
         k.token->wait_for_turn_locked(*t);
@@ -200,7 +203,7 @@ const char* describe(ExitReason reason) {
 }
 
 Kernel::Kernel(Config config, HostHooks hooks)
-    : state_(std::make_unique<detail::KernelState>(std::move(config), hooks)) {}
+    : state_(detail::create_state(std::move(config), hooks)) {}
 
 Kernel::~Kernel() {
     // Guest threads use the kernel's state until their last instruction in it (ExitSignal::guest_thread_exited), so
@@ -294,6 +297,10 @@ std::vector<MemoryRun> Kernel::committed_virtual_memory() const {
     for (const detail::ArenaRun& r : state_->arena.committed_runs(detail::ArenaKind::Virtual))
         runs.push_back({uint32_t(r.base), uint32_t(r.size)});   // the arena is below 2 GB
     return runs;
+}
+
+std::vector<StackRange> Kernel::guest_stack_ranges() const {
+    return state_->stack_ranges.snapshot();
 }
 
 ExitReason Kernel::wait_for_exit() {

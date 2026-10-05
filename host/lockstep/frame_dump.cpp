@@ -6,7 +6,8 @@
 namespace host::lockstep {
 
 bool write_frame_dump(const std::filesystem::path& dir, uint64_t frame, uint32_t tick,
-                      const std::vector<Region>& regions, const GuestBytes& memory, std::string& err) {
+                      const std::vector<Region>& regions, const GuestBytes& memory,
+                      const std::vector<xkrnl::StackRange>& stacks, std::string& err) {
     std::string map = "# jsrf-lockstep-dump 1\n# frame " + std::to_string(frame) + " tick " + std::to_string(tick) + "\n";
     for (const Region& region : regions) {
         const std::filesystem::path file = dir / (region.name + ".bin");
@@ -25,6 +26,12 @@ bool write_frame_dump(const std::filesystem::path& dir, uint64_t frame, uint32_t
             err = "cannot write " + file.string();
             return false;
         }
+    }
+    // Spec M4b-D12: where this run's guest thread stacks were (informational: the .bin files are normalised).
+    for (const xkrnl::StackRange& stack : stacks) {
+        char line[96];
+        std::snprintf(line, sizeof line, "stack %u 0x%08X 0x%08X\n", stack.id, stack.low, stack.high);
+        map += line;
     }
     std::ofstream map_file(dir / "map.txt", std::ios::binary);
     map_file << map;

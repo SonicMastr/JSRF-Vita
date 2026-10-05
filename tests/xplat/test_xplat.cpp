@@ -456,3 +456,33 @@ TEST_CASE("xplat_thread_sample_pc reads another thread's instruction pointer and
     xplat_thread_join(t);
     CHECK(xplat_thread_sample_pc(0, &pc) == 0);   // no thread has id 0
 }
+
+// Spec M4b-D12: the range of the calling thread's host stack, for the lockstep hash's stack-pointer normalisation.
+TEST_CASE("xplat_thread_stack_range gives a range with the caller's stack in it") {
+    struct Seen {
+        int ok = 0;
+        uint32_t low = 0, high = 0, local = 0;
+    };
+    Seen seen;
+    xplat_thread* t = xplat_thread_create(
+        [](void* arg) -> int {
+            auto* s = static_cast<Seen*>(arg);
+            int local = 0;
+            s->ok = xplat_thread_stack_range(&s->low, &s->high);
+            s->local = uint32_t(reinterpret_cast<uintptr_t>(&local));
+            return 0;
+        },
+        &seen, 0x40000, "stack range");
+    REQUIRE(t != nullptr);
+    xplat_thread_join(t);
+    if (sizeof(void*) > 4) {
+        // A 64-bit process has stack addresses that do not fit the 32-bit answer; unsupported means 0 (and unchanged outputs).
+        CHECK(seen.ok == 0);
+        return;
+    }
+    REQUIRE(seen.ok == 1);
+    CHECK(seen.low < seen.high);
+    CHECK(seen.high - seen.low >= 0x40000);
+    CHECK(seen.local >= seen.low);
+    CHECK(seen.local < seen.high);
+}

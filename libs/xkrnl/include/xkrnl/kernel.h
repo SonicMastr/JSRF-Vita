@@ -17,6 +17,10 @@ namespace xkrnl {
 
 namespace detail {
 struct KernelState;
+// Destroys a KernelState wherever create_state put it (libs/xkrnl/src/state_storage.h).
+struct StateDeleter {
+    void operator()(KernelState* state) const;
+};
 }
 
 enum class LogLevel : uint8_t { Info, Warn, Error };
@@ -72,6 +76,14 @@ struct GuestArenaRange {
 struct MemoryRun {
     uint32_t base = 0;
     uint32_t size = 0;
+};
+
+// The host stack of one guest thread, as the guest addresses [low, high) it occupies, and the thread's id (the
+// ETHREAD.UniqueThread that PsCreateSystemThreadEx returns). Spec M4b-D12.
+struct StackRange {
+    uint32_t id = 0;
+    uint32_t low = 0;
+    uint32_t high = 0;
 };
 
 struct Config {
@@ -156,6 +168,10 @@ public:
     // The committed pages of every NtAllocateVirtualMemory reservation, in address order (spec M4b-D8 "heap").
     std::vector<MemoryRun> committed_virtual_memory() const;
 
+    // The host stack range of every guest thread this kernel started, including threads that have exited, in address
+    // order (spec M4b-D12). Empty where the platform cannot tell a thread's stack range (xplat_thread_stack_range).
+    std::vector<StackRange> guest_stack_ranges() const;
+
     // Deterministic mode: the virtual clock in nanoseconds since the kernel started (read without moving it); nullopt
     // in normal mode. The render loop counts --run-for with it (plan ruling R10).
     std::optional<uint64_t> virtual_time_ns() const;
@@ -164,7 +180,7 @@ public:
     std::optional<LockstepProgress> lockstep_progress() const;
 
 private:
-    std::unique_ptr<detail::KernelState> state_;
+    std::unique_ptr<detail::KernelState, detail::StateDeleter> state_;
 };
 
 // For the QPC replacement (xapi, spec M4b-D4): in deterministic mode, a guest-visible read of the current kernel's
