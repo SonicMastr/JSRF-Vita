@@ -47,7 +47,8 @@ target_sources(jsrf_tests PRIVATE xgraphics/test_swizzle.cpp xgraphics/test_pixe
 target_link_libraries(jsrf_tests PRIVATE xgraphics)
 
 # xshader: the NV2A vertex-program decoder and interpreter (spec M3b §4.5); built by every preset.
-target_sources(jsrf_tests PRIVATE xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp)
+target_sources(jsrf_tests PRIVATE xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp
+  xshader/test_combiner.cpp)
 target_link_libraries(jsrf_tests PRIVATE xshader)
 
 # xd3d8 tests look at internal state (libs/xd3d8/src) the way the kernel tests do.

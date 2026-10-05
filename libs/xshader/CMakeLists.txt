@@ -14,7 +14,8 @@ string(REPLACE "/Ob0" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
 add_library(xshader STATIC
   src/decode.cpp
   src/interpreter.cpp
-  src/batch.cpp)
+  src/batch.cpp
+  src/combiner.cpp)
 target_include_directories(xshader PUBLIC include PRIVATE src)
 target_compile_features(xshader PUBLIC cxx_std_17)
 # /O2 implies /Ob2 (inlining), which the interpreter's small helpers need.
