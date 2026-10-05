@@ -72,13 +72,15 @@ Plain text, one change per line, comments with `#`:
 - `poll`: the per-port XInputGetState index (0-based) at which the state starts to apply; the state holds until the next line for that port.
 - `buttons`: `-` for none, or `+`-joined names from `UP DOWN LEFT RIGHT START BACK LTHUMB RTHUMB A B X Y BLACK WHITE LT RT` (A…RT set the analog byte to 255 when no explicit trigger value follows).
 - Optional analog fields: `lt rt` (0–255) and `lx ly rx ry` (−32768…32767).
-- A port appears connected from its first line on; `port N disconnect` removes it (hot-plug tests).
+- Every port named in the script is connected from the start of the run, neutral until its first line; `<poll> N disconnect` (poll ≥ 1) unplugs it before that poll, and no line for that port may follow (plan ruling R3: a port is polled only once connected, so its first line cannot be what connects it).
 - The recorder writes the same format, one line per state change, so a recording is a valid script.
+- Parsing rules (plan ruling R3): fields are separated by spaces or tabs; `#` starts a comment anywhere on a line; a line has 0, 2 or 6 analog fields; explicit `lt`/`rt` override the `LT`/`RT` names; names are upper case and appear at most once; each port's polls strictly increase. Errors name the line: `line <n>: <reason>`.
+- Recording (plan ruling R4): the recorder writes each port's first poll even when neutral, then each change, then a disconnect at the poll after the last one served; a device swap on a connected port is not recorded. Two scripts have the same effect when their changes are equal after adding a neutral line at poll 0 for each named port and dropping lines that repeat the port's previous state (`host::input::normalized_changes`).
 
 ### 4.3 XPP semantics
 
 - `XGetDevices(gamepad)`: the source's connected mask (bit n = port n). `XGetDevices(MU)`: 0.
-- `XGetDeviceChanges(type, &ins, &rem)`: the bits that appeared/disappeared since the last report for that type; TRUE when either is nonzero. A port whose `port_generation` changed while it stayed connected counts as both removed and inserted, and `XGetDevices` makes its result the new baseline, as XAPI does (0x001BD621, 0x001BD5FF; plan ruling R2).
+- `XGetDeviceChanges(type, &ins, &rem)`: the bits that appeared/disappeared since the last report for that type; TRUE when either is nonzero. A port whose `port_generation` changed while it stayed connected counts as both removed and inserted, and `XGetDevices` makes its result the new baseline, as XAPI does (0x001BD621, 0x001BD5FF; plan ruling R2). `XInitDevices` takes the pads the source already has as that baseline: on hardware USB enumeration finishes after `XInitDevices` returns, so the game's first `XGetDeviceChanges` never reports its first controller. If it did, the DirectInput shim's first `EnumDevices` would fail (0x001669D7), the game's input init (0x0005F409) would stop before creating the 2D device in global 0x00251D74, and the first Progress.dat load would crash on that null (0x00048226; found by the Task 4 smoke boot).
 - `XInputOpen(gamepad, port, slot, prealloc)`: a handle (pool memory, below 2 GB) for a connected port; NULL and `ERROR_DEVICE_NOT_CONNECTED` (via SetLastError semantics as the XDK does) otherwise. `XInputClose` frees it.
 - `XInputGetCapabilities`: SubType 1 (gamepad); all 16 wButtons bits, analog bytes 0xFF, thumbs 0xFFFF; rumble 0xFFFF/0xFFFF.
 - `XInputPoll`: returns 0 (no-op; the source is polled by XInputGetState), or `ERROR_DEVICE_NOT_CONNECTED` for a removed port, as the original does (0x001C3EBD).

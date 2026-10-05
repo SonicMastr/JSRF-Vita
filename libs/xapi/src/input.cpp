@@ -119,7 +119,16 @@ void set_input_source(InputSource* source) {
 // XInitDevices (0x001BD5FA): a 5-byte `JMP 0x001BCBCC`; the target ends in `RET 8`, so stdcall with 2 arguments. The
 // game calls it once with (0, NULL) (0x00166858). There is no USB stack to start: ports and controllers come from
 // the input source.
-void XBOXAPI XInitDevices(uint32_t, const XDEVICE_PREALLOC_TYPE*) {}
+//
+// The pads the source already has are the baseline for XGetDeviceChanges. On hardware USB enumeration finishes after
+// XInitDevices returns, so the game never sees its first controller as a change; if we reported it as one, the game's
+// DirectInput shim would fail its first EnumDevices (0x001669D7 -> 0x00166B0D), its input init (0x0005F409) would stop
+// before creating the 2D device in global 0x00251D74, and the first Progress.dat load would crash on that null
+// (0x00048226, found in the M4a Task 4 smoke boot). Controllers that arrive later are still changes.
+void XBOXAPI XInitDevices(uint32_t, const XDEVICE_PREALLOC_TYPE*) {
+    g_reported.mask = connected_mask();
+    for (int port = 0; port < kInputPorts; ++port) g_reported.generation[size_t(port)] = generation_of(port);
+}
 
 // XGetDevices (0x001BD5FF): `RET 4`, stdcall with 1 argument. Like the original it also makes the current mask the
 // baseline for XGetDeviceChanges (it copies +0 to +8 and clears +4).

@@ -149,6 +149,24 @@ TEST_CASE("XGetDeviceChanges before any XGetDevices reports the connected ports 
     CHECK(rem == 0);
 }
 
+TEST_CASE("XInitDevices makes the ports connected at that moment the baseline, so they are not changes") {
+    // The game's DirectInput shim fails EnumDevices when XGetDeviceChanges is TRUE (0x001669D7, survey §1.2) and its
+    // input init then stops early, leaving the 2D device at 0x00251D74 null. On hardware USB enumeration finishes
+    // after XInitDevices, so the game's first call never sees a change; here the source's pads are there at once.
+    FakeSource fake;
+    SourceScope scope(&fake);
+    fake.mask = 0b01;
+    xapi::XInitDevices(0, nullptr);
+    uint32_t ins = 99, rem = 99;
+    CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 0);
+    CHECK(ins == 0);
+    CHECK(rem == 0);
+    fake.mask = 0b11;   // a pad plugged in after the game started is a change
+    CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 1);
+    CHECK(ins == 0b10);
+    CHECK(rem == 0);
+}
+
 TEST_CASE("XGetDevices with an unknown device type warns and reports none") {
     KernelFixture f;
     FakeSource fake;

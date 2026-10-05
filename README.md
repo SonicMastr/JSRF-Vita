@@ -80,15 +80,51 @@ To work in an IDE (Visual Studio 2022 or CLion), open the repository folder dire
 | `--run-for <seconds>` | End the process this many seconds after the game starts (1 to 86400; counted from the start of the game's entry thread, after the window and GPU device exist), with exit code 0 and the log line `run-for elapsed` | run until the guest stops or the window is closed |
 | `--probe-frames <n>[,<n>...]` | At each listed frame, read the rendered 640×480 image back and log `probe frame <n>: <p>% differs from clear <rrggbb>, <k> colours`: the share of pixels whose colour differs from the frame's last clear colour, and how many distinct colours the image has. Frame numbers count the game's `Swap` calls (the window title counts the frames shown, which can be fewer). A listed frame that the renderer skipped is probed at the next frame it draws. The integration test uses this | no probes |
 | `--probe-dir <folder>` | Also save each probed image as `frame_<n>.bmp` in this folder, which must exist. The images show the game's art: keep them out of the repository | images not saved |
+| `--input-script <file>` | Play the controllers from an input script instead of live input (see Input below). The file must exist; a line the parser rejects stops the start with exit code 1 and the log line `input script <file>: line <n>: <reason>` | live input |
+| `--record <file>` | Write every controller change the game reads to `<file>` in the input-script format, so it can be played back with `--input-script` (see Input below). Its folder must exist, and it must not be the `--input-script` file | no recording |
 | `--check-layout` | Only verify that the XBE address range is reserved correctly, then exit | none |
+
+### Input
+
+The game sees Xbox controllers (spec M4a). Without `--input-script` they are live:
+- SDL gamepads take ports 0 to 3 in the order they are connected. A gamepad's A/B/X/Y are the Xbox A/B/X/Y, its right and left shoulder buttons are Black and White, its triggers are the analog triggers, and START, BACK, the D-pad, the sticks and the stick clicks map directly. Gamepads are read even while the window is not focused, and the game's rumble reaches a gamepad that has motors.
+- The keyboard is port 0 whenever no gamepad is on port 0. Keys reach the game only while the window has focus:
+
+| Key | Xbox controller |
+|---|---|
+| Arrow keys | D-pad |
+| Enter | START |
+| Backspace | BACK |
+| Z / X / C / V | A / B / X / Y |
+| Left Shift / Right Shift | White / Black |
+| Q / E | left / right trigger |
+| W / A / S / D | left stick up / left / down / right |
+| I / J / K / L | right stick up / left / down / right |
+
+At the title, START opens the menu (New Game / Load Game / VS Mode) and START or A picks an entry; in the GG's Garage, A advances the talk text and the left stick moves the player.
+
+**Input scripts** (`--input-script`) are plain text, one change per line; `#` starts a comment and blank lines are ignored:
+
+    # poll port buttons [lt rt [lx ly rx ry]]
+    1500 0 START
+    1510 0 -
+    3000 0 - 0 0 0 32767 0 0
+
+- `poll` counts the game's reads of that port's controller (`XInputGetState`, about one per frame), from 0; the line's state holds from that read until the port's next line. `port` is 0 to 3.
+- `buttons` is `-` for none, or names joined by `+`: `UP DOWN LEFT RIGHT START BACK LTHUMB RTHUMB A B X Y BLACK WHITE LT RT` (upper case, each at most once). `A` to `RT` press their analog byte fully (255).
+- Optional analog fields: `lt rt` (0 to 255), then `lx ly rx ry` (−32768 to 32767, up is positive). Explicit trigger fields override `LT`/`RT`.
+- Every port a script names is plugged in from the start, neutral until its first line. `<poll> <port> disconnect` (poll 1 or later) unplugs it before that read; no line for that port may follow.
+- Each port's polls must increase. An error stops the start: `input script <file>: line <n>: <reason>`.
+
+**Recordings** (`--record <file>`) use the same format: the first read of each port, then one line per change, so a recording plays back with `--input-script`. A script plays back the same button presses at the same reads; the game itself may still differ between runs where it depends on timing (exact replay is milestone M4b). `tests/integration/inputs/new_game.txt` is the script the integration test uses: START presses from the title into New Game, then A presses through the GG's Garage talk.
 
 Exit codes:
 
 | Code | Meaning |
 |---|---|
 | `0` | The guest stopped: it asked to reboot, return to the dashboard or shut down, or every guest thread exited (see below). Also: the window was closed (log line `window closed`), Ctrl+C in the console (SDL turns it into a quit event, so it ends the program the same way), and `--run-for` elapsing (log line `run-for elapsed`). Also `--check-layout` when the layout is fine |
-| `1` | Refused to start; the log says why (for example a wrong XBE, a `--data` folder that doesn't exist, symbol data that doesn't match it, or no usable GPU: the host needs Direct3D 12, and the log says `rhi: ...`). Also a renderer failure while running (`rhi: ...`) |
-| `2` | Bad command line, including a malformed `--probe-frames` list or a `--probe-dir` folder that doesn't exist |
+| `1` | Refused to start; the log says why (for example a wrong XBE, a `--data` folder that doesn't exist, symbol data that doesn't match it, an input script with an error (`input script <file>: line <n>: ...`), a recording file that cannot be created, or no usable GPU: the host needs Direct3D 12, and the log says `rhi: ...`). Also a renderer failure while running (`rhi: ...`) |
+| `2` | Bad command line, including a malformed `--probe-frames` list, a `--probe-dir` or `--record` folder that doesn't exist, an `--input-script` file that doesn't exist, or `--record` naming the `--input-script` file |
 | `0x7A` (122) | Stopped at a trap: the game called something not implemented yet |
 
 `jsrf.exe` opens a 640×480 window and runs the render loop on the main thread while the game boots on its own threads. The window title shows how far the game has got: `JSRF - frame <n>`, updated every 60 frames (about once a second). Closing the window or pressing Ctrl+C in the console ends the program with exit code 0 (log line `window closed`). Each of the game's `Swap` calls presents the frame it drew. On the way to the title screen that is: four logo screens, each fading in and out over its own clear colour (black, white, black, dark grey), from about frame 9 to 1459; the anti-graffiti warning, from about frame 1460 to 2422; the 3D title logo flying in; and from about frame 2462 (42 s into the run) the title screen. Frames are drawn by the game's own draw calls: textures are uploaded as the game binds them, and the game's vertex programs run on the CPU. `docs/superpowers/notes/2026-10-02-m3a-window.png` is a capture of M3a's white clear, before anything was drawn.
@@ -107,6 +143,7 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
       rhi: SDL GPU device direct3d12
 
   The driver name is always `direct3d12`: the renderer's shaders are DXBC, which only SDL's Direct3D 12 driver accepts. If no GPU device can be created the host logs why and exits with 1. With `--probe-frames`, each probed frame adds a `probe frame <n>: ...` line (see the options above). Once the game presents frames, the log also gets `frame <n>: <fps> fps, game QPC drift <x>%` every 600 frames. The drift is measured by calling the game's own `QueryPerformanceCounter` (at the start and end of the interval) and comparing the time it reports with host time: about 0% when our replacement is in place;
+- the input source, right after the GPU device: `input: source live` (SDL gamepads and the keyboard), or `input: source script <file>` with `--input-script`; with `--record` also `input: recording to <file>`. If SDL's gamepad subsystem cannot start, live input warns `input: SDL gamepads unavailable (<reason>); keyboard only`. When the game first looks for controllers (about 1 s in, after the device is created) the log gets `input: port 0 connected`, and later `input: port <n> connected` or `disconnected` whenever a controller comes or goes;
 - the entry point being called, the game's main thread being created, and the entry thread ending. These lines come from the entry thread. The game's main thread (the next bullet) starts at the same time, so its lines can come before the entry thread's last two;
 - XAPI's startup mapping the drives, on the game's main thread. Opens print the Xbox path, the host path and the status (`NtOpenFile` / `NtCreateFile`), and links print the link, its target and the status (`IoCreateSymbolicLink`). It opens the hard disk's partition 1 (`hdd\`), links `D:` (`IoCreateSymbolicLink "\??\D:" -> "\Device\CdRom0"`), creates the title's `TDATA` and `UDATA` folders and their `5345000a` subfolders under `hdd\` and links `T:` and `U:` to the `5345000a` folders. In `UDATA\5345000a` it creates `TitleMeta.xbx`, `TitleImage.xbx` and `SaveImage.xbx`. Then it opens `partition0` and reads the cache-partition table (`NtReadFile "\Device\Harddisk0\Partition0": first read ...`). On a first run with a fresh `--userdata` it formats cache partition 5 (`format \Device\Harddisk0\Partition5: emptied ...`); later runs with the same `--userdata` skip the format. Last it links `Z:` (the utility drive) to that partition. No file under `D:\Media` is read in this stage: the game opens its first one only after `Direct3D_CreateDevice` (below);
 - the device being created, by our Direct3D replacement (`xd3d8`), with the game's present parameters (the vblank source starts here: a 59.94 Hz clock whose timer runs the game's vblank callback, and `Swap` waits for it):

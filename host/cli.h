@@ -14,6 +14,8 @@ struct Options {
     uint32_t run_for_seconds = 0;   // --run-for <s>: end the process s seconds after the game starts, counted from the entry thread (spec M3a §5.2); 0 = off
     std::vector<uint64_t> probe_frames;   // --probe-frames <n>[,<n>...]: frames whose image is checked (spec M3b §4.7)
     std::string probe_dir;                // --probe-dir <folder>: an existing folder for frame_<n>.bmp; "" = none
+    std::filesystem::path input_script;   // --input-script <file>: controllers from a script (spec M4a §4.2); "" = live
+    std::filesystem::path record;         // --record <file>: write what the game reads as a script; "" = none
 };
 
 extern const char* const kUsage;

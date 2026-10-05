@@ -190,3 +190,61 @@ TEST_CASE("parse_cli reads --probe-frames and --probe-dir") {
         CHECK(err == "--probe-dir: folder does not exist");
     }
 }
+
+TEST_CASE("parse_cli reads --input-script and --record") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    const std::filesystem::path script = std::filesystem::temp_directory_path() / "jsrf_cli_test_script.txt";
+    std::ofstream(script, std::ios::binary) << "1 0 START\n";
+    const std::string script_text = script.string();
+    const std::string record_text = (std::filesystem::temp_directory_path() / "jsrf_cli_test_record.txt").string();
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--input-script", a5[] = "--record";
+        std::string s = script_text, r = record_text;
+        char* argv[] = {a0, a1, a2, a3, s.data(), a5, r.data()};
+        auto o = host::parse_cli(7, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->input_script == script);
+        CHECK(o->record == std::filesystem::path(record_text));
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE(o);
+        CHECK(o->input_script.empty());   // live input
+        CHECK(o->record.empty());         // no recording
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--input-script", a4[] = "Z:/jsrf/no/such/script.txt";
+        char* argv[] = {a0, a1, a2, a3, a4};
+        CHECK_FALSE(host::parse_cli(5, argv, exe, err).has_value());
+        CHECK(err == "--input-script: file does not exist");
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--input-script";
+        char* argv[] = {a0, a1, a2, a3};
+        CHECK_FALSE(host::parse_cli(4, argv, exe, err).has_value());
+        CHECK(err == "--input-script needs a value");
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--record", a4[] = "Z:/jsrf/no/such/folder/rec.txt";
+        char* argv[] = {a0, a1, a2, a3, a4};
+        CHECK_FALSE(host::parse_cli(5, argv, exe, err).has_value());
+        CHECK(err == "--record: folder does not exist");
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--record";
+        char* argv[] = {a0, a1, a2, a3};
+        CHECK_FALSE(host::parse_cli(4, argv, exe, err).has_value());
+        CHECK(err == "--record needs a value");
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--input-script", a5[] = "--record";
+        std::string s = script_text, r = script_text;
+        char* argv[] = {a0, a1, a2, a3, s.data(), a5, r.data()};
+        CHECK_FALSE(host::parse_cli(7, argv, exe, err).has_value());
+        CHECK(err == "--record must name a different file than --input-script");
+    }
+    std::filesystem::remove(script);
+}

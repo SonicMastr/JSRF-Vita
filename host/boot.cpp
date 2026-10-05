@@ -14,6 +14,10 @@
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
 #include "frame_stats.h"
+#include "input/live_input.h"
+#include "input/recording_input.h"
+#include "input/script.h"
+#include "input/script_input.h"
 #include "loader/xbe_header.h"
 #include "log.h"
 #include "patch/policy.h"
@@ -191,7 +195,7 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     for (const xapi::XdkReplacement& r : xapi::xpp_replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
-    // The XPP input functions (spec M4a §4.3). With no input source set they report no controller, as the M2 stubs did.
+    // The XPP input functions (spec M4a §4.3). Their input source is set in step 11b, before any guest code runs.
     for (const xkrnl::XdkReplacement& r : xapi::input_replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
@@ -286,6 +290,31 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
     if (!backend) return fail("rhi: " + err);
     log::write(log::Level::Info, "rhi: SDL GPU device %s", backend->name());
+
+    // Step 11b: input (spec M4a §4.1, M4a-D3): one source for the run, set before any guest code runs. Live input
+    // needs the window's thread (SDL pumps gamepad and keyboard events there, M4a-D7). Like `window` and `backend`,
+    // the sources live until the process ends.
+    std::unique_ptr<xapi::InputSource> input_source;
+    if (!o.input_script.empty()) {
+        std::string script_text;
+        if (!read_text_file(o.input_script, script_text, err)) return fail("input script: " + err);
+        const std::optional<input::Script> script = input::parse_script(script_text, err);
+        if (!script) return fail("input script " + o.input_script.string() + ": " + err);
+        input_source = std::make_unique<input::ScriptInput>(*script);
+        log::write(log::Level::Info, "input: source script %s", o.input_script.string().c_str());
+    } else {
+        if (!xplat_input_init())
+            log::write(log::Level::Warn, "input: SDL gamepads unavailable (%s); keyboard only", xplat_last_error());
+        input_source = std::make_unique<input::LiveInput>();
+        log::write(log::Level::Info, "input: source live");
+    }
+    std::unique_ptr<input::RecordingInput> recorder;
+    if (!o.record.empty()) {
+        recorder = input::RecordingInput::create(*input_source, o.record, err);
+        if (!recorder) return fail("input: " + err);
+        log::write(log::Level::Info, "input: recording to %s", o.record.string().c_str());
+    }
+    xapi::set_input_source(recorder ? static_cast<xapi::InputSource*>(recorder.get()) : input_source.get());
 
     // Step 12: run the original entry point on an Xbox thread (spec §6.2 step 7). The tick thread and the timer/DPC
     // thread must run before any guest code reads KeTickCount or sets a timer.
