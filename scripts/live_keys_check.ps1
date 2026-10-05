@@ -11,8 +11,9 @@
   another window; if the window cannot be brought to the foreground the tap is skipped and counted.
 
   The game's log and the --record file show what the game read. The script does not evaluate them; check by hand that
-  the log has the lines `input: source live`, `input: port 0 connected`, then the g_park.adx open and the Partition5 first reads of mssn0101.bin and Stg00_.bin
-  in that order (the same marker as tests/integration/test_input.cpp), and a recording with START and A changes.
+  the log has the lines `input: source live`, `input: port 0 connected`, then the g_park.adx open and the Partition5
+  first reads of mssn0101.bin and Stg00_.bin in that order (the same marker as tests/integration/test_input.cpp),
+  and a recording with START and A changes.
 
   The machine must be otherwise idle and unlocked, and the window must be allowed to take focus. Outputs go to the
   temp folder; delete them afterwards. Game frames saved with -ProbeDir show the game's art: keep them out of the

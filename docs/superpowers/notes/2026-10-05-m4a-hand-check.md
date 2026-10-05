@@ -56,7 +56,9 @@ captured during the talk.
 - `integration_input`: the script's START presses and A presses, played through `ScriptInput`, bring the game to the
   stage marker (g_park open, then the Partition5 reads of `mssn0101.bin` and `Stg00_.bin`) on 5 fresh runs; the marker
   completes before the script's A presses start to matter, and the test checks nothing the A presses do. It also checks
-  that a recording of the script run equals the script's changes and replays to the same marker.
+  that a recording of the script run (with a second controller unplugged at poll 2000: the log says
+  `input: port 1 disconnected` and the recording holds the `disconnect` line) equals the script's changes and replays
+  to the same marker.
 
 ## Still to do by a person (steps)
 

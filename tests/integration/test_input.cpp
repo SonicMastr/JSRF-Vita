@@ -36,8 +36,8 @@ fs::path new_game_script() {
 
 // new_game.txt plus a second controller that is connected from the start and unplugged at poll 2000 (plan ruling R3: a
 // port a script names is connected from the start, neutral until its first line; `disconnect` unplugs it). The
-// game's hot-plug path (XGetDeviceChanges reports the removal, the game re-creates its input layer and its E_FAIL
-// path, survey §1.2) then runs in the middle of the New Game script, which must still reach the stage. Written to the
+// game's hot-plug path (XGetDeviceChanges reports the removal, EnumDevices returns E_FAIL and the game re-creates its
+// input layer, survey §1.2) then runs in the middle of the New Game script, which must still reach the stage. Written to the
 // temp folder at test time so the 44 lines of new_game.txt are not duplicated in the repository.
 fs::path write_hotplug_script() {
     const fs::path path = unique_temp_path("jsrf_input_hotplug").replace_extension(".txt");
