@@ -181,7 +181,7 @@ The workflow of the M2 trap loop (plan `docs/superpowers/plans/2026-10-01-m2-ker
 
 Kernel rules that are easy to break:
 - Lock order: the dispatch lock (raising to DISPATCH_LEVEL), then the timer-queue lock, then the dispatcher lock. Never call guest code while holding the dispatcher lock. Never take the dispatcher lock recursively.
-- Every address the kernel hands out to the guest (kernel objects, fake KPCRs, TLS areas, data exports, pool, virtual memory) comes from the low pool or `xplat_vm_reserve(..., below_2gb = 1)`: below `0x80000000`. The exception is a guest thread's stack: it comes from `xplat_thread_create` (`libs/xkrnl/src/ps_thread.cpp`), and the guest holds pointers into it.
+- Every address the kernel hands out to the guest (kernel objects, fake KPCRs, TLS areas, data exports, pool, virtual memory, contiguous memory) comes from the guest arena (`GuestArena`, spec M4b-D2): 512 MB that `main()` reserves at `0x10000000` before anything else, in every mode. The low pool is its first 32 MB. In normal mode a guest thread's stack comes from `xplat_thread_create`; in deterministic mode guest code runs on an arena stack block (spec M4b-D13). The arena lock is a leaf: take no other lock while holding it (xdsound takes it under its API lock, `dsound.cpp:165`).
 - `xdsound`'s API lock (`libs/xdsound/src/lock.h`) and `rhi`'s `FrameQueue` lock are leaves: take no other lock while holding one, and never call guest code under the `xdsound` lock. The original's DSOUND critical section (`0x001BA050`) is recursive and `std::mutex` is not, so a guest callback that re-entered `xdsound` would deadlock.
 - The vblank callback runs under the dispatch lock at DISPATCH_LEVEL on the timer/DPC thread (`libs/xd3d8/src/vblank.cpp`). It must not wait, and anything it calls must not take a lock that a thread holding the dispatch lock could be waiting for. `VblankSource::stop()` cancels at DISPATCH_LEVEL for the same reason.
 - A thread can suspend itself (`NtSuspendThread` on its own handle sleeps until `NtResumeThread` brings the count to 0: CRI's server loop does this). Suspending another thread that is running returns `STATUS_NOT_IMPLEMENTED` until a later milestone adds an in-kernel handshake (spec M3a-R4).
@@ -200,6 +200,13 @@ Input rules (M4a; spec `docs/superpowers/specs/2026-10-05-m4a-input-design.md`):
 - SDL gamepad and keyboard calls stay on the main thread (`xplat_pump_events`); the game's thread reads xplat's per-port snapshot under its mutex (M4a-D7). The last rumble request per port is applied by the next pump.
 - Scripts are keyed by the per-port `XInputGetState` poll index (M4a-D4), not by frames. A script or recording holds only button timings, so it may be committed; recordings of a whole session belong outside the repository.
 - The keyboard map is M4a-D5 with White/Black on Left/Right Shift (plan ruling R1); change README's key table with it.
+
+Lockstep rules (M4b; spec `docs/superpowers/specs/2026-10-05-m4b-lockstep-design.md`):
+- Deterministic mode (`--deterministic`) must stay a function of the input. One guest thread runs at a time, and only while it holds the run token (M4b-D5); time comes only from the kernel's virtual clock (M4b-D4); I/O completes inside the call (M4b-D7). Never let host time, host scheduling or a host address reach a guest-visible value in that mode: read `xkrnl::virtual_clock_now_ns()`, not the host clock.
+- Guest and host code run on separate stacks in deterministic mode (M4b-D13). A host function the guest calls must be reached through a patched entry (a kernel thunk slot, an XDK registration, a `symbols/game_patches.csv` row), because boot routes those through the stack-switching stub. Host code that calls a guest function pointer must use `xkrnl::call_guest` when `xkrnl::on_guest_thread_stacks()` is true (see `vblank.cpp`, `ke_timer_dpc.cpp`, `io_apc.cpp`). `RtlRaiseException` and `RtlUnwind` stay direct.
+- A spin between guest threads with no kernel call cannot be serialised by the token. Replace it with a byte-checked game patch (M4b-D6) and cite the Ghidra evidence.
+- The hashed regions and their exclusions are spec M4b-D8. A divergence is fixed at its source; never exclude game-logic memory to hide one (M4b-R5). Find it with `--dump-frame` and `tools/lockstep_diff.py`.
+- Hash logs are comparable only between runs of the same `jsrf.exe` build from the same warm `Z:` cache (the header's `host-sha1` and `zcache` fields); `integration_lockstep` checks criteria 1-3 and 5.
 
 ## Verified binary facts (spec §4)
 

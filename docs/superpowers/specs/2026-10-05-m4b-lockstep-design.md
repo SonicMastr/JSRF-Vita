@@ -1,7 +1,7 @@
 # M4b: Lockstep replay — Design
 
 - **Date:** 2026-10-05
-- **Status:** Draft, decisions taken by the controller under the user's standing instruction to finish the project autonomously (recorded here, as every milestone's are).
+- **Status:** Implemented (plan `docs/superpowers/plans/2026-10-05-m4b-lockstep.md`, plus D13, which the plan did not foresee). Criteria 1-3 and 5 are checked by `integration_lockstep` on `win-x86-debug` and `win-x86-release`; the decisions were taken by the controller under the user's standing instruction to finish the project autonomously (recorded here, as every milestone's are).
 - **Parent spec:** `docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md` (umbrella), milestone M4 "Input, saves, replay" (§11) and the lockstep row of §10. M4 was split by M4-D1 (`2026-10-05-m4a-input-design.md`); this spec splits the remainder once more (M4b-D1):
   - **M4b** (this spec): deterministic runs and lockstep replay with per-frame state hashes;
   - **M4c** (a later spec): the save round trip (survey §6), which needs a script that reaches the first save prompt and benefits from M4b's determinism (the save bytes are scrambled with RNG1 keys, so they are only byte-comparable under lockstep).
