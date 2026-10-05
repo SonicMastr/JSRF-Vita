@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <thread>
 
 #include "io_constants.h"
 #include "kernel_fixture.h"
@@ -37,6 +38,22 @@ TEST_CASE("the virtual clock moves only when told to, and a read steps it by 1 u
     CHECK(tick == 5);              // whole milliseconds only
     clock.advance_by(1);
     CHECK(tick == 6);
+}
+
+TEST_CASE("clock steps from several threads are never lost (read-modify-write)") {
+    detail::VirtualClock clock;
+    constexpr int kStepsPerThread = 20000;
+    auto stepper = [&clock] {
+        for (int i = 0; i < kStepsPerThread; ++i) {
+            clock.read_ns();
+            clock.advance_by(3);
+        }
+    };
+    std::thread a(stepper), b(stepper), c(stepper);
+    a.join();
+    b.join();
+    c.join();
+    CHECK(clock.now_ns() == uint64_t(3) * kStepsPerThread * (detail::VirtualClock::kReadStepNs + 3));
 }
 
 TEST_CASE("the deterministic epoch is 2001-11-15 00:00 UTC in Xbox system time (spec M4b-D4)") {
@@ -116,6 +133,11 @@ TEST_CASE("in deterministic mode no thread expires timers: service() does, at th
     CHECK(g_dpc_runs == 0);
     CHECK(timer.Header.SignalState == 0);
     k.clock->advance_to(4'000'000);
+    // The timer is due now. A timer/DPC thread (started by start_services in normal mode) would notice within its
+    // 4 ms poll and run the DPC by itself; in deterministic mode nothing does until service() is called.
+    xplat_sleep_ns(20'000'000);
+    CHECK(g_dpc_runs == 0);
+    CHECK(timer.Header.SignalState == 0);
     k.timers.service(detail::current_thread(), detail::interrupt_time_100ns(k));
     CHECK(g_dpc_runs == 1);
     CHECK(g_dpc_irql == DISPATCH_LEVEL);
@@ -125,21 +147,87 @@ TEST_CASE("in deterministic mode no thread expires timers: service() does, at th
     CHECK_FALSE(k.timers.earliest_due_100ns().has_value());
 }
 
-TEST_CASE("in deterministic mode every file reports the epoch as its times (amendment A3)") {
+TEST_CASE("service() restores the IRQL it raised from, so a guest thread at APC_LEVEL stays there (pre-flight P20)") {
     KernelFixture f({}, /*deterministic=*/true);
-    write_host_file(f.root / "userdata" / "hdd" / "times.txt", "x");
-    XPath p("\\Device\\Harddisk0\\Partition1\\times.txt");
+    g_dpc_runs = 0;
+    detail::KernelState& k = detail::state();
+    KTIMER timer;
+    KDPC dpc;
+    KeInitializeTimerEx(&timer, NotificationTimer);
+    KeInitializeDpc(&dpc, &count_dpc, nullptr);
+    KeSetTimer(&timer, relative_ms(1), &dpc);
+    k.clock->advance_to(1'000'000);
+    detail::ThreadContext& self = detail::current_thread();
+    REQUIRE(KfRaiseIrql(APC_LEVEL) == PASSIVE_LEVEL);
+    k.timers.service(self, detail::interrupt_time_100ns(k));
+    CHECK(g_dpc_runs == 1);
+    CHECK(g_dpc_irql == DISPATCH_LEVEL);              // the DPC ran at DISPATCH_LEVEL
+    CHECK(self.kpcr[kpcr_off::Irql] == APC_LEVEL);    // and the caller is back where it was, not at PASSIVE_LEVEL
+    KfLowerIrql(PASSIVE_LEVEL);
+}
+
+TEST_CASE("in deterministic mode an absolute due time is measured against the epoch-based system time (spec M4b-D4)") {
+    KernelFixture f({}, /*deterministic=*/true);
+    detail::KernelState& k = detail::state();
+    KTIMER timer;
+    KeInitializeTimerEx(&timer, NotificationTimer);
+    LARGE_INTEGER due;
+    due.QuadPart = detail::kDeterministicEpoch100ns + 40'000;   // 4 ms after the epoch, i.e. after the clock's start
+    KeSetTimer(&timer, due, nullptr);
+    CHECK(k.timers.earliest_due_100ns() == std::optional<uint64_t>(40'000));
+    KeCancelTimer(&timer);
+}
+
+namespace {
+
+void check_is_epoch(const char* what, const LARGE_INTEGER& time) {
+    INFO(what);
+    CHECK(time.QuadPart == detail::kDeterministicEpoch100ns);
+}
+
+void check_file_times(const char* path) {
+    XPath p(path);
     HANDLE h = nullptr;
     IO_STATUS_BLOCK iosb{};
     REQUIRE(NtCreateFile(&h, GENERIC_READ, p.get(), &iosb, nullptr, 0, 0, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT) ==
             STATUS_SUCCESS);
     FILE_NETWORK_OPEN_INFORMATION info{};
     REQUIRE(NtQueryInformationFile(h, &iosb, &info, sizeof info, FileNetworkOpenInformation) == STATUS_SUCCESS);
-    CHECK(info.CreationTime.QuadPart == detail::kDeterministicEpoch100ns);
-    CHECK(info.LastAccessTime.QuadPart == detail::kDeterministicEpoch100ns);
-    CHECK(info.LastWriteTime.QuadPart == detail::kDeterministicEpoch100ns);
-    CHECK(info.ChangeTime.QuadPart == detail::kDeterministicEpoch100ns);
+    check_is_epoch("creation", info.CreationTime);
+    check_is_epoch("last access", info.LastAccessTime);
+    check_is_epoch("last write", info.LastWriteTime);
+    check_is_epoch("change", info.ChangeTime);
     NtClose(h);
+}
+
+// Lists the first entry of `path` (a directory) and checks its four times.
+void check_listing_times(const char* path) {
+    XPath dir(path);
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtOpenFile(&h, GENERIC_READ, dir.get(), &iosb, FILE_SHARE_READ, FILE_DIRECTORY_FILE) == STATUS_SUCCESS);
+    alignas(8) uint8_t buffer[0x200];
+    XString all("*");
+    REQUIRE(NtQueryDirectoryFile(h, nullptr, nullptr, nullptr, &iosb, buffer, sizeof buffer, FileDirectoryInformation,
+                                 all.get(), FALSE) == STATUS_SUCCESS);
+    const auto* e = reinterpret_cast<const FILE_DIRECTORY_INFORMATION*>(buffer);
+    check_is_epoch("listing creation", e->CreationTime);
+    check_is_epoch("listing last access", e->LastAccessTime);
+    check_is_epoch("listing last write", e->LastWriteTime);
+    check_is_epoch("listing change", e->ChangeTime);
+    NtClose(h);
+}
+
+}  // namespace
+
+TEST_CASE("in deterministic mode every file reports the epoch as its times (amendment A3)") {
+    KernelFixture f({}, /*deterministic=*/true);
+    write_host_file(f.root / "userdata" / "hdd" / "times.txt", "x");
+    write_host_file(f.root / "data" / "disc.txt", "y");   // the D: drive, the point of A3: disc files are the game's
+    check_file_times("\\Device\\Harddisk0\\Partition1\\times.txt");
+    check_file_times("\\Device\\CdRom0\\disc.txt");
+    check_listing_times("\\Device\\Harddisk0\\Partition1\\");
+    check_listing_times("\\Device\\CdRom0\\");
 }
 
 TEST_CASE("in normal mode there is no virtual clock and the QPC replacement reads host time") {

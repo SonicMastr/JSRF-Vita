@@ -151,8 +151,8 @@ private:
 };
 
 // For the QPC replacement (xapi, spec M4b-D4): in deterministic mode, a guest-visible read of the current kernel's
-// virtual clock in nanoseconds (it moves the clock 1 us on when the token holder reads, amendment A5); nullopt in normal
-// mode or with no current kernel.
+// virtual clock in nanoseconds (Task 5: only the token holder's reads move the clock 1 us on, amendment A5); nullopt
+// in normal mode or with no current kernel.
 std::optional<uint64_t> read_virtual_clock_ns();
 // The current kernel's virtual clock without moving it (host code that must not step it); nullopt like above.
 std::optional<uint64_t> virtual_clock_now_ns();
