@@ -110,7 +110,8 @@ const std::vector<Implementation>& implementations();
 
 // The run token's progress, for the host's watchdog (spec M4b-D10, amendment A2).
 struct LockstepProgress {
-    uint64_t progress = 0;   // grows at every hand-off and every clock move
+    uint64_t progress = 0;   // grows at every hand-off at a blocking point or exit and every clock move to a deadline
+                             // (not at yields, preemptions or the 1 us read steps)
     bool has_holder = false;
     bool pacing = false;
     uint32_t holder_id = 0;

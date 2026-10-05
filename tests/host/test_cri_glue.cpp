@@ -7,6 +7,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -24,6 +27,8 @@ std::vector<uint8_t> g_window(kWindowSize);
 std::vector<std::string> g_calls;
 int32_t g_priority_to_report = 0;
 int g_resumes_until_clear = -1;   // the fake server clears the flag at this resume; -1: never
+bool g_clear_on_zero_delay = false;   // the fake server clears the flag when the caller hands it the token (delay 0)
+constexpr int32_t kFakeSetPriorityResult = 7;   // what the fake SetThreadPriority returns (the original returns it in EAX)
 
 uint32_t* dword_at(uint32_t address) {
     REQUIRE((address >= kWindowBase && address + 4 <= kWindowBase + kWindowSize));
@@ -43,7 +48,7 @@ int32_t XBOXAPI fake_get_priority(void* thread) {
 
 int32_t XBOXAPI fake_set_priority(void* thread, int32_t priority) {
     g_calls.push_back("set " + hex(thread) + " " + std::to_string(priority));
-    return 1;
+    return kFakeSetPriorityResult;
 }
 
 uint32_t XBOXAPI fake_resume(void* thread) {
@@ -72,12 +77,14 @@ uint64_t fake_virtual_now() {
 
 void fake_delay(int64_t relative_100ns) {
     g_calls.push_back("delay " + std::to_string(relative_100ns));
+    if (relative_100ns == 0 && g_clear_on_zero_delay) *dword_at(kCriServerFlag) = 0;
 }
 
 void reset(uint32_t handshake_rounds = kHandshakeRounds) {
     std::fill(g_window.begin(), g_window.end(), uint8_t(0));
     g_calls.clear();
     g_resumes_until_clear = -1;
+    g_clear_on_zero_delay = false;
     *dword_at(kCriLockPriority) = 15;                // 0x0013B330's defaults
     *dword_at(kCriServerPriority) = uint32_t(-15);
     *dword_at(kCriServerThread) = 0x1234;            // the server thread's handle
@@ -122,13 +129,23 @@ TEST_CASE("cri_unlock restores the saved priority on the outermost unlock and ne
     CHECK(*dword_at(kCriLockDepth) == 0);
 }
 
-TEST_CASE("cri_server_handshake resumes the boosted server until it clears the flag, with kernel delays between rounds") {
+TEST_CASE("cri_server_handshake hands the token to the boosted server with a zero-length delay first (amendment A13)") {
+    reset();
+    g_clear_on_zero_delay = true;   // the server runs during the zero-length delay and clears the flag
+    CHECK(cri_server_handshake() == kFakeSetPriorityResult);   // the last SetThreadPriority's result, as in EAX
+    const std::vector<std::string> expected = {
+        "set 00001234 15", "resume 00001234", "delay 0",   // no 100 us delay: the flag is clear
+        "set 00001234 -15"};                              // back to the server's own priority
+    CHECK(g_calls == expected);
+}
+
+TEST_CASE("cri_server_handshake falls back to the 100 us delay while the flag stays set after the hand-off") {
     reset();
     g_resumes_until_clear = 3;
     cri_server_handshake();
     const std::vector<std::string> expected = {
-        "set 00001234 15", "resume 00001234", "delay -1000",
-        "set 00001234 15", "resume 00001234", "delay -1000",
+        "set 00001234 15", "resume 00001234", "delay 0", "delay -1000",
+        "set 00001234 15", "resume 00001234", "delay 0", "delay -1000",
         "set 00001234 15", "resume 00001234",   // the flag is clear now
         "set 00001234 -15"};                   // back to the server's own priority
     CHECK(g_calls == expected);
@@ -136,10 +153,10 @@ TEST_CASE("cri_server_handshake resumes the boosted server until it clears the f
 
 TEST_CASE("cri_server_handshake reports the original's error when the rounds run out (0x0013B150)") {
     reset(/*handshake_rounds=*/3);
-    cri_server_handshake();
+    CHECK(cri_server_handshake() == kFakeSetPriorityResult);
     const std::vector<std::string> expected = {
-        "set 00001234 15", "resume 00001234", "delay -1000",
-        "set 00001234 15", "resume 00001234", "delay -1000",
+        "set 00001234 15", "resume 00001234", "delay 0", "delay -1000",
+        "set 00001234 15", "resume 00001234", "delay 0", "delay -1000",
         "set 00001234 15", "resume 00001234",
         "error 001DF060", "set 00001234 -15"};
     CHECK(g_calls == expected);
@@ -166,12 +183,52 @@ TEST_CASE("vblank_counter_read called again with the clock unchanged waits for t
     CHECK(g_calls == std::vector<std::string>{"field"});
 }
 
-TEST_CASE("the replacement table names exactly the four game_patches.csv rows") {
+TEST_CASE("the replacement table names exactly the four game_patches.csv rows, each with its own function") {
     const std::vector<GameReplacement>& table = deterministic_game_replacements();
     REQUIRE(table.size() == 4);
     CHECK(std::string(table[0].name) == "cri_lock");
     CHECK(table[0].function == reinterpret_cast<const void*>(&cri_lock));
     CHECK(std::string(table[1].name) == "cri_unlock");
+    CHECK(table[1].function == reinterpret_cast<const void*>(&cri_unlock));
     CHECK(std::string(table[2].name) == "cri_server_handshake");
+    CHECK(table[2].function == reinterpret_cast<const void*>(&cri_server_handshake));
     CHECK(std::string(table[3].name) == "vblank_counter_read");
+    CHECK(table[3].function == reinterpret_cast<const void*>(&vblank_counter_read));
+}
+
+TEST_CASE("jsrf_cri_glue_services accepts the real symbols and refuses an xdk.csv without the functions it calls") {
+    namespace fs = std::filesystem;
+    const fs::path real = fs::path(JSRF_SOURCE_DIR) / "symbols";
+    std::string err;
+    host::symbols::SymbolDb db;
+    REQUIRE_MESSAGE(db.load(real, err), err);
+    const std::optional<CriGlueServices> services = jsrf_cri_glue_services(db, err);
+    REQUIRE_MESSAGE(services, err);
+    CHECK(services->get_thread_priority == reinterpret_cast<int32_t(XBOXAPI*)(void*)>(uintptr_t(kGetThreadPriority)));
+    CHECK(services->resume_thread == reinterpret_cast<uint32_t(XBOXAPI*)(void*)>(uintptr_t(kResumeThread)));
+    CHECK(services->dword_at(0x00265174) == reinterpret_cast<uint32_t*>(uintptr_t(0x00265174)));
+
+    // No xdk.csv rows at all: the first function the glue calls is named.
+    host::symbols::SymbolDb empty;
+    CHECK_FALSE(jsrf_cri_glue_services(empty, err));
+    CHECK(err.find("GetThreadPriority") != std::string::npos);
+
+    // A copy of the symbols folder whose ResumeThread row is renamed: the check is by name and address.
+    const fs::path copy = fs::temp_directory_path() / "jsrf_cri_glue_symbols";
+    fs::remove_all(copy);
+    fs::copy(real, copy);
+    std::ifstream in(copy / "xdk.csv", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    in.close();
+    std::string xdk = text.str();
+    const size_t at = xdk.find(",xapi__FUN_00147DD2,");
+    REQUIRE(at != std::string::npos);
+    xdk.replace(at, std::string(",xapi__FUN_00147DD2,").size(), ",ResumeThreadRenamed,");
+    std::ofstream(copy / "xdk.csv", std::ios::binary) << xdk;
+    host::symbols::SymbolDb renamed;
+    REQUIRE_MESSAGE(renamed.load(copy, err), err);
+    CHECK_FALSE(jsrf_cri_glue_services(renamed, err));
+    CHECK(err.find("xapi__FUN_00147DD2") != std::string::npos);
+    fs::remove_all(copy);
 }

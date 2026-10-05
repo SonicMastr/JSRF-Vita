@@ -195,6 +195,8 @@ TEST_CASE("boot: jsrf.exe draws the logos, the warning and the title the same wa
         for (const LogLine& l : lines) {
             CHECK_RUN(l.text.rfind("TRAP ", 0) != 0, "the game trapped: ", l.text);
             CHECK_RUN(l.text.find("CRASH") == std::string::npos, "the host reported a crash: ", l.text);
+            // Normal mode (no --deterministic) must log nothing about lockstep (spec M4b, "normal mode is unchanged").
+            CHECK_RUN(l.text.find("lockstep:") == std::string::npos, "a lockstep line in a normal-mode run: ", l.text);
             if (l.text == "run-for elapsed") end_ms = l.ms;
             unsigned long long n = 0;
             double fps = 0, drift = 0;

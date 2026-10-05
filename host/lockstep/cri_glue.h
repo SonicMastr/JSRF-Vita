@@ -6,7 +6,8 @@
 //     `while (![0x25EFC0]) ++[0x25EFA8];` without a kernel call (0x25EFA8 is read only by that loop). Their
 //     replacements do everything else the originals do and leave that thread suspended for good.
 //   - The server handshake 0x0013B110 spins up to 200,000,000 rounds on [0x25EFA4]; its replacement blocks in the
-//     kernel between rounds (plan ruling R5).
+//     kernel between rounds: a zero-length delay hands the token to the boosted server, a 100 us delay is the
+//     fallback (plan ruling R5, amendment A13).
 //   - The main loop's pacing mode game+0x94 == 1 (0x00013A80) spins on 0x0015FA10, the vblank counter; its
 //     replacement returns the counter at once when virtual time has moved since its last return, and waits for the
 //     next field in the kernel when it is called again with the clock unchanged (the caller is spinning; pre-flight P2).
@@ -33,7 +34,7 @@ constexpr uint32_t kCriServerThread = 0x0027D0E8;     // the ADX/SVM server thre
 constexpr uint32_t kCriHandshakeError = 0x001DF060;   // the message 0x0013B110 reports when the server never answers
 constexpr uint32_t kVblankCounter = 0x00265174;       // D3D's vblank count, incremented by the vblank callback 0x0015F9D0
 constexpr uint32_t kHandshakeRounds = 200'000'000;    // 0x0BEBC200, the original's bound (CMP ESI at 0x0013B148)
-constexpr int64_t kHandshakeRetry100ns = -1000;       // 100 us of virtual time between rounds (plan ruling R5)
+constexpr int64_t kHandshakeRetry100ns = -1000;       // 100 us of virtual time when a zero-length hand-off was not enough (ruling R5)
 // The game functions the glue calls (survey §9.2): stdcall from their RET n, cdecl for the error report.
 constexpr uint32_t kGetThreadPriority = 0x00147D12;   // RET 4
 constexpr uint32_t kSetThreadPriority = 0x00147CC0;   // RET 8
@@ -59,7 +60,7 @@ std::optional<CriGlueServices> jsrf_cri_glue_services(const symbols::SymbolDb& s
 // The replacements: no arguments, `RET` (C3) like the originals (survey §9.1).
 void XCDECL cri_lock();                  // 0x0013B0A0
 void XCDECL cri_unlock();                // 0x0013B0E0
-void XCDECL cri_server_handshake();      // 0x0013B110
+int32_t XCDECL cri_server_handshake();     // 0x0013B110, returns SetThreadPriority's result in EAX
 uint32_t XCDECL vblank_counter_read();   // 0x0015FA10, returns in EAX
 
 // One replacement per symbols/game_patches.csv row, matched by name.

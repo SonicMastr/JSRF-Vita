@@ -7,12 +7,12 @@
 namespace host::lockstep {
 namespace {
 
-CriGlueServices g;
+CriGlueServices g_services;
 // The virtual time at which vblank_counter_read last returned (pre-flight P2); nullopt before its first call.
 std::optional<uint64_t> g_counter_read_ns;
 
 uint32_t& dword(uint32_t address) {
-    return *g.dword_at(address);
+    return *g_services.dword_at(address);
 }
 
 void* handle_at(uint32_t address) {
@@ -27,7 +27,7 @@ void* calling_thread() {
 }  // namespace
 
 void set_cri_glue_services(const CriGlueServices& services) {
-    g = services;
+    g_services = services;
     g_counter_read_ns.reset();
 }
 
@@ -36,8 +36,8 @@ void set_cri_glue_services(const CriGlueServices& services) {
 // idle counter it would start never makes a kernel call (survey §9.1).
 void XCDECL cri_lock() {
     if (dword(kCriLockDepth) == 0) {
-        const int32_t saved = g.get_thread_priority(calling_thread());
-        g.set_thread_priority(calling_thread(), int32_t(dword(kCriLockPriority)));
+        const int32_t saved = g_services.get_thread_priority(calling_thread());
+        g_services.set_thread_priority(calling_thread(), int32_t(dword(kCriLockPriority)));
         dword(kCriSavedPriority) = uint32_t(saved);
     }
     ++dword(kCriLockDepth);
@@ -46,24 +46,30 @@ void XCDECL cri_lock() {
 // 0x0013B0E0. --[0x25EFA0]; when it reaches 0: SuspendThread([0x27D0E0]); SetThreadPriority(current, [0x27D0F8]). The
 // SuspendThread is left out with the ResumeThread above.
 void XCDECL cri_unlock() {
-    if (--dword(kCriLockDepth) == 0) g.set_thread_priority(calling_thread(), int32_t(dword(kCriSavedPriority)));
+    if (--dword(kCriLockDepth) == 0) g_services.set_thread_priority(calling_thread(), int32_t(dword(kCriSavedPriority)));
 }
 
 // 0x0013B110. [0x25EFA4] = 1; each round raises the server to the lock priority and resumes it, until the server
-// clears the flag or the rounds run out (then CRI's error report); finally the server's own priority again. The
-// original spins with no kernel call between rounds; here a 100 us kernel delay lets the run token pass (ruling R5).
-void XCDECL cri_server_handshake() {
+// clears the flag or the rounds run out (then CRI's error report); finally the server's own priority again, whose
+// SetThreadPriority result is returned in EAX as in the original (0x0013B173, then RET). The original spins with no
+// kernel call between rounds. Here, when the flag is still set after the resume, a zero-length delay first hands the
+// run token to the boosted server (amendment A13: a zero delay yields to the best ready thread of equal or higher
+// priority, and the server runs at the lock priority); only if the flag is still set after that does a 100 us delay
+// wait (ruling R5). The usual case is therefore one round and no virtual time spent.
+int32_t XCDECL cri_server_handshake() {
     dword(kCriServerFlag) = 1;
     uint32_t rounds = 0;
     for (;;) {
-        g.set_thread_priority(handle_at(kCriServerThread), int32_t(dword(kCriLockPriority)));
-        g.resume_thread(handle_at(kCriServerThread));
+        g_services.set_thread_priority(handle_at(kCriServerThread), int32_t(dword(kCriLockPriority)));
+        g_services.resume_thread(handle_at(kCriServerThread));
         if (dword(kCriServerFlag) == 0) break;
-        if (++rounds >= g.handshake_rounds) break;
-        g.delay_100ns(kHandshakeRetry100ns);
+        if (++rounds >= g_services.handshake_rounds) break;
+        g_services.delay_100ns(0);
+        if (dword(kCriServerFlag) == 0) break;
+        g_services.delay_100ns(kHandshakeRetry100ns);
     }
-    if (rounds == g.handshake_rounds) g.report_error(kCriHandshakeError);
-    g.set_thread_priority(handle_at(kCriServerThread), int32_t(dword(kCriServerPriority)));
+    if (rounds == g_services.handshake_rounds) g_services.report_error(kCriHandshakeError);
+    return g_services.set_thread_priority(handle_at(kCriServerThread), int32_t(dword(kCriServerPriority)));
 }
 
 // 0x0015FA10: `MOV EAX,[0x00265174]; RET`. Its only caller (0x00013F36 in 0x00013A80) spins until the value differs
@@ -72,8 +78,8 @@ void XCDECL cri_server_handshake() {
 // too (a frame that overran) and is returned at once, as the original's loop would exit at once; a call with the clock
 // unchanged means the caller is spinning, and waiting for the next field in the kernel makes that its last round.
 uint32_t XCDECL vblank_counter_read() {
-    if (g_counter_read_ns && *g_counter_read_ns == g.virtual_now_ns()) g.wait_for_next_field();
-    g_counter_read_ns = g.virtual_now_ns();
+    if (g_counter_read_ns && *g_counter_read_ns == g_services.virtual_now_ns()) g_services.wait_for_next_field();
+    g_counter_read_ns = g_services.virtual_now_ns();
     return dword(kVblankCounter);
 }
 

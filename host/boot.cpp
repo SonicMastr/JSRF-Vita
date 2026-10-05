@@ -183,7 +183,8 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
         kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
         kernel_config.tls.zero_fill = img.tls->zero_fill;
     }
-    rt.create_kernel(std::move(kernel_config), xkrnl::HostHooks{&runtime::set_current_fake_kpcr, &kernel_log, &on_lockstep_failed});
+    rt.create_kernel(std::move(kernel_config),
+                     xkrnl::HostHooks{&runtime::set_current_fake_kpcr, &kernel_log, &on_lockstep_failed});
     rt.kernel().make_current();
 
     // All trap stubs are created, and the trap handler is set, before the entry thread starts: trap.h
