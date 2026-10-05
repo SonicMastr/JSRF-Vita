@@ -114,7 +114,7 @@ TEST_CASE("the frame regions follow spec M4b-D8 and amendment A4") {
     CHECK(regions[0].name == "game_globals");
     REQUIRE(regions[0].runs.size() == 1);
     CHECK(regions[0].runs[0].address == 0x001EB760);
-    CHECK(regions[0].runs[0].size == 0x70000);
+    CHECK(regions[0].runs[0].size == 0x92914);
     REQUIRE(regions[0].zeroed.size() == 1);
     CHECK(regions[0].zeroed[0].begin == 0x00251D40);
     CHECK(regions[0].zeroed[0].end == 0x00251D44);
