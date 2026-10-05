@@ -56,6 +56,8 @@ private:
 
 struct KernelState {
     KernelState(Config config, HostHooks hooks);
+    // The dispatcher keeps a pointer to `token`, which is destroyed before it: the destructor body clears that pointer.
+    ~KernelState();
     KernelState(const KernelState&) = delete;
     KernelState& operator=(const KernelState&) = delete;
 
@@ -91,9 +93,11 @@ struct KernelState {
     std::mutex shutdown_lock;
     std::vector<PVOID> shutdown_registrations;
     // Deterministic mode only (spec M4b-D4); null in normal mode, which is how every time function tells the modes
-    // apart. Declared last: destroyed first, after ~Kernel has waited for every guest thread.
+    // apart. `clock` and `token` are declared last, so they are destroyed first, after ~Kernel has waited for every
+    // guest thread.
     std::unique_ptr<VirtualClock> clock;
-    // Deterministic mode only (spec M4b-D5); null in normal mode. The dispatcher holds a pointer to it.
+    // Deterministic mode only (spec M4b-D5); null in normal mode. The dispatcher holds a pointer to it (cleared in
+    // ~KernelState, since the dispatcher outlives it).
     std::unique_ptr<RunToken> token;
 };
 

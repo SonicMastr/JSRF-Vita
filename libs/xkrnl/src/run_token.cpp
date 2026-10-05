@@ -35,6 +35,9 @@ const char* describe(TokenState state) {
 
 RunToken::RunToken(KernelState& k, bool paced) : k_(k), paced_(paced) {}
 
+// Read without a lock, by the thread itself. The invariant that makes this safe (see TokenSlot): a thread that is
+// Running or Outside is the only reader of its own state, nobody else writes the state of such a thread, and it took the
+// dispatcher lock after the last foreign write (a hand-off or a resume that made it Running happens under that lock).
 bool RunToken::participates(const ThreadContext& t) const {
     return t.token.state != TokenState::Outside;
 }
@@ -130,6 +133,11 @@ void RunToken::block_locked(ThreadContext& self, const BlockedWait& wait) {
 }
 
 void RunToken::yield_locked(ThreadContext& self) {
+    // A wait whose deadline the holder's own clock reads have passed is ready now (fix round 1): otherwise a guest
+    // loop of {read the clock, Sleep(0)} would never let an expired sleeper run. A Sleep(0) spin that never reads the
+    // clock stays a livelock (virtual time does not move, so nothing expires); yields are not progress, so the
+    // watchdog reports it.
+    ready_timed_out_locked(k_.clock->now_ns());
     ThreadContext* best = best_ready_locked();
     if (!best || best->base_priority < self.base_priority) return;   // nobody of equal or higher priority is waiting
     make_ready_locked(self, /*at_front=*/false, /*hand_idle=*/false);
@@ -146,15 +154,17 @@ void RunToken::exit_choose_locked(ThreadContext& self) {
     self.token.state = TokenState::Exited;
     threads_.erase(std::remove(threads_.begin(), threads_.end(), &self), threads_.end());
     // Pre-flight P1: nobody may run before this thread's pool blocks are freed (finish_guest_thread destroys its
-    // context between this call and exit_hand_on_locked). The token stays unheld meanwhile, and handing_over_ keeps
-    // a readied thread from taking it as an idle token.
-    holder_ = nullptr;
-    holder_id_ = 0;
-    holder_host_thread_ = 0;
+    // context between this call and exit_hand_on_locked). No other thread may take the token meanwhile: handing_over_
+    // keeps a readied thread from taking it as an idle token.
     handing_over_ = true;
     // Due timers and DPCs still run on this thread (it is bound and has its context), and the clock moves until a
     // thread is ready or nothing is scheduled. exit_hand_on_locked chooses again: the frees ready nobody.
+    // holder_ still names this thread meanwhile (fix round 1): the DPCs it runs read the clock and stall, and only the
+    // holder's reads step the clock (amendment A5); the watchdog also sees who is working.
     wait_for_ready_locked(self);
+    holder_ = nullptr;
+    holder_id_ = 0;
+    holder_host_thread_ = 0;
 }
 
 void RunToken::exit_hand_on_locked() {
@@ -201,20 +211,31 @@ void RunToken::ready_timed_out_locked(uint64_t now_ns) {
         if (t->token.state == TokenState::Blocked && deadline && *deadline <= now_ns)
             make_ready_locked(*t, /*at_front=*/false, /*hand_idle=*/false);
     }
-    hand_idle_token_locked();
+    // No idle hand-off: every caller either holds the token or is an exiting thread between its two halves.
 }
 
 // Until some thread is ready: run what is due (expired timers and queued DPCs, on `self` at DISPATCH_LEVEL, spec
-// M4b-D5), and if still nothing is ready, move the clock to the earliest deadline (spec M4b-D4 (a)). Returns the ready
-// thread to hand the token to, or nullptr when nothing is ready or scheduled. Called and returns with the dispatcher
-// lock held; lets go of it for service() (which takes the timer-queue lock and raises: AGENTS lock order) and pacing.
+// M4b-D5), ready the waits whose deadline has passed, and if still nothing is ready, move the clock to the earliest
+// deadline (spec M4b-D4 (a)). Returns the ready thread to hand the token to, or nullptr when nothing is ready or
+// scheduled. Called and returns with the dispatcher lock held; lets go of it for service() (which takes the timer-queue
+// lock and raises: AGENTS lock order) and pacing.
+//
+// It gives up (returns nullptr, which the caller reports as a deadlock, amendment A11) when
+//   - no guest thread remains: nothing could be readied, so the clock stays where it is; or
+//   - the clock has moved for kDeadlockSpanNs of virtual time by armed timers alone, with no thread readied meanwhile
+//     and no blocked wait holding a deadline: a periodic timer (a DPC that arms it again) must not hide a deadlock.
 ThreadContext* RunToken::wait_for_ready_locked(ThreadContext& self) {
+    std::optional<uint64_t> timers_only_since_ns;   // the clock when its moves became timers-only
     for (;;) {
         k_.dispatcher.unlock();
         k_.timers.service(self, interrupt_time_100ns(k_));
         k_.dispatcher.lock();
+        ready_timed_out_locked(k_.clock->now_ns());   // the holder's clock reads may have passed a deadline
         if (ThreadContext* next = best_ready_locked()) return next;
+        if (threads_.empty()) return nullptr;
         std::optional<uint64_t> target = earliest_wait_deadline_locked();
+        const bool has_wait_deadline = target.has_value();
+        if (has_wait_deadline) timers_only_since_ns.reset();
         k_.dispatcher.unlock();
         // Pre-flight P7: a DPC may have queued another DPC; it runs before anything is decided.
         if (k_.timers.has_queued_dpcs()) {
@@ -229,9 +250,18 @@ ThreadContext* RunToken::wait_for_ready_locked(ThreadContext& self) {
             k_.dispatcher.lock();
             return nullptr;
         }
+        if (!has_wait_deadline) {
+            const uint64_t now = k_.clock->now_ns();
+            if (!timers_only_since_ns) timers_only_since_ns = now;
+            if (now - *timers_only_since_ns >= kDeadlockSpanNs) {
+                k_.dispatcher.lock();
+                return nullptr;
+            }
+        }
         pace_until(*target);
+        const uint64_t before = k_.clock->now_ns();
         k_.clock->advance_to(*target);
-        ++progress_;
+        if (k_.clock->now_ns() > before) ++progress_;   // a move that did not move the clock is not progress
         k_.dispatcher.lock();
         ready_timed_out_locked(k_.clock->now_ns());
     }
@@ -289,6 +319,7 @@ void RunToken::preempt_point(ThreadContext* caller) {
     // Amendment A6: only the running holder below DISPATCH_LEVEL yields (NT defers dispatching while IRQL is raised).
     if (!is_holder(caller) || caller->kpcr[kpcr_off::Irql] >= DISPATCH_LEVEL) return;
     k_.dispatcher.lock();
+    ready_timed_out_locked(k_.clock->now_ns());   // an expired wait is ready, and may outrank the caller (fix round 1)
     ThreadContext* best = best_ready_locked();
     if (caller->token.state == TokenState::Running && best && best->base_priority > caller->base_priority) {
         // NT's KiReadyThread: a preempted thread goes to the front of its priority's queue.

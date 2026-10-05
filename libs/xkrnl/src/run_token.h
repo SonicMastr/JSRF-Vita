@@ -43,7 +43,10 @@ struct BlockedWait {
     std::optional<uint64_t> deadline_ns;   // virtual time at which it times out; nullopt: never
 };
 
-// A thread's token bookkeeping (a member of ThreadContext), guarded by the dispatcher lock.
+// A thread's token bookkeeping (a member of ThreadContext), guarded by the dispatcher lock. The one unlocked reader is
+// RunToken::participates(), called by the thread on itself: while a thread is Running or Outside, nobody else writes
+// its state, and the thread re-took the dispatcher lock after the last write another thread made (the hand-off that made
+// it Running, or the add_locked before its host thread existed).
 struct TokenSlot {
     TokenState state = TokenState::Outside;
     int64_t ready_order = 0;       // lower runs first among equal priorities; a preempted holder gets a negative one
@@ -104,6 +107,10 @@ private:
     void ready_timed_out_locked(uint64_t now_ns);
     void go_idle_locked();
     void pace_until(uint64_t virtual_ns);
+
+    // Virtual time the clock may move by armed timers alone, with no thread readied, before the run counts as deadlocked
+    // (amendments A2, A11).
+    static constexpr uint64_t kDeadlockSpanNs = 10'000'000'000ull;
 
     KernelState& k_;
     const bool paced_;

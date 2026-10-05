@@ -28,6 +28,8 @@ std::mutex g_trace_lock;
 std::vector<std::string> g_trace;
 
 void trace(const std::string& what) {
+    // Only the run token's holder runs guest code (spec M4b-D5): every traced step is made while holding it.
+    CHECK(detail::state().token->is_holder(&detail::current_thread()));
     std::lock_guard<std::mutex> guard(g_trace_lock);
     g_trace.push_back(what);
 }
@@ -321,6 +323,203 @@ void XBOXAPI deadlock_root(PVOID) {
     trace("root:done");
 }
 
+// ---- Scenario: an expired wait is readied at a Sleep(0) poll (fix round 1, item 1). B sleeps 1 ms; the root polls with
+// {read the clock, Sleep(0)}. Each read steps the clock 1 us, so after 1000 reads the clock is at B's deadline and the
+// 1000th Sleep(0) must hand B the token. (A bare Sleep(0) spin that never reads the clock stays a livelock: nothing
+// moves virtual time, so B never expires. The watchdog reports it, because yields are not progress.)
+std::atomic<bool> g_expired_ran{false};
+
+void XBOXAPI expiring_sleeper(PVOID) {
+    delay_ms(1);
+    g_expired_ran = true;
+    trace("B:woke");
+}
+
+void XBOXAPI sleep0_poll_root(PVOID) {
+    g_expired_ran = false;
+    HANDLE b = start(&expiring_sleeper);
+    LARGE_INTEGER zero{0};
+    KeDelayExecutionThread(kKernelMode, FALSE, &zero);   // B runs and blocks on its 1 ms delay; the clock is still 0
+    int polls = 0;
+    while (!g_expired_ran && polls < 2000) {
+        KeQueryInterruptTime();
+        KeDelayExecutionThread(kKernelMode, FALSE, &zero);
+        ++polls;
+    }
+    trace("polls " + std::to_string(polls));
+    wait_all({b});
+}
+
+// ---- Scenario: an expired priority-2 sleeper runs before a priority-0 thread that is ready (fix round 1, item 1).
+void XBOXAPI high_sleeper(PVOID) {
+    trace("H:start");
+    delay_ms(1);
+    trace("H:woke");
+}
+
+void XBOXAPI clock_burner(PVOID) {
+    trace("L1:start");
+    for (int i = 0; i < 1000; ++i) KeQueryInterruptTime();   // 1000 reads: the clock reaches H's deadline
+    LARGE_INTEGER zero{0};
+    KeDelayExecutionThread(kKernelMode, FALSE, &zero);
+    trace("L1:done");
+}
+
+void XBOXAPI expired_priority_root(PVOID) {
+    set_own_priority(16);
+    std::vector<HANDLE> h = {start(&high_sleeper), start(&clock_burner), start(&named, const_cast<char*>("L2"))};
+    set_priority(h[0], 2);
+    set_priority(h[1], 0);
+    set_priority(h[2], 0);
+    wait_all(h);
+}
+
+// ---- Scenario: an expired wait is readied at a preemption point (fix round 1, item 1).
+void XBOXAPI expired_preempt_root(PVOID) {
+    g_expired_ran = false;
+    HANDLE h = start(&expiring_sleeper);
+    set_priority(h, 2);
+    LARGE_INTEGER zero{0};
+    KeDelayExecutionThread(kKernelMode, FALSE, &zero);   // the sleeper (2) runs and blocks on its 1 ms delay
+    for (int i = 0; i < 1000; ++i) KeQueryInterruptTime();
+    HANDLE unrelated = nullptr;
+    NtCreateEvent(&unrelated, nullptr, NotificationEvent, FALSE);
+    NtSetEvent(unrelated, nullptr);   // a preemption point: the expired sleeper outranks the root
+    trace("root:after");
+    NtClose(unrelated);
+    wait_all({h});
+}
+
+// ---- Scenarios: periodic timers (fix round 1, item 2). The timer's DPC arms the timer again, 1 ms later.
+KTIMER g_timer;
+KDPC g_dpc;
+uint64_t g_dpc_clock_after_read = 0;
+
+void XBOXAPI rearm_timer(KDPC*, PVOID, PVOID, PVOID) {
+    KeSetTimer(&g_timer, relative_ms(1), &g_dpc);
+}
+
+void start_periodic_timer() {
+    KeInitializeTimerEx(&g_timer, NotificationTimer);
+    KeInitializeDpc(&g_dpc, &rearm_timer, nullptr);
+    KeSetTimer(&g_timer, relative_ms(1), &g_dpc);
+}
+
+void XBOXAPI periodic_deadlock_root(PVOID) {
+    start_periodic_timer();
+    NtWaitForSingleObject(g_event, FALSE, nullptr);
+    KeCancelTimer(&g_timer);
+    trace("root:released");
+}
+
+void XBOXAPI exit_with_timer_root(PVOID) {
+    start_periodic_timer();
+    trace("root:exiting");
+}
+
+// ---- Scenario: an exiting thread still holds the token while it runs due timers and DPCs, so a clock read in a DPC
+// steps the clock (fix round 1, item 2). The root sleeps 100 ms; X arms a 5 ms timer whose DPC reads the clock, then ends.
+void XBOXAPI read_clock_dpc(KDPC*, PVOID, PVOID, PVOID) {
+    KeQueryInterruptTime();
+    g_dpc_clock_after_read = detail::state().clock->now_ns();
+}
+
+void XBOXAPI timer_then_exit(PVOID) {
+    KeInitializeTimerEx(&g_timer, NotificationTimer);
+    KeInitializeDpc(&g_dpc, &read_clock_dpc, nullptr);
+    KeSetTimer(&g_timer, relative_ms(5), &g_dpc);
+}
+
+void XBOXAPI exit_dpc_root(PVOID) {
+    g_dpc_clock_after_read = 0;
+    HANDLE x = start(&timer_then_exit);
+    delay_ms(100);
+    trace("DPC saw " + std::to_string(g_dpc_clock_after_read) + " ns");
+    trace("root@" + std::to_string(virtual_ms()));
+    NtClose(x);
+}
+
+// ---- Scenarios: CreateSuspended, resume and preemption points (fix round 1, item 3).
+void XBOXAPI suspended_root(PVOID) {
+    HANDLE s = start(&named, const_cast<char*>("S"), /*suspended=*/true);
+    delay_ms(1);   // S is Suspended, not Ready: it must not run now
+    trace("root:slept");
+    NtResumeThread(s, nullptr);   // an unstarted thread's first resume; equal priority does not preempt
+    trace("root:after");
+    wait_all({s});
+}
+
+void XBOXAPI resume_preempts_root(PVOID) {
+    HANDLE s = start(&named, const_cast<char*>("S"), /*suspended=*/true);
+    set_priority(s, 2);
+    trace("root:resume");
+    NtResumeThread(s, nullptr);   // S outranks the root: it runs before NtResumeThread returns
+    trace("root:after");
+    wait_all({s});
+}
+
+void XBOXAPI suspend_before_start_root(PVOID) {
+    HANDLE s = start(&named, const_cast<char*>("S"));
+    ULONG previous = 99;
+    CHECK(NtSuspendThread(s, &previous) == STATUS_SUCCESS);   // S is Ready but has not started: it becomes Suspended
+    CHECK(previous == 0);
+    delay_ms(1);
+    trace("root:slept");
+    NtResumeThread(s, nullptr);
+    trace("root:after");
+    wait_all({s});
+}
+
+KEVENT g_kevent;
+
+void XBOXAPI kevent_waiter(PVOID) {
+    KeWaitForSingleObject(&g_kevent, 0, kKernelMode, FALSE, nullptr);
+    trace("W:woke");
+}
+
+void XBOXAPI ke_set_event_root(PVOID) {
+    detail::init_dispatcher_header(g_kevent.Header, EventNotificationObject, sizeof(KEVENT) / 4, 0);
+    HANDLE w = start(&kevent_waiter);
+    set_priority(w, 2);
+    delay_ms(1);   // W runs and blocks on the event
+    trace("root:set");
+    KeSetEvent(&g_kevent, 0, FALSE);
+    trace("root:after");
+    wait_all({w});
+}
+
+RTL_CRITICAL_SECTION g_section;
+
+void XBOXAPI section_waiter(PVOID) {
+    RtlEnterCriticalSection(&g_section);   // owned by the root: waits
+    trace("W:got");
+    RtlLeaveCriticalSection(&g_section);
+}
+
+void XBOXAPI critical_section_root(PVOID) {
+    RtlInitializeCriticalSection(&g_section);
+    RtlEnterCriticalSection(&g_section);
+    HANDLE w = start(&section_waiter);
+    set_priority(w, 2);
+    delay_ms(1);   // W runs and waits for the section
+    trace("root:leave");
+    RtlLeaveCriticalSection(&g_section);   // readies W, which outranks the root
+    trace("root:after");
+    wait_all({w});
+}
+
+void XBOXAPI create_preempts_root(PVOID) {
+    set_own_priority(-2);
+    HANDLE n = start(&named, const_cast<char*>("N"));   // N (0) outranks the root (-2): it runs before this returns
+    trace("root:after-create");
+    wait_all({n});
+}
+
+// The unbind hook is the only place a test can slow the gap between an exiting thread's two halves (pre-flight P1).
+void slow_unbind(void* kpcr) {
+    if (!kpcr) xplat_sleep_ns(20'000'000);
+}
+
 }  // namespace
 
 TEST_CASE("delays end in virtual-time order and equal deadlines wake in id order, the same on 50 runs (spec M4b-D5)") {
@@ -376,7 +575,8 @@ TEST_CASE("a zero-length delay yields to an equal-priority ready thread (amendme
 TEST_CASE("an exiting thread frees its pool blocks before the next holder runs (pre-flight P1)") {
     for (int run = 0; run < 50; ++run) {
         INFO("run ", run);
-        REQUIRE(run_scenario(&pool_reuse_root) == std::vector<std::string>{"reused"});
+        // The 20 ms gap between the two exit halves would let a root that was handed the token early allocate first.
+        REQUIRE(run_scenario(&pool_reuse_root, HostHooks{&slow_unbind}) == std::vector<std::string>{"reused"});
     }
 }
 
@@ -488,4 +688,139 @@ TEST_CASE("in normal mode there is no run token") {
     KernelFixture f;
     CHECK(detail::state().token == nullptr);
     CHECK_FALSE(f.kernel->lockstep_progress().has_value());
+}
+
+TEST_CASE("a Sleep(0) poll that reads the clock readies a wait whose deadline has passed (fix round 1, item 1)") {
+    // By hand: B's deadline is 1 ms = 1000 reads of 1 us. After the 1000th read the clock is at the deadline, so the
+    // 1000th Sleep(0) hands B the token.
+    const std::vector<std::string> expected = {"B:woke", "polls 1000"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&sleep0_poll_root) == expected);
+    }
+}
+
+TEST_CASE("an expired high-priority sleeper runs before a lower-priority ready thread (fix round 1, item 1)") {
+    const std::vector<std::string> expected = {"H:start", "L1:start", "H:woke", "L2", "L1:done"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&expired_priority_root) == expected);
+    }
+}
+
+TEST_CASE("an expired wait is readied at a preemption point (fix round 1, item 1)") {
+    const std::vector<std::string> expected = {"B:woke", "root:after"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&expired_preempt_root) == expected);
+    }
+}
+
+TEST_CASE("a periodic timer cannot hide a deadlock: 10 virtual seconds without a ready thread report it (A2, A11)") {
+    g_failures = 0;
+    {
+        std::lock_guard<std::mutex> guard(g_trace_lock);
+        g_trace.clear();
+        g_failure.clear();
+    }
+    KernelFixture f(HostHooks{nullptr, &capture_log, &record_failure}, /*deterministic=*/true);
+    REQUIRE(NtCreateEvent(&g_event, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
+    struct ReleaseOnExit {
+        ~ReleaseOnExit() {
+            if (g_event) NtSetEvent(g_event, nullptr);
+        }
+    } release_on_exit;
+    HANDLE root = start(&periodic_deadlock_root);
+    for (int i = 0; i < 500 && g_failures == 0; ++i) xplat_sleep_ns(10'000'000);   // up to 5 s of host time
+    CHECK(g_failures == 1);
+    {
+        std::lock_guard<std::mutex> guard(g_trace_lock);
+        CHECK(g_failure.rfind("lockstep: deadlock", 0) == 0);
+        CHECK(g_failure.find("thread 4 blocked (no deadline)") != std::string::npos);
+    }
+    // The timer fires every 1 ms; the span of timer-only clock moves reaches 10 s at exactly the 10000th expiry.
+    CHECK(f.kernel->virtual_time_ns() == std::optional<uint64_t>(10'000'000'000ull));
+    NtSetEvent(g_event, nullptr);   // the main thread is outside the token; the root takes the idle token
+    LARGE_INTEGER ten_seconds = relative_ms(10'000);
+    CHECK(NtWaitForSingleObject(root, FALSE, &ten_seconds) == STATUS_WAIT_0);
+    NtClose(root);
+    NtClose(g_event);
+    g_event = nullptr;
+    std::lock_guard<std::mutex> guard(g_trace_lock);
+    CHECK(g_trace == std::vector<std::string>{"root:released"});
+}
+
+TEST_CASE("the last thread's exit ends even when a periodic timer is armed, without moving the clock (A11)") {
+    g_failures = 0;
+    {
+        std::lock_guard<std::mutex> guard(g_trace_lock);
+        g_trace.clear();
+    }
+    KernelFixture f(HostHooks{nullptr, &capture_log, &record_failure}, /*deterministic=*/true);
+    HANDLE root = start(&exit_with_timer_root);
+    NtClose(root);
+    // guest_thread_exited is the exiting thread's last access, so everything it did to the clock is visible after it.
+    const std::optional<ExitReason> exited = f.kernel->wait_for_exit_for(10'000'000'000ull);
+    REQUIRE(exited.has_value());
+    CHECK(*exited == ExitReason::AllThreadsExited);
+    CHECK(f.kernel->virtual_time_ns() == std::optional<uint64_t>(0));
+    CHECK(g_failures == 0);
+}
+
+TEST_CASE("an exiting thread holds the token while it runs DPCs, so a clock read there steps the clock (fix round 1)") {
+    // The DPC fires at 5 ms on X's host thread and reads the clock: 5 ms + 1 us afterwards. The root's 100 ms delay ends
+    // at exactly 100 ms.
+    const std::vector<std::string> expected = {"DPC saw 5001000 ns", "root@100"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&exit_dpc_root) == expected);
+    }
+}
+
+TEST_CASE("a thread created suspended stays out of the order until NtResumeThread (fix round 1)") {
+    const std::vector<std::string> expected = {"root:slept", "root:after", "S"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&suspended_root) == expected);
+    }
+}
+
+TEST_CASE("NtResumeThread of a higher-priority thread created suspended preempts the caller (fix round 1)") {
+    const std::vector<std::string> expected = {"root:resume", "S", "root:after"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&resume_preempts_root) == expected);
+    }
+}
+
+TEST_CASE("NtSuspendThread of a thread that has not started takes it out of the order (fix round 1)") {
+    const std::vector<std::string> expected = {"root:slept", "root:after", "S"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&suspend_before_start_root) == expected);
+    }
+}
+
+TEST_CASE("KeSetEvent is a preemption point (amendment A6)") {
+    const std::vector<std::string> expected = {"root:set", "W:woke", "root:after"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&ke_set_event_root) == expected);
+    }
+}
+
+TEST_CASE("RtlLeaveCriticalSection is a preemption point when it wakes a higher-priority waiter (amendment A6)") {
+    const std::vector<std::string> expected = {"root:leave", "W:got", "root:after"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&critical_section_root) == expected);
+    }
+}
+
+TEST_CASE("PsCreateSystemThreadEx is a preemption point (amendment A6)") {
+    const std::vector<std::string> expected = {"N", "root:after-create"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&create_preempts_root) == expected);
+    }
 }

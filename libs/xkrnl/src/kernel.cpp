@@ -130,6 +130,11 @@ KernelState::KernelState(Config c, HostHooks h)
     }
 }
 
+KernelState::~KernelState() {
+    // `token` is destroyed before `dispatcher` (members go in reverse order): leave no dangling pointer behind.
+    dispatcher.attach_token(nullptr);
+}
+
 KernelState& state() {
     KernelState* s = g_current.load();
     if (!s) {
