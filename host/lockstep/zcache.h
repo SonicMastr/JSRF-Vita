@@ -2,6 +2,7 @@
 // Whether the Z: cache is warm (spec M4b-D9, plan ruling R14; survey §8.4): a deterministic run is comparable only
 // from a warm cache, because the first-run D: -> Z: copy is slow and QPC-checked (M4 survey §6 item 5).
 #include <filesystem>
+#include <string>
 
 namespace host::lockstep {
 
@@ -13,6 +14,8 @@ constexpr const char* kWarmCacheMarker = "Media/Cache/JSRF_CACHE_COMPLETE.CMP";
 
 // True when some <userdata>/cache/<n> (n = 3, 4, 5) holds kWarmCacheMarker (compared without regard to case, as FATX
 // names are) and no file under <userdata>/cache ends in '~' (a copy the game had not finished renaming).
-bool zcache_warm(const std::filesystem::path& userdata);
+// Never throws: if the cache cannot be scanned (it is not a folder, or reading it fails) the answer is false (cold) and,
+// when `io_error` is given, it says why. A missing cache folder is simply cold, with no error.
+bool zcache_warm(const std::filesystem::path& userdata, std::string* io_error = nullptr);
 
 }  // namespace host::lockstep

@@ -43,6 +43,16 @@ TEST_CASE("the header has spec §4.3's two lines and reads back (spec M4b-D9)") 
                      err);
     REQUIRE_MESSAGE(back, err);
     CHECK_FALSE(header_difference(sample_header(), *back).has_value());
+    // The arena field is strictly 0x plus 8 hex digits.
+    CHECK_FALSE(parse_header("# jsrf-lockstep 1",
+                             "# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x1000000G mode deterministic "
+                             "epoch 2001-11-15T00:00:00Z zcache warm",
+                             err));
+    CHECK(err.rfind("line 2: ", 0) == 0);
+    CHECK_FALSE(parse_header("# jsrf-lockstep 1",
+                             "# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x+0000000 mode deterministic "
+                             "epoch 2001-11-15T00:00:00Z zcache warm",
+                             err));
     CHECK_FALSE(parse_header("# jsrf-lockstep 2", "# xbe-sha1 x", err));
     CHECK(err == "line 1: expected '# jsrf-lockstep 1'");
 }
@@ -83,10 +93,12 @@ TEST_CASE("frame lines read back, and an incomplete last line is ignored (plan r
 }
 
 TEST_CASE("the comparer reports the first differing frame with every differing region (spec §4.3)") {
-    HashComparer comparer({frame(1, 0, 1, 2, 3), frame(2, 1, 1, 2, 3), frame(3, 2, 1, 2, 3)});
-    CHECK_FALSE(comparer.check(frame(1, 0, 1, 2, 3)).divergence);
-    const HashComparer::Verdict v = comparer.check(frame(2, 1, 9, 2, 8));
+    // Every reference frame has hashes of its own, so a comparer that looked up frame n-1 or n+1 would fail.
+    HashComparer comparer({frame(1, 0, 10, 11, 12), frame(2, 1, 20, 21, 22), frame(3, 2, 30, 31, 32)});
+    CHECK_FALSE(comparer.check(frame(1, 0, 10, 11, 12)).divergence);
+    const HashComparer::Verdict v = comparer.check(frame(2, 1, 9, 21, 8));
     CHECK(v.divergence == std::optional<std::string>("lockstep: diverged at frame 2 (tick 1) in game_globals, heap"));
+    CHECK_FALSE(comparer.check(frame(3, 2, 30, 31, 32)).divergence);
 }
 
 TEST_CASE("past the reference's last frame nothing is compared, and that is said once (amendment A8)") {
@@ -125,5 +137,20 @@ TEST_CASE("the Z: cache is warm when a cache partition holds the marker and no c
     CHECK(zcache_warm(u));
     std::ofstream(u / "cache" / "5" / "Media" / "half.bin~") << "x";   // a copy in progress
     CHECK_FALSE(zcache_warm(u));
+    std::filesystem::remove_all(u);
+}
+
+TEST_CASE("an unreadable Z: cache counts as cold, reports why, and never throws (task 7 fix round 1)") {
+    const std::filesystem::path u = std::filesystem::temp_directory_path() / "jsrf_test_zcache_io";
+    std::filesystem::remove_all(u);
+    std::filesystem::create_directories(u);
+    std::string io_error;
+    // No cache folder at all: cold, and that is not an error.
+    CHECK_FALSE(zcache_warm(u, &io_error));
+    CHECK(io_error.empty());
+    // A cache that is a file, not a folder: cold, no exception.
+    std::ofstream(u / "cache") << "x";
+    CHECK_FALSE(zcache_warm(u, &io_error));
+    CHECK_FALSE(io_error.empty());
     std::filesystem::remove_all(u);
 }

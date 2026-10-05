@@ -160,7 +160,17 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
             return std::nullopt;
         }
     }
-    // Amendment A8: the lockstep options' rules.
+    // Amendment A8 (as ruled in Task 7 fix round 1): every lockstep option needs --deterministic. In normal mode the
+    // per-frame hash would read heap pages after the arena's lock is released, while other guest threads may free or
+    // decommit them; under the run token the walk is race-free.
+    if (!o.hash_log.empty() && !o.deterministic) {
+        err = "--hash-log needs --deterministic";
+        return std::nullopt;
+    }
+    if (!o.hash_compare.empty() && !o.deterministic) {
+        err = "--hash-compare needs --deterministic";
+        return std::nullopt;
+    }
     if (!o.pokes.empty() && !o.deterministic) {
         err = "--poke needs --deterministic";
         return std::nullopt;

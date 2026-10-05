@@ -22,6 +22,12 @@ struct FakeGuest {
     unsigned stopped_with = 0;
     std::string stop_line;
     uint8_t* at(uint32_t address) { return &globals[address - kGameGlobalsBegin]; }
+    // The game moves on between frames: a counter at an address no test pokes, so every frame hashes differently
+    // (a comparer that looked up frame n-1 or n+1 of the reference would report a divergence).
+    void advance_to(uint64_t frame) {
+        const uint32_t value = uint32_t(frame * 100);
+        std::memcpy(at(0x0022E590), &value, 4);
+    }
     LockstepEnv env() {
         LockstepEnv e;
         e.bytes = [this](uint32_t address, uint32_t size) -> const uint8_t* {
@@ -68,11 +74,24 @@ TEST_CASE("a run compared with its own hash log agrees, and a poke is caught at 
     write_options.hash_log = dir / "reference.txt";
     std::unique_ptr<FrameLockstep> writer = FrameLockstep::create(write_options, header(), a.env(), err);
     REQUIRE_MESSAGE(writer, err);
-    for (uint64_t n = 1; n <= 3; ++n) writer->on_frame(n);
+    for (uint64_t n = 1; n <= 3; ++n) {
+        a.advance_to(n);
+        writer->on_frame(n);
+    }
     writer.reset();
     const std::string reference = read_text(dir / "reference.txt");
     CHECK(reference.rfind("# jsrf-lockstep 1\n# xbe-sha1 ", 0) == 0);
     CHECK(reference.find("\nframe 3 tick 0 game_globals=") != std::string::npos);
+    {
+        // Three frames, three different game_globals hashes.
+        std::string err_log;
+        const std::optional<HashLog> log = parse_hash_log(reference, err_log);
+        REQUIRE_MESSAGE(log, err_log);
+        REQUIRE(log->frames.size() == 3);
+        CHECK(log->frames[0].hashes[0].hash != log->frames[1].hashes[0].hash);
+        CHECK(log->frames[1].hashes[0].hash != log->frames[2].hashes[0].hash);
+        CHECK(log->frames[0].hashes[0].hash != log->frames[2].hashes[0].hash);
+    }
 
     // The same memory agrees with it.
     FakeGuest b;
@@ -80,7 +99,10 @@ TEST_CASE("a run compared with its own hash log agrees, and a poke is caught at 
     compare_options.hash_compare = dir / "reference.txt";
     std::unique_ptr<FrameLockstep> same = FrameLockstep::create(compare_options, header(), b.env(), err);
     REQUIRE_MESSAGE(same, err);
-    for (uint64_t n = 1; n <= 3; ++n) same->on_frame(n);
+    for (uint64_t n = 1; n <= 3; ++n) {
+        b.advance_to(n);
+        same->on_frame(n);
+    }
     CHECK(b.stopped_with == 0);
 
     // A poke at frame 2, dumped there too: the run stops at frame 2 in game_globals, after writing the dump.
@@ -91,8 +113,10 @@ TEST_CASE("a run compared with its own hash log agrees, and a poke is caught at 
     poke_options.dump_dir = dir / "dump";
     std::unique_ptr<FrameLockstep> poked = FrameLockstep::create(poke_options, header(), c.env(), err);
     REQUIRE_MESSAGE(poked, err);
+    c.advance_to(1);
     poked->on_frame(1);
     CHECK(c.stopped_with == 0);
+    c.advance_to(2);
     poked->on_frame(2);
     CHECK(c.stopped_with == 3);
     CHECK(c.stop_line == "lockstep: diverged at frame 2 (tick 0) in game_globals");

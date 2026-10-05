@@ -307,16 +307,21 @@ TEST_CASE("parse_cli reads the lockstep options and their rules (spec M4b-D11, a
     refused({"jsrf", "--xbe", "d.xbe", "--poke", "0x0022E58C=0x1@5"}, "--poke needs --deterministic");
     refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--dump-frame", "5"}, "--dump-frame and --dump-dir go together");
     refused({"jsrf", "--xbe", "d.xbe", "--dump-frame", "5", "--dump-dir", folder}, "--dump-frame needs --deterministic");
-    refused({"jsrf", "--xbe", "d.xbe", "--hash-compare", (dir / "missing.txt").string()},
+    refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--hash-compare", (dir / "missing.txt").string()},
             "--hash-compare: file does not exist");
-    refused({"jsrf", "--xbe", "d.xbe", "--hash-log", reference, "--hash-compare", reference},
+    refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--hash-log", reference, "--hash-compare", reference},
             "--hash-log must name a different file than --hash-compare");
     refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--poke", "0x0022E58C=1@5"},
             "--poke needs <address>=<dword>@<frame>, for example 0x0022E58C=0x12345678@3000");
-    // --hash-log alone works in normal mode (amendment A8).
-    std::vector<std::string> normal = {"jsrf", "--xbe", "d.xbe", "--hash-log", log};
+    // Every lockstep option needs --deterministic (amendment A8 as ruled in Task 7 fix round 1): in normal mode the
+    // heap pages would be read while other guest threads may free them.
+    refused({"jsrf", "--xbe", "d.xbe", "--hash-log", log}, "--hash-log needs --deterministic");
+    refused({"jsrf", "--xbe", "d.xbe", "--hash-compare", reference}, "--hash-compare needs --deterministic");
+    refused({"jsrf", "--xbe", "d.xbe", "--hash-compare", (dir / "missing.txt").string()},
+            "--hash-compare needs --deterministic");
+    std::vector<std::string> deterministic_log = {"jsrf", "--xbe", "d.xbe", "--deterministic", "--hash-log", log};
     std::vector<char*> argv;
-    for (std::string& a : normal) argv.push_back(a.data());
+    for (std::string& a : deterministic_log) argv.push_back(a.data());
     CHECK(host::parse_cli(int(argv.size()), argv.data(), exe, err));
     std::filesystem::remove_all(dir);
 }

@@ -29,11 +29,18 @@ void Hasher::add_word(uint64_t word) {
 
 void Hasher::add_words(const uint8_t* data, size_t size) {
     size_t i = 0;
+    // The state and the count live in locals inside the loop and are stored once afterwards, so the compiler keeps
+    // them in registers instead of writing the members back on every word.
+    uint64_t state = state_;
+    uint64_t count = 0;
     for (; i + 8 <= size; i += 8) {
         uint64_t word;
         std::memcpy(&word, data + i, 8);   // unaligned-safe; the compiler turns it into one load
-        add_word(word);
+        state = rotate_left(state ^ (word * kWordMultiplier), 31) * kRoundMultiplier;   // as add_word
+        ++count;
     }
+    state_ = state;
+    words_ += count;
     if (i < size) {
         uint64_t word = 0;   // a last partial word, zero-padded
         std::memcpy(&word, data + i, size - i);

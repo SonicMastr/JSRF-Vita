@@ -42,6 +42,11 @@ std::optional<LockstepHeader> parse_header(std::string_view first, std::string_v
               "warm|cold'";
         return std::nullopt;
     }
+    // The arena is "0x" and exactly 8 hex digits; stoul would accept a sign, spaces or trailing junk.
+    if (arena.find_first_not_of("0123456789abcdefABCDEF", 2) != std::string::npos) {
+        err = "line 2: the arena must be 0x followed by 8 hex digits";
+        return std::nullopt;
+    }
     LockstepHeader h;
     h.xbe_sha1 = sha;
     h.arena_base = uint32_t(std::stoul(arena, nullptr, 16));

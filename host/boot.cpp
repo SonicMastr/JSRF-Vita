@@ -237,13 +237,22 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
     }
 
     // Lockstep (spec M4b-D8, D9, D11): the header every hash log and recording carries, and the frame hook.
+    // The header (the XBE's SHA-1 and a scan of the Z: cache) is needed only by a deterministic run (every lockstep
+    // option requires one) and by --record, which writes it into the recording (amendment A9). A plain normal boot
+    // does neither.
     lockstep::LockstepHeader lockstep_header;
-    lockstep_header.xbe_sha1 = lockstep::sha1_hex(rt.xbe_file());
-    lockstep_header.arena_base = uint32_t(uintptr_t(arena.base));
-    lockstep_header.deterministic = o.deterministic;
-    lockstep_header.zcache_warm = lockstep::zcache_warm(o.userdata);
-    if (o.deterministic && !lockstep_header.zcache_warm)
-        log::write(log::Level::Warn, "lockstep: cold Z: cache, this run is not comparable");
+    if (o.deterministic || !o.record.empty()) {
+        lockstep_header.xbe_sha1 = lockstep::sha1_hex(rt.xbe_file());
+        lockstep_header.arena_base = uint32_t(uintptr_t(arena.base));
+        lockstep_header.deterministic = o.deterministic;
+        std::string cache_error;
+        lockstep_header.zcache_warm = lockstep::zcache_warm(o.userdata, &cache_error);
+        if (!cache_error.empty())   // logged once: the scan runs once per boot
+            log::write(log::Level::Warn, "lockstep: cannot scan the Z: cache (%s); treating it as cold",
+                       cache_error.c_str());
+        if (o.deterministic && !lockstep_header.zcache_warm)
+            log::write(log::Level::Warn, "lockstep: cold Z: cache, this run is not comparable");
+    }
     lockstep::LockstepOptions lockstep_options;
     lockstep_options.hash_log = o.hash_log;
     lockstep_options.hash_compare = o.hash_compare;
