@@ -16,8 +16,9 @@ namespace host::input {
 class RecordingInput final : public xapi::InputSource {
 public:
     // Creates (or empties) `file` and writes kScriptHeader. nullptr with err set when the file cannot be created.
+    // `preamble` (the lockstep header's two comment lines, spec M4b-D9, amendment A9) is written before kScriptHeader.
     static std::unique_ptr<RecordingInput> create(xapi::InputSource& inner, const std::filesystem::path& file,
-                                                  std::string& err);
+                                                  std::string& err, const std::string& preamble = {});
     ~RecordingInput() override;
     RecordingInput(const RecordingInput&) = delete;
     RecordingInput& operator=(const RecordingInput&) = delete;

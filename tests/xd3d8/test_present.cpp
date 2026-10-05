@@ -100,3 +100,20 @@ TEST_CASE("SetVerticalBlankCallback installs and removes the guest callback") {
     xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, &t);
     CHECK(g_game_vblanks == stopped);
 }
+
+namespace {
+std::vector<uint64_t> g_presented;
+void record_presented(uint64_t frame) {
+    g_presented.push_back(frame);
+}
+}  // namespace
+
+TEST_CASE("Swap reports each presented frame to the frame_presented hook (spec M4b-D8)") {
+    D3dFixture f;
+    xd3d8::set_services(xd3d8::Services{&f.frames, f.d3d_globals.data(), f.d3d_tables.data(), &record_presented});
+    g_presented.clear();
+    create_jsrf_device();
+    D3DDevice_Swap(0);
+    D3DDevice_Swap(0);
+    CHECK(g_presented == std::vector<uint64_t>{1, 2});
+}

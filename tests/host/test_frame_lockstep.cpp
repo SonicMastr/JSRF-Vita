@@ -1,0 +1,130 @@
+// The frame hook (spec M4b-D8, D11; plan ruling R8) over a fake guest: hash log, comparison, poke and dump.
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "lockstep/frame_lockstep.h"
+
+using namespace host::lockstep;
+
+namespace {
+
+struct FakeGuest {
+    std::vector<uint8_t> globals = std::vector<uint8_t>(kGameGlobalsEnd - kGameGlobalsBegin);
+    std::vector<std::string> lines;
+    unsigned stopped_with = 0;
+    std::string stop_line;
+    uint8_t* at(uint32_t address) { return &globals[address - kGameGlobalsBegin]; }
+    LockstepEnv env() {
+        LockstepEnv e;
+        e.bytes = [this](uint32_t address, uint32_t size) -> const uint8_t* {
+            return address >= kGameGlobalsBegin && address + size <= kGameGlobalsEnd ? at(address) : nullptr;
+        };
+        e.writable_dword = [this](uint32_t address) { return reinterpret_cast<uint32_t*>(at(address)); };
+        e.heap_runs = [] { return std::vector<xkrnl::MemoryRun>{}; };
+        e.log = [this](const std::string& line) { lines.push_back(line); };
+        e.stop = [this](unsigned code, const std::string& line) {
+            stopped_with = code;
+            stop_line = line;
+        };
+        return e;
+    }
+};
+
+std::string read_text(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    std::stringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+LockstepHeader header() {
+    LockstepHeader h;
+    h.xbe_sha1 = std::string(40, 'a');
+    h.arena_base = 0x10000000;
+    h.deterministic = true;
+    h.zcache_warm = true;
+    return h;
+}
+
+}  // namespace
+
+TEST_CASE("a run compared with its own hash log agrees, and a poke is caught at its frame, region and tick") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_frame_lockstep";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "dump");
+    std::string err;
+
+    // The reference run: three frames.
+    FakeGuest a;
+    LockstepOptions write_options;
+    write_options.hash_log = dir / "reference.txt";
+    std::unique_ptr<FrameLockstep> writer = FrameLockstep::create(write_options, header(), a.env(), err);
+    REQUIRE_MESSAGE(writer, err);
+    for (uint64_t n = 1; n <= 3; ++n) writer->on_frame(n);
+    writer.reset();
+    const std::string reference = read_text(dir / "reference.txt");
+    CHECK(reference.rfind("# jsrf-lockstep 1\n# xbe-sha1 ", 0) == 0);
+    CHECK(reference.find("\nframe 3 tick 0 game_globals=") != std::string::npos);
+
+    // The same memory agrees with it.
+    FakeGuest b;
+    LockstepOptions compare_options;
+    compare_options.hash_compare = dir / "reference.txt";
+    std::unique_ptr<FrameLockstep> same = FrameLockstep::create(compare_options, header(), b.env(), err);
+    REQUIRE_MESSAGE(same, err);
+    for (uint64_t n = 1; n <= 3; ++n) same->on_frame(n);
+    CHECK(b.stopped_with == 0);
+
+    // A poke at frame 2, dumped there too: the run stops at frame 2 in game_globals, after writing the dump.
+    FakeGuest c;
+    LockstepOptions poke_options = compare_options;
+    poke_options.pokes = {Poke{0x0022E58C, 0x12345678, 2}};
+    poke_options.dump_frame = 2;
+    poke_options.dump_dir = dir / "dump";
+    std::unique_ptr<FrameLockstep> poked = FrameLockstep::create(poke_options, header(), c.env(), err);
+    REQUIRE_MESSAGE(poked, err);
+    poked->on_frame(1);
+    CHECK(c.stopped_with == 0);
+    poked->on_frame(2);
+    CHECK(c.stopped_with == 3);
+    CHECK(c.stop_line == "lockstep: diverged at frame 2 (tick 0) in game_globals");
+    CHECK(std::find(c.lines.begin(), c.lines.end(), "lockstep: poked 0x0022E58C = 0x12345678 at frame 2") != c.lines.end());
+    // The dump holds the poked dword at its offset in game_globals.bin, and map.txt names the run.
+    const std::string globals = read_text(dir / "dump" / "game_globals.bin");
+    REQUIRE(globals.size() == kGameGlobalsEnd - kGameGlobalsBegin);
+    uint32_t poked_value = 0;
+    std::memcpy(&poked_value, globals.data() + (0x0022E58C - kGameGlobalsBegin), 4);
+    CHECK(poked_value == 0x12345678);
+    const std::string map = read_text(dir / "dump" / "map.txt");
+    // Built from the constants (pre-flight P4), so Task 8's widening of kGameGlobalsEnd does not break it.
+    char globals_line[96];
+    std::snprintf(globals_line, sizeof globals_line, "game_globals 0x00000000 0x%08X 0x%08X\n", kGameGlobalsBegin,
+                  kGameGlobalsEnd - kGameGlobalsBegin);
+    CHECK(map == std::string("# jsrf-lockstep-dump 1\n# frame 2 tick 0\n") + globals_line);
+    CHECK(std::filesystem::file_size(dir / "dump" / "heap.bin") == 0);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a reference with a different header is refused before the run starts (spec M4b-D9)") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_frame_lockstep_header";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    LockstepHeader cold = header();
+    cold.zcache_warm = false;
+    std::ofstream(dir / "reference.txt", std::ios::binary) << format_header(cold);
+    FakeGuest g;
+    LockstepOptions options;
+    options.hash_compare = dir / "reference.txt";
+    std::string err;
+    CHECK(FrameLockstep::create(options, header(), g.env(), err) == nullptr);
+    CHECK(err == "--hash-compare " + (dir / "reference.txt").string() + ": zcache: reference cold, this run warm");
+    std::filesystem::remove_all(dir);
+}

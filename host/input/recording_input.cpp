@@ -3,7 +3,7 @@
 namespace host::input {
 
 std::unique_ptr<RecordingInput> RecordingInput::create(xapi::InputSource& inner, const std::filesystem::path& file,
-                                                       std::string& err) {
+                                                       std::string& err, const std::string& preamble) {
     std::FILE* out = nullptr;
     // _wfopen_s: the host is Windows-only, and the path may hold characters outside the ANSI code page.
     if (_wfopen_s(&out, file.c_str(), L"wb") != 0 || !out) {
@@ -11,6 +11,7 @@ std::unique_ptr<RecordingInput> RecordingInput::create(xapi::InputSource& inner,
         return nullptr;
     }
     std::unique_ptr<RecordingInput> recorder(new RecordingInput(inner, out));
+    if (!preamble.empty()) std::fputs(preamble.c_str(), out);
     std::fputs((std::string(kScriptHeader) + "\n").c_str(), out);
     std::fflush(out);
     return recorder;

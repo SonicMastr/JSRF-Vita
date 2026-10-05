@@ -15,6 +15,7 @@ namespace host {
 //   0     the window was closed (log line `window closed`);
 //   0     --run-for elapsed (log line `run-for elapsed`);
 //   1     the renderer failed while running (`rhi: ...`);
+//   3     --hash-compare found a difference (`lockstep: diverged at frame <n> ...`);
 //   4     lockstep stopped: the token watchdog or a deadlock (deterministic mode).
 // `arena` is the guest arena range main() reserved first thing (spec M4b-D2), which becomes the kernel's address space.
 // `reservation_start`/`reservation_end` bound jsrf.exe's .text$00xbe array (see loader::check_layout).

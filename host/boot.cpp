@@ -20,8 +20,10 @@
 #include "input/script_input.h"
 #include "loader/xbe_header.h"
 #include "lockstep/cri_glue.h"
+#include "lockstep/frame_lockstep.h"
 #include "lockstep/game_patches.h"
 #include "lockstep/watchdog.h"
+#include "lockstep/zcache.h"
 #include "log.h"
 #include "patch/policy.h"
 #include "patch/redirect.h"
@@ -82,6 +84,13 @@ void kernel_log(xkrnl::LogLevel level, const char* message) {
 // The kernel's deadlock report (spec M4b-D5, amendment A11): it has logged `lockstep: deadlock ...` already.
 void on_lockstep_failed(const char*) {
     runtime::end_process(4, "lockstep: stopped (exit code 4)");
+}
+
+// The frame hook Swap calls (xd3d8::Services::frame_presented is a plain function pointer). Set before the guest
+// runs and never freed, like g_runtime.
+lockstep::FrameLockstep* g_frame_lockstep = nullptr;
+void on_frame_presented(uint64_t frame) {
+    g_frame_lockstep->on_frame(frame);
 }
 
 // The kernel takes UTF-8 paths (xplat's convention).
@@ -227,11 +236,39 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
 
+    // Lockstep (spec M4b-D8, D9, D11): the header every hash log and recording carries, and the frame hook.
+    lockstep::LockstepHeader lockstep_header;
+    lockstep_header.xbe_sha1 = lockstep::sha1_hex(rt.xbe_file());
+    lockstep_header.arena_base = uint32_t(uintptr_t(arena.base));
+    lockstep_header.deterministic = o.deterministic;
+    lockstep_header.zcache_warm = lockstep::zcache_warm(o.userdata);
+    if (o.deterministic && !lockstep_header.zcache_warm)
+        log::write(log::Level::Warn, "lockstep: cold Z: cache, this run is not comparable");
+    lockstep::LockstepOptions lockstep_options;
+    lockstep_options.hash_log = o.hash_log;
+    lockstep_options.hash_compare = o.hash_compare;
+    lockstep_options.pokes = o.pokes;
+    lockstep_options.dump_frame = o.dump_frame;
+    lockstep_options.dump_dir = o.dump_dir;
+    if (lockstep_options.any()) {
+        lockstep::LockstepEnv env;
+        // The XBE and the arena are mapped at their guest addresses (spec §6.1, M4b-D2): guest address = host pointer.
+        env.bytes = [](uint32_t address, uint32_t) { return reinterpret_cast<const uint8_t*>(uintptr_t(address)); };
+        env.writable_dword = [](uint32_t address) { return reinterpret_cast<uint32_t*>(uintptr_t(address)); };
+        env.heap_runs = [&rt] { return rt.kernel().committed_virtual_memory(); };
+        env.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
+        env.stop = [](unsigned code, const std::string& line) { runtime::end_process(code, line.c_str()); };
+        // Never freed: Swap calls it until the process ends.
+        g_frame_lockstep = lockstep::FrameLockstep::create(lockstep_options, lockstep_header, env, err).release();
+        if (!g_frame_lockstep) return fail(err);
+    }
+
     // Direct3D (spec M3a §4.3). Swap hands frames to the main thread's render loop through the runtime's queue.
     // The XBE is mapped at its original addresses (spec §6.1), so the D3D shadow globals and the default-state tables
     // (spec M3b-D7) are at their guest addresses.
     xd3d8::set_services(xd3d8::Services{&rt.frames(), reinterpret_cast<uint8_t*>(uintptr_t(xd3d8::kD3DGlobalsBase)),
-                                        reinterpret_cast<const uint8_t*>(uintptr_t(xd3d8::kD3DTablesBase))});
+                                        reinterpret_cast<const uint8_t*>(uintptr_t(xd3d8::kD3DTablesBase)),
+                                        g_frame_lockstep ? &on_frame_presented : nullptr});
     for (const xkrnl::XdkReplacement& r : xd3d8::replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
@@ -343,7 +380,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
     }
     std::unique_ptr<input::RecordingInput> recorder;
     if (!o.record.empty()) {
-        recorder = input::RecordingInput::create(*input_source, o.record, err);
+        recorder = input::RecordingInput::create(*input_source, o.record, err, lockstep::format_header(lockstep_header));
         if (!recorder) return fail("input: " + err);
         log::write(log::Level::Info, "input: recording to %s", o.record.string().c_str());
     }

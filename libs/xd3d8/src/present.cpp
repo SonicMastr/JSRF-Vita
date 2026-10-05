@@ -62,6 +62,7 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     rhi::FrameList frame = detail::finish_frame();
     ++d.frames_presented;   // the number frame() gave this frame's BeginFrame
     if (g_services.frames) g_services.frames->push(std::move(frame));
+    if (g_services.frame_presented) g_services.frame_presented(d.frames_presented);   // spec M4b-D8
     // M3b-D9: every 600th presented frame, the draws since the last line, then the counters restart.
     if (d.frames_presented % detail::kDrawStatsFrames == 0) {
         xkrnl::log(xkrnl::LogLevel::Info, "%s", detail::format_draw_stats(d.stats).c_str());

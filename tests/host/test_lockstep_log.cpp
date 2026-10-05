@@ -1,0 +1,129 @@
+// The lockstep header, the hash log, the comparer, --poke and the warm-cache check (spec M4b-D9, D11, §4.3; amendments
+// A8, A9; plan rulings R14, R15).
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "lockstep/hash_log.h"
+#include "lockstep/header.h"
+#include "lockstep/poke.h"
+#include "lockstep/zcache.h"
+
+using namespace host::lockstep;
+
+namespace {
+
+LockstepHeader sample_header() {
+    LockstepHeader h;
+    h.xbe_sha1 = "0123456789abcdef0123456789abcdef01234567";
+    h.arena_base = 0x10000000;
+    h.deterministic = true;
+    h.zcache_warm = true;
+    return h;
+}
+
+FrameRecord frame(uint64_t n, uint32_t tick, uint64_t globals, uint64_t object, uint64_t heap) {
+    return FrameRecord{n, tick, {{"game_globals", globals}, {"game_object", object}, {"heap", heap}}};
+}
+
+}  // namespace
+
+TEST_CASE("the header has spec §4.3's two lines and reads back (spec M4b-D9)") {
+    const std::string text = format_header(sample_header());
+    CHECK(text == "# jsrf-lockstep 1\n# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x10000000 mode "
+                  "deterministic epoch 2001-11-15T00:00:00Z zcache warm\n");
+    std::string err;
+    const std::optional<LockstepHeader> back =
+        parse_header("# jsrf-lockstep 1",
+                     "# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x10000000 mode deterministic "
+                     "epoch 2001-11-15T00:00:00Z zcache warm",
+                     err);
+    REQUIRE_MESSAGE(back, err);
+    CHECK_FALSE(header_difference(sample_header(), *back).has_value());
+    CHECK_FALSE(parse_header("# jsrf-lockstep 2", "# xbe-sha1 x", err));
+    CHECK(err == "line 1: expected '# jsrf-lockstep 1'");
+}
+
+TEST_CASE("header_difference names the first field that differs") {
+    LockstepHeader run = sample_header();
+    run.zcache_warm = false;
+    CHECK(header_difference(sample_header(), run) == std::optional<std::string>("zcache: reference warm, this run cold"));
+    run = sample_header();
+    run.arena_base = 0x20000000;
+    CHECK(header_difference(sample_header(), run) ==
+          std::optional<std::string>("arena: reference 0x10000000, this run 0x20000000"));
+    run = sample_header();
+    run.deterministic = false;
+    CHECK(header_difference(sample_header(), run) ==
+          std::optional<std::string>("mode: reference deterministic, this run normal"));
+}
+
+TEST_CASE("sha1_hex is SHA-1 in lower-case hex") {
+    const std::string abc = "abc";
+    CHECK(sha1_hex(std::vector<uint8_t>(abc.begin(), abc.end())) == "a9993e364706816aba3e25717850c26c9cd0d89d");
+}
+
+TEST_CASE("frame lines read back, and an incomplete last line is ignored (plan ruling R15)") {
+    const std::string line = format_frame(frame(1, 0, 0x0123456789abcdefull, 0x9ca066f1a4ab2eeaull, 2));
+    CHECK(line == "frame 1 tick 0 game_globals=0123456789abcdef game_object=9ca066f1a4ab2eea heap=0000000000000002\n");
+    const std::string text = format_header(sample_header()) + line + format_frame(frame(2, 1, 3, 4, 5)) + "frame 3 ti";
+    std::string err;
+    const std::optional<HashLog> log = parse_hash_log(text, err);
+    REQUIRE_MESSAGE(log, err);
+    REQUIRE(log->frames.size() == 2);
+    CHECK(log->frames[1].frame == 2);
+    CHECK(log->frames[1].tick == 1);
+    CHECK(log->frames[1].hashes[2].region == "heap");
+    CHECK(log->frames[1].hashes[2].hash == 5);
+    CHECK_FALSE(parse_hash_log(format_header(sample_header()) + "frame x\n" + line, err));
+    CHECK(err.rfind("line 3: ", 0) == 0);
+}
+
+TEST_CASE("the comparer reports the first differing frame with every differing region (spec §4.3)") {
+    HashComparer comparer({frame(1, 0, 1, 2, 3), frame(2, 1, 1, 2, 3), frame(3, 2, 1, 2, 3)});
+    CHECK_FALSE(comparer.check(frame(1, 0, 1, 2, 3)).divergence);
+    const HashComparer::Verdict v = comparer.check(frame(2, 1, 9, 2, 8));
+    CHECK(v.divergence == std::optional<std::string>("lockstep: diverged at frame 2 (tick 1) in game_globals, heap"));
+}
+
+TEST_CASE("past the reference's last frame nothing is compared, and that is said once (amendment A8)") {
+    HashComparer comparer({frame(1, 0, 1, 2, 3)});
+    HashComparer::Verdict v = comparer.check(frame(2, 1, 7, 7, 7));
+    CHECK_FALSE(v.divergence);
+    CHECK(v.note == std::optional<std::string>("lockstep: reference ends at frame 1; later frames are not compared"));
+    v = comparer.check(frame(3, 2, 7, 7, 7));
+    CHECK_FALSE(v.divergence);
+    CHECK_FALSE(v.note);
+}
+
+TEST_CASE("parse_poke reads <addr>=<dword>@<frame> and refuses what cannot be poked (spec M4b-D11)") {
+    std::string err;
+    const std::optional<Poke> p = parse_poke("0x0022E58C=0x12345678@3000", err);
+    REQUIRE_MESSAGE(p, err);
+    CHECK(p->address == 0x0022E58C);
+    CHECK(p->value == 0x12345678);
+    CHECK(p->frame == 3000);
+    CHECK_FALSE(parse_poke("0x0022E58D=0x1@5", err));    // not 4-byte aligned
+    CHECK(err == "--poke: the address must be 4-byte aligned and inside the mapped XBE (0x00011000-0x00289000)");
+    CHECK_FALSE(parse_poke("0x10000000=0x1@5", err));    // the arena, not the XBE
+    CHECK_FALSE(parse_poke("0x0022E58C=1@5", err));      // values are hex with 0x
+    CHECK(err == "--poke needs <address>=<dword>@<frame>, for example 0x0022E58C=0x12345678@3000");
+    CHECK_FALSE(parse_poke("0x0022E58C=0x1@0", err));    // frames count from 1
+}
+
+TEST_CASE("the Z: cache is warm when a cache partition holds the marker and no copy is half done (plan ruling R14)") {
+    const std::filesystem::path u = std::filesystem::temp_directory_path() / "jsrf_test_zcache";
+    std::filesystem::remove_all(u);
+    std::filesystem::create_directories(u / "cache" / "5");
+    CHECK_FALSE(zcache_warm(u));
+    const std::filesystem::path marker = u / "cache" / "5" / std::filesystem::path(kWarmCacheMarker);
+    std::filesystem::create_directories(marker.parent_path());
+    std::ofstream(marker) << "x";
+    CHECK(zcache_warm(u));
+    std::ofstream(u / "cache" / "5" / "Media" / "half.bin~") << "x";   // a copy in progress
+    CHECK_FALSE(zcache_warm(u));
+    std::filesystem::remove_all(u);
+}

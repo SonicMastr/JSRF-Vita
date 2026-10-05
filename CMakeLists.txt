@@ -71,3 +71,5 @@ add_subdirectory(tests)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME validate_symbols
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/validate_symbols.py ${CMAKE_SOURCE_DIR}/symbols)
+# tools/lockstep_diff.py (spec M4b §4.3): its unit tests, like the symbols validator a Python ctest.
+add_test(NAME lockstep_diff COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_lockstep_diff.py)

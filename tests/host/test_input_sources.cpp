@@ -161,3 +161,19 @@ TEST_CASE("LiveInput reads the keyboard through xplat") {
     xplat_input_shutdown();
     xplat_window_destroy(window);
 }
+
+TEST_CASE("a recording starts with the lockstep header when given one, and still parses as a script (amendment A9)") {
+    FakeInner inner;
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "jsrf_test_recording_preamble.txt";
+    std::string err;
+    std::unique_ptr<host::input::RecordingInput> recorder =
+        host::input::RecordingInput::create(inner, file, err, "# jsrf-lockstep 1\n# xbe-sha1 x\n");
+    REQUIRE_MESSAGE(recorder, err);
+    recorder->state(0, 0);
+    recorder.reset();
+    const std::string text = read_file_text(file);
+    CHECK(text.rfind("# jsrf-lockstep 1\n# xbe-sha1 x\n" + std::string(host::input::kScriptHeader) + "\n", 0) == 0);
+    std::optional<Script> script = host::input::parse_script(text, err);
+    CHECK_MESSAGE(script, err);
+    std::filesystem::remove(file);
+}
