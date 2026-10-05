@@ -3712,6 +3712,7 @@ address,size,name,section,origin
 0x00141DF0,95,FUN_00141df0,.text,game
 0x00141E50,24,FUN_00141e50,.text,game
 0x00141E70,24,FUN_00141e70,.text,game
+0x00141E90,11,FUN_00141e90,.text,game
 0x00141EA0,87,FUN_00141ea0,.text,game
 0x00141F00,7,FUN_00141f00,.text,game
 0x00141F40,74,FUN_00141f40,.text,game
