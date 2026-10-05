@@ -172,6 +172,15 @@ void warn_once(const char* function, uint32_t value, const char* what) {
 
 namespace {
 
+// Calls the XBE entry point, on the guest stack when the thread has a stack block (spec M4b-D13).
+void run_entry_point(ThreadContext& t) {
+    if (on_thread_stacks()) {
+        call_guest(reinterpret_cast<const void*>(t.host_entry), nullptr, 0);
+    } else {
+        t.host_entry();
+    }
+}
+
 // Host thread function of the entry thread: run the XBE entry, then count the thread as exited. The XBE entry
 // creates the main game thread and returns (spec §4), so the guest normally keeps running after this.
 int entry_thread_main(void* arg) {
@@ -184,7 +193,11 @@ int entry_thread_main(void* arg) {
         k.dispatcher.unlock();
     }
     log(LogLevel::Info, "calling XBE entry point 0x%08X", unsigned(reinterpret_cast<uintptr_t>(t->host_entry)));
-    t->host_entry();
+    if (t->owner->token && stack_switch_supported()) {
+        run_on_thread_stacks(*t, t->stack_bytes, &run_entry_point);   // spec M4b-D13
+    } else {
+        run_entry_point(*t);
+    }
     log(LogLevel::Info, "XBE entry point returned");
     finish_guest_thread(*t, 0);
     return 0;
@@ -238,8 +251,8 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
         k.dispatcher.unlock();
     }
     k.exit.guest_thread_starting();
-    xplat_thread* host_thread =
-        xplat_thread_create(&detail::entry_thread_main, t, std::max(stack_size, detail::kMinStack), "xbe entry");
+    t->stack_bytes = std::max(stack_size, detail::kMinStack);
+    xplat_thread* host_thread = xplat_thread_create(&detail::entry_thread_main, t, t->stack_bytes, "xbe entry");
     if (!host_thread) {
         k.exit.guest_thread_start_failed();
         if (k.token) {
@@ -311,6 +324,22 @@ std::optional<ExitReason> Kernel::wait_for_exit_for(uint64_t timeout_ns) {
     ExitReason reason;
     if (!state_->exit.wait_for(timeout_ns, reason)) return std::nullopt;
     return reason;
+}
+
+bool stack_switch_supported() {
+    return detail::stack_switch_supported();
+}
+
+bool write_guest_entry_stub(uint8_t* code, const void* target) {
+    return detail::write_guest_entry_stub(code, target);
+}
+
+bool on_guest_thread_stacks() {
+    return detail::on_thread_stacks();
+}
+
+uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count) {
+    return detail::call_guest(fn, args, count);
 }
 
 }  // namespace xkrnl

@@ -7,17 +7,15 @@
 //                 minus the game object's profiling dwords (the game object lives in the heap; pre-flight P3).
 // Excluded bytes are hashed as zeros. Never hashed: the low pool (host pointers), Mm* memory (D3D and DSOUND
 // resources) and stacks.
-// Spec M4b-D12: guest thread stacks are placed by the OS, differently on every run (M4b-R2), and game memory holds
-// pointers into them. Before hashing or dumping, every such pointer is replaced by its depth below the top of its stack
-// (normalize_stack_pointer), which is the same on every run of the same build.
+// Pointers into guest stacks need no special treatment: in deterministic mode every guest thread's stacks are arena
+// blocks at the same address on every run, and host code runs on its own stack, so it leaves nothing behind on the
+// guest's (spec M4b-D13, which replaced M4b-D12's normalisation).
 #include <xkrnl/kernel.h>
 
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
-
-#include "lockstep/hasher/stack_pointers.h"
 
 namespace host::lockstep {
 
@@ -36,15 +34,10 @@ struct GuestRange {
     uint32_t begin = 0;   // guest addresses [begin, end), hashed as zero
     uint32_t end = 0;
 };
-// Stack-pointer normalisation (spec M4b-D12): the rule, its window and band, and normalize_stack_pointer(s) are in
-// lockstep/hasher/stack_pointers.h (that library is optimised in every configuration, because the rule visits every dword of
-// the 16 MB heap each frame).
-
 struct Region {
     std::string name;
     std::vector<GuestRun> runs;
     std::vector<GuestRange> zeroed;          // sorted
-    bool normalize_stack_pointers = false;   // spec M4b-D12; frame_regions sets it on every region
 };
 
 // Where guest bytes are: the identity in jsrf.exe (the XBE and the arena are mapped at their guest addresses), buffers
@@ -56,7 +49,7 @@ uint32_t read_guest_dword(const GuestBytes& memory, uint32_t address);   // 0 if
 std::vector<Region> frame_regions(const GuestBytes& memory, const std::vector<xkrnl::MemoryRun>& heap);
 // Ruling R7: each run's address and size as two words, then its bytes with the zeroed ranges as zeros.
 uint64_t hash_region(const Region& region, const GuestBytes& memory);
-// One run's bytes as the hash sees them: stack pointers normalised, excluded ranges zero (the frame dump writes these).
+// One run's bytes as the hash sees them: excluded ranges zero (the frame dump writes these).
 std::vector<uint8_t> run_bytes(const Region& region, const GuestRun& run, const GuestBytes& memory);
 // The game tick of spec M4b-D8: *(*(0x0022FCE0) + 0x87E0), or 0 before the game object exists.
 uint32_t game_tick(const GuestBytes& memory);

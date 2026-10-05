@@ -18,7 +18,9 @@ struct KernelFixture {
     std::unique_ptr<xkrnl::Kernel> kernel;
 
     // deterministic: spec M4b-D3's mode (virtual clock, run token). Never paced: a test must not sleep for pacing.
-    explicit KernelFixture(xkrnl::HostHooks hooks = {}, bool deterministic = false) {
+    // guest_code_end: Config::guest_code_end (spec M4b-D13); with it above 0, every function below it counts as guest code,
+    // so the test's own functions run on the guest stack when called through call_guest.
+    explicit KernelFixture(xkrnl::HostHooks hooks = {}, bool deterministic = false, uint32_t guest_code_end = 0) {
         root = std::filesystem::temp_directory_path() / ("xkrnl_test_" + std::to_string(std::random_device{}()));
         std::filesystem::create_directories(root / "data");
         std::filesystem::create_directories(root / "userdata");
@@ -27,6 +29,8 @@ struct KernelFixture {
         config.userdata_dir = utf8(root / "userdata");
         config.deterministic = deterministic;
         config.paced = false;
+        config.guest_code_begin = 0;
+        config.guest_code_end = guest_code_end;
         kernel = std::make_unique<xkrnl::Kernel>(std::move(config), hooks);
         kernel->make_current();
     }

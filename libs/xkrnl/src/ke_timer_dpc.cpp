@@ -206,7 +206,14 @@ void TimerQueue::run_queued_dpcs(ThreadContext& self) {
     xplat_mutex_unlock(lock_);
     DpcCall call;
     while (remaining_in_round-- > 0 && take_next_dpc(call)) {
-        call.routine(call.dpc, call.context, call.argument1, call.argument2);
+        if (on_thread_stacks()) {
+            // Spec M4b-D13: a guest DPC routine runs on the guest stack (a host one, like xd3d8's vblank DPC, here).
+            const uint32_t args[4] = {uint32_t(uintptr_t(call.dpc)), uint32_t(uintptr_t(call.context)),
+                                      uint32_t(uintptr_t(call.argument1)), uint32_t(uintptr_t(call.argument2))};
+            call_guest(reinterpret_cast<const void*>(call.routine), args, 4);
+        } else {
+            call.routine(call.dpc, call.context, call.argument1, call.argument2);
+        }
     }
     lower_irql(self, old_irql);
 }

@@ -67,6 +67,17 @@ std::optional<uint64_t> virtual_deadline_ns(const KernelState& k, const LARGE_IN
     return now + ticks * 100;
 }
 
+// A user APC routine: XAPI passes NtUserIoApcDispatcher (a host function, reached through its thunk slot) or its own
+// routine. On a stack block (spec M4b-D13) call_guest decides by address where it runs.
+void run_user_apc(const UserApc& apc) {
+    if (on_thread_stacks()) {
+        const uint32_t args[3] = {uint32_t(uintptr_t(apc.context)), uint32_t(uintptr_t(apc.iosb)), 0};
+        call_guest(reinterpret_cast<const void*>(apc.routine), args, 3);
+    } else {
+        apc.routine(apc.context, apc.iosb, 0);
+    }
+}
+
 DISPATCHER_HEADER& always_signaled() {
     static DISPATCHER_HEADER header = [] {
         DISPATCHER_HEADER h{};
@@ -176,7 +187,7 @@ NTSTATUS Dispatcher::wait(ThreadContext& self, DISPATCHER_HEADER* const* objects
             std::vector<UserApc> apcs;
             apcs.swap(self.apcs);
             unlock();
-            for (const UserApc& apc : apcs) apc.routine(apc.context, apc.iosb, 0);   // guest code: never under the lock
+            for (const UserApc& apc : apcs) run_user_apc(apc);   // guest code: never under the lock
             return STATUS_USER_APC;
         }
         const uint64_t now = xplat_monotonic_ns();
@@ -211,7 +222,7 @@ NTSTATUS Dispatcher::wait_with_token(ThreadContext& self, DISPATCHER_HEADER* con
             std::vector<UserApc> apcs;
             apcs.swap(self.apcs);
             unlock();
-            for (const UserApc& apc : apcs) apc.routine(apc.context, apc.iosb, 0);   // guest code: never under the lock
+            for (const UserApc& apc : apcs) run_user_apc(apc);   // guest code: never under the lock
             return STATUS_USER_APC;
         }
         if (zero_delay) {

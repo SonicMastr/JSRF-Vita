@@ -132,12 +132,6 @@ bool check_run(const DeterministicRun& r, const char* mode_line, bool to_the_gar
     CHECK_RUN(r.code == expected_code, "exit code ", r.code, ", expected ", expected_code);
     CHECK_RUN(r.log_text.find(mode_line) != std::string::npos, "no `", mode_line, "` line");
     CHECK_RUN(r.log_text.find("lockstep: cold Z: cache") == std::string::npos, "the run saw a cold Z: cache");
-    // Spec M4b-D12 / risk M4b-R6: the stack-pointer normalisation only works for guest stacks the OS placed inside its window.
-    // A run with a stack outside it is not comparable with other runs (survey section 10.2 has a case: 0x34FA0000), so
-    // it is reported as such, instead of as a hash mismatch somewhere later. Running the test again places the stacks anew;
-    // the cure is the stack-move task (spec M4b-R6).
-    CHECK_RUN(r.log_text.find("is outside the window") == std::string::npos,
-              "a guest stack was placed outside the D12 window, so this run is not comparable (spec M4b-R6): ", r.log.string());
     for (const LogLine& l : r.lines) {
         CHECK_RUN(l.text.rfind("TRAP ", 0) != 0, "the game trapped: ", l.text);
         CHECK_RUN(l.text.find("CRASH") == std::string::npos, "the host reported a crash: ", l.text);
@@ -239,13 +233,10 @@ TEST_CASE("lockstep: deterministic runs agree to frame 4000, a recording replays
     CHECK_MESSAGE(ac.empty(), "runs A and C differ at ", ac);
     ok = ok && ab.empty() && ac.empty();
 
-    // Criterion 2: a run with --record F, and a run that plays the recording back (D). Both must reach the same hash
-    // log. D is checked against A (the pristine log: the replay must reproduce the game the script played). The
-    // recording run F itself is compared with D separately and only reported: in the recording run the host's
-    // RecordingInput code runs on the guest's stack and leaves a host code address (a return address inside
-    // ScriptInput::state) in one uninitialised heap dword at frame 2529, where the plain runs have a low-pool pointer
-    // (survey section 10.2; spec M4b-R6). The hash of the recording run is therefore not comparable with any other run
-    // until the guest stacks move into the arena; this report turns into a CHECK then.
+    // Criterion 2: a run with --record F, and a run that plays the recording back (D). Both must write run A's hash log:
+    // the replay reproduces the game the script played, and recording changes nothing the game can see. Before spec
+    // M4b-D13 the recording run differed at frame 2529, because RecordingInput ran on the guest's stack and left a host
+    // return address in an uninitialised heap dword (survey section 10.2); host code now runs on its own stack.
     const DeterministicRun f = deterministic_run(xbe, "jsrf_lockstep_record", script + L" --record " + quote_path(recording));
     ok = check_run(f, "lockstep: deterministic mode, unpaced", true) && ok;
     const std::string recorded = read_all(recording);
@@ -256,9 +247,9 @@ TEST_CASE("lockstep: deterministic runs agree to frame 4000, a recording replays
     const std::string ad = first_mismatch(log_a, log_d);
     CHECK_MESSAGE(ad.empty(), "the replay differs from run A at ", ad);
     ok = ok && ad.empty();
-    const std::string fd = first_mismatch(read_hash_log(f.hashes), log_d);
-    if (!fd.empty())
-        WARN_MESSAGE(false, "the recording run and its replay differ at ", fd, " (survey section 10.2, spec M4b-R6)");
+    const std::string af = first_mismatch(log_a, read_hash_log(f.hashes));
+    CHECK_MESSAGE(af.empty(), "the recording run differs from run A at ", af);
+    ok = ok && af.empty();
 
     // Criterion 3: compared with A, with RNG1's seed poked at frame 3000 (and that frame dumped).
     char poke[64];

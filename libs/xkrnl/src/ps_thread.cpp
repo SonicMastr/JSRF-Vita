@@ -45,19 +45,45 @@ void pass_start_gate(ThreadContext& t) {
     if (apply) xplat_thread_set_priority(host_priority(increment));
 }
 
+// Runs the thread's routine: SystemRoutine(StartRoutine, StartContext), or StartRoutine(StartContext). On a stack
+// block (spec M4b-D13) the routine runs on the guest stack through call_guest.
+void run_start_routine(ThreadContext& t) {
+    if (on_thread_stacks()) {
+        if (t.system_routine) {
+            const uint32_t args[2] = {uint32_t(uintptr_t(t.start_routine)), uint32_t(uintptr_t(t.start_context))};
+            call_guest(reinterpret_cast<const void*>(t.system_routine), args, 2);
+        } else {
+            const uint32_t args[1] = {uint32_t(uintptr_t(t.start_context))};
+            call_guest(reinterpret_cast<const void*>(t.start_routine), args, 1);
+        }
+    } else if (t.system_routine) {
+        t.system_routine(t.start_routine, t.start_context);   // XAPI's 0x00147EBB never returns from here
+    } else {
+        t.start_routine(t.start_context);
+    }
+}
+
 // Host thread function of every thread PsCreateSystemThreadEx makes.
 int guest_thread_main(void* arg) {
     auto* t = static_cast<ThreadContext*>(arg);
     bind_current_thread(*t);
     record_current_stack(t->owner->stack_ranges, t->unique_id);   // spec M4b-D12
     pass_start_gate(*t);
-    if (t->system_routine) {
-        t->system_routine(t->start_routine, t->start_context);   // XAPI's 0x00147EBB never returns from here
+    if (t->owner->token && stack_switch_supported()) {
+        // Spec M4b-D13: the stack block is allocated here, after the start gate, while this thread holds the token.
+        run_on_thread_stacks(*t, t->stack_bytes, &run_start_routine);
     } else {
-        t->start_routine(t->start_context);
+        run_start_routine(*t);
     }
     finish_guest_thread(*t, STATUS_SUCCESS);
     return 0;
+}
+
+// PsTerminateSystemThread's last step, on the thread's own OS stack (spec M4b-D13: the stack block is released
+// inside finish_guest_thread, so the thread must not be standing on it).
+[[noreturn]] void exit_off_thread_stacks(ThreadContext& t) {
+    finish_guest_thread(t, t.exit_status);
+    xplat_thread_exit(0);
 }
 
 // Looks up the context behind a thread object body and runs `use(context)` with it, or `use(nullptr)` once the
@@ -99,6 +125,7 @@ void finish_guest_thread(ThreadContext& t, NTSTATUS exit_status) {
     if (hands_on_token) k.token->exit_choose_locked(t);
     k.dispatcher.unlock();
     unbind_current_thread();
+    release_thread_stacks(t);   // spec M4b-D13: arena memory, freed before the hand-on like the pool blocks (P1)
     k.threads.destroy(&t);
     if (hands_on_token) {
         k.dispatcher.lock();
@@ -146,8 +173,8 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtens
                 unsigned(reinterpret_cast<uintptr_t>(StartRoutine)), unsigned(reinterpret_cast<uintptr_t>(SystemRoutine)),
                 CreateSuspended ? ", suspended" : "");
     k.exit.guest_thread_starting();
-    xplat_thread* host_thread = xplat_thread_create(&detail::guest_thread_main, t,
-                                                    std::max(KernelStackSize, detail::kMinStack), "xbox thread");
+    t->stack_bytes = std::max(KernelStackSize, detail::kMinStack);
+    xplat_thread* host_thread = xplat_thread_create(&detail::guest_thread_main, t, t->stack_bytes, "xbox thread");
     if (!host_thread) {
         detail::log(LogLevel::Error, "thread %u could not be started (host thread creation failed)", id);
         k.exit.guest_thread_start_failed();
@@ -172,6 +199,10 @@ void XBOXAPI PsTerminateSystemThread(NTSTATUS ExitStatus) {
     if (!t || t->adopted) {
         std::fprintf(stderr, "xkrnl: PsTerminateSystemThread on a thread the kernel did not start\n");
         std::abort();
+    }
+    if (detail::on_thread_stacks()) {
+        t->exit_status = ExitStatus;
+        detail::leave_thread_stacks(*t, &detail::exit_off_thread_stacks);
     }
     detail::finish_guest_thread(*t, ExitStatus);
     xplat_thread_exit(0);

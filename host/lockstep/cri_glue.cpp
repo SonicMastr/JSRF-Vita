@@ -93,6 +93,45 @@ const std::vector<GameReplacement>& deterministic_game_replacements() {
     return table;
 }
 
+namespace {
+
+// The glue calls these XAPI functions, which run natively in the mapped XBE. They are guest code, so in deterministic
+// mode they run on the guest stack (spec M4b-D13); call_guest handles their stdcall and cdecl conventions alike.
+uint32_t call_xbe(uint32_t address, const uint32_t* args, uint32_t count) {
+    return xkrnl::call_guest(reinterpret_cast<const void*>(uintptr_t(address)), args, count);
+}
+
+int32_t XBOXAPI guest_get_thread_priority(void* thread) {
+    if (!xkrnl::on_guest_thread_stacks())
+        return reinterpret_cast<int32_t(XBOXAPI*)(void*)>(uintptr_t(kGetThreadPriority))(thread);
+    const uint32_t args[1] = {uint32_t(uintptr_t(thread))};
+    return int32_t(call_xbe(kGetThreadPriority, args, 1));
+}
+
+int32_t XBOXAPI guest_set_thread_priority(void* thread, int32_t priority) {
+    if (!xkrnl::on_guest_thread_stacks())
+        return reinterpret_cast<int32_t(XBOXAPI*)(void*, int32_t)>(uintptr_t(kSetThreadPriority))(thread, priority);
+    const uint32_t args[2] = {uint32_t(uintptr_t(thread)), uint32_t(priority)};
+    return int32_t(call_xbe(kSetThreadPriority, args, 2));
+}
+
+uint32_t XBOXAPI guest_resume_thread(void* thread) {
+    if (!xkrnl::on_guest_thread_stacks())
+        return reinterpret_cast<uint32_t(XBOXAPI*)(void*)>(uintptr_t(kResumeThread))(thread);
+    const uint32_t args[1] = {uint32_t(uintptr_t(thread))};
+    return call_xbe(kResumeThread, args, 1);
+}
+
+void XCDECL guest_report_error(uint32_t code) {
+    if (!xkrnl::on_guest_thread_stacks()) {
+        reinterpret_cast<void(XCDECL*)(uint32_t)>(uintptr_t(kCriReportError))(code);
+        return;
+    }
+    call_xbe(kCriReportError, &code, 1);
+}
+
+}  // namespace
+
 std::optional<CriGlueServices> jsrf_cri_glue_services(const symbols::SymbolDb& symbols, std::string& err) {
     // The three XAPI functions run natively in the mapped XBE; their xdk.csv rows must be where survey §9.2 found them.
     const struct { uint32_t address; const char* name; } expected[] = {
@@ -107,10 +146,10 @@ std::optional<CriGlueServices> jsrf_cri_glue_services(const symbols::SymbolDb& s
         }
     }
     CriGlueServices s;
-    s.get_thread_priority = reinterpret_cast<int32_t(XBOXAPI*)(void*)>(uintptr_t(kGetThreadPriority));
-    s.set_thread_priority = reinterpret_cast<int32_t(XBOXAPI*)(void*, int32_t)>(uintptr_t(kSetThreadPriority));
-    s.resume_thread = reinterpret_cast<uint32_t(XBOXAPI*)(void*)>(uintptr_t(kResumeThread));
-    s.report_error = reinterpret_cast<void(XCDECL*)(uint32_t)>(uintptr_t(kCriReportError));
+    s.get_thread_priority = &guest_get_thread_priority;
+    s.set_thread_priority = &guest_set_thread_priority;
+    s.resume_thread = &guest_resume_thread;
+    s.report_error = &guest_report_error;
     s.wait_for_next_field = &xd3d8::D3DDevice_BlockUntilVerticalBlank;
     s.delay_100ns = [](int64_t relative) {
         xkrnl::LARGE_INTEGER interval;

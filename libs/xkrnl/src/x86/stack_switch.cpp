@@ -1,0 +1,381 @@
+// The x86 Windows half of the guest/host stack separation (spec M4b-D13; the design is in ../stack_switch.h).
+// This file includes <windows.h> for the TEB and TLS, so it lives under src/x86/ and never meets status.h,
+// mm_constants.h or io_constants.h.
+#include <windows.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <optional>
+
+#include "kernel_state.h"
+#include "stack_switch.h"
+
+namespace xkrnl::detail {
+namespace {
+
+// The TLS slot that holds the calling thread's StackSwitchState* (null: not switching). guest_entry_common reads it
+// as fs:[0xE10 + 4 * index] (TEB.TlsSlots), so the index must be one of the 64 inline slots.
+DWORD g_tls_index = TLS_OUT_OF_INDEXES;
+
+}  // namespace
+}  // namespace xkrnl::detail
+
+// Read by the assembly below (a C name keeps the inline assembler's lookup simple). 0 until the slot exists.
+extern "C" uint32_t g_xkrnl_switch_tls_offset = 0;
+
+namespace xkrnl::detail {
+namespace {
+
+bool make_tls_slot() {
+    static const bool ok = [] {
+        const DWORD index = TlsAlloc();
+        if (index == TLS_OUT_OF_INDEXES || index >= 64) return false;   // past TlsSlots: the expansion array
+        g_tls_index = index;
+        g_xkrnl_switch_tls_offset = 0xE10 + 4 * index;   // TEB.TlsSlots (x86)
+        return true;
+    }();
+    return ok;
+}
+
+// The guest->host entry. The stub left [ESP] = the target, [ESP+4] = the guest's return address, [ESP+8] = the first
+// argument dword. Calling conventions differ (stdcall, cdecl, fastcall, thiscall, and the XDK's register thunks), so
+// this routine keeps every argument register as it was and lets the callee's own RET n decide how many argument
+// bytes are popped.
+//
+//   1. Save EBP, ESI, EDI, EAX, ECX, EDX on the guest stack (the save area; ESI points at it from here on).
+//   2. If this thread does not switch (no state), or ESP is already on the host stack (a host->guest call that did
+//      not go through call_guest), undo step 1 and RET into the target: a plain jump with the caller's stack.
+//   3. Build a frame on the host stack: kArgDwords argument dwords copied from the guest stack, then the save-area
+//      pointer, the old host_sp and guest_sp, and the state pointer. host_sp/guest_sp move below the frames in use,
+//      so nested entries and call_guest calls stack up below them.
+//   4. Restore EAX, ECX, EDX (register arguments) and CALL the target with ESP at the copied arguments.
+//   5. ESP - (frame base) is what the callee popped. Put host_sp/guest_sp back, move the guest's return address up by
+//      that much (where a direct RET n would have left ESP), restore EDI, EBP, ESI and RET on the guest stack.
+//      EAX and EDX (the result, EDX:EAX for 64-bit results) and the FPU stack are left as the callee set them.
+//
+// Frame layout from its base (= the callee's ESP on entry minus the return address):
+//   +0      kArgDwords copied argument dwords
+//   +128    guest save-area pointer
+//   +132    old host_sp
+//   +136    old guest_sp
+//   +140    StackSwitchState*
+// 144 bytes, a multiple of 16, so the callee's stack keeps the 16-byte alignment host_sp has.
+constexpr uint32_t kArgDwords = 32;   // more than any kernel or XDK function the game calls takes
+static_assert(kArgDwords * 4 + 16 == 144, "the assembly below hard-codes the frame layout");
+
+}  // namespace
+}  // namespace xkrnl::detail
+
+extern "C" __declspec(naked) void xkrnl_guest_entry_common() {
+    __asm {
+        push ebp
+        push esi
+        push edi
+        push eax
+        push ecx
+        push edx
+        mov esi, esp                     ; save area: edx ecx eax edi esi ebp | target | ret | args
+        mov eax, g_xkrnl_switch_tls_offset
+        test eax, eax
+        jz direct
+        mov eax, fs:[eax]                ; StackSwitchState* of this thread, or 0
+        test eax, eax
+        jz direct
+        cmp esi, [eax+8]                 ; already on the host stack?
+        jb on_guest_stack
+        cmp esi, [eax+12]
+        jb direct
+    on_guest_stack:
+        mov edi, [eax]                   ; host_sp
+        sub edi, 144                     ; the frame's base
+        mov [edi+128], esi
+        mov ecx, [eax]
+        mov [edi+132], ecx
+        mov ecx, [eax+4]
+        mov [edi+136], ecx
+        mov [edi+140], eax
+        mov [eax], edi                   ; nested entries go below this frame
+        mov [eax+4], esi                 ; nested call_guest calls go below the save area
+        lea esi, [esi+32]                ; the first argument dword
+        mov ecx, 32
+        cld
+        rep movsd                        ; edi -> frame+128, esi -> save+32+128
+        sub edi, 128
+        sub esi, 160
+        mov esp, edi                     ; on the host stack
+        mov edx, [esi]
+        mov ecx, [esi+4]
+        mov eax, [esi+8]
+        call dword ptr [esi+24]
+        ; back: ESI and EDI survived (callee-saved), EAX/EDX hold the result
+        mov ecx, esp
+        sub ecx, edi                     ; bytes the callee popped
+        push eax
+        push edx
+        mov eax, [edi+140]
+        mov edx, [edi+132]
+        mov [eax], edx                   ; host_sp back
+        mov edx, [edi+136]
+        mov [eax+4], edx                 ; guest_sp back
+        pop edx
+        pop eax
+        lea ecx, [esi+ecx+28]            ; where the return address goes so that RET leaves ESP as RET n would
+        mov ebp, [esi+28]
+        mov [ecx], ebp
+        mov edi, [esi+12]
+        mov ebp, [esi+20]
+        mov esp, ecx
+        mov esi, [esi+16]
+        ret
+    direct:
+        pop edx
+        pop ecx
+        pop eax
+        pop edi
+        pop esi
+        pop ebp
+        ret                              ; pops the target: a jump to it with the guest's own stack
+    }
+}
+
+// call_guest's switch: runs fn(args...) with ESP at `guest_sp` (below the guest frames in use), and records the host
+// ESP in host_sp first, so a guest->host entry made by fn continues below this function's frame. EBP is callee-saved
+// in every convention the guest uses, so it carries the host frame across the call, and ESP is reset from it
+// afterwards: that makes the routine right for stdcall and cdecl callees alike.
+// Naked: the parameters are read through EBP, so they have no names (an unused name would warn).
+extern "C" __declspec(naked) uint32_t __cdecl xkrnl_call_on_guest_stack(xkrnl::detail::StackSwitchState* /*s*/,
+                                                                         const void* /*fn*/, const uint32_t* /*args*/,
+                                                                         uint32_t /*count*/) {
+    __asm {
+        push ebp
+        mov ebp, esp
+        push ebx
+        push esi
+        push edi
+        mov ebx, [ebp+8]                 ; state
+        push dword ptr [ebx]             ; old host_sp   at ebp-16
+        push dword ptr [ebx+4]           ; old guest_sp  at ebp-20
+        mov eax, esp
+        sub eax, 64
+        and eax, 0FFFFFFF0h
+        mov [ebx], eax                   ; guest->host entries made by fn go below this frame
+        mov edi, [ebx+4]                 ; guest_sp
+        mov ecx, [ebp+20]                ; count
+        mov esi, [ebp+16]                ; args
+        mov esp, edi                     ; on the guest stack
+    push_args:
+        test ecx, ecx
+        jz call_fn
+        dec ecx
+        push dword ptr [esi+ecx*4]
+        jmp push_args
+    call_fn:
+        call dword ptr [ebp+12]
+        lea esp, [ebp-20]                ; back on the host stack, whatever the callee popped
+        pop dword ptr [ebx+4]            ; guest_sp back
+        pop dword ptr [ebx]              ; host_sp back
+        pop edi
+        pop esi
+        pop ebx
+        pop ebp
+        ret
+    }
+}
+
+// Same shape on the current stack (no state to update), for guest calls made off a stack block.
+extern "C" __declspec(naked) uint32_t __cdecl xkrnl_call_on_current_stack(const void* /*fn*/,
+                                                                          const uint32_t* /*args*/,
+                                                                          uint32_t /*count*/) {
+    __asm {
+        push ebp
+        mov ebp, esp
+        push esi
+        mov ecx, [ebp+16]
+        mov esi, [ebp+12]
+    push_args:
+        test ecx, ecx
+        jz call_fn
+        dec ecx
+        push dword ptr [esi+ecx*4]
+        jmp push_args
+    call_fn:
+        call dword ptr [ebp+8]
+        lea esp, [ebp-4]
+        pop esi
+        pop ebp
+        ret
+    }
+}
+
+// The caller's ESP (just above this function's return address).
+extern "C" __declspec(naked) uint32_t __cdecl xkrnl_caller_esp() {
+    __asm {
+        lea eax, [esp+4]
+        ret
+    }
+}
+
+// Calls fn(arg) with ESP = new_sp, then comes back to the caller's stack. The old EBP (which locates the caller's
+// frame) is kept on the new stack.
+extern "C" __declspec(naked) void __cdecl xkrnl_call_on_stack(uint32_t /*new_sp*/, void(__cdecl* /*fn*/)(void*),
+                                                               void* /*arg*/) {
+    __asm {
+        push ebp
+        mov ebp, esp
+        mov eax, [ebp+8]
+        mov ecx, [ebp+12]
+        mov edx, [ebp+16]
+        mov esp, eax
+        push ebp
+        push edx
+        call ecx
+        add esp, 4
+        pop ebp
+        mov esp, ebp
+        pop ebp
+        ret
+    }
+}
+
+namespace xkrnl::detail {
+namespace {
+
+NT_TIB* tib() {
+    return reinterpret_cast<NT_TIB*>(NtCurrentTeb());
+}
+
+// The OS's last SEH record (Next = -1): its handler is the one SEHOP expects every chain to end in.
+EXCEPTION_REGISTRATION_RECORD* final_seh_record() {
+    auto* r = tib()->ExceptionList;
+    while (r && r != reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(-1)) &&
+           r->Next != reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(-1))) {
+        r = r->Next;
+    }
+    return r;
+}
+
+struct BodyCall {
+    ThreadContext* t;
+    void (*body)(ThreadContext&);
+};
+
+// What the OS's own thread start does with an exception nobody handled: give the process's unhandled-exception
+// filter (the host's crash filter, spec §6.5) its turn, then end the process with the exception code.
+int top_level_filter(EXCEPTION_POINTERS* info) {
+    const LONG verdict = UnhandledExceptionFilter(info);
+    if (verdict == EXCEPTION_CONTINUE_EXECUTION) return EXCEPTION_CONTINUE_EXECUTION;
+    TerminateProcess(GetCurrentProcess(), info->ExceptionRecord->ExceptionCode);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void __cdecl guarded_body(void* arg) {
+    auto* call = static_cast<BodyCall*>(arg);
+    __try {
+        call->body(*call->t);
+    } __except (top_level_filter(GetExceptionInformation())) {
+    }
+}
+
+void enter_block_teb(ThreadStacks& s, EXCEPTION_REGISTRATION_RECORD* terminal) {
+    NT_TIB* t = tib();
+    s.saved_exception_list = uint32_t(uintptr_t(t->ExceptionList));
+    s.saved_stack_base = uint32_t(uintptr_t(t->StackBase));
+    s.saved_stack_limit = uint32_t(uintptr_t(t->StackLimit));
+    t->StackLimit = reinterpret_cast<void*>(s.sw.host_low);
+    t->StackBase = reinterpret_cast<void*>(s.block + s.block_size);
+    t->ExceptionList = terminal;
+}
+
+void leave_block_teb(const ThreadStacks& s) {
+    NT_TIB* t = tib();
+    t->ExceptionList = reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(s.saved_exception_list));
+    t->StackBase = reinterpret_cast<void*>(uintptr_t(s.saved_stack_base));
+    t->StackLimit = reinterpret_cast<void*>(uintptr_t(s.saved_stack_limit));
+}
+
+}  // namespace
+
+bool stack_switch_supported() {
+    return make_tls_slot();
+}
+
+const void* guest_entry_common_address() {
+    return stack_switch_supported() ? reinterpret_cast<const void*>(&xkrnl_guest_entry_common) : nullptr;
+}
+
+bool write_guest_entry_stub(uint8_t* code, const void* target) {
+    if (!stack_switch_supported()) return false;
+    // 68 imm32: PUSH target. E9 rel32: JMP xkrnl_guest_entry_common (relative to the end of the 10 bytes).
+    const uint32_t imm = uint32_t(uintptr_t(target));
+    const int32_t rel = int32_t(uintptr_t(&xkrnl_guest_entry_common) - (uintptr_t(code) + kGuestEntryStubBytes));
+    code[0] = 0x68;
+    std::memcpy(code + 1, &imm, 4);
+    code[5] = 0xE9;
+    std::memcpy(code + 6, &rel, 4);
+    return true;
+}
+
+void run_on_thread_stacks(ThreadContext& t, uint32_t guest_stack_bytes, void (*body)(ThreadContext&)) {
+    KernelState& k = *t.owner;
+    ThreadStacks& s = t.stacks;
+    const size_t granule = 0x10000;
+    const size_t guest = (size_t(guest_stack_bytes) + granule - 1) / granule * granule;
+    const size_t total = kStackGuardBytes + kHostStackBytes + guest;
+    const std::optional<uintptr_t> base = k.arena.reserve(total, granule, ArenaKind::Stack, XPLAT_VM_READ | XPLAT_VM_WRITE);
+    if (!base || !k.arena.commit(*base + kStackGuardBytes, total - kStackGuardBytes, XPLAT_VM_READ | XPLAT_VM_WRITE,
+                                 ArenaKind::Stack)) {
+        std::fprintf(stderr, "xkrnl: cannot allocate a %zu-byte stack block for thread %u\n", total, t.unique_id);
+        std::abort();
+    }
+    s.block = *base;
+    s.block_size = total;
+    s.sw.host_low = uint32_t(*base + kStackGuardBytes);
+    s.sw.host_high = uint32_t(s.sw.host_low + kHostStackBytes);
+    s.sw.guest_sp = uint32_t(*base + total - kGuestStackTopGap);
+    // The block's first SEH record sits at the top of the host stack: Next = -1 and the OS's final handler, so the
+    // chain inside the block ends the way SEHOP requires.
+    auto* terminal = reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(s.sw.host_high - 16));
+    const EXCEPTION_REGISTRATION_RECORD* os_final = final_seh_record();
+    terminal->Next = reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(-1));
+    terminal->Handler = os_final ? os_final->Handler : nullptr;
+    s.sw.host_sp = s.sw.host_high - 64;   // below the terminal record, 16-byte aligned
+    // Below this function's frame on the OS stack. leave_thread_stacks() never returns, so what it overwrites below
+    // here (this frame's callees) is dead by then; the frames above, and their SEH records, stay intact.
+    s.os_sp = (xkrnl_caller_esp() - 128) & ~0xFu;
+    BodyCall call{&t, body};
+    enter_block_teb(s, terminal);
+    TlsSetValue(g_tls_index, &s.sw);
+    xkrnl_call_on_stack(s.sw.host_sp, &guarded_body, &call);
+    TlsSetValue(g_tls_index, nullptr);
+    leave_block_teb(s);
+}
+
+[[noreturn]] void leave_thread_stacks(ThreadContext& t, void (*exit)(ThreadContext&)) {
+    TlsSetValue(g_tls_index, nullptr);
+    leave_block_teb(t.stacks);
+    xkrnl_call_on_stack(t.stacks.os_sp, reinterpret_cast<void(__cdecl*)(void*)>(exit), &t);
+    std::fprintf(stderr, "xkrnl: a thread's exit routine returned\n");
+    std::abort();
+}
+
+void release_thread_stacks(ThreadContext& t) {
+    if (!t.stacks.block) return;
+    t.owner->arena.release(t.stacks.block, ArenaKind::Stack);
+    t.stacks.block = 0;
+}
+
+bool on_thread_stacks() {
+    return g_tls_index != TLS_OUT_OF_INDEXES && TlsGetValue(g_tls_index) != nullptr;
+}
+
+uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count) {
+    auto* sw = g_tls_index != TLS_OUT_OF_INDEXES ? static_cast<StackSwitchState*>(TlsGetValue(g_tls_index)) : nullptr;
+    const Config& c = state().config;
+    const uintptr_t a = uintptr_t(fn);
+    const bool guest_code = a >= c.guest_code_begin && a < c.guest_code_end;
+    if (sw && guest_code) return xkrnl_call_on_guest_stack(sw, fn, args, count);
+    return xkrnl_call_on_current_stack(fn, args, count);
+}
+
+}  // namespace xkrnl::detail

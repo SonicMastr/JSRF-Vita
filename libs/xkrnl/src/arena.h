@@ -25,7 +25,9 @@ namespace xkrnl::detail {
 
 // Who owns a block. Only Virtual blocks can be freed or decommitted through NtFreeVirtualMemory, and only they are
 // hashed (spec M4b-D8 "heap"); Mm blocks are MmAllocate*/MmFree* memory; the one Pool block is the low pool.
-enum class ArenaKind : uint8_t { Virtual, Mm, Pool };
+// Virtual: NtAllocateVirtualMemory. Mm: MmAllocateContiguousMemory[Ex] / MmAllocateSystemMemory. Pool: the low pool.
+// Stack: a guest thread's stack block in deterministic mode (spec M4b-D13), never visible to Nt*/Mm* calls.
+enum class ArenaKind : uint8_t { Virtual, Mm, Pool, Stack };
 
 struct ArenaRun {
     uintptr_t base = 0;

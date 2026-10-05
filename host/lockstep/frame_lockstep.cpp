@@ -42,23 +42,6 @@ std::unique_ptr<FrameLockstep> FrameLockstep::create(const LockstepOptions& opti
     return lockstep;
 }
 
-// Spec M4b-D12: pointers into a stack are only normalised when its top lies in the window (and the band below it is
-// inside the window too). The OS has put every stack there in every run seen, but it does not promise to; a stack
-// elsewhere would leave its pointers raw and make this run differ from one whose stacks are in the window. Said once
-// per thread, with the range, so the cause is in the log.
-void FrameLockstep::warn_about_stacks_outside_window(const std::vector<xkrnl::StackRange>& stacks) {
-    for (const xkrnl::StackRange& stack : stacks) {
-        if (!checked_stack_threads_.insert(stack.id).second) continue;
-        if (stack.high >= kStackWindowLow + kStackBand && stack.high <= kStackWindowHigh) continue;
-        char line[200];
-        std::snprintf(line, sizeof line,
-                      "lockstep: the stack of thread %u (0x%08X-0x%08X) is outside the window 0x%08X-0x%08X; pointers into "
-                      "it are not normalised, so this run may not compare with one whose stacks are inside",
-                      stack.id, stack.low, stack.high, kStackWindowLow, kStackWindowHigh);
-        env_.log(line);
-    }
-}
-
 void FrameLockstep::on_frame(uint64_t frame) {
     // Ruling R8: pokes, hashes, the log line, the dump, then the comparison.
     for (const Poke& p : options_.pokes) {
@@ -70,7 +53,6 @@ void FrameLockstep::on_frame(uint64_t frame) {
         env_.log(line);
     }
     const std::vector<xkrnl::StackRange> stacks = env_.stack_ranges ? env_.stack_ranges() : std::vector<xkrnl::StackRange>{};
-    warn_about_stacks_outside_window(stacks);
     const std::vector<Region> regions = frame_regions(env_.bytes, env_.heap_runs());
     FrameRecord record;
     record.frame = frame;

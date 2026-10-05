@@ -1,0 +1,42 @@
+// Builds other than 32-bit Windows have no guest code to run, so stacks are never switched (spec M4b-D13).
+#include <cstdio>
+#include <cstdlib>
+
+#include "kernel_state.h"
+#include "stack_switch.h"
+
+namespace xkrnl::detail {
+
+bool stack_switch_supported() {
+    return false;
+}
+
+const void* guest_entry_common_address() {
+    return nullptr;
+}
+
+bool write_guest_entry_stub(uint8_t*, const void*) {
+    return false;
+}
+
+void run_on_thread_stacks(ThreadContext& t, uint32_t, void (*body)(ThreadContext&)) {
+    body(t);
+}
+
+[[noreturn]] void leave_thread_stacks(ThreadContext&, void (*)(ThreadContext&)) {
+    std::fprintf(stderr, "xkrnl: leave_thread_stacks without stack switching\n");
+    std::abort();
+}
+
+void release_thread_stacks(ThreadContext&) {}
+
+bool on_thread_stacks() {
+    return false;
+}
+
+uint32_t call_guest(const void*, const uint32_t*, uint32_t) {
+    std::fprintf(stderr, "xkrnl: call_guest without stack switching\n");
+    std::abort();
+}
+
+}  // namespace xkrnl::detail

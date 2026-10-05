@@ -20,14 +20,12 @@ std::vector<ZeroedRange> zeroed_in(const Region& region, const GuestRun& run) {
     return out;
 }
 
-// Copies the run's bytes into `out` with the stack pointers normalised (spec M4b-D12); the zeroed ranges are not applied
-// here. The hash and the dump both start from this, so they see the same bytes. Unreadable memory comes out as zeros.
-void copy_normalized(const Region& region, const GuestRun& run, const GuestBytes& memory, std::vector<uint8_t>& out) {
-    out.resize(run.size);   // keeps the capacity of an earlier, larger run; every byte is overwritten below
+// Copies the run's bytes into `out`; unreadable memory comes out as zeros.
+void copy_bytes(const GuestRun& run, const GuestBytes& memory, std::vector<uint8_t>& out) {
+    out.resize(run.size);
     const uint8_t* bytes = memory(run.address, run.size);
     if (bytes) std::memcpy(out.data(), bytes, run.size);
     else std::memset(out.data(), 0, run.size);
-    if (region.normalize_stack_pointers) normalize_stack_pointers(out.data(), out.size());
 }
 
 }  // namespace
@@ -40,7 +38,6 @@ uint32_t read_guest_dword(const GuestBytes& memory, uint32_t address) {
 
 std::vector<Region> frame_regions(const GuestBytes& memory, const std::vector<xkrnl::MemoryRun>& heap) {
     std::vector<Region> regions(3);
-    for (Region& region : regions) region.normalize_stack_pointers = true;
     regions[0].name = "game_globals";
     regions[0].runs = {{kGameGlobalsBegin, kGameGlobalsEnd - kGameGlobalsBegin}};
     regions[0].zeroed = {{kDebugObjectCount, kDebugObjectCount + 4}};
@@ -60,18 +57,11 @@ std::vector<Region> frame_regions(const GuestBytes& memory, const std::vector<xk
 
 uint64_t hash_region(const Region& region, const GuestBytes& memory) {
     Hasher h;
-    // Reused for every run and every frame (a fresh 16 MB vector per frame cost page faults worth several ms); only filled
-    // when the region normalises stack pointers. The hash is computed on the game thread, so one buffer per thread is safe.
-    static thread_local std::vector<uint8_t> normalized;
     for (const GuestRun& run : region.runs) {
         h.add_word(run.address);
         h.add_word(run.size);
         const uint8_t* bytes = memory(run.address, run.size);
         if (!bytes) continue;   // unreadable (never in jsrf.exe): only its address and size count
-        if (region.normalize_stack_pointers) {
-            copy_normalized(region, run, memory, normalized);   // the bytes run_bytes starts from, before the zeroing
-            bytes = normalized.data();
-        }
         const std::vector<ZeroedRange> zeroed = zeroed_in(region, run);
         h.add_words_zeroing(bytes, run.size, zeroed.data(), zeroed.size());
     }
@@ -80,7 +70,7 @@ uint64_t hash_region(const Region& region, const GuestBytes& memory) {
 
 std::vector<uint8_t> run_bytes(const Region& region, const GuestRun& run, const GuestBytes& memory) {
     std::vector<uint8_t> out;
-    copy_normalized(region, run, memory, out);
+    copy_bytes(run, memory, out);
     for (const ZeroedRange& z : zeroed_in(region, run)) {
         std::fill(out.begin() + ptrdiff_t(z.begin), out.begin() + ptrdiff_t(z.end), uint8_t(0));
     }

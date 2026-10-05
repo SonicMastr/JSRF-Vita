@@ -4,9 +4,9 @@
 //   # jsrf-lockstep-dump 1
 //   # frame <n> tick <t>
 //   <region> 0x<offset in the .bin> 0x<guest address> 0x<size>     one line per run
-//   stack <thread id> 0x<low> 0x<high>                             one line per guest thread stack (spec M4b-D12)
-// The .bin bytes have pointers into the top of any stack replaced by their depth (normalize_stack_pointer), so the stack
-// lines are informational only.
+//   stack <thread id> 0x<low> 0x<high>                             one line per guest thread's OS stack
+// The stack lines are informational: in deterministic mode guest code runs on arena stack blocks (spec M4b-D13), and the
+// OS stack only holds the thread's start-up frames.
 // tools/lockstep_diff.py compares two such folders. They hold game memory: the folder must be outside the repository.
 #include <cstdint>
 #include <filesystem>

@@ -1,6 +1,7 @@
 #include "vblank.h"
 
 #include <xkrnl/functions.h>
+#include <xkrnl/kernel.h>
 
 namespace xd3d8::detail {
 namespace {
@@ -74,7 +75,15 @@ void XBOXAPI VblankSource::on_dpc(xkrnl::KDPC*, xkrnl::PVOID context, xkrnl::PVO
     data.Swap = self->swaps_;
     // Guest code: the game's callback (0x0015F9D0) runs here, at DISPATCH_LEVEL on the timer/DPC thread, which
     // has a guest thread context, like the Xbox's vblank DPC.
-    if (const D3DVBLANKCALLBACK callback = self->callback_) callback(&data);
+    if (const D3DVBLANKCALLBACK callback = self->callback_) {
+        if (xkrnl::on_guest_thread_stacks()) {
+            // Deterministic mode (spec M4b-D13): the callback is guest code, so it runs on the guest stack.
+            const uint32_t arg = uint32_t(uintptr_t(&data));
+            xkrnl::call_guest(reinterpret_cast<const void*>(callback), &arg, 1);
+        } else {
+            callback(&data);
+        }
+    }
     if (self->running_) self->arm_next();
 }
 

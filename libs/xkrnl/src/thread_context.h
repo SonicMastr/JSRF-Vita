@@ -10,6 +10,7 @@
 
 #include "low_pool.h"
 #include "run_token.h"
+#include "stack_switch.h"
 #include "xkrnl/kernel.h"
 #include "xkrnl/kpcr.h"
 #include "xkrnl/xbox_types.h"
@@ -75,6 +76,11 @@ struct ThreadContext {
     ULONG disable_boost = 0;   // KeSetDisableBoostThread; the host has no equivalent, so it is only remembered
     // Deterministic mode (spec M4b-D5): this thread's place with the run token. Guarded by the dispatcher lock.
     TokenSlot token;
+    // Deterministic mode (spec M4b-D13): the thread's guest and host stacks in the arena. Only the thread itself
+    // touches it.
+    ThreadStacks stacks;
+    uint32_t stack_bytes = kMinStack;   // the guest stack the thread asked for (at least kMinStack)
+    NTSTATUS exit_status = 0;           // PsTerminateSystemThread's status, carried off the stack block
 };
 // The "16-byte aligned" claim on ThreadContext::kpcr relies on it being the first member.
 static_assert(offsetof(ThreadContext, kpcr) == 0, "kpcr must be the first member of ThreadContext");

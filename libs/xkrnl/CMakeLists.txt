@@ -37,7 +37,10 @@ target_include_directories(xkrnl PUBLIC include PRIVATE src)
 target_compile_features(xkrnl PUBLIC cxx_std_17)
 target_link_libraries(xkrnl PRIVATE xplat)
 
-# The SEH forwards jump straight into ntdll (spec M2 §4.6), so they exist only for 32-bit Windows.
+# The SEH forwards jump straight into ntdll (spec M2 §4.6), and the guest/host stack switch is x86 assembly with
+# the Windows TEB (spec M4b-D13), so both exist only for 32-bit Windows; other builds get the no-switch stand-in.
 if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
-  target_sources(xkrnl PRIVATE src/x86/rtl_seh.cpp)
+  target_sources(xkrnl PRIVATE src/x86/rtl_seh.cpp src/x86/stack_switch.cpp)
+else()
+  target_sources(xkrnl PRIVATE src/stack_switch_none.cpp)
 endif()

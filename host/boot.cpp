@@ -197,6 +197,9 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     kernel_config.userdata_dir = utf8(o.userdata);
     kernel_config.arena = xkrnl::GuestArenaRange{arena.base, arena.size};
     kernel_config.state_slot = xkrnl::GuestArenaRange{state_slot.base, state_slot.size};   // used only when deterministic
+    // Spec M4b-D13: a function pointer inside the mapped XBE is guest code, which runs on the guest stack.
+    kernel_config.guest_code_begin = img.base;
+    kernel_config.guest_code_end = img.base + img.size_of_image;
     if (img.tls) {
         // The span points into the runtime's copy of the XBE file, which lives as long as the kernel.
         kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
@@ -313,6 +316,18 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     //  - The kernel-thunk pass is not order-sensitive: it rewrites entries of the thunk data table
     //    (spec §4: 0x001C3F60), which no code patch overlaps.
     //  - Both code passes record the bytes they overwrite in the runtime's patch log (spec §12.2 item 5).
+    // Spec M4b-D13: in deterministic mode every registered host function is reached through a stub that moves the call
+    // onto the thread's host stack, so host code never leaves residue on the guest stack. RtlRaiseException (302) and
+    // RtlUnwind (312) stay direct: they are tail jumps into ntdll that must see the guest's own stack
+    // (libs/xkrnl/src/x86/rtl_seh.cpp). Trap stubs stay direct too: they end the process.
+    const bool switch_stacks = o.deterministic && xkrnl::stack_switch_supported();
+    const auto guest_entry_stub = [&rt](uint32_t target) {
+        uint8_t* code = rt.arena().alloc(xkrnl::kGuestEntryStubBytes);
+        xkrnl::write_guest_entry_stub(code, reinterpret_cast<const void*>(uintptr_t(target)));
+        patch::flush_icache(code, xkrnl::kGuestEntryStubBytes);
+        return uint32_t(uintptr_t(code));
+    };
+    if (switch_stacks) registry.route_targets(guest_entry_stub, {302, 312});
     const std::vector<patch::XdkDecision> plan = patch::plan_xdk(syms, registry);
     // SetLastError must run natively: the XPP stubs call into it. Registered or Trapped would mean the stubs call a JMP
     // back into the host (a registered replacement or a trap stub) instead of the game's own function. plan_xdk is the
@@ -340,8 +355,12 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         const std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
         if (!glue) return fail("lockstep: " + err);
         lockstep::set_cri_glue_services(*glue);
-        if (!lockstep::apply_game_patches(syms.game_patches(), lockstep::deterministic_game_replacements(), mem, err,
-                                          &rt.patch_log()))
+        std::vector<lockstep::GameReplacement> game_replacements = lockstep::deterministic_game_replacements();
+        if (switch_stacks) {
+            for (lockstep::GameReplacement& r : game_replacements)
+                r.function = reinterpret_cast<const void*>(uintptr_t(guest_entry_stub(uint32_t(uintptr_t(r.function)))));
+        }
+        if (!lockstep::apply_game_patches(syms.game_patches(), game_replacements, mem, err, &rt.patch_log()))
             return fail("lockstep: " + err + " (" + cert + ")");
         log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
     }

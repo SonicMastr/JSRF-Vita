@@ -204,8 +204,12 @@ TEST_CASE("jsrf_cri_glue_services accepts the real symbols and refuses an xdk.cs
     REQUIRE_MESSAGE(db.load(real, err), err);
     const std::optional<CriGlueServices> services = jsrf_cri_glue_services(db, err);
     REQUIRE_MESSAGE(services, err);
-    CHECK(services->get_thread_priority == reinterpret_cast<int32_t(XBOXAPI*)(void*)>(uintptr_t(kGetThreadPriority)));
-    CHECK(services->resume_thread == reinterpret_cast<uint32_t(XBOXAPI*)(void*)>(uintptr_t(kResumeThread)));
+    // The XAPI calls go through host wrappers that run them on the guest stack in deterministic mode (spec M4b-D13), so
+    // only their presence can be checked here; the addresses they call are the constants checked against xdk.csv.
+    CHECK(services->get_thread_priority != nullptr);
+    CHECK(services->set_thread_priority != nullptr);
+    CHECK(services->resume_thread != nullptr);
+    CHECK(services->report_error != nullptr);
     CHECK(services->dword_at(0x00265174) == reinterpret_cast<uint32_t*>(uintptr_t(0x00265174)));
 
     // No xdk.csv rows at all: the first function the glue calls is named.

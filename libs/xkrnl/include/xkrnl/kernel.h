@@ -109,6 +109,10 @@ struct Config {
     // Deterministic mode only. true: before each clock move the moving thread sleeps until host time has caught up, so
     // a run is watchable (spec M4b §4.2 "Pacing"); false (--unpaced): virtual time runs as fast as the host computes.
     bool paced = true;
+    // Deterministic mode (spec M4b-D13): the XBE's address range [begin, end). A function pointer in it is guest code,
+    // which the host runs on the guest stack; anything else (a host function, a patched stub) runs where it is called.
+    uint32_t guest_code_begin = 0;
+    uint32_t guest_code_end = 0;
 };
 
 // Why the guest stopped (spec M2 §3.1).
@@ -199,5 +203,19 @@ private:
 std::optional<uint64_t> read_virtual_clock_ns();
 // The current kernel's virtual clock without moving it (host code that must not step it); nullopt like above.
 std::optional<uint64_t> virtual_clock_now_ns();
+
+// Guest and host stacks (spec M4b-D13). In deterministic mode every guest thread runs guest code on a guest stack and
+// host code on a separate host stack, both in the guest arena.
+// True when this build can switch stacks (32-bit Windows).
+bool stack_switch_supported();
+// The stub the host puts between a patched guest call and its host target: `push target; jmp <the switch>`.
+constexpr size_t kGuestEntryStubBytes = 10;
+// Writes that stub at `code` (kGuestEntryStubBytes, executable). False when the build cannot switch stacks.
+bool write_guest_entry_stub(uint8_t* code, const void* target);
+// For host code that calls a guest function pointer (xd3d8's vblank callback): true when the calling thread runs on
+// a stack block, and then call_guest() must be used, which runs `fn` (stdcall or cdecl, `count` dword arguments) on
+// the guest stack and returns its EAX.
+bool on_guest_thread_stacks();
+uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count);
 
 }  // namespace xkrnl

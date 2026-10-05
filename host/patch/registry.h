@@ -36,6 +36,18 @@ public:
     size_t xdk_size() const { return xdk_.size(); }
     // Every registered XDK function name, sorted.
     std::vector<std::string> xdk_names() const;
+    // Deterministic mode (spec M4b-D13): replaces each target with route(target), the address of a stub that moves the
+    // call onto the host stack. Kernel ordinals in `keep` stay direct (the SEH tail jumps, which must see the guest's
+    // own stack). Call before any patch is applied.
+    template <typename Route>
+    void route_targets(Route route, const std::vector<uint32_t>& keep) {
+        for (auto& [ordinal, r] : kernel_) {
+            bool kept = false;
+            for (uint32_t k : keep) kept = kept || k == ordinal;
+            if (!kept) r.target = route(r.target);
+        }
+        for (auto& [name, r] : xdk_) r.target = route(r.target);
+    }
 
 private:
     std::map<uint32_t, Replacement> kernel_;
