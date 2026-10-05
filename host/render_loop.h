@@ -27,6 +27,9 @@ struct RenderLoopHooks {
     std::function<uint64_t()> now_ns;                                 // monotonic host time
     std::function<void(uint64_t frames, uint64_t now_ns)> frame_presented;   // may be empty
     std::function<void(const std::string& line)> warn;                       // slow-step lines; may be empty
+    // The clock --run-for's deadline is counted on; empty: now_ns. Deterministic mode passes the kernel's virtual
+    // time (plan ruling R10).
+    std::function<uint64_t()> deadline_now_ns;
 };
 
 // How long one turn of the loop waits for a frame before pumping events again: about one 60 Hz frame, so the

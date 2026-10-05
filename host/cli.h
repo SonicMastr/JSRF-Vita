@@ -16,6 +16,8 @@ struct Options {
     std::string probe_dir;                // --probe-dir <folder>: an existing folder for frame_<n>.bmp; "" = none
     std::filesystem::path input_script;   // --input-script <file>: controllers from a script (spec M4a §4.2); "" = live
     std::filesystem::path record;         // --record <file>: write what the game reads as a script; "" = none
+    bool deterministic = false;   // --deterministic: virtual clock, run token, CRI glue (spec M4b-D3)
+    bool unpaced = false;         // --unpaced: virtual time as fast as the host can run it (needs --deterministic)
 };
 
 extern const char* const kUsage;

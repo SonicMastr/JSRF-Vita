@@ -427,3 +427,32 @@ TEST_CASE("xplat_vm_reserve_fixed reserves exactly at the address or not at all 
     // here, so only the alignment rule can be what refuses it.
     CHECK(xplat_vm_reserve_fixed(static_cast<uint8_t*>(spot) + 0x1000, granularity) == nullptr);
 }
+
+namespace {
+struct Spinner {
+    std::atomic<uint64_t> id{0};
+    std::atomic<uint64_t> turns{0};
+    std::atomic<bool> stop{false};
+};
+int spin(void* arg) {
+    auto* s = static_cast<Spinner*>(arg);
+    s->id = xplat_thread_current_id();
+    while (!s->stop) ++s->turns;
+    return 0;
+}
+}  // namespace
+
+TEST_CASE("xplat_thread_sample_pc reads another thread's instruction pointer and lets it run on (spec M4b-D10)") {
+    Spinner s;
+    xplat_thread* t = xplat_thread_create(&spin, &s, 0, "spinner");
+    REQUIRE(t != nullptr);
+    while (s.id == 0) xplat_yield();
+    uint64_t pc = 0;
+    CHECK(xplat_thread_sample_pc(s.id, &pc) == 1);
+    CHECK(pc != 0);
+    const uint64_t before = s.turns;
+    while (s.turns == before) xplat_yield();   // resumed: it keeps counting
+    s.stop = true;
+    xplat_thread_join(t);
+    CHECK(xplat_thread_sample_pc(0, &pc) == 0);   // no thread has id 0
+}

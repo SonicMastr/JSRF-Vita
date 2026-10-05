@@ -28,6 +28,7 @@ bool parse_frame_list(const std::string& text, std::vector<uint64_t>& frames) {
 const char* const kUsage =
     "usage: jsrf --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--hidden-window] [--run-for <seconds>]\n"
     "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>] [--input-script <file>] [--record <file>]\n"
+    "            [--deterministic [--unpaced]]\n"
     "       jsrf --check-layout\n";
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
@@ -45,6 +46,14 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         }
         if (a == "--hidden-window") {
             o.hidden_window = true;
+            continue;
+        }
+        if (a == "--deterministic") {
+            o.deterministic = true;
+            continue;
+        }
+        if (a == "--unpaced") {
+            o.unpaced = true;
             continue;
         }
         if (a == "--run-for") {
@@ -99,6 +108,10 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
             return std::nullopt;
         }
         *target = argv[++i];
+    }
+    if (o.unpaced && !o.deterministic) {
+        err = "--unpaced needs --deterministic";
+        return std::nullopt;
     }
     if (!o.check_layout && o.xbe.empty()) {
         err = "--xbe is required";

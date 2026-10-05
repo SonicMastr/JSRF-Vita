@@ -19,6 +19,9 @@
 #include "input/script.h"
 #include "input/script_input.h"
 #include "loader/xbe_header.h"
+#include "lockstep/cri_glue.h"
+#include "lockstep/game_patches.h"
+#include "lockstep/watchdog.h"
 #include "log.h"
 #include "patch/policy.h"
 #include "patch/redirect.h"
@@ -74,6 +77,11 @@ void kernel_log(xkrnl::LogLevel level, const char* message) {
     if (level == xkrnl::LogLevel::Warn) l = log::Level::Warn;
     if (level == xkrnl::LogLevel::Error) l = log::Level::Error;
     log::write(l, "%s", message);
+}
+
+// The kernel's deadlock report (spec M4b-D5, amendment A11): it has logged `lockstep: deadlock ...` already.
+void on_lockstep_failed(const char*) {
+    runtime::end_process(4, "lockstep: stopped (exit code 4)");
 }
 
 // The kernel takes UTF-8 paths (xplat's convention).
@@ -161,6 +169,12 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
     // The kernel (spec M2 §4) is part of the runtime too: guest threads call into it until the process ends.
     // Its log lines go to our log, and its fake KPCRs are installed in the TLS slot the fs: stubs read.
     xkrnl::Config kernel_config;
+    // Deterministic mode (spec M4b-D3) needs the fixed arena (M4b-D2): only then does every run lay memory out alike.
+    if (o.deterministic && !arena.fixed)
+        return fail("lockstep: --deterministic needs the guest arena at 0x10000000, which was unavailable (see the "
+                    "arena: lines above)");
+    kernel_config.deterministic = o.deterministic;
+    kernel_config.paced = !o.unpaced;
     kernel_config.data_dir = utf8(o.data);
     kernel_config.userdata_dir = utf8(o.userdata);
     kernel_config.arena = xkrnl::GuestArenaRange{arena.base, arena.size};
@@ -169,7 +183,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
         kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
         kernel_config.tls.zero_fill = img.tls->zero_fill;
     }
-    rt.create_kernel(std::move(kernel_config), xkrnl::HostHooks{&runtime::set_current_fake_kpcr, &kernel_log});
+    rt.create_kernel(std::move(kernel_config), xkrnl::HostHooks{&runtime::set_current_fake_kpcr, &kernel_log, &on_lockstep_failed});
     rt.kernel().make_current();
 
     // All trap stubs are created, and the trap handler is set, before the entry thread starts: trap.h
@@ -260,6 +274,16 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
     patch::XdkCounts xdk_counts;
     if (!patch::apply_xdk_plan(plan, registry, mem, rt.traps(), xdk_counts, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
+    // Spec M4b-D6: deterministic mode replaces the CRI glue that would spin with the run token held (survey §9.1).
+    if (o.deterministic) {
+        const std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
+        if (!glue) return fail("lockstep: " + err);
+        lockstep::set_cri_glue_services(*glue);
+        if (!lockstep::apply_game_patches(syms.game_patches(), lockstep::deterministic_game_replacements(), mem, err,
+                                          &rt.patch_log()))
+            return fail("lockstep: " + err + " (" + cert + ")");
+        log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
+    }
     // Data exports point at the kernel's own storage (spec M2 §4.4): ExEventObjectType and
     // PsThreadObjectType are its type objects, the rest are variables in its low pool.
     const loader::DataExportStorage data_storage = [&rt](const xkrnl::KernelExport& e) -> void* {
@@ -330,6 +354,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
     rt.kernel().start_services();
     const uint64_t boot_start_ns = xplat_monotonic_ns();
     if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
+    if (o.deterministic) lockstep::start_watchdog(rt.kernel(), syms);
 
     // Step 13: the render loop until the guest stops (spec M2 §3.1), the window is closed, --run-for elapses or the
     // renderer fails (spec M3a §4.5). Every way out ends the process with ExitProcess: guest threads may still run.
@@ -356,7 +381,10 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
             log::write(log::Level::Info, "%s", line->c_str());
     };
     hooks.warn = [](const std::string& line) { log::write(log::Level::Warn, "%s", line.c_str()); };
-    const uint64_t deadline = o.run_for_seconds ? boot_start_ns + uint64_t(o.run_for_seconds) * 1'000'000'000 : 0;
+    // Plan ruling R10: deterministic --run-for counts virtual seconds since the kernel started.
+    if (o.deterministic) hooks.deadline_now_ns = [&rt] { return rt.kernel().virtual_time_ns().value_or(0); };
+    const uint64_t run_for_ns = uint64_t(o.run_for_seconds) * 1'000'000'000;
+    const uint64_t deadline = !o.run_for_seconds ? 0 : o.deterministic ? run_for_ns : boot_start_ns + run_for_ns;
     const LoopResult result = run_render_loop(*backend, rt.frames(), hooks, deadline);
     switch (result.end) {
         case LoopEnd::GuestStopped: runtime::end_process_after_guest_stop(result.reason);

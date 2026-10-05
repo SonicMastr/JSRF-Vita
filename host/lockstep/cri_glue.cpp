@@ -1,0 +1,119 @@
+#include "lockstep/cri_glue.h"
+
+#include <xd3d8/xd3d8.h>
+#include <xkrnl/functions.h>
+#include <xkrnl/kernel.h>
+
+namespace host::lockstep {
+namespace {
+
+CriGlueServices g;
+// The virtual time at which vblank_counter_read last returned (pre-flight P2); nullopt before its first call.
+std::optional<uint64_t> g_counter_read_ns;
+
+uint32_t& dword(uint32_t address) {
+    return *g.dword_at(address);
+}
+
+void* handle_at(uint32_t address) {
+    return reinterpret_cast<void*>(uintptr_t(dword(address)));
+}
+
+// XAPI's pseudo handle for the calling thread: the originals push -2 (0x0013B0AA, 0x0013B0FA).
+void* calling_thread() {
+    return reinterpret_cast<void*>(uintptr_t(0xFFFFFFFEu));
+}
+
+}  // namespace
+
+void set_cri_glue_services(const CriGlueServices& services) {
+    g = services;
+    g_counter_read_ns.reset();
+}
+
+// 0x0013B0A0. Outermost lock: saved = GetThreadPriority(current); SetThreadPriority(current, [0x25EF8C]);
+// [0x27D0F8] = saved; ResumeThread([0x27D0E0]); then, nested or not, ++[0x25EFA0]. The ResumeThread is left out: the
+// idle counter it would start never makes a kernel call (survey §9.1).
+void XCDECL cri_lock() {
+    if (dword(kCriLockDepth) == 0) {
+        const int32_t saved = g.get_thread_priority(calling_thread());
+        g.set_thread_priority(calling_thread(), int32_t(dword(kCriLockPriority)));
+        dword(kCriSavedPriority) = uint32_t(saved);
+    }
+    ++dword(kCriLockDepth);
+}
+
+// 0x0013B0E0. --[0x25EFA0]; when it reaches 0: SuspendThread([0x27D0E0]); SetThreadPriority(current, [0x27D0F8]). The
+// SuspendThread is left out with the ResumeThread above.
+void XCDECL cri_unlock() {
+    if (--dword(kCriLockDepth) == 0) g.set_thread_priority(calling_thread(), int32_t(dword(kCriSavedPriority)));
+}
+
+// 0x0013B110. [0x25EFA4] = 1; each round raises the server to the lock priority and resumes it, until the server
+// clears the flag or the rounds run out (then CRI's error report); finally the server's own priority again. The
+// original spins with no kernel call between rounds; here a 100 us kernel delay lets the run token pass (ruling R5).
+void XCDECL cri_server_handshake() {
+    dword(kCriServerFlag) = 1;
+    uint32_t rounds = 0;
+    for (;;) {
+        g.set_thread_priority(handle_at(kCriServerThread), int32_t(dword(kCriLockPriority)));
+        g.resume_thread(handle_at(kCriServerThread));
+        if (dword(kCriServerFlag) == 0) break;
+        if (++rounds >= g.handshake_rounds) break;
+        g.delay_100ns(kHandshakeRetry100ns);
+    }
+    if (rounds == g.handshake_rounds) g.report_error(kCriHandshakeError);
+    g.set_thread_priority(handle_at(kCriServerThread), int32_t(dword(kCriServerPriority)));
+}
+
+// 0x0015FA10: `MOV EAX,[0x00265174]; RET`. Its only caller (0x00013F36 in 0x00013A80) spins until the value differs
+// from game+0x87D0, which on the Xbox happens at the next vblank interrupt. Under the run token nothing else runs while
+// it spins, so (pre-flight P2): if virtual time has moved since the last return, the counter may already have moved
+// too (a frame that overran) and is returned at once, as the original's loop would exit at once; a call with the clock
+// unchanged means the caller is spinning, and waiting for the next field in the kernel makes that its last round.
+uint32_t XCDECL vblank_counter_read() {
+    if (g_counter_read_ns && *g_counter_read_ns == g.virtual_now_ns()) g.wait_for_next_field();
+    g_counter_read_ns = g.virtual_now_ns();
+    return dword(kVblankCounter);
+}
+
+const std::vector<GameReplacement>& deterministic_game_replacements() {
+    static const std::vector<GameReplacement> table = {
+        {"cri_lock", reinterpret_cast<const void*>(&cri_lock)},
+        {"cri_unlock", reinterpret_cast<const void*>(&cri_unlock)},
+        {"cri_server_handshake", reinterpret_cast<const void*>(&cri_server_handshake)},
+        {"vblank_counter_read", reinterpret_cast<const void*>(&vblank_counter_read)},
+    };
+    return table;
+}
+
+std::optional<CriGlueServices> jsrf_cri_glue_services(const symbols::SymbolDb& symbols, std::string& err) {
+    // The three XAPI functions run natively in the mapped XBE; their xdk.csv rows must be where survey §9.2 found them.
+    const struct { uint32_t address; const char* name; } expected[] = {
+        {kGetThreadPriority, "GetThreadPriority"}, {kSetThreadPriority, "SetThreadPriority"},
+        {kResumeThread, "xapi__FUN_00147DD2"}};
+    for (const auto& e : expected) {
+        bool found = false;
+        for (const symbols::XdkSym& x : symbols.xdk()) found = found || (x.address == e.address && x.name == e.name);
+        if (!found) {
+            err = std::string("xdk.csv has no ") + e.name + " row at the address the CRI glue calls (survey section 9.2)";
+            return std::nullopt;
+        }
+    }
+    CriGlueServices s;
+    s.get_thread_priority = reinterpret_cast<int32_t(XBOXAPI*)(void*)>(uintptr_t(kGetThreadPriority));
+    s.set_thread_priority = reinterpret_cast<int32_t(XBOXAPI*)(void*, int32_t)>(uintptr_t(kSetThreadPriority));
+    s.resume_thread = reinterpret_cast<uint32_t(XBOXAPI*)(void*)>(uintptr_t(kResumeThread));
+    s.report_error = reinterpret_cast<void(XCDECL*)(uint32_t)>(uintptr_t(kCriReportError));
+    s.wait_for_next_field = &xd3d8::D3DDevice_BlockUntilVerticalBlank;
+    s.delay_100ns = [](int64_t relative) {
+        xkrnl::LARGE_INTEGER interval;
+        interval.QuadPart = relative;
+        xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, &interval);
+    };
+    s.dword_at = [](uint32_t address) { return reinterpret_cast<uint32_t*>(uintptr_t(address)); };
+    s.virtual_now_ns = [] { return xkrnl::virtual_clock_now_ns().value_or(0); };
+    return s;
+}
+
+}  // namespace host::lockstep

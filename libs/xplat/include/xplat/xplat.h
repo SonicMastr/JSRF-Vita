@@ -36,6 +36,11 @@ int xplat_thread_join(xplat_thread* thread);
 void xplat_thread_detach(xplat_thread* thread);
 /* An id for the calling thread, unique among running threads. */
 uint64_t xplat_thread_current_id(void);
+/* Suspends the thread whose xplat_thread_current_id() is `thread_id`, reads its instruction pointer into *pc and
+ * resumes it (per-OS: SDL3 cannot read another thread's registers). 1 on success, 0 if there is no such thread or its
+ * registers cannot be read. For diagnostics (the lockstep watchdog, spec M4b-D10): the thread stops for a moment
+ * wherever it is. */
+int xplat_thread_sample_pc(uint64_t thread_id, uint64_t* pc);
 
 typedef enum xplat_priority {
     XPLAT_PRIORITY_LOW,

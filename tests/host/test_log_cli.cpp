@@ -248,3 +248,30 @@ TEST_CASE("parse_cli reads --input-script and --record") {
     }
     std::filesystem::remove(script);
 }
+
+TEST_CASE("parse_cli reads --deterministic and --unpaced, and --unpaced needs --deterministic (spec M4b-D3)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe", a3[] = "--deterministic", a4[] = "--unpaced";
+        char* argv[] = {a0, a1, a2, a3, a4};
+        auto o = host::parse_cli(5, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->deterministic);
+        CHECK(o->unpaced);
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK_FALSE(o->deterministic);
+        CHECK_FALSE(o->unpaced);
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe", a3[] = "--unpaced";
+        char* argv[] = {a0, a1, a2, a3};
+        CHECK_FALSE(host::parse_cli(4, argv, exe, err));
+        CHECK(err == "--unpaced needs --deterministic");
+    }
+}
