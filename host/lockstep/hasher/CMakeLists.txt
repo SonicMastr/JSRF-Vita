@@ -6,6 +6,6 @@ string(REGEX REPLACE "/RTC[1csu]*" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_D
 string(REPLACE "/Od" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
 string(REPLACE "/Ob0" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
 
-add_library(jsrf_hasher STATIC hasher.cpp)
+add_library(jsrf_hasher STATIC hasher.cpp stack_pointers.cpp)
 target_compile_features(jsrf_hasher PUBLIC cxx_std_20)
 target_compile_options(jsrf_hasher PRIVATE $<$<CONFIG:Debug>:/O2>)

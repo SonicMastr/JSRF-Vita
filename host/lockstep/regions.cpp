@@ -23,27 +23,14 @@ std::vector<ZeroedRange> zeroed_in(const Region& region, const GuestRun& run) {
 // Copies the run's bytes into `out` with the stack pointers normalised (spec M4b-D12); the zeroed ranges are not applied
 // here. The hash and the dump both start from this, so they see the same bytes. Unreadable memory comes out as zeros.
 void copy_normalized(const Region& region, const GuestRun& run, const GuestBytes& memory, std::vector<uint8_t>& out) {
-    out.assign(run.size, 0);
-    if (const uint8_t* bytes = memory(run.address, run.size)) std::memcpy(out.data(), bytes, run.size);
+    out.resize(run.size);   // keeps the capacity of an earlier, larger run; every byte is overwritten below
+    const uint8_t* bytes = memory(run.address, run.size);
+    if (bytes) std::memcpy(out.data(), bytes, run.size);
+    else std::memset(out.data(), 0, run.size);
     if (region.normalize_stack_pointers) normalize_stack_pointers(out.data(), out.size());
 }
 
 }  // namespace
-
-uint32_t normalize_stack_pointer(uint32_t dword) {
-    if (dword - kStackWindowLow >= kStackWindowHigh - kStackWindowLow) return dword;
-    const uint32_t depth = (0x10000u - (dword & 0xFFFFu)) & 0xFFFFu;   // distance below the next 64 KB boundary
-    return depth <= kStackBand ? (0xC0000000u | depth) : dword;
-}
-
-void normalize_stack_pointers(uint8_t* bytes, size_t size) {
-    for (size_t offset = 0; offset + 4 <= size; offset += 4) {
-        uint32_t dword;
-        std::memcpy(&dword, bytes + offset, 4);
-        const uint32_t normalized = normalize_stack_pointer(dword);
-        if (normalized != dword) std::memcpy(bytes + offset, &normalized, 4);
-    }
-}
 
 uint32_t read_guest_dword(const GuestBytes& memory, uint32_t address) {
     uint32_t value = 0;
@@ -73,7 +60,9 @@ std::vector<Region> frame_regions(const GuestBytes& memory, const std::vector<xk
 
 uint64_t hash_region(const Region& region, const GuestBytes& memory) {
     Hasher h;
-    std::vector<uint8_t> normalized;   // reused for every run; only filled when the region normalises stack pointers
+    // Reused for every run and every frame (a fresh 16 MB vector per frame cost page faults worth several ms); only filled
+    // when the region normalises stack pointers. The hash is computed on the game thread, so one buffer per thread is safe.
+    static thread_local std::vector<uint8_t> normalized;
     for (const GuestRun& run : region.runs) {
         h.add_word(run.address);
         h.add_word(run.size);
