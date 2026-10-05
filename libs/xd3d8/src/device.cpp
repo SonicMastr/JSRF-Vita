@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <new>
 
+#include "default_state.h"
 #include "guest_ptr.h"
 #include "shaders.h"
 #include "surfaces.h"
@@ -101,6 +102,7 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, D3DPRESENT_PARA
     d.token = xkrnl::ExAllocatePool(16);
     d.refcount = 1;
     detail::mark_device_created();
+    detail::load_default_state(d);   // spec M3b-D7: what 0x001919C0 does inside the original CreateDevice
     d.vblank.start();
     xkrnl::log(xkrnl::LogLevel::Info, "d3d: CreateDevice %ux%u, %u back buffers, interval %s", w, h,
                p->BackBufferCount, p->FullScreen_PresentationInterval == kPresentIntervalOne ? "ONE" : "IMMEDIATE");
@@ -124,8 +126,16 @@ HRESULT XBOXAPI D3DDevice_Reset(D3DPRESENT_PARAMETERS* p) {
     // Plan ruling P6: only a reset that changes nothing is supported; the boot path never calls Reset.
     const D3DPRESENT_PARAMETERS& cur = detail::device().params;
     if (p && p->BackBufferWidth == cur.BackBufferWidth && p->BackBufferHeight == cur.BackBufferHeight &&
-        p->BackBufferFormat == cur.BackBufferFormat && p->BackBufferCount == cur.BackBufferCount)
+        p->BackBufferFormat == cur.BackBufferFormat && p->BackBufferCount == cur.BackBufferCount) {
+        // What the original D3DDevice_Reset (0x0018D040) does besides re-creating the frame buffers: SetRenderTarget(
+        // device+0x207C, device+0x2088), the back buffer and the auto depth surface (which also resets the viewport to
+        // the whole target), then Clear(0, NULL, 3, 0, 1.0, 0), a Z + stencil clear. It does not run 0x001919C0 (its
+        // only caller is Direct3D_CreateDevice's init, FUN_00192090), so render and stage state survive a Reset.
+        Device& d = detail::device();
+        D3DDevice_SetRenderTarget(d.back[0], d.depth);
+        D3DDevice_Clear(0, nullptr, kClearZBuffer | kClearStencil, 0, 1.0f, 0);
         return kS_OK;
+    }
     xkrnl::warn_once("D3DDevice_Reset", p ? p->BackBufferWidth : 0, "a reset that changes the buffers is not supported");
     return kInvalidCall;
 }

@@ -1,0 +1,442 @@
+// D3D draws recorded as self-contained rhi draws (spec M3b §4.3 "Vertex path", §4.6, M3b-D5, M3b-D9; rulings R1, R5,
+// R7). Every expected clip-space value is worked out in test_vertex_path.cpp's xyzrhw_to_clip case.
+#include <doctest/doctest.h>
+
+#include <cstring>
+#include <vector>
+
+#include "d3d_fixture.h"
+#include "draw_state.h"
+#include "frame_builder.h"
+#include "vertex_path.h"
+
+using namespace xd3d8;
+
+namespace {
+
+// FVF 0x1C4 (XYZRHW | DIFFUSE | SPECULAR | TEX1), 32 bytes: the logos' vertex (survey §2.1).
+struct RhwVertex {
+    float x, y, z, rhw;
+    uint32_t diffuse, specular;
+    float u, v;
+};
+static_assert(sizeof(RhwVertex) == 32);
+
+// FVF 0x042 (XYZ | DIFFUSE), 16 bytes: the shadow volumes' vertex.
+struct ColorVertex {
+    float x, y, z;
+    uint32_t diffuse;
+};
+
+// FVF 0x142 (XYZ | DIFFUSE | TEX1), 24 bytes: the sparkles' quad-list vertex.
+struct ColorUvVertex {
+    float x, y, z;
+    uint32_t diffuse;
+    float u, v;
+};
+
+// A vertex buffer holding `vertices`, bound as stream 0 with their size as the stride.
+template <typename V, size_t N>
+void bind_stream(const V (&vertices)[N]) {
+    D3DVertexBuffer* vb = nullptr;
+    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof vertices, 0, 0, 0, &vb) == kS_OK);
+    BYTE* p = nullptr;
+    D3DVertexBuffer_Lock(vb, 0, sizeof vertices, &p, 0);
+    std::memcpy(p, vertices, sizeof vertices);
+    D3DDevice_SetStreamSource(0, vb, sizeof(V));
+    D3DResource_Release(vb);   // the stream's internal reference keeps it
+}
+
+const rhi::DrawCall& only_draw() {
+    const rhi::FrameList& frame = detail::frame();
+    REQUIRE(frame.draws().size() == 1);
+    return frame.draws()[0];
+}
+
+detail::ClipVertex clip_vertex(const rhi::DrawCall& c, uint32_t i) {
+    detail::ClipVertex v;
+    std::memcpy(&v, detail::frame().arena().data() + c.vertices.offset + i * sizeof v, sizeof v);
+    return v;
+}
+
+std::vector<uint16_t> indices_of(const rhi::DrawCall& c) {
+    std::vector<uint16_t> out(c.indices.size / 2);
+    std::memcpy(out.data(), detail::frame().arena().data() + c.indices.offset, c.indices.size);
+    return out;
+}
+
+// The logo quad: corners (0, 0), (639.46875, 0), (0, 479.46875), (639.46875, 479.46875). + 0.53125 and the 1/16 snap
+// (R7) put 0 on 0.5, the first pixel centre, and 639.46875 / 479.46875 on the window's right and bottom edges.
+// Vertex 0's diffuse 0x80FF4020 is A 0x80, R 0xFF, G 0x40, B 0x20.
+const RhwVertex kLogoQuad[4] = {
+    {0.0f, 0.0f, 0.5f, 1.0f, 0x80FF4020, 0, 0.25f, 0.75f},
+    {639.46875f, 0.0f, 0.5f, 1.0f, 0xFFFFFFFF, 0, 1.0f, 0.0f},
+    {0.0f, 479.46875f, 0.5f, 1.0f, 0xFFFFFFFF, 0, 0.0f, 1.0f},
+    {639.46875f, 479.46875f, 0.5f, 1.0f, 0xFFFFFFFF, 0, 1.0f, 1.0f},
+};
+
+// Render-state set RS 1 of the logos (survey §4): SRCALPHA / INVSRCALPHA, alpha test GREATER 0.
+void logo_render_states(D3dFixture& f) {
+    f.set_render_state(59, 1);       // ALPHABLENDENABLE
+    f.set_render_state(62, 0x302);   // SRCBLEND SRCALPHA
+    f.set_render_state(63, 0x303);   // DESTBLEND INVSRCALPHA
+    f.set_render_state(60, 1);       // ALPHATESTENABLE
+    f.set_render_state(58, 0x204);   // ALPHAFUNC GREATER
+}
+
+// Stage 0 MODULATE(TEXTURE, DIFFUSE) for colour and alpha (survey §5, TS 1).
+void logo_stage(D3dFixture& f) {
+    f.set_stage_state(0, 12, 4);
+    f.set_stage_state(0, 14, 2);
+    f.set_stage_state(0, 15, 0);
+    f.set_stage_state(0, 16, 4);
+    f.set_stage_state(0, 18, 2);
+    f.set_stage_state(0, 19, 0);
+}
+
+}  // namespace
+
+TEST_CASE("an XYZRHW indexed triangle list (the logos) becomes one pre-transformed draw in clip space") {
+    D3dFixture f;
+    create_jsrf_device();
+    bind_stream(kLogoQuad);
+    D3DDevice_SetVertexShader(0x1C4);
+    logo_render_states(f);
+    const uint16_t indices[6] = {0, 1, 2, 2, 1, 3};
+    D3DDevice_DrawIndexedVertices(5, 6, indices);
+    const rhi::DrawCall& c = only_draw();
+    CHECK(c.program.vertex == rhi::VertexMode::PreTransformed);
+    CHECK_FALSE(c.program.lighting);
+    CHECK(c.layout == detail::clip_vertex_layout());
+    CHECK(c.prim == rhi::Prim::TriangleList);
+    CHECK(c.first == 0);
+    CHECK(c.count == 6);
+    CHECK(c.vertices.size == 4 * sizeof(detail::ClipVertex));
+    CHECK(indices_of(c) == std::vector<uint16_t>{0, 1, 2, 2, 1, 3});
+    CHECK(c.viewport.x == 0.0f);
+    CHECK(c.viewport.width == 640.0f);
+    CHECK(c.viewport.height == 480.0f);
+    CHECK(c.viewport.min_z == 0.0f);
+    CHECK(c.viewport.max_z == 1.0f);
+    CHECK(c.pipeline.src == rhi::BlendFactor::SrcAlpha);
+    CHECK(c.pipeline.dst == rhi::BlendFactor::OneMinusSrcAlpha);
+    CHECK(c.program.alpha_test == rhi::CompareFunc::Greater);
+    const detail::ClipVertex v0 = clip_vertex(c, 0);
+    CHECK(v0.position[0] == doctest::Approx(-0.9984375));       // w = 1, so clip = ndc; 0.53125 snaps to 0.5
+    CHECK(v0.position[1] == doctest::Approx(0.997916666667));
+    CHECK(v0.position[2] == doctest::Approx(0.5f));
+    CHECK(v0.position[3] == 1.0f);
+    CHECK(v0.diffuse[0] == doctest::Approx(1.0f));               // R 0xFF
+    CHECK(v0.diffuse[1] == doctest::Approx(0x40 / 255.0f));
+    CHECK(v0.diffuse[2] == doctest::Approx(0x20 / 255.0f));
+    CHECK(v0.diffuse[3] == doctest::Approx(0x80 / 255.0f));
+    CHECK(v0.specular[3] == 0.0f);
+    CHECK(v0.uv0[0] == 0.25f);                                   // stage 0 reads set 0 (TEXCOORDINDEX 0)
+    CHECK(v0.uv0[1] == 0.75f);
+    CHECK(v0.uv1[0] == 0.0f);                                    // stage 1 reads set 1, which TEX1 lacks
+    const detail::ClipVertex v3 = clip_vertex(c, 3);
+    CHECK(v3.position[0] == doctest::Approx(1.0f));
+    CHECK(v3.position[1] == doctest::Approx(-1.0f));
+    CHECK(detail::device().stats.executed == 1);
+    // The frame with the draw is valid rhi.
+    D3DDevice_Swap(0);
+    rhi::FrameList presented;
+    REQUIRE(f.frames.pop_wait(presented, 0));
+    CHECK(rhi::validate(presented).empty());
+}
+
+TEST_CASE("a draw binds the textures its keyed stages read, with their samplers") {
+    D3dFixture f;
+    create_jsrf_device();
+    bind_stream(kLogoQuad);
+    D3DDevice_SetVertexShader(0x1C4);
+    logo_stage(f);
+    D3DTexture* tex = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, 0x0C, 0, &tex) == kS_OK);
+    D3DDevice_SetTexture(0, tex);
+    D3DDevice_DrawVertices(6, 0, 4);
+    const rhi::DrawCall& c = only_draw();
+    CHECK(c.prim == rhi::Prim::TriangleStrip);
+    CHECK(c.indices.size == 0);
+    CHECK(c.textures[0].texture == 1);                 // the cache's first id
+    CHECK(c.textures[0].sampler == detail::sampler(detail::device(), 0));
+    CHECK(c.textures[1].texture == 0);                 // stage 1 is not keyed
+    CHECK(detail::frame().texture_creates().size() == 1);
+    D3DDevice_SetTexture(0, nullptr);
+    D3DResource_Release(tex);
+}
+
+TEST_CASE("an indexed fixed-function draw copies only the vertices it reads and rebases its indices") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorVertex vertices[10];
+    for (uint32_t k = 0; k < 10; ++k) vertices[k] = {float(k), 0.0f, 0.0f, 0xFF000000u | k};
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_SetIndices(nullptr, 4);   // base vertex 4
+    // Indices {2, 5, 3} + base 4 read vertices 6, 9 and 7: the copied range is 6..9, rebased to {0, 3, 1}.
+    const uint16_t indices[3] = {2, 5, 3};
+    D3DDevice_DrawIndexedVertices(5, 3, indices);
+    const rhi::DrawCall& c = only_draw();
+    CHECK(c.program.vertex == rhi::VertexMode::FixedFunction);
+    rhi::VertexLayout expected;
+    REQUIRE(detail::fvf_layout(0x042, expected));
+    CHECK(c.layout == expected);
+    REQUIRE(c.vertices.size == 4 * sizeof(ColorVertex));
+    CHECK(std::memcmp(detail::frame().arena().data() + c.vertices.offset, &vertices[6], 4 * sizeof(ColorVertex)) == 0);
+    CHECK(indices_of(c) == std::vector<uint16_t>{0, 3, 1});
+    CHECK(c.count == 3);
+}
+
+TEST_CASE("a fixed-function draw carries WORLD x VIEW x PROJECTION and the D3D viewport") {
+    D3dFixture f;
+    create_jsrf_device();
+    const ColorVertex tri[3] = {{0, 0, 0, 0}, {1, 0, 0, 0}, {0, 1, 0, 0}};
+    bind_stream(tri);
+    D3DDevice_SetVertexShader(0x042);
+    // WORLD translates x by 10, VIEW translates y by 3, PROJECTION scales x, y, z by 2 (row vectors, translation in
+    // row 3). WORLD x VIEW has row 3 = (10, 3, 0, 1); times PROJECTION: (20, 6, 0, 1). The reverse order would give
+    // row 3 = (10, 3, 0, 1), so the product's order is checked.
+    D3DMATRIX world{}, view{}, projection{};
+    for (int i = 0; i < 4; ++i) world.m[i][i] = view.m[i][i] = 1.0f;
+    world.m[3][0] = 10.0f;
+    view.m[3][1] = 3.0f;
+    projection.m[0][0] = projection.m[1][1] = projection.m[2][2] = 2.0f;
+    projection.m[3][3] = 1.0f;
+    D3DDevice_SetTransform(6, &world);
+    D3DDevice_SetTransform(0, &view);
+    D3DDevice_SetTransform(1, &projection);
+    const D3DVIEWPORT8 vp{0, 0, 320, 240, 0.0f, 1.0f};
+    D3DDevice_SetViewport(&vp);
+    D3DDevice_DrawVertices(5, 0, 3);
+    const rhi::DrawCall& c = only_draw();
+    const float* m = c.vertex_uniforms.world_view_proj;
+    CHECK(m[0] == 2.0f);
+    CHECK(m[5] == 2.0f);
+    CHECK(m[10] == 2.0f);
+    CHECK(m[12] == 20.0f);
+    CHECK(m[13] == 6.0f);
+    CHECK(m[14] == 0.0f);
+    CHECK(m[15] == 1.0f);
+    CHECK(m[1] == 0.0f);
+    CHECK(c.viewport.x == 0.53125f);       // the D3D viewport shifted by the screen-space offset (ruling R7)
+    CHECK(c.viewport.y == 0.53125f);
+    CHECK(c.viewport.width == 320.0f);
+    CHECK(c.viewport.height == 240.0f);
+    CHECK_FALSE(c.program.lighting);       // Task 10 adds lighting
+    CHECK_FALSE(c.program.tex_matrix[0]);
+}
+
+TEST_CASE("fixed-function draws read each stage's TEXCOORDINDEX set") {
+    D3dFixture f;
+    create_jsrf_device();
+    struct CityVertex { float x, y, z, u0, v0, u1, v1; };   // FVF 0x202, 28 bytes
+    const CityVertex tri[3] = {};
+    bind_stream(tri);
+    D3DDevice_SetVertexShader(0x202);
+    // Stage 1 must be active for its coordinates to matter (ruling R8): SELECTARG1(DIFFUSE) needs no texture. Its
+    // default COLOROP is DISABLE (facts §5), which would end the chain at stage 0.
+    f.set_stage_state(1, 12, 2);   // COLOROP SELECTARG1
+    f.set_stage_state(1, 14, 0);   // COLORARG1 DIFFUSE
+    D3DDevice_DrawVertices(5, 0, 3);
+    CHECK(only_draw().program.tex_source[0] == rhi::TexSource::UV0);   // defaults: TEXCOORDINDEX = stage
+    CHECK(only_draw().program.tex_source[1] == rhi::TexSource::UV1);
+    D3DDevice_SetTextureState_TexCoordIndex(0, 1);
+    D3DDevice_DrawVertices(5, 0, 3);
+    CHECK(detail::frame().draws()[1].program.tex_source[0] == rhi::TexSource::UV1);
+}
+
+TEST_CASE("a long indexed draw rebases every one of its indices") {
+    // More indices than the recorder rebases in one go, so the whole list must come through in order.
+    D3dFixture f;
+    create_jsrf_device();
+    static ColorVertex vertices[600];
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_SetIndices(nullptr, 0);
+    std::vector<uint16_t> indices(3000);
+    for (size_t k = 0; k < indices.size(); ++k) indices[k] = uint16_t(100 + (k * 7) % 450);   // 100..549
+    D3DDevice_DrawIndexedVertices(5, UINT(indices.size()), indices.data());
+    const rhi::DrawCall& c = only_draw();
+    CHECK(c.vertices.size == 450 * sizeof(ColorVertex));   // vertices 100..549
+    const std::vector<uint16_t> recorded = indices_of(c);
+    REQUIRE(recorded.size() == indices.size());
+    for (size_t k = 0; k < indices.size(); ++k) REQUIRE(recorded[k] == indices[k] - 100);
+    CHECK(c.count == 3000);
+}
+
+TEST_CASE("an indexed triangle fan rebases its indices, then becomes a triangle list") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorVertex vertices[10] = {};
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_SetIndices(nullptr, 2);   // base vertex 2
+    // Indices {5, 3, 4, 6} + base 2 read vertices 7, 5, 6, 8: the copied range is 5..8, rebased to {2, 0, 1, 3};
+    // the fan (0, 1, 2), (0, 2, 3) over them is {2, 0, 1, 2, 1, 3}.
+    const uint16_t indices[4] = {5, 3, 4, 6};
+    D3DDevice_DrawIndexedVertices(7, 4, indices);
+    const rhi::DrawCall& c = only_draw();
+    CHECK(c.vertices.size == 4 * sizeof(ColorVertex));
+    CHECK(indices_of(c) == std::vector<uint16_t>{2, 0, 1, 2, 1, 3});
+    CHECK(c.count == 6);
+}
+
+TEST_CASE("a quad list (prim 8) becomes an indexed triangle list") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorUvVertex quads[8] = {};
+    bind_stream(quads);
+    D3DDevice_SetVertexShader(0x142);
+    D3DDevice_DrawVertices(8, 0, 8);
+    const rhi::DrawCall& c = only_draw();
+    CHECK(c.prim == rhi::Prim::TriangleList);
+    CHECK(c.count == 12);
+    CHECK(c.vertices.size == 8 * sizeof(ColorUvVertex));
+    CHECK(indices_of(c) == std::vector<uint16_t>{0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7});
+}
+
+TEST_CASE("a triangle fan (prim 7) becomes an indexed triangle list") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorVertex fan[5] = {};
+    bind_stream(fan);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_DrawVertices(7, 0, 5);
+    CHECK(indices_of(only_draw()) == std::vector<uint16_t>{0, 1, 2, 0, 2, 3, 0, 3, 4});
+}
+
+TEST_CASE("draws the design cannot render are skipped, counted by reason and warned once") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device();
+    const ColorVertex quad[4] = {};
+    bind_stream(quad);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_DrawVertices(9, 0, 4);                     // QUADSTRIP: prim
+    f.set_render_state(62, 0x8001);                       // SRCBLEND CONSTANTCOLOR: state
+    D3DDevice_DrawVertices(5, 0, 3);
+    f.set_render_state(62, 1);
+    // Index 1000 at stride 16 reads up to byte 16016; the 64-byte buffer's allocation is one 4096-byte page: range.
+    const uint16_t wild[3] = {0, 1, 1000};
+    D3DDevice_DrawIndexedVertices(5, 3, wild);
+    D3DDevice_SetVertexShader(0x2042);                    // an unknown FVF bit: fvf
+    D3DDevice_DrawVertices(5, 0, 3);
+    // A vertex-shader handle (bit 0) xd3d8 never issued: vsh now, and still vsh once vertex programs are drawn.
+    D3DDevice_SetVertexShader(0x00000001 | 0x1000);
+    D3DDevice_DrawVertices(5, 0, 3);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_SetStreamSource(0, nullptr, 0);             // no vertex buffer: range
+    D3DDevice_DrawVertices(5, 0, 3);
+    const detail::DrawStats& s = detail::device().stats;
+    CHECK(s.executed == 0);
+    CHECK(s.skipped[size_t(detail::SkipReason::Prim)] == 1);
+    CHECK(s.skipped[size_t(detail::SkipReason::State)] == 1);
+    CHECK(s.skipped[size_t(detail::SkipReason::Range)] == 2);
+    CHECK(s.skipped[size_t(detail::SkipReason::Fvf)] == 1);
+    CHECK(s.skipped[size_t(detail::SkipReason::Vsh)] == 1);
+    CHECK(detail::frame().draws().empty());
+    CHECK(count_log_lines_starting_with("draw: a primitive type") == 1);
+    CHECK(count_log_lines_starting_with("render state SRCBLEND") == 1);
+    CHECK(count_log_lines_starting_with("draw: vertices outside") == 1);   // two range skips, one warning
+    CHECK(count_log_lines_starting_with("fvf_layout") == 1);
+    CHECK(count_log_lines_starting_with("draw: a vertex-program draw") == 1);
+}
+
+TEST_CASE("Begin/End with FVF 0x1C4 (the stencil darkening quad) draws its emitted vertices") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DDevice_SetVertexShader(0x1C4);
+    // The title's Begin(6)/End (survey §2.2, facts §8 item 9): diffuse and specular once, then per corner a
+    // TEXCOORD0 and a VERTEX (x, y, z 0.5, rhw 0.5), which emits the vertex.
+    D3DDevice_Begin(6);
+    D3DDevice_SetVertexData4f(3, 0.0f, 0.0f, 0.0f, 0.498f);
+    D3DDevice_SetVertexData4f(4, 0.0f, 0.0f, 0.0f, 0.0f);
+    const float corners[4][2] = {{0, 0}, {640, 0}, {0, 480}, {640, 480}};
+    for (const auto& xy : corners) {
+        D3DDevice_SetVertexData2f(9, xy[0] / 640.0f, xy[1] / 480.0f);
+        D3DDevice_SetVertexData4f(-1, xy[0], xy[1], 0.5f, 0.5f);
+    }
+    D3DDevice_End();
+    const rhi::DrawCall& c = only_draw();
+    CHECK(c.prim == rhi::Prim::TriangleStrip);
+    CHECK(c.count == 4);
+    CHECK(c.program.vertex == rhi::VertexMode::PreTransformed);
+    const detail::ClipVertex v1 = clip_vertex(c, 1);
+    // (640, 0), rhw 0.5: w = 2; x_hw = 640.53125 snaps to 640.5, y_hw = 0.53125 to 0.5 (1/16 grid);
+    // ndc.x = 2 * 640.5 / 640 - 1 = 1.0015625; ndc.y = 1 - 2 * 0.5 / 480 = 0.997916666667.
+    CHECK(v1.position[0] == doctest::Approx(2.003125));
+    CHECK(v1.position[1] == doctest::Approx(1.995833333333));
+    CHECK(v1.position[2] == doctest::Approx(1.0f));
+    CHECK(v1.position[3] == 2.0f);
+    CHECK(v1.diffuse[0] == 0.0f);                         // the floats as given, (r, g, b, a)
+    CHECK(v1.diffuse[3] == doctest::Approx(0.498f));
+    CHECK(v1.uv0[0] == 1.0f);
+    CHECK(v1.uv0[1] == 0.0f);
+    CHECK(detail::device().draws.by_kind[detail::kDrawBeginEnd] == 1);
+}
+
+TEST_CASE("DrawVerticesUP draws the vertices the call hands over") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DDevice_SetVertexShader(0x1C4);
+    D3DDevice_DrawVerticesUP(6, 4, kLogoQuad, sizeof(RhwVertex));
+    const rhi::DrawCall& c = only_draw();
+    CHECK(c.count == 4);
+    CHECK(clip_vertex(c, 3).position[0] == doctest::Approx(1.0f));
+}
+
+TEST_CASE("Swap logs the d3d: draws line every 600th presented frame, then counts afresh") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    D3DPRESENT_PARAMETERS p = jsrf_present_parameters();
+    p.FullScreen_PresentationInterval = kPresentIntervalImmediate;   // no vblank wait: 600 Swaps in a moment
+    void* device = nullptr;
+    REQUIRE(Direct3D_CreateDevice(0, 1, 0, 0x40, &p, &device) == kS_OK);
+    const ColorVertex tri[3] = {};
+    bind_stream(tri);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_DrawVertices(5, 0, 3);                      // executed
+    D3DDevice_SetVertexShader(0x00000001 | 0x1000);       // a handle xd3d8 never issued: still a vertex program, vsh
+    D3DDevice_DrawVertices(5, 0, 3);
+    for (int i = 0; i < 599; ++i) D3DDevice_Swap(0);
+    CHECK(count_log_lines_starting_with("d3d: draws") == 0);
+    D3DDevice_Swap(0);                                    // the 600th
+    CHECK(count_log_lines_starting_with("d3d: draws 1 executed, 1 skipped (vsh: 1)") == 1);
+    CHECK(detail::device().stats.executed == 0);
+    CHECK(detail::device().stats.skipped[size_t(detail::SkipReason::Vsh)] == 0);
+}
+
+TEST_CASE("a converted primitive whose generated pattern is empty draws nothing and counts nothing") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorUvVertex quads[8] = {};
+    bind_stream(quads);
+    D3DDevice_SetVertexShader(0x142);
+    // A partial quad (3 vertices) has no whole quad: the NV2A draws nothing, so no triangle from v0..v2 (review of
+    // Task 7). Not a skip either: like any draw with nothing to draw, it counts as neither executed nor skipped.
+    D3DDevice_DrawVertices(8, 0, 3);
+    // The same through indices: {0, 0, 1} is 3 indices, which make no quad.
+    const uint16_t partial[3] = {0, 0, 1};
+    D3DDevice_DrawIndexedVertices(8, 3, partial);
+    // A fan needs 3 vertices.
+    D3DDevice_DrawVertices(7, 0, 2);
+    // Begin/End with 3 vertices of a quad list.
+    D3DDevice_SetVertexShader(0x1C4);
+    D3DDevice_Begin(8);
+    for (int i = 0; i < 3; ++i) D3DDevice_SetVertexData4f(-1, float(i), 0.0f, 0.5f, 1.0f);
+    D3DDevice_End();
+    CHECK(detail::frame().draws().empty());
+    const detail::DrawStats& s = detail::device().stats;
+    CHECK(s.executed == 0);
+    for (size_t i = 0; i < size_t(detail::SkipReason::kCount); ++i) CHECK(s.skipped[i] == 0);
+    // A whole quad plus a partial one still draws the whole quad only.
+    D3DDevice_SetVertexShader(0x142);
+    D3DDevice_DrawVertices(8, 0, 7);
+    CHECK(only_draw().count == 6);
+    // The frame stays valid rhi.
+    D3DDevice_Swap(0);
+    rhi::FrameList presented;
+    REQUIRE(f.frames.pop_wait(presented, 0));
+    CHECK(rhi::validate(presented).empty());
+}

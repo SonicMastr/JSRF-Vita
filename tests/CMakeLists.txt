@@ -29,13 +29,30 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src
 target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp)
 target_link_libraries(jsrf_tests PRIVATE xapi)
 
-target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp)
+target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp
+  rhi/test_frame_commands.cpp rhi/test_validate_draws.cpp rhi/test_null_backend_textures.cpp rhi/test_probe.cpp
+  rhi/test_draw_types.cpp rhi/test_fixed_programs.cpp rhi/test_sdlgpu_mapping.cpp)
 target_link_libraries(jsrf_tests PRIVATE rhi)
+# rhi tests also reach the backend internals (libs/rhi/src): the fixed programs' blobs and key blocks, and (Task 3) the
+# SDL GPU mappings. Every such include is prefixed (sdlgpu/...), so it cannot pick up a same-named xd3d8 or xkrnl file.
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
+
+# xgraphics: Morton swizzle and pixel expansion (spec M3b §4.1). Builds on x86 and x64.
+target_sources(jsrf_tests PRIVATE xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp)
+target_link_libraries(jsrf_tests PRIVATE xgraphics)
+
+# xshader: the NV2A vertex-program decoder and interpreter (spec M3b §4.5); built by every preset.
+target_sources(jsrf_tests PRIVATE xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp)
+target_link_libraries(jsrf_tests PRIVATE xshader)
 
 # xd3d8 tests look at internal state (libs/xd3d8/src) the way the kernel tests do.
 target_sources(jsrf_tests PRIVATE xd3d8/test_types.cpp xd3d8/test_vblank.cpp xd3d8/test_device.cpp
   xd3d8/test_present.cpp xd3d8/test_replacements.cpp xd3d8/test_resources.cpp xd3d8/test_targets.cpp
-  xd3d8/test_state.cpp xd3d8/test_shaders.cpp xd3d8/test_draws.cpp)
+  xd3d8/test_state.cpp xd3d8/test_shaders.cpp xd3d8/test_draws.cpp
+  xd3d8/test_default_state.cpp xd3d8/test_draw_state.cpp xd3d8/test_frame_builder.cpp xd3d8/test_texture_cache.cpp
+  xd3d8/test_vertex_path.cpp xd3d8/test_draw_recording.cpp
+  xd3d8/test_declaration.cpp xd3d8/test_vertex_program.cpp xd3d8/test_fixed_function.cpp xd3d8/test_vertex_workers.cpp
+  xd3d8/test_shadow_volumes.cpp)
 target_link_libraries(jsrf_tests PRIVATE xd3d8)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xd3d8/src)
 
@@ -81,10 +98,10 @@ if(JSRF_BUILD_HOST)
     JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>" JSRF_EXIT_PROBE_EXE="$<TARGET_FILE:jsrf_exit_probe>")
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   add_test(NAME integration COMMAND jsrf_integration_tests)
-  # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (27, in
-  # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (27 + 60) = 435 s. The other cases need under 120 s
-  # together (a boot that is refused, two probes), so 435 + 120 = 555 s, rounded up to 600.
-  set_tests_properties(integration PROPERTIES TIMEOUT 600)
+  # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
+  # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
+  # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
+  set_tests_properties(integration PROPERTIES TIMEOUT 750)
 endif()
 
 if(JSRF_BUILD_HOST)

@@ -9,6 +9,7 @@
 
 #include "formats.h"
 #include "guest_ptr.h"
+#include "texture_cache.h"
 
 namespace xd3d8::detail {
 namespace {
@@ -48,6 +49,9 @@ D3DSurface* create_linear_surface(UINT width, UINT height, DWORD format_code, DW
 
 void destroy_resource(D3DResource* resource) {
     const DWORD common = resource->Common;
+    // Every destroy comes through here (D3DResource_Release, and drop_internal_ref when a stage lets go of a released
+    // texture), so this is where a bound texture's rhi texture is destroyed (spec M3b §4.6).
+    if (common_type(common) == kCommonTypeTexture) forget_texture(resource);
     const bool created = (common & kCommonD3DCreated) != 0;
     const bool surface_level =
         common_type(common) == kCommonTypeSurface && reinterpret_cast<D3DSurface*>(resource)->Parent != 0;

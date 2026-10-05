@@ -253,6 +253,8 @@ It contains no Xbox semantics.
 - **Functions:** `XGSwizzleRect`, `XGUnswizzleRect`, `XGSwizzleBox`, `XGIsSwizzledFormat`, `XGBytesPerPixelFromFormat`, the `XGSet*Header` family, `XGCompressRect` (only if the game needs it at runtime), plus whatever else the M0 audit finds.
 - **Shape:** pure C++, shared with `xd3d8`.
 
+> **Amended by M3b** (spec `2026-10-03-m3b-first-pixels-design.md` §4.1). As built, `libs/xgraphics` holds what the texture upload needs: the NV2A Morton swizzle offset, rectangle unswizzle, and expansion of the swizzled formats to RGBA8 (`xgraphics::swizzle_offset`, `unswizzle_rect`, `a8r8g8b8_to_rgba8`, ...). The game's own `XG*` entry points still run natively in the XBE (M3a plan ruling P3).
+
 ## 8. Audio (`xdsound`)
 
 - **API:** the flat functions the binary calls:
@@ -275,6 +277,8 @@ It contains no Xbox semantics.
 ### 9.1 `rhi`: minimal render interface
 
 > **Amended by M3a** (`2026-10-02-m3a-frames-on-screen-design.md` §4.2, M3a-D2). As built, the API below is a *recorder*, not an immediate call interface: the game's thread records each frame into an `rhi::FrameList` (`begin_frame`, `begin_pass`, `end_pass`, `present`), and the host's main thread, which owns the window, takes frames from a bounded `rhi::FrameQueue` (the oldest pending frame is dropped when it is full) and runs them with `Backend::execute(const FrameList&, std::string& err)`. `FrameList` is a plain copyable value and `validate()` requires `BeginFrame` first, balanced passes and exactly one `Present` last. The `sdlgpu` and `null` backends exist. Textures, buffers, programs, state and draws (everything below `end_pass` in the listing) join the same command set in M3b.
+
+> **Amended by M3b** (§4.2; plan rulings R1–R6). The recorder gains textures (`create_texture`, `update_texture`, `destroy_texture`: RGBA8, BC1 and BC2 with mips, ids allocated by the recorder and stable across frames), `clear` inside a pass, and `draw`. A draw is recorded as **one self-contained `rhi::DrawCall` value**: pipeline state, `ProgramKey`, vertex layout, viewport, two texture bindings with samplers, vertex and pixel uniforms by value, and arena ranges for its vertices and 16-bit indices. That replaces the stateful `set_*` calls listed below: there are no ordering rules between set-commands to validate, and every draw in a recorded frame describes itself (§10's trace). Vertex, index and texture bytes live in a per-frame arena owned by the `FrameList`; there are no `Buffer`, `Target` or `Program` objects yet, and a dropped frame hands its texture commands to the next one. The `sdlgpu` backend renders into an offscreen 640×480 RGBA8 colour texture with a D24S8 depth-stencil texture (D32F-S8 where the device lacks D24S8), blits it to the swapchain, and can read frames back (the frame probe). Its programs are one fixed, uniform-driven HLSL family compiled to DXBC by `fxc` at build time, so the device takes DXBC only and runs on Direct3D 12; there is no shader pack and no runtime compiler. `Caps`, scissor, separate alpha blending, depth bias and markers are not built yet.
 
 **Rule:** every core feature must map cleanly onto GLES 2.0, GXM and SDL3 GPU. Anything beyond that is gated by `Caps`. The API is immediate-style, and each backend caches its own pipeline objects (SDL GPU pipelines, GXM patched programs).
 
@@ -357,6 +361,8 @@ These are left out on purpose and handled in `xd3d8`:
 
 > **Amended by M3a** (§4.3, §4.6). `Swap` closes the frame's `FrameList` (ending in `present`), pushes it to the `FrameQueue`, and with `PresentationInterval` ONE waits for the next field; that wait is the game's only frame limiter. The vblank source is a kernel `KTIMER` and `KDPC` (run by the kernel's timer/DPC thread) on a 59.94 Hz clock (`libs/xd3d8/src/vblank.cpp`), not a separate host timer; it runs the game's vblank callback. The DPC does not wake `BlockUntilVerticalBlank`: each wait sleeps (`KeDelayExecutionThread`) until the next field start of the same 59.94 Hz clock, so any number of threads can wait.
 
+> **Amended by M3b** (§4.3, M3b-D5–D9). Textures: a side table keyed by the resource header (`xd3d8::detail::TextureCache`) creates the backend texture on first bind and uploads again after `LockRect`/`LockBox`; DXT1 and DXT2/3 go up unchanged as BC1/BC2, swizzled A8R8G8B8 and X1R5G5B5 are unswizzled and expanded by `xgraphics`, and any other format binds opaque magenta. No write-watch or hash fallback is built: no texture is written without a Lock up to frame 12300 (facts note §8). Vertex and index data are copied per draw into the frame arena, with base vertex applied during the copy, instead of cached per buffer; `Begin`/`End` collects its vertices on the device. XYZRHW vertices and vertex-program outputs are converted to clip space on the CPU. The default render and texture state are loaded at `CreateDevice` from the XDK's own tables in the mapped XBE (`Reset` keeps the state, as 0x0018D040 does). Framebuffer aliasing, P8, linear formats and resolution scaling are not built: nothing before the title uses them.
+
 **Resolution and aspect**
 - Internal resolution scale is a config option: viewport, scissor and XYZRHW vertices are scaled.
 - 16:9 output follows `XGetVideoFlags`.
@@ -384,6 +390,8 @@ These are left out on purpose and handled in `xd3d8`:
 
 **Uniform limits:** the translator only declares the constant range a shader actually uses. GLES2 only guarantees 128 vertex vec4, against NV2A's 192. Shaders that still exceed that are deferred to the GLES2 backend work. The reference interpreter (§10) is the candidate fallback.
 
+> **Amended by M3b** (§4.4, §4.5, M3b-D2, M3b-D8). The first `xshader` piece is the NV2A vertex-program decoder and **CPU interpreter** (`xshader::decode`, `xshader::run`), built before any translator. It is the reference interpreter §10 asks for, and xd3d8 runs it for every vertex-program draw (about 25k vertices a frame at the title), through a batch interpreter spread over a small worker pool. Fixed-function vertex processing runs on the GPU through `rhi`'s fixed programs, and fixed-function texture stages map to a two-stage pixel key rather than to combiner definitions; pixel shaders are approximated as texture × diffuse. The SDL GPU device takes **DXBC only**. The translator front ends, the combiner front end, `shaders.pak` and SPIR-V (Vulkan) arrive with M5.
+
 ## 10. Verification strategy
 
 | Layer | Method |
@@ -405,7 +413,7 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 | M0 | Foundation & Ghidra prep | Repo builds (x86 + x64 presets). The XDK naming audit is complete, with a per-library coverage report. `symbols/*.csv` is exported, and exports are identical across reruns. |
 | M1 | Host boots to first trap | `jsrf.exe` maps the XBE, patches thunks, redirects all XDK entry points to traps, rewrites KPCR `fs:` sites, runs the entry point, and produces the **same first-trap log line on every run**. |
 | M2 | Kernel + XAPI boot path | The game reaches `Direct3D_CreateDevice` on native XAPI over our kernel, with a real `--data` folder behind `D:` (the game creates the device before its first `D:\Media` read, so that read is M3's; M2 spec §1 criterion 2). |
-| M3 | First pixels | Boot logos and title screen render (shading may be wrong). Split in two (M3a-D1): **M3a** (done) runs the game to its title screen with the draws accepted as logged no-ops and the window showing the game's clear colour; **M3b** (next) makes the draws real so the logos and title are visible. |
+| M3 | First pixels | Boot logos and title screen render (shading may be wrong). Split in two (M3a-D1): **M3a** (done) runs the game to its title screen with the draws accepted as logged no-ops and the window showing the game's clear colour; **M3b** (done) makes the draws real, so the logos, the warning and the title are visible. |
 | M4 | Input, saves, replay | Menus can be navigated and a stage entered. A recorded session replays identically with no replacements active. |
 | M5 | Shaders | A Tokyo-to stage renders correctly (cel shading, outlines). Golden-image tests exist. |
 | M6 | Audio | Music and SFX play correctly, and lockstep still holds. |
@@ -413,7 +421,7 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 | M8 | Playable on Windows | The game can be finished start to end on the hybrid host. |
 | Ongoing | Game decomp | All original game code replaced, which unlocks x64 and the GLES2 and GXM backends. |
 
-- M3a is implemented (spec `2026-10-02-m3a-frames-on-screen-design.md`; trap loop record `docs/superpowers/notes/2026-10-02-m3a-trap-loop.md`). M3b is the next milestone; it needs its own spec.
+- M3a and M3b are implemented (specs `2026-10-02-m3a-frames-on-screen-design.md` and `2026-10-03-m3b-first-pixels-design.md`; records in `docs/superpowers/notes/`). M4 is the next milestone; it needs its own spec.
 - Decomp work may start alongside M3, but verified decomp depends on M7.
 - The Vita/GXM port is gated on 100% decomp, because the hybrid host cannot run on ARM.
 

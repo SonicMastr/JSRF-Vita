@@ -1,16 +1,23 @@
-// Draws (spec M3a §4.3, §5.4): validated, counted, logged once per kind, and otherwise ignored. M3b turns them into
-// rhi draws. The originals only fill the push buffer (notes §1: DrawVertices 0x00199300, DrawIndexedVertices
-// 0x001993A0, DrawVerticesUP 0x00199060, DrawIndexedVerticesUP 0x001991C0, Begin 0x001996A0, End 0x001996E0,
-// SetVertexData2f 0x00199600, SetVertexData4f 0x00199640); none writes a shadow or dirty bit (notes §2.2).
+// Draws (spec M3a §4.3, §5.4; spec M3b §4.3 "Vertex path"). Each entry point is validated, counted and logged once per
+// kind as in M3a, then recorded as an rhi draw (draw_recorder.cpp). The originals only fill the push buffer (notes §1:
+// DrawVertices 0x00199300, DrawIndexedVertices 0x001993A0, DrawVerticesUP 0x00199060, DrawIndexedVerticesUP
+// 0x001991C0, Begin 0x001996A0, End 0x001996E0, SetVertexData2f 0x00199600, SetVertexData4f 0x00199640); none writes
+// a shadow or dirty bit (notes §2.2).
+#include <xkrnl/functions.h>
 #include <xkrnl/log.h>
 
+#include <algorithm>
+#include <cstring>
+
 #include "device.h"
+#include "draw_recorder.h"
+#include "guest_ptr.h"
 #include "xd3d8/xd3d8.h"
 
 namespace xd3d8 {
 namespace {
 
-constexpr DWORD kMaxPrimitive = 10;   // XDK D3DPRIMITIVETYPE: 1 point list ... 10 polygon (notes §2.4)
+constexpr DWORD kMaxPrimitive = 10;   // XDK D3DPRIMITIVETYPE: 1 point list ... 10 polygon (notes §2.4, facts §9)
 
 const char* const kKindNames[detail::kDrawKinds] = {"DrawVertices", "DrawIndexedVertices", "DrawVerticesUP",
                                                     "DrawIndexedVerticesUP", "Begin/End"};
@@ -28,49 +35,133 @@ void count(detail::DrawKind kind, DWORD prim, DWORD vertices) {
     c.vertices += vertices;
 }
 
+// Stream 0, the only stream the game uses (survey §2.2). Every vertex buffer is one MmAllocateContiguousMemoryEx
+// block starting at Data (resources.cpp), so MmQueryAllocationSize(Data) is how much may be read (page-rounded). For a
+// Data that is not an allocation start it is 0, and the draw is skipped (reason range) rather than read blind.
+detail::VertexSource stream_zero(const detail::Device& d) {
+    const detail::StreamSlot& s = d.state.streams[0];
+    if (!s.buffer) return {};
+    void* data = detail::guest_ptr<void>(s.buffer->Data);
+    return detail::VertexSource{static_cast<const uint8_t*>(data), xkrnl::MmQueryAllocationSize(data), s.stride};
+}
+
+// The D3DVSDE registers (facts §8 item 9): -1 (VERTEX) writes the position and emits a vertex (NV097_SET_VERTEX4F);
+// the others write one attribute (NV097_SET_VERTEX_DATA4F_M + 16 * reg): 0 POSITION, 3 DIFFUSE, 4 SPECULAR,
+// 9-12 TEXCOORD0-3. Values are taken as given: DIFFUSE is (r, g, b, a), not BGRA.
+void write_register(detail::ImmediateDraw& im, INT reg, const float v[4], const char* function) {
+    detail::ImmediateVertex& c = im.current;
+    switch (reg) {
+        case -1:
+            std::copy(v, v + 4, c.position);
+            im.vertices.push_back(c);
+            break;
+        case 0: std::copy(v, v + 4, c.position); break;
+        case 3: std::copy(v, v + 4, c.diffuse); break;
+        case 4: std::copy(v, v + 4, c.specular); break;
+        case 9:
+        case 10:
+        case 11:
+        case 12:
+            c.tex[reg - 9][0] = v[0];
+            c.tex[reg - 9][1] = v[1];
+            break;
+        default:
+            xkrnl::warn_once(function, DWORD(reg), "a vertex-data register the vertex path does not use; ignored");
+    }
+}
+
 }  // namespace
 
-void XBOXAPI D3DDevice_DrawVertices(DWORD PrimitiveType, UINT, UINT VertexCount) {
-    if (valid_primitive(PrimitiveType, "D3DDevice_DrawVertices")) count(detail::kDrawVertices, PrimitiveType, VertexCount);
+void XBOXAPI D3DDevice_DrawVertices(DWORD PrimitiveType, UINT StartVertex, UINT VertexCount) {
+    if (!valid_primitive(PrimitiveType, "D3DDevice_DrawVertices")) return;
+    count(detail::kDrawVertices, PrimitiveType, VertexCount);
+    detail::Device& d = detail::device();
+    detail::DrawRequest r;
+    r.primitive = PrimitiveType;
+    r.source = stream_zero(d);
+    r.first_vertex = StartVertex;
+    r.vertex_count = VertexCount;
+    detail::record_draw(d, r);
 }
 
-void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount, const uint16_t*) {
-    if (valid_primitive(PrimitiveType, "D3DDevice_DrawIndexedVertices"))
-        count(detail::kDrawIndexedVertices, PrimitiveType, VertexCount);
+void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount, const uint16_t* pIndexData) {
+    if (!valid_primitive(PrimitiveType, "D3DDevice_DrawIndexedVertices")) return;
+    count(detail::kDrawIndexedVertices, PrimitiveType, VertexCount);
+    if (!pIndexData) {
+        xkrnl::warn_once("D3DDevice_DrawIndexedVertices", 0, "no index data; nothing drawn");
+        return;
+    }
+    detail::Device& d = detail::device();
+    detail::DrawRequest r;
+    r.primitive = PrimitiveType;
+    r.source = stream_zero(d);
+    // VertexCount counts indices; each is offset by SetIndices' BaseVertexIndex (the game passes the index buffer's
+    // Data + start * 2, notes §A).
+    r.first_vertex = d.state.base_vertex;
+    r.indices = pIndexData;
+    r.index_count = VertexCount;
+    detail::record_draw(d, r);
 }
 
-void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, const void*, UINT) {
-    if (valid_primitive(PrimitiveType, "D3DDevice_DrawVerticesUP"))
-        count(detail::kDrawVerticesUP, PrimitiveType, VertexCount);
+void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, const void* pVertexStreamZeroData,
+                                      UINT VertexStreamZeroStride) {
+    if (!valid_primitive(PrimitiveType, "D3DDevice_DrawVerticesUP")) return;
+    count(detail::kDrawVerticesUP, PrimitiveType, VertexCount);
+    // The *UP draws hand their vertices over: the call itself bounds what is read (the game never uses them, survey
+    // §2.2).
+    detail::DrawRequest r;
+    r.primitive = PrimitiveType;
+    r.source = detail::VertexSource{static_cast<const uint8_t*>(pVertexStreamZeroData),
+                                    VertexCount * VertexStreamZeroStride, VertexStreamZeroStride};
+    r.vertex_count = VertexCount;
+    detail::record_draw(detail::device(), r);
 }
 
-void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCount, const void*, const void*, UINT) {
-    if (valid_primitive(PrimitiveType, "D3DDevice_DrawIndexedVerticesUP"))
-        count(detail::kDrawIndexedVerticesUP, PrimitiveType, VertexCount);
+void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCount, const void* pIndexData,
+                                             const void* pVertexStreamZeroData, UINT VertexStreamZeroStride) {
+    if (!valid_primitive(PrimitiveType, "D3DDevice_DrawIndexedVerticesUP")) return;
+    count(detail::kDrawIndexedVerticesUP, PrimitiveType, VertexCount);
+    if (!pIndexData || VertexCount == 0) return;
+    const auto* indices = static_cast<const uint16_t*>(pIndexData);
+    // D3D reads up to the largest index, so that is the extent the call vouches for.
+    const uint32_t largest = *std::max_element(indices, indices + VertexCount);
+    detail::DrawRequest r;
+    r.primitive = PrimitiveType;
+    r.source = detail::VertexSource{static_cast<const uint8_t*>(pVertexStreamZeroData),
+                                    (largest + 1) * VertexStreamZeroStride, VertexStreamZeroStride};
+    r.indices = indices;
+    r.index_count = VertexCount;
+    detail::record_draw(detail::device(), r);
 }
 
 void XBOXAPI D3DDevice_Begin(DWORD PrimitiveType) {
     detail::Device& d = detail::device();
     if (d.immediate.active) xkrnl::warn_once("D3DDevice_Begin", PrimitiveType, "Begin inside Begin/End; restarted");
-    d.immediate = {true, PrimitiveType, 0};
+    d.immediate = detail::ImmediateDraw{};
+    d.immediate.active = true;
+    d.immediate.primitive = PrimitiveType;
 }
 
-void XBOXAPI D3DDevice_SetVertexData2f(INT, float, float) {
+void XBOXAPI D3DDevice_SetVertexData2f(INT Register, float a, float b) {
     detail::Device& d = detail::device();
     if (!d.immediate.active) {
         xkrnl::warn_once("D3DDevice_SetVertexData2f", 0, "vertex data outside Begin/End; ignored");
         return;
     }
     ++d.immediate.data_calls;
+    const float v[4] = {a, b, 0.0f, 1.0f};   // the 2-component form leaves z = 0, w = 1
+    write_register(d.immediate, Register, v, "D3DDevice_SetVertexData2f");
 }
 
-void XBOXAPI D3DDevice_SetVertexData4f(INT Register, float, float, float, float) {
+void XBOXAPI D3DDevice_SetVertexData4f(INT Register, float a, float b, float c, float dd) {
     detail::Device& d = detail::device();
     if (!d.immediate.active) {
         xkrnl::warn_once("D3DDevice_SetVertexData4f", DWORD(Register), "vertex data outside Begin/End; ignored");
         return;
     }
     ++d.immediate.data_calls;
+    const float v[4] = {a, b, c, dd};
+    write_register(d.immediate, Register, v, "D3DDevice_SetVertexData4f");
 }
 
 void XBOXAPI D3DDevice_End() {
@@ -79,11 +170,12 @@ void XBOXAPI D3DDevice_End() {
         xkrnl::warn_once("D3DDevice_End", 0, "End without Begin; ignored");
         return;
     }
-    // Without a vertex declaration a vertex size is unknown in M3a; each SetVertexData call stands for one vertex
-    // attribute write, and the count logged is the number of such calls.
-    if (valid_primitive(d.immediate.primitive, "D3DDevice_End"))
+    // The "d3d: first Begin/End" line keeps M3a's count of SetVertexData calls.
+    if (valid_primitive(d.immediate.primitive, "D3DDevice_End")) {
         count(detail::kDrawBeginEnd, d.immediate.primitive, d.immediate.data_calls);
-    d.immediate = {};
+        detail::record_immediate(d);
+    }
+    d.immediate = detail::ImmediateDraw{};
 }
 
 }  // namespace xd3d8

@@ -1,0 +1,86 @@
+// The frame being recorded between Swaps (spec M3b §4.3 Clears, §4.6).
+#include <doctest/doctest.h>
+
+#include "d3d_fixture.h"
+#include "frame_builder.h"
+
+using namespace xd3d8;
+
+TEST_CASE("frame() begins frame n+1 lazily: BeginFrame and one back-buffer pass that clears nothing") {
+    D3dFixture f;
+    create_jsrf_device();
+    rhi::FrameList& frame = detail::frame();
+    CHECK(frame.frame_number() == 1);
+    REQUIRE(frame.commands().size() == 2);
+    CHECK(frame.commands()[0] == rhi::Command::BeginFrame);
+    CHECK(frame.commands()[1] == rhi::Command::BeginPass);
+    CHECK(frame.pass_target(0) == rhi::Target::Backbuffer);
+    CHECK_FALSE(frame.pass_clear(0).color);
+    CHECK_FALSE(frame.pass_clear(0).depth);
+    CHECK_FALSE(frame.pass_clear(0).stencil);
+    CHECK(&detail::frame() == &frame);                 // the same list until Swap
+    CHECK(detail::frame().commands().size() == 2);     // and nothing added by asking again
+}
+
+TEST_CASE("each Clear is a clear command inside the pass, the mid-frame Z + stencil clear included") {
+    D3dFixture f;
+    create_jsrf_device();
+    // A title frame (survey §1, §2.2): Clear(0xF3) at the start, Clear(0x03) before the title-logo overlay.
+    D3DDevice_Clear(0, nullptr, 0xF3, 0xFF000000, 1.0f, 0);
+    D3DDevice_Clear(0, nullptr, 0x03, 0, 1.0f, 0);
+    D3DDevice_Swap(0);
+    rhi::FrameList frame;
+    REQUIRE(f.frames.pop_wait(frame, 0));
+    CHECK(rhi::validate(frame).empty());
+    const std::vector<rhi::Command> expected = {rhi::Command::BeginFrame, rhi::Command::BeginPass, rhi::Command::Clear,
+                                                rhi::Command::Clear, rhi::Command::EndPass, rhi::Command::Present};
+    CHECK(frame.commands() == expected);
+    REQUIRE(frame.clears().size() == 2);
+    const rhi::ClearOp& first = frame.clears()[0];
+    CHECK(first.color);
+    CHECK(first.rgba[0] == 0.0f);
+    CHECK(first.rgba[3] == 1.0f);
+    CHECK(first.depth);
+    CHECK(first.z == 1.0f);
+    CHECK(first.stencil);
+    CHECK(first.s == 0);
+    const rhi::ClearOp& second = frame.clears()[1];
+    CHECK_FALSE(second.color);
+    CHECK(second.depth);
+    CHECK(second.stencil);
+}
+
+TEST_CASE("Swap presents the frame; the next command begins the next frame") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DDevice_Swap(0);                                   // nothing recorded: still a presented frame
+    D3DDevice_Clear(0, nullptr, 0xF0, 0xFFFFFFFF, 1.0f, 0);
+    CHECK(detail::frame().frame_number() == 2);
+    D3DDevice_Swap(0);
+    rhi::FrameList one, two;
+    REQUIRE(f.frames.pop_wait(one, 0));
+    REQUIRE(f.frames.pop_wait(two, 0));
+    CHECK(rhi::validate(one).empty());
+    CHECK(rhi::validate(two).empty());
+    CHECK(one.frame_number() == 1);
+    CHECK(one.clears().empty());
+    CHECK(two.frame_number() == 2);
+    REQUIRE(two.clears().size() == 1);
+    CHECK(two.clears()[0].rgba[0] == 1.0f);
+}
+
+TEST_CASE("a Clear of a render target other than the back buffer is counted, not recorded") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DSurface* image = nullptr;
+    REQUIRE(D3DDevice_CreateImageSurface(64, 64, 0x12, &image) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(image, nullptr) == kS_OK);
+    D3DDevice_Clear(0, nullptr, 0xF0, 0, 1.0f, 0);
+    CHECK(detail::device().offscreen_clears == 1);
+    CHECK(detail::frame().clears().empty());
+    D3DSurface* back = nullptr;
+    D3DDevice_GetBackBuffer(0, 0, &back);
+    D3DDevice_SetRenderTarget(back, nullptr);
+    D3DResource_Release(back);
+    D3DResource_Release(image);
+}

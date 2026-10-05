@@ -5,8 +5,9 @@
 //    0xFFFFFFFF (D3DVSD_END: its top three bits, 0xE0000000, match no handled token type, so 0x0018FCF0 returns). A
 //    D3DVSD_CONST token (top three bits 0x80000000, a constant count in bits 25-28) is followed by count * 4 data
 //    dwords, which both walkers skip without looking at them.
-//  * The program: its first dword is a header, type in the low 16 bits (0x2078 = a normal XVS program, 0x7378 = a
-//    "screen-space" one) and instruction count in the high 16 bits. The original copies count * 4 dwords starting
+//  * The program: its first dword is a header, type in the low 16 bits (0x2078 = "xvs", a normal program; 0x7378 =
+//    "xvss", a vertex state shader; 0x7778 = "xvsw", a read/write shader: xemu vsh_regs.h, M3b facts §3) and
+//    instruction count in the high 16 bits. The original copies count * 4 dwords starting
 //    after the header (0x0018FC80, source pFunction + 4). Each instruction is 16 bytes. xd3d8 keeps the header too, so
 //    a record's microcode is 1 + count * 4 dwords.
 //
@@ -32,9 +33,12 @@
 #include <xkrnl/functions.h>
 #include <xkrnl/log.h>
 
+#include <xshader/xshader.h>
+
 #include <cstring>
 #include <new>
 #include <set>
+#include <string>
 
 #include "device.h"
 #include "guest_ptr.h"
@@ -165,8 +169,26 @@ HRESULT XBOXAPI D3DDevice_CreateVertexShader(const DWORD* pDeclaration, const DW
                                              DWORD Usage) {
     auto* rec = detail::new_in_pool<detail::VertexShaderRecord>();
     if (!rec) return kOutOfMemory;
-    if (pDeclaration) rec->declaration.assign(pDeclaration, pDeclaration + detail::declaration_dwords(pDeclaration));
-    if (pFunction) rec->microcode.assign(pFunction, pFunction + detail::program_dwords(pFunction));
+    if (pDeclaration) {
+        rec->declaration.assign(pDeclaration, pDeclaration + detail::declaration_dwords(pDeclaration));
+        DWORD bad_token = 0;
+        rec->inputs_ok = detail::parse_declaration(rec->declaration, rec->inputs, bad_token);
+        if (!rec->inputs_ok)
+            xkrnl::warn_once("D3DDevice_CreateVertexShader", bad_token,
+                             "a declaration token xd3d8 cannot read (it reads stream 0 with FLOAT1-4 and PBYTE4); draws "
+                             "with this shader are skipped (decl)");
+    }
+    if (pFunction) {
+        rec->microcode.assign(pFunction, pFunction + detail::program_dwords(pFunction));
+        // Spec M3b §4.5: decoded once here, kept in the record, interpreted at each draw.
+        std::string err;
+        rec->decoded = xshader::decode(rec->microcode.data(), rec->microcode.size(), rec->program, err);
+        if (rec->decoded) rec->prepared = xshader::prepare(rec->program);
+        if (!rec->decoded) {
+            const std::string what = "vertex program not decoded (" + err + "); draws with this shader are skipped (vsh)";
+            xkrnl::warn_once("D3DDevice_CreateVertexShader", rec->microcode[0], what.c_str());
+        }
+    }
     rec->usage = Usage;
     const DWORD handle = detail::guest_address(rec) | detail::kVertexShaderTag;   // bit 0: a shader, not an FVF code
     detail::g_vertex_handles.insert(handle);

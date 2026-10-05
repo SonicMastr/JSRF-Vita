@@ -13,6 +13,7 @@
 #include "formats.h"
 #include "guest_ptr.h"
 #include "surfaces.h"
+#include "texture_cache.h"
 #include "xd3d8/xd3d8.h"
 
 namespace xd3d8 {
@@ -154,7 +155,10 @@ using detail::guest_ptr;
 
 HRESULT XBOXAPI D3DDevice_CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD, DWORD Format, DWORD,
                                         D3DTexture** pp) {
-    return detail::create_texture(Width, Height, 1, Levels, Format, false, pp);
+    const HRESULT hr = detail::create_texture(Width, Height, 1, Levels, Format, false, pp);
+    // Spec M3b-D6: the rhi texture is created now, at load time, rather than at the first bind (facts §10.1).
+    if (hr == kS_OK) detail::create_texture_early(*pp);
+    return hr;
 }
 
 HRESULT XBOXAPI D3DDevice_CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD, DWORD Format,
@@ -285,15 +289,19 @@ void describe(const D3DPixelContainer& p, UINT level, D3DSURFACE_DESC* desc) {
 
 HRESULT XBOXAPI D3DTexture_LockRect(D3DTexture* pTexture, UINT Level, D3DLOCKED_RECT* pLockedRect,
                                     const D3DRECT* pRect, DWORD) {
+    detail::mark_texture_dirty(pTexture);   // spec M3b-D6: upload again at the next bind
     return lock_level(pTexture, Level, pLockedRect, pRect, "D3DTexture_LockRect");
 }
 
 HRESULT XBOXAPI D3DSurface_LockRect(D3DSurface* pSurface, D3DLOCKED_RECT* pLockedRect, const D3DRECT* pRect, DWORD) {
+    // A surface level writes its parent texture's memory (Parent, notes §C).
+    if (pSurface->Parent) detail::mark_texture_dirty(guest_ptr<void>(pSurface->Parent));
     return lock_level(reinterpret_cast<D3DPixelContainer*>(pSurface), 0, pLockedRect, pRect, "D3DSurface_LockRect");
 }
 
 HRESULT XBOXAPI D3DVolumeTexture_LockBox(D3DVolumeTexture* pVolume, UINT Level, D3DLOCKED_BOX* out, const void* pBox,
                                          DWORD) {
+    detail::mark_texture_dirty(pVolume);   // spec M3b-D6 (volume textures themselves bind as magenta: never bound, survey §6)
     if (pBox) xkrnl::warn_once("D3DVolumeTexture_LockBox", 1, "a box lock locks the whole level");
     const detail::LevelLayout l = detail::level_layout(*pVolume, Level);
     out->RowPitch = INT(l.pitch);

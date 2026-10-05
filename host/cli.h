@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace host {
 
@@ -11,6 +12,8 @@ struct Options {
     bool check_layout = false;
     bool hidden_window = false;     // --hidden-window: create the window hidden (tests, spec M3a §4.5)
     uint32_t run_for_seconds = 0;   // --run-for <s>: end the process s seconds after the game starts, counted from the entry thread (spec M3a §5.2); 0 = off
+    std::vector<uint64_t> probe_frames;   // --probe-frames <n>[,<n>...]: frames whose image is checked (spec M3b §4.7)
+    std::string probe_dir;                // --probe-dir <folder>: an existing folder for frame_<n>.bmp; "" = none
 };
 
 extern const char* const kUsage;

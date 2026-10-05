@@ -1,12 +1,28 @@
 #include "render_loop.h"
 
 namespace host {
+namespace {
+
+// Calls hooks.warn when a step that started at `start_ns` and ended at `end_ns` took longer than kSlowStepNs.
+void report_if_slow(const RenderLoopHooks& hooks, const char* step, uint64_t start_ns, uint64_t end_ns,
+                    uint64_t frame_number) {
+    const uint64_t took_ns = end_ns - start_ns;
+    if (took_ns <= kSlowStepNs || !hooks.warn) return;
+    hooks.warn("render: " + std::string(step) + " took " + std::to_string(took_ns / 1'000'000) + " ms at frame " +
+               std::to_string(frame_number));
+}
+
+}  // namespace
 
 LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const RenderLoopHooks& hooks,
                            uint64_t deadline_ns) {
     LoopResult result;
+    uint64_t last_frame_number = 0;   // of the last frame executed, for the slow-step lines
     for (;;) {
-        if (!hooks.pump_events()) {
+        const uint64_t pump_start = hooks.now_ns();
+        const bool window_open = hooks.pump_events();
+        report_if_slow(hooks, "event pump", pump_start, hooks.now_ns(), last_frame_number);
+        if (!window_open) {
             result.end = LoopEnd::WindowClosed;
             return result;
         }
@@ -24,10 +40,13 @@ LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const 
         // A timed wait that returns early (timeout or spurious wake-up) just starts the next turn: events are pumped
         // again and the exit and deadline checks run again.
         if (!queue.pop_wait(frame, kFrameWaitNs)) continue;
+        const uint64_t execute_start = hooks.now_ns();
         if (!backend.execute(frame, result.error)) {
             result.end = LoopEnd::BackendFailed;
             return result;
         }
+        last_frame_number = frame.frame_number();
+        report_if_slow(hooks, "execute", execute_start, hooks.now_ns(), last_frame_number);
         ++result.frames;
         if (hooks.frame_presented) hooks.frame_presented(result.frames, hooks.now_ns());
     }

@@ -55,6 +55,14 @@ TEST_CASE("xplat threads run, join with their result, and have distinct ids") {
     CHECK(xplat_thread_set_priority(XPLAT_PRIORITY_NORMAL) == 1);
 }
 
+TEST_CASE("xplat_cpu_count reports the machine's logical cores") {
+    const int count = xplat_cpu_count();
+    CHECK(count >= 1);
+    // The C++ library asks the same OS question; it may answer 0 when it cannot tell.
+    const unsigned hardware = std::thread::hardware_concurrency();
+    if (hardware != 0) CHECK(count == int(hardware));
+}
+
 TEST_CASE("xplat mutexes are recursive and keep other threads out") {
     xplat_mutex* m = xplat_mutex_create();
     REQUIRE(m != nullptr);
@@ -155,6 +163,14 @@ TEST_CASE("xplat time is monotonic and UTC is after 2020") {
     CHECK(b - a >= 1'500'000);
     CHECK(xplat_utc_ns() > int64_t(1577836800) * 1'000'000'000);   // 2020-01-01T00:00:00Z
     xplat_yield();
+}
+
+TEST_CASE("xplat_cpu_relax is a spin-loop hint, not a sleep") {
+    // A thousand calls are a thousand PAUSE instructions (tens of nanoseconds each), far below one timer tick: the
+    // spinning thread keeps its time slice.
+    const uint64_t before = xplat_monotonic_ns();
+    for (int i = 0; i < 1000; ++i) xplat_cpu_relax();
+    CHECK(xplat_monotonic_ns() - before < 1'000'000);
 }
 
 TEST_CASE("xplat_sleep_ns sleeps long enough, 0 returns at once, and huge values really sleep") {

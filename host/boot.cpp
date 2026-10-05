@@ -196,8 +196,10 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     }
 
     // Direct3D (spec M3a §4.3). Swap hands frames to the main thread's render loop through the runtime's queue.
-    // The XBE is mapped at its original addresses (spec §6.1), so the D3D shadow globals are at their guest address.
-    xd3d8::set_services(xd3d8::Services{&rt.frames(), reinterpret_cast<uint8_t*>(uintptr_t(xd3d8::kD3DGlobalsBase))});
+    // The XBE is mapped at its original addresses (spec §6.1), so the D3D shadow globals and the default-state tables
+    // (spec M3b-D7) are at their guest addresses.
+    xd3d8::set_services(xd3d8::Services{&rt.frames(), reinterpret_cast<uint8_t*>(uintptr_t(xd3d8::kD3DGlobalsBase)),
+                                        reinterpret_cast<const uint8_t*>(uintptr_t(xd3d8::kD3DTablesBase))});
     for (const xkrnl::XdkReplacement& r : xd3d8::replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
@@ -271,7 +273,12 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // until the process ends: boot() never returns from here, every way out below is a [[noreturn]] end_process*.
     xplat_window* window = xplat_window_create("JSRF", 640, 480, o.hidden_window ? 1 : 0);
     if (!window) return fail(std::string("window: ") + xplat_last_error());
-    std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, err);
+    // The frame probe (spec M3b §4.7): the backend reports its lines through the host log, in order with the rest.
+    rhi::SdlGpuOptions gpu_options;
+    gpu_options.probe_frames = o.probe_frames;
+    gpu_options.probe_dir = o.probe_dir;
+    gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
+    std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
     if (!backend) return fail("rhi: " + err);
     log::write(log::Level::Info, "rhi: SDL GPU device %s", backend->name());
 
@@ -306,6 +313,7 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
         if (const std::optional<std::string> line = stats.on_frame(frames, now_ns))
             log::write(log::Level::Info, "%s", line->c_str());
     };
+    hooks.warn = [](const std::string& line) { log::write(log::Level::Warn, "%s", line.c_str()); };
     const uint64_t deadline = o.run_for_seconds ? boot_start_ns + uint64_t(o.run_for_seconds) * 1'000'000'000 : 0;
     const LoopResult result = run_render_loop(*backend, rt.frames(), hooks, deadline);
     switch (result.end) {

@@ -54,3 +54,36 @@ TEST_CASE("FrameQueue::pop_wait wakes when a frame arrives and times out without
     CHECK(out.frame_number() == 9);
     producer.join();
 }
+
+TEST_CASE("FrameQueue moves a dropped frame's texture commands into the next frame (plan ruling R4)") {
+    const uint8_t texels[4] = {1, 2, 3, 4};
+    rhi::FrameList with_texture;
+    with_texture.begin_frame(1);
+    with_texture.create_texture(6, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 1, 1, 1});
+    with_texture.update_texture(6, 0, with_texture.append(texels, sizeof texels));
+    with_texture.present();
+
+    SUBCASE("into the frame that is now oldest") {
+        rhi::FrameQueue q(2);
+        q.push(std::move(with_texture));
+        q.push(frame(2));
+        CHECK(q.push(frame(3)) == 1);
+        rhi::FrameList out;
+        REQUIRE(q.pop_wait(out, 0));
+        CHECK(out.frame_number() == 2);
+        using C = rhi::Command;
+        CHECK(out.commands() == std::vector<C>{C::BeginFrame, C::CreateTexture, C::UpdateTexture, C::Present});
+        REQUIRE(out.texture_updates().size() == 1);
+        CHECK(out.arena()[out.texture_updates()[0].data.offset + 3] == 4);
+    }
+    SUBCASE("into the pushed frame when the queue holds one") {
+        rhi::FrameQueue q(1);
+        q.push(std::move(with_texture));
+        CHECK(q.push(frame(2)) == 1);
+        rhi::FrameList out;
+        REQUIRE(q.pop_wait(out, 0));
+        CHECK(out.frame_number() == 2);
+        REQUIRE(out.texture_creates().size() == 1);
+        CHECK(out.texture_creates()[0].id == 6);
+    }
+}

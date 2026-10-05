@@ -146,3 +146,47 @@ TEST_CASE("parse_cli reads --hidden-window and --run-for") {
         CHECK(err == "--run-for needs a whole number of seconds from 1 to 86400");
     }
 }
+
+TEST_CASE("parse_cli reads --probe-frames and --probe-dir") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    const std::string existing = std::filesystem::temp_directory_path().string();
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--probe-frames", a4[] = "1500,2700,3000",
+             a5[] = "--probe-dir";
+        std::string dir = existing;
+        char* argv[] = {a0, a1, a2, a3, a4, a5, dir.data()};
+        auto o = host::parse_cli(7, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->probe_frames == std::vector<uint64_t>{1500, 2700, 3000});
+        CHECK(o->probe_dir == existing);
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE(o);
+        CHECK(o->probe_frames.empty());   // no probes
+        CHECK(o->probe_dir.empty());      // no images saved
+    }
+    for (const char* bad : {"", "12,,3", "a", "-1", "7,", ",7", "1 2", "0x10"}) {
+        CAPTURE(bad);
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--probe-frames";
+        std::string value = bad;
+        char* argv[] = {a0, a1, a2, a3, value.data()};
+        CHECK_FALSE(host::parse_cli(5, argv, exe, err).has_value());
+        CHECK(err == "--probe-frames needs a comma-separated list of frame numbers");
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--probe-frames";
+        char* argv[] = {a0, a1, a2, a3};
+        CHECK_FALSE(host::parse_cli(4, argv, exe, err).has_value());   // the list is missing
+        CHECK(err == "--probe-frames needs a comma-separated list of frame numbers");
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--probe-dir", a4[] = "Z:/jsrf/no/such/folder";
+        char* argv[] = {a0, a1, a2, a3, a4};
+        CHECK_FALSE(host::parse_cli(5, argv, exe, err).has_value());
+        CHECK(err == "--probe-dir: folder does not exist");
+    }
+}

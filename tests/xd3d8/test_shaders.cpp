@@ -99,6 +99,7 @@ TEST_CASE("CreatePixelShader copies the definition; SetPixelShader mirrors it in
 TEST_CASE("SetPixelShader(0) adds 0x2000 only after a shader whose def[0x20] | def[0x24] was non-zero") {
     D3dFixture f;
     create_jsrf_device();
+    f.clear_dirty();   // the default state's setters OR their own bits at CreateDevice
     // Before any shader: device+0x374 is 0, so only 0x4800.
     D3DDevice_SetPixelShader(0);
     CHECK(f.shadow(0x0019DED8) == 0x4800);

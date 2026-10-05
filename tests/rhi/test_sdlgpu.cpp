@@ -1,38 +1,602 @@
-// The SDL GPU backend (spec M3a-D3) on a real, hidden window. A machine without Direct3D 12 or Vulkan cannot create
-// the device (risk M3a-R3); the test then reports why and skips instead of failing.
+// The SDL GPU backend (spec M3a-D3, M3b §4.2, §4.7) on a real, hidden window. A machine without Direct3D 12 cannot
+// create the device (risk M3b-R5); each test then reports why and skips instead of failing. The frame probe is how
+// these tests see what was drawn: its log line, and the BMP it saves.
+#include <SDL3/SDL.h>
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
 #include <xplat/xplat.h>
 
+#include <algorithm>
+#include <filesystem>
+#include <mutex>
 #include <string>
+#include <vector>
 
-TEST_CASE("the SDL GPU backend clears and presents frames to a window") {
-    xplat_window* window = xplat_window_create("jsrf sdlgpu test", 64, 64, 1);
-    REQUIRE_MESSAGE(window, xplat_last_error());
+#include "rhi_test_helpers.h"
+#include "sdlgpu/frame_upload.h"
+
+namespace {
+
+// A hidden window and the SDL GPU backend on it. `lines` collects what the backend logs (the probe lines).
+struct GpuFixture {
+    xplat_window* window = nullptr;
+    std::unique_ptr<rhi::Backend> backend;
+    std::vector<std::string> lines;
+
+    explicit GpuFixture(rhi::SdlGpuOptions options = {}) {
+        window = xplat_window_create("jsrf sdlgpu test", 64, 64, 1);
+        REQUIRE_MESSAGE(window, xplat_last_error());
+        options.log = [this](const std::string& line) { lines.push_back(line); };
+        std::string err;
+        backend = rhi::create_sdlgpu_backend(window, options, err);
+        if (!backend) MESSAGE("SDL GPU unavailable, skipping: " << err);
+    }
+    ~GpuFixture() {
+        backend.reset();
+        xplat_window_destroy(window);
+    }
+    GpuFixture(const GpuFixture&) = delete;
+    GpuFixture& operator=(const GpuFixture&) = delete;
+
+    void run(const rhi::FrameList& frame) {
+        std::string err;
+        CHECK_MESSAGE(backend->execute(frame, err), err);
+    }
+};
+
+rhi::ClearOp color_clear(float r, float g, float b) {
+    rhi::ClearOp clear;
+    clear.color = true;
+    clear.rgba[0] = r;
+    clear.rgba[1] = g;
+    clear.rgba[2] = b;
+    clear.depth = true;
+    clear.stencil = true;
+    return clear;
+}
+
+// A frame: `before` records ahead of the pass (texture commands), `inside` within a pass that begins with `clear`.
+template <typename Before, typename Inside>
+rhi::FrameList frame(uint64_t n, const rhi::ClearOp& clear, Before before, Inside inside) {
+    rhi::FrameList f;
+    f.begin_frame(n);
+    before(f);
+    f.begin_pass(rhi::Target::Backbuffer, clear);
+    inside(f);
+    f.end_pass();
+    f.present();
+    return f;
+}
+
+void nothing(rhi::FrameList&) {}
+
+// A fresh folder for saved probe images, removed when the test ends.
+struct TempDir {
+    std::filesystem::path path;
+    explicit TempDir(const char* name) {
+        path = std::filesystem::temp_directory_path() / (std::string(name) + "_" + std::to_string(SDL_GetTicksNS()));
+        std::filesystem::create_directories(path);
+    }
+    ~TempDir() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+};
+
+// The RGB of pixel (x, y) of a saved probe image.
+struct Rgb {
+    int r, g, b;
+};
+Rgb bmp_pixel(const std::filesystem::path& file, int x, int y) {
+    SDL_Surface* surface = SDL_LoadBMP(file.string().c_str());
+    REQUIRE_MESSAGE(surface, SDL_GetError());
+    Uint8 r = 0, g = 0, b = 0, a = 0;
+    CHECK(SDL_ReadSurfacePixel(surface, x, y, &r, &g, &b, &a));
+    SDL_DestroySurface(surface);
+    return Rgb{r, g, b};
+}
+
+}  // namespace
+
+TEST_CASE("the SDL GPU backend clears and presents frames to a window, on Direct3D 12") {
+    GpuFixture gpu;
+    if (!gpu.backend) return;
+    CHECK(std::string(gpu.backend->name()) == "direct3d12");   // DXBC only pins Direct3D 12 (spec M3b-D3)
+    for (uint64_t n = 1; n <= 3; ++n) gpu.run(frame(n, color_clear(0, 0.25f * float(n), 0), nothing, nothing));
+    rhi::FrameList bad;
+    bad.present();
     std::string err;
-    std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, err);
+    CHECK_FALSE(gpu.backend->execute(bad, err));   // validation runs before the GPU sees anything
+    CHECK(err == "a frame must start with BeginFrame");
+}
+
+TEST_CASE("a frame that only clears probes as 0% different from its clear colour") {
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {2};
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+    // 64/255, 128/255, 192/255: exact bytes 0x40, 0x80, 0xC0, so no rounding question.
+    const rhi::ClearOp clear = color_clear(64 / 255.0f, 128 / 255.0f, 192 / 255.0f);
+    gpu.run(frame(1, clear, nothing, nothing));
+    gpu.run(frame(2, clear, nothing, nothing));
+    CHECK(gpu.lines == std::vector<std::string>{"probe frame 2: 0.0% differs from clear 4080c0, 1 colours"});
+}
+
+TEST_CASE("a probe listed for a frame that never arrives runs at the next executed frame") {
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {5};
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+    gpu.run(frame(3, color_clear(0, 0, 0), nothing, nothing));
+    gpu.run(frame(7, color_clear(0, 0, 0), nothing, nothing));
+    gpu.run(frame(8, color_clear(0, 0, 0), nothing, nothing));
+    CHECK(gpu.lines == std::vector<std::string>{"probe frame 7: 0.0% differs from clear 000000, 1 colours"});
+}
+
+TEST_CASE("a textured pre-transformed triangle shows its texture, and the probe saves the image") {
+    TempDir dir("jsrf_probe_test");
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {1};
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+
+    // A 2x2 texture: red, green on the top row; blue, white below.
+    const uint8_t texels[16] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    // A full-screen triangle whose UVs map the [-1, 1] square onto [0, 1]: u = (x + 1) / 2, v = (1 - y) / 2.
+    struct TexturedVertex {
+        float position[4];
+        float uv[2];
+    };
+    const TexturedVertex vertices[3] = {{{-1, -1, 0.5f, 1}, {0, 1}}, {{-1, 3, 0.5f, 1}, {0, -1}}, {{3, -1, 0.5f, 1}, {2, 1}}};
+    gpu.run(frame(
+        1, color_clear(0, 0, 0),
+        [&](rhi::FrameList& f) {
+            f.create_texture(1, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 2, 2, 1});
+            f.update_texture(1, 0, f.append(texels, sizeof texels));
+        },
+        [&](rhi::FrameList& f) {
+            rhi::DrawCall d;
+            d.program.vertex = rhi::VertexMode::PreTransformed;
+            d.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current,
+                                   rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current};
+            d.layout.stride = sizeof(TexturedVertex);
+            d.layout.count = 2;
+            d.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+            d.layout.attributes[1] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float2, 16};
+            d.textures[0].texture = 1;
+            d.textures[0].sampler.min = d.textures[0].sampler.mag = rhi::Filter::Point;
+            d.textures[0].sampler.u = d.textures[0].sampler.v = rhi::AddressMode::Clamp;
+            d.vertices = f.append(vertices, sizeof vertices);
+            d.count = 3;
+            f.draw(d);
+        }));
+    CHECK(gpu.lines == std::vector<std::string>{"probe frame 1: 100.0% differs from clear 000000, 4 colours"});
+    const std::filesystem::path bmp = dir.path / "frame_1.bmp";
+    REQUIRE(std::filesystem::exists(bmp));
+    const Rgb top_left = bmp_pixel(bmp, 160, 120);
+    CHECK(top_left.r == 255);
+    CHECK(top_left.g == 0);
+    CHECK(top_left.b == 0);
+    const Rgb bottom_left = bmp_pixel(bmp, 160, 360);
+    CHECK(bottom_left.b == 255);
+    CHECK(bottom_left.r == 0);
+
+    // The texture lives on into later frames until a frame destroys it.
+    gpu.run(frame(2, color_clear(0, 0, 0), [](rhi::FrameList& f) { f.destroy_texture(1); }, nothing));
+    rhi::FrameList uses_destroyed = frame(3, color_clear(0, 0, 0), nothing, [](rhi::FrameList& f) {
+        rhi::DrawCall d = rhi_test::color_draw(f, rhi_test::full_screen_triangle(1, 1, 1, 1));
+        d.textures[0].texture = 1;
+        f.draw(d);
+    });
+    std::string err;
+    CHECK_FALSE(gpu.backend->execute(uses_destroyed, err));
+    CHECK(err == "Draw binds texture 1, which does not exist");
+}
+
+TEST_CASE("the frame upload buffers start large enough for the title's texture-load frame") {
+    // That frame's arena is 17,826,268 bytes (facts §10.1); growing to it mid-title cost ~5 ms of the title-start stall.
+    // The window brings SDL's video subsystem up, which the GPU device needs; the device itself claims no window.
+    xplat_window* window = xplat_window_create("jsrf upload test", 64, 64, 1);
+    REQUIRE_MESSAGE(window, xplat_last_error());
+    SDL_GPUDevice* device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXBC, false, nullptr);
+    if (!device) {
+        MESSAGE("SDL GPU unavailable, skipping: " << std::string(SDL_GetError()));
+    } else {
+        {
+            rhi::detail::FrameUpload upload(device);
+            std::string err;
+            CHECK_MESSAGE(upload.initialize(err), err);
+            CHECK(upload.capacity() == rhi::detail::FrameUpload::kInitialCapacity);
+            CHECK(rhi::detail::FrameUpload::kInitialCapacity >= 17'826'268u);
+        }
+        SDL_DestroyGPUDevice(device);
+    }
+    xplat_window_destroy(window);
+}
+
+TEST_CASE("draws whose vertices lie on both sides of a texture's bytes in the arena both draw") {
+    // The vertex and index buffer receives only the ranges draws read (frame_upload.h); a texture level between them
+    // goes only to its texture. Draw a covers the left half red, draw b the right half green; a 64x64 RGBA8 level
+    // (16 KiB) sits between their vertices.
+    TempDir dir("jsrf_probe_test");
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {1};
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+    const std::vector<uint8_t> level(64 * 64 * 4, 0x80);
+    using rhi_test::ColorVertex;
+    const auto half = [](float x0, float x1, float r, float g) {
+        return std::vector<ColorVertex>{{{x0, -1, 0.5f, 1}, {r, g, 0, 1}}, {{x0, 1, 0.5f, 1}, {r, g, 0, 1}},
+                                        {{x1, -1, 0.5f, 1}, {r, g, 0, 1}}, {{x1, -1, 0.5f, 1}, {r, g, 0, 1}},
+                                        {{x0, 1, 0.5f, 1}, {r, g, 0, 1}},  {{x1, 1, 0.5f, 1}, {r, g, 0, 1}}};
+    };
+    gpu.run(frame(
+        1, color_clear(0, 0, 0),
+        [](rhi::FrameList& f) { f.create_texture(1, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 64, 64, 1}); },
+        [&](rhi::FrameList& f) {
+            const rhi::DrawCall a = rhi_test::color_draw(f, half(-1, 0, 1, 0));
+            f.update_texture(1, 0, f.append(level.data(), level.size()));
+            const rhi::DrawCall b = rhi_test::color_draw(f, half(0, 1, 0, 1));
+            f.draw(a);
+            f.draw(b);
+        }));
+    CHECK(gpu.lines == std::vector<std::string>{"probe frame 1: 100.0% differs from clear 000000, 2 colours"});
+    const Rgb left = bmp_pixel(dir.path / "frame_1.bmp", 160, 240);
+    CHECK(left.r == 255);
+    CHECK(left.g == 0);
+    const Rgb right = bmp_pixel(dir.path / "frame_1.bmp", 480, 240);
+    CHECK(right.r == 0);
+    CHECK(right.g == 255);
+}
+
+TEST_CASE("a fixed-function indexed quad draws its D3DCOLOR diffuse") {
+    TempDir dir("jsrf_probe_test");
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {1};
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+
+    // FVF 0x042 (XYZ | DIFFUSE): a float3 position and a D3DCOLOR. 0xFFFF0000 is opaque red, stored B, G, R, A.
+    struct FvfVertex {
+        float xyz[3];
+        uint32_t color;
+    };
+    const FvfVertex quad[4] = {{{-1, -1, 0.5f}, 0xFFFF0000u}, {{-1, 1, 0.5f}, 0xFFFF0000u},
+                               {{1, -1, 0.5f}, 0xFFFF0000u},  {{1, 1, 0.5f}, 0xFFFF0000u}};
+    const uint16_t indices[6] = {0, 1, 2, 2, 1, 3};
+    gpu.run(frame(1, color_clear(0, 0, 0), nothing, [&](rhi::FrameList& f) {
+        rhi::DrawCall d;
+        d.program.vertex = rhi::VertexMode::FixedFunction;
+        d.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Diffuse, rhi::StageArg::Current,
+                               rhi::StageOp::SelectArg1, rhi::StageArg::Diffuse, rhi::StageArg::Current};
+        d.layout.stride = sizeof(FvfVertex);
+        d.layout.count = 2;
+        d.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float3, 0};
+        d.layout.attributes[1] = {rhi::AttribSlot::Diffuse, rhi::AttribType::UByte4Norm, 12};
+        // WORLD·VIEW·PROJECTION = identity: the positions are already clip space.
+        const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        std::copy(identity, identity + 16, d.vertex_uniforms.world_view_proj);
+        d.vertices = f.append(quad, sizeof quad);
+        d.indices = f.append(indices, sizeof indices);
+        d.count = 6;
+        f.draw(d);
+    }));
+    CHECK(gpu.lines == std::vector<std::string>{"probe frame 1: 100.0% differs from clear 000000, 1 colours"});
+    const Rgb centre = bmp_pixel(dir.path / "frame_1.bmp", 320, 240);
+    CHECK(centre.r == 255);   // the shader turned B, G, R, A back into red
+    CHECK(centre.g == 0);
+    CHECK(centre.b == 0);
+}
+
+TEST_CASE("a clear inside a pass replaces earlier draws for what it names and keeps the rest") {
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {1, 2};
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+    // Frame 1: red everywhere, then a colour clear to green: the whole image is green, the last colour clear.
+    gpu.run(frame(1, color_clear(0, 0, 0), nothing, [](rhi::FrameList& f) {
+        f.draw(rhi_test::color_draw(f, rhi_test::full_screen_triangle(1, 0, 0, 1)));
+        f.clear(color_clear(0, 1, 0));
+    }));
+    // Frame 2: red everywhere, then a depth-and-stencil clear (the title's mid-frame 0x03 clear, survey §1): red stays.
+    gpu.run(frame(2, color_clear(0, 0, 0), nothing, [](rhi::FrameList& f) {
+        f.draw(rhi_test::color_draw(f, rhi_test::full_screen_triangle(1, 0, 0, 1)));
+        rhi::ClearOp depth_stencil;
+        depth_stencil.depth = true;
+        depth_stencil.stencil = true;
+        f.clear(depth_stencil);
+    }));
+    CHECK(gpu.lines == std::vector<std::string>{"probe frame 1: 0.0% differs from clear 00ff00, 1 colours",
+                                                "probe frame 2: 100.0% differs from clear 000000, 1 colours"});
+}
+
+namespace {
+
+// One solid-colour mip chain of a block-compressed texture, level by level. A BC1 block is two RGB565 endpoints and 32
+// index bits; with index bits 0 every texel decodes to endpoint 0, so a block {c0, c1 = 0, indices 0} is the solid
+// colour c0 exactly (565 -> 8-bit expansion maps 31 to 255 and 63 to 255). A BC2 block is 8 bytes of 4-bit alpha
+// (0xFF: opaque) followed by the same colour block.
+std::vector<uint8_t> solid_block_level(const rhi::TextureDesc& desc, uint32_t mip, uint16_t rgb565) {
+    const uint32_t block_bytes = desc.format == rhi::TextureFormat::BC1 ? 8 : 16;
+    std::vector<uint8_t> level(rhi::texture_level_size(desc, mip));
+    for (uint32_t at = 0; at < level.size(); at += block_bytes) {
+        uint8_t* colour = &level[at];
+        if (desc.format == rhi::TextureFormat::BC2) {
+            for (int i = 0; i < 8; ++i) colour[i] = 0xFF;
+            colour += 8;
+        }
+        colour[0] = uint8_t(rgb565 & 0xFF);
+        colour[1] = uint8_t(rgb565 >> 8);
+        // colour[2..3] = endpoint 1 = 0 and colour[4..7] = indices 0: already zero from the vector's initialiser.
+    }
+    return level;
+}
+
+}  // namespace
+
+// Task 6's risk: no earlier test uploaded a BC level or any mip > 0, and SDL's Direct3D 12 upload builds the placed
+// footprint from the region's size, which Direct3D 12 wants a whole number of 4x4 blocks for block-compressed formats
+// (the 2x2 and 1x1 levels of a 16x16 chain are smaller than a block). The title's textures are DXT with 6-8 levels.
+TEST_CASE("BC1 and BC2 textures with a full mip chain down to 1x1 upload and sample every level") {
+    TempDir dir("jsrf_bc_mips_test");
+    rhi::SdlGpuOptions options;
+    for (uint64_t n = 1; n <= 10; ++n) options.probe_frames.push_back(n);
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+
+    // Level 0..4 = 16x16, 8x8, 4x4, 2x2, 1x1 in red, green, blue, white, yellow.
+    const uint16_t colours565[5] = {0xF800, 0x07E0, 0x001F, 0xFFFF, 0xFFE0};
+    const Rgb expected[5] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}, {255, 255, 0}};
+    const rhi::TextureDesc bc1{rhi::TextureFormat::BC1, 16, 16, 5};
+    const rhi::TextureDesc bc2{rhi::TextureFormat::BC2, 16, 16, 5};
+    // A full-screen triangle with 1 texel per pixel at level 0 (40 x 30 repeats of the 16x16 texture over 640x480), so
+    // the sampler's own level of detail is 0 and lod_bias alone picks the level drawn.
+    struct TexturedVertex {
+        float position[4];
+        float uv[2];
+    };
+    const TexturedVertex vertices[3] = {{{-1, -1, 0.5f, 1}, {0, 30}}, {{-1, 3, 0.5f, 1}, {0, -30}},
+                                        {{3, -1, 0.5f, 1}, {80, 30}}};
+
+    for (uint64_t n = 1; n <= 10; ++n) {
+        const rhi::TextureId id = n <= 5 ? 1 : 2;
+        const uint32_t level = uint32_t((n - 1) % 5);
+        gpu.run(frame(
+            n, color_clear(0, 0, 0),
+            [&](rhi::FrameList& f) {
+                if (n != 1) return;
+                for (rhi::TextureId t : {rhi::TextureId(1), rhi::TextureId(2)}) {
+                    const rhi::TextureDesc& desc = t == 1 ? bc1 : bc2;
+                    f.create_texture(t, desc);
+                    for (uint32_t mip = 0; mip < 5; ++mip) {
+                        const std::vector<uint8_t> data = solid_block_level(desc, mip, colours565[mip]);
+                        f.update_texture(t, mip, f.append(data.data(), data.size()));
+                    }
+                }
+            },
+            [&](rhi::FrameList& f) {
+                rhi::DrawCall d;
+                d.program.vertex = rhi::VertexMode::PreTransformed;
+                d.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current,
+                                       rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current};
+                d.layout.stride = sizeof(TexturedVertex);
+                d.layout.count = 2;
+                d.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+                d.layout.attributes[1] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float2, 16};
+                d.textures[0].texture = id;
+                d.textures[0].sampler.min = d.textures[0].sampler.mag = d.textures[0].sampler.mip = rhi::Filter::Point;
+                d.textures[0].sampler.lod_bias = float(level);
+                d.vertices = f.append(vertices, sizeof vertices);
+                d.count = 3;
+                f.draw(d);
+            }));
+        const Rgb got = bmp_pixel(dir.path / ("frame_" + std::to_string(n) + ".bmp"), 320, 240);
+        INFO("texture " << id << " level " << level);
+        CHECK(got.r == expected[level].r);
+        CHECK(got.g == expected[level].g);
+        CHECK(got.b == expected[level].b);
+    }
+}
+
+namespace {
+
+// The vertex every pre-transformed draw hands the backend: xd3d8's ClipVertex (plan ruling R5), 64 bytes. The
+// backend sees no other pre-transformed layout in practice, so the test uses the same one.
+struct TestClipVertex {
+    float position[4];   // clip space
+    float diffuse[4];
+    float specular[4];
+    float uv0[2];
+    float uv1[2];
+};
+static_assert(sizeof(TestClipVertex) == 64, "the layout below assumes 64-byte vertices");
+
+rhi::VertexLayout clip_vertex_layout() {
+    rhi::VertexLayout l;
+    l.stride = sizeof(TestClipVertex);
+    l.count = 5;
+    l.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+    l.attributes[1] = {rhi::AttribSlot::Diffuse, rhi::AttribType::Float4, 16};
+    l.attributes[2] = {rhi::AttribSlot::Specular, rhi::AttribType::Float4, 32};
+    l.attributes[3] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float2, 48};
+    l.attributes[4] = {rhi::AttribSlot::Tex1, rhi::AttribType::Float2, 56};
+    return l;
+}
+
+// Untextured: the pixel is the vertex diffuse colour (stage 0 SELECTARG1(DIFFUSE) for colour and alpha).
+rhi::ProgramKey diffuse_only_program() {
+    rhi::ProgramKey k;
+    k.vertex = rhi::VertexMode::PreTransformed;
+    k.stages[0].color_op = rhi::StageOp::SelectArg1;
+    k.stages[0].color_arg1 = rhi::StageArg::Diffuse;
+    k.stages[0].alpha_op = rhi::StageOp::SelectArg1;
+    k.stages[0].alpha_arg1 = rhi::StageArg::Diffuse;
+    return k;
+}
+
+// A full-height quad from clip x0 to x1 as a 4-vertex strip, in the default 640x480 viewport. x = -1 is the target's
+// left edge, -0.5 column 160, 0 column 320 and 1 its right edge, so every edge falls between pixel centres and the
+// covered area is exact: 320 * (x1 - x0) whole columns of 480 pixels.
+void draw_quad(rhi::FrameList& f, float x0, float x1, const float rgba[4], const rhi::PipelineState& pipeline) {
+    TestClipVertex v[4] = {};
+    const float xs[4] = {x0, x1, x0, x1};
+    const float ys[4] = {1.0f, 1.0f, -1.0f, -1.0f};
+    for (int i = 0; i < 4; ++i) {
+        v[i].position[0] = xs[i];
+        v[i].position[1] = ys[i];
+        v[i].position[2] = 0.5f;
+        v[i].position[3] = 1.0f;
+        for (int c = 0; c < 4; ++c) v[i].diffuse[c] = rgba[c];
+    }
+    rhi::DrawCall call;
+    call.pipeline = pipeline;
+    call.program = diffuse_only_program();
+    call.layout = clip_vertex_layout();
+    call.vertices = f.append(v, sizeof v);
+    call.prim = rhi::Prim::TriangleStrip;
+    call.first = 0;
+    call.count = 4;
+    f.draw(call);
+}
+
+constexpr float kWhite[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+
+// No depth test, no blending: draws everywhere it covers.
+rhi::PipelineState plain_pipeline() {
+    rhi::PipelineState p;
+    p.depth_enable = false;
+    p.depth_write = false;
+    return p;
+}
+
+// Writes only stencil, the way the game's shadow passes do (facts note §11): ZERO/ONE blending keeps the colour
+// (src * 0 + dst * 1), and `op` runs on every covered pixel (func ALWAYS, ref 1 for REPLACE).
+rhi::PipelineState stencil_write(rhi::StencilOp op) {
+    rhi::PipelineState p = plain_pipeline();
+    p.blend_enable = true;
+    p.src = rhi::BlendFactor::Zero;
+    p.dst = rhi::BlendFactor::One;
+    p.stencil.enable = true;
+    p.stencil.func = rhi::CompareFunc::Always;
+    p.stencil.ref = 1;
+    p.stencil.pass = op;
+    return p;
+}
+
+// Draws only where `ref func stencil` holds, and leaves the stencil alone.
+rhi::PipelineState stencil_test(rhi::CompareFunc func, uint8_t ref) {
+    rhi::PipelineState p = plain_pipeline();
+    p.stencil.enable = true;
+    p.stencil.func = func;
+    p.stencil.ref = ref;
+    return p;
+}
+
+// What xd3d8 records: the pass begins without a clear, then the game's Clear(0xF3, colour 0 opaque, Z 1, stencil 0)
+// is a clear command inside it.
+void begin_test_frame(rhi::FrameList& f, uint64_t number) {
+    f.begin_frame(number);
+    f.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});
+    rhi::ClearOp all;
+    all.color = true;   // rgba defaults to opaque black
+    all.depth = true;
+    all.z = 1.0f;
+    all.stencil = true;
+    all.s = 0;
+    f.clear(all);
+}
+
+// The game's mid-frame Clear(0x03): depth and stencil, no colour (survey §2.2).
+void clear_depth_stencil(rhi::FrameList& f) {
+    rhi::ClearOp ds;
+    ds.depth = true;
+    ds.z = 1.0f;
+    ds.stencil = true;
+    ds.s = 0;
+    f.clear(ds);
+}
+
+void end_test_frame(rhi::FrameList& f) {
+    f.end_pass();
+    f.present();
+}
+
+}  // namespace
+
+TEST_CASE("the SDL GPU backend applies stencil masks and keeps colour across a mid-frame depth-stencil clear") {
+    xplat_window* window = xplat_window_create("jsrf stencil test", 64, 64, 1);
+    REQUIRE_MESSAGE(window, xplat_last_error());
+    std::mutex lines_lock;
+    std::vector<std::string> lines;
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {1, 2, 3};
+    options.log = [&](const std::string& line) {
+        std::lock_guard<std::mutex> guard(lines_lock);
+        lines.push_back(line);
+    };
+    std::string err;
+    std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, options, err);
     if (!backend) {
         MESSAGE("SDL GPU unavailable, skipping: " << err);
         xplat_window_destroy(window);
         return;
     }
-    const std::string driver = backend->name();
-    CHECK((driver == "direct3d12" || driver == "vulkan" || driver == "metal"));
-    for (uint64_t n = 1; n <= 3; ++n) {
-        rhi::FrameList f;
-        f.begin_frame(n);
-        rhi::ClearOp clear;
-        clear.color = true;
-        clear.rgba[1] = 0.25f * float(n);
-        f.begin_pass(rhi::Target::Backbuffer, clear);
-        f.end_pass();
-        f.present();
-        CHECK_MESSAGE(backend->execute(f, err), err);
-    }
-    rhi::FrameList bad;
-    bad.present();
-    CHECK_FALSE(backend->execute(bad, err));   // validation runs before the GPU sees anything
-    CHECK(err == "a frame must start with BeginFrame");
+
+    // Frame 1, the shadow-volume technique on a black screen. Stencil after the three stencil-only quads:
+    //   columns   0-159: +1 then -1 = 0;  columns 160-319: +1 = 1;  columns 320-639: -1 clamped at 0 = 0.
+    // The white quad with LEQUAL ref 1 passes where 1 <= stencil: columns 160-319 only, 160 * 480 = 76,800 of 307,200
+    // pixels = 25.0%, 2 colours. A wrapping decrement would leave 255 on the right half (75.0%); colour written by the
+    // ZERO/ONE quads would show white everywhere (100.0%).
+    rhi::FrameList shadow;
+    begin_test_frame(shadow, 1);
+    draw_quad(shadow, 0.0f, 1.0f, kWhite, stencil_write(rhi::StencilOp::DecrementClamp));
+    draw_quad(shadow, -1.0f, 0.0f, kWhite, stencil_write(rhi::StencilOp::IncrementClamp));
+    draw_quad(shadow, -1.0f, -0.5f, kWhite, stencil_write(rhi::StencilOp::DecrementClamp));
+    draw_quad(shadow, -1.0f, 1.0f, kWhite, stencil_test(rhi::CompareFunc::LessEqual, 1));
+    end_test_frame(shadow);
+    CHECK_MESSAGE(backend->execute(shadow, err), err);
+
+    // Frame 2: the left half white, then a depth+stencil clear. The colour must survive: 50.0%, 2 colours (a clear
+    // that also cleared colour would give 0.0%, 1 colour). The probe's reference stays the frame's last *colour*
+    // clear, the black at the start.
+    rhi::FrameList keep_colour;
+    begin_test_frame(keep_colour, 2);
+    draw_quad(keep_colour, -1.0f, 0.0f, kWhite, plain_pipeline());
+    clear_depth_stencil(keep_colour);
+    end_test_frame(keep_colour);
+    CHECK_MESSAGE(backend->execute(keep_colour, err), err);
+
+    // Frame 3: stencil 1 on the left half (invisible), a depth+stencil clear to 0, then a white quad over everything
+    // that passes where the stencil equals 0. With the clear applied that is every pixel: 100.0%, 1 colour. Without it
+    // only the right half: 50.0%, 2 colours.
+    rhi::FrameList reset_stencil;
+    begin_test_frame(reset_stencil, 3);
+    draw_quad(reset_stencil, -1.0f, 0.0f, kWhite, stencil_write(rhi::StencilOp::Replace));
+    clear_depth_stencil(reset_stencil);
+    draw_quad(reset_stencil, -1.0f, 1.0f, kWhite, stencil_test(rhi::CompareFunc::Equal, 0));
+    end_test_frame(reset_stencil);
+    CHECK_MESSAGE(backend->execute(reset_stencil, err), err);
+
+    // One frame that is not probed, then the backend goes: whether a probe is reported in its own execute() or later,
+    // every line has arrived by now.
+    rhi::FrameList idle;
+    begin_test_frame(idle, 4);
+    end_test_frame(idle);
+    CHECK_MESSAGE(backend->execute(idle, err), err);
     backend.reset();
     xplat_window_destroy(window);
+
+    std::string all;
+    for (const std::string& line : lines) all += line + "\n";
+    INFO("lines the backend logged:\n", all);
+    const auto logged = [&](const char* line) { return std::find(lines.begin(), lines.end(), line) != lines.end(); };
+    CHECK(logged("probe frame 1: 25.0% differs from clear 000000, 2 colours"));
+    CHECK(logged("probe frame 2: 50.0% differs from clear 000000, 2 colours"));
+    CHECK(logged("probe frame 3: 100.0% differs from clear 000000, 1 colours"));
+    CHECK(std::count_if(lines.begin(), lines.end(),
+                        [](const std::string& l) { return l.rfind("probe frame ", 0) == 0; }) == 3);   // not frame 4
 }

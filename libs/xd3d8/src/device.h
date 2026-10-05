@@ -5,8 +5,11 @@
 #include <rhi/rhi.h>
 
 #include <cstdint>
+#include <vector>
 
+#include "draw_stats.h"
 #include "state.h"
+#include "texture_cache.h"
 #include "vblank.h"
 #include "xd3d8/d3d_types.h"
 
@@ -18,10 +21,21 @@ struct DrawCounters {
     uint64_t by_kind[kDrawKinds] = {};
     uint64_t vertices = 0;
 };
+// One vertex of Begin/End: the attribute registers as they were when D3DVSDE_VERTEX (-1) was written. Before any
+// write a vertex is white with no specular, at (0, 0, 0, 1).
+struct ImmediateVertex {
+    float position[4] = {0, 0, 0, 1};
+    float diffuse[4] = {1, 1, 1, 1};
+    float specular[4] = {0, 0, 0, 0};
+    float tex[4][2] = {};                 // TEXCOORD0-3 (registers 9-12)
+};
+
 struct ImmediateDraw {   // Begin ... End (0x001996A0, 0x001996E0)
     bool active = false;
     DWORD primitive = 0;
-    UINT data_calls = 0;   // SetVertexData2f/4f calls so far; the vertex size is unknown without a declaration
+    UINT data_calls = 0;                  // SetVertexData2f/4f calls, for M3a's "d3d: first Begin/End" line
+    ImmediateVertex current;              // what SetVertexData last wrote to each register
+    std::vector<ImmediateVertex> vertices;   // one per VERTEX write
 };
 
 struct Device {
@@ -34,12 +48,17 @@ struct Device {
     D3DSurface* render_target = nullptr;  // the current target: Clear reaches the screen only for the back buffer
     D3DSurface* depth_target = nullptr;
     D3DTILE tiles[8] = {};                // SetTile/GetTile slots (notes §E); unused slots are all zeros
-    rhi::ClearOp frame_clear;             // the clear recorded for the frame being built
+    rhi::FrameList recording;             // the frame recorded since the last Swap (frame_builder.cpp)
+    bool recording_open = false;          // recording has had BeginFrame + BeginPass and no Present yet
+    size_t last_frame_arena_bytes = 0;    // the last finished frame's arena and draw count, to reserve the next
+    size_t last_frame_draws = 0;          // frame's room (frame_builder.cpp)
     uint64_t frames_presented = 0;
     uint64_t offscreen_clears = 0;        // clears of a target other than the back buffer, which M3a does not draw
     StateBlock state;                     // what the setters recorded for M3b (state.cpp)
-    DrawCounters draws;                   // draws the game issued; M3a only counts them (draws.cpp)
+    DrawCounters draws;                   // draws the game issued, by kind (M3a, draws.cpp)
+    DrawStats stats;                      // executed and skipped draws since the last `d3d: draws` line (M3b-D9)
     ImmediateDraw immediate;
+    TextureCache texture_cache;           // rhi ids of the textures bound so far (spec M3b-D6)
     VblankSource vblank;
 };
 
