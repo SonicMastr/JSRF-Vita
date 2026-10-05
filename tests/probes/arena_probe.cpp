@@ -1,5 +1,7 @@
-// Spec M4b-R3: in a fresh process, before anything else maps memory, the fixed guest arena range is free. jsrf.exe makes
-// the same call first thing in main(); this probe links the same host libraries, so it sees the same start-up mappings.
+// Spec M4b-R3: in a fresh process, before anything else maps memory, the fixed guest arena range is free. This probe
+// makes the same call jsrf.exe makes first thing in main(), but it is a different executable (randomised base, own
+// imports), so it only shows the range is free in a plain process. `jsrf --check-layout` (the layout_check test) makes
+// the same check in jsrf.exe itself.
 #include <cstdint>
 #include <cstdio>
 

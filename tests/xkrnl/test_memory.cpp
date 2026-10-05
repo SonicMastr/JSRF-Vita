@@ -327,7 +327,7 @@ TEST_CASE("Mm allocations are page allocations: alignment, limits and foreign po
     CHECK(MmAllocateContiguousMemoryEx(0x1000, 0, 0xFFFFFFFF, uint32_t(xplat_vm_granularity()) * 2, PAGE_READWRITE) ==
           nullptr);
 
-    // NtFreeVirtualMemory must not release Mm* memory (it would be released again at exit).
+    // NtFreeVirtualMemory frees only NtAllocateVirtualMemory reservations; Mm* memory is another kind of arena block.
     void* p = MmAllocateContiguousMemory(0x2000);
     REQUIRE(p != nullptr);
     PVOID release = p;

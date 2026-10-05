@@ -7,7 +7,9 @@
 // The whole range is one OS reservation, so the OS cannot say where a guest reservation starts or ends (VirtualQuery's
 // AllocationBase is the arena's base). The arena therefore keeps its own bookkeeping for every block, page by page
 // (plan ruling R2), and NtQueryVirtualMemory, NtFreeVirtualMemory and MmQueryAllocationSize answer from it. It also
-// makes the OS calls that change pages (commit, decommit, protect), so the two cannot drift apart. Thread-safe.
+// makes the OS calls that change pages (commit, decommit, protect), so the two cannot drift apart. Thread-safe. The
+// arena's lock is a leaf: take no other lock while holding it (it is taken under xdsound's ApiLock, at
+// libs/xdsound/src/dsound.cpp:165).
 #include <xplat/xplat.h>
 
 #include <cstddef>

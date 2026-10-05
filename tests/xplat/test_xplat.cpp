@@ -421,8 +421,9 @@ TEST_CASE("xplat_vm_reserve_fixed reserves exactly at the address or not at all 
     void* fixed = xplat_vm_reserve_fixed(spot, 4 * granularity);
     CHECK(fixed == spot);
     CHECK(xplat_vm_reserve_fixed(spot, granularity) == nullptr);   // taken now
-    // Not on the granularity: refused, not rounded down the way xplat_vm_reserve rounds.
-    CHECK(xplat_vm_reserve_fixed(static_cast<uint8_t*>(spot) + 0x1000, granularity) == nullptr);
     CHECK(xplat_vm_reserve_fixed(nullptr, granularity) == nullptr);
     REQUIRE(xplat_vm_release(fixed));
+    // Not on the granularity: refused, not rounded down the way xplat_vm_reserve rounds. The range is free again
+    // here, so only the alignment rule can be what refuses it.
+    CHECK(xplat_vm_reserve_fixed(static_cast<uint8_t*>(spot) + 0x1000, granularity) == nullptr);
 }

@@ -103,7 +103,8 @@ extern "C" void* xplat_vm_reserve(void* address, size_t size, int below_2gb) {
 
 extern "C" void* xplat_vm_reserve_fixed(void* address, size_t size) {
     // VirtualAlloc would round an unaligned address down to the granularity; a fixed reservation must start exactly
-    // where it was asked to, so an unaligned one is refused instead.
+    // where it was asked to, so an unaligned one is refused instead. (The `r != address` test below would catch a
+    // rounded-down result too; refusing first keeps the call from touching the address space at all.)
     if (!address || uintptr_t(address) % system_info().dwAllocationGranularity != 0) return nullptr;
     void* r = VirtualAlloc(address, size, MEM_RESERVE, PAGE_NOACCESS);
     if (r && r != address) {

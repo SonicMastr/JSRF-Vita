@@ -4,6 +4,7 @@
 #include <xplat/xplat.h>
 
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "arena.h"
@@ -178,4 +179,43 @@ TEST_CASE("committed runs and the statistics follow the bookkeeping") {
     CHECK(s.committed == 0x2000);
     CHECK(s.peak_reserved == 0x21000);
     CHECK(s.peak_committed == 0x5000);
+}
+
+TEST_CASE("freed neighbours merge into one free run, and pages given back read as zero (spec M4b-D2)") {
+    TestRange r;
+    GuestArena a(r.at(0), TestRange::kBytes);
+    const auto block_a = a.reserve(0x10000, 0x10000, ArenaKind::Virtual, kReadWrite);
+    const auto block_b = a.reserve(0x10000, 0x10000, ArenaKind::Virtual, kReadWrite);
+    const auto block_c = a.reserve(0x10000, 0x10000, ArenaKind::Virtual, kReadWrite);
+    REQUIRE(block_a);
+    REQUIRE(block_b);
+    REQUIRE(block_c);
+    REQUIRE(*block_b == *block_a + 0x10000);
+    REQUIRE(*block_c == *block_b + 0x10000);
+    REQUIRE(a.commit(*block_b, 0x10000, kReadWrite, ArenaKind::Virtual));
+    std::memset(ptr(*block_b), 0xAB, 0x10000);
+
+    // The free gap in front of B ends where B begins, and the one behind C runs to the end of the arena.
+    REQUIRE(a.release(*block_a, ArenaKind::Virtual));
+    REQUIRE(a.release(*block_c, ArenaKind::Virtual));
+    xplat_vm_region gap = a.query(ptr(*block_a));
+    CHECK(gap.state == XPLAT_VM_FREE);
+    CHECK(gap.size == 0x10000);
+    gap = a.query(ptr(*block_c));
+    CHECK(gap.state == XPLAT_VM_FREE);
+    CHECK(gap.size == TestRange::kBytes - 0x20000);
+
+    // Releasing B joins both gaps with it: one free run again, so a request for all three blocks' space fits at A.
+    REQUIRE(a.release(*block_b, ArenaKind::Virtual));
+    CHECK(a.query(ptr(*block_a)).size == TestRange::kBytes);
+    const auto again = a.reserve(0x30000, 0x10000, ArenaKind::Virtual, kReadWrite);
+    REQUIRE(again);
+    CHECK(*again == *block_a);
+
+    // B's pages were decommitted when it was released, so they read as zero when committed again.
+    REQUIRE(a.commit(*again, 0x30000, kReadWrite, ArenaKind::Virtual));
+    const auto* bytes = static_cast<const uint8_t*>(ptr(*block_b));
+    size_t nonzero = 0;
+    for (size_t i = 0; i < 0x10000; ++i) nonzero += bytes[i] != 0;
+    CHECK(nonzero == 0);
 }

@@ -18,6 +18,15 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (opts->check_layout) {
+        // The arena reservation above ran before anything else could map memory, so this also checks that the fixed
+        // range was free in a fresh process (spec M4b-R3; the layout_check ctest).
+        if (!arena.fixed) {
+            std::fprintf(stderr,
+                         "jsrf: layout check failed: the guest arena did not get its fixed base 0x%08X (something "
+                         "already occupies that range, or no 512 MB could be reserved at all)\n",
+                         unsigned(host::kGuestArenaBase));
+            return 1;
+        }
         if (!host::loader::check_layout(jsrf_xbe_reservation, jsrf_xbe_reservation_end, err)) {
             std::fprintf(stderr, "jsrf: layout check failed: %s\n", err.c_str());
             return 1;

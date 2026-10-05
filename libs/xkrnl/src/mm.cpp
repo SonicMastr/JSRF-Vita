@@ -194,9 +194,9 @@ NTSTATUS XBOXAPI NtFreeVirtualMemory(PVOID* BaseAddress, SIZE_T* RegionSize, ULO
     const uintptr_t address = uintptr_t(*BaseAddress);
     if (!detail::in_guest_range(address, *RegionSize)) return STATUS_INVALID_PARAMETER;
     detail::KernelState& k = detail::state();
-    // Only NtAllocateVirtualMemory reservations are freed here. The pool and Mm* memory belong to other parts of the
-    // kernel, which would free them a second time later; on the Xbox they are above 0x80000000, so
-    // NtFreeVirtualMemory refuses them there too.
+    // Only NtAllocateVirtualMemory reservations (arena blocks of kind Virtual) are freed here. The pool and Mm* memory
+    // are other kinds of block, freed by their own functions (ExFreePool, MmFree*); on the Xbox they are above
+    // 0x80000000, so NtFreeVirtualMemory refuses them there too.
     const std::optional<detail::ArenaBlockInfo> block = k.arena.block_containing(*BaseAddress);
     if (!block || block->kind != detail::ArenaKind::Virtual) return STATUS_MEMORY_NOT_ALLOCATED;
     if (FreeType == MEM_DECOMMIT) return detail::decommit_pages(k, address, *RegionSize, BaseAddress, RegionSize);
