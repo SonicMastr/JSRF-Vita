@@ -135,9 +135,9 @@ private:
     bool draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const DrawCall& d, std::string& err) {
         SDL_GPUGraphicsPipeline* pipeline = pipelines_->get(d, err);
         if (!pipeline) return false;
-        SDL_GPUTextureSamplerBinding stages[2];
-        for (int s = 0; s < 2; ++s) {
-            // A stage without a texture samples the white texture: the pixel program samples both stages always.
+        SDL_GPUTextureSamplerBinding stages[4];
+        for (int s = 0; s < 4; ++s) {
+            // A stage without a texture samples the white texture: the pixel program declares all four stages.
             stages[s].texture = d.textures[s].texture != 0 ? textures_.get(d.textures[s].texture) : fixed_.white_texture();
             stages[s].sampler = samplers_.get(d.textures[s].sampler, err);
             if (!stages[s].sampler) return false;
@@ -150,7 +150,7 @@ private:
         const SDL_GPUBufferBinding vertex_buffers[2] = {{upload_.arena_buffer(), d.vertices.offset},
                                                         {fixed_.defaults_buffer(), 0}};
         SDL_BindGPUVertexBuffers(pass, kVertexBufferSlot, vertex_buffers, 2);
-        SDL_BindGPUFragmentSamplers(pass, 0, stages, 2);
+        SDL_BindGPUFragmentSamplers(pass, 0, stages, 4);
         // Uniform slot 0 of each program holds its uniforms, slot 1 its part of the ProgramKey (program_uniforms.h).
         const VertexKeyUniforms vertex_key = vertex_key_uniforms(d.program, d.layout);
         const PixelKeyUniforms pixel_key = pixel_key_uniforms(d.program);
@@ -158,6 +158,7 @@ private:
         SDL_PushGPUVertexUniformData(cmd, 1, &vertex_key, sizeof vertex_key);
         SDL_PushGPUFragmentUniformData(cmd, 0, &d.pixel_uniforms, sizeof d.pixel_uniforms);
         SDL_PushGPUFragmentUniformData(cmd, 1, &pixel_key, sizeof pixel_key);
+        SDL_PushGPUFragmentUniformData(cmd, 2, &d.combiner, sizeof d.combiner);   // spec M5-D1
         if (d.indices.size != 0) {
             const SDL_GPUBufferBinding indices{upload_.arena_buffer(), d.indices.offset};
             SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);

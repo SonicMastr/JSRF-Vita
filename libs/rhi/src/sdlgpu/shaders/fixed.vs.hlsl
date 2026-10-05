@@ -37,6 +37,8 @@ struct VertexInput {
     float4 specular : TEXCOORD3;
     float4 uv0 : TEXCOORD4;
     float4 uv1 : TEXCOORD5;
+    float4 uv2 : TEXCOORD6;
+    float4 uv3 : TEXCOORD7;
 };
 
 // A D3DCOLOR is stored as bytes B, G, R, A; read as UBYTE4_NORM it arrives as (x = B, y = G, z = R, w = A).
@@ -59,7 +61,7 @@ float4 lit_diffuse(float3 camera_normal) {
 // treats 2D coordinates as (u, v, 1, 0), so the matrix's third row translates them (the D3D convention wined3d also
 // models; this game uses texture matrices only with texgen, facts §8). xd3d8 passes the stage's texture matrix as the
 // game set it. The stage reads two coordinates (D3DTTFF_COUNT2, the only count the game uses: facts §7).
-float2 stage_coordinates(int source, int use_matrix, float4x4 stage_matrix, VertexInput input, float3 camera_normal) {
+float4 stage_coordinates(int source, int use_matrix, float4x4 stage_matrix, VertexInput input, float3 camera_normal) {
     float4 coordinates;
     if (source == TEX_SOURCE_CAMERA_SPACE_NORMAL) {
         coordinates = float4(camera_normal, 1.0);
@@ -68,13 +70,13 @@ float2 stage_coordinates(int source, int use_matrix, float4x4 stage_matrix, Vert
         coordinates = use_matrix != 0 ? float4(uv.xy, 1.0, 0.0) : uv;
     }
     if (use_matrix != 0) coordinates = mul(coordinates, stage_matrix);
-    return coordinates.xy;
+    return coordinates;
 }
 
 // A pre-transformed stage's coordinates: the UV set its key names. The recorders put stage n's coordinates in set n
 // and key {UV0, UV1} (plan ruling R8), so this is a pass-through for every draw xd3d8 records.
-float2 pre_transformed_uv(int source, VertexInput input) {
-    return source == TEX_SOURCE_UV1 ? input.uv1.xy : input.uv0.xy;
+float4 pre_transformed_uv(int source, VertexInput input) {
+    return source == TEX_SOURCE_UV1 ? input.uv1 : input.uv0;
 }
 
 // Pre-transformed vertices are already in clip space, with their final colours and UVs.
@@ -85,6 +87,8 @@ Interpolants pre_transformed(VertexInput input) {
     output.specular = vertex_color(input.specular, vertex_key1.w);
     output.uv0 = pre_transformed_uv(vertex_key0.z, input);
     output.uv1 = pre_transformed_uv(vertex_key0.w, input);
+    output.uv2 = input.uv2;   // stages 2 and 3 always use their own set (spec M5-D5)
+    output.uv3 = input.uv3;
     return output;
 }
 
@@ -98,6 +102,8 @@ Interpolants fixed_function(VertexInput input) {
     output.specular = lit ? float4(0.0, 0.0, 0.0, 0.0) : vertex_color(input.specular, vertex_key1.w);
     output.uv0 = stage_coordinates(vertex_key0.z, vertex_key1.x, tex_matrix[0], input, camera_normal);
     output.uv1 = stage_coordinates(vertex_key0.w, vertex_key1.y, tex_matrix[1], input, camera_normal);
+    output.uv2 = input.uv2;
+    output.uv3 = input.uv3;
     return output;
 }
 

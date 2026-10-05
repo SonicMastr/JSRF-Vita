@@ -103,8 +103,8 @@ TEST_CASE("validate checks texture commands within the frame") {
 TEST_CASE("validate checks a draw's layout") {
     CHECK(draw_error([](rhi::FrameList&, rhi::DrawCall& d) { d.layout.stride = 0; }) ==
           "Draw with a zero vertex stride");
-    CHECK(draw_error([](rhi::FrameList&, rhi::DrawCall& d) { d.layout.count = 7; }) ==
-          "Draw layout with more than 6 attributes");
+    CHECK(draw_error([](rhi::FrameList&, rhi::DrawCall& d) { d.layout.count = 9; }) ==
+          "Draw layout with more than 8 attributes");
     // A float4 at offset 20 ends at byte 36, past the 32-byte stride.
     CHECK(draw_error([](rhi::FrameList&, rhi::DrawCall& d) { d.layout.attributes[1].offset = 20; }) ==
           "Draw layout attribute past the vertex stride");
@@ -169,5 +169,26 @@ TEST_CASE("validate wants a texture in every stage the program reads") {
     CHECK(draw_error([](rhi::FrameList&, rhi::DrawCall& d) {
               d.program.stages[0].color_op = rhi::StageOp::Disable;
               d.program.stages[1].color_op = rhi::StageOp::BlendTextureAlpha;
+          }) == "");
+}
+
+TEST_CASE("validate wants a texture in every stage a combiner program samples (spec M5-D1)") {
+    // combiner_textures names the stages that sample; stage 3 sampling with nothing bound is an error.
+    CHECK(draw_error([](rhi::FrameList&, rhi::DrawCall& d) {
+              d.program.combiners = true;
+              d.program.combiner_textures = 0x9;   // stages 0 and 3
+              d.textures[0].texture = 12;
+          }) == "Draw stage 3 reads a texture but binds none");
+    CHECK(draw_error([](rhi::FrameList&, rhi::DrawCall& d) {
+              d.program.combiners = true;
+              d.program.combiner_textures = 0x9;
+              d.textures[0].texture = 12;
+              d.textures[3].texture = 13;
+          }) == "");
+    // In combiner mode the fixed-function stages do not count: this stage 0 would read a texture, but is ignored.
+    CHECK(draw_error([](rhi::FrameList&, rhi::DrawCall& d) {
+              d.program.combiners = true;
+              d.program.stages[0].color_op = rhi::StageOp::Modulate;
+              d.program.stages[0].color_arg1 = rhi::StageArg::Texture;
           }) == "");
 }

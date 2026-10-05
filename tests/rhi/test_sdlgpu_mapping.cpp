@@ -44,16 +44,16 @@ TEST_CASE("a pipeline's vertex input takes missing attributes from the defaults 
     CHECK(input.buffers[0].pitch == 16);
     CHECK(input.buffers[0].input_rate == SDL_GPU_VERTEXINPUTRATE_VERTEX);
     CHECK(input.buffers[1].slot == 1);
-    CHECK(input.buffers[1].pitch == 96);
+    CHECK(input.buffers[1].pitch == 128);   // eight float4 defaults, one per AttribSlot (spec M5-D5)
     CHECK(input.buffers[1].input_rate == SDL_GPU_VERTEXINPUTRATE_INSTANCE);
-    // Location = AttribSlot: 0 Position, 1 Normal, 2 Diffuse, 3 Specular, 4 Tex0, 5 Tex1.
+    // Location = AttribSlot: 0 Position, 1 Normal, 2 Diffuse, 3 Specular, 4 Tex0, 5 Tex1, 6 Tex2, 7 Tex3.
     CHECK(input.attributes[0].buffer_slot == 0);
     CHECK(input.attributes[0].format == SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3);
     CHECK(input.attributes[0].offset == 0);
     CHECK(input.attributes[2].buffer_slot == 0);
     CHECK(input.attributes[2].format == SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM);
     CHECK(input.attributes[2].offset == 12);
-    for (uint32_t location : {1u, 3u, 4u, 5u}) {
+    for (uint32_t location : {1u, 3u, 4u, 5u, 6u, 7u}) {
         CAPTURE(location);
         CHECK(input.attributes[location].location == location);
         CHECK(input.attributes[location].buffer_slot == 1);

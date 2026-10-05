@@ -20,7 +20,7 @@ namespace {
 
 // A D3DCOLOR attribute arrives as UByte4Norm (rhi's rule, draw_types.h); a float colour does not need reordering.
 bool is_d3dcolor(const VertexLayout& layout, AttribSlot slot) {
-    for (uint8_t i = 0; i < layout.count && i < 6; ++i) {
+    for (uint8_t i = 0; i < layout.count && i < 8; ++i) {
         if (layout.attributes[i].slot == slot) return layout.attributes[i].type == AttribType::UByte4Norm;
     }
     return false;
@@ -56,6 +56,7 @@ PixelKeyUniforms pixel_key_uniforms(const ProgramKey& key) {
         u.stage_alpha[stage][2] = int32_t(s.alpha_arg2);
     }
     u.alpha_test[0] = int32_t(key.alpha_test);
+    u.alpha_test[1] = key.combiners ? 1 : 0;
     return u;
 }
 

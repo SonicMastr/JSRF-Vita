@@ -38,6 +38,7 @@ uint32_t texture_level_size(const TextureDesc& desc, uint32_t mip) {
 }
 
 bool program_stage_active(const ProgramKey& key, int stage) {
+    if (stage < 0 || stage > 1) return false;   // the fixed-function stage path has two stages (spec M5-D5)
     for (int s = 0; s <= stage; ++s) {
         if (key.stages[s].color_op == StageOp::Disable) return false;
     }
@@ -45,6 +46,7 @@ bool program_stage_active(const ProgramKey& key, int stage) {
 }
 
 bool program_reads_texture(const ProgramKey& key, int stage) {
+    if (key.combiners) return stage >= 0 && stage < 4 && (key.combiner_textures >> stage & 1) != 0;
     if (!program_stage_active(key, stage)) return false;
     const StageKey& s = key.stages[stage];
     return op_reads_texture(s.color_op, s.color_arg1, s.color_arg2) ||
@@ -74,7 +76,7 @@ bool operator==(const VertexAttribute& a, const VertexAttribute& b) {
 
 bool operator==(const VertexLayout& a, const VertexLayout& b) {
     if (a.stride != b.stride || a.count != b.count) return false;
-    const uint8_t used = std::min<uint8_t>(a.count, 6);
+    const uint8_t used = std::min<uint8_t>(a.count, 8);
     for (uint8_t i = 0; i < used; ++i) {
         if (!(a.attributes[i] == b.attributes[i])) return false;
     }
@@ -90,7 +92,7 @@ bool operator==(const ProgramKey& a, const ProgramKey& b) {
     return a.vertex == b.vertex && a.lighting == b.lighting && a.tex_source[0] == b.tex_source[0] &&
            a.tex_source[1] == b.tex_source[1] && a.tex_matrix[0] == b.tex_matrix[0] &&
            a.tex_matrix[1] == b.tex_matrix[1] && a.stages[0] == b.stages[0] && a.stages[1] == b.stages[1] &&
-           a.alpha_test == b.alpha_test;
+           a.alpha_test == b.alpha_test && a.combiners == b.combiners && a.combiner_textures == b.combiner_textures;
 }
 
 }  // namespace rhi

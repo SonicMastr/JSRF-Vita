@@ -5,8 +5,10 @@
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
 #include <xplat/xplat.h>
+#include <xshader/combiner.h>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -599,4 +601,199 @@ TEST_CASE("the SDL GPU backend applies stencil masks and keeps colour across a m
     CHECK(logged("probe frame 3: 100.0% differs from clear 000000, 1 colours"));
     CHECK(std::count_if(lines.begin(), lines.end(),
                         [](const std::string& l) { return l.rfind("probe frame ", 0) == 0; }) == 3);   // not frame 4
+}
+
+// ---- The register-combiner path (spec M5-D1) against the CPU reference xshader::combiner (spec M5 §3) ----
+namespace {
+
+namespace cmb = xshader::combiner;
+
+void put(float out[4], const cmb::Vec4& v) {
+    out[0] = v.r;
+    out[1] = v.g;
+    out[2] = v.b;
+    out[3] = v.a;
+}
+
+// The same conversion xd3d8 makes for a draw: the reference's Config as the backend's uniform block.
+rhi::CombinerUniforms combiner_uniforms(const cmb::Config& c) {
+    rhi::CombinerUniforms u;
+    for (int i = 0; i < 8; ++i) {
+        u.rgb_inputs[i] = c.rgb_inputs[i];
+        u.rgb_outputs[i] = c.rgb_outputs[i];
+        u.alpha_inputs[i] = c.alpha_inputs[i];
+        u.alpha_outputs[i] = c.alpha_outputs[i];
+        put(u.c0[i], c.c0[i]);
+        put(u.c1[i], c.c1[i]);
+    }
+    put(u.final_c0, c.final_c0);
+    put(u.final_c1, c.final_c1);
+    put(u.fog_color, c.fog_color);
+    u.final_abcd = c.final_abcd;
+    u.final_efg = c.final_efg;
+    u.stage_count = c.stage_count;
+    u.flags = (c.mux_msb ? rhi::kCombinerMuxMsb : 0u) | (c.unique_c0 ? rhi::kCombinerUniqueC0 : 0u) |
+              (c.unique_c1 ? rhi::kCombinerUniqueC1 : 0u) | (c.specular_enable ? rhi::kCombinerSpecular : 0u);
+    for (int s = 0; s < 4; ++s) u.texture_modes[s] = cmb::texture_mode(c.texture_modes, s);
+    return u;
+}
+
+cmb::Vec4 color(float r, float g, float b, float a) {
+    cmb::Vec4 v;
+    v.r = r;
+    v.g = g;
+    v.b = b;
+    v.a = a;
+    return v;
+}
+
+uint8_t byte_of(float x) {
+    return uint8_t(std::lround(std::min(1.0f, std::max(0.0f, x)) * 255.0f));
+}
+
+// Combiner configurations covering each rule (stage products, dot products, mux, sum, output mappings, constants,
+// blue-to-alpha, the final combiner with E*F and V1+R0, the fixed-function default with specular).
+std::vector<cmb::Config> combiner_cases() {
+    std::vector<cmb::Config> cases;
+    cmb::Config cel;   // the game's 5-stage cel-shading chain (spec M5 §1 census, test_combiner.cpp)
+    cel.stage_count = 5;
+    cel.mux_msb = cel.unique_c0 = cel.unique_c1 = true;
+    cel.texture_modes = 0x8421;
+    const uint32_t rgb_in[5] = {0xC4C80000, 0xC1CA0000, 0x1DCACC3D, 0xC1CB0000, 0x1DCBCC3D};
+    const uint32_t rgb_out[5] = {0x000000C0, 0x000000D0, 0x00000C00, 0x000000D0, 0x00000C00};
+    const uint32_t alpha_in[5] = {0xD4D81010, 0xD1DA1010, 0, 0xD1DB1010, 0};
+    const uint32_t alpha_out[5] = {0x000000C0, 0x000000D0, 0, 0x000000D0, 0};
+    for (int s = 0; s < 5; ++s) {
+        cel.rgb_inputs[s] = rgb_in[s];
+        cel.rgb_outputs[s] = rgb_out[s];
+        cel.alpha_inputs[s] = alpha_in[s];
+        cel.alpha_outputs[s] = alpha_out[s];
+    }
+    cel.c0[1] = color(1, 1, 1, 1);
+    cel.c0[3] = color(0.5f, 0.5f, 0.5f, 0.5f);
+    cases.push_back(cel);
+
+    cmb::Config dot_mux;   // R1 = dot(T0, V0) with blue-to-alpha; R0 = mux(T1, T2) by R0.a (T0.a); final R0 * (1 - R1)
+    dot_mux.stage_count = 2;
+    dot_mux.mux_msb = true;
+    dot_mux.texture_modes = 0x8421;
+    dot_mux.rgb_inputs[0] = 0xC8C40000;
+    dot_mux.rgb_outputs[0] = (0x82u << 12) | (0xDu << 4);   // AB dot, AB blue-to-alpha -> R1
+    dot_mux.rgb_inputs[1] = 0x09200A20;                     // T1 * 1, T2 * 1 (unsigned identity, inverted ZERO)
+    dot_mux.rgb_outputs[1] = (0x04u << 12) | (0xCu << 8);   // mux -> R0
+    dot_mux.final_abcd = 0x0D000C00;                        // A = R1, B = 0, C = R0, D = 0
+    dot_mux.final_efg = 0x00001D00;                         // G = R1.a
+    cases.push_back(dot_mux);
+
+    cmb::Config final_extra;   // R0 = T3 * C0 shifted left 1; final D = E*F (T0*V0), C = V1+R0 with COMPLEMENT_R0
+    final_extra.stage_count = 1;
+    final_extra.texture_modes = 0x8421;
+    final_extra.rgb_inputs[0] = 0x0B010000;
+    final_extra.rgb_outputs[0] = (0x10u << 12) | (0xCu << 4);
+    final_extra.c0[0] = color(0.25f, 0.5f, 0.75f, 1.0f);
+    final_extra.final_abcd = 0x00000E0F;
+    final_extra.final_efg = 0x08043420u;                    // E = T0, F = V0, G = 1 - V0.a, COMPLEMENT_R0
+    cases.push_back(final_extra);
+
+    cmb::Config specular = final_extra;   // no final combiner: the fixed-function default, with specular added
+    specular.final_abcd = specular.final_efg = 0;
+    specular.specular_enable = true;
+    cases.push_back(specular);
+    return cases;
+}
+
+}  // namespace
+
+TEST_CASE("the combiner path draws what xshader::combiner computes, within 2/255") {
+    TempDir dir("jsrf_combiner_test");
+    const std::vector<cmb::Config> cases = combiner_cases();
+    rhi::SdlGpuOptions options;
+    for (size_t i = 0; i < cases.size(); ++i) options.probe_frames.push_back(i + 1);
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+
+    // Four 1x1 textures and the vertex colours every case uses.
+    const cmb::Vec4 texel[4] = {color(0.6f, 0.4f, 0.2f, 0.8f), color(0.1f, 0.9f, 0.3f, 0.5f),
+                                color(0.7f, 0.2f, 0.5f, 0.6f), color(0.3f, 0.3f, 0.9f, 0.25f)};
+    const cmb::Vec4 diffuse = color(0.8f, 0.6f, 0.4f, 1.0f);
+    const cmb::Vec4 specular_color = color(0.1f, 0.2f, 0.3f, 0.0f);
+    struct Vertex {
+        float position[4];
+        float diffuse[4];
+        float specular[4];
+        float uv[4][4];
+    };
+    std::vector<Vertex> triangle(3);
+    const float corners[3][2] = {{-1, -1}, {-1, 3}, {3, -1}};
+    for (int v = 0; v < 3; ++v) {
+        Vertex& x = triangle[v];
+        x.position[0] = corners[v][0];
+        x.position[1] = corners[v][1];
+        x.position[2] = 0.5f;
+        x.position[3] = 1.0f;
+        put(x.diffuse, diffuse);
+        put(x.specular, specular_color);
+        for (int s = 0; s < 4; ++s) {
+            x.uv[s][0] = x.uv[s][1] = 0.5f;
+            x.uv[s][2] = 0.0f;
+            x.uv[s][3] = 1.0f;
+        }
+    }
+    for (size_t i = 0; i < cases.size(); ++i) {
+        gpu.run(frame(
+            i + 1, color_clear(0, 0, 0),
+            [&](rhi::FrameList& f) {
+                if (i != 0) return;
+                for (int s = 0; s < 4; ++s) {
+                    const uint8_t rgba[4] = {byte_of(texel[s].r), byte_of(texel[s].g), byte_of(texel[s].b),
+                                             byte_of(texel[s].a)};
+                    f.create_texture(rhi::TextureId(s + 1), rhi::TextureDesc{rhi::TextureFormat::RGBA8, 1, 1, 1});
+                    f.update_texture(rhi::TextureId(s + 1), 0, f.append(rgba, sizeof rgba));
+                }
+            },
+            [&](rhi::FrameList& f) {
+                rhi::DrawCall d;
+                d.program.vertex = rhi::VertexMode::PreTransformed;
+                d.program.combiners = true;
+                d.program.combiner_textures = 0xF;
+                d.combiner = combiner_uniforms(cases[i]);
+                d.layout.stride = sizeof(Vertex);
+                d.layout.count = 7;
+                d.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+                d.layout.attributes[1] = {rhi::AttribSlot::Diffuse, rhi::AttribType::Float4, 16};
+                d.layout.attributes[2] = {rhi::AttribSlot::Specular, rhi::AttribType::Float4, 32};
+                d.layout.attributes[3] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float4, 48};
+                d.layout.attributes[4] = {rhi::AttribSlot::Tex1, rhi::AttribType::Float4, 64};
+                d.layout.attributes[5] = {rhi::AttribSlot::Tex2, rhi::AttribType::Float4, 80};
+                d.layout.attributes[6] = {rhi::AttribSlot::Tex3, rhi::AttribType::Float4, 96};
+                for (int s = 0; s < 4; ++s) {
+                    d.textures[s].texture = rhi::TextureId(s + 1);
+                    d.textures[s].sampler.min = d.textures[s].sampler.mag = rhi::Filter::Point;
+                }
+                d.vertices = f.append(triangle.data(), triangle.size() * sizeof(Vertex));
+                d.count = 3;
+                f.draw(d);
+            }));
+    }
+    gpu.backend.reset();   // every probe has been written by now
+    for (size_t i = 0; i < cases.size(); ++i) {
+        cmb::Inputs in;
+        for (int s = 0; s < 4; ++s) {
+            // The texel as the GPU sees it: the stored byte.
+            in.t[s] = color(byte_of(texel[s].r) / 255.0f, byte_of(texel[s].g) / 255.0f, byte_of(texel[s].b) / 255.0f,
+                            byte_of(texel[s].a) / 255.0f);
+        }
+        in.v0 = diffuse;
+        in.v1 = specular_color;
+        const cmb::Vec4 want = cmb::run(cases[i], in);
+        const std::filesystem::path bmp = dir.path / ("frame_" + std::to_string(i + 1) + ".bmp");
+        REQUIRE(std::filesystem::exists(bmp));
+        const Rgb got = bmp_pixel(bmp, 320, 240);
+        INFO("case ", i, ": want ", int(byte_of(want.r)), ",", int(byte_of(want.g)), ",", int(byte_of(want.b)),
+             " got ", got.r, ",", got.g, ",", got.b);
+        CHECK(std::abs(got.r - int(byte_of(want.r))) <= 2);
+        CHECK(std::abs(got.g - int(byte_of(want.g))) <= 2);
+        CHECK(std::abs(got.b - int(byte_of(want.b))) <= 2);
+    }
 }
