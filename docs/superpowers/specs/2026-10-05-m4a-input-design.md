@@ -1,0 +1,109 @@
+# M4a: Input — Design
+
+- **Date:** 2026-10-05
+- **Status:** Design (autonomous milestone; decisions recorded below).
+- **Parent spec:** `docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md` (umbrella), milestone M4 "Input, saves, replay" (§11). M4 is split in two (M4-D1):
+  - **M4a** (this spec): real input reaches the game, so the menus can be navigated and a stage entered, live or from a script;
+  - **M4b** (a later spec): lockstep replay (deterministic guest allocation, virtual time, deterministic async I/O, per-tick state hashes) and the save round trip.
+- **Starting point:** M3b is merged (PR #4, merge commit `2490637`). The game runs to its title and renders it; all XPP input functions are M2 stubs that report no controller, so the title cycles its attract demo forever.
+- **Evidence:** the M4 survey `docs/superpowers/notes/2026-10-05-m4-survey.md` ("survey §n" below): Ghidra (read-only) plus runtime census runs with a temporary emulated pad.
+
+---
+
+## 1. Goal and exit criteria
+
+**Goal:** the game sees Xbox gamepads. On the host they come from SDL gamepads and the keyboard; for tests and repeatable runs they come from an input script. Input can be recorded to a script and played back.
+
+**Exit criteria** (all must hold):
+1. **A stage is entered from a script.** `jsrf.exe --hidden-window --input-script tests/integration/inputs/new_game.txt` with a fresh `--userdata` opens `\Media\Stage\Stg00_` files and `\Media\Mission\mssn0101` files (survey §2, the GG's Garage) on 5 consecutive runs, with no `TRAP` and no `CRASH`. The M3a/M3b pacing checks hold in those runs.
+2. **Recording is faithful.** Running with `--input-script S --record R` writes a recording `R` whose polls are exactly the polls `S` produced (same poll index, port and state for every change). Replaying `R` as an input script reaches the same stage. (Input-level determinism only; lockstep game state is M4b.)
+3. **Live input.** With no script, SDL gamepads and the keyboard drive the game. Unit tests push SDL events (gamepad buttons and axes through SDL's virtual joystick API, keyboard keys through `SDL_PushEvent`) and check the `XINPUT_STATE` the game would read. A hand check navigates the menus with the keyboard and is recorded in words in the notes.
+4. **Unit tests** cover every XPP replacement (Xbox-layout structures with `static_assert`s), the pad mapping, the script parser and writer, and hot-plug deltas.
+5. **Builds and docs.** All presets warning-free, all tests pass; `README.md` documents the input options, the key map and the script format.
+
+**Out of scope (M4b and later):** lockstep replay and state hashing; virtual time; deterministic allocation; save-game round trip; memory units (the game reports no MU); rumble output beyond storing the value (forwarded to SDL when a gamepad supports it).
+
+## 2. Decisions
+
+| # | Decision | Rationale |
+|---|---|---|
+| M4-D1 | **Split M4 into M4a (input) and M4b (lockstep replay and saves).** | The survey shows input alone reaches a stage with no new traps, while lockstep needs deterministic allocation, virtual time and deterministic async I/O (survey §4) — a separate body of work. Same pattern as M3a/M3b. |
+| M4a-D2 | **XPP input replacements live in `libs/xapi`** (`input.cpp`), registered like the M2 stubs: XInitDevices, XGetDevices, XGetDeviceChanges, XInputOpen, XInputClose, XInputGetCapabilities, XInputPoll, XInputGetState, XInputSetState. XMountMUA keeps failing (no MU) and XUnmountMU gets a no-op replacement. | Umbrella §7.3 (amended by M2-D1): XPP is replaced, the rest of XAPI runs natively. Survey §1.1 lists the exact set the game calls. |
+| M4a-D3 | **One input source per run, chosen by the host**: live (default; SDL gamepads + keyboard), or a script (`--input-script`). `--record` writes whatever the source produced. The source is behind a small interface (`xapi::InputSource`) so the XPP functions never know where input comes from. | Tests and repeatable runs need scripts; the game must not see a difference. |
+| M4a-D4 | **Scripts are keyed by the per-port XInputGetState poll index.** | The survey measured exactly one XInputGetState per game tick (poll index = tick + 3) on every run, with no game-memory knowledge needed. M4b, which needs lockstep, may re-key on the game's tick (survey §7 q4–q5). |
+| M4a-D5 | **Pad mapping** (umbrella §7.3): SDL gamepad A/B/X/Y → the analog bytes A/B/X/Y (0 or 255); right/left shoulder → Black/White (255); triggers → analog LT/RT (0–255); START/BACK, sticks and stick clicks, D-pad map directly; thumbs to −32768…32767 with Y up positive (Xbox convention). Keyboard fallback on port 0: arrows = D-pad, Enter = START, Backspace = BACK, Z/X/C/V = A/B/X/Y, A/S = White/Black, Q/E = LT/RT, WASD = left stick, IJKL = right stick. | Umbrella §7.3; one fixed, documented map. |
+| M4a-D6 | **Ports:** SDL gamepads take ports 0–3 in connection order; the keyboard is port 0 when no gamepad occupies it. Hot-plug becomes `XGetDeviceChanges` insertion/removal deltas. | The game polls ports from the XGetDevices mask and re-creates its input layer on a change (survey §1.2). |
+| M4a-D7 | **Thread model:** SDL events are pumped on the main thread (M3a); xplat keeps a mutex-protected per-port snapshot that the guest's XInputGetState reads on the game thread. | SDL input is main-thread; the game polls on its own thread (survey §5). |
+| M4a-D8 | **Rumble:** XInputSetState stores the feedback, completes it (Header.dwStatus = 0, signal hEvent if given) and forwards motor speeds to `SDL_RumbleGamepad` when the port is a gamepad. | XDK semantics, survey §1.1; the game never waits on it in the census. |
+
+## 3. Facts (survey summary)
+
+- **Imports and conventions** (survey §1.1): XInitDevices 0x1BD5FA (RET 8), XGetDevices 0x1BD5FF (RET 4), XGetDeviceChanges 0x1BD621 (RET 0xC), XInputOpen 0x1C3BA1 (RET 0x10), XInputClose 0x1C3C16 (RET 4), XInputGetCapabilities 0x1C3C22 (RET 8), XInputGetState 0x1C3E14 (RET 8), XInputSetState 0x1C3E85 (RET 8), XInputPoll 0x1C3EBD (RET 4), XMountMUA 0x1BE7DE (RET 0xC), XUnmountMU 0x1BE8ED. XInputClose, XInputGetCapabilities, XInputSetState, XInputPoll and XUnmountMU are `unknown` in `xdk.csv` and get `stdcall` set in Ghidra and a re-export.
+- **Device types:** `XDEVICE_TYPE_GAMEPAD` = table 0x1BC860, `XDEVICE_TYPE_MEMORY_UNIT` = 0x1BC7E0; the game uses no other type.
+- **Game side** (survey §1.2–§1.3): a game-linked DirectInput8-on-XInput shim; one XGetDeviceChanges, XGetDevices, XInputPoll and XInputGetState per tick on the game main thread; capabilities read once at open (SubType, wButtons bits, analog-byte and thumb capability values); `dwPacketNumber` never read; pad table at 0x251DE0 (START = 0x1, A = 0x4 verified).
+- **Flow** (survey §2): title state 3 accepts START only; START opens New Game / Load Game / VS Mode; START again → New Game → GG's Garage within ~1.2 s (`Media\Mission\mssn0101.*`, `Media\Stage\Stg00_*`); A advances talk text. The census script "START every 100 polls from 1500 to 2799, then A every 60 from 2900" reached garage gameplay; no TRAP or CRASH in ~200 s.
+- **Saves** (survey §3): native XAPI over xkrnl; the game probes `U:\…\SaveMeta.xbx` and proceeds without a save. Nothing is needed for New Game.
+
+## 4. Architecture
+
+### 4.1 Libraries
+
+```
+host → xapi (input.cpp) → xplat (input) ; xapi::InputSource implemented by host (live, script, record)
+```
+
+- **`libs/xplat`** gains an input section: initialise SDL's gamepad subsystem with the window; `xplat_input_pump` is part of the existing event pump; per-port snapshots in Xbox gamepad terms (`xplat_pad_state`: 16-bit digital buttons, 8 analog bytes, 4 thumbs) behind a mutex; connected-port mask and change counters; rumble passthrough. The keyboard map (M4a-D5) lives here. SDL headers stay inside xplat.
+- **`libs/xapi`**: `input.cpp` with the nine replacements and the Xbox structures (`XINPUT_GAMEPAD`, `XINPUT_STATE`, `XINPUT_CAPABILITIES`, `XINPUT_FEEDBACK`, `XDEVICE_PREALLOC_TYPE` as used) with `static_assert`s; a device-handle table (4 ports); `xapi::InputSource` (interface: `connected_mask()`, `state(port, poll_index)`, `rumble(port, left, right)`), set by the host through `xapi::set_input_source`.
+- **Host**: `host/input/` with `LiveInput` (xplat snapshots), `ScriptInput` (parsed script), `RecordingInput` (wraps another source and writes every change). CLI options `--input-script <file>`, `--record <file>`.
+
+### 4.2 Script format
+
+Plain text, one change per line, comments with `#`:
+
+```
+# poll port buttons [lt rt lx ly rx ry]
+1500 0 START
+1510 0 -
+2900 0 A
+2910 0 -
+3000 0 - 0 0 0 32767 0 0
+```
+
+- `poll`: the per-port XInputGetState index (0-based) at which the state starts to apply; the state holds until the next line for that port.
+- `buttons`: `-` for none, or `+`-joined names from `UP DOWN LEFT RIGHT START BACK LTHUMB RTHUMB A B X Y BLACK WHITE LT RT` (A…RT set the analog byte to 255 when no explicit trigger value follows).
+- Optional analog fields: `lt rt` (0–255) and `lx ly rx ry` (−32768…32767).
+- A port appears connected from its first line on; `port N disconnect` removes it (hot-plug tests).
+- The recorder writes the same format, one line per state change, so a recording is a valid script.
+
+### 4.3 XPP semantics
+
+- `XGetDevices(gamepad)`: the source's connected mask (bit n = port n). `XGetDevices(MU)`: 0.
+- `XGetDeviceChanges(type, &ins, &rem)`: the bits that appeared/disappeared since the last call for that type; TRUE when either is nonzero.
+- `XInputOpen(gamepad, port, slot, prealloc)`: a handle (pool memory, below 2 GB) for a connected port; NULL and `ERROR_DEVICE_NOT_CONNECTED` (via SetLastError semantics as the XDK does) otherwise. `XInputClose` frees it.
+- `XInputGetCapabilities`: SubType 1 (gamepad); all 16 wButtons bits, analog bytes 0xFF, thumbs 0xFFFF; rumble 0xFFFF/0xFFFF.
+- `XInputPoll`: returns 0 (no-op; the source is polled by XInputGetState).
+- `XInputGetState(h, s)`: fills `XINPUT_STATE` from the source at this port's poll index, increments the index; `dwPacketNumber` increments when the state changed; returns 0, or `ERROR_DEVICE_NOT_CONNECTED` for a removed port.
+- `XInputSetState`: M4a-D8.
+
+## 5. Verification
+
+- **Unit tests** (`tests/xapi`, `tests/xplat`, `tests/host`): structure layouts; each replacement's results and errors; deltas over connect/disconnect; script parse (every token, errors with line numbers), round trip parse→write→parse; recorder output equals script semantics; xplat mapping via SDL virtual gamepads and pushed keyboard events.
+- **Integration test** (`tests/integration`): 5 fresh-`--userdata` runs with `new_game.txt` (committed; it contains only button timings), `--hidden-window --run-for 75`; checks the stage-entered opens, no TRAP/CRASH, pacing lines in band; a record-then-replay pair checks criterion 2.
+- **Log lines:** `input: source live|script <file>`, `input: port N connected|disconnected`, `input: recording to <file>`.
+
+## 6. Risks
+
+| # | Risk | Mitigation |
+|---|---|---|
+| M4a-R1 | The 0x13F80 pad-polling loop (`while game+0x24 … Sleep(16)`) polls without ticks, shifting poll indices against ticks (survey §1.3). | Never entered in the census. Scripts stay valid as long as the same input produces the same polls; M4b re-keys if needed. |
+| M4a-R2 | SDL virtual gamepads for tests may behave differently from real devices. | Tests check the mapping layer through xplat's own snapshot, and the keyboard path through pushed events; one hand check covers a real device when available. |
+| M4a-R3 | Timing-dependent title load (survey §4.3: RNG divergence in 2 of 4 run pairs) could make a fixed script miss a menu. | The census script reached the garage in every run; the integration test checks 5 runs; presses repeat every 100 polls, so a missed press is retried. |
+| M4a-R4 | Texture format 0x7 is drawn magenta in the garage (M5). | Not an M4a criterion; logged. |
+
+## 7. Execution order (for the plan)
+
+1. Ghidra: set stdcall on XInputClose, XInputGetCapabilities, XInputSetState, XInputPoll, XUnmountMU; re-export; validate.
+2. xplat input: SDL gamepad subsystem, snapshots, keyboard map, hot-plug, rumble; tests with virtual gamepads and pushed events.
+3. xapi input structures and the nine replacements over `InputSource`; tests.
+4. Host input sources (live, script parser/writer, recorder) and CLI options; tests.
+5. Integration test (new_game.txt, record/replay pair) and docs (README input section, AGENTS layout, hand check).
