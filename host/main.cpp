@@ -11,6 +11,8 @@ extern "C" unsigned char jsrf_xbe_reservation_end[];
 int main(int argc, char** argv) {
     // Spec M4b-D2: before anything else can map memory, so the fixed range is still free.
     const host::GuestArenaReservation arena = host::reserve_guest_arena();
+    // Spec M4b-D12: the kernel-state slot, also before anything else can map memory.
+    const host::KernelStateSlot state_slot = host::reserve_kernel_state_slot();
     std::string err;
     const auto opts = host::parse_cli(argc, argv, host::exe_dir(), err);
     if (!opts) {
@@ -31,8 +33,15 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "jsrf: layout check failed: %s\n", err.c_str());
             return 1;
         }
+        if (!state_slot.fixed) {
+            std::fprintf(stderr,
+                         "jsrf: layout check failed: the kernel state slot did not get its fixed base 0x%08X (something "
+                         "already occupies that range)\n",
+                         unsigned(host::kKernelStateSlotBase));
+            return 1;
+        }
         std::puts("layout OK");
         return 0;
     }
-    return host::boot(*opts, arena, jsrf_xbe_reservation, jsrf_xbe_reservation_end);
+    return host::boot(*opts, arena, state_slot, jsrf_xbe_reservation, jsrf_xbe_reservation_end);
 }

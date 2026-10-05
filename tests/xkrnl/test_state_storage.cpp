@@ -1,6 +1,8 @@
-// Spec M4b-D12: in deterministic mode the KernelState object sits at a fixed address, because host code that runs on a
-// guest thread's stack (every kernel function reads `state()`) leaves the pointer behind as stack residue, and a game
-// that copies an uninitialised struct from its stack copies it into guest memory (survey section 10.0, 0x12160CCC).
+// Spec M4b-D12: in deterministic mode the KernelState object sits in a slot the host reserved at a fixed address,
+// because host code that runs on a guest thread's stack (every kernel function reads `state()`) leaves the pointer
+// behind as stack residue, and a game that copies an uninitialised struct from its stack copies it into guest memory
+// (survey section 10.0, 0x12160CCC). The kernel never picks the address itself: the host reserves the slot in main()
+// and refuses to start a deterministic run without it.
 #include <doctest/doctest.h>
 #include <xkrnl/kernel.h>
 #include <xplat/xplat.h>
@@ -14,68 +16,54 @@ using namespace xkrnl;
 
 namespace {
 
-constexpr size_t kArenaBytes = 96u << 20;
-constexpr uintptr_t kBelowArena = 0x01000000;   // the state's slot: 16 MB below the arena (libs/xkrnl/src/state_storage.h)
-
-// A fixed arena for the test: some 64 KB-aligned base where the arena and the 16 MB below it are free.
-void* reserve_test_arena(uintptr_t& base) {
-    for (uintptr_t candidate = 0x38000000; candidate < 0x70000000; candidate += 0x08000000) {
-        void* below = xplat_vm_reserve_fixed(reinterpret_cast<void*>(candidate - kBelowArena), 0x10000);
-        if (!below) continue;
-        xplat_vm_release(below);   // free it again: the kernel takes it
-        void* arena = xplat_vm_reserve_fixed(reinterpret_cast<void*>(candidate), kArenaBytes);
-        if (!arena) continue;
-        base = candidate;
-        return arena;
+// Stands in for the host's reservation: address space, not committed, which the kernel commits what it needs of.
+struct TestSlot {
+    void* base = nullptr;
+    TestSlot() { base = xplat_vm_reserve(nullptr, kKernelStateSlotBytes, 1); }
+    ~TestSlot() {
+        if (base) xplat_vm_release(base);
     }
-    return nullptr;
+    GuestArenaRange range() const { return GuestArenaRange{base, kKernelStateSlotBytes}; }
+};
+
+bool committed(const void* address) {
+    xplat_vm_region region{};
+    return xplat_vm_query(address, &region) && region.state == XPLAT_VM_COMMITTED;
 }
 
 }  // namespace
 
-TEST_CASE("a deterministic kernel on a fixed arena keeps its state at a fixed address below the arena") {
-    uintptr_t base = 0;
-    void* arena = reserve_test_arena(base);
-    if (!arena) {
-        MESSAGE("no free fixed arena range in this process; skipped");
-        return;
-    }
-    {
+TEST_CASE("a deterministic kernel keeps its state in the slot it was given, and gives the pages back") {
+    TestSlot slot;
+    REQUIRE(slot.base != nullptr);
+    for (int round = 0; round < 2; ++round) {   // the second kernel finds the slot as the first one left it
         Config config;
-        config.arena.base = arena;
-        config.arena.size = kArenaBytes;
         config.deterministic = true;
         config.paced = false;
-        Kernel kernel(std::move(config), HostHooks{});
-        kernel.make_current();
-        CHECK(reinterpret_cast<uintptr_t>(&detail::state()) == base - kBelowArena);
+        config.state_slot = slot.range();
+        {
+            Kernel kernel(std::move(config), HostHooks{});
+            kernel.make_current();
+            CHECK(&detail::state() == slot.base);
+            CHECK(detail::state().in_fixed_slot);
+            CHECK(committed(slot.base));
+        }
+        CHECK_FALSE(committed(slot.base));   // decommitted again, the reservation stays the host's
     }
-    // The kernel gave its slot back: a second kernel gets the same address.
-    {
-        Config config;
-        config.arena.base = arena;
-        config.arena.size = kArenaBytes;
-        config.deterministic = true;
-        config.paced = false;
-        Kernel kernel(std::move(config), HostHooks{});
-        kernel.make_current();
-        CHECK(reinterpret_cast<uintptr_t>(&detail::state()) == base - kBelowArena);
-    }
-    xplat_vm_release(arena);
 }
 
-TEST_CASE("a normal-mode kernel, or one with its own arena, keeps its state on the host heap") {
-    uintptr_t base = 0;
-    void* arena = reserve_test_arena(base);
-    if (arena) {
-        Config config;
-        config.arena.base = arena;
-        config.arena.size = kArenaBytes;
-        Kernel kernel(std::move(config), HostHooks{});   // normal mode
+TEST_CASE("a normal-mode kernel, or one without a slot, keeps its state on the host heap") {
+    TestSlot slot;
+    REQUIRE(slot.base != nullptr);
+    {
+        Config config;   // normal mode: the host hands the slot over in both modes, only deterministic mode uses it
+        config.state_slot = slot.range();
+        Kernel kernel(std::move(config), HostHooks{});
         kernel.make_current();
-        CHECK(reinterpret_cast<uintptr_t>(&detail::state()) != base - kBelowArena);
-        xplat_vm_release(arena);
+        CHECK(&detail::state() != slot.base);
+        CHECK_FALSE(detail::state().in_fixed_slot);
+        CHECK_FALSE(committed(slot.base));
     }
-    KernelFixture f({}, true);   // deterministic, but its own arena (the kernel reserves one anywhere)
-    CHECK(reinterpret_cast<uintptr_t>(&detail::state()) != 0);
+    KernelFixture f({}, true);   // deterministic, but no slot given (unit tests): no fixed address, no failure
+    CHECK_FALSE(detail::state().in_fixed_slot);
 }

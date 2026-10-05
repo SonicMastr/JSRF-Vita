@@ -101,7 +101,8 @@ std::string utf8(const std::filesystem::path& p) {
 
 }  // namespace
 
-int boot(const Options& o, const GuestArenaReservation& arena, const void* reservation_start,
+int boot(const Options& o, const GuestArenaReservation& arena, const KernelStateSlot& state_slot,
+         const void* reservation_start,
          const void* reservation_end) {
     // Keep timed waits at 1 ms even when the window is hidden or minimised: Windows 11 otherwise ignores SDL's timer
     // request and Swap's vblank waits wake up to 15.6 ms late (docs/superpowers/notes/2026-10-02-m3a-surface.md).
@@ -123,6 +124,14 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
     if (!arena.fixed) log::write(log::Level::Warn, "arena: fixed base unavailable, lockstep disabled");
     log::write(log::Level::Info, "arena: %zu MB at %s", arena.size >> 20,
                symbols::hex8(uint32_t(uintptr_t(arena.base))).c_str());
+    // The kernel-state slot (spec M4b-D12), reserved by main() right after the arena.
+    if (state_slot.fixed) {
+        log::write(log::Level::Info, "kernel state slot: %zu KB at %s", state_slot.size >> 10,
+                   symbols::hex8(uint32_t(uintptr_t(state_slot.base))).c_str());
+    } else {
+        log::write(log::Level::Warn, "kernel state slot: 0x%08X unavailable, the kernel state stays on the heap (--deterministic is refused)",
+                   unsigned(kKernelStateSlotBase));
+    }
 
     // \Device\CdRom0 (the disc, mapped to D: by XAPI's startup) is the --data folder (spec M2 §4.5, §1 criterion 2).
     // The kernel does not check a link's target, so a missing folder would only show up later as failed game opens.
@@ -179,14 +188,15 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
     // Its log lines go to our log, and its fake KPCRs are installed in the TLS slot the fs: stubs read.
     xkrnl::Config kernel_config;
     // Deterministic mode (spec M4b-D3) needs the fixed arena (M4b-D2): only then does every run lay memory out alike.
-    if (o.deterministic && !arena.fixed)
-        return fail("lockstep: --deterministic needs the guest arena at 0x10000000, which was unavailable (see the "
-                    "arena: lines above)");
+    if (o.deterministic) {
+        if (const std::optional<std::string> refusal = deterministic_refusal(arena, state_slot)) return fail(*refusal);
+    }
     kernel_config.deterministic = o.deterministic;
     kernel_config.paced = !o.unpaced;
     kernel_config.data_dir = utf8(o.data);
     kernel_config.userdata_dir = utf8(o.userdata);
     kernel_config.arena = xkrnl::GuestArenaRange{arena.base, arena.size};
+    kernel_config.state_slot = xkrnl::GuestArenaRange{state_slot.base, state_slot.size};   // used only when deterministic
     if (img.tls) {
         // The span points into the runtime's copy of the XBE file, which lives as long as the kernel.
         kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
@@ -245,6 +255,9 @@ int boot(const Options& o, const GuestArenaReservation& arena, const void* reser
         lockstep_header.xbe_sha1 = lockstep::sha1_hex(rt.xbe_file());
         lockstep_header.arena_base = uint32_t(uintptr_t(arena.base));
         lockstep_header.deterministic = o.deterministic;
+        std::string build_error;
+        lockstep_header.host_sha1 = lockstep::host_build_sha1(build_error);
+        if (lockstep_header.host_sha1.empty()) return fail("lockstep: cannot identify this jsrf.exe build: " + build_error);
         std::string cache_error;
         lockstep_header.zcache_warm = lockstep::zcache_warm(o.userdata, &cache_error);
         if (!cache_error.empty())   // logged once: the scan runs once per boot

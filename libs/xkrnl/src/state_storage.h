@@ -1,6 +1,6 @@
 #pragma once
-// Where the KernelState object lives (spec M4b-D12). In deterministic mode on the host's fixed arena it is placed at
-// a fixed address, 16 MB below the arena (0x0F000000 for the arena at 0x10000000), instead of on the host heap.
+// Where the KernelState object lives (spec M4b-D12). In deterministic mode it is placement-constructed in the slot the
+// host reserved at a fixed address (Config::state_slot, 0x0F000000 in jsrf.exe) instead of on the host heap.
 // Why: every kernel function reads the current KernelState through state(), so its address ends up as a stale value
 // in the stack words that host frames leave below a guest thread's stack pointer. The guest runs on the same stack,
 // and a game that copies an uninitialised struct (the lighting code at 0x00150A70 copies a D3DLIGHT8 whose Specular
@@ -14,10 +14,9 @@
 
 namespace xkrnl::detail {
 
-constexpr uintptr_t kStateSlotBelowArena = 0x01000000;
-
-// A new KernelState: in the fixed slot when `config.deterministic` and the config names a fixed arena and the slot is
-// free; otherwise on the host heap (and a warning through hooks.log when it was wanted but unavailable).
+// A new KernelState: in `config.state_slot` when `config.deterministic` and a slot is given, otherwise on the host
+// heap. There is no fallback between the two: a slot that cannot be committed ends the process (like the pool and
+// the arena, nothing the guest could be given would exist without it); the host checks the slot before it starts.
 KernelState* create_state(Config config, HostHooks hooks);
 
 }  // namespace xkrnl::detail

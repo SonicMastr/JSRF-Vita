@@ -57,6 +57,7 @@ LockstepHeader header() {
     h.arena_base = 0x10000000;
     h.deterministic = true;
     h.zcache_warm = true;
+    h.host_sha1 = std::string(40, 'b');
     return h;
 }
 
@@ -80,7 +81,7 @@ TEST_CASE("a run compared with its own hash log agrees, and a poke is caught at 
     }
     writer.reset();
     const std::string reference = read_text(dir / "reference.txt");
-    CHECK(reference.rfind("# jsrf-lockstep 1\n# xbe-sha1 ", 0) == 0);
+    CHECK(reference.rfind("# jsrf-lockstep 2\n# xbe-sha1 ", 0) == 0);
     CHECK(reference.find("\nframe 3 tick 0 game_globals=") != std::string::npos);
     {
         // Three frames, three different game_globals hashes.
@@ -134,6 +135,23 @@ TEST_CASE("a run compared with its own hash log agrees, and a poke is caught at 
                   kGameGlobalsEnd - kGameGlobalsBegin);
     CHECK(map == std::string("# jsrf-lockstep-dump 1\n# frame 2 tick 0\n") + globals_line);
     CHECK(std::filesystem::file_size(dir / "dump" / "heap.bin") == 0);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a reference from another host build is refused before the run starts (spec M4b-R6)") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_frame_lockstep_build";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    LockstepHeader other_build = header();
+    other_build.host_sha1 = std::string(40, 'c');
+    std::ofstream(dir / "reference.txt", std::ios::binary) << format_header(other_build);
+    FakeGuest g;
+    LockstepOptions options;
+    options.hash_compare = dir / "reference.txt";
+    std::string err;
+    CHECK(FrameLockstep::create(options, header(), g.env(), err) == nullptr);
+    CHECK(err == "--hash-compare " + (dir / "reference.txt").string() + ": host-sha1: reference " + std::string(40, 'c') +
+                     ", this run " + std::string(40, 'b'));
     std::filesystem::remove_all(dir);
 }
 

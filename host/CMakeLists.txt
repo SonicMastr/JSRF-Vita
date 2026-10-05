@@ -34,6 +34,6 @@ target_sources(jsrf_host_core PRIVATE runtime/guest_exit.cpp)
 target_sources(jsrf_host_core PRIVATE render_loop.cpp frame_stats.cpp)
 target_sources(jsrf_host_core PRIVATE lockstep/cri_glue.cpp lockstep/game_patches.cpp lockstep/watchdog.cpp)
 target_sources(jsrf_host_core PRIVATE lockstep/regions.cpp lockstep/header.cpp lockstep/hash_log.cpp lockstep/poke.cpp
-  lockstep/zcache.cpp lockstep/frame_dump.cpp lockstep/frame_lockstep.cpp)
+  lockstep/zcache.cpp lockstep/frame_dump.cpp lockstep/frame_lockstep.cpp lockstep/host_build.cpp)
 target_sources(jsrf_host_core PRIVATE input/script.cpp input/script_input.cpp input/recording_input.cpp
   input/live_input.cpp)

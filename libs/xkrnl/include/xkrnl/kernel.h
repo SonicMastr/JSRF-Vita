@@ -72,6 +72,10 @@ struct GuestArenaRange {
     size_t size = 0;
 };
 
+// The size of the slot the host reserves for the KernelState object (spec M4b-D12); state_storage.cpp checks at compile
+// time that the object fits.
+constexpr size_t kKernelStateSlotBytes = 0x100000;
+
 // Guest address and bytes.
 struct MemoryRun {
     uint32_t base = 0;
@@ -93,6 +97,12 @@ struct Config {
     // The guest arena's address range (spec M4b-D2), reserved but not committed: jsrf.exe reserves 512 MB at
     // 0x10000000 first thing in main(). Left null, the kernel reserves its own 96 MB anywhere below 2 GB (tests).
     GuestArenaRange arena;
+    // Deterministic mode (spec M4b-D12): the address range jsrf.exe reserved at 0x0F000000 for the KernelState object, so
+    // that the object's address, which host code leaves behind as stack residue, is the same on every run. Reserved,
+    // not committed, kKernelStateSlotBytes long; the kernel commits what it needs and decommits it again. Used only
+    // when `deterministic` is set; with no slot given (unit tests) or in normal mode the object is on the host heap.
+    // The host refuses to start a deterministic run without the slot (host/guest_arena.h).
+    GuestArenaRange state_slot;
     // Deterministic mode (spec M4b-D3): the virtual clock (M4b-D4) and the run token (M4b-D5). Off: the host-timed
     // kernel of M2-M4a, unchanged.
     bool deterministic = false;

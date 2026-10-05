@@ -22,6 +22,7 @@ LockstepHeader sample_header() {
     h.arena_base = 0x10000000;
     h.deterministic = true;
     h.zcache_warm = true;
+    h.host_sha1 = "fedcba9876543210fedcba9876543210fedcba98";
     return h;
 }
 
@@ -33,28 +34,29 @@ FrameRecord frame(uint64_t n, uint32_t tick, uint64_t globals, uint64_t object, 
 
 TEST_CASE("the header has spec §4.3's two lines and reads back (spec M4b-D9)") {
     const std::string text = format_header(sample_header());
-    CHECK(text == "# jsrf-lockstep 1\n# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x10000000 mode "
-                  "deterministic epoch 2001-11-15T00:00:00Z zcache warm\n");
+    CHECK(text == "# jsrf-lockstep 2\n# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x10000000 mode "
+                  "deterministic epoch 2001-11-15T00:00:00Z zcache warm host-sha1 "
+                  "fedcba9876543210fedcba9876543210fedcba98\n");
     std::string err;
     const std::optional<LockstepHeader> back =
-        parse_header("# jsrf-lockstep 1",
+        parse_header("# jsrf-lockstep 2",
                      "# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x10000000 mode deterministic "
-                     "epoch 2001-11-15T00:00:00Z zcache warm",
+                     "epoch 2001-11-15T00:00:00Z zcache warm host-sha1 fedcba9876543210fedcba9876543210fedcba98",
                      err);
     REQUIRE_MESSAGE(back, err);
     CHECK_FALSE(header_difference(sample_header(), *back).has_value());
     // The arena field is strictly 0x plus 8 hex digits.
-    CHECK_FALSE(parse_header("# jsrf-lockstep 1",
+    CHECK_FALSE(parse_header("# jsrf-lockstep 2",
                              "# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x1000000G mode deterministic "
-                             "epoch 2001-11-15T00:00:00Z zcache warm",
+                             "epoch 2001-11-15T00:00:00Z zcache warm host-sha1 fedcba9876543210fedcba9876543210fedcba98",
                              err));
     CHECK(err.rfind("line 2: ", 0) == 0);
-    CHECK_FALSE(parse_header("# jsrf-lockstep 1",
+    CHECK_FALSE(parse_header("# jsrf-lockstep 2",
                              "# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x+0000000 mode deterministic "
-                             "epoch 2001-11-15T00:00:00Z zcache warm",
+                             "epoch 2001-11-15T00:00:00Z zcache warm host-sha1 fedcba9876543210fedcba9876543210fedcba98",
                              err));
-    CHECK_FALSE(parse_header("# jsrf-lockstep 2", "# xbe-sha1 x", err));
-    CHECK(err == "line 1: expected '# jsrf-lockstep 1'");
+    CHECK_FALSE(parse_header("# jsrf-lockstep 3", "# xbe-sha1 x", err));
+    CHECK(err == "line 1: expected '# jsrf-lockstep 2'");
 }
 
 TEST_CASE("header_difference names the first field that differs") {
@@ -69,6 +71,31 @@ TEST_CASE("header_difference names the first field that differs") {
     run.deterministic = false;
     CHECK(header_difference(sample_header(), run) ==
           std::optional<std::string>("mode: reference deterministic, this run normal"));
+    // Another host build (jsrf.exe) leaves different residue on the guest's stack (spec M4b-R6): never comparable.
+    run = sample_header();
+    run.host_sha1 = "0000000000000000000000000000000000000000";
+    CHECK(header_difference(sample_header(), run) ==
+          std::optional<std::string>("host-sha1: reference fedcba9876543210fedcba9876543210fedcba98, this run "
+                                     "0000000000000000000000000000000000000000"));
+}
+
+TEST_CASE("a header without the host-sha1 field is refused, and the running executable has a build id") {
+    std::string err;
+    CHECK_FALSE(parse_header("# jsrf-lockstep 2",
+                             "# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x10000000 mode deterministic "
+                             "epoch 2001-11-15T00:00:00Z zcache warm",
+                             err));
+    CHECK(err.rfind("line 2: ", 0) == 0);
+    CHECK_FALSE(parse_header("# jsrf-lockstep 2",
+                             "# xbe-sha1 0123456789abcdef0123456789abcdef01234567 arena 0x10000000 mode deterministic "
+                             "epoch 2001-11-15T00:00:00Z zcache warm host-sha1 short",
+                             err));
+    // The id is the SHA-1 of the executable file that is running (here the test program): 40 hex digits, stable.
+    std::string build_error;
+    const std::string id = host_build_sha1(build_error);
+    REQUIRE_MESSAGE(id.size() == 40, build_error);
+    CHECK(id.find_first_not_of("0123456789abcdef") == std::string::npos);
+    CHECK(host_build_sha1(build_error) == id);
 }
 
 TEST_CASE("sha1_hex is SHA-1 in lower-case hex") {
