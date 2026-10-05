@@ -6,7 +6,7 @@ A native Windows port of *Jet Set Radio Future* (Xbox, NTSC-U), built incrementa
 2. Xbox kernel and XDK library calls are redirected to our own reimplementations.
 3. Game functions are replaced, one at a time, with readable C++ that is verified against the original.
 
-**Status: milestone M3b.** The host runs the game from its original startup code through the boot logos and the anti-graffiti warning to the title screen, in a 640×480 window, on our own Xbox kernel, Direct3D 8 (`xd3d8`) and DirectSound (`xdsound`) replacements, and the game's draws are real: the four logo screens, the warning and the title screen (the attract demo of the city and the characters under the 3D title logo) appear in the window, drawn through SDL's GPU API on Direct3D 12. Fixed-function vertex processing runs on the GPU; the game's NV2A vertex programs run in a CPU interpreter (`xshader`), spread over a pool of worker threads (up to 4, one fewer than the machine's logical CPUs). Shading is approximate: the characters' pixel shaders are drawn as texture × vertex colour, and the game uses no fog or point sprites before the title, so neither is drawn. A frame in which the game does not clear the colour buffer keeps the previous image (the first frame starts black). Audio is silent (milestone M6). The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones), the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md), the [M3a spec](docs/superpowers/specs/2026-10-02-m3a-frames-on-screen-design.md) and the [M3b spec](docs/superpowers/specs/2026-10-03-m3b-first-pixels-design.md).
+**Status: milestone M4a.** The host runs the game from its original startup code through the boot logos and the anti-graffiti warning to the title screen, and with a controller on into the game, in a 640×480 window, on our own Xbox kernel, Direct3D 8 (`xd3d8`) and DirectSound (`xdsound`) replacements, and the game's draws are real: the four logo screens, the warning and the title screen (the attract demo of the city and the characters under the 3D title logo) appear in the window, drawn through SDL's GPU API on Direct3D 12. Fixed-function vertex processing runs on the GPU; the game's NV2A vertex programs run in a CPU interpreter (`xshader`), spread over a pool of worker threads (up to 4, one fewer than the machine's logical CPUs). Shading is approximate: the characters' pixel shaders are drawn as texture × vertex colour, and the game uses no fog or point sprites before the title, so neither is drawn. A frame in which the game does not clear the colour buffer keeps the previous image (the first frame starts black). The game sees Xbox controllers: SDL gamepads and the keyboard, or an input script, and what it reads can be recorded and played back (see Input). Audio is silent (milestone M6). The roadmap is in the [architecture spec](docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md) (§11, milestones), the [M2 spec](docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md), the [M3a spec](docs/superpowers/specs/2026-10-02-m3a-frames-on-screen-design.md), the [M3b spec](docs/superpowers/specs/2026-10-03-m3b-first-pixels-design.md) and the [M4a spec](docs/superpowers/specs/2026-10-05-m4a-input-design.md).
 
 You need your own copy of the game. No game data is included in, or ever committed to, this repository.
 
@@ -84,40 +84,6 @@ To work in an IDE (Visual Studio 2022 or CLion), open the repository folder dire
 | `--record <file>` | Write every controller change the game reads to `<file>` in the input-script format, so it can be played back with `--input-script` (see Input below). Its folder must exist, and it must not be the `--input-script` file | no recording |
 | `--check-layout` | Only verify that the XBE address range is reserved correctly, then exit | none |
 
-### Input
-
-The game sees Xbox controllers (spec M4a). Without `--input-script` they are live:
-- SDL gamepads take ports 0 to 3 in the order they are connected. A gamepad's A/B/X/Y are the Xbox A/B/X/Y, its right and left shoulder buttons are Black and White, its triggers are the analog triggers, and START, BACK, the D-pad, the sticks and the stick clicks map directly. Gamepads are read even while the window is not focused, and the game's rumble reaches a gamepad that has motors.
-- The keyboard is port 0 whenever no gamepad is on port 0. Keys reach the game only while the window has focus:
-
-| Key | Xbox controller |
-|---|---|
-| Arrow keys | D-pad |
-| Enter | START |
-| Backspace | BACK |
-| Z / X / C / V | A / B / X / Y |
-| Left Shift / Right Shift | White / Black |
-| Q / E | left / right trigger |
-| W / A / S / D | left stick up / left / down / right |
-| I / J / K / L | right stick up / left / down / right |
-
-At the title, START opens the menu (New Game / Load Game / VS Mode) and START or A picks an entry; in the GG's Garage, A advances the talk text and the left stick moves the player.
-
-**Input scripts** (`--input-script`) are plain text, one change per line; `#` starts a comment and blank lines are ignored:
-
-    # poll port buttons [lt rt [lx ly rx ry]]
-    1500 0 START
-    1510 0 -
-    3000 0 - 0 0 0 32767 0 0
-
-- `poll` counts the game's reads of that port's controller (`XInputGetState`, about one per frame), from 0; the line's state holds from that read until the port's next line. `port` is 0 to 3.
-- `buttons` is `-` for none, or names joined by `+`: `UP DOWN LEFT RIGHT START BACK LTHUMB RTHUMB A B X Y BLACK WHITE LT RT` (upper case, each at most once). `A` to `RT` press their analog byte fully (255).
-- Optional analog fields: `lt rt` (0 to 255), then `lx ly rx ry` (−32768 to 32767, up is positive). Explicit trigger fields override `LT`/`RT`.
-- Every port a script names is plugged in from the start, neutral until its first line. `<poll> <port> disconnect` (poll 1 or later) unplugs it before that read; no line for that port may follow.
-- Each port's polls must increase. An error stops the start: `input script <file>: line <n>: <reason>`.
-
-**Recordings** (`--record <file>`) use the same format: the first read of each port, then one line per change, so a recording plays back with `--input-script`. A script plays back the same button presses at the same reads; the game itself may still differ between runs where it depends on timing (exact replay is milestone M4b). `tests/integration/inputs/new_game.txt` is the script the integration test uses: START presses from the title into New Game, then A presses through the GG's Garage talk.
-
 Exit codes:
 
 | Code | Meaning |
@@ -135,7 +101,7 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
 - the XBE being identified;
 - the patch counts line:
 
-      patched 24 fs: sites; XDK: 149 registered, 21 trapped, 65 native; kernel: 99 implemented, 21 trapped
+      patched 24 fs: sites; XDK: 154 registered, 16 trapped, 65 native; kernel: 99 implemented, 21 trapped
 
   *Registered*: XDK functions replaced by our code. *Trapped*: functions that stop the game with a trap until they are implemented. *Native*: original XAPI functions that run unmodified. *Kernel ... implemented*: kernel functions and variables we provide. The numbers move as the project progresses;
 - the GPU device, created before any game code runs:
@@ -186,24 +152,59 @@ Each trap line names the missing function and where the game called it from. The
 
 If the host crashes instead, the log contains a `CRASH` block with registers and a symbolized stack, and `jsrf-crash.dmp` is written next to the log.
 
+### Input
+
+The game sees Xbox controllers (spec M4a). Without `--input-script` they are live:
+- SDL gamepads take ports 0 to 3 in the order they are connected. A gamepad's A/B/X/Y are the Xbox A/B/X/Y, its right and left shoulder buttons are Black and White, its triggers are the analog triggers, and START, BACK, the D-pad, the sticks and the stick clicks map directly. Gamepads are read even while the window is not focused, and the game's rumble reaches a gamepad that has motors.
+- The keyboard is port 0 whenever no gamepad is on port 0. Keys reach the game only while the window has focus:
+
+| Key | Xbox controller |
+|---|---|
+| Arrow keys | D-pad |
+| Enter | START |
+| Backspace | BACK |
+| Z / X / C / V | A / B / X / Y |
+| Left Shift / Right Shift | White / Black |
+| Q / E | left / right trigger |
+| W / A / S / D | left stick up / left / down / right |
+| I / J / K / L | right stick up / left / down / right |
+
+At the title, START opens the menu (New Game / Load Game / VS Mode) and START or A picks an entry; in the GG's Garage, A advances the talk text and the left stick moves the player.
+
+**Input scripts** (`--input-script`) are plain text, one change per line; `#` starts a comment and blank lines are ignored:
+
+    # poll port buttons [lt rt [lx ly rx ry]]
+    1500 0 START
+    1510 0 -
+    3000 0 - 0 0 0 32767 0 0
+
+- `poll` counts the game's reads of that port's controller (`XInputGetState`, about one per frame), from 0; the line's state holds from that read until the port's next line. `port` is 0 to 3.
+- `buttons` is `-` for none, or names joined by `+`: `UP DOWN LEFT RIGHT START BACK LTHUMB RTHUMB A B X Y BLACK WHITE LT RT` (upper case, each at most once). `A` to `RT` press their analog byte fully (255).
+- Optional analog fields: `lt rt` (0 to 255), then `lx ly rx ry` (−32768 to 32767, up is positive). Explicit trigger fields override `LT`/`RT`.
+- Every port a script names is plugged in from the start, neutral until its first line. `<poll> <port> disconnect` (poll 1 or later) unplugs it before that read; no line for that port may follow.
+- Each port's polls must increase. An error stops the start: `input script <file>: line <n>: <reason>`.
+
+**Recordings** (`--record <file>`) use the same format: the first read of each port, then one line per change, so a recording plays back with `--input-script`. Because a script connects every port it names from the start, a recording of a live session replays a controller that was plugged in mid-run as connected from the start (neutral until its first change), and a replay does not reproduce a hot-plug or an unplug. A script plays back the same button presses at the same reads; the game itself may still differ between runs where it depends on timing (exact replay is milestone M4b). `tests/integration/inputs/new_game.txt` is the script the integration test uses: START presses from the title into New Game, then A presses through the GG's Garage talk.
+
 ## Tests
 
 `build.ps1` runs them automatically (`ctest --preset <preset>`):
 
 | Test | What it checks |
 |---|---|
-| `unit` | doctest unit tests for the libraries and host components: `xplat`, `xkrnl`, `xapi`, and `rhi` (frame list validation including the M3b commands and the arena, the frame queue, the null backend's recorded draws and textures, the probe statistics, the fixed GPU programs, and the SDL GPU backend on a hidden window: clears, draws, stencil masking, mid-frame depth-stencil clears and probe readback, skipped on a machine without Direct3D 12), `xgraphics` (Morton unswizzle, pixel expansion), `xshader` (the vertex-program decoder, each interpreter opcode and NV2A rule, and one whole program end to end), `xd3d8` (the device, Clear/Swap, the vblank source, resources, render targets, the default state, state → pipeline mapping, the pixel key, samplers, textures, the vertex path, vertex programs, fixed-function lighting and texture coordinates, the shadow-volume sequence, and an exact table of its replacements) and `xdsound` (buffers, play cursors, worker threads and an exact table of its 50 replacements). The host tests run only in the x86 presets |
+| `unit` | doctest unit tests for the libraries and host components: `xplat` (including input: the pad and key map, and a virtual SDL gamepad and pushed key events on a hidden window), `xkrnl`, `xapi` (including the nine XPP input replacements over a fake input source, the Xbox XInput structure layouts and an exact table of the replacements), and `rhi` (frame list validation including the M3b commands and the arena, the frame queue, the null backend's recorded draws and textures, the probe statistics, the fixed GPU programs, and the SDL GPU backend on a hidden window: clears, draws, stencil masking, mid-frame depth-stencil clears and probe readback, skipped on a machine without Direct3D 12), `xgraphics` (Morton unswizzle, pixel expansion), `xshader` (the vertex-program decoder, each interpreter opcode and NV2A rule, and one whole program end to end), `xd3d8` (the device, Clear/Swap, the vblank source, resources, render targets, the default state, state → pipeline mapping, the pixel key, samplers, textures, the vertex path, vertex programs, fixed-function lighting and texture coordinates, the shadow-volume sequence, and an exact table of its replacements) and `xdsound` (buffers, play cursors, worker threads and an exact table of its 50 replacements). The host tests (including the input-script parser and writer, the script, recording and live input sources, and the command line) run only in the x86 presets |
 | `validate_symbols` | The committed `symbols/*.csv` match their format and the verified binary facts |
 | `layout_check` | `jsrf.exe` really owns VA `0x11000`–`0x288620` |
 | `header_overwrite` | A process linked like `jsrf.exe` turns its own PE header page into the XBE/PE hybrid header (XBE header bytes plus `"MZ"`, `e_lfanew` and a copy of the NT headers) and checks that SEH, minidumps, TLS and module queries still work (spec M2-D3) |
-| `integration` | Needs `-Xbe`; takes about 5 minutes. Boots the real XBE five times, each with a fresh `--userdata`, `--hidden-window`, `--run-for 60` and `--probe-frames 190,550,915,1280,1940,2650,2750,2850`, and checks the M3b exit criteria on each run: the ordered `\Media\Title\` opens up to the first `Title*.dat` match `tests/golden/title_path.txt` (the `NtCreateFile` lines for `\??\D:\Media\Title\LogoE.dat` and `TitleE.dat`); XAPI's startup links `D:`, `T:`, `U:` and `Z:`; the GPU device is `direct3d12`; the probe of each logo screen and of the warning (frames 190 to 1940) has at least 2% of its pixels different from that screen's clear colour, and the three title probes (2650, 2750, 2850) at least 30%; the `d3d: draws` lines from the title on report no skipped draws except for reason `range`; no `TRAP` and no `CRASH`, and the process ends by `--run-for` with exit code 0 at least 20 s after the `Title*.dat` open; frame 1000 is presented within 20 s of it; and every `frame <n>` line after it reads 59.94 fps ±5% with a game QPC drift within 1%. Run it on an otherwise idle machine: the first window after the title (`frame 3001`) contains the title's first frames and three probes. In five runs on `win-x86-debug` it read 59.58 to 59.69 fps with no frame dropped, about 2.6 fps above the 56.94 floor. Before the final-review fixes it dropped 12 or 13 frames (3 or 4 to one-time GPU object creation at the title's first frame, 9 to the probes) and read about 58 fps, and a GPU-heavy program running alongside took two runs below the floor. With the process limited to 4 logical CPUs it reads about 56 fps and fails (facts note §10.1.1). A failing run keeps its log in the temp folder and names it. It also checks that the host refuses a corrupted patch table; that it refuses a `--data` folder that doesn't exist (no game files needed); that a crash on a guest thread reaches the crash filter; and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
+| `integration` | Needs `-Xbe`; takes about 5 minutes. Runs every integration case except the input ones (`--test-case-exclude=input:*`). Boots the real XBE five times, each with a fresh `--userdata`, `--hidden-window`, `--run-for 60` and `--probe-frames 190,550,915,1280,1940,2650,2750,2850`, and checks the M3b exit criteria on each run: the ordered `\Media\Title\` opens up to the first `Title*.dat` match `tests/golden/title_path.txt` (the `NtCreateFile` lines for `\??\D:\Media\Title\LogoE.dat` and `TitleE.dat`); XAPI's startup links `D:`, `T:`, `U:` and `Z:`; the GPU device is `direct3d12`; the probe of each logo screen and of the warning (frames 190 to 1940) has at least 2% of its pixels different from that screen's clear colour, and the three title probes (2650, 2750, 2850) at least 30%; the `d3d: draws` lines from the title on report no skipped draws except for reason `range`; no `TRAP` and no `CRASH`, and the process ends by `--run-for` with exit code 0 at least 20 s after the `Title*.dat` open; frame 1000 is presented within 20 s of it; and every `frame <n>` line after it reads 59.94 fps ±5% with a game QPC drift within 1%. Run it on an otherwise idle machine: the first window after the title (`frame 3001`) contains the title's first frames and three probes. In five runs on `win-x86-debug` it read 59.58 to 59.69 fps with no frame dropped, about 2.6 fps above the 56.94 floor. Before the final-review fixes it dropped 12 or 13 frames (3 or 4 to one-time GPU object creation at the title's first frame, 9 to the probes) and read about 58 fps, and a GPU-heavy program running alongside took two runs below the floor. With the process limited to 4 logical CPUs it reads about 56 fps and fails (facts note §10.1.1). A failing run keeps its log in the temp folder and names it. It also checks that the host refuses a corrupted patch table; that it refuses a `--data` folder that doesn't exist (no game files needed); that a crash on a guest thread reaches the crash filter; and that a guest request to return to the firmware ends the process with exit code 0 while another guest thread is still logging (the last two also need no game files) |
+| `integration_input` | Needs `-Xbe`; takes about 9 minutes (`ctest --preset win-x86-debug -R integration_input` runs it alone). Boots the real XBE five times with `--input-script tests/integration/inputs/new_game.txt`, each with a fresh `--userdata`, `--hidden-window` and `--run-for 75`, and checks the M4a exit criterion 1 on each run: `input: source script <file>` and `input: port 0 connected` are logged; the stage marker is in the log (the g_park BGM opens, then `\Partition5\Media\Mission\mssn0101.bin` and `\Partition5\Media\Stage\Stg00_.bin` are read from the cache: the GG's Garage; the plain opens of those files at about 4-5 s happen in every boot and do not count); no `TRAP` and no `CRASH`; the process ends by `--run-for` with exit code 0; and every `frame <n>` line after the `Title*.dat` open reads 59.94 fps ±5% with a game QPC drift within 1%. Then criterion 2: a sixth boot plays the script with `--record`, the recording's changes must equal the script's (same poll, port and state for every change), and a seventh boot plays the recording back and must pass the same stage checks. A failing run keeps its log (and the recording) in the temp folder and names it |
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `host/` | The Windows hybrid host: XBE loader, patching, traps, fake Xbox kernel structures, boot |
-| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: stubs for input and memory units, and `QueryPerformanceCounter`, which reports host time in the Xbox's 733.33 MHz units), `rhi` (the render interface: frame lists with textures, clears and self-contained draw records, the frame queue, the null backend and the SDL GPU backend with its fixed HLSL programs and the frame probe), `xgraphics` (texture swizzling and pixel formats), `xshader` (NV2A vertex programs: decoder and CPU interpreter), `xd3d8` (Xbox Direct3D 8 replacements: the device, default state, draw state, textures, the vertex path, Clear/Swap into rhi frames, the 59.94 Hz vblank source), `xdsound` (silent DirectSound that keeps time: buffers, play cursors, the effects image) |
+| `host/` | The Windows hybrid host: XBE loader, patching, traps, fake Xbox kernel structures, boot, and the input sources (live, script, recording) |
+| `libs/` | Platform-agnostic libraries: `xplat` (platform layer over SDL3, including gamepad and keyboard input), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: the XPP input functions over an input source the host chooses, memory-unit stubs, and `QueryPerformanceCounter`, which reports host time in the Xbox's 733.33 MHz units), `rhi` (the render interface: frame lists with textures, clears and self-contained draw records, the frame queue, the null backend and the SDL GPU backend with its fixed HLSL programs and the frame probe), `xgraphics` (texture swizzling and pixel formats), `xshader` (NV2A vertex programs: decoder and CPU interpreter), `xd3d8` (Xbox Direct3D 8 replacements: the device, default state, draw state, textures, the vertex path, Clear/Swap into rhi frames, the 59.94 Hz vblank source), `xdsound` (silent DirectSound that keeps time: buffers, play cursors, the effects image) |
 | `tools/` | The Ghidra export script and the symbol validator |
 | `symbols/` | Committed symbol exports from Ghidra, plus hand-written overrides and notes |
 | `tests/` | Unit and integration tests |
