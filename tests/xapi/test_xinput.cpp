@@ -156,6 +156,7 @@ TEST_CASE("XInitDevices makes the ports connected at that moment the baseline, s
     FakeSource fake;
     SourceScope scope(&fake);
     fake.mask = 0b01;
+    fake.generation[0] = 3;   // xplat bumps a port's generation when a pad arrives, so port 0 starts above 0 (ruling R2)
     xapi::XInitDevices(0, nullptr);
     uint32_t ins = 99, rem = 99;
     CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 0);
