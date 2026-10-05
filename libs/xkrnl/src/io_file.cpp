@@ -232,7 +232,9 @@ NTSTATUS complete_io(KernelState& k, HANDLE event, PIO_APC_ROUTINE apc, PVOID ap
     iosb->Status = status;
     iosb->Information = information;
     if (nt_success(status)) {
-        if (event) NtSetEvent(event, nullptr);
+        // Not NtSetEvent: this runs under the file object's lock, where the run token must not change hands (plan
+        // ruling R13).
+        if (event) set_event_by_handle(k, event, nullptr);
         if (apc) k.dispatcher.queue_user_apc(current_thread(), UserApc{apc, apc_context, iosb});
     }
     return status;

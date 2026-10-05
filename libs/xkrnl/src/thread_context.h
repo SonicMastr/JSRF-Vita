@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "low_pool.h"
+#include "run_token.h"
 #include "xkrnl/kernel.h"
 #include "xkrnl/kpcr.h"
 #include "xkrnl/xbox_types.h"
@@ -72,6 +73,8 @@ struct ThreadContext {
     LONG base_priority = 0;
     bool priority_pending = false;
     ULONG disable_boost = 0;   // KeSetDisableBoostThread; the host has no equivalent, so it is only remembered
+    // Deterministic mode (spec M4b-D5): this thread's place with the run token. Guarded by the dispatcher lock.
+    TokenSlot token;
 };
 // The "16-byte aligned" claim on ThreadContext::kpcr relies on it being the first member.
 static_assert(offsetof(ThreadContext, kpcr) == 0, "kpcr must be the first member of ThreadContext");

@@ -125,6 +125,8 @@ KernelState::KernelState(Config c, HostHooks h)
     ob.symbolic_link_type.destroy = &destroy_link_object;
     if (config.deterministic) {
         clock = std::make_unique<VirtualClock>(static_cast<volatile uint32_t*>(data.get(data_ordinal::KeTickCount)));
+        token = std::make_unique<RunToken>(*this, config.paced);
+        dispatcher.attach_token(token.get());
     }
 }
 
@@ -168,6 +170,11 @@ namespace {
 int entry_thread_main(void* arg) {
     auto* t = static_cast<ThreadContext*>(arg);
     bind_current_thread(*t);
+    if (KernelState& k = *t->owner; k.token) {   // spec M4b-D5: run only while holding the token
+        k.dispatcher.lock();
+        k.token->wait_for_turn_locked(*t);
+        k.dispatcher.unlock();
+    }
     log(LogLevel::Info, "calling XBE entry point 0x%08X", unsigned(reinterpret_cast<uintptr_t>(t->host_entry)));
     t->host_entry();
     log(LogLevel::Info, "XBE entry point returned");
@@ -216,11 +223,22 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
     detail::init_tls_like_xapi(*t, k.config.tls);
     t->host_entry = entry;
     t->started = true;   // no start gate; set before the thread exists, so no lock is needed
+    if (k.token) {
+        // Spec M4b-D5: the entry thread joins before its host thread exists. The token is idle, so it holds it at once.
+        k.dispatcher.lock();
+        k.token->add_locked(*t, /*suspended=*/false);
+        k.dispatcher.unlock();
+    }
     k.exit.guest_thread_starting();
     xplat_thread* host_thread =
         xplat_thread_create(&detail::entry_thread_main, t, std::max(stack_size, detail::kMinStack), "xbe entry");
     if (!host_thread) {
         k.exit.guest_thread_start_failed();
+        if (k.token) {
+            k.dispatcher.lock();
+            k.token->forget_locked(*t);
+            k.dispatcher.unlock();
+        }
         k.threads.destroy(t);
         err = "cannot create the entry thread";
         return false;
@@ -242,6 +260,12 @@ void Kernel::start_services() {
 std::optional<uint64_t> Kernel::virtual_time_ns() const {
     if (!state_->clock) return std::nullopt;
     return state_->clock->now_ns();
+}
+
+std::optional<LockstepProgress> Kernel::lockstep_progress() const {
+    if (!state_->token) return std::nullopt;
+    const detail::TokenProgress p = state_->token->progress();
+    return LockstepProgress{p.progress, p.has_holder, p.pacing, p.holder_id, p.holder_host_thread};
 }
 
 std::optional<uint64_t> read_virtual_clock_ns() {

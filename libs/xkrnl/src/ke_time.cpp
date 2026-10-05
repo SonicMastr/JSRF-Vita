@@ -29,6 +29,9 @@ uint64_t ticks_from_now_100ns(const KernelState& k, int64_t timeout) {
 }
 
 uint64_t read_virtual_ns(KernelState& k) {
+    // Amendment A5: only the token holder's reads move the clock. Any other host thread (the render loop samples the
+    // game's QPC for its pacing line) reads it as it is, so host scheduling cannot leak into virtual time.
+    if (k.token && !k.token->is_holder(current_thread_or_null())) return k.clock->now_ns();
     return k.clock->read_ns();
 }
 
@@ -91,8 +94,10 @@ NTSTATUS XBOXAPI KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alerta
 void XBOXAPI KeStallExecutionProcessor(ULONG MicroSeconds) {
     detail::KernelState& k = detail::state();
     if (k.clock) {
-        // Spec M4b-D4: a stall moves virtual time on by its length instead of busy-waiting on the host clock.
-        k.clock->advance_by(uint64_t(MicroSeconds) * 1000);
+        // Spec M4b-D4: a stall moves virtual time on by its length instead of busy-waiting on the host clock. Only the
+        // token holder's stall does (pre-flight P17): another host thread must not move the clock.
+        if (!k.token || k.token->is_holder(detail::current_thread_or_null()))
+            k.clock->advance_by(uint64_t(MicroSeconds) * 1000);
         return;
     }
     // A busy-wait, like the Xbox's: callers use it for short hardware delays and expect no reschedule.

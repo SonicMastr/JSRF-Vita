@@ -17,6 +17,7 @@
 #include "ke_timer_dpc.h"
 #include "low_pool.h"
 #include "ob.h"
+#include "run_token.h"
 #include "thread_context.h"
 #include "time_util.h"
 #include "virtual_clock.h"
@@ -92,6 +93,8 @@ struct KernelState {
     // Deterministic mode only (spec M4b-D4); null in normal mode, which is how every time function tells the modes
     // apart. Declared last: destroyed first, after ~Kernel has waited for every guest thread.
     std::unique_ptr<VirtualClock> clock;
+    // Deterministic mode only (spec M4b-D5); null in normal mode. The dispatcher holds a pointer to it.
+    std::unique_ptr<RunToken> token;
 };
 
 KernelState& state();           // the current kernel; aborts the process if there is none

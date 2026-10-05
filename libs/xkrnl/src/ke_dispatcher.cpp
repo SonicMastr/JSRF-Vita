@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "kernel_state.h"
+#include "run_token.h"
 #include "time_util.h"
 #include "xkrnl/functions.h"
 #include "xkrnl/status.h"
@@ -31,6 +32,39 @@ std::optional<uint64_t> deadline_for(const LARGE_INTEGER* timeout) {
 // A satisfied wait consumes synchronization objects: they go back to non-signaled.
 void consume(DISPATCHER_HEADER& h) {
     if (h.Type == EventSynchronizationObject || h.Type == TimerSynchronizationObject) h.SignalState = 0;
+}
+
+// The wait's objects are signaled: consume them and give the status (spec M2 §4.2); nullopt while they are not.
+// WaitAny takes the first signaled object; WaitAll needs all of them at once. A plain delay (count 0) never is.
+std::optional<NTSTATUS> satisfy_locked(DISPATCHER_HEADER* const* objects, uint32_t count, WAIT_TYPE type) {
+    if (count > 0 && type == WaitAny) {
+        for (uint32_t i = 0; i < count; ++i) {
+            if (objects[i]->SignalState > 0) {
+                consume(*objects[i]);
+                return STATUS_WAIT_0 + NTSTATUS(i);
+            }
+        }
+    } else if (count > 0) {
+        const bool all = std::all_of(objects, objects + count, [](const DISPATCHER_HEADER* h) {
+            return h->SignalState > 0;
+        });
+        if (all) {
+            for (uint32_t i = 0; i < count; ++i) consume(*objects[i]);
+            return STATUS_WAIT_0;
+        }
+    }
+    return std::nullopt;
+}
+
+// A wait's deadline in virtual time (deterministic mode): like deadline_for, against the virtual clock and the
+// deterministic system time for absolute timeouts.
+std::optional<uint64_t> virtual_deadline_ns(const KernelState& k, const LARGE_INTEGER* timeout) {
+    if (!timeout) return std::nullopt;
+    const uint64_t now = k.clock->now_ns();
+    const uint64_t ticks = ticks_from_now_100ns(k, timeout->QuadPart);
+    if (ticks == 0) return now;
+    if (ticks > (UINT64_MAX - now) / 100) return std::nullopt;   // as good as forever (XAPI's INFINITE sleep)
+    return now + ticks * 100;
 }
 
 DISPATCHER_HEADER& always_signaled() {
@@ -128,27 +162,15 @@ NTSTATUS Dispatcher::wait(ThreadContext& self, DISPATCHER_HEADER* const* objects
         std::fprintf(stderr, "xkrnl: a wait that can block was started at DISPATCH_LEVEL or above\n");
         std::abort();
     }
+    if (token_ && token_->participates(self))
+        return wait_with_token(self, objects, count, type, alertable, wait_mode, timeout);
     const bool deliver_apcs = alertable && wait_mode == kUserMode;
     const std::optional<uint64_t> deadline = deadline_for(timeout);
     lock();
     for (;;) {
-        if (count > 0 && type == WaitAny) {
-            for (uint32_t i = 0; i < count; ++i) {
-                if (objects[i]->SignalState > 0) {
-                    consume(*objects[i]);
-                    unlock();
-                    return STATUS_WAIT_0 + NTSTATUS(i);
-                }
-            }
-        } else if (count > 0) {
-            const bool all = std::all_of(objects, objects + count, [](const DISPATCHER_HEADER* h) {
-                return h->SignalState > 0;
-            });
-            if (all) {
-                for (uint32_t i = 0; i < count; ++i) consume(*objects[i]);
-                unlock();
-                return STATUS_WAIT_0;
-            }
+        if (const std::optional<NTSTATUS> satisfied = satisfy_locked(objects, count, type)) {
+            unlock();
+            return *satisfied;
         }
         if (deliver_apcs && !self.apcs.empty()) {
             std::vector<UserApc> apcs;
@@ -168,10 +190,60 @@ NTSTATUS Dispatcher::wait(ThreadContext& self, DISPATCHER_HEADER* const* objects
     }
 }
 
+// A guest thread of a deterministic run (spec M4b-D5, §4.2). The same checks as wait(), but its deadline is in
+// virtual time, and instead of sleeping it hands the run token on (RunToken::block_locked), which may move the clock to
+// the earliest deadline. It checks everything again once it holds the token.
+NTSTATUS Dispatcher::wait_with_token(ThreadContext& self, DISPATCHER_HEADER* const* objects, uint32_t count,
+                                     WAIT_TYPE type, bool alertable, KPROCESSOR_MODE wait_mode,
+                                     const LARGE_INTEGER* timeout) {
+    KernelState& k = state();
+    const bool deliver_apcs = alertable && wait_mode == kUserMode;
+    const std::optional<uint64_t> deadline = virtual_deadline_ns(k, timeout);
+    // Pre-flight P5: at DISPATCH_LEVEL or above a zero-length delay is a poll (the thread holds the dispatch lock).
+    const bool zero_delay = count == 0 && timeout && timeout->QuadPart == 0 && self.kpcr[kpcr_off::Irql] < DISPATCH_LEVEL;
+    lock();
+    for (;;) {
+        if (const std::optional<NTSTATUS> satisfied = satisfy_locked(objects, count, type)) {
+            unlock();
+            return *satisfied;
+        }
+        if (deliver_apcs && !self.apcs.empty()) {
+            std::vector<UserApc> apcs;
+            apcs.swap(self.apcs);
+            unlock();
+            for (const UserApc& apc : apcs) apc.routine(apc.context, apc.iosb, 0);   // guest code: never under the lock
+            return STATUS_USER_APC;
+        }
+        if (zero_delay) {
+            // Amendment A13: NT's zero-length delay (XAPI's Sleep(0)) gives the CPU to a ready thread of equal or higher
+            // priority. Without this, a guest loop that polls with Sleep(0) would keep the token. Due timers and DPCs
+            // run first (pre-flight P5), so a poll that waits for a DPC's effect sees it.
+            unlock();
+            k.timers.service(self, interrupt_time_100ns(k));
+            lock();
+            token_->yield_locked(self);
+            unlock();
+            return STATUS_TIMEOUT;
+        }
+        if (deadline && k.clock->now_ns() >= *deadline) {
+            unlock();
+            return STATUS_TIMEOUT;
+        }
+        token_->block_locked(self, BlockedWait{objects, count, deliver_apcs, deadline});
+    }
+}
+
+void Dispatcher::park_locked(ThreadContext& self) {
+    t_holds_dispatcher_lock = false;   // released while asleep
+    xplat_cond_wait(self.wake, lock_);
+    t_holds_dispatcher_lock = true;
+}
+
 void Dispatcher::queue_user_apc(ThreadContext& thread, const UserApc& apc) {
     lock();
     thread.apcs.push_back(apc);
     xplat_cond_signal(thread.wake);
+    if (token_) token_->apc_queued_locked(thread);
     unlock();
 }
 
@@ -180,6 +252,7 @@ LONG Dispatcher::set_event(KEVENT& event) {
     const LONG previous = event.Header.SignalState;
     event.Header.SignalState = 1;
     wake_waiters();
+    if (token_) token_->signaled_locked(event.Header);   // spec M4b-D5: ready the guest threads that wait on it
     unlock();
     return previous;
 }
@@ -196,6 +269,7 @@ void Dispatcher::signal(DISPATCHER_HEADER& header) {
     lock();
     header.SignalState = 1;
     wake_waiters();
+    if (token_) token_->signaled_locked(header);
     unlock();
 }
 
@@ -204,8 +278,23 @@ void Dispatcher::signal(DISPATCHER_HEADER& header) {
 LONG XBOXAPI KeSetEvent(KEVENT* Event, LONG /*Increment*/, BOOLEAN /*Wait*/) {
     // Increment is a priority boost and Wait an optimization hint for the caller's next wait; neither changes what
     // the event does.
-    return detail::state().dispatcher.set_event(*Event);
+    detail::KernelState& k = detail::state();
+    const LONG previous = k.dispatcher.set_event(*Event);
+    if (k.token) k.token->preempt_point(detail::current_thread_or_null());   // amendment A6
+    return previous;
 }
+
+namespace detail {
+NTSTATUS set_event_by_handle(KernelState& k, HANDLE EventHandle, LONG* PreviousState) {
+    void* body = nullptr;
+    const NTSTATUS status = k.ob.reference_by_handle(EventHandle, k.ob.event_type.guest, &body);
+    if (!nt_success(status)) return status;
+    const LONG previous = k.dispatcher.set_event(*static_cast<KEVENT*>(body));
+    if (PreviousState) *PreviousState = previous;
+    k.ob.dereference(body);
+    return STATUS_SUCCESS;
+}
+}  // namespace detail
 
 NTSTATUS XBOXAPI NtCreateEvent(HANDLE* EventHandle, OBJECT_ATTRIBUTES* ObjectAttributes, ULONG EventType,
                                BOOLEAN InitialState) {
@@ -227,13 +316,9 @@ NTSTATUS XBOXAPI NtCreateEvent(HANDLE* EventHandle, OBJECT_ATTRIBUTES* ObjectAtt
 
 NTSTATUS XBOXAPI NtSetEvent(HANDLE EventHandle, LONG* PreviousState) {
     detail::KernelState& k = detail::state();
-    void* body = nullptr;
-    const NTSTATUS status = k.ob.reference_by_handle(EventHandle, k.ob.event_type.guest, &body);
-    if (!nt_success(status)) return status;
-    const LONG previous = k.dispatcher.set_event(*static_cast<KEVENT*>(body));
-    if (PreviousState) *PreviousState = previous;
-    k.ob.dereference(body);
-    return STATUS_SUCCESS;
+    const NTSTATUS status = detail::set_event_by_handle(k, EventHandle, PreviousState);
+    if (k.token) k.token->preempt_point(detail::current_thread_or_null());   // amendment A6
+    return status;
 }
 
 NTSTATUS XBOXAPI NtClearEvent(HANDLE EventHandle) {

@@ -11,6 +11,7 @@
 namespace xkrnl::detail {
 
 struct KernelState;
+class RunToken;
 
 // Fills a dispatcher header: no waiters (the wait list points at itself), the given type, size and state.
 void init_dispatcher_header(DISPATCHER_HEADER& header, UCHAR type, UCHAR size_in_dwords, LONG signal_state);
@@ -59,6 +60,12 @@ public:
     NTSTATUS wait(ThreadContext& self, DISPATCHER_HEADER* const* objects, uint32_t count, WAIT_TYPE type,
                   bool alertable, KPROCESSOR_MODE wait_mode, const LARGE_INTEGER* timeout);
 
+    // Deterministic mode (spec M4b-D5): the run token every blocking point hands on. Set once, before any guest thread.
+    void attach_token(RunToken* token) { token_ = token; }
+    // With the lock held: sleeps on self.wake until signaled, the lock let go meanwhile. Unlike sleep_locked the thread
+    // is not entered in the waiters list: only the run token wakes it (RunToken::park_until_holder_locked loops).
+    void park_locked(ThreadContext& self);
+
     // Queues an I/O completion routine for `thread`; it runs during the thread's next alertable wait.
     void queue_user_apc(ThreadContext& thread, const UserApc& apc);
 
@@ -68,8 +75,15 @@ public:
     void signal(DISPATCHER_HEADER& header);   // SignalState = 1 (a thread on exit, a timer on expiry)
 
 private:
+    NTSTATUS wait_with_token(ThreadContext& self, DISPATCHER_HEADER* const* objects, uint32_t count, WAIT_TYPE type,
+                             bool alertable, KPROCESSOR_MODE wait_mode, const LARGE_INTEGER* timeout);
+    RunToken* token_ = nullptr;
     xplat_mutex* lock_;
     std::vector<ThreadContext*> waiters_;
 };
+
+// NtSetEvent without its preemption point (plan ruling R13): for callers that hold a lock the run token must not change
+// hands under (complete_io runs under the file object's mutex).
+NTSTATUS set_event_by_handle(KernelState& k, HANDLE event, LONG* previous_state);
 
 }  // namespace xkrnl::detail

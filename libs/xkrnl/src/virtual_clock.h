@@ -1,11 +1,11 @@
 #pragma once
 // The virtual clock of deterministic mode (spec M4b-D4). It replaces host time for everything the guest can read:
 // interrupt time, KeQueryInterruptTime, the QPC replacement (xapi), KeTickCount, system time (from a fixed epoch),
-// dispatcher deadlines (Task 5), KTIMER/DPC expiry and KeStallExecutionProcessor (survey §2, T1-T11). It moves only:
-//   (a) when no guest thread can run, to the earliest pending deadline (the run token does this, Task 5), and
+// dispatcher deadlines, KTIMER/DPC expiry and KeStallExecutionProcessor (survey §2, T1-T11). It moves only:
+//   (a) when no guest thread can run, to the earliest pending deadline (the run token does this, spec M4b-D5), and
 //   (b) by kReadStepNs on every guest-visible read, so the guest's QPC-bounded spins (CRI 0x001415E5, 0x00141640;
 //       survey §2) end.
-// Only the run token's holder moves it (Task 5); other host threads only read it (amendment A5), hence the atomic.
+// Only the run token's holder moves it; other host threads only read it (amendment A5), hence the atomic.
 // The moves are atomic read-modify-writes anyway, so no step is lost if two threads ever step at once.
 #include <atomic>
 #include <cstdint>

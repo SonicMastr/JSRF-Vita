@@ -1,5 +1,5 @@
 // The virtual clock (spec M4b-D4; plan Task 4): one clock in the kernel feeds every time source the guest can read in
-// deterministic mode. The reads that step the clock are made on a guest thread, which (from Task 5 on) holds the run
+// deterministic mode. The reads that step the clock are made on a guest thread, which holds the run
 // token; the test's main thread only waits for it.
 #include <doctest/doctest.h>
 #include <xapi/time.h>

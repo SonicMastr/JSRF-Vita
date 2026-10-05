@@ -30,7 +30,13 @@ xplat_priority host_priority(LONG increment) {
 void pass_start_gate(ThreadContext& t) {
     KernelState& k = *t.owner;
     k.dispatcher.lock();
-    while (t.suspend_count > 0) k.dispatcher.sleep_locked(t);
+    if (k.token) {
+        // Spec M4b-D5: a thread created suspended is not ready until NtResumeThread brings its count to 0, so waiting
+        // for the token is its start gate too.
+        k.token->wait_for_turn_locked(t);
+    } else {
+        while (t.suspend_count > 0) k.dispatcher.sleep_locked(t);
+    }
     t.started = true;
     const bool apply = t.priority_pending;
     const LONG increment = t.base_priority;   // copied under the lock: another thread may change it afterwards
@@ -80,12 +86,24 @@ void finish_guest_thread(ThreadContext& t, NTSTATUS exit_status) {
     // Signal the thread object and take the thread out of the lookup in one critical section, so a thread that
     // sees the object signaled can no longer find (and use) the context that is about to be freed.
     k.dispatcher.lock();
-    reinterpret_cast<DISPATCHER_HEADER*>(t.kthread)->SignalState = 1;
+    auto* object = reinterpret_cast<DISPATCHER_HEADER*>(t.kthread);
+    object->SignalState = 1;
     k.dispatcher.wake_waiters();
+    if (k.token) k.token->signaled_locked(*object);   // spec M4b-D5: ready whoever waits for this thread
     k.threads.forget(&t);
+    // Pre-flight P1 (spec M4b-D5): choose the next holder now (due timers and DPCs run on this thread, which is still
+    // bound and has its context), but hand the token on only after this thread's pool blocks are freed below, so the
+    // next holder's first pool allocations land in the same place on every run.
+    const bool hands_on_token = k.token && k.token->participates(t);
+    if (hands_on_token) k.token->exit_choose_locked(t);
     k.dispatcher.unlock();
     unbind_current_thread();
     k.threads.destroy(&t);
+    if (hands_on_token) {
+        k.dispatcher.lock();
+        k.token->exit_hand_on_locked();
+        k.dispatcher.unlock();
+    }
     k.exit.guest_thread_exited();   // last: it may let boot() return and the process end
 }
 
@@ -114,6 +132,13 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtens
         }
     }
     if (ThreadId) *ThreadId = reinterpret_cast<HANDLE>(uintptr_t(t->unique_id));
+    if (k.token) {
+        // Spec M4b-D5: the new thread joins the token before its host thread exists (Ready, or Suspended for
+        // CreateSuspended), so the order in which threads are created decides who runs, not the host.
+        k.dispatcher.lock();
+        k.token->add_locked(*t, CreateSuspended != 0);
+        k.dispatcher.unlock();
+    }
     const unsigned id = t->unique_id;   // the new thread may be gone before this function returns
     // Logged before the host thread starts, so "created" always comes before the thread's own "exited" line.
     detail::log(LogLevel::Info, "thread %u created: start 0x%08X, system routine 0x%08X%s", id,
@@ -126,12 +151,18 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtens
         detail::log(LogLevel::Error, "thread %u could not be started (host thread creation failed)", id);
         k.exit.guest_thread_start_failed();
         if (ThreadHandle) k.ob.close(*ThreadHandle);
+        if (k.token) {
+            k.dispatcher.lock();
+            k.token->forget_locked(*t);
+            k.dispatcher.unlock();
+        }
         k.threads.destroy(t);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     // Detached: the thread object is what tells the guest the thread ended, and the thread may end through
     // xplat_thread_exit, after which joining is not supported.
     xplat_thread_detach(host_thread);
+    if (k.token) k.token->preempt_point(detail::current_thread_or_null());   // amendment A6
     return STATUS_SUCCESS;
 }
 
@@ -150,14 +181,18 @@ NTSTATUS XBOXAPI NtResumeThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCount
     void* body = nullptr;
     const NTSTATUS status = k.ob.reference_by_handle(ThreadHandle, k.ob.thread_type.guest, &body);
     if (!nt_success(status)) return status;
-    const ULONG previous = detail::with_thread(k, body, [](detail::ThreadContext* t) -> ULONG {
+    const ULONG previous = detail::with_thread(k, body, [&k](detail::ThreadContext* t) -> ULONG {
         if (!t) return 0;   // the thread has ended
         const ULONG count = t->suspend_count;
-        if (count > 0 && --t->suspend_count == 0) xplat_cond_signal(t->wake);   // open the start gate
+        if (count > 0 && --t->suspend_count == 0) {
+            xplat_cond_signal(t->wake);   // open the start gate
+            if (k.token) k.token->resumed_locked(*t);   // spec M4b-D5: ready again
+        }
         return count;
     });
     if (PreviousSuspendCount) *PreviousSuspendCount = previous;
     k.ob.dereference(body);
+    if (k.token) k.token->preempt_point(detail::current_thread_or_null());   // amendment A6
     return STATUS_SUCCESS;
 }
 
@@ -193,11 +228,16 @@ NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCoun
         }
         previous = t->suspend_count++;
         // Sleep until the count is back to 0. Wake-ups can be spurious, so loop on the count, as the start gate does.
-        while (t->suspend_count > 0) k.dispatcher.sleep_locked(*t);
+        if (k.token) {
+            while (t->suspend_count > 0) k.token->suspend_self_locked(*t);   // spec M4b-D5: gives up the token
+        } else {
+            while (t->suspend_count > 0) k.dispatcher.sleep_locked(*t);
+        }
     } else if (t->started) {
         unsupported = true;
     } else {
         previous = t->suspend_count++;   // still at its start gate: the host can hold it there
+        if (k.token) k.token->suspended_before_start_locked(*t);
     }
     k.dispatcher.unlock();
     if (unsupported) {

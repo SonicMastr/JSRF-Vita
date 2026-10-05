@@ -1,0 +1,491 @@
+// The run token (spec M4b-D5, §4.2; plan Task 5). Each scenario starts a root guest thread from the test's main thread,
+// which stays outside the token (plan ruling R3) and only waits, in host time, for the root to end. The root creates
+// the other threads, so the order in which they run is decided by the token alone. Every scenario's trace is checked
+// against an order worked out by hand from the rules, and the ordering scenarios are repeated 50 times: real host
+// threads run them, and the trace must not depend on how the host schedules them.
+#include <doctest/doctest.h>
+#include <xkrnl/functions.h>
+#include <xkrnl/kernel.h>
+#include <xkrnl/kpcr.h>
+#include <xkrnl/status.h>
+#include <xplat/xplat.h>
+
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "io_constants.h"
+#include "kernel_fixture.h"
+#include "kernel_state.h"
+
+using namespace xkrnl;
+
+namespace {
+
+// Guest-thread functions use CHECK, never REQUIRE: a REQUIRE throws, and an exception must not leave a guest thread.
+std::mutex g_trace_lock;
+std::vector<std::string> g_trace;
+
+void trace(const std::string& what) {
+    std::lock_guard<std::mutex> guard(g_trace_lock);
+    g_trace.push_back(what);
+}
+
+// Virtual milliseconds, read without moving the clock (the scenarios' delays are whole milliseconds).
+uint64_t virtual_ms() {
+    return detail::state().clock->now_ns() / 1'000'000;
+}
+
+HANDLE start(PKSTART_ROUTINE routine, PVOID context = nullptr, bool suspended = false) {
+    HANDLE h = nullptr;
+    CHECK(PsCreateSystemThreadEx(&h, 0, 0, 0, nullptr, routine, context, suspended ? TRUE : FALSE, FALSE, nullptr) ==
+          STATUS_SUCCESS);
+    return h;
+}
+
+// KeSetBasePriorityThread takes the thread object; a thread that has not started yet keeps the value for its start.
+void set_priority(HANDLE thread, LONG priority) {
+    detail::KernelState& k = detail::state();
+    void* body = nullptr;
+    // The kernel's own lookup (any object type), as NtWaitForMultipleObjectsEx does.
+    if (k.ob.reference_by_handle(thread, nullptr, &body) != STATUS_SUCCESS) {
+        CHECK_MESSAGE(false, "no thread object behind the handle");
+        return;
+    }
+    KeSetBasePriorityThread(body, priority);
+    k.ob.dereference(body);
+}
+
+void set_own_priority(LONG priority) {
+    KeSetBasePriorityThread(detail::current_thread().kthread, priority);
+}
+
+void delay_ms(int64_t ms) {
+    LARGE_INTEGER interval = relative_ms(ms);
+    KeDelayExecutionThread(kKernelMode, FALSE, &interval);
+}
+
+void wait_all(std::vector<HANDLE> handles) {
+    NtWaitForMultipleObjectsEx(ULONG(handles.size()), handles.data(), WaitAll, kKernelMode, FALSE, nullptr);
+    for (HANDLE h : handles) NtClose(h);
+}
+
+// Runs `root` as the first guest thread of a fresh deterministic kernel and returns what the threads traced.
+std::vector<std::string> run_scenario(PKSTART_ROUTINE root, HostHooks hooks = {}) {
+    {
+        std::lock_guard<std::mutex> guard(g_trace_lock);
+        g_trace.clear();
+    }
+    KernelFixture f(hooks, /*deterministic=*/true);
+    HANDLE h = start(root);
+    LARGE_INTEGER ten_seconds = relative_ms(10'000);
+    CHECK(NtWaitForSingleObject(h, FALSE, &ten_seconds) == STATUS_WAIT_0);
+    NtClose(h);
+    std::lock_guard<std::mutex> guard(g_trace_lock);
+    return g_trace;
+}
+
+// ---- Scenario: delays. A, B and C (created in that order, equal priority) trace and sleep 3, 2 and 5 ms, three times.
+struct Sleeper {
+    const char* name;
+    int64_t step_ms;
+};
+const Sleeper kSleepers[] = {{"A", 3}, {"B", 2}, {"C", 5}};
+
+void XBOXAPI sleeper(PVOID context) {
+    const auto* s = static_cast<const Sleeper*>(context);
+    for (int i = 0; i < 3; ++i) {
+        trace(std::string(s->name) + "@" + std::to_string(virtual_ms()));
+        delay_ms(s->step_ms);
+    }
+}
+
+void XBOXAPI sleepers_root(PVOID) {
+    std::vector<HANDLE> h;
+    for (const Sleeper& s : kSleepers) h.push_back(start(&sleeper, const_cast<Sleeper*>(&s)));
+    wait_all(h);
+}
+
+// ---- Scenario: priorities. The root raises itself above all, then creates L (-2), M (0) and H (2) and waits.
+void XBOXAPI named(PVOID context) {
+    trace(static_cast<const char*>(context));
+}
+
+void XBOXAPI priorities_root(PVOID) {
+    set_own_priority(16);   // above the three: no preemption while it creates them
+    std::vector<HANDLE> h = {start(&named, const_cast<char*>("L")), start(&named, const_cast<char*>("M")),
+                             start(&named, const_cast<char*>("H"))};
+    set_priority(h[0], -2);
+    set_priority(h[1], 0);
+    set_priority(h[2], 2);
+    wait_all(h);
+}
+
+// ---- Scenario: preemption. W (priority 2) waits on an event the root (0) sets.
+HANDLE g_event = nullptr;
+
+void XBOXAPI event_waiter(PVOID context) {
+    NtWaitForSingleObject(g_event, FALSE, nullptr);
+    trace(std::string(static_cast<const char*>(context)) + ":woke");
+}
+
+void XBOXAPI preemption_root(PVOID) {
+    CHECK(NtCreateEvent(&g_event, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
+    HANDLE w = start(&event_waiter, const_cast<char*>("W"));
+    set_priority(w, 2);
+    delay_ms(1);   // W runs and blocks on the event
+    trace("root:set");
+    NtSetEvent(g_event, nullptr);   // readies W, which outranks the root: it runs before NtSetEvent returns
+    trace("root:after");
+    wait_all({w});
+    NtClose(g_event);
+}
+
+// ---- Scenario: one signal, three waiters of equal priority: readied in kernel-thread-id order, and no preemption.
+void XBOXAPI late_waiter(PVOID context) {
+    const char* name = static_cast<const char*>(context);
+    delay_ms(name[1] == '1' ? 3 : name[1] == '2' ? 2 : 1);   // W3 starts waiting first, W1 last
+    NtWaitForSingleObject(g_event, FALSE, nullptr);
+    trace(name);
+}
+
+void XBOXAPI id_order_root(PVOID) {
+    CHECK(NtCreateEvent(&g_event, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
+    std::vector<HANDLE> h = {start(&late_waiter, const_cast<char*>("W1")), start(&late_waiter, const_cast<char*>("W2")),
+                             start(&late_waiter, const_cast<char*>("W3"))};
+    delay_ms(10);
+    trace("root:set");
+    NtSetEvent(g_event, nullptr);
+    trace("root:after");
+    wait_all(h);
+    NtClose(g_event);
+}
+
+// ---- Scenario: self-suspend and resume (CRI's server thread does this, 0x0013B30D).
+HANDLE g_suspender = nullptr;
+
+void XBOXAPI self_suspender(PVOID) {
+    trace("S:suspend");
+    NtSuspendThread(g_suspender, nullptr);
+    trace("S:resumed");
+}
+
+void XBOXAPI suspend_root(PVOID) {
+    g_suspender = start(&self_suspender);
+    delay_ms(1);
+    trace("root:resume");
+    NtResumeThread(g_suspender, nullptr);   // equal priority: S is ready but the root keeps the token
+    trace("root:after");
+    wait_all({g_suspender});
+}
+
+// ---- Scenario: a zero-length delay yields to an equal-priority ready thread (amendment A13).
+void XBOXAPI yield_root(PVOID) {
+    HANDLE a = start(&named, const_cast<char*>("A"));
+    trace("root:before");
+    LARGE_INTEGER zero{0};
+    KeDelayExecutionThread(kKernelMode, FALSE, &zero);
+    trace("root:after");
+    wait_all({a});
+}
+
+// ---- Scenario: a timeout ends exactly at its virtual deadline.
+void XBOXAPI timeout_root(PVOID) {
+    HANDLE never = nullptr;
+    CHECK(NtCreateEvent(&never, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
+    LARGE_INTEGER five_ms = relative_ms(5);
+    const NTSTATUS status = NtWaitForSingleObject(never, FALSE, &five_ms);
+    trace("status " + std::to_string(status) + " at " + std::to_string(detail::state().clock->now_ns()) + " ns");
+    NtClose(never);
+}
+
+// ---- Scenario: a timer and its DPC expire when the clock moves, on the thread that moves it, at DISPATCH_LEVEL.
+uint32_t g_dpc_thread = 0;
+KIRQL g_dpc_irql = 0;
+
+void XBOXAPI note_dpc(KDPC*, PVOID, PVOID, PVOID) {
+    g_dpc_thread = detail::current_thread().unique_id;
+    g_dpc_irql = detail::current_thread().kpcr[kpcr_off::Irql];
+}
+
+void XBOXAPI timer_root(PVOID) {
+    KTIMER timer;
+    KDPC dpc;
+    KeInitializeTimerEx(&timer, NotificationTimer);
+    KeInitializeDpc(&dpc, &note_dpc, nullptr);
+    KeSetTimer(&timer, relative_ms(4), &dpc);
+    const NTSTATUS status = KeWaitForSingleObject(&timer, 0, kKernelMode, FALSE, nullptr);
+    trace("timer " + std::to_string(status) + " at " + std::to_string(virtual_ms()) + " ms, DPC on thread " +
+          std::to_string(g_dpc_thread) + " at IRQL " + std::to_string(g_dpc_irql) + ", root is thread " +
+          std::to_string(detail::current_thread().unique_id));
+}
+
+// ---- Scenario: I/O completes inside the call and its APC goes to the issuing thread (spec M4b-D7).
+int g_apc_runs = 0;
+uint32_t g_apc_thread = 0;
+
+void XBOXAPI note_apc(PVOID, IO_STATUS_BLOCK*, ULONG) {
+    ++g_apc_runs;
+    g_apc_thread = detail::current_thread().unique_id;
+}
+
+void XBOXAPI io_root(PVOID) {
+    XPath p("\\Device\\Harddisk0\\Partition1\\io.txt");
+    HANDLE h = nullptr;
+    IO_STATUS_BLOCK iosb{};
+    CHECK(NtCreateFile(&h, GENERIC_READ, p.get(), &iosb, nullptr, 0, 0, FILE_OPEN, 0) == STATUS_SUCCESS);
+    char buffer[4] = {};
+    LARGE_INTEGER zero{0};
+    const NTSTATUS read = NtReadFile(h, nullptr, &note_apc, nullptr, &iosb, buffer, 4, &zero);
+    trace("read " + std::to_string(read) + ", iosb " + std::to_string(iosb.Status));   // never STATUS_PENDING (0x103)
+    LARGE_INTEGER one_ms = relative_ms(1);
+    const NTSTATUS wait = KeDelayExecutionThread(kUserMode, TRUE, &one_ms);   // alertable: the APC is delivered
+    trace("wait " + std::to_string(wait) + ", APC ran " + std::to_string(g_apc_runs) + " time(s), on the issuer: " +
+          std::to_string(g_apc_thread == detail::current_thread().unique_id));
+    NtClose(h);
+}
+
+// ---- Scenario: an exiting thread's pool blocks are free before the next holder runs (pre-flight P1).
+uintptr_t g_exited_context = 0;
+
+void XBOXAPI note_context(PVOID) {
+    g_exited_context = uintptr_t(&detail::current_thread());   // its ThreadContext is a low-pool block
+}
+
+void XBOXAPI pool_reuse_root(PVOID) {
+    HANDLE a = start(&note_context);
+    NtWaitForSingleObject(a, FALSE, nullptr);   // A runs and exits; its exit readies the root, the next holder
+    // First fit: a fresh kernel has no earlier free block this large, so the lowest one that fits is the context A's
+    // exit freed, provided the frees came before the root ran. The handle keeps A's thread object (not its context).
+    void* block = ExAllocatePool(ULONG(sizeof(detail::ThreadContext)));
+    trace(uintptr_t(block) == g_exited_context ? "reused" : "not reused");
+    ExFreePool(block);
+    NtClose(a);
+}
+
+// ---- Scenario: a zero-length delay at DISPATCH_LEVEL is a poll, not a yield (pre-flight P5).
+void XBOXAPI dispatch_poll_root(PVOID) {
+    HANDLE a = start(&named, const_cast<char*>("A"));
+    const KIRQL old_irql = KeRaiseIrqlToDpcLevel();
+    LARGE_INTEGER zero{0};
+    KeDelayExecutionThread(kKernelMode, FALSE, &zero);
+    trace("root:at-dispatch");
+    KfLowerIrql(old_irql);
+    wait_all({a});
+}
+
+// ---- Scenario: a Sleep(0) poll sees a DPC that became due while it polled (pre-flight P5).
+volatile bool g_polled_dpc_ran = false;
+
+void XBOXAPI set_polled_flag(KDPC*, PVOID, PVOID, PVOID) {
+    g_polled_dpc_ran = true;
+}
+
+void XBOXAPI dpc_poll_root(PVOID) {
+    g_polled_dpc_ran = false;
+    KTIMER timer;
+    KDPC dpc;
+    KeInitializeTimerEx(&timer, NotificationTimer);
+    KeInitializeDpc(&dpc, &set_polled_flag, nullptr);
+    LARGE_INTEGER one_tick{-1};   // 100 ns from now
+    KeSetTimer(&timer, one_tick, &dpc);
+    int polls = 0;
+    while (!g_polled_dpc_ran && polls < 10) {
+        KeQueryInterruptTime();   // a guest read: the clock steps 1 us, past the due time
+        LARGE_INTEGER zero{0};
+        KeDelayExecutionThread(kKernelMode, FALSE, &zero);
+        ++polls;
+    }
+    trace("DPC after " + std::to_string(polls) + " poll(s)");
+    KeCancelTimer(&timer);
+}
+
+// ---- Scenario: a deadlock is reported, and an outside signal (the test's main thread) ends it.
+std::atomic<int> g_failures{0};
+std::string g_failure;
+
+void record_failure(const char* message) {
+    std::lock_guard<std::mutex> guard(g_trace_lock);
+    g_failure = message;
+    ++g_failures;
+}
+
+void XBOXAPI forever_waiter(PVOID) {
+    NtWaitForSingleObject(g_event, FALSE, nullptr);
+    trace("X:released");
+}
+
+void XBOXAPI deadlock_root(PVOID) {
+    wait_all({start(&forever_waiter)});   // X waits on an event no guest thread sets; the root waits on X
+    trace("root:done");
+}
+
+}  // namespace
+
+TEST_CASE("delays end in virtual-time order and equal deadlines wake in id order, the same on 50 runs (spec M4b-D5)") {
+    // By hand: everyone traces at 0 in creation order, then the clock jumps from deadline to deadline: B at 2, A at
+    // 3, B at 4, C at 5, A at 6 (B's last delay also ends at 6: B is readied after A and ends without tracing), C at 10.
+    const std::vector<std::string> expected = {"A@0", "B@0", "C@0", "B@2", "A@3", "B@4", "C@5", "A@6", "C@10"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&sleepers_root) == expected);
+    }
+}
+
+TEST_CASE("the next holder is the ready thread with the highest priority, whatever order they became ready in") {
+    const std::vector<std::string> expected = {"H", "M", "L"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&priorities_root) == expected);
+    }
+}
+
+TEST_CASE("readying a higher-priority thread hands it the token at once (amendment A6)") {
+    const std::vector<std::string> expected = {"root:set", "W:woke", "root:after"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&preemption_root) == expected);
+    }
+}
+
+TEST_CASE("one signal readies its waiters in kernel-thread-id order, and an equal priority does not preempt") {
+    const std::vector<std::string> expected = {"root:set", "root:after", "W1", "W2", "W3"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&id_order_root) == expected);
+    }
+}
+
+TEST_CASE("a thread that suspends itself gives up the token until NtResumeThread readies it") {
+    const std::vector<std::string> expected = {"S:suspend", "root:resume", "root:after", "S:resumed"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&suspend_root) == expected);
+    }
+}
+
+TEST_CASE("a zero-length delay yields to an equal-priority ready thread (amendment A13)") {
+    const std::vector<std::string> expected = {"root:before", "A", "root:after"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&yield_root) == expected);
+    }
+}
+
+TEST_CASE("an exiting thread frees its pool blocks before the next holder runs (pre-flight P1)") {
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&pool_reuse_root) == std::vector<std::string>{"reused"});
+    }
+}
+
+TEST_CASE("a zero-length delay at DISPATCH_LEVEL does not yield (pre-flight P5)") {
+    // Without the IRQL rule A would run inside the delay, while the root holds the dispatch lock.
+    const std::vector<std::string> expected = {"root:at-dispatch", "A"};
+    for (int run = 0; run < 50; ++run) {
+        INFO("run ", run);
+        REQUIRE(run_scenario(&dispatch_poll_root) == expected);
+    }
+}
+
+TEST_CASE("a Sleep(0) poll runs the timers that are due before it yields (pre-flight P5)") {
+    CHECK(run_scenario(&dpc_poll_root) == std::vector<std::string>{"DPC after 1 poll(s)"});
+}
+
+TEST_CASE("a wait times out exactly at its virtual deadline, with no host wait") {
+    const uint64_t start = xplat_monotonic_ns();
+    // STATUS_TIMEOUT is 0x102 = 258. Nothing read the clock through a guest read, so it is exactly 5 ms.
+    CHECK(run_scenario(&timeout_root) == std::vector<std::string>{"status 258 at 5000000 ns"});
+    CHECK(xplat_monotonic_ns() - start < 2'000'000'000ull);   // virtual milliseconds, not host ones (generous bound)
+}
+
+TEST_CASE("an expired timer's DPC runs on the thread that moves the clock, at DISPATCH_LEVEL (spec M4b-D5)") {
+    // The root is the only guest thread, so it moves the clock to the timer's due time and runs the DPC itself.
+    const std::vector<std::string> trace_lines = run_scenario(&timer_root);
+    REQUIRE(trace_lines.size() == 1);
+    // STATUS_WAIT_0 = 0; DISPATCH_LEVEL = 2; the root is the first guest thread of the kernel, id 4.
+    CHECK(trace_lines[0] == "timer 0 at 4 ms, DPC on thread 4 at IRQL 2, root is thread 4");
+}
+
+TEST_CASE("I/O completes inside the call and its APC is delivered to the issuing thread (spec M4b-D7)") {
+    g_apc_runs = 0;
+    std::vector<std::string> lines;
+    {
+        std::lock_guard<std::mutex> guard(g_trace_lock);
+        g_trace.clear();
+    }
+    // Its own fixture rather than run_scenario's: the file must be in the fixture's userdata before the thread opens it.
+    KernelFixture f({}, /*deterministic=*/true);
+    write_host_file(f.root / "userdata" / "hdd" / "io.txt", "data");
+    HANDLE h = start(&io_root);
+    LARGE_INTEGER ten_seconds = relative_ms(10'000);
+    REQUIRE(NtWaitForSingleObject(h, FALSE, &ten_seconds) == STATUS_WAIT_0);
+    NtClose(h);
+    {
+        std::lock_guard<std::mutex> guard(g_trace_lock);
+        lines = g_trace;
+    }
+    // STATUS_SUCCESS = 0; STATUS_USER_APC = 0xC0 = 192.
+    CHECK(lines == std::vector<std::string>{"read 0, iosb 0", "wait 192, APC ran 1 time(s), on the issuer: 1"});
+}
+
+TEST_CASE("a deadlock is reported with every thread's state, and an outside signal ends it (amendment A11)") {
+    g_failures = 0;
+    {
+        std::lock_guard<std::mutex> guard(g_trace_lock);
+        g_trace.clear();
+        g_failure.clear();
+    }
+    KernelFixture f(HostHooks{nullptr, &capture_log, &record_failure}, /*deterministic=*/true);
+    REQUIRE(NtCreateEvent(&g_event, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
+    // Pre-flight P16: whatever fails below, the event is set before ~Kernel waits for the parked guest threads, so a
+    // failure fails the test instead of hanging the binary. Only CHECKs come before the release.
+    struct ReleaseOnExit {
+        ~ReleaseOnExit() {
+            if (g_event) NtSetEvent(g_event, nullptr);
+        }
+    } release_on_exit;
+    HANDLE root = start(&deadlock_root);
+    for (int i = 0; i < 500 && g_failures == 0; ++i) xplat_sleep_ns(10'000'000);   // up to 5 s of host time
+    CHECK(g_failures == 1);
+    {
+        std::lock_guard<std::mutex> guard(g_trace_lock);
+        CHECK(g_failure.rfind("lockstep: deadlock", 0) == 0);
+        CHECK(g_failure.find("thread 4 blocked (no deadline)") != std::string::npos);   // the root
+        CHECK(g_failure.find("thread 8 blocked (no deadline)") != std::string::npos);   // X
+    }
+    const std::optional<LockstepProgress> idle = f.kernel->lockstep_progress();
+    CHECK(idle.has_value());
+    if (idle) CHECK_FALSE(idle->has_holder);
+    NtSetEvent(g_event, nullptr);   // the main thread is outside the token; X takes the idle token
+    LARGE_INTEGER ten_seconds = relative_ms(10'000);
+    CHECK(NtWaitForSingleObject(root, FALSE, &ten_seconds) == STATUS_WAIT_0);
+    NtClose(root);
+    NtClose(g_event);
+    g_event = nullptr;
+    std::lock_guard<std::mutex> guard(g_trace_lock);
+    CHECK(g_trace == std::vector<std::string>{"X:released", "root:done"});
+}
+
+TEST_CASE("only the token holder's clock reads step the clock; progress counts hand-offs (amendments A5, A2)") {
+    KernelFixture f({}, /*deterministic=*/true);
+    HANDLE h = start(&named, const_cast<char*>("only"));
+    LARGE_INTEGER ten_seconds = relative_ms(10'000);
+    REQUIRE(NtWaitForSingleObject(h, FALSE, &ten_seconds) == STATUS_WAIT_0);
+    NtClose(h);
+    // Every guest thread has ended: the main thread reads, and the clock does not move.
+    const uint64_t a = KeQueryInterruptTime();
+    const uint64_t b = KeQueryInterruptTime();
+    CHECK(a == b);
+    const std::optional<LockstepProgress> p = f.kernel->lockstep_progress();
+    REQUIRE(p.has_value());
+    CHECK(p->progress >= 1);   // at least the hand-off to the thread
+    CHECK_FALSE(p->has_holder);
+}
+
+TEST_CASE("in normal mode there is no run token") {
+    KernelFixture f;
+    CHECK(detail::state().token == nullptr);
+    CHECK_FALSE(f.kernel->lockstep_progress().has_value());
+}

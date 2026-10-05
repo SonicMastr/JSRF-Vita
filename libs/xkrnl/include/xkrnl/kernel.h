@@ -28,6 +28,10 @@ struct HostHooks {
     void (*install_kpcr)(void* kpcr) = nullptr;
     // Receives every kernel log line, without a trailing newline. Null drops them.
     void (*log)(LogLevel level, const char* message) = nullptr;
+    // Deterministic mode: no guest thread can run and nothing is scheduled (spec M4b-D5, amendment A11). `message` is
+    // the logged `lockstep: deadlock ...` line. jsrf.exe ends the process with exit code 4. Null (tests): the run
+    // token goes idle, and the next thread that becomes ready takes it.
+    void (*lockstep_failed)(const char* message) = nullptr;
 };
 
 // A read-only view of bytes owned by someone else. This library is C++17, which has no std::span, so this is the
@@ -104,6 +108,15 @@ struct Implementation {
 // ordinal order within a group.
 const std::vector<Implementation>& implementations();
 
+// The run token's progress, for the host's watchdog (spec M4b-D10, amendment A2).
+struct LockstepProgress {
+    uint64_t progress = 0;   // grows at every hand-off and every clock move
+    bool has_holder = false;
+    bool pacing = false;
+    uint32_t holder_id = 0;
+    uint64_t holder_host_thread = 0;   // xplat_thread_current_id() of the holder
+};
+
 class Kernel {
 public:
     Kernel(Config config, HostHooks hooks);
@@ -146,12 +159,15 @@ public:
     // in normal mode. The render loop counts --run-for with it (plan ruling R10).
     std::optional<uint64_t> virtual_time_ns() const;
 
+    // Deterministic mode: the run token's progress for the host's watchdog (spec M4b-D10); nullopt in normal mode.
+    std::optional<LockstepProgress> lockstep_progress() const;
+
 private:
     std::unique_ptr<detail::KernelState> state_;
 };
 
 // For the QPC replacement (xapi, spec M4b-D4): in deterministic mode, a guest-visible read of the current kernel's
-// virtual clock in nanoseconds (Task 5: only the token holder's reads move the clock 1 us on, amendment A5); nullopt
+// virtual clock in nanoseconds (only the token holder's reads move the clock 1 us on, amendment A5); nullopt
 // in normal mode or with no current kernel.
 std::optional<uint64_t> read_virtual_clock_ns();
 // The current kernel's virtual clock without moving it (host code that must not step it); nullopt like above.
