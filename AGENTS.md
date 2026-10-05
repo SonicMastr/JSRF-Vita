@@ -59,9 +59,9 @@ Both tools work in this repository from the same instructions and follow the sam
   - Codex reads `AGENTS.md` directly.
   - Claude Code reads `CLAUDE.md`, which only imports this file (`@AGENTS.md`).
   - Put every project rule here, never in `CLAUDE.md` or in a tool's own config.
-- **Agent definitions.** Subagent-driven work uses two agents, defined once for each tool:
-  - `sdd-implementer` implements one task of a plan: test first, commits, a report file.
-  - `sdd-reviewer` reviews one task's diff or one fix round, read-only.
+- **Agent definitions.** Two agents are defined once for each tool:
+  - `sdd-reviewer` reviews a diff, read-only. It does the final whole-branch review of every milestone.
+  - `sdd-implementer` implements one task of a plan: test first, commits, a report file. It is kept for subagent-driven work, which is no longer the default (see "How work is organised").
 
   Claude Code's are `.claude/agents/*.md`, with model and effort in the frontmatter. Codex's are `.codex/agents/*.toml`, with reasoning effort and instructions. Change both together; each file names its twin.
 - **What is committed.** Only those two `agents/` folders. Everything else under `.claude/` and `.codex/` (settings, permissions, session state) is per user and ignored, as is `.superpowers/`.
@@ -73,10 +73,11 @@ Both tools work in this repository from the same instructions and follow the sam
 - **How work is organised.**
   1. A design is written as a spec in `docs/superpowers/specs/`.
   2. The spec gets an implementation plan in `docs/superpowers/plans/`.
-  3. The plan is executed subagent-driven: a controller session dispatches `sdd-implementer` for each task and `sdd-reviewer` after each one, runs fix rounds, and ends with a whole-branch review. This is the superpowers `subagent-driven-development` skill; the superpowers plugin exists for both tools.
-  4. The controller keeps its ledger in `.superpowers/sdd/<plan-name>/progress.md`, which is local.
+  3. The plan is executed inline by the main session (since M4b Task 8; the user asked for speed). It works task by task: test first, implement, run the tests that matter, commit. There are no per-task implementer or reviewer subagents and no per-task fix rounds, so review your own diff honestly before each commit. While working, run targeted tests; run the full suite (both presets, real-game integration tests included) once before the milestone's pull request.
+  4. Every milestone still ends with one whole-branch review by `sdd-reviewer` on the strongest model at the highest effort, before the pull request. Fix what it finds in one round, then merge. It may run in the background while the next milestone's spec is drafted.
+  5. Decisions made while executing (rulings) go into a local ledger, `.superpowers/sdd/<plan-name>/progress.md`.
 
-  Anything another session or the other tool must know goes into the spec, the plan or `docs/superpowers/notes/`, never only into the ledger or a tool's private memory. So far implementers run on a mid-tier model at high effort and reviewers on the strongest model at the highest effort.
+  Anything another session or the other tool must know goes into the spec, the plan or `docs/superpowers/notes/`, never only into the ledger or a tool's private memory. M2 through M4b Task 7b ran subagent-driven (the superpowers `subagent-driven-development` skill, with mid-tier implementers and strongest-model reviewers). The per-task reviews caught real defects, which is why the final review stays.
 
 ## Building and testing
 
