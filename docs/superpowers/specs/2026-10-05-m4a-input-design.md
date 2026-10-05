@@ -1,7 +1,7 @@
 # M4a: Input — Design
 
 - **Date:** 2026-10-05
-- **Status:** Implemented (plan `docs/superpowers/plans/2026-10-05-m4a-input.md`; hand check `docs/superpowers/notes/2026-10-05-m4a-hand-check.md`).
+- **Status:** Implemented. Criterion 3: the keyboard path from the logos into the GG's Garage is verified with injected key presses (`scripts/live_keys_check.ps1`); a human visual and gamepad check is pending (`docs/superpowers/notes/2026-10-05-m4a-hand-check.md`). Plan: `docs/superpowers/plans/2026-10-05-m4a-input.md`.
 - **Parent spec:** `docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md` (umbrella), milestone M4 "Input, saves, replay" (§11). M4 is split in two (M4-D1):
   - **M4a** (this spec): real input reaches the game, so the menus can be navigated and a stage entered, live or from a script;
   - **M4b** (a later spec): lockstep replay (deterministic guest allocation, virtual time, deterministic async I/O, per-tick state hashes) and the save round trip.
