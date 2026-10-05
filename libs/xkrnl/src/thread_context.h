@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "low_pool.h"
+#include "run_token.h"
+#include "stack_switch.h"
 #include "xkrnl/kernel.h"
 #include "xkrnl/kpcr.h"
 #include "xkrnl/xbox_types.h"
@@ -72,6 +74,13 @@ struct ThreadContext {
     LONG base_priority = 0;
     bool priority_pending = false;
     ULONG disable_boost = 0;   // KeSetDisableBoostThread; the host has no equivalent, so it is only remembered
+    // Deterministic mode (spec M4b-D5): this thread's place with the run token. Guarded by the dispatcher lock.
+    TokenSlot token;
+    // Deterministic mode (spec M4b-D13): the thread's guest and host stacks in the arena. Only the thread itself
+    // touches it.
+    ThreadStacks stacks;
+    uint32_t stack_bytes = kMinStack;   // the guest stack the thread asked for (at least kMinStack)
+    bool exit_hands_on_token = false;   // begin_thread_exit's result, carried off the stack block (spec M4b-D13)
 };
 // The "16-byte aligned" claim on ThreadContext::kpcr relies on it being the first member.
 static_assert(offsetof(ThreadContext, kpcr) == 0, "kpcr must be the first member of ThreadContext");
@@ -99,6 +108,12 @@ ThreadContext& current_thread();
 // counts the thread as exited. The host thread must end right after (return from its thread function, or
 // xplat_thread_exit).
 void finish_guest_thread(ThreadContext& t, NTSTATUS exit_status);
+// finish_guest_thread in two halves (spec M4b-D13): begin_thread_exit logs, signals the thread object and chooses the
+// next token holder (running due DPCs on this thread), and says whether the token is to be handed on;
+// complete_thread_exit frees the thread's memory and hands the token on. A thread on a stack block runs the first half
+// on the block and the second after leaving it.
+bool begin_thread_exit(ThreadContext& t, NTSTATUS exit_status);
+void complete_thread_exit(ThreadContext& t, bool hands_on_token);
 
 // Creates and destroys thread contexts. Thread-safe.
 class ThreadManager {

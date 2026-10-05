@@ -48,31 +48,6 @@ fs::path write_hotplug_script() {
     return path;
 }
 
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
-// Spec M4a §1 criterion 1's marker (survey §2 and its 2026-10-04 correction). The plain opens of Stg00_* and
-// mssn0101.* happen at about 4-5 s of every boot (the D: to Z: cache copy), so they prove nothing. A real New Game load
-// opens the g_park BGM and then reads the two files back from the cache partition. Compared in lower case: the log keeps
-// the case the game used, which the check does not depend on.
-constexpr const char* kStageBgmOpen = "\\media\\z_adx\\bgm\\g_park.adx";
-constexpr const char* kStageReads[] = {"\\partition5\\media\\mission\\mssn0101.bin",
-                                       "\\partition5\\media\\stage\\stg00_.bin"};   // in this order
-
-// A successful open (an NtCreateFile or NtOpenFile line ending in status 0) of a path containing `marker`.
-bool opened(const std::string& text, const char* marker) {
-    if (text.rfind("NtCreateFile \"", 0) != 0 && text.rfind("NtOpenFile \"", 0) != 0) return false;
-    if (text.size() < 10 || text.compare(text.size() - 10, 10, "0x00000000") != 0) return false;
-    return lower(text).find(marker) != std::string::npos;
-}
-
-// The kernel's `NtReadFile "<path>": first read of ...` line for a path containing `marker`.
-bool read_of(const std::string& text, const char* marker) {
-    return text.rfind("NtReadFile \"", 0) == 0 && lower(text).find(marker) != std::string::npos;
-}
-
 struct Boot {
     DWORD code = 0;
     fs::path log;
@@ -110,37 +85,8 @@ bool check_stage_boot(const Boot& b, const std::string& source_line) {
     CHECK_RUN(b.log_text.find("input: port 0 connected") != std::string::npos,
               "no `input: port 0 connected` line in the log");
     // The stage marker: the g_park BGM open, then the two cache-partition reads, each after the one before it.
-    size_t next = 0;   // index in b.lines from which the next marker line is searched
-    {
-        size_t found = b.lines.size();
-        for (size_t i = next; i < b.lines.size(); ++i) {
-            if (opened(b.lines[i].text, kStageBgmOpen)) {
-                found = i;
-                break;
-            }
-        }
-        CHECK_RUN(found < b.lines.size(), "no successful open of a path containing ", std::string(kStageBgmOpen),
-                  ": New Game was not started");
-        if (found < b.lines.size()) {
-            MESSAGE(std::string(kStageBgmOpen), " opened at ", b.lines[found].ms, " ms: ", b.lines[found].text);
-            next = found + 1;
-        }
-    }
-    for (const char* marker : kStageReads) {
-        size_t found = b.lines.size();
-        for (size_t i = next; i < b.lines.size(); ++i) {
-            if (read_of(b.lines[i].text, marker)) {
-                found = i;
-                break;
-            }
-        }
-        CHECK_RUN(found < b.lines.size(), "no read of a path containing ", std::string(marker),
-                  " after the previous stage marker line: the stage was not entered");
-        if (found < b.lines.size()) {
-            MESSAGE(std::string(marker), " first read at ", b.lines[found].ms, " ms: ", b.lines[found].text);
-            next = found + 1;
-        }
-    }
+    std::string why;
+    CHECK_RUN(stage_entered(b.lines, why), why);
     uint64_t title_ms = 0;
     for (const LogLine& l : b.lines) {
         const std::string path = title_open(l.text);
@@ -151,21 +97,13 @@ bool check_stage_boot(const Boot& b, const std::string& source_line) {
     }
     CHECK_RUN(title_ms != 0, "no Title*.dat open in the log");
     bool ended_by_run_for = false;
-    int pacing_lines = 0;
     for (const LogLine& l : b.lines) {
         CHECK_RUN(l.text.rfind("TRAP ", 0) != 0, "the game trapped: ", l.text);
         CHECK_RUN(l.text.find("CRASH") == std::string::npos, "the host reported a crash: ", l.text);
         if (l.text == "run-for elapsed") ended_by_run_for = true;
-        unsigned long long n = 0;
-        double fps = 0, drift = 0;
-        // The host's own format string; sscanf_s needs no size arguments for numbers, and keeps /W4 quiet.
-        if (sscanf_s(l.text.c_str(), "frame %llu: %lf fps, game QPC drift %lf%%", &n, &fps, &drift) != 3) continue;
-        if (title_ms == 0 || l.ms <= title_ms) continue;
-        ++pacing_lines;
-        // Spec: 59.94 +/- 5%, which is 56.94 to 62.94. (doctest's Approx would add its scale of 1 to the bound.)
-        CHECK_RUN(std::abs(fps - 59.94) <= 0.05 * 59.94, "pacing ", fps, " fps is outside 59.94 +/- 5%: ", l.text);
-        CHECK_RUN(std::abs(drift) <= 1.0, "game QPC drift ", drift, "% is beyond 1%: ", l.text);
     }
+    // Plan ruling R12 (integration_helpers.h): the pacing lines after the first Title*.dat open.
+    const int pacing_lines = check_title_pacing(b.lines, title_ms, run_ok);
     CHECK_RUN(ended_by_run_for, "no `run-for elapsed` line: the run did not end by --run-for");
     CHECK_RUN(pacing_lines > 0, "no pacing line after the title open");
     MESSAGE("title at ", title_ms, " ms, ", pacing_lines, " pacing lines after it");

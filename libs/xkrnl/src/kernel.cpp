@@ -9,6 +9,7 @@
 
 #include "io_file.h"
 #include "kernel_state.h"
+#include "state_storage.h"
 #include "xkrnl/kernel.h"
 
 namespace xkrnl {
@@ -20,6 +21,18 @@ std::atomic<uint64_t> g_next_generation{1};
 
 // Room for the fake KPCRs, kernel objects, data exports and ExAllocatePool blocks of one game (spec M2 §4.4).
 constexpr size_t kLowPoolCapacity = size_t(32) << 20;
+
+// The low pool is the arena's first 32 MB, committed read/write/execute up front as before (plan ruling R1; spec M2
+// §4.4: the Xbox CPU has no no-execute bit and ExAllocatePool memory comes from here).
+uint8_t* carve_low_pool(GuestArena& arena) {
+    const int rwx = XPLAT_VM_READ | XPLAT_VM_WRITE | XPLAT_VM_EXEC;
+    if (!arena.reserve_at(arena.base(), kLowPoolCapacity, ArenaKind::Pool, rwx) ||
+        !arena.commit(arena.base(), kLowPoolCapacity, rwx, ArenaKind::Pool)) {
+        std::fprintf(stderr, "xkrnl: cannot place the %zu-byte kernel pool in the guest arena\n", kLowPoolCapacity);
+        std::abort();
+    }
+    return reinterpret_cast<uint8_t*>(arena.base());
+}
 
 }  // namespace
 
@@ -95,12 +108,15 @@ bool ExitSignal::wait_for(uint64_t timeout_ns, ExitReason& reason) {
     return requested;
 }
 
-KernelState::KernelState(Config c, HostHooks h)
-    : generation(g_next_generation.fetch_add(1)),
+KernelState::KernelState(Config c, HostHooks h, bool fixed_slot)
+    : in_fixed_slot(fixed_slot),
+      generation(g_next_generation.fetch_add(1)),
       boot_ns(xplat_monotonic_ns()),
       config(std::move(c)),
       hooks(h),
-      pool(kLowPoolCapacity),
+      arena_range(config.arena),
+      arena(arena_range.base(), arena_range.size()),
+      pool(carve_low_pool(arena), kLowPoolCapacity),
       ob(pool),
       data(pool, ob),
       ns(config),
@@ -109,6 +125,16 @@ KernelState::KernelState(Config c, HostHooks h)
     // Object types whose bodies hold host-side C++ objects need a destroy procedure to run their destructors.
     ob.file_type.destroy = &destroy_file_object;
     ob.symbolic_link_type.destroy = &destroy_link_object;
+    if (config.deterministic) {
+        clock = std::make_unique<VirtualClock>(static_cast<volatile uint32_t*>(data.get(data_ordinal::KeTickCount)));
+        token = std::make_unique<RunToken>(*this, config.paced);
+        dispatcher.attach_token(token.get());
+    }
+}
+
+KernelState::~KernelState() {
+    // `token` is destroyed before `dispatcher` (members go in reverse order): leave no dangling pointer behind.
+    dispatcher.attach_token(nullptr);
 }
 
 KernelState& state() {
@@ -146,15 +172,42 @@ void warn_once(const char* function, uint32_t value, const char* what) {
 
 namespace {
 
+// Calls the XBE entry point, on the guest stack when the thread has a stack block (spec M4b-D13).
+void run_entry_point(ThreadContext& t) {
+    if (on_thread_stacks()) {
+        call_guest(reinterpret_cast<const void*>(t.host_entry), nullptr, 0);
+    } else {
+        t.host_entry();
+    }
+}
+
+void run_entry_point_then_begin_exit(ThreadContext& t) {
+    run_entry_point(t);
+    log(LogLevel::Info, "XBE entry point returned");
+    t.exit_hands_on_token = begin_thread_exit(t, 0);
+}
+
 // Host thread function of the entry thread: run the XBE entry, then count the thread as exited. The XBE entry
 // creates the main game thread and returns (spec §4), so the guest normally keeps running after this.
 int entry_thread_main(void* arg) {
     auto* t = static_cast<ThreadContext*>(arg);
     bind_current_thread(*t);
+    record_current_stack(t->owner->stack_ranges, t->unique_id);   // spec M4b-D12
+    if (KernelState& k = *t->owner; k.token) {   // spec M4b-D5: run only while holding the token
+        k.dispatcher.lock();
+        k.token->wait_for_turn_locked(*t);
+        k.dispatcher.unlock();
+    }
     log(LogLevel::Info, "calling XBE entry point 0x%08X", unsigned(reinterpret_cast<uintptr_t>(t->host_entry)));
-    t->host_entry();
-    log(LogLevel::Info, "XBE entry point returned");
-    finish_guest_thread(*t, 0);
+    if (t->owner->token && stack_switch_supported()) {
+        // Spec M4b-D13: the first half of the exit runs on the block, the second after leaving it.
+        run_on_thread_stacks(*t, t->stack_bytes, &run_entry_point_then_begin_exit);
+        complete_thread_exit(*t, t->exit_hands_on_token);
+    } else {
+        run_entry_point(*t);
+        log(LogLevel::Info, "XBE entry point returned");
+        finish_guest_thread(*t, 0);
+    }
     return 0;
 }
 
@@ -171,7 +224,7 @@ const char* describe(ExitReason reason) {
 }
 
 Kernel::Kernel(Config config, HostHooks hooks)
-    : state_(std::make_unique<detail::KernelState>(std::move(config), hooks)) {}
+    : state_(detail::create_state(std::move(config), hooks)) {}
 
 Kernel::~Kernel() {
     // Guest threads use the kernel's state until their last instruction in it (ExitSignal::guest_thread_exited), so
@@ -199,11 +252,22 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
     detail::init_tls_like_xapi(*t, k.config.tls);
     t->host_entry = entry;
     t->started = true;   // no start gate; set before the thread exists, so no lock is needed
+    if (k.token) {
+        // Spec M4b-D5: the entry thread joins before its host thread exists. The token is idle, so it holds it at once.
+        k.dispatcher.lock();
+        k.token->add_locked(*t, /*suspended=*/false);
+        k.dispatcher.unlock();
+    }
     k.exit.guest_thread_starting();
-    xplat_thread* host_thread =
-        xplat_thread_create(&detail::entry_thread_main, t, std::max(stack_size, detail::kMinStack), "xbe entry");
+    t->stack_bytes = std::max(stack_size, detail::kMinStack);
+    xplat_thread* host_thread = xplat_thread_create(&detail::entry_thread_main, t, t->stack_bytes, "xbe entry");
     if (!host_thread) {
         k.exit.guest_thread_start_failed();
+        if (k.token) {
+            k.dispatcher.lock();
+            k.token->forget_locked(*t);
+            k.dispatcher.unlock();
+        }
         k.threads.destroy(t);
         err = "cannot create the entry thread";
         return false;
@@ -215,12 +279,49 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
 }
 
 void Kernel::start_services() {
+    // Deterministic mode starts neither thread: the virtual clock writes KeTickCount when it moves, and timers expire
+    // and DPCs run on the thread that moves the clock (spec M4b-D4, D5).
+    if (state_->clock) return;
     state_->ticks.start(*state_);
     state_->timers.start();
 }
 
+std::optional<uint64_t> Kernel::virtual_time_ns() const {
+    if (!state_->clock) return std::nullopt;
+    return state_->clock->now_ns();
+}
+
+std::optional<LockstepProgress> Kernel::lockstep_progress() const {
+    if (!state_->token) return std::nullopt;
+    const detail::TokenProgress p = state_->token->progress();
+    return LockstepProgress{p.progress, p.has_holder, p.pacing, p.holder_id, p.holder_host_thread};
+}
+
+std::optional<uint64_t> read_virtual_clock_ns() {
+    detail::KernelState* k = detail::state_or_null();
+    if (!k || !k->clock) return std::nullopt;
+    return detail::read_virtual_ns(*k);
+}
+
+std::optional<uint64_t> virtual_clock_now_ns() {
+    detail::KernelState* k = detail::state_or_null();
+    if (!k || !k->clock) return std::nullopt;
+    return k->clock->now_ns();
+}
+
 void* Kernel::data_export(uint32_t ordinal) {
     return state_->data.get(ordinal);
+}
+
+std::vector<MemoryRun> Kernel::committed_virtual_memory() const {
+    std::vector<MemoryRun> runs;
+    for (const detail::ArenaRun& r : state_->arena.committed_runs(detail::ArenaKind::Virtual))
+        runs.push_back({uint32_t(r.base), uint32_t(r.size)});   // the arena is below 2 GB
+    return runs;
+}
+
+std::vector<StackRange> Kernel::guest_stack_ranges() const {
+    return state_->stack_ranges.snapshot();
 }
 
 ExitReason Kernel::wait_for_exit() {
@@ -231,6 +332,22 @@ std::optional<ExitReason> Kernel::wait_for_exit_for(uint64_t timeout_ns) {
     ExitReason reason;
     if (!state_->exit.wait_for(timeout_ns, reason)) return std::nullopt;
     return reason;
+}
+
+bool stack_switch_supported() {
+    return detail::stack_switch_supported();
+}
+
+bool write_guest_entry_stub(uint8_t* code, const void* target) {
+    return detail::write_guest_entry_stub(code, target);
+}
+
+bool on_guest_thread_stacks() {
+    return detail::on_thread_stacks();
+}
+
+uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count) {
+    return detail::call_guest(fn, args, count);
 }
 
 }  // namespace xkrnl

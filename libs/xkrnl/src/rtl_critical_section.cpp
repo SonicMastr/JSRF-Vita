@@ -74,7 +74,9 @@ void XBOXAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION* CriticalSection) {
     CriticalSection->OwningThread = nullptr;
     if (atomic_decrement(&CriticalSection->LockCount) >= 0) {
         // Someone is waiting: wake exactly one (a synchronization event resets when it satisfies a wait).
-        detail::state().dispatcher.set_event(*reinterpret_cast<KEVENT*>(&CriticalSection->Synchronization));
+        detail::KernelState& k = detail::state();
+        k.dispatcher.set_event(*reinterpret_cast<KEVENT*>(&CriticalSection->Synchronization));
+        if (k.token) k.token->preempt_point(detail::current_thread_or_null());   // amendment A6
     }
 }
 

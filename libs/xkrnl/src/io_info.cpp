@@ -27,9 +27,9 @@ FileFacts facts_of(const FileObject& f) {
     FileFacts facts;
     xplat_path_info info{};
     if (xplat_stat(f.host_path.c_str(), &info)) {
-        facts.creation = xbox_time(info.create_ns);
-        facts.access = xbox_time(info.access_ns);
-        facts.write = xbox_time(info.modify_ns);
+        facts.creation = file_time(state(), info.create_ns);
+        facts.access = file_time(state(), info.access_ns);
+        facts.write = file_time(state(), info.modify_ns);
         facts.size = info.size;
     }
     if (f.file) {

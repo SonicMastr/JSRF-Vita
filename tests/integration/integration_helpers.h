@@ -1,10 +1,15 @@
 #pragma once
-// Helpers the integration tests share (test_boot.cpp, test_input.cpp): running jsrf.exe, reading its log, finding the
-// title-file open, and CHECK_RUN. Moved unchanged from test_boot.cpp for M4a (plan ruling R11).
+// Helpers the integration tests share (test_boot.cpp, test_input.cpp, test_lockstep.cpp): running jsrf.exe, reading its
+// log, finding the title-file open, the New Game stage marker and the pacing check, and CHECK_RUN. The first group was
+// moved unchanged from test_boot.cpp for M4a (plan ruling R11); the stage marker and the pacing check came from
+// test_input.cpp for M4b (plan Task 8).
 #include <doctest/doctest.h>
 #include <windows.h>
 
+#include <cctype>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -104,6 +109,84 @@ inline std::string title_open(const std::string& text) {
 inline bool is_title_file(const std::string& path) {
     const std::string name = path.substr(path.find_last_of('\\') + 1);
     return name.rfind("Title", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".dat") == 0;
+}
+
+inline std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// Spec M4a §1 criterion 1's marker (survey §2 and its 2026-10-04 correction). The plain opens of Stg00_* and
+// mssn0101.* happen at about 4-5 s of every boot (the D: to Z: cache copy), so they prove nothing. A real New Game load
+// opens the g_park BGM and then reads the two files back from the cache partition. Compared in lower case: the log keeps
+// the case the game used, which the check does not depend on.
+constexpr const char* kStageBgmOpen = "\\media\\z_adx\\bgm\\g_park.adx";
+constexpr const char* kStageReads[] = {"\\partition5\\media\\mission\\mssn0101.bin",
+                                       "\\partition5\\media\\stage\\stg00_.bin"};   // in this order
+
+// A successful open (an NtCreateFile or NtOpenFile line ending in status 0) of a path containing `marker`.
+inline bool opened(const std::string& text, const char* marker) {
+    if (text.rfind("NtCreateFile \"", 0) != 0 && text.rfind("NtOpenFile \"", 0) != 0) return false;
+    if (text.size() < 10 || text.compare(text.size() - 10, 10, "0x00000000") != 0) return false;
+    return lower(text).find(marker) != std::string::npos;
+}
+
+// The kernel's `NtReadFile "<path>": first read of ...` line for a path containing `marker`.
+inline bool read_of(const std::string& text, const char* marker) {
+    return text.rfind("NtReadFile \"", 0) == 0 && lower(text).find(marker) != std::string::npos;
+}
+
+// Spec M4a §1 criterion 1's stage marker (the g_park BGM open, then the two cache-partition reads, in this order): true
+// if the lines hold it; otherwise `why` says which part is missing.
+inline bool stage_entered(const std::vector<LogLine>& lines, std::string& why) {
+    size_t next = 0;
+    bool found = false;
+    for (size_t i = 0; i < lines.size() && !found; ++i) {
+        if (opened(lines[i].text, kStageBgmOpen)) {
+            found = true;
+            next = i + 1;
+        }
+    }
+    if (!found) {
+        why = std::string("no successful open of a path containing ") + kStageBgmOpen + ": New Game was not started";
+        return false;
+    }
+    for (const char* marker : kStageReads) {
+        found = false;
+        for (size_t i = next; i < lines.size() && !found; ++i) {
+            if (read_of(lines[i].text, marker)) {
+                found = true;
+                next = i + 1;
+            }
+        }
+        if (!found) {
+            why = std::string("no read of a path containing ") + marker + " after the previous stage marker line";
+            return false;
+        }
+    }
+    return true;
+}
+
+// The M3a/M3b pacing check (plan M4a ruling R12): every `frame <n>: <fps> fps, game QPC drift <d>%` line after
+// `title_ms` must read 59.94 fps +/- 5% and a drift within 1%. Returns the number of lines checked; each failing line is
+// reported through CHECK_MESSAGE and sets `ok` to false.
+inline int check_title_pacing(const std::vector<LogLine>& lines, uint64_t title_ms, bool& ok) {
+    int checked = 0;
+    for (const LogLine& l : lines) {
+        unsigned long long n = 0;
+        double fps = 0, drift = 0;
+        // The host's own format string; sscanf_s needs no size arguments for numbers, and keeps /W4 quiet.
+        if (sscanf_s(l.text.c_str(), "frame %llu: %lf fps, game QPC drift %lf%%", &n, &fps, &drift) != 3) continue;
+        if (title_ms == 0 || l.ms <= title_ms) continue;
+        ++checked;
+        // Spec: 59.94 +/- 5%, which is 56.94 to 62.94. (doctest's Approx would add its scale of 1 to the bound.)
+        const bool fps_ok = std::abs(fps - 59.94) <= 0.05 * 59.94;
+        const bool drift_ok = std::abs(drift) <= 1.0;
+        ok = ok && fps_ok && drift_ok;
+        CHECK_MESSAGE(fps_ok, "pacing ", fps, " fps is outside 59.94 +/- 5%: ", l.text);
+        CHECK_MESSAGE(drift_ok, "game QPC drift ", drift, "% is beyond 1%: ", l.text);
+    }
+    return checked;
 }
 
 }  // namespace integration

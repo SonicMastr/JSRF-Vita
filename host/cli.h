@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "lockstep/poke.h"
+
 namespace host {
 
 struct Options {
@@ -16,6 +18,13 @@ struct Options {
     std::string probe_dir;                // --probe-dir <folder>: an existing folder for frame_<n>.bmp; "" = none
     std::filesystem::path input_script;   // --input-script <file>: controllers from a script (spec M4a §4.2); "" = live
     std::filesystem::path record;         // --record <file>: write what the game reads as a script; "" = none
+    bool deterministic = false;   // --deterministic: virtual clock, run token, CRI glue (spec M4b-D3)
+    bool unpaced = false;         // --unpaced: virtual time as fast as the host can run it (needs --deterministic)
+    std::filesystem::path hash_log;       // --hash-log <file>: one hash line per presented frame (spec M4b §4.3)
+    std::filesystem::path hash_compare;   // --hash-compare <file>: stop with exit code 3 at the first difference
+    std::vector<lockstep::Poke> pokes;    // --poke <addr>=<dword>@<frame> (developer option, M4b-D11)
+    std::optional<uint64_t> dump_frame;   // --dump-frame <n> (developer option, M4b-D11)
+    std::filesystem::path dump_dir;       // --dump-dir <folder>, an existing folder outside the repository
 };
 
 extern const char* const kUsage;

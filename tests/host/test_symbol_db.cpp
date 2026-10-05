@@ -107,3 +107,15 @@ TEST_CASE("committed symbols/kernel_imports.csv agrees with the xkrnl export tab
         if (!k.name.empty()) CHECK(k.name == e->name);
     }
 }
+
+TEST_CASE("the symbols folder's game_patches.csv rows load with their bytes (spec M4b-D6)") {
+    host::symbols::SymbolDb db;
+    std::string err;
+    REQUIRE_MESSAGE(db.load(std::filesystem::path(JSRF_SOURCE_DIR) / "symbols", err), err);
+    REQUIRE(db.game_patches().size() == 4);
+    const host::symbols::GamePatchSym& lock = db.game_patches()[0];
+    CHECK(lock.address == 0x0013B0A0);
+    CHECK(lock.name == "cri_lock");
+    CHECK(lock.bytes == std::vector<uint8_t>{0xA1, 0xA0, 0xEF, 0x25, 0x00, 0x85, 0xC0, 0x75, 0x2A, 0x56, 0x6A, 0xFE});
+    CHECK(db.game_patches()[3].name == "vblank_counter_read");
+}

@@ -128,3 +128,15 @@ TEST_CASE("the render loop warns when one main-thread step takes longer than 100
                                                "render: execute took 150 ms at frame 1",
                                                "render: event pump took 101 ms at frame 2"});
 }
+
+TEST_CASE("with a deadline clock, --run-for counts that clock and not host time (plan ruling R10)") {
+    auto backend = rhi::create_null_backend();
+    rhi::FrameQueue queue(2);
+    Fake fake;
+    host::RenderLoopHooks h = fake.hooks();
+    uint64_t virtual_now = 0;
+    h.deadline_now_ns = [&virtual_now] { return virtual_now += 10'000'000; };   // 10 ms of virtual time per look
+    const host::LoopResult r = host::run_render_loop(*backend, queue, h, 50'000'000);
+    CHECK(r.end == host::LoopEnd::RunForElapsed);
+    CHECK(virtual_now == 50'000'000);   // the fifth look reached the deadline
+}

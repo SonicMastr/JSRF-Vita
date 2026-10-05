@@ -411,3 +411,78 @@ TEST_CASE("xplat_thread_exit ends a thread from inside nested calls") {
     CHECK_FALSE(g_after_exit);
     CHECK(g_thread_local_destroyed);   // the thread really ended (it is not stuck)
 }
+
+TEST_CASE("xplat_vm_reserve_fixed reserves exactly at the address or not at all (spec M4b-D2)") {
+    const size_t granularity = xplat_vm_granularity();
+    // Find a free spot: reserve anywhere, then give it back.
+    void* spot = xplat_vm_reserve(nullptr, 4 * granularity, 1);
+    REQUIRE(spot != nullptr);
+    REQUIRE(xplat_vm_release(spot));
+    void* fixed = xplat_vm_reserve_fixed(spot, 4 * granularity);
+    CHECK(fixed == spot);
+    CHECK(xplat_vm_reserve_fixed(spot, granularity) == nullptr);   // taken now
+    CHECK(xplat_vm_reserve_fixed(nullptr, granularity) == nullptr);
+    REQUIRE(xplat_vm_release(fixed));
+    // Not on the granularity: refused, not rounded down the way xplat_vm_reserve rounds. The range is free again
+    // here, so only the alignment rule can be what refuses it.
+    CHECK(xplat_vm_reserve_fixed(static_cast<uint8_t*>(spot) + 0x1000, granularity) == nullptr);
+}
+
+namespace {
+struct Spinner {
+    std::atomic<uint64_t> id{0};
+    std::atomic<uint64_t> turns{0};
+    std::atomic<bool> stop{false};
+};
+int spin(void* arg) {
+    auto* s = static_cast<Spinner*>(arg);
+    s->id = xplat_thread_current_id();
+    while (!s->stop) ++s->turns;
+    return 0;
+}
+}  // namespace
+
+TEST_CASE("xplat_thread_sample_pc reads another thread's instruction pointer and lets it run on (spec M4b-D10)") {
+    Spinner s;
+    xplat_thread* t = xplat_thread_create(&spin, &s, 0, "spinner");
+    REQUIRE(t != nullptr);
+    while (s.id == 0) xplat_yield();
+    uint64_t pc = 0;
+    CHECK(xplat_thread_sample_pc(s.id, &pc) == 1);
+    CHECK(pc != 0);
+    const uint64_t before = s.turns;
+    while (s.turns == before) xplat_yield();   // resumed: it keeps counting
+    s.stop = true;
+    xplat_thread_join(t);
+    CHECK(xplat_thread_sample_pc(0, &pc) == 0);   // no thread has id 0
+}
+
+// Spec M4b-D12: the range of the calling thread's host stack, for the lockstep hash's stack-pointer normalisation.
+TEST_CASE("xplat_thread_stack_range gives a range with the caller's stack in it") {
+    struct Seen {
+        int ok = 0;
+        uint32_t low = 0, high = 0, local = 0;
+    };
+    Seen seen;
+    xplat_thread* t = xplat_thread_create(
+        [](void* arg) -> int {
+            auto* s = static_cast<Seen*>(arg);
+            int local = 0;
+            s->ok = xplat_thread_stack_range(&s->low, &s->high);
+            s->local = uint32_t(reinterpret_cast<uintptr_t>(&local));
+            return 0;
+        },
+        &seen, 0x40000, "stack range");
+    REQUIRE(t != nullptr);
+    xplat_thread_join(t);
+    if (sizeof(void*) > 4) {
+        // A 64-bit process has stack addresses that do not fit the 32-bit answer; unsupported means 0 (and unchanged outputs).
+        CHECK(seen.ok == 0);
+        return;
+    }
+    REQUIRE(seen.ok == 1);
+    CHECK(seen.low < seen.high);
+    CHECK(seen.high - seen.low >= 0x40000);
+    CHECK(seen.local >= seen.low);
+    CHECK(seen.local < seen.high);
+}

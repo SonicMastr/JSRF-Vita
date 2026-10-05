@@ -41,10 +41,19 @@ struct KernelImport {
     std::string name;
 };
 
+// One row of game_patches.csv (hand-written, spec M4b-D6): a game-code site deterministic mode replaces with a JMP.
+// `bytes` are the original leading bytes (at least 5), checked before the JMP is written.
+struct GamePatchSym {
+    uint32_t address = 0;
+    std::string name;
+    std::vector<uint8_t> bytes;
+    std::string reason;
+};
+
 class SymbolDb {
 public:
-    // Loads functions.csv, xdk.csv, fs_accesses.csv and kernel_imports.csv from dir. (header_refs.csv and
-    // xdk_coverage.md are only used by the validator and humans.)
+    // Loads functions.csv, xdk.csv, fs_accesses.csv and kernel_imports.csv from dir, and game_patches.csv if it exists.
+    // (header_refs.csv and xdk_coverage.md are only used by the validator and humans.)
     bool load(const std::filesystem::path& dir, std::string& err);
     // Inserts a function, keeping functions() sorted by address.
     void add_function(FunctionSym f);
@@ -59,12 +68,14 @@ public:
     const std::vector<XdkSym>& xdk() const { return xdk_; }
     const std::vector<FsAccess>& fs_accesses() const { return fs_; }
     const std::vector<KernelImport>& kernel_imports() const { return kernel_; }
+    const std::vector<GamePatchSym>& game_patches() const { return game_patches_; }
 
 private:
     std::vector<FunctionSym> functions_;
     std::vector<XdkSym> xdk_;
     std::vector<FsAccess> fs_;
     std::vector<KernelImport> kernel_;
+    std::vector<GamePatchSym> game_patches_;
 };
 
 }  // namespace host::symbols

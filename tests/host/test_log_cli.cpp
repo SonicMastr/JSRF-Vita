@@ -248,3 +248,80 @@ TEST_CASE("parse_cli reads --input-script and --record") {
     }
     std::filesystem::remove(script);
 }
+
+TEST_CASE("parse_cli reads --deterministic and --unpaced, and --unpaced needs --deterministic (spec M4b-D3)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe", a3[] = "--deterministic", a4[] = "--unpaced";
+        char* argv[] = {a0, a1, a2, a3, a4};
+        auto o = host::parse_cli(5, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->deterministic);
+        CHECK(o->unpaced);
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK_FALSE(o->deterministic);
+        CHECK_FALSE(o->unpaced);
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe", a3[] = "--unpaced";
+        char* argv[] = {a0, a1, a2, a3};
+        CHECK_FALSE(host::parse_cli(4, argv, exe, err));
+        CHECK(err == "--unpaced needs --deterministic");
+    }
+}
+
+TEST_CASE("parse_cli reads the lockstep options and their rules (spec M4b-D11, amendment A8)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_cli_lockstep";
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "reference.txt") << "x";
+    const std::string log = (dir / "h.txt").string(), reference = (dir / "reference.txt").string(), folder = dir.string();
+    std::string err;
+    {
+        std::vector<std::string> args = {"jsrf", "--xbe", "default.xbe", "--deterministic", "--hash-log", log,
+                                         "--hash-compare", reference, "--poke", "0x0022E58C=0x12345678@3000",
+                                         "--dump-frame", "3000", "--dump-dir", folder};
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        auto o = host::parse_cli(int(argv.size()), argv.data(), exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->hash_log == log);
+        CHECK(o->hash_compare == reference);
+        REQUIRE(o->pokes.size() == 1);
+        CHECK(o->pokes[0].frame == 3000);
+        CHECK(o->dump_frame == std::optional<uint64_t>(3000));
+        CHECK(o->dump_dir == folder);
+    }
+    const auto refused = [&](std::vector<std::string> args, const std::string& message) {
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        CHECK_FALSE(host::parse_cli(int(argv.size()), argv.data(), exe, err));
+        CHECK(err == message);
+    };
+    refused({"jsrf", "--xbe", "d.xbe", "--poke", "0x0022E58C=0x1@5"}, "--poke needs --deterministic");
+    refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--dump-frame", "5"}, "--dump-frame and --dump-dir go together");
+    refused({"jsrf", "--xbe", "d.xbe", "--dump-frame", "5", "--dump-dir", folder}, "--dump-frame needs --deterministic");
+    refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--hash-compare", (dir / "missing.txt").string()},
+            "--hash-compare: file does not exist");
+    refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--hash-log", reference, "--hash-compare", reference},
+            "--hash-log must name a different file than --hash-compare");
+    refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--poke", "0x0022E58C=1@5"},
+            "--poke needs <address>=<dword>@<frame>, for example 0x0022E58C=0x12345678@3000");
+    // Every lockstep option needs --deterministic (amendment A8 as ruled in Task 7 fix round 1): in normal mode the
+    // heap pages would be read while other guest threads may free them.
+    refused({"jsrf", "--xbe", "d.xbe", "--hash-log", log}, "--hash-log needs --deterministic");
+    refused({"jsrf", "--xbe", "d.xbe", "--hash-compare", reference}, "--hash-compare needs --deterministic");
+    refused({"jsrf", "--xbe", "d.xbe", "--hash-compare", (dir / "missing.txt").string()},
+            "--hash-compare needs --deterministic");
+    std::vector<std::string> deterministic_log = {"jsrf", "--xbe", "d.xbe", "--deterministic", "--hash-log", log};
+    std::vector<char*> argv;
+    for (std::string& a : deterministic_log) argv.push_back(a.data());
+    CHECK(host::parse_cli(int(argv.size()), argv.data(), exe, err));
+    std::filesystem::remove_all(dir);
+}

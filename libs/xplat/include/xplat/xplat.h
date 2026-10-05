@@ -36,6 +36,16 @@ int xplat_thread_join(xplat_thread* thread);
 void xplat_thread_detach(xplat_thread* thread);
 /* An id for the calling thread, unique among running threads. */
 uint64_t xplat_thread_current_id(void);
+/* Suspends the thread whose xplat_thread_current_id() is `thread_id`, reads its instruction pointer into *pc and
+ * resumes it (per-OS: SDL3 cannot read another thread's registers). 1 on success, 0 if there is no such thread or its
+ * registers cannot be read. For diagnostics (the lockstep watchdog, spec M4b-D10): the thread stops for a moment
+ * wherever it is. */
+int xplat_thread_sample_pc(uint64_t thread_id, uint64_t* pc);
+/* The calling thread's host stack as the address range [*low, *high) the OS gave it (per-OS: SDL3 has no API for it;
+ * Windows GetCurrentThreadStackLimits). 1 on success. 0 when the platform cannot say, or when the range does not fit
+ * 32 bits (a 64-bit process), with the outputs unchanged. The lockstep hash (spec M4b-D12) uses it to recognise
+ * pointers into guest thread stacks. */
+int xplat_thread_stack_range(uint32_t* low, uint32_t* high);
 
 typedef enum xplat_priority {
     XPLAT_PRIORITY_LOW,
@@ -170,6 +180,9 @@ enum { XPLAT_VM_FREE, XPLAT_VM_RESERVED, XPLAT_VM_COMMITTED };
  * starts there, rounded down to xplat_vm_granularity() like NT does (so check the result). With below_2gb set,
  * the whole range is below 0x80000000. NULL on failure. */
 void* xplat_vm_reserve(void* address, size_t size, int below_2gb);
+/* Reserves `size` bytes exactly at `address`, which must be a multiple of xplat_vm_granularity(); NULL if any of that
+ * range is taken or the address is not aligned (it is never moved or rounded). The guest arena (spec M4b-D2). */
+void* xplat_vm_reserve_fixed(void* address, size_t size);
 /* Commits pages inside a reservation; committed memory reads as zero until written. */
 int xplat_vm_commit(void* address, size_t size, int prot);
 int xplat_vm_decommit(void* address, size_t size);

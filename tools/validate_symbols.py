@@ -269,7 +269,40 @@ def check_coverage(d):
         fail("xdk_coverage.md: must start with '# XDK coverage'")
 
 
-CHECKS = [check_functions, check_kernel_imports, check_fs_accesses, check_header_refs, check_xdk, check_coverage]
+def check_game_patches(d):
+    # Hand-written (M4b plan Task 6): game-code sites deterministic mode replaces with a JMP (spec M4b-D6). `bytes` are
+    # the leading bytes the host checks before writing the 5-byte JMP, so at least 5, ending on an instruction boundary
+    # (survey section 9.1).
+    rows = load(d, "game_patches.csv", ["address", "name", "bytes", "reason"])
+    check_sorted("game_patches.csv", rows)
+    names = set()
+    for r in rows:
+        b = r["bytes"]
+        if len(b) < 10 or len(b) % 2 or any(c not in "0123456789ABCDEF" for c in b):
+            fail(f"game_patches.csv: {r['address']} bytes must be at least 5 upper-case hex bytes")
+        if r["name"] in names:
+            fail(f"game_patches.csv: {r['name']} appears twice")
+        names.add(r["name"])
+        if not r["reason"]:
+            fail(f"game_patches.csv: {r['address']} has no reason")
+    by_addr = {r["address"]: r for r in rows}
+    expect(by_addr, "game_patches.csv", "0x0013B0A0", name="cri_lock", bytes="A1A0EF250085C0752A566AFE")
+    expect(by_addr, "game_patches.csv", "0x0013B0E0", name="cri_unlock", bytes="FF0DA0EF25007519A1E0D02700")
+    expect(by_addr, "game_patches.csv", "0x0013B110", name="cri_server_handshake", bytes="56C705A4EF25000100000033F6")
+    expect(by_addr, "game_patches.csv", "0x0015FA10", name="vblank_counter_read", bytes="A174512600C3")
+    # No fs: site may sit under a patch: the fs: pass would rewrite bytes the JMP then overwrites.
+    fs_header = ["address", "length", "bytes", "disasm", "fs_offset", "function_address", "function", "class"]
+    fs_sites = [int(s["address"], 16) for s in load(d, "fs_accesses.csv", fs_header)]
+    for r in rows:
+        start = int(r["address"], 16)
+        end = start + len(r["bytes"]) // 2
+        for s in fs_sites:
+            if start <= s < end:
+                fail(f"game_patches.csv: {r['address']} covers the fs: site 0x{s:08X}")
+
+
+CHECKS = [check_functions, check_kernel_imports, check_fs_accesses, check_header_refs, check_xdk, check_coverage,
+          check_game_patches]
 
 
 def main():

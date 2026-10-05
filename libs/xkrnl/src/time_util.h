@@ -28,8 +28,17 @@ inline uint64_t ticks_from_now_100ns(int64_t timeout) {
 }
 
 struct KernelState;
-// Interrupt time: 100 ns units since the kernel started, from the monotonic clock (KeQueryInterruptTime). KTIMER due
-// times are kept in these units.
+// Interrupt time: 100 ns units since the kernel started (KeQueryInterruptTime). Normally from the monotonic clock; in
+// deterministic mode the virtual clock's time, read without moving it (spec M4b-D4). KTIMER due times are kept in
+// these units.
 uint64_t interrupt_time_100ns(const KernelState& k);
+
+// The guest's system time: in deterministic mode the epoch (2001-11-15, spec M4b-D4) plus virtual interrupt time,
+// otherwise system_time_100ns().
+int64_t system_time_100ns(const KernelState& k);
+// ticks_from_now_100ns against system_time_100ns(k), for absolute timeouts in either mode.
+uint64_t ticks_from_now_100ns(const KernelState& k, int64_t timeout);
+// Deterministic mode only: a guest-visible clock read (KeQueryInterruptTime, QPC), which moves the clock 1 us on.
+uint64_t read_virtual_ns(KernelState& k);
 
 }  // namespace xkrnl::detail

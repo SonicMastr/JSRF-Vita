@@ -14,9 +14,11 @@ if(WIN32)
     src/win32/link.cpp
     src/win32/vm.cpp
     src/win32/timers.cpp
-    src/win32/cpu_relax.cpp)
+    src/win32/cpu_relax.cpp
+    src/win32/thread_sample.cpp
+    src/win32/stack_range.cpp)
 else()
-  target_sources(xplat PRIVATE src/posix/link.cpp src/posix/timers.cpp src/posix/cpu_relax.cpp)
+  target_sources(xplat PRIVATE src/posix/link.cpp src/posix/timers.cpp src/posix/cpu_relax.cpp src/posix/thread_sample.cpp src/posix/stack_range.cpp)
 endif()
 target_include_directories(xplat PUBLIC include PRIVATE src)
 target_compile_features(xplat PUBLIC cxx_std_17)

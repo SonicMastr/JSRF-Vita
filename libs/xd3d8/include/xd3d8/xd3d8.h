@@ -28,6 +28,9 @@ struct Services {
     rhi::FrameQueue* frames = nullptr;   // where Swap hands frames to the render thread; null drops them (tests)
     uint8_t* d3d_globals = nullptr;      // host address of guest 0x0019DCE0 (the mapped XBE), or a test buffer
     const uint8_t* d3d_tables = nullptr; // host address of guest kD3DTablesBase (the mapped XBE), or a test buffer
+    // Called by Swap with the presented frame's number, on the game thread, after the frame is handed over and before
+    // the vblank wait: the host's per-frame lockstep hash (spec M4b-D8). Null: nothing (normal runs, tests).
+    void (*frame_presented)(uint64_t frame) = nullptr;
 };
 void set_services(const Services& services);
 

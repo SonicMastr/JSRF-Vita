@@ -28,7 +28,7 @@ target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_cont
   xkrnl/test_types.cpp xkrnl/test_ob.cpp xkrnl/test_dispatcher.cpp xkrnl/test_irql.cpp xkrnl/test_threads.cpp
   xkrnl/test_memory.cpp xkrnl/test_namespace.cpp xkrnl/test_files.cpp xkrnl/test_directory.cpp xkrnl/test_raw_disk.cpp
   xkrnl/test_time.cpp xkrnl/test_timer_dpc.cpp xkrnl/test_settings_hal.cpp xkrnl/test_rtl.cpp xkrnl/test_sha1.cpp xkrnl/test_xe_section.cpp xkrnl/test_av.cpp
-  xkrnl/test_public_log.cpp xkrnl/test_io_apc.cpp)
+  xkrnl/test_public_log.cpp xkrnl/test_io_apc.cpp xkrnl/test_arena.cpp xkrnl/test_virtual_clock.cpp xkrnl/test_run_token.cpp xkrnl/test_stack_ranges.cpp xkrnl/test_state_storage.cpp xkrnl/test_stack_switch.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
 
 target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp xapi/test_xinput.cpp)
@@ -81,6 +81,8 @@ if(JSRF_BUILD_HOST)
   target_sources(jsrf_tests PRIVATE host/test_xbe_header.cpp)
   target_sources(jsrf_tests PRIVATE host/test_registry_policy.cpp)
   target_sources(jsrf_tests PRIVATE host/test_input_script.cpp host/test_input_sources.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_cri_glue.cpp host/test_game_patches.cpp host/test_lockstep_watchdog.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_lockstep_hash.cpp host/test_lockstep_log.cpp host/test_frame_lockstep.cpp host/test_guest_arena.cpp)
   target_link_libraries(jsrf_tests PRIVATE jsrf_host_core)
   target_include_directories(jsrf_tests PRIVATE host)
 endif()
@@ -96,17 +98,26 @@ if(JSRF_BUILD_HOST)
   target_link_libraries(jsrf_exit_probe PRIVATE jsrf_host_core)
   target_compile_features(jsrf_exit_probe PRIVATE cxx_std_20)
 
-  add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp)
+  # Spec M4b-R3: the fixed guest arena range (0x10000000, 512 MB) is free in a fresh process.
+  add_executable(jsrf_arena_probe probes/arena_probe.cpp)
+  target_link_libraries(jsrf_arena_probe PRIVATE jsrf_host_core)
+  target_compile_features(jsrf_arena_probe PRIVATE cxx_std_20)
+  target_link_options(jsrf_arena_probe PRIVATE /LARGEADDRESSAWARE)
+  add_test(NAME arena_fixed_base COMMAND jsrf_arena_probe)
+
+  add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp
+    integration/test_lockstep.cpp)
   # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser (host/input/script.h).
   target_link_libraries(jsrf_integration_tests PRIVATE doctest jsrf_host_core)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
   target_compile_definitions(jsrf_integration_tests PRIVATE
     JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}" JSRF_HOST_EXE="$<TARGET_FILE:jsrf>"
-    JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>" JSRF_EXIT_PROBE_EXE="$<TARGET_FILE:jsrf_exit_probe>")
+    JSRF_CRASH_PROBE_EXE="$<TARGET_FILE:jsrf_crash_probe>" JSRF_EXIT_PROBE_EXE="$<TARGET_FILE:jsrf_exit_probe>"
+    JSRF_PYTHON="${Python3_EXECUTABLE}")
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   # The M4a input boots (test cases named "input: ...") are their own test, integration_input, so this one keeps the
   # M3b length and timeout below (plan ruling R11).
-  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*)
+  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*)
   # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
   # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
   # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
@@ -118,6 +129,13 @@ if(JSRF_BUILD_HOST)
   # replay), each with up to 60 s of slack and run()'s extra wait of 5 s for a killed process to go away:
   # 7 * (75 + 60 + 5) = 980 s, rounded up to 1000.
   set_tests_properties(integration_input PROPERTIES TIMEOUT 1000 RESOURCE_LOCK jsrf_boot)
+  # Spec M4b §5: deterministic runs of the real game (criteria 1, 2, 3, 5). Its own test because of its length. TIMEOUT:
+  # a warm-up boot (kWarmupSeconds 60 + 60 s slack), six deterministic unpaced boots (A, B, C, the recording run, the
+  # replay and the poke run; kDeterministicBootSeconds 270 each, twice the slowest measured debug run of 125 s) and one
+  # paced 60 s boot (+ 60 s slack), each with run()'s 5 s extra wait (integration/test_lockstep.cpp; plan Task 8 Step 1
+  # has the arithmetic): (60 + 60 + 5) + 6 * (270 + 5) + (60 + 60 + 5) = 1900. The real total is about 15 minutes.
+  add_test(NAME integration_lockstep COMMAND jsrf_integration_tests --test-case=lockstep:*)
+  set_tests_properties(integration_lockstep PROPERTIES TIMEOUT 1900 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

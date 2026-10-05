@@ -28,6 +28,8 @@ bool parse_frame_list(const std::string& text, std::vector<uint64_t>& frames) {
 const char* const kUsage =
     "usage: jsrf --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--hidden-window] [--run-for <seconds>]\n"
     "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>] [--input-script <file>] [--record <file>]\n"
+    "            [--deterministic [--unpaced]] [--hash-log <file>] [--hash-compare <file>]\n"
+    "            [--poke <addr>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
     "       jsrf --check-layout\n";
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
@@ -45,6 +47,14 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         }
         if (a == "--hidden-window") {
             o.hidden_window = true;
+            continue;
+        }
+        if (a == "--deterministic") {
+            o.deterministic = true;
+            continue;
+        }
+        if (a == "--unpaced") {
+            o.unpaced = true;
             continue;
         }
         if (a == "--run-for") {
@@ -81,6 +91,25 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
             o.probe_dir = argv[++i];
             continue;
         }
+        if (a == "--poke") {
+            if (i + 1 >= argc) {
+                err = "--poke needs a value";
+                return std::nullopt;
+            }
+            const std::optional<lockstep::Poke> poke = lockstep::parse_poke(argv[++i], err);
+            if (!poke) return std::nullopt;
+            o.pokes.push_back(*poke);
+            continue;
+        }
+        if (a == "--dump-frame") {
+            std::vector<uint64_t> one;
+            if (i + 1 >= argc || !parse_frame_list(argv[++i], one) || one.size() != 1 || one[0] == 0) {
+                err = "--dump-frame needs one frame number from 1";
+                return std::nullopt;
+            }
+            o.dump_frame = one[0];
+            continue;
+        }
         // Every remaining flag takes one value; pick which field that value goes into.
         std::filesystem::path* target = nullptr;
         if (a == "--xbe") target = &o.xbe;
@@ -90,6 +119,9 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         else if (a == "--symbols") target = &o.symbols;
         else if (a == "--input-script") target = &o.input_script;
         else if (a == "--record") target = &o.record;
+        else if (a == "--hash-log") target = &o.hash_log;
+        else if (a == "--hash-compare") target = &o.hash_compare;
+        else if (a == "--dump-dir") target = &o.dump_dir;
         if (!target) {
             err = "unknown argument " + std::string(a);
             return std::nullopt;
@@ -99,6 +131,10 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
             return std::nullopt;
         }
         *target = argv[++i];
+    }
+    if (o.unpaced && !o.deterministic) {
+        err = "--unpaced needs --deterministic";
+        return std::nullopt;
     }
     if (!o.check_layout && o.xbe.empty()) {
         err = "--xbe is required";
@@ -121,6 +157,49 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         if (!o.input_script.empty() &&
             std::filesystem::weakly_canonical(o.record, ec) == std::filesystem::weakly_canonical(o.input_script, ec)) {
             err = "--record must name a different file than --input-script";
+            return std::nullopt;
+        }
+    }
+    // Amendment A8 (as ruled in Task 7 fix round 1): every lockstep option needs --deterministic. In normal mode the
+    // per-frame hash would read heap pages after the arena's lock is released, while other guest threads may free or
+    // decommit them; under the run token the walk is race-free.
+    if (!o.hash_log.empty() && !o.deterministic) {
+        err = "--hash-log needs --deterministic";
+        return std::nullopt;
+    }
+    if (!o.hash_compare.empty() && !o.deterministic) {
+        err = "--hash-compare needs --deterministic";
+        return std::nullopt;
+    }
+    if (!o.pokes.empty() && !o.deterministic) {
+        err = "--poke needs --deterministic";
+        return std::nullopt;
+    }
+    if (o.dump_frame.has_value() != !o.dump_dir.empty()) {
+        err = "--dump-frame and --dump-dir go together";
+        return std::nullopt;
+    }
+    if (o.dump_frame && !o.deterministic) {
+        err = "--dump-frame needs --deterministic";
+        return std::nullopt;
+    }
+    if (!o.dump_dir.empty() && !std::filesystem::is_directory(o.dump_dir, ec)) {
+        err = "--dump-dir: folder does not exist";
+        return std::nullopt;
+    }
+    if (!o.hash_compare.empty() && !std::filesystem::is_regular_file(o.hash_compare, ec)) {
+        err = "--hash-compare: file does not exist";
+        return std::nullopt;
+    }
+    if (!o.hash_log.empty()) {
+        const std::filesystem::path folder = o.hash_log.parent_path();
+        if (!folder.empty() && !std::filesystem::is_directory(folder, ec)) {
+            err = "--hash-log: folder does not exist";
+            return std::nullopt;
+        }
+        if (!o.hash_compare.empty() &&
+            std::filesystem::weakly_canonical(o.hash_log, ec) == std::filesystem::weakly_canonical(o.hash_compare, ec)) {
+            err = "--hash-log must name a different file than --hash-compare";
             return std::nullopt;
         }
     }

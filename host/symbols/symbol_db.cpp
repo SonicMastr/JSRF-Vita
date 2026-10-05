@@ -46,6 +46,7 @@ bool SymbolDb::load(const std::filesystem::path& dir, std::string& err) {
     xdk_.clear();
     fs_.clear();
     kernel_.clear();
+    game_patches_.clear();
     CsvTable t;
     std::vector<int> c;
 
@@ -119,6 +120,22 @@ bool SymbolDb::load(const std::filesystem::path& dir, std::string& err) {
             return false;
         k.name = r[c[3]];
         kernel_.push_back(std::move(k));
+    }
+
+    // game_patches.csv is optional: only deterministic mode needs it (boot refuses --deterministic without its rows).
+    if (std::filesystem::exists(dir / "game_patches.csv")) {
+        if (!open_table(dir, "game_patches.csv", {"address", "name", "bytes", "reason"}, t, c, err)) return false;
+        for (const auto& r : t.rows) {
+            GamePatchSym g;
+            if (!u32_field(r[c[0]], g.address, "game_patches.csv", err)) return false;
+            g.name = r[c[1]];
+            if (!parse_hex_bytes(r[c[2]], g.bytes)) {
+                err = "game_patches.csv: bad bytes for " + g.name;
+                return false;
+            }
+            g.reason = r[c[3]];
+            game_patches_.push_back(std::move(g));
+        }
     }
     return true;
 }

@@ -177,6 +177,15 @@ LARGE_INTEGER xbox_time(int64_t unix_ns) {
     return LARGE_INTEGER{unix_ns / 100 + kUnixEpochIn100ns};
 }
 
+LARGE_INTEGER file_time(const KernelState& k, int64_t unix_ns) {
+    if (k.clock) {
+        LARGE_INTEGER epoch;
+        epoch.QuadPart = kDeterministicEpoch100ns;
+        return epoch;
+    }
+    return xbox_time(unix_ns);
+}
+
 int64_t allocation_size(uint64_t size) {
     return int64_t((size + kClusterSize - 1) / kClusterSize * kClusterSize);
 }
@@ -223,7 +232,9 @@ NTSTATUS complete_io(KernelState& k, HANDLE event, PIO_APC_ROUTINE apc, PVOID ap
     iosb->Status = status;
     iosb->Information = information;
     if (nt_success(status)) {
-        if (event) NtSetEvent(event, nullptr);
+        // Not NtSetEvent: this runs under the file object's lock, where the run token must not change hands (plan
+        // ruling R13).
+        if (event) set_event_by_handle(k, event, nullptr);
         if (apc) k.dispatcher.queue_user_apc(current_thread(), UserApc{apc, apc_context, iosb});
     }
     return status;

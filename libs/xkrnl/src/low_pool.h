@@ -18,6 +18,9 @@ class LowPool {
 public:
     // Aborts the process if the region cannot be reserved: nothing works without it.
     explicit LowPool(size_t capacity);
+    // A pool over `capacity` bytes at `region` that someone else reserved and committed: the guest arena's first
+    // 32 MB (spec M4b-D2, plan ruling R1). The pool neither commits nor releases them.
+    LowPool(uint8_t* region, size_t capacity);
     ~LowPool();
     LowPool(const LowPool&) = delete;
     LowPool& operator=(const LowPool&) = delete;
@@ -33,6 +36,7 @@ private:
 
     uint8_t* base_ = nullptr;
     size_t capacity_ = 0;
+    bool owns_region_ = true;   // false for an external region
     mutable std::mutex lock_;
     std::map<size_t, size_t> free_;                       // offset -> length; sorted, so neighbours are adjacent
     std::map<size_t, std::pair<size_t, size_t>> used_;    // offset -> (length, size the caller asked for)

@@ -1,0 +1,333 @@
+// Guest and host stacks (spec M4b-D13). A deterministic kernel runs a root thread whose routine counts as guest
+// code (the fixture's guest_code_end covers the test binary), so it runs on the guest stack of the thread's arena
+// block. The root then calls host functions through guest-entry stubs, exactly as the game calls a patched kernel or
+// XDK function, and checks where each side's ESP is, that arguments and results cross intact for every calling
+// convention, that host residue stays off the guest stack, and that exceptions and thread exit still work.
+// 32-bit Windows only: elsewhere stacks never switch.
+#if defined(_M_IX86)
+#include <doctest/doctest.h>
+#include <xkrnl/functions.h>
+#include <xkrnl/kernel.h>
+#include <xkrnl/status.h>
+#include <xplat/xplat.h>
+
+#include <intrin.h>
+
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+
+#include "kernel_fixture.h"
+#include "kernel_state.h"
+
+using namespace xkrnl;
+
+namespace {
+
+constexpr uint32_t kEverythingIsGuestCode = 0xFFFFF000;
+
+// Executable memory for the stubs (the host allocates them from its ExecArena; a test has none).
+uint8_t* g_code = nullptr;
+size_t g_code_used = 0;
+
+// Called from the test's main thread only (REQUIRE throws, which must not happen on a guest thread).
+template <typename Fn>
+Fn stub_for(Fn target) {
+    if (!g_code) {
+        g_code = static_cast<uint8_t*>(xplat_vm_reserve(nullptr, 0x10000, 1));
+        xplat_vm_commit(g_code, 0x10000, XPLAT_VM_READ | XPLAT_VM_WRITE | XPLAT_VM_EXEC);
+    }
+    uint8_t* code = g_code + g_code_used;
+    g_code_used += 16;
+    REQUIRE(write_guest_entry_stub(code, reinterpret_cast<const void*>(target)));
+    return reinterpret_cast<Fn>(code);
+}
+
+// An address inside the calling function's stack frame (where its return address is stored).
+__declspec(noinline) uintptr_t here() {
+    return uintptr_t(_AddressOfReturnAddress());
+}
+
+const detail::ThreadStacks& stacks() {
+    return detail::current_thread().stacks;
+}
+
+bool on_guest_stack(uintptr_t sp) {
+    const detail::ThreadStacks& s = stacks();
+    return sp >= s.sw.host_high && sp < s.block + s.block_size;
+}
+
+bool on_host_stack(uintptr_t sp) {
+    const detail::ThreadStacks& s = stacks();
+    return sp >= s.sw.host_low && sp < s.sw.host_high;
+}
+
+// ---- Host functions, reached through stubs.
+uintptr_t g_host_sp = 0;
+
+int XBOXAPI host_sum3(int a, int b, int c) {
+    volatile uint8_t residue[4096];
+    for (size_t i = 0; i < sizeof residue; ++i) residue[i] = 0xAB;   // what host code leaves behind
+    g_host_sp = here();
+    return a + b + c + residue[100] - 0xAB;
+}
+
+int __cdecl host_cdecl5(int a, int b, int c, int d, int e) {
+    g_host_sp = here();
+    return a + 10 * b + 100 * c + 1000 * d + 10000 * e;
+}
+
+int __fastcall host_fast3(int a, int b, int c) {
+    g_host_sp = here();
+    return a * 100 + b * 10 + c;
+}
+
+uint64_t XBOXAPI host_u64() {
+    return 0x1122334455667788ull;
+}
+
+int XBOXAPI host_throws_and_catches(int x) {
+    try {
+        throw std::runtime_error("inside the host stack");
+    } catch (const std::runtime_error&) {
+        return x + 1;
+    }
+}
+
+// Nested: a host function that calls guest code, which calls a host function again.
+uintptr_t g_outer_host_sp = 0;
+uintptr_t g_inner_guest_sp = 0;
+uintptr_t g_inner_host_sp = 0;
+int (XBOXAPI* g_sum_stub)(int, int, int) = nullptr;
+
+int XBOXAPI guest_inner(int x) {
+    g_inner_guest_sp = here();
+    const int r = g_sum_stub(x, 1, 1);
+    g_inner_host_sp = g_host_sp;
+    return r;
+}
+
+int XBOXAPI host_outer(int x) {
+    g_outer_host_sp = here();
+    const uint32_t args[1] = {uint32_t(x)};
+    return int(call_guest(reinterpret_cast<const void*>(&guest_inner), args, 1));
+}
+
+// A host function that calls another stub while it is on the host stack: the stub's direct path.
+int XBOXAPI host_calls_stub(int x) {
+    return g_sum_stub(x, 10, 100);
+}
+
+// The stubs, made on the main thread before the guest threads start.
+struct Stubs {
+    int(XBOXAPI* sum3)(int, int, int);
+    int(__cdecl* cdecl5)(int, int, int, int, int);
+    int(__fastcall* fast3)(int, int, int);
+    uint64_t(XBOXAPI* u64)();
+    int(XBOXAPI* cpp)(int);
+    int(XBOXAPI* outer)(int);
+    void(XBOXAPI* terminate)(NTSTATUS);
+    int(XBOXAPI* calls_stub)(int);
+};
+Stubs g_stubs{};
+
+void make_stubs() {
+    if (g_stubs.sum3) return;
+    g_stubs = {stub_for(&host_sum3),  stub_for(&host_cdecl5),           stub_for(&host_fast3),
+               stub_for(&host_u64),   stub_for(&host_throws_and_catches), stub_for(&host_outer),
+               stub_for(&PsTerminateSystemThread), stub_for(&host_calls_stub)};
+    g_sum_stub = g_stubs.sum3;
+}
+
+// Guest code that keeps values in the callee-saved registers across a stub call, the way compiled guest code does:
+// EBX, ESI, EDI and EBP must come back unchanged.
+bool callee_saved_registers_survive() {
+    int(XBOXAPI * fn)(int, int, int) = g_sum_stub;
+    uint32_t ebx_after = 0, esi_after = 0, edi_after = 0, ebp_before = 0, ebp_after = 0;
+    __asm {
+        push ebx
+        push esi
+        push edi
+        mov ebp_before, ebp
+        mov ebx, 0x11111111
+        mov esi, 0x22222222
+        mov edi, 0x33333333
+        push 3
+        push 2
+        push 1
+        call fn
+        mov ebx_after, ebx
+        mov esi_after, esi
+        mov edi_after, edi
+        mov ebp_after, ebp
+        pop edi
+        pop esi
+        pop ebx
+    }
+    return ebx_after == 0x11111111u && esi_after == 0x22222222u && edi_after == 0x33333333u && ebp_after == ebp_before;
+}
+
+// ---- The root (guest code).
+struct Results {
+    bool root_on_guest = false;
+    int sum = 0;
+    bool sum_host_side = false;
+    bool residue_on_guest_stack = false;
+    int cdecl5 = 0;
+    int fast3 = 0;
+    uint64_t u64 = 0;
+    int cpp = 0;
+    int nested = 0;
+    bool nested_guest_side = false;
+    bool nested_host_below = false;
+    bool seh_caught = false;
+    int direct = 0;
+    bool registers_survive = false;
+    uintptr_t block = 0;   // the stack block's offset in the arena
+};
+Results g_results;
+
+bool scan_for_residue(uintptr_t sp) {
+    // Below the root's ESP: everything the host call could have touched if it ran on this stack.
+    const auto* p = reinterpret_cast<const uint32_t*>((sp - 16 * 1024) & ~uintptr_t(3));
+    const auto* end = reinterpret_cast<const uint32_t*>(sp & ~uintptr_t(3));
+    for (; p < end; ++p) {
+        if (*p == 0xABABABABu) return true;
+    }
+    return false;
+}
+
+bool seh_catches_a_fault() {
+    __try {
+        *static_cast<volatile int*>(nullptr) = 1;
+    } __except (1 /* EXCEPTION_EXECUTE_HANDLER */) {
+        return true;
+    }
+    return false;
+}
+
+void XBOXAPI root(PVOID) {
+    Results& r = g_results;
+    r.block = stacks().block - detail::state().arena.base();   // test kernels place their arena anywhere
+    const uintptr_t sp = here();
+    r.root_on_guest = on_guest_stack(sp);
+    r.sum = g_stubs.sum3(1, 2, 3);
+    r.sum_host_side = on_host_stack(g_host_sp);
+    r.residue_on_guest_stack = scan_for_residue(here());
+    r.cdecl5 = g_stubs.cdecl5(1, 2, 3, 4, 5);
+    r.fast3 = g_stubs.fast3(1, 2, 3);
+    r.u64 = g_stubs.u64();
+    r.cpp = g_stubs.cpp(41);
+    r.nested = g_stubs.outer(5);
+    r.nested_guest_side = on_guest_stack(g_inner_guest_sp) && g_inner_guest_sp < sp;
+    r.nested_host_below = on_host_stack(g_outer_host_sp) && on_host_stack(g_inner_host_sp) &&
+                          g_inner_host_sp < g_outer_host_sp;
+    r.seh_caught = seh_catches_a_fault();
+    r.direct = g_stubs.calls_stub(1);
+    r.registers_survive = callee_saved_registers_survive();
+}
+
+// ---- With no guest code range, call_guest runs a function where it is called: the thread routine stays on the host
+// stack it was called from.
+bool g_root_on_host_stack = false;
+
+void XBOXAPI records_where_it_runs(PVOID) {
+    g_root_on_host_stack = on_host_stack(here());
+}
+
+// ---- A thread that ends from the host stack, through PsTerminateSystemThread reached by a stub. The root waits for
+// it (under the token, so the exiting thread has released its block by then) and starts a second thread, whose block
+// must land where the first one's was.
+uintptr_t g_ended_block = 0;
+uintptr_t g_next_block = 0;
+
+void XBOXAPI terminates_from_host(PVOID) {
+    g_ended_block = stacks().block;
+    g_stubs.terminate(STATUS_SUCCESS);
+    g_ended_block = 0;   // never reached
+}
+
+void XBOXAPI records_block(PVOID) {
+    g_next_block = stacks().block;
+}
+
+void XBOXAPI exit_root(PVOID) {
+    HANDLE a = nullptr;
+    PsCreateSystemThreadEx(&a, 0, 0, 0, nullptr, &terminates_from_host, nullptr, FALSE, FALSE, nullptr);
+    NtWaitForSingleObject(a, FALSE, nullptr);
+    NtClose(a);
+    HANDLE b = nullptr;
+    PsCreateSystemThreadEx(&b, 0, 0, 0, nullptr, &records_block, nullptr, FALSE, FALSE, nullptr);
+    NtWaitForSingleObject(b, FALSE, nullptr);
+    NtClose(b);
+}
+
+void run_thread(PKSTART_ROUTINE routine) {
+    make_stubs();
+    KernelFixture f({}, /*deterministic=*/true, kEverythingIsGuestCode);
+    HANDLE h = nullptr;
+    REQUIRE(PsCreateSystemThreadEx(&h, 0, 0, 0, nullptr, routine, nullptr, FALSE, FALSE, nullptr) == STATUS_SUCCESS);
+    LARGE_INTEGER ten_seconds;
+    ten_seconds.QuadPart = -100'000'000;
+    REQUIRE(NtWaitForSingleObject(h, FALSE, &ten_seconds) == STATUS_WAIT_0);
+    NtClose(h);
+}
+
+Results run_root() {
+    g_results = Results{};
+    run_thread(&root);
+    return g_results;
+}
+
+}  // namespace
+
+TEST_CASE("stack switch: a guest thread runs guest code on the guest stack and host code on the host stack") {
+    REQUIRE(stack_switch_supported());
+    const Results r = run_root();
+    CHECK(r.block != 0);
+    CHECK(r.root_on_guest);
+    CHECK(r.sum == 6);
+    CHECK(r.sum_host_side);
+    CHECK_FALSE(r.residue_on_guest_stack);
+    CHECK(r.cdecl5 == 54321);
+    CHECK(r.fast3 == 123);
+    CHECK(r.u64 == 0x1122334455667788ull);
+    CHECK(r.cpp == 42);
+    CHECK(r.nested == 7);
+    CHECK(r.nested_guest_side);
+    CHECK(r.nested_host_below);
+    CHECK(r.seh_caught);
+    CHECK(r.direct == 111);
+    CHECK(r.registers_survive);
+}
+
+TEST_CASE("stack switch: call_guest runs a function outside the guest code range where it is called") {
+    make_stubs();
+    g_root_on_host_stack = false;
+    KernelFixture f({}, /*deterministic=*/true, /*guest_code_end=*/0);
+    HANDLE h = nullptr;
+    REQUIRE(PsCreateSystemThreadEx(&h, 0, 0, 0, nullptr, &records_where_it_runs, nullptr, FALSE, FALSE, nullptr) ==
+            STATUS_SUCCESS);
+    LARGE_INTEGER ten_seconds;
+    ten_seconds.QuadPart = -100'000'000;
+    REQUIRE(NtWaitForSingleObject(h, FALSE, &ten_seconds) == STATUS_WAIT_0);
+    NtClose(h);
+    CHECK(g_root_on_host_stack);
+}
+
+TEST_CASE("stack switch: the stack block is at the same arena address on every run") {
+    const uintptr_t first = run_root().block;
+    const uintptr_t second = run_root().block;
+    CHECK(first != 0);
+    CHECK(first == second);
+}
+
+TEST_CASE("stack switch: PsTerminateSystemThread from the host stack ends the thread and frees its block") {
+    g_ended_block = 0;
+    g_next_block = 0;
+    run_thread(&exit_root);
+    CHECK(g_ended_block != 0);
+    CHECK(g_next_block == g_ended_block);
+}
+
+#endif  // _M_IX86

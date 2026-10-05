@@ -1,6 +1,9 @@
 #include "xapi/time.h"
 
+#include <xkrnl/kernel.h>
 #include <xplat/xplat.h>
+
+#include <optional>
 
 namespace xapi {
 
@@ -13,6 +16,11 @@ uint64_t performance_ticks_from_ns(uint64_t ns) {
 }
 
 int32_t XBOXAPI QueryPerformanceCounter(int64_t* count) {
+    // Deterministic mode (spec M4b-D4): the kernel's virtual clock, on the same 733,333,333 Hz scale.
+    if (const std::optional<uint64_t> virtual_ns = xkrnl::read_virtual_clock_ns()) {
+        *count = int64_t(performance_ticks_from_ns(*virtual_ns));
+        return 1;
+    }
     *count = int64_t(performance_ticks_from_ns(xplat_monotonic_ns()));
     return 1;
 }

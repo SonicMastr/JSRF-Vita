@@ -19,6 +19,11 @@
 #include "input/script.h"
 #include "input/script_input.h"
 #include "loader/xbe_header.h"
+#include "lockstep/cri_glue.h"
+#include "lockstep/frame_lockstep.h"
+#include "lockstep/game_patches.h"
+#include "lockstep/watchdog.h"
+#include "lockstep/zcache.h"
 #include "log.h"
 #include "patch/policy.h"
 #include "patch/redirect.h"
@@ -76,6 +81,18 @@ void kernel_log(xkrnl::LogLevel level, const char* message) {
     log::write(l, "%s", message);
 }
 
+// The kernel's deadlock report (spec M4b-D5, amendment A11): it has logged `lockstep: deadlock ...` already.
+void on_lockstep_failed(const char*) {
+    runtime::end_process(4, "lockstep: stopped (exit code 4)");
+}
+
+// The frame hook Swap calls (xd3d8::Services::frame_presented is a plain function pointer). Set before the guest
+// runs and never freed, like g_runtime.
+lockstep::FrameLockstep* g_frame_lockstep = nullptr;
+void on_frame_presented(uint64_t frame) {
+    g_frame_lockstep->on_frame(frame);
+}
+
 // The kernel takes UTF-8 paths (xplat's convention).
 std::string utf8(const std::filesystem::path& p) {
     const std::u8string s = p.u8string();
@@ -84,7 +101,9 @@ std::string utf8(const std::filesystem::path& p) {
 
 }  // namespace
 
-int boot(const Options& o, const void* reservation_start, const void* reservation_end) {
+int boot(const Options& o, const GuestArenaReservation& arena, const KernelStateSlot& state_slot,
+         const void* reservation_start,
+         const void* reservation_end) {
     // Keep timed waits at 1 ms even when the window is hidden or minimised: Windows 11 otherwise ignores SDL's timer
     // request and Swap's vblank waits wake up to 15.6 ms late (docs/superpowers/notes/2026-10-02-m3a-surface.md).
     xplat_request_precise_timers();
@@ -99,6 +118,22 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
         log::flush();
         return 1;
     };
+
+    // The guest arena (spec M4b-D2), reserved by main() before anything else.
+    if (!arena.base) return fail("arena: cannot reserve 512 MB below 2 GB for the guest");
+    if (!arena.fixed) log::write(log::Level::Warn, "arena: fixed base unavailable, lockstep disabled");
+    log::write(log::Level::Info, "arena: %zu MB at %s", arena.size >> 20,
+               symbols::hex8(uint32_t(uintptr_t(arena.base))).c_str());
+    // The kernel-state slot (spec M4b-D12), reserved by main() right after the arena.
+    if (state_slot.fixed) {
+        log::write(log::Level::Info, "kernel state slot: %zu KB at %s", state_slot.size >> 10,
+                   symbols::hex8(uint32_t(uintptr_t(state_slot.base))).c_str());
+    } else {
+        log::write(log::Level::Warn,
+                   "kernel state slot: 0x%08X unavailable, the kernel state stays on the heap "
+                   "(--deterministic is refused)",
+                   unsigned(kKernelStateSlotBase));
+    }
 
     // \Device\CdRom0 (the disc, mapped to D: by XAPI's startup) is the --data folder (spec M2 §4.5, §1 criterion 2).
     // The kernel does not check a link's target, so a missing folder would only show up later as failed game opens.
@@ -154,14 +189,31 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     // The kernel (spec M2 §4) is part of the runtime too: guest threads call into it until the process ends.
     // Its log lines go to our log, and its fake KPCRs are installed in the TLS slot the fs: stubs read.
     xkrnl::Config kernel_config;
+    // Deterministic mode (spec M4b-D3) needs the fixed arena (M4b-D2): only then does every run lay memory out alike.
+    if (o.deterministic) {
+        if (const std::optional<std::string> refusal = deterministic_refusal(arena, state_slot)) return fail(*refusal);
+        // Spec M4b-D13: without separate guest and host stacks a deterministic run would not be comparable.
+        if (!xkrnl::stack_switch_supported())
+            return fail("lockstep: --deterministic needs separate guest and host stacks (spec M4b-D13), which are not "
+                        "available (no Windows TLS slot below 64)");
+    }
+    kernel_config.deterministic = o.deterministic;
+    kernel_config.paced = !o.unpaced;
     kernel_config.data_dir = utf8(o.data);
     kernel_config.userdata_dir = utf8(o.userdata);
+    kernel_config.arena = xkrnl::GuestArenaRange{arena.base, arena.size};
+    // Used only when deterministic.
+    kernel_config.state_slot = xkrnl::GuestArenaRange{state_slot.base, state_slot.size};
+    // Spec M4b-D13: a function pointer inside the mapped XBE is guest code, which runs on the guest stack.
+    kernel_config.guest_code_begin = img.base;
+    kernel_config.guest_code_end = img.base + img.size_of_image;
     if (img.tls) {
         // The span points into the runtime's copy of the XBE file, which lives as long as the kernel.
         kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
         kernel_config.tls.zero_fill = img.tls->zero_fill;
     }
-    rt.create_kernel(std::move(kernel_config), xkrnl::HostHooks{&runtime::set_current_fake_kpcr, &kernel_log});
+    rt.create_kernel(std::move(kernel_config),
+                     xkrnl::HostHooks{&runtime::set_current_fake_kpcr, &kernel_log, &on_lockstep_failed});
     rt.kernel().make_current();
 
     // All trap stubs are created, and the trap handler is set, before the entry thread starts: trap.h
@@ -204,11 +256,53 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
 
+    // Lockstep (spec M4b-D8, D9, D11): the header every hash log and recording carries, and the frame hook.
+    // The header (the XBE's SHA-1 and a scan of the Z: cache) is needed only by a deterministic run (every lockstep
+    // option requires one) and by --record, which writes it into the recording (amendment A9). A plain normal boot
+    // does neither.
+    lockstep::LockstepHeader lockstep_header;
+    if (o.deterministic || !o.record.empty()) {
+        lockstep_header.xbe_sha1 = lockstep::sha1_hex(rt.xbe_file());
+        lockstep_header.arena_base = uint32_t(uintptr_t(arena.base));
+        lockstep_header.deterministic = o.deterministic;
+        std::string build_error;
+        lockstep_header.host_sha1 = lockstep::host_build_sha1(build_error);
+        if (lockstep_header.host_sha1.empty())
+            return fail("lockstep: cannot identify this jsrf.exe build: " + build_error);
+        std::string cache_error;
+        lockstep_header.zcache_warm = lockstep::zcache_warm(o.userdata, &cache_error);
+        if (!cache_error.empty())   // logged once: the scan runs once per boot
+            log::write(log::Level::Warn, "lockstep: cannot scan the Z: cache (%s); treating it as cold",
+                       cache_error.c_str());
+        if (o.deterministic && !lockstep_header.zcache_warm)
+            log::write(log::Level::Warn, "lockstep: cold Z: cache, this run is not comparable");
+    }
+    lockstep::LockstepOptions lockstep_options;
+    lockstep_options.hash_log = o.hash_log;
+    lockstep_options.hash_compare = o.hash_compare;
+    lockstep_options.pokes = o.pokes;
+    lockstep_options.dump_frame = o.dump_frame;
+    lockstep_options.dump_dir = o.dump_dir;
+    if (lockstep_options.any()) {
+        lockstep::LockstepEnv env;
+        // The XBE and the arena are mapped at their guest addresses (spec §6.1, M4b-D2): guest address = host pointer.
+        env.bytes = [](uint32_t address, uint32_t) { return reinterpret_cast<const uint8_t*>(uintptr_t(address)); };
+        env.writable_dword = [](uint32_t address) { return reinterpret_cast<uint32_t*>(uintptr_t(address)); };
+        env.heap_runs = [&rt] { return rt.kernel().committed_virtual_memory(); };
+        env.stack_ranges = [&rt] { return rt.kernel().guest_stack_ranges(); };   // spec M4b-D12
+        env.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
+        env.stop = [](unsigned code, const std::string& line) { runtime::end_process(code, line.c_str()); };
+        // Never freed: Swap calls it until the process ends.
+        g_frame_lockstep = lockstep::FrameLockstep::create(lockstep_options, lockstep_header, env, err).release();
+        if (!g_frame_lockstep) return fail(err);
+    }
+
     // Direct3D (spec M3a §4.3). Swap hands frames to the main thread's render loop through the runtime's queue.
     // The XBE is mapped at its original addresses (spec §6.1), so the D3D shadow globals and the default-state tables
     // (spec M3b-D7) are at their guest addresses.
     xd3d8::set_services(xd3d8::Services{&rt.frames(), reinterpret_cast<uint8_t*>(uintptr_t(xd3d8::kD3DGlobalsBase)),
-                                        reinterpret_cast<const uint8_t*>(uintptr_t(xd3d8::kD3DTablesBase))});
+                                        reinterpret_cast<const uint8_t*>(uintptr_t(xd3d8::kD3DTablesBase)),
+                                        g_frame_lockstep ? &on_frame_presented : nullptr});
     for (const xkrnl::XdkReplacement& r : xd3d8::replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
@@ -230,6 +324,18 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     //  - The kernel-thunk pass is not order-sensitive: it rewrites entries of the thunk data table
     //    (spec §4: 0x001C3F60), which no code patch overlaps.
     //  - Both code passes record the bytes they overwrite in the runtime's patch log (spec §12.2 item 5).
+    // Spec M4b-D13: in deterministic mode every registered host function is reached through a stub that moves the call
+    // onto the thread's host stack, so host code never leaves residue on the guest stack. RtlRaiseException (302) and
+    // RtlUnwind (312) stay direct: they are tail jumps into ntdll that must see the guest's own stack
+    // (libs/xkrnl/src/x86/rtl_seh.cpp). Trap stubs stay direct too: they end the process.
+    const bool switch_stacks = o.deterministic && xkrnl::stack_switch_supported();
+    const auto guest_entry_stub = [&rt](uint32_t target) {
+        uint8_t* code = rt.arena().alloc(xkrnl::kGuestEntryStubBytes);
+        xkrnl::write_guest_entry_stub(code, reinterpret_cast<const void*>(uintptr_t(target)));
+        patch::flush_icache(code, xkrnl::kGuestEntryStubBytes);
+        return uint32_t(uintptr_t(code));
+    };
+    if (switch_stacks) registry.route_targets(guest_entry_stub, {302, 312});
     const std::vector<patch::XdkDecision> plan = patch::plan_xdk(syms, registry);
     // SetLastError must run natively: the XPP stubs call into it. Registered or Trapped would mean the stubs call a JMP
     // back into the host (a registered replacement or a trap stub) instead of the game's own function. plan_xdk is the
@@ -252,6 +358,22 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     patch::XdkCounts xdk_counts;
     if (!patch::apply_xdk_plan(plan, registry, mem, rt.traps(), xdk_counts, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
+    // Spec M4b-D6: deterministic mode replaces the CRI glue that would spin with the run token held (survey §9.1).
+    if (o.deterministic) {
+        const std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
+        if (!glue) return fail("lockstep: " + err);
+        lockstep::set_cri_glue_services(*glue);
+        std::vector<lockstep::GameReplacement> game_replacements = lockstep::deterministic_game_replacements();
+        if (switch_stacks) {
+            for (lockstep::GameReplacement& r : game_replacements) {
+                const uint32_t stub = guest_entry_stub(uint32_t(uintptr_t(r.function)));
+                r.function = reinterpret_cast<const void*>(uintptr_t(stub));
+            }
+        }
+        if (!lockstep::apply_game_patches(syms.game_patches(), game_replacements, mem, err, &rt.patch_log()))
+            return fail("lockstep: " + err + " (" + cert + ")");
+        log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
+    }
     // Data exports point at the kernel's own storage (spec M2 §4.4): ExEventObjectType and
     // PsThreadObjectType are its type objects, the rest are variables in its low pool.
     const loader::DataExportStorage data_storage = [&rt](const xkrnl::KernelExport& e) -> void* {
@@ -310,7 +432,8 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     }
     std::unique_ptr<input::RecordingInput> recorder;
     if (!o.record.empty()) {
-        recorder = input::RecordingInput::create(*input_source, o.record, err);
+        recorder =
+            input::RecordingInput::create(*input_source, o.record, err, lockstep::format_header(lockstep_header));
         if (!recorder) return fail("input: " + err);
         log::write(log::Level::Info, "input: recording to %s", o.record.string().c_str());
     }
@@ -322,6 +445,7 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
     rt.kernel().start_services();
     const uint64_t boot_start_ns = xplat_monotonic_ns();
     if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
+    if (o.deterministic) lockstep::start_watchdog(rt.kernel(), syms);
 
     // Step 13: the render loop until the guest stops (spec M2 §3.1), the window is closed, --run-for elapses or the
     // renderer fails (spec M3a §4.5). Every way out ends the process with ExitProcess: guest threads may still run.
@@ -348,7 +472,10 @@ int boot(const Options& o, const void* reservation_start, const void* reservatio
             log::write(log::Level::Info, "%s", line->c_str());
     };
     hooks.warn = [](const std::string& line) { log::write(log::Level::Warn, "%s", line.c_str()); };
-    const uint64_t deadline = o.run_for_seconds ? boot_start_ns + uint64_t(o.run_for_seconds) * 1'000'000'000 : 0;
+    // Plan ruling R10: deterministic --run-for counts virtual seconds since the kernel started.
+    if (o.deterministic) hooks.deadline_now_ns = [&rt] { return rt.kernel().virtual_time_ns().value_or(0); };
+    const uint64_t run_for_ns = uint64_t(o.run_for_seconds) * 1'000'000'000;
+    const uint64_t deadline = !o.run_for_seconds ? 0 : o.deterministic ? run_for_ns : boot_start_ns + run_for_ns;
     const LoopResult result = run_render_loop(*backend, rt.frames(), hooks, deadline);
     switch (result.end) {
         case LoopEnd::GuestStopped: runtime::end_process_after_guest_stop(result.reason);

@@ -65,9 +65,13 @@ add_subdirectory(libs/xdsound)
 if(JSRF_BUILD_HOST)
   add_subdirectory(host)
 endif()
+# tests/ needs Python3_EXECUTABLE (integration_lockstep runs tools/lockstep_diff.py), and the Python ctests below need
+# the interpreter too.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_subdirectory(tests)
 
 # Checks the committed symbols/*.csv exports against the format rules and verified binary facts (spec §4, 12.1).
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME validate_symbols
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/validate_symbols.py ${CMAKE_SOURCE_DIR}/symbols)
+# tools/lockstep_diff.py (spec M4b §4.3): its unit tests, like the symbols validator a Python ctest.
+add_test(NAME lockstep_diff COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_lockstep_diff.py)

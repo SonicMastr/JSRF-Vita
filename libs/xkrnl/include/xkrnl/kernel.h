@@ -17,6 +17,10 @@ namespace xkrnl {
 
 namespace detail {
 struct KernelState;
+// Destroys a KernelState wherever create_state put it (libs/xkrnl/src/state_storage.h).
+struct StateDeleter {
+    void operator()(KernelState* state) const;
+};
 }
 
 enum class LogLevel : uint8_t { Info, Warn, Error };
@@ -28,6 +32,10 @@ struct HostHooks {
     void (*install_kpcr)(void* kpcr) = nullptr;
     // Receives every kernel log line, without a trailing newline. Null drops them.
     void (*log)(LogLevel level, const char* message) = nullptr;
+    // Deterministic mode: no guest thread can run and nothing is scheduled (spec M4b-D5, amendment A11). `message` is
+    // the logged `lockstep: deadlock ...` line. jsrf.exe ends the process with exit code 4. Null (tests): the run
+    // token goes idle, and the next thread that becomes ready takes it.
+    void (*lockstep_failed)(const char* message) = nullptr;
 };
 
 // A read-only view of bytes owned by someone else. This library is C++17, which has no std::span, so this is the
@@ -58,10 +66,53 @@ struct TlsTemplate {
     uint32_t zero_fill = 0;         // bytes of zeros that follow it
 };
 
+// A range of address space the host reserved for the guest arena (spec M4b-D2): reserved, not committed.
+struct GuestArenaRange {
+    void* base = nullptr;   // null: the kernel reserves its own
+    size_t size = 0;
+};
+
+// The size of the slot the host reserves for the KernelState object (spec M4b-D12); state_storage.cpp checks at compile
+// time that the object fits.
+constexpr size_t kKernelStateSlotBytes = 0x100000;
+
+// Guest address and bytes.
+struct MemoryRun {
+    uint32_t base = 0;
+    uint32_t size = 0;
+};
+
+// The host stack of one guest thread, as the guest addresses [low, high) it occupies, and the thread's id (the
+// ETHREAD.UniqueThread that PsCreateSystemThreadEx returns). Spec M4b-D12.
+struct StackRange {
+    uint32_t id = 0;
+    uint32_t low = 0;
+    uint32_t high = 0;
+};
+
 struct Config {
     std::string data_dir;       // host folder behind \Device\CdRom0 (the Xbox D: drive), UTF-8
     std::string userdata_dir;   // host folder holding the hard-disk partitions, UTF-8
     TlsTemplate tls;
+    // The guest arena's address range (spec M4b-D2), reserved but not committed: jsrf.exe reserves 512 MB at
+    // 0x10000000 first thing in main(). Left null, the kernel reserves its own 96 MB anywhere below 2 GB (tests).
+    GuestArenaRange arena;
+    // Deterministic mode (spec M4b-D12): the address range jsrf.exe reserved at 0x0F000000 for the KernelState object, so
+    // that the object's address, which host code leaves behind as stack residue, is the same on every run. Reserved,
+    // not committed, kKernelStateSlotBytes long; the kernel commits what it needs and decommits it again. Used only
+    // when `deterministic` is set; with no slot given (unit tests) or in normal mode the object is on the host heap.
+    // The host refuses to start a deterministic run without the slot (host/guest_arena.h).
+    GuestArenaRange state_slot;
+    // Deterministic mode (spec M4b-D3): the virtual clock (M4b-D4) and the run token (M4b-D5). Off: the host-timed
+    // kernel of M2-M4a, unchanged.
+    bool deterministic = false;
+    // Deterministic mode only. true: before each clock move the moving thread sleeps until host time has caught up, so
+    // a run is watchable (spec M4b §4.2 "Pacing"); false (--unpaced): virtual time runs as fast as the host computes.
+    bool paced = true;
+    // Deterministic mode (spec M4b-D13): the XBE's address range [begin, end). A function pointer in it is guest code,
+    // which the host runs on the guest stack; anything else (a host function, a patched stub) runs where it is called.
+    uint32_t guest_code_begin = 0;
+    uint32_t guest_code_end = 0;
 };
 
 // Why the guest stopped (spec M2 §3.1).
@@ -82,6 +133,16 @@ struct Implementation {
 // Every implemented kernel function. The order is not significant: rows are grouped by function family, in
 // ordinal order within a group.
 const std::vector<Implementation>& implementations();
+
+// The run token's progress, for the host's watchdog (spec M4b-D10, amendment A2).
+struct LockstepProgress {
+    uint64_t progress = 0;   // grows at every hand-off at a blocking point or exit and every clock move to a deadline
+                             // (not at yields, preemptions or the 1 us read steps)
+    bool has_holder = false;
+    bool pacing = false;
+    uint32_t holder_id = 0;
+    uint64_t holder_host_thread = 0;   // xplat_thread_current_id() of the holder
+};
 
 class Kernel {
 public:
@@ -118,8 +179,43 @@ public:
     // the kernel's life; nullptr if `ordinal` is not a data export JSRF imports (spec M2 §4.4).
     void* data_export(uint32_t ordinal);
 
+    // The committed pages of every NtAllocateVirtualMemory reservation, in address order (spec M4b-D8 "heap").
+    std::vector<MemoryRun> committed_virtual_memory() const;
+
+    // The host stack range of every guest thread this kernel started, including threads that have exited, in address
+    // order (spec M4b-D12). Empty where the platform cannot tell a thread's stack range (xplat_thread_stack_range).
+    std::vector<StackRange> guest_stack_ranges() const;
+
+    // Deterministic mode: the virtual clock in nanoseconds since the kernel started (read without moving it); nullopt
+    // in normal mode. The render loop counts --run-for with it (plan ruling R10).
+    std::optional<uint64_t> virtual_time_ns() const;
+
+    // Deterministic mode: the run token's progress for the host's watchdog (spec M4b-D10); nullopt in normal mode.
+    std::optional<LockstepProgress> lockstep_progress() const;
+
 private:
-    std::unique_ptr<detail::KernelState> state_;
+    std::unique_ptr<detail::KernelState, detail::StateDeleter> state_;
 };
+
+// For the QPC replacement (xapi, spec M4b-D4): in deterministic mode, a guest-visible read of the current kernel's
+// virtual clock in nanoseconds (only the token holder's reads move the clock 1 us on, amendment A5); nullopt
+// in normal mode or with no current kernel.
+std::optional<uint64_t> read_virtual_clock_ns();
+// The current kernel's virtual clock without moving it (host code that must not step it); nullopt like above.
+std::optional<uint64_t> virtual_clock_now_ns();
+
+// Guest and host stacks (spec M4b-D13). In deterministic mode every guest thread runs guest code on a guest stack and
+// host code on a separate host stack, both in the guest arena.
+// True when this build can switch stacks (32-bit Windows).
+bool stack_switch_supported();
+// The stub the host puts between a patched guest call and its host target: `push target; jmp <the switch>`.
+constexpr size_t kGuestEntryStubBytes = 10;
+// Writes that stub at `code` (kGuestEntryStubBytes, executable). False when the build cannot switch stacks.
+bool write_guest_entry_stub(uint8_t* code, const void* target);
+// For host code that calls a guest function pointer (xd3d8's vblank callback): true when the calling thread runs on
+// a stack block, and then call_guest() must be used, which runs `fn` (stdcall or cdecl, `count` dword arguments) on
+// the guest stack and returns its EAX.
+bool on_guest_thread_stacks();
+uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count);
 
 }  // namespace xkrnl
