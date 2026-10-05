@@ -1,0 +1,2 @@
+# An empty input script: no controller is connected and nothing is pressed. The M3b boot test passes it so that a
+# physical gamepad (or the keyboard) cannot drive its hidden-window runs; those runs only watch the logos and the title.

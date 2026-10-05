@@ -199,8 +199,8 @@ void* XBOXAPI XInputOpen(void* device_type, uint32_t port, uint32_t, void*) {
 
 // XInputClose (0x001C3C16): `MOV ECX,[ESP+4]; CALL XID_fCloseDevice; RET 4`, stdcall with 1 argument.
 void XBOXAPI XInputClose(void* device) {
-    auto* handle = static_cast<InputHandle*>(device);
-    if (!handle || handle->tag != kHandleTag) return;
+    InputHandle* handle = handle_of(device, "XInputClose");
+    if (!handle) return;   // nothing to free; the original's close returns no status either
     handle->tag = 0;
     xkrnl::ExFreePool(handle);
 }

@@ -324,8 +324,22 @@ TEST_CASE("the input functions reject a handle XInputOpen did not return") {
     CHECK(xapi::XInputGetCapabilities(nullptr, &caps) == 87);
     CHECK(xapi::XInputSetState(nullptr, &feedback) == 87);
     CHECK(xapi::XInputPoll(nullptr) == 87);
-    xapi::XInputClose(nullptr);   // ignored
     xapi::XInitDevices(0, nullptr);   // the game's call (0x00166858): nothing to start
+}
+
+TEST_CASE("XInputClose ignores a handle XInputOpen did not return, with one warning (spec M4a section 4.3, M2-D7)") {
+    g_log.clear();
+    KernelFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    FakeSource fake;
+    SourceScope scope(&fake);
+    fake.mask = 1;
+    xapi::XInputClose(nullptr);
+    xapi::XInputClose(nullptr);   // the same bad handle again: no second warning
+    CHECK(count_log_lines_starting_with("XInputClose") == 1);
+    void* handle = xapi::XInputOpen(gamepad_type(), 0, 0, nullptr);
+    REQUIRE(handle != nullptr);
+    xapi::XInputClose(handle);    // a real handle closes silently
+    CHECK(count_log_lines_starting_with("XInputClose") == 1);
 }
 
 TEST_CASE("every input replacement matches a stdcall redirect=yes row of symbols/xdk.csv (spec M4a-D2)") {

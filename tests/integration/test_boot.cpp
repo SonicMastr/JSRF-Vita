@@ -127,6 +127,10 @@ TEST_CASE("boot: jsrf.exe draws the logos, the warning and the title the same wa
     REQUIRE_MESSAGE(!expected_path.empty(), "tests/golden/title_path.txt is missing or empty");
     std::wstring probe_list;   // "190,550,...,2850"
     for (const ProbeExpectation& e : kProbes) probe_list += (probe_list.empty() ? L"" : L",") + std::to_wstring(e.frame);
+    // The runs are not about input, and a connected gamepad would drive the menus: an empty script (no controller, no
+    // presses) keeps the live devices out of them (M4a final review).
+    const fs::path no_input = fs::path(JSRF_SOURCE_DIR) / "tests" / "integration" / "inputs" / "none.txt";
+    REQUIRE_MESSAGE(fs::is_regular_file(no_input), no_input.string(), " is missing");
     for (int run_index = 0; run_index < 5; ++run_index) {
         // One log per run, so a failing run's log is still there afterwards (its path is in the failure output).
         const fs::path log = unique_temp_path("jsrf_title_run" + std::to_string(run_index)).replace_extension(".log");
@@ -140,8 +144,8 @@ TEST_CASE("boot: jsrf.exe draws the logos, the warning and the title the same wa
         fs::remove(log, ec);
         const std::wstring cmd = L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
                                  L"\" --userdata \"" + userdata.wstring() + L"\" --hidden-window --run-for " +
-                                 std::to_wstring(kRunForSeconds) + L" --probe-frames " + probe_list + L" --log \"" +
-                                 log.wstring() + L"\"";
+                                 std::to_wstring(kRunForSeconds) + L" --probe-frames " + probe_list +
+                                 L" --input-script \"" + no_input.wstring() + L"\" --log \"" + log.wstring() + L"\"";
         const DWORD code = run(cmd, (kRunForSeconds + 60) * 1000);
         const std::string log_text = read_all(log);
         const std::vector<LogLine> lines = parse_log(log_text);

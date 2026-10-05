@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,12 +25,27 @@ namespace {
 // Spec M4a §5: --run-for 75. The script's START presses reach New Game by poll 2700 and its last A press is released
 // at poll 3390. One poll is one game tick (survey §1.3), ticks run 140-260 ahead of the presented frames from the
 // title load on, and frame n comes about 1 + n / 59.94 s into the run (M3a trap-loop note §3), so poll 2700 is about
-// 45 s in and poll 3390 about 56 s; the census had the stage files read from the cache within 1.2 s of New Game (survey §2, corrected). 75 s
-// leaves about 19 s after the last press. tests/CMakeLists.txt derives integration_input's TIMEOUT from this number.
+// 42-44 s in and poll 3390 about 53-55 s; the census had the stage files read from the cache within 1.2 s of New Game
+// (survey §2, corrected). 75 s leaves about 20 s after the last press. tests/CMakeLists.txt derives integration_input's
+// TIMEOUT from this number.
 constexpr unsigned kRunForSeconds = 75;
 
 fs::path new_game_script() {
     return fs::path(JSRF_SOURCE_DIR) / "tests" / "integration" / "inputs" / "new_game.txt";
+}
+
+// new_game.txt plus a second controller that is connected from the start and unplugged at poll 2000 (plan ruling R3: a
+// port a script names is connected from the start, neutral until its first line; `disconnect` unplugs it). The
+// game's hot-plug path (XGetDeviceChanges reports the removal, the game re-creates its input layer and its E_FAIL
+// path, survey §1.2) then runs in the middle of the New Game script, which must still reach the stage. Written to the
+// temp folder at test time so the 44 lines of new_game.txt are not duplicated in the repository.
+fs::path write_hotplug_script() {
+    const fs::path path = unique_temp_path("jsrf_input_hotplug").replace_extension(".txt");
+    std::ofstream out(path, std::ios::binary);
+    out << read_all(new_game_script()) << "\n# port 1: connected from the start, unplugged mid-run (plan ruling R3)\n"
+        << "0 1 -\n"
+        << "2000 1 disconnect\n";
+    return path;
 }
 
 std::string lower(std::string s) {
@@ -194,13 +210,13 @@ TEST_CASE("input: the New Game script enters the GG's Garage on 5 fresh runs (sp
     }
 }
 
-TEST_CASE("input: a recording of the script holds its changes and replays to the same stage (spec M4a criterion 2)") {
+TEST_CASE("input: a recording of the script and an unplug holds its changes and replays to the same stage (spec M4a criterion 2)") {
     const std::string xbe = xbe_from_env();
     if (xbe.empty()) {
         MESSAGE("JSRF_XBE not set; skipping");
         return;
     }
-    const fs::path script = new_game_script();
+    const fs::path script = write_hotplug_script();
     const fs::path recording = unique_temp_path("jsrf_input_recording").replace_extension(".txt");
     std::error_code ec;
     fs::remove(recording, ec);
@@ -210,25 +226,34 @@ TEST_CASE("input: a recording of the script holds its changes and replays to the
     bool run_ok = check_stage_boot(recorded, "input: source script " + script.string());
     CHECK_RUN(recorded.log_text.find("input: recording to " + recording.string()) != std::string::npos,
               "no `input: recording to` line in the log");
+    // The game saw the unplug: xapi logs the port's change when the game asks for the connected devices.
+    CHECK_RUN(recorded.log_text.find("input: port 1 disconnected") != std::string::npos,
+              "no `input: port 1 disconnected` line in the log: the game did not see the unplug");
     keep_log_if_failed(recorded, run_ok, "the recording run");
 
     // Criterion 2: the recording's changes are exactly the script's (same poll index, port and state; ruling R4).
     std::string err;
     const std::optional<host::input::Script> script_lines = host::input::parse_script(read_all(script), err);
-    REQUIRE_MESSAGE(script_lines, "new_game.txt: ", err);
+    REQUIRE_MESSAGE(script_lines, script.string(), ": ", err);
     const std::optional<host::input::Script> recorded_lines = host::input::parse_script(read_all(recording), err);
     REQUIRE_MESSAGE(recorded_lines, "the recording ", recording.string(), ": ", err);
     const std::vector<host::input::ScriptLine> expected = host::input::normalized_changes(*script_lines);
     const std::vector<host::input::ScriptLine> actual = host::input::normalized_changes(*recorded_lines);
     INFO("script changes:", describe(expected), "\nrecorded changes:", describe(actual));
     CHECK(actual == expected);
+    // The unplug is in the recording itself, not only in the normalised comparison (plan ruling R4: a `disconnect` line).
+    const std::string recording_text = read_all(recording);
+    CHECK_MESSAGE(recording_text.find("1 disconnect") != std::string::npos,
+                  "the recording holds no `disconnect` line for port 1");
 
     // ... and playing the recording back reaches the same stage.
     const Boot replayed = boot(xbe, "jsrf_input_replay", script_option(recording));
     const bool replay_ok = check_stage_boot(replayed, "input: source script " + recording.string());
     keep_log_if_failed(replayed, replay_ok, "the replay run");
-    if (replay_ok && actual == expected)
+    if (replay_ok && actual == expected) {
         fs::remove(recording, ec);
-    else
-        MESSAGE("the recording is kept at ", recording.string());
+        fs::remove(script, ec);
+    } else {
+        MESSAGE("the recording is kept at ", recording.string(), " and the script at ", script.string());
+    }
 }
