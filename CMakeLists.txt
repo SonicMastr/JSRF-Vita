@@ -54,6 +54,7 @@ target_include_directories(doctest SYSTEM INTERFACE ${CMAKE_SOURCE_DIR}/external
 
 # `ctest` runs everything registered with add_test(), including the Python symbols validator below.
 enable_testing()
+add_subdirectory(libs/xmem)
 add_subdirectory(libs/xplat)
 add_subdirectory(libs/xkrnl)
 add_subdirectory(libs/xapi)

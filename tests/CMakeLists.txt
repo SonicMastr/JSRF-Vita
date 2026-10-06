@@ -8,6 +8,10 @@ add_test(NAME unit COMMAND jsrf_tests)
 # A hang (for example a guest thread left blocked, which ~Kernel waits for) must fail the test, not stall the run.
 set_tests_properties(unit PROPERTIES TIMEOUT 600)
 
+# xmem: guest addresses (spec M9-D2); portable, built by every preset.
+target_sources(jsrf_tests PRIVATE xmem/test_guest.cpp)
+target_link_libraries(jsrf_tests PRIVATE xmem)
+
 target_sources(jsrf_tests PRIVATE xkrnl/test_exports.cpp)
 target_link_libraries(jsrf_tests PRIVATE xkrnl)
 
