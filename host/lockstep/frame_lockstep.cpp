@@ -42,15 +42,47 @@ std::unique_ptr<FrameLockstep> FrameLockstep::create(const LockstepOptions& opti
     return lockstep;
 }
 
+bool FrameLockstep::guest_dword(uint32_t address) const {
+    if (address >= kXbeImageBegin && address <= kXbeImageEnd - 4) return true;
+    for (const xkrnl::MemoryRun& run : env_.heap_runs()) {
+        if (address >= run.base && uint64_t(address) + 4 <= uint64_t(run.base) + run.size) return true;
+    }
+    return false;
+}
+
+void FrameLockstep::apply_poke(const Poke& p, uint64_t frame) {
+    const unsigned long long n = frame;
+    char line[160];
+    uint32_t target = p.address;
+    char via[48] = "";
+    if (p.through_pointer) {
+        // Spec M8: the pointer is read now, at the poke's frame, so it names whatever object it points to then.
+        char poke[48];
+        std::snprintf(poke, sizeof poke, "*0x%08X+0x%X", p.address, p.offset);
+        const uint32_t base = read_guest_dword(env_.bytes, p.address);
+        target = base + p.offset;
+        if (base == 0) {
+            std::snprintf(line, sizeof line, "lockstep: poke %s at frame %llu skipped: the pointer is 0", poke, n);
+            env_.log(line);
+            return;
+        }
+        if (!guest_dword(target)) {
+            std::snprintf(line, sizeof line, "lockstep: poke %s at frame %llu skipped: 0x%08X is not committed guest memory",
+                          poke, n, target);
+            env_.log(line);
+            return;
+        }
+        std::snprintf(via, sizeof via, " (%s)", poke);
+    }
+    *env_.writable_dword(target) = p.value;
+    std::snprintf(line, sizeof line, "lockstep: poked 0x%08X%s = 0x%08X at frame %llu", target, via, p.value, n);
+    env_.log(line);
+}
+
 void FrameLockstep::on_frame(uint64_t frame) {
     // Ruling R8: pokes, hashes, the log line, the dump, then the comparison.
     for (const Poke& p : options_.pokes) {
-        if (p.frame != frame) continue;
-        *env_.writable_dword(p.address) = p.value;
-        char line[96];
-        std::snprintf(line, sizeof line, "lockstep: poked 0x%08X = 0x%08X at frame %llu", p.address, p.value,
-                      static_cast<unsigned long long>(frame));
-        env_.log(line);
+        if (p.frame == frame) apply_poke(p, frame);
     }
     const std::vector<xkrnl::StackRange> stacks = env_.stack_ranges ? env_.stack_ranges() : std::vector<xkrnl::StackRange>{};
     const std::vector<Region> regions = frame_regions(env_.bytes, env_.heap_runs());

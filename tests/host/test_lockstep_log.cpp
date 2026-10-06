@@ -149,8 +149,28 @@ TEST_CASE("parse_poke reads <addr>=<dword>@<frame> and refuses what cannot be po
     CHECK(err == "--poke: the address must be 4-byte aligned and inside the mapped XBE (0x00011000-0x00289000)");
     CHECK_FALSE(parse_poke("0x10000000=0x1@5", err));    // the arena, not the XBE
     CHECK_FALSE(parse_poke("0x0022E58C=1@5", err));      // values are hex with 0x
-    CHECK(err == "--poke needs <address>=<dword>@<frame>, for example 0x0022E58C=0x12345678@3000");
+    CHECK(err == "--poke needs <address>=<dword>@<frame> or *<pointer>+<offset>=<dword>@<frame>, for example "
+                 "0x0022E58C=0x12345678@3000");
     CHECK_FALSE(parse_poke("0x0022E58C=0x1@0", err));    // frames count from 1
+}
+
+TEST_CASE("parse_poke reads *<pointer>+<offset>=<dword>@<frame>: a dword behind a pointer the XBE holds") {
+    std::string err;
+    const std::optional<Poke> p = parse_poke("*0x0022FCE0+0x7F34=0x80000001@4800", err);
+    REQUIRE_MESSAGE(p, err);
+    CHECK(p->through_pointer);
+    CHECK(p->address == 0x0022FCE0);   // where the pointer is
+    CHECK(p->offset == 0x7F34);
+    CHECK(p->value == 0x80000001);
+    CHECK(p->frame == 4800);
+    CHECK_FALSE(parse_poke("0x0022E58C=0x1@5", err)->through_pointer);
+    CHECK_FALSE(parse_poke("*0x0022FCE0=0x1@5", err));          // no offset
+    CHECK(err == "--poke needs <address>=<dword>@<frame> or *<pointer>+<offset>=<dword>@<frame>, for example "
+                 "0x0022E58C=0x12345678@3000");
+    CHECK_FALSE(parse_poke("*0x0022FCE0+0x7F35=0x1@5", err));   // the target would not be aligned
+    CHECK(err == "--poke: the offset must be a multiple of 4");
+    CHECK_FALSE(parse_poke("*0x10000000+0x4=0x1@5", err));      // the pointer itself must be in the XBE
+    CHECK(err == "--poke: the address must be 4-byte aligned and inside the mapped XBE (0x00011000-0x00289000)");
 }
 
 TEST_CASE("the Z: cache is warm when a cache partition holds the marker and no copy is half done (plan ruling R14)") {

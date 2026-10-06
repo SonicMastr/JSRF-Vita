@@ -49,6 +49,9 @@ public:
 
 private:
     FrameLockstep(LockstepOptions options, LockstepEnv env) : options_(std::move(options)), env_(std::move(env)) {}
+    void apply_poke(const Poke& poke, uint64_t frame);
+    // A dword the guest owns: inside the mapped XBE or a committed heap run.
+    bool guest_dword(uint32_t address) const;
     LockstepOptions options_;
     LockstepEnv env_;
     std::unique_ptr<HashLogWriter> writer_;
