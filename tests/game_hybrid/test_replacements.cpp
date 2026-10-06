@@ -37,13 +37,19 @@ void __cdecl takes_reference(const uint64_t&) {}
 //   table (3, spec M11 §4);
 // - xapi: XAPILIB's heap (blocks, ranges and GetProcessHeap 7; ranges, commits, coalescing, segments, decommits and
 //   growth 6; the entry points 6; XAPI's wrappers 4) and XAPI's virtual memory (2, spec M11 §4);
-// - crt: the CRT's heap front end (7, spec M11 §4), and _atol with its isspace (2, spec M12-D11).
+// - crt: the CRT's heap front end (7, spec M11 §4), and _atol with its isspace (2, spec M12-D11);
+// - task: the root task class (4) and its killing (2), the task manager (6), and chains of children (1);
+// - collision: the collision world's entry list and block release (2);
+// - draw: the drawing object's constructor and the volume transform (2);
+// - motion, random, digits: the animation frame step, the seeded generator, decimal digits (1 each).
 struct AreaCount {
     const char* name;
     size_t rows;
 };
-constexpr AreaCount kAreaRows[] = {{"rng", 4}, {"matrix", 41}, {"math", 60}, {"xapi", 25}, {"crt", 9}};
-constexpr int kRealRows = 3 + 41 + 60 + 25 + 9;
+constexpr AreaCount kAreaRows[] = {{"rng", 4},       {"matrix", 41}, {"math", 60},   {"xapi", 25},  {"crt", 9},
+                                   {"task", 13},     {"collision", 2}, {"draw", 2},  {"motion", 1}, {"random", 1},
+                                   {"digits", 1}};
+constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 13 + 2 + 2 + 1 + 1 + 1;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {

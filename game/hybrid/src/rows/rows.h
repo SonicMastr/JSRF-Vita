@@ -19,5 +19,11 @@ std::vector<Replacement> matrix();   // rows/matrix.cpp
 std::vector<Replacement> math();     // rows/math.cpp
 std::vector<Replacement> xapi();     // rows/xapi.cpp
 std::vector<Replacement> crt();      // rows/crt.cpp
+std::vector<Replacement> task();       // rows/task.cpp
+std::vector<Replacement> collision();  // rows/collision.cpp
+std::vector<Replacement> draw();       // rows/draw.cpp
+std::vector<Replacement> motion();     // rows/motion.cpp
+std::vector<Replacement> random();     // rows/random.cpp
+std::vector<Replacement> digits();     // rows/digits.cpp
 
 }  // namespace game::rows
