@@ -42,7 +42,8 @@ std::vector<Replacement> media() {
         lockstep_only(JSRF_REPLACE_FASTCALL(0x00039A10, media::add_probe, "566A4C8BF1E8"), kKernelCalls),
         with_footprint(JSRF_REPLACE_FASTCALL(0x00039A80, media::update_probes, "5153568BF18B"),
                        footprints::probes_of_zone_list_at_ecx),
-        lockstep_only(JSRF_REPLACE_THISCALL(0x00039B30, media::destroy_zone_list, "F64424040156"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_THISCALL(0x00039B30, media::destroy_zone_list, "F644240401568BF1C70668"),
+                      kKernelCalls),
         // Outside S1: the point-in-volume test (cdecl) and the part-table relocation (stdcall) the batch's functions
         // call.
         with_footprint(JSRF_REPLACE(0x0004A6F0, media::point_in_volume, "83EC0C538B5C"), nothing),

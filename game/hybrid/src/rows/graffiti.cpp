@@ -19,7 +19,8 @@ std::vector<Replacement> graffiti() {
         with_footprint(JSRF_REPLACE_FASTCALL(0x0003E9A0, graffiti::clear_queries, "8D8118080000"),
                        footprints::object_at_ecx<sizeof(Registry)>),
         // The scalar deleting destructor frees through the CRT (spec M11-D3).
-        lockstep_only(with_footprint(JSRF_REPLACE_THISCALL(0x0003EE70, graffiti::destroy_registry, "F64424040156"),
+        lockstep_only(with_footprint(JSRF_REPLACE_THISCALL(0x0003EE70, graffiti::destroy_registry,
+                                                           "F644240401568BF1C70608"),
                                      footprints::bytes_at_ecx<0, 4>),
                       kKernelCalls),
         // The lookups by key. 0x0003E720, 0x0003F410, 0x0003F450, 0x0003F490 and 0x0003F3D0 (not decompiled) all

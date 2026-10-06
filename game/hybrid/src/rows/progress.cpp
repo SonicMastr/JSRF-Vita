@@ -37,7 +37,7 @@ std::vector<Replacement> progress() {
         //
         // Event flags and status bits (flags.cpp).
         with_footprint(JSRF_REPLACE_THISCALL(0x00039B50, progress::flag_matches, "8B442404568B"), footprints::nothing),
-        with_footprint(JSRF_REPLACE_THISCALL(0x00039BE0, progress::write_flag, "8B5424048BC2"), kObject),
+        with_footprint(JSRF_REPLACE_THISCALL(0x00039BE0, progress::write_flag, "8B5424048BC256"), kObject),
         // flags_all_match and write_flags differ at their 6th byte (PUSH EBP or PUSH ESI).
         with_footprint(JSRF_REPLACE_THISCALL(0x00039D40, progress::flags_all_match, "538B5C240C55"),
                        footprints::nothing),
@@ -163,7 +163,7 @@ std::vector<Replacement> progress() {
         with_footprint(JSRF_REPLACE_FASTCALL(0x0003B790, progress::restore, "568BC1578D50"), kObject),
         // The scalar deleting destructor (0x0003B7C0, a function Ghidra did not define: the vtable 0x001CA3D8's slot)
         // frees through _free when bit 0 of its argument is set.
-        lockstep_only(with_footprint(JSRF_REPLACE_THISCALL(0x0003B7C0, progress::destroy, "F64424040156"),
+        lockstep_only(with_footprint(JSRF_REPLACE_THISCALL(0x0003B7C0, progress::destroy, "F644240401568BF1C706D8"),
                                      footprints::object_at_ecx<4>),
                       kKernelCalls),
         // The folded getter 0x00039CA0 (MOV EAX,[ECX+0xC]; RET, spec M12-D8), patched through its padding.
