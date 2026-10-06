@@ -19,7 +19,7 @@ std::vector<Replacement> text() {
         JSRF_REPLACE_STDCALL(0x0003C860, text::find_single_byte, "5355668B6C24"),
         // The printer's methods (thiscall). It is on the heap (0x0007BF5A), so the footprints name the current layer's
         // colour or glyph lists, the caller's glyph, or layer 0's scale, which measure sets and puts back.
-        with_footprint(JSRF_REPLACE_THISCALL(0x0003C8D0, text::set_colour, "8B44240483F8"), footprints::text_colour),
+        with_footprint(JSRF_REPLACE_THISCALL(0x0003C8D0, text::set_colour, "8B44240483F807"), footprints::text_colour),
         with_footprint(JSRF_REPLACE_THISCALL(0x0003CA20, text::add_double_byte_glyph, "518B54240853"),
                        footprints::text_layer_lists),
         with_footprint(JSRF_REPLACE_THISCALL(0x0003CBC0, text::add_single_byte_glyph, "8B442404D905"),

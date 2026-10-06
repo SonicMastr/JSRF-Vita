@@ -45,7 +45,7 @@ std::vector<Replacement> progress() {
         with_footprint(JSRF_REPLACE_THISCALL(0x00039DB0, progress::flag_is_set, "8B4424088B542404"),
                        footprints::nothing),
         with_footprint(JSRF_REPLACE_THISCALL(0x00039DE0, progress::set_flag, "8B44240C8B54"), kObject),
-        with_footprint(JSRF_REPLACE_THISCALL(0x0003AE20, progress::clear_flag_set, "8B44240483F8"), kObject),
+        with_footprint(JSRF_REPLACE_THISCALL(0x0003AE20, progress::clear_flag_set, "8B44240483F803"), kObject),
         // clear_status_bit and status_bit differ at their 11th byte (the JAE's distance).
         with_footprint(JSRF_REPLACE_THISCALL(0x00039CF0, progress::clear_status_bit, "8BC18B4C240483F9207311"),
                        kObject),

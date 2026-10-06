@@ -155,15 +155,16 @@ TEST_CASE("the game's table: the RNG, MMATRIX, and the planted bad rng_next_unit
     std::set<std::string> names;
     std::set<const void*> functions;
     for (const game::Replacement& r : game::replacements()) {
-        CHECK_MESSAGE(names.insert(r.name).second, r.name, " is not unique");
-        CHECK_MESSAGE(functions.insert(r.function).second, r.name, "'s function is another row's too");
+        CHECK_MESSAGE(names.insert(r.name).second, std::string(r.name), " is not unique");
+        CHECK_MESSAGE(functions.insert(r.function).second, std::string(r.name), "'s function is another row's too");
     }
     // A row's bytes run to the first byte no other row starts with (AGENTS "Decompiling game code" step 6), so that a
     // wrong address fails the host's check. Two rows break that exactly when one's bytes begin the other's.
     for (const game::Replacement& a : game::replacements()) {
         for (const game::Replacement& b : game::replacements()) {
             if (a.address == b.address) continue;   // the planted row shares its real twin's bytes
-            CHECK_MESSAGE(std::string(b.bytes).rfind(a.bytes, 0) != 0, a.name, "'s bytes begin ", b.name, "'s");
+            CHECK_MESSAGE(std::string(b.bytes).rfind(a.bytes, 0) != 0, std::string(a.name), "'s bytes begin ",
+                          std::string(b.name), "'s");
         }
     }
     const game::Replacement* next = game::find_replacement("rng_next15");
