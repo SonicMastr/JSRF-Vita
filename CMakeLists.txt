@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.28)
 project(jsrf LANGUAGES C CXX)
 
+# The portable-only build (spec M9-D8, cmake/portable.cmake): the libraries that must build for any ISA with any
+# compiler (xmem, game, xshader, xgraphics) and their tests, for scripts/portable_check.sh. Everything below is the
+# Windows build of the hybrid host and every library.
+option(JSRF_PORTABLE_ONLY "Build only the portable libraries and their tests, with any compiler" OFF)
+if(JSRF_PORTABLE_ONLY)
+  include(cmake/portable.cmake)
+  return()
+endif()
+
 # MSVC only: the host depends on MSVC-specific features (inline __asm in host/patch/trap.cpp, MASM for
 # host/reserve.asm, and the link.exe flags that pin the XBE address range in host/CMakeLists.txt).
 if(NOT MSVC)

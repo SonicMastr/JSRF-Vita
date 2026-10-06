@@ -42,7 +42,7 @@ T* host(GuestAddr address) {
 // buffer relies on); on a 64-bit host a pointer below the base or 4 GB past it is not one.
 inline bool guest_fits(const void* pointer) {
     const uintptr_t offset = reinterpret_cast<uintptr_t>(pointer) - detail::g_base;
-    return uint64_t(offset) <= 0xFFFFFFFFu;
+    return (uint64_t(offset) >> 32) == 0;   // a shift, not a compare, so a 32-bit build does not warn it always holds
 }
 
 // The guest address of a host pointer into guest memory. A pointer outside it cannot be stored where the game would

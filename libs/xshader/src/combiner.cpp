@@ -53,12 +53,13 @@ float map_input(float x, uint32_t mapping) {
 // The output mappings (PS_COMBINEROUTPUT_*, flags bits 3-5).
 float map_output(float x, uint32_t mapping) {
     switch (mapping) {
+        case kOutIdentity: return x;
         case kOutBias: return x - 0.5f;
         case kOutShiftLeft1: return x * 2.0f;
         case kOutShiftLeft1Bias: return (x - 0.5f) * 2.0f;
         case kOutShiftLeft2: return x * 4.0f;
         case kOutShiftRight1: return x / 2.0f;
-        default: return x;   // kOutIdentity (and the undefined 0x28 and 0x38)
+        default: return x;   // the undefined 0x28 and 0x38 act as identity
     }
 }
 
