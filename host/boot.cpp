@@ -417,16 +417,34 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         if (!found) return fail("--ab: " + name + " is not a replacement that is on");
         compared.push_back(found);
     }
+    // The stack scrub (spec M11-D8): every real row goes through its entry, whether replaced or not, and those not
+    // replaced (no chosen row at their address) run their original there.
+    std::vector<const game::Replacement*> patched = replaced, entries = compared, originals;
+    if (o.stack_scrub) {
+        for (const game::Replacement& r : game::replacements()) {
+            if (r.planted) continue;
+            bool covered = false;
+            for (const game::Replacement* chosen : replaced) covered = covered || chosen->address == r.address;
+            if (!covered) originals.push_back(&r);
+        }
+        patched.insert(patched.end(), originals.begin(), originals.end());
+        entries = patched;
+    }
     const auto route_game = [&](uint32_t target) { return switch_stacks ? guest_entry_stub(target) : target; };
-    if (!patch::apply_game_replacements(replaced, compared, mem, route_game, err, &rt.patch_log()))
+    if (!patch::apply_game_replacements(patched, entries, mem, route_game, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
     std::string replaced_names;
     for (const game::Replacement* r : replaced) replaced_names += std::string(replaced_names.empty() ? "" : ", ") + r->name;
     log::write(log::Level::Info, "game: %zu functions replaced%s%s", replaced.size(), replaced.empty() ? "" : ": ",
                replaced_names.c_str());
-    if (!compared.empty()) {
+    if (!compared.empty() || o.stack_scrub) {
         patch::AbConfig ab;
         ab.rows = compared;
+        if (o.stack_scrub) {
+            ab.scrubbed = patched;
+            ab.originals = originals;
+            ab.scrub_bytes = patch::kStackScrubBytes;
+        }
         ab.every = o.ab_every;
         ab.code = mem;
         ab.regions = patch::game_global_regions();
@@ -442,7 +460,11 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         std::string compared_names;
         for (const game::Replacement* r : compared)
             compared_names += std::string(compared_names.empty() ? "" : ", ") + r->name;
-        log::write(log::Level::Info, "game: A/B on %s, every %u calls", compared_names.c_str(), o.ab_every);
+        if (!compared.empty())
+            log::write(log::Level::Info, "game: A/B on %s, every %u calls", compared_names.c_str(), o.ab_every);
+        if (o.stack_scrub)
+            log::write(log::Level::Info, "game: stack scrub on %zu rows, %zu of them running their original",
+                       patched.size(), originals.size());
     }
     // Data exports point at the kernel's own storage (spec M2 §4.4): ExEventObjectType and
     // PsThreadObjectType are its type objects, the rest are variables in its low pool.

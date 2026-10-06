@@ -32,10 +32,19 @@ struct AbConfig {
     // A count that changes whenever another guest thread or a DPC may have run: in jsrf.exe the run token's hand-offs
     // plus the virtual clock (spec M7-D4). A comparison whose original changed it stops the run. Empty: not checked.
     std::function<uint64_t()> kernel_activity;
+    // The stack scrub (spec M11-D8), on when scrub_bytes > 0: every row in `scrubbed`, already patched with its
+    // ab_entry, zeroes up to scrub_bytes of guest stack below its call after each call; those in `originals` (rows not
+    // replaced) run their original there. The compared rows may be among `scrubbed`.
+    std::vector<const game::Replacement*> scrubbed;
+    std::vector<const game::Replacement*> originals;
+    uint32_t scrub_bytes = 0;
 };
 
-// Starts A/B for config.rows: reads each row's JMP from `code` (so call it after the rows are patched) and installs
-// the game library's services. False with `err` when a row's site is outside `code`, when two rows share a function,
+// The guest stack the stack scrub zeroes: one page below each call (spec M11-D8).
+constexpr uint32_t kStackScrubBytes = 0x1000;
+
+// Starts A/B for config.rows, and the stack scrub for config.scrubbed: reads each row's JMP from `code` (so call it
+// after the rows are patched) and installs the game library's services. False with `err` when a row's site is outside `code`, when two rows share a function,
 // or when a row takes a pointer or reference parameter or is a method and declares no footprint: writes through those
 // would be neither compared nor undone, so they would happen twice (spec M7-D5, M9-D7).
 bool start_ab(AbConfig config, std::string& err);

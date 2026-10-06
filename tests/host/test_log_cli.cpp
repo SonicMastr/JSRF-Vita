@@ -410,3 +410,19 @@ TEST_CASE("parse_cli reads --ab and --ab-every, which need --deterministic (spec
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--ab-every", "4"}));
     CHECK(err == "--ab-every needs --ab");
 }
+
+TEST_CASE("parse_cli reads --stack-scrub, which needs --deterministic (spec M11-D8)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    const auto parse = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        return host::parse_cli(int(argv.size()), argv.data(), exe, err);
+    };
+    std::optional<host::Options> o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--stack-scrub"});
+    REQUIRE(o);
+    CHECK(o->stack_scrub);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe"})->stack_scrub);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--stack-scrub"}));
+    CHECK(err == "--stack-scrub needs --deterministic");
+}

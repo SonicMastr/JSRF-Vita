@@ -8,6 +8,9 @@
 // The entry has the replacement's own signature, so the game calls it exactly as it called the original:
 // Ab<&function>::entry for a function, and for a __thiscall method a __fastcall function whose first two parameters
 // are ECX (this) and EDX (unused), which is how thiscall passes them.
+//
+// The same entries carry the stack scrub (spec M11-D8): with it on, every row goes through its entry, a row that is
+// not replaced runs its original there, and after every call the host zeroes the guest stack below the call.
 #include <xkrnl/kernel.h>
 
 #include <cstdint>
@@ -26,6 +29,12 @@ struct AbServices {
     xkrnl::GuestRegs (*run_original)(const void* key, const uint32_t* args, uint32_t count, xkrnl::GuestRegs in);
     // Compares the replacement's result and the state it left with the original's; a difference ends the run.
     void (*compare)(const void* key, const xkrnl::GuestRegs& original, const xkrnl::GuestRegs& replacement);
+    // The stack scrub (spec M11-D8); null when it is off. Whether the row runs its original (it is not replaced); the
+    // original's plain call (its bytes back for the call, nothing compared or restored); and what follows every call.
+    bool (*runs_original)(const void* key) = nullptr;
+    xkrnl::GuestRegs (*call_original)(const void* key, const uint32_t* args, uint32_t count,
+                                      xkrnl::GuestRegs in) = nullptr;
+    void (*after_call)(const void* key) = nullptr;
 };
 void set_ab_services(const AbServices* services);   // nullptr turns A/B off
 
@@ -70,6 +79,36 @@ inline bool ab_due(const void* key) {
     return s && !ab_active() && s->due(key);
 }
 
+// The stack scrub's two questions: does this row run its original, and the call that follows each row's.
+inline bool runs_original(const void* key) {
+    const AbServices* s = ab_services();
+    return s && s->runs_original && s->runs_original(key);
+}
+
+template <typename R>
+R original_call(const void* key, CallFrame& frame) {
+    frame.in.float_return = std::is_floating_point_v<R> ? 1 : 0;
+    if constexpr (std::is_void_v<R>) {
+        ab_services()->call_original(key, frame.stack, frame.count(), frame.in);
+    } else {
+        return result_from<R>(ab_services()->call_original(key, frame.stack, frame.count(), frame.in));
+    }
+}
+
+// Runs `call` (the row's original, its replacement, or a comparison of the two), then the host's after_call.
+template <typename R, typename Call>
+R then_after(const void* key, Call call) {
+    const AbServices* s = ab_services();
+    if constexpr (std::is_void_v<R>) {
+        call();
+        if (s && s->after_call) s->after_call(key);
+    } else {
+        const R result = call();
+        if (s && s->after_call) s->after_call(key);
+        return result;
+    }
+}
+
 template <auto F>
 struct Ab;
 
@@ -77,10 +116,14 @@ template <typename R, typename... A, R(__cdecl* F)(A...)>
 struct Ab<F> {
     static R __cdecl entry(A... a) {
         const void* key = reinterpret_cast<const void*>(F);
-        if (!ab_due(key)) return F(a...);
         CallFrame frame;
+        if (runs_original(key)) {
+            (frame.stack_parameter<A>(a), ...);
+            return then_after<R>(key, [&] { return original_call<R>(key, frame); });
+        }
+        if (!ab_due(key)) return then_after<R>(key, [&] { return F(a...); });
         (frame.stack_parameter<A>(a), ...);
-        return compare_call<R>(key, frame, [&] { return F(a...); });
+        return then_after<R>(key, [&] { return compare_call<R>(key, frame, [&] { return F(a...); }); });
     }
 };
 
@@ -88,10 +131,14 @@ template <typename R, typename... A, R(__stdcall* F)(A...)>
 struct Ab<F> {
     static R __stdcall entry(A... a) {
         const void* key = reinterpret_cast<const void*>(F);
-        if (!ab_due(key)) return F(a...);
         CallFrame frame;
+        if (runs_original(key)) {
+            (frame.stack_parameter<A>(a), ...);
+            return then_after<R>(key, [&] { return original_call<R>(key, frame); });
+        }
+        if (!ab_due(key)) return then_after<R>(key, [&] { return F(a...); });
         (frame.stack_parameter<A>(a), ...);
-        return compare_call<R>(key, frame, [&] { return F(a...); });
+        return then_after<R>(key, [&] { return compare_call<R>(key, frame, [&] { return F(a...); }); });
     }
 };
 
@@ -99,10 +146,14 @@ template <typename R, typename... A, R(__fastcall* F)(A...)>
 struct Ab<F> {
     static R __fastcall entry(A... a) {
         const void* key = reinterpret_cast<const void*>(F);
-        if (!ab_due(key)) return F(a...);
         CallFrame frame;
+        if (runs_original(key)) {
+            (frame.fastcall_parameter<A>(a), ...);
+            return then_after<R>(key, [&] { return original_call<R>(key, frame); });
+        }
+        if (!ab_due(key)) return then_after<R>(key, [&] { return F(a...); });
         (frame.fastcall_parameter<A>(a), ...);
-        return compare_call<R>(key, frame, [&] { return F(a...); });
+        return then_after<R>(key, [&] { return compare_call<R>(key, frame, [&] { return F(a...); }); });
     }
 };
 
@@ -111,11 +162,15 @@ template <typename R, typename C, typename... A, R (__thiscall C::*M)(A...)>
 struct Ab<M> {
     static R __fastcall entry(C* self, void*, A... a) {
         const void* key = member_address(M);
-        if (!ab_due(key)) return (self->*M)(a...);
         CallFrame frame;
         frame.in.ecx = as_register(self);
+        if (runs_original(key)) {
+            (frame.stack_parameter<A>(a), ...);
+            return then_after<R>(key, [&] { return original_call<R>(key, frame); });
+        }
+        if (!ab_due(key)) return then_after<R>(key, [&] { return (self->*M)(a...); });
         (frame.stack_parameter<A>(a), ...);
-        return compare_call<R>(key, frame, [&] { return (self->*M)(a...); });
+        return then_after<R>(key, [&] { return compare_call<R>(key, frame, [&] { return (self->*M)(a...); }); });
     }
 };
 

@@ -360,4 +360,8 @@ GuestRegs call_guest_regs(const void* fn, const uint32_t* args, uint32_t count, 
     return detail::call_guest_regs(fn, args, count, in);
 }
 
+bool guest_stack_below_entry(uint32_t* low, uint32_t* top) {
+    return detail::guest_stack_below_entry(low, top);
+}
+
 }  // namespace xkrnl

@@ -473,6 +473,17 @@ bool on_thread_stacks() {
     return g_tls_index != TLS_OUT_OF_INDEXES && TlsGetValue(g_tls_index) != nullptr;
 }
 
+// The block is [guard][host stack][guard][guest stack] (run_on_thread_stacks), so the guest stack starts one guard
+// above the host stack's top. guest_sp is the innermost guest->host entry's save area while host code it reached runs
+// (xkrnl_guest_entry_common sets it, step 3).
+bool guest_stack_below_entry(uint32_t* low, uint32_t* top) {
+    auto* sw = g_tls_index != TLS_OUT_OF_INDEXES ? static_cast<StackSwitchState*>(TlsGetValue(g_tls_index)) : nullptr;
+    if (!sw) return false;
+    *low = sw->host_high + uint32_t(kStackGuardBytes);
+    *top = sw->guest_sp;
+    return *top > *low;
+}
+
 uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count) {
     auto* sw = g_tls_index != TLS_OUT_OF_INDEXES ? static_cast<StackSwitchState*>(TlsGetValue(g_tls_index)) : nullptr;
     const Config& c = state().config;

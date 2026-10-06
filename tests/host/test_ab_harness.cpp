@@ -356,3 +356,55 @@ TEST_CASE("A/B: a footprint with more regions than a call can hold stops the run
     REQUIRE_FALSE(run.stops.empty());
     CHECK(run.stops[0] == "A/B: good_fill's footprint has more than 8 regions (spec M9-D7)");
 }
+
+// The stack scrub (spec M11-D8): every row goes through its entry; one that is not replaced runs its original there,
+// one that is runs its replacement, and neither is compared. (The zeroing itself needs a guest stack block, which only
+// a deterministic jsrf.exe run has; off one, after_call leaves the stack alone.)
+patch::AbConfig scrub_config(const game::Replacement& row, bool original, const Site& site,
+                             std::vector<std::string>& stops) {
+    patch::AbConfig config = config_for({}, site, 1, stops);
+    config.scrubbed = {&row};
+    if (original) config.originals = {&row};
+    config.scrub_bytes = patch::kStackScrubBytes;
+    return config;
+}
+
+TEST_CASE("stack scrub: a row that is not replaced runs its original through its entry, a replaced one its own") {
+    KernelFixture f;
+    Site site(reinterpret_cast<const void*>(&original_step));
+    const game::Replacement row = JSRF_REPLACE(site.address(), wrong_result, site.bytes.c_str());
+    const std::vector<const game::Replacement*> rows{&row};
+    std::string err;
+    std::vector<std::string> stops;
+    REQUIRE_MESSAGE(patch::apply_game_replacements(rows, rows, site.span(), [](uint32_t t) { return t; }, err), err);
+    const auto call = reinterpret_cast<uint32_t(__cdecl*)(uint32_t)>(site.code);
+
+    std::memset(g_globals, 0, sizeof g_globals);
+    REQUIRE_MESSAGE(patch::start_ab(scrub_config(row, true, site, stops), err), err);
+    CHECK(call(4) == 8u);   // the original: (0 + 4) * 2
+    CHECK(call(1) == 10u);
+    CHECK(patch::ab_comparisons() == 0u);
+    patch::stop_ab();
+
+    std::memset(g_globals, 0, sizeof g_globals);
+    REQUIRE_MESSAGE(patch::start_ab(scrub_config(row, false, site, stops), err), err);
+    CHECK(call(4) == 12u);   // the replacement: (0 + 4) * 3
+    patch::stop_ab();
+    CHECK(stops.empty());
+}
+
+TEST_CASE("stack scrub: an original that lets other code run stops the run (spec M11-D8)") {
+    KernelFixture f;
+    Site site(reinterpret_cast<const void*>(&original_waits));
+    const game::Replacement row = JSRF_REPLACE(site.address(), same_as_waits, site.bytes.c_str());
+    const std::vector<const game::Replacement*> rows{&row};
+    std::string err;
+    std::vector<std::string> stops;
+    REQUIRE_MESSAGE(patch::apply_game_replacements(rows, rows, site.span(), [](uint32_t t) { return t; }, err), err);
+    REQUIRE_MESSAGE(patch::start_ab(scrub_config(row, true, site, stops), err), err);
+    reinterpret_cast<uint32_t(__cdecl*)(uint32_t)>(site.code)(3);
+    REQUIRE(stops.size() == 1);
+    CHECK(stops[0] == "stack scrub: same_as_waits's original let other code run, which could call it unscrubbed "
+                      "(spec M11-D8)");
+    patch::stop_ab();
+}
