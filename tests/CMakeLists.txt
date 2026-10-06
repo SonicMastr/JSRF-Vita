@@ -11,7 +11,7 @@ set_tests_properties(unit PROPERTIES TIMEOUT 600)
 target_sources(jsrf_tests PRIVATE xkrnl/test_exports.cpp)
 target_link_libraries(jsrf_tests PRIVATE xkrnl)
 
-target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp xplat/test_timers.cpp)
+target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp xplat/test_timers.cpp xplat/test_audio.cpp)
 target_link_libraries(jsrf_tests PRIVATE xplat)
 
 # The window tests push SDL events directly, so they link SDL itself as well as xplat.
@@ -63,7 +63,7 @@ target_link_libraries(jsrf_tests PRIVATE xd3d8)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xd3d8/src)
 
 # xdsound tests reach the buffer internals and the replaceable clock (libs/xdsound/src).
-target_sources(jsrf_tests PRIVATE xdsound/test_adpcm.cpp xdsound/test_api_table.cpp xdsound/test_cursor.cpp xdsound/test_mixer.cpp xdsound/test_spatial.cpp xdsound/test_dsound.cpp xdsound/test_replacements.cpp xdsound/test_threads.cpp)
+target_sources(jsrf_tests PRIVATE xdsound/test_adpcm.cpp xdsound/test_api_table.cpp xdsound/test_cursor.cpp xdsound/test_mix_engine.cpp xdsound/test_mixer.cpp xdsound/test_spatial.cpp xdsound/test_dsound.cpp xdsound/test_replacements.cpp xdsound/test_threads.cpp)
 target_link_libraries(jsrf_tests PRIVATE xdsound)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/src)
 

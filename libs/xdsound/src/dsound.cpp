@@ -9,8 +9,12 @@
 #include <new>
 #include <vector>
 
+#include "adpcm.h"
 #include "buffer.h"
 #include "lock.h"
+#include "mix_engine.h"
+#include "mixer.h"
+#include "spatial.h"
 #include "xdsound/xdsound.h"
 
 namespace xdsound {
@@ -60,6 +64,9 @@ HRESULT accept_listener_setting(void* pDS, const char* function) {
     return checked_ds(pDS, function) ? kDS_OK : kDSErrInvalidCall;
 }
 
+constexpr DWORD kCaps3d = 0x10;           // DSBCAPS_CTRL3D
+constexpr LONG kReverbOff = -10000;       // DSI3DL2LISTENER lRoom at its minimum: no reverb
+
 }  // namespace
 
 HRESULT XBOXAPI DirectSoundCreate(const void*, void** ppDirectSound, void*) {
@@ -68,6 +75,7 @@ HRESULT XBOXAPI DirectSoundCreate(const void*, void** ppDirectSound, void*) {
     void* memory = xkrnl::ExAllocatePool(sizeof(DirectSound));
     if (!memory) return kDSErrOutOfMemory;
     *ppDirectSound = new (memory) DirectSound();
+    detail::start_mix_clock();   // when the host set outputs (spec M6-D2); once
     return kDS_OK;
 }
 
@@ -149,7 +157,9 @@ HRESULT XBOXAPI IDirectSound_SetEffectData(void* pDS, DWORD dwEffectIndex, DWORD
 
 HRESULT XBOXAPI IDirectSound_CommitDeferredSettings(void* pDS) {
     const detail::ApiLock lock;
-    return accept_listener_setting(pDS, "IDirectSound_CommitDeferredSettings");
+    if (!checked_ds(pDS, "IDirectSound_CommitDeferredSettings")) return kDSErrInvalidCall;
+    detail::commit_deferred();   // every DS3D_DEFERRED listener and buffer setting (spec M6-D6)
+    return kDS_OK;
 }
 
 HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pdsbd, void** ppBuffer, void*) {
@@ -160,6 +170,7 @@ HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pd
     if (!memory) return kDSErrOutOfMemory;
     auto* buffer = new (memory) detail::Buffer();
     buffer->format = *pdsbd->lpwfxFormat;
+    buffer->is3d = (pdsbd->dwFlags & kCaps3d) != 0;
     if (pdsbd->dwBufferBytes != 0) {
         // Low memory, like every address the guest is given (AGENTS.md "Kernel rules"); 4 = PAGE_READWRITE.
         void* data = xkrnl::MmAllocateContiguousMemoryEx(pdsbd->dwBufferBytes, 0, 0x7FFFFFFF, 0x1000, 4);
@@ -174,14 +185,29 @@ HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pd
         buffer->owns_data = true;
     }
     *ppBuffer = buffer;
+    detail::register_buffer(*buffer);
+    if (buffer->format.wFormatTag != detail::kFormatPcm && buffer->format.wFormatTag != detail::kFormatXboxAdpcm)
+        xkrnl::warn_once("IDirectSound_CreateSoundBuffer", buffer->format.wFormatTag,
+                         "a format the mixer cannot read; the buffer keeps time but is silent");
     return kDS_OK;
 }
 
 // ---- Listener settings and per-frame calls: accepted and ignored (spec M3a §4.4) ----
 
-HRESULT XBOXAPI IDirectSound_SetAllParameters(void* pDS, const void*, DWORD) {
+HRESULT XBOXAPI IDirectSound_SetAllParameters(void* pDS, const void* pListener, DWORD dwApply) {
     const detail::ApiLock lock;
-    return accept_listener_setting(pDS, "IDirectSound_SetAllParameters");
+    if (!checked_ds(pDS, "IDirectSound_SetAllParameters") || !pListener) return kDSErrInvalidCall;
+    detail::Ds3dListener in;
+    std::memcpy(&in, pListener, sizeof in);
+    if (in.dwSize != sizeof in) return kDSErrInvalidCall;   // the game checks the same size first (0x0016D460)
+    detail::Listener3d& l = dwApply ? detail::pending_listener() : detail::listener();
+    l.position = in.vPosition;
+    l.front = in.vOrientFront;
+    l.top = in.vOrientTop;
+    l.rolloff = in.flRolloffFactor;
+    if (dwApply) detail::mark_listener_pending();
+    else detail::republish_all();   // every buffer against the new listener
+    return kDS_OK;
 }
 
 HRESULT XBOXAPI IDirectSound_SetDistanceFactor(void* pDS, float, DWORD) {
@@ -194,19 +220,39 @@ HRESULT XBOXAPI IDirectSound_SetDopplerFactor(void* pDS, float, DWORD) {
     return accept_listener_setting(pDS, "IDirectSound_SetDopplerFactor");
 }
 
-HRESULT XBOXAPI IDirectSound_SetOrientation(void* pDS, float, float, float, float, float, float, DWORD) {
-    const detail::ApiLock lock;
-    return accept_listener_setting(pDS, "IDirectSound_SetOrientation");
+namespace {
+
+// The listener setters change the listener now (dwApply 0) or at CommitDeferredSettings (DS3D_DEFERRED, 1).
+template <typename Change>
+HRESULT change_listener(void* pDS, const char* function, DWORD apply, Change change) {
+    if (!checked_ds(pDS, function)) return kDSErrInvalidCall;
+    change(apply ? detail::pending_listener() : detail::listener());
+    if (apply) detail::mark_listener_pending();
+    else detail::republish_all();
+    return kDS_OK;
 }
 
-HRESULT XBOXAPI IDirectSound_SetPosition(void* pDS, float, float, float, DWORD) {
+}  // namespace
+
+HRESULT XBOXAPI IDirectSound_SetOrientation(void* pDS, float xFront, float yFront, float zFront, float xTop, float yTop,
+                                            float zTop, DWORD dwApply) {
     const detail::ApiLock lock;
-    return accept_listener_setting(pDS, "IDirectSound_SetPosition");
+    return change_listener(pDS, "IDirectSound_SetOrientation", dwApply, [&](detail::Listener3d& l) {
+        l.front = {xFront, yFront, zFront};
+        l.top = {xTop, yTop, zTop};
+    });
 }
 
-HRESULT XBOXAPI IDirectSound_SetRolloffFactor(void* pDS, float, DWORD) {
+HRESULT XBOXAPI IDirectSound_SetPosition(void* pDS, float x, float y, float z, DWORD dwApply) {
     const detail::ApiLock lock;
-    return accept_listener_setting(pDS, "IDirectSound_SetRolloffFactor");
+    return change_listener(pDS, "IDirectSound_SetPosition", dwApply,
+                           [&](detail::Listener3d& l) { l.position = {x, y, z}; });
+}
+
+HRESULT XBOXAPI IDirectSound_SetRolloffFactor(void* pDS, float flRolloffFactor, DWORD dwApply) {
+    const detail::ApiLock lock;
+    return change_listener(pDS, "IDirectSound_SetRolloffFactor", dwApply,
+                           [&](detail::Listener3d& l) { l.rolloff = flRolloffFactor; });
 }
 
 HRESULT XBOXAPI IDirectSound_SetVelocity(void* pDS, float, float, float, DWORD) {
@@ -214,8 +260,12 @@ HRESULT XBOXAPI IDirectSound_SetVelocity(void* pDS, float, float, float, DWORD) 
     return accept_listener_setting(pDS, "IDirectSound_SetVelocity");
 }
 
-HRESULT XBOXAPI IDirectSound_SetI3DL2Listener(void* pDS, const void*, DWORD) {
+HRESULT XBOXAPI IDirectSound_SetI3DL2Listener(void* pDS, const void* pListener, DWORD) {
     const detail::ApiLock lock;
+    // Reverb is not rendered (spec M6 §1): every listener the census saw has lRoom (the first field) at -10000, off.
+    LONG room = kReverbOff;
+    if (pListener) std::memcpy(&room, pListener, sizeof room);
+    if (room > kReverbOff) xkrnl::warn_once("IDirectSound_SetI3DL2Listener", DWORD(room), "I3DL2 reverb is not rendered");
     return accept_listener_setting(pDS, "IDirectSound_SetI3DL2Listener");
 }
 

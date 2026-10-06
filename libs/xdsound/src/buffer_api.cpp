@@ -7,6 +7,8 @@
 
 #include "buffer.h"
 #include "lock.h"
+#include "mix_engine.h"
+#include "spatial.h"
 #include "clock.h"
 #include "xdsound/xdsound.h"
 
@@ -41,6 +43,8 @@ DWORD XBOXAPI IDirectSoundBuffer_Release(void* p) {
     Buffer* b = checked(p, "IDirectSoundBuffer_Release");
     if (!b) return 0;
     if (--b->refcount > 0) return b->refcount;
+    detail::withdraw(*b);   // the mixer reads the data: take the voice out first (spec M6-D1)
+    detail::unregister_buffer(*b);
     free_owned_data(*b);
     b->magic = 0;
     xkrnl::ExFreePool(b);
@@ -55,6 +59,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_Play(void* p, DWORD, DWORD, DWORD dwFlags) {
     if (b->position >= b->bytes) b->position = 0;   // replaying a finished one-shot starts over
     b->playing = true;
     b->looping = (dwFlags & kPlayLooping) != 0;
+    detail::publish(*b);
     return kDS_OK;
 }
 
@@ -64,6 +69,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_Stop(void* p) {
     if (!b) return kDSErrInvalidCall;
     detail::rebase(*b);   // freeze the cursor where it is
     b->playing = false;   // GetStatus reads 0 from now on (CRI polls for it, 0x00141689)
+    detail::publish(*b);
     return kDS_OK;
 }
 
@@ -92,6 +98,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetCurrentPosition(void* p, DWORD dwNewPositi
     if (!b) return kDSErrInvalidCall;
     b->position = std::min(dwNewPosition, b->bytes);
     b->position_time = detail::now();
+    detail::publish(*b);
     return kDS_OK;
 }
 
@@ -107,6 +114,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetLoopRegion(void* p, DWORD dwLoopStart, DWO
     detail::rebase(*b);
     b->loop_start = dwLoopStart;
     b->loop_length = dwLoopLength;
+    detail::publish(*b);
     return kDS_OK;
 }
 
@@ -116,6 +124,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetFrequency(void* p, DWORD dwFrequency) {
     if (!b) return kDSErrInvalidCall;
     detail::rebase(*b);   // the cursor so far ran at the old rate
     b->frequency = dwFrequency;
+    detail::publish(*b);
     return kDS_OK;
 }
 
@@ -124,11 +133,13 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetBufferData(void* p, void* pvBufferData, DW
     Buffer* b = checked(p, "IDirectSoundBuffer_SetBufferData");
     if (!b) return kDSErrInvalidCall;
     // The buffer plays from the game's memory directly (0x0016C7BA, 0x0016CD59): keep the pointer, do not copy.
+    detail::withdraw(*b);   // before its old data is freed
     free_owned_data(*b);
     b->data = static_cast<uint8_t*>(pvBufferData);
     b->bytes = dwBufferBytes;
     b->position = 0;
     b->position_time = detail::now();
+    detail::publish(*b);
     return kDS_OK;
 }
 
@@ -169,6 +180,7 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetVolume(void* p, LONG lVolume) {
     Buffer* b = checked(p, "IDirectSoundBuffer_SetVolume");
     if (!b) return kDSErrInvalidCall;
     b->volume = lVolume;
+    detail::publish(*b);
     return kDS_OK;
 }
 
@@ -177,94 +189,141 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetHeadroom(void* p, DWORD dwHeadroom) {
     Buffer* b = checked(p, "IDirectSoundBuffer_SetHeadroom");
     if (!b) return kDSErrInvalidCall;
     b->headroom = dwHeadroom;
+    detail::publish(*b);
     return kDS_OK;
 }
 
-// ---- Accepted and ignored: nothing is mixed or spatialised in M3a (spec M3a §4.4). ----
+// ---- Voice effects: not rendered (spec M6 §1: the game never calls them in the census) ----
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetLFO(void* p, const void*) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetLFO") ? kDS_OK : kDSErrInvalidCall;
+    if (!checked(p, "IDirectSoundBuffer_SetLFO")) return kDSErrInvalidCall;
+    xkrnl::warn_once("IDirectSoundBuffer_SetLFO", 0, "LFOs are not rendered");
+    return kDS_OK;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetEG(void* p, const void*) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetEG") ? kDS_OK : kDSErrInvalidCall;
+    if (!checked(p, "IDirectSoundBuffer_SetEG")) return kDSErrInvalidCall;
+    xkrnl::warn_once("IDirectSoundBuffer_SetEG", 0, "envelope generators are not rendered");
+    return kDS_OK;
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetFilter(void* p, const void*) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetFilter") ? kDS_OK : kDSErrInvalidCall;
+    if (!checked(p, "IDirectSoundBuffer_SetFilter")) return kDSErrInvalidCall;
+    xkrnl::warn_once("IDirectSoundBuffer_SetFilter", 0, "voice filters are not rendered");
+    return kDS_OK;
 }
 
+// No mixbins reach the census (spec M6 §1): every voice goes to the stereo pair.
 HRESULT XBOXAPI IDirectSoundBuffer_SetMixBins(void* p, const void*) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetMixBins") ? kDS_OK : kDSErrInvalidCall;
+    if (!checked(p, "IDirectSoundBuffer_SetMixBins")) return kDSErrInvalidCall;
+    xkrnl::warn_once("IDirectSoundBuffer_SetMixBins", 0, "mixbins are not routed; the voice plays on the stereo pair");
+    return kDS_OK;
 }
 
-HRESULT XBOXAPI IDirectSoundBuffer_SetAllParameters(void* p, const void*, DWORD) {
+// ---- 3D source parameters (spec M6-D6). dwApply 0 changes the source now; DS3D_DEFERRED (1) at
+// CommitDeferredSettings. ----
+
+namespace {
+
+// Applies `change` to buffer `p`'s 3D source; a buffer without DSBCAPS_CTRL3D takes the call and ignores it.
+template <typename Change>
+HRESULT change_source(void* p, const char* function, DWORD apply, Change change) {
+    Buffer* b = checked(p, function);
+    if (!b) return kDSErrInvalidCall;
+    if (!b->is3d) return kDS_OK;
+    change(detail::source_for(*b, apply));
+    detail::after_3d_change(*b, apply);
+    return kDS_OK;
+}
+
+// A 3D setter whose value the mixer does not use (velocity, cones, doppler, distance factor, I3DL2 source).
+HRESULT accept_source_setting(void* p, const char* function) {
+    return checked(p, function) ? kDS_OK : kDSErrInvalidCall;
+}
+
+}  // namespace
+
+HRESULT XBOXAPI IDirectSoundBuffer_SetAllParameters(void* p, const void* pds3db, DWORD dwApply) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetAllParameters") ? kDS_OK : kDSErrInvalidCall;
+    if (!pds3db) return kDSErrInvalidCall;
+    detail::Ds3dBuffer in;
+    std::memcpy(&in, pds3db, sizeof in);
+    if (in.dwSize != sizeof in) return kDSErrInvalidCall;   // the game checks the same size first (0x0016D64C)
+    return change_source(p, "IDirectSoundBuffer_SetAllParameters", dwApply, [&](detail::Source3d& s) {
+        s.position = in.vPosition;
+        s.min_distance = in.flMinDistance;
+        s.max_distance = in.flMaxDistance;
+        s.mode = in.dwMode;
+        s.rolloff = in.flRolloffFactor;
+    });
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetConeAngles(void* p, DWORD, DWORD, DWORD) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetConeAngles") ? kDS_OK : kDSErrInvalidCall;
+    return accept_source_setting(p, "IDirectSoundBuffer_SetConeAngles");
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetConeOrientation(void* p, float, float, float, DWORD) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetConeOrientation") ? kDS_OK : kDSErrInvalidCall;
+    return accept_source_setting(p, "IDirectSoundBuffer_SetConeOrientation");
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetConeOutsideVolume(void* p, LONG, DWORD) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetConeOutsideVolume") ? kDS_OK : kDSErrInvalidCall;
+    return accept_source_setting(p, "IDirectSoundBuffer_SetConeOutsideVolume");
 }
 
-HRESULT XBOXAPI IDirectSoundBuffer_SetMaxDistance(void* p, float, DWORD) {
+HRESULT XBOXAPI IDirectSoundBuffer_SetMaxDistance(void* p, float flMaxDistance, DWORD dwApply) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetMaxDistance") ? kDS_OK : kDSErrInvalidCall;
+    return change_source(p, "IDirectSoundBuffer_SetMaxDistance", dwApply,
+                         [&](detail::Source3d& s) { s.max_distance = flMaxDistance; });
 }
 
-HRESULT XBOXAPI IDirectSoundBuffer_SetMinDistance(void* p, float, DWORD) {
+HRESULT XBOXAPI IDirectSoundBuffer_SetMinDistance(void* p, float flMinDistance, DWORD dwApply) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetMinDistance") ? kDS_OK : kDSErrInvalidCall;
+    return change_source(p, "IDirectSoundBuffer_SetMinDistance", dwApply,
+                         [&](detail::Source3d& s) { s.min_distance = flMinDistance; });
 }
 
-HRESULT XBOXAPI IDirectSoundBuffer_SetMode(void* p, DWORD, DWORD) {
+HRESULT XBOXAPI IDirectSoundBuffer_SetMode(void* p, DWORD dwMode, DWORD dwApply) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetMode") ? kDS_OK : kDSErrInvalidCall;
+    return change_source(p, "IDirectSoundBuffer_SetMode", dwApply, [&](detail::Source3d& s) { s.mode = dwMode; });
 }
 
-HRESULT XBOXAPI IDirectSoundBuffer_SetPosition(void* p, float, float, float, DWORD) {
+HRESULT XBOXAPI IDirectSoundBuffer_SetPosition(void* p, float x, float y, float z, DWORD dwApply) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetPosition") ? kDS_OK : kDSErrInvalidCall;
+    return change_source(p, "IDirectSoundBuffer_SetPosition", dwApply,
+                         [&](detail::Source3d& s) { s.position = {x, y, z}; });
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetVelocity(void* p, float, float, float, DWORD) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetVelocity") ? kDS_OK : kDSErrInvalidCall;
+    return accept_source_setting(p, "IDirectSoundBuffer_SetVelocity");
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetDistanceFactor(void* p, float, DWORD) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetDistanceFactor") ? kDS_OK : kDSErrInvalidCall;
+    return accept_source_setting(p, "IDirectSoundBuffer_SetDistanceFactor");
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetDopplerFactor(void* p, float, DWORD) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetDopplerFactor") ? kDS_OK : kDSErrInvalidCall;
+    return accept_source_setting(p, "IDirectSoundBuffer_SetDopplerFactor");
 }
 
-HRESULT XBOXAPI IDirectSoundBuffer_SetRolloffFactor(void* p, float, DWORD) {
+HRESULT XBOXAPI IDirectSoundBuffer_SetRolloffFactor(void* p, float flRolloffFactor, DWORD dwApply) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetRolloffFactor") ? kDS_OK : kDSErrInvalidCall;
+    return change_source(p, "IDirectSoundBuffer_SetRolloffFactor", dwApply,
+                         [&](detail::Source3d& s) { s.rolloff = flRolloffFactor; });
 }
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetI3DL2Source(void* p, const void*, DWORD) {
     const detail::ApiLock lock;
-    return checked(p, "IDirectSoundBuffer_SetI3DL2Source") ? kDS_OK : kDSErrInvalidCall;
+    return accept_source_setting(p, "IDirectSoundBuffer_SetI3DL2Source");
 }
 
 }  // namespace xdsound

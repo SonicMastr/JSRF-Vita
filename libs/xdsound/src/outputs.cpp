@@ -1,0 +1,107 @@
+// The audio outputs the host can give the mix clock (spec M6-D7): the default playback device, and a WAV file of
+// everything mixed (--audio-dump, criterion 3). Both run in the mix clock's DPC, so neither waits for long.
+#include <xplat/xplat.h>
+
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "mixer.h"
+#include "xdsound/xdsound.h"
+
+namespace xdsound {
+namespace {
+
+constexpr uint32_t kChannels = 2;
+// The device keeps at most 150 ms queued; a tick that would add to more is not queued (an unpaced run produces audio
+// faster than real time, M6-D7).
+constexpr uint32_t kMaxQueuedFrames = detail::kMixRate * 150 / 1000;
+
+class DeviceOutput : public AudioOutput {
+public:
+    explicit DeviceOutput(xplat_audio* audio) : audio_(audio) {}
+    ~DeviceOutput() override { xplat_audio_close(audio_); }
+    void write(const int16_t* frames, uint32_t count) override {
+        if (xplat_audio_queued_frames(audio_) > kMaxQueuedFrames) return;
+        xplat_audio_queue(audio_, frames, count);
+    }
+
+private:
+    xplat_audio* audio_;
+};
+
+// A RIFF WAVE file, 16-bit PCM stereo at 48000 Hz. Samples are kept in memory and written once a second has gathered
+// (so the DPC touches the disk once a second), with the header's sizes rewritten each time, so the file is valid up
+// to the last write even if the process dies.
+class WavOutput : public AudioOutput {
+public:
+    explicit WavOutput(xplat_file* file) : file_(file) { write_header(); }
+    ~WavOutput() override {
+        flush();
+        xplat_file_close(file_);
+    }
+    void write(const int16_t* frames, uint32_t count) override {
+        pending_.insert(pending_.end(), frames, frames + size_t(count) * kChannels);
+        if (pending_.size() >= size_t(detail::kMixRate) * kChannels) flush();
+    }
+    void flush() override {
+        if (!pending_.empty()) {
+            const size_t bytes = pending_.size() * sizeof(int16_t);
+            xplat_file_write_at(file_, kHeaderBytes + data_bytes_, pending_.data(), bytes);
+            data_bytes_ += uint32_t(bytes);
+            pending_.clear();
+        }
+        write_header();
+        xplat_file_flush(file_);
+    }
+
+private:
+    static constexpr uint32_t kHeaderBytes = 44;
+
+    void write_header() {
+        uint8_t h[kHeaderBytes];
+        const auto put32 = [&h](int at, uint32_t v) { std::memcpy(h + at, &v, 4); };
+        const auto put16 = [&h](int at, uint16_t v) { std::memcpy(h + at, &v, 2); };
+        std::memcpy(h, "RIFF", 4);
+        put32(4, 36 + data_bytes_);
+        std::memcpy(h + 8, "WAVEfmt ", 8);
+        put32(16, 16);                               // the fmt chunk's size
+        put16(20, 1);                                // PCM
+        put16(22, uint16_t(kChannels));
+        put32(24, detail::kMixRate);
+        put32(28, detail::kMixRate * kChannels * 2);   // bytes per second
+        put16(32, uint16_t(kChannels * 2));            // bytes per frame
+        put16(34, 16);                               // bits per sample
+        std::memcpy(h + 36, "data", 4);
+        put32(40, data_bytes_);
+        xplat_file_write_at(file_, 0, h, sizeof h);
+    }
+
+    xplat_file* file_;
+    std::vector<int16_t> pending_;
+    uint32_t data_bytes_ = 0;
+};
+
+}  // namespace
+
+std::unique_ptr<AudioOutput> open_wav_output(const std::string& path, std::string& err) {
+    xplat_file* file = xplat_file_open(path.c_str(), XPLAT_CREATE_READ_WRITE);
+    if (!file) {
+        err = "cannot create " + path + ": " + xplat_last_error();
+        return nullptr;
+    }
+    return std::make_unique<WavOutput>(file);
+}
+
+std::unique_ptr<AudioOutput> open_device_output(std::string& name, std::string& err) {
+    xplat_audio* audio = xplat_audio_open(detail::kMixRate, kChannels);
+    if (!audio) {
+        err = xplat_last_error();
+        return nullptr;
+    }
+    name = xplat_audio_device_name(audio);
+    return std::make_unique<DeviceOutput>(audio);
+}
+
+}  // namespace xdsound

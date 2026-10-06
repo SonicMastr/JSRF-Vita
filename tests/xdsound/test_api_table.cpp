@@ -1,5 +1,5 @@
 // One table-driven check of the xdsound replacements that the behaviour tests (test_cursor, test_dsound) do not
-// call: the reference counts, the accepted-and-ignored listener and source settings, the two do-nothing functions and
+// call: the reference counts, the listener and source settings, the two do-nothing functions and
 // the two stored values (SetVolume, SetHeadroom). Each row is called on a real object, which must succeed, and on a
 // pointer xdsound did not create, which must be refused (DSERR_INVALIDCALL) instead of dereferenced.
 #include <doctest/doctest.h>
@@ -11,6 +11,7 @@
 
 #include "../xkrnl/kernel_fixture.h"
 #include "buffer.h"
+#include "spatial.h"
 
 using namespace xdsound;
 
@@ -22,10 +23,14 @@ struct Row {
 };
 
 // IDirectSound: the deferred-settings commit and the eight listener setters (spec M3a section 4.4: checked, then ignored).
+// Well-formed SetAllParameters structures (spec M6-D6: the sizes the game passes) with DirectSound's defaults.
+const xdsound::detail::Ds3dListener kListener{0x40, {}, {}, {0, 0, 1}, {0, 1, 0}, 1.0f, 1.0f, 1.0f};
+const xdsound::detail::Ds3dBuffer kSource{0x4C, {}, {}, 360, 360, {0, 0, 1}, 0, 1.0f, 1e9f, 0, 1.0f, 1.0f, 1.0f};
+
 std::vector<Row> listener_rows() {
     return {
         {"IDirectSound_CommitDeferredSettings", [](void* p) { return IDirectSound_CommitDeferredSettings(p); }},
-        {"IDirectSound_SetAllParameters", [](void* p) { return IDirectSound_SetAllParameters(p, nullptr, 0); }},
+        {"IDirectSound_SetAllParameters", [](void* p) { return IDirectSound_SetAllParameters(p, &kListener, 0); }},
         {"IDirectSound_SetDistanceFactor", [](void* p) { return IDirectSound_SetDistanceFactor(p, 1.0f, 0); }},
         {"IDirectSound_SetDopplerFactor", [](void* p) { return IDirectSound_SetDopplerFactor(p, 1.0f, 0); }},
         {"IDirectSound_SetOrientation",
@@ -46,7 +51,7 @@ std::vector<Row> buffer_rows() {
         {"IDirectSoundBuffer_SetFilter", [](void* p) { return IDirectSoundBuffer_SetFilter(p, nullptr); }},
         {"IDirectSoundBuffer_SetMixBins", [](void* p) { return IDirectSoundBuffer_SetMixBins(p, nullptr); }},
         {"IDirectSoundBuffer_SetAllParameters",
-         [](void* p) { return IDirectSoundBuffer_SetAllParameters(p, nullptr, 0); }},
+         [](void* p) { return IDirectSoundBuffer_SetAllParameters(p, &kSource, 0); }},
         {"IDirectSoundBuffer_SetConeAngles", [](void* p) { return IDirectSoundBuffer_SetConeAngles(p, 90, 180, 0); }},
         {"IDirectSoundBuffer_SetConeOrientation",
          [](void* p) { return IDirectSoundBuffer_SetConeOrientation(p, 0.0f, 0.0f, 1.0f, 0); }},
@@ -87,6 +92,23 @@ TEST_CASE("every listener setting of IDirectSound succeeds on a real object and 
         CHECK(row.call(ds) == kDS_OK);
         CHECK(row.call(foreign) == kDSErrInvalidCall);
     }
+    IDirectSound_Release(ds);
+}
+
+TEST_CASE("SetAllParameters refuses a missing structure or one of the wrong size") {
+    KernelFixture f;
+    void* ds = nullptr;
+    REQUIRE(DirectSoundCreate(nullptr, &ds, nullptr) == kDS_OK);
+    void* buffer = create_buffer(ds);
+    CHECK(IDirectSound_SetAllParameters(ds, nullptr, 0) == kDSErrInvalidCall);
+    xdsound::detail::Ds3dListener small_listener = kListener;
+    small_listener.dwSize = 0x24;   // DirectSound 8's PC listener is smaller
+    CHECK(IDirectSound_SetAllParameters(ds, &small_listener, 0) == kDSErrInvalidCall);
+    CHECK(IDirectSoundBuffer_SetAllParameters(buffer, nullptr, 0) == kDSErrInvalidCall);
+    xdsound::detail::Ds3dBuffer small_source = kSource;
+    small_source.dwSize = 0x40;
+    CHECK(IDirectSoundBuffer_SetAllParameters(buffer, &small_source, 0) == kDSErrInvalidCall);
+    IDirectSoundBuffer_Release(buffer);
     IDirectSound_Release(ds);
 }
 

@@ -283,6 +283,22 @@ int xplat_input_pad_state(int port, xplat_pad_state* out);
  * hands them to the gamepad (SDL_RumbleGamepad); on the keyboard, or a port without a device, nothing happens. */
 void xplat_input_rumble(int port, uint16_t left, uint16_t right);
 
+/* ---- Audio output (spec M6-D7) ----------------------------------------------------------------------------- */
+
+typedef struct xplat_audio xplat_audio;
+
+/* Opens the default playback device for 16-bit signed interleaved samples at `rate` frames per second and `channels`
+ * channels, and starts it. The first call starts the backend's audio subsystem. Returns NULL on failure (no device),
+ * with the reason in xplat_last_error(). */
+xplat_audio* xplat_audio_open(uint32_t rate, uint32_t channels);
+/* The device's name, for the log. Never NULL. */
+const char* xplat_audio_device_name(xplat_audio* audio);
+/* Appends `frames` frames to the device's queue. 1 on success. Any thread. */
+int xplat_audio_queue(xplat_audio* audio, const int16_t* samples, uint32_t frames);
+/* How many queued frames the device has not played yet. Any thread. */
+uint32_t xplat_audio_queued_frames(xplat_audio* audio);
+void xplat_audio_close(xplat_audio* audio);
+
 #ifdef __cplusplus
 }
 #endif
