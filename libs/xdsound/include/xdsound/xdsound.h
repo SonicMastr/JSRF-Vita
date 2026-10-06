@@ -1,8 +1,11 @@
 #pragma once
-// xdsound: silent DirectSound (spec M3a §4.4). Every buffer keeps time as if it were playing; nothing is mixed or heard
-// (audio output is milestone M6).
+// xdsound: DirectSound (spec M3a §4.4, M6). Every buffer keeps time with a play cursor on the kernel's clock, and a
+// mixer renders the playing buffers into 48 kHz stereo for the host's audio outputs.
 #include <xkrnl/xdk_replacement.h>
 
+#include <cstdint>
+#include <memory>
+#include <string>
 #include <vector>
 
 #include "xdsound/dsound_types.h"
@@ -13,6 +16,33 @@ const std::vector<xkrnl::XdkReplacement>& replacements();
 
 // What GetSpeakerConfig reports (plan Task 10 Step 1: the original's answer for XC_AUDIO_FLAGS = 0).
 extern const DWORD kDefaultSpeakerConfig;
+
+// ---- Audio output (spec M6-D2, D7) ----
+
+// Where the mix clock sends the mixed audio: 48000 Hz stereo, 16-bit interleaved. write() runs on the mix clock's DPC
+// (DISPATCH_LEVEL: the timer/DPC thread, or the run token's holder in deterministic mode), so it must not wait long
+// and must not call guest code.
+class AudioOutput {
+public:
+    virtual ~AudioOutput() = default;
+    virtual void write(const int16_t* frames, uint32_t count) = 0;
+    virtual void flush() {}
+    // Frames written but not yet played (a device's queue); 0 for a file.
+    virtual uint32_t queued_frames() const { return 0; }
+};
+
+// The outputs, set once by the host before the game starts; they must live until the process ends. Once they are set
+// (even to none: --mute without --audio-dump), DirectSoundCreate starts the mix clock, so a run has the same kernel
+// timers with or without sound and deterministic runs stay comparable (spec M6-D2).
+void set_outputs(std::vector<AudioOutput*> outputs);
+// Flushes every output (the WAV dump's tail and sizes); the host calls it before the process ends. Best effort: it
+// does nothing while the mix clock is rendering.
+void flush_outputs();
+// A WAV file of everything mixed (--audio-dump, spec M6 criterion 3); nullptr with `err` when it cannot be created.
+std::unique_ptr<AudioOutput> open_wav_output(const std::string& path, std::string& err);
+// The default playback device (M6-D7), with its name; nullptr with `err` when there is none. `driver` picks the
+// platform's audio driver ("dummy" in tests), nullptr for the default.
+std::unique_ptr<AudioOutput> open_device_output(std::string& name, std::string& err, const char* driver = nullptr);
 
 // ---- The DirectSound object (dsound.cpp) ----
 HRESULT XBOXAPI DirectSoundCreate(const void* pguidDeviceId, void** ppDirectSound, void* pUnkOuter);   // RET 0xC
@@ -29,7 +59,8 @@ HRESULT XBOXAPI IDirectSound_SetEffectData(void* pDS, DWORD dwEffectIndex, DWORD
 HRESULT XBOXAPI IDirectSound_CommitDeferredSettings(void* pDS);                                         // RET 4
 HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pdsbd, void** ppBuffer,
                                                void* pUnkOuter);                                        // RET 0x10
-// Listener (3D) settings: accepted and ignored in M3a, nothing is spatialised.
+// Listener (3D) settings (spec M6-D6): position, orientation, rolloff and their deferred forms are applied; velocity,
+// doppler and distance factors are accepted and change nothing; I3DL2 reverb is not rendered.
 HRESULT XBOXAPI IDirectSound_SetAllParameters(void* pDS, const void* pListener, DWORD dwApply);         // RET 0xC
 HRESULT XBOXAPI IDirectSound_SetDistanceFactor(void* pDS, float flDistanceFactor, DWORD dwApply);       // RET 0xC
 HRESULT XBOXAPI IDirectSound_SetDopplerFactor(void* pDS, float flDopplerFactor, DWORD dwApply);         // RET 0xC
@@ -65,7 +96,8 @@ HRESULT XBOXAPI IDirectSoundBuffer_Lock(void* pBuffer, DWORD dwOffset, DWORD dwB
 HRESULT XBOXAPI IDirectSoundBuffer_SetFrequency(void* pBuffer, DWORD dwFrequency);                      // RET 8
 HRESULT XBOXAPI IDirectSoundBuffer_SetBufferData(void* pBuffer, void* pvBufferData,
                                                  DWORD dwBufferBytes);                                  // RET 0xC
-// 3D source parameters: accepted and ignored in M3a (nothing is spatialised).
+// 3D source parameters (spec M6-D6): position, minimum and maximum distance, mode and rolloff are applied; cones,
+// velocity, doppler and distance factors and the I3DL2 source are accepted and change nothing.
 HRESULT XBOXAPI IDirectSoundBuffer_SetAllParameters(void* pBuffer, const void* pds3db, DWORD dwApply);  // RET 0xC
 HRESULT XBOXAPI IDirectSoundBuffer_SetConeAngles(void* pBuffer, DWORD dwInside, DWORD dwOutside,
                                                  DWORD dwApply);                                        // RET 0x10

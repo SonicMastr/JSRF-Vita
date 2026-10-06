@@ -440,6 +440,30 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     }
     xapi::set_input_source(recorder ? static_cast<xapi::InputSource*>(recorder.get()) : input_source.get());
 
+    // Step 11c: audio outputs (spec M6-D7), set before DirectSoundCreate starts the mix clock. Like the input sources
+    // they live until the process ends. A missing device is not an error: the game runs silent.
+    std::vector<std::unique_ptr<xdsound::AudioOutput>> audio_outputs;
+    if (o.mute) {
+        log::write(log::Level::Info, "audio: muted");
+    } else {
+        std::string device_name;
+        if (std::unique_ptr<xdsound::AudioOutput> device = xdsound::open_device_output(device_name, err)) {
+            log::write(log::Level::Info, "audio: %s, 48000 Hz stereo", device_name.c_str());
+            audio_outputs.push_back(std::move(device));
+        } else {
+            log::write(log::Level::Warn, "audio: no device (%s); silent", err.c_str());
+        }
+    }
+    if (!o.audio_dump.empty()) {
+        std::unique_ptr<xdsound::AudioOutput> dump = xdsound::open_wav_output(o.audio_dump.string(), err);
+        if (!dump) return fail("audio dump: " + err);
+        log::write(log::Level::Info, "audio: dump to %s", o.audio_dump.string().c_str());
+        audio_outputs.push_back(std::move(dump));
+    }
+    std::vector<xdsound::AudioOutput*> outputs;
+    for (const auto& out : audio_outputs) outputs.push_back(out.get());
+    xdsound::set_outputs(outputs);
+
     // Step 12: run the original entry point on an Xbox thread (spec §6.2 step 7). The tick thread and the timer/DPC
     // thread must run before any guest code reads KeTickCount or sets a timer.
     const auto entry = reinterpret_cast<xkrnl::EntryPoint>(uintptr_t(img.entry_point));

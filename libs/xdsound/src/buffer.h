@@ -1,7 +1,9 @@
 #pragma once
-// A silent sound buffer (spec M3a §4.4): real memory, and a play cursor computed from the clock.
+// A sound buffer (spec M3a §4.4, M6): real memory, a play cursor computed from the clock, and its 3D settings. The
+// mixer reads a copy of it (mix_engine.h).
 #include <cstdint>
 
+#include "spatial.h"
 #include "xdsound/dsound_types.h"
 
 namespace xdsound::detail {
@@ -24,6 +26,12 @@ struct Buffer {
     bool looping = false;
     DWORD position = 0;           // the cursor when it last changed (Play, Stop, SetCurrentPosition, SetFrequency)
     uint64_t position_time = 0;   // the clock at that moment
+    // 3D (spec M6-D6): only for a buffer created with DSBCAPS_CTRL3D. A setter called with DS3D_DEFERRED changes
+    // `pending`, which CommitDeferredSettings copies to `source`.
+    bool is3d = false;
+    Source3d source;
+    Source3d pending;
+    bool has_pending = false;
 };
 
 // Everything below is lock-free and must be called with the ApiLock (lock.h) held.

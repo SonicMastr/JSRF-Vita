@@ -11,8 +11,11 @@
 //
 // Every entry point of xdsound (the 50 replaced functions) takes an ApiLock first thing and holds it for its whole
 // body. The detail:: helpers (update, rebase, as_buffer) are lock-free internals that run only under it. xdsound never
-// calls guest code, and the kernel never calls xdsound, so this lock takes part in no lock-order cycle with the
-// kernel's own locks (the log and pool calls made while holding it are leaves).
+// calls guest code. The kernel calls into xdsound only through the mix clock's DPC (spec M6-D2, mix_engine.h), which
+// takes the mixer lock and never this one; this lock is taken before the mixer lock, never after. So it takes part in
+// no lock-order cycle with the kernel's own locks: the log, pool and clock calls made while holding it, and the
+// KeInitializeTimerEx / KeInitializeDpc / KeSetTimer of the mix clock's start (DirectSoundCreate), never wait for
+// anything that waits for this lock.
 #include <mutex>
 
 namespace xdsound::detail {

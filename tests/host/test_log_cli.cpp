@@ -325,3 +325,33 @@ TEST_CASE("parse_cli reads the lockstep options and their rules (spec M4b-D11, a
     CHECK(host::parse_cli(int(argv.size()), argv.data(), exe, err));
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("parse_cli reads --mute and --audio-dump, whose folder must exist (spec M6-D7, criterion 3)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    const std::string dump = (std::filesystem::temp_directory_path() / "jsrf_cli_test.wav").string();
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe", a3[] = "--mute", a4[] = "--audio-dump";
+        std::string d = dump;
+        char* argv[] = {a0, a1, a2, a3, a4, d.data()};
+        auto o = host::parse_cli(6, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->mute);
+        CHECK(o->audio_dump == std::filesystem::path(dump));
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK_FALSE(o->mute);
+        CHECK(o->audio_dump.empty());
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe", a3[] = "--audio-dump",
+             a4[] = "Z:/jsrf/no/such/folder/out.wav";
+        char* argv[] = {a0, a1, a2, a3, a4};
+        CHECK_FALSE(host::parse_cli(5, argv, exe, err));
+        CHECK(err == "--audio-dump: folder does not exist");
+    }
+}

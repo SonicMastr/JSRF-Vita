@@ -25,6 +25,8 @@ struct Options {
     std::vector<lockstep::Poke> pokes;    // --poke <addr>=<dword>@<frame> (developer option, M4b-D11)
     std::optional<uint64_t> dump_frame;   // --dump-frame <n> (developer option, M4b-D11)
     std::filesystem::path dump_dir;       // --dump-dir <folder>, an existing folder outside the repository
+    bool mute = false;                    // --mute: no audio device; the mixer still runs for --audio-dump (spec M6-D7)
+    std::filesystem::path audio_dump;     // --audio-dump <file.wav>: everything mixed, outside the repository (M6)
 };
 
 extern const char* const kUsage;

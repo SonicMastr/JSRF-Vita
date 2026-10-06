@@ -55,7 +55,7 @@ inline const fs::path& warm_snapshot(const std::string& xbe) {
     std::error_code ec;
     fs::remove_all(folder, ec);
     const std::wstring cmd = quote_path(JSRF_HOST_EXE) + L" --xbe " + quote_path(xbe) + L" --userdata " + quote_path(folder) +
-                             L" --hidden-window --run-for " + std::to_wstring(kWarmupSeconds) + L" --input-script " +
+                             L" --hidden-window --mute --run-for " + std::to_wstring(kWarmupSeconds) + L" --input-script " +
                              quote_path(script_path("new_game.txt")) + L" --log " + quote_path(log);
     const DWORD code = run(cmd, (kWarmupSeconds + 60) * 1000);
     REQUIRE_MESSAGE(code == 0, "the warm-up boot exited with ", code, "; its log: ", log.string());
@@ -92,7 +92,7 @@ inline DeterministicRun deterministic_run(const std::string& xbe, const std::str
     fs::remove(r.log, ec);
     fs::remove(r.hashes, ec);
     std::wstring cmd = quote_path(JSRF_HOST_EXE) + L" --xbe " + quote_path(xbe) + L" --userdata " + quote_path(userdata) +
-                       L" --hidden-window --deterministic " + (paced ? L"" : L"--unpaced ") + L"--run-for " +
+                       L" --hidden-window --mute --deterministic " + (paced ? L"" : L"--unpaced ") + L"--run-for " +
                        std::to_wstring(run_for) + L" " + options + L" --log " + quote_path(r.log);
     if (hash_log) cmd += L" --hash-log " + quote_path(r.hashes);
     const auto start = std::chrono::steady_clock::now();

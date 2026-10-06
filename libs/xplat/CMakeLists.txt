@@ -6,7 +6,8 @@ add_library(xplat STATIC
   src/sdl/file.cpp
   src/sdl/window.cpp
   src/sdl/input.cpp
-  src/sdl/input_map.cpp)
+  src/sdl/input_map.cpp
+  src/sdl/audio.cpp)
 if(WIN32)
   target_sources(xplat PRIVATE
     src/win32/thread_exit.cpp
