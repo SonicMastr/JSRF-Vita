@@ -58,7 +58,29 @@ void check_same(const Float4& n, const Float4Scalar& r, const char* what) {
     }
 }
 
+// a * b + c, compiled as written. With contraction allowed, a compiler targeting FMA hardware may fuse it into one
+// rounding (spec M9-D6 a forbids that).
+float multiply_add(float a, float b, float c) {
+    return a * b + c;
+}
+
 }  // namespace
+
+// The build checks of spec M9-D5: a target that asks for the ARMv7 NEON backend must get it.
+#if defined(JSRF_FLOAT4_ARMV7_NEON) && !defined(JSRF_FLOAT4_SCALAR) && !defined(JSRF_FLOAT4_NEON)
+#error "JSRF_FLOAT4_ARMV7_NEON is set but NEON is not enabled (-mfpu=neon)"
+#endif
+
+TEST_CASE("float and Float4 arithmetic round after the multiply and after the add: no fused multiply-add (M9-D6 a)") {
+    // a = b = 1 + 2^-12 and c = -(1 + 2^-11): a * b = 1 + 2^-11 + 2^-24 exactly, which rounds to 1 + 2^-11 (a tie, to
+    // even), so a * b + c is 0; fused, it would be the exact 2^-24. The inputs are volatile so nothing is folded at
+    // compile time.
+    volatile float va = 1.0f + 0x1p-12f, vc = -(1.0f + 0x1p-11f);
+    const float a = va, c = vc;
+    CHECK(multiply_add(a, a, c) == 0.0f);
+    CHECK((Float4::splat(a) * Float4::splat(a) + Float4::splat(c)).lane<0>() == 0.0f);
+    CHECK((Float4Scalar::splat(a) * Float4Scalar::splat(a) + Float4Scalar::splat(c)).lane<0>() == 0.0f);
+}
 
 TEST_CASE("Float4: the backend matches the scalar reference bit for bit") {
     MESSAGE("Float4 backend: " << std::string(game::float4_backend()));

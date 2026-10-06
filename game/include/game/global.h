@@ -7,8 +7,6 @@
 
 namespace game {
 
-constexpr uint32_t kImageBase = 0x00010000;   // the XBE's base address (spec §4)
-
 // The game global at XBE address `address`.
 template <typename T>
 T& global(xmem::GuestAddr address) {

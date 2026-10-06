@@ -90,11 +90,11 @@ void scale_z(float s) {
 }
 
 // 0x001BAB20 (fastcall, `out` in ECX, `in` in EDX): the point `in` through the current matrix, or row 3's x, y and z
-// (copied as bits) when `in` is null. All of `in` is read before `out` is written, so the two may be the same.
+// (copied as bits) when `in` is null. All of `in` (or of row 3) is read before `out` is written, so they may overlap.
 void transform_point(Vector3* out, const Vector3* in) {
     const Matrix& m = current();
     if (!in) {
-        std::memcpy(out, m.m[3], sizeof(Vector3));
+        std::memmove(out, m.m[3], sizeof(Vector3));
         return;
     }
     store3(&out->x, transformed_point(m, in->x, in->y, in->z));
@@ -114,14 +114,17 @@ void transform_vector(Vector3* out, const Vector3* in) {
 // of 0 would run 2^32 times and fault; this loop does the same. Its one caller (0x000163D0) passes the count its object
 // holds at +0x5C without checking it.
 void transform_points(const PointBatch* batch, uint32_t count) {
-    const Matrix& m = current();
+    // All four fields are read once, before the loop, as the original loads them into registers (0x001BABA3-0x001BABAB),
+    // so outputs that overlap the batch do not change it mid-loop.
     xmem::GuestAddr out = batch->out;
     xmem::GuestAddr in = batch->in;
+    const uint32_t out_stride = batch->out_stride, in_stride = batch->in_stride;
+    const Matrix& m = current();
     do {
         const Vector3& p = *xmem::host<Vector3>(in);
         transformed_point(m, p.x, p.y, p.z).store(xmem::host<float>(out));
-        in += batch->in_stride;
-        out += batch->out_stride;
+        in += in_stride;
+        out += out_stride;
     } while (--count != 0);
 }
 

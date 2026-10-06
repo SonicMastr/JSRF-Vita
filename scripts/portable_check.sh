@@ -8,6 +8,8 @@
 # Steps, stopping at the first failure:
 #   1. GCC, Linux x86-64: build with warnings as errors and run the tests.
 #   2. Clang, Linux x86-64: the same.
+#   2b. GCC for x86-64-v3, when the CPU has FMA: the compiler could then contract a * b + c into one fused
+#      multiply-add, so the tests show that the build forbids it (spec M9-D6 a).
 #   3. ARMv7: compile the libraries with VitaSDK's GCC (cmake/toolchains/armv7-gcc.cmake), when it is installed.
 #   4. AArch64: build and run under qemu-aarch64 when the cross compiler and the emulator are installed; compile only
 #      when just the compiler is; otherwise say how to install them.
@@ -22,8 +24,8 @@ step() {
     echo "== portable check: $*"
 }
 
-# configure <name> <cmake arguments...>: a RelWithDebInfo tree, so the optimiser runs and floating-point contraction
-# would show if it were allowed (spec M9-D6 a).
+# configure <name> <cmake arguments...>: a RelWithDebInfo tree, so the optimiser runs (the x86-64-v3 tree is where a
+# contraction into fused multiply-add would show, spec M9-D6 a).
 configure() {
     local name="$1"
     shift
@@ -35,9 +37,10 @@ build_and_test() {
     local name="$1"
     shift
     step "$name"
-    configure "$name" "$@"
+    # Explicitly OFF: a tree configured compile-only before keeps that in its cache.
+    configure "$name" -DJSRF_PORTABLE_COMPILE_ONLY=OFF "$@"
     cmake --build "$out/$name"
-    ctest --test-dir "$out/$name" --output-on-failure
+    ctest --test-dir "$out/$name" --output-on-failure --no-tests=error
 }
 
 build_only() {
@@ -50,6 +53,12 @@ build_only() {
 
 build_and_test linux-gcc -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
 build_and_test linux-clang -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+if grep -qw fma /proc/cpuinfo 2> /dev/null; then
+    build_and_test linux-gcc-fma -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+        "-DCMAKE_C_FLAGS=-march=x86-64-v3" "-DCMAKE_CXX_FLAGS=-march=x86-64-v3"
+else
+    step "linux-gcc-fma skipped: this CPU has no FMA"
+fi
 
 vitasdk="${VITASDK:-/usr/local/vitasdk}"
 if [ -x "$vitasdk/bin/arm-vita-eabi-g++" ]; then

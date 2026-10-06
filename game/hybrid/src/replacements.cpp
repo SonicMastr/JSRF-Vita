@@ -21,7 +21,7 @@ const std::vector<Replacement>& replacements() {
 
         // MMATRIX, the matrix stack (game/src/matrix/, spec M9 §4). The bytes are each original's own, up to the first
         // byte no other row starts with, so a row given the wrong address fails the host's check: load_identity and
-        // reset_rotation differ only at their 61st byte (one stores row 3, the other returns).
+        // reset_rotation differ only at their 60th byte (one stores row 3, the other returns).
         with_footprint(JSRF_REPLACE(0x001BA8A0, matrix::load_identity,
                                     "A1044C26008B000F18000F184020B900000000BA0000803F891089480489480889480C894810"
                                     "89501489481889481C89482089482489502889482C894830"),

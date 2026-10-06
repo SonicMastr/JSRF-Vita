@@ -142,13 +142,18 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
     ok = ok && real_log->frames.size() >= kCompareFrames;
 
     // M7 criterion 2 and M9 criterion 4: A/B of every real replacement runs to its end, and compared each one the
-    // script reaches at least once; the ones it never reaches show 0.
+    // script reaches at least once; the ones it never reaches show 0. It is also hash-compared with the pristine run:
+    // A/B restores what the original wrote before the replacement runs, so a footprint that missed a write (applied
+    // twice, never compared) would change the game's state and diverge (spec M9-D7).
     const std::string ab_list = joined(names, ",");   // the names are ASCII
     const std::wstring ab_names(ab_list.begin(), ab_list.end());
     const DeterministicRun ab_real = deterministic_run(
-        xbe, "jsrf_diff_ab_real", script + L" --ab " + ab_names + L" --ab-every " + kAbEvery,
-        /*paced=*/false, /*hash_log=*/false, kAbVirtualSeconds);
+        xbe, "jsrf_diff_ab_real",
+        script + L" --ab " + ab_names + L" --ab-every " + kAbEvery + L" --hash-compare " + quote_path(pristine.hashes),
+        /*paced=*/false, /*hash_log=*/true, kAbVirtualSeconds);
     ok = check_run(ab_real, kModeLine, false) && ok;
+    CHECK(ab_real.log_text.find("lockstep: diverged") == std::string::npos);
+    ok = ok && ab_real.log_text.find("lockstep: diverged") == std::string::npos;
     for (const std::string& name : names) {
         const long count = comparisons_of(ab_real.log_text, name);
         const bool reached = kNotReached.count(name) == 0;

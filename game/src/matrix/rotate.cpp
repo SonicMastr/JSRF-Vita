@@ -9,7 +9,7 @@ namespace game::matrix {
 namespace {
 
 constexpr xmem::GuestAddr kRotationCos = 0x00264BD8;   // 0x001BAC70 keeps the angle's cosine here
-constexpr xmem::GuestAddr kOneVector = 0x0022E5B0;     // the address of a 16-byte vector 0x001BAC70 subtracts from
+constexpr xmem::GuestAddr kOneVectorPointer = 0x0022E5B0;   // holds the address of the vector 0x001BAC70 subtracts from
 
 // A product added to itself (ADDSS x,x): the original's doubling.
 float twice(float product) {
@@ -101,10 +101,11 @@ void rotate_xyz(const int32_t* angles) {
 //   a20 = s20 + sy    a21 = s21 - sx    a22 = s22 + cos
 // (s_ij the scratch's outer product, sx, sy, sz its row 3), each a single rounded float operation.
 void rotate_axis(const AxisAngle* axis) {
-    const Float4 v = Float4::load(&axis->x);
+    // In the original's order: the angle, then the cosine is stored, then K, then v (0x001BAC78-0x001BACA3).
     const AngleEntry& e = angle_entry(axis->angle);
     global<float>(kRotationCos) = e.cos;
-    const Float4 k = Float4::load(xmem::host<float>(global<xmem::GuestAddr>(kOneVector)));
+    const Float4 k = Float4::load(xmem::host<float>(global<xmem::GuestAddr>(kOneVectorPointer)));
+    const Float4 v = Float4::load(&axis->x);
     const Float4 t = (k - Float4::splat(e.cos)) * v;
 
     Matrix& s = scratch_matrix();
@@ -129,12 +130,14 @@ void rotate_axis(const AxisAngle* axis) {
 //   s20 = 2zx - 2yw         s21 = 2yz + 2xw   s22 = (1 - 2x²) - 2y²
 // and each new row is (s_i0 * row0 + s_i1 * row1) + s_i2 * row2.
 void rotate_quaternion(const Quaternion* q) {
-    const float w = q->w, x = q->x, y = q->y, z = q->z;
-    const float xx = twice(x * x), yy = twice(y * y), zz = twice(z * z);
+    // The original reads x, y and z for the diagonal (0x001BB7D9-0x001BB7E3), stores it, and only then reads w, x, y
+    // and z again for the rest (0x001BB82E-0x001BB83C), which differs only when q lies in those scratch cells.
+    const float xx = twice(q->x * q->x), yy = twice(q->y * q->y), zz = twice(q->z * q->z);
     Matrix& s = scratch_matrix();
     s.m[0][0] = (1.0f - yy) - zz;
     s.m[1][1] = (1.0f - zz) - xx;
     s.m[2][2] = (1.0f - xx) - yy;
+    const float w = q->w, x = q->x, y = q->y, z = q->z;
     const float xy = twice(x * y), zw = twice(z * w);
     s.m[0][1] = xy - zw;
     s.m[1][0] = xy + zw;
@@ -156,7 +159,7 @@ void rotate_quaternion(const Quaternion* q) {
 //   row_i = (m_i0 * c0 + m_i1 * c1) + m_i2 * c2                 (i = 0, 1, 2)
 //   row_3 = (m_30 * c0 + m_31 * c1) + (m_32 * c2 + m_33 * c3)
 // The current rows c0-c3 are read first; m's row i is read just before row i is stored, as the original does, which
-// matters only when m is the current matrix itself.
+// matters only when m overlaps the current matrix at an offset (then a stored row can be read back as part of m).
 void multiply_left(const Matrix* left) {
     Matrix& m = current();
     const Float4 c0 = row(m, 0), c1 = row(m, 1), c2 = row(m, 2), c3 = row(m, 3);

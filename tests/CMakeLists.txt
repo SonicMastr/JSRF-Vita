@@ -93,7 +93,7 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/s
 if(JSRF_BUILD_HOST)
   # The hybrid layer (spec M7, M9-D3): the replacement table, the A/B entries and game::orig, x86 only.
   target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_ab.cpp
-    game_hybrid/test_bindings.cpp)
+    game_hybrid/test_bindings.cpp game_hybrid/test_matrix_footprints.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)

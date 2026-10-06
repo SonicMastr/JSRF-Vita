@@ -5,11 +5,11 @@
 // original that is __fastcall (the first two integer or pointer parameters in ECX and EDX) or __stdcall (the callee
 // pops its arguments) binds through an entry with that convention, which calls the core function:
 //
-//     JSRF_REPLACE_FASTCALL(0x001BA9C0, matrix::push, "8B15044C2600")
+//     JSRF_REPLACE_FASTCALL(0x001BA8F0, matrix::load, "A1044C26008B000F18000F184020F7")
 //
-// The JMP over the original and the A/B entry use Fastcall<&matrix::push>::entry; the row keeps the core function's
-// name. The compiler inlines the core function into the entry, so the binding costs nothing on the hybrid host and
-// does not exist elsewhere.
+// The JMP over the original and the A/B entry use Fastcall<&matrix::load>::entry; the row keeps the core function's
+// name. The entry is a small thunk that calls the core function (they are in different libraries); it exists only on
+// the hybrid host.
 namespace game::detail {
 
 template <auto F>

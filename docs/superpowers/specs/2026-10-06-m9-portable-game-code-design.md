@@ -59,20 +59,20 @@
    - `win-x86-debug` and `win-x86-release`: the hybrid host. `win-x64-debug`: the core and its tests, run.
    - `scripts/portable_check.sh` runs in WSL. It configures the portable-only build (`JSRF_PORTABLE_ONLY=ON`), which holds `xmem`, `game`, `xshader`, `xgraphics` and their tests (M9-D8). It then:
      - builds and runs those tests with GCC and with Clang on Linux x86-64, with warnings as errors;
-     - compiles the same libraries for ARMv7 with VitaSDK's `arm-vita-eabi-g++`, the only ARM compiler installed, with warnings as errors and without linking;
+     - compiles the same libraries for ARMv7 with VitaSDK's `arm-vita-eabi-g++`, the only ARM compiler installed, with warnings as errors and without linking. *Amendment (execution):* the tests are compiled too, so header-only code such as Float4's NEON backend is compiled. On a machine without VitaSDK the step is skipped with a line saying so; it is installed on the project's machine;
      - builds and runs for AArch64 when `aarch64-linux-gnu-g++` (and, for the run, `qemu-aarch64`) is installed. Without them it skips that step and says so.
 6. **Docs.**
    - AGENTS gets a "Decompiling game code" section with the rules of §2.
    - README describes the portable check and the progress tool.
    - The umbrella's §11 is amended: the ongoing decompilation runs as numbered milestones, there is no static recompilation, and the native runtime comes before the Vita.
-   - `tools/decomp_progress.py` reports replaced functions and instructions against `symbols/functions.csv`, with a unit test.
+   - `tools/decomp_progress.py` reports replaced functions and bytes of code against `symbols/functions.csv`, with a unit test. *Amendment (execution):* bytes from the `size` column rather than instructions, so the tool needs no disassembler.
 
 ## 2. Decisions
 
 | # | Decision | Rationale |
 |---|---|---|
 | M9-D1 | **No static recompilation and no translation layer.** Every original function eventually becomes hand-written C++. The hybrid host is the verification bench, never the runtime on ARM. A native build (x86-64, AArch64, ARMv7) needs 100% of the game code decompiled (umbrella §11). | The user's direction. Translated x86 cannot use NEON well, carries the x86 ABI's costs, and is not readable code. |
-| M9-D2 | **The guest memory model.** All memory the game sees keeps its Xbox layout and its 32-bit addresses: structures, pointers inside them, the XBE's data sections at their addresses, and the kernel's heap. A host pointer is `base + address`. On the hybrid host the base is 0. A native build reserves one region and sets the base to its start; it reads the XBE's initialized data from the user's XBE at run time (AGENTS rule 3). Fields that hold pointers are `GuestPtr<T>` (4 bytes, `get()`, `->`, `from(T*)`). Function parameters and locals are host pointers (`T*`). Little-endian is checked at compile time. | Media files and saves hold 32-bit pointers and offsets. Layouts stay checkable against the original (`static_assert` on size and offsets). The same guest addresses make a native run's hash log comparable with a hybrid one. Translation is one add, which ARM and x86-64 addressing modes absorb. |
+| M9-D2 | **The guest memory model.** All memory the game sees keeps its Xbox layout and its 32-bit addresses: structures, pointers inside them, the XBE's data sections at their addresses, and the kernel's heap. A host pointer is `base + address`. On the hybrid host the base is 0. A native build reserves one region and sets the base to its start; it reads the XBE's initialized data from the user's XBE at run time (AGENTS rule 3). Fields that hold pointers are `GuestPtr<T>` (4 bytes, `get()`, `->`, `from(T*)`), or a plain `xmem::GuestAddr` where the code does address arithmetic on them (a stride, a saved stack). Function parameters and locals are host pointers (`T*`). Little-endian is checked at compile time. | Media files and saves hold 32-bit pointers and offsets. Layouts stay checkable against the original (`static_assert` on size and offsets). The same guest addresses make a native run's hash log comparable with a hybrid one. Translation is one add, which ARM and x86-64 addressing modes absorb. |
 | M9-D3 | **Conventions belong to the hybrid layer.** A core function is a plain C++ function (or a member function, for a `__thiscall` original) with no convention keyword. MSVC x86's default is `__cdecl` and its member default is `__thiscall`, so those bind directly. A `__fastcall` or `__stdcall` original binds through a template entry with that convention, which calls the core function: `JSRF_REPLACE_FASTCALL(address, function, bytes)` and `JSRF_REPLACE_STDCALL(...)`. The entry is what the JMP and the A/B entry use; the row keeps the core function's name. | One source of truth per function. On x64 and ARM the keywords mean nothing, and M7's convention templates would collide there (every keyword names the same convention). |
 | M9-D4 | **Bottom-up, closed set.** A function is decompiled only when each function it calls is already available as portable code: decompiled game code, a replacement in `xd3d8`, `xdsound` or `xapi`, or a portable C library function. So the core never calls the original, and `game::orig` exists only in the hybrid layer, for A/B. An indirect call (a virtual function or a callback) to code that is not decompiled waits for a later milestone, which adds an address-to-function registry; M9 needs none. | The core then links and its tests run on every target, at every step. The not-yet-decompiled remainder stays out of the portable build instead of becoming link errors. |
 | M9-D5 | **Packed floats go through `Float4`** (`game/include/game/float4.h`), the only file in `game/` that may include an ISA header (`<xmmintrin.h>`, `<arm_neon.h>`). The backend is chosen from predefined macros: SSE on `_M_IX86`, `_M_X64` and `__SSE__`; NEON on `__aarch64__`; scalar elsewhere. `JSRF_FLOAT4_SCALAR` forces scalar. ARMv7 NEON flushes denormals to zero, so ARMv7 uses NEON only with `JSRF_FLOAT4_ARMV7_NEON` (the portable check compiles it, M9-D8); without it, ARMv7 uses the scalar backend on IEEE VFP. Decompiled code keeps the original's order of operations lane by lane, so the result is bit-identical to the SSE original. | SSE `mulps`, `addps` and `subps` are IEEE single-precision operations per lane, like NEON on AArch64 and like scalar `float`. One small type gives native SIMD on both ISAs without intrinsics in the game code. |
@@ -90,12 +90,13 @@ game/include/game/global.h            game::global<T>(address): a game global th
 game/src/rng.{h,cpp}                  the RNG (M7), now portable
 game/src/matrix/*.{h,cpp}             MMATRIX
 game/hybrid/include/game/hybrid/...   replacements.h, ab.h, orig.h, call_regs.h, bindings.h
-game/hybrid/src/...                   replacements.cpp (the table), ab.cpp, footprints.cpp
+game/hybrid/src/...                   replacements.cpp (the table), ab.cpp, matrix_footprints.cpp
 tests/xmem/, tests/game/              portable tests (every configuration)
 tests/game_hybrid/                    the table, A/B and orig tests (x86 only)
-cmake/toolchains/*.cmake              arm-vita-eabi (compile-only), aarch64-linux-gnu
+cmake/portable.cmake                  the portable-only build
+cmake/toolchains/*.cmake              armv7-gcc (VitaSDK's GCC, compile-only), aarch64-linux-gnu
 scripts/portable_check.sh             the WSL check (criterion 5)
-tools/decomp_progress.py              replaced functions and instructions against functions.csv
+tools/decomp_progress.py              replaced functions and bytes against functions.csv
 ```
 
 ## 4. MMATRIX

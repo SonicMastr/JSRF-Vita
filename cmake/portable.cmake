@@ -4,8 +4,9 @@
 if(MSVC)
   add_compile_options(/W4 /permissive- /utf-8 /Zc:__cplusplus /external:W0 /WX)
 else()
-  # Warnings are errors here: the check exists to catch what MSVC does not warn about.
-  add_compile_options(-Wall -Wextra -Werror)
+  # Warnings are errors here: the check exists to catch what MSVC does not warn about. No contraction into fused
+  # multiply-add anywhere (spec M9-D6 a, D8): GCC contracts by default outside strict ISO mode.
+  add_compile_options(-Wall -Wextra -Werror -ffp-contract=off)
 endif()
 
 # CMake 3.28 scans C++20 sources for module dependencies, which with Clang needs clang-scan-deps (not installed with

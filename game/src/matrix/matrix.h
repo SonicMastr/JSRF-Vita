@@ -5,7 +5,7 @@
 // The stack lives in one block of matrices that 0x001BB690 allocates (not decompiled yet: it calls the allocator):
 //   0x00264C04  the address of the "current cell", normally 0x00264C10
 //   0x00264C10  the current cell: the address of the current matrix, which push and pop move by 64 bytes
-//   0x00264C08  the block's first matrix, a scratch matrix 0x001BAC70 builds in
+//   0x00264C08  the address of the block's first matrix, a scratch matrix 0x001BAC70 and 0x001BB7C0 build in
 //   0x00264BA4  the address of the angle table: 4,096 (sin, cos) float pairs, indexed by 16-bit binary angles
 // Every function reaches the current matrix through the current cell, as the original does, so a stack that the game
 // restores with 0x001BB780 (another current cell) is followed.
@@ -18,6 +18,7 @@
 // (__cdecl); each declaration says which. The portable functions have none; game/hybrid binds them.
 #include <xmem/guest.h>
 
+#include <cstddef>
 #include <cstdint>
 
 namespace game::matrix {
@@ -38,7 +39,8 @@ struct SavedStack {
     xmem::GuestAddr current_cell;     // the value of 0x00264C04
     xmem::GuestAddr scratch;          // the value of 0x00264C08
 };
-static_assert(sizeof(SavedStack) == 12, "three dwords at 0x00264BF8");
+static_assert(sizeof(SavedStack) == 12 && offsetof(SavedStack, current_cell) == 4 && offsetof(SavedStack, scratch) == 8,
+              "three dwords at 0x00264BF8");
 
 constexpr xmem::GuestAddr kCurrentCellPointer = 0x00264C04;
 constexpr xmem::GuestAddr kScratchMatrix = 0x00264C08;
@@ -72,7 +74,9 @@ struct PointBatch {
     uint32_t out_stride;    // bytes from one output to the next
     uint32_t in_stride;     // bytes from one input to the next
 };
-static_assert(sizeof(PointBatch) == 16, "four dwords");
+static_assert(sizeof(PointBatch) == 16 && offsetof(PointBatch, in) == 4 && offsetof(PointBatch, out_stride) == 8 &&
+                  offsetof(PointBatch, in_stride) == 12,
+              "four dwords, as 0x001BABA0 reads them");
 
 void translate(float x, float y, float z);              // 0x001BAA60, cdecl
 void translate_by(const Vector3* v);                    // 0x001BAAA0, fastcall
@@ -97,13 +101,13 @@ struct AxisAngle {
     float x, y, z;
     int32_t angle;
 };
-static_assert(sizeof(AxisAngle) == 16, "four dwords, read whole with MOVUPS");
+static_assert(sizeof(AxisAngle) == 16 && offsetof(AxisAngle, angle) == 12, "four dwords, read whole with MOVUPS");
 
 // The 16 bytes 0x001BB7C0 reads (ECX): a unit quaternion, w first.
 struct Quaternion {
     float w, x, y, z;
 };
-static_assert(sizeof(Quaternion) == 16, "four floats");
+static_assert(sizeof(Quaternion) == 16 && offsetof(Quaternion, x) == 4, "four floats, w first");
 
 void rotate_x(int32_t angle);                 // 0x001BB2E0, fastcall (ECX)
 void rotate_y(int32_t angle);                 // 0x001BB330, fastcall (ECX)

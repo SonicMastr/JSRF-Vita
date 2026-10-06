@@ -15,7 +15,10 @@ set(CMAKE_CXX_COMPILER "${JSRF_VITASDK}/bin/arm-vita-eabi-g++")
 # The compiler checks build a static library instead of linking a program.
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 
-# Compile Float4's NEON backend too, which ARMv7 uses only when asked (spec M9-D5: ARMv7 NEON flushes denormals).
+# Compile Float4's NEON backend too, which ARMv7 uses only when asked (spec M9-D5: ARMv7 NEON flushes denormals). The
+# compiler enables NEON by default; the flags say so explicitly, and test_float4.cpp fails to compile without it.
+set(CMAKE_C_FLAGS_INIT "-march=armv7-a -mfpu=neon -mfloat-abi=hard")
+set(CMAKE_CXX_FLAGS_INIT "-march=armv7-a -mfpu=neon -mfloat-abi=hard")
 add_compile_definitions(JSRF_FLOAT4_ARMV7_NEON)
 # There is nothing to run the tests on (spec M9 R4): they are compiled, not linked.
 set(JSRF_PORTABLE_COMPILE_ONLY ON CACHE BOOL "" FORCE)

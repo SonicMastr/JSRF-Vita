@@ -5,7 +5,8 @@
 // the function's own type, so a row cannot disagree with its function.
 //
 // MSVC x86 spells the conventions in the function type (__cdecl, __stdcall, __thiscall, __fastcall), which is what the
-// templates below read. The game library is built for x86 only (game/CMakeLists.txt).
+// templates below read. The hybrid layer is built for x86 only (game/hybrid/CMakeLists.txt); the portable functions
+// it binds have no convention keyword (game/hybrid/bindings.h, spec M9-D3).
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -52,7 +53,7 @@ struct Replacement {
     const char* name = "";         // the C++ function's name, which --replacements files and logs use
     const char* bytes = "";        // the original's first bytes in hex: at least the 5 a JMP rel32 overwrites
     const void* function = nullptr;
-    const void* ab_entry = nullptr;   // the A/B entry with the same signature (game/ab.h): the JMP's target under --ab
+    const void* ab_entry = nullptr;   // the A/B entry with the same signature (game/hybrid/ab.h): the JMP's target under --ab
     Convention convention = Convention::Cdecl;
     Returns returns = Returns::Nothing;
     uint32_t result_bytes = 0;     // sizeof the result (0 for void): A/B compares only these bytes of EAX/EDX
@@ -68,7 +69,7 @@ inline Replacement with_footprint(Replacement row, FootprintFunction footprint) 
     return row;
 }
 
-// Every replacement, real and planted, in table order (game/src/replacements.cpp).
+// Every replacement, real and planted, in table order (game/hybrid/src/replacements.cpp).
 const std::vector<Replacement>& replacements();
 // The row named `name`, or nullptr.
 const Replacement* find_replacement(const char* name);

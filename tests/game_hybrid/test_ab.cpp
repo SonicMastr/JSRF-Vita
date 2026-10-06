@@ -1,7 +1,8 @@
 // The A/B entries (game/hybrid/ab.h, spec M7 criterion 3) with stand-in host services: the original runs through
 // xkrnl::call_guest_regs, as host/patch/ab_harness.cpp runs it, and the comparison records both results. This checks
 // that each entry hands the original exactly the arguments the game passed it, in the registers and stack slots of
-// its convention (host/patch/ab_harness.cpp refuses methods and pointer parameters, so its own tests cannot).
+// its convention, methods and pointer parameters included (host/patch/ab_harness.cpp accepts those only with a
+// footprint, spec M9-D7).
 #include <doctest/doctest.h>
 
 #include <cstdint>

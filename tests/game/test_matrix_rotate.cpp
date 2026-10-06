@@ -161,3 +161,54 @@ TEST_CASE("matrix: multiply_right is current * m, affine the same way") {
     check_row(f.current(), 2, 7, 12, 4, 0);                     // m.row0 + m.row1 + m.row2
     check_row(f.current(), 3, 11, 12, 13, 6);                   // m.row0 + 2*m.row3
 }
+
+TEST_CASE("matrix: rotate_axis about a general axis uses every coefficient with its sign") {
+    MatrixFixture f;
+    f.set_angle(kAngle, 0.5f, 0.75f);
+    f.current() = test_matrix();
+    const mx::AxisAngle axis = {1, 2, 2, kAngle};
+    mx::rotate_axis(&axis);
+    // t = 0.25 * v and sin * v = (0.5, 1, 1): a = {{1, 1.5, -0.5}, {-0.5, 1.75, 1.5}, {1.5, 0.5, 1.75}}.
+    check_row(f.current(), 0, 14, 5, 2.5f, -2);      // (1*row0 + 1.5*row1) - 0.5*row2
+    check_row(f.current(), 1, 10.5f, 15, 0, -9);     // (-0.5*row0 + 1.75*row1) + 1.5*row2
+    check_row(f.current(), 2, 2, 15.5f, 6.25f, 4);   // (1.5*row0 + 0.5*row1) + 1.75*row2
+}
+
+TEST_CASE("matrix: rotate_quaternion uses every product with its sign") {
+    MatrixFixture f;
+    f.current() = test_matrix();
+    const mx::Quaternion q = {0.5f, 0.5f, 0.25f, 0.125f};   // w, x, y, z: every s_ij differs
+    mx::rotate_quaternion(&q);
+    const mx::Matrix& s = f.matrix_at(MatrixFixture::kBlock);
+    // xx = 0.5, yy = 0.125, zz = 0.03125; xy = 0.25, zw = 0.125, zx = 0.125, yw = 0.25, yz = 0.0625, xw = 0.5.
+    CHECK(s.m[0][0] == 0.84375f);
+    CHECK(s.m[0][1] == 0.125f);
+    CHECK(s.m[0][2] == 0.375f);
+    CHECK(s.m[1][0] == 0.375f);
+    CHECK(s.m[1][1] == 0.46875f);
+    CHECK(s.m[1][2] == -0.4375f);
+    CHECK(s.m[2][0] == -0.125f);
+    CHECK(s.m[2][1] == 0.5625f);
+    CHECK(s.m[2][2] == 0.375f);
+    check_row(f.current(), 0, 1.09375f, 4.4375f, 2.90625f, 2.875f);
+    check_row(f.current(), 1, 5, 0, 0.6875f, -0.375f);
+    check_row(f.current(), 2, 3.625f, 4.25f, 0, -2.75f);
+}
+
+TEST_CASE("matrix: the products group (a0*c0 + a1*c1) + a2*c2, and row 3 as (a0*c0 + a1*c1) + (a2*c2 + a3*c3)") {
+    // Lane 0 of the current rows is (1e8, 3, 3, 3), whose float neighbours near 1e8 are 8 apart: the original's
+    // grouping of rows 0-2 gives (1e8 + 3) + 3 = 1e8, of row 3 (1e8 + 3) + (3 + 3) = 1e8 + 8; a left-to-right sum
+    // would give the other answer in each case.
+    MatrixFixture f;
+    const mx::Matrix c = {{{1e8f, 0, 0, 0}, {3, 0, 0, 0}, {3, 0, 0, 0}, {3, 0, 0, 0}}};
+    const mx::Matrix ones = {{{1, 1, 1, 0}, {1, 1, 1, 0}, {1, 1, 1, 0}, {1, 1, 1, 1}}};
+    f.current() = c;
+    mx::multiply_left(&ones);
+    CHECK(f.current().m[0][0] == 1e8f);
+    CHECK(f.current().m[3][0] == 100000008.0f);
+
+    f.current() = ones;
+    mx::multiply_right(&c);
+    CHECK(f.current().m[0][0] == 1e8f);
+    CHECK(f.current().m[3][0] == 100000008.0f);
+}

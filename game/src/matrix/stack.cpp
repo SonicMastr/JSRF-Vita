@@ -77,15 +77,16 @@ void reset_rotation() {
 }
 
 // The original moves x through the x87 (FLD and FSTP of a dword, exact for every float but a signalling NaN, M9-D6 g)
-// and y and z through integer registers.
+// and y and z through integer registers, reading all three before it writes any: memmove, as `out` may overlap.
 void get_translation(Vector3* out) {
-    std::memcpy(out, current().m[3], sizeof(Vector3));
+    std::memmove(out, current().m[3], sizeof(Vector3));
 }
 
-// A null `translation` zeroes x, y and z (the original stores ECX, which is then 0); w is left alone either way.
+// A null `translation` zeroes x, y and z (the original stores ECX, which is then 0); w is left alone either way. The
+// original reads all three values before it writes any, so `translation` may overlap row 3: memmove.
 void set_translation(const Vector3* translation) {
     if (translation) {
-        std::memcpy(current().m[3], translation, sizeof(Vector3));
+        std::memmove(current().m[3], translation, sizeof(Vector3));
     } else {
         const Vector3 zero = {0.0f, 0.0f, 0.0f};
         std::memcpy(current().m[3], &zero, sizeof(Vector3));

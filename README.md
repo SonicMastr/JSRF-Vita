@@ -73,7 +73,7 @@ bash scripts/portable_check.sh
 
 It builds the portable libraries (`xmem`, `game`, `xshader`, `xgraphics`) and their tests (`-DJSRF_PORTABLE_ONLY=ON`) with warnings as errors and no floating-point contraction, then:
 
-- builds and runs them with GCC and with Clang on Linux x86-64;
+- builds and runs them with GCC and with Clang on Linux x86-64, and with GCC for x86-64-v3 when the CPU has FMA (where a compiler could fuse a multiply and an add, which the build forbids: a test checks it);
 - compiles them for ARMv7 with VitaSDK's `arm-vita-eabi-g++` (NEON included) when VitaSDK is installed under `$VITASDK` or `/usr/local/vitasdk`;
 - builds them for AArch64 when `aarch64-linux-gnu-g++` is installed, and runs the tests there when `qemu-aarch64` is too (`sudo apt install g++-aarch64-linux-gnu qemu-user`).
 
