@@ -214,7 +214,7 @@ Groups:
 ### Task 11: `integration_diff` over every real replacement; the progress tool
 
 **Files:**
-- Modify: `tests/integration/test_diff.cpp`. The A/B run lists every real replacement, with the smallest `--ab-every` that finishes within the test's timeout. It parses the summary and requires a count above zero for every row except those listed in `game/src/matrix/README.md`'s "not reached" table, which the test reads.
+- Modify: `tests/integration/test_diff.cpp`. The A/B run lists every real replacement, with the smallest `--ab-every` that finishes within the test's timeout. It parses the summary and requires a count above zero for every row except those in its `kNotReached` list, which `game/src/matrix/README.md` cites (ruling: code, not a parsed README table).
 - Create: `tools/decomp_progress.py` and `tools/test_decomp_progress.py`, plus a ctest. The tool parses the `JSRF_REPLACE*(0x...` rows (planted rows are excluded) and prints the functions and instructions replaced, against the `game` rows of `symbols/functions.csv`. The instruction count is the sum of each replaced function's size in bytes, with no disassembler needed; it is reported as "bytes of game code".
 
 - [ ] Write the tests first, then implement them, run `integration_diff`, and commit.

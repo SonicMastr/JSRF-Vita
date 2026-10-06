@@ -53,7 +53,7 @@
      - unit tests against hand-worked values, run on every configuration that runs tests;
      - an A/B check in the game.
    - `integration_diff` checks two things with every real replacement enabled:
-     - A/B with every call compared runs 60 virtual seconds of `new_game.txt` to its end. Every in-scope function with call sites is compared at least once, except those §4 lists as not reached by that script.
+     - A/B runs 60 virtual seconds of `new_game.txt` to its end. Every in-scope function with call sites is compared at least once, except those §4 lists as not reached by that script. *Amendment (execution):* the test compares each function's first call and every 64th (`--ab-every 64`, M9-D7). Comparing every call took 16 minutes on the release build (11,192,879 comparisons of the matrix functions, no difference, 2026-10-06), which the ctest timeout does not allow; that run is recorded in `game/src/matrix/README.md`.
      - The hash log matches a pristine run's to frame 4000.
 5. **Builds on four targets.**
    - `win-x86-debug` and `win-x86-release`: the hybrid host. `win-x64-debug`: the core and its tests, run.
@@ -145,7 +145,7 @@ Each one's exact behaviour, its convention and its call sites are recorded in it
 
 **Not reached:**
 - 0x001BA9B0 has no direct call site.
-- Any other in-scope function with no comparison in the A/B run is listed in `game/src/matrix/README.md`, with its call-site count, and relies on its unit tests and lockstep.
+- Any other in-scope function with no comparison in the A/B run relies on its unit tests and lockstep. It is listed in `kNotReached` in `tests/integration/test_diff.cpp`, which the test checks against, and in `game/src/matrix/README.md`, with its call-site count. *Amendment (execution):* the list lives in the test's code, which the README cites, instead of a README table the test would parse.
 
 ## 5. Execution order
 
