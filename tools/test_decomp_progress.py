@@ -37,6 +37,10 @@ class ProgressTest(unittest.TestCase):
     def test_rows_count_once_and_planted_rows_not_at_all(self):
         self.assertEqual(decomp_progress.replaced_addresses(TABLE), [0x00011000, 0x001BA8A0, 0x001BA8F0])
 
+    def test_thiscall_rows_count(self):
+        self.assertEqual(decomp_progress.replaced_addresses('JSRF_REPLACE_THISCALL(0x00039CF0, progress::f, "8B")'),
+                         [0x00039CF0])
+
     def test_functions_keep_their_origin(self):
         functions = decomp_progress.functions_by_address(FUNCTIONS)
         self.assertEqual(sorted(functions), [0x00011000, 0x00011100, 0x00012000, 0x001BA8A0, 0x001BA8F0])

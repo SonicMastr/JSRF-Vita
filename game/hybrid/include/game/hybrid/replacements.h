@@ -199,6 +199,9 @@ Replacement make(uint32_t address, const char* name, const char* bytes, const vo
     JSRF_REPLACE_BOUND(address, function, ::game::detail::Fastcall<&function>::entry, bytes)
 #define JSRF_REPLACE_STDCALL(address, function, bytes)                                        \
     JSRF_REPLACE_BOUND(address, function, ::game::detail::Stdcall<&function>::entry, bytes)
+// A portable `R function(Self self, A... a)` standing in for a __thiscall original (spec M12-D4).
+#define JSRF_REPLACE_THISCALL(address, function, bytes)                                       \
+    JSRF_REPLACE_BOUND(address, function, ::game::detail::Thiscall<&function>::entry, bytes)
 #define JSRF_REPLACE_BOUND(address, function, binding, bytes)                                 \
     ::game::detail::make<decltype(&binding)>(                                                 \
         address, #function, bytes, reinterpret_cast<const void*>(&binding),                   \

@@ -7,8 +7,8 @@ never defined, spec M12-D2), in total and per XBE section. Rows that replace a l
 usage: decomp_progress.py [--functions <functions.csv>] [--discovered <discovered_functions.csv>] [--table <file or dir>]
 
 The replaced functions are the addresses of the rows of game::replacements() (game/hybrid/src/replacements.cpp):
-every JSRF_REPLACE, JSRF_REPLACE_FASTCALL, JSRF_REPLACE_STDCALL and JSRF_REPLACE_METHOD row, but not
-JSRF_REPLACE_PLANTED (a deliberately wrong row for the harness's own test). A function counts once however many rows
+every JSRF_REPLACE, JSRF_REPLACE_FASTCALL, JSRF_REPLACE_STDCALL, JSRF_REPLACE_THISCALL and JSRF_REPLACE_METHOD row,
+but not JSRF_REPLACE_PLANTED (a deliberately wrong row for the harness's own test). A function counts once however many rows
 name it. Its size is functions.csv's `size` column, in bytes of code, so no disassembler is needed. Every native build
 (x86-64, ARM, the Vita) needs both numbers at 100% (spec M9-D1).
 
@@ -31,7 +31,7 @@ DEFAULT_DISCOVERED = REPO / "symbols" / "discovered_functions.csv"
 DEFAULT_TABLE = REPO / "game" / "hybrid" / "src"
 
 # A row's macro and its first argument, the original's address. JSRF_REPLACE_PLANTED is not matched.
-ROW = re.compile(r"\bJSRF_REPLACE(?:_FASTCALL|_STDCALL|_METHOD)?\(\s*(0x[0-9A-Fa-f]+)")
+ROW = re.compile(r"\bJSRF_REPLACE(?:_FASTCALL|_STDCALL|_THISCALL|_METHOD)?\(\s*(0x[0-9A-Fa-f]+)")
 
 
 def replaced_addresses(table_text):
