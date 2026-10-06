@@ -1,5 +1,6 @@
 #pragma once
-// A silent sound buffer (spec M3a §4.4): real memory, and a play cursor computed from the clock.
+// A sound buffer (spec M3a §4.4, M6): real memory, a play cursor computed from the clock, and its 3D settings. The
+// mixer reads a copy of it (mix_engine.h).
 #include <cstdint>
 
 #include "spatial.h"

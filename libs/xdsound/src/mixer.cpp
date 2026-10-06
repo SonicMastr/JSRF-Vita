@@ -30,7 +30,6 @@ int64_t total_frames(const VoiceState& v) {
 }  // namespace
 
 uint64_t output_frame_at(uint64_t t) {
-    // t is at most about 2^47 for a day of 100 ns ticks, so t * 48000 fits in 64 bits.
     return t * kMixRate / kClockHz;
 }
 
@@ -48,8 +47,10 @@ bool mixable(const VoiceState& v) {
 }
 
 void Mixer::set(const void* key, const VoiceState& state) {
-    for (Voice& v : voices_) {
-        if (v.key != key) continue;
+    // The game commits its 3D settings every frame (0x00168596), so a set must not search hundreds of voices.
+    const auto found = index_.find(key);
+    if (found != index_.end()) {
+        Voice& v = voices_[found->second];
         // New data or a new format invalidates the decoded block.
         if (v.state.data != state.data || v.state.format_tag != state.format_tag) v.decoded_block = -1;
         v.state = state;
@@ -58,12 +59,22 @@ void Mixer::set(const void* key, const VoiceState& state) {
     Voice v;
     v.key = key;
     v.state = state;
+    index_[key] = voices_.size();
     voices_.push_back(v);
 }
 
 void Mixer::remove(const void* key) {
-    voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [key](const Voice& v) { return v.key == key; }),
-                  voices_.end());
+    const auto found = index_.find(key);
+    if (found == index_.end()) return;
+    // Erasing keeps the mixing order (and so the float sums) of the other voices.
+    voices_.erase(voices_.begin() + ptrdiff_t(found->second));
+    index_.clear();
+    for (size_t i = 0; i < voices_.size(); ++i) index_[voices_[i].key] = i;
+}
+
+const VoiceState* Mixer::find(const void* key) const {
+    const auto found = index_.find(key);
+    return found == index_.end() ? nullptr : &voices_[found->second].state;
 }
 
 float Mixer::sample(Voice& v, int64_t frame, int channel) {
@@ -89,15 +100,23 @@ void Mixer::render_voice(Voice& v, uint64_t first, uint32_t count, float* out) {
     const int64_t total = total_frames(s);
     if (total == 0) return;
     const double base = frames_of_bytes(s, s.position);
-    const double lead = double(s.rate) * double(kLeadTicks) / double(kClockHz);
+    const double lead = s.streamed ? double(s.rate) * double(kLeadTicks) / double(kClockHz) : 0.0;
     double loop_start = 0, loop_end = double(total);
     if (s.loop_length != 0) {
         loop_start = frames_of_bytes(s, s.loop_start);
         loop_end = std::min(double(total), frames_of_bytes(s, s.loop_start + s.loop_length));
     }
     const bool loops = s.looping && loop_end > loop_start;
+    // A one-shot whose whole tick lies past its end (the game reads its status lazily, so the voice can stay
+    // "playing" here long after) costs nothing.
+    const double last_t = double(first + count) * double(kClockHz) / double(kMixRate);
+    const double last_pos = base + (last_t - double(s.position_time)) * double(s.rate) / double(kClockHz) + lead;
+    if (!loops && last_pos < base) return;
+    const double first_t = double(first) * double(kClockHz) / double(kMixRate);
+    const double first_pos = base + (first_t - double(s.position_time)) * double(s.rate) / double(kClockHz) + lead;
+    if (!loops && first_pos >= double(total)) return;
     for (uint32_t j = 0; j < count; ++j) {
-        // The clock time of output frame first + j, and the voice's cursor then, plus the lead (M6-D3).
+        // The clock time of output frame first + j, and the voice's cursor then, plus a stream's lead (M6-D3).
         const double t = double(first + j) * double(kClockHz) / double(kMixRate);
         double pos = base + (t - double(s.position_time)) * double(s.rate) / double(kClockHz) + lead;
         if (pos < base) continue;   // before the voice's current segment began

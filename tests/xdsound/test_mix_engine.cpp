@@ -76,14 +76,17 @@ struct MixFixture : KernelFixture {
 
 }  // namespace
 
-TEST_CASE("a playing buffer is heard at its volume; a stopped or released one is not") {
+TEST_CASE("a playing buffer is heard at its volume less its headroom; a stopped or released one is not") {
     MixFixture f;
     void* b = f.constant_buffer(16384);   // 0.5
     CHECK(f.tick() == std::pair<int, int>{0, 0});            // not playing yet
     REQUIRE(IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping) == kDS_OK);
+    // A 2D buffer starts with 600 mB of headroom (FUN_001A062A): 0.5 * 10^(-0.3) * 32767 = 8211.
     std::pair<int, int> lr = f.tick();
-    CHECK(lr.first == 16383);                                // 0.5 * 32767
-    CHECK(lr.second == 16383);
+    CHECK(lr.first == 8211);
+    CHECK(lr.second == 8211);
+    IDirectSoundBuffer_SetHeadroom(b, 0);                    // as CRI does for its music (0x00141459)
+    CHECK(f.tick().first == 16383);                          // 0.5 * 32767
     IDirectSoundBuffer_SetVolume(b, -2000);                  // 0.1
     lr = f.tick();
     CHECK(lr.first == 1638);
@@ -99,8 +102,8 @@ TEST_CASE("a playing buffer is heard at its volume; a stopped or released one is
 
 TEST_CASE("3D settings: deferred ones wait for CommitDeferredSettings, and a buffer without CTRL3D ignores them") {
     MixFixture f;
-    void* b = f.constant_buffer(16384, 0x10);   // DSBCAPS_CTRL3D
-    void* flat = f.constant_buffer(16384);
+    void* b = f.constant_buffer(16384, 0x10);   // DSBCAPS_CTRL3D: no headroom
+    void* flat = f.constant_buffer(16384, 0x2000);   // DSBCAPS_MIXIN: no 3D, no headroom either
     IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping);
     CHECK(f.tick() == std::pair<int, int>{16383, 16383});   // at the listener's position: ahead, full level
     IDirectSoundBuffer_SetPosition(b, 1, 0, 0, 1);         // hard right, deferred
@@ -115,6 +118,48 @@ TEST_CASE("3D settings: deferred ones wait for CommitDeferredSettings, and a buf
     CHECK(f.tick() == std::pair<int, int>{16383, 16383});
     IDirectSoundBuffer_Release(b);
     IDirectSoundBuffer_Release(flat);
+}
+
+TEST_CASE("an immediate 3D call first commits the buffer's own deferred settings, as the original does") {
+    MixFixture f;
+    void* b = f.constant_buffer(16384, 0x10);
+    IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping);
+    IDirectSoundBuffer_SetPosition(b, 1, 0, 0, 1);        // deferred: hard right
+    IDirectSoundBuffer_SetMinDistance(b, 2.0f, 0);        // immediate: commits the position, then the distance
+    CHECK(f.tick() == std::pair<int, int>{0, 16383});     // right, at full level (d = 1 is inside 2)
+    IDirectSound_CommitDeferredSettings(f.ds);            // nothing stale is left to overwrite it
+    CHECK(f.tick() == std::pair<int, int>{0, 16383});
+    IDirectSoundBuffer_Release(b);
+}
+
+TEST_CASE("a buffer playing the game's memory through SetBufferData is heard, and not after new data") {
+    MixFixture f;
+    WAVEFORMATEX wfx{1, 1, 48000, 96000, 2, 16, 0};
+    DSBUFFERDESC desc{0x18, 0x2000, 0, &wfx, nullptr, 0};   // no memory of its own; MIXIN: no headroom
+    void* b = nullptr;
+    REQUIRE(IDirectSound_CreateSoundBuffer(f.ds, &desc, &b, nullptr) == kDS_OK);
+    std::vector<int16_t> bank(48000, 8192);   // the game's sound-bank memory: 0.25
+    REQUIRE(IDirectSoundBuffer_SetBufferData(b, bank.data(), DWORD(bank.size() * 2)) == kDS_OK);
+    IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping);
+    CHECK(f.tick().first == 8191);   // 0.25 * 32767
+    std::vector<int16_t> other(48000, -8192);
+    IDirectSoundBuffer_SetBufferData(b, other.data(), DWORD(other.size() * 2));   // withdraw, then the new data
+    IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping);
+    CHECK(f.tick().first == -8191);
+    IDirectSoundBuffer_Release(b);
+}
+
+TEST_CASE("the device output starts with a cushion and never holds more than 150 ms (spec M6-D7)") {
+    std::string name, err;
+    std::unique_ptr<AudioOutput> device = open_device_output(name, err, "dummy");
+    REQUIRE_MESSAGE(device, err);
+    CHECK_FALSE(name.empty());
+    CHECK(device->queued_frames() > 0);   // the 50 ms cushion of silence
+    const std::vector<int16_t> tick(480 * 2, 0);   // 10 ms
+    for (int i = 0; i < 100; ++i) device->write(tick.data(), 480);   // 1 s offered at once
+    // A write is dropped while more than 150 ms (7200 frames) is queued, so at most one tick lies beyond it.
+    CHECK(device->queued_frames() <= 7200 + 480);
+    CHECK(device->queued_frames() > 2400);
 }
 
 TEST_CASE("the mix clock renders exactly the frames between its ticks, whatever their lengths") {

@@ -1,5 +1,6 @@
 // The audio outputs the host can give the mix clock (spec M6-D7): the default playback device, and a WAV file of
 // everything mixed (--audio-dump, criterion 3). Both run in the mix clock's DPC, so neither waits for long.
+#include <xkrnl/log.h>
 #include <xplat/xplat.h>
 
 #include <cstring>
@@ -17,23 +18,30 @@ constexpr uint32_t kChannels = 2;
 // The device keeps at most 150 ms queued; a tick that would add to more is not queued (an unpaced run produces audio
 // faster than real time, M6-D7).
 constexpr uint32_t kMaxQueuedFrames = detail::kMixRate * 150 / 1000;
+// The device starts with 50 ms of silence queued, so the first ticks do not underrun its first periods.
+constexpr uint32_t kCushionFrames = detail::kMixRate * 50 / 1000;
 
 class DeviceOutput : public AudioOutput {
 public:
-    explicit DeviceOutput(xplat_audio* audio) : audio_(audio) {}
+    explicit DeviceOutput(xplat_audio* audio) : audio_(audio) {
+        const std::vector<int16_t> silence(size_t(kCushionFrames) * kChannels, 0);
+        xplat_audio_queue(audio_, silence.data(), kCushionFrames);
+    }
     ~DeviceOutput() override { xplat_audio_close(audio_); }
     void write(const int16_t* frames, uint32_t count) override {
         if (xplat_audio_queued_frames(audio_) > kMaxQueuedFrames) return;
         xplat_audio_queue(audio_, frames, count);
     }
+    uint32_t queued_frames() const override { return xplat_audio_queued_frames(audio_); }
 
 private:
     xplat_audio* audio_;
 };
 
-// A RIFF WAVE file, 16-bit PCM stereo at 48000 Hz. Samples are kept in memory and written once a second has gathered
-// (so the DPC touches the disk once a second), with the header's sizes rewritten each time, so the file is valid up
-// to the last write even if the process dies.
+// A RIFF WAVE file, 16-bit PCM stereo at 48000 Hz. Samples are kept in memory and written to the file once a second
+// has gathered, with the header's sizes rewritten each time, so the file is valid up to the last write even if the
+// process dies (the OS keeps what was written). Only flush() asks the OS to put it on disk, because the writes run
+// in the mix clock's DPC. A WAV file holds at most 4 GiB; past that the dump stops, with a warning.
 class WavOutput : public AudioOutput {
 public:
     explicit WavOutput(xplat_file* file) : file_(file) { write_header(); }
@@ -43,21 +51,30 @@ public:
     }
     void write(const int16_t* frames, uint32_t count) override {
         pending_.insert(pending_.end(), frames, frames + size_t(count) * kChannels);
-        if (pending_.size() >= size_t(detail::kMixRate) * kChannels) flush();
+        if (pending_.size() >= size_t(detail::kMixRate) * kChannels) write_pending();
     }
     void flush() override {
-        if (!pending_.empty()) {
-            const size_t bytes = pending_.size() * sizeof(int16_t);
-            xplat_file_write_at(file_, kHeaderBytes + data_bytes_, pending_.data(), bytes);
-            data_bytes_ += uint32_t(bytes);
-            pending_.clear();
-        }
-        write_header();
+        write_pending();
         xplat_file_flush(file_);
     }
 
 private:
     static constexpr uint32_t kHeaderBytes = 44;
+    static constexpr uint64_t kMaxDataBytes = 0xFFFFFFFFull - kHeaderBytes;   // the RIFF size field is 32 bits
+
+    void write_pending() {
+        if (pending_.empty()) return;
+        const uint64_t bytes = pending_.size() * sizeof(int16_t);
+        if (data_bytes_ + bytes > kMaxDataBytes) {
+            xkrnl::warn_once("audio dump", 0, "the WAV file reached 4 GiB; the rest of the run is not dumped");
+            pending_.clear();
+            return;
+        }
+        xplat_file_write_at(file_, kHeaderBytes + data_bytes_, pending_.data(), size_t(bytes));
+        data_bytes_ += uint32_t(bytes);
+        pending_.clear();
+        write_header();
+    }
 
     void write_header() {
         uint8_t h[kHeaderBytes];
@@ -94,8 +111,8 @@ std::unique_ptr<AudioOutput> open_wav_output(const std::string& path, std::strin
     return std::make_unique<WavOutput>(file);
 }
 
-std::unique_ptr<AudioOutput> open_device_output(std::string& name, std::string& err) {
-    xplat_audio* audio = xplat_audio_open(detail::kMixRate, kChannels);
+std::unique_ptr<AudioOutput> open_device_output(std::string& name, std::string& err, const char* driver) {
+    xplat_audio* audio = xplat_audio_open(driver, detail::kMixRate, kChannels);
     if (!audio) {
         err = xplat_last_error();
         return nullptr;

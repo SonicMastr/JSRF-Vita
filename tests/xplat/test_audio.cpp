@@ -3,18 +3,11 @@
 #include <doctest/doctest.h>
 #include <xplat/xplat.h>
 
-#include <cstdlib>
 #include <string>
 #include <vector>
 
 TEST_CASE("xplat audio queues frames on the default device and counts what is still to play") {
-    // The dummy driver plays nothing and needs no device (SDL's SDL_AUDIO_DRIVER hint, read from the environment).
-#ifdef _WIN32
-    _putenv_s("SDL_AUDIO_DRIVER", "dummy");
-#else
-    setenv("SDL_AUDIO_DRIVER", "dummy", 1);
-#endif
-    xplat_audio* audio = xplat_audio_open(48000, 2);
+    xplat_audio* audio = xplat_audio_open("dummy", 48000, 2);   // plays nothing, needs no device
     REQUIRE_MESSAGE(audio, xplat_last_error());
     CHECK(std::string(xplat_audio_device_name(audio)).size() > 0);
     const std::vector<int16_t> silence(48000 * 2, 0);   // one second
@@ -23,9 +16,4 @@ TEST_CASE("xplat audio queues frames on the default device and counts what is st
     CHECK(queued > 0);
     CHECK(queued <= 48000);
     xplat_audio_close(audio);
-#ifdef _WIN32
-    _putenv_s("SDL_AUDIO_DRIVER", "");
-#else
-    unsetenv("SDL_AUDIO_DRIVER");
-#endif
 }

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <vector>
 
@@ -17,10 +18,11 @@ namespace {
 
 constexpr uint64_t kTickTicks = 100'000;        // the mix clock's period: 10 ms of kernel time (M6-D2)
 constexpr uint64_t kMaxTickFrames = kMixRate;   // a tick renders at most 1 s: a longer gap (a stalled host) is skipped
-constexpr DWORD kDeferred = 1;                  // DS3D_DEFERRED; DS3D_IMMEDIATE is 0
+constexpr DWORD kDeferredBit = 1;               // DS3D_DEFERRED; the original tests dwApply & 1 (0x0019F48B)
 
-// The mixer and everything the DPC reads, under the mixer lock (a leaf).
-std::mutex g_mixer_lock;
+// The mixer and everything the DPC reads, under the mixer lock (a leaf). Timed, so the exit path can wait briefly for
+// a tick in progress instead of skipping the dump's last flush.
+std::timed_mutex g_mixer_lock;
 Mixer g_mixer;
 std::vector<AudioOutput*> g_outputs;
 bool g_outputs_set = false;   // the host called set_outputs: jsrf.exe always does, unit tests mostly do not
@@ -49,6 +51,7 @@ VoiceState voice_state(const Buffer& b) {
     v.rate = b.frequency != 0 ? b.frequency : b.format.nSamplesPerSec;
     v.playing = b.playing;
     v.looping = b.looping;
+    v.streamed = b.owns_data;   // created with its own memory: a stream the game refills (M6-D3)
     v.loop_start = b.loop_start;
     v.loop_length = b.loop_length;
     v.position = b.position;
@@ -94,13 +97,17 @@ void unregister_buffer(Buffer& b) {
 
 void publish(const Buffer& b) {
     const VoiceState v = voice_state(b);
-    const std::lock_guard<std::mutex> lock(g_mixer_lock);
+    const std::lock_guard<std::timed_mutex> lock(g_mixer_lock);
     g_mixer.set(&b, v);
 }
 
 void withdraw(const Buffer& b) {
-    const std::lock_guard<std::mutex> lock(g_mixer_lock);
+    const std::lock_guard<std::timed_mutex> lock(g_mixer_lock);
     g_mixer.remove(&b);
+}
+
+const VoiceState* published_voice(const Buffer& b) {
+    return g_mixer.find(&b);
 }
 
 Listener3d& listener() {
@@ -117,33 +124,53 @@ void mark_listener_pending() {
 }
 
 void commit_deferred() {
+    // The game commits every frame (0x00168596), so only what can have changed is republished: every 3D buffer when
+    // the listener moved, otherwise the buffers with pending settings. A 2D buffer does not depend on the listener.
+    const bool listener_moved = g_listener_pending;
     if (g_listener_pending) g_listener = g_pending_listener;
     g_listener_pending = false;
     for (Buffer* b : g_buffers) {
+        const bool changed = b->has_pending;
         if (b->has_pending) b->source = b->pending;
         b->has_pending = false;
-        publish(*b);
+        if (changed || (listener_moved && b->is3d)) publish(*b);
     }
 }
 
-void republish_all() {
-    for (Buffer* b : g_buffers) publish(*b);
+void republish_3d() {
+    for (Buffer* b : g_buffers)
+        if (b->is3d) publish(*b);
+}
+
+void commit_listener() {
+    if (!g_listener_pending) return;
+    g_listener = g_pending_listener;
+    g_listener_pending = false;
+}
+
+bool is_deferred(uint32_t apply) {
+    return (apply & kDeferredBit) != 0;
 }
 
 Source3d& source_for(Buffer& b, uint32_t apply) {
-    if (apply != kDeferred) return b.source;
+    if (!is_deferred(apply)) {
+        // An immediate call first commits the buffer's own deferred settings, as the original's voice does.
+        if (b.has_pending) b.source = b.pending;
+        b.has_pending = false;
+        return b.source;
+    }
     if (!b.has_pending) b.pending = b.source;
     b.has_pending = true;
     return b.pending;
 }
 
 void after_3d_change(const Buffer& b, uint32_t apply) {
-    if (apply != kDeferred) publish(b);
+    if (!is_deferred(apply)) publish(b);
 }
 
 void start_mix_clock() {
     {
-        const std::lock_guard<std::mutex> lock(g_mixer_lock);
+        const std::lock_guard<std::timed_mutex> lock(g_mixer_lock);
         if (!g_outputs_set || g_clock_running) return;
         g_has_last_tick = false;
     }
@@ -154,7 +181,7 @@ void start_mix_clock() {
 }
 
 void mix_until(uint64_t t) {
-    const std::lock_guard<std::mutex> lock(g_mixer_lock);
+    const std::lock_guard<std::timed_mutex> lock(g_mixer_lock);
     if (!g_has_last_tick || t < g_last_tick) {
         g_last_tick = t;
         g_has_last_tick = true;
@@ -174,7 +201,7 @@ void mix_until(uint64_t t) {
 }
 
 void reset_mixing() {
-    const std::lock_guard<std::mutex> lock(g_mixer_lock);
+    const std::lock_guard<std::timed_mutex> lock(g_mixer_lock);
     g_mixer = Mixer();
     g_has_last_tick = false;
     g_outputs_set = false;
@@ -189,14 +216,15 @@ void reset_mixing() {
 namespace xdsound {
 
 void set_outputs(std::vector<AudioOutput*> outputs) {
-    const std::lock_guard<std::mutex> lock(detail::g_mixer_lock);
+    const std::lock_guard<std::timed_mutex> lock(detail::g_mixer_lock);
     detail::g_outputs = std::move(outputs);
     detail::g_outputs_set = true;
 }
 
 void flush_outputs() {
-    // Best effort: the process may be ending from a crash on the mix clock's own thread, which then holds the lock.
-    std::unique_lock<std::mutex> lock(detail::g_mixer_lock, std::try_to_lock);
+    // The process ends on the main thread while the mix clock may be inside a tick (in deterministic mode, on the run
+    // token's holder): wait for it, but not forever, in case that thread can no longer run.
+    std::unique_lock<std::timed_mutex> lock(detail::g_mixer_lock, std::chrono::milliseconds(250));
     if (!lock.owns_lock()) return;
     for (AudioOutput* out : detail::g_outputs) out->flush();
 }

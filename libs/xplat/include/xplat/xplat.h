@@ -288,9 +288,10 @@ void xplat_input_rumble(int port, uint16_t left, uint16_t right);
 typedef struct xplat_audio xplat_audio;
 
 /* Opens the default playback device for 16-bit signed interleaved samples at `rate` frames per second and `channels`
- * channels, and starts it. The first call starts the backend's audio subsystem. Returns NULL on failure (no device),
- * with the reason in xplat_last_error(). */
-xplat_audio* xplat_audio_open(uint32_t rate, uint32_t channels);
+ * channels, and starts it. `driver` names the backend's audio driver ("dummy" plays nothing and needs no device:
+ * tests), or NULL for the default. The first call starts the backend's audio subsystem. Returns NULL on failure (no
+ * device), with the reason in xplat_last_error(). */
+xplat_audio* xplat_audio_open(const char* driver, uint32_t rate, uint32_t channels);
 /* The device's name, for the log. Never NULL. */
 const char* xplat_audio_device_name(xplat_audio* audio);
 /* Appends `frames` frames to the device's queue. 1 on success. Any thread. */

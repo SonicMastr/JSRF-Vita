@@ -15,7 +15,8 @@ namespace {
 constexpr float kS16 = 1.0f / 32768.0f;   // one step of a 16-bit sample
 constexpr int kLead48k = 1440;            // the 30 ms lead in frames at 48000 Hz
 
-// A 16-bit PCM voice whose frame k holds k (mono), or (k, -k) (stereo), playing from byte 0 at clock time 0.
+// A 16-bit PCM stream (a buffer with its own memory, so read with the 30 ms lead) whose frame k holds k (mono), or
+// (k, -k) (stereo), playing from byte 0 at clock time 0.
 struct RampVoice {
     std::vector<int16_t> samples;
     VoiceState state;
@@ -32,6 +33,7 @@ struct RampVoice {
         state.block_align = uint16_t(2 * channels);
         state.rate = rate;
         state.playing = true;
+        state.streamed = true;
     }
 };
 
@@ -66,13 +68,23 @@ TEST_CASE("millibels: 10^(mB / 2000), and -10000 is silence") {
     CHECK(millibels_to_gain(-20000) == 0.0f);
 }
 
-TEST_CASE("a voice is read 30 ms ahead of its play cursor (spec M6-D3)") {
+TEST_CASE("a stream is read 30 ms ahead of its play cursor (spec M6-D3)") {
     RampVoice v(4000, 1, 48000);
     const std::vector<float> out = render_one(v.state, 0, 4);
     // Frame 0 plays at clock 0, where the cursor is at frame 0: the mixer reads frame 0 + 1440.
     CHECK(out[0] == doctest::Approx(1440 * kS16));
     CHECK(out[1] == doctest::Approx(1440 * kS16));   // mono goes to both channels
     CHECK(out[6] == doctest::Approx(1443 * kS16));
+}
+
+TEST_CASE("a sound-bank voice is read at its play cursor, so nothing of its start is lost (spec M6-D3)") {
+    RampVoice v(4000, 1, 48000);
+    v.state.streamed = false;
+    v.state.position_time = 208;   // played between output frames 0 and 1
+    const std::vector<float> out = render_one(v.state, 0, 3);
+    CHECK(out[0] == 0.0f);                         // before Play
+    CHECK(out[2] == doctest::Approx(0.0f));        // frame 1 plays at 208.33 ticks: cursor frame 0.0016, sample ~0
+    CHECK(out[4] == doctest::Approx(1.0016f * kS16).epsilon(1e-3));   // frame 2: cursor 1.0016
 }
 
 TEST_CASE("resampling is linear: a 24000 Hz voice advances half a frame per output frame") {
@@ -168,10 +180,40 @@ TEST_CASE("an Xbox ADPCM voice reads its frames from 64-frame blocks") {
     v.block_align = kAdpcmBlockBytes;
     v.rate = 48000;
     v.playing = true;
+    v.streamed = true;
     const std::vector<float> out = render_one(v, 0, 1);
     CHECK(out[0] == doctest::Approx((1000 + 1440 / 64) * kS16));   // frame 1440 is in block 22
     v.position = 2 * kAdpcmBlockBytes;   // a cursor at block 2 is frame 128
     CHECK(render_one(v, 0, 1)[0] == doctest::Approx((1000 + (128 + 1440) / 64) * kS16));
+    // A cursor inside a block counts its bytes in proportion: 18 of 36 bytes into block 3 is frame 3 * 64 + 32.
+    v.streamed = false;
+    v.position = 3 * kAdpcmBlockBytes + 18;
+    CHECK(render_one(v, 0, 1)[0] == doctest::Approx(1003 * kS16));
+    v.position = 3 * kAdpcmBlockBytes + 35;   // still in block 3 (frame 254)
+    CHECK(render_one(v, 0, 1)[0] == doctest::Approx(1003 * kS16));
+}
+
+TEST_CASE("a stereo Xbox ADPCM voice reads its left and right channels from 72-byte blocks") {
+    // 4 stereo blocks: left predictor 1000 + block, right -1000 - block, nibbles 0 (delta 0 at step index 0).
+    std::vector<uint8_t> data(4 * 2 * kAdpcmBlockBytes, 0);
+    for (int b = 0; b < 4; ++b) {
+        const int16_t left = int16_t(1000 + b), right = int16_t(-1000 - b);
+        std::memcpy(&data[b * 72], &left, 2);
+        std::memcpy(&data[b * 72 + 4], &right, 2);
+    }
+    VoiceState v;
+    v.data = data.data();
+    v.bytes = uint32_t(data.size());
+    v.format_tag = kFormatXboxAdpcm;
+    v.channels = 2;
+    v.bits = 4;
+    v.block_align = 2 * kAdpcmBlockBytes;
+    v.rate = 48000;
+    v.playing = true;
+    v.position = 2 * 72;   // block 2
+    const std::vector<float> out = render_one(v, 0, 1);
+    CHECK(out[0] == doctest::Approx(1002 * kS16));
+    CHECK(out[1] == doctest::Approx(-1002 * kS16));
 }
 
 TEST_CASE("formats the mixer cannot read are not mixable") {

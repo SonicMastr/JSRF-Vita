@@ -121,8 +121,10 @@ TEST_CASE("audio: the New Game run's dump covers the run, has the title music an
     CHECK(wav.channels == 2);
     CHECK(wav.rate == kRate);
     CHECK(wav.bits == 16);
+    // The run ends a little past --run-for (the main thread notices the deadline between frames), by an amount that
+    // depends on the host, so the dump must cover the run and may hold a little more.
     const double seconds = double(wav.samples.size() / 2) / kRate;
-    CHECK_RUN(std::abs(seconds - kAudioRunForVirtualSeconds) < 0.5, "the dump holds ", seconds, " s, the run ",
+    CHECK_RUN(seconds >= kAudioRunForVirtualSeconds - 0.5, "the dump holds ", seconds, " s, the run ",
               kAudioRunForVirtualSeconds, " s");
 
     const std::vector<double> envelope = loudness_envelope(wav);
@@ -133,7 +135,8 @@ TEST_CASE("audio: the New Game run's dump covers the run, has the title music an
     MESSAGE("title music from ", kMusicFromSecond, " s to ", kMusicToSecond, " s: ", music_db, " dBFS");
     CHECK_RUN(music_db > kMusicFloorDb, "no title music: ", music_db, " dBFS from ", kMusicFromSecond, " s");
 
-    CHECK_RUN(envelope.size() == golden.size(), envelope.size(), " windows, ", golden.size(), " golden");
+    // The golden windows cover the run; windows past them (the overshoot) are not compared.
+    CHECK_RUN(envelope.size() >= golden.size(), envelope.size(), " windows, ", golden.size(), " golden");
     int differing = 0;
     for (size_t w = 0; w < envelope.size() && w < golden.size(); ++w) {
         if (std::abs(envelope[w] - golden[w]) <= kToleranceDb) continue;

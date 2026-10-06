@@ -1,5 +1,7 @@
 # M6 hand check (spec M6 §1 criterion 6)
 
+> **After the final review** (I1, I2): sound-bank effects are now read at their cursor instead of 30 ms ahead, and 2D effects get their default 600 mB headroom. Both change the mix of the effects only. The numbers below are from the run before those fixes; the golden envelope was re-baselined after them (6 of 179 windows moved by more than 1.5 dB, at most 4.9 dB; two runs are again bit-identical). Clipping fell from 1083 samples to 627, now only at 42 s and 52 s.
+
 **How it was run.**
 - Build: win-x86-debug at commit 8e9e08e (the host's audio options), Windows 11.
 - Run: a deterministic unpaced run of `tests/integration/inputs/new_game.txt` from a warm `--userdata` snapshot, `--run-for 90 --mute --audio-dump <scratch folder>\m6a.wav`.
@@ -27,4 +29,6 @@
 - **No person has listened to a live run** on a playback device, as for M4a's visual check. The device path is covered only by xplat's dummy-driver test.
 - **No reference audio:** the dump has not been compared with the original game on an Xbox or in xemu.
 - **The 3D sounds** of this run (4 positioned one-shots in the census) are too short and quiet to assess by ear in the statistics. Their gains are covered by unit tests.
-- **The clipping** at 39–42 s and 52 s: whether the Xbox mixes with more headroom there is not known.
+- **The clipping:** 2D effects missing their default 600 mB headroom caused part of it (final review I2, fixed). 627 samples still clip (0.007%), at 42 s and 52 s, where an effect sounds over the music. Whether the Xbox mixes those moments with more headroom is not known: the game calls a DSOUND function at init (0x0019E4BC, with arguments shaped like SetMixBinHeadroom) that Ghidra does not decompile, and that xdsound does not model.
+- **A SetFrequency or SetLoopRegion on a playing Xbox ADPCM buffer** rounds its cursor down to a whole 64-frame block (as M3a's cursor does), so up to 2.9 ms repeat (final review m4); left as it is.
+- **Risk M6-R1's check** (a known effect's length against its cursor time) was not made. The 64-frame ADPCM block rests on the byte rate the game reports and on vgmstream.

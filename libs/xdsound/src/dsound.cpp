@@ -59,12 +59,18 @@ DirectSound* checked_ds(void* pointer, const char* function) {
     return ds;
 }
 
-// Listener settings (spec M3a §4.4): checked, then ignored.
+// The listener settings the mixer does not use (velocity, doppler and distance factors; M6-D6): checked, then ignored.
 HRESULT accept_listener_setting(void* pDS, const char* function) {
     return checked_ds(pDS, function) ? kDS_OK : kDSErrInvalidCall;
 }
 
 constexpr DWORD kCaps3d = 0x10;           // DSBCAPS_CTRL3D
+// DSBCAPS_MIXIN (0x2000) and DSBCAPS_FXIN (0x80000): with CTRL3D, the flags that leave a voice's headroom at 0.
+constexpr DWORD kCapsNoHeadroom = 0x82000;
+// The headroom of every other voice, in millibels: the voice-settings init FUN_001A062A sets +0x20 to 600 unless the
+// flags have 0x10 or 0x82000, and SetVolume (0x0019E90D) stores volume - headroom. Only CRI's music calls
+// SetHeadroom (0 at 0x00141459), so a sound-bank effect plays 6 dB under its volume.
+constexpr DWORD kDefaultHeadroom = 600;
 constexpr LONG kReverbOff = -10000;       // DSI3DL2LISTENER lRoom at its minimum: no reverb
 
 }  // namespace
@@ -171,6 +177,7 @@ HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pd
     auto* buffer = new (memory) detail::Buffer();
     buffer->format = *pdsbd->lpwfxFormat;
     buffer->is3d = (pdsbd->dwFlags & kCaps3d) != 0;
+    buffer->headroom = (pdsbd->dwFlags & (kCaps3d | kCapsNoHeadroom)) ? 0 : kDefaultHeadroom;
     if (pdsbd->dwBufferBytes != 0) {
         // Low memory, like every address the guest is given (AGENTS.md "Kernel rules"); 4 = PAGE_READWRITE.
         void* data = xkrnl::MmAllocateContiguousMemoryEx(pdsbd->dwBufferBytes, 0, 0x7FFFFFFF, 0x1000, 4);
@@ -186,28 +193,55 @@ HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pd
     }
     *ppBuffer = buffer;
     detail::register_buffer(*buffer);
-    if (buffer->format.wFormatTag != detail::kFormatPcm && buffer->format.wFormatTag != detail::kFormatXboxAdpcm)
+    // A format the mixer cannot read (M6-D4: PCM 8/16 or Xbox ADPCM, mono or stereo) keeps time but is silent.
+    detail::VoiceState format;
+    format.format_tag = buffer->format.wFormatTag;
+    format.channels = buffer->format.nChannels;
+    format.bits = buffer->format.wBitsPerSample;
+    format.block_align = buffer->format.nBlockAlign;
+    format.rate = buffer->format.nSamplesPerSec;
+    if (!detail::mixable(format))
         xkrnl::warn_once("IDirectSound_CreateSoundBuffer", buffer->format.wFormatTag,
                          "a format the mixer cannot read; the buffer keeps time but is silent");
     return kDS_OK;
 }
 
-// ---- Listener settings and per-frame calls: accepted and ignored (spec M3a §4.4) ----
+// ---- Listener settings (spec M6-D6) ----
 
+namespace {
+
+// The listener setters change the listener at CommitDeferredSettings (dwApply & 1, DS3D_DEFERRED) or now. An
+// immediate change first commits the listener's own pending settings, as the original's CDirectSound does, then
+// republishes every 3D buffer against it.
+template <typename Change>
+HRESULT change_listener(void* pDS, const char* function, DWORD apply, Change change) {
+    if (!checked_ds(pDS, function)) return kDSErrInvalidCall;
+    if (detail::is_deferred(apply)) {
+        change(detail::pending_listener());
+        detail::mark_listener_pending();
+        return kDS_OK;
+    }
+    detail::commit_listener();
+    change(detail::listener());
+    detail::republish_3d();
+    return kDS_OK;
+}
+
+}  // namespace
+
+// DS3DLISTENER is 0x40 bytes as the game passes it (0x0016D440 copies 0x10 dwords). The original
+// (CDirectSound_SetAllParameters, 0x001A016E) reads it without checking dwSize, and so does this one.
 HRESULT XBOXAPI IDirectSound_SetAllParameters(void* pDS, const void* pListener, DWORD dwApply) {
     const detail::ApiLock lock;
-    if (!checked_ds(pDS, "IDirectSound_SetAllParameters") || !pListener) return kDSErrInvalidCall;
+    if (!pListener) return kDSErrInvalidCall;   // the original would read through NULL
     detail::Ds3dListener in;
     std::memcpy(&in, pListener, sizeof in);
-    if (in.dwSize != sizeof in) return kDSErrInvalidCall;   // the game checks the same size first (0x0016D460)
-    detail::Listener3d& l = dwApply ? detail::pending_listener() : detail::listener();
-    l.position = in.vPosition;
-    l.front = in.vOrientFront;
-    l.top = in.vOrientTop;
-    l.rolloff = in.flRolloffFactor;
-    if (dwApply) detail::mark_listener_pending();
-    else detail::republish_all();   // every buffer against the new listener
-    return kDS_OK;
+    return change_listener(pDS, "IDirectSound_SetAllParameters", dwApply, [&](detail::Listener3d& l) {
+        l.position = in.vPosition;
+        l.front = in.vOrientFront;
+        l.top = in.vOrientTop;
+        l.rolloff = in.flRolloffFactor;
+    });
 }
 
 HRESULT XBOXAPI IDirectSound_SetDistanceFactor(void* pDS, float, DWORD) {
@@ -219,20 +253,6 @@ HRESULT XBOXAPI IDirectSound_SetDopplerFactor(void* pDS, float, DWORD) {
     const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetDopplerFactor");
 }
-
-namespace {
-
-// The listener setters change the listener now (dwApply 0) or at CommitDeferredSettings (DS3D_DEFERRED, 1).
-template <typename Change>
-HRESULT change_listener(void* pDS, const char* function, DWORD apply, Change change) {
-    if (!checked_ds(pDS, function)) return kDSErrInvalidCall;
-    change(apply ? detail::pending_listener() : detail::listener());
-    if (apply) detail::mark_listener_pending();
-    else detail::republish_all();
-    return kDS_OK;
-}
-
-}  // namespace
 
 HRESULT XBOXAPI IDirectSound_SetOrientation(void* pDS, float xFront, float yFront, float zFront, float xTop, float yTop,
                                             float zTop, DWORD dwApply) {

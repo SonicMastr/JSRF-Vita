@@ -1,6 +1,6 @@
 #pragma once
-// xdsound: silent DirectSound (spec M3a §4.4). Every buffer keeps time as if it were playing; nothing is mixed or heard
-// (audio output is milestone M6).
+// xdsound: DirectSound (spec M3a §4.4, M6). Every buffer keeps time with a play cursor on the kernel's clock, and a
+// mixer renders the playing buffers into 48 kHz stereo for the host's audio outputs.
 #include <xkrnl/xdk_replacement.h>
 
 #include <cstdint>
@@ -27,6 +27,8 @@ public:
     virtual ~AudioOutput() = default;
     virtual void write(const int16_t* frames, uint32_t count) = 0;
     virtual void flush() {}
+    // Frames written but not yet played (a device's queue); 0 for a file.
+    virtual uint32_t queued_frames() const { return 0; }
 };
 
 // The outputs, set once by the host before the game starts; they must live until the process ends. Once they are set
@@ -38,8 +40,9 @@ void set_outputs(std::vector<AudioOutput*> outputs);
 void flush_outputs();
 // A WAV file of everything mixed (--audio-dump, spec M6 criterion 3); nullptr with `err` when it cannot be created.
 std::unique_ptr<AudioOutput> open_wav_output(const std::string& path, std::string& err);
-// The default playback device (M6-D7), with its name; nullptr with `err` when there is none.
-std::unique_ptr<AudioOutput> open_device_output(std::string& name, std::string& err);
+// The default playback device (M6-D7), with its name; nullptr with `err` when there is none. `driver` picks the
+// platform's audio driver ("dummy" in tests), nullptr for the default.
+std::unique_ptr<AudioOutput> open_device_output(std::string& name, std::string& err, const char* driver = nullptr);
 
 // ---- The DirectSound object (dsound.cpp) ----
 HRESULT XBOXAPI DirectSoundCreate(const void* pguidDeviceId, void** ppDirectSound, void* pUnkOuter);   // RET 0xC

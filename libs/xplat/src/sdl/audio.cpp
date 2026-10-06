@@ -14,8 +14,10 @@ struct xplat_audio {
     std::string name;
 };
 
-extern "C" xplat_audio* xplat_audio_open(uint32_t rate, uint32_t channels) {
-    // SDL_InitSubSystem counts its calls; xplat_audio_close drops the reference again.
+extern "C" xplat_audio* xplat_audio_open(const char* driver, uint32_t rate, uint32_t channels) {
+    // The driver is chosen when the audio subsystem starts. SDL_InitSubSystem counts its calls; xplat_audio_close
+    // drops the reference again.
+    if (driver) SDL_SetHint(SDL_HINT_AUDIO_DRIVER, driver);
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return nullptr;
     const SDL_AudioSpec spec{SDL_AUDIO_S16LE, int(channels), int(rate)};
     SDL_AudioStream* stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);

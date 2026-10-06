@@ -224,8 +224,8 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetMixBins(void* p, const void*) {
     return kDS_OK;
 }
 
-// ---- 3D source parameters (spec M6-D6). dwApply 0 changes the source now; DS3D_DEFERRED (1) at
-// CommitDeferredSettings. ----
+// ---- 3D source parameters (spec M6-D6). dwApply & 1 (DS3D_DEFERRED) changes the source at
+// CommitDeferredSettings; otherwise now, after the buffer's own pending settings are committed. ----
 
 namespace {
 
@@ -247,12 +247,13 @@ HRESULT accept_source_setting(void* p, const char* function) {
 
 }  // namespace
 
+// DS3DBUFFER is 0x4C bytes as the game passes it (0x0016D62C copies 0x13 dwords). The original
+// (CDirectSoundVoice_SetAllParameters, 0x0019F48B) reads it without checking dwSize, and so does this one.
 HRESULT XBOXAPI IDirectSoundBuffer_SetAllParameters(void* p, const void* pds3db, DWORD dwApply) {
     const detail::ApiLock lock;
-    if (!pds3db) return kDSErrInvalidCall;
+    if (!pds3db) return kDSErrInvalidCall;   // the original would read through NULL
     detail::Ds3dBuffer in;
     std::memcpy(&in, pds3db, sizeof in);
-    if (in.dwSize != sizeof in) return kDSErrInvalidCall;   // the game checks the same size first (0x0016D64C)
     return change_source(p, "IDirectSoundBuffer_SetAllParameters", dwApply, [&](detail::Source3d& s) {
         s.position = in.vPosition;
         s.min_distance = in.flMinDistance;
@@ -323,7 +324,9 @@ HRESULT XBOXAPI IDirectSoundBuffer_SetRolloffFactor(void* p, float flRolloffFact
 
 HRESULT XBOXAPI IDirectSoundBuffer_SetI3DL2Source(void* p, const void*, DWORD) {
     const detail::ApiLock lock;
-    return accept_source_setting(p, "IDirectSoundBuffer_SetI3DL2Source");
+    if (!checked(p, "IDirectSoundBuffer_SetI3DL2Source")) return kDSErrInvalidCall;
+    xkrnl::warn_once("IDirectSoundBuffer_SetI3DL2Source", 0, "I3DL2 reverb sends are not rendered");
+    return kDS_OK;
 }
 
 }  // namespace xdsound

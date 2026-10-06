@@ -1,8 +1,9 @@
-# The golden loudness envelope of the deterministic New Game run (spec M6 ง1 criterion 4, M6-D8), read by
+# The golden loudness envelope of the deterministic New Game run (spec M6 ยง1 criterion 4, M6-D8), read by
 # tests/integration/test_audio.cpp: "<window start in seconds> <RMS of the 500 ms window in dBFS>", -120 for digital
 # silence. The test passes within 1.5 dB per window. Only loudness numbers are kept here, never audio (AGENTS rule 3).
-# Recorded 2026-10-05 with the win-x86-debug build (a 90 virtual-second run of new_game.txt, --mute --audio-dump).
-# A mixer change that is meant to alter the sound re-baselines this file deliberately: the test prints measured values.
+# Recorded 2026-10-05 with the win-x86-debug build (a 90 virtual-second run of new_game.txt, --mute --audio-dump), after
+# the M6 final review (streams alone read ahead; 2D effects at their 600 mB headroom). A mixer change that is meant
+# to alter the sound re-baselines this file deliberately: the test prints the measured values that differ.
 0.0 -120.0
 0.5 -120.0
 1.0 -120.0
@@ -81,15 +82,15 @@
 37.5 -22.9
 38.0 -22.7
 38.5 -22.6
-39.0 -11.2
-39.5 -13.4
-40.0 -19.1
-40.5 -15.6
-41.0 -10.1
-41.5 -20.5
-42.0 -18.1
-42.5 -8.8
-43.0 -17.1
+39.0 -16.1
+39.5 -17.3
+40.0 -19.2
+40.5 -18.9
+41.0 -14.7
+41.5 -20.8
+42.0 -22.6
+42.5 -8.9
+43.0 -16.7
 43.5 -25.2
 44.0 -19.6
 44.5 -18.9
@@ -106,10 +107,10 @@
 50.0 -19.4
 50.5 -19.5
 51.0 -18.8
-51.5 -16.7
+51.5 -16.8
 52.0 -12.3
-52.5 -20.6
-53.0 -19.6
+52.5 -18.9
+53.0 -19.7
 53.5 -19.7
 54.0 -23.0
 54.5 -19.3

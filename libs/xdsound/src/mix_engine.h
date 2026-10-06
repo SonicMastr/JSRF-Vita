@@ -20,17 +20,23 @@ void unregister_buffer(Buffer& b);
 void publish(const Buffer& b);
 // Takes `b` out of the mixer. Call before its data or the buffer itself is freed: the mixer reads the data.
 void withdraw(const Buffer& b);
+// What the mixer holds for `b`, or nullptr (tests; call with no tick running).
+const struct VoiceState* published_voice(const Buffer& b);
 
 // The listener (M6-D6). A setter with DS3D_DEFERRED changes pending_listener(); commit_deferred() applies every
-// pending listener and buffer setting and republishes every buffer. Call with the API lock held.
+// pending listener and buffer setting and republishes what changed. Call with the API lock held.
 Listener3d& listener();
 Listener3d& pending_listener();
 void mark_listener_pending();
 void commit_deferred();
-// Republishes every buffer, after an immediate listener change.
-void republish_all();
-// The value a 3D setter changes: the buffer's source now (dwApply = DS3D_IMMEDIATE, 0) or its pending copy
-// (DS3D_DEFERRED, 1).
+// An immediate listener change: commit_listener() first applies the listener's own pending settings (as the
+// original's CDirectSound does), then republish_3d() republishes every 3D buffer against the new listener.
+void commit_listener();
+void republish_3d();
+// Whether dwApply asks for a deferred change: bit 0, DS3D_DEFERRED (the original tests dwApply & 1).
+bool is_deferred(uint32_t apply);
+// The value a 3D setter changes: the buffer's pending copy for a deferred call, otherwise the source itself, after
+// the buffer's own pending settings were committed (an immediate call commits them in the original).
 Source3d& source_for(Buffer& b, uint32_t apply);
 // After a 3D setter: republishes an immediate change; a deferred one waits for commit_deferred().
 void after_3d_change(const Buffer& b, uint32_t apply);

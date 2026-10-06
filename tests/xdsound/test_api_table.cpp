@@ -22,7 +22,7 @@ struct Row {
     std::function<HRESULT(void*)> call;   // takes the DirectSound object or the buffer, as the row's group says
 };
 
-// IDirectSound: the deferred-settings commit and the eight listener setters (spec M3a section 4.4: checked, then ignored).
+// IDirectSound: the deferred-settings commit and the eight listener setters (spec M6-D6).
 // Well-formed SetAllParameters structures (spec M6-D6: the sizes the game passes) with DirectSound's defaults.
 const xdsound::detail::Ds3dListener kListener{0x40, {}, {}, {0, 0, 1}, {0, 1, 0}, 1.0f, 1.0f, 1.0f};
 const xdsound::detail::Ds3dBuffer kSource{0x4C, {}, {}, 360, 360, {0, 0, 1}, 0, 1.0f, 1e9f, 0, 1.0f, 1.0f, 1.0f};
@@ -95,7 +95,7 @@ TEST_CASE("every listener setting of IDirectSound succeeds on a real object and 
     IDirectSound_Release(ds);
 }
 
-TEST_CASE("SetAllParameters refuses a missing structure or one of the wrong size") {
+TEST_CASE("SetAllParameters refuses a missing structure and, like the original, reads any other without checking its size") {
     KernelFixture f;
     void* ds = nullptr;
     REQUIRE(DirectSoundCreate(nullptr, &ds, nullptr) == kDS_OK);
@@ -103,11 +103,11 @@ TEST_CASE("SetAllParameters refuses a missing structure or one of the wrong size
     CHECK(IDirectSound_SetAllParameters(ds, nullptr, 0) == kDSErrInvalidCall);
     xdsound::detail::Ds3dListener small_listener = kListener;
     small_listener.dwSize = 0x24;   // DirectSound 8's PC listener is smaller
-    CHECK(IDirectSound_SetAllParameters(ds, &small_listener, 0) == kDSErrInvalidCall);
+    CHECK(IDirectSound_SetAllParameters(ds, &small_listener, 0) == kDS_OK);   // 0x001A016E does not check dwSize
     CHECK(IDirectSoundBuffer_SetAllParameters(buffer, nullptr, 0) == kDSErrInvalidCall);
     xdsound::detail::Ds3dBuffer small_source = kSource;
     small_source.dwSize = 0x40;
-    CHECK(IDirectSoundBuffer_SetAllParameters(buffer, &small_source, 0) == kDSErrInvalidCall);
+    CHECK(IDirectSoundBuffer_SetAllParameters(buffer, &small_source, 0) == kDS_OK);   // nor does 0x0019F48B
     IDirectSoundBuffer_Release(buffer);
     IDirectSound_Release(ds);
 }
