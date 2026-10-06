@@ -39,6 +39,15 @@ void nothing(const FootprintCall& call, Footprint& out);
 // XAPILIB's heap (spec M11 §4): the record return_uncommitted_range clears (its link, address and size) and the heap's
 // list head it becomes (Heap+0x4C), found through the segment (the first stack argument) as the original finds it.
 void uncommitted_range_returned(const FootprintCall& call, Footprint& out);
+// The graffiti-spot registry (game/src/graffiti/, footprints_graffiti.cpp). A spot is found by its key (the first stack
+// argument) in the registry at ECX, as the original finds it; a missing key names nothing for the spot.
+// queue_query: the registry, the old last link (the head or the last query's next field) and the query's +0xC-+0x1B.
+void query_queued(const FootprintCall& call, Footprint& out);
+void spot_active_by_key(const FootprintCall& call, Footprint& out);     // the spot's active flag (+0xA0)
+void spot_position_by_key(const FootprintCall& call, Footprint& out);   // the spot's position (+0xD4, 12 bytes)
+// track_current_object: the task's table and count (+0x94-+0x187), and a new entry's slots past them when its spot has
+// more than fit.
+void spot_task_tracked(const FootprintCall& call, Footprint& out);
 
 // The media loader's batch (game/src/media/). update_probes (0x00039A80) writes each probe's inside flag and settings
 // (+0x0C, 0x38 bytes) in the zone list at ECX: one region per probe, or, past the regions a footprint holds, one region

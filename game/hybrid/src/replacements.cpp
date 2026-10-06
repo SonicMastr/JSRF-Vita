@@ -18,7 +18,7 @@ struct AreaTable {
 // The areas, in table order.
 constexpr AreaTable kAreas[] = {
     {"rng", rows::rng}, {"matrix", rows::matrix}, {"math", rows::math}, {"xapi", rows::xapi}, {"crt", rows::crt},
-    {"progress", rows::progress}, {"media", rows::media},
+    {"progress", rows::progress}, {"media", rows::media}, {"graffiti", rows::graffiti},
 };
 
 struct Table {
