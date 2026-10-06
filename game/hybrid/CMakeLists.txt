@@ -6,3 +6,4 @@ target_include_directories(game_hybrid PUBLIC include PRIVATE ${CMAKE_CURRENT_SO
 target_compile_features(game_hybrid PUBLIC cxx_std_17)
 # xkrnl::GuestRegs and call_guest_regs: the registers an A/B comparison reads (game/hybrid/ab.h), and game::orig.
 target_link_libraries(game_hybrid PUBLIC game xkrnl)
+target_compile_options(game_hybrid PRIVATE ${JSRF_GAME_FP_OPTIONS})   # spec M9-D6 a (game/CMakeLists.txt)

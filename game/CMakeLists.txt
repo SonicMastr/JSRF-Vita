@@ -6,14 +6,27 @@ add_library(game STATIC src/rng.cpp src/matrix/stack.cpp src/matrix/transform.cp
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
 target_link_libraries(game PUBLIC xmem)
-# Spec M9-D6 a: every multiply and add rounds on its own, as the original's do. GCC and Clang would otherwise contract
-# a * b + c into one fused multiply-add (GCC does by default outside strict ISO mode); MSVC's /fp:precise never does.
-# PUBLIC, because Float4 and the matrix code are inline in what the tests compile too. No fast-math anywhere.
-if(MSVC)
-  target_compile_options(game PUBLIC $<$<COMPILE_LANGUAGE:C,CXX>:/fp:precise>)   # not for MASM (host/reserve.asm)
+# Spec M9-D6 a: every float operation rounds to float on its own, as the original's SSE code does.
+# - MSVC x86: /fp:strict. Under /fp:precise, MSVC x86 may evaluate a float expression on the x87 at the control word's
+#   53-bit precision without rounding in between: it compiled `a * b + c` to FLD, FMUL, FADD (found by
+#   tests/game/test_float4.cpp in the release build). /fp:strict rounds each operation to float; through the x87 at
+#   53 bits that is still the correctly rounded float result (53 >= 2 * 24 + 2).
+# - MSVC x64: SSE only; /fp:precise does not contract (VS 2022 17.0 and later).
+# - GCC and Clang: -ffp-contract=off, since GCC contracts a * b + c into a fused multiply-add by default outside strict
+#   ISO mode.
+# No fast-math anywhere. The options apply to the core, to game_hybrid and to the game tests, which compile the core's
+# inline code (Float4); not to the host or the other libraries, whose float code does not reproduce the original's.
+if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  set(game_fp_option /fp:strict)
+elseif(MSVC)
+  set(game_fp_option /fp:precise)
 else()
-  target_compile_options(game PUBLIC $<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>)
+  set(game_fp_option -ffp-contract=off)
 endif()
+# C and C++ only: MASM rejects these options.
+set(JSRF_GAME_FP_OPTIONS "$<$<COMPILE_LANGUAGE:C,CXX>:${game_fp_option}>" CACHE INTERNAL
+    "the floating-point options of the game code and its tests (spec M9-D6 a)")
+target_compile_options(game PRIVATE ${JSRF_GAME_FP_OPTIONS})
 
 if(JSRF_BUILD_HOST)
   add_subdirectory(hybrid)

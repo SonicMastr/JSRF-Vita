@@ -9,6 +9,10 @@ set(JSRF_PORTABLE_TESTS
   xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp
   xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp xshader/test_combiner.cpp)
 set(JSRF_PORTABLE_TEST_LIBRARIES xmem game xgraphics xshader)
+# The game tests compile the core's inline code (Float4) and their own float expectations with the core's
+# floating-point options (spec M9-D6 a, game/CMakeLists.txt).
+set_source_files_properties(game/test_rng.cpp game/test_float4.cpp game/test_matrix_stack.cpp
+  game/test_matrix_transform.cpp game/test_matrix_rotate.cpp PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
 
 # Settings both test programs share.
 function(jsrf_test_program target)
