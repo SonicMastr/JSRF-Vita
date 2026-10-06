@@ -3,9 +3,13 @@
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "game/hybrid/replacements.h"
 
@@ -40,6 +44,39 @@ struct AreaCount {
 };
 constexpr AreaCount kAreaRows[] = {{"rng", 4}, {"matrix", 41}, {"math", 60}, {"xapi", 25}, {"crt", 7}};
 constexpr int kRealRows = 3 + 41 + 60 + 25 + 7;
+
+// {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
+std::map<uint32_t, uint32_t> function_sizes() {
+    std::map<uint32_t, uint32_t> sizes;
+    for (const char* file : {"functions.csv", "discovered_functions.csv"}) {
+        std::ifstream in(std::filesystem::path(JSRF_SOURCE_DIR) / "symbols" / file);
+        std::string line;
+        std::getline(in, line);   // the header
+        while (std::getline(in, line)) {
+            // address,size,...: neither of the first two fields is ever quoted.
+            const size_t first = line.find(','), second = line.find(',', first + 1);
+            sizes[uint32_t(std::stoul(line.substr(0, first), nullptr, 16))] =
+                uint32_t(std::stoul(line.substr(first + 1, second - first - 1)));
+        }
+    }
+    return sizes;
+}
+
+std::vector<uint8_t> bytes_of(const std::string& hex) {
+    std::vector<uint8_t> out;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) out.push_back(uint8_t(std::stoul(hex.substr(i, 2), nullptr, 16)));
+    return out;
+}
+
+// Spec M12-D5: the bytes from `from` on are alignment padding: 90 or CC bytes, or MSVC's padding jump (EB xx) that
+// skips the rest of them.
+bool is_padding(const std::vector<uint8_t>& bytes, size_t from) {
+    if (from + 2 <= bytes.size() && bytes[from] == 0xEB && from + 2 + bytes[from + 1] >= bytes.size()) return true;
+    for (size_t i = from; i < bytes.size(); ++i) {
+        if (bytes[i] != 0x90 && bytes[i] != 0xCC) return false;
+    }
+    return true;
+}
 
 }  // namespace
 
@@ -143,5 +180,23 @@ TEST_CASE("every real row can be put under A/B, or says why not: a pointer needs
         if (std::string(r.name).rfind("matrix::", 0) != 0 || no_heap_writes.count(r.name)) continue;
         if (r.lockstep_only_reason) continue;
         CHECK_MESSAGE(r.footprint != nullptr, std::string(r.name), " writes a matrix but declares no footprint");
+    }
+}
+
+TEST_CASE("every row is at a function, and its bytes past the function's end are alignment padding (spec M12-D5)") {
+    // The check itself, on planted rows: padding passes, code past the end does not.
+    CHECK(is_padding(bytes_of("C3909090CC"), 1));
+    CHECK(is_padding(bytes_of("C3EB0B8DA424"), 1));   // MSVC's padding jump over its filler LEA
+    CHECK_FALSE(is_padding(bytes_of("C38B4424"), 1));
+    const std::map<uint32_t, uint32_t> sizes = function_sizes();
+    REQUIRE(!sizes.empty());
+    for (const game::Replacement& r : game::replacements()) {
+        const auto found = sizes.find(r.address);
+        CHECK_MESSAGE(found != sizes.end(), std::string(r.name), " is not at a function's address");
+        if (found == sizes.end()) continue;
+        const std::vector<uint8_t> bytes = bytes_of(r.bytes);
+        if (bytes.size() <= found->second) continue;
+        CHECK_MESSAGE(is_padding(bytes, found->second), std::string(r.name), ": the bytes past its ", found->second,
+                      "-byte function are not padding");
     }
 }
