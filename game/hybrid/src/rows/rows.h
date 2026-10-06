@@ -22,5 +22,7 @@ std::vector<Replacement> crt();      // rows/crt.cpp
 std::vector<Replacement> progress(); // rows/progress.cpp
 std::vector<Replacement> media();    // rows/media.cpp
 std::vector<Replacement> graffiti(); // rows/graffiti.cpp
+std::vector<Replacement> task();     // rows/task.cpp
+std::vector<Replacement> text();     // rows/text.cpp
 
 }  // namespace game::rows

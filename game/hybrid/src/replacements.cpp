@@ -19,6 +19,7 @@ struct AreaTable {
 constexpr AreaTable kAreas[] = {
     {"rng", rows::rng}, {"matrix", rows::matrix}, {"math", rows::math}, {"xapi", rows::xapi}, {"crt", rows::crt},
     {"progress", rows::progress}, {"media", rows::media}, {"graffiti", rows::graffiti},
+    {"task", rows::task}, {"text", rows::text},
 };
 
 struct Table {

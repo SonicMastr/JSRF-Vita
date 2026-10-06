@@ -11,7 +11,8 @@ std::vector<Replacement> crt() {
     return {
         // The CRT's heap front end (game/src/crt/, spec M11 §4), cdecl. The game reaches malloc and free through the
         // jump thunks 0x0004A8F0 and 0x0004A900, which stay.
-        lockstep_only(JSRF_REPLACE(0x0017C900, crt::heap_alloc, "8B44240485C0"), kKernelCalls),
+        // heap_alloc runs to its seventh byte: its first six are the task lookup 0x000128C0's too (rows/task.cpp).
+        lockstep_only(JSRF_REPLACE(0x0017C900, crt::heap_alloc, "8B44240485C075"), kKernelCalls),
         lockstep_only(JSRF_REPLACE(0x0017C927, crt::nh_malloc, "837C2404E077"), kKernelCalls),
         lockstep_only(JSRF_REPLACE(0x0017C953, crt::malloc, "FF3504522600"), kKernelCalls),
         lockstep_only(JSRF_REPLACE(0x0017C965, crt::free, "6A0C6858421E"), kKernelCalls),

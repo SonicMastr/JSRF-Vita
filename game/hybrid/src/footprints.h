@@ -57,6 +57,19 @@ void probes_of_zone_list_at_ecx(const FootprintCall& call, Footprint& out);
 // argument; its count byte at +1 and offset at +4 are read before the call relocates them).
 void part_table_at_first_argument(const FootprintCall& call, Footprint& out);
 
+// The text area (game/src/text/, spec M12): the printer's current layer (read from ECX + 0x4B130 before the call), the
+// checkpoints' cursor, and the light's matrix slot and scene vectors.
+void text_colour(const FootprintCall& call, Footprint& out);           // ECX + 0x4B0F8 + layer * 4: the layer's colour
+void text_layer_lists(const FootprintCall& call, Footprint& out);      // ECX + 0x48 + layer * 0x25850: its glyph lists
+void checkpoint_at_cursor(const FootprintCall& call, Footprint& out);  // ECX + 0x44, and the 0x5C-byte entry at it
+// The same for the game's checkpoints (task 0x19B5 in the task table), and layer 0's scale of the game's printer (task
+// 0x1166), which measure sets and puts back: nothing when the task does not exist.
+void game_checkpoint_at_cursor(const FootprintCall& call, Footprint& out);
+void game_printer_scale(const FootprintCall& call, Footprint& out);
+// The slot after the current matrix and the current cell (as next_matrix), and the two vectors at +0x578 and +0x588
+// of the scene object whose address is at 0x00251D7C.
+void light_vectors(const FootprintCall& call, Footprint& out);
+
 // Templates for the common shapes of game code (spec M12-D6), so a row needs no footprint of its own. A null pointer, or
 // a stack argument the call does not have, names nothing: the original would not have written through it.
 //

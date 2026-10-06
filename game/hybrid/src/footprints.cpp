@@ -4,6 +4,8 @@
 #include "math/math.h"
 #include "matrix/matrix.h"
 #include "media/media.h"
+#include "task/task.h"
+#include "text/text.h"
 #include "xapi/heap.h"
 
 namespace game::footprints {
@@ -120,6 +122,40 @@ void part_table_at_first_argument(const FootprintCall& call, Footprint& out) {
     out.add(call.stack[0] + uint32_t(offsetof(media::PartTableHeader, parts)), 4);
     if (header.part_count != 0)
         out.add(call.stack[0] + header.parts, header.part_count * uint32_t(sizeof(media::Part)));
+}
+
+void text_colour(const FootprintCall& call, Footprint& out) {
+    const uint32_t layer = xmem::host<text::TextPrinter>(call.ecx)->layer;
+    out.add(call.ecx + uint32_t(offsetof(text::TextPrinter, colour)) + layer * 4, 4);
+}
+
+void text_layer_lists(const FootprintCall& call, Footprint& out) {
+    const uint32_t layer = xmem::host<text::TextPrinter>(call.ecx)->layer;
+    const uint32_t size = uint32_t(sizeof(text::TextLayer));
+    out.add(call.ecx + uint32_t(offsetof(text::TextPrinter, layers)) + layer * size, size);
+}
+
+void checkpoint_at_cursor(const FootprintCall& call, Footprint& out) {
+    const text::Checkpoints& checkpoints = *xmem::host<text::Checkpoints>(call.ecx);
+    out.add(call.ecx + uint32_t(offsetof(text::Checkpoints, cursor)), 4);
+    const uint32_t size = uint32_t(sizeof(text::Checkpoint));
+    out.add(checkpoints.entries + checkpoints.cursor * size, size);
+}
+
+void game_checkpoint_at_cursor(const FootprintCall&, Footprint& out) {
+    const xmem::GuestAddr checkpoints = task::find_in_game(text::kCheckpointsTask);
+    if (checkpoints != 0) checkpoint_at_cursor(FootprintCall{checkpoints, 0, nullptr, 0}, out);
+}
+
+void game_printer_scale(const FootprintCall&, Footprint& out) {
+    const xmem::GuestAddr printer = task::find_in_game(text::kTextPrinterTask);
+    if (printer != 0) out.add(printer + uint32_t(offsetof(text::TextPrinter, scale)), 8);
+}
+
+void light_vectors(const FootprintCall& call, Footprint& out) {
+    next_matrix(call, out);
+    const xmem::GuestAddr scene = global<xmem::GuestAddr>(text::kSceneObject);
+    out.add(scene + text::kSceneLightVector, 0x10 + uint32_t(sizeof(Vector3)));   // +0x578 to +0x594
 }
 
 void nothing(const FootprintCall&, Footprint&) {}

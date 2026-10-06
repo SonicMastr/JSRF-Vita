@@ -41,14 +41,16 @@ void __cdecl takes_reference(const uint64_t&) {}
 // - progress: the game-progress object at 0x001EFFB0 (65, spec M12 §3) and its default records, 0x00077400 (1);
 // - media: the media loader's handlers, the zone list and a folded list helper (21), and the three functions outside
 //   S1 they call (3);
-// - graffiti: the graffiti-spot registry at 0x002314B0 (15) and the spot task's tracking table (1).
+// - graffiti: the graffiti-spot registry at 0x002314B0 (15) and the spot task's tracking table (1);
+// - task: the task table's lookup by id, 0x000128C0 (1);
+// - text: the text printer, the checkpoint list and the light (22), and two folded setters (2).
 struct AreaCount {
     const char* name;
     size_t rows;
 };
 constexpr AreaCount kAreaRows[] = {{"rng", 4}, {"matrix", 41}, {"math", 60}, {"xapi", 25}, {"crt", 9},
-                                    {"progress", 66}, {"media", 24}, {"graffiti", 16}};
-constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 66 + 24 + 16;
+                                    {"progress", 66}, {"media", 24}, {"graffiti", 16}, {"task", 1}, {"text", 24}};
+constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 66 + 24 + 16 + 1 + 24;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {
