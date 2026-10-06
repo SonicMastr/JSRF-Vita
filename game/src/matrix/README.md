@@ -39,5 +39,6 @@ The functions below are never called in that run, so A/B cannot compare them the
 | `matrix::scale_x` | 0x001BB960 | 2 |
 | `matrix::scale_y` | 0x001BB980 | 2 |
 | `matrix::scale_z` | 0x001BB9A0 | 3 |
+| `matrix::multiply_right` | 0x001BAE90 | 1, in `matrix::look_at` (0x001BAF70): since M10 replaces the look-at, its C++ calls `multiply_right` directly, and A/B compares the look-at as a whole |
 
 Every other MMATRIX function was compared on every call in that run: 11,192,879 comparisons with no difference (`--ab-every 1`, 2026-10-06), from 3 calls of `matrix::save_stack` to 1,988,615 of `matrix::pop`. M10's three were compared on every call too: 10,000 calls of `matrix::look_at`, 6,125 of `matrix::invert` and 23 of `matrix::matrix_angles`, with no difference.
