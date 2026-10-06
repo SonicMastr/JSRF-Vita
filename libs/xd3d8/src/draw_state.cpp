@@ -3,6 +3,7 @@
 #include "draw_state.h"
 
 #include <xkrnl/log.h>
+#include <xshader/combiner.h>
 
 #include <cstring>
 
@@ -251,12 +252,20 @@ bool pixel_key(const Device& d, rhi::ProgramKey& key) {
     key.stages[1] = rhi::StageKey{};
 
     if (d.state.pixel_shader != 0) {
-        // M3b-D8: the game's pixel shaders (PS 1 and PS 4, survey §5) are approximated as stage 0 = TEXTURE x DIFFUSE.
-        rhi::StageKey s;
-        s.color_op = s.alpha_op = rhi::StageOp::Modulate;
-        s.color_arg1 = s.alpha_arg1 = rhi::StageArg::Texture;
-        s.color_arg2 = s.alpha_arg2 = rhi::StageArg::Diffuse;
-        key.stages[0] = d.state.textures[0] ? s : diffuse_only();
+        // Spec M5-D1: the register combiners. A stage samples its texture for PROJECT2D, PROJECT3D and BUMPENVMAP when
+        // one is bound; an unbound one reads the backend's white texel. Other modes run as NONE, said once.
+        key.combiners = true;
+        key.combiner_textures = 0;
+        namespace cmb = xshader::combiner;
+        const DWORD modes = render_state(kRsPsTextureModes);
+        for (int stage = 0; stage < 4; ++stage) {
+            const uint32_t mode = cmb::texture_mode(modes, stage);
+            const bool samples =
+                mode == cmb::kModeProject2D || mode == cmb::kModeProject3D || mode == cmb::kModeBumpEnvMap;
+            const bool handled = samples || mode == cmb::kModeNone || mode == cmb::kModePassThru;
+            if (!handled) xkrnl::warn_once("pixel shader texture mode", mode, "not emulated; the stage reads (0,0,0,1)");
+            if (samples && d.state.textures[stage]) key.combiner_textures |= uint8_t(1u << stage);
+        }
         return true;
     }
 
@@ -288,17 +297,70 @@ bool pixel_key(const Device& d, rhi::ProgramKey& key) {
     return true;
 }
 
+// A float stage state, stored as its bits.
+float stage_float(DWORD stage, DWORD state) {
+    const DWORD bits = stage_state(stage, state);
+    float value;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+xshader::combiner::Config combiner_config(const Device&) {
+    uint32_t words[57];
+    for (DWORD i = 0; i < 57; ++i) words[i] = render_state(i);
+    xshader::combiner::Config c = xshader::combiner::from_definition_words(words, render_state(kRsPsTextureModes));
+    for (DWORD stage = 0; stage < 4; ++stage) {
+        // Config::bump is (M00, M01, M10, M11); the slots hold them as 00, 01, 11, 10 (render_states.h).
+        c.bump[stage][0] = stage_float(stage, kTssBumpEnvMat00);
+        c.bump[stage][1] = stage_float(stage, kTssBumpEnvMat01);
+        c.bump[stage][2] = stage_float(stage, kTssBumpEnvMat10);
+        c.bump[stage][3] = stage_float(stage, kTssBumpEnvMat11);
+    }
+    c.specular_enable = render_state(kRsSpecularEnable) != 0;
+    c.fog_color = xshader::combiner::from_d3dcolor(render_state(kRsFogColor));
+    if (render_state(kRsFogEnable) != 0)
+        xkrnl::warn_once("render state FOGENABLE", render_state(kRsFogEnable),
+                         "fog under a pixel shader is not drawn (spec M5-D4)");
+    return c;
+}
+
+rhi::CombinerUniforms combiner_uniforms(const Device& d) {
+    const xshader::combiner::Config c = combiner_config(d);
+    const auto put = [](float out[4], const xshader::combiner::Vec4& v) {
+        out[0] = v.r;
+        out[1] = v.g;
+        out[2] = v.b;
+        out[3] = v.a;
+    };
+    rhi::CombinerUniforms u;
+    for (int i = 0; i < 8; ++i) {
+        u.rgb_inputs[i] = c.rgb_inputs[i];
+        u.rgb_outputs[i] = c.rgb_outputs[i];
+        u.alpha_inputs[i] = c.alpha_inputs[i];
+        u.alpha_outputs[i] = c.alpha_outputs[i];
+        put(u.c0[i], c.c0[i]);
+        put(u.c1[i], c.c1[i]);
+    }
+    put(u.final_c0, c.final_c0);
+    put(u.final_c1, c.final_c1);
+    put(u.fog_color, c.fog_color);
+    u.final_abcd = c.final_abcd;
+    u.final_efg = c.final_efg;
+    u.stage_count = c.stage_count;
+    u.flags = (c.mux_msb ? rhi::kCombinerMuxMsb : 0u) | (c.unique_c0 ? rhi::kCombinerUniqueC0 : 0u) |
+              (c.unique_c1 ? rhi::kCombinerUniqueC1 : 0u) | (c.specular_enable ? rhi::kCombinerSpecular : 0u) |
+              (c.input_texture & 0x00FF0000u);   // PSInputTexture: stage 2's input in bits 16-19, stage 3's in 20-23
+    for (int stage = 0; stage < 4; ++stage) {
+        u.texture_modes[stage] = xshader::combiner::texture_mode(c.texture_modes, stage);
+        for (int k = 0; k < 4; ++k) u.bump[stage][k] = c.bump[stage][k];
+    }
+    return u;
+}
+
 rhi::PixelUniforms pixel_uniforms(const Device&) {
     rhi::PixelUniforms u;
     u.alpha_ref = float(render_state(kRsAlphaRef) & 0xFF) / 255.0f;
     return u;
-}
-
-bool stage_uses_texture(const rhi::StageKey& s) {
-    // Asks rhi, whose program_reads_texture is what rhi::validate and the backends use, by keying the stage as stage 0.
-    rhi::ProgramKey key;
-    key.stages[0] = s;
-    return rhi::program_reads_texture(key, 0);
 }
 
 rhi::Sampler sampler(const Device&, int stage) {

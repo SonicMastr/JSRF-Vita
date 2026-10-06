@@ -87,3 +87,57 @@ TEST_CASE("FrameQueue moves a dropped frame's texture commands into the next fra
         CHECK(out.texture_creates()[0].id == 6);
     }
 }
+
+// Spec M5-D8: a frame listed for probing is never dropped, so a probe (and its golden dHash) lands on exactly that
+// frame.
+TEST_CASE("FrameQueue keeps a listed frame and drops the oldest frame that is not listed (spec M5-D8)") {
+    rhi::FrameQueue q(2);
+    q.keep({1});
+    q.push(frame(1));
+    q.push(frame(2));
+    CHECK(q.push(frame(3)) == 1);   // frame 2 goes, not the older frame 1
+    CHECK(q.dropped() == 1);
+    rhi::FrameList out;
+    REQUIRE(q.pop_wait(out, 0));
+    CHECK(out.frame_number() == 1);
+    REQUIRE(q.pop_wait(out, 0));
+    CHECK(out.frame_number() == 3);
+    CHECK_FALSE(q.pop_wait(out, 0));
+}
+
+TEST_CASE("FrameQueue holds more than its capacity rather than drop a listed frame (spec M5-D8)") {
+    rhi::FrameQueue q(1);
+    q.keep({4, 5});
+    q.push(frame(4));
+    CHECK(q.push(frame(5)) == 0);   // both are listed: nothing can go
+    CHECK(q.push(frame(6)) == 0);   // the pushed frame is the only unlisted one, and it is newest: it waits its turn
+    CHECK(q.push(frame(7)) == 1);   // frame 6 goes
+    rhi::FrameList out;
+    for (uint64_t want : {4u, 5u, 7u}) {
+        REQUIRE(q.pop_wait(out, 0));
+        CHECK(out.frame_number() == want);
+    }
+    CHECK(q.dropped() == 1);
+}
+
+TEST_CASE("FrameQueue moves the texture commands of a frame dropped behind a listed one into the frame after it") {
+    const uint8_t texels[4] = {1, 2, 3, 4};
+    rhi::FrameList with_texture;
+    with_texture.begin_frame(2);
+    with_texture.create_texture(6, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 1, 1, 1});
+    with_texture.update_texture(6, 0, with_texture.append(texels, sizeof texels));
+    with_texture.present();
+    rhi::FrameQueue q(2);
+    q.keep({1});
+    q.push(frame(1));
+    q.push(std::move(with_texture));
+    CHECK(q.push(frame(3)) == 1);
+    rhi::FrameList out;
+    REQUIRE(q.pop_wait(out, 0));
+    CHECK(out.frame_number() == 1);
+    CHECK(out.texture_creates().empty());   // the texture is not created before the frame that would have created it
+    REQUIRE(q.pop_wait(out, 0));
+    CHECK(out.frame_number() == 3);
+    REQUIRE(out.texture_creates().size() == 1);
+    CHECK(out.texture_creates()[0].id == 6);
+}

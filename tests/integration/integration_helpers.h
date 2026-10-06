@@ -1,8 +1,9 @@
 #pragma once
-// Helpers the integration tests share (test_boot.cpp, test_input.cpp, test_lockstep.cpp): running jsrf.exe, reading its
-// log, finding the title-file open, the New Game stage marker and the pacing check, and CHECK_RUN. The first group was
-// moved unchanged from test_boot.cpp for M4a (plan ruling R11); the stage marker and the pacing check came from
-// test_input.cpp for M4b (plan Task 8).
+// Helpers the integration tests share (test_boot.cpp, test_input.cpp, test_lockstep.cpp, test_render.cpp): running
+// jsrf.exe, reading its log, finding the title-file open, the New Game stage marker and the pacing check, the probe and
+// draw-counter lines, and CHECK_RUN. The first group was moved unchanged from test_boot.cpp for M4a (plan ruling R11);
+// the stage marker and the pacing check came from test_input.cpp for M4b (plan Task 8); the probe and draw-counter
+// parsers came from test_boot.cpp for M5.
 #include <doctest/doctest.h>
 #include <windows.h>
 
@@ -187,6 +188,66 @@ inline int check_title_pacing(const std::vector<LogLine>& lines, uint64_t title_
         CHECK_MESSAGE(drift_ok, "game QPC drift ", drift, "% is beyond 1%: ", l.text);
     }
     return checked;
+}
+
+// One `probe frame` line (spec M3b §4.7; the dHash, spec M5-D6).
+struct ProbeLine {
+    uint64_t frame = 0;
+    double differs_percent = 0;
+    std::string clear;   // rrggbb, lower case
+    unsigned colours = 0;
+    uint64_t dhash = 0;
+    std::string text;    // the whole line, for failure messages
+};
+
+// Parses rhi::format_probe_line's text: "probe frame <n>: <p>% differs from clear <rrggbb>, <k> colours, dhash <h>".
+// The line is searched for rather than required at the start, so a prefix the host's log callback adds does not matter.
+inline bool parse_probe(const std::string& text, ProbeLine& out) {
+    const size_t at = text.find("probe frame ");
+    if (at == std::string::npos) return false;
+    unsigned long long frame = 0, dhash = 0;
+    double percent = 0;
+    char clear[7] = {};
+    unsigned colours = 0;
+    // sscanf_s wants the buffer size after a %[ argument; %6[0-9a-f] reads the six hex digits.
+    if (sscanf_s(text.c_str() + at, "probe frame %llu: %lf%% differs from clear %6[0-9a-f], %u colours, dhash %llx",
+                 &frame, &percent, clear, unsigned(sizeof clear), &colours, &dhash) != 5)
+        return false;
+    out.frame = frame;
+    out.differs_percent = percent;
+    out.clear = clear;
+    out.colours = colours;
+    out.dhash = dhash;
+    out.text = text;
+    return true;
+}
+
+// The number of bits in which two dHashes differ (spec M5-D6).
+inline int hamming_distance(uint64_t a, uint64_t b) {
+    int bits = 0;
+    for (uint64_t x = a ^ b; x != 0; x &= x - 1) ++bits;
+    return bits;
+}
+
+// One `d3d: draws` line (spec M3b §4.3 "Counters"): executed and skipped draws, and how many of the skips had reason
+// "range", the only reason the title (spec M3b criterion 2) and the golden frames (spec M5 criterion 5) allow.
+struct DrawStatsLine {
+    uint64_t executed = 0;
+    uint64_t skipped = 0;
+    uint64_t range = 0;
+};
+
+inline bool parse_draw_stats(const std::string& text, DrawStatsLine& out) {
+    if (text.rfind("d3d: draws ", 0) != 0) return false;
+    unsigned long long executed = 0, skipped = 0;
+    if (sscanf_s(text.c_str(), "d3d: draws %llu executed, %llu skipped", &executed, &skipped) != 2) return false;
+    out.executed = executed;
+    out.skipped = skipped;
+    // Reasons are listed as "<reason>: <n>" only when nonzero, so a missing "range: " means 0 (xd3d8
+    // format_draw_stats).
+    const size_t range = text.find("range: ");
+    out.range = range == std::string::npos ? 0 : std::strtoull(text.c_str() + range + 7, nullptr, 10);
+    return true;
 }
 
 }  // namespace integration

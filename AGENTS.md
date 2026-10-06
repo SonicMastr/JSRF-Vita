@@ -38,7 +38,7 @@ The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp
 ## Repository layout
 
 ```
-libs/        platform-agnostic libraries (C++17): xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP input replacements over xapi::InputSource, memory-unit stubs, QueryPerformanceCounter), rhi (render interface: frame lists, SDL GPU + null backends, fixed HLSL programs), xgraphics (swizzle, pixel formats), xshader (NV2A vertex programs: decoder, CPU interpreter), xd3d8 (Direct3D 8), xdsound (DirectSound)
+libs/        platform-agnostic libraries (C++17): xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP input replacements over xapi::InputSource, memory-unit stubs, QueryPerformanceCounter), rhi (render interface: frame lists, SDL GPU + null backends, fixed HLSL programs with the register-combiner path), xgraphics (swizzle, pixel formats), xshader (NV2A shaders: vertex-program decoder and CPU interpreter, register-combiner CPU reference), xd3d8 (Direct3D 8), xdsound (DirectSound)
 host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake KPCR, boot, input sources (host/input/: live, script, recording), lockstep (host/lockstep/: hashes, hash log, dumps, CRI glue, game patches, watchdog)
 tests/       doctest unit tests (tests/host/* only build on x86), integration tests, golden files
 tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders)
@@ -194,6 +194,13 @@ Rendering rules (M3b; spec `docs/superpowers/specs/2026-10-03-m3b-first-pixels-d
 - Every NV2A rule the `xshader` interpreter follows (dual issue, `rcc`/`rsq` clamps, `0 × anything`, relative-address bounds, `r12` = `oPos`) is cited from the facts note §4 in the source and has a unit test.
 - Vertex programs run on a pool of worker threads (`VertexWorkers`, `libs/xd3d8/src/vertex_workers.h`: min(4, logical CPUs − 1) workers besides the game thread). The game thread splits one draw's vertices into parts, takes part itself and waits until every part is done, so no worker outlives the draw. Hence, while a draw runs: the programs and the constant registers are read-only, each part writes only its own vertices' results (arena slots reserved before the split), and per-thread scratch is indexed by the part's `thread` number. Workers only read the draw's guest vertex bytes (a stream's `Data`, or a `*UP` draw's caller buffer); they never write guest memory and never call guest or kernel code (no `warn_once`). Never call `run()` from any thread but the game thread. The output must stay bit-identical to a run with no workers.
 - Frame-probe images (`--probe-dir`) show game art: write them only to a folder outside the repository and never commit them (AGENTS rule 3). Notes describe what a frame shows in words.
+
+Shader rules (M5; spec `docs/superpowers/specs/2026-10-05-m5-shaders-design.md`):
+- Pixel shaders are register combiners interpreted by one GPU program from a uniform block (M5-D1). Never compile HLSL per game shader at run time.
+- Every combiner rule (input and output mappings, dot products, mux, sum, clamps, R0.a's start, the final combiner, the fixed-function default when the definition's final combiner is zero, the texture modes and BUMPENVMAP) is written once in the spec (§2.1, with the deviations from xemu in §2.2) and implemented twice: in `xshader::combiner`, the CPU reference, and in `fixed.ps.hlsl`. A change goes into the reference and its unit tests first, then into the shader, and the GPU test in `tests/rhi/test_sdlgpu.cpp` keeps the two within 2/255.
+- The combiner configuration is read from `D3D_g_RenderState[0..56]`, PSTEXTUREMODES (117) and the stage states, never from the shader record (M5-D3): `SetPixelShaderConstant` updates those slots. Texture-stage slots 24 and 25 are BUMPENVMAT11 and BUMPENVMAT10, in that order.
+- `tests/golden/render_hashes.txt` holds dHashes only, never an image (M5-D6). A renderer change that is meant to alter a golden frame re-baselines it on purpose, from the hash `integration_render` prints, and says so in the commit.
+- The frame queue never drops a frame listed in `--probe-frames` (M5-D8); a test may rely on a probe being exactly its frame.
 
 Input rules (M4a; spec `docs/superpowers/specs/2026-10-05-m4a-input-design.md`):
 - The XPP input functions never know where input comes from: they call `xapi::InputSource`, which the host sets once before the game starts (`LiveInput`, `ScriptInput`, or a `RecordingInput` around either).

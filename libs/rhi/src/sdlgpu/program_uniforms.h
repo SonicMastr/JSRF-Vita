@@ -23,7 +23,7 @@ static_assert(sizeof(VertexKeyUniforms) == 32, "two int4 registers");
 struct PixelKeyUniforms {
     int32_t stage_color[2][4] = {};    // per stage: op, arg1, arg2, unused. An inactive stage is all 0 (Disable)
     int32_t stage_alpha[2][4] = {};
-    int32_t alpha_test[4] = {};        // CompareFunc, then unused
+    int32_t alpha_test[4] = {};        // CompareFunc, then 1 = the combiner path (spec M5-D1), then unused
 };
 static_assert(sizeof(PixelKeyUniforms) == 80, "five int4 registers");
 

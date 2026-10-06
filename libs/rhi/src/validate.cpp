@@ -34,7 +34,7 @@ bool count_fits(Prim prim, uint32_t count) {
 
 std::string check_layout(const VertexLayout& layout) {
     if (layout.stride == 0) return "Draw with a zero vertex stride";
-    if (layout.count > 6) return "Draw layout with more than 6 attributes";
+    if (layout.count > 8) return "Draw layout with more than 8 attributes";
     for (uint8_t i = 0; i < layout.count; ++i) {
         const VertexAttribute& a = layout.attributes[i];
         if (uint32_t(a.offset) + attribute_size(a.type) > layout.stride)
@@ -74,7 +74,7 @@ std::string check_draw(const FrameList& frame, const DrawCall& d) {
     } else if (end > d.vertices.size / d.layout.stride) {
         return "Draw reads past its vertices";
     }
-    for (int stage = 0; stage < 2; ++stage) {
+    for (int stage = 0; stage < 4; ++stage) {
         if (program_reads_texture(d.program, stage) && d.textures[stage].texture == 0)
             return "Draw stage " + std::to_string(stage) + " reads a texture but binds none";
     }

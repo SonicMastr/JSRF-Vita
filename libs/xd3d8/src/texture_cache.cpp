@@ -34,6 +34,8 @@ bool conversion_for(DWORD code, Conversion& c) {
         case 0x03: c = Conversion{rhi::TextureFormat::RGBA8, true, 2, &xgraphics::x1r5g5b5_to_rgba8}; return true;
         case 0x05: c = Conversion{rhi::TextureFormat::RGBA8, true, 2, &xgraphics::r5g6b5_to_rgba8}; return true;
         case 0x06: c = Conversion{rhi::TextureFormat::RGBA8, true, 4, &xgraphics::a8r8g8b8_to_rgba8}; return true;
+        // X8R8G8B8 (swizzled), bound in the GG's Garage (spec M5 §1 census): the X byte is ignored, alpha is opaque.
+        case 0x07: c = Conversion{rhi::TextureFormat::RGBA8, true, 4, &xgraphics::x8r8g8b8_to_rgba8}; return true;
         default: return false;   // 0x0F DXT4/5 (no BC3 in rhi) and every format the game never binds (survey §6)
     }
 }

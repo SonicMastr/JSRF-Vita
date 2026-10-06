@@ -11,16 +11,15 @@
 namespace xd3d8::detail {
 
 // A pre-transformed vertex as the CPU writes it (ruling R5): XYZRHW vertices here, interpreter output in Task 10.
-// position is in clip space; diffuse and specular are (R, G, B, A) floats, not BGRA bytes; uv0 and uv1 are the
-// coordinates stages 0 and 1 read.
+// position is in clip space; diffuse and specular are (R, G, B, A) floats, not BGRA bytes; uv[n] are the four
+// coordinates texture stage n reads (spec M5-D5: all four stages, w included, which PROJECT2D divides by).
 struct ClipVertex {
     float position[4];
     float diffuse[4];
     float specular[4];
-    float uv0[2];
-    float uv1[2];
+    float uv[4][4];
 };
-static_assert(sizeof(ClipVertex) == 64);
+static_assert(sizeof(ClipVertex) == 112);
 
 rhi::VertexLayout clip_vertex_layout();
 
@@ -39,8 +38,8 @@ struct FvfInfo {
 // False, with a warning once per code, for an FVF xd3d8 cannot read: no position, more than four sets, or bits that
 // are not FVF bits (0xE000). 0x1000, 0x020 and 0x001 are ignored, as the XDK ignores them.
 bool fvf_info(DWORD fvf, FvfInfo& info);
-// Position, normal, diffuse, specular (UByte4Norm, BGRA: the fixed vertex shader swizzles, spec §4.3) and the first
-// two coordinate sets. Weights of XYZB1-B4 and sets past the second are in the stride only.
+// Position, normal, diffuse, specular (UByte4Norm, BGRA: the fixed vertex shader swizzles, spec §4.3) and the four
+// coordinate sets (spec M5-D5). Weights of XYZB1-B4 are in the stride only.
 rhi::VertexLayout fvf_vertex_layout(const FvfInfo& info);
 bool fvf_layout(DWORD fvf, rhi::VertexLayout& layout);
 
@@ -55,10 +54,10 @@ void hw_to_clip(const float hw[4], float width, float height, float zscale, floa
 void xyzrhw_to_clip(const float xyzrhw[4], float width, float height, float zscale, float clip[4]);
 // The depth buffer's scale for the device's depth target (FUN_00192D90; facts §1).
 float depth_scale(const Device& d);
-// One XYZRHW vertex of `info`'s layout as a ClipVertex. uv0 / uv1 take coordinate sets tex_set[0] / tex_set[1] (each
-// stage's TEXCOORDINDEX); a set the vertex lacks reads (0, 0). Missing DIFFUSE reads opaque white, missing SPECULAR 0
-// (spec §4.3).
-void xyzrhw_vertex(const uint8_t* vertex, const FvfInfo& info, const uint32_t tex_set[2], float width, float height,
+// One XYZRHW vertex of `info`'s layout as a ClipVertex. uv[n] takes coordinate set tex_set[n] (stage n's
+// TEXCOORDINDEX) as (u, v, 0, 1), or (u, v, s, 1) / (u, v, s, q) for 3 and 4-float sets; a set the vertex lacks reads
+// (0, 0, 0, 1). Missing DIFFUSE reads opaque white, missing SPECULAR 0 (spec §4.3).
+void xyzrhw_vertex(const uint8_t* vertex, const FvfInfo& info, const uint32_t tex_set[4], float width, float height,
                    float zscale, ClipVertex& out);
 
 // D3DPRIMITIVETYPE (Xbox numbering = NV097_SET_BEGIN_END_OP 1-10, facts §9) to rhi. Quad lists and fans draw as

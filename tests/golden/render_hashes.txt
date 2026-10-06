@@ -1,0 +1,9 @@
+# Golden frames of the deterministic New Game run (spec M5 §1 criterion 5, M5-D6), read by
+# tests/integration/test_render.cpp: "<frame> <dHash, 16 hex digits> <what the frame shows>". A probe passes within a
+# Hamming distance of 6. Only hashes are kept here, never an image (AGENTS rule 3).
+# Recorded 2026-10-05 with the win-x86-debug build on the SDL GPU / Direct3D 12 backend. A renderer change that is meant
+# to alter a frame re-baselines it deliberately: the test prints each frame's measured dHash (risk M5-R2).
+2300 c4d0d36179938d98 the title screen over the attract demo's city
+2500 099a1b392961f1f1 the attract demo under an elevated highway
+3000 108cf9516458c4f0 the GG's Garage, Corn talking: cel-shaded ramp lighting, black outlines
+3300 6cad49c8131b9a9a the first gameplay frame outside the garage: the skater from behind, cel-shaded

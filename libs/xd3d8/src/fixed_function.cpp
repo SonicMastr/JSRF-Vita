@@ -3,6 +3,7 @@
 #include "fixed_function.h"
 
 #include <xkrnl/log.h>
+#include <xshader/combiner.h>
 
 #include <cmath>
 #include <cstring>
@@ -46,8 +47,12 @@ float channel(D3DCOLOR color, int shift) {
     return float((color >> shift) & 0xFF) / 255.0f;
 }
 
-// Whether pixel_key left stage `stage` active (ruling R8: rhi stage n is D3D stage n).
+// Whether stage `stage` reads texture coordinates. With fixed-function stages: pixel_key left it active (ruling R8:
+// rhi stage n is D3D stage n). Under a pixel shader pixel_key leaves every stage Disable, and the combiners read a
+// stage whose PSTEXTUREMODES mode is not NONE (spec M5-D5).
 bool stage_used(const rhi::ProgramKey& key, DWORD stage) {
+    namespace cmb = xshader::combiner;
+    if (key.combiners) return cmb::texture_mode(render_state(kRsPsTextureModes), int(stage)) != cmb::kModeNone;
     return key.stages[stage].color_op != rhi::StageOp::Disable || key.stages[stage].alpha_op != rhi::StageOp::Disable;
 }
 
@@ -187,6 +192,14 @@ void fixed_function_program(const Device& d, DWORD fvf, rhi::ProgramKey& key, rh
         key.tex_matrix[stage] = used && texture_transform_enabled(stage);
         // The matrix as the game set it: the program feeds it D3D's (u, v, 1, 0) or (nx, ny, nz, 1) (spec §4.4).
         store(s.transforms[kTexture0 + stage], uniforms.tex_matrix[stage]);
+    }
+    // Stages 2 and 3, which only the combiners read, take UV sets 2 and 3 as they are (spec M5-D5): the vertex program
+    // has no coordinate source or matrix for them. Anything else the game asks for is not drawn, and said once.
+    for (DWORD stage = 2; stage < 4; ++stage) {
+        if (!stage_used(key, stage)) continue;
+        if (stage_state(stage, kTssTexCoordIndex) != stage || texture_transform_enabled(stage))
+            xkrnl::warn_once("pixel-shader stage coordinates", stage_state(stage, kTssTexCoordIndex),
+                             "stages 2 and 3 of a fixed-function draw read UV sets 2 and 3 untransformed");
     }
 
     lighting(d, fvf, key, uniforms);

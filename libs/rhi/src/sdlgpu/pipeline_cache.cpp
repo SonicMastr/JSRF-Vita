@@ -39,13 +39,13 @@ VertexInput vertex_input(const VertexLayout& layout) {
     input.buffers[1].slot = kDefaultsBufferSlot;
     input.buffers[1].pitch = kDefaultsStride;
     input.buffers[1].input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
-    for (uint32_t location = 0; location < 6; ++location) {
+    for (uint32_t location = 0; location < 8; ++location) {
         SDL_GPUVertexAttribute& a = input.attributes[location];
         a.location = location;
         a.buffer_slot = kDefaultsBufferSlot;
         a.format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
         a.offset = location * 16;
-        for (uint8_t i = 0; i < layout.count && i < 6; ++i) {
+        for (uint8_t i = 0; i < layout.count && i < 8; ++i) {
             const VertexAttribute& from = layout.attributes[i];
             if (uint32_t(from.slot) != location) continue;
             a.buffer_slot = kVertexBufferSlot;
@@ -104,7 +104,7 @@ SDL_GPUGraphicsPipeline* PipelineCache::create(const PipelineKey& key, std::stri
     info.vertex_input_state.vertex_buffer_descriptions = input.buffers;
     info.vertex_input_state.num_vertex_buffers = 2;
     info.vertex_input_state.vertex_attributes = input.attributes;
-    info.vertex_input_state.num_vertex_attributes = 6;
+    info.vertex_input_state.num_vertex_attributes = 8;   // one per AttribSlot (spec M5-D5)
     info.primitive_type = sdl_primitive(key.prim);
     info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     info.rasterizer_state.cull_mode = sdl_cull_mode(s.cull);

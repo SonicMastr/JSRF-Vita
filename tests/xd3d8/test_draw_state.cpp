@@ -237,8 +237,8 @@ TEST_CASE("pixel_key, title: stage 1 BLENDTEXTUREALPHA (14) over a textured stag
                 StageArg::Texture, StageArg::Diffuse);
     check_stage(key.stages[1], StageOp::BlendTextureAlpha, StageArg::Texture, StageArg::Current, StageOp::SelectArg1,
                 StageArg::Texture, StageArg::Current);
-    CHECK(detail::stage_uses_texture(key.stages[0]));
-    CHECK(detail::stage_uses_texture(key.stages[1]));
+    CHECK(rhi::program_reads_texture(key, 0));
+    CHECK(rhi::program_reads_texture(key, 1));
 }
 
 TEST_CASE("pixel_key: pass-through is per operation (0x00197F90 tests the 0xFF000000 word of each op): colour computes, alpha passes") {
@@ -253,7 +253,7 @@ TEST_CASE("pixel_key: pass-through is per operation (0x00197F90 tests the 0xFF00
     detail::pixel_key(detail::device(), key);
     check_stage(key.stages[1], StageOp::SelectArg1, StageArg::Diffuse, StageArg::Current, StageOp::SelectArg1,
                 StageArg::Current, StageArg::Current);
-    CHECK_FALSE(detail::stage_uses_texture(key.stages[1]));
+    CHECK_FALSE(rhi::program_reads_texture(key, 1));
     CHECK_FALSE(rhi::program_reads_texture(key, 1));   // so a draw binds no texture to stage 1 and rhi::validate agrees
     CHECK(rhi::program_reads_texture(key, 0));
 }
@@ -299,9 +299,9 @@ TEST_CASE("pixel_key: an untextured stage 0 keeps stage 1 at index 1, so stage 1
     detail::pixel_key(detail::device(), key);
     CHECK(key.stages[0].color_op == StageOp::SelectArg1);
     CHECK(key.stages[0].color_arg1 == StageArg::Diffuse);
-    CHECK_FALSE(detail::stage_uses_texture(key.stages[0]));
+    CHECK_FALSE(rhi::program_reads_texture(key, 0));
     CHECK(key.stages[1].color_op == StageOp::Modulate);
-    CHECK(detail::stage_uses_texture(key.stages[1]));
+    CHECK(rhi::program_reads_texture(key, 1));
 }
 
 TEST_CASE("pixel_key: an active stage past stage 1 warns once and is dropped") {
@@ -333,22 +333,100 @@ TEST_CASE("pixel_key: an unsupported op warns once and the stage becomes MODULAT
     CHECK(count_log_lines_starting_with("pixel_key: unsupported") == 1);
 }
 
-TEST_CASE("pixel_key: a pixel-shader handle keys stage 0 = TEXTURE x DIFFUSE (M3b-D8)") {
+// A pixel-shader definition (D3DPIXELSHADERDEF, 0xF0 bytes) with `stages` general combiners, four PROJECT2D texture
+// stages, MUX_MSB and per-stage constants, and the given stage-0 RGB input and output words.
+struct Definition {
+    uint8_t bytes[0xF0] = {};
+    void set(uint32_t offset, uint32_t value) { std::memcpy(bytes + offset, &value, 4); }
+};
+Definition combiner_definition(uint32_t stages) {
+    Definition d;
+    d.set(0x88, 0xC4C80000);              // PSRGBInputs[0]: V0 * T0
+    d.set(0xB4, 0x000000C0);              // PSRGBOutputs[0]: AB -> R0
+    d.set(0xD4, 0x00011100 | stages);     // PSCombinerCount: MUX_MSB | UNIQUE_C0 | UNIQUE_C1
+    d.set(0xD8, 0x8421);                  // PSTextureModes: four PROJECT2D stages
+    return d;
+}
+
+TEST_CASE("pixel_key: a pixel shader selects the register combiners, with the stages that sample (spec M5-D1)") {
     D3dFixture f;
     create_jsrf_device();
-    uint8_t def[0xF0] = {};
+    Definition def = combiner_definition(1);
     DWORD ps = 0;
-    REQUIRE(D3DDevice_CreatePixelShader(def, &ps) == kS_OK);
+    REQUIRE(D3DDevice_CreatePixelShader(def.bytes, &ps) == kS_OK);
     D3DDevice_SetPixelShader(ps);
     set_stage(f, 0, kSelectArg2, kTexture, kCurrent, kSelectArg2, kTexture, kCurrent);   // ignored under a shader
     bind_texture(0);
+    bind_texture(2);
     rhi::ProgramKey key;
     detail::pixel_key(detail::device(), key);
-    check_stage(key.stages[0], StageOp::Modulate, StageArg::Texture, StageArg::Diffuse, StageOp::Modulate,
-                StageArg::Texture, StageArg::Diffuse);
-    CHECK(key.stages[1].color_op == StageOp::Disable);
+    CHECK(key.combiners);
+    CHECK(key.combiner_textures == 0x5);   // stages 0 and 2 have textures; 1 and 3 read the backend's white texel
+    CHECK(rhi::program_reads_texture(key, 2));
+    CHECK_FALSE(rhi::program_reads_texture(key, 1));
     D3DDevice_SetPixelShader(0);
     D3DDevice_DeletePixelShader(ps);
+    rhi::ProgramKey fixed;
+    detail::pixel_key(detail::device(), fixed);
+    CHECK_FALSE(fixed.combiners);
+}
+
+TEST_CASE("combiner_uniforms: the definition from the render states, constants, bump matrices and flags (spec M5-D3)") {
+    D3dFixture f;
+    create_jsrf_device();
+    Definition def = combiner_definition(3);
+    def.set(0xE0, 0x00210000);   // PSInputTexture: stage 2 reads stage 1, stage 3 reads stage 2
+    DWORD ps = 0;
+    REQUIRE(D3DDevice_CreatePixelShader(def.bytes, &ps) == kS_OK);
+    D3DDevice_SetPixelShader(ps);
+    // Every combiner constant maps to register 0 (PSC0Mapping and PSC1Mapping are 0), so c0 of every stage turns red.
+    const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    D3DDevice_SetPixelShaderConstant(0, red, 1);
+    // Stage 1's matrix in slot order: 22 BUMPENVMAT00, 23 BUMPENVMAT01, 24 BUMPENVMAT11, 25 BUMPENVMAT10 (facts §7).
+    const float slots[4] = {0.5f, 0.25f, 1.0f, -0.25f};
+    for (uint32_t k = 0; k < 4; ++k) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &slots[k], 4);
+        f.set_stage_state(1, 22 + k, bits);
+    }
+    f.set_render_state(93, 1);   // SPECULARENABLE
+    const rhi::CombinerUniforms u = detail::combiner_uniforms(detail::device());
+    CHECK(u.stage_count == 3);
+    CHECK(u.rgb_inputs[0] == 0xC4C80000u);
+    CHECK(u.rgb_outputs[0] == 0x000000C0u);
+    CHECK((u.flags & rhi::kCombinerMuxMsb) != 0);
+    CHECK((u.flags & rhi::kCombinerUniqueC0) != 0);
+    CHECK((u.flags & rhi::kCombinerSpecular) != 0);
+    CHECK(((u.flags >> 16) & 0xFF) == 0x21u);
+    for (uint32_t s = 0; s < 4; ++s) CHECK(u.texture_modes[s] == 1u);
+    CHECK(u.c0[0][0] == doctest::Approx(1.0f));
+    CHECK(u.c0[0][1] == doctest::Approx(0.0f));
+    CHECK(u.c0[5][0] == doctest::Approx(1.0f));
+    CHECK(u.c1[2][3] == doctest::Approx(1.0f));
+    CHECK(u.bump[1][0] == 0.5f);     // M00
+    CHECK(u.bump[1][1] == 0.25f);    // M01
+    CHECK(u.bump[1][2] == -0.25f);   // M10, from slot 25
+    CHECK(u.bump[1][3] == 1.0f);     // M11, from slot 24
+    D3DDevice_SetPixelShader(0);
+    D3DDevice_DeletePixelShader(ps);
+}
+
+TEST_CASE("CreatePixelShader warns once about a register the combiners cannot honour (spec M5 §2.2)") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device();
+    Definition good = combiner_definition(1);
+    Definition reserved = combiner_definition(1);
+    reserved.set(0x88, 0xC8060000);   // PSRGBInputs[0]: T0 * register 6, which is reserved
+    DWORD a = 0, b = 0, c = 0;
+    REQUIRE(D3DDevice_CreatePixelShader(good.bytes, &a) == kS_OK);
+    CHECK(count_log_lines_starting_with("pixel shader register") == 0);
+    REQUIRE(D3DDevice_CreatePixelShader(reserved.bytes, &b) == kS_OK);
+    REQUIRE(D3DDevice_CreatePixelShader(reserved.bytes, &c) == kS_OK);
+    CHECK(count_log_lines_starting_with("pixel shader register") == 1);
+    D3DDevice_DeletePixelShader(a);
+    D3DDevice_DeletePixelShader(b);
+    D3DDevice_DeletePixelShader(c);
 }
 
 TEST_CASE("pixel_key of the defaults with no texture is stage 0 SELECTARG1(DIFFUSE)") {

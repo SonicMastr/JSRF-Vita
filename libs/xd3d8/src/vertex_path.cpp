@@ -74,8 +74,10 @@ rhi::VertexLayout clip_vertex_layout() {
     add(l, rhi::AttribSlot::Position, rhi::AttribType::Float4, uint32_t(offsetof(ClipVertex, position)));
     add(l, rhi::AttribSlot::Diffuse, rhi::AttribType::Float4, uint32_t(offsetof(ClipVertex, diffuse)));
     add(l, rhi::AttribSlot::Specular, rhi::AttribType::Float4, uint32_t(offsetof(ClipVertex, specular)));
-    add(l, rhi::AttribSlot::Tex0, rhi::AttribType::Float2, uint32_t(offsetof(ClipVertex, uv0)));
-    add(l, rhi::AttribSlot::Tex1, rhi::AttribType::Float2, uint32_t(offsetof(ClipVertex, uv1)));
+    add(l, rhi::AttribSlot::Tex0, rhi::AttribType::Float4, uint32_t(offsetof(ClipVertex, uv)));
+    add(l, rhi::AttribSlot::Tex1, rhi::AttribType::Float4, uint32_t(offsetof(ClipVertex, uv) + 16));
+    add(l, rhi::AttribSlot::Tex2, rhi::AttribType::Float4, uint32_t(offsetof(ClipVertex, uv) + 32));
+    add(l, rhi::AttribSlot::Tex3, rhi::AttribType::Float4, uint32_t(offsetof(ClipVertex, uv) + 48));
     return l;
 }
 
@@ -134,8 +136,11 @@ rhi::VertexLayout fvf_vertex_layout(const FvfInfo& info) {
     if (info.normal >= 0) add(l, rhi::AttribSlot::Normal, rhi::AttribType::Float3, uint32_t(info.normal));
     if (info.diffuse >= 0) add(l, rhi::AttribSlot::Diffuse, rhi::AttribType::UByte4Norm, uint32_t(info.diffuse));
     if (info.specular >= 0) add(l, rhi::AttribSlot::Specular, rhi::AttribType::UByte4Norm, uint32_t(info.specular));
-    const rhi::AttribSlot uv_slots[2] = {rhi::AttribSlot::Tex0, rhi::AttribSlot::Tex1};
-    for (uint32_t i = 0; i < info.tex_count && i < 2; ++i)
+    // Sets 0-3 into Tex0-Tex3. The fixed vertex program picks stages 0 and 1's coordinates from Tex0/Tex1 by their
+    // TexSource; stages 2 and 3 read Tex2 and Tex3 as they are (spec M5-D5).
+    const rhi::AttribSlot uv_slots[4] = {rhi::AttribSlot::Tex0, rhi::AttribSlot::Tex1, rhi::AttribSlot::Tex2,
+                                         rhi::AttribSlot::Tex3};
+    for (uint32_t i = 0; i < info.tex_count && i < 4; ++i)
         add(l, uv_slots[i], float_type(info.tex_floats[i]), info.tex_offset[i]);
     return l;
 }
@@ -187,7 +192,7 @@ float depth_scale(const Device& d) {
     }
 }
 
-void xyzrhw_vertex(const uint8_t* vertex, const FvfInfo& info, const uint32_t tex_set[2], float width, float height,
+void xyzrhw_vertex(const uint8_t* vertex, const FvfInfo& info, const uint32_t tex_set[4], float width, float height,
                    float zscale, ClipVertex& out) {
     const float xyzrhw[4] = {read_float(vertex), read_float(vertex + 4), read_float(vertex + 8),
                              read_float(vertex + 12)};
@@ -196,13 +201,13 @@ void xyzrhw_vertex(const uint8_t* vertex, const FvfInfo& info, const uint32_t te
     else set4(out.diffuse, 1, 1, 1, 1);
     if (info.specular >= 0) read_color(vertex + info.specular, out.specular);
     else set4(out.specular, 0, 0, 0, 0);
-    float* uv[2] = {out.uv0, out.uv1};
-    for (int n = 0; n < 2; ++n) {
-        uv[n][0] = uv[n][1] = 0.0f;
+    for (int n = 0; n < 4; ++n) {
+        float* uv = out.uv[n];
+        set4(uv, 0, 0, 0, 1);
         const uint32_t set = tex_set[n];
         if (set >= info.tex_count) continue;
-        uv[n][0] = read_float(vertex + info.tex_offset[set]);
-        if (info.tex_floats[set] >= 2) uv[n][1] = read_float(vertex + info.tex_offset[set] + 4);
+        for (uint32_t k = 0; k < info.tex_floats[set] && k < 4; ++k)
+            uv[k] = read_float(vertex + info.tex_offset[set] + 4 * k);
     }
 }
 

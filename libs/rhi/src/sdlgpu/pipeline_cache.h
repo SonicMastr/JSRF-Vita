@@ -16,7 +16,7 @@ namespace rhi::detail {
 // attributes the layout lacks (fixed_resources.h; the values are listed in shaders/fixed.vs.hlsl).
 constexpr uint32_t kVertexBufferSlot = 0;
 constexpr uint32_t kDefaultsBufferSlot = 1;
-constexpr uint32_t kDefaultsStride = 6 * 16;   // one float4 per AttribSlot
+constexpr uint32_t kDefaultsStride = 8 * 16;   // one float4 per AttribSlot
 
 // `state` with every field the GPU cannot use reset to its default, so equivalent states share one pipeline (each
 // pipeline is a Direct3D 12 PSO, created on the render thread at first use; facts §10.1):
@@ -39,7 +39,7 @@ PipelineKey pipeline_key(const DrawCall& draw);
 // from the draw's vertices when the layout has the attribute and from the defaults buffer otherwise.
 struct VertexInput {
     SDL_GPUVertexBufferDescription buffers[2];
-    SDL_GPUVertexAttribute attributes[6];
+    SDL_GPUVertexAttribute attributes[8];
 };
 VertexInput vertex_input(const VertexLayout& layout);
 

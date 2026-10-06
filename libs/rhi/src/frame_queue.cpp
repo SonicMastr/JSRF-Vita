@@ -1,5 +1,6 @@
 #include <xplat/xplat.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -22,16 +23,30 @@ FrameQueue::~FrameQueue() {
     xplat_mutex_destroy(lock_);
 }
 
+void FrameQueue::keep(std::vector<uint64_t> frame_numbers) {
+    std::sort(frame_numbers.begin(), frame_numbers.end());
+    xplat_mutex_lock(lock_);
+    kept_ = std::move(frame_numbers);
+    xplat_mutex_unlock(lock_);
+}
+
 size_t FrameQueue::push(FrameList&& frame) {
     xplat_mutex_lock(lock_);
     size_t dropped_now = 0;
+    // The oldest pending frame that keep() did not list, if the queue is full and there is one.
+    auto victim = frames_.end();
     if (frames_.size() >= capacity_) {
-        // The oldest frame is not drawn, but its texture commands must still reach the backend (plan ruling R4): they
-        // move to the front of the frame that now runs first, which is the pushed one when the queue holds only one.
-        FrameList oldest = std::move(frames_.front());
-        frames_.pop_front();
-        FrameList& next = frames_.empty() ? frame : frames_.front();
-        next.absorb_resources(std::move(oldest));
+        victim = std::find_if(frames_.begin(), frames_.end(), [this](const FrameList& f) {
+            return !std::binary_search(kept_.begin(), kept_.end(), f.frame_number());
+        });
+    }
+    if (victim != frames_.end()) {
+        // The victim is not drawn, but its texture commands must still reach the backend (plan ruling R4): they move
+        // to the front of the frame that runs after it, which is the pushed one when the victim was the newest.
+        FrameList dropped = std::move(*victim);
+        const auto after = frames_.erase(victim);
+        FrameList& next = after == frames_.end() ? frame : *after;
+        next.absorb_resources(std::move(dropped));
         ++dropped_;
         dropped_now = 1;
     }

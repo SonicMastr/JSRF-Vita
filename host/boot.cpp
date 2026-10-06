@@ -408,6 +408,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     rhi::SdlGpuOptions gpu_options;
     gpu_options.probe_frames = o.probe_frames;
     gpu_options.probe_dir = o.probe_dir;
+    rt.frames().keep(o.probe_frames);   // a probed frame is never dropped, so it is the frame asked for (spec M5-D8)
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
     if (!backend) return fail("rhi: " + err);

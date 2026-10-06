@@ -142,9 +142,9 @@ uint32_t draw_count(const DrawSetup& s, const DrawIndices& indices, uint32_t n) 
     return drawable_count(s.prim, n);
 }
 
-// The coordinate set stages 0 and 1 read: TEXCOORDINDEX's low word (facts §7).
-void stage_tex_sets(uint32_t sets[2]) {
-    for (DWORD n = 0; n < 2; ++n) sets[n] = stage_state(n, kTssTexCoordIndex) & 0xFFFF;
+// The coordinate set each stage reads: TEXCOORDINDEX's low word (facts §7).
+void stage_tex_sets(uint32_t sets[4]) {
+    for (DWORD n = 0; n < 4; ++n) sets[n] = stage_state(n, kTssTexCoordIndex) & 0xFFFF;
 }
 
 // Pre-transformed vertices (rulings R5, R7): clip space computed on the CPU, a full-surface viewport, depth 0..1.
@@ -153,7 +153,7 @@ void use_clip_vertices(const Device& d, const std::vector<ClipVertex>& clip, rhi
     call.layout = clip_vertex_layout();
     call.program.vertex = rhi::VertexMode::PreTransformed;
     call.program.lighting = false;                       // XYZRHW is never lit (facts §8: the pass-through program)
-    call.program.tex_source[0] = rhi::TexSource::UV0;    // the CPU put each stage's set into uv0 / uv1
+    call.program.tex_source[0] = rhi::TexSource::UV0;    // the CPU put each stage's set into uv[n]
     call.program.tex_source[1] = rhi::TexSource::UV1;
     call.viewport = rhi::Viewport{0.0f, 0.0f, float(d.params.BackBufferWidth), float(d.params.BackBufferHeight),
                                   0.0f, 1.0f};
@@ -166,6 +166,7 @@ rhi::DrawCall begin_call(const Device& d, const DrawSetup& s) {
     call.pipeline = s.pipeline;
     pixel_key(d, call.program);
     call.pixel_uniforms = pixel_uniforms(d);
+    if (call.program.combiners) call.combiner = combiner_uniforms(d);   // spec M5-D1
     return call;
 }
 
@@ -176,9 +177,9 @@ void submit(Device& d, const DrawSetup& s, const DrawIndices& indices, uint32_t 
     call.prim = s.prim;
     call.first = 0;
     call.count = count;
-    // Only the slots a keyed stage reads get a texture; rhi stage n is D3D stage n (draw_state.cpp).
-    for (int n = 0; n < 2; ++n) {
-        if (!stage_uses_texture(call.program.stages[n])) continue;
+    // Only the slots the program reads get a texture; rhi stage n is D3D stage n (draw_state.cpp).
+    for (int n = 0; n < 4; ++n) {
+        if (!rhi::program_reads_texture(call.program, n)) continue;
         call.textures[n].texture = textures().bind(d.state.textures[n], f);
         call.textures[n].sampler = sampler(d, n);
     }
@@ -228,7 +229,7 @@ void record_draw(Device& d, const DrawRequest& r) {
             return;
         }
     } else if (s.fvf.xyzrhw) {
-        uint32_t sets[2];
+        uint32_t sets[4];
         stage_tex_sets(sets);
         const float width = float(d.params.BackBufferWidth), height = float(d.params.BackBufferHeight);
         const float zscale = depth_scale(d);
@@ -274,7 +275,7 @@ void record_immediate(Device& d) {
     const uint32_t count = draw_count(s, indices, n);
     if (count == 0) return;   // nothing to draw: neither executed nor skipped, as for any empty draw
 
-    uint32_t sets[2];
+    uint32_t sets[4];
     stage_tex_sets(sets);
     const float width = float(d.params.BackBufferWidth), height = float(d.params.BackBufferHeight);
     const float zscale = depth_scale(d);
@@ -285,11 +286,12 @@ void record_immediate(Device& d) {
         xyzrhw_to_clip(v.position, width, height, zscale, out.position);   // VERTEX is (x, y, z, rhw) for XYZRHW
         std::copy(v.diffuse, v.diffuse + 4, out.diffuse);
         std::copy(v.specular, v.specular + 4, out.specular);
-        float* uv[2] = {out.uv0, out.uv1};
-        for (int k = 0; k < 2; ++k) {
+        for (int k = 0; k < 4; ++k) {
             const bool known = sets[k] < 4;   // TEXCOORD0-3
-            uv[k][0] = known ? v.tex[sets[k]][0] : 0.0f;
-            uv[k][1] = known ? v.tex[sets[k]][1] : 0.0f;
+            out.uv[k][0] = known ? v.tex[sets[k]][0] : 0.0f;
+            out.uv[k][1] = known ? v.tex[sets[k]][1] : 0.0f;
+            out.uv[k][2] = 0.0f;
+            out.uv[k][3] = 1.0f;
         }
     }
     rhi::DrawCall call = begin_call(d, s);

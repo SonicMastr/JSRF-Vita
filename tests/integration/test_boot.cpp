@@ -46,64 +46,6 @@ constexpr ProbeExpectation kProbes[] = {
     {2750, 30.0, "000000", "title"},  {2850, 30.0, "000000", "title"},
 };
 constexpr uint64_t kFirstTitleProbe = 2650;
-// A probe line may name a slightly later frame than requested when the frame queue dropped the requested one (plan
-// Task 3 probes the next executed frame then). 30 frames (half a second) keeps every probe inside its phase: the
-// nearest phase end after a probe is 179 frames away (1459 - 1280).
-constexpr uint64_t kProbeSlackFrames = 30;
-
-}  // namespace
-
-namespace {
-
-// One `probe frame` line (spec M3b §4.7).
-struct ProbeLine {
-    uint64_t frame = 0;
-    double differs_percent = 0;
-    std::string clear;   // rrggbb, lower case
-    unsigned colours = 0;
-    std::string text;    // the whole line, for failure messages
-};
-
-// Parses rhi::format_probe_line's text: "probe frame <n>: <p>% differs from clear <rrggbb>, <k> colours". The line is
-// searched for rather than required at the start, so a prefix the host's log callback adds does not matter.
-bool parse_probe(const std::string& text, ProbeLine& out) {
-    const size_t at = text.find("probe frame ");
-    if (at == std::string::npos) return false;
-    unsigned long long frame = 0;
-    double percent = 0;
-    char clear[7] = {};
-    unsigned colours = 0;
-    // sscanf_s wants the buffer size after a %[ argument; %6[0-9a-f] reads the six hex digits.
-    if (sscanf_s(text.c_str() + at, "probe frame %llu: %lf%% differs from clear %6[0-9a-f], %u colours", &frame,
-                 &percent, clear, unsigned(sizeof clear), &colours) != 4)
-        return false;
-    out.frame = frame;
-    out.differs_percent = percent;
-    out.clear = clear;
-    out.colours = colours;
-    out.text = text;
-    return true;
-}
-
-// One `d3d: draws` line (spec M3b §4.3 "Counters"): executed and skipped draws, and how many of the skips had reason
-// "range", the only reason criterion 2 allows at the title.
-struct DrawStatsLine {
-    uint64_t executed = 0;
-    uint64_t skipped = 0;
-    uint64_t range = 0;
-};
-
-bool parse_draw_stats(const std::string& text, DrawStatsLine& out) {
-    if (text.rfind("d3d: draws ", 0) != 0) return false;
-    unsigned long long executed = 0, skipped = 0;
-    if (sscanf_s(text.c_str(), "d3d: draws %llu executed, %llu skipped", &executed, &skipped) != 2) return false;
-    out.executed = executed;
-    out.skipped = skipped;
-    // Reasons are listed as "<reason>: <n>" only when nonzero, so a missing "range: " means 0 (xd3d8 format_draw_stats).
-    const size_t range = text.find("range: ");
-    out.range = range == std::string::npos ? 0 : std::strtoull(text.c_str() + range + 7, nullptr, 10);
-    return true;
-}
 
 }  // namespace
 
@@ -244,7 +186,7 @@ TEST_CASE("boot: jsrf.exe draws the logos, the warning and the title the same wa
         for (const ProbeExpectation& e : kProbes) {
             const ProbeLine* found = nullptr;
             for (const ProbeLine& p : probes) {
-                if (p.frame >= e.frame && p.frame < e.frame + kProbeSlackFrames) {
+                if (p.frame == e.frame) {   // the frame queue never drops a probed frame (spec M5-D8)
                     found = &p;
                     break;
                 }

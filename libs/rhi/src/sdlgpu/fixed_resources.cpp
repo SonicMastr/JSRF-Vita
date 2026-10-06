@@ -9,9 +9,9 @@ namespace rhi::detail {
 namespace {
 
 // The default of each attribute, one float4 per AttribSlot in slot order (D3D's defaults for a missing attribute):
-// position (0,0,0,1), normal 0, diffuse opaque white, specular 0, UV0 and UV1 (0,0,0,1).
-const float kDefaultAttributes[6][4] = {
-    {0, 0, 0, 1}, {0, 0, 0, 0}, {1, 1, 1, 1}, {0, 0, 0, 0}, {0, 0, 0, 1}, {0, 0, 0, 1},
+// position (0,0,0,1), normal 0, diffuse opaque white, specular 0, UV0-UV3 (0,0,0,1).
+const float kDefaultAttributes[8][4] = {
+    {0, 0, 0, 1}, {0, 0, 0, 0}, {1, 1, 1, 1}, {0, 0, 0, 0}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1},
 };
 static_assert(sizeof kDefaultAttributes == kDefaultsStride, "one element of the defaults buffer");
 

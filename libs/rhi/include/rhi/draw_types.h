@@ -73,7 +73,7 @@ struct TextureBinding {
 
 // Vertex attributes. A slot's value is its shader input location (libs/rhi/src/sdlgpu/shaders/fixed.vs.hlsl).
 // UByte4Norm is a D3DCOLOR: bytes B, G, R, A in memory; the fixed vertex program reorders it to R, G, B, A.
-enum class AttribSlot : uint8_t { Position, Normal, Diffuse, Specular, Tex0, Tex1 };
+enum class AttribSlot : uint8_t { Position, Normal, Diffuse, Specular, Tex0, Tex1, Tex2, Tex3 };
 enum class AttribType : uint8_t { Float1, Float2, Float3, Float4, UByte4Norm };
 struct VertexAttribute {
     AttribSlot slot = AttribSlot::Position;
@@ -83,7 +83,7 @@ struct VertexAttribute {
 struct VertexLayout {
     uint16_t stride = 0;
     uint8_t count = 0;                          // attributes[0..count) are used
-    VertexAttribute attributes[6];
+    VertexAttribute attributes[8];
 };
 
 // The fixed program family (spec M3b §4.4). Its fields reach the GPU programs as integer uniforms
@@ -105,13 +105,18 @@ struct ProgramKey {
     bool tex_matrix[2] = {false, false};        // multiply stage n's coordinates by VertexUniforms::tex_matrix[n]
     StageKey stages[2];                         // stage 0 then stage 1; Disable ends the chain
     CompareFunc alpha_test = CompareFunc::Always;   // Always = alpha test off
+    // Spec M5-D1: run the register combiners of DrawCall::combiner instead of `stages`. combiner_textures has bit n set
+    // when stage n samples its texture (its texture mode is PROJECT2D, PROJECT3D or BUMPENVMAP), so the draw must
+    // bind textures[n].
+    bool combiners = false;
+    uint8_t combiner_textures = 0;
 };
 
 // Whether pixel stage `stage` (0 or 1) runs: its colour op is not Disable, and neither is any earlier stage's
 // (Disable ends the chain; spec M3b §4.3).
 bool program_stage_active(const ProgramKey& key, int stage);
-// Whether pixel stage `stage` runs and one of its ops reads the stage's texture: an argument is Texture, or the op is
-// BlendTextureAlpha, which blends by the texture's alpha.
+// Whether the program samples texture `stage` (0-3): for combiners, its bit in combiner_textures; otherwise the stage
+// runs and one of its ops reads the stage's texture (an argument is Texture, or the op is BlendTextureAlpha).
 bool program_reads_texture(const ProgramKey& key, int stage);
 
 // Equality for the backend caches' keys. VertexLayout compares stride, count and the first `count` attributes.
@@ -147,6 +152,31 @@ struct PixelUniforms {
 };
 static_assert(sizeof(PixelUniforms) == 16, "one float4 register");
 
+// The register-combiner configuration of a draw (spec M5-D1, M5 §2.1), as the combiner pixel path reads it. The words
+// are D3DPIXELSHADERDEF's; xshader::combiner::Config holds the same values for the CPU reference. HLSL mirror:
+// cbuffer CombinerUniforms in fixed.ps.hlsl, where each group of four words is one uint4.
+struct CombinerUniforms {
+    uint32_t rgb_inputs[8] = {};
+    uint32_t rgb_outputs[8] = {};
+    uint32_t alpha_inputs[8] = {};
+    uint32_t alpha_outputs[8] = {};
+    float c0[8][4] = {};             // per-stage constants, RGBA in [0, 1]
+    float c1[8][4] = {};
+    float final_c0[4] = {};
+    float final_c1[4] = {};
+    float fog_color[4] = {};
+    float bump[4][4] = {};           // stage n's BUMPENVMAT00, 01, 10, 11 (xd3d8 reads slots 22, 23, 25, 24)
+    uint32_t final_abcd = 0;
+    uint32_t final_efg = 0;
+    uint32_t stage_count = 0;
+    uint32_t flags = 0;              // CombinerFlag bits 0-3; bits 16-23 hold PSInputTexture's stage 2 and 3 inputs
+    uint32_t texture_modes[4] = {};  // per stage, the PS_TEXTUREMODES value
+};
+static_assert(sizeof(CombinerUniforms) == 33 * 16, "33 float4 registers, the size of the HLSL cbuffer");
+enum CombinerFlag : uint32_t {
+    kCombinerMuxMsb = 1, kCombinerUniqueC0 = 2, kCombinerUniqueC1 = 4, kCombinerSpecular = 8,
+};
+
 // Where a draw lands, in pixels of the 640x480 back buffer, and its depth range.
 struct Viewport {
     float x = 0, y = 0, width = 640, height = 480, min_z = 0, max_z = 1;
@@ -158,7 +188,8 @@ struct DrawCall {
     ProgramKey program;
     VertexLayout layout;
     Viewport viewport;
-    TextureBinding textures[2];   // stage n's texture; 0 where the program does not read it
+    TextureBinding textures[4];   // stage n's texture; 0 where the program does not read it
+    CombinerUniforms combiner{};  // read when program.combiners (spec M5-D1)
     VertexUniforms vertex_uniforms{};
     PixelUniforms pixel_uniforms{};
     ArenaRange vertices;          // the draw's vertices, already rebased so index 0 is the first byte

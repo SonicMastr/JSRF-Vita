@@ -6,9 +6,11 @@
 //   VertexKey      (fixed.vs.hlsl)  rhi::detail::VertexKeyUniforms         libs/rhi/src/sdlgpu/program_uniforms.h
 //   PixelUniforms  (fixed.ps.hlsl)  rhi::PixelUniforms                     libs/rhi/include/rhi/draw_types.h
 //   PixelKey       (fixed.ps.hlsl)  rhi::detail::PixelKeyUniforms          libs/rhi/src/sdlgpu/program_uniforms.h
+//   CombinerUniforms (fixed.ps.hlsl) rhi::CombinerUniforms                 libs/rhi/include/rhi/draw_types.h
 // Registers follow SDL GPU's DXBC binding model (SDL_gpu.h, SDL_CreateGPUShader): vertex-program uniform buffers are
 // (b[n], space1); pixel-program textures and samplers are (t[n], space2) and (s[n], space2), uniform buffers
-// (b[n], space3). Slot 0 of each program holds its uniforms, slot 1 its key.
+// (b[n], space3). Slot 0 of each program holds its uniforms, slot 1 its key; the pixel program's slot 2 holds the
+// register-combiner configuration (spec M5-D1).
 
 #ifndef RHI_FIXED_COMMON_HLSLI
 #define RHI_FIXED_COMMON_HLSLI
@@ -40,8 +42,10 @@
 struct Interpolants {
     float4 diffuse : TEXCOORD0;
     float4 specular : TEXCOORD1;
-    float2 uv0 : TEXCOORD2;      // stage 0's texture coordinates
-    float2 uv1 : TEXCOORD3;      // stage 1's
+    float4 uv0 : TEXCOORD2;      // stage 0's texture coordinates, all four (PROJECT2D divides by w; spec M5-D5)
+    float4 uv1 : TEXCOORD3;      // stage 1's
+    float4 uv2 : TEXCOORD4;      // stage 2's (vertex programs' oT2 and UV set 2)
+    float4 uv3 : TEXCOORD5;      // stage 3's
     float4 position : SV_Position;
 };
 

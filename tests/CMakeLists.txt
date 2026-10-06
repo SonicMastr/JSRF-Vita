@@ -47,7 +47,8 @@ target_sources(jsrf_tests PRIVATE xgraphics/test_swizzle.cpp xgraphics/test_pixe
 target_link_libraries(jsrf_tests PRIVATE xgraphics)
 
 # xshader: the NV2A vertex-program decoder and interpreter (spec M3b §4.5); built by every preset.
-target_sources(jsrf_tests PRIVATE xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp)
+target_sources(jsrf_tests PRIVATE xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp
+  xshader/test_combiner.cpp)
 target_link_libraries(jsrf_tests PRIVATE xshader)
 
 # xd3d8 tests look at internal state (libs/xd3d8/src) the way the kernel tests do.
@@ -106,7 +107,7 @@ if(JSRF_BUILD_HOST)
   add_test(NAME arena_fixed_base COMMAND jsrf_arena_probe)
 
   add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp
-    integration/test_lockstep.cpp)
+    integration/test_lockstep.cpp integration/test_render.cpp)
   # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser (host/input/script.h).
   target_link_libraries(jsrf_integration_tests PRIVATE doctest jsrf_host_core)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
@@ -117,7 +118,7 @@ if(JSRF_BUILD_HOST)
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   # The M4a input boots (test cases named "input: ...") are their own test, integration_input, so this one keeps the
   # M3b length and timeout below (plan ruling R11).
-  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*)
+  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*)
   # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
   # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
   # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
@@ -136,6 +137,11 @@ if(JSRF_BUILD_HOST)
   # has the arithmetic): (60 + 60 + 5) + 6 * (270 + 5) + (60 + 60 + 5) = 1900. The real total is about 15 minutes.
   add_test(NAME integration_lockstep COMMAND jsrf_integration_tests --test-case=lockstep:*)
   set_tests_properties(integration_lockstep PROPERTIES TIMEOUT 1900 RESOURCE_LOCK jsrf_boot)
+  # Spec M5 §1 criterion 5: golden frames of a deterministic run (integration/test_render.cpp). TIMEOUT: a warm-up boot
+  # (kWarmupSeconds 60 + 60 s slack + 5 s) and one deterministic unpaced boot (kDeterministicBootSeconds 270 + 5 s):
+  # 125 + 275 = 400.
+  add_test(NAME integration_render COMMAND jsrf_integration_tests --test-case=render:*)
+  set_tests_properties(integration_render PROPERTIES TIMEOUT 400 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)
