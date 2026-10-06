@@ -228,7 +228,7 @@ Lockstep rules (M4b; spec `docs/superpowers/specs/2026-10-05-m4b-lockstep-design
 
 ## Decompiling game code
 
-The workflow of specs M7, M9 and M10 (`docs/superpowers/specs/2026-10-05-m7-diff-test-design.md`, `2026-10-06-m9-portable-game-code-design.md`, `2026-10-06-m10-math-library-design.md`). The worked examples are `game/src/rng.cpp`, `game/src/matrix/` (MMATRIX) and `game/src/math/` (the math library).
+The workflow of specs M7, M9, M10 and M11 (`docs/superpowers/specs/2026-10-05-m7-diff-test-design.md`, `2026-10-06-m9-portable-game-code-design.md`, `2026-10-06-m10-math-library-design.md`, `2026-10-06-m11-heap-design.md`). The worked examples are `game/src/rng.cpp`, `game/src/matrix/` (MMATRIX), `game/src/math/` (the math library) and `game/src/xapi/` with `game/src/crt/` (the heap and the CRT's `malloc` family, which call the kernel).
 
 The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written portable code. There is no static recompilation and no x86-to-ARM translation. Native builds (x86-64, AArch64, ARMv7/Vita) come once 100% of the game code is decompiled, so every function must already be portable when it is written.
 
@@ -240,6 +240,18 @@ The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written p
 
    Check the callers for registers they read after the call that the convention does not define. A hand-written assembly original can leave them, and a binding cannot reproduce that.
 2. **Decompile bottom-up** (M9-D4). Decompile a function only when every function it calls is already portable: decompiled game code, a library replacement, or a C library function. The core never calls the original. Indirect calls to code that is not decompiled wait for the address-to-function registry.
+   - A kernel call goes through `game::kernel` (`game/kernel.h`, M11-D2): one table of services (virtual memory, critical sections, the last error) that `game_hybrid` fills at boot with `xkrnl`'s functions and unit tests fill with a fake (`tests/game/kernel_fake.h`). Keep the original's order of calls: entering a critical section is a run-token preemption point in deterministic mode.
+   - A CRT helper the game calls has one portable form (M11-D6):
+
+     | CRT helper | Portable form |
+     |---|---|
+     | `_ftol` (ST0 → EDX:EAX, truncating) | `game::truncate_to_int64(double)`; a caller that reads only EAX takes `uint32_t(...)` of it |
+     | `floor`, `ceil` (0x0017C61D, 0x0017C54F) | `std::floor`, `std::ceil` on the double |
+     | `memmove`, `memcpy`, `memset`, `strlen`, `strncpy`, `strstr`, `strchr`, `tolower` | the `<cstring>`/`<cctype>` function on the guest bytes, through `xmem::host` |
+     | `malloc`, `free`, `_calloc_crt`, `realloc` | `game::crt::malloc`, `free`, `calloc_crt`, `realloc` (`game/src/crt/malloc.h`), with guest addresses |
+
+     `sprintf`/`vsprintf` and C++ exception handling are not mapped yet; a function that needs them waits.
+   - A path the survey shows is dead in this binary is not decompiled: the C++ tests the condition that would enter it and calls `game::unreachable("<what>, <evidence>")`, which logs and stops with exit code 6 (M11-D4).
 3. **Write portable C++17** in `game/src/<area>/` (the core, target `game`):
    - no calling-convention keyword, no inline asm, no `<windows.h>`;
    - no intrinsics outside `game/include/game/float4.h`;
@@ -272,10 +284,11 @@ The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written p
    - `JSRF_REPLACE` for a cdecl original, `JSRF_REPLACE_FASTCALL` or `JSRF_REPLACE_STDCALL` for those conventions (a binding entry, M9-D3), `JSRF_REPLACE_METHOD` for a member.
    - The bytes are the original's own, up to the first byte no other row starts with, and at least the 5 a JMP overwrites. Then a wrong address fails the host's check.
    - Wrap the row in `game::with_footprint(row, footprint)` when the function writes memory outside the game globals (M9-D7). Footprints live in `game/hybrid/src/`.
+   - Wrap it in `game::lockstep_only(row, reason)` instead when A/B cannot compare it (M11-D3): the function reserves, commits or frees memory in the kernel (directly, or through the heap, `VirtualAlloc` or any lockstep-only row), which A/B's snapshot cannot roll back. `--ab` refuses such a row and the hash compare checks it.
    - Update the count in `tests/game_hybrid/test_replacements.cpp`.
 7. **Check it in the game**, in deterministic mode from a warm snapshot.
    - `--ab <names> --ab-every 1` must run to `--run-for` without exit code 5, with comparisons of each function in the `A/B: ...` line. A function no script reaches is listed with its unit tests (`game/src/matrix/README.md`).
-   - A run with every real replacement must match a pristine run's hash log (`integration_diff`). If a set diverges, `tools/bisect_replacements.py` names the culprit.
+   - A run with every real replacement must match a pristine run's hash log (`integration_diff`), both with `--stack-scrub` (M11-D8). If a set diverges, `tools/bisect_replacements.py` names the culprit.
    - Run `bash scripts/portable_check.sh` in WSL.
    - `python tools/decomp_progress.py` reports the progress.
 
@@ -284,6 +297,9 @@ Rules that are easy to break:
 - A replacement runs on the host stack in deterministic mode (M4b-D13). Only the hybrid layer (`game::orig`, the A/B entries) calls the original, through `xkrnl::call_guest_regs`.
 - A/B compares the result, the game globals and the row's footprint. A write anywhere else is applied twice and never compared. So a row that writes heap memory needs a footprint even when it takes no pointer. `--ab` refuses a pointer parameter or a method without one.
 - A/B puts the original's bytes back for one call, which is safe only while the run token stays with the caller. So `--ab` needs `--deterministic`, and an original that waits or moves the virtual clock stops the run (M7-D4).
+- Decompiled code writes nothing to the guest stack, but the original wrote its frames there, and the game reads stack it never wrote. So hash logs are compared only between runs that both use `--stack-scrub` (M11-D8), which zeroes the 4 KB of guest stack below every row's call. Never compare a scrubbed run with an unscrubbed one.
+- The heap, the CRT's `malloc` family and XAPI's virtual memory are decompiled bit for bit (M11-D1): the heap's bytes are hashed every frame, stale bytes included. They take and return guest addresses, unlike other game code.
+- `functions.csv`'s origin decides what counts as game code. A function Ghidra calls game code that is really library code gets a row in `symbols/library_overrides.csv` (M11-D5), which `ExportSymbols.java` applies and `validate_symbols.py` checks; `decomp_progress` counts library functions on their own line.
 
 ## Verified binary facts (spec §4)
 

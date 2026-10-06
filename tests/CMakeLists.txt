@@ -187,12 +187,13 @@ if(JSRF_BUILD_HOST)
   add_test(NAME integration_audio COMMAND jsrf_integration_tests --test-case=audio:*)
   set_tests_properties(integration_audio PROPERTIES TIMEOUT 400 RESOURCE_LOCK jsrf_boot)
   # Spec M7 §1 criteria 2 and 5: the real replacements and the planted bad one under A/B and bisection
-  # (integration/test_diff.cpp). TIMEOUT: a warm-up boot (125 s with slack), four deterministic unpaced boots
-  # (pristine, real, the real A/B, the planted A/B; each held to kDeterministicBootSeconds, 275 s with run()'s extra
-  # wait) and the bisection's four runs of 60 virtual seconds, which the tool does not time out itself; at most 275 s
-  # each is assumed: 125 + 4 * 275 + 4 * 275 = 2325, rounded up to 2400. The real total is about 10 minutes.
+  # (integration/test_diff.cpp). TIMEOUT: a warm-up boot (125 s with slack); three boots with --stack-scrub (pristine,
+  # real, the real A/B; each held to kScrubbedBootSeconds, 575 s with run()'s extra wait); the planted A/B
+  # (kDeterministicBootSeconds, 275 s); and the bisection's four scrubbed runs of 60 virtual seconds, which the tool
+  # does not time out itself, at most 275 s each (half the pristine run's 269 s, doubled): 125 + 3 * 575 + 275 +
+  # 4 * 275 = 3225, rounded up to 3300. The real total was 17 minutes on the debug build (1021 s, 2026-10-06).
   add_test(NAME integration_diff COMMAND jsrf_integration_tests --test-case=diff:*)
-  set_tests_properties(integration_diff PROPERTIES TIMEOUT 2400 RESOURCE_LOCK jsrf_boot)
+  set_tests_properties(integration_diff PROPERTIES TIMEOUT 3300 RESOURCE_LOCK jsrf_boot)
   # Spec M8 §1 criterion 1: a save written by one run loads in another (integration/test_save.cpp). TIMEOUT: a warm-up
   # boot (125 s with slack) and two deterministic unpaced boots (275 s each with run()'s extra wait): 675, rounded up
   # to 700.

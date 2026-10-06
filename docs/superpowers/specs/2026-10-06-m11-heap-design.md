@@ -78,7 +78,8 @@ game/src/kernel.cpp               the table and the dispatch
 game/src/xapi/heap.h              Heap, HeapSegment, HeapEntry, the records; the heap's functions
 game/src/xapi/heap_*.cpp          create, allocate, free, reallocate, size, the helpers (survey §5)
 game/src/xapi/heap_api.cpp        GetProcessHeap, HeapFree, LocalAlloc, LocalFree
-game/src/xapi/virtual_memory.cpp  VirtualAlloc, VirtualFree
+game/src/xapi/virtual_memory.cpp  VirtualAlloc, VirtualFree (virtual_memory.h: + the MEM_* and PAGE_* arguments)
+game/src/xapi/README.md           the heap's files and the paths the game reaches (risk R3)
 game/src/crt/malloc.cpp           _heap_alloc, _nh_malloc, malloc, free, realloc, _msize, _calloc_crt
 game/src/math/angle_table.cpp     0x0014C910, 0x0014CAA0, 0x0014CAD0
 game/src/matrix/stack.cpp         + 0x001BB690, 0x001BB720
@@ -86,7 +87,9 @@ game/hybrid/src/kernel_services.cpp  install_kernel_services(): xkrnl's implemen
 game/hybrid/src/x87_exact.cpp     + FSINCOS
 symbols/library_overrides.csv     the CRT survey's library names for functions Ghidra left unnamed
 tests/game/kernel_fake.h          a fake kernel over GuestMemory: reservations, commits, critical sections
-tests/game/test_heap_*.cpp, test_crt_malloc.cpp, test_virtual_memory.cpp, test_angle_table.cpp
+tests/game/heap_fixture.h         an empty process heap's layout and the XBE's heap defaults, over the fake kernel
+tests/game/test_heap_*.cpp, test_crt_malloc.cpp (with VirtualAlloc and VirtualFree), test_math_angle_table.cpp
+host/ (cli, boot, patch/ab_harness), libs/xkrnl (guest_stack_below_entry)   --stack-scrub (M11-D8)
 ```
 
 ## 4. Inventory

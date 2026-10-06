@@ -3,7 +3,9 @@
 // tools/bisect_replacements.py, given a pristine run's hash log, names it among the real replacements. Every real
 // replacement passes both checks: a run with all of them matches the pristine run's hash log past frame 4000, and an
 // A/B run of all of them runs to its end with every one the script reaches compared. Every run is deterministic and
-// unpaced, from its own copy of the warm snapshot (deterministic_run.h). Needs JSRF_XBE.
+// unpaced, from its own copy of the warm snapshot (deterministic_run.h). The runs that compare hash logs scrub the
+// guest stack below every row's call (--stack-scrub, spec M11-D8), the pristine reference included, so that the game's
+// reads of stack it never wrote see the same zeros with and without the replacements. Needs JSRF_XBE.
 #include <doctest/doctest.h>
 #include <windows.h>
 
@@ -41,7 +43,7 @@ constexpr const wchar_t* kAbEvery = L"64";
 
 // The real replacements the A/B run never reaches: new_game.txt does not call them in 60 virtual seconds (found with
 // --ab-every 1, 2026-10-06). They must show 0 comparisons, so the list stays true; their unit tests and the lockstep
-// run check them (game/src/matrix/README.md).
+// run check them (game/src/matrix/README.md, game/src/math/README.md, game/src/xapi/README.md).
 const std::set<std::string> kNotReached = {
     "rng_next15",   // spec M7 criterion 5
     "matrix::current_matrix", "matrix::reset_rotation", "matrix::set_translation", "matrix::translate_x",
@@ -55,6 +57,10 @@ const std::set<std::string> kNotReached = {
     "math::lerp_scalar", "math::lerp_color", "math::clamp_int", "math::clamp_uint", "math::scale_to_int",
     "math::hypotenuse", "math::make_ray", "math::inside_yz", "math::inside_zx", "math::inside_xy",
     "math::planes_facing",
+    // XAPILIB's heap (game/src/xapi/README.md). Only RtlReAllocateHeap (0x0014A12E) calls extra_stuff, and no script
+    // reaches that. RtlSizeHeap and the return of an uncommitted-range record are first called after the A/B run's 60
+    // virtual seconds; a 120-second run compared them on every call.
+    "xapi::extra_stuff", "xapi::block_size", "xapi::return_uncommitted_range",
 };
 
 // The count after `name` in the A/B summary line ("A/B: <n> comparisons (rng_seed 2, rng_next15 0, ...)"), or -1.
@@ -85,6 +91,14 @@ std::vector<std::string> ab_replacements() {
     return names;
 }
 
+// The options of a run with --stack-scrub: hash-logged, `run_for` virtual seconds, with the scrubbed runs' time limit.
+RunOptions scrubbed_options(unsigned run_for = kRunForVirtualSeconds) {
+    RunOptions o;
+    o.run_for = run_for;
+    o.timeout_s = kScrubbedBootSeconds;
+    return o;
+}
+
 std::string joined(const std::vector<std::string>& names, const char* separator) {
     std::string out;
     for (const std::string& n : names) out += (out.empty() ? "" : separator) + n;
@@ -102,7 +116,7 @@ std::pair<int, std::string> bisect(const std::string& xbe, const fs::path& refer
                                    const fs::path& log) {
     const fs::path tool = fs::path(JSRF_SOURCE_DIR) / "tools" / "bisect_replacements.py";
     const std::wstring game = quote_path(JSRF_HOST_EXE) + L" --xbe " + quote_path(xbe) +
-                              L" --hidden-window --mute --deterministic --unpaced --run-for " +
+                              L" --hidden-window --mute --deterministic --unpaced --stack-scrub --run-for " +
                               std::to_wstring(kBisectVirtualSeconds) + L" --input-script " +
                               quote_path(script_path("new_game.txt")) + L" --log " + quote_path(log);
     // _wpopen runs the line through cmd.exe, which strips one pair of outer quotes: hence the extra pair.
@@ -130,9 +144,11 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
         return;
     }
     const std::wstring script = L"--input-script " + quote_path(script_path("new_game.txt"));
+    const std::wstring scrubbed = script + L" --stack-scrub";
 
-    // The pristine reference: no replacement at all.
-    const DeterministicRun pristine = deterministic_run(xbe, "jsrf_diff_pristine", script + L" --replacements none");
+    // The pristine reference: no replacement at all, every row's original run through its entry with the scrub.
+    const DeterministicRun pristine =
+        deterministic_run(xbe, "jsrf_diff_pristine", scrubbed + L" --replacements none", scrubbed_options());
     bool ok = check_run(pristine, kModeLine, true);
     CHECK(pristine.log_text.find("game: 0 functions replaced") != std::string::npos);
     std::string err;
@@ -145,8 +161,8 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
 
     // The real replacements (the default set), compared frame by frame with the pristine run: no difference, past
     // frame 4000 (its own hash log counts the frames it compared).
-    const DeterministicRun real =
-        deterministic_run(xbe, "jsrf_diff_real", script + L" --hash-compare " + quote_path(pristine.hashes));
+    const DeterministicRun real = deterministic_run(
+        xbe, "jsrf_diff_real", scrubbed + L" --hash-compare " + quote_path(pristine.hashes), scrubbed_options());
     ok = check_run(real, kModeLine, true) && ok;
     const std::vector<std::string> names = real_replacements();
     const std::string replaced_line =
@@ -170,8 +186,8 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
     const std::wstring ab_names(ab_list.begin(), ab_list.end());
     const DeterministicRun ab_real = deterministic_run(
         xbe, "jsrf_diff_ab_real",
-        script + L" --ab " + ab_names + L" --ab-every " + kAbEvery + L" --hash-compare " + quote_path(pristine.hashes),
-        /*paced=*/false, /*hash_log=*/true, kAbVirtualSeconds);
+        scrubbed + L" --ab " + ab_names + L" --ab-every " + kAbEvery + L" --hash-compare " + quote_path(pristine.hashes),
+        scrubbed_options(kAbVirtualSeconds));
     ok = check_run(ab_real, kModeLine, false) && ok;
     CHECK(ab_real.log_text.find("lockstep: diverged") == std::string::npos);
     ok = ok && ab_real.log_text.find("lockstep: diverged") == std::string::npos;

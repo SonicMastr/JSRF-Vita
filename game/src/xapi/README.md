@@ -17,7 +17,7 @@ The kernel calls (virtual memory, the heap's critical section, the last error) g
 
 ## Checked in the game
 
-Most rows are marked `lockstep_only` (spec M11-D3): they call the kernel or rebuild free lists, so A/B cannot run the original beside them. They are checked by the hash comparison instead: a run with every real replacement matches a pristine run's hash log, both with `--stack-scrub` (spec M11-D8), for 120 virtual seconds of `tests/integration/inputs/new_game.txt` (7,193 frames, 2026-10-06). The four comparable rows were compared on every call in that run: 61,950 comparisons with no difference (`process_heap` 60,602, `return_uncommitted_range` 1,321, `block_size` 27; `extra_stuff` was not called).
+Most rows are marked `lockstep_only` (spec M11-D3): they call the kernel or rebuild free lists, so A/B cannot run the original beside them. They are checked by the hash comparison instead: a run with every real replacement matches a pristine run's hash log, both with `--stack-scrub` (spec M11-D8), for 120 virtual seconds of `tests/integration/inputs/new_game.txt` (7,193 frames, 2026-10-06). The four comparable rows were compared on every call in that run: 61,950 comparisons with no difference (`process_heap` 60,602, `return_uncommitted_range` 1,321, `block_size` 27; `extra_stuff` was not called). `integration_diff`'s A/B pass covers only the first 60 virtual seconds, where `process_heap` alone is called, so it lists the other three in `kNotReached` (`tests/integration/test_diff.cpp`).
 
 ### Paths the game reaches
 

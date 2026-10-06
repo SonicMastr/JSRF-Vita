@@ -11,11 +11,11 @@ JSRF_REPLACE_PLANTED (a deliberately wrong row for the harness's own test). A fu
 name it. Its size is functions.csv's `size` column, in bytes of code, so no disassembler is needed. Every native build
 (x86-64, ARM, the Vita) needs both numbers at 100% (spec M9-D1).
 
-Prints, for example:
-    decomp: 99 of 4,628 game functions (2.14%), 8,840 of 1,008,568 bytes of game code (0.88%)
-      .text    60 of 4,587 functions, 4,608 of 1,004,158 bytes
-      MMATRIX  39 of 41 functions, 4,232 of 4,410 bytes
-      library  0 xdk/crt functions replaced, 0 bytes
+Prints, for example (after M11):
+    decomp: 104 of 4,628 game functions (2.25%), 9,472 of 1,008,568 bytes of game code (0.94%)
+      .text    63 of 4,587 functions, 5,062 of 1,004,158 bytes
+      MMATRIX  41 of 41 functions, 4,410 of 4,410 bytes
+      library  32 xdk/crt functions replaced, 10,364 bytes
 Exits 1 when a row names an address that is not a function of functions.csv, and 2 on a usage error.
 """
 import csv
