@@ -81,7 +81,7 @@ void set_render_state_not_inline(DWORD state, DWORD value) {
 // those above, only matter to the replaced draw code); 22-27 go to SetTextureState_BumpEnv, 28 TexCoordIndex,
 // 29 BorderColor, 30 ColorKeyColor; 31 is ignored.
 void set_texture_stage_state_not_inline(DWORD stage, DWORD t, DWORD value) {
-    if (t < kTssBumpEnvFirst) shadows().write(kTextureStateBase + stage * kTextureStageStride + t * 4, value);
+    if (t < kTssBumpEnvMat00) shadows().write(kTextureStateBase + stage * kTextureStageStride + t * 4, value);
     else if (t < kTssTexCoordIndex) D3DDevice_SetTextureState_BumpEnv(stage, t, value);
     else if (t == kTssTexCoordIndex) D3DDevice_SetTextureState_TexCoordIndex(stage, value);
     else if (t == kTssBorderColor) D3DDevice_SetTextureState_BorderColor(stage, value);

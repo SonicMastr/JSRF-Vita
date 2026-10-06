@@ -39,7 +39,6 @@ cbuffer CombinerUniforms : register(b2, space3) {
 #define COMBINER_UNIQUE_C0 2u
 #define COMBINER_UNIQUE_C1 4u
 #define COMBINER_SPECULAR 8u
-#define COMBINER_FOG 16u
 
 // PS_TEXTUREMODES values the path implements (spec M5 §1 criterion 1); any other reads as NONE.
 #define MODE_NONE 0u
@@ -171,7 +170,8 @@ float alpha_input(Registers r, uint byte, uint stage) {
     return map_input(float3(picked, picked, picked), byte & 0xE0u).x;
 }
 
-// R0.a's mux selector: its top bit, or its bit 0 as an 8-bit value.
+// R0.a's mux selector: its top bit, or its bit 0 as an 8-bit value, rounded to the nearest byte (xemu truncates; spec
+// M5 §2.2).
 bool mux_selects_cd(Registers r) {
     bool msb = (final_words.w & COMBINER_MUX_MSB) != 0u;
     uint byte = (uint)round(saturate(r.r0.a) * 255.0);
@@ -266,7 +266,7 @@ float4 final_combiner(Registers r) {
 float4 fixed_function_final(Registers r) {
     float4 value = r.r0;
     if ((final_words.w & COMBINER_SPECULAR) != 0u) value.rgb += r.v1.rgb;
-    return value;   // fog is never enabled (spec M5 §1), so COMBINER_FOG has nothing to blend
+    return value;   // fog is not drawn (spec M5-D4); xd3d8 warns once when FOGENABLE is set under a pixel shader
 }
 
 // xemu's sign3: a byte as a two's-complement value over 127.

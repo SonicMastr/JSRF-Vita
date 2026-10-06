@@ -56,11 +56,11 @@
 | M5-D1 | **One uber pixel program for combiners, driven by uniforms.** rhi's pixel program gains a combiner path. It reads the shader's configuration from a uniform block: per stage the four RGB and alpha input bytes, the output words and the constants; the final combiner words; the texture modes. It interprets that configuration with loops and switches. There is no per-shader compilation. | The shader stays precompiled (umbrella D7, SDL GPU takes DXBC only), so there is no run-time HLSL compiler. The game has only 11 programs, and at 640×480 an interpreting loop of at most 8 stages costs little. A later per-shader translator (GXM) can be checked against the same CPU reference. |
 | M5-D2 | **The register-combiner semantics are xemu's** (`hw/xbox/nv2a/pgraph/glsl/psh.c`), cross-checked against the XDK's `PS_*` encodings; the exact rules are in §2.1. | This is the emulator that runs the most Xbox software. No NV2A documentation is public, and the XDK headers give only the encodings. |
 | M5-D3 | **The combiner configuration comes from `D3D_g_RenderState[0..56]`, not from the shader record.** `SetPixelShader` (0x00199BE0) copies the definition's first 0x39 dwords there, and `SetPixelShaderConstant` updates the constants in those slots (xd3d8 already mirrors both: `shaders.cpp`). The texture modes are `PSTEXTUREMODES` (render state 117), and the BUMPENVMAT values are texture-stage states 22–25. | The draw snapshot reads the render-state slots for everything else (facts §11), and this is where a constant change lands. |
-| M5-D4 | **A definition whose final-combiner inputs are both zero uses the fixed-function final combiner.** That is `R0.rgb + V1.rgb` when `SPECULARENABLE` is set, and R0.rgb otherwise, blended toward `FOGCOLOR` by the fog factor when `FOGENABLE` is set; alpha is R0.a. | `SetPixelShader` writes the final-combiner registers only when they are non-zero (0x00199BE0: method 0x288 is pushed only when device+0x374 ≠ 0). The hardware then keeps what the fixed-function setup last wrote. All 11 of the game's definitions rely on this. |
-| M5-D5 | **Four texture stages and four 4-component coordinate sets end to end.** rhi's `TextureBinding textures[4]`, `AttribSlot::Tex2/Tex3`, the interpolants `uv0..uv3 : float4`; xd3d8's `ClipVertex` carries oT0–oT3 whole (projective w included); fixed-function vertices pass UV sets 0–3 through. The fixed-function stage path keeps its two stages (M3b). | PROJECT2D divides by w, and the combiner programs read T2 and T3. |
+| M5-D4 | **A definition whose final-combiner inputs are both zero uses the fixed-function final combiner.** That is `R0.rgb + V1.rgb` when `SPECULARENABLE` is set, and R0.rgb otherwise; alpha is R0.a. **Fog is not drawn** (out of scope, §1): xd3d8 warns once when `FOGENABLE` is set under a pixel shader, and the FOG register reads `FOGCOLOR` with alpha (the fog factor) 1, in the reference and on the GPU alike (final review M1). | `SetPixelShader` writes the final-combiner registers only when they are non-zero (0x00199BE0: method 0x288 is pushed only when device+0x374 ≠ 0). The hardware then keeps what the fixed-function setup last wrote. All 11 of the game's definitions rely on this. |
+| M5-D5 | **Four texture stages and four 4-component coordinate sets end to end.** rhi's `TextureBinding textures[4]`, `AttribSlot::Tex2/Tex3`, the interpolants `uv0..uv3 : float4`; xd3d8's `ClipVertex` carries oT0–oT3 whole (projective w included). For fixed-function vertices under a pixel shader, stages 0 and 1 keep their TEXCOORDINDEX, texgen and texture matrix whenever their texture mode is not NONE (final review I2), and stages 2 and 3 read UV sets 2 and 3 untransformed: a TEXCOORDINDEX or texture matrix asking otherwise is warned about once (the game's pixel shaders draw with vertex programs, so it has not been seen). The fixed-function stage path keeps its two stages (M3b). | PROJECT2D divides by w, and the combiner programs read T2 and T3. |
 | M5-D6 | **Golden frames are stored as hashes only.** A 64-bit dHash per probe frame (luminance downscaled to 9×8, a bit per horizontal neighbour comparison) is compared within a Hamming distance of 6, which tolerates driver rounding and catches a changed shading or a missing outline. No image, thumbnail or pixel statistic is committed. | Probe images show game art (AGENTS rule 3). A dHash cannot be turned back into the picture, yet it changes when the shading or the geometry does. |
 | M5-D7 | **The reference interpreter lives in `libs/xshader`**, next to the vertex-program interpreter. It is pure C++17 with no dependencies, and it is tested on both presets. | The umbrella §10 row asks for a CPU reference for vertex programs *and* combiners; one place for NV2A shader semantics. |
-| M5-D8 | **The frame queue never drops a probed frame.** The host gives the `--probe-frames` list to `FrameQueue::keep`. When the queue is full it drops the oldest frame that is not listed, and when every pending frame is listed it holds one more than its capacity. The game never waits. The probe line carries the dHash: `probe frame <n>: ..., <k> colours, dhash <16 hex digits>`. | An unpaced run produces frames faster than the render thread at times, and a dropped probe frame was probed at the next executed one (M3b), so its golden hash would change from run to run. Keeping the few listed frames costs nothing else, and the M3b title-path test can now require the exact frame. Logging the hash lets the test read only the log, with no image on disk. |
+| M5-D8 | **The frame queue never drops a probed frame.** The host gives the `--probe-frames` list to `FrameQueue::keep`. When the queue is full it drops the oldest frame that is not listed, so it may exceed its capacity by the number of listed frames pending. The game never waits. The probe line carries the dHash: `probe frame <n>: ..., <k> colours, dhash <16 hex digits>`. | An unpaced run produces frames faster than the render thread at times, and a dropped probe frame was probed at the next executed one (M3b), so its golden hash would change from run to run. Keeping the few listed frames costs nothing else, and the M3b title-path test can now require the exact frame. Logging the hash lets the test read only the log, with no image on disk. |
 
 ### 2.1 Combiner semantics (M5-D2)
 - **Input byte:** register in bits 0–3, channel in bit 4 (RGB/blue = 0, alpha = 1), mapping in bits 5–7.
@@ -78,7 +78,18 @@
   - R0 and R1 start at 0, except R0.a, which starts at T0.a when stage 0's texture mode is not NONE and at 1 otherwise.
   - A NONE texture stage reads (0,0,0,1).
 - **Final combiner:** rgb = D + lerp(C, B, A), a = G, with E·F and V1+R0 (complement and clamp flags) as extra inputs.
-- **BUMPENVMAP:** offsets stage n's coordinates by the 2×2 BUMPENVMAT of stage n times the input texture's (b, g), read as signed bytes.
+- **BUMPENVMAP:** offsets stage n's coordinates by the 2×2 BUMPENVMAT of stage n times the input texture's (b, g), read as signed bytes: du = M00·s + M10·t, dv = M01·s + M11·t. The input texture is stage 0 for stage 1, and PSInputTexture's field (word 56, bits 16–19 and 20–23) for stages 2 and 3. **Texture-stage state slots 24 and 25 are BUMPENVMAT11 and BUMPENVMAT10**, in that order (facts note §7 table; `SetTextureState_BumpEnv` 0x0018F180 pushes the slots in slot order): xd3d8 reads slots 22, 23, 25, 24 into (M00, M01, M10, M11) (final review I1).
+- **Texture modes:** NONE reads (0,0,0,1); PROJECT2D samples at (u/w, v/w), w = 0 counting as 1; PASSTHRU reads the coordinates, saturated; BUMPENVMAP as above. `xshader::combiner::stage_values` implements these rules, and the GPU test checks them against it.
+- **Invalid registers:** an input naming the reserved registers 6 or 7 reads 0, and a stage output writing C0, C1, FOG, V1R0_SUM or EF_PROD is dropped; `CreatePixelShader` warns once when a definition has either (`xshader::combiner::invalid_register`). None of the game's 11 programs does.
+
+### 2.2 Where this emulation decides beyond xemu
+
+- **The LSB mux rounds R0.a·255 to the nearest byte**; xemu truncates, which would turn an exact 2/255 into 1.
+- **A sampling stage with no texture bound** reads the backend's opaque white texel.
+- **PASSTHRU is saturated** to [0, 1], as a colour register holds it.
+- **PROJECT3D is sampled as 2D:** the game binds no 3D texture.
+- **BUMPENVMAP's coordinates are not divided by w,** and its derivatives are those of its base coordinates; BUMPENVMAP on stage 0, which has no input stage, samples as PROJECT2D.
+- **Modes not emulated** (CUBEMAP, CLIPPLANE, BUMPENVMAP_LUM, the dot-product modes) read as NONE, with a `warn_once` in xd3d8.
 
 ## 3. Verification
 
@@ -87,12 +98,17 @@
   - shared and unique constants;
   - the final combiner (lerp, E·F, V1+R0, its flags) and the fixed-function default;
   - R0.a initialisation;
-  - PROJECT2D, NONE and PASSTHRU texels;
+  - the texture modes through `stage_values`: NONE, PASSTHRU, PROJECT2D's divide (w = 0 too), BUMPENVMAP with a non-symmetric matrix from stage 0, 1 and the PSInputTexture choice;
   - BUMPENVMAP offsets;
+  - invalid registers;
   - two of the game's program structures worked by hand (a 4-texture cel-shading chain, and the dot-product program).
-- **GPU (`tests/rhi/test_sdlgpu.cpp`, "the combiner path draws what xshader::combiner computes"):** for each of a set of combiner configurations, draw a full-screen quad whose textures are 1×1 colours and whose vertex colours are fixed. Read the frame back and compare it with `xshader::combiner` within 2/255.
+- **GPU (`tests/rhi/test_sdlgpu.cpp`):** draw a full-screen triangle with fixed vertex colours, read the frame back and compare it with `xshader::combiner` within 2/255.
+  - "the combiner path draws what xshader::combiner computes": combiner configurations over 1×1 textures;
+  - "the combiner path's texture modes, mux and alpha halves": NONE, PASSTHRU, PROJECT2D with w = 2, BUMPENVMAP on stage 1 and on stage 3 through PSInputTexture, the LSB and MSB mux, and an alpha half routed into RGB by the final combiner, over 1×1, 2×1 and 2×2 textures with point sampling, the expected value from `stage_values` and `run`.
 - **xd3d8 (`tests/xd3d8/…`):**
-  - the combiner configuration is built from render states 0–56, 117 and the stage states;
+  - the combiner configuration is built from render states 0–56, 117 and the stage states, BUMPENVMAT10 and 11 from slots 25 and 24;
+  - fixed-function vertices under a pixel shader keep stages 0–1's coordinate source and matrix; stages 2–3 warn when told otherwise;
+  - an invalid register is warned about at CreatePixelShader;
   - SetPixelShaderConstant reaches the configuration;
   - the four texture bindings, the four coordinate sets, and format 0x7.
 - **Probe and queue (`tests/rhi/test_probe.cpp`, `tests/rhi/test_frame_queue.cpp`):** the dHash's grid, bit order and luminance weights; a listed frame is never dropped (M5-D8).

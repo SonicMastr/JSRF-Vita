@@ -33,6 +33,7 @@
 #include <xkrnl/functions.h>
 #include <xkrnl/log.h>
 
+#include <xshader/combiner.h>
 #include <xshader/xshader.h>
 
 #include <cstring>
@@ -222,6 +223,12 @@ HRESULT XBOXAPI D3DDevice_CreatePixelShader(const void* pPSDef, DWORD* pHandle) 
     auto* rec = detail::new_in_pool<detail::PixelShaderRecord>();
     if (!rec) return kOutOfMemory;
     std::memcpy(rec->definition, pPSDef, sizeof rec->definition);
+    // A register the combiners cannot honour is drawn as the reference reads it (spec M5 §2.2), and said once.
+    uint32_t words[57];
+    std::memcpy(words, rec->definition, sizeof words);
+    if (const uint32_t reg = xshader::combiner::invalid_register(xshader::combiner::from_definition_words(words, 0)))
+        xkrnl::warn_once("pixel shader register", reg, "a reserved input or a write to a read-only register; reads 0, "
+                         "or the write is dropped");
     const DWORD handle = detail::guest_address(rec);   // pixel-shader handles are the plain address (notes §D)
     detail::g_pixel_handles.insert(handle);
     *pHandle = handle;

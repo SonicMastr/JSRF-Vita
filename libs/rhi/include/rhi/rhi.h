@@ -206,8 +206,8 @@ void last_color_clear(const FrameList& frame, float rgba[4]);
 // A bounded hand-off from one producer (the game's D3D thread) to one consumer (the render thread). Pushing never
 // blocks the game: when the queue is full the oldest pending frame is dropped, because the newest frame is the one
 // worth showing (spec M3a §4.3, Swap); the dropped frame's texture commands move into the frame after it (plan ruling
-// R4). Frames listed with keep() are never dropped (spec M5-D8): the oldest frame not listed goes instead, and when
-// every pending frame is listed the queue holds one more than its capacity. Thread-safe.
+// R4). Frames listed with keep() are never dropped (spec M5-D8): the oldest frame not listed goes instead, so the
+// queue may exceed its capacity by the number of listed frames pending. Thread-safe.
 class FrameQueue {
 public:
     explicit FrameQueue(size_t capacity = 2);

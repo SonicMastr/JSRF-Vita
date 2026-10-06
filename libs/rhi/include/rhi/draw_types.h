@@ -165,16 +165,16 @@ struct CombinerUniforms {
     float final_c0[4] = {};
     float final_c1[4] = {};
     float fog_color[4] = {};
-    float bump[4][4] = {};           // stage n's BUMPENVMAT00, 01, 10, 11
+    float bump[4][4] = {};           // stage n's BUMPENVMAT00, 01, 10, 11 (xd3d8 reads slots 22, 23, 25, 24)
     uint32_t final_abcd = 0;
     uint32_t final_efg = 0;
     uint32_t stage_count = 0;
-    uint32_t flags = 0;              // CombinerFlag bits
+    uint32_t flags = 0;              // CombinerFlag bits 0-3; bits 16-23 hold PSInputTexture's stage 2 and 3 inputs
     uint32_t texture_modes[4] = {};  // per stage, the PS_TEXTUREMODES value
 };
 static_assert(sizeof(CombinerUniforms) == 33 * 16, "33 float4 registers, the size of the HLSL cbuffer");
 enum CombinerFlag : uint32_t {
-    kCombinerMuxMsb = 1, kCombinerUniqueC0 = 2, kCombinerUniqueC1 = 4, kCombinerSpecular = 8, kCombinerFog = 16,
+    kCombinerMuxMsb = 1, kCombinerUniqueC0 = 2, kCombinerUniqueC1 = 4, kCombinerSpecular = 8,
 };
 
 // Where a draw lands, in pixels of the 640x480 back buffer, and its depth range.

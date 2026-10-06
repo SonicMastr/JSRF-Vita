@@ -297,11 +297,35 @@ bool pixel_key(const Device& d, rhi::ProgramKey& key) {
     return true;
 }
 
-rhi::CombinerUniforms combiner_uniforms(const Device&) {
+// A float stage state, stored as its bits.
+float stage_float(DWORD stage, DWORD state) {
+    const DWORD bits = stage_state(stage, state);
+    float value;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+xshader::combiner::Config combiner_config(const Device&) {
     uint32_t words[57];
     for (DWORD i = 0; i < 57; ++i) words[i] = render_state(i);
-    const xshader::combiner::Config c =
-        xshader::combiner::from_definition_words(words, render_state(kRsPsTextureModes));
+    xshader::combiner::Config c = xshader::combiner::from_definition_words(words, render_state(kRsPsTextureModes));
+    for (DWORD stage = 0; stage < 4; ++stage) {
+        // Config::bump is (M00, M01, M10, M11); the slots hold them as 00, 01, 11, 10 (render_states.h).
+        c.bump[stage][0] = stage_float(stage, kTssBumpEnvMat00);
+        c.bump[stage][1] = stage_float(stage, kTssBumpEnvMat01);
+        c.bump[stage][2] = stage_float(stage, kTssBumpEnvMat10);
+        c.bump[stage][3] = stage_float(stage, kTssBumpEnvMat11);
+    }
+    c.specular_enable = render_state(kRsSpecularEnable) != 0;
+    c.fog_color = xshader::combiner::from_d3dcolor(render_state(kRsFogColor));
+    if (render_state(kRsFogEnable) != 0)
+        xkrnl::warn_once("render state FOGENABLE", render_state(kRsFogEnable),
+                         "fog under a pixel shader is not drawn (spec M5-D4)");
+    return c;
+}
+
+rhi::CombinerUniforms combiner_uniforms(const Device& d) {
+    const xshader::combiner::Config c = combiner_config(d);
     const auto put = [](float out[4], const xshader::combiner::Vec4& v) {
         out[0] = v.r;
         out[1] = v.g;
@@ -319,21 +343,16 @@ rhi::CombinerUniforms combiner_uniforms(const Device&) {
     }
     put(u.final_c0, c.final_c0);
     put(u.final_c1, c.final_c1);
-    put(u.fog_color, xshader::combiner::from_d3dcolor(render_state(kRsFogColor)));
+    put(u.fog_color, c.fog_color);
     u.final_abcd = c.final_abcd;
     u.final_efg = c.final_efg;
     u.stage_count = c.stage_count;
     u.flags = (c.mux_msb ? rhi::kCombinerMuxMsb : 0u) | (c.unique_c0 ? rhi::kCombinerUniqueC0 : 0u) |
-              (c.unique_c1 ? rhi::kCombinerUniqueC1 : 0u) |
-              (render_state(kRsSpecularEnable) != 0 ? rhi::kCombinerSpecular : 0u) |
-              (render_state(kRsFogEnable) != 0 ? rhi::kCombinerFog : 0u) |
-              (words[56] & 0x00FF0000u);   // PSInputTexture: stage 2's input in bits 16-19, stage 3's in 20-23
+              (c.unique_c1 ? rhi::kCombinerUniqueC1 : 0u) | (c.specular_enable ? rhi::kCombinerSpecular : 0u) |
+              (c.input_texture & 0x00FF0000u);   // PSInputTexture: stage 2's input in bits 16-19, stage 3's in 20-23
     for (int stage = 0; stage < 4; ++stage) {
         u.texture_modes[stage] = xshader::combiner::texture_mode(c.texture_modes, stage);
-        for (int k = 0; k < 4; ++k) {
-            const DWORD bits = stage_state(DWORD(stage), kTssBumpEnvFirst + DWORD(k));
-            std::memcpy(&u.bump[stage][k], &bits, sizeof bits);   // BUMPENVMAT00, 01, 10, 11
-        }
+        for (int k = 0; k < 4; ++k) u.bump[stage][k] = c.bump[stage][k];
     }
     return u;
 }
@@ -342,13 +361,6 @@ rhi::PixelUniforms pixel_uniforms(const Device&) {
     rhi::PixelUniforms u;
     u.alpha_ref = float(render_state(kRsAlphaRef) & 0xFF) / 255.0f;
     return u;
-}
-
-bool stage_uses_texture(const rhi::StageKey& s) {
-    // Asks rhi, whose program_reads_texture is what rhi::validate and the backends use, by keying the stage as stage 0.
-    rhi::ProgramKey key;
-    key.stages[0] = s;
-    return rhi::program_reads_texture(key, 0);
 }
 
 rhi::Sampler sampler(const Device&, int stage) {

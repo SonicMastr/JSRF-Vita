@@ -247,3 +247,43 @@ TEST_CASE("a fixed-function DrawVertices carries the vertex state") {
     check_row(call.vertex_uniforms.world_view_proj, 3, 1, 2, 3, 1);   // identity VIEW and PROJECTION
     check_row(call.vertex_uniforms.world_view, 3, 1, 2, 3, 1);        // the normal matrix, new in this task
 }
+
+// Spec M5-D5: under a pixel shader pixel_key leaves every fixed-function stage Disable, yet the combiners still read
+// stages 0 and 1 by their texture modes, so their coordinates follow TEXCOORDINDEX, texgen and the texture matrix.
+TEST_CASE("under a pixel shader, a stage whose texture mode is not NONE keeps its coordinate source and matrix") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device();
+    baseline();
+    rhi::ProgramKey key;
+    key.combiners = true;                         // stages 0 and 1 stay Disable, as pixel_key leaves them
+    set_render_state(117, 0x01 | (0x01 << 5));   // PSTEXTUREMODES: PROJECT2D on stages 0 and 1, NONE on 2 and 3
+    set_stage_state(0, kTextureTransformFlags, 2);   // COUNT2 on stage 0
+    rhi::VertexUniforms u{};
+    detail::fixed_function_program(detail::device(), kFvfXyzTex2, key, u);
+    CHECK(key.tex_source[0] == rhi::TexSource::UV0);
+    CHECK(key.tex_source[1] == rhi::TexSource::UV1);   // TEXCOORDINDEX 1 (the default), not UV set 0
+    CHECK(key.tex_matrix[0]);
+    CHECK_FALSE(key.tex_matrix[1]);
+    // Stage 1 in mode NONE reads no coordinates: its UV set 1, which this FVF lacks, is not warned about.
+    set_render_state(117, 0x01);
+    detail::fixed_function_program(detail::device(), kFvfXyzDiffuseSpecTex1, key, u);
+    CHECK(key.tex_source[1] == rhi::TexSource::UV0);
+    CHECK(count_log_lines_starting_with("fixed-function texgen") == 0);
+}
+
+TEST_CASE("under a pixel shader, stages 2 and 3 read UV sets 2 and 3 as they are, and say so when told otherwise") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device();
+    baseline();
+    rhi::ProgramKey key;
+    key.combiners = true;
+    set_render_state(117, 0x01 << 10);   // PROJECT2D on stage 2 only
+    rhi::VertexUniforms u{};
+    detail::fixed_function_program(detail::device(), kFvfXyzTex2, key, u);   // TEXCOORDINDEX 2: its own set
+    CHECK(count_log_lines_starting_with("pixel-shader stage coordinates") == 0);
+    D3DDevice_SetTextureState_TexCoordIndex(2, 0);   // stage 2 asks for UV set 0, which the vertex program ignores
+    detail::fixed_function_program(detail::device(), kFvfXyzTex2, key, u);
+    CHECK(count_log_lines_starting_with("pixel-shader stage coordinates") == 1);
+}

@@ -1,8 +1,10 @@
 // rhi's fixed vertex program (spec M3b §4.4, M3b-D3). One program serves every draw: the ProgramKey arrives as the
 // small integer block VertexKey and the program branches on it. The branches depend only on uniforms, so every vertex
 // of a draw takes the same path.
-//   FixedFunction:  position x WORLD·VIEW·PROJECTION; per stage, UVs from UV set 0 or 1 or from camera-space-normal
-//                   texgen, optionally x the stage's texture matrix; D3D lighting with one directional light.
+//   FixedFunction:  position x WORLD·VIEW·PROJECTION; for stages 0 and 1, UVs from UV set 0 or 1 or from
+//                   camera-space-normal texgen, optionally x the stage's texture matrix; stages 2 and 3 (read only by
+//                   the combiner path) take UV sets 2 and 3 as they are (spec M5-D5); D3D lighting with one
+//                   directional light.
 //   PreTransformed: clip-space position, colours and UVs pass through. These are XYZRHW vertices and the
 //                   interpreter's output, both already in clip space (plan rulings R5, R7).
 #include "fixed_common.hlsli"

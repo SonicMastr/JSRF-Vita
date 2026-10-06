@@ -197,8 +197,8 @@ Rendering rules (M3b; spec `docs/superpowers/specs/2026-10-03-m3b-first-pixels-d
 
 Shader rules (M5; spec `docs/superpowers/specs/2026-10-05-m5-shaders-design.md`):
 - Pixel shaders are register combiners interpreted by one GPU program from a uniform block (M5-D1). Never compile HLSL per game shader at run time.
-- Every combiner rule (input and output mappings, dot products, mux, sum, clamps, R0.a's start, the final combiner, the fixed-function default when the definition's final combiner is zero) is written once in the spec's table (§2.1) and implemented twice: in `xshader::combiner`, the CPU reference, and in `fixed.ps.hlsl`. A change goes into the reference and its unit tests first, then into the shader, and the GPU test in `tests/rhi/test_sdlgpu.cpp` keeps the two within 2/255.
-- The combiner configuration is read from `D3D_g_RenderState[0..56]`, PSTEXTUREMODES (117) and the stage states, never from the shader record (M5-D3): `SetPixelShaderConstant` updates those slots.
+- Every combiner rule (input and output mappings, dot products, mux, sum, clamps, R0.a's start, the final combiner, the fixed-function default when the definition's final combiner is zero, the texture modes and BUMPENVMAP) is written once in the spec (§2.1, with the deviations from xemu in §2.2) and implemented twice: in `xshader::combiner`, the CPU reference, and in `fixed.ps.hlsl`. A change goes into the reference and its unit tests first, then into the shader, and the GPU test in `tests/rhi/test_sdlgpu.cpp` keeps the two within 2/255.
+- The combiner configuration is read from `D3D_g_RenderState[0..56]`, PSTEXTUREMODES (117) and the stage states, never from the shader record (M5-D3): `SetPixelShaderConstant` updates those slots. Texture-stage slots 24 and 25 are BUMPENVMAT11 and BUMPENVMAT10, in that order.
 - `tests/golden/render_hashes.txt` holds dHashes only, never an image (M5-D6). A renderer change that is meant to alter a golden frame re-baselines it on purpose, from the hash `integration_render` prints, and says so in the commit.
 - The frame queue never drops a frame listed in `--probe-frames` (M5-D8); a test may rely on a probe being exactly its frame.
 

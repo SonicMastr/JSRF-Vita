@@ -3,6 +3,7 @@
 // rhi's GPU pixel program implements the same rules (libs/rhi/src/sdlgpu/shaders/fixed.ps.hlsl) and is tested against
 // this one. The exact rules, with their sources, are in spec M5 §2.1; the comments below cite them by name.
 #include <cstdint>
+#include <functional>
 
 namespace xshader::combiner {
 
@@ -42,27 +43,48 @@ struct Config {
     uint32_t final_efg = 0;            // PSFinalCombinerInputsEFG; its low byte holds the final-combiner flags
     Vec4 final_c0, final_c1;
     uint32_t texture_modes = 0;        // PSTEXTUREMODES (render state 117)
+    uint32_t input_texture = 0;        // PSInputTexture (word 56): stage 2's input in bits 16-19, stage 3's in 20-23
+    // Stage n's BUMPENVMAT00, 01, 10, 11 in that order; xd3d8 reads them from stage-state slots 22, 23, 25, 24.
+    float bump[4][4] = {};
     // Spec M5-D4: what the final combiner does when final_abcd and final_efg are both zero.
     bool specular_enable = false;      // SPECULARENABLE (render state 93): add V1
-    bool fog_enable = false;           // FOGENABLE (render state 82): blend toward fog_color by the fog factor
-    Vec4 fog_color;                    // FOGCOLOR (render state 119)
+    Vec4 fog_color;                    // FOGCOLOR (render state 119): the FOG register's colour; its alpha reads 1
 };
 
 // The 57 render-state dwords (D3DPIXELSHADERDEF's first 0x39 dwords: spec M5-D3) and PSTEXTUREMODES into a Config.
-// specular_enable, fog_enable and fog_color stay at their defaults; the caller sets them.
+// bump, specular_enable and fog_color stay at their defaults; the caller sets them.
 Config from_definition_words(const uint32_t words[57], uint32_t texture_modes);
 
-// One pixel's inputs: the four texture stages' results (already sampled per their texture modes), the two vertex
-// colours, and the fog factor (1 = no fog).
+// One pixel's inputs: the four texture stages' values (as stage_values gives them) and the two vertex colours.
 struct Inputs {
     Vec4 t[4];
     Vec4 v0, v1;
-    float fog = 1.0f;
 };
+
+// The first register a config uses that this emulation (and the hardware) cannot honour: an input naming the reserved
+// registers 6 or 7, which read as 0, or a stage output writing C0, C1, FOG, V1R0_SUM or EF_PROD, which are read-only
+// (the write is dropped). Only the stages that run and, when present, the final combiner are checked. 0 when there is
+// none; the game's 11 programs have none (spec M5 §1 census).
+uint32_t invalid_register(const Config& config);
 
 // Runs the general combiners and the final combiner (or the fixed-function default, M5-D4). The result is clamped to
 // [0, 1], as the colour buffer stores it.
 Vec4 run(const Config& config, const Inputs& inputs);
+
+// ---- Texture stages (spec M5 §2.1 "Texture modes"; rhi's run_combiners does the same) ----
+
+// Samples stage n's texture at (u, v), with the stage's own filter and address modes.
+using Sampler = std::function<Vec4(int stage, float u, float v)>;
+
+// The four stage values a pixel's combiners read (Inputs::t), from each stage's interpolated coordinates `uv`
+// (oT0-oT3, w included) and the config's texture modes, PSInputTexture and bump matrices:
+// - NONE, and every mode this emulation does not implement (CUBEMAP, CLIPPLANE, the dot-product modes): (0,0,0,1);
+// - PROJECT2D and PROJECT3D: the texel at (u/w, v/w), w = 0 counting as 1 (PROJECT3D is sampled in 2D: spec §2.2);
+// - PASSTHRU: the coordinates themselves, saturated;
+// - BUMPENVMAP on stage 1, 2 or 3: the texel at (u, v) plus bump_offset(the input stage's value, the stage's matrix),
+//   not divided by w. The input stage is stage 0 for stage 1, and PSInputTexture's field for stages 2 and 3. Stage 0
+//   has no input stage, so BUMPENVMAP there samples as PROJECT2D.
+void stage_values(const Config& config, const float uv[4][4], const Sampler& sample, Vec4 t[4]);
 
 // BUMPENVMAP (spec M5 §2.1): the offset added to stage n's coordinates. `previous` is the input stage's texel; its
 // blue and green bytes are read as signed (-1..1, xemu's sign3), and `matrix` is BUMPENVMAT00, 01, 10, 11.

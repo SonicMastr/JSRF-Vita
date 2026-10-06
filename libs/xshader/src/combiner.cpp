@@ -10,7 +10,8 @@ namespace {
 
 // D3DPIXELSHADERDEF's first 0x39 dwords, which SetPixelShader (0x00199BE0) copies to D3D_g_RenderState[0..56].
 constexpr int kAlphaInputs = 0, kFinalAbcd = 8, kFinalEfg = 9, kConstant0 = 10, kConstant1 = 18, kAlphaOutputs = 26,
-              kRgbInputs = 34, kFinalConstant0 = 43, kFinalConstant1 = 44, kRgbOutputs = 45, kCombinerCount = 53;
+              kRgbInputs = 34, kFinalConstant0 = 43, kFinalConstant1 = 44, kRgbOutputs = 45, kCombinerCount = 53,
+              kInputTexture = 56;
 
 // PSCombinerCount's flags byte (bits 8 and up; XDK PS_COMBINERCOUNT_*).
 constexpr uint32_t kMuxMsb = 0x001, kUniqueC0 = 0x010, kUniqueC1 = 0x100;
@@ -68,7 +69,6 @@ struct Registers {
     Vec4 t[4];
     Vec4 v0, v1;
     const Config* config = nullptr;
-    const Inputs* inputs = nullptr;
     int stage = 0;   // 0-7, or 8 for the final combiner (which reads final_c0/final_c1)
     // Final combiner only: E*F and V1+R0.
     Float3 ef;
@@ -77,7 +77,6 @@ struct Registers {
 
 Vec4 read(const Registers& regs, uint32_t reg) {
     const Config& c = *regs.config;
-    const Inputs& in = *regs.inputs;
     switch (reg) {
         case kC0:
             if (regs.stage == 8) return c.final_c0;
@@ -86,8 +85,9 @@ Vec4 read(const Registers& regs, uint32_t reg) {
             if (regs.stage == 8) return c.final_c1;
             return c.unique_c1 ? c.c1[regs.stage] : c.c1[0];
         case kFog: {
+            // Fog is not drawn (spec M5-D4), so the fog factor in FOG.a reads 1, as on the GPU.
             Vec4 fog = c.fog_color;
-            fog.a = saturate(in.fog);
+            fog.a = 1.0f;
             return fog;
         }
         case kV0: return regs.v0;
@@ -211,9 +211,9 @@ void run_alpha_half(const Registers& regs, uint32_t inputs, uint32_t outputs, Pe
     out[n++] = {(outputs >> 8) & 0x0F, false, {clamp1(map_output(muxsum, mapping)), 0, 0}, false};
 }
 
-// The RGB results are applied in the order CD, AB, sum (psh.c writes ab, cd then mux_sum; the destinations of one
-// half are distinct in every valid program, so the order matters only for blue-to-alpha, which psh.c applies with
-// its own register's write).
+// The RGB results are applied in the order AB, CD, sum, as psh.c writes them (ab, cd, then mux_sum). The destinations
+// of one half are distinct in every valid program, so the order matters only for blue-to-alpha, which psh.c applies
+// with its own register's write.
 void run_stage(Registers& regs, int stage) {
     const Config& c = *regs.config;
     regs.stage = stage;
@@ -247,24 +247,42 @@ Vec4 final_combiner(Registers& regs) {
     return Vec4{d.x + cc.x + (b.x - cc.x) * a.x, d.y + cc.y + (b.y - cc.y) * a.y, d.z + cc.z + (b.z - cc.z) * a.z, g};
 }
 
-// Spec M5-D4: the fixed-function final combiner the hardware keeps when a definition leaves its own at zero.
+// Spec M5-D4: the fixed-function final combiner the hardware keeps when a definition leaves its own at zero. Fog is
+// not drawn (M5-D4), so it is R0, plus V1 when SPECULARENABLE is set.
 Vec4 fixed_function_final(const Registers& regs) {
-    const Config& c = *regs.config;
-    const Inputs& in = *regs.inputs;
     Vec4 out = regs.r0;
-    if (c.specular_enable) {
+    if (regs.config->specular_enable) {
         out.r += regs.v1.r;
         out.g += regs.v1.g;
         out.b += regs.v1.b;
     }
-    if (c.fog_enable) {
-        // D3D fog: the fog factor is how much of the colour remains.
-        const float f = saturate(in.fog);
-        out.r = saturate(out.r) * f + c.fog_color.r * (1 - f);
-        out.g = saturate(out.g) * f + c.fog_color.g * (1 - f);
-        out.b = saturate(out.b) * f + c.fog_color.b * (1 - f);
-    }
     return out;
+}
+
+// PROJECT2D's coordinates: (u/w, v/w), w = 0 counting as 1 (rhi's projected()).
+void projected(const float uv[4], float& u, float& v) {
+    const float w = uv[3] == 0.0f ? 1.0f : uv[3];
+    u = uv[0] / w;
+    v = uv[1] / w;
+}
+
+// One stage's value (stage_values in combiner.h). `previous` is the value of its BUMPENVMAP input stage; null for
+// stage 0, which has none.
+Vec4 stage_value(const Config& c, int stage, const float uv[4], const Vec4* previous, const Sampler& sample) {
+    const uint32_t mode = texture_mode(c.texture_modes, stage);
+    if (mode == kModePassThru) return Vec4{saturate(uv[0]), saturate(uv[1]), saturate(uv[2]), saturate(uv[3])};
+    float u = 0, v = 0;
+    if (mode == kModeBumpEnvMap && previous) {
+        float du = 0, dv = 0;
+        bump_offset(*previous, c.bump[stage], du, dv);
+        u = uv[0] + du;
+        v = uv[1] + dv;
+    } else if (mode == kModeProject2D || mode == kModeProject3D || mode == kModeBumpEnvMap) {
+        projected(uv, u, v);
+    } else {
+        return Vec4{0.0f, 0.0f, 0.0f, 1.0f};   // NONE, and the modes not emulated
+    }
+    return sample(stage, u, v);
 }
 
 }  // namespace
@@ -299,13 +317,46 @@ Config from_definition_words(const uint32_t words[57], uint32_t texture_modes) {
     c.final_c0 = from_d3dcolor(words[kFinalConstant0]);
     c.final_c1 = from_d3dcolor(words[kFinalConstant1]);
     c.texture_modes = texture_modes;
+    c.input_texture = words[kInputTexture];
     return c;
+}
+
+uint32_t invalid_register(const Config& config) {
+    const auto reserved = [](uint32_t byte) { return (byte & 0x0F) == 0x6 || (byte & 0x0F) == 0x7; };
+    const auto read_only = [](uint32_t reg) {
+        return reg == kC0 || reg == kC1 || reg == kFog || reg == kV1R0Sum || reg == kEFProd;
+    };
+    for (uint32_t s = 0; s < config.stage_count && s < 8; ++s) {
+        for (uint32_t word : {config.rgb_inputs[s], config.alpha_inputs[s]}) {
+            for (int shift = 0; shift < 32; shift += 8)
+                if (reserved(word >> shift)) return (word >> shift) & 0x0F;
+        }
+        for (uint32_t word : {config.rgb_outputs[s], config.alpha_outputs[s]}) {
+            for (int shift = 0; shift < 12; shift += 4)   // the CD, AB and sum destinations
+                if (read_only((word >> shift) & 0x0F)) return (word >> shift) & 0x0F;
+        }
+    }
+    if (config.final_abcd != 0 || config.final_efg != 0) {
+        for (int shift = 0; shift < 32; shift += 8)
+            if (reserved(config.final_abcd >> shift)) return (config.final_abcd >> shift) & 0x0F;
+        for (int shift = 8; shift < 32; shift += 8)   // E, F and G; the low byte holds the flags
+            if (reserved(config.final_efg >> shift)) return (config.final_efg >> shift) & 0x0F;
+    }
+    return 0;
+}
+
+void stage_values(const Config& config, const float uv[4][4], const Sampler& sample, Vec4 t[4]) {
+    t[0] = stage_value(config, 0, uv[0], nullptr, sample);
+    t[1] = stage_value(config, 1, uv[1], &t[0], sample);
+    // PSInputTexture (XDK PS_INPUTTEXTURE): stage 2 reads stage 0 or 1, stage 3 reads stage 0, 1 or 2.
+    const uint32_t input2 = (config.input_texture >> 16) & 0xF, input3 = (config.input_texture >> 20) & 0xF;
+    t[2] = stage_value(config, 2, uv[2], &t[input2 == 1 ? 1 : 0], sample);
+    t[3] = stage_value(config, 3, uv[3], &t[input3 == 2 ? 2 : (input3 == 1 ? 1 : 0)], sample);
 }
 
 Vec4 run(const Config& config, const Inputs& inputs) {
     Registers regs;
     regs.config = &config;
-    regs.inputs = &inputs;
     for (int i = 0; i < 4; ++i) regs.t[i] = inputs.t[i];
     regs.v0 = inputs.v0;
     regs.v1 = inputs.v1;

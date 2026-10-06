@@ -2,6 +2,7 @@
 // The rhi state of the next draw, built from what the game can read back (spec M3b §4.3 "Snapshot at each draw"):
 // D3D_g_RenderState, D3D_g_DeferredTextureState, the bound textures and the viewport.
 #include <rhi/rhi.h>
+#include <xshader/combiner.h>
 
 #include "device.h"
 
@@ -18,16 +19,14 @@ rhi::PipelineState pipeline_state(const Device& d, bool* unmapped = nullptr);
 bool pixel_key(const Device& d, rhi::ProgramKey& key);
 
 // The register-combiner configuration of a draw with a pixel shader (spec M5-D3): D3D_g_RenderState[0..56] (the
-// definition's first 0x39 dwords, constants included), PSTEXTUREMODES, PSInputTexture's stage 2/3 fields, each stage's
-// BUMPENVMAT, SPECULARENABLE, FOGENABLE and FOGCOLOR.
+// definition's first 0x39 dwords, constants included, PSInputTexture among them), PSTEXTUREMODES, each stage's
+// BUMPENVMAT, SPECULARENABLE and FOGCOLOR. FOGENABLE is warned about once: fog is not drawn (M5-D4).
+xshader::combiner::Config combiner_config(const Device& d);
+// The same configuration as the uniform block of rhi's combiner path.
 rhi::CombinerUniforms combiner_uniforms(const Device& d);
 
 // ALPHAREF / 255, the alpha test's reference (spec §4.3 "Alpha test").
 rhi::PixelUniforms pixel_uniforms(const Device& d);
-
-// Whether a keyed stage reads its texture: a used argument is TEXTURE, or the op is BLENDTEXTUREALPHA (which blends
-// by the texture's alpha). A draw fills TextureBinding n exactly when this holds for stages[n].
-bool stage_uses_texture(const rhi::StageKey& stage);
 
 // MINFILTER, MAGFILTER, MIPFILTER, ADDRESSU, ADDRESSV and MIPMAPLODBIAS of `stage`.
 rhi::Sampler sampler(const Device& d, int stage);

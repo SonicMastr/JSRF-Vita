@@ -56,7 +56,13 @@ enum TextureStageState : DWORD {
     kTssAlphaArg1 = 18,
     kTssAlphaArg2 = 19,
     kTssTextureTransformFlags = 21,   // D3DTTFF: 0 DISABLE, 2 COUNT2 (the only value the game sets; facts §7, §8)
-    kTssBumpEnvFirst = 22,        // BUMPENVMAT00 .. BUMPENVLOFFSET are 22-27 (floats, stored as their bits)
+    // The bump matrix, floats stored as their bits. Slot 24 is M11 and 25 is M10 (facts §7 table, from
+    // SetTextureStageStateNotInline 0x0018F270): SetTextureState_BumpEnv (0x0018F180) pushes the slots to the NV2A in
+    // slot order, so the hardware's words are 00, 01, 11, 10.
+    kTssBumpEnvMat00 = 22,
+    kTssBumpEnvMat01 = 23,
+    kTssBumpEnvMat11 = 24,
+    kTssBumpEnvMat10 = 25,
     kTssTexCoordIndex = 28,       // low word: coordinate set; high word: generation mode (0x10000 camera-space normal)
     kTssBorderColor = 29,
     kTssColorKeyColor = 30,

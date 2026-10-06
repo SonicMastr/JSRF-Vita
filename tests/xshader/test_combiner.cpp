@@ -220,18 +220,19 @@ TEST_CASE("combiner: the final combiner and its extra inputs") {
         check(run(cfg, i), v(0.5f, 0.5f, 0.5f, 0.5f));      // R0
         cfg.specular_enable = true;
         check(run(cfg, i), v(0.8f, 0.8f, 0.8f, 0.5f));      // R0 + V1
-        cfg.fog_enable = true;
-        cfg.fog_color = v(0.0f, 0.0f, 1.0f, 0.0f);
-        i.fog = 0.25f;                                      // a quarter of the colour, three quarters fog
-        const Vec4 out = run(cfg, i);
-        CHECK(out.r == doctest::Approx(0.2f));
-        CHECK(out.b == doctest::Approx(0.2f + 0.75f));
+    }
+    SUBCASE("the FOG register reads FOGCOLOR with alpha 1: fog is not drawn (spec M5-D4)") {
+        cfg.fog_color = v(0.0f, 0.25f, 1.0f, 0.0f);
+        cfg.final_abcd = inputs(in(kZero), in(kZero), in(kFog), in(kZero));   // rgb = C = FOG.rgb
+        cfg.final_efg = inputs(0, 0, in(kFog, true), 0);                        // alpha = G = FOG.a
+        check(run(cfg, i), v(0.0f, 0.25f, 1.0f, 1.0f));
     }
 }
 
 TEST_CASE("combiner: the game's cel-shading chain, worked by hand") {
-    // The structure of the game's 6-stage pixel shader (spec M5 §1 census, PS0): R0 = V0*T0, R1 = V0*T1,
-    // R0 = lerp(R0, T2, R1.a), R1 = V0*T3, R0 = lerp(R0, T3, R1.a) ... (stages 0-4 of it).
+    // Stages 0-4 of the game's 6-stage character shader (spec M5 §1 census; the hand check's 0x100097F0): R0 = V0*T0,
+    // R1 = C0*T2, R0 = lerp(R0, T2, R1.a), R1 = C0*T3, R0 = lerp(R0, T3, R1.a). Its stage 5 multiplies R0 by T1, the
+    // cel ramp (docs/superpowers/notes/2026-10-05-m5-hand-check.md).
     Config cfg;
     cfg.stage_count = 5;
     cfg.mux_msb = cfg.unique_c0 = cfg.unique_c1 = true;
@@ -306,4 +307,166 @@ TEST_CASE("combiner: a Config from the definition words (spec M5-D3)") {
     CHECK(c.final_c1.b == doctest::Approx(1.0f));
     CHECK(c.rgb_outputs[1] == 0x66u);
     CHECK(c.texture_modes == 0x8421u);
+}
+
+// ---- Texture stages (spec M5 §2.1 "Texture modes", stage_values) ----
+namespace {
+
+// A sampler that records where each stage sampled and returns a colour that encodes the stage.
+struct RecordingSampler {
+    float u[4] = {-9, -9, -9, -9}, v[4] = {-9, -9, -9, -9};
+    Sampler sampler() {
+        return [this](int stage, float su, float sv) {
+            u[stage] = su;
+            v[stage] = sv;
+            return Vec4{0.1f * float(stage + 1), su, sv, 1.0f};
+        };
+    }
+};
+
+// One mode per stage, 5 bits each.
+uint32_t modes(uint32_t m0, uint32_t m1, uint32_t m2, uint32_t m3) {
+    return m0 | (m1 << 5) | (m2 << 10) | (m3 << 15);
+}
+
+}  // namespace
+
+TEST_CASE("stage_values: NONE reads (0,0,0,1) without sampling, PASSTHRU the saturated coordinates") {
+    Config cfg;
+    cfg.texture_modes = modes(kModeNone, kModePassThru, kModeCubeMap, kModeClipPlane);
+    const float uv[4][4] = {{0.5f, 0.5f, 0, 1}, {0.25f, 1.5f, -0.5f, 0.75f}, {0.5f, 0.5f, 0, 1}, {0.5f, 0.5f, 0, 1}};
+    RecordingSampler rec;
+    Vec4 t[4];
+    stage_values(cfg, uv, rec.sampler(), t);
+    check(t[0], v(0, 0, 0, 1));
+    check(t[1], v(0.25f, 1.0f, 0.0f, 0.75f));   // saturate(s, t, r, q)
+    check(t[2], v(0, 0, 0, 1));                 // CUBEMAP is not emulated: it reads as NONE
+    check(t[3], v(0, 0, 0, 1));                 // and so does CLIPPLANE
+    for (int s = 0; s < 4; ++s) CHECK(rec.u[s] == -9);   // nothing was sampled
+}
+
+TEST_CASE("stage_values: PROJECT2D and PROJECT3D sample at (u/w, v/w), and w = 0 counts as 1") {
+    Config cfg;
+    cfg.texture_modes = modes(kModeProject2D, kModeProject2D, kModeProject3D, kModeProject2D);
+    const float uv[4][4] = {{0.5f, 0.25f, 0, 1}, {0.75f, 0.5f, 0, 2}, {0.3f, 0.6f, 0.9f, 3}, {0.4f, 0.2f, 0, 0}};
+    RecordingSampler rec;
+    Vec4 t[4];
+    stage_values(cfg, uv, rec.sampler(), t);
+    CHECK(rec.u[0] == doctest::Approx(0.5f));
+    CHECK(rec.v[0] == doctest::Approx(0.25f));
+    CHECK(rec.u[1] == doctest::Approx(0.375f));
+    CHECK(rec.v[1] == doctest::Approx(0.25f));
+    CHECK(rec.u[2] == doctest::Approx(0.1f));    // PROJECT3D on a 2D texture: r is ignored
+    CHECK(rec.v[2] == doctest::Approx(0.2f));
+    CHECK(rec.u[3] == doctest::Approx(0.4f));    // w = 0
+    CHECK(rec.v[3] == doctest::Approx(0.2f));
+    check(t[1], v(0.2f, 0.375f, 0.25f, 1.0f));   // the sampler's value is the stage's value
+}
+
+TEST_CASE("stage_values: BUMPENVMAP offsets by its matrix times the input stage's signed blue and green") {
+    Config cfg;
+    // Stage 1 bumps from stage 0; stage 3 bumps from the stage PSInputTexture names (here stage 1); stage 2 projects.
+    cfg.texture_modes = modes(kModePassThru, kModeBumpEnvMap, kModeProject2D, kModeBumpEnvMap);
+    cfg.input_texture = 0x00100000;   // stage 3's input (bits 20-23) = 1
+    // A matrix that is not symmetric, so M10 and M11 cannot be confused: (M00, M01, M10, M11).
+    const float matrix[4] = {0.1f, 0.6f, 0.5f, -0.1f};
+    for (int k = 0; k < 4; ++k) cfg.bump[1][k] = matrix[k];
+    for (int k = 0; k < 4; ++k) cfg.bump[3][k] = 2.0f * matrix[k];
+    // Stage 0 is PASSTHRU, so its value is its coordinates: blue = 64/255 (s = 64/127), green = 200/255
+    // (200 - 256 = -56: t = -56/127). Stage 1's base coordinates (0.6, 0.25, w = 4) are not divided by w.
+    const float uv[4][4] = {{0.0f, 200 / 255.0f, 64 / 255.0f, 1}, {0.6f, 0.25f, 0, 4}, {0.5f, 0.5f, 0, 1},
+                            {0.2f, 0.3f, 0, 1}};
+    RecordingSampler rec;
+    Vec4 t[4];
+    stage_values(cfg, uv, rec.sampler(), t);
+    const float s = 64 / 127.0f, tt = -56 / 127.0f;
+    // du = M00*s + M10*t, dv = M01*s + M11*t (D3D BUMPENVMAT; xemu's column-major mat2).
+    CHECK(rec.u[1] == doctest::Approx(0.6f + 0.1f * s + 0.5f * tt));
+    CHECK(rec.v[1] == doctest::Approx(0.25f + 0.6f * s - 0.1f * tt));
+    // Stage 3 reads stage 1's value, which the recording sampler made (0.2, u1, v1, 1): blue = v1, green = u1.
+    const auto sign3 = [](float x) {
+        const int byte = int(std::lround(x * 255.0f));
+        return byte >= 128 ? float(byte - 256) / 127.0f : float(byte) / 127.0f;
+    };
+    const float s3 = sign3(rec.v[1]), t3 = sign3(rec.u[1]);
+    CHECK(rec.u[3] == doctest::Approx(0.2f + 0.2f * s3 + 1.0f * t3));
+    CHECK(rec.v[3] == doctest::Approx(0.3f + 1.2f * s3 - 0.2f * t3));
+}
+
+TEST_CASE("stage_values: stage 2 bumps from stage 0 or 1, and BUMPENVMAP on stage 0 samples as PROJECT2D") {
+    Config cfg;
+    cfg.texture_modes = modes(kModeBumpEnvMap, kModePassThru, kModeBumpEnvMap, kModeNone);
+    cfg.bump[2][0] = cfg.bump[2][3] = 1.0f;   // identity: du = s, dv = t
+    const float uv[4][4] = {{0.8f, 0.4f, 0, 2}, {0.0f, 1.0f, 1.0f, 1}, {0.25f, 0.25f, 0, 1}, {0, 0, 0, 1}};
+    RecordingSampler rec;
+    Vec4 t[4];
+    SUBCASE("PSInputTexture 0: stage 2 reads stage 0") {
+        stage_values(cfg, uv, rec.sampler(), t);
+        CHECK(rec.u[0] == doctest::Approx(0.4f));   // (0.8, 0.4) / 2
+        CHECK(rec.v[0] == doctest::Approx(0.2f));
+        // Stage 0's value is (0.1, 0.4, 0.2, 1): blue 0.2 -> byte 51 -> s = 51/127; green 0.4 -> byte 102 -> t.
+        CHECK(rec.u[2] == doctest::Approx(0.25f + 51 / 127.0f));
+        CHECK(rec.v[2] == doctest::Approx(0.25f + 102 / 127.0f));
+    }
+    SUBCASE("PSInputTexture 1: stage 2 reads stage 1") {
+        cfg.input_texture = 0x00010000;
+        stage_values(cfg, uv, rec.sampler(), t);
+        // Stage 1 (PASSTHRU) is (0, 1, 1, 1): blue and green are byte 255 = -1/127.
+        CHECK(rec.u[2] == doctest::Approx(0.25f - 1 / 127.0f));
+        CHECK(rec.v[2] == doctest::Approx(0.25f - 1 / 127.0f));
+    }
+}
+
+TEST_CASE("invalid_register finds reserved inputs and writes to read-only registers") {
+    Config ok = one_stage(inputs(in(kT0), in(kV0), 0, 0), outputs(kR0, 0, 0), 0, 0);
+    CHECK(invalid_register(ok) == 0);
+    Config reserved = ok;
+    reserved.rgb_inputs[0] = inputs(in(kT0), in(0x6), 0, 0);   // register 6 is reserved
+    CHECK(invalid_register(reserved) == 0x6);
+    Config read_only = ok;
+    read_only.alpha_outputs[0] = outputs(kC1, 0, 0);            // C1 cannot be written
+    CHECK(invalid_register(read_only) == kC1);
+    Config final_reserved = ok;
+    final_reserved.final_efg = inputs(in(0x7), in(kV0), in(kZero), 0);
+    CHECK(invalid_register(final_reserved) == 0x7);
+    Config unused_stage = ok;
+    unused_stage.rgb_inputs[3] = inputs(in(0x6), 0, 0, 0);       // stage 3 does not run (stage_count 1)
+    CHECK(invalid_register(unused_stage) == 0);
+}
+
+TEST_CASE("combiner: the game's dot-product program (texture splatting by vertex colour), worked by hand") {
+    // The game's 8-stage PS8 (spec M5 §1 census, words as D3D_g_RenderState holds them). C0 of stages 0, 2 and 5 is
+    // green, red and blue, so each AB dot product with V0 picks one channel of the vertex colour, and blue-to-alpha
+    // puts it in R1.a as a weight:
+    //   s0 R1 = R1.a = V0.g;   s1 T2 *= R1.a;   s2 R1 = R1.a = V0.r;   s3 T2 += T3 * R1.a;   s4 T0 *= V0.a;
+    //   s5 R1 = R1.a = V0.b;   s6 R0 = T0 + T1 * R1.a;   s7 R0.rgb = lerp(R0, T2, T2.a), R0.a = R0.a + T2.a.
+    Config cfg;
+    cfg.stage_count = 8;
+    cfg.mux_msb = cfg.unique_c0 = cfg.unique_c1 = true;
+    cfg.texture_modes = 0x8421;
+    const uint32_t rgb_in[8] = {0xC1C40000, 0xCADD0000, 0xC1C40000, 0xCBDD20CA,
+                                0xC8D40000, 0xC1C40000, 0xC9DD20C8, 0x1ACACC3A};
+    const uint32_t rgb_out[8] = {0x000820D0, 0x000000A0, 0x000820D0, 0x00000A00,
+                                 0x00000080, 0x000820D0, 0x00000C00, 0x00000C00};
+    const uint32_t alpha_in[8] = {0, 0xDADD1010, 0, 0xDBDD30DA, 0xD8D41010, 0, 0xD9DD30D8, 0xDA30DC30};
+    const uint32_t alpha_out[8] = {0, 0x000000A0, 0, 0x00000A00, 0x00000080, 0, 0x00000C00, 0x00000C00};
+    for (int s = 0; s < 8; ++s) {
+        cfg.rgb_inputs[s] = rgb_in[s];
+        cfg.rgb_outputs[s] = rgb_out[s];
+        cfg.alpha_inputs[s] = alpha_in[s];
+        cfg.alpha_outputs[s] = alpha_out[s];
+    }
+    cfg.c0[0] = from_d3dcolor(0x0000FF00);   // green
+    cfg.c0[2] = from_d3dcolor(0x00FF0000);   // red
+    cfg.c0[5] = from_d3dcolor(0x000000FF);   // blue
+    Inputs i;
+    i.v0 = v(0.2f, 0.6f, 0.4f, 0.5f);
+    i.t[0] = v(1.0f, 0.0f, 0.0f, 1.0f);
+    i.t[1] = v(0.0f, 1.0f, 0.0f, 1.0f);
+    i.t[2] = v(0.0f, 0.0f, 1.0f, 0.5f);
+    i.t[3] = v(1.0f, 1.0f, 0.0f, 0.25f);
+    // s0: R1.a = 0.6.  s1: T2 = (0, 0, 0.6), T2.a = 0.3.  s2: R1.a = 0.2.  s3: T2 = (0.2, 0.2, 0.6), T2.a = 0.35.
+    // s4: T0 = (0.5, 0, 0), T0.a = 0.5.  s5: R1.a = 0.4.  s6: R0 = (0.5, 0.4, 0), R0.a = 0.4 + 0.5 = 0.9.
+    // s7: R0 = 0.35 * (0.2, 0.2, 0.6) + 0.65 * (0.5, 0.4, 0) = (0.395, 0.33, 0.21); R0.a = 0.35 + 0.9, clamped to 1.
+    check(run(cfg, i), v(0.395f, 0.33f, 0.21f, 1.0f));
 }

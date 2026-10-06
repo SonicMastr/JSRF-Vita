@@ -648,8 +648,12 @@ rhi::CombinerUniforms combiner_uniforms(const cmb::Config& c) {
     u.final_efg = c.final_efg;
     u.stage_count = c.stage_count;
     u.flags = (c.mux_msb ? rhi::kCombinerMuxMsb : 0u) | (c.unique_c0 ? rhi::kCombinerUniqueC0 : 0u) |
-              (c.unique_c1 ? rhi::kCombinerUniqueC1 : 0u) | (c.specular_enable ? rhi::kCombinerSpecular : 0u);
-    for (int s = 0; s < 4; ++s) u.texture_modes[s] = cmb::texture_mode(c.texture_modes, s);
+              (c.unique_c1 ? rhi::kCombinerUniqueC1 : 0u) | (c.specular_enable ? rhi::kCombinerSpecular : 0u) |
+              (c.input_texture & 0x00FF0000u);
+    for (int s = 0; s < 4; ++s) {
+        u.texture_modes[s] = cmb::texture_mode(c.texture_modes, s);
+        for (int k = 0; k < 4; ++k) u.bump[s][k] = c.bump[s][k];
+    }
     return u;
 }
 
@@ -807,6 +811,202 @@ TEST_CASE("the combiner path draws what xshader::combiner computes, within 2/255
         const Rgb got = bmp_pixel(bmp, 320, 240);
         INFO("case ", i, ": want ", int(byte_of(want.r)), ",", int(byte_of(want.g)), ",", int(byte_of(want.b)),
              " got ", got.r, ",", got.g, ",", got.b);
+        CHECK(std::abs(got.r - int(byte_of(want.r))) <= 2);
+        CHECK(std::abs(got.g - int(byte_of(want.g))) <= 2);
+        CHECK(std::abs(got.b - int(byte_of(want.b))) <= 2);
+    }
+}
+
+// ---- The texture stages, the mux and the alpha halves on the GPU (spec M5 §2.1, §3; final review I3) ----
+namespace {
+
+// A stage texture of the stage-mode test: RGBA8 bytes, row by row.
+struct StageTexture {
+    uint32_t width, height;
+    std::vector<uint8_t> rgba;
+};
+
+// The test's four textures. Stage 0's single texel reads as the signed offsets s = 64/127 (blue) and t = -56/127
+// (green), and its alpha 0x41 is odd but below one half (LSB and MSB mux disagree). The others have distinct texels.
+std::vector<StageTexture> stage_textures() {
+    return {
+        {1, 1, {30, 200, 64, 0x41}},
+        {2, 2, {200, 100, 100, 200, 0, 220, 30, 100, 40, 40, 240, 50, 250, 250, 10, 255}},
+        {2, 1, {240, 120, 0, 180, 0, 120, 240, 60}},
+        {2, 2, {60, 60, 60, 30, 255, 0, 128, 90, 128, 255, 0, 150, 0, 128, 255, 210}},
+    };
+}
+
+// Point sampling with clamped addressing, as the test's samplers are set: the CPU side of the comparison.
+cmb::Vec4 point_sample(const StageTexture& t, float u, float v) {
+    const auto texel = [](float c, uint32_t size) {
+        const int i = int(std::floor(c * float(size)));
+        return uint32_t(std::min(std::max(i, 0), int(size) - 1));
+    };
+    const uint8_t* p = &t.rgba[(texel(v, t.height) * t.width + texel(u, t.width)) * 4];
+    return color(p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f, p[3] / 255.0f);
+}
+
+uint32_t stage_modes(uint32_t m0, uint32_t m1, uint32_t m2, uint32_t m3) {
+    return m0 | (m1 << 5) | (m2 << 10) | (m3 << 15);
+}
+
+// One general stage that copies `reg` (its alpha in all three channels when `alpha`) into R0, which the default final
+// combiner outputs: A = reg, B = 1 (ZERO, UNSIGNED_INVERT), AB -> R0.
+cmb::Config show(uint32_t reg, bool alpha, uint32_t modes) {
+    cmb::Config c;
+    c.stage_count = 1;
+    c.texture_modes = modes;
+    c.rgb_inputs[0] = ((reg | (alpha ? 0x10u : 0u)) << 24) | (0x20u << 16);
+    c.rgb_outputs[0] = cmb::kR0 << 4;
+    return c;
+}
+
+struct StageCase {
+    const char* name;
+    cmb::Config config;
+    float uv[4][4];
+};
+
+std::vector<StageCase> stage_cases() {
+    using namespace cmb;
+    const uint32_t none_pass_2d = stage_modes(kModeNone, kModePassThru, kModeProject2D, kModeProject2D);
+    const float plain[4][4] = {
+        {0.5f, 0.5f, 0, 1}, {0.25f, 0.75f, 1.5f, 0.3f}, {0.7f, 0.5f, 0, 2}, {0.25f, 0.25f, 0, 1}};
+    std::vector<StageCase> cases;
+    const auto add = [&cases](const char* name, const cmb::Config& c, const float uv[4][4]) {
+        StageCase k{name, c, {}};
+        for (int s = 0; s < 4; ++s)
+            for (int i = 0; i < 4; ++i) k.uv[s][i] = uv[s][i];
+        cases.push_back(k);
+    };
+    add("NONE reads (0, 0, 0)", show(kT0, false, none_pass_2d), plain);
+    add("NONE reads alpha 1", show(kT0, true, none_pass_2d), plain);
+    add("PASSTHRU reads its saturated coordinates", show(kT1, false, none_pass_2d), plain);
+    add("PROJECT2D divides by w = 2", show(kT2, false, none_pass_2d), plain);
+
+    // BUMPENVMAP on stage 1 from stage 0, with a matrix that is not symmetric (M00, M01, M10, M11).
+    cmb::Config bump1 = show(kT1, false, stage_modes(kModeProject2D, kModeBumpEnvMap, kModeNone, kModeNone));
+    const float m1[4] = {0.1f, 0.6f, 0.5f, -0.1f};
+    for (int k = 0; k < 4; ++k) bump1.bump[1][k] = m1[k];
+    const float bump1_uv[4][4] = {{0.5f, 0.5f, 0, 1}, {0.6f, 0.25f, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}};
+    add("BUMPENVMAP on stage 1 offsets by M x (s, t)", bump1, bump1_uv);
+
+    // BUMPENVMAP on stage 3 from the stage PSInputTexture names: stage 1.
+    cmb::Config bump3 = show(kT3, false, stage_modes(kModeProject2D, kModeProject2D, kModeProject2D, kModeBumpEnvMap));
+    bump3.input_texture = 0x00100000;
+    bump3.bump[3][0] = bump3.bump[3][3] = 0.5f;
+    const float bump3_uv[4][4] = {{0.5f, 0.5f, 0, 1}, {0.25f, 0.25f, 0, 1}, {0.25f, 0.5f, 0, 1}, {0.25f, 0.25f, 0, 1}};
+    add("BUMPENVMAP on stage 3 reads the stage PSInputTexture names", bump3, bump3_uv);
+
+    // The mux, AB = T1 and CD = T2, on R0.a = T0.a = 0x41: odd (LSB picks CD) but below one half (MSB picks AB).
+    cmb::Config mux;
+    mux.stage_count = 1;
+    mux.texture_modes = stage_modes(kModeProject2D, kModeProject2D, kModeProject2D, kModeNone);
+    mux.rgb_inputs[0] = (kT1 << 24) | (0x20u << 16) | (kT2 << 8) | 0x20u;
+    mux.rgb_outputs[0] = (0x04u << 12) | (kR0 << 8);   // mux -> R0
+    const float mux_uv[4][4] = {{0.5f, 0.5f, 0, 1}, {0.25f, 0.25f, 0, 1}, {0.25f, 0.5f, 0, 1}, {0, 0, 0, 1}};
+    add("LSB mux", mux, mux_uv);
+    mux.mux_msb = true;
+    add("MSB mux", mux, mux_uv);
+
+    // The alpha half: R1.a = T1.a * T2.a; the final combiner shows it in RGB (C = R1.a, A = B = D = 0) and as G.
+    cmb::Config alpha;
+    alpha.stage_count = 1;
+    alpha.texture_modes = stage_modes(kModeProject2D, kModeProject2D, kModeProject2D, kModeProject2D);
+    alpha.alpha_inputs[0] = ((kT1 | 0x10u) << 24) | ((kT2 | 0x10u) << 16);
+    alpha.alpha_outputs[0] = kR1 << 4;
+    alpha.final_abcd = (kR1 | 0x10u) << 8;
+    alpha.final_efg = (kR1 | 0x10u) << 8;
+    add("the alpha half, routed into RGB by the final combiner", alpha, mux_uv);
+    return cases;
+}
+
+}  // namespace
+
+TEST_CASE("the combiner path's texture modes, mux and alpha halves match xshader::combiner, within 2/255") {
+    TempDir dir("jsrf_combiner_stage_test");
+    const std::vector<StageCase> cases = stage_cases();
+    const std::vector<StageTexture> textures = stage_textures();
+    rhi::SdlGpuOptions options;
+    for (size_t i = 0; i < cases.size(); ++i) options.probe_frames.push_back(i + 1);
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+
+    const cmb::Vec4 diffuse = color(0.8f, 0.6f, 0.4f, 1.0f);
+    struct Vertex {
+        float position[4];
+        float diffuse[4];
+        float specular[4];
+        float uv[4][4];
+    };
+    const float corners[3][2] = {{-1, -1}, {-1, 3}, {3, -1}};
+    for (size_t i = 0; i < cases.size(); ++i) {
+        std::vector<Vertex> triangle(3);
+        for (int v = 0; v < 3; ++v) {
+            Vertex& x = triangle[v];
+            x.position[0] = corners[v][0];
+            x.position[1] = corners[v][1];
+            x.position[2] = 0.5f;
+            x.position[3] = 1.0f;
+            put(x.diffuse, diffuse);
+            put(x.specular, color(0, 0, 0, 0));
+            for (int s = 0; s < 4; ++s)
+                for (int k = 0; k < 4; ++k) x.uv[s][k] = cases[i].uv[s][k];   // the same at every corner
+        }
+        gpu.run(frame(
+            i + 1, color_clear(0, 0, 0),
+            [&](rhi::FrameList& f) {
+                if (i != 0) return;
+                for (int s = 0; s < 4; ++s) {
+                    const StageTexture& t = textures[size_t(s)];
+                    f.create_texture(rhi::TextureId(s + 1),
+                                     rhi::TextureDesc{rhi::TextureFormat::RGBA8, t.width, t.height, 1});
+                    f.update_texture(rhi::TextureId(s + 1), 0, f.append(t.rgba.data(), t.rgba.size()));
+                }
+            },
+            [&](rhi::FrameList& f) {
+                rhi::DrawCall d;
+                d.program.vertex = rhi::VertexMode::PreTransformed;
+                d.program.combiners = true;
+                d.program.combiner_textures = 0xF;
+                d.program.tex_source[1] = rhi::TexSource::UV1;   // as xd3d8 keys pre-transformed draws
+                d.combiner = combiner_uniforms(cases[i].config);
+                d.layout.stride = sizeof(Vertex);
+                d.layout.count = 7;
+                d.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+                d.layout.attributes[1] = {rhi::AttribSlot::Diffuse, rhi::AttribType::Float4, 16};
+                d.layout.attributes[2] = {rhi::AttribSlot::Specular, rhi::AttribType::Float4, 32};
+                d.layout.attributes[3] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float4, 48};
+                d.layout.attributes[4] = {rhi::AttribSlot::Tex1, rhi::AttribType::Float4, 64};
+                d.layout.attributes[5] = {rhi::AttribSlot::Tex2, rhi::AttribType::Float4, 80};
+                d.layout.attributes[6] = {rhi::AttribSlot::Tex3, rhi::AttribType::Float4, 96};
+                for (int s = 0; s < 4; ++s) {
+                    d.textures[s].texture = rhi::TextureId(s + 1);
+                    d.textures[s].sampler.min = d.textures[s].sampler.mag = rhi::Filter::Point;
+                    d.textures[s].sampler.u = d.textures[s].sampler.v = rhi::AddressMode::Clamp;
+                }
+                d.vertices = f.append(triangle.data(), triangle.size() * sizeof(Vertex));
+                d.count = 3;
+                f.draw(d);
+            }));
+    }
+    gpu.backend.reset();   // every probe has been written by now
+    for (size_t i = 0; i < cases.size(); ++i) {
+        const cmb::Sampler sample = [&textures](int stage, float u, float v) {
+            return point_sample(textures[size_t(stage)], u, v);
+        };
+        cmb::Inputs in;
+        cmb::stage_values(cases[i].config, cases[i].uv, sample, in.t);
+        in.v0 = diffuse;
+        in.v1 = color(0, 0, 0, 0);
+        const cmb::Vec4 want = cmb::run(cases[i].config, in);
+        const std::filesystem::path bmp = dir.path / ("frame_" + std::to_string(i + 1) + ".bmp");
+        REQUIRE(std::filesystem::exists(bmp));
+        const Rgb got = bmp_pixel(bmp, 320, 240);
+        INFO(std::string(cases[i].name), ": want ", int(byte_of(want.r)), ",", int(byte_of(want.g)), ",",
+             int(byte_of(want.b)), " got ", got.r, ",", got.g, ",", got.b);
         CHECK(std::abs(got.r - int(byte_of(want.r))) <= 2);
         CHECK(std::abs(got.g - int(byte_of(want.g))) <= 2);
         CHECK(std::abs(got.b - int(byte_of(want.b))) <= 2);
