@@ -48,6 +48,17 @@ void spot_position_by_key(const FootprintCall& call, Footprint& out);   // the s
 // track_current_object: the task's table and count (+0x94-+0x187), and a new entry's slots past them when its spot has
 // more than fit.
 void spot_task_tracked(const FootprintCall& call, Footprint& out);
+// answer_queries (0x0003E9C0): each queued query's found_key and found (+0xC, 8 bytes), or one span past the regions a
+// footprint holds.
+void queries_answered(const FootprintCall& call, Footprint& out);
+// place_spot (0x0003EA80; the spot is the first stack argument) and place_spot_by_key (0x0003F3D0; found by its key):
+// the spot's bounds, its slots, its parts, and for a matrix part the matrix stack's next slot and cell.
+void spot_placed(const FootprintCall& call, Footprint& out);
+void spot_placed_by_key(const FootprintCall& call, Footprint& out);
+// set_group_value (0x0003EDA0; the group at ECX) and set_group_value_by_id (0x0003EDF0; the group is task `id`, the
+// first stack argument): the group_value (+0x60) of each kind-0 member's task the game's manager finds.
+void group_value_set(const FootprintCall& call, Footprint& out);
+void group_value_set_by_id(const FootprintCall& call, Footprint& out);
 
 // The media loader's batch (game/src/media/). update_probes (0x00039A80) writes each probe's inside flag and settings
 // (+0x0C, 0x38 bytes) in the zone list at ECX: one region per probe, or, past the regions a footprint holds, one region

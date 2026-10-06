@@ -16,7 +16,16 @@ std::vector<Replacement> media() {
         // free, so lockstep checks them (spec M11-D3).
         JSRF_REPLACE(0x00038860, media::talk_table_index, "8B0D68EB1E00"),
         lockstep_only(JSRF_REPLACE_THISCALL(0x00038460, media::talk_begin, "53558BD98B83"), kKernelCalls),
-        with_footprint(JSRF_REPLACE_THISCALL(0x00038B50, media::talk_get, "8B8184150000"), nothing),
+        // talk_get and talk_is_loaded (0x00038B10) share the list walk; their bytes run to where they part: talk_get
+        // reads its part argument (8B 44), talk_is_loaded the found event (8B 01).
+        with_footprint(JSRF_REPLACE_THISCALL(0x00038B50, media::talk_get,
+                                             "8B818415000081C18415000085C074148B5424043910740C8D88D0000000"
+                                             "8B0185C075F08B44"),
+                       nothing),
+        with_footprint(JSRF_REPLACE_THISCALL(0x00038B10, media::talk_is_loaded,
+                                             "8B818415000081C18415000085C074148B5424043910740C8D88D0000000"
+                                             "8B0185C075F08B01"),
+                       nothing),
         lockstep_only(JSRF_REPLACE_THISCALL(0x00038B90, media::talk_release, "518B81841500"), kKernelCalls),
         // Type 24, the mark textures. is_loaded and get differ from each other (and from the title's) only in their 7th
         // byte: is_loaded returns (C2), get tests (85).

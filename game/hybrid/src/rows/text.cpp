@@ -14,7 +14,8 @@ std::vector<Replacement> text() {
         // The printer's lookups: methods that never read `this`, so they bind as stdcall (the callee pops the same
         // stack arguments). They take no pointer and write nothing.
         JSRF_REPLACE_STDCALL(0x0003C730, text::double_byte_kind, "668B44240466"),
-        JSRF_REPLACE_STDCALL(0x0003C790, text::find_double_byte, "53568B74240C"),
+        // 7 bytes: graffiti's 0x0003EA80 begins with the same six (PUSH EBX; PUSH ESI; MOV ESI,[ESP+0xC]).
+        JSRF_REPLACE_STDCALL(0x0003C790, text::find_double_byte, "53568B74240C83"),
         JSRF_REPLACE_STDCALL(0x0003C830, text::find_kanji, "8B15888B1F00"),
         JSRF_REPLACE_STDCALL(0x0003C860, text::find_single_byte, "5355668B6C24"),
         // The printer's methods (thiscall). It is on the heap (0x0007BF5A), so the footprints name the current layer's

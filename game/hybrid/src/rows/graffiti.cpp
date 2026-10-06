@@ -59,6 +59,37 @@ std::vector<Replacement> graffiti() {
         // The spot task's tracking table (a method of the task class with vtable 0x001CA558, no stack argument).
         with_footprint(JSRF_REPLACE_FASTCALL(0x0003EBC0, graffiti::track_current_object, "538BC18B9084"),
                        footprints::spot_task_tracked),
+        // --- Round 2 ---
+        // Saving the marks writes only the progress object (0x001EFFB0), a game global.
+        with_footprint(JSRF_REPLACE_FASTCALL(0x0003E930, graffiti::save_marks, "568BB1080800"), footprints::nothing),
+        with_footprint(JSRF_REPLACE_FASTCALL(0x0003E9C0, graffiti::answer_queries, "538BD9578BBB"),
+                       footprints::queries_answered),
+        // place_spot begins like 0x0003C790 (text) for six bytes (PUSH EBX; PUSH ESI; MOV ESI,[ESP+0xC]); its 7th is
+        // PUSH EDI. place_spot_by_key begins with the inlined lookup of 0x0003E720 and 0x0003F450, so its bytes run to
+        // the first jump that differs (JZ +0x0D).
+        with_footprint(JSRF_REPLACE_THISCALL(0x0003EA80, graffiti::place_spot, "53568B74240C57"),
+                       footprints::spot_placed),
+        with_footprint(JSRF_REPLACE_THISCALL(0x0003F3D0, graffiti::place_spot_by_key,
+                                             "8B5424048BC225FF0000008B44810885C0741239909C000000740D"),
+                       footprints::spot_placed_by_key),
+        // Making and removing a spot allocate and free on the heap (spec M11-D3).
+        lockstep_only(JSRF_REPLACE_THISCALL(0x0003EE90, graffiti::make_spot, "83EC0853558B"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_THISCALL(0x0003F280, graffiti::remove_spot, "8B4424045356"), kKernelCalls),
+        // The spot group (vtable 0x001CA510) and the spot task (vtable 0x001CA558): the destructors free (the member
+        // table, the spot) and destroy the task. 0x0003ED40 and 0x0003F760 share their MSVC exception frame's prologue,
+        // so their bytes run to the vtable they store (C7 06 10 / C7 06 58).
+        lockstep_only(JSRF_REPLACE_FASTCALL(0x0003ED40, graffiti::destroy_spot_group,
+                                            "6AFF68A871180064A100000000506489250000000051568BF189742404C70610"),
+                      kKernelCalls),
+        lockstep_only(JSRF_REPLACE_THISCALL(0x0003FE00, graffiti::delete_spot_group, "568BF1E838EF"), kKernelCalls),
+        with_footprint(JSRF_REPLACE_THISCALL(0x0003EDA0, graffiti::set_group_value, "56578BF98B47"),
+                       footprints::group_value_set),
+        with_footprint(JSRF_REPLACE(0x0003EDF0, graffiti::set_group_value_by_id, "8B4424048B0D"),
+                       footprints::group_value_set_by_id),
+        lockstep_only(JSRF_REPLACE_FASTCALL(0x0003F760, graffiti::destroy_spot_task,
+                                            "6AFF68A871180064A100000000506489250000000051568BF189742404C70658"),
+                      kKernelCalls),
+        lockstep_only(JSRF_REPLACE_THISCALL(0x0003FEA0, graffiti::delete_spot_task, "568BF1E8B8F8"), kKernelCalls),
     };
 }
 
