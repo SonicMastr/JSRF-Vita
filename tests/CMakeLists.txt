@@ -1,7 +1,7 @@
 # The game core's tests. They compile the core's inline code (Float4) and their own float expectations with the core's
 # floating-point options (spec M9-D6 a, game/CMakeLists.txt).
 set(JSRF_GAME_TESTS
-  game/test_rng.cpp game/test_float4.cpp game/test_convert.cpp
+  game/test_rng.cpp game/test_float4.cpp game/test_convert.cpp game/test_x87.cpp
   game/test_matrix_stack.cpp game/test_matrix_transform.cpp game/test_matrix_rotate.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
@@ -98,7 +98,7 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/s
 if(JSRF_BUILD_HOST)
   # The hybrid layer (spec M7, M9-D3): the replacement table, the A/B entries and game::orig, x86 only.
   target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_ab.cpp
-    game_hybrid/test_bindings.cpp game_hybrid/test_matrix_footprints.cpp)
+    game_hybrid/test_bindings.cpp game_hybrid/test_matrix_footprints.cpp game_hybrid/test_x87_exact.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
