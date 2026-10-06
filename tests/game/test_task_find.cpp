@@ -1,4 +1,4 @@
-// The task table's lookup by id (game/src/task/task.cpp).
+// The game's form of the task lookup (game/src/task/manager.cpp): find_task on the manager at *(0x0022FCE0).
 #include <doctest/doctest.h>
 
 #include <cstdint>
@@ -8,19 +8,16 @@
 
 namespace task = game::task;
 
-TEST_CASE("task: find returns the address at +0x98 + id * 4, and 0 for a negative id without reading") {
+TEST_CASE("task: find_in_game reads the slot +0x98 + id * 4 of the manager at *(0x0022FCE0), and 0 for a negative id") {
     test_support::GuestMemory memory(0x00200000, 0x00240000);
-    constexpr xmem::GuestAddr kTable = 0x00230000;
-    memory.at<uint32_t>(kTable + 0x98) = 0x11111111;
-    memory.at<uint32_t>(kTable + 0x98 + 4 * 0x1166) = 0x00456780;
-    memory.at<uint32_t>(kTable + 0x94) = 0xBAD;   // what id -1 would read
-    task::TaskTable* table = &memory.at<task::TaskTable>(kTable);
-    CHECK(task::find(table, 0) == 0x11111111);
-    CHECK(task::find(table, 0x1166) == 0x00456780);
-    CHECK(task::find(table, 0x1167) == 0);
-    CHECK(task::find(table, -1) == 0);
-    CHECK(task::find(table, INT32_MIN) == 0);
-
-    memory.at<uint32_t>(task::kTaskTable) = kTable;
-    CHECK(task::find_in_game(0x1166) == 0x00456780);
+    constexpr xmem::GuestAddr kManager = 0x00230000;
+    memory.at<uint32_t>(task::kManagerPointer) = kManager;
+    memory.at<uint32_t>(kManager + 0x98) = 0x11111111;
+    memory.at<uint32_t>(kManager + 0x98 + 4 * 0x1166) = 0x00456780;
+    memory.at<uint32_t>(kManager + 0x94) = 0xBAD;   // what id -1 would read
+    CHECK(task::find_in_game(0) == 0x11111111u);
+    CHECK(task::find_in_game(0x1166) == 0x00456780u);
+    CHECK(task::find_in_game(0x1167) == 0u);
+    CHECK(task::find_in_game(-1) == 0u);
+    CHECK(task::find_in_game(INT32_MIN) == 0u);
 }

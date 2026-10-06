@@ -74,13 +74,13 @@ TEST_CASE("text footprints: the folded setters' dwords") {
 }
 
 TEST_CASE("task footprints: the lookup by id writes nothing") {
-    CHECK(footprint_of("task::find", 0x0022FCE0, {0x1166}).count == 0);
+    CHECK(footprint_of("task::find_task", 0x0022FCE0, {0x1166}).count == 0);
 }
 
 TEST_CASE("text footprints: the game's checkpoints and printer, found in the task table") {
     test_support::TextFixture f;
     constexpr uint32_t kTable = 0x00230000, kCheckpoints = 0x002E0000;
-    f.at<uint32_t>(game::task::kTaskTable) = kTable;
+    f.at<uint32_t>(game::task::kManagerPointer) = kTable;
     f.at<uint32_t>(kTable + 0x98 + 4 * game::text::kCheckpointsTask) = kCheckpoints;
     f.at<uint32_t>(kTable + 0x98 + 4 * game::text::kTextPrinterTask) = test_support::TextFixture::kPrinter;
     game::text::Checkpoints& c = f.at<game::text::Checkpoints>(kCheckpoints);

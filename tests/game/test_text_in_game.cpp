@@ -23,7 +23,7 @@ class InGameFixture : public TextFixture {
     static constexpr xmem::GuestAddr kEntries = 0x002E1000;   // four entries
 
     InGameFixture() {
-        at<uint32_t>(game::task::kTaskTable) = kTable;
+        at<uint32_t>(game::task::kManagerPointer) = kTable;
         std::memset(xmem::host<uint8_t>(kEntries), 0, 4 * sizeof(tx::Checkpoint));
         tx::Checkpoints& c = checkpoints();
         c.entries = kEntries;

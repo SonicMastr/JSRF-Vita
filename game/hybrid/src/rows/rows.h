@@ -14,15 +14,20 @@ inline constexpr const char* kKernelCalls = "it reserves, commits or releases me
 inline constexpr const char* kFreeLists = "it relinks free-list neighbours anywhere in the heap, which no footprint "
                                           "can bound";
 
-std::vector<Replacement> rng();      // rows/rng.cpp
-std::vector<Replacement> matrix();   // rows/matrix.cpp
-std::vector<Replacement> math();     // rows/math.cpp
-std::vector<Replacement> xapi();     // rows/xapi.cpp
-std::vector<Replacement> crt();      // rows/crt.cpp
-std::vector<Replacement> progress(); // rows/progress.cpp
-std::vector<Replacement> media();    // rows/media.cpp
-std::vector<Replacement> graffiti(); // rows/graffiti.cpp
-std::vector<Replacement> task();     // rows/task.cpp
-std::vector<Replacement> text();     // rows/text.cpp
+std::vector<Replacement> rng();        // rows/rng.cpp
+std::vector<Replacement> matrix();     // rows/matrix.cpp
+std::vector<Replacement> math();       // rows/math.cpp
+std::vector<Replacement> xapi();       // rows/xapi.cpp
+std::vector<Replacement> crt();        // rows/crt.cpp
+std::vector<Replacement> progress();   // rows/progress.cpp
+std::vector<Replacement> media();      // rows/media.cpp
+std::vector<Replacement> graffiti();   // rows/graffiti.cpp
+std::vector<Replacement> task();       // rows/task.cpp
+std::vector<Replacement> text();       // rows/text.cpp
+std::vector<Replacement> collision();  // rows/collision.cpp
+std::vector<Replacement> draw();       // rows/draw.cpp
+std::vector<Replacement> motion();     // rows/motion.cpp
+std::vector<Replacement> random();     // rows/random.cpp
+std::vector<Replacement> digits();     // rows/digits.cpp
 
 }  // namespace game::rows

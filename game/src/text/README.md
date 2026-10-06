@@ -20,7 +20,7 @@ The game code at 0x0003BB10-0x0003E640 (spec `docs/superpowers/specs/2026-10-06-
 | `light.cpp` | `update_light` (0x0003E450) |
 | `../common/setters_text.cpp` | Two folded setters found next to the light: `set_dword_at_44` (0x0003E430) and `set_dword_at_48` (0x0003E440) |
 
-The cdecl functions find their object in the task table by id (`task::find`, 0x000128C0, in `game/src/task/`): the checkpoints are task 0x19B5, the printer task 0x1166. Without the task they return 0, or -1 for the getters of a count or a key.
+The cdecl functions find their object in the task table by id (`task::find_in_game`, the game's call of 0x000128C0, in `game/src/task/`): the checkpoints are task 0x19B5, the printer task 0x1166. Without the task they return 0, or -1 for the getters of a count or a key.
 
 Conventions: the methods are `__thiscall`. The four lookups in `printer_codes.cpp` are called as methods but never read `this`, so they are free functions that bind as `__stdcall` (the same stack and cleanup). `update_light` takes no stack arguments and binds as `__fastcall` of its object. The rows are in `game/hybrid/src/rows/text.cpp`, their footprints in `game/hybrid/src/footprints.cpp`. The unit tests are `tests/game/test_text_*.cpp` and `tests/game_hybrid/test_footprints_text.cpp`.
 

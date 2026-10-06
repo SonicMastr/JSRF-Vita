@@ -1,10 +1,30 @@
-# The task table
+# The task system
 
-The object whose address is at 0x0022FCE0 (the survey's group 2, `docs/superpowers/notes/2026-10-06-m12-frontier-survey.md`), through which game code finds a task object by its id. Its other 20 methods in 0x000126D0-0x00012AC0 are not decompiled yet.
+Most of the game's objects are tasks: instances of one root class (vtable 0x001C4390) that live in a tree owned by the task manager, the 0x8840-byte singleton at `*(0x0022FCE0)` (vtable 0x001C4458; spec M4b-D8 hashes it as `game_object`). This area holds the root class's constructor and destructor, its place in the tree, killing, the manager's run lists, task table and values, and one walk over a task's children (spec M12, survey §3.1-3.2).
 
 | File | Functions |
 |---|---|
-| `task.h` | The table (only the tasks' addresses at +0x98 so far) and the declarations |
-| `task.cpp` | `find` (0x000128C0, thiscall: 1,411 call sites), and `find_in_game`, the call the game makes with the table at 0x0022FCE0 |
+| `task.h` | `Task` (the root class's 0x40 bytes), `TaskManager`, `RunList`, `ChainedTask`, and every declaration with its address and convention |
+| `task.cpp` | `construct` 0x00012100, `destroy` 0x00011000, `append_sibling` 0x00011B60, `attach` 0x00012020 |
+| `kill.cpp` | `kill` 0x00011BE0, `kill_list` 0x00011C20 |
+| `manager.cpp` | `set_value` 0x000127C0, `schedule` 0x000127F0, `unschedule` 0x00012840, `register_task` 0x00012870, `unregister_task` 0x00012890, `find_task` 0x000128C0, and `find_in_game`, the call most of its callers make (on the manager at `*(0x0022FCE0)`) |
+| `chain.cpp` | `clear_chain` 0x000607B0 |
 
-`find` was decompiled with the text batch (game/src/text/README.md), whose cdecl functions find the checkpoints (task 0x19B5) and the text printer (task 0x1166) through it. Its row is `game/hybrid/src/rows/task.cpp`; it only reads, so its footprint is `nothing`. The unit test is `tests/game/test_task_find.cpp`.
+## The layout
+
+- A task's tree links: parent +0x24, first child +0x28, previous and next sibling +0x2C/+0x30. Tasks without a parent are siblings in the manager's root list (`first_root`, +0x87DC). The destructor moves the parent's (or the manager's) first-child pointer on when it removes a first child; new tasks go last.
+- A task's flags (+4): bit 31 killed, bit 30 never scheduled, bit 0 picks run list 0 (+0x7F9C) over run list 1 (+0x7FA4). A parent with bit 30 or bit 0 makes its new children unscheduled.
+- The run lists are BSD TAILQs: the head is `first` and `last_link` (the address of the last task's `run_next`, or of `first`); a task has `run_next` (+0x34), `run_link` (+0x38: the address of the dword pointing at it) and `run_list_last` (+0x3C: the address of its list's `last_link`).
+- The manager's table of tasks by id (+0x98, 0x1DF4 slots; only `register_task` checks the upper bound) and its 0x1CD values (+0x7868; `set_value` checks no bound). The task in slot 0 is the root task: a task constructed without a parent becomes its child once the root list exists.
+- `clear_chain` walks children of a derived class with a chain id at +0x170, the next id at +0x174 and a state at +0x14CC.
+
+## Conventions and rows
+
+The methods are thiscall, bound with `JSRF_REPLACE_THISCALL` (spec M12-D4); `destroy` has no stack argument and binds as fastcall of the task. `kill` and `kill_list` never read ECX and bind as stdcall. Return values are the originals' EAX where callers pass it on: `destroy` returns the manager's address, `set_value` its value, `clear_chain` 0 or the missing id. `kill_list` is a lockstep-only row: it kills a whole subtree, which no footprint can bound. The other rows' footprints are in `game/hybrid/src/footprints_support.cpp`; the unit tests are `tests/game/test_task_tree.cpp` and `test_task_manager.cpp`, and the footprints' `tests/game_hybrid/test_footprints_support.cpp`.
+
+`attach` reads the root task from slot 0 unchecked, as the original does; an empty slot 0 while the root list is not empty would fault there, so that path calls `game::unreachable`.
+
+## Not decompiled here
+
+- The manager's constructor (0x00012210) and destructor (0x00012390), and its other methods (0x000126D0-0x00012AC0): they call code that is not decompiled yet, or virtual methods (the registry).
+- The root class's deleting destructor (0x00011CE0) and its empty virtuals (0x00011C80, 0x00011C90).

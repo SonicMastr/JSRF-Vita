@@ -52,7 +52,7 @@ std::vector<Replacement> media() {
         // Folded functions (spec M12-D8). read_dword_at_0 is 3 bytes long; its row runs into the padding after it
         // (spec M12-D5).
         with_footprint(JSRF_REPLACE_FASTCALL(0x00043700, common::read_dword_at_0, "8B01C3909090"), nothing),
-        lockstep_only(JSRF_REPLACE_THISCALL(0x00039A40, common::remove_node_of_list_at_0c, "8B4424048B50"),
+        lockstep_only(JSRF_REPLACE_THISCALL(0x00039A40, common::remove_node_of_list_at_0c, "8B4424048B5044"),
                       kKernelCalls),
     };
 }

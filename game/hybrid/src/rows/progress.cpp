@@ -41,8 +41,8 @@ std::vector<Replacement> progress() {
         // flags_all_match and write_flags differ at their 6th byte (PUSH EBP or PUSH ESI).
         with_footprint(JSRF_REPLACE_THISCALL(0x00039D40, progress::flags_all_match, "538B5C240C55"),
                        footprints::nothing),
-        with_footprint(JSRF_REPLACE_THISCALL(0x00039D80, progress::write_flags, "538B5C240C56"), kObject),
-        with_footprint(JSRF_REPLACE_THISCALL(0x00039DB0, progress::flag_is_set, "8B4424088B542404"),
+        with_footprint(JSRF_REPLACE_THISCALL(0x00039D80, progress::write_flags, "538B5C240C5633"), kObject),
+        with_footprint(JSRF_REPLACE_THISCALL(0x00039DB0, progress::flag_is_set, "8B4424088B54240425"),
                        footprints::nothing),
         with_footprint(JSRF_REPLACE_THISCALL(0x00039DE0, progress::set_flag, "8B44240C8B54"), kObject),
         with_footprint(JSRF_REPLACE_THISCALL(0x0003AE20, progress::clear_flag_set, "8B44240483F803"), kObject),
@@ -80,7 +80,7 @@ std::vector<Replacement> progress() {
         with_footprint(JSRF_REPLACE_THISCALL(0x00039C80, progress::set_value_08, "8B442404894108"), kObject),
         with_footprint(JSRF_REPLACE_THISCALL(0x00039C90, progress::set_value_0c, "8B44240489410C"), kObject),
         with_footprint(JSRF_REPLACE_FASTCALL(0x0003A900, progress::count_frame, "FF4110C39090"), kObject),
-        with_footprint(JSRF_REPLACE_THISCALL(0x0003AE00, progress::get_counter_and_seconds, "568B74240885"),
+        with_footprint(JSRF_REPLACE_THISCALL(0x0003AE00, progress::get_counter_and_seconds, "568B74240885F674"),
                        footprints::object_at_argument<0, 8>),
         // save_file_size does not read ECX and takes no argument: cdecl. Its bytes are its whole body.
         JSRF_REPLACE(0x0003A910, progress::save_file_size, "B860350000C3"),
