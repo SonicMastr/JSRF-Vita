@@ -90,3 +90,5 @@ add_test(NAME lockstep_diff COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/too
 add_test(NAME bisect_replacements COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_bisect_replacements.py)
 # tools/decomp_progress.py (spec M9 criterion 6): its unit tests, which also read the repository's own table.
 add_test(NAME decomp_progress COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_decomp_progress.py)
+# tools/decomp_frontier.py (spec M12-D3): its unit tests, on synthetic symbol files.
+add_test(NAME decomp_frontier COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_decomp_frontier.py)

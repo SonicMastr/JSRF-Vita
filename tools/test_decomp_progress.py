@@ -17,6 +17,11 @@ FUNCTIONS = """address,size,name,section,origin
 0x001BA8F0,28,FUN_001ba8f0,MMATRIX,game
 """
 
+DISCOVERED = """address,size,section,origin,evidence
+0x00013000,40,.text,game,data@0x001C5000
+0x00013100,40,.text,game,imm@0x00011010
+"""
+
 TABLE = """
         JSRF_REPLACE(0x00011000, rng_seed, "8B442404A38CE52200C3"),
         JSRF_REPLACE_PLANTED(0x00011100, planted, "A18CE5"),
@@ -54,6 +59,30 @@ class ProgressTest(unittest.TestCase):
                                        decomp_progress.replaced_addresses(TABLE + 'JSRF_REPLACE(0x00012000, f, "C3")'))
         self.assertEqual(lines[0], "decomp: 3 of 4 game functions (75.00%), 200 of 250 bytes of game code (80.00%)")
         self.assertEqual(lines[-1], "  library  1 xdk/crt functions replaced, 30 bytes")
+
+    def test_discovered_functions_count_toward_the_game(self):
+        # Spec M12-D2: functions Ghidra never defined are game code too, and rows may name them.
+        functions = decomp_progress.functions_by_address(FUNCTIONS)
+        functions.update(decomp_progress.discovered_by_address(DISCOVERED))
+        lines = decomp_progress.report(functions,
+                                       decomp_progress.replaced_addresses(TABLE + 'JSRF_REPLACE(0x00013000, d, "C3")'))
+        self.assertEqual(lines[0], "decomp: 4 of 6 game functions (66.67%), 240 of 330 bytes of game code (72.73%)")
+        self.assertEqual(lines[1], "  .text    2 of 4 functions, 140 of 230 bytes")
+
+    def test_main_reads_the_discovered_functions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            functions = Path(tmp) / "functions.csv"
+            functions.write_text(FUNCTIONS, encoding="utf-8")
+            discovered = Path(tmp) / "discovered_functions.csv"
+            discovered.write_text(DISCOVERED, encoding="utf-8")
+            table = Path(tmp) / "replacements.cpp"
+            table.write_text('JSRF_REPLACE(0x00013000, d, "C3")', encoding="utf-8")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = decomp_progress.main(["--functions", str(functions), "--discovered", str(discovered),
+                                             "--table", str(table)])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.getvalue().startswith("decomp: 1 of 6 game functions"))
 
     def test_an_address_that_is_not_a_function_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
