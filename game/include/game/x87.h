@@ -17,9 +17,22 @@ namespace game::x87 {
 // scaled angle lies within about 1e-11 of a half-integer (spec M10 R2).
 int32_t atan2_to_angle(double y, double x, float scale);
 
+// A sine and a cosine, each rounded to a float.
+struct SinCos {
+    float sin;
+    float cos;
+};
+
+// FLD dword angle; FSINCOS; FSTP dword (the cosine, ST0); FSTP dword (the sine): the sine and cosine of an angle in
+// radians, rounded to floats (spec M11-D7). FSINCOS computes in the 64-bit extended format whatever the control word's
+// precision. The portable body rounds std::sin and std::cos of the angle, in double, to float; the two differ only when
+// a result lies within about 2^-53 of a float rounding boundary, or where the platform's sine is not within an ulp.
+SinCos sin_cos(float angle);
+
 // The exact versions, one per sequence; a null entry runs the portable body.
 struct ExactHooks {
     int32_t (*atan2_to_angle)(double y, double x, float scale) = nullptr;
+    SinCos (*sin_cos)(float angle) = nullptr;
 };
 // Installs `hooks` (nullptr for the portable bodies). Called once at boot, before any game code runs.
 void set_exact_hooks(const ExactHooks* hooks);

@@ -36,5 +36,8 @@ void three_dwords_at_first_argument(const FootprintCall& call, Footprint& out); 
 void current_and_rotation_matrix(const FootprintCall& call, Footprint& out);
 // Nothing outside the globals: a function that only reads through its pointer.
 void nothing(const FootprintCall& call, Footprint& out);
+// XAPILIB's heap (spec M11 §4): the record return_uncommitted_range clears (its link, address and size) and the heap's
+// list head it becomes (Heap+0x4C), found through the segment (the first stack argument) as the original finds it.
+void uncommitted_range_returned(const FootprintCall& call, Footprint& out);
 
 }  // namespace game::footprints

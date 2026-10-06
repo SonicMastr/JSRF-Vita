@@ -235,4 +235,10 @@ struct GuestRegs {
 };
 GuestRegs call_guest_regs(const void* fn, const uint32_t* args, uint32_t count, GuestRegs in);
 
+// For host code reached through a guest-entry stub (the stack scrub, spec M11-D8): the guest stack below that entry,
+// [*low, *top). `top` is the entry's register save area, which the stub reads on its way back (the guest's return
+// address is 28 bytes above it); `low` is the bottom of the thread's guest stack. False when the calling thread does
+// not run on a stack block.
+bool guest_stack_below_entry(uint32_t* low, uint32_t* top);
+
 }  // namespace xkrnl

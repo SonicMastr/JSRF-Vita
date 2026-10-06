@@ -61,11 +61,21 @@ struct Replacement {
     bool takes_pointers = false;   // a pointer or reference parameter, or `this`: writes A/B would not compare (M7-D5)
     bool planted = false;          // a deliberately wrong replacement for the harness's own test; never on by default
     FootprintFunction footprint = nullptr;   // what a call writes outside the game globals (M9-D7); null: nothing known
+    // Why A/B cannot compare this row, or null (spec M11-D3): lockstep's hash compare checks it instead.
+    const char* lockstep_only_reason = nullptr;
 };
 
 // `row` with a footprint: game::with_footprint(JSRF_REPLACE_FASTCALL(...), footprint_function).
 inline Replacement with_footprint(Replacement row, FootprintFunction footprint) {
     row.footprint = footprint;
+    return row;
+}
+
+// `row` checked by lockstep only (spec M11-D3): A/B runs the original first and then restores a snapshot of memory, which
+// cannot undo what a call does in the kernel (an allocator's reservations and commits), so the second run would see a
+// different kernel. --ab refuses such a row with `reason`; integration_diff's hash compare checks it.
+inline Replacement lockstep_only(Replacement row, const char* reason) {
+    row.lockstep_only_reason = reason;
     return row;
 }
 

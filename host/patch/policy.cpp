@@ -9,6 +9,10 @@ XdkOutcome decide_xdk(const symbols::XdkSym& x, const std::string& section, cons
     return XdkOutcome::Trapped;
 }
 
+bool runs_original(XdkOutcome outcome) {
+    return outcome == XdkOutcome::Untouched || outcome == XdkOutcome::Native;
+}
+
 std::vector<XdkDecision> plan_xdk(const symbols::SymbolDb& syms, const Registry& registry) {
     std::vector<XdkDecision> plan;
     plan.reserve(syms.xdk().size());

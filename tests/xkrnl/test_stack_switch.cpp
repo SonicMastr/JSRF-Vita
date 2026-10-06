@@ -323,6 +323,32 @@ Results run_root() {
     return g_results;
 }
 
+// ---- The stack scrub's range (spec M11-D8): host code reached through a stub learns the guest stack below the
+// entry, [low, top). The scrub zeroes below `top`, so everything the guest still needs (the return address and the
+// arguments, 28 bytes and more above it) must lie at or above it.
+struct ScrubRange {
+    bool found = false;
+    uint32_t low = 0, top = 0;
+    uint32_t above[4] = {};   // the dwords from top + 28: the guest's return address, then the stdcall arguments
+    uintptr_t root_sp = 0;
+    uint32_t expected_low = 0;
+};
+ScrubRange g_scrub;
+int(XBOXAPI* g_scrub_stub)(int, int, int) = nullptr;
+
+int XBOXAPI host_records_scrub_range(int, int, int) {
+    g_scrub.found = guest_stack_below_entry(&g_scrub.low, &g_scrub.top);
+    if (g_scrub.found)
+        std::memcpy(g_scrub.above, reinterpret_cast<const void*>(uintptr_t(g_scrub.top) + 28), sizeof g_scrub.above);
+    return 0;
+}
+
+void XBOXAPI scrub_root(PVOID) {
+    g_scrub.root_sp = here();
+    g_scrub.expected_low = stacks().sw.host_high + uint32_t(detail::kStackGuardBytes);
+    g_scrub_stub(0x11111111, 0x22222222, 0x33333333);
+}
+
 }  // namespace
 
 TEST_CASE("stack switch: a guest thread runs guest code on the guest stack and host code on the host stack") {
@@ -382,6 +408,22 @@ TEST_CASE("stack switch: PsTerminateSystemThread from the host stack ends the th
     run_thread(&exit_root);
     CHECK(g_ended_block != 0);
     CHECK(g_next_block == g_ended_block);
+}
+
+TEST_CASE("stack switch: guest_stack_below_entry names the guest stack below the entry's save area (spec M11-D8)") {
+    uint32_t low = 0, top = 0;
+    CHECK_FALSE(guest_stack_below_entry(&low, &top));   // the test's own thread has no stack block
+    if (!g_scrub_stub) g_scrub_stub = stub_for(&host_records_scrub_range);
+    g_scrub = ScrubRange{};
+    run_thread(&scrub_root);
+    REQUIRE(g_scrub.found);
+    CHECK(g_scrub.low == g_scrub.expected_low);   // the guest stack's bottom, above the host stack and its guard
+    CHECK(g_scrub.top > g_scrub.low);
+    CHECK(g_scrub.top < g_scrub.root_sp);         // below the guest frame that made the call
+    CHECK(g_scrub.root_sp - g_scrub.top < 0x100);
+    CHECK(g_scrub.above[1] == 0x11111111u);       // the arguments, above the return address
+    CHECK(g_scrub.above[2] == 0x22222222u);
+    CHECK(g_scrub.above[3] == 0x33333333u);
 }
 
 #endif  // _M_IX86

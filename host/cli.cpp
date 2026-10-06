@@ -45,6 +45,7 @@ const char* const kUsage =
     "            [--deterministic [--unpaced]] [--hash-log <file>] [--hash-compare <file>]\n"
     "            [--poke <addr>=<dword>@<frame> | *<pointer>+<offset>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
     "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
+    "            [--stack-scrub]\n"
     "       jsrf --check-layout\n";
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
@@ -119,6 +120,10 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
             const std::optional<lockstep::Poke> poke = lockstep::parse_poke(argv[++i], err);
             if (!poke) return std::nullopt;
             o.pokes.push_back(*poke);
+            continue;
+        }
+        if (a == "--stack-scrub") {
+            o.stack_scrub = true;
             continue;
         }
         if (a == "--ab") {
@@ -244,6 +249,11 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
     }
     if (have_ab_every && o.ab.empty()) {
         err = "--ab-every needs --ab";
+        return std::nullopt;
+    }
+    // Spec M11-D8: rows that are not replaced run their original with its bytes put back, as A/B does.
+    if (o.stack_scrub && !o.deterministic) {
+        err = "--stack-scrub needs --deterministic";
         return std::nullopt;
     }
     if (!o.replacements.empty() && o.replacements != "none" &&

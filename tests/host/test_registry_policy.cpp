@@ -70,6 +70,14 @@ TEST_CASE("decide_xdk: registered, native XAPI, trapped hardware libraries, unto
     CHECK(patch::decide_xdk(row(1, "D3DDevice_Swap", "D3D8", "stdcall", true), "D3D", reg) == XdkOutcome::Registered);
 }
 
+TEST_CASE("runs_original: the game's own code runs when the row is untouched or native, not behind a JMP") {
+    using patch::XdkOutcome;
+    CHECK(patch::runs_original(XdkOutcome::Untouched));
+    CHECK(patch::runs_original(XdkOutcome::Native));
+    CHECK_FALSE(patch::runs_original(XdkOutcome::Registered));
+    CHECK_FALSE(patch::runs_original(XdkOutcome::Trapped));
+}
+
 TEST_CASE("plan_xdk takes each row's section from functions.csv, and patched_functions lists what gets a JMP") {
     const auto dir = std::filesystem::temp_directory_path() / "jsrf_policy_test";
     std::filesystem::create_directories(dir);

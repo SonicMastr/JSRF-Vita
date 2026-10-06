@@ -86,5 +86,7 @@ bool on_thread_stacks();
 uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count);
 // The same with ECX and EDX in and EAX, EDX and ST0 out (xkrnl::call_guest_regs, kernel.h).
 GuestRegs call_guest_regs(const void* fn, const uint32_t* args, uint32_t count, GuestRegs in);
+// xkrnl::guest_stack_below_entry (kernel.h).
+bool guest_stack_below_entry(uint32_t* low, uint32_t* top);
 
 }  // namespace xkrnl::detail

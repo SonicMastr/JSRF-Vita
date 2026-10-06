@@ -3,7 +3,10 @@
 set(JSRF_GAME_TESTS
   game/test_rng.cpp game/test_float4.cpp game/test_convert.cpp game/test_x87.cpp
   game/test_matrix_stack.cpp game/test_matrix_transform.cpp game/test_matrix_rotate.cpp game/test_matrix_derived.cpp
-  game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_geometry.cpp)
+  game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_angle_table.cpp
+  game/test_math_geometry.cpp
+  game/test_kernel.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
+  game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
@@ -99,7 +102,8 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/s
 if(JSRF_BUILD_HOST)
   # The hybrid layer (spec M7, M9-D3): the replacement table, the A/B entries and game::orig, x86 only.
   target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_ab.cpp
-    game_hybrid/test_bindings.cpp game_hybrid/test_footprints.cpp game_hybrid/test_x87_exact.cpp)
+    game_hybrid/test_bindings.cpp game_hybrid/test_footprints.cpp game_hybrid/test_x87_exact.cpp
+    game_hybrid/test_kernel_services.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
@@ -183,12 +187,13 @@ if(JSRF_BUILD_HOST)
   add_test(NAME integration_audio COMMAND jsrf_integration_tests --test-case=audio:*)
   set_tests_properties(integration_audio PROPERTIES TIMEOUT 400 RESOURCE_LOCK jsrf_boot)
   # Spec M7 §1 criteria 2 and 5: the real replacements and the planted bad one under A/B and bisection
-  # (integration/test_diff.cpp). TIMEOUT: a warm-up boot (125 s with slack), four deterministic unpaced boots
-  # (pristine, real, the real A/B, the planted A/B; each held to kDeterministicBootSeconds, 275 s with run()'s extra
-  # wait) and the bisection's four runs of 60 virtual seconds, which the tool does not time out itself; at most 275 s
-  # each is assumed: 125 + 4 * 275 + 4 * 275 = 2325, rounded up to 2400. The real total is about 10 minutes.
+  # (integration/test_diff.cpp). TIMEOUT: a warm-up boot (125 s with slack); three boots with --stack-scrub (pristine,
+  # real, the real A/B; each held to kScrubbedBootSeconds, 575 s with run()'s extra wait); the planted A/B
+  # (kDeterministicBootSeconds, 275 s); and the bisection's four scrubbed runs of 60 virtual seconds, which the tool
+  # does not time out itself, at most 275 s each (half the pristine run's 269 s, doubled): 125 + 3 * 575 + 275 +
+  # 4 * 275 = 3225, rounded up to 3300. The real total was 17 minutes on the debug build (1021 s, 2026-10-06).
   add_test(NAME integration_diff COMMAND jsrf_integration_tests --test-case=diff:*)
-  set_tests_properties(integration_diff PROPERTIES TIMEOUT 2400 RESOURCE_LOCK jsrf_boot)
+  set_tests_properties(integration_diff PROPERTIES TIMEOUT 3300 RESOURCE_LOCK jsrf_boot)
   # Spec M8 §1 criterion 1: a save written by one run loads in another (integration/test_save.cpp). TIMEOUT: a warm-up
   # boot (125 s with slack) and two deterministic unpaced boots (275 s each with run()'s extra wait): 675, rounded up
   # to 700.

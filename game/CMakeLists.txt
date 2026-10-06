@@ -2,9 +2,12 @@
 # no inline assembly and no intrinsics outside include/game/float4.h (spec M9 criterion 1), and every configuration
 # builds it, the portable-only one included. The hybrid layer (hybrid/, `game_hybrid`) binds it to the original's
 # conventions for the x86 host.
-add_library(game STATIC src/rng.cpp src/x87.cpp src/matrix/stack.cpp src/matrix/transform.cpp src/matrix/rotate.cpp src/matrix/derived.cpp
-  src/math/vector.cpp src/math/scalar.cpp src/math/angle.cpp
-  src/math/geometry.cpp)
+add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/matrix/stack.cpp src/matrix/transform.cpp src/matrix/rotate.cpp src/matrix/derived.cpp
+  src/math/vector.cpp src/math/scalar.cpp src/math/angle.cpp src/math/angle_table.cpp
+  src/math/geometry.cpp
+  src/xapi/heap_blocks.cpp src/xapi/heap_ranges.cpp src/xapi/heap_api.cpp
+  src/xapi/heap_segments.cpp src/xapi/heap_core.cpp
+  src/xapi/heap_realloc.cpp src/xapi/virtual_memory.cpp src/crt/malloc.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
 target_link_libraries(game PUBLIC xmem)
@@ -29,6 +32,21 @@ endif()
 set(JSRF_GAME_FP_OPTIONS "$<$<COMPILE_LANGUAGE:C,CXX>:${game_fp_option}>" CACHE INTERNAL
     "the floating-point options of the game code and its tests (spec M9-D6 a)")
 target_compile_options(game PRIVATE ${JSRF_GAME_FP_OPTIONS})
+
+# Spec M11-D9: the decompiled code is optimized in every configuration, Debug included. It replaces the original's
+# optimized code on the game's real-time path; unoptimized, the M9-M10 rows ran the title's attract demo at 52-58 fps
+# on the debug build (the pacing floor is 56.94; with the originals, 58-60). The flags variable is read from the
+# directory that creates a target, so this changes only `game` and `game_hybrid` (in game/hybrid, which inherits it).
+# MSVC's Debug defaults /Od and /Ob0 would conflict with /O2 (warning D9025), and /RTC1 cannot be combined with it
+# (error D8016). Debug information is unaffected (CMAKE_MSVC_DEBUG_INFORMATION_FORMAT, policy CMP0141).
+if(MSVC)
+  foreach(flag /Od /Ob0 /RTC1)
+    string(REPLACE "${flag}" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+  endforeach()
+  string(APPEND CMAKE_CXX_FLAGS_DEBUG " /O2")
+else()
+  string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O2")
+endif()
 
 if(JSRF_BUILD_HOST)
   add_subdirectory(hybrid)

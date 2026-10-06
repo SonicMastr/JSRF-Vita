@@ -26,4 +26,11 @@ int32_t atan2_to_angle(double y, double x, float scale) {
     return round_to_int32(std::atan2(y, x) * double(scale));
 }
 
+SinCos sin_cos(float angle) {
+    if (g_hooks && g_hooks->sin_cos) return g_hooks->sin_cos(angle);
+    // FLD of a dword is exact in a double; each FSTP dword rounds its result to a float.
+    const double radians = angle;
+    return {float(std::sin(radians)), float(std::cos(radians))};
+}
+
 }  // namespace game::x87

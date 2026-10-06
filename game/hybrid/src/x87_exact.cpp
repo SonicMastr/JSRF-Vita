@@ -20,8 +20,20 @@ int32_t exact_atan2_to_angle(double y, double x, float scale) {
     return angle;
 }
 
+game::x87::SinCos exact_sin_cos(float angle) {
+    float sine, cosine;
+    // As 0x0014C978 does it: FSINCOS replaces ST0 with its sine and pushes its cosine, so the cosine is stored first.
+    __asm {
+        fld angle
+        fsincos
+        fstp cosine
+        fstp sine
+    }
+    return {sine, cosine};
+}
+
 void install_exact_x87() {
-    static const game::x87::ExactHooks hooks = {&exact_atan2_to_angle};
+    static const game::x87::ExactHooks hooks = {&exact_atan2_to_angle, &exact_sin_cos};
     game::x87::set_exact_hooks(&hooks);
 }
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """How much of the game's own code is decompiled (spec M9 criterion 6): the replaced functions and their bytes, against
-the game functions of symbols/functions.csv (origin `game`), in total and per XBE section.
+the game functions of symbols/functions.csv (origin `game`), in total and per XBE section. Rows that replace a library
+function the game calls (origin `xdk` or `crt`, such as M11's heap) count on a line of their own (spec M11-D5).
 
 usage: decomp_progress.py [--functions <functions.csv>] [--table <replacements.cpp>]
 
@@ -10,11 +11,12 @@ JSRF_REPLACE_PLANTED (a deliberately wrong row for the harness's own test). A fu
 name it. Its size is functions.csv's `size` column, in bytes of code, so no disassembler is needed. Every native build
 (x86-64, ARM, the Vita) needs both numbers at 100% (spec M9-D1).
 
-Prints, for example:
-    decomp: 99 of 4,795 game functions (2.06%), 8,840 of 1,038,435 bytes of game code (0.85%)
-      .text    60 of 4,754 functions, 4,608 of 1,034,025 bytes
-      MMATRIX  39 of 41 functions, 4,232 of 4,410 bytes
-Exits 1 when a row names an address that is not a game function of functions.csv, and 2 on a usage error.
+Prints, for example (after M11):
+    decomp: 104 of 4,628 game functions (2.25%), 9,472 of 1,008,568 bytes of game code (0.94%)
+      .text    63 of 4,587 functions, 5,062 of 1,004,158 bytes
+      MMATRIX  41 of 41 functions, 4,410 of 4,410 bytes
+      library  32 xdk/crt functions replaced, 10,364 bytes
+Exits 1 when a row names an address that is not a function of functions.csv, and 2 on a usage error.
 """
 import csv
 import re
@@ -38,27 +40,33 @@ def replaced_addresses(table_text):
     return list(seen)
 
 
-def game_functions(functions_csv_text):
-    """{address: (section, size)} for every function whose origin is `game`."""
+def functions_by_address(functions_csv_text):
+    """{address: (section, size, origin)} for every function of functions.csv."""
     out = {}
     for row in csv.DictReader(functions_csv_text.splitlines()):
-        if row["origin"] == "game":
-            out[int(row["address"], 16)] = (row["section"], int(row["size"]))
+        out[int(row["address"], 16)] = (row["section"], int(row["size"]), row["origin"])
     return out
 
 
 def report(functions, addresses):
-    """The report's lines, or raises ValueError naming an address that is not a game function."""
+    """The report's lines, or raises ValueError naming an address that is not a function of functions.csv."""
     unknown = [a for a in addresses if a not in functions]
     if unknown:
-        raise ValueError("not a game function in functions.csv: " + ", ".join(f"0x{a:08X}" for a in unknown))
+        raise ValueError("not a function in functions.csv: " + ", ".join(f"0x{a:08X}" for a in unknown))
     sections = OrderedDict()
-    for section, size in functions.values():
+    for section, size, origin in functions.values():
+        if origin != "game":
+            continue
         totals = sections.setdefault(section, [0, 0, 0, 0])   # functions, bytes, replaced functions, replaced bytes
         totals[0] += 1
         totals[1] += size
+    library_functions = library_bytes = 0
     for a in addresses:
-        section, size = functions[a]
+        section, size, origin = functions[a]
+        if origin != "game":
+            library_functions += 1
+            library_bytes += size
+            continue
         sections[section][2] += 1
         sections[section][3] += size
     all_functions = sum(t[0] for t in sections.values())
@@ -69,6 +77,7 @@ def report(functions, addresses):
              f"{done_bytes:,} of {all_bytes:,} bytes of game code ({100 * done_bytes / all_bytes:.2f}%)"]
     for section, (count, size, done, done_size) in sections.items():
         lines.append(f"  {section:<8} {done:,} of {count:,} functions, {done_size:,} of {size:,} bytes")
+    lines.append(f"  {'library':<8} {library_functions:,} xdk/crt functions replaced, {library_bytes:,} bytes")
     return lines
 
 
@@ -87,7 +96,7 @@ def main(argv):
             print(__doc__.strip().splitlines()[2], file=sys.stderr)
             return 2
     try:
-        lines = report(game_functions(functions_path.read_text(encoding="utf-8")),
+        lines = report(functions_by_address(functions_path.read_text(encoding="utf-8")),
                        replaced_addresses(table_path.read_text(encoding="utf-8")))
     except ValueError as e:
         print(f"decomp_progress: {e}", file=sys.stderr)

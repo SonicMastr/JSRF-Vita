@@ -1,11 +1,12 @@
 // MMATRIX's stack functions (spec M9 §4): identity, load and store, push and pop, the translation row, transpose,
-// and saving and restoring the whole stack. None of them computes: every value is copied as its bits, as the
-// original's MOVAPS, MOVUPS and MOV do.
+// saving and restoring the whole stack, and (spec M11 §4 item 10) creating and destroying it. None of them computes:
+// every value is copied as its bits, as the original's MOVAPS, MOVUPS and MOV do.
 #include <cstring>
 #include <utility>
 
 #include "game/global.h"
 #include "matrix/matrix.h"
+#include "xapi/virtual_memory.h"
 
 namespace game::matrix {
 namespace {
@@ -27,6 +28,7 @@ constexpr uint32_t kSavedTag = 0x00000200;
 constexpr uint32_t kOk = 0x00000000;
 constexpr uint32_t kFail = 0x80004005;
 constexpr uint32_t kUnexpected = 0x8000FFFF;
+constexpr uint32_t kOutOfMemory = 0x8007000E;   // E_OUTOFMEMORY
 
 }  // namespace
 
@@ -120,6 +122,37 @@ uint32_t restore_stack(const SavedStack* saved) {
     global<xmem::GuestAddr>(kCurrentCellPointer) = saved->current_cell;
     global<xmem::GuestAddr>(kScratchMatrix) = saved->scratch;
     return kOk;
+}
+
+// 0x001BB690. The depth is rounded up to even (INC; AND ~1), and the block holds two matrices more: the scratch matrix
+// and a spare one, then the stack, whose matrices start as identity (REP STOSD of zeros, then 1.0 at +0x00, +0x14,
+// +0x28 and +0x3C). The sizes wrap as the original's 32-bit arithmetic does. The globals change only on success.
+uint32_t create_stack(uint32_t depth) {
+    const uint32_t matrices = (depth + 1) & ~1u;
+    const xmem::GuestAddr block = xapi::virtual_alloc(0, (matrices + 2) << 6, xapi::kMemCommit | xapi::kMemReserve,
+                                                      xapi::kPageReadWrite);
+    if (block == 0) return kOutOfMemory;
+    const xmem::GuestAddr first = block + 2 * sizeof(Matrix);
+    for (uint32_t i = 0; i < matrices; ++i) *xmem::host<Matrix>(first + i * sizeof(Matrix)) = kIdentity;
+    global<xmem::GuestAddr>(kStackBlock) = block;
+    global<xmem::GuestAddr>(kCurrentCell) = first;
+    global<xmem::GuestAddr>(kScratchMatrix) = block;
+    global<xmem::GuestAddr>(kCurrentCellPointer) = kCurrentCell;
+    return kOk;
+}
+
+// 0x001BB720: VirtualFree(block, 0, MEM_RELEASE) when there is a block, then the block, the scratch matrix and the
+// current-cell pointer are cleared (the current cell is not). EAX is VirtualFree's result, or the 0 just read.
+uint32_t destroy_stack() {
+    uint32_t result = 0;
+    const xmem::GuestAddr block = global<xmem::GuestAddr>(kStackBlock);
+    if (block != 0) {
+        result = xapi::virtual_free(block, 0, xapi::kMemRelease);
+        global<xmem::GuestAddr>(kStackBlock) = 0;
+    }
+    global<xmem::GuestAddr>(kScratchMatrix) = 0;
+    global<xmem::GuestAddr>(kCurrentCellPointer) = 0;
+    return result;
 }
 
 }  // namespace game::matrix

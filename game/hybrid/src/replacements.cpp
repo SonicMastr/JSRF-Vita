@@ -8,8 +8,20 @@
 #include "matrix/matrix.h"
 #include "footprints.h"
 #include "rng.h"
+#include "xapi/heap.h"
+#include "xapi/virtual_memory.h"
+#include "crt/malloc.h"
 
 namespace game {
+namespace {
+
+// Why A/B cannot compare a heap row, or a row that allocates through it (spec M11-D3); the hash compare of
+// integration_diff checks it instead.
+constexpr const char* kKernelCalls = "it reserves, commits or releases memory in the kernel, which A/B's snapshot "
+                                     "cannot roll back";
+constexpr const char* kFreeLists = "it relinks free-list neighbours anywhere in the heap, which no footprint can bound";
+
+}  // namespace
 
 const std::vector<Replacement>& replacements() {
     static const std::vector<Replacement> table = {
@@ -236,6 +248,57 @@ const std::vector<Replacement>& replacements() {
         with_footprint(JSRF_REPLACE(0x001BB460, matrix::invert, "A1044C26008B000F57"), footprints::current_matrix),
         with_footprint(JSRF_REPLACE(0x001BB9C0, matrix::matrix_angles, "51A1044C2600"),
                        footprints::three_dwords_at_first_argument),
+
+        // XAPILIB's heap (game/src/xapi/, spec M11 §4), stdcall like all of its functions. GetProcessHeap's bytes are
+        // its whole body.
+        JSRF_REPLACE_STDCALL(0x00148E3A, xapi::block_size, "8B4C240C8A41"),
+        JSRF_REPLACE_STDCALL(0x00148991, xapi::extra_stuff, "8B442404F640"),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00148897, xapi::insert_free_block, "558BEC51518B"), kFreeLists),
+        // take_uncommitted_range, initialize_heap_segment and grow_block_in_place share their first 6 bytes (a frame of
+        // 0xC bytes); the 7th tells them apart.
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00148261, xapi::take_uncommitted_range, "558BEC83EC0C53"), kKernelCalls),
+        with_footprint(JSRF_REPLACE_STDCALL(0x00148381, xapi::return_uncommitted_range, "8B4C24048B41"),
+                       footprints::uncommitted_range_returned),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001485C0, xapi::destroy_heap_segment, "558BEC518B45"), kKernelCalls),
+        JSRF_REPLACE(0x0014A838, xapi::process_heap, "A1D4DC2700C3"),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001483A2, xapi::insert_uncommitted_pages, "558BEC53568B"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001485F2, xapi::coalesce_free_blocks, "558BEC538B5D"), kFreeLists),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00148435, xapi::find_and_commit_pages, "558BEC515183"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00148E69, xapi::initialize_heap_segment, "558BEC83EC0C8B45"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014910E, xapi::decommit_free_block, "558BEC83EC24"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00148A3C, xapi::grow_block_in_place, "558BEC83EC0C8B55"), kKernelCalls),
+        // The entry points. RtlCreateHeap runs once, from XapiInitProcess at the XBE's entry, after the host has patched
+        // the rows.
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00148F87, xapi::extend_heap, "558BEC83EC10"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001493B8, xapi::create_heap, "6A6868D80B1E"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001489AD, xapi::destroy_heap, "558BEC51578B"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001497DC, xapi::allocate, "687801000068"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00149F5E, xapi::free_block, "6A5068F80B1E"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014A12E, xapi::reallocate, "682001000068"), kKernelCalls),
+        // XAPI's wrappers over the heap.
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014A821, xapi::heap_free, "FF74240CFF74"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014A83E, xapi::local_alloc, "8B442404FF74"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014A85B, xapi::local_free, "FF7424046A00"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014A805, xapi::heap_destroy, "FF742404E89F"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00145A2F, xapi::virtual_alloc, "558BECFF7514"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00145A5D, xapi::virtual_free, "558BECF64511"), kKernelCalls),
+        // The CRT's heap front end (game/src/crt/, spec M11 §4), cdecl. The game reaches malloc and free through the
+        // jump thunks 0x0004A8F0 and 0x0004A900, which stay.
+        lockstep_only(JSRF_REPLACE(0x0017C900, crt::heap_alloc, "8B44240485C0"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE(0x0017C927, crt::nh_malloc, "837C2404E077"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE(0x0017C953, crt::malloc, "FF3504522600"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE(0x0017C965, crt::free, "6A0C6858421E"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE(0x0017E64C, crt::realloc, "6A106830431E"), kKernelCalls),
+        // _msize only reads (GetProcessHeap, then RtlSizeHeap, which takes no lock), so A/B can compare it.
+        JSRF_REPLACE(0x0017E807, crt::msize, "6A106840431E"),
+        lockstep_only(JSRF_REPLACE(0x00180D39, crt::calloc_crt, "568B7424080F"), kKernelCalls),
+        // The angle table and MMATRIX's stack, which live in memory from VirtualAlloc (spec M11 §4 item 10). Each
+        // runs once when the game starts or ends. create_angle_table's bytes hold its CALL to 0x0014C910.
+        lockstep_only(JSRF_REPLACE(0x0014C910, math::build_angle_table, "83EC10576A04"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE(0x0014CAA0, math::create_angle_table, "E86BFEFFFF85"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE(0x0014CAD0, math::free_angle_table, "A1A44B260068"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001BB690, matrix::create_stack, "55568B74240C"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE(0x001BB720, matrix::destroy_stack, "A10C4C260056"), kKernelCalls),
     };
     return table;
 }

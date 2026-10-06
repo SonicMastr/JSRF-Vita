@@ -34,6 +34,10 @@ bool on_thread_stacks() {
     return false;
 }
 
+bool guest_stack_below_entry(uint32_t*, uint32_t*) {
+    return false;
+}
+
 uint32_t call_guest(const void*, const uint32_t*, uint32_t) {
     std::fprintf(stderr, "xkrnl: call_guest without stack switching\n");
     std::abort();

@@ -16,6 +16,7 @@
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
 #include "frame_stats.h"
+#include "game/hybrid/kernel_services.h"
 #include "game/hybrid/x87_exact.h"
 #include "input/live_input.h"
 #include "input/recording_input.h"
@@ -90,6 +91,13 @@ void kernel_log(xkrnl::LogLevel level, const char* message) {
 // The kernel's deadlock report (spec M4b-D5, amendment A11): it has logged `lockstep: deadlock ...` already.
 void on_lockstep_failed(const char*) {
     runtime::end_process(4, "lockstep: stopped (exit code 4)");
+}
+
+// game::kernel's fatal service (spec M11-D2, D4): decompiled code reached a path its survey showed was dead, or a
+// kernel service was missing. Logs `game: <message>` and ends the run with exit code 6.
+[[noreturn]] void game_fatal(const char* message) {
+    log::write(log::Level::Error, "game: %s", message);
+    runtime::end_process(6, "game: stopped (exit code 6)");
 }
 
 // The frame hook Swap calls (xd3d8::Services::frame_presented is a plain function pointer). Set before the guest
@@ -344,10 +352,11 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     if (switch_stacks) registry.route_targets(guest_entry_stub, {302, 312});
     const std::vector<patch::XdkDecision> plan = patch::plan_xdk(syms, registry);
     // SetLastError must run natively: the XPP stubs call into it. Registered or Trapped would mean the stubs call a JMP
-    // back into the host (a registered replacement or a trap stub) instead of the game's own function. plan_xdk is the
-    // earliest point at which the policy outcome is known, so the check is here and not next to the lookup above.
+    // back into the host (a registered replacement or a trap stub) instead of the game's own function; Native and
+    // Untouched (redirect=no since its callers are all XAPILIB, spec M11-D5) both run it. plan_xdk is the earliest point
+    // at which the policy outcome is known, so the check is here and not next to the lookup above.
     for (const patch::XdkDecision& d : plan) {
-        if (d.sym == set_last_error && d.outcome != patch::XdkOutcome::Native)
+        if (d.sym == set_last_error && !patch::runs_original(d.outcome))
             return fail("policy: SetLastError (0x00146429) is not run natively, but the XPP stubs call it");
     }
     size_t fs_sites = 0;
@@ -386,6 +395,9 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     xmem::set_base(0);
     // The x87 sequences run the original's instructions here, so A/B compares them bit for bit (spec M10-D2).
     game::hybrid::install_exact_x87();
+    // The decompiled XAPI and CRT code reaches the kernel through xkrnl's functions, as the guest's thunks do (spec
+    // M11-D2). A dead path it reaches, or a missing service, ends the run with exit code 6 (M11-D4).
+    game::hybrid::install_kernel_services(game_fatal);
     std::vector<const game::Replacement*> replaced;
     if (o.replacements.empty()) {
         replaced = patch::default_replacements(game::replacements());
@@ -405,16 +417,34 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         if (!found) return fail("--ab: " + name + " is not a replacement that is on");
         compared.push_back(found);
     }
+    // The stack scrub (spec M11-D8): every real row goes through its entry, whether replaced or not, and those not
+    // replaced (no chosen row at their address) run their original there.
+    std::vector<const game::Replacement*> patched = replaced, entries = compared, originals;
+    if (o.stack_scrub) {
+        for (const game::Replacement& r : game::replacements()) {
+            if (r.planted) continue;
+            bool covered = false;
+            for (const game::Replacement* chosen : replaced) covered = covered || chosen->address == r.address;
+            if (!covered) originals.push_back(&r);
+        }
+        patched.insert(patched.end(), originals.begin(), originals.end());
+        entries = patched;
+    }
     const auto route_game = [&](uint32_t target) { return switch_stacks ? guest_entry_stub(target) : target; };
-    if (!patch::apply_game_replacements(replaced, compared, mem, route_game, err, &rt.patch_log()))
+    if (!patch::apply_game_replacements(patched, entries, mem, route_game, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
     std::string replaced_names;
     for (const game::Replacement* r : replaced) replaced_names += std::string(replaced_names.empty() ? "" : ", ") + r->name;
     log::write(log::Level::Info, "game: %zu functions replaced%s%s", replaced.size(), replaced.empty() ? "" : ": ",
                replaced_names.c_str());
-    if (!compared.empty()) {
+    if (!compared.empty() || o.stack_scrub) {
         patch::AbConfig ab;
         ab.rows = compared;
+        if (o.stack_scrub) {
+            ab.scrubbed = patched;
+            ab.originals = originals;
+            ab.scrub_bytes = patch::kStackScrubBytes;
+        }
         ab.every = o.ab_every;
         ab.code = mem;
         ab.regions = patch::game_global_regions();
@@ -430,7 +460,11 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         std::string compared_names;
         for (const game::Replacement* r : compared)
             compared_names += std::string(compared_names.empty() ? "" : ", ") + r->name;
-        log::write(log::Level::Info, "game: A/B on %s, every %u calls", compared_names.c_str(), o.ab_every);
+        if (!compared.empty())
+            log::write(log::Level::Info, "game: A/B on %s, every %u calls", compared_names.c_str(), o.ab_every);
+        if (o.stack_scrub)
+            log::write(log::Level::Info, "game: stack scrub on %zu rows, %zu of them running their original",
+                       patched.size(), originals.size());
     }
     // Data exports point at the kernel's own storage (spec M2 §4.4): ExEventObjectType and
     // PsThreadObjectType are its type objects, the rest are variables in its low pool.

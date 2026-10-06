@@ -1,8 +1,8 @@
 #pragma once
 // Guest memory for the MMATRIX tests (spec M9 §4, M10 §4): the globals from 0x001C0000 (the constants of the look-at
-// and the angles) to past 0x00264C10, and a stack block, as 0x001BB690 sets them up. The block sits at 0x00265000 here (the game
-// allocates it on its heap); its first two matrices are the scratch matrix and a spare one, and the current cell
-// starts at the third (block + 0x80), as in the original.
+// and the angles) to past 0x00264C10, and a stack block, as 0x001BB690 sets them up. The block sits at 0x00265000 here
+// (the game allocates it with VirtualAlloc); its first two matrices are the scratch matrix and a spare one, and the
+// current cell starts at the third (block + 0x80), as in the original.
 #include <cstdint>
 #include <cstring>
 

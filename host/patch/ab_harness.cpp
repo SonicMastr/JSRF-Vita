@@ -25,6 +25,8 @@ struct Row {
     uint8_t jmp[kJmpBytes] = {};        // the JMP to its A/B entry, as patched
     uint64_t calls = 0;                 // touched only by the guest thread that calls the function
     std::atomic<uint32_t> comparisons{0};   // read by ab_summary on whichever thread ends the process
+    bool compared = false;              // listed with --ab
+    bool original_only = false;         // the stack scrub runs this row's original (it is not replaced)
 };
 
 // Memory compared for one call: its regions and their contents before the original ran and after it.
@@ -76,8 +78,42 @@ void write_site(uint8_t* site, const uint8_t* bytes) {
 // A row's first call and then every nth one (spec M9-D7), so a function the run reaches at all is compared.
 bool due(const void* key) {
     const auto found = g_harness->rows.find(key);
-    if (found == g_harness->rows.end()) return false;
+    if (found == g_harness->rows.end() || !found->second.compared) return false;
     return (found->second.calls++ % g_harness->config.every) == 0;
+}
+
+// The stack scrub (spec M11-D8). A row that is not replaced runs its original with its bytes back for the call, as A/B
+// runs one, but nothing is compared or restored. Another guest thread running meanwhile could call the row and miss
+// its scrub, so that stops the run, as in A/B (spec M7-D4).
+bool runs_original(const void* key) {
+    const auto found = g_harness->rows.find(key);
+    return found != g_harness->rows.end() && found->second.original_only;
+}
+
+xkrnl::GuestRegs call_original(const void* key, const uint32_t* args, uint32_t count, xkrnl::GuestRegs in) {
+    Row& row = g_harness->rows.at(key);
+    const auto& activity = g_harness->config.kernel_activity;
+    const uint64_t activity_before = activity ? activity() : 0;
+    write_site(row.site, row.original);
+    const xkrnl::GuestRegs regs =
+        xkrnl::call_guest_regs(reinterpret_cast<const void*>(uintptr_t(row.replacement->address)), args, count, in);
+    write_site(row.site, row.jmp);
+    if (activity && activity() != activity_before) {
+        g_harness->config.stop(std::string("stack scrub: ") + row.replacement->name +
+                               "'s original let other code run, which could call it unscrubbed (spec M11-D8)");
+    }
+    return regs;
+}
+
+// After every call of a scrubbed row: zero the guest stack below the call, from the entry's save area down by
+// scrub_bytes (or to the stack's bottom). The original wrote its frame there and the replacement wrote nothing, so a
+// later read of stack the game never wrote finds zeros in both runs.
+void after_call(const void*) {
+    uint32_t low = 0, top = 0;
+    if (!xkrnl::guest_stack_below_entry(&low, &top)) return;
+    const uint32_t bytes = g_harness->config.scrub_bytes;
+    const uint32_t start = top - low > bytes ? top - bytes : low;
+    std::memset(reinterpret_cast<void*>(uintptr_t(start)), 0, top - start);
 }
 
 xkrnl::GuestRegs run_original(const void* key, const uint32_t* args, uint32_t count, xkrnl::GuestRegs in) {
@@ -194,6 +230,8 @@ void compare(const void* key, const xkrnl::GuestRegs& original, const xkrnl::Gue
 // Why `r` cannot be compared, or "".
 std::string refusal(const game::Replacement& r, const Harness& h) {
     const std::string name = std::string("A/B: ") + r.name;
+    if (r.lockstep_only_reason)
+        return name + " is checked by lockstep only: " + r.lockstep_only_reason + " (spec M11-D3)";
     // Spec M7-D5: only the regions are snapshotted and compared, so a write through a pointer would be applied twice
     // (by the original, then by the replacement) and never compared, unless the row declares it (M9-D7).
     if (r.takes_pointers && !r.footprint)
@@ -212,11 +250,10 @@ bool start_ab(AbConfig config, std::string& err) {
     auto* h = new Harness;
     h->config = std::move(config);
     if (h->config.every == 0) h->config.every = 1;
-    for (const game::Replacement* r : h->config.rows) {
-        err = refusal(*r, *h);
-        if (!err.empty()) {
-            delete h;
-            return false;
+    const auto add_row = [&](const game::Replacement* r) -> Row* {
+        if (!h->config.code.ptr(r->address, kJmpBytes) || parse_hex(r->bytes).size() < kJmpBytes) {
+            err = std::string("A/B: ") + r->name + " at " + symbols::hex8(r->address) + " cannot be wrapped";
+            return nullptr;
         }
         Row& row = h->rows[r->function];
         row.replacement = r;
@@ -224,8 +261,34 @@ bool start_ab(AbConfig config, std::string& err) {
         // The row's bytes are the original's first ones (checked when the row was patched).
         std::memcpy(row.original, parse_hex(r->bytes).data(), kJmpBytes);
         std::memcpy(row.jmp, row.site, kJmpBytes);
+        return &row;
+    };
+    for (const game::Replacement* r : h->config.rows) {
+        err = refusal(*r, *h);
+        Row* row = err.empty() ? add_row(r) : nullptr;
+        if (!row) {
+            delete h;
+            return false;
+        }
+        row->compared = true;
+    }
+    for (const game::Replacement* r : h->config.scrubbed) {
+        if (h->rows.count(r->function)) continue;   // a compared row, already added
+        if (!add_row(r)) {
+            delete h;
+            return false;
+        }
+    }
+    for (const game::Replacement* r : h->config.originals) {
+        const auto found = h->rows.find(r->function);
+        if (found != h->rows.end()) found->second.original_only = true;
     }
     h->services = game::AbServices{&due, &run_original, &compare};
+    if (h->config.scrub_bytes > 0) {
+        h->services.runs_original = &runs_original;
+        h->services.call_original = &call_original;
+        h->services.after_call = &after_call;
+    }
     g_harness = h;
     game::set_ab_services(&g_harness->services);
     return true;

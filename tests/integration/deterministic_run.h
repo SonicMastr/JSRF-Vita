@@ -25,6 +25,11 @@ inline constexpr unsigned kRunForVirtualSeconds = 120;
 // Host seconds before a deterministic unpaced run counts as hung: twice the slowest measured hash-logged unpaced run,
 // rounded up to a multiple of 30 (survey section 10.1: the slowest of five debug runs took 120.5 s; 2 * 120.5 = 241).
 inline constexpr unsigned kDeterministicBootSeconds = 270;
+// The same for a run with --stack-scrub (spec M11-D8), whose every row call goes through its A/B entry and, for a row
+// that is not replaced, puts the original's bytes back for the call: twice the slowest measured scrubbed run, rounded
+// up to a multiple of 30. On the debug build (2026-10-06) the pristine run of 120 virtual s took 269 s, and
+// integration_diff's A/B run of 60 virtual s, which also compares every 64th call, 271 s.
+inline constexpr unsigned kScrubbedBootSeconds = 570;
 // The warm-up boot's length (survey section 8.4: the newest file of a cold boot is written 46.2 s in, plus 10 s,
 // rounded up to 5 s, held to the 60 s minimum). The boot must reach the garage, which the test checks.
 inline constexpr unsigned kWarmupSeconds = 60;
@@ -85,6 +90,7 @@ struct RunOptions {
     unsigned run_for = kRunForVirtualSeconds;   // virtual seconds
     fs::path userdata_from;                     // copied instead of the warm snapshot (M8: run B starts from run A's)
     bool keep_userdata = false;                 // the caller removes DeterministicRun::userdata
+    unsigned timeout_s = 0;                     // host seconds before it counts as hung; 0 for the default below
 };
 
 // One deterministic run from a fresh copy of the warm snapshot (amendment A10), or of `o.userdata_from`,
@@ -107,7 +113,7 @@ inline DeterministicRun deterministic_run(const std::string& xbe, const std::str
                        std::to_wstring(run_for) + L" " + options + L" --log " + quote_path(r.log);
     if (hash_log) cmd += L" --hash-log " + quote_path(r.hashes);
     const auto start = std::chrono::steady_clock::now();
-    const unsigned timeout_s = paced ? run_for + 60 : kDeterministicBootSeconds;
+    const unsigned timeout_s = o.timeout_s != 0 ? o.timeout_s : paced ? run_for + 60 : kDeterministicBootSeconds;
     r.code = run(cmd, timeout_s * 1000);
     r.host_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     r.log_text = read_all(r.log);

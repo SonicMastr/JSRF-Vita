@@ -2,10 +2,11 @@
 // MMATRIX (spec M9 §4): the game's matrix stack, a hand-written SSE library in the XBE section of that name
 // (0x001BA8A0-0x001BBAA2), much like Sega's Ninja library.
 //
-// The stack lives in one block of matrices that 0x001BB690 allocates (not decompiled yet: it calls the allocator):
+// The stack lives in one block of matrices that 0x001BB690 allocates with XAPI's VirtualAlloc:
 //   0x00264C04  the address of the "current cell", normally 0x00264C10
 //   0x00264C10  the current cell: the address of the current matrix, which push and pop move by 64 bytes
 //   0x00264C08  the address of the block's first matrix, a scratch matrix 0x001BAC70 and 0x001BB7C0 build in
+//   0x00264C0C  the block's address, which 0x001BB720 frees
 //   0x00264BA4  the address of the angle table: 4,096 (sin, cos) float pairs, indexed by 16-bit binary angles
 // Every function reaches the current matrix through the current cell, as the original does, so a stack that the game
 // restores with 0x001BB780 (another current cell) is followed.
@@ -43,6 +44,8 @@ static_assert(sizeof(SavedStack) == 12 && offsetof(SavedStack, current_cell) == 
 
 constexpr xmem::GuestAddr kCurrentCellPointer = 0x00264C04;
 constexpr xmem::GuestAddr kScratchMatrix = 0x00264C08;
+constexpr xmem::GuestAddr kStackBlock = 0x00264C0C;
+constexpr xmem::GuestAddr kCurrentCell = 0x00264C10;
 constexpr xmem::GuestAddr kAngleTable = 0x00264BA4;
 constexpr xmem::GuestAddr kSavedStack = 0x00264BF8;
 
@@ -63,6 +66,8 @@ void set_translation(const Vector3* translation);  // 0x001BB430, fastcall: row 
 void transpose();                                  // 0x001BB5E0, cdecl: current = its transpose
 SavedStack* save_stack();                          // 0x001BB750, cdecl: fills 0x00264BF8, returns it (EAX)
 uint32_t restore_stack(const SavedStack* saved);   // 0x001BB780, stdcall: an HRESULT (EAX)
+uint32_t create_stack(uint32_t depth);             // 0x001BB690, stdcall: VirtualAlloc; S_OK or E_OUTOFMEMORY
+uint32_t destroy_stack();                          // 0x001BB720, cdecl: VirtualFree's BOOL, or 0 (EAX)
 
 // --- Translations, scales and transforms (Task 8) ---
 

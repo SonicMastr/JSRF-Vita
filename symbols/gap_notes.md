@@ -198,6 +198,20 @@ Spec M3a-D4 and M3a-D7 and M3a plan ruling P3 extend the M2 rule above: every fu
 | dsound__FUN_0019E4BC | 0x0019E4BC | DSOUND | `XOR EAX,EAX; RET 0xC` |
 | dsound__FUN_0019E4C1 | 0x0019E4C1 | DSOUND | `XOR EAX,EAX; RET 4` |
 
+## XGCompressRect's DXT internals (M11 task 1)
+
+Spec M11-D5's `library_overrides.csv` names seven functions in the CRT ranges as XGRAPHC: the DXT compressor's internals, which only `XGCompressRect` (0x001BBE7C, itself `redirect=no` above) reaches. Their callers are still labelled game, so the redirect rule would make them `redirect=yes`, and an XGRAPHC `redirect=yes` function traps. Each runs natively through a `redirect=no` row instead (spec M3a-D7), 25 overrides in all: x87 code that calls nothing but the CRT's `floor` (0x0017C61D) and `_ftol` (0x0017C3E8), with no `fs:` access.
+
+| Address | Library | Why native |
+|---|---|---|
+| 0x00182C97 | XGRAPHC | x87 only; calls nothing but `floor` and `_ftol`; no `fs:` |
+| 0x00182FE5 | XGRAPHC | x87 only; calls nothing but `floor` and `_ftol`; no `fs:` |
+| 0x001830C1 | XGRAPHC | x87 only; calls nothing but `floor` and `_ftol`; no `fs:` |
+| 0x001831D0 | XGRAPHC | x87 only; calls nothing but `floor` and `_ftol`; no `fs:` |
+| 0x0018321E | XGRAPHC | x87 only; calls nothing but `floor` and `_ftol`; no `fs:` |
+| 0x001836C6 | XGRAPHC | x87 only; calls nothing but `floor` and `_ftol`; no `fs:` |
+| 0x00183E10 | XGRAPHC | x87 only; calls nothing but `floor` and `_ftol`; no `fs:` |
+
 The shader create/delete functions (0x0018FF90, 0x00190380, 0x00199B70, 0x00199BC0) and D3DDevice_CreateIndexBuffer (0x00199720) are also NATIVE-SAFE but are not overridden: `xd3d8` replaces them so one library owns every shader handle and every resource's memory (survey recommendation).
 
 Calling conventions: all 142 replaced functions (92 D3D8 and 50 DSOUND, the rest of the surface the game calls) now carry their convention in `xdk.csv`: `stdcall`, except D3DDevice_SetRenderState_Simple (0x0018E930), which is `fastcall` (ECX = NV2A method, EDX = value, no stack arguments). Three extra `xdk.csv` rows changed from `unknown` to `stdcall`: D3D_CreateStandAloneSurface (0x0018E800), Get2DSurfaceDesc (0x00192F50) and Lock3DSurface (0x001932E0). They are the jump targets of the replaced tail-JMP thunks D3DDevice_CreateImageSurface (0x0018CC50), Get2DSurfaceDesc (0x0018E5D0) and D3DVolumeTexture_LockBox (0x0018E660), and Ghidra shares the convention between a thunk and its target.
