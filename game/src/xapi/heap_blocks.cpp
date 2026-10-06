@@ -1,8 +1,51 @@
 // XAPILIB's heap: block sizes, the extra area, and free-list insertion (spec M11 §4 items 1-2).
 #include "game/global.h"
+#include "game/kernel.h"
 #include "xapi/heap.h"
 
 namespace game::xapi {
+namespace {
+
+uint8_t* in_use_bitmap(Heap& heap) {
+    return reinterpret_cast<uint8_t*>(heap.free_lists_in_use);
+}
+
+}  // namespace
+
+void link_free_block(xmem::GuestAddr heap_address, xmem::GuestAddr block) {
+    Heap& heap = heap_at(heap_address);
+    HeapEntry& entry = entry_at(block);
+    const uint16_t size = entry.size;
+    // The list entry the block goes in front of.
+    xmem::GuestAddr before;
+    if (size < 0x80) {
+        before = free_list(heap_address, size);
+        if (list_at(before).flink == before) in_use_bitmap(heap)[size >> 3] |= uint8_t(1u << (size & 7));
+    } else {
+        const xmem::GuestAddr head = free_list(heap_address, 0);
+        before = list_at(head).flink;
+        while (before != head && size > entry_at(before - 8).size) before = list_at(before).flink;
+    }
+    // InsertTailList(before, &entry.free_links), in the original's store order.
+    const xmem::GuestAddr links = block + 8;
+    const xmem::GuestAddr after = list_at(before).blink;
+    entry.free_links.flink = before;
+    entry.free_links.blink = after;
+    list_at(after).flink = links;
+    list_at(before).blink = links;
+}
+
+void unlink_free_block(xmem::GuestAddr heap_address, xmem::GuestAddr block) {
+    Heap& heap = heap_at(heap_address);
+    HeapEntry& entry = entry_at(block);
+    const xmem::GuestAddr flink = entry.free_links.flink, blink = entry.free_links.blink;
+    list_at(blink).flink = flink;
+    list_at(flink).blink = blink;
+    // Both links name the list head when the block was the list's only one.
+    if (flink == blink && entry.size < 0x80) in_use_bitmap(heap)[entry.size >> 3] ^= uint8_t(1u << (entry.size & 7));
+    if ((entry.flags & kEntryFillPattern) != 0)
+        unreachable("RtlpRemoveFreeBlock: a FILL_PATTERN block (no code sets the flag, heap survey §8)");
+}
 
 // 0x00148E3A. The entry is the 16 bytes before the pointer: its flags at -0x0B, its size at -0x10, its unused bytes at
 // -0x0A. A virtual block's entry holds a byte count, and its committed size sits at -0x18 (survey §4.4).
@@ -53,27 +96,7 @@ void insert_free_block(xmem::GuestAddr heap_address, xmem::GuestAddr block, uint
         entry.previous_size = previous_size;
         entry.segment_index = segment_index;
         entry.size = size;
-
-        // The list entry the block goes in front of.
-        xmem::GuestAddr before;
-        if (size < 0x80) {
-            before = free_list(heap_address, size);
-            if (list_at(before).flink == before) {
-                uint8_t* bitmap = reinterpret_cast<uint8_t*>(heap.free_lists_in_use);
-                bitmap[size >> 3] |= uint8_t(1u << (size & 7));
-            }
-        } else {
-            const xmem::GuestAddr head = free_list(heap_address, 0);
-            before = list_at(head).flink;
-            while (before != head && size > entry_at(before - 8).size) before = list_at(before).flink;
-        }
-        // InsertTailList(before, &entry.free_links), in the original's store order.
-        const xmem::GuestAddr links = current + 8;
-        const xmem::GuestAddr after = list_at(before).blink;
-        entry.free_links.flink = before;
-        entry.free_links.blink = after;
-        list_at(after).flink = links;
-        list_at(before).blink = links;
+        link_free_block(heap_address, current);
 
         units -= size;
         current += uint32_t(size) * 16;

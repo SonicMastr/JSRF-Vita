@@ -171,6 +171,16 @@ inline xmem::GuestAddr free_list(xmem::GuestAddr heap, uint32_t index) {
     return heap + uint32_t(offsetof(Heap, free_lists)) + index * 8;
 }
 
+// ---- Free lists (heap_blocks.cpp) ----
+// RtlpInsertFreeBlockDirect, which the original inlines: links the free block `block` (its size already written) into
+// its list: under 0x80 units at the tail of free_lists[size], setting the list's bitmap bit when the list was empty;
+// otherwise into list 0, before the first block of equal or larger size.
+void link_free_block(xmem::GuestAddr heap, xmem::GuestAddr block);
+// RtlpRemoveFreeBlock, which the original inlines: unlinks a free block, and toggles its list's bitmap bit (XOR) when
+// the list empties and the block is under 0x80 units. A FILL_PATTERN block would have its fill checked here; no code
+// sets that flag (heap survey §8), so it stops the program (spec M11-D4).
+void unlink_free_block(xmem::GuestAddr heap, xmem::GuestAddr block);
+
 // ---- Blocks (heap_blocks.cpp) ----
 // RtlSizeHeap, 0x00148E3A (stdcall: heap, flags, pointer; neither of the first two is read): the size the caller asked
 // for, from the block's entry; 0xFFFFFFFF when the block is not busy.
@@ -187,6 +197,30 @@ xmem::GuestAddr take_uncommitted_range(xmem::GuestAddr segment);
 void return_uncommitted_range(xmem::GuestAddr segment, xmem::GuestAddr range);
 // RtlpDestroyHeapSegment, 0x001485C0 (stdcall: segment): releases the segment's reservation unless it is the caller's.
 kernel::NtStatus destroy_heap_segment(xmem::GuestAddr segment);
+// RtlpInsertUnCommittedPages, 0x001483A2 (stdcall: segment, address, size): records [address, address + size) as
+// uncommitted, merged with an adjacent range on either side.
+void insert_uncommitted_pages(xmem::GuestAddr segment, xmem::GuestAddr address, uint32_t size);
+
+// ---- Coalescing, commits and segments (heap_segments.cpp) ----
+// An in/out size the caller owns is a host pointer (on the hybrid host the caller's guest stack variable).
+// RtlpCoalesceFreeBlocks, 0x001485F2 (stdcall: heap, block, &free_size, remove_from_list): merges a free block with free
+// neighbours; returns the merged block's address and updates *free_size (units).
+xmem::GuestAddr coalesce_free_blocks(xmem::GuestAddr heap, xmem::GuestAddr block, uint32_t* free_size,
+                                     uint8_t remove_from_list);
+// RtlpFindAndCommitPages, 0x00148435 (stdcall: heap, segment, &size, address): commits *size bytes of the first
+// uncommitted range big enough (at `address`, when not 0), and makes them a block; returns its address, or 0.
+xmem::GuestAddr find_and_commit_pages(xmem::GuestAddr heap, xmem::GuestAddr segment, uint32_t* size,
+                                      xmem::GuestAddr address);
+// RtlpInitializeHeapSegment, 0x00148E69 (stdcall: heap, segment, index, flags, base, uncommitted, commit limit): fills
+// a HEAP_SEGMENT and frees its committed space as one block; FALSE when its first block cannot be committed.
+uint8_t initialize_heap_segment(xmem::GuestAddr heap, xmem::GuestAddr segment, uint8_t segment_index, uint32_t flags,
+                                xmem::GuestAddr base, xmem::GuestAddr uncommitted, xmem::GuestAddr commit_limit);
+// RtlpDeCommitFreeBlock, 0x0014910E (stdcall: heap, block, units): decommits the whole pages inside a free run, and
+// frees what is left on either side; a run with no whole page is freed as it is.
+void decommit_free_block(xmem::GuestAddr heap, xmem::GuestAddr block, uint32_t units);
+// RtlpGrowBlockInPlace, 0x00148A3C (stdcall: heap, flags, busy block, size, allocation index): grows a busy block to
+// `index` units without moving it, from the free block after it or from newly committed pages; TRUE when it did.
+uint8_t grow_block_in_place(xmem::GuestAddr heap, uint32_t flags, xmem::GuestAddr block, uint32_t size, uint32_t index);
 
 // ---- XAPI (heap_api.cpp) ----
 // GetProcessHeap, 0x0014A838.

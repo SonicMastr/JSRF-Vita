@@ -64,6 +64,46 @@ void return_uncommitted_range(xmem::GuestAddr segment, xmem::GuestAddr range) {
     record.size = 0;
 }
 
+// 0x001483A2. The segment's ranges are kept in ascending address order. Walking them:
+//   - a range that ends where the new pages start absorbs them: it is unlinked and its record returned, the new pages
+//     grow to cover it, and the walk goes on from the same link;
+//   - the first range that starts after them either begins where they end, and grows backwards to cover them, or
+//     the new pages get a record of their own, linked in front of it.
+// The segment's range count and its largest range (bytes) follow; a new record is not made when no record is left.
+void insert_uncommitted_pages(xmem::GuestAddr segment_address, xmem::GuestAddr address, uint32_t size) {
+    HeapSegment& segment = segment_at(segment_address);
+    xmem::GuestAddr link = segment_address + uint32_t(offsetof(HeapSegment, uncommitted_ranges));
+    for (xmem::GuestAddr range = global<xmem::GuestAddr>(link); range != 0; range = global<xmem::GuestAddr>(link)) {
+        UncommittedRange& r = range_at(range);
+        if (r.address > address) {
+            if (address + size != r.address) break;
+            r.size += size;
+            r.address = address;
+            if (r.size > segment.largest_uncommitted_range) segment.largest_uncommitted_range = r.size;
+            return;
+        }
+        if (r.address + r.size == address) {
+            size += r.size;
+            address = r.address;
+            global<xmem::GuestAddr>(link) = r.next;
+            return_uncommitted_range(segment_address, range);
+            --segment.number_of_uncommitted_ranges;
+            if (size > segment.largest_uncommitted_range) segment.largest_uncommitted_range = size;
+        } else {
+            link = range;   // the record's link is its first dword
+        }
+    }
+    const xmem::GuestAddr record = take_uncommitted_range(segment_address);
+    if (record == 0) return;
+    UncommittedRange& r = range_at(record);
+    r.address = address;
+    r.size = size;
+    r.next = global<xmem::GuestAddr>(link);
+    global<xmem::GuestAddr>(link) = record;
+    ++segment.number_of_uncommitted_ranges;
+    if (size >= segment.largest_uncommitted_range) segment.largest_uncommitted_range = size;
+}
+
 // 0x001485C0: NtFreeVirtualMemory(&base, &0, MEM_RELEASE) on the segment's reservation, unless the caller supplied
 // the memory (flag bit 0); then it returns 0.
 kernel::NtStatus destroy_heap_segment(xmem::GuestAddr segment) {

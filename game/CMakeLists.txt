@@ -5,7 +5,8 @@
 add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/matrix/stack.cpp src/matrix/transform.cpp src/matrix/rotate.cpp src/matrix/derived.cpp
   src/math/vector.cpp src/math/scalar.cpp src/math/angle.cpp
   src/math/geometry.cpp
-  src/xapi/heap_blocks.cpp src/xapi/heap_ranges.cpp src/xapi/heap_api.cpp)
+  src/xapi/heap_blocks.cpp src/xapi/heap_ranges.cpp src/xapi/heap_api.cpp
+  src/xapi/heap_segments.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
 target_link_libraries(game PUBLIC xmem)
