@@ -32,33 +32,42 @@ class ProgressTest(unittest.TestCase):
     def test_rows_count_once_and_planted_rows_not_at_all(self):
         self.assertEqual(decomp_progress.replaced_addresses(TABLE), [0x00011000, 0x001BA8A0, 0x001BA8F0])
 
-    def test_only_game_functions_count(self):
-        functions = decomp_progress.game_functions(FUNCTIONS)
-        self.assertEqual(sorted(functions), [0x00011000, 0x00011100, 0x001BA8A0, 0x001BA8F0])
-        self.assertEqual(functions[0x001BA8A0], ("MMATRIX", 72))
+    def test_functions_keep_their_origin(self):
+        functions = decomp_progress.functions_by_address(FUNCTIONS)
+        self.assertEqual(sorted(functions), [0x00011000, 0x00011100, 0x00012000, 0x001BA8A0, 0x001BA8F0])
+        self.assertEqual(functions[0x001BA8A0], ("MMATRIX", 72, "game"))
+        self.assertEqual(functions[0x00012000], (".text", 30, "crt"))
 
     def test_report_totals_and_sections(self):
-        lines = decomp_progress.report(decomp_progress.game_functions(FUNCTIONS),
+        lines = decomp_progress.report(decomp_progress.functions_by_address(FUNCTIONS),
                                        decomp_progress.replaced_addresses(TABLE))
         self.assertEqual(lines, [
             "decomp: 3 of 4 game functions (75.00%), 200 of 250 bytes of game code (80.00%)",
             "  .text    1 of 2 functions, 100 of 150 bytes",
             "  MMATRIX  2 of 2 functions, 100 of 100 bytes",
+            "  library  0 xdk/crt functions replaced, 0 bytes",
         ])
 
-    def test_an_address_that_is_not_a_game_function_is_an_error(self):
+    def test_library_rows_count_apart_from_the_game(self):
+        # A row may replace a CRT or XDK function the game calls (spec M11-D5): it does not count toward the game.
+        lines = decomp_progress.report(decomp_progress.functions_by_address(FUNCTIONS),
+                                       decomp_progress.replaced_addresses(TABLE + 'JSRF_REPLACE(0x00012000, f, "C3")'))
+        self.assertEqual(lines[0], "decomp: 3 of 4 game functions (75.00%), 200 of 250 bytes of game code (80.00%)")
+        self.assertEqual(lines[-1], "  library  1 xdk/crt functions replaced, 30 bytes")
+
+    def test_an_address_that_is_not_a_function_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             functions = Path(tmp) / "functions.csv"
             functions.write_text(FUNCTIONS, encoding="utf-8")
             table = Path(tmp) / "replacements.cpp"
-            table.write_text('JSRF_REPLACE(0x00012000, crt_function, "C3")', encoding="utf-8")
+            table.write_text('JSRF_REPLACE(0x00012345, nowhere, "C3")', encoding="utf-8")
             err = io.StringIO()
             with redirect_stderr(err):
                 code = decomp_progress.main(["--functions", str(functions), "--table", str(table)])
         self.assertEqual(code, 1)
-        self.assertIn("0x00012000", err.getvalue())
+        self.assertIn("0x00012345", err.getvalue())
 
-    def test_the_repository_table_is_all_game_functions(self):
+    def test_the_repository_table_names_only_known_functions(self):
         out = io.StringIO()
         with redirect_stdout(out):
             code = decomp_progress.main([])

@@ -31,6 +31,9 @@ struct XdkDecision {
 constexpr const char* kXppSection = "XPP";
 
 XdkOutcome decide_xdk(const symbols::XdkSym& x, const std::string& section, const Registry& registry);
+// Whether the original code runs for this outcome: Untouched and Native leave the function's bytes alone; Registered
+// and Trapped put a JMP over them.
+bool runs_original(XdkOutcome outcome);
 // One decision per xdk.csv row, in file order. A row's section is the one of the functions.csv function containing
 // its address ("" if none).
 std::vector<XdkDecision> plan_xdk(const symbols::SymbolDb& syms, const Registry& registry);

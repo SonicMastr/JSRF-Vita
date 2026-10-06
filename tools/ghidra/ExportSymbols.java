@@ -3,6 +3,7 @@
 // or no arguments to be prompted. Output is deterministic: address order, LF, UTF-8.
 // Spec: docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md §12.1
 //
+// Reads, from the output directory, the hand-written redirect_overrides.csv and library_overrides.csv.
 // Writes, into the output directory:
 //   functions.csv       every function: address, size, name, section, origin (xdk | crt | game)
 //   kernel_imports.csv  the decoded kernel thunk table (slot, address, ordinal, name)
@@ -48,6 +49,8 @@ public class ExportSymbols extends GhidraScript {
     static final long THUNK_KEY_DEBUG = 0xEFB1F152L;
 
     private File outDir;
+    /** library_overrides.csv: address -> library, read once before any export (see libraryOf(Function)). */
+    private Map<Long, String> libraryOverrides = new HashMap<>();
 
     /** {instructionAddress, functionAddressOr0} of every class=dynamic fs: site (read by the coverage report). */
     final List<long[]> dynamicFsSites = new ArrayList<>();
@@ -60,6 +63,7 @@ public class ExportSymbols extends GhidraScript {
         outDir = args.length > 0 ? new File(String.join(" ", args))
                                  : askDirectory("JSRF symbols output directory", "Export");
         outDir.mkdirs();
+        libraryOverrides = loadLibraryOverrides();
         exportFunctions();
         exportKernelImports();
         exportFsAccesses();
@@ -117,8 +121,36 @@ public class ExportSymbols extends GhidraScript {
         return b == null ? "" : b.getName();
     }
 
+    /**
+     * Library of a function: the hand-written override when there is one (library_overrides.csv, spec M11-D5),
+     * otherwise the section and name rules. Every use goes through here, so an override reaches functions.csv's
+     * origin, xdk.csv and the redirect rule's view of its callers alike.
+     */
     String libraryOf(Function f) {
+        String override = libraryOverrides.get(f.getEntryPoint().getOffset());
+        if (override != null) return override;
         return libraryOf(f.getName(), sectionOf(f.getEntryPoint()));
+    }
+
+    /**
+     * Reads the hand-maintained library_overrides.csv (address,library,reason) from the output directory:
+     * address -> library (CRT, XAPILIB, XGRAPHC, D3D8 or DSOUND). It names the library of functions Ghidra left
+     * unnamed in the CRT's address ranges, from the survey docs/superpowers/notes/2026-10-06-m11-crt-survey.md
+     * (spec M11-D5), without renaming them in the Ghidra project. The reason column may contain commas, hence
+     * the split limit of 3.
+     */
+    Map<Long, String> loadLibraryOverrides() throws Exception {
+        Map<Long, String> m = new HashMap<>();
+        File f = new File(outDir, "library_overrides.csv");
+        if (!f.exists()) return m;
+        List<String> lines = Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
+        for (int i = 1; i < lines.size(); i++) {
+            String line = lines.get(i).trim();
+            if (line.isEmpty()) continue;
+            String[] p = line.split(",", 3);
+            m.put(Long.decode(p[0]), p[1]);
+        }
+        return m;
     }
 
     /** functions.csv origin column: game code has no library; CRT is "crt"; the other libraries are "xdk". */
@@ -173,7 +205,7 @@ public class ExportSymbols extends GhidraScript {
             if (f.isExternal()) continue;
             String section = sectionOf(f.getEntryPoint());
             rows.add(String.join(",", hex8(f.getEntryPoint().getOffset()), Long.toString(sizeOf(f)),
-                    q(f.getName()), section, originOf(libraryOf(f.getName(), section))));
+                    q(f.getName()), section, originOf(libraryOf(f))));
         }
         writeCsv("functions.csv", "address,size,name,section,origin", rows);
     }

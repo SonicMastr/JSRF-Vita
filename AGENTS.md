@@ -44,7 +44,7 @@ host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake 
 tests/       doctest unit tests (tests/host/* and tests/game_hybrid/* only build on x86), integration tests, golden files
 tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders), bisect_replacements.py (finds the replacement that makes a run diverge), decomp_progress.py (how much game code is decompiled)
 cmake/       portable.cmake (the portable-only build, spec M9-D8) and toolchains/ (ARMv7 compile check, AArch64)
-symbols/     committed Ghidra exports (CSV, LF, deterministic) + hand-written redirect_overrides.csv, game_patches.csv, gap_notes.md
+symbols/     committed Ghidra exports (CSV, LF, deterministic) + hand-written redirect_overrides.csv, library_overrides.csv (the library of functions Ghidra left unnamed, spec M11-D5), game_patches.csv, gap_notes.md
 external/    pinned git submodules (doctest, SDL3 at release-3.4.16)
 docs/        superpowers/specs (design), superpowers/plans (implementation plans), superpowers/notes (binary facts, trap-loop records)
 scripts/     build.ps1, portable_check.sh (WSL: the portable libraries with GCC, Clang, ARMv7, AArch64), live_keys_check.ps1 (injected-key check of the live keyboard input; needs an idle, unlocked desktop)

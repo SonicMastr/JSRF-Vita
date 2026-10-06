@@ -301,8 +301,34 @@ def check_game_patches(d):
                 fail(f"game_patches.csv: {r['address']} covers the fs: site 0x{s:08X}")
 
 
+def check_library_overrides(d):
+    # library_overrides.csv (spec M11-D5) names the library of functions Ghidra left unnamed, from the CRT survey
+    # (docs/superpowers/notes/2026-10-06-m11-crt-survey.md). The exporter reads it, so each override must show in
+    # functions.csv's origin and in xdk.csv's library column (xdk.csv lists the CRT's functions too).
+    rows = load(d, "library_overrides.csv", ["address", "library", "reason"])
+    check_sorted("library_overrides.csv", rows)
+    funcs = {r["address"]: r for r in load(d, "functions.csv", ["address", "size", "name", "section", "origin"])}
+    xdk = {r["address"]: r for r in load(d, "xdk.csv", ["address", "name", "library", "callconv", "redirect", "prologue"])}
+    for o in rows:
+        a, library = o["address"], o["library"]
+        if library not in {"D3D8", "DSOUND", "XAPILIB", "XGRAPHC", "CRT"}:
+            fail(f"library_overrides.csv: {a} bad library {library!r}")
+            continue
+        if not o["reason"]:
+            fail(f"library_overrides.csv: {a} has no reason")
+        origin = "crt" if library == "CRT" else "xdk"
+        f = funcs.get(a)
+        if f is None:
+            fail(f"library_overrides.csv: {a} is not a function in functions.csv")
+        elif f["origin"] != origin:
+            fail(f"library_overrides.csv: {a} override not reflected in functions.csv (origin {f['origin']})")
+        x = xdk.get(a)
+        if x is None or x["library"] != library:
+            fail(f"library_overrides.csv: {a} override not reflected in xdk.csv")
+
+
 CHECKS = [check_functions, check_kernel_imports, check_fs_accesses, check_header_refs, check_xdk, check_coverage,
-          check_game_patches]
+          check_game_patches, check_library_overrides]
 
 
 def main():

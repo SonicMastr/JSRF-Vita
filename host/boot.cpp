@@ -344,10 +344,11 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     if (switch_stacks) registry.route_targets(guest_entry_stub, {302, 312});
     const std::vector<patch::XdkDecision> plan = patch::plan_xdk(syms, registry);
     // SetLastError must run natively: the XPP stubs call into it. Registered or Trapped would mean the stubs call a JMP
-    // back into the host (a registered replacement or a trap stub) instead of the game's own function. plan_xdk is the
-    // earliest point at which the policy outcome is known, so the check is here and not next to the lookup above.
+    // back into the host (a registered replacement or a trap stub) instead of the game's own function; Native and
+    // Untouched (redirect=no since its callers are all XAPILIB, spec M11-D5) both run it. plan_xdk is the earliest point
+    // at which the policy outcome is known, so the check is here and not next to the lookup above.
     for (const patch::XdkDecision& d : plan) {
-        if (d.sym == set_last_error && d.outcome != patch::XdkOutcome::Native)
+        if (d.sym == set_last_error && !patch::runs_original(d.outcome))
             return fail("policy: SetLastError (0x00146429) is not run natively, but the XPP stubs call it");
     }
     size_t fs_sites = 0;
