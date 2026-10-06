@@ -5,6 +5,7 @@
 
 #include "device.h"
 #include "formats.h"
+#include "frame_builder.h"
 #include "guest_ptr.h"
 #include "resources.h"
 #include "surfaces.h"
@@ -52,6 +53,7 @@ HRESULT XBOXAPI D3DDevice_SetRenderTarget(D3DSurface* pRenderTarget, D3DSurface*
     // §2.2, via SetViewport): {X 0, Y 0, Width 0x7FFFFFFF, Height 0x7FFFFFFF, MinZ 0, MaxZ 1}, clipped to the target.
     const D3DVIEWPORT8 whole_target{0, 0, 0x7FFFFFFF, 0x7FFFFFFF, 0.0f, 1.0f};
     D3DDevice_SetViewport(&whole_target);
+    detail::retarget();   // spec M8-D3: what follows draws to the new target's pass
     return kS_OK;
 }
 

@@ -65,12 +65,6 @@ bool prepare(Device& d, DWORD primitive, DrawSetup& s) {
         skip(d, SkipReason::Prim);
         return false;
     }
-    if (d.render_target != d.back[0]) {
-        // The game renders only to the back buffer (survey §7, facts §8); render-to-texture is out of scope (spec §1).
-        xkrnl::warn_once("draw", 1, "a draw to a render target other than the back buffer; skipped (reason state)");
-        skip(d, SkipReason::State);
-        return false;
-    }
     bool unmapped = false;
     s.pipeline = pipeline_state(d, &unmapped);
     if (unmapped) {
@@ -155,8 +149,9 @@ void use_clip_vertices(const Device& d, const std::vector<ClipVertex>& clip, rhi
     call.program.lighting = false;                       // XYZRHW is never lit (facts §8: the pass-through program)
     call.program.tex_source[0] = rhi::TexSource::UV0;    // the CPU put each stage's set into uv[n]
     call.program.tex_source[1] = rhi::TexSource::UV1;
-    call.viewport = rhi::Viewport{0.0f, 0.0f, float(d.params.BackBufferWidth), float(d.params.BackBufferHeight),
-                                  0.0f, 1.0f};
+    float width = 0, height = 0;
+    target_size(d, width, height);
+    call.viewport = rhi::Viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
 }
 
 // The pipeline and the pixel half of the call, which every kind of draw shares. It comes before the vertex half:
@@ -168,6 +163,26 @@ rhi::DrawCall begin_call(const Device& d, const DrawSetup& s) {
     call.pixel_uniforms = pixel_uniforms(d);
     if (call.program.combiners) call.combiner = combiner_uniforms(d);   // spec M5-D1
     return call;
+}
+
+// Spec M8-D3: the NV2A addresses a linear texture in texels (0..width), and the textures that render targets are drawn
+// into are linear (the character select's is LIN_R5G6B5); the GPU samples 0..1. So a stage that samples a target has
+// its coordinates divided by the target's size: in the vertices xd3d8 wrote itself (pre-transformed and vertex-program
+// draws, whose uv[n] is stage n's). A fixed-function draw reads the game's vertices unchanged and is warned about.
+void scale_target_coordinates(const RenderTargets::Entry& target, int stage, rhi::FrameList& f, rhi::DrawCall& call) {
+    if (call.program.vertex != rhi::VertexMode::PreTransformed) {
+        xkrnl::warn_once("draw", 3, "a fixed-function draw samples a render target; its texel coordinates are not scaled");
+        return;
+    }
+    const float sx = 1.0f / float(target.width), sy = 1.0f / float(target.height);
+    uint8_t* bytes = f.arena_bytes(call.vertices);
+    for (uint32_t offset = 0; offset + sizeof(ClipVertex) <= call.vertices.size; offset += sizeof(ClipVertex)) {
+        ClipVertex v;
+        std::memcpy(&v, bytes + offset, sizeof v);
+        v.uv[stage][0] *= sx;
+        v.uv[stage][1] *= sy;
+        std::memcpy(bytes + offset, &v, sizeof v);
+    }
 }
 
 // The rest of the call (indices, primitive, textures), then the record.
@@ -182,6 +197,9 @@ void submit(Device& d, const DrawSetup& s, const DrawIndices& indices, uint32_t 
         if (!rhi::program_reads_texture(call.program, n)) continue;
         call.textures[n].texture = textures().bind(d.state.textures[n], f);
         call.textures[n].sampler = sampler(d, n);
+        const D3DBaseTexture* bound = d.state.textures[n];
+        if (const RenderTargets::Entry* target = bound ? d.render_targets.color_at(bound->Data) : nullptr)
+            scale_target_coordinates(*target, n, f, call);
     }
     f.draw(call);
     ++d.stats.executed;
@@ -231,7 +249,8 @@ void record_draw(Device& d, const DrawRequest& r) {
     } else if (s.fvf.xyzrhw) {
         uint32_t sets[4];
         stage_tex_sets(sets);
-        const float width = float(d.params.BackBufferWidth), height = float(d.params.BackBufferHeight);
+        float width = 0, height = 0;
+        target_size(d, width, height);
         const float zscale = depth_scale(d);
         // static_cast, not size_t(...): that spelling declares a function (the most vexing parse).
         std::vector<ClipVertex> clip(static_cast<size_t>(vertex_count));
@@ -277,7 +296,8 @@ void record_immediate(Device& d) {
 
     uint32_t sets[4];
     stage_tex_sets(sets);
-    const float width = float(d.params.BackBufferWidth), height = float(d.params.BackBufferHeight);
+    float width = 0, height = 0;
+    target_size(d, width, height);
     const float zscale = depth_scale(d);
     std::vector<ClipVertex> clip(n);
     for (uint32_t i = 0; i < n; ++i) {

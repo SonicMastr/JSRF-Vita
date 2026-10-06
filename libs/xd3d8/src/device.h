@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "draw_stats.h"
+#include "render_targets.h"
 #include "state.h"
 #include "texture_cache.h"
 #include "vblank.h"
@@ -45,15 +46,16 @@ struct Device {
     D3DSurface* front = nullptr;          // GetBackBuffer(-1)
     D3DSurface* back[2] = {};             // GetBackBuffer(0), GetBackBuffer(1)
     D3DSurface* depth = nullptr;          // GetDepthStencilSurface
-    D3DSurface* render_target = nullptr;  // the current target: Clear reaches the screen only for the back buffer
+    D3DSurface* render_target = nullptr;  // the current target: the back buffer, or an off-screen one (spec M8-D3)
     D3DSurface* depth_target = nullptr;
     D3DTILE tiles[8] = {};                // SetTile/GetTile slots (notes §E); unused slots are all zeros
     rhi::FrameList recording;             // the frame recorded since the last Swap (frame_builder.cpp)
     bool recording_open = false;          // recording has had BeginFrame + BeginPass and no Present yet
+    rhi::Target pass_target;              // the target of recording's open pass (frame_builder.cpp)
+    RenderTargets render_targets;         // off-screen targets by surface memory (spec M8-D3)
     size_t last_frame_arena_bytes = 0;    // the last finished frame's arena and draw count, to reserve the next
     size_t last_frame_draws = 0;          // frame's room (frame_builder.cpp)
     uint64_t frames_presented = 0;
-    uint64_t offscreen_clears = 0;        // clears of a target other than the back buffer, which M3a does not draw
     StateBlock state;                     // what the setters recorded for M3b (state.cpp)
     DrawCounters draws;                   // draws the game issued, by kind (M3a, draws.cpp)
     DrawStats stats;                      // executed and skipped draws since the last `d3d: draws` line (M3b-D9)

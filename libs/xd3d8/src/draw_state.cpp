@@ -9,6 +9,7 @@
 
 #include "default_state.h"
 #include "render_states.h"
+#include "surfaces.h"
 
 namespace xd3d8::detail {
 namespace {
@@ -376,6 +377,13 @@ rhi::Sampler sampler(const Device&, int stage) {
     const DWORD bias_bits = stage_state(n, kTssMipMapLodBias);   // a float stored as its bits (-0.8 = 0xBF4CCCCD)
     std::memcpy(&s.lod_bias, &bias_bits, sizeof s.lod_bias);
     return s;
+}
+
+void target_size(const Device& d, float& width, float& height) {
+    DWORD w = d.params.BackBufferWidth, h = d.params.BackBufferHeight;
+    if (d.render_target) surface_extent(*d.render_target, w, h);
+    width = float(w);
+    height = float(h);
 }
 
 rhi::Viewport viewport(const Device& d) {

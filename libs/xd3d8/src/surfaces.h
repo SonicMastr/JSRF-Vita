@@ -22,4 +22,7 @@ void destroy_resource(D3DResource* resource);
 void add_internal_ref(D3DResource* resource);
 void drop_internal_ref(D3DResource* resource);
 
+// Width and height of a surface: Size for linear surfaces, the log2 fields of Format otherwise (notes §C).
+void surface_extent(const D3DSurface& s, DWORD& width, DWORD& height);
+
 }  // namespace xd3d8::detail

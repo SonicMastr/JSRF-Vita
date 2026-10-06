@@ -69,15 +69,16 @@ TEST_CASE("Swap presents the frame; the next command begins the next frame") {
     CHECK(two.clears()[0].rgba[0] == 1.0f);
 }
 
-TEST_CASE("a Clear of a render target other than the back buffer is counted, not recorded") {
+TEST_CASE("a Clear of a render target other than the back buffer is recorded in that target's pass (spec M8-D3)") {
     D3dFixture f;
     create_jsrf_device();
     D3DSurface* image = nullptr;
     REQUIRE(D3DDevice_CreateImageSurface(64, 64, 0x12, &image) == kS_OK);
     REQUIRE(D3DDevice_SetRenderTarget(image, nullptr) == kS_OK);
     D3DDevice_Clear(0, nullptr, 0xF0, 0, 1.0f, 0);
-    CHECK(detail::device().offscreen_clears == 1);
-    CHECK(detail::frame().clears().empty());
+    CHECK(detail::frame().pass_count() == 1);   // the frame began on the image's target
+    CHECK(detail::frame().pass_target(0) != rhi::Target::Backbuffer);
+    CHECK(detail::frame().clears().size() == 1);
     D3DSurface* back = nullptr;
     D3DDevice_GetBackBuffer(0, 0, &back);
     D3DDevice_SetRenderTarget(back, nullptr);

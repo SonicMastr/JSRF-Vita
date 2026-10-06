@@ -47,6 +47,16 @@ D3DSurface* create_linear_surface(UINT width, UINT height, DWORD format_code, DW
     return surface;
 }
 
+void surface_extent(const D3DSurface& s, DWORD& width, DWORD& height) {
+    if (s.Size != 0) {
+        width = size_width(s.Size);
+        height = size_height(s.Size);
+    } else {
+        width = 1u << format_log2_width(s.Format);
+        height = 1u << format_log2_height(s.Format);
+    }
+}
+
 void destroy_resource(D3DResource* resource) {
     const DWORD common = resource->Common;
     // Every destroy comes through here (D3DResource_Release, and drop_internal_ref when a stage lets go of a released
@@ -55,7 +65,12 @@ void destroy_resource(D3DResource* resource) {
     const bool created = (common & kCommonD3DCreated) != 0;
     const bool surface_level =
         common_type(common) == kCommonTypeSurface && reinterpret_cast<D3DSurface*>(resource)->Parent != 0;
-    if (created && !surface_level && resource->Data != 0) xkrnl::MmFreeContiguousMemory(guest_ptr<void>(resource->Data));
+    if (created && !surface_level && resource->Data != 0) {
+        // Spec M8-D3: the render targets on this memory go with it (a surface level's memory is its texture's, so
+        // only the owner's destroy frees it).
+        forget_render_targets(resource->Data);
+        xkrnl::MmFreeContiguousMemory(guest_ptr<void>(resource->Data));
+    }
     if (created) xkrnl::ExFreePool(resource);
 }
 

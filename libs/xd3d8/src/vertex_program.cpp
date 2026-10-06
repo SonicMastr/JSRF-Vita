@@ -14,6 +14,7 @@
 
 #include "declaration.h"
 #include "default_state.h"
+#include "draw_state.h"
 #include "guest_ptr.h"
 #include "vertex_workers.h"
 
@@ -179,8 +180,8 @@ bool record_program_vertices(Device& d, const VertexShaderRecord& shader, const 
         return false;
     }
     write_viewport_constants(d);
-    const float width = float(d.params.BackBufferWidth);
-    const float height = float(d.params.BackBufferHeight);
+    float width = 0, height = 0;
+    target_size(d, width, height);   // the bound render target's (spec M8-D3)
     const ClipSpace space{width, height, depth_scale(d)};
 
     // The results go straight into the frame's arena (spec M3b §4.5 "Cost"): no per-draw buffer, no second copy.

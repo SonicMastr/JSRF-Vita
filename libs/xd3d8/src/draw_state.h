@@ -36,5 +36,8 @@ rhi::Sampler sampler(const Device& d, int stage);
 // fixed-function positions too (VIEWPORT_OFFSET; facts §2), with MinZ and MaxZ as the depth range. Pre-transformed
 // draws do not use it: they draw over the full surface (vertex_path.h, Task 7).
 rhi::Viewport viewport(const Device& d);
+// The bound render target's size in pixels: the back buffer's, or an off-screen target's (spec M8-D3). Clip space is
+// computed against it.
+void target_size(const Device& d, float& width, float& height);
 
 }  // namespace xd3d8::detail

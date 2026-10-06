@@ -1,7 +1,8 @@
-// Spec M8 §1 criterion 1 (integration_save): a save written by one run loads in another. Run A plays save_game.txt
-// from a warm snapshot, with saving unlocked by a poke of game variable 0x1B3 (spec M8-D2), and saves through the
-// pause map; run B starts from run A's userdata and loads the save from the title's Load Game. Both are deterministic
-// and unpaced. Needs JSRF_XBE.
+// Spec M8 §1 criteria 1 and 2 (integration_save): a save written by one run loads in another, and the character select
+// that follows the load draws its portrait through a render target. Run A plays save_game.txt from a warm snapshot,
+// with saving unlocked by a poke of game variable 0x1B3 (spec M8-D2), and saves through the pause map; run B starts
+// from run A's userdata and loads the save from the title's Load Game. Both are deterministic and unpaced. Needs
+// JSRF_XBE.
 #include <doctest/doctest.h>
 #include <windows.h>
 
@@ -72,6 +73,17 @@ TEST_CASE("save: a save written by one run loads in another (spec M8 criterion 1
     const size_t loaded = find_line(b.lines, 0, "Media\\Mission\\mssn0197.bin");
     CHECK_MESSAGE(loaded < b.lines.size(), "run B never opened mssn0197.bin: the save did not load");
     ok = ok && loaded < b.lines.size();
+    // Criterion 2: the character select renders its portrait into level 0 of a linear texture and samples it (spec
+    // M8-D3). No draw is skipped for any reason but `range`, and no texture is bound as magenta.
+    for (const LogLine& l : b.lines) {
+        DrawStatsLine d;
+        if (parse_draw_stats(l.text, d)) {
+            CHECK_MESSAGE(d.skipped == d.range, "run B skipped draws for a reason other than \"range\": ", l.text);
+            ok = ok && d.skipped == d.range;
+        }
+        CHECK_MESSAGE(l.text.find("TextureCache layout") == std::string::npos, "run B bound a texture as magenta: ", l.text);
+        ok = ok && l.text.find("TextureCache layout") == std::string::npos;
+    }
 
     for (const DeterministicRun* r : {&a, &b}) {
         if (ok) fs::remove(r->log, ec);
