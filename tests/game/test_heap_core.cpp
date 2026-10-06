@@ -166,6 +166,67 @@ TEST_CASE("heap: allocate absorbs a one-unit remainder and keeps LAST_ENTRY") {
     CHECK(x::heap_at(heap).total_free_size == 0u);
 }
 
+// A heap whose whole reserve is committed at creation: its free space is one run longer than 0xFF00 units, which
+// insert_free_block leaves as adjacent free blocks (no game run reaches the merge below; game/src/xapi/README.md).
+TEST_CASE("heap: allocate merges the split's remainder with the free block after it") {
+    HeapFixture f;
+    const xmem::GuestAddr heap = x::create_heap(x::kHeapGrowable, 0, 0x100000, 0x100000, 0, process_parameters(f));
+    REQUIRE(heap == kProcess);
+    // 0xFF98 units after the first block's address: 0xFF00, then 0x98 that is the segment's last.
+    const xmem::GuestAddr second = kFirst + 0xFF000;
+    REQUIRE(f.entry(kFirst).size == 0xFF00);
+    REQUIRE(f.entry(second).size == 0x98);
+    REQUIRE(f.entry(second).flags == x::kEntryLastEntry);
+    REQUIRE(list_blocks(heap, 0) == std::vector<xmem::GuestAddr>{second, kFirst});
+
+    // 0x1000 bytes: 0x1010 with the entry, 0x101 units, too many for the 0x98 block: the 0xFF00 block is split.
+    CHECK(x::allocate(heap, 0, 0x1000) == kFirst + 0x10);
+    CHECK(f.entry(kFirst).size == 0x101);
+    CHECK(f.entry(kFirst).flags == x::kEntryBusy);
+    CHECK(f.entry(kFirst).unused_bytes == 0x10);
+    // The remainder (0xFDFF units) takes in the 0x98 block and its LAST_ENTRY.
+    const xmem::GuestAddr rest = kFirst + 0x1010;
+    CHECK(f.entry(rest).size == 0xFE97);
+    CHECK(f.entry(rest).previous_size == 0x101);
+    CHECK(f.entry(rest).flags == x::kEntryLastEntry);
+    CHECK(list_blocks(heap, 0) == std::vector<xmem::GuestAddr>{rest});
+    CHECK(x::heap_at(heap).total_free_size == 0xFE97u);
+    CHECK(x::segment_at(kSegment0).last_entry_in_segment == rest);
+}
+
+TEST_CASE("heap: allocate re-splits a merged remainder longer than 0xFF00 units") {
+    HeapFixture f;
+    const xmem::GuestAddr heap = x::create_heap(x::kHeapGrowable, 0, 0x200000, 0x200000, 0, process_parameters(f));
+    REQUIRE(heap == kProcess);
+    // 0x1FF98 units: 0xFF00 at kFirst, 0xFF00 after it, then 0x198, the segment's last. List 0 holds them smallest
+    // first, the second 0xFF00 block before the first (each goes before the first block of equal or larger size).
+    const xmem::GuestAddr second = kFirst + 0xFF000;
+    const xmem::GuestAddr third = kFirst + 0x1FE000;
+    REQUIRE(f.entry(third).size == 0x198);
+    REQUIRE(list_blocks(heap, 0) == std::vector<xmem::GuestAddr>{third, second, kFirst});
+    // A history in which kFirst's block went back on list 0 after the second puts it first among the 0xFF00 blocks.
+    x::unlink_free_block(heap, kFirst);
+    x::link_free_block(heap, kFirst);
+    REQUIRE(list_blocks(heap, 0) == std::vector<xmem::GuestAddr>{third, kFirst, second});
+
+    // 0x2000 bytes: 0x201 units, more than the 0x198 block holds.
+    CHECK(x::allocate(heap, 0, 0x2000) == kFirst + 0x10);
+    CHECK(f.entry(kFirst).size == 0x201);
+    // The remainder (0xFCFF units) and the second block make 0x1FBFF units, re-inserted as 0xFF00 + 0xFCFF.
+    const xmem::GuestAddr rest = kFirst + 0x2010;
+    const xmem::GuestAddr rest_end = rest + 0xFF000;
+    CHECK(f.entry(rest).size == 0xFF00);
+    CHECK(f.entry(rest).previous_size == 0x201);
+    CHECK(f.entry(rest).flags == 0);
+    CHECK(f.entry(rest_end).size == 0xFCFF);
+    CHECK(f.entry(rest_end).previous_size == 0xFF00);
+    CHECK(f.entry(rest_end).flags == 0);
+    CHECK(f.entry(third).previous_size == 0xFCFF);
+    CHECK(f.entry(third).flags == x::kEntryLastEntry);
+    CHECK(list_blocks(heap, 0) == std::vector<xmem::GuestAddr>{third, rest_end, rest});
+    CHECK(x::heap_at(heap).total_free_size == 0x1FD97u);   // 0x198 + 0xFF00 + 0xFCFF
+}
+
 TEST_CASE("heap: allocate extends the heap within segment 0, merging the new pages with the free block before") {
     HeapFixture f;
     const xmem::GuestAddr heap = make_process_heap(f);
