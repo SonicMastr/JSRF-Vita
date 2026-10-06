@@ -1012,3 +1012,74 @@ TEST_CASE("the combiner path's texture modes, mux and alpha halves match xshader
         CHECK(std::abs(got.b - int(byte_of(want.b))) <= 2);
     }
 }
+
+TEST_CASE("a pass draws into a target texture, and the back buffer samples it the right way up (spec M8-D3)") {
+    TempDir dir("jsrf_target_test");
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {1, 2};
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+
+    // The target's top-left quadrant is red, the rest green (cleared). Clip space: x right, y up.
+    const std::vector<rhi_test::ColorVertex> top_left = {{{-1, 0, 0.5f, 1}, {1, 0, 0, 1}}, {{-1, 1, 0.5f, 1}, {1, 0, 0, 1}},
+                                                         {{0, 0, 0.5f, 1}, {1, 0, 0, 1}}, {{0, 0, 0.5f, 1}, {1, 0, 0, 1}},
+                                                         {{-1, 1, 0.5f, 1}, {1, 0, 0, 1}}, {{0, 1, 0.5f, 1}, {1, 0, 0, 1}}};
+    // A full-screen triangle whose UVs map the [-1, 1] square onto [0, 1]: u = (x + 1) / 2, v = (1 - y) / 2.
+    struct TexturedVertex {
+        float position[4];
+        float uv[2];
+    };
+    const TexturedVertex screen[3] = {{{-1, -1, 0.5f, 1}, {0, 1}}, {{-1, 3, 0.5f, 1}, {0, -1}}, {{3, -1, 0.5f, 1}, {2, 1}}};
+    const auto sample_target = [&](rhi::FrameList& f) {
+        rhi::DrawCall d;
+        d.program.vertex = rhi::VertexMode::PreTransformed;
+        d.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current,
+                               rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current};
+        d.layout.stride = sizeof(TexturedVertex);
+        d.layout.count = 2;
+        d.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+        d.layout.attributes[1] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float2, 16};
+        d.textures[0].texture = 10;
+        d.textures[0].sampler.min = d.textures[0].sampler.mag = rhi::Filter::Point;
+        d.textures[0].sampler.u = d.textures[0].sampler.v = rhi::AddressMode::Clamp;
+        d.vertices = f.append(screen, sizeof screen);
+        d.count = 3;
+        f.draw(d);
+    };
+    rhi::FrameList f;
+    f.begin_frame(1);
+    f.create_texture(10, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 64, 64, 1, rhi::TextureUsage::ColorTarget});
+    f.create_texture(11, rhi::TextureDesc{rhi::TextureFormat::D24S8, 64, 64, 1, rhi::TextureUsage::DepthTarget});
+    f.begin_pass(rhi::Target{10, 11}, color_clear(0, 1, 0));
+    rhi::DrawCall quad = rhi_test::color_draw(f, top_left);
+    quad.viewport = rhi::Viewport{0, 0, 64, 64, 0, 1};   // in pixels of the pass's target
+    f.draw(quad);
+    f.end_pass();
+    f.begin_pass(rhi::Target::Backbuffer, color_clear(0, 0, 0));
+    sample_target(f);
+    f.end_pass();
+    f.present();
+    gpu.run(f);
+    const std::filesystem::path bmp = dir.path / "frame_1.bmp";
+    REQUIRE(std::filesystem::exists(bmp));
+    const Rgb upper_left = bmp_pixel(bmp, 160, 120), lower_left = bmp_pixel(bmp, 160, 360);
+    const Rgb upper_right = bmp_pixel(bmp, 480, 120);
+    CHECK(upper_left.r == 255);
+    CHECK(upper_left.g == 0);
+    CHECK(lower_left.g == 255);
+    CHECK(lower_left.r == 0);
+    CHECK(upper_right.g == 255);
+
+    // The target keeps what it holds into later frames: frame 2 only samples it.
+    rhi::FrameList again;
+    again.begin_frame(2);
+    again.begin_pass(rhi::Target::Backbuffer, color_clear(0, 0, 0));
+    sample_target(again);
+    again.end_pass();
+    again.present();
+    gpu.run(again);
+    const Rgb kept = bmp_pixel(dir.path / "frame_2.bmp", 160, 120);
+    CHECK(kept.r == 255);
+    CHECK(kept.g == 0);
+}

@@ -33,6 +33,7 @@ uint32_t texture_level_size(const TextureDesc& desc, uint32_t mip) {
         case TextureFormat::RGBA8: return width * height * 4;
         case TextureFormat::BC1: return blocks(width) * blocks(height) * 8;
         case TextureFormat::BC2: return blocks(width) * blocks(height) * 16;
+        case TextureFormat::D24S8: return width * height * 4;   // never uploaded; the size is for completeness
     }
     return 0;
 }

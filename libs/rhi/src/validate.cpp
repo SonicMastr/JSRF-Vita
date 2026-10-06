@@ -89,14 +89,18 @@ std::string validate(const FrameList& frame) {
     bool in_pass = false;
     bool presented = false;
     // The i-th command of each kind uses the i-th record of that kind.
-    size_t creates = 0, updates = 0, destroys = 0, draws = 0;
+    size_t creates = 0, updates = 0, destroys = 0, draws = 0, passes = 0;
     for (size_t i = 1; i < c.size(); ++i) {
         if (presented) return c[i] == Command::Present ? "more than one Present" : "a command after Present";
         switch (c[i]) {
             case Command::BeginFrame: return "BeginFrame after the start";
-            case Command::BeginPass:
+            case Command::BeginPass: {
                 if (in_pass) return "BeginPass inside a pass";
                 in_pass = true;
+                const Target target = frame.pass_target(passes++);
+                if (target.color == 0 && target.depth != 0) return "BeginPass with a depth target but no color target";
+                break;
+            }
                 break;
             case Command::EndPass:
                 if (!in_pass) return "EndPass without BeginPass";
