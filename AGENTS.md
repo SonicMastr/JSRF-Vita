@@ -39,9 +39,10 @@ The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp
 
 ```
 libs/        platform-agnostic libraries (C++17): xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP input replacements over xapi::InputSource, memory-unit stubs, QueryPerformanceCounter), rhi (render interface: frame lists, SDL GPU + null backends, fixed HLSL programs with the register-combiner path), xgraphics (swizzle, pixel formats), xshader (NV2A shaders: vertex-program decoder and CPU interpreter, register-combiner CPU reference), xd3d8 (Direct3D 8), xdsound (DirectSound: buffers, the mixer, the mix clock, audio outputs)
+game/        the decompiled game functions (C++17, x86 only for now): game::replacements(), the A/B entries, game::orig
 host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake KPCR, boot, input sources (host/input/: live, script, recording), lockstep (host/lockstep/: hashes, hash log, dumps, CRI glue, game patches, watchdog)
 tests/       doctest unit tests (tests/host/* only build on x86), integration tests, golden files
-tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders)
+tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders), bisect_replacements.py (finds the replacement that makes a run diverge)
 symbols/     committed Ghidra exports (CSV, LF, deterministic) + hand-written redirect_overrides.csv, game_patches.csv, gap_notes.md
 external/    pinned git submodules (doctest, SDL3 at release-3.4.16)
 docs/        superpowers/specs (design), superpowers/plans (implementation plans), superpowers/notes (binary facts, trap-loop records)
@@ -220,6 +221,22 @@ Lockstep rules (M4b; spec `docs/superpowers/specs/2026-10-05-m4b-lockstep-design
 - A spin between guest threads with no kernel call cannot be serialised by the token. Replace it with a byte-checked game patch (M4b-D6) and cite the Ghidra evidence.
 - The hashed regions and their exclusions are spec M4b-D8. A divergence is fixed at its source; never exclude game-logic memory to hide one (M4b-R5). Find it with `--dump-frame` and `tools/lockstep_diff.py`.
 - Hash logs are comparable only between runs of the same `jsrf.exe` build from the same warm `Z:` cache (the header's `host-sha1` and `zcache` fields); `integration_lockstep` checks criteria 1-3 and 5.
+
+## Replacing a game function
+
+The workflow of spec M7 (`docs/superpowers/specs/2026-10-05-m7-diff-test-design.md`); `game/src/rng.cpp` is the worked example.
+
+1. In Ghidra, read the function and its callers: the convention (stack cleanup by `RET n`, `this` in ECX, fastcall's ECX/EDX), the return type (EAX, EDX:EAX, or ST0 for a float), and every global it reads or writes. Ghidra stays read-only: the function keeps its Ghidra name there and gets its readable name in `game/`.
+2. Write the C++ in `game/src/<area>.cpp` with a header in `game/src/`. Give it the original's convention in its type (`__cdecl`, `__stdcall`, `__fastcall`, or a `__thiscall` member); the table takes the convention and return kind from the type (M7-D2, D3). Read globals through `game::global<T>(address)` (`game/guest.h`) and call functions that are not decompiled yet through `game::orig<F>(address)(...)` (`game/orig.h`). Cite each address and constant from Ghidra in a comment.
+3. Write unit tests in `tests/game/` against hand-worked values, with a buffer standing in for the image (`game::set_image`).
+4. Add the row to `game::replacements()` in `game/src/replacements.cpp`: `JSRF_REPLACE(address, function, "<first bytes in hex>")` (`JSRF_REPLACE_METHOD` for a member). The bytes must cover at least the 5 the JMP overwrites and be enough to tell the function from every other row's (the host refuses to start when they differ from the image, so a wrong address must fail the check). Update the count in `tests/game/test_replacements.cpp`.
+5. Check it in the game, in deterministic mode from a warm snapshot: a run with the replacement must match a pristine run's hash log (`--replacements none --hash-log`, then `--hash-compare`), and, where A/B applies (step 6), `--ab <name> --ab-every 1` must run to `--run-for` without exit code 5 and with comparisons of it in the `A/B: ...` line. If a set of replacements diverges, `tools/bisect_replacements.py` names the culprit (README, Replacing game functions).
+6. A/B compares the result and the game globals only (M7-D5): a write elsewhere is applied twice and never compared. So `--ab` refuses methods and functions with pointer or reference parameters until per-registration regions exist (add them with the first such function), and a function that writes through a pointer it loads from a global must not be put under A/B; lockstep (step 5) still checks it.
+
+Rules that are easy to break:
+- Never enable a planted replacement (`JSRF_REPLACE_PLANTED`) by default; it exists to prove the checks catch a wrong one.
+- A replacement runs on the host stack in deterministic mode (it is reached through a guest-entry stub, M4b-D13). Call game code only through `game::orig`, which moves the call to the guest stack.
+- A/B puts the original's bytes back for one call, which is safe only while the run token stays with the caller: `--ab` needs `--deterministic`, and an original that waits or moves the virtual clock stops the run (M7-D4).
 
 ## Verified binary facts (spec §4)
 

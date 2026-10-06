@@ -49,6 +49,7 @@ bool RunToken::is_holder(const ThreadContext* t) const {
 TokenProgress RunToken::progress() const {
     TokenProgress p;
     p.progress = progress_.load();
+    p.handoffs = handoffs_.load();
     p.has_holder = holder_.load() != nullptr;
     p.pacing = pacing_.load();
     p.holder_id = holder_id_.load();
@@ -106,6 +107,7 @@ void RunToken::hand_to_locked(ThreadContext& next, bool counts_as_progress) {
         holder_ = &next;
         holder_id_ = next.unique_id;
         holder_host_thread_ = next.token.host_thread_id;
+        ++handoffs_;
         // Pre-flight P5: two threads handing the token back and forth with Sleep(0) or preemption are not progress,
         // so the watchdog still sees such a livelock.
         if (counts_as_progress) ++progress_;

@@ -57,6 +57,7 @@ struct TokenSlot {
 // What the watchdog reads without a lock (amendment A2).
 struct TokenProgress {
     uint64_t progress = 0;   // grows at every blocking or exit hand-off to another thread and every clock move
+    uint64_t handoffs = 0;   // grows at every hand-off to another thread, yields and preemptions included
     bool has_holder = false;
     bool pacing = false;     // the holder sleeps until host time catches up (paced mode): not stuck
     uint32_t holder_id = 0;
@@ -119,6 +120,7 @@ private:
     std::atomic<uint32_t> holder_id_{0};
     std::atomic<uint64_t> holder_host_thread_{0};
     std::atomic<uint64_t> progress_{0};
+    std::atomic<uint64_t> handoffs_{0};
     std::atomic<bool> pacing_{false};
     bool handing_over_ = false;   // an exiting thread is between exit_choose_locked and exit_hand_on_locked
     int64_t next_back_ = 1;

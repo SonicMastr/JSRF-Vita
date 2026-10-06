@@ -63,6 +63,7 @@ add_subdirectory(libs/xgraphics)
 add_subdirectory(libs/xd3d8)
 add_subdirectory(libs/xdsound)
 if(JSRF_BUILD_HOST)
+  add_subdirectory(game)
   add_subdirectory(host)
 endif()
 # tests/ needs Python3_EXECUTABLE (integration_lockstep runs tools/lockstep_diff.py), and the Python ctests below need
@@ -75,3 +76,5 @@ add_test(NAME validate_symbols
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/validate_symbols.py ${CMAKE_SOURCE_DIR}/symbols)
 # tools/lockstep_diff.py (spec M4b §4.3): its unit tests, like the symbols validator a Python ctest.
 add_test(NAME lockstep_diff COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_lockstep_diff.py)
+# tools/bisect_replacements.py (spec M7 criterion 4): its unit tests, run against a stand-in for jsrf.exe.
+add_test(NAME bisect_replacements COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_bisect_replacements.py)

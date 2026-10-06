@@ -4,7 +4,7 @@ add_subdirectory(lockstep/hasher)   # jsrf_hasher: optimised in every configurat
 add_library(jsrf_host_core STATIC util/file.cpp xbe/xbe.cpp)
 target_include_directories(jsrf_host_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(jsrf_host_core PUBLIC cxx_std_20)
-target_link_libraries(jsrf_host_core PUBLIC xkrnl xapi xd3d8 xdsound rhi jsrf_hasher)
+target_link_libraries(jsrf_host_core PUBLIC xkrnl xapi xd3d8 xdsound rhi jsrf_hasher game)
 
 add_executable(jsrf main.cpp reserve.asm)
 target_link_libraries(jsrf PRIVATE jsrf_host_core)
@@ -29,7 +29,8 @@ target_sources(jsrf_host_core PRIVATE loader/kernel_thunks.cpp patch/redirect.cp
 target_sources(jsrf_host_core PRIVATE runtime/host_runtime.cpp)
 target_sources(jsrf_host_core PRIVATE boot.cpp guest_arena.cpp)
 target_sources(jsrf_host_core PRIVATE loader/xbe_header.cpp)
-target_sources(jsrf_host_core PRIVATE patch/registry.cpp patch/policy.cpp)
+target_sources(jsrf_host_core PRIVATE patch/registry.cpp patch/policy.cpp patch/game_replacements.cpp
+  patch/ab_harness.cpp)
 target_sources(jsrf_host_core PRIVATE runtime/guest_exit.cpp)
 target_sources(jsrf_host_core PRIVATE render_loop.cpp frame_stats.cpp)
 target_sources(jsrf_host_core PRIVATE lockstep/cri_glue.cpp lockstep/game_patches.cpp lockstep/watchdog.cpp)

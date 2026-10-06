@@ -68,10 +68,16 @@ target_link_libraries(jsrf_tests PRIVATE xdsound)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/src)
 
 if(JSRF_BUILD_HOST)
+  # The decompiled game functions (spec M7): x86 only, like the game library. rng.h is a private header.
+  target_sources(jsrf_tests PRIVATE game/test_rng.cpp game/test_replacements.cpp game/test_orig.cpp
+    game/test_ab.cpp)
+  target_link_libraries(jsrf_tests PRIVATE game)
+  target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp host/test_game_replacements.cpp
+    host/test_ab_harness.cpp)
   target_sources(jsrf_tests PRIVATE host/test_csv.cpp host/test_symbol_db.cpp)
   target_sources(jsrf_tests PRIVATE host/test_trap.cpp)
   target_sources(jsrf_tests PRIVATE host/test_fs_rewrite.cpp)
@@ -107,7 +113,7 @@ if(JSRF_BUILD_HOST)
   add_test(NAME arena_fixed_base COMMAND jsrf_arena_probe)
 
   add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp
-    integration/test_lockstep.cpp integration/test_render.cpp integration/test_audio.cpp)
+    integration/test_lockstep.cpp integration/test_render.cpp integration/test_audio.cpp integration/test_diff.cpp)
   # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser (host/input/script.h).
   target_link_libraries(jsrf_integration_tests PRIVATE doctest jsrf_host_core)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
@@ -118,7 +124,7 @@ if(JSRF_BUILD_HOST)
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   # The M4a input boots (test cases named "input: ...") are their own test, integration_input, so this one keeps the
   # M3b length and timeout below (plan ruling R11).
-  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*,audio:*)
+  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*,audio:*,diff:*)
   # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
   # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
   # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
@@ -146,6 +152,13 @@ if(JSRF_BUILD_HOST)
   # (125 s with slack) and one deterministic unpaced boot (275 s).
   add_test(NAME integration_audio COMMAND jsrf_integration_tests --test-case=audio:*)
   set_tests_properties(integration_audio PROPERTIES TIMEOUT 400 RESOURCE_LOCK jsrf_boot)
+  # Spec M7 §1 criteria 2 and 5: the real replacements and the planted bad one under A/B and bisection
+  # (integration/test_diff.cpp). TIMEOUT: a warm-up boot (125 s with slack), four deterministic unpaced boots
+  # (pristine, real, the real A/B, the planted A/B; each held to kDeterministicBootSeconds, 275 s with run()'s extra
+  # wait) and the bisection's four runs of 60 virtual seconds, which the tool does not time out itself; at most 275 s
+  # each is assumed: 125 + 4 * 275 + 4 * 275 = 2325, rounded up to 2400. The real total is about 10 minutes.
+  add_test(NAME integration_diff COMMAND jsrf_integration_tests --test-case=diff:*)
+  set_tests_properties(integration_diff PROPERTIES TIMEOUT 2400 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

@@ -7,11 +7,14 @@
 #include <xdsound/xdsound.h>
 
 #include "log.h"
+#include "patch/ab_harness.h"
 
 namespace host::runtime {
 
 void end_process(unsigned code, const char* line) {
     xdsound::flush_outputs();   // the audio dump's last second and its header sizes (spec M6 criterion 3)
+    const std::string ab = patch::ab_summary();   // how much an A/B run compared (spec M7 criterion 3)
+    if (!ab.empty()) log::write(log::Level::Info, "%s", ab.c_str());
     log::write(log::Level::Info, "%s", line);
     log::flush();
     // ExitProcess, not "return from main()", for the same reason the trap path uses it (host/boot.cpp on_trap). A

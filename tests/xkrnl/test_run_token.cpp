@@ -681,6 +681,9 @@ TEST_CASE("only the token holder's clock reads step the clock; progress counts h
     const std::optional<LockstepProgress> p = f.kernel->lockstep_progress();
     REQUIRE(p.has_value());
     CHECK(p->progress >= 1);   // at least the hand-off to the thread
+    CHECK(p->handoffs >= 1);
+    REQUIRE(token_handoffs().has_value());
+    CHECK(*token_handoffs() == p->handoffs);
     CHECK_FALSE(p->has_holder);
 }
 
@@ -688,6 +691,7 @@ TEST_CASE("in normal mode there is no run token") {
     KernelFixture f;
     CHECK(detail::state().token == nullptr);
     CHECK_FALSE(f.kernel->lockstep_progress().has_value());
+    CHECK_FALSE(token_handoffs().has_value());
 }
 
 TEST_CASE("a Sleep(0) poll that reads the clock readies a wait whose deadline has passed (fix round 1, item 1)") {
