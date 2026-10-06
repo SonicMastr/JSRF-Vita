@@ -17,18 +17,23 @@ uint32_t is_space(uint32_t c) {
 
 // 0x0017C6EB. The digit test compares the zero-extended byte with '0' and '9' (CMP ECX,0x30; JL / CMP ECX,0x39; JG).
 // LEA EAX,[EAX+EAX*4]; LEA EAX,[ECX+EAX*2] is total * 10 + digit, wrapping in 32 bits; a '-' sign is a NEG at the end.
-int32_t atol(xmem::GuestAddr string) {
-    xmem::GuestAddr p = string;
-    while (is_space(global<uint8_t>(p)) != 0) ++p;
-    uint32_t c = global<uint8_t>(p++);
+int32_t atol_bytes(const uint8_t* text) {
+    const uint8_t* p = text;
+    while (is_space(*p) != 0) ++p;
+    uint32_t c = *p++;
     const uint32_t sign = c;
-    if (c == '-' || c == '+') c = global<uint8_t>(p++);
+    if (c == '-' || c == '+') c = *p++;
     uint32_t total = 0;
     while (c >= '0' && c <= '9') {
         total = total * 10 + (c - '0');
-        c = global<uint8_t>(p++);
+        c = *p++;
     }
     return int32_t(sign == '-' ? 0u - total : total);
+}
+
+// Guest memory is contiguous behind one base (xmem), so the string's bytes are host bytes in order.
+int32_t atol(xmem::GuestAddr string) {
+    return atol_bytes(xmem::host<uint8_t>(string));
 }
 
 }  // namespace game::crt

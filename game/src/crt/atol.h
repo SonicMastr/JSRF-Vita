@@ -20,5 +20,8 @@ uint32_t is_space(uint32_t c);
 // _atol, 0x0017C6EB (cdecl: string; 0x0017C743 is a JMP to it): spaces skipped, one optional sign, then decimal digits
 // until the first other character, accumulated with 32-bit wrap-around.
 int32_t atol(xmem::GuestAddr string);
+// The same on bytes the C++ holds: a copy the original made on its stack, which the C++ keeps on the host instead
+// (game/src/text/printer_text.cpp).
+int32_t atol_bytes(const uint8_t* text);
 
 }  // namespace game::crt

@@ -52,23 +52,6 @@ void advance_single_byte(TextPrinter* self, float width) {
     pen_again.x = float(double(pen_again.x) - back);
 }
 
-// _atol (0x0017C6EB, crt::atol) on the bytes the original copies to its stack: the same algorithm on a host copy,
-// since the C++ never writes the guest stack. It skips spaces (crt::is_space, the CRT's isspace), takes one sign, and
-// accumulates digits with 32-bit wrap-around. The callers end the copy with a 0, which stops it.
-int32_t atol_of_copy(const uint8_t* bytes) {
-    const uint8_t* p = bytes;
-    while (crt::is_space(*p) != 0) ++p;
-    uint32_t c = *p++;
-    const uint32_t sign = c;
-    if (c == '-' || c == '+') c = *p++;
-    uint32_t total = 0;
-    while (c >= '0' && c <= '9') {
-        total = total * 10 + (c - '0');
-        c = *p++;
-    }
-    return int32_t(sign == '-' ? 0u - total : total);
-}
-
 // The progress object at 0x001EFFB0 (MOV ECX,0x1EFFB0; CALL 0x00039FD0).
 progress::Progress* game_progress() {
     return &global<progress::Progress>(progress::kProgress);
@@ -85,7 +68,7 @@ progress::Progress* game_progress() {
 // first: the full-width digit. Returns the number (MOV EAX,EBX).
 uint32_t print_spots_left(TextPrinter* self, const uint8_t* text) {
     const uint8_t number_text[3] = {text[0], text[1], 0};
-    int32_t left = int32_t(uint32_t(atol_of_copy(number_text)) - progress::count_recent_spots(game_progress()));
+    int32_t left = int32_t(uint32_t(crt::atol_bytes(number_text)) - progress::count_recent_spots(game_progress()));
     if (left < 0) left = 0;
     uint32_t digits[2];
     digits::write_digits(uint32_t(left), 2, digits, kNoDigit);
@@ -163,7 +146,7 @@ uint32_t print_text(TextPrinter* self, const uint8_t* text) {
                     // the stack below every row's call. Only "$x" with three digits (or a sign and two) reads it.
                     const uint8_t number_text[5] = {p[0], p[1], p[2], 0, 0};
                     p += 3;
-                    const int32_t x = atol_of_copy(number_text);
+                    const int32_t x = crt::atol_bytes(number_text);
                     pen_of(self, self->layer).x = float(double(x));   // FILD; FSTP
                     eax = uint32_t(x);
                     break;

@@ -66,6 +66,15 @@ TEST_CASE("crt: atol wraps in 32 bits, as the original's multiply-add does") {
     CHECK(crt::atol(f.text("99999999999")) == 1215752191);     // 99,999,999,999 - 23 * 2^32
 }
 
+TEST_CASE("crt: atol_bytes parses bytes the C++ holds as atol parses guest memory") {
+    AtolFixture f;
+    // A copy the C++ holds (text's $x codes copy their digits to the stack in the original): the same parse.
+    const uint8_t copy[] = {' ', '-', '9', '0', '7', 0};
+    CHECK(crt::atol_bytes(copy) == -907);
+    const uint8_t wraps[] = {'4', '2', '9', '4', '9', '6', '7', '2', '9', '7', 0};
+    CHECK(crt::atol_bytes(wraps) == 1);   // 2^32 + 1
+}
+
 TEST_CASE("crt: a multibyte locale stops the program (spec M11-D4)") {
     AtolFixture f;
     f.at<uint32_t>(crt::kMbCurMax) = 2;
