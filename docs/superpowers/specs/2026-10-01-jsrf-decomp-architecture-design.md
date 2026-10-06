@@ -259,6 +259,8 @@ It contains no Xbox semantics.
 
 ## 8. Audio (`xdsound`)
 
+> **Amended by M6** (spec `2026-10-05-m6-audio-design.md`). The mixer does not run in the xplat audio callback: a 10 ms kernel timer's DPC renders the audio since its last tick (M6-D2), so deterministic runs mix on the virtual clock and their dumps are bit-identical; the device is a plain queue. Each voice is read 30 ms ahead of its play cursor (M6-D3). Mixbins, I3DL2 reverb, LFO/EG/filter, doppler and cones are not rendered (the game uses none of them in the census, and its I3DL2 rooms are off); output is stereo.
+
 - **API:** the flat functions the binary calls:
   - `DirectSoundCreate`, `DirectSoundDoWork`,
   - `IDirectSound_*` (including 3D listener, `SetI3DL2Listener`, effects image download as a no-op),
@@ -420,12 +422,12 @@ Each milestone gets its own spec → plan → implementation cycle (M0 and M1 sh
 | M3 | First pixels | Boot logos and title screen render (shading may be wrong). Split in two (M3a-D1): **M3a** (done) runs the game to its title screen with the draws accepted as logged no-ops and the window showing the game's clear colour; **M3b** (done) makes the draws real, so the logos, the warning and the title are visible. |
 | M4 | Input, saves, replay | Menus can be navigated and a stage entered. A recorded session replays identically with no replacements active. Split in two (M4-D1): **M4a** (implemented; the Enter/Z keyboard path verified by injected key presses, a human visual and gamepad look pending, see `docs/superpowers/notes/2026-10-05-m4a-hand-check.md`) brings real input in, live or from a script, with recording and input-level replay, and enters the GG's Garage; **M4b** (implemented, spec `2026-10-05-m4b-lockstep-design.md`) adds deterministic runs and lockstep replay with per-frame state hashes; the save round trip moved to M4c (M4b-D1) and then into **M8**: the first save comes after the opening tutorial, which needs a gameplay script (`docs/superpowers/notes/2026-10-05-m4c-save-exploration.md`). |
 | M5 | Shaders | A Tokyo-to stage renders correctly (cel shading, outlines). Golden-image tests exist. **M5** (implemented, spec `2026-10-05-m5-shaders-design.md`): the game's pixel shaders run as emulated register combiners in one uniform-driven GPU program, checked against a CPU reference; the golden frames are dHashes of the title, the attract demo, the GG's Garage and the first gameplay frame (`integration_render`). A Tokyo-to stage after the tutorial needs a gameplay script and is checked with M8; the attract demo draws the city with the same shaders. |
-| M6 | Audio | Music and SFX play correctly, and lockstep still holds. |
+| M6 | Audio | Music and SFX play correctly, and lockstep still holds. **M6** (implemented, spec `2026-10-05-m6-audio-design.md`): `xdsound` mixes PCM and Xbox ADPCM buffers with volume, pitch, loops and 3D attenuation and balance into 48 kHz stereo on a 10 ms kernel-timer mix clock, for the default device and a WAV dump; deterministic runs give bit-identical dumps, checked against a golden loudness envelope (`integration_audio`). Reverb, voice effects and a live listen by a person are still open. |
 | M7 | Diff-test harness | A planted bad replacement is caught and auto-bisected. |
 | M8 | Playable on Windows | The game can be finished start to end on the hybrid host, and a save written by one run loads in another (the round trip moved here from M4c). |
 | Ongoing | Game decomp | All original game code replaced, which unlocks x64 and the GLES2 and GXM backends. |
 
-- M3a, M3b, M4a, M4b and M5 are implemented (specs `2026-10-02-m3a-frames-on-screen-design.md`, `2026-10-03-m3b-first-pixels-design.md`, `2026-10-05-m4a-input-design.md`, `2026-10-05-m4b-lockstep-design.md` and `2026-10-05-m5-shaders-design.md`; records in `docs/superpowers/notes/`). The save round trip is part of M8 (M4c exploration note). M6 (audio) is next; it needs its own spec.
+- M3a, M3b, M4a, M4b, M5 and M6 are implemented (specs `2026-10-02-m3a-frames-on-screen-design.md`, `2026-10-03-m3b-first-pixels-design.md`, `2026-10-05-m4a-input-design.md`, `2026-10-05-m4b-lockstep-design.md`, `2026-10-05-m5-shaders-design.md` and `2026-10-05-m6-audio-design.md`; records in `docs/superpowers/notes/`). The save round trip is part of M8 (M4c exploration note). M7 (the diff-test harness) is next; it needs its own spec.
 - Decomp work may start alongside M3, but verified decomp depends on M7.
 - The Vita/GXM port is gated on 100% decomp, because the hybrid host cannot run on ARM.
 
