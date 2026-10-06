@@ -1,6 +1,7 @@
 #include "boot.h"
 
 #include <windows.h>
+#include <xmem/guest.h>
 
 #include <atomic>
 #include <cstdio>
@@ -26,7 +27,6 @@
 #include "lockstep/watchdog.h"
 #include "lockstep/zcache.h"
 #include "log.h"
-#include "game/guest.h"
 #include "patch/ab_harness.h"
 #include "patch/game_replacements.h"
 #include "patch/policy.h"
@@ -380,8 +380,9 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
     }
     // Game-function replacements (spec M7-D2, D6): the decompiled functions that stand in for their originals, each
-    // behind a byte-checked JMP. The game code reads the image where the loader mapped it.
-    game::set_image(reinterpret_cast<uint8_t*>(uintptr_t(game::kImageBase)));
+    // behind a byte-checked JMP. Guest memory (spec M9-D2): the loader maps the XBE at its own addresses and the kernel
+    // hands out guest addresses that are host addresses, so the game code's base is 0, the identity mapping.
+    xmem::set_base(0);
     std::vector<const game::Replacement*> replaced;
     if (o.replacements.empty()) {
         replaced = patch::default_replacements(game::replacements());

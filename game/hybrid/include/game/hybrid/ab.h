@@ -14,7 +14,7 @@
 #include <cstring>
 #include <type_traits>
 
-#include "game/call_regs.h"
+#include "game/hybrid/call_regs.h"
 
 namespace game {
 

@@ -1,6 +1,7 @@
 #include "patch/ab_harness.h"
 
 #include <xkrnl/kernel.h>
+#include <xmem/guest.h>
 
 #include <atomic>
 #include <cstdio>
@@ -26,25 +27,45 @@ struct Row {
     std::atomic<uint32_t> comparisons{0};   // read by ab_summary on whichever thread ends the process
 };
 
+// Memory compared for one call: its regions and their contents before the original ran and after it.
+struct Snapshot {
+    std::vector<std::vector<uint8_t>> before, after_original;   // per region
+};
+
 struct Harness {
     AbConfig config;
     std::map<const void*, Row> rows;   // by the replacement's function address (game::AbServices' key)
-    std::vector<std::vector<uint8_t>> before, after_original;   // per region
+    Snapshot globals;                  // config.regions: the game globals
+    std::vector<AbRegion> call_regions;   // the current comparison's footprint (spec M9-D7)
+    Snapshot call;
     std::atomic<uint64_t> comparisons{0};
     game::AbServices services;
 };
 Harness* g_harness = nullptr;
 
-void snapshot(std::vector<std::vector<uint8_t>>& into) {
-    into.resize(g_harness->config.regions.size());
-    for (size_t i = 0; i < into.size(); ++i) {
-        const AbRegion& r = g_harness->config.regions[i];
-        into[i].assign(r.host, r.host + r.size);
-    }
+void snapshot(const std::vector<AbRegion>& regions, std::vector<std::vector<uint8_t>>& into) {
+    into.resize(regions.size());
+    for (size_t i = 0; i < into.size(); ++i) into[i].assign(regions[i].host, regions[i].host + regions[i].size);
 }
 
-void restore(const std::vector<std::vector<uint8_t>>& from) {
-    for (size_t i = 0; i < from.size(); ++i) std::memcpy(g_harness->config.regions[i].host, from[i].data(), from[i].size());
+void restore(const std::vector<AbRegion>& regions, const std::vector<std::vector<uint8_t>>& from) {
+    for (size_t i = 0; i < from.size(); ++i) std::memcpy(regions[i].host, from[i].data(), from[i].size());
+}
+
+// The regions `row`'s footprint names for this call (spec M9-D7), computed before the original runs: what a call
+// writes can depend on state the call itself changes (a push writes the slot after the current one, then moves it).
+bool footprint_regions(const Row& row, const uint32_t* args, uint32_t count, const xkrnl::GuestRegs& in,
+                       std::vector<AbRegion>& out) {
+    out.clear();
+    if (!row.replacement->footprint) return true;
+    game::Footprint footprint;
+    row.replacement->footprint(game::FootprintCall{in.ecx, in.edx, args, count}, footprint);
+    if (footprint.overflowed) return false;
+    for (uint32_t i = 0; i < footprint.count; ++i) {
+        const game::Footprint::Region& r = footprint.regions[i];
+        out.push_back(AbRegion{r.address, xmem::host<uint8_t>(r.address), r.size});
+    }
+    return true;
 }
 
 void write_site(uint8_t* site, const uint8_t* bytes) {
@@ -52,15 +73,23 @@ void write_site(uint8_t* site, const uint8_t* bytes) {
     flush_icache(site, kJmpBytes);
 }
 
+// A row's first call and then every nth one (spec M9-D7), so a function the run reaches at all is compared.
 bool due(const void* key) {
     const auto found = g_harness->rows.find(key);
     if (found == g_harness->rows.end()) return false;
-    return ++found->second.calls % g_harness->config.every == 0;
+    return (found->second.calls++ % g_harness->config.every) == 0;
 }
 
 xkrnl::GuestRegs run_original(const void* key, const uint32_t* args, uint32_t count, xkrnl::GuestRegs in) {
     Row& row = g_harness->rows.at(key);
-    snapshot(g_harness->before);
+    Harness& h = *g_harness;
+    if (!footprint_regions(row, args, count, in, h.call_regions)) {
+        h.call_regions.clear();
+        h.config.stop(std::string("A/B: ") + row.replacement->name + "'s footprint has more than " +
+                      std::to_string(game::Footprint::kMaxRegions) + " regions (spec M9-D7)");
+    }
+    snapshot(h.config.regions, h.globals.before);
+    snapshot(h.call_regions, h.call.before);
     // Spec M7-D4: while the run token stays with this thread no other guest thread runs, so the original can have its
     // bytes back for this one call. The kernel's activity count tells whether it stayed: an original that waits,
     // reaches a preemption point or moves the virtual clock (which runs due DPCs, the vblank among them) lets other
@@ -78,8 +107,11 @@ xkrnl::GuestRegs run_original(const void* key, const uint32_t* args, uint32_t co
                                std::to_string(row.calls) +
                                " (the run token or the virtual clock moved), so A/B cannot compare it (spec M7-D4)");
     }
-    snapshot(g_harness->after_original);
-    restore(g_harness->before);
+    snapshot(h.config.regions, h.globals.after_original);
+    snapshot(h.call_regions, h.call.after_original);
+    // The globals first, then the footprint: both snapshots were taken together, so where they overlap they agree.
+    restore(h.config.regions, h.globals.before);
+    restore(h.call_regions, h.call.before);
     return regs;
 }
 
@@ -130,10 +162,10 @@ std::string register_difference(const game::Replacement& r, const xkrnl::GuestRe
     return text;
 }
 
-std::string memory_difference() {
-    for (size_t i = 0; i < g_harness->config.regions.size(); ++i) {
-        const AbRegion& r = g_harness->config.regions[i];
-        const std::vector<uint8_t>& want = g_harness->after_original[i];
+std::string memory_difference(const std::vector<AbRegion>& regions, const Snapshot& snapshot) {
+    for (size_t i = 0; i < regions.size(); ++i) {
+        const AbRegion& r = regions[i];
+        const std::vector<uint8_t>& want = snapshot.after_original[i];
         if (std::memcmp(r.host, want.data(), r.size) == 0) continue;   // the usual case, and much faster than a scan
         for (uint32_t off = 0; off < r.size; ++off) {
             if (r.host[off] == want[off]) continue;
@@ -152,7 +184,8 @@ void compare(const void* key, const xkrnl::GuestRegs& original, const xkrnl::Gue
     ++row.comparisons;
     ++g_harness->comparisons;
     std::string what = register_difference(*row.replacement, original, replacement);
-    if (what.empty()) what = memory_difference();
+    if (what.empty()) what = memory_difference(g_harness->config.regions, g_harness->globals);
+    if (what.empty()) what = memory_difference(g_harness->call_regions, g_harness->call);
     if (what.empty()) return;
     g_harness->config.stop(std::string("A/B: ") + row.replacement->name + " differs from the original at call " +
                            std::to_string(row.calls) + ": " + what);
@@ -162,8 +195,10 @@ void compare(const void* key, const xkrnl::GuestRegs& original, const xkrnl::Gue
 std::string refusal(const game::Replacement& r, const Harness& h) {
     const std::string name = std::string("A/B: ") + r.name;
     // Spec M7-D5: only the regions are snapshotted and compared, so a write through a pointer would be applied twice
-    // (by the original, then by the replacement) and never compared.
-    if (r.takes_pointers) return name + " takes a pointer or `this`, and its writes through it are not compared (spec M7-D5)";
+    // (by the original, then by the replacement) and never compared, unless the row declares it (M9-D7).
+    if (r.takes_pointers && !r.footprint)
+        return name + " takes a pointer or `this` and declares no footprint, so its writes through it would not be " +
+               "compared (spec M7-D5, M9-D7)";
     if (h.rows.count(r.function)) return name + " shares its function with another row";
     if (!h.config.code.ptr(r.address, kJmpBytes)) return name + " at " + symbols::hex8(r.address) + " is outside the image";
     if (parse_hex(r.bytes).size() < kJmpBytes) return name + "'s bytes do not cover the JMP";

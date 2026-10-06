@@ -1,9 +1,44 @@
+# The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
+# headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
+# expansion (M3b §4.1) and xshader's NV2A vertex-program decoder, interpreter and combiner reference (M3b §4.5, M5).
+# Every configuration builds and runs them: in jsrf_tests below, and alone in the portable-only build.
+set(JSRF_PORTABLE_TESTS
+  xmem/test_guest.cpp
+  game/test_rng.cpp game/test_float4.cpp game/test_matrix_stack.cpp game/test_matrix_transform.cpp
+  game/test_matrix_rotate.cpp
+  xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp
+  xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp xshader/test_combiner.cpp)
+set(JSRF_PORTABLE_TEST_LIBRARIES xmem game xgraphics xshader)
+# The game tests compile the core's inline code (Float4) and their own float expectations with the core's
+# floating-point options (spec M9-D6 a, game/CMakeLists.txt).
+set_source_files_properties(game/test_rng.cpp game/test_float4.cpp game/test_matrix_stack.cpp
+  game/test_matrix_transform.cpp game/test_matrix_rotate.cpp PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
+
+# Settings both test programs share.
+function(jsrf_test_program target)
+  target_link_libraries(${target} PRIVATE doctest)
+  target_compile_features(${target} PRIVATE cxx_std_20)
+  target_compile_definitions(${target} PRIVATE
+    JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    JSRF_EXPECTED_POINTER_SIZE=${CMAKE_SIZEOF_VOID_P})
+  target_sources(${target} PRIVATE ${JSRF_PORTABLE_TESTS})
+  target_link_libraries(${target} PRIVATE ${JSRF_PORTABLE_TEST_LIBRARIES})
+  target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
+endfunction()
+
+if(JSRF_PORTABLE_ONLY)
+  if(JSRF_PORTABLE_COMPILE_ONLY)
+    add_library(jsrf_portable_tests OBJECT test_main.cpp test_smoke.cpp)
+  else()
+    add_executable(jsrf_portable_tests test_main.cpp test_smoke.cpp)
+    add_test(NAME portable COMMAND jsrf_portable_tests)
+  endif()
+  jsrf_test_program(jsrf_portable_tests)
+  return()
+endif()
+
 add_executable(jsrf_tests test_main.cpp test_smoke.cpp)
-target_link_libraries(jsrf_tests PRIVATE doctest)
-target_compile_features(jsrf_tests PRIVATE cxx_std_20)
-target_compile_definitions(jsrf_tests PRIVATE
-  JSRF_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-  JSRF_EXPECTED_POINTER_SIZE=${CMAKE_SIZEOF_VOID_P})
+jsrf_test_program(jsrf_tests)
 add_test(NAME unit COMMAND jsrf_tests)
 # A hang (for example a guest thread left blocked, which ~Kernel waits for) must fail the test, not stall the run.
 set_tests_properties(unit PROPERTIES TIMEOUT 600)
@@ -43,15 +78,6 @@ target_link_libraries(jsrf_tests PRIVATE rhi)
 # SDL GPU mappings. Every such include is prefixed (sdlgpu/...), so it cannot pick up a same-named xd3d8 or xkrnl file.
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
 
-# xgraphics: Morton swizzle and pixel expansion (spec M3b §4.1). Builds on x86 and x64.
-target_sources(jsrf_tests PRIVATE xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp)
-target_link_libraries(jsrf_tests PRIVATE xgraphics)
-
-# xshader: the NV2A vertex-program decoder and interpreter (spec M3b §4.5); built by every preset.
-target_sources(jsrf_tests PRIVATE xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp
-  xshader/test_combiner.cpp)
-target_link_libraries(jsrf_tests PRIVATE xshader)
-
 # xd3d8 tests look at internal state (libs/xd3d8/src) the way the kernel tests do.
 target_sources(jsrf_tests PRIVATE xd3d8/test_types.cpp xd3d8/test_vblank.cpp xd3d8/test_device.cpp
   xd3d8/test_present.cpp xd3d8/test_replacements.cpp xd3d8/test_resources.cpp xd3d8/test_targets.cpp xd3d8/test_render_targets.cpp
@@ -69,11 +95,10 @@ target_link_libraries(jsrf_tests PRIVATE xdsound)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/src)
 
 if(JSRF_BUILD_HOST)
-  # The decompiled game functions (spec M7): x86 only, like the game library. rng.h is a private header.
-  target_sources(jsrf_tests PRIVATE game/test_rng.cpp game/test_replacements.cpp game/test_orig.cpp
-    game/test_ab.cpp)
-  target_link_libraries(jsrf_tests PRIVATE game)
-  target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
+  # The hybrid layer (spec M7, M9-D3): the replacement table, the A/B entries and game::orig, x86 only.
+  target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_ab.cpp
+    game_hybrid/test_bindings.cpp game_hybrid/test_matrix_footprints.cpp)
+  target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)

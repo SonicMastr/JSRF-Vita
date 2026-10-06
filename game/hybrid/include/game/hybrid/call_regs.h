@@ -57,7 +57,7 @@ struct CallFrame {
     // A fastcall parameter of declared type P. MSVC passes the first two integer, enum, pointer or reference
     // parameters of a dword or less, left to right, in ECX and EDX. A float or a structure goes on the stack and
     // takes no register (clang's MSVC-compatible X86_32ABIInfo, shouldPrimitiveUseInReg and shouldAggregateUseDirect,
-    // encodes the same rule; tests/game/test_orig.cpp checks it against MSVC).
+    // encodes the same rule; tests/game_hybrid/test_orig.cpp checks it against MSVC).
     template <typename P>
     void fastcall_parameter(const std::remove_reference_t<P>& value) {
         using D = std::remove_cv_t<std::remove_reference_t<P>>;

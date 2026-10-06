@@ -1,15 +1,16 @@
 #pragma once
-// The host side of A/B mode (spec M7 §1 criterion 3, M7-D4, D5): game::AbServices for the replacements listed with
-// --ab. On every nth call of one of them it snapshots the compared memory, puts the original's first bytes back,
-// runs the original through xkrnl::call_guest_regs, writes the JMP again, keeps what the original left and restores
-// the snapshot; after the replacement has run, it compares the replacement's registers and memory with the
-// original's and calls `stop` with a line naming the first difference.
+// The host side of A/B mode (spec M7 §1 criterion 3, M7-D4, D5, M9-D7): game::AbServices for the replacements listed
+// with --ab. On the first call of one of them and every nth after it, it snapshots the compared memory (the game
+// globals and the row's footprint for this call), puts the original's first bytes back, runs the original through
+// xkrnl::call_guest_regs, writes the JMP again, keeps what the original left and restores the snapshot; after the
+// replacement has run, it compares the replacement's registers and memory with the original's and calls `stop` with
+// a line naming the first difference.
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
 
-#include "game/replacements.h"
+#include "game/hybrid/replacements.h"
 #include "loader/va_span.h"
 
 namespace host::patch {
@@ -24,7 +25,7 @@ struct AbRegion {
 
 struct AbConfig {
     std::vector<const game::Replacement*> rows;   // the replacements to compare, already patched with their ab_entry
-    uint32_t every = 64;                         // compare every nth call of each
+    uint32_t every = 64;                         // compare the first call of each, then every nth
     loader::VaSpan code;                         // where the rows' originals are
     std::vector<AbRegion> regions;
     std::function<void(const std::string&)> stop;   // ends the run (exit code 5 in jsrf.exe); tests record the line
@@ -35,8 +36,8 @@ struct AbConfig {
 
 // Starts A/B for config.rows: reads each row's JMP from `code` (so call it after the rows are patched) and installs
 // the game library's services. False with `err` when a row's site is outside `code`, when two rows share a function,
-// or when a row takes a pointer or reference parameter or is a method: writes through those are neither compared nor
-// undone, so they would happen twice (spec M7-D5).
+// or when a row takes a pointer or reference parameter or is a method and declares no footprint: writes through those
+// would be neither compared nor undone, so they would happen twice (spec M7-D5, M9-D7).
 bool start_ab(AbConfig config, std::string& err);
 // Stops A/B (tests).
 void stop_ab();

@@ -117,6 +117,7 @@ TEST_CASE("combiner: products, dot products, sum and the output mappings") {
             {kBias, 0.0f, 0.15f, 0.6f},              // x - 0.5 (negative stays at the [-1,1] clamp; buffer clamps 0)
             {kShiftLeft1, 0.9f, 1.0f, 1.0f},         // x * 2, clamped to 1
             {kShiftLeft1Bias, 0.0f, 0.3f, 1.0f},     // (x - 0.5) * 2
+            {kShiftLeft2, 1.0f, 1.0f, 1.0f},         // x * 4: (1.8, 2.6, 4.4), clamped to 1
             {kShiftRight1, 0.225f, 0.325f, 0.55f},   // x / 2
         };
         for (const auto& c : cases) {
@@ -132,6 +133,14 @@ TEST_CASE("combiner: products, dot products, sum and the output mappings") {
         // dot(T0.rgb, T1.rgb) = 0.25 + 0.25 + 0.5 = 1.0; blue-to-alpha copies ab.b into R0.a.
         Config cfg = one_stage(inputs(in(kT0), in(kT1), 0, 0), outputs(kR0, 0, 0, kAbDot | kAbBlueToAlpha), 0, 0);
         check(run(cfg, i), v(1.0f, 1.0f, 1.0f, 1.0f));
+    }
+    SUBCASE("CD dot product, broadcast to the three channels, with blue-to-alpha") {
+        // dot(V0.rgb, T0.rgb) = 0.1 + 0.1 + 0.6 = 0.8; blue-to-alpha copies cd.b into R0.a, which T0.a (1.0) started.
+        Config cfg = one_stage(inputs(0, 0, in(kV0), in(kT0)), outputs(0, kR0, 0, kCdDot | kCdBlueToAlpha), 0, 0);
+        const Vec4 out = run(cfg, i);
+        CHECK(out.r == doctest::Approx(0.8f));
+        CHECK(out.b == doctest::Approx(0.8f));
+        CHECK(out.a == doctest::Approx(0.8f));
     }
     SUBCASE("CD dot product into R1, AB product into R0") {
         // R0 = T0*T1 = (0.25, 0.25, 0.5); R1 = dot(V0, T0) = 0.1 + 0.1 + 0.6 = 0.8. Output R0 + R1.

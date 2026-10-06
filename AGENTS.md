@@ -38,19 +38,20 @@ The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp
 ## Repository layout
 
 ```
-libs/        platform-agnostic libraries (C++17): xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP input replacements over xapi::InputSource, memory-unit stubs, QueryPerformanceCounter), rhi (render interface: frame lists, SDL GPU + null backends, fixed HLSL programs with the register-combiner path), xgraphics (swizzle, pixel formats), xshader (NV2A shaders: vertex-program decoder and CPU interpreter, register-combiner CPU reference), xd3d8 (Direct3D 8), xdsound (DirectSound: buffers, the mixer, the mix clock, audio outputs)
-game/        the decompiled game functions (C++17, x86 only for now): game::replacements(), the A/B entries, game::orig
+libs/        platform-agnostic libraries (C++17): xmem (guest addresses: 32-bit Xbox addresses through one base), xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP input replacements over xapi::InputSource, memory-unit stubs, QueryPerformanceCounter), rhi (render interface: frame lists, SDL GPU + null backends, fixed HLSL programs with the register-combiner path), xgraphics (swizzle, pixel formats), xshader (NV2A shaders: vertex-program decoder and CPU interpreter, register-combiner CPU reference), xd3d8 (Direct3D 8), xdsound (DirectSound: buffers, the mixer, the mix clock, audio outputs)
+game/        decompiled game code: the portable core (game/src, game/include: C++17, every target) and game/hybrid (x86 only: the replacement table, convention bindings, A/B entries and footprints, game::orig)
 host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake KPCR, boot, input sources (host/input/: live, script, recording), lockstep (host/lockstep/: hashes, hash log, dumps, CRI glue, game patches, watchdog)
-tests/       doctest unit tests (tests/host/* only build on x86), integration tests, golden files
-tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders), bisect_replacements.py (finds the replacement that makes a run diverge)
+tests/       doctest unit tests (tests/host/* and tests/game_hybrid/* only build on x86), integration tests, golden files
+tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders), bisect_replacements.py (finds the replacement that makes a run diverge), decomp_progress.py (how much game code is decompiled)
+cmake/       portable.cmake (the portable-only build, spec M9-D8) and toolchains/ (ARMv7 compile check, AArch64)
 symbols/     committed Ghidra exports (CSV, LF, deterministic) + hand-written redirect_overrides.csv, game_patches.csv, gap_notes.md
 external/    pinned git submodules (doctest, SDL3 at release-3.4.16)
 docs/        superpowers/specs (design), superpowers/plans (implementation plans), superpowers/notes (binary facts, trap-loop records)
-scripts/     build.ps1, live_keys_check.ps1 (injected-key check of the live keyboard input; needs an idle, unlocked desktop)
+scripts/     build.ps1, portable_check.sh (WSL: the portable libraries with GCC, Clang, ARMv7, AArch64), live_keys_check.ps1 (injected-key check of the live keyboard input; needs an idle, unlocked desktop)
 .claude/agents/, .codex/agents/   the shared agent definitions for Claude Code and Codex (see below)
 ```
 
-Dependency direction: `game → xd3d8/xdsound/xapi → rhi/xshader/xgraphics/xkrnl → xplat`. Nothing in `libs/` may depend on `host/`; `rhi` does not depend on `xkrnl`, and `xshader` and `xgraphics` depend on nothing (pure C++, unit-tested on both presets).
+Dependency direction: `game → xd3d8/xdsound/xapi → rhi/xshader/xgraphics/xkrnl → xplat`; the game core depends only on `xmem`, and `game_hybrid` on the core and `xkrnl`. Nothing in `libs/` may depend on `host/`; `rhi` does not depend on `xkrnl`, and `xshader` and `xgraphics` depend on nothing (pure C++, unit-tested on both presets).
 
 ## Working with Claude Code and Codex
 
@@ -95,6 +96,8 @@ Always build through the script. It enters the Visual Studio developer shell for
 | `win-x64-debug` | libs + host-independent tests only |
 
 - `-Xbe` sets `JSRF_XBE`. Tests that need the real XBE skip without it.
+- `build.ps1` runs the whole ctest suite after building unless `-NoTest` is given; while working, build with `-NoTest` and run the tests that matter.
+- The portable check (spec M9-D8) runs in WSL: `bash scripts/portable_check.sh`. It builds the portable libraries (`xmem`, `game`, `xshader`, `xgraphics`) and their tests with GCC and Clang (warnings as errors) and runs them. It also compiles them for ARMv7 with VitaSDK's GCC, and for AArch64 when `g++-aarch64-linux-gnu` is installed. Run it before every milestone's pull request and after any change to those libraries.
 - Use `_dupenv_s`, not `std::getenv`. MSVC warns about the latter under `/W4`, and output must stay warning-free.
 
 ## Opening in an IDE
@@ -223,21 +226,50 @@ Lockstep rules (M4b; spec `docs/superpowers/specs/2026-10-05-m4b-lockstep-design
 - The hashed regions and their exclusions are spec M4b-D8. A divergence is fixed at its source; never exclude game-logic memory to hide one (M4b-R5). Find it with `--dump-frame` and `tools/lockstep_diff.py`.
 - Hash logs are comparable only between runs of the same `jsrf.exe` build from the same warm `Z:` cache (the header's `host-sha1` and `zcache` fields); `integration_lockstep` checks criteria 1-3 and 5.
 
-## Replacing a game function
+## Decompiling game code
 
-The workflow of spec M7 (`docs/superpowers/specs/2026-10-05-m7-diff-test-design.md`); `game/src/rng.cpp` is the worked example.
+The workflow of specs M7 and M9 (`docs/superpowers/specs/2026-10-05-m7-diff-test-design.md`, `2026-10-06-m9-portable-game-code-design.md`). The worked examples are `game/src/rng.cpp` and `game/src/matrix/` (MMATRIX).
 
-1. In Ghidra, read the function and its callers: the convention (stack cleanup by `RET n`, `this` in ECX, fastcall's ECX/EDX), the return type (EAX, EDX:EAX, or ST0 for a float), and every global it reads or writes. Ghidra stays read-only: the function keeps its Ghidra name there and gets its readable name in `game/`.
-2. Write the C++ in `game/src/<area>.cpp` with a header in `game/src/`. Give it the original's convention in its type (`__cdecl`, `__stdcall`, `__fastcall`, or a `__thiscall` member); the table takes the convention and return kind from the type (M7-D2, D3). Read globals through `game::global<T>(address)` (`game/guest.h`) and call functions that are not decompiled yet through `game::orig<F>(address)(...)` (`game/orig.h`). Cite each address and constant from Ghidra in a comment.
-3. Write unit tests in `tests/game/` against hand-worked values, with a buffer standing in for the image (`game::set_image`).
-4. Add the row to `game::replacements()` in `game/src/replacements.cpp`: `JSRF_REPLACE(address, function, "<first bytes in hex>")` (`JSRF_REPLACE_METHOD` for a member). The bytes must cover at least the 5 the JMP overwrites and be enough to tell the function from every other row's (the host refuses to start when they differ from the image, so a wrong address must fail the check). Update the count in `tests/game/test_replacements.cpp`.
-5. Check it in the game, in deterministic mode from a warm snapshot: a run with the replacement must match a pristine run's hash log (`--replacements none --hash-log`, then `--hash-compare`), and, where A/B applies (step 6), `--ab <name> --ab-every 1` must run to `--run-for` without exit code 5 and with comparisons of it in the `A/B: ...` line. If a set of replacements diverges, `tools/bisect_replacements.py` names the culprit (README, Replacing game functions).
-6. A/B compares the result and the game globals only (M7-D5): a write elsewhere is applied twice and never compared. So `--ab` refuses methods and functions with pointer or reference parameters until per-registration regions exist (add them with the first such function), and a function that writes through a pointer it loads from a global must not be put under A/B; lockstep (step 5) still checks it.
+The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written portable code. There is no static recompilation and no x86-to-ARM translation. Native builds (x86-64, AArch64, ARMv7/Vita) come once 100% of the game code is decompiled, so every function must already be portable when it is written.
+
+1. **Read it in Ghidra** (read-only). Read the function and its callers:
+   - the convention: stack cleanup by `RET n`, `this` in ECX, fastcall's ECX/EDX, floats on the stack;
+   - the return: EAX, EDX:EAX, or ST0 for a float;
+   - every global it reads or writes;
+   - every memory it writes outside the globals: through a pointer, or into the heap.
+
+   Check the callers for registers they read after the call that the convention does not define. A hand-written assembly original can leave them, and a binding cannot reproduce that.
+2. **Decompile bottom-up** (M9-D4). Decompile a function only when every function it calls is already portable: decompiled game code, a library replacement, or a C library function. The core never calls the original. Indirect calls to code that is not decompiled wait for the address-to-function registry.
+3. **Write portable C++17** in `game/src/<area>/` (the core, target `game`):
+   - no calling-convention keyword, no inline asm, no `<windows.h>`;
+   - no intrinsics outside `game/include/game/float4.h`;
+   - reach globals through `game::global<T>(address)` (`game/global.h`) and guest memory through `xmem` (`libs/xmem`);
+   - pointer fields of Xbox-layout structures are `xmem::GuestPtr<T>` or `xmem::GuestAddr`, with `static_assert`s on size and offsets; parameters and locals are host pointers;
+   - cite each address, constant and ordering subtlety from the disassembly in a comment.
+4. **Floating point** (M9-D6) must reproduce the original bit for bit:
+   - keep the original's order of operations lane by lane;
+   - packed SSE goes through `Float4`;
+   - x87 code runs at 53-bit precision (the CRT's `_controlfp(_PC_53)`, 0x0017DB1E): a value kept on the x87 stack is a `double`, and one stored as a dword is a `float`;
+   - write `minss`/`maxss` as the ternary in operand order;
+   - a function that needs `rcpss`, `rsqrtss`, a transcendental or a float-to-int conversion waits for its `game::math` seam;
+   - the build forbids FMA contraction and fast-math. Do not work around that.
+5. **Write unit tests** in `tests/game/` against hand-worked values, on a `test_support::GuestMemory` buffer (`tests/game/guest_memory.h`, at a non-zero base). Choose values where a different grouping of the arithmetic would round differently (`tests/game/test_matrix_transform.cpp`). These tests run on x86, x64, Linux GCC and Clang, and compile for ARM.
+6. **Add the row** to `game::replacements()` in `game/hybrid/src/replacements.cpp`:
+   - `JSRF_REPLACE` for a cdecl original, `JSRF_REPLACE_FASTCALL` or `JSRF_REPLACE_STDCALL` for those conventions (a binding entry, M9-D3), `JSRF_REPLACE_METHOD` for a member.
+   - The bytes are the original's own, up to the first byte no other row starts with, and at least the 5 a JMP overwrites. Then a wrong address fails the host's check.
+   - Wrap the row in `game::with_footprint(row, footprint)` when the function writes memory outside the game globals (M9-D7). Footprints live in `game/hybrid/src/`.
+   - Update the count in `tests/game_hybrid/test_replacements.cpp`.
+7. **Check it in the game**, in deterministic mode from a warm snapshot.
+   - `--ab <names> --ab-every 1` must run to `--run-for` without exit code 5, with comparisons of each function in the `A/B: ...` line. A function no script reaches is listed with its unit tests (`game/src/matrix/README.md`).
+   - A run with every real replacement must match a pristine run's hash log (`integration_diff`). If a set diverges, `tools/bisect_replacements.py` names the culprit.
+   - Run `bash scripts/portable_check.sh` in WSL.
+   - `python tools/decomp_progress.py` reports the progress.
 
 Rules that are easy to break:
 - Never enable a planted replacement (`JSRF_REPLACE_PLANTED`) by default; it exists to prove the checks catch a wrong one.
-- A replacement runs on the host stack in deterministic mode (it is reached through a guest-entry stub, M4b-D13). Call game code only through `game::orig`, which moves the call to the guest stack.
-- A/B puts the original's bytes back for one call, which is safe only while the run token stays with the caller: `--ab` needs `--deterministic`, and an original that waits or moves the virtual clock stops the run (M7-D4).
+- A replacement runs on the host stack in deterministic mode (M4b-D13). Only the hybrid layer (`game::orig`, the A/B entries) calls the original, through `xkrnl::call_guest_regs`.
+- A/B compares the result, the game globals and the row's footprint. A write anywhere else is applied twice and never compared. So a row that writes heap memory needs a footprint even when it takes no pointer. `--ab` refuses a pointer parameter or a method without one.
+- A/B puts the original's bytes back for one call, which is safe only while the run token stays with the caller. So `--ab` needs `--deterministic`, and an original that waits or moves the virtual clock stops the run (M7-D4).
 
 ## Verified binary facts (spec §4)
 

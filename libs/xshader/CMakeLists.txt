@@ -18,5 +18,8 @@ add_library(xshader STATIC
   src/combiner.cpp)
 target_include_directories(xshader PUBLIC include PRIVATE src)
 target_compile_features(xshader PUBLIC cxx_std_17)
-# /O2 implies /Ob2 (inlining), which the interpreter's small helpers need.
-target_compile_options(xshader PRIVATE $<$<CONFIG:Debug>:/O2>)
+# /O2 implies /Ob2 (inlining), which the interpreter's small helpers need. GCC and Clang (the portable-only build,
+# spec M9-D8) get -O2 the same way.
+target_compile_options(xshader PRIVATE
+  $<$<AND:$<CONFIG:Debug>,$<CXX_COMPILER_ID:MSVC>>:/O2>
+  $<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>)

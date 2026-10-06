@@ -4,12 +4,13 @@
 #include <doctest/doctest.h>
 #include <xplat/xplat.h>
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include "../xkrnl/kernel_fixture.h"
-#include "game/replacements.h"
+#include "game/hybrid/replacements.h"
 #include "patch/ab_harness.h"
 #include "patch/game_replacements.h"
 #include "patch/x86.h"
@@ -65,6 +66,44 @@ uint32_t __cdecl same_as_waits(uint32_t k) {
 }
 void __cdecl takes_pointer(uint32_t* p) {
     *p = 1;
+}
+
+// Memory outside the compared globals that a function writes through its pointer argument (spec M9-D7).
+uint32_t g_outside[4] = {};
+void __cdecl original_fill(uint32_t* p) {
+    p[0] += 5;
+    g_globals[0] += 1;
+}
+void __cdecl good_fill(uint32_t* p) {
+    p[0] += 5;
+    g_globals[0] += 1;
+}
+void __cdecl wrong_fill(uint32_t* p) {
+    p[0] += 6;
+    g_globals[0] += 1;
+}
+void __fastcall original_fast_fill(uint32_t* p, uint32_t v) {
+    p[1] = v;
+}
+void __fastcall wrong_fast_fill(uint32_t* p, uint32_t v) {
+    p[1] = v + 1;
+}
+// Footprints: the 16 bytes the first stack argument points to, the 16 bytes ECX points to, and nothing.
+void first_argument_16_bytes(const game::FootprintCall& call, game::Footprint& out) {
+    out.add(call.stack[0], 16);
+}
+void ecx_16_bytes(const game::FootprintCall& call, game::Footprint& out) {
+    out.add(call.ecx, 16);
+}
+void writes_nothing_outside(const game::FootprintCall&, game::Footprint&) {}
+void too_many_regions(const game::FootprintCall& call, game::Footprint& out) {
+    for (int i = 0; i < 9; ++i) out.add(call.stack[0], 4);
+}
+
+std::string hex_address(const void* p) {
+    char text[16];
+    std::snprintf(text, sizeof text, "0x%08X", unsigned(uintptr_t(p)));
+    return text;
 }
 struct Adder {
     int base;
@@ -192,7 +231,7 @@ TEST_CASE("A/B: a bool result is compared by its own byte, whatever the original
                           "replacement 0x00000000");
 }
 
-TEST_CASE("A/B: only every nth call is compared") {
+TEST_CASE("A/B: the first call is compared, then every nth (spec M9-D7)") {
     KernelFixture f;
     std::memset(g_globals, 0, sizeof g_globals);
     Site site(reinterpret_cast<const void*>(&original_step));
@@ -200,7 +239,7 @@ TEST_CASE("A/B: only every nth call is compared") {
     AbRun run(row, site, 3);
     const auto call = reinterpret_cast<uint32_t(__cdecl*)(uint32_t)>(site.code);
     for (int i = 0; i < 7; ++i) call(1);
-    CHECK(patch::ab_comparisons() == 2);   // calls 3 and 6
+    CHECK(patch::ab_comparisons() == 3);   // calls 1, 4 and 7: a function called once is still compared
     CHECK(g_globals[0] == 7u);
     patch::stop_ab();
     CHECK(patch::ab_summary().empty());   // A/B off
@@ -228,7 +267,7 @@ TEST_CASE("A/B: an original that lets other code run cannot be compared, and say
                           "clock moved), so A/B cannot compare it (spec M7-D4)");
 }
 
-TEST_CASE("A/B refuses a method, a pointer parameter and a function two rows share (spec M7-D5)") {
+TEST_CASE("A/B refuses a method or a pointer parameter without a footprint, and a function two rows share") {
     KernelFixture f;
     Site site(reinterpret_cast<const void*>(&original_step));
     Site other(reinterpret_cast<const void*>(&original_step));
@@ -236,13 +275,72 @@ TEST_CASE("A/B refuses a method, a pointer parameter and a function two rows sha
     std::string err;
     const game::Replacement pointer = JSRF_REPLACE(site.address(), takes_pointer, site.bytes.c_str());
     CHECK_FALSE(patch::start_ab(config_for({&pointer}, site, 1, stops), err));
-    CHECK(err == "A/B: takes_pointer takes a pointer or `this`, and its writes through it are not compared (spec M7-D5)");
+    CHECK(err == "A/B: takes_pointer takes a pointer or `this` and declares no footprint, so its writes through it "
+                 "would not be compared (spec M7-D5, M9-D7)");
     const game::Replacement method = JSRF_REPLACE_METHOD(site.address(), Adder, add, site.bytes.c_str());
     CHECK_FALSE(patch::start_ab(config_for({&method}, site, 1, stops), err));
-    CHECK(err == "A/B: Adder::add takes a pointer or `this`, and its writes through it are not compared (spec M7-D5)");
+    CHECK(err == "A/B: Adder::add takes a pointer or `this` and declares no footprint, so its writes through it "
+                 "would not be compared (spec M7-D5, M9-D7)");
+    // With a footprint both are accepted (spec M9-D7).
+    const game::Replacement declared = game::with_footprint(pointer, first_argument_16_bytes);
+    CHECK(patch::start_ab(config_for({&declared}, site, 1, stops), err));
+    patch::stop_ab();
+    const game::Replacement declared_method = game::with_footprint(method, writes_nothing_outside);
+    CHECK(patch::start_ab(config_for({&declared_method}, site, 1, stops), err));
+    patch::stop_ab();
     const game::Replacement first = JSRF_REPLACE(site.address(), good_step, site.bytes.c_str());
     const game::Replacement second = JSRF_REPLACE(other.address(), good_step, other.bytes.c_str());
     CHECK_FALSE(patch::start_ab(config_for({&first, &second}, site, 1, stops), err));
     CHECK(err == "A/B: good_step shares its function with another row");
     CHECK(patch::ab_summary().empty());   // nothing was started
+}
+
+TEST_CASE("A/B: a footprint's regions are compared and restored like the globals (spec M9-D7)") {
+    KernelFixture f;
+    std::memset(g_globals, 0, sizeof g_globals);
+    std::memset(g_outside, 0, sizeof g_outside);
+    Site site(reinterpret_cast<const void*>(&original_fill));
+    const auto call = reinterpret_cast<void(__cdecl*)(uint32_t*)>(site.code);
+    {
+        const game::Replacement row =
+            game::with_footprint(JSRF_REPLACE(site.address(), good_fill, site.bytes.c_str()), first_argument_16_bytes);
+        AbRun run(row, site, 1);
+        call(g_outside);
+        CHECK(run.stops.empty());
+        CHECK(g_outside[0] == 5u);   // the original's write was undone: the effect happens once
+        CHECK(g_globals[0] == 1u);
+    }
+    Site again(reinterpret_cast<const void*>(&original_fill));
+    const game::Replacement row =
+        game::with_footprint(JSRF_REPLACE(again.address(), wrong_fill, again.bytes.c_str()), first_argument_16_bytes);
+    AbRun run(row, again, 1);
+    std::memset(g_outside, 0, sizeof g_outside);
+    reinterpret_cast<void(__cdecl*)(uint32_t*)>(again.code)(g_outside);
+    REQUIRE(run.stops.size() == 1);
+    CHECK(run.stops[0] == "A/B: wrong_fill differs from the original at call 1: memory at " + hex_address(g_outside) +
+                              ": original 0x00000005, replacement 0x00000006");
+}
+
+TEST_CASE("A/B: a fastcall footprint reads the pointer in ECX") {
+    KernelFixture f;
+    std::memset(g_outside, 0, sizeof g_outside);
+    Site site(reinterpret_cast<const void*>(&original_fast_fill));
+    const game::Replacement row =
+        game::with_footprint(JSRF_REPLACE(site.address(), wrong_fast_fill, site.bytes.c_str()), ecx_16_bytes);
+    AbRun run(row, site, 1);
+    reinterpret_cast<void(__fastcall*)(uint32_t*, uint32_t)>(site.code)(g_outside, 9);
+    REQUIRE(run.stops.size() == 1);
+    CHECK(run.stops[0] == "A/B: wrong_fast_fill differs from the original at call 1: memory at " +
+                              hex_address(&g_outside[1]) + ": original 0x00000009, replacement 0x0000000A");
+}
+
+TEST_CASE("A/B: a footprint with more regions than a call can hold stops the run") {
+    KernelFixture f;
+    Site site(reinterpret_cast<const void*>(&original_fill));
+    const game::Replacement row =
+        game::with_footprint(JSRF_REPLACE(site.address(), good_fill, site.bytes.c_str()), too_many_regions);
+    AbRun run(row, site, 1);
+    reinterpret_cast<void(__cdecl*)(uint32_t*)>(site.code)(g_outside);
+    REQUIRE_FALSE(run.stops.empty());
+    CHECK(run.stops[0] == "A/B: good_fill's footprint has more than 8 regions (spec M9-D7)");
 }

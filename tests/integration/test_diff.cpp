@@ -1,9 +1,9 @@
-// Spec M7 §1 criteria 2 and 5 (integration_diff): the planted bad replacement, planted_rng_next_unit (multiplier
-// 0x56), is caught twice. A/B mode stops the run that enables it with exit code 5, and tools/bisect_replacements.py,
-// given a pristine run's hash log, names it among the real replacements. The real replacements pass both checks: a run
-// with them matches the pristine run's hash log past frame 4000, and an A/B run that compares every call of the RNG
-// runs to its end. Every run is deterministic and unpaced, from its own copy of the warm snapshot
-// (deterministic_run.h). Needs JSRF_XBE.
+// Spec M7 §1 criteria 2 and 5, M9 criterion 4 (integration_diff): the planted bad replacement, planted_rng_next_unit
+// (multiplier 0x56), is caught twice. A/B mode stops the run that enables it with exit code 5, and
+// tools/bisect_replacements.py, given a pristine run's hash log, names it among the real replacements. Every real
+// replacement passes both checks: a run with all of them matches the pristine run's hash log past frame 4000, and an
+// A/B run of all of them runs to its end with every one the script reaches compared. Every run is deterministic and
+// unpaced, from its own copy of the warm snapshot (deterministic_run.h). Needs JSRF_XBE.
 #include <doctest/doctest.h>
 #include <windows.h>
 
@@ -12,10 +12,13 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "deterministic_run.h"
+#include "game/hybrid/replacements.h"
 #include "integration_helpers.h"
 #include "lockstep/hash_log.h"
 
@@ -30,16 +33,45 @@ constexpr size_t kCompareFrames = 4000;
 // The bisection's runs: the planted replacement diverges at frame 2161 (about 36 virtual seconds in; found while
 // writing M7 Task 1), so 60 virtual seconds is enough, and halves the time of each matching run.
 constexpr unsigned kBisectVirtualSeconds = 60;
-// The A/B run of the real replacements compares every call, which makes it several times slower than a plain run.
+// The A/B run of the real replacements: 60 virtual seconds of new_game.txt, comparing each function's first call and
+// every 64th after it (spec M9-D7). Comparing every call takes about 16 minutes on the release build (over 11 million
+// comparisons of the matrix functions alone), which the ctest timeout does not allow.
 constexpr unsigned kAbVirtualSeconds = 60;
+constexpr const wchar_t* kAbEvery = L"64";
 
-// The count after `name ` in the A/B summary line ("A/B: <n> comparisons (rng_seed 2, ...)"), or -1.
+// The real replacements the A/B run never reaches: new_game.txt does not call them in 60 virtual seconds (found with
+// --ab-every 1, 2026-10-06). They must show 0 comparisons, so the list stays true; their unit tests and the lockstep
+// run check them (game/src/matrix/README.md).
+const std::set<std::string> kNotReached = {
+    "rng_next15",   // spec M7 criterion 5
+    "matrix::current_matrix", "matrix::reset_rotation", "matrix::set_translation", "matrix::translate_x",
+    "matrix::scale", "matrix::scale_uniform", "matrix::scale_x", "matrix::scale_y", "matrix::scale_z",
+};
+
+// The count after `name` in the A/B summary line ("A/B: <n> comparisons (rng_seed 2, rng_next15 0, ...)"), or -1.
 long comparisons_of(const std::string& log, const std::string& name) {
     const size_t line = log.find("A/B: ");
     if (line == std::string::npos) return -1;
-    const size_t at = log.find(name + " ", log.find('(', line));
-    if (at == std::string::npos) return -1;
-    return std::strtol(log.c_str() + at + name.size() + 1, nullptr, 10);
+    const size_t open = log.find('(', line);
+    for (const std::string& before : {std::string("("), std::string(", ")}) {
+        const size_t at = log.find(before + name + " ", open);
+        if (at != std::string::npos) return std::strtol(log.c_str() + at + before.size() + name.size() + 1, nullptr, 10);
+    }
+    return -1;
+}
+
+// Every real (not planted) row of the table, in table order.
+std::vector<std::string> real_replacements() {
+    std::vector<std::string> names;
+    for (const game::Replacement& r : game::replacements())
+        if (!r.planted) names.push_back(r.name);
+    return names;
+}
+
+std::string joined(const std::vector<std::string>& names, const char* separator) {
+    std::string out;
+    for (const std::string& n : names) out += (out.empty() ? "" : separator) + n;
+    return out;
 }
 
 fs::path write_file(const std::string& name, const std::string& text) {
@@ -74,7 +106,7 @@ std::pair<int, std::string> bisect(const std::string& xbe, const fs::path& refer
 }  // namespace
 
 TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection, and the real replacements match a "
-          "pristine run (spec M7 criterion 5)") {
+          "pristine run and pass A/B (spec M7 criterion 5, M9 criterion 4)") {
     const std::string xbe = xbe_from_env();
     if (xbe.empty()) {
         MESSAGE("JSRF_XBE not set; skipping");
@@ -99,36 +131,46 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
     const DeterministicRun real =
         deterministic_run(xbe, "jsrf_diff_real", script + L" --hash-compare " + quote_path(pristine.hashes));
     ok = check_run(real, kModeLine, true) && ok;
-    CHECK(real.log_text.find("game: 3 functions replaced: rng_seed, rng_next15, rng_next_unit") != std::string::npos);
+    const std::vector<std::string> names = real_replacements();
+    const std::string replaced_line =
+        "game: " + std::to_string(names.size()) + " functions replaced: " + joined(names, ", ");
+    CHECK_MESSAGE(real.log_text.find(replaced_line) != std::string::npos, "no `", replaced_line, "` line");
     CHECK(real.log_text.find("lockstep: diverged") == std::string::npos);
     const std::optional<host::lockstep::HashLog> real_log = host::lockstep::parse_hash_log(read_all(real.hashes), err);
     REQUIRE_MESSAGE(real_log, real.hashes.string(), ": ", err);
     CHECK_MESSAGE(real_log->frames.size() >= kCompareFrames, "the real run ends at frame ", real_log->frames.size());
     ok = ok && real_log->frames.size() >= kCompareFrames;
 
-    // Criterion 2: A/B of every call of the real RNG runs to its end, and compared the functions the run calls.
-    // rng_next15 is never called in this run (spec criterion 5), so it shows 0.
+    // M7 criterion 2 and M9 criterion 4: A/B of every real replacement runs to its end, and compared each one the
+    // script reaches at least once; the ones it never reaches show 0. It is also hash-compared with the pristine run:
+    // A/B restores what the original wrote before the replacement runs, so a footprint that missed a write (applied
+    // twice, never compared) would change the game's state and diverge (spec M9-D7).
+    const std::string ab_list = joined(names, ",");   // the names are ASCII
+    const std::wstring ab_names(ab_list.begin(), ab_list.end());
     const DeterministicRun ab_real = deterministic_run(
-        xbe, "jsrf_diff_ab_real", script + L" --ab rng_seed,rng_next15,rng_next_unit --ab-every 1",
-        /*paced=*/false, /*hash_log=*/false, kAbVirtualSeconds);
+        xbe, "jsrf_diff_ab_real",
+        script + L" --ab " + ab_names + L" --ab-every " + kAbEvery + L" --hash-compare " + quote_path(pristine.hashes),
+        /*paced=*/false, /*hash_log=*/true, kAbVirtualSeconds);
     ok = check_run(ab_real, kModeLine, false) && ok;
-    const long seeds = comparisons_of(ab_real.log_text, "rng_seed");
-    const long units = comparisons_of(ab_real.log_text, "rng_next_unit");
-    MESSAGE("A/B of the real RNG: rng_seed ", seeds, ", rng_next15 ", comparisons_of(ab_real.log_text, "rng_next15"),
-            ", rng_next_unit ", units, " comparisons");
-    CHECK(seeds > 0);
-    CHECK(units > 0);
-    ok = ok && seeds > 0 && units > 0;
+    CHECK(ab_real.log_text.find("lockstep: diverged") == std::string::npos);
+    ok = ok && ab_real.log_text.find("lockstep: diverged") == std::string::npos;
+    for (const std::string& name : names) {
+        const long count = comparisons_of(ab_real.log_text, name);
+        const bool reached = kNotReached.count(name) == 0;
+        CHECK_MESSAGE((reached ? count > 0 : count == 0), name, ": ", count, " comparisons, expected ",
+                      reached ? "some" : "none (kNotReached)");
+        ok = ok && (reached ? count > 0 : count == 0);
+    }
 
-    // A/B on the planted replacement in place of the real rng_next_unit: exit code 5 at its first compared call (the
-    // 64th, --ab-every's default), naming it.
+    // A/B on the planted replacement in place of the real rng_next_unit: exit code 5 at its first compared call, which
+    // is its first call (spec M9-D7), naming it.
     const fs::path planted = write_file("jsrf_diff_planted", "-rng_next_unit\nplanted_rng_next_unit\n");
     const DeterministicRun ab =
         deterministic_run(xbe, "jsrf_diff_ab",
                           script + L" --replacements " + quote_path(planted) + L" --ab planted_rng_next_unit",
                           /*paced=*/false, /*hash_log=*/false);
     ok = check_run(ab, kModeLine, false, /*expected_code=*/5, /*ends_by_run_for=*/false) && ok;
-    const std::string ab_line = "A/B: planted_rng_next_unit differs from the original at call 64: ST0: original ";
+    const std::string ab_line = "A/B: planted_rng_next_unit differs from the original at call 1: ST0: original ";
     CHECK_MESSAGE(ab.log_text.find(ab_line) != std::string::npos, "no `", ab_line, "...` line");
     ok = ok && ab.log_text.find(ab_line) != std::string::npos;
 

@@ -5,8 +5,8 @@
 #include <cstdint>
 
 #include "../xkrnl/kernel_fixture.h"
-#include "game/ab.h"
-#include "game/orig.h"
+#include "game/hybrid/ab.h"
+#include "game/hybrid/orig.h"
 
 namespace {
 

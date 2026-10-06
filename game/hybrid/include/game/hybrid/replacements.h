@@ -5,13 +5,15 @@
 // the function's own type, so a row cannot disagree with its function.
 //
 // MSVC x86 spells the conventions in the function type (__cdecl, __stdcall, __thiscall, __fastcall), which is what the
-// templates below read. The game library is built for x86 only (game/CMakeLists.txt).
+// templates below read. The hybrid layer is built for x86 only (game/hybrid/CMakeLists.txt); the portable functions
+// it binds have no convention keyword (game/hybrid/bindings.h, spec M9-D3).
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
 #include <vector>
 
-#include "game/ab.h"
+#include "game/hybrid/ab.h"
+#include "game/hybrid/bindings.h"
 
 namespace game {
 
@@ -20,21 +22,54 @@ enum class Convention { Cdecl, Stdcall, Thiscall, Fastcall };
 // Where a function leaves its result: nowhere, EAX, EDX:EAX (64-bit), or ST0 (a float or a double).
 enum class Returns { Nothing, Eax, EaxEdx, Float, Double };
 
+// A/B footprints (spec M9-D7): the memory a call writes outside the game globals (the snapshot A/B always takes), as
+// regions of guest memory computed from the call's arguments before the original runs. A/B snapshots, compares and
+// restores them together with the globals, so a function that writes through a pointer can be compared without its
+// original's write being applied twice.
+struct FootprintCall {
+    uint32_t ecx = 0;                  // fastcall's first parameter, or thiscall's `this`
+    uint32_t edx = 0;                  // fastcall's second parameter
+    const uint32_t* stack = nullptr;   // the stack argument dwords, the first argument first
+    uint32_t stack_count = 0;
+};
+struct Footprint {
+    struct Region {
+        uint32_t address = 0;   // guest address
+        uint32_t size = 0;
+    };
+    static constexpr uint32_t kMaxRegions = 8;
+    Region regions[kMaxRegions];
+    uint32_t count = 0;
+    bool overflowed = false;   // more regions were added than fit; A/B stops the run
+    void add(uint32_t address, uint32_t size) {
+        if (count < kMaxRegions) regions[count++] = Region{address, size};
+        else overflowed = true;
+    }
+};
+using FootprintFunction = void (*)(const FootprintCall& call, Footprint& out);
+
 struct Replacement {
     uint32_t address = 0;          // the original's entry
     const char* name = "";         // the C++ function's name, which --replacements files and logs use
     const char* bytes = "";        // the original's first bytes in hex: at least the 5 a JMP rel32 overwrites
     const void* function = nullptr;
-    const void* ab_entry = nullptr;   // the A/B entry with the same signature (game/ab.h): the JMP's target under --ab
+    const void* ab_entry = nullptr;   // the A/B entry with the same signature (game/hybrid/ab.h): the JMP's target under --ab
     Convention convention = Convention::Cdecl;
     Returns returns = Returns::Nothing;
     uint32_t result_bytes = 0;     // sizeof the result (0 for void): A/B compares only these bytes of EAX/EDX
     uint32_t arg_dwords = 0;       // argument dwords, counting this (thiscall) and ECX/EDX (fastcall)
     bool takes_pointers = false;   // a pointer or reference parameter, or `this`: writes A/B would not compare (M7-D5)
     bool planted = false;          // a deliberately wrong replacement for the harness's own test; never on by default
+    FootprintFunction footprint = nullptr;   // what a call writes outside the game globals (M9-D7); null: nothing known
 };
 
-// Every replacement, real and planted, in table order (game/src/replacements.cpp).
+// `row` with a footprint: game::with_footprint(JSRF_REPLACE_FASTCALL(...), footprint_function).
+inline Replacement with_footprint(Replacement row, FootprintFunction footprint) {
+    row.footprint = footprint;
+    return row;
+}
+
+// Every replacement, real and planted, in table order (game/hybrid/src/replacements.cpp).
 const std::vector<Replacement>& replacements();
 // The row named `name`, or nullptr.
 const Replacement* find_replacement(const char* name);
@@ -138,6 +173,16 @@ Replacement make(uint32_t address, const char* name, const char* bytes, const vo
     ::game::detail::make<decltype(&Class::method)>(                                           \
         address, #Class "::" #method, bytes, ::game::detail::member_address(&Class::method),  \
         reinterpret_cast<const void*>(&::game::detail::Ab<&Class::method>::entry), false)
+// A portable function (no convention keyword) standing in for a __fastcall or __stdcall original (spec M9-D3): the JMP
+// goes to a binding entry with that convention, which calls `function`; the row keeps `function`'s name.
+#define JSRF_REPLACE_FASTCALL(address, function, bytes)                                       \
+    JSRF_REPLACE_BOUND(address, function, ::game::detail::Fastcall<&function>::entry, bytes)
+#define JSRF_REPLACE_STDCALL(address, function, bytes)                                        \
+    JSRF_REPLACE_BOUND(address, function, ::game::detail::Stdcall<&function>::entry, bytes)
+#define JSRF_REPLACE_BOUND(address, function, binding, bytes)                                 \
+    ::game::detail::make<decltype(&binding)>(                                                 \
+        address, #function, bytes, reinterpret_cast<const void*>(&binding),                   \
+        reinterpret_cast<const void*>(&::game::detail::Ab<&binding>::entry), false)
 // A deliberately wrong replacement for the harness's own test (spec M7 §1 criterion 5).
 #define JSRF_REPLACE_PLANTED(address, function, bytes)                                        \
     ::game::detail::make<decltype(&function)>(                                                \

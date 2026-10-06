@@ -1,6 +1,33 @@
-# The decompiled game functions (spec M7-D1): C++17 on the game's own 32-bit structures. x86 only while the hybrid
-# host is the only thing that runs them (the conventions in replacements.h are MSVC x86's).
-add_library(game STATIC src/ab.cpp src/guest.cpp src/replacements.cpp src/rng.cpp)
+# The decompiled game code (spec M7-D1, M9). The core (`game`) is portable C++17 with no calling-convention keyword,
+# no inline assembly and no intrinsics outside include/game/float4.h (spec M9 criterion 1), and every configuration
+# builds it, the portable-only one included. The hybrid layer (hybrid/, `game_hybrid`) binds it to the original's
+# conventions for the x86 host.
+add_library(game STATIC src/rng.cpp src/matrix/stack.cpp src/matrix/transform.cpp src/matrix/rotate.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
-target_link_libraries(game PUBLIC xkrnl)   # xkrnl::GuestRegs, the registers an A/B comparison reads (game/ab.h)
+target_link_libraries(game PUBLIC xmem)
+# Spec M9-D6 a: every float operation rounds to float on its own, as the original's SSE code does.
+# - MSVC x86: /fp:strict. Under /fp:precise, MSVC x86 may evaluate a float expression on the x87 at the control word's
+#   53-bit precision without rounding in between: it compiled `a * b + c` to FLD, FMUL, FADD (found by
+#   tests/game/test_float4.cpp in the release build). /fp:strict rounds each operation to float; through the x87 at
+#   53 bits that is still the correctly rounded float result (53 >= 2 * 24 + 2).
+# - MSVC x64: SSE only; /fp:precise does not contract (VS 2022 17.0 and later).
+# - GCC and Clang: -ffp-contract=off, since GCC contracts a * b + c into a fused multiply-add by default outside strict
+#   ISO mode.
+# No fast-math anywhere. The options apply to the core, to game_hybrid and to the game tests, which compile the core's
+# inline code (Float4); not to the host or the other libraries, whose float code does not reproduce the original's.
+if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  set(game_fp_option /fp:strict)
+elseif(MSVC)
+  set(game_fp_option /fp:precise)
+else()
+  set(game_fp_option -ffp-contract=off)
+endif()
+# C and C++ only: MASM rejects these options.
+set(JSRF_GAME_FP_OPTIONS "$<$<COMPILE_LANGUAGE:C,CXX>:${game_fp_option}>" CACHE INTERNAL
+    "the floating-point options of the game code and its tests (spec M9-D6 a)")
+target_compile_options(game PRIVATE ${JSRF_GAME_FP_OPTIONS})
+
+if(JSRF_BUILD_HOST)
+  add_subdirectory(hybrid)
+endif()
