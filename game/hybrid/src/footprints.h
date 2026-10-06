@@ -40,6 +40,14 @@ void nothing(const FootprintCall& call, Footprint& out);
 // list head it becomes (Heap+0x4C), found through the segment (the first stack argument) as the original finds it.
 void uncommitted_range_returned(const FootprintCall& call, Footprint& out);
 
+// The media loader's batch (game/src/media/). update_probes (0x00039A80) writes each probe's inside flag and settings
+// (+0x0C, 0x38 bytes) in the zone list at ECX: one region per probe, or, past the regions a footprint holds, one region
+// from the first probe's to the end of the last's, which only adds memory the call leaves alone.
+void probes_of_zone_list_at_ecx(const FootprintCall& call, Footprint& out);
+// relocate_parts (0x0006EA40): the header's parts offset and the parts it names (the header is the first stack
+// argument; its count byte at +1 and offset at +4 are read before the call relocates them).
+void part_table_at_first_argument(const FootprintCall& call, Footprint& out);
+
 // Templates for the common shapes of game code (spec M12-D6), so a row needs no footprint of its own. A null pointer, or
 // a stack argument the call does not have, names nothing: the original would not have written through it.
 //

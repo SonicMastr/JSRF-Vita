@@ -20,5 +20,6 @@ std::vector<Replacement> math();     // rows/math.cpp
 std::vector<Replacement> xapi();     // rows/xapi.cpp
 std::vector<Replacement> crt();      // rows/crt.cpp
 std::vector<Replacement> progress(); // rows/progress.cpp
+std::vector<Replacement> media();    // rows/media.cpp
 
 }  // namespace game::rows

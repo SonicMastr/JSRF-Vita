@@ -9,7 +9,9 @@ add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/matrix/stack.
   src/xapi/heap_segments.cpp src/xapi/heap_core.cpp
   src/xapi/heap_realloc.cpp src/xapi/virtual_memory.cpp src/crt/malloc.cpp src/crt/atol.cpp
   src/progress/detail.cpp src/progress/flags.cpp src/progress/spots.cpp src/progress/values.cpp
-  src/progress/records.cpp src/progress/save.cpp src/progress/lifecycle.cpp src/common/read_dword_at_0c.cpp)
+  src/progress/records.cpp src/progress/save.cpp src/progress/lifecycle.cpp src/common/read_dword_at_0c.cpp
+  src/media/talk_event.cpp src/media/title.cpp src/media/logo.cpp src/media/mark.cpp src/media/relocate.cpp
+  src/media/volume.cpp src/media/zones.cpp src/common/event_folded.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
 target_link_libraries(game PUBLIC xmem)

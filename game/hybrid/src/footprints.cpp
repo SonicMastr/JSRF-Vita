@@ -3,6 +3,7 @@
 #include "game/global.h"
 #include "math/math.h"
 #include "matrix/matrix.h"
+#include "media/media.h"
 #include "xapi/heap.h"
 
 namespace game::footprints {
@@ -92,6 +93,33 @@ void current_and_rotation_matrix(const FootprintCall&, Footprint& out) {
 void uncommitted_range_returned(const FootprintCall& call, Footprint& out) {
     out.add(call.stack[1], 12);
     out.add(xapi::segment_at(call.stack[0]).heap + uint32_t(offsetof(xapi::Heap, unused_uncommitted_ranges)), 4);
+}
+
+void probes_of_zone_list_at_ecx(const FootprintCall& call, Footprint& out) {
+    constexpr uint32_t kFirst = uint32_t(offsetof(media::Probe, inside));
+    constexpr uint32_t kSize = uint32_t(offsetof(media::Probe, link)) - kFirst;   // inside and the settings
+    if (call.ecx == 0) return;
+    uint32_t count = 0;
+    xmem::GuestAddr low = 0xFFFFFFFF, high = 0;
+    for (xmem::GuestAddr p = global<media::ZoneList>(call.ecx).probes; p != 0; p = global<media::Probe>(p).next) {
+        ++count;
+        if (p < low) low = p;
+        if (p > high) high = p;
+    }
+    if (count <= Footprint::kMaxRegions) {
+        for (xmem::GuestAddr p = global<media::ZoneList>(call.ecx).probes; p != 0; p = global<media::Probe>(p).next)
+            out.add(p + kFirst, kSize);
+    } else {
+        out.add(low + kFirst, high - low + kSize);
+    }
+}
+
+void part_table_at_first_argument(const FootprintCall& call, Footprint& out) {
+    if (call.stack_count < 1 || call.stack[0] == 0) return;
+    const media::PartTableHeader& header = global<media::PartTableHeader>(call.stack[0]);
+    out.add(call.stack[0] + uint32_t(offsetof(media::PartTableHeader, parts)), 4);
+    if (header.part_count != 0)
+        out.add(call.stack[0] + header.parts, header.part_count * uint32_t(sizeof(media::Part)));
 }
 
 void nothing(const FootprintCall&, Footprint&) {}

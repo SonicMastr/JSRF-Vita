@@ -18,7 +18,8 @@ std::vector<Replacement> xapi() {
         // take_uncommitted_range, initialize_heap_segment and grow_block_in_place share their first 6 bytes (a frame of
         // 0xC bytes); the 7th tells them apart.
         lockstep_only(JSRF_REPLACE_STDCALL(0x00148261, xapi::take_uncommitted_range, "558BEC83EC0C53"), kKernelCalls),
-        with_footprint(JSRF_REPLACE_STDCALL(0x00148381, xapi::return_uncommitted_range, "8B4C24048B41"),
+        // 7 bytes: the game's 0x0006EA40 (rows/media.cpp) starts with the same 6.
+        with_footprint(JSRF_REPLACE_STDCALL(0x00148381, xapi::return_uncommitted_range, "8B4C24048B4118"),
                        footprints::uncommitted_range_returned),
         lockstep_only(JSRF_REPLACE_STDCALL(0x001485C0, xapi::destroy_heap_segment, "558BEC518B45"), kKernelCalls),
         JSRF_REPLACE(0x0014A838, xapi::process_heap, "A1D4DC2700C3"),
