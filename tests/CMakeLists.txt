@@ -77,7 +77,8 @@ if(JSRF_BUILD_HOST)
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)
   target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp host/test_game_replacements.cpp
-    host/test_ab_harness.cpp)
+    host/test_ab_harness.cpp
+    host/test_stall_watchdog.cpp)
   target_sources(jsrf_tests PRIVATE host/test_csv.cpp host/test_symbol_db.cpp)
   target_sources(jsrf_tests PRIVATE host/test_trap.cpp)
   target_sources(jsrf_tests PRIVATE host/test_fs_rewrite.cpp)

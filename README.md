@@ -184,6 +184,11 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
       probe frame 3000: 66.1% differs from clear 000000, 25510 colours, dhash 108cf9516458c4f0
 
   The logos and the warning differ from their clear colour in 3% to 14% of their pixels (text and logos on a plain background), the title in 100%;
+- in normal mode, if no frame is presented for 15 s once the first one has been (the game presents frames during its loads, so this means it has stopped), one Error line and a minidump with every thread's stack next to the log, once per stall (spec M8-D4):
+
+      stall: no frame presented for 15 s after frame <n>; minidump <log folder>\jsrf-stall-<k>.dmp
+
+  The process keeps running. Deterministic runs have the run token's watchdog instead (exit code 4);
 - a warning whenever one step of the main thread's render loop takes longer than 100 ms: pumping window events, or executing a frame on the GPU backend (which includes waiting for a swapchain image). It names the step, how long it took and the frame (for the event pump, the last frame executed):
 
       render: execute took 107 ms at frame 2463
