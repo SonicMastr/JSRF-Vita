@@ -1,6 +1,6 @@
 #include "rng.h"
 
-#include "game/guest.h"
+#include "game/global.h"
 
 namespace game {
 namespace {
@@ -18,15 +18,15 @@ uint32_t step(uint32_t multiplier) {
 
 }  // namespace
 
-void __cdecl rng_seed(uint32_t seed) {
+void rng_seed(uint32_t seed) {
     global<uint32_t>(kState) = seed;
 }
 
-uint32_t __cdecl rng_next15() {
+uint32_t rng_next15() {
     return step(kMultiplier) & 0x7FFF;
 }
 
-float __cdecl rng_next_unit() {
+float rng_next_unit() {
     const uint32_t low = step(kMultiplier) & 0xFFFF;
     global<uint32_t>(kLastUnit) = low;
     // The original loads the value with FILD and multiplies by the float in extended precision; the product of a
@@ -37,7 +37,7 @@ float __cdecl rng_next_unit() {
     return float(int32_t(low)) * global<float>(kUnitScale);
 }
 
-float __cdecl planted_rng_next_unit() {
+float planted_rng_next_unit() {
     const uint32_t low = step(kMultiplier + 1) & 0xFFFF;   // deliberately wrong (spec M7 §1 criterion 5)
     global<uint32_t>(kLastUnit) = low;
     return float(int32_t(low)) * global<float>(kUnitScale);

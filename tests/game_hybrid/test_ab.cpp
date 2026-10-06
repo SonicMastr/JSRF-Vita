@@ -1,4 +1,4 @@
-// The A/B entries (game/ab.h, spec M7 criterion 3) with stand-in host services: the original runs through
+// The A/B entries (game/hybrid/ab.h, spec M7 criterion 3) with stand-in host services: the original runs through
 // xkrnl::call_guest_regs, as host/patch/ab_harness.cpp runs it, and the comparison records both results. This checks
 // that each entry hands the original exactly the arguments the game passed it, in the registers and stack slots of
 // its convention (host/patch/ab_harness.cpp refuses methods and pointer parameters, so its own tests cannot).
@@ -7,7 +7,7 @@
 #include <cstdint>
 
 #include "../xkrnl/kernel_fixture.h"
-#include "game/ab.h"
+#include "game/hybrid/ab.h"
 
 namespace {
 

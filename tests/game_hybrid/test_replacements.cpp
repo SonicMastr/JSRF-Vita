@@ -6,7 +6,7 @@
 #include <set>
 #include <string>
 
-#include "game/replacements.h"
+#include "game/hybrid/replacements.h"
 
 namespace {
 

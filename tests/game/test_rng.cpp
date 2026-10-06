@@ -2,29 +2,18 @@
 #include <doctest/doctest.h>
 
 #include <cstdint>
-#include <cstring>
-#include <vector>
 
-#include "game/guest.h"
+#include "guest_memory.h"
 #include "rng.h"
 
 namespace {
 
-// The XBE image's span (0x00010000 to 0x00288620, spec §4) as a zeroed buffer the game code reads its globals from.
-struct ImageFixture {
-    std::vector<uint8_t> image = std::vector<uint8_t>(0x00288620 - 0x00010000, 0);
-    ImageFixture() {
-        game::set_image(image.data());
-        // The scale rng_next_unit multiplies by: the float at 0x001E0E9C, bytes 80 00 80 37 in the XBE
-        // (0x37800080 = 2^-16 * (1 + 2^-16)).
+// The XBE image's span (0x00010000 to 0x00288620, spec §4) in guest memory, with the scale rng_next_unit multiplies
+// by: the float at 0x001E0E9C, bytes 80 00 80 37 in the XBE (0x37800080 = 2^-16 * (1 + 2^-16)).
+struct ImageFixture : test_support::GuestMemory {
+    ImageFixture() : GuestMemory(0x00010000, 0x00288620) {
         const uint8_t scale[4] = {0x80, 0x00, 0x80, 0x37};
-        std::memcpy(&image[0x001E0E9C - 0x00010000], scale, 4);
-    }
-    ~ImageFixture() { game::set_image(nullptr); }
-    uint32_t dword(uint32_t address) const {
-        uint32_t v;
-        std::memcpy(&v, &image[address - 0x00010000], 4);
-        return v;
+        write(0x001E0E9C, scale, 4);
     }
 };
 

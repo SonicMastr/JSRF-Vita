@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "../xkrnl/kernel_fixture.h"
-#include "game/replacements.h"
+#include "game/hybrid/replacements.h"
 #include "patch/ab_harness.h"
 #include "patch/game_replacements.h"
 #include "patch/x86.h"

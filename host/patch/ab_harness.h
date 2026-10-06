@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "game/replacements.h"
+#include "game/hybrid/replacements.h"
 #include "loader/va_span.h"
 
 namespace host::patch {

@@ -1,4 +1,4 @@
-#include "game/ab.h"
+#include "game/hybrid/ab.h"
 
 namespace game {
 namespace {

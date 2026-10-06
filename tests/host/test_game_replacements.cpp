@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "game/replacements.h"
+#include "game/hybrid/replacements.h"
 #include "patch/game_replacements.h"
 #include "patch/x86.h"
 
@@ -110,7 +110,7 @@ TEST_CASE("apply_game_replacements sends the JMP where `route` says (the determi
     const std::vector<const game::Replacement*> one{&t[1]};
     REQUIRE_MESSAGE(patch::apply_game_replacements(one, {}, code.span(), route, err), err);
     CHECK(routed_from == uint32_t(uintptr_t(&replacement_b)));
-    // A row under A/B jumps to its A/B entry instead (game/ab.h).
+    // A row under A/B jumps to its A/B entry instead (game/hybrid/ab.h).
     Code other;
     REQUIRE_MESSAGE(patch::apply_game_replacements(one, one, other.span(), route, err), err);
     CHECK(routed_from == uint32_t(uintptr_t(t[1].ab_entry)));

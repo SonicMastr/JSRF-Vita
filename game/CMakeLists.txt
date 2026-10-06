@@ -1,6 +1,12 @@
-# The decompiled game functions (spec M7-D1): C++17 on the game's own 32-bit structures. x86 only while the hybrid
-# host is the only thing that runs them (the conventions in replacements.h are MSVC x86's).
-add_library(game STATIC src/ab.cpp src/guest.cpp src/replacements.cpp src/rng.cpp)
+# The decompiled game code (spec M7-D1, M9). The core (`game`) is portable C++17 with no calling-convention keyword,
+# no inline assembly and no intrinsics outside include/game/float4.h (spec M9 criterion 1), and every configuration
+# builds it, the portable-only one included. The hybrid layer (hybrid/, `game_hybrid`) binds it to the original's
+# conventions for the x86 host.
+add_library(game STATIC src/rng.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
-target_link_libraries(game PUBLIC xkrnl)   # xkrnl::GuestRegs, the registers an A/B comparison reads (game/ab.h)
+target_link_libraries(game PUBLIC xmem)
+
+if(JSRF_BUILD_HOST)
+  add_subdirectory(hybrid)
+endif()

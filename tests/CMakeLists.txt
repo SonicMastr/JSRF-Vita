@@ -72,12 +72,16 @@ target_sources(jsrf_tests PRIVATE xdsound/test_adpcm.cpp xdsound/test_api_table.
 target_link_libraries(jsrf_tests PRIVATE xdsound)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/src)
 
+# The decompiled game code's portable core (spec M9 criterion 1): built and run by every preset. Its headers in
+# game/src (rng.h, ...) are private to the library, hence the include folder.
+target_sources(jsrf_tests PRIVATE game/test_rng.cpp)
+target_link_libraries(jsrf_tests PRIVATE game)
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
+
 if(JSRF_BUILD_HOST)
-  # The decompiled game functions (spec M7): x86 only, like the game library. rng.h is a private header.
-  target_sources(jsrf_tests PRIVATE game/test_rng.cpp game/test_replacements.cpp game/test_orig.cpp
-    game/test_ab.cpp)
-  target_link_libraries(jsrf_tests PRIVATE game)
-  target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
+  # The hybrid layer (spec M7, M9-D3): the replacement table, the A/B entries and game::orig, x86 only.
+  target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_ab.cpp)
+  target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)

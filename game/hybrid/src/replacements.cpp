@@ -1,6 +1,6 @@
 // The table of game-function replacements (spec M7-D2). Add a row for every decompiled function that replaces its
 // original; the host checks each row's bytes and patches a JMP over them (host/patch/game_replacements.cpp).
-#include "game/replacements.h"
+#include "game/hybrid/replacements.h"
 
 #include <cstring>
 
