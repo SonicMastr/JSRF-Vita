@@ -8,9 +8,11 @@
 #include <initializer_list>
 #include <string>
 
+#include "../game/guest_memory.h"
 #include "../game/matrix_fixture.h"
 #include "footprints.h"
 #include "game/hybrid/replacements.h"
+#include "media/media.h"
 
 using test_support::MatrixFixture;
 
@@ -156,4 +158,46 @@ TEST_CASE("footprints: the templates for a method's object and an argument's (sp
     game::footprints::object_at_argument<0, 8>(game::FootprintCall{0, 0, null_argument, 1}, none);
     game::footprints::bytes_at_argument<1, 0, 8>(game::FootprintCall{0, 0, null_argument, 1}, none);
     CHECK(none.count == 0);
+}
+
+TEST_CASE("media footprints: each probe's inside flag and settings, and a relocated part table") {
+    test_support::GuestMemory memory(0x00300000, 0x00310000);
+    namespace media = game::media;
+    constexpr uint32_t kList = 0x00300000;
+    // Three probes, linked out of address order.
+    const uint32_t probes[3] = {0x00300800, 0x00300100, 0x00300400};
+    memory.at<media::ZoneList>(kList).probes = probes[0];
+    memory.at<media::Probe>(probes[0]).next = probes[1];
+    memory.at<media::Probe>(probes[1]).next = probes[2];
+    memory.at<media::Probe>(probes[2]).next = 0;
+    const game::Footprint three = footprint_of("media::update_probes", kList);
+    CHECK(three.count == 3);
+    for (uint32_t i = 0; i < 3; ++i) check_region(three, i, probes[i] + 0x0C, 0x38);
+    CHECK(!three.overflowed);
+    CHECK(footprint_of("media::update_probes", 0).count == 0);
+
+    // Nine probes, more than a footprint's regions: one region from the lowest probe's to the end of the highest's.
+    for (uint32_t i = 0; i < 9; ++i) {
+        const uint32_t probe = 0x00302000 + 0x100 * (8 - i);
+        if (i == 0) memory.at<media::ZoneList>(kList).probes = probe;
+        else memory.at<media::Probe>(probe + 0x100).next = probe;
+        memory.at<media::Probe>(probe).next = 0;
+    }
+    const game::Footprint nine = footprint_of("media::update_probes", kList);
+    CHECK(nine.count == 1);
+    check_region(nine, 0, 0x00302000 + 0x0C, 0x800 + 0x38);
+    CHECK(!nine.overflowed);
+
+    // A part table: the header's offset and the parts it names, as they are before the call relocates them.
+    constexpr uint32_t kHeader = 0x00304000;
+    memory.at<uint8_t>(kHeader + 1) = 3;
+    memory.at<uint32_t>(kHeader + 4) = 0x40;
+    const game::Footprint table = footprint_of_stack("media::relocate_parts", {kHeader});
+    CHECK(table.count == 2);
+    check_region(table, 0, kHeader + 4, 4);
+    check_region(table, 1, kHeader + 0x40, 3 * 16);
+    memory.at<uint8_t>(kHeader + 1) = 0;
+    const game::Footprint empty = footprint_of_stack("media::relocate_parts", {kHeader});
+    CHECK(empty.count == 1);
+    check_region(empty, 0, kHeader + 4, 4);
 }
