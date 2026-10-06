@@ -88,3 +88,5 @@ add_test(NAME validate_symbols
 add_test(NAME lockstep_diff COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_lockstep_diff.py)
 # tools/bisect_replacements.py (spec M7 criterion 4): its unit tests, run against a stand-in for jsrf.exe.
 add_test(NAME bisect_replacements COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_bisect_replacements.py)
+# tools/decomp_progress.py (spec M9 criterion 6): its unit tests, which also read the repository's own table.
+add_test(NAME decomp_progress COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_decomp_progress.py)
