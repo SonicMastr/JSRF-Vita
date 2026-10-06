@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Which game functions can be decompiled next (spec M12-D3): the bottom-up frontier and its layers.
 
-usage: decomp_frontier.py [--symbols <dir>] [--table <file or dir>] [--window <lo>-<hi>] [--layers] [--blockers]
+usage: decomp_frontier.py [--symbols <dir>] [--table <file or dir>] [--window <lo>-<hi>] [--strict] [--layers]
+                          [--blockers]
 
 A game function (origin `game` in symbols/functions.csv or symbols/discovered_functions.csv) that is not yet replaced
 is closable when every function it reaches through symbols/calls.csv is portable already:
@@ -21,7 +22,10 @@ Data and imm references (a function taking another's address) do not block, and 
 
 Prints the frontier: closable functions in address order, with their sizes. Options:
 - --layers: the bottom-up layers instead, each assuming the layers before it are done;
-- --window: restrict what is printed to [lo, hi); the analysis is always the whole program;
+- --window: restrict what is printed to [lo, hi); the analysis is the whole program, so a function in the window
+  may need one outside it that a later layer closes;
+- --strict (with --window): only functions in the window may be closed, which is what one batch of that window can
+  do on its own;
 - --blockers: each function in the window that is not closable, with its first blockers.
 
 Exits 2 on a usage error.
@@ -127,13 +131,16 @@ class Frontier:
     def game_functions(self):
         return sorted(a for a, (_, origin) in self.functions.items() if origin == "game")
 
-    def layers(self):
-        """The bottom-up layers: each one's functions are closable once the layers before it are done."""
+    def layers(self, within=None):
+        """The bottom-up layers: each one's functions are closable once the layers before it are done. With `within`
+        (a predicate on addresses), only those functions may join a layer, so the layers say what one area can close
+        on its own, without code outside it that is not decompiled yet."""
         done = set(self.replaced)
         result = []
         while True:
             portable = self.portable_set(done)
-            layer = [a for a in self.game_functions() if a not in done and not self.blockers(a, portable)]
+            layer = [a for a in self.game_functions()
+                     if a not in done and (within is None or within(a)) and not self.blockers(a, portable)]
             if not layer:
                 return result
             result.append(layer)
@@ -149,7 +156,7 @@ def main(argv):
     args = list(argv)
     symbols, table = DEFAULT_SYMBOLS, DEFAULT_TABLE
     window = None
-    show_layers = show_blockers = False
+    show_layers = show_blockers = strict = False
     try:
         while args:
             flag = args.pop(0)
@@ -163,6 +170,8 @@ def main(argv):
                 show_layers = True
             elif flag == "--blockers":
                 show_blockers = True
+            elif flag == "--strict":
+                strict = True
             else:
                 raise ValueError(flag)
     except (IndexError, ValueError):
@@ -173,9 +182,10 @@ def main(argv):
     frontier = Frontier(functions, load_references(symbols),
                         decomp_progress.replaced_addresses(decomp_progress.table_text(table)))
     in_window = (lambda a: True) if window is None else (lambda a: window[0] <= a < window[1])
+    within = in_window if strict and window is not None else None
     lines = []
     if show_layers:
-        all_layers = frontier.layers()
+        all_layers = frontier.layers(within)
         total = 0
         for number, layer in enumerate(all_layers, start=1):
             shown = [a for a in layer if in_window(a)]
@@ -192,7 +202,7 @@ def main(argv):
         lines.append(f"frontier: {len(frontier_now)} functions, {sum(functions[a][0] for a in frontier_now):,} bytes")
         lines.extend(f"  0x{a:08X} {functions[a][0]}" for a in frontier_now)
     if show_blockers:
-        closable = {a for layer in frontier.layers() for a in layer}
+        closable = {a for layer in frontier.layers(within) for a in layer}
         portable = frontier.portable_set(frontier.replaced | closable)
         lines.append("blocked:")
         for a in frontier.game_functions():

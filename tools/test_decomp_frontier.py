@@ -95,6 +95,16 @@ class FrontierTest(unittest.TestCase):
         self.assertIn("  0x00011040 16: a virtual call", text)
         self.assertNotIn("0x00011080", text)   # outside the window
 
+    def test_strict_layers_count_only_the_window_as_done(self):
+        # A (0x00011000) calls B (0x00011010). With the window [A, B) only, B stays outside: A is not closable, since a
+        # batch of that window could not call B's C++.
+        loose = self.frontier.layers()
+        strict = self.frontier.layers(within=lambda a: 0x00011000 <= a < 0x00011010)
+        self.assertIn(0x00011000, loose[1])
+        self.assertEqual(strict, [])
+        self.assertEqual(self.frontier.layers(within=lambda a: 0x00011000 <= a < 0x00011020),
+                         [[0x00011010], [0x00011000]])
+
     def test_a_usage_error_exits_2(self):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(decomp_frontier.main(["--window"]), 2)
