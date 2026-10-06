@@ -46,6 +46,15 @@ const std::set<std::string> kNotReached = {
     "rng_next15",   // spec M7 criterion 5
     "matrix::current_matrix", "matrix::reset_rotation", "matrix::set_translation", "matrix::translate_x",
     "matrix::scale", "matrix::scale_uniform", "matrix::scale_x", "matrix::scale_y", "matrix::scale_z",
+    // look_at (0x001BAF70) is multiply_right's only caller; once it is replaced, multiply_right is reached only from
+    // look_at's C++, which A/B compares as a whole.
+    "matrix::multiply_right",
+    // The math library (game/src/math/README.md). The three inside_* tests are reached only through
+    // point_in_triangle's tail jump, which lands on their replacements on both sides of its A/B.
+    "math::subtract_in_place", "math::horizontal_distance_squared", "math::rotate_y", "math::negate",
+    "math::lerp_scalar", "math::lerp_color", "math::clamp_int", "math::clamp_uint", "math::scale_to_int",
+    "math::hypotenuse", "math::make_ray", "math::inside_yz", "math::inside_zx", "math::inside_xy",
+    "math::planes_facing",
 };
 
 // The count after `name` in the A/B summary line ("A/B: <n> comparisons (rng_seed 2, rng_next15 0, ...)"), or -1.
@@ -158,7 +167,7 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
         const long count = comparisons_of(ab_real.log_text, name);
         const bool reached = kNotReached.count(name) == 0;
         CHECK_MESSAGE((reached ? count > 0 : count == 0), name, ": ", count, " comparisons, expected ",
-                      reached ? "some" : "none (kNotReached)");
+                      std::string(reached ? "some" : "none (kNotReached)"));
         ok = ok && (reached ? count > 0 : count == 0);
     }
 

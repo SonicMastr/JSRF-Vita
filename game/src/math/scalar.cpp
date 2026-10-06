@@ -1,0 +1,106 @@
+// The math library's scalar functions (spec M10 §4, Task 5): conversions, clamps, min and max, square roots and
+// interpolation. Comparisons keep the original's outcome for NaN (spec M10-D4), and conversions use x86's results
+// (M10-D3).
+#include <cmath>
+#include <cstdint>
+
+#include "game/convert.h"
+#include "game/global.h"
+#include "math/math.h"
+
+namespace game::math {
+namespace {
+
+constexpr xmem::GuestAddr kIntegerScale = 0x001E0EC4;   // the float 0x0014CCD0 multiplies by
+
+float return_result(float value) {
+    global<float>(kResult) = value;
+    return value;
+}
+
+}  // namespace
+
+// CVTSS2SI of the argument (0x0014C690) and CVTTSS2SI (0x0014C6A0).
+int32_t round_float(float f) {
+    return round_to_int32(f);
+}
+int32_t truncate_float(float f) {
+    return truncate_to_int32(f);
+}
+
+// FLD; FABS: the sign bit cleared (a NaN keeps its payload).
+float absolute(float f) {
+    return std::fabs(f);
+}
+
+float square_root(float f) {
+    return return_result(std::sqrt(f));
+}
+
+// MOV EAX,EDX; CMP ECX,EDX; CMOVG EAX,ECX: the signed larger.
+int32_t max_int(int32_t a, int32_t b) {
+    return a > b ? a : b;
+}
+
+// FLD a; FLD b; FCOM ST(1); FNSTSW; TEST AH,1 (C0: b < a, or unordered); then FCMOVNE (0x0014C850) takes a when C0 is
+// set, and FCMOVE (0x0014C870) takes a when it is clear. So the first is the larger, or a when either is NaN; the
+// second the smaller, or b when either is NaN.
+float max_float(float a, float b) {
+    return !(b >= a) ? a : b;
+}
+float min_float(float a, float b) {
+    return b >= a ? a : b;
+}
+
+// FLD b; FSUB a; FMUL t; FADD a: (b - a) * t + a at the x87's 53-bit precision, returned unrounded (spec M10-D6).
+double lerp_scalar(float a, float b, float t) {
+    return (double(b) - double(a)) * double(t) + double(a);
+}
+
+// Interpolates two 0x00RRGGBB colours channel by channel (0x0014CBD0): each channel is masked in place (not shifted),
+// the difference converted to float (exact: under 2^24), times t, rounded back (CVTSS2SI), added to `from`'s masked
+// channel and masked again. The additions wrap as 32-bit integers, as the original's ADD does.
+uint32_t lerp_color(uint32_t from, uint32_t to, float t) {
+    const uint32_t masks[3] = {0x00FF0000u, 0x0000FF00u, 0x000000FFu};
+    uint32_t result = 0;
+    for (uint32_t mask : masks) {
+        const int32_t difference = int32_t(to & mask) - int32_t(from & mask);
+        const int32_t step = round_to_int32(float(difference) * t);
+        result |= ((from & mask) + uint32_t(step)) & mask;
+    }
+    return result;
+}
+
+// CMP EAX,ECX; CMOVG EAX,ECX (the high limit, ECX), then CMP EAX,EDX; CMOVL EAX,EDX (the low limit, EDX): signed.
+int32_t clamp_int(int32_t high, int32_t low, int32_t value) {
+    if (value > high) value = high;
+    if (value < low) value = low;
+    return value;
+}
+
+// The same with CMOVA and CMOVB: unsigned.
+uint32_t clamp_uint(uint32_t high, uint32_t low, uint32_t value) {
+    if (value > high) value = high;
+    if (value < low) value = low;
+    return value;
+}
+
+// MAXSS with low, then MINSS with high: MAXSS keeps its destination only when it is greater, MINSS only when it is
+// less, so a NaN anywhere gives the later operand.
+float clamp_float(float value, float low, float high) {
+    float r = value > low ? value : low;
+    r = r < high ? r : high;
+    return return_result(r);
+}
+
+// The argument times the float at 0x001E0EC4 (MULSS), then CVTSS2SI.
+int32_t scale_to_int(float f) {
+    return round_to_int32(f * global<float>(kIntegerScale));
+}
+
+// SQRTSS of x*x + y*y.
+float hypotenuse(float x, float y) {
+    return return_result(std::sqrt(x * x + y * y));
+}
+
+}  // namespace game::math

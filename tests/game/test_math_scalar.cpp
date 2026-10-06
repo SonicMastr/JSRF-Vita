@@ -1,0 +1,79 @@
+// The math library's scalar functions (spec M10 §4, plan Task 5): conversions with x86's results, min and max that
+// keep the original's outcome for NaN (M10-D4), the x87's unrounded interpolation (M10-D6) and colour interpolation.
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+#include "math_fixture.h"
+
+namespace m = game::math;
+using test_support::bits_of;
+using test_support::MathFixture;
+
+namespace {
+
+const float kNaN = std::numeric_limits<float>::quiet_NaN();
+
+}  // namespace
+
+TEST_CASE("math: conversions, absolute value and square root") {
+    MathFixture f;
+    CHECK(m::round_float(2.5f) == 2);
+    CHECK(m::round_float(3.5f) == 4);
+    CHECK(m::round_float(kNaN) == std::numeric_limits<int32_t>::min());
+    CHECK(m::truncate_float(-1.7f) == -1);
+    CHECK(bits_of(m::absolute(-0.0f)) == 0u);
+    CHECK(m::absolute(-3.25f) == 3.25f);
+    CHECK(m::square_root(16.0f) == 4.0f);
+    CHECK(f.result() == 4.0f);
+    CHECK(m::hypotenuse(3.0f, 4.0f) == 5.0f);
+    CHECK(f.result() == 5.0f);
+    f.at<float>(0x001E0EC4) = 255.0f;   // the scale 0x0014CCD0 reads
+    CHECK(m::scale_to_int(0.5f) == 128);    // 127.5: ties to even
+    CHECK(m::scale_to_int(0.25f) == 64);    // 63.75
+}
+
+TEST_CASE("math: max and min, with the x87's outcome when an operand is NaN") {
+    CHECK(m::max_int(-3, 2) == 2);
+    CHECK(m::max_int(7, 2) == 7);
+    CHECK(m::max_float(1, 2) == 2);
+    CHECK(m::max_float(2, 1) == 2);
+    CHECK(std::isnan(m::max_float(kNaN, 1)));   // unordered sets C0: the first operand
+    CHECK(m::max_float(1, kNaN) == 1);
+    CHECK(m::min_float(1, 2) == 1);
+    CHECK(m::min_float(2, 1) == 1);
+    CHECK(m::min_float(kNaN, 1) == 1);           // unordered: the second operand
+    CHECK(std::isnan(m::min_float(1, kNaN)));
+}
+
+TEST_CASE("math: lerp_scalar is computed and returned at the x87's 53 bits, not rounded to float") {
+    CHECK(m::lerp_scalar(1, 3, 0.25f) == 1.5);
+    // (2^-23) * 0.5 + 1 = 1 + 2^-24: a double; as a float it would be a tie, rounded to 1.
+    const float one_up = 1.0f + 0x1p-23f;
+    CHECK(m::lerp_scalar(1.0f, one_up, 0.5f) == 1.0 + 0x1p-24);
+}
+
+TEST_CASE("math: lerp_color interpolates each 0x00RRGGBB channel and rounds ties to even") {
+    CHECK(m::lerp_color(0x000000, 0xFF8040, 0.5f) == 0x7F4020u);
+    CHECK(m::lerp_color(0x000000, 0x000041, 0.5f) == 0x000020u);   // 32.5 -> 32
+    CHECK(m::lerp_color(0x000000, 0x000043, 0.5f) == 0x000022u);   // 33.5 -> 34
+    CHECK(m::lerp_color(0xFFFFFF, 0x000000, 0.5f) == 0x7F7F7Fu);   // -127.5 -> -128 in blue
+    CHECK(m::lerp_color(0x123456, 0xABCDEF, 0.0f) == 0x123456u);
+    CHECK(m::lerp_color(0x123456, 0xABCDEF, 1.0f) == 0xABCDEFu);
+}
+
+TEST_CASE("math: clamps, signed, unsigned and float (MAXSS then MINSS)") {
+    MathFixture f;
+    CHECK(m::clamp_int(10, -5, 20) == 10);
+    CHECK(m::clamp_int(10, -5, -9) == -5);
+    CHECK(m::clamp_int(10, -5, 3) == 3);
+    CHECK(m::clamp_uint(10, 5, 0xFFFFFFFFu) == 10u);
+    CHECK(m::clamp_uint(10, 5, 2) == 5u);
+    CHECK(m::clamp_float(5.0f, 0.0f, 1.0f) == 1.0f);
+    CHECK(f.result() == 1.0f);
+    CHECK(m::clamp_float(-1.0f, 0.0f, 1.0f) == 0.0f);
+    CHECK(m::clamp_float(kNaN, 0.0f, 1.0f) == 0.0f);    // MAXSS gives its source for NaN
+    CHECK(m::clamp_float(0.5f, kNaN, 1.0f) == 1.0f);    // then MINSS gives its source for NaN
+}

@@ -8,19 +8,19 @@ The game's matrix library, decompiled into portable C++ (spec `docs/superpowers/
 | `stack.cpp` | Identity, load, store, push, pop, the translation row, transpose, save and restore |
 | `transform.cpp` | Translations, scales, and point, vector and batch transforms |
 | `rotate.cpp` | Rotations about X, Y, Z, three angles, an axis and a quaternion; the two matrix products |
+| `derived.cpp` | The look-at, the inverse and the Euler angles (spec M10) |
 | `rows.h` | A matrix's rows as `Float4`s |
 
-The hybrid host binds each function to its original's convention, and gives each its A/B footprint, in `game/hybrid/src/replacements.cpp` and `matrix_footprints.cpp`. Unit tests are `tests/game/test_matrix_*.cpp`.
+The hybrid host binds each function to its original's convention, and gives each its A/B footprint, in `game/hybrid/src/replacements.cpp` and `footprints.cpp`. Unit tests are `tests/game/test_matrix_*.cpp`.
 
 ## Not decompiled yet
 
-| Address | Function | Why (spec M9 §4) |
+| Address | Function | Why |
 |---|---|---|
-| 0x001BAF70 | look-at | `rsqrtss` and `rcpss`: approximations whose results depend on the CPU (M9-D6 f) |
-| 0x001BB460 | projection | `rcpss`, and an argument in XMM2 |
-| 0x001BB690 | stack create | calls the allocator 0x00145A2F, not decompiled (M9-D4) |
-| 0x001BB720 | stack destroy | calls the allocator's free 0x00145A5D |
-| 0x001BB9C0 | - | calls the `fpatan` helpers 0x0014C770 and 0x0014C7D0 (M9-D6 f) |
+| 0x001BB690 | stack create | calls XAPI's `VirtualAlloc` (0x00145A2F), not portable yet (spec M10-D7) |
+| 0x001BB720 | stack destroy | calls XAPI's `VirtualFree` (0x00145A5D) |
+
+M10 decompiled the other three M9 deferred, in `derived.cpp`: the look-at (0x001BAF70), the inverse (0x001BB460) and the Euler angles (0x001BB9C0), with the reciprocal estimates and the x87 seam (spec M10-D1, D2).
 
 ## Checked in the game
 
@@ -39,5 +39,6 @@ The functions below are never called in that run, so A/B cannot compare them the
 | `matrix::scale_x` | 0x001BB960 | 2 |
 | `matrix::scale_y` | 0x001BB980 | 2 |
 | `matrix::scale_z` | 0x001BB9A0 | 3 |
+| `matrix::multiply_right` | 0x001BAE90 | 1, in `matrix::look_at` (0x001BAF70): since M10 replaces the look-at, its C++ calls `multiply_right` directly, and A/B compares the look-at as a whole |
 
-Every other MMATRIX function was compared on every call in that run: 11,192,879 comparisons with no difference (`--ab-every 1`, 2026-10-06), from 3 calls of `matrix::save_stack` to 1,988,615 of `matrix::pop`.
+Every other MMATRIX function was compared on every call in that run: 11,192,879 comparisons with no difference (`--ab-every 1`, 2026-10-06), from 3 calls of `matrix::save_stack` to 1,988,615 of `matrix::pop`. M10's three were compared on every call too: 10,000 calls of `matrix::look_at`, 6,125 of `matrix::invert` and 23 of `matrix::matrix_angles`, with no difference.

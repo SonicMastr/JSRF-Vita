@@ -12,6 +12,10 @@
 
 #include "game/float4.h"
 
+#if defined(JSRF_FLOAT4_SSE)
+#include <xmmintrin.h>
+#endif
+
 using game::Float4;
 using game::Float4Scalar;
 
@@ -123,3 +127,79 @@ TEST_CASE("Float4: the backend is the one this target should use") {
     CHECK(!backend.empty());
 #endif
 }
+
+TEST_CASE("Float4: shuffle and with_lane0 move lanes exactly, as the scalar reference does (spec M10-D5)") {
+    const float values[4] = {1.5f, -2.25f, 1e-40f, 3.0f};
+    const Float4 n = Float4::load(values);
+    const Float4Scalar r = Float4Scalar::load(values);
+    check_same(n.shuffle<1, 0, 2, 3>(), r.shuffle<1, 0, 2, 3>(), "shuffle 0xE1");
+    check_same(n.shuffle<3, 3, 0, 2>(), r.shuffle<3, 3, 0, 2>(), "shuffle 3302");
+    check_same(n.shuffle<0, 0, 0, 0>(), Float4Scalar::splat(1.5f), "shuffle 0000");
+    check_same(n.with_lane0(7.0f), r.with_lane0(7.0f), "with_lane0");
+    CHECK(n.with_lane0(7.0f).lane<1>() == -2.25f);
+}
+
+namespace {
+
+// The estimate contract (spec M10-D1): within 1.5 * 2^-12 of the exact value, relatively.
+void check_estimate(float estimate, double exact, float x, const char* what) {
+    const double error = std::fabs((double(estimate) - exact) / exact);
+    if (!(error <= 1.5 / 4096.0))
+        FAIL(what << "(" << x << ") = " << estimate << ", exact " << exact << ", error " << error);
+}
+
+}  // namespace
+
+TEST_CASE("Float4: the estimates are within x86's error bound, and their special values follow x86 (spec M10-D1)") {
+    MESSAGE("estimates: " << std::string(game::float4_backend()));
+    uint32_t state = 0x13579BDF;
+    for (int i = 0; i < 20000; ++i) {
+        state = state * 1664525u + 1013904223u;
+        // Normal floats from 2^-100 to 2^100, either sign: no denormal input or result.
+        const uint32_t exponent = 27 + (state >> 8) % 200;
+        const uint32_t bits = (state & 0x80000000u) | (exponent << 23) | (state & 0x007FFFFFu);
+        float x;
+        std::memcpy(&x, &bits, 4);
+        check_estimate(Float4::splat(x).reciprocal_estimate().lane<0>(), 1.0 / double(x), x, "Float4 rcp");
+        check_estimate(game::reciprocal_estimate(x), 1.0 / double(x), x, "rcp");
+        check_estimate(Float4Scalar::splat(x).reciprocal_estimate().lane<0>(), 1.0 / double(x), x, "scalar rcp");
+        const float a = std::fabs(x);
+        check_estimate(Float4::splat(a).rsqrt_estimate().lane<0>(), 1.0 / std::sqrt(double(a)), a, "Float4 rsqrt");
+        check_estimate(game::rsqrt_estimate(a), 1.0 / std::sqrt(double(a)), a, "rsqrt");
+        check_estimate(Float4Scalar::splat(a).rsqrt_estimate().lane<0>(), 1.0 / std::sqrt(double(a)), a,
+                       "scalar rsqrt");
+    }
+    const float inf = INFINITY;
+    for (const auto& estimate : {+[](float x) { return game::reciprocal_estimate(x); },
+                                 +[](float x) { return Float4Scalar::splat(x).reciprocal_estimate().lane<0>(); }}) {
+        CHECK(estimate(0.0f) == inf);
+        CHECK(estimate(-0.0f) == -inf);
+        CHECK(estimate(inf) == 0.0f);
+        CHECK_FALSE(std::signbit(estimate(inf)));
+        CHECK(std::signbit(estimate(-inf)));
+    }
+    for (const auto& estimate : {+[](float x) { return game::rsqrt_estimate(x); },
+                                 +[](float x) { return Float4Scalar::splat(x).rsqrt_estimate().lane<0>(); }}) {
+        CHECK(estimate(0.0f) == inf);
+        CHECK(estimate(-0.0f) == -inf);
+        CHECK(estimate(inf) == 0.0f);
+        CHECK(std::isnan(estimate(-1.0f)));
+    }
+}
+
+#if defined(JSRF_FLOAT4_SSE)
+TEST_CASE("Float4: on SSE the estimates are the hardware's RCPSS and RSQRTSS, per lane as well") {
+    uint32_t state = 0x0BADF00D;
+    for (int i = 0; i < 5000; ++i) {
+        state = state * 1664525u + 1013904223u;
+        float x;
+        std::memcpy(&x, &state, 4);
+        const float rcp = _mm_cvtss_f32(_mm_rcp_ss(_mm_set_ss(x)));
+        const float rsqrt = _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(x)));
+        CHECK(bits(game::reciprocal_estimate(x)) == bits(rcp));
+        CHECK(bits(game::rsqrt_estimate(x)) == bits(rsqrt));
+        CHECK(bits(Float4::splat(x).reciprocal_estimate().lane<2>()) == bits(rcp));   // RCPPS gives RCPSS's value
+        CHECK(bits(Float4::splat(x).rsqrt_estimate().lane<3>()) == bits(rsqrt));
+    }
+}
+#endif

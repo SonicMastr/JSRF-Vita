@@ -12,7 +12,18 @@
 //
 // NaN payloads and signalling NaNs are outside the contract (M9-D6 g): SSE and NEON choose between two NaN operands
 // differently.
+//
+// Estimates (spec M10-D1) are the one operation whose bits differ between backends: the reciprocal and the reciprocal
+// square root are the target's fastest instruction, held to x86's accuracy, a relative error of at most 1.5 * 2^-12.
+// SSE runs RCPPS/RSQRTPS, so the hybrid host and a native x86 build give the original's exact bits on the same CPU
+// (the tables differ between Intel and AMD). NEON refines its 8-bit FRECPE/FRSQRTE with one Newton step. The scalar
+// backend divides exactly. Special values follow x86: 1/+-0 = +-inf, 1/+-inf = +-0, rsqrt(+-0) = +-inf,
+// rsqrt(x < 0) = NaN, rsqrt(+inf) = +0. Outside the contract: denormal inputs, and finite inputs above 2^126 in
+// magnitude, whose reciprocal (and NEON's Newton term y*y for the rsqrt) is denormal: RCPSS flushes it to zero, the
+// scalar backend keeps it, AArch64's FRECPE returns a denormal estimate, and ARMv7 NEON flushes y*y, which leaves
+// its rsqrt 1.5 times too large. The game's values (squared lengths) stay far below.
 #include <cfloat>
+#include <cmath>
 #include <cstring>
 
 // Spec M9-D6 a: float arithmetic must round to float at every step. An x87 build (FLT_EVAL_METHOD 2, GCC's default
@@ -62,6 +73,24 @@ struct Float4Scalar {
     friend Float4Scalar operator*(const Float4Scalar& a, const Float4Scalar& b) {
         return Float4Scalar{{a.v[0] * b.v[0], a.v[1] * b.v[1], a.v[2] * b.v[2], a.v[3] * b.v[3]}};
     }
+
+    // Lanes I0..I3 of this one: SHUFPS of a register with itself (spec M10-D5).
+    template <int I0, int I1, int I2, int I3>
+    Float4Scalar shuffle() const {
+        static_assert(I0 >= 0 && I0 < 4 && I1 >= 0 && I1 < 4 && I2 >= 0 && I2 < 4 && I3 >= 0 && I3 < 4, "lanes 0 to 3");
+        return Float4Scalar{{v[I0], v[I1], v[I2], v[I3]}};
+    }
+    // Lane 0 replaced by x, lanes 1-3 kept: MOVSS from a register (spec M10-D5).
+    Float4Scalar with_lane0(float x) const { return Float4Scalar{{x, v[1], v[2], v[3]}}; }
+
+    // The exact values the estimates approximate.
+    Float4Scalar reciprocal_estimate() const {
+        return Float4Scalar{{1.0f / v[0], 1.0f / v[1], 1.0f / v[2], 1.0f / v[3]}};
+    }
+    Float4Scalar rsqrt_estimate() const {
+        return Float4Scalar{{1.0f / std::sqrt(v[0]), 1.0f / std::sqrt(v[1]), 1.0f / std::sqrt(v[2]),
+                             1.0f / std::sqrt(v[3])}};
+    }
 };
 
 #if defined(JSRF_FLOAT4_SSE)
@@ -81,6 +110,16 @@ class Float4 {
     friend Float4 operator+(const Float4& a, const Float4& b) { return Float4(_mm_add_ps(a.v_, b.v_)); }
     friend Float4 operator-(const Float4& a, const Float4& b) { return Float4(_mm_sub_ps(a.v_, b.v_)); }
     friend Float4 operator*(const Float4& a, const Float4& b) { return Float4(_mm_mul_ps(a.v_, b.v_)); }
+
+    template <int I0, int I1, int I2, int I3>
+    Float4 shuffle() const {
+        static_assert(I0 >= 0 && I0 < 4 && I1 >= 0 && I1 < 4 && I2 >= 0 && I2 < 4 && I3 >= 0 && I3 < 4, "lanes 0 to 3");
+        return Float4(_mm_shuffle_ps(v_, v_, _MM_SHUFFLE(I3, I2, I1, I0)));
+    }
+    Float4 with_lane0(float x) const { return Float4(_mm_move_ss(v_, _mm_set_ss(x))); }
+
+    Float4 reciprocal_estimate() const { return Float4(_mm_rcp_ps(v_)); }
+    Float4 rsqrt_estimate() const { return Float4(_mm_rsqrt_ps(v_)); }
 
   private:
     explicit Float4(__m128 v) : v_(v) {}
@@ -107,6 +146,27 @@ class Float4 {
     friend Float4 operator-(const Float4& a, const Float4& b) { return Float4(vsubq_f32(a.v_, b.v_)); }
     friend Float4 operator*(const Float4& a, const Float4& b) { return Float4(vmulq_f32(a.v_, b.v_)); }
 
+    template <int I0, int I1, int I2, int I3>
+    Float4 shuffle() const {
+        static_assert(I0 >= 0 && I0 < 4 && I1 >= 0 && I1 < 4 && I2 >= 0 && I2 < 4 && I3 >= 0 && I3 < 4, "lanes 0 to 3");
+        float32x4_t r = vdupq_n_f32(vgetq_lane_f32(v_, I0));
+        r = vsetq_lane_f32(vgetq_lane_f32(v_, I1), r, 1);
+        r = vsetq_lane_f32(vgetq_lane_f32(v_, I2), r, 2);
+        return Float4(vsetq_lane_f32(vgetq_lane_f32(v_, I3), r, 3));
+    }
+    Float4 with_lane0(float x) const { return Float4(vsetq_lane_f32(x, v_, 0)); }
+
+    // One Newton step after the 8-bit estimate. FRECPS(x, y) = 2 - x*y and FRSQRTS(x, y*y) = (3 - x*y*y) / 2 define
+    // 0 * inf as 2 and 1.5, so zero and infinity come out as on x86.
+    Float4 reciprocal_estimate() const {
+        const float32x4_t y = vrecpeq_f32(v_);
+        return Float4(vmulq_f32(y, vrecpsq_f32(v_, y)));
+    }
+    Float4 rsqrt_estimate() const {
+        const float32x4_t y = vrsqrteq_f32(v_);
+        return Float4(vmulq_f32(y, vrsqrtsq_f32(v_, vmulq_f32(y, y))));
+    }
+
   private:
     explicit Float4(float32x4_t v) : v_(v) {}
     float32x4_t v_;
@@ -123,5 +183,21 @@ inline const char* float4_backend() {
 }
 
 #endif
+
+// One-lane estimates (spec M10-D1): RCPSS and RSQRTSS on SSE, lane 0 of the Float4 estimate elsewhere.
+inline float reciprocal_estimate(float x) {
+#if defined(JSRF_FLOAT4_SSE)
+    return _mm_cvtss_f32(_mm_rcp_ss(_mm_set_ss(x)));
+#else
+    return Float4::splat(x).reciprocal_estimate().lane<0>();
+#endif
+}
+inline float rsqrt_estimate(float x) {
+#if defined(JSRF_FLOAT4_SSE)
+    return _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(x)));
+#else
+    return Float4::splat(x).rsqrt_estimate().lane<0>();
+#endif
+}
 
 }  // namespace game

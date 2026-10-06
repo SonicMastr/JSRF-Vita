@@ -16,6 +16,7 @@
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
 #include "frame_stats.h"
+#include "game/hybrid/x87_exact.h"
 #include "input/live_input.h"
 #include "input/recording_input.h"
 #include "input/script.h"
@@ -383,6 +384,8 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     // behind a byte-checked JMP. Guest memory (spec M9-D2): the loader maps the XBE at its own addresses and the kernel
     // hands out guest addresses that are host addresses, so the game code's base is 0, the identity mapping.
     xmem::set_base(0);
+    // The x87 sequences run the original's instructions here, so A/B compares them bit for bit (spec M10-D2).
+    game::hybrid::install_exact_x87();
     std::vector<const game::Replacement*> replaced;
     if (o.replacements.empty()) {
         replaced = patch::default_replacements(game::replacements());

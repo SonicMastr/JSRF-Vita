@@ -1,6 +1,6 @@
 #pragma once
-// Guest memory for the MMATRIX tests (spec M9 §4): the globals from 0x0022E000 (0x001BAC70's constant vector) to
-// past 0x00264C10, and a stack block, as 0x001BB690 sets them up. The block sits at 0x00265000 here (the game
+// Guest memory for the MMATRIX tests (spec M9 §4, M10 §4): the globals from 0x001C0000 (the constants of the look-at
+// and the angles) to past 0x00264C10, and a stack block, as 0x001BB690 sets them up. The block sits at 0x00265000 here (the game
 // allocates it on its heap); its first two matrices are the scratch matrix and a spare one, and the current cell
 // starts at the third (block + 0x80), as in the original.
 #include <cstdint>
@@ -22,12 +22,16 @@ class MatrixFixture : public GuestMemory {
     static constexpr xmem::GuestAddr kOneVectorPointer = 0x0022E5B0;   // holds the address of a 16-byte vector
     static constexpr xmem::GuestAddr kOneVector = 0x0022E5A0;          // where the test puts that vector
 
-    MatrixFixture() : GuestMemory(0x0022E000, 0x00270000) {
+    static constexpr xmem::GuestAddr kRotationPointer = 0x0022E600;   // look_at's rotation matrix's address
+    static constexpr xmem::GuestAddr kRotation = 0x0026F000;          // where the test puts that matrix
+
+    MatrixFixture() : GuestMemory(0x001C0000, 0x00270000) {
         at<uint32_t>(game::matrix::kCurrentCellPointer) = kCell;
         at<uint32_t>(kCell) = kFirst;
         at<uint32_t>(game::matrix::kScratchMatrix) = kBlock;
         at<uint32_t>(game::matrix::kAngleTable) = kTable;
         at<uint32_t>(kOneVectorPointer) = kOneVector;
+        at<uint32_t>(kRotationPointer) = kRotation;
         for (int i = 0; i < 4; ++i) at<float>(kOneVector + 4 * i) = 1.0f;
     }
 

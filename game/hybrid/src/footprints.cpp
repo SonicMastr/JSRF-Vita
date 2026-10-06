@@ -1,9 +1,10 @@
-#include "matrix_footprints.h"
+#include "footprints.h"
 
 #include "game/global.h"
+#include "math/math.h"
 #include "matrix/matrix.h"
 
-namespace game::matrix_footprints {
+namespace game::footprints {
 namespace {
 
 // The current cell's guest address (the value of 0x00264C04) and the current matrix's (the cell's value).
@@ -49,6 +50,44 @@ void point_batch_outputs(const FootprintCall& call, Footprint& out) {
     out.add(batch.out, (count - 1) * batch.out_stride + 16);
 }
 
+void float_at_ecx_if_set(const FootprintCall& call, Footprint& out) {
+    if (call.ecx) out.add(call.ecx, 4);
+}
+
+void vector3_at_ecx_if_set(const FootprintCall& call, Footprint& out) {
+    if (call.ecx) out.add(call.ecx, sizeof(Vector3));
+}
+
+void segment_at_first_argument(const FootprintCall& call, Footprint& out) {
+    out.add(call.stack[0], sizeof(math::Segment));
+}
+
+void ray_at_first_argument(const FootprintCall& call, Footprint& out) {
+    out.add(call.stack[0], offsetof(math::Segment, unused1));
+}
+
+void triangle_at_first_argument(const FootprintCall& call, Footprint& out) {
+    out.add(call.stack[0], offsetof(math::Triangle, unused));
+}
+
+void triangle_and_vertices_at_first_argument(const FootprintCall& call, Footprint& out) {
+    out.add(call.stack[0], sizeof(math::Triangle));
+}
+
+void two_vector3s_if_set(const FootprintCall& call, Footprint& out) {
+    if (call.stack[0]) out.add(call.stack[0], sizeof(Vector3));
+    if (call.stack[1]) out.add(call.stack[1], sizeof(Vector3));
+}
+
+void three_dwords_at_first_argument(const FootprintCall& call, Footprint& out) {
+    out.add(call.stack[0], 12);
+}
+
+void current_and_rotation_matrix(const FootprintCall&, Footprint& out) {
+    out.add(current_address(), sizeof(matrix::Matrix));
+    out.add(global<xmem::GuestAddr>(0x0022E600), sizeof(matrix::Matrix));
+}
+
 void nothing(const FootprintCall&, Footprint&) {}
 
-}  // namespace game::matrix_footprints
+}  // namespace game::footprints
