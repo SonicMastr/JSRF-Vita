@@ -222,6 +222,28 @@ void decommit_free_block(xmem::GuestAddr heap, xmem::GuestAddr block, uint32_t u
 // `index` units without moving it, from the free block after it or from newly committed pages; TRUE when it did.
 uint8_t grow_block_in_place(xmem::GuestAddr heap, uint32_t flags, xmem::GuestAddr block, uint32_t size, uint32_t index);
 
+// ---- The heap's entry points (heap_core.cpp) ----
+// HEAP_* flags the code reads.
+constexpr uint32_t kHeapNoSerialize = 0x01;
+constexpr uint32_t kHeapGrowable = 0x02;
+constexpr uint32_t kHeapGenerateExceptions = 0x04;
+constexpr uint32_t kHeapZeroMemory = 0x08;
+// RtlpExtendHeap, 0x00148F87 (stdcall: heap, bytes): a free block of at least `bytes`, from an existing segment's
+// uncommitted pages or a new segment; 0 when there is none.
+xmem::GuestAddr extend_heap(xmem::GuestAddr heap, uint32_t bytes);
+// RtlCreateHeap, 0x001493B8 (stdcall: flags, base, reserve, commit, lock, parameters): a new heap, or 0. XapiInitProcess
+// (0x0014AE08) makes the process heap with it (no base or lock, parameters of length 0x30 and all 0); a caller-supplied
+// base is not decompiled.
+xmem::GuestAddr create_heap(uint32_t flags, xmem::GuestAddr base, uint32_t reserve, uint32_t commit, xmem::GuestAddr lock,
+                            xmem::GuestAddr parameters);
+// RtlDestroyHeap, 0x001489AD (stdcall: heap): releases the heap's virtual blocks, record segments and segments; 0.
+xmem::GuestAddr destroy_heap(xmem::GuestAddr heap);
+// RtlAllocateHeap, 0x001497DC (stdcall: heap, flags, size): the user pointer of a new block of `size` bytes, or 0.
+xmem::GuestAddr allocate(xmem::GuestAddr heap, uint32_t flags, uint32_t size);
+// RtlFreeHeap, 0x00149F5E (stdcall: heap, flags, pointer): frees a block; FALSE only when a virtual block's release
+// fails. A null pointer is TRUE.
+uint8_t free_block(xmem::GuestAddr heap, uint32_t flags, xmem::GuestAddr pointer);
+
 // ---- XAPI (heap_api.cpp) ----
 // GetProcessHeap, 0x0014A838.
 xmem::GuestAddr process_heap();

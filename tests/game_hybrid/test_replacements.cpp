@@ -27,8 +27,8 @@ void __cdecl takes_reference(const uint64_t&) {}
 // The real rows: the RNG (3) and MMATRIX (spec M9 §4): the stack (13), translations, scales and transforms (15),
 // rotations and products (8), look-at, inverse and angles (3); the math library's vectors (20), scalars (14), angles
 // (8) and geometry (15, spec M10 §4); XAPILIB's heap: blocks, ranges and GetProcessHeap (7), then ranges, commits,
-// coalescing, segments, decommits and growth (6, spec M11 §4).
-constexpr int kRealRows = 3 + 13 + 15 + 8 + 3 + 20 + 14 + 8 + 15 + 7 + 6;
+// coalescing, segments, decommits and growth (6), and its entry points (5, spec M11 §4).
+constexpr int kRealRows = 3 + 13 + 15 + 8 + 3 + 20 + 14 + 8 + 15 + 7 + 6 + 5;
 
 }  // namespace
 

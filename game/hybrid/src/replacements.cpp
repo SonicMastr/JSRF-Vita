@@ -264,6 +264,13 @@ const std::vector<Replacement>& replacements() {
         lockstep_only(JSRF_REPLACE_STDCALL(0x00148E69, xapi::initialize_heap_segment, "558BEC83EC0C8B45"), kKernelCalls),
         lockstep_only(JSRF_REPLACE_STDCALL(0x0014910E, xapi::decommit_free_block, "558BEC83EC24"), kKernelCalls),
         lockstep_only(JSRF_REPLACE_STDCALL(0x00148A3C, xapi::grow_block_in_place, "558BEC83EC0C8B55"), kKernelCalls),
+        // The entry points. RtlCreateHeap runs once, from XapiInitProcess at the XBE's entry, after the host has patched
+        // the rows.
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00148F87, xapi::extend_heap, "558BEC83EC10"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001493B8, xapi::create_heap, "6A6868D80B1E"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001489AD, xapi::destroy_heap, "558BEC51578B"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001497DC, xapi::allocate, "687801000068"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00149F5E, xapi::free_block, "6A5068F80B1E"), kKernelCalls),
     };
     return table;
 }

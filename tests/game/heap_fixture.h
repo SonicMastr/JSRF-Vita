@@ -1,8 +1,9 @@
 #pragma once
-// Guest memory for the heap's tests (spec M11): the process-heap global (0x0027DCD4) and an empty heap laid out as the
-// process heap is (survey §4.1): the HEAP at kHeap with self-linked free lists and virtual-block list, its segment 0 at
-// +0x630 whose blocks start at +0x680, and room up to kLastValid. The fake kernel hands out memory above kKernelLow.
-// A test writes the blocks it needs and checks the bytes the code leaves.
+// Guest memory for the heap's tests (spec M11): the XBE's heap defaults (0x0022DFD4-0x0022DFE0), the process-heap
+// global (0x0027DCD4) and an empty heap laid out as the process heap is (survey §4.1): the HEAP at kHeap with self-linked
+// free lists and virtual-block list, its segment 0 at +0x630 whose blocks start at +0x680, and room up to kLastValid.
+// The fake kernel hands out memory from kKernelLow to kKernelHigh. A test writes the blocks it needs and checks the bytes
+// the code leaves; create_heap builds a real one in fake-kernel memory.
 #include <cstdint>
 #include <vector>
 
@@ -19,9 +20,15 @@ class HeapFixture : public GuestMemory {
     static constexpr xmem::GuestAddr kFirstBlock = kHeap + 0x680;
     static constexpr xmem::GuestAddr kLastValid = 0x00580000;
     static constexpr xmem::GuestAddr kKernelLow = 0x00600000;
-    static constexpr xmem::GuestAddr kKernelHigh = 0x00800000;
+    static constexpr xmem::GuestAddr kKernelHigh = 0x00A00000;
 
-    HeapFixture() : GuestMemory(0x00270000, kKernelHigh), kernel(*this, kKernelLow, kKernelHigh) {
+    HeapFixture() : GuestMemory(0x0022D000, kKernelHigh), kernel(*this, kKernelLow, kKernelHigh) {
+        // RtlCreateHeap's defaults, as the XBE's data holds them: segment reserve and commit, the decommit thresholds
+        // for the free total and for one block (bytes).
+        at<uint32_t>(0x0022DFD4) = 0x100000;
+        at<uint32_t>(0x0022DFD8) = 0x2000;
+        at<uint32_t>(0x0022DFDC) = 0x10000;
+        at<uint32_t>(0x0022DFE0) = 0x1000;
         game::xapi::Heap& h = heap();
         for (uint32_t i = 0; i < 128; ++i) {
             const xmem::GuestAddr list = game::xapi::free_list(kHeap, i);
