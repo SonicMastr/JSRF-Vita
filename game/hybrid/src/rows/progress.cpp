@@ -5,6 +5,7 @@
 
 #include "common/read_dword_at_0c.h"
 #include "footprints.h"
+#include "footprints_text.h"
 #include "progress/progress.h"
 
 namespace game::rows {
@@ -44,7 +45,8 @@ std::vector<Replacement> progress() {
         with_footprint(JSRF_REPLACE_THISCALL(0x00039D80, progress::write_flags, "538B5C240C5633"), kObject),
         with_footprint(JSRF_REPLACE_THISCALL(0x00039DB0, progress::flag_is_set, "8B4424088B54240425"),
                        footprints::nothing),
-        with_footprint(JSRF_REPLACE_THISCALL(0x00039DE0, progress::set_flag, "8B44240C8B54"), kObject),
+        // The light's constructor (0x0003E5F0, rows/text.cpp) has set_flag's first 7 bytes: they differ at the 8th.
+        with_footprint(JSRF_REPLACE_THISCALL(0x00039DE0, progress::set_flag, "8B44240C8B542408"), kObject),
         with_footprint(JSRF_REPLACE_THISCALL(0x0003AE20, progress::clear_flag_set, "8B44240483F803"), kObject),
         // clear_status_bit and status_bit differ at their 11th byte (the JAE's distance).
         with_footprint(JSRF_REPLACE_THISCALL(0x00039CF0, progress::clear_status_bit, "8BC18B4C240483F9207311"),
@@ -169,6 +171,10 @@ std::vector<Replacement> progress() {
         // The folded getter 0x00039CA0 (MOV EAX,[ECX+0xC]; RET, spec M12-D8), patched through its padding.
         with_footprint(JSRF_REPLACE_FASTCALL(0x00039CA0, common::read_dword_at_0c, "8B410CC39090"),
                        footprints::nothing),
+        // The status bit that mirrors itself in the task manager's game values (status.cpp). Its first 10 bytes are
+        // clear_status_bit's and status_bit's; they differ at the JAE's distance.
+        with_footprint(JSRF_REPLACE_THISCALL(0x00039CB0, progress::set_status_bit, "8BC18B4C240483F9207325"),
+                       footprints::status_bit_set),
     };
 }
 

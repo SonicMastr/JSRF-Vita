@@ -19,6 +19,7 @@ Nothing shows the object's real size; it is at least 0x7098 bytes, the last byte
 | `values.cpp` | The counter, the values at +8 and +0xC, the frame count, the stage bits and slots, the options, three bit sets, three tallies and the spot maps (0x00039C70-0x00039C90, 0x0003A2F0-0x0003A8C0, 0x0003A900, 0x0003A910, 0x0003AE00, 0x0003AEA0) |
 | `records.cpp` | The five-entry record tables per stage and kind: reading an entry, submitting a record, and the default records (0x0003A690, 0x0003B7E0, 0x00077400) |
 | `save.cpp` | Save files: the header of bit counts, rotations and two permutations, drawn from the game's RNG (0x0003A920, 0x0003AB60) |
+| `status.cpp` | `set_status_bit` (0x00039CB0): a status bit and the task manager's game value 0x151 + bit, set to -1 through `task::set_value` (0x000127C0) |
 | `lifecycle.cpp` | The reset (0x0003AED0), the spot maps' reset (0x0003B3C0), the resets and restores that keep part of the old state (0x0003B420, 0x0003B5A0, 0x0003B640, 0x0003B6A0, 0x0003B6F0, 0x0003B790), the backup (0x0003B680) and the destructor (0x0003B7C0) |
 
 The folded getter 0x00039CA0 (`mov eax,[ecx+0xC]; ret`) lies among these methods, but one of its two callers (0x00074C70) passes another object, so it is `game::common::read_dword_at_0c` in `game/src/common/` (spec M12-D8).
@@ -32,5 +33,4 @@ The rows are in `game/hybrid/src/rows/progress.cpp`; the unit tests are `tests/g
 
 ## Not decompiled
 
-- **0x00039CB0** (`set_status_bit`): it sets a status bit and calls 0x000127C0 on the task manager at *(0x0022FCE0), a setter of that object (`[ecx + id*4 + 0x7868] = value`). 0x000127C0 is not decompiled and belongs to another class, so 0x00039CB0 waits for it (AGENTS: decompile bottom-up).
 - The atexit destructor 0x0018C9A0 is outside the progress file.

@@ -17,7 +17,9 @@ set(JSRF_GAME_TESTS
   game/test_text_checkpoints.cpp game/test_text_setters.cpp
   game/test_task_find.cpp game/test_text_in_game.cpp
   game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp
-  game/test_random_generator.cpp game/test_motion_frame.cpp game/test_digits_write.cpp game/test_draw_object.cpp)
+  game/test_random_generator.cpp game/test_motion_frame.cpp game/test_digits_write.cpp game/test_draw_object.cpp
+  game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
+  game/test_text_light_task.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
@@ -116,7 +118,8 @@ if(JSRF_BUILD_HOST)
     game_hybrid/test_bindings.cpp game_hybrid/test_footprints.cpp game_hybrid/test_x87_exact.cpp
     game_hybrid/test_kernel_services.cpp game_hybrid/test_graffiti_footprints.cpp
     game_hybrid/test_graffiti_round2_footprints.cpp
-    game_hybrid/test_footprints_text.cpp game_hybrid/test_footprints_support.cpp)
+    game_hybrid/test_footprints_text.cpp game_hybrid/test_footprints_support.cpp
+    game_hybrid/test_footprints_text2.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # The footprint templates (spec M12-D6) live in the hybrid's private footprints.h.
   target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/hybrid/src)

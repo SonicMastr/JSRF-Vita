@@ -158,6 +158,11 @@ void set_flag(Progress* self, uint32_t kind, uint32_t index, uint32_t value);   
 void clear_flag_set(Progress* self, uint32_t kind);                         // 0x0003AE20: kinds 0-3
 void clear_status_bit(Progress* self, uint32_t bit);                        // 0x00039CF0: bits 0-31
 uint32_t status_bit(Progress* self, uint32_t bit);                          // 0x00039D10: 1 if set (bits 0-31)
+// 0x00039CB0 (status.cpp): sets status bit `bit` (0-31) and the task manager's game value 0x151 + bit to -1
+// (task::set_value, 0x000127C0). Returns the original's EAX: set_value's, -1, or for a bit of 32 or more (nothing done)
+// `self`'s address (MOV EAX,ECX on entry). Neither caller (0x0011AB5E, 0x0005B118) reads it.
+uint32_t set_status_bit(Progress* self, uint32_t bit);
+constexpr uint32_t kStatusValueBase = 0x151;   // ADD ECX,0x151: the game value of status bit 0
 
 // --- Spots (spots.cpp) ---
 void open_spot(Progress* self, uint32_t spot);                    // 0x00039E10: spots below 256

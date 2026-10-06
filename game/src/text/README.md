@@ -7,6 +7,7 @@ The game code at 0x0003BB10-0x0003E640 (spec `docs/superpowers/specs/2026-10-06-
   - font 1: ASCII from `!` and half-width katakana, through the 0x9C-entry table at 0x001F8640, where each glyph may have its own position and width.
 - **The checkpoints** (task 0x19B5, vtable 0x001CA3E8, constructor 0x0003B940): entries of 0x5C bytes, taken strictly in order. The name is ours, from that behaviour.
 - **The light** (vtable 0x001CA4C8, constructor 0x0003E5F0, 0x68 bytes). It holds a direction (+0x4C), from which it builds the scene's two light vectors.
+- **A drawing object with a random phase** (vtable 0x001CA490, constructor 0x0003D790, 0xA0 bytes): a class derived from the drawing object of `game/src/draw/`, whose constructor stores a fraction from the seeded generator at 0x00251F28. What it draws is not known; the name is ours.
 
 | File | Functions |
 |---|---|
@@ -18,11 +19,19 @@ The game code at 0x0003BB10-0x0003E640 (spec `docs/superpowers/specs/2026-10-06-
 | `printer_measure.cpp` | `single_byte_width` (0x0003D2D0), `measure` (0x0003D680), and `measure_in_game` (0x0003D750) |
 | `checkpoints.cpp` | `take_checkpoint` (0x0003BD80), and the cdecl functions on the game's checkpoints: `take_checkpoint_in_game` (0x0003BE90), `count_checkpoints_with_key_a` (0x0003BEC0), `count_checkpoints_with_key_b` (0x0003BF00), `current_checkpoint_position` (0x0003BF40), `checkpoint_cursor` (0x0003BF90), `all_checkpoints_taken` (0x0003BFB0), `checkpoints_left` (0x0003BFE0), `checkpoint_key_a` (0x0003C010) |
 | `light.cpp` | `update_light` (0x0003E450) |
+| `printer_text.cpp` | Printing (round 2): `print_spots_left` (0x0003CE10, the `$g` escape), `print_text` (0x0003CF20), `print` (0x0003D170), and `print_in_game` (0x0003D5D0), its cdecl call on the game's printer |
+| `checkpoints_task.cpp` | The checkpoints' task methods (round 2): `destroy_checkpoints` (0x0003BB10), `delete_checkpoints` (0x0003C040), `update_checkpoints` (0x0003BBA0), `animate_checkpoints` (0x0003BC80), and `kill_checkpoints_in_game` (0x0003BE60) |
+| `light_task.cpp` | The light's task methods (round 2): `construct_light` (0x0003E5F0), `destroy_light` (0x0003E420), `delete_light` (0x0003E640) |
+| `phased_draw_object.cpp` | `construct_phased_draw_object` (0x0003D790) |
 | `../common/setters_text.cpp` | Two folded setters found next to the light: `set_dword_at_44` (0x0003E430) and `set_dword_at_48` (0x0003E440) |
 
 The cdecl functions find their object in the task table by id (`task::find_in_game`, the game's call of 0x000128C0, in `game/src/task/`): the checkpoints are task 0x19B5, the printer task 0x1166. Without the task they return 0, or -1 for the getters of a count or a key.
 
-Conventions: the methods are `__thiscall`. The four lookups in `printer_codes.cpp` are called as methods but never read `this`, so they are free functions that bind as `__stdcall` (the same stack and cleanup). `update_light` takes no stack arguments and binds as `__fastcall` of its object. The rows are in `game/hybrid/src/rows/text.cpp`, their footprints in `game/hybrid/src/footprints.cpp`. The unit tests are `tests/game/test_text_*.cpp` and `tests/game_hybrid/test_footprints_text.cpp`.
+Printing: a text is single-byte characters and Shift-JIS pairs (lead bytes 0x80-0x9F only), with escapes after `$` (the byte table at 0x0003D114 and the jump table at 0x0003D0FC): `$$` prints a `$`, `$c<digit>` sets a colour code, `$g<2 digits>` prints that number less the progress object's count of spots done recently (0x00039FD0), `$n` starts a new line from the line start (+0x4B120), and `$x<3 digits>` sets the pen's x. Any other byte after `$`, the terminator included, is passed over, as is the terminator after a lead byte: the original then reads on past it, and so does the C++. The four functions return the original's EAX, because some of 0x0003D5D0's 53 callers return it in turn; for `print_text` that is whatever its last path left in EAX's upper 24 bits (its final `MOV AL,[EDI]` read the 0).
+
+The checkpoints' destructor and the drawing object's constructor have MSVC exception frames, which are not decompiled (spec M12-D7): nothing in them throws. The deleting destructors and `destroy_checkpoints` free through the CRT, so their rows are lockstep-only (spec M11-D3); so is `kill_checkpoints_in_game`, which kills a whole subtree through `task::kill_list`.
+
+Conventions: the methods are `__thiscall`. The four lookups in `printer_codes.cpp` are called as methods but never read `this`, so they are free functions that bind as `__stdcall` (the same stack and cleanup). `update_light`, the destructors, the update and animation step of the checkpoints, and the drawing object's constructor take no stack arguments and bind as `__fastcall` of their object. The rows are in `game/hybrid/src/rows/text.cpp`, their footprints in `game/hybrid/src/footprints.cpp` and (round 2) `footprints_text.cpp`. The unit tests are `tests/game/test_text_*.cpp` (round 2's task methods on `text_task_fixture.h`, a heap and a task manager) and `tests/game_hybrid/test_footprints_text.cpp`, `test_footprints_text2.cpp`.
 
 The floating point is the original's x87 code at 53 bits (spec M9-D6). Where the original stores a texture coordinate and adds the step to the stored float, the float is used; where it keeps the value on the x87 stack (`FST`, then `FADD`), the double is. `single_byte_width` and `measure` return the unrounded double their callers use.
 
@@ -30,22 +39,9 @@ The floating point is the original's x87 code at 53 bits (spec M9-D6). Where the
 
 - `layout_glyph` (0x0003D370), for a single-byte character font 1's table lacks: the original reads entry -1 of the table (0x001F8638) and takes the row and the column from stack slots it fills only when the character is found. Those slots hold the `ECX` it pushed (the printer's address) and its first argument (the text's address). The C++ uses the same two addresses, and a unit test checks it.
 - `single_byte_width` (0x0003D2D0), for the same characters: it compares the character code itself with the page count, and reads entry -1. Reproduced.
-- `add_single_byte_glyph` (0x0003CBC0), for the same characters: the row and column are two stack dwords it never writes (`SUB ESP,8`), whatever the stack held. That cannot be reproduced, so the C++ calls `game::unreachable` there (spec M11-D4). The game reaches it only for a character other than a space that font 1's table lacks; the table has every ASCII character from `!` except `\`, `{`, `|`, `}` and `~`, and some half-width katakana.
+- `print_text` (0x0003CF20), for `$x`: the three characters are copied into the first three bytes of a stack dword and the 0 that ends them is stored one byte later (`MOV byte ptr [ESP+0x10],0` after a `PUSH`), so `_atol` reads a fourth byte the function never writes when the three are digits (or a sign and two digits). The C++ takes that byte as 0, which is what it holds in a run with `--stack-scrub` (spec M11-D8): a run without the scrub could differ only if the stack byte there happened to be a digit.
+- `add_single_byte_glyph` (0x0003CBC0), for the same characters as `layout_glyph`: the row and column are two stack dwords it never writes (`SUB ESP,8`), whatever the stack held. That cannot be reproduced, so the C++ calls `game::unreachable` there (spec M11-D4). The game reaches it only for a character other than a space that font 1's table lacks; the table has every ASCII character from `!` except `\`, `{`, `|`, `}` and `~`, and some half-width katakana.
 
 ## Not decompiled
 
-These functions of the window wait for a callee outside it that is not decompiled yet (the frontier tool, `tools/decomp_frontier.py --window 0x0003BB00-0x0003E700 --layers`, lists them as closable because its layers assume every earlier layer of the whole program is done):
-
-| Function | Waits for |
-|---|---|
-| 0x0003BB10, the checkpoints' destructor | 0x00011000 (the task destructor), 0x00019760 (the object at 0x0022FCE8) |
-| 0x0003C040, its deleting destructor | 0x0003BB10 |
-| 0x0003BBA0, the checkpoints' update | 0x000162A0 (the object at 0x0022FCE8) |
-| 0x0003BC80 | 0x0005E030 |
-| 0x0003BE60 | 0x00011BE0, 0x00011C20 (task methods) |
-| 0x0003D790, a constructor (vtable 0x001CA490) | 0x00048100, 0x00066950 |
-| 0x0003E420, the light's destructor | 0x00011000 |
-| 0x0003E640, its deleting destructor | 0x0003E420 |
-| 0x0003E5F0, the light's constructor | 0x00012100 (the task constructor) |
-
-The rest of the window waits for the virtual-call registry or for callers of the above (`decomp_frontier.py --blockers`).
+The rest of the window (`decomp_frontier.py --window 0x0003BB00-0x0003E700 --blockers`) makes virtual calls, which wait for the address-to-function registry, or calls a function that does or that lies outside the window: 0x0003C150 (the printer's constructor) also waits for 0x00025700, 0x0003BDD0 for the checkpoints' constructor 0x0003B940, 0x0003E210 for 0x000425C0, and 0x0003E230 for 0x00047160. 0x0003D210, the other caller of `print_text`, makes virtual calls.

@@ -17,6 +17,8 @@ add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/matrix/stack.
   src/graffiti/spot_group.cpp src/graffiti/spot_task_lifecycle.cpp src/media/talk_loaded.cpp
   src/text/printer_codes.cpp src/text/printer_colour.cpp src/text/printer_layout.cpp src/text/printer_measure.cpp
   src/text/checkpoints.cpp src/text/light.cpp src/common/setters_text.cpp
+  src/text/checkpoints_task.cpp src/text/light_task.cpp src/text/printer_text.cpp src/text/phased_draw_object.cpp
+  src/progress/status.cpp
   src/task/task.cpp src/task/kill.cpp src/task/manager.cpp src/task/chain.cpp
   src/collision/world.cpp src/random/random.cpp src/motion/frame.cpp src/digits/digits.cpp src/draw/draw_object.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)

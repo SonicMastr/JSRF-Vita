@@ -5,9 +5,18 @@
 
 #include "common/setters_text.h"
 #include "footprints.h"
+#include "footprints_support.h"
+#include "footprints_text.h"
 #include "text/text.h"
 
 namespace game::rows {
+namespace {
+
+// Why A/B cannot compare kill_checkpoints_in_game: it kills the checkpoints and their whole subtree through kill_list
+// (0x00011C20), which is lockstep-only for the same reason (rows/task.cpp). integration_diff's hash compare checks it.
+constexpr const char* kKillsSubtree = "it kills a task's whole subtree (kill_list), which no footprint can bound";
+
+}  // namespace
 
 std::vector<Replacement> text() {
     return {
@@ -32,8 +41,9 @@ std::vector<Replacement> text() {
         with_footprint(JSRF_REPLACE_THISCALL(0x0003D680, text::measure, "83EC0C568B74"),
                        footprints::bytes_at_ecx<0x4B100, 8>),
         // The cdecl functions that find the printer (task 0x1166) in the task table. Their first bytes are the same
-        // up to the task id's PUSH.
-        with_footprint(JSRF_REPLACE(0x0003D650, text::layout_glyph_in_game, "8B0DE0FC22006866"),
+        // up to the task id's PUSH; layout_glyph_in_game and print_in_game (0x0003D5D0, below) differ only at the
+        // lookup's CALL displacement.
+        with_footprint(JSRF_REPLACE(0x0003D650, text::layout_glyph_in_game, "8B0DE0FC22006866110000E860"),
                        footprints::object_at_argument<1, sizeof(text::Glyph)>),
         with_footprint(JSRF_REPLACE(0x0003D750, text::measure_in_game, "518B0DE0FC22"), footprints::game_printer_scale),
         // The checkpoints and the light.
@@ -59,6 +69,31 @@ std::vector<Replacement> text() {
                        footprints::bytes_at_ecx<0x44, 4>),
         with_footprint(JSRF_REPLACE_THISCALL(0x0003E440, common::set_dword_at_48, "8B442404894148"),
                        footprints::bytes_at_ecx<0x48, 4>),
+        // Printing (printer_text.cpp): the current layer's glyph lists and settings.
+        with_footprint(JSRF_REPLACE_THISCALL(0x0003CE10, text::print_spots_left, "83EC088B4424"),
+                       footprints::printer_layer),
+        with_footprint(JSRF_REPLACE_THISCALL(0x0003CF20, text::print_text, "83EC0856578B"), footprints::printer_layer),
+        with_footprint(JSRF_REPLACE_THISCALL(0x0003D170, text::print, "8B8130B10400"), footprints::printer_layer),
+        with_footprint(JSRF_REPLACE(0x0003D5D0, text::print_in_game, "8B0DE0FC22006866110000E8E0"),
+                       footprints::game_printer_layer),
+        // The checkpoints' task methods (checkpoints_task.cpp). The destructors free through the CRT (spec M11-D3).
+        lockstep_only(JSRF_REPLACE_FASTCALL(0x0003BB10, text::destroy_checkpoints, "6AFF68287118"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_THISCALL(0x0003C040, text::delete_checkpoints, "568BF1E8C8FA"), kKernelCalls),
+        with_footprint(JSRF_REPLACE_FASTCALL(0x0003BBA0, text::update_checkpoints, "5153568BF18B46"),
+                       footprints::checkpoints_updated),
+        with_footprint(JSRF_REPLACE_FASTCALL(0x0003BC80, text::animate_checkpoints, "53568BF18B46"),
+                       footprints::checkpoint_entries),
+        lockstep_only(JSRF_REPLACE(0x0003BE60, text::kill_checkpoints_in_game, "8B0DE0FC220056"), kKillsSubtree),
+        // The light's task methods (light_task.cpp).
+        with_footprint(JSRF_REPLACE_THISCALL(0x0003E5F0, text::construct_light, "8B44240C8B542404"),
+                       footprints::light_constructed),
+        with_footprint(JSRF_REPLACE_FASTCALL(0x0003E420, text::destroy_light, "C701C8A41C00"),
+                       footprints::task_destroyed),
+        lockstep_only(JSRF_REPLACE_THISCALL(0x0003E640, text::delete_light, "568BF1E8D8FD"), kKernelCalls),
+        // The drawing object with a random phase (phased_draw_object.cpp): its 0xA0 bytes; the generator it steps
+        // (0x00251F28) is a game global.
+        with_footprint(JSRF_REPLACE_FASTCALL(0x0003D790, text::construct_phased_draw_object, "6AFF68887118"),
+                       footprints::object_at_ecx<sizeof(text::PhasedDrawObject)>),
     };
 }
 
