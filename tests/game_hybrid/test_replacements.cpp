@@ -38,6 +38,9 @@ void __cdecl takes_reference(const uint64_t&) {}
 // - xapi: XAPILIB's heap (blocks, ranges and GetProcessHeap 7; ranges, commits, coalescing, segments, decommits and
 //   growth 6; the entry points 6; XAPI's wrappers 4) and XAPI's virtual memory (2, spec M11 §4);
 // - crt: the CRT's heap front end (7, spec M11 §4), and _atol with its isspace (2, spec M12-D11);
+// - progress: the game-progress object at 0x001EFFB0 (65, spec M12 §3) and its default records, 0x00077400 (1);
+// - media: the media loader's handlers, the zone list and a folded list helper (21), and the three functions outside
+//   S1 they call (3);
 // - graffiti: the graffiti-spot registry at 0x002314B0 (15) and the spot task's tracking table (1).
 struct AreaCount {
     const char* name;
@@ -152,6 +155,14 @@ TEST_CASE("the game's table: the RNG, MMATRIX, and the planted bad rng_next_unit
     for (const game::Replacement& r : game::replacements()) {
         CHECK_MESSAGE(names.insert(r.name).second, r.name, " is not unique");
         CHECK_MESSAGE(functions.insert(r.function).second, r.name, "'s function is another row's too");
+    }
+    // A row's bytes run to the first byte no other row starts with (AGENTS "Decompiling game code" step 6), so that a
+    // wrong address fails the host's check. Two rows break that exactly when one's bytes begin the other's.
+    for (const game::Replacement& a : game::replacements()) {
+        for (const game::Replacement& b : game::replacements()) {
+            if (a.address == b.address) continue;   // the planted row shares its real twin's bytes
+            CHECK_MESSAGE(std::string(b.bytes).rfind(a.bytes, 0) != 0, a.name, "'s bytes begin ", b.name, "'s");
+        }
     }
     const game::Replacement* next = game::find_replacement("rng_next15");
     REQUIRE(next);
