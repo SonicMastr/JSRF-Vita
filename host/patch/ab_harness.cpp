@@ -61,7 +61,8 @@ xkrnl::GuestRegs run_original(const void* key, const uint32_t* args, uint32_t co
     Row& row = g_harness->rows.at(key);
     snapshot(g_harness->before);
     // Spec M7-D4: under the run token no other guest thread runs, so the original can have its bytes back for this
-    // one call.
+    // one call. (An original that waits in the kernel gives the token away; such functions cannot be A/B-tested this
+    // way, and none of M7's can wait.)
     write_site(row.site, row.original);
     const xkrnl::GuestRegs regs =
         xkrnl::call_guest_regs(reinterpret_cast<const void*>(uintptr_t(row.replacement->address)), args, count, in);
