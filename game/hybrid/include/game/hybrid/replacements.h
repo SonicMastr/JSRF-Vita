@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "game/hybrid/ab.h"
+#include "game/hybrid/bindings.h"
 
 namespace game {
 
@@ -138,6 +139,16 @@ Replacement make(uint32_t address, const char* name, const char* bytes, const vo
     ::game::detail::make<decltype(&Class::method)>(                                           \
         address, #Class "::" #method, bytes, ::game::detail::member_address(&Class::method),  \
         reinterpret_cast<const void*>(&::game::detail::Ab<&Class::method>::entry), false)
+// A portable function (no convention keyword) standing in for a __fastcall or __stdcall original (spec M9-D3): the JMP
+// goes to a binding entry with that convention, which calls `function`; the row keeps `function`'s name.
+#define JSRF_REPLACE_FASTCALL(address, function, bytes)                                       \
+    JSRF_REPLACE_BOUND(address, function, ::game::detail::Fastcall<&function>::entry, bytes)
+#define JSRF_REPLACE_STDCALL(address, function, bytes)                                        \
+    JSRF_REPLACE_BOUND(address, function, ::game::detail::Stdcall<&function>::entry, bytes)
+#define JSRF_REPLACE_BOUND(address, function, binding, bytes)                                 \
+    ::game::detail::make<decltype(&binding)>(                                                 \
+        address, #function, bytes, reinterpret_cast<const void*>(&binding),                   \
+        reinterpret_cast<const void*>(&::game::detail::Ab<&binding>::entry), false)
 // A deliberately wrong replacement for the harness's own test (spec M7 §1 criterion 5).
 #define JSRF_REPLACE_PLANTED(address, function, bytes)                                        \
     ::game::detail::make<decltype(&function)>(                                                \
