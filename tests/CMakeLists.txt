@@ -68,10 +68,14 @@ target_link_libraries(jsrf_tests PRIVATE xdsound)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/src)
 
 if(JSRF_BUILD_HOST)
+  # The decompiled game functions (spec M7): x86 only, like the game library. rng.h is a private header.
+  target_sources(jsrf_tests PRIVATE game/test_rng.cpp game/test_replacements.cpp)
+  target_link_libraries(jsrf_tests PRIVATE game)
+  target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp host/test_game_replacements.cpp)
   target_sources(jsrf_tests PRIVATE host/test_csv.cpp host/test_symbol_db.cpp)
   target_sources(jsrf_tests PRIVATE host/test_trap.cpp)
   target_sources(jsrf_tests PRIVATE host/test_fs_rewrite.cpp)

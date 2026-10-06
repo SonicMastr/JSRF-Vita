@@ -27,6 +27,7 @@ struct Options {
     std::filesystem::path dump_dir;       // --dump-dir <folder>, an existing folder outside the repository
     bool mute = false;                    // --mute: no audio device; the mixer still runs for --audio-dump (spec M6-D7)
     std::filesystem::path audio_dump;     // --audio-dump <file.wav>: everything mixed, outside the repository (M6)
+    std::string replacements;             // --replacements <file|none>: which game replacements are on (M7-D6); "" = default
 };
 
 extern const char* const kUsage;

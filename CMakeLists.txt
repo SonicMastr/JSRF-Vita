@@ -63,6 +63,7 @@ add_subdirectory(libs/xgraphics)
 add_subdirectory(libs/xd3d8)
 add_subdirectory(libs/xdsound)
 if(JSRF_BUILD_HOST)
+  add_subdirectory(game)
   add_subdirectory(host)
 endif()
 # tests/ needs Python3_EXECUTABLE (integration_lockstep runs tools/lockstep_diff.py), and the Python ctests below need

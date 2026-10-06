@@ -355,3 +355,28 @@ TEST_CASE("parse_cli reads --mute and --audio-dump, whose folder must exist (spe
         CHECK(err == "--audio-dump: folder does not exist");
     }
 }
+
+TEST_CASE("parse_cli reads --replacements: a file that exists, or none (spec M7-D6)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe", a3[] = "--replacements", a4[] = "none";
+        char* argv[] = {a0, a1, a2, a3, a4};
+        auto o = host::parse_cli(5, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->replacements == "none");
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->replacements.empty());   // the default set
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe", a3[] = "--replacements", a4[] = "Z:/no/such/list.txt";
+        char* argv[] = {a0, a1, a2, a3, a4};
+        CHECK_FALSE(host::parse_cli(5, argv, exe, err));
+        CHECK(err == "--replacements: file does not exist");
+    }
+}

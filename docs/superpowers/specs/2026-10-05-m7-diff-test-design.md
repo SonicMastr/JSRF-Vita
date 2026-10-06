@@ -33,10 +33,10 @@
    - The snapshot covers the game globals (`0x1EB760`–`0x27E074`, M4b's `game_globals`) and the regions the registration names.
    - The two runs' return registers (EAX, EDX, ST0) and memory are compared. A difference stops the run with exit code 5 and a line naming the function, the call number and the first differing address or register.
 4. **Auto-bisection.** `tools/bisect_replacements.py` takes a pristine reference hash log and a replacement list, and runs deterministic `--hash-compare` runs over halves of the enabled set until one replacement is left. It prints `culprit: <name>`.
-5. **The planted bad replacement.** `planted_rng_next15` is a deliberately wrong `rng_next15` (multiplier 0x56). It is registered but enabled only when a replacements file names it.
+5. **The planted bad replacement.** `planted_rng_next_unit` is a deliberately wrong `rng_next_unit` (multiplier 0x56). `rng_next_unit` is the generator the run exercises: a count found over 131,000 calls in the first 120 virtual seconds, and none of `rng_next15`. It is registered but enabled only when a replacements file names it.
    - `integration_diff` (new ctest) enables it among the real replacements.
    - The A/B run must stop at it with exit code 5.
-   - The bisection must print `culprit: planted_rng_next15`.
+   - The bisection must print `culprit: planted_rng_next_unit`.
    - A run with only the real replacements must match the pristine hash log to frame 4000.
 6. **Builds and docs.** All presets build warning-free and every test passes. README, AGENTS (a "Replacing a game function" workflow) and the umbrella status are updated.
 

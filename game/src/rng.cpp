@@ -1,0 +1,44 @@
+#include "rng.h"
+
+#include "game/guest.h"
+
+namespace game {
+namespace {
+
+constexpr uint32_t kState = 0x0022E58C;         // the generator's state
+constexpr uint32_t kLastUnit = 0x00264BB4;      // rng_next_unit's last 16-bit value, kept by the original
+constexpr uint32_t kUnitScale = 0x001E0E9C;     // the float rng_next_unit multiplies by
+constexpr uint32_t kMultiplier = 0x55, kIncrement = 0x7F;
+
+uint32_t step(uint32_t multiplier) {
+    uint32_t& state = global<uint32_t>(kState);
+    state = state * multiplier + kIncrement;   // wraps modulo 2^32, as the original's IMUL/ADD do
+    return state;
+}
+
+}  // namespace
+
+void __cdecl rng_seed(uint32_t seed) {
+    global<uint32_t>(kState) = seed;
+}
+
+uint32_t __cdecl rng_next15() {
+    return step(kMultiplier) & 0x7FFF;
+}
+
+float __cdecl rng_next_unit() {
+    const uint32_t low = step(kMultiplier) & 0xFFFF;
+    global<uint32_t>(kLastUnit) = low;
+    // The original loads the value with FILD and multiplies by the float in extended precision; the product of a
+    // 16-bit integer and a float is exact in 40 bits, so rounding it to float once here gives the value its callers
+    // store.
+    return float(int32_t(low)) * global<float>(kUnitScale);
+}
+
+float __cdecl planted_rng_next_unit() {
+    const uint32_t low = step(kMultiplier + 1) & 0xFFFF;   // deliberately wrong (spec M7 §1 criterion 5)
+    global<uint32_t>(kLastUnit) = low;
+    return float(int32_t(low)) * global<float>(kUnitScale);
+}
+
+}  // namespace game

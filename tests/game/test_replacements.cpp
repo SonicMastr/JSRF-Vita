@@ -1,0 +1,68 @@
+// The game-function table (spec M7-D2, D3): each row's convention, return kind and argument size come from the
+// function's own C++ type.
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <string>
+
+#include "game/replacements.h"
+
+namespace {
+
+int __cdecl takes_two(int, int) { return 0; }
+void __stdcall takes_one_returns_nothing(uint32_t) {}
+float __cdecl returns_float() { return 0.0f; }
+double __fastcall returns_double(int) { return 0.0; }
+uint64_t __cdecl returns_64(uint64_t) { return 0; }
+struct Object {
+    int __thiscall method(int) { return 0; }
+};
+int __fastcall fast(int, int, int) { return 0; }
+
+}  // namespace
+
+TEST_CASE("a row takes its convention, return kind and argument dwords from the function's type") {
+    const game::Replacement a = JSRF_REPLACE(0x1000, takes_two, "5589E58B45");
+    CHECK(a.address == 0x1000u);
+    CHECK(std::string(a.name) == "takes_two");
+    CHECK(std::string(a.bytes) == "5589E58B45");
+    CHECK(a.convention == game::Convention::Cdecl);
+    CHECK(a.returns == game::Returns::Eax);
+    CHECK(a.arg_dwords == 2);
+    CHECK_FALSE(a.planted);
+    const game::Replacement b = JSRF_REPLACE(0x2000, takes_one_returns_nothing, "C20400");
+    CHECK(b.convention == game::Convention::Stdcall);
+    CHECK(b.returns == game::Returns::Nothing);
+    CHECK(b.arg_dwords == 1);
+    CHECK(JSRF_REPLACE(0x3000, returns_float, "D9").returns == game::Returns::Float);
+    const game::Replacement d = JSRF_REPLACE(0x4000, returns_double, "DD");
+    CHECK(d.convention == game::Convention::Fastcall);
+    CHECK(d.returns == game::Returns::Double);
+    const game::Replacement e = JSRF_REPLACE(0x5000, returns_64, "33");
+    CHECK(e.returns == game::Returns::EaxEdx);
+    CHECK(e.arg_dwords == 2);   // a 64-bit argument takes two stack dwords
+    const game::Replacement f = JSRF_REPLACE(0x6000, fast, "8B");
+    CHECK(f.arg_dwords == 3);   // ECX, EDX and one stack dword
+    const game::Replacement g = JSRF_REPLACE_METHOD(0x7000, Object, method, "55");
+    CHECK(g.convention == game::Convention::Thiscall);
+    CHECK(g.arg_dwords == 2);   // this (ECX) and one stack dword
+    CHECK(JSRF_REPLACE_PLANTED(0x8000, takes_two, "5589E58B45").planted);
+}
+
+TEST_CASE("the game's table: the RNG, and the planted bad rng_next_unit that is never enabled by default") {
+    int planted = 0, real = 0;
+    for (const game::Replacement& r : game::replacements()) {
+        if (r.planted) ++planted;
+        else ++real;
+        CHECK(std::string(r.bytes).size() >= 10);   // at least the 5 bytes a JMP overwrites
+    }
+    CHECK(real == 3);
+    CHECK(planted == 1);
+    const game::Replacement* next = game::find_replacement("rng_next15");
+    REQUIRE(next);
+    CHECK(next->address == 0x0014C2B0u);
+    CHECK(next->convention == game::Convention::Cdecl);
+    CHECK(game::find_replacement("planted_rng_next_unit")->address == 0x0014C2D0u);
+    CHECK(game::find_replacement("no_such_function") == nullptr);
+    CHECK(game::find_replacement("rng_next_unit")->returns == game::Returns::Float);
+}

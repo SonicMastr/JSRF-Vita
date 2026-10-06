@@ -30,7 +30,7 @@ const char* const kUsage =
     "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>] [--input-script <file>] [--record <file>]\n"
     "            [--deterministic [--unpaced]] [--hash-log <file>] [--hash-compare <file>]\n"
     "            [--poke <addr>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
-    "            [--mute] [--audio-dump <file>]\n"
+    "            [--mute] [--audio-dump <file>] [--replacements <file>|none]\n"
     "       jsrf --check-layout\n";
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
@@ -128,6 +128,14 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         else if (a == "--hash-compare") target = &o.hash_compare;
         else if (a == "--dump-dir") target = &o.dump_dir;
         else if (a == "--audio-dump") target = &o.audio_dump;
+        else if (a == "--replacements") {
+            if (i + 1 >= argc) {
+                err = "--replacements needs a value";
+                return std::nullopt;
+            }
+            o.replacements = argv[++i];
+            continue;
+        }
         if (!target) {
             err = "unknown argument " + std::string(a);
             return std::nullopt;
@@ -187,6 +195,11 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
     }
     if (o.dump_frame && !o.deterministic) {
         err = "--dump-frame needs --deterministic";
+        return std::nullopt;
+    }
+    if (!o.replacements.empty() && o.replacements != "none" &&
+        !std::filesystem::is_regular_file(std::filesystem::path(o.replacements), ec)) {
+        err = "--replacements: file does not exist";
         return std::nullopt;
     }
     if (!o.audio_dump.empty()) {

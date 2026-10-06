@@ -25,6 +25,8 @@
 #include "lockstep/watchdog.h"
 #include "lockstep/zcache.h"
 #include "log.h"
+#include "game/guest.h"
+#include "patch/game_replacements.h"
 #include "patch/policy.h"
 #include "patch/redirect.h"
 #include "patch/registry.h"
@@ -374,6 +376,27 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
             return fail("lockstep: " + err + " (" + cert + ")");
         log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
     }
+    // Game-function replacements (spec M7-D2, D6): the decompiled functions that stand in for their originals, each
+    // behind a byte-checked JMP. The game code reads the image where the loader mapped it.
+    game::set_image(reinterpret_cast<uint8_t*>(uintptr_t(game::kImageBase)));
+    std::vector<const game::Replacement*> replaced;
+    if (o.replacements.empty()) {
+        replaced = patch::default_replacements(game::replacements());
+    } else if (o.replacements != "none") {
+        std::string text;
+        if (!read_text_file(o.replacements, text, err)) return fail("replacements: " + err);
+        std::optional<std::vector<const game::Replacement*>> chosen =
+            patch::choose_replacements(text, game::replacements(), err);
+        if (!chosen) return fail(err + " (" + o.replacements + ")");
+        replaced = *chosen;
+    }
+    const auto route_game = [&](uint32_t target) { return switch_stacks ? guest_entry_stub(target) : target; };
+    if (!patch::apply_game_replacements(replaced, mem, route_game, err, &rt.patch_log()))
+        return fail(err + " (" + cert + ")");
+    std::string replaced_names;
+    for (const game::Replacement* r : replaced) replaced_names += std::string(replaced_names.empty() ? "" : ", ") + r->name;
+    log::write(log::Level::Info, "game: %zu functions replaced%s%s", replaced.size(), replaced.empty() ? "" : ": ",
+               replaced_names.c_str());
     // Data exports point at the kernel's own storage (spec M2 §4.4): ExEventObjectType and
     // PsThreadObjectType are its type objects, the rest are variables in its low pool.
     const loader::DataExportStorage data_storage = [&rt](const xkrnl::KernelExport& e) -> void* {
