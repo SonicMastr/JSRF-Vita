@@ -39,12 +39,12 @@ The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp
 
 ```
 libs/        platform-agnostic libraries (C++17): xmem (guest addresses: 32-bit Xbox addresses through one base), xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP input replacements over xapi::InputSource, memory-unit stubs, QueryPerformanceCounter), rhi (render interface: frame lists, SDL GPU + null backends, fixed HLSL programs with the register-combiner path), xgraphics (swizzle, pixel formats), xshader (NV2A shaders: vertex-program decoder and CPU interpreter, register-combiner CPU reference), xd3d8 (Direct3D 8), xdsound (DirectSound: buffers, the mixer, the mix clock, audio outputs)
-game/        decompiled game code: the portable core (game/src, game/include: C++17, every target; game/src/xapi and game/src/crt hold the XBE's heap and malloc, game/kernel.h the kernel services they call) and game/hybrid (x86 only: the replacement table, convention bindings, A/B entries and footprints, the exact x87 sequences, the kernel services' installation, game::orig)
+game/        decompiled game code: the portable core (game/src, game/include: C++17, every target; one directory per area under game/src, such as xapi and crt (the XBE's heap and malloc), progress, media, text; game/src/common holds folded functions named for their shape; game/kernel.h the kernel services) and game/hybrid (x86 only: the replacement table as per-area row tables in game/hybrid/src/rows, convention bindings, A/B entries and footprints, the exact x87 sequences, the kernel services' installation, game::orig)
 host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake KPCR, boot, input sources (host/input/: live, script, recording), lockstep (host/lockstep/: hashes, hash log, dumps, CRI glue, game patches, watchdog)
 tests/       doctest unit tests (tests/host/* and tests/game_hybrid/* only build on x86), integration tests, golden files
-tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders), bisect_replacements.py (finds the replacement that makes a run diverge), decomp_progress.py (how much game code is decompiled)
+tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders), bisect_replacements.py (finds the replacement that makes a run diverge), decomp_progress.py (how much game code is decompiled), decomp_frontier.py (which game functions can be decompiled next, and what blocks the rest)
 cmake/       portable.cmake (the portable-only build, spec M9-D8) and toolchains/ (ARMv7 compile check, AArch64)
-symbols/     committed Ghidra exports (CSV, LF, deterministic) + hand-written redirect_overrides.csv, library_overrides.csv (the library of functions Ghidra left unnamed, spec M11-D5), game_patches.csv, gap_notes.md
+symbols/     committed Ghidra exports (CSV, LF, deterministic; calls.csv is the call graph and discovered_functions.csv the functions Ghidra never defined, spec M12-D1, D2) + hand-written redirect_overrides.csv, library_overrides.csv (the library of functions Ghidra left unnamed, spec M11-D5), game_patches.csv, gap_notes.md
 external/    pinned git submodules (doctest, SDL3 at release-3.4.16)
 docs/        superpowers/specs (design), superpowers/plans (implementation plans), superpowers/notes (binary facts, trap-loop records)
 scripts/     build.ps1, portable_check.sh (WSL: the portable libraries with GCC, Clang, ARMv7, AArch64), live_keys_check.ps1 (injected-key check of the live keyboard input; needs an idle, unlocked desktop)
@@ -78,6 +78,7 @@ Both tools work in this repository from the same instructions and follow the sam
   3. The plan is executed inline by the main session (since M4b Task 8; the user asked for speed). It works task by task: test first, implement, run the tests that matter, commit. There are no per-task implementer or reviewer subagents and no per-task fix rounds, so review your own diff honestly before each commit. While working, run targeted tests; run the full suite (both presets, real-game integration tests included) once before the milestone's pull request.
   4. Every milestone still ends with one whole-branch review by `sdd-reviewer` on the strongest model at the highest effort, before the pull request. Fix what it finds in one round, then merge. It may run in the background while the next milestone's spec is drafted.
   5. Decisions made while executing (rulings) go into a local ledger, `.superpowers/sdd/<plan-name>/progress.md`.
+  6. Decompiling a whole source file may run in parallel batches (spec M12-D10). The main session splits the file by class with `tools/decomp_frontier.py --window <lo>-<hi> --strict --layers`, so that each batch closes on its own. Each batch is an `sdd-implementer` subagent in its own git worktree with a written brief (junction the worktree's `external/SDL` and `external/doctest` to the main checkout's, and pass git `-c diff.ignoreSubmodules=all` there), and adds its own area (directory, header, tests, row table, README). The main session merges the batches, resolves the shared lists (the CMake lists, `rows.h`, `kAreas`, the table test's counts) and the rows whose bytes now begin another's, then runs every-call A/B and the hash compare on the merged result.
 
   Anything another session or the other tool must know goes into the spec, the plan or `docs/superpowers/notes/`, never only into the ledger or a tool's private memory. M2 through M4b Task 7b ran subagent-driven (the superpowers `subagent-driven-development` skill, with mid-tier implementers and strongest-model reviewers). The per-task reviews caught real defects, which is why the final review stays.
 
@@ -166,6 +167,7 @@ Notes:
   cp "/c/Users/jaylo/JSRF Decompilation/tools/ghidra/ExportSymbols.java" /c/Users/jaylo/ghidra_scripts/ExportSymbols.java
   ```
 - After any export, run `python tools/validate_symbols.py symbols`. It is also a ctest.
+- The export also writes the call graph, `symbols/calls.csv` (every call, jump, virtual call, table entry and immediate that targets code), and `symbols/discovered_functions.csv`: the entry points that lie in no Ghidra function, with their extents (spec M12-D1, D2). Discovery is read-only, so those functions are not in the Ghidra project and Ghidra cannot decompile them; read them from the XBE with any disassembler at their address. Creating them in the project stays the user's choice.
 - Renames in Ghidra follow spec §12.1:
   - use the real XDK name only when certain;
   - otherwise use a library prefix plus the Ghidra name (`xapi__FUN_00148023`, `crt__…`);
@@ -229,7 +231,7 @@ Lockstep rules (M4b; spec `docs/superpowers/specs/2026-10-05-m4b-lockstep-design
 
 ## Decompiling game code
 
-The workflow of specs M7, M9, M10 and M11 (`docs/superpowers/specs/2026-10-05-m7-diff-test-design.md`, `2026-10-06-m9-portable-game-code-design.md`, `2026-10-06-m10-math-library-design.md`, `2026-10-06-m11-heap-design.md`). The worked examples are `game/src/rng.cpp`, `game/src/matrix/` (MMATRIX), `game/src/math/` (the math library) and `game/src/xapi/` with `game/src/crt/` (the heap and the CRT's `malloc` family, which call the kernel).
+The workflow of specs M7, M9, M10, M11 and M12 (`docs/superpowers/specs/2026-10-05-m7-diff-test-design.md`, `2026-10-06-m9-portable-game-code-design.md`, `2026-10-06-m10-math-library-design.md`, `2026-10-06-m11-heap-design.md`, `2026-10-06-m12-progress-design.md`). The worked examples are `game/src/rng.cpp`, `game/src/matrix/` (MMATRIX), `game/src/math/` (the math library), `game/src/xapi/` with `game/src/crt/` (the heap and the CRT's `malloc` family, which call the kernel), and `game/src/progress/` (a game class: an Xbox-layout struct and its methods).
 
 The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written portable code. There is no static recompilation and no x86-to-ARM translation. Native builds (x86-64, AArch64, ARMv7/Vita) come once 100% of the game code is decompiled, so every function must already be portable when it is written.
 
@@ -239,8 +241,11 @@ The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written p
    - every global it reads or writes;
    - every memory it writes outside the globals: through a pointer, or into the heap.
 
-   Check the callers for registers they read after the call that the convention does not define. A hand-written assembly original can leave them, and a binding cannot reproduce that.
+   Check the callers for registers they read after the call that the convention does not define. ECX and EDX are safe: the game was built with whole-program optimization, so callers keep values there across calls to functions that leave them alone, and every row's entry gives the caller back both (M12-D13; the result's EDX aside). Anything else a caller reads after the call (EBX, ESI, EDI or EBP changed by a hand-written original, flags, or a result in a register the convention does not use) cannot be reproduced by a binding: that function waits.
 2. **Decompile bottom-up** (M9-D4). Decompile a function only when every function it calls is already portable: decompiled game code, a library replacement, or a C library function. The core never calls the original. Indirect calls to code that is not decompiled wait for the address-to-function registry.
+   - `python tools/decomp_frontier.py` (spec M12-D3) lists the functions that are closable now, from `symbols/calls.csv` and the row tables. `--layers` gives the bottom-up layers, `--window <lo>-<hi>` one area, `--strict` only what that window closes without code outside it, and `--blockers` what keeps each other function waiting. Its output, not a survey's estimate, decides what a plan may take.
+   - A function whose inputs arrive in EAX, EBX, ESI, EDI or EBP has no binding yet (M12-D12): it stays original, and its callers wait with it.
+   - An MSVC C++ exception frame (`push -1; push handler; mov fs:[0], esp`) is not decompiled (M12-D7), and a path to a throw calls `game::unreachable`. Code whose `catch` runs waits until C++ exceptions are mapped.
    - A kernel call goes through `game::kernel` (`game/kernel.h`, M11-D2): one table of services (virtual memory, critical sections, the last error) that `game_hybrid` fills at boot with `xkrnl`'s functions and unit tests fill with a fake (`tests/game/kernel_fake.h`). Keep the original's order of calls: entering a critical section is a run-token preemption point in deterministic mode.
    - A CRT helper the game calls has one portable form (M11-D6):
 
@@ -259,6 +264,9 @@ The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written p
    - no intrinsics outside `game/include/game/float4.h`;
    - reach globals through `game::global<T>(address)` (`game/global.h`) and guest memory through `xmem` (`libs/xmem`);
    - pointer fields of Xbox-layout structures are `xmem::GuestPtr<T>` or `xmem::GuestAddr`, with `static_assert`s on size and offsets; parameters and locals are host pointers;
+   - a game class is an Xbox-layout struct in its area's header (M12-D8): each field named for what the code does with it, every field no decompiled code touches a padding array (`uint8_t unknown_0x0124[0x10]`), every used offset asserted, and the size asserted when a constructor or an allocation shows it;
+   - methods are free functions `name(Self* self, ...)` in the area's namespace; a function the linker folded for unrelated classes (`mov eax,[ecx+4]; ret`) is named for its shape and lives in `game/src/common/`;
+   - return the original's whole EAX: a function that returns a masked or zero-extended value returns `uint32_t`, not `bool`, unless every caller reads only AL;
    - cite each address, constant and ordering subtlety from the disassembly in a comment.
 4. **Floating point** (M9-D6) must reproduce the original bit for bit:
    - keep the original's order of operations lane by lane;
@@ -282,12 +290,12 @@ The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written p
      An x87 FCOM is mapped by the condition bits that its `test ah` reads.
    - An x87 result is returned as what the original leaves in ST0 (M10-D6): `float` when it ends with FLD of a stored float, `double` when the value is unrounded. A result the original also stores in a game global (0x00264BB4, 0x00264B80) is stored there too.
 5. **Write unit tests** in `tests/game/` against hand-worked values, on a `test_support::GuestMemory` buffer (`tests/game/guest_memory.h`, at a non-zero base). Choose values where a different grouping of the arithmetic would round differently (`tests/game/test_matrix_transform.cpp`). These tests run on x86, x64, Linux GCC and Clang, and compile for ARM.
-6. **Add the row** to `game::replacements()` in `game/hybrid/src/replacements.cpp`:
-   - `JSRF_REPLACE` for a cdecl original, `JSRF_REPLACE_FASTCALL` or `JSRF_REPLACE_STDCALL` for those conventions (a binding entry, M9-D3), `JSRF_REPLACE_METHOD` for a member.
-   - The bytes are the original's own, up to the first byte no other row starts with, and at least the 5 a JMP overwrites. Then a wrong address fails the host's check.
-   - Wrap the row in `game::with_footprint(row, footprint)` when the function writes memory outside the game globals (M9-D7). Footprints live in `game/hybrid/src/`.
+6. **Add the row** to its area's table, `game/hybrid/src/rows/<area>.cpp` (M12-D9). A new area declares its table in `rows/rows.h`, joins `kAreas` in `game/hybrid/src/replacements.cpp` and `game/hybrid/CMakeLists.txt`, and gets its count in the table test:
+   - `JSRF_REPLACE` for a cdecl original, `JSRF_REPLACE_FASTCALL` or `JSRF_REPLACE_STDCALL` for those conventions (a binding entry, M9-D3), `JSRF_REPLACE_THISCALL` for a `__thiscall` method with stack arguments (M12-D4: a fastcall entry with a dummy EDX), `JSRF_REPLACE_FASTCALL` of `f(Self* self)` for one without, `JSRF_REPLACE_METHOD` for a member.
+   - The bytes are the original's own, up to the first byte no other row starts with, and at least the 5 a JMP overwrites. Then a wrong address fails the host's check. The table test fails when one row's bytes begin another's. A function shorter than 5 bytes takes its row's bytes from the alignment padding after it (`90`, `CC`, or `EB xx` with its filler; M12-D5), which the table test checks against the function's size.
+   - Wrap the row in `game::with_footprint(row, footprint)` when the function writes memory outside the game globals or takes a pointer (M9-D7). Footprints live in `game/hybrid/src/`; the templates in `footprints.h` (`object_at_ecx<Size>`, `bytes_at_ecx<Offset, Size>`, `object_at_argument<Index, Size>`, `bytes_at_argument<Index, Offset, Size>`, M12-D6) cover the common shapes. A method of a global object still declares `object_at_ecx`.
    - Wrap it in `game::lockstep_only(row, reason)` instead when A/B cannot compare it (M11-D3): the function reserves, commits or frees memory in the kernel (directly, or through the heap, `VirtualAlloc` or any lockstep-only row), which A/B's snapshot cannot roll back. `--ab` refuses such a row and the hash compare checks it.
-   - Update the count in `tests/game_hybrid/test_replacements.cpp`.
+   - Update the area's count in `tests/game_hybrid/test_replacements.cpp`.
 7. **Check it in the game**, in deterministic mode from a warm snapshot.
    - `--ab <names> --ab-every 1` must run to `--run-for` without exit code 5, with comparisons of each function in the `A/B: ...` line. A function no script reaches is listed with its unit tests (`game/src/matrix/README.md`).
    - A run with every real replacement must match a pristine run's hash log (`integration_diff`), both with `--stack-scrub` (M11-D8). If a set diverges, `tools/bisect_replacements.py` names the culprit.

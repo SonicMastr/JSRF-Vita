@@ -43,8 +43,8 @@ constexpr unsigned kAbVirtualSeconds = 60;
 constexpr const wchar_t* kAbEvery = L"64";
 
 // The real replacements the A/B run never reaches: new_game.txt does not call them in 60 virtual seconds (found with
-// --ab-every 1, 2026-10-06). They must show 0 comparisons, so the list stays true; their unit tests and the lockstep
-// run check them (game/src/matrix/README.md, game/src/math/README.md, game/src/xapi/README.md).
+// the run's own options, 2026-10-06). They must show 0 comparisons, so the list stays true; their unit tests and the
+// lockstep run check them, and save_game.txt and load_game.txt reach some (the areas' READMEs under game/src/).
 const std::set<std::string> kNotReached = {
     "rng_next15",   // spec M7 criterion 5
     "matrix::current_matrix", "matrix::reset_rotation", "matrix::set_translation", "matrix::translate_x",
@@ -62,6 +62,49 @@ const std::set<std::string> kNotReached = {
     // reaches that. RtlSizeHeap's only caller (_msize) and the return of a range record's (the range and decommit
     // helpers) are replaced rows, whose C++ calls these directly: their A/B entries are never reached.
     "xapi::extra_stuff", "xapi::block_size", "xapi::return_uncommitted_range",
+    // M12 (spec M12 §1 criterion 4; the rows no script reaches are in each area's README with their unit tests).
+    // _atol and its isspace: no loader new_game.txt reaches parses numbers from text.
+    "crt::atol", "crt::is_space",
+    // The progress object (game/src/progress/README.md): most of its methods run in menus, saves and stages that
+    // new_game.txt does not reach; save_game.txt and load_game.txt reach some of them.
+    "progress::flag_matches", "progress::write_flag", "progress::flag_is_set", "progress::set_flag",
+    "progress::clear_status_bit", "progress::open_spot", "progress::spot_is_open", "progress::mark_spot_done",
+    "progress::spot_done_recently", "progress::spot_open_not_done", "progress::clear_recent_spots",
+    "progress::copy_done_to_recent_spots", "progress::count_recent_spots", "progress::count_stage_spots",
+    "progress::count_recent_stage_spots", "progress::spot_is_done", "progress::set_value_08", "progress::set_value_0c",
+    "progress::get_counter_and_seconds", "progress::set_stage_bit", "progress::stage_slot", "progress::set_stage_slot",
+    "progress::fill_stage_slot", "progress::set_options_ab", "progress::set_option_c", "progress::option_c",
+    "progress::set_value_29f8", "progress::set_bit_29fc", "progress::set_bit_2a1c", "progress::bit_2a1c",
+    "progress::count_bits_2a1c", "progress::set_bit_34cc", "progress::bit_34cc", "progress::increment_tally",
+    "progress::tally", "progress::set_tally", "progress::spot_map", "progress::spot_map_value", "progress::get_record",
+    "progress::submit_record", "progress::insert_default_records", "progress::load_save", "progress::write_save",
+    "progress::reset_keeping_flag_set_3", "progress::reset_keeping_records", "progress::reset_keeping_options",
+    "progress::back_up", "progress::restore_keeping_flag_set_3", "progress::restore_keeping_records",
+    "progress::restore", "progress::set_status_bit",
+    // The mark textures' handlers (type 24, game/src/media/README.md): loaded for a stage, not in the garage.
+    "media::mark_begin", "media::mark_is_loaded", "media::mark_get",
+    // The graffiti-spot registry's queries and the spot task (game/src/graffiti/README.md): a stage's spots, not the
+    // garage's.
+    "graffiti::first_spot", "graffiti::set_spot_active", "graffiti::spot_active", "graffiti::set_spot_position",
+    "graffiti::count_spots", "graffiti::count_marked_spots", "graffiti::count_owned_spots",
+    "graffiti::count_team_spots", "graffiti::all_spots_marked", "graffiti::track_current_object",
+    "graffiti::save_marks", "graffiti::place_spot", "graffiti::place_spot_by_key", "graffiti::set_group_value",
+    "graffiti::set_group_value_by_id",
+    // The task tree's helpers (game/src/task/README.md): construct's and destroy's C++ call them directly, so their
+    // own A/B entries are never reached; clear_chain's class does not run in the garage.
+    "task::append_sibling", "task::attach", "task::schedule", "task::unschedule", "task::register_task",
+    "task::unregister_task", "task::clear_chain",
+    // The text printer, the checkpoints and the light (game/src/text/README.md): print_in_game's C++ calls the
+    // printer's functions directly, and the checkpoints and the light belong to stages.
+    "text::double_byte_kind", "text::find_double_byte", "text::find_kanji", "text::find_single_byte",
+    "text::set_colour", "text::add_double_byte_glyph", "text::add_single_byte_glyph", "text::layout_glyph",
+    "text::single_byte_width", "text::measure", "text::layout_glyph_in_game", "text::take_checkpoint",
+    "text::take_checkpoint_in_game", "text::count_checkpoints_with_key_a", "text::count_checkpoints_with_key_b",
+    "text::current_checkpoint_position", "text::checkpoint_cursor", "text::all_checkpoints_taken",
+    "text::checkpoint_key_a", "text::update_light", "text::print_spots_left", "text::print_text", "text::print",
+    "text::update_checkpoints", "text::animate_checkpoints", "text::destroy_light",
+    // The volume transform (game/src/draw/README.md): the graffiti queries' only, not reached in the garage.
+    "draw::transform_volume",
 };
 
 // The count after `name` in the A/B summary line ("A/B: <n> comparisons (rng_seed 2, rng_next15 0, ...)"), or -1.

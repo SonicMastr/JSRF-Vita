@@ -52,6 +52,15 @@
   - in S1's window, 149 are closable: 101, 31, 11 and 6;
   - the game has 6,240 functions in all (1,327,265 bytes), and 104 are decompiled.
 
+## Addendum: after S1 (M12 plan Tasks 3-7)
+
+Facts the batches and the in-game checks established, which correct the survey where they differ:
+
+- **Switch tables.** 0x00038B10 (type 8's is_loaded) was missing from both symbol files: 0x00038890's jump table and its padding precede it, and the boundary rule accepted only a `RET`, a `JMP` or padding. The rule now also accepts data Ghidra defined (spec M12-D2). The re-export found 95 more functions, 1,713 in all. All 95 were checked mechanically: 82 end with `RET` or `JMP` and padding or the next entry, and 13 with MSVC's filler and their own switch table.
+- **The text printer's vtable is 0x001CA440**, not 0x001DA350 (group 3 in §3.2): its constructor 0x0003C150 stores 0x001CA440 (`game/src/text/README.md`).
+- **Callers keep values in ECX and EDX across calls.** The game was built with whole-program optimization: 0x0003CA20 keeps its character code in EDX across its call to 0x0003C730 (which touches only EAX) and passes it to 0x0003C790, and 0x00043700's callers store CL and DL after the call. Every-call A/B found it (the original 0x0003CA20 calling the replaced 0x0003C730). Every row's entry now gives the caller back both registers (spec M12-D13).
+- **S1 is closed.** `decomp_frontier.py --window 0x00038000-0x00040540` reports one closable function left, 0x00038530, whose input arrives in EAX (spec M12-D12). The rest of the window waits for virtual calls, the media loader's file I/O, or code outside S1 that is not closable yet; each area's README lists them.
+
 ## Summary
 
 1. **The frontier is real but thin.** It has 859 functions and 100,065 bytes [V: `frontier_m12.txt` was recomputed from `callgraph.json` + `functions.csv` + `replacements.cpp` and matches exactly]. By count they are mostly small methods: 454 use ECX as `this`. 288 write no memory, 199 write only through `this`, and 23 are shorter than 5 bytes. Only 22 of the 859 are virtual-table slots. Most frontier methods are non-virtual helpers on embedded components, singletons and global objects.
