@@ -120,15 +120,15 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
     CHECK(units > 0);
     ok = ok && seeds > 0 && units > 0;
 
-    // A/B on the planted replacement in place of the real rng_next_unit: exit code 5 at its first compared call (the
-    // 64th, --ab-every's default), naming it.
+    // A/B on the planted replacement in place of the real rng_next_unit: exit code 5 at its first compared call, which
+    // is its first call (spec M9-D7), naming it.
     const fs::path planted = write_file("jsrf_diff_planted", "-rng_next_unit\nplanted_rng_next_unit\n");
     const DeterministicRun ab =
         deterministic_run(xbe, "jsrf_diff_ab",
                           script + L" --replacements " + quote_path(planted) + L" --ab planted_rng_next_unit",
                           /*paced=*/false, /*hash_log=*/false);
     ok = check_run(ab, kModeLine, false, /*expected_code=*/5, /*ends_by_run_for=*/false) && ok;
-    const std::string ab_line = "A/B: planted_rng_next_unit differs from the original at call 64: ST0: original ";
+    const std::string ab_line = "A/B: planted_rng_next_unit differs from the original at call 1: ST0: original ";
     CHECK_MESSAGE(ab.log_text.find(ab_line) != std::string::npos, "no `", ab_line, "...` line");
     ok = ok && ab.log_text.find(ab_line) != std::string::npos;
 

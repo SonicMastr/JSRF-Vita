@@ -21,6 +21,32 @@ enum class Convention { Cdecl, Stdcall, Thiscall, Fastcall };
 // Where a function leaves its result: nowhere, EAX, EDX:EAX (64-bit), or ST0 (a float or a double).
 enum class Returns { Nothing, Eax, EaxEdx, Float, Double };
 
+// A/B footprints (spec M9-D7): the memory a call writes outside the game globals (the snapshot A/B always takes), as
+// regions of guest memory computed from the call's arguments before the original runs. A/B snapshots, compares and
+// restores them together with the globals, so a function that writes through a pointer can be compared without its
+// original's write being applied twice.
+struct FootprintCall {
+    uint32_t ecx = 0;                  // fastcall's first parameter, or thiscall's `this`
+    uint32_t edx = 0;                  // fastcall's second parameter
+    const uint32_t* stack = nullptr;   // the stack argument dwords, the first argument first
+    uint32_t stack_count = 0;
+};
+struct Footprint {
+    struct Region {
+        uint32_t address = 0;   // guest address
+        uint32_t size = 0;
+    };
+    static constexpr uint32_t kMaxRegions = 8;
+    Region regions[kMaxRegions];
+    uint32_t count = 0;
+    bool overflowed = false;   // more regions were added than fit; A/B stops the run
+    void add(uint32_t address, uint32_t size) {
+        if (count < kMaxRegions) regions[count++] = Region{address, size};
+        else overflowed = true;
+    }
+};
+using FootprintFunction = void (*)(const FootprintCall& call, Footprint& out);
+
 struct Replacement {
     uint32_t address = 0;          // the original's entry
     const char* name = "";         // the C++ function's name, which --replacements files and logs use
@@ -33,7 +59,14 @@ struct Replacement {
     uint32_t arg_dwords = 0;       // argument dwords, counting this (thiscall) and ECX/EDX (fastcall)
     bool takes_pointers = false;   // a pointer or reference parameter, or `this`: writes A/B would not compare (M7-D5)
     bool planted = false;          // a deliberately wrong replacement for the harness's own test; never on by default
+    FootprintFunction footprint = nullptr;   // what a call writes outside the game globals (M9-D7); null: nothing known
 };
+
+// `row` with a footprint: game::with_footprint(JSRF_REPLACE_FASTCALL(...), footprint_function).
+inline Replacement with_footprint(Replacement row, FootprintFunction footprint) {
+    row.footprint = footprint;
+    return row;
+}
 
 // Every replacement, real and planted, in table order (game/src/replacements.cpp).
 const std::vector<Replacement>& replacements();
