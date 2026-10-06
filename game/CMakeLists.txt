@@ -33,6 +33,21 @@ set(JSRF_GAME_FP_OPTIONS "$<$<COMPILE_LANGUAGE:C,CXX>:${game_fp_option}>" CACHE 
     "the floating-point options of the game code and its tests (spec M9-D6 a)")
 target_compile_options(game PRIVATE ${JSRF_GAME_FP_OPTIONS})
 
+# Spec M11-D9: the decompiled code is optimized in every configuration, Debug included. It replaces the original's
+# optimized code on the game's real-time path; unoptimized, the M9-M10 rows ran the title's attract demo at 52-58 fps
+# on the debug build (the pacing floor is 56.94; with the originals, 58-60). The flags variable is read from the
+# directory that creates a target, so this changes only `game` and `game_hybrid` (in game/hybrid, which inherits it).
+# MSVC's Debug defaults /Od and /Ob0 would conflict with /O2 (warning D9025), and /RTC1 cannot be combined with it
+# (error D8016). Debug information is unaffected (CMAKE_MSVC_DEBUG_INFORMATION_FORMAT, policy CMP0141).
+if(MSVC)
+  foreach(flag /Od /Ob0 /RTC1)
+    string(REPLACE "${flag}" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+  endforeach()
+  string(APPEND CMAKE_CXX_FLAGS_DEBUG " /O2")
+else()
+  string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O2")
+endif()
+
 if(JSRF_BUILD_HOST)
   add_subdirectory(hybrid)
 endif()

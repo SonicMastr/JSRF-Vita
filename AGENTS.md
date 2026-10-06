@@ -152,6 +152,7 @@ Notes:
 ## Toolchain facts
 
 - MSVC (Visual Studio 18 Build Tools), CMake ≥ 3.28, Ninja, doctest 2.4.11.
+- The decompiled game code (`game`, `game_hybrid`) builds with `/O2` in every configuration, Debug included (spec M11-D9): it replaces optimized code on the game's real-time path, and unoptimized it dropped the debug build's title below the pacing floor. `game/CMakeLists.txt` swaps MSVC's Debug defaults for that directory only.
 - `jsrf.exe` link flags (layout depends on them): `/BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO /INCREMENTAL:NO /SECTION:.text,ERW`. Incremental linking is disabled in every configuration.
 - `fxc` from the Windows SDK the developer shell selects (`WindowsSdkVerBinPath`) compiles `libs/rhi/src/sdlgpu/shaders/*.hlsl` to DXBC SM 5.1 at build time into the generated header `fixed_shaders.h` (spec M3b-D3). No compiled shader is committed. The SDL GPU device accepts DXBC only, which makes Direct3D 12 a run-time requirement.
 - Line endings: LF everywhere (`.gitattributes`), CRLF only for `*.ps1`, `*.bat`, `*.cmd`. `symbols/*.csv` must be byte-identical across exports.
