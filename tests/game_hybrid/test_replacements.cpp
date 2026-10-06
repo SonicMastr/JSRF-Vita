@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <iterator>
 #include <set>
 #include <string>
 
@@ -24,13 +25,21 @@ int16_t __stdcall returns_short(int*) { return 0; }
 long double __cdecl returns_long_double() { return 0; }
 void __cdecl takes_reference(const uint64_t&) {}
 
-// The real rows: the RNG (3) and MMATRIX (spec M9 §4): the stack (13), translations, scales and transforms (15),
-// rotations and products (8), look-at, inverse and angles (3); the math library's vectors (20), scalars (14), angles
-// (8) and geometry (15, spec M10 §4); XAPILIB's heap: blocks, ranges and GetProcessHeap (7), then ranges, commits,
-// coalescing, segments, decommits and growth (6), its entry points (5), realloc with XAPI's wrappers (5), XAPI's
-// virtual memory (2) and the CRT's heap front end (7, spec M11 §4); the angle table and the matrix stack's create and
-// destroy (5).
-constexpr int kRealRows = 3 + 13 + 15 + 8 + 3 + 20 + 14 + 8 + 15 + 7 + 6 + 5 + 5 + 2 + 7 + 5;
+// The rows of each area (spec M12-D9), planted ones included, in table order:
+// - rng: the RNG's 3 (spec M7) and the planted rng_next_unit;
+// - matrix: MMATRIX's 41 (spec M9 §4, M10 §4, M11 §4): the stack (13), translations, scales and transforms (15),
+//   rotations and products (8), look-at, inverse and angles (3), create and destroy (2);
+// - math: the math library's vectors (20), scalars (14), angles (8) and geometry (15, spec M10 §4), and the angle
+//   table (3, spec M11 §4);
+// - xapi: XAPILIB's heap (blocks, ranges and GetProcessHeap 7; ranges, commits, coalescing, segments, decommits and
+//   growth 6; the entry points 6; XAPI's wrappers 4) and XAPI's virtual memory (2, spec M11 §4);
+// - crt: the CRT's heap front end (7, spec M11 §4).
+struct AreaCount {
+    const char* name;
+    size_t rows;
+};
+constexpr AreaCount kAreaRows[] = {{"rng", 4}, {"matrix", 41}, {"math", 60}, {"xapi", 25}, {"crt", 7}};
+constexpr int kRealRows = 3 + 41 + 60 + 25 + 7;
 
 }  // namespace
 
@@ -74,6 +83,19 @@ TEST_CASE("a row takes its convention, return kind and argument dwords from the 
     CHECK(r.takes_pointers);
     CHECK(JSRF_REPLACE(0xD000, takes_one_returns_nothing, "C20400").result_bytes == 0);
     CHECK(JSRF_REPLACE_PLANTED(0x8000, takes_two, "5589E58B45").planted);
+}
+
+TEST_CASE("the game's table is the area tables, concatenated in order (spec M12-D9)") {
+    const std::vector<game::ReplacementArea>& areas = game::replacement_areas();
+    REQUIRE(areas.size() == std::size(kAreaRows));
+    size_t next = 0;
+    for (size_t i = 0; i < areas.size(); ++i) {
+        CHECK(std::string(areas[i].name) == kAreaRows[i].name);
+        CHECK_MESSAGE(areas[i].count == kAreaRows[i].rows, kAreaRows[i].name, " has ", areas[i].count, " rows");
+        CHECK(areas[i].first == next);
+        next += areas[i].count;
+    }
+    CHECK(next == game::replacements().size());
 }
 
 TEST_CASE("the game's table: the RNG, MMATRIX, and the planted bad rng_next_unit that is never enabled by default") {

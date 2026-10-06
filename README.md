@@ -169,7 +169,7 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
 - the game replacements, before the patch counts line: `game: 136 functions replaced: rng_seed, rng_next15, rng_next_unit, ...` (`game: 0 functions replaced` with `--replacements none`); with `--ab` also `game: A/B on <names>, every <n> calls`, and as the process ends `A/B: <n> comparisons (<name> <n>, ...)`, the count per function; with `--stack-scrub` also `game: stack scrub on <n> rows, <m> of them running their original`;
 - the patch counts line:
 
-      patched 24 fs: sites; XDK: 154 registered, 16 trapped, 72 native; kernel: 99 implemented, 21 trapped
+      patched 24 fs: sites; XDK: 154 registered, 16 trapped, 73 native; kernel: 99 implemented, 21 trapped
 
   *Registered*: XDK functions replaced by our code. *Trapped*: functions that stop the game with a trap until they are implemented. *Native*: original XAPI functions that run unmodified. *Kernel ... implemented*: kernel functions and variables we provide. The numbers move as the project progresses;
 - the GPU device, created before any game code runs:

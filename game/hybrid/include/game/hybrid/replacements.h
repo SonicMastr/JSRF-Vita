@@ -7,6 +7,7 @@
 // MSVC x86 spells the conventions in the function type (__cdecl, __stdcall, __thiscall, __fastcall), which is what the
 // templates below read. The hybrid layer is built for x86 only (game/hybrid/CMakeLists.txt); the portable functions
 // it binds have no convention keyword (game/hybrid/bindings.h, spec M9-D3).
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -81,6 +82,15 @@ inline Replacement lockstep_only(Replacement row, const char* reason) {
 
 // Every replacement, real and planted, in table order (game/hybrid/src/replacements.cpp).
 const std::vector<Replacement>& replacements();
+
+// One area's rows within replacements() (spec M12-D9): its name, the index of its first row and its number of rows.
+struct ReplacementArea {
+    const char* name;
+    size_t first;
+    size_t count;
+};
+// The areas, in table order (game/hybrid/src/rows/).
+const std::vector<ReplacementArea>& replacement_areas();
 // The row named `name`, or nullptr.
 const Replacement* find_replacement(const char* name);
 
