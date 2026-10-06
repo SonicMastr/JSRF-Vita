@@ -58,6 +58,24 @@ Two details follow the original exactly:
 - A slot's mark is read with `SHR` by `CL = 3 * slot`, which masks the shift to 5 bits. From slot 11 on, the shift therefore wraps, and the code keeps that with `& 31`.
 - The spot task writes a slot's value at `this + 0xA8 + (count * 15 + slot) * 4` with no bound. A spot with more than 10 slots therefore writes past its entry, and the code does the same.
 
+## In the game
+
+Every-call A/B (`--ab-every 1`) of the area's rows over `new_game.txt`, `save_game.txt` and `load_game.txt` (120 virtual seconds each, spec M12 §1 criterion 4) found no difference, and the hash compare matched a pristine run with every row on. These 11 rows were never called through their own entries, and their unit tests check them. The registry's per-spot queries and the spot groups belong to a stage's spots, not the garage's.
+
+| Row | Unit tests |
+|---|---|
+| `graffiti::all_spots_marked` | `tests/game/test_graffiti_counts.cpp` |
+| `graffiti::count_owned_spots` | `tests/game/test_graffiti_counts.cpp` |
+| `graffiti::count_team_spots` | `tests/game/test_graffiti_counts.cpp` |
+| `graffiti::place_spot` | `tests/game/test_graffiti_placement.cpp` |
+| `graffiti::place_spot_by_key` | `tests/game/test_graffiti_placement.cpp` |
+| `graffiti::set_group_value` | `tests/game/test_graffiti_tasks.cpp` |
+| `graffiti::set_group_value_by_id` | `tests/game/test_graffiti_tasks.cpp` |
+| `graffiti::set_spot_active` | `tests/game/test_graffiti_registry.cpp` |
+| `graffiti::set_spot_position` | `tests/game/test_graffiti_registry.cpp` |
+| `graffiti::spot_active` | `tests/game/test_graffiti_registry.cpp` |
+| `graffiti::track_current_object` | `tests/game/test_graffiti_spot.cpp` |
+
 ## Not decompiled
 
 Every function of 0x0003E690-0x0003FEA0 that round 1 left is now decompiled. These functions of the same classes wait for callees that are not decompiled (`tools/decomp_frontier.py --window 0x3E690-0x40540 --blockers`):

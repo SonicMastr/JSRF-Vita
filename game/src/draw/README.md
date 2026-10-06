@@ -12,6 +12,14 @@ The code of one source file at 0x00046xxx-0x0004A7A0, which uses the matrix stac
 
 The rows are in `game/hybrid/src/rows/draw.cpp` (footprints from the templates); the unit tests are `tests/game/test_draw_object.cpp`.
 
+## In the game
+
+Every-call A/B (`--ab-every 1`) of the area's rows over `new_game.txt`, `save_game.txt` and `load_game.txt` (120 virtual seconds each, spec M12 §1 criterion 4) found no difference, and the hash compare matched a pristine run with every row on. These 1 rows were never called through their own entries, and their unit tests check them. The volume transform is called only by the graffiti queries' C++ and the stage code the scripts do not reach.
+
+| Row | Unit tests |
+|---|---|
+| `draw::transform_volume` | `tests/game/test_draw_object.cpp` |
+
 ## Not decompiled here
 
 - 0x0004A6F0, the test of a point against a volume: the event batch decompiled it.

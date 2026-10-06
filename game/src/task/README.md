@@ -24,6 +24,20 @@ The methods are thiscall, bound with `JSRF_REPLACE_THISCALL` (spec M12-D4); `des
 
 `attach` reads the root task from slot 0 unchecked, as the original does; an empty slot 0 while the root list is not empty would fault there, so that path calls `game::unreachable`.
 
+## In the game
+
+Every-call A/B (`--ab-every 1`) of the area's rows over `new_game.txt`, `save_game.txt` and `load_game.txt` (120 virtual seconds each, spec M12 §1 criterion 4) found no difference, and the hash compare matched a pristine run with every row on. These 7 rows were never called through their own entries, and their unit tests check them. The tree's helpers are called from `construct`'s and `destroy`'s C++, which A/B compares as a whole, so their own entries are never reached; `clear_chain`'s class does not run in the scripts.
+
+| Row | Unit tests |
+|---|---|
+| `task::append_sibling` | `tests/game/test_task_tree.cpp` |
+| `task::attach` | `tests/game/test_task_tree.cpp` |
+| `task::clear_chain` | `tests/game/test_task_tree.cpp` |
+| `task::register_task` | `tests/game/test_task_manager.cpp` |
+| `task::schedule` | `tests/game/test_task_manager.cpp` |
+| `task::unregister_task` | `tests/game/test_task_manager.cpp` |
+| `task::unschedule` | `tests/game/test_task_manager.cpp` |
+
 ## Not decompiled here
 
 - The manager's constructor (0x00012210) and destructor (0x00012390), and its other methods (0x000126D0-0x00012AC0): they call code that is not decompiled yet, or virtual methods (the registry).

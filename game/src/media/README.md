@@ -58,6 +58,16 @@ The rows are in `game/hybrid/src/rows/media.cpp`:
 
 The unit tests are `tests/game/test_media_talk.cpp`, `test_media_talk_loaded.cpp`, `test_media_types.cpp` and `test_media_zones.cpp`, on `tests/game/media_fixture.h`, which provides a process heap over the fake kernel.
 
+## In the game
+
+Every-call A/B (`--ab-every 1`) of the area's rows over `new_game.txt`, `save_game.txt` and `load_game.txt` (120 virtual seconds each, spec M12 §1 criterion 4) found no difference, and the hash compare matched a pristine run with every row on. These 3 rows were never called through their own entries, and their unit tests check them. The mark textures (type 24) are loaded for a stage, not in the garage or the title.
+
+| Row | Unit tests |
+|---|---|
+| `media::mark_begin` | `tests/game/test_media_types.cpp` |
+| `media::mark_get` | `tests/game/test_media_types.cpp` |
+| `media::mark_is_loaded` | `tests/game/test_media_types.cpp` |
+
 ## Not decompiled
 
 | Address | What | Why |

@@ -31,6 +31,59 @@ What the fields mean is read from the code only:
 
 The rows are in `game/hybrid/src/rows/progress.cpp`; the unit tests are `tests/game/test_progress_*.cpp`, on the fixture `tests/game/progress_fixture.h`.
 
+## In the game
+
+Every-call A/B (`--ab-every 1`) of the area's rows over `new_game.txt`, `save_game.txt` and `load_game.txt` (120 virtual seconds each, spec M12 §1 criterion 4) found no difference, and the hash compare matched a pristine run with every row on. These 46 rows were never called through their own entries, and their unit tests check them. Most of the object's methods run in menus, in stages and when a save is written or loaded beyond what the scripts do.
+
+| Row | Unit tests |
+|---|---|
+| `progress::back_up` | `tests/game/test_progress_lifecycle.cpp` |
+| `progress::bit_2a1c` | `tests/game/test_progress_values.cpp` |
+| `progress::bit_34cc` | `tests/game/test_progress_values.cpp` |
+| `progress::clear_recent_spots` | `tests/game/test_progress_spots.cpp` |
+| `progress::clear_status_bit` | `tests/game/test_progress_flags.cpp` |
+| `progress::copy_done_to_recent_spots` | `tests/game/test_progress_spots.cpp` |
+| `progress::count_bits_2a1c` | `tests/game/test_progress_values.cpp` |
+| `progress::count_stage_spots` | `tests/game/test_progress_spots.cpp` |
+| `progress::fill_stage_slot` | `tests/game/test_progress_values.cpp` |
+| `progress::flag_matches` | `tests/game/test_progress_flags.cpp` |
+| `progress::get_counter_and_seconds` | `tests/game/test_progress_values.cpp` |
+| `progress::get_record` | `tests/game/test_progress_records.cpp` |
+| `progress::increment_tally` | `tests/game/test_progress_values.cpp` |
+| `progress::insert_default_records` | `tests/game/test_progress_records.cpp` |
+| `progress::load_save` | `tests/game/test_progress_save.cpp` |
+| `progress::mark_spot_done` | `tests/game/test_progress_spots.cpp` |
+| `progress::open_spot` | `tests/game/test_progress_spots.cpp` |
+| `progress::option_c` | `tests/game/test_progress_values.cpp` |
+| `progress::reset_keeping_flag_set_3` | `tests/game/test_progress_lifecycle.cpp` |
+| `progress::reset_keeping_options` | `tests/game/test_progress_lifecycle.cpp` |
+| `progress::reset_keeping_records` | `tests/game/test_progress_lifecycle.cpp` |
+| `progress::restore` | `tests/game/test_progress_lifecycle.cpp` |
+| `progress::restore_keeping_flag_set_3` | `tests/game/test_progress_lifecycle.cpp` |
+| `progress::restore_keeping_records` | `tests/game/test_progress_lifecycle.cpp` |
+| `progress::set_bit_29fc` | `tests/game/test_progress_values.cpp` |
+| `progress::set_bit_2a1c` | `tests/game/test_progress_values.cpp` |
+| `progress::set_bit_34cc` | `tests/game/test_progress_values.cpp` |
+| `progress::set_flag` | `tests/game/test_progress_flags.cpp` |
+| `progress::set_option_c` | `tests/game/test_progress_values.cpp` |
+| `progress::set_options_ab` | `tests/game/test_progress_values.cpp` |
+| `progress::set_stage_bit` | `tests/game/test_progress_values.cpp` |
+| `progress::set_stage_slot` | `tests/game/test_progress_values.cpp` |
+| `progress::set_status_bit` | `tests/game/test_progress_status.cpp` |
+| `progress::set_tally` | `tests/game/test_progress_values.cpp` |
+| `progress::set_value_29f8` | `tests/game/test_progress_values.cpp` |
+| `progress::spot_done_recently` | `tests/game/test_progress_spots.cpp` |
+| `progress::spot_is_done` | `tests/game/test_progress_spots.cpp` |
+| `progress::spot_is_open` | `tests/game/test_progress_spots.cpp` |
+| `progress::spot_map` | `tests/game/test_progress_values.cpp` |
+| `progress::spot_map_value` | `tests/game/test_progress_values.cpp` |
+| `progress::spot_open_not_done` | `tests/game/test_progress_spots.cpp` |
+| `progress::stage_slot` | `tests/game/test_progress_values.cpp` |
+| `progress::submit_record` | `tests/game/test_progress_records.cpp` |
+| `progress::tally` | `tests/game/test_progress_values.cpp` |
+| `progress::write_flag` | `tests/game/test_progress_flags.cpp` |
+| `progress::write_save` | `tests/game/test_progress_save.cpp` |
+
 ## Not decompiled
 
 - The atexit destructor 0x0018C9A0 is outside the progress file.

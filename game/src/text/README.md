@@ -42,6 +42,38 @@ The floating point is the original's x87 code at 53 bits (spec M9-D6). Where the
 - `print_text` (0x0003CF20), for `$x`: the three characters are copied into the first three bytes of a stack dword and the 0 that ends them is stored one byte later (`MOV byte ptr [ESP+0x10],0` after a `PUSH`), so `_atol` reads a fourth byte the function never writes when the three are digits (or a sign and two digits). The C++ takes that byte as 0, which is what it holds in a run with `--stack-scrub` (spec M11-D8): a run without the scrub could differ only if the stack byte there happened to be a digit.
 - `add_single_byte_glyph` (0x0003CBC0), for the same characters as `layout_glyph`: the row and column are two stack dwords it never writes (`SUB ESP,8`), whatever the stack held. That cannot be reproduced, so the C++ calls `game::unreachable` there (spec M11-D4). The game reaches it only for a character other than a space that font 1's table lacks; the table has every ASCII character from `!` except `\`, `{`, `|`, `}` and `~`, and some half-width katakana.
 
+## In the game
+
+Every-call A/B (`--ab-every 1`) of the area's rows over `new_game.txt`, `save_game.txt` and `load_game.txt` (120 virtual seconds each, spec M12 §1 criterion 4) found no difference, and the hash compare matched a pristine run with every row on. These 25 rows were never called through their own entries, and their unit tests check them. The printer's glyph and layout functions are called from the print chain's C++ (`print_in_game` is reached), which A/B compares as a whole; the checkpoints and the light belong to stages.
+
+| Row | Unit tests |
+|---|---|
+| `text::add_double_byte_glyph` | `tests/game/test_text_layout.cpp` |
+| `text::add_single_byte_glyph` | `tests/game/test_text_layout.cpp` |
+| `text::all_checkpoints_taken` | `tests/game/test_text_in_game.cpp` |
+| `text::animate_checkpoints` | `tests/game/test_text_checkpoints_task.cpp` |
+| `text::checkpoint_cursor` | `tests/game/test_text_in_game.cpp` |
+| `text::checkpoint_key_a` | `tests/game/test_text_in_game.cpp` |
+| `text::count_checkpoints_with_key_a` | `tests/game/test_text_in_game.cpp` |
+| `text::count_checkpoints_with_key_b` | `tests/game/test_text_in_game.cpp` |
+| `text::current_checkpoint_position` | `tests/game/test_text_in_game.cpp` |
+| `text::destroy_light` | `tests/game/test_text_light_task.cpp` |
+| `text::double_byte_kind` | `tests/game/test_text_codes.cpp` |
+| `text::find_double_byte` | `tests/game/test_text_codes.cpp` |
+| `text::find_kanji` | `tests/game/test_text_codes.cpp` |
+| `text::find_single_byte` | `tests/game/test_text_codes.cpp` |
+| `text::layout_glyph` | `tests/game/test_text_layout.cpp` |
+| `text::layout_glyph_in_game` | `tests/game/test_text_in_game.cpp` |
+| `text::measure` | `tests/game/test_text_measure.cpp` |
+| `text::print` | `tests/game/test_text_print.cpp` |
+| `text::print_spots_left` | `tests/game/test_text_print.cpp` |
+| `text::set_colour` | `tests/game/test_text_codes.cpp` |
+| `text::single_byte_width` | `tests/game/test_text_measure.cpp` |
+| `text::take_checkpoint` | `tests/game/test_text_checkpoints.cpp` |
+| `text::take_checkpoint_in_game` | `tests/game/test_text_in_game.cpp` |
+| `text::update_checkpoints` | `tests/game/test_text_checkpoints_task.cpp` |
+| `text::update_light` | `tests/game/test_text_light.cpp` |
+
 ## Not decompiled
 
 The rest of the window (`decomp_frontier.py --window 0x0003BB00-0x0003E700 --blockers`) makes virtual calls, which wait for the address-to-function registry, or calls a function that does or that lies outside the window: 0x0003C150 (the printer's constructor) also waits for 0x00025700, 0x0003BDD0 for the checkpoints' constructor 0x0003B940, 0x0003E210 for 0x000425C0, and 0x0003E230 for 0x00047160. 0x0003D210, the other caller of `print_text`, makes virtual calls.
