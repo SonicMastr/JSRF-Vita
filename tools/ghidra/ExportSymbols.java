@@ -758,7 +758,8 @@ public class ExportSymbols extends GhidraScript {
     /**
      * True when `entry` begins a function by its surroundings: the code before it ends with an instruction that
      * does not fall through (RET, JMP), possibly followed by alignment padding: 90 or CC bytes, NOP or INT3
-     * instructions, MSVC's filler LEAs (LEA reg,[reg+0]), MOV EDI,EDI, or MSVC's padding jump to `entry`.
+     * instructions, MSVC's filler LEAs (LEA reg,[reg+0]), MOV EDI,EDI, or MSVC's padding jump to `entry`; or it
+     * follows data Ghidra defined there, a switch table.
      */
     boolean atBoundary(long entry) throws Exception {
         Memory mem = currentProgram.getMemory();
@@ -768,6 +769,9 @@ public class ExportSymbols extends GhidraScript {
             if (a <= block.getStart().getOffset()) return true;
             Instruction prev = getInstructionContaining(toAddr(a - 1));
             if (prev == null) {
+                // A switch table: MSVC puts a function's jump tables after its last instruction, so code that follows
+                // a table Ghidra defined starts a function (0x00038B10 follows 0x00038890's table and its padding).
+                if (getDataContaining(toAddr(a - 1)) != null) return true;
                 int x = mem.getByte(toAddr(a - 1)) & 0xFF;
                 if (x == 0x90 || x == 0xCC) {
                     a--;
