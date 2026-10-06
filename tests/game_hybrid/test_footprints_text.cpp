@@ -71,3 +71,7 @@ TEST_CASE("text footprints: the folded setters' dwords") {
     check_region(footprint_of("common::set_dword_at_44", 0x00500000, {1}), 0, 0x00500044, 4);
     check_region(footprint_of("common::set_dword_at_48", 0x00500000, {1}), 0, 0x00500048, 4);
 }
+
+TEST_CASE("task footprints: the lookup by id writes nothing") {
+    CHECK(footprint_of("task::find", 0x0022FCE0, {0x1166}).count == 0);
+}

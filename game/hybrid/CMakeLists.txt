@@ -2,7 +2,7 @@
 # game::orig. The conventions in these headers are MSVC x86's, so this builds for x86 Windows only.
 add_library(game_hybrid STATIC src/ab.cpp src/replacements.cpp src/footprints.cpp src/x87_exact.cpp
   src/kernel_services.cpp src/rows/rng.cpp src/rows/matrix.cpp src/rows/math.cpp src/rows/xapi.cpp src/rows/crt.cpp
-  src/rows/text.cpp)
+  src/rows/task.cpp src/rows/text.cpp)
 # The table names the core's functions, whose headers are private to the core (game/src); the area tables under
 # src/rows/ include the hybrid's own private headers (rows/rows.h, footprints.h) from src/.
 target_include_directories(game_hybrid PUBLIC include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src

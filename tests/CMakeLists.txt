@@ -8,7 +8,8 @@ set(JSRF_GAME_TESTS
   game/test_kernel.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
   game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp game/test_crt_atol.cpp
   game/test_text_codes.cpp game/test_text_layout.cpp game/test_text_measure.cpp game/test_text_light.cpp
-  game/test_text_checkpoints.cpp game/test_text_setters.cpp)
+  game/test_text_checkpoints.cpp game/test_text_setters.cpp
+  game/test_task_find.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
