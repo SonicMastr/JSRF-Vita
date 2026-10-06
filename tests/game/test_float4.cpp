@@ -144,7 +144,8 @@ namespace {
 // The estimate contract (spec M10-D1): within 1.5 * 2^-12 of the exact value, relatively.
 void check_estimate(float estimate, double exact, float x, const char* what) {
     const double error = std::fabs((double(estimate) - exact) / exact);
-    if (!(error <= 1.5 / 4096.0)) FAIL(what << "(" << x << ") = " << estimate << ", exact " << exact << ", error " << error);
+    if (!(error <= 1.5 / 4096.0))
+        FAIL(what << "(" << x << ") = " << estimate << ", exact " << exact << ", error " << error);
 }
 
 }  // namespace
@@ -165,7 +166,8 @@ TEST_CASE("Float4: the estimates are within x86's error bound, and their special
         const float a = std::fabs(x);
         check_estimate(Float4::splat(a).rsqrt_estimate().lane<0>(), 1.0 / std::sqrt(double(a)), a, "Float4 rsqrt");
         check_estimate(game::rsqrt_estimate(a), 1.0 / std::sqrt(double(a)), a, "rsqrt");
-        check_estimate(Float4Scalar::splat(a).rsqrt_estimate().lane<0>(), 1.0 / std::sqrt(double(a)), a, "scalar rsqrt");
+        check_estimate(Float4Scalar::splat(a).rsqrt_estimate().lane<0>(), 1.0 / std::sqrt(double(a)), a,
+                       "scalar rsqrt");
     }
     const float inf = INFINITY;
     for (const auto& estimate : {+[](float x) { return game::reciprocal_estimate(x); },

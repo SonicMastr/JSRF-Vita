@@ -21,6 +21,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "vector3.h"
+
 namespace game::matrix {
 
 struct Matrix {
@@ -28,10 +30,7 @@ struct Matrix {
 };
 static_assert(sizeof(Matrix) == 64, "a matrix is 16 floats, as the original lays it out");
 
-struct Vector3 {
-    float x, y, z;
-};
-static_assert(sizeof(Vector3) == 12, "three packed floats");
+using Vector3 = game::Vector3;   // vector3.h
 
 // The 12 bytes 0x001BB750 fills in and 0x001BB780 reads back: a tag and the stack's two addresses.
 struct SavedStack {
@@ -117,5 +116,10 @@ void rotate_axis(const AxisAngle* axis);      // 0x001BAC70, fastcall
 void rotate_quaternion(const Quaternion* q);  // 0x001BB7C0, fastcall
 void multiply_left(const Matrix* left);       // 0x001BADB0, fastcall
 void multiply_right(const Matrix* right);     // 0x001BAE90, fastcall
+
+// --- Look-at, inverse and angles (spec M10 §4) ---
+void look_at(const Vector3* eye, const Vector3* target, int32_t roll);   // 0x001BAF70, fastcall (roll on the stack)
+void invert();                                                           // 0x001BB460, cdecl
+void matrix_angles(int32_t* angles, uint32_t unused);                    // 0x001BB9C0, cdecl
 
 }  // namespace game::matrix

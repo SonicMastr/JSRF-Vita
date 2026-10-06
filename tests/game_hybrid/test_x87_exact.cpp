@@ -35,7 +35,8 @@ TEST_CASE("x87 exact: atan2_to_angle agrees with the portable body except within
         ++compared;
         const int32_t exact = game::hybrid::exact_atan2_to_angle(y, x, binary);
         const int32_t portable = game::x87::atan2_to_angle(y, x, binary);
-        if (exact != portable) FAIL("atan2_to_angle(" << y << ", " << x << "): x87 " << exact << ", portable " << portable);
+        if (exact != portable)
+            FAIL("atan2_to_angle(" << y << ", " << x << "): x87 " << exact << ", portable " << portable);
     }
     MESSAGE(compared << " angles compared, " << near_tie << " near a tie skipped");
     CHECK(compared > 199000);

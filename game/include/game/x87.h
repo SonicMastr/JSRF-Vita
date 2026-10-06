@@ -1,7 +1,7 @@
 #pragma once
 // x87 sequences the original runs whose results no portable code reproduces bit for bit (spec M10-D2): the x87's
-// transcendental instructions compute in its 64-bit extended format with its own algorithms. Each sequence the game uses
-// is one function here, with a portable body. The hybrid host installs exact versions at boot (game_hybrid's
+// transcendental instructions compute in its 64-bit extended format with its own algorithms. Each sequence the game
+// uses is one function here, with a portable body. The hybrid host installs exact versions at boot (game_hybrid's
 // install_exact_x87(), which runs the original instructions), so A/B there compares bit for bit; a native build runs
 // the portable body.
 //

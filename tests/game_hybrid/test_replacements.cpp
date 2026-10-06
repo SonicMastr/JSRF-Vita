@@ -25,8 +25,9 @@ long double __cdecl returns_long_double() { return 0; }
 void __cdecl takes_reference(const uint64_t&) {}
 
 // The real rows: the RNG (3) and MMATRIX (spec M9 §4): the stack (13), translations, scales and transforms (15),
-// rotations and products (8).
-constexpr int kRealRows = 3 + 13 + 15 + 8;
+// rotations and products (8), look-at, inverse and angles (3); the math library's vectors (20), scalars (14), angles
+// (8) and geometry (15, spec M10 §4).
+constexpr int kRealRows = 3 + 13 + 15 + 8 + 3 + 20 + 14 + 8 + 15;
 
 }  // namespace
 

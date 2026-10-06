@@ -46,6 +46,12 @@ const std::set<std::string> kNotReached = {
     "rng_next15",   // spec M7 criterion 5
     "matrix::current_matrix", "matrix::reset_rotation", "matrix::set_translation", "matrix::translate_x",
     "matrix::scale", "matrix::scale_uniform", "matrix::scale_x", "matrix::scale_y", "matrix::scale_z",
+    // The math library (game/src/math/README.md). The three inside_* tests are reached only through
+    // point_in_triangle's tail jump, which A/B compares as a whole.
+    "math::subtract_in_place", "math::horizontal_distance_squared", "math::rotate_y", "math::negate",
+    "math::lerp_scalar", "math::lerp_color", "math::clamp_int", "math::clamp_uint", "math::scale_to_int",
+    "math::hypotenuse", "math::make_ray", "math::inside_yz", "math::inside_zx", "math::inside_xy",
+    "math::planes_facing",
 };
 
 // The count after `name` in the A/B summary line ("A/B: <n> comparisons (rng_seed 2, rng_next15 0, ...)"), or -1.

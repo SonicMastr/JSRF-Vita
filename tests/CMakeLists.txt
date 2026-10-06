@@ -2,7 +2,8 @@
 # floating-point options (spec M9-D6 a, game/CMakeLists.txt).
 set(JSRF_GAME_TESTS
   game/test_rng.cpp game/test_float4.cpp game/test_convert.cpp game/test_x87.cpp
-  game/test_matrix_stack.cpp game/test_matrix_transform.cpp game/test_matrix_rotate.cpp)
+  game/test_matrix_stack.cpp game/test_matrix_transform.cpp game/test_matrix_rotate.cpp game/test_matrix_derived.cpp
+  game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_geometry.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
