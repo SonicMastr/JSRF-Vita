@@ -11,9 +11,9 @@ name it. Its size is functions.csv's `size` column, in bytes of code, so no disa
 (x86-64, ARM, the Vita) needs both numbers at 100% (spec M9-D1).
 
 Prints, for example:
-    decomp: 39 of 4,795 game functions (0.81%), 3,009 of 1,038,435 bytes of game code (0.29%)
-      .text    3 of 4,754 functions, 71 of 1,034,025 bytes
-      MMATRIX  36 of 41 functions, 2,938 of 4,410 bytes
+    decomp: 99 of 4,795 game functions (2.06%), 8,840 of 1,038,435 bytes of game code (0.85%)
+      .text    60 of 4,754 functions, 4,608 of 1,034,025 bytes
+      MMATRIX  39 of 41 functions, 4,232 of 4,410 bytes
 Exits 1 when a row names an address that is not a game function of functions.csv, and 2 on a usage error.
 """
 import csv

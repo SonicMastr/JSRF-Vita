@@ -46,7 +46,7 @@
 ### Task 3: The x87 seam
 
 - [ ] Write `tests/game/test_x87.cpp`, which checks the portable body against hand-worked angles that are not at a tie, and `tests/game_hybrid/test_x87_exact.cpp`, which checks that the exact version gives what the x87 gives through the same inline assembly that the original's helper 0x0014C7D0 uses.
-- [ ] Implement `game/include/game/x87.h` and `game/src/x87.cpp` (the hook table and `set_exact_x87()`), `game/hybrid/src/x87_exact.cpp` (`__asm` FLD/FLD/FPATAN/FMUL/FISTP and `install_exact_x87()`), and the call in `host/boot.cpp` before the replacements are patched.
+- [ ] Implement `game/include/game/x87.h` and `game/src/x87.cpp` (the hook table and `set_exact_hooks()`), `game/hybrid/src/x87_exact.cpp` (`__asm` FLD/FLD/FPATAN/FMUL/FISTP and `install_exact_x87()`), and the call in `host/boot.cpp` before the replacements are patched.
 - [ ] Commit.
 
 ### Tasks 4-7: the library, in groups

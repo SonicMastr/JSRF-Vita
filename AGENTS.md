@@ -39,7 +39,7 @@ The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp
 
 ```
 libs/        platform-agnostic libraries (C++17): xmem (guest addresses: 32-bit Xbox addresses through one base), xplat (platform layer, SDL3 + per-OS files), xkrnl (kernel), xapi (XPP input replacements over xapi::InputSource, memory-unit stubs, QueryPerformanceCounter), rhi (render interface: frame lists, SDL GPU + null backends, fixed HLSL programs with the register-combiner path), xgraphics (swizzle, pixel formats), xshader (NV2A shaders: vertex-program decoder and CPU interpreter, register-combiner CPU reference), xd3d8 (Direct3D 8), xdsound (DirectSound: buffers, the mixer, the mix clock, audio outputs)
-game/        decompiled game code: the portable core (game/src, game/include: C++17, every target) and game/hybrid (x86 only: the replacement table, convention bindings, A/B entries and footprints, game::orig)
+game/        decompiled game code: the portable core (game/src, game/include: C++17, every target) and game/hybrid (x86 only: the replacement table, convention bindings, A/B entries and footprints, the exact x87 sequences, game::orig)
 host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake KPCR, boot, input sources (host/input/: live, script, recording), lockstep (host/lockstep/: hashes, hash log, dumps, CRI glue, game patches, watchdog)
 tests/       doctest unit tests (tests/host/* and tests/game_hybrid/* only build on x86), integration tests, golden files
 tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders), bisect_replacements.py (finds the replacement that makes a run diverge), decomp_progress.py (how much game code is decompiled)
@@ -228,7 +228,7 @@ Lockstep rules (M4b; spec `docs/superpowers/specs/2026-10-05-m4b-lockstep-design
 
 ## Decompiling game code
 
-The workflow of specs M7 and M9 (`docs/superpowers/specs/2026-10-05-m7-diff-test-design.md`, `2026-10-06-m9-portable-game-code-design.md`). The worked examples are `game/src/rng.cpp` and `game/src/matrix/` (MMATRIX).
+The workflow of specs M7, M9 and M10 (`docs/superpowers/specs/2026-10-05-m7-diff-test-design.md`, `2026-10-06-m9-portable-game-code-design.md`, `2026-10-06-m10-math-library-design.md`). The worked examples are `game/src/rng.cpp`, `game/src/matrix/` (MMATRIX) and `game/src/math/` (the math library).
 
 The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written portable code. There is no static recompilation and no x86-to-ARM translation. Native builds (x86-64, AArch64, ARMv7/Vita) come once 100% of the game code is decompiled, so every function must already be portable when it is written.
 
@@ -251,8 +251,21 @@ The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written p
    - packed SSE goes through `Float4`;
    - x87 code runs at 53-bit precision (the CRT's `_controlfp(_PC_53)`, 0x0017DB1E): a value kept on the x87 stack is a `double`, and one stored as a dword is a `float`;
    - write `minss`/`maxss` as the ternary in operand order;
-   - a function that needs `rcpss`, `rsqrtss`, a transcendental or a float-to-int conversion waits for its `game::math` seam;
-   - the build forbids FMA contraction and fast-math. Do not work around that.
+   - the build forbids FMA contraction and fast-math (and uses `/fp:strict` on MSVC x86, whose `/fp:precise` keeps float expressions on the x87). Do not work around that.
+
+   The seams of spec M10:
+   - `rcpss` and `rsqrtss` go through `game::reciprocal_estimate` and `game::rsqrt_estimate`, or the `Float4` members. They are the target's fastest estimate, held to x86's accuracy, and exact on the hybrid host (M10-D1).
+   - Conversions to integers go through `game::round_to_int32` and `game::truncate_to_int32` (`game/convert.h`). Never a cast, which is undefined out of range (M10-D3).
+   - x87 transcendental sequences go through `game::x87` (`game/x87.h`). Each has a portable body, plus an exact body in `game/hybrid/src/x87_exact.cpp` that the host installs at boot (M10-D2). A new sequence adds one of each.
+   - Comparisons keep the original's unordered outcome (M10-D4). After COMISS a, b:
+     - `ja` → `a > b`;
+     - `jae` → `a >= b`;
+     - `jb` → `!(a >= b)`;
+     - `jbe` → `!(a > b)`;
+     - `je` → `!(a < b || a > b)`.
+
+     An x87 FCOM is mapped by the condition bits that its `test ah` reads.
+   - A result the original stores in a game global before returning it (0x00264BB4, 0x00264B80) is stored there too (M10-D6).
 5. **Write unit tests** in `tests/game/` against hand-worked values, on a `test_support::GuestMemory` buffer (`tests/game/guest_memory.h`, at a non-zero base). Choose values where a different grouping of the arithmetic would round differently (`tests/game/test_matrix_transform.cpp`). These tests run on x86, x64, Linux GCC and Clang, and compile for ARM.
 6. **Add the row** to `game::replacements()` in `game/hybrid/src/replacements.cpp`:
    - `JSRF_REPLACE` for a cdecl original, `JSRF_REPLACE_FASTCALL` or `JSRF_REPLACE_STDCALL` for those conventions (a binding entry, M9-D3), `JSRF_REPLACE_METHOD` for a member.
