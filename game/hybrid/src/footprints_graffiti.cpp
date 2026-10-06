@@ -39,7 +39,8 @@ void spot_position_by_key(const FootprintCall& call, Footprint& out) {
 void spot_task_tracked(const FootprintCall& call, Footprint& out) {
     if (call.ecx == 0) return;
     constexpr uint32_t kTable = uint32_t(offsetof(graffiti::SpotTask, entries));
-    out.add(call.ecx + kTable, uint32_t(sizeof(graffiti::SpotTask)) - kTable);   // the entries and the count
+    constexpr uint32_t kEnd = uint32_t(offsetof(graffiti::SpotTask, entry_count)) + 4;
+    out.add(call.ecx + kTable, kEnd - kTable);   // the entries and the count
     // A new entry for a spot with more than 10 slots writes its slots past the entry (game/src/graffiti/spot_task.cpp).
     const graffiti::SpotTask& task = *xmem::host<graffiti::SpotTask>(call.ecx);
     if (task.entry_count >= 4) return;

@@ -11,6 +11,8 @@ set(JSRF_GAME_TESTS
   game/test_progress_records.cpp game/test_progress_save.cpp game/test_progress_lifecycle.cpp
   game/test_media_talk.cpp game/test_media_types.cpp game/test_media_zones.cpp
   game/test_graffiti_registry.cpp game/test_graffiti_counts.cpp game/test_graffiti_spot.cpp
+  game/test_graffiti_queries.cpp game/test_graffiti_placement.cpp game/test_graffiti_lifecycle.cpp
+  game/test_graffiti_tasks.cpp game/test_media_talk_loaded.cpp
   game/test_text_codes.cpp game/test_text_layout.cpp game/test_text_measure.cpp game/test_text_light.cpp
   game/test_text_checkpoints.cpp game/test_text_setters.cpp
   game/test_task_find.cpp game/test_text_in_game.cpp
