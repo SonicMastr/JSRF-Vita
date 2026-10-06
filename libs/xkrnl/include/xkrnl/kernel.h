@@ -138,6 +138,7 @@ const std::vector<Implementation>& implementations();
 struct LockstepProgress {
     uint64_t progress = 0;   // grows at every hand-off at a blocking point or exit and every clock move to a deadline
                              // (not at yields, preemptions or the 1 us read steps)
+    uint64_t handoffs = 0;   // grows at every hand-off of the run token to another thread, yields and preemptions included
     bool has_holder = false;
     bool pacing = false;
     uint32_t holder_id = 0;
@@ -203,6 +204,10 @@ private:
 std::optional<uint64_t> read_virtual_clock_ns();
 // The current kernel's virtual clock without moving it (host code that must not step it); nullopt like above.
 std::optional<uint64_t> virtual_clock_now_ns();
+// In deterministic mode, how many times the current kernel's run token has passed to another thread
+// (LockstepProgress::handoffs); nullopt in normal mode or with no current kernel. The A/B harness reads it to know
+// whether other guest code ran during a call (spec M7-D4).
+std::optional<uint64_t> token_handoffs();
 
 // Guest and host stacks (spec M4b-D13). In deterministic mode every guest thread runs guest code on a guest stack and
 // host code on a separate host stack, both in the guest arena.

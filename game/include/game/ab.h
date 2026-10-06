@@ -79,7 +79,7 @@ struct Ab<F> {
         const void* key = reinterpret_cast<const void*>(F);
         if (!ab_due(key)) return F(a...);
         CallFrame frame;
-        (frame.stack_parameter(a), ...);
+        (frame.stack_parameter<A>(a), ...);
         return compare_call<R>(key, frame, [&] { return F(a...); });
     }
 };
@@ -90,7 +90,7 @@ struct Ab<F> {
         const void* key = reinterpret_cast<const void*>(F);
         if (!ab_due(key)) return F(a...);
         CallFrame frame;
-        (frame.stack_parameter(a), ...);
+        (frame.stack_parameter<A>(a), ...);
         return compare_call<R>(key, frame, [&] { return F(a...); });
     }
 };
@@ -101,7 +101,7 @@ struct Ab<F> {
         const void* key = reinterpret_cast<const void*>(F);
         if (!ab_due(key)) return F(a...);
         CallFrame frame;
-        (frame.fastcall_parameter(a), ...);
+        (frame.fastcall_parameter<A>(a), ...);
         return compare_call<R>(key, frame, [&] { return F(a...); });
     }
 };
@@ -114,7 +114,7 @@ struct Ab<M> {
         if (!ab_due(key)) return (self->*M)(a...);
         CallFrame frame;
         frame.in.ecx = as_register(self);
-        (frame.stack_parameter(a), ...);
+        (frame.stack_parameter<A>(a), ...);
         return compare_call<R>(key, frame, [&] { return (self->*M)(a...); });
     }
 };

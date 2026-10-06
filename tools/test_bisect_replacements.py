@@ -60,6 +60,12 @@ class BisectTest(unittest.TestCase):
         self.assertEqual(self.lines[-1], "culprit: f")
         self.assertEqual(self.lines[0], "8 of 8: a, b, c, d, e, f, g, h: diverged")
 
+    def test_a_culprit_that_diverged_alone_needs_no_confirmation_run(self):
+        suspects = ["a", "b", "c", "d", "e", "f", "g", "h"]
+        culprit, calls = self.bisect(suspects, lambda names: "e" in names)
+        self.assertEqual(culprit, "e")
+        self.assertEqual(calls, [suspects, ["a", "b", "c", "d"], ["e", "f"], ["e"]])
+
     def test_an_odd_count_still_ends_on_one(self):
         culprit, calls = self.bisect(["a", "b", "c"], lambda names: "c" in names)
         self.assertEqual(culprit, "c")

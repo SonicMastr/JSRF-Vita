@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <set>
 #include <string>
 
 #include "game/replacements.h"
@@ -18,6 +19,10 @@ struct Object {
     int __thiscall method(int) { return 0; }
 };
 int __fastcall fast(int, int, int) { return 0; }
+bool __cdecl returns_bool() { return false; }
+int16_t __stdcall returns_short(int*) { return 0; }
+long double __cdecl returns_long_double() { return 0; }
+void __cdecl takes_reference(const uint64_t&) {}
 
 }  // namespace
 
@@ -29,6 +34,8 @@ TEST_CASE("a row takes its convention, return kind and argument dwords from the 
     CHECK(a.convention == game::Convention::Cdecl);
     CHECK(a.returns == game::Returns::Eax);
     CHECK(a.arg_dwords == 2);
+    CHECK(a.result_bytes == 4);
+    CHECK_FALSE(a.takes_pointers);
     CHECK_FALSE(a.planted);
     const game::Replacement b = JSRF_REPLACE(0x2000, takes_one_returns_nothing, "C20400");
     CHECK(b.convention == game::Convention::Stdcall);
@@ -46,6 +53,18 @@ TEST_CASE("a row takes its convention, return kind and argument dwords from the 
     const game::Replacement g = JSRF_REPLACE_METHOD(0x7000, Object, method, "55");
     CHECK(g.convention == game::Convention::Thiscall);
     CHECK(g.arg_dwords == 2);   // this (ECX) and one stack dword
+    CHECK(std::string(g.name) == "Object::method");
+    CHECK(g.takes_pointers);    // this
+    // A sub-dword result is compared by its own bytes only (A/B, spec M7-D5).
+    CHECK(JSRF_REPLACE(0x9000, returns_bool, "B0").result_bytes == 1);
+    const game::Replacement s = JSRF_REPLACE(0xA000, returns_short, "33");
+    CHECK(s.result_bytes == 2);
+    CHECK(s.takes_pointers);
+    CHECK(JSRF_REPLACE(0xB000, returns_long_double, "D9").returns == game::Returns::Double);   // 8 bytes, in ST0
+    const game::Replacement r = JSRF_REPLACE(0xC000, takes_reference, "C3");
+    CHECK(r.arg_dwords == 1);   // a reference is passed as a pointer
+    CHECK(r.takes_pointers);
+    CHECK(JSRF_REPLACE(0xD000, takes_one_returns_nothing, "C20400").result_bytes == 0);
     CHECK(JSRF_REPLACE_PLANTED(0x8000, takes_two, "5589E58B45").planted);
 }
 
@@ -58,6 +77,13 @@ TEST_CASE("the game's table: the RNG, and the planted bad rng_next_unit that is 
     }
     CHECK(real == 3);
     CHECK(planted == 1);
+    // Names identify rows in --replacements files and A/B; functions key A/B's rows (host/patch/ab_harness.cpp).
+    std::set<std::string> names;
+    std::set<const void*> functions;
+    for (const game::Replacement& r : game::replacements()) {
+        CHECK_MESSAGE(names.insert(r.name).second, r.name, " is not unique");
+        CHECK_MESSAGE(functions.insert(r.function).second, r.name, "'s function is another row's too");
+    }
     const game::Replacement* next = game::find_replacement("rng_next15");
     REQUIRE(next);
     CHECK(next->address == 0x0014C2B0u);

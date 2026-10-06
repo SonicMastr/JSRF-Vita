@@ -69,7 +69,8 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/s
 
 if(JSRF_BUILD_HOST)
   # The decompiled game functions (spec M7): x86 only, like the game library. rng.h is a private header.
-  target_sources(jsrf_tests PRIVATE game/test_rng.cpp game/test_replacements.cpp game/test_orig.cpp)
+  target_sources(jsrf_tests PRIVATE game/test_rng.cpp game/test_replacements.cpp game/test_orig.cpp
+    game/test_ab.cpp)
   target_link_libraries(jsrf_tests PRIVATE game)
   target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
@@ -151,12 +152,13 @@ if(JSRF_BUILD_HOST)
   # (125 s with slack) and one deterministic unpaced boot (275 s).
   add_test(NAME integration_audio COMMAND jsrf_integration_tests --test-case=audio:*)
   set_tests_properties(integration_audio PROPERTIES TIMEOUT 400 RESOURCE_LOCK jsrf_boot)
-  # Spec M7 §1 criterion 5: the planted bad replacement under A/B and bisection (integration/test_diff.cpp). TIMEOUT: a
-  # warm-up boot (125 s with slack), three deterministic unpaced boots (pristine, real, A/B; 275 s each) and the
-  # bisection's four runs of 60 virtual seconds, each held to the same 275 s bound: 125 + 3 * 275 + 4 * 275 = 2050,
-  # rounded up to 2100. The real total is about 8 minutes.
+  # Spec M7 §1 criteria 2 and 5: the real replacements and the planted bad one under A/B and bisection
+  # (integration/test_diff.cpp). TIMEOUT: a warm-up boot (125 s with slack), four deterministic unpaced boots
+  # (pristine, real, the real A/B, the planted A/B; each held to kDeterministicBootSeconds, 275 s with run()'s extra
+  # wait) and the bisection's four runs of 60 virtual seconds, which the tool does not time out itself; at most 275 s
+  # each is assumed: 125 + 4 * 275 + 4 * 275 = 2325, rounded up to 2400. The real total is about 10 minutes.
   add_test(NAME integration_diff COMMAND jsrf_integration_tests --test-case=diff:*)
-  set_tests_properties(integration_diff PROPERTIES TIMEOUT 2100 RESOURCE_LOCK jsrf_boot)
+  set_tests_properties(integration_diff PROPERTIES TIMEOUT 2400 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

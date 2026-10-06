@@ -1,12 +1,14 @@
-// Spec M7 §1 criterion 5 (integration_diff): the planted bad replacement, planted_rng_next_unit (multiplier 0x56), is
-// caught twice. A/B mode stops the run that enables it with exit code 5, and tools/bisect_replacements.py, given a
-// pristine run's hash log, names it among the real replacements. A run with only the real replacements matches the
-// pristine run's hash log to frame 4000 and beyond. Every run is deterministic and unpaced, from its own copy of the
-// warm snapshot (deterministic_run.h). Needs JSRF_XBE.
+// Spec M7 §1 criteria 2 and 5 (integration_diff): the planted bad replacement, planted_rng_next_unit (multiplier
+// 0x56), is caught twice. A/B mode stops the run that enables it with exit code 5, and tools/bisect_replacements.py,
+// given a pristine run's hash log, names it among the real replacements. The real replacements pass both checks: a run
+// with them matches the pristine run's hash log past frame 4000, and an A/B run that compares every call of the RNG
+// runs to its end. Every run is deterministic and unpaced, from its own copy of the warm snapshot
+// (deterministic_run.h). Needs JSRF_XBE.
 #include <doctest/doctest.h>
 #include <windows.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -28,6 +30,17 @@ constexpr size_t kCompareFrames = 4000;
 // The bisection's runs: the planted replacement diverges at frame 2161 (about 36 virtual seconds in; found while
 // writing M7 Task 1), so 60 virtual seconds is enough, and halves the time of each matching run.
 constexpr unsigned kBisectVirtualSeconds = 60;
+// The A/B run of the real replacements compares every call, which makes it several times slower than a plain run.
+constexpr unsigned kAbVirtualSeconds = 60;
+
+// The count after `name ` in the A/B summary line ("A/B: <n> comparisons (rng_seed 2, ...)"), or -1.
+long comparisons_of(const std::string& log, const std::string& name) {
+    const size_t line = log.find("A/B: ");
+    if (line == std::string::npos) return -1;
+    const size_t at = log.find(name + " ", log.find('(', line));
+    if (at == std::string::npos) return -1;
+    return std::strtol(log.c_str() + at + name.size() + 1, nullptr, 10);
+}
 
 fs::path write_file(const std::string& name, const std::string& text) {
     const fs::path file = unique_temp_path(name).replace_extension(".txt");
@@ -81,13 +94,31 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
                   reference->frames.size());
     ok = ok && reference->frames.size() >= kCompareFrames;
 
-    // The real replacements (the default set), compared frame by frame with the pristine run: no difference.
+    // The real replacements (the default set), compared frame by frame with the pristine run: no difference, past
+    // frame 4000 (its own hash log counts the frames it compared).
     const DeterministicRun real =
-        deterministic_run(xbe, "jsrf_diff_real", script + L" --hash-compare " + quote_path(pristine.hashes),
-                          /*paced=*/false, /*hash_log=*/false);
+        deterministic_run(xbe, "jsrf_diff_real", script + L" --hash-compare " + quote_path(pristine.hashes));
     ok = check_run(real, kModeLine, true) && ok;
     CHECK(real.log_text.find("game: 3 functions replaced: rng_seed, rng_next15, rng_next_unit") != std::string::npos);
     CHECK(real.log_text.find("lockstep: diverged") == std::string::npos);
+    const std::optional<host::lockstep::HashLog> real_log = host::lockstep::parse_hash_log(read_all(real.hashes), err);
+    REQUIRE_MESSAGE(real_log, real.hashes.string(), ": ", err);
+    CHECK_MESSAGE(real_log->frames.size() >= kCompareFrames, "the real run ends at frame ", real_log->frames.size());
+    ok = ok && real_log->frames.size() >= kCompareFrames;
+
+    // Criterion 2: A/B of every call of the real RNG runs to its end, and compared the functions the run calls.
+    // rng_next15 is never called in this run (spec criterion 5), so it shows 0.
+    const DeterministicRun ab_real = deterministic_run(
+        xbe, "jsrf_diff_ab_real", script + L" --ab rng_seed,rng_next15,rng_next_unit --ab-every 1",
+        /*paced=*/false, /*hash_log=*/false, kAbVirtualSeconds);
+    ok = check_run(ab_real, kModeLine, false) && ok;
+    const long seeds = comparisons_of(ab_real.log_text, "rng_seed");
+    const long units = comparisons_of(ab_real.log_text, "rng_next_unit");
+    MESSAGE("A/B of the real RNG: rng_seed ", seeds, ", rng_next15 ", comparisons_of(ab_real.log_text, "rng_next15"),
+            ", rng_next_unit ", units, " comparisons");
+    CHECK(seeds > 0);
+    CHECK(units > 0);
+    ok = ok && seeds > 0 && units > 0;
 
     // A/B on the planted replacement in place of the real rng_next_unit: exit code 5 at its first compared call (the
     // 64th, --ab-every's default), naming it.
@@ -111,7 +142,7 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
 
     // A passing run leaves nothing behind; a failing one keeps its logs and names them.
     std::error_code ec;
-    for (const DeterministicRun* r : {&pristine, &real, &ab}) {
+    for (const DeterministicRun* r : {&pristine, &real, &ab_real, &ab}) {
         if (ok) {
             fs::remove(r->log, ec);
             fs::remove(r->hashes, ec);

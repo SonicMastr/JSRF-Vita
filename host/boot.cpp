@@ -415,6 +415,11 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         // A difference ends the run with exit code 5 (spec M7 criterion 3); the line names the function, the call
         // and the first differing register or address.
         ab.stop = [](const std::string& line) { runtime::end_process(5, line.c_str()); };
+        // Spec M7-D4: other guest code runs during an original only if the run token changes hands or the virtual
+        // clock moves (which runs due DPCs). Both counts only grow, so their sum changes exactly when either does.
+        ab.kernel_activity = [] {
+            return xkrnl::token_handoffs().value_or(0) + xkrnl::virtual_clock_now_ns().value_or(0);
+        };
         if (!patch::start_ab(std::move(ab), err)) return fail(err);
         std::string compared_names;
         for (const game::Replacement* r : compared)

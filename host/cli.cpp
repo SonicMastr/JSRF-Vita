@@ -129,15 +129,16 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
             continue;
         }
         if (a == "--ab-every") {
-            constexpr const char* kAbEveryError = "--ab-every needs a whole number from 1";
+            constexpr const char* kAbEveryError = "--ab-every needs a whole number from 1 to 4294967295";
             if (i + 1 >= argc) {
                 err = kAbEveryError;
                 return std::nullopt;
             }
             const std::string value = argv[++i];
             char* end = nullptr;
-            const unsigned long every = std::strtoul(value.c_str(), &end, 10);
-            if (value.empty() || value[0] == '-' || *end != '\0' || every < 1) {
+            const unsigned long long every = std::strtoull(value.c_str(), &end, 10);
+            if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos || *end != '\0' ||
+                every < 1 || every > 0xFFFFFFFFull) {
                 err = kAbEveryError;
                 return std::nullopt;
             }

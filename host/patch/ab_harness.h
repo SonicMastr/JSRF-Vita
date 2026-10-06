@@ -28,16 +28,22 @@ struct AbConfig {
     loader::VaSpan code;                         // where the rows' originals are
     std::vector<AbRegion> regions;
     std::function<void(const std::string&)> stop;   // ends the run (exit code 5 in jsrf.exe); tests record the line
+    // A count that changes whenever another guest thread or a DPC may have run: in jsrf.exe the run token's hand-offs
+    // plus the virtual clock (spec M7-D4). A comparison whose original changed it stops the run. Empty: not checked.
+    std::function<uint64_t()> kernel_activity;
 };
 
 // Starts A/B for config.rows: reads each row's JMP from `code` (so call it after the rows are patched) and installs
-// the game library's services. False with `err` when a row's site is outside `code`.
+// the game library's services. False with `err` when a row's site is outside `code`, when two rows share a function,
+// or when a row takes a pointer or reference parameter or is a method: writes through those are neither compared nor
+// undone, so they would happen twice (spec M7-D5).
 bool start_ab(AbConfig config, std::string& err);
 // Stops A/B (tests).
 void stop_ab();
 // How many comparisons have been made so far.
 uint64_t ab_comparisons();
-// The line jsrf.exe logs as it ends ("A/B: 1234 comparisons"), or "" when A/B is off.
+// The line jsrf.exe logs as it ends, with the count per row ("A/B: 1234 comparisons (rng_seed 2, rng_next_unit
+// 1232)"), or "" when A/B is off.
 std::string ab_summary();
 
 // The default region list for jsrf.exe: game_globals at their own addresses.

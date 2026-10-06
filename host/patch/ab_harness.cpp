@@ -7,6 +7,7 @@
 #include <cstring>
 #include <map>
 
+#include "lockstep/regions.h"
 #include "patch/exec_arena.h"
 #include "patch/game_replacements.h"
 #include "symbols/csv.h"
@@ -15,21 +16,21 @@ namespace host::patch {
 namespace {
 
 constexpr uint32_t kJmpBytes = 5;
-constexpr uint32_t kGameGlobalsBegin = 0x001EB760, kGameGlobalsEnd = 0x0027E074;   // spec M4b-D8
 
 struct Row {
     const game::Replacement* replacement = nullptr;
     uint8_t* site = nullptr;
     uint8_t original[kJmpBytes] = {};   // the original's first bytes (the row's own)
     uint8_t jmp[kJmpBytes] = {};        // the JMP to its A/B entry, as patched
-    uint64_t calls = 0;
+    uint64_t calls = 0;                 // touched only by the guest thread that calls the function
+    std::atomic<uint32_t> comparisons{0};   // read by ab_summary on whichever thread ends the process
 };
 
 struct Harness {
     AbConfig config;
     std::map<const void*, Row> rows;   // by the replacement's function address (game::AbServices' key)
     std::vector<std::vector<uint8_t>> before, after_original;   // per region
-    std::atomic<uint64_t> comparisons{0};   // read by ab_summary on whichever thread ends the process
+    std::atomic<uint64_t> comparisons{0};
     game::AbServices services;
 };
 Harness* g_harness = nullptr;
@@ -60,13 +61,23 @@ bool due(const void* key) {
 xkrnl::GuestRegs run_original(const void* key, const uint32_t* args, uint32_t count, xkrnl::GuestRegs in) {
     Row& row = g_harness->rows.at(key);
     snapshot(g_harness->before);
-    // Spec M7-D4: under the run token no other guest thread runs, so the original can have its bytes back for this
-    // one call. (An original that waits in the kernel gives the token away; such functions cannot be A/B-tested this
-    // way, and none of M7's can wait.)
+    // Spec M7-D4: while the run token stays with this thread no other guest thread runs, so the original can have its
+    // bytes back for this one call. The kernel's activity count tells whether it stayed: an original that waits,
+    // reaches a preemption point or moves the virtual clock (which runs due DPCs, the vblank among them) lets other
+    // code run, and then this comparison means nothing.
+    // Known limit: an exception that guest SEH catches inside the original unwinds past this frame, so the JMP is not
+    // written back and A/B stays off. None of M7's functions can raise.
+    const auto& activity = g_harness->config.kernel_activity;
+    const uint64_t activity_before = activity ? activity() : 0;
     write_site(row.site, row.original);
     const xkrnl::GuestRegs regs =
         xkrnl::call_guest_regs(reinterpret_cast<const void*>(uintptr_t(row.replacement->address)), args, count, in);
     write_site(row.site, row.jmp);
+    if (activity && activity() != activity_before) {
+        g_harness->config.stop(std::string("A/B: ") + row.replacement->name + "'s original let other code run at call " +
+                               std::to_string(row.calls) +
+                               " (the run token or the virtual clock moved), so A/B cannot compare it (spec M7-D4)");
+    }
     snapshot(g_harness->after_original);
     restore(g_harness->before);
     return regs;
@@ -78,30 +89,42 @@ std::string hex32(uint32_t v) {
     return text;
 }
 
+template <typename T>
+uint64_t bits_of(T value) {
+    uint64_t bits = 0;
+    std::memcpy(&bits, &value, sizeof value);
+    return bits;
+}
+
 // The first difference between the original's result and the replacement's, as the caller sees it (spec M7-D5), or
-// "".
+// "". Only the result's own bytes count: an original returning a bool or a short leaves EAX's upper bytes undefined.
 std::string register_difference(const game::Replacement& r, const xkrnl::GuestRegs& o, const xkrnl::GuestRegs& n) {
     char text[160] = "";
     switch (r.returns) {
         case game::Returns::Nothing:
             break;
-        case game::Returns::Eax:
-            if (o.eax != n.eax) std::snprintf(text, sizeof text, "EAX: original %s, replacement %s", hex32(o.eax).c_str(),
-                                              hex32(n.eax).c_str());
+        case game::Returns::Eax: {
+            const uint32_t mask = r.result_bytes >= 4 ? 0xFFFFFFFFu : (1u << (8 * r.result_bytes)) - 1;
+            if ((o.eax & mask) != (n.eax & mask))
+                std::snprintf(text, sizeof text, "EAX: original %s, replacement %s", hex32(o.eax & mask).c_str(),
+                              hex32(n.eax & mask).c_str());
             break;
+        }
         case game::Returns::EaxEdx:
             if (o.eax != n.eax || o.edx != n.edx)
                 std::snprintf(text, sizeof text, "EDX:EAX: original %s:%s, replacement %s:%s", hex32(o.edx).c_str(),
                               hex32(o.eax).c_str(), hex32(n.edx).c_str(), hex32(n.eax).c_str());
             break;
         case game::Returns::Float:
-            // ST0 holds the x87's extended value; the caller stores a float.
-            if (float(o.st0) != float(n.st0))
+            // ST0 holds the x87's extended value; the caller stores a float (checked per function: rng.cpp). Bits are
+            // compared, so two equal NaNs match.
+            if (bits_of(float(o.st0)) != bits_of(float(n.st0)))
                 std::snprintf(text, sizeof text, "ST0: original %.9g, replacement %.9g", double(float(o.st0)),
                               double(float(n.st0)));
             break;
         case game::Returns::Double:
-            if (o.st0 != n.st0) std::snprintf(text, sizeof text, "ST0: original %.17g, replacement %.17g", o.st0, n.st0);
+            if (bits_of(o.st0) != bits_of(n.st0))
+                std::snprintf(text, sizeof text, "ST0: original %.17g, replacement %.17g", o.st0, n.st0);
             break;
     }
     return text;
@@ -111,6 +134,7 @@ std::string memory_difference() {
     for (size_t i = 0; i < g_harness->config.regions.size(); ++i) {
         const AbRegion& r = g_harness->config.regions[i];
         const std::vector<uint8_t>& want = g_harness->after_original[i];
+        if (std::memcmp(r.host, want.data(), r.size) == 0) continue;   // the usual case, and much faster than a scan
         for (uint32_t off = 0; off < r.size; ++off) {
             if (r.host[off] == want[off]) continue;
             const uint32_t dword = off & ~3u;
@@ -125,12 +149,25 @@ std::string memory_difference() {
 
 void compare(const void* key, const xkrnl::GuestRegs& original, const xkrnl::GuestRegs& replacement) {
     Row& row = g_harness->rows.at(key);
+    ++row.comparisons;
     ++g_harness->comparisons;
     std::string what = register_difference(*row.replacement, original, replacement);
     if (what.empty()) what = memory_difference();
     if (what.empty()) return;
     g_harness->config.stop(std::string("A/B: ") + row.replacement->name + " differs from the original at call " +
                            std::to_string(row.calls) + ": " + what);
+}
+
+// Why `r` cannot be compared, or "".
+std::string refusal(const game::Replacement& r, const Harness& h) {
+    const std::string name = std::string("A/B: ") + r.name;
+    // Spec M7-D5: only the regions are snapshotted and compared, so a write through a pointer would be applied twice
+    // (by the original, then by the replacement) and never compared.
+    if (r.takes_pointers) return name + " takes a pointer or `this`, and its writes through it are not compared (spec M7-D5)";
+    if (h.rows.count(r.function)) return name + " shares its function with another row";
+    if (!h.config.code.ptr(r.address, kJmpBytes)) return name + " at " + symbols::hex8(r.address) + " is outside the image";
+    if (parse_hex(r.bytes).size() < kJmpBytes) return name + "'s bytes do not cover the JMP";
+    return "";
 }
 
 }  // namespace
@@ -141,24 +178,17 @@ bool start_ab(AbConfig config, std::string& err) {
     h->config = std::move(config);
     if (h->config.every == 0) h->config.every = 1;
     for (const game::Replacement* r : h->config.rows) {
-        Row row;
+        err = refusal(*r, *h);
+        if (!err.empty()) {
+            delete h;
+            return false;
+        }
+        Row& row = h->rows[r->function];
         row.replacement = r;
         row.site = h->config.code.ptr(r->address, kJmpBytes);
-        if (!row.site) {
-            err = std::string("A/B: ") + r->name + " at " + symbols::hex8(r->address) + " is outside the image";
-            delete h;
-            return false;
-        }
         // The row's bytes are the original's first ones (checked when the row was patched).
-        const std::vector<uint8_t> original = parse_hex(r->bytes);
-        if (original.size() < kJmpBytes) {
-            err = std::string("A/B: ") + r->name + "'s bytes do not cover the JMP";
-            delete h;
-            return false;
-        }
-        std::memcpy(row.original, original.data(), kJmpBytes);
+        std::memcpy(row.original, parse_hex(r->bytes).data(), kJmpBytes);
         std::memcpy(row.jmp, row.site, kJmpBytes);
-        h->rows[r->function] = row;
     }
     h->services = game::AbServices{&due, &run_original, &compare};
     g_harness = h;
@@ -178,10 +208,17 @@ uint64_t ab_comparisons() {
 
 std::string ab_summary() {
     if (!g_harness) return "";
-    return "A/B: " + std::to_string(g_harness->comparisons.load()) + " comparisons";
+    std::string rows;
+    for (const game::Replacement* r : g_harness->config.rows) {
+        rows += std::string(rows.empty() ? "" : ", ") + r->name + " " +
+                std::to_string(g_harness->rows.at(r->function).comparisons.load());
+    }
+    return "A/B: " + std::to_string(g_harness->comparisons.load()) + " comparisons (" + rows + ")";
 }
 
 std::vector<AbRegion> game_global_regions() {
+    using lockstep::kGameGlobalsBegin;
+    using lockstep::kGameGlobalsEnd;
     return {AbRegion{kGameGlobalsBegin, reinterpret_cast<uint8_t*>(uintptr_t(kGameGlobalsBegin)),
                      kGameGlobalsEnd - kGameGlobalsBegin}};
 }

@@ -294,7 +294,7 @@ std::optional<uint64_t> Kernel::virtual_time_ns() const {
 std::optional<LockstepProgress> Kernel::lockstep_progress() const {
     if (!state_->token) return std::nullopt;
     const detail::TokenProgress p = state_->token->progress();
-    return LockstepProgress{p.progress, p.has_holder, p.pacing, p.holder_id, p.holder_host_thread};
+    return LockstepProgress{p.progress, p.handoffs, p.has_holder, p.pacing, p.holder_id, p.holder_host_thread};
 }
 
 std::optional<uint64_t> read_virtual_clock_ns() {
@@ -307,6 +307,12 @@ std::optional<uint64_t> virtual_clock_now_ns() {
     detail::KernelState* k = detail::state_or_null();
     if (!k || !k->clock) return std::nullopt;
     return k->clock->now_ns();
+}
+
+std::optional<uint64_t> token_handoffs() {
+    detail::KernelState* k = detail::state_or_null();
+    if (!k || !k->token) return std::nullopt;
+    return k->token->progress().handoffs;
 }
 
 void* Kernel::data_export(uint32_t ordinal) {

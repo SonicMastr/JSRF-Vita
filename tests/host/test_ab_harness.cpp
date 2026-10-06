@@ -19,6 +19,7 @@ using namespace host;
 namespace {
 
 uint32_t g_globals[4] = {};   // the compared memory, reported at guest address 0x1000
+uint64_t g_activity = 0;      // the stand-in kernel activity count
 
 uint32_t __cdecl original_step(uint32_t k) {
     g_globals[0] += k;
@@ -43,34 +44,68 @@ float __cdecl original_unit() {
 float __cdecl wrong_unit() {
     return 0.25f;
 }
-
 int __fastcall original_fast(int a, int b, int c) {
     return a * 100 + b * 10 + c;
 }
 int __fastcall wrong_fast(int a, int b, int c) {
     return a * 100 + b * 10 + c + 1;
 }
+bool __cdecl returns_true() {
+    return true;
+}
+bool __cdecl returns_false() {
+    return false;
+}
+uint32_t __cdecl original_waits(uint32_t k) {
+    ++g_activity;   // as if the original had reached a preemption point
+    return k;
+}
+uint32_t __cdecl same_as_waits(uint32_t k) {
+    return k;
+}
+void __cdecl takes_pointer(uint32_t* p) {
+    *p = 1;
+}
 struct Adder {
     int base;
-    int __thiscall original_add(int n) { return base + n; }
-    int __thiscall wrong_add(int n) { return base + n + 1; }
+    int __thiscall add(int n) { return base + n; }
 };
 
-// A site in executable memory whose first bytes are a JMP to `original`: the "original function" a row replaces.
+// A site in executable memory: the "original function" a row replaces.
 struct Site {
     uint8_t* code = nullptr;
-    std::string bytes;
-    explicit Site(const void* original) {
+    std::string bytes;   // the row's bytes: the site's first ones
+    Site() {
         code = static_cast<uint8_t*>(xplat_vm_reserve(nullptr, 0x1000, 1));
         xplat_vm_commit(code, 0x1000, XPLAT_VM_READ | XPLAT_VM_WRITE | XPLAT_VM_EXEC);
+    }
+    // A JMP to a host function.
+    explicit Site(const void* original) : Site() {
         const auto jmp = patch::encode_rel32(patch::kOpJmpRel32, uintptr_t(code), uintptr_t(original));
         std::memcpy(code, jmp.data(), jmp.size());
         bytes = patch::hex_bytes(code, jmp.size());
+    }
+    // Machine code of its own.
+    explicit Site(const std::vector<uint8_t>& machine_code) : Site() {
+        std::memcpy(code, machine_code.data(), machine_code.size());
+        bytes = patch::hex_bytes(code, machine_code.size());
     }
     ~Site() { xplat_vm_release(code); }
     uint32_t address() const { return uint32_t(uintptr_t(code)); }
     loader::VaSpan span() const { return loader::VaSpan{code, address(), 0x1000}; }
 };
+
+patch::AbConfig config_for(const std::vector<const game::Replacement*>& rows, const Site& site, uint32_t every,
+                           std::vector<std::string>& stops) {
+    patch::AbConfig config;
+    config.rows = rows;
+    config.every = every;
+    config.code = site.span();
+    config.regions = {patch::AbRegion{0x1000, reinterpret_cast<uint8_t*>(g_globals), uint32_t(sizeof g_globals)}};
+    config.stop = [&stops](const std::string& line) { stops.push_back(line); };
+    config.kernel_activity = [] { return g_activity; };
+    return config;
+}
 
 // Patches `row` at `site` under A/B and starts the harness, recording what it would stop the run with.
 struct AbRun {
@@ -80,13 +115,7 @@ struct AbRun {
         const std::vector<const game::Replacement*> rows{&row};
         REQUIRE_MESSAGE(patch::apply_game_replacements(rows, rows, site.span(), [](uint32_t t) { return t; }, err),
                         err);
-        patch::AbConfig config;
-        config.rows = rows;
-        config.every = every;
-        config.code = site.span();
-        config.regions = {patch::AbRegion{0x1000, reinterpret_cast<uint8_t*>(g_globals), uint32_t(sizeof g_globals)}};
-        config.stop = [this](const std::string& line) { stops.push_back(line); };
-        REQUIRE_MESSAGE(patch::start_ab(config, err), err);
+        REQUIRE_MESSAGE(patch::start_ab(config_for(rows, site, every, stops), err), err);
     }
     ~AbRun() { patch::stop_ab(); }
 };
@@ -105,7 +134,7 @@ TEST_CASE("A/B: a replacement that does what the original does passes, and its e
     CHECK(g_globals[0] == 3u);   // the original's run was undone; only the replacement's stays
     CHECK(run.stops.empty());
     CHECK(patch::ab_comparisons() == 2);
-    CHECK(patch::ab_summary() == "A/B: 2 comparisons");
+    CHECK(patch::ab_summary() == "A/B: 2 comparisons (good_step 2)");
     CHECK(site.code[0] == patch::kOpJmpRel32);   // the JMP to the A/B entry is back after each original call
 }
 
@@ -143,6 +172,26 @@ TEST_CASE("A/B: a float result is compared as the float the caller stores (ST0)"
     CHECK(run.stops[0] == "A/B: wrong_unit differs from the original at call 1: ST0: original 0.5, replacement 0.25");
 }
 
+TEST_CASE("A/B: a bool result is compared by its own byte, whatever the original left in EAX's upper bytes") {
+    KernelFixture f;
+    // mov eax, 0x12345601; ret: what MSVC's `mov al, 1` can leave behind in a bool function.
+    const std::vector<uint8_t> true_with_garbage = {0xB8, 0x01, 0x56, 0x34, 0x12, 0xC3};
+    Site site(true_with_garbage);
+    const game::Replacement good = JSRF_REPLACE(site.address(), returns_true, site.bytes.c_str());
+    {
+        AbRun run(good, site, 1);
+        CHECK(reinterpret_cast<bool(__cdecl*)()>(site.code)());
+        CHECK(run.stops.empty());
+    }
+    Site again(true_with_garbage);
+    const game::Replacement bad = JSRF_REPLACE(again.address(), returns_false, again.bytes.c_str());
+    AbRun run(bad, again, 1);
+    reinterpret_cast<bool(__cdecl*)()>(again.code)();
+    REQUIRE(run.stops.size() == 1);
+    CHECK(run.stops[0] == "A/B: returns_false differs from the original at call 1: EAX: original 0x00000001, "
+                          "replacement 0x00000000");
+}
+
 TEST_CASE("A/B: only every nth call is compared") {
     KernelFixture f;
     std::memset(g_globals, 0, sizeof g_globals);
@@ -157,23 +206,43 @@ TEST_CASE("A/B: only every nth call is compared") {
     CHECK(patch::ab_summary().empty());   // A/B off
 }
 
-TEST_CASE("A/B: the original gets a fastcall's ECX and EDX, and a method's `this`") {
+TEST_CASE("A/B: the original gets a fastcall's ECX and EDX") {
     KernelFixture f;
-    Site fast(reinterpret_cast<const void*>(&original_fast));
-    const game::Replacement fast_row = JSRF_REPLACE(fast.address(), wrong_fast, fast.bytes.c_str());
-    {
-        AbRun run(fast_row, fast, 1);
-        CHECK(reinterpret_cast<int(__fastcall*)(int, int, int)>(fast.code)(1, 2, 3) == 124);
-        REQUIRE(run.stops.size() == 1);
-        CHECK(run.stops[0] == "A/B: wrong_fast differs from the original at call 1: EAX: original 0x0000007B, "
-                              "replacement 0x0000007C");
-    }
-    Site method(game::detail::member_address(&Adder::original_add));
-    const game::Replacement method_row = JSRF_REPLACE_METHOD(method.address(), Adder, wrong_add, method.bytes.c_str());
-    AbRun run(method_row, method, 1);
-    Adder adder{5};
-    CHECK(reinterpret_cast<int(__thiscall*)(Adder*, int)>(method.code)(&adder, 2) == 8);
+    Site site(reinterpret_cast<const void*>(&original_fast));
+    const game::Replacement row = JSRF_REPLACE(site.address(), wrong_fast, site.bytes.c_str());
+    AbRun run(row, site, 1);
+    CHECK(reinterpret_cast<int(__fastcall*)(int, int, int)>(site.code)(1, 2, 3) == 124);
     REQUIRE(run.stops.size() == 1);
-    CHECK(run.stops[0] == "A/B: wrong_add differs from the original at call 1: EAX: original 0x00000007, "
-                          "replacement 0x00000008");
+    CHECK(run.stops[0] == "A/B: wrong_fast differs from the original at call 1: EAX: original 0x0000007B, "
+                          "replacement 0x0000007C");
+}
+
+TEST_CASE("A/B: an original that lets other code run cannot be compared, and says so (spec M7-D4)") {
+    KernelFixture f;
+    Site site(reinterpret_cast<const void*>(&original_waits));
+    const game::Replacement row = JSRF_REPLACE(site.address(), same_as_waits, site.bytes.c_str());
+    AbRun run(row, site, 1);
+    reinterpret_cast<uint32_t(__cdecl*)(uint32_t)>(site.code)(4);
+    REQUIRE(run.stops.size() == 1);
+    CHECK(run.stops[0] == "A/B: same_as_waits's original let other code run at call 1 (the run token or the virtual "
+                          "clock moved), so A/B cannot compare it (spec M7-D4)");
+}
+
+TEST_CASE("A/B refuses a method, a pointer parameter and a function two rows share (spec M7-D5)") {
+    KernelFixture f;
+    Site site(reinterpret_cast<const void*>(&original_step));
+    Site other(reinterpret_cast<const void*>(&original_step));
+    std::vector<std::string> stops;
+    std::string err;
+    const game::Replacement pointer = JSRF_REPLACE(site.address(), takes_pointer, site.bytes.c_str());
+    CHECK_FALSE(patch::start_ab(config_for({&pointer}, site, 1, stops), err));
+    CHECK(err == "A/B: takes_pointer takes a pointer or `this`, and its writes through it are not compared (spec M7-D5)");
+    const game::Replacement method = JSRF_REPLACE_METHOD(site.address(), Adder, add, site.bytes.c_str());
+    CHECK_FALSE(patch::start_ab(config_for({&method}, site, 1, stops), err));
+    CHECK(err == "A/B: Adder::add takes a pointer or `this`, and its writes through it are not compared (spec M7-D5)");
+    const game::Replacement first = JSRF_REPLACE(site.address(), good_step, site.bytes.c_str());
+    const game::Replacement second = JSRF_REPLACE(other.address(), good_step, other.bytes.c_str());
+    CHECK_FALSE(patch::start_ab(config_for({&first, &second}, site, 1, stops), err));
+    CHECK(err == "A/B: good_step shares its function with another row");
+    CHECK(patch::ab_summary().empty());   // nothing was started
 }

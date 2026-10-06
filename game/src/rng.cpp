@@ -31,7 +31,9 @@ float __cdecl rng_next_unit() {
     global<uint32_t>(kLastUnit) = low;
     // The original loads the value with FILD and multiplies by the float in extended precision; the product of a
     // 16-bit integer and a float is exact in 40 bits, so rounding it to float once here gives the value its callers
-    // store.
+    // store. Its only two callers (0x000156D1 and 0x000157E8 in FUN_00015520) multiply ST0 by 16384.0 (0x001C455C)
+    // or 32768.0 (0x001C4554) and store a float with FSTP; scaling by a power of two commutes with rounding, so they
+    // store the same value either way.
     return float(int32_t(low)) * global<float>(kUnitScale);
 }
 

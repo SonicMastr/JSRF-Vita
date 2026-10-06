@@ -100,14 +100,17 @@ bool apply_game_replacements(const std::vector<const game::Replacement*>& chosen
     for (const game::Replacement* r : chosen) {
         const std::vector<uint8_t> expected = parse_hex(r->bytes);
         uint8_t* p = mem.ptr(r->address, uint32_t(expected.size()));
+        const std::string row = std::string("game replacement ") + r->name + " at " + symbols::hex8(r->address);
+        if (expected.empty()) {
+            err = row + ": its bytes \"" + r->bytes + "\" are not an even number of hex digits";
+            return false;
+        }
         if (expected.size() < 5 || !p) {
-            err = std::string("game replacement ") + r->name + " at " + symbols::hex8(r->address) +
-                  " cannot be patched (it needs at least 5 known bytes inside the image)";
+            err = row + " cannot be patched (it needs at least 5 known bytes inside the image)";
             return false;
         }
         if (std::memcmp(p, expected.data(), expected.size()) != 0) {
-            err = std::string("game replacement ") + r->name + " at " + symbols::hex8(r->address) + ": expected " +
-                  r->bytes + ", found " + hex_bytes(p, expected.size());
+            err = row + ": expected " + r->bytes + ", found " + hex_bytes(p, expected.size());
             return false;
         }
         bool compared = false;

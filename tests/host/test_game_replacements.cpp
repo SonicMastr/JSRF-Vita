@@ -85,6 +85,16 @@ TEST_CASE("apply_game_replacements checks each original's bytes, then writes a J
     CHECK_FALSE(patch::apply_game_replacements(patch::default_replacements(t), {}, code.span(), route, err));
     CHECK(err == "game replacement replacement_a at 0x00001000: expected 558BEC83EC, found " +
                      patch::hex_bytes(code.bytes.data(), 5));
+    // Bytes that are not hex are named as such.
+    Code fresh;
+    const game::Replacement odd = JSRF_REPLACE(0x1000, replacement_a, "558BEC83E");
+    CHECK_FALSE(patch::apply_game_replacements({&odd}, {}, fresh.span(), route, err));
+    CHECK(err == "game replacement replacement_a at 0x00001000: its bytes \"558BEC83E\" are not an even number of hex "
+                 "digits");
+    const game::Replacement short_row = JSRF_REPLACE(0x1000, replacement_a, "558B");
+    CHECK_FALSE(patch::apply_game_replacements({&short_row}, {}, fresh.span(), route, err));
+    CHECK(err == "game replacement replacement_a at 0x00001000 cannot be patched (it needs at least 5 known bytes "
+                 "inside the image)");
 }
 
 TEST_CASE("apply_game_replacements sends the JMP where `route` says (the deterministic stub, spec M4b-D13)") {

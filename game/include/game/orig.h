@@ -30,33 +30,37 @@ R call_original(uint32_t address, CallFrame& frame) {
 
 template <typename F>
 struct Orig;
+// Every specialisation below static_asserts that its parameters fit a CallFrame.
 
 template <typename R, typename... A>
 struct Orig<R(__cdecl*)(A...)> {
+    static_assert(detail::fits_call_frame<A...>(), "more parameter dwords than a CallFrame holds");
     uint32_t address;
     R operator()(A... a) const {
         detail::CallFrame frame;
-        (frame.stack_parameter(a), ...);
+        (frame.stack_parameter<A>(a), ...);
         return detail::call_original<R>(address, frame);
     }
 };
 
 template <typename R, typename... A>
 struct Orig<R(__stdcall*)(A...)> {
+    static_assert(detail::fits_call_frame<A...>(), "more parameter dwords than a CallFrame holds");
     uint32_t address;
     R operator()(A... a) const {
         detail::CallFrame frame;
-        (frame.stack_parameter(a), ...);
+        (frame.stack_parameter<A>(a), ...);
         return detail::call_original<R>(address, frame);
     }
 };
 
 template <typename R, typename... A>
 struct Orig<R(__fastcall*)(A...)> {
+    static_assert(detail::fits_call_frame<A...>(), "more parameter dwords than a CallFrame holds");
     uint32_t address;
     R operator()(A... a) const {
         detail::CallFrame frame;
-        (frame.fastcall_parameter(a), ...);
+        (frame.fastcall_parameter<A>(a), ...);
         return detail::call_original<R>(address, frame);
     }
 };
@@ -65,11 +69,12 @@ struct Orig<R(__fastcall*)(A...)> {
 // has no pointer to a member function at an address) goes in ECX, the rest on the stack.
 template <typename R, typename C, typename... A>
 struct Orig<R(__thiscall*)(C*, A...)> {
+    static_assert(detail::fits_call_frame<A...>(), "more parameter dwords than a CallFrame holds");
     uint32_t address;
     R operator()(C* self, A... a) const {
         detail::CallFrame frame;
         frame.in.ecx = detail::as_register(self);
-        (frame.stack_parameter(a), ...);
+        (frame.stack_parameter<A>(a), ...);
         return detail::call_original<R>(address, frame);
     }
 };

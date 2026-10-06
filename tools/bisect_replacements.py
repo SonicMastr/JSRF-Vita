@@ -15,8 +15,9 @@ own copy of that userdata folder (`--userdata <copy>`), as the lockstep tests do
 frame whose hash differs and with 0 when none does; any other exit code stops the bisection.
 
 The first run enables every suspect: it must diverge. Then each run halves the suspects: a half that diverges holds the
-culprit, and when it does not, the other half does. The last suspect left is run alone to confirm it diverges by itself,
-so a divergence that needs two replacements together is reported, not blamed on one of them. That is log2(n) + 2 runs.
+culprit, and when it does not, the other half does. The last suspect left must have diverged alone: unless its own run
+already showed that, it is run alone once more, so a divergence that needs two replacements together is reported, not
+blamed on one of them. That is at most log2(n) + 2 runs.
 
 Prints one line per run and then `culprit: <name>` (exit 0). Prints `no divergence` when all the suspects together
 match the reference, or `no single culprit among: <names>` (exit 1). Exits 2 on a usage error or a run that ends with
@@ -50,7 +51,11 @@ def replacements_text(enabled):
     return "".join(["-*\n"] + [name + "\n" for name in enabled])
 
 
-def bisect(suspects, diverges, report=print):
+def print_now(line):
+    print(line, flush=True)   # before the next run's own output
+
+
+def bisect(suspects, diverges, report=print_now):
     """The culprit's name, or None. `diverges(names)` runs the game with exactly `names` replaced and says whether its
     hashes differ from the reference."""
     def run(names):
@@ -62,10 +67,16 @@ def bisect(suspects, diverges, report=print):
         report("no divergence")
         return None
     remaining = list(suspects)
+    alone_diverged = len(suspects) == 1   # whether `remaining` has been run by itself and diverged
     while len(remaining) > 1:
         half = remaining[:len(remaining) // 2]
-        remaining = half if run(half) else remaining[len(half):]
-    if len(suspects) > 1 and not run(remaining):
+        if run(half):
+            remaining = half
+            alone_diverged = len(half) == 1
+        else:
+            remaining = remaining[len(half):]
+            alone_diverged = False
+    if not alone_diverged and not run(remaining):
         report("no single culprit among: " + ", ".join(suspects))
         return None
     report(f"culprit: {remaining[0]}")

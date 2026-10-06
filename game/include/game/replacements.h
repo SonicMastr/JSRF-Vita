@@ -28,7 +28,9 @@ struct Replacement {
     const void* ab_entry = nullptr;   // the A/B entry with the same signature (game/ab.h): the JMP's target under --ab
     Convention convention = Convention::Cdecl;
     Returns returns = Returns::Nothing;
+    uint32_t result_bytes = 0;     // sizeof the result (0 for void): A/B compares only these bytes of EAX/EDX
     uint32_t arg_dwords = 0;       // argument dwords, counting this (thiscall) and ECX/EDX (fastcall)
+    bool takes_pointers = false;   // a pointer or reference parameter, or `this`: writes A/B would not compare (M7-D5)
     bool planted = false;          // a deliberately wrong replacement for the harness's own test; never on by default
 };
 
@@ -39,19 +41,29 @@ const Replacement* find_replacement(const char* name);
 
 namespace detail {
 
-// How many dwords a parameter of type T takes on the x86 stack (or in ECX/EDX).
+// A parameter through which the function can write memory the A/B snapshot does not cover (spec M7-D5).
 template <typename T>
-constexpr uint32_t dwords() {
-    return uint32_t((sizeof(T) + 3) / 4);
+constexpr bool is_pointer_like() {
+    return std::is_pointer_v<std::remove_reference_t<T>> || std::is_reference_v<T>;
+}
+
+// The result kinds the harness supports: MSVC x86 returns these in EAX, EDX:EAX or ST0. A class result goes through a
+// hidden pointer, which neither the A/B entries nor game::orig model.
+template <typename R>
+constexpr Returns returns_of() {
+    static_assert(std::is_void_v<R> || std::is_arithmetic_v<R> || std::is_enum_v<R> || std::is_pointer_v<R>,
+                  "a replacement returns void, a number, an enum or a pointer");
+    if constexpr (std::is_void_v<R>) return Returns::Nothing;
+    else if constexpr (std::is_floating_point_v<R> && sizeof(R) == 4) return Returns::Float;
+    else if constexpr (std::is_floating_point_v<R>) return Returns::Double;   // double and long double: 8 bytes on MSVC
+    else if constexpr (sizeof(R) == 8) return Returns::EaxEdx;
+    else return Returns::Eax;
 }
 
 template <typename R>
-constexpr Returns returns_of() {
-    if constexpr (std::is_void_v<R>) return Returns::Nothing;
-    else if constexpr (std::is_same_v<R, float>) return Returns::Float;
-    else if constexpr (std::is_same_v<R, double>) return Returns::Double;
-    else if constexpr (sizeof(R) == 8) return Returns::EaxEdx;
-    else return Returns::Eax;
+constexpr uint32_t result_bytes() {
+    if constexpr (std::is_void_v<R>) return 0;
+    else return uint32_t(sizeof(R));
 }
 
 // The convention, return kind and argument dwords of a function pointer type.
@@ -61,30 +73,43 @@ template <typename R, typename... A>
 struct Signature<R(__cdecl*)(A...)> {
     static constexpr Convention convention = Convention::Cdecl;
     static constexpr Returns returns = returns_of<R>();
+    static constexpr uint32_t result = result_bytes<R>();
     static constexpr uint32_t arg_dwords = (0 + ... + dwords<A>());
+    static constexpr bool takes_pointers = (false || ... || is_pointer_like<A>());
 };
 template <typename R, typename... A>
 struct Signature<R(__stdcall*)(A...)> {
     static constexpr Convention convention = Convention::Stdcall;
     static constexpr Returns returns = returns_of<R>();
+    static constexpr uint32_t result = result_bytes<R>();
     static constexpr uint32_t arg_dwords = (0 + ... + dwords<A>());
+    static constexpr bool takes_pointers = (false || ... || is_pointer_like<A>());
 };
 template <typename R, typename... A>
 struct Signature<R(__fastcall*)(A...)> {
     static constexpr Convention convention = Convention::Fastcall;
     static constexpr Returns returns = returns_of<R>();
+    static constexpr uint32_t result = result_bytes<R>();
     static constexpr uint32_t arg_dwords = (0 + ... + dwords<A>());
+    static constexpr bool takes_pointers = (false || ... || is_pointer_like<A>());
 };
 template <typename R, typename C, typename... A>
 struct Signature<R (__thiscall C::*)(A...)> {
     static constexpr Convention convention = Convention::Thiscall;
     static constexpr Returns returns = returns_of<R>();
+    static constexpr uint32_t result = result_bytes<R>();
     static constexpr uint32_t arg_dwords = 1 + (0 + ... + dwords<A>());   // this, in ECX
+    static constexpr bool takes_pointers = true;                          // this
 };
+
+// The guest-entry stub copies this many argument dwords to the host stack in deterministic mode (kArgDwords,
+// libs/xkrnl/src/x86/stack_switch.cpp), which bounds a replacement's stack arguments.
+constexpr uint32_t kMaxArgDwords = 32;
 
 template <typename F>
 Replacement make(uint32_t address, const char* name, const char* bytes, const void* function, const void* ab_entry,
                  bool planted) {
+    static_assert(Signature<F>::arg_dwords <= kMaxArgDwords, "more argument dwords than the guest-entry stub copies");
     Replacement r;
     r.address = address;
     r.name = name;
@@ -93,7 +118,9 @@ Replacement make(uint32_t address, const char* name, const char* bytes, const vo
     r.ab_entry = ab_entry;
     r.convention = Signature<F>::convention;
     r.returns = Signature<F>::returns;
+    r.result_bytes = Signature<F>::result;
     r.arg_dwords = Signature<F>::arg_dwords;
+    r.takes_pointers = Signature<F>::takes_pointers;
     r.planted = planted;
     return r;
 }
@@ -106,10 +133,10 @@ Replacement make(uint32_t address, const char* name, const char* bytes, const vo
     ::game::detail::make<decltype(&function)>(                                                \
         address, #function, bytes, reinterpret_cast<const void*>(&function),                  \
         reinterpret_cast<const void*>(&::game::detail::Ab<&function>::entry), false)
-// The same for a member function (__thiscall) of `Class`.
+// The same for a member function (__thiscall) of `Class`, named "Class::method".
 #define JSRF_REPLACE_METHOD(address, Class, method, bytes)                                    \
     ::game::detail::make<decltype(&Class::method)>(                                           \
-        address, #method, bytes, ::game::detail::member_address(&Class::method),              \
+        address, #Class "::" #method, bytes, ::game::detail::member_address(&Class::method),  \
         reinterpret_cast<const void*>(&::game::detail::Ab<&Class::method>::entry), false)
 // A deliberately wrong replacement for the harness's own test (spec M7 §1 criterion 5).
 #define JSRF_REPLACE_PLANTED(address, function, bytes)                                        \

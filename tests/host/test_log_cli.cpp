@@ -402,7 +402,10 @@ TEST_CASE("parse_cli reads --ab and --ab-every, which need --deterministic (spec
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--ab", "rng_seed,,x"}));
     CHECK(err == "--ab needs a comma-separated list of replacement names");
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--ab", "rng_seed", "--ab-every", "0"}));
-    CHECK(err == "--ab-every needs a whole number from 1");
+    CHECK(err == "--ab-every needs a whole number from 1 to 4294967295");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--ab", "rng_seed", "--ab-every", "4294967296"}));
+    CHECK(err == "--ab-every needs a whole number from 1 to 4294967295");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--ab", "rng_seed", "--ab-every", "+8"}));
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--ab-every", "4"}));
     CHECK(err == "--ab-every needs --ab");
 }
