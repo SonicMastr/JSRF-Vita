@@ -154,6 +154,9 @@ uint32_t talk_begin(Loader* self, int32_t id);
 xmem::GuestAddr talk_get(Loader* self, int32_t id, uint32_t part, uint32_t unused);
 // 0x00038B90 (thiscall: id, RET 4): frees the talk event `id` and every block it holds, and unlinks it.
 void talk_release(Loader* self, int32_t id);
+// 0x00038B10 (thiscall: id, RET 4; talk_loaded.cpp): 1 when the talk event `id` is loaded (its loading flag is 0),
+// else 0. An id the list does not hold stops the program: the original reads the null link's event.
+uint32_t talk_is_loaded(Loader* self, int32_t id);
 
 // Type 20 (title.cpp).
 // 0x00038EB0 (thiscall: unused, RET 4): title_state = 0. Returns 1.

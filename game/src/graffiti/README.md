@@ -1,6 +1,6 @@
 # The graffiti spots
 
-The registry of graffiti spots at 0x002314B0 and one method of the task that tracks a spot, decompiled into portable C++ (spec `docs/superpowers/specs/2026-10-06-m12-progress-design.md`, file S1). The functions are at 0x0003E690-0x0003F490.
+The registry of graffiti spots at 0x002314B0, the task that tracks a spot and the task that makes a group of them, decompiled into portable C++ (spec `docs/superpowers/specs/2026-10-06-m12-progress-design.md`, file S1). The functions are at 0x0003E690-0x0003FEA0: round 1 did the registry's lookups and counts, round 2 the spots' life, the queries and the tasks' destructors.
 
 ## What it is
 
@@ -23,12 +23,36 @@ The registry finds a spot by its key through 256 hash buckets, chosen by the key
 | `counts.cpp` | The counts over the spot list (0x0003E760, 0x0003E7A0, 0x0003E830, 0x0003E870, 0x0003E8B0) |
 | `definition.cpp` | Relocating a spot definition's part offsets into addresses (0x0003EE20, cdecl) |
 | `spot_task.cpp` | The spot task's tracking table (0x0003EBC0, a method of the task class with vtable 0x001CA558) |
+| `marks.cpp` | Saving every spot's marks in the progress object (0x0003E930) |
+| `queries.cpp` | Answering the position queries (0x0003E9C0), through `media::point_in_volume` (0x0004A6F0) |
+| `placement.cpp` | Placing a spot by the current matrix (0x0003EA80), and by its key (0x0003F3D0), through `draw::transform_volume` (0x0004A750) and the matrix stack |
+| `spots.cpp` | Making a spot (0x0003EE90) and removing one (0x0003F280) |
+| `spot_group.cpp` | The spot group (vtable 0x001CA510): its destructors (0x0003ED40, 0x0003FE00) and the value it hands its spot tasks (0x0003EDA0, and 0x0003EDF0, cdecl, by the group's task id) |
+| `spot_task_lifecycle.cpp` | The spot task's destructors (0x0003F760, 0x0003FEA0) |
 
 Each registry method is `__thiscall`:
 - the ones that take stack arguments bind with `JSRF_REPLACE_THISCALL`;
 - the others bind with `JSRF_REPLACE_FASTCALL` of `f(Registry*)` (spec M12-D4).
 
-Their rows are in `game/hybrid/src/rows/graffiti.cpp` and their footprints in `game/hybrid/src/footprints_graffiti.cpp`. The unit tests are `tests/game/test_graffiti_*.cpp` and `tests/game_hybrid/test_graffiti_footprints.cpp`.
+Their rows are in `game/hybrid/src/rows/graffiti.cpp` and their footprints in `game/hybrid/src/footprints_graffiti.cpp`. The rows that allocate or free (making and removing a spot, the four destructors) are lockstep-only (spec M11-D3). The unit tests are `tests/game/test_graffiti_*.cpp` (the second round's on `tests/game/graffiti_world_fixture.h`, which adds the progress object, the task manager, the matrix stack and a process heap) and `tests/game_hybrid/test_graffiti_footprints.cpp` and `test_graffiti_round2_footprints.cpp`.
+
+## A spot's block
+
+0x0003EE90 allocates one block for a spot, sized from its definition: 0x1D0 bytes, 0x160 per slot, and twice each part (0xA0 for points, 0x120 for planes, 0x80 for a matrix). In order, the block holds:
+1. the spot (0x118 bytes);
+2. its copy of the definition's header (0xB8; +0xA8 is not copied), the copy's slot definitions (0xA8 each) and the copy's parts;
+3. the spot's slots (0xB8 each) and the spot's parts.
+
+The slots and parts are the definition's moved by the current matrix (`place_spot`): bounds and points through 0x001BAB20, normals and the direction through 0x001BAC00, and the matrix part as the definition's matrix times the current one. The spot's key is the registry's serial times 16, and the marks come from the progress object's stage slots unless the stage or index is -1.
+
+## The tasks
+
+- **The spot task** (vtable 0x001CA558, 400 bytes from 0x0003FE20, constructor 0x0003F4E0) is a `task::Task`. It owns one spot (`spot_key`); its destructor removes the spot (saving its marks) and, when `chain_id` is not negative, clears that chain among task 0xE8's children (`task::clear_chain`).
+- **The spot group** (vtable 0x001CA510, constructor 0x00040330) keeps a table of members, each a kind and a task id: kind 0 is a spot task the group made, kinds 1 and 2 are tasks 0x000BAC30 makes. `set_group_value` writes a value into each kind-0 member's `group_value` (+0x60).
+
+The destructors' MSVC exception frames are not kept (spec M12-D7).
+
+## Details kept exactly
 
 Two details follow the original exactly:
 - A slot's mark is read with `SHR` by `CL = 3 * slot`, which masks the shift to 5 bits. From slot 11 on, the shift therefore wraps, and the code keeps that with `& 31`.
@@ -36,19 +60,13 @@ Two details follow the original exactly:
 
 ## Not decompiled
 
-These functions in the range wait for callees outside S1 that are not decompiled yet. Each waiting function is followed by what it is waiting for:
-- **0x0003E9C0** (the query pass) waits for 0x0004A6F0, which tests a point against six planes.
-- **0x0003EA80** (placing a spot) waits for 0x0004A750, which transforms six planes by the current matrix.
-- **0x0003F3D0** (placing a spot found by its key) waits for 0x0003EA80.
-- **0x0003ED40** (the spot task's destructor) waits for 0x00011000, the root task class's destructor. Its MSVC exception frame does not block it (spec M12-D7).
-- **0x0003EDA0** (setting a value on the objects in a table) waits for 0x000128C0, the main loop's object lookup.
-- **0x0003EDF0** waits for 0x000128C0 and 0x0003EDA0.
+Every function of 0x0003E690-0x0003FEA0 that round 1 left is now decompiled. These functions of the same classes wait for callees that are not decompiled (`tools/decomp_frontier.py --window 0x3E690-0x40540 --blockers`):
 
-The frontier tool puts these in layers 2 and 3, because their callees are in layer 1 of the whole game.
-
-Three functions call the progress object and come in the second round:
-- 0x0003E930 saves every spot's marks;
-- 0x0003EE90 makes a spot;
-- 0x0003F280 removes a spot.
+| Address | What | Waits for |
+|---|---|---|
+| 0x0003F4E0 | The spot task's constructor | 0x00025700 (the media loader's get dispatcher) and 0x0006AAA0 |
+| 0x0003FE20 | Allocates and constructs a spot task | 0x0003F4E0 |
+| 0x0003F9E0, 0x000402C0, 0x00040300 | 0x0003F9E0, and its callers 0x000402C0 (the spot task's slot 3) and 0x00040300 | 0x00042EE0 and two virtual calls |
+| 0x00040330, 0x000404C0 | The spot group's constructor, and its caller | 0x000BAC30 and 0x0003FE20 |
 
 The atexit destructor 0x0018C9B0 lies outside S1.
