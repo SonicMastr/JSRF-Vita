@@ -37,13 +37,15 @@ void __cdecl takes_reference(const uint64_t&) {}
 //   table (3, spec M11 §4);
 // - xapi: XAPILIB's heap (blocks, ranges and GetProcessHeap 7; ranges, commits, coalescing, segments, decommits and
 //   growth 6; the entry points 6; XAPI's wrappers 4) and XAPI's virtual memory (2, spec M11 §4);
-// - crt: the CRT's heap front end (7, spec M11 §4), and _atol with its isspace (2, spec M12-D11).
+// - crt: the CRT's heap front end (7, spec M11 §4), and _atol with its isspace (2, spec M12-D11);
+// - graffiti: the graffiti-spot registry at 0x002314B0 (15) and the spot task's tracking table (1).
 struct AreaCount {
     const char* name;
     size_t rows;
 };
-constexpr AreaCount kAreaRows[] = {{"rng", 4}, {"matrix", 41}, {"math", 60}, {"xapi", 25}, {"crt", 9}};
-constexpr int kRealRows = 3 + 41 + 60 + 25 + 9;
+constexpr AreaCount kAreaRows[] = {{"rng", 4}, {"matrix", 41}, {"math", 60}, {"xapi", 25}, {"crt", 9},
+                                   {"graffiti", 16}};
+constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 16;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {

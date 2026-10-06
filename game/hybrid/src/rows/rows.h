@@ -19,5 +19,6 @@ std::vector<Replacement> matrix();   // rows/matrix.cpp
 std::vector<Replacement> math();     // rows/math.cpp
 std::vector<Replacement> xapi();     // rows/xapi.cpp
 std::vector<Replacement> crt();      // rows/crt.cpp
+std::vector<Replacement> graffiti(); // rows/graffiti.cpp
 
 }  // namespace game::rows
