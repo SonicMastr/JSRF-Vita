@@ -26,6 +26,7 @@ Every frame the game loop (0x000123E0) gives each probe the settings of the firs
 |---|---|
 | `media.h` | The structures (`Loader`, `TalkEvent`, `TalkEntry`, `PartTableHeader`, `Volume`, `Zone`, `Probe`, `ZoneList`), the globals, and every declaration with its address and convention |
 | `talk_event.cpp` | Type 8, talk events: `talk_table_index` 0x00038860 (cdecl), `talk_begin` 0x00038460, `talk_get` 0x00038B50, `talk_release` 0x00038B90 |
+| `talk_loaded.cpp` | Type 8's is_loaded: `talk_is_loaded` 0x00038B10 (found by discovery after round 1, spec M12-D2). An id the list does not hold stops the program (`unreachable`): the original reads the null link's event |
 | `title.cpp` | Type 20, the title: `title_begin` 0x00038EB0, `title_is_loaded` 0x00038ED0, `title_get` 0x00038EE0, `title_parse` 0x00038F10 (the .bin file's sections 0 and 1) |
 | `logo.cpp` | Type 22, the logo: `logo_begin` 0x00039740, `logo_is_loaded` 0x00039760, `logo_get` 0x00039770 |
 | `mark.cpp` | Type 24, the graffiti mark textures: `mark_begin` 0x00038DA0, `mark_is_loaded` 0x00038DC0, `mark_get` 0x00038DD0, `mark_release` 0x00038E90 |
@@ -55,7 +56,7 @@ The rows are in `game/hybrid/src/rows/media.cpp`:
   - `probes_of_zone_list_at_ecx` for `update_probes`;
   - `part_table_at_first_argument` for `relocate_parts`.
 
-The unit tests are `tests/game/test_media_talk.cpp`, `test_media_types.cpp` and `test_media_zones.cpp`, on `tests/game/media_fixture.h`, which provides a process heap over the fake kernel.
+The unit tests are `tests/game/test_media_talk.cpp`, `test_media_talk_loaded.cpp`, `test_media_types.cpp` and `test_media_zones.cpp`, on `tests/game/media_fixture.h`, which provides a process heap over the fake kernel.
 
 ## Not decompiled
 
@@ -63,7 +64,6 @@ The unit tests are `tests/game/test_media_talk.cpp`, `test_media_types.cpp` and 
 |---|---|---|
 | 0x00038530 | Called by the talk load step with the language | Takes EAX as an argument (spec M12-D12) |
 | 0x00038890 | Talk-event load step | Calls the file loader 0x00025DD0 and 0x00025400 (blocked), and 0x00038530 |
-| 0x00038B10 | Type 8's is_loaded | Missing from `functions.csv` and `discovered_functions.csv`: a jump table precedes it, so the discovery's boundary rule misses it. It is closable once the symbols list it |
 | 0x00038DF0 | Mark texture load step | Calls the name formatter 0x00145CCB, 0x00025DD0 and 0x00025400 |
 | 0x00039070, 0x000397E0 | Title and logo .dat parsers | Call 0x0006E1C0, and 0x00039070 makes a virtual call |
 | 0x00039260 | The play-demo parser | Calls 0x0006EB20 |
