@@ -350,4 +350,8 @@ uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count) {
     return detail::call_guest(fn, args, count);
 }
 
+GuestRegs call_guest_regs(const void* fn, const uint32_t* args, uint32_t count, GuestRegs in) {
+    return detail::call_guest_regs(fn, args, count, in);
+}
+
 }  // namespace xkrnl

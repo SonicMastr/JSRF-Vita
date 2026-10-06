@@ -11,6 +11,8 @@
 #include <type_traits>
 #include <vector>
 
+#include "game/ab.h"
+
 namespace game {
 
 enum class Convention { Cdecl, Stdcall, Thiscall, Fastcall };
@@ -23,6 +25,7 @@ struct Replacement {
     const char* name = "";         // the C++ function's name, which --replacements files and logs use
     const char* bytes = "";        // the original's first bytes in hex: at least the 5 a JMP rel32 overwrites
     const void* function = nullptr;
+    const void* ab_entry = nullptr;   // the A/B entry with the same signature (game/ab.h): the JMP's target under --ab
     Convention convention = Convention::Cdecl;
     Returns returns = Returns::Nothing;
     uint32_t arg_dwords = 0;       // argument dwords, counting this (thiscall) and ECX/EDX (fastcall)
@@ -79,23 +82,15 @@ struct Signature<R (__thiscall C::*)(A...)> {
     static constexpr uint32_t arg_dwords = 1 + (0 + ... + dwords<A>());   // this, in ECX
 };
 
-// A member function's address as a plain pointer: what the patched JMP jumps to. On MSVC x86 a pointer to a member
-// function of a class without virtual or multiple bases is a single code address.
-template <typename M>
-const void* member_address(M method) {
-    static_assert(sizeof(M) == sizeof(void*), "only plain member functions can replace game code");
-    const void* address;
-    std::memcpy(&address, &method, sizeof address);
-    return address;
-}
-
 template <typename F>
-Replacement make(uint32_t address, const char* name, const char* bytes, const void* function, bool planted) {
+Replacement make(uint32_t address, const char* name, const char* bytes, const void* function, const void* ab_entry,
+                 bool planted) {
     Replacement r;
     r.address = address;
     r.name = name;
     r.bytes = bytes;
     r.function = function;
+    r.ab_entry = ab_entry;
     r.convention = Signature<F>::convention;
     r.returns = Signature<F>::returns;
     r.arg_dwords = Signature<F>::arg_dwords;
@@ -107,13 +102,17 @@ Replacement make(uint32_t address, const char* name, const char* bytes, const vo
 }  // namespace game
 
 // A row of game::replacements(): the original at `address`, whose first bytes are `bytes`, is replaced by `function`.
-#define JSRF_REPLACE(address, function, bytes) \
-    ::game::detail::make<decltype(&function)>(address, #function, bytes, \
-                                              reinterpret_cast<const void*>(&function), false)
+#define JSRF_REPLACE(address, function, bytes)                                                \
+    ::game::detail::make<decltype(&function)>(                                                \
+        address, #function, bytes, reinterpret_cast<const void*>(&function),                  \
+        reinterpret_cast<const void*>(&::game::detail::Ab<&function>::entry), false)
 // The same for a member function (__thiscall) of `Class`.
-#define JSRF_REPLACE_METHOD(address, Class, method, bytes) \
-    ::game::detail::make<decltype(&Class::method)>(address, #method, bytes, \
-                                                   ::game::detail::member_address(&Class::method), false)
+#define JSRF_REPLACE_METHOD(address, Class, method, bytes)                                    \
+    ::game::detail::make<decltype(&Class::method)>(                                           \
+        address, #method, bytes, ::game::detail::member_address(&Class::method),              \
+        reinterpret_cast<const void*>(&::game::detail::Ab<&Class::method>::entry), false)
 // A deliberately wrong replacement for the harness's own test (spec M7 §1 criterion 5).
-#define JSRF_REPLACE_PLANTED(address, function, bytes) \
-    ::game::detail::make<decltype(&function)>(address, #function, bytes, reinterpret_cast<const void*>(&function), true)
+#define JSRF_REPLACE_PLANTED(address, function, bytes)                                        \
+    ::game::detail::make<decltype(&function)>(                                                \
+        address, #function, bytes, reinterpret_cast<const void*>(&function),                  \
+        reinterpret_cast<const void*>(&::game::detail::Ab<&function>::entry), true)

@@ -218,4 +218,16 @@ bool write_guest_entry_stub(uint8_t* code, const void* target);
 bool on_guest_thread_stacks();
 uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count);
 
+// call_guest with the registers the other conventions use (spec M7-D4): ECX and EDX are loaded before the call
+// (thiscall's this, fastcall's first two arguments), and EAX and EDX come back, with ST0 popped into `st0` when
+// `float_return` (a float or double result). `args` are the stack dwords only.
+struct GuestRegs {
+    uint32_t eax = 0;
+    uint32_t ecx = 0;              // in
+    uint32_t edx = 0;              // in and out
+    uint32_t float_return = 0;     // in: 1 pops ST0 into st0
+    double st0 = 0;                // out
+};
+GuestRegs call_guest_regs(const void* fn, const uint32_t* args, uint32_t count, GuestRegs in);
+
 }  // namespace xkrnl

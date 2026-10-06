@@ -20,17 +20,17 @@
 
 **Exit criteria.**
 1. **The replacement mechanism.**
-   - `game/` holds the decompiled functions; each registers with `JSRF_REPLACE(address, name, convention, bytes)`.
+   - `game/` holds the decompiled functions; each registers with `JSRF_REPLACE(address, function, bytes)`, whose convention comes from the function's type (M7-D2).
    - At boot, the host checks each function's first bytes against the registration and patches a JMP over the original.
    - `--replacements <file>` lists the replacements to enable or disable (default: every non-planted one).
-   - `ORIG` calls an original function by address.
+   - `game::orig<F>(address)(arguments...)` (`game/orig.h`) calls a game function by address with the convention F names, through `xkrnl::call_guest_regs`.
    - The log names how many game functions were replaced.
 2. **First replacements:** the game's RNG.
    - `rng_seed` (0x0014C2A0), `rng_next15` (0x0014C2B0) and `rng_next_unit` (0x0014C2D0, which returns its float in ST0).
    - Each has a unit test against hand-worked values and an A/B run in the game.
 3. **A/B mode.** `--ab <name>[,<name>...] [--ab-every <n>]` needs `--deterministic`.
    - Every nth call of a listed replacement runs the original first, on a snapshot, then restores the snapshot and runs the replacement.
-   - The snapshot covers the game globals (`0x1EB760`–`0x27E074`, M4b's `game_globals`) and the regions the registration names.
+   - The snapshot covers the game globals (`0x1EB760`–`0x27E074`, M4b's `game_globals`); see M7-D5 for a registration's own regions.
    - The two runs' return registers (EAX, EDX, ST0) and memory are compared. A difference stops the run with exit code 5 and a line naming the function, the call number and the first differing address or register.
 4. **Auto-bisection.** `tools/bisect_replacements.py` takes a pristine reference hash log and a replacement list, and runs deterministic `--hash-compare` runs over halves of the enabled set until one replacement is left. It prints `culprit: <name>`.
 5. **The planted bad replacement.** `planted_rng_next_unit` is a deliberately wrong `rng_next_unit` (multiplier 0x56). `rng_next_unit` is the generator the run exercises: a count found over 131,000 calls in the first 120 virtual seconds, and none of `rng_next15`. It is registered but enabled only when a replacements file names it.
@@ -48,7 +48,7 @@
 | M7-D2 | **A registration names the address, the C++ function and the first bytes**, like `game_patches.csv`: `JSRF_REPLACE(0x0014C2B0, rng_next15, "A18CE52200")`, a row of `game::replacements()` (`game/src/replacements.cpp`, one explicit table, as `xdsound::replacements()` is; statics that register themselves can be dropped by the linker from a static library). The convention and the return type come from the function's own C++ type. The host refuses to boot when the bytes differ, or when the bytes are shorter than the 5-byte JMP. | The same safety net as M4b-D6: a wrong address cannot patch the wrong code. |
 | M7-D3 | **Conventions: cdecl, stdcall, thiscall, fastcall, and ST0 float returns,** which MSVC's own conventions express. A function with a custom register convention (LTCG) needs a hand-written thunk and is out of scope. | The host is built with MSVC x86, so these match natively. |
 | M7-D4 | **A/B in deterministic mode only.** The original is called by putting its first bytes back, calling it, and patching the JMP again. Under the run token no other guest thread can run meanwhile. The call goes through `xkrnl::call_guest_regs`, which extends `call_guest` (M4b-D13): ECX and EDX in, EAX, EDX and (for a float return) ST0 out. So the original runs on the guest stack and its registers can be compared. | No trampolines and no instruction relocation. Normal mode stays fast and A/B-free. |
-| M7-D5 | **The A/B snapshot** is the game globals plus each registration's declared regions (a pointer argument and a size). The stack below the caller is not compared. Return values are compared as the caller receives them: EAX for 32-bit results, EAX and EDX for 64-bit ones, and ST0 rounded to the declared float or double type for floating-point ones. | Umbrella §10. Pure functions with globals and argument pointers cover the first decompilation targets. The x87 returns its extended register; callers store the declared type. |
+| M7-D5 | **The A/B snapshot** is the game globals plus each registration's declared regions (a pointer argument and a size). The stack below the caller is not compared. *Amendment (Task 3):* M7's replacements take no pointer arguments, so registrations declare no regions yet; the declaration comes with the first replacement that writes through one. A run under A/B ends with the line `A/B: <n> comparisons`. Return values are compared as the caller receives them: EAX for 32-bit results, EAX and EDX for 64-bit ones, and ST0 rounded to the declared float or double type for floating-point ones. | Umbrella §10. Pure functions with globals and argument pointers cover the first decompilation targets. The x87 returns its extended register; callers store the declared type. |
 | M7-D6 | **The replacements file** is plain text: one name per line, `-name` to disable, `#` comments. Planted replacements are never enabled by default. | Umbrella §6.4 asked for `replacements.toml`. Plain text needs no parser, the bisect tool writes it, and a TOML parser is not worth one more dependency. |
 | M7-D7 | **The bisection compares hash logs.** A pristine run (`--replacements none`) writes the reference once. Each step enables half of the remaining suspects and runs `--hash-compare`; exit 3 means the culprit is among them. | It reuses M4b's comparer and exit codes. log2(n) runs. |
 

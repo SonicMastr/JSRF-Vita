@@ -28,6 +28,8 @@ struct Options {
     bool mute = false;                    // --mute: no audio device; the mixer still runs for --audio-dump (spec M6-D7)
     std::filesystem::path audio_dump;     // --audio-dump <file.wav>: everything mixed, outside the repository (M6)
     std::string replacements;             // --replacements <file|none>: which game replacements are on (M7-D6); "" = default
+    std::vector<std::string> ab;          // --ab <name>[,<name>...]: A/B these replacements (spec M7 criterion 3)
+    uint32_t ab_every = 64;               // --ab-every <n>: compare every nth call of each (n from 1)
 };
 
 extern const char* const kUsage;

@@ -380,3 +380,29 @@ TEST_CASE("parse_cli reads --replacements: a file that exists, or none (spec M7-
         CHECK(err == "--replacements: file does not exist");
     }
 }
+
+TEST_CASE("parse_cli reads --ab and --ab-every, which need --deterministic (spec M7 criterion 3)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    const auto parse = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        return host::parse_cli(int(argv.size()), argv.data(), exe, err);
+    };
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--ab", "rng_seed,rng_next_unit", "--ab-every", "8"});
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->ab == std::vector<std::string>{"rng_seed", "rng_next_unit"});
+    CHECK(o->ab_every == 8u);
+    o = parse({"jsrf", "--xbe", "d.xbe"});
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->ab.empty());
+    CHECK(o->ab_every == 64u);   // the default
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--ab", "rng_seed"}));
+    CHECK(err == "--ab needs --deterministic");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--ab", "rng_seed,,x"}));
+    CHECK(err == "--ab needs a comma-separated list of replacement names");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--ab", "rng_seed", "--ab-every", "0"}));
+    CHECK(err == "--ab-every needs a whole number from 1");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--ab-every", "4"}));
+    CHECK(err == "--ab-every needs --ab");
+}

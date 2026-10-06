@@ -211,6 +211,101 @@ extern "C" __declspec(naked) uint32_t __cdecl xkrnl_call_on_current_stack(const 
     }
 }
 
+// call_guest_regs's two paths. `regs` is an xkrnl::GuestRegs: +0 eax, +4 ecx, +8 edx, +12 float_return, +16 st0.
+// ECX and EDX are loaded last, just before the call, because the argument loop uses ECX. After the call EAX, EDX
+// and (when float_return) ST0 are stored back through `regs`, reloaded from the frame because ESI and EDI may
+// already hold other things.
+static_assert(offsetof(xkrnl::GuestRegs, eax) == 0 && offsetof(xkrnl::GuestRegs, ecx) == 4 &&
+                  offsetof(xkrnl::GuestRegs, edx) == 8 && offsetof(xkrnl::GuestRegs, float_return) == 12 &&
+                  offsetof(xkrnl::GuestRegs, st0) == 16,
+              "the assembly below uses fixed offsets");
+
+extern "C" __declspec(naked) void __cdecl xkrnl_call_regs_on_guest_stack(xkrnl::detail::StackSwitchState* /*s*/,
+                                                                         const void* /*fn*/,
+                                                                         const uint32_t* /*args*/,
+                                                                         uint32_t /*count*/,
+                                                                         xkrnl::GuestRegs* /*regs*/) {
+    __asm {
+        push ebp
+        mov ebp, esp
+        push ebx
+        push esi
+        push edi
+        mov ebx, [ebp+8]                 ; state
+        push dword ptr [ebx]             ; old host_sp   at ebp-16
+        push dword ptr [ebx+4]           ; old guest_sp  at ebp-20
+        mov eax, esp
+        sub eax, 64
+        and eax, 0FFFFFFF0h
+        mov [ebx], eax                   ; guest->host entries made by fn go below this frame
+        mov edi, [ebx+4]                 ; guest_sp
+        mov ecx, [ebp+20]                ; count
+        mov esi, [ebp+16]                ; args
+        mov esp, edi                     ; on the guest stack
+    push_args:
+        test ecx, ecx
+        jz call_fn
+        dec ecx
+        push dword ptr [esi+ecx*4]
+        jmp push_args
+    call_fn:
+        mov eax, [ebp+24]                ; regs
+        mov ecx, [eax+4]
+        mov edx, [eax+8]
+        call dword ptr [ebp+12]
+        mov esi, [ebp+24]
+        mov [esi], eax
+        mov [esi+8], edx
+        cmp dword ptr [esi+12], 0
+        je no_float
+        fstp qword ptr [esi+16]
+    no_float:
+        lea esp, [ebp-20]                ; back on the host stack, whatever the callee popped
+        pop dword ptr [ebx+4]            ; guest_sp back
+        pop dword ptr [ebx]              ; host_sp back
+        pop edi
+        pop esi
+        pop ebx
+        pop ebp
+        ret
+    }
+}
+
+extern "C" __declspec(naked) void __cdecl xkrnl_call_regs_on_current_stack(const void* /*fn*/,
+                                                                           const uint32_t* /*args*/,
+                                                                           uint32_t /*count*/,
+                                                                           xkrnl::GuestRegs* /*regs*/) {
+    __asm {
+        push ebp
+        mov ebp, esp
+        push esi
+        mov ecx, [ebp+16]
+        mov esi, [ebp+12]
+    push_args:
+        test ecx, ecx
+        jz call_fn
+        dec ecx
+        push dword ptr [esi+ecx*4]
+        jmp push_args
+    call_fn:
+        mov eax, [ebp+20]                ; regs
+        mov ecx, [eax+4]
+        mov edx, [eax+8]
+        call dword ptr [ebp+8]
+        mov esi, [ebp+20]
+        mov [esi], eax
+        mov [esi+8], edx
+        cmp dword ptr [esi+12], 0
+        je no_float
+        fstp qword ptr [esi+16]
+    no_float:
+        lea esp, [ebp-4]
+        pop esi
+        pop ebp
+        ret
+    }
+}
+
 // The caller's ESP (just above this function's return address).
 extern "C" __declspec(naked) uint32_t __cdecl xkrnl_caller_esp() {
     __asm {
@@ -389,6 +484,20 @@ uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count) {
     const bool on_host_stack = sw && sp >= sw->host_low && sp < sw->host_high;
     if (on_host_stack && guest_code) return xkrnl_call_on_guest_stack(sw, fn, args, count);
     return xkrnl_call_on_current_stack(fn, args, count);
+}
+
+GuestRegs call_guest_regs(const void* fn, const uint32_t* args, uint32_t count, GuestRegs in) {
+    // The same choice as call_guest above.
+    auto* sw = g_tls_index != TLS_OUT_OF_INDEXES ? static_cast<StackSwitchState*>(TlsGetValue(g_tls_index)) : nullptr;
+    const Config& c = state().config;
+    const uintptr_t a = uintptr_t(fn);
+    const bool guest_code = a >= c.guest_code_begin && a < c.guest_code_end;
+    const uintptr_t sp = uintptr_t(_AddressOfReturnAddress());
+    const bool on_host_stack = sw && sp >= sw->host_low && sp < sw->host_high;
+    GuestRegs regs = in;
+    if (on_host_stack && guest_code) xkrnl_call_regs_on_guest_stack(sw, fn, args, count, &regs);
+    else xkrnl_call_regs_on_current_stack(fn, args, count, &regs);
+    return regs;
 }
 
 }  // namespace xkrnl::detail

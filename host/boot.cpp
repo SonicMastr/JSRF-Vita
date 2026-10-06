@@ -26,6 +26,7 @@
 #include "lockstep/zcache.h"
 #include "log.h"
 #include "game/guest.h"
+#include "patch/ab_harness.h"
 #include "patch/game_replacements.h"
 #include "patch/policy.h"
 #include "patch/redirect.h"
@@ -390,13 +391,36 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         if (!chosen) return fail(err + " (" + o.replacements + ")");
         replaced = *chosen;
     }
+    // A/B mode (spec M7 criterion 3): each --ab name must be a replacement that is on.
+    std::vector<const game::Replacement*> compared;
+    for (const std::string& name : o.ab) {
+        const game::Replacement* found = nullptr;
+        for (const game::Replacement* r : replaced) found = name == r->name ? r : found;
+        if (!found) return fail("--ab: " + name + " is not a replacement that is on");
+        compared.push_back(found);
+    }
     const auto route_game = [&](uint32_t target) { return switch_stacks ? guest_entry_stub(target) : target; };
-    if (!patch::apply_game_replacements(replaced, mem, route_game, err, &rt.patch_log()))
+    if (!patch::apply_game_replacements(replaced, compared, mem, route_game, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
     std::string replaced_names;
     for (const game::Replacement* r : replaced) replaced_names += std::string(replaced_names.empty() ? "" : ", ") + r->name;
     log::write(log::Level::Info, "game: %zu functions replaced%s%s", replaced.size(), replaced.empty() ? "" : ": ",
                replaced_names.c_str());
+    if (!compared.empty()) {
+        patch::AbConfig ab;
+        ab.rows = compared;
+        ab.every = o.ab_every;
+        ab.code = mem;
+        ab.regions = patch::game_global_regions();
+        // A difference ends the run with exit code 5 (spec M7 criterion 3); the line names the function, the call
+        // and the first differing register or address.
+        ab.stop = [](const std::string& line) { runtime::end_process(5, line.c_str()); };
+        if (!patch::start_ab(std::move(ab), err)) return fail(err);
+        std::string compared_names;
+        for (const game::Replacement* r : compared)
+            compared_names += std::string(compared_names.empty() ? "" : ", ") + r->name;
+        log::write(log::Level::Info, "game: A/B on %s, every %u calls", compared_names.c_str(), o.ab_every);
+    }
     // Data exports point at the kernel's own storage (spec M2 §4.4): ExEventObjectType and
     // PsThreadObjectType are its type objects, the rest are variables in its low pool.
     const loader::DataExportStorage data_storage = [&rt](const xkrnl::KernelExport& e) -> void* {

@@ -118,6 +118,46 @@ int XBOXAPI host_calls_stub(int x) {
     return g_sum_stub(x, 10, 100);
 }
 
+// call_guest_regs (spec M7-D4), as the A/B harness calls an original: ECX and EDX go in, EAX, EDX and ST0 come back,
+// and the guest function runs on the guest stack.
+uintptr_t g_regs_guest_sp = 0;
+
+int __fastcall guest_fast(int a, int b, int c) {
+    g_regs_guest_sp = here();
+    return a * 100 + b * 10 + c;
+}
+
+float __cdecl guest_half(int x) {
+    return float(x) * 0.5f;
+}
+
+uint64_t __cdecl guest_u64() {
+    return 0x8877665544332211ull;
+}
+
+struct RegsResults {
+    uint32_t fast = 0;
+    double half = 0;
+    uint32_t u64_eax = 0, u64_edx = 0;
+};
+RegsResults g_regs;
+
+int XBOXAPI host_calls_guest_regs(int) {
+    const uint32_t three[1] = {3};
+    GuestRegs in;
+    in.ecx = 1;
+    in.edx = 2;
+    g_regs.fast = call_guest_regs(reinterpret_cast<const void*>(&guest_fast), three, 1, in).eax;
+    const uint32_t seven[1] = {7};
+    GuestRegs f;
+    f.float_return = 1;
+    g_regs.half = call_guest_regs(reinterpret_cast<const void*>(&guest_half), seven, 1, f).st0;
+    const GuestRegs wide = call_guest_regs(reinterpret_cast<const void*>(&guest_u64), nullptr, 0, GuestRegs{});
+    g_regs.u64_eax = wide.eax;
+    g_regs.u64_edx = wide.edx;
+    return 0;
+}
+
 // The stubs, made on the main thread before the guest threads start.
 struct Stubs {
     int(XBOXAPI* sum3)(int, int, int);
@@ -128,6 +168,7 @@ struct Stubs {
     int(XBOXAPI* outer)(int);
     void(XBOXAPI* terminate)(NTSTATUS);
     int(XBOXAPI* calls_stub)(int);
+    int(XBOXAPI* regs)(int);
 };
 Stubs g_stubs{};
 
@@ -135,7 +176,7 @@ void make_stubs() {
     if (g_stubs.sum3) return;
     g_stubs = {stub_for(&host_sum3),  stub_for(&host_cdecl5),           stub_for(&host_fast3),
                stub_for(&host_u64),   stub_for(&host_throws_and_catches), stub_for(&host_outer),
-               stub_for(&PsTerminateSystemThread), stub_for(&host_calls_stub)};
+               stub_for(&PsTerminateSystemThread), stub_for(&host_calls_stub), stub_for(&host_calls_guest_regs)};
     g_sum_stub = g_stubs.sum3;
 }
 
@@ -183,6 +224,7 @@ struct Results {
     bool seh_caught = false;
     int direct = 0;
     bool registers_survive = false;
+    bool regs_guest_side = false;
     uintptr_t block = 0;   // the stack block's offset in the arena
 };
 Results g_results;
@@ -225,6 +267,8 @@ void XBOXAPI root(PVOID) {
     r.seh_caught = seh_catches_a_fault();
     r.direct = g_stubs.calls_stub(1);
     r.registers_survive = callee_saved_registers_survive();
+    g_stubs.regs(0);
+    r.regs_guest_side = on_guest_stack(g_regs_guest_sp);
 }
 
 // ---- With no guest code range, call_guest runs a function where it is called: the thread routine stays on the host
@@ -299,6 +343,16 @@ TEST_CASE("stack switch: a guest thread runs guest code on the guest stack and h
     CHECK(r.seh_caught);
     CHECK(r.direct == 111);
     CHECK(r.registers_survive);
+}
+
+TEST_CASE("stack switch: call_guest_regs passes ECX/EDX and returns EAX, EDX and ST0 from the guest stack") {
+    g_regs = RegsResults{};
+    const Results r = run_root();
+    CHECK(r.regs_guest_side);
+    CHECK(g_regs.fast == 123u);
+    CHECK(g_regs.half == 3.5);
+    CHECK(g_regs.u64_eax == 0x44332211u);
+    CHECK(g_regs.u64_edx == 0x88776655u);
 }
 
 TEST_CASE("stack switch: call_guest runs a function outside the guest code range where it is called") {

@@ -10,7 +10,14 @@
 namespace host::patch {
 namespace {
 
-// The row's hex bytes as bytes; empty when the text is not an even number of hex digits.
+std::string trim(const std::string& s) {
+    const size_t begin = s.find_first_not_of(" \t\r");
+    if (begin == std::string::npos) return "";
+    return s.substr(begin, s.find_last_not_of(" \t\r") - begin + 1);
+}
+
+}  // namespace
+
 std::vector<uint8_t> parse_hex(const char* text) {
     std::vector<uint8_t> out;
     const size_t n = std::strlen(text);
@@ -28,14 +35,6 @@ std::vector<uint8_t> parse_hex(const char* text) {
     }
     return out;
 }
-
-std::string trim(const std::string& s) {
-    const size_t begin = s.find_first_not_of(" \t\r");
-    if (begin == std::string::npos) return "";
-    return s.substr(begin, s.find_last_not_of(" \t\r") - begin + 1);
-}
-
-}  // namespace
 
 std::string hex_bytes(const uint8_t* p, size_t n) {
     static const char* digits = "0123456789ABCDEF";
@@ -94,7 +93,8 @@ std::optional<std::vector<const game::Replacement*>> choose_replacements(
     return out;
 }
 
-bool apply_game_replacements(const std::vector<const game::Replacement*>& chosen, loader::VaSpan mem,
+bool apply_game_replacements(const std::vector<const game::Replacement*>& chosen,
+                             const std::vector<const game::Replacement*>& ab, loader::VaSpan mem,
                              const std::function<uint32_t(uint32_t)>& route, std::string& err,
                              std::vector<PatchRecord>* log) {
     for (const game::Replacement* r : chosen) {
@@ -110,7 +110,9 @@ bool apply_game_replacements(const std::vector<const game::Replacement*>& chosen
                   r->bytes + ", found " + hex_bytes(p, expected.size());
             return false;
         }
-        const uint32_t target = route(uint32_t(uintptr_t(r->function)));
+        bool compared = false;
+        for (const game::Replacement* a : ab) compared = compared || a == r;
+        const uint32_t target = route(uint32_t(uintptr_t(compared ? r->ab_entry : r->function)));
         const auto jmp = encode_rel32(kOpJmpRel32, uintptr_t(p), uintptr_t(target));
         if (log) log->push_back({r->address, std::vector<uint8_t>(p, p + jmp.size())});
         write_with_nops(p, jmp, jmp.size());

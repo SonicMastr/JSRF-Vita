@@ -72,7 +72,7 @@ TEST_CASE("apply_game_replacements checks each original's bytes, then writes a J
     std::string err;
     std::vector<patch::PatchRecord> log;
     const auto route = [](uint32_t target) { return target; };
-    REQUIRE_MESSAGE(patch::apply_game_replacements(patch::default_replacements(t), code.span(), route, err, &log), err);
+    REQUIRE_MESSAGE(patch::apply_game_replacements(patch::default_replacements(t), {}, code.span(), route, err, &log), err);
     CHECK(code.bytes[0x00] == patch::kOpJmpRel32);
     CHECK(code.bytes[0x10] == patch::kOpJmpRel32);
     int32_t rel = 0;
@@ -82,7 +82,7 @@ TEST_CASE("apply_game_replacements checks each original's bytes, then writes a J
     CHECK(log[0].address == 0x1000u);
     CHECK(log[0].original == std::vector<uint8_t>{0x55, 0x8B, 0xEC, 0x83, 0xEC});
     // A second pass finds the JMPs instead of the originals' bytes.
-    CHECK_FALSE(patch::apply_game_replacements(patch::default_replacements(t), code.span(), route, err));
+    CHECK_FALSE(patch::apply_game_replacements(patch::default_replacements(t), {}, code.span(), route, err));
     CHECK(err == "game replacement replacement_a at 0x00001000: expected 558BEC83EC, found " +
                      patch::hex_bytes(code.bytes.data(), 5));
 }
@@ -98,8 +98,12 @@ TEST_CASE("apply_game_replacements sends the JMP where `route` says (the determi
         return stub;
     };
     const std::vector<const game::Replacement*> one{&t[1]};
-    REQUIRE_MESSAGE(patch::apply_game_replacements(one, code.span(), route, err), err);
+    REQUIRE_MESSAGE(patch::apply_game_replacements(one, {}, code.span(), route, err), err);
     CHECK(routed_from == uint32_t(uintptr_t(&replacement_b)));
+    // A row under A/B jumps to its A/B entry instead (game/ab.h).
+    Code other;
+    REQUIRE_MESSAGE(patch::apply_game_replacements(one, one, other.span(), route, err), err);
+    CHECK(routed_from == uint32_t(uintptr_t(t[1].ab_entry)));
     int32_t rel = 0;
     std::memcpy(&rel, &code.bytes[0x11], 4);
     CHECK(uint32_t(uintptr_t(code.bytes.data()) + 0x10 + 5 + rel) == stub);

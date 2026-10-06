@@ -23,6 +23,20 @@ bool parse_frame_list(const std::string& text, std::vector<uint64_t>& frames) {
     }
 }
 
+// "rng_seed,rng_next_unit" -> {"rng_seed", "rng_next_unit"}: names separated by single commas, none empty.
+bool parse_name_list(const std::string& text, std::vector<std::string>& names) {
+    names.clear();
+    size_t start = 0;
+    for (;;) {
+        const size_t comma = text.find(',', start);
+        const std::string item = text.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        if (item.empty()) return false;
+        names.push_back(item);
+        if (comma == std::string::npos) return true;
+        start = comma + 1;
+    }
+}
+
 }  // namespace
 
 const char* const kUsage =
@@ -30,12 +44,13 @@ const char* const kUsage =
     "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>] [--input-script <file>] [--record <file>]\n"
     "            [--deterministic [--unpaced]] [--hash-log <file>] [--hash-compare <file>]\n"
     "            [--poke <addr>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
-    "            [--mute] [--audio-dump <file>] [--replacements <file>|none]\n"
+    "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
     "       jsrf --check-layout\n";
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
     Options o;
     bool have_data = false;
+    bool have_ab_every = false;
     // Defaults that live next to the executable.
     o.userdata = exe_dir / "userdata";
     o.log_file = exe_dir / "jsrf.log";
@@ -104,6 +119,30 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
             const std::optional<lockstep::Poke> poke = lockstep::parse_poke(argv[++i], err);
             if (!poke) return std::nullopt;
             o.pokes.push_back(*poke);
+            continue;
+        }
+        if (a == "--ab") {
+            if (i + 1 >= argc || !parse_name_list(argv[++i], o.ab)) {
+                err = "--ab needs a comma-separated list of replacement names";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (a == "--ab-every") {
+            constexpr const char* kAbEveryError = "--ab-every needs a whole number from 1";
+            if (i + 1 >= argc) {
+                err = kAbEveryError;
+                return std::nullopt;
+            }
+            const std::string value = argv[++i];
+            char* end = nullptr;
+            const unsigned long every = std::strtoul(value.c_str(), &end, 10);
+            if (value.empty() || value[0] == '-' || *end != '\0' || every < 1) {
+                err = kAbEveryError;
+                return std::nullopt;
+            }
+            o.ab_every = uint32_t(every);
+            have_ab_every = true;
             continue;
         }
         if (a == "--dump-frame") {
@@ -195,6 +234,15 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
     }
     if (o.dump_frame && !o.deterministic) {
         err = "--dump-frame needs --deterministic";
+        return std::nullopt;
+    }
+    // Spec M7-D4: the original runs with its bytes put back, which is safe only under the run token.
+    if (!o.ab.empty() && !o.deterministic) {
+        err = "--ab needs --deterministic";
+        return std::nullopt;
+    }
+    if (have_ab_every && o.ab.empty()) {
+        err = "--ab-every needs --ab";
         return std::nullopt;
     }
     if (!o.replacements.empty() && o.replacements != "none" &&
