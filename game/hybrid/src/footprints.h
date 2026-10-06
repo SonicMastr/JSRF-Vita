@@ -40,6 +40,15 @@ void nothing(const FootprintCall& call, Footprint& out);
 // list head it becomes (Heap+0x4C), found through the segment (the first stack argument) as the original finds it.
 void uncommitted_range_returned(const FootprintCall& call, Footprint& out);
 
+// The text area (game/src/text/, spec M12): the printer's current layer (read from ECX + 0x4B130 before the call), the
+// checkpoints' cursor, and the light's matrix slot and scene vectors.
+void text_colour(const FootprintCall& call, Footprint& out);           // ECX + 0x4B0F8 + layer * 4: the layer's colour
+void text_layer_lists(const FootprintCall& call, Footprint& out);      // ECX + 0x48 + layer * 0x25850: its glyph lists
+void checkpoint_at_cursor(const FootprintCall& call, Footprint& out);  // ECX + 0x44, and the 0x5C-byte entry at it
+// The slot after the current matrix and the current cell (as next_matrix), and the two vectors at +0x578 and +0x588
+// of the scene object whose address is at 0x00251D7C.
+void light_vectors(const FootprintCall& call, Footprint& out);
+
 // Templates for the common shapes of game code (spec M12-D6), so a row needs no footprint of its own. A null pointer, or
 // a stack argument the call does not have, names nothing: the original would not have written through it.
 //

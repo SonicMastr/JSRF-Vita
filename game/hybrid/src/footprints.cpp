@@ -3,6 +3,7 @@
 #include "game/global.h"
 #include "math/math.h"
 #include "matrix/matrix.h"
+#include "text/text.h"
 #include "xapi/heap.h"
 
 namespace game::footprints {
@@ -92,6 +93,30 @@ void current_and_rotation_matrix(const FootprintCall&, Footprint& out) {
 void uncommitted_range_returned(const FootprintCall& call, Footprint& out) {
     out.add(call.stack[1], 12);
     out.add(xapi::segment_at(call.stack[0]).heap + uint32_t(offsetof(xapi::Heap, unused_uncommitted_ranges)), 4);
+}
+
+void text_colour(const FootprintCall& call, Footprint& out) {
+    const uint32_t layer = xmem::host<text::TextPrinter>(call.ecx)->layer;
+    out.add(call.ecx + uint32_t(offsetof(text::TextPrinter, colour)) + layer * 4, 4);
+}
+
+void text_layer_lists(const FootprintCall& call, Footprint& out) {
+    const uint32_t layer = xmem::host<text::TextPrinter>(call.ecx)->layer;
+    const uint32_t size = uint32_t(sizeof(text::TextLayer));
+    out.add(call.ecx + uint32_t(offsetof(text::TextPrinter, layers)) + layer * size, size);
+}
+
+void checkpoint_at_cursor(const FootprintCall& call, Footprint& out) {
+    const text::Checkpoints& checkpoints = *xmem::host<text::Checkpoints>(call.ecx);
+    out.add(call.ecx + uint32_t(offsetof(text::Checkpoints, cursor)), 4);
+    const uint32_t size = uint32_t(sizeof(text::Checkpoint));
+    out.add(checkpoints.entries + checkpoints.cursor * size, size);
+}
+
+void light_vectors(const FootprintCall& call, Footprint& out) {
+    next_matrix(call, out);
+    const xmem::GuestAddr scene = global<xmem::GuestAddr>(text::kSceneObject);
+    out.add(scene + text::kSceneLightVector, 0x10 + uint32_t(sizeof(Vector3)));   // +0x578 to +0x594
 }
 
 void nothing(const FootprintCall&, Footprint&) {}

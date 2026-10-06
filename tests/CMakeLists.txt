@@ -6,7 +6,9 @@ set(JSRF_GAME_TESTS
   game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_angle_table.cpp
   game/test_math_geometry.cpp
   game/test_kernel.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
-  game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp game/test_crt_atol.cpp)
+  game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp game/test_crt_atol.cpp
+  game/test_text_codes.cpp game/test_text_layout.cpp game/test_text_measure.cpp game/test_text_light.cpp
+  game/test_text_checkpoints.cpp game/test_text_setters.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
@@ -103,7 +105,7 @@ if(JSRF_BUILD_HOST)
   # The hybrid layer (spec M7, M9-D3): the replacement table, the A/B entries and game::orig, x86 only.
   target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_ab.cpp
     game_hybrid/test_bindings.cpp game_hybrid/test_footprints.cpp game_hybrid/test_x87_exact.cpp
-    game_hybrid/test_kernel_services.cpp)
+    game_hybrid/test_kernel_services.cpp game_hybrid/test_footprints_text.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # The footprint templates (spec M12-D6) live in the hybrid's private footprints.h.
   target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/hybrid/src)

@@ -7,7 +7,9 @@ add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/matrix/stack.
   src/math/geometry.cpp
   src/xapi/heap_blocks.cpp src/xapi/heap_ranges.cpp src/xapi/heap_api.cpp
   src/xapi/heap_segments.cpp src/xapi/heap_core.cpp
-  src/xapi/heap_realloc.cpp src/xapi/virtual_memory.cpp src/crt/malloc.cpp src/crt/atol.cpp)
+  src/xapi/heap_realloc.cpp src/xapi/virtual_memory.cpp src/crt/malloc.cpp src/crt/atol.cpp
+  src/text/printer_codes.cpp src/text/printer_colour.cpp src/text/printer_layout.cpp src/text/printer_measure.cpp
+  src/text/checkpoints.cpp src/text/light.cpp src/common/setters_text.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
 target_link_libraries(game PUBLIC xmem)
