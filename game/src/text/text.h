@@ -169,11 +169,16 @@ void layout_glyph(TextPrinter* self, const uint8_t* text, Glyph* out);   // 0x00
 double single_byte_width(TextPrinter* self, uint32_t character);         // 0x0003D2D0, thiscall
 double measure(TextPrinter* self, float scale, const uint8_t* text);     // 0x0003D680, thiscall
 
+// The printer's task id: cdecl functions find it in the task table (game/src/task/).
+constexpr int32_t kTextPrinterTask = 0x1166;
+void layout_glyph_in_game(const uint8_t* text, Glyph* out);   // 0x0003D650, cdecl: layout_glyph, if the task exists
+double measure_in_game(float scale, const uint8_t* text);     // 0x0003D750, cdecl: measure, or 0.0
+
 // --- Checkpoints ---
 
 // One entry, 0x5C bytes (0x0003B940 allocates count * 0x5C).
 struct Checkpoint {
-    uint8_t unknown_0x00[0x0C];              // a position (the constructor copies three dwords)
+    Vector3 position;                        // +0x00: copied as dwords (the constructor, 0x0003BF40)
     uint32_t key_a;                          // +0x0C: recorded when the entry is taken; 0x0003BEC0 counts matches
     uint32_t key_b;                          // +0x10: recorded with it; 0x0003BF00 counts matches
     uint8_t unknown_0x14[0x04];
@@ -198,6 +203,18 @@ static_assert(offsetof(Checkpoints, cursor) == 0x44 && offsetof(Checkpoints, cou
               "the fields 0x0003BD80 uses");
 
 uint32_t take_checkpoint(Checkpoints* self, uint32_t key_a, uint32_t key_b, uint32_t index);   // 0x0003BD80, thiscall
+
+// The checkpoints' task id, and the cdecl functions that find the task in the task table (game/src/task/) and call or
+// read it. Each returns what it returns without the task: 0, or -1 for the cursor, the count left and a key.
+constexpr int32_t kCheckpointsTask = 0x19B5;
+uint32_t take_checkpoint_in_game(uint32_t key_a, uint32_t key_b, uint32_t index);   // 0x0003BE90: or 0
+uint32_t count_checkpoints_with_key_a(uint32_t key);   // 0x0003BEC0: or 0
+uint32_t count_checkpoints_with_key_b(uint32_t key);   // 0x0003BF00: or 0
+uint32_t current_checkpoint_position(Vector3* out);    // 0x0003BF40: 1 when copied, else 0
+uint32_t checkpoint_cursor();                          // 0x0003BF90: or -1
+uint32_t all_checkpoints_taken();                      // 0x0003BFB0: 1 when the cursor is not below the count, or 0
+uint32_t checkpoints_left();                           // 0x0003BFE0: count - cursor, or -1
+uint32_t checkpoint_key_a(uint32_t index);             // 0x0003C010: the entry's key_a, or -1
 
 // --- The light ---
 

@@ -3,6 +3,7 @@
 #include "game/global.h"
 #include "math/math.h"
 #include "matrix/matrix.h"
+#include "task/task.h"
 #include "text/text.h"
 #include "xapi/heap.h"
 
@@ -111,6 +112,16 @@ void checkpoint_at_cursor(const FootprintCall& call, Footprint& out) {
     out.add(call.ecx + uint32_t(offsetof(text::Checkpoints, cursor)), 4);
     const uint32_t size = uint32_t(sizeof(text::Checkpoint));
     out.add(checkpoints.entries + checkpoints.cursor * size, size);
+}
+
+void game_checkpoint_at_cursor(const FootprintCall&, Footprint& out) {
+    const xmem::GuestAddr checkpoints = task::find_in_game(text::kCheckpointsTask);
+    if (checkpoints != 0) checkpoint_at_cursor(FootprintCall{checkpoints, 0, nullptr, 0}, out);
+}
+
+void game_printer_scale(const FootprintCall&, Footprint& out) {
+    const xmem::GuestAddr printer = task::find_in_game(text::kTextPrinterTask);
+    if (printer != 0) out.add(printer + uint32_t(offsetof(text::TextPrinter, scale)), 8);
 }
 
 void light_vectors(const FootprintCall& call, Footprint& out) {

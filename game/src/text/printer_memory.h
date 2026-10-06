@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "game/global.h"
+#include "task/task.h"
 #include "text/text.h"
 
 namespace game::text::detail {
@@ -77,6 +78,12 @@ inline void copy_bits(float& to, const float& from) {
 }
 inline void set_bits(float& to, uint32_t bits) {
     std::memcpy(&to, &bits, 4);
+}
+
+// The game's text printer: the task 0x1166 (PUSH 0x1166; CALL 0x000128C0), or null.
+inline TextPrinter* game_printer() {
+    const xmem::GuestAddr address = task::find_in_game(kTextPrinterTask);
+    return address != 0 ? xmem::host<TextPrinter>(address) : nullptr;
 }
 
 constexpr uint32_t kOneBits = 0x3F800000;   // 1.0f, which the original stores with an integer MOV

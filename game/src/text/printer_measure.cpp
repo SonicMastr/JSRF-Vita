@@ -70,4 +70,12 @@ double measure(TextPrinter* self, float scale, const uint8_t* text) {
     return result;
 }
 
+// 0x0003D750 (cdecl): measure on the game's printer; without it, the 0.0 the original stored in its local dword and
+// loads (FLD [ESP]).
+double measure_in_game(float scale, const uint8_t* text) {
+    TextPrinter* printer = detail::game_printer();
+    if (printer == nullptr) return 0.0;
+    return measure(printer, scale, text);
+}
+
 }  // namespace game::text

@@ -8,6 +8,7 @@
 #include "../game/matrix_fixture.h"
 #include "../game/text_fixture.h"
 #include "game/hybrid/replacements.h"
+#include "task/task.h"
 #include "text/text.h"
 
 namespace {
@@ -74,4 +75,28 @@ TEST_CASE("text footprints: the folded setters' dwords") {
 
 TEST_CASE("task footprints: the lookup by id writes nothing") {
     CHECK(footprint_of("task::find", 0x0022FCE0, {0x1166}).count == 0);
+}
+
+TEST_CASE("text footprints: the game's checkpoints and printer, found in the task table") {
+    test_support::TextFixture f;
+    constexpr uint32_t kTable = 0x00230000, kCheckpoints = 0x002E0000;
+    f.at<uint32_t>(game::task::kTaskTable) = kTable;
+    f.at<uint32_t>(kTable + 0x98 + 4 * game::text::kCheckpointsTask) = kCheckpoints;
+    f.at<uint32_t>(kTable + 0x98 + 4 * game::text::kTextPrinterTask) = test_support::TextFixture::kPrinter;
+    game::text::Checkpoints& c = f.at<game::text::Checkpoints>(kCheckpoints);
+    c.entries = 0x002E1000;
+    c.cursor = 2;
+    const game::Footprint take = footprint_of("text::take_checkpoint_in_game", 0, {1, 2, 2});
+    CHECK(take.count == 2);
+    check_region(take, 0, kCheckpoints + 0x44, 4);
+    check_region(take, 1, 0x002E1000 + 2 * 0x5C, 0x5C);
+    check_region(footprint_of("text::measure_in_game", 0, {0x3F800000, 0x002F0000}), 0,
+                 test_support::TextFixture::kPrinter + 0x4B100, 8);
+    check_region(footprint_of("text::current_checkpoint_position", 0, {0x002F0040}), 0, 0x002F0040, 12);
+    check_region(footprint_of("text::layout_glyph_in_game", 0, {0x002F0000, 0x002F0100}), 0, 0x002F0100, 0x30);
+    // Without the tasks: nothing.
+    f.at<uint32_t>(kTable + 0x98 + 4 * game::text::kCheckpointsTask) = 0;
+    f.at<uint32_t>(kTable + 0x98 + 4 * game::text::kTextPrinterTask) = 0;
+    CHECK(footprint_of("text::take_checkpoint_in_game", 0, {1, 2, 2}).count == 0);
+    CHECK(footprint_of("text::measure_in_game", 0, {0x3F800000, 0x002F0000}).count == 0);
 }

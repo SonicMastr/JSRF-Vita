@@ -30,9 +30,27 @@ std::vector<Replacement> text() {
                        footprints::nothing),
         with_footprint(JSRF_REPLACE_THISCALL(0x0003D680, text::measure, "83EC0C568B74"),
                        footprints::bytes_at_ecx<0x4B100, 8>),
+        // The cdecl functions that find the printer (task 0x1166) in the task table. Their first bytes are the same
+        // up to the task id's PUSH.
+        with_footprint(JSRF_REPLACE(0x0003D650, text::layout_glyph_in_game, "8B0DE0FC22006866"),
+                       footprints::object_at_argument<1, sizeof(text::Glyph)>),
+        with_footprint(JSRF_REPLACE(0x0003D750, text::measure_in_game, "518B0DE0FC22"), footprints::game_printer_scale),
         // The checkpoints and the light.
         with_footprint(JSRF_REPLACE_THISCALL(0x0003BD80, text::take_checkpoint, "8B41443B4424"),
                        footprints::checkpoint_at_cursor),
+        // The cdecl functions that find the checkpoints (task 0x19B5). They are the same up to the call to the task
+        // lookup, so each row runs into the call's displacement until it differs from every other's. Only the first
+        // writes the object, and the fourth the caller's vector; the rest read.
+        with_footprint(JSRF_REPLACE(0x0003BE90, text::take_checkpoint_in_game, "8B0DE0FC220068B5190000E8206A"),
+                       footprints::game_checkpoint_at_cursor),
+        JSRF_REPLACE(0x0003BEC0, text::count_checkpoints_with_key_a, "8B0DE0FC220068B5190000E8F0"),
+        JSRF_REPLACE(0x0003BF00, text::count_checkpoints_with_key_b, "8B0DE0FC220068B5190000E8B0"),
+        with_footprint(JSRF_REPLACE(0x0003BF40, text::current_checkpoint_position, "8B0DE0FC220068B5190000E870"),
+                       footprints::object_at_argument<0, 12>),
+        JSRF_REPLACE(0x0003BF90, text::checkpoint_cursor, "8B0DE0FC220068B5190000E82069"),
+        JSRF_REPLACE(0x0003BFB0, text::all_checkpoints_taken, "8B0DE0FC220068B5190000E800"),
+        JSRF_REPLACE(0x0003BFE0, text::checkpoints_left, "8B0DE0FC220068B5190000E8D0"),
+        JSRF_REPLACE(0x0003C010, text::checkpoint_key_a, "8B0DE0FC220068B5190000E8A0"),
         with_footprint(JSRF_REPLACE_FASTCALL(0x0003E450, text::update_light, "83EC10535657"),
                        footprints::light_vectors),
         // The folded setters (thiscall). They differ only at their seventh byte (the field's offset).

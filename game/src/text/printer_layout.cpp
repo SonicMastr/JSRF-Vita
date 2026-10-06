@@ -244,4 +244,10 @@ void layout_glyph(TextPrinter* self, const uint8_t* text, Glyph* out) {
     }
 }
 
+// 0x0003D650 (cdecl): layout_glyph on the game's printer, if it exists. Its callers ignore EAX.
+void layout_glyph_in_game(const uint8_t* text, Glyph* out) {
+    TextPrinter* printer = detail::game_printer();
+    if (printer != nullptr) layout_glyph(printer, text, out);
+}
+
 }  // namespace game::text
