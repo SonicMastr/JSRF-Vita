@@ -258,4 +258,16 @@ class FakeKernel {
     game::kernel::Services services_;
 };
 
+// The message `call` stops the program with: the fake's fatal service throws it, as game::unreachable (spec M11-D4)
+// and a missing service do. "(no stop)" when the call returns.
+template <typename Call>
+std::string stop_message(Call call) {
+    try {
+        call();
+    } catch (const std::runtime_error& e) {
+        return e.what();
+    }
+    return "(no stop)";
+}
+
 }  // namespace test_support

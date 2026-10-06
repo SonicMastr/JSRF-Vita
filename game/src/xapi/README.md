@@ -17,7 +17,7 @@ The kernel calls (virtual memory, the heap's critical section, the last error) g
 
 ## Checked in the game
 
-Most rows are marked `lockstep_only` (spec M11-D3): they call the kernel or rebuild free lists, so A/B cannot run the original beside them. They are checked by the hash comparison instead: a run with every real replacement matches a pristine run's hash log, both with `--stack-scrub` (spec M11-D8), for 120 virtual seconds of `tests/integration/inputs/new_game.txt` (7,193 frames, 2026-10-06). The four comparable rows were compared on every call in that run: 61,950 comparisons with no difference (`process_heap` 60,602, `return_uncommitted_range` 1,321, `block_size` 27; `extra_stuff` was not called). `integration_diff`'s A/B pass covers only the first 60 virtual seconds, where `process_heap` alone is called, so it lists the other three in `kNotReached` (`tests/integration/test_diff.cpp`).
+Most rows are marked `lockstep_only` (spec M11-D3): they call the kernel or rebuild free lists, so A/B cannot run the original beside them. They are checked by the hash comparison instead: a run with every real replacement matches a pristine run's hash log, both with `--stack-scrub` (spec M11-D8), for 120 virtual seconds of `tests/integration/inputs/new_game.txt` (7,193 frames, 2026-10-06). Five rows only read, or write memory a footprint names, so A/B compares them: `block_size` (`RtlSizeHeap`), `extra_stuff`, `return_uncommitted_range`, `process_heap` (`GetProcessHeap`) and `_msize`. A row's A/B entry is reached only when original code calls it. With every replacement on, the only callers of `block_size` (`_msize`) and of `return_uncommitted_range` (the range and decommit helpers) are replaced, and their C++ calls the C++ directly, so A/B never sees those two; `extra_stuff`'s only caller, `RtlReAllocateHeap`, is never reached. `integration_diff` lists the three in `kNotReached` (`tests/integration/test_diff.cpp`). They were compared on every call in a 120-second run made while the heap's callers were still original (plan Task 3, 106 replacements): 61,950 comparisons with no difference (`process_heap` 60,602, `return_uncommitted_range` 1,321, `block_size` 27).
 
 ### Paths the game reaches
 
@@ -32,8 +32,11 @@ These paths were never reached in those runs. They rely on their unit tests:
 
 | Path | Unit test |
 |---|---|
-| `RtlReAllocateHeap` (0x0014A12E), every path, and `_realloc` (0x0017E64C) with a block | `test_heap_realloc.cpp`, `test_crt_malloc.cpp` |
-| `grow_block_in_place` (0x00148A3C) | `test_heap_segments.cpp` |
+| `RtlReAllocateHeap` (0x0014A12E): shrinking (the tail freed as the segment's last block, before a busy block, merged with a free block after it, and re-split past 0xFF00 units; never by one unit; a virtual block's tail pages), growing in place, moving (a normal block, and a virtual block with its settable value), a failed move, `HEAP_REALLOC_IN_PLACE_ONLY`, a null pointer and an oversize request; and `_realloc` (0x0017E64C) with a block | `test_heap_realloc.cpp`, `test_crt_malloc.cpp` |
+| `grow_block_in_place` (0x00148A3C): into the free block after it (absorbing up to 2 units, leaving the rest free, merging the rest with a free block after it, within and past 0xFF00 units, taking a LAST_ENTRY block whole), into newly committed pages, a failed commit, and the refusals | `test_heap_segments.cpp` |
+| `grow_block_in_place`'s commit that comes out too small: the commit covers the units missing, rounded up to whole pages, so it never does, and the branch has no test | none |
+| `find_and_commit_pages` (0x00148435) walking from the range before to the block before the pages, and failing when the walk does not end there | `test_heap_segments.cpp` |
+| `decommit_free_block` (0x0014910E): a run on a page boundary (the block before it becomes the last), the last entry inside the decommitted pages, a one-unit edge at either end | `test_heap_segments.cpp` |
 | `RtlAllocateHeap` merging a split's remainder with the free block after it, and re-splitting past 0xFF00 units | `test_heap_core.cpp` |
 | `insert_free_block` (0x00148897) splitting a run past 0xFF00 units | `test_heap_blocks.cpp`, and the two tests above |
 | `RtlFreeHeap`'s branch for a run past 0xFF00 units, which only calls `insert_free_block`: coalescing never merges past 0xFF00, so only a lone block of 0xFF01 units under the decommit thresholds would take it | none of its own |

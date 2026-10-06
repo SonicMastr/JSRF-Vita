@@ -38,7 +38,9 @@ struct HeapEntry {
     uint8_t small_tag_index;    // +0x07 always 0 here
     ListEntry free_links;       // +0x08 a free block's place in its free list; a busy block keeps the stale links
 };
-static_assert(sizeof(HeapEntry) == 16 && offsetof(HeapEntry, flags) == 5 && offsetof(HeapEntry, unused_bytes) == 6 &&
+static_assert(sizeof(HeapEntry) == 16 && offsetof(HeapEntry, size) == 0 && offsetof(HeapEntry, previous_size) == 2 &&
+                  offsetof(HeapEntry, segment_index) == 4 && offsetof(HeapEntry, flags) == 5 &&
+                  offsetof(HeapEntry, unused_bytes) == 6 && offsetof(HeapEntry, small_tag_index) == 7 &&
                   offsetof(HeapEntry, free_links) == 8,
               "HEAP_ENTRY (survey §4.3)");
 
@@ -87,12 +89,20 @@ struct Heap {
     xmem::GuestAddr commit_routine;               // +0x584 0 for the process heap
     uint32_t front_end[2];                        // +0x588
 };
-static_assert(offsetof(Heap, signature) == 0x10 && offsetof(Heap, total_free_size) == 0x30 &&
+// Every field the code uses, at its offset (survey §4.1).
+static_assert(offsetof(Heap, signature) == 0x10 && offsetof(Heap, flags) == 0x14 &&
+                  offsetof(Heap, force_flags) == 0x18 && offsetof(Heap, virtual_memory_threshold) == 0x1C &&
+                  offsetof(Heap, segment_reserve) == 0x20 && offsetof(Heap, segment_commit) == 0x24 &&
+                  offsetof(Heap, decommit_free_block_threshold) == 0x28 &&
+                  offsetof(Heap, decommit_total_free_threshold) == 0x2C && offsetof(Heap, total_free_size) == 0x30 &&
+                  offsetof(Heap, maximum_allocation_size) == 0x34 && offsetof(Heap, header_validate_length) == 0x3A &&
                   offsetof(Heap, ucr_segments) == 0x48 && offsetof(Heap, unused_uncommitted_ranges) == 0x4C &&
+                  offsetof(Heap, align_round) == 0x50 && offsetof(Heap, align_mask) == 0x54 &&
                   offsetof(Heap, virtual_allocd_blocks) == 0x58 && offsetof(Heap, segments) == 0x60 &&
-                  offsetof(Heap, free_lists_in_use) == 0x160 && offsetof(Heap, pseudo_tag_entries) == 0x17C &&
-                  offsetof(Heap, free_lists) == 0x180 && offsetof(Heap, lock_variable) == 0x580 &&
-                  offsetof(Heap, commit_routine) == 0x584 && sizeof(Heap) == 0x590,
+                  offsetof(Heap, free_lists_in_use) == 0x160 && offsetof(Heap, free_lists_in_use_terminate) == 0x170 &&
+                  offsetof(Heap, pseudo_tag_entries) == 0x17C && offsetof(Heap, free_lists) == 0x180 &&
+                  offsetof(Heap, lock_variable) == 0x580 && offsetof(Heap, commit_routine) == 0x584 &&
+                  sizeof(Heap) == 0x590,
               "HEAP (survey §4.1)");
 
 // HEAP_SEGMENT, 0x44 bytes (survey §4.2); its first block starts at +0x50.
@@ -113,8 +123,13 @@ struct HeapSegment {
     uint16_t reserved;                            // +0x3E
     xmem::GuestAddr last_entry_in_segment;        // +0x40
 };
-static_assert(offsetof(HeapSegment, heap) == 0x18 && offsetof(HeapSegment, base_address) == 0x20 &&
-                  offsetof(HeapSegment, last_valid_entry) == 0x2C && offsetof(HeapSegment, uncommitted_ranges) == 0x38 &&
+static_assert(offsetof(HeapSegment, signature) == 0x10 && offsetof(HeapSegment, flags) == 0x14 &&
+                  offsetof(HeapSegment, heap) == 0x18 && offsetof(HeapSegment, largest_uncommitted_range) == 0x1C &&
+                  offsetof(HeapSegment, base_address) == 0x20 && offsetof(HeapSegment, number_of_pages) == 0x24 &&
+                  offsetof(HeapSegment, first_entry) == 0x28 && offsetof(HeapSegment, last_valid_entry) == 0x2C &&
+                  offsetof(HeapSegment, number_of_uncommitted_pages) == 0x30 &&
+                  offsetof(HeapSegment, number_of_uncommitted_ranges) == 0x34 &&
+                  offsetof(HeapSegment, uncommitted_ranges) == 0x38 &&
                   offsetof(HeapSegment, last_entry_in_segment) == 0x40 && sizeof(HeapSegment) == 0x44,
               "HEAP_SEGMENT (survey §4.2)");
 
@@ -125,7 +140,9 @@ struct UncommittedRange {
     uint32_t size;      // bytes
     uint32_t filler;
 };
-static_assert(sizeof(UncommittedRange) == 16, "HEAP_UNCOMMMTTED_RANGE (survey §4.5)");
+static_assert(sizeof(UncommittedRange) == 16 && offsetof(UncommittedRange, next) == 0 &&
+                  offsetof(UncommittedRange, address) == 4 && offsetof(UncommittedRange, size) == 8,
+              "HEAP_UNCOMMMTTED_RANGE (survey §4.5)");
 
 // HEAP_UCR_SEGMENT (survey §4.5): a 64 KB reservation holding UncommittedRange records, which follow this 16-byte
 // header; it is committed a page at a time.
@@ -135,7 +152,9 @@ struct UcrSegment {
     uint32_t committed_size;
     uint32_t filler;
 };
-static_assert(sizeof(UcrSegment) == 16, "HEAP_UCR_SEGMENT (survey §4.5)");
+static_assert(sizeof(UcrSegment) == 16 && offsetof(UcrSegment, next) == 0 && offsetof(UcrSegment, reserved_size) == 4 &&
+                  offsetof(UcrSegment, committed_size) == 8,
+              "HEAP_UCR_SEGMENT (survey §4.5)");
 
 // The process heap's address, stored by XapiInitProcess (0x0014AE08) and read by GetProcessHeap.
 constexpr xmem::GuestAddr kProcessHeap = 0x0027DCD4;

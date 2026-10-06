@@ -84,3 +84,19 @@ TEST_CASE("xapi: VirtualAlloc and VirtualFree over the kernel, with XAPI's last 
     CHECK(x::virtual_alloc(0, 0x10000, 0x3000, 4) == 0u);
     CHECK(f.kernel.last_error == 8u);                      // ERROR_NOT_ENOUGH_MEMORY
 }
+
+TEST_CASE("crt: the small-block heap and the new handler stop the program (spec M11-D4)") {
+    using test_support::stop_message;
+    HeapFixture f;
+    make_process_heap(f);
+    const xmem::GuestAddr p = crt::malloc(0x20);
+    f.at<uint32_t>(crt::kActiveHeap) = 3;   // __active_heap: the small-block heap
+    CHECK(stop_message([&] { crt::free(p); }).find("_free: the small-block heap") != std::string::npos);
+    CHECK(stop_message([&] { crt::realloc(p, 0x40); }).find("_realloc: the small-block heap") != std::string::npos);
+    CHECK(stop_message([&] { crt::msize(p); }).find("_msize: the small-block heap") != std::string::npos);
+    f.at<uint32_t>(crt::kActiveHeap) = 0;
+    // A failed allocation with a new-handler mode: 0x100000 bytes is a virtual block, which the kernel refuses.
+    f.kernel.fail_next_allocate = FakeKernel::kNoMemory;
+    CHECK(stop_message([&] { crt::nh_malloc(0x100000, 1); }).find("__nh_malloc: the new handler") !=
+          std::string::npos);
+}

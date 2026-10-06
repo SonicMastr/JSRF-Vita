@@ -208,13 +208,12 @@ uint8_t initialize_heap_segment(xmem::GuestAddr heap_address, xmem::GuestAddr se
 // A one-unit part would be an unusable block, so the boundary moves by a page instead and the part becomes 0x101 units.
 // When the run starts on a page boundary, the block before it becomes the segment's last entry instead; when nothing
 // trails, the block after the run gets a previous size of 0. When there is no whole page, no range record to be had, or
-// the decommit fails, the run is freed as it is. A heap with a commit routine never decommits.
+// the decommit fails, the run is freed as it is. A heap with a commit routine would never decommit (the original frees
+// the run whole); the process heap has none, so that path stops, as find_and_commit_pages's does.
 void decommit_free_block(xmem::GuestAddr heap_address, xmem::GuestAddr block, uint32_t units) {
     Heap& heap = heap_at(heap_address);
-    if (heap.commit_routine != 0) {
-        insert_free_block(heap_address, block, units);
-        return;
-    }
+    if (heap.commit_routine != 0)
+        unreachable("RtlpDeCommitFreeBlock: a heap with a commit routine (the process heap has none, heap survey §8)");
     HeapEntry& entry = entry_at(block);
     const xmem::GuestAddr segment_address = heap.segments[entry.segment_index];
     xmem::GuestAddr previous_free = 0;

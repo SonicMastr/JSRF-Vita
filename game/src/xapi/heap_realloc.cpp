@@ -15,19 +15,6 @@ namespace {
 // tag bits (0x3C000000).
 constexpr uint32_t kFlagsWantingExtra = 0x3C000100;
 
-// RemoveEntryList on a free block, toggling a small list's bit when it empties: realloc's inlined form, with no
-// fill-pattern check (that flag is never set, heap survey §8).
-void take_off_list(Heap& heap, xmem::GuestAddr block) {
-    HeapEntry& entry = entry_at(block);
-    const xmem::GuestAddr flink = entry.free_links.flink, blink = entry.free_links.blink;
-    list_at(blink).flink = flink;
-    list_at(flink).blink = blink;
-    if (flink == blink && entry.size < 0x80) {
-        uint8_t* bitmap = reinterpret_cast<uint8_t*>(heap.free_lists_in_use);
-        bitmap[entry.size >> 3] ^= uint8_t(1u << (entry.size & 7));
-    }
-}
-
 void zero(xmem::GuestAddr address, uint32_t bytes) {
     std::memset(xmem::host<uint8_t>(address), 0, bytes);
 }
@@ -62,7 +49,8 @@ void free_tail(xmem::GuestAddr heap_address, xmem::GuestAddr split, uint32_t fre
         return;
     }
     rest.flags = after.flags;
-    take_off_list(heap, next);
+    // RtlpRemoveFreeBlock, inlined at 0x0014A4D9-0x0014A513 with its fill-pattern check.
+    unlink_free_block(heap_address, next);
     heap.total_free_size -= after.size;
     free_size += after.size;
     if (free_size > 0xFF00) {

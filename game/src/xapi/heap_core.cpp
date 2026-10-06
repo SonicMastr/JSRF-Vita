@@ -59,8 +59,9 @@ uint32_t lowest_set_bit(uint32_t value) {
 }
 
 // RemoveEntryList on a free block, toggling its list's bit when a small list empties: the allocator's inlined form,
-// which has no fill-pattern check. Its exact-fit and bitmap paths only see small blocks; the merge with a free block
-// after a split can see a list-0 block, whose list has no bit.
+// which has no fill-pattern check. The exact-fit path (0x0014985B) toggles with no size test, but it sees only small
+// blocks once allocate refuses a size that wraps to no units; the merge with a free block after a split (CMP CX,0x80;
+// JNC) can see a list-0 block, whose list has no bit.
 void take_off_list(Heap& heap, xmem::GuestAddr block) {
     HeapEntry& entry = entry_at(block);
     const xmem::GuestAddr flink = entry.free_links.flink, blink = entry.free_links.blink;
@@ -231,9 +232,12 @@ xmem::GuestAddr create_heap(uint32_t flags, xmem::GuestAddr base, uint32_t reser
 
 // 0x001489AD. Each virtual block's reservation is released (its link read first), the lock forgotten unless the heap
 // is unserialized, then the record segments and the segments from 63 down to 0, so segment 0, which holds the heap
-// itself, goes last. No lock is taken and nothing is checked. It always returns 0.
+// itself, goes last. No lock is taken and nothing is checked. It always returns 0. Destroying the process heap would
+// tear down every allocation; its only caller, HeapDestroy from the pool teardown 0x001436D0, is gated (spec M11-D4).
 xmem::GuestAddr destroy_heap(xmem::GuestAddr heap_address) {
     if (heap_address == 0) return 0;
+    if (heap_address == process_heap())
+        unreachable("RtlDestroyHeap: the process heap (HeapDestroy's one caller, 0x001436D0, is gated, heap survey §7)");
     Heap& heap = heap_at(heap_address);
     const xmem::GuestAddr head = heap_address + uint32_t(offsetof(Heap, virtual_allocd_blocks));
     for (xmem::GuestAddr block = list_at(head).flink; block != head;) {
@@ -273,6 +277,10 @@ xmem::GuestAddr allocate(xmem::GuestAddr heap_address, uint32_t flags, uint32_t 
     flags |= heap.force_flags;
     const uint32_t allocation_size = ((size != 0 ? size : 1) + 0x1F) & 0xFFFFFFF0;
     const uint32_t index = allocation_size >> 4;
+    // A size of 0xFFFFFFE1 or more wraps to 0 units (no overflow test, heap survey §5.2). The original would then take
+    // list 0's tail as an exact fit and toggle a bit past the 16-byte in-use bitmap, in the heap's header. The CRT
+    // refuses such sizes, and the direct callers pass buffer and file sizes far below them (heap survey §6.1).
+    if (index == 0) unreachable("RtlAllocateHeap: a size above 0xFFFFFFE0 wrapped to 0 units (heap survey §5.2)");
     if ((flags & kHeapNoSerialize) == 0) {
         kernel::enter_critical_section(heap.lock_variable);
         locked = true;

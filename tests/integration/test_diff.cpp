@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -58,8 +59,8 @@ const std::set<std::string> kNotReached = {
     "math::hypotenuse", "math::make_ray", "math::inside_yz", "math::inside_zx", "math::inside_xy",
     "math::planes_facing",
     // XAPILIB's heap (game/src/xapi/README.md). Only RtlReAllocateHeap (0x0014A12E) calls extra_stuff, and no script
-    // reaches that. RtlSizeHeap and the return of an uncommitted-range record are first called after the A/B run's 60
-    // virtual seconds; a 120-second run compared them on every call.
+    // reaches that. RtlSizeHeap's only caller (_msize) and the return of a range record's (the range and decommit
+    // helpers) are replaced rows, whose C++ calls these directly: their A/B entries are never reached.
     "xapi::extra_stuff", "xapi::block_size", "xapi::return_uncommitted_range",
 };
 
@@ -180,8 +181,14 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
     // twice, never compared) would change the game's state and diverge (spec M9-D7).
     // Lockstep-only rows (spec M11-D3) are left out: --ab refuses them, and the hash compare above checks them.
     const std::vector<std::string> ab_names_list = ab_replacements();
-    if (ab_names_list.size() != names.size())
-        MESSAGE((names.size() - ab_names_list.size()), " lockstep-only rows are checked by the hash compare, not A/B");
+    std::vector<std::string> lockstep_names;
+    for (const std::string& name : names) {
+        if (std::find(ab_names_list.begin(), ab_names_list.end(), name) == ab_names_list.end())
+            lockstep_names.push_back(name);
+    }
+    if (!lockstep_names.empty())
+        MESSAGE(lockstep_names.size(), " lockstep-only rows are checked by the hash compare, not A/B: ",
+                joined(lockstep_names, ", "));
     const std::string ab_list = joined(ab_names_list, ",");   // the names are ASCII
     const std::wstring ab_names(ab_list.begin(), ab_list.end());
     const DeterministicRun ab_real = deterministic_run(

@@ -303,3 +303,133 @@ TEST_CASE("heap: destroy_heap releases the virtual blocks and the segments, segm
                                                      "free 0x00600000 0x00000000 0x00008000"});
     CHECK(f.kernel.reservations().empty());
 }
+
+TEST_CASE("heap: allocate takes a larger small list through the in-use bitmap and splits it") {
+    HeapFixture f;
+    const xmem::GuestAddr heap = make_process_heap(f);
+    // A 6-unit block between busy ones: 0x50 bytes (0x60 with the entry), then a 2-unit block.
+    const xmem::GuestAddr a = x::allocate(heap, 0, 0x50);
+    const xmem::GuestAddr b = x::allocate(heap, 0, 0x10);
+    REQUIRE(a == kFirst + 0x10);
+    REQUIRE(b == kFirst + 0x70);
+    REQUIRE(x::free_block(heap, 0, a) == 1);   // its neighbours are busy: it goes to list 6
+    REQUIRE(list_blocks(heap, 6) == std::vector<xmem::GuestAddr>{kFirst});
+    REQUIRE(x::heap_at(heap).free_lists_in_use[0] == (1u << 6));
+    REQUIRE(x::heap_at(heap).total_free_size == 0x96u);   // 0x90 after b, and the 6
+
+    // 0x20 bytes: 3 units. List 3 is empty, so the bitmap names list 6, whose block is split.
+    CHECK(x::allocate(heap, 0, 0x20) == kFirst + 0x10);
+    CHECK(f.entry(kFirst).size == 3);
+    CHECK(f.entry(kFirst).flags == x::kEntryBusy);
+    CHECK(f.entry(kFirst).unused_bytes == 0x10);
+    const xmem::GuestAddr rest = kFirst + 0x30;
+    CHECK(f.entry(rest).size == 3);
+    CHECK(f.entry(rest).previous_size == 3);
+    CHECK(f.entry(rest).flags == 0);
+    CHECK(f.entry(b - 0x10).previous_size == 3);
+    CHECK(list_blocks(heap, 6).empty());
+    CHECK(list_blocks(heap, 3) == std::vector<xmem::GuestAddr>{rest});
+    CHECK(x::heap_at(heap).free_lists_in_use[0] == (1u << 3));   // list 6's bit cleared, list 3's set
+    CHECK(x::heap_at(heap).total_free_size == 0x93u);
+}
+
+TEST_CASE("heap: the bitmap search goes on into the next dword") {
+    HeapFixture f;
+    const xmem::GuestAddr heap = make_process_heap(f);
+    // A 0x21-unit block (0x200 bytes) between busy ones; the 0x75 units after them stay on list 0x75.
+    const xmem::GuestAddr a = x::allocate(heap, 0, 0x200);
+    const xmem::GuestAddr b = x::allocate(heap, 0, 0x10);
+    REQUIRE(b == kFirst + 0x220);
+    REQUIRE(x::free_block(heap, 0, a) == 1);
+    REQUIRE(x::heap_at(heap).free_lists_in_use[1] == (1u << 1));   // list 0x21
+    REQUIRE(x::heap_at(heap).total_free_size == 0x96u);
+
+    // 0x1D0 bytes: 0x1E units. Lists 0x1E and 0x1F (the rest of dword 0) are empty; dword 1 names list 0x21.
+    CHECK(x::allocate(heap, 0, 0x1D0) == kFirst + 0x10);
+    CHECK(f.entry(kFirst).size == 0x1E);
+    const xmem::GuestAddr rest = kFirst + 0x1E0;
+    CHECK(f.entry(rest).size == 3);
+    CHECK(f.entry(rest).previous_size == 0x1E);
+    CHECK(f.entry(b - 0x10).previous_size == 3);
+    CHECK(list_blocks(heap, 3) == std::vector<xmem::GuestAddr>{rest});
+    CHECK(x::heap_at(heap).free_lists_in_use[0] == (1u << 3));
+    CHECK(x::heap_at(heap).free_lists_in_use[1] == 0u);
+    CHECK(x::heap_at(heap).total_free_size == 0x78u);
+}
+
+TEST_CASE("heap: free coalesces a block with the free blocks before and after it") {
+    HeapFixture f;
+    const xmem::GuestAddr heap = make_process_heap(f);
+    const xmem::GuestAddr a = x::allocate(heap, 0, 0x20);   // 3 units each
+    const xmem::GuestAddr b = x::allocate(heap, 0, 0x20);
+    const xmem::GuestAddr c = x::allocate(heap, 0, 0x20);
+    REQUIRE(c == kFirst + 0x70);
+    REQUIRE(x::free_block(heap, 0, a) == 1);   // alone: list 3
+    // c merges with the 0x8F units after it, which carry LAST_ENTRY: 0x92 units on list 0.
+    REQUIRE(x::free_block(heap, 0, c) == 1);
+    REQUIRE(f.entry(kFirst + 0x60).size == 0x92);
+    REQUIRE(f.entry(kFirst + 0x60).flags == x::kEntryLastEntry);
+    REQUIRE(x::heap_at(heap).total_free_size == 0x95u);
+
+    // b merges with a before it, then with c's run after it: the heap's one block again.
+    CHECK(x::free_block(heap, 0, b) == 1);
+    CHECK(f.entry(kFirst).size == 0x98);
+    CHECK(f.entry(kFirst).flags == x::kEntryLastEntry);
+    CHECK(x::segment_at(kSegment0).last_entry_in_segment == kFirst);
+    CHECK(list_blocks(heap, 0) == std::vector<xmem::GuestAddr>{kFirst});
+    CHECK(list_blocks(heap, 3).empty());
+    CHECK(x::heap_at(heap).free_lists_in_use[0] == 0u);
+    CHECK(x::heap_at(heap).total_free_size == 0x98u);
+}
+
+TEST_CASE("heap: free decommits a run of at least DeCommitFreeBlockThreshold units once the free total is large") {
+    HeapFixture f;
+    // 0x20000 bytes committed: one free block of 0x1F98 units.
+    const xmem::GuestAddr heap = x::create_heap(x::kHeapGrowable, 0, 0x100000, 0x20000, 0, process_parameters(f));
+    REQUIRE(heap == kProcess);
+    const xmem::GuestAddr a = x::allocate(heap, 0, 0x1FF0);   // 0x200 units
+    const xmem::GuestAddr b = x::allocate(heap, 0, 0x10);     // after it, so a has no free neighbour
+    REQUIRE(a == kFirst + 0x10);
+    REQUIRE(b == kFirst + 0x2010);
+    const uint32_t pages = x::segment_at(kSegment0).number_of_uncommitted_pages;
+    f.kernel.calls.clear();
+
+    // 0x200 units: at least the threshold 0x100, and 0x1D96 + 0x200 free units pass 0x1000. The run's whole page
+    // (0x00601000) is decommitted; 0x98 units before it and 0x68 after it are freed.
+    CHECK(x::free_block(heap, 0, a) == 1);
+    CHECK(f.kernel.calls == std::vector<std::string>{"enter 0x00600610", "free 0x00601000 0x00001000 0x00004000",
+                                                     "leave 0x00600610"});
+    CHECK(f.entry(kFirst).size == 0x98);
+    CHECK(f.entry(kFirst).flags == x::kEntryLastEntry);
+    const xmem::GuestAddr tail = kProcess + 0x2000;
+    CHECK(f.entry(tail).size == 0x68);
+    CHECK(f.entry(tail).previous_size == 0);
+    CHECK(f.entry(tail).flags == 0);
+    CHECK(f.entry(b - 0x10).previous_size == 0x68);
+    CHECK(list_blocks(heap, 0x68) == std::vector<xmem::GuestAddr>{tail});
+    CHECK(x::segment_at(kSegment0).last_entry_in_segment == kFirst);
+    CHECK(x::segment_at(kSegment0).number_of_uncommitted_pages == pages + 1);
+    CHECK(x::range_at(x::segment_at(kSegment0).uncommitted_ranges).address == kProcess + 0x1000);
+    CHECK(x::heap_at(heap).total_free_size == 0x1E96u);   // 0x1D96 + 0x98 + 0x68
+}
+
+TEST_CASE("heap: the dead paths of create, allocate and destroy stop the program (spec M11-D4)") {
+    HeapFixture f;
+    using test_support::stop_message;
+    CHECK(stop_message([&] { x::create_heap(x::kHeapGrowable, 0x00650000, 0x100000, 0x1000, 0, process_parameters(f)); })
+              .find("RtlCreateHeap: a caller-supplied base") != std::string::npos);
+    f.at<uint8_t>(0x0027DCD9) = 8;   // the global flag byte's heap-tagging bit
+    CHECK(stop_message([&] { x::create_heap(x::kHeapGrowable, 0, 0x100000, 0x1000, 0, process_parameters(f)); })
+              .find("RtlCreateHeap: heap tagging") != std::string::npos);
+    f.at<uint8_t>(0x0027DCD9) = 0;
+
+    const xmem::GuestAddr heap = HeapFixture::kHeap;   // the process heap (0x0027DCD4)
+    CHECK(stop_message([&] { x::allocate(heap, x::kHeapNoSerialize, 0xFFFFFFF0); })
+              .find("RtlAllocateHeap: a size above 0xFFFFFFE0") != std::string::npos);
+    f.heap().flags = x::kHeapGrowable;
+    f.heap().virtual_memory_threshold = 0xFF00;
+    f.kernel.fail_next_allocate = FakeKernel::kNoMemory;   // a virtual block that cannot be had
+    CHECK(stop_message([&] { x::allocate(heap, x::kHeapNoSerialize | x::kHeapGenerateExceptions, 0x100000); })
+              .find("RtlAllocateHeap: HEAP_GENERATE_EXCEPTIONS") != std::string::npos);
+    CHECK(stop_message([&] { x::destroy_heap(heap); }).find("RtlDestroyHeap: the process heap") != std::string::npos);
+}

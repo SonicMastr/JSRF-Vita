@@ -289,7 +289,8 @@ const std::vector<Replacement>& replacements() {
         lockstep_only(JSRF_REPLACE(0x0017C953, crt::malloc, "FF3504522600"), kKernelCalls),
         lockstep_only(JSRF_REPLACE(0x0017C965, crt::free, "6A0C6858421E"), kKernelCalls),
         lockstep_only(JSRF_REPLACE(0x0017E64C, crt::realloc, "6A106830431E"), kKernelCalls),
-        lockstep_only(JSRF_REPLACE(0x0017E807, crt::msize, "6A106840431E"), kKernelCalls),
+        // _msize only reads (GetProcessHeap, then RtlSizeHeap, which takes no lock), so A/B can compare it.
+        JSRF_REPLACE(0x0017E807, crt::msize, "6A106840431E"),
         lockstep_only(JSRF_REPLACE(0x00180D39, crt::calloc_crt, "568B7424080F"), kKernelCalls),
         // The angle table and MMATRIX's stack, which live in memory from VirtualAlloc (spec M11 §4 item 10). Each
         // runs once when the game starts or ends. create_angle_table's bytes hold its CALL to 0x0014C910.
