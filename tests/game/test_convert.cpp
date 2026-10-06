@@ -63,6 +63,31 @@ TEST_CASE("convert: truncate_to_int32 rounds toward zero, with the same out-of-r
     CHECK(truncate_to_int32(-kInf) == kIndefinite);
 }
 
+// The CRT's _ftol (0x0017C3E8, spec M11-D6): ST0 at the game's 53-bit precision, truncated to EDX:EAX. It rounds with
+// FISTP and then steps one toward zero when the rounding went away from it, so the result is the truncation; FISTP's
+// 0x8000000000000000 comes back unchanged for NaN, infinities and values outside int64.
+TEST_CASE("convert: truncate_to_int64 is _ftol: toward zero, 0x8000000000000000 out of range") {
+    const int64_t indefinite = std::numeric_limits<int64_t>::min();
+    CHECK(game::truncate_to_int64(2.5) == 2);       // FISTP gives 2 (ties to even): kept
+    CHECK(game::truncate_to_int64(3.5) == 3);       // FISTP gives 4: one step back toward zero
+    CHECK(game::truncate_to_int64(-2.5) == -2);
+    CHECK(game::truncate_to_int64(-3.5) == -3);
+    CHECK(game::truncate_to_int64(-0.75) == 0);
+    CHECK(game::truncate_to_int64(4294967296.75) == 4294967296);   // beyond int32
+    CHECK(game::truncate_to_int64(-1e15 - 0.5) == -1000000000000000);
+    CHECK(game::truncate_to_int64(9223372036854774784.0) == 9223372036854774784);   // 2^63 - 1024, the largest double below 2^63
+    CHECK(game::truncate_to_int64(9223372036854775808.0) == indefinite);            // 2^63
+    CHECK(game::truncate_to_int64(-9223372036854775808.0) == indefinite);           // -2^63 fits: the same bits
+    CHECK(game::truncate_to_int64(-9223372036854777856.0) == indefinite);           // below -2^63
+    CHECK(game::truncate_to_int64(kNaN) == indefinite);
+    CHECK(game::truncate_to_int64(kInf) == indefinite);
+    CHECK(game::truncate_to_int64(-kInf) == indefinite);
+    // A caller that reads only EAX gets the low dword, which is not truncate_to_int32's result outside int32.
+    CHECK(uint32_t(game::truncate_to_int64(4294967296.75)) == 0u);
+    CHECK(truncate_to_int32(4294967296.75) == kIndefinite);
+    CHECK(uint32_t(game::truncate_to_int64(kNaN)) == 0u);
+}
+
 #if defined(JSRF_TEST_HAS_SSE)
 TEST_CASE("convert: both agree with the x86 instructions on floats, including the edges") {
     std::vector<float> values = {0.5f, 1.5f, 2.5f, -0.5f, -2.5f, 3.75f, -3.75f, 2147483520.0f, 2147483648.0f,

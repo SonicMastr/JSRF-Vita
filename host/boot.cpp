@@ -16,6 +16,7 @@
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
 #include "frame_stats.h"
+#include "game/hybrid/kernel_services.h"
 #include "game/hybrid/x87_exact.h"
 #include "input/live_input.h"
 #include "input/recording_input.h"
@@ -90,6 +91,13 @@ void kernel_log(xkrnl::LogLevel level, const char* message) {
 // The kernel's deadlock report (spec M4b-D5, amendment A11): it has logged `lockstep: deadlock ...` already.
 void on_lockstep_failed(const char*) {
     runtime::end_process(4, "lockstep: stopped (exit code 4)");
+}
+
+// game::kernel's fatal service (spec M11-D2, D4): decompiled code reached a path its survey showed was dead, or a
+// kernel service was missing. Logs `game: <message>` and ends the run with exit code 6.
+[[noreturn]] void game_fatal(const char* message) {
+    log::write(log::Level::Error, "game: %s", message);
+    runtime::end_process(6, "game: stopped (exit code 6)");
 }
 
 // The frame hook Swap calls (xd3d8::Services::frame_presented is a plain function pointer). Set before the guest
@@ -387,6 +395,9 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     xmem::set_base(0);
     // The x87 sequences run the original's instructions here, so A/B compares them bit for bit (spec M10-D2).
     game::hybrid::install_exact_x87();
+    // The decompiled XAPI and CRT code reaches the kernel through xkrnl's functions, as the guest's thunks do (spec
+    // M11-D2). A dead path it reaches, or a missing service, ends the run with exit code 6 (M11-D4).
+    game::hybrid::install_kernel_services(game_fatal);
     std::vector<const game::Replacement*> replaced;
     if (o.replacements.empty()) {
         replaced = patch::default_replacements(game::replacements());

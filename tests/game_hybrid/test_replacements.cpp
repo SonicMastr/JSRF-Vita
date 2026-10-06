@@ -104,9 +104,9 @@ TEST_CASE("the game's table: the RNG, MMATRIX, and the planted bad rng_next_unit
     CHECK(game::find_replacement("matrix::restore_stack")->convention == game::Convention::Stdcall);
 }
 
-TEST_CASE("every real row can be put under A/B: one that takes a pointer declares its footprint (spec M9-D7)") {
+TEST_CASE("every real row can be put under A/B, or says why not: a pointer needs a footprint (spec M9-D7, M11-D3)") {
     for (const game::Replacement& r : game::replacements()) {
-        if (r.planted) continue;
+        if (r.planted || r.lockstep_only_reason) continue;
         CHECK_MESSAGE((!r.takes_pointers || r.footprint), r.name, " takes a pointer but declares no footprint");
     }
     // MMATRIX's matrices live on the heap, outside the globals A/B always compares, so every matrix function that

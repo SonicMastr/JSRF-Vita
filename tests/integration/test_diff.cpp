@@ -77,6 +77,14 @@ std::vector<std::string> real_replacements() {
     return names;
 }
 
+// The real rows A/B can compare: all but the lockstep-only ones (spec M11-D3), which the hash compare checks instead.
+std::vector<std::string> ab_replacements() {
+    std::vector<std::string> names;
+    for (const game::Replacement& r : game::replacements())
+        if (!r.planted && !r.lockstep_only_reason) names.push_back(r.name);
+    return names;
+}
+
 std::string joined(const std::vector<std::string>& names, const char* separator) {
     std::string out;
     for (const std::string& n : names) out += (out.empty() ? "" : separator) + n;
@@ -154,7 +162,11 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
     // script reaches at least once; the ones it never reaches show 0. It is also hash-compared with the pristine run:
     // A/B restores what the original wrote before the replacement runs, so a footprint that missed a write (applied
     // twice, never compared) would change the game's state and diverge (spec M9-D7).
-    const std::string ab_list = joined(names, ",");   // the names are ASCII
+    // Lockstep-only rows (spec M11-D3) are left out: --ab refuses them, and the hash compare above checks them.
+    const std::vector<std::string> ab_names_list = ab_replacements();
+    if (ab_names_list.size() != names.size())
+        MESSAGE((names.size() - ab_names_list.size()), " lockstep-only rows are checked by the hash compare, not A/B");
+    const std::string ab_list = joined(ab_names_list, ",");   // the names are ASCII
     const std::wstring ab_names(ab_list.begin(), ab_list.end());
     const DeterministicRun ab_real = deterministic_run(
         xbe, "jsrf_diff_ab_real",
@@ -163,7 +175,7 @@ TEST_CASE("diff: the planted bad rng_next_unit is caught by A/B and by bisection
     ok = check_run(ab_real, kModeLine, false) && ok;
     CHECK(ab_real.log_text.find("lockstep: diverged") == std::string::npos);
     ok = ok && ab_real.log_text.find("lockstep: diverged") == std::string::npos;
-    for (const std::string& name : names) {
+    for (const std::string& name : ab_names_list) {
         const long count = comparisons_of(ab_real.log_text, name);
         const bool reached = kNotReached.count(name) == 0;
         CHECK_MESSAGE((reached ? count > 0 : count == 0), name, ": ", count, " comparisons, expected ",

@@ -295,6 +295,18 @@ TEST_CASE("A/B refuses a method or a pointer parameter without a footprint, and 
     CHECK(patch::ab_summary().empty());   // nothing was started
 }
 
+TEST_CASE("A/B refuses a row marked lockstep-only, with its reason (spec M11-D3)") {
+    KernelFixture f;
+    Site site(reinterpret_cast<const void*>(&original_step));
+    std::vector<std::string> stops;
+    std::string err;
+    const game::Replacement row =
+        game::lockstep_only(JSRF_REPLACE(site.address(), good_step, site.bytes.c_str()), "it reserves pages");
+    CHECK_FALSE(patch::start_ab(config_for({&row}, site, 1, stops), err));
+    CHECK(err == "A/B: good_step is checked by lockstep only: it reserves pages (spec M11-D3)");
+    CHECK(patch::ab_summary().empty());
+}
+
 TEST_CASE("A/B: a footprint's regions are compared and restored like the globals (spec M9-D7)") {
     KernelFixture f;
     std::memset(g_globals, 0, sizeof g_globals);

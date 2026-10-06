@@ -194,6 +194,8 @@ void compare(const void* key, const xkrnl::GuestRegs& original, const xkrnl::Gue
 // Why `r` cannot be compared, or "".
 std::string refusal(const game::Replacement& r, const Harness& h) {
     const std::string name = std::string("A/B: ") + r.name;
+    if (r.lockstep_only_reason)
+        return name + " is checked by lockstep only: " + r.lockstep_only_reason + " (spec M11-D3)";
     // Spec M7-D5: only the regions are snapshotted and compared, so a write through a pointer would be applied twice
     // (by the original, then by the replacement) and never compared, unless the row declares it (M9-D7).
     if (r.takes_pointers && !r.footprint)
