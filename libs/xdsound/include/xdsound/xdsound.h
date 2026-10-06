@@ -29,8 +29,9 @@ public:
     virtual void flush() {}
 };
 
-// The outputs, set once by the host before the game starts; they must live until the process ends. The mix clock
-// starts with DirectSoundCreate when there is at least one.
+// The outputs, set once by the host before the game starts; they must live until the process ends. Once they are set
+// (even to none: --mute without --audio-dump), DirectSoundCreate starts the mix clock, so a run has the same kernel
+// timers with or without sound and deterministic runs stay comparable (spec M6-D2).
 void set_outputs(std::vector<AudioOutput*> outputs);
 // Flushes every output (the WAV dump's tail and sizes); the host calls it before the process ends. Best effort: it
 // does nothing while the mix clock is rendering.

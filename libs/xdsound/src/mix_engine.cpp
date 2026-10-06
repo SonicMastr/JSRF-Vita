@@ -23,6 +23,7 @@ constexpr DWORD kDeferred = 1;                  // DS3D_DEFERRED; DS3D_IMMEDIATE
 std::mutex g_mixer_lock;
 Mixer g_mixer;
 std::vector<AudioOutput*> g_outputs;
+bool g_outputs_set = false;   // the host called set_outputs: jsrf.exe always does, unit tests mostly do not
 uint64_t g_last_tick = 0;
 bool g_has_last_tick = false;
 
@@ -143,7 +144,7 @@ void after_3d_change(const Buffer& b, uint32_t apply) {
 void start_mix_clock() {
     {
         const std::lock_guard<std::mutex> lock(g_mixer_lock);
-        if (g_outputs.empty() || g_clock_running) return;
+        if (!g_outputs_set || g_clock_running) return;
         g_has_last_tick = false;
     }
     xkrnl::KeInitializeTimerEx(&g_timer, xkrnl::NotificationTimer);
@@ -164,7 +165,7 @@ void mix_until(uint64_t t) {
     g_last_tick = t;
     if (end - first > kMaxTickFrames) first = end - kMaxTickFrames;
     const uint32_t count = uint32_t(end - first);
-    if (count == 0) return;
+    if (count == 0 || g_outputs.empty()) return;   // muted without a dump: the clock ticks, nothing is rendered
     std::vector<float> mixed(size_t(count) * 2, 0.0f);
     g_mixer.render(first, count, mixed.data());
     std::vector<int16_t> pcm(mixed.size());
@@ -176,6 +177,7 @@ void reset_mixing() {
     const std::lock_guard<std::mutex> lock(g_mixer_lock);
     g_mixer = Mixer();
     g_has_last_tick = false;
+    g_outputs_set = false;
     g_listener = Listener3d();
     g_pending_listener = Listener3d();
     g_listener_pending = false;
@@ -189,6 +191,7 @@ namespace xdsound {
 void set_outputs(std::vector<AudioOutput*> outputs) {
     const std::lock_guard<std::mutex> lock(detail::g_mixer_lock);
     detail::g_outputs = std::move(outputs);
+    detail::g_outputs_set = true;
 }
 
 void flush_outputs() {

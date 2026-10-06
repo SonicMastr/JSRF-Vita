@@ -27,7 +27,9 @@ uint64_t fake_clock() { return g_now; }
 // Keeps whatever the mix clock writes.
 struct CaptureOutput : AudioOutput {
     std::vector<int16_t> samples;
-    void write(const int16_t* frames, uint32_t count) override { samples.insert(samples.end(), frames, frames + 2 * count); }
+    void write(const int16_t* frames, uint32_t count) override {
+        samples.insert(samples.end(), frames, frames + 2 * count);
+    }
 };
 
 // A DirectSound object on a fake clock, with a capture output set after DirectSoundCreate (so no kernel timer runs:

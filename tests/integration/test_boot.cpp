@@ -85,7 +85,7 @@ TEST_CASE("boot: jsrf.exe draws the logos, the warning and the title the same wa
         fs::remove_all(userdata, ec);
         fs::remove(log, ec);
         const std::wstring cmd = L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
-                                 L"\" --userdata \"" + userdata.wstring() + L"\" --hidden-window --run-for " +
+                                 L"\" --userdata \"" + userdata.wstring() + L"\" --hidden-window --mute --run-for " +
                                  std::to_wstring(kRunForSeconds) + L" --probe-frames " + probe_list +
                                  L" --input-script \"" + no_input.wstring() + L"\" --log \"" + log.wstring() + L"\"";
         const DWORD code = run(cmd, (kRunForSeconds + 60) * 1000);
@@ -257,7 +257,7 @@ TEST_CASE("boot: jsrf.exe refuses to run when a patch site does not match symbol
 
     fs::remove(log, ec);
     const DWORD code = run(L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
-                           L"\" --hidden-window --symbols \"" + symbols_copy.wstring() + L"\" --log \"" + log.wstring() + L"\"");
+                           L"\" --hidden-window --mute --symbols \"" + symbols_copy.wstring() + L"\" --log \"" + log.wstring() + L"\"");
     const std::string text = read_all(log);
     INFO("exit code ", code, ", log:\n", text);
     CHECK(code == 1);
@@ -284,7 +284,7 @@ TEST_CASE("boot: jsrf.exe refuses a --data folder that does not exist") {
     fs::remove_all(missing, ec);
     fs::remove(log, ec);
     const DWORD code = run(L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + (missing / "default.xbe").wstring() +
-                           L"\" --hidden-window --data \"" + missing.wstring() + L"\" --log \"" + log.wstring() + L"\"");
+                           L"\" --hidden-window --mute --data \"" + missing.wstring() + L"\" --log \"" + log.wstring() + L"\"");
     const std::string text = read_all(log);
     INFO("exit code ", code, ", log:\n", text);
     CHECK(code == 1);

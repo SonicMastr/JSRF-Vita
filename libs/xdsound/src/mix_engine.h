@@ -36,7 +36,7 @@ Source3d& source_for(Buffer& b, uint32_t apply);
 void after_3d_change(const Buffer& b, uint32_t apply);
 
 // The mix clock (M6-D2): a kernel timer every 10 ms whose DPC renders the audio since its last tick to the outputs.
-// Started by DirectSoundCreate when the host set outputs; harmless to start twice.
+// Started by DirectSoundCreate once the host called set_outputs (even with none); harmless to start twice.
 void start_mix_clock();
 // Renders the output frames of (last tick, t] to the outputs, then makes t the last tick. The DPC calls it with the
 // clock's time; tests call it directly.

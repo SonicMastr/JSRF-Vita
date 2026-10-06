@@ -265,7 +265,8 @@ HRESULT XBOXAPI IDirectSound_SetI3DL2Listener(void* pDS, const void* pListener, 
     // Reverb is not rendered (spec M6 §1): every listener the census saw has lRoom (the first field) at -10000, off.
     LONG room = kReverbOff;
     if (pListener) std::memcpy(&room, pListener, sizeof room);
-    if (room > kReverbOff) xkrnl::warn_once("IDirectSound_SetI3DL2Listener", DWORD(room), "I3DL2 reverb is not rendered");
+    if (room > kReverbOff)
+        xkrnl::warn_once("IDirectSound_SetI3DL2Listener", DWORD(room), "I3DL2 reverb is not rendered");
     return accept_listener_setting(pDS, "IDirectSound_SetI3DL2Listener");
 }
 

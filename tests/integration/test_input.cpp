@@ -65,7 +65,7 @@ Boot boot(const std::string& xbe, const std::string& name, const std::wstring& o
     fs::remove_all(userdata, ec);
     fs::remove(b.log, ec);
     const std::wstring cmd = L"\"" + fs::path(JSRF_HOST_EXE).wstring() + L"\" --xbe \"" + fs::path(xbe).wstring() +
-                             L"\" --userdata \"" + userdata.wstring() + L"\" --hidden-window --run-for " +
+                             L"\" --userdata \"" + userdata.wstring() + L"\" --hidden-window --mute --run-for " +
                              std::to_wstring(kRunForSeconds) + L" " + options + L" --log \"" + b.log.wstring() + L"\"";
     b.code = run(cmd, (kRunForSeconds + 60) * 1000);
     b.log_text = read_all(b.log);
