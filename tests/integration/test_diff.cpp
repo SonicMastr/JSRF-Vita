@@ -50,7 +50,7 @@ const std::set<std::string> kNotReached = {
     // look_at's C++, which A/B compares as a whole.
     "matrix::multiply_right",
     // The math library (game/src/math/README.md). The three inside_* tests are reached only through
-    // point_in_triangle's tail jump, which A/B compares as a whole.
+    // point_in_triangle's tail jump, which lands on their replacements on both sides of its A/B.
     "math::subtract_in_place", "math::horizontal_distance_squared", "math::rotate_y", "math::negate",
     "math::lerp_scalar", "math::lerp_color", "math::clamp_int", "math::clamp_uint", "math::scale_to_int",
     "math::hypotenuse", "math::make_ray", "math::inside_yz", "math::inside_zx", "math::inside_xy",

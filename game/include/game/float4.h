@@ -18,7 +18,10 @@
 // SSE runs RCPPS/RSQRTPS, so the hybrid host and a native x86 build give the original's exact bits on the same CPU
 // (the tables differ between Intel and AMD). NEON refines its 8-bit FRECPE/FRSQRTE with one Newton step. The scalar
 // backend divides exactly. Special values follow x86: 1/+-0 = +-inf, 1/+-inf = +-0, rsqrt(+-0) = +-inf,
-// rsqrt(x < 0) = NaN, rsqrt(+inf) = +0. Denormal inputs are outside the contract.
+// rsqrt(x < 0) = NaN, rsqrt(+inf) = +0. Outside the contract: denormal inputs, and finite inputs above 2^126 in
+// magnitude, whose reciprocal (and NEON's Newton term y*y for the rsqrt) is denormal: RCPSS flushes it to zero, the
+// scalar backend keeps it, AArch64's FRECPE returns a denormal estimate, and ARMv7 NEON flushes y*y, which leaves
+// its rsqrt 1.5 times too large. The game's values (squared lengths) stay far below.
 #include <cfloat>
 #include <cmath>
 #include <cstring>

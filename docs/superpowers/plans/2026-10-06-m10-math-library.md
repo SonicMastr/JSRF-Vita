@@ -25,16 +25,16 @@
 
 - [ ] Write `tests/game/test_convert.cpp`. It covers ties (0.5→0, 1.5→2, 2.5→2, −0.5→−0, −1.5→−2), ±2³¹ and their neighbours, NaN, ±∞ (0x80000000), and truncation toward zero (−1.7→−1).
 - [ ] Implement `game/include/game/convert.h` (header-only):
-  - `round_to_int32(double)`: `std::nearbyint` after the range check;
-  - `truncate_to_int32(double)`: a cast after the range check;
-  - in both, the range check is `!(v > -2147483649.0 && v < 2147483648.0)` → INT32_MIN for round, `!(v > -2147483649.0 && v < 2147483648.0)` → INT32_MIN for truncate, applied before the conversion.
+  - `round_to_int32(double)`: `std::nearbyint`, then the range check on the rounded value (so 2147483647.5, which rounds to 2³¹, gives INT32_MIN);
+  - `truncate_to_int32(double)`: `std::trunc`, then the same range check;
+  - the range check is `-2147483648.0 <= r && r <= 2147483647.0`, false for NaN; outside it the result is INT32_MIN (0x80000000).
 - [ ] Commit.
 
 ### Task 2: Estimates and shuffles in `Float4`
 
 - [ ] Extend `tests/game/test_float4.cpp`:
   - check every backend's estimate against the exact value within 1.5·2⁻¹², and the special values;
-  - on SSE, `rcp_estimate(x) == _mm_rcp_ss` is checked through the scalar API on x86 builds only (`#if JSRF_FLOAT4_SSE`);
+  - on SSE, `reciprocal_estimate(x) == _mm_rcp_ss` is checked through the scalar API on x86 builds only (`#if JSRF_FLOAT4_SSE`);
   - check that shuffles and `with_lane0` give the scalar reference's result bit for bit.
 - [ ] Implement them in `float4.h`:
   - `Float4Scalar`: exact;

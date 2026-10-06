@@ -15,6 +15,10 @@ void set_exact_hooks(const ExactHooks* hooks) {
     g_hooks = hooks;
 }
 
+const ExactHooks* exact_hooks() {
+    return g_hooks;
+}
+
 int32_t atan2_to_angle(double y, double x, float scale) {
     if (g_hooks && g_hooks->atan2_to_angle) return g_hooks->atan2_to_angle(y, x, scale);
     // FPATAN returns atan(ST1 / ST0) in the quadrant of (ST0, ST1), which is std::atan2(y, x); FMUL rounds the product

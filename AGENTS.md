@@ -257,15 +257,16 @@ The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written p
    - `rcpss` and `rsqrtss` go through `game::reciprocal_estimate` and `game::rsqrt_estimate`, or the `Float4` members. They are the target's fastest estimate, held to x86's accuracy, and exact on the hybrid host (M10-D1).
    - Conversions to integers go through `game::round_to_int32` and `game::truncate_to_int32` (`game/convert.h`). Never a cast, which is undefined out of range (M10-D3).
    - x87 transcendental sequences go through `game::x87` (`game/x87.h`). Each has a portable body, plus an exact body in `game/hybrid/src/x87_exact.cpp` that the host installs at boot (M10-D2). A new sequence adds one of each.
-   - Comparisons keep the original's unordered outcome (M10-D4). After COMISS a, b:
-     - `ja` → `a > b`;
+   - Comparisons keep the original's unordered outcome (M10-D4). After COMISS or UCOMISS a, b:
+     - `ja` or `cmova` → `a > b`;
      - `jae` → `a >= b`;
      - `jb` → `!(a >= b)`;
      - `jbe` → `!(a > b)`;
-     - `je` → `!(a < b || a > b)`.
+     - `je` → `!(a < b || a > b)`;
+     - `jne` → `a < b || a > b`.
 
      An x87 FCOM is mapped by the condition bits that its `test ah` reads.
-   - A result the original stores in a game global before returning it (0x00264BB4, 0x00264B80) is stored there too (M10-D6).
+   - An x87 result is returned as what the original leaves in ST0 (M10-D6): `float` when it ends with FLD of a stored float, `double` when the value is unrounded. A result the original also stores in a game global (0x00264BB4, 0x00264B80) is stored there too.
 5. **Write unit tests** in `tests/game/` against hand-worked values, on a `test_support::GuestMemory` buffer (`tests/game/guest_memory.h`, at a non-zero base). Choose values where a different grouping of the arithmetic would round differently (`tests/game/test_matrix_transform.cpp`). These tests run on x86, x64, Linux GCC and Clang, and compile for ARM.
 6. **Add the row** to `game::replacements()` in `game/hybrid/src/replacements.cpp`:
    - `JSRF_REPLACE` for a cdecl original, `JSRF_REPLACE_FASTCALL` or `JSRF_REPLACE_STDCALL` for those conventions (a binding entry, M9-D3), `JSRF_REPLACE_METHOD` for a member.

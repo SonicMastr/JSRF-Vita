@@ -14,7 +14,7 @@ namespace game::x87 {
 // FLD y; FLD x; FPATAN; FMUL dword scale; FISTP: the angle of the point (x, y), from atan2(y, x) in radians, times
 // `scale`, rounded to the nearest integer (ties to even; 0x80000000 when out of range). The game's binary angles use
 // a scale of 65536 / 2pi. The portable body rounds the product in double, so it differs from the x87 only when the
-// scaled angle lies within about 1e-12 of a half-integer (spec M10 R2).
+// scaled angle lies within about 1e-11 of a half-integer (spec M10 R2).
 int32_t atan2_to_angle(double y, double x, float scale);
 
 // The exact versions, one per sequence; a null entry runs the portable body.
@@ -23,5 +23,7 @@ struct ExactHooks {
 };
 // Installs `hooks` (nullptr for the portable bodies). Called once at boot, before any game code runs.
 void set_exact_hooks(const ExactHooks* hooks);
+// The hooks installed, or nullptr.
+const ExactHooks* exact_hooks();
 
 }  // namespace game::x87

@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 #include "game/x87.h"
 #include "matrix_fixture.h"
@@ -15,6 +16,7 @@ using test_support::MatrixFixture;
 namespace {
 
 const mx::Matrix kIdentity = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+const float kNaN = std::numeric_limits<float>::quiet_NaN();
 
 // Within `tolerance` of `want`, element by element.
 void check_near(const mx::Matrix& got, const mx::Matrix& want, float tolerance) {
@@ -75,6 +77,13 @@ TEST_CASE("matrix: look_at moves the eye to the origin and turns the target onto
     mx::look_at(&eye, &up, 0);
     CHECK(std::fabs(f.current().m[1][2] - 1.0f) < 2e-3f);
     CHECK(std::fabs(f.current().m[2][1] + 1.0f) < 2e-3f);
+
+    // A NaN rsqrt is not above the steep limit (COMISS; JA not taken): the normal case, whose horizontal length
+    // (0x00264BE4) is the reciprocal of rsqrt(dx^2 + dz^2), NaN here; the steep case would store a finite one.
+    f.current() = kIdentity;
+    const game::Vector3 nan_target = {kNaN, 2, 13};
+    mx::look_at(&eye, &nan_target, 0);
+    CHECK(std::isnan(f.at<float>(0x00264BE4)));
 }
 
 TEST_CASE("matrix: look_at's roll rotates about Z by the table's angle") {
@@ -119,4 +128,19 @@ TEST_CASE("matrix: matrix_angles reads X, Y and Z angles off the rotation, and h
     mx::matrix_angles(angles, 0);
     CHECK(angles[0] == 46);    // atan2(0.5, 1)
     CHECK(angles[1] == 0x4000);
+
+    // Unordered: a NaN |m00| + |m01| is gimbal lock (FCOMP sets C0; JNE taken), and a NaN m02 is not below the
+    // constant, so it takes the -m10 case.
+    gimbal.m[0][0] = kNaN;
+    f.current() = gimbal;
+    mx::matrix_angles(angles, 0);
+    CHECK(angles[0] == 46);
+    CHECK(angles[1] == 0x4000);
+    CHECK(angles[2] == 0);
+    gimbal.m[0][0] = 0;
+    gimbal.m[0][2] = kNaN;
+    f.current() = gimbal;
+    mx::matrix_angles(angles, 0);
+    CHECK(angles[0] == -46);
+    CHECK(angles[1] == -0x4000);
 }

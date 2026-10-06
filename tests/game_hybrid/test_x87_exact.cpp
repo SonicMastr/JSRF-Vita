@@ -1,6 +1,6 @@
 // The hybrid host's exact x87 sequences (spec M10-D2): the same results as the portable bodies away from rounding
-// ties, and, at a tie, the result of the x87 itself. The tests run on the host thread, whose x87 control word is the
-// Windows default (53-bit precision, round to nearest), the same as the game's.
+// ties, where only the x87 itself decides, and installed in place of them at boot. The tests run on the host thread,
+// whose x87 control word is the Windows default (53-bit precision, round to nearest), the same as the game's.
 #include <doctest/doctest.h>
 
 #include <cmath>
@@ -43,8 +43,13 @@ TEST_CASE("x87 exact: atan2_to_angle agrees with the portable body except within
 }
 
 TEST_CASE("x87 exact: installing the hooks routes game::x87 to the x87") {
+    game::x87::set_exact_hooks(nullptr);
+    CHECK(game::x87::exact_hooks() == nullptr);
     game::hybrid::install_exact_x87();
-    CHECK(game::x87::atan2_to_angle(1.0, 1.0, 2.0f) == game::hybrid::exact_atan2_to_angle(1.0, 1.0, 2.0f));
-    CHECK(game::x87::atan2_to_angle(1.0, 0.0, 2.0f) == 3);
+    // Away from a tie the two bodies agree, so the routing is checked by the hook installed, not by a result.
+    const game::x87::ExactHooks* hooks = game::x87::exact_hooks();
+    REQUIRE(hooks != nullptr);
+    CHECK(hooks->atan2_to_angle == &game::hybrid::exact_atan2_to_angle);
+    CHECK(game::x87::atan2_to_angle(1.0, 0.0, 2.0f) == 3);   // pi/2 * 2 = 3.14..., through the installed hook
     game::x87::set_exact_hooks(nullptr);
 }

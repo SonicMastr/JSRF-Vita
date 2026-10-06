@@ -183,7 +183,7 @@ const std::vector<Replacement>& replacements() {
         JSRF_REPLACE(0x0014CCD0, math::scale_to_int, "F30F10442404F30F59"),
         JSRF_REPLACE(0x0014CD80, math::hypotenuse, "F30F10442404F30F10"),
         // The math library's angles (game/src/math/angle.cpp, spec M10 §4); restore_angle_table and MMATRIX's
-        // restore_stack differ only at their 10th byte.
+        // restore_stack differ only at their 11th byte.
         JSRF_REPLACE_FASTCALL(0x0014C620, math::sin_of, "A1A44B260081E1FFFF0000C1F904D904"),
         JSRF_REPLACE_FASTCALL(0x0014C640, math::cos_of, "A1A44B260081E1FFFF0000C1F904D944"),
         JSRF_REPLACE_FASTCALL(0x0014C660, math::tan_of, "A1A44B260081E1FFFF0000C1F904F3"),

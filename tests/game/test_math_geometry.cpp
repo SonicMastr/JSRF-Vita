@@ -68,6 +68,8 @@ TEST_CASE("geometry: between_ends, closest_on_line and distance_to_plane") {
     const Vector3 middle = {5, 1, 0}, beyond = {12, 0, 0};
     CHECK(m::between_ends(&s, &middle) == 1u);
     CHECK(m::between_ends(&s, &beyond) == 0u);
+    const Vector3 nan_point = {kNaN, 0, 0};
+    CHECK(m::between_ends(&s, &nan_point) == 1u);   // JA is not taken for unordered: "between"
 
     const Vector3 p = {3, 4, 0};
     Vector3 c = {};
@@ -122,6 +124,41 @@ TEST_CASE("geometry: point_in_triangle tests in the two axes where the normal is
     const Vector3 in_zx = {0.25f, -3, 0.25f};
     CHECK(m::point_in_triangle(&zx, &in_zx) == 1u);
     CHECK(m::inside_zx(&zx, &in_zx) == 1u);
+
+    // An outside point, and the other side, in the other two projections (triangle() reuses one place in memory, so
+    // each is built again before its checks).
+    const Vector3 out_yz = {7, 1, 1}, out_zx = {1, -3, 1};
+    m::Triangle& yz_again = triangle(f, {0, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 0});
+    CHECK(m::inside_yz(&yz_again, &out_yz) == 0u);
+    yz_again.normal = {-1, 0, 0};
+    CHECK(m::inside_yz(&yz_again, &in_yz) == 0u);
+    m::Triangle& zx_again = triangle(f, {0, 0, 0}, {0, 0, 1}, {1, 0, 0}, {0, 1, 0});
+    CHECK(m::inside_zx(&zx_again, &out_zx) == 0u);
+    zx_again.normal = {0, -1, 0};
+    CHECK(m::inside_zx(&zx_again, &in_zx) == 0u);
+}
+
+TEST_CASE("geometry: the triangle tests' unordered outcomes (spec M10-D4)") {
+    MathFixture f;
+    set_constants(f);
+    m::Triangle& t = triangle(f, {0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1});
+    const Vector3 inside = {0.25f, 0.25f, 5}, nan_point = {kNaN, 0.25f, 5};
+    // A NaN normal component fails COMISS n, 0's JB-not-taken test, so the edges are tested with JA, as for a
+    // negative normal: the counter-clockwise inside point is then outside.
+    t.normal = {0, 0, kNaN};
+    CHECK(m::inside_xy(&t, &inside) == 0u);
+    // A NaN cross product: outside under JB (normal not negative), inside under JA (normal negative).
+    t.normal = {0, 0, 1};
+    CHECK(m::inside_xy(&t, &nan_point) == 0u);
+    t.normal = {0, 0, -1};
+    CHECK(m::inside_xy(&t, &nan_point) == 1u);
+
+    // point_in_triangle's axis choice: |x| = NaN takes the JB, so |y| is compared with |z|: here |y| >= |z| picks the
+    // (z, x) test, which finds the point inside; comparing |x| with |z| instead would pick (x, y), which does not.
+    m::Triangle& zx = triangle(f, {0, 0, 0}, {0, 0, 1}, {1, 0, 0}, {kNaN, 1, 0});
+    const Vector3 in_zx = {0.25f, -3, 0.25f};
+    CHECK(m::point_in_triangle(&zx, &in_zx) == 1u);
+    CHECK(m::inside_xy(&zx, &in_zx) == 0u);
 }
 
 TEST_CASE("geometry: make_triangle's normal, normalized with the rsqrt estimate, and d = p0 . normal") {
@@ -164,6 +201,12 @@ TEST_CASE("geometry: closest_points of two lines, and of parallel lines") {
     b.direction = {1, 0, 0};   // parallel: |c| = 1 > 1 - 0.001
     CHECK(m::closest_points(&pa, nullptr, &a, &b) == 2.0f);
     check_vector(pa, 0, 0, 0);
+
+    // A NaN c is not above the limit (COMISS; JA not taken), so the lines are not parallel: the first point is
+    // start + direction * t1, NaN, rather than the start itself.
+    a.direction = {kNaN, 0, 0};
+    CHECK(std::isnan(m::closest_points(&pa, nullptr, &a, &b)));
+    CHECK(std::isnan(pa.x));
 }
 
 TEST_CASE("geometry: line_meets_plane, and planes_facing") {
@@ -190,4 +233,7 @@ TEST_CASE("geometry: line_meets_plane, and planes_facing") {
     side.normal = {1, 0, 0};
     CHECK(m::planes_facing(&up, &down) == 1u);
     CHECK(m::planes_facing(&up, &side) == 0u);
+    m::Triangle nan_plane = {};
+    nan_plane.normal = {kNaN, 1, 0};
+    CHECK(m::planes_facing(&up, &nan_plane) == 0u);   // JB is taken for unordered
 }
