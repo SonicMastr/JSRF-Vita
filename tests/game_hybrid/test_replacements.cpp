@@ -28,6 +28,8 @@ bool __cdecl returns_bool() { return false; }
 int16_t __stdcall returns_short(int*) { return 0; }
 long double __cdecl returns_long_double() { return 0; }
 void __cdecl takes_reference(const uint64_t&) {}
+int __fastcall fast_float_first(float, int) { return 0; }
+int __fastcall fast_wide(uint64_t, int) { return 0; }
 
 // The rows of each area (spec M12-D9), planted ones included, in table order:
 // - rng: the RNG's 3 (spec M7) and the planted rng_next_unit;
@@ -127,6 +129,18 @@ TEST_CASE("a row takes its convention, return kind and argument dwords from the 
     CHECK(r.takes_pointers);
     CHECK(JSRF_REPLACE(0xD000, takes_one_returns_nothing, "C20400").result_bytes == 0);
     CHECK(JSRF_REPLACE_PLANTED(0x8000, takes_two, "5589E58B45").planted);
+}
+
+TEST_CASE("a row knows its stack argument dwords, which its register-keeping entry copies (spec M12-D13)") {
+    CHECK(JSRF_REPLACE(0x1000, takes_two, "5589E58B45").stack_dwords == 2);
+    CHECK(JSRF_REPLACE(0x2000, takes_one_returns_nothing, "C20400").stack_dwords == 1);
+    CHECK(JSRF_REPLACE(0x5000, returns_64, "33").stack_dwords == 2);   // a 64-bit argument
+    CHECK(JSRF_REPLACE(0x6000, fast, "8B").stack_dwords == 1);         // ECX and EDX, then one on the stack
+    CHECK(JSRF_REPLACE(0x4000, returns_double, "DD").stack_dwords == 0);   // its int goes in ECX
+    CHECK(JSRF_REPLACE(0xA000, fast_float_first, "8B").stack_dwords == 1);   // a float takes no register
+    CHECK(JSRF_REPLACE(0xB000, fast_wide, "8B").stack_dwords == 2);    // nor does a 64-bit integer
+    CHECK(JSRF_REPLACE_METHOD(0x7000, Object, method, "55").stack_dwords == 1);   // this is in ECX
+    CHECK(JSRF_REPLACE(0xC000, takes_reference, "C3").stack_dwords == 1);
 }
 
 TEST_CASE("the game's table is the area tables, concatenated in order (spec M12-D9)") {

@@ -18,6 +18,27 @@ constexpr uint32_t dwords() {
     else return uint32_t((sizeof(T) + 3) / 4);
 }
 
+// Whether MSVC passes a fastcall parameter of declared type P in a register, while one of ECX and EDX is free: an
+// integer, enum, pointer or reference of a dword or less. A float or a structure goes on the stack and takes no
+// register (clang's MSVC-compatible X86_32ABIInfo, shouldPrimitiveUseInReg and shouldAggregateUseDirect, encodes the
+// same rule; tests/game_hybrid/test_orig.cpp checks it against MSVC).
+template <typename P>
+constexpr bool fastcall_register_type() {
+    using D = std::remove_cv_t<std::remove_reference_t<P>>;
+    constexpr bool integer_like = std::is_integral_v<D> || std::is_enum_v<D> || std::is_pointer_v<D>;
+    return std::is_reference_v<P> || (integer_like && sizeof(D) <= 4);
+}
+
+// The stack dwords of a fastcall function's parameters A...: those after the first two that take a register, and
+// every one that takes none.
+template <typename... A>
+constexpr uint32_t fastcall_stack_dwords() {
+    uint32_t stack = 0;
+    int registers = 0;
+    ((fastcall_register_type<A>() && registers < 2 ? void(++registers) : void(stack += dwords<A>())), ...);
+    return stack;
+}
+
 // Appends `value`'s dwords (a parameter as the x86 stack holds it).
 template <typename T>
 void push_dwords(uint32_t*& out, const T& value) {
@@ -54,15 +75,11 @@ struct CallFrame {
         else push_dwords(end, value);
     }
 
-    // A fastcall parameter of declared type P. MSVC passes the first two integer, enum, pointer or reference
-    // parameters of a dword or less, left to right, in ECX and EDX. A float or a structure goes on the stack and
-    // takes no register (clang's MSVC-compatible X86_32ABIInfo, shouldPrimitiveUseInReg and shouldAggregateUseDirect,
-    // encodes the same rule; tests/game_hybrid/test_orig.cpp checks it against MSVC).
+    // A fastcall parameter of declared type P. MSVC passes the first two that fastcall_register_type accepts, left
+    // to right, in ECX and EDX; the rest go on the stack.
     template <typename P>
     void fastcall_parameter(const std::remove_reference_t<P>& value) {
-        using D = std::remove_cv_t<std::remove_reference_t<P>>;
-        constexpr bool integer_like = std::is_integral_v<D> || std::is_enum_v<D> || std::is_pointer_v<D>;
-        if constexpr (std::is_reference_v<P> || (integer_like && sizeof(D) <= 4)) {
+        if constexpr (fastcall_register_type<P>()) {
             if (registers_used < 2) {
                 uint32_t& r = registers_used++ == 0 ? in.ecx : in.edx;
                 if constexpr (std::is_reference_v<P>) r = as_register(std::addressof(value));
