@@ -8,8 +8,17 @@
 #include "matrix/matrix.h"
 #include "footprints.h"
 #include "rng.h"
+#include "xapi/heap.h"
 
 namespace game {
+namespace {
+
+// Why A/B cannot compare a heap row (spec M11-D3); the hash compare of integration_diff checks it instead.
+constexpr const char* kKernelCalls = "it reserves, commits or releases memory in the kernel, which A/B's snapshot "
+                                     "cannot roll back";
+constexpr const char* kFreeLists = "it relinks free-list neighbours anywhere in the heap, which no footprint can bound";
+
+}  // namespace
 
 const std::vector<Replacement>& replacements() {
     static const std::vector<Replacement> table = {
@@ -236,6 +245,17 @@ const std::vector<Replacement>& replacements() {
         with_footprint(JSRF_REPLACE(0x001BB460, matrix::invert, "A1044C26008B000F57"), footprints::current_matrix),
         with_footprint(JSRF_REPLACE(0x001BB9C0, matrix::matrix_angles, "51A1044C2600"),
                        footprints::three_dwords_at_first_argument),
+
+        // XAPILIB's heap (game/src/xapi/, spec M11 §4), stdcall like all of its functions. GetProcessHeap's bytes are
+        // its whole body.
+        JSRF_REPLACE_STDCALL(0x00148E3A, xapi::block_size, "8B4C240C8A41"),
+        JSRF_REPLACE_STDCALL(0x00148991, xapi::extra_stuff, "8B442404F640"),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00148897, xapi::insert_free_block, "558BEC51518B"), kFreeLists),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x00148261, xapi::take_uncommitted_range, "558BEC83EC0C"), kKernelCalls),
+        with_footprint(JSRF_REPLACE_STDCALL(0x00148381, xapi::return_uncommitted_range, "8B4C24048B41"),
+                       footprints::uncommitted_range_returned),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001485C0, xapi::destroy_heap_segment, "558BEC518B45"), kKernelCalls),
+        JSRF_REPLACE(0x0014A838, xapi::process_heap, "A1D4DC2700C3"),
     };
     return table;
 }

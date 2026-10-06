@@ -3,6 +3,7 @@
 #include "game/global.h"
 #include "math/math.h"
 #include "matrix/matrix.h"
+#include "xapi/heap.h"
 
 namespace game::footprints {
 namespace {
@@ -86,6 +87,11 @@ void three_dwords_at_first_argument(const FootprintCall& call, Footprint& out) {
 void current_and_rotation_matrix(const FootprintCall&, Footprint& out) {
     out.add(current_address(), sizeof(matrix::Matrix));
     out.add(global<xmem::GuestAddr>(0x0022E600), sizeof(matrix::Matrix));
+}
+
+void uncommitted_range_returned(const FootprintCall& call, Footprint& out) {
+    out.add(call.stack[1], 12);
+    out.add(xapi::segment_at(call.stack[0]).heap + uint32_t(offsetof(xapi::Heap, unused_uncommitted_ranges)), 4);
 }
 
 void nothing(const FootprintCall&, Footprint&) {}

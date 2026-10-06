@@ -92,6 +92,16 @@ TEST_CASE("math footprints: outputs through ECX, written only when the pointer i
         CHECK_MESSAGE(footprint_of(name, 0x0026E100, 0x0026E200).count == 0, name);
 }
 
+TEST_CASE("heap footprints: a returned uncommitted-range record and the heap's list head (spec M11 §4)") {
+    MatrixFixture f;
+    // A segment at 0x0026E000 whose heap is at 0x0026E400: the record (12 bytes) and Heap+0x4C.
+    f.at<uint32_t>(0x0026E000 + 0x18) = 0x0026E400;
+    const game::Footprint returned = footprint_of_stack("xapi::return_uncommitted_range", {0x0026E000, 0x0026E200});
+    CHECK(returned.count == 2);
+    check_region(returned, 0, 0x0026E200, 12);
+    check_region(returned, 1, 0x0026E44C, 4);
+}
+
 TEST_CASE("math footprints: segments, rays and triangles at the first stack argument") {
     MatrixFixture f;
     // make_segment writes start, direction and end (0x2C bytes); make_ray stops after the direction (0x1C), and
