@@ -38,7 +38,7 @@ uint32_t talk_table_index(int32_t id) {
     uint32_t index = 0;
     while (global<TalkEntry>(entry).id != -1) {
         if (global<TalkEntry>(entry).id == id) return index;
-        entry += sizeof(TalkEntry);
+        entry += uint32_t(sizeof(TalkEntry));
         ++index;
     }
     return 0;
@@ -56,7 +56,7 @@ uint32_t talk_begin(Loader* self, int32_t id) {
         link = &event_at(*link).next;
     }
     if (*link == 0) {
-        const xmem::GuestAddr created = crt::malloc(sizeof(TalkEvent));
+        const xmem::GuestAddr created = crt::malloc(uint32_t(sizeof(TalkEvent)));
         *link = created;
         std::memset(&event_at(created), 0, sizeof(TalkEvent));
         event_at(*link).id = -1;

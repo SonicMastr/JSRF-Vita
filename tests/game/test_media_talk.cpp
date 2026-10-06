@@ -20,7 +20,7 @@ void set_table(MediaFixture& f, std::initializer_list<int32_t> ids) {
     xmem::GuestAddr entry = ld::kTalkTable;
     for (int32_t id : ids) {
         f.at<ld::TalkEntry>(entry) = ld::TalkEntry{id, 0x001C8A14, 0};
-        entry += sizeof(ld::TalkEntry);
+        entry += uint32_t(sizeof(ld::TalkEntry));
     }
     f.at<int32_t>(entry) = -1;
 }
@@ -59,7 +59,7 @@ TEST_CASE("media: talk_begin appends a zeroed event, makes it current and starts
     l.talk_state = 5;
     l.talk_substate = 7;
     // A freed block of the same size first, full of junk, so the new event's memory is dirty until begin clears it.
-    const xmem::GuestAddr dirty = game::crt::malloc(sizeof(ld::TalkEvent));
+    const xmem::GuestAddr dirty = game::crt::malloc(uint32_t(sizeof(ld::TalkEvent)));
     for (uint32_t i = 0; i < sizeof(ld::TalkEvent); ++i) f.at<uint8_t>(dirty + i) = 0xAB;
     game::crt::free(dirty);
 
@@ -72,7 +72,8 @@ TEST_CASE("media: talk_begin appends a zeroed event, makes it current and starts
     CHECK(e.next == 0u);
     CHECK(e.previous == 0u);
     for (uint32_t i = 4; i < offsetof(ld::TalkEvent, loading); ++i) CHECK(f.at<uint8_t>(first + i) == 0);
-    for (uint32_t i = offsetof(ld::TalkEvent, next); i < sizeof(ld::TalkEvent); ++i) CHECK(f.at<uint8_t>(first + i) == 0);
+    for (uint32_t i = uint32_t(offsetof(ld::TalkEvent, next)); i < sizeof(ld::TalkEvent); ++i)
+        CHECK(f.at<uint8_t>(first + i) == 0);
     CHECK(l.talk_id == 12);
     CHECK(l.language == 3u);
     CHECK(l.talk_state == ld::kTalkStart);

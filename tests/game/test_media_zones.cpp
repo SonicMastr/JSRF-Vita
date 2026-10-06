@@ -45,11 +45,10 @@ void empty_zone_list(MediaFixture& f) {
     z.probes_tail = ld::kZoneList + 0xC;
 }
 
-// A zone source whose every dword is distinct: dword i is base + i.
-ld::ZoneSource& source(MediaFixture& f, xmem::GuestAddr at, uint32_t base, const ld::Volume& volume) {
+// Writes a zone source whose every dword is distinct: dword i is base + i.
+void write_source(MediaFixture& f, xmem::GuestAddr at, uint32_t base, const ld::Volume& volume) {
     for (uint32_t i = 0; i < sizeof(ld::ZoneSource) / 4; ++i) f.at<uint32_t>(at + 4 * i) = base + i;
     f.at<ld::Volume>(at) = volume;
-    return f.at<ld::ZoneSource>(at);
 }
 
 }  // namespace
@@ -85,9 +84,10 @@ TEST_CASE("media: add_zone copies a source into a new zone and appends it; remov
     empty_zone_list(f);
     ld::ZoneList& z = f.zone_list();
     const xmem::GuestAddr s1 = MediaFixture::kFiles, s2 = s1 + 0x100, s3 = s1 + 0x200;
-    const ld::ZoneSource& a = source(f, s1, 0x1000, box({0, 0, 0}, {1, 1, 1}));
-    source(f, s2, 0x2000, box({0, 0, 0}, {2, 2, 2}));
-    source(f, s3, 0x3000, box({0, 0, 0}, {3, 3, 3}));
+    write_source(f, s1, 0x1000, box({0, 0, 0}, {1, 1, 1}));
+    write_source(f, s2, 0x2000, box({0, 0, 0}, {2, 2, 2}));
+    write_source(f, s3, 0x3000, box({0, 0, 0}, {3, 3, 3}));
+    const ld::ZoneSource& a = f.at<ld::ZoneSource>(s1);
 
     const xmem::GuestAddr first = ld::add_zone(&z, &a);
     REQUIRE(first != 0u);
@@ -127,7 +127,7 @@ TEST_CASE("media: add_probe appends a probe with only its links set") {
     MediaFixture f;
     empty_zone_list(f);
     ld::ZoneList& z = f.zone_list();
-    const xmem::GuestAddr dirty = game::crt::malloc(sizeof(ld::Probe));
+    const xmem::GuestAddr dirty = game::crt::malloc(uint32_t(sizeof(ld::Probe)));
     for (uint32_t i = 0; i < sizeof(ld::Probe); ++i) f.at<uint8_t>(dirty + i) = 0xCD;
     game::crt::free(dirty);
 
@@ -154,8 +154,10 @@ TEST_CASE("media: update_probes gives each probe the settings of the first zone 
     ld::update_probes(&z);
 
     const xmem::GuestAddr s1 = MediaFixture::kFiles, s2 = s1 + 0x100;
-    const xmem::GuestAddr zone1 = ld::add_zone(&z, &source(f, s1, 0x1000, box({0, 0, 0}, {4, 4, 4})));
-    const xmem::GuestAddr zone2 = ld::add_zone(&z, &source(f, s2, 0x2000, box({2, 2, 2}, {8, 8, 8})));
+    write_source(f, s1, 0x1000, box({0, 0, 0}, {4, 4, 4}));
+    write_source(f, s2, 0x2000, box({2, 2, 2}, {8, 8, 8}));
+    const xmem::GuestAddr zone1 = ld::add_zone(&z, &f.at<ld::ZoneSource>(s1));
+    const xmem::GuestAddr zone2 = ld::add_zone(&z, &f.at<ld::ZoneSource>(s2));
     const xmem::GuestAddr in_both = ld::add_probe(&z);
     const xmem::GuestAddr in_second = ld::add_probe(&z);
     const xmem::GuestAddr in_none = ld::add_probe(&z);
@@ -200,7 +202,7 @@ TEST_CASE("media: destroy_zone_list puts the vtable back, frees the object only 
     CHECK(z.vtable == ld::kZoneListVtable);
 
     // A zone list on the heap, deleted.
-    const xmem::GuestAddr heap_list = game::crt::malloc(sizeof(ld::ZoneList));
+    const xmem::GuestAddr heap_list = game::crt::malloc(uint32_t(sizeof(ld::ZoneList)));
     CHECK(ld::destroy_zone_list(&f.at<ld::ZoneList>(heap_list), 0x101) == heap_list);
     CHECK(f.heap_empty());
 }

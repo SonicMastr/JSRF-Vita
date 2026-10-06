@@ -15,7 +15,7 @@ namespace game::media {
 // order of the stores does not show. The zone goes after the last link: next = 0, *tail = zone, link = tail,
 // tail = &next.
 xmem::GuestAddr add_zone(ZoneList* self, const ZoneSource* source) {
-    const xmem::GuestAddr address = crt::malloc(sizeof(Zone));
+    const xmem::GuestAddr address = crt::malloc(uint32_t(sizeof(Zone)));
     Zone& zone = global<Zone>(address);
     zone.volume = source->volume;
     zone.settings.a = source->a;
@@ -41,7 +41,7 @@ void remove_zone(ZoneList* self, xmem::GuestAddr address) {
 
 // 0x00039A10: malloc(0x4C) with only next cleared, appended as add_zone appends.
 xmem::GuestAddr add_probe(ZoneList* self) {
-    const xmem::GuestAddr address = crt::malloc(sizeof(Probe));
+    const xmem::GuestAddr address = crt::malloc(uint32_t(sizeof(Probe)));
     Probe& probe = global<Probe>(address);
     probe.next = 0;
     global<xmem::GuestAddr>(self->probes_tail) = address;

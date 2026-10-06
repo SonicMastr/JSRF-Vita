@@ -24,9 +24,10 @@
 // The zone list (vtable 0x001CA168, a static object at 0x001EFC74) keeps two lists: zones, each a volume bounded by six
 // planes with settings, and probes, each a point that every frame takes the settings of the first zone it lies in
 // (0x00039A80, called from the game loop 0x000123E0). The stage code 0x000585E0 adds and removes the zones from its
-// loaded records; a character's constructor 0x00084200 adds a probe.
+// loaded records; 0x00084200 adds a probe and keeps it at +0x3C4 of the object it builds, and 0x0007E830 removes it.
 //
-// Fields no decompiled function touches are padding (spec M12-D8). Pointers inside guest structures are guest addresses.
+// Fields no decompiled function touches are padding (spec M12-D8). Pointers inside guest structures are guest
+// addresses.
 #include <xmem/guest.h>
 
 #include <cstddef>
