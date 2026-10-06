@@ -74,7 +74,7 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/s
 
 # The decompiled game code's portable core (spec M9 criterion 1): built and run by every preset. Its headers in
 # game/src (rng.h, ...) are private to the library, hence the include folder.
-target_sources(jsrf_tests PRIVATE game/test_rng.cpp)
+target_sources(jsrf_tests PRIVATE game/test_rng.cpp game/test_float4.cpp)
 target_link_libraries(jsrf_tests PRIVATE game)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
 

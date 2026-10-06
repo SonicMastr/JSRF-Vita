@@ -6,6 +6,14 @@ add_library(game STATIC src/rng.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
 target_link_libraries(game PUBLIC xmem)
+# Spec M9-D6 a: every multiply and add rounds on its own, as the original's do. GCC and Clang would otherwise contract
+# a * b + c into one fused multiply-add (GCC does by default outside strict ISO mode); MSVC's /fp:precise never does.
+# PUBLIC, because Float4 and the matrix code are inline in what the tests compile too. No fast-math anywhere.
+if(MSVC)
+  target_compile_options(game PUBLIC $<$<COMPILE_LANGUAGE:C,CXX>:/fp:precise>)   # not for MASM (host/reserve.asm)
+else()
+  target_compile_options(game PUBLIC $<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>)
+endif()
 
 if(JSRF_BUILD_HOST)
   add_subdirectory(hybrid)
