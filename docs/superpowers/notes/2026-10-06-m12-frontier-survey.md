@@ -15,6 +15,43 @@
   Ghidra cross-checks are cited where used.
 - **Marking.** **[V]** means verified: an instruction, a byte string or a Ghidra result is cited. **[I]** means inferred: a script heuristic, or a reading not checked instruction by instruction. All whole-population counts come from scripts and are **[I]** unless the line says otherwise. They were validated on hand-checked samples (§2.1 notes, §3).
 
+## Addendum: the committed export (M12 plan Task 1)
+
+`ExportSymbols.java` now writes `symbols/calls.csv` and `symbols/discovered_functions.csv` (spec M12-D1, D2). Two exports in a row were byte-identical. Facts from that export, which replace the estimates below where they differ:
+
+- **Code and data by section.** Ghidra's XBE loader marks `.rdata`, `.data` and `DOLBY` executable, so block permissions cannot tell code from data. The export uses the section names: code is `.text`, `D3D`, `DSOUND`, `MMATRIX`, `XGRPH` and `XPP`; data is `.rdata` and `.data`. [V: block flags read with a Ghidra script]
+- **calls.csv: 44,872 rows.**
+
+  | Kind | Rows |
+  |---|---|
+  | call | 30,045 |
+  | data | 7,925 |
+  | vcall | 4,582 |
+  | imm | 1,390 |
+  | import | 580 |
+  | indirect | 252 |
+  | tail | 99 |
+
+- **Discovered functions: 1,618 (318,904 bytes); 1,614 are game code and 4 are XDK.** The evidence is a data reference for 1,471 and an immediate operand for 147. There is no call evidence, because direct calls land on Ghidra's functions. The rule is stricter than §1.2's estimate of about 2,023: a candidate found only through data or an immediate must be 16-byte aligned, and one inside an earlier candidate's body is dropped as inner code.
+- **Mechanical check of all 1,618 with capstone** (scratch `check_disc.py`): every body decodes to its end, and none overlaps a function. The endings:
+
+  | Ending | Bodies | What it is |
+  |---|---|---|
+  | `RET` or `JMP`, then padding or the next entry | 1,509 | a clean end |
+  | `RET`, then other bytes | 95 | MSVC's fillers (`mov edi,edi`, `lea ecx,[ecx]`) and the function's own switch table. For example 0x00020760's body ends at 0x000208E2; a `mov edi,edi` filler follows, then its jump table from 0x000208E4 (case addresses 0x000207C2, 0x00020814, ...) |
+  | `JMP`, then fillers and a table | 3 | the same, after a jump |
+  | `jmp [edx+0x18]` | 1 | a virtual tail call |
+  | a call to 0x00147E4E | 6 | thread routines (0x00127F70, 0x0012F220, 0x0013B180-0x0013B2A0). That call never returns, and dead epilogue bytes follow it |
+  | clipped at the next entry | 4 | |
+
+- **30 starts checked by hand** (seed 12): 0x13F950, 0xCC5A0, 0x167E90, 0x150280, 0x168910, 0xDE390, 0x7D450, 0xE9E20, 0x20D70, 0xE6CA0, 0x1406A0, 0xCD4F0, 0x165F20, 0x11E420, 0x16F760, 0x1596B0, 0xC2630, 0x1532F0, 0x1DAA0, 0x168500, 0x15FFE0, 0x7D8E0, 0x10A750, 0xE3E00, 0x92E70, 0xDAB00, 0xAAFB0, 0x34830, 0x155D60, 0xA2620. Each is preceded by padding (`90`/`CC`) or a `RET`, and begins with a prologue, a method body or a thunk (0xCC5A0 is the 5-byte virtual thunk `mov eax,[ecx]; jmp [eax+0x24]`). None is a switch table or a tail chunk.
+- **Two library functions labelled game**, now in `library_overrides.csv`: 0x0004A900 (the `free` thunk) and 0x00145571 (`QueryPerformanceFrequency`).
+- **`decomp_frontier.py`** (whole program, M12-D3's rules):
+  - the frontier has 1,415 functions;
+  - 2,837 are closable, in 7 layers: 1,415, 766, 376, 166, 84, 29, 1;
+  - in S1's window, 149 are closable: 101, 31, 11 and 6;
+  - the game has 6,240 functions in all (1,327,265 bytes), and 104 are decompiled.
+
 ## Summary
 
 1. **The frontier is real but thin.** It has 859 functions and 100,065 bytes [V: `frontier_m12.txt` was recomputed from `callgraph.json` + `functions.csv` + `replacements.cpp` and matches exactly]. By count they are mostly small methods: 454 use ECX as `this`. 288 write no memory, 199 write only through `this`, and 23 are shorter than 5 bytes. Only 22 of the 859 are virtual-table slots. Most frontier methods are non-virtual helpers on embedded components, singletons and global objects.

@@ -327,8 +327,75 @@ def check_library_overrides(d):
             fail(f"library_overrides.csv: {a} override not reflected in xdk.csv")
 
 
+# calls.csv's kinds (spec M12-D1) and the detail each carries.
+CALL_KINDS = {"call", "tail", "vcall", "indirect", "import", "data", "imm"}
+HEX = re.compile(r"^0x[0-9A-F]+$")
+EVIDENCE = re.compile(r"^(call|data|imm)@0x[0-9A-F]{8}$")
+
+
+def check_discovered(d):
+    # discovered_functions.csv (spec M12-D2): functions Ghidra never defined, found from the references to them. They
+    # must not overlap one another or a functions.csv row, since each byte of code belongs to one function.
+    header = ["address", "size", "section", "origin", "evidence"]
+    rows = load(d, "discovered_functions.csv", header)
+    check_sorted("discovered_functions.csv", rows)
+    funcs = load(d, "functions.csv", ["address", "size", "name", "section", "origin"])
+    spans = []
+    for r in rows:
+        if not r["size"].isdigit() or int(r["size"]) == 0:
+            fail(f"discovered_functions.csv: {r['address']} bad size {r['size']!r}")
+            continue
+        if r["origin"] not in {"game", "xdk", "crt"}:
+            fail(f"discovered_functions.csv: {r['address']} bad origin {r['origin']!r}")
+        if not EVIDENCE.match(r["evidence"]):
+            fail(f"discovered_functions.csv: {r['address']} bad evidence {r['evidence']!r}")
+        spans.append((int(r["address"], 16), int(r["size"]), "discovered_functions.csv"))
+    for f in funcs:
+        if ADDR.match(f["address"]) and f["size"].isdigit():
+            spans.append((int(f["address"], 16), int(f["size"]), "functions.csv"))
+    spans.sort()
+    for (a, size, file_a), (b, _, file_b) in zip(spans, spans[1:]):
+        if b < a + size and "discovered_functions.csv" in (file_a, file_b):
+            fail(f"discovered_functions.csv: 0x{a:08X} ({file_a}) overlaps 0x{b:08X} ({file_b})")
+
+
+def check_calls(d):
+    # calls.csv (spec M12-D1): one row per reference to code, sorted by (site, kind, target). A call or tail jump marked
+    # "entry" must land on a function of functions.csv or discovered_functions.csv.
+    rows = load(d, "calls.csv", ["site", "caller", "target", "kind", "detail"])
+    entries = {r["address"] for r in load(d, "functions.csv", ["address", "size", "name", "section", "origin"])}
+    entries |= {r["address"] for r in load(d, "discovered_functions.csv",
+                                           ["address", "size", "section", "origin", "evidence"])}
+    prev = None
+    for r in rows:
+        site, kind, target, detail = r["site"], r["kind"], r["target"], r["detail"]
+        if not ADDR.match(site) or (r["caller"] and not ADDR.match(r["caller"])):
+            fail(f"calls.csv: bad site or caller at {site!r}")
+            continue
+        if kind not in CALL_KINDS:
+            fail(f"calls.csv: {site} bad kind {kind!r}")
+            continue
+        key = (site, kind, target)
+        if prev is not None and key < prev:
+            fail(f"calls.csv: not sorted at {site}")
+        prev = key
+        needs_target = kind not in {"vcall", "indirect"}
+        if needs_target != bool(ADDR.match(target)) or (not needs_target and target):
+            fail(f"calls.csv: {site} {kind} has target {target!r}")
+        expected = {"call": {"entry", "inside"}, "tail": {"entry", "inside"}, "data": {"vtable", "table"},
+                    "imm": {""}, "indirect": {""}}
+        if kind in expected and detail not in expected[kind]:
+            fail(f"calls.csv: {site} {kind} has detail {detail!r}")
+        if kind == "vcall" and not HEX.match(detail):
+            fail(f"calls.csv: {site} vcall has detail {detail!r}")
+        if kind == "import" and not detail.isdigit():
+            fail(f"calls.csv: {site} import has detail {detail!r}")
+        if kind in {"call", "tail"} and detail == "entry" and target not in entries:
+            fail(f"calls.csv: {site} {kind} to {target} is marked entry but no function starts there")
+
+
 CHECKS = [check_functions, check_kernel_imports, check_fs_accesses, check_header_refs, check_xdk, check_coverage,
-          check_game_patches, check_library_overrides]
+          check_game_patches, check_library_overrides, check_discovered, check_calls]
 
 
 def main():
