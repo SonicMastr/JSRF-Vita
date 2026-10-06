@@ -3,7 +3,7 @@
 # builds it, the portable-only one included. The hybrid layer (hybrid/, `game_hybrid`) binds it to the original's
 # conventions for the x86 host.
 add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/matrix/stack.cpp src/matrix/transform.cpp src/matrix/rotate.cpp src/matrix/derived.cpp
-  src/math/vector.cpp src/math/scalar.cpp src/math/angle.cpp
+  src/math/vector.cpp src/math/scalar.cpp src/math/angle.cpp src/math/angle_table.cpp
   src/math/geometry.cpp
   src/xapi/heap_blocks.cpp src/xapi/heap_ranges.cpp src/xapi/heap_api.cpp
   src/xapi/heap_segments.cpp src/xapi/heap_core.cpp

@@ -8,6 +8,7 @@ The game's math library, decompiled into portable C++ (spec `docs/superpowers/sp
 | `vector.cpp` | Vector arithmetic, lengths and distances, normalize (rsqrt estimate), the x87 dot product, rotation about Y, negation |
 | `scalar.cpp` | Conversions to integers, absolute value, square root, min and max (with the x87's NaN outcome), clamps, interpolation of scalars and colours |
 | `angle.cpp` | Sine, cosine and tangent from the angle table; asin, acos and atan2 angles through the x87 seam; saving and restoring the table |
+| `angle_table.cpp` | Building, creating and freeing the angle table: FSINCOS through the x87 seam, in memory from XAPI's `VirtualAlloc` (spec M11) |
 | `geometry.cpp` | Spheres, segments, lines, planes and triangles: closest points, distances, point-in-triangle, intersection |
 
 They use the three seams of spec M10:
@@ -17,13 +18,7 @@ They use the three seams of spec M10:
 
 Comparisons keep the original's outcome for NaN (M10-D4). The hybrid layer's rows and footprints are in `game/hybrid/src/replacements.cpp` and `footprints.cpp`. The unit tests are `tests/game/test_math_*.cpp`.
 
-## Not decompiled yet
-
-| Address | Function | Why |
-|---|---|---|
-| 0x0014C910 | build the angle table | FSINCOS, and XAPI's `VirtualAlloc` (spec M10-D7) |
-| 0x0014CAA0 | create the table | calls 0x0014C910 |
-| 0x0014CAD0 | free the table | XAPI's `VirtualFree` |
+M11 decompiled the three functions M10 deferred (spec M10-D7): `math::build_angle_table` (0x0014C910), `math::create_angle_table` (0x0014CAA0) and `math::free_angle_table` (0x0014CAD0). Their FSINCOS is the x87 seam's `sin_cos` (spec M11-D7); its exact and portable bodies agree at all 4,096 angles of the table (`tests/game_hybrid/test_x87_exact.cpp`). They allocate, so they are lockstep-only rows (spec M11-D3), checked by the hash comparison.
 
 The RNG (0x0014C2A0, 0x0014C2B0, 0x0014C2D0) is in `game/src/rng.cpp` (spec M7).
 

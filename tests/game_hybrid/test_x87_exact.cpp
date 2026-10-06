@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 #include "game/hybrid/x87_exact.h"
 #include "game/x87.h"
@@ -42,6 +43,25 @@ TEST_CASE("x87 exact: atan2_to_angle agrees with the portable body except within
     CHECK(compared > 199000);
 }
 
+// The angles 0x0014C910 builds its table from: entry e is float(16e * float(pi) / 32768), with pi through FLDPI and
+// FSTP dword (0x40490FDB); the product is exact in a double, so one rounding to float is the original's.
+TEST_CASE("x87 exact: sin_cos agrees with the portable body at every angle of the angle table") {
+    game::x87::set_exact_hooks(nullptr);
+    const float pi = 3.14159265358979323846f;
+    int differences = 0;
+    for (uint32_t entry = 0; entry < 4096; ++entry) {
+        const float angle = float(double(entry * 16) * double(pi) * (1.0 / 32768.0));
+        const game::x87::SinCos exact = game::hybrid::exact_sin_cos(angle);
+        const game::x87::SinCos portable = game::x87::sin_cos(angle);
+        if (std::memcmp(&exact, &portable, sizeof exact) != 0) {   // bit for bit: two floats, no padding
+            ++differences;
+            MESSAGE("entry " << entry << ": x87 (" << exact.sin << ", " << exact.cos << "), portable ("
+                             << portable.sin << ", " << portable.cos << ")");
+        }
+    }
+    CHECK(differences == 0);
+}
+
 TEST_CASE("x87 exact: installing the hooks routes game::x87 to the x87") {
     game::x87::set_exact_hooks(nullptr);
     CHECK(game::x87::exact_hooks() == nullptr);
@@ -50,6 +70,7 @@ TEST_CASE("x87 exact: installing the hooks routes game::x87 to the x87") {
     const game::x87::ExactHooks* hooks = game::x87::exact_hooks();
     REQUIRE(hooks != nullptr);
     CHECK(hooks->atan2_to_angle == &game::hybrid::exact_atan2_to_angle);
+    CHECK(hooks->sin_cos == &game::hybrid::exact_sin_cos);
     CHECK(game::x87::atan2_to_angle(1.0, 0.0, 2.0f) == 3);   // pi/2 * 2 = 3.14..., through the installed hook
     game::x87::set_exact_hooks(nullptr);
 }

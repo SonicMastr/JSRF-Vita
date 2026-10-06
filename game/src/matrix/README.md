@@ -5,7 +5,7 @@ The game's matrix library, decompiled into portable C++ (spec `docs/superpowers/
 | File | Functions |
 |---|---|
 | `matrix.h` | The layout (matrices, vectors, the stack's globals) and every declaration with its address and convention |
-| `stack.cpp` | Identity, load, store, push, pop, the translation row, transpose, save and restore |
+| `stack.cpp` | Identity, load, store, push, pop, the translation row, transpose, save and restore; creating and destroying the stack (spec M11) |
 | `transform.cpp` | Translations, scales, and point, vector and batch transforms |
 | `rotate.cpp` | Rotations about X, Y, Z, three angles, an axis and a quaternion; the two matrix products |
 | `derived.cpp` | The look-at, the inverse and the Euler angles (spec M10) |
@@ -13,14 +13,11 @@ The game's matrix library, decompiled into portable C++ (spec `docs/superpowers/
 
 The hybrid host binds each function to its original's convention, and gives each its A/B footprint, in `game/hybrid/src/replacements.cpp` and `footprints.cpp`. Unit tests are `tests/game/test_matrix_*.cpp`.
 
-## Not decompiled yet
+## Decompiled later
 
-| Address | Function | Why |
-|---|---|---|
-| 0x001BB690 | stack create | calls XAPI's `VirtualAlloc` (0x00145A2F), not portable yet (spec M10-D7) |
-| 0x001BB720 | stack destroy | calls XAPI's `VirtualFree` (0x00145A5D) |
+M10 decompiled three functions M9 deferred, in `derived.cpp`: the look-at (0x001BAF70), the inverse (0x001BB460) and the Euler angles (0x001BB9C0), with the reciprocal estimates and the x87 seam (spec M10-D1, D2).
 
-M10 decompiled the other three M9 deferred, in `derived.cpp`: the look-at (0x001BAF70), the inverse (0x001BB460) and the Euler angles (0x001BB9C0), with the reciprocal estimates and the x87 seam (spec M10-D1, D2).
+M11 decompiled the last two, once XAPI's virtual memory was portable: `matrix::create_stack` (0x001BB690) and `matrix::destroy_stack` (0x001BB720), in `stack.cpp`. They allocate and free the stack's block, so they are lockstep-only rows (spec M11-D3): the hash comparison checks them, not A/B.
 
 ## Checked in the game
 

@@ -15,7 +15,8 @@
 namespace game {
 namespace {
 
-// Why A/B cannot compare a heap row (spec M11-D3); the hash compare of integration_diff checks it instead.
+// Why A/B cannot compare a heap row, or a row that allocates through it (spec M11-D3); the hash compare of
+// integration_diff checks it instead.
 constexpr const char* kKernelCalls = "it reserves, commits or releases memory in the kernel, which A/B's snapshot "
                                      "cannot roll back";
 constexpr const char* kFreeLists = "it relinks free-list neighbours anywhere in the heap, which no footprint can bound";
@@ -290,6 +291,13 @@ const std::vector<Replacement>& replacements() {
         lockstep_only(JSRF_REPLACE(0x0017E64C, crt::realloc, "6A106830431E"), kKernelCalls),
         lockstep_only(JSRF_REPLACE(0x0017E807, crt::msize, "6A106840431E"), kKernelCalls),
         lockstep_only(JSRF_REPLACE(0x00180D39, crt::calloc_crt, "568B7424080F"), kKernelCalls),
+        // The angle table and MMATRIX's stack, which live in memory from VirtualAlloc (spec M11 §4 item 10). Each
+        // runs once when the game starts or ends. create_angle_table's bytes hold its CALL to 0x0014C910.
+        lockstep_only(JSRF_REPLACE(0x0014C910, math::build_angle_table, "83EC10576A04"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE(0x0014CAA0, math::create_angle_table, "E86BFEFFFF85"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE(0x0014CAD0, math::free_angle_table, "A1A44B260068"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x001BB690, matrix::create_stack, "55568B74240C"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE(0x001BB720, matrix::destroy_stack, "A10C4C260056"), kKernelCalls),
     };
     return table;
 }

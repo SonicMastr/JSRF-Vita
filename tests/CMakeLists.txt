@@ -3,7 +3,8 @@
 set(JSRF_GAME_TESTS
   game/test_rng.cpp game/test_float4.cpp game/test_convert.cpp game/test_x87.cpp
   game/test_matrix_stack.cpp game/test_matrix_transform.cpp game/test_matrix_rotate.cpp game/test_matrix_derived.cpp
-  game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_geometry.cpp
+  game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_angle_table.cpp
+  game/test_math_geometry.cpp
   game/test_kernel.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
   game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")

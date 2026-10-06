@@ -17,10 +17,8 @@ constexpr xmem::GuestAddr kAsinScale = 0x001E0EA0;
 constexpr xmem::GuestAddr kAcosScale = 0x001E0EA4;
 constexpr xmem::GuestAddr kAtan2Scale = 0x001E0EA8;
 
-// The state 0x0014CAF0 fills in and 0x0014CB20 reads back, and the dword 0x0014CAF0 saves with the table's address
-// (0x0014CAA0, which builds the table, sets it).
+// The state 0x0014CAF0 fills in and 0x0014CB20 reads back.
 constexpr xmem::GuestAddr kSavedTable = 0x00264BA8;
-constexpr xmem::GuestAddr kTableExtra = 0x00264BD4;
 constexpr uint32_t kSavedTag = 0x00000200;
 constexpr uint32_t kOk = 0x00000000, kFail = 0x80004005, kInvalidArgument = 0x80070057, kUnexpected = 0x8000FFFF;
 

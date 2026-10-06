@@ -1,10 +1,14 @@
 // MMATRIX's stack functions (spec M9 §4, plan Task 7): identity, load and store, push and pop, the translation row,
-// transpose, and saving and restoring the stack, on guest memory laid out as the game's (matrix_fixture.h).
+// transpose, and saving and restoring the stack, on guest memory laid out as the game's (matrix_fixture.h); and
+// creating and destroying the stack over the fake kernel (spec M11 §4 item 10).
 #include <doctest/doctest.h>
 
 #include <cstdint>
 #include <cstring>
+#include <string>
+#include <vector>
 
+#include "kernel_fake.h"
 #include "matrix_fixture.h"
 
 namespace mx = game::matrix;
@@ -15,6 +19,18 @@ using test_support::same_bits;
 namespace {
 
 const mx::Matrix kIdentity = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+const mx::Matrix kZero = {};
+
+// The stack's globals (0x00264C04-0x00264C10) and the fake kernel's memory from 0x00280000, for create and destroy.
+class KernelFixture : public test_support::GuestMemory {
+  public:
+    static constexpr xmem::GuestAddr kBlock = 0x00280000;   // the fake kernel's first reservation
+
+    KernelFixture() : GuestMemory(0x00264000, 0x00300000), kernel(*this, 0x00280000, 0x00300000) {}
+    mx::Matrix& matrix_at(xmem::GuestAddr address) { return at<mx::Matrix>(address); }
+
+    test_support::FakeKernel kernel;
+};
 
 }  // namespace
 
@@ -125,4 +141,56 @@ TEST_CASE("matrix: save_stack records the stack's addresses at 0x00264BF8, resto
     const mx::SavedStack byte0_ignored = {0x000002FF, 0x00264C10, MatrixFixture::kBlock};
     CHECK(mx::restore_stack(&byte0_ignored) == 0u);
     CHECK(f.dword(mx::kCurrentCellPointer) == 0x00264C10u);
+}
+
+TEST_CASE("matrix: create_stack allocates the depth rounded up to even, plus two, and starts the stack at identity") {
+    KernelFixture f;
+    CHECK(mx::create_stack(15) == 0u);
+    // 16 matrices and two more: 0x480 bytes.
+    CHECK(f.kernel.calls == std::vector<std::string>{"allocate 0x00000000 0x00000480 0x00003000 0x00000004"});
+    CHECK(f.at<uint32_t>(mx::kStackBlock) == KernelFixture::kBlock);
+    CHECK(f.at<uint32_t>(mx::kScratchMatrix) == KernelFixture::kBlock);
+    CHECK(f.at<uint32_t>(mx::kCurrentCellPointer) == mx::kCurrentCell);
+    CHECK(f.at<uint32_t>(mx::kCurrentCell) == KernelFixture::kBlock + 0x80);
+    CHECK(same_bits(f.matrix_at(KernelFixture::kBlock), kZero));          // the scratch matrix, as allocated
+    CHECK(same_bits(f.matrix_at(KernelFixture::kBlock + 0x40), kZero));   // the spare one
+    for (uint32_t i = 0; i < 16; ++i) CHECK(same_bits(f.matrix_at(KernelFixture::kBlock + 0x80 + i * 0x40), kIdentity));
+    CHECK(f.at<uint32_t>(KernelFixture::kBlock + 0x480) == 0u);   // nothing past the block
+    CHECK(&mx::current() == &f.matrix_at(KernelFixture::kBlock + 0x80));
+}
+
+TEST_CASE("matrix: create_stack of depth 0 makes the two extra matrices only") {
+    KernelFixture f;
+    CHECK(mx::create_stack(0) == 0u);
+    CHECK(f.kernel.calls == std::vector<std::string>{"allocate 0x00000000 0x00000080 0x00003000 0x00000004"});
+    CHECK(f.at<uint32_t>(mx::kCurrentCell) == KernelFixture::kBlock + 0x80);
+    CHECK(f.at<uint32_t>(KernelFixture::kBlock + 0x80) == 0u);
+}
+
+TEST_CASE("matrix: create_stack returns E_OUTOFMEMORY and changes no global when VirtualAlloc fails") {
+    KernelFixture f;
+    f.at<uint32_t>(mx::kCurrentCellPointer) = 0x11111111;
+    f.kernel.fail_next_allocate = test_support::FakeKernel::kNoMemory;
+    CHECK(mx::create_stack(4) == 0x8007000Eu);
+    CHECK(f.at<uint32_t>(mx::kCurrentCellPointer) == 0x11111111u);
+    CHECK(f.at<uint32_t>(mx::kStackBlock) == 0u);
+}
+
+TEST_CASE("matrix: destroy_stack releases the block and clears its globals, but not the current cell") {
+    KernelFixture f;
+    REQUIRE(mx::create_stack(2) == 0u);
+    f.kernel.calls.clear();
+    CHECK(mx::destroy_stack() == 1u);
+    CHECK(f.kernel.calls == std::vector<std::string>{"free 0x00280000 0x00000000 0x00008000"});
+    CHECK(f.kernel.reservations().empty());
+    CHECK(f.at<uint32_t>(mx::kStackBlock) == 0u);
+    CHECK(f.at<uint32_t>(mx::kScratchMatrix) == 0u);
+    CHECK(f.at<uint32_t>(mx::kCurrentCellPointer) == 0u);
+    CHECK(f.at<uint32_t>(mx::kCurrentCell) == KernelFixture::kBlock + 0x80);
+    // Again: no block, so no VirtualFree, and EAX is the 0 read.
+    f.kernel.calls.clear();
+    f.at<uint32_t>(mx::kScratchMatrix) = 0x22222222;
+    CHECK(mx::destroy_stack() == 0u);
+    CHECK(f.kernel.calls.empty());
+    CHECK(f.at<uint32_t>(mx::kScratchMatrix) == 0u);
 }

@@ -28,8 +28,9 @@ void __cdecl takes_reference(const uint64_t&) {}
 // rotations and products (8), look-at, inverse and angles (3); the math library's vectors (20), scalars (14), angles
 // (8) and geometry (15, spec M10 §4); XAPILIB's heap: blocks, ranges and GetProcessHeap (7), then ranges, commits,
 // coalescing, segments, decommits and growth (6), its entry points (5), realloc with XAPI's wrappers (5), XAPI's
-// virtual memory (2) and the CRT's heap front end (7, spec M11 §4).
-constexpr int kRealRows = 3 + 13 + 15 + 8 + 3 + 20 + 14 + 8 + 15 + 7 + 6 + 5 + 5 + 2 + 7;
+// virtual memory (2) and the CRT's heap front end (7, spec M11 §4); the angle table and the matrix stack's create and
+// destroy (5).
+constexpr int kRealRows = 3 + 13 + 15 + 8 + 3 + 20 + 14 + 8 + 15 + 7 + 6 + 5 + 5 + 2 + 7 + 5;
 
 }  // namespace
 
@@ -109,13 +110,16 @@ TEST_CASE("the game's table: the RNG, MMATRIX, and the planted bad rng_next_unit
 TEST_CASE("every real row can be put under A/B, or says why not: a pointer needs a footprint (spec M9-D7, M11-D3)") {
     for (const game::Replacement& r : game::replacements()) {
         if (r.planted || r.lockstep_only_reason) continue;
-        CHECK_MESSAGE((!r.takes_pointers || r.footprint), r.name, " takes a pointer but declares no footprint");
+        CHECK_MESSAGE((!r.takes_pointers || r.footprint), std::string(r.name),
+                      " takes a pointer but declares no footprint");
     }
-    // MMATRIX's matrices live on the heap, outside the globals A/B always compares, so every matrix function that
-    // writes declares a footprint even without a pointer parameter; only these two write nothing there.
+    // MMATRIX's matrices live in memory from VirtualAlloc, outside the globals A/B always compares, so every matrix
+    // function that writes declares a footprint even without a pointer parameter; only these two write nothing there.
+    // The stack's create and destroy allocate, so they are lockstep-only and never under A/B.
     const std::set<std::string> no_heap_writes = {"matrix::current_matrix", "matrix::save_stack"};
     for (const game::Replacement& r : game::replacements()) {
         if (std::string(r.name).rfind("matrix::", 0) != 0 || no_heap_writes.count(r.name)) continue;
-        CHECK_MESSAGE(r.footprint != nullptr, r.name, " writes a matrix but declares no footprint");
+        if (r.lockstep_only_reason) continue;
+        CHECK_MESSAGE(r.footprint != nullptr, std::string(r.name), " writes a matrix but declares no footprint");
     }
 }

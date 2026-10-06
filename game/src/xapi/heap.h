@@ -16,6 +16,7 @@
 #include <cstdint>
 
 #include "game/kernel.h"
+#include "xapi/virtual_memory.h"
 
 namespace game::xapi {
 
@@ -138,14 +139,6 @@ static_assert(sizeof(UcrSegment) == 16, "HEAP_UCR_SEGMENT (survey §4.5)");
 
 // The process heap's address, stored by XapiInitProcess (0x0014AE08) and read by GetProcessHeap.
 constexpr xmem::GuestAddr kProcessHeap = 0x0027DCD4;
-
-// The kernel's virtual-memory arguments the heap passes.
-constexpr uint32_t kMemCommit = 0x1000;
-constexpr uint32_t kMemReserve = 0x2000;
-constexpr uint32_t kMemDecommit = 0x4000;
-constexpr uint32_t kMemRelease = 0x8000;
-constexpr uint32_t kMemNoZero = 0x800000;
-constexpr uint32_t kPageReadWrite = 4;
 
 // Guest structures by address.
 inline Heap& heap_at(xmem::GuestAddr address) {

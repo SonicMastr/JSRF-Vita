@@ -18,6 +18,7 @@ namespace game::math {
 constexpr xmem::GuestAddr kResult = 0x00264BB4;           // the result dword most functions store, then return
 constexpr xmem::GuestAddr kGeometryResult = 0x00264B80;   // the same for the plane and triangle functions
 constexpr xmem::GuestAddr kAngleTable = 0x00264BA4;       // the address of the 4,096 (sin, cos) pairs
+constexpr xmem::GuestAddr kTableExtra = 0x00264BD4;       // a dword 0x0014CAA0 clears and 0x0014CAF0 saves
 
 // --- Vectors (Task 4) ---
 void add(Vector3* out, const Vector3* a, const Vector3* b);           // 0x0014C300, fastcall: a + b
@@ -75,6 +76,11 @@ int32_t acos_to_angle(float x);                      // 0x0014C7A0, cdecl
 int32_t atan2_angle(float y, float x);               // 0x0014C7D0, cdecl
 AngleTableState* save_angle_table();                 // 0x0014CAF0, cdecl: returns 0x00264BA8 (EAX)
 uint32_t restore_angle_table(const AngleTableState* saved);   // 0x0014CB20, stdcall: an HRESULT (EAX)
+
+// --- The angle table (spec M11 §4 item 10) ---
+uint32_t build_angle_table();    // 0x0014C910, cdecl: VirtualAlloc, 4,096 FSINCOS pairs; S_OK or E_OUTOFMEMORY
+uint32_t create_angle_table();   // 0x0014CAA0, cdecl: builds it, then clears the result dwords
+uint32_t free_angle_table();     // 0x0014CAD0, cdecl: VirtualFree; returns its BOOL (EAX)
 
 // --- Planes, triangles, segments and spheres (Task 7) ---
 
