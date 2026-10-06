@@ -113,7 +113,8 @@ if(JSRF_BUILD_HOST)
   add_test(NAME arena_fixed_base COMMAND jsrf_arena_probe)
 
   add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp
-    integration/test_lockstep.cpp integration/test_render.cpp integration/test_audio.cpp integration/test_diff.cpp)
+    integration/test_lockstep.cpp integration/test_render.cpp integration/test_audio.cpp integration/test_diff.cpp
+    integration/test_save.cpp)
   # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser (host/input/script.h).
   target_link_libraries(jsrf_integration_tests PRIVATE doctest jsrf_host_core)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
@@ -124,7 +125,7 @@ if(JSRF_BUILD_HOST)
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   # The M4a input boots (test cases named "input: ...") are their own test, integration_input, so this one keeps the
   # M3b length and timeout below (plan ruling R11).
-  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*,audio:*,diff:*)
+  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*,audio:*,diff:*,save:*)
   # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
   # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
   # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
@@ -159,6 +160,11 @@ if(JSRF_BUILD_HOST)
   # each is assumed: 125 + 4 * 275 + 4 * 275 = 2325, rounded up to 2400. The real total is about 10 minutes.
   add_test(NAME integration_diff COMMAND jsrf_integration_tests --test-case=diff:*)
   set_tests_properties(integration_diff PROPERTIES TIMEOUT 2400 RESOURCE_LOCK jsrf_boot)
+  # Spec M8 §1 criterion 1: a save written by one run loads in another (integration/test_save.cpp). TIMEOUT: a warm-up
+  # boot (125 s with slack) and two deterministic unpaced boots (275 s each with run()'s extra wait): 675, rounded up
+  # to 700.
+  add_test(NAME integration_save COMMAND jsrf_integration_tests --test-case=save:*)
+  set_tests_properties(integration_save PROPERTIES TIMEOUT 700 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

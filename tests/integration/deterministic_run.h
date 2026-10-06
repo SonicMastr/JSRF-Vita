@@ -73,20 +73,31 @@ inline const fs::path& warm_snapshot(const std::string& xbe) {
 struct DeterministicRun {
     DWORD code = 0;
     fs::path log, hashes;
+    fs::path userdata;   // kept only with RunOptions::keep_userdata
     std::string log_text;
     std::vector<LogLine> lines;
     double host_seconds = 0;
 };
 
-// One deterministic run from a fresh copy of the warm snapshot (amendment A10), --hidden-window, --run-for in virtual
-// seconds, with `options`. A hash log is written unless `hash_log` is false (criterion 5 measures pacing without it).
+struct RunOptions {
+    bool paced = false;
+    bool hash_log = true;                       // criterion 5 of M4b measures pacing without one
+    unsigned run_for = kRunForVirtualSeconds;   // virtual seconds
+    fs::path userdata_from;                     // copied instead of the warm snapshot (M8: run B starts from run A's)
+    bool keep_userdata = false;                 // the caller removes DeterministicRun::userdata
+};
+
+// One deterministic run from a fresh copy of the warm snapshot (amendment A10), or of `o.userdata_from`,
+// --hidden-window, --run-for in virtual seconds, with `options`.
 inline DeterministicRun deterministic_run(const std::string& xbe, const std::string& name, const std::wstring& options,
-                                   bool paced = false, bool hash_log = true, unsigned run_for = kRunForVirtualSeconds) {
+                                          const RunOptions& o) {
     DeterministicRun r;
     const fs::path userdata = unique_temp_path(name + "_ud");
     std::error_code ec;
     fs::remove_all(userdata, ec);
-    fs::copy(warm_snapshot(xbe), userdata, fs::copy_options::recursive);
+    fs::copy(o.userdata_from.empty() ? warm_snapshot(xbe) : o.userdata_from, userdata, fs::copy_options::recursive);
+    const bool paced = o.paced, hash_log = o.hash_log;
+    const unsigned run_for = o.run_for;
     r.log = unique_temp_path(name).replace_extension(".log");
     r.hashes = unique_temp_path(name + "_hashes").replace_extension(".txt");
     fs::remove(r.log, ec);
@@ -101,9 +112,20 @@ inline DeterministicRun deterministic_run(const std::string& xbe, const std::str
     r.host_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     r.log_text = read_all(r.log);
     r.lines = parse_log(r.log_text);
-    fs::remove_all(userdata, ec);
+    if (o.keep_userdata) r.userdata = userdata;
+    else fs::remove_all(userdata, ec);
     MESSAGE(name, ": exit ", r.code, " after ", r.host_seconds, " s of host time");
     return r;
+}
+
+inline DeterministicRun deterministic_run(const std::string& xbe, const std::string& name, const std::wstring& options,
+                                          bool paced = false, bool hash_log = true,
+                                          unsigned run_for = kRunForVirtualSeconds) {
+    RunOptions o;
+    o.paced = paced;
+    o.hash_log = hash_log;
+    o.run_for = run_for;
+    return deterministic_run(xbe, name, options, o);
 }
 
 // What every deterministic run must show (criteria 1, 2, 3 and 5): the mode line, a warm cache, no trap, crash or
