@@ -192,7 +192,9 @@ void set_outputs(std::vector<AudioOutput*> outputs) {
 }
 
 void flush_outputs() {
-    const std::lock_guard<std::mutex> lock(detail::g_mixer_lock);
+    // Best effort: the process may be ending from a crash on the mix clock's own thread, which then holds the lock.
+    std::unique_lock<std::mutex> lock(detail::g_mixer_lock, std::try_to_lock);
+    if (!lock.owns_lock()) return;
     for (AudioOutput* out : detail::g_outputs) out->flush();
 }
 

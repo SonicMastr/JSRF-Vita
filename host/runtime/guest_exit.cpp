@@ -4,11 +4,14 @@
 
 #include <string>
 
+#include <xdsound/xdsound.h>
+
 #include "log.h"
 
 namespace host::runtime {
 
 void end_process(unsigned code, const char* line) {
+    xdsound::flush_outputs();   // the audio dump's last second and its header sizes (spec M6 criterion 3)
     log::write(log::Level::Info, "%s", line);
     log::flush();
     // ExitProcess, not "return from main()", for the same reason the trap path uses it (host/boot.cpp on_trap). A

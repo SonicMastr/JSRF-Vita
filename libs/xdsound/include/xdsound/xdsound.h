@@ -32,7 +32,8 @@ public:
 // The outputs, set once by the host before the game starts; they must live until the process ends. The mix clock
 // starts with DirectSoundCreate when there is at least one.
 void set_outputs(std::vector<AudioOutput*> outputs);
-// Flushes every output (the WAV dump's tail and sizes); the host calls it before the process ends.
+// Flushes every output (the WAV dump's tail and sizes); the host calls it before the process ends. Best effort: it
+// does nothing while the mix clock is rendering.
 void flush_outputs();
 // A WAV file of everything mixed (--audio-dump, spec M6 criterion 3); nullptr with `err` when it cannot be created.
 std::unique_ptr<AudioOutput> open_wav_output(const std::string& path, std::string& err);
