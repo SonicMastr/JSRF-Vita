@@ -17,6 +17,8 @@ bool NullBackend::execute(const FrameList& frame, std::string& err) {
     stats_.texture_uploads += frame.texture_updates().size();
     stats_.textures_alive = textures_.alive.size();
     stats_.last_draws = frame.draws();
+    stats_.last_pass_targets.clear();
+    for (size_t p = 0; p < frame.pass_count(); ++p) stats_.last_pass_targets.push_back(frame.pass_target(p));
     return true;
 }
 

@@ -312,7 +312,8 @@ TEST_CASE("parse_cli reads the lockstep options and their rules (spec M4b-D11, a
     refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--hash-log", reference, "--hash-compare", reference},
             "--hash-log must name a different file than --hash-compare");
     refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--poke", "0x0022E58C=1@5"},
-            "--poke needs <address>=<dword>@<frame>, for example 0x0022E58C=0x12345678@3000");
+            "--poke needs <address>=<dword>@<frame> or *<pointer>+<offset>=<dword>@<frame>, for example "
+            "0x0022E58C=0x12345678@3000");
     // Every lockstep option needs --deterministic (amendment A8 as ruled in Task 7 fix round 1): in normal mode the
     // heap pages would be read while other guest threads may free them.
     refused({"jsrf", "--xbe", "d.xbe", "--hash-log", log}, "--hash-log needs --deterministic");

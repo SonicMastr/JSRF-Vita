@@ -5,6 +5,7 @@
 
 #include "device.h"
 #include "formats.h"
+#include "frame_builder.h"
 #include "guest_ptr.h"
 #include "resources.h"
 #include "surfaces.h"
@@ -38,6 +39,9 @@ HRESULT XBOXAPI D3DDevice_SetRenderTarget(D3DSurface* pRenderTarget, D3DSurface*
     // The device holds an internal reference on what it renders to, like SetTexture does on textures (notes §2.2); the
     // old targets lose theirs and are destroyed if nothing else holds them. A NULL target keeps the current one.
     D3DSurface* new_rt = pRenderTarget ? pRenderTarget : d.render_target;
+    if (new_rt == d.front || new_rt == d.back[1])
+        xkrnl::warn_once("D3DDevice_SetRenderTarget", 0,
+                         "the front buffer or the second back buffer is bound as a target: it renders off-screen, not to the window");
     if (new_rt != d.render_target) {
         detail::add_internal_ref(reinterpret_cast<D3DResource*>(new_rt));
         if (d.render_target) detail::drop_internal_ref(reinterpret_cast<D3DResource*>(d.render_target));
@@ -52,6 +56,7 @@ HRESULT XBOXAPI D3DDevice_SetRenderTarget(D3DSurface* pRenderTarget, D3DSurface*
     // §2.2, via SetViewport): {X 0, Y 0, Width 0x7FFFFFFF, Height 0x7FFFFFFF, MinZ 0, MaxZ 1}, clipped to the target.
     const D3DVIEWPORT8 whole_target{0, 0, 0x7FFFFFFF, 0x7FFFFFFF, 0.0f, 1.0f};
     D3DDevice_SetViewport(&whole_target);
+    detail::retarget();   // spec M8-D3: what follows draws to the new target's pass
     return kS_OK;
 }
 

@@ -37,14 +37,20 @@ bool RenderTarget::create(std::string& err) {
 }
 
 SDL_GPURenderPass* RenderTarget::begin(SDL_GPUCommandBuffer* cmd, const ClearOp& clear) {
+    return begin_render_pass(cmd, color_, depth_, clear, written_, written_);
+}
+
+SDL_GPURenderPass* begin_render_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color_texture,
+                                     SDL_GPUTexture* depth_texture, const ClearOp& clear, bool& color_written,
+                                     bool& depth_written) {
+    // Nothing to keep yet: what the first pass would load is cleared to opaque black, depth 1 and stencil 0.
     ClearOp what = clear;
-    if (!written_) {
-        // Nothing to keep yet: what the first pass would load is cleared to opaque black, depth 1 and stencil 0.
-        if (!what.color) {
-            what.color = true;
-            what.rgba[0] = what.rgba[1] = what.rgba[2] = 0.0f;
-            what.rgba[3] = 1.0f;
-        }
+    if (!color_written && !what.color) {
+        what.color = true;
+        what.rgba[0] = what.rgba[1] = what.rgba[2] = 0.0f;
+        what.rgba[3] = 1.0f;
+    }
+    if (!depth_written) {
         if (!what.depth) {
             what.depth = true;
             what.z = 1.0f;
@@ -53,15 +59,16 @@ SDL_GPURenderPass* RenderTarget::begin(SDL_GPUCommandBuffer* cmd, const ClearOp&
             what.stencil = true;
             what.s = 0;
         }
-        written_ = true;
     }
+    color_written = true;
+    depth_written = true;
     SDL_GPUColorTargetInfo color{};
-    color.texture = color_;
+    color.texture = color_texture;
     color.load_op = what.color ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
     color.store_op = SDL_GPU_STOREOP_STORE;
     color.clear_color = SDL_FColor{what.rgba[0], what.rgba[1], what.rgba[2], what.rgba[3]};
     SDL_GPUDepthStencilTargetInfo depth{};
-    depth.texture = depth_;
+    depth.texture = depth_texture;
     depth.load_op = what.depth ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
     depth.store_op = SDL_GPU_STOREOP_STORE;
     depth.clear_depth = what.z;

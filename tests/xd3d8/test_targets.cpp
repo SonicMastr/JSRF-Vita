@@ -43,14 +43,15 @@ TEST_CASE("SetRenderTarget moves Clear's target, and holds a reference on the bo
     CHECK(back->Data == back_data);
     CHECK(D3DResource_Release(image) == 0);   // the game's reference is gone, but the device still holds one
     CHECK(image->Data != 0);
-    // A clear of a target that is not the back buffer does not reach the screen.
-    CHECK(detail::device().offscreen_clears == 0);
+    // A clear of a target that is not the back buffer goes to that target's pass (spec M8-D3), not the screen's.
     D3DDevice_Clear(0, nullptr, kClearTarget, 0xFFFFFFFF, 1.0f, 0);
-    CHECK(detail::device().offscreen_clears == 1);   // spec §4.3: clears of other targets are counted
     D3DDevice_Swap(0);
     rhi::FrameList frame;
     REQUIRE(f.frames.pop_wait(frame, 0));
+    CHECK(frame.pass_target(0) != rhi::Target::Backbuffer);
     CHECK_FALSE(frame.pass_clear(0).color);
+    REQUIRE(frame.clears().size() == 1);
+    CHECK(frame.clears()[0].color);
     REQUIRE(D3DDevice_SetRenderTarget(back, nullptr) == kS_OK);   // drops the image's last reference: destroyed
     D3DResource_Release(back);
 }

@@ -3,8 +3,9 @@
 //      (texture_table.h); the textures it creates are created;
 //   2. one copy pass uploads the arena's vertices and indices and every texture level the frame updates (plan ruling
 //      R3);
-//   3. the passes run on the offscreen 640x480 back buffer (plan ruling R2), a Clear inside a pass restarting the
-//      render pass, and each draw binding its own pipeline, viewport, buffers, textures and uniforms (ruling R1);
+//   3. the passes run on the offscreen 640x480 back buffer (plan ruling R2) or on target textures (spec M8-D3), a
+//      Clear inside a pass restarting the render pass, and each draw binding its own pipeline, viewport, buffers,
+//      textures and uniforms (ruling R1);
 //   4. at a probe frame the back buffer is downloaded (spec M3b §4.7);
 //   5. the back buffer is blitted to the window's swapchain image and the command buffer submitted;
 //   6. the textures the frame destroys are released (ruling R3).
@@ -102,20 +103,23 @@ private:
     bool run_passes(SDL_GPUCommandBuffer* cmd, const FrameList& frame, std::string& err) {
         SDL_GPURenderPass* pass = nullptr;
         size_t passes = 0, clears = 0, draws = 0;
+        Target target;   // the open pass's
         bool ok = true;
         for (const Command c : frame.commands()) {
             if (!ok) break;
             switch (c) {
                 case Command::BeginPass:
-                    pass = target_.begin(cmd, frame.pass_clear(passes++));
-                    if (!pass) ok = fail(err, "SDL_BeginGPURenderPass");
+                    target = frame.pass_target(passes);
+                    pass = begin(cmd, target, frame.pass_clear(passes++), err);
+                    ok = pass != nullptr;
                     break;
                 case Command::Clear:
                     // SDL GPU clears only as a render pass begins (its load ops). So a clear inside a pass ends the
-                    // render pass and begins another, which clears what the clear names and keeps the rest.
+                    // render pass and begins another on the same target, which clears what the clear names and keeps
+                    // the rest.
                     SDL_EndGPURenderPass(pass);
-                    pass = target_.begin(cmd, frame.clears()[clears++]);
-                    if (!pass) ok = fail(err, "SDL_BeginGPURenderPass");
+                    pass = begin(cmd, target, frame.clears()[clears++], err);
+                    ok = pass != nullptr;
                     break;
                 case Command::Draw:
                     ok = draw(cmd, pass, frame.draws()[draws++], err);
@@ -130,6 +134,14 @@ private:
         }
         if (pass) SDL_EndGPURenderPass(pass);
         return ok;
+    }
+
+    // A render pass on the back buffer or on a pass's target textures.
+    SDL_GPURenderPass* begin(SDL_GPUCommandBuffer* cmd, const Target& target, const ClearOp& clear, std::string& err) {
+        if (target.color != 0) return textures_.begin_target_pass(cmd, target, clear, err);
+        SDL_GPURenderPass* pass = target_.begin(cmd, clear);
+        if (!pass) fail(err, "SDL_BeginGPURenderPass");
+        return pass;
     }
 
     bool draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const DrawCall& d, std::string& err) {

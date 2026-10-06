@@ -39,6 +39,8 @@ public:
     void forget(const void* header, rhi::FrameList& frame);
     // The entry for `header`, or nullptr when it has none (neither created at CreateTexture nor bound, or forgotten).
     const TextureEntry* find(const void* header) const;
+    // An id no texture has had; the render targets take theirs from here too (spec M8-D3).
+    rhi::TextureId allocate_id() { return next_id_++; }
 
 private:
     TextureEntry& add(const D3DBaseTexture* texture, const Conversion& conversion, rhi::FrameList& frame);
@@ -55,6 +57,10 @@ TextureCache& textures();
 // For destroy_resource (surfaces.cpp): forgets `resource` into the current frame if a device exists and the texture
 // has an rhi texture (created at CreateTexture or at a bind); otherwise nothing.
 void forget_texture(const void* resource);
+
+// For destroy_resource (surfaces.cpp): the memory at `data` is freed, so the render targets on it are destroyed in
+// the current frame, if a device exists (spec M8-D3).
+void forget_render_targets(DWORD data);
 
 // For D3DDevice_CreateTexture (resources.cpp): creates the rhi texture now if a device exists (TextureCache::create).
 // Without a device the texture is created at its first bind.

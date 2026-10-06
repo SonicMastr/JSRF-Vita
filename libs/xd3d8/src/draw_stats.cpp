@@ -10,6 +10,7 @@ const char* skip_reason_name(SkipReason reason) {
         case SkipReason::Vsh: return "vsh";
         case SkipReason::Decl: return "decl";
         case SkipReason::Range: return "range";
+        case SkipReason::Feedback: return "feedback";
         case SkipReason::kCount: break;
     }
     return "?";

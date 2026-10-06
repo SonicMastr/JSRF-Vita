@@ -28,12 +28,7 @@ void set_services(const Services& services) {
 }
 
 void XBOXAPI D3DDevice_Clear(DWORD Count, const D3DRECT*, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil) {
-    detail::Device& d = detail::device();
-    // Only clears of the back buffer reach the screen; the game renders to nothing else (survey §7).
-    if (d.render_target != d.back[0]) {
-        ++d.offscreen_clears;   // counted, not drawn (spec M3a §4.3)
-        return;
-    }
+    // Spec M8-D3: the clear goes to the open pass, which is on the bound render target (frame_builder.cpp).
     if (Count != 0) xkrnl::warn_once("D3DDevice_Clear", Count, "rectangle clears are treated as full clears");
     rhi::ClearOp c;
     if (Flags & kClearTarget) {

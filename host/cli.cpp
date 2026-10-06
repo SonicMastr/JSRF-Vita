@@ -43,7 +43,7 @@ const char* const kUsage =
     "usage: jsrf --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--hidden-window] [--run-for <seconds>]\n"
     "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>] [--input-script <file>] [--record <file>]\n"
     "            [--deterministic [--unpaced]] [--hash-log <file>] [--hash-compare <file>]\n"
-    "            [--poke <addr>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
+    "            [--poke <addr>=<dword>@<frame> | *<pointer>+<offset>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
     "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
     "       jsrf --check-layout\n";
 

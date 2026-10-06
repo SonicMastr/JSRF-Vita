@@ -13,6 +13,15 @@ namespace rhi::detail {
 // D24S8 when the device supports it as a depth-stencil target (the Xbox's own format, spec M3b §4.2), else D32F-S8.
 SDL_GPUTextureFormat choose_depth_format(SDL_GPUDevice* device);
 
+// Begins a render pass on `color` and `depth` that clears what `clear` names and keeps (loads) the rest. SDL GPU clears
+// only as a pass begins, so a Clear inside an rhi pass ends the render pass and calls this again. While an
+// attachment's flag is false the pass clears what it would keep of that attachment, because a new texture's contents
+// are undefined (SDL_CreateGPUTexture); it then sets both flags. Each attachment has its own flag, so a color target
+// that already holds an image keeps it when it meets a new depth texture (spec M8-D3). The back buffer passes one
+// flag for both.
+SDL_GPURenderPass* begin_render_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color, SDL_GPUTexture* depth,
+                                     const ClearOp& clear, bool& color_written, bool& depth_written);
+
 class RenderTarget {
 public:
     static constexpr uint32_t kWidth = 640;

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -37,6 +38,7 @@
 #include "runtime/fs_tls.h"
 #include "runtime/guest_exit.h"
 #include "runtime/host_runtime.h"
+#include "runtime/stall_watchdog.h"
 #include "symbols/csv.h"
 #include "util/file.h"
 #include "xbe/xbe.h"
@@ -523,6 +525,11 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     const uint64_t boot_start_ns = xplat_monotonic_ns();
     if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
     if (o.deterministic) lockstep::start_watchdog(rt.kernel(), syms);
+    // Spec M8-D4: in normal mode a stretch with no presented frame writes a minidump next to the log. The count is
+    // the render loop's, read by the watchdog's thread.
+    static std::atomic<uint64_t> presented_frames{0};
+    if (!o.deterministic)
+        runtime::start_stall_watchdog([] { return presented_frames.load(); }, o.log_file.parent_path());
 
     // Step 13: the render loop until the guest stops (spec M2 §3.1), the window is closed, --run-for elapses or the
     // renderer fails (spec M3a §4.5). Every way out ends the process with ExitProcess: guest threads may still run.
@@ -541,6 +548,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     hooks.poll_exit = [&rt] { return rt.kernel().wait_for_exit_for(0); };
     hooks.now_ns = [] { return xplat_monotonic_ns(); };
     hooks.frame_presented = [window, &stats](uint64_t frames, uint64_t now_ns) {
+        presented_frames.store(frames);
         if (frames % 60 == 0) {
             const std::string title = "JSRF - frame " + std::to_string(frames);
             xplat_window_set_title(window, title.c_str());

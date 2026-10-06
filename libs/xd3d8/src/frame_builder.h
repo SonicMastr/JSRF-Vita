@@ -6,8 +6,15 @@
 namespace xd3d8::detail {
 
 // The frame being recorded. The first call after a Swap begins it: BeginFrame (numbered as the frame the next Swap
-// presents) and one BeginPass on the back buffer that clears nothing.
+// presents) and one BeginPass, on the bound render target, that clears nothing.
 rhi::FrameList& frame();
+
+// For SetRenderTarget: when a frame is being recorded and the bound targets now name another rhi target, ends the open
+// pass and begins one (clearing nothing) on the new target (spec M8-D3).
+void retarget();
+
+// A new rhi texture id from the device's texture cache: render targets share its id space, so no id is used twice.
+rhi::TextureId new_texture_id();
 
 // For Swap: ends the pass, presents, and hands the finished frame over. The next frame() begins a new one. A Swap with
 // nothing recorded still presents a frame.

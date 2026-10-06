@@ -10,7 +10,9 @@ namespace rhi::detail {
 
 // Walks `frame` in command order: CreateTexture adds an id (one never seen before), DestroyTexture removes a live one,
 // an UpdateTexture must name a live id and an existing mip level and carry exactly texture_level_size() bytes, and
-// every texture a Draw binds must be live at that point. Returns "" and updates `table`, or the first problem and
+// every texture a Draw binds must be live at that point. Spec M8-D3 adds: a target texture is RGBA8 (color) or D24S8
+// (depth) with one level, and D24S8 is only a depth target's; a pass draws only to live target textures of one size;
+// a target is never uploaded to; a Draw never binds a depth target or its own pass's color target. Returns "" and updates `table`, or the first problem and
 // leaves `table` unchanged.
 std::string apply_texture_commands(const FrameList& frame, TextureTable& table);
 

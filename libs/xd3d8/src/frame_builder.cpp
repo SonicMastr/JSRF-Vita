@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "device.h"
+#include "texture_cache.h"
 
 namespace xd3d8::detail {
 
@@ -14,10 +15,27 @@ rhi::FrameList& frame() {
         // records about 3 MB of vertices and indices a frame (spec M3b §4.5 "Cost").
         d.recording.reserve(d.last_frame_arena_bytes, d.last_frame_draws);
         d.recording.begin_frame(d.frames_presented + 1);
-        d.recording.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});
+        d.pass_target = d.render_targets.target_for(d.render_target, d.depth_target, d.back[0], d.recording,
+                                                    &new_texture_id);
+        d.recording.begin_pass(d.pass_target, rhi::ClearOp{});
         d.recording_open = true;
     }
     return d.recording;
+}
+
+void retarget() {
+    Device& d = device();
+    if (!d.recording_open) return;   // the next frame() begins on whatever is bound then
+    const rhi::Target target =
+        d.render_targets.target_for(d.render_target, d.depth_target, d.back[0], d.recording, &new_texture_id);
+    if (target == d.pass_target) return;
+    d.recording.end_pass();
+    d.pass_target = target;
+    d.recording.begin_pass(target, rhi::ClearOp{});
+}
+
+rhi::TextureId new_texture_id() {
+    return textures().allocate_id();
 }
 
 rhi::FrameList finish_frame() {

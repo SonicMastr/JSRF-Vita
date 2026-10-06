@@ -108,6 +108,7 @@ SDL_GPUTextureFormat sdl_texture_format(TextureFormat format) {
         case TextureFormat::RGBA8: return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         case TextureFormat::BC1: return SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM;
         case TextureFormat::BC2: return SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM;
+        case TextureFormat::D24S8: return SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;   // the store picks the device's
     }
     return SDL_GPU_TEXTUREFORMAT_INVALID;
 }

@@ -41,17 +41,6 @@ DWORD float_bits(float f) {
     return v;
 }
 
-// Width and height of a surface: Size for linear surfaces, the log2 fields of Format otherwise (notes §C).
-void surface_extent(const D3DSurface& s, DWORD& width, DWORD& height) {
-    if (s.Size != 0) {
-        width = size_width(s.Size);
-        height = size_height(s.Size);
-    } else {
-        width = 1u << format_log2_width(s.Format);
-        height = 1u << format_log2_height(s.Format);
-    }
-}
-
 // The index of the D3D_g_RenderState slot ZBias derives from `Value` is the state number (SetRenderStateNotInline,
 // 0x0018E960: states below 0x52 store to 0x0019E0E0 + state*4 after pushing their NV2A method).
 constexpr DWORD render_state_slot(DWORD state) { return detail::kRenderStateBase + state * 4; }
@@ -182,7 +171,7 @@ void XBOXAPI D3DDevice_SetViewport(const D3DVIEWPORT8* pViewport) {
     // target's size). SetRenderTarget passes {0, 0, 0x7FFFFFFF, 0x7FFFFFFF, 0, 1} to mean "the whole target".
     detail::Device& d = detail::device();
     DWORD target_width = 0, target_height = 0;
-    surface_extent(*d.render_target, target_width, target_height);
+    detail::surface_extent(*d.render_target, target_width, target_height);
     const DWORD right = std::min<DWORD>(pViewport->X + pViewport->Width, target_width);
     const DWORD bottom = std::min<DWORD>(pViewport->Y + pViewport->Height, target_height);
     D3DVIEWPORT8& stored = d.state.viewport;

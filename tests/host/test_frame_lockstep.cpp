@@ -170,3 +170,70 @@ TEST_CASE("a reference with a different header is refused before the run starts 
     CHECK(err == "--hash-compare " + (dir / "reference.txt").string() + ": zcache: reference cold, this run warm");
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("a poke through a pointer writes behind it, and is skipped when the pointer is 0 or leads nowhere") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_poke_pointer";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    FakeGuest g;
+    const uint32_t object = 0x0022E600;   // the "object" the pointer at 0x0022E5A0 points to
+    std::memcpy(g.at(0x0022E5A0), &object, 4);
+    LockstepOptions options;
+    options.hash_log = dir / "h.txt";
+    options.pokes = {Poke{0x0022E5A0, 0x80000001, 1, 0x10, true},   // *0x0022E5A0+0x10
+                     Poke{0x0022E5A4, 0x1, 1, 0x10, true},          // a null pointer
+                     Poke{0x0022E5A8, 0x1, 1, 0x0, true}};          // a pointer to memory that is not the guest's
+    const uint32_t nowhere = 0x50000000;
+    std::memcpy(g.at(0x0022E5A8), &nowhere, 4);
+    std::string err;
+    std::unique_ptr<FrameLockstep> lockstep = FrameLockstep::create(options, header(), g.env(), err);
+    REQUIRE_MESSAGE(lockstep, err);
+    lockstep->on_frame(1);
+    uint32_t written = 0;
+    std::memcpy(&written, g.at(object + 0x10), 4);
+    CHECK(written == 0x80000001u);
+    const auto logged = [&](const std::string& line) {
+        return std::find(g.lines.begin(), g.lines.end(), line) != g.lines.end();
+    };
+    CHECK(logged("lockstep: poked 0x0022E610 (*0x0022E5A0+0x10) = 0x80000001 at frame 1"));
+    CHECK(logged("lockstep: poke *0x0022E5A4+0x10 at frame 1 skipped: the pointer is 0"));
+    CHECK(logged("lockstep: poke *0x0022E5A8+0x0 at frame 1 skipped: 0x50000000 is not committed guest memory"));
+    lockstep.reset();
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a poke through a pointer may write into a committed heap run") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_poke_heap";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    FakeGuest g;
+    std::vector<uint8_t> heap(0x1000);   // a committed run at 0x12000000, as the game object's heap is
+    const uint32_t heap_base = 0x12000000;
+    const uint32_t object = heap_base + 0x100;
+    std::memcpy(g.at(0x0022E5A0), &object, 4);
+    LockstepEnv env = g.env();
+    const auto globals_bytes = env.bytes;
+    env.bytes = [&, globals_bytes](uint32_t address, uint32_t size) -> const uint8_t* {
+        if (address >= heap_base && address + size <= heap_base + heap.size()) return &heap[address - heap_base];
+        return globals_bytes(address, size);
+    };
+    const auto globals_dword = env.writable_dword;
+    env.writable_dword = [&, globals_dword](uint32_t address) -> uint32_t* {
+        if (address >= heap_base && address < heap_base + heap.size())
+            return reinterpret_cast<uint32_t*>(&heap[address - heap_base]);
+        return globals_dword(address);
+    };
+    env.heap_runs = [&] { return std::vector<xkrnl::MemoryRun>{{heap_base, uint32_t(heap.size())}}; };
+    LockstepOptions options;
+    options.hash_log = dir / "h.txt";
+    options.pokes = {Poke{0x0022E5A0, 0x80000001, 1, 0x34, true}};   // *0x0022E5A0+0x34: inside the run
+    std::string err;
+    std::unique_ptr<FrameLockstep> lockstep = FrameLockstep::create(options, header(), env, err);
+    REQUIRE_MESSAGE(lockstep, err);
+    lockstep->on_frame(1);
+    uint32_t written = 0;
+    std::memcpy(&written, &heap[0x100 + 0x34], 4);
+    CHECK(written == 0x80000001u);
+    lockstep.reset();
+    std::filesystem::remove_all(dir);
+}

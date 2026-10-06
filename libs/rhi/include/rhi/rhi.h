@@ -32,8 +32,16 @@ struct ClearOp {
     uint8_t s = 0;
 };
 
-// Where a pass draws. M3a and M3b only ever draw to the back buffer.
-enum class Target : uint8_t { Backbuffer };
+// Where a pass draws (spec M8-D3): the back buffer (color 0), or a color target texture with an optional depth target
+// texture of the same size. Target::Backbuffer is the default.
+struct Target {
+    TextureId color = 0;
+    TextureId depth = 0;
+    static const Target Backbuffer;
+    bool operator==(const Target& other) const { return color == other.color && depth == other.depth; }
+    bool operator!=(const Target& other) const { return !(*this == other); }
+};
+inline const Target Target::Backbuffer{};
 
 enum class Command : uint8_t { BeginFrame, BeginPass, EndPass, Present,
                                CreateTexture, UpdateTexture, DestroyTexture, Clear, Draw };
@@ -78,7 +86,8 @@ public:
     void clear(const ClearOp& op);                                     // inside a pass
     void draw(const DrawCall& call);                                   // inside a pass
     // Plan ruling R4: the texture commands of a frame the FrameQueue dropped, with the arena bytes their updates use,
-    // move to the front of this frame (right after its BeginFrame), in their order. Its other commands are discarded.
+    // move to the front of this frame (right after its BeginFrame), in their order; so do its passes on target
+    // textures, with their clears, draws and the draws' bytes (spec M8-D3). Its other commands are discarded.
     void absorb_resources(FrameList&& dropped);
 
     const std::vector<Command>& commands() const { return commands_; }
@@ -150,6 +159,7 @@ struct NullBackendStats {
     uint64_t textures_alive = 0;        // created and not yet destroyed, after the most recent frame
     uint64_t texture_uploads = 0;       // UpdateTexture commands
     std::vector<DrawCall> last_draws;   // the most recent frame's draws
+    std::vector<Target> last_pass_targets;   // the most recent frame's passes, in order
 };
 
 class NullBackend : public Backend {

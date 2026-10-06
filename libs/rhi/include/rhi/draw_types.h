@@ -17,11 +17,16 @@ struct ArenaRange {
 };
 
 // 2D texture formats (spec M3b §4.3, Textures). RGBA8 texels are R, G, B, A bytes. BC1 and BC2 are the DXT1 and DXT2/3
-// blocks the Xbox stores (survey §6), uploaded unchanged.
-enum class TextureFormat : uint8_t { RGBA8, BC1, BC2 };
+// blocks the Xbox stores (survey §6), uploaded unchanged. D24S8 is a depth target's format (spec M8-D3): the backend's
+// depth-stencil format, never uploaded or sampled.
+enum class TextureFormat : uint8_t { RGBA8, BC1, BC2, D24S8 };
+// What a texture is for (spec M8-D3). A sampled texture is uploaded and sampled. A color target is drawn into by a
+// pass and sampled by later passes; a depth target is a pass's depth buffer. Targets are never uploaded to.
+enum class TextureUsage : uint8_t { Sampled, ColorTarget, DepthTarget };
 struct TextureDesc {
     TextureFormat format = TextureFormat::RGBA8;
     uint32_t width = 0, height = 0, mip_levels = 1;
+    TextureUsage usage = TextureUsage::Sampled;
 };
 // The bytes of mip level `mip`, tightly packed. Each level halves the width and height, down to 1. RGBA8 has 4 bytes a
 // texel; BC1 has 8 and BC2 16 bytes per 4x4 block, and a partial block counts as a whole one.
@@ -177,7 +182,8 @@ enum CombinerFlag : uint32_t {
     kCombinerMuxMsb = 1, kCombinerUniqueC0 = 2, kCombinerUniqueC1 = 4, kCombinerSpecular = 8,
 };
 
-// Where a draw lands, in pixels of the 640x480 back buffer, and its depth range.
+// Where a draw lands, in pixels of its pass's target (the 640x480 back buffer, or a target texture), and its depth
+// range.
 struct Viewport {
     float x = 0, y = 0, width = 640, height = 480, min_z = 0, max_z = 1;
 };

@@ -3,6 +3,7 @@ add_library(xd3d8 STATIC
   src/formats.cpp
   src/vblank.cpp
   src/surfaces.cpp
+  src/render_targets.cpp
   src/device.cpp
   src/present.cpp
   src/resources.cpp

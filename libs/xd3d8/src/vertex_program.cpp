@@ -14,6 +14,7 @@
 
 #include "declaration.h"
 #include "default_state.h"
+#include "draw_state.h"
 #include "guest_ptr.h"
 #include "vertex_workers.h"
 
@@ -32,7 +33,7 @@ struct ClipSpace {
 // One interpreted vertex in the GPU's pre-transformed format. After the XDK fix-up, oPos.xyz are NV2A window
 // coordinates and oPos.w the clip-space w (facts §2: the tail never writes w). hw_to_clip clamps w away from 0 and
 // infinity as xemu's tail does (vsh-prog.c clampAwayZeroInf, through xshader::clamp_away_zero_inf), snaps to 1/16
-// pixel and maps the window coordinates on the full 640x480 surface (ruling R7), so no clamp is needed here. The NV2A samples texture
+// pixel and maps the window coordinates on the bound target (ruling R7; spec M8-D3), so no clamp is needed here. The NV2A samples texture
 // stage n from oTn, so oT0-oT3 become uv[0-3], all four components (spec M5-D5: PROJECT2D divides by w).
 void to_clip_vertex(const xshader::VertexOut& o, const ClipSpace& space, ClipVertex& v) {
     hw_to_clip(o.pos, space.width, space.height, space.zscale, v.position);
@@ -179,8 +180,8 @@ bool record_program_vertices(Device& d, const VertexShaderRecord& shader, const 
         return false;
     }
     write_viewport_constants(d);
-    const float width = float(d.params.BackBufferWidth);
-    const float height = float(d.params.BackBufferHeight);
+    float width = 0, height = 0;
+    target_size(d, width, height);   // the bound render target's (spec M8-D3)
     const ClipSpace space{width, height, depth_scale(d)};
 
     // The results go straight into the frame's arena (spec M3b §4.5 "Cost"): no per-draw buffer, no second copy.
