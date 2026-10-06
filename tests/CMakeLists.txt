@@ -105,6 +105,8 @@ if(JSRF_BUILD_HOST)
     game_hybrid/test_bindings.cpp game_hybrid/test_footprints.cpp game_hybrid/test_x87_exact.cpp
     game_hybrid/test_kernel_services.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
+  # The footprint templates (spec M12-D6) live in the hybrid's private footprints.h.
+  target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/hybrid/src)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)

@@ -40,4 +40,28 @@ void nothing(const FootprintCall& call, Footprint& out);
 // list head it becomes (Heap+0x4C), found through the segment (the first stack argument) as the original finds it.
 void uncommitted_range_returned(const FootprintCall& call, Footprint& out);
 
+// Templates for the common shapes of game code (spec M12-D6), so a row needs no footprint of its own. A null pointer, or
+// a stack argument the call does not have, names nothing: the original would not have written through it.
+//
+// The `Size` bytes at ECX: a method's object (`this`), or the part of it the method writes.
+template <uint32_t Size>
+void object_at_ecx(const FootprintCall& call, Footprint& out) {
+    if (call.ecx != 0) out.add(call.ecx, Size);
+}
+// The `Size` bytes at ECX + `Offset`: the fields of `this` a method writes, when they lie in one run.
+template <uint32_t Offset, uint32_t Size>
+void bytes_at_ecx(const FootprintCall& call, Footprint& out) {
+    if (call.ecx != 0) out.add(call.ecx + Offset, Size);
+}
+// The `Size` bytes at stack argument `Index` (0 is the first stack argument; a thiscall's `this` is ECX, not one).
+template <uint32_t Index, uint32_t Size>
+void object_at_argument(const FootprintCall& call, Footprint& out) {
+    if (Index < call.stack_count && call.stack[Index] != 0) out.add(call.stack[Index], Size);
+}
+// The `Size` bytes at stack argument `Index` + `Offset`.
+template <uint32_t Index, uint32_t Offset, uint32_t Size>
+void bytes_at_argument(const FootprintCall& call, Footprint& out) {
+    if (Index < call.stack_count && call.stack[Index] != 0) out.add(call.stack[Index] + Offset, Size);
+}
+
 }  // namespace game::footprints

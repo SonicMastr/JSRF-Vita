@@ -9,6 +9,7 @@
 #include <string>
 
 #include "../game/matrix_fixture.h"
+#include "footprints.h"
 #include "game/hybrid/replacements.h"
 
 using test_support::MatrixFixture;
@@ -134,4 +135,25 @@ TEST_CASE("math footprints: closest_points' two optional outputs, the angles, an
     CHECK(look.count == 2);
     check_region(look, 0, MatrixFixture::kFirst, 64);       // the current matrix
     check_region(look, 1, MatrixFixture::kRotation, 64);    // the rotation matrix 0x0022E600 points to
+}
+
+TEST_CASE("footprints: the templates for a method's object and an argument's (spec M12-D6)") {
+    const uint32_t stack[2] = {0x00400000, 0x00500000};
+    game::Footprint f;
+    game::footprints::object_at_ecx<0x700C>(game::FootprintCall{0x001EFFB0, 0, nullptr, 0}, f);
+    game::footprints::bytes_at_ecx<0x2978, 12>(game::FootprintCall{0x001EFFB0, 0, nullptr, 0}, f);
+    game::footprints::object_at_argument<1, 0x20>(game::FootprintCall{0, 0, stack, 2}, f);
+    game::footprints::bytes_at_argument<0, 0x10, 4>(game::FootprintCall{0, 0, stack, 2}, f);
+    REQUIRE(f.count == 4);
+    check_region(f, 0, 0x001EFFB0, 0x700C);
+    check_region(f, 1, 0x001EFFB0 + 0x2978, 12);
+    check_region(f, 2, 0x00500000, 0x20);
+    check_region(f, 3, 0x00400010, 4);
+    // A null object or argument, or an argument the call does not have, names nothing.
+    game::Footprint none;
+    game::footprints::object_at_ecx<8>(game::FootprintCall{0, 0, nullptr, 0}, none);
+    const uint32_t null_argument[1] = {0};
+    game::footprints::object_at_argument<0, 8>(game::FootprintCall{0, 0, null_argument, 1}, none);
+    game::footprints::bytes_at_argument<1, 0, 8>(game::FootprintCall{0, 0, null_argument, 1}, none);
+    CHECK(none.count == 0);
 }
