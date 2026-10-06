@@ -250,6 +250,7 @@ The goal is ISA-agnostic C++ (M9-D1): every game function becomes hand-written p
      | `floor`, `ceil` (0x0017C61D, 0x0017C54F) | `std::floor`, `std::ceil` on the double |
      | `memmove`, `memcpy`, `memset`, `strlen`, `strncpy`, `strstr`, `strchr`, `tolower` | the `<cstring>`/`<cctype>` function on the guest bytes, through `xmem::host` |
      | `malloc`, `free`, `_calloc_crt`, `realloc` | `game::crt::malloc`, `free`, `calloc_crt`, `realloc` (`game/src/crt/malloc.h`), with guest addresses |
+     | `_atol` (0x0017C6EB) | `game::crt::atol` (`game/src/crt/atol.h`, spec M12-D11), with a guest address |
 
      `sprintf`/`vsprintf` and C++ exception handling are not mapped yet; a function that needs them waits.
    - A path the survey shows is dead in this binary is not decompiled: the C++ tests the condition that would enter it and calls `game::unreachable("<what>, <evidence>")`, which logs and stops with exit code 6 (M11-D4).

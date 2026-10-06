@@ -6,7 +6,7 @@ set(JSRF_GAME_TESTS
   game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_angle_table.cpp
   game/test_math_geometry.cpp
   game/test_kernel.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
-  game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp)
+  game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp game/test_crt_atol.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
