@@ -271,6 +271,12 @@ const std::vector<Replacement>& replacements() {
         lockstep_only(JSRF_REPLACE_STDCALL(0x001489AD, xapi::destroy_heap, "558BEC51578B"), kKernelCalls),
         lockstep_only(JSRF_REPLACE_STDCALL(0x001497DC, xapi::allocate, "687801000068"), kKernelCalls),
         lockstep_only(JSRF_REPLACE_STDCALL(0x00149F5E, xapi::free_block, "6A5068F80B1E"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014A12E, xapi::reallocate, "682001000068"), kKernelCalls),
+        // XAPI's wrappers over the heap.
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014A821, xapi::heap_free, "FF74240CFF74"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014A83E, xapi::local_alloc, "8B442404FF74"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014A85B, xapi::local_free, "FF7424046A00"), kKernelCalls),
+        lockstep_only(JSRF_REPLACE_STDCALL(0x0014A805, xapi::heap_destroy, "FF742404E89F"), kKernelCalls),
     };
     return table;
 }

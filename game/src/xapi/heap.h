@@ -244,8 +244,24 @@ xmem::GuestAddr allocate(xmem::GuestAddr heap, uint32_t flags, uint32_t size);
 // fails. A null pointer is TRUE.
 uint8_t free_block(xmem::GuestAddr heap, uint32_t flags, xmem::GuestAddr pointer);
 
+// RtlReAllocateHeap, 0x0014A12E (stdcall: heap, flags, pointer, size): the block resized in place when it can be,
+// otherwise moved to a new block; 0 when the pointer is null, the size is above 0x7FFFFFFF, or no block can be had.
+// A block that is not busy comes back unchanged.
+xmem::GuestAddr reallocate(xmem::GuestAddr heap, uint32_t flags, xmem::GuestAddr pointer, uint32_t size);
+constexpr uint32_t kHeapReallocInPlaceOnly = 0x10;
+
 // ---- XAPI (heap_api.cpp) ----
 // GetProcessHeap, 0x0014A838.
 xmem::GuestAddr process_heap();
+// HeapFree, 0x0014A821 (stdcall: heap, flags, pointer): RtlFreeHeap's result as a BOOL.
+uint32_t heap_free(xmem::GuestAddr heap, uint32_t flags, xmem::GuestAddr pointer);
+// LocalAlloc (and GlobalAlloc), 0x0014A83E (stdcall: flags, size): a block from the process heap, zeroed for
+// LMEM_ZEROINIT (0x40); no other flag is supported.
+xmem::GuestAddr local_alloc(uint32_t flags, uint32_t size);
+// LocalFree (and GlobalFree), 0x0014A85B (stdcall: pointer): 0 when freed, the pointer when not.
+xmem::GuestAddr local_free(xmem::GuestAddr pointer);
+// HeapDestroy, 0x0014A805 (stdcall: heap): TRUE, or FALSE with last error 6 (ERROR_INVALID_HANDLE) when RtlDestroyHeap
+// does not return 0, which it always does.
+uint32_t heap_destroy(xmem::GuestAddr heap);
 
 }  // namespace game::xapi
