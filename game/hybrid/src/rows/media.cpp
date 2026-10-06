@@ -40,7 +40,8 @@ std::vector<Replacement> media() {
         lockstep_only(JSRF_REPLACE_THISCALL(0x00039920, media::add_zone, "53565768CC00"), kKernelCalls),
         lockstep_only(JSRF_REPLACE_THISCALL(0x000399C0, media::remove_zone, "8B4424048B90"), kKernelCalls),
         lockstep_only(JSRF_REPLACE_FASTCALL(0x00039A10, media::add_probe, "566A4C8BF1E8"), kKernelCalls),
-        with_footprint(JSRF_REPLACE_FASTCALL(0x00039A80, media::update_probes, "5153568BF18B"),
+        // The checkpoints' update (0x0003BBA0, rows/text.cpp) has the same first 6 bytes: they differ at the 7th.
+        with_footprint(JSRF_REPLACE_FASTCALL(0x00039A80, media::update_probes, "5153568BF18B5E"),
                        footprints::probes_of_zone_list_at_ecx),
         lockstep_only(JSRF_REPLACE_THISCALL(0x00039B30, media::destroy_zone_list, "F644240401568BF1C70668"),
                       kKernelCalls),
