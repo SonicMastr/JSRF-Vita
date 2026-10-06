@@ -122,3 +122,45 @@ TEST_CASE("target textures are never uploaded to, a depth target is never sample
     CHECK(run(two_passes(rhi::Target{10, 11}, create_targets, [](rhi::FrameList& f) { f.draw(textured_draw(f, 10)); },
                          nothing)) == "Draw samples texture 10, which its pass draws to");
 }
+
+TEST_CASE("a dropped frame's passes on target textures move to the next frame with their draws' bytes (spec M8-D3)") {
+    rhi::FrameList dropped;
+    dropped.begin_frame(1);
+    create_targets(dropped);
+    rhi::ClearOp green;
+    green.color = true;
+    green.rgba[1] = 1.0f;
+    dropped.begin_pass(rhi::Target{10, 11}, green);
+    dropped.clear(rhi::ClearOp{});
+    const rhi::DrawCall into_target = rhi_test::color_draw(dropped, rhi_test::full_screen_triangle(1, 0, 0, 1));
+    dropped.draw(into_target);
+    dropped.end_pass();
+    dropped.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});
+    dropped.draw(rhi_test::color_draw(dropped, rhi_test::full_screen_triangle(0, 0, 1, 1)));   // not moved
+    dropped.end_pass();
+    dropped.present();
+    const std::vector<uint8_t> vertex_bytes(dropped.arena().begin() + into_target.vertices.offset,
+                                            dropped.arena().begin() + into_target.vertices.offset +
+                                                into_target.vertices.size);
+
+    rhi::FrameList next;
+    next.begin_frame(2);
+    next.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});
+    next.draw(textured_draw(next, 10));
+    next.end_pass();
+    next.present();
+    next.absorb_resources(std::move(dropped));
+    using C = rhi::Command;
+    CHECK(next.commands() == std::vector<C>{C::BeginFrame, C::CreateTexture, C::CreateTexture, C::BeginPass, C::Clear,
+                                            C::Draw, C::EndPass, C::BeginPass, C::Draw, C::EndPass, C::Present});
+    REQUIRE(next.pass_count() == 2);
+    CHECK(next.pass_target(0) == rhi::Target{10, 11});
+    CHECK(next.pass_clear(0).rgba[1] == 1.0f);
+    REQUIRE(next.draws().size() == 2);
+    const rhi::DrawCall& moved = next.draws()[0];
+    CHECK(std::vector<uint8_t>(next.arena().begin() + moved.vertices.offset,
+                               next.arena().begin() + moved.vertices.offset + moved.vertices.size) == vertex_bytes);
+    CHECK(next.draws()[1].textures[0].texture == 10);   // the next frame's own draw, which samples the target
+    CHECK(rhi::validate(next).empty());
+    CHECK(run(next).empty());
+}

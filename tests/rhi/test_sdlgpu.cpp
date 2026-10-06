@@ -1083,3 +1083,53 @@ TEST_CASE("a pass draws into a target texture, and the back buffer samples it th
     CHECK(kept.r == 255);
     CHECK(kept.g == 0);
 }
+
+TEST_CASE("a target keeps its image when a later pass draws to it without its depth texture (spec M8-D3)") {
+    TempDir dir("jsrf_target_keep_test");
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {2};
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(options);
+    if (!gpu.backend) return;
+    // Frame 1: the target with its depth texture, cleared red.
+    rhi::FrameList first;
+    first.begin_frame(1);
+    first.create_texture(10, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 64, 64, 1, rhi::TextureUsage::ColorTarget});
+    first.create_texture(11, rhi::TextureDesc{rhi::TextureFormat::D24S8, 64, 64, 1, rhi::TextureUsage::DepthTarget});
+    first.begin_pass(rhi::Target{10, 11}, color_clear(1, 0, 0));
+    first.end_pass();
+    first.begin_pass(rhi::Target::Backbuffer, color_clear(0, 0, 0));
+    first.end_pass();
+    first.present();
+    gpu.run(first);
+    // Frame 2: a pass on the target with no depth texture (a fresh scratch depth) that clears nothing, then the back
+    // buffer samples the target: still red.
+    struct TexturedVertex {
+        float position[4];
+        float uv[2];
+    };
+    const TexturedVertex screen[3] = {{{-1, -1, 0.5f, 1}, {0, 1}}, {{-1, 3, 0.5f, 1}, {0, -1}}, {{3, -1, 0.5f, 1}, {2, 1}}};
+    rhi::FrameList second;
+    second.begin_frame(2);
+    second.begin_pass(rhi::Target{10, 0}, rhi::ClearOp{});
+    second.end_pass();
+    second.begin_pass(rhi::Target::Backbuffer, color_clear(0, 0, 0));
+    rhi::DrawCall d;
+    d.program.vertex = rhi::VertexMode::PreTransformed;
+    d.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current,
+                           rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current};
+    d.layout.stride = sizeof(TexturedVertex);
+    d.layout.count = 2;
+    d.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+    d.layout.attributes[1] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float2, 16};
+    d.textures[0].texture = 10;
+    d.vertices = second.append(screen, sizeof screen);
+    d.count = 3;
+    second.draw(d);
+    second.end_pass();
+    second.present();
+    gpu.run(second);
+    const Rgb kept = bmp_pixel(dir.path / "frame_2.bmp", 320, 240);
+    CHECK(kept.r == 255);
+    CHECK(kept.g == 0);
+}

@@ -32,6 +32,8 @@ std::string describe(uint32_t addr) {
 // Thread id of the thread currently running crash_filter, or 0 if none has entered it yet.
 volatile LONG g_crash_owner = 0;
 
+SRWLOCK g_dbghelp_lock = SRWLOCK_INIT;
+
 // Writes g_dump_path and logs the outcome; every failure is logged with GetLastError() because a
 // missing dump is otherwise silent.
 void write_minidump(EXCEPTION_POINTERS* ep) {
@@ -42,8 +44,10 @@ void write_minidump(EXCEPTION_POINTERS* ep) {
     }
     // ClientPointers = FALSE: the EXCEPTION_POINTERS live in this process, not in a remote client.
     MINIDUMP_EXCEPTION_INFORMATION mei{GetCurrentThreadId(), ep, FALSE};
+    const bool locked = lock_dbghelp(false);
     const BOOL ok =
         MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f, MiniDumpNormal, &mei, nullptr, nullptr);
+    if (locked) unlock_dbghelp();
     const DWORD error = ok ? 0 : GetLastError();
     CloseHandle(f);
     if (ok) {
@@ -100,6 +104,22 @@ LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
 }
 
 }  // namespace
+
+bool lock_dbghelp(bool wait) {
+    if (wait) {
+        AcquireSRWLockExclusive(&g_dbghelp_lock);
+        return true;
+    }
+    for (int attempt = 0; attempt < 200; ++attempt) {   // about 2 s in 10 ms steps
+        if (TryAcquireSRWLockExclusive(&g_dbghelp_lock)) return true;
+        Sleep(10);
+    }
+    return false;
+}
+
+void unlock_dbghelp() {
+    ReleaseSRWLockExclusive(&g_dbghelp_lock);
+}
 
 std::vector<uint32_t> walk_ebp_chain(uint32_t ebp, size_t max_frames) {
     std::vector<uint32_t> out;

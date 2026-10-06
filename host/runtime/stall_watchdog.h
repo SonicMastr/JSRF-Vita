@@ -33,7 +33,7 @@ private:
 std::string format_stall_line(uint64_t last_frame, uint64_t seconds, const std::string& dump);
 
 // Starts the watchdog's host thread; it runs until the process ends. `frames` returns the presented-frame count (any
-// thread may call it); dumps go to `dump_dir`/jsrf-stall-<n>.dmp.
+// thread may call it); dumps go to `dump_dir`/jsrf-stall-<process id>-<n>.dmp.
 void start_stall_watchdog(std::function<uint64_t()> frames, std::filesystem::path dump_dir);
 
 }  // namespace host::runtime

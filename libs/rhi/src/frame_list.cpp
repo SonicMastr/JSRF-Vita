@@ -69,23 +69,72 @@ void FrameList::draw(const DrawCall& call) {
 }
 
 void FrameList::absorb_resources(FrameList&& dropped) {
+    // Plan ruling R4: a dropped frame's texture commands must still reach the backend. Spec M8-D3 adds its passes that
+    // draw to target textures, with their clears and draws: a target drawn only in that frame would otherwise be
+    // sampled later without ever being drawn. Its back-buffer passes are dropped. Everything moved keeps its order.
     std::vector<Command> moved;
+    std::vector<TextureUpdate> updates;
+    std::vector<Pass> passes;
+    std::vector<ClearOp> clears;
+    std::vector<DrawCall> draws;
+    size_t pass = 0, clear = 0, draw = 0, update = 0;
+    bool moving_pass = false;   // inside a pass on a target texture
     for (const Command c : dropped.commands_) {
-        if (c == Command::CreateTexture || c == Command::UpdateTexture || c == Command::DestroyTexture)
-            moved.push_back(c);
+        switch (c) {
+            case Command::CreateTexture:
+            case Command::DestroyTexture:
+                moved.push_back(c);
+                break;
+            case Command::UpdateTexture: {
+                // The dropped frame's records point into its own arena; copy the bytes into this arena.
+                const TextureUpdate& u = dropped.texture_updates_[update++];
+                updates.push_back(TextureUpdate{u.id, u.mip, append(dropped.arena_.data() + u.data.offset, u.data.size)});
+                moved.push_back(c);
+                break;
+            }
+            case Command::BeginPass:
+                moving_pass = dropped.passes_[pass].target.color != 0;
+                if (moving_pass) {
+                    passes.push_back(dropped.passes_[pass]);
+                    moved.push_back(c);
+                }
+                ++pass;
+                break;
+            case Command::Clear:
+                if (moving_pass) {
+                    clears.push_back(dropped.clears_[clear]);
+                    moved.push_back(c);
+                }
+                ++clear;
+                break;
+            case Command::Draw:
+                if (moving_pass) {
+                    DrawCall call = dropped.draws_[draw];
+                    call.vertices = append(dropped.arena_.data() + call.vertices.offset, call.vertices.size);
+                    if (call.indices.size != 0)
+                        call.indices = append(dropped.arena_.data() + call.indices.offset, call.indices.size);
+                    draws.push_back(call);
+                    moved.push_back(c);
+                }
+                ++draw;
+                break;
+            case Command::EndPass:
+                if (moving_pass) moved.push_back(c);
+                moving_pass = false;
+                break;
+            default:
+                break;   // BeginFrame and Present stay with their frame
+        }
     }
     if (moved.empty()) return;
-    // The dropped frame's updates point into its own arena; copy each level into this arena and point there.
-    std::vector<TextureUpdate> updates;
-    for (const TextureUpdate& u : dropped.texture_updates_) {
-        const ArenaRange data = append(dropped.arena_.data() + u.data.offset, u.data.size);
-        updates.push_back(TextureUpdate{u.id, u.mip, data});
-    }
     // The moved commands come before this frame's own commands of each kind, so their records go first too.
     texture_creates_.insert(texture_creates_.begin(), dropped.texture_creates_.begin(), dropped.texture_creates_.end());
     texture_updates_.insert(texture_updates_.begin(), updates.begin(), updates.end());
     texture_destroys_.insert(texture_destroys_.begin(), dropped.texture_destroys_.begin(),
                              dropped.texture_destroys_.end());
+    passes_.insert(passes_.begin(), passes.begin(), passes.end());
+    clears_.insert(clears_.begin(), clears.begin(), clears.end());
+    draws_.insert(draws_.begin(), draws.begin(), draws.end());
     const bool begins_frame = !commands_.empty() && commands_.front() == Command::BeginFrame;
     commands_.insert(commands_.begin() + (begins_frame ? 1 : 0), moved.begin(), moved.end());
 }

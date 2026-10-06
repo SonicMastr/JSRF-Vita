@@ -115,7 +115,7 @@ rhi::TextureId TextureCache::bind(D3DBaseTexture* texture, rhi::FrameList& frame
     if (!texture) return 0;
     // Spec M8-D3: the NV2A samples whatever is in the texture's memory; when a render target was drawn there, that is
     // the target texture (the character select's portrait is level 0 of the texture it samples).
-    if (const RenderTargets::Entry* target = device().render_targets.color_at(texture->Data)) return target->id;
+    if (const RenderTargets::Entry* target = device().render_targets.color_for(*texture)) return target->id;
     auto it = entries_.find(texture);
     if (it != entries_.end() && it->second.format != texture->Format) {
         // The header now describes another texture (rebuilt in place): its old rhi texture goes, a new one comes.
@@ -166,7 +166,8 @@ TextureCache& textures() {
 }
 
 void forget_render_targets(DWORD data) {
-    if (Device* d = current_device()) d->render_targets.forget(data, frame());
+    Device* d = current_device();
+    if (d && d->render_targets.has(data)) d->render_targets.forget(data, frame());   // frame() only when there is one
 }
 
 void forget_texture(const void* resource) {

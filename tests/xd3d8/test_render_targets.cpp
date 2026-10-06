@@ -6,10 +6,13 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "d3d_fixture.h"
+#include "draw_stats.h"
 #include "frame_builder.h"
+#include "render_states.h"
 #include "vertex_path.h"
 
 using namespace xd3d8;
@@ -191,4 +194,90 @@ TEST_CASE("a target's textures go when its memory is freed, and new memory there
     rhi::FrameList done;
     REQUIRE(f.frames.pop_wait(done, 0));
     CHECK(rhi::validate(done).empty());
+}
+
+TEST_CASE("a draw that samples the target it draws to is skipped with reason feedback, not sent to the GPU") {
+    D3dFixture f;
+    create_jsrf_device();
+    TargetSetup s;
+    bind_quad();
+    REQUIRE(D3DDevice_SetRenderTarget(s.level, s.depth) == kS_OK);
+    select_stage(f, 2);
+    D3DDevice_SetTexture(0, s.texture);   // the texture whose level 0 is the target
+    const size_t draws = detail::frame().draws().size();
+    D3DDevice_DrawVertices(6, 0, 4);
+    CHECK(detail::frame().draws().size() == draws);
+    CHECK(detail::device().stats.skipped[size_t(detail::SkipReason::Feedback)] == 1);
+    CHECK(std::string(detail::skip_reason_name(detail::SkipReason::Feedback)) == "feedback");
+}
+
+TEST_CASE("a target without a depth surface draws with no depth or stencil test") {
+    D3dFixture f;
+    create_jsrf_device();
+    TargetSetup s;
+    bind_quad();
+    f.set_render_state(detail::kRsZEnable, 1);
+    REQUIRE(D3DDevice_SetRenderTarget(s.level, nullptr) == kS_OK);
+    CHECK(open_pass_target().depth == 0);
+    select_stage(f, 0);
+    D3DDevice_DrawVertices(6, 0, 4);
+    const rhi::DrawCall& d = detail::frame().draws().back();
+    CHECK_FALSE(d.pipeline.depth_enable);
+    CHECK_FALSE(d.pipeline.depth_write);
+    CHECK_FALSE(d.pipeline.stencil.enable);
+}
+
+TEST_CASE("a fixed-function stage that samples a target is scaled through its texture matrix") {
+    D3dFixture f;
+    create_jsrf_device();
+    TargetSetup s;
+    REQUIRE(D3DDevice_SetRenderTarget(s.level, s.depth) == kS_OK);   // the target exists once it is drawn to
+    const rhi::Target t = open_pass_target();
+    REQUIRE(D3DDevice_SetRenderTarget(s.back, s.back_depth) == kS_OK);
+    // FVF 0x102 (XYZ | TEX1): a fixed-function draw, its UVs read by the GPU from the game's vertices.
+    struct UvVertex {
+        float x, y, z, u, v;
+    };
+    const UvVertex triangle[3] = {{0, 0, 0, 0, 0}, {1, 0, 0, 64, 0}, {0, 1, 0, 0, 64}};
+    D3DVertexBuffer* vb = nullptr;
+    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof triangle, 0, 0, 0, &vb) == kS_OK);
+    BYTE* p = nullptr;
+    D3DVertexBuffer_Lock(vb, 0, sizeof triangle, &p, 0);
+    std::memcpy(p, triangle, sizeof triangle);
+    D3DDevice_SetStreamSource(0, vb, sizeof(UvVertex));
+    D3DResource_Release(vb);
+    D3DDevice_SetVertexShader(0x102);
+    select_stage(f, 2);
+    D3DDevice_SetTexture(0, s.texture);
+    D3DDevice_DrawVertices(5, 0, 3);
+    const rhi::DrawCall& d = detail::frame().draws().back();
+    REQUIRE(d.program.vertex == rhi::VertexMode::FixedFunction);
+    CHECK(d.program.tex_matrix[0]);
+    // (u, v, 1, 0) x M = (u / 64, v / 64, 0, 1), what the program reads without a matrix, scaled.
+    const float expected[16] = {1.0f / 64, 0, 0, 0, 0, 1.0f / 64, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+    for (int i = 0; i < 16; ++i) CHECK(d.vertex_uniforms.tex_matrix[0][i] == expected[i]);
+    CHECK(d.textures[0].texture == t.color);
+}
+
+TEST_CASE("memory that now holds a surface of another size gets new target textures, logged as created") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device();
+    TargetSetup s;
+    REQUIRE(D3DDevice_SetRenderTarget(s.level, nullptr) == kS_OK);
+    const rhi::Target first = open_pass_target();
+    CHECK(count_log_lines_starting_with("d3d: color target 64x64 format 0x11 at ") == 1);
+    // The game rebuilds the header in place for a 32x32 surface on the same memory (pitch 64 bytes).
+    D3DDevice_SetRenderTarget(s.back, s.back_depth);
+    s.level->Size = (31u << 12) | 31u | (0u << 24);
+    REQUIRE(D3DDevice_SetRenderTarget(s.level, nullptr) == kS_OK);
+    const rhi::Target second = open_pass_target();
+    CHECK(second.color != first.color);
+    const std::vector<rhi::TextureId>& destroys = detail::frame().texture_destroys();
+    CHECK(std::find(destroys.begin(), destroys.end(), first.color) != destroys.end());
+    const rhi::TextureCreate* created = create_of(detail::frame(), second.color);
+    REQUIRE(created);
+    CHECK(created->desc.width == 32);
+    CHECK(created->desc.height == 32);
+    s.level->Size = (63u << 12) | 63u | (1u << 24);   // back to 64x64 for the fixture's teardown
 }

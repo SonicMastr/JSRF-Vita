@@ -86,7 +86,8 @@ public:
     void clear(const ClearOp& op);                                     // inside a pass
     void draw(const DrawCall& call);                                   // inside a pass
     // Plan ruling R4: the texture commands of a frame the FrameQueue dropped, with the arena bytes their updates use,
-    // move to the front of this frame (right after its BeginFrame), in their order. Its other commands are discarded.
+    // move to the front of this frame (right after its BeginFrame), in their order; so do its passes on target
+    // textures, with their clears, draws and the draws' bytes (spec M8-D3). Its other commands are discarded.
     void absorb_resources(FrameList&& dropped);
 
     const std::vector<Command>& commands() const { return commands_; }

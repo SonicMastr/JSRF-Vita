@@ -101,7 +101,6 @@ std::string validate(const FrameList& frame) {
                 if (target.color == 0 && target.depth != 0) return "BeginPass with a depth target but no color target";
                 break;
             }
-                break;
             case Command::EndPass:
                 if (!in_pass) return "EndPass without BeginPass";
                 in_pass = false;

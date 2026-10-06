@@ -6,6 +6,7 @@
 #include <xplat/xplat.h>
 
 #include "log.h"
+#include "runtime/crash.h"
 
 namespace host::runtime {
 
@@ -39,11 +40,15 @@ struct Watchdog {
 // Writes a dump of this process from the watchdog's thread: the stalled threads keep their stacks, which is the
 // evidence. MiniDumpWithThreadInfo adds each thread's times and start address to the stacks MiniDumpNormal holds.
 std::string write_stall_dump(Watchdog& w) {
-    const std::filesystem::path path = w.dump_dir / ("jsrf-stall-" + std::to_string(++w.dumps) + ".dmp");
+    // The process id keeps one session's dumps apart from another's in the same log folder.
+    const std::filesystem::path path = w.dump_dir / ("jsrf-stall-" + std::to_string(GetCurrentProcessId()) + "-" +
+                                                     std::to_string(++w.dumps) + ".dmp");
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return "(cannot create " + path.string() + ")";
     const auto type = MINIDUMP_TYPE(MiniDumpNormal | MiniDumpWithThreadInfo);
+    lock_dbghelp(true);   // DbgHelp is single-threaded; the crash filter takes the same lock (crash.h)
     const BOOL ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f, type, nullptr, nullptr, nullptr);
+    unlock_dbghelp();
     CloseHandle(f);
     return ok ? path.string() : "(MiniDumpWriteDump failed for " + path.string() + ")";
 }

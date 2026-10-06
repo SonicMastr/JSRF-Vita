@@ -165,16 +165,40 @@ rhi::DrawCall begin_call(const Device& d, const DrawSetup& s) {
     return call;
 }
 
+// A fixed-function stage's coordinates scaled by (sx, sy) through its texture matrix (rhi's fixed vertex program,
+// fixed.vs.hlsl stage_coordinates). With a matrix in use the program multiplies the row vector (u, v, 1, 0), or
+// (normal, 1) for camera-space-normal texgen, by it; so an existing matrix gets its x and y columns scaled, and a new
+// one is diag(sx, sy, 1, 1) for texgen, or for UVs the matrix that maps (u, v, 1, 0) to (u sx, v sy, 0, 1): what the
+// program reads without a matrix, scaled.
+void scale_by_texture_matrix(int stage, float sx, float sy, rhi::DrawCall& call) {
+    float* m = call.vertex_uniforms.tex_matrix[stage];
+    if (call.program.tex_matrix[stage]) {
+        for (int row = 0; row < 4; ++row) {
+            m[row * 4 + 0] *= sx;
+            m[row * 4 + 1] *= sy;
+        }
+        return;
+    }
+    const bool texgen = call.program.tex_source[stage] == rhi::TexSource::CameraSpaceNormal;
+    const float uv[16] = {sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+    const float normal[16] = {sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    std::memcpy(m, texgen ? normal : uv, sizeof uv);
+    call.program.tex_matrix[stage] = true;
+}
+
 // Spec M8-D3: the NV2A addresses a linear texture in texels (0..width), and the textures that render targets are drawn
 // into are linear (the character select's is LIN_R5G6B5); the GPU samples 0..1. So a stage that samples a target has
 // its coordinates divided by the target's size: in the vertices xd3d8 wrote itself (pre-transformed and vertex-program
-// draws, whose uv[n] is stage n's). A fixed-function draw reads the game's vertices unchanged and is warned about.
+// draws, whose uv[n] is stage n's), or through the texture matrix of a fixed-function stage 0 or 1. Fixed-function
+// stages 2 and 3 pass their coordinates through untouched (spec M5-D5) and are warned about.
 void scale_target_coordinates(const RenderTargets::Entry& target, int stage, rhi::FrameList& f, rhi::DrawCall& call) {
+    const float sx = 1.0f / float(target.width), sy = 1.0f / float(target.height);
     if (call.program.vertex != rhi::VertexMode::PreTransformed) {
-        xkrnl::warn_once("draw", 3, "a fixed-function draw samples a render target; its texel coordinates are not scaled");
+        if (stage <= 1) scale_by_texture_matrix(stage, sx, sy, call);
+        else xkrnl::warn_once("draw_target", uint32_t(stage),
+                              "a fixed-function draw samples a render target in stage 2 or 3; its texel coordinates are not scaled");
         return;
     }
-    const float sx = 1.0f / float(target.width), sy = 1.0f / float(target.height);
     uint8_t* bytes = f.arena_bytes(call.vertices);
     for (uint32_t offset = 0; offset + sizeof(ClipVertex) <= call.vertices.size; offset += sizeof(ClipVertex)) {
         ClipVertex v;
@@ -197,9 +221,22 @@ void submit(Device& d, const DrawSetup& s, const DrawIndices& indices, uint32_t 
         if (!rhi::program_reads_texture(call.program, n)) continue;
         call.textures[n].texture = textures().bind(d.state.textures[n], f);
         call.textures[n].sampler = sampler(d, n);
+        if (call.textures[n].texture != 0 && call.textures[n].texture == d.pass_target.color) {
+            // Spec M8-D3: the draw samples the target it draws to. Legal on the NV2A, a feedback loop on a GPU.
+            xkrnl::warn_once("draw", 4, "a draw samples the render target it draws to; skipped (reason feedback)");
+            skip(d, SkipReason::Feedback);
+            return;
+        }
         const D3DBaseTexture* bound = d.state.textures[n];
-        if (const RenderTargets::Entry* target = bound ? d.render_targets.color_at(bound->Data) : nullptr)
+        if (const RenderTargets::Entry* target = bound ? d.render_targets.color_for(*bound) : nullptr)
             scale_target_coordinates(*target, n, f, call);
+    }
+    // Spec M8-D3: a target with no depth surface has no depth or stencil test (D3D8's SetRenderTarget(rt, NULL)); the
+    // pass still has a scratch depth attachment, so the pipelines match, but nothing reads or writes it.
+    if (d.pass_target.color != 0 && d.pass_target.depth == 0) {
+        call.pipeline.depth_enable = false;
+        call.pipeline.depth_write = false;
+        call.pipeline.stencil.enable = false;
     }
     f.draw(call);
     ++d.stats.executed;

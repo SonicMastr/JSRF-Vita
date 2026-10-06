@@ -7,7 +7,8 @@
 
 namespace xd3d8::detail {
 
-enum class SkipReason : uint8_t { State, Fvf, Prim, Vsh, Decl, Range, kCount };
+// Feedback (spec M8-D3): a draw that samples the target it draws to; the NV2A allows it, a GPU forbids it.
+enum class SkipReason : uint8_t { State, Fvf, Prim, Vsh, Decl, Range, Feedback, kCount };
 
 struct DrawStats {
     uint64_t executed = 0;
@@ -16,7 +17,7 @@ struct DrawStats {
 
 constexpr uint64_t kDrawStatsFrames = 600;   // about 10 s at 59.94 Hz, like the host's pacing line
 
-// "state", "fvf", "prim", "vsh", "decl", "range".
+// "state", "fvf", "prim", "vsh", "decl", "range", "feedback".
 const char* skip_reason_name(SkipReason reason);
 
 // "d3d: draws <e> executed, <s> skipped (<reason>: <n>, ...)" with only the nonzero reasons, in enum order, or

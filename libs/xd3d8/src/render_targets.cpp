@@ -1,5 +1,7 @@
 #include "render_targets.h"
 
+#include <xkrnl/log.h>
+
 #include "surfaces.h"
 
 namespace xd3d8::detail {
@@ -24,6 +26,8 @@ rhi::TextureId RenderTargets::find_or_create(std::vector<Entry>& entries, const 
     const rhi::TextureId id = next_id();
     frame.create_texture(id, desc);
     entries.push_back(Entry{surface.Data, width, height, id});
+    xkrnl::log(xkrnl::LogLevel::Info, "d3d: %s target %ux%u format 0x%02X at 0x%08X", depth ? "depth" : "color",
+               unsigned(width), unsigned(height), unsigned(format_code(surface.Format)), unsigned(surface.Data));
     return id;
 }
 
@@ -42,10 +46,20 @@ rhi::Target RenderTargets::target_for(const D3DSurface* color, const D3DSurface*
     return t;
 }
 
-const RenderTargets::Entry* RenderTargets::color_at(DWORD data) const {
-    for (const Entry& e : colors_)
-        if (e.data == data) return &e;
+const RenderTargets::Entry* RenderTargets::color_for(const D3DBaseTexture& texture) const {
+    if (texture.Size == 0) return nullptr;   // swizzled: never a target here (they are linear: survey §4)
+    for (const Entry& e : colors_) {
+        if (e.data == texture.Data && e.width == size_width(texture.Size) && e.height == size_height(texture.Size))
+            return &e;
+    }
     return nullptr;
+}
+
+bool RenderTargets::has(DWORD data) const {
+    for (const std::vector<Entry>* entries : {&colors_, &depths_})
+        for (const Entry& e : *entries)
+            if (e.data == data) return true;
+    return false;
 }
 
 void RenderTargets::forget(DWORD data, rhi::FrameList& frame) {

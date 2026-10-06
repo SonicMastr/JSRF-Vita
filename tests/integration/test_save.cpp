@@ -74,7 +74,16 @@ TEST_CASE("save: a save written by one run loads in another (spec M8 criterion 1
     CHECK_MESSAGE(loaded < b.lines.size(), "run B never opened mssn0197.bin: the save did not load");
     ok = ok && loaded < b.lines.size();
     // Criterion 2: the character select renders its portrait into level 0 of a linear texture and samples it (spec
-    // M8-D3). No draw is skipped for any reason but `range`, and no texture is bound as magenta.
+    // M8-D3). xd3d8 logs the target's creation; a `d3d: draws` line after it shows the frames that drew it were
+    // counted. No draw in the run is skipped for any reason but `range`, no linear texture is bound as magenta, and no
+    // fixed-function stage 2 or 3 samples a target unscaled.
+    const size_t target = find_line(b.lines, 0, "d3d: color target ");
+    CHECK_MESSAGE(target < b.lines.size(), "run B created no render target: the character select was not reached");
+    const size_t counted = find_line(b.lines, target, "d3d: draws ");
+    CHECK_MESSAGE(counted < b.lines.size(), "no `d3d: draws` line after the render target was created");
+    ok = ok && target < b.lines.size() && counted < b.lines.size();
+    CHECK(b.log_text.find("draw_target") == std::string::npos);
+    ok = ok && b.log_text.find("draw_target") == std::string::npos;
     for (const LogLine& l : b.lines) {
         DrawStatsLine d;
         if (parse_draw_stats(l.text, d)) {

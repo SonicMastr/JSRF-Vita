@@ -39,6 +39,9 @@ HRESULT XBOXAPI D3DDevice_SetRenderTarget(D3DSurface* pRenderTarget, D3DSurface*
     // The device holds an internal reference on what it renders to, like SetTexture does on textures (notes §2.2); the
     // old targets lose theirs and are destroyed if nothing else holds them. A NULL target keeps the current one.
     D3DSurface* new_rt = pRenderTarget ? pRenderTarget : d.render_target;
+    if (new_rt == d.front || new_rt == d.back[1])
+        xkrnl::warn_once("D3DDevice_SetRenderTarget", 0,
+                         "the front buffer or the second back buffer is bound as a target: it renders off-screen, not to the window");
     if (new_rt != d.render_target) {
         detail::add_internal_ref(reinterpret_cast<D3DResource*>(new_rt));
         if (d.render_target) detail::drop_internal_ref(reinterpret_cast<D3DResource*>(d.render_target));

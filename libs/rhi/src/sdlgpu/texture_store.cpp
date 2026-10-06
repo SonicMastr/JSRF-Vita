@@ -80,11 +80,9 @@ SDL_GPURenderPass* TextureStore::begin_target_pass(SDL_GPUCommandBuffer* cmd, co
         depth = scratch->depth;
         depth_written = &scratch->written;
     }
-    // Both start undefined: the first pass on either clears what it would keep. A color target and its depth are
-    // written together, so one flag would do for a pair; separate flags also cover a depth shared by two targets.
-    bool written = color.written && *depth_written;
-    SDL_GPURenderPass* pass = begin_render_pass(cmd, color.texture, depth, clear, written);
-    color.written = *depth_written = true;
+    // Each starts undefined, and each keeps its own written flag: a target that already holds an image keeps it when it
+    // meets a new depth texture, and a depth texture two targets share is not reset by the second (begin_render_pass).
+    SDL_GPURenderPass* pass = begin_render_pass(cmd, color.texture, depth, clear, color.written, *depth_written);
     if (!pass) err = std::string("SDL_BeginGPURenderPass on texture ") + std::to_string(target.color) + ": " + SDL_GetError();
     return pass;
 }
