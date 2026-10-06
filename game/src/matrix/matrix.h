@@ -1,0 +1,117 @@
+#pragma once
+// MMATRIX (spec M9 §4): the game's matrix stack, a hand-written SSE library in the XBE section of that name
+// (0x001BA8A0-0x001BBAA2), much like Sega's Ninja library.
+//
+// The stack lives in one block of matrices that 0x001BB690 allocates (not decompiled yet: it calls the allocator):
+//   0x00264C04  the address of the "current cell", normally 0x00264C10
+//   0x00264C10  the current cell: the address of the current matrix, which push and pop move by 64 bytes
+//   0x00264C08  the block's first matrix, a scratch matrix 0x001BAC70 builds in
+//   0x00264BA4  the address of the angle table: 4,096 (sin, cos) float pairs, indexed by 16-bit binary angles
+// Every function reaches the current matrix through the current cell, as the original does, so a stack that the game
+// restores with 0x001BB780 (another current cell) is followed.
+//
+// Matrices are 4x4 floats in rows. Row 3 holds the translation: a point (x, y, z) transforms to
+// x * row0 + y * row1 + z * row2 + row3. The stack's matrices are 16-byte aligned (the original reads and writes them
+// with MOVAPS); matrices the caller passes need not be (0x001BA8F0 checks).
+//
+// Conventions (spec M9-D3): most functions take their pointers in ECX and EDX (__fastcall) or floats on the stack
+// (__cdecl); each declaration says which. The portable functions have none; game/hybrid binds them.
+#include <xmem/guest.h>
+
+#include <cstdint>
+
+namespace game::matrix {
+
+struct Matrix {
+    float m[4][4];   // m[row][column]
+};
+static_assert(sizeof(Matrix) == 64, "a matrix is 16 floats, as the original lays it out");
+
+struct Vector3 {
+    float x, y, z;
+};
+static_assert(sizeof(Vector3) == 12, "three packed floats");
+
+// The 12 bytes 0x001BB750 fills in and 0x001BB780 reads back: a tag and the stack's two addresses.
+struct SavedStack {
+    uint32_t tag;                     // 0x00000200: byte 1 is the version (2), bytes 2-3 must be 0
+    xmem::GuestAddr current_cell;     // the value of 0x00264C04
+    xmem::GuestAddr scratch;          // the value of 0x00264C08
+};
+static_assert(sizeof(SavedStack) == 12, "three dwords at 0x00264BF8");
+
+constexpr xmem::GuestAddr kCurrentCellPointer = 0x00264C04;
+constexpr xmem::GuestAddr kScratchMatrix = 0x00264C08;
+constexpr xmem::GuestAddr kAngleTable = 0x00264BA4;
+constexpr xmem::GuestAddr kSavedStack = 0x00264BF8;
+
+// The current matrix: *(*0x00264C04).
+Matrix& current();
+
+// --- The stack (Task 7) ---
+void load_identity();                              // 0x001BA8A0, cdecl: current = identity
+void load(const Matrix* source);                   // 0x001BA8F0, fastcall: current = *source
+void store(Matrix* destination);                   // 0x001BA950, fastcall: *destination = current
+Matrix* current_matrix();                          // 0x001BA9B0, cdecl: returns the current matrix (EAX)
+void push();                                       // 0x001BA9C0, cdecl: the next slot becomes a copy of current
+void push_identity();                              // 0x001BAA00, cdecl: the next slot becomes identity
+void pop();                                        // 0x001BAA50, cdecl: back to the previous slot
+void reset_rotation();                             // 0x001BB3D0, cdecl: rows 0-2 become identity's
+void get_translation(Vector3* out);                // 0x001BB410, fastcall: *out = row 3's x, y, z
+void set_translation(const Vector3* translation);  // 0x001BB430, fastcall: row 3's x, y, z = *translation, or 0
+void transpose();                                  // 0x001BB5E0, cdecl: current = its transpose
+SavedStack* save_stack();                          // 0x001BB750, cdecl: fills 0x00264BF8, returns it (EAX)
+uint32_t restore_stack(const SavedStack* saved);   // 0x001BB780, stdcall: an HRESULT (EAX)
+
+// --- Translations, scales and transforms (Task 8) ---
+
+// The 16 bytes 0x001BABA0 reads its batch from (ECX).
+struct PointBatch {
+    xmem::GuestAddr out;    // the first output: four floats, 16-byte aligned (written with MOVAPS)
+    xmem::GuestAddr in;     // the first input point: three floats
+    uint32_t out_stride;    // bytes from one output to the next
+    uint32_t in_stride;     // bytes from one input to the next
+};
+static_assert(sizeof(PointBatch) == 16, "four dwords");
+
+void translate(float x, float y, float z);              // 0x001BAA60, cdecl
+void translate_by(const Vector3* v);                    // 0x001BAAA0, fastcall
+void translate_back_by(const Vector3* v);               // 0x001BAAE0, fastcall
+void translate_x(float s);                              // 0x001BB630, cdecl
+void translate_y(float s);                              // 0x001BB650, cdecl
+void translate_z(float s);                              // 0x001BB670, cdecl
+void scale(float x, float y, float z);                  // 0x001BB230, cdecl
+void scale_by(const Vector3* v);                        // 0x001BB270, fastcall
+void scale_uniform(float s);                            // 0x001BB2B0, cdecl
+void scale_x(float s);                                  // 0x001BB960, cdecl
+void scale_y(float s);                                  // 0x001BB980, cdecl
+void scale_z(float s);                                  // 0x001BB9A0, cdecl
+void transform_point(Vector3* out, const Vector3* in);  // 0x001BAB20, fastcall
+void transform_vector(Vector3* out, const Vector3* in); // 0x001BAC00, fastcall
+void transform_points(const PointBatch* batch, uint32_t count);   // 0x001BABA0, fastcall
+
+// --- Rotations and products (Task 9) ---
+
+// The 16 bytes 0x001BAC70 reads (ECX): an axis and a binary angle.
+struct AxisAngle {
+    float x, y, z;
+    int32_t angle;
+};
+static_assert(sizeof(AxisAngle) == 16, "four dwords, read whole with MOVUPS");
+
+// The 16 bytes 0x001BB7C0 reads (ECX): a unit quaternion, w first.
+struct Quaternion {
+    float w, x, y, z;
+};
+static_assert(sizeof(Quaternion) == 16, "four floats");
+
+void rotate_x(int32_t angle);                 // 0x001BB2E0, fastcall (ECX)
+void rotate_y(int32_t angle);                 // 0x001BB330, fastcall (ECX)
+void rotate_z(int32_t angle);                 // 0x001BB380, fastcall (ECX)
+void rotate_xyz(const int32_t* angles);       // 0x001BAC50, fastcall
+void rotate_axis(const AxisAngle* axis);      // 0x001BAC70, fastcall
+void rotate_quaternion(const Quaternion* q);  // 0x001BB7C0, fastcall
+void multiply_left(const Matrix* left);       // 0x001BADB0, fastcall
+void multiply_right(const Matrix* right);     // 0x001BAE90, fastcall
+
+}  // namespace game::matrix

@@ -1,6 +1,6 @@
 # What only the hybrid host needs (spec M9-D3): the replacement table, the convention bindings, the A/B entries and
 # game::orig. The conventions in these headers are MSVC x86's, so this builds for x86 Windows only.
-add_library(game_hybrid STATIC src/ab.cpp src/replacements.cpp)
+add_library(game_hybrid STATIC src/ab.cpp src/replacements.cpp src/matrix_footprints.cpp)
 # The table names the core's functions, whose headers are private to the core (game/src).
 target_include_directories(game_hybrid PUBLIC include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_compile_features(game_hybrid PUBLIC cxx_std_17)

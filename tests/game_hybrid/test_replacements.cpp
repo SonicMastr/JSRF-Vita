@@ -24,6 +24,10 @@ int16_t __stdcall returns_short(int*) { return 0; }
 long double __cdecl returns_long_double() { return 0; }
 void __cdecl takes_reference(const uint64_t&) {}
 
+// The real rows: the RNG (3) and MMATRIX (spec M9 §4): the stack (13), translations, scales and transforms (15),
+// rotations and products (8).
+constexpr int kRealRows = 3 + 13 + 15 + 8;
+
 }  // namespace
 
 TEST_CASE("a row takes its convention, return kind and argument dwords from the function's type") {
@@ -68,14 +72,14 @@ TEST_CASE("a row takes its convention, return kind and argument dwords from the 
     CHECK(JSRF_REPLACE_PLANTED(0x8000, takes_two, "5589E58B45").planted);
 }
 
-TEST_CASE("the game's table: the RNG, and the planted bad rng_next_unit that is never enabled by default") {
+TEST_CASE("the game's table: the RNG, MMATRIX, and the planted bad rng_next_unit that is never enabled by default") {
     int planted = 0, real = 0;
     for (const game::Replacement& r : game::replacements()) {
         if (r.planted) ++planted;
         else ++real;
         CHECK(std::string(r.bytes).size() >= 10);   // at least the 5 bytes a JMP overwrites
     }
-    CHECK(real == 3);
+    CHECK(real == kRealRows);
     CHECK(planted == 1);
     // Names identify rows in --replacements files and A/B; functions key A/B's rows (host/patch/ab_harness.cpp).
     std::set<std::string> names;
@@ -91,4 +95,24 @@ TEST_CASE("the game's table: the RNG, and the planted bad rng_next_unit that is 
     CHECK(game::find_replacement("planted_rng_next_unit")->address == 0x0014C2D0u);
     CHECK(game::find_replacement("no_such_function") == nullptr);
     CHECK(game::find_replacement("rng_next_unit")->returns == game::Returns::Float);
+    // A portable function bound as fastcall keeps its own name (spec M9-D3).
+    const game::Replacement* load = game::find_replacement("matrix::load");
+    REQUIRE(load);
+    CHECK(load->address == 0x001BA8F0u);
+    CHECK(load->convention == game::Convention::Fastcall);
+    CHECK(game::find_replacement("matrix::restore_stack")->convention == game::Convention::Stdcall);
+}
+
+TEST_CASE("every real row can be put under A/B: one that takes a pointer declares its footprint (spec M9-D7)") {
+    for (const game::Replacement& r : game::replacements()) {
+        if (r.planted) continue;
+        CHECK_MESSAGE((!r.takes_pointers || r.footprint), r.name, " takes a pointer but declares no footprint");
+    }
+    // MMATRIX's matrices live on the heap, outside the globals A/B always compares, so every matrix function that
+    // writes declares a footprint even without a pointer parameter; only these two write nothing there.
+    const std::set<std::string> no_heap_writes = {"matrix::current_matrix", "matrix::save_stack"};
+    for (const game::Replacement& r : game::replacements()) {
+        if (std::string(r.name).rfind("matrix::", 0) != 0 || no_heap_writes.count(r.name)) continue;
+        CHECK_MESSAGE(r.footprint != nullptr, r.name, " writes a matrix but declares no footprint");
+    }
 }
