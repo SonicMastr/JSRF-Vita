@@ -130,7 +130,7 @@ The main session merges the three batches, then runs every library's tests on bo
 
 ### Task 9: The adapter template (M14-D7)
 
-- [ ] `game/include/game/native/adapter.h`: `adapter<auto Fn, Convention C>(Cpu&)`.
+- [x] `libs/xkrnl/include/xkrnl/adapter.h`: `xkrnl::adapter<auto Fn, CallConv C>()`, a `void(GuestFrame&)` (in xkrnl, since the libraries' rows instantiate it; spec M14-D7 amended).
   - Parameters are read as dwords: `GuestPtr<T>`, integers and enums take one, a 64-bit value takes two. A float parameter is read from the stack as its bits.
   - Results: `void`; a 32-bit result in EAX; `int64_t`/`uint64_t` in EDX:EAX; `float`/`double` in `st0` with `returns_float`.
   - Stdcall pops its arguments; cdecl leaves them; fastcall reads ECX and EDX first.
