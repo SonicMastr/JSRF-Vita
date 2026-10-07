@@ -194,6 +194,8 @@ Replacement make(uint32_t address, const char* name, const char* bytes, const vo
     ::game::detail::make<decltype(&function)>(                                                \
         address, #function, bytes, reinterpret_cast<const void*>(&function),                  \
         reinterpret_cast<const void*>(&::game::detail::Ab<&function>::entry), false)
+// The same, by the name the override lists (game/overrides/<area>.inc) give a cdecl original.
+#define JSRF_REPLACE_CDECL(address, function, bytes) JSRF_REPLACE(address, function, bytes)
 // The same for a member function (__thiscall) of `Class`, named "Class::method".
 #define JSRF_REPLACE_METHOD(address, Class, method, bytes)                                    \
     ::game::detail::make<decltype(&Class::method)>(                                           \

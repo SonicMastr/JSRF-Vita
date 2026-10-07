@@ -7,9 +7,10 @@ add_library(game_hybrid STATIC src/ab.cpp src/replacements.cpp src/footprints.cp
   src/footprints_support.cpp src/rows/collision.cpp src/rows/draw.cpp src/rows/motion.cpp
   src/rows/random.cpp src/rows/digits.cpp src/recomp_rows.cpp)
 # The table names the core's functions, whose headers are private to the core (game/src); the area tables under
-# src/rows/ include the hybrid's own private headers (rows/rows.h, footprints.h) from src/.
+# src/rows/ include the hybrid's own private headers (rows/rows.h, footprints.h) from src/, and their rows from the
+# override lists both hosts share (game/overrides/<area>.inc, spec M14-D11).
 target_include_directories(game_hybrid PUBLIC include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
-                           ${CMAKE_CURRENT_SOURCE_DIR}/src)
+                           ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_compile_features(game_hybrid PUBLIC cxx_std_17)
 # xkrnl::GuestRegs and call_guest_regs: the registers an A/B comparison reads (game/hybrid/ab.h), and game::orig.
 target_link_libraries(game_hybrid PUBLIC game xkrnl)

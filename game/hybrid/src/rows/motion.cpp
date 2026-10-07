@@ -9,9 +9,7 @@ namespace game::rows {
 
 std::vector<Replacement> motion() {
     return {
-        // It writes only the frame, its second stack argument.
-        with_footprint(JSRF_REPLACE(0x0005E030, motion::advance_frame, "D944240C8B4C"),
-                       footprints::object_at_argument<1, 4>),
+#include "overrides/motion.inc"
     };
 }
 

@@ -9,8 +9,7 @@ namespace game::rows {
 
 std::vector<Replacement> random() {
     return {
-        with_footprint(JSRF_REPLACE_FASTCALL(0x00066950, random::next_fraction, "518B0169C08D"),
-                       footprints::object_at_ecx<sizeof(random::Generator)>),
+#include "overrides/random.inc"
     };
 }
 

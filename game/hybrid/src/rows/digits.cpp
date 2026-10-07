@@ -9,7 +9,7 @@ namespace game::rows {
 
 std::vector<Replacement> digits() {
     return {
-        with_footprint(JSRF_REPLACE(0x001087D0, digits::write_digits, "8B542404538B"), footprints::digits_written),
+#include "overrides/digits.inc"
     };
 }
 
