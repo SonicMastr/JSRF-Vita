@@ -70,8 +70,8 @@ M14b:
 
 ### Carried from the M14a review into M14b
 
-- Only the D3D8 table test checks each row's stack bytes against the original's `RET n`; the kernel, DSOUND and XAPI rows get the same check when their adapters are listed (Task 9's table test).
-- `xd3d8/src/guest_ptr.h` and `xdsound/src/kernel_memory.h` hold the same four pool and contiguous-memory helpers; one xkrnl header can serve both.
-- Hybrid-only host code still uses guest addresses as host pointers: the CRI glue (`host/lockstep/cri_glue.cpp`, which also calls `call_guest` directly) and the render loop's QueryPerformanceCounter call (`host/boot.cpp`). They move or change with `host_common/` (Task 10).
-- `Kernel::guest_stack_ranges()` reports host stacks and is meaningful on the hybrid host only.
-- The tests' guest block reserves 112 MB on x86 (16 MB of scratch and a 96 MB arena) in the non-large-address-aware `jsrf_tests.exe`; shrink the scratch if a reservation ever fails.
+- Only the D3D8 table test checks each row's stack bytes against the original's `RET n`; the kernel, DSOUND and XAPI rows get the same check when their adapters are listed (Task 9's table test). **Done in Task 16**, for every XDK row and decompiled function at once: the translation's dispatch table records each function's `RET n` (`DispatchEntry::ret_bytes`), every XDK row its call shape, and `jsrf-native` refuses an override that pops another count (`native::pops_like_original`). Kernel imports stay unchecked: the XBE holds no `RET n` for them.
+- `xd3d8/src/guest_ptr.h` and `xdsound/src/kernel_memory.h` hold the same four pool and contiguous-memory helpers; one xkrnl header can serve both. **Done in Task 16** (`xkrnl/host_memory.h`).
+- Hybrid-only host code still uses guest addresses as host pointers: the CRI glue (`host/lockstep/cri_glue.cpp`, which also calls `call_guest` directly) and the render loop's QueryPerformanceCounter call (`host/boot.cpp`). They move or change with `host_common/` (Task 10). **The CRI glue moved** (`host_common/lockstep/cri_glue.cpp`, through `call_routine`); the QueryPerformanceCounter call stays in `host/boot.cpp`, where it calls the patched x86 function at base 0.
+- `Kernel::guest_stack_ranges()` reports host stacks and is meaningful on the hybrid host only. **Kept so**: the dump's map lists them on the hybrid host (`stack` lines), and `jsrf-native` lists none, since its threads' host stacks are not guest memory.
+- The tests' guest block reserves 112 MB on x86 (16 MB of scratch and a 96 MB arena) in the non-large-address-aware `jsrf_tests.exe`; shrink the scratch if a reservation ever fails. (No failure seen.)

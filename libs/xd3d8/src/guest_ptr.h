@@ -4,6 +4,7 @@
 // memory, so the address always fits; anything else is a bug and xmem::guest stops the process. The kernel's exports
 // take and give guest addresses, so its memory is reached through the helpers below.
 #include <xkrnl/functions.h>
+#include <xkrnl/host_memory.h>
 #include <xmem/guest.h>
 
 #include <cstdint>
@@ -30,22 +31,10 @@ xmem::GuestPtr<T> as_guest(T* p) {
     return xmem::GuestPtr<T>::from(p);
 }
 
-// ExAllocatePool and ExFreePool as host pointers (nullptr when the pool is full).
-inline void* pool_alloc(size_t bytes) {
-    const xkrnl::PVOID block = xkrnl::ExAllocatePool(xkrnl::ULONG(bytes));
-    return block ? xmem::host<void>(block) : nullptr;
-}
-inline void pool_free(const void* block) {
-    if (block) xkrnl::ExFreePool(xmem::guest(block));
-}
-
-// MmAllocateContiguousMemoryEx and MmFreeContiguousMemory as host pointers (nullptr when out of memory).
-inline void* contiguous_alloc(DWORD bytes, DWORD highest, DWORD alignment, DWORD protect) {
-    const xkrnl::PVOID block = xkrnl::MmAllocateContiguousMemoryEx(bytes, 0, highest, alignment, protect);
-    return block ? xmem::host<void>(block) : nullptr;
-}
-inline void contiguous_free(const void* block) {
-    if (block) xkrnl::MmFreeContiguousMemory(xmem::guest(block));
-}
+// The kernel's pool and contiguous memory as host pointers (xkrnl/host_memory.h).
+using xkrnl::contiguous_alloc;
+using xkrnl::contiguous_free;
+using xkrnl::pool_alloc;
+using xkrnl::pool_free;
 
 }  // namespace xd3d8::detail
