@@ -166,12 +166,6 @@ if(JSRF_BUILD_HOST)
   target_link_libraries(jsrf_exit_probe PRIVATE jsrf_host_core)
   target_compile_features(jsrf_exit_probe PRIVATE cxx_std_20)
 
-  # Spec M4b-R3: the fixed guest arena range (0x10000000, 512 MB) is free in a fresh process.
-  add_executable(jsrf_arena_probe probes/arena_probe.cpp)
-  target_link_libraries(jsrf_arena_probe PRIVATE jsrf_host_core)
-  target_compile_features(jsrf_arena_probe PRIVATE cxx_std_20)
-  target_link_options(jsrf_arena_probe PRIVATE /LARGEADDRESSAWARE)
-  add_test(NAME arena_fixed_base COMMAND jsrf_arena_probe)
 
   add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp
     integration/test_lockstep.cpp integration/test_render.cpp integration/test_audio.cpp integration/test_diff.cpp

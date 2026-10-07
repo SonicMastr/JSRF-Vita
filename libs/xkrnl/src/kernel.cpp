@@ -115,7 +115,7 @@ KernelState::KernelState(Config c, HostHooks h, bool fixed_slot)
       config(std::move(c)),
       hooks(h),
       arena_range(config.arena),
-      arena(arena_range.base(), arena_range.size()),
+      arena(arena_range.base(), arena_range.size(), arena_range.backing()),
       pool(carve_low_pool(arena), kLowPoolCapacity),
       ob(pool),
       data(pool, ob),

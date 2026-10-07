@@ -5,7 +5,7 @@
 namespace host {
 
 // Loads, patches and starts the XBE (spec §6.2). It returns only for a failure before the guest starts (exit code 1:
-// a bad XBE or symbols, a missing --data folder, a layout problem, no 512 MB below 2 GB to reserve for the guest arena,
+// a bad XBE or symbols, a missing --data folder, a layout problem, no 128 MB below 2 GB to reserve for the guest arena,
 // or no usable GPU, which is refused at startup with `rhi: ...` before the entry thread starts, spec M3a §4.5). Once
 // the guest runs, the process always ends inside boot(),
 // through ExitProcess because guest threads may still be running. The exit codes after the guest has started:

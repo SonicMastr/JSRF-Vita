@@ -79,8 +79,8 @@ ULONG to_xbox_prot(int prot) {
     return PAGE_NOACCESS;
 }
 
-// Each time the arena's reserved peak passes another 16 MB, one line says how full it is (the arena holds 512 MB in
-// jsrf.exe; survey §8.1 has the measured peak).
+// Each time the arena's reserved peak passes another 16 MB, one line says how full it is (the arena holds 128 MB in
+// jsrf.exe, spec M14-D1; M4b survey §8.1 has the measured peak).
 constexpr size_t kArenaReportStep = size_t(16) << 20;
 void report_arena_peak(KernelState& k) {
     if (!k.arena.take_peak_step(kArenaReportStep)) return;

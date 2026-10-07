@@ -1,7 +1,7 @@
 #pragma once
 // The header of hash logs and recordings (spec M4b-D9, §4.3; amendment A9):
 //   # jsrf-lockstep 2
-//   # xbe-sha1 <40 hex> arena 0x10000000 mode deterministic epoch 2001-11-15T00:00:00Z zcache warm host-sha1 <40 hex>
+//   # xbe-sha1 <40 hex> arena 0x02000000 mode deterministic epoch 2001-11-15T00:00:00Z zcache warm host-sha1 <40 hex>
 // --hash-compare refuses a reference whose header differs, naming the field.
 #include <cstdint>
 #include <optional>

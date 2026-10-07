@@ -31,4 +31,21 @@ _jsrf_xbe_reservation DB 278000h DUP(0)   ; 0x278000 = kReservationSize (host/lo
 _jsrf_xbe_reservation_end LABEL BYTE
 _XBERES ENDS
 
+; The guest block (spec M14-D1): uninitialized image memory for the guest arena (0x02000000, 128 MB) and the
+; kernel-state slot after it (0x0A000000, 1 MB). The Windows loader puts the main thread's stack, the process heap and
+; the NLS mappings right after the image before main() runs (measured 2026-10-07: 0x01F10000-0x0395B000), so that
+; range cannot be reserved at run time; as part of the image it is jsrf.exe's before anything else is mapped.
+;
+; The linker places this section right after .text (VA 0x01145000 in the release build of 2026-10-07). Its size makes
+; it reach 0x0A100000 from any start at or after the XBE's end: 0x0A100000 - 0x00290000 = 0x09E70000
+; (kImageBlockBytes in host/guest_arena.h, written independently; `jsrf --check-layout` verifies both and that the
+; section covers the arena and the slot). Class 'BSS' with DUP(?) makes it uninitialized data, so it adds nothing to
+; the file; /SECTION:.arena,ERW lets the kernel make its pages executable (the Xbox has no no-execute bit).
+_ARENARES SEGMENT PAGE PUBLIC 'BSS' ALIAS(".arena")
+PUBLIC _jsrf_guest_block
+PUBLIC _jsrf_guest_block_end
+_jsrf_guest_block DB 9E70000h DUP(?)   ; 0x09E70000 = kImageBlockBytes (host/guest_arena.h)
+_jsrf_guest_block_end LABEL BYTE
+_ARENARES ENDS
+
 END

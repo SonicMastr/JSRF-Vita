@@ -31,9 +31,15 @@
 
 ### Task 1: The low arena (M14-D1)
 
-- [ ] Probe: log `VirtualQuery`'s map of 0x00010000-0x10000000 at the start of `main()` in both presets (a one-off, not committed). Record in the notes which ranges are taken, and check that 0x02000000-0x0A000000 is free.
-- [ ] Test first: `tests/host/test_guest_arena.cpp` expects `kGuestArenaBase == 0x02000000` and `kGuestArenaBytes == 128 MB`. `check_layout` refuses an image that ends at or above 0x02000000.
-- [ ] `host/guest_arena.h/.cpp`: the constants and the refusal messages; `host/main.cpp` / `check_layout`: the image-end check.
+- [x] Probe: `--check-layout` at 0x02000000 failed. The loader's stack, heap and NLS mappings occupy 0x01F10000-0x0395B000 at `main()`. Ruling: the arena and the kernel-state slot become `jsrf.exe`'s `.arena` image section (spec M14-D1, amended).
+- [ ] Test first:
+  - `tests/host/test_guest_arena.cpp`: the constants (the arena at 0x02000000, 128 MB; the slot at 0x0A000000), `image_block_covers`, and the reservations with and without an image block;
+  - `tests/xkrnl/test_arena.cpp`: `ArenaBacking::Committed` (fresh pages read as zero, decommitted pages are no-access).
+- [ ] `host/reserve.asm`: the `.arena` section (uninitialized, 0x09E70000 bytes; `/SECTION:.arena,ERW`).
+- [ ] `host/guest_arena.h/.cpp`: the image block and the refusal messages.
+- [ ] `xkrnl`: `GuestArenaRange::committed`, the arena's committed backing, and the state slot used in place.
+- [ ] `--check-layout`: the section covers the arena and the slot, and its size matches.
+- [ ] The arena probe and its `arena_fixed_base` test are removed (the image replaces the run-time reservation it checked).
 - [ ] Kernel: the low pool stays at the arena's start (32 MB), with 96 MB above it.
 - [ ] Docs: README (exit code 1's "no 512 MB below 2 GB"), AGENTS (the kernel rules' arena line), and the M4b spec's D2 amended to point at M14-D1.
 - [ ] Run the lockstep and recomp integration tests on release. Commit.
@@ -67,9 +73,9 @@
 - [ ] Test: every pool allocation's size is the same constant on x86 and x64. A test records the pool's allocation sizes through a boot-like sequence: create a thread, open a file, create an event.
 - [ ] Commit.
 
-### Task 5: Host timers, host DPC routines and the guest-call hook (M14-D5, D6)
+### Task 5: Host routines and the guest-call hook (M14-D5, D6)
 
-- [ ] `KeInitializeDpc` with a host routine: `register_host_dpc(fn) -> 0xFFFF0000 + n`. The DPC dispatcher calls a routine in that range directly, and anything else through `call_guest`.
+- [ ] `xkrnl::host_routine(HostRoutine fn) -> 0xFFFF0000 + n`, where `HostRoutine` is `uint32_t (*)(const uint32_t* args, uint32_t count)`. Every place the kernel calls a routine (the entry point, thread start and system routines, DPCs, APCs, I/O completions) goes through one `call_routine(GuestAddr fn, args, count)`: an id calls its host function, and anything else calls `call_guest`. Tests pass host routines through ids.
 - [ ] `call_guest(GuestAddr fn, const uint32_t* args, uint32_t count)` and `call_guest_regs`: a hook (`set_guest_caller`). The x86 build installs the stack switch at kernel creation. Elsewhere the default stops with a message until a host installs one (M14b).
 - [ ] Tests:
   - a host DPC fires through its id;

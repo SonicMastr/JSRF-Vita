@@ -149,12 +149,12 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         return 1;
     };
 
-    // The guest arena (spec M4b-D2), reserved by main() before anything else.
-    if (!arena.base) return fail("arena: cannot reserve 512 MB below 2 GB for the guest");
+    // The guest arena (spec M4b-D2, M14-D1): jsrf.exe's image block, or a reservation anywhere when it is missing.
+    if (!arena.base) return fail("arena: cannot reserve 128 MB below 2 GB for the guest");
     if (!arena.fixed) log::write(log::Level::Warn, "arena: fixed base unavailable, lockstep disabled");
     log::write(log::Level::Info, "arena: %zu MB at %s", arena.size >> 20,
                symbols::hex8(uint32_t(uintptr_t(arena.base))).c_str());
-    // The kernel-state slot (spec M4b-D12), reserved by main() right after the arena.
+    // The kernel-state slot (spec M4b-D12), in the image block right after the arena.
     if (state_slot.fixed) {
         log::write(log::Level::Info, "kernel state slot: %zu KB at %s", state_slot.size >> 10,
                    symbols::hex8(uint32_t(uintptr_t(state_slot.base))).c_str());
@@ -231,9 +231,10 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     kernel_config.paced = !o.unpaced;
     kernel_config.data_dir = utf8(o.data);
     kernel_config.userdata_dir = utf8(o.userdata);
-    kernel_config.arena = xkrnl::GuestArenaRange{arena.base, arena.size};
+    kernel_config.arena = xkrnl::GuestArenaRange{arena.base, arena.size, arena.committed};
     // Used only when deterministic.
-    kernel_config.state_slot = xkrnl::GuestArenaRange{state_slot.base, state_slot.size};
+    // The slot lies in jsrf.exe's image block, which is committed memory (spec M14-D1).
+    kernel_config.state_slot = xkrnl::GuestArenaRange{state_slot.base, state_slot.size, state_slot.fixed};
     // Spec M4b-D13: a function pointer inside the mapped XBE is guest code, which runs on the guest stack.
     kernel_config.guest_code_begin = img.base;
     kernel_config.guest_code_end = img.base + img.size_of_image;

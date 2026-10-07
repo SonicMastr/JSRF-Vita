@@ -3,17 +3,42 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "align.h"
 
 namespace xkrnl::detail {
 
-GuestArena::GuestArena(uintptr_t base, size_t size) : base_(base), size_(size), page_(xplat_vm_page_size()) {
+GuestArena::GuestArena(uintptr_t base, size_t size, ArenaBacking backing)
+    : base_(base), size_(size), page_(xplat_vm_page_size()), backing_(backing) {
     free_[base] = size;
+    // Committed memory starts as a reservation does: no access until a block commits it.
+    if (backing_ == ArenaBacking::Committed) decommit_pages(base, size);
 }
 
 GuestArena::~GuestArena() {
-    for (const auto& [start, block] : blocks_) xplat_vm_decommit(reinterpret_cast<void*>(start), block.size);
+    for (const auto& [start, block] : blocks_) decommit_pages(start, block.size);
+}
+
+bool GuestArena::commit_pages_locked(const Block& block, uintptr_t block_base, uintptr_t first, uintptr_t end,
+                                     int prot) {
+    void* const at = reinterpret_cast<void*>(first);
+    if (backing_ == ArenaBacking::Reserved) return xplat_vm_commit(at, end - first, prot) != 0;
+    // As VirtualAlloc(MEM_COMMIT) does: a page committed fresh reads as zero, one committed already keeps its bytes,
+    // and every page takes the new protection. Zeroing needs write access first.
+    if (!xplat_vm_protect(at, end - first, XPLAT_VM_READ | XPLAT_VM_WRITE, nullptr)) return false;
+    for (uintptr_t page = first; page < end; page += page_) {
+        if (block.pages[(page - block_base) / page_] == kReservedPage) {
+            std::memset(reinterpret_cast<void*>(page), 0, page_);
+        }
+    }
+    return xplat_vm_protect(at, end - first, prot, nullptr) != 0;
+}
+
+bool GuestArena::decommit_pages(uintptr_t first, size_t length) {
+    void* const at = reinterpret_cast<void*>(first);
+    if (backing_ == ArenaBacking::Reserved) return xplat_vm_decommit(at, length) != 0;
+    return xplat_vm_protect(at, length, XPLAT_VM_NOACCESS, nullptr) != 0;
 }
 
 bool GuestArena::contains(const void* p) const {
@@ -94,7 +119,7 @@ bool GuestArena::release(uintptr_t base, ArenaKind kind, size_t* size_out) {
     if (it == blocks_.end() || it->second.kind != kind) return false;
     const Block& block = it->second;
     // Decommitted first, so the range reads as zero the next time any block commits it.
-    xplat_vm_decommit(reinterpret_cast<void*>(base), block.size);
+    decommit_pages(base, block.size);
     if (kind != ArenaKind::Pool) {
         const size_t committed = size_t(std::count_if(block.pages.begin(), block.pages.end(),
                                                       [](int8_t p) { return p != kReservedPage; })) * page_;
@@ -133,7 +158,7 @@ bool GuestArena::commit(uintptr_t start, size_t size, int prot, ArenaKind kind) 
     uintptr_t block_base = 0;
     Block* block = block_for_locked(first, end - first, block_base);
     if (!block || block->kind != kind) return false;
-    if (!xplat_vm_commit(reinterpret_cast<void*>(first), end - first, prot)) return false;
+    if (!commit_pages_locked(*block, block_base, first, end, prot)) return false;
     for (uintptr_t page = first; page < end; page += page_) {
         int8_t& state = block->pages[(page - block_base) / page_];
         if (state == kReservedPage && kind != ArenaKind::Pool) stats_.committed += page_;
@@ -150,7 +175,7 @@ bool GuestArena::decommit(uintptr_t start, size_t size, ArenaKind kind) {
     uintptr_t block_base = 0;
     Block* block = block_for_locked(first, end - first, block_base);
     if (!block || block->kind != kind) return false;
-    if (!xplat_vm_decommit(reinterpret_cast<void*>(first), end - first)) return false;
+    if (!decommit_pages(first, end - first)) return false;
     for (uintptr_t page = first; page < end; page += page_) {
         int8_t& state = block->pages[(page - block_base) / page_];
         if (state != kReservedPage && kind != ArenaKind::Pool) stats_.committed -= page_;
@@ -260,6 +285,7 @@ ArenaReservation::ArenaReservation(const GuestArenaRange& given) {
     if (given.base) {
         base_ = uintptr_t(given.base);
         size_ = given.size;
+        backing_ = given.committed ? ArenaBacking::Committed : ArenaBacking::Reserved;
         return;
     }
     owned_ = xplat_vm_reserve(nullptr, kOwnArenaBytes, 1);
