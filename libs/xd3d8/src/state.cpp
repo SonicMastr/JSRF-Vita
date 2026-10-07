@@ -88,14 +88,16 @@ void XBOXAPI D3DDevice_SetRenderState_MultiSampleMode(DWORD v) {
     // target is the back buffer. SetRenderTarget's tail resets the viewport and ORs 0x100 (targets.cpp).
     set_complex(0x0019E2FC, v, 0);
     detail::Device& d = detail::device();
-    if (d.render_target == d.back[0]) D3DDevice_SetRenderTarget(d.render_target, d.depth_target);
+    if (d.render_target == d.back[0])
+        D3DDevice_SetRenderTarget(detail::as_guest(d.render_target), detail::as_guest(d.depth_target));
 }
 
 void XBOXAPI D3DDevice_SetRenderState_MultiSampleRenderTargetMode(DWORD v) {
     // 0x0018E8D0: the mirror image of MultiSampleMode: re-runs SetRenderTarget only when an offscreen target is bound.
     set_complex(0x0019E300, v, 0);
     detail::Device& d = detail::device();
-    if (d.render_target != d.back[0]) D3DDevice_SetRenderTarget(d.render_target, d.depth_target);
+    if (d.render_target != d.back[0])
+        D3DDevice_SetRenderTarget(detail::as_guest(d.render_target), detail::as_guest(d.depth_target));
 }
 
 void XBOXAPI D3DDevice_SetRenderState_ShadowFunc(DWORD v) { set_complex(0x0019E304, v, 0); }
@@ -136,27 +138,31 @@ void XBOXAPI D3DDevice_SetTextureState_ColorKeyColor(DWORD Stage, DWORD Value) {
     shadows().write(detail::kTextureStateBase + Stage * detail::kTextureStageStride + 0x1E * 4, Value);   // 0x0018F230
 }
 
-void XBOXAPI D3DDevice_SetTransform(DWORD State, const D3DMATRIX* pMatrix) {
+void detail::set_transform(DWORD State, const D3DMATRIX& matrix) {
     detail::StateBlock& s = detail::device().state;
     if (State >= s.transforms.size()) {
         xkrnl::warn_once("D3DDevice_SetTransform", State, "transform state past WORLD3; ignored");
         return;
     }
-    s.transforms[State] = *pMatrix;
+    s.transforms[State] = matrix;
     shadows().or_dirty(transform_dirty(State));
 }
 
-void XBOXAPI D3DDevice_GetTransform(DWORD State, D3DMATRIX* pMatrix) {
+void XBOXAPI D3DDevice_SetTransform(DWORD State, GuestPtr<const D3DMATRIX> pMatrix) {
+    detail::set_transform(State, *pMatrix);
+}
+
+void XBOXAPI D3DDevice_GetTransform(DWORD State, GuestPtr<D3DMATRIX> pMatrix) {
     const detail::StateBlock& s = detail::device().state;
     *pMatrix = State < s.transforms.size() ? s.transforms[State] : D3DMATRIX{};
 }
 
-void XBOXAPI D3DDevice_SetMaterial(const D3DMATERIAL8* pMaterial) {
+void XBOXAPI D3DDevice_SetMaterial(GuestPtr<const D3DMATERIAL8> pMaterial) {
     detail::device().state.material = *pMaterial;
     shadows().or_dirty(0x1000);
 }
 
-void XBOXAPI D3DDevice_SetLight(DWORD Index, const D3DLIGHT8* pLight) {
+void XBOXAPI D3DDevice_SetLight(DWORD Index, GuestPtr<const D3DLIGHT8> pLight) {
     detail::device().state.lights[Index].light = *pLight;
     shadows().or_dirty(0x1000);
 }
@@ -166,34 +172,39 @@ void XBOXAPI D3DDevice_LightEnable(DWORD Index, BOOL Enable) {
     shadows().or_dirty(0x1000);
 }
 
-void XBOXAPI D3DDevice_SetViewport(const D3DVIEWPORT8* pViewport) {
+void detail::set_viewport(const D3DVIEWPORT8& viewport) {
     // 0x0018DAA0: the stored rectangle is clipped to the current render target (X and Y as given, the far edges at the
     // target's size). SetRenderTarget passes {0, 0, 0x7FFFFFFF, 0x7FFFFFFF, 0, 1} to mean "the whole target".
     detail::Device& d = detail::device();
     DWORD target_width = 0, target_height = 0;
     detail::surface_extent(*d.render_target, target_width, target_height);
-    const DWORD right = std::min<DWORD>(pViewport->X + pViewport->Width, target_width);
-    const DWORD bottom = std::min<DWORD>(pViewport->Y + pViewport->Height, target_height);
+    const DWORD right = std::min<DWORD>(viewport.X + viewport.Width, target_width);
+    const DWORD bottom = std::min<DWORD>(viewport.Y + viewport.Height, target_height);
     D3DVIEWPORT8& stored = d.state.viewport;
-    stored.X = pViewport->X;
-    stored.Y = pViewport->Y;
-    stored.Width = right - pViewport->X;
-    stored.Height = bottom - pViewport->Y;
-    stored.MinZ = pViewport->MinZ;
-    stored.MaxZ = pViewport->MaxZ;
+    stored.X = viewport.X;
+    stored.Y = viewport.Y;
+    stored.Width = right - viewport.X;
+    stored.Height = bottom - viewport.Y;
+    stored.MinZ = viewport.MinZ;
+    stored.MaxZ = viewport.MaxZ;
     shadows().or_dirty(0x100);
 }
 
-HRESULT XBOXAPI D3DDevice_SetGammaRamp(DWORD, const D3DGAMMARAMP* pRamp) {
+void XBOXAPI D3DDevice_SetViewport(GuestPtr<const D3DVIEWPORT8> pViewport) {
+    detail::set_viewport(*pViewport);
+}
+
+HRESULT XBOXAPI D3DDevice_SetGammaRamp(DWORD, GuestPtr<const D3DGAMMARAMP> pRamp) {
     detail::device().state.gamma = *pRamp;   // the RAMDAC programming (0x0018E584) has nothing to talk to
     return kS_OK;
 }
 
-void XBOXAPI D3DDevice_GetGammaRamp(D3DGAMMARAMP* pRamp) {
+void XBOXAPI D3DDevice_GetGammaRamp(GuestPtr<D3DGAMMARAMP> pRamp) {
     *pRamp = detail::device().state.gamma;
 }
 
-void XBOXAPI D3DDevice_SetTexture(DWORD Stage, D3DBaseTexture* pTexture) {
+void XBOXAPI D3DDevice_SetTexture(DWORD Stage, GuestPtr<D3DBaseTexture> texture) {
+    D3DBaseTexture* pTexture = texture.get();
     detail::StateBlock& s = detail::device().state;
     if (Stage >= s.textures.size()) {
         xkrnl::warn_once("D3DDevice_SetTexture", Stage, "stage past 3; ignored");
@@ -224,15 +235,16 @@ void XBOXAPI D3DDevice_SetTexture(DWORD Stage, D3DBaseTexture* pTexture) {
     }
 }
 
-HRESULT XBOXAPI D3DDevice_GetTexture2(DWORD Stage, D3DBaseTexture** pp) {
+HRESULT XBOXAPI D3DDevice_GetTexture2(DWORD Stage, GuestSlot pp) {
     const detail::StateBlock& s = detail::device().state;
     D3DBaseTexture* t = Stage < s.textures.size() ? s.textures[Stage] : nullptr;
     if (t) t->Common += 1;   // D3DResource_AddRef (0x00192950)
-    *pp = t;
+    *pp = t ? detail::guest_address(t) : 0;
     return kS_OK;
 }
 
-void XBOXAPI D3DDevice_SetStreamSource(UINT n, D3DVertexBuffer* pVB, UINT Stride) {
+void XBOXAPI D3DDevice_SetStreamSource(UINT n, GuestPtr<D3DVertexBuffer> buffer, UINT Stride) {
+    D3DVertexBuffer* pVB = buffer.get();
     detail::StateBlock& s = detail::device().state;
     if (n >= s.streams.size()) {
         xkrnl::warn_once("D3DDevice_SetStreamSource", n, "stream past 15; ignored");
@@ -248,11 +260,12 @@ void XBOXAPI D3DDevice_SetStreamSource(UINT n, D3DVertexBuffer* pVB, UINT Stride
     slot.stride = Stride;
     // D3D_g_Stream (0x001900D0): Stride at +0, the buffer at +8, 12 bytes per stream.
     shadows().write(detail::kStreamShadow + n * detail::kStreamStride, Stride);
-    shadows().write(detail::kStreamShadow + n * detail::kStreamStride + 8, pVB ? detail::guest_address(pVB) : 0);
+    shadows().write(detail::kStreamShadow + n * detail::kStreamStride + 8, buffer.address());
     shadows().or_dirty(same_stride ? 0x40 : 0x70);
 }
 
-void XBOXAPI D3DDevice_SetIndices(D3DIndexBuffer* pIB, UINT BaseVertexIndex) {
+void XBOXAPI D3DDevice_SetIndices(GuestPtr<D3DIndexBuffer> buffer, UINT BaseVertexIndex) {
+    D3DIndexBuffer* pIB = buffer.get();
     detail::StateBlock& s = detail::device().state;
     if (pIB != s.indices) {
         if (pIB) detail::add_internal_ref(pIB);

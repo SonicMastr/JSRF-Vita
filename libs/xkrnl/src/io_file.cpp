@@ -173,6 +173,7 @@ void destroy_file_object(void* body) {
     const std::unique_ptr<FileObject> f = file_objects().remove(xmem::guest(body));
     if (!f) return;   // the open failed before the host state was added
     if (f->file) xplat_file_close(f->file);
+    f->file = nullptr;   // closed before the delete below, which a host file still open would block
     if (f->delete_on_close && !xplat_remove(f->host_path.c_str())) {
         // Nothing can be returned to the guest from here (the last close already succeeded), so say so in the log.
         log(LogLevel::Warn, "File \"%s\": could not delete \"%s\" on close", f->xbox_path.c_str(),

@@ -38,6 +38,15 @@ struct FileObject {
     std::vector<std::string> entries;
     size_t next_entry = 0;
     std::mutex lock;
+
+    FileObject() = default;
+    FileObject(const FileObject&) = delete;
+    FileObject& operator=(const FileObject&) = delete;
+    // A host file still open is closed however the object goes: by its destroy procedure, or by a table entry replaced
+    // or cleared after its kernel went away with the object still referenced.
+    ~FileObject() {
+        if (file) xplat_file_close(file);
+    }
 };
 
 // The size of a File object's body in the pool. Nothing reads it (the guest holds only handles), so it is a

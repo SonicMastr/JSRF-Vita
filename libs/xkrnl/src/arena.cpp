@@ -6,11 +6,17 @@
 #include <cstring>
 
 #include "align.h"
+#include "mm_constants.h"
 
 namespace xkrnl::detail {
 
 GuestArena::GuestArena(uintptr_t base, size_t size, ArenaBacking backing)
     : base_(base), size_(size), page_(xplat_vm_page_size()), backing_(backing) {
+    // The guest commits and protects 4 KB Xbox pages (mm_constants.h kXboxPageBytes), so a host page must fit in one.
+    if (page_ > kXboxPageBytes || kXboxPageBytes % page_ != 0) {
+        std::fprintf(stderr, "xkrnl: the host's %zu-byte pages do not divide the Xbox's 4 KB pages\n", page_);
+        std::abort();
+    }
     free_[base] = size;
     // Committed memory starts as a reservation does: no access until a block commits it.
     if (backing_ == ArenaBacking::Committed) decommit_pages(base, size);
@@ -25,12 +31,22 @@ bool GuestArena::commit_pages_locked(const Block& block, uintptr_t block_base, u
     void* const at = reinterpret_cast<void*>(first);
     if (backing_ == ArenaBacking::Reserved) return xplat_vm_commit(at, end - first, prot) != 0;
     // As VirtualAlloc(MEM_COMMIT) does: a page committed fresh reads as zero, one committed already keeps its bytes,
-    // and every page takes the new protection. Zeroing needs write access first.
-    if (!xplat_vm_protect(at, end - first, XPLAT_VM_READ | XPLAT_VM_WRITE, nullptr)) return false;
-    for (uintptr_t page = first; page < end; page += page_) {
-        if (block.pages[(page - block_base) / page_] == kReservedPage) {
-            std::memset(reinterpret_cast<void*>(page), 0, page_);
+    // and every page takes the new protection. Zeroing needs write access first, which only the fresh pages get: a
+    // page in use keeps its old protection until the last step, so no other thread sees it writable or no-access
+    // meanwhile.
+    // Each run of consecutive fresh pages takes one protection change, not one per page: a large commit (the heap
+    // grows in megabytes) stays a handful of system calls.
+    uintptr_t page = first;
+    while (page < end) {
+        if (block.pages[(page - block_base) / page_] != kReservedPage) {
+            page += page_;
+            continue;
         }
+        const uintptr_t run = page;
+        while (page < end && block.pages[(page - block_base) / page_] == kReservedPage) page += page_;
+        void* const fresh = reinterpret_cast<void*>(run);
+        if (!xplat_vm_protect(fresh, page - run, XPLAT_VM_READ | XPLAT_VM_WRITE, nullptr)) return false;
+        std::memset(fresh, 0, page - run);
     }
     return xplat_vm_protect(at, end - first, prot, nullptr) != 0;
 }

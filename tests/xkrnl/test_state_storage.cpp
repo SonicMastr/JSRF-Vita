@@ -52,6 +52,26 @@ TEST_CASE("a deterministic kernel keeps its state in the slot it was given, and 
     }
 }
 
+TEST_CASE("a deterministic kernel uses a committed slot in place and leaves it committed (spec M14-D1)") {
+    // jsrf.exe's slot is image memory, committed before main() (the .arena section).
+    TestSlot slot;
+    REQUIRE(slot.base != nullptr);
+    REQUIRE(xplat_vm_commit(slot.base, kKernelStateSlotBytes, XPLAT_VM_READ | XPLAT_VM_WRITE));
+    GuestArenaRange range = slot.range();
+    range.committed = true;
+    Config config;
+    config.deterministic = true;
+    config.paced = false;
+    config.state_slot = range;
+    {
+        Kernel kernel(std::move(config), HostHooks{});
+        kernel.make_current();
+        CHECK(&detail::state() == slot.base);
+        CHECK(detail::state().in_fixed_slot);
+    }
+    CHECK(committed(slot.base));   // the image's memory stays committed: the kernel never decommits it
+}
+
 TEST_CASE("a normal-mode kernel, or one without a slot, keeps its state on the host heap") {
     TestSlot slot;
     REQUIRE(slot.base != nullptr);

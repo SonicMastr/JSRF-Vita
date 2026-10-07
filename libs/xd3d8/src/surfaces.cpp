@@ -16,7 +16,7 @@ namespace {
 
 constexpr DWORD kPageReadWrite = 0x04;            // PAGE_READWRITE
 constexpr DWORD kSurfaceAlignment = 0x1000;
-constexpr DWORD kHighestAddress = 0x7FFFFFFF;     // anywhere below 2 GB
+constexpr DWORD kHighestAddress = 0x7FFFFFFF;     // any guest address below 2 GB
 
 DWORD round_up(DWORD value, DWORD multiple) {
     return (value + multiple - 1) / multiple * multiple;

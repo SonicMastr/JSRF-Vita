@@ -3,6 +3,7 @@
 #include <xkrnl/status.h>
 #include <xplat/xplat.h>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -43,6 +44,67 @@ TEST_CASE("NtAllocateVirtualMemory reserves and commits below 2 GB, and NtFreeVi
     CHECK(release_size == 102400);
     REQUIRE(NtQueryVirtualMemory(base, g(&info)) == STATUS_SUCCESS);
     CHECK(info.State == MEM_FREE);
+}
+
+TEST_CASE("the kernel reports committed virtual memory by guest address (lockstep's heap region, spec M14-D2)") {
+    KernelFixture f;
+    PVOID base = 0;
+    SIZE_T size = 0x3000;
+    REQUIRE(NtAllocateVirtualMemory(g(&base), 0, g(&size), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    bool found = false;
+    for (const MemoryRun& run : f.kernel->committed_virtual_memory())
+        found = found || (run.base == base && run.size == 0x3000);
+    CHECK(found);   // the guest address the game holds, not the host one (above 4 GB on x64)
+}
+
+TEST_CASE("reservations follow the Xbox's 64 KB granularity, whatever the host's (spec M14-D1, D4)") {
+    KernelFixture f;
+    PVOID base = 0;
+    SIZE_T size = 0x1000;
+    REQUIRE(NtAllocateVirtualMemory(g(&base), 0, g(&size), MEM_RESERVE, PAGE_READWRITE) == STATUS_SUCCESS);
+    CHECK(base % 0x10000 == 0);
+    // An address inside a reservation request is rounded down to 64 KB, as on the Xbox.
+    PVOID free_base = base;
+    SIZE_T free_size = 0;
+    REQUIRE(NtFreeVirtualMemory(g(&free_base), g(&free_size), MEM_RELEASE) == STATUS_SUCCESS);
+    PVOID at = base + 0x1234;
+    SIZE_T at_size = 0x1000;
+    REQUIRE(NtAllocateVirtualMemory(g(&at), 0, g(&at_size), MEM_RESERVE, PAGE_READWRITE) == STATUS_SUCCESS);
+    CHECK(at == base);
+}
+
+TEST_CASE("a kernel on committed arena memory zeroes what it commits and takes access away from what it frees") {
+    // jsrf.exe's arena is image memory, committed before the kernel starts (spec M14-D1, ArenaBacking::Committed).
+    test_support::GuestBlock block;
+    GuestArenaRange arena = block.arena();
+    REQUIRE(xplat_vm_commit(arena.base, arena.size, XPLAT_VM_READ | XPLAT_VM_WRITE));
+    std::memset(arena.base, 0xCD, arena.size);   // stale bytes: a commit must still read as zeros
+    arena.committed = true;
+    Config config;
+    config.arena = arena;
+    Kernel kernel(std::move(config), HostHooks{});
+    kernel.make_current();
+
+    PVOID base = 0;
+    SIZE_T size = 0x2000;
+    REQUIRE(NtAllocateVirtualMemory(g(&base), 0, g(&size), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    const auto* bytes = xmem::host<const uint8_t>(base);
+    CHECK(std::all_of(bytes, bytes + 0x2000, [](uint8_t b) { return b == 0; }));
+    std::memset(xmem::host<void>(base), 0x5A, 0x2000);   // writable
+
+    PVOID release = base;
+    SIZE_T release_size = 0;
+    REQUIRE(NtFreeVirtualMemory(g(&release), g(&release_size), MEM_RELEASE) == STATUS_SUCCESS);
+    xplat_vm_region region{};
+    REQUIRE(xplat_vm_query(bytes, &region));
+    CHECK(region.prot == XPLAT_VM_NOACCESS);   // freed: a stray access faults, as on reserved memory
+
+    PVOID again = 0;
+    SIZE_T again_size = 0x2000;
+    REQUIRE(NtAllocateVirtualMemory(g(&again), 0, g(&again_size), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) ==
+            STATUS_SUCCESS);
+    const auto* fresh = xmem::host<const uint8_t>(again);
+    CHECK(std::all_of(fresh, fresh + 0x2000, [](uint8_t b) { return b == 0; }));   // the 0x5A bytes are gone
 }
 
 TEST_CASE("pages are committed inside a reservation and decommitted again") {

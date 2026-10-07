@@ -126,8 +126,9 @@ private:
     size_t reported_steps_ = 0;
 };
 
-// The arena's address range: the one the host reserved (jsrf.exe, first thing in main()), or, when the host gave
-// none, one this kernel reserves anywhere below 2 GB and releases again (unit tests, amendment A7). 96 MB: the 32 MB pool
+// The arena's address range: the one the host gave (jsrf.exe's .arena image section at 0x02000000, spec M14-D1; a
+// unit test's guest block), or, when the host gave none, one this kernel reserves anywhere below 2 GB and releases
+// again (amendment A7). 96 MB: the 32 MB pool
 // plus 64 MB (pre-flight P9: jsrf_tests.exe is not large-address-aware and loads D3D12, so 256 MB contiguous could
 // fail, and a failure aborts the whole unit run).
 constexpr size_t kOwnArenaBytes = size_t(96) << 20;

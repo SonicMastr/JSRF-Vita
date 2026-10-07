@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -63,8 +64,10 @@ class GuestBlock {
         return xkrnl::GuestArenaRange{region_ + kScratchBytes, kArenaBytes};
     }
 
-    // `size` zeroed bytes of scratch at a multiple of `align` (a power of two up to 4096).
+    // `size` zeroed bytes of scratch at a multiple of `align` (a power of two up to 4096). Thread-safe: g() of a local
+    // may run on a guest thread or the DPC thread while the test's own thread allocates.
     void* bytes(size_t size, size_t align = 16) {
+        std::lock_guard<std::mutex> guard(lock_);
         const size_t at = (used_ + align - 1) & ~(align - 1);
         if (at + size > kScratchBytes) {
             std::fprintf(stderr, "GuestBlock: the %zu-byte scratch is full\n", kScratchBytes);
@@ -135,6 +138,7 @@ class GuestBlock {
     uintptr_t saved_base_;
     GuestBlock* saved_current_ = nullptr;
     uint8_t* region_ = nullptr;
+    std::mutex lock_;   // guards used_
     size_t used_ = 0;
 };
 

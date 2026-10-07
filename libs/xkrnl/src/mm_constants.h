@@ -1,9 +1,17 @@
 #pragma once
 // Memory constants of the Xbox kernel's Nt*VirtualMemory and Mm* functions. They have the NT names and values, which
 // <windows.h> also defines as macros, so this header (and every file that includes it) must not meet <windows.h>.
+#include <cstddef>
+
 #include "xkrnl/xbox_types.h"
 
 namespace xkrnl {
+
+// The Xbox's page size and allocation granularity (NT on x86: 4 KB pages, 64 KB reservations). Everything the guest
+// sees (addresses, rounding, the alignment cap) uses these, never the host's values, so the arena lays out the same on
+// every host (spec M14-D1, D4). The host's own page only has to divide a 4 KB page (GuestArena checks).
+constexpr size_t kXboxPageBytes = 0x1000;
+constexpr size_t kXboxGranularity = 0x10000;
 
 // AllocationType / FreeType / MEMORY_BASIC_INFORMATION.State and Type.
 constexpr ULONG MEM_COMMIT = 0x1000;

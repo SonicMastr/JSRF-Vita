@@ -405,6 +405,19 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         if (!lockstep::apply_game_patches(syms.game_patches(), game_replacements, mem, err, &rt.patch_log()))
             return fail("lockstep: " + err + " (" + cert + ")");
         log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
+    } else {
+        // Normal mode: CRI's lock hooks keep their depth and saved priority per thread, since real host threads can be
+        // inside them at once (host/lockstep/cri_glue.h). Only their two game_patches.csv rows apply.
+        const std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
+        if (!glue) return fail(err);
+        lockstep::set_cri_glue_services(*glue);
+        const std::vector<lockstep::GameReplacement>& hooks = lockstep::normal_game_replacements();
+        std::vector<symbols::GamePatchSym> rows;
+        for (const symbols::GamePatchSym& row : syms.game_patches()) {
+            for (const lockstep::GameReplacement& r : hooks)
+                if (row.name == r.name) rows.push_back(row);
+        }
+        if (!lockstep::apply_game_patches(rows, hooks, mem, err, &rt.patch_log())) return fail(err + " (" + cert + ")");
     }
     // Game-function replacements (spec M7-D2, D6): the decompiled functions that stand in for their originals, each
     // behind a byte-checked JMP. Guest memory (spec M9-D2): the loader maps the XBE at its own addresses and the kernel

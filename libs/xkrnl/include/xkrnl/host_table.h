@@ -15,7 +15,9 @@ namespace xkrnl {
 template <typename T>
 class HostTable {
 public:
-    // A new, value-initialized entry for `record`, replacing any entry left there.
+    // A new, value-initialized entry for `record`, replacing (and destroying) any entry left there. The reference is used
+    // after the lock is released, which is safe because only the record's creator knows its address until it hands it
+    // out: add the entry before publishing the record.
     T& add(xmem::GuestAddr record) {
         std::lock_guard<std::mutex> guard(lock_);
         std::unique_ptr<T>& slot = entries_[record];

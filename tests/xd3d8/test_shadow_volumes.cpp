@@ -103,16 +103,16 @@ D3DVertexBuffer* make_volume_buffer() {
     };
     const Vertex vertices[3] = {{0, 0, 0.5f, 0xFF000000}, {1, 0, 0.5f, 0xFF000000}, {0, 1, 0.5f, 0xFF000000}};
     D3DVertexBuffer* vb = nullptr;
-    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof vertices, 0, kFvfShadowVolume, 0, &vb) == kS_OK);
+    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof vertices, 0, kFvfShadowVolume, 0, out(vb)) == kS_OK);
     BYTE* data = nullptr;
-    REQUIRE(D3DVertexBuffer_Lock(vb, 0, 0, &data, 0) == kS_OK);
+    REQUIRE(D3DVertexBuffer_Lock(gp(vb), 0, 0, out(data), 0) == kS_OK);
     std::memcpy(data, vertices, sizeof vertices);
     return vb;
 }
 
 void draw_volume(D3DVertexBuffer* vb) {
     D3DDevice_SetVertexShader(kFvfShadowVolume);
-    D3DDevice_SetStreamSource(0, vb, 16);
+    D3DDevice_SetStreamSource(0, gp(vb), 16);
     D3DDevice_DrawVertices(5, 0, 3);   // D3DPT_TRIANGLELIST, one triangle
 }
 
@@ -240,7 +240,7 @@ TEST_CASE("the title's shadow-volume sequence and its mid-frame Z+stencil clear 
         CHECK(mid.stencil);
         CHECK(mid.s == 0);
     }
-    D3DResource_Release(vb);
+    D3DResource_Release(resource(vb));
 }
 
 TEST_CASE("pipeline_state maps every Xbox stencil op and stencil compare function") {

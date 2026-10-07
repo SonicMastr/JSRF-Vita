@@ -7,9 +7,10 @@
 
 namespace xkrnl::detail {
 
-// Memory below 2 GB for everything the guest can hold a pointer to: fake KPCRs, TLS areas, kernel objects, data
-// exports and pool allocations (spec M2 §4.4). Xbox code may treat addresses with the top bit set as kernel
-// addresses, and the fake KPCR keeps pointers in 32-bit fields, so these must stay below 0x80000000.
+// Guest memory for everything the guest can hold a pointer to: fake KPCRs, TLS areas, kernel objects, data exports and
+// pool allocations (spec M2 §4.4). Its guest addresses are below 2 GB (the arena's first 32 MB, spec M14-D1): Xbox
+// code may treat addresses with the top bit set as kernel addresses, and the fake KPCR keeps them in 32-bit fields.
+// The host addresses behind them may be anywhere (xmem's base).
 //
 // One region of `capacity` bytes is reserved and committed up front. Blocks are handed out first-fit from a free
 // list kept outside the region, and merged with free neighbours when released. Every block is 16-byte aligned and

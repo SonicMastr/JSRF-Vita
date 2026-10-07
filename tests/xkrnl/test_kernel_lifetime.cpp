@@ -45,8 +45,10 @@ void XCDECL entry() {
 
 TEST_CASE("Kernel runs the XBE entry on an Xbox thread and reports when every guest thread has exited") {
     static const uint8_t raw[4] = {1, 2, 3, 4};
+    test_support::GuestBlock block;   // a non-zero base: the layout check follows guest addresses
     Config config;
     config.tls = TlsTemplate{raw, 0x0C};
+    config.arena = block.arena();
     Kernel kernel(config, HostHooks{&remember_kpcr, nullptr});
     kernel.make_current();
     std::string err;

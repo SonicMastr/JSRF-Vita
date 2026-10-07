@@ -27,7 +27,7 @@ void write_viewport_constants(Device& d);
 // full surface, ruling R7) and the vertex fields of call.program (PreTransformed; stage n samples oTn). Nothing else of
 // `call` is touched. False with `reason` set when the draw must be skipped: Vsh (program not decoded, or an opcode the
 // interpreter lacks) or Decl (declaration not readable, or longer than the stride); each cause is warned once.
-bool record_program_vertices(Device& d, const VertexShaderRecord& shader, const uint8_t* vertices, uint32_t stride,
+bool record_program_vertices(Device& d, const VertexShaderState& shader, const uint8_t* vertices, uint32_t stride,
                              uint32_t count, rhi::FrameList& frame, rhi::DrawCall& call, SkipReason& reason);
 
 }  // namespace xd3d8::detail

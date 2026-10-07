@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 
 #include "kernel_state.h"
 #include "ke_dispatcher.h"
@@ -109,7 +110,9 @@ ThreadContext* ThreadManager::adopt(uint32_t tls_size) {
 
 ThreadContext* ThreadManager::create(uint32_t tls_size, bool guest_thread) {
     if (tls_size > kMaxTlsSize) return nullptr;   // also keeps tls_size + 16 below from wrapping
-    auto* t = new ThreadContext();
+    // nothrow: callers (an export's adopt path among them) expect nullptr when memory runs out, not an exception.
+    auto* t = new (std::nothrow) ThreadContext();
+    if (!t) return nullptr;
     t->owner = &owner_;
     t->kpcr = static_cast<uint8_t*>(pool_.alloc(kKpcrSize));
     // The KTHREAD is the body of the thread object (spec M2 §4.1). The context owns the object's first pointer

@@ -5,6 +5,7 @@
 #include <rhi/rhi.h>
 #include <xkrnl/callconv.h>
 #include <xkrnl/xdk_replacement.h>
+#include <xmem/guest.h>
 
 #include <vector>
 
@@ -36,55 +37,73 @@ void set_services(const Services& services);
 
 const std::vector<xkrnl::XdkReplacement>& replacements();
 
+// Every entry point below is called by the game, so it takes and gives guest addresses (spec M14-D3):
+//   * a pointer argument is a GuestPtr<T>: one dword, the same x86 stack argument as the pointer it stands for;
+//   * a T** out-parameter is a GuestSlot, a guest dword that receives the guest address of a header in the pool (or of
+//     the locked bytes, for D3DVertexBuffer_Lock);
+//   * a void* that is only tested or added (LockBox's pBox, Register's pBase) is a GuestAddr.
+// Each comment's RET n is the stack the arguments take (tests/xd3d8/test_replacements.cpp checks it on x86).
+template <typename T>
+using GuestPtr = xmem::GuestPtr<T>;
+using GuestSlot = xmem::GuestPtr<xmem::GuestAddr>;
+
 // ---- Device (device.cpp). Prototypes and RET n: notes §1. ----
 HRESULT XBOXAPI Direct3D_CreateDevice(UINT Adapter, DWORD DeviceType, DWORD hFocusWindow, DWORD BehaviorFlags,
-                                      D3DPRESENT_PARAMETERS* pPresentationParameters,
-                                      void** ppReturnedDeviceInterface);                              // RET 0x18
+                                      GuestPtr<D3DPRESENT_PARAMETERS> pPresentationParameters,
+                                      GuestSlot ppReturnedDeviceInterface);                           // RET 0x18
 DWORD XBOXAPI D3DDevice_AddRef();                                                                      // RET 0
 DWORD XBOXAPI D3DDevice_Release();                                                                     // RET 0
-HRESULT XBOXAPI D3DDevice_Reset(D3DPRESENT_PARAMETERS* pPresentationParameters);                       // RET 4
-HRESULT XBOXAPI D3DDevice_GetBackBuffer(INT BackBuffer, DWORD Type, D3DSurface** ppBackBuffer);       // RET 0xC
-HRESULT XBOXAPI D3DDevice_GetDepthStencilSurface(D3DSurface** ppZStencilSurface);                     // RET 4
-// Takes void*: one function releases textures, surfaces and buffers alike (Ghidra: D3DResource_Release(void*)).
-DWORD XBOXAPI D3DResource_Release(void* pResource);                                                    // RET 4
+HRESULT XBOXAPI D3DDevice_Reset(GuestPtr<D3DPRESENT_PARAMETERS> pPresentationParameters);             // RET 4
+HRESULT XBOXAPI D3DDevice_GetBackBuffer(INT BackBuffer, DWORD Type, GuestSlot ppBackBuffer);          // RET 0xC
+HRESULT XBOXAPI D3DDevice_GetDepthStencilSurface(GuestSlot ppZStencilSurface);                        // RET 4
+// Ghidra types it D3DResource_Release(void*): one function releases textures, surfaces and buffers alike, which all
+// begin with a D3DResource.
+DWORD XBOXAPI D3DResource_Release(GuestPtr<D3DResource> pResource);                                   // RET 4
 
 // ---- Present and vblank (present.cpp) ----
-void XBOXAPI D3DDevice_Clear(DWORD Count, const D3DRECT* pRects, DWORD Flags, D3DCOLOR Color, float Z,
+void XBOXAPI D3DDevice_Clear(DWORD Count, GuestPtr<const D3DRECT> pRects, DWORD Flags, D3DCOLOR Color, float Z,
                              DWORD Stencil);                                                           // RET 0x18
 DWORD XBOXAPI D3DDevice_Swap(DWORD Flags);                                                             // RET 4
 void XBOXAPI D3DDevice_SetVerticalBlankCallback(D3DVBLANKCALLBACK pCallback);                          // RET 4
 void XBOXAPI D3DDevice_BlockUntilVerticalBlank();                                                      // RET 0
-HRESULT XBOXAPI d3d__FUN_0018D660(D3DRASTER_STATUS* pRasterStatus);   // GetRasterStatus-shaped, RET 4
+HRESULT XBOXAPI d3d__FUN_0018D660(GuestPtr<D3DRASTER_STATUS> pRasterStatus);   // GetRasterStatus-shaped, RET 4
 
 // ---- Resources (resources.cpp). Prototypes and RET n: notes §1. ----
 HRESULT XBOXAPI D3DDevice_CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD Usage, DWORD Format, DWORD Pool,
-                                        D3DTexture** ppTexture);                                       // RET 0x1C
+                                        GuestSlot ppTexture);                                          // RET 0x1C
 HRESULT XBOXAPI D3DDevice_CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage,
-                                              DWORD Format, DWORD Pool, D3DVolumeTexture** ppVolumeTexture);  // 0x20
-HRESULT XBOXAPI D3DDevice_CreateImageSurface(UINT Width, UINT Height, DWORD Format, D3DSurface** ppSurface);  // 0x10
+                                              DWORD Format, DWORD Pool, GuestSlot ppVolumeTexture);    // RET 0x20
+HRESULT XBOXAPI D3DDevice_CreateImageSurface(UINT Width, UINT Height, DWORD Format, GuestSlot ppSurface);  // 0x10
 HRESULT XBOXAPI D3DDevice_CreateVertexBuffer(UINT Length, DWORD Usage, DWORD FVF, DWORD Pool,
-                                             D3DVertexBuffer** ppVertexBuffer);                        // RET 0x14
+                                             GuestSlot ppVertexBuffer);                                // RET 0x14
 HRESULT XBOXAPI D3DDevice_CreateIndexBuffer(UINT Length, DWORD Usage, DWORD Format, DWORD Pool,
-                                            D3DIndexBuffer** ppIndexBuffer);                           // RET 0x14
-void XBOXAPI D3DResource_Register(D3DResource* pResource, void* pBase);                               // RET 8
-HRESULT XBOXAPI D3DTexture_GetSurfaceLevel(D3DTexture* pTexture, UINT Level, D3DSurface** ppSurfaceLevel); // 0xC
-HRESULT XBOXAPI D3DTexture_LockRect(D3DTexture* pTexture, UINT Level, D3DLOCKED_RECT* pLockedRect,
-                                    const D3DRECT* pRect, DWORD Flags);                                // RET 0x14
-HRESULT XBOXAPI D3DSurface_LockRect(D3DSurface* pSurface, D3DLOCKED_RECT* pLockedRect, const D3DRECT* pRect,
-                                    DWORD Flags);                                                      // RET 0x10
-HRESULT XBOXAPI D3DVolumeTexture_LockBox(D3DVolumeTexture* pVolumeTexture, UINT Level, D3DLOCKED_BOX* pLockedVolume,
-                                         const void* pBox, DWORD Flags);                               // RET 0x14
-HRESULT XBOXAPI D3DVertexBuffer_Lock(D3DVertexBuffer* pVertexBuffer, UINT OffsetToLock, UINT SizeToLock,
-                                     BYTE** ppbData, DWORD Flags);                                     // RET 0x14
-HRESULT XBOXAPI D3DSurface_GetDesc(D3DSurface* pSurface, D3DSURFACE_DESC* pDesc);                     // RET 8
-HRESULT XBOXAPI Get2DSurfaceDesc(D3DPixelContainer* pPixels, DWORD Level, D3DSURFACE_DESC* pDesc);    // RET 0xC
+                                            GuestSlot ppIndexBuffer);                                  // RET 0x14
+void XBOXAPI D3DResource_Register(GuestPtr<D3DResource> pResource, xmem::GuestAddr pBase);            // RET 8
+HRESULT XBOXAPI D3DTexture_GetSurfaceLevel(GuestPtr<D3DTexture> pTexture, UINT Level,
+                                           GuestSlot ppSurfaceLevel);                                  // RET 0xC
+HRESULT XBOXAPI D3DTexture_LockRect(GuestPtr<D3DTexture> pTexture, UINT Level, GuestPtr<D3DLOCKED_RECT> pLockedRect,
+                                    GuestPtr<const D3DRECT> pRect, DWORD Flags);                       // RET 0x14
+HRESULT XBOXAPI D3DSurface_LockRect(GuestPtr<D3DSurface> pSurface, GuestPtr<D3DLOCKED_RECT> pLockedRect,
+                                    GuestPtr<const D3DRECT> pRect, DWORD Flags);                       // RET 0x10
+// pBox (a D3DBOX*) is only tested for NULL.
+HRESULT XBOXAPI D3DVolumeTexture_LockBox(GuestPtr<D3DVolumeTexture> pVolumeTexture, UINT Level,
+                                         GuestPtr<D3DLOCKED_BOX> pLockedVolume, xmem::GuestAddr pBox,
+                                         DWORD Flags);                                                 // RET 0x14
+// ppbData is a BYTE** slot: it receives the guest address of the locked bytes.
+HRESULT XBOXAPI D3DVertexBuffer_Lock(GuestPtr<D3DVertexBuffer> pVertexBuffer, UINT OffsetToLock, UINT SizeToLock,
+                                     GuestSlot ppbData, DWORD Flags);                                  // RET 0x14
+HRESULT XBOXAPI D3DSurface_GetDesc(GuestPtr<D3DSurface> pSurface, GuestPtr<D3DSURFACE_DESC> pDesc);   // RET 8
+HRESULT XBOXAPI Get2DSurfaceDesc(GuestPtr<D3DPixelContainer> pPixels, DWORD Level,
+                                 GuestPtr<D3DSURFACE_DESC> pDesc);                                     // RET 0xC
 
 // ---- Tiles, render targets, copies (targets.cpp) ----
-void XBOXAPI D3DDevice_GetTile(DWORD Index, D3DTILE* pTile);                                           // RET 8
-void XBOXAPI D3DDevice_SetTile(DWORD Index, const D3DTILE* pTile);                                     // RET 8
-HRESULT XBOXAPI D3DDevice_SetRenderTarget(D3DSurface* pRenderTarget, D3DSurface* pNewZStencil);       // RET 8
-HRESULT XBOXAPI D3DDevice_CopyRects(D3DSurface* pSourceSurface, const D3DRECT* pSourceRectsArray, UINT cRects,
-                                    D3DSurface* pDestinationSurface, const D3DPOINT* pDestPointsArray); // RET 0x14
+void XBOXAPI D3DDevice_GetTile(DWORD Index, GuestPtr<D3DTILE> pTile);                                 // RET 8
+void XBOXAPI D3DDevice_SetTile(DWORD Index, GuestPtr<const D3DTILE> pTile);                           // RET 8
+HRESULT XBOXAPI D3DDevice_SetRenderTarget(GuestPtr<D3DSurface> pRenderTarget,
+                                          GuestPtr<D3DSurface> pNewZStencil);                          // RET 8
+HRESULT XBOXAPI D3DDevice_CopyRects(GuestPtr<D3DSurface> pSourceSurface, GuestPtr<const D3DRECT> pSourceRectsArray,
+                                    UINT cRects, GuestPtr<D3DSurface> pDestinationSurface,
+                                    GuestPtr<const D3DPOINT> pDestPointsArray);                        // RET 0x14
 
 // ---- State (state.cpp). Prototypes and RET n: notes §1; shadow slots and dirty bits: notes §2.2. ----
 // Every complex render-state setter is D3DDevice_SetRenderState_<Name>(DWORD Value), RET 4.
@@ -123,38 +142,47 @@ void XBOXAPI D3DDevice_SetTextureState_TexCoordIndex(DWORD Stage, DWORD Value); 
 void XBOXAPI D3DDevice_SetTextureState_BumpEnv(DWORD Stage, DWORD Type, DWORD Value);                // RET 0xC
 void XBOXAPI D3DDevice_SetTextureState_BorderColor(DWORD Stage, DWORD Value);                        // RET 8
 void XBOXAPI D3DDevice_SetTextureState_ColorKeyColor(DWORD Stage, DWORD Value);                      // RET 8
-void XBOXAPI D3DDevice_SetTransform(DWORD State, const D3DMATRIX* pMatrix);                          // RET 8
-void XBOXAPI D3DDevice_GetTransform(DWORD State, D3DMATRIX* pMatrix);                                // RET 8
-void XBOXAPI D3DDevice_SetMaterial(const D3DMATERIAL8* pMaterial);                                   // RET 4
-void XBOXAPI D3DDevice_SetLight(DWORD Index, const D3DLIGHT8* pLight);                               // RET 8
+void XBOXAPI D3DDevice_SetTransform(DWORD State, GuestPtr<const D3DMATRIX> pMatrix);                // RET 8
+void XBOXAPI D3DDevice_GetTransform(DWORD State, GuestPtr<D3DMATRIX> pMatrix);                      // RET 8
+void XBOXAPI D3DDevice_SetMaterial(GuestPtr<const D3DMATERIAL8> pMaterial);                         // RET 4
+void XBOXAPI D3DDevice_SetLight(DWORD Index, GuestPtr<const D3DLIGHT8> pLight);                     // RET 8
 void XBOXAPI D3DDevice_LightEnable(DWORD Index, BOOL Enable);                                        // RET 8
-void XBOXAPI D3DDevice_SetViewport(const D3DVIEWPORT8* pViewport);                                   // RET 4
-HRESULT XBOXAPI D3DDevice_SetGammaRamp(DWORD Flags, const D3DGAMMARAMP* pRamp);                      // RET 8
-void XBOXAPI D3DDevice_GetGammaRamp(D3DGAMMARAMP* pRamp);                                            // RET 4
-void XBOXAPI D3DDevice_SetTexture(DWORD Stage, D3DBaseTexture* pTexture);                            // RET 8
-HRESULT XBOXAPI D3DDevice_GetTexture2(DWORD Stage, D3DBaseTexture** ppTexture);                      // RET 8
-void XBOXAPI D3DDevice_SetStreamSource(UINT StreamNumber, D3DVertexBuffer* pStreamData, UINT Stride); // RET 0xC
-void XBOXAPI D3DDevice_SetIndices(D3DIndexBuffer* pIndexData, UINT BaseVertexIndex);                 // RET 8
+void XBOXAPI D3DDevice_SetViewport(GuestPtr<const D3DVIEWPORT8> pViewport);                         // RET 4
+HRESULT XBOXAPI D3DDevice_SetGammaRamp(DWORD Flags, GuestPtr<const D3DGAMMARAMP> pRamp);            // RET 8
+void XBOXAPI D3DDevice_GetGammaRamp(GuestPtr<D3DGAMMARAMP> pRamp);                                  // RET 4
+void XBOXAPI D3DDevice_SetTexture(DWORD Stage, GuestPtr<D3DBaseTexture> pTexture);                  // RET 8
+HRESULT XBOXAPI D3DDevice_GetTexture2(DWORD Stage, GuestSlot ppTexture);                             // RET 8
+void XBOXAPI D3DDevice_SetStreamSource(UINT StreamNumber, GuestPtr<D3DVertexBuffer> pStreamData,
+                                       UINT Stride);                                                 // RET 0xC
+void XBOXAPI D3DDevice_SetIndices(GuestPtr<D3DIndexBuffer> pIndexData, UINT BaseVertexIndex);       // RET 8
 void XBOXAPI D3DDevice_SetShaderConstantMode(DWORD Mode);                                            // RET 4
 
 // ---- Shaders (shaders.cpp). Prototypes and RET n: notes §1. ----
-HRESULT XBOXAPI D3DDevice_CreateVertexShader(const DWORD* pDeclaration, const DWORD* pFunction, DWORD* pHandle,
-                                             DWORD Usage);                                             // RET 0x10
+HRESULT XBOXAPI D3DDevice_CreateVertexShader(GuestPtr<const DWORD> pDeclaration, GuestPtr<const DWORD> pFunction,
+                                             GuestPtr<DWORD> pHandle, DWORD Usage);                    // RET 0x10
 void XBOXAPI D3DDevice_DeleteVertexShader(DWORD Handle);                                               // RET 4
 void XBOXAPI D3DDevice_SetVertexShader(DWORD Handle);                                                  // RET 4
-void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, const void* pConstantData, DWORD ConstantCount);  // 0xC
-HRESULT XBOXAPI D3DDevice_CreatePixelShader(const void* pPSDef, DWORD* pHandle);                       // RET 8
+// pConstantData: ConstantCount registers of four floats.
+void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, GuestPtr<const float> pConstantData,
+                                               DWORD ConstantCount);                                   // RET 0xC
+// pPSDef: the 0xF0-byte D3DPIXELSHADERDEF.
+HRESULT XBOXAPI D3DDevice_CreatePixelShader(GuestPtr<const BYTE> pPSDef, GuestPtr<DWORD> pHandle);    // RET 8
 void XBOXAPI D3DDevice_DeletePixelShader(DWORD Handle);                                                // RET 4
 void XBOXAPI D3DDevice_SetPixelShader(DWORD Handle);                                                   // RET 4
-void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, const void* pConstantData, DWORD ConstantCount); // 0xC
+void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, GuestPtr<const float> pConstantData,
+                                              DWORD ConstantCount);                                    // RET 0xC
 
 // ---- Draws (draws.cpp) ----
 void XBOXAPI D3DDevice_DrawVertices(DWORD PrimitiveType, UINT StartVertex, UINT VertexCount);         // RET 0xC
-void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount, const uint16_t* pIndexData); // 0xC
-void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, const void* pVertexStreamZeroData,
+void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount,
+                                           GuestPtr<const uint16_t> pIndexData);                       // RET 0xC
+void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount,
+                                      GuestPtr<const BYTE> pVertexStreamZeroData,
                                       UINT VertexStreamZeroStride);                                    // RET 0x10
-void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCount, const void* pIndexData,
-                                             const void* pVertexStreamZeroData, UINT VertexStreamZeroStride); // 0x14
+// pIndexData: 16-bit indices.
+void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const uint16_t> pIndexData,
+                                             GuestPtr<const BYTE> pVertexStreamZeroData,
+                                             UINT VertexStreamZeroStride);                             // RET 0x14
 void XBOXAPI D3DDevice_Begin(DWORD PrimitiveType);                                                     // RET 4
 void XBOXAPI D3DDevice_End();                                                                          // RET 0
 void XBOXAPI D3DDevice_SetVertexData2f(INT Register, float a, float b);                               // RET 0xC

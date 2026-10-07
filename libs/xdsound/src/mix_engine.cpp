@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <vector>
 
@@ -44,7 +46,8 @@ std::atomic<bool> g_clock_running{false};
 
 VoiceState voice_state(const Buffer& b) {
     VoiceState v;
-    v.data = b.data;
+    // The mixer is pure host code over host pointers: the guest address is converted here, when the voice is published.
+    v.data = b.data ? xmem::host<const uint8_t>(b.data) : nullptr;
     v.bytes = b.bytes;
     v.format_tag = b.format.wFormatTag;
     v.channels = b.format.nChannels;
@@ -179,6 +182,12 @@ void start_mix_clock() {
     }
     g_timer = static_cast<xkrnl::KTIMER*>(pool_alloc(sizeof(xkrnl::KTIMER)));
     g_dpc = static_cast<xkrnl::KDPC*>(pool_alloc(sizeof(xkrnl::KDPC)));
+    if (!g_timer || !g_dpc) {
+        // The mix clock is part of every run (M6-D2), and the pool is guest memory the game sized: a full pool this
+        // early is a broken boot, not something to run without.
+        std::fprintf(stderr, "xdsound: no pool memory for the mix clock\n");
+        std::abort();
+    }
     xkrnl::KeInitializeTimerEx(xmem::GuestPtr<xkrnl::KTIMER>::from(g_timer), xkrnl::NotificationTimer);
     xkrnl::KeInitializeDpc(xmem::GuestPtr<xkrnl::KDPC>::from(g_dpc), xkrnl::host_routine(&on_tick), 0);
     g_clock_running = true;
@@ -214,6 +223,8 @@ void reset_mixing() {
     g_pending_listener = Listener3d();
     g_listener_pending = false;
     g_buffers.clear();
+    buffer_table().clear();
+    forget_directsound_objects();
 }
 
 }  // namespace xdsound::detail

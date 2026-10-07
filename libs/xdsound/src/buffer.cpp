@@ -6,9 +6,18 @@
 
 namespace xdsound::detail {
 
-Buffer* as_buffer(void* pointer) {
-    auto* b = static_cast<Buffer*>(pointer);
-    return b && b->magic == kBufferMagic ? b : nullptr;
+xkrnl::HostTable<Buffer>& buffer_table() {
+    static xkrnl::HostTable<Buffer> table;
+    return table;
+}
+
+BufferRecord& record_of(const Buffer& b) {
+    return *xmem::host<BufferRecord>(b.record);
+}
+
+Buffer* as_buffer(xmem::GuestAddr address) {
+    Buffer* b = address ? buffer_table().find(address) : nullptr;
+    return b && record_of(*b).magic == kBufferMagic ? b : nullptr;
 }
 
 DWORD bytes_per_second(const Buffer& b) {

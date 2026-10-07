@@ -4,13 +4,16 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "lockstep/cri_glue.h"
@@ -57,6 +60,11 @@ uint32_t XBOXAPI fake_resume(void* thread) {
     return 1;
 }
 
+uint32_t XBOXAPI fake_suspend(void* thread) {
+    g_calls.push_back("suspend " + hex(thread));
+    return 0;
+}
+
 void XCDECL fake_report_error(uint32_t message) {
     char text[32];
     std::snprintf(text, sizeof text, "error %08X", unsigned(message));
@@ -92,6 +100,7 @@ void reset(uint32_t handshake_rounds = kHandshakeRounds) {
     s.get_thread_priority = &fake_get_priority;
     s.set_thread_priority = &fake_set_priority;
     s.resume_thread = &fake_resume;
+    s.suspend_thread = &fake_suspend;
     s.report_error = &fake_report_error;
     s.wait_for_next_field = &fake_wait_for_next_field;
     s.delay_100ns = &fake_delay;
@@ -181,6 +190,122 @@ TEST_CASE("vblank_counter_read called again with the clock unchanged waits for t
     g_virtual_now += 1000;                // the game ran its next tick
     CHECK(vblank_counter_read() == 42);   // the clock moved since the last return: no wait
     CHECK(g_calls == std::vector<std::string>{"field"});
+}
+
+// ---- Normal mode: real host threads take CRI's lock at once, which the Xbox's one CPU never let them do.
+
+namespace {
+
+// Each test thread's priority, as the fake XAPI functions see the calling thread (handle -2).
+thread_local int32_t t_priority = 0;
+std::mutex g_calls_lock;
+
+int32_t XBOXAPI threaded_get_priority(void*) {
+    return t_priority;
+}
+int32_t XBOXAPI threaded_set_priority(void*, int32_t priority) {
+    t_priority = priority;
+    return 1;
+}
+uint32_t XBOXAPI threaded_resume(void* thread) {
+    const std::lock_guard<std::mutex> guard(g_calls_lock);
+    g_calls.push_back("resume " + hex(thread));
+    return 1;
+}
+uint32_t XBOXAPI threaded_suspend(void* thread) {
+    const std::lock_guard<std::mutex> guard(g_calls_lock);
+    g_calls.push_back("suspend " + hex(thread));
+    return 0;
+}
+
+void reset_threaded() {
+    reset();
+    *dword_at(0x0027D0E0) = 0x5678;   // the idle counter's handle
+    CriGlueServices s;
+    s.get_thread_priority = &threaded_get_priority;
+    s.set_thread_priority = &threaded_set_priority;
+    s.resume_thread = &threaded_resume;
+    s.suspend_thread = &threaded_suspend;
+    s.dword_at = &dword_at;
+    set_cri_glue_services(s);
+}
+
+// Runs `a` on one thread and `b` on another, one step at a time in the order `turns` names them ('a' or 'b'), and
+// returns the two threads' priorities afterwards. Each thread starts at its own priority.
+struct Interleaving {
+    int32_t a_priority = 0;
+    int32_t b_priority = 0;
+};
+Interleaving interleave(const std::vector<void (*)()>& a, const std::vector<void (*)()>& b, const std::string& turns,
+                        int32_t a_start, int32_t b_start) {
+    std::mutex m;
+    std::condition_variable cv;
+    size_t turn = 0;
+    Interleaving out;
+    auto run = [&](char me, const std::vector<void (*)()>& steps, int32_t start, int32_t& result) {
+        t_priority = start;
+        size_t next = 0;
+        while (next < steps.size()) {
+            std::unique_lock<std::mutex> lock(m);
+            cv.wait(lock, [&] { return turns[turn] == me; });
+            lock.unlock();
+            steps[next++]();
+            lock.lock();
+            ++turn;
+            cv.notify_all();
+        }
+        result = t_priority;
+    };
+    std::thread ta(run, 'a', std::cref(a), a_start, std::ref(out.a_priority));
+    std::thread tb(run, 'b', std::cref(b), b_start, std::ref(out.b_priority));
+    ta.join();
+    tb.join();
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("normal mode: interleaved CRI locks give each thread its own priority back (the 2026-10-07 title stall)") {
+    // A locks, B locks, A unlocks, B unlocks. The original keeps one depth and one saved priority for everyone, so B's
+    // outermost unlock gave B the priority A had saved and left A at 15, where 0x001437B0's "unlock while my priority is
+    // 15" loop then spun for good. Per-thread bookkeeping gives each its own back.
+    reset_threaded();
+    const Interleaving after =
+        interleave({&cri_lock_threaded, &cri_unlock_threaded}, {&cri_lock_threaded, &cri_unlock_threaded}, "abab", 0, 1);
+    CHECK(after.a_priority == 0);
+    CHECK(after.b_priority == 1);
+    CHECK(*dword_at(kCriLockDepth) == 0);
+    // The idle counter is resumed when the lock is first taken and suspended when nobody holds it, as the original does.
+    CHECK(g_calls == std::vector<std::string>{"resume 00005678", "suspend 00005678"});
+}
+
+TEST_CASE("normal mode: unlocking while the priority reads 15 releases only the calling thread's locks (0x001437B0)") {
+    reset_threaded();
+    int a_unlocks = 0;
+    static int* unlocks = nullptr;
+    unlocks = &a_unlocks;
+    // A locks twice and B once; then A runs 0x001437B0's loop: unlock while GetThreadPriority(current) == 15.
+    auto a_loop = [] {
+        while (threaded_get_priority(nullptr) == 15) {
+            cri_unlock_threaded();
+            ++*unlocks;
+        }
+    };
+    const Interleaving after = interleave({&cri_lock_threaded, &cri_lock_threaded, +a_loop},
+                                          {&cri_lock_threaded, &cri_unlock_threaded}, "aabab", 2, 1);
+    CHECK(a_unlocks == 2);   // its own two, then its priority is back
+    CHECK(after.a_priority == 2);
+    CHECK(after.b_priority == 1);
+    CHECK(*dword_at(kCriLockDepth) == 0);
+}
+
+TEST_CASE("normal mode: the replacement table has the two lock hooks only (the others are deterministic mode's)") {
+    const std::vector<GameReplacement>& table = normal_game_replacements();
+    REQUIRE(table.size() == 2);
+    CHECK(std::string(table[0].name) == "cri_lock");
+    CHECK(table[0].function == reinterpret_cast<const void*>(&cri_lock_threaded));
+    CHECK(std::string(table[1].name) == "cri_unlock");
+    CHECK(table[1].function == reinterpret_cast<const void*>(&cri_unlock_threaded));
 }
 
 TEST_CASE("the replacement table names exactly the four game_patches.csv rows, each with its own function") {
