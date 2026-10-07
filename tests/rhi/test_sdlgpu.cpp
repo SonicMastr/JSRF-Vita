@@ -40,13 +40,6 @@ const char* backend_label(BackendKind kind) {
     return kind == BackendKind::SdlGpu ? "SDL GPU" : "GLES2";
 }
 
-// Whether create_gles2_backend failed for want of a driver (no OpenGL ES 2.0 context, or an entry point or extension
-// it needs: gles2_backend.cpp), which skips the test, rather than in the backend's own programs, which fails it.
-bool gles2_unavailable(const std::string& err) {
-    return err.rfind("SDL_GL_CreateContext", 0) == 0 || err.find(" lacks ") != std::string::npos ||
-           err.find(" has no ") != std::string::npos;
-}
-
 // A hidden window and a GPU backend on it. `lines` collects what the backend logs (the probe lines) without their
 // dHash, which `dhashes` keeps (16 hex digits each).
 struct GpuFixture {
@@ -70,7 +63,7 @@ struct GpuFixture {
         backend = kind == BackendKind::SdlGpu ? rhi::create_sdlgpu_backend(window, options, err)
                                               : rhi::create_gles2_backend(window, options, err);
         if (backend) return;
-        if (kind == BackendKind::Gles2 && !gles2_unavailable(err)) {
+        if (kind == BackendKind::Gles2 && !rhi_test::gles2_unavailable(err)) {
             FAIL_CHECK("the GLES2 backend failed on a working driver: " << err);   // our programs, not the machine
         } else {
             const std::string why = std::string(backend_label(kind)) + " unavailable, skipping: " + err;
@@ -651,6 +644,148 @@ TEST_CASE_TEMPLATE("the GPU backends apply stencil masks and keep colour across 
     CHECK(logged("probe frame 3: 100.0% differs from clear 000000, 1 colours"));
     CHECK(std::count_if(lines.begin(), lines.end(),
                         [](const std::string& l) { return l.rfind("probe frame ", 0) == 0; }) == 3);   // not frame 4
+}
+
+// ---- Depth, culling and min/max blending: what the GLES2 backend converts (gles2_backend.cpp, gl_formats.h) ----
+namespace {
+
+// A full-height quad from clip x0 to x1 at D3D depth z / w, its corners given as (x w, y w, z, w): a w other than 1
+// checks that the depth GL stores is z / w (shaders/fixed.vert.glsl, to_gl_clip_space's 2z - w).
+void draw_depth_quad(rhi::FrameList& f, float x0, float x1, float z, float w, const float rgba[4],
+                     const rhi::PipelineState& pipeline, const rhi::Viewport& viewport) {
+    TestClipVertex v[4] = {};
+    const float xs[4] = {x0, x1, x0, x1};
+    const float ys[4] = {1.0f, 1.0f, -1.0f, -1.0f};
+    for (int i = 0; i < 4; ++i) {
+        v[i].position[0] = xs[i] * w;
+        v[i].position[1] = ys[i] * w;
+        v[i].position[2] = z;
+        v[i].position[3] = w;
+        for (int c = 0; c < 4; ++c) v[i].diffuse[c] = rgba[c];
+    }
+    rhi::DrawCall call;
+    call.pipeline = pipeline;
+    call.program = diffuse_only_program();
+    call.layout = clip_vertex_layout();
+    call.viewport = viewport;
+    call.vertices = f.append(v, sizeof v);
+    call.prim = rhi::Prim::TriangleStrip;
+    call.count = 4;
+    f.draw(call);
+}
+
+rhi::PipelineState depth_less_equal() {
+    rhi::PipelineState p;
+    p.depth_enable = true;
+    p.depth_func = rhi::CompareFunc::LessEqual;
+    p.depth_write = true;
+    return p;
+}
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("depth goes through the viewport's min_z and max_z, and the nearer of two quads shows", Api,
+                   SdlGpuApi, Gles2Api) {
+    TempDir dir("jsrf_depth_test");
+    rhi::GpuOptions options;
+    options.probe_frames = {1};
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(Api::kind, options);
+    if (!gpu.backend) return;
+
+    // Window depth = min_z + (z / w) (max_z - min_z) = 0.5 + 0.5 z / w with this viewport; depth is cleared to 0.75.
+    const rhi::Viewport viewport{0, 0, 640, 480, 0.5f, 1.0f};
+    const float red[4] = {1, 0, 0, 1}, green[4] = {0, 1, 0, 1}, blue[4] = {0, 0, 1, 1};
+    rhi::ClearOp clear = color_clear(0, 0, 0);
+    clear.z = 0.75f;
+    gpu.run(frame(1, clear, nothing, [&](rhi::FrameList& f) {
+        // Everywhere at z 0.6: depth 0.8 fails against the clear's 0.75. Were min_z and max_z ignored it would be 0.6
+        // and pass, showing red on the right.
+        draw_depth_quad(f, -1, 1, 0.6f, 1, red, depth_less_equal(), viewport);
+        // The left half at z / w = 0.8 / 2 = 0.4: depth 0.7 passes. With z / w taken as GL's clip-space depth (no
+        // 2z - w) it would be 0.85, and with 2z - 1 instead (w ignored) 0.825: both fail, leaving the left black.
+        draw_depth_quad(f, -1, 0, 0.8f, 2, green, depth_less_equal(), viewport);
+        // The left half again at z 0.46: depth 0.73 is behind the green quad's 0.7, so green stays.
+        draw_depth_quad(f, -1, 0, 0.46f, 1, blue, depth_less_equal(), viewport);
+    }));
+    const std::filesystem::path bmp = dir.path / "frame_1.bmp";
+    REQUIRE(std::filesystem::exists(bmp));
+    const Rgb left = bmp_pixel(bmp, 160, 240), right = bmp_pixel(bmp, 480, 240);
+    CHECK(left.r == 0);
+    CHECK(left.g == 255);
+    CHECK(left.b == 0);
+    CHECK(right.r == 0);
+    CHECK(right.g == 0);
+    CHECK(right.b == 0);
+}
+
+TEST_CASE_TEMPLATE("culling removes the faces D3D's winding rule names", Api, SdlGpuApi, Gles2Api) {
+    TempDir dir("jsrf_cull_test");
+    rhi::GpuOptions options;
+    options.probe_frames = {1, 2};
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(Api::kind, options);
+    if (!gpu.backend) return;
+
+    // The left triangle runs bottom-left, top, bottom-right: clockwise as D3D sees it on the screen. The right one has
+    // the same shape listed the other way round: counter-clockwise. Their centroids are pixels (160, 280) and (480, 280).
+    const std::vector<rhi_test::ColorVertex> clockwise = {
+        {{-0.9f, -0.5f, 0.5f, 1}, {1, 0, 0, 1}}, {{-0.5f, 0.5f, 0.5f, 1}, {1, 0, 0, 1}}, {{-0.1f, -0.5f, 0.5f, 1}, {1, 0, 0, 1}}};
+    const std::vector<rhi_test::ColorVertex> counter_clockwise = {
+        {{0.9f, -0.5f, 0.5f, 1}, {0, 1, 0, 1}}, {{0.5f, 0.5f, 0.5f, 1}, {0, 1, 0, 1}}, {{0.1f, -0.5f, 0.5f, 1}, {0, 1, 0, 1}}};
+    const auto both = [&](rhi::CullMode cull) {
+        return [&, cull](rhi::FrameList& f) {
+            for (const auto* triangle : {&clockwise, &counter_clockwise}) {
+                rhi::DrawCall d = rhi_test::color_draw(f, *triangle);
+                d.pipeline.cull = cull;
+                d.pipeline.front_face = rhi::FrontFace::Clockwise;   // D3D's default: clockwise faces the viewer
+                f.draw(d);
+            }
+        };
+    };
+    gpu.run(frame(1, color_clear(0, 0, 0), nothing, both(rhi::CullMode::Back)));    // keeps the clockwise one
+    gpu.run(frame(2, color_clear(0, 0, 0), nothing, both(rhi::CullMode::Front)));   // keeps the counter-clockwise one
+    const Rgb back_left = bmp_pixel(dir.path / "frame_1.bmp", 160, 280);
+    const Rgb back_right = bmp_pixel(dir.path / "frame_1.bmp", 480, 280);
+    CHECK(back_left.r == 255);
+    CHECK(back_right.g == 0);
+    const Rgb front_left = bmp_pixel(dir.path / "frame_2.bmp", 160, 280);
+    const Rgb front_right = bmp_pixel(dir.path / "frame_2.bmp", 480, 280);
+    CHECK(front_left.r == 0);
+    CHECK(front_right.g == 255);
+}
+
+TEST_CASE_TEMPLATE("Min and Max blending keep the smaller and the larger channel", Api, SdlGpuApi, Gles2Api) {
+    TempDir dir("jsrf_minmax_test");
+    rhi::GpuOptions options;
+    options.probe_frames = {1};
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(Api::kind, options);
+    if (!gpu.backend) return;
+
+    // The clear is (64, 128, 192) and the source (128, 96, 160), so each channel picks a different side. The blend
+    // factors are ignored by both equations (D3DBLENDOP_MIN/MAX, EXT_blend_minmax); One/One would add if they were not.
+    const float source[4] = {128 / 255.0f, 96 / 255.0f, 160 / 255.0f, 1.0f};
+    const auto blend = [](rhi::BlendOp op) {
+        rhi::PipelineState p = plain_pipeline();
+        p.blend_enable = true;
+        p.src = rhi::BlendFactor::One;
+        p.dst = rhi::BlendFactor::One;
+        p.blend_op = op;
+        return p;
+    };
+    gpu.run(frame(1, color_clear(64 / 255.0f, 128 / 255.0f, 192 / 255.0f), nothing, [&](rhi::FrameList& f) {
+        draw_quad(f, -1, 0, source, blend(rhi::BlendOp::Min));
+        draw_quad(f, 0, 1, source, blend(rhi::BlendOp::Max));
+    }));
+    const Rgb smaller = bmp_pixel(dir.path / "frame_1.bmp", 160, 240);
+    const Rgb larger = bmp_pixel(dir.path / "frame_1.bmp", 480, 240);
+    CHECK(smaller.r == 64);
+    CHECK(smaller.g == 96);
+    CHECK(smaller.b == 160);
+    CHECK(larger.r == 128);
+    CHECK(larger.g == 128);
+    CHECK(larger.b == 192);
 }
 
 // ---- The register-combiner path (spec M5-D1) against the CPU reference xshader::combiner (spec M5 §3) ----

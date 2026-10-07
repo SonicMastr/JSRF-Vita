@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "rhi_test_helpers.h"
 #include "smoke_scene.h"
 
 namespace {
@@ -89,9 +90,10 @@ TEST_CASE("drawn by the GLES2 backend, the smoke frame shows the target and the 
     options.probe_dir = dir.string();
     std::string err;
     std::unique_ptr<rhi::Backend> backend = rhi::create_gles2_backend(window, options, err);
-    if (!backend) {
-        // No OpenGL ES 2.0 driver: skip (test_sdlgpu.cpp's GLES2 tests fail when the backend itself is at fault).
-        const std::string why = "GLES2 unavailable, skipping: " + err;
+    if (!backend && !rhi_test::gles2_unavailable(err)) {
+        FAIL_CHECK("the GLES2 backend failed on a working driver: " << err);   // our programs, not the machine
+    } else if (!backend) {
+        const std::string why = "GLES2 unavailable, skipping: " + err;   // no OpenGL ES 2.0 driver here
         MESSAGE(why);
     } else {
         xplat_pad_state pad = no_buttons();
@@ -113,10 +115,18 @@ TEST_CASE("drawn by the GLES2 backend, the smoke frame shows the target and the 
                 released);
         CHECK(int(released[0]) == 64);   // dark grey: (64, 64, 64)
         CHECK(int(released[2]) == 64);
-        // The middle shows the target: the checker under the rainbow, never the dark blue clear (0, 0, 64).
-        uint8_t middle[3];
-        bmp_rgb(bmp, 320, 240, middle);
-        CHECK_FALSE((middle[0] == 0 && middle[1] == 0 && middle[2] == 64));
+        // The target, sampled back in the middle, shows the combiner's R0 = T0 * V0. Take the point of the spinning
+        // quad 0.6 of the way from its centre to its red corner (local (-0.42, 0.42)): its vertex weights are 0.6 red
+        // corner, 0.2 green, 0.2 blue, so V0 = (0.6, 0.2, 0.2) and its UV (0.2, 0.2) reads the checker's white texel;
+        // the pixel is (153, 51, 51). In frame 2 the quad has turned 0.06 rad, which puts that point at target clip
+        // (-0.4444, 0.3941), target pixel (35.6, 38.8) from the top left, and back-buffer pixel (192 + 2 x 35.6,
+        // 112 + 2 x 38.8) = (263, 190). A black combiner output, or the target's 0.1 grey clear, fails this.
+        uint8_t combined[3];
+        bmp_rgb(bmp, 263, 190, combined);
+        INFO("got ", int(combined[0]), ",", int(combined[1]), ",", int(combined[2]), ", want about 153,51,51");
+        CHECK(std::abs(int(combined[0]) - 153) <= 8);
+        CHECK(std::abs(int(combined[1]) - 51) <= 8);
+        CHECK(std::abs(int(combined[2]) - 51) <= 8);
     }
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
