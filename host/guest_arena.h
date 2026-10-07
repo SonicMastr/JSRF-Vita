@@ -51,6 +51,11 @@ struct GuestArenaReservation {
 // The arena in jsrf.exe's image block, or else any free 128 MB below 2 GB (spec M4b-D2's fallback, which keeps normal
 // play working).
 GuestArenaReservation reserve_guest_arena(const ImageBlock& block);
+// Makes the parts of the image block that neither the arena nor the kernel-state slot uses no-access: the head from the
+// block's start to 0x02000000 and the tail after 0x0A100000. As image memory they are committed and writable, so a
+// stray write there would otherwise go unnoticed where free address space would fault. Does nothing when the block
+// does not cover the arena and the slot.
+void protect_unused_image_block(const ImageBlock& block);
 
 struct KernelStateSlot {
     void* base = nullptr;   // null without the image block: there is no fallback address

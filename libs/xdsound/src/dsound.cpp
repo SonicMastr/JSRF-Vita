@@ -65,6 +65,16 @@ xkrnl::HostTable<DirectSound>& directsound_table() {
     return table;
 }
 
+}  // namespace
+
+namespace detail {
+void forget_directsound_objects() {
+    directsound_table().clear();
+}
+}  // namespace detail
+
+namespace {
+
 // A DirectSound object the game passed back: its record and its host state.
 struct CheckedDs {
     DirectSoundRecord* record = nullptr;

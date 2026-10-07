@@ -32,62 +32,62 @@
 ### Task 1: The low arena (M14-D1)
 
 - [x] Probe: `--check-layout` at 0x02000000 failed. The loader's stack, heap and NLS mappings occupy 0x01F10000-0x0395B000 at `main()`. Ruling: the arena and the kernel-state slot become `jsrf.exe`'s `.arena` image section (spec M14-D1, amended).
-- [ ] Test first:
+- [x] Test first:
   - `tests/host/test_guest_arena.cpp`: the constants (the arena at 0x02000000, 128 MB; the slot at 0x0A000000), `image_block_covers`, and the reservations with and without an image block;
   - `tests/xkrnl/test_arena.cpp`: `ArenaBacking::Committed` (fresh pages read as zero, decommitted pages are no-access).
-- [ ] `host/reserve.asm`: the `.arena` section (uninitialized, 0x09E70000 bytes; `/SECTION:.arena,ERW`).
-- [ ] `host/guest_arena.h/.cpp`: the image block and the refusal messages.
-- [ ] `xkrnl`: `GuestArenaRange::committed`, the arena's committed backing, and the state slot used in place.
-- [ ] `--check-layout`: the section covers the arena and the slot, and its size matches.
-- [ ] The arena probe and its `arena_fixed_base` test are removed (the image replaces the run-time reservation it checked).
-- [ ] Kernel: the low pool stays at the arena's start (32 MB), with 96 MB above it.
-- [ ] Docs: README (exit code 1's "no 512 MB below 2 GB"), AGENTS (the kernel rules' arena line), and the M4b spec's D2 amended to point at M14-D1.
-- [ ] Run the lockstep and recomp integration tests on release. Commit.
+- [x] `host/reserve.asm`: the `.arena` section (uninitialized, 0x09E70000 bytes; `/SECTION:.arena,ERW`).
+- [x] `host/guest_arena.h/.cpp`: the image block and the refusal messages.
+- [x] `xkrnl`: `GuestArenaRange::committed`, the arena's committed backing, and the state slot used in place.
+- [x] `--check-layout`: the section covers the arena and the slot, and its size matches.
+- [x] The arena probe and its `arena_fixed_base` test are removed (the image replaces the run-time reservation it checked).
+- [x] Kernel: the low pool stays at the arena's start (32 MB), with 96 MB above it.
+- [x] Docs: README (exit code 1's "no 512 MB below 2 GB"), AGENTS (the kernel rules' arena line), and the M4b spec's D2 amended to point at M14-D1.
+- [x] Run the lockstep and recomp integration tests on release. Commit.
 
 ### Task 2: Guest memory for the libraries and their tests
 
-- [ ] `xkrnl`, `xd3d8`, `xdsound` and `xapi` link `xmem`.
-- [ ] `tests/support/guest_block.h`: a fixture that reserves one region (16 MB of test scratch, then the test kernel's 96 MB arena), sets `xmem`'s base so the arena starts at guest 0x02000000, and puts the base back when it ends. It also offers `make<T>()` / `bytes(n)`: zeroed, aligned guest memory from the scratch, with the guest address of each.
-- [ ] `tests/xkrnl/kernel_fixture.h` builds its kernel on that arena.
-- [ ] Unit tests of the fixture on both presets: guest addresses round-trip through `xmem::host`/`xmem::guest`, and on x64 `xmem::guest` of a host stack address aborts (a death test is not available; check `guest_fits` instead).
-- [ ] Commit.
+- [x] `xkrnl`, `xd3d8`, `xdsound` and `xapi` link `xmem`.
+- [x] `tests/support/guest_block.h`: a fixture that reserves one region (16 MB of test scratch, then the test kernel's 96 MB arena), sets `xmem`'s base so the arena starts at guest 0x02000000, and puts the base back when it ends. It also offers `make<T>()` / `bytes(n)`: zeroed, aligned guest memory from the scratch, with the guest address of each.
+- [x] `tests/xkrnl/kernel_fixture.h` builds its kernel on that arena.
+- [x] Unit tests of the fixture on both presets: guest addresses round-trip through `xmem::host`/`xmem::guest`, and on x64 `xmem::guest` of a host stack address aborts (a death test is not available; check `guest_fits` instead).
+- [x] Commit.
 
 ### Task 3: `xkrnl`'s types and exports (M14-D2, D3)
 
-- [ ] `xbox_types.h`:
+- [x] `xbox_types.h`:
   - `HANDLE`, `PVOID`, `SIZE_T` and `ULONG_PTR` become 32-bit;
   - every pointer field becomes `GuestPtr<T>` or `GuestAddr`;
   - the routine types become `GuestAddr`;
   - the `static_assert`s hold unconditionally (remove `XKRNL_XBOX_LAYOUT`).
   `kpcr.h`'s `put32` writes guest addresses.
-- [ ] `functions.h`: every export's signature by M14-D3. `implementations.cpp`'s convention check is unchanged.
-- [ ] The arena hands out guest addresses: `GuestArena`'s maps are keyed by guest address, and its blocks convert with `xmem::host` at the edge.
-- [ ] Each family file converts at its edges (the inventory §2 and §3 list every site): `mm.cpp` (`in_guest_range` on guest addresses), `ob.cpp`, `ps_thread.cpp`, `thread_context.cpp`, `ke_dispatcher.cpp` (the HANDLE array is 4-byte), `ke_timer_dpc.cpp`, `rtl*.cpp`, `io_*.cpp`, `ex_*.cpp`, `hal.cpp`, `xc_sha1.cpp`, `av.cpp`, `xe_section.cpp`, `data_exports.cpp`.
-- [ ] Tests: `tests/xkrnl/*` put every guest structure in guest memory through the fixture (Task 2) and pass guest addresses. `test_types.cpp` checks the layouts on every host.
-- [ ] Both presets' unit tests, then the release integration tests. Commit per family where the tree stays green, or as one commit.
+- [x] `functions.h`: every export's signature by M14-D3. `implementations.cpp`'s convention check is unchanged.
+- [x] The arena hands out guest addresses: `GuestArena`'s maps are keyed by guest address, and its blocks convert with `xmem::host` at the edge.
+- [x] Each family file converts at its edges (the inventory §2 and §3 list every site): `mm.cpp` (`in_guest_range` on guest addresses), `ob.cpp`, `ps_thread.cpp`, `thread_context.cpp`, `ke_dispatcher.cpp` (the HANDLE array is 4-byte), `ke_timer_dpc.cpp`, `rtl*.cpp`, `io_*.cpp`, `ex_*.cpp`, `hal.cpp`, `xc_sha1.cpp`, `av.cpp`, `xe_section.cpp`, `data_exports.cpp`.
+- [x] Tests: `tests/xkrnl/*` put every guest structure in guest memory through the fixture (Task 2) and pass guest addresses. `test_types.cpp` checks the layouts on every host.
+- [x] Both presets' unit tests, then the release integration tests. Commit per family where the tree stays green, or as one commit.
 
 ### Task 4: Split host objects from guest records (M14-D4)
 
-- [ ] A thread's context: the KTHREAD and KPCR records and the TLS area stay in the pool at fixed Xbox sizes. `ThreadContext` (host state: the wait, the APC queue, the condition variable) moves to a host table keyed by the KTHREAD's guest address.
-- [ ] File and link objects: the object body in the pool is a fixed record (its OBJECT_HEADER and a 4-byte id). The host state (`std::string`, the stream) is in a host table keyed by the body's address.
-- [ ] Test: every pool allocation's size is the same constant on x86 and x64. A test records the pool's allocation sizes through a boot-like sequence: create a thread, open a file, create an event.
-- [ ] Commit.
+- [x] A thread's context: the KTHREAD and KPCR records and the TLS area stay in the pool at fixed Xbox sizes. `ThreadContext` (host state: the wait, the APC queue, the condition variable) moves to a host table keyed by the KTHREAD's guest address.
+- [x] File and link objects: the object body in the pool is a fixed record (its OBJECT_HEADER and a 4-byte id). The host state (`std::string`, the stream) is in a host table keyed by the body's address.
+- [x] Test: every pool allocation's size is the same constant on x86 and x64. A test records the pool's allocation sizes through a boot-like sequence: create a thread, open a file, create an event.
+- [x] Commit.
 
 ### Task 5: Host routines and the guest-call hook (M14-D5, D6)
 
-- [ ] `xkrnl::host_routine(HostRoutine fn) -> 0xFFFF0000 + n`, where `HostRoutine` is `uint32_t (*)(const uint32_t* args, uint32_t count)`. Every place the kernel calls a routine (the entry point, thread start and system routines, DPCs, APCs, I/O completions) goes through one `call_routine(GuestAddr fn, args, count)`: an id calls its host function, and anything else calls `call_guest`. Tests pass host routines through ids.
-- [ ] `call_guest(GuestAddr fn, const uint32_t* args, uint32_t count)` and `call_guest_regs`: a hook (`set_guest_caller`). The x86 build installs the stack switch at kernel creation. Elsewhere the default stops with a message until a host installs one (M14b).
-- [ ] Tests:
+- [x] `xkrnl::host_routine(HostRoutine fn) -> 0xFFFF0000 + n`, where `HostRoutine` is `uint32_t (*)(const uint32_t* args, uint32_t count)`. Every place the kernel calls a routine (the entry point, thread start and system routines, DPCs, APCs, I/O completions) goes through one `call_routine(GuestAddr fn, args, count)`: an id calls its host function, and anything else calls `call_guest`. Tests pass host routines through ids.
+- [x] `call_guest(GuestAddr fn, const uint32_t* args, uint32_t count)` and `call_guest_regs`: a hook (`set_guest_caller`). The x86 build installs the stack switch at kernel creation. Elsewhere the default stops with a message until a host installs one (M14b).
+- [x] Tests:
   - a host DPC fires through its id;
   - a guest DPC goes through the hook;
   - the hook sees the guest address and the arguments.
-- [ ] Commit.
+- [x] Commit.
 
 ### Task 6: Verify `xkrnl` at a base
 
-- [ ] `win-x64-debug`: `tests/xkrnl` builds and passes. Every structure sits in guest memory, and the base is above 4 GB.
-- [ ] `win-x86-debug` and `win-x86-release`: the whole unit suite, plus `integration`, `integration_lockstep` and `integration_recomp`.
-- [ ] Commit any fixes.
+- [x] `win-x64-debug`: `tests/xkrnl` builds and passes. Every structure sits in guest memory, and the base is above 4 GB.
+- [x] `win-x86-debug` and `win-x86-release`: the whole unit suite, plus `integration`, `integration_lockstep` and `integration_recomp`.
+- [x] Commit any fixes.
 
 ### Task 7: `xd3d8`, `xdsound`, `xapi` at a base (three parallel batches)
 

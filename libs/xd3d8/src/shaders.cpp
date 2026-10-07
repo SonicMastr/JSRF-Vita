@@ -12,8 +12,8 @@
 //    a record's microcode is 1 + count * 4 dwords.
 //
 // CreatePixelShader (0x00199B70): a 0xFC-byte block {refcount = 1, flag = 1, pointer to +0xC, 0x3C dwords (0xF0 bytes)
-// of the D3DPIXELSHADERDEF at +0xC}; *pHandle is the block address. xd3d8's record holds the same 0xF0 bytes, and a
-// vertex shader's a 16-byte record whose host state lives in a table (shaders.h; spec M14-D4).
+// of the D3DPIXELSHADERDEF at +0xC}; *pHandle is the block address. xd3d8's pixel shader record holds the same 0xF0
+// bytes. Its vertex shader record is 16 bytes, and the shader's host state lives in a table (shaders.h; spec M14-D4).
 //
 // SetPixelShader (0x00199BE0), for a non-zero handle: device+0x374 = def[0x24] | def[0x20], device+0x378 = def[0xEC] &
 // 0x100, device+0x37C = def[0xD8], ORs dirty 0x4000, then, if device flag 0x10 is clear, copies 0x39 dwords of the

@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <vector>
 
@@ -180,6 +182,12 @@ void start_mix_clock() {
     }
     g_timer = static_cast<xkrnl::KTIMER*>(pool_alloc(sizeof(xkrnl::KTIMER)));
     g_dpc = static_cast<xkrnl::KDPC*>(pool_alloc(sizeof(xkrnl::KDPC)));
+    if (!g_timer || !g_dpc) {
+        // The mix clock is part of every run (M6-D2), and the pool is guest memory the game sized: a full pool this
+        // early is a broken boot, not something to run without.
+        std::fprintf(stderr, "xdsound: no pool memory for the mix clock\n");
+        std::abort();
+    }
     xkrnl::KeInitializeTimerEx(xmem::GuestPtr<xkrnl::KTIMER>::from(g_timer), xkrnl::NotificationTimer);
     xkrnl::KeInitializeDpc(xmem::GuestPtr<xkrnl::KDPC>::from(g_dpc), xkrnl::host_routine(&on_tick), 0);
     g_clock_running = true;
@@ -216,6 +224,7 @@ void reset_mixing() {
     g_listener_pending = false;
     g_buffers.clear();
     buffer_table().clear();
+    forget_directsound_objects();
 }
 
 }  // namespace xdsound::detail

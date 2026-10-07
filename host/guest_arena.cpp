@@ -21,6 +21,17 @@ GuestArenaReservation reserve_guest_arena(const ImageBlock& block) {
     return r;
 }
 
+void protect_unused_image_block(const ImageBlock& block) {
+    const uintptr_t slot_end = kKernelStateSlotBase + kKernelStateSlotBytes;
+    if (!image_block_covers(block, kGuestArenaBase, slot_end)) return;
+    const uintptr_t start = uintptr_t(block.start);
+    const uintptr_t end = uintptr_t(block.end);
+    // The section starts on a page (the linker's section alignment) and its size is whole pages (reserve.asm).
+    if (kGuestArenaBase > start)
+        xplat_vm_protect(reinterpret_cast<void*>(start), kGuestArenaBase - start, XPLAT_VM_NOACCESS, nullptr);
+    if (end > slot_end) xplat_vm_protect(reinterpret_cast<void*>(slot_end), end - slot_end, XPLAT_VM_NOACCESS, nullptr);
+}
+
 KernelStateSlot reserve_kernel_state_slot(const ImageBlock& block) {
     KernelStateSlot s;
     if (image_block_covers(block, kKernelStateSlotBase, kKernelStateSlotBase + kKernelStateSlotBytes)) {

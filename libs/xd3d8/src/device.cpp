@@ -58,7 +58,8 @@ void destroy_device() {
         if (s) destroy_resource(reinterpret_cast<D3DResource*>(s));
     }
     if (g_device.token) xkrnl::ExFreePool(g_device.token);
-    // Reconstructed in place: VblankSource holds atomics and a KTIMER, so Device cannot be assigned.
+    // Reconstructed in place: VblankSource holds atomics (and pointers to its pool records), so Device cannot be
+    // assigned.
     g_device.~Device();
     new (&g_device) Device();
     g_created = false;

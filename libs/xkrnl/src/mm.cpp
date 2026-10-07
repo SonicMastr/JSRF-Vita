@@ -108,7 +108,7 @@ void report_arena_peak(KernelState& k) {
 NTSTATUS decommit_pages(KernelState& k, uintptr_t address, size_t size, PVOID& base_out, SIZE_T& size_out) {
     const std::optional<ArenaBlockInfo> block = k.arena.block_containing(reinterpret_cast<void*>(address));
     if (!block || block->kind != ArenaKind::Virtual) return STATUS_MEMORY_NOT_ALLOCATED;
-    const size_t page = xplat_vm_page_size();
+    const size_t page = kXboxPageBytes;
     const uintptr_t block_end = block->base + block->size;
     const uintptr_t start = round_down(address, page);
     const uintptr_t end = size == 0 ? block_end : round_up(address + size, page);
@@ -124,7 +124,7 @@ void* allocate_mm(size_t bytes, size_t alignment, int prot) {
     // The upper limit is checked before rounding: rounding a size near 4 GB up to a whole page wraps to 0 in 32 bits.
     if (bytes == 0 || bytes > kGuestAddressLimit) return nullptr;
     KernelState& k = state();
-    const size_t length = round_up(bytes, xplat_vm_page_size());
+    const size_t length = round_up(bytes, kXboxPageBytes);
     const std::optional<uintptr_t> p = k.arena.reserve(length, alignment, ArenaKind::Mm, prot);
     if (!p) return nullptr;
     if (!k.arena.commit(*p, length, prot, ArenaKind::Mm)) {
@@ -163,7 +163,7 @@ NTSTATUS allocate_virtual(PVOID& base_address, ULONG_PTR ZeroBits, SIZE_T& regio
         return STATUS_NOT_IMPLEMENTED;
     }
     if (region_size == 0 || type == 0 || (type & ~(MEM_RESERVE | MEM_COMMIT)) != 0) return STATUS_INVALID_PARAMETER;
-    const size_t page = xplat_vm_page_size();
+    const size_t page = kXboxPageBytes;
     if (!detail::in_guest_range(base_address, region_size)) return STATUS_INVALID_PARAMETER;
     uintptr_t base = base_address ? detail::host_address(base_address) : 0;
     size_t size = region_size;
@@ -172,16 +172,16 @@ NTSTATUS allocate_virtual(PVOID& base_address, ULONG_PTR ZeroBits, SIZE_T& regio
     detail::KernelState& k = detail::state();
     if ((type & MEM_RESERVE) != 0 || base == 0) {
         // NT rules: a reservation starts on an allocation-granularity boundary and covers whole pages.
-        const uintptr_t start = base ? detail::round_down(base, xplat_vm_granularity()) : 0;
+        const uintptr_t start = base ? detail::round_down(base, kXboxGranularity) : 0;
         const size_t length = base ? detail::round_up(base + size, page) - start : detail::round_up(size, page);
         uintptr_t reserved = start;
         if (base) {
             // Amendment A7: an explicit base must name free space in the arena.
             if (!k.arena.reserve_at(start, length, detail::ArenaKind::Virtual, prot)) return STATUS_CONFLICTING_ADDRESSES;
         } else {
-            // 64 KB alignment: the Xbox's allocation granularity (spec M4b-D2).
+            // 64 KB alignment: the Xbox's allocation granularity (spec M4b-D2), on every host (M14-D1).
             const std::optional<uintptr_t> found =
-                k.arena.reserve(length, xplat_vm_granularity(), detail::ArenaKind::Virtual, prot);
+                k.arena.reserve(length, kXboxGranularity, detail::ArenaKind::Virtual, prot);
             if (!found) return STATUS_NO_MEMORY;
             reserved = *found;
         }
@@ -270,7 +270,7 @@ NTSTATUS XBOXAPI NtProtectVirtualMemory(xmem::GuestPtr<PVOID> BaseAddress, xmem:
     const NTSTATUS protection = detail::nt_protection("NtProtectVirtualMemory", NewProtect, prot);
     if (protection != STATUS_SUCCESS) return protection;
     if (!detail::in_guest_range(*BaseAddress, *RegionSize)) return STATUS_INVALID_PARAMETER;
-    const size_t page = xplat_vm_page_size();
+    const size_t page = kXboxPageBytes;
     const uintptr_t address = detail::host_address(*BaseAddress);
     const uintptr_t start = detail::round_down(address, page);
     const size_t length = detail::round_up(address + *RegionSize, page) - start;
@@ -317,7 +317,7 @@ PVOID XBOXAPI MmAllocateContiguousMemoryEx(ULONG NumberOfBytes, ULONG_PTR /*Lowe
                                            ULONG ProtectionType) {
     // The address limits are physical-memory limits for the GPU; physical addresses are identity-mapped here
     // (MmGetPhysicalAddress), and only D3D, which the host replaces, cares about them.
-    if (Alignment > xplat_vm_granularity()) {
+    if (Alignment > kXboxGranularity) {
         detail::warn_once("MmAllocateContiguousMemoryEx", Alignment,
                           "alignment above the allocation granularity is not supported; returning NULL");
         return 0;
@@ -325,7 +325,7 @@ PVOID XBOXAPI MmAllocateContiguousMemoryEx(ULONG NumberOfBytes, ULONG_PTR /*Lowe
     int prot = 0;
     if (!detail::mm_protection("MmAllocateContiguousMemoryEx", ProtectionType, prot)) return 0;
     // Page alignment (spec M4b-D2), or the caller's if larger (amendment A7; at most 64 KB, checked above).
-    void* memory = detail::allocate_mm(NumberOfBytes, std::max<size_t>(Alignment, xplat_vm_page_size()), prot);
+    void* memory = detail::allocate_mm(NumberOfBytes, std::max<size_t>(Alignment, kXboxPageBytes), prot);
     return memory ? xmem::guest(memory) : 0;
 }
 
@@ -361,14 +361,14 @@ void XBOXAPI MmPersistContiguousMemory(PVOID, ULONG, BOOLEAN) {}
 PVOID XBOXAPI MmAllocateSystemMemory(ULONG NumberOfBytes, ULONG Protect) {
     int prot = 0;
     if (!detail::mm_protection("MmAllocateSystemMemory", Protect, prot)) return 0;
-    void* memory = detail::allocate_mm(NumberOfBytes, xplat_vm_page_size(), prot);
+    void* memory = detail::allocate_mm(NumberOfBytes, kXboxPageBytes, prot);
     return memory ? xmem::guest(memory) : 0;
 }
 
 ULONG XBOXAPI MmFreeSystemMemory(PVOID BaseAddress, ULONG /*NumberOfBytes*/) {
     size_t length = 0;
     if (!detail::state().arena.release(detail::host_address(BaseAddress), detail::ArenaKind::Mm, &length)) return 0;
-    return ULONG(length / xplat_vm_page_size());   // the number of pages freed
+    return ULONG(length / kXboxPageBytes);   // the number of pages freed
 }
 
 void XBOXAPI MmSetAddressProtect(PVOID BaseAddress, ULONG NumberOfBytes, ULONG NewProtect) {

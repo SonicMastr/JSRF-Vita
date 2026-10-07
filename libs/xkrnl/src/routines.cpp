@@ -1,6 +1,7 @@
 // Routines the kernel calls (spec M14-D5, D6): a guest routine's address, or a host routine's id.
 #include <xplat/xplat.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -27,7 +28,9 @@ HostRoutines& host_routines() {
     return routines;
 }
 
-GuestCaller g_guest_caller = nullptr;   // nullptr: detail::default_guest_caller
+// nullptr: detail::default_guest_caller. Atomic: a host sets it once before guest code runs, but a test may change it
+// while the kernel's DPC thread is calling routines.
+std::atomic<GuestCaller> g_guest_caller{nullptr};
 
 // Host contexts: slot id - 1 holds the object; a released slot holds nullptr and is used again.
 struct HostContexts {
@@ -89,7 +92,7 @@ void release_host_context(uint32_t id) {
 }
 
 void set_guest_caller(GuestCaller caller) {
-    g_guest_caller = caller;
+    g_guest_caller.store(caller);
 }
 
 uint32_t call_routine(xmem::GuestAddr fn, const uint32_t* args, uint32_t count) {
@@ -105,7 +108,8 @@ uint32_t call_routine(xmem::GuestAddr fn, const uint32_t* args, uint32_t count) 
         }
         return routine(args, count);
     }
-    return g_guest_caller ? g_guest_caller(fn, args, count) : detail::default_guest_caller(fn, args, count);
+    const GuestCaller caller = g_guest_caller.load();
+    return caller ? caller(fn, args, count) : detail::default_guest_caller(fn, args, count);
 }
 
 }  // namespace xkrnl

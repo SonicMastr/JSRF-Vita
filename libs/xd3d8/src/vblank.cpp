@@ -3,16 +3,25 @@
 #include <xkrnl/functions.h>
 #include <xkrnl/kernel.h>
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace xd3d8::detail {
 namespace {
 
 constexpr uint64_t kLinesPerField = 525;   // 480p: 525 lines per frame, one field per frame
 constexpr uint64_t kActiveLines = 480;
 
-// `T` from the kernel pool, zeroed: guest memory the kernel can link into its lists (spec M14-D5).
+// `T` from the kernel pool, zeroed: guest memory the kernel can link into its lists (spec M14-D5). The vblank source
+// cannot run without it, so a full pool stops the process (guest address 0 would be the base, not a null pointer).
 template <typename T>
 T* pool_new() {
-    return xmem::host<T>(xkrnl::ExAllocatePool(sizeof(T)));
+    const xkrnl::PVOID block = xkrnl::ExAllocatePool(sizeof(T));
+    if (!block) {
+        std::fprintf(stderr, "xd3d8: no pool memory for the vblank source\n");
+        std::abort();
+    }
+    return xmem::host<T>(block);
 }
 
 // A relative due time (negative 100 ns count) from now until `target`, at least 1 tick.

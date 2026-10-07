@@ -319,7 +319,8 @@ void* Kernel::data_export(uint32_t ordinal) {
 std::vector<MemoryRun> Kernel::committed_virtual_memory() const {
     std::vector<MemoryRun> runs;
     for (const detail::ArenaRun& r : state_->arena.committed_runs(detail::ArenaKind::Virtual))
-        runs.push_back({uint32_t(r.base), uint32_t(r.size)});   // the arena is below 2 GB
+        // The arena keeps host addresses (arena.h); the run is reported by its guest address (spec M14-D2).
+        runs.push_back({xmem::guest(reinterpret_cast<const void*>(r.base)), uint32_t(r.size)});
     return runs;
 }
 

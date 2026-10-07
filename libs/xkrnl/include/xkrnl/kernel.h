@@ -68,7 +68,8 @@ struct TlsTemplate {
     uint32_t zero_fill = 0;         // bytes of zeros that follow it
 };
 
-// A range of address space the host reserved for the guest arena (spec M4b-D2): reserved, not committed.
+// A range of address space the host gives the kernel for the guest arena (spec M4b-D2, M14-D1): a reservation, or
+// memory already committed (`committed`, jsrf.exe's .arena image section).
 struct GuestArenaRange {
     void* base = nullptr;   // null: the kernel reserves its own
     size_t size = 0;
@@ -88,7 +89,9 @@ struct MemoryRun {
 };
 
 // The host stack of one guest thread, as the guest addresses [low, high) it occupies, and the thread's id (the
-// ETHREAD.UniqueThread that PsCreateSystemThreadEx returns). Spec M4b-D12.
+// ETHREAD.UniqueThread that PsCreateSystemThreadEx returns). Spec M4b-D12. Hybrid host only: there guest and host
+// addresses are the same, and a guest thread's host stack is where the guest code's frames are; a native host's
+// guest stacks are its stack blocks (spec M14-D8).
 struct StackRange {
     uint32_t id = 0;
     uint32_t low = 0;
@@ -99,12 +102,14 @@ struct Config {
     std::string data_dir;       // host folder behind \Device\CdRom0 (the Xbox D: drive), UTF-8
     std::string userdata_dir;   // host folder holding the hard-disk partitions, UTF-8
     TlsTemplate tls;
-    // The guest arena's address range (spec M4b-D2, M14-D1), reserved but not committed: jsrf.exe reserves 128 MB at
-    // 0x02000000 first thing in main(). Left null, the kernel reserves its own 96 MB anywhere below 2 GB (tests).
+    // The guest arena's address range (spec M4b-D2, M14-D1): in jsrf.exe the 128 MB at 0x02000000 of its .arena image
+    // section, committed already; in the unit tests the guest block's reservation (tests/support/guest_block.h). Left
+    // null, the kernel reserves its own 96 MB anywhere below 2 GB.
     GuestArenaRange arena;
     // Deterministic mode (spec M4b-D12): the address range jsrf.exe keeps at 0x0A000000 for the KernelState object, so
-    // that the object's address, which host code leaves behind as stack residue, is the same on every run. Reserved,
-    // not committed, kKernelStateSlotBytes long; the kernel commits what it needs and decommits it again. Used only
+    // that the object's address, which host code leaves behind as stack residue, is the same on every run.
+    // kKernelStateSlotBytes long: a reservation the kernel commits as it needs and decommits again, or committed memory
+    // it uses in place (`committed`, jsrf.exe's .arena image section, spec M14-D1). Used only
     // when `deterministic` is set; with no slot given (unit tests) or in normal mode the object is on the host heap.
     // The host refuses to start a deterministic run without the slot (host/guest_arena.h).
     GuestArenaRange state_slot;
@@ -243,7 +248,9 @@ void* host_context_object(uint32_t id);   // nullptr for an unknown or released 
 void release_host_context(uint32_t id);
 // How guest code is called. 32-bit Windows builds call the XBE's code at its own address (call_guest below, on the
 // guest stack when the thread has a stack block); a native host installs a caller that runs the code's translation
-// (spec M14-D6). Other builds stop the process when guest code is called before a caller is installed.
+// (spec M14-D6). Other builds stop the process when guest code is called before a caller is installed. On the hybrid
+// host a guest code address is used as a host address without xmem: the XBE's code really is there (spec §6.1),
+// whereas guest data addresses always go through xmem.
 using GuestCaller = uint32_t (*)(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 void set_guest_caller(GuestCaller caller);   // nullptr restores the build's default
 // Calls the routine at `fn` (a host routine's id, or guest code) with `count` dword arguments; returns its EAX.

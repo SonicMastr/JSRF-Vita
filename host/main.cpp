@@ -24,6 +24,7 @@ int main(int argc, char** argv) {
     const host::ImageBlock image_block{jsrf_guest_block, jsrf_guest_block_end};
     const host::GuestArenaReservation arena = host::reserve_guest_arena(image_block);
     const host::KernelStateSlot state_slot = host::reserve_kernel_state_slot(image_block);
+    host::protect_unused_image_block(image_block);
 #if defined(JSRF_HAVE_RECOMP)
     game::recomp::generated::register_translation();
 #endif
