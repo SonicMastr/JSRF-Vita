@@ -104,7 +104,7 @@ TEST_CASE("CreateVertexShader decodes the program and reads the declaration") {
     D3dFixture f;
     create_jsrf_device();
     const DWORD handle = create_vs144_like_shader();
-    const detail::VertexShaderRecord* rec = detail::vertex_shader(handle);
+    const detail::VertexShaderState* rec = detail::vertex_shader(handle);
     REQUIRE(rec);
     CHECK(rec->decoded);
     CHECK(rec->program.code.size() == 12);
@@ -180,7 +180,7 @@ TEST_CASE("record_program_vertices gives every vertex of a long draw what run() 
     create_jsrf_device();
     set_full_viewport();
     const DWORD handle = create_vs144_like_shader();
-    const detail::VertexShaderRecord& shader = *detail::vertex_shader(handle);
+    const detail::VertexShaderState& shader = *detail::vertex_shader(handle);
     std::vector<Vertex> vertices(1000);
     for (size_t i = 0; i < vertices.size(); ++i) {
         const float t = float(i);

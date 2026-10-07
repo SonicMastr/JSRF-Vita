@@ -1,6 +1,8 @@
 // Shader handles and constants (spec M3a §4.3; notes §D, §2.2).
 #include <doctest/doctest.h>
 
+#include <xkrnl/functions.h>
+
 #include <cstring>
 
 #include "d3d_fixture.h"
@@ -28,7 +30,7 @@ TEST_CASE("CreateVertexShader returns a bit-0 handle whose record holds copies o
     REQUIRE(D3DDevice_CreateVertexShader(kDeclaration, kProgram, &handle, 0) == kS_OK);
     CHECK((handle & 1) == 1);
     CHECK(handle < 0x80000000u);
-    const detail::VertexShaderRecord* rec = detail::vertex_shader(handle);
+    const detail::VertexShaderState* rec = detail::vertex_shader(handle);
     REQUIRE(rec);
     CHECK(rec->declaration.size() == 3);   // up to and including D3DVSD_END
     CHECK(rec->microcode.size() == 9);     // header + 2 instructions of 4 dwords
@@ -39,6 +41,32 @@ TEST_CASE("CreateVertexShader returns a bit-0 handle whose record holds copies o
     CHECK(detail::device().state.vertex_shader == 0x1C4);
     CHECK(detail::vertex_shader(0x1C4) == nullptr);
     D3DDevice_DeleteVertexShader(handle);
+}
+
+TEST_CASE("shader records in the pool have Xbox sizes on every host (spec M14-D4)") {
+    D3dFixture f;
+    create_jsrf_device();
+    // A vertex shader's pool record is 16 bytes (a magic and the usage); its declaration, microcode and decoded program
+    // are host state, found again from the record's guest address. A pixel shader's record is the 0xF0-byte
+    // D3DPIXELSHADERDEF copy. Both are the same on x86 and x64: nothing in them is sized by a host type.
+    DWORD vs = 0;
+    REQUIRE(D3DDevice_CreateVertexShader(kDeclaration, kProgram, &vs, 7) == kS_OK);
+    CHECK(xkrnl::ExQueryPoolBlockSize(vs & ~1u) == 16);
+    const auto* record = xmem::host<detail::VertexShaderRecord>(vs & ~1u);
+    CHECK(record->Magic == detail::kVertexShaderMagic);
+    CHECK(record->Usage == 7);
+    const detail::VertexShaderState* state = detail::vertex_shader(vs);
+    REQUIRE(state);
+    CHECK(state->handle == vs);
+    CHECK(state->microcode.size() == 9);
+    uint8_t def[0xF0] = {};
+    DWORD ps = 0;
+    REQUIRE(D3DDevice_CreatePixelShader(def, &ps) == kS_OK);
+    CHECK(xkrnl::ExQueryPoolBlockSize(ps) == 0xF0);
+    D3DDevice_DeleteVertexShader(vs);
+    D3DDevice_DeletePixelShader(ps);
+    CHECK(xkrnl::ExQueryPoolBlockSize(vs & ~1u) == 0);   // the record went back to the pool
+    CHECK(xkrnl::ExQueryPoolBlockSize(ps) == 0);
 }
 
 TEST_CASE("a deleted vertex-shader handle is forgotten") {

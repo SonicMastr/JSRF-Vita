@@ -12,7 +12,8 @@
 //    a record's microcode is 1 + count * 4 dwords.
 //
 // CreatePixelShader (0x00199B70): a 0xFC-byte block {refcount = 1, flag = 1, pointer to +0xC, 0x3C dwords (0xF0 bytes)
-// of the D3DPIXELSHADERDEF at +0xC}; *pHandle is the block address. xd3d8 record holds the same 0xF0 bytes.
+// of the D3DPIXELSHADERDEF at +0xC}; *pHandle is the block address. xd3d8's record holds the same 0xF0 bytes, and a
+// vertex shader's a 16-byte record whose host state lives in a table (shaders.h; spec M14-D4).
 //
 // SetPixelShader (0x00199BE0), for a non-zero handle: device+0x374 = def[0x24] | def[0x20], device+0x378 = def[0xEC] &
 // 0x100, device+0x37C = def[0xD8], ORs dirty 0x4000, then, if device flag 0x10 is clear, copies 0x39 dwords of the
@@ -31,15 +32,16 @@
 #include "shaders.h"
 
 #include <xkrnl/functions.h>
+#include <xkrnl/host_table.h>
 #include <xkrnl/log.h>
 
 #include <xshader/combiner.h>
 #include <xshader/xshader.h>
 
 #include <cstring>
-#include <new>
 #include <set>
 #include <string>
+#include <type_traits>
 
 #include "device.h"
 #include "guest_ptr.h"
@@ -61,16 +63,27 @@ constexpr DWORD kVertexShaderTag = 1;                // bit 0 marks a shader han
 std::set<DWORD> g_vertex_handles;
 std::set<DWORD> g_pixel_handles;
 
+// The vertex shaders' host state, keyed by their records' guest addresses (spec M14-D4).
+xkrnl::HostTable<VertexShaderState> g_vertex_states;
+
+// A zeroed pool record of the fixed-size type T (nullptr when the pool is full).
 template <typename T>
-T* new_in_pool() {
+T* new_record() {
+    static_assert(std::is_trivially_copyable_v<T>, "a pool record holds fixed-width fields only (spec M14-D4)");
     void* p = detail::pool_alloc(sizeof(T));
-    return p ? new (p) T() : nullptr;
+    if (p) std::memset(p, 0, sizeof(T));
+    return static_cast<T*>(p);
 }
 
-template <typename T>
-void delete_in_pool(T* p) {
-    p->~T();
-    detail::pool_free(p);
+DWORD vertex_record_address(DWORD handle) {
+    return handle & ~kVertexShaderTag;
+}
+
+// Frees a vertex shader's record and drops its host state.
+void delete_vertex_shader(DWORD handle) {
+    const DWORD record = vertex_record_address(handle);
+    g_vertex_states.remove(record);
+    detail::pool_free(guest_ptr<VertexShaderRecord>(record));
 }
 
 // The XVS program length in dwords: the header, then its instructions of 4 dwords each. The instruction count is
@@ -139,13 +152,13 @@ void mirror_constant_into_render_state(const PixelShaderRecord& shader, DWORD re
 
 }  // namespace
 
-VertexShaderRecord* vertex_shader(DWORD handle) {
+VertexShaderState* vertex_shader(DWORD handle) {
     if ((handle & kVertexShaderTag) == 0) return nullptr;
     if (!g_vertex_handles.count(handle)) {
         xkrnl::warn_once("vertex_shader", handle, "a vertex-shader handle xd3d8 did not issue; treated as none");
         return nullptr;
     }
-    return guest_ptr<VertexShaderRecord>(handle & ~kVertexShaderTag);
+    return g_vertex_states.find(vertex_record_address(handle));
 }
 
 PixelShaderRecord* pixel_shader(DWORD handle) {
@@ -158,18 +171,25 @@ PixelShaderRecord* pixel_shader(DWORD handle) {
 }
 
 void forget_shaders() {
-    for (DWORD handle : g_vertex_handles) delete_in_pool(guest_ptr<VertexShaderRecord>(handle & ~kVertexShaderTag));
-    for (DWORD handle : g_pixel_handles) delete_in_pool(guest_ptr<PixelShaderRecord>(handle));
+    for (DWORD handle : g_vertex_handles) delete_vertex_shader(handle);
+    for (DWORD handle : g_pixel_handles) pool_free(guest_ptr<PixelShaderRecord>(handle));
     g_vertex_handles.clear();
     g_pixel_handles.clear();
+    g_vertex_states.clear();
 }
 
 }  // namespace detail
 
 HRESULT XBOXAPI D3DDevice_CreateVertexShader(const DWORD* pDeclaration, const DWORD* pFunction, DWORD* pHandle,
                                              DWORD Usage) {
-    auto* rec = detail::new_in_pool<detail::VertexShaderRecord>();
-    if (!rec) return kOutOfMemory;
+    auto* record = detail::new_record<detail::VertexShaderRecord>();
+    if (!record) return kOutOfMemory;
+    record->Magic = detail::kVertexShaderMagic;
+    record->Usage = Usage;
+    const DWORD address = detail::guest_address(record);
+    const DWORD handle = address | detail::kVertexShaderTag;   // bit 0: a shader, not an FVF code
+    detail::VertexShaderState* rec = &detail::g_vertex_states.add(address);
+    rec->handle = handle;
     if (pDeclaration) {
         rec->declaration.assign(pDeclaration, pDeclaration + detail::declaration_dwords(pDeclaration));
         DWORD bad_token = 0;
@@ -190,17 +210,15 @@ HRESULT XBOXAPI D3DDevice_CreateVertexShader(const DWORD* pDeclaration, const DW
             xkrnl::warn_once("D3DDevice_CreateVertexShader", rec->microcode[0], what.c_str());
         }
     }
-    rec->usage = Usage;
-    const DWORD handle = detail::guest_address(rec) | detail::kVertexShaderTag;   // bit 0: a shader, not an FVF code
     detail::g_vertex_handles.insert(handle);
     *pHandle = handle;
     return kS_OK;
 }
 
 void XBOXAPI D3DDevice_DeleteVertexShader(DWORD Handle) {
-    if (detail::VertexShaderRecord* rec = detail::vertex_shader(Handle)) {
+    if (detail::vertex_shader(Handle)) {
         detail::g_vertex_handles.erase(Handle);
-        detail::delete_in_pool(rec);
+        detail::delete_vertex_shader(Handle);
     }
 }
 
@@ -220,7 +238,7 @@ void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, const void* pConsta
 }
 
 HRESULT XBOXAPI D3DDevice_CreatePixelShader(const void* pPSDef, DWORD* pHandle) {
-    auto* rec = detail::new_in_pool<detail::PixelShaderRecord>();
+    auto* rec = detail::new_record<detail::PixelShaderRecord>();
     if (!rec) return kOutOfMemory;
     std::memcpy(rec->definition, pPSDef, sizeof rec->definition);
     // A register the combiners cannot honour is drawn as the reference reads it (spec M5 §2.2), and said once.
@@ -238,7 +256,7 @@ HRESULT XBOXAPI D3DDevice_CreatePixelShader(const void* pPSDef, DWORD* pHandle) 
 void XBOXAPI D3DDevice_DeletePixelShader(DWORD Handle) {
     if (detail::PixelShaderRecord* rec = detail::pixel_shader(Handle)) {
         detail::g_pixel_handles.erase(Handle);
-        detail::delete_in_pool(rec);
+        detail::pool_free(rec);
     }
 }
 
