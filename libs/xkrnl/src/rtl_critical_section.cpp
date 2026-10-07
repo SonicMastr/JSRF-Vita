@@ -46,37 +46,47 @@ void XBOXAPI RtlInitializeCriticalSection(xmem::GuestPtr<RTL_CRITICAL_SECTION> C
     CriticalSection->OwningThread = 0;
 }
 
+// The critical section's host memory. Like the original, Enter and Leave dereference the pointer without a check; a
+// GuestPtr's own -> would map guest address 0 to nullptr, a path GCC then warns the atomics write through.
+namespace {
+RTL_CRITICAL_SECTION& section(xmem::GuestPtr<RTL_CRITICAL_SECTION> p) {
+    return *xmem::host<RTL_CRITICAL_SECTION>(p.address());
+}
+}  // namespace
+
 void XBOXAPI RtlEnterCriticalSection(xmem::GuestPtr<RTL_CRITICAL_SECTION> CriticalSection) {
+    RTL_CRITICAL_SECTION& cs = section(CriticalSection);
     detail::ThreadContext& self = detail::current_thread();
     // The owner is the thread's KTHREAD body, by its guest address (the game can read it).
     HANDLE const me = xmem::guest(self.kthread);
-    if (atomic_increment(&CriticalSection->LockCount) == 0) {
+    if (atomic_increment(&cs.LockCount) == 0) {
         // It was -1: free. Take it.
-        CriticalSection->OwningThread = me;
-        CriticalSection->RecursionCount = 1;
+        cs.OwningThread = me;
+        cs.RecursionCount = 1;
         return;
     }
-    if (CriticalSection->OwningThread == me) {
-        ++CriticalSection->RecursionCount;   // nested Enter by the owner
+    if (cs.OwningThread == me) {
+        ++cs.RecursionCount;   // nested Enter by the owner
         return;
     }
     // Held by another thread: wait for the event its Leave sets, then take over.
-    DISPATCHER_HEADER* event = &CriticalSection->Synchronization;
+    DISPATCHER_HEADER* event = &cs.Synchronization;
     detail::state().dispatcher.wait(self, &event, 1, WaitAny, false, kKernelMode, nullptr);
-    CriticalSection->OwningThread = me;
-    CriticalSection->RecursionCount = 1;
+    cs.OwningThread = me;
+    cs.RecursionCount = 1;
 }
 
 void XBOXAPI RtlLeaveCriticalSection(xmem::GuestPtr<RTL_CRITICAL_SECTION> CriticalSection) {
-    if (--CriticalSection->RecursionCount > 0) {
-        atomic_decrement(&CriticalSection->LockCount);   // a nested Leave: still owned
+    RTL_CRITICAL_SECTION& cs = section(CriticalSection);
+    if (--cs.RecursionCount > 0) {
+        atomic_decrement(&cs.LockCount);   // a nested Leave: still owned
         return;
     }
-    CriticalSection->OwningThread = 0;
-    if (atomic_decrement(&CriticalSection->LockCount) >= 0) {
+    cs.OwningThread = 0;
+    if (atomic_decrement(&cs.LockCount) >= 0) {
         // Someone is waiting: wake exactly one (a synchronization event resets when it satisfies a wait).
         detail::KernelState& k = detail::state();
-        k.dispatcher.set_event(*reinterpret_cast<KEVENT*>(&CriticalSection->Synchronization));
+        k.dispatcher.set_event(*reinterpret_cast<KEVENT*>(&cs.Synchronization));
         if (k.token) k.token->preempt_point(detail::current_thread_or_null());   // amendment A6
     }
 }

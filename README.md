@@ -79,6 +79,22 @@ It builds the portable libraries (`xmem`, `game`, `xshader`, `xgraphics`) and th
 
 It skips a missing toolchain with a line saying so, and ends with `portable check: passed`. Build trees go under `~/.cache/jsrf-portable` (`JSRF_PORTABLE_BUILD` changes it). With `JSRF_RECOMP_DIR` set to a translation of the XBE that a Windows build wrote (its `build/<preset>/recomp` folder, seen from WSL as `/mnt/c/...`), every step also compiles that translation (spec M13 criterion 2); the Python `capstone` module is not needed in WSL for that.
 
+### jsrf-native: the game with no x86 code (Windows x64, Linux)
+
+`jsrf-native` (spec M14-D9) runs the translation of your XBE (spec M13) on a 64-bit host: no instruction of the original runs, the kernel and the libraries are reached through adapters, and every guest thread runs on its own `Cpu` and arena stack. It takes `jsrf.exe`'s command line minus the options that patch or run x86 code (`--check-layout`, `--replacements`, `--ab`, `--ab-every`, `--stack-scrub`, `--recompiled`: exit code 2 with a line naming them). A call of code with no translation, an unimplemented kernel function or a trapped XDK function stops it with a `TRAP ...` line and exit code `0x7A`.
+
+On Windows the `win-x64-debug` preset builds it when configured with the XBE: `build\win-x64-debug\host_native\jsrf-native.exe` (`build.ps1 -Preset win-x64-debug -Xbe <default.xbe>`). On Linux, GCC or Clang build it from the translation a Windows build wrote, so the Python `capstone` module is not needed there. In WSL, SDL is built without a display server or Wayland, so run with `--renderer null` and `--mute`:
+
+```bash
+cmake -S . -B ~/.cache/jsrf-linux -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_UNIX_CONSOLE_BUILD=ON -DJSRF_RECOMP_DIR=/mnt/c/<repo>/build/win-x64-debug/recomp
+```
+
+```bash
+cmake --build ~/.cache/jsrf-linux --target jsrf-native jsrf_tests
+```
+
+The unit tests (`~/.cache/jsrf-linux/tests/jsrf_tests`) pass with both compilers; tests that need a window skip with no video device. A deterministic run of `new_game.txt` reaches the garage, and its hash log is the hybrid host's `--recompiled all --replacements none` log frame for frame: 3,597 frames over 60 virtual seconds on Windows (MSVC, 18 s on the debug build) and on Linux (GCC and Clang, 37 s), checked by `integration_native` and with `--hash-compare` between them. The Vita build compiles `jsrf-native`'s core (`xkrnl`, `game` with the translation, the native runtime) for the Cortex-A9; the Vita executable comes with M15.
+
 ### The PS Vita build (WSL)
 
 The port to the PS Vita (spec M13 §3, M15) starts with its platform layer: `xplat` on SDL3's Vita port, and `rhi`'s OpenGL ES 2.0 backend on vitaGL. There is no game code on the Vita yet: the recompiled game (spec M13) needs the native runtime (M14) and the rest of the Vita platform (M15) before it can run there. What builds is a smoke app. `scripts/vita_build.sh` builds it from WSL (or any Linux):
@@ -87,7 +103,7 @@ The port to the PS Vita (spec M13 §3, M15) starts with its platform layer: `xpl
 bash scripts/vita_build.sh            # Release; pass Debug for a debug build
 ```
 
-It needs [VitaSDK](https://vitasdk.org) under `$VITASDK` (default `/usr/local/vitasdk`) with its static SDL3 and vitaGL (both come with VitaSDK's packages), CMake 3.28+, Ninja and Python 3. When `glslangValidator` is installed (`sudo apt install glslang-tools`) it first checks the GLES2 programs against GLSL ES 1.00, since the Vita compiles them only at run time: the installed vitaGL takes GLSL through its built-in GLSL-to-Cg translator and compiles the result with vitaShaRK, so the desktop and the Vita run the same program sources (`libs/rhi/src/gles2/shaders/`). It configures `build/vita` with `cmake/toolchains/vita.cmake` (VitaSDK's toolchain), builds `xmem`, `xplat`, `rhi`, `xshader`, `xgraphics` and the smoke app with warnings as errors, and packs `build/vita/jsrf_smoke.vpk` (title ID `JSRF00001`, with a generated placeholder LiveArea and no game art).
+It needs [VitaSDK](https://vitasdk.org) under `$VITASDK` (default `/usr/local/vitasdk`) with its static SDL3 and vitaGL (both come with VitaSDK's packages), CMake 3.28+, Ninja and Python 3. When `glslangValidator` is installed (`sudo apt install glslang-tools`) it first checks the GLES2 programs against GLSL ES 1.00, since the Vita compiles them only at run time: the installed vitaGL takes GLSL through its built-in GLSL-to-Cg translator and compiles the result with vitaShaRK, so the desktop and the Vita run the same program sources (`libs/rhi/src/gles2/shaders/`). It configures `build/vita` with `cmake/toolchains/vita.cmake` (VitaSDK's toolchain), builds `xmem`, `xplat`, `rhi`, `xshader`, `xgraphics`, `jsrf-native`'s core (`xkrnl`, `game` and the native runtime; with `-DJSRF_RECOMP_DIR` also the game's translation, about 3 minutes) and the smoke app with warnings as errors, and packs `build/vita/jsrf_smoke.vpk` (title ID `JSRF00001`, with a generated placeholder LiveArea and no game art).
 
 **The VPK has not run on a Vita or in Vita3K yet.** It compiles, links and packs warning-free, and its frames and tone are tested on the desktop, drawn by the same GLES2 renderer (`tests/rhi/test_smoke_scene.cpp`), but nothing below has been seen on a device. To try it, install the VPK with VitaShell. vitaGL compiles shaders on the device, which needs the runtime shader compiler `libshacccg.suprx` in `ur0:data/` or `ur0:data/external/` (the user extracts it from their own Vita, the usual vitaGL requirement; without it the log names the program that did not compile). The smoke app is meant to:
 

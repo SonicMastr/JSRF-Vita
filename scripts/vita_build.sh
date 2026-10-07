@@ -4,7 +4,8 @@
 #   bash scripts/vita_build.sh [Release|Debug]
 #
 # It configures build/vita with cmake/toolchains/vita.cmake, builds the platform libraries (xmem, xplat, rhi with the
-# GLES2 backend on vitaGL, xshader, xgraphics) and the smoke app, and packs build/vita/jsrf_smoke.vpk (title ID
+# GLES2 backend on vitaGL, xshader, xgraphics), jsrf-native's core (xkrnl, game, the native runtime) and the smoke app,
+# and packs build/vita/jsrf_smoke.vpk (title ID
 # JSRF00001). Needs VitaSDK (default /usr/local/vitasdk, or $VITASDK) with its static SDL3 and vitaGL, CMake 3.28,
 # Ninja and Python 3. The VPK holds no game data; never commit it (it is under build/).
 set -euo pipefail

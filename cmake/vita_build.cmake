@@ -1,9 +1,11 @@
-# The PS Vita build (spec M13 §3, M15), configured by cmake/toolchains/vita.cmake: the libraries the port runs on that
-# have nothing to do with guest memory, and the smoke app with its VPK. No game code yet: the recompiled game (spec
-# M13) joins once it exists.
+# The PS Vita build (spec M13 §3, M15), configured by cmake/toolchains/vita.cmake: the libraries the port runs on, the
+# native host's core, and the smoke app with its VPK.
 #   xmem, xshader, xgraphics   portable C++17, as in the portable check (cmake/portable.cmake)
 #   xplat                      SDL3's Vita port, plus src/vita/ (libs/xplat/CMakeLists.txt)
 #   rhi                        with the GLES2 backend on vitaGL (no SDL GPU backend)
+#   xkrnl, game, native_runtime   jsrf-native's core (spec M14 Task 13): the kernel, the decompiled game code (and its
+#                              translation, game_recomp, with -DJSRF_RECOMP_DIR) and the native host's runtime; the
+#                              libraries over guest memory and the executable come with M15
 #   apps/vita_smoke            jsrf_smoke.vpk, title ID JSRF00001
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
@@ -24,4 +26,7 @@ add_subdirectory(libs/xplat)
 add_subdirectory(libs/rhi)
 add_subdirectory(libs/xshader)
 add_subdirectory(libs/xgraphics)
+add_subdirectory(libs/xkrnl)
+add_subdirectory(game)
+add_subdirectory(host_native)   # native_runtime only: jsrf-native's Vita build comes with M15
 add_subdirectory(apps/vita_smoke)

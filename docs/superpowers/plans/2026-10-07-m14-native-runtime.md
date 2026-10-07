@@ -161,9 +161,9 @@ The main session merges the three batches, then runs every library's tests on bo
 
 ### Task 13: Linux (WSL)
 
-- [ ] `jsrf-native` builds with GCC and Clang (null renderer and audio), and runs `new_game.txt` deterministically for 60 s.
-- [ ] `portable_check.sh` builds `jsrf-native`'s core and compiles it for ARMv7.
-- [ ] Commit.
+- [x] `jsrf-native` builds with GCC and Clang (null renderer and audio), and runs `new_game.txt` deterministically for 60 s. (WSL, 2026-10-07: both compilers, warnings as errors, 1166/1166 unit tests; both runs match the hybrid host's log on all 3,597 frames.)
+- [x] `portable_check.sh` builds `jsrf-native`'s core and compiles it for ARMv7. (Ruling: the core needs `xkrnl`, which needs `xplat` and SDL, so it compiles in the Vita build, `scripts/vita_build.sh`, with the translation, rather than in the portable check, which stays the platform-free libraries.)
+- [x] Commit.
 
 ### Task 14: The cross-host compare (M14-D10)
 
