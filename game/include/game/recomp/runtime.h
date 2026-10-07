@@ -19,8 +19,9 @@ struct DispatchEntry {
 
 // The host's side of the calls that leave the translation. Null entries stop the run with the target's address.
 struct Hooks {
-    // The hybrid host (M13-D11): a real x86 call of whatever is at `target` now, with the registers of `c`.
-    void (*call_guest)(Cpu& c, uint32_t target) = nullptr;
+    // The hybrid host (M13-D11): a call of whatever is at `target` now, with the registers of `c`. `ret` is the
+    // original's return address (the address after its CALL), which the original pushed.
+    void (*call_guest)(Cpu& c, uint32_t target, uint32_t ret) = nullptr;
     // The same for a jump that leaves the function (a tail call): the return address on the stack is the caller's.
     void (*tail_guest)(Cpu& c, uint32_t target) = nullptr;
     // A native build (M14): a target that is not translated game code (a kernel import, a library replacement).
@@ -30,12 +31,15 @@ struct Hooks {
 };
 void set_hooks(const Hooks* hooks);
 
-// The translation's entry points, sorted by address. The generated code registers them once at start.
-void set_dispatch(const DispatchEntry* entries, size_t count);
+// The translation's entry points, sorted by address, and the SHA-1 (40 hex digits) of the XBE it was made from, which a
+// host checks against the XBE it loads. The generated code registers them once at start.
+void set_dispatch(const DispatchEntry* entries, size_t count, const char* xbe_sha1);
+const DispatchEntry* dispatch_entries(size_t* count);
+const char* translation_xbe_sha1();
 // The function translated at `address`, or null.
 Function find_function(uint32_t address);
 
-void call_guest(Cpu& c, uint32_t target);
+void call_guest(Cpu& c, uint32_t target, uint32_t ret);
 void tail_guest(Cpu& c, uint32_t target);
 void call_external(Cpu& c, uint32_t target);
 // An indirect call or jump in a native build: the dispatch table's function, else call_external.

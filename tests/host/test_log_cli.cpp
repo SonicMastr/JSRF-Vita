@@ -426,3 +426,24 @@ TEST_CASE("parse_cli reads --stack-scrub, which needs --deterministic (spec M11-
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--stack-scrub"}));
     CHECK(err == "--stack-scrub needs --deterministic");
 }
+
+TEST_CASE("parse_cli reads --recompiled, which needs --deterministic (spec M13-D11)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    const auto parse = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        return host::parse_cli(int(argv.size()), argv.data(), exe, err);
+    };
+    std::optional<host::Options> o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--recompiled", "all"});
+    REQUIRE(o);
+    CHECK(o->recompiled == "all");
+    o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--recompiled", "f_0003CA20,f_00039BE0"});
+    REQUIRE(o);
+    CHECK(o->recompiled == "f_0003CA20,f_00039BE0");
+    CHECK(parse({"jsrf", "--xbe", "d.xbe"})->recompiled.empty());
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--recompiled", "all"}));
+    CHECK(err == "--recompiled needs --deterministic");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--recompiled"}));
+    CHECK(err == "--recompiled needs a value");
+}

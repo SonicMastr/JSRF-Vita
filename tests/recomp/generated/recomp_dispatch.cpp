@@ -26,7 +26,7 @@ const DispatchEntry kDispatch[] = {
 
 // Makes the translation's entry points known to call_indirect (spec M13-D7). The host calls it once at start.
 void register_translation() {
-    set_dispatch(kDispatch, sizeof kDispatch / sizeof kDispatch[0]);
+    set_dispatch(kDispatch, sizeof kDispatch / sizeof kDispatch[0], "");
 }
 
 }  // namespace game::recomp::fixtures

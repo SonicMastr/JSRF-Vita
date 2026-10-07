@@ -400,6 +400,10 @@ bool stack_switch_supported() {
     return make_tls_slot();
 }
 
+uint32_t stack_switch_tls_offset() {
+    return stack_switch_supported() ? g_xkrnl_switch_tls_offset : 0;
+}
+
 const void* guest_entry_common_address() {
     return stack_switch_supported() ? reinterpret_cast<const void*>(&xkrnl_guest_entry_common) : nullptr;
 }

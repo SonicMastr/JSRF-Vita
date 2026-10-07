@@ -8,11 +8,22 @@
 extern "C" unsigned char jsrf_xbe_reservation[];
 extern "C" unsigned char jsrf_xbe_reservation_end[];
 
+#if defined(JSRF_HAVE_RECOMP)
+// The generated translation of the user's XBE (game_recomp, spec M13-D1): registers its entry points and the XBE's
+// SHA-1 with the runtime, for --recompiled.
+namespace game::recomp::generated {
+void register_translation();
+}
+#endif
+
 int main(int argc, char** argv) {
     // Spec M4b-D2: before anything else can map memory, so the fixed range is still free.
     const host::GuestArenaReservation arena = host::reserve_guest_arena();
     // Spec M4b-D12: the kernel-state slot, also before anything else can map memory.
     const host::KernelStateSlot state_slot = host::reserve_kernel_state_slot();
+#if defined(JSRF_HAVE_RECOMP)
+    game::recomp::generated::register_translation();
+#endif
     std::string err;
     const auto opts = host::parse_cli(argc, argv, host::exe_dir(), err);
     if (!opts) {

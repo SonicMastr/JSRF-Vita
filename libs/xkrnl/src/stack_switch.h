@@ -35,13 +35,9 @@ namespace xkrnl::detail {
 
 struct ThreadContext;
 
-// What guest_entry_common and call_guest read through the TLS slot. The offsets are used by assembly: keep them.
-struct StackSwitchState {
-    uint32_t host_sp = 0;     // +0: where the next guest->host entry puts its frame (below the host frames in use)
-    uint32_t guest_sp = 0;    // +4: where the next host->guest call starts (below the guest frames in use)
-    uint32_t host_low = 0;    // +8: the host stack, [host_low, host_high)
-    uint32_t host_high = 0;   // +12
-};
+// What guest_entry_common and call_guest read through the TLS slot (public: xkrnl::StackSwitchState, kernel.h). The
+// offsets are used by assembly: keep them.
+using xkrnl::StackSwitchState;
 static_assert(sizeof(StackSwitchState) == 16, "guest_entry_common uses fixed offsets");
 
 // One thread's stack block and what is needed to leave it again.
@@ -61,6 +57,8 @@ constexpr size_t kHostStackBytes = 0x80000;    // 512 KB: host code in debug bui
 constexpr size_t kGuestStackTopGap = 0x100;    // guest_entry_common copies a fixed number of dwords above ESP
 
 bool stack_switch_supported();
+// xkrnl::stack_switch_tls_offset (kernel.h).
+uint32_t stack_switch_tls_offset();
 
 // The routine every guest->host stub jumps to; nullptr when switching is not supported.
 const void* guest_entry_common_address();

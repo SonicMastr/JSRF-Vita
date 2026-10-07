@@ -36,9 +36,9 @@ void register_translation();
 #if defined(JSRF_RECOMP_HYBRID)
 // The hybrid host (spec M13-D11): every call goes to whatever is at the address now (the original, a decompiled row,
 // a library replacement, or another recompiled row), through a real x86 call.
-#define JSRF_RC_CALL(target, fn, ret) ::game::recomp::call_guest(c, target)
-#define JSRF_RC_CALL_EXTERNAL(target, ret) ::game::recomp::call_guest(c, target)
-#define JSRF_RC_CALL_INDIRECT(target, ret) ::game::recomp::call_guest(c, target)
+#define JSRF_RC_CALL(target, fn, ret) ::game::recomp::call_guest(c, target, ret)
+#define JSRF_RC_CALL_EXTERNAL(target, ret) ::game::recomp::call_guest(c, target, ret)
+#define JSRF_RC_CALL_INDIRECT(target, ret) ::game::recomp::call_guest(c, target, ret)
 #define JSRF_RC_TAIL(target, fn) ::game::recomp::tail_guest(c, target)
 #define JSRF_RC_TAIL_EXTERNAL(target) ::game::recomp::tail_guest(c, target)
 #define JSRF_RC_TAIL_INDIRECT(target) ::game::recomp::tail_guest(c, target)

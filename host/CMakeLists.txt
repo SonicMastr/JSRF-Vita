@@ -8,6 +8,11 @@ target_link_libraries(jsrf_host_core PUBLIC xkrnl xapi xd3d8 xdsound rhi jsrf_ha
 
 add_executable(jsrf main.cpp reserve.asm)
 target_link_libraries(jsrf PRIVATE jsrf_host_core)
+# The translation of the user's XBE (spec M13-D1), when the build has one: main() registers it, and --recompiled runs it.
+if(TARGET game_recomp)
+  target_link_libraries(jsrf PRIVATE game_recomp)
+  target_compile_definitions(jsrf PRIVATE JSRF_HAVE_RECOMP)
+endif()
 # Layout flags (spec §6.1): base the exe at 0x10000 with no relocation so the XBE range 0x11000+ is
 # reserved by the Windows loader; /SECTION:.text,ERW makes the reservation array writable+executable.
 target_link_options(jsrf PRIVATE
@@ -30,7 +35,7 @@ target_sources(jsrf_host_core PRIVATE runtime/host_runtime.cpp)
 target_sources(jsrf_host_core PRIVATE boot.cpp guest_arena.cpp)
 target_sources(jsrf_host_core PRIVATE loader/xbe_header.cpp)
 target_sources(jsrf_host_core PRIVATE patch/registry.cpp patch/policy.cpp patch/game_replacements.cpp
-  patch/ab_harness.cpp patch/register_keeper.cpp)
+  patch/ab_harness.cpp patch/register_keeper.cpp patch/recompiled.cpp)
 target_sources(jsrf_host_core PRIVATE runtime/guest_exit.cpp)
 target_sources(jsrf_host_core PRIVATE render_loop.cpp frame_stats.cpp)
 target_sources(jsrf_host_core PRIVATE lockstep/cri_glue.cpp lockstep/game_patches.cpp lockstep/watchdog.cpp)

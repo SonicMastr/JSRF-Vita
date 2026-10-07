@@ -12,6 +12,7 @@ Writes into <out> (never into the repository: the output is a translation of the
   recomp_manifest.txt      what was translated, what fell back to a dynamic x87 stack, what could not be translated
 Exits 1 when a function cannot be translated (they are listed), 2 on a usage error.
 """
+import hashlib
 import sys
 from pathlib import Path
 
@@ -42,9 +43,9 @@ void register_translation();
 #if defined(JSRF_RECOMP_HYBRID)
 // The hybrid host (spec M13-D11): every call goes to whatever is at the address now (the original, a decompiled row,
 // a library replacement, or another recompiled row), through a real x86 call.
-#define JSRF_RC_CALL(target, fn, ret) ::game::recomp::call_guest(c, target)
-#define JSRF_RC_CALL_EXTERNAL(target, ret) ::game::recomp::call_guest(c, target)
-#define JSRF_RC_CALL_INDIRECT(target, ret) ::game::recomp::call_guest(c, target)
+#define JSRF_RC_CALL(target, fn, ret) ::game::recomp::call_guest(c, target, ret)
+#define JSRF_RC_CALL_EXTERNAL(target, ret) ::game::recomp::call_guest(c, target, ret)
+#define JSRF_RC_CALL_INDIRECT(target, ret) ::game::recomp::call_guest(c, target, ret)
 #define JSRF_RC_TAIL(target, fn) ::game::recomp::tail_guest(c, target)
 #define JSRF_RC_TAIL_EXTERNAL(target) ::game::recomp::tail_guest(c, target)
 #define JSRF_RC_TAIL_INDIRECT(target) ::game::recomp::tail_guest(c, target)
@@ -82,7 +83,7 @@ const DispatchEntry kDispatch[] = {{
 
 // Makes the translation's entry points known to call_indirect (spec M13-D7). The host calls it once at start.
 void register_translation() {{
-    set_dispatch(kDispatch, sizeof kDispatch / sizeof kDispatch[0]);
+    set_dispatch(kDispatch, sizeof kDispatch / sizeof kDispatch[0], "{source}");
 }}
 
 }}  // namespace game::recomp::{space}
@@ -182,7 +183,7 @@ def program_dir(program):
     return program.symbols_dir
 
 
-def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space=XBE_NAMESPACE):
+def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space=XBE_NAMESPACE, source=""):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     names = sorted(bodies)
@@ -195,7 +196,7 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
         (out_dir / f"recomp_{i:02d}.cpp").write_text(SHARD.format(banner=banner, space=space, functions="\n".join(bucket)), encoding="utf-8",
                                                      newline="\n")
     entries = "\n".join(f"    {{0x{a:08X}u, f_{a:08X}}}," for a in names) or "    {0u, nullptr},"
-    (out_dir / "recomp_dispatch.cpp").write_text(DISPATCH.format(banner=banner, space=space, entries=entries), encoding="utf-8", newline="\n")
+    (out_dir / "recomp_dispatch.cpp").write_text(DISPATCH.format(banner=banner, space=space, entries=entries, source=source), encoding="utf-8", newline="\n")
     dynamic = sorted(a for a, f in translation.flows.items() if not f.x87_static and a in bodies)
     lines = [f"translated {len(bodies)} functions; {len(dynamic)} with a dynamic x87 stack; "
              f"{len(translation.failures)} not translated", ""]
@@ -259,7 +260,8 @@ def main(argv):
     if fixtures:
         write_outputs(out, t, bodies, shards, FIXTURE_BANNER, FIXTURE_NAMESPACE)
     else:
-        write_outputs(out, t, bodies, shards)
+        # The host refuses a translation of another XBE than the one it loads (spec M13-D11).
+        write_outputs(out, t, bodies, shards, source=hashlib.sha1(Path(xbe).read_bytes()).hexdigest())
     print(f"recomp: {len(bodies)} functions translated, {len(t.failures)} not, "
           f"{sum(1 for f in t.flows.values() if not f.x87_static)} with a dynamic x87 stack")
     if t.failures:

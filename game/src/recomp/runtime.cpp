@@ -14,6 +14,7 @@ namespace {
 const Hooks* g_hooks = nullptr;
 const DispatchEntry* g_dispatch = nullptr;
 size_t g_dispatch_count = 0;
+const char* g_xbe_sha1 = "";
 std::mutex g_atomic;
 
 }  // namespace
@@ -28,9 +29,19 @@ void set_hooks(const Hooks* hooks) {
     g_hooks = hooks;
 }
 
-void set_dispatch(const DispatchEntry* entries, size_t count) {
+void set_dispatch(const DispatchEntry* entries, size_t count, const char* xbe_sha1) {
     g_dispatch = entries;
     g_dispatch_count = count;
+    g_xbe_sha1 = xbe_sha1;
+}
+
+const DispatchEntry* dispatch_entries(size_t* count) {
+    *count = g_dispatch_count;
+    return g_dispatch;
+}
+
+const char* translation_xbe_sha1() {
+    return g_xbe_sha1;
 }
 
 Function find_function(uint32_t address) {
@@ -40,9 +51,9 @@ Function find_function(uint32_t address) {
     return it != end && it->address == address ? it->function : nullptr;
 }
 
-void call_guest(Cpu& c, uint32_t target) {
+void call_guest(Cpu& c, uint32_t target, uint32_t ret) {
     if (!g_hooks || !g_hooks->call_guest) stop(target, "a call to x86 code with no hybrid host");
-    g_hooks->call_guest(c, target);
+    g_hooks->call_guest(c, target, ret);
 }
 
 void tail_guest(Cpu& c, uint32_t target) {
