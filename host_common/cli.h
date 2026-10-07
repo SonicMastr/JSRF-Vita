@@ -39,6 +39,10 @@ struct Options {
     bool stack_scrub = false;             // --stack-scrub: zero the guest stack below every row's call (spec M11-D8)
     Renderer renderer = Renderer::SdlGpu; // --renderer <sdlgpu|gles2>
     std::string recompiled;               // --recompiled all|<f_XXXXXXXX>[,...]: run these translations (spec M13-D11)
+    // The options given that only the hybrid host has, because they patch or run the original x86 code (spec M14-D9):
+    // --check-layout, --replacements, --ab, --ab-every, --stack-scrub and --recompiled, each once, in the order first
+    // given. Both hosts parse and check every option the same way; jsrf-native refuses a command line naming any.
+    std::vector<std::string> hybrid_only_options;
 };
 
 extern const char* const kUsage;
