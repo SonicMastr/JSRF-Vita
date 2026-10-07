@@ -155,9 +155,9 @@ The main session merges the three batches, then runs every library's tests on bo
 
 ### Task 12: `jsrf-native` on x64 Windows (M14-D9)
 
-- [ ] `host_native/`: reserve the block, set the base, map the XBE's sections, create the kernel with the block's arena, install the adapters as `call_external` (a map from the thunk table's and the replacements' addresses), and run the entry point.
-- [ ] Run to the title in deterministic mode with `none.txt`: no stop, frames presented. Then run `new_game.txt` for 60 s.
-- [ ] Commit.
+- [x] `host_native/`: reserve the block, set the base, map the XBE's sections, create the kernel with the block's arena, install the adapters as `call_external` (a map from the thunk table's and the replacements' addresses), and run the entry point.
+- [x] Run to the title in deterministic mode with `none.txt`: no stop, frames presented. Then run `new_game.txt` for 60 s. (2026-10-07, x64 debug, `--renderer null`: both 60 virtual seconds, 3597 frames, exit 0; `new_game.txt` reaches the garage. A paced run with SDL GPU draws the logos, the title and the city at 59.94 fps. The first runs stopped at code Ghidra never disassembled, which the translator now finds: spec M14-D12.)
+- [x] Commit.
 
 ### Task 13: Linux (WSL)
 
