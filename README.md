@@ -79,6 +79,26 @@ It builds the portable libraries (`xmem`, `game`, `xshader`, `xgraphics`) and th
 
 It skips a missing toolchain with a line saying so, and ends with `portable check: passed`. Build trees go under `~/.cache/jsrf-portable` (`JSRF_PORTABLE_BUILD` changes it).
 
+### The PS Vita build (WSL)
+
+The port to the PS Vita (spec M13 §3, M15) starts with its platform layer: `xplat` on SDL3's Vita port, and `rhi`'s OpenGL ES 2.0 backend on vitaGL. There is no game code on the Vita yet (the recompiled game comes with spec M13); what runs is a smoke app. `scripts/vita_build.sh` builds it from WSL (or any Linux):
+
+```bash
+bash scripts/vita_build.sh            # Release; pass Debug for a debug build
+```
+
+It needs [VitaSDK](https://vitasdk.org) under `$VITASDK` (default `/usr/local/vitasdk`) with its static SDL3 and vitaGL (both come with VitaSDK's packages), CMake 3.28+, Ninja and Python 3. When `glslangValidator` is installed (`sudo apt install glslang-tools`) it first checks the GLES2 programs against GLSL ES 1.00, since the Vita compiles them only at run time. It configures `build/vita` with `cmake/toolchains/vita.cmake` (VitaSDK's toolchain), builds `xmem`, `xplat`, `rhi`, `xshader`, `xgraphics` and the smoke app with warnings as errors, and packs `build/vita/jsrf_smoke.vpk` (title ID `JSRF00001`, with a generated placeholder LiveArea and no game art).
+
+Install the VPK with VitaShell. vitaGL compiles shaders on the device, which needs the runtime shader compiler `libshacccg.suprx` in `ur0:data/` or `ur0:data/external/` (the user extracts it from their own Vita, the usual vitaGL requirement; without it the log names the program that did not compile). The smoke app:
+
+- draws a spinning, checker-textured quad through the register-combiner program into a 128×128 target texture, and shows that target in the middle of the 640×480 frame, which is scaled to the 960×544 screen with its 4:3 shape kept;
+- lights one square per Xbox pad button along the bottom (the D-pad, Start, Back, the thumbstick clicks, then A, B, X, Y, Black, White and the triggers), with the Vita's buttons mapped to them by SDL's Vita pad driver and xplat's pad map (spec M4a-D5), and moves a small white square with the left stick;
+- plays a 440 Hz tone;
+- writes what it did to `ux0:data/jsrf/smoke.log` (the GLES2 device, the audio device, each change of the buttons held, any renderer error);
+- quits when Start and Select are held together.
+
+On the Vita, `xplat` maps every path without a device (`ux0:`, `app0:`, ...) under `ux0:data/jsrf/`, where the game's files will live, and turns `\` into `/`. `jsrf_smoke.exe`, the same app for the desktop, is built by the Windows presets too (`build\<preset>\apps\vita_smoke\`).
+
 ## Running
 
 ```powershell
@@ -288,10 +308,11 @@ At the title, START opens the menu (New Game / Load Game / VS Mode) and START or
 | Path | Contents |
 |---|---|
 | `host/` | The Windows hybrid host: XBE loader, patching, traps, fake Xbox kernel structures, boot, the input sources (live, script, recording), and the lockstep machinery in `host/lockstep/` (CRI glue, token watchdog, per-frame hashes, hash log, `--poke` and `--dump-frame`) |
-| `libs/` | Platform-agnostic libraries: `xmem` (guest memory: the Xbox's 32-bit addresses through one base), `xplat` (platform layer over SDL3, including gamepad and keyboard input), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: the XPP input functions over an input source the host chooses, memory-unit stubs, and `QueryPerformanceCounter`, which reports host time in the Xbox's 733.33 MHz units), `rhi` (the render interface: frame lists with textures, clears and self-contained draw records, the frame queue, the null backend, the SDL GPU backend with its fixed HLSL programs, including the register-combiner path, the OpenGL ES 2.0 backend with the same programs in GLSL ES (the PS Vita's renderer, also run on the PC with `--renderer gles2`), and the frame probe), `xgraphics` (texture swizzling and pixel formats), `xshader` (NV2A shaders: the vertex-program decoder and CPU interpreter, and the register-combiner CPU reference), `xd3d8` (Xbox Direct3D 8 replacements: the device, default state, draw state, textures, the vertex path, Clear/Swap into rhi frames, the 59.94 Hz vblank source), `xdsound` (DirectSound: buffers, play cursors, the effects image, and the mixer: Xbox ADPCM and PCM decoding, resampling, volume, 3D, the 10 ms mix clock and the device and WAV outputs) |
+| `libs/` | Platform-agnostic libraries: `xmem` (guest memory: the Xbox's 32-bit addresses through one base), `xplat` (platform layer over SDL3, including gamepad and keyboard input, with per-OS files for Windows, POSIX and the PS Vita), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: the XPP input functions over an input source the host chooses, memory-unit stubs, and `QueryPerformanceCounter`, which reports host time in the Xbox's 733.33 MHz units), `rhi` (the render interface: frame lists with textures, clears and self-contained draw records, the frame queue, the null backend, the SDL GPU backend with its fixed HLSL programs, including the register-combiner path, the OpenGL ES 2.0 backend with the same programs in GLSL ES (the PS Vita's renderer, also run on the PC with `--renderer gles2`), and the frame probe), `xgraphics` (texture swizzling and pixel formats), `xshader` (NV2A shaders: the vertex-program decoder and CPU interpreter, and the register-combiner CPU reference), `xd3d8` (Xbox Direct3D 8 replacements: the device, default state, draw state, textures, the vertex path, Clear/Swap into rhi frames, the 59.94 Hz vblank source), `xdsound` (DirectSound: buffers, play cursors, the effects image, and the mixer: Xbox ADPCM and PCM decoding, resampling, volume, 3D, the 10 ms mix clock and the device and WAV outputs) |
 | `game/` | The decompiled game code: portable C++ in `game/src/` and `game/include/` (built for every target), and in `game/hybrid/` the x86-only table (`game::replacements()`, one row table per area in `game/hybrid/src/rows/`), convention bindings, A/B entries and footprints, and `game::orig` |
 | `tools/` | The Ghidra export script, the symbol validator, `lockstep_diff.py`, `bisect_replacements.py`, `decomp_progress.py` and `decomp_frontier.py` |
-| `cmake/`, `scripts/` | The portable-only build and its cross toolchains; `build.ps1` and `portable_check.sh` |
+| `apps/` | `vita_smoke`, the PS Vita smoke app (xplat and the GLES2 backend with no game code), which also builds for the desktop |
+| `cmake/`, `scripts/` | The portable-only build and its cross toolchains, the PS Vita build (`cmake/vita_build.cmake`, `cmake/toolchains/vita.cmake`); `build.ps1`, `portable_check.sh` and `vita_build.sh` |
 | `symbols/` | Committed symbol exports from Ghidra, plus hand-written overrides and notes |
 | `tests/` | Unit and integration tests |
 | `docs/superpowers/` | Specs, plans and notes |

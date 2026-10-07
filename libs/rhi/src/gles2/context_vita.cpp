@@ -36,7 +36,7 @@ std::unique_ptr<GlContext> create_context(xplat_window*, std::string& err) {
     // legacy_pool_size 0: the backend never uses vitaGL's immediate-mode emulation. No multisampling: the Xbox frame is
     // 640x480 without it.
     if (!vglInitExtended(0, kWidth, kHeight, kRamThreshold, SCE_GXM_MULTISAMPLE_NONE)) {
-        err = "vglInitExtended failed (is libshacccg.suprx installed?)";
+        err = "vglInitExtended failed";
         return nullptr;
     }
     vglWaitVblankStart(GL_TRUE);   // swap at the display's refresh, as on the desktop

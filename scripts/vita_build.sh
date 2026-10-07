@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# The PS Vita build (spec M13 §3, M15). Run it in WSL (or any Linux with VitaSDK) from the repository root:
+#
+#   bash scripts/vita_build.sh [Release|Debug]
+#
+# It configures build/vita with cmake/toolchains/vita.cmake, builds the platform libraries (xmem, xplat, rhi with the
+# GLES2 backend on vitaGL, xshader, xgraphics) and the smoke app, and packs build/vita/jsrf_smoke.vpk (title ID
+# JSRF00001). Needs VitaSDK (default /usr/local/vitasdk, or $VITASDK) with its static SDL3 and vitaGL, CMake 3.28,
+# Ninja and Python 3. The VPK holds no game data; never commit it (it is under build/).
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+config="${1:-Release}"
+export VITASDK="${VITASDK:-/usr/local/vitasdk}"
+export PATH="$VITASDK/bin:$PATH"
+out="$repo/build/vita"
+
+if [ ! -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
+    echo "vita build: no VitaSDK at $VITASDK (set VITASDK)" >&2
+    exit 1
+fi
+
+# The GLES2 programs against GLSL ES 1.00, when glslang is installed (apt install glslang-tools): each program as the
+# backend assembles it (libs/rhi/src/gles2/programs.cpp: "#version 100", common.glsl, ...), and each pair linked. The
+# Vita compiles them only at run time, so this is the build's only check of what it will be given.
+if command -v glslangValidator > /dev/null; then
+    shaders="$repo/libs/rhi/src/gles2/shaders"
+    glsl="$out/glsl_check"
+    mkdir -p "$glsl"
+    assemble() {
+        local name="$1"
+        shift
+        { echo "#version 100"; for part in "$@"; do cat "$shaders/$part"; done; } > "$glsl/$name"
+    }
+    assemble fixed.vert common.glsl fixed.vert.glsl
+    assemble stages.frag common.glsl alpha_test.glsl stages.frag.glsl
+    assemble combiners.frag common.glsl alpha_test.glsl combiners.frag.glsl
+    assemble present.vert present.vert.glsl
+    assemble present.frag present.frag.glsl
+    glslangValidator -l "$glsl/fixed.vert" "$glsl/stages.frag" > "$glsl/log.txt"
+    glslangValidator -l "$glsl/fixed.vert" "$glsl/combiners.frag" >> "$glsl/log.txt"
+    glslangValidator -l "$glsl/present.vert" "$glsl/present.frag" >> "$glsl/log.txt"
+    echo "vita build: the GLES2 programs are valid GLSL ES 1.00"
+else
+    echo "vita build: glslangValidator not found; the GLES2 programs are not checked (apt install glslang-tools)"
+fi
+
+cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$repo/cmake/toolchains/vita.cmake"
+cmake --build "$out"
+cp "$out/apps/vita_smoke/jsrf_smoke.vpk" "$out/jsrf_smoke.vpk"
+echo "vita build: $out/jsrf_smoke.vpk"

@@ -10,6 +10,13 @@ if(JSRF_PORTABLE_ONLY)
   return()
 endif()
 
+# The PS Vita build (spec M13 §3, M15; scripts/vita_build.sh): cmake/toolchains/vita.cmake sets JSRF_VITA, and
+# cmake/vita_build.cmake builds the platform libraries and the smoke app instead of the Windows host.
+if(JSRF_VITA)
+  include(cmake/vita_build.cmake)
+  return()
+endif()
+
 # MSVC only: the host depends on MSVC-specific features (inline __asm in host/patch/trap.cpp, MASM for
 # host/reserve.asm, and the link.exe flags that pin the XBE address range in host/CMakeLists.txt).
 if(NOT MSVC)
@@ -73,6 +80,7 @@ add_subdirectory(libs/xgraphics)
 add_subdirectory(libs/xd3d8)
 add_subdirectory(libs/xdsound)
 add_subdirectory(game)
+add_subdirectory(apps/vita_smoke)   # the Vita smoke app, which also runs on the desktop (spec M13 §3)
 if(JSRF_BUILD_HOST)
   add_subdirectory(host)
 endif()

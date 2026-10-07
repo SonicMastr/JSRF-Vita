@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The smoke app's LiveArea (spec M13 section 3, M15): a background and a start gate, both placeholder images that
+     make_placeholder_art.py writes at build time. The layout is VitaSDK's pretty_livearea sample's, without its items. -->
+<livearea style="psmobile" format-ver="01.00" content-rev="1">
+    <livearea-background>
+        <image>bg.png</image>
+    </livearea-background>
+    <gate>
+        <startup-image>startup.png</startup-image>
+    </gate>
+</livearea>
