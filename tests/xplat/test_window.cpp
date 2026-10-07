@@ -41,3 +41,23 @@ TEST_CASE("xplat_window_create refuses a non-positive size and says why") {
     CHECK(xplat_window_create("bad", 0, 48, 1) == nullptr);
     CHECK(std::strlen(xplat_last_error()) > 0);
 }
+
+TEST_CASE("xplat_window_create_ex makes a window for an OpenGL ES 2.0 context when asked") {
+    xplat_window* window = xplat_window_create_ex("jsrf gl test", 32, 32, XPLAT_WINDOW_HIDDEN | XPLAT_WINDOW_OPENGL_ES);
+    REQUIRE_MESSAGE(window, xplat_last_error());
+    auto* sdl = static_cast<SDL_Window*>(xplat_window_native(window));
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(sdl);
+    CHECK((flags & SDL_WINDOW_OPENGL) != 0);
+    CHECK((flags & SDL_WINDOW_HIDDEN) != 0);
+    int profile = 0, major = 0;
+    CHECK(SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &profile));
+    CHECK(SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &major));
+    CHECK(profile == SDL_GL_CONTEXT_PROFILE_ES);   // the Vita's API (rhi's GLES2 backend)
+    CHECK(major == 2);
+    xplat_window_destroy(window);
+
+    xplat_window* plain = xplat_window_create_ex("jsrf plain test", 32, 32, XPLAT_WINDOW_HIDDEN);
+    REQUIRE_MESSAGE(plain, xplat_last_error());
+    CHECK((SDL_GetWindowFlags(static_cast<SDL_Window*>(xplat_window_native(plain))) & SDL_WINDOW_OPENGL) == 0);
+    xplat_window_destroy(plain);
+}
