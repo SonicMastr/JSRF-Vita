@@ -188,7 +188,7 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(xmem::GuestPtr<HANDLE> ThreadHandle, ULO
                 CreateSuspended ? ", suspended" : "");
     k.exit.guest_thread_starting();
     t->stack_bytes = std::max(KernelStackSize, detail::kMinStack);
-    xplat_thread* host_thread = xplat_thread_create(&detail::guest_thread_main, t, t->stack_bytes, "xbox thread");
+    xplat_thread* host_thread = xplat_thread_create(&detail::guest_thread_main, t, detail::host_stack_bytes(*t), "xbox thread");
     if (!host_thread) {
         detail::log(LogLevel::Error, "thread %u could not be started (host thread creation failed)", id);
         k.exit.guest_thread_start_failed();

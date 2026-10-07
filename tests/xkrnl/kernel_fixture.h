@@ -30,7 +30,7 @@ struct KernelFixture {
     // guest_stack_blocks: Config::guest_stack_blocks, a native host's stack block for every guest thread (spec M14-D8).
     explicit KernelFixture(xkrnl::HostHooks hooks = {}, bool deterministic = false, uint32_t guest_code_end = 0,
                            test_support::GuestLayout layout = test_support::GuestLayout::Block,
-                           bool guest_stack_blocks = false)
+                           bool guest_stack_blocks = false, uint32_t host_thread_stack_bytes = 0)
         : block(layout) {
         root = std::filesystem::temp_directory_path() / ("xkrnl_test_" + std::to_string(std::random_device{}()));
         std::filesystem::create_directories(root / "data");
@@ -44,6 +44,7 @@ struct KernelFixture {
         config.guest_code_end = guest_code_end;
         config.arena = block.arena();
         config.guest_stack_blocks = guest_stack_blocks;
+        config.host_thread_stack_bytes = host_thread_stack_bytes;
         kernel = std::make_unique<xkrnl::Kernel>(std::move(config), hooks);
         kernel->make_current();
     }

@@ -258,7 +258,7 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
     }
     k.exit.guest_thread_starting();
     t->stack_bytes = std::max(stack_size, detail::kMinStack);
-    xplat_thread* host_thread = xplat_thread_create(&detail::entry_thread_main, t, t->stack_bytes, "xbe entry");
+    xplat_thread* host_thread = xplat_thread_create(&detail::entry_thread_main, t, detail::host_stack_bytes(*t), "xbe entry");
     if (!host_thread) {
         k.exit.guest_thread_start_failed();
         if (k.token) {

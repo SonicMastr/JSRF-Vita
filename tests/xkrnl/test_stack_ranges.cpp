@@ -104,3 +104,34 @@ TEST_CASE("Kernel::guest_stack_ranges lists a range per guest thread, with its i
     NtClose(thread_a);
     NtClose(thread_b);
 }
+
+namespace {
+std::atomic<uint32_t> g_stack_low{0};
+std::atomic<uint32_t> g_stack_high{0};
+void XBOXAPI note_stack_range(PVOID) {
+    uint32_t low = 0, high = 0;
+    if (xplat_thread_stack_range(&low, &high)) {
+        g_stack_low = low;
+        g_stack_high = high;
+    }
+}
+}  // namespace
+
+TEST_CASE("a native host's guest threads get at least its host stack size, whatever stack the guest asks for") {
+    // Spec M14-D8: on jsrf-native a guest thread's one host stack holds the translation's frames and all host code, so
+    // it gets Config::host_thread_stack_bytes (1 MB there) even when the guest asks for less; the guest stack's own
+    // size (its arena block) is unchanged.
+    KernelFixture f({}, false, 0, test_support::GuestLayout::Block, false, 0x100000);
+    g_stack_low = 0;
+    g_stack_high = 0;
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0x4000, 0, nullptr, test_support::routine<&note_stack_range>(), 0,
+                                   FALSE, FALSE, 0) == STATUS_SUCCESS);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, nullptr) == STATUS_SUCCESS);
+    CHECK(NtClose(thread) == STATUS_SUCCESS);
+    if (g_stack_high == 0) {
+        MESSAGE("this platform cannot report a thread's stack range (a 64-bit process); skipping the size check");
+        return;
+    }
+    CHECK(g_stack_high - g_stack_low >= 0x100000u);
+}

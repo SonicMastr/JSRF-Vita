@@ -332,6 +332,8 @@ int boot(const Options& o) {
     kernel_config.userdata_dir = utf8(o.userdata);
     kernel_config.arena = memory.arena();
     kernel_config.guest_stack_blocks = true;
+    // A guest thread's one host stack holds the translation's C++ frames and all host code (spec M14-D8).
+    kernel_config.host_thread_stack_bytes = 1u << 20;
     if (img.tls) {
         kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
         kernel_config.tls.zero_fill = img.tls->zero_fill;

@@ -128,6 +128,11 @@ struct Config {
     // deterministic mode, because translated code keeps its x86 stack in guest memory. guest_stack_start() is its
     // first ESP.
     bool guest_stack_blocks = false;
+    // The least host stack a guest thread's host thread gets, whatever guest stack it asks for (0: the guest stack's
+    // size, at least 256 KB). A native host sets 1 MB (spec M14-D8): its guest thread's one host stack holds the
+    // translation's frames and all host code, where the hybrid host's host code has its own 512 KB stack. The guest
+    // stack (the arena block) keeps the size the guest asked for, so the layout does not change.
+    uint32_t host_thread_stack_bytes = 0;
 };
 
 // Why the guest stopped (spec M2 §3.1).
