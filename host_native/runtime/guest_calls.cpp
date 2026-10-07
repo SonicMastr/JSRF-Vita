@@ -8,6 +8,7 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "kernel_imports.h"
 #include "overrides.h"
 
 namespace native {
@@ -99,7 +100,15 @@ void call_external(Cpu& c, uint32_t target) {
         const auto it = g_externals.find(target);
         if (it != g_externals.end()) entry = it->second;
     }
-    if (!entry) stop("translated code called an address with no translation and no host function:", target);
+    if (!entry) {
+        if (const xkrnl::KernelExport* e = kernel_import(target)) {
+            std::fprintf(stderr, "native: the game called kernel function %s (ordinal %u), which is not implemented\n",
+                         e->name, unsigned(e->ordinal));
+            std::fflush(stderr);
+            std::abort();
+        }
+        stop("translated code called an address with no translation and no host function:", target);
+    }
     run_adapter(c, entry);
 }
 
