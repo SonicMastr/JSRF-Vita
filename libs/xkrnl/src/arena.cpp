@@ -34,11 +34,19 @@ bool GuestArena::commit_pages_locked(const Block& block, uintptr_t block_base, u
     // and every page takes the new protection. Zeroing needs write access first, which only the fresh pages get: a
     // page in use keeps its old protection until the last step, so no other thread sees it writable or no-access
     // meanwhile.
-    for (uintptr_t page = first; page < end; page += page_) {
-        if (block.pages[(page - block_base) / page_] != kReservedPage) continue;
-        void* const fresh = reinterpret_cast<void*>(page);
-        if (!xplat_vm_protect(fresh, page_, XPLAT_VM_READ | XPLAT_VM_WRITE, nullptr)) return false;
-        std::memset(fresh, 0, page_);
+    // Each run of consecutive fresh pages takes one protection change, not one per page: a large commit (the heap
+    // grows in megabytes) stays a handful of system calls.
+    uintptr_t page = first;
+    while (page < end) {
+        if (block.pages[(page - block_base) / page_] != kReservedPage) {
+            page += page_;
+            continue;
+        }
+        const uintptr_t run = page;
+        while (page < end && block.pages[(page - block_base) / page_] == kReservedPage) page += page_;
+        void* const fresh = reinterpret_cast<void*>(run);
+        if (!xplat_vm_protect(fresh, page - run, XPLAT_VM_READ | XPLAT_VM_WRITE, nullptr)) return false;
+        std::memset(fresh, 0, page - run);
     }
     return xplat_vm_protect(at, end - first, prot, nullptr) != 0;
 }
