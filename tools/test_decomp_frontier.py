@@ -15,6 +15,7 @@ import decomp_frontier  # noqa: E402
 # G: a 5-byte thunk to H (replaced) -> portable; I calls G -> layer 1.
 # J: calls into the middle of B -> blocked.  K (discovered): a leaf -> layer 1.
 # L: tail-jumps to C (blocked) -> blocked, and so is M, which calls L.
+# B also takes C's address as an immediate (an exception frame's PUSH handler): that does not block (spec M12-D7).
 FUNCTIONS = """address,size,name,section,origin
 0x00011000,16,FUN_00011000,.text,game
 0x00011010,16,FUN_00011010,.text,game
@@ -35,6 +36,7 @@ DISCOVERED = """address,size,section,origin,evidence
 """
 CALLS = """site,caller,target,kind,detail
 0x00011002,0x00011000,0x00011010,call,entry
+0x00011012,0x00011010,0x00011020,imm,
 0x00011022,0x00011020,0x00011030,call,entry
 0x00011042,0x00011040,,vcall,0x10
 0x00011052,0x00011050,0x00011050,call,entry
@@ -82,6 +84,7 @@ class FrontierTest(unittest.TestCase):
         self.assertEqual(self.frontier.blockers(0x000110A0, portable), ["the game function 0x00011020"])
         self.assertEqual(self.frontier.blockers(0x00011000, portable), ["the game function 0x00011010"])
         self.assertEqual(self.frontier.blockers(0x00011050, portable), [])   # a self-call does not block
+        self.assertEqual(self.frontier.blockers(0x00011010, portable), [])   # nor C's address as an immediate
 
     def test_main_prints_the_window_and_the_blockers(self):
         out = io.StringIO()
