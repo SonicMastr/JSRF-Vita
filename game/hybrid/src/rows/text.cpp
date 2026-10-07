@@ -1,9 +1,9 @@
 // game::replacements()'s rows for one area (spec M12-D9):
 // the text printer, the checkpoints and the light (game/src/text/), and the folded setters next to them
-// (game/src/common/setters_text.cpp).
+// (game/src/common/dword_setters.cpp).
 #include "rows/rows.h"
 
-#include "common/setters_text.h"
+#include "common/dword_setters.h"
 #include "footprints.h"
 #include "footprints_support.h"
 #include "footprints_text.h"

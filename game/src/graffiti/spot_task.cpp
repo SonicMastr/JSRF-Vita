@@ -1,6 +1,6 @@
 // The spot task's tracking table (graffiti.h): 0x0003EBC0, a __thiscall method with no stack argument of the task
 // class with vtable 0x001CA558, called from that vtable's slot 3 (0x000402C0) when its argument is 0. The table holds up
-// to four entries keyed by the main loop's tracked id: an entry that is there gets its distance from the tracked
+// to four entries keyed by the task manager's tracked id: an entry that is there gets its distance from the tracked
 // object to the task's object; a new one gets the next entry, with a distance of 1000 and, per slot of the task's spot,
 // 1.0 when the slot holds no mark.
 #include <cstring>
@@ -26,16 +26,13 @@ TrackedEntry& entry_at(GuestAddr self, uint32_t index) {
     return *xmem::host<TrackedEntry>(self + 0x94 + index * uint32_t(sizeof(TrackedEntry)));
 }
 
-MainLoop& main_loop() {
-    return *xmem::host<MainLoop>(global<GuestAddr>(kMainLoopPointer));
-}
-
-// The not-found path, 0x0003EBFA-0x0003ED34: the main loop is read through its pointer again for each field.
+// The not-found path, 0x0003EBFA-0x0003ED34: the task manager is read through its pointer (0x0022FCE0) again for each
+// field.
 void add_entry(SpotTask* self) {
     const GuestAddr task = xmem::guest(self);
     entry_at(task, self->entry_count).in_use = 1;
-    entry_at(task, self->entry_count).id = main_loop().tracked_id;
-    entry_at(task, self->entry_count).value = main_loop().tracked_value;
+    entry_at(task, self->entry_count).id = game::task::manager().tracked_id;
+    entry_at(task, self->entry_count).value = game::task::manager().tracked_value;
     entry_at(task, self->entry_count).cleared = 0;
     std::memcpy(&entry_at(task, self->entry_count).distance, &kFarDistanceBits, 4);   // MOV of the bits
 
@@ -61,9 +58,9 @@ void track_current_object(SpotTask* self) {
     const GuestAddr task = xmem::guest(self);
     const uint32_t count = self->entry_count;
     if (count != 0) {
-        // The main loop and its tracked id are read once, before the search; the count bounds every step.
-        const MainLoop& loop = main_loop();
-        const uint32_t id = loop.tracked_id;
+        // The task manager and its tracked id are read once, before the search; the count bounds every step.
+        const game::task::TaskManager& manager = game::task::manager();
+        const uint32_t id = manager.tracked_id;
         for (uint32_t index = 0; index < self->entry_count; ++index) {
             if (entry_at(task, index).id != id) continue;
             // LEA ESI, [ECX+EAX+0x94]; TEST ESI, ESI; JE: the entry's address is 0 only for a task at the top of the
@@ -72,7 +69,7 @@ void track_current_object(SpotTask* self) {
                 unreachable("0x0003EBC0: a tracking entry at address 0");
             }
             const Vector3* object = xmem::host<Vector3>(self->object + 0x90);
-            const Vector3* tracked = xmem::host<Vector3>(loop.tracked_object + 0x44);
+            const Vector3* tracked = xmem::host<Vector3>(manager.tracked_object + 0x44);
             entry_at(task, index).distance = math::distance(tracked, object);   // 0x0014C530 (ECX, EDX); FSTP
             return;
         }

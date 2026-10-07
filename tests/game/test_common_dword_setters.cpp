@@ -1,10 +1,10 @@
-// The folded setters found next to the light (game/src/common/setters_text.cpp).
+// The folded setters found next to the light (game/src/common/dword_setters.cpp).
 #include <doctest/doctest.h>
 
 #include <cstdint>
 #include <cstring>
 
-#include "common/setters_text.h"
+#include "common/dword_setters.h"
 
 TEST_CASE("text: the folded setters write one dword at +0x44 or +0x48 and nothing else") {
     uint8_t object[0x50];

@@ -78,11 +78,17 @@ struct TaskManager {
     xmem::GuestPtr<Task> first_root;             // +0x87DC: the first task without a parent
     uint8_t unknown_0x87E0[8];                   // +0x87E0 is the game tick (spec M4b-D8)
     uint32_t task_count;                         // +0x87E8: tasks constructed and not yet destroyed
-    uint8_t unknown_0x87EC[0x8840 - 0x87EC];
+    xmem::GuestAddr tracked_object;              // +0x87EC: an object whose position is at +0x44 (0x0003EBC0 reads it)
+    uint32_t tracked_id;                         // +0x87F0: its id, the graffiti spot tasks' tracking key
+    uint32_t tracked_value;                      // +0x87F4
+    uint8_t unknown_0x87F8[0x8840 - 0x87F8];
 };
 static_assert(offsetof(TaskManager, tasks) == 0x98 && offsetof(TaskManager, values) == 0x7868 &&
                   offsetof(TaskManager, run_lists) == 0x7F9C,
               "the manager's tables and run lists (0x00012210)");
+static_assert(offsetof(TaskManager, tracked_object) == 0x87EC && offsetof(TaskManager, tracked_id) == 0x87F0 &&
+                  offsetof(TaskManager, tracked_value) == 0x87F4,
+              "the tracked object the graffiti spot task reads (0x0003EBC0)");
 static_assert(offsetof(TaskManager, first_root) == 0x87DC && offsetof(TaskManager, task_count) == 0x87E8,
               "the root list and the task count (0x00011000, 0x00012100)");
 static_assert(sizeof(TaskManager) == 0x8840, "the manager's allocation (spec M4b-D8's game_object)");

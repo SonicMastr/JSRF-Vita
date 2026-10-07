@@ -28,7 +28,6 @@ namespace game::graffiti {
 
 constexpr xmem::GuestAddr kRegistry = 0x002314B0;         // the one registry, built by the static initialiser 0x0018AD80
 constexpr xmem::GuestAddr kRegistryVtable = 0x001CA508;   // one slot: 0x0003EE70, the scalar deleting destructor
-constexpr xmem::GuestAddr kMainLoopPointer = 0x0022FCE0;  // the address of the main-loop object (spec M8-D2)
 
 constexpr uint32_t kBucketCount = 256;   // the bucket is the key's low byte (AND EAX, 0xFF in every lookup)
 constexpr uint32_t kNoMark = 7;          // a slot's 3-bit mark when nothing is sprayed on it
@@ -186,22 +185,11 @@ static_assert(offsetof(SpotDefinition, value_0x90) == 0x90 && offsetof(SpotDefin
                   sizeof(SpotDefinition) == 0xB8,
               "0x0003EE20's and 0x0003EE90's fields; 0x0003EE90 copies 0xB8 bytes of header");
 
-// The main-loop object at *(0x0022FCE0) (the task manager, survey §3.2 group 2), as far as 0x0003EBC0 reads it.
-struct MainLoop {
-    uint8_t unknown_0x0000[0x87EC];
-    xmem::GuestAddr tracked_object;   // +0x87EC an object whose position is at +0x44
-    uint32_t tracked_id;              // +0x87F0
-    uint32_t tracked_value;           // +0x87F4
-};
-static_assert(offsetof(MainLoop, tracked_object) == 0x87EC && offsetof(MainLoop, tracked_id) == 0x87F0 &&
-                  offsetof(MainLoop, tracked_value) == 0x87F4,
-              "0x0003EBC0's reads");
-
 // One entry of a spot task's tracking table, 0x3C bytes (IMUL ECX, ECX, 0x3C in 0x0003EBC0).
 struct TrackedEntry {
     uint32_t in_use;           // +0x00 1
-    uint32_t id;               // +0x04 the main loop's tracked_id when added: the table's key
-    uint32_t value;            // +0x08 the main loop's tracked_value when added
+    uint32_t id;               // +0x04 the task manager's tracked_id when added: the table's key
+    uint32_t value;            // +0x08 the task manager's tracked_value when added
     uint32_t cleared;          // +0x0C 0 when added
     float distance;            // +0x10 1000 when added; the distance from the tracked object to the spot task's object
     float slot_empty[10];      // +0x14 per slot of the spot: 1.0 when its mark is kNoMark, else 0.0

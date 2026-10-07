@@ -31,7 +31,7 @@ TEST_CASE("graffiti: relocating a definition adds its address to each nonzero pa
 
 namespace {
 
-// The spot task at kTask, its object at kObject (position at +0x90), the main loop's tracked object at kTracked
+// The spot task at kTask, its object at kObject (position at +0x90), the task manager's tracked object at kTracked
 // (position at +0x44), and spot 0 with key kKey in the registry.
 constexpr xmem::GuestAddr kTask = GraffitiFixture::kSpare;
 constexpr xmem::GuestAddr kObject = GraffitiFixture::kSpare + 0x400;
@@ -42,15 +42,15 @@ constexpr uint32_t kId = 0x00001234;
 struct TaskSetup {
     GraffitiFixture f;
     g::SpotTask& task;
-    g::MainLoop& main_loop;
+    game::task::TaskManager& manager;
 
     TaskSetup()
-        : task(f.at<g::SpotTask>(kTask)), main_loop(f.at<g::MainLoop>(GraffitiFixture::kMainLoop)) {
+        : task(f.at<g::SpotTask>(kTask)), manager(f.at<game::task::TaskManager>(GraffitiFixture::kManager)) {
         f.empty_registry();
-        f.at<uint32_t>(g::kMainLoopPointer) = GraffitiFixture::kMainLoop;
-        main_loop.tracked_object = kTracked;
-        main_loop.tracked_id = kId;
-        main_loop.tracked_value = 0xCAFE;
+        f.at<uint32_t>(game::task::kManagerPointer) = GraffitiFixture::kManager;
+        manager.tracked_object = kTracked;
+        manager.tracked_id = kId;
+        manager.tracked_value = 0xCAFE;
         f.at<game::Vector3>(kTracked + 0x44) = {4.0f, 1.0f, 3.0f};
         f.at<game::Vector3>(kObject + 0x90) = {1.0f, 1.0f, -1.0f};   // 3, 0, 4 away: 5
         task.object = kObject;

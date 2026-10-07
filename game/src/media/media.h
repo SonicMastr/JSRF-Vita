@@ -33,15 +33,17 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "common/constants.h"
+#include "draw/draw.h"
 #include "vector3.h"
 
 namespace game::media {
 
 // --- Globals ---
 constexpr xmem::GuestAddr kTalkTable = 0x001EEB68;    // TalkEntry[], ended by an id of -1
-constexpr xmem::GuestAddr kLanguage = 0x001FC724;     // an object whose first dword is the language (0 to 5): the
-                                                      // title and logo file names are indexed by it (0x001EFC44,
-                                                      // 0x001EFC5C), and 0x00038890 passes it to 0x00038530
+// The language object (common::kLanguage): the title and logo file names are indexed by its first dword (0x001EFC44,
+// 0x001EFC5C), and 0x00038890 passes it to 0x00038530.
+using common::kLanguage;
 constexpr xmem::GuestAddr kZoneList = 0x001EFC74;     // the zone list (ZoneList)
 constexpr xmem::GuestAddr kZoneListVtable = 0x001CA168;   // its vtable: one slot, the deleting destructor 0x00039B30
 
@@ -212,12 +214,9 @@ void relocate_parts(PartTableHeader* header);
 
 // --- The zone list (zones.cpp, volume.cpp) ---
 
-// Six planes, each a point on it and its normal; a point is inside when it is on no plane's outer side.
-struct Volume {
-    Vector3 plane_points[6];    // +0x00
-    Vector3 plane_normals[6];   // +0x48
-};
-static_assert(sizeof(Volume) == 0x90);
+// Six planes, each a point on it and its normal (draw::Volume: the six points, then the six normals at +0x48); a point is
+// inside when it is on no plane's outer side.
+using draw::Volume;
 
 // What a zone hands to the probes inside it: copied as bits, never computed with.
 struct ZoneSettings {

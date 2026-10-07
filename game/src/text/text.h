@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "common/constants.h"
 #include "draw/draw.h"
 #include "task/task.h"
 #include "vector3.h"
@@ -87,15 +88,15 @@ constexpr xmem::GuestAddr kFirstKana = 0x001F8B7C;      // u16: the first half-w
 constexpr xmem::GuestAddr kFirstKanaIndex = 0x001F8B98; // dword: its index in the table
 
 // Constants in .rdata that the functions read, as the original does.
-constexpr xmem::GuestAddr kZero = 0x001C43D0;          // 0.0f
-constexpr xmem::GuestAddr kOne = 0x001C4578;           // 1.0f
+using common::kOne;    // 1.0f
+using common::kZero;   // 0.0f
 constexpr xmem::GuestAddr kNarrow = 0x001CA480;        // 0.76f: font 1's glyphs are drawn at 76%
 constexpr xmem::GuestAddr kSingleByteGap = 0x001CA484; // 4.0f: what 0x0003D680 takes off after a single-byte glyph
 constexpr xmem::GuestAddr kDoubleByteGap = 0x001CA48C; // 2.0f: and after a double-byte one
 constexpr xmem::GuestAddr kSpaceWidth = 0x001CA488;    // 0.532f: a space is font 1's cell width by this (0x0003D0D5)
-// The game's language (a dword), which 0x0003CE10 reads through 0x00043700 (common::read_dword_at_0): its digits are
-// drawn from font 0 (full-width) when it is 0, from font 1 otherwise.
-constexpr xmem::GuestAddr kLanguage = 0x001FC724;
+// The game's language (common::kLanguage), which 0x0003CE10 reads through 0x00043700 (common::read_dword_at_0): its
+// digits are drawn from font 0 (full-width) when it is 0, from font 1 otherwise.
+using common::kLanguage;
 
 // --- The text printer ---
 

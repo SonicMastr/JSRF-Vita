@@ -6,7 +6,7 @@
 // from the floats it loads and stored to the float pen. The returned values are the original's EAX (text.h).
 #include <cstring>
 
-#include "common/event_folded.h"
+#include "common/read_dword_at_0.h"
 #include "crt/atol.h"
 #include "digits/digits.h"
 #include "game/global.h"

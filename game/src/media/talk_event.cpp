@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstring>
 
-#include "common/event_folded.h"
+#include "common/read_dword_at_0.h"
 #include "crt/malloc.h"
 #include "game/global.h"
 #include "media/media.h"

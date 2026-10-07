@@ -1,7 +1,7 @@
 // The zone list at 0x001EFC74 (vtable 0x001CA168): add_zone 0x00039920, remove_zone 0x000399C0, add_probe 0x00039A10,
 // update_probes 0x00039A80 and the deleting destructor 0x00039B30. Its two lists keep, for each node, the address of
 // the link that points at it, and for the list, the address of the last link, so appending and unlinking need no walk.
-// The probes' unlink is the folded 0x00039A40 (game/src/common/event_folded.cpp).
+// The probes' unlink is the folded 0x00039A40 (game/src/common/list_at_0c.cpp).
 #include <cstddef>
 
 #include "crt/malloc.h"

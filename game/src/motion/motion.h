@@ -7,10 +7,12 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "common/constants.h"
+
 namespace game::motion {
 
-constexpr uint32_t kZero = 0x001C43D0;   // the float 0.0 the original compares with
-constexpr uint32_t kOne = 0x001C4578;    // the float 1.0 the clamp subtracts from the frame count
+using common::kOne;    // the float 1.0 the clamp subtracts from the frame count
+using common::kZero;   // the float 0.0 the original compares with
 
 struct AnimationHeader {
     uint8_t unknown_0x00[2];

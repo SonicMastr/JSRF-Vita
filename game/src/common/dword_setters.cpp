@@ -1,5 +1,5 @@
-// Folded setters (game/src/common/setters_text.h): MOV EAX,[ESP+4]; MOV [ECX+offset],EAX; RET 4.
-#include "common/setters_text.h"
+// Folded setters (game/src/common/dword_setters.h): MOV EAX,[ESP+4]; MOV [ECX+offset],EAX; RET 4.
+#include "common/dword_setters.h"
 
 #include <cstring>
 

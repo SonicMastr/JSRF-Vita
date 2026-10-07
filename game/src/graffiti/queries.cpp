@@ -9,10 +9,9 @@
 namespace game::graffiti {
 namespace {
 
-// 0x0004A6F0 takes a media::Volume; a spot's volumes have draw::Volume's layout (six points, then six normals), the
-// same 0x90 bytes, so the guest address is passed on as it is.
+// 0x0004A6F0 on the volume at `volume`, a spot's six planes (draw::Volume).
 bool holds(xmem::GuestAddr volume, const PositionQuery& query) {
-    return media::point_in_volume(&query.position, &global<media::Volume>(volume)) != 0;
+    return media::point_in_volume(&query.position, &global<draw::Volume>(volume)) != 0;
 }
 
 }  // namespace

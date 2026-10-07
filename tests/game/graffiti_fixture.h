@@ -1,7 +1,7 @@
 #pragma once
-// Guest memory for the graffiti tests (game/src/graffiti/): the globals from 0x0022F000 (the main-loop pointer
+// Guest memory for the graffiti tests (game/src/graffiti/): the globals from 0x0022F000 (the task manager's pointer
 // 0x0022FCE0, the registry 0x002314B0, the math result dword 0x00264BB4), then room for the test's spots, spot tasks
-// and main-loop object from 0x00300000. empty_registry() and add_spot() build the registry by hand, as 0x0003E690 and
+// and task manager from 0x00300000. empty_registry() and add_spot() build the registry by hand, as 0x0003E690 and
 // 0x0003EE90 leave it, so the lookup and count tests do not depend on the code under test.
 #include <cstdint>
 
@@ -13,7 +13,7 @@ namespace test_support {
 
 class GraffitiFixture : public GuestMemory {
   public:
-    static constexpr xmem::GuestAddr kMainLoop = 0x00300000;   // 0x87F8 bytes
+    static constexpr xmem::GuestAddr kManager = 0x00300000;    // a task::TaskManager, 0x8840 bytes
     static constexpr xmem::GuestAddr kSpots = 0x00310000;      // spot i at kSpots + i * kSpotStride
     static constexpr xmem::GuestAddr kSpotStride = 0x200;
     static constexpr xmem::GuestAddr kSpare = 0x00318000;      // the tests' other objects

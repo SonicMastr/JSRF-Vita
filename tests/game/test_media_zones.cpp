@@ -1,12 +1,13 @@
 // The zone list at 0x001EFC74 (game/src/media/zones.cpp) and the point-in-volume test 0x0004A6F0 (volume.cpp), and the
-// folded functions 0x00043700 and 0x00039A40 (game/src/common/event_folded.cpp).
+// folded functions 0x00043700 and 0x00039A40 (game/src/common/read_dword_at_0.cpp, list_at_0c.cpp).
 #include <doctest/doctest.h>
 
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 
-#include "common/event_folded.h"
+#include "common/list_at_0c.h"
+#include "common/read_dword_at_0.h"
 #include "crt/malloc.h"
 #include "media/media.h"
 #include "media_fixture.h"
@@ -21,18 +22,18 @@ namespace {
 // (plane point - point) . normal >= 0.
 ld::Volume box(Vector3 lo, Vector3 hi) {
     ld::Volume v{};
-    v.plane_points[0] = {lo.x, 0, 0};
-    v.plane_normals[0] = {-1, 0, 0};
-    v.plane_points[1] = {hi.x, 0, 0};
-    v.plane_normals[1] = {1, 0, 0};
-    v.plane_points[2] = {0, lo.y, 0};
-    v.plane_normals[2] = {0, -1, 0};
-    v.plane_points[3] = {0, hi.y, 0};
-    v.plane_normals[3] = {0, 1, 0};
-    v.plane_points[4] = {0, 0, lo.z};
-    v.plane_normals[4] = {0, 0, -1};
-    v.plane_points[5] = {0, 0, hi.z};
-    v.plane_normals[5] = {0, 0, 1};
+    v.points[0] = {lo.x, 0, 0};
+    v.normals[0] = {-1, 0, 0};
+    v.points[1] = {hi.x, 0, 0};
+    v.normals[1] = {1, 0, 0};
+    v.points[2] = {0, lo.y, 0};
+    v.normals[2] = {0, -1, 0};
+    v.points[3] = {0, hi.y, 0};
+    v.normals[3] = {0, 1, 0};
+    v.points[4] = {0, 0, lo.z};
+    v.normals[4] = {0, 0, -1};
+    v.points[5] = {0, 0, hi.z};
+    v.normals[5] = {0, 0, 1};
     return v;
 }
 
@@ -71,11 +72,11 @@ TEST_CASE("media: point_in_volume compares the x87 dot product unrounded, summed
     // the origin is (-1, 2^60, -2^60) and its normal (1, 1, 1): (-1 + 2^60) rounds to 2^60 in a double, so the sum is
     // 0 and the point is inside; summed x + (y + z), it would be -1 and outside.
     ld::Volume v{};
-    v.plane_points[0] = {-1.0f, std::ldexp(1.0f, 60), -std::ldexp(1.0f, 60)};
-    v.plane_normals[0] = {1, 1, 1};
+    v.points[0] = {-1.0f, std::ldexp(1.0f, 60), -std::ldexp(1.0f, 60)};
+    v.normals[0] = {1, 1, 1};
     const Vector3 origin = {0, 0, 0};
     CHECK(ld::point_in_volume(&origin, &v) == 1u);
-    v.plane_points[0] = {-1.0f, 0, 0};
+    v.points[0] = {-1.0f, 0, 0};
     CHECK(ld::point_in_volume(&origin, &v) == 0u);
 }
 
@@ -207,7 +208,7 @@ TEST_CASE("media: destroy_zone_list puts the vtable back, frees the object only 
     CHECK(f.heap_empty());
 }
 
-// --- Folded functions (game/src/common/event_folded.cpp) ---
+// --- Folded functions (game/src/common/read_dword_at_0.cpp, list_at_0c.cpp) ---
 
 TEST_CASE("common: read_dword_at_0 is the object's first dword") {
     MediaFixture f;
