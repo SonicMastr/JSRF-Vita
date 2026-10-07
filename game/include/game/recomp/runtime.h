@@ -17,6 +17,9 @@ struct DispatchEntry {
     uint32_t address;
     Function function;
     uint32_t flags = 0;
+    // What a native build's calls of the entry run (spec M14-D11): `function` unless the host installed an override.
+    // Null for rows that have none (the hybrid host's recompiled-row list).
+    Function* slot = nullptr;
 };
 // The address starts a function (symbols/functions.csv or discovered_functions.csv); otherwise it is an entry inside
 // one that calls and jumps reach (spec M13-D7).
@@ -44,8 +47,12 @@ void set_hooks(const Hooks* hooks);
 void set_dispatch(const DispatchEntry* entries, size_t count, const char* xbe_sha1);
 const DispatchEntry* dispatch_entries(size_t* count);
 const char* translation_xbe_sha1();
-// The function translated at `address`, or null.
+// The function an indirect call of `address` runs: its slot's (the translation, or the override the host installed),
+// or null when nothing is translated there.
 Function find_function(uint32_t address);
+// Makes calls of the entry at `address` run `override` in place of its translation, in a native build (spec
+// M14-D11); null puts the translation back. False when the translation has no entry, or no slot, there.
+bool set_override(uint32_t address, Function override);
 
 void call_guest(Cpu& c, uint32_t target, uint32_t ret);
 void tail_guest(Cpu& c, uint32_t target);

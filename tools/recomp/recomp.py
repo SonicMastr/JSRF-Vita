@@ -52,11 +52,12 @@ void register_translation();
 #define JSRF_RC_TAIL_INDIRECT(target) ::game::recomp::tail_guest(c, target)
 #else
 // A native build (spec M13-D7): the return address goes on the guest stack as the original pushes it, and the callee
-// is a C++ function; an external target or an indirect one goes through the runtime.
-#define JSRF_RC_CALL(target, fn, ret) do {{ c.esp -= 4; store32(c.esp, ret); fn(c); }} while (0)
+// is a C++ function, reached through its slot so that an override the host installed runs in its place (spec
+// M14-D11); an external target or an indirect one goes through the runtime.
+#define JSRF_RC_CALL(target, fn, ret) do {{ c.esp -= 4; store32(c.esp, ret); fn##_slot(c); }} while (0)
 #define JSRF_RC_CALL_EXTERNAL(target, ret) do {{ c.esp -= 4; store32(c.esp, ret); call_external(c, target); }} while (0)
 #define JSRF_RC_CALL_INDIRECT(target, ret) do {{ c.esp -= 4; store32(c.esp, ret); call_indirect(c, target); }} while (0)
-#define JSRF_RC_TAIL(target, fn) fn(c)
+#define JSRF_RC_TAIL(target, fn) fn##_slot(c)
 #define JSRF_RC_TAIL_EXTERNAL(target) call_external(c, target)
 #define JSRF_RC_TAIL_INDIRECT(target) call_indirect(c, target)
 #endif
@@ -77,6 +78,10 @@ DISPATCH = """{banner}
 #include "recomp_generated.h"
 
 namespace game::recomp::{space} {{
+
+// Each entry's slot: what a native build's calls of it run, the translation unless the host installed an override
+// (game/recomp/runtime.h set_override, spec M14-D11).
+{slots}
 
 // Flags: 1 a function start, 2 reached only by CALL (game/recomp/runtime.h).
 const DispatchEntry kDispatch[] = {{
@@ -215,7 +220,7 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     names = sorted(bodies)
-    decls = "\n".join(f"void f_{a:08X}(Cpu& c);" for a in names)
+    decls = "\n".join(f"void f_{a:08X}(Cpu& c);\nextern Function f_{a:08X}_slot;" for a in names)
     (out_dir / "recomp_generated.h").write_text(HEADER.format(banner=banner, space=space, declarations=decls), encoding="utf-8", newline="\n")
     buckets = [[] for _ in range(shards)]
     for i, a in enumerate(names):
@@ -223,9 +228,11 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
     for i, bucket in enumerate(buckets):
         (out_dir / f"recomp_{i:02d}.cpp").write_text(SHARD.format(banner=banner, space=space, functions="\n".join(bucket)), encoding="utf-8",
                                                      newline="\n")
-    entries = "\n".join(f"    {{0x{a:08X}u, f_{a:08X}, {translation.entry_flags_of(a)}u}}," for a in names) or \
-        "    {0u, nullptr, 0u},"
-    (out_dir / "recomp_dispatch.cpp").write_text(DISPATCH.format(banner=banner, space=space, entries=entries, source=source), encoding="utf-8", newline="\n")
+    slots = "\n".join(f"Function f_{a:08X}_slot = f_{a:08X};" for a in names)
+    entries = "\n".join(f"    {{0x{a:08X}u, f_{a:08X}, {translation.entry_flags_of(a)}u, &f_{a:08X}_slot}},"
+                        for a in names) or "    {0u, nullptr, 0u, nullptr},"
+    (out_dir / "recomp_dispatch.cpp").write_text(DISPATCH.format(banner=banner, space=space, slots=slots, entries=entries,
+                                                                 source=source), encoding="utf-8", newline="\n")
     dynamic = sorted(a for a, f in translation.flows.items() if not f.x87_static and a in bodies)
     lines = [f"translated {len(bodies)} functions; {len(dynamic)} with a dynamic x87 stack; "
              f"{len(translation.failures)} not translated", ""]

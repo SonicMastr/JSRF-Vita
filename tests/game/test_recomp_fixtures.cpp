@@ -85,6 +85,33 @@ TEST_CASE("recomp: a call to another translated function, with the arguments it 
     CHECK(call.memory.dword(kStackTop - 4 * 2 - 4 - 12) == 0x0001130Du);
 }
 
+namespace {
+// Stands in for add_args (cdecl int(int a, int b)) as an override: a * b, popping only the return address.
+void multiply_args(rc::Cpu& c) {
+    c.eax = rc::load32(c.esp + 4) * rc::load32(c.esp + 8);
+    c.esp += 4;
+}
+}  // namespace
+
+TEST_CASE("recomp: an override takes a translation's place for direct and indirect calls (spec M14-D11)") {
+    gen::register_translation();
+    REQUIRE(rc::set_override(0x00011000, &multiply_args));
+    CHECK(rc::find_function(0x00011000) == &multiply_args);
+    {
+        Call call({20, 1});
+        gen::f_00011300(call.c);   // double_sum calls add_args directly: through its slot, so the override runs
+        CHECK(call.c.eax == 40u);  // (20 * 1) * 2
+    }
+    REQUIRE(rc::set_override(0x00011000, nullptr));   // the translation again
+    CHECK(rc::find_function(0x00011000) == &gen::f_00011000);
+    {
+        Call call({20, 1});
+        gen::f_00011300(call.c);
+        CHECK(call.c.eax == 42u);
+    }
+    CHECK_FALSE(rc::set_override(0x00011001, &multiply_args));   // no entry there
+}
+
 TEST_CASE("recomp: an x87 result crosses the call in ST0, and the caller stores it") {
     Call call({kData, kData + 0x40});
     call.memory.at<float>(kData) = 1.5f;

@@ -13,42 +13,79 @@ namespace game::recomp::fixtures {
 using namespace ::game::recomp;
 
 void f_00011000(Cpu& c);
+extern Function f_00011000_slot;
 void f_00011100(Cpu& c);
+extern Function f_00011100_slot;
 void f_00011200(Cpu& c);
+extern Function f_00011200_slot;
 void f_00011300(Cpu& c);
+extern Function f_00011300_slot;
 void f_00011400(Cpu& c);
+extern Function f_00011400_slot;
 void f_00011500(Cpu& c);
+extern Function f_00011500_slot;
 void f_00011600(Cpu& c);
+extern Function f_00011600_slot;
 void f_00011700(Cpu& c);
+extern Function f_00011700_slot;
 void f_00011800(Cpu& c);
+extern Function f_00011800_slot;
 void f_00011900(Cpu& c);
+extern Function f_00011900_slot;
 void f_00011A00(Cpu& c);
+extern Function f_00011A00_slot;
 void f_00011B00(Cpu& c);
+extern Function f_00011B00_slot;
 void f_00011C00(Cpu& c);
+extern Function f_00011C00_slot;
 void f_00011D00(Cpu& c);
+extern Function f_00011D00_slot;
 void f_00011E00(Cpu& c);
+extern Function f_00011E00_slot;
 void f_00011E80(Cpu& c);
+extern Function f_00011E80_slot;
 void f_00011F00(Cpu& c);
+extern Function f_00011F00_slot;
 void f_00012000(Cpu& c);
+extern Function f_00012000_slot;
 void f_00012100(Cpu& c);
+extern Function f_00012100_slot;
 void f_00012200(Cpu& c);
+extern Function f_00012200_slot;
 void f_00012300(Cpu& c);
+extern Function f_00012300_slot;
 void f_00012380(Cpu& c);
+extern Function f_00012380_slot;
 void f_00012400(Cpu& c);
+extern Function f_00012400_slot;
 void f_00012500(Cpu& c);
+extern Function f_00012500_slot;
 void f_00012580(Cpu& c);
+extern Function f_00012580_slot;
 void f_00012600(Cpu& c);
+extern Function f_00012600_slot;
 void f_00012680(Cpu& c);
+extern Function f_00012680_slot;
 void f_00012700(Cpu& c);
+extern Function f_00012700_slot;
 void f_00012740(Cpu& c);
+extern Function f_00012740_slot;
 void f_00012780(Cpu& c);
+extern Function f_00012780_slot;
 void f_00012800(Cpu& c);
+extern Function f_00012800_slot;
 void f_00012880(Cpu& c);
+extern Function f_00012880_slot;
 void f_00012900(Cpu& c);
+extern Function f_00012900_slot;
 void f_00012980(Cpu& c);
+extern Function f_00012980_slot;
 void f_00012A00(Cpu& c);
+extern Function f_00012A00_slot;
 void f_00012A80(Cpu& c);
+extern Function f_00012A80_slot;
 void f_00012B00(Cpu& c);
+extern Function f_00012B00_slot;
 
 void register_translation();
 
@@ -63,11 +100,12 @@ void register_translation();
 #define JSRF_RC_TAIL_INDIRECT(target) ::game::recomp::tail_guest(c, target)
 #else
 // A native build (spec M13-D7): the return address goes on the guest stack as the original pushes it, and the callee
-// is a C++ function; an external target or an indirect one goes through the runtime.
-#define JSRF_RC_CALL(target, fn, ret) do { c.esp -= 4; store32(c.esp, ret); fn(c); } while (0)
+// is a C++ function, reached through its slot so that an override the host installed runs in its place (spec
+// M14-D11); an external target or an indirect one goes through the runtime.
+#define JSRF_RC_CALL(target, fn, ret) do { c.esp -= 4; store32(c.esp, ret); fn##_slot(c); } while (0)
 #define JSRF_RC_CALL_EXTERNAL(target, ret) do { c.esp -= 4; store32(c.esp, ret); call_external(c, target); } while (0)
 #define JSRF_RC_CALL_INDIRECT(target, ret) do { c.esp -= 4; store32(c.esp, ret); call_indirect(c, target); } while (0)
-#define JSRF_RC_TAIL(target, fn) fn(c)
+#define JSRF_RC_TAIL(target, fn) fn##_slot(c)
 #define JSRF_RC_TAIL_EXTERNAL(target) call_external(c, target)
 #define JSRF_RC_TAIL_INDIRECT(target) call_indirect(c, target)
 #endif

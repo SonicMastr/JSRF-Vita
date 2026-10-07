@@ -57,6 +57,17 @@ class CommittedTranslation(unittest.TestCase):
                                      "regenerate: python tools/recomp/recomp.py --fixtures tests/recomp/fixtures.py "
                                      "--out tests/recomp/generated --shards 1")
 
+    def test_a_native_build_calls_each_function_through_its_slot_which_the_dispatch_table_holds(self):
+        # Spec M14-D11: a direct call by name would skip an override (an XDK replacement, a decompiled row).
+        header = (GENERATED / "recomp_generated.h").read_text(encoding="utf-8")
+        self.assertIn("extern Function f_00011000_slot;", header)
+        self.assertIn("#define JSRF_RC_CALL(target, fn, ret) do { c.esp -= 4; store32(c.esp, ret); fn##_slot(c); } "
+                      "while (0)", header)
+        self.assertIn("#define JSRF_RC_TAIL(target, fn) fn##_slot(c)", header)
+        dispatch = (GENERATED / "recomp_dispatch.cpp").read_text(encoding="utf-8")
+        self.assertIn("Function f_00011000_slot = f_00011000;", dispatch)
+        self.assertIn("{0x00011000u, f_00011000, 3u, &f_00011000_slot},", dispatch)
+
     def test_the_fixture_translation_is_marked_as_test_code_in_its_own_namespace(self):
         text = (GENERATED / "recomp_00.cpp").read_text(encoding="utf-8")
         self.assertIn("test programs, not game code", text.splitlines()[0])
