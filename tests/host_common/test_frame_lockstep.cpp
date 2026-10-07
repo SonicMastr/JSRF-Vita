@@ -81,7 +81,7 @@ TEST_CASE("a run compared with its own hash log agrees, and a poke is caught at 
     }
     writer.reset();
     const std::string reference = read_text(dir / "reference.txt");
-    CHECK(reference.rfind("# jsrf-lockstep 2\n# xbe-sha1 ", 0) == 0);
+    CHECK(reference.rfind("# jsrf-lockstep 3\n# xbe-sha1 ", 0) == 0);
     CHECK(reference.find("\nframe 3 tick 0 game_globals=") != std::string::npos);
     {
         // Three frames, three different game_globals hashes.

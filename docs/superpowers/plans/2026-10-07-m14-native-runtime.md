@@ -121,8 +121,8 @@ The main session merges the three batches, then runs every library's tests on bo
 
 ### Task 8: M14a integration, review, PR
 
-- [ ] Full suite on both presets, the portable check, and README and AGENTS (the export signature rule, the fixture, the pool rule).
-- [ ] The final review (`sdd-reviewer`, opus, highest effort), one round of fixes, the PR, then merge.
+- [x] Full suite on both presets, the portable check, and README and AGENTS (the export signature rule, the fixture, the pool rule).
+- [x] The final review (`sdd-reviewer`, opus, highest effort), one round of fixes, the PR, then merge.
 
 ---
 
@@ -134,24 +134,24 @@ The main session merges the three batches, then runs every library's tests on bo
   - Parameters are read as dwords: `GuestPtr<T>`, integers and enums take one, a 64-bit value takes two. A float parameter is read from the stack as its bits.
   - Results: `void`; a 32-bit result in EAX; `int64_t`/`uint64_t` in EDX:EAX; `float`/`double` in `st0` with `returns_float`.
   - Stdcall pops its arguments; cdecl leaves them; fastcall reads ECX and EDX first.
-- [ ] Tests: adapters of hand-written functions with every parameter and result shape, run on a `Cpu` and a guest stack.
-- [ ] Registration rows instantiate their adapter. A table test checks that every kernel, D3D8, DSOUND and XAPI row has one.
-- [ ] Commit.
+- [x] Tests: adapters of hand-written functions with every parameter and result shape, run on a `Cpu` and a guest stack.
+- [x] Registration rows instantiate their adapter. A table test checks that every kernel, D3D8, DSOUND and XAPI row has one.
+- [x] Commit.
 
 ### Task 10: `host_common/`
 
-- [ ] Move the CLI core, the render loop, the frame stats, input sources, lockstep hashing/logging/dumps, the XBE parser and the section mapper into `host_common/`. `host/` keeps patching, traps, the fake KPCR's x86 parts, A/B, and the hybrid boot.
-- [ ] Both presets build; the full unit suite passes. Commit.
+- [x] Move the CLI core, the render loop, the frame stats, input sources, lockstep hashing/logging/dumps, the XBE parser and the section mapper into `host_common/`. `host/` keeps patching, traps, the fake KPCR's x86 parts, A/B, and the hybrid boot.
+- [x] Both presets build; the full unit suite passes. Commit.
 
 ### Task 11: The native guest call and threads (M14-D6, D8)
 
-- [ ] `game/native/` (or `host_native/runtime/`):
+- [x] `game/native/` (or `host_native/runtime/`):
   - a `Cpu` per guest thread;
   - the native `call_guest` hook: push the arguments and a sentinel return address on the thread's guest stack, then run `call_indirect`, which returns when the sentinel is reached;
   - thread start on an arena stack block in every mode;
   - the TIB record.
-- [ ] Tests on x64: a translated fixture function called through the hook with arguments, plus a guest thread created by `PsCreateSystemThreadEx` running a fixture routine.
-- [ ] Commit.
+- [x] Tests on x64: a translated fixture function called through the hook with arguments, plus a guest thread created by `PsCreateSystemThreadEx` running a fixture routine.
+- [x] Commit.
 
 ### Task 12: `jsrf-native` on x64 Windows (M14-D9)
 
@@ -167,9 +167,9 @@ The main session merges the three batches, then runs every library's tests on bo
 
 ### Task 14: The cross-host compare (M14-D10)
 
-- [ ] The hash log header separates the host build from what makes runs comparable. `--hash-compare` across hosts checks the XBE, the zcache and the script.
-- [ ] `jsrf-native` (x64 Windows) and the hybrid host's `--recompiled all` run of `new_game.txt` match for 60 virtual seconds, with the replacements off on both. An integration test does this run.
-- [ ] Commit.
+- [x] The hash log header separates the host build from what makes runs comparable. `--hash-compare` across hosts checks the XBE, the zcache and the script. (Header version 3 names the host; the script is not in the header, spec D10 as amended.)
+- [x] `jsrf-native` (x64 Windows) and the hybrid host's `--recompiled all` run of `new_game.txt` match for 60 virtual seconds, with the replacements off on both. An integration test does this run. (`integration_native`, 3,597 frames, after the hosts' stack residue and MXCSR were made the same.)
+- [x] Commit.
 
 ### Task 15: Overrides by address (M14-D11)
 

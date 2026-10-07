@@ -192,7 +192,7 @@ if(JSRF_BUILD_HOST)
 
   add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp
     integration/test_lockstep.cpp integration/test_render.cpp integration/test_audio.cpp integration/test_diff.cpp
-    integration/test_save.cpp integration/test_recomp.cpp)
+    integration/test_save.cpp integration/test_recomp.cpp integration/test_native.cpp)
   # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser
   # (host_common/input/script.h).
   target_link_libraries(jsrf_integration_tests PRIVATE doctest jsrf_host_core)
@@ -204,7 +204,7 @@ if(JSRF_BUILD_HOST)
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   # The M4a input boots (test cases named "input: ...") are their own test, integration_input, so this one keeps the
   # M3b length and timeout below (plan ruling R11).
-  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*,audio:*,diff:*,save:*,recomp:*)
+  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*,audio:*,diff:*,save:*,recomp:*,native:*)
   # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
   # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
   # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
@@ -251,6 +251,11 @@ if(JSRF_BUILD_HOST)
   # 125 + 3 * 575 = 1850, rounded up to 1900.
   add_test(NAME integration_recomp COMMAND jsrf_integration_tests --test-case=recomp:*)
   set_tests_properties(integration_recomp PROPERTIES TIMEOUT 1900 RESOURCE_LOCK jsrf_boot)
+  # Spec M14-D10: jsrf-native (an x64 build's, integration/test_native.cpp; skipped without one) matches the hybrid
+  # host's --recompiled all run. TIMEOUT: a warm-up boot (125 s with slack) and two deterministic unpaced runs of 60
+  # virtual seconds held to kDeterministicBootSeconds plus run()'s extra wait (275 s each): 675, rounded up to 700.
+  add_test(NAME integration_native COMMAND jsrf_integration_tests --test-case=native:*)
+  set_tests_properties(integration_native PROPERTIES TIMEOUT 700 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

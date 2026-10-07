@@ -1,8 +1,10 @@
 #pragma once
-// The header of hash logs and recordings (spec M4b-D9, §4.3; amendment A9):
-//   # jsrf-lockstep 2
-//   # xbe-sha1 <40 hex> arena 0x02000000 mode deterministic epoch 2001-11-15T00:00:00Z zcache warm host-sha1 <40 hex>
-// --hash-compare refuses a reference whose header differs, naming the field.
+// The header of hash logs and recordings (spec M4b-D9, §4.3; amendment A9; the host since M14-D10):
+//   # jsrf-lockstep 3
+//   # xbe-sha1 <40 hex> arena 0x02000000 mode deterministic epoch 2001-11-15T00:00:00Z zcache warm host hybrid ...
+//   ... host-sha1 <40 hex>   (the second line, wrapped here)
+// --hash-compare refuses a reference whose header differs, naming the field; host-sha1 is compared only between logs
+// of the same host.
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -13,15 +15,23 @@ namespace host::lockstep {
 
 constexpr const char* kEpochText = "2001-11-15T00:00:00Z";   // spec M4b-D4's epoch, as the header writes it
 
+// Which host wrote the log: jsrf.exe, which runs the XBE's x86 code (hybrid), or jsrf-native, which runs only its
+// translation (native).
+enum class HostKind { Hybrid, Native };
+const char* host_kind_name(HostKind kind);   // "hybrid" or "native"
+
 struct LockstepHeader {
     std::string xbe_sha1;          // 40 lower-case hex digits
     uint32_t arena_base = 0;
     bool deterministic = false;
     std::string epoch = kEpochText;
     bool zcache_warm = false;
-    // SHA-1 of the jsrf.exe that wrote the log (host_build_sha1). Host code runs on the guest's stack and leaves
-    // residue the game can copy into its memory (spec M4b-R6), and another build leaves other residue: logs of
-    // different builds are never comparable.
+    HostKind host = HostKind::Hybrid;
+    // SHA-1 of the executable that wrote the log (host_build_sha1). Host code can leave residue the game copies into
+    // its memory (spec M4b-R6: a host function's result registers, for one), and another build of the same host
+    // leaves other residue, so logs of two builds of one host are not compared. The hosts' runs are: the native host
+    // leaves on the guest stack and in MXCSR what the hybrid host's stack switch leaves (spec M14-D10), and that is
+    // what a compare between them checks.
     std::string host_sha1;
 };
 

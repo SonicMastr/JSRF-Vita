@@ -308,6 +308,7 @@ int boot(const Options& o) {
         lockstep_header.xbe_sha1 = xbe_sha1;
         lockstep_header.arena_base = native::kArenaBase;
         lockstep_header.deterministic = o.deterministic;
+        lockstep_header.host = lockstep::HostKind::Native;   // comparable with the hybrid host's logs (spec M14-D10)
         std::string build_error;
         lockstep_header.host_sha1 = lockstep::host_build_sha1(build_error);
         if (lockstep_header.host_sha1.empty()) return fail("lockstep: cannot identify this build: " + build_error);

@@ -91,6 +91,7 @@ struct RunOptions {
     fs::path userdata_from;                     // copied instead of the warm snapshot (M8: run B starts from run A's)
     bool keep_userdata = false;                 // the caller removes DeterministicRun::userdata
     unsigned timeout_s = 0;                     // host seconds before it counts as hung; 0 for the default below
+    fs::path exe;                               // the host to run; empty for jsrf.exe (jsrf-native: spec M14-D10)
 };
 
 // One deterministic run from a fresh copy of the warm snapshot (amendment A10), or of `o.userdata_from`,
@@ -108,9 +109,10 @@ inline DeterministicRun deterministic_run(const std::string& xbe, const std::str
     r.hashes = unique_temp_path(name + "_hashes").replace_extension(".txt");
     fs::remove(r.log, ec);
     fs::remove(r.hashes, ec);
-    std::wstring cmd = quote_path(JSRF_HOST_EXE) + L" --xbe " + quote_path(xbe) + L" --userdata " + quote_path(userdata) +
-                       L" --hidden-window --mute --deterministic " + (paced ? L"" : L"--unpaced ") + L"--run-for " +
-                       std::to_wstring(run_for) + L" " + options + L" --log " + quote_path(r.log);
+    std::wstring cmd = quote_path(o.exe.empty() ? fs::path(JSRF_HOST_EXE) : o.exe) + L" --xbe " + quote_path(xbe) +
+                       L" --userdata " + quote_path(userdata) + L" --hidden-window --mute --deterministic " +
+                       (paced ? L"" : L"--unpaced ") + L"--run-for " + std::to_wstring(run_for) + L" " + options +
+                       L" --log " + quote_path(r.log);
     if (hash_log) cmd += L" --hash-log " + quote_path(r.hashes);
     const auto start = std::chrono::steady_clock::now();
     const unsigned timeout_s = o.timeout_s != 0 ? o.timeout_s : paced ? run_for + 60 : kDeterministicBootSeconds;
