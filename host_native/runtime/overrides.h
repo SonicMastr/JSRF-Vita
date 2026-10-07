@@ -21,6 +21,14 @@ constexpr size_t kMaxOverrides = 2048;
 // Makes every translated call of the function at `address` run `entry`. False when the translation has no entry
 // there (nothing calls it); stops the process when kMaxOverrides are in use.
 bool override_with_adapter(uint32_t address, xkrnl::NativeEntry entry);
+// Makes every translated call of the function at `address` stop the run, naming `name`: an XDK function the hybrid
+// host traps (redirect=yes with no replacement, AGENTS "Working with Ghidra"), whose translation would drive hardware
+// that is not there. False when the translation has no entry there.
+bool override_with_trap(uint32_t address, const char* name);
+// What a trap does. The default prints `native: the game called <name> at 0x<address>, which has no replacement` and
+// stops the process; tests install a handler that records it (and returns, so the trapped call returns EAX as it was).
+using TrapHandler = void (*)(const char* name, uint32_t address);
+void set_trap_handler(TrapHandler handler);   // nullptr restores the default
 // Puts every translation back (tests).
 void clear_overrides();
 

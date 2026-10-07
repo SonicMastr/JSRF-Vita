@@ -12,6 +12,7 @@
 #include <xkrnl/status.h>
 
 #include <cstdint>
+#include <string>
 
 #include "../xkrnl/kernel_fixture.h"
 
@@ -112,6 +113,29 @@ uint32_t XCDECL host_multiply(uint32_t a, uint32_t b) {
 }
 constexpr uint32_t kDoubleSum = 0x00011300;   // cdecl int(int a, int b): add_args(a, b) * 2, a direct call
 }  // namespace
+
+namespace {
+const char* g_trapped_name = nullptr;
+uint32_t g_trapped_address = 0;
+void record_trap(const char* name, uint32_t address) {
+    g_trapped_name = name;
+    g_trapped_address = address;
+}
+}  // namespace
+
+TEST_CASE("a trap override stops the run where the hybrid host traps, naming the function") {
+    NativeFixture f;
+    native::set_trap_handler(&record_trap);   // the default prints and stops the process
+    g_trapped_name = nullptr;
+    REQUIRE(native::override_with_trap(kAddArgs, "D3DDevice_Unsupported"));
+    const uint32_t args[2] = {20, 3};
+    call_routine(kDoubleSum, args, 2);   // double_sum calls add_args: the trap runs (and, in a test, returns)
+    REQUIRE(g_trapped_name != nullptr);
+    CHECK(std::string(g_trapped_name) == "D3DDevice_Unsupported");
+    CHECK(g_trapped_address == kAddArgs);
+    CHECK_FALSE(native::override_with_trap(0x00011001, "nowhere"));
+    native::set_trap_handler(nullptr);
+}
 
 TEST_CASE("an override puts a host function in place of a translation for its direct callers (spec M14-D11)") {
     NativeFixture f;
