@@ -78,24 +78,25 @@ bool wildcard_match(std::string_view pattern, std::string_view name) {
 }  // namespace detail
 
 NTSTATUS XBOXAPI NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
-                                      IO_STATUS_BLOCK* IoStatusBlock, PVOID FileInformation, ULONG Length,
-                                      ULONG FileInformationClass, OBJECT_STRING* FileMask, BOOLEAN RestartScan) {
+                                      xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, PVOID FileInformation,
+                                      ULONG Length, ULONG FileInformationClass, xmem::GuestPtr<OBJECT_STRING> FileMask,
+                                      BOOLEAN RestartScan) {
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
     if (!f->directory)
-        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_PARAMETER, 0);
+        return detail::complete_io(k, 0, 0, 0, IoStatusBlock, STATUS_INVALID_PARAMETER, 0);
     if (FileInformationClass != FileDirectoryInformation) {
         detail::warn_once("NtQueryDirectoryFile", FileInformationClass,
                           "unsupported information class; returning STATUS_NOT_IMPLEMENTED");
-        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_NOT_IMPLEMENTED, 0);
+        return detail::complete_io(k, 0, 0, 0, IoStatusBlock, STATUS_NOT_IMPLEMENTED, 0);
     }
     std::lock_guard<std::mutex> guard(f->lock);
     const bool new_scan = !f->scanned || RestartScan;
     if (new_scan) {
         // The mask counts only when a scan starts; later calls continue the same scan.
         const std::string mask = FileMask && FileMask->Buffer && FileMask->Length
-                                     ? std::string(FileMask->Buffer, FileMask->Length)
+                                     ? std::string(FileMask->Buffer.get(), FileMask->Length)
                                      : std::string("*");
         f->entries = detail::scan(f->host_path, mask);
         f->next_entry = 0;
@@ -111,9 +112,9 @@ NTSTATUS XBOXAPI NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PIO_APC_R
         if (Length < needed) {
             status = STATUS_BUFFER_OVERFLOW;   // the entry stays for the next call
         } else {
-            detail::fill_entry(*f, name, *static_cast<FILE_DIRECTORY_INFORMATION*>(FileInformation));
+            detail::fill_entry(*f, name, *xmem::host<FILE_DIRECTORY_INFORMATION>(FileInformation));
             ++f->next_entry;
-            written = needed;
+            written = ULONG_PTR(needed);
         }
     }
     return detail::complete_io(k, Event, ApcRoutine, ApcContext, IoStatusBlock, status, written);

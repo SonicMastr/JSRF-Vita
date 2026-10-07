@@ -38,17 +38,18 @@ LONG atomic_decrement(LONG* value) {
 
 }  // namespace
 
-void XBOXAPI RtlInitializeCriticalSection(RTL_CRITICAL_SECTION* CriticalSection) {
+void XBOXAPI RtlInitializeCriticalSection(xmem::GuestPtr<RTL_CRITICAL_SECTION> CriticalSection) {
     detail::init_dispatcher_header(CriticalSection->Synchronization, EventSynchronizationObject,
                                    sizeof(KEVENT) / 4, 0);
     CriticalSection->LockCount = -1;
     CriticalSection->RecursionCount = 0;
-    CriticalSection->OwningThread = nullptr;
+    CriticalSection->OwningThread = 0;
 }
 
-void XBOXAPI RtlEnterCriticalSection(RTL_CRITICAL_SECTION* CriticalSection) {
+void XBOXAPI RtlEnterCriticalSection(xmem::GuestPtr<RTL_CRITICAL_SECTION> CriticalSection) {
     detail::ThreadContext& self = detail::current_thread();
-    HANDLE const me = self.kthread;
+    // The owner is the thread's KTHREAD body, by its guest address (the game can read it).
+    HANDLE const me = xmem::guest(self.kthread);
     if (atomic_increment(&CriticalSection->LockCount) == 0) {
         // It was -1: free. Take it.
         CriticalSection->OwningThread = me;
@@ -66,12 +67,12 @@ void XBOXAPI RtlEnterCriticalSection(RTL_CRITICAL_SECTION* CriticalSection) {
     CriticalSection->RecursionCount = 1;
 }
 
-void XBOXAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION* CriticalSection) {
+void XBOXAPI RtlLeaveCriticalSection(xmem::GuestPtr<RTL_CRITICAL_SECTION> CriticalSection) {
     if (--CriticalSection->RecursionCount > 0) {
         atomic_decrement(&CriticalSection->LockCount);   // a nested Leave: still owned
         return;
     }
-    CriticalSection->OwningThread = nullptr;
+    CriticalSection->OwningThread = 0;
     if (atomic_decrement(&CriticalSection->LockCount) >= 0) {
         // Someone is waiting: wake exactly one (a synchronization event resets when it satisfies a wait).
         detail::KernelState& k = detail::state();

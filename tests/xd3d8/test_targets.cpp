@@ -119,11 +119,11 @@ TEST_CASE("a bound surface level keeps its parent texture alive until the target
     CHECK(D3DResource_Release(tex) == 0);            // the game lets go of both while the level is still bound
     CHECK(tex->Data == tex_data);                    // the texture is still alive: it is the render target's memory
     CHECK(common_internal_refs(tex->Common) == 1);
-    CHECK(xkrnl::MmQueryAllocationSize(detail::guest_ptr<void>(tex_data)) > 0);
+    CHECK(xkrnl::MmQueryAllocationSize(tex_data) > 0);
     // FUN_00192A10: on the level's 1 -> 0 transition the parent loses the reference and, with nothing left, is destroyed.
     D3DSurface* back = nullptr;
     D3DDevice_GetBackBuffer(0, 0, &back);
     REQUIRE(D3DDevice_SetRenderTarget(back, nullptr) == kS_OK);
-    CHECK(xkrnl::MmQueryAllocationSize(detail::guest_ptr<void>(tex_data)) == 0);
+    CHECK(xkrnl::MmQueryAllocationSize(tex_data) == 0);
     D3DResource_Release(back);
 }

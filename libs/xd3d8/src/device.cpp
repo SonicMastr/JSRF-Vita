@@ -80,7 +80,7 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, D3DPRESENT_PARA
     if (!p || !ppDevice || p->BackBufferCount < 1 || p->BackBufferCount > 2) return kInvalidCall;
     if (detail::current_device()) {
         xkrnl::warn_once("Direct3D_CreateDevice", 0, "called twice; the existing device is returned");
-        *ppDevice = detail::device().token;
+        *ppDevice = detail::guest_ptr<void>(detail::device().token);
         return kS_OK;
     }
     Device& d = detail::device_storage();   // not device(): it does not exist yet
@@ -106,7 +106,7 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, D3DPRESENT_PARA
     d.vblank.start();
     xkrnl::log(xkrnl::LogLevel::Info, "d3d: CreateDevice %ux%u, %u back buffers, interval %s", w, h,
                p->BackBufferCount, p->FullScreen_PresentationInterval == kPresentIntervalOne ? "ONE" : "IMMEDIATE");
-    *ppDevice = d.token;
+    *ppDevice = detail::guest_ptr<void>(d.token);
     return kS_OK;
 }
 

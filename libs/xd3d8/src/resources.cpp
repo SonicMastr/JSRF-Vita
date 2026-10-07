@@ -48,14 +48,14 @@ void base_size(const D3DPixelContainer& p, DWORD& w, DWORD& h, DWORD& d) {
 }
 
 void* allocate_data(DWORD bytes) {
-    void* data = xkrnl::MmAllocateContiguousMemoryEx(bytes, 0, kHighestAddress, kDataAlignment, kPageReadWrite);
+    void* data = contiguous_alloc(bytes, kHighestAddress, kDataAlignment, kPageReadWrite);
     if (data) std::memset(data, 0, bytes);
     return data;
 }
 
 template <typename T>
 T* allocate_header() {
-    auto* h = static_cast<T*>(xkrnl::ExAllocatePool(sizeof(T)));
+    auto* h = static_cast<T*>(pool_alloc(sizeof(T)));
     if (h) std::memset(h, 0, sizeof(T));
     return h;
 }
@@ -87,7 +87,7 @@ HRESULT create_texture(UINT w, UINT h, UINT d, UINT levels, DWORD code, bool vol
     }
     void* data = allocate_data(chain_bytes(*tex));
     if (!data) {
-        xkrnl::ExFreePool(tex);
+        detail::pool_free(tex);
         return kOutOfMemory;
     }
     tex->Data = guest_address(data);
@@ -189,7 +189,7 @@ HRESULT XBOXAPI D3DDevice_CreateImageSurface(UINT Width, UINT Height, DWORD Form
     }
     std::memcpy(s, tex, sizeof *tex);
     s->Common = kCommonTypeSurface | kCommonD3DCreated | kCommonSurfaceOwnsMemory | 1;
-    xkrnl::ExFreePool(tex);   // only the temporary header: its memory now belongs to the surface
+    detail::pool_free(tex);   // only the temporary header: its memory now belongs to the surface
     *pp = s;
     return kS_OK;
 }
@@ -198,8 +198,8 @@ HRESULT XBOXAPI D3DDevice_CreateVertexBuffer(UINT Length, DWORD, DWORD, DWORD, D
     auto* vb = detail::allocate_header<D3DVertexBuffer>();
     void* data = detail::allocate_data(Length ? Length : 1);
     if (!vb || !data) {
-        if (vb) xkrnl::ExFreePool(vb);
-        if (data) xkrnl::MmFreeContiguousMemory(data);
+        detail::pool_free(vb);
+        detail::contiguous_free(data);
         return kOutOfMemory;
     }
     vb->Common = kCommonTypeVertexBuffer | kCommonD3DCreated | 1;   // 0x01000001, as 0x00199760 writes
@@ -215,8 +215,8 @@ HRESULT XBOXAPI D3DDevice_CreateIndexBuffer(UINT Length, DWORD, DWORD, DWORD, D3
     auto* ib = detail::allocate_header<D3DIndexBuffer>();
     void* data = detail::allocate_data(Length ? Length : 1);
     if (!ib || !data) {
-        if (ib) xkrnl::ExFreePool(ib);
-        if (data) xkrnl::MmFreeContiguousMemory(data);
+        detail::pool_free(ib);
+        detail::contiguous_free(data);
         return kOutOfMemory;
     }
     ib->Common = kCommonTypeIndexBuffer | kCommonD3DCreated | 1;    // 0x01010001

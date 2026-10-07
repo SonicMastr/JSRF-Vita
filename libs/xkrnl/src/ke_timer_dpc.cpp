@@ -87,7 +87,7 @@ BOOLEAN TimerQueue::set_timer(KTIMER& timer, uint64_t due, KDPC* dpc) {
     if (!was_armed) timers_.push_back(&timer);
     timer.Header.Inserted = TRUE;
     timer.DueTime = due;
-    timer.Dpc = dpc;
+    timer.Dpc = xmem::GuestPtr<KDPC>::from(dpc);
     timer.Period = 0;   // only KeSetTimerEx sets a period, and JSRF does not import it
     k_.dispatcher.lock();
     timer.Header.SignalState = 0;
@@ -170,8 +170,7 @@ void TimerQueue::expire_due_timers(uint64_t now) {
             // (high dword), as NT's KiTimerListExpire does (WRK ntos/ke/dpcsup.c). JSRF's only native timer DPC,
             // 0x0014B439, ignores them (it reads no stack argument before its RET 0x10).
             const uint64_t system_now = uint64_t(system_time_100ns(k_));
-            insert_locked(dpcs_, *timer.Dpc, reinterpret_cast<PVOID>(uintptr_t(uint32_t(system_now))),
-                          reinterpret_cast<PVOID>(uintptr_t(uint32_t(system_now >> 32))));
+            insert_locked(dpcs_, *timer.Dpc, PVOID(uint32_t(system_now)), PVOID(uint32_t(system_now >> 32)));
         }
     }
 }
@@ -206,14 +205,10 @@ void TimerQueue::run_queued_dpcs(ThreadContext& self) {
     xplat_mutex_unlock(lock_);
     DpcCall call;
     while (remaining_in_round-- > 0 && take_next_dpc(call)) {
-        if (on_thread_stacks()) {
-            // Spec M4b-D13: a guest DPC routine runs on the guest stack (a host one, like xd3d8's vblank DPC, here).
-            const uint32_t args[4] = {uint32_t(uintptr_t(call.dpc)), uint32_t(uintptr_t(call.context)),
-                                      uint32_t(uintptr_t(call.argument1)), uint32_t(uintptr_t(call.argument2))};
-            call_guest(reinterpret_cast<const void*>(call.routine), args, 4);
-        } else {
-            call.routine(call.dpc, call.context, call.argument1, call.argument2);
-        }
+        // A guest DPC routine runs on the guest stack on a stack block (spec M4b-D13); a host one (a library's own
+        // timer, spec M14-D5) by its id.
+        const uint32_t args[4] = {xmem::guest(call.dpc), call.context, call.argument1, call.argument2};
+        call_routine(call.routine, args, 4);
     }
     lower_irql(self, old_irql);
 }
@@ -267,36 +262,36 @@ int TimerQueue::run(void* arg) {
 
 }  // namespace detail
 
-void XBOXAPI KeInitializeDpc(KDPC* Dpc, PKDEFERRED_ROUTINE DeferredRoutine, PVOID DeferredContext) {
+void XBOXAPI KeInitializeDpc(xmem::GuestPtr<KDPC> Dpc, PKDEFERRED_ROUTINE DeferredRoutine, PVOID DeferredContext) {
     *Dpc = KDPC{};
     Dpc->Type = DpcObject;
     Dpc->DeferredRoutine = DeferredRoutine;
     Dpc->DeferredContext = DeferredContext;
 }
 
-BOOLEAN XBOXAPI KeInsertQueueDpc(KDPC* Dpc, PVOID SystemArgument1, PVOID SystemArgument2) {
+BOOLEAN XBOXAPI KeInsertQueueDpc(xmem::GuestPtr<KDPC> Dpc, PVOID SystemArgument1, PVOID SystemArgument2) {
     return detail::state().timers.insert_dpc(*Dpc, SystemArgument1, SystemArgument2);
 }
 
-BOOLEAN XBOXAPI KeRemoveQueueDpc(KDPC* Dpc) {
+BOOLEAN XBOXAPI KeRemoveQueueDpc(xmem::GuestPtr<KDPC> Dpc) {
     return detail::state().timers.remove_dpc(*Dpc);
 }
 
-void XBOXAPI KeInitializeTimerEx(KTIMER* Timer, ULONG Type) {
+void XBOXAPI KeInitializeTimerEx(xmem::GuestPtr<KTIMER> Timer, ULONG Type) {
     *Timer = KTIMER{};
     // The KOBJECTS type: TimerNotificationObject (8) + Type, where Type is NotificationTimer (0) or
     // SynchronizationTimer (1).
     detail::init_dispatcher_header(Timer->Header, UCHAR(TimerNotificationObject + Type), sizeof(KTIMER) / 4, 0);
-    Timer->TimerListEntry.Flink = &Timer->TimerListEntry;
-    Timer->TimerListEntry.Blink = &Timer->TimerListEntry;
+    Timer->TimerListEntry.Flink = xmem::GuestPtr<LIST_ENTRY>::from(&Timer->TimerListEntry);
+    Timer->TimerListEntry.Blink = Timer->TimerListEntry.Flink;
 }
 
-BOOLEAN XBOXAPI KeSetTimer(KTIMER* Timer, LARGE_INTEGER DueTime, KDPC* Dpc) {
+BOOLEAN XBOXAPI KeSetTimer(xmem::GuestPtr<KTIMER> Timer, LARGE_INTEGER DueTime, xmem::GuestPtr<KDPC> Dpc) {
     detail::KernelState& k = detail::state();
-    return k.timers.set_timer(*Timer, detail::due_interrupt_time(k, DueTime.QuadPart), Dpc);
+    return k.timers.set_timer(*Timer, detail::due_interrupt_time(k, DueTime.QuadPart), Dpc.get());
 }
 
-BOOLEAN XBOXAPI KeCancelTimer(KTIMER* Timer) {
+BOOLEAN XBOXAPI KeCancelTimer(xmem::GuestPtr<KTIMER> Timer) {
     return detail::state().timers.cancel_timer(*Timer);
 }
 

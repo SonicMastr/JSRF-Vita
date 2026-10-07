@@ -41,7 +41,7 @@ struct ImmediateDraw {   // Begin ... End (0x001996A0, 0x001996E0)
 
 struct Device {
     D3DPRESENT_PARAMETERS params{};
-    void* token = nullptr;                // what *ppReturnedDeviceInterface receives (pool memory, < 2 GB)
+    xkrnl::PVOID token = 0;               // what *ppReturnedDeviceInterface receives: a pool block's guest address
     uint32_t refcount = 0;
     D3DSurface* front = nullptr;          // GetBackBuffer(-1)
     D3DSurface* back[2] = {};             // GetBackBuffer(0), GetBackBuffer(1)

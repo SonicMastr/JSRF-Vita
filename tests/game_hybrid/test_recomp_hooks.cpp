@@ -238,11 +238,13 @@ TEST_CASE("recomp hooks: a call out and a row's entry keep every register, the x
     g_hooks_row_stub = uint32_t(uintptr_t(code));
     {
         KernelFixture f({}, /*deterministic=*/true, kEverythingIsGuestCode);
-        HANDLE h = nullptr;
-        REQUIRE(PsCreateSystemThreadEx(&h, 0, 0, 0, nullptr, &hooks_root, nullptr, FALSE, FALSE, nullptr) == 0);
+        HANDLE h = 0;
+        // Real code at its own address: the root runs as guest code on its stack block.
+        const xkrnl::PKSTART_ROUTINE root = xkrnl::PKSTART_ROUTINE(reinterpret_cast<uintptr_t>(&hooks_root));
+        REQUIRE(PsCreateSystemThreadEx(g(&h), 0, 0, 0, nullptr, root, 0, FALSE, FALSE, 0) == 0);
         LARGE_INTEGER ten_seconds;
         ten_seconds.QuadPart = -100'000'000;
-        REQUIRE(NtWaitForSingleObject(h, FALSE, &ten_seconds) == 0);
+        REQUIRE(NtWaitForSingleObject(h, FALSE, g(&ten_seconds)) == 0);
         NtClose(h);
     }
     game::recomp::set_hooks(nullptr);

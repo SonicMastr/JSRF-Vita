@@ -30,7 +30,7 @@ ObjectManager::ObjectManager(LowPool& pool) : pool_(pool) {
 }
 
 ObjectManager::~ObjectManager() {
-    for (size_t slot = 0; slot < handles_.size(); ++slot) close(reinterpret_cast<HANDLE>(uintptr_t((slot + 1) * 4)));
+    for (size_t slot = 0; slot < handles_.size(); ++slot) close(HANDLE((slot + 1) * 4));
 }
 
 OBJECT_HEADER* ObjectManager::header_of(const void* body) {
@@ -44,13 +44,13 @@ void* ObjectManager::create(const ObjectType& type, size_t body_size) {
     auto* header = reinterpret_cast<OBJECT_HEADER*>(memory);
     header->PointerCount = 1;
     header->HandleCount = 0;
-    header->Type = type.guest;
+    header->Type = xmem::GuestPtr<OBJECT_TYPE>::from(type.guest);
     header->Flags = 0;
     return memory + sizeof(OBJECT_HEADER);
 }
 
 size_t ObjectManager::slot_of(HANDLE handle) const {
-    const uintptr_t value = reinterpret_cast<uintptr_t>(handle);
+    const uint32_t value = handle;
     if (value == 0 || value % 4 != 0) return SIZE_MAX;
     const size_t slot = value / 4 - 1;
     return slot < handles_.size() ? slot : SIZE_MAX;
@@ -66,7 +66,7 @@ NTSTATUS ObjectManager::insert_handle(void* body, HANDLE* out) {
     OBJECT_HEADER* header = header_of(body);
     ++header->HandleCount;
     ++header->PointerCount;
-    *out = reinterpret_cast<HANDLE>(uintptr_t((slot + 1) * 4));
+    *out = HANDLE((slot + 1) * 4);
     return STATUS_SUCCESS;
 }
 
@@ -85,7 +85,7 @@ NTSTATUS ObjectManager::reference_by_handle(HANDLE handle, const OBJECT_TYPE* ty
     if (slot == SIZE_MAX || !handles_[slot]) return STATUS_INVALID_HANDLE;
     void* found = handles_[slot];
     OBJECT_HEADER* header = header_of(found);
-    if (type && header->Type != type) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (type && header->Type.get() != type) return STATUS_OBJECT_TYPE_MISMATCH;
     ++header->PointerCount;
     *body = found;
     return STATUS_SUCCESS;
@@ -124,7 +124,7 @@ NTSTATUS ObjectManager::close(HANDLE handle) {
 }
 
 const ObjectType* ObjectManager::type_of(const void* body) const {
-    const OBJECT_TYPE* t = header_of(body)->Type;
+    const OBJECT_TYPE* t = header_of(body)->Type.get();
     for (const ObjectType* known : {&event_type, &thread_type, &file_type, &symbolic_link_type}) {
         if (known->guest == t) return known;
     }
@@ -144,15 +144,16 @@ NTSTATUS XBOXAPI NtClose(HANDLE Handle) {
     return detail::state().ob.close(Handle);
 }
 
-NTSTATUS XBOXAPI ObReferenceObjectByHandle(HANDLE Handle, OBJECT_TYPE* ObjectType, PVOID* ReturnedObject) {
+NTSTATUS XBOXAPI ObReferenceObjectByHandle(HANDLE Handle, xmem::GuestPtr<OBJECT_TYPE> ObjectType,
+                                           xmem::GuestPtr<PVOID> ReturnedObject) {
     void* body = nullptr;
-    const NTSTATUS status = detail::state().ob.reference_by_handle(Handle, ObjectType, &body);
-    *ReturnedObject = body;   // null on failure, like the Xbox kernel
+    const NTSTATUS status = detail::state().ob.reference_by_handle(Handle, ObjectType.get(), &body);
+    *ReturnedObject = body ? xmem::guest(body) : 0;   // null on failure, like the Xbox kernel
     return status;
 }
 
 void XFASTCALL ObfDereferenceObject(PVOID Object) {
-    detail::state().ob.dereference(Object);
+    detail::state().ob.dereference(xmem::host<void>(Object));
 }
 
 }  // namespace xkrnl

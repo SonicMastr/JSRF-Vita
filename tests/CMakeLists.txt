@@ -162,11 +162,13 @@ if(JSRF_BUILD_HOST)
   # Spec M2 §7: a tiny program that crashes on a guest thread, run by the integration tests.
   add_executable(jsrf_crash_probe probes/guest_thread_crash.cpp)
   target_link_libraries(jsrf_crash_probe PRIVATE jsrf_host_core)
+  target_include_directories(jsrf_crash_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
   target_compile_features(jsrf_crash_probe PRIVATE cxx_std_20)
 
   # Spec M2 §3.1: a guest-requested exit with another guest thread still logging.
   add_executable(jsrf_exit_probe probes/guest_exit.cpp)
   target_link_libraries(jsrf_exit_probe PRIVATE jsrf_host_core)
+  target_include_directories(jsrf_exit_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
   target_compile_features(jsrf_exit_probe PRIVATE cxx_std_20)
 
 

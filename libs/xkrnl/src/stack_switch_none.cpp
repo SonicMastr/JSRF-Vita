@@ -47,6 +47,12 @@ uint32_t call_guest(const void*, const uint32_t*, uint32_t) {
     std::abort();
 }
 
+uint32_t default_guest_caller(xmem::GuestAddr fn, const uint32_t*, uint32_t) {
+    std::fprintf(stderr, "xkrnl: guest code at 0x%08X called, but no guest caller is installed (set_guest_caller)\n",
+                 unsigned(fn));
+    std::abort();
+}
+
 GuestRegs call_guest_regs(const void*, const uint32_t*, uint32_t, GuestRegs) {
     std::fprintf(stderr, "xkrnl: call_guest_regs without stack switching\n");
     std::abort();

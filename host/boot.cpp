@@ -274,7 +274,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     if (set_last_error->callconv != "stdcall")
         return fail("symbols: xdk.csv lists SetLastError as " + set_last_error->callconv +
                     ", but the XPP stubs call it as stdcall");
-    xapi::set_services(xapi::Services{reinterpret_cast<void(XBOXAPI*)(uint32_t)>(uintptr_t(set_last_error->address))});
+    xapi::set_services(xapi::Services{set_last_error->address});
     for (const xapi::XdkReplacement& r : xapi::xpp_replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }
@@ -669,7 +669,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
 
     // Step 12: run the original entry point on an Xbox thread (spec §6.2 step 7). The tick thread and the timer/DPC
     // thread must run before any guest code reads KeTickCount or sets a timer.
-    const auto entry = reinterpret_cast<xkrnl::EntryPoint>(uintptr_t(img.entry_point));
+    const xkrnl::EntryPoint entry = img.entry_point;
     rt.kernel().start_services();
     const uint64_t boot_start_ns = xplat_monotonic_ns();
     if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);

@@ -33,9 +33,9 @@ void XCDECL entry() {
     g_entry_ran = true;
     const uint8_t* kpcr = t_installed_kpcr;
     if (!kpcr) return;
-    const auto* kthread = reinterpret_cast<const uint8_t*>(uintptr_t(rd(kpcr, kpcr_off::CurrentThread)));
+    const auto* kthread = xmem::host<const uint8_t>(rd(kpcr, kpcr_off::CurrentThread));
     const uint32_t tls_data = rd(kthread, kthread_off::TlsData);
-    const auto* tls = reinterpret_cast<const uint8_t*>(uintptr_t(tls_data));
+    const auto* tls = xmem::host<const uint8_t>(tls_data);
     const uint8_t expected_template[4] = {1, 2, 3, 4};
     g_layout_ok = rd(kpcr, kpcr_off::StackBase) == tls_data + 0x14 &&   // align16(4 + 12) + 4
                   rd(tls, 0) == tls_data + 4 && std::memcmp(tls + 4, expected_template, 4) == 0;
@@ -50,7 +50,7 @@ TEST_CASE("Kernel runs the XBE entry on an Xbox thread and reports when every gu
     Kernel kernel(config, HostHooks{&remember_kpcr, nullptr});
     kernel.make_current();
     std::string err;
-    REQUIRE_MESSAGE(kernel.start_entry_thread(&entry, 0x10000, err), err);
+    REQUIRE_MESSAGE(kernel.start_entry_thread(test_support::routine<&entry>(), 0x10000, err), err);
     CHECK(kernel.wait_for_exit() == ExitReason::AllThreadsExited);
     CHECK(g_entry_ran);
     CHECK(g_layout_ok);

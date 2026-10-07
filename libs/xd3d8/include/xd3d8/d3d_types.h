@@ -4,6 +4,7 @@
 // §2.3 (locked rects and surface descriptions). Fields that hold guest pointers are DWORDs: the guest is 32-bit, and
 // every address the kernel hands out is below 2 GB (spec M2 §4.4), so the layout is the same on x64 test builds.
 #include <xkrnl/callconv.h>
+#include <xmem/guest.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -171,7 +172,8 @@ struct D3DVBLANKDATA {   // the vblank callback's argument (notes §2.4)
     DWORD Flags;
 };
 static_assert(sizeof(D3DVBLANKDATA) == 0xC);
-using D3DVBLANKCALLBACK = void(XCDECL*)(D3DVBLANKDATA*);   // 0x0015F9D0 ends in a plain RET: cdecl
+// The guest callback's address: void cdecl (D3DVBLANKDATA*); 0x0015F9D0 ends in a plain RET.
+using D3DVBLANKCALLBACK = xmem::GuestAddr;
 
 struct D3DRASTER_STATUS {   // FUN_0018D660 writes {InVBlank@0, ScanLine@4}
     BOOL InVBlank;

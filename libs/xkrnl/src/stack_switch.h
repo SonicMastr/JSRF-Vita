@@ -82,6 +82,9 @@ bool on_thread_stacks();
 // returns its EAX. When the calling thread is on a stack block and `fn` is guest code, `fn` runs on the guest
 // stack; otherwise it is called on the current stack.
 uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count);
+// The build's guest caller (xkrnl::set_guest_caller): call_guest at the routine's own address on 32-bit Windows, where
+// the XBE's code sits at its guest addresses (spec §6.1); a stop elsewhere.
+uint32_t default_guest_caller(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 // The same with ECX and EDX in and EAX, EDX and ST0 out (xkrnl::call_guest_regs, kernel.h).
 GuestRegs call_guest_regs(const void* fn, const uint32_t* args, uint32_t count, GuestRegs in);
 // xkrnl::guest_stack_below_entry (kernel.h).

@@ -42,7 +42,8 @@ detail::VertexSource stream_zero(const detail::Device& d) {
     const detail::StreamSlot& s = d.state.streams[0];
     if (!s.buffer) return {};
     void* data = detail::guest_ptr<void>(s.buffer->Data);
-    return detail::VertexSource{static_cast<const uint8_t*>(data), xkrnl::MmQueryAllocationSize(data), s.stride};
+    return detail::VertexSource{static_cast<const uint8_t*>(data), xkrnl::MmQueryAllocationSize(s.buffer->Data),
+                                 s.stride};
 }
 
 // The D3DVSDE registers (facts §8 item 9): -1 (VERTEX) writes the position and emits a vertex (NV097_SET_VERTEX4F);

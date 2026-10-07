@@ -153,11 +153,7 @@ std::optional<CriGlueServices> jsrf_cri_glue_services(const symbols::SymbolDb& s
     s.resume_thread = &guest_resume_thread;
     s.report_error = &guest_report_error;
     s.wait_for_next_field = &xd3d8::D3DDevice_BlockUntilVerticalBlank;
-    s.delay_100ns = [](int64_t relative) {
-        xkrnl::LARGE_INTEGER interval;
-        interval.QuadPart = relative;
-        xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, &interval);
-    };
+    s.delay_100ns = [](int64_t relative) { xkrnl::delay_execution(xkrnl::kKernelMode, false, relative); };
     s.dword_at = [](uint32_t address) { return reinterpret_cast<uint32_t*>(uintptr_t(address)); };
     s.virtual_now_ns = [] { return xkrnl::virtual_clock_now_ns().value_or(0); };
     return s;

@@ -1,6 +1,8 @@
 #pragma once
 // The Xbox kernel (xboxkrnl.exe) reimplemented as a C++ object (spec M2 §4). This is the host-facing API; the
 // functions the guest calls will be declared in xkrnl/functions.h (added with the first kernel functions).
+#include <xmem/guest.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -122,8 +124,9 @@ struct Config {
 enum class ExitReason : uint8_t { AllThreadsExited, ReturnToFirmware, Shutdown };
 const char* describe(ExitReason reason);
 
-// The XBE entry point: a plain function that takes nothing and ends in RET (0x00148023, spec §4).
-using EntryPoint = void(XCDECL*)();
+// The XBE entry point's address: a plain function that takes nothing and ends in RET (0x00148023, spec §4). A unit
+// test passes a host routine's id (host_routine).
+using EntryPoint = xmem::GuestAddr;
 
 // One kernel function xkrnl implements: the host points the XBE's thunk slot for `ordinal` at `function`
 // (spec M2 §3.3). `conv` comes from the function's own type (see implementation_entry.h).
@@ -211,6 +214,40 @@ std::optional<uint64_t> virtual_clock_now_ns();
 // (LockstepProgress::handoffs); nullopt in normal mode or with no current kernel. The A/B harness reads it to know
 // whether other guest code ran during a call (spec M7-D4).
 std::optional<uint64_t> token_handoffs();
+
+// NtAllocateVirtualMemory and NtFreeVirtualMemory for host callers (game::kernel's services, spec M11-D2): the guest's
+// base address and size, in host variables, in and out (spec M14-D2: the exports read and write them in guest memory).
+int32_t allocate_virtual_memory(xmem::GuestAddr& base, uint32_t zero_bits, uint32_t& size, uint32_t allocation_type,
+                                uint32_t protect);
+int32_t free_virtual_memory(xmem::GuestAddr& base, uint32_t& size, uint32_t free_type);
+
+// KeDelayExecutionThread for host code on a guest thread (the host's CRI glue, xd3d8's vblank wait): `interval` in
+// 100 ns, negative for relative, as the LARGE_INTEGER the export reads from guest memory. Returns its NTSTATUS.
+int32_t delay_execution(int8_t wait_mode, bool alertable, int64_t interval);
+// SHA-1 of host bytes, the computation behind XcSHAInit/Update/Final (the host's hash log header).
+void sha1(const void* data, size_t length, uint8_t digest[20]);
+
+// Routines the kernel calls (spec M14-D5, D6): thread start and system routines, DPCs, APCs, I/O completions, and the
+// libraries' guest callbacks. Each takes dword arguments, stdcall or cdecl (the caller restores the stack).
+//
+// A host routine goes where the guest would put a routine's address (a DPC of a library's own timer, a unit test's
+// thread routine): it receives the routine's dword arguments and returns its EAX.
+using HostRoutine = uint32_t (*)(const uint32_t* args, uint32_t count);
+// The routine's id, 0xFFFF0000 + n, where no Xbox code lies. The same function always gets the same id.
+xmem::GuestAddr host_routine(HostRoutine routine);
+bool is_host_routine(xmem::GuestAddr address);
+// A host object that a host routine needs back, passed where the guest would put a context value (a DPC's
+// DeferredContext, 32 bits on every host): its id, 1 or more. Release it before the object goes away.
+uint32_t host_context(void* object);
+void* host_context_object(uint32_t id);   // nullptr for an unknown or released id
+void release_host_context(uint32_t id);
+// How guest code is called. 32-bit Windows builds call the XBE's code at its own address (call_guest below, on the
+// guest stack when the thread has a stack block); a native host installs a caller that runs the code's translation
+// (spec M14-D6). Other builds stop the process when guest code is called before a caller is installed.
+using GuestCaller = uint32_t (*)(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
+void set_guest_caller(GuestCaller caller);   // nullptr restores the build's default
+// Calls the routine at `fn` (a host routine's id, or guest code) with `count` dword arguments; returns its EAX.
+uint32_t call_routine(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 
 // Guest and host stacks (spec M4b-D13). In deterministic mode every guest thread runs guest code on a guest stack and
 // host code on a separate host stack, both in the guest arena.

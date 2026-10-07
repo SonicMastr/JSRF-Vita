@@ -68,20 +68,21 @@ std::optional<uint64_t> virtual_deadline_ns(const KernelState& k, const LARGE_IN
 }
 
 // A user APC routine: XAPI passes NtUserIoApcDispatcher (a host function, reached through its thunk slot) or its own
-// routine. On a stack block (spec M4b-D13) call_guest decides by address where it runs.
+// routine. call_routine runs either (spec M14-D6); on a stack block (spec M4b-D13) call_guest decides by address
+// which stack it runs on.
 void run_user_apc(const UserApc& apc) {
-    if (on_thread_stacks()) {
-        const uint32_t args[3] = {uint32_t(uintptr_t(apc.context)), uint32_t(uintptr_t(apc.iosb)), 0};
-        call_guest(reinterpret_cast<const void*>(apc.routine), args, 3);
-    } else {
-        apc.routine(apc.context, apc.iosb, 0);
-    }
+    const uint32_t args[3] = {apc.context, apc.iosb.address(), 0};
+    call_routine(apc.routine, args, 3);
 }
 
+// What a wait on a file waits on: a notification event that is always signaled. It is host memory the guest never
+// sees, so its wait list is not linked to itself (the links would be guest addresses, spec M14-D2).
 DISPATCHER_HEADER& always_signaled() {
     static DISPATCHER_HEADER header = [] {
         DISPATCHER_HEADER h{};
-        init_dispatcher_header(h, EventNotificationObject, sizeof(KEVENT) / 4, 1);
+        h.Type = EventNotificationObject;
+        h.Size = sizeof(KEVENT) / 4;
+        h.SignalState = 1;
         return h;
     }();
     return header;
@@ -95,8 +96,8 @@ void init_dispatcher_header(DISPATCHER_HEADER& header, UCHAR type, UCHAR size_in
     header.Size = size_in_dwords;
     header.Inserted = 0;
     header.SignalState = signal_state;
-    header.WaitListHead.Flink = &header.WaitListHead;
-    header.WaitListHead.Blink = &header.WaitListHead;
+    header.WaitListHead.Flink = xmem::GuestPtr<LIST_ENTRY>::from(&header.WaitListHead);
+    header.WaitListHead.Blink = header.WaitListHead.Flink;
 }
 
 bool is_waitable(const DISPATCHER_HEADER& header) {
@@ -286,7 +287,7 @@ void Dispatcher::signal(DISPATCHER_HEADER& header) {
 
 }  // namespace detail
 
-LONG XBOXAPI KeSetEvent(KEVENT* Event, LONG /*Increment*/, BOOLEAN /*Wait*/) {
+LONG XBOXAPI KeSetEvent(xmem::GuestPtr<KEVENT> Event, LONG /*Increment*/, BOOLEAN /*Wait*/) {
     // Increment is a priority boost and Wait an optimization hint for the caller's next wait; neither changes what
     // the event does.
     detail::KernelState& k = detail::state();
@@ -307,9 +308,9 @@ NTSTATUS set_event_by_handle(KernelState& k, HANDLE EventHandle, LONG* PreviousS
 }
 }  // namespace detail
 
-NTSTATUS XBOXAPI NtCreateEvent(HANDLE* EventHandle, OBJECT_ATTRIBUTES* ObjectAttributes, ULONG EventType,
-                               BOOLEAN InitialState) {
-    *EventHandle = nullptr;
+NTSTATUS XBOXAPI NtCreateEvent(xmem::GuestPtr<HANDLE> EventHandle, xmem::GuestPtr<OBJECT_ATTRIBUTES> ObjectAttributes,
+                               ULONG EventType, BOOLEAN InitialState) {
+    *EventHandle = 0;
     if (ObjectAttributes && ObjectAttributes->ObjectName) {
         detail::warn_once("NtCreateEvent", 0,
                           "named events are not supported (spec M2 §4.5); returning STATUS_NOT_IMPLEMENTED");
@@ -320,14 +321,14 @@ NTSTATUS XBOXAPI NtCreateEvent(HANDLE* EventHandle, OBJECT_ATTRIBUTES* ObjectAtt
     auto* event = static_cast<KEVENT*>(k.ob.create(k.ob.event_type, sizeof(KEVENT)));
     if (!event) return STATUS_INSUFFICIENT_RESOURCES;
     detail::init_dispatcher_header(event->Header, UCHAR(EventType), sizeof(KEVENT) / 4, InitialState ? 1 : 0);
-    const NTSTATUS status = k.ob.insert_handle(event, EventHandle);
+    const NTSTATUS status = k.ob.insert_handle(event, EventHandle.get());
     k.ob.dereference(event);   // from now on the handle holds the only reference
     return status;
 }
 
-NTSTATUS XBOXAPI NtSetEvent(HANDLE EventHandle, LONG* PreviousState) {
+NTSTATUS XBOXAPI NtSetEvent(HANDLE EventHandle, xmem::GuestPtr<LONG> PreviousState) {
     detail::KernelState& k = detail::state();
-    const NTSTATUS status = detail::set_event_by_handle(k, EventHandle, PreviousState);
+    const NTSTATUS status = detail::set_event_by_handle(k, EventHandle, PreviousState.get());
     if (k.token) k.token->preempt_point(detail::current_thread_or_null());   // amendment A6
     return status;
 }
@@ -343,19 +344,22 @@ NTSTATUS XBOXAPI NtClearEvent(HANDLE EventHandle) {
 }
 
 NTSTATUS XBOXAPI KeWaitForSingleObject(PVOID Object, ULONG /*WaitReason*/, KPROCESSOR_MODE WaitMode,
-                                       BOOLEAN Alertable, LARGE_INTEGER* Timeout) {
-    auto* header = static_cast<DISPATCHER_HEADER*>(Object);
+                                       BOOLEAN Alertable, xmem::GuestPtr<LARGE_INTEGER> Timeout) {
+    auto* header = xmem::host<DISPATCHER_HEADER>(Object);
     if (!detail::is_waitable(*header)) {
         detail::warn_once("KeWaitForSingleObject", header->Type,
                           "cannot wait on this dispatcher object type; returning STATUS_NOT_IMPLEMENTED");
         return STATUS_NOT_IMPLEMENTED;
     }
     return detail::state().dispatcher.wait(detail::current_thread(), &header, 1, WaitAny, Alertable != 0, WaitMode,
-                                        Timeout);
+                                        Timeout.get());
 }
 
-NTSTATUS XBOXAPI NtWaitForMultipleObjectsEx(ULONG Count, HANDLE* Handles, ULONG WaitType, KPROCESSOR_MODE WaitMode,
-                                            BOOLEAN Alertable, LARGE_INTEGER* Timeout) {
+namespace {
+
+// NtWaitForMultipleObjectsEx's work on host pointers (NtWaitForSingleObject[Ex] pass their one handle).
+NTSTATUS wait_for_handles(ULONG Count, const HANDLE* Handles, ULONG WaitType, KPROCESSOR_MODE WaitMode,
+                          BOOLEAN Alertable, const LARGE_INTEGER* Timeout) {
     if (Count == 0 || Count > kMaximumWaitObjects || (WaitType != WaitAll && WaitType != WaitAny))
         return STATUS_INVALID_PARAMETER;
     detail::KernelState& k = detail::state();
@@ -370,7 +374,7 @@ NTSTATUS XBOXAPI NtWaitForMultipleObjectsEx(ULONG Count, HANDLE* Handles, ULONG 
         headers[referenced] = detail::waitable_header(k, bodies[referenced]);
         if (!headers[referenced]) {
             // One warning per object type (its pool tag), so each unsupported type shows up in the log.
-            const OBJECT_TYPE* type = detail::ObjectManager::header_of(bodies[referenced])->Type;
+            const OBJECT_TYPE* type = detail::ObjectManager::header_of(bodies[referenced])->Type.get();
             const ULONG type_tag = type ? type->PoolTag : 0;
             k.ob.dereference(bodies[referenced]);
             detail::warn_once("NtWaitForMultipleObjectsEx", type_tag,
@@ -387,13 +391,21 @@ NTSTATUS XBOXAPI NtWaitForMultipleObjectsEx(ULONG Count, HANDLE* Handles, ULONG 
     return status;
 }
 
-NTSTATUS XBOXAPI NtWaitForSingleObjectEx(HANDLE Handle, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
-                                         LARGE_INTEGER* Timeout) {
-    return NtWaitForMultipleObjectsEx(1, &Handle, WaitAny, WaitMode, Alertable, Timeout);
+}  // namespace
+
+NTSTATUS XBOXAPI NtWaitForMultipleObjectsEx(ULONG Count, xmem::GuestPtr<HANDLE> Handles, ULONG WaitType,
+                                            KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
+                                            xmem::GuestPtr<LARGE_INTEGER> Timeout) {
+    return wait_for_handles(Count, Handles.get(), WaitType, WaitMode, Alertable, Timeout.get());
 }
 
-NTSTATUS XBOXAPI NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, LARGE_INTEGER* Timeout) {
-    return NtWaitForMultipleObjectsEx(1, &Handle, WaitAny, kUserMode, Alertable, Timeout);
+NTSTATUS XBOXAPI NtWaitForSingleObjectEx(HANDLE Handle, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
+                                         xmem::GuestPtr<LARGE_INTEGER> Timeout) {
+    return wait_for_handles(1, &Handle, WaitAny, WaitMode, Alertable, Timeout.get());
+}
+
+NTSTATUS XBOXAPI NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, xmem::GuestPtr<LARGE_INTEGER> Timeout) {
+    return wait_for_handles(1, &Handle, WaitAny, kUserMode, Alertable, Timeout.get());
 }
 
 }  // namespace xkrnl

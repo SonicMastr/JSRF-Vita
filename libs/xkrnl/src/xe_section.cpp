@@ -23,14 +23,14 @@ std::mutex g_section_count_lock;
 
 }  // namespace
 
-NTSTATUS XBOXAPI XeLoadSection(XBE_SECTION_HEADER* Section) {
+NTSTATUS XBOXAPI XeLoadSection(xmem::GuestPtr<XBE_SECTION_HEADER> Section) {
     if (!Section) return STATUS_INVALID_PARAMETER;
     std::lock_guard<std::mutex> guard(g_section_count_lock);
     ++Section->SectionReferenceCount;
     return STATUS_SUCCESS;
 }
 
-NTSTATUS XBOXAPI XeUnloadSection(XBE_SECTION_HEADER* Section) {
+NTSTATUS XBOXAPI XeUnloadSection(xmem::GuestPtr<XBE_SECTION_HEADER> Section) {
     if (!Section) return STATUS_INVALID_PARAMETER;
     std::lock_guard<std::mutex> guard(g_section_count_lock);
     if (Section->SectionReferenceCount == 0) return STATUS_INVALID_PARAMETER;   // never loaded, or already unloaded

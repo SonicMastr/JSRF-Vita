@@ -9,6 +9,7 @@
 #include <new>
 #include <vector>
 
+#include "kernel_memory.h"
 #include "adpcm.h"
 #include "buffer.h"
 #include "lock.h"
@@ -78,7 +79,7 @@ constexpr LONG kReverbOff = -10000;       // DSI3DL2LISTENER lRoom at its minimu
 HRESULT XBOXAPI DirectSoundCreate(const void*, void** ppDirectSound, void*) {
     const detail::ApiLock lock;
     if (!ppDirectSound) return kDSErrInvalidCall;
-    void* memory = xkrnl::ExAllocatePool(sizeof(DirectSound));
+    void* memory = detail::pool_alloc(sizeof(DirectSound));
     if (!memory) return kDSErrOutOfMemory;
     *ppDirectSound = new (memory) DirectSound();
     detail::start_mix_clock();   // when the host set outputs (spec M6-D2); once
@@ -96,10 +97,10 @@ DWORD XBOXAPI IDirectSound_Release(void* pDS) {
     DirectSound* ds = checked_ds(pDS, "IDirectSound_Release");
     if (!ds) return 0;
     if (--ds->refcount > 0) return ds->refcount;
-    if (ds->image_desc) xkrnl::ExFreePool(ds->image_desc);
+    detail::pool_free(ds->image_desc);
     ds->magic = 0;
     ds->~DirectSound();
-    xkrnl::ExFreePool(ds);
+    detail::pool_free(ds);
     return 0;
 }
 
@@ -126,7 +127,7 @@ HRESULT XBOXAPI IDirectSound_DownloadEffectsImage(void* pDS, const void* pvImage
     const auto* bytes = static_cast<const uint8_t*>(pvImageBuffer);
     ds->effects_image.assign(bytes, bytes + dwImageSize);
     if (!ds->image_desc) {
-        ds->image_desc = xkrnl::ExAllocatePool(kImageDescBytes);
+        ds->image_desc = detail::pool_alloc(kImageDescBytes);
         if (!ds->image_desc) return kDSErrOutOfMemory;
         std::memset(ds->image_desc, 0, kImageDescBytes);
     }
@@ -172,7 +173,7 @@ HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pd
     const detail::ApiLock lock;
     if (!checked_ds(pDS, "IDirectSound_CreateSoundBuffer")) return kDSErrInvalidCall;
     if (!pdsbd || !pdsbd->lpwfxFormat || !ppBuffer) return kDSErrInvalidCall;
-    void* memory = xkrnl::ExAllocatePool(sizeof(detail::Buffer));
+    void* memory = detail::pool_alloc(sizeof(detail::Buffer));
     if (!memory) return kDSErrOutOfMemory;
     auto* buffer = new (memory) detail::Buffer();
     buffer->format = *pdsbd->lpwfxFormat;
@@ -180,10 +181,10 @@ HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pd
     buffer->headroom = (pdsbd->dwFlags & (kCaps3d | kCapsNoHeadroom)) ? 0 : kDefaultHeadroom;
     if (pdsbd->dwBufferBytes != 0) {
         // Low memory, like every address the guest is given (AGENTS.md "Kernel rules"); 4 = PAGE_READWRITE.
-        void* data = xkrnl::MmAllocateContiguousMemoryEx(pdsbd->dwBufferBytes, 0, 0x7FFFFFFF, 0x1000, 4);
+        void* data = detail::contiguous_alloc(pdsbd->dwBufferBytes, 0x7FFFFFFF, 0x1000, 4);
         if (!data) {
             buffer->magic = 0;
-            xkrnl::ExFreePool(buffer);
+            detail::pool_free(buffer);
             return kDSErrOutOfMemory;
         }
         std::memset(data, 0, pdsbd->dwBufferBytes);

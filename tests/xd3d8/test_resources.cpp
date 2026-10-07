@@ -104,15 +104,15 @@ TEST_CASE("Register adds the base without masking (the game's render-target and 
     D3dFixture f;
     create_jsrf_device();
     // 0x0014F408-0x0014F453: header from the game, XGSetSurfaceHeader leaves Data = 0, then Register(hdr, mem).
-    void* mem = xkrnl::MmAllocateContiguousMemoryEx(4096, 0, 0x7FFFFFFF, 0x4000, 4);
+    xkrnl::PVOID mem = xkrnl::MmAllocateContiguousMemoryEx(4096, 0, 0x7FFFFFFF, 0x4000, 4);
     D3DSurface header{};
     header.Common = 0x50001;   // what XGSetSurfaceHeader writes (notes §A)
-    D3DResource_Register(reinterpret_cast<D3DResource*>(&header), mem);
-    CHECK(header.Data == detail::guest_address(mem));   // the full pointer, not & 0x3FFFFFF
+    D3DResource_Register(reinterpret_cast<D3DResource*>(&header), detail::guest_ptr<void>(mem));
+    CHECK(header.Data == mem);   // the full pointer, not & 0x3FFFFFF
     D3DResource offset_header{};
     offset_header.Data = 0x100;
-    D3DResource_Register(&offset_header, mem);
-    CHECK(offset_header.Data == detail::guest_address(mem) + 0x100);
+    D3DResource_Register(&offset_header, detail::guest_ptr<void>(mem));
+    CHECK(offset_header.Data == mem + 0x100);
     xkrnl::MmFreeContiguousMemory(mem);
 }
 
@@ -167,22 +167,22 @@ TEST_CASE("Release of a header the game built itself drops the count and frees n
     create_jsrf_device();
     // The game's user-memory vertex buffer (0x0014D640): malloc'd header, XGSetVertexBufferHeader (Common 1, no
     // kCommonD3DCreated), then Register with the game's own memory. Header and memory stay the game's.
-    void* mem = xkrnl::MmAllocateContiguousMemoryEx(4096, 0, 0x7FFFFFFF, 0x4000, 4);
+    xkrnl::PVOID mem = xkrnl::MmAllocateContiguousMemoryEx(4096, 0, 0x7FFFFFFF, 0x4000, 4);
     D3DResource header{};
     header.Common = 1;
-    D3DResource_Register(&header, mem);
+    D3DResource_Register(&header, detail::guest_ptr<void>(mem));
     CHECK(D3DResource_Release(&header) == 0);
     CHECK(header.Common == 0);                       // the count really reached 0 (it used to stay at 1)
     CHECK(xkrnl::MmQueryAllocationSize(mem) > 0);    // the game's memory was not freed
     xkrnl::MmFreeContiguousMemory(mem);
 
     // A surface header of the same kind, bound as a render target: the device's reference keeps it.
-    void* surface_mem = xkrnl::MmAllocateContiguousMemoryEx(4096, 0, 0x7FFFFFFF, 0x4000, 4);
+    xkrnl::PVOID surface_mem = xkrnl::MmAllocateContiguousMemoryEx(4096, 0, 0x7FFFFFFF, 0x4000, 4);
     D3DSurface surface{};
     surface.Common = 0x50001;   // XGSetSurfaceHeader (notes §A)
     surface.Format = make_format(0x12, 2, 1, 0, 0, 0);
     surface.Size = make_size(16, 16, 64);
-    D3DResource_Register(reinterpret_cast<D3DResource*>(&surface), surface_mem);
+    D3DResource_Register(reinterpret_cast<D3DResource*>(&surface), detail::guest_ptr<void>(surface_mem));
     REQUIRE(D3DDevice_SetRenderTarget(&surface, nullptr) == kS_OK);
     CHECK(D3DResource_Release(reinterpret_cast<D3DResource*>(&surface)) == 0);
     CHECK(surface.Common == (0x50000 | kCommonInternalRefOne));

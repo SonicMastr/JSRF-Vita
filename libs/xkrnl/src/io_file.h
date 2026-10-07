@@ -71,7 +71,8 @@ NTSTATUS object_path(KernelState& k, const OBJECT_ATTRIBUTES* attributes, std::s
 // (Information 0 on failure). A call that cannot resolve its handle (STATUS_INVALID_HANDLE, a handle of another type)
 // returns that status and leaves the block alone, because on NT no request was ever started. NtCreateFile and
 // NtOpenFile have no handle to resolve, so they fill the block for every outcome, including a bad name.
-NTSTATUS complete_io(KernelState& k, HANDLE event, PIO_APC_ROUTINE apc, PVOID apc_context, IO_STATUS_BLOCK* iosb,
+NTSTATUS complete_io(KernelState& k, HANDLE event, PIO_APC_ROUTINE apc, PVOID apc_context,
+                     xmem::GuestPtr<IO_STATUS_BLOCK> iosb,
                      NTSTATUS status, ULONG_PTR information);
 
 // FATX limits a name to 42 characters, so a longer host name cannot be the name of anything on the Xbox's disk and

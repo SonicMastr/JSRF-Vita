@@ -19,6 +19,11 @@ using namespace host;
 
 namespace {
 
+// A/B runs real x86 code on host memory, which needs the hybrid host's layout: xmem's base 0 (spec M14-D1).
+struct HybridKernelFixture : KernelFixture {
+    HybridKernelFixture() : KernelFixture({}, false, 0, test_support::GuestLayout::Identity) {}
+};
+
 uint32_t g_globals[4] = {};   // the compared memory, reported at guest address 0x1000
 uint64_t g_activity = 0;      // the stand-in kernel activity count
 
@@ -168,7 +173,7 @@ struct AbRun {
 }  // namespace
 
 TEST_CASE("A/B: a replacement that does what the original does passes, and its effect happens once") {
-    KernelFixture f;
+    HybridKernelFixture f;
     std::memset(g_globals, 0, sizeof g_globals);
     Site site(reinterpret_cast<const void*>(&original_step));
     const game::Replacement row = JSRF_REPLACE(site.address(), good_step, site.bytes.c_str());
@@ -184,7 +189,7 @@ TEST_CASE("A/B: a replacement that does what the original does passes, and its e
 }
 
 TEST_CASE("A/B: a different result stops the run, naming the function, the call and the registers") {
-    KernelFixture f;
+    HybridKernelFixture f;
     std::memset(g_globals, 0, sizeof g_globals);
     Site site(reinterpret_cast<const void*>(&original_step));
     const game::Replacement row = JSRF_REPLACE(site.address(), wrong_result, site.bytes.c_str());
@@ -196,7 +201,7 @@ TEST_CASE("A/B: a different result stops the run, naming the function, the call 
 }
 
 TEST_CASE("A/B: a different write to the compared memory stops the run at its address") {
-    KernelFixture f;
+    HybridKernelFixture f;
     std::memset(g_globals, 0, sizeof g_globals);
     Site site(reinterpret_cast<const void*>(&original_step));
     const game::Replacement row = JSRF_REPLACE(site.address(), wrong_memory, site.bytes.c_str());
@@ -208,7 +213,7 @@ TEST_CASE("A/B: a different write to the compared memory stops the run at its ad
 }
 
 TEST_CASE("A/B: a float result is compared as the float the caller stores (ST0)") {
-    KernelFixture f;
+    HybridKernelFixture f;
     Site site(reinterpret_cast<const void*>(&original_unit));
     const game::Replacement row = JSRF_REPLACE(site.address(), wrong_unit, site.bytes.c_str());
     AbRun run(row, site, 1);
@@ -218,7 +223,7 @@ TEST_CASE("A/B: a float result is compared as the float the caller stores (ST0)"
 }
 
 TEST_CASE("A/B: a bool result is compared by its own byte, whatever the original left in EAX's upper bytes") {
-    KernelFixture f;
+    HybridKernelFixture f;
     // mov eax, 0x12345601; ret: what MSVC's `mov al, 1` can leave behind in a bool function.
     const std::vector<uint8_t> true_with_garbage = {0xB8, 0x01, 0x56, 0x34, 0x12, 0xC3};
     Site site(true_with_garbage);
@@ -238,7 +243,7 @@ TEST_CASE("A/B: a bool result is compared by its own byte, whatever the original
 }
 
 TEST_CASE("A/B: the first call is compared, then every nth (spec M9-D7)") {
-    KernelFixture f;
+    HybridKernelFixture f;
     std::memset(g_globals, 0, sizeof g_globals);
     Site site(reinterpret_cast<const void*>(&original_step));
     const game::Replacement row = JSRF_REPLACE(site.address(), good_step, site.bytes.c_str());
@@ -252,7 +257,7 @@ TEST_CASE("A/B: the first call is compared, then every nth (spec M9-D7)") {
 }
 
 TEST_CASE("A/B: the original gets a fastcall's ECX and EDX") {
-    KernelFixture f;
+    HybridKernelFixture f;
     Site site(reinterpret_cast<const void*>(&original_fast));
     const game::Replacement row = JSRF_REPLACE(site.address(), wrong_fast, site.bytes.c_str());
     AbRun run(row, site, 1);
@@ -263,7 +268,7 @@ TEST_CASE("A/B: the original gets a fastcall's ECX and EDX") {
 }
 
 TEST_CASE("A/B: an original that lets other code run cannot be compared, and says so (spec M7-D4)") {
-    KernelFixture f;
+    HybridKernelFixture f;
     Site site(reinterpret_cast<const void*>(&original_waits));
     const game::Replacement row = JSRF_REPLACE(site.address(), same_as_waits, site.bytes.c_str());
     AbRun run(row, site, 1);
@@ -274,7 +279,7 @@ TEST_CASE("A/B: an original that lets other code run cannot be compared, and say
 }
 
 TEST_CASE("A/B refuses a method or a pointer parameter without a footprint, and a function two rows share") {
-    KernelFixture f;
+    HybridKernelFixture f;
     Site site(reinterpret_cast<const void*>(&original_step));
     Site other(reinterpret_cast<const void*>(&original_step));
     std::vector<std::string> stops;
@@ -302,7 +307,7 @@ TEST_CASE("A/B refuses a method or a pointer parameter without a footprint, and 
 }
 
 TEST_CASE("A/B refuses a row marked lockstep-only, with its reason (spec M11-D3)") {
-    KernelFixture f;
+    HybridKernelFixture f;
     Site site(reinterpret_cast<const void*>(&original_step));
     std::vector<std::string> stops;
     std::string err;
@@ -314,7 +319,7 @@ TEST_CASE("A/B refuses a row marked lockstep-only, with its reason (spec M11-D3)
 }
 
 TEST_CASE("A/B: a footprint's regions are compared and restored like the globals (spec M9-D7)") {
-    KernelFixture f;
+    HybridKernelFixture f;
     std::memset(g_globals, 0, sizeof g_globals);
     std::memset(g_outside, 0, sizeof g_outside);
     Site site(reinterpret_cast<const void*>(&original_fill));
@@ -340,7 +345,7 @@ TEST_CASE("A/B: a footprint's regions are compared and restored like the globals
 }
 
 TEST_CASE("A/B: a fastcall footprint reads the pointer in ECX") {
-    KernelFixture f;
+    HybridKernelFixture f;
     std::memset(g_outside, 0, sizeof g_outside);
     Site site(reinterpret_cast<const void*>(&original_fast_fill));
     const game::Replacement row =
@@ -353,7 +358,7 @@ TEST_CASE("A/B: a fastcall footprint reads the pointer in ECX") {
 }
 
 TEST_CASE("A/B: a footprint with more regions than a call can hold stops the run") {
-    KernelFixture f;
+    HybridKernelFixture f;
     Site site(reinterpret_cast<const void*>(&original_fill));
     const game::Replacement row =
         game::with_footprint(JSRF_REPLACE(site.address(), good_fill, site.bytes.c_str()), too_many_regions);
@@ -376,7 +381,7 @@ patch::AbConfig scrub_config(const game::Replacement& row, bool original, const 
 }
 
 TEST_CASE("stack scrub: a row that is not replaced runs its original through its entry, a replaced one its own") {
-    KernelFixture f;
+    HybridKernelFixture f;
     Site site(reinterpret_cast<const void*>(&original_step));
     const game::Replacement row = JSRF_REPLACE(site.address(), wrong_result, site.bytes.c_str());
     const std::vector<const game::Replacement*> rows{&row};
@@ -400,7 +405,7 @@ TEST_CASE("stack scrub: a row that is not replaced runs its original through its
 }
 
 TEST_CASE("stack scrub: an original that lets other code run stops the run (spec M11-D8)") {
-    KernelFixture f;
+    HybridKernelFixture f;
     Site site(reinterpret_cast<const void*>(&original_waits));
     const game::Replacement row = JSRF_REPLACE(site.address(), same_as_waits, site.bytes.c_str());
     const std::vector<const game::Replacement*> rows{&row};

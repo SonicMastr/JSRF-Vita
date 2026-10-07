@@ -12,7 +12,8 @@ bool raise_and_catch() {
     EXCEPTION_RECORD record{};
     record.ExceptionCode = 0xE0000042;   // an application-defined code
     __try {
-        xkrnl::RtlRaiseException(&record);
+        // A raw address: the forward hands it to ntdll, where the record really is (xmem's base is 0 here).
+        xkrnl::RtlRaiseException(xkrnl::PVOID(reinterpret_cast<uintptr_t>(&record)));
     } __except (GetExceptionCode() == 0xE0000042 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
         return true;
     }
@@ -28,7 +29,7 @@ void* g_chain_head_after_unwind = nullptr;   // fs:[0] read right after RtlUnwin
 // An inner SEH frame with a termination handler, which asks RtlUnwind to unwind down to `target_frame`.
 __declspec(noinline) void unwind_inner_frame_to(void* target_frame) {
     __try {
-        xkrnl::RtlUnwind(target_frame, nullptr, nullptr, nullptr);
+        xkrnl::RtlUnwind(xkrnl::PVOID(reinterpret_cast<uintptr_t>(target_frame)), 0, 0, 0);
         // Read here, before this function's own epilogue restores fs:[0]: only an RtlUnwind that really unlinked the
         // frames leaves `target_frame` at the head. If it did nothing, the head is this function's own registration.
         g_chain_head_after_unwind = reinterpret_cast<void*>(__readfsdword(0));

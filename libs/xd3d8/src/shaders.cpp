@@ -63,14 +63,14 @@ std::set<DWORD> g_pixel_handles;
 
 template <typename T>
 T* new_in_pool() {
-    void* p = xkrnl::ExAllocatePool(sizeof(T));
+    void* p = detail::pool_alloc(sizeof(T));
     return p ? new (p) T() : nullptr;
 }
 
 template <typename T>
 void delete_in_pool(T* p) {
     p->~T();
-    xkrnl::ExFreePool(p);
+    detail::pool_free(p);
 }
 
 // The XVS program length in dwords: the header, then its instructions of 4 dwords each. The instruction count is

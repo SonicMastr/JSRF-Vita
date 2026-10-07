@@ -30,7 +30,8 @@ void XBOXAPI record_run(PVOID context) {
 // Stands in for XAPI's thread startup (0x00147EBB): calls the routine, then ends the thread with
 // PsTerminateSystemThread, which never returns.
 void XBOXAPI fake_xapi_startup(PKSTART_ROUTINE routine, PVOID context) {
-    routine(context);
+    const uint32_t argument = context;
+    call_routine(routine, &argument, 1);
     PsTerminateSystemThread(0x1234);
 }
 
@@ -39,12 +40,12 @@ void XBOXAPI raise_and_return(PVOID) {
     KeRaiseIrqlToDpcLevel();
 }
 
-OBJECT_TYPE* thread_type(KernelFixture& f) {
-    return static_cast<OBJECT_TYPE*>(f.kernel->data_export(259));   // PsThreadObjectType
+xmem::GuestPtr<OBJECT_TYPE> thread_type(KernelFixture& f) {
+    return xmem::GuestPtr<OBJECT_TYPE>::from(static_cast<OBJECT_TYPE*>(f.kernel->data_export(259)));   // PsThreadObjectType
 }
 
 // The event that report_start_then_wait (below) blocks on; tests create and set it.
-HANDLE g_release_event = nullptr;
+HANDLE g_release_event = 0;
 
 // Lets a guest thread that waits on g_release_event (and may still be suspended) run to its end, either when the
 // test releases it on purpose or when a failed REQUIRE unwinds the test. ~Kernel waits for guest threads, so a
@@ -60,11 +61,11 @@ struct ThreadReleaser {
     void release() {
         if (!armed) return;
         armed = false;
-        if (release_event != nullptr) NtSetEvent(release_event, nullptr);
+        if (release_event != 0) NtSetEvent(release_event, nullptr);
         // Resume until the suspend count is zero. Resuming a thread that is not suspended reports 0. The count
         // cannot exceed 0x7F (the NT limit), which bounds the loop even if a resume stops lowering it.
         ULONG previous = 0;
-        for (int i = 0; i < 0x7F && NtResumeThread(thread, &previous) == STATUS_SUCCESS && previous > 0; ++i) {}
+        for (int i = 0; i < 0x7F && NtResumeThread(thread, g(&previous)) == STATUS_SUCCESS && previous > 0; ++i) {}
     }
 };
 
@@ -86,24 +87,25 @@ struct LogCapture {
 TEST_CASE("PsCreateSystemThreadEx runs StartRoutine through SystemRoutine, and the thread object signals on exit") {
     KernelFixture f;
     g_runs = 0;
-    HANDLE thread = nullptr;
-    HANDLE id = nullptr;
-    int marker = 0;
-    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0x10000, 0x14, &id, &record_run, &marker, FALSE, FALSE,
-                                   &fake_xapi_startup) == STATUS_SUCCESS);
-    CHECK(id != nullptr);
-    CHECK(uintptr_t(id) % 4 == 0);
+    HANDLE thread = 0;
+    HANDLE id = 0;
+    int& marker = f.block.object<int>();
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0x10000, 0x14, g(&id), test_support::routine<&record_run>(),
+                                   test_support::GuestBlock::addr(&marker), FALSE, FALSE,
+                                   test_support::routine<&fake_xapi_startup>()) == STATUS_SUCCESS);
+    CHECK(id != 0);
+    CHECK(id % 4 == 0);
     LARGE_INTEGER five_seconds = relative_ms(5000);
-    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     CHECK(g_runs == 1);
-    CHECK(g_context == uintptr_t(&marker));
-    CHECK(g_unique_thread == uint32_t(uintptr_t(id)));   // ETHREAD.UniqueThread is the id the caller got back
+    CHECK(g_context == test_support::GuestBlock::addr(&marker));
+    CHECK(g_unique_thread == id);   // ETHREAD.UniqueThread is the id the caller got back
 
     // The thread is gone, but its object lives on while the handle is open.
-    PVOID body = nullptr;
-    REQUIRE(ObReferenceObjectByHandle(thread, thread_type(f), &body) == STATUS_SUCCESS);
-    CHECK(static_cast<DISPATCHER_HEADER*>(body)->Type == ThreadObject);
-    CHECK(static_cast<DISPATCHER_HEADER*>(body)->SignalState == 1);
+    PVOID body = 0;
+    REQUIRE(ObReferenceObjectByHandle(thread, thread_type(f), g(&body)) == STATUS_SUCCESS);
+    CHECK(xmem::host<DISPATCHER_HEADER>(body)->Type == ThreadObject);
+    CHECK(xmem::host<DISPATCHER_HEADER>(body)->SignalState == 1);
     ObfDereferenceObject(body);
     CHECK(NtClose(thread) == STATUS_SUCCESS);
 }
@@ -111,11 +113,11 @@ TEST_CASE("PsCreateSystemThreadEx runs StartRoutine through SystemRoutine, and t
 TEST_CASE("without a SystemRoutine the StartRoutine runs directly, and returning ends the thread") {
     KernelFixture f;
     g_runs = 0;
-    HANDLE thread = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &record_run, nullptr, FALSE, FALSE, nullptr) ==
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&record_run>(), 0, FALSE, FALSE, 0) ==
             STATUS_SUCCESS);
     LARGE_INTEGER five_seconds = relative_ms(5000);
-    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     CHECK(g_runs == 1);
     NtClose(thread);
 }
@@ -123,32 +125,32 @@ TEST_CASE("without a SystemRoutine the StartRoutine runs directly, and returning
 TEST_CASE("a suspended thread starts when its suspend count reaches zero (spec M2 §4.3)") {
     KernelFixture f;
     g_runs = 0;
-    HANDLE thread = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &record_run, nullptr, TRUE, FALSE, nullptr) ==
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&record_run>(), 0, TRUE, FALSE, 0) ==
             STATUS_SUCCESS);
-    ThreadReleaser releaser(thread, nullptr);   // no event: it only has to be resumed if a check below fails
+    ThreadReleaser releaser(thread, 0);   // no event: it only has to be resumed if a check below fails
     xplat_sleep_ns(50'000'000);
     CHECK(g_runs == 0);
     ULONG previous = 99;
-    CHECK(NtSuspendThread(thread, &previous) == STATUS_SUCCESS);   // not started yet: the count goes up
+    CHECK(NtSuspendThread(thread, g(&previous)) == STATUS_SUCCESS);   // not started yet: the count goes up
     CHECK(previous == 1);
-    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(NtResumeThread(thread, g(&previous)) == STATUS_SUCCESS);
     CHECK(previous == 2);
     xplat_sleep_ns(50'000'000);
     CHECK(g_runs == 0);   // still suspended once
-    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(NtResumeThread(thread, g(&previous)) == STATUS_SUCCESS);
     CHECK(previous == 1);
     LARGE_INTEGER five_seconds = relative_ms(5000);
-    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     CHECK(g_runs == 1);
     NtClose(thread);
 }
 
 TEST_CASE("NtCurrentThread and the priority calls work on the calling thread") {
     KernelFixture f;
-    PVOID self = nullptr;
-    REQUIRE(ObReferenceObjectByHandle(detail::current_thread_handle(), thread_type(f), &self) == STATUS_SUCCESS);
-    CHECK(self == detail::current_thread().kthread);
+    PVOID self = 0;
+    REQUIRE(ObReferenceObjectByHandle(detail::current_thread_handle(), thread_type(f), g(&self)) == STATUS_SUCCESS);
+    CHECK(self == xmem::guest(detail::current_thread().kthread));
     CHECK(KeSetBasePriorityThread(self, 2) == 0);   // THREAD_PRIORITY_HIGHEST
     CHECK(KeQueryBasePriorityThread(self) == 2);
     CHECK(KeSetBasePriorityThread(self, 0) == 2);
@@ -162,11 +164,11 @@ TEST_CASE("a guest thread that exits at DISPATCH_LEVEL is lowered, so the dispat
     HostHooks hooks;
     hooks.log = &LogCapture::hook;
     KernelFixture f(hooks);
-    HANDLE thread = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &raise_and_return, nullptr, FALSE, FALSE, nullptr) ==
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&raise_and_return>(), 0, FALSE, FALSE, 0) ==
             STATUS_SUCCESS);
     LARGE_INTEGER five_seconds = relative_ms(5000);
-    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     // The exit path lowers the IRQL before it signals the thread object, so the dispatch lock is free by now.
     // If it were not, raising below would block forever (the test would hang).
     const KIRQL old = KeRaiseIrqlToDpcLevel();
@@ -178,15 +180,15 @@ TEST_CASE("a guest thread that exits at DISPATCH_LEVEL is lowered, so the dispat
 
 TEST_CASE("ThreadManager::find stops returning a thread once it has ended") {
     KernelFixture f;
-    HANDLE thread = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &record_run, nullptr, FALSE, FALSE, nullptr) ==
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&record_run>(), 0, FALSE, FALSE, 0) ==
             STATUS_SUCCESS);
-    PVOID body = nullptr;
-    REQUIRE(ObReferenceObjectByHandle(thread, thread_type(f), &body) == STATUS_SUCCESS);
+    PVOID body = 0;
+    REQUIRE(ObReferenceObjectByHandle(thread, thread_type(f), g(&body)) == STATUS_SUCCESS);
     LARGE_INTEGER five_seconds = relative_ms(5000);
-    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     detail::state().dispatcher.lock();   // find() is used under the dispatcher lock (see ps_thread.cpp)
-    CHECK(detail::state().threads.find(body) == nullptr);
+    CHECK(detail::state().threads.find(xmem::host<const void>(body)) == nullptr);
     detail::state().dispatcher.unlock();
     CHECK(KeQueryBasePriorityThread(body) == 0);   // an ended thread reads as 0 instead of crashing
     ObfDereferenceObject(body);
@@ -204,7 +206,7 @@ void XBOXAPI report_start_then_wait(PVOID) {
     detail::ThreadContext& self = detail::current_thread();
     // Passing the start gate clears the pending flag after applying the priority to this host thread.
     g_pending_seen = self.priority_pending;
-    g_priority_seen = int(KeQueryBasePriorityThread(self.kthread));
+    g_priority_seen = int(KeQueryBasePriorityThread(xmem::guest(self.kthread)));
     g_started = true;
     NtWaitForSingleObject(g_release_event, FALSE, nullptr);
 }
@@ -222,8 +224,8 @@ void XBOXAPI slow_sleeping_routine(PVOID) {
 }
 
 PVOID thread_body(HANDLE thread, KernelFixture& f) {
-    PVOID body = nullptr;
-    REQUIRE(ObReferenceObjectByHandle(thread, thread_type(f), &body) == STATUS_SUCCESS);
+    PVOID body = 0;
+    REQUIRE(ObReferenceObjectByHandle(thread, thread_type(f), g(&body)) == STATUS_SUCCESS);
     return body;
 }
 
@@ -232,21 +234,21 @@ PVOID thread_body(HANDLE thread, KernelFixture& f) {
 TEST_CASE("suspending another running thread returns STATUS_NOT_IMPLEMENTED (cross-thread suspension is deferred)") {
     KernelFixture f;
     g_started = false;
-    REQUIRE(NtCreateEvent(&g_release_event, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
-    HANDLE thread = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &report_start_then_wait, nullptr, FALSE, FALSE,
-                                   nullptr) == STATUS_SUCCESS);
+    REQUIRE(NtCreateEvent(g(&g_release_event), nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&report_start_then_wait>(), 0, FALSE, FALSE,
+                                   0) == STATUS_SUCCESS);
     ThreadReleaser releaser(thread);   // declared right after the thread exists: no REQUIRE below can strand it
     wait_until(g_started);
     ULONG previous = 99;
-    CHECK(NtSuspendThread(thread, &previous) == STATUS_NOT_IMPLEMENTED);
+    CHECK(NtSuspendThread(thread, g(&previous)) == STATUS_NOT_IMPLEMENTED);
     CHECK(previous == 99);   // untouched on failure
     // NtResumeThread on a thread that is not suspended reports 0 and changes nothing.
-    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(NtResumeThread(thread, g(&previous)) == STATUS_SUCCESS);
     CHECK(previous == 0);
     releaser.release();
     LARGE_INTEGER five_seconds = relative_ms(5000);
-    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     NtClose(thread);
     NtClose(g_release_event);
 }
@@ -262,7 +264,7 @@ std::atomic<NTSTATUS> g_self_suspend_status{-1};
 void XBOXAPI suspend_self_once(PVOID) {
     g_self_suspend_phase = 1;
     ULONG previous = 99;
-    g_self_suspend_status = NtSuspendThread(detail::current_thread_handle(), &previous);
+    g_self_suspend_status = NtSuspendThread(detail::current_thread_handle(), g(&previous));
     g_self_suspend_previous = previous;
     g_self_suspend_phase = 2;
 }
@@ -279,24 +281,24 @@ TEST_CASE("a thread that suspends itself blocks until another thread resumes it 
     g_self_suspend_phase = 0;
     g_self_suspend_previous = 99;
     g_self_suspend_status = -1;
-    HANDLE thread = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &suspend_self_once, nullptr, FALSE, FALSE, nullptr) ==
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&suspend_self_once>(), 0, FALSE, FALSE, 0) ==
             STATUS_SUCCESS);
-    ThreadReleaser releaser(thread, nullptr);   // a failed REQUIRE below must still resume the thread
+    ThreadReleaser releaser(thread, 0);   // a failed REQUIRE below must still resume the thread
     wait_for_phase(1);
     xplat_sleep_ns(100'000'000);
     CHECK(g_self_suspend_phase == 1);   // blocked inside NtSuspendThread
     // The dispatcher lock is free while it is blocked: these calls take it.
     ULONG previous = 99;
-    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(NtResumeThread(thread, g(&previous)) == STATUS_SUCCESS);
     CHECK(previous == 1);               // the self-suspend counted once
     wait_for_phase(2);
     CHECK(g_self_suspend_status == STATUS_SUCCESS);
     CHECK(g_self_suspend_previous == 0);   // NT returns the count from before the suspension
     LARGE_INTEGER five_seconds = relative_ms(5000);
-    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     // Now that the thread has ended, resuming it reports 0 and succeeds.
-    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(NtResumeThread(thread, g(&previous)) == STATUS_SUCCESS);
     CHECK(previous == 0);
     NtClose(thread);
 }
@@ -304,10 +306,10 @@ TEST_CASE("a thread that suspends itself blocks until another thread resumes it 
 TEST_CASE("a self-suspended thread is resumed once per suspension, and a spurious resume does not release it early") {
     KernelFixture f;
     g_self_suspend_phase = 0;
-    HANDLE thread = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &suspend_self_once, nullptr, FALSE, FALSE, nullptr) ==
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&suspend_self_once>(), 0, FALSE, FALSE, 0) ==
             STATUS_SUCCESS);
-    ThreadReleaser releaser(thread, nullptr);
+    ThreadReleaser releaser(thread, 0);
     wait_for_phase(1);
     xplat_sleep_ns(50'000'000);
     // A resume that does nothing but signal the thread's condition (an unrelated wake-up) must not end the suspension.
@@ -317,11 +319,11 @@ TEST_CASE("a self-suspended thread is resumed once per suspension, and a spuriou
     xplat_sleep_ns(50'000'000);
     CHECK(g_self_suspend_phase == 1);
     ULONG previous = 99;
-    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(NtResumeThread(thread, g(&previous)) == STATUS_SUCCESS);
     CHECK(previous == 1);
     wait_for_phase(2);
     LARGE_INTEGER five_seconds = relative_ms(5000);
-    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     NtClose(thread);
 }
 
@@ -330,25 +332,25 @@ TEST_CASE("a priority set on a suspended thread is applied when it starts") {
     g_started = false;
     g_pending_seen = true;
     g_priority_seen = -1;
-    REQUIRE(NtCreateEvent(&g_release_event, nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
-    HANDLE thread = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &report_start_then_wait, nullptr, TRUE, FALSE,
-                                   nullptr) == STATUS_SUCCESS);
+    REQUIRE(NtCreateEvent(g(&g_release_event), nullptr, NotificationEvent, FALSE) == STATUS_SUCCESS);
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&report_start_then_wait>(), 0, TRUE, FALSE,
+                                   0) == STATUS_SUCCESS);
     ThreadReleaser releaser(thread);   // the thread is suspended: a failed REQUIRE must still resume it
     PVOID body = thread_body(thread, f);
     CHECK(KeSetBasePriorityThread(body, 2) == 0);
     {
         detail::KernelState& k = detail::state();
         k.dispatcher.lock();
-        const detail::ThreadContext* t = k.threads.find(body);
-        CHECK(t != nullptr);
-        if (t != nullptr) {
+        const detail::ThreadContext* t = k.threads.find(xmem::host<const void>(body));
+        CHECK(t != 0);
+        if (t != 0) {
             CHECK(t->priority_pending);   // remembered for the start gate: only the thread itself can change its priority
         }
         k.dispatcher.unlock();
     }
     ULONG previous = 99;
-    CHECK(NtResumeThread(thread, &previous) == STATUS_SUCCESS);
+    CHECK(NtResumeThread(thread, g(&previous)) == STATUS_SUCCESS);
     CHECK(previous == 1);
     wait_until(g_started);
     CHECK_FALSE(g_pending_seen);       // the thread applied it at its start gate
@@ -356,7 +358,7 @@ TEST_CASE("a priority set on a suspended thread is applied when it starts") {
     releaser.release();
     ObfDereferenceObject(body);
     LARGE_INTEGER five_seconds = relative_ms(5000);
-    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     NtClose(thread);
     NtClose(g_release_event);
 }
@@ -365,8 +367,8 @@ TEST_CASE("destroying the kernel waits for guest threads that are still running"
     g_slow_routine_done = false;
     {
         KernelFixture f;
-        HANDLE thread = nullptr;
-        REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &slow_sleeping_routine, nullptr, FALSE, FALSE, nullptr) ==
+        HANDLE thread = 0;
+        REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&slow_sleeping_routine>(), 0, FALSE, FALSE, 0) ==
                 STATUS_SUCCESS);
         NtClose(thread);
         f.kernel.reset();   // the thread is still sleeping in its routine, then goes through finish_guest_thread

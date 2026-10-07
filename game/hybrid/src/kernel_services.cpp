@@ -1,6 +1,7 @@
 #include "game/hybrid/kernel_services.h"
 
 #include <xkrnl/functions.h>
+#include <xkrnl/kernel.h>
 
 #include <cstdint>
 
@@ -10,44 +11,27 @@
 namespace game::hybrid {
 namespace {
 
-// The hybrid host maps guest addresses to the same host addresses (xmem's base is 0, boot.cpp), so a guest address
-// converts to a kernel pointer by a cast.
-template <typename T>
-T* as_pointer(xmem::GuestAddr address) {
-    return reinterpret_cast<T*>(uintptr_t(address));
-}
-
 kernel::NtStatus allocate_virtual_memory(xmem::GuestAddr* base, uint32_t zero_bits, uint32_t* size,
                                          uint32_t allocation_type, uint32_t protect) {
-    xkrnl::PVOID address = as_pointer<void>(*base);
-    xkrnl::SIZE_T region = *size;
-    const xkrnl::NTSTATUS status = xkrnl::NtAllocateVirtualMemory(&address, zero_bits, &region, allocation_type, protect);
-    // The kernel writes the base and size back on success, and leaves them on failure (libs/xkrnl/src/mm.cpp); copy
-    // whatever it left, as the original reads its own variables after the call.
-    *base = xmem::GuestAddr(uintptr_t(address));
-    *size = uint32_t(region);
-    return status;
+    // The kernel writes the base and size back on success, and leaves them on failure (libs/xkrnl/src/mm.cpp), as the
+    // original reads its own variables after the call.
+    return xkrnl::allocate_virtual_memory(*base, zero_bits, *size, allocation_type, protect);
 }
 
 kernel::NtStatus free_virtual_memory(xmem::GuestAddr* base, uint32_t* size, uint32_t free_type) {
-    xkrnl::PVOID address = as_pointer<void>(*base);
-    xkrnl::SIZE_T region = *size;
-    const xkrnl::NTSTATUS status = xkrnl::NtFreeVirtualMemory(&address, &region, free_type);
-    *base = xmem::GuestAddr(uintptr_t(address));
-    *size = uint32_t(region);
-    return status;
+    return xkrnl::free_virtual_memory(*base, *size, free_type);
 }
 
 void initialize_critical_section(xmem::GuestAddr section) {
-    xkrnl::RtlInitializeCriticalSection(as_pointer<xkrnl::RTL_CRITICAL_SECTION>(section));
+    xkrnl::RtlInitializeCriticalSection(xmem::GuestPtr<xkrnl::RTL_CRITICAL_SECTION>::at(section));
 }
 
 void enter_critical_section(xmem::GuestAddr section) {
-    xkrnl::RtlEnterCriticalSection(as_pointer<xkrnl::RTL_CRITICAL_SECTION>(section));
+    xkrnl::RtlEnterCriticalSection(xmem::GuestPtr<xkrnl::RTL_CRITICAL_SECTION>::at(section));
 }
 
 void leave_critical_section(xmem::GuestAddr section) {
-    xkrnl::RtlLeaveCriticalSection(as_pointer<xkrnl::RTL_CRITICAL_SECTION>(section));
+    xkrnl::RtlLeaveCriticalSection(xmem::GuestPtr<xkrnl::RTL_CRITICAL_SECTION>::at(section));
 }
 
 // XAPI keeps the last error in the calling thread's XAPI data, which it finds through fs: (SetLastError 0x00146429:

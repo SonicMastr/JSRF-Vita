@@ -20,9 +20,10 @@ thread_local uint64_t t_current_generation = 0;
 // is no longer the current one.
 thread_local void (*t_install_kpcr)(void*) = nullptr;
 
-// Every pointer stored here comes from the low pool, which is below 2 GB, so it fits the 32-bit Xbox fields.
+// The guest address of a pool pointer, as the game reads it from the KPCR and KTHREAD (spec M14-D2): every pointer
+// stored here comes from the low pool, which is guest memory.
 uint32_t addr32(const void* p) {
-    return uint32_t(reinterpret_cast<uintptr_t>(p));
+    return xmem::guest(p);
 }
 
 void put32(uint8_t* base, uint32_t offset, uint32_t value) {

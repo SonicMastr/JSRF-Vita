@@ -41,11 +41,12 @@ public:
     VblankSource(const VblankSource&) = delete;
     VblankSource& operator=(const VblankSource&) = delete;
 
-    // Starts the field clock at the current interrupt time and arms the timer for field 1.
+    // Starts the field clock at the current interrupt time and arms the timer for field 1. The timer, its DPC and
+    // the callback's D3DVBLANKDATA come from the kernel pool (spec M14-D5: kernel objects live in guest memory).
     void start();
     // Cancels the timer and removes the DPC at DISPATCH_LEVEL. DPCs run under the dispatch lock, so this waits for one
-    // that is running and none can start afterwards; the source may be destroyed once it returns. Safe to call when
-    // not started.
+    // that is running and none can start afterwards; then it gives the pool memory back, and the source may be
+    // destroyed once it returns. Safe to call when not started.
     void stop();
     void set_callback(D3DVBLANKCALLBACK callback) { callback_ = callback; }
     void note_swap() { ++swaps_; }
@@ -56,14 +57,19 @@ public:
     void wait_for_next_field() const;
 
 private:
-    static void XBOXAPI on_dpc(xkrnl::KDPC* dpc, xkrnl::PVOID context, xkrnl::PVOID, xkrnl::PVOID);
+    // The DPC routine, a host routine (spec M14-D5): args are the KDPC, its context (this source's host context id)
+    // and the two system arguments.
+    static uint32_t on_dpc(const uint32_t* args, uint32_t count);
     void arm_next();
 
     FieldClock clock_;
-    xkrnl::KTIMER timer_{};
-    xkrnl::KDPC dpc_{};
+    // In the kernel pool while started, else null.
+    xkrnl::KTIMER* timer_ = nullptr;
+    xkrnl::KDPC* dpc_ = nullptr;
+    D3DVBLANKDATA* data_ = nullptr;
+    uint32_t context_ = 0;   // xkrnl::host_context(this)
     std::atomic<bool> running_{false};
-    std::atomic<D3DVBLANKCALLBACK> callback_{nullptr};
+    std::atomic<D3DVBLANKCALLBACK> callback_{0};
     std::atomic<uint32_t> fields_{0};
     std::atomic<uint32_t> swaps_{0};
 };

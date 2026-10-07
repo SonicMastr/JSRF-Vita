@@ -92,26 +92,18 @@ void store(UCHAR* context, const Sha1State& s) {
     std::memcpy(context, &s, sizeof s);
 }
 
-}  // namespace
-
-void XBOXAPI XcSHAInit(UCHAR* Context) {
+Sha1State initial_state() {
     Sha1State s{};
     s.h[0] = 0x67452301;   // FIPS 180-4 initial hash value
     s.h[1] = 0xEFCDAB89;
     s.h[2] = 0x98BADCFE;
     s.h[3] = 0x10325476;
     s.h[4] = 0xC3D2E1F0;
-    store(Context, s);
+    return s;
 }
 
-void XBOXAPI XcSHAUpdate(UCHAR* Context, UCHAR* Input, ULONG Length) {
-    Sha1State s = load(Context);
-    update(s, Input, Length);
-    store(Context, s);
-}
-
-void XBOXAPI XcSHAFinal(UCHAR* Context, UCHAR* Digest) {
-    Sha1State s = load(Context);
+// Pads the message and writes the 20-byte digest.
+void finish(Sha1State& s, uint8_t* digest) {
     // Padding: one 0x80 byte, zeros up to 56 bytes into a block, then the message length in bits, big-endian.
     const uint64_t bit_length = s.total_bytes * 8;
     const uint8_t one = 0x80;
@@ -122,12 +114,35 @@ void XBOXAPI XcSHAFinal(UCHAR* Context, UCHAR* Digest) {
     for (int i = 0; i < 8; ++i) length_bytes[i] = uint8_t(bit_length >> (56 - 8 * i));
     update(s, length_bytes, 8);
     for (int i = 0; i < 5; ++i) {
-        Digest[4 * i] = uint8_t(s.h[i] >> 24);
-        Digest[4 * i + 1] = uint8_t(s.h[i] >> 16);
-        Digest[4 * i + 2] = uint8_t(s.h[i] >> 8);
-        Digest[4 * i + 3] = uint8_t(s.h[i]);
+        digest[4 * i] = uint8_t(s.h[i] >> 24);
+        digest[4 * i + 1] = uint8_t(s.h[i] >> 16);
+        digest[4 * i + 2] = uint8_t(s.h[i] >> 8);
+        digest[4 * i + 3] = uint8_t(s.h[i]);
     }
-    store(Context, s);
+}
+
+}  // namespace
+
+void sha1(const void* data, size_t length, uint8_t digest[20]) {
+    Sha1State s = initial_state();
+    update(s, static_cast<const uint8_t*>(data), length);
+    finish(s, digest);
+}
+
+void XBOXAPI XcSHAInit(xmem::GuestPtr<UCHAR> Context) {
+    store(Context.get(), initial_state());
+}
+
+void XBOXAPI XcSHAUpdate(xmem::GuestPtr<UCHAR> Context, xmem::GuestPtr<UCHAR> Input, ULONG Length) {
+    Sha1State s = load(Context.get());
+    update(s, Input.get(), Length);
+    store(Context.get(), s);
+}
+
+void XBOXAPI XcSHAFinal(xmem::GuestPtr<UCHAR> Context, xmem::GuestPtr<UCHAR> Digest) {
+    Sha1State s = load(Context.get());
+    finish(s, Digest.get());
+    store(Context.get(), s);
 }
 
 }  // namespace xkrnl

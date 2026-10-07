@@ -3,6 +3,7 @@
 // XC_VALUE_INDEX and XC_* constants.
 #include <cstring>
 
+#include "ex_settings.h"
 #include "kernel_state.h"
 #include "xkrnl/functions.h"
 #include "xkrnl/status.h"
@@ -32,8 +33,22 @@ constexpr Setting kSettings[] = {
 
 }  // namespace
 
-NTSTATUS XBOXAPI ExQueryNonVolatileSetting(ULONG ValueIndex, ULONG* Type, PVOID Value, ULONG ValueLength,
-                                           ULONG* ResultLength) {
+namespace detail {
+
+bool query_setting(ULONG index, ULONG& value) {
+    for (const Setting& s : kSettings) {
+        if (s.index == index) {
+            value = s.value;
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace detail
+
+NTSTATUS XBOXAPI ExQueryNonVolatileSetting(ULONG ValueIndex, xmem::GuestPtr<ULONG> Type, PVOID Value, ULONG ValueLength,
+                                           xmem::GuestPtr<ULONG> ResultLength) {
     const Setting* found = nullptr;
     for (const Setting& s : kSettings) {
         if (s.index == ValueIndex) found = &s;
@@ -46,7 +61,7 @@ NTSTATUS XBOXAPI ExQueryNonVolatileSetting(ULONG ValueIndex, ULONG* Type, PVOID 
     if (Type) *Type = kRegDword;
     if (ResultLength) *ResultLength = sizeof(ULONG);   // XAPI's caller at 0x001473BC passes NULL here
     if (ValueLength < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
-    std::memcpy(Value, &found->value, sizeof(ULONG));
+    std::memcpy(xmem::host<void>(Value), &found->value, sizeof(ULONG));
     return STATUS_SUCCESS;
 }
 

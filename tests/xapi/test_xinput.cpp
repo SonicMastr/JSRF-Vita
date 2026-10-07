@@ -59,7 +59,7 @@ std::vector<std::string> logged_lines() {
 struct SourceScope {
     explicit SourceScope(xapi::InputSource* source) {
         xapi::set_input_source(source);
-        xapi::set_services(xapi::Services{&record_last_error});
+        xapi::set_services(xapi::Services{test_support::routine<&record_last_error>()});
     }
     ~SourceScope() {
         xapi::set_input_source(nullptr);
@@ -186,7 +186,7 @@ TEST_CASE("XInputOpen opens a connected gamepad port and fails otherwise through
     fake.mask = 0b01;
     void* handle = xapi::XInputOpen(gamepad_type(), 0, 0, nullptr);
     REQUIRE(handle != nullptr);
-    CHECK(uintptr_t(handle) < 0x80000000u);   // from the kernel pool, below 2 GB like every guest-visible address
+    CHECK(xmem::guest(handle) < 0x80000000u);   // from the kernel pool, below 2 GB like every guest-visible address
 
     g_last_error = 0;
     CHECK(xapi::XInputOpen(gamepad_type(), 1, 0, nullptr) == nullptr);
@@ -287,8 +287,8 @@ TEST_CASE("XInputSetState hands the motors to the source, completes at once and 
     fake.mask = 0b10;
     void* handle = xapi::XInputOpen(gamepad_type(), 1, 0, nullptr);
     REQUIRE(handle);
-    xkrnl::HANDLE event = nullptr;
-    REQUIRE(xkrnl::NtCreateEvent(&event, nullptr, xkrnl::NotificationEvent, xkrnl::FALSE) == xkrnl::STATUS_SUCCESS);
+    xkrnl::HANDLE event = 0;
+    REQUIRE(xkrnl::NtCreateEvent(g(&event), nullptr, xkrnl::NotificationEvent, xkrnl::FALSE) == xkrnl::STATUS_SUCCESS);
 
     xapi::XINPUT_FEEDBACK feedback{};
     feedback.Header.dwStatus = 0x3E5;   // ERROR_IO_PENDING, what the original leaves until the transfer ends
@@ -300,7 +300,7 @@ TEST_CASE("XInputSetState hands the motors to the source, completes at once and 
     const std::vector<std::array<int, 3>> rumbles = {{1, 0x1000, 0x2000}};
     CHECK(fake.rumbles == rumbles);
     xkrnl::LARGE_INTEGER zero{0};
-    CHECK(xkrnl::NtWaitForSingleObject(event, xkrnl::FALSE, &zero) == xkrnl::STATUS_WAIT_0);   // signalled
+    CHECK(xkrnl::NtWaitForSingleObject(event, xkrnl::FALSE, g(&zero)) == xkrnl::STATUS_WAIT_0);   // signalled
 
     feedback.Header.hEvent = 0;   // no event: fine too
     CHECK(xapi::XInputSetState(handle, &feedback) == 0);

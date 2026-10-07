@@ -187,7 +187,10 @@ void* XBOXAPI XInputOpen(void* device_type, uint32_t port, uint32_t, void*) {
         detail::report_last_error(kErrorDeviceNotConnected);
         return nullptr;
     }
-    auto* handle = static_cast<InputHandle*>(xkrnl::ExAllocatePool(sizeof(InputHandle)));
+    // The handle the game holds: a pool block, by its host pointer here (its guest address is the same at base 0;
+    // spec M14 Task 7 makes it a guest record).
+    const xkrnl::PVOID block = xkrnl::ExAllocatePool(sizeof(InputHandle));
+    auto* handle = block ? xmem::host<InputHandle>(block) : nullptr;
     if (!handle) {
         detail::report_last_error(kErrorNotEnoughMemory);
         return nullptr;
@@ -202,7 +205,7 @@ void XBOXAPI XInputClose(void* device) {
     InputHandle* handle = handle_of(device, "XInputClose");
     if (!handle) return;   // nothing to free; the original's close returns no status either
     handle->tag = 0;
-    xkrnl::ExFreePool(handle);
+    xkrnl::ExFreePool(xmem::guest(handle));
 }
 
 // XInputGetCapabilities (0x001C3C22): `RET 8`, stdcall with 2 arguments. A standard pad with every button, analog
@@ -269,7 +272,7 @@ uint32_t XBOXAPI XInputSetState(void* device, XINPUT_FEEDBACK* feedback) {
     feedback->Header.dwStatus = 0;
     if (feedback->Header.hEvent) {
         // hEvent is a 32-bit guest HANDLE (xinput_types.h); the kernel's handles are small numbers in every build.
-        xkrnl::NtSetEvent(reinterpret_cast<xkrnl::HANDLE>(uintptr_t(feedback->Header.hEvent)), nullptr);
+        xkrnl::NtSetEvent(feedback->Header.hEvent, {});
     }
     return 0;
 }

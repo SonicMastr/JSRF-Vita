@@ -58,11 +58,14 @@ T* info_as(PVOID buffer, ULONG length, NTSTATUS& status) {
         return nullptr;
     }
     status = STATUS_SUCCESS;
-    return static_cast<T*>(buffer);
+    return xmem::host<T>(buffer);
 }
 
 NTSTATUS rename_file(KernelState& k, FileObject& f, const FILE_RENAME_INFORMATION& r) {
-    OBJECT_ATTRIBUTES target{r.RootDirectory, const_cast<OBJECT_STRING*>(&r.FileName), OBJ_CASE_INSENSITIVE};
+    // The new name is the OBJECT_STRING inside the guest's FILE_RENAME_INFORMATION.
+    OBJECT_ATTRIBUTES target{r.RootDirectory,
+                             xmem::GuestPtr<OBJECT_STRING>::from(const_cast<OBJECT_STRING*>(&r.FileName)),
+                             OBJ_CASE_INSENSITIVE};
     std::string path;
     ResolvedPath where;
     NTSTATUS status = object_path(k, &target, path);
@@ -100,15 +103,15 @@ NTSTATUS rename_file(KernelState& k, FileObject& f, const FILE_RENAME_INFORMATIO
 }  // namespace
 }  // namespace detail
 
-NTSTATUS XBOXAPI NtQueryInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock, PVOID FileInformation,
-                                        ULONG Length, ULONG FileInformationClass) {
+NTSTATUS XBOXAPI NtQueryInformationFile(HANDLE FileHandle, xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock,
+                                        PVOID FileInformation, ULONG Length, ULONG FileInformationClass) {
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
     std::lock_guard<std::mutex> guard(f->lock);
     // A raw volume is a device, not the host folder or file behind it: only its position is a fact about the handle.
     if (f->raw_volume && FileInformationClass != FilePositionInformation)
-        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
+        return detail::complete_io(k, 0, 0, 0, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
     const detail::FileFacts facts = detail::facts_of(*f);
     NTSTATUS status = STATUS_SUCCESS;
     ULONG_PTR written = 0;
@@ -149,11 +152,11 @@ NTSTATUS XBOXAPI NtQueryInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoSt
                               "unsupported information class; returning STATUS_NOT_IMPLEMENTED");
             status = STATUS_NOT_IMPLEMENTED;
     }
-    return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, status, written);
+    return detail::complete_io(k, 0, 0, 0, IoStatusBlock, status, written);
 }
 
-NTSTATUS XBOXAPI NtSetInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock, PVOID FileInformation,
-                                      ULONG Length, ULONG FileInformationClass) {
+NTSTATUS XBOXAPI NtSetInformationFile(HANDLE FileHandle, xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock,
+                                      PVOID FileInformation, ULONG Length, ULONG FileInformationClass) {
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
@@ -161,7 +164,7 @@ NTSTATUS XBOXAPI NtSetInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStat
     // A raw volume stands for a whole device: its host folder or disk file must not be deleted, renamed, resized or
     // given times through a handle to it. Only the file position can be set.
     if (f->raw_volume && FileInformationClass != FilePositionInformation)
-        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
+        return detail::complete_io(k, 0, 0, 0, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
     NTSTATUS status = STATUS_SUCCESS;
     switch (FileInformationClass) {
         case FilePositionInformation:
@@ -202,11 +205,11 @@ NTSTATUS XBOXAPI NtSetInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStat
                               "unsupported information class; returning STATUS_NOT_IMPLEMENTED");
             status = STATUS_NOT_IMPLEMENTED;
     }
-    return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, status, 0);
+    return detail::complete_io(k, 0, 0, 0, IoStatusBlock, status, 0);
 }
 
-NTSTATUS XBOXAPI NtQueryVolumeInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock, PVOID FsInformation,
-                                              ULONG Length, ULONG FsInformationClass) {
+NTSTATUS XBOXAPI NtQueryVolumeInformationFile(HANDLE FileHandle, xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock,
+                                              PVOID FsInformation, ULONG Length, ULONG FsInformationClass) {
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
@@ -233,7 +236,7 @@ NTSTATUS XBOXAPI NtQueryVolumeInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK
                               "unsupported information class; returning STATUS_NOT_IMPLEMENTED");
             status = STATUS_NOT_IMPLEMENTED;
     }
-    return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, status, written);
+    return detail::complete_io(k, 0, 0, 0, IoStatusBlock, status, written);
 }
 
 }  // namespace xkrnl

@@ -46,21 +46,16 @@ void pass_start_gate(ThreadContext& t) {
     if (apply) xplat_thread_set_priority(host_priority(increment));
 }
 
-// Runs the thread's routine: SystemRoutine(StartRoutine, StartContext), or StartRoutine(StartContext). On a stack
-// block (spec M4b-D13) the routine runs on the guest stack through call_guest.
+// Runs the thread's routine: SystemRoutine(StartRoutine, StartContext), or StartRoutine(StartContext), through
+// call_routine (spec M14-D6; on the guest stack on a stack block, spec M4b-D13). XAPI's SystemRoutine 0x00147EBB never
+// returns from here.
 void run_start_routine(ThreadContext& t) {
-    if (on_thread_stacks()) {
-        if (t.system_routine) {
-            const uint32_t args[2] = {uint32_t(uintptr_t(t.start_routine)), uint32_t(uintptr_t(t.start_context))};
-            call_guest(reinterpret_cast<const void*>(t.system_routine), args, 2);
-        } else {
-            const uint32_t args[1] = {uint32_t(uintptr_t(t.start_context))};
-            call_guest(reinterpret_cast<const void*>(t.start_routine), args, 1);
-        }
-    } else if (t.system_routine) {
-        t.system_routine(t.start_routine, t.start_context);   // XAPI's 0x00147EBB never returns from here
+    if (t.system_routine) {
+        const uint32_t args[2] = {t.start_routine, t.start_context};
+        call_routine(t.system_routine, args, 2);
     } else {
-        t.start_routine(t.start_context);
+        const uint32_t args[1] = {t.start_context};
+        call_routine(t.start_routine, args, 1);
     }
 }
 
@@ -155,10 +150,10 @@ void finish_guest_thread(ThreadContext& t, NTSTATUS exit_status) {
 
 }  // namespace detail
 
-NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtensionSize, ULONG KernelStackSize,
-                                        ULONG TlsDataSize, HANDLE* ThreadId, PKSTART_ROUTINE StartRoutine,
-                                        PVOID StartContext, BOOLEAN CreateSuspended, BOOLEAN /*DebuggerThread*/,
-                                        PKSYSTEM_ROUTINE SystemRoutine) {
+NTSTATUS XBOXAPI PsCreateSystemThreadEx(xmem::GuestPtr<HANDLE> ThreadHandle, ULONG ThreadExtensionSize,
+                                        ULONG KernelStackSize, ULONG TlsDataSize, xmem::GuestPtr<HANDLE> ThreadId,
+                                        PKSTART_ROUTINE StartRoutine, PVOID StartContext, BOOLEAN CreateSuspended,
+                                        BOOLEAN /*DebuggerThread*/, PKSYSTEM_ROUTINE SystemRoutine) {
     detail::KernelState& k = detail::state();
     if (ThreadExtensionSize != 0) {
         // Debugger-only data after the ETHREAD; nothing in a retail game reads it.
@@ -171,13 +166,13 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtens
     t->system_routine = SystemRoutine;
     t->suspend_count = CreateSuspended ? 1 : 0;
     if (ThreadHandle) {
-        const NTSTATUS status = k.ob.insert_handle(t->kthread, ThreadHandle);
+        const NTSTATUS status = k.ob.insert_handle(t->kthread, ThreadHandle.get());
         if (!nt_success(status)) {
             k.threads.destroy(t);
             return status;
         }
     }
-    if (ThreadId) *ThreadId = reinterpret_cast<HANDLE>(uintptr_t(t->unique_id));
+    if (ThreadId) *ThreadId = HANDLE(t->unique_id);
     if (k.token) {
         // Spec M4b-D5: the new thread joins the token before its host thread exists (Ready, or Suspended for
         // CreateSuspended), so the order in which threads are created decides who runs, not the host.
@@ -188,8 +183,7 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtens
     const unsigned id = t->unique_id;   // the new thread may be gone before this function returns
     // Logged before the host thread starts, so "created" always comes before the thread's own "exited" line.
     detail::log(LogLevel::Info, "thread %u created: start 0x%08X, system routine 0x%08X%s", id,
-                unsigned(reinterpret_cast<uintptr_t>(StartRoutine)),
-                unsigned(reinterpret_cast<uintptr_t>(SystemRoutine)),
+                unsigned(StartRoutine), unsigned(SystemRoutine),
                 CreateSuspended ? ", suspended" : "");
     k.exit.guest_thread_starting();
     t->stack_bytes = std::max(KernelStackSize, detail::kMinStack);
@@ -227,7 +221,7 @@ void XBOXAPI PsTerminateSystemThread(NTSTATUS ExitStatus) {
     xplat_thread_exit(0);
 }
 
-NTSTATUS XBOXAPI NtResumeThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCount) {
+NTSTATUS XBOXAPI NtResumeThread(HANDLE ThreadHandle, xmem::GuestPtr<ULONG> PreviousSuspendCount) {
     detail::KernelState& k = detail::state();
     void* body = nullptr;
     const NTSTATUS status = k.ob.reference_by_handle(ThreadHandle, k.ob.thread_type.guest, &body);
@@ -259,7 +253,7 @@ NTSTATUS XBOXAPI NtResumeThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCount
 //    it is, possibly inside the host kernel holding a lock, so a safe version needs an "in kernel" handshake. That
 //    is a later milestone's work; CRI's lock hooks (0x0013B0A0 / 0x0013B0E0) suspend the busy "idle counter" thread
 //    0x0013B180 this way, and for now it keeps running (see the M3a trap-loop note for the measured effect).
-NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCount) {
+NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, xmem::GuestPtr<ULONG> PreviousSuspendCount) {
     detail::KernelState& k = detail::state();
     void* body = nullptr;
     const NTSTATUS lookup = k.ob.reference_by_handle(ThreadHandle, k.ob.thread_type.guest, &body);
@@ -310,7 +304,7 @@ LONG XBOXAPI KeSetBasePriorityThread(PVOID Thread, LONG Increment) {
         bool other_running_thread = false;
     };
     const detail::ThreadContext* caller = detail::current_thread_or_null();
-    const Outcome outcome = detail::with_thread(k, Thread, [&](detail::ThreadContext* t) {
+    const Outcome outcome = detail::with_thread(k, xmem::host<const void>(Thread), [&](detail::ThreadContext* t) {
         Outcome o;
         if (!t) return o;   // the thread has ended
         o.previous = t->base_priority;
@@ -330,12 +324,12 @@ LONG XBOXAPI KeSetBasePriorityThread(PVOID Thread, LONG Increment) {
 }
 
 LONG XBOXAPI KeQueryBasePriorityThread(PVOID Thread) {
-    return detail::with_thread(detail::state(), Thread,
+    return detail::with_thread(detail::state(), xmem::host<const void>(Thread),
                                [](detail::ThreadContext* t) -> LONG { return t ? t->base_priority : 0; });
 }
 
 ULONG XBOXAPI KeSetDisableBoostThread(PVOID Thread, ULONG Disable) {
-    return detail::with_thread(detail::state(), Thread, [Disable](detail::ThreadContext* t) -> ULONG {
+    return detail::with_thread(detail::state(), xmem::host<const void>(Thread), [Disable](detail::ThreadContext* t) -> ULONG {
         if (!t) return 0;
         const ULONG previous = t->disable_boost;
         t->disable_boost = Disable;

@@ -35,8 +35,8 @@ void XBOXAPI on_complete(ULONG error, ULONG bytes, void* overlapped) {
 TEST_CASE("NtUserIoApcDispatcher passes success as error 0 with the byte count and the status block") {
     KernelFixture f;
     g_completion = {};
-    IO_STATUS_BLOCK iosb{STATUS_SUCCESS, 123};
-    NtUserIoApcDispatcher(reinterpret_cast<void*>(&on_complete), &iosb, 0);
+    IO_STATUS_BLOCK& iosb = f.block.object(IO_STATUS_BLOCK{STATUS_SUCCESS, 123});
+    NtUserIoApcDispatcher(test_support::routine<&on_complete>(), g(&iosb), 0);
     CHECK(g_completion.calls == 1);
     CHECK(g_completion.error == 0);
     CHECK(g_completion.bytes == 123);
@@ -46,8 +46,8 @@ TEST_CASE("NtUserIoApcDispatcher passes success as error 0 with the byte count a
 TEST_CASE("NtUserIoApcDispatcher turns an error status into its Win32 error") {
     KernelFixture f;
     g_completion = {};
-    IO_STATUS_BLOCK iosb{STATUS_END_OF_FILE, 0};
-    NtUserIoApcDispatcher(reinterpret_cast<void*>(&on_complete), &iosb, 0);
+    IO_STATUS_BLOCK& iosb = f.block.object(IO_STATUS_BLOCK{STATUS_END_OF_FILE, 0});
+    NtUserIoApcDispatcher(test_support::routine<&on_complete>(), g(&iosb), 0);
     CHECK(g_completion.error == RtlNtStatusToDosError(STATUS_END_OF_FILE));
     CHECK(g_completion.error == 38);   // ERROR_HANDLE_EOF
 }
@@ -59,17 +59,17 @@ TEST_CASE("NtReadFile with NtUserIoApcDispatcher completes through an alertable 
     REQUIRE(IoCreateSymbolicLink(d.get(), cdrom.get()) == STATUS_SUCCESS);
     write_host_file(f.root / "data" / "Media" / "a.bin", "hello");
     XPath path("\\??\\D:\\Media\\a.bin");
-    HANDLE h = nullptr;
+    HANDLE h = 0;
     IO_STATUS_BLOCK open_iosb{};
-    REQUIRE(NtOpenFile(&h, GENERIC_READ, path.get(), &open_iosb, FILE_SHARE_READ, 0) == STATUS_SUCCESS);
+    REQUIRE(NtOpenFile(g(&h), GENERIC_READ, path.get(), g(&open_iosb), FILE_SHARE_READ, 0) == STATUS_SUCCESS);
     char buffer[8] = {};
     IO_STATUS_BLOCK iosb{};   // plays the OVERLAPPED's Internal/InternalHigh
     LARGE_INTEGER offset{0};
-    REQUIRE(NtReadFile(h, nullptr, &NtUserIoApcDispatcher, reinterpret_cast<void*>(&on_complete), &iosb, buffer, 5,
-                       &offset) == STATUS_SUCCESS);
+    REQUIRE(NtReadFile(h, 0, test_support::routine<&NtUserIoApcDispatcher>(), test_support::routine<&on_complete>(), g(&iosb), g(buffer, sizeof buffer), 5,
+                       g(&offset)) == STATUS_SUCCESS);
     CHECK(g_completion.calls == 0);   // queued: user APCs run only during an alertable wait
     LARGE_INTEGER interval = relative_ms(1);
-    CHECK(KeDelayExecutionThread(kUserMode, TRUE, &interval) == STATUS_USER_APC);
+    CHECK(KeDelayExecutionThread(kUserMode, TRUE, g(&interval)) == STATUS_USER_APC);
     CHECK(g_completion.calls == 1);
     CHECK(g_completion.error == 0);
     CHECK(g_completion.bytes == 5);

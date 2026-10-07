@@ -101,7 +101,7 @@ NTSTATUS open_object(KernelState& k, const ResolvedPath& where, ACCESS_MASK acce
 // ignored: the guest's handles share freely, the host decides attributes, and files grow as written.
 NTSTATUS create_file(const char* function, HANDLE* handle, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
                      IO_STATUS_BLOCK* iosb, ULONG disposition, ULONG options) {
-    *handle = nullptr;
+    *handle = 0;
     KernelState& k = state();
     std::string requested;
     ResolvedPath where;
@@ -206,7 +206,7 @@ FileRef::~FileRef() {
 
 NTSTATUS object_path(KernelState& k, const OBJECT_ATTRIBUTES* attributes, std::string& out) {
     if (!attributes || !attributes->ObjectName || !attributes->ObjectName->Buffer) return STATUS_OBJECT_NAME_INVALID;
-    const std::string name(attributes->ObjectName->Buffer, attributes->ObjectName->Length);
+    const std::string name(attributes->ObjectName->Buffer.get(), attributes->ObjectName->Length);
     if (!attributes->RootDirectory) {
         out = name;
         return STATUS_SUCCESS;
@@ -218,7 +218,7 @@ NTSTATUS object_path(KernelState& k, const OBJECT_ATTRIBUTES* attributes, std::s
     }
     FileRef root(k, attributes->RootDirectory);
     if (!root) {
-        warn_once("OBJECT_ATTRIBUTES", uint32_t(reinterpret_cast<uintptr_t>(attributes->RootDirectory)),
+        warn_once("OBJECT_ATTRIBUTES", attributes->RootDirectory,
                   "RootDirectory is not an open directory (object directories are not supported); failing the call");
         return root.status();
     }
@@ -227,8 +227,8 @@ NTSTATUS object_path(KernelState& k, const OBJECT_ATTRIBUTES* attributes, std::s
     return STATUS_SUCCESS;
 }
 
-NTSTATUS complete_io(KernelState& k, HANDLE event, PIO_APC_ROUTINE apc, PVOID apc_context, IO_STATUS_BLOCK* iosb,
-                     NTSTATUS status, ULONG_PTR information) {
+NTSTATUS complete_io(KernelState& k, HANDLE event, PIO_APC_ROUTINE apc, PVOID apc_context,
+                     xmem::GuestPtr<IO_STATUS_BLOCK> iosb, NTSTATUS status, ULONG_PTR information) {
     iosb->Status = status;
     iosb->Information = information;
     if (nt_success(status)) {
@@ -242,35 +242,38 @@ NTSTATUS complete_io(KernelState& k, HANDLE event, PIO_APC_ROUTINE apc, PVOID ap
 
 }  // namespace detail
 
-NTSTATUS XBOXAPI NtCreateFile(HANDLE* FileHandle, ACCESS_MASK DesiredAccess, OBJECT_ATTRIBUTES* ObjectAttributes,
-                              IO_STATUS_BLOCK* IoStatusBlock, LARGE_INTEGER* /*AllocationSize*/,
-                              ULONG /*FileAttributes*/, ULONG /*ShareAccess*/, ULONG CreateDisposition,
-                              ULONG CreateOptions) {
-    return detail::create_file("NtCreateFile", FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
-                               CreateDisposition, CreateOptions);
+NTSTATUS XBOXAPI NtCreateFile(xmem::GuestPtr<HANDLE> FileHandle, ACCESS_MASK DesiredAccess,
+                              xmem::GuestPtr<OBJECT_ATTRIBUTES> ObjectAttributes,
+                              xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock,
+                              xmem::GuestPtr<LARGE_INTEGER> /*AllocationSize*/, ULONG /*FileAttributes*/,
+                              ULONG /*ShareAccess*/, ULONG CreateDisposition, ULONG CreateOptions) {
+    return detail::create_file("NtCreateFile", FileHandle.get(), DesiredAccess, ObjectAttributes.get(),
+                               IoStatusBlock.get(), CreateDisposition, CreateOptions);
 }
 
-NTSTATUS XBOXAPI NtOpenFile(HANDLE* FileHandle, ACCESS_MASK DesiredAccess, OBJECT_ATTRIBUTES* ObjectAttributes,
-                            IO_STATUS_BLOCK* IoStatusBlock, ULONG /*ShareAccess*/, ULONG OpenOptions) {
-    return detail::create_file("NtOpenFile", FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, FILE_OPEN,
-                               OpenOptions);
+NTSTATUS XBOXAPI NtOpenFile(xmem::GuestPtr<HANDLE> FileHandle, ACCESS_MASK DesiredAccess,
+                            xmem::GuestPtr<OBJECT_ATTRIBUTES> ObjectAttributes,
+                            xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, ULONG /*ShareAccess*/, ULONG OpenOptions) {
+    return detail::create_file("NtOpenFile", FileHandle.get(), DesiredAccess, ObjectAttributes.get(),
+                               IoStatusBlock.get(), FILE_OPEN, OpenOptions);
 }
 
 NTSTATUS XBOXAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
-                            IO_STATUS_BLOCK* IoStatusBlock, PVOID Buffer, ULONG Length, LARGE_INTEGER* ByteOffset) {
+                            xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, PVOID Buffer, ULONG Length,
+                            xmem::GuestPtr<LARGE_INTEGER> ByteOffset) {
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
     if (f->directory)
-        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
+        return detail::complete_io(k, 0, 0, 0, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
     std::lock_guard<std::mutex> guard(f->lock);
     if (f->raw_volume)
-        return detail::raw_read(k, *f, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset);
-    if (!f->file) return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_FILE_CLOSED, 0);
+        return detail::raw_read(k, *f, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset.get());
+    if (!f->file) return detail::complete_io(k, 0, 0, 0, IoStatusBlock, STATUS_FILE_CLOSED, 0);
     uint64_t offset = 0;
-    NTSTATUS status = detail::choose_offset(*f, ByteOffset, /*for_write=*/false, offset);
-    if (!nt_success(status)) return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, status, 0);
-    const int64_t n = xplat_file_read_at(f->file, offset, Buffer, Length);
+    NTSTATUS status = detail::choose_offset(*f, ByteOffset.get(), /*for_write=*/false, offset);
+    if (!nt_success(status)) return detail::complete_io(k, 0, 0, 0, IoStatusBlock, status, 0);
+    const int64_t n = xplat_file_read_at(f->file, offset, xmem::host<void>(Buffer), Length);
     ULONG_PTR information = 0;
     if (n < 0) {
         status = STATUS_UNSUCCESSFUL;
@@ -285,24 +288,25 @@ NTSTATUS XBOXAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE Apc
 }
 
 NTSTATUS XBOXAPI NtWriteFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
-                             IO_STATUS_BLOCK* IoStatusBlock, PVOID Buffer, ULONG Length, LARGE_INTEGER* ByteOffset) {
+                             xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, PVOID Buffer, ULONG Length,
+                             xmem::GuestPtr<LARGE_INTEGER> ByteOffset) {
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
     if (f->directory)
-        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
+        return detail::complete_io(k, 0, 0, 0, IoStatusBlock, STATUS_INVALID_DEVICE_REQUEST, 0);
     if (!f->writable) {
         const NTSTATUS refused = f->device->read_only ? STATUS_MEDIA_WRITE_PROTECTED : STATUS_ACCESS_DENIED;
-        return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, refused, 0);
+        return detail::complete_io(k, 0, 0, 0, IoStatusBlock, refused, 0);
     }
     std::lock_guard<std::mutex> guard(f->lock);
     if (f->raw_volume)
-        return detail::raw_write(k, *f, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset);
-    if (!f->file) return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, STATUS_FILE_CLOSED, 0);
+        return detail::raw_write(k, *f, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset.get());
+    if (!f->file) return detail::complete_io(k, 0, 0, 0, IoStatusBlock, STATUS_FILE_CLOSED, 0);
     uint64_t offset = 0;
-    NTSTATUS status = detail::choose_offset(*f, ByteOffset, /*for_write=*/true, offset);
-    if (!nt_success(status)) return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, status, 0);
-    const int64_t n = xplat_file_write_at(f->file, offset, Buffer, Length);
+    NTSTATUS status = detail::choose_offset(*f, ByteOffset.get(), /*for_write=*/true, offset);
+    if (!nt_success(status)) return detail::complete_io(k, 0, 0, 0, IoStatusBlock, status, 0);
+    const int64_t n = xplat_file_write_at(f->file, offset, xmem::host<const void>(Buffer), Length);
     ULONG_PTR information = 0;
     if (n < 0) {
         status = STATUS_UNSUCCESSFUL;
@@ -313,12 +317,12 @@ NTSTATUS XBOXAPI NtWriteFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE Ap
     return detail::complete_io(k, Event, ApcRoutine, ApcContext, IoStatusBlock, status, information);
 }
 
-NTSTATUS XBOXAPI NtFlushBuffersFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock) {
+NTSTATUS XBOXAPI NtFlushBuffersFile(HANDLE FileHandle, xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock) {
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
     const NTSTATUS status = !f->file || xplat_file_flush(f->file) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
-    return detail::complete_io(k, nullptr, nullptr, nullptr, IoStatusBlock, status, 0);
+    return detail::complete_io(k, 0, 0, 0, IoStatusBlock, status, 0);
 }
 
 }  // namespace xkrnl

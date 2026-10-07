@@ -16,7 +16,8 @@ namespace xkrnl {
 //   ObfDereferenceObject: same function, 0x00147CF8: mov ecx, <the object pointer>;
 //     call [0x001C4030] (fastcall, object in ECX).
 NTSTATUS XBOXAPI NtClose(HANDLE Handle);
-NTSTATUS XBOXAPI ObReferenceObjectByHandle(HANDLE Handle, OBJECT_TYPE* ObjectType, PVOID* ReturnedObject);
+NTSTATUS XBOXAPI ObReferenceObjectByHandle(HANDLE Handle, xmem::GuestPtr<OBJECT_TYPE> ObjectType,
+                                           xmem::GuestPtr<PVOID> ReturnedObject);
 void XFASTCALL ObfDereferenceObject(PVOID Object);   // Object in ECX
 
 // ---- Events and waits (src/ke_dispatcher.cpp) ----
@@ -38,18 +39,19 @@ void XFASTCALL ObfDereferenceObject(PVOID Object);   // Object in ECX
 //   NtWaitForMultipleObjectsEx: XAPI's FUN_00145BA8 (WaitForMultipleObjectsEx) at 0x00145BFF: pushes Timeout,
 //     Alertable, 1 (WaitMode), WaitType (1 = WaitAny when bWaitAll is 0), &handles, Count (sign-extended byte);
 //     call [0x001C3FAC]. The same function rejects Count > 0x40 itself with STATUS_INVALID_PARAMETER.
-NTSTATUS XBOXAPI NtCreateEvent(HANDLE* EventHandle, OBJECT_ATTRIBUTES* ObjectAttributes, ULONG EventType,
-                               BOOLEAN InitialState);
-NTSTATUS XBOXAPI NtSetEvent(HANDLE EventHandle, LONG* PreviousState);
+NTSTATUS XBOXAPI NtCreateEvent(xmem::GuestPtr<HANDLE> EventHandle, xmem::GuestPtr<OBJECT_ATTRIBUTES> ObjectAttributes,
+                               ULONG EventType, BOOLEAN InitialState);
+NTSTATUS XBOXAPI NtSetEvent(HANDLE EventHandle, xmem::GuestPtr<LONG> PreviousState);
 NTSTATUS XBOXAPI NtClearEvent(HANDLE EventHandle);
-LONG XBOXAPI KeSetEvent(KEVENT* Event, LONG Increment, BOOLEAN Wait);
+LONG XBOXAPI KeSetEvent(xmem::GuestPtr<KEVENT> Event, LONG Increment, BOOLEAN Wait);
 NTSTATUS XBOXAPI KeWaitForSingleObject(PVOID Object, ULONG WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
-                                       LARGE_INTEGER* Timeout);
-NTSTATUS XBOXAPI NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, LARGE_INTEGER* Timeout);
+                                       xmem::GuestPtr<LARGE_INTEGER> Timeout);
+NTSTATUS XBOXAPI NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, xmem::GuestPtr<LARGE_INTEGER> Timeout);
 NTSTATUS XBOXAPI NtWaitForSingleObjectEx(HANDLE Handle, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
-                                         LARGE_INTEGER* Timeout);
-NTSTATUS XBOXAPI NtWaitForMultipleObjectsEx(ULONG Count, HANDLE* Handles, ULONG WaitType, KPROCESSOR_MODE WaitMode,
-                                            BOOLEAN Alertable, LARGE_INTEGER* Timeout);
+                                         xmem::GuestPtr<LARGE_INTEGER> Timeout);
+NTSTATUS XBOXAPI NtWaitForMultipleObjectsEx(ULONG Count, xmem::GuestPtr<HANDLE> Handles, ULONG WaitType,
+                                            KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
+                                            xmem::GuestPtr<LARGE_INTEGER> Timeout);
 
 // ---- IRQL (src/ke_irql.cpp) ----
 // Checked in Ghidra (default.xbe):
@@ -78,13 +80,13 @@ KIRQL XBOXAPI KeRaiseIrqlToDpcLevel();
 //     the result is the increment.
 //   KeSetDisableBoostThread: XAPI's SetThreadPriorityBoost (0x00147D66) at 0x00147D8C: push (disable != 0);
 //     push thread; call [0x001C4074].
-NTSTATUS XBOXAPI PsCreateSystemThreadEx(HANDLE* ThreadHandle, ULONG ThreadExtensionSize, ULONG KernelStackSize,
-                                        ULONG TlsDataSize, HANDLE* ThreadId, PKSTART_ROUTINE StartRoutine,
-                                        PVOID StartContext, BOOLEAN CreateSuspended, BOOLEAN DebuggerThread,
-                                        PKSYSTEM_ROUTINE SystemRoutine);
+NTSTATUS XBOXAPI PsCreateSystemThreadEx(xmem::GuestPtr<HANDLE> ThreadHandle, ULONG ThreadExtensionSize,
+                                        ULONG KernelStackSize, ULONG TlsDataSize, xmem::GuestPtr<HANDLE> ThreadId,
+                                        PKSTART_ROUTINE StartRoutine, PVOID StartContext, BOOLEAN CreateSuspended,
+                                        BOOLEAN DebuggerThread, PKSYSTEM_ROUTINE SystemRoutine);
 void XBOXAPI PsTerminateSystemThread(NTSTATUS ExitStatus);   // never returns
-NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCount);
-NTSTATUS XBOXAPI NtResumeThread(HANDLE ThreadHandle, ULONG* PreviousSuspendCount);
+NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, xmem::GuestPtr<ULONG> PreviousSuspendCount);
+NTSTATUS XBOXAPI NtResumeThread(HANDLE ThreadHandle, xmem::GuestPtr<ULONG> PreviousSuspendCount);
 LONG XBOXAPI KeSetBasePriorityThread(PVOID Thread, LONG Increment);   // returns the old increment
 LONG XBOXAPI KeQueryBasePriorityThread(PVOID Thread);
 ULONG XBOXAPI KeSetDisableBoostThread(PVOID Thread, ULONG Disable);   // returns the old value
@@ -107,11 +109,13 @@ ULONG XBOXAPI KeSetDisableBoostThread(PVOID Thread, ULONG Disable);   // returns
 //   NtQueryVirtualMemory: the heap code at 0x00149557: push &mbi; push BaseAddress (two arguments only: the Xbox
 //     has no class or length). It reads BaseAddress at +0, RegionSize at +0x0C and State at +0x10 (0x10000 = MEM_FREE,
 //     0x1000 = MEM_COMMIT, 0x2000 = MEM_RESERVE), which fixes the layout of MEMORY_BASIC_INFORMATION.
-NTSTATUS XBOXAPI NtAllocateVirtualMemory(PVOID* BaseAddress, ULONG_PTR ZeroBits, SIZE_T* RegionSize,
-                                         ULONG AllocationType, ULONG Protect);
-NTSTATUS XBOXAPI NtFreeVirtualMemory(PVOID* BaseAddress, SIZE_T* RegionSize, ULONG FreeType);
-NTSTATUS XBOXAPI NtProtectVirtualMemory(PVOID* BaseAddress, SIZE_T* RegionSize, ULONG NewProtect, ULONG* OldProtect);
-NTSTATUS XBOXAPI NtQueryVirtualMemory(PVOID BaseAddress, MEMORY_BASIC_INFORMATION* MemoryInformation);
+NTSTATUS XBOXAPI NtAllocateVirtualMemory(xmem::GuestPtr<PVOID> BaseAddress, ULONG_PTR ZeroBits,
+                                         xmem::GuestPtr<SIZE_T> RegionSize, ULONG AllocationType, ULONG Protect);
+NTSTATUS XBOXAPI NtFreeVirtualMemory(xmem::GuestPtr<PVOID> BaseAddress, xmem::GuestPtr<SIZE_T> RegionSize,
+                                     ULONG FreeType);
+NTSTATUS XBOXAPI NtProtectVirtualMemory(xmem::GuestPtr<PVOID> BaseAddress, xmem::GuestPtr<SIZE_T> RegionSize,
+                                        ULONG NewProtect, xmem::GuestPtr<ULONG> OldProtect);
+NTSTATUS XBOXAPI NtQueryVirtualMemory(PVOID BaseAddress, xmem::GuestPtr<MEMORY_BASIC_INFORMATION> MemoryInformation);
 
 // ---- Contiguous and system memory (src/mm.cpp) ----
 // Checked in Ghidra (default.xbe); all stdcall:
@@ -171,10 +175,13 @@ ULONG XBOXAPI ExQueryPoolBlockSize(PVOID PoolBlock);
 //   NtOpenSymbolicLinkObject / NtQuerySymbolicLinkObject: XLaunchNewImageA (0x00147532): NtOpenSymbolicLinkObject(
 //     &handle, &ObjectAttributes) with RootDirectory 0 and the name "\??\D:"; then NtQuerySymbolicLinkObject(handle,
 //     &{Length 0, MaximumLength 0x208, Buffer}, NULL), so ReturnedLength may be NULL; then NtClose.
-NTSTATUS XBOXAPI IoCreateSymbolicLink(OBJECT_STRING* SymbolicLinkName, OBJECT_STRING* DeviceName);
-NTSTATUS XBOXAPI IoDeleteSymbolicLink(OBJECT_STRING* SymbolicLinkName);
-NTSTATUS XBOXAPI NtOpenSymbolicLinkObject(HANDLE* LinkHandle, OBJECT_ATTRIBUTES* ObjectAttributes);
-NTSTATUS XBOXAPI NtQuerySymbolicLinkObject(HANDLE LinkHandle, OBJECT_STRING* LinkTarget, ULONG* ReturnedLength);
+NTSTATUS XBOXAPI IoCreateSymbolicLink(xmem::GuestPtr<OBJECT_STRING> SymbolicLinkName,
+                                      xmem::GuestPtr<OBJECT_STRING> DeviceName);
+NTSTATUS XBOXAPI IoDeleteSymbolicLink(xmem::GuestPtr<OBJECT_STRING> SymbolicLinkName);
+NTSTATUS XBOXAPI NtOpenSymbolicLinkObject(xmem::GuestPtr<HANDLE> LinkHandle,
+                                          xmem::GuestPtr<OBJECT_ATTRIBUTES> ObjectAttributes);
+NTSTATUS XBOXAPI NtQuerySymbolicLinkObject(HANDLE LinkHandle, xmem::GuestPtr<OBJECT_STRING> LinkTarget,
+                                           xmem::GuestPtr<ULONG> ReturnedLength);
 
 // ---- Files (src/io_file.cpp, src/io_info.cpp, src/io_directory.cpp) ----
 // Checked in Ghidra (default.xbe), all stdcall, from XAPI's wrappers:
@@ -195,25 +202,31 @@ NTSTATUS XBOXAPI NtQuerySymbolicLinkObject(HANDLE LinkHandle, OBJECT_STRING* Lin
 //   NtQueryDirectoryFile: FindFirstFile: Length 0x148, class 1 (FileDirectoryInformation), FileMask an
 //     OBJECT_STRING (a "*.*" mask is passed as an empty string), RestartScan 0.
 //   NtFlushBuffersFile: FlushFileBuffers (xapi__FUN_00146310, 0x00146310): NtFlushBuffersFile(handle, &IoStatusBlock).
-NTSTATUS XBOXAPI NtCreateFile(HANDLE* FileHandle, ACCESS_MASK DesiredAccess, OBJECT_ATTRIBUTES* ObjectAttributes,
-                              IO_STATUS_BLOCK* IoStatusBlock, LARGE_INTEGER* AllocationSize, ULONG FileAttributes,
-                              ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions);
-NTSTATUS XBOXAPI NtOpenFile(HANDLE* FileHandle, ACCESS_MASK DesiredAccess, OBJECT_ATTRIBUTES* ObjectAttributes,
-                            IO_STATUS_BLOCK* IoStatusBlock, ULONG ShareAccess, ULONG OpenOptions);
+NTSTATUS XBOXAPI NtCreateFile(xmem::GuestPtr<HANDLE> FileHandle, ACCESS_MASK DesiredAccess,
+                              xmem::GuestPtr<OBJECT_ATTRIBUTES> ObjectAttributes,
+                              xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock,
+                              xmem::GuestPtr<LARGE_INTEGER> AllocationSize, ULONG FileAttributes, ULONG ShareAccess,
+                              ULONG CreateDisposition, ULONG CreateOptions);
+NTSTATUS XBOXAPI NtOpenFile(xmem::GuestPtr<HANDLE> FileHandle, ACCESS_MASK DesiredAccess,
+                            xmem::GuestPtr<OBJECT_ATTRIBUTES> ObjectAttributes,
+                            xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, ULONG ShareAccess, ULONG OpenOptions);
 NTSTATUS XBOXAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
-                            IO_STATUS_BLOCK* IoStatusBlock, PVOID Buffer, ULONG Length, LARGE_INTEGER* ByteOffset);
+                            xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, PVOID Buffer, ULONG Length,
+                            xmem::GuestPtr<LARGE_INTEGER> ByteOffset);
 NTSTATUS XBOXAPI NtWriteFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
-                             IO_STATUS_BLOCK* IoStatusBlock, PVOID Buffer, ULONG Length, LARGE_INTEGER* ByteOffset);
-NTSTATUS XBOXAPI NtFlushBuffersFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock);
-NTSTATUS XBOXAPI NtQueryInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock, PVOID FileInformation,
-                                        ULONG Length, ULONG FileInformationClass);
-NTSTATUS XBOXAPI NtSetInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock, PVOID FileInformation,
-                                      ULONG Length, ULONG FileInformationClass);
-NTSTATUS XBOXAPI NtQueryVolumeInformationFile(HANDLE FileHandle, IO_STATUS_BLOCK* IoStatusBlock, PVOID FsInformation,
-                                              ULONG Length, ULONG FsInformationClass);
+                             xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, PVOID Buffer, ULONG Length,
+                             xmem::GuestPtr<LARGE_INTEGER> ByteOffset);
+NTSTATUS XBOXAPI NtFlushBuffersFile(HANDLE FileHandle, xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock);
+NTSTATUS XBOXAPI NtQueryInformationFile(HANDLE FileHandle, xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock,
+                                        PVOID FileInformation, ULONG Length, ULONG FileInformationClass);
+NTSTATUS XBOXAPI NtSetInformationFile(HANDLE FileHandle, xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock,
+                                      PVOID FileInformation, ULONG Length, ULONG FileInformationClass);
+NTSTATUS XBOXAPI NtQueryVolumeInformationFile(HANDLE FileHandle, xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock,
+                                              PVOID FsInformation, ULONG Length, ULONG FsInformationClass);
 NTSTATUS XBOXAPI NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
-                                      IO_STATUS_BLOCK* IoStatusBlock, PVOID FileInformation, ULONG Length,
-                                      ULONG FileInformationClass, OBJECT_STRING* FileMask, BOOLEAN RestartScan);
+                                      xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, PVOID FileInformation,
+                                      ULONG Length, ULONG FileInformationClass, xmem::GuestPtr<OBJECT_STRING> FileMask,
+                                      BOOLEAN RestartScan);
 
 // ---- Raw disk access (src/io_raw.cpp) ----
 // Checked in Ghidra (default.xbe), both stdcall with ten arguments, from the cache-partition format
@@ -226,10 +239,11 @@ NTSTATUS XBOXAPI NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PIO_APC_R
 //   NtFsControlFile: 0x0014B20A pushes four zeros (OutputBuffer, OutputBufferLength, InputBuffer,
 //     InputBufferLength), code 0x90020 (FSCTL_DISMOUNT_VOLUME), &IoStatusBlock, three zeros and the handle.
 NTSTATUS XBOXAPI NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
-                                       IO_STATUS_BLOCK* IoStatusBlock, ULONG IoControlCode, PVOID InputBuffer,
-                                       ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength);
+                                       xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, ULONG IoControlCode,
+                                       PVOID InputBuffer, ULONG InputBufferLength, PVOID OutputBuffer,
+                                       ULONG OutputBufferLength);
 NTSTATUS XBOXAPI NtFsControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
-                                 IO_STATUS_BLOCK* IoStatusBlock, ULONG FsControlCode, PVOID InputBuffer,
+                                 xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, ULONG FsControlCode, PVOID InputBuffer,
                                  ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength);
 
 // Async I/O completion (src/io_apc.cpp, spec M3a §4.6)
@@ -237,7 +251,7 @@ NTSTATUS XBOXAPI NtFsControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTIN
 //   ApcRoutine of NtReadFile (0x00146397), the caller's completion routine as ApcContext, and the caller's OVERLAPPED
 //   as IoStatusBlock (OVERLAPPED.Internal/InternalHigh are the IO_STATUS_BLOCK). The kernel runs it as a user APC
 //   during the thread's next alertable wait (CRI's SleepEx(0, TRUE)-style waits at 0x00140567, 0x00140BF4).
-void XBOXAPI NtUserIoApcDispatcher(PVOID ApcContext, IO_STATUS_BLOCK* IoStatusBlock, ULONG Reserved);
+void XBOXAPI NtUserIoApcDispatcher(PVOID ApcContext, xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, ULONG Reserved);
 
 // ---- Time (src/ke_time.cpp) ----
 // Checked in Ghidra (default.xbe), all stdcall:
@@ -246,9 +260,10 @@ void XBOXAPI NtUserIoApcDispatcher(PVOID ApcContext, IO_STATUS_BLOCK* IoStatusBl
 //   KeQuerySystemTime: xapi__FUN_00146F4B (0x00146F4B) and others push one pointer.
 //   KeQueryInterruptTime: no arguments; the caller at 0x001BF771 reads the 64-bit result from EAX and EDX.
 //   KeStallExecutionProcessor: 0x001A1BD5 pushes 0x2710 (10000 microseconds), one argument.
-void XBOXAPI KeQuerySystemTime(LARGE_INTEGER* CurrentTime);
+void XBOXAPI KeQuerySystemTime(xmem::GuestPtr<LARGE_INTEGER> CurrentTime);
 uint64_t XBOXAPI KeQueryInterruptTime();   // 64-bit result in EDX:EAX
-NTSTATUS XBOXAPI KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, LARGE_INTEGER* Interval);
+NTSTATUS XBOXAPI KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
+                                        xmem::GuestPtr<LARGE_INTEGER> Interval);
 void XBOXAPI KeStallExecutionProcessor(ULONG MicroSeconds);
 
 // ---- DPCs and timers (src/ke_timer_dpc.cpp) ----
@@ -260,12 +275,13 @@ void XBOXAPI KeStallExecutionProcessor(ULONG MicroSeconds);
 //   KeSetTimer: 0x001A215F pushes four dwords: Dpc, DueTime high ([EAX+0x1C]), DueTime low ([EAX+0x18]), Timer. The
 //     64-bit DueTime is passed by value, so the callee pops 16 bytes (RET 0x10), which is what a stdcall function
 //     taking (KTIMER*, LARGE_INTEGER, KDPC*) does. 0x001BF7E7 pushes the constant -1000000 (100 ms relative).
-void XBOXAPI KeInitializeDpc(KDPC* Dpc, PKDEFERRED_ROUTINE DeferredRoutine, PVOID DeferredContext);
-BOOLEAN XBOXAPI KeInsertQueueDpc(KDPC* Dpc, PVOID SystemArgument1, PVOID SystemArgument2);
-BOOLEAN XBOXAPI KeRemoveQueueDpc(KDPC* Dpc);
-void XBOXAPI KeInitializeTimerEx(KTIMER* Timer, ULONG Type);
-BOOLEAN XBOXAPI KeSetTimer(KTIMER* Timer, LARGE_INTEGER DueTime, KDPC* Dpc);   // DueTime by value: two dwords
-BOOLEAN XBOXAPI KeCancelTimer(KTIMER* Timer);
+void XBOXAPI KeInitializeDpc(xmem::GuestPtr<KDPC> Dpc, PKDEFERRED_ROUTINE DeferredRoutine, PVOID DeferredContext);
+BOOLEAN XBOXAPI KeInsertQueueDpc(xmem::GuestPtr<KDPC> Dpc, PVOID SystemArgument1, PVOID SystemArgument2);
+BOOLEAN XBOXAPI KeRemoveQueueDpc(xmem::GuestPtr<KDPC> Dpc);
+void XBOXAPI KeInitializeTimerEx(xmem::GuestPtr<KTIMER> Timer, ULONG Type);
+// DueTime is passed by value: two dwords.
+BOOLEAN XBOXAPI KeSetTimer(xmem::GuestPtr<KTIMER> Timer, LARGE_INTEGER DueTime, xmem::GuestPtr<KDPC> Dpc);
+BOOLEAN XBOXAPI KeCancelTimer(xmem::GuestPtr<KTIMER> Timer);
 
 // ---- Settings and HAL (src/ex_settings.cpp, src/hal.cpp) ----
 // Checked in Ghidra (default.xbe), all stdcall:
@@ -280,8 +296,8 @@ BOOLEAN XBOXAPI KeCancelTimer(KTIMER* Timer);
 //     TEST AL,AL. No arguments.
 //   HalRegisterShutdownNotification: FUN_00194EEF (D3D code) at 0x00195080: push 0 (Register);
 //     push &registration (this + 0x1A0); call [0x001C40D8].
-NTSTATUS XBOXAPI ExQueryNonVolatileSetting(ULONG ValueIndex, ULONG* Type, PVOID Value, ULONG ValueLength,
-                                           ULONG* ResultLength);
+NTSTATUS XBOXAPI ExQueryNonVolatileSetting(ULONG ValueIndex, xmem::GuestPtr<ULONG> Type, PVOID Value, ULONG ValueLength,
+                                           xmem::GuestPtr<ULONG> ResultLength);
 void XBOXAPI HalReturnToFirmware(ULONG Routine);
 void XBOXAPI HalInitiateShutdown();
 BOOLEAN XBOXAPI HalIsResetOrShutdownPending();
@@ -302,15 +318,16 @@ void XBOXAPI HalRegisterShutdownNotification(PVOID ShutdownRegistration, BOOLEAN
 //   RtlInitializeCriticalSection / RtlEnterCriticalSection / RtlLeaveCriticalSection: one pointer each. The heap
 //     code xapi__FUN_001493B8 initializes its lock at 0x00149734; XapiCallThreadNotifyRoutines (0x00147C6B)
 //     enters at 0x00147C74 and leaves at 0x00147C97, with the section at 0x0022DFB0.
-void XBOXAPI RtlInitAnsiString(ANSI_STRING* DestinationString, const char* SourceString);
-BOOLEAN XBOXAPI RtlEqualString(const STRING* String1, const STRING* String2, BOOLEAN CaseInSensitive);
+void XBOXAPI RtlInitAnsiString(xmem::GuestPtr<ANSI_STRING> DestinationString, xmem::GuestPtr<const char> SourceString);
+BOOLEAN XBOXAPI RtlEqualString(xmem::GuestPtr<const STRING> String1, xmem::GuestPtr<const STRING> String2,
+                               BOOLEAN CaseInSensitive);
 SIZE_T XBOXAPI RtlCompareMemoryUlong(PVOID Source, SIZE_T Length, ULONG Pattern);
-void XBOXAPI RtlTimeToTimeFields(const LARGE_INTEGER* Time, TIME_FIELDS* TimeFields);
-BOOLEAN XBOXAPI RtlTimeFieldsToTime(const TIME_FIELDS* TimeFields, LARGE_INTEGER* Time);
+void XBOXAPI RtlTimeToTimeFields(xmem::GuestPtr<const LARGE_INTEGER> Time, xmem::GuestPtr<TIME_FIELDS> TimeFields);
+BOOLEAN XBOXAPI RtlTimeFieldsToTime(xmem::GuestPtr<const TIME_FIELDS> TimeFields, xmem::GuestPtr<LARGE_INTEGER> Time);
 ULONG XBOXAPI RtlNtStatusToDosError(NTSTATUS Status);
-void XBOXAPI RtlInitializeCriticalSection(RTL_CRITICAL_SECTION* CriticalSection);
-void XBOXAPI RtlEnterCriticalSection(RTL_CRITICAL_SECTION* CriticalSection);
-void XBOXAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION* CriticalSection);
+void XBOXAPI RtlInitializeCriticalSection(xmem::GuestPtr<RTL_CRITICAL_SECTION> CriticalSection);
+void XBOXAPI RtlEnterCriticalSection(xmem::GuestPtr<RTL_CRITICAL_SECTION> CriticalSection);
+void XBOXAPI RtlLeaveCriticalSection(xmem::GuestPtr<RTL_CRITICAL_SECTION> CriticalSection);
 
 // ---- SHA-1 (src/xc_sha1.cpp) ----
 // Checked in Ghidra (default.xbe), all stdcall, from XAPI's XCalculateSignature code. The stubs are one-instruction
@@ -322,9 +339,9 @@ void XBOXAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION* CriticalSection);
 //   The context is the SHA state XAPI reserves inside the 0x7C-byte block XCalculateSignatureBegin
 //     (xapi__FUN_00146B52, 0x00146B52) allocates: 4 bytes of flags, 4 of key pointer, then the context at +8, so
 //     0x74 = 116 bytes, exactly the XDK's A_SHA_CTX.
-void XBOXAPI XcSHAInit(UCHAR* Context);
-void XBOXAPI XcSHAUpdate(UCHAR* Context, UCHAR* Input, ULONG Length);
-void XBOXAPI XcSHAFinal(UCHAR* Context, UCHAR* Digest);
+void XBOXAPI XcSHAInit(xmem::GuestPtr<UCHAR> Context);
+void XBOXAPI XcSHAUpdate(xmem::GuestPtr<UCHAR> Context, xmem::GuestPtr<UCHAR> Input, ULONG Length);
+void XBOXAPI XcSHAFinal(xmem::GuestPtr<UCHAR> Context, xmem::GuestPtr<UCHAR> Digest);
 
 // ---- XBE sections (src/xe_section.cpp) ----
 // Checked in Ghidra (default.xbe), both stdcall with one pointer argument, the XBE_SECTION_HEADER of the section:
@@ -335,8 +352,8 @@ void XBOXAPI XcSHAFinal(UCHAR* Context, UCHAR* Digest);
 //     XapiMapLetterToDirectory calls for "$$XTIMAGE" (0x0014ACFB) and "$$XSIMAGE" (0x0014AD1E).
 //   XeUnloadSection: FUN_0014B74C (0x0014B74C; RET 4) pushes its argument and calls [0x001C40CC]; negative results go
 //     to XapiSetLastNTError the same way.
-NTSTATUS XBOXAPI XeLoadSection(XBE_SECTION_HEADER* Section);
-NTSTATUS XBOXAPI XeUnloadSection(XBE_SECTION_HEADER* Section);
+NTSTATUS XBOXAPI XeLoadSection(xmem::GuestPtr<XBE_SECTION_HEADER> Section);
+NTSTATUS XBOXAPI XeUnloadSection(xmem::GuestPtr<XBE_SECTION_HEADER> Section);
 
 // ---- TV encoder (src/av.cpp) ----
 // Checked in Ghidra (default.xbe): stdcall with four arguments (RegisterBase, Option, Param, Result*), slot 0x001C4100;
@@ -351,7 +368,7 @@ NTSTATUS XBOXAPI XeUnloadSection(XBE_SECTION_HEADER* Section);
 //   0x0019870F FUN_00198670                     (register base, 0xF, 0, &local; the local is read back at 0x00198717)
 //   0x0019876A FUN_00198670                     (register base, 9, 0, 0)
 // Only option 6 is answered; the others return STATUS_NOT_IMPLEMENTED, zero *Result and warn once (M2-D7).
-NTSTATUS XBOXAPI AvSendTVEncoderOption(PVOID RegisterBase, ULONG Option, ULONG Param, ULONG* Result);
+NTSTATUS XBOXAPI AvSendTVEncoderOption(PVOID RegisterBase, ULONG Option, ULONG Param, xmem::GuestPtr<ULONG> Result);
 
 #if defined(_M_IX86)
 // ---- SEH, forwarded to ntdll (src/x86/rtl_seh.cpp) ----

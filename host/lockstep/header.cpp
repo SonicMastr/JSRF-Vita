@@ -1,6 +1,6 @@
 #include "lockstep/header.h"
 
-#include <xkrnl/functions.h>
+#include <xkrnl/kernel.h>
 
 #include <cstdio>
 #include <sstream>
@@ -79,11 +79,8 @@ std::optional<std::string> header_difference(const LockstepHeader& reference, co
 }
 
 std::string sha1_hex(const std::vector<uint8_t>& bytes) {
-    uint8_t context[116];   // the XDK's A_SHA_CTX (src/xc_sha1.cpp)
     uint8_t digest[20];
-    xkrnl::XcSHAInit(context);
-    xkrnl::XcSHAUpdate(context, const_cast<uint8_t*>(bytes.data()), xkrnl::ULONG(bytes.size()));
-    xkrnl::XcSHAFinal(context, digest);
+    xkrnl::sha1(bytes.data(), bytes.size(), digest);
     std::string text;
     char two[3];
     for (uint8_t b : digest) {

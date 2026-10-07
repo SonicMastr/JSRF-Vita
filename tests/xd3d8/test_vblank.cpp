@@ -41,18 +41,18 @@ TEST_CASE("the vblank source calls the guest callback about 60 times a second, w
     D3dFixture f;
     g_callbacks = 0;
     xd3d8::detail::VblankSource v;
-    v.set_callback(&count_vblank);
+    v.set_callback(test_support::routine<&count_vblank>());
     v.start();
     xkrnl::LARGE_INTEGER half_second;
     half_second.QuadPart = -5'000'000;
-    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, &half_second);
+    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, g(&half_second));
     v.stop();
     const int n = g_callbacks;
     CHECK(n >= 25);   // 29.97 expected; the margins absorb timer-thread scheduling on a loaded machine
     CHECK(n <= 32);
     CHECK(g_last_vblank == uint32_t(n));
     const int after_stop = g_callbacks;
-    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, &half_second);
+    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, g(&half_second));
     CHECK(g_callbacks == after_stop);   // stop() really stops the DPC
 }
 
@@ -103,7 +103,7 @@ TEST_CASE("stop() waits for a running vblank callback, and the source can be des
     D3dFixture f;
     for (int round = 0; round < 40; ++round) {
         auto* v = new xd3d8::detail::VblankSource();   // freed below, while the timer/DPC thread may still be around
-        v->set_callback(&slow_vblank);
+        v->set_callback(test_support::routine<&slow_vblank>());
         v->start();
         for (int i = 0; i < 200 && !g_in_callback; ++i) xplat_sleep_ns(1'000'000);
         v->stop();

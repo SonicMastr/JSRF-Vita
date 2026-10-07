@@ -4,6 +4,7 @@
 // "TV encoder" entry.
 #include <cstring>
 
+#include "ex_settings.h"
 #include "kernel_state.h"
 #include "xkrnl/functions.h"
 #include "xkrnl/status.h"
@@ -54,19 +55,15 @@ ULONG av_capabilities() {
     }
     // If a setting cannot be read (never with the fixed table), answer like an NTSC-M, 60 Hz console with no user
     // flags rather than leaving garbage.
-    ULONG type = 0, length = 0;
     ULONG region = kDefaultAvRegion, video_flags = 0;
-    if (ExQueryNonVolatileSetting(kSettingFactoryAvRegion, &type, &region, sizeof region, &length) != STATUS_SUCCESS)
-        region = kDefaultAvRegion;
-    if (ExQueryNonVolatileSetting(kSettingVideoFlags, &type, &video_flags, sizeof video_flags, &length) !=
-        STATUS_SUCCESS)
-        video_flags = 0;
+    if (!detail::query_setting(kSettingFactoryAvRegion, region)) region = kDefaultAvRegion;
+    if (!detail::query_setting(kSettingVideoFlags, video_flags)) video_flags = 0;
     return av_pack_for_smc_video_mode(smc_video_mode) | region | video_flags;
 }
 
 }  // namespace
 
-NTSTATUS XBOXAPI AvSendTVEncoderOption(PVOID RegisterBase, ULONG Option, ULONG Param, ULONG* Result) {
+NTSTATUS XBOXAPI AvSendTVEncoderOption(PVOID RegisterBase, ULONG Option, ULONG Param, xmem::GuestPtr<ULONG> Result) {
     (void)RegisterBase;   // the encoder's register window; there is no encoder to talk to
     (void)Param;
     if (Option != kQueryAvCapabilities) {

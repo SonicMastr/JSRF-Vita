@@ -26,6 +26,7 @@ add_library(xkrnl STATIC
   src/ps_thread.cpp
   src/rtl.cpp
   src/rtl_critical_section.cpp
+  src/routines.cpp
   src/run_token.cpp
   src/stack_ranges.cpp
   src/state_storage.cpp

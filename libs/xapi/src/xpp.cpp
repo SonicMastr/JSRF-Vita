@@ -18,13 +18,9 @@ namespace detail {
 
 void report_last_error(uint32_t error) {
     if (!g_services.set_last_error) return;
-    if (xkrnl::on_guest_thread_stacks()) {
-        // Deterministic mode (spec M4b-D13): the game's SetLastError (0x00146429) is guest code, so it runs on the
-        // guest stack.
-        xkrnl::call_guest(reinterpret_cast<const void*>(g_services.set_last_error), &error, 1);
-        return;
-    }
-    g_services.set_last_error(error);
+    // The game's SetLastError (0x00146429) is guest code: call_routine runs it on the guest stack in deterministic mode
+    // (spec M4b-D13), and through a native host's caller elsewhere (spec M14-D6).
+    xkrnl::call_routine(g_services.set_last_error, &error, 1);
 }
 
 }  // namespace detail

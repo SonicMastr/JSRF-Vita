@@ -30,9 +30,9 @@ constexpr uint32_t kMaxTlsSize = 0x100000;
 
 // An I/O completion routine queued for a thread. It runs during that thread's next alertable wait (spec M2 §4.2).
 struct UserApc {
-    PIO_APC_ROUTINE routine = nullptr;
-    PVOID context = nullptr;
-    IO_STATUS_BLOCK* iosb = nullptr;
+    PIO_APC_ROUTINE routine = 0;
+    PVOID context = 0;
+    xmem::GuestPtr<IO_STATUS_BLOCK> iosb;
 };
 
 // One Xbox thread as the kernel sees it (spec M2 §4.3). The context lives in the low pool, so every address the
@@ -55,15 +55,15 @@ struct ThreadContext {
     uint8_t* tls_data = nullptr;          // KTHREAD.TlsData, inside tls_area
     uint32_t tls_size = 0;
     uint32_t unique_id = 0;               // ETHREAD.UniqueThread, which is also the Xbox thread id
-    EntryPoint host_entry = nullptr;      // the XBE entry point (entry thread only)
+    EntryPoint entry = 0;                 // the XBE entry point (entry thread only)
     // Signaled when something this thread may be waiting for changes. Guarded by the dispatcher lock, like `apcs`.
     xplat_cond* wake = nullptr;
     std::vector<UserApc> apcs;
     bool adopted = false;                 // a host thread the kernel did not create (see current_thread)
     // Set by PsCreateSystemThreadEx (null for the entry thread and adopted threads).
-    PKSTART_ROUTINE start_routine = nullptr;
-    PVOID start_context = nullptr;
-    PKSYSTEM_ROUTINE system_routine = nullptr;
+    PKSTART_ROUTINE start_routine = 0;
+    PVOID start_context = 0;
+    PKSYSTEM_ROUTINE system_routine = 0;
     // CreateSuspended: the thread waits at its start gate while this is above 0 (spec M2 §4.3). This and `started`
     // are guarded by the dispatcher lock. `started` means the thread is past its start gate and running; the entry
     // thread and adopted host threads have no gate, so they are marked started when they are set up.

@@ -84,8 +84,8 @@ TEST_CASE("D3DResource_Release destroys a created surface at its last reference"
     D3DSurface* s = detail::create_linear_surface(16, 16, 0x12, 0);   // LIN_A8R8G8B8, no internal reference
     s->Common += 1;   // one reference, as a Create* function hands out
     void* data = detail::guest_ptr<void>(s->Data);
-    CHECK(xkrnl::MmQueryAllocationSize(data) > 0);
+    CHECK(xkrnl::MmQueryAllocationSize(xmem::guest(data)) > 0);
     CHECK(D3DResource_Release(reinterpret_cast<D3DResource*>(s)) == 0);
     // Destroyed: its contiguous memory went back to the kernel, which no longer knows the address.
-    CHECK(xkrnl::MmQueryAllocationSize(data) == 0);
+    CHECK(xkrnl::MmQueryAllocationSize(xmem::guest(data)) == 0);
 }

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "kernel_memory.h"
 #include "buffer.h"
 #include "lock.h"
 #include "mix_engine.h"
@@ -25,7 +26,7 @@ Buffer* checked(void* pointer, const char* function) {
 }
 
 void free_owned_data(Buffer& b) {
-    if (b.owns_data && b.data) xkrnl::MmFreeContiguousMemory(b.data);
+    if (b.owns_data) detail::contiguous_free(b.data);
     b.data = nullptr;
     b.owns_data = false;
 }
@@ -47,7 +48,7 @@ DWORD XBOXAPI IDirectSoundBuffer_Release(void* p) {
     detail::unregister_buffer(*b);
     free_owned_data(*b);
     b->magic = 0;
-    xkrnl::ExFreePool(b);
+    detail::pool_free(b);
     return 0;
 }
 

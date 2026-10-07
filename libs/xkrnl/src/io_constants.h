@@ -90,7 +90,7 @@ constexpr int64_t kWriteToEndOfFile = -1;
 // XAPI's CreateFile, FindFirstFile and GetDiskFreeSpaceEx pass it with a name like "D:\dir\file"
 // (xapi__FUN_001455A3 at 0x001455A3: local_24 = 0xFFFFFFFD).
 inline HANDLE dos_devices_directory() {
-    return reinterpret_cast<HANDLE>(intptr_t(-3));
+    return HANDLE(0xFFFFFFFD);
 }
 
 }  // namespace xkrnl
