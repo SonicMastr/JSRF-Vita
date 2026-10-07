@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstring>
+#include <set>
 
 #include "last_error.h"
 
@@ -23,13 +24,14 @@ constexpr uint32_t kErrorDeviceNotConnected = 1167;    // ERROR_DEVICE_NOT_CONNE
 // "Microsoft Xbox Standard game pad" (0x00166CD0).
 constexpr uint8_t kSubTypeGamepad = 1;
 
-// What XInputOpen returns: a small block from the kernel pool, below 2 GB like every address the kernel hands out.
-// The tag is an arbitrary value that marks a live handle, so a stray pointer is caught instead of trusted.
+// What XInputOpen returns: the guest address of a small record in the kernel pool, 8 bytes on every host (spec
+// M14-D4). The tag is an arbitrary value that marks a live handle.
 constexpr uint32_t kHandleTag = 0x58496E70;
 struct InputHandle {
     uint32_t tag;
-    int port;
+    int32_t port;
 };
+static_assert(sizeof(InputHandle) == 8, "the handle record has the same size on every host (spec M14-D4)");
 
 // Per-port state for the whole run (it survives the game closing and reopening a port after a hot-plug).
 struct PortTable {
@@ -49,13 +51,16 @@ InputSource* g_source = nullptr;
 std::array<PortTable, kInputPorts> g_ports;
 ReportedDevices g_reported;   // XGetDevices / XGetDeviceChanges baseline
 ReportedDevices g_logged;     // what the `input: port N ...` lines last said (spec M4a §5)
+// The handles XInputOpen gave out and XInputClose has not taken back, by guest address: a stray address is refused
+// before it is read, since at a non-zero base an arbitrary guest address need not be mapped.
+std::set<xmem::GuestAddr> g_open_handles;
 
 uint32_t port_bit(int port) {
     return 1u << port;
 }
 
-bool is_device_type(const void* device_type, uint32_t guest_address) {
-    return uintptr_t(device_type) == guest_address;
+bool is_device_type(xmem::GuestAddr device_type, uint32_t guest_address) {
+    return device_type == guest_address;
 }
 
 uint32_t connected_mask() {
@@ -85,11 +90,12 @@ void log_connection_changes(uint32_t mask) {
 }
 
 // The handle behind `device`, or null for anything XInputOpen did not return. A bad handle warns once (M2-D7).
-InputHandle* handle_of(void* device, const char* function) {
-    auto* handle = static_cast<InputHandle*>(device);
-    if (handle && handle->tag == kHandleTag) return handle;
-    xkrnl::warn_once(function, uint32_t(uintptr_t(device)),
-                     "a handle XInputOpen did not return; ERROR_INVALID_PARAMETER");
+InputHandle* handle_of(xmem::GuestAddr device, const char* function) {
+    if (g_open_handles.count(device)) {
+        auto* handle = xmem::host<InputHandle>(device);
+        if (handle->tag == kHandleTag) return handle;
+    }
+    xkrnl::warn_once(function, device, "a handle XInputOpen did not return; ERROR_INVALID_PARAMETER");
     return nullptr;
 }
 
@@ -111,6 +117,7 @@ void set_input_source(InputSource* source) {
     g_ports = {};
     g_reported = {};
     g_logged = {};
+    g_open_handles.clear();
 }
 
 // Calling-convention evidence: the `RET n` at the end of each original in default.xbe (Ghidra; M4a plan Task 1 for
@@ -127,17 +134,17 @@ void set_input_source(InputSource* source) {
 // the failed call at 0x0005F40B before creating the 2D device in global 0x00251D74, and the first Progress.dat load
 // crashes on that null (0x00048226, found in the M4a Task 4 smoke boot). Controllers that arrive after this call are
 // still changes.
-void XBOXAPI XInitDevices(uint32_t, const XDEVICE_PREALLOC_TYPE*) {
+void XBOXAPI XInitDevices(uint32_t, xmem::GuestPtr<const XDEVICE_PREALLOC_TYPE>) {
     g_reported.mask = connected_mask();
     for (int port = 0; port < kInputPorts; ++port) g_reported.generation[size_t(port)] = generation_of(port);
 }
 
 // XGetDevices (0x001BD5FF): `RET 4`, stdcall with 1 argument. Like the original it also makes the current mask the
 // baseline for XGetDeviceChanges (it copies +0 to +8 and clears +4).
-uint32_t XBOXAPI XGetDevices(void* device_type) {
+uint32_t XBOXAPI XGetDevices(xmem::GuestAddr device_type) {
     if (is_device_type(device_type, kMemoryUnitDeviceType)) return 0;   // no memory unit (spec M4a §1, out of scope)
     if (!is_device_type(device_type, kGamepadDeviceType)) {
-        xkrnl::warn_once("XGetDevices", uint32_t(uintptr_t(device_type)),
+        xkrnl::warn_once("XGetDevices", device_type,
                          "a device type other than gamepad or memory unit; reported as none");
         return 0;
     }
@@ -151,12 +158,13 @@ uint32_t XBOXAPI XGetDevices(void* device_type) {
 // XGetDeviceChanges (0x001BD621): `RET 0xC`, stdcall with 3 arguments. TRUE when a port appeared or disappeared since
 // the last report; the game's DirectInput shim then fails EnumDevices and the game re-creates its input layer
 // (survey §1.2). A port that stayed connected while its device was replaced counts as both, as in the original.
-int32_t XBOXAPI XGetDeviceChanges(void* device_type, uint32_t* insertions, uint32_t* removals) {
+int32_t XBOXAPI XGetDeviceChanges(xmem::GuestAddr device_type, xmem::GuestPtr<uint32_t> insertions,
+                                  xmem::GuestPtr<uint32_t> removals) {
     *insertions = 0;
     *removals = 0;
     if (is_device_type(device_type, kMemoryUnitDeviceType)) return 0;
     if (!is_device_type(device_type, kGamepadDeviceType)) {
-        xkrnl::warn_once("XGetDeviceChanges", uint32_t(uintptr_t(device_type)),
+        xkrnl::warn_once("XGetDeviceChanges", device_type,
                          "a device type other than gamepad or memory unit; reported as unchanged");
         return 0;
     }
@@ -178,41 +186,44 @@ int32_t XBOXAPI XGetDeviceChanges(void* device_type, uint32_t* insertions, uint3
 // XInputOpen (0x001C3BA1): `RET 0x10`, stdcall with 4 arguments. `slot` is XDEVICE_NO_SLOT for gamepads, and the
 // polling parameters only tune the USB polling interval (0x001C3BCE), so neither matters here. Failures go through
 // the game's SetLastError like the original's (0x001C3BFE, 0x001C3C09).
-void* XBOXAPI XInputOpen(void* device_type, uint32_t port, uint32_t, void*) {
+xmem::GuestAddr XBOXAPI XInputOpen(xmem::GuestAddr device_type, uint32_t port, uint32_t, xmem::GuestAddr) {
     if (!is_device_type(device_type, kGamepadDeviceType) || port >= uint32_t(kInputPorts)) {
         detail::report_last_error(kErrorInvalidParameter);
-        return nullptr;
+        return 0;
     }
     if (!is_connected(int(port))) {
         detail::report_last_error(kErrorDeviceNotConnected);
-        return nullptr;
+        return 0;
     }
-    // The handle the game holds: a pool block, by its host pointer here (its guest address is the same at base 0;
-    // spec M14 Task 7 makes it a guest record).
+    // The handle the game holds: the guest address of a pool record (spec M14-D4).
     const xkrnl::PVOID block = xkrnl::ExAllocatePool(sizeof(InputHandle));
-    auto* handle = block ? xmem::host<InputHandle>(block) : nullptr;
-    if (!handle) {
+    if (!block) {
         detail::report_last_error(kErrorNotEnoughMemory);
-        return nullptr;
+        return 0;
     }
+    auto* handle = xmem::host<InputHandle>(block);
     handle->tag = kHandleTag;
-    handle->port = int(port);
-    return handle;
+    handle->port = int32_t(port);
+    g_open_handles.insert(block);
+    return block;
 }
 
 // XInputClose (0x001C3C16): `MOV ECX,[ESP+4]; CALL XID_fCloseDevice; RET 4`, stdcall with 1 argument.
-void XBOXAPI XInputClose(void* device) {
+void XBOXAPI XInputClose(xmem::GuestAddr device) {
     InputHandle* handle = handle_of(device, "XInputClose");
     if (!handle) return;   // nothing to free; the original's close returns no status either
     handle->tag = 0;
-    xkrnl::ExFreePool(xmem::guest(handle));
+    g_open_handles.erase(device);
+    xkrnl::ExFreePool(device);
 }
 
 // XInputGetCapabilities (0x001C3C22): `RET 8`, stdcall with 2 arguments. A standard pad with every button, analog
 // byte, thumb and motor (spec §4.3); the game only counts what is present (0x00166CD0).
-uint32_t XBOXAPI XInputGetCapabilities(void* device, XINPUT_CAPABILITIES* capabilities) {
+uint32_t XBOXAPI XInputGetCapabilities(xmem::GuestAddr device,
+                                       xmem::GuestPtr<XINPUT_CAPABILITIES> capabilities_ptr) {
     InputHandle* handle = handle_of(device, "XInputGetCapabilities");
     if (!handle) return kErrorInvalidParameter;
+    XINPUT_CAPABILITIES* capabilities = capabilities_ptr.get();
     std::memset(capabilities, 0, sizeof *capabilities);
     if (!is_connected(handle->port)) return kErrorDeviceNotConnected;
     capabilities->SubType = kSubTypeGamepad;
@@ -229,7 +240,7 @@ uint32_t XBOXAPI XInputGetCapabilities(void* device, XINPUT_CAPABILITIES* capabi
 
 // XInputPoll (0x001C3EBD): `RET 4`, stdcall with 1 argument. The source is read by XInputGetState, so there is
 // nothing to start; a removed device returns 0x48F as in the original (plan ruling R5).
-uint32_t XBOXAPI XInputPoll(void* device) {
+uint32_t XBOXAPI XInputPoll(xmem::GuestAddr device) {
     InputHandle* handle = handle_of(device, "XInputPoll");
     if (!handle) return kErrorInvalidParameter;
     return is_connected(handle->port) ? 0 : kErrorDeviceNotConnected;
@@ -238,7 +249,7 @@ uint32_t XBOXAPI XInputPoll(void* device) {
 // XInputGetState (0x001C3E14): `RET 8`, stdcall with 2 arguments. Reads the source at this port's poll index and
 // advances it. Like the original, the state is copied even when the device is gone (the last one reported), with
 // 0x48F; the poll index then stays where it is (plan ruling R5).
-uint32_t XBOXAPI XInputGetState(void* device, XINPUT_STATE* state) {
+uint32_t XBOXAPI XInputGetState(xmem::GuestAddr device, xmem::GuestPtr<XINPUT_STATE> state) {
     InputHandle* handle = handle_of(device, "XInputGetState");
     if (!handle) return kErrorInvalidParameter;
     PortTable& port = g_ports[size_t(handle->port)];
@@ -261,7 +272,7 @@ uint32_t XBOXAPI XInputGetState(void* device, XINPUT_STATE* state) {
 // input keeps them per port and rumbles the gamepad, ruling R7) and the request completes at once: dwStatus 0, the
 // event signalled. The original queues a USB transfer and leaves dwStatus ERROR_IO_PENDING until it ends; the game
 // sends a new request only when dwStatus is not pending (0x00167180, survey §1.2), so completing at once is safe.
-uint32_t XBOXAPI XInputSetState(void* device, XINPUT_FEEDBACK* feedback) {
+uint32_t XBOXAPI XInputSetState(xmem::GuestAddr device, xmem::GuestPtr<XINPUT_FEEDBACK> feedback) {
     InputHandle* handle = handle_of(device, "XInputSetState");
     if (!handle) return kErrorInvalidParameter;
     if (!is_connected(handle->port)) {

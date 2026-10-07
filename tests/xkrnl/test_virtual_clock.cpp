@@ -76,7 +76,7 @@ void XBOXAPI read_every_clock(PVOID) {
     ClockReadings& r = g_readings;
     r.interrupt[0] = KeQueryInterruptTime();   // at 0
     r.interrupt[1] = KeQueryInterruptTime();   // 1 us later: 10 in 100 ns units
-    xapi::QueryPerformanceCounter(&r.qpc);     // at 2 us
+    xapi::QueryPerformanceCounter(g(&r.qpc));   // at 2 us
     r.interrupt[2] = KeQueryInterruptTime();   // at 3 us
     LARGE_INTEGER now{};
     KeQuerySystemTime(g(&now));                   // at 4 us; system time does not step
@@ -236,8 +236,8 @@ TEST_CASE("in normal mode there is no virtual clock and the QPC replacement read
     CHECK_FALSE(read_virtual_clock_ns().has_value());
     CHECK_FALSE(f.kernel->virtual_time_ns().has_value());
     int64_t a = 0, b = 0;
-    xapi::QueryPerformanceCounter(&a);
+    xapi::QueryPerformanceCounter(g(&a));
     xplat_sleep_ns(2'000'000);
-    xapi::QueryPerformanceCounter(&b);
+    xapi::QueryPerformanceCounter(g(&b));
     CHECK(b - a >= 1'400'000);   // at least 2 ms at 733 MHz, minus rounding: host time moved it
 }

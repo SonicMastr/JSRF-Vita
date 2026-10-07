@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "../xkrnl/kernel_fixture.h"
+#include "kernel_state.h"
 
 namespace {
 
@@ -38,11 +39,12 @@ struct FakeSource : xapi::InputSource {
     void rumble(int port, uint16_t left, uint16_t right) override { rumbles.push_back({port, left, right}); }
 };
 
-void* gamepad_type() {
-    return reinterpret_cast<void*>(uintptr_t(xapi::kGamepadDeviceType));
+// The device types are compared by guest address and never read (input.h), so no guest memory is needed for them.
+xmem::GuestAddr gamepad_type() {
+    return xapi::kGamepadDeviceType;
 }
-void* memory_unit_type() {
-    return reinterpret_cast<void*>(uintptr_t(xapi::kMemoryUnitDeviceType));
+xmem::GuestAddr memory_unit_type() {
+    return xapi::kMemoryUnitDeviceType;
 }
 
 uint32_t g_last_error = 0;
@@ -106,27 +108,27 @@ TEST_CASE("XGetDeviceChanges reports insertions and removals since the last repo
 
     fake.mask = 0b01;
     CHECK(xapi::XGetDevices(gamepad_type()) == 0b01);   // the baseline (0x001BD5FF sets previous = current)
-    CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 0);
+    CHECK(xapi::XGetDeviceChanges(gamepad_type(), g(&ins), g(&rem)) == 0);
     CHECK(ins == 0);
     CHECK(rem == 0);
 
     fake.mask = 0b11;   // a pad on port 1
-    CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 1);
+    CHECK(xapi::XGetDeviceChanges(gamepad_type(), g(&ins), g(&rem)) == 1);
     CHECK(ins == 0b10);
     CHECK(rem == 0);
-    CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 0);   // reported once
+    CHECK(xapi::XGetDeviceChanges(gamepad_type(), g(&ins), g(&rem)) == 0);   // reported once
 
     fake.mask = 0b01;   // port 1 unplugged
-    CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 1);
+    CHECK(xapi::XGetDeviceChanges(gamepad_type(), g(&ins), g(&rem)) == 1);
     CHECK(ins == 0);
     CHECK(rem == 0b10);
 
     fake.generation[0] = 1;   // port 0's device replaced without the port ever reading empty (ruling R2)
-    CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 1);
+    CHECK(xapi::XGetDeviceChanges(gamepad_type(), g(&ins), g(&rem)) == 1);
     CHECK(ins == 0b01);       // as 0x001BD621: both a removal and an insertion
     CHECK(rem == 0b01);
 
-    CHECK(xapi::XGetDeviceChanges(memory_unit_type(), &ins, &rem) == 0);
+    CHECK(xapi::XGetDeviceChanges(memory_unit_type(), g(&ins), g(&rem)) == 0);
     CHECK(ins == 0);
     CHECK(rem == 0);
 
@@ -140,11 +142,12 @@ TEST_CASE("XGetDeviceChanges reports insertions and removals since the last repo
 }
 
 TEST_CASE("XGetDeviceChanges before any XGetDevices reports the connected ports as inserted") {
+    test_support::GuestBlock block;
     FakeSource fake;
     SourceScope scope(&fake);
     fake.mask = 0b01;
     uint32_t ins = 0, rem = 0;
-    CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 1);
+    CHECK(xapi::XGetDeviceChanges(gamepad_type(), g(&ins), g(&rem)) == 1);
     CHECK(ins == 0b01);
     CHECK(rem == 0);
 }
@@ -155,17 +158,18 @@ TEST_CASE("XInitDevices makes the ports connected at that moment the baseline, s
     // XInitDevices are treated as already enumerated and absorbed into the baseline; on hardware they would surface
     // later through the change bit, but here that report would be fatal (see the comment above XInitDevices in
     // libs/xapi/src/input.cpp).
+    test_support::GuestBlock block;
     FakeSource fake;
     SourceScope scope(&fake);
     fake.mask = 0b01;
     fake.generation[0] = 3;   // xplat bumps a port's generation when a pad arrives, so port 0 starts above 0 (ruling R2)
     xapi::XInitDevices(0, nullptr);
     uint32_t ins = 99, rem = 99;
-    CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 0);
+    CHECK(xapi::XGetDeviceChanges(gamepad_type(), g(&ins), g(&rem)) == 0);
     CHECK(ins == 0);
     CHECK(rem == 0);
     fake.mask = 0b11;   // a pad plugged in after the game started is a change
-    CHECK(xapi::XGetDeviceChanges(gamepad_type(), &ins, &rem) == 1);
+    CHECK(xapi::XGetDeviceChanges(gamepad_type(), g(&ins), g(&rem)) == 1);
     CHECK(ins == 0b10);
     CHECK(rem == 0);
 }
@@ -176,7 +180,7 @@ TEST_CASE("XGetDevices with an unknown device type warns and reports none") {
     SourceScope scope(&fake);
     fake.mask = 1;
     // 0x001BC86C is the third XDEVICE_TYPE XInputOpen knows (0x001C3BB6); the game never passes it.
-    CHECK(xapi::XGetDevices(reinterpret_cast<void*>(uintptr_t(0x001BC86C))) == 0);
+    CHECK(xapi::XGetDevices(0x001BC86C) == 0);
 }
 
 TEST_CASE("XInputOpen opens a connected gamepad port and fails otherwise through SetLastError") {
@@ -184,18 +188,19 @@ TEST_CASE("XInputOpen opens a connected gamepad port and fails otherwise through
     FakeSource fake;
     SourceScope scope(&fake);
     fake.mask = 0b01;
-    void* handle = xapi::XInputOpen(gamepad_type(), 0, 0, nullptr);
-    REQUIRE(handle != nullptr);
-    CHECK(xmem::guest(handle) < 0x80000000u);   // from the kernel pool, below 2 GB like every guest-visible address
+    const xmem::GuestAddr handle = xapi::XInputOpen(gamepad_type(), 0, 0, 0);
+    REQUIRE(handle != 0);
+    // The guest address of an 8-byte record in the kernel pool, the same size on every host (spec M14-D4).
+    CHECK(xkrnl::detail::state().pool.size_of(xmem::host<void>(handle)) == 8);
 
     g_last_error = 0;
-    CHECK(xapi::XInputOpen(gamepad_type(), 1, 0, nullptr) == nullptr);
+    CHECK(xapi::XInputOpen(gamepad_type(), 1, 0, 0) == 0);
     CHECK(g_last_error == 1167);   // ERROR_DEVICE_NOT_CONNECTED
     g_last_error = 0;
-    CHECK(xapi::XInputOpen(memory_unit_type(), 0, 0, nullptr) == nullptr);
+    CHECK(xapi::XInputOpen(memory_unit_type(), 0, 0, 0) == 0);
     CHECK(g_last_error == 87);     // ERROR_INVALID_PARAMETER, as 0x001C3C09 for a type it does not open
     g_last_error = 0;
-    CHECK(xapi::XInputOpen(gamepad_type(), 4, 0, nullptr) == nullptr);
+    CHECK(xapi::XInputOpen(gamepad_type(), 4, 0, 0) == 0);
     CHECK(g_last_error == 87);
     xapi::XInputClose(handle);
 }
@@ -205,11 +210,11 @@ TEST_CASE("XInputGetCapabilities describes a standard gamepad with every button,
     FakeSource fake;
     SourceScope scope(&fake);
     fake.mask = 0b01;
-    void* handle = xapi::XInputOpen(gamepad_type(), 0, 0, nullptr);
+    const xmem::GuestAddr handle = xapi::XInputOpen(gamepad_type(), 0, 0, 0);
     REQUIRE(handle);
     xapi::XINPUT_CAPABILITIES caps;
     std::memset(&caps, 0x5A, sizeof caps);
-    CHECK(xapi::XInputGetCapabilities(handle, &caps) == 0);
+    CHECK(xapi::XInputGetCapabilities(handle, g(&caps)) == 0);
     uint8_t bytes[25];
     std::memcpy(bytes, &caps, sizeof bytes);
     // SubType 1 (XINPUT_DEVSUBTYPE_GC_GAMEPAD), Reserved 0, then 22 bytes of 0xFF: wButtons 0xFFFF, the 8 analog
@@ -222,7 +227,7 @@ TEST_CASE("XInputGetCapabilities describes a standard gamepad with every button,
         CHECK(bytes[i] == 0xFF);
     }
     fake.mask = 0;
-    CHECK(xapi::XInputGetCapabilities(handle, &caps) == 1167);
+    CHECK(xapi::XInputGetCapabilities(handle, g(&caps)) == 1167);
     xapi::XInputClose(handle);
 }
 
@@ -231,7 +236,7 @@ TEST_CASE("XInputGetState reads the source at each poll index and counts packets
     FakeSource fake;
     SourceScope scope(&fake);
     fake.mask = 0b01;
-    void* handle = xapi::XInputOpen(gamepad_type(), 0, 0, nullptr);
+    const xmem::GuestAddr handle = xapi::XInputOpen(gamepad_type(), 0, 0, 0);
     REQUIRE(handle);
 
     xapi::GamepadState pressed;
@@ -247,7 +252,7 @@ TEST_CASE("XInputGetState reads the source at each poll index and counts packets
     xapi::XINPUT_STATE s{};
     CHECK(xapi::XInputPoll(handle) == 0);   // XInputPoll does not read the source (spec M4a §4.3)
     CHECK(fake.polls.empty());
-    CHECK(xapi::XInputGetState(handle, &s) == 0);
+    CHECK(xapi::XInputGetState(handle, g(&s)) == 0);
     uint8_t bytes[22];
     std::memcpy(bytes, &s, sizeof bytes);
     const uint8_t expected[22] = {
@@ -261,19 +266,19 @@ TEST_CASE("XInputGetState reads the source at each poll index and counts packets
     };
     CHECK(std::memcmp(bytes, expected, sizeof bytes) == 0);
 
-    CHECK(xapi::XInputGetState(handle, &s) == 0);   // same state: same packet
+    CHECK(xapi::XInputGetState(handle, g(&s)) == 0);   // same state: same packet
     CHECK(s.dwPacketNumber == 1);
     fake.states[0] = xapi::GamepadState{};
-    CHECK(xapi::XInputGetState(handle, &s) == 0);
+    CHECK(xapi::XInputGetState(handle, g(&s)) == 0);
     CHECK(s.dwPacketNumber == 2);
     CHECK(s.Gamepad.wButtons == 0);
 
     fake.mask = 0;   // unplugged (ruling R5): the last state, ERROR_DEVICE_NOT_CONNECTED, no poll consumed
-    CHECK(xapi::XInputGetState(handle, &s) == 1167);
+    CHECK(xapi::XInputGetState(handle, g(&s)) == 1167);
     CHECK(s.dwPacketNumber == 2);
     CHECK(xapi::XInputPoll(handle) == 1167);
     fake.mask = 0b01;
-    CHECK(xapi::XInputGetState(handle, &s) == 0);
+    CHECK(xapi::XInputGetState(handle, g(&s)) == 0);
 
     const std::vector<std::pair<int, uint32_t>> polls = {{0, 0}, {0, 1}, {0, 2}, {0, 3}};
     CHECK(fake.polls == polls);
@@ -285,7 +290,7 @@ TEST_CASE("XInputSetState hands the motors to the source, completes at once and 
     FakeSource fake;
     SourceScope scope(&fake);
     fake.mask = 0b10;
-    void* handle = xapi::XInputOpen(gamepad_type(), 1, 0, nullptr);
+    const xmem::GuestAddr handle = xapi::XInputOpen(gamepad_type(), 1, 0, 0);
     REQUIRE(handle);
     xkrnl::HANDLE event = 0;
     REQUIRE(xkrnl::NtCreateEvent(g(&event), nullptr, xkrnl::NotificationEvent, xkrnl::FALSE) == xkrnl::STATUS_SUCCESS);
@@ -295,7 +300,7 @@ TEST_CASE("XInputSetState hands the motors to the source, completes at once and 
     feedback.Header.hEvent = uint32_t(uintptr_t(event));
     feedback.Rumble.wLeftMotorSpeed = 0x1000;
     feedback.Rumble.wRightMotorSpeed = 0x2000;
-    CHECK(xapi::XInputSetState(handle, &feedback) == 0);
+    CHECK(xapi::XInputSetState(handle, g(&feedback)) == 0);
     CHECK(feedback.Header.dwStatus == 0);
     const std::vector<std::array<int, 3>> rumbles = {{1, 0x1000, 0x2000}};
     CHECK(fake.rumbles == rumbles);
@@ -303,10 +308,10 @@ TEST_CASE("XInputSetState hands the motors to the source, completes at once and 
     CHECK(xkrnl::NtWaitForSingleObject(event, xkrnl::FALSE, g(&zero)) == xkrnl::STATUS_WAIT_0);   // signalled
 
     feedback.Header.hEvent = 0;   // no event: fine too
-    CHECK(xapi::XInputSetState(handle, &feedback) == 0);
+    CHECK(xapi::XInputSetState(handle, g(&feedback)) == 0);
 
     fake.mask = 0;
-    CHECK(xapi::XInputSetState(handle, &feedback) == 1167);
+    CHECK(xapi::XInputSetState(handle, g(&feedback)) == 1167);
     CHECK(feedback.Header.dwStatus == 1167);
     xkrnl::NtClose(event);
     xapi::XInputClose(handle);
@@ -320,10 +325,21 @@ TEST_CASE("the input functions reject a handle XInputOpen did not return") {
     xapi::XINPUT_STATE s{};
     xapi::XINPUT_CAPABILITIES caps{};
     xapi::XINPUT_FEEDBACK feedback{};
-    CHECK(xapi::XInputGetState(nullptr, &s) == 87);
-    CHECK(xapi::XInputGetCapabilities(nullptr, &caps) == 87);
-    CHECK(xapi::XInputSetState(nullptr, &feedback) == 87);
-    CHECK(xapi::XInputPoll(nullptr) == 87);
+    CHECK(xapi::XInputGetState(0, g(&s)) == 87);
+    CHECK(xapi::XInputGetCapabilities(0, g(&caps)) == 87);
+    CHECK(xapi::XInputSetState(0, g(&feedback)) == 87);
+    CHECK(xapi::XInputPoll(0) == 87);
+    // A record that looks like a handle (the tag, port 0) but that XInputOpen never gave out, and a handle after its
+    // close: both are refused by their guest address, before anything is read through them.
+    const uint32_t forged_record[2] = {0x58496E70, 0};
+    const xmem::GuestAddr forged = test_support::GuestBlock::addr(f.block.make<uint32_t[2]>());
+    std::memcpy(xmem::host<void>(forged), forged_record, sizeof forged_record);
+    CHECK(xapi::XInputPoll(forged) == 87);
+    const xmem::GuestAddr closed = xapi::XInputOpen(gamepad_type(), 0, 0, 0);
+    REQUIRE(closed != 0);
+    CHECK(xapi::XInputPoll(closed) == 0);
+    xapi::XInputClose(closed);
+    CHECK(xapi::XInputPoll(closed) == 87);
     xapi::XInitDevices(0, nullptr);   // the game's call (0x00166858): nothing to start
 }
 
@@ -333,11 +349,11 @@ TEST_CASE("XInputClose ignores a handle XInputOpen did not return, with one warn
     FakeSource fake;
     SourceScope scope(&fake);
     fake.mask = 1;
-    xapi::XInputClose(nullptr);
-    xapi::XInputClose(nullptr);   // the same bad handle again: no second warning
+    xapi::XInputClose(0);
+    xapi::XInputClose(0);   // the same bad handle again: no second warning
     CHECK(count_log_lines_starting_with("XInputClose") == 1);
-    void* handle = xapi::XInputOpen(gamepad_type(), 0, 0, nullptr);
-    REQUIRE(handle != nullptr);
+    const xmem::GuestAddr handle = xapi::XInputOpen(gamepad_type(), 0, 0, 0);
+    REQUIRE(handle != 0);
     xapi::XInputClose(handle);    // a real handle closes silently
     CHECK(count_log_lines_starting_with("XInputClose") == 1);
 }

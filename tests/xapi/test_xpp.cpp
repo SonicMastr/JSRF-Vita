@@ -7,11 +7,16 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+
+#include "guest_block.h"
+
+using test_support::g;
 #include <vector>
 
 TEST_CASE("XMountMUA fails and XUnmountMU reports the unit as not mounted (spec M4a-D2, plan ruling R6)") {
+    test_support::GuestBlock block;   // the drive letter is written to guest memory (spec M14-D3)
     char drive = 'X';   // the original clears *drive on entry (0x001BE7E7) and leaves it 0 on failure
-    CHECK(xapi::XMountMUA(0, 0, &drive) == 1167);
+    CHECK(xapi::XMountMUA(0, 0, g(&drive)) == 1167);
     CHECK(drive == 0);
     CHECK(xapi::XMountMUA(0, 0, nullptr) == 1167);   // drive is optional in the original (TEST EAX,EAX at 0x001BE7EA)
     CHECK(xapi::XUnmountMU(0, 0) == 15);   // ERROR_INVALID_DRIVE: `PUSH 0xF; POP EAX` at 0x001BE912

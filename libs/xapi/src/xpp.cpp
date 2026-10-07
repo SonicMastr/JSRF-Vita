@@ -38,7 +38,7 @@ void set_services(const Services& services) {
 // (a bit is set in the mask at 0x00261798): that path stores the letter at 0x001BE814 with no null check and returns
 // 0x55 (ERROR_ALREADY_ASSIGNED). A mount that fails otherwise leaves the out-parameter 0. This stub never mounts, so
 // it only ever sees the failure case.
-uint32_t XBOXAPI XMountMUA(uint32_t, uint32_t, char* drive) {
+uint32_t XBOXAPI XMountMUA(uint32_t, uint32_t, xmem::GuestPtr<char> drive) {
     if (drive) *drive = 0;
     return kErrorDeviceNotConnected;
 }

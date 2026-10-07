@@ -30,7 +30,7 @@ using XdkReplacement = xkrnl::XdkReplacement;
 const std::vector<XdkReplacement>& xpp_replacements();
 
 // Parameter names follow the XDK prototypes.
-uint32_t XBOXAPI XMountMUA(uint32_t port, uint32_t slot, char* drive);
+uint32_t XBOXAPI XMountMUA(uint32_t port, uint32_t slot, xmem::GuestPtr<char> drive);   // guest addresses (M14-D3)
 uint32_t XBOXAPI XUnmountMU(uint32_t port, uint32_t slot);
 
 }  // namespace xapi
