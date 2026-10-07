@@ -67,7 +67,7 @@ inline bool operator!=(const GamepadState& a, const GamepadState& b) {
 }
 
 // Where the controllers come from (M4a-D3): live SDL input, a script, or a recorder wrapped around either
-// (host/input/). The XPP functions call it on the game's main thread only (survey §1.3).
+// (host_common/input/). The XPP functions call it on the game's main thread only (survey §1.3).
 class InputSource {
 public:
     virtual ~InputSource() = default;

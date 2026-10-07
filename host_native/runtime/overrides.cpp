@@ -94,8 +94,11 @@ void run_adapter(Cpu& c, xkrnl::NativeEntry entry) {
     c.esp = ret_slot - 28;
     entry(frame);
     // The switch returns through the return address moved up by the argument bytes the callee popped (where RET n
-    // would have left ESP), over the last argument, and with ECX pointing at it. EDX comes back as it was unless the
-    // result is 64 bits: a host function that called guest code meanwhile cannot leave that code's EDX behind.
+    // would have left ESP), over the last argument, and with ECX pointing at it. EAX and EDX differ on purpose: the
+    // hybrid switch leaves the host function's own (whatever its compiler left there for a void or 32-bit result,
+    // spec M4b-R6), which no other host can reproduce, so here EDX comes back as it was unless the result is 64 bits,
+    // and EAX unless the result is in it. No caller reads them (MSVC treats them as clobbered by a call), and the
+    // cross-host compare shows no game code copying them to memory.
     const uint32_t popped = frame.esp - ret_slot - 4;
     game::recomp::store32(ret_slot + popped, ret);
     c.eax = frame.eax;

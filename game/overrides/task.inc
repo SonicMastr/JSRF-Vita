@@ -1,7 +1,7 @@
 // The task area's decompiled functions, each overriding its original (spec M14-D11): one
 // JSRF_ROW(convention, address, function, original's first bytes, footprint, lockstep-only reason) per
 // function. The hybrid host's table expands it into replacements (game/hybrid/src/rows/task.cpp), the
-// native host into adapters over the translation (host_native/game_overrides.cpp).
+// native host into adapters over the translation (host_native/runtime/game_overrides.cpp).
 // The root class (task.cpp): its constructor and destructor, and its place in the tree.
 JSRF_ROW(THISCALL, 0x00012100, task::construct, "538B5C240C568B", footprints::task_constructed, nullptr)
 JSRF_ROW(FASTCALL, 0x00011000, task::destroy, "8B512C85D28B", footprints::task_destroyed, nullptr)

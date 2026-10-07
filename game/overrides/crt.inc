@@ -1,7 +1,7 @@
 // The crt area's decompiled functions, each overriding its original (spec M14-D11): one
 // JSRF_ROW(convention, address, function, original's first bytes, footprint, lockstep-only reason) per
 // function. The hybrid host's table expands it into replacements (game/hybrid/src/rows/crt.cpp), the
-// native host into adapters over the translation (host_native/game_overrides.cpp).
+// native host into adapters over the translation (host_native/runtime/game_overrides.cpp).
 // The CRT's heap front end (game/src/crt/, spec M11 §4), cdecl. The game reaches malloc and free through the
 // jump thunks 0x0004A8F0 and 0x0004A900, which stay.
 // heap_alloc runs to its seventh byte: its first six are the task lookup 0x000128C0's too (rows/task.cpp).

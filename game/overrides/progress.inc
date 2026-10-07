@@ -1,7 +1,7 @@
 // The progress area's decompiled functions, each overriding its original (spec M14-D11): one
 // JSRF_ROW(convention, address, function, original's first bytes, footprint, lockstep-only reason) per
 // function. The hybrid host's table expands it into replacements (game/hybrid/src/rows/progress.cpp), the
-// native host into adapters over the translation (host_native/game_overrides.cpp).
+// native host into adapters over the translation (host_native/runtime/game_overrides.cpp).
 // The progress object's methods (game/src/progress/), all called with ECX = 0x001EFFB0. A __thiscall method
 // with stack arguments binds with JSRF_REPLACE_THISCALL (spec M12-D4), one without with JSRF_REPLACE_FASTCALL.
 // A method that only reads names no footprint memory; one that writes names its object (spec M12-D6).

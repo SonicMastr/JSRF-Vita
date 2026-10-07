@@ -1,7 +1,7 @@
 // The media area's decompiled functions, each overriding its original (spec M14-D11): one
 // JSRF_ROW(convention, address, function, original's first bytes, footprint, lockstep-only reason) per
 // function. The hybrid host's table expands it into replacements (game/hybrid/src/rows/media.cpp), the
-// native host into adapters over the translation (host_native/game_overrides.cpp).
+// native host into adapters over the translation (host_native/runtime/game_overrides.cpp).
 // The talk table lookup (cdecl, no pointers) and the type-8 handlers (thiscall). begin and release allocate and
 // free, so lockstep checks them (spec M11-D3).
 JSRF_ROW(CDECL, 0x00038860, media::talk_table_index, "8B0D68EB1E00", nullptr, nullptr)

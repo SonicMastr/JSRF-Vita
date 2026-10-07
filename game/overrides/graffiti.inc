@@ -1,7 +1,7 @@
 // The graffiti area's decompiled functions, each overriding its original (spec M14-D11): one
 // JSRF_ROW(convention, address, function, original's first bytes, footprint, lockstep-only reason) per
 // function. The hybrid host's table expands it into replacements (game/hybrid/src/rows/graffiti.cpp), the
-// native host into adapters over the translation (host_native/game_overrides.cpp).
+// native host into adapters over the translation (host_native/runtime/game_overrides.cpp).
 // The registry's methods, __thiscall; the ones with no stack argument bind as fastcall (spec M12-D4). The
 // registry is a game global, so its own writes are compared anyway; its rows still name it (spec M12-D6).
 JSRF_ROW(FASTCALL, 0x0003E690, graffiti::construct_registry,

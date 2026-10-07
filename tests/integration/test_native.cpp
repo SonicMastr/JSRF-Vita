@@ -5,7 +5,7 @@
 // hybrid host's replacements, the native host's overrides from the same lists, game/overrides/).
 //
 // jsrf-native is built by an x64 preset, this test by an x86 one, so it finds the executable through JSRF_NATIVE_EXE,
-// or else in build/win-x64-release or build/win-x64-debug; with none, or without JSRF_XBE, it skips. Both builds must
+// or else in build/win-x64-debug; with neither, or without JSRF_XBE, it skips. Both builds must
 // carry the translation of the same XBE (build.ps1 -Xbe), or jsrf-native refuses to start.
 #include <doctest/doctest.h>
 #include <windows.h>
@@ -36,10 +36,8 @@ fs::path native_exe() {
     if (_dupenv_s(&value, &size, "JSRF_NATIVE_EXE") == 0 && value) from_env = value;
     std::free(value);
     if (!from_env.empty()) return from_env;
-    for (const char* preset : {"win-x64-release", "win-x64-debug"}) {
-        const fs::path p = fs::path(JSRF_SOURCE_DIR) / "build" / preset / "host_native" / "jsrf-native.exe";
-        if (fs::exists(p)) return p;
-    }
+    const fs::path p = fs::path(JSRF_SOURCE_DIR) / "build" / "win-x64-debug" / "host_native" / "jsrf-native.exe";
+    if (fs::exists(p)) return p;
     return {};
 }
 

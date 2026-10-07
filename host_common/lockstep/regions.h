@@ -5,11 +5,12 @@
 //   game_object   the 0x8840 bytes at *(0x0022FCE0), minus the profiling dwords +0x7C..+0x87 and +0x87B8..+0x87C7;
 //   heap          every committed, readable page of every NtAllocateVirtualMemory reservation, in address order,
 //                 minus the game object's profiling dwords (the game object lives in the heap; pre-flight P3).
-// Excluded bytes are hashed as zeros. Never hashed: the low pool (host pointers), Mm* memory (D3D and DSOUND
-// resources) and stacks.
+// Excluded bytes are hashed as zeros. Never hashed: the low pool (kernel objects the game reaches through handles),
+// Mm* memory (D3D and DSOUND resources) and stacks.
 // Pointers into guest stacks need no special treatment: in deterministic mode every guest thread's stacks are arena
-// blocks at the same address on every run, and host code runs on its own stack, so it leaves nothing behind on the
-// guest's (spec M4b-D13, which replaced M4b-D12's normalisation).
+// blocks at the same address on every run (spec M4b-D13, which replaced M4b-D12's normalisation). Host code runs on
+// its own stack; what host calls leave on the guest's stack (a switch's save area, the return addresses) is the same
+// on both hosts by design (spec M14-D10), since the game reads stack it never wrote.
 #include <xkrnl/kernel.h>
 
 #include <cstdint>

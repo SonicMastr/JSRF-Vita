@@ -1,7 +1,7 @@
 // The text area's decompiled functions, each overriding its original (spec M14-D11): one
 // JSRF_ROW(convention, address, function, original's first bytes, footprint, lockstep-only reason) per
 // function. The hybrid host's table expands it into replacements (game/hybrid/src/rows/text.cpp), the
-// native host into adapters over the translation (host_native/game_overrides.cpp).
+// native host into adapters over the translation (host_native/runtime/game_overrides.cpp).
 // The printer's lookups: methods that never read `this`, so they bind as stdcall (the callee pops the same
 // stack arguments). They take no pointer and write nothing.
 JSRF_ROW(STDCALL, 0x0003C730, text::double_byte_kind, "668B44240466", nullptr, nullptr)

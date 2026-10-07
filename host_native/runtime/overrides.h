@@ -15,8 +15,8 @@
 
 namespace native {
 
-// How many overrides a run can hold: the XDK replacements (154 rows today) and the decompiled rows (about 300), with
-// room to grow.
+// How many overrides a run can hold: the XDK replacements (154 rows today), the trapped XDK functions, the game
+// patches and the decompiled rows (315), about 560 in all, with room for M16's hot paths.
 constexpr size_t kMaxOverrides = 2048;
 
 // Makes every translated call of the function at `address` run `entry`. False when the translation has no entry

@@ -1,7 +1,7 @@
 // The math area's decompiled functions, each overriding its original (spec M14-D11): one
 // JSRF_ROW(convention, address, function, original's first bytes, footprint, lockstep-only reason) per
 // function. The hybrid host's table expands it into replacements (game/hybrid/src/rows/math.cpp), the
-// native host into adapters over the translation (host_native/game_overrides.cpp).
+// native host into adapters over the translation (host_native/runtime/game_overrides.cpp).
 // The math library's vectors (game/src/math/vector.cpp, spec M10 §4).
 JSRF_ROW(FASTCALL, 0x0014C300, math::add,
          "8B442404F30F1002F30F104A04F30F105208F30F58",

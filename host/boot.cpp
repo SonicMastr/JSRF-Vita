@@ -404,7 +404,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
     } else {
         // Normal mode: CRI's lock hooks keep their depth and saved priority per thread, since real host threads can be
-        // inside them at once (host/lockstep/cri_glue.h). Only their two game_patches.csv rows apply.
+        // inside them at once (host_common/lockstep/cri_glue.h). Only their two game_patches.csv rows apply.
         const std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
         if (!glue) return fail(err);
         lockstep::set_cri_glue_services(*glue);

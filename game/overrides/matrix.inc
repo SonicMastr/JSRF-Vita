@@ -1,7 +1,7 @@
 // The matrix area's decompiled functions, each overriding its original (spec M14-D11): one
 // JSRF_ROW(convention, address, function, original's first bytes, footprint, lockstep-only reason) per
 // function. The hybrid host's table expands it into replacements (game/hybrid/src/rows/matrix.cpp), the
-// native host into adapters over the translation (host_native/game_overrides.cpp).
+// native host into adapters over the translation (host_native/runtime/game_overrides.cpp).
 // MMATRIX, the matrix stack (game/src/matrix/, spec M9 §4). The bytes are each original's own, up to the first
 // byte no other row starts with, so a row given the wrong address fails the host's check: load_identity and
 // reset_rotation differ only at their 60th byte (one stores row 3, the other returns).
