@@ -1,0 +1,178 @@
+# M14 Native Runtime Implementation Plan
+
+> **For agentic workers:** the main session runs this plan inline (AGENTS "How work is organised"). Task 7 runs as three parallel `sdd-implementer` batches in git worktrees (spec M12-D10), one per library, which the main session merges and verifies. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Run the recompiled game without the XBE's x86 code: the libraries reach guest memory through `xmem` at any base (M14a), and a native host runs the translation on x64 Windows and Linux and matches the hybrid host frame for frame (M14b).
+
+**Architecture:** One guest block laid out alike on every host (the image at its addresses, the arena at 0x02000000). Exports take and return guest addresses, so one adapter template calls any of them from translated code. Guest-visible allocations have host-independent sizes, and host state lives in host tables.
+
+**Spec:** `docs/superpowers/specs/2026-10-07-m14-native-runtime-design.md`. The facts are in `docs/superpowers/notes/2026-10-07-m14-pointer-inventory.md`.
+
+## Global constraints
+
+- AGENTS' rules hold:
+  - test first;
+  - warning-free on both presets and in the portable check;
+  - README current;
+  - nothing generated from the XBE committed.
+- The hybrid host's behaviour does not change. At base 0 every conversion is the identity, and the full real-game suite passes on both presets before each PR.
+- Every export keeps its x86 ABI (spec M14-D3):
+  - a pointer parameter on the stack is `xmem::GuestPtr<T>`;
+  - a register parameter is `xmem::GuestAddr`;
+  - a pointer result is `GuestAddr`.
+  An MSVC x86 probe (2026-10-07) showed that `GuestPtr<T>` by value is a 4-byte stack argument (`_f@8`, `ret 8`).
+- A guest-visible allocation's size never depends on `sizeof` of a host object (M14-D4).
+- No library calls guest code except through `xkrnl::call_guest` (M14-D6).
+- Run the portable check after any change to `xmem` or `game`.
+
+---
+
+## M14a: the libraries at a base
+
+### Task 1: The low arena (M14-D1)
+
+- [ ] Probe: log `VirtualQuery`'s map of 0x00010000-0x10000000 at the start of `main()` in both presets (a one-off, not committed). Record in the notes which ranges are taken, and check that 0x02000000-0x0A000000 is free.
+- [ ] Test first: `tests/host/test_guest_arena.cpp` expects `kGuestArenaBase == 0x02000000` and `kGuestArenaBytes == 128 MB`. `check_layout` refuses an image that ends at or above 0x02000000.
+- [ ] `host/guest_arena.h/.cpp`: the constants and the refusal messages; `host/main.cpp` / `check_layout`: the image-end check.
+- [ ] Kernel: the low pool stays at the arena's start (32 MB), with 96 MB above it.
+- [ ] Docs: README (exit code 1's "no 512 MB below 2 GB"), AGENTS (the kernel rules' arena line), and the M4b spec's D2 amended to point at M14-D1.
+- [ ] Run the lockstep and recomp integration tests on release. Commit.
+
+### Task 2: Guest memory for the libraries and their tests
+
+- [ ] `xkrnl`, `xd3d8`, `xdsound` and `xapi` link `xmem`.
+- [ ] `tests/support/guest_block.h`: a fixture that reserves one region (16 MB of test scratch, then the test kernel's 96 MB arena), sets `xmem`'s base so the arena starts at guest 0x02000000, and puts the base back when it ends. It also offers `make<T>()` / `bytes(n)`: zeroed, aligned guest memory from the scratch, with the guest address of each.
+- [ ] `tests/xkrnl/kernel_fixture.h` builds its kernel on that arena.
+- [ ] Unit tests of the fixture on both presets: guest addresses round-trip through `xmem::host`/`xmem::guest`, and on x64 `xmem::guest` of a host stack address aborts (a death test is not available; check `guest_fits` instead).
+- [ ] Commit.
+
+### Task 3: `xkrnl`'s types and exports (M14-D2, D3)
+
+- [ ] `xbox_types.h`:
+  - `HANDLE`, `PVOID`, `SIZE_T` and `ULONG_PTR` become 32-bit;
+  - every pointer field becomes `GuestPtr<T>` or `GuestAddr`;
+  - the routine types become `GuestAddr`;
+  - the `static_assert`s hold unconditionally (remove `XKRNL_XBOX_LAYOUT`).
+  `kpcr.h`'s `put32` writes guest addresses.
+- [ ] `functions.h`: every export's signature by M14-D3. `implementations.cpp`'s convention check is unchanged.
+- [ ] The arena hands out guest addresses: `GuestArena`'s maps are keyed by guest address, and its blocks convert with `xmem::host` at the edge.
+- [ ] Each family file converts at its edges (the inventory §2 and §3 list every site): `mm.cpp` (`in_guest_range` on guest addresses), `ob.cpp`, `ps_thread.cpp`, `thread_context.cpp`, `ke_dispatcher.cpp` (the HANDLE array is 4-byte), `ke_timer_dpc.cpp`, `rtl*.cpp`, `io_*.cpp`, `ex_*.cpp`, `hal.cpp`, `xc_sha1.cpp`, `av.cpp`, `xe_section.cpp`, `data_exports.cpp`.
+- [ ] Tests: `tests/xkrnl/*` put every guest structure in guest memory through the fixture (Task 2) and pass guest addresses. `test_types.cpp` checks the layouts on every host.
+- [ ] Both presets' unit tests, then the release integration tests. Commit per family where the tree stays green, or as one commit.
+
+### Task 4: Split host objects from guest records (M14-D4)
+
+- [ ] A thread's context: the KTHREAD and KPCR records and the TLS area stay in the pool at fixed Xbox sizes. `ThreadContext` (host state: the wait, the APC queue, the condition variable) moves to a host table keyed by the KTHREAD's guest address.
+- [ ] File and link objects: the object body in the pool is a fixed record (its OBJECT_HEADER and a 4-byte id). The host state (`std::string`, the stream) is in a host table keyed by the body's address.
+- [ ] Test: every pool allocation's size is the same constant on x86 and x64. A test records the pool's allocation sizes through a boot-like sequence: create a thread, open a file, create an event.
+- [ ] Commit.
+
+### Task 5: Host timers, host DPC routines and the guest-call hook (M14-D5, D6)
+
+- [ ] `KeInitializeDpc` with a host routine: `register_host_dpc(fn) -> 0xFFFF0000 + n`. The DPC dispatcher calls a routine in that range directly, and anything else through `call_guest`.
+- [ ] `call_guest(GuestAddr fn, const uint32_t* args, uint32_t count)` and `call_guest_regs`: a hook (`set_guest_caller`). The x86 build installs the stack switch at kernel creation. Elsewhere the default stops with a message until a host installs one (M14b).
+- [ ] Tests:
+  - a host DPC fires through its id;
+  - a guest DPC goes through the hook;
+  - the hook sees the guest address and the arguments.
+- [ ] Commit.
+
+### Task 6: Verify `xkrnl` at a base
+
+- [ ] `win-x64-debug`: `tests/xkrnl` builds and passes. Every structure sits in guest memory, and the base is above 4 GB.
+- [ ] `win-x86-debug` and `win-x86-release`: the whole unit suite, plus `integration`, `integration_lockstep` and `integration_recomp`.
+- [ ] Commit any fixes.
+
+### Task 7: `xd3d8`, `xdsound`, `xapi` at a base (three parallel batches)
+
+Each batch gets a brief with its inventory sections and the kernel's new API (Tasks 3-5), and works in its own worktree. It covers:
+- **xd3d8:**
+  - `guest_ptr.h` becomes `xmem`;
+  - the `T**`, `BYTE**` and `void**` out-parameters become `GuestAddr` slots;
+  - shader records are split (M14-D4);
+  - the device token is a pool record;
+  - the vblank source's KTIMER, KDPC (a host DPC id) and D3DVBLANKDATA live in the pool (M14-D5);
+  - tests run through the fixture.
+- **xdsound:**
+  - `DSBUFFERDESC` holds 32-bit addresses;
+  - the DirectSound and Buffer objects are split (fixed guest records, with host state in tables);
+  - the Lock pointers are `GuestAddr` slots;
+  - the mix clock's KTIMER and KDPC live in the pool;
+  - the mixer reads voice data through `xmem::host`;
+  - tests run through the fixture.
+- **xapi:**
+  - the XInputOpen handle is a fixed pool record;
+  - the device-type comparison uses guest addresses;
+  - the out-parameters become `GuestPtr`;
+  - the `< 0x80000000` assertion is replaced;
+  - tests run through the fixture.
+
+Each batch also:
+- updates its replacement table's signatures by M14-D3;
+- runs its library's tests on both presets.
+
+The main session merges the three batches, then runs every library's tests on both presets and the release integration suite.
+
+### Task 8: M14a integration, review, PR
+
+- [ ] Full suite on both presets, the portable check, and README and AGENTS (the export signature rule, the fixture, the pool rule).
+- [ ] The final review (`sdd-reviewer`, opus, highest effort), one round of fixes, the PR, then merge.
+
+---
+
+## M14b: the native host
+
+### Task 9: The adapter template (M14-D7)
+
+- [ ] `game/include/game/native/adapter.h`: `adapter<auto Fn, Convention C>(Cpu&)`.
+  - Parameters are read as dwords: `GuestPtr<T>`, integers and enums take one, a 64-bit value takes two. A float parameter is read from the stack as its bits.
+  - Results: `void`; a 32-bit result in EAX; `int64_t`/`uint64_t` in EDX:EAX; `float`/`double` in `st0` with `returns_float`.
+  - Stdcall pops its arguments; cdecl leaves them; fastcall reads ECX and EDX first.
+- [ ] Tests: adapters of hand-written functions with every parameter and result shape, run on a `Cpu` and a guest stack.
+- [ ] Registration rows instantiate their adapter. A table test checks that every kernel, D3D8, DSOUND and XAPI row has one.
+- [ ] Commit.
+
+### Task 10: `host_common/`
+
+- [ ] Move the CLI core, the render loop, the frame stats, input sources, lockstep hashing/logging/dumps, the XBE parser and the section mapper into `host_common/`. `host/` keeps patching, traps, the fake KPCR's x86 parts, A/B, and the hybrid boot.
+- [ ] Both presets build; the full unit suite passes. Commit.
+
+### Task 11: The native guest call and threads (M14-D6, D8)
+
+- [ ] `game/native/` (or `host_native/runtime/`):
+  - a `Cpu` per guest thread;
+  - the native `call_guest` hook: push the arguments and a sentinel return address on the thread's guest stack, then run `call_indirect`, which returns when the sentinel is reached;
+  - thread start on an arena stack block in every mode;
+  - the TIB record.
+- [ ] Tests on x64: a translated fixture function called through the hook with arguments, plus a guest thread created by `PsCreateSystemThreadEx` running a fixture routine.
+- [ ] Commit.
+
+### Task 12: `jsrf-native` on x64 Windows (M14-D9)
+
+- [ ] `host_native/`: reserve the block, set the base, map the XBE's sections, create the kernel with the block's arena, install the adapters as `call_external` (a map from the thunk table's and the replacements' addresses), and run the entry point.
+- [ ] Run to the title in deterministic mode with `none.txt`: no stop, frames presented. Then run `new_game.txt` for 60 s.
+- [ ] Commit.
+
+### Task 13: Linux (WSL)
+
+- [ ] `jsrf-native` builds with GCC and Clang (null renderer and audio), and runs `new_game.txt` deterministically for 60 s.
+- [ ] `portable_check.sh` builds `jsrf-native`'s core and compiles it for ARMv7.
+- [ ] Commit.
+
+### Task 14: The cross-host compare (M14-D10)
+
+- [ ] The hash log header separates the host build from what makes runs comparable. `--hash-compare` across hosts checks the XBE, the zcache and the script.
+- [ ] `jsrf-native` (x64 Windows) and the hybrid host's `--recompiled all` run of `new_game.txt` match for 60 virtual seconds, with the replacements off on both. An integration test does this run.
+- [ ] Commit.
+
+### Task 15: Overrides by address (M14-D11)
+
+- [ ] `game/overrides/<area>.inc` X-macro lists generated once from today's row tables (a script, run once, not kept), then the hybrid row tables expand them.
+- [ ] The native build lists each override's adapter in the dispatch table in place of the translation.
+- [ ] `jsrf-native` with the overrides on matches the hybrid host with its replacements on.
+- [ ] Commit.
+
+### Task 16: M14b integration, review, PR
+
+- [ ] Full suite on both presets, the Linux run, the portable check, and the docs (README's native host section, AGENTS' layout and rules).
+- [ ] The final review, the fixes, the PR, then merge.
