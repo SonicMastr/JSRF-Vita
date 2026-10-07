@@ -24,7 +24,7 @@ Every frame the game loop (0x000123E0) gives each probe the settings of the firs
 
 | File | Functions |
 |---|---|
-| `media.h` | The structures (`Loader`, `TalkEvent`, `TalkEntry`, `PartTableHeader`, `Volume`, `Zone`, `Probe`, `ZoneList`), the globals, and every declaration with its address and convention |
+| `media.h` | The structures (`Loader`, `TalkEvent`, `TalkEntry`, `PartTableHeader`, `Zone`, `Probe`, `ZoneList`; a zone's six planes are a `draw::Volume`), the globals, and every declaration with its address and convention |
 | `talk_event.cpp` | Type 8, talk events: `talk_table_index` 0x00038860 (cdecl), `talk_begin` 0x00038460, `talk_get` 0x00038B50, `talk_release` 0x00038B90 |
 | `talk_loaded.cpp` | Type 8's is_loaded: `talk_is_loaded` 0x00038B10 (found by discovery after round 1, spec M12-D2). An id the list does not hold stops the program (`unreachable`): the original reads the null link's event |
 | `title.cpp` | Type 20, the title: `title_begin` 0x00038EB0, `title_is_loaded` 0x00038ED0, `title_get` 0x00038EE0, `title_parse` 0x00038F10 (the .bin file's sections 0 and 1) |
@@ -34,7 +34,7 @@ Every frame the game loop (0x000123E0) gives each probe the settings of the firs
 | `volume.cpp` | `point_in_volume` 0x0004A6F0 (cdecl), outside S1: the six-plane test, through `math::subtract` and the x87 `math::dot` |
 | `relocate.cpp` | `relocate_parts` 0x0006EA40 (stdcall), outside S1: a part table's offsets become addresses |
 
-Two folded functions (spec M12-D8) are in `game/src/common/event_folded.cpp`:
+Two folded functions (spec M12-D8) are in `game/src/common/` (`read_dword_at_0.cpp`, `list_at_0c.cpp`):
 - `common::read_dword_at_0` (0x00043700, `MOV EAX,[ECX]; RET`). `talk_begin` reads the language at 0x001FC724 through it.
 - `common::remove_node_of_list_at_0c` (0x00039A40). It removes a zone list probe, and also a node of the object at 0x001FB820, which has the same layout.
 
@@ -79,3 +79,4 @@ Every-call A/B (`--ab-every 1`) of the area's rows over `new_game.txt`, `save_ga
 | 0x00039260 | The play-demo parser | Calls 0x0006EB20 |
 | 0x00039410, 0x00039850 | Title and logo load steps | Call 0x00145CCB, 0x00025DD0 and 0x00025400 |
 | 0x00039620, 0x00039790 | Title and logo release | Call 0x0006E7B0, and 0x00039620 makes a virtual call |
+| 0x00038090 | A handler in the table at 0x001EC2A0 (974 bytes; found by the switch-table rule of spec M12-D2) | Makes a virtual call, and calls 0x0006E7B0 |

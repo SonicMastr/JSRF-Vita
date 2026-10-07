@@ -23,7 +23,7 @@ The game code at 0x0003BB10-0x0003E640 (spec `docs/superpowers/specs/2026-10-06-
 | `checkpoints_task.cpp` | The checkpoints' task methods (round 2): `destroy_checkpoints` (0x0003BB10), `delete_checkpoints` (0x0003C040), `update_checkpoints` (0x0003BBA0), `animate_checkpoints` (0x0003BC80), and `kill_checkpoints_in_game` (0x0003BE60) |
 | `light_task.cpp` | The light's task methods (round 2): `construct_light` (0x0003E5F0), `destroy_light` (0x0003E420), `delete_light` (0x0003E640) |
 | `phased_draw_object.cpp` | `construct_phased_draw_object` (0x0003D790) |
-| `../common/setters_text.cpp` | Two folded setters found next to the light: `set_dword_at_44` (0x0003E430) and `set_dword_at_48` (0x0003E440) |
+| `../common/dword_setters.cpp` | Two folded setters found next to the light: `set_dword_at_44` (0x0003E430) and `set_dword_at_48` (0x0003E440) |
 
 The cdecl functions find their object in the task table by id (`task::find_in_game`, the game's call of 0x000128C0, in `game/src/task/`): the checkpoints are task 0x19B5, the printer task 0x1166. Without the task they return 0, or -1 for the getters of a count or a key.
 
@@ -31,7 +31,7 @@ Printing: a text is single-byte characters and Shift-JIS pairs (lead bytes 0x80-
 
 The checkpoints' destructor and the drawing object's constructor have MSVC exception frames, which are not decompiled (spec M12-D7): nothing in them throws. The deleting destructors and `destroy_checkpoints` free through the CRT, so their rows are lockstep-only (spec M11-D3); so is `kill_checkpoints_in_game`, which kills a whole subtree through `task::kill_list`.
 
-Conventions: the methods are `__thiscall`. The four lookups in `printer_codes.cpp` are called as methods but never read `this`, so they are free functions that bind as `__stdcall` (the same stack and cleanup). `update_light`, the destructors, the update and animation step of the checkpoints, and the drawing object's constructor take no stack arguments and bind as `__fastcall` of their object. The rows are in `game/hybrid/src/rows/text.cpp`, their footprints in `game/hybrid/src/footprints.cpp` and (round 2) `footprints_text.cpp`. The unit tests are `tests/game/test_text_*.cpp` (round 2's task methods on `text_task_fixture.h`, a heap and a task manager) and `tests/game_hybrid/test_footprints_text.cpp`, `test_footprints_text2.cpp`.
+Conventions: the methods are `__thiscall`. The four lookups in `printer_codes.cpp` are called as methods but never read `this`, so they are free functions that bind as `__stdcall` (the same stack and cleanup). `update_light`, the destructors, the update and animation step of the checkpoints, and the drawing object's constructor take no stack arguments and bind as `__fastcall` of their object. The rows are in `game/hybrid/src/rows/text.cpp`, their footprints in `game/hybrid/src/footprints.cpp` and (round 2) `footprints_text.cpp`. The unit tests are `tests/game/test_text_*.cpp` (round 2's task methods on `text_task_fixture.h`, a heap and a task manager) and `tests/game_hybrid/test_footprints_text.cpp`, `test_footprints_text_tasks.cpp`.
 
 The floating point is the original's x87 code at 53 bits (spec M9-D6). Where the original stores a texture coordinate and adds the step to the stored float, the float is used; where it keeps the value on the x87 stack (`FST`, then `FADD`), the double is. `single_byte_width` and `measure` return the unrounded double their callers use.
 
@@ -76,4 +76,21 @@ Every-call A/B (`--ab-every 1`) of the area's rows over `new_game.txt`, `save_ga
 
 ## Not decompiled
 
-The rest of the window (`decomp_frontier.py --window 0x0003BB00-0x0003E700 --blockers`) makes virtual calls, which wait for the address-to-function registry, or calls a function that does or that lies outside the window: 0x0003C150 (the printer's constructor) also waits for 0x00025700, 0x0003BDD0 for the checkpoints' constructor 0x0003B940, 0x0003E210 for 0x000425C0, and 0x0003E230 for 0x00047160. 0x0003D210, the other caller of `print_text`, makes virtual calls.
+The rest of the window, from `python tools/decomp_frontier.py --window 0x0003BB00-0x0003E700 --blockers`. A virtual call waits for the address-to-function registry; the other blockers are functions not decompiled yet.
+
+| Function | What it is | Waits for |
+|---|---|---|
+| 0x0003BCD0 | called by the checkpoints' slot 3 | a virtual call |
+| 0x0003BDD0 | called from 0x000585E0 | the checkpoints' constructor 0x0003B940 |
+| 0x0003C060 | the checkpoints' vtable slot 3 (0x001CA3F4) | virtual calls, 0x0003BCD0 |
+| 0x0003C150 | the printer's constructor (called at 0x0007BF96) | a virtual call, 0x00025700 |
+| 0x0003C2B0 | called by the printer's slot 0 | a virtual call |
+| 0x0003C310 | the printer's vtable slot 3 (0x001CA44C) | virtual calls |
+| 0x0003CA00 | the printer's vtable slot 0 (0x001CA440) | 0x0003C2B0 |
+| 0x0003D210 | the other caller of `print_text`: sets layer 1's settings, prints, then calls two virtual methods | virtual calls |
+| 0x0003D610 | the menus' print call (about 150 call sites) | 0x0003D210 |
+| 0x0003D830 | called by the slot at 0x001CA4A8 | virtual calls |
+| 0x0003E210 | the drawing object's vtable slot 0 (0x001CA490; also at 0x001CA5A8) | 0x000425C0 |
+| 0x0003E230 | the drawing object's vtable slot 1 (0x001CA494) | 0x00047160, virtual calls |
+| 0x0003E3C0 | a vtable slot (0x001CA4A8) | 0x0003D830 |
+| 0x0003E660 | the light's vtable slot 3 (0x001CA4D4) | a virtual call |

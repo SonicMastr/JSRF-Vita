@@ -34,7 +34,7 @@ Each registry method is `__thiscall`:
 - the ones that take stack arguments bind with `JSRF_REPLACE_THISCALL`;
 - the others bind with `JSRF_REPLACE_FASTCALL` of `f(Registry*)` (spec M12-D4).
 
-Their rows are in `game/hybrid/src/rows/graffiti.cpp` and their footprints in `game/hybrid/src/footprints_graffiti.cpp`. The rows that allocate or free (making and removing a spot, the four destructors) are lockstep-only (spec M11-D3). The unit tests are `tests/game/test_graffiti_*.cpp` (the second round's on `tests/game/graffiti_world_fixture.h`, which adds the progress object, the task manager, the matrix stack and a process heap) and `tests/game_hybrid/test_graffiti_footprints.cpp` and `test_graffiti_round2_footprints.cpp`.
+Their rows are in `game/hybrid/src/rows/graffiti.cpp` and their footprints in `game/hybrid/src/footprints_graffiti.cpp`. The rows that allocate or free (making and removing a spot, the four destructors) are lockstep-only (spec M11-D3). The unit tests are `tests/game/test_graffiti_*.cpp` (the second round's on `tests/game/graffiti_world_fixture.h`, which adds the progress object, the task manager, the matrix stack and a process heap) and `tests/game_hybrid/test_graffiti_footprints.cpp` and `test_graffiti_placement_footprints.cpp`.
 
 ## A spot's block
 

@@ -6,17 +6,17 @@ never defined, spec M12-D2), in total and per XBE section. Rows that replace a l
 
 usage: decomp_progress.py [--functions <functions.csv>] [--discovered <discovered_functions.csv>] [--table <file or dir>]
 
-The replaced functions are the addresses of the rows of game::replacements() (game/hybrid/src/replacements.cpp):
+The replaced functions are the addresses of the rows of game::replacements() (game/hybrid/src/rows/, spec M12-D9):
 every JSRF_REPLACE, JSRF_REPLACE_FASTCALL, JSRF_REPLACE_STDCALL, JSRF_REPLACE_THISCALL and JSRF_REPLACE_METHOD row,
 but not JSRF_REPLACE_PLANTED (a deliberately wrong row for the harness's own test). A function counts once however many rows
-name it. Its size is functions.csv's `size` column, in bytes of code, so no disassembler is needed. Every native build
+name it. Its size is the symbol files' `size` column, in bytes of code, so no disassembler is needed. Every native build
 (x86-64, ARM, the Vita) needs both numbers at 100% (spec M9-D1).
 
-Prints, for example (after M11, with the discovered functions of M12):
-    decomp: 104 of 6,240 game functions (1.67%), 9,472 of 1,327,265 bytes of game code (0.71%)
-      .text    63 of 6,199 functions, 5,062 of 1,322,855 bytes
+Prints, for example (after M12):
+    decomp: 281 of 6,334 game functions (4.44%), 29,823 of 1,371,963 bytes of game code (2.17%)
+      .text    240 of 6,293 functions, 25,413 of 1,367,553 bytes
       MMATRIX  41 of 41 functions, 4,410 of 4,410 bytes
-      library  32 xdk/crt functions replaced, 10,364 bytes
+      library  34 xdk/crt functions replaced, 10,500 bytes
 Exits 1 when a row names an address that is neither a function nor a discovered function, and 2 on a usage error.
 """
 import csv
@@ -66,7 +66,7 @@ def table_text(table):
 
 
 def report(functions, addresses):
-    """The report's lines, or raises ValueError naming an address that is not a function of functions.csv."""
+    """The report's lines, or raises ValueError naming an address that is neither a function nor a discovered one."""
     unknown = [a for a in addresses if a not in functions]
     if unknown:
         raise ValueError("not a known function: " + ", ".join(f"0x{a:08X}" for a in unknown))
