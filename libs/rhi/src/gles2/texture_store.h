@@ -1,0 +1,71 @@
+#pragma once
+// The GL objects behind rhi texture ids, and the framebuffers passes draw into (spec M3b §4.3, M8-D3; spec M13 §3).
+// The backend has already checked every command against its TextureTable (texture_table.h), so the store does not
+// check again.
+//   - A sampled texture is a GL texture. Its levels are defined as the frame uploads them: RGBA8 with glTexImage2D,
+//     BC1 and BC2 with glCompressedTexImage2D as S3TC (EXT_texture_compression_s3tc).
+//   - A color target is an RGBA8 GL texture with one level and its own framebuffer object.
+//   - A depth target is never sampled (texture_table.h refuses it), so it is a D24S8 renderbuffer
+//     (OES_packed_depth_stencil): GLES2 has no depth textures without another extension.
+// GLES2 keeps sampling state in the texture, not in a sampler object, so the store sets a texture's parameters when a
+// draw binds it with a sampler other than the last one.
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "gles2/gl_api.h"
+#include "rhi/rhi.h"
+
+namespace rhi::gles2 {
+
+class TextureStore {
+public:
+    explicit TextureStore(const gl::Functions& gl) : gl_(gl) {}
+    ~TextureStore();
+    TextureStore(const TextureStore&) = delete;
+    TextureStore& operator=(const TextureStore&) = delete;
+
+    bool create(const TextureCreate& create, std::string& err);
+    // Defines one level from the frame's arena bytes. The texture is bound to texture unit 0 afterwards.
+    void upload(const TextureUpdate& update, const std::vector<uint8_t>& arena);
+    void destroy(TextureId id);
+    // Binds texture `id` (0: the 1x1 opaque white texture) to texture unit `unit` with `sampler`'s parameters.
+    void bind(int unit, TextureId id, const Sampler& sampler);
+
+    // Binds the framebuffer of a pass on a target texture (spec M8-D3), and says through the flags whether each
+    // attachment has been written before (pass_clear.h). A target without a depth texture draws with a scratch depth
+    // renderbuffer of its size, so every pass has a depth buffer. False with `err` set when GL calls the framebuffer
+    // incomplete.
+    bool bind_target(const Target& target, bool*& color_written, bool*& depth_written, std::string& err);
+    // The size of target texture `id`.
+    void target_size(TextureId id, uint32_t& width, uint32_t& height) const;
+
+    // Creates the white texture. False with `err` set on failure.
+    bool initialize(std::string& err);
+
+private:
+    struct Entry {
+        TextureDesc desc;
+        gl::GLuint texture = 0;        // sampled textures and color targets
+        gl::GLuint renderbuffer = 0;   // depth targets
+        gl::GLuint framebuffer = 0;    // color targets
+        gl::GLuint attached_depth = 0;   // the renderbuffer the framebuffer has now (color targets)
+        bool written = false;          // a target: drawn into (or cleared) at least once
+        bool sampler_set = false;      // `sampler` is what the texture's parameters hold
+        Sampler sampler;
+    };
+    struct Scratch {
+        uint32_t width, height;
+        gl::GLuint renderbuffer;
+        bool written;
+    };
+    gl::GLuint depth_renderbuffer(uint32_t width, uint32_t height);
+    void apply_sampler(Entry& entry, const Sampler& sampler);
+
+    const gl::Functions& gl_;
+    std::unordered_map<TextureId, Entry> textures_;
+    std::vector<Scratch> scratch_depths_;   // one per target size that drew without a depth target
+    gl::GLuint white_ = 0;
+};
+
+}  // namespace rhi::gles2

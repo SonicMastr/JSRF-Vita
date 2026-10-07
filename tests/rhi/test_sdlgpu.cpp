@@ -1,6 +1,8 @@
-// The SDL GPU backend (spec M3a-D3, M3b §4.2, §4.7) on a real, hidden window. A machine without Direct3D 12 cannot
-// create the device (risk M3b-R5); each test then reports why and skips instead of failing. The frame probe is how
-// these tests see what was drawn: its log line, and the BMP it saves.
+// The GPU backends on a real, hidden window: SDL GPU (spec M3a-D3, M3b §4.2, §4.7) and OpenGL ES 2.0 (spec M13 §3,
+// M15). Each scene runs on both, as a doctest test-case template over the two, and must draw the same: the GLES2
+// backend is the Vita's, and these desktop runs are its check against the reference. A machine without Direct3D 12, or
+// without an OpenGL ES 2.0 driver, cannot create that backend (risk M3b-R5); its tests then report why and skip instead
+// of failing. The frame probe is how these tests see what was drawn: its log line, and the BMP it saves.
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
@@ -10,7 +12,6 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -26,7 +27,27 @@ std::string without_dhash(const std::string& line) {
     return at == std::string::npos ? line : line.substr(0, at);
 }
 
-// A hidden window and the SDL GPU backend on it. `lines` collects what the backend logs (the probe lines) without their
+// The backends a scene runs on, as the types of doctest's TEST_CASE_TEMPLATE.
+enum class BackendKind { SdlGpu, Gles2 };
+struct SdlGpuApi {
+    static constexpr BackendKind kind = BackendKind::SdlGpu;
+};
+struct Gles2Api {
+    static constexpr BackendKind kind = BackendKind::Gles2;
+};
+
+const char* backend_label(BackendKind kind) {
+    return kind == BackendKind::SdlGpu ? "SDL GPU" : "GLES2";
+}
+
+// Whether create_gles2_backend failed for want of a driver (no OpenGL ES 2.0 context, or an entry point or extension
+// it needs: gles2_backend.cpp), which skips the test, rather than in the backend's own programs, which fails it.
+bool gles2_unavailable(const std::string& err) {
+    return err.rfind("SDL_GL_CreateContext", 0) == 0 || err.find(" lacks ") != std::string::npos ||
+           err.find(" has no ") != std::string::npos;
+}
+
+// A hidden window and a GPU backend on it. `lines` collects what the backend logs (the probe lines) without their
 // dHash, which `dhashes` keeps (16 hex digits each).
 struct GpuFixture {
     xplat_window* window = nullptr;
@@ -34,8 +55,11 @@ struct GpuFixture {
     std::vector<std::string> lines;
     std::vector<std::string> dhashes;
 
-    explicit GpuFixture(rhi::SdlGpuOptions options = {}) {
-        window = xplat_window_create("jsrf sdlgpu test", 64, 64, 1);
+    explicit GpuFixture(BackendKind kind, rhi::GpuOptions options = {}) {
+        // The GLES2 backend needs a window made for an OpenGL ES context (xplat_window_create_ex).
+        uint32_t flags = XPLAT_WINDOW_HIDDEN;
+        if (kind == BackendKind::Gles2) flags |= XPLAT_WINDOW_OPENGL_ES;
+        window = xplat_window_create_ex("jsrf gpu test", 64, 64, flags);
         REQUIRE_MESSAGE(window, xplat_last_error());
         options.log = [this](const std::string& line) {
             lines.push_back(without_dhash(line));
@@ -43,8 +67,15 @@ struct GpuFixture {
             if (at != std::string::npos) dhashes.push_back(line.substr(at + 8));
         };
         std::string err;
-        backend = rhi::create_sdlgpu_backend(window, options, err);
-        if (!backend) MESSAGE("SDL GPU unavailable, skipping: " << err);
+        backend = kind == BackendKind::SdlGpu ? rhi::create_sdlgpu_backend(window, options, err)
+                                              : rhi::create_gles2_backend(window, options, err);
+        if (backend) return;
+        if (kind == BackendKind::Gles2 && !gles2_unavailable(err)) {
+            FAIL_CHECK("the GLES2 backend failed on a working driver: " << err);   // our programs, not the machine
+        } else {
+            const std::string why = std::string(backend_label(kind)) + " unavailable, skipping: " + err;
+            MESSAGE(why);
+        }
     }
     ~GpuFixture() {
         backend.reset();
@@ -113,8 +144,12 @@ Rgb bmp_pixel(const std::filesystem::path& file, int x, int y) {
 
 }  // namespace
 
+// Names for the template's types in doctest's report: "<test name><SDL GPU>" and "<test name><GLES2>".
+TYPE_TO_STRING_AS("SDL GPU", SdlGpuApi);
+TYPE_TO_STRING_AS("GLES2", Gles2Api);
+
 TEST_CASE("the SDL GPU backend clears and presents frames to a window, on Direct3D 12") {
-    GpuFixture gpu;
+    GpuFixture gpu(BackendKind::SdlGpu);
     if (!gpu.backend) return;
     CHECK(std::string(gpu.backend->name()) == "direct3d12");   // DXBC only pins Direct3D 12 (spec M3b-D3)
     for (uint64_t n = 1; n <= 3; ++n) gpu.run(frame(n, color_clear(0, 0.25f * float(n), 0), nothing, nothing));
@@ -125,10 +160,22 @@ TEST_CASE("the SDL GPU backend clears and presents frames to a window, on Direct
     CHECK(err == "a frame must start with BeginFrame");
 }
 
-TEST_CASE("a frame that only clears probes as 0% different from its clear colour") {
+TEST_CASE("the GLES2 backend clears and presents frames to a window, on an OpenGL ES 2.0 context") {
+    GpuFixture gpu(BackendKind::Gles2);
+    if (!gpu.backend) return;
+    CHECK(std::string(gpu.backend->name()) == "opengles2");
+    for (uint64_t n = 1; n <= 3; ++n) gpu.run(frame(n, color_clear(0, 0.25f * float(n), 0), nothing, nothing));
+    rhi::FrameList bad;
+    bad.present();
+    std::string err;
+    CHECK_FALSE(gpu.backend->execute(bad, err));   // validation runs before the GPU sees anything
+    CHECK(err == "a frame must start with BeginFrame");
+}
+
+TEST_CASE_TEMPLATE("a frame that only clears probes as 0% different from its clear colour", Api, SdlGpuApi, Gles2Api) {
     rhi::SdlGpuOptions options;
     options.probe_frames = {2};
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
     // 64/255, 128/255, 192/255: exact bytes 0x40, 0x80, 0xC0, so no rounding question.
     const rhi::ClearOp clear = color_clear(64 / 255.0f, 128 / 255.0f, 192 / 255.0f);
@@ -137,10 +184,10 @@ TEST_CASE("a frame that only clears probes as 0% different from its clear colour
     CHECK(gpu.lines == std::vector<std::string>{"probe frame 2: 0.0% differs from clear 4080c0, 1 colours"});
 }
 
-TEST_CASE("a probe listed for a frame that never arrives runs at the next executed frame") {
+TEST_CASE_TEMPLATE("a probe listed for a frame that never arrives runs at the next executed frame", Api, SdlGpuApi, Gles2Api) {
     rhi::SdlGpuOptions options;
     options.probe_frames = {5};
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
     gpu.run(frame(3, color_clear(0, 0, 0), nothing, nothing));
     gpu.run(frame(7, color_clear(0, 0, 0), nothing, nothing));
@@ -148,12 +195,12 @@ TEST_CASE("a probe listed for a frame that never arrives runs at the next execut
     CHECK(gpu.lines == std::vector<std::string>{"probe frame 7: 0.0% differs from clear 000000, 1 colours"});
 }
 
-TEST_CASE("a textured pre-transformed triangle shows its texture, and the probe saves the image") {
+TEST_CASE_TEMPLATE("a textured pre-transformed triangle shows its texture, and the probe saves the image", Api, SdlGpuApi, Gles2Api) {
     TempDir dir("jsrf_probe_test");
     rhi::SdlGpuOptions options;
     options.probe_frames = {1};
     options.probe_dir = dir.path.string();
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
 
     // A 2x2 texture: red, green on the top row; blue, white below.
@@ -232,7 +279,7 @@ TEST_CASE("the frame upload buffers start large enough for the title's texture-l
     xplat_window_destroy(window);
 }
 
-TEST_CASE("draws whose vertices lie on both sides of a texture's bytes in the arena both draw") {
+TEST_CASE_TEMPLATE("draws whose vertices lie on both sides of a texture's bytes in the arena both draw", Api, SdlGpuApi, Gles2Api) {
     // The vertex and index buffer receives only the ranges draws read (frame_upload.h); a texture level between them
     // goes only to its texture. Draw a covers the left half red, draw b the right half green; a 64x64 RGBA8 level
     // (16 KiB) sits between their vertices.
@@ -240,7 +287,7 @@ TEST_CASE("draws whose vertices lie on both sides of a texture's bytes in the ar
     rhi::SdlGpuOptions options;
     options.probe_frames = {1};
     options.probe_dir = dir.path.string();
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
     const std::vector<uint8_t> level(64 * 64 * 4, 0x80);
     using rhi_test::ColorVertex;
@@ -268,12 +315,12 @@ TEST_CASE("draws whose vertices lie on both sides of a texture's bytes in the ar
     CHECK(right.g == 255);
 }
 
-TEST_CASE("a fixed-function indexed quad draws its D3DCOLOR diffuse") {
+TEST_CASE_TEMPLATE("a fixed-function indexed quad draws its D3DCOLOR diffuse", Api, SdlGpuApi, Gles2Api) {
     TempDir dir("jsrf_probe_test");
     rhi::SdlGpuOptions options;
     options.probe_frames = {1};
     options.probe_dir = dir.path.string();
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
 
     // FVF 0x042 (XYZ | DIFFUSE): a float3 position and a D3DCOLOR. 0xFFFF0000 is opaque red, stored B, G, R, A.
@@ -308,10 +355,10 @@ TEST_CASE("a fixed-function indexed quad draws its D3DCOLOR diffuse") {
     CHECK(centre.b == 0);
 }
 
-TEST_CASE("a clear inside a pass replaces earlier draws for what it names and keeps the rest") {
+TEST_CASE_TEMPLATE("a clear inside a pass replaces earlier draws for what it names and keeps the rest", Api, SdlGpuApi, Gles2Api) {
     rhi::SdlGpuOptions options;
     options.probe_frames = {1, 2};
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
     // Frame 1: red everywhere, then a colour clear to green: the whole image is green, the last colour clear.
     gpu.run(frame(1, color_clear(0, 0, 0), nothing, [](rhi::FrameList& f) {
@@ -357,12 +404,12 @@ std::vector<uint8_t> solid_block_level(const rhi::TextureDesc& desc, uint32_t mi
 // Task 6's risk: no earlier test uploaded a BC level or any mip > 0, and SDL's Direct3D 12 upload builds the placed
 // footprint from the region's size, which Direct3D 12 wants a whole number of 4x4 blocks for block-compressed formats
 // (the 2x2 and 1x1 levels of a 16x16 chain are smaller than a block). The title's textures are DXT with 6-8 levels.
-TEST_CASE("BC1 and BC2 textures with a full mip chain down to 1x1 upload and sample every level") {
+TEST_CASE_TEMPLATE("BC1 and BC2 textures with a full mip chain down to 1x1 upload and sample every level", Api, SdlGpuApi, Gles2Api) {
     TempDir dir("jsrf_bc_mips_test");
     rhi::SdlGpuOptions options;
     for (uint64_t n = 1; n <= 10; ++n) options.probe_frames.push_back(n);
     options.probe_dir = dir.path.string();
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
 
     // Level 0..4 = 16x16, 8x8, 4x4, 2x2, 1x1 in red, green, blue, white, yellow.
@@ -544,24 +591,12 @@ void end_test_frame(rhi::FrameList& f) {
 
 }  // namespace
 
-TEST_CASE("the SDL GPU backend applies stencil masks and keeps colour across a mid-frame depth-stencil clear") {
-    xplat_window* window = xplat_window_create("jsrf stencil test", 64, 64, 1);
-    REQUIRE_MESSAGE(window, xplat_last_error());
-    std::mutex lines_lock;
-    std::vector<std::string> lines;
-    rhi::SdlGpuOptions options;
+TEST_CASE_TEMPLATE("the GPU backends apply stencil masks and keep colour across a mid-frame depth-stencil clear",
+                   Api, SdlGpuApi, Gles2Api) {
+    rhi::GpuOptions options;
     options.probe_frames = {1, 2, 3};
-    options.log = [&](const std::string& line) {
-        std::lock_guard<std::mutex> guard(lines_lock);
-        lines.push_back(without_dhash(line));
-    };
-    std::string err;
-    std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, options, err);
-    if (!backend) {
-        MESSAGE("SDL GPU unavailable, skipping: " << err);
-        xplat_window_destroy(window);
-        return;
-    }
+    GpuFixture gpu(Api::kind, options);
+    if (!gpu.backend) return;
 
     // Frame 1, the shadow-volume technique on a black screen. Stencil after the three stencil-only quads:
     //   columns   0-159: +1 then -1 = 0;  columns 160-319: +1 = 1;  columns 320-639: -1 clamped at 0 = 0.
@@ -575,7 +610,7 @@ TEST_CASE("the SDL GPU backend applies stencil masks and keeps colour across a m
     draw_quad(shadow, -1.0f, -0.5f, kWhite, stencil_write(rhi::StencilOp::DecrementClamp));
     draw_quad(shadow, -1.0f, 1.0f, kWhite, stencil_test(rhi::CompareFunc::LessEqual, 1));
     end_test_frame(shadow);
-    CHECK_MESSAGE(backend->execute(shadow, err), err);
+    gpu.run(shadow);
 
     // Frame 2: the left half white, then a depth+stencil clear. The colour must survive: 50.0%, 2 colours (a clear
     // that also cleared colour would give 0.0%, 1 colour). The probe's reference stays the frame's last *colour*
@@ -585,7 +620,7 @@ TEST_CASE("the SDL GPU backend applies stencil masks and keeps colour across a m
     draw_quad(keep_colour, -1.0f, 0.0f, kWhite, plain_pipeline());
     clear_depth_stencil(keep_colour);
     end_test_frame(keep_colour);
-    CHECK_MESSAGE(backend->execute(keep_colour, err), err);
+    gpu.run(keep_colour);
 
     // Frame 3: stencil 1 on the left half (invisible), a depth+stencil clear to 0, then a white quad over everything
     // that passes where the stencil equals 0. With the clear applied that is every pixel: 100.0%, 1 colour. Without it
@@ -596,17 +631,17 @@ TEST_CASE("the SDL GPU backend applies stencil masks and keeps colour across a m
     clear_depth_stencil(reset_stencil);
     draw_quad(reset_stencil, -1.0f, 1.0f, kWhite, stencil_test(rhi::CompareFunc::Equal, 0));
     end_test_frame(reset_stencil);
-    CHECK_MESSAGE(backend->execute(reset_stencil, err), err);
+    gpu.run(reset_stencil);
 
     // One frame that is not probed, then the backend goes: whether a probe is reported in its own execute() or later,
     // every line has arrived by now.
     rhi::FrameList idle;
     begin_test_frame(idle, 4);
     end_test_frame(idle);
-    CHECK_MESSAGE(backend->execute(idle, err), err);
-    backend.reset();
-    xplat_window_destroy(window);
+    gpu.run(idle);
+    gpu.backend.reset();
 
+    const std::vector<std::string>& lines = gpu.lines;
     std::string all;
     for (const std::string& line : lines) all += line + "\n";
     INFO("lines the backend logged:\n", all);
@@ -723,13 +758,13 @@ std::vector<cmb::Config> combiner_cases() {
 
 }  // namespace
 
-TEST_CASE("the combiner path draws what xshader::combiner computes, within 2/255") {
+TEST_CASE_TEMPLATE("the combiner path draws what xshader::combiner computes, within 2/255", Api, SdlGpuApi, Gles2Api) {
     TempDir dir("jsrf_combiner_test");
     const std::vector<cmb::Config> cases = combiner_cases();
     rhi::SdlGpuOptions options;
     for (size_t i = 0; i < cases.size(); ++i) options.probe_frames.push_back(i + 1);
     options.probe_dir = dir.path.string();
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
 
     // Four 1x1 textures and the vertex colours every case uses.
@@ -924,14 +959,14 @@ std::vector<StageCase> stage_cases() {
 
 }  // namespace
 
-TEST_CASE("the combiner path's texture modes, mux and alpha halves match xshader::combiner, within 2/255") {
+TEST_CASE_TEMPLATE("the combiner path's texture modes, mux and alpha halves match xshader::combiner, within 2/255", Api, SdlGpuApi, Gles2Api) {
     TempDir dir("jsrf_combiner_stage_test");
     const std::vector<StageCase> cases = stage_cases();
     const std::vector<StageTexture> textures = stage_textures();
     rhi::SdlGpuOptions options;
     for (size_t i = 0; i < cases.size(); ++i) options.probe_frames.push_back(i + 1);
     options.probe_dir = dir.path.string();
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
 
     const cmb::Vec4 diffuse = color(0.8f, 0.6f, 0.4f, 1.0f);
@@ -1013,12 +1048,12 @@ TEST_CASE("the combiner path's texture modes, mux and alpha halves match xshader
     }
 }
 
-TEST_CASE("a pass draws into a target texture, and the back buffer samples it the right way up (spec M8-D3)") {
+TEST_CASE_TEMPLATE("a pass draws into a target texture, and the back buffer samples it the right way up (spec M8-D3)", Api, SdlGpuApi, Gles2Api) {
     TempDir dir("jsrf_target_test");
     rhi::SdlGpuOptions options;
     options.probe_frames = {1, 2};
     options.probe_dir = dir.path.string();
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
 
     // The target's top-left quadrant is red, the rest green (cleared). Clip space: x right, y up.
@@ -1084,12 +1119,12 @@ TEST_CASE("a pass draws into a target texture, and the back buffer samples it th
     CHECK(kept.g == 0);
 }
 
-TEST_CASE("a target keeps its image when a later pass draws to it without its depth texture (spec M8-D3)") {
+TEST_CASE_TEMPLATE("a target keeps its image when a later pass draws to it without its depth texture (spec M8-D3)", Api, SdlGpuApi, Gles2Api) {
     TempDir dir("jsrf_target_keep_test");
     rhi::SdlGpuOptions options;
     options.probe_frames = {2};
     options.probe_dir = dir.path.string();
-    GpuFixture gpu(options);
+    GpuFixture gpu(Api::kind, options);
     if (!gpu.backend) return;
     // Frame 1: the target with its depth texture, cleared red.
     rhi::FrameList first;

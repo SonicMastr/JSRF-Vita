@@ -1,0 +1,29 @@
+#pragma once
+// Where the GLES2 backend's OpenGL ES 2.0 context comes from (spec M13 §3, M15). One implementation per platform, each in
+// its own file:
+//   - context_sdl.cpp, desktops: an ES 2.0 context SDL3 makes on an xplat window created with XPLAT_WINDOW_OPENGL_ES;
+//   - context_vita.cpp, the PS Vita: vitaGL on the 960x544 display (the installed SDL3 has no Vita GL support).
+#include <memory>
+#include <string>
+
+struct xplat_window;
+
+namespace rhi::gles2 {
+
+class GlContext {
+public:
+    virtual ~GlContext() = default;
+    // The address of a GL entry point ("glClear"), nullptr when there is none. Valid while the context lives.
+    virtual void* proc_address(const char* name) = 0;
+    // Shows the default framebuffer, waiting for the display when the platform paces it (vsync).
+    virtual void swap() = 0;
+    // The default framebuffer's size in pixels.
+    virtual void drawable_size(int& width, int& height) = 0;
+    // For the log and Backend::name(): "opengles2" on a desktop, "vitagl" on the Vita.
+    virtual const char* name() const = 0;
+};
+
+// Makes the platform's context and makes it current on the calling thread. nullptr with `err` set on failure.
+std::unique_ptr<GlContext> create_context(xplat_window* window, std::string& err);
+
+}  // namespace rhi::gles2

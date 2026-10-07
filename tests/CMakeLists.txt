@@ -90,10 +90,12 @@ target_link_libraries(jsrf_tests PRIVATE xapi)
 target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp
   rhi/test_frame_commands.cpp rhi/test_validate_draws.cpp rhi/test_null_backend_textures.cpp rhi/test_probe.cpp
   rhi/test_render_targets.cpp
-  rhi/test_draw_types.cpp rhi/test_fixed_programs.cpp rhi/test_sdlgpu_mapping.cpp)
+  rhi/test_draw_types.cpp rhi/test_fixed_programs.cpp rhi/test_sdlgpu_mapping.cpp
+  rhi/test_gles2_inputs.cpp rhi/test_gles2_mapping.cpp)
 target_link_libraries(jsrf_tests PRIVATE rhi)
-# rhi tests also reach the backend internals (libs/rhi/src): the fixed programs' blobs and key blocks, and (Task 3) the
-# SDL GPU mappings. Every such include is prefixed (sdlgpu/...), so it cannot pick up a same-named xd3d8 or xkrnl file.
+# rhi tests also reach the backend internals (libs/rhi/src): the fixed programs' blobs and key blocks, the SDL GPU
+# mappings and the GLES2 backend's (gles2/...). Every such include is prefixed (sdlgpu/..., gles2/...) or names a file
+# only rhi has, so it cannot pick up a same-named xd3d8 or xkrnl file.
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
 
 # xd3d8 tests look at internal state (libs/xd3d8/src) the way the kernel tests do.
