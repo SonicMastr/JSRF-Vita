@@ -3,8 +3,8 @@
 //   # jsrf-lockstep 3
 //   # xbe-sha1 <40 hex> arena 0x02000000 mode deterministic epoch 2001-11-15T00:00:00Z zcache warm host hybrid ...
 //   ... host-sha1 <40 hex>   (the second line, wrapped here)
-// --hash-compare refuses a reference whose header differs, naming the field; host-sha1 is compared only between logs
-// of the same host.
+// --hash-compare refuses a reference whose header differs, naming the field; host-sha1 is compared only between two
+// hybrid logs.
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -27,11 +27,11 @@ struct LockstepHeader {
     std::string epoch = kEpochText;
     bool zcache_warm = false;
     HostKind host = HostKind::Hybrid;
-    // SHA-1 of the executable that wrote the log (host_build_sha1). Host code can leave residue the game copies into
-    // its memory (spec M4b-R6: a host function's result registers, for one), and another build of the same host
-    // leaves other residue, so logs of two builds of one host are not compared. The hosts' runs are: the native host
-    // leaves on the guest stack and in MXCSR what the hybrid host's stack switch leaves (spec M14-D10), and that is
-    // what a compare between them checks.
+    // SHA-1 of the executable that wrote the log (host_build_sha1). The hybrid host's code can leave residue the game
+    // copies into its memory (spec M4b-R6: a host function's result registers, for one), and another build leaves
+    // other residue, so logs of two hybrid builds are not compared. The native host's code leaves nothing that
+    // depends on its build: it leaves on the guest stack and in MXCSR what the hybrid host's stack switch leaves
+    // (spec M14-D10), and a compare with the native host, of any build, is what checks that.
     std::string host_sha1;
 };
 

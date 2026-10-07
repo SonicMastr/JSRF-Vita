@@ -67,6 +67,7 @@ std::optional<LockstepHeader> parse_header(std::string_view first, std::string_v
 }
 
 std::optional<std::string> header_difference(const LockstepHeader& reference, const LockstepHeader& run) {
+    const bool both_hybrid = reference.host == HostKind::Hybrid && run.host == HostKind::Hybrid;
     const struct {
         const char* field;
         std::string a, b;
@@ -76,8 +77,8 @@ std::optional<std::string> header_difference(const LockstepHeader& reference, co
         {"mode", mode_name(reference.deterministic), mode_name(run.deterministic)},
         {"epoch", reference.epoch, run.epoch},
         {"zcache", cache_name(reference.zcache_warm), cache_name(run.zcache_warm)},
-        // Between two logs of one host only (spec M4b-R6); across hosts the compare is the check (spec M14-D10).
-        {"host-sha1", reference.host_sha1, reference.host == run.host ? run.host_sha1 : reference.host_sha1},
+        // Between two hybrid logs only (spec M4b-R6); with the native host the compare is the check (spec M14-D10).
+        {"host-sha1", reference.host_sha1, both_hybrid ? run.host_sha1 : reference.host_sha1},
     };
     for (const auto& f : fields) {
         if (f.a != f.b) return std::string(f.field) + ": reference " + f.a + ", this run " + f.b;

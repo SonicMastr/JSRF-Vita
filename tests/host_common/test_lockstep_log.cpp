@@ -82,7 +82,8 @@ TEST_CASE("header_difference names the first field that differs") {
     run.deterministic = false;
     CHECK(header_difference(sample_header(), run) ==
           std::optional<std::string>("mode: reference deterministic, this run normal"));
-    // Another build of the same host can leave different residue on the guest's stack (spec M4b-R6): not comparable.
+    // Another build of the hybrid host can leave different residue (spec M4b-R6: its host functions' result registers):
+    // not comparable.
     run = sample_header();
     run.host_sha1 = "0000000000000000000000000000000000000000";
     CHECK(header_difference(sample_header(), run) ==
@@ -91,6 +92,11 @@ TEST_CASE("header_difference names the first field that differs") {
     // The other host is what the cross-host compare checks (spec M14-D10): its build is not compared.
     run.host = HostKind::Native;
     CHECK_FALSE(header_difference(sample_header(), run).has_value());
+    // Nor between two native builds (Windows and Linux, or the Vita): the native host's own code leaves nothing that
+    // depends on its build.
+    LockstepHeader native = sample_header();
+    native.host = HostKind::Native;
+    CHECK_FALSE(header_difference(native, run).has_value());
     run.zcache_warm = false;
     CHECK(header_difference(sample_header(), run) == std::optional<std::string>("zcache: reference warm, this run cold"));
 }
