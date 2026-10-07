@@ -36,8 +36,12 @@ elseif(VITA)
     src/posix/cpu_relax.cpp
     src/posix/thread_sample.cpp)
 else()
+  # Linux and other POSIX hosts (spec M14-D9: jsrf-native).
   target_sources(xplat PRIVATE
     src/sdl/window.cpp
+    src/posix/vm.cpp
+    src/posix/thread_exit.cpp
+    src/posix/file_size.cpp
     src/posix/link.cpp
     src/posix/timers.cpp
     src/posix/cpu_relax.cpp
