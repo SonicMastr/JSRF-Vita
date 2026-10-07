@@ -78,7 +78,7 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        self.assertEqual(len(self.bodies), 22)
+        self.assertEqual(len(self.bodies), 37)
 
     def test_only_the_flags_a_later_instruction_reads_are_computed(self):
         # compare_both: CMP, then SETL (SF, OF) and SETB (CF). ZF and PF are never read.
@@ -122,6 +122,16 @@ class Translation(unittest.TestCase):
         self.assertFalse(self.t.flows[0x00012380].x87_static)   # it calls with two values on the stack
         self.assertIn("c.st_top -= 1;", body(self.bodies, 0x00012300))   # the result leaves, the rest stays
 
+    def test_a_tail_call_leaves_the_dynamic_stack_to_its_target(self):
+        text = body(self.bodies, 0x00012400)
+        tail = text.index("JSRF_RC_TAIL(0x00012300u, f_00012300)")
+        self.assertNotIn("c.st0 =", text[:tail])   # the value stays in Cpu::st for the target to take
+
+    def test_entries_jumped_into_are_not_call_only(self):
+        self.assertEqual(self.t.entry_flags_of(0x00011000), 3)   # a start, called only
+        self.assertEqual(self.t.entry_flags_of(0x00011E80), 1)   # less_than_5 jumps into it
+        self.assertEqual(self.t.entry_flags_of(0x00012300), 1)   # tail_st0 jumps into it
+
     def test_a_call_of_ftol_is_inlined_with_its_return_address_and_frame(self):
         text = body(self.bodies, 0x00011D00)
         self.assertIn("crt_ftol(x0, esp, 0x00011D0Bu, ebp, c.x87_control, eax, ecx, edx);", text)
@@ -155,6 +165,17 @@ class Refusals(unittest.TestCase):
             with tempfile.TemporaryDirectory() as out:
                 self.assertEqual(recomp.main(["--fixtures", str(path), "--out", out, "--shards", "1"]), 1)
                 self.assertIn("failed 0x00011000", (Path(out) / "recomp_manifest.txt").read_text(encoding="utf-8"))
+
+    def test_flags_read_after_a_call_are_refused(self):
+        # cmp; call f; setl al: the flags after the call are the callee's, which the translation does not keep.
+        fixtures = [{"name": "callee", "address": 0x11000, "code": "C3", "asm": ["ret"]},
+                    {"name": "reads_after", "address": 0x11100,
+                     "code": "3BC1 E8" + ((0x11000 - 0x11107) & 0xFFFFFFFF).to_bytes(4, "little").hex() + " 0F9CC0 C3",
+                     "asm": ["cmp eax, ecx", "call 0x11000", "setl al", "ret"]}]
+        with FixtureFile(fixtures) as path:
+            t, bodies = translate(path)
+            self.assertIn(0x11100, t.failures)
+            self.assertIn("live after the call", t.failures[0x11100])
 
     def test_a_usage_error_exits_2(self):
         self.assertEqual(recomp.main(["--out"]), 2)

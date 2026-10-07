@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -430,7 +431,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     // rows' own harness, below.
     std::vector<std::string> recompiled_ab_names;
     for (const std::string& name : o.ab) {
-        if (name == "recompiled" || name.rfind("f_", 0) == 0) {
+        if (name == "recompiled" || name.rfind("recompiled:", 0) == 0 || name.rfind("f_", 0) == 0) {
             if (o.recompiled.empty()) return fail("--ab: " + name + " needs --recompiled");
             recompiled_ab_names.push_back(name);
             continue;
@@ -513,7 +514,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         for (const game::recomp::DispatchEntry& e : translations) starts.push_back(e.address);
         std::sort(starts.begin(), starts.end());
         const patch::RecompiledPlan recompiled_plan = patch::plan_recompiled(
-            *chosen, starts,
+            *chosen, translations, starts,
             [&sizes](uint32_t address) {
                 const auto it = sizes.find(address);
                 return it == sizes.end() ? 0u : it->second;
@@ -533,6 +534,22 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
             for (const std::string& name : recompiled_ab_names) {
                 if (name == "recompiled") {
                     for (const game::recomp::DispatchEntry& e : recompiled_plan.on) ab.rows.push_back(e.address);
+                    continue;
+                }
+                // recompiled:<lo>-<hi> (hex): the rows that are on at addresses in [lo, hi), for bisecting.
+                if (name.rfind("recompiled:", 0) == 0) {
+                    const std::string range = name.substr(11);
+                    const size_t dash = range.find('-');
+                    char* end_lo = nullptr;
+                    char* end_hi = nullptr;
+                    const unsigned long lo = std::strtoul(range.c_str(), &end_lo, 16);
+                    const unsigned long hi =
+                        dash == std::string::npos ? 0 : std::strtoul(range.c_str() + dash + 1, &end_hi, 16);
+                    if (dash == std::string::npos || end_lo != range.c_str() + dash || !end_hi || *end_hi != 0)
+                        return fail("--ab: " + name + " is not recompiled:<lo>-<hi> in hex");
+                    for (const game::recomp::DispatchEntry& e : recompiled_plan.on) {
+                        if (e.address >= lo && e.address < hi) ab.rows.push_back(e.address);
+                    }
                     continue;
                 }
                 bool on = false;

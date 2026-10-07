@@ -40,7 +40,7 @@ static_assert(sizeof(game::recomp::Xmm) == 16, "XMM0-7 are 16 bytes apart");
 
 std::vector<game::recomp::DispatchEntry> g_rows;
 
-void run_translation(game::recomp::Cpu& c, uint32_t, game::recomp::Function translation) {
+void run_translation(game::recomp::Cpu& c, uint32_t, game::recomp::Function translation, bool) {
     translation(c);
 }
 
@@ -52,10 +52,11 @@ uint64_t g_x86_calls = 0;
 // Runs the row at `address` for recomp_enter: its translation, through the host's row runner.
 extern "C" void __cdecl recomp_run_row(game::recomp::Cpu* c, uint32_t address);
 
-// A row's entry, reached from a thread that is not on a stack block. --recompiled needs --deterministic, where every
-// guest thread is (spec M4b-D13), so this is a bug; it runs on the guest stack and ends the process.
+// A row's entry, reached from a thread that is not on a stack block, or on its host stack (guest code that host code
+// ran without xkrnl::call_guest). --recompiled needs --deterministic, where every guest thread is on a stack block and
+// guest code runs on its guest stack (spec M4b-D13), so this is a bug; it ends the process.
 extern "C" void __cdecl recomp_no_stack_block() {
-    std::fprintf(stderr, "recomp: a recompiled row was entered off a stack block (spec M13-D11)\n");
+    std::fprintf(stderr, "recomp: a recompiled row was entered off a guest stack (spec M13-D11)\n");
     std::abort();
 }
 
@@ -151,6 +152,11 @@ extern "C" __declspec(naked) void recomp_enter() {
         mov ecx, fs:[ecx]                ; StackSwitchState*
         test ecx, ecx
         jz no_block
+        cmp esp, [ecx+8]                 ; already on the host stack? (guest code run without call_guest)
+        jb on_guest_stack
+        cmp esp, [ecx+12]
+        jb no_block
+    on_guest_stack:
         mov edx, [ecx]                   ; host_sp
         sub edx, 16                      ; the frame: +0 old host_sp, +4 old guest_sp, +8 state, +12 return address
         mov eax, [ecx]
@@ -230,9 +236,11 @@ extern "C" __declspec(naked) void recomp_enter() {
 //   3. Store everything the callee left, the FPU's sticky flags too. The x87 stack's ST0, when there is one, is its
 //      result (Cpu::st0); values below it go back on the dynamic stack (Cpu::st), where the translation's after-call
 //      pushes the result on them.
-//   4. Find this frame through host_sp (nested entries have put it back), restore host_sp and guest_sp, write
-//      `slot_value` back where the CALL's host return address still is, and reload the fs: bases: another guest
-//      thread may have run during the call.
+//   4. Find this frame through host_sp (nested entries have put it back), take the x87 stack's values (as many as were
+//      pushed: no result; otherwise ST0 is the result and the rest go back on the dynamic stack), restore host_sp and
+//      guest_sp, write `slot_value` back wherever the CALL's host return address still is (below the call's ESP, and
+//      below the callee's final ESP, where a stdcall host function's stub moves it), and reload the fs: bases:
+//      another guest thread may have run during the call.
 extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, uint32_t /*guest_esp*/,
                                                           uint32_t /*slot_value*/) {
     __asm {
@@ -250,6 +258,7 @@ extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, u
         push dword ptr [ecx]             ; old host_sp   at ebp-16
         push dword ptr [ecx+4]           ; old guest_sp  at ebp-20
         push ecx                         ; state         at ebp-24
+        push dword ptr [g_recomp_cpu + 100h]   ; the dynamic-stack values pushed for the call, at ebp-28
         mov eax, esp
         sub eax, 64
         and eax, 0FFFFFFF0h
@@ -320,29 +329,35 @@ extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, u
         and edx, 0FFC0h
         or edx, ecx
         mov word ptr [g_recomp_cpu + 3Ah], dx
-        shr eax, 11
-        and eax, 7
-        neg eax
-        and eax, 7                       ; the depth the callee left
-        jz no_float
-        dec eax
-        fstp qword ptr [g_recomp_cpu + 30h]
-        mov dword ptr [g_recomp_cpu + 2Ch], 1
-        mov dword ptr [g_recomp_cpu + 100h], eax
-    pop_st:
-        test eax, eax
-        jz float_done
-        dec eax
-        fstp qword ptr [g_recomp_cpu + 0C0h + eax*8]
-        jmp pop_st
-    no_float:
-        mov dword ptr [g_recomp_cpu + 2Ch], 0
-    float_done:
         ; 4.
         mov eax, g_recomp_switch_tls_offset
         mov eax, fs:[eax]
         mov eax, [eax]                   ; host_sp, as set in step 1
         mov ebp, [eax]
+        ; The x87 stack the callee left: as many values as were pushed means no result (a void callee that took no
+        ; argument there); otherwise ST0 is the result and the values under it go back on the dynamic stack.
+        fnstsw ax
+        shr eax, 11
+        and eax, 7
+        neg eax
+        and eax, 7                       ; the depth the callee left
+        mov dword ptr [g_recomp_cpu + 2Ch], 0
+        cmp eax, [ebp-28]
+        je values_back
+        test eax, eax
+        jz values_back
+        dec eax
+        fstp qword ptr [g_recomp_cpu + 30h]
+        mov dword ptr [g_recomp_cpu + 2Ch], 1
+    values_back:
+        mov dword ptr [g_recomp_cpu + 100h], eax
+    pop_st:
+        test eax, eax
+        jz st_done
+        dec eax
+        fstp qword ptr [g_recomp_cpu + 0C0h + eax*8]
+        jmp pop_st
+    st_done:
         lea esp, [ebp-24]
         pop ecx                          ; state
         pop dword ptr [ecx+4]            ; guest_sp back
@@ -356,6 +371,15 @@ extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, u
         mov ecx, [ebp+16]
         mov [eax-4], ecx
     slot_written:
+        ; And the slot below the ESP the callee left: xkrnl's guest-entry stub moves the return address there for a
+        ; stdcall host function's RET n (stack_switch.cpp), where the original's own RET n leaves it.
+        mov eax, dword ptr [g_recomp_cpu + 10h]
+        mov ecx, [eax-4]
+        cmp ecx, offset returned
+        jne moved_slot_written
+        mov ecx, [ebp+16]
+        mov [eax-4], ecx
+    moved_slot_written:
         mov eax, g_recomp_kpcr_tls_offset
         mov eax, fs:[eax]
         mov dword ptr [g_recomp_cpu + 24h], eax
@@ -385,7 +409,7 @@ void call_out(Cpu& c, uint32_t target, uint32_t ret) {
     if (const Function f = recompiled_row(target)) {
         c.esp -= 4;
         game::recomp::store32(c.esp, ret);
-        g_runner(c, target, f);
+        g_runner(c, target, f, true);
         return;
     }
     call_x86(target, c.esp, ret);
@@ -395,7 +419,7 @@ void call_out(Cpu& c, uint32_t target, uint32_t ret) {
 // CALL's return address takes the place of the caller's return address that the target would have found there.
 void jump_out(Cpu& c, uint32_t target) {
     if (const Function f = recompiled_row(target)) {
-        g_runner(c, target, f);
+        g_runner(c, target, f, false);   // a jump: ESP need not be at a return address
         return;
     }
     call_x86(target, c.esp + 4, game::recomp::load32(c.esp));
@@ -616,5 +640,5 @@ void write_recompiled_stub(uint8_t* code, uint32_t address) {
 extern "C" void __cdecl recomp_run_row(game::recomp::Cpu* c, uint32_t address) {
     const game::recomp::Function translation = game::hybrid::recompiled_row(address);
     if (!translation) game::recomp::stop(address, "a recompiled row's stub for a row that is not on");
-    g_runner(*c, address, translation);
+    g_runner(*c, address, translation, true);
 }

@@ -53,6 +53,10 @@ class StaticModel:
     def reachable(self, a):
         return self.e.flow.x87_depth.get(a) is not None
 
+    def before_tail_call(self):
+        # The static stack is empty at a tail call (or holds the jump's float result, as at a RET).
+        return self.before_exit()
+
     def before_exit(self):
         if self.e.flow.returns_float:
             return "c.st0 = x0; c.returns_float = 1u; "
@@ -93,6 +97,11 @@ class DynamicModel:
 
     def reachable(self, a):
         return True
+
+    def before_tail_call(self):
+        # The jump's target takes the values where they are: in Cpu::st for a translation, pushed onto the FPU by the
+        # hybrid host's call out for x86 code (0x00143280 tail-jumps to _ftol with its argument there).
+        return ""
 
     def before_exit(self):
         # The top value leaves as the result in ST0 (Cpu::st0); any below it stay on the dynamic stack, where a caller
@@ -244,6 +253,10 @@ def emit(e, insn):
         # The control word as FNSTCW reads it back: reserved bit 6 is always 1 and bits 7 and 13-15 always 0 (the
         # defaults 0x027F and 0x037F show it; the CRT's __ctrlfp at 0x0017F03A returns it).
         e.line(f"c.x87_control = uint16_t((load16({e.address(insn, ops[0])}) & 0x1F3Fu) | 0x0040u);")
+        # The translation computes at 53 bits (doubles). A lower precision (24 bits, or the reserved encoding) would be
+        # computed wrongly, so it stops. 64 bits is computed at 53: the CRT's floor and ceil (0x0017C61D, 0x0017C54F)
+        # set it with a directed rounding around FRNDINT, whose integer result is the same at either precision.
+        e.line(f"if ((c.x87_control & 0x0300u) < 0x0200u) stop({hexu(a)}, \"FLDCW sets a precision below 53 bits\");")
         return
     if m in ("fnclex", "fclex"):
         e.line("c.x87_status &= uint16_t(~kX87StickyMask);")
@@ -286,7 +299,9 @@ def emit(e, insn):
         e.line(f"{st(0)} = x87_fscale({st(0)}, {st(1)});")
         return
     if m in ("fprem", "fprem1"):
-        e.line(f"{st(0)} = x87_fprem({st(0)}, {st(1)}); fsw &= uint16_t(~0x0400u);")
+        near = "true" if m == "fprem1" else "false"
+        e.line(f"{{ const double a = {st(0)}, b = {st(1)}; fsw = x87_remainder_status(fsw, a, b, {near}); "
+               f"{st(0)} = {'x87_fprem1(a, b)' if m == 'fprem1' else 'x87_fprem(a, b)'}; }}")
         return
     if m.startswith("fcmov"):
         cond, reads = {"fcmovb": ("cf", {"cf"}), "fcmovnb": ("!cf", {"cf"}), "fcmove": ("zf", {"zf"}),

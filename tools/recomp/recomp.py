@@ -78,6 +78,7 @@ DISPATCH = """{banner}
 
 namespace game::recomp::{space} {{
 
+// Flags: 1 a function start, 2 reached only by CALL (game/recomp/runtime.h).
 const DispatchEntry kDispatch[] = {{
 {entries}
 }};
@@ -116,6 +117,19 @@ class Translation:
         self.float_returners = set()
         self.failures = {}
         self.indirect_floats = {}
+        self.jumped_into = set()
+
+    def entry_flags_of(self, address):
+        """kEntryFunctionStart (1) for an address that starts a function, kEntryCallOnly (2) when, besides, no code
+        jumps or falls into it (game/recomp/runtime.h, spec M13-D11)."""
+        fn = self.program.functions.get(address)
+        start = fn is not None
+        call_only = start and address not in self.jumped_into
+        if call_only and fn.size < 5:
+            # A JMP over a short function runs into the bytes after it, which must be padding (INT3, NOP).
+            tail = self.image.read(address + fn.size, 5 - fn.size)
+            call_only = all(b in (0xCC, 0x90) for b in tail)
+        return (1 if start else 0) | (2 if call_only else 0)
 
     def callee_name(self, target):
         return f"f_{target:08X}" if target in self.functions and target not in self.failures else None
@@ -136,6 +150,19 @@ class Translation:
                 fl.analyse_flags(f, self.entry_flags)
                 if f.flags_in != before:
                     changed = True
+        # Every entry some code jumps or falls into (a tail call, a fall-through into the next function, a switch
+        # case in another function): x86 code may reach it with something other than a return address at ESP.
+        self.jumped_into = set()
+        for f in self.flows.values():
+            self.jumped_into.update(f.tail_calls.values())
+            for sw in f.switches.values():
+                self.jumped_into.update(sw.outside)
+        # The premise that lets a call define every flag: none is read after one before it is set again (M13-D4).
+        for a, f in self.flows.items():
+            for site, insn in f.insns.items():
+                if insn.mnemonic == "call" and f.flags_live_after.get(site) and a not in self.failures:
+                    flags = ", ".join(sorted(f.flags_live_after[site]))
+                    self.failures[a] = f"flags ({flags}) live after the call at 0x{site:08X}"
 
     def entry_flags(self, target):
         f = self.flows.get(target)
@@ -196,7 +223,8 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
     for i, bucket in enumerate(buckets):
         (out_dir / f"recomp_{i:02d}.cpp").write_text(SHARD.format(banner=banner, space=space, functions="\n".join(bucket)), encoding="utf-8",
                                                      newline="\n")
-    entries = "\n".join(f"    {{0x{a:08X}u, f_{a:08X}}}," for a in names) or "    {0u, nullptr},"
+    entries = "\n".join(f"    {{0x{a:08X}u, f_{a:08X}, {translation.entry_flags_of(a)}u}}," for a in names) or \
+        "    {0u, nullptr, 0u},"
     (out_dir / "recomp_dispatch.cpp").write_text(DISPATCH.format(banner=banner, space=space, entries=entries, source=source), encoding="utf-8", newline="\n")
     dynamic = sorted(a for a, f in translation.flows.items() if not f.x87_static and a in bodies)
     lines = [f"translated {len(bodies)} functions; {len(dynamic)} with a dynamic x87 stack; "

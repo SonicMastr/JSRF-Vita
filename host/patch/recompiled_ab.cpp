@@ -6,6 +6,7 @@
 
 #include "game/hybrid/recomp_rows.h"
 #include "game/recomp/cpu.h"
+#include "game/recomp/ops.h"
 #include "patch/exec_arena.h"
 
 namespace host::patch {
@@ -67,6 +68,16 @@ __declspec(noinline) void append_write(uint32_t address, uint32_t size, const ui
 __declspec(noinline) bool innermost_logs() {
     const Level& level = g_harness->levels.back();
     return game::hybrid::x86_calls() == level.calls_out && level.writes.size() < kMaxLoggedWrites;
+}
+
+// A nested comparison that keeps its translation's effects (it is not compared) hands its write log to the level
+// that encloses it, which can then still undo everything its own translation did.
+__declspec(noinline) void merge_into_parent(const Level& child) {
+    if (g_harness->levels.empty()) return;
+    Level& parent = g_harness->levels.back();
+    const size_t base = parent.old_bytes.size();
+    parent.old_bytes.insert(parent.old_bytes.end(), child.old_bytes.begin(), child.old_bytes.end());
+    for (const Write& w : child.writes) parent.writes.push_back(Write{w.address, w.size, base + w.old_at});
 }
 
 // game::recomp's write hook while a translation runs under comparison: the old bytes of every write, before it.
@@ -156,6 +167,14 @@ std::string register_difference(const Cpu& a, const Cpu& b, const ReturnAddresse
             return text;
         }
     }
+    // The sticky flags the translation tracks (game/recomp/ops.h): DE and UE. The original's FPU also raises PE and
+    // the untracked ones, which the translation reports or leaves out by design.
+    const uint16_t tracked = game::recomp::kX87Denormal | game::recomp::kX87Underflow;
+    if ((a.x87_status & tracked) != (b.x87_status & tracked))
+        return "the x87 sticky flags DE and UE original " + hex(a.x87_status & tracked) + ", translation " +
+               hex(b.x87_status & tracked);
+    if (a.direction != b.direction)
+        return "the direction flag original " + hex(a.direction) + ", translation " + hex(b.direction);
     if (a.x87_control != b.x87_control)
         return "the x87 control word original " + hex(a.x87_control) + ", translation " + hex(b.x87_control);
     if (a.mxcsr != b.mxcsr) return "MXCSR original " + hex(a.mxcsr) + ", translation " + hex(b.mxcsr);
@@ -199,6 +218,7 @@ __declspec(noinline) void compare(uint32_t address, uint64_t call, Cpu& c, game:
     if (game::hybrid::x86_calls() != calls_out || level.writes.size() >= kMaxLoggedWrites ||
         game::recomp::timestamp_reads() != timestamps || (activity && activity() != activity_before)) {
         ++stats.skipped;
+        merge_into_parent(level);
         return;
     }
     // 3. What the translation left, then its writes undone, then the original from the same registers.
@@ -263,6 +283,12 @@ __declspec(noinline) void compare(uint32_t address, uint64_t call, Cpu& c, game:
         h.config.stop(where + registers);
         return;
     }
+    // A register holding the copy of the return address takes the guest's, as in a run without A/B.
+    uint32_t* left = &c.eax;
+    const uint32_t* translated_left = &translated.eax;
+    for (int i = 0; i < 8; ++i) {
+        if (left[i] != translated_left[i]) left[i] = translated_left[i];
+    }
     size_t at = 0;
     for (const auto& r : ranges) {
         const uint8_t* now = game::recomp::host(r.first);
@@ -276,6 +302,9 @@ __declspec(noinline) void compare(uint32_t address, uint64_t call, Cpu& c, game:
                     std::memcpy(&in_original, now + start, 4);
                     std::memcpy(&in_translation, written.data() + at + start, 4);
                     if (returns.same(in_original, in_translation)) {
+                        // The run goes on from the original's state: give the copy the guest's return address, as a
+                        // run without A/B leaves it, since the game reads stack it never wrote.
+                        std::memcpy(game::recomp::host(r.first + start), &in_translation, 4);
                         copy = true;
                         k = start + 3;
                     }
@@ -318,10 +347,11 @@ __declspec(noinline) bool comparison_due(uint32_t address, uint64_t* call) {
     return *call % h.config.every == 0;
 }
 
-// The row runner (game::hybrid::set_row_runner). Like log_write it holds no object of a class.
-void run_row(Cpu& c, uint32_t address, game::recomp::Function translation) {
+// The row runner (game::hybrid::set_row_runner). Like log_write it holds no object of a class. Only a call is compared:
+// the original runs as a call, with its return address at ESP, which a jump into a row need not have.
+void run_row(Cpu& c, uint32_t address, game::recomp::Function translation, bool called) {
     uint64_t call = 0;
-    if (comparison_due(address, &call))
+    if (called && comparison_due(address, &call))
         compare(address, call, c, translation);
     else
         translation(c);

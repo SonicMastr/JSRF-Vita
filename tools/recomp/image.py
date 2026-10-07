@@ -75,12 +75,8 @@ class Program:
             for row in csv.DictReader(discovered.read_text(encoding="utf-8").splitlines()):
                 a = int(row["address"], 16)
                 self.functions[a] = Function(a, int(row["size"]), row["origin"], f"sub_{a:08X}", row["section"])
-        self.xdk = {}
-        xdk = s / "xdk.csv"
-        if xdk.exists():
-            for row in csv.DictReader(xdk.read_text(encoding="utf-8").splitlines()):
-                self.xdk[int(row["address"], 16)] = row
-        # Jump-table entries (calls.csv `data` rows marked `table`), by the site of the dword, for switch recovery.
+        # Code addresses stored in data (calls.csv `data` rows: jump tables, vtables, other function pointers), by the
+        # site of the dword. Switch recovery reads a jump table's entries from them.
         self.table_entries = {}
         calls = s / "calls.csv"
         if calls.exists():

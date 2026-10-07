@@ -11,11 +11,19 @@ namespace game::recomp {
 
 using Function = void (*)(Cpu&);
 
-// One entry point of the translation: the guest address and its function (the generated recomp_dispatch.cpp).
+// One entry point of the translation: the guest address, its function and what the translator knows of how the
+// original code reaches it (the generated recomp_dispatch.cpp).
 struct DispatchEntry {
     uint32_t address;
     Function function;
+    uint32_t flags = 0;
 };
+// The address starts a function (symbols/functions.csv or discovered_functions.csv); otherwise it is an entry inside
+// one that calls and jumps reach (spec M13-D7).
+constexpr uint32_t kEntryFunctionStart = 1;
+// A function start that code reaches only by CALL, never by a jump or by falling into it, so x86 code that reaches it
+// always has its return address at ESP: the hybrid host may patch it (spec M13-D11).
+constexpr uint32_t kEntryCallOnly = 2;
 
 // The host's side of the calls that leave the translation. Null entries stop the run with the target's address.
 struct Hooks {

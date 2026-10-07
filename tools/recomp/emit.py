@@ -183,7 +183,7 @@ class FunctionEmitter:
 
     def tail_call_text(self, target):
         callee = self.ctx.callee_name(target)
-        float_in = (self.x87.before_exit() if self.x87 else "") + self.pass_flags(target)
+        float_in = (self.x87.before_tail_call() if self.x87 else "") + self.pass_flags(target)
         sync = ("c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; "
                 "c.edi = edi;")
         if callee:

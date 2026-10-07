@@ -35,7 +35,6 @@ class FixtureImage:
 class FixtureProgram:
     def __init__(self, functions, tables):
         self.functions = functions
-        self.xdk = {}
         self.table_entries = tables
         self.symbols_dir = None
 

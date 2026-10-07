@@ -68,18 +68,33 @@ std::optional<std::vector<game::recomp::DispatchEntry>> choose_recompiled(
     return out;
 }
 
-RecompiledPlan plan_recompiled(std::span<const game::recomp::DispatchEntry> chosen, std::span<const uint32_t> starts,
-                               const std::function<uint32_t(uint32_t)>& size_of,
+RecompiledPlan plan_recompiled(std::span<const game::recomp::DispatchEntry> chosen,
+                               std::span<const game::recomp::DispatchEntry> translations,
+                               std::span<const uint32_t> starts, const std::function<uint32_t(uint32_t)>& size_of,
                                const std::function<std::span<const uint8_t>(uint32_t, uint32_t)>& original,
                                loader::VaSpan mem) {
     RecompiledPlan plan;
-    for (const game::recomp::DispatchEntry& row : chosen) {
-        const uint8_t* now = mem.ptr(row.address, kJmpBytes);
-        const std::span<const uint8_t> file = original(row.address, kJmpBytes);
-        if (!now || file.size() != kJmpBytes || std::memcmp(now, file.data(), kJmpBytes) != 0) {
+    const auto owned_by_another_patch = [&](uint32_t address) {
+        const uint8_t* now = mem.ptr(address, kJmpBytes);
+        const std::span<const uint8_t> file = original(address, kJmpBytes);
+        return !now || file.size() != kJmpBytes || std::memcmp(now, file.data(), kJmpBytes) != 0;
+    };
+    // The entries only translations reach: always on, never patched.
+    for (const game::recomp::DispatchEntry& row : translations) {
+        if (row.flags & game::recomp::kEntryCallOnly) continue;
+        if ((row.flags & game::recomp::kEntryFunctionStart) && owned_by_another_patch(row.address)) {
             plan.owned.push_back(row.address);
             continue;
         }
+        plan.on.push_back(row);
+    }
+    for (const game::recomp::DispatchEntry& row : chosen) {
+        if (!(row.flags & game::recomp::kEntryCallOnly)) continue;   // taken above
+        if (owned_by_another_patch(row.address)) {
+            plan.owned.push_back(row.address);
+            continue;
+        }
+        const uint8_t* now = mem.ptr(row.address, kJmpBytes);
         plan.on.push_back(row);
         // The next known start after this one: a JMP's 5 bytes must not reach it.
         const auto next = std::upper_bound(starts.begin(), starts.end(), row.address);
@@ -89,6 +104,7 @@ RecompiledPlan plan_recompiled(std::span<const game::recomp::DispatchEntry> chos
         for (uint32_t k = size; size != 0 && k < kJmpBytes; ++k) fits = fits && is_padding(now[k]);
         if (fits) plan.patched.push_back(row);
     }
+    std::sort(plan.on.begin(), plan.on.end(), [](const auto& a, const auto& b) { return a.address < b.address; });
     return plan;
 }
 

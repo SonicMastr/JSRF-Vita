@@ -50,11 +50,25 @@ inline void div8(uint32_t& eax, uint8_t divisor, uint32_t at) {
 }
 
 // --- x87 (M13-D5) ------------------------------------------------------------------------------------------------
+// An x87 register holds a 64-bit significand, and the precision control (53 bits in this game) rounds only the results
+// of FADD, FSUB, FMUL, FDIV and FSQRT. The translation keeps every value as a double, so a value that reaches a
+// register any other way is rounded to 53 bits at once, where the x87 rounds it only at the next arithmetic
+// instruction: the transcendentals' results (FSIN ... FYL2X), the constants (FLDPI, FLDL2E ...), FILD of a 64-bit
+// integer above 2^53, FLD of an 80-bit value, and a value crossing the hybrid host's boundary (FSTP qword). The next
+// operation can then differ in its last bit. This is a documented deviation of the translation (spec M13-D5); the
+// sequences where the game depends on it (0x0014C7D0's FPATAN; FMUL; FISTP) are hand-written overrides (spec M10).
 
 // The rounding the control word's RC field (bits 10-11) selects: 0 nearest (ties to even), 1 down, 2 up, 3 toward 0.
 inline double x87_round(double v, uint16_t control) {
     switch ((control >> 10) & 3) {
-        case 0: return std::nearbyint(v);   // the default environment rounds to nearest even
+        case 0: {
+            // To nearest, ties to even, whatever the host's own rounding mode is (std::nearbyint follows that).
+            const double down = std::floor(v);
+            const double above = v - down;
+            if (above < 0.5) return down;
+            if (above > 0.5) return down + 1.0;
+            return std::fmod(down, 2.0) == 0.0 ? down : down + 1.0;
+        }
         case 1: return std::floor(v);
         case 2: return std::ceil(v);
         default: return std::trunc(v);
@@ -133,7 +147,8 @@ inline void x87_store_f64(Cpu& c, uint32_t address, double v) {
 }
 
 // The x87's transcendental and remainder instructions. A null hook runs the portable body (std::); the hybrid host
-// installs bodies that run the instruction itself (game/hybrid/src/x87_exact.cpp), so A/B compares bit for bit there.
+// installs bodies that run the instruction itself (game/hybrid/src/recomp_rows.cpp), whose results are then rounded to
+// a double (see the x87 note above).
 struct X87Ops {
     double (*fsin)(double) = nullptr;
     double (*fcos)(double) = nullptr;
@@ -176,6 +191,21 @@ inline double x87_fscale(double v, double scale) {
 // FPREM: the remainder of ST0 / ST1 with the quotient truncated (C's fmod).
 inline double x87_fprem(double a, double b) {
     return g_x87_ops && g_x87_ops->fprem ? g_x87_ops->fprem(a, b) : std::fmod(a, b);
+}
+// FPREM1: the IEEE remainder, its quotient rounded to nearest. The XBE's code does not use it.
+inline double x87_fprem1(double a, double b) {
+    return std::remainder(a, b);
+}
+// FPREM's and FPREM1's condition bits: C2 clear (the remainder is complete), and the quotient's three low bits in C0
+// (bit 2), C3 (bit 1) and C1 (bit 0). The quotient is truncated for FPREM and rounded to nearest for FPREM1.
+inline uint16_t x87_remainder_status(uint16_t fsw, double a, double b, bool nearest) {
+    const double q = nearest ? std::nearbyint(a / b) : std::trunc(a / b);
+    const uint32_t low = std::isfinite(q) ? uint32_t(std::fmod(std::fabs(q), 8.0)) : 0;
+    uint16_t out = uint16_t(fsw & ~0x4700u);
+    if (low & 4) out |= 0x0100;   // C0
+    if (low & 2) out |= 0x4000;   // C3
+    if (low & 1) out |= 0x0200;   // C1
+    return out;
 }
 
 // --- The CRT's _ftol, inlined at its calls (spec M11-D6) ---------------------------------------------------------

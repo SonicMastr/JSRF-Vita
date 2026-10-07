@@ -4,6 +4,7 @@
 // (a pushed return address, C++ calls).
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 
@@ -283,9 +284,170 @@ TEST_CASE("recomp: a value the caller keeps on the x87 stack stays under a calle
     CHECK(call.c.st_top == 0u);
 }
 
+TEST_CASE("recomp: a jump with a value on the dynamic x87 stack leaves it there for its target") {
+    Call call({as_bits(1.25f)});
+    gen::f_00012400(call.c);
+    CHECK(call.c.returns_float == 1u);
+    CHECK(call.c.st0 == 2.5);
+    CHECK(call.c.st_top == 0u);
+}
+
+TEST_CASE("recomp: FSUBR ST0,ST1 and FDIVP ST1,ST0 take their operands the x87's way round") {
+    // 6, 2: FSUBR ST0 = ST1 - ST0 = 4; FDIVP ST1 = ST1 / ST0 = 6 / 4, popped.
+    Call call({kData});
+    call.memory.at<float>(kData) = 6.0f;
+    call.memory.at<float>(kData + 4) = 2.0f;
+    gen::f_00012500(call.c);
+    CHECK(call.memory.at<float>(kData + 8) == 1.5f);
+}
+
+TEST_CASE("recomp: FCOMI's CF and FXCH pick the larger of two values") {
+    for (const auto& [a, b, larger] : {std::array<float, 3>{3.0f, 7.0f, 7.0f}, std::array<float, 3>{9.0f, 7.0f, 9.0f}}) {
+        Call call({kData});
+        call.memory.at<float>(kData) = a;
+        call.memory.at<float>(kData + 4) = b;
+        gen::f_00012580(call.c);
+        CHECK(call.memory.at<float>(kData + 8) == larger);
+    }
+}
+
+TEST_CASE("recomp: FILD and FISTP of 64-bit integers") {
+    Call call({kData});
+    call.memory.at<int64_t>(kData) = (int64_t(1) << 40) + 3;
+    gen::f_00012600(call.c);
+    CHECK(call.memory.at<int64_t>(kData + 8) == (int64_t(1) << 41) + 6);
+}
+
+TEST_CASE("recomp: FISTP rounds by the control word FLDCW loaded") {
+    Call chop({kData});
+    chop.memory.at<uint16_t>(kData + 0x10) = 0x0E7F;   // round toward zero
+    chop.memory.at<float>(kData + 0x14) = -2.7f;
+    gen::f_00012680(chop.c);
+    CHECK(chop.memory.at<int32_t>(kData + 0x18) == -2);
+    CHECK(chop.c.x87_control == 0x0E7Fu);
+    Call nearest({kData});
+    nearest.memory.at<uint16_t>(kData + 0x10) = 0x027F;   // the game's own: to nearest
+    nearest.memory.at<float>(kData + 0x14) = -2.5f;
+    gen::f_00012680(nearest.c);
+    CHECK(nearest.memory.at<int32_t>(kData + 0x18) == -2);   // a tie goes to the even neighbour
+}
+
+TEST_CASE("recomp: ADD and ADC carry across a 64-bit sum, SUB and SBB borrow across a difference, NEG") {
+    Call add({kData});
+    add.memory.at<uint64_t>(kData) = 0x00000001FFFFFFFFull;
+    add.memory.at<uint64_t>(kData + 8) = 2;
+    gen::f_00012700(add.c);
+    CHECK(add.memory.at<uint64_t>(kData + 0x10) == 0x0000000200000001ull);
+    CHECK(add.c.eax == 0xFFFFFFFFu);   // -(1)
+    Call sub({kData});
+    sub.memory.at<uint64_t>(kData) = 0x0000000200000000ull;
+    sub.memory.at<uint64_t>(kData + 8) = 1;
+    gen::f_00012740(sub.c);
+    CHECK(sub.memory.at<uint64_t>(kData + 0x10) == 0x00000001FFFFFFFFull);
+}
+
+TEST_CASE("recomp: BT takes the bit number modulo 32 for a register operand") {
+    const uint32_t cases[][2] = {{1, 1}, {2, 0}, {33, 1}};
+    for (const auto& c : cases) {
+        Call call({0b1010u, c[0]});
+        gen::f_00012780(call.c);
+        CHECK(call.c.eax == c[1]);
+    }
+}
+
+TEST_CASE("recomp: LOCK CMPXCHG stores only when the value is the expected one") {
+    Call equal({kData, 5, 9});
+    equal.memory.at<uint32_t>(kData) = 5;
+    gen::f_00012800(equal.c);
+    CHECK(equal.memory.at<uint32_t>(kData) == 9u);
+    CHECK(equal.c.eax == 1u);
+    Call other({kData, 4, 9});
+    other.memory.at<uint32_t>(kData) = 5;
+    gen::f_00012800(other.c);
+    CHECK(other.memory.at<uint32_t>(kData) == 5u);
+    CHECK(other.c.eax == 0u);
+}
+
+TEST_CASE("recomp: REP STOSD fills, and REP MOVSB with DF set copies backwards over an overlap") {
+    Call fill({kData, 0xABCDu, 3});
+    fill.memory.at<uint32_t>(kData + 12) = 0x5555;
+    gen::f_00012880(fill.c);
+    for (uint32_t i = 0; i < 3; ++i) CHECK(fill.memory.at<uint32_t>(kData + 4 * i) == 0xABCDu);
+    CHECK(fill.memory.at<uint32_t>(kData + 12) == 0x5555u);
+    // Bytes 1 2 3 4 at kData, copied two bytes up from their last bytes down: the overlap needs the backward order.
+    Call copy({kData + 3, kData + 5, 4});
+    for (uint32_t i = 0; i < 4; ++i) copy.memory.at<uint8_t>(kData + i) = uint8_t(i + 1);
+    gen::f_00012900(copy.c);
+    for (uint32_t i = 0; i < 4; ++i) CHECK(copy.memory.at<uint8_t>(kData + 2 + i) == i + 1);
+    CHECK(copy.c.direction == 0u);   // the CLD after it
+}
+
+TEST_CASE("recomp: REPE CMPSB stops at the first difference") {
+    Call same({kData, kData + 0x10, 4});
+    for (uint32_t i = 0; i < 4; ++i) same.memory.at<uint8_t>(kData + i) = same.memory.at<uint8_t>(kData + 0x10 + i) = 7;
+    gen::f_00012980(same.c);
+    CHECK(same.c.eax == 0u);
+    Call differ({kData, kData + 0x10, 4});
+    for (uint32_t i = 0; i < 4; ++i) differ.memory.at<uint8_t>(kData + i) = differ.memory.at<uint8_t>(kData + 0x10 + i) = 7;
+    differ.memory.at<uint8_t>(kData + 0x12) = 8;
+    gen::f_00012980(differ.c);
+    CHECK(differ.c.eax == 1u);
+    Call none({kData, kData + 0x10, 0});   // nothing compared: ZF from XOR EAX, EAX
+    gen::f_00012980(none.c);
+    CHECK(none.c.eax == 0u);
+}
+
+TEST_CASE("recomp: PUSHFD pushes CF, PF, ZF, SF and OF at their EFLAGS bits") {
+    const uint32_t cases[][2] = {{5, 0x044}, {3, 0x081}, {0x80000004u, 0x804}};
+    for (const auto& c : cases) {
+        Call call({c[0]});
+        gen::f_00012A00(call.c);
+        CHECK(call.c.eax == c[1]);
+    }
+}
+
+TEST_CASE("recomp: ADDPS, MULPS, SHUFPS and MINPS lane by lane") {
+    Call call({kData});
+    const float a[4] = {1, 2, 3, 4};
+    const float b[4] = {100, 1000, 1000, 0.5f};
+    for (int i = 0; i < 4; ++i) {
+        call.memory.at<float>(kData + 4 * i) = a[i];
+        call.memory.at<float>(kData + 0x10 + 4 * i) = b[i];
+    }
+    gen::f_00012A80(call.c);
+    // (a + b)^2 = 10201, 1004004, 1006009, 20.25, reversed by SHUFPS 0x1B, then the smaller of it and b.
+    const float expected[4] = {20.25f, 1000.0f, 1000.0f, 0.5f};
+    for (int i = 0; i < 4; ++i) CHECK(call.memory.at<float>(kData + 0x20 + 4 * i) == expected[i]);
+}
+
+TEST_CASE("recomp: CMPLTPS gives all-ones masks, false for a NaN; CVTTSS2SI truncates") {
+    Call call({kData});
+    const uint32_t nan_bits = 0x7FC00000u;
+    const float a[4] = {1, 5, 0, -2};
+    const float b[4] = {2, 5, 1, -3};
+    for (int i = 0; i < 4; ++i) {
+        call.memory.at<float>(kData + 4 * i) = a[i];
+        call.memory.at<float>(kData + 0x10 + 4 * i) = b[i];
+    }
+    call.memory.at<uint32_t>(kData + 8) = nan_bits;
+    call.memory.at<float>(kData + 0x30) = -7.9f;
+    gen::f_00012B00(call.c);
+    const uint32_t expected[4] = {0xFFFFFFFFu, 0, 0, 0};
+    for (int i = 0; i < 4; ++i) CHECK(call.memory.at<uint32_t>(kData + 0x20 + 4 * i) == expected[i]);
+    CHECK(call.c.eax == uint32_t(-7));
+}
+
 TEST_CASE("recomp: the dispatch table finds every entry point for indirect calls") {
     gen::register_translation();
     CHECK(rc::find_function(0x00011000) == &gen::f_00011000);
     CHECK(rc::find_function(0x00011E80) == &gen::f_00011E80);
     CHECK(rc::find_function(0x00011001) == nullptr);
+    // Flags: a function start, reached only by CALL; flags_entry is jumped into by less_than_5.
+    size_t count = 0;
+    const rc::DispatchEntry* entries = rc::dispatch_entries(&count);
+    for (size_t i = 0; i < count; ++i) {
+        if (entries[i].address == 0x00011000)
+            CHECK(entries[i].flags == (rc::kEntryFunctionStart | rc::kEntryCallOnly));
+        if (entries[i].address == 0x00011E80) CHECK(entries[i].flags == rc::kEntryFunctionStart);
+    }
 }

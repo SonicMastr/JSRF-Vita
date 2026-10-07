@@ -128,7 +128,7 @@ if(JSRF_BUILD_HOST)
     game_hybrid/test_kernel_services.cpp game_hybrid/test_graffiti_footprints.cpp
     game_hybrid/test_graffiti_placement_footprints.cpp
     game_hybrid/test_footprints_text.cpp game_hybrid/test_footprints_support.cpp
-    game_hybrid/test_footprints_text_tasks.cpp)
+    game_hybrid/test_footprints_text_tasks.cpp game_hybrid/test_recomp_hooks.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # The footprint templates (spec M12-D6) live in the hybrid's private footprints.h.
   target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/hybrid/src)
@@ -175,7 +175,7 @@ if(JSRF_BUILD_HOST)
 
   add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp
     integration/test_lockstep.cpp integration/test_render.cpp integration/test_audio.cpp integration/test_diff.cpp
-    integration/test_save.cpp)
+    integration/test_save.cpp integration/test_recomp.cpp)
   # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser (host/input/script.h).
   target_link_libraries(jsrf_integration_tests PRIVATE doctest jsrf_host_core)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
@@ -186,7 +186,7 @@ if(JSRF_BUILD_HOST)
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   # The M4a input boots (test cases named "input: ...") are their own test, integration_input, so this one keeps the
   # M3b length and timeout below (plan ruling R11).
-  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*,audio:*,diff:*,save:*)
+  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*,audio:*,diff:*,save:*,recomp:*)
   # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
   # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
   # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
@@ -227,6 +227,12 @@ if(JSRF_BUILD_HOST)
   # to 700.
   add_test(NAME integration_save COMMAND jsrf_integration_tests --test-case=save:*)
   set_tests_properties(integration_save PROPERTIES TIMEOUT 700 RESOURCE_LOCK jsrf_boot)
+  # Spec M13 criterion 3: the recompiled code on the hybrid host (integration/test_recomp.cpp; skipped by a jsrf.exe
+  # built without -Xbe). TIMEOUT: a warm-up boot (125 s with slack) and three scrubbed runs (pristine, recompiled, and
+  # the A/B run of 60 virtual seconds), each held to kScrubbedBootSeconds plus run()'s extra wait (575 s):
+  # 125 + 3 * 575 = 1850, rounded up to 1900.
+  add_test(NAME integration_recomp COMMAND jsrf_integration_tests --test-case=recomp:*)
+  set_tests_properties(integration_recomp PROPERTIES TIMEOUT 1900 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

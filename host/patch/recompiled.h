@@ -27,15 +27,19 @@ struct RecompiledPlan {
     std::vector<uint32_t> owned;                        // left out: another patch is already at the address
 };
 
-// Decides each chosen row:
-// - its first 5 bytes in `mem` differ from the XBE's (`original`): another patch (a decompiled row, the stack scrub's
-//   entry, an XDK or fs: patch) owns the address, so the row is left out and calls to it stay x86 calls;
-// - another known start (`starts`, sorted: every function and every translation's entry) lies inside those 5 bytes,
-//   or the function (`size_of`, 0 when unknown) is shorter than 5 bytes and the rest are not padding (CC or 90): a
-//   JMP there would cut into other code, so the row runs only for calls from translations;
-// - otherwise it is patched too.
-RecompiledPlan plan_recompiled(std::span<const game::recomp::DispatchEntry> chosen, std::span<const uint32_t> starts,
-                               const std::function<uint32_t(uint32_t)>& size_of,
+// Decides each row:
+// - a function start whose first 5 bytes in `mem` differ from the XBE's (`original`) belongs to another patch (a
+//   decompiled row, the stack scrub's entry, an XDK or fs: patch): the row is left out and calls to it stay x86 calls;
+// - an entry that is not reached by CALL alone (kEntryCallOnly clear: inside a function, or a start that code jumps or
+//   falls into) runs for calls and jumps from translations only, and always, chosen or not: x86 code that reaches it
+//   may have something other than a return address at ESP, so it is never patched;
+// - a chosen call-only start is on, and patched too unless another known start (`starts`, sorted) lies inside its
+//   first 5 bytes, or the function (`size_of`, 0 when unknown) is shorter than 5 bytes and the rest are not padding
+//   (CC or 90): a JMP there would cut into other code.
+// `translations` is every entry of the translation, `chosen` those --recompiled names.
+RecompiledPlan plan_recompiled(std::span<const game::recomp::DispatchEntry> chosen,
+                               std::span<const game::recomp::DispatchEntry> translations,
+                               std::span<const uint32_t> starts, const std::function<uint32_t(uint32_t)>& size_of,
                                const std::function<std::span<const uint8_t>(uint32_t, uint32_t)>& original,
                                loader::VaSpan mem);
 

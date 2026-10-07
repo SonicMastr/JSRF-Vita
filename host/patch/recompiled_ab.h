@@ -14,7 +14,9 @@
 //      of the original's that the translation misses) are compared on the first comparison of each function and
 //      every `globals_every`th after it: copying and comparing their 600 KB on every call made every-call A/B too
 //      slow for the run token's watchdog.
-// The run continues with the original's results, which equal the translation's.
+// The run continues with the original's results, which equal the translation's. Where the original holds a copy of the
+// host return address its x86 call got (the CRT's __SEH_prolog copies its return address), the guest's goes back in,
+// as a run without A/B leaves it: the game reads stack it never wrote.
 #include <cstdint>
 #include <functional>
 #include <map>

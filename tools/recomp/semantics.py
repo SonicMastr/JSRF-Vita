@@ -100,7 +100,7 @@ def flag_effects(insn, count_is_immediate_nonzero):
         return NONE, frozenset({CF})
     if m == "cmc":
         return frozenset({CF}), frozenset({CF})
-    if m in ("fcomi", "fcomip", "fucomi", "fucomip", "comiss", "ucomiss", "comisd", "ucomisd"):
+    if m in ("fcomi", "fcomip", "fcompi", "fucomi", "fucomip", "fucompi", "comiss", "ucomiss", "comisd", "ucomisd"):
         return NONE, ALL
     if m in ("call",):
         return NONE, ALL   # the callee leaves them undefined
@@ -117,7 +117,9 @@ def conditional_writer(insn, count_is_immediate_nonzero):
 
 # x87 stack effect: (values popped, values pushed), counting in the order the instruction does them.
 X87_PUSH = {"fld", "fild", "fld1", "fldz", "fldpi", "fldl2e", "fldl2t", "fldlg2", "fldln2", "fbld"}
-X87_POP1 = {"fstp", "fistp", "fisttp", "fcomp", "fucomp", "fcomip", "fucomip", "faddp", "fsubp", "fsubrp", "fmulp",
+# capstone 5 spells FCOMIP/FUCOMIP (DF F0+i, DF E8+i) fcompi/fucompi; both spellings pop.
+X87_POP1 = {"fstp", "fistp", "fisttp", "fcomp", "fucomp", "fcomip", "fucomip", "fcompi", "fucompi", "faddp", "fsubp",
+            "fsubrp", "fmulp",
             "fdivp", "fdivrp", "fpatan", "fyl2x", "fyl2xp1", "fbstp", "ffreep"}
 X87_POP2 = {"fcompp", "fucompp"}
 X87_PUSH_AFTER = {"fsincos", "fptan"}   # replace ST0, then push one more

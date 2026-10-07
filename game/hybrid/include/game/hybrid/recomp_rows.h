@@ -31,9 +31,11 @@ void set_recompiled_rows(std::vector<game::recomp::DispatchEntry> rows);
 // The translation of an enabled row at `address`, or null.
 game::recomp::Function recompiled_row(uint32_t address);
 
-// What runs a row when it is called, from x86 code or from another translation: `translation(c)` unless the host
-// installs another runner (A/B of recompiled rows, host/patch/recompiled_ab.h). `c.esp` is at the row's return address.
-using RowRunner = void (*)(game::recomp::Cpu& c, uint32_t address, game::recomp::Function translation);
+// What runs a row when it is called or jumped to, from x86 code or from another translation: `translation(c)` unless
+// the host installs another runner (A/B of recompiled rows, host/patch/recompiled_ab.h). For a call (`called`) `c.esp`
+// is at the row's return address; a jump into a row (a fall-through, a branch into another function's code) may have
+// anything there.
+using RowRunner = void (*)(game::recomp::Cpu& c, uint32_t address, game::recomp::Function translation, bool called);
 void set_row_runner(RowRunner runner);
 
 // Runs the x86 code at `target` on the guest stack at `guest_esp` with every register from the context and stores

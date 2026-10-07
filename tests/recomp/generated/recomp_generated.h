@@ -34,6 +34,21 @@ void f_00012100(Cpu& c);
 void f_00012200(Cpu& c);
 void f_00012300(Cpu& c);
 void f_00012380(Cpu& c);
+void f_00012400(Cpu& c);
+void f_00012500(Cpu& c);
+void f_00012580(Cpu& c);
+void f_00012600(Cpu& c);
+void f_00012680(Cpu& c);
+void f_00012700(Cpu& c);
+void f_00012740(Cpu& c);
+void f_00012780(Cpu& c);
+void f_00012800(Cpu& c);
+void f_00012880(Cpu& c);
+void f_00012900(Cpu& c);
+void f_00012980(Cpu& c);
+void f_00012A00(Cpu& c);
+void f_00012A80(Cpu& c);
+void f_00012B00(Cpu& c);
 
 void register_translation();
 

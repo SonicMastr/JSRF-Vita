@@ -93,6 +93,72 @@ FIXTURES = [
      "code": "8B442404 D900 D94004 E8" + rel32(0x00012389, 0x00012300) + " D95808 D9580C C3",
      "asm": ["mov eax, dword ptr [esp + 4]", "fld dword ptr [eax]", "fld dword ptr [eax + 4]", "call 0x12300",
              "fstp dword ptr [eax + 8]", "fstp dword ptr [eax + 0xc]", "ret"]},
+    {"name": "tail_st0", "address": 0x00012400,   # float(float a): jumps to double_st0 with a in ST0 (as 0x00143280)
+     "code": "D9442404 E9" + rel32(0x00012404, 0x00012300),
+     "asm": ["fld dword ptr [esp + 4]", "jmp 0x12300"]},
+    # --- instruction families (the final review's I4) ---
+    {"name": "x87_reverse", "address": 0x00012500,   # p[2] = p[0] / (p[0] - p[1]): FSUBR ST0,ST1 and FDIVP ST1,ST0
+     "code": "8B442404 D900 D94004 D8E9 DEF9 D95808 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "fld dword ptr [eax]", "fld dword ptr [eax + 4]", "fsubr st(1)",
+             "fdivp st(1)", "fstp dword ptr [eax + 8]", "ret"]},
+    {"name": "x87_max", "address": 0x00012580,   # p[2] = max(p[0], p[1]): FCOMI, a jump on CF, FXCH
+     "code": "8B442404 D900 D94004 DBF1 7302 D9C9 D95808 DDD8 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "fld dword ptr [eax]", "fld dword ptr [eax + 4]", "fcomi st(1)",
+             "jae 0x1258f", "fxch st(1)", "fstp dword ptr [eax + 8]", "fstp st(0)", "ret"]},
+    {"name": "x87_int64", "address": 0x00012600,   # q[1] = q[0] * 2 through FILD and FISTP of 64-bit integers
+     "code": "8B442404 DF28 D8C0 DF7808 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "fild qword ptr [eax]", "fadd st(0)", "fistp qword ptr [eax + 8]",
+             "ret"]},
+    {"name": "x87_chop", "address": 0x00012680,   # FLDCW [p+0x10], then FISTP of the float at p+0x14 into p+0x18
+     "code": "8B442404 D96810 D94014 DB5818 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "fldcw word ptr [eax + 0x10]", "fld dword ptr [eax + 0x14]",
+             "fistp dword ptr [eax + 0x18]", "ret"]},
+    {"name": "add64_neg", "address": 0x00012700,   # q[2] = q[0] + q[1] by ADD and ADC; eax = -(low dword of the sum)
+     "code": "8B4C2404 8B01 8B5104 034108 13510C 894110 895114 F7D8 C3",
+     "asm": ["mov ecx, dword ptr [esp + 4]", "mov eax, dword ptr [ecx]", "mov edx, dword ptr [ecx + 4]",
+             "add eax, dword ptr [ecx + 8]", "adc edx, dword ptr [ecx + 0xc]", "mov dword ptr [ecx + 0x10], eax",
+             "mov dword ptr [ecx + 0x14], edx", "neg eax", "ret"]},
+    {"name": "sub64", "address": 0x00012740,   # q[2] = q[0] - q[1] by SUB and SBB
+     "code": "8B4C2404 8B01 8B5104 2B4108 1B510C 894110 895114 C3",
+     "asm": ["mov ecx, dword ptr [esp + 4]", "mov eax, dword ptr [ecx]", "mov edx, dword ptr [ecx + 4]",
+             "sub eax, dword ptr [ecx + 8]", "sbb edx, dword ptr [ecx + 0xc]", "mov dword ptr [ecx + 0x10], eax",
+             "mov dword ptr [ecx + 0x14], edx", "ret"]},
+    {"name": "bit_test", "address": 0x00012780,   # eax = bit n of a (BT, SETB)
+     "code": "8B442404 8B4C2408 0FA3C8 0F92C0 0FB6C0 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "mov ecx, dword ptr [esp + 8]", "bt eax, ecx", "setb al",
+             "movzx eax, al", "ret"]},
+    {"name": "compare_exchange", "address": 0x00012800,   # *p = new if *p == expected; eax = 1 if it did
+     "code": "8B4C2404 8B442408 8B54240C F00FB111 0F94C0 0FB6C0 C3",
+     "asm": ["mov ecx, dword ptr [esp + 4]", "mov eax, dword ptr [esp + 8]", "mov edx, dword ptr [esp + 0xc]",
+             "lock cmpxchg dword ptr [ecx], edx", "sete al", "movzx eax, al", "ret"]},
+    {"name": "fill_dwords", "address": 0x00012880,   # cdecl void(dst, value, n): REP STOSD
+     "code": "57 8B7C2408 8B44240C 8B4C2410 FC F3AB 5F C3",
+     "asm": ["push edi", "mov edi, dword ptr [esp + 8]", "mov eax, dword ptr [esp + 0xc]",
+             "mov ecx, dword ptr [esp + 0x10]", "cld", "rep stosd dword ptr es:[edi], eax", "pop edi", "ret"]},
+    {"name": "copy_backward", "address": 0x00012900,   # cdecl void(src_last, dst_last, n): STD, REP MOVSB, CLD
+     "code": "56 57 8B74240C 8B7C2410 8B4C2414 FD F3A4 FC 5F 5E C3",
+     "asm": ["push esi", "push edi", "mov esi, dword ptr [esp + 0xc]", "mov edi, dword ptr [esp + 0x10]",
+             "mov ecx, dword ptr [esp + 0x14]", "std", "rep movsb byte ptr es:[edi], byte ptr [esi]", "cld", "pop edi",
+             "pop esi", "ret"]},
+    {"name": "bytes_differ", "address": 0x00012980,   # cdecl int(a, b, n): 1 when n bytes differ (REPE CMPSB, SETNE)
+     "code": "56 57 8B74240C 8B7C2410 8B4C2414 33C0 F3A6 0F95C0 5F 5E C3",
+     "asm": ["push esi", "push edi", "mov esi, dword ptr [esp + 0xc]", "mov edi, dword ptr [esp + 0x10]",
+             "mov ecx, dword ptr [esp + 0x14]", "xor eax, eax", "repe cmpsb byte ptr [esi], byte ptr es:[edi]",
+             "setne al", "pop edi", "pop esi", "ret"]},
+    {"name": "flags_pushed", "address": 0x00012A00,   # eax = EFLAGS' CF PF ZF SF OF after cmp a, 5 (PUSHFD, POP)
+     "code": "8B442404 83F805 9C 59 81E1C5080000 8BC1 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "cmp eax, 5", "pushfd", "pop ecx", "and ecx, 0x8c5", "mov eax, ecx",
+             "ret"]},
+    {"name": "sse_packed", "address": 0x00012A80,   # out = min(shuffle_reversed((a + b) * (a + b)), b), four lanes
+     "code": "8B442404 0F1000 0F104810 0F58C1 0F59C0 0FC6C01B 0F5DC1 0F114020 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "movups xmm0, xmmword ptr [eax]", "movups xmm1, xmmword ptr [eax + 0x10]",
+             "addps xmm0, xmm1", "mulps xmm0, xmm0", "shufps xmm0, xmm0, 0x1b", "minps xmm0, xmm1",
+             "movups xmmword ptr [eax + 0x20], xmm0", "ret"]},
+    {"name": "sse_compare_convert", "address": 0x00012B00,   # masks of a < b per lane; eax = (int)truncated p[12]
+     "code": "8B442404 0F1000 0F104810 0FC2C101 0F114020 F30F2C4030 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "movups xmm0, xmmword ptr [eax]", "movups xmm1, xmmword ptr [eax + 0x10]",
+             "cmpltps xmm0, xmm1", "movups xmmword ptr [eax + 0x20], xmm0", "cvttss2si eax, dword ptr [eax + 0x30]",
+             "ret"]},
     {"name": "interlocked_increment", "address": 0x00012000,   # cdecl int(int* p): ++*p atomically (LOCK XADD)
      "code": "8B4C2404 B801000000 F00FC101 40 C3",
      "asm": ["mov ecx, dword ptr [esp + 4]", "mov eax, 1", "lock xadd dword ptr [ecx], eax", "inc eax", "ret"]},

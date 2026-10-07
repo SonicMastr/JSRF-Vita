@@ -14,8 +14,15 @@ void f_a(game::recomp::Cpu&) {}
 void f_b(game::recomp::Cpu&) {}
 void f_c(game::recomp::Cpu&) {}
 
+void f_d(game::recomp::Cpu&) {}
+void f_e(game::recomp::Cpu&) {}
+
+constexpr uint32_t kCallOnlyStart = game::recomp::kEntryFunctionStart | game::recomp::kEntryCallOnly;
 const game::recomp::DispatchEntry kTranslations[] = {
-    {0x00011000, f_a}, {0x00011010, f_b}, {0x00011020, f_c}};
+    {0x00011000, f_a, kCallOnlyStart}, {0x00011010, f_b, kCallOnlyStart}, {0x00011020, f_c, kCallOnlyStart}};
+// A start that code jumps or falls into (0x0007DAEE is one), and an entry inside a function.
+const game::recomp::DispatchEntry kOnlyFromTranslations[] = {
+    {0x00011030, f_d, game::recomp::kEntryFunctionStart}, {0x00011038, f_e, 0}};
 
 // An image of 0x100 bytes at 0x11000, and its "XBE file" copy the plan compares with.
 struct Image {
@@ -56,7 +63,7 @@ TEST_CASE("plan_recompiled: a patched address stays with its owner, and a JMP ne
     const auto size_of = [](uint32_t address) { return address == 0x00011020 ? 2u : 0u; };
     const auto original = [&](uint32_t va, uint32_t n) { return image.original(va, n); };
     host::patch::RecompiledPlan plan =
-        host::patch::plan_recompiled(kTranslations, starts, size_of, original, image.span());
+        host::patch::plan_recompiled(kTranslations, kTranslations, starts, size_of, original, image.span());
     REQUIRE(plan.owned.size() == 1);
     CHECK(plan.owned[0] == 0x00011010);
     REQUIRE(plan.on.size() == 2);   // both run for calls from translations
@@ -65,10 +72,27 @@ TEST_CASE("plan_recompiled: a patched address stays with its owner, and a JMP ne
     // With padding after the short function and no start inside the first one's bytes, both get a JMP.
     for (size_t i = 0x22; i < 0x30; ++i) image.memory[i] = image.file[i] = 0xCC;
     const std::vector<uint32_t> spaced = {0x00011000, 0x00011010, 0x00011020};
-    plan = host::patch::plan_recompiled(kTranslations, spaced, size_of, original, image.span());
+    plan = host::patch::plan_recompiled(kTranslations, kTranslations, spaced, size_of, original, image.span());
     REQUIRE(plan.patched.size() == 2);
     CHECK(plan.patched[0].address == 0x00011000);
     CHECK(plan.patched[1].address == 0x00011020);
+}
+
+TEST_CASE("plan_recompiled: an entry code jumps into is never patched, and always on whether chosen or not") {
+    Image image;
+    const std::vector<uint32_t> starts = {0x00011000, 0x00011010, 0x00011020, 0x00011030, 0x00011038};
+    const auto original = [&](uint32_t va, uint32_t n) { return image.original(va, n); };
+    std::vector<game::recomp::DispatchEntry> all(std::begin(kTranslations), std::end(kTranslations));
+    all.insert(all.end(), std::begin(kOnlyFromTranslations), std::end(kOnlyFromTranslations));
+    const game::recomp::DispatchEntry chosen[] = {kTranslations[0], kOnlyFromTranslations[0]};
+    const host::patch::RecompiledPlan plan =
+        host::patch::plan_recompiled(chosen, all, starts, [](uint32_t) { return 0u; }, original, image.span());
+    REQUIRE(plan.on.size() == 3);   // the chosen call-only start, and both entries only translations reach
+    CHECK(plan.on[0].address == 0x00011000);
+    CHECK(plan.on[1].address == 0x00011030);
+    CHECK(plan.on[2].address == 0x00011038);
+    REQUIRE(plan.patched.size() == 1);
+    CHECK(plan.patched[0].address == 0x00011000);
 }
 
 TEST_CASE("apply_recompiled: a JMP to a stub that stores EAX, loads the row's address and jumps to the entry") {
@@ -77,7 +101,7 @@ TEST_CASE("apply_recompiled: a JMP to a stub that stores EAX, loads the row's ad
     const auto original = [&](uint32_t va, uint32_t n) { return image.original(va, n); };
     const game::recomp::DispatchEntry one[] = {kTranslations[0]};
     const host::patch::RecompiledPlan plan =
-        host::patch::plan_recompiled(one, starts, [](uint32_t) { return 0u; }, original, image.span());
+        host::patch::plan_recompiled(one, one, starts, [](uint32_t) { return 0u; }, original, image.span());
     host::patch::ExecArena arena;
     std::vector<host::patch::PatchRecord> log;
     std::string err;

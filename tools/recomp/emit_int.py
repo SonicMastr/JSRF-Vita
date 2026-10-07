@@ -119,7 +119,7 @@ def push(e, insn):
     t = e.tmp()
     value = e.read(insn, op, 32) if op.type != OP_IMM else hexu(op.imm)
     e.line(f"const uint32_t {t} = {value};")   # PUSH ESP pushes the value before the decrement
-    size = op.size if op.type != OP_IMM else 4
+    size = op.size if op.size in (2, 4) else 4   # PUSH imm16 (66 6A, 66 68) pushes 2 bytes
     e.line(f"esp -= {size}u;")
     e.line(f"store{32 if size == 4 else 16}(esp, uint{32 if size == 4 else 16}_t({t}));")
 
@@ -434,10 +434,15 @@ def rotate_carry(e, insn):
     bits = bits_of(dst)
     n, known = count_of(e, insn, 1)
     ma = e.mem_addr(insn, dst)
-    v = e.tmp("v")
+    v, count, of_before = e.tmp("v"), e.tmp("n"), e.tmp("o")
     e.flags_used.add(sem.CF)
     e.line(f"uint32_t {v} = {e.read(insn, dst, addr=ma)};")
-    e.line(f"for (uint32_t i = ({n}) % {bits + 1}u; i != 0; --i) {{")
+    e.line(f"const uint32_t {count} = ({n}) % {bits + 1}u;")
+    of_live = sem.OF in e.live(insn)
+    if of_live and insn.mnemonic == "rcr":
+        # RCR's OF (defined for a 1-bit rotate): the destination's MSB before the rotate XOR CF.
+        e.line(f"const bool {of_before} = ((({v} >> {bits - 1}) & 1) != 0) != cf;")
+    e.line(f"for (uint32_t i = {count}; i != 0; --i) {{")
     if insn.mnemonic == "rcl":
         e.line(f"  const bool out = (({v} >> {bits - 1}) & 1) != 0;")
         e.line(f"  {v} = {mask(bits, f'({v} << 1) | (cf ? 1u : 0u)')}; cf = out;")
@@ -445,17 +450,23 @@ def rotate_carry(e, insn):
         e.line(f"  const bool out = ({v} & 1) != 0;")
         e.line(f"  {v} = ({v} >> 1) | (cf ? {1 << (bits - 1):#x}u : 0u); cf = out;")
     e.line("}")
-    if sem.OF in e.live(insn):
+    if of_live:
+        # RCL's OF: the result's MSB XOR the new CF. A count of 0 leaves OF alone.
         e.flags_used.add(sem.OF)
-        e.line(f"of = ((({v} >> {bits - 1}) & 1) != 0) != cf;")
+        value = of_before if insn.mnemonic == "rcr" else f"((({v} >> {bits - 1}) & 1) != 0) != cf"
+        e.line(f"if ({count} != 0) of = {value};")
     e.line(e.write(insn, dst, v, addr=ma))
 
 
 @handles("shld", "shrd")
 def double_shift(e, insn):
     dst, src = insn.operands[0], insn.operands[1]
+    if bits_of(dst) != 32:
+        raise Untranslatable(f"{insn.mnemonic} of {bits_of(dst)} bits")
     n, known = count_of(e, insn, 2)
     ma = e.mem_addr(insn, dst)
+    if known is not None and known == 0:
+        return   # a count of 0 changes nothing, flags included
     a, b, k, r = e.tmp("a"), e.tmp("b"), e.tmp("k"), e.tmp("r")
     e.line(f"const uint32_t {a} = {e.read(insn, dst, addr=ma)}; const uint32_t {b} = {e.read(insn, src)};")
     e.line(f"const uint32_t {k} = {n};")
@@ -467,7 +478,7 @@ def double_shift(e, insn):
         cf = f"(({a} >> ({k} - 1)) & 1) != 0"
     sets = []
     for flag, expr in ((sem.CF, cf), (sem.ZF, f"{r} == 0"), (sem.SF, f"({r} >> 31) != 0"),
-                       (sem.PF, f"parity({r})"), (sem.OF, "false")):
+                       (sem.PF, f"parity({r})"), (sem.OF, f"(({r} ^ {a}) >> 31) != 0")):   # OF: a sign change
         if flag in e.live(insn):
             e.flags_used.add(flag)
             sets.append(f"{flag} = {expr};")
