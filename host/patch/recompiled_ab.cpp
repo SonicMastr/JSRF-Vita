@@ -8,6 +8,7 @@
 #include "game/recomp/cpu.h"
 #include "game/recomp/ops.h"
 #include "patch/exec_arena.h"
+#include "patch/recompiled_ab_log.h"
 
 namespace host::patch {
 namespace {
@@ -22,31 +23,13 @@ struct RowStats {
     uint64_t skipped = 0;   // due, but the translation called out
 };
 
-// One write the translation made, with the bytes it replaced.
-struct Write {
-    uint32_t address;
-    uint32_t size;
-    size_t old_at;   // offset of the old bytes in Level::old_bytes
-};
-
-// A comparison whose translation is running. Comparisons nest: a row called while another's translation runs may be
-// compared too (a function that never returns, the game's main loop, would otherwise hold off every other). Each
-// logs the writes made while it is the innermost. An inner comparison runs its original as x86 code, which makes the
-// outer one call out, so the outer is never compared with writes it did not log.
-struct Level {
-    uint64_t calls_out = 0;   // game::hybrid::x86_calls() when it started: a level that has called out stops logging
-    std::vector<Write> writes;
-    std::vector<uint8_t> old_bytes;
-};
-
-// A level that logs more writes than this is given up: a translation that has run that long without calling out is
-// not one a comparison can afford to undo.
-constexpr size_t kMaxLoggedWrites = size_t(1) << 22;
+using Level = AbWriteLog::Level;
+using Write = AbWriteLog::Write;
 
 struct Harness {
     RecompiledAbConfig config;
     std::map<uint32_t, RowStats> rows;
-    std::vector<Level> levels;
+    AbWriteLog log;   // the comparisons whose translations are running
     // An original is running: the rows it calls run their translations uncompared. A comparison started there would
     // leave its own frame's exception record in the guest's SEH frames below the original's, where the translation's
     // run left the outer comparison's (see log_write).
@@ -58,26 +41,12 @@ Harness* g_harness = nullptr;
 
 // Appends `size` old bytes of a write at `address` (a chunk of it when it is long) to the innermost level.
 __declspec(noinline) void append_write(uint32_t address, uint32_t size, const uint8_t* old, bool first_chunk) {
-    Level& level = g_harness->levels.back();
-    if (first_chunk) level.writes.push_back(Write{address, 0, level.old_bytes.size()});
-    level.writes.back().size += size;
-    level.old_bytes.insert(level.old_bytes.end(), old, old + size);
+    g_harness->log.append(address, size, old, first_chunk);
 }
 
-// Whether the innermost level still logs: it has not called out, nor reached the cap.
+// Whether the innermost level still logs: it has not called out, nor given up.
 __declspec(noinline) bool innermost_logs() {
-    const Level& level = g_harness->levels.back();
-    return game::hybrid::x86_calls() == level.calls_out && level.writes.size() < kMaxLoggedWrites;
-}
-
-// A nested comparison that keeps its translation's effects (it is not compared) hands its write log to the level
-// that encloses it, which can then still undo everything its own translation did.
-__declspec(noinline) void merge_into_parent(const Level& child) {
-    if (g_harness->levels.empty()) return;
-    Level& parent = g_harness->levels.back();
-    const size_t base = parent.old_bytes.size();
-    parent.old_bytes.insert(parent.old_bytes.end(), child.old_bytes.begin(), child.old_bytes.end());
-    for (const Write& w : child.writes) parent.writes.push_back(Write{w.address, w.size, base + w.old_at});
+    return g_harness->log.logging(game::hybrid::x86_calls());
 }
 
 // game::recomp's write hook while a translation runs under comparison: the old bytes of every write, before it.
@@ -100,7 +69,7 @@ void log_write(uint32_t address, uint32_t size) {
 
 // The write hook as the innermost level needs it: on while a comparison's translation runs.
 void set_write_hook() {
-    game::recomp::g_write_hook = g_harness->levels.empty() ? nullptr : &log_write;
+    game::recomp::g_write_hook = g_harness->log.empty() ? nullptr : &log_write;
 }
 
 // The ranges the translation wrote, merged and sorted.
@@ -207,18 +176,17 @@ __declspec(noinline) void compare(uint32_t address, uint64_t call, Cpu& c, game:
     const uint64_t calls_out = game::hybrid::x86_calls();
     const uint64_t timestamps = game::recomp::timestamp_reads();
     const uint64_t activity_before = activity ? activity() : 0;
-    h.levels.push_back(Level{calls_out, {}, {}});
+    h.log.begin(calls_out);
     set_write_hook();
     translation(c);
-    const Level level = std::move(h.levels.back());
-    h.levels.pop_back();
+    const Level level = h.log.end();
     set_write_hook();
     // 2. Effects outside guest memory cannot be undone: keep them. A call that read the time stamp counter cannot be
-    // compared either: the original reads the processor's.
-    if (game::hybrid::x86_calls() != calls_out || level.writes.size() >= kMaxLoggedWrites ||
-        game::recomp::timestamp_reads() != timestamps || (activity && activity() != activity_before)) {
+    // compared either: the original reads the processor's. Nor can one whose log was given up (recompiled_ab_log.h).
+    if (level.given_up || game::hybrid::x86_calls() != calls_out || game::recomp::timestamp_reads() != timestamps ||
+        (activity && activity() != activity_before)) {
         ++stats.skipped;
-        merge_into_parent(level);
+        h.log.keep_inner_effects();
         return;
     }
     // 3. What the translation left, then its writes undone, then the original from the same registers.

@@ -6,7 +6,8 @@
 //   1. runs the translation with every guest write it makes logged (the old bytes, for undoing it);
 //   2. if the translation called out to x86 code (a kernel or library function, an original) or other code may have
 //      run, it is not compared: those effects cannot be undone, so the call keeps them and counts as skipped; nor is
-//      a call that read the time stamp counter (the original reads the processor's, spec M13-D12);
+//      a call that read the time stamp counter (the original reads the processor's, spec M13-D12), nor one whose write
+//      log outgrew its cap or that holds an inner call which kept its effects (recompiled_ab_log.h);
 //   3. otherwise it keeps the translation's registers and the bytes it wrote and a copy of the game globals, undoes
 //      its writes, and runs the original (its first bytes put back) from the same registers;
 //   4. compares the general registers, ESP, XMM0-7, the x87 control word and ST0 for a float result, and every byte
