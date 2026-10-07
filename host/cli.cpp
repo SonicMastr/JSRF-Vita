@@ -1,9 +1,9 @@
 #include "cli.h"
 
-#include <windows.h>
-
 #include <cstdlib>
 #include <string_view>
+
+#include "platform.h"
 
 namespace host {
 
@@ -325,9 +325,7 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
 }
 
 std::filesystem::path exe_dir() {
-    wchar_t buf[MAX_PATH];
-    const DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    return std::filesystem::path(std::wstring(buf, n)).parent_path();
+    return platform::executable_path().parent_path();
 }
 
 }  // namespace host

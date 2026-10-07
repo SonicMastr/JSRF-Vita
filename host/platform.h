@@ -1,0 +1,27 @@
+#pragma once
+// The few operating-system services the shared host code (the log, the command line's defaults, the hash log's build
+// id) needs that neither the C++ library nor xplat provides. One implementation per OS, each in its own directory
+// (win32/platform.cpp), so no shared source includes an OS header.
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+
+namespace host::platform {
+
+// The running executable's file (jsrf.exe, or a test program); empty if the OS cannot say.
+std::filesystem::path executable_path();
+
+// The OS's id of the calling thread, as the log prints it.
+uint32_t current_thread_id();
+
+// Opens (creates or truncates) the log file for binary writing, so that other processes may read it while the host
+// runs (tail it) but none may write it. nullptr on failure.
+FILE* open_log_file(const std::filesystem::path& file);
+
+// Crash-path writes (log::write_crash): `size` bytes straight to the OS, past the C library's buffers and locks.
+// write_to_file writes to the OS file under `file`, which must be open.
+void write_to_stderr(const char* bytes, size_t size);
+void write_to_file(FILE* file, const char* bytes, size_t size);
+
+}  // namespace host::platform

@@ -33,7 +33,12 @@ private:
 // "lockstep: token held by thread <id> for 10 s at EIP 0x<eip> [<symbol>]" (spec M4b-D10).
 std::string format_stuck_line(uint32_t thread_id, uint32_t eip, const std::string& symbol);
 
-// Starts the watchdog's host thread (deterministic mode). It runs until the process ends.
-void start_watchdog(xkrnl::Kernel& kernel, const symbols::SymbolDb& symbols);
+// Ends the process with `code` after logging `line`; it must not return. Each host passes its own (jsrf.exe:
+// runtime::end_process), which also writes the host's own summary lines first.
+using EndProcess = void (*)(unsigned code, const char* line);
+
+// Starts the watchdog's host thread (deterministic mode). It runs until the process ends; a stuck token ends the
+// process through `end_process` with exit code 4.
+void start_watchdog(xkrnl::Kernel& kernel, const symbols::SymbolDb& symbols, EndProcess end_process);
 
 }  // namespace host::lockstep

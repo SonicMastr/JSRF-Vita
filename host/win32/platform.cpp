@@ -1,0 +1,42 @@
+// The host's OS services on Windows (platform.h).
+#include "platform.h"
+
+#include <windows.h>
+
+#include <io.h>
+#include <share.h>
+
+namespace host::platform {
+
+std::filesystem::path executable_path() {
+    wchar_t path[MAX_PATH * 4];
+    const DWORD length = GetModuleFileNameW(nullptr, path, DWORD(sizeof path / sizeof path[0]));
+    // 0 is a failure, and a full buffer means the path was cut short.
+    if (length == 0 || length >= sizeof path / sizeof path[0]) return {};
+    return std::filesystem::path(std::wstring(path, length));
+}
+
+uint32_t current_thread_id() {
+    return GetCurrentThreadId();
+}
+
+FILE* open_log_file(const std::filesystem::path& file) {
+    // _wfsopen with _SH_DENYWR: other processes may still read the log while jsrf.exe runs (e.g. tail it),
+    // but nobody else can write it. _wfopen_s would open it with no sharing at all. The wide variant keeps
+    // non-ASCII paths working. "wb" truncates, and binary mode stops
+    // the CRT turning the newline we append into CR LF.
+    return _wfsopen(file.c_str(), L"wb", _SH_DENYWR);
+}
+
+void write_to_stderr(const char* bytes, size_t size) {
+    DWORD written = 0;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), bytes, DWORD(size), &written, nullptr);
+}
+
+void write_to_file(FILE* file, const char* bytes, size_t size) {
+    // Bypass the CRT buffer: write straight to the file's OS handle.
+    DWORD written = 0;
+    WriteFile(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(file))), bytes, DWORD(size), &written, nullptr);
+}
+
+}  // namespace host::platform

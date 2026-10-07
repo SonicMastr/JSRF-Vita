@@ -691,7 +691,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     rt.kernel().start_services();
     const uint64_t boot_start_ns = xplat_monotonic_ns();
     if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
-    if (o.deterministic) lockstep::start_watchdog(rt.kernel(), syms);
+    if (o.deterministic) lockstep::start_watchdog(rt.kernel(), syms, &runtime::end_process);
     // Spec M8-D4: in normal mode a stretch with no presented frame writes a minidump next to the log. The count is
     // the render loop's, read by the watchdog's thread.
     static std::atomic<uint64_t> presented_frames{0};

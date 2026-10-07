@@ -1,14 +1,11 @@
 #include "log.h"
 
-#include <windows.h>
-
-#include <io.h>
-#include <share.h>
-
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <mutex>
+
+#include "platform.h"
 
 namespace host::log {
 namespace {
@@ -40,11 +37,8 @@ std::string format_line(uint64_t ms, uint32_t tid, Level level, std::string_view
 bool init(const std::filesystem::path& file, std::string& err) {
     std::lock_guard lock(g_mutex);
     if (g_file) std::fclose(g_file);
-    // _wfsopen with _SH_DENYWR: other processes may still read the log while jsrf.exe runs (e.g. tail it),
-    // but nobody else can write it. _wfopen_s would open it with no sharing at all. The wide variant keeps
-    // non-ASCII paths working. "wb" truncates, and binary mode stops
-    // the CRT turning the newline we append into CR LF.
-    g_file = _wfsopen(file.c_str(), L"wb", _SH_DENYWR);
+    // Readable by other processes while the host runs, writable by none (platform::open_log_file).
+    g_file = platform::open_log_file(file);
     if (!g_file) {
         err = "cannot open log file " + file.string();
         return false;
@@ -64,7 +58,7 @@ void write(Level level, const char* fmt, ...) {
     va_end(ap2);
     va_end(ap);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_start);
-    const std::string line = format_line(uint64_t(ms.count()), GetCurrentThreadId(), level, msg) + "\n";
+    const std::string line = format_line(uint64_t(ms.count()), platform::current_thread_id(), level, msg) + "\n";
     std::lock_guard lock(g_mutex);
     std::fputs(line.c_str(), stderr);
     if (g_file) std::fputs(line.c_str(), g_file);
@@ -91,7 +85,7 @@ void write_crash(const char* fmt, ...) {
     char line[640];
     // Same layout as format_line(), duplicated because format_line returns a std::string.
     int len = std::snprintf(line, sizeof line, "[%llu][%u] ERROR: %s\n", static_cast<unsigned long long>(ms.count()),
-                            GetCurrentThreadId(), msg);
+                            platform::current_thread_id(), msg);
     if (len <= 0) return;
     if (len >= int(sizeof line)) len = int(sizeof line) - 1;
 
@@ -103,12 +97,8 @@ void write_crash(const char* fmt, ...) {
     std::unique_lock lock(g_mutex, std::try_to_lock);
     if (lock.owns_lock() && g_file) std::fflush(g_file);  // keep earlier buffered lines ahead of ours
 
-    DWORD written = 0;
-    WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, DWORD(len), &written, nullptr);
-    if (g_file) {
-        // Bypass the CRT buffer: write straight to the file's OS handle.
-        WriteFile(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(g_file))), line, DWORD(len), &written, nullptr);
-    }
+    platform::write_to_stderr(line, size_t(len));
+    if (g_file) platform::write_to_file(g_file, line, size_t(len));   // past the CRT buffer, to the OS file
 }
 
 void flush() {
