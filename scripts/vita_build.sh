@@ -37,9 +37,17 @@ if command -v glslangValidator > /dev/null; then
     assemble combiners.frag common.glsl alpha_test.glsl combiners.frag.glsl
     assemble present.vert present.vert.glsl
     assemble present.frag present.frag.glsl
-    glslangValidator -l "$glsl/fixed.vert" "$glsl/stages.frag" > "$glsl/log.txt"
-    glslangValidator -l "$glsl/fixed.vert" "$glsl/combiners.frag" >> "$glsl/log.txt"
-    glslangValidator -l "$glsl/present.vert" "$glsl/present.frag" >> "$glsl/log.txt"
+    # Each pair's output goes to log.txt; a failing pair prints the log and stops the build (under set -e a bare
+    # failure would end the script without saying why).
+    : > "$glsl/log.txt"
+    for pair in "fixed.vert stages.frag" "fixed.vert combiners.frag" "present.vert present.frag"; do
+        read -r vertex fragment <<< "$pair"
+        if ! glslangValidator -l "$glsl/$vertex" "$glsl/$fragment" >> "$glsl/log.txt" 2>&1; then
+            cat "$glsl/log.txt" >&2
+            echo "vita build: glslangValidator rejects $vertex with $fragment (log above, $glsl/log.txt)" >&2
+            exit 1
+        fi
+    done
     echo "vita build: the GLES2 programs are valid GLSL ES 1.00"
 else
     echo "vita build: glslangValidator not found; the GLES2 programs are not checked (apt install glslang-tools)"
