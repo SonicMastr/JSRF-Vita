@@ -32,7 +32,7 @@ constexpr uint64_t kCompareFrames = 4000;
 constexpr uint64_t kPokeFrame = 3000;
 constexpr uint32_t kPokeAddress = 0x0022E58C;
 constexpr uint32_t kPokeValue = 0x12345678;
-// game_globals starts here; the dump file game_globals.bin begins at this address (host/lockstep/regions.h).
+// game_globals starts here; the dump file game_globals.bin begins at this address (host_common/lockstep/regions.h).
 constexpr uint32_t kGameGlobalsBegin = 0x001EB760;
 
 host::lockstep::HashLog read_hash_log(const fs::path& file) {
