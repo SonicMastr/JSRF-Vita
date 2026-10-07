@@ -1,9 +1,13 @@
-// Builds other than 32-bit Windows have no guest code to run, so stacks are never switched (spec M4b-D13).
+// Builds other than 32-bit Windows run no x86 code, so stacks are never switched (spec M4b-D13). A native host's guest
+// code is translated C++ that keeps its x86 stack in guest memory: it still gets the hybrid host's stack block, so the
+// arena lays out the same (spec M14-D8), and its translated code starts on the block's guest stack.
 #include <cstdio>
 #include <cstdlib>
 
 #include "kernel_state.h"
+#include "stack_blocks.h"
 #include "stack_switch.h"
+#include "thread_context.h"
 
 namespace xkrnl::detail {
 
@@ -23,7 +27,9 @@ bool write_guest_entry_stub(uint8_t*, const void*) {
     return false;
 }
 
-void run_on_thread_stacks(ThreadContext& t, uint32_t, void (*body)(ThreadContext&)) {
+void run_on_thread_stacks(ThreadContext& t, uint32_t guest_stack_bytes, void (*body)(ThreadContext&)) {
+    allocate_thread_stack_block(t, guest_stack_bytes);
+    start_native_guest_stack(t);   // fs:[0] starts where the hybrid host's does (spec M14-D8)
     body(t);
 }
 
@@ -31,8 +37,6 @@ void run_on_thread_stacks(ThreadContext& t, uint32_t, void (*body)(ThreadContext
     std::fprintf(stderr, "xkrnl: leave_thread_stacks without stack switching\n");
     std::abort();
 }
-
-void release_thread_stacks(ThreadContext&) {}
 
 bool on_thread_stacks() {
     return false;

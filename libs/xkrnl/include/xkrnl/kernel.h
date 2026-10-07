@@ -119,6 +119,10 @@ struct Config {
     // which the host runs on the guest stack; anything else (a host function, a patched stub) runs where it is called.
     uint32_t guest_code_begin = 0;
     uint32_t guest_code_end = 0;
+    // A native host (spec M14-D8): every guest thread gets the hybrid host's stack block in every mode, not only in
+    // deterministic mode, because translated code keeps its x86 stack in guest memory. guest_stack_start() is its
+    // first ESP.
+    bool guest_stack_blocks = false;
 };
 
 // Why the guest stopped (spec M2 §3.1).
@@ -256,6 +260,14 @@ uint32_t call_routine(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 // host code on a separate host stack, both in the guest arena.
 // True when this build can switch stacks (32-bit Windows).
 bool stack_switch_supported();
+// A native host (spec M14-D8): the first ESP of the calling thread's guest stack, at the top of its stack block. A
+// host thread the kernel adopted (the timer/DPC thread, which runs guest DPCs in normal mode) gets its block on the
+// first call. 0 when the kernel gives no stack blocks (Config::guest_stack_blocks off, no run token) or the calling
+// thread is not the kernel's.
+uint32_t guest_stack_start();
+// The guest address of the calling thread's fake KPCR, which translated code reads fs: from (Cpu::fs_base, and
+// Cpu::tib_base: its first 0x1C bytes are the NT_TIB); 0 when the calling thread is not the kernel's.
+xmem::GuestAddr current_kpcr();
 // The stub the host puts between a patched guest call and its host target: `push target; jmp <the switch>`.
 constexpr size_t kGuestEntryStubBytes = 10;
 // Writes that stub at `code` (kGuestEntryStubBytes, executable). False when the build cannot switch stacks.

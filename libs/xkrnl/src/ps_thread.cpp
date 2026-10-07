@@ -8,6 +8,7 @@
 #include <cstdlib>
 
 #include "kernel_state.h"
+#include "stack_blocks.h"
 #include "xkrnl/functions.h"
 #include "xkrnl/kpcr.h"
 #include "xkrnl/status.h"
@@ -70,7 +71,7 @@ int guest_thread_main(void* arg) {
     bind_current_thread(*t);
     record_current_stack(t->owner->stack_ranges, t->unique_id);   // spec M4b-D12
     pass_start_gate(*t);
-    if (t->owner->token && stack_switch_supported()) {
+    if (uses_stack_blocks(*t->owner)) {
         // Spec M4b-D13: the stack block is allocated here, after the start gate, while this thread holds the token.
         // The first half of the exit runs on the block too (due DPCs may call guest code); the block is released in
         // the second half, after the thread has left it.

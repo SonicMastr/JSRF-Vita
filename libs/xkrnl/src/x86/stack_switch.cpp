@@ -11,6 +11,7 @@
 #include <optional>
 
 #include "kernel_state.h"
+#include "stack_blocks.h"
 #include "stack_switch.h"
 
 namespace xkrnl::detail {
@@ -421,29 +422,11 @@ bool write_guest_entry_stub(uint8_t* code, const void* target) {
 }
 
 void run_on_thread_stacks(ThreadContext& t, uint32_t guest_stack_bytes, void (*body)(ThreadContext&)) {
-    KernelState& k = *t.owner;
     ThreadStacks& s = t.stacks;
-    const size_t granule = 0x10000;
-    const size_t guest = (size_t(guest_stack_bytes) + granule - 1) / granule * granule;
-    // [guard][host stack][guard][guest stack]: the second guard makes a guest stack overflow fault instead of
-    // overwriting the host stack's top frames.
-    const size_t total = kStackGuardBytes + kHostStackBytes + kStackGuardBytes + guest;
-    const int rw = XPLAT_VM_READ | XPLAT_VM_WRITE;
-    const std::optional<uintptr_t> base = k.arena.reserve(total, granule, ArenaKind::Stack, rw);
-    const uintptr_t guest_low = base ? *base + total - guest : 0;
-    if (!base || !k.arena.commit(*base + kStackGuardBytes, kHostStackBytes, rw, ArenaKind::Stack) ||
-        !k.arena.commit(guest_low, guest, rw, ArenaKind::Stack)) {
-        std::fprintf(stderr, "xkrnl: cannot allocate a %zu-byte stack block for thread %u\n", total, t.unique_id);
-        std::abort();
-    }
-    s.block = *base;
-    s.block_size = total;
-    s.sw.host_low = uint32_t(*base + kStackGuardBytes);
-    s.sw.host_high = uint32_t(s.sw.host_low + kHostStackBytes);
-    s.sw.guest_sp = uint32_t(*base + total - kGuestStackTopGap);
+    allocate_thread_stack_block(t, guest_stack_bytes);   // the same block on every host (stack_blocks.h)
     // The block's first SEH record sits at the top of the host stack: Next = -1 and the OS's final handler, so the
-    // chain inside the block ends the way SEHOP requires.
-    auto* terminal = reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(s.sw.host_high - 16));
+    // chain inside the block ends the way SEHOP requires. (The hybrid host's base is 0: guest addresses are host ones.)
+    auto* terminal = reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(terminal_seh_record(s)));
     const EXCEPTION_REGISTRATION_RECORD* os_final = final_seh_record();
     terminal->Next = reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(-1));
     terminal->Handler = os_final ? os_final->Handler : nullptr;
@@ -465,12 +448,6 @@ void run_on_thread_stacks(ThreadContext& t, uint32_t guest_stack_bytes, void (*b
     xkrnl_call_on_stack(t.stacks.os_sp, reinterpret_cast<void(__cdecl*)(void*)>(exit), &t);
     std::fprintf(stderr, "xkrnl: a thread's exit routine returned\n");
     std::abort();
-}
-
-void release_thread_stacks(ThreadContext& t) {
-    if (!t.stacks.block) return;
-    t.owner->arena.release(t.stacks.block, ArenaKind::Stack);
-    t.stacks.block = 0;
 }
 
 bool on_thread_stacks() {
