@@ -21,11 +21,13 @@
 //   - float and double: the x87's ST0 (`st0`, with `returns_float` set), as the translation of an FSTP after the call
 //     reads it (game/recomp/cpu.h, spec M13-D5).
 // Conventions (the XDK's, spec M2 §3.3): stdcall pops its stack arguments, cdecl leaves them to the caller, and
-// fastcall takes the first two parameters of 4 bytes or fewer, in order, in ECX and EDX (MSVC's rule: a larger
-// parameter before them goes on the stack and does not use up a register), the rest on the stack, which it pops;
-// thiscall takes the first in ECX and the rest on the stack, which it pops.
-// Every adapter also pops the return address the translated CALL pushed (JSRF_RC_CALL_EXTERNAL, tools/recomp).
-// ECX and EDX are only read: a translated caller that kept a value there across the call still has it.
+// fastcall takes the first two integers, enums, pointers or references of 4 bytes or fewer, in order, in ECX and EDX,
+// the rest on the stack, which it pops (MSVC's rule, game/hybrid/call_regs.h fastcall_register_type: a float, a
+// structure such as GuestPtr, or a larger value goes on the stack and does not use up a register); thiscall takes
+// `this` in ECX and the rest on the stack, which it pops.
+// Every adapter also pops the return address the translated CALL pushed (JSRF_RC_CALL_EXTERNAL, tools/recomp). The
+// adapter only reads ECX and EDX; what the caller finds in them afterwards is the native host's choice
+// (host_native/runtime/overrides.cpp, as the hybrid host's entries leave them, spec M14-D10).
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -81,8 +83,12 @@ template <typename T>
 T from_dwords(uint32_t low, uint32_t high) {
     using U = std::remove_cv_t<T>;
     if constexpr (std::is_reference_v<T>) {
+        static_assert(!std::is_pointer_v<std::remove_cv_t<std::remove_reference_t<T>>>,
+                      "a reference to a pointer would read a 4-byte guest slot as a host pointer");
         return *xmem::host<std::remove_reference_t<T>>(low);
     } else if constexpr (std::is_pointer_v<U>) {
+        static_assert(!std::is_pointer_v<std::remove_cv_t<std::remove_pointer_t<U>>>,
+                      "a pointer to a pointer would read a 4-byte guest slot as a host pointer");
         return low == 0 ? nullptr : xmem::host<std::remove_pointer_t<U>>(low);
     } else if constexpr (IsGuestPtr<U>::value) {
         return U::at(low);
@@ -109,10 +115,24 @@ struct Slot {
     uint32_t offset = 0;
 };
 
+// Whether MSVC passes a parameter of declared type P in ECX or EDX while one is free: an integer, enum, pointer or
+// reference of a dword or less (game/hybrid/call_regs.h fastcall_register_type, its twin, which
+// tests/game_hybrid/test_orig.cpp checks against MSVC). A float or a structure goes on the stack and takes none. A
+// pointer or reference is a 4-byte guest address whatever the host's pointer size, so its own size does not count.
+template <typename P>
+constexpr bool register_type() {
+    using D = std::remove_cv_t<std::remove_reference_t<P>>;
+    if constexpr (std::is_reference_v<P> || std::is_pointer_v<D>)
+        return true;
+    else
+        return (std::is_integral_v<D> || std::is_enum_v<D>) && sizeof(D) <= 4;
+}
+
 template <CallConv C, typename... A>
 struct Layout {
     static constexpr size_t kCount = sizeof...(A);
     static constexpr std::array<uint32_t, kCount == 0 ? 1 : kCount> kDwords = {dwords_of<A>()...};
+    static constexpr std::array<bool, kCount == 0 ? 1 : kCount> kRegister = {register_type<A>()...};
 
     static constexpr std::array<Slot, kCount == 0 ? 1 : kCount> slots() {
         std::array<Slot, kCount == 0 ? 1 : kCount> s{};
@@ -121,7 +141,7 @@ struct Layout {
         int next_reg = 0;
         uint32_t offset = 0;
         for (size_t i = 0; i < kCount; ++i) {
-            if (next_reg < registers && kDwords[i] == 1) {
+            if (next_reg < registers && kRegister[i]) {
                 s[i].reg = next_reg++;
             } else {
                 s[i].offset = offset;
@@ -191,6 +211,9 @@ void store_result(GuestFrame& f, R r) {
 
 template <CallConv C, typename R, typename... A, size_t... I>
 void invoke(R (*fn)(A...), GuestFrame& f, std::index_sequence<I...>) {
+    if constexpr (C == CallConv::Thiscall) {
+        static_assert(sizeof...(A) > 0 && Layout<C, A...>::kRegister[0], "a thiscall's first parameter is `this`, in ECX");
+    }
     if constexpr (std::is_void_v<R>) {
         fn(argument<C, I, A...>(f)...);
     } else {
@@ -337,14 +360,15 @@ struct ConventionOf<R(__cdecl*)(A...)> {
 };
 #else
 // The adapter of `F` for a convention a table gives at run time (other targets have one function type for all
-// three); nullptr for CallConv::None.
+// three); nullptr for CallConv::None, and for CallConv::Thiscall, which no kernel export or XDK function has (a
+// thiscall adapter is a decompiled method's, from portable_adapter).
 template <auto F>
 NativeEntry adapter_for(CallConv conv) {
     switch (conv) {
         case CallConv::Stdcall: return adapter<F, CallConv::Stdcall>();
         case CallConv::Fastcall: return adapter<F, CallConv::Fastcall>();
         case CallConv::Cdecl: return adapter<F, CallConv::Cdecl>();
-        case CallConv::Thiscall: return adapter<F, CallConv::Thiscall>();
+        case CallConv::Thiscall:
         case CallConv::None: break;
     }
     return nullptr;

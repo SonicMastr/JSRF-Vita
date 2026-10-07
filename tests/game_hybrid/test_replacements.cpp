@@ -1,6 +1,7 @@
 // The game-function table (spec M7-D2, D3): each row's convention, return kind and argument size come from the
 // function's own C++ type.
 #include <doctest/doctest.h>
+#include <game_overrides.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -234,4 +235,27 @@ TEST_CASE("every row is at a function, and its bytes past the function's end are
         CHECK_MESSAGE(is_padding(bytes, found->second), std::string(r.name), ": the bytes past its ", found->second,
                       "-byte function are not padding");
     }
+}
+
+TEST_CASE("both hosts expand the override lists alike: each row's convention, stack and result (spec M14-D11)") {
+    // The hybrid host binds each row through MSVC's conventions (game/hybrid/bindings.h), the native host through
+    // xkrnl's adapters (host_native/runtime/game_overrides.cpp); a drift between the two would pass arguments
+    // differently on the two hosts.
+    std::map<uint32_t, const native::GameOverride*> native_rows;
+    for (const native::GameOverride& r : native::game_overrides()) native_rows[r.address] = &r;
+    size_t compared = 0;
+    for (const game::Replacement& r : game::replacements()) {
+        if (r.planted) continue;
+        INFO(r.name);
+        const auto it = native_rows.find(r.address);
+        REQUIRE(it != native_rows.end());
+        const native::GameOverride& n = *it->second;
+        CHECK(std::string(n.name) == r.name);
+        CHECK(n.shape.stack_bytes == r.stack_dwords * 4);
+        CHECK(n.shape.callee_pops == (r.convention != game::Convention::Cdecl));
+        CHECK(n.shape.result_in_eax == (r.returns == game::Returns::Eax || r.returns == game::Returns::EaxEdx));
+        CHECK(n.shape.result_in_edx == (r.returns == game::Returns::EaxEdx));
+        ++compared;
+    }
+    CHECK(compared == native::game_overrides().size());
 }

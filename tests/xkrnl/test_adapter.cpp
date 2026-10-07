@@ -344,3 +344,50 @@ TEST_CASE("a portable function's call shape says which stack bytes the callee po
     CHECK(none.callee_pops);
     CHECK_FALSE(none.result_in_eax);
 }
+
+namespace {
+float g_float_seen = 0;
+uint32_t portable_float_first(float t, uint32_t a, uint32_t b) {
+    g_float_seen = t;
+    return a * 10 + b;
+}
+uint32_t portable_pointer_after_float(float t, Vec* v, uint32_t a) {
+    v->y = t;
+    return a;
+}
+}  // namespace
+
+TEST_CASE("fastcall gives ECX and EDX to integers, pointers and references only, as MSVC does (review M14b I1)") {
+    // MSVC's rule (game/hybrid/call_regs.h, fastcall_register_type): a float or a structure goes on the stack and takes
+    // no register, so in f(float t, uint32_t a, uint32_t b) `a` is in ECX, `b` in EDX and `t` on the stack.
+    test_support::GuestBlock block;
+    float t = 2.5f;
+    uint32_t t_bits;
+    std::memcpy(&t_bits, &t, 4);
+    GuestFrame f = frame_with_stack(block, {t_bits});
+    const uint32_t esp = f.esp;
+    f.ecx = 7;
+    f.edx = 3;
+    portable_adapter<&portable_float_first, CallConv::Fastcall>()(f);
+    CHECK(g_float_seen == 2.5f);
+    CHECK(f.eax == 73);
+    CHECK(f.esp == esp + 4 + 4);   // the float's dword
+    CHECK(portable_call_shape<&portable_float_first, CallConv::Fastcall>().stack_bytes == 4);
+}
+
+TEST_CASE("fastcall gives a host pointer a register on a 64-bit host too: it arrives as a 4-byte guest address") {
+    test_support::GuestBlock block;
+    auto& v = block.object<Vec>(Vec{});
+    float t = 1.5f;
+    uint32_t t_bits;
+    std::memcpy(&t_bits, &t, 4);
+    GuestFrame f = frame_with_stack(block, {t_bits});
+    const uint32_t esp = f.esp;
+    f.ecx = test_support::GuestBlock::addr(&v);
+    f.edx = 9;
+    portable_adapter<&portable_pointer_after_float, CallConv::Fastcall>()(f);
+    CHECK(v.y == 1.5f);
+    CHECK(f.eax == 9);
+    CHECK(f.esp == esp + 4 + 4);
+    CHECK(portable_call_shape<&portable_pointer_after_float, CallConv::Fastcall>().stack_bytes == 4);
+}
