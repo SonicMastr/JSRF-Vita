@@ -66,6 +66,7 @@ constexpr GLenum CULL_FACE = 0x0B44;
 constexpr GLenum DEPTH_TEST = 0x0B71;
 constexpr GLenum STENCIL_TEST = 0x0B90;
 constexpr GLenum BLEND = 0x0BE2;
+constexpr GLenum DITHER = 0x0BD0;
 constexpr GLenum SCISSOR_TEST = 0x0C11;
 constexpr GLenum CW = 0x0900;
 constexpr GLenum CCW = 0x0901;

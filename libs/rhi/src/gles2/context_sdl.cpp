@@ -39,9 +39,10 @@ std::unique_ptr<GlContext> create_context(xplat_window* window, std::string& err
         err = std::string("SDL_GL_CreateContext (OpenGL ES 2.0): ") + SDL_GetError();
         return nullptr;
     }
-    // Swap at the display's refresh, as the SDL GPU backend waits for a free swapchain image. A driver that refuses is
-    // not an error: the host paces frames by its own vblank source (spec M3a §4.6).
-    SDL_GL_SetSwapInterval(1);
+    // Swap without waiting for the display: the host paces frames by its own vblank source (spec M3a §4.6), and a
+    // swap that blocks until the display's refresh runs the render loop out of step with it (with interval 1 the
+    // title read 40 fps instead of 59.94 in jsrf.exe --renderer gles2). A driver that refuses is not an error.
+    SDL_GL_SetSwapInterval(0);
     return std::make_unique<SdlGlContext>(sdl_window, context);
 }
 

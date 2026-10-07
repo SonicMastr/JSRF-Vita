@@ -103,6 +103,7 @@ public:
         }
         gl_.PixelStorei(gl::UNPACK_ALIGNMENT, 1);   // texture rows are tightly packed (FrameList::update_texture)
         gl_.PixelStorei(gl::PACK_ALIGNMENT, 1);
+        gl_.Disable(gl::DITHER);   // on by default in GL; D3D and the SDL GPU backend write exact bytes
         if (!programs_.create(err) || !textures_.initialize(err) || !create_back_buffer(err)) return false;
         gl_.GenBuffers(1, &arena_buffer_);
         gl_.GenBuffers(1, &present_buffer_);
