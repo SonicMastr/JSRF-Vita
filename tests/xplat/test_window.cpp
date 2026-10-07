@@ -6,8 +6,11 @@
 
 #include <cstring>
 
+#include "headless.h"
+
 TEST_CASE("xplat_window_create makes a hidden window with a native handle and a title") {
     xplat_window* window = xplat_window_create("jsrf test", 64, 48, 1);
+    if (skip_without_video(window)) return;
     REQUIRE_MESSAGE(window, xplat_last_error());
     auto* sdl = static_cast<SDL_Window*>(xplat_window_native(window));
     REQUIRE(sdl);
@@ -26,6 +29,7 @@ TEST_CASE("xplat_window_create makes a hidden window with a native handle and a 
 
 TEST_CASE("xplat_pump_events reports a close request") {
     xplat_window* window = xplat_window_create("jsrf close test", 32, 32, 1);
+    if (skip_without_video(window)) return;
     REQUIRE_MESSAGE(window, xplat_last_error());
     auto* sdl = static_cast<SDL_Window*>(xplat_window_native(window));
     // What SDL queues when the user clicks the window's close button.
@@ -44,12 +48,7 @@ TEST_CASE("xplat_window_create refuses a non-positive size and says why") {
 
 TEST_CASE("xplat_window_create_ex makes a window for an OpenGL ES 2.0 context when asked") {
     xplat_window* window = xplat_window_create_ex("jsrf gl test", 32, 32, XPLAT_WINDOW_HIDDEN | XPLAT_WINDOW_OPENGL_ES);
-#if !defined(_WIN32)
-    if (!window) {   // a headless POSIX build (SDL with no video driver): nothing to make a window on
-        MESSAGE("skipped, no video device: ", xplat_last_error());
-        return;
-    }
-#endif
+    if (skip_without_video(window)) return;
     REQUIRE_MESSAGE(window, xplat_last_error());
     auto* sdl = static_cast<SDL_Window*>(xplat_window_native(window));
     const SDL_WindowFlags flags = SDL_GetWindowFlags(sdl);

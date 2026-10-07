@@ -267,8 +267,9 @@ std::vector<ArenaRun> GuestArena::committed_runs(ArenaKind kind) const {
     std::lock_guard<std::mutex> guard(lock_);
     for (const auto& [start, block] : blocks_) {
         if (block.kind != kind) continue;
-        const auto readable = [&block](size_t i) {
-            return block.pages[i] != kReservedPage && (block.pages[i] & XPLAT_VM_READ) != 0;
+        const auto& pages = block.pages;   // a lambda cannot capture a structured binding in C++17
+        const auto readable = [&pages](size_t i) {
+            return pages[i] != kReservedPage && (pages[i] & XPLAT_VM_READ) != 0;
         };
         for (size_t i = 0; i < block.pages.size();) {
             if (!readable(i)) {
