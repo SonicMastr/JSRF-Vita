@@ -28,6 +28,7 @@ public:
         height = kHeight;
     }
     const char* name() const override { return "vitagl"; }
+    DriverTraits traits() const override { return kVitaGlDriver; }
 };
 
 }  // namespace
@@ -39,7 +40,10 @@ std::unique_ptr<GlContext> create_context(xplat_window*, std::string& err) {
         err = "vglInitExtended failed";
         return nullptr;
     }
-    vglWaitVblankStart(GL_TRUE);   // swap at the display's refresh, as on the desktop
+    // Swap at the display's refresh. The desktop swaps without waiting (context_sdl.cpp), because there a waiting swap
+    // ran against the host's own 59.94 Hz pacing and gave 40 fps at the title; how the Vita paces is still to be
+    // decided (docs/superpowers/notes/2026-10-07-gles2-vita-notes.md, open problems).
+    vglWaitVblankStart(GL_TRUE);
     return std::make_unique<VitaGlContext>();
 }
 

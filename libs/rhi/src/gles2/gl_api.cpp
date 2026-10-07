@@ -47,7 +47,7 @@ bool load_functions(Functions& gl, ProcLookup lookup, void* user, std::string& e
     RHI_GL_LOAD(BlendEquation);
     RHI_GL_LOAD(CullFace);
     RHI_GL_LOAD(FrontFace);
-    RHI_GL_LOAD(PixelStorei);
+    RHI_GL_LOAD(GetIntegerv);
     RHI_GL_LOAD(GenTextures);
     RHI_GL_LOAD(DeleteTextures);
     RHI_GL_LOAD(BindTexture);

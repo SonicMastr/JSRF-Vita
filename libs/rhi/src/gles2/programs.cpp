@@ -70,49 +70,58 @@ gl::GLuint link(const gl::Functions& gl, const char* name, gl::GLuint vertex, gl
     return program;
 }
 
-void find_uniforms(const gl::Functions& gl, FixedProgram& p) {
-    const auto at = [&](const char* name) { return gl.GetUniformLocation(p.id, name); };
-    p.world_view_proj = at("world_view_proj");
-    p.world_view = at("world_view");
-    p.tex_matrix[0] = at("tex_matrix0");
-    p.tex_matrix[1] = at("tex_matrix1");
-    p.light_direction = at("light_direction");
-    p.light_diffuse = at("light_diffuse");
-    p.light_ambient = at("light_ambient");
-    p.material_diffuse = at("material_diffuse");
-    p.material_emissive = at("material_emissive");
-    p.ambient = at("ambient");
-    p.vertex_key0 = at("vertex_key0");
-    p.vertex_key1 = at("vertex_key1");
-    p.stage_texture[0] = at("stage_texture0");
-    p.stage_texture[1] = at("stage_texture1");
-    p.stage_texture[2] = at("stage_texture2");
-    p.stage_texture[3] = at("stage_texture3");
-    p.lod_bias = at("lod_bias");
-    p.alpha_test = at("alpha_test");
-    p.stage_color[0] = at("stage_color0");
-    p.stage_color[1] = at("stage_color1");
-    p.stage_alpha[0] = at("stage_alpha0");
-    p.stage_alpha[1] = at("stage_alpha1");
-    // An array's location is its first element's; GLES2 accepts the name with or without "[0]".
-    p.rgb_inputs = at("rgb_inputs[0]");
-    p.alpha_inputs = at("alpha_inputs[0]");
-    p.rgb_outputs = at("rgb_outputs[0]");
-    p.alpha_outputs = at("alpha_outputs[0]");
-    p.stage_c0 = at("stage_c0[0]");
-    p.stage_c1 = at("stage_c1[0]");
-    p.final_c0 = at("final_c0");
-    p.final_c1 = at("final_c1");
-    p.fog_color = at("fog_color");
-    p.bump = at("bump[0]");
-    p.final_abcd = at("final_abcd");
-    p.final_efg = at("final_efg");
-    p.combiner_settings = at("combiner_settings");
-    p.combiner_extras = at("combiner_extras");
-    p.texture_modes = at("texture_modes");
+void find_uniforms(const gl::Functions& gl, FixedProgram& p, ProgramKind kind) {
+    for (const UniformSlot& slot : uniform_slots(p, kind)) *slot.location = gl.GetUniformLocation(p.id, slot.name);
 }
 
 }  // namespace
+
+std::vector<UniformSlot> uniform_slots(FixedProgram& p, ProgramKind kind) {
+    // The vertex program's (shaders/fixed.vert.glsl), then what both pixel programs read.
+    std::vector<UniformSlot> slots = {
+        {"world_view_proj", &p.world_view_proj},     {"world_view", &p.world_view},
+        {"tex_matrix0", &p.tex_matrix[0]},           {"tex_matrix1", &p.tex_matrix[1]},
+        {"light_direction", &p.light_direction},     {"light_diffuse", &p.light_diffuse},
+        {"light_ambient", &p.light_ambient},         {"material_diffuse", &p.material_diffuse},
+        {"material_emissive", &p.material_emissive}, {"ambient", &p.ambient},
+        {"vertex_key0", &p.vertex_key0},             {"vertex_key1", &p.vertex_key1},
+        {"stage_texture0", &p.stage_texture[0]},     {"stage_texture1", &p.stage_texture[1]},
+        {"lod_bias", &p.lod_bias},                   {"alpha_test", &p.alpha_test},
+    };
+    if (kind == ProgramKind::Stages) {
+        // shaders/stages.frag.glsl: two stages.
+        slots.insert(slots.end(), {{"stage_color0", &p.stage_color[0]},
+                                   {"stage_alpha0", &p.stage_alpha[0]},
+                                   {"stage_color1", &p.stage_color[1]},
+                                   {"stage_alpha1", &p.stage_alpha[1]}});
+        return slots;
+    }
+    // shaders/combiners.frag.glsl: four stage textures and the combiner uniforms.
+    slots.insert(slots.end(), {{"stage_texture2", &p.stage_texture[2]},
+                               {"stage_texture3", &p.stage_texture[3]},
+                               {"rgb_inputs", &p.rgb_inputs},
+                               {"alpha_inputs", &p.alpha_inputs},
+                               {"rgb_outputs", &p.rgb_outputs},
+                               {"alpha_outputs", &p.alpha_outputs},
+                               {"stage_c0", &p.stage_c0},
+                               {"stage_c1", &p.stage_c1},
+                               {"final_c0", &p.final_c0},
+                               {"final_c1", &p.final_c1},
+                               {"fog_color", &p.fog_color},
+                               {"bump", &p.bump},
+                               {"final_abcd", &p.final_abcd},
+                               {"final_efg", &p.final_efg},
+                               {"combiner_settings", &p.combiner_settings},
+                               {"combiner_extras", &p.combiner_extras},
+                               {"texture_modes", &p.texture_modes}});
+    return slots;
+}
+
+std::string missing_uniform(FixedProgram& program, ProgramKind kind) {
+    for (const UniformSlot& slot : uniform_slots(program, kind))
+        if (*slot.location == -1) return slot.name;
+    return "";
+}
 
 Programs::~Programs() {
     if (stages_.id) gl_.DeleteProgram(stages_.id);
@@ -122,8 +131,11 @@ Programs::~Programs() {
 
 bool Programs::create(std::string& err) {
     using namespace generated;
-    if (!link_fixed("the stage pixel program (stages.frag.glsl)", kStagesFrag, stages_, err)) return false;
-    if (!link_fixed("the combiner pixel program (combiners.frag.glsl)", kCombinersFrag, combiners_, err)) return false;
+    if (!link_fixed("the stage pixel program (stages.frag.glsl)", kStagesFrag, ProgramKind::Stages, stages_, err))
+        return false;
+    if (!link_fixed("the combiner pixel program (combiners.frag.glsl)", kCombinersFrag, ProgramKind::Combiners,
+                    combiners_, err))
+        return false;
 
     const gl::GLuint vertex = compile(gl_, gl::VERTEX_SHADER, "present.vert.glsl", {kVersion, kPresentVert}, err);
     if (!vertex) return false;
@@ -136,13 +148,17 @@ bool Programs::create(std::string& err) {
     present_.id = link(gl_, "the present program", vertex, fragment, corner, 1, err);
     if (!present_.id) return false;
     present_.back_buffer = gl_.GetUniformLocation(present_.id, "back_buffer");
+    if (present_.back_buffer == -1) {
+        err = "uniform back_buffer of the present program is not found (location -1)";
+        return false;
+    }
     return true;
 }
 
 // Each fixed program compiles its own copy of the vertex program rather than sharing one shader object: vitaGL
 // translates a shader for the program it is linked into (its default VGL_MODE_POSTPONED, vitaGL.h), so a shared object
 // is not something to rely on there.
-bool Programs::link_fixed(const char* fragment_name, const char* fragment_source, FixedProgram& out,
+bool Programs::link_fixed(const char* fragment_name, const char* fragment_source, ProgramKind kind, FixedProgram& out,
                           std::string& err) {
     using namespace generated;
     const gl::GLuint vertex =
@@ -156,11 +172,17 @@ bool Programs::link_fixed(const char* fragment_name, const char* fragment_source
     }
     out.id = link(gl_, fragment_name, vertex, fragment, kAttributeNames, kAttributeCount, err);
     if (!out.id) return false;
-    find_uniforms(gl_, out);
+    find_uniforms(gl_, out, kind);
+    // A uniform the driver cannot find would be set nowhere, silently (glUniform* ignores -1): fail here, naming it.
+    const std::string missing = missing_uniform(out, kind);
+    if (!missing.empty()) {
+        err = "uniform " + missing + " of " + fragment_name + " is not found (location -1)";
+        return false;
+    }
     // Stage n's sampler reads texture unit n, for good: set once here.
     gl_.UseProgram(out.id);
     for (int stage = 0; stage < 4; ++stage) {
-        if (out.stage_texture[stage] >= 0) gl_.Uniform1i(out.stage_texture[stage], stage);
+        if (out.stage_texture[stage] != -1) gl_.Uniform1i(out.stage_texture[stage], stage);
     }
     gl_.UseProgram(0);
     return true;

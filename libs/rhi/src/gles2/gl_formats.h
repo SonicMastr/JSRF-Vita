@@ -11,7 +11,8 @@ gl::GLenum gl_compare(CompareFunc func);
 // GL's blend factors mean for the alpha channel what D3D's do (a colour factor there reads that colour's alpha), so,
 // unlike Direct3D 12 (sdlgpu/gpu_formats.h), no alpha variant is needed.
 gl::GLenum gl_blend_factor(BlendFactor factor);
-// Min and Max are EXT_blend_minmax's, which vitaGL implements and desktop drivers expose.
+// Min and Max are EXT_blend_minmax's values. Desktop drivers list the extension; vitaGL implements the two equations
+// without listing it (gl_driver.h).
 gl::GLenum gl_blend_op(BlendOp op);
 gl::GLenum gl_stencil_op(StencilOp op);
 gl::GLenum gl_primitive(Prim prim);

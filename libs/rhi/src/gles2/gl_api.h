@@ -4,7 +4,7 @@
 // No system GL header is included: desktop GL headers and vitaGL.h each declare the same names their own way, and an
 // ES 2.0 context's functions must be fetched from the context anyway (SDL_GL_GetProcAddress on a desktop,
 // vglGetProcAddress on the Vita; gl_context.h). The constants are the values of the Khronos OpenGL ES 2.0 headers
-// (GLES2/gl2.h, and GLES2/gl2ext.h for the three extension values marked below).
+// (GLES2/gl2.h, and GLES2/gl2ext.h for the extension values marked below).
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -108,8 +108,7 @@ constexpr GLenum UNSIGNED_BYTE = 0x1401;
 constexpr GLenum UNSIGNED_SHORT = 0x1403;
 constexpr GLenum FLOAT = 0x1406;
 constexpr GLenum RGBA = 0x1908;
-constexpr GLenum UNPACK_ALIGNMENT = 0x0CF5;
-constexpr GLenum PACK_ALIGNMENT = 0x0D05;
+constexpr GLenum MAX_FRAGMENT_UNIFORM_VECTORS = 0x8DFD;
 constexpr GLenum FRAGMENT_SHADER = 0x8B30;
 constexpr GLenum VERTEX_SHADER = 0x8B31;
 constexpr GLenum COMPILE_STATUS = 0x8B81;
@@ -148,7 +147,7 @@ struct Functions {
     void(RHI_GL_APIENTRY* BlendEquation)(GLenum mode);
     void(RHI_GL_APIENTRY* CullFace)(GLenum mode);
     void(RHI_GL_APIENTRY* FrontFace)(GLenum mode);
-    void(RHI_GL_APIENTRY* PixelStorei)(GLenum pname, GLint param);
+    void(RHI_GL_APIENTRY* GetIntegerv)(GLenum name, GLint* data);
     void(RHI_GL_APIENTRY* GenTextures)(GLsizei n, GLuint* textures);
     void(RHI_GL_APIENTRY* DeleteTextures)(GLsizei n, const GLuint* textures);
     void(RHI_GL_APIENTRY* BindTexture)(GLenum target, GLuint texture);

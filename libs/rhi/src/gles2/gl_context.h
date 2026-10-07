@@ -6,6 +6,8 @@
 #include <memory>
 #include <string>
 
+#include "gles2/gl_driver.h"
+
 struct xplat_window;
 
 namespace rhi::gles2 {
@@ -21,6 +23,8 @@ public:
     virtual void drawable_size(int& width, int& height) = 0;
     // For the log and Backend::name(): "opengles2" on a desktop, "vitagl" on the Vita.
     virtual const char* name() const = 0;
+    // What the backend must know about the driver behind the context (gl_driver.h).
+    virtual DriverTraits traits() const = 0;
 };
 
 // Makes the platform's context and makes it current on the calling thread. nullptr with `err` set on failure.

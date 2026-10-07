@@ -20,6 +20,7 @@ public:
     void swap() override { SDL_GL_SwapWindow(window_); }
     void drawable_size(int& width, int& height) override { SDL_GetWindowSizeInPixels(window_, &width, &height); }
     const char* name() const override { return "opengles2"; }
+    DriverTraits traits() const override { return kDesktopDriver; }
 
 private:
     SDL_Window* window_;

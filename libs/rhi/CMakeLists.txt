@@ -14,6 +14,7 @@ add_library(rhi STATIC
   src/pass_clear.cpp
   src/program_uniforms.cpp
   src/gles2/gl_api.cpp
+  src/gles2/gl_driver.cpp
   src/gles2/gl_formats.cpp
   src/gles2/program_inputs.cpp
   src/gles2/programs.cpp

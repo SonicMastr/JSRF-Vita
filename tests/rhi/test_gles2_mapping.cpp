@@ -16,7 +16,7 @@ TEST_CASE("rhi states map to the GL ES 2.0 enums the game's states need") {
     CHECK(gl_blend_factor(rhi::BlendFactor::OneMinusSrcAlpha) == gl::ONE_MINUS_SRC_ALPHA);
     CHECK(gl_blend_factor(rhi::BlendFactor::SrcAlphaSaturate) == gl::SRC_ALPHA_SATURATE);
     CHECK(gl_blend_op(rhi::BlendOp::ReverseSubtract) == gl::FUNC_REVERSE_SUBTRACT);
-    CHECK(gl_blend_op(rhi::BlendOp::Max) == gl::MAX_EXT);   // EXT_blend_minmax: vitaGL and desktop drivers have it
+    CHECK(gl_blend_op(rhi::BlendOp::Max) == gl::MAX_EXT);   // EXT_blend_minmax's; vitaGL takes it unlisted
     CHECK(gl_stencil_op(rhi::StencilOp::DecrementClamp) == gl::DECR);
     CHECK(gl_stencil_op(rhi::StencilOp::IncrementWrap) == gl::INCR_WRAP);
     CHECK(gl_primitive(rhi::Prim::TriangleStrip) == gl::TRIANGLE_STRIP);

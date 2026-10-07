@@ -25,6 +25,7 @@
 #include "arena_runs.h"
 #include "gles2/gl_api.h"
 #include "gles2/gl_context.h"
+#include "gles2/gl_driver.h"
 #include "gles2/gl_formats.h"
 #include "gles2/program_inputs.h"
 #include "gles2/programs.h"
@@ -74,7 +75,11 @@ struct BackBuffer {
 class Gles2Backend : public Backend {
 public:
     Gles2Backend(std::unique_ptr<GlContext> context, const GpuOptions& options)
-        : context_(std::move(context)), textures_(gl_), programs_(gl_), pending_probes_(options.probe_frames),
+        : context_(std::move(context)),
+          traits_(context_->traits()),
+          textures_(gl_, traits_.keeps_depth_across_attach),
+          programs_(gl_),
+          pending_probes_(options.probe_frames),
           probe_dir_(options.probe_dir), log_(options.log) {
         std::sort(pending_probes_.begin(), pending_probes_.end());
     }
@@ -92,18 +97,20 @@ public:
             return static_cast<GlContext*>(user)->proc_address(name);
         };
         if (!gl::load_functions(gl_, lookup, context_.get(), err)) return false;
+        drain_errors();   // whatever the context's creation left
         const char* extensions = reinterpret_cast<const char*>(gl_.GetString(gl::EXTENSIONS));
-        // What the backend needs beyond OpenGL ES 2.0 itself (vitaGL has all three; gl_api.h lists the values).
-        for (const char* required : {"GL_EXT_texture_compression_s3tc", "GL_OES_packed_depth_stencil",
-                                     "GL_EXT_blend_minmax"}) {
-            if (!gl::has_extension(extensions, required)) {
-                err = std::string("the OpenGL ES 2.0 driver lacks ") + required;
-                return false;
-            }
-        }
-        gl_.PixelStorei(gl::UNPACK_ALIGNMENT, 1);   // texture rows are tightly packed (FrameList::update_texture)
-        gl_.PixelStorei(gl::PACK_ALIGNMENT, 1);
-        gl_.Disable(gl::DITHER);   // on by default in GL; D3D and the SDL GPU backend write exact bytes
+        gl::GLint max_fragment_vectors = 0;
+        gl_.GetIntegerv(gl::MAX_FRAGMENT_UNIFORM_VECTORS, &max_fragment_vectors);
+        drain_errors();
+        err = check_driver(traits_, extensions, max_fragment_vectors);
+        if (!err.empty()) return false;
+        // The pixel-store alignments stay at their default of 4 bytes, which every transfer here meets: an RGBA8 row
+        // is 4 bytes a texel, compressed uploads ignore the unpack alignment, and the probe reads 640-texel RGBA rows.
+        // (vitaGL's glPixelStorei, textures.o, accepts only GL_UNPACK_ROW_LENGTH and fails the alignments.)
+        // Dithering is on by default in GL; D3D and the SDL GPU backend write exact bytes. vitaGL never dithers and
+        // refuses the cap (gl_driver.h).
+        if (traits_.accepts_dither) gl_.Disable(gl::DITHER);
+        drain_errors();
         if (!programs_.create(err) || !textures_.initialize(err) || !create_back_buffer(err)) return false;
         gl_.GenBuffers(1, &arena_buffer_);
         gl_.GenBuffers(1, &present_buffer_);
@@ -132,6 +139,16 @@ public:
     }
 
 private:
+    // Clears GL's error flags. Called after the calls a driver may refuse without harm, so that such a refusal is not
+    // reported by the next step's check (vitaGL's glGetError returns its one stored error and clears it, so a stale
+    // error would fail whatever checks next). A desktop driver keeps one flag per kind of error, hence the loop; it is
+    // bounded because a lost context may report an error on every call.
+    void drain_errors() {
+        for (int i = 0; i < 16; ++i) {
+            if (gl_.GetError() == 0) return;
+        }
+    }
+
     bool check_error(const std::string& when, std::string& err) {
         const gl::GLenum error = gl_.GetError();
         if (error == 0) return true;
@@ -407,6 +424,7 @@ private:
     }
 
     std::unique_ptr<GlContext> context_;   // first: the GL objects below are deleted while it is still current
+    DriverTraits traits_;
     gl::Functions gl_{};
     TextureStore textures_;
     Programs programs_;

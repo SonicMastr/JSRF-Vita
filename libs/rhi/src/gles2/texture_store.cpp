@@ -166,6 +166,9 @@ bool TextureStore::bind_target(const Target& target, bool*& color_written, bool*
         gl_.FramebufferRenderbuffer(gl::FRAMEBUFFER, gl::DEPTH_ATTACHMENT, gl::RENDERBUFFER, depth);
         gl_.FramebufferRenderbuffer(gl::FRAMEBUFFER, gl::STENCIL_ATTACHMENT, gl::RENDERBUFFER, depth);
         color.attached_depth = depth;
+        // vitaGL's glFramebufferRenderbuffer (framebuffers.o) purges the framebuffer's depth and stencil on every
+        // attach (gl_driver.h): what the depth buffer held is gone, so the pass must clear it as if it were new.
+        if (!keeps_depth_across_attach_) *depth_written = false;
     }
     const gl::GLenum status = gl_.CheckFramebufferStatus(gl::FRAMEBUFFER);
     if (status != gl::FRAMEBUFFER_COMPLETE) {
@@ -174,12 +177,6 @@ bool TextureStore::bind_target(const Target& target, bool*& color_written, bool*
         return false;
     }
     return true;
-}
-
-void TextureStore::target_size(TextureId id, uint32_t& width, uint32_t& height) const {
-    const TextureDesc& d = textures_.at(id).desc;
-    width = d.width;
-    height = d.height;
 }
 
 }  // namespace rhi::gles2

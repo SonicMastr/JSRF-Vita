@@ -5,7 +5,7 @@
 //
 // GLSL ES 1.00 has no unsigned integers and no bit operations, so the backend unpacks each D3DPIXELSHADERDEF word into
 // its bytes or fields on the CPU (gles2/program_inputs.cpp), and the program takes the remaining bit fields apart with
-// floor() and powers of two, which is exact for the small integers involved. Uniform arrays are indexed only by the
+// floor() and literal powers of two (field() below), exact for the bytes involved. Uniform arrays are indexed only by the
 // stage loop's counter, which GLSL ES 1.00 requires of a pixel program (its Appendix A, constant-index-expressions).
 //
 // One deviation from the HLSL: a BUMPENVMAP stage samples with the derivatives of its offset coordinates, not of its
@@ -43,15 +43,19 @@ uniform vec4 texture_modes;         // per stage, the PS_TEXTUREMODES value
 #define MODE_PASSTHRU 4.0
 #define MODE_BUMPENVMAP 6.0
 
-// Bits [low, low + count) of `value`, a non-negative integer held exactly in a float. Dividing by a power of two and
-// flooring is exact for integers below 2^24.
-float bits(float value, float low, float count) {
-    float shifted = floor(value / exp2(low));
-    return shifted - floor(shifted / exp2(count)) * exp2(count);
+// The bit field of `value` that starts at bit `low` and is `size` values wide, both given as powers of two: bits 5-7
+// are field(value, 32.0, 8.0). `value` is an integer from 0 to 255 held exactly in a float (a byte, or a flags field
+// of one). The quotients are biased by half a step before the floor, so the field stays exact even where the GPU's
+// division is not (the SGX may divide through a reciprocal): (v + 0.5) / p lies at least 0.5 / 256 away from the
+// next integer for p <= 256, far more than such an error. Literal powers of two avoid exp2(), which need not be exact.
+float field(float value, float low, float size) {
+    float shifted = floor((value + 0.5) / low);
+    return shifted - floor((shifted + 0.5) / size) * size;
 }
 
-bool bit_set(float value, float index) {
-    return bits(value, index, 1.0) != 0.0;
+// Whether the bit worth `bit` (a power of two: bit 4 is 16.0) is set in `value`.
+bool bit_set(float value, float bit) {
+    return field(value, bit, 2.0) != 0.0;
 }
 
 // HLSL's round() for the values here, which are never negative: GLSL ES 1.00 has no round().
@@ -121,23 +125,23 @@ vec3 map_output(vec3 x, float mapping) {
 // An input byte in the RGB half: register in bits 0-3, its alpha in all three channels when bit 4 is set, the mapping
 // in bits 5-7.
 vec3 rgb_input(Registers r, float input_byte, vec4 constant0, vec4 constant1) {
-    vec4 value = read_register(r, bits(input_byte, 0.0, 4.0), constant0, constant1);
-    vec3 picked = bit_set(input_byte, 4.0) ? value.aaa : value.rgb;
-    return map_input(picked, bits(input_byte, 5.0, 3.0));
+    vec4 value = read_register(r, field(input_byte, 1.0, 16.0), constant0, constant1);
+    vec3 picked = bit_set(input_byte, 16.0) ? value.aaa : value.rgb;
+    return map_input(picked, field(input_byte, 32.0, 8.0));
 }
 
 // An input byte in the alpha half: the register's alpha, or its blue when bit 4 is clear.
 float alpha_input(Registers r, float input_byte, vec4 constant0, vec4 constant1) {
-    vec4 value = read_register(r, bits(input_byte, 0.0, 4.0), constant0, constant1);
-    float picked = bit_set(input_byte, 4.0) ? value.a : value.b;
-    return map_input(vec3(picked), bits(input_byte, 5.0, 3.0)).x;
+    vec4 value = read_register(r, field(input_byte, 1.0, 16.0), constant0, constant1);
+    float picked = bit_set(input_byte, 16.0) ? value.a : value.b;
+    return map_input(vec3(picked), field(input_byte, 32.0, 8.0)).x;
 }
 
 // R0.a's mux selector: its top bit, or its bit 0 as an 8-bit value, rounded to the nearest byte (xemu truncates; spec
 // M5 section 2.2).
 bool mux_selects_cd(Registers r) {
     float byte_value = round_nearest(clamp(r.r0.a, 0.0, 1.0) * 255.0);
-    return combiner_settings.y != 0.0 ? r.r0.a >= 0.5 : bit_set(byte_value, 0.0);
+    return combiner_settings.y != 0.0 ? r.r0.a >= 0.5 : bit_set(byte_value, 1.0);
 }
 
 // A stage output's RGB. With blue-to-alpha, the blue also goes to the register's alpha. Destinations other than V0, V1,
@@ -178,10 +182,10 @@ void combiner_stage(inout Registers r, vec4 rgb_in, vec4 rgb_out, vec4 alpha_in,
     vec3 c = rgb_input(r, rgb_in.z, constant0, constant1);
     vec3 d = rgb_input(r, rgb_in.w, constant0, constant1);
     float flags = rgb_out.w;
-    vec3 ab = bit_set(flags, 1.0) ? vec3(dot(a, b)) : a * b;
-    vec3 cd = bit_set(flags, 0.0) ? vec3(dot(c, d)) : c * d;
-    vec3 sum = bit_set(flags, 2.0) ? (cd_selected ? cd : ab) : ab + cd;
-    float mapping = bits(flags, 3.0, 3.0);
+    vec3 ab = bit_set(flags, 2.0) ? vec3(dot(a, b)) : a * b;
+    vec3 cd = bit_set(flags, 1.0) ? vec3(dot(c, d)) : c * d;
+    vec3 sum = bit_set(flags, 4.0) ? (cd_selected ? cd : ab) : ab + cd;
+    float mapping = field(flags, 8.0, 8.0);
     vec3 ab_out = map_output(ab, mapping);
     vec3 cd_out = map_output(cd, mapping);
     vec3 sum_out = map_output(sum, mapping);
@@ -193,14 +197,14 @@ void combiner_stage(inout Registers r, vec4 rgb_in, vec4 rgb_out, vec4 alpha_in,
     float alpha_flags = alpha_out.w;
     float alpha_ab = alpha_a * alpha_b;
     float alpha_cd = alpha_c * alpha_d;
-    float alpha_sum = bit_set(alpha_flags, 2.0) ? (cd_selected ? alpha_cd : alpha_ab) : alpha_ab + alpha_cd;
-    float alpha_mapping = bits(alpha_flags, 3.0, 3.0);
+    float alpha_sum = bit_set(alpha_flags, 4.0) ? (cd_selected ? alpha_cd : alpha_ab) : alpha_ab + alpha_cd;
+    float alpha_mapping = field(alpha_flags, 8.0, 8.0);
     float alpha_ab_out = map_output(vec3(alpha_ab), alpha_mapping).x;
     float alpha_cd_out = map_output(vec3(alpha_cd), alpha_mapping).x;
     float alpha_sum_out = map_output(vec3(alpha_sum), alpha_mapping).x;
 
-    write_rgb(r, rgb_out.y, ab_out, bit_set(flags, 7.0));
-    write_rgb(r, rgb_out.x, cd_out, bit_set(flags, 6.0));
+    write_rgb(r, rgb_out.y, ab_out, bit_set(flags, 128.0));
+    write_rgb(r, rgb_out.x, cd_out, bit_set(flags, 64.0));
     write_rgb(r, rgb_out.z, sum_out, false);
     write_alpha(r, alpha_out.y, alpha_ab_out);
     write_alpha(r, alpha_out.x, alpha_cd_out);
@@ -214,10 +218,10 @@ vec4 final_combiner(Registers r) {
     vec3 e = rgb_input(r, final_efg.x, final_c0, final_c1);
     vec3 f = rgb_input(r, final_efg.y, final_c0, final_c1);
     r.ef = e * f;
-    vec3 v1 = bit_set(flags, 6.0) ? 1.0 - r.v1.rgb : r.v1.rgb;
-    vec3 r0 = bit_set(flags, 5.0) ? 1.0 - r.r0.rgb : r.r0.rgb;
+    vec3 v1 = bit_set(flags, 64.0) ? 1.0 - r.v1.rgb : r.v1.rgb;
+    vec3 r0 = bit_set(flags, 32.0) ? 1.0 - r.r0.rgb : r.r0.rgb;
     r.v1r0 = v1 + r0;
-    if (bit_set(flags, 7.0)) r.v1r0 = clamp(r.v1r0, 0.0, 1.0);
+    if (bit_set(flags, 128.0)) r.v1r0 = clamp(r.v1r0, 0.0, 1.0);
     vec3 a = rgb_input(r, final_abcd.x, final_c0, final_c1);
     vec3 b = rgb_input(r, final_abcd.y, final_c0, final_c1);
     vec3 c = rgb_input(r, final_abcd.z, final_c0, final_c1);

@@ -21,7 +21,9 @@ namespace rhi::gles2 {
 
 class TextureStore {
 public:
-    explicit TextureStore(const gl::Functions& gl) : gl_(gl) {}
+    // `keeps_depth_across_attach`: DriverTraits' (gl_driver.h); false on vitaGL.
+    TextureStore(const gl::Functions& gl, bool keeps_depth_across_attach)
+        : gl_(gl), keeps_depth_across_attach_(keeps_depth_across_attach) {}
     ~TextureStore();
     TextureStore(const TextureStore&) = delete;
     TextureStore& operator=(const TextureStore&) = delete;
@@ -35,11 +37,10 @@ public:
 
     // Binds the framebuffer of a pass on a target texture (spec M8-D3), and says through the flags whether each
     // attachment has been written before (pass_clear.h). A target without a depth texture draws with a scratch depth
-    // renderbuffer of its size, so every pass has a depth buffer. False with `err` set when GL calls the framebuffer
-    // incomplete.
+    // renderbuffer of its size, so every pass has a depth buffer. On a driver that loses a depth buffer's contents when
+    // a framebuffer attaches it (vitaGL), a depth buffer the target's framebuffer attaches anew counts as unwritten, so
+    // the pass clears it. False with `err` set when GL calls the framebuffer incomplete.
     bool bind_target(const Target& target, bool*& color_written, bool*& depth_written, std::string& err);
-    // The size of target texture `id`.
-    void target_size(TextureId id, uint32_t& width, uint32_t& height) const;
 
     // Creates the white texture. False with `err` set on failure.
     bool initialize(std::string& err);
@@ -64,6 +65,7 @@ private:
     void apply_sampler(Entry& entry, const Sampler& sampler);
 
     const gl::Functions& gl_;
+    bool keeps_depth_across_attach_;
     std::unordered_map<TextureId, Entry> textures_;
     std::vector<Scratch> scratch_depths_;   // one per target size that drew without a depth target
     gl::GLuint white_ = 0;
