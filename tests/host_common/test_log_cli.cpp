@@ -427,7 +427,7 @@ TEST_CASE("parse_cli reads --stack-scrub, which needs --deterministic (spec M11-
     CHECK(err == "--stack-scrub needs --deterministic");
 }
 
-TEST_CASE("parse_cli reads --renderer: sdlgpu (the default) or gles2 (spec M13 §3)") {
+TEST_CASE("parse_cli reads --renderer: sdlgpu (the default), gles2 (spec M13 §3) or null (spec M14 Task 13)") {
     const std::filesystem::path exe = "C:/jsrf/bin";
     std::string err;
     const auto parse = [&](std::vector<std::string> args) {
@@ -438,10 +438,11 @@ TEST_CASE("parse_cli reads --renderer: sdlgpu (the default) or gles2 (spec M13 �
     CHECK(parse({"jsrf", "--xbe", "d.xbe"})->renderer == host::Renderer::SdlGpu);
     CHECK(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "sdlgpu"})->renderer == host::Renderer::SdlGpu);
     CHECK(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2"})->renderer == host::Renderer::Gles2);
+    CHECK(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "null"})->renderer == host::Renderer::Null);
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "vulkan"}));
-    CHECK(err == "--renderer needs sdlgpu or gles2");
+    CHECK(err == "--renderer needs sdlgpu, gles2 or null");
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer"}));
-    CHECK(err == "--renderer needs sdlgpu or gles2");
+    CHECK(err == "--renderer needs sdlgpu, gles2 or null");
 }
 
 TEST_CASE("parse_cli reads --recompiled, which needs --deterministic (spec M13-D11)") {

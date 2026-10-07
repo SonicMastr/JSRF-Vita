@@ -60,7 +60,7 @@ const char* const kUsage =
     "            [--deterministic [--unpaced]] [--hash-log <file>] [--hash-compare <file>]\n"
     "            [--poke <addr>=<dword>@<frame> | *<pointer>+<offset>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
     "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
-    "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2]\n"
+    "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2|null]\n"
     "       jsrf --check-layout\n";
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
@@ -144,8 +144,10 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
                 o.renderer = Renderer::SdlGpu;
             } else if (value == "gles2") {
                 o.renderer = Renderer::Gles2;
+            } else if (value == "null") {
+                o.renderer = Renderer::Null;
             } else {
-                err = "--renderer needs sdlgpu or gles2";
+                err = "--renderer needs sdlgpu, gles2 or null";
                 return std::nullopt;
             }
             continue;

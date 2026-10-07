@@ -616,21 +616,31 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     // without a usable GPU is refused at startup (spec M3a §4.5, plan ruling P4). `window` and `backend` stay alive
     // until the process ends: boot() never returns from here, every way out below is a [[noreturn]] end_process*.
     // The GLES2 renderer (--renderer gles2, spec M13 §3) needs a window made for an OpenGL ES 2.0 context.
+    // --renderer null makes no window: the null backend takes each frame and draws nothing (headless runs).
     const bool gles2 = o.renderer == Renderer::Gles2;
+    const bool null_renderer = o.renderer == Renderer::Null;
     uint32_t window_flags = o.hidden_window ? uint32_t(XPLAT_WINDOW_HIDDEN) : 0u;
     if (gles2) window_flags |= XPLAT_WINDOW_OPENGL_ES;
-    xplat_window* window = xplat_window_create_ex("JSRF", 640, 480, window_flags);
-    if (!window) return fail(std::string("window: ") + xplat_last_error());
+    xplat_window* window = null_renderer ? nullptr : xplat_window_create_ex("JSRF", 640, 480, window_flags);
+    if (!window && !null_renderer) return fail(std::string("window: ") + xplat_last_error());
     // The frame probe (spec M3b §4.7): the backend reports its lines through the host log, in order with the rest.
     rhi::GpuOptions gpu_options;
     gpu_options.probe_frames = o.probe_frames;
     gpu_options.probe_dir = o.probe_dir;
     rt.frames().keep(o.probe_frames);   // a probed frame is never dropped, so it is the frame asked for (spec M5-D8)
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
-    std::unique_ptr<rhi::Backend> backend = gles2 ? rhi::create_gles2_backend(window, gpu_options, err)
-                                                  : rhi::create_sdlgpu_backend(window, gpu_options, err);
+    std::unique_ptr<rhi::Backend> backend;
+    if (null_renderer)
+        backend = rhi::create_null_backend();
+    else if (gles2)
+        backend = rhi::create_gles2_backend(window, gpu_options, err);
+    else
+        backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
     if (!backend) return fail("rhi: " + err);
-    log::write(log::Level::Info, gles2 ? "rhi: GLES2 device %s" : "rhi: SDL GPU device %s", backend->name());
+    log::write(log::Level::Info, null_renderer ? "rhi: null renderer (%s), no window"
+                                 : gles2       ? "rhi: GLES2 device %s"
+                                               : "rhi: SDL GPU device %s",
+               backend->name());
 
     // Step 11b: input (spec M4a §4.1, M4a-D3): one source for the run, set before any guest code runs. Live input
     // needs the window's thread (SDL pumps gamepad and keyboard events there, M4a-D7). Like `window` and `backend`,
@@ -669,12 +679,13 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         return uint64_t(ticks);
     });
     RenderLoopHooks hooks;
-    hooks.pump_events = [] { return xplat_pump_events() == 1; };
+    // With no window there is nothing to pump (and no window to close).
+    hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };
     hooks.poll_exit = [&rt] { return rt.kernel().wait_for_exit_for(0); };
     hooks.now_ns = [] { return xplat_monotonic_ns(); };
     hooks.frame_presented = [window, &stats](uint64_t frames, uint64_t now_ns) {
         presented_frames.store(frames);
-        if (frames % 60 == 0) {
+        if (window && frames % 60 == 0) {
             const std::string title = "JSRF - frame " + std::to_string(frames);
             xplat_window_set_title(window, title.c_str());
         }
