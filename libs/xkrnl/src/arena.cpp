@@ -238,7 +238,7 @@ xplat_vm_region GuestArena::query(const void* p) const {
         r.allocation_base = reinterpret_cast<void*>(block_base);
         r.size = (last - first + 1) * page_;
         r.state = state == kReservedPage ? XPLAT_VM_RESERVED : XPLAT_VM_COMMITTED;
-        r.prot = state == kReservedPage ? XPLAT_VM_NOACCESS : state;
+        r.prot = state == kReservedPage ? int(XPLAT_VM_NOACCESS) : int(state);
         r.allocation_prot = block->allocation_prot;
         return r;
     }

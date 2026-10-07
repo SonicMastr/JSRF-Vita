@@ -389,7 +389,10 @@ struct ThreadLocalCanary {
     void touch() {}
 };
 
+// The negative check is a path that returns: without one, GCC reports infinite recursion (-Winfinite-recursion), since
+// every other path recurses or ends in the noreturn exit.
 void exit_from_deep_inside(int depth) {
+    if (depth < 0) return;
     if (depth == 0) xplat_thread_exit(3);
     exit_from_deep_inside(depth - 1);
 }
@@ -428,6 +431,8 @@ TEST_CASE("xplat_vm_reserve_fixed reserves exactly at the address or not at all 
     CHECK(xplat_vm_reserve_fixed(static_cast<uint8_t*>(spot) + 0x1000, granularity) == nullptr);
 }
 
+// Implemented on Windows only so far (src/posix/thread_sample.cpp returns 0 and the watchdog logs EIP 0).
+#if defined(_WIN32)
 namespace {
 struct Spinner {
     std::atomic<uint64_t> id{0};
@@ -456,6 +461,7 @@ TEST_CASE("xplat_thread_sample_pc reads another thread's instruction pointer and
     xplat_thread_join(t);
     CHECK(xplat_thread_sample_pc(0, &pc) == 0);   // no thread has id 0
 }
+#endif
 
 // Spec M4b-D12: the range of the calling thread's host stack, for the lockstep hash's stack-pointer normalisation.
 TEST_CASE("xplat_thread_stack_range gives a range with the caller's stack in it") {

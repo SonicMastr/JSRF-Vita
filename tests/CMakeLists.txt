@@ -104,12 +104,16 @@ target_link_libraries(jsrf_tests PRIVATE xapi)
 target_sources(jsrf_tests PRIVATE native/test_guest_calls.cpp native/test_adapter_tables.cpp native/test_kernel_imports.cpp native/test_guest_memory.cpp)
 target_link_libraries(jsrf_tests PRIVATE native_runtime recomp_fixtures)
 
-target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp
+target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp
   rhi/test_frame_commands.cpp rhi/test_validate_draws.cpp rhi/test_null_backend_textures.cpp rhi/test_probe.cpp
   rhi/test_render_targets.cpp
-  rhi/test_draw_types.cpp rhi/test_fixed_programs.cpp rhi/test_sdlgpu_mapping.cpp
+  rhi/test_draw_types.cpp
   rhi/test_gles2_inputs.cpp rhi/test_gles2_mapping.cpp rhi/test_gles2_driver.cpp rhi/test_smoke_scene.cpp)
 target_link_libraries(jsrf_tests PRIVATE rhi jsrf_smoke_scene)
+# The SDL GPU backend (Direct3D 12, DXBC programs) exists on Windows only (libs/rhi/CMakeLists.txt).
+if(WIN32)
+  target_sources(jsrf_tests PRIVATE rhi/test_sdlgpu.cpp rhi/test_fixed_programs.cpp rhi/test_sdlgpu_mapping.cpp)
+endif()
 # rhi tests also reach the backend internals (libs/rhi/src): the fixed programs' blobs and key blocks, the SDL GPU
 # mappings and the GLES2 backend's (gles2/...). Every such include is prefixed (sdlgpu/..., gles2/...) or names a file
 # only rhi has, so it cannot pick up a same-named xd3d8 or xkrnl file.

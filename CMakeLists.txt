@@ -17,10 +17,12 @@ if(JSRF_VITA)
   return()
 endif()
 
-# MSVC only: the host depends on MSVC-specific features (inline __asm in host/patch/trap.cpp, MASM for
-# host/reserve.asm, and the link.exe flags that pin the XBE address range in host/CMakeLists.txt).
-if(NOT MSVC)
-  message(FATAL_ERROR "jsrf currently builds with MSVC only; use scripts/build.ps1")
+# Windows builds use MSVC: the hybrid host depends on MSVC-specific features (inline __asm in host/patch/trap.cpp,
+# MASM for host/reserve.asm, and the link.exe flags that pin the XBE address range in host/CMakeLists.txt). A POSIX
+# desktop (Linux, spec M14 Task 13) builds every library, the native runtime and the tests that need no Windows, with
+# GCC or Clang.
+if(WIN32 AND NOT MSVC)
+  message(FATAL_ERROR "jsrf builds with MSVC on Windows; use scripts/build.ps1")
 endif()
 
 # The preset says which architecture it expects; catch configuring in the wrong dev shell. Both the x86
@@ -33,14 +35,16 @@ if(JSRF_EXPECT_ARCH STREQUAL "x64" AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "preset expects x64 but the compiler targets x86 (wrong developer shell?)")
 endif()
 
-# jsrf.exe's fixed layout depends on no incremental-link thunks anywhere (spec §6.1, §12.2): incremental
-# linking puts an incremental-link thunk table at the start of .text, which would push the .text$00xbe
-# reservation array off VA 0x11000 (spec §12.2).
-set(CMAKE_EXE_LINKER_FLAGS_DEBUG "/DEBUG /INCREMENTAL:NO")
-set(CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO "/DEBUG /INCREMENTAL:NO")
-# Static CRT (/MT, or /MTd in Debug): jsrf.exe and the tests carry the C++ runtime inside the exe instead of
-# depending on the Visual C++ redistributable DLLs.
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+if(MSVC)
+  # jsrf.exe's fixed layout depends on no incremental-link thunks anywhere (spec §6.1, §12.2): incremental
+  # linking puts an incremental-link thunk table at the start of .text, which would push the .text$00xbe
+  # reservation array off VA 0x11000 (spec §12.2).
+  set(CMAKE_EXE_LINKER_FLAGS_DEBUG "/DEBUG /INCREMENTAL:NO")
+  set(CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO "/DEBUG /INCREMENTAL:NO")
+  # Static CRT (/MT, or /MTd in Debug): jsrf.exe and the tests carry the C++ runtime inside the exe instead of
+  # depending on the Visual C++ redistributable DLLs.
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 # SDL3 (external/SDL, pinned at tag release-3.4.16; spec M2 §6). It is added before the project-wide warning
 # options below on purpose: a subdirectory inherits the directory's compile options as they are when it is
 # added, so SDL's own sources keep SDL's warning level instead of our /W4. It is added after
@@ -53,10 +57,17 @@ set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/SDL EXCLUDE_FROM_ALL SYSTEM)
 
-# C/C++ only: host/reserve.asm goes through ml.exe, which rejects these cl.exe options.
-add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/W4;/permissive-;/utf-8;/Zc:__cplusplus;/external:W0>")
-# WIN32_LEAN_AND_MEAN trims <windows.h>; NOMINMAX stops it defining min/max macros that break std::min/max.
-add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+  # C/C++ only: host/reserve.asm goes through ml.exe, which rejects these cl.exe options.
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/W4;/permissive-;/utf-8;/Zc:__cplusplus;/external:W0>")
+  # WIN32_LEAN_AND_MEAN trims <windows.h>; NOMINMAX stops it defining min/max macros that break std::min/max.
+  add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX)
+else()
+  # As the portable check and the Vita build do (cmake/portable.cmake, cmake/vita_build.cmake): warnings are errors,
+  # no contraction into fused multiply-add (spec M9-D6 a), no -Wpsabi notes, and no C++20 module scanning.
+  add_compile_options(-Wall -Wextra -Werror -ffp-contract=off -Wno-psabi)
+  set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+endif()
 
 # The host loads a 32-bit Xbox executable at its original addresses, so it can only be built as 32-bit
 # Windows code (spec §5.3, 6.1). On x64 only the platform-agnostic libraries and their tests are built.
