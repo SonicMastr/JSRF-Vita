@@ -44,7 +44,8 @@ std::atomic<bool> g_clock_running{false};
 
 VoiceState voice_state(const Buffer& b) {
     VoiceState v;
-    v.data = b.data;
+    // The mixer is pure host code over host pointers: the guest address is converted here, when the voice is published.
+    v.data = b.data ? xmem::host<const uint8_t>(b.data) : nullptr;
     v.bytes = b.bytes;
     v.format_tag = b.format.wFormatTag;
     v.channels = b.format.nChannels;
@@ -214,6 +215,7 @@ void reset_mixing() {
     g_pending_listener = Listener3d();
     g_listener_pending = false;
     g_buffers.clear();
+    buffer_table().clear();
 }
 
 }  // namespace xdsound::detail
