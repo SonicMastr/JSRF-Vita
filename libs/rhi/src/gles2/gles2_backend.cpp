@@ -242,7 +242,8 @@ private:
         const FixedProgram& program = d.program.combiners ? programs_.combiners() : programs_.stages();
         gl_.UseProgram(program.id);
         set_uniforms(program, d);
-        for (int stage = 0; stage < 4; ++stage) textures_.bind(stage, d.textures[stage].texture, d.textures[stage].sampler);
+        for (int stage = 0; stage < 4; ++stage)
+            textures_.bind(stage, d.textures[stage].texture, d.textures[stage].sampler);
         set_attributes(d);
         set_pipeline(d.pipeline);
         gl_.Viewport(gl::GLint(d.viewport.x), gl::GLint(d.viewport.y), gl::GLsizei(d.viewport.width),

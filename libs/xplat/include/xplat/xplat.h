@@ -6,6 +6,11 @@
  * The reference backend is SDL3 (src/sdl/). The few functions SDL3 has no API for live in src/<os>/, and each
  * of those files starts with a comment saying why.
  *
+ * On the PS Vita (src/vita/, spec M13 §3) some calls do less than they promise here, and each file says so:
+ * xplat_vm_reserve allocates real memory at once and cannot be placed (xplat_vm_reserve_fixed fails), protection is
+ * recorded but not enforced, xplat_thread_sample_pc fails, the window is only the event pump's (the GLES2 renderer
+ * owns the display), and a path without a device ("ux0:") lies under ux0:data/jsrf/.
+ *
  * Conventions: paths are UTF-8 and may use '/' or '\\'. Functions returning int return 1 on success and 0 on
  * failure unless their comment says otherwise.
  */

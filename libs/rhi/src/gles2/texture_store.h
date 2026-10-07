@@ -8,7 +8,8 @@
 //   - A depth target is never sampled (texture_table.h refuses it), so it is a D24S8 renderbuffer
 //     (OES_packed_depth_stencil): GLES2 has no depth textures without another extension.
 // GLES2 keeps sampling state in the texture, not in a sampler object, so the store sets a texture's parameters when a
-// draw binds it with a sampler other than the last one.
+// draw binds it with a sampler other than the last one. A texture two stages of one draw bind with different samplers
+// therefore samples with the later stage's in both; the SDL GPU backend has a sampler per stage.
 #include <string>
 #include <unordered_map>
 #include <vector>
