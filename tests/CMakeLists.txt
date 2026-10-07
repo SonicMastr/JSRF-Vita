@@ -135,6 +135,16 @@ target_sources(jsrf_tests PRIVATE xdsound/test_adpcm.cpp xdsound/test_api_table.
 target_link_libraries(jsrf_tests PRIVATE xdsound)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/src)
 
+# The host code both hosts share (host_common/, spec M14-D9), on x86 and x64. tests/host_common also holds
+# xbe_builder.h, which the hybrid host's loader tests use too.
+target_sources(jsrf_tests PRIVATE host_common/test_xbe.cpp host_common/test_csv.cpp host_common/test_symbol_db.cpp
+  host_common/test_log_cli.cpp host_common/test_render_loop.cpp host_common/test_frame_stats.cpp
+  host_common/test_input_script.cpp host_common/test_input_sources.cpp
+  host_common/test_lockstep_watchdog.cpp host_common/test_lockstep_hash.cpp host_common/test_lockstep_log.cpp
+  host_common/test_frame_lockstep.cpp)
+target_link_libraries(jsrf_tests PRIVATE jsrf_host_common)
+target_include_directories(jsrf_tests PRIVATE host_common)
+
 if(JSRF_BUILD_HOST)
   # The hybrid layer (spec M7, M9-D3): the replacement table, the A/B entries and game::orig, x86 only.
   target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_ab.cpp
@@ -148,23 +158,20 @@ if(JSRF_BUILD_HOST)
   target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/hybrid/src)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)
   target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp host/test_game_replacements.cpp
     host/test_register_keeper.cpp host/test_recompiled.cpp host/test_recompiled_ab_log.cpp
     host/test_ab_harness.cpp
     host/test_stall_watchdog.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_csv.cpp host/test_symbol_db.cpp)
   target_sources(jsrf_tests PRIVATE host/test_trap.cpp)
   target_sources(jsrf_tests PRIVATE host/test_fs_rewrite.cpp)
   target_sources(jsrf_tests PRIVATE host/test_kernel_fs.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_log_cli.cpp host/test_render_loop.cpp host/test_frame_stats.cpp host/test_crash.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_crash.cpp)
   target_sources(jsrf_tests PRIVATE host/test_loader.cpp)
   target_sources(jsrf_tests PRIVATE host/test_patching.cpp host/test_host_runtime.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe_header.cpp)
   target_sources(jsrf_tests PRIVATE host/test_registry_policy.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_input_script.cpp host/test_input_sources.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_cri_glue.cpp host/test_game_patches.cpp host/test_lockstep_watchdog.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_lockstep_hash.cpp host/test_lockstep_log.cpp host/test_frame_lockstep.cpp host/test_guest_arena.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_cri_glue.cpp host/test_game_patches.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_guest_arena.cpp)
   target_link_libraries(jsrf_tests PRIVATE jsrf_host_core)
   target_include_directories(jsrf_tests PRIVATE host)
 endif()
@@ -186,7 +193,8 @@ if(JSRF_BUILD_HOST)
   add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp
     integration/test_lockstep.cpp integration/test_render.cpp integration/test_audio.cpp integration/test_diff.cpp
     integration/test_save.cpp integration/test_recomp.cpp)
-  # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser (host/input/script.h).
+  # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser
+  # (host_common/input/script.h).
   target_link_libraries(jsrf_integration_tests PRIVATE doctest jsrf_host_core)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
   target_compile_definitions(jsrf_integration_tests PRIVATE
@@ -250,7 +258,7 @@ if(JSRF_BUILD_HOST)
   # turns its own PE header page into the XBE/PE hybrid header, then checks SEH, minidumps, TLS and module queries.
   add_executable(jsrf_header_spike spike/header_overwrite.cpp)
   target_link_libraries(jsrf_header_spike PRIVATE jsrf_host_core)
-  target_include_directories(jsrf_header_spike PRIVATE host)
+  target_include_directories(jsrf_header_spike PRIVATE host_common)
   target_compile_features(jsrf_header_spike PRIVATE cxx_std_20)
   target_link_options(jsrf_header_spike PRIVATE
     /BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO /INCREMENTAL:NO)

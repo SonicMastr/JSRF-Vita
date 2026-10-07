@@ -3,7 +3,7 @@
 // Headers at file 0x0..0x1000 (VA 0x10000); one section ".text" at file 0x1000 (VA 0x11000).
 // Within the header, a virtual address maps to file offset VA - 0x10000 (the headers are mapped at the base
 // address), so the certificate at VA 0x10200 is built at file offset 0x200, and so on. The header field
-// offsets (0x104, 0x118, ...) are the XBE header layout that host/xbe/xbe.cpp documents.
+// offsets (0x104, 0x118, ...) are the XBE header layout that host_common/xbe/xbe.cpp documents.
 #include <cstdint>
 #include <cstring>
 #include <vector>

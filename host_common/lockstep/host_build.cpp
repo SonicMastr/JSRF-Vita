@@ -1,24 +1,21 @@
-// Why this is its own file: it needs <windows.h>, which must not share a translation unit with the kernel's headers
-// (header.cpp includes xkrnl/functions.h for SHA-1).
-#include <windows.h>
-
+// The build's identity in the hash log header (header.h, spec M4b-R6).
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <vector>
 
 #include "lockstep/header.h"
+#include "platform.h"
 
 namespace host::lockstep {
 
 std::string host_build_sha1(std::string& err) {
-    wchar_t path[MAX_PATH * 4];
-    const DWORD length = GetModuleFileNameW(nullptr, path, DWORD(sizeof path / sizeof path[0]));
-    if (length == 0 || length >= sizeof path / sizeof path[0]) {
+    const std::filesystem::path path = platform::executable_path();
+    if (path.empty()) {
         err = "cannot find the running executable";
         return {};
     }
-    std::ifstream in(std::filesystem::path(path), std::ios::binary);
+    std::ifstream in(path, std::ios::binary);
     if (!in) {
         err = "cannot read the running executable";
         return {};

@@ -5,7 +5,6 @@
 #include <cstdio>
 
 #include "log.h"
-#include "runtime/guest_exit.h"
 
 namespace host::lockstep {
 namespace {
@@ -13,6 +12,7 @@ namespace {
 struct WatchdogContext {
     xkrnl::Kernel* kernel;
     const symbols::SymbolDb* symbols;
+    EndProcess end_process;
 };
 
 int watchdog_main(void* arg) {
@@ -27,7 +27,7 @@ int watchdog_main(void* arg) {
         const uint32_t eip = uint32_t(pc);
         log::write(log::Level::Error, "%s",
                    format_stuck_line(p->holder_id, eip, context->symbols->describe(eip)).c_str());
-        runtime::end_process(4, "lockstep: stopped by the watchdog (exit code 4)");
+        context->end_process(4, "lockstep: stopped by the watchdog (exit code 4)");
     }
 }
 
@@ -50,9 +50,9 @@ std::string format_stuck_line(uint32_t thread_id, uint32_t eip, const std::strin
     return text;
 }
 
-void start_watchdog(xkrnl::Kernel& kernel, const symbols::SymbolDb& symbols) {
+void start_watchdog(xkrnl::Kernel& kernel, const symbols::SymbolDb& symbols, EndProcess end_process) {
     // Never freed: the thread runs until the process ends (like the host runtime, HostRuntime::create).
-    auto* context = new WatchdogContext{&kernel, &symbols};
+    auto* context = new WatchdogContext{&kernel, &symbols, end_process};
     xplat_thread* thread = xplat_thread_create(&watchdog_main, context, 0, "lockstep watchdog");
     if (thread) xplat_thread_detach(thread);
     else log::write(log::Level::Warn, "lockstep: cannot start the watchdog thread; a stuck token would hang silently");

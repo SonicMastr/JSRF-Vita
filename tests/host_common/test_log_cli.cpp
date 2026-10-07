@@ -464,3 +464,27 @@ TEST_CASE("parse_cli reads --recompiled, which needs --deterministic (spec M13-D
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--recompiled"}));
     CHECK(err == "--recompiled needs a value");
 }
+
+TEST_CASE("parse_cli names the hybrid-only options a command line uses, once each, in order (spec M14-D9)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    const auto parse = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        return host::parse_cli(int(argv.size()), argv.data(), exe, err);
+    };
+    // Options both hosts have: none named.
+    std::optional<host::Options> o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--unpaced", "--mute",
+                                            "--run-for", "30", "--renderer", "gles2"});
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->hybrid_only_options.empty());
+    // The options that patch or run x86 code are parsed and checked as before, and named for a host to refuse.
+    o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--recompiled", "all", "--stack-scrub", "--ab", "rng_seed",
+               "--ab-every", "1", "--replacements", "none", "--stack-scrub"});
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->hybrid_only_options ==
+          std::vector<std::string>{"--recompiled", "--stack-scrub", "--ab", "--ab-every", "--replacements"});
+    o = parse({"jsrf", "--check-layout"});
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->hybrid_only_options == std::vector<std::string>{"--check-layout"});
+}
