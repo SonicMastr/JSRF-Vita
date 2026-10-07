@@ -48,7 +48,7 @@ void baseline() {
         D3DDevice_SetTextureState_TexCoordIndex(stage, stage);
         set_stage_state(stage, kTextureTransformFlags, 0);
     }
-    for (DWORD t : {0u, 1u, 2u, 3u, 6u}) D3DDevice_SetTransform(t, &kIdentity);
+    for (DWORD t : {0u, 1u, 2u, 3u, 6u}) D3DDevice_SetTransform(t, g(&kIdentity));
 }
 
 // A key whose pixel stages 0 and 1 are active, as pixel_key() leaves it for a two-texture draw.
@@ -76,9 +76,9 @@ TEST_CASE("world_view_proj is WORLD0 x VIEW x PROJECTION and world_view is WORLD
     const D3DMATRIX world = matrix({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1});      // translate (1, 2, 3)
     const D3DMATRIX view = matrix({2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1});       // scale 2
     const D3DMATRIX projection = matrix({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0.5f, 1, 0, 0, -0.5f, 0});
-    D3DDevice_SetTransform(6, &world);
-    D3DDevice_SetTransform(0, &view);
-    D3DDevice_SetTransform(1, &projection);
+    D3DDevice_SetTransform(6, g(&world));
+    D3DDevice_SetTransform(0, g(&view));
+    D3DDevice_SetTransform(1, g(&projection));
     rhi::ProgramKey key = two_active_stages();
     rhi::VertexUniforms u{};
     detail::fixed_function_program(detail::device(), kFvfXyzNormalTex1, key, u);
@@ -104,22 +104,22 @@ TEST_CASE("lighting takes the material, AMBIENT and the first enabled directiona
     material.Diffuse = {0.5f, 0.5f, 0.5f, 0.8f};
     material.Ambient = {1.0f, 0.5f, 0.25f, 1.0f};
     material.Emissive = {0.1f, 0.2f, 0.3f, 0.0f};
-    D3DDevice_SetMaterial(&material);
+    D3DDevice_SetMaterial(g(&material));
     // VIEW = a 90-degree turn about y (row vectors): rows (0, 0, -1), (0, 1, 0), (1, 0, 0).
     const D3DMATRIX view = matrix({0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1});
-    D3DDevice_SetTransform(0, &view);
+    D3DDevice_SetTransform(0, g(&view));
     D3DLIGHT8 sun{};
     sun.Type = 3;   // D3DLIGHT_DIRECTIONAL
     sun.Diffuse = {1.0f, 0.5f, 0.25f, 1.0f};
     sun.Ambient = {0.2f, 0.2f, 0.2f, 1.0f};
     sun.Direction = {0.0f, 0.0f, 2.0f};
-    D3DDevice_SetLight(0, &sun);
+    D3DDevice_SetLight(0, g(&sun));
     D3DDevice_LightEnable(0, 1);
     D3DLIGHT8 point{};
     point.Type = 1;   // D3DLIGHT_POINT: not drawn
-    D3DDevice_SetLight(1, &point);
+    D3DDevice_SetLight(1, g(&point));
     D3DDevice_LightEnable(1, 1);
-    D3DDevice_SetLight(2, &sun);   // a second directional light: not drawn
+    D3DDevice_SetLight(2, g(&sun));   // a second directional light: not drawn
     D3DDevice_LightEnable(2, 1);
 
     rhi::ProgramKey key = two_active_stages();
@@ -184,8 +184,8 @@ TEST_CASE("COUNT2 texture matrices go up as the game set them, for UV sets and g
     baseline();
     const D3DMATRIX scroll = matrix({1, 0, 0, 0, 0, 1, 0, 0, 0.25f, 0.5f, 1, 0, 0, 0, 0, 1});   // 2D translate in row 2
     const D3DMATRIX sphere = matrix({0.5f, 0, 0, 0, 0, -0.5f, 0, 0, 0, 0, 1, 0, 0.5f, 0.5f, 0, 1});
-    D3DDevice_SetTransform(2, &scroll);   // TEXTURE0
-    D3DDevice_SetTransform(3, &sphere);   // TEXTURE1
+    D3DDevice_SetTransform(2, g(&scroll));   // TEXTURE0
+    D3DDevice_SetTransform(3, g(&sphere));   // TEXTURE1
     set_stage_state(0, kTextureTransformFlags, 2);   // COUNT2
     set_stage_state(1, kTextureTransformFlags, 2);
     D3DDevice_SetTextureState_TexCoordIndex(1, 0x10000);
@@ -231,13 +231,13 @@ TEST_CASE("a fixed-function DrawVertices carries the vertex state") {
     create_jsrf_device();
     baseline();
     const D3DMATRIX world = matrix({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1});
-    D3DDevice_SetTransform(6, &world);
+    D3DDevice_SetTransform(6, g(&world));
     D3DVertexBuffer* vb = nullptr;
-    REQUIRE(D3DDevice_CreateVertexBuffer(3 * 32, 0, 0, 0, &vb) == kS_OK);   // FVF 0x112: 12 + 12 + 8 = 32 bytes
+    REQUIRE(D3DDevice_CreateVertexBuffer(3 * 32, 0, 0, 0, out(vb)) == kS_OK);   // FVF 0x112: 12 + 12 + 8 = 32 bytes
     BYTE* data = nullptr;
-    REQUIRE(D3DVertexBuffer_Lock(vb, 0, 0, &data, 0) == kS_OK);
+    REQUIRE(D3DVertexBuffer_Lock(gp(vb), 0, 0, out(data), 0) == kS_OK);
     for (int i = 0; i < 3 * 32; ++i) data[i] = 0;
-    D3DDevice_SetStreamSource(0, vb, 32);
+    D3DDevice_SetStreamSource(0, gp(vb), 32);
     D3DDevice_SetVertexShader(kFvfXyzNormalTex1);
     D3DDevice_DrawVertices(5 /*TRIANGLELIST*/, 0, 3);
     const rhi::FrameList& frame = detail::frame();

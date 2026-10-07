@@ -21,7 +21,7 @@ namespace {
 // i * 7 + seed, and returns what it wrote.
 std::vector<uint8_t> fill_level(D3DTexture* texture, UINT level, uint8_t seed) {
     D3DLOCKED_RECT locked{};
-    REQUIRE(D3DTexture_LockRect(texture, level, &locked, nullptr, 0) == kS_OK);
+    REQUIRE(D3DTexture_LockRect(gp(texture), level, g(&locked), nullptr, 0) == kS_OK);
     const uint32_t bytes = detail::level_layout(*texture, level).bytes;
     std::vector<uint8_t> data(bytes);
     for (uint32_t i = 0; i < bytes; ++i) data[i] = uint8_t(i * 7 + seed);
@@ -35,7 +35,7 @@ const uint8_t* arena_at(const rhi::FrameList& frame, rhi::ArenaRange range) {
 
 D3DTexture* create(UINT width, UINT height, UINT levels, DWORD format) {
     D3DTexture* tex = nullptr;
-    REQUIRE(D3DDevice_CreateTexture(width, height, levels, 0, format, 0, &tex) == kS_OK);
+    REQUIRE(D3DDevice_CreateTexture(width, height, levels, 0, format, 0, out(tex)) == kS_OK);
     return tex;
 }
 
@@ -156,12 +156,12 @@ TEST_CASE("a LockRect after the first bind makes the next bind upload every leve
     CHECK(std::memcmp(arena_at(frame, frame.texture_updates()[3].data), changed.data(), 512) == 0);
     // A lock of one of its surface levels writes the same memory, so it marks the texture dirty too.
     D3DSurface* level = nullptr;
-    REQUIRE(D3DTexture_GetSurfaceLevel(tex, 0, &level) == kS_OK);
+    REQUIRE(D3DTexture_GetSurfaceLevel(gp(tex), 0, out(level)) == kS_OK);
     CHECK_FALSE(detail::textures().find(tex)->dirty);
     D3DLOCKED_RECT locked{};
-    D3DSurface_LockRect(level, &locked, nullptr, 0);
+    D3DSurface_LockRect(gp(level), g(&locked), nullptr, 0);
     CHECK(detail::textures().find(tex)->dirty);
-    D3DResource_Release(level);
+    D3DResource_Release(resource(level));
 }
 
 TEST_CASE("swizzled A8R8G8B8 is unswizzled and expanded to RGBA8") {
@@ -170,7 +170,7 @@ TEST_CASE("swizzled A8R8G8B8 is unswizzled and expanded to RGBA8") {
     D3DTexture* tex = create(4, 4, 1, 0x06);
     // Texel k of the swizzled memory holds B = k, G = k + 16, R = k + 32, A = k + 64.
     D3DLOCKED_RECT locked{};
-    REQUIRE(D3DTexture_LockRect(tex, 0, &locked, nullptr, 0) == kS_OK);
+    REQUIRE(D3DTexture_LockRect(gp(tex), 0, g(&locked), nullptr, 0) == kS_OK);
     uint8_t* p = detail::guest_ptr<uint8_t>(locked.pBits);
     for (uint8_t k = 0; k < 16; ++k) {
         p[4 * k + 0] = k;
@@ -207,7 +207,7 @@ TEST_CASE("swizzled X8R8G8B8 is unswizzled with its X byte replaced by an opaque
     create_jsrf_device();
     D3DTexture* tex = create(2, 2, 1, 0x07);
     D3DLOCKED_RECT locked{};
-    REQUIRE(D3DTexture_LockRect(tex, 0, &locked, nullptr, 0) == kS_OK);
+    REQUIRE(D3DTexture_LockRect(gp(tex), 0, g(&locked), nullptr, 0) == kS_OK);
     uint8_t* p = detail::guest_ptr<uint8_t>(locked.pBits);
     // 2x2 Morton: (1, 0) is texel 1, (0, 1) is texel 2. Texel k holds B = k, G = k + 16, R = k + 32, X = 0.
     for (uint8_t k = 0; k < 4; ++k) {
@@ -234,7 +234,7 @@ TEST_CASE("swizzled X1R5G5B5 of a non-square size is unswizzled and expanded to 
     create_jsrf_device();
     D3DTexture* tex = create(8, 2, 1, 0x03);
     D3DLOCKED_RECT locked{};
-    REQUIRE(D3DTexture_LockRect(tex, 0, &locked, nullptr, 0) == kS_OK);
+    REQUIRE(D3DTexture_LockRect(gp(tex), 0, g(&locked), nullptr, 0) == kS_OK);
     auto* p = detail::guest_ptr<uint16_t>(locked.pBits);
     std::memset(p, 0, 32);
     // 8x2 Morton (Task 4): (7, 1) is texel 15, (4, 0) is texel 8.
@@ -283,10 +283,10 @@ TEST_CASE("releasing a bound texture records destroy_texture; ids are not reused
     D3DTexture* never_bound = create(32, 32, 1, 0x0C);   // created at CreateTexture all the same
     rhi::FrameList& frame = detail::frame();
     const rhi::TextureId id = detail::textures().bind(tex, frame);
-    CHECK(D3DResource_Release(tex) == 0);         // the last reference: destroyed
+    CHECK(D3DResource_Release(resource(tex)) == 0);         // the last reference: destroyed
     REQUIRE(frame.texture_destroys().size() == 1);
     CHECK(frame.texture_destroys()[0] == id);
-    D3DResource_Release(never_bound);             // never bound, but its rhi texture exists: destroyed too
+    D3DResource_Release(resource(never_bound));             // never bound, but its rhi texture exists: destroyed too
     REQUIRE(frame.texture_destroys().size() == 2);
     CHECK(frame.texture_destroys()[1] == id + 1);
     D3DTexture* next = create(32, 32, 1, 0x0C);
@@ -301,10 +301,10 @@ TEST_CASE("a texture released while SetTexture holds it is destroyed when the st
     D3dFixture f;
     create_jsrf_device();
     D3DTexture* tex = create(32, 32, 1, 0x0C);
-    D3DDevice_SetTexture(0, tex);
+    D3DDevice_SetTexture(0, gp(tex));
     rhi::FrameList& frame = detail::frame();
     const rhi::TextureId id = detail::textures().bind(tex, frame);
-    D3DResource_Release(tex);                     // D3D's internal reference keeps it alive
+    D3DResource_Release(resource(tex));                     // D3D's internal reference keeps it alive
     CHECK(frame.texture_destroys().empty());
     D3DDevice_SetTexture(0, nullptr);             // drop_internal_ref -> destroy_resource
     REQUIRE(frame.texture_destroys().size() == 1);

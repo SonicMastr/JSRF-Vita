@@ -23,6 +23,13 @@ T* guest_ptr(DWORD address) {
     return address ? xmem::host<T>(address) : nullptr;
 }
 
+// A host pointer into guest memory as the GuestPtr an entry point takes (null stays null), for xd3d8's own calls of
+// its entry points (spec M14-D3).
+template <typename T>
+xmem::GuestPtr<T> as_guest(T* p) {
+    return xmem::GuestPtr<T>::from(p);
+}
+
 // ExAllocatePool and ExFreePool as host pointers (nullptr when the pool is full).
 inline void* pool_alloc(size_t bytes) {
     const xkrnl::PVOID block = xkrnl::ExAllocatePool(xkrnl::ULONG(bytes));

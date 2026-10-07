@@ -39,12 +39,12 @@ const RhwVertex kQuad64[4] = {
 
 void bind_quad() {
     D3DVertexBuffer* vb = nullptr;
-    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof kQuad64, 0, 0, 0, &vb) == kS_OK);
+    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof kQuad64, 0, 0, 0, out(vb)) == kS_OK);
     BYTE* p = nullptr;
-    D3DVertexBuffer_Lock(vb, 0, sizeof kQuad64, &p, 0);
+    D3DVertexBuffer_Lock(gp(vb), 0, sizeof kQuad64, out(p), 0);
     std::memcpy(p, kQuad64, sizeof kQuad64);
-    D3DDevice_SetStreamSource(0, vb, sizeof(RhwVertex));
-    D3DResource_Release(vb);
+    D3DDevice_SetStreamSource(0, gp(vb), sizeof(RhwVertex));
+    D3DResource_Release(resource(vb));
     D3DDevice_SetVertexShader(0x1C4);
 }
 
@@ -82,19 +82,19 @@ struct TargetSetup {
     D3DSurface* back = nullptr;
     D3DSurface* back_depth = nullptr;
     TargetSetup() {
-        REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, kLinR5G6B5, 0, &texture) == kS_OK);
-        REQUIRE(D3DTexture_GetSurfaceLevel(texture, 0, &level) == kS_OK);
-        REQUIRE(D3DDevice_CreateImageSurface(64, 64, kLinD24S8, &depth) == kS_OK);
-        D3DDevice_GetBackBuffer(0, 0, &back);
-        D3DDevice_GetDepthStencilSurface(&back_depth);
+        REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, kLinR5G6B5, 0, out(texture)) == kS_OK);
+        REQUIRE(D3DTexture_GetSurfaceLevel(gp(texture), 0, out(level)) == kS_OK);
+        REQUIRE(D3DDevice_CreateImageSurface(64, 64, kLinD24S8, out(depth)) == kS_OK);
+        D3DDevice_GetBackBuffer(0, 0, out(back));
+        D3DDevice_GetDepthStencilSurface(out(back_depth));
     }
     ~TargetSetup() {
         D3DDevice_SetTexture(0, nullptr);
-        D3DDevice_SetRenderTarget(back, back_depth);
+        D3DDevice_SetRenderTarget(gp(back), gp(back_depth));
         for (D3DResource* r : {reinterpret_cast<D3DResource*>(level), reinterpret_cast<D3DResource*>(depth),
                                reinterpret_cast<D3DResource*>(back), reinterpret_cast<D3DResource*>(back_depth),
                                reinterpret_cast<D3DResource*>(texture)})
-            D3DResource_Release(r);
+            D3DResource_Release(resource(r));
     }
 };
 
@@ -106,13 +106,13 @@ TEST_CASE("an off-screen target is a pass on target textures, and the back buffe
     TargetSetup s;
     bind_quad();
     detail::frame();   // the frame's first pass, on the back buffer
-    REQUIRE(D3DDevice_SetRenderTarget(s.level, s.depth) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.level), gp(s.depth)) == kS_OK);
     D3DDevice_Clear(0, nullptr, kClearTarget | kClearZBuffer, 0xFF00FF00, 1.0f, 0);
     select_stage(f, 0);
     D3DDevice_DrawVertices(6, 0, 4);   // into the target, untextured
-    REQUIRE(D3DDevice_SetRenderTarget(s.back, s.back_depth) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.back), gp(s.back_depth)) == kS_OK);
     select_stage(f, 2);
-    D3DDevice_SetTexture(0, s.texture);
+    D3DDevice_SetTexture(0, gp(s.texture));
     D3DDevice_DrawVertices(6, 0, 4);   // on screen, sampling what the target drew
 
     const rhi::FrameList& fr = detail::frame();
@@ -157,16 +157,16 @@ TEST_CASE("a frame begins on the bound target, and rebinding the same target kee
     D3dFixture f;
     create_jsrf_device();
     TargetSetup s;   // CreateTexture records its create, so a frame is open on the back buffer
-    REQUIRE(D3DDevice_SetRenderTarget(s.level, s.depth) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.level), gp(s.depth)) == kS_OK);
     const rhi::Target t = open_pass_target();
     CHECK(t.color != 0);
     const size_t passes = detail::frame().pass_count();
-    REQUIRE(D3DDevice_SetRenderTarget(s.level, s.depth) == kS_OK);
-    REQUIRE(D3DDevice_SetRenderTarget(nullptr, s.depth) == kS_OK);   // NULL keeps the color target
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.level), gp(s.depth)) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(nullptr, gp(s.depth)) == kS_OK);   // NULL keeps the color target
     CHECK(detail::frame().pass_count() == passes);
     // A target bound across Swap: the next frame begins on it again, with the same textures.
-    REQUIRE(D3DDevice_SetRenderTarget(s.back, s.back_depth) == kS_OK);
-    REQUIRE(D3DDevice_SetRenderTarget(s.level, s.depth) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.back), gp(s.back_depth)) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.level), gp(s.depth)) == kS_OK);
     D3DDevice_Swap(0);
     CHECK(detail::frame().pass_target(0) == t);
     CHECK(detail::frame().texture_creates().empty());
@@ -178,7 +178,7 @@ TEST_CASE("a target's textures go when its memory is freed, and new memory there
     rhi::Target first;
     {
         TargetSetup s;
-        REQUIRE(D3DDevice_SetRenderTarget(s.level, s.depth) == kS_OK);
+        REQUIRE(D3DDevice_SetRenderTarget(gp(s.level), gp(s.depth)) == kS_OK);
         first = open_pass_target();
         REQUIRE(first.color != 0);
     }   // back on the back buffer; every reference released: the texture and the depth surface are destroyed
@@ -186,7 +186,7 @@ TEST_CASE("a target's textures go when its memory is freed, and new memory there
     CHECK(std::find(destroys.begin(), destroys.end(), first.color) != destroys.end());
     CHECK(std::find(destroys.begin(), destroys.end(), first.depth) != destroys.end());
     TargetSetup again;
-    REQUIRE(D3DDevice_SetRenderTarget(again.level, again.depth) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(again.level), gp(again.depth)) == kS_OK);
     const rhi::Target second = open_pass_target();
     CHECK(second.color != first.color);
     CHECK(second.depth != first.depth);
@@ -201,9 +201,9 @@ TEST_CASE("a draw that samples the target it draws to is skipped with reason fee
     create_jsrf_device();
     TargetSetup s;
     bind_quad();
-    REQUIRE(D3DDevice_SetRenderTarget(s.level, s.depth) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.level), gp(s.depth)) == kS_OK);
     select_stage(f, 2);
-    D3DDevice_SetTexture(0, s.texture);   // the texture whose level 0 is the target
+    D3DDevice_SetTexture(0, gp(s.texture));   // the texture whose level 0 is the target
     const size_t draws = detail::frame().draws().size();
     D3DDevice_DrawVertices(6, 0, 4);
     CHECK(detail::frame().draws().size() == draws);
@@ -217,7 +217,7 @@ TEST_CASE("a target without a depth surface draws with no depth or stencil test"
     TargetSetup s;
     bind_quad();
     f.set_render_state(detail::kRsZEnable, 1);
-    REQUIRE(D3DDevice_SetRenderTarget(s.level, nullptr) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.level), nullptr) == kS_OK);
     CHECK(open_pass_target().depth == 0);
     select_stage(f, 0);
     D3DDevice_DrawVertices(6, 0, 4);
@@ -231,24 +231,24 @@ TEST_CASE("a fixed-function stage that samples a target is scaled through its te
     D3dFixture f;
     create_jsrf_device();
     TargetSetup s;
-    REQUIRE(D3DDevice_SetRenderTarget(s.level, s.depth) == kS_OK);   // the target exists once it is drawn to
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.level), gp(s.depth)) == kS_OK);   // the target exists once it is drawn to
     const rhi::Target t = open_pass_target();
-    REQUIRE(D3DDevice_SetRenderTarget(s.back, s.back_depth) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.back), gp(s.back_depth)) == kS_OK);
     // FVF 0x102 (XYZ | TEX1): a fixed-function draw, its UVs read by the GPU from the game's vertices.
     struct UvVertex {
         float x, y, z, u, v;
     };
     const UvVertex triangle[3] = {{0, 0, 0, 0, 0}, {1, 0, 0, 64, 0}, {0, 1, 0, 0, 64}};
     D3DVertexBuffer* vb = nullptr;
-    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof triangle, 0, 0, 0, &vb) == kS_OK);
+    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof triangle, 0, 0, 0, out(vb)) == kS_OK);
     BYTE* p = nullptr;
-    D3DVertexBuffer_Lock(vb, 0, sizeof triangle, &p, 0);
+    D3DVertexBuffer_Lock(gp(vb), 0, sizeof triangle, out(p), 0);
     std::memcpy(p, triangle, sizeof triangle);
-    D3DDevice_SetStreamSource(0, vb, sizeof(UvVertex));
-    D3DResource_Release(vb);
+    D3DDevice_SetStreamSource(0, gp(vb), sizeof(UvVertex));
+    D3DResource_Release(resource(vb));
     D3DDevice_SetVertexShader(0x102);
     select_stage(f, 2);
-    D3DDevice_SetTexture(0, s.texture);
+    D3DDevice_SetTexture(0, gp(s.texture));
     D3DDevice_DrawVertices(5, 0, 3);
     const rhi::DrawCall& d = detail::frame().draws().back();
     REQUIRE(d.program.vertex == rhi::VertexMode::FixedFunction);
@@ -264,13 +264,13 @@ TEST_CASE("memory that now holds a surface of another size gets new target textu
     D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
     create_jsrf_device();
     TargetSetup s;
-    REQUIRE(D3DDevice_SetRenderTarget(s.level, nullptr) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.level), nullptr) == kS_OK);
     const rhi::Target first = open_pass_target();
     CHECK(count_log_lines_starting_with("d3d: color target 64x64 format 0x11 at ") == 1);
     // The game rebuilds the header in place for a 32x32 surface on the same memory (pitch 64 bytes).
-    D3DDevice_SetRenderTarget(s.back, s.back_depth);
+    D3DDevice_SetRenderTarget(gp(s.back), gp(s.back_depth));
     s.level->Size = (31u << 12) | 31u | (0u << 24);
-    REQUIRE(D3DDevice_SetRenderTarget(s.level, nullptr) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(s.level), nullptr) == kS_OK);
     const rhi::Target second = open_pass_target();
     CHECK(second.color != first.color);
     const std::vector<rhi::TextureId>& destroys = detail::frame().texture_destroys();

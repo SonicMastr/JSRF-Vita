@@ -39,12 +39,18 @@ const float kWindowPosition[4] = {400.53125f, 120.53125f, 8388607.5f, 8.0f};
 
 void set_full_viewport() {
     const D3DVIEWPORT8 vp{0, 0, 640, 480, 0.0f, 1.0f};
-    D3DDevice_SetViewport(&vp);
+    D3DDevice_SetViewport(g(&vp));
 }
 
+// Copies the declaration (up to D3DVSD_END; these have no D3DVSD_CONST data) and the program (its header, then the
+// header's count of 4-dword instructions) into guest memory for CreateVertexShader.
 DWORD create_shader(const DWORD* declaration, const uint32_t* program) {
+    size_t declaration_dwords = 1;
+    while (declaration[declaration_dwords - 1] != 0xFFFFFFFF) ++declaration_dwords;
+    const size_t program_dwords = 1 + size_t(program[0] >> 16) * 4;
     DWORD handle = 0;
-    REQUIRE(D3DDevice_CreateVertexShader(declaration, program, &handle, 0) == kS_OK);
+    REQUIRE(D3DDevice_CreateVertexShader(g(declaration, declaration_dwords), g(program, program_dwords), g(&handle),
+                                         0) == kS_OK);
     return handle;
 }
 
@@ -53,7 +59,7 @@ DWORD create_vs144_like_shader() {
     const DWORD handle = create_shader(kVs144Declaration, program.data());
     for (const xshader_test::ConstantValue& k : xshader_test::vs144_like_constants()) {
         const float value[4] = {k.x, k.y, k.z, k.w};
-        D3DDevice_SetVertexShaderConstant(k.reg, value, 1);
+        D3DDevice_SetVertexShaderConstant(k.reg, g_as<float>(value), 1);
     }
     return handle;
 }
@@ -87,7 +93,7 @@ TEST_CASE("write_viewport_constants follows the viewport's position, size and de
     D3dFixture f;
     create_jsrf_device();
     const D3DVIEWPORT8 vp{10, 20, 100, 50, 0.25f, 0.75f};
-    D3DDevice_SetViewport(&vp);
+    D3DDevice_SetViewport(g(&vp));
     detail::Device& d = detail::device();
     detail::write_viewport_constants(d);
     const float* scale = d.state.vs_constants[-38 + 96];
@@ -104,7 +110,7 @@ TEST_CASE("CreateVertexShader decodes the program and reads the declaration") {
     D3dFixture f;
     create_jsrf_device();
     const DWORD handle = create_vs144_like_shader();
-    const detail::VertexShaderRecord* rec = detail::vertex_shader(handle);
+    const detail::VertexShaderState* rec = detail::vertex_shader(handle);
     REQUIRE(rec);
     CHECK(rec->decoded);
     CHECK(rec->program.code.size() == 12);
@@ -180,7 +186,7 @@ TEST_CASE("record_program_vertices gives every vertex of a long draw what run() 
     create_jsrf_device();
     set_full_viewport();
     const DWORD handle = create_vs144_like_shader();
-    const detail::VertexShaderRecord& shader = *detail::vertex_shader(handle);
+    const detail::VertexShaderState& shader = *detail::vertex_shader(handle);
     std::vector<Vertex> vertices(1000);
     for (size_t i = 0; i < vertices.size(); ++i) {
         const float t = float(i);
@@ -263,11 +269,11 @@ TEST_CASE("DrawVertices with a vertex shader records one pre-transformed draw an
     set_full_viewport();
     const DWORD handle = create_vs144_like_shader();
     D3DVertexBuffer* vb = nullptr;
-    REQUIRE(D3DDevice_CreateVertexBuffer(UINT(sizeof kVertices), 0, 0, 0, &vb) == kS_OK);
+    REQUIRE(D3DDevice_CreateVertexBuffer(UINT(sizeof kVertices), 0, 0, 0, out(vb)) == kS_OK);
     BYTE* data = nullptr;
-    REQUIRE(D3DVertexBuffer_Lock(vb, 0, 0, &data, 0) == kS_OK);
+    REQUIRE(D3DVertexBuffer_Lock(gp(vb), 0, 0, out(data), 0) == kS_OK);
     std::memcpy(data, kVertices, sizeof kVertices);
-    D3DDevice_SetStreamSource(0, vb, UINT(sizeof(Vertex)));
+    D3DDevice_SetStreamSource(0, gp(vb), UINT(sizeof(Vertex)));
     D3DDevice_SetVertexShader(handle);
     D3DDevice_DrawVertices(5 /*TRIANGLELIST*/, 0, 3);
 

@@ -5,7 +5,9 @@
 #include <xplat/xplat.h>
 #include <xd3d8/xd3d8.h>
 
+#include <cstddef>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 #include "../xkrnl/kernel_fixture.h"
@@ -92,6 +94,51 @@ struct D3dFixture : KernelFixture {
     }
 };
 
+// ---- Guest memory for the entry points (spec M14-D3): they take guest addresses, and the tests run at a non-zero base.
+
+// An object xd3d8 keeps in guest memory (a header from the pool, the bytes of a lock) as the GuestPtr an entry point
+// takes. A test's own local goes through g() instead, which copies it into guest memory for the call.
+template <typename T>
+xmem::GuestPtr<T> gp(T* p) {
+    return xmem::GuestPtr<T>::from(p);
+}
+
+// Any resource header (texture, surface, buffer) as the D3DResource that D3DResource_Release and Register take.
+template <typename T>
+xmem::GuestPtr<xd3d8::D3DResource> resource(T* header) {
+    return xmem::GuestPtr<xd3d8::D3DResource>::at(header ? xmem::guest(header) : 0);
+}
+
+// A T** out-parameter: out(p) passes a guest slot, and when the call's full expression ends p is the host pointer of
+// the guest address the function wrote there (nullptr for 0).
+template <typename T>
+class OutPtr {
+  public:
+    explicit OutPtr(T*& target)
+        : target_(target), slot_(&test_support::GuestBlock::current()->object<xmem::GuestAddr>()) {}
+    ~OutPtr() { target_ = *slot_ ? xmem::host<T>(*slot_) : nullptr; }
+    OutPtr(const OutPtr&) = delete;
+    OutPtr& operator=(const OutPtr&) = delete;
+    operator xmem::GuestPtr<xmem::GuestAddr>() const { return xmem::GuestPtr<xmem::GuestAddr>::from(slot_); }
+
+  private:
+    T*& target_;
+    xmem::GuestAddr* slot_;
+};
+template <typename T>
+OutPtr<T> out(T*& target) {
+    return OutPtr<T>(target);
+}
+
+// The bytes of a test's object (an array of vertices, indices, constants, a shader definition) copied into guest
+// memory for one call, as a pointer to E: g_as<BYTE>(vertices), g_as<float>(constants).
+template <typename E, typename T>
+test_support::GuestCopy<const E> g_as(const T& object) {
+    static_assert(!std::is_pointer_v<T>, "pass the array or object itself, not a pointer to it");
+    static_assert(sizeof(T) % sizeof(E) == 0, "the object is a whole number of E");
+    return test_support::GuestCopy<const E>(reinterpret_cast<const E*>(&object), sizeof(T) / sizeof(E));
+}
+
 // The present parameters JSRF builds in FUN_00156AB0 (notes §B), the boot configuration.
 inline xd3d8::D3DPRESENT_PARAMETERS jsrf_present_parameters() {
     xd3d8::D3DPRESENT_PARAMETERS p{};
@@ -110,7 +157,7 @@ inline xd3d8::D3DPRESENT_PARAMETERS jsrf_present_parameters() {
 // Calls Direct3D_CreateDevice the way 0x00156D14 does: (0, HAL, focus window 0, 0x40, &params, &device).
 inline void create_jsrf_device() {
     xd3d8::D3DPRESENT_PARAMETERS p = jsrf_present_parameters();
-    void* device = nullptr;
-    REQUIRE(xd3d8::Direct3D_CreateDevice(0, 1, 0, 0x40, &p, &device) == xd3d8::kS_OK);
-    REQUIRE(device != nullptr);
+    xmem::GuestAddr device = 0;   // the device token's guest address
+    REQUIRE(xd3d8::Direct3D_CreateDevice(0, 1, 0, 0x40, g(&p), g(&device)) == xd3d8::kS_OK);
+    REQUIRE(device != 0);
 }

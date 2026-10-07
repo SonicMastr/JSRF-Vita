@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "device.h"
+#include "guest_ptr.h"
 #include "render_states.h"
 #include "shadows.h"
 #include "xd3d8/xd3d8.h"
@@ -98,11 +100,11 @@ void load_default_state(Device& d) {
     // FUN_00192090 (CreateDevice's init) calls SetRenderTarget(device+0x207C, device+0x2088), the back buffer and the
     // auto depth surface, just before 0x001919C0; its tail resets the viewport to the whole target (targets.cpp;
     // carry-over "initial viewport").
-    D3DDevice_SetRenderTarget(d.back[0], d.depth);
+    D3DDevice_SetRenderTarget(as_guest(d.back[0]), as_guest(d.depth));
 
     D3DMATRIX identity;
     std::memcpy(&identity, table_bytes(kIdentityMatrix, sizeof identity), sizeof identity);
-    for (DWORD t = 0; t < 10; ++t) D3DDevice_SetTransform(t, &identity);   // VIEW, PROJECTION, TEXTURE0-3, WORLD0-3
+    for (DWORD t = 0; t < 10; ++t) set_transform(t, identity);   // VIEW, PROJECTION, TEXTURE0-3, WORLD0-3
 
     // States 57-145, one dword each. The loop skips table offsets 0xEC (116 SWAPFILTER) and 0x138 (135
     // MULTISAMPLEMODE), whose entries are 0xDEADBEEF placeholders.

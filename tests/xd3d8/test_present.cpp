@@ -67,7 +67,7 @@ TEST_CASE("the raster-status replacement and BlockUntilVerticalBlank follow the 
     D3dFixture f;
     create_jsrf_device();
     D3DRASTER_STATUS st{};
-    CHECK(d3d__FUN_0018D660(&st) == kS_OK);
+    CHECK(d3d__FUN_0018D660(g(&st)) == kS_OK);
     CHECK((st.InVBlank == 0 || st.InVBlank == 1));
     const uint64_t before = xkrnl::KeQueryInterruptTime();
     D3DDevice_BlockUntilVerticalBlank();

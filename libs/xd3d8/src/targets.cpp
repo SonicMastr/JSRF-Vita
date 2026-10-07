@@ -13,16 +13,16 @@
 
 namespace xd3d8 {
 
-void XBOXAPI D3DDevice_GetTile(DWORD Index, D3DTILE* pTile) {
+void XBOXAPI D3DDevice_GetTile(DWORD Index, GuestPtr<D3DTILE> pTile) {
     if (Index >= 8) {
         xkrnl::warn_once("D3DDevice_GetTile", Index, "tile index past 7; an empty tile is returned");
-        std::memset(pTile, 0, sizeof *pTile);
+        *pTile = D3DTILE{};
         return;
     }
     *pTile = detail::device().tiles[Index];
 }
 
-void XBOXAPI D3DDevice_SetTile(DWORD Index, const D3DTILE* pTile) {
+void XBOXAPI D3DDevice_SetTile(DWORD Index, GuestPtr<const D3DTILE> pTile) {
     if (Index >= 8) {
         xkrnl::warn_once("D3DDevice_SetTile", Index, "tile index past 7; ignored");
         return;
@@ -34,7 +34,9 @@ void XBOXAPI D3DDevice_SetTile(DWORD Index, const D3DTILE* pTile) {
     else slot = *pTile;
 }
 
-HRESULT XBOXAPI D3DDevice_SetRenderTarget(D3DSurface* pRenderTarget, D3DSurface* pNewZStencil) {
+HRESULT XBOXAPI D3DDevice_SetRenderTarget(GuestPtr<D3DSurface> pTarget, GuestPtr<D3DSurface> pZStencil) {
+    D3DSurface* pRenderTarget = pTarget.get();
+    D3DSurface* pNewZStencil = pZStencil.get();
     detail::Device& d = detail::device();
     // The device holds an internal reference on what it renders to, like SetTexture does on textures (notes §2.2); the
     // old targets lose theirs and are destroyed if nothing else holds them. A NULL target keeps the current one.
@@ -55,7 +57,7 @@ HRESULT XBOXAPI D3DDevice_SetRenderTarget(D3DSurface* pRenderTarget, D3DSurface*
     // The tail of the original (0x0018D0F0) resets the viewport to the whole target and ORs the dirty bit 0x100 (notes
     // §2.2, via SetViewport): {X 0, Y 0, Width 0x7FFFFFFF, Height 0x7FFFFFFF, MinZ 0, MaxZ 1}, clipped to the target.
     const D3DVIEWPORT8 whole_target{0, 0, 0x7FFFFFFF, 0x7FFFFFFF, 0.0f, 1.0f};
-    D3DDevice_SetViewport(&whole_target);
+    detail::set_viewport(whole_target);
     detail::retarget();   // spec M8-D3: what follows draws to the new target's pass
     return kS_OK;
 }
@@ -69,8 +71,12 @@ bool rect_fits(const D3DRECT& r, DWORD width, DWORD height) {
 
 }  // namespace
 
-HRESULT XBOXAPI D3DDevice_CopyRects(D3DSurface* src, const D3DRECT* rects, UINT count, D3DSurface* dst,
-                                    const D3DPOINT* points) {
+HRESULT XBOXAPI D3DDevice_CopyRects(GuestPtr<D3DSurface> pSource, GuestPtr<const D3DRECT> pRects, UINT count,
+                                    GuestPtr<D3DSurface> pDestination, GuestPtr<const D3DPOINT> pPoints) {
+    const D3DSurface* src = pSource.get();
+    const D3DSurface* dst = pDestination.get();
+    const D3DRECT* rects = pRects.get();
+    const D3DPOINT* points = pPoints.get();
     // A CPU copy between linear surfaces of the same format (the GPU blit is M3b's). The one game caller (0x001527FA)
     // copies one rectangle.
     if (src->Size == 0 || dst->Size == 0 || format_code(src->Format) != format_code(dst->Format)) {

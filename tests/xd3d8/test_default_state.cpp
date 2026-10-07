@@ -98,8 +98,8 @@ TEST_CASE("without an auto depth surface ZENABLE defaults to 0") {
     D3dFixture f;
     D3DPRESENT_PARAMETERS p = jsrf_present_parameters();
     p.EnableAutoDepthStencil = 0;
-    void* device = nullptr;
-    REQUIRE(Direct3D_CreateDevice(0, 1, 0, 0x40, &p, &device) == kS_OK);
+    xmem::GuestAddr device = 0;
+    REQUIRE(Direct3D_CreateDevice(0, 1, 0, 0x40, g(&p), g(&device)) == kS_OK);
     CHECK(render_slot(f, 124) == 0);
 }
 
@@ -113,9 +113,9 @@ TEST_CASE("Reset keeps the render and stage state, resets the viewport and clear
     f.set_render_state(59, 1);                  // ALPHABLENDENABLE
     f.set_stage_state(0, 12, 2);                // stage 0 COLOROP SELECTARG1
     const D3DVIEWPORT8 small{10, 20, 300, 200, 0.25f, 0.75f};
-    D3DDevice_SetViewport(&small);
+    D3DDevice_SetViewport(g(&small));
     D3DPRESENT_PARAMETERS same = jsrf_present_parameters();
-    REQUIRE(D3DDevice_Reset(&same) == kS_OK);
+    REQUIRE(D3DDevice_Reset(g(&same)) == kS_OK);
     CHECK(render_slot(f, 128) == 0);            // CULLMODE
     CHECK(render_slot(f, 59) == 1);
     CHECK(stage_slot(f, 0, 12) == 2);
