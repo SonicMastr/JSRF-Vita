@@ -7,8 +7,8 @@
 #include <string_view>
 #include <vector>
 
-#include "host_table.h"
 #include "io_namespace.h"
+#include "xkrnl/host_table.h"
 #include "xkrnl/xbox_types.h"
 
 namespace xkrnl::detail {
@@ -16,7 +16,8 @@ namespace xkrnl::detail {
 struct KernelState;
 
 // The host side of an open file or directory (spec M2 §4.5). The File object's body in the pool is a fixed record
-// of kFileBodySize bytes, and this is its host state, kept in file_objects() under the body's address (spec M14-D4).
+// of kFileBodySize bytes, and this is its host state, kept in file_objects() under the body's guest address (spec
+// M14-D4).
 // One I/O call at a time per object (`lock`).
 struct FileObject {
     std::string xbox_path;       // canonical, e.g. "\Device\CdRom0\Media\x.afs" (Namespace::xbox_path)

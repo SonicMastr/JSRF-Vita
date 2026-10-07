@@ -85,7 +85,7 @@ NTSTATUS open_object(KernelState& k, const ResolvedPath& where, ACCESS_MASK acce
                      HANDLE* handle, std::string& host, ULONG_PTR& information) {
     void* body = k.ob.create(k.ob.file_type, kFileBodySize);
     if (!body) return STATUS_INSUFFICIENT_RESOURCES;
-    FileObject* f = &file_objects().add(body);
+    FileObject* f = &file_objects().add(xmem::guest(body));
     f->device = where.device;
     f->raw_volume = where.raw_volume;
     f->xbox_path = k.ns.xbox_path(where);
@@ -170,7 +170,7 @@ HostTable<FileObject>& file_objects() {
 }
 
 void destroy_file_object(void* body) {
-    const std::unique_ptr<FileObject> f = file_objects().remove(body);
+    const std::unique_ptr<FileObject> f = file_objects().remove(xmem::guest(body));
     if (!f) return;   // the open failed before the host state was added
     if (f->file) xplat_file_close(f->file);
     if (f->delete_on_close && !xplat_remove(f->host_path.c_str())) {
@@ -206,7 +206,7 @@ ULONG file_attributes(const Device& device, bool directory) {
 FileRef::FileRef(KernelState& k, HANDLE handle) : k_(k) {
     status_ = k.ob.reference_by_handle(handle, k.ob.file_type.guest, &body_);
     if (!body_) return;
-    object_ = file_objects().find(body_);
+    object_ = file_objects().find(xmem::guest(body_));
     if (!object_) {
         // Every File object gets its host state as it is created (open_object), so this is corrupt kernel state.
         std::fprintf(stderr, "xkrnl: File object %08X has no host state\n", unsigned(xmem::guest(body_)));

@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "host_table.h"
+#include "xkrnl/host_table.h"
 #include "xkrnl/kernel.h"
 #include "xkrnl/xbox_types.h"
 
@@ -68,7 +68,7 @@ std::string lower_case(std::string s);
 
 // The host state of a SymbolicLink object (NtOpenSymbolicLinkObject): a copy of the link's target. The object's
 // body in the pool is a fixed placeholder record of kLinkBodySize bytes, and this is kept in link_objects() under the
-// body's address (spec M14-D4), like a File object's.
+// body's guest address (spec M14-D4), like a File object's.
 struct LinkObject {
     std::string target;
 };
