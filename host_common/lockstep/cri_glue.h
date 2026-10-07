@@ -89,6 +89,7 @@ struct GameReplacement {
     const char* name;
     const void* function;
     xkrnl::NativeEntry native = nullptr;   // its adapter, which a native host overrides the translation with (M14-D11)
+    xkrnl::CallShape shape{};              // what a call of it pops, checked against the original's RET n
 };
 const std::vector<GameReplacement>& deterministic_game_replacements();
 // Normal mode's: the two lock hooks, at the cri_lock and cri_unlock rows.

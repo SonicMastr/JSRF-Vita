@@ -125,20 +125,32 @@ void XCDECL cri_unlock_threaded() {
     if (outermost) g_services.set_thread_priority(calling_thread(), t_saved_priority);
 }
 
+namespace {
+
+// A game patch's row: the function, and its adapter and call shape as the cdecl function it stands in for, from the one
+// name.
+template <auto F>
+GameReplacement patch_row(const char* name) {
+    return GameReplacement{name, reinterpret_cast<const void*>(F), xkrnl::adapter<F, xkrnl::CallConv::Cdecl>(),
+                           xkrnl::call_shape<F, xkrnl::CallConv::Cdecl>()};
+}
+
+}  // namespace
+
 const std::vector<GameReplacement>& normal_game_replacements() {
     static const std::vector<GameReplacement> table = {
-        {"cri_lock", reinterpret_cast<const void*>(&cri_lock_threaded), xkrnl::adapter<&cri_lock_threaded, xkrnl::CallConv::Cdecl>()},
-        {"cri_unlock", reinterpret_cast<const void*>(&cri_unlock_threaded), xkrnl::adapter<&cri_unlock_threaded, xkrnl::CallConv::Cdecl>()},
+        patch_row<&cri_lock_threaded>("cri_lock"),
+        patch_row<&cri_unlock_threaded>("cri_unlock"),
     };
     return table;
 }
 
 const std::vector<GameReplacement>& deterministic_game_replacements() {
     static const std::vector<GameReplacement> table = {
-        {"cri_lock", reinterpret_cast<const void*>(&cri_lock), xkrnl::adapter<&cri_lock, xkrnl::CallConv::Cdecl>()},
-        {"cri_unlock", reinterpret_cast<const void*>(&cri_unlock), xkrnl::adapter<&cri_unlock, xkrnl::CallConv::Cdecl>()},
-        {"cri_server_handshake", reinterpret_cast<const void*>(&cri_server_handshake), xkrnl::adapter<&cri_server_handshake, xkrnl::CallConv::Cdecl>()},
-        {"vblank_counter_read", reinterpret_cast<const void*>(&vblank_counter_read), xkrnl::adapter<&vblank_counter_read, xkrnl::CallConv::Cdecl>()},
+        patch_row<&cri_lock>("cri_lock"),
+        patch_row<&cri_unlock>("cri_unlock"),
+        patch_row<&cri_server_handshake>("cri_server_handshake"),
+        patch_row<&vblank_counter_read>("vblank_counter_read"),
     };
     return table;
 }

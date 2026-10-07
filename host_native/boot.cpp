@@ -213,6 +213,10 @@ bool override_game_patches(const symbols::SymbolDb& syms, const std::vector<lock
             err = "game patch " + row->name + " at " + symbols::hex8(row->address) + ": the XBE's bytes differ";
             return false;
         }
+        if (!native::pops_like_original(row->address, r.shape, err)) {
+            err = "game patch " + row->name + " at " + symbols::hex8(row->address) + " " + err;
+            return false;
+        }
         if (!native::override_with_adapter(row->address, r.native)) {
             err = "game patch " + row->name + ": no translated function at " + symbols::hex8(row->address);
             return false;
@@ -361,6 +365,13 @@ int boot(const Options& o) {
     for (const symbols::XdkSym& x : syms.xdk())
         if (x.name == "SetLastError") set_last_error = &x;
     if (!set_last_error) return fail("symbols: xdk.csv has no SetLastError row for the XPP stubs");
+    {
+        // As the hybrid host checks (host/boot.cpp): the stubs need the game's own function, so a policy that replaced
+        // or trapped it would break every XPP error.
+        const symbols::FunctionSym* f = syms.function_containing(set_last_error->address);
+        if (!patch::runs_original(patch::decide_xdk(*set_last_error, f ? f->section : std::string(), false)))
+            return fail("policy: SetLastError (0x00146429) is not run as the game's code, but the XPP stubs call it");
+    }
     xapi::set_services(xapi::Services{set_last_error->address});
 
     // Lockstep (spec M4b-D8, D9, D11), as on the hybrid host.
