@@ -9,6 +9,12 @@
 
 namespace host {
 
+// The rhi backend that draws the game (--renderer).
+enum class Renderer {
+    SdlGpu,   // SDL GPU on Direct3D 12 (spec M3a-D3), the default
+    Gles2,    // OpenGL ES 2.0 through SDL3: the PS Vita's renderer, run on the PC (spec M13 §3)
+};
+
 struct Options {
     std::filesystem::path xbe, data, userdata, log_file, symbols;
     bool check_layout = false;
@@ -31,6 +37,7 @@ struct Options {
     std::vector<std::string> ab;          // --ab <name>[,<name>...]: A/B these replacements (spec M7 criterion 3)
     uint32_t ab_every = 64;               // --ab-every <n>: compare every nth call of each (n from 1)
     bool stack_scrub = false;             // --stack-scrub: zero the guest stack below every row's call (spec M11-D8)
+    Renderer renderer = Renderer::SdlGpu; // --renderer <sdlgpu|gles2>
 };
 
 extern const char* const kUsage;
