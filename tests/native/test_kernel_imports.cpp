@@ -12,7 +12,7 @@
 #include <cstring>
 #include <string>
 
-#include "../xkrnl/kernel_fixture.h"
+#include "native_fixture.h"
 
 using namespace xkrnl;
 
@@ -26,8 +26,7 @@ constexpr uint16_t kDbgPrint = 8;                    // a function xkrnl does no
 }  // namespace
 
 TEST_CASE("a native host's kernel thunk table holds import ids and data export addresses") {
-    KernelFixture f({}, false, 0, test_support::GuestLayout::Block, /*guest_stack_blocks=*/true);
-    native::install(native::Options{});
+    NativeFixture f;
     auto* table = static_cast<uint32_t*>(f.block.bytes(16));
     table[0] = kOrdinalImport | kNtClose;
     table[1] = kOrdinalImport | kKeTickCount;
@@ -59,9 +58,6 @@ TEST_CASE("a native host's kernel thunk table holds import ids and data export a
     game::recomp::call_indirect(cpu, table[0]);
     CHECK(cpu.eax == uint32_t(STATUS_INVALID_HANDLE));
     CHECK(cpu.esp == esp);   // stdcall: RET 4 popped the argument with the return address
-
-    native::clear_externals();
-    native::uninstall();
 }
 
 TEST_CASE("install_kernel_imports refuses a slot that is not an ordinal import and an unknown ordinal") {

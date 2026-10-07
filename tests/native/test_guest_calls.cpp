@@ -16,7 +16,7 @@
 #include <cstring>
 #include <string>
 
-#include "../xkrnl/kernel_fixture.h"
+#include "native_fixture.h"
 
 using namespace xkrnl;
 
@@ -27,19 +27,9 @@ constexpr uint32_t kAddArgs = 0x00011000;    // cdecl int(int a, int b)
 constexpr uint32_t kSumDwords = 0x00011200;  // stdcall int(int* p, int n), RET 8
 constexpr uint32_t kStoreFma = 0x00011500;   // cdecl void(float* p, float* out): *out = p[0] * p[1] + p[2]
 
-// A kernel whose guest threads get stack blocks in every mode, as a native host's do, with the native hooks on and
-// the fixtures as the translation. The test's own thread is one the kernel adopts, so it gets a block on its first
-// guest call.
-struct NativeFixture : KernelFixture {
-    NativeFixture() : KernelFixture({}, false, 0, test_support::GuestLayout::Block, /*guest_stack_blocks=*/true) {
-        game::recomp::fixtures::register_translation();
-        native::install(native::Options{});
-    }
-    ~NativeFixture() {
-        native::clear_overrides();
-        native::clear_externals();
-        native::uninstall();
-    }
+// The native fixture (native_fixture.h) with the recompiler's fixtures as the translation.
+struct FixtureTranslation : NativeFixture {
+    FixtureTranslation() { game::recomp::fixtures::register_translation(); }
 };
 
 // A host function translated code calls: adds its two stack arguments, and calls the guest's add_args with them on
@@ -56,7 +46,7 @@ uint32_t XBOXAPI host_add_through_guest(uint32_t a, uint32_t b) {
 }  // namespace
 
 TEST_CASE("native call_guest runs a translation on the thread's guest stack and gives ESP back") {
-    NativeFixture f;
+    FixtureTranslation f;
     game::recomp::Cpu& cpu = native::thread_cpu();
     const uint32_t esp = cpu.esp;
     CHECK(esp != 0);
@@ -77,7 +67,7 @@ TEST_CASE("native call_guest runs a translation on the thread's guest stack and 
 }
 
 TEST_CASE("a guest thread from PsCreateSystemThreadEx runs its translated system routine on its stack block") {
-    NativeFixture f;
+    FixtureTranslation f;
     auto* in = static_cast<float*>(f.block.bytes(12));
     in[0] = 2.0f;
     in[1] = 3.0f;
@@ -93,7 +83,7 @@ TEST_CASE("a guest thread from PsCreateSystemThreadEx runs its translated system
 }
 
 TEST_CASE("translated code reaches a host function by address through its adapter, which may call guest code") {
-    NativeFixture f;
+    FixtureTranslation f;
     constexpr uint32_t kHostAddress = 0x00055550;   // no translation there
     native::set_external(kHostAddress, adapter<&host_add_through_guest, CallConv::Stdcall>());
     game::recomp::Cpu& cpu = native::thread_cpu();
@@ -114,7 +104,7 @@ TEST_CASE("a host call leaves the guest stack and ECX as the hybrid host's stack
     // the way out) and the save area EBP, ESI, EDI, EAX, ECX, EDX; nested guest calls below that; the return address
     // moved up by the bytes the callee popped, and ECX pointing at it. Translated code that reads stack it never wrote
     // then reads the same bytes on both hosts.
-    NativeFixture f;
+    FixtureTranslation f;
     constexpr uint32_t kHostAddress = 0x00055550;
     native::set_external(kHostAddress, adapter<&host_add_through_guest, CallConv::Stdcall>());
     game::recomp::Cpu& cpu = native::thread_cpu();
@@ -166,7 +156,7 @@ void record_trap(const char* name, uint32_t address) {
 }  // namespace
 
 TEST_CASE("a trap override stops the run where the hybrid host traps, naming the function") {
-    NativeFixture f;
+    FixtureTranslation f;
     native::set_trap_handler(&record_trap);   // the default prints and stops the process
     g_trapped_name = nullptr;
     REQUIRE(native::override_with_trap(kAddArgs, "D3DDevice_Unsupported"));
@@ -187,7 +177,7 @@ void record_stop(const char* line) {
 }  // namespace
 
 TEST_CASE("a call of an address with no translation and no host function stops the run, naming it and its caller") {
-    NativeFixture f;
+    FixtureTranslation f;
     native::set_stop_handler(&record_stop);   // the default prints and aborts
     g_stop_line.clear();
     game::recomp::Cpu& cpu = native::thread_cpu();
@@ -201,7 +191,7 @@ TEST_CASE("a call of an address with no translation and no host function stops t
 }
 
 TEST_CASE("an override puts a host function in place of a translation for its direct callers (spec M14-D11)") {
-    NativeFixture f;
+    FixtureTranslation f;
     REQUIRE(native::override_with_adapter(kAddArgs, adapter<&host_multiply, CallConv::Cdecl>()));
     const uint32_t args[2] = {20, 3};
     CHECK(call_routine(kDoubleSum, args, 2) == 120);   // (20 * 3) * 2: double_sum's call of add_args ran the host
@@ -226,7 +216,7 @@ TEST_CASE("a game override leaves the guest stack and registers as the hybrid ho
     // copies the stack arguments below them and CALLs the row through the stack switch, which leaves its own residue
     // below that call's return address (xkrnl_guest_entry_common); the keeper zeroes that return address where the
     // switch left it, drops the copies, puts the registers back and returns as the original's RET 8 would.
-    NativeFixture f;
+    FixtureTranslation f;
     REQUIRE(native::override_with_game_row(kAddArgs, portable_adapter<&portable_scale, CallConv::Thiscall>(),
                                            portable_call_shape<&portable_scale, CallConv::Thiscall>()));
     auto& self = f.block.object<uint32_t>(0);
@@ -280,7 +270,7 @@ TEST_CASE("the native host's game overrides are the override lists' rows, each w
 }
 
 TEST_CASE("an override must pop what the original's RET n pops, as the translation's dispatch table says (M14-D11)") {
-    NativeFixture f;
+    FixtureTranslation f;
     xkrnl::CallShape stdcall8;
     stdcall8.stack_bytes = 8;
     stdcall8.callee_pops = true;
