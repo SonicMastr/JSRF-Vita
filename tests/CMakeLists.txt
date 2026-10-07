@@ -87,7 +87,7 @@ target_sources(jsrf_tests PRIVATE xplat/test_pad_input.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xplat/src)
 
 # Kernel tests may look at internal state (libs/xkrnl/src) to check what the guest would see.
-target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_pool_layout.cpp xkrnl/test_routines.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp xkrnl/test_implementations.cpp
+target_sources(jsrf_tests PRIVATE xkrnl/test_adapter.cpp xkrnl/test_low_pool.cpp xkrnl/test_pool_layout.cpp xkrnl/test_routines.cpp xkrnl/test_thread_context.cpp xkrnl/test_kernel_lifetime.cpp xkrnl/test_implementations.cpp
   xkrnl/test_types.cpp xkrnl/test_ob.cpp xkrnl/test_dispatcher.cpp xkrnl/test_irql.cpp xkrnl/test_threads.cpp
   xkrnl/test_memory.cpp xkrnl/test_namespace.cpp xkrnl/test_files.cpp xkrnl/test_directory.cpp xkrnl/test_raw_disk.cpp
   xkrnl/test_time.cpp xkrnl/test_timer_dpc.cpp xkrnl/test_settings_hal.cpp xkrnl/test_rtl.cpp xkrnl/test_sha1.cpp xkrnl/test_xe_section.cpp xkrnl/test_av.cpp

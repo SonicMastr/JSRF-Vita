@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "xkrnl/adapter.h"
 #include "xkrnl/callconv.h"
 #include "xkrnl/exports.h"
 
@@ -128,12 +129,14 @@ const char* describe(ExitReason reason);
 // test passes a host routine's id (host_routine).
 using EntryPoint = xmem::GuestAddr;
 
-// One kernel function xkrnl implements: the host points the XBE's thunk slot for `ordinal` at `function`
-// (spec M2 §3.3). `conv` comes from the function's own type (see implementation_entry.h).
+// One kernel function xkrnl implements: the hybrid host points the XBE's thunk slot for `ordinal` at `function`
+// (spec M2 §3.3); a native host calls `native`, the function's adapter, from translated code (spec M14-D7). `conv`
+// comes from the function's own type (see implementation_entry.h).
 struct Implementation {
     uint16_t ordinal;
     const void* function;
     CallConv conv;
+    NativeEntry native = nullptr;
 };
 
 // Every implemented kernel function. The order is not significant: rows are grouped by function family, in

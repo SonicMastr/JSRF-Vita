@@ -1,0 +1,240 @@
+// Adapters (spec M14-D7): a host function called the way translated x86 code calls it, with its arguments on a guest
+// stack and in ECX/EDX. Each case builds the stack a caller would (the return address at ESP, then the arguments,
+// low dword first) and checks what the function received, the result registers and ESP afterwards.
+#include <doctest/doctest.h>
+#include <xkrnl/adapter.h>
+#include <xkrnl/callconv.h>
+#include <xkrnl/xbox_types.h>
+
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+
+#include "guest_block.h"
+
+using namespace xkrnl;
+
+namespace {
+
+constexpr uint32_t kReturnAddress = 0x00123456;
+
+// A guest stack in the block: ESP points at the return address, the arguments follow.
+GuestFrame frame_with_stack(test_support::GuestBlock& block, std::initializer_list<uint32_t> arguments) {
+    auto* stack = static_cast<uint32_t*>(block.bytes(0x100));
+    uint32_t* top = stack + 0x20;   // room below for nothing; the adapter only reads upward
+    top[0] = kReturnAddress;
+    size_t i = 1;
+    for (uint32_t a : arguments) top[i++] = a;
+    GuestFrame f;
+    f.esp = test_support::GuestBlock::addr(top);
+    return f;
+}
+
+// What the functions below received.
+struct Received {
+    uint32_t a = 0, b = 0, c = 0;
+    uint64_t wide = 0;
+    float single = 0;
+    double dbl = 0;
+    LARGE_INTEGER large{};
+    uint8_t byte = 0;
+    uint32_t pointed = 0;
+} g_got;
+
+uint32_t XBOXAPI three_dwords(uint32_t a, uint32_t b, uint32_t c) {
+    g_got.a = a;
+    g_got.b = b;
+    g_got.c = c;
+    return a + b + c;
+}
+
+// KeSetTimer's shape: a pointer, an 8-byte structure by value (two stack dwords), a pointer.
+BOOLEAN XBOXAPI pointer_large_pointer(xmem::GuestPtr<uint32_t> p, LARGE_INTEGER due, xmem::GuestPtr<uint32_t> q) {
+    g_got.pointed = *p;
+    g_got.large = due;
+    g_got.c = q.address();
+    return 0x01;
+}
+
+uint64_t XBOXAPI wide_result(uint64_t value, float scale) {
+    g_got.wide = value;
+    g_got.single = scale;
+    return value * 2;
+}
+
+float XBOXAPI float_result(double d) {
+    g_got.dbl = d;
+    return float(d) * 0.5f;
+}
+
+void XBOXAPI no_result(uint8_t byte) {
+    g_got.byte = byte;
+}
+
+int8_t XBOXAPI negative_byte() {
+    return -2;
+}
+
+// KfRaiseIrql's shape: a byte in CL, a byte result in AL.
+KIRQL XFASTCALL fastcall_byte(KIRQL new_irql) {
+    g_got.byte = new_irql;
+    return 2;
+}
+
+// Two register arguments and one on the stack.
+uint32_t XFASTCALL fastcall_three(uint32_t a, uint32_t b, uint32_t c) {
+    g_got.a = a;
+    g_got.b = b;
+    g_got.c = c;
+    return a ^ b ^ c;
+}
+
+// MSVC's fastcall: a 64-bit parameter goes on the stack and the next two small ones still take ECX and EDX.
+uint32_t XFASTCALL fastcall_wide_first(uint64_t wide, uint32_t a, uint32_t b) {
+    g_got.wide = wide;
+    g_got.a = a;
+    g_got.b = b;
+    return 0;
+}
+
+uint32_t XCDECL cdecl_two(uint32_t a, uint32_t b) {
+    g_got.a = a;
+    g_got.b = b;
+    return a - b;
+}
+
+}  // namespace
+
+TEST_CASE("a stdcall adapter reads its dwords from the stack, returns in EAX and pops them with the return address") {
+    test_support::GuestBlock block;
+    g_got = {};
+    GuestFrame f = frame_with_stack(block, {10, 20, 30});
+    const uint32_t esp = f.esp;
+    f.ecx = 0xCCCCCCCC;
+    f.edx = 0xDDDDDDDD;
+    adapter<&three_dwords, CallConv::Stdcall>()(f);
+    CHECK(g_got.a == 10);
+    CHECK(g_got.b == 20);
+    CHECK(g_got.c == 30);
+    CHECK(f.eax == 60);
+    CHECK(f.esp == esp + 4 + 12);   // RET 0xC
+    CHECK(f.ecx == 0xCCCCCCCC);     // the caller's ECX and EDX are untouched
+    CHECK(f.edx == 0xDDDDDDDD);
+    CHECK(f.returns_float == 0);
+}
+
+TEST_CASE("an adapter passes guest pointers and an 8-byte structure by value (KeSetTimer's shape)") {
+    test_support::GuestBlock block;
+    g_got = {};
+    auto& target = block.object<uint32_t>(0xFEEDF00D);
+    const uint32_t p = test_support::GuestBlock::addr(&target);
+    // DueTime = -10,000,000 (one second, relative): low dword first.
+    const int64_t due = -10'000'000;
+    GuestFrame f = frame_with_stack(block, {p, uint32_t(uint64_t(due) & 0xFFFFFFFFu), uint32_t(uint64_t(due) >> 32), 0x00ABCDEF});
+    const uint32_t esp = f.esp;
+    f.eax = 0xFFFFFFFF;
+    adapter<&pointer_large_pointer, CallConv::Stdcall>()(f);
+    CHECK(g_got.pointed == 0xFEEDF00D);
+    CHECK(g_got.large.QuadPart == due);
+    CHECK(g_got.c == 0x00ABCDEF);
+    CHECK(f.eax == 1);   // a BOOLEAN, zero-extended: the whole EAX is the value
+    CHECK(f.esp == esp + 4 + 16);
+}
+
+TEST_CASE("a 64-bit result goes in EDX:EAX, and a float argument arrives as its bits") {
+    test_support::GuestBlock block;
+    g_got = {};
+    const float scale = 1.5f;
+    uint32_t scale_bits;
+    std::memcpy(&scale_bits, &scale, 4);
+    GuestFrame f = frame_with_stack(block, {0x89ABCDEF, 0x01234567, scale_bits});
+    const uint32_t esp = f.esp;
+    adapter<&wide_result, CallConv::Stdcall>()(f);
+    CHECK(g_got.wide == 0x0123456789ABCDEFull);
+    CHECK(g_got.single == 1.5f);
+    CHECK(f.eax == 0x13579BDE);   // 0x0123456789ABCDEF * 2 = 0x02468ACF13579BDE
+    CHECK(f.edx == 0x02468ACF);
+    CHECK(f.esp == esp + 4 + 12);
+}
+
+TEST_CASE("a float result goes in ST0, and a double argument takes two dwords") {
+    test_support::GuestBlock block;
+    g_got = {};
+    const double d = 3.0;
+    uint64_t bits;
+    std::memcpy(&bits, &d, 8);
+    GuestFrame f = frame_with_stack(block, {uint32_t(bits), uint32_t(bits >> 32)});
+    const uint32_t esp = f.esp;
+    f.eax = 0x12345678;
+    adapter<&float_result, CallConv::Stdcall>()(f);
+    CHECK(g_got.dbl == 3.0);
+    CHECK(f.st0 == 1.5);
+    CHECK(f.returns_float == 1);
+    CHECK(f.eax == 0x12345678);   // not an integer result: EAX is left alone
+    CHECK(f.esp == esp + 4 + 8);
+}
+
+TEST_CASE("a byte argument is the low byte of its dword; a void result leaves EAX; a signed byte result is extended") {
+    test_support::GuestBlock block;
+    g_got = {};
+    GuestFrame f = frame_with_stack(block, {0xFFFFFF7F});   // the caller pushed a dword whose low byte is the value
+    const uint32_t esp = f.esp;
+    f.eax = 0xAAAAAAAA;
+    adapter<&no_result, CallConv::Stdcall>()(f);
+    CHECK(g_got.byte == 0x7F);
+    CHECK(f.eax == 0xAAAAAAAA);
+    CHECK(f.esp == esp + 4 + 4);
+
+    GuestFrame g = frame_with_stack(block, {});
+    adapter<&negative_byte, CallConv::Stdcall>()(g);
+    CHECK(g.eax == 0xFFFFFFFE);   // MOVSX: -2 in all of EAX
+}
+
+TEST_CASE("a fastcall adapter takes the first two small parameters from ECX and EDX and pops the rest") {
+    test_support::GuestBlock block;
+    g_got = {};
+    GuestFrame f = frame_with_stack(block, {0x33});
+    const uint32_t esp = f.esp;
+    f.ecx = 0x11;
+    f.edx = 0x22;
+    adapter<&fastcall_three, CallConv::Fastcall>()(f);
+    CHECK(g_got.a == 0x11);
+    CHECK(g_got.b == 0x22);
+    CHECK(g_got.c == 0x33);
+    CHECK(f.eax == (0x11u ^ 0x22u ^ 0x33u));
+    CHECK(f.esp == esp + 4 + 4);   // RET 4: only the stack argument
+
+    GuestFrame k = frame_with_stack(block, {});
+    const uint32_t k_esp = k.esp;
+    k.ecx = 0xFFFFFF01;   // KfRaiseIrql(1): CL holds the IRQL
+    adapter<&fastcall_byte, CallConv::Fastcall>()(k);
+    CHECK(g_got.byte == 1);
+    CHECK(k.eax == 2);
+    CHECK(k.esp == k_esp + 4);   // nothing on the stack but the return address
+}
+
+TEST_CASE("a fastcall 64-bit parameter goes on the stack without using up ECX or EDX") {
+    test_support::GuestBlock block;
+    g_got = {};
+    GuestFrame f = frame_with_stack(block, {0x44444444, 0x55555555});
+    const uint32_t esp = f.esp;
+    f.ecx = 7;
+    f.edx = 8;
+    adapter<&fastcall_wide_first, CallConv::Fastcall>()(f);
+    CHECK(g_got.wide == 0x5555555544444444ull);
+    CHECK(g_got.a == 7);
+    CHECK(g_got.b == 8);
+    CHECK(f.esp == esp + 4 + 8);
+}
+
+TEST_CASE("a cdecl adapter leaves its arguments for the caller and pops only the return address") {
+    test_support::GuestBlock block;
+    g_got = {};
+    GuestFrame f = frame_with_stack(block, {9, 4});
+    const uint32_t esp = f.esp;
+    adapter<&cdecl_two, CallConv::Cdecl>()(f);
+    CHECK(g_got.a == 9);
+    CHECK(g_got.b == 4);
+    CHECK(f.eax == 5);
+    CHECK(f.esp == esp + 4);
+}
