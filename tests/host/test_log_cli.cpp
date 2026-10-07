@@ -443,3 +443,24 @@ TEST_CASE("parse_cli reads --renderer: sdlgpu (the default) or gles2 (spec M13 Â
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer"}));
     CHECK(err == "--renderer needs sdlgpu or gles2");
 }
+
+TEST_CASE("parse_cli reads --recompiled, which needs --deterministic (spec M13-D11)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    const auto parse = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        return host::parse_cli(int(argv.size()), argv.data(), exe, err);
+    };
+    std::optional<host::Options> o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--recompiled", "all"});
+    REQUIRE(o);
+    CHECK(o->recompiled == "all");
+    o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--recompiled", "f_0003CA20,f_00039BE0"});
+    REQUIRE(o);
+    CHECK(o->recompiled == "f_0003CA20,f_00039BE0");
+    CHECK(parse({"jsrf", "--xbe", "d.xbe"})->recompiled.empty());
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--recompiled", "all"}));
+    CHECK(err == "--recompiled needs --deterministic");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--recompiled"}));
+    CHECK(err == "--recompiled needs a value");
+}

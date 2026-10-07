@@ -235,6 +235,20 @@ struct GuestRegs {
 };
 GuestRegs call_guest_regs(const void* fn, const uint32_t* args, uint32_t count, GuestRegs in);
 
+// For host code that crosses between the guest and host stacks itself instead of through the stubs above (the
+// recompiled rows' entries and calls on the hybrid host, spec M13-D11, which keep every register exact). A thread on a
+// stack block has this state; host code that switches to the host stack must put its frame below `host_sp` and move
+// `host_sp` below it while it runs, so nested entries stack up beneath. Assembly reads it at these offsets.
+struct StackSwitchState {
+    uint32_t host_sp = 0;     // +0: where the next guest->host entry puts its frame (below the host frames in use)
+    uint32_t guest_sp = 0;    // +4: where the next host->guest call starts (below the guest frames in use)
+    uint32_t host_low = 0;    // +8: the host stack, [host_low, host_high)
+    uint32_t host_high = 0;   // +12
+};
+// The offset from fs: of the TLS slot that holds the calling thread's StackSwitchState* (null on a thread that is not
+// on a stack block): `mov eax, fs:[offset]`. 0 when the build cannot switch stacks.
+uint32_t stack_switch_tls_offset();
+
 // For host code reached through a guest-entry stub (the stack scrub, spec M11-D8): the guest stack below that entry,
 // [*low, *top). `top` is the entry's register save area, which the stub reads on its way back (the guest's return
 // address is 28 bytes above it); `low` is the bottom of the thread's guest stack. False when the calling thread does

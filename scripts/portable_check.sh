@@ -14,6 +14,10 @@
 #   4. AArch64: build and run under qemu-aarch64 when the cross compiler and the emulator are installed; compile only
 #      when just the compiler is; otherwise say how to install them.
 # Build trees go to $JSRF_PORTABLE_BUILD (default ~/.cache/jsrf-portable), outside the repository.
+#
+# With JSRF_RECOMP_DIR set to a translation of the XBE that tools/recomp/recomp.py wrote (its --out folder, outside the
+# repository, for example a Windows build's build/win-x86-debug/recomp), every step also builds it as game_recomp
+# (spec M13 criterion 2), so the translation is shown to compile with each compiler.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,7 +33,12 @@ step() {
 configure() {
     local name="$1"
     shift
-    cmake -S "$repo" -B "$out/$name" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DJSRF_PORTABLE_ONLY=ON "$@" \
+    local recomp=()
+    if [ -n "${JSRF_RECOMP_DIR:-}" ]; then
+        recomp=("-DJSRF_RECOMP_DIR=$JSRF_RECOMP_DIR")
+    fi
+    cmake -S "$repo" -B "$out/$name" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DJSRF_PORTABLE_ONLY=ON \
+        "${recomp[@]}" "$@" \
         > "$out/$name.configure.log" || { cat "$out/$name.configure.log"; return 1; }
 }
 

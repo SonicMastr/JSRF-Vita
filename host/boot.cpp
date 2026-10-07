@@ -3,11 +3,15 @@
 #include <windows.h>
 #include <xmem/guest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,6 +21,7 @@
 #include "loader/loader.h"
 #include "frame_stats.h"
 #include "game/hybrid/kernel_services.h"
+#include "game/hybrid/recomp_rows.h"
 #include "game/hybrid/x87_exact.h"
 #include "input/live_input.h"
 #include "input/recording_input.h"
@@ -30,8 +35,11 @@
 #include "lockstep/zcache.h"
 #include "log.h"
 #include "patch/ab_harness.h"
+#include "patch/fs_rewrite.h"
 #include "patch/game_replacements.h"
 #include "patch/policy.h"
+#include "patch/recompiled.h"
+#include "patch/recompiled_ab.h"
 #include "patch/redirect.h"
 #include "patch/registry.h"
 #include "patch/trap.h"
@@ -98,6 +106,14 @@ void on_lockstep_failed(const char*) {
 [[noreturn]] void game_fatal(const char* message) {
     log::write(log::Level::Error, "game: %s", message);
     runtime::end_process(6, "game: stopped (exit code 6)");
+}
+
+// RDTSC in recompiled code (spec M13-D12): the kernel's virtual clock on QueryPerformanceCounter's 733 MHz scale (spec
+// M3a-D6), read without moving it. The original's RDTSC reads the processor's counter and leaves the virtual clock
+// alone, so a read that moved it (as a guest QueryPerformanceCounter does, M4b amendment A5) would shift every later
+// time the game reads. The game's one RDTSC (0x0015FA20, called at 0x00013B33) discards its result (M4b survey §9.3).
+uint64_t recompiled_timestamp() {
+    return xapi::performance_ticks_from_ns(xkrnl::virtual_clock_now_ns().value_or(xplat_monotonic_ns()));
 }
 
 // The frame hook Swap calls (xd3d8::Services::frame_presented is a plain function pointer). Set before the guest
@@ -411,7 +427,15 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     }
     // A/B mode (spec M7 criterion 3): each --ab name must be a replacement that is on.
     std::vector<const game::Replacement*> compared;
+    // Names of recompiled rows (f_0003CA20, or `recompiled` for all of them, spec M13-D11) are A/B'd by the recompiled
+    // rows' own harness, below.
+    std::vector<std::string> recompiled_ab_names;
     for (const std::string& name : o.ab) {
+        if (name == "recompiled" || name.rfind("recompiled:", 0) == 0 || name.rfind("f_", 0) == 0) {
+            if (o.recompiled.empty()) return fail("--ab: " + name + " needs --recompiled");
+            recompiled_ab_names.push_back(name);
+            continue;
+        }
         const game::Replacement* found = nullptr;
         for (const game::Replacement* r : replaced) found = name == r->name ? r : found;
         if (!found) return fail("--ab: " + name + " is not a replacement that is on");
@@ -465,6 +489,92 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         if (o.stack_scrub)
             log::write(log::Level::Info, "game: stack scrub on %zu rows, %zu of them running their original",
                        patched.size(), originals.size());
+    }
+    // Recompiled rows (spec M13-D11), patched last: an address another patch already owns (a decompiled row, the stack
+    // scrub's entry, an XDK or fs: patch) stays with it, and the translations call it as x86 code.
+    if (!o.recompiled.empty()) {
+        size_t count = 0;
+        const game::recomp::DispatchEntry* translation_entries = game::recomp::dispatch_entries(&count);
+        if (count == 0)
+            return fail("--recompiled: this jsrf.exe has no translation of the game (build it with -Xbe, spec M13-D1)");
+        if (lockstep_header.xbe_sha1 != game::recomp::translation_xbe_sha1())
+            return fail(std::string("--recompiled: this jsrf.exe's translation was made from another XBE (SHA-1 ") +
+                        game::recomp::translation_xbe_sha1() + ", loaded " + lockstep_header.xbe_sha1 + ")");
+        const std::span<const game::recomp::DispatchEntry> translations(translation_entries, count);
+        const std::optional<std::vector<game::recomp::DispatchEntry>> chosen =
+            patch::choose_recompiled(o.recompiled, translations, err);
+        if (!chosen) return fail(err);
+        // Every known start: a JMP's 5 bytes must not reach the next one.
+        std::vector<uint32_t> starts;
+        std::map<uint32_t, uint32_t> sizes;
+        for (const symbols::FunctionSym& f : syms.functions()) {
+            starts.push_back(f.address);
+            sizes[f.address] = f.size;
+        }
+        for (const game::recomp::DispatchEntry& e : translations) starts.push_back(e.address);
+        std::sort(starts.begin(), starts.end());
+        const patch::RecompiledPlan recompiled_plan = patch::plan_recompiled(
+            *chosen, translations, starts,
+            [&sizes](uint32_t address) {
+                const auto it = sizes.find(address);
+                return it == sizes.end() ? 0u : it->second;
+            },
+            [&img](uint32_t va, uint32_t n) { return img.bytes_at(va, n); }, mem);
+        // fs: in the game's code is the thread's fake KPCR, whose TLS slot is in TEB.TlsSlots (spec §6.2).
+        game::hybrid::install_recompiled(patch::kTebTlsSlotsOffset + 4 * runtime::fake_kpcr_tls_slot(),
+                                         &recompiled_timestamp);
+        game::hybrid::set_recompiled_rows(recompiled_plan.on);
+        if (!patch::apply_recompiled(recompiled_plan, mem, rt.arena(), err, &rt.patch_log()))
+            return fail(err + " (" + cert + ")");
+        log::write(log::Level::Info,
+                   "recomp: %zu translations on, %zu of them patched; %zu addresses left to other patches",
+                   recompiled_plan.on.size(), recompiled_plan.patched.size(), recompiled_plan.owned.size());
+        if (!recompiled_ab_names.empty()) {
+            patch::RecompiledAbConfig ab;
+            for (const std::string& name : recompiled_ab_names) {
+                if (name == "recompiled") {
+                    for (const game::recomp::DispatchEntry& e : recompiled_plan.on) ab.rows.push_back(e.address);
+                    continue;
+                }
+                // recompiled:<lo>-<hi> (hex): the rows that are on at addresses in [lo, hi), for bisecting.
+                if (name.rfind("recompiled:", 0) == 0) {
+                    const std::string range = name.substr(11);
+                    const size_t dash = range.find('-');
+                    char* end_lo = nullptr;
+                    char* end_hi = nullptr;
+                    const unsigned long lo = std::strtoul(range.c_str(), &end_lo, 16);
+                    const unsigned long hi =
+                        dash == std::string::npos ? 0 : std::strtoul(range.c_str() + dash + 1, &end_hi, 16);
+                    if (dash == std::string::npos || end_lo != range.c_str() + dash || !end_hi || *end_hi != 0)
+                        return fail("--ab: " + name + " is not recompiled:<lo>-<hi> in hex");
+                    for (const game::recomp::DispatchEntry& e : recompiled_plan.on) {
+                        if (e.address >= lo && e.address < hi) ab.rows.push_back(e.address);
+                    }
+                    continue;
+                }
+                bool on = false;
+                for (const game::recomp::DispatchEntry& e : recompiled_plan.on) {
+                    if (patch::choose_recompiled(name, std::span(&e, 1), err)) {
+                        ab.rows.push_back(e.address);
+                        on = true;
+                    }
+                }
+                if (!on) return fail("--ab: " + name + " is not a recompiled row that is on");
+            }
+            for (const game::recomp::DispatchEntry& e : recompiled_plan.patched) {
+                const std::span<const uint8_t> bytes = img.bytes_at(e.address, 5);
+                ab.originals[e.address] = std::vector<uint8_t>(bytes.begin(), bytes.end());
+            }
+            ab.every = o.ab_every;
+            ab.code = mem;
+            ab.regions = patch::game_global_regions();
+            ab.stop = [](const std::string& line) { runtime::end_process(5, line.c_str()); };
+            ab.kernel_activity = [] {
+                return xkrnl::token_handoffs().value_or(0) + xkrnl::virtual_clock_now_ns().value_or(0);
+            };
+            log::write(log::Level::Info, "recomp: A/B on %zu rows, every %u calls", ab.rows.size(), o.ab_every);
+            patch::start_recompiled_ab(std::move(ab));
+        }
     }
     // Data exports point at the kernel's own storage (spec M2 §4.4): ExEventObjectType and
     // PsThreadObjectType are its type objects, the rest are variables in its low pool.

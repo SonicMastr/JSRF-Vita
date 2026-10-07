@@ -20,7 +20,8 @@ add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/matrix/stack.
   src/text/checkpoints_task.cpp src/text/light_task.cpp src/text/printer_text.cpp src/text/phased_draw_object.cpp
   src/progress/status.cpp
   src/task/task.cpp src/task/kill.cpp src/task/manager.cpp src/task/chain.cpp
-  src/collision/world.cpp src/random/random.cpp src/motion/frame.cpp src/digits/digits.cpp src/draw/draw_object.cpp)
+  src/collision/world.cpp src/random/random.cpp src/motion/frame.cpp src/digits/digits.cpp src/draw/draw_object.cpp
+  src/recomp/runtime.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
 target_link_libraries(game PUBLIC xmem)
@@ -63,4 +64,77 @@ endif()
 
 if(JSRF_BUILD_HOST)
   add_subdirectory(hybrid)
+endif()
+
+# Code tools/recomp generated (spec M13-D10) compiles with warnings off: the project's /W4 is replaced on the target,
+# since adding /W0 after it makes cl warn that one overrides the other (D9025). Guest memory is reached at every type,
+# so GCC and Clang must not assume strict aliasing.
+function(jsrf_generated_code target)
+  if(MSVC)
+    get_target_property(options ${target} COMPILE_OPTIONS)
+    string(REPLACE "/W4" "/W0" options "${options}")
+    set_target_properties(${target} PROPERTIES COMPILE_OPTIONS "${options}")
+  else()
+    target_compile_options(${target} PRIVATE -w -fno-strict-aliasing)
+  endif()
+endfunction()
+
+# The translation of the user's own XBE (spec M13): every function of it, the CRT's and the XDK's too (a library
+# function the hybrid host replaces is left to its replacement there). tools/recomp/recomp.py writes it into the build tree when the build
+# knows where default.xbe is (build.ps1 -Xbe sets JSRF_XBE). It is a mechanical translation of the game's code, so it
+# lives only in the build tree and is never committed (AGENTS rule 3). Without an XBE there is no game_recomp.
+# JSRF_RECOMP_DIR instead names a translation already written (recomp.py's --out folder, outside the repository), for
+# builds whose machine has no Python capstone module: the WSL compilers and the Vita's (scripts/portable_check.sh).
+set(JSRF_XBE "$ENV{JSRF_XBE}" CACHE FILEPATH "the user's default.xbe, for the tests and the recompiler (spec M13)")
+set(JSRF_RECOMP_DIR "" CACHE PATH "an existing translation of the XBE to build instead of translating JSRF_XBE")
+set(JSRF_RECOMP_SHARDS 32)
+set(recomp_sources "")
+if(JSRF_RECOMP_DIR)
+  set(recomp_dir "${JSRF_RECOMP_DIR}")
+  file(GLOB recomp_sources "${recomp_dir}/recomp_*.cpp")
+  if(NOT EXISTS "${recomp_dir}/recomp_generated.h" OR NOT recomp_sources)
+    message(FATAL_ERROR "JSRF_RECOMP_DIR ${recomp_dir} holds no translation (recomp_generated.h, recomp_*.cpp)")
+  endif()
+elseif(JSRF_XBE AND EXISTS "${JSRF_XBE}")
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  set(recomp_dir "${CMAKE_BINARY_DIR}/recomp")
+  set(recomp_outputs "${recomp_dir}/recomp_generated.h" "${recomp_dir}/recomp_dispatch.cpp"
+      "${recomp_dir}/recomp_manifest.txt")
+  set(recomp_sources "${recomp_dir}/recomp_dispatch.cpp")
+  math(EXPR last_shard "${JSRF_RECOMP_SHARDS} - 1")
+  foreach(i RANGE ${last_shard})
+    string(LENGTH "${i}" digits)
+    set(shard "${i}")
+    if(digits EQUAL 1)
+      set(shard "0${i}")
+    endif()
+    list(APPEND recomp_outputs "${recomp_dir}/recomp_${shard}.cpp")
+    list(APPEND recomp_sources "${recomp_dir}/recomp_${shard}.cpp")
+  endforeach()
+  file(GLOB recomp_tool "${CMAKE_SOURCE_DIR}/tools/recomp/*.py")
+  add_custom_command(OUTPUT ${recomp_outputs}
+    COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/recomp/recomp.py" --xbe "${JSRF_XBE}"
+            --symbols "${CMAKE_SOURCE_DIR}/symbols" --out "${recomp_dir}" --shards ${JSRF_RECOMP_SHARDS}
+            --origins game,crt,xdk
+    DEPENDS ${recomp_tool} "${CMAKE_SOURCE_DIR}/symbols/functions.csv"
+            "${CMAKE_SOURCE_DIR}/symbols/discovered_functions.csv" "${CMAKE_SOURCE_DIR}/symbols/calls.csv"
+            "${JSRF_XBE}"
+    COMMENT "Translating the XBE's game code to C++ (tools/recomp, spec M13)"
+    VERBATIM)
+endif()
+if(recomp_sources)
+  add_library(game_recomp STATIC ${recomp_sources})
+  target_include_directories(game_recomp PRIVATE "${recomp_dir}")
+  target_link_libraries(game_recomp PUBLIC game)
+  target_compile_options(game_recomp PRIVATE ${JSRF_GAME_FP_OPTIONS})
+  # Spec M13-D10: the generated code is optimized everywhere, as the rest of this directory is (above), and compiles
+  # without warnings: it is mechanical, reads registers it just wrote, and leaves labels no jump uses.
+  jsrf_generated_code(game_recomp)
+  if(MSVC)
+    target_compile_options(game_recomp PRIVATE /bigobj)
+  endif()
+  if(JSRF_BUILD_HOST)
+    # On the hybrid host every call goes to whatever is at the address (spec M13-D11).
+    target_compile_definitions(game_recomp PRIVATE JSRF_RECOMP_HYBRID)
+  endif()
 endif()

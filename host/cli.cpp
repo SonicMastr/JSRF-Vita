@@ -45,7 +45,7 @@ const char* const kUsage =
     "            [--deterministic [--unpaced]] [--hash-log <file>] [--hash-compare <file>]\n"
     "            [--poke <addr>=<dword>@<frame> | *<pointer>+<offset>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
     "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
-    "            [--stack-scrub] [--renderer sdlgpu|gles2]\n"
+    "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2]\n"
     "       jsrf --check-layout\n";
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
@@ -193,6 +193,14 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
             o.replacements = argv[++i];
             continue;
         }
+        else if (a == "--recompiled") {
+            if (i + 1 >= argc || std::string_view(argv[i + 1]).empty()) {
+                err = "--recompiled needs a value";
+                return std::nullopt;
+            }
+            o.recompiled = argv[++i];
+            continue;
+        }
         if (!target) {
             err = "unknown argument " + std::string(a);
             return std::nullopt;
@@ -266,6 +274,12 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
     // Spec M11-D8: rows that are not replaced run their original with its bytes put back, as A/B does.
     if (o.stack_scrub && !o.deterministic) {
         err = "--stack-scrub needs --deterministic";
+        return std::nullopt;
+    }
+    // Spec M13-D11: the recompiled rows share one CPU context and switch stacks themselves, both of which need one guest
+    // thread at a time on its stack block.
+    if (!o.recompiled.empty() && !o.deterministic) {
+        err = "--recompiled needs --deterministic";
         return std::nullopt;
     }
     if (!o.replacements.empty() && o.replacements != "none" &&
