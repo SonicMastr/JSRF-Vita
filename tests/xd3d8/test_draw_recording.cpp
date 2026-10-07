@@ -39,12 +39,12 @@ struct ColorUvVertex {
 template <typename V, size_t N>
 void bind_stream(const V (&vertices)[N]) {
     D3DVertexBuffer* vb = nullptr;
-    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof vertices, 0, 0, 0, &vb) == kS_OK);
+    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof vertices, 0, 0, 0, out(vb)) == kS_OK);
     BYTE* p = nullptr;
-    D3DVertexBuffer_Lock(vb, 0, sizeof vertices, &p, 0);
+    D3DVertexBuffer_Lock(gp(vb), 0, sizeof vertices, out(p), 0);
     std::memcpy(p, vertices, sizeof vertices);
-    D3DDevice_SetStreamSource(0, vb, sizeof(V));
-    D3DResource_Release(vb);   // the stream's internal reference keeps it
+    D3DDevice_SetStreamSource(0, gp(vb), sizeof(V));
+    D3DResource_Release(resource(vb));   // the stream's internal reference keeps it
 }
 
 const rhi::DrawCall& only_draw() {
@@ -103,7 +103,7 @@ TEST_CASE("an XYZRHW indexed triangle list (the logos) becomes one pre-transform
     D3DDevice_SetVertexShader(0x1C4);
     logo_render_states(f);
     const uint16_t indices[6] = {0, 1, 2, 2, 1, 3};
-    D3DDevice_DrawIndexedVertices(5, 6, indices);
+    D3DDevice_DrawIndexedVertices(5, 6, g_as<uint16_t>(indices));
     const rhi::DrawCall& c = only_draw();
     CHECK(c.program.vertex == rhi::VertexMode::PreTransformed);
     CHECK_FALSE(c.program.lighting);
@@ -155,8 +155,8 @@ TEST_CASE("a draw binds the textures its keyed stages read, with their samplers"
     D3DDevice_SetVertexShader(0x1C4);
     logo_stage(f);
     D3DTexture* tex = nullptr;
-    REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, 0x0C, 0, &tex) == kS_OK);
-    D3DDevice_SetTexture(0, tex);
+    REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, 0x0C, 0, out(tex)) == kS_OK);
+    D3DDevice_SetTexture(0, gp(tex));
     D3DDevice_DrawVertices(6, 0, 4);
     const rhi::DrawCall& c = only_draw();
     CHECK(c.prim == rhi::Prim::TriangleStrip);
@@ -166,7 +166,7 @@ TEST_CASE("a draw binds the textures its keyed stages read, with their samplers"
     CHECK(c.textures[1].texture == 0);                 // stage 1 is not keyed
     CHECK(detail::frame().texture_creates().size() == 1);
     D3DDevice_SetTexture(0, nullptr);
-    D3DResource_Release(tex);
+    D3DResource_Release(resource(tex));
 }
 
 TEST_CASE("an indexed fixed-function draw copies only the vertices it reads and rebases its indices") {
@@ -179,7 +179,7 @@ TEST_CASE("an indexed fixed-function draw copies only the vertices it reads and 
     D3DDevice_SetIndices(nullptr, 4);   // base vertex 4
     // Indices {2, 5, 3} + base 4 read vertices 6, 9 and 7: the copied range is 6..9, rebased to {0, 3, 1}.
     const uint16_t indices[3] = {2, 5, 3};
-    D3DDevice_DrawIndexedVertices(5, 3, indices);
+    D3DDevice_DrawIndexedVertices(5, 3, g_as<uint16_t>(indices));
     const rhi::DrawCall& c = only_draw();
     CHECK(c.program.vertex == rhi::VertexMode::FixedFunction);
     rhi::VertexLayout expected;
@@ -206,11 +206,11 @@ TEST_CASE("a fixed-function draw carries WORLD x VIEW x PROJECTION and the D3D v
     view.m[3][1] = 3.0f;
     projection.m[0][0] = projection.m[1][1] = projection.m[2][2] = 2.0f;
     projection.m[3][3] = 1.0f;
-    D3DDevice_SetTransform(6, &world);
-    D3DDevice_SetTransform(0, &view);
-    D3DDevice_SetTransform(1, &projection);
+    D3DDevice_SetTransform(6, g(&world));
+    D3DDevice_SetTransform(0, g(&view));
+    D3DDevice_SetTransform(1, g(&projection));
     const D3DVIEWPORT8 vp{0, 0, 320, 240, 0.0f, 1.0f};
-    D3DDevice_SetViewport(&vp);
+    D3DDevice_SetViewport(g(&vp));
     D3DDevice_DrawVertices(5, 0, 3);
     const rhi::DrawCall& c = only_draw();
     const float* m = c.vertex_uniforms.world_view_proj;
@@ -259,7 +259,7 @@ TEST_CASE("a long indexed draw rebases every one of its indices") {
     D3DDevice_SetIndices(nullptr, 0);
     std::vector<uint16_t> indices(3000);
     for (size_t k = 0; k < indices.size(); ++k) indices[k] = uint16_t(100 + (k * 7) % 450);   // 100..549
-    D3DDevice_DrawIndexedVertices(5, UINT(indices.size()), indices.data());
+    D3DDevice_DrawIndexedVertices(5, UINT(indices.size()), g(indices.data(), indices.size()));
     const rhi::DrawCall& c = only_draw();
     CHECK(c.vertices.size == 450 * sizeof(ColorVertex));   // vertices 100..549
     const std::vector<uint16_t> recorded = indices_of(c);
@@ -278,7 +278,7 @@ TEST_CASE("an indexed triangle fan rebases its indices, then becomes a triangle 
     // Indices {5, 3, 4, 6} + base 2 read vertices 7, 5, 6, 8: the copied range is 5..8, rebased to {2, 0, 1, 3};
     // the fan (0, 1, 2), (0, 2, 3) over them is {2, 0, 1, 2, 1, 3}.
     const uint16_t indices[4] = {5, 3, 4, 6};
-    D3DDevice_DrawIndexedVertices(7, 4, indices);
+    D3DDevice_DrawIndexedVertices(7, 4, g_as<uint16_t>(indices));
     const rhi::DrawCall& c = only_draw();
     CHECK(c.vertices.size == 4 * sizeof(ColorVertex));
     CHECK(indices_of(c) == std::vector<uint16_t>{2, 0, 1, 2, 1, 3});
@@ -322,7 +322,7 @@ TEST_CASE("draws the design cannot render are skipped, counted by reason and war
     f.set_render_state(62, 1);
     // Index 1000 at stride 16 reads up to byte 16016; the 64-byte buffer's allocation is one 4096-byte page: range.
     const uint16_t wild[3] = {0, 1, 1000};
-    D3DDevice_DrawIndexedVertices(5, 3, wild);
+    D3DDevice_DrawIndexedVertices(5, 3, g_as<uint16_t>(wild));
     D3DDevice_SetVertexShader(0x2042);                    // an unknown FVF bit: fvf
     D3DDevice_DrawVertices(5, 0, 3);
     // A vertex-shader handle (bit 0) xd3d8 never issued: vsh now, and still vsh once vertex programs are drawn.
@@ -383,7 +383,7 @@ TEST_CASE("DrawVerticesUP draws the vertices the call hands over") {
     D3dFixture f;
     create_jsrf_device();
     D3DDevice_SetVertexShader(0x1C4);
-    D3DDevice_DrawVerticesUP(6, 4, kLogoQuad, sizeof(RhwVertex));
+    D3DDevice_DrawVerticesUP(6, 4, g_as<BYTE>(kLogoQuad), sizeof(RhwVertex));
     const rhi::DrawCall& c = only_draw();
     CHECK(c.count == 4);
     CHECK(clip_vertex(c, 3).position[0] == doctest::Approx(1.0f));
@@ -394,8 +394,8 @@ TEST_CASE("Swap logs the d3d: draws line every 600th presented frame, then count
     D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
     D3DPRESENT_PARAMETERS p = jsrf_present_parameters();
     p.FullScreen_PresentationInterval = kPresentIntervalImmediate;   // no vblank wait: 600 Swaps in a moment
-    void* device = nullptr;
-    REQUIRE(Direct3D_CreateDevice(0, 1, 0, 0x40, &p, &device) == kS_OK);
+    xmem::GuestAddr device = 0;
+    REQUIRE(Direct3D_CreateDevice(0, 1, 0, 0x40, g(&p), g(&device)) == kS_OK);
     const ColorVertex tri[3] = {};
     bind_stream(tri);
     D3DDevice_SetVertexShader(0x042);
@@ -421,7 +421,7 @@ TEST_CASE("a converted primitive whose generated pattern is empty draws nothing 
     D3DDevice_DrawVertices(8, 0, 3);
     // The same through indices: {0, 0, 1} is 3 indices, which make no quad.
     const uint16_t partial[3] = {0, 0, 1};
-    D3DDevice_DrawIndexedVertices(8, 3, partial);
+    D3DDevice_DrawIndexedVertices(8, 3, g_as<uint16_t>(partial));
     // A fan needs 3 vertices.
     D3DDevice_DrawVertices(7, 0, 2);
     // Begin/End with 3 vertices of a quad list.

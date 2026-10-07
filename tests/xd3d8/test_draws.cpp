@@ -12,10 +12,10 @@ TEST_CASE("each draw kind is counted and logged once") {
     D3DDevice_DrawVertices(5 /*triangle list*/, 0, 300);
     D3DDevice_DrawVertices(6 /*strip*/, 0, 10);
     const uint16_t indices[6] = {0, 1, 2, 2, 1, 3};
-    D3DDevice_DrawIndexedVertices(5, 6, indices);
+    D3DDevice_DrawIndexedVertices(5, 6, g_as<uint16_t>(indices));
     const float verts[12] = {};
-    D3DDevice_DrawVerticesUP(8 /*quad list*/, 4, verts, 12);
-    D3DDevice_DrawIndexedVerticesUP(5, 6, indices, verts, 12);
+    D3DDevice_DrawVerticesUP(8 /*quad list*/, 4, g_as<BYTE>(verts), 12);
+    D3DDevice_DrawIndexedVerticesUP(5, 6, g_as<uint16_t>(indices), g_as<BYTE>(verts), 12);
     D3DDevice_Begin(8);
     D3DDevice_SetVertexData2f(0, 0.0f, 0.0f);
     D3DDevice_SetVertexData4f(1, 0.0f, 0.0f, 0.0f, 1.0f);

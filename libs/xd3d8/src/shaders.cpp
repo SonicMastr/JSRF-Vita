@@ -180,8 +180,10 @@ void forget_shaders() {
 
 }  // namespace detail
 
-HRESULT XBOXAPI D3DDevice_CreateVertexShader(const DWORD* pDeclaration, const DWORD* pFunction, DWORD* pHandle,
-                                             DWORD Usage) {
+HRESULT XBOXAPI D3DDevice_CreateVertexShader(GuestPtr<const DWORD> declaration, GuestPtr<const DWORD> function,
+                                             GuestPtr<DWORD> pHandle, DWORD Usage) {
+    const DWORD* pDeclaration = declaration.get();
+    const DWORD* pFunction = function.get();
     auto* record = detail::new_record<detail::VertexShaderRecord>();
     if (!record) return kOutOfMemory;
     record->Magic = detail::kVertexShaderMagic;
@@ -227,20 +229,20 @@ void XBOXAPI D3DDevice_SetVertexShader(DWORD Handle) {
     detail::shadows().or_dirty(0x70 | 0x400 | 0x1200);   // 0x00190490 ORs the last two conditionally (see the top)
 }
 
-void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, const void* pConstantData, DWORD ConstantCount) {
+void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, GuestPtr<const float> pConstantData, DWORD ConstantCount) {
     detail::StateBlock& s = detail::device().state;
     const INT first = Register + 96;   // c[-96..95] are stored at index 0..191 (umbrella spec §9.3)
     if (first < 0 || first >= 192 || ConstantCount > DWORD(192 - first)) {
         xkrnl::warn_once("D3DDevice_SetVertexShaderConstant", DWORD(Register), "constants outside c[-96..95]; ignored");
         return;
     }
-    std::memcpy(s.vs_constants[first], pConstantData, ConstantCount * 16);
+    std::memcpy(s.vs_constants[first], pConstantData.get(), ConstantCount * 16);
 }
 
-HRESULT XBOXAPI D3DDevice_CreatePixelShader(const void* pPSDef, DWORD* pHandle) {
+HRESULT XBOXAPI D3DDevice_CreatePixelShader(GuestPtr<const BYTE> pPSDef, GuestPtr<DWORD> pHandle) {
     auto* rec = detail::new_record<detail::PixelShaderRecord>();
     if (!rec) return kOutOfMemory;
-    std::memcpy(rec->definition, pPSDef, sizeof rec->definition);
+    std::memcpy(rec->definition, pPSDef.get(), sizeof rec->definition);
     // A register the combiners cannot honour is drawn as the reference reads it (spec M5 §2.2), and said once.
     uint32_t words[57];
     std::memcpy(words, rec->definition, sizeof words);
@@ -281,13 +283,13 @@ void XBOXAPI D3DDevice_SetPixelShader(DWORD Handle) {
     detail::shadows().write(0x0019E2B4, definition_dword(0xD8));
 }
 
-void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, const void* pConstantData, DWORD ConstantCount) {
+void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, GuestPtr<const float> pConstantData, DWORD ConstantCount) {
     detail::StateBlock& s = detail::device().state;
     if (Register >= 16 || ConstantCount > 16 - Register) {
         xkrnl::warn_once("D3DDevice_SetPixelShaderConstant", Register, "constants past c15; ignored");
         return;
     }
-    std::memcpy(s.ps_constants[Register], pConstantData, ConstantCount * 16);
+    std::memcpy(s.ps_constants[Register], pConstantData.get(), ConstantCount * 16);
     const detail::PixelShaderRecord* shader = detail::pixel_shader(s.pixel_shader);
     if (!shader) {
         // The original reads [device+0x370]+8 unconditionally (0x00199DBA-0x00199DC0) and would fault.
@@ -295,8 +297,9 @@ void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, const void* pConst
                          "no pixel shader is set; the render-state slots are not updated");
         return;
     }
-    const float(*constants)[4] = reinterpret_cast<const float(*)[4]>(pConstantData);
-    for (DWORD k = 0; k < ConstantCount; ++k) detail::mirror_constant_into_render_state(*shader, Register + k, constants[k]);
+    const float* constants = pConstantData.get();   // ConstantCount registers of four floats
+    for (DWORD k = 0; k < ConstantCount; ++k)
+        detail::mirror_constant_into_render_state(*shader, Register + k, constants + k * 4);
 }
 
 }  // namespace xd3d8

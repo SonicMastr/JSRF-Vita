@@ -36,9 +36,9 @@ void set_stage(D3dFixture& f, uint32_t stage, uint32_t color_op, uint32_t c1, ui
 // A DXT1 texture bound to `stage` (the logos' format, survey §2.1). Only its presence matters to the pixel key.
 void bind_texture(uint32_t stage) {
     D3DTexture* tex = nullptr;
-    REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, 0x0C, 0, &tex) == kS_OK);
-    D3DDevice_SetTexture(stage, tex);
-    D3DResource_Release(tex);   // the stage's internal reference keeps it
+    REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, 0x0C, 0, out(tex)) == kS_OK);
+    D3DDevice_SetTexture(stage, gp(tex));
+    D3DResource_Release(resource(tex));   // the stage's internal reference keeps it
 }
 
 void check_stage(const rhi::StageKey& s, rhi::StageOp cop, rhi::StageArg c1, rhi::StageArg c2, rhi::StageOp aop,
@@ -353,7 +353,7 @@ TEST_CASE("pixel_key: a pixel shader selects the register combiners, with the st
     create_jsrf_device();
     Definition def = combiner_definition(1);
     DWORD ps = 0;
-    REQUIRE(D3DDevice_CreatePixelShader(def.bytes, &ps) == kS_OK);
+    REQUIRE(D3DDevice_CreatePixelShader(g_as<BYTE>(def.bytes), g(&ps)) == kS_OK);
     D3DDevice_SetPixelShader(ps);
     set_stage(f, 0, kSelectArg2, kTexture, kCurrent, kSelectArg2, kTexture, kCurrent);   // ignored under a shader
     bind_texture(0);
@@ -377,11 +377,11 @@ TEST_CASE("combiner_uniforms: the definition from the render states, constants, 
     Definition def = combiner_definition(3);
     def.set(0xE0, 0x00210000);   // PSInputTexture: stage 2 reads stage 1, stage 3 reads stage 2
     DWORD ps = 0;
-    REQUIRE(D3DDevice_CreatePixelShader(def.bytes, &ps) == kS_OK);
+    REQUIRE(D3DDevice_CreatePixelShader(g_as<BYTE>(def.bytes), g(&ps)) == kS_OK);
     D3DDevice_SetPixelShader(ps);
     // Every combiner constant maps to register 0 (PSC0Mapping and PSC1Mapping are 0), so c0 of every stage turns red.
     const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
-    D3DDevice_SetPixelShaderConstant(0, red, 1);
+    D3DDevice_SetPixelShaderConstant(0, g_as<float>(red), 1);
     // Stage 1's matrix in slot order: 22 BUMPENVMAT00, 23 BUMPENVMAT01, 24 BUMPENVMAT11, 25 BUMPENVMAT10 (facts §7).
     const float slots[4] = {0.5f, 0.25f, 1.0f, -0.25f};
     for (uint32_t k = 0; k < 4; ++k) {
@@ -419,10 +419,10 @@ TEST_CASE("CreatePixelShader warns once about a register the combiners cannot ho
     Definition reserved = combiner_definition(1);
     reserved.set(0x88, 0xC8060000);   // PSRGBInputs[0]: T0 * register 6, which is reserved
     DWORD a = 0, b = 0, c = 0;
-    REQUIRE(D3DDevice_CreatePixelShader(good.bytes, &a) == kS_OK);
+    REQUIRE(D3DDevice_CreatePixelShader(g_as<BYTE>(good.bytes), g(&a)) == kS_OK);
     CHECK(count_log_lines_starting_with("pixel shader register") == 0);
-    REQUIRE(D3DDevice_CreatePixelShader(reserved.bytes, &b) == kS_OK);
-    REQUIRE(D3DDevice_CreatePixelShader(reserved.bytes, &c) == kS_OK);
+    REQUIRE(D3DDevice_CreatePixelShader(g_as<BYTE>(reserved.bytes), g(&b)) == kS_OK);
+    REQUIRE(D3DDevice_CreatePixelShader(g_as<BYTE>(reserved.bytes), g(&c)) == kS_OK);
     CHECK(count_log_lines_starting_with("pixel shader register") == 1);
     D3DDevice_DeletePixelShader(a);
     D3DDevice_DeletePixelShader(b);
@@ -491,7 +491,7 @@ TEST_CASE("viewport: D3DVIEWPORT8 shifted by the 0.53125 screen-space offset, Mi
     D3dFixture f;
     create_jsrf_device();
     const D3DVIEWPORT8 vp{10, 20, 300, 200, 0.25f, 0.75f};
-    D3DDevice_SetViewport(&vp);
+    D3DDevice_SetViewport(g(&vp));
     const rhi::Viewport r = detail::viewport(detail::device());
     // Plan ruling R7, spec §4.3 "Viewport": the NV2A adds the screen-space offset to fixed-function positions too
     // (VIEWPORT_OFFSET; facts §2). 10 + 0.53125 and 20 + 0.53125 are exact in float.

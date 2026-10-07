@@ -73,15 +73,15 @@ TEST_CASE("a Clear of a render target other than the back buffer is recorded in 
     D3dFixture f;
     create_jsrf_device();
     D3DSurface* image = nullptr;
-    REQUIRE(D3DDevice_CreateImageSurface(64, 64, 0x12, &image) == kS_OK);
-    REQUIRE(D3DDevice_SetRenderTarget(image, nullptr) == kS_OK);
+    REQUIRE(D3DDevice_CreateImageSurface(64, 64, 0x12, out(image)) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(image), nullptr) == kS_OK);
     D3DDevice_Clear(0, nullptr, 0xF0, 0, 1.0f, 0);
     CHECK(detail::frame().pass_count() == 1);   // the frame began on the image's target
     CHECK(detail::frame().pass_target(0) != rhi::Target::Backbuffer);
     CHECK(detail::frame().clears().size() == 1);
     D3DSurface* back = nullptr;
-    D3DDevice_GetBackBuffer(0, 0, &back);
-    D3DDevice_SetRenderTarget(back, nullptr);
-    D3DResource_Release(back);
-    D3DResource_Release(image);
+    D3DDevice_GetBackBuffer(0, 0, out(back));
+    D3DDevice_SetRenderTarget(gp(back), nullptr);
+    D3DResource_Release(resource(back));
+    D3DResource_Release(resource(image));
 }

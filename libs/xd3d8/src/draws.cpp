@@ -85,7 +85,7 @@ void XBOXAPI D3DDevice_DrawVertices(DWORD PrimitiveType, UINT StartVertex, UINT 
     detail::record_draw(d, r);
 }
 
-void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount, const uint16_t* pIndexData) {
+void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const uint16_t> pIndexData) {
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawIndexedVertices")) return;
     count(detail::kDrawIndexedVertices, PrimitiveType, VertexCount);
     if (!pIndexData) {
@@ -99,12 +99,12 @@ void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount
     // VertexCount counts indices; each is offset by SetIndices' BaseVertexIndex (the game passes the index buffer's
     // Data + start * 2, notes §A).
     r.first_vertex = d.state.base_vertex;
-    r.indices = pIndexData;
+    r.indices = pIndexData.get();
     r.index_count = VertexCount;
     detail::record_draw(d, r);
 }
 
-void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, const void* pVertexStreamZeroData,
+void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const BYTE> pVertexStreamZeroData,
                                       UINT VertexStreamZeroStride) {
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawVerticesUP")) return;
     count(detail::kDrawVerticesUP, PrimitiveType, VertexCount);
@@ -112,24 +112,24 @@ void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, con
     // §2.2).
     detail::DrawRequest r;
     r.primitive = PrimitiveType;
-    r.source = detail::VertexSource{static_cast<const uint8_t*>(pVertexStreamZeroData),
-                                    VertexCount * VertexStreamZeroStride, VertexStreamZeroStride};
+    r.source = detail::VertexSource{pVertexStreamZeroData.get(), VertexCount * VertexStreamZeroStride,
+                                    VertexStreamZeroStride};
     r.vertex_count = VertexCount;
     detail::record_draw(detail::device(), r);
 }
 
-void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCount, const void* pIndexData,
-                                             const void* pVertexStreamZeroData, UINT VertexStreamZeroStride) {
+void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const uint16_t> pIndexData,
+                                             GuestPtr<const BYTE> pVertexStreamZeroData, UINT VertexStreamZeroStride) {
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawIndexedVerticesUP")) return;
     count(detail::kDrawIndexedVerticesUP, PrimitiveType, VertexCount);
     if (!pIndexData || VertexCount == 0) return;
-    const auto* indices = static_cast<const uint16_t*>(pIndexData);
+    const uint16_t* indices = pIndexData.get();
     // D3D reads up to the largest index, so that is the extent the call vouches for.
     const uint32_t largest = *std::max_element(indices, indices + VertexCount);
     detail::DrawRequest r;
     r.primitive = PrimitiveType;
-    r.source = detail::VertexSource{static_cast<const uint8_t*>(pVertexStreamZeroData),
-                                    (largest + 1) * VertexStreamZeroStride, VertexStreamZeroStride};
+    r.source = detail::VertexSource{pVertexStreamZeroData.get(), (largest + 1) * VertexStreamZeroStride,
+                                    VertexStreamZeroStride};
     r.indices = indices;
     r.index_count = VertexCount;
     detail::record_draw(detail::device(), r);
