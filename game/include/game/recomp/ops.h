@@ -86,18 +86,50 @@ inline uint16_t x87_compare(double a, double b) {
     return 0x4500;
 }
 
-// The status word's sticky exception flags (bits 0-5) as FNSTSW finds them: PE (precision, 0x20) alone. Every inexact
-// x87 result sets PE and only FNCLEX, FNINIT or FLDENV clear it, which the game's code never runs (two FNCLEX are in
-// CRT code, 0x0017BF83 and 0x0017F031), so after the first inexact operation at boot PE stays set. The other flags
-// (an invalid operation, a denormal, a division by zero, overflow, underflow) are rare and not tracked; with every
-// exception masked (control word 0x027F) none of them changes a result. A caller that keeps FNSTSW's AX in EAX
-// (0x00157BF0 returns it) sees the original's value.
-constexpr uint16_t kX87StickyFlags = 0x0020;
+// The status word's sticky exception flags (bits 0-5), which FNSTSW reports and which reach EAX through FNSTSW AX
+// (0x00157BF0 and 0x00116440 return them). With every exception masked (control word 0x027F) none changes a result;
+// only FNCLEX, FNINIT and FLDENV clear them, and the game's code runs none (two FNCLEX are in CRT code, 0x0017BF83 and
+// 0x0017F031). The translation keeps them in Cpu::x87_status:
+// - PE (precision, 0x20): every inexact result sets it, so after the first at boot it is always set; FNSTSW reports
+//   it set and nothing tracks it.
+// - DE (denormal operand, 0x02): an x87 instruction whose memory operand is a denormal float or double sets it
+//   (x87_f32, x87_f64).
+// - UE (underflow, 0x10): a store whose value is below the destination's smallest normal and rounds (x87_store_f32,
+//   x87_store_f64).
+// - IE, ZE and OE (invalid, division by zero, overflow) are not tracked.
+// The hybrid host keeps the FPU's own flags and these the same in both directions at every crossing (M13-D11).
+constexpr uint16_t kX87Precision = 0x0020;
+constexpr uint16_t kX87Underflow = 0x0010;
+constexpr uint16_t kX87Denormal = 0x0002;
+constexpr uint16_t kX87StickyMask = 0x003F;
 
 // FNSTSW: the condition bits with the stack's TOP field (bits 11-13), which a stack of `depth` values puts at
 // (8 - depth) mod 8, and the sticky flags.
-inline uint16_t x87_status_word(uint16_t conditions, uint32_t depth) {
-    return uint16_t(conditions | (((8 - depth) & 7) << 11) | kX87StickyFlags);
+inline uint16_t x87_status_word(uint16_t conditions, uint32_t depth, uint16_t sticky) {
+    return uint16_t((conditions & 0x4700) | (((8 - depth) & 7) << 11) | (sticky & kX87StickyMask) | kX87Precision);
+}
+
+// An x87 memory operand in single or double format, read as the x87 does: a denormal one sets DE.
+inline double x87_f32(Cpu& c, uint32_t bits) {
+    if ((bits & 0x7F800000u) == 0 && (bits & 0x007FFFFFu) != 0) c.x87_status |= kX87Denormal;
+    return double(as_f32(bits));
+}
+inline double x87_f64(Cpu& c, uint64_t bits) {
+    if ((bits & 0x7FF0000000000000ull) == 0 && (bits & 0x000FFFFFFFFFFFFFull) != 0) c.x87_status |= kX87Denormal;
+    return as_f64(bits);
+}
+
+// FST/FSTP to single or double format: a value below the format's smallest normal that does not fit exactly sets UE
+// (the x87 tests tininess before rounding; masked, it reports underflow only for an inexact result).
+inline void x87_store_f32(Cpu& c, uint32_t address, double v) {
+    const float f = float(v);
+    if (v != 0.0 && std::fabs(v) < 1.17549435082228750797e-38 && double(f) != v) c.x87_status |= kX87Underflow;
+    store_f32(address, f);
+}
+inline void x87_store_f64(Cpu& c, uint32_t address, double v) {
+    // The value is already a double: one in the denormal range was rounded there, as the store would round it.
+    if (std::fpclassify(v) == FP_SUBNORMAL) c.x87_status |= kX87Underflow;
+    store_f64(address, v);
 }
 
 // The x87's transcendental and remainder instructions. A null hook runs the portable body (std::); the hybrid host

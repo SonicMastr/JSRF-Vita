@@ -9,8 +9,11 @@
 //      a call that read the time stamp counter (the original reads the processor's, spec M13-D12);
 //   3. otherwise it keeps the translation's registers and the bytes it wrote and a copy of the game globals, undoes
 //      its writes, and runs the original (its first bytes put back) from the same registers;
-//   4. compares the general registers, ESP, XMM0-7, the x87 control word and ST0 for a float result, every byte the
-//      translation wrote, and the game globals, and stops the run at the first difference.
+//   4. compares the general registers, ESP, XMM0-7, the x87 control word and ST0 for a float result, and every byte
+//      the translation wrote, and stops the run at the first difference. The game globals (which would show a write
+//      of the original's that the translation misses) are compared on the first comparison of each function and
+//      every `globals_every`th after it: copying and comparing their 600 KB on every call made every-call A/B too
+//      slow for the run token's watchdog.
 // The run continues with the original's results, which equal the translation's.
 #include <cstdint>
 #include <functional>
@@ -29,7 +32,8 @@ struct RecompiledAbConfig {
     loader::VaSpan code;                         // where the originals are
     // The first 5 bytes of each patched row's original, to put back for its run (a row with no entry has no JMP).
     std::map<uint32_t, std::vector<uint8_t>> originals;
-    std::vector<AbRegion> regions;               // the game globals, compared after each call
+    std::vector<AbRegion> regions;               // the game globals
+    uint32_t globals_every = 64;                 // compare them on a function's first comparison and every nth
     std::function<void(const std::string&)> stop;   // ends the run (exit code 5 in jsrf.exe)
     std::function<uint64_t()> kernel_activity;   // as AbConfig::kernel_activity (spec M7-D4)
 };

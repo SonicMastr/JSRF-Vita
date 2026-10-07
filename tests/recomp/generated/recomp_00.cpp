@@ -202,15 +202,15 @@ void f_00011400(Cpu& c) {
         }
         // 00011404: fld dword ptr [eax]
         {
-            x0 = double(load_f32(eax));
+            x0 = x87_f32(c, load32(eax));
         }
         // 00011406: fmul dword ptr [eax + 4]
         {
-            x0 = x0 * double(load_f32(uint32_t(eax + 0x00000004u)));
+            x0 = x0 * x87_f32(c, load32(uint32_t(eax + 0x00000004u)));
         }
         // 00011409: fadd dword ptr [eax + 8]
         {
-            x0 = x0 + double(load_f32(uint32_t(eax + 0x00000008u)));
+            x0 = x0 + x87_f32(c, load32(uint32_t(eax + 0x00000008u)));
         }
         // 0001140C: ret
         {
@@ -253,7 +253,7 @@ void f_00011500(Cpu& c) {
         }
         // 00011510: fstp dword ptr [eax]
         {
-            store_f32(eax, float(x0));
+            x87_store_f32(c, eax, x0);
             
         }
         // 00011512: ret
@@ -273,16 +273,16 @@ void f_00011600(Cpu& c) {
     L_00011600:
         // 00011600: fld dword ptr [esp + 4]
         {
-            x0 = double(load_f32(uint32_t(esp + 0x00000004u)));
+            x0 = x87_f32(c, load32(uint32_t(esp + 0x00000004u)));
         }
         // 00011604: fcomp dword ptr [esp + 8]
         {
-            fsw = x87_compare(x0, double(load_f32(uint32_t(esp + 0x00000008u))));
+            fsw = x87_compare(x0, x87_f32(c, load32(uint32_t(esp + 0x00000008u))));
             
         }
         // 00011608: fnstsw ax
         {
-            eax = (eax & 0xFFFF0000u) | x87_status_word(fsw, 0);
+            eax = (eax & 0xFFFF0000u) | x87_status_word(fsw, 0, c.x87_status);
         }
         // 0001160A: test ah, 0x41
         {
@@ -641,7 +641,7 @@ void f_00011D00(Cpu& c) {
         }
         // 00011D04: fld dword ptr [eax]
         {
-            x0 = double(load_f32(eax));
+            x0 = x87_f32(c, load32(eax));
         }
         // 00011D06: call 0x17c3e8
         {
@@ -787,6 +787,96 @@ void f_00012100(Cpu& c) {
         // 0001210D: ret
         {
             c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00012200(Cpu& c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    uint16_t fsw = c.x87_status;
+    double x0 = 0;
+    L_00012200:
+        // 00012200: mov eax, dword ptr [esp + 4]
+        {
+            eax = load32(uint32_t(esp + 0x00000004u));
+        }
+        // 00012204: fld dword ptr [eax]
+        {
+            x0 = x87_f32(c, load32(eax));
+        }
+        // 00012206: fnstsw ax
+        {
+            eax = (eax & 0xFFFF0000u) | x87_status_word(fsw, 1, c.x87_status);
+        }
+        // 00012208: fstp st(0)
+        {
+            x0 = x0;
+            
+        }
+        // 0001220A: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00012300(Cpu& c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    uint16_t fsw = c.x87_status;
+    L_00012300:
+        // 00012300: fadd st(0)
+        {
+            c.st[c.st_top - 1] = c.st[c.st_top - 1] + c.st[c.st_top - 1];
+        }
+        // 00012302: ret
+        {
+            if (c.st_top != 0) { c.st0 = c.st[c.st_top - 1]; c.returns_float = 1u; c.st_top -= 1; } else { c.returns_float = 0u; }
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00012380(Cpu& c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    uint16_t fsw = c.x87_status;
+    L_00012380:
+        // 00012380: mov eax, dword ptr [esp + 4]
+        {
+            eax = load32(uint32_t(esp + 0x00000004u));
+        }
+        // 00012384: fld dword ptr [eax]
+        {
+            c.st[c.st_top & 7] = x87_f32(c, load32(eax)); ++c.st_top;
+        }
+        // 00012386: fld dword ptr [eax + 4]
+        {
+            c.st[c.st_top & 7] = x87_f32(c, load32(uint32_t(eax + 0x00000004u))); ++c.st_top;
+        }
+        // 00012389: call 0x12300
+        {
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            JSRF_RC_CALL(0x00012300u, f_00012300, 0x0001238Eu);
+            eax = c.eax; ecx = c.ecx; edx = c.edx; ebx = c.ebx; esp = c.esp; ebp = c.ebp; esi = c.esi; edi = c.edi;
+            if (c.returns_float) { c.st[c.st_top & 7] = c.st0; ++c.st_top; }
+        }
+        // 0001238E: fstp dword ptr [eax + 8]
+        {
+            x87_store_f32(c, uint32_t(eax + 0x00000008u), c.st[c.st_top - 1]);
+            c.st_top -= 1;
+        }
+        // 00012391: fstp dword ptr [eax + 0xc]
+        {
+            x87_store_f32(c, uint32_t(eax + 0x0000000Cu), c.st[c.st_top - 1]);
+            c.st_top -= 1;
+        }
+        // 00012394: ret
+        {
+            if (c.st_top != 0) { c.st0 = c.st[c.st_top - 1]; c.returns_float = 1u; c.st_top -= 1; } else { c.returns_float = 0u; }
             esp += 4u;
             c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
             return;

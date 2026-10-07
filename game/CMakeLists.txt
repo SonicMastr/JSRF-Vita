@@ -79,12 +79,23 @@ function(jsrf_generated_code target)
   endif()
 endfunction()
 
-# The translation of the user's own XBE (spec M13): tools/recomp/recomp.py writes it into the build tree when the build
+# The translation of the user's own XBE (spec M13): every function of it, the CRT's and the XDK's too (a library
+# function the hybrid host replaces is left to its replacement there). tools/recomp/recomp.py writes it into the build tree when the build
 # knows where default.xbe is (build.ps1 -Xbe sets JSRF_XBE). It is a mechanical translation of the game's code, so it
 # lives only in the build tree and is never committed (AGENTS rule 3). Without an XBE there is no game_recomp.
+# JSRF_RECOMP_DIR instead names a translation already written (recomp.py's --out folder, outside the repository), for
+# builds whose machine has no Python capstone module: the WSL compilers and the Vita's (scripts/portable_check.sh).
 set(JSRF_XBE "$ENV{JSRF_XBE}" CACHE FILEPATH "the user's default.xbe, for the tests and the recompiler (spec M13)")
+set(JSRF_RECOMP_DIR "" CACHE PATH "an existing translation of the XBE to build instead of translating JSRF_XBE")
 set(JSRF_RECOMP_SHARDS 32)
-if(JSRF_XBE AND EXISTS "${JSRF_XBE}")
+set(recomp_sources "")
+if(JSRF_RECOMP_DIR)
+  set(recomp_dir "${JSRF_RECOMP_DIR}")
+  file(GLOB recomp_sources "${recomp_dir}/recomp_*.cpp")
+  if(NOT EXISTS "${recomp_dir}/recomp_generated.h" OR NOT recomp_sources)
+    message(FATAL_ERROR "JSRF_RECOMP_DIR ${recomp_dir} holds no translation (recomp_generated.h, recomp_*.cpp)")
+  endif()
+elseif(JSRF_XBE AND EXISTS "${JSRF_XBE}")
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   set(recomp_dir "${CMAKE_BINARY_DIR}/recomp")
   set(recomp_outputs "${recomp_dir}/recomp_generated.h" "${recomp_dir}/recomp_dispatch.cpp"
@@ -104,11 +115,14 @@ if(JSRF_XBE AND EXISTS "${JSRF_XBE}")
   add_custom_command(OUTPUT ${recomp_outputs}
     COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/recomp/recomp.py" --xbe "${JSRF_XBE}"
             --symbols "${CMAKE_SOURCE_DIR}/symbols" --out "${recomp_dir}" --shards ${JSRF_RECOMP_SHARDS}
+            --origins game,crt,xdk
     DEPENDS ${recomp_tool} "${CMAKE_SOURCE_DIR}/symbols/functions.csv"
             "${CMAKE_SOURCE_DIR}/symbols/discovered_functions.csv" "${CMAKE_SOURCE_DIR}/symbols/calls.csv"
             "${JSRF_XBE}"
     COMMENT "Translating the XBE's game code to C++ (tools/recomp, spec M13)"
     VERBATIM)
+endif()
+if(recomp_sources)
   add_library(game_recomp STATIC ${recomp_sources})
   target_include_directories(game_recomp PRIVATE "${recomp_dir}")
   target_link_libraries(game_recomp PUBLIC game)

@@ -95,7 +95,10 @@ class DynamicModel:
         return True
 
     def before_exit(self):
-        return ("if (c.st_top != 0) { c.st0 = c.st[c.st_top - 1]; c.returns_float = 1u; c.st_top = 0; } "
+        # The top value leaves as the result in ST0 (Cpu::st0); any below it stay on the dynamic stack, where a caller
+        # left them (the CRT's _ftol is called with the caller's own values under its argument, 0x0006161C). The
+        # caller's after-call puts the result back on top of them.
+        return ("if (c.st_top != 0) { c.st0 = c.st[c.st_top - 1]; c.returns_float = 1u; c.st_top -= 1; } "
                 "else { c.returns_float = 0u; } ")
 
     def after_call(self, insn):
@@ -114,7 +117,8 @@ def mem_value(e, insn, op, integer=False):
     if integer:
         return {2: f"double(int16_t(load16({addr})))", 4: f"double(int32_t(load32({addr})))",
                 8: f"double(int64_t(load64({addr})))"}[op.size]
-    return {4: f"double(load_f32({addr}))", 8: f"load_f64({addr})", 10: f"load_f80({addr})"}[op.size]
+    # A denormal single or double sets the status word's DE (game/recomp/ops.h x87_f32).
+    return {4: f"x87_f32(c, load32({addr}))", 8: f"x87_f64(c, load64({addr}))", 10: f"load_f80({addr})"}[op.size]
 
 
 def emit(e, insn):
@@ -145,7 +149,7 @@ def emit(e, insn):
             e.line(f"{st(reg_index(op))} = {st(0)};")
         else:
             addr = e.address(insn, op)
-            store = {4: f"store_f32({addr}, float({st(0)}));", 8: f"store_f64({addr}, {st(0)});",
+            store = {4: f"x87_store_f32(c, {addr}, {st(0)});", 8: f"x87_store_f64(c, {addr}, {st(0)});",
                      10: f"store_f80({addr}, {st(0)});"}[op.size]
             e.line(store)
         if m == "fstp":
@@ -227,7 +231,7 @@ def emit(e, insn):
         return
     if m in ("fnstsw", "fstsw"):
         op = ops[0]
-        word = f"x87_status_word(fsw, {x.status_depth(a)})"
+        word = f"x87_status_word(fsw, {x.status_depth(a)}, c.x87_status)"
         if op.type == OP_REG:
             e.line(f"eax = (eax & 0xFFFF0000u) | {word};")
         else:
@@ -237,14 +241,19 @@ def emit(e, insn):
         e.line(f"store16({e.address(insn, ops[0])}, c.x87_control);")
         return
     if m == "fldcw":
-        e.line(f"c.x87_control = load16({e.address(insn, ops[0])});")
+        # The control word as FNSTCW reads it back: reserved bit 6 is always 1 and bits 7 and 13-15 always 0 (the
+        # defaults 0x027F and 0x037F show it; the CRT's __ctrlfp at 0x0017F03A returns it).
+        e.line(f"c.x87_control = uint16_t((load16({e.address(insn, ops[0])}) & 0x1F3Fu) | 0x0040u);")
         return
-    if m in ("fnclex", "fclex", "wait", "fwait", "fnop", "ffree"):
+    if m in ("fnclex", "fclex"):
+        e.line("c.x87_status &= uint16_t(~kX87StickyMask);")
+        return
+    if m in ("wait", "fwait", "fnop", "ffree"):
         return
     if m == "fninit":
         if isinstance(x, DynamicModel):
             e.line("c.st_top = 0;")
-        e.line("c.x87_control = 0x037Fu; fsw = 0;")
+        e.line("c.x87_control = 0x037Fu; fsw = 0; c.x87_status = 0;")
         return
     if m == "fxch":
         i = reg_index(ops[-1]) if ops else 1

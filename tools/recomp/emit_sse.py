@@ -14,7 +14,7 @@ SSE = set(PACKED) | set(SCALAR) | set(BITWISE) | {
     "movss", "movaps", "movups", "movlps", "movhps", "movhlps", "movlhps", "shufps", "unpcklps", "unpckhps",
     "minss", "maxss", "minps", "maxps", "sqrtss", "sqrtps", "rcpss", "rcpps", "rsqrtss", "rsqrtps",
     "comiss", "ucomiss", "cvtsi2ss", "cvtss2si", "cvttss2si", "cmpss", "cmpps", "movmskps", "stmxcsr", "ldmxcsr",
-    "movd", "emms", "movq",
+    "movd", "emms", "movq", "movntq",
     "cmpeqss", "cmpltss", "cmpless", "cmpunordss", "cmpneqss", "cmpnltss", "cmpnless", "cmpordss",
     "cmpeqps", "cmpltps", "cmpleps", "cmpunordps", "cmpneqps", "cmpnltps", "cmpnleps", "cmpordps",
 }
@@ -221,6 +221,21 @@ def emit(e, insn):
             e.line(e.write(insn, dst, f"{xmm(insn, src)}.lane[0]"))
             return
         raise Untranslatable("MMX movd")
+    if m in ("movq", "movntq"):
+        # MMX's 64-bit moves (D3D's push-buffer copies at 0x00198FD0 and 0x001993A0, the only MMX in the XBE): the
+        # MM registers are Cpu::mm. MOVNTQ's non-temporal hint changes nothing a program can see.
+        def mm(op):
+            name = insn.reg_name(op.reg)
+            if not name.startswith("mm"):
+                raise Untranslatable(f"register {name} in an MMX move")
+            return f"c.mm[{name[2:]}]"
+        if dst.type == OP_REG and src.type == OP_REG:
+            e.line(f"{mm(dst)} = {mm(src)};")
+        elif dst.type == OP_REG:
+            e.line(f"{mm(dst)} = load64({e.address(insn, src)});")
+        else:
+            e.line(f"store64({e.address(insn, dst)}, {mm(src)});")
+        return
     if m == "emms":
         return
     raise Untranslatable(f"no translation for SSE '{m}'")

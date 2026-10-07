@@ -78,7 +78,7 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        self.assertEqual(len(self.bodies), 19)
+        self.assertEqual(len(self.bodies), 22)
 
     def test_only_the_flags_a_later_instruction_reads_are_computed(self):
         # compare_both: CMP, then SETL (SF, OF) and SETB (CF). ZF and PF are never read.
@@ -116,6 +116,11 @@ class Translation(unittest.TestCase):
         text = body(self.bodies, 0x00012100)
         self.assertIn("load32(uint32_t(c.tib_base))", text)
         self.assertIn("load32(uint32_t(c.fs_base + 0x00000028u))", text)
+
+    def test_a_function_that_takes_its_argument_in_st0_keeps_a_dynamic_stack(self):
+        self.assertFalse(self.t.flows[0x00012300].x87_static)
+        self.assertFalse(self.t.flows[0x00012380].x87_static)   # it calls with two values on the stack
+        self.assertIn("c.st_top -= 1;", body(self.bodies, 0x00012300))   # the result leaves, the rest stays
 
     def test_a_call_of_ftol_is_inlined_with_its_return_address_and_frame(self):
         text = body(self.bodies, 0x00011D00)

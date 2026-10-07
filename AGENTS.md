@@ -10,6 +10,7 @@ The approach is an **incremental hybrid**:
 - A 32-bit Windows host (`jsrf.exe`) loads the original `default.xbe` at its original addresses and runs the original x86 code natively.
 - Kernel imports and XDK library functions (D3D8, DSOUND, XAPILIB, XGRAPHC) are redirected to our own reimplementations. Until a replacement exists, they go to logging traps.
 - Game functions are replaced one at a time with readable C++. Each replacement is verified against the original code with differential testing.
+- Since M13, the route to other platforms is static recompilation with hand-written overrides (spec `docs/superpowers/specs/2026-10-07-m13-vita-port-design.md`): `tools/recomp/` translates every game function into portable C++ ahead of time, from the user's own XBE, and the decompiled functions, plus the hot paths written for the Cortex-A9, override the translation at their addresses. The hybrid host runs and A/Bs the translation against the original.
 
 The design authority is the spec: `docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md`. Implementation plans live in `docs/superpowers/plans/`. If code and spec disagree, the spec wins, and you fix whichever is wrong.
 
@@ -42,7 +43,7 @@ libs/        platform-agnostic libraries (C++17): xmem (guest addresses: 32-bit 
 game/        decompiled game code: the portable core (game/src, game/include: C++17, every target; one directory per area under game/src, such as xapi and crt (the XBE's heap and malloc), progress, media, text; game/src/common holds folded functions named for their shape; game/kernel.h the kernel services) and game/hybrid (x86 only: the replacement table as per-area row tables in game/hybrid/src/rows, convention bindings, A/B entries and footprints, the exact x87 sequences, the kernel services' installation, game::orig)
 host/        Windows x86 hybrid host (C++20): XBE loader, patching, traps, fake KPCR, boot, input sources (host/input/: live, script, recording), lockstep (host/lockstep/: hashes, hash log, dumps, CRI glue, game patches, watchdog)
 tests/       doctest unit tests (tests/host/* and tests/game_hybrid/* only build on x86), integration tests, golden files
-tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders), bisect_replacements.py (finds the replacement that makes a run diverge), decomp_progress.py (how much game code is decompiled), decomp_frontier.py (which game functions can be decompiled next, and what blocks the rest)
+tools/       ghidra/ExportSymbols.java (the one Ghidra export script), validate_symbols.py, lockstep_diff.py (compares two --dump-frame folders), bisect_replacements.py (finds the replacement that makes a run diverge), decomp_progress.py (how much game code is decompiled), decomp_frontier.py (which game functions can be decompiled next, and what blocks the rest), recomp/ (the static recompiler, spec M13: Python over capstone, with its unit tests)
 cmake/       portable.cmake (the portable-only build, spec M9-D8) and toolchains/ (ARMv7 compile check, AArch64)
 symbols/     committed Ghidra exports (CSV, LF, deterministic; calls.csv is the call graph and discovered_functions.csv the functions Ghidra never defined, spec M12-D1, D2) + hand-written redirect_overrides.csv, library_overrides.csv (the library of functions Ghidra left unnamed, spec M11-D5), game_patches.csv, gap_notes.md
 external/    pinned git submodules (doctest, SDL3 at release-3.4.16)
@@ -310,6 +311,17 @@ Rules that are easy to break:
 - Decompiled code writes nothing to the guest stack, but the original wrote its frames there, and the game reads stack it never wrote. So hash logs are compared only between runs that both use `--stack-scrub` (M11-D8), which zeroes the 4 KB of guest stack below every row's call. Never compare a scrubbed run with an unscrubbed one.
 - The heap, the CRT's `malloc` family and XAPI's virtual memory are decompiled bit for bit (M11-D1): the heap's bytes are hashed every frame, stale bytes included. They take and return guest addresses, unlike other game code.
 - `functions.csv`'s origin decides what counts as game code. A function Ghidra calls game code that is really library code gets a row in `symbols/library_overrides.csv` (M11-D5), which `ExportSymbols.java` applies and `validate_symbols.py` checks; `decomp_progress` counts library functions on their own line.
+
+## Recompiling game code
+
+The static recompiler of spec M13 (`docs/superpowers/specs/2026-10-07-m13-vita-port-design.md`).
+
+- **Generated code is never committed** (rule 3). `tools/recomp/recomp.py` writes the translation of the user's XBE into `<build>/recomp/` when the build has `-Xbe`, and CMake builds it as `game_recomp`; `JSRF_RECOMP_DIR` builds a translation written before (WSL, the Vita). Only the translation of `tests/recomp/fixtures.py`, hand-assembled test programs, is committed (`tests/recomp/generated/`); regenerate it whenever the translator's output changes (the `recomp` ctest fails until you do).
+- **Change the translator test first**: a fixture in `tests/recomp/fixtures.py` (its bytes and the disassembly they must decode to), its expected behaviour in `tests/game/test_recomp_fixtures.cpp`, and the translator's decision in `tools/recomp/test_recomp.py`.
+- **Check on the game.** `--recompiled all` (deterministic mode only) runs every game function's translation; compare a scrubbed run's hash log with a pristine one's, and run `--ab recompiled` (`--ab-every 1` for every call). A difference names the function, the call and the first differing register or byte; a stack byte is placed by the call's ESP in the message.
+- **The translation is exact or it is wrong.** It must leave every register, flag a later instruction reads, stack byte and x87 value the original leaves, the CRT's `_ftol` included (`crt_ftol`). Known, documented deviations only: FNSTSW's sticky flags track PE, DE and UE but not IE, ZE or OE; RDTSC reads the virtual clock; the transcendentals are std:: off the hybrid host (spec M13-D5, D12).
+- **No exception records near guest code.** On the hybrid host `fs:[0]` (the game's SEH list) is the Windows TEB's ExceptionList, which MSVC also uses for every function that holds an object with a destructor. Translated code, `recomp_rows.cpp`'s hooks and the A/B runner's `log_write`/`run_row` hold no such object (`atomic_begin`/`atomic_end`, not a guard; containers only in noinline helpers). Check a change there with `dumpbin -disasm` for `fs:[00000000h]` in the debug build, where debug iterators add records.
+- **fs: has two bases**: `fs:[0]` is the thread's TIB (`Cpu::tib_base`), every other offset its KPCR (`Cpu::fs_base`), as `symbols/fs_accesses.csv` classes them.
 
 ## Verified binary facts (spec §4)
 

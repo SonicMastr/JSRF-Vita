@@ -46,6 +46,9 @@ struct Cpu {
     // EFLAGS across a jump into the middle of another function's code, which some of the game's functions are
     // entered by (M13-D4): CF bit 0, PF bit 2, ZF bit 6, SF bit 7, OF bit 11, as x86 lays them out.
     uint32_t eflags = 0x2;
+    // MMX's MM0-7, which only D3D's two push-buffer copies use (MOVQ, MOVNTQ; each ends with EMMS). On x86 they alias
+    // the x87 registers, which no code here relies on.
+    uint64_t mm[8] = {};
 };
 static_assert(offsetof(Cpu, eax) == 0x00 && offsetof(Cpu, esp) == 0x10 && offsetof(Cpu, edi) == 0x1C,
               "the general registers, in x86 encoding order, at the offsets the entry stubs use");

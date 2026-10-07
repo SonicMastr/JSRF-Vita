@@ -20,6 +20,7 @@ uint32_t g_recomp_kpcr_tls_offset = 0;     // fs: offset of the fake KPCR's TLS 
 uint32_t g_recomp_switch_tls_offset = 0;   // fs: offset of xkrnl's StackSwitchState* slot
 uint32_t g_recomp_call_target = 0;         // the x86 call's target, read by its CALL
 uint32_t g_recomp_return_target = 0;       // the guest's return address, read by the entry's final JMP
+uint32_t g_recomp_x86_return = 0;          // the host return address recomp_x86_call's CALL pushes
 }
 
 namespace {
@@ -33,7 +34,7 @@ static_assert(offsetof(Cpu, eax) == 0x00 && offsetof(Cpu, ecx) == 0x04 && offset
 static_assert(offsetof(Cpu, fs_base) == 0x24 && offsetof(Cpu, tib_base) == 0x28 &&
                   offsetof(Cpu, returns_float) == 0x2C && offsetof(Cpu, st0) == 0x30 &&
                   offsetof(Cpu, x87_control) == 0x38 && offsetof(Cpu, mxcsr) == 0x3C && offsetof(Cpu, xmm) == 0x40 &&
-                  offsetof(Cpu, st_top) == 0x100 && offsetof(Cpu, eflags) == 0x104,
+                  offsetof(Cpu, st) == 0xC0 && offsetof(Cpu, st_top) == 0x100 && offsetof(Cpu, eflags) == 0x104,
               "the other fields the assembly reads and writes");
 static_assert(sizeof(game::recomp::Xmm) == 16, "XMM0-7 are 16 bytes apart");
 
@@ -58,17 +59,39 @@ extern "C" void __cdecl recomp_no_stack_block() {
     std::abort();
 }
 
+// Gives the FPU's status word the context's sticky exception flags (bits 0-5, game/recomp/ops.h), before x86 code runs
+// again: the translation raised them in Cpu::x87_status where the original would have raised them in the FPU. FNSTENV
+// and FLDENV are the only way to write them; FNSTENV also masks every exception, and FLDENV puts the control word back.
+// Called from the assembly below on the host stack; it holds no object with a destructor (see recomp_rows.h).
+extern "C" void __cdecl recomp_sync_sticky() {
+    uint16_t status;
+    __asm fnstsw status
+    const uint16_t want = uint16_t(g_recomp_cpu.x87_status & game::recomp::kX87StickyMask);
+    if ((status & game::recomp::kX87StickyMask) == want) return;
+    uint8_t environment[28];   // the 32-bit protected-mode layout: the status word at +4
+    __asm fnstenv environment
+    uint16_t word;
+    std::memcpy(&word, environment + 4, 2);
+    word = uint16_t((word & ~game::recomp::kX87StickyMask) | want);
+    std::memcpy(environment + 4, &word, 2);
+    __asm fldenv environment
+}
+
 // The entry of every recompiled row. Its stub (write_recompiled_stub) has stored EAX into g_recomp_cpu and put the
 // row's address in EAX; ESP is the guest's, at its return address.
 //
 //   1. Store ECX..EDI and ESP, EFLAGS (a function entered by a jump with live flags reads them, spec M13-D4), XMM0-7,
 //      the x87 control word, MXCSR, and the fs: bases: the thread's fake KPCR, and its Windows TEB (NT_TIB.Self at
-//      fs:[18h]), which holds the exception list. Nothing is written to the guest stack.
+//      fs:[18h]), which holds the exception list. Nothing is written to the guest stack. The x87 stack is empty at a
+//      call (MSVC's x86 ABI) except for a function that takes its arguments there (the CRT's _ftol, and the few the
+//      manifest lists as reading below their entry depth): its values go into Cpu::st, ST0 last, where the dynamic
+//      stack of their translations reads them (M13-D5). TOP is (8 - depth) mod 8.
 //   2. Move to the host stack as the guest-entry stub does (xkrnl stack_switch.cpp): a frame below host_sp, which
 //      moves below it, so nested entries stack up beneath. The frame keeps the old host_sp and guest_sp, the state
 //      and the guest's return address. guest_sp becomes the guest's ESP: host->guest calls made meanwhile go below.
 //   3. Run the row (recomp_run_row) with the context.
-//   4. Put host_sp and guest_sp back, load XMM0-7, MXCSR, the control word, ST0 for a float result and every
+//   4. Put host_sp and guest_sp back, give the FPU the context's sticky flags, load XMM0-7, MXCSR, the control word,
+//      the values left on the dynamic x87 stack (bottom first) and ST0 for a float result on top of them, and every
 //      register from the context, and JMP to the return address with the ESP the translation's RET left.
 extern "C" __declspec(naked) void recomp_enter() {
     __asm {
@@ -100,7 +123,22 @@ extern "C" __declspec(naked) void recomp_enter() {
         fnstcw word ptr [g_recomp_cpu + 38h]
         stmxcsr dword ptr [g_recomp_cpu + 3Ch]
         mov dword ptr [g_recomp_cpu + 2Ch], 0     ; returns_float
-        mov dword ptr [g_recomp_cpu + 100h], 0    ; st_top: the x87 stack is empty at a call (MSVC's x86 ABI)
+        fnstsw ax
+        mov ecx, eax
+        and ecx, 473Fh                            ; C0-C3 and the sticky flags
+        mov word ptr [g_recomp_cpu + 3Ah], cx     ; x87_status
+        shr eax, 11
+        and eax, 7
+        neg eax
+        and eax, 7                                ; the x87 stack's depth
+        mov dword ptr [g_recomp_cpu + 100h], eax  ; st_top
+    entry_st:
+        test eax, eax
+        jz entry_st_done
+        dec eax
+        fstp qword ptr [g_recomp_cpu + 0C0h + eax*8]
+        jmp entry_st
+    entry_st_done:
         mov eax, g_recomp_kpcr_tls_offset
         mov eax, fs:[eax]
         mov dword ptr [g_recomp_cpu + 24h], eax   ; fs_base
@@ -138,6 +176,7 @@ extern "C" __declspec(naked) void recomp_enter() {
         mov [ecx+4], eax                 ; guest_sp
         mov eax, [esp+12]
         mov g_recomp_return_target, eax
+        call recomp_sync_sticky
         movups xmm0, xmmword ptr [g_recomp_cpu + 40h]
         movups xmm1, xmmword ptr [g_recomp_cpu + 50h]
         movups xmm2, xmmword ptr [g_recomp_cpu + 60h]
@@ -148,6 +187,16 @@ extern "C" __declspec(naked) void recomp_enter() {
         movups xmm7, xmmword ptr [g_recomp_cpu + 0B0h]
         ldmxcsr dword ptr [g_recomp_cpu + 3Ch]
         fldcw word ptr [g_recomp_cpu + 38h]
+        mov ecx, dword ptr [g_recomp_cpu + 100h]
+        xor edx, edx
+    exit_st:
+        cmp edx, ecx
+        jae exit_st_done
+        fld qword ptr [g_recomp_cpu + 0C0h + edx*8]
+        inc edx
+        jmp exit_st
+    exit_st_done:
+        mov dword ptr [g_recomp_cpu + 100h], 0
         cmp dword ptr [g_recomp_cpu + 2Ch], 0
         je no_float
         fld qword ptr [g_recomp_cpu + 30h]   ; a float result in ST0, as the original returns it
@@ -174,12 +223,16 @@ extern "C" __declspec(naked) void recomp_enter() {
 //
 //   1. On the host stack: keep host_sp, guest_sp and the state, then point host_sp below this frame (with this frame's
 //      EBP stored at host_sp itself, where nested frames never write: they go below it) and guest_sp at guest_esp.
-//   2. Load XMM0-7, MXCSR, the control word and EFLAGS (a callee entered with live flags reads them), switch ESP to the
-//      guest stack, load the general registers last (they include EBP) and CALL.
-//   3. Store everything the callee left, and ST0 when the x87 stack holds a result (TOP is 7 with one value, 0 with
-//      none, since the stack is empty at calls).
+//   2. Give the FPU the context's sticky flags. Load XMM0-7, MXCSR, the control word, the values of the caller's
+//      dynamic x87 stack (a callee that takes its arguments there, bottom first) and EFLAGS (a callee entered with
+//      live flags reads them), switch ESP to the guest stack, load the general registers last (they include EBP) and
+//      CALL.
+//   3. Store everything the callee left, the FPU's sticky flags too. The x87 stack's ST0, when there is one, is its
+//      result (Cpu::st0); values below it go back on the dynamic stack (Cpu::st), where the translation's after-call
+//      pushes the result on them.
 //   4. Find this frame through host_sp (nested entries have put it back), restore host_sp and guest_sp, write
-//      `slot_value` back, and reload the fs: bases: another guest thread may have run during the call.
+//      `slot_value` back where the CALL's host return address still is, and reload the fs: bases: another guest
+//      thread may have run during the call.
 extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, uint32_t /*guest_esp*/,
                                                           uint32_t /*slot_value*/) {
     __asm {
@@ -206,6 +259,8 @@ extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, u
         mov [ecx+4], eax                 ; guest_sp
         mov eax, [ebp+8]
         mov g_recomp_call_target, eax
+        mov g_recomp_x86_return, offset returned
+        call recomp_sync_sticky
         ; 2.
         movups xmm0, xmmword ptr [g_recomp_cpu + 40h]
         movups xmm1, xmmword ptr [g_recomp_cpu + 50h]
@@ -217,6 +272,16 @@ extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, u
         movups xmm7, xmmword ptr [g_recomp_cpu + 0B0h]
         ldmxcsr dword ptr [g_recomp_cpu + 3Ch]
         fldcw word ptr [g_recomp_cpu + 38h]
+        mov ecx, dword ptr [g_recomp_cpu + 100h]
+        xor edx, edx
+    push_st:
+        cmp edx, ecx
+        jae push_st_done
+        fld qword ptr [g_recomp_cpu + 0C0h + edx*8]
+        inc edx
+        jmp push_st
+    push_st_done:
+        mov dword ptr [g_recomp_cpu + 100h], 0
         push dword ptr [g_recomp_cpu + 104h]
         popfd                            ; from here on only MOVs: the flags stay as loaded
         mov esp, [ebp+12]
@@ -228,6 +293,7 @@ extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, u
         mov edi, dword ptr [g_recomp_cpu + 1Ch]
         mov ebp, dword ptr [g_recomp_cpu + 14h]
         call dword ptr [g_recomp_call_target]
+    returned:
         ; 3.
         mov dword ptr [g_recomp_cpu + 00h], eax
         mov dword ptr [g_recomp_cpu + 04h], ecx
@@ -248,11 +314,27 @@ extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, u
         stmxcsr dword ptr [g_recomp_cpu + 3Ch]
         fnstcw word ptr [g_recomp_cpu + 38h]
         fnstsw ax
-        and eax, 3800h                   ; TOP
+        mov ecx, eax
+        and ecx, 3Fh                     ; the sticky flags the x86 code left
+        mov dx, word ptr [g_recomp_cpu + 3Ah]
+        and edx, 0FFC0h
+        or edx, ecx
+        mov word ptr [g_recomp_cpu + 3Ah], dx
+        shr eax, 11
+        and eax, 7
+        neg eax
+        and eax, 7                       ; the depth the callee left
         jz no_float
+        dec eax
         fstp qword ptr [g_recomp_cpu + 30h]
         mov dword ptr [g_recomp_cpu + 2Ch], 1
-        jmp float_done
+        mov dword ptr [g_recomp_cpu + 100h], eax
+    pop_st:
+        test eax, eax
+        jz float_done
+        dec eax
+        fstp qword ptr [g_recomp_cpu + 0C0h + eax*8]
+        jmp pop_st
     no_float:
         mov dword ptr [g_recomp_cpu + 2Ch], 0
     float_done:
@@ -265,9 +347,15 @@ extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, u
         pop ecx                          ; state
         pop dword ptr [ecx+4]            ; guest_sp back
         pop dword ptr [ecx]              ; host_sp back
+        ; The slot below the call's ESP gets what the original's CALL left there, unless the callee wrote it (the
+        ; CRT's __SEH_prolog stores an argument over its own return address).
         mov eax, [ebp+12]
+        mov ecx, [eax-4]
+        cmp ecx, offset returned
+        jne slot_written
         mov ecx, [ebp+16]
-        mov [eax-4], ecx                 ; the slot below the call's ESP holds what the original's did
+        mov [eax-4], ecx
+    slot_written:
         mov eax, g_recomp_kpcr_tls_offset
         mov eax, fs:[eax]
         mov dword ptr [g_recomp_cpu + 24h], eax
@@ -477,6 +565,10 @@ void set_row_runner(RowRunner runner) {
 void call_x86(uint32_t target, uint32_t guest_esp, uint32_t slot_value) {
     ++g_x86_calls;
     recomp_x86_call(target, guest_esp, slot_value);
+}
+
+uint32_t x86_return_address() {
+    return g_recomp_x86_return;
 }
 
 uint64_t x86_calls() {

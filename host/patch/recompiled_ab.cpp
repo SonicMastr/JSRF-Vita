@@ -119,19 +119,41 @@ std::string row_name(uint32_t address) {
     return text;
 }
 
+// The original runs through game::hybrid::call_x86, whose CALL leaves a host return address where the translation's
+// caller left the guest's. A function that copies its return address as data (the CRT's __SEH_prolog at 0x0017D1F8,
+// _alloca_probe) then holds one where the other holds the other: the same value seen through the two calls.
+struct ReturnAddresses {
+    uint32_t original = 0;      // the host address the original saw
+    uint32_t translation = 0;   // the guest address the translation saw
+    bool same(uint32_t in_original, uint32_t in_translation) const {
+        return in_original == original && in_translation == translation;
+    }
+};
+
 // The first register that differs between the original (`a`) and the translation (`b`), or "".
-std::string register_difference(const Cpu& a, const Cpu& b) {
+std::string register_difference(const Cpu& a, const Cpu& b, const ReturnAddresses& returns) {
     const char* names[] = {"EAX", "ECX", "EDX", "EBX", "ESP", "EBP", "ESI", "EDI"};
     const uint32_t* ra = &a.eax;
     const uint32_t* rb = &b.eax;
     for (int i = 0; i < 8; ++i) {
-        if (ra[i] != rb[i]) return std::string(names[i]) + " original " + hex(ra[i]) + ", translation " + hex(rb[i]);
+        if (ra[i] != rb[i] && !returns.same(ra[i], rb[i]))
+            return std::string(names[i]) + " original " + hex(ra[i]) + ", translation " + hex(rb[i]);
     }
     for (int x = 0; x < 8; ++x) {
         for (int lane = 0; lane < 4; ++lane) {
             if (a.xmm[x].lane[lane] != b.xmm[x].lane[lane])
                 return "XMM" + std::to_string(x) + " lane " + std::to_string(lane) + " original " +
                        hex(a.xmm[x].lane[lane]) + ", translation " + hex(b.xmm[x].lane[lane]);
+        }
+    }
+    if (a.st_top != b.st_top)
+        return "the x87 stack's depth original " + std::to_string(a.st_top) + ", translation " + std::to_string(b.st_top);
+    for (uint32_t i = 0; i < a.st_top && i < 8; ++i) {
+        if (std::memcmp(&a.st[i], &b.st[i], 8) != 0) {
+            char text[96];
+            std::snprintf(text, sizeof text, "x87 stack value %u original %.17g, translation %.17g", unsigned(i), a.st[i],
+                          b.st[i]);
+            return text;
         }
     }
     if (a.x87_control != b.x87_control)
@@ -162,6 +184,7 @@ __declspec(noinline) void compare(uint32_t address, uint64_t call, Cpu& c, game:
 
     // 1. The translation, its writes logged.
     const Cpu before = c;
+    const uint32_t guest_return = game::recomp::load32(before.esp);   // before either run can write its slot
     const uint64_t calls_out = game::hybrid::x86_calls();
     const uint64_t timestamps = game::recomp::timestamp_reads();
     const uint64_t activity_before = activity ? activity() : 0;
@@ -192,9 +215,13 @@ __declspec(noinline) void compare(uint32_t address, uint64_t call, Cpu& c, game:
         std::memcpy(written.data() + offset, game::recomp::host(r.first), r.second - r.first);
         offset += r.second - r.first;
     }
+    // The globals too, on this function's first comparison and every globals_every-th (recompiled_ab.h).
+    const bool check_globals = stats.compared % h.config.globals_every == 0;
     h.globals_after.clear();
-    for (const AbRegion& region : h.config.regions)
-        h.globals_after.insert(h.globals_after.end(), region.host, region.host + region.size);
+    if (check_globals) {
+        for (const AbRegion& region : h.config.regions)
+            h.globals_after.insert(h.globals_after.end(), region.host, region.host + region.size);
+    }
     for (size_t i = level.writes.size(); i > 0; --i) {
         const Write& w = level.writes[i - 1];
         std::memcpy(game::recomp::host(w.address), level.old_bytes.data() + w.old_at, w.size);
@@ -213,7 +240,7 @@ __declspec(noinline) void compare(uint32_t address, uint64_t call, Cpu& c, game:
     // higher, so its CALL's return address takes the slot, and puts the slot back afterwards).
     game::recomp::g_write_hook = nullptr;
     h.in_original = true;
-    game::hybrid::call_x86(address, c.esp + 4, game::recomp::load32(c.esp));
+    game::hybrid::call_x86(address, c.esp + 4, guest_return);
     h.in_original = false;
     set_write_hook();
     if (site) {
@@ -230,7 +257,8 @@ __declspec(noinline) void compare(uint32_t address, uint64_t call, Cpu& c, game:
         return;
     }
     // 4. Compare.
-    const std::string registers = register_difference(c, translated);
+    const ReturnAddresses returns{game::hybrid::x86_return_address(), guest_return};
+    const std::string registers = register_difference(c, translated, returns);
     if (!registers.empty()) {
         h.config.stop(where + registers);
         return;
@@ -238,8 +266,21 @@ __declspec(noinline) void compare(uint32_t address, uint64_t call, Cpu& c, game:
     size_t at = 0;
     for (const auto& r : ranges) {
         const uint8_t* now = game::recomp::host(r.first);
-        for (uint32_t k = 0; k < r.second - r.first; ++k) {
+        const uint32_t length = r.second - r.first;
+        for (uint32_t k = 0; k < length; ++k) {
             if (now[k] != written[at + k]) {
+                // A copy of the return address (ReturnAddresses): skip the dword that holds it on both sides.
+                bool copy = false;
+                for (uint32_t start = k > 3 ? k - 3 : 0; start <= k && start + 4 <= length && !copy; ++start) {
+                    uint32_t in_original, in_translation;
+                    std::memcpy(&in_original, now + start, 4);
+                    std::memcpy(&in_translation, written.data() + at + start, 4);
+                    if (returns.same(in_original, in_translation)) {
+                        copy = true;
+                        k = start + 3;
+                    }
+                }
+                if (copy) continue;
                 char text[128];
                 std::snprintf(text, sizeof text, "memory at 0x%08X: original 0x%02X, translation 0x%02X",
                               unsigned(r.first + k), now[k], written[at + k]);
@@ -251,6 +292,7 @@ __declspec(noinline) void compare(uint32_t address, uint64_t call, Cpu& c, game:
     }
     at = 0;
     for (const AbRegion& region : h.config.regions) {
+        if (!check_globals) break;
         if (std::memcmp(region.host, h.globals_after.data() + at, region.size) != 0) {
             for (uint32_t k = 0; k < region.size; ++k) {
                 if (region.host[k] != h.globals_after[at + k]) {
@@ -291,6 +333,7 @@ void start_recompiled_ab(RecompiledAbConfig config) {
     stop_recompiled_ab();
     g_harness = new Harness;
     if (config.every == 0) config.every = 1;
+    if (config.globals_every == 0) config.globals_every = 1;
     for (uint32_t address : config.rows) g_harness->rows[address] = RowStats{};
     g_harness->config = std::move(config);
     game::hybrid::set_row_runner(&run_row);

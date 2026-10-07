@@ -38,11 +38,14 @@ void set_row_runner(RowRunner runner);
 
 // Runs the x86 code at `target` on the guest stack at `guest_esp` with every register from the context and stores
 // every register it leaves back into it (the translations' calls out). `slot_value` goes back into the dword below
-// `guest_esp` afterwards, where the CALL pushed a host return address.
+// `guest_esp` afterwards, where the CALL pushed a host return address, unless the x86 code wrote that dword.
 void call_x86(uint32_t target, uint32_t guest_esp, uint32_t slot_value);
 // How many calls out to x86 code the translations have made: a run of a translation that made none touched nothing
 // but guest memory.
 uint64_t x86_calls();
+// The return address call_x86's CALL pushes, the host address the x86 code finds where the original's caller's
+// return address would be (0 before the first call).
+uint32_t x86_return_address();
 
 // The stub a row's JMP goes to (spec M13-D11): it stores EAX into the context and enters the row at `address`,
 // which returns to the guest's caller with the registers and ESP its translation left.

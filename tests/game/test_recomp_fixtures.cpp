@@ -260,6 +260,29 @@ TEST_CASE("recomp: fs:[0] is the thread's TIB (its exception list), every other 
     CHECK(call.c.ecx == 0x7EAD7EADu);
 }
 
+TEST_CASE("recomp: FNSTSW reports PE always, and DE once an operand was a denormal (game/recomp/ops.h)") {
+    // One value on the stack: TOP is 7 (0x3800).
+    Call normal({kData});
+    normal.memory.at<float>(kData) = 1.0f;
+    gen::f_00012200(normal.c);
+    CHECK((normal.c.eax & 0xFFFFu) == 0x3820u);
+    Call tiny({kData});
+    tiny.memory.at<uint32_t>(kData) = 0x00000001u;   // the smallest denormal float
+    gen::f_00012200(tiny.c);
+    CHECK((tiny.c.eax & 0xFFFFu) == 0x3822u);
+    CHECK((tiny.c.x87_status & game::recomp::kX87Denormal) != 0);   // sticky: it stays for later FNSTSWs
+}
+
+TEST_CASE("recomp: a value the caller keeps on the x87 stack stays under a callee's result (dynamic stacks)") {
+    Call call({kData});
+    call.memory.at<float>(kData) = 1.5f;
+    call.memory.at<float>(kData + 4) = 2.25f;
+    gen::f_00012380(call.c);
+    CHECK(call.memory.at<float>(kData + 8) == 4.5f);    // the callee's result, on top
+    CHECK(call.memory.at<float>(kData + 12) == 1.5f);   // the caller's value, still under it
+    CHECK(call.c.st_top == 0u);
+}
+
 TEST_CASE("recomp: the dispatch table finds every entry point for indirect calls") {
     gen::register_translation();
     CHECK(rc::find_function(0x00011000) == &gen::f_00011000);

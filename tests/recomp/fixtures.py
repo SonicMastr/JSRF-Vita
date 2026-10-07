@@ -83,6 +83,16 @@ FIXTURES = [
     {"name": "fs_bases", "address": 0x00012100,   # eax = fs:[0] (the exception list, the TIB), ecx = fs:[0x28] (KPCR)
      "code": "64A100000000 648B0D28000000 C3",
      "asm": ["mov eax, dword ptr fs:[0]", "mov ecx, dword ptr fs:[0x28]", "ret"]},
+    {"name": "status_after_load", "address": 0x00012200,   # ax = the status word after FLD of *p, then FSTP ST0
+     "code": "8B442404 D900 DFE0 DDD8 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "fld dword ptr [eax]", "fnstsw ax", "fstp st(0)", "ret"]},
+    {"name": "double_st0", "address": 0x00012300,   # takes its argument in ST0 and doubles it there (a dynamic stack)
+     "code": "D8C0 C3",
+     "asm": ["fadd st(0)", "ret"]},
+    {"name": "keeps_st1", "address": 0x00012380,   # p[2] = double_st0(p[1]) with p[0] kept under it; p[3] = p[0]
+     "code": "8B442404 D900 D94004 E8" + rel32(0x00012389, 0x00012300) + " D95808 D9580C C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "fld dword ptr [eax]", "fld dword ptr [eax + 4]", "call 0x12300",
+             "fstp dword ptr [eax + 8]", "fstp dword ptr [eax + 0xc]", "ret"]},
     {"name": "interlocked_increment", "address": 0x00012000,   # cdecl int(int* p): ++*p atomically (LOCK XADD)
      "code": "8B4C2404 B801000000 F00FC101 40 C3",
      "asm": ["mov ecx, dword ptr [esp + 4]", "mov eax, 1", "lock xadd dword ptr [ecx], eax", "inc eax", "ret"]},

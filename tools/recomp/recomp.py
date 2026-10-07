@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""The static recompiler (spec M13): translates the XBE's game functions into portable C++ over the runtime in
-game/include/game/recomp/.
+"""The static recompiler (spec M13): translates the XBE's functions (the game's, the CRT's and the XDK's) into portable
+C++ over the runtime in game/include/game/recomp/.
 
 usage: recomp.py --xbe <default.xbe> [--symbols <dir>] --out <dir> [--shards N] [--only <hex>,...] [--overrides <file>]
+                 [--origins game,crt,xdk]   which functions.csv origins to translate (default: all three)
        recomp.py --fixtures <fixtures.py> --out <dir>
 
 Writes into <out> (never into the repository: the output is a translation of the game's code, AGENTS rule 3):
@@ -209,7 +210,7 @@ def main(argv):
     args = list(argv)
     xbe = symbols = out = only = fixtures = overrides_file = None
     shards = 32
-    origins = {"game"}
+    origins = {"game", "crt", "xdk"}
     try:
         while args:
             flag = args.pop(0)
@@ -234,7 +235,8 @@ def main(argv):
         if out is None or (xbe is None and fixtures is None):
             raise ValueError("missing --out, or --xbe/--fixtures")
     except (IndexError, ValueError) as error:
-        print(f"recomp.py: {error}\n" + __doc__.strip().splitlines()[2], file=sys.stderr)
+        usage = [line for line in __doc__.splitlines() if line.startswith("usage:")]
+        print(f"recomp.py: {error}\n" + usage[0], file=sys.stderr)
         return 2
 
     if fixtures:
