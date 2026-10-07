@@ -5,8 +5,8 @@
 
 #include <cstring>
 
+#include "program_uniforms.h"
 #include "sdlgpu/fixed_programs.h"
-#include "sdlgpu/program_uniforms.h"
 
 namespace {
 

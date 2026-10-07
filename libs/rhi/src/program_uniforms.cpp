@@ -1,8 +1,9 @@
-#include "sdlgpu/program_uniforms.h"
+#include "program_uniforms.h"
 
 namespace rhi::detail {
 
-// The HLSL programs compare these blocks against #defines in shaders/fixed_common.hlsli; these pin the values.
+// The programs compare these blocks against #defines in sdlgpu/shaders/fixed_common.hlsli and
+// gles2/shaders/common.glsl; these pin the values.
 static_assert(int(VertexMode::FixedFunction) == 0 && int(VertexMode::PreTransformed) == 1, "VERTEX_MODE_*");
 static_assert(int(TexSource::UV0) == 0 && int(TexSource::UV1) == 1 && int(TexSource::CameraSpaceNormal) == 2,
               "TEX_SOURCE_*");

@@ -175,8 +175,8 @@ private:
 
 std::unique_ptr<NullBackend> create_null_backend();
 
-// What the host tells the SDL GPU backend (spec M3b §4.7, M3b-D10).
-struct SdlGpuOptions {
+// What the host tells a GPU backend, SDL GPU or GLES2 (spec M3b §4.7, M3b-D10).
+struct GpuOptions {
     // Frame numbers (FrameList::frame_number()) whose back buffer is read back and logged. The host also lists them
     // with FrameQueue::keep (spec M5-D8), so the queue never drops one; a listed frame that is never executed anyway
     // (a queue without the list, as in tests) is probed at the next frame executed after it.
@@ -184,6 +184,7 @@ struct SdlGpuOptions {
     std::string probe_dir;                           // where frame_<n>.bmp files go; "" = do not save images
     std::function<void(const std::string&)> log;     // receives each probe line (the host passes its log)
 };
+using SdlGpuOptions = GpuOptions;   // the SDL GPU backend's name for them, from before the GLES2 backend
 
 // The SDL3 GPU backend (spec M3a-D3, M3b §4.2, umbrella D6) presenting to `window`. It must be created, used and
 // destroyed on the thread that created the window: SDL acquires a window's swapchain only on that thread. Frames render
@@ -191,6 +192,17 @@ struct SdlGpuOptions {
 // only, which pins Direct3D 12 (spec M3b-D3). nullptr with `err` set when no Direct3D 12 device can be created (risk
 // M3b-R5), the window cannot be claimed, or the fixed programs and back buffer cannot be created.
 std::unique_ptr<Backend> create_sdlgpu_backend(xplat_window* window, const SdlGpuOptions& options, std::string& err);
+
+// The OpenGL ES 2.0 backend (spec M13 §3, M15; libs/rhi/src/gles2/). It draws what the SDL GPU backend draws, with the
+// same fixed vertex program and register-combiner pixel program written in GLSL ES 1.00, so it runs on any GLES2-class
+// GPU:
+//   - on a desktop, through an OpenGL ES 2.0 context SDL3 makes on `window`, which must have been created with
+//     XPLAT_WINDOW_OPENGL_ES (xplat_window_create_ex). Tests and the host's --renderer gles2 use it;
+//   - on the PS Vita, through vitaGL on the 960x544 display (`window` is then only the event pump's).
+// Frames render into an offscreen 640x480 back buffer that is scaled to the display with its 4:3 shape kept. It must
+// be created, used and destroyed on the window's thread, which holds the GL context. nullptr with `err` set when no
+// OpenGL ES 2.0 context can be made, or the programs do not compile.
+std::unique_ptr<Backend> create_gles2_backend(xplat_window* window, const GpuOptions& options, std::string& err);
 
 // Frame probe statistics (spec M3b §4.7, M3b-D10), a pure function: how many pixels of an RGBA8 image differ from the
 // clear colour, and how many distinct colours it has. Only R, G and B are compared and counted: the window shows no

@@ -8,15 +8,11 @@
 #include <string>
 #include <vector>
 
+#include "arena_runs.h"
 #include "rhi/rhi.h"
 #include "sdlgpu/texture_store.h"
 
 namespace rhi::detail {
-
-// The arena ranges `frame`'s draws read as vertices or indices, sorted by offset and merged where they overlap or are
-// apart by no more than the arena's 4-byte alignment padding (FrameList::append). Texture bytes between them are left
-// out: at the title's texture-load frame they are 11.9 MB of a 17.8 MB arena (facts §10.1).
-std::vector<ArenaRange> vertex_index_runs(const FrameList& frame);
 
 class FrameUpload {
 public:

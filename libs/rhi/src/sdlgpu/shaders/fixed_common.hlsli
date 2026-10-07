@@ -3,9 +3,9 @@
 //
 // Each uniform block is declared in the program that reads it and mirrors a C++ struct whose size is static_asserted:
 //   VertexUniforms (fixed.vs.hlsl)  rhi::VertexUniforms                    libs/rhi/include/rhi/draw_types.h
-//   VertexKey      (fixed.vs.hlsl)  rhi::detail::VertexKeyUniforms         libs/rhi/src/sdlgpu/program_uniforms.h
+//   VertexKey      (fixed.vs.hlsl)  rhi::detail::VertexKeyUniforms         libs/rhi/src/program_uniforms.h
 //   PixelUniforms  (fixed.ps.hlsl)  rhi::PixelUniforms                     libs/rhi/include/rhi/draw_types.h
-//   PixelKey       (fixed.ps.hlsl)  rhi::detail::PixelKeyUniforms          libs/rhi/src/sdlgpu/program_uniforms.h
+//   PixelKey       (fixed.ps.hlsl)  rhi::detail::PixelKeyUniforms          libs/rhi/src/program_uniforms.h
 //   CombinerUniforms (fixed.ps.hlsl) rhi::CombinerUniforms                 libs/rhi/include/rhi/draw_types.h
 // Registers follow SDL GPU's DXBC binding model (SDL_gpu.h, SDL_CreateGPUShader): vertex-program uniform buffers are
 // (b[n], space1); pixel-program textures and samplers are (t[n], space2) and (s[n], space2), uniform buffers
@@ -15,7 +15,7 @@
 #ifndef RHI_FIXED_COMMON_HLSLI
 #define RHI_FIXED_COMMON_HLSLI
 
-// The rhi enums' numeric values. static_asserts in libs/rhi/src/sdlgpu/program_uniforms.cpp pin each one.
+// The rhi enums' numeric values. static_asserts in libs/rhi/src/program_uniforms.cpp pin each one.
 #define VERTEX_MODE_FIXED_FUNCTION 0      // rhi::VertexMode
 #define VERTEX_MODE_PRE_TRANSFORMED 1
 #define TEX_SOURCE_UV0 0                  // rhi::TexSource

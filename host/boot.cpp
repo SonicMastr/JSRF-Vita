@@ -604,17 +604,22 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     // Step 11: the window and the GPU device, on this (the main) thread, before any guest code runs, so a machine
     // without a usable GPU is refused at startup (spec M3a §4.5, plan ruling P4). `window` and `backend` stay alive
     // until the process ends: boot() never returns from here, every way out below is a [[noreturn]] end_process*.
-    xplat_window* window = xplat_window_create("JSRF", 640, 480, o.hidden_window ? 1 : 0);
+    // The GLES2 renderer (--renderer gles2, spec M13 §3) needs a window made for an OpenGL ES 2.0 context.
+    const bool gles2 = o.renderer == Renderer::Gles2;
+    uint32_t window_flags = o.hidden_window ? uint32_t(XPLAT_WINDOW_HIDDEN) : 0u;
+    if (gles2) window_flags |= XPLAT_WINDOW_OPENGL_ES;
+    xplat_window* window = xplat_window_create_ex("JSRF", 640, 480, window_flags);
     if (!window) return fail(std::string("window: ") + xplat_last_error());
     // The frame probe (spec M3b §4.7): the backend reports its lines through the host log, in order with the rest.
-    rhi::SdlGpuOptions gpu_options;
+    rhi::GpuOptions gpu_options;
     gpu_options.probe_frames = o.probe_frames;
     gpu_options.probe_dir = o.probe_dir;
     rt.frames().keep(o.probe_frames);   // a probed frame is never dropped, so it is the frame asked for (spec M5-D8)
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
-    std::unique_ptr<rhi::Backend> backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
+    std::unique_ptr<rhi::Backend> backend = gles2 ? rhi::create_gles2_backend(window, gpu_options, err)
+                                                  : rhi::create_sdlgpu_backend(window, gpu_options, err);
     if (!backend) return fail("rhi: " + err);
-    log::write(log::Level::Info, "rhi: SDL GPU device %s", backend->name());
+    log::write(log::Level::Info, gles2 ? "rhi: GLES2 device %s" : "rhi: SDL GPU device %s", backend->name());
 
     // Step 11b: input (spec M4a §4.1, M4a-D3): one source for the run, set before any guest code runs. Live input
     // needs the window's thread (SDL pumps gamepad and keyboard events there, M4a-D7). Like `window` and `backend`,

@@ -92,7 +92,7 @@ struct VertexLayout {
 };
 
 // The fixed program family (spec M3b §4.4). Its fields reach the GPU programs as integer uniforms
-// (libs/rhi/src/sdlgpu/program_uniforms.h).
+// (libs/rhi/src/program_uniforms.h).
 enum class VertexMode : uint8_t { FixedFunction, PreTransformed };
 enum class TexSource : uint8_t { UV0, UV1, CameraSpaceNormal };
 enum class StageOp : uint8_t { Disable, Modulate, SelectArg1, SelectArg2, BlendTextureAlpha };
