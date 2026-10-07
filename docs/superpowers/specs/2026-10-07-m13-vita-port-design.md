@@ -24,7 +24,7 @@ The milestones:
 |---|---|---|
 | M13 | The recompiler | Every function the native build runs is translated, and the translation compiles for x86, x64 and ARMv7. On the hybrid host, a run whose game code is entirely recompiled (with the hand-written overrides on) matches a pristine run's hash log for 120 virtual seconds, and A/B of recompiled functions over the scripts finds no difference. |
 | M14 | The portable runtime | The kernel and XDK libraries reach guest memory through `xmem` and run without the XBE's x86 code. A native host (`jsrf-native`) runs the recompiled game on x64 Windows and Linux to the title, in deterministic mode, and its guest memory matches the hybrid host's frame by frame. |
-| M15 | The Vita platform | `xplat`, `rhi` (vitaGL), audio and input build for the Vita. A VPK runs the recompiled game from `ux0:` to the title on a Vita (or Vita3K) at its native resolution. |
+| M15 | The Vita platform | `xplat`, `rhi` (vitaGL), audio and input build for the Vita. A VPK runs the recompiled game from `ux0:` to the title on a Vita (or Vita3K) at its native resolution. (The platform branch's GLES2 backend shows the 640×480 frame 4:3 at 725×544; rendering at 960×544 is still to do, §3.) |
 | M16 | The Cortex-A9 hot paths | Profiled on the Vita. The vertex programs and combiners run on the GPU, the mixer and the hottest game functions run in NEON-friendly C++, and the game holds its frame rate in the opening gameplay. |
 
 This spec decides M13 in full, and sketches M14-M16 so that M13's choices fit them.
@@ -92,6 +92,7 @@ host/patch/recompiled.cpp, recompiled_ab.cpp   choosing and patching the rows; t
 - **M15, the Vita platform:**
   - `xplat` on SDL3's Vita port: threads, time, input, audio out.
   - An `rhi` backend on vitaGL, with the combiner program as GLSL compiled once by vitaShaRK and cached.
+    - Done on the platform branch: the OpenGL ES 2.0 backend (`libs/rhi/src/gles2/`), whose GLSL ES 1.00 programs vitaGL translates to Cg and vitaShaRK compiles. Still M15 work: the programs compile at every start (caching them, through vitaGL's program binaries under `ux0:data/jsrf/`, is not done), and the game's frame is shown at 640×480 scaled 4:3, not rendered at the native 960×544. `docs/superpowers/notes/2026-10-07-gles2-vita-notes.md` lists the backend's deviations, the vitaGL facts it depends on and the open problems.
   - Files from `ux0:data/jsrf/` (the user's own game files).
   - A VPK built in WSL (`vita-elf-create`, `vita-make-fself`, `vita-mksfoex`, `vita-pack-vpk`).
   - Memory: the 96 MB guest block plus the renderer's textures in CDRAM.

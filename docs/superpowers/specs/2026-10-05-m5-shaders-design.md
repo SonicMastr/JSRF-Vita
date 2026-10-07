@@ -89,6 +89,7 @@
 - **PASSTHRU is saturated** to [0, 1], as a colour register holds it.
 - **PROJECT3D is sampled as 2D:** the game binds no 3D texture.
 - **BUMPENVMAP's coordinates are not divided by w,** and its derivatives are those of its base coordinates; BUMPENVMAP on stage 0, which has no input stage, samples as PROJECT2D.
+  - The GLES2 backend (spec M13 §3, M15; `libs/rhi/src/gles2/shaders/combiners.frag.glsl`) deviates here: GLSL ES 1.00 has no sampling with explicit gradients, so its BUMPENVMAP stage takes the derivatives of its offset coordinates. Only the mip level a bump-mapped stage reads can differ (`docs/superpowers/notes/2026-10-07-gles2-vita-notes.md` §1).
 - **Modes not emulated** (CUBEMAP, CLIPPLANE, BUMPENVMAP_LUM, the dot-product modes) read as NONE, with a `warn_once` in xd3d8.
 
 ## 3. Verification

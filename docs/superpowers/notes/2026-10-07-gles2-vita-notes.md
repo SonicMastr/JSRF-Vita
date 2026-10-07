@@ -1,0 +1,48 @@
+# The GLES2 backend and vitaGL: deviations, facts and open problems
+
+The OpenGL ES 2.0 backend (`libs/rhi/src/gles2/`, spec M13 §3, M15) draws what the SDL GPU backend draws, on a desktop's ES 2.0 driver through SDL3 and on the PS Vita through vitaGL. Every GPU scene in `tests/rhi/test_sdlgpu.cpp` runs on both backends. This note records where the GLES2 backend differs, the facts about vitaGL it depends on, and what is still open. Nothing in it has run on a Vita or in Vita3K yet.
+
+## 1. Deviations from the SDL GPU backend
+
+- **Bump-mapped mip selection.** GLSL ES 1.00 has no sampling with explicit gradients, so a BUMPENVMAP stage uses the derivatives of its offset coordinates, not those of its base coordinates (spec M5 §2.2). Only the mip level a bump-mapped stage reads can differ. Source: `shaders/combiners.frag.glsl`.
+- **Samplers are shared between stages.** GLES2 keeps sampling state in the texture, not in a sampler object. If two stages of one draw bind the same texture with different samplers, both sample with the later stage's. Source: `texture_store.h`.
+- **No `GL_TEXTURE_MAX_LEVEL`.** A texture whose mip chain stops before 1x1 would be incomplete under a mipmap filter and sample black. It therefore samples level 0 only. Source: `gl_formats.h`, `gl_min_filter`. Restoring mipmaps on such textures is M16 work, for example by uploading the missing levels.
+- **LOD bias** goes through `texture2D`'s bias argument, since GLES2 has no sampler parameter for it.
+- **Depth targets are D24S8 renderbuffers** (`OES_packed_depth_stencil`). This is fine because a depth target is never sampled (`texture_table.h`).
+- **The present.** The 640x480 back buffer is drawn into the display's largest centred 4:3 rectangle: 725x544 at x = 117 on the Vita (`present_rect`). The SDL GPU backend presents through its own swapchain.
+- **The swap does not wait** for the display on the desktop (`context_sdl.cpp`). With a waiting swap, `jsrf.exe --renderer gles2` read 40 fps at the title against the host's own 59.94 Hz pacing.
+
+## 2. vitaGL facts the backend depends on
+
+All are read from the `libvitaGL.a` that VitaSDK installs (`/usr/local/vitasdk/arm-vita-eabi/lib/libvitaGL.a`), by extracting its objects with `arm-vita-eabi-ar x` and disassembling them with `arm-vita-eabi-objdump -dr`. `gles2/gl_driver.h` holds the traits that follow from them (`kVitaGlDriver`), and `tests/rhi/test_gles2_driver.cpp` checks the startup decisions.
+
+| Fact | Object | What the backend does |
+|---|---|---|
+| `glGetString(GL_EXTENSIONS)` is a fixed list, `GL_AMD_compressed_ATC_texture` ... `GL_WIN_phong_shading`, without `GL_EXT_blend_minmax`. Yet `glBlendEquation` accepts 0x8006-0x800B, which includes GL_MIN and GL_MAX. | `get_info.o`, `blending.o` | Requires the extension only from a driver that lists it (`DriverTraits::advertises_blend_minmax`). |
+| `glPixelStorei` accepts only `GL_UNPACK_ROW_LENGTH` (0x0CF2). The alignments set `vgl_error = 0x500`. | `textures.o` | Never calls it. The default alignment of 4 suits every transfer: an RGBA8 row is 4 bytes a texel, compressed uploads ignore it, and the probe reads 640-texel rows. |
+| `glDisable(GL_DITHER)` (0x0BD0) falls into the same error branch. | `misc.o` | Skips it (`accepts_dither`). vitaGL does not dither. |
+| `glGetError` returns the one stored error (`vgl_error`) and clears it. A refused call therefore fails whichever step checks next. | `get_info.o` | `Gles2Backend::drain_errors()` runs after each call a driver may refuse. |
+| `glGetUniformLocation` renames only `texture`, `Texture`, `matrix`, `Matrix` and `sampler`. Every other name goes unchanged to `sceGxmProgramFindParameterByName`, which knows an array only by its bare name, so `"rgb_inputs[0]"` is -1. `glUniform4fv` silently ignores -1. | `custom_shaders.o` | Looks arrays up by bare name (GLES 2.0 §2.10.4 accepts it). Program creation fails, naming the uniform, when any uniform a program reads is -1 (`missing_uniform`). |
+| A uniform location is a negated pointer (`negs r0, r2` in `glGetUniformLocation`), so a valid location may be negative. | `custom_shaders.o` | Tests a location only against -1. |
+| `glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_VECTORS)` returns the constant 16. It sits in the 0x8DF8-0x8DFD jump table, next to 128 vertex vectors and 8 varyings, and is not the SGX's limit. | `get_info.o` | Checks the limit only on a driver that reports it (`reports_fragment_uniform_limit`). On the Vita, a program whose uniforms do not fit fails in vitaShaRK's compile, and that log names the program. |
+| `glFramebufferRenderbuffer` purges the framebuffer's GXM render target on every attach (`frame_purge_list`). It keeps only the renderbuffer's stencil flag. `glRenderbufferStorage` allocates nothing. | `framebuffers.o` | A depth buffer that a target's framebuffer attaches anew counts as unwritten, so the pass clears it (`DriverTraits::keeps_depth_across_attach`, `TextureStore::bind_target`). |
+| `vglGetProcAddress` knows every entry point in `gl_api.h`, `glGetIntegerv` included. | `lookup.o` | Loads them as on a desktop. |
+
+Two things about depth on vitaGL are not yet confirmed on a device:
+- **Depth storage looks per framebuffer.** The renderbuffer seems to carry no storage, which would put the depth storage in the framebuffer's render target. If so, a depth texture shared by two colour targets does not carry its contents from one to the other, as D3D's would. Take target A, then target B, then A again, with no new attach: A shows its own last depth, not B's. The game clears depth at the start of its passes, so this should not show.
+- **The back buffer's depth is attached once,** at creation, so it never meets the purge.
+
+## 3. Open problems
+
+1. **Nothing has run on a Vita.** The VPK builds, but it has not been run on a device or in Vita3K.
+2. **The translator's limits.** vitaGL translates GLSL to Cg with macros: `vec4` to `float4`, `mix` to `lerp`, `texture2D` to `tex2D`/`tex2Dbias`, `mod` to `fmod`, `fract` to `frac`, and `s`/`t` to `x`/`y`. SceShaccCg then compiles the result at run time. The sources avoid the identifiers the translator rewrites and Cg's keywords, and they declare no mutable globals. `glslangValidator` checks the GLSL in `scripts/vita_build.sh`, but nothing checks the Cg. The combiner program's 8-stage loop, about 60 vec4 uniforms and chains of `if` on register numbers may exceed SceShaccCg's limits, compile slowly or run slowly. One specialised program per game shader (M16) is the way out.
+3. **Program caching.** The programs compile at every start. Spec M15 wants them compiled once and cached, for example with vitaGL's `vglGetShaderBinary` / `GL_OES_get_program_binary` under `ux0:data/jsrf/`. This remains M15 work.
+4. **Native resolution.** The frame is shown at 640x480, scaled 4:3. Rendering at 960x544 needs xd3d8 and rhi to scale viewports and targets, and remains M15 work.
+5. **Pacing.** The Vita context waits for vblank on swap (`vglWaitVblankStart(GL_TRUE)`, `context_vita.cpp`), while the host paces frames by its own 59.94 Hz vblank source (spec M3a §4.6). On the desktop that combination gave 40 fps at the title, which is why the desktop swaps with interval 0. It is still open how the Vita should pace: drop the host's source and pace by the display, or swap without waiting.
+6. **The uniform count.** The combiner program declares 62 vec4 uniforms (`combiner_fragment_vectors()`, counted from its sources). A desktop driver that reports fewer fails at startup with a message saying so. vitaGL's reported 16 is meaningless (§2), and the SGX's real budget for a fragment program's default uniform buffer is unknown until vitaShaRK compiles the program on a device.
+7. **The RAM threshold.** `vglInitExtended` leaves 16 MB of user RAM outside vitaGL's pools (`context_vita.cpp`). That figure is a placeholder sized for the smoke app. The game's launcher must size it with the 96 MB guest block (M14), the newlib heap and the textures in CDRAM.
+8. **SGX performance (M16 work, no change now).**
+   - **`discard` in both fragment programs.** Both always contain the alpha test's `discard`, even when the test is off. On PowerVR that disables hidden-surface removal for every draw. A program variant without the alpha test, chosen when the test is CMP_ALWAYS, would restore it.
+   - **The per-frame vertex buffer.** Each frame re-specifies a vertex buffer the size of the whole arena (`glBufferData(arena size, NULL)`, then `glBufferSubData` of the runs), which on vitaGL is a fresh allocation every frame. A ring of smaller buffers sized to the frame's runs would avoid it.
+   - **Per-draw state.** Each draw sets all GL state, uploads all its uniforms and binds four textures. A state cache would trim that.
+9. **Mipmaps on partial chains** are lost (§1). This is M16 work.
