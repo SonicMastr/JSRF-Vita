@@ -3,6 +3,7 @@
 #include <game/recomp/runtime.h>
 #include <xkrnl/kernel.h>
 
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +22,14 @@ using game::recomp::Cpu;
 // against a test changing it between runs.
 std::mutex g_externals_lock;
 std::unordered_map<uint32_t, xkrnl::NativeEntry> g_externals;
+// The kernel imports' entries, by ordinal (their ids are kKernelImportBase + ordinal, kernel_imports.h): the game calls
+// some constantly (RtlEnterCriticalSection, RtlLeaveCriticalSection), so they are found without the lock or a hash.
+// Written before the game starts, like the table above.
+std::array<xkrnl::NativeEntry, kMaxImportOrdinal + 1> g_imports{};
+
+bool is_import_id(uint32_t address) {
+    return address >= kKernelImportBase && address - kKernelImportBase <= kMaxImportOrdinal;
+}
 
 game::recomp::Hooks g_hooks;
 
@@ -70,12 +79,16 @@ void uninstall() {
 
 void set_external(uint32_t address, xkrnl::NativeEntry entry) {
     std::lock_guard<std::mutex> guard(g_externals_lock);
-    g_externals[address] = entry;
+    if (is_import_id(address))
+        g_imports[address - kKernelImportBase] = entry;
+    else
+        g_externals[address] = entry;
 }
 
 void clear_externals() {
     std::lock_guard<std::mutex> guard(g_externals_lock);
     g_externals.clear();
+    g_imports.fill(nullptr);
 }
 
 Cpu& thread_cpu() {
@@ -115,7 +128,9 @@ uint32_t call_guest(xmem::GuestAddr fn, const uint32_t* args, uint32_t count) {
 
 void call_external(Cpu& c, uint32_t target) {
     xkrnl::NativeEntry entry = nullptr;
-    {
+    if (is_import_id(target)) {
+        entry = g_imports[target - kKernelImportBase];
+    } else {
         std::lock_guard<std::mutex> guard(g_externals_lock);
         const auto it = g_externals.find(target);
         if (it != g_externals.end()) entry = it->second;
