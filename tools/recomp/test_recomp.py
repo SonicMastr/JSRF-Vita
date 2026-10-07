@@ -291,8 +291,8 @@ class GapDiscovery(unittest.TestCase):
         self.assertEqual(sorted(t.found), FOUND)
         for a in t.found:
             self.assertIn(a, bodies)
-            # U9 jumps into U10 and U12 into V: those are not call-only.
-            self.assertEqual(t.entry_flags_of(a), 1 if a in (0x11180, 0x11190) else 3)
+            # A function start, never call-only: the hybrid host patches only what Ghidra's evidence backs (review M3).
+            self.assertEqual(t.entry_flags_of(a), 1)
         self.assertIn("case 0x0001119Bu: goto L_0001119B;", bodies[0x11190])   # V's own switch
         self.assertIn("JSRF_RC_TAIL(0x00011190u, f_00011190)", bodies[0x111B0])
         self.assertEqual(program.functions[0x11050].name, "sub_00011050")

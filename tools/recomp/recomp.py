@@ -133,10 +133,12 @@ class Translation:
 
     def entry_flags_of(self, address):
         """kEntryFunctionStart (1) for an address that starts a function, kEntryCallOnly (2) when, besides, no code
-        jumps or falls into it (game/recomp/runtime.h, spec M13-D11)."""
+        jumps or falls into it (game/recomp/runtime.h, spec M13-D11). A function the translator found itself (spec
+        M14-D12) is never call-only: the hybrid host patches only what Ghidra's evidence backs, since a false positive
+        could be data the game reads."""
         fn = self.program.functions.get(address)
         start = fn is not None
-        call_only = start and address not in self.jumped_into
+        call_only = start and address not in self.jumped_into and address not in self.found
         if call_only and fn.size < 5:
             # A JMP over a short function runs into the bytes after it, which must be padding (INT3, NOP).
             tail = self.image.read(address + fn.size, 5 - fn.size)
