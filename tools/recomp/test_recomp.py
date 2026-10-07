@@ -164,6 +164,163 @@ class Translation(unittest.TestCase):
         self.assertIn("JSRF_RC_CALL(0x00011000u, f_00011000, 0x0001130Du);", body(self.bodies, 0x00011300))
 
 
+def rel32_at(site, target):
+    return ((target - (site + 5)) & 0xFFFFFFFF).to_bytes(4, "little").hex()
+
+
+class GapImage(fx.FixtureImage):
+    """A fixture image with sections: .text at 0x11000 and .data at 0x20000, as the XBE's are named."""
+
+    def __init__(self, blobs):
+        super().__init__(blobs)
+        self.sections = [(0x11000, 0x200, 0, 0x200, ".text"), (0x20000, 0x40, 0, 0x40, ".data")]
+
+    def read(self, va, n):
+        # As image.Image: an address in no section is an error, so a walk off .text's end stops.
+        if not any(vaddr <= va < vaddr + vsize for vaddr, vsize, _, _, _ in self.sections):
+            raise ValueError(f"0x{va:08X} is in no section")
+        return super().read(va, n)
+
+
+def gap_program():
+    """Four functions Ghidra knows (A, B, C, D) and code it never disassembled (spec M14-D12):
+         0x11000 A (known, crt)    xor eax, eax; ret
+         0x11010 U1                mov eax, 1; ret          a data pointer, after padding
+         0x11016 U2                mov eax, 2; ret          a data pointer, right after U1's RET (CRT code is packed)
+         0x11020 B (known, game)   xor eax, eax; inc eax; ret   Ghidra's size says 2: its last two run past it
+         0x11030 U3                test eax, eax; je 0x11035; ret; mov eax, 3; ret
+         0x11050 U4                mov eax, 4; ret          only C's PUSH immediate points at it
+         0x11060 U5                jmp 0x11022              into B's code: not a function of its own
+         0x11080 D (known, game)   xor eax, eax; ret        Ghidra's size says 0x40: past the function after it
+         0x11090 U6                mov eax, 6; ret          a data pointer, inside D's range
+         0x110C0 E (known, game)   mov eax, [esp+4]; jmp [eax*4 + 0x110D0]; ret, then its jump table at 0x110D0
+         0x110D8 U7                mov eax, 7; ret          right after E's table: the table is not code
+         0x110DE                   2D 63 0B 00, NOPs        data that eats a NOP when swept as code (0x000B6754)
+         0x110F0 U8                mov eax, 8; ret          16-aligned after padding, where the sweep is lost
+         0x11100 C (known, game)   push 0x11050; pop eax; ret
+         0x11140 U9                mov eax, 9; jmp 0x11180  a tail jump into the gap after F
+         0x11160 F (known, game)   ret
+         0x11180 U10               call 0x11188; ret        reached only by U9's jump
+         0x11186                   mov eax, eax             dead bytes that fall through: no boundary after them
+         0x11188 U11               inc eax; ret             reached only by U10's call, which is evidence enough
+         0x11190 V                 mov eax, [esp+4]; jmp [eax*4 + 0x111A0]; cases: inc eax; ret / dec eax; ret
+         0x111A0                   V's jump table: 0x1119B, 0x1119D
+         0x111B0 U12               jmp 0x11190              a thunk: a jump back before its entry is a tail call
+                                                            (0x00082770 to 0x00081860)
+       The data also points at 0x11011 (inside U1's MOV), 0x11035 (U3's inner code after its first RET), 0x11021
+       (inside B) and 0x11022 (past B's size, but code B's flow reaches)."""
+    code = bytearray(b"\xCC" * 0x200)   # the whole .text section
+
+    def place(address, hex_bytes):
+        b = bytes.fromhex(hex_bytes)
+        code[address - 0x11000:address - 0x11000 + len(b)] = b
+
+    place(0x11000, "33C0 C3")
+    place(0x11010, "B801000000 C3")
+    place(0x11016, "B802000000 C3")
+    place(0x11020, "33C0 40 C3")
+    place(0x11030, "85C0 7401 C3 B803000000 C3")
+    place(0x11050, "B804000000 C3")
+    place(0x11060, "E9" + rel32_at(0x11060, 0x11022))
+    place(0x11080, "33C0 C3")
+    place(0x11090, "B806000000 C3")
+    place(0x110C0, "8B442404 FF2485D0100100 C3")
+    place(0x110D0, "CB100100 CB100100")
+    place(0x110D8, "B807000000 C3")
+    place(0x110DE, "2D630B00" + "90" * 14)
+    place(0x110F0, "B808000000 C3")
+    place(0x11100, "6850100100 58 C3")
+    place(0x11140, "B809000000 E9" + rel32_at(0x11145, 0x11180))
+    place(0x11160, "C3")
+    place(0x11180, "E8" + rel32_at(0x11180, 0x11188) + " C3 8BC0")
+    place(0x11188, "40 C3")
+    place(0x11190, "8B442404 FF2485A0110100 40C3 48C3")
+    place(0x111A0, "9B110100 9D110100")
+    place(0x111B0, "E9" + rel32_at(0x111B0, 0x11190))
+    pointers = [0x11010, 0x11016, 0x11011, 0x11030, 0x11035, 0x11021, 0x11060, 0x11022, 0x11090, 0x110D8, 0x110F0,
+                0x11140, 0x111B0]
+    data = b"".join(p.to_bytes(4, "little") for p in pointers)
+    image = GapImage([(0x11000, bytes(code)), (0x20000, data)])
+    from image import Function
+    functions = {0x11000: Function(0x11000, 3, "crt", "A", ".text"),
+                 0x11020: Function(0x11020, 2, "game", "B", ".text"),
+                 0x11080: Function(0x11080, 0x40, "game", "D", ".text"),
+                 0x110C0: Function(0x110C0, 0x18, "game", "E", ".text"),
+                 0x11100: Function(0x11100, 7, "game", "C", ".text"),
+                 0x11160: Function(0x11160, 1, "game", "F", ".text")}
+    return image, fx.FixtureProgram(functions, {})
+
+
+FOUND = [0x11010, 0x11016, 0x11030, 0x11050, 0x11090, 0x110D8, 0x110F0, 0x11140, 0x11180, 0x11188, 0x11190,
+         0x111B0]
+
+
+class GapDiscovery(unittest.TestCase):
+    def test_code_ghidra_never_disassembled_is_found_from_the_pointers_that_reach_it(self):
+        import flow as fl
+        import gaps
+        image, program = gap_program()
+        # The known code: the flows of B, D and E, and E's jump table (A and C count by their ranges here).
+        found = gaps.discover(image, program, fl.Decoder(image), [(0x11100, 0x11050)],
+                              known_code={0x11020, 0x11022, 0x11023, 0x11080, 0x11082, 0x110C0, 0x110C4, 0x110CB},
+                              known_data=[(0x110D0, 0x110D8)])
+        self.assertEqual(sorted(found), FOUND)
+        self.assertEqual((found[0x11010].size, found[0x11010].evidence), (6, "data@0x00020000"))
+        self.assertEqual(found[0x11016].evidence, "data@0x00020004")
+        self.assertEqual(found[0x11030].size, 0xB)
+        self.assertEqual(found[0x11050].evidence, "imm@0x00011100")
+        self.assertEqual(found[0x11090].evidence, "data@0x00020020")
+        # U9's jump into another gap is a tail call of a function of its own.
+        self.assertEqual((found[0x11140].size, found[0x11180].evidence), (10, "jump@0x00011145"))
+        # Ghidra never saw a found function's calls either.
+        self.assertEqual(found[0x11188].evidence, "call@0x00011180")
+        self.assertEqual((found[0x111B0].size, found[0x11190].evidence), (5, "jump@0x000111B0"))
+        # The origin is the known function's before it: CRT code is linked as one block.
+        self.assertEqual(found[0x11010].origin, "crt")
+        self.assertEqual(found[0x11030].origin, "game")
+
+    def test_the_translation_takes_the_found_functions_and_lists_them(self):
+        image, program = gap_program()
+        t = recomp.Translation(image, program, set(program.functions), discover_origins={"game", "crt"})
+        t.build_flows()
+        t.summarise_x87()
+        bodies = t.emit_all()
+        self.assertEqual(sorted(t.found), FOUND)
+        for a in t.found:
+            self.assertIn(a, bodies)
+            # U9 jumps into U10 and U12 into V: those are not call-only.
+            self.assertEqual(t.entry_flags_of(a), 1 if a in (0x11180, 0x11190) else 3)
+        self.assertIn("case 0x0001119Bu: goto L_0001119B;", bodies[0x11190])   # V's own switch
+        self.assertIn("JSRF_RC_TAIL(0x00011190u, f_00011190)", bodies[0x111B0])
+        self.assertEqual(program.functions[0x11050].name, "sub_00011050")
+        with tempfile.TemporaryDirectory() as out:
+            recomp.write_outputs(out, t, bodies, 1)
+            manifest = (Path(out) / "recomp_manifest.txt").read_text(encoding="utf-8")
+            self.assertIn("found 0x00011016 size 6 origin crt data@0x00020004", manifest)
+
+    def test_without_discover_origins_nothing_is_added(self):
+        image, program = gap_program()
+        t = recomp.Translation(image, program, set(program.functions))
+        t.build_flows()
+        self.assertEqual(t.found, {})
+        self.assertEqual(sorted(t.flows), [0x11000, 0x11020, 0x11080, 0x110C0, 0x11100, 0x11160])
+
+    def test_a_found_function_that_cannot_be_translated_is_listed_but_does_not_fail_the_run(self):
+        # Found functions rest on weaker evidence than Ghidra's: one the translator refuses (XLATB here) is listed in
+        # the manifest; a native run that reaches it stops there, naming it.
+        image, program = gap_program()
+        code = bytearray(image.blobs[0][1])
+        code[0x90:0x92] = bytes.fromhex("D7C3")   # U6: xlatb; ret
+        image.blobs[0] = (0x11000, bytes(code))
+        t = recomp.Translation(image, program, set(program.functions), discover_origins={"game", "crt"})
+        t.build_flows()
+        t.summarise_x87()
+        bodies = t.emit_all()
+        self.assertIn(0x11090, t.failures)
+        self.assertNotIn(0x11090, bodies)
+        self.assertEqual(t.fatal_failures(), {})
+
+
 class Refusals(unittest.TestCase):
     def test_an_instruction_with_no_translation_fails_its_function_and_the_run(self):
         fixtures = [{"name": "uses_xlat", "address": 0x11000, "code": "D7 C3", "asm": ["xlatb", "ret"]},

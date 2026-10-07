@@ -11,7 +11,8 @@ Writes into <out> (never into the repository: the output is a translation of the
   recomp_NN.cpp            the functions, in N shards by address
   recomp_dispatch.cpp      every entry point and its function, sorted by address, for indirect calls
   recomp_manifest.txt      what was translated, what fell back to a dynamic x87 stack, what could not be translated
-Exits 1 when a function cannot be translated (they are listed), 2 on a usage error.
+Exits 1 when a function cannot be translated (they are listed; one the translator found itself, spec M14-D12, is only
+listed in the manifest), 2 on a usage error.
 """
 import hashlib
 import sys
@@ -21,7 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import emit as em            # noqa: E402
 import flow as fl            # noqa: E402
-from image import Image, Program   # noqa: E402
+import gaps                  # noqa: E402
+from image import Function, Image, Program   # noqa: E402
 
 HEADER = """{banner}
 #pragma once
@@ -111,7 +113,9 @@ FIXTURE_NAMESPACE = "fixtures"
 class Translation:
     """What every function's translation needs to know about the others."""
 
-    def __init__(self, image, program, functions, overrides=()):
+    def __init__(self, image, program, functions, overrides=(), discover_origins=None):
+        """`discover_origins`: find the functions Ghidra never disassembled (gaps.py, spec M14-D12) and translate
+        those of these origins; None finds none."""
         self.image = image
         self.program = program
         self.decoder = fl.Decoder(image)
@@ -123,6 +127,8 @@ class Translation:
         self.failures = {}
         self.indirect_floats = {}
         self.jumped_into = set()
+        self.discover_origins = discover_origins
+        self.found = {}          # entry -> gaps.Found
 
     def entry_flags_of(self, address):
         """kEntryFunctionStart (1) for an address that starts a function, kEntryCallOnly (2) when, besides, no code
@@ -140,11 +146,35 @@ class Translation:
         return f"f_{target:08X}" if target in self.functions and target not in self.failures else None
 
     def build_flows(self):
-        for a in sorted(self.functions):
+        self.build_function_flows(sorted(self.functions))
+        if self.discover_origins is not None:
+            self.add_found_functions()
+        self.analyse_flows()
+
+    def build_function_flows(self, addresses):
+        for a in addresses:
             try:
                 self.flows[a] = fl.build(a, self.decoder, self.program, stop_at=self.entries)
             except (fl.TranslationError, em.Untranslatable) as error:
                 self.failures[a] = str(error)
+
+    def add_found_functions(self):
+        """Adds the functions gaps.py finds from the known functions' pointers (spec M14-D12). None lies in code a known
+        function's flow reaches, so those flows stay as they are."""
+        code_immediates = [x for f in self.flows.values() for x in gaps.immediates(f)]
+        known_code = {a for f in self.flows.values() for a in f.insns}
+        known_data = [(sw.table, sw.end) for f in self.flows.values() for sw in f.switches.values()]
+        self.found = gaps.discover(self.image, self.program, self.decoder, code_immediates, known_code, known_data)
+        added = []
+        for a, f in sorted(self.found.items()):
+            self.program.functions[a] = Function(a, f.size, f.origin, f"sub_{a:08X}", f.section)
+            if f.origin in self.discover_origins and a not in self.overrides:
+                self.functions.add(a)
+                added.append(a)
+        self.entries |= set(self.found)
+        self.build_function_flows(added)
+
+    def analyse_flows(self):
         # Flag liveness is a fixpoint over the call graph: a function entered with live flags makes them live at
         # every jump and call into it (spec M13-D4).
         changed = True
@@ -168,6 +198,11 @@ class Translation:
                 if insn.mnemonic == "call" and f.flags_live_after.get(site) and a not in self.failures:
                     flags = ", ".join(sorted(f.flags_live_after[site]))
                     self.failures[a] = f"flags ({flags}) live after the call at 0x{site:08X}"
+
+    def fatal_failures(self):
+        """The failures that fail the run: a found function's (spec M14-D12) is only listed, since its evidence is
+        weaker than Ghidra's, and a native run that reaches one stops there, naming it."""
+        return {a: why for a, why in self.failures.items() if a not in self.found}
 
     def entry_flags(self, target):
         f = self.flows.get(target)
@@ -238,6 +273,7 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
              f"{len(translation.failures)} not translated", ""]
     lines += [f"dynamic-x87 0x{a:08X}: {translation.flows[a].x87_reason}" for a in dynamic]
     lines += [f"failed 0x{a:08X}: {why}" for a, why in sorted(translation.failures.items())]
+    lines += [f"found 0x{a:08X} size {f.size} origin {f.origin} {f.evidence}" for a, f in sorted(translation.found.items())]
     (out_dir / "recomp_manifest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
@@ -290,7 +326,10 @@ def main(argv):
     overrides = set()
     if overrides_file:
         overrides = {int(x, 16) for x in Path(overrides_file).read_text(encoding="utf-8").split()}
-    t = Translation(image, program, functions, overrides)
+    # Code Ghidra never disassembled is found from the XBE itself (spec M14-D12); a test run of chosen functions
+    # (--only) and the fixtures take only what they list.
+    discover_origins = origins if not fixtures and not only else None
+    t = Translation(image, program, functions, overrides, discover_origins)
     t.build_flows()
     t.summarise_x87()
     bodies = t.emit_all()
@@ -299,10 +338,11 @@ def main(argv):
     else:
         # The host refuses a translation of another XBE than the one it loads (spec M13-D11).
         write_outputs(out, t, bodies, shards, source=hashlib.sha1(Path(xbe).read_bytes()).hexdigest())
-    print(f"recomp: {len(bodies)} functions translated, {len(t.failures)} not, "
+    print(f"recomp: {len(bodies)} functions translated ({len(t.found)} found outside Ghidra's), {len(t.failures)} not, "
           f"{sum(1 for f in t.flows.values() if not f.x87_static)} with a dynamic x87 stack")
-    if t.failures:
-        for a, why in sorted(t.failures.items())[:40]:
+    fatal = t.fatal_failures()
+    if fatal:
+        for a, why in sorted(fatal.items())[:40]:
             print(f"  0x{a:08X}: {why}", file=sys.stderr)
         return 1
     return 0
