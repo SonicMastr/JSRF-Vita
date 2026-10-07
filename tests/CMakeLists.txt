@@ -90,8 +90,11 @@ target_sources(jsrf_tests PRIVATE xkrnl/test_low_pool.cpp xkrnl/test_thread_cont
   xkrnl/test_types.cpp xkrnl/test_ob.cpp xkrnl/test_dispatcher.cpp xkrnl/test_irql.cpp xkrnl/test_threads.cpp
   xkrnl/test_memory.cpp xkrnl/test_namespace.cpp xkrnl/test_files.cpp xkrnl/test_directory.cpp xkrnl/test_raw_disk.cpp
   xkrnl/test_time.cpp xkrnl/test_timer_dpc.cpp xkrnl/test_settings_hal.cpp xkrnl/test_rtl.cpp xkrnl/test_sha1.cpp xkrnl/test_xe_section.cpp xkrnl/test_av.cpp
-  xkrnl/test_public_log.cpp xkrnl/test_io_apc.cpp xkrnl/test_arena.cpp xkrnl/test_virtual_clock.cpp xkrnl/test_run_token.cpp xkrnl/test_stack_ranges.cpp xkrnl/test_state_storage.cpp xkrnl/test_stack_switch.cpp)
+  xkrnl/test_public_log.cpp xkrnl/test_io_apc.cpp xkrnl/test_arena.cpp xkrnl/test_virtual_clock.cpp xkrnl/test_run_token.cpp xkrnl/test_stack_ranges.cpp xkrnl/test_state_storage.cpp xkrnl/test_stack_switch.cpp
+  xkrnl/test_guest_block.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
+# The libraries' guest-memory fixture (spec M14 plan Task 2).
+target_include_directories(jsrf_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 
 target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp xapi/test_xinput.cpp)
 target_link_libraries(jsrf_tests PRIVATE xapi)
