@@ -15,6 +15,10 @@ std::filesystem::path executable_path();
 // The OS's id of the calling thread, as the log prints it.
 uint32_t current_thread_id();
 
+// Opens `file` with an fopen `mode` ("wb", "rb", ...): on Windows through the wide-character path, so a path outside
+// the ANSI code page works. nullptr on failure.
+FILE* open_file(const std::filesystem::path& file, const char* mode);
+
 // Opens (creates or truncates) the log file for binary writing, so that other processes may read it while the host
 // runs (tail it) but none may write it. nullptr on failure.
 FILE* open_log_file(const std::filesystem::path& file);

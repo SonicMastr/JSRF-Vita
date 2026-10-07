@@ -1,12 +1,13 @@
 #include "input/recording_input.h"
 
+#include "platform.h"
+
 namespace host::input {
 
 std::unique_ptr<RecordingInput> RecordingInput::create(xapi::InputSource& inner, const std::filesystem::path& file,
                                                        std::string& err, const std::string& preamble) {
-    std::FILE* out = nullptr;
-    // _wfopen_s: the host is Windows-only, and the path may hold characters outside the ANSI code page.
-    if (_wfopen_s(&out, file.c_str(), L"wb") != 0 || !out) {
+    std::FILE* out = platform::open_file(file, "wb");
+    if (!out) {
         err = "cannot create the recording " + file.string();
         return nullptr;
     }

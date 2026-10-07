@@ -54,7 +54,7 @@ void FrameLockstep::apply_poke(const Poke& p, uint64_t frame) {
     const unsigned long long n = frame;
     char line[160];
     uint32_t target = p.address;
-    char via[48] = "";
+    char via[64] = "";   // " (" + the poke's 47 + ")"
     if (p.through_pointer) {
         // Spec M8: the pointer is read now, at the poke's frame, so it names whatever object it points to then.
         char poke[48];

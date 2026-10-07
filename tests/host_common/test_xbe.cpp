@@ -129,11 +129,15 @@ TEST_CASE("TLS index and block size follow the XBE startup formula") {
 }
 
 TEST_CASE("real default.xbe matches the spec facts") {
+#if defined(_MSC_VER)
     char* env = nullptr;
     size_t env_len = 0;
     _dupenv_s(&env, &env_len, "JSRF_XBE");  // getenv is deprecated (C4996) under MSVC
     const std::unique_ptr<char, decltype(&std::free)> env_guard(env, &std::free);
     const char* path = env;
+#else
+    const char* path = std::getenv("JSRF_XBE");
+#endif
     if (!path) {
         MESSAGE("JSRF_XBE not set; skipping");
         return;

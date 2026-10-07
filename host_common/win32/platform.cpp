@@ -20,6 +20,13 @@ uint32_t current_thread_id() {
     return GetCurrentThreadId();
 }
 
+FILE* open_file(const std::filesystem::path& file, const char* mode) {
+    wchar_t wide_mode[8] = {};
+    for (size_t i = 0; mode[i] && i + 1 < sizeof wide_mode / sizeof wide_mode[0]; ++i) wide_mode[i] = wchar_t(mode[i]);
+    FILE* f = nullptr;
+    return _wfopen_s(&f, file.c_str(), wide_mode) == 0 ? f : nullptr;
+}
+
 FILE* open_log_file(const std::filesystem::path& file) {
     // _wfsopen with _SH_DENYWR: other processes may still read the log while jsrf.exe runs (e.g. tail it),
     // but nobody else can write it. _wfopen_s would open it with no sharing at all. The wide variant keeps

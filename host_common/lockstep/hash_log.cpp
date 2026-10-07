@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <sstream>
+#include "platform.h"
 
 namespace host::lockstep {
 namespace {
@@ -78,9 +79,8 @@ std::optional<HashLog> parse_hash_log(std::string_view text, std::string& err) {
 
 std::unique_ptr<HashLogWriter> HashLogWriter::create(const std::filesystem::path& file, const LockstepHeader& header,
                                                      std::string& err) {
-    std::FILE* out = nullptr;
-    // _wfopen_s: the host is Windows-only, and the path may hold characters outside the ANSI code page.
-    if (_wfopen_s(&out, file.c_str(), L"wb") != 0 || !out) {
+    std::FILE* out = platform::open_file(file, "wb");
+    if (!out) {
         err = "cannot create the hash log " + file.string();
         return nullptr;
     }

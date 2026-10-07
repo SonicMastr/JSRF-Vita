@@ -12,6 +12,8 @@ add_library(jsrf_host_common STATIC
   lockstep/zcache.cpp lockstep/frame_dump.cpp lockstep/frame_lockstep.cpp lockstep/watchdog.cpp)
 if(WIN32)
   target_sources(jsrf_host_common PRIVATE win32/platform.cpp)
+else()
+  target_sources(jsrf_host_common PRIVATE posix/platform.cpp)
 endif()
 target_include_directories(jsrf_host_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(jsrf_host_common PUBLIC cxx_std_20)
