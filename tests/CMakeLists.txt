@@ -64,7 +64,8 @@ set_tests_properties(unit PROPERTIES TIMEOUT 600)
 target_sources(jsrf_tests PRIVATE xkrnl/test_exports.cpp)
 target_link_libraries(jsrf_tests PRIVATE xkrnl)
 
-target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp xplat/test_timers.cpp xplat/test_audio.cpp)
+target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp xplat/test_timers.cpp xplat/test_audio.cpp
+  xplat/test_vm_book.cpp xplat/test_vita_path.cpp)
 target_link_libraries(jsrf_tests PRIVATE xplat)
 
 # The window tests push SDL events directly, so they link SDL itself as well as xplat.

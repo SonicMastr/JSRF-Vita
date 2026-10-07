@@ -3,13 +3,14 @@
 #include <SDL3/SDL.h>
 
 #include "sdl/file_internal.h"
+#include "sdl/host_path.h"
 #include "xplat/xplat.h"
 
 extern "C" xplat_file* xplat_file_open(const char* path, xplat_open_mode mode) {
     const char* sdl_mode = "rb";
     if (mode == XPLAT_OPEN_READ_WRITE) sdl_mode = "r+b";
     if (mode == XPLAT_CREATE_READ_WRITE) sdl_mode = "w+b";
-    SDL_IOStream* io = SDL_IOFromFile(path, sdl_mode);
+    SDL_IOStream* io = SDL_IOFromFile(xplat_sdl::host_path(path).c_str(), sdl_mode);
     if (!io) return nullptr;
     return new xplat_file{io};
 }
@@ -44,7 +45,7 @@ extern "C" void xplat_file_close(xplat_file* f) {
 extern "C" int xplat_stat(const char* path, xplat_path_info* out) {
     *out = xplat_path_info{};
     SDL_PathInfo info;
-    if (!SDL_GetPathInfo(path, &info) || info.type == SDL_PATHTYPE_NONE) {
+    if (!SDL_GetPathInfo(xplat_sdl::host_path(path).c_str(), &info) || info.type == SDL_PATHTYPE_NONE) {
         out->type = XPLAT_PATH_NONE;
         return 0;
     }
@@ -70,17 +71,18 @@ SDL_EnumerationResult SDLCALL on_entry(void* userdata, const char* /*dirname*/, 
 
 extern "C" int xplat_list_dir(const char* path, xplat_dir_fn fn, void* user) {
     ListContext ctx{fn, user};
-    return SDL_EnumerateDirectory(path, &on_entry, &ctx) ? 1 : 0;
+    return SDL_EnumerateDirectory(xplat_sdl::host_path(path).c_str(), &on_entry, &ctx) ? 1 : 0;
 }
 
 extern "C" int xplat_mkdir(const char* path) {
-    return SDL_CreateDirectory(path) ? 1 : 0;   // also creates missing parents
+    return SDL_CreateDirectory(xplat_sdl::host_path(path).c_str()) ? 1 : 0;   // also creates missing parents
 }
 
 extern "C" int xplat_remove(const char* path) {
-    return SDL_RemovePath(path) ? 1 : 0;   // fails on a non-empty directory
+    return SDL_RemovePath(xplat_sdl::host_path(path).c_str()) ? 1 : 0;   // fails on a non-empty directory
 }
 
 extern "C" int xplat_rename(const char* from, const char* to) {
-    return SDL_RenamePath(from, to) ? 1 : 0;   // replaces an existing file at `to`
+    // Replaces an existing file at `to`.
+    return SDL_RenamePath(xplat_sdl::host_path(from).c_str(), xplat_sdl::host_path(to).c_str()) ? 1 : 0;
 }
