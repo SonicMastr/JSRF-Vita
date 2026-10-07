@@ -117,6 +117,14 @@ constexpr uint16_t kX87Underflow = 0x0010;
 constexpr uint16_t kX87Denormal = 0x0002;
 constexpr uint16_t kX87StickyMask = 0x003F;
 
+// MXCSR's precision flag (PE, bit 5). The translation does not collect the sticky flags of its own SSE work (spec
+// M13-D6); of those, PE is the one the original always has: every inexact SSE result sets it, and nothing clears it,
+// since the game runs no LDMXCSR. So STMXCSR, the game's one reader of MXCSR (0x0015F0F1, into the hashed global
+// 0x00265150), reports it set, as FNSTSW reports the x87's PE. The other flags stay as Cpu::mxcsr holds them. Until
+// M14 the hybrid host's own SSE code set PE in the one MXCSR both shared, which hid the gap; the guest-entry switch
+// now keeps the guest's MXCSR across host functions (spec M14-D10).
+constexpr uint32_t kMxcsrPrecision = 0x0020;
+
 // FNSTSW: the condition bits with the stack's TOP field (bits 11-13), which a stack of `depth` values puts at
 // (8 - depth) mod 8, and the sticky flags.
 inline uint16_t x87_status_word(uint16_t conditions, uint32_t depth, uint16_t sticky) {

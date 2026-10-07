@@ -38,7 +38,7 @@ struct Cpu {
     double st0 = 0;                  // +0x30: the x87 ST0 that crosses a call or a return (M13-D5)
     uint16_t x87_control = kX87DefaultControl;   // +0x38
     uint16_t x87_status = 0;         // +0x3A: C0..C3 at entry, and the sticky flags (bits 0-5, game/recomp/ops.h)
-    uint32_t mxcsr = 0x1F80;         // +0x3C: SSE's control and status; the game never changes it
+    uint32_t mxcsr = 0x1F80;         // +0x3C: SSE's control and status; the game never loads it (game/recomp/ops.h)
     Xmm xmm[8];                      // +0x40..+0xBC
     // The x87 stack of a function whose depths could not be resolved statically (M13-D5's fallback).
     double st[8] = {};

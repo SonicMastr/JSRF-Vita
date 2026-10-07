@@ -471,6 +471,20 @@ TEST_CASE("recomp: CMPLTPS gives all-ones masks, false for a NaN; CVTTSS2SI trun
     CHECK(call.c.eax == uint32_t(-7));
 }
 
+TEST_CASE("recomp: STMXCSR reports the precision flag set, as the original's first inexact SSE result leaves it") {
+    // The translation does not collect its own SSE flags; PE is the one every run sets, and nothing clears it (the game
+    // runs no LDMXCSR), so it is reported set, as FNSTSW reports the x87's PE (game/recomp/ops.h).
+    // 0x1F80 is the reset value (every exception masked, no flag set); 0x1F82 has DE, which is kept.
+    const std::pair<uint32_t, uint32_t> cases[] = {{0x1F80u, 0x1FA0u}, {0x1F82u, 0x1FA2u}};
+    for (const auto& [mxcsr, stored] : cases) {
+        Call call({kData});
+        call.c.mxcsr = mxcsr;
+        gen::f_00012B80(call.c);
+        CHECK(call.memory.at<uint32_t>(kData) == stored);
+        CHECK(call.c.mxcsr == mxcsr);   // the register itself is unchanged
+    }
+}
+
 TEST_CASE("recomp: the dispatch table finds every entry point for indirect calls") {
     gen::register_translation();
     CHECK(rc::find_function(0x00011000) == &gen::f_00011000);

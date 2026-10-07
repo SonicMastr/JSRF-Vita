@@ -92,7 +92,7 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        self.assertEqual(len(self.bodies), 37)
+        self.assertEqual(len(self.bodies), 38)
 
     def test_only_the_flags_a_later_instruction_reads_are_computed(self):
         # compare_both: CMP, then SETL (SF, OF) and SETB (CF). ZF and PF are never read.
@@ -125,6 +125,9 @@ class Translation(unittest.TestCase):
             self.assertNotIn("c.st[", body(self.bodies, a))
         self.assertIn("c.st0 = x0; c.returns_float = 1u;", body(self.bodies, 0x00011400))
         self.assertIn("c.st0", body(self.bodies, 0x00011500))   # the caller takes ST0 after the call
+
+    def test_stmxcsr_reports_the_precision_flag_set(self):
+        self.assertIn("store32(eax, c.mxcsr | kMxcsrPrecision);", body(self.bodies, 0x00012B80))
 
     def test_fs_0_is_the_tib_and_other_offsets_the_kpcr(self):
         text = body(self.bodies, 0x00012100)

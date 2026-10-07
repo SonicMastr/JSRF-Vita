@@ -207,7 +207,8 @@ def emit(e, insn):
                                   f"(({r}.lane[2] >> 31) << 2) | (({r}.lane[3] >> 31) << 3))"))
         return
     if m == "stmxcsr":
-        e.line(f"store32({e.address(insn, dst)}, c.mxcsr);")
+        # PE reported set (game/recomp/ops.h, kMxcsrPrecision): the translation does not collect its own SSE flags.
+        e.line(f"store32({e.address(insn, dst)}, c.mxcsr | kMxcsrPrecision);")
         return
     if m == "ldmxcsr":
         e.line(f"c.mxcsr = load32({e.address(insn, dst)});")

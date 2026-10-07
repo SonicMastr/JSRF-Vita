@@ -86,6 +86,8 @@ void f_00012A80(Cpu& c);
 extern Function f_00012A80_slot;
 void f_00012B00(Cpu& c);
 extern Function f_00012B00_slot;
+void f_00012B80(Cpu& c);
+extern Function f_00012B80_slot;
 
 void register_translation();
 
