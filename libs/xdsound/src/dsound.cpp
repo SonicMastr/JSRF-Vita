@@ -1,12 +1,15 @@
 // The DirectSound object and what hangs off it: buffer creation, the effects image and effect parameters
-// (spec M3a §4.4; notes §F). The game never reads inside these objects, so they are xdsound's own structures.
+// (spec M3a §4.4; notes §F). The game never reads inside these objects, so what it holds is a small fixed record in the
+// kernel pool, and the rest of the object is host state under the record's guest address (spec M14-D4).
 #include <xkrnl/functions.h>
+#include <xkrnl/host_table.h>
 #include <xkrnl/log.h>
+#include <xmem/guest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <map>
-#include <new>
 #include <vector>
 
 #include "kernel_memory.h"
@@ -38,30 +41,55 @@ constexpr DWORD kDirectSoundMagic = 0x53445844;   // "XDDS"
 constexpr DWORD kFree2DBuffers = 0xC0;
 constexpr DWORD kFree3DBuffers = 0x40;
 
+// What the game holds (spec M14-D4): a pool record with the magic and the reference count, 8 bytes on every host.
+struct DirectSoundRecord {
+    DWORD magic;
+    DWORD refcount;
+};
+static_assert(sizeof(DirectSoundRecord) == 8 && offsetof(DirectSoundRecord, refcount) == 4);
+
+// The object's host state, in directsound_table() under its record's guest address.
 struct DirectSound {
-    DWORD magic = kDirectSoundMagic;
-    DWORD refcount = 1;
     std::vector<uint8_t> effects_image;
     // Effect parameter blocks by effect index. A write to [offset, offset+size) grows the block when it passes the end.
     std::map<DWORD, std::vector<uint8_t>> effect_parameters;
-    // The image descriptor handed back by DownloadEffectsImage; the game never reads it (0x001681D9), but the
-    // out-pointer must point at something real.
-    void* image_desc = nullptr;
+    // The image descriptor handed back by DownloadEffectsImage, a pool block (0 until then); the game never reads it
+    // (0x001681D9), but the out-pointer must point at something real.
+    xmem::GuestAddr image_desc = 0;
 };
 
 constexpr DWORD kImageDescBytes = 16;
 
-DirectSound* checked_ds(void* pointer, const char* function) {
-    auto* ds = static_cast<DirectSound*>(pointer);
-    if (!ds || ds->magic != kDirectSoundMagic) {
-        xkrnl::warn_once(function, 0, "not a DirectSound object xdsound created; DSERR_INVALIDCALL");
-        return nullptr;
+xkrnl::HostTable<DirectSound>& directsound_table() {
+    static xkrnl::HostTable<DirectSound> table;
+    return table;
+}
+
+// A DirectSound object the game passed back: its record and its host state.
+struct CheckedDs {
+    DirectSoundRecord* record = nullptr;
+    DirectSound* state = nullptr;
+    explicit operator bool() const { return state != nullptr; }
+};
+
+// The table is searched before anything is read through the address, so a stray one is never dereferenced.
+CheckedDs checked_ds(xmem::GuestAddr address, const char* function) {
+    CheckedDs ds;
+    DirectSound* state = address ? directsound_table().find(address) : nullptr;
+    if (state) {
+        auto* record = xmem::host<DirectSoundRecord>(address);
+        if (record->magic == kDirectSoundMagic) {
+            ds.record = record;
+            ds.state = state;
+            return ds;
+        }
     }
+    xkrnl::warn_once(function, 0, "not a DirectSound object xdsound created; DSERR_INVALIDCALL");
     return ds;
 }
 
 // The listener settings the mixer does not use (velocity, doppler and distance factors; M6-D6): checked, then ignored.
-HRESULT accept_listener_setting(void* pDS, const char* function) {
+HRESULT accept_listener_setting(xmem::GuestAddr pDS, const char* function) {
     return checked_ds(pDS, function) ? kDS_OK : kDSErrInvalidCall;
 }
 
@@ -76,133 +104,145 @@ constexpr LONG kReverbOff = -10000;       // DSI3DL2LISTENER lRoom at its minimu
 
 }  // namespace
 
-HRESULT XBOXAPI DirectSoundCreate(const void*, void** ppDirectSound, void*) {
+HRESULT XBOXAPI DirectSoundCreate(xmem::GuestAddr, xmem::GuestPtr<xmem::GuestAddr> ppDirectSound, xmem::GuestAddr) {
     const detail::ApiLock lock;
     if (!ppDirectSound) return kDSErrInvalidCall;
-    void* memory = detail::pool_alloc(sizeof(DirectSound));
+    void* memory = detail::pool_alloc(sizeof(DirectSoundRecord));
     if (!memory) return kDSErrOutOfMemory;
-    *ppDirectSound = new (memory) DirectSound();
+    *static_cast<DirectSoundRecord*>(memory) = DirectSoundRecord{kDirectSoundMagic, 1};
+    const xmem::GuestAddr address = xmem::guest(memory);
+    directsound_table().add(address);
+    *ppDirectSound = address;
     detail::start_mix_clock();   // when the host set outputs (spec M6-D2); once
     return kDS_OK;
 }
 
-DWORD XBOXAPI IDirectSound_AddRef(void* pDS) {
+DWORD XBOXAPI IDirectSound_AddRef(xmem::GuestAddr pDS) {
     const detail::ApiLock lock;
-    DirectSound* ds = checked_ds(pDS, "IDirectSound_AddRef");
-    return ds ? ++ds->refcount : 0;
+    const CheckedDs ds = checked_ds(pDS, "IDirectSound_AddRef");
+    return ds ? ++ds.record->refcount : 0;
 }
 
-DWORD XBOXAPI IDirectSound_Release(void* pDS) {
+DWORD XBOXAPI IDirectSound_Release(xmem::GuestAddr pDS) {
     const detail::ApiLock lock;
-    DirectSound* ds = checked_ds(pDS, "IDirectSound_Release");
+    const CheckedDs ds = checked_ds(pDS, "IDirectSound_Release");
     if (!ds) return 0;
-    if (--ds->refcount > 0) return ds->refcount;
-    detail::pool_free(ds->image_desc);
-    ds->magic = 0;
-    ds->~DirectSound();
-    detail::pool_free(ds);
+    if (--ds.record->refcount > 0) return ds.record->refcount;
+    if (ds.state->image_desc) detail::pool_free(xmem::host<void>(ds.state->image_desc));
+    ds.record->magic = 0;
+    directsound_table().remove(pDS);   // destroys the host state
+    detail::pool_free(ds.record);
     return 0;
 }
 
-HRESULT XBOXAPI IDirectSound_GetCaps(void* pDS, DSCAPS* pDSCaps) {
+HRESULT XBOXAPI IDirectSound_GetCaps(xmem::GuestAddr pDS, xmem::GuestPtr<DSCAPS> pDSCaps) {
     const detail::ApiLock lock;
     if (!checked_ds(pDS, "IDirectSound_GetCaps") || !pDSCaps) return kDSErrInvalidCall;
     *pDSCaps = DSCAPS{kFree2DBuffers, kFree3DBuffers, 0, 0};
     return kDS_OK;
 }
 
-HRESULT XBOXAPI IDirectSound_GetSpeakerConfig(void* pDS, DWORD* pdwSpeakerConfig) {
+HRESULT XBOXAPI IDirectSound_GetSpeakerConfig(xmem::GuestAddr pDS, xmem::GuestPtr<DWORD> pdwSpeakerConfig) {
     const detail::ApiLock lock;
     if (!checked_ds(pDS, "IDirectSound_GetSpeakerConfig") || !pdwSpeakerConfig) return kDSErrInvalidCall;
     *pdwSpeakerConfig = kDefaultSpeakerConfig;
     return kDS_OK;
 }
 
-HRESULT XBOXAPI IDirectSound_DownloadEffectsImage(void* pDS, const void* pvImageBuffer, DWORD dwImageSize, void*,
-                                                  void** ppImageDesc) {
+HRESULT XBOXAPI IDirectSound_DownloadEffectsImage(xmem::GuestAddr pDS, xmem::GuestAddr pvImageBuffer,
+                                                  DWORD dwImageSize, xmem::GuestAddr,
+                                                  xmem::GuestPtr<xmem::GuestAddr> ppImageDesc) {
     const detail::ApiLock lock;
-    DirectSound* ds = checked_ds(pDS, "IDirectSound_DownloadEffectsImage");
+    const CheckedDs ds = checked_ds(pDS, "IDirectSound_DownloadEffectsImage");
     if (!ds || !pvImageBuffer) return kDSErrInvalidCall;
     // The game frees its copy of dsstdfx.bin right after the call (0x001681D9-0x001681E6), so keep our own.
-    const auto* bytes = static_cast<const uint8_t*>(pvImageBuffer);
-    ds->effects_image.assign(bytes, bytes + dwImageSize);
-    if (!ds->image_desc) {
-        ds->image_desc = detail::pool_alloc(kImageDescBytes);
-        if (!ds->image_desc) return kDSErrOutOfMemory;
-        std::memset(ds->image_desc, 0, kImageDescBytes);
+    const auto* bytes = xmem::host<const uint8_t>(pvImageBuffer);
+    ds.state->effects_image.assign(bytes, bytes + dwImageSize);
+    if (!ds.state->image_desc) {
+        void* desc = detail::pool_alloc(kImageDescBytes);
+        if (!desc) return kDSErrOutOfMemory;
+        std::memset(desc, 0, kImageDescBytes);
+        ds.state->image_desc = xmem::guest(desc);
     }
-    if (ppImageDesc) *ppImageDesc = ds->image_desc;
+    if (ppImageDesc) *ppImageDesc = ds.state->image_desc;
     return kDS_OK;
 }
 
-HRESULT XBOXAPI IDirectSound_GetEffectData(void* pDS, DWORD dwEffectIndex, DWORD dwOffset, void* pvData,
-                                           DWORD dwDataSize) {
+HRESULT XBOXAPI IDirectSound_GetEffectData(xmem::GuestAddr pDS, DWORD dwEffectIndex, DWORD dwOffset,
+                                           xmem::GuestAddr pvData, DWORD dwDataSize) {
     const detail::ApiLock lock;
-    DirectSound* ds = checked_ds(pDS, "IDirectSound_GetEffectData");
+    const CheckedDs ds = checked_ds(pDS, "IDirectSound_GetEffectData");
     if (!ds || (!pvData && dwDataSize)) return kDSErrInvalidCall;
-    auto* out = static_cast<uint8_t*>(pvData);
-    std::memset(out, 0, dwDataSize);   // anything never written reads as zeros
-    const auto it = ds->effect_parameters.find(dwEffectIndex);
-    if (it != ds->effect_parameters.end() && dwOffset < it->second.size()) {
+    auto* out = pvData ? xmem::host<uint8_t>(pvData) : nullptr;
+    if (out) std::memset(out, 0, dwDataSize);   // anything never written reads as zeros
+    const auto it = ds.state->effect_parameters.find(dwEffectIndex);
+    if (out && it != ds.state->effect_parameters.end() && dwOffset < it->second.size()) {
         const size_t available = it->second.size() - dwOffset;
         std::memcpy(out, it->second.data() + dwOffset, std::min<size_t>(available, dwDataSize));
     }
     return kDS_OK;
 }
 
-HRESULT XBOXAPI IDirectSound_SetEffectData(void* pDS, DWORD dwEffectIndex, DWORD dwOffset, const void* pvData,
-                                           DWORD dwDataSize, DWORD) {
+HRESULT XBOXAPI IDirectSound_SetEffectData(xmem::GuestAddr pDS, DWORD dwEffectIndex, DWORD dwOffset,
+                                           xmem::GuestAddr pvData, DWORD dwDataSize, DWORD) {
     const detail::ApiLock lock;
-    DirectSound* ds = checked_ds(pDS, "IDirectSound_SetEffectData");
+    const CheckedDs ds = checked_ds(pDS, "IDirectSound_SetEffectData");
     if (!ds || (!pvData && dwDataSize)) return kDSErrInvalidCall;
-    std::vector<uint8_t>& block = ds->effect_parameters[dwEffectIndex];
+    std::vector<uint8_t>& block = ds.state->effect_parameters[dwEffectIndex];
     const size_t end = size_t(dwOffset) + dwDataSize;
     if (block.size() < end) block.resize(end, 0);
-    if (dwDataSize) std::memcpy(block.data() + dwOffset, pvData, dwDataSize);
+    if (dwDataSize) std::memcpy(block.data() + dwOffset, xmem::host<const uint8_t>(pvData), dwDataSize);
     return kDS_OK;
 }
 
-HRESULT XBOXAPI IDirectSound_CommitDeferredSettings(void* pDS) {
+HRESULT XBOXAPI IDirectSound_CommitDeferredSettings(xmem::GuestAddr pDS) {
     const detail::ApiLock lock;
     if (!checked_ds(pDS, "IDirectSound_CommitDeferredSettings")) return kDSErrInvalidCall;
     detail::commit_deferred();   // every DS3D_DEFERRED listener and buffer setting (spec M6-D6)
     return kDS_OK;
 }
 
-HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pdsbd, void** ppBuffer, void*) {
+HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(xmem::GuestAddr pDS, xmem::GuestPtr<const DSBUFFERDESC> pdsbd,
+                                               xmem::GuestPtr<xmem::GuestAddr> ppBuffer, xmem::GuestAddr) {
     const detail::ApiLock lock;
     if (!checked_ds(pDS, "IDirectSound_CreateSoundBuffer")) return kDSErrInvalidCall;
     if (!pdsbd || !pdsbd->lpwfxFormat || !ppBuffer) return kDSErrInvalidCall;
-    void* memory = detail::pool_alloc(sizeof(detail::Buffer));
+    // The record first, then the data, as before: the pool and contiguous memory lay out the same on every host.
+    void* memory = detail::pool_alloc(sizeof(detail::BufferRecord));
     if (!memory) return kDSErrOutOfMemory;
-    auto* buffer = new (memory) detail::Buffer();
-    buffer->format = *pdsbd->lpwfxFormat;
-    buffer->is3d = (pdsbd->dwFlags & kCaps3d) != 0;
-    buffer->headroom = (pdsbd->dwFlags & (kCaps3d | kCapsNoHeadroom)) ? 0 : kDefaultHeadroom;
+    auto* record = static_cast<detail::BufferRecord*>(memory);
+    *record = detail::BufferRecord{detail::kBufferMagic, 1};
+    const xmem::GuestAddr address = xmem::guest(memory);
+    detail::Buffer& buffer = detail::buffer_table().add(address);
+    buffer.record = address;
+    buffer.format = *xmem::host<const WAVEFORMATEX>(pdsbd->lpwfxFormat);
+    buffer.is3d = (pdsbd->dwFlags & kCaps3d) != 0;
+    buffer.headroom = (pdsbd->dwFlags & (kCaps3d | kCapsNoHeadroom)) ? 0 : kDefaultHeadroom;
     if (pdsbd->dwBufferBytes != 0) {
         // Low memory, like every address the guest is given (AGENTS.md "Kernel rules"); 4 = PAGE_READWRITE.
         void* data = detail::contiguous_alloc(pdsbd->dwBufferBytes, 0x7FFFFFFF, 0x1000, 4);
         if (!data) {
-            buffer->magic = 0;
-            detail::pool_free(buffer);
+            record->magic = 0;
+            detail::buffer_table().remove(address);
+            detail::pool_free(record);
             return kDSErrOutOfMemory;
         }
         std::memset(data, 0, pdsbd->dwBufferBytes);
-        buffer->data = static_cast<uint8_t*>(data);
-        buffer->bytes = pdsbd->dwBufferBytes;
-        buffer->owns_data = true;
+        buffer.data = xmem::guest(data);
+        buffer.bytes = pdsbd->dwBufferBytes;
+        buffer.owns_data = true;
     }
-    *ppBuffer = buffer;
-    detail::register_buffer(*buffer);
+    *ppBuffer = address;
+    detail::register_buffer(buffer);
     // A format the mixer cannot read (M6-D4: PCM 8/16 or Xbox ADPCM, mono or stereo) keeps time but is silent.
     detail::VoiceState format;
-    format.format_tag = buffer->format.wFormatTag;
-    format.channels = buffer->format.nChannels;
-    format.bits = buffer->format.wBitsPerSample;
-    format.block_align = buffer->format.nBlockAlign;
-    format.rate = buffer->format.nSamplesPerSec;
+    format.format_tag = buffer.format.wFormatTag;
+    format.channels = buffer.format.nChannels;
+    format.bits = buffer.format.wBitsPerSample;
+    format.block_align = buffer.format.nBlockAlign;
+    format.rate = buffer.format.nSamplesPerSec;
     if (!detail::mixable(format))
-        xkrnl::warn_once("IDirectSound_CreateSoundBuffer", buffer->format.wFormatTag,
+        xkrnl::warn_once("IDirectSound_CreateSoundBuffer", buffer.format.wFormatTag,
                          "a format the mixer cannot read; the buffer keeps time but is silent");
     return kDS_OK;
 }
@@ -215,7 +255,7 @@ namespace {
 // immediate change first commits the listener's own pending settings, as the original's CDirectSound does, then
 // republishes every 3D buffer against it.
 template <typename Change>
-HRESULT change_listener(void* pDS, const char* function, DWORD apply, Change change) {
+HRESULT change_listener(xmem::GuestAddr pDS, const char* function, DWORD apply, Change change) {
     if (!checked_ds(pDS, function)) return kDSErrInvalidCall;
     if (detail::is_deferred(apply)) {
         change(detail::pending_listener());
@@ -232,11 +272,11 @@ HRESULT change_listener(void* pDS, const char* function, DWORD apply, Change cha
 
 // DS3DLISTENER is 0x40 bytes as the game passes it (0x0016D440 copies 0x10 dwords). The original
 // (CDirectSound_SetAllParameters, 0x001A016E) reads it without checking dwSize, and so does this one.
-HRESULT XBOXAPI IDirectSound_SetAllParameters(void* pDS, const void* pListener, DWORD dwApply) {
+HRESULT XBOXAPI IDirectSound_SetAllParameters(xmem::GuestAddr pDS, xmem::GuestAddr pListener, DWORD dwApply) {
     const detail::ApiLock lock;
     if (!pListener) return kDSErrInvalidCall;   // the original would read through NULL
     detail::Ds3dListener in;
-    std::memcpy(&in, pListener, sizeof in);
+    std::memcpy(&in, xmem::host<const void>(pListener), sizeof in);
     return change_listener(pDS, "IDirectSound_SetAllParameters", dwApply, [&](detail::Listener3d& l) {
         l.position = in.vPosition;
         l.front = in.vOrientFront;
@@ -245,18 +285,18 @@ HRESULT XBOXAPI IDirectSound_SetAllParameters(void* pDS, const void* pListener, 
     });
 }
 
-HRESULT XBOXAPI IDirectSound_SetDistanceFactor(void* pDS, float, DWORD) {
+HRESULT XBOXAPI IDirectSound_SetDistanceFactor(xmem::GuestAddr pDS, float, DWORD) {
     const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetDistanceFactor");
 }
 
-HRESULT XBOXAPI IDirectSound_SetDopplerFactor(void* pDS, float, DWORD) {
+HRESULT XBOXAPI IDirectSound_SetDopplerFactor(xmem::GuestAddr pDS, float, DWORD) {
     const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetDopplerFactor");
 }
 
-HRESULT XBOXAPI IDirectSound_SetOrientation(void* pDS, float xFront, float yFront, float zFront, float xTop, float yTop,
-                                            float zTop, DWORD dwApply) {
+HRESULT XBOXAPI IDirectSound_SetOrientation(xmem::GuestAddr pDS, float xFront, float yFront, float zFront, float xTop,
+                                            float yTop, float zTop, DWORD dwApply) {
     const detail::ApiLock lock;
     return change_listener(pDS, "IDirectSound_SetOrientation", dwApply, [&](detail::Listener3d& l) {
         l.front = {xFront, yFront, zFront};
@@ -264,28 +304,28 @@ HRESULT XBOXAPI IDirectSound_SetOrientation(void* pDS, float xFront, float yFron
     });
 }
 
-HRESULT XBOXAPI IDirectSound_SetPosition(void* pDS, float x, float y, float z, DWORD dwApply) {
+HRESULT XBOXAPI IDirectSound_SetPosition(xmem::GuestAddr pDS, float x, float y, float z, DWORD dwApply) {
     const detail::ApiLock lock;
     return change_listener(pDS, "IDirectSound_SetPosition", dwApply,
                            [&](detail::Listener3d& l) { l.position = {x, y, z}; });
 }
 
-HRESULT XBOXAPI IDirectSound_SetRolloffFactor(void* pDS, float flRolloffFactor, DWORD dwApply) {
+HRESULT XBOXAPI IDirectSound_SetRolloffFactor(xmem::GuestAddr pDS, float flRolloffFactor, DWORD dwApply) {
     const detail::ApiLock lock;
     return change_listener(pDS, "IDirectSound_SetRolloffFactor", dwApply,
                            [&](detail::Listener3d& l) { l.rolloff = flRolloffFactor; });
 }
 
-HRESULT XBOXAPI IDirectSound_SetVelocity(void* pDS, float, float, float, DWORD) {
+HRESULT XBOXAPI IDirectSound_SetVelocity(xmem::GuestAddr pDS, float, float, float, DWORD) {
     const detail::ApiLock lock;
     return accept_listener_setting(pDS, "IDirectSound_SetVelocity");
 }
 
-HRESULT XBOXAPI IDirectSound_SetI3DL2Listener(void* pDS, const void* pListener, DWORD) {
+HRESULT XBOXAPI IDirectSound_SetI3DL2Listener(xmem::GuestAddr pDS, xmem::GuestAddr pListener, DWORD) {
     const detail::ApiLock lock;
     // Reverb is not rendered (spec M6 §1): every listener the census saw has lRoom (the first field) at -10000, off.
     LONG room = kReverbOff;
-    if (pListener) std::memcpy(&room, pListener, sizeof room);
+    if (pListener) std::memcpy(&room, xmem::host<const void>(pListener), sizeof room);
     if (room > kReverbOff)
         xkrnl::warn_once("IDirectSound_SetI3DL2Listener", DWORD(room), "I3DL2 reverb is not rendered");
     return accept_listener_setting(pDS, "IDirectSound_SetI3DL2Listener");

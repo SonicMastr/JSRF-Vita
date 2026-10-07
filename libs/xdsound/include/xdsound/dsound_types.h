@@ -1,6 +1,7 @@
 #pragma once
 // Xbox DirectSound structures and constants (XDK 4134) as the game passes them (spec M3a §4.4; notes §F).
 #include <xkrnl/callconv.h>
+#include <xmem/guest.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -42,15 +43,12 @@ struct DSBUFFERDESC {   // 6 dwords (notes §F; CRI fills it at 0x00141434)
     DWORD dwSize;
     DWORD dwFlags;
     DWORD dwBufferBytes;
-    const WAVEFORMATEX* lpwfxFormat;
-    const void* lpMixBins;
+    xmem::GuestAddr lpwfxFormat;   // a const WAVEFORMATEX* in guest memory (spec M14-D3: 32 bits on every host)
+    xmem::GuestAddr lpMixBins;     // a const DSMIXBINS* in guest memory, or 0
     DWORD dwInputMixBin;
 };
-// The game is 32-bit: in the guest this is 0x18 bytes. Host code only ever receives it from guest code on x86, where
-// pointers are 4 bytes; the x64 test build uses its own layout for the tests' own descriptors.
-#if defined(_M_IX86)
-static_assert(sizeof(DSBUFFERDESC) == 0x18);
-#endif
+static_assert(sizeof(DSBUFFERDESC) == 0x18 && offsetof(DSBUFFERDESC, lpwfxFormat) == 0xC &&
+              offsetof(DSBUFFERDESC, dwInputMixBin) == 0x14);
 
 struct DSCAPS {   // GetCaps fills 4 dwords (the game zeroes them first at 0x00168517)
     DWORD dwFree2DBuffers;

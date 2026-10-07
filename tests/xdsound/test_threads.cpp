@@ -10,10 +10,11 @@
 #include <cstdint>
 #include <thread>
 
-#include "../xkrnl/kernel_fixture.h"
 #include "clock.h"
+#include "sound_support.h"
 
 using namespace xdsound;
+using namespace sound_test;
 
 namespace {
 
@@ -28,13 +29,9 @@ uint64_t threaded_clock() { return g_threaded_now.load(); }
 TEST_CASE("smoke: buffer calls from two threads never show an out-of-range cursor or status") {
     KernelFixture f;
     detail::set_clock(&threaded_clock);
-    void* ds = nullptr;
-    REQUIRE(DirectSoundCreate(nullptr, &ds, nullptr) == kDS_OK);
-    WAVEFORMATEX wfx{1, 2, 44100, 44100 * 4, 4, 16, 0};
+    const xmem::GuestAddr ds = create_ds();
     constexpr DWORD kBytes = 2 * 0x8000;   // CRI's ring buffer (0x00141434)
-    DSBUFFERDESC desc{0x18, 0x400A0, kBytes, &wfx, nullptr, 0};
-    void* buf = nullptr;
-    REQUIRE(IDirectSound_CreateSoundBuffer(ds, &desc, &buf, nullptr) == kDS_OK);
+    const xmem::GuestAddr buf = create_buffer(f, ds, WAVEFORMATEX{1, 2, 44100, 44100 * 4, 4, 16, 0}, 0x400A0, kBytes);
 
     std::atomic<bool> stop{false};
     std::atomic<int> bad_cursors{0};
@@ -42,11 +39,19 @@ TEST_CASE("smoke: buffer calls from two threads never show an out-of-range curso
     std::atomic<int> reads{0};
 
     // The CRI side: polls the position and status over and over (0x001417B0, 0x00141689).
+    // The reader's out-slots are guest memory made up front: g() copies into the fixture's scratch, which is neither
+    // thread-safe nor large enough for a loop of this length.
+    DWORD* const play_slot = f.block.make<DWORD>();
+    DWORD* const write_slot = f.block.make<DWORD>();
+    DWORD* const status_slot = f.block.make<DWORD>();
+    const auto play_ptr = test_support::GuestBlock::ptr(play_slot);
+    const auto write_ptr = test_support::GuestBlock::ptr(write_slot);
+    const auto status_ptr = test_support::GuestBlock::ptr(status_slot);
     std::thread reader([&] {
         while (!stop.load()) {
-            DWORD play = 0, write = 0, status = 0xFFFFFFFF;
-            IDirectSoundBuffer_GetCurrentPosition(buf, &play, &write);
-            IDirectSoundBuffer_GetStatus(buf, &status);
+            IDirectSoundBuffer_GetCurrentPosition(buf, play_ptr, write_ptr);
+            IDirectSoundBuffer_GetStatus(buf, status_ptr);
+            const DWORD play = *play_slot, write = *write_slot, status = *status_slot;
             // A cursor is inside the buffer (a one-shot that ended parks it at the end), whole 4-byte frames only.
             if (play > kBytes || write > kBytes || play % 4 != 0) ++bad_cursors;
             if (status != 0 && status != kStatusPlaying && status != (kStatusPlaying | kStatusLooping)) ++bad_statuses;
@@ -78,9 +83,13 @@ TEST_CASE("smoke: buffer calls from two threads never show an out-of-range curso
 
 TEST_CASE("effect parameters written on one thread are read safely on another") {
     KernelFixture f;
-    void* ds = nullptr;
-    REQUIRE(DirectSoundCreate(nullptr, &ds, nullptr) == kDS_OK);
+    const xmem::GuestAddr ds = create_ds();
     constexpr DWORD kEffects = 2048;
+    // The blocks the two threads pass are guest memory made up front (g() is not thread-safe and the loops are long).
+    uint8_t* const read_block = static_cast<uint8_t*>(f.block.bytes(8));
+    uint8_t* const write_block = static_cast<uint8_t*>(f.block.bytes(8));
+    const xmem::GuestAddr read_block_addr = test_support::GuestBlock::addr(read_block);
+    const xmem::GuestAddr write_block_addr = test_support::GuestBlock::addr(write_block);
     std::atomic<bool> stop{false};
     std::atomic<int> torn{0};
 
@@ -88,20 +97,18 @@ TEST_CASE("effect parameters written on one thread are read safely on another") 
     std::thread reader([&] {
         while (!stop.load()) {
             for (DWORD index = 0; index < kEffects; ++index) {
-                uint8_t block[8] = {};
-                IDirectSound_GetEffectData(ds, index, 0x20, block, sizeof block);
+                IDirectSound_GetEffectData(ds, index, 0x20, read_block_addr, 8);
                 // Every write below stores the effect index in all 8 bytes, so a read is all zeros or all the index.
-                for (uint8_t b : block)
-                    if (b != 0 && b != uint8_t(index)) ++torn;
+                for (int i = 0; i < 8; ++i)
+                    if (read_block[i] != 0 && read_block[i] != uint8_t(index)) ++torn;
             }
         }
     });
     for (int round = 0; round < 40; ++round) {
         for (DWORD index = 0; index < kEffects; ++index) {
-            uint8_t block[8];
-            for (uint8_t& b : block) b = uint8_t(index);
-            IDirectSound_SetEffectData(ds, index, 0x20 + (round % 3) * 8, block, sizeof block, 0);
-            IDirectSound_SetEffectData(ds, index, 0x20, block, sizeof block, 0);
+            for (int i = 0; i < 8; ++i) write_block[i] = uint8_t(index);
+            IDirectSound_SetEffectData(ds, index, 0x20 + (round % 3) * 8, write_block_addr, 8, 0);
+            IDirectSound_SetEffectData(ds, index, 0x20, write_block_addr, 8, 0);
         }
     }
     stop = true;
