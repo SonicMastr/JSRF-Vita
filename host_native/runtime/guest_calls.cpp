@@ -3,6 +3,7 @@
 #include <game/recomp/runtime.h>
 #include <xkrnl/kernel.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -30,10 +31,25 @@ struct ThreadState {
 };
 thread_local ThreadState t_state;
 
-[[noreturn]] void stop(const char* what, uint32_t address) {
-    std::fprintf(stderr, "native: %s 0x%08X\n", what, unsigned(address));
+void default_stop(const char* line) {
+    std::fprintf(stderr, "%s\n", line);
     std::fflush(stderr);
     std::abort();
+}
+std::atomic<StopHandler> g_stop{&default_stop};
+
+// Formats one stop line from up to two addresses and hands it to the handler.
+void stop(const char* format, uint32_t a, uint32_t b = 0) {
+    char line[256];
+    std::snprintf(line, sizeof line, format, unsigned(a), unsigned(b));
+    g_stop.load()(line);
+}
+
+void stop_kernel(const xkrnl::KernelExport& e, uint32_t caller) {
+    char line[256];
+    std::snprintf(line, sizeof line, "TRAP kernel %s (ordinal %u) called from 0x%08X: not implemented", e.name,
+                  unsigned(e.ordinal), unsigned(caller));
+    g_stop.load()(line);
 }
 
 }  // namespace
@@ -65,7 +81,11 @@ void clear_externals() {
 Cpu& thread_cpu() {
     if (!t_state.ready) {
         const uint32_t esp = xkrnl::guest_stack_start();
-        if (!esp) stop("guest code called on a thread with no guest stack; KPCR", xkrnl::current_kpcr());
+        if (!esp) {
+            // A host bug, not the game's: the kernel neither created nor adopted this thread. No handler can go on.
+            stop("TRAP native: guest code called on a thread with no guest stack (KPCR 0x%08X)", xkrnl::current_kpcr());
+            std::abort();
+        }
         t_state.cpu = Cpu{};
         t_state.cpu.esp = esp;
         // fs:[0] is the KPCR's NT_TIB too (spec M14-D8), so both bases are the KPCR.
@@ -101,15 +121,19 @@ void call_external(Cpu& c, uint32_t target) {
         if (it != g_externals.end()) entry = it->second;
     }
     if (!entry) {
-        if (const xkrnl::KernelExport* e = kernel_import(target)) {
-            std::fprintf(stderr, "native: the game called kernel function %s (ordinal %u), which is not implemented\n",
-                         e->name, unsigned(e->ordinal));
-            std::fflush(stderr);
-            std::abort();
-        }
-        stop("translated code called an address with no translation and no host function:", target);
+        // [ESP] is the return address the call pushed (for a tail call, its caller's).
+        const uint32_t caller = game::recomp::load32(c.esp);
+        if (const xkrnl::KernelExport* e = kernel_import(target))
+            stop_kernel(*e, caller);
+        else
+            stop("TRAP native: no translation and no host function at 0x%08X, called from 0x%08X", target, caller);
+        return;
     }
     run_adapter(c, entry);
+}
+
+void set_stop_handler(StopHandler handler) {
+    g_stop.store(handler ? handler : &default_stop);
 }
 
 }  // namespace native

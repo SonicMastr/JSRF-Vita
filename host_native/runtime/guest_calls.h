@@ -45,8 +45,16 @@ game::recomp::Cpu& thread_cpu();
 // stack and returns its EAX. ESP is back where it was afterwards, for a stdcall callee and a cdecl one alike.
 uint32_t call_guest(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 
-// The translation's call_external hook: runs the adapter registered for `target` on `c`. Stops the process with the
-// address when nothing is registered there (the native host's trap, like the hybrid host's trap stubs).
+// The translation's call_external hook: runs the adapter registered for `target` on `c`. When nothing is registered
+// there it stops the run (the native host's trap, like the hybrid host's trap stubs), with a line naming the address,
+// or the kernel function its import id stands for, and the caller's return address, [ESP].
 void call_external(game::recomp::Cpu& c, uint32_t target);
+
+// What the runtime does when translated code reaches something it cannot run: an address with no translation and no
+// host function, a kernel function with no implementation, guest code on a thread with no guest stack. It is given one
+// line starting "TRAP " (the hybrid host's word for the same stop). The host's ends the process; the default prints
+// the line and aborts. A handler that returns (a test's) makes the call return with the registers as they were.
+using StopHandler = void (*)(const char* line);
+void set_stop_handler(StopHandler handler);   // nullptr restores the default
 
 }  // namespace native

@@ -137,6 +137,27 @@ TEST_CASE("a trap override stops the run where the hybrid host traps, naming the
     native::set_trap_handler(nullptr);
 }
 
+namespace {
+std::string g_stop_line;
+void record_stop(const char* line) {
+    g_stop_line = line;
+}
+}  // namespace
+
+TEST_CASE("a call of an address with no translation and no host function stops the run, naming it and its caller") {
+    NativeFixture f;
+    native::set_stop_handler(&record_stop);   // the default prints and aborts
+    g_stop_line.clear();
+    game::recomp::Cpu& cpu = native::thread_cpu();
+    const uint32_t esp = cpu.esp;
+    cpu.esp -= 4;
+    game::recomp::store32(cpu.esp, 0x0014B52C);   // the return address a translated `call eax` pushed
+    game::recomp::call_indirect(cpu, 0x00181212);  // in a test the handler returns, and so does the call
+    CHECK(g_stop_line == "TRAP native: no translation and no host function at 0x00181212, called from 0x0014B52C");
+    cpu.esp = esp;
+    native::set_stop_handler(nullptr);
+}
+
 TEST_CASE("an override puts a host function in place of a translation for its direct callers (spec M14-D11)") {
     NativeFixture f;
     REQUIRE(native::override_with_adapter(kAddArgs, adapter<&host_multiply, CallConv::Cdecl>()));
