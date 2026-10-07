@@ -71,7 +71,7 @@ TEST_CASE("plan_recompiled: a patched address stays with its owner, and a JMP ne
     CHECK(plan.patched[1].address == 0x00011020);
 }
 
-TEST_CASE("apply_recompiled: a JMP to a stub that stores EAX, loads the translation and jumps to the entry") {
+TEST_CASE("apply_recompiled: a JMP to a stub that stores EAX, loads the row's address and jumps to the entry") {
     Image image;
     const std::vector<uint32_t> starts = {0x00011000, 0x00011010, 0x00011020};
     const auto original = [&](uint32_t va, uint32_t n) { return image.original(va, n); };
@@ -94,7 +94,7 @@ TEST_CASE("apply_recompiled: a JMP to a stub that stores EAX, loads the translat
     std::memcpy(&slot, stub + 1, 4);
     std::memcpy(&function, stub + 6, 4);
     CHECK(slot == uint32_t(uintptr_t(&game::hybrid::recompiled_cpu().eax)));
-    CHECK(stub[5] == 0xB8);   // MOV EAX, translation
-    CHECK(function == uint32_t(uintptr_t(&f_a)));
+    CHECK(stub[5] == 0xB8);   // MOV EAX, the row's address
+    CHECK(function == 0x00011000u);
     CHECK(stub[10] == 0xE9);  // JMP the entry
 }

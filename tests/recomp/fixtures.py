@@ -80,6 +80,9 @@ FIXTURES = [
     {"name": "absolute", "address": 0x00011F00,   # cdecl int(int a): |a| through CDQ
      "code": "8B442404 99 33C2 2BC2 C3",
      "asm": ["mov eax, dword ptr [esp + 4]", "cdq", "xor eax, edx", "sub eax, edx", "ret"]},
+    {"name": "fs_bases", "address": 0x00012100,   # eax = fs:[0] (the exception list, the TIB), ecx = fs:[0x28] (KPCR)
+     "code": "64A100000000 648B0D28000000 C3",
+     "asm": ["mov eax, dword ptr fs:[0]", "mov ecx, dword ptr fs:[0x28]", "ret"]},
     {"name": "interlocked_increment", "address": 0x00012000,   # cdecl int(int* p): ++*p atomically (LOCK XADD)
      "code": "8B4C2404 B801000000 F00FC101 40 C3",
      "asm": ["mov ecx, dword ptr [esp + 4]", "mov eax, 1", "lock xadd dword ptr [ecx], eax", "inc eax", "ret"]},

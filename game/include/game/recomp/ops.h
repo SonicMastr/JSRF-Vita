@@ -86,10 +86,18 @@ inline uint16_t x87_compare(double a, double b) {
     return 0x4500;
 }
 
+// The status word's sticky exception flags (bits 0-5) as FNSTSW finds them: PE (precision, 0x20) alone. Every inexact
+// x87 result sets PE and only FNCLEX, FNINIT or FLDENV clear it, which the game's code never runs (two FNCLEX are in
+// CRT code, 0x0017BF83 and 0x0017F031), so after the first inexact operation at boot PE stays set. The other flags
+// (an invalid operation, a denormal, a division by zero, overflow, underflow) are rare and not tracked; with every
+// exception masked (control word 0x027F) none of them changes a result. A caller that keeps FNSTSW's AX in EAX
+// (0x00157BF0 returns it) sees the original's value.
+constexpr uint16_t kX87StickyFlags = 0x0020;
+
 // FNSTSW: the condition bits with the stack's TOP field (bits 11-13), which a stack of `depth` values puts at
-// (8 - depth) mod 8.
+// (8 - depth) mod 8, and the sticky flags.
 inline uint16_t x87_status_word(uint16_t conditions, uint32_t depth) {
-    return uint16_t(conditions | (((8 - depth) & 7) << 11));
+    return uint16_t(conditions | (((8 - depth) & 7) << 11) | kX87StickyFlags);
 }
 
 // The x87's transcendental and remainder instructions. A null hook runs the portable body (std::); the hybrid host
@@ -136,6 +144,55 @@ inline double x87_fscale(double v, double scale) {
 // FPREM: the remainder of ST0 / ST1 with the quotient truncated (C's fmod).
 inline double x87_fprem(double a, double b) {
     return g_x87_ops && g_x87_ops->fprem ? g_x87_ops->fprem(a, b) : std::fmod(a, b);
+}
+
+// --- The CRT's _ftol, inlined at its calls (spec M11-D6) ---------------------------------------------------------
+// ST0 converted toward zero into EDX:EAX by the XBE's own _ftol (0x0017C3E8, MSVC 7's): it rounds with FISTP under the
+// control word, then corrects by one when the rounding went away from zero. Everything it leaves is reproduced, since
+// a caller may hold a value in a register it does not define and the game reads stack it never wrote: ECX (the
+// correction's operand), and the bytes below the caller's ESP (the CALL's return address `ret`, EBP, and the floats
+// and integer in its 16-byte-aligned frame). Its EBP and ESP come back as they were; its flags are dead after it.
+inline void crt_ftol(double st0, uint32_t esp, uint32_t ret, uint32_t ebp, uint16_t control, uint32_t& eax,
+                     uint32_t& ecx, uint32_t& edx) {
+    uint32_t sp = esp - 4;
+    store32(sp, ret);                                    // CALL
+    sp -= 4;
+    store32(sp, ebp);                                    // PUSH EBP
+    const uint32_t frame = (sp - 0x20) & ~0xFu;          // SUB ESP, 20h; AND ESP, -16
+    const float single = float(st0);
+    store_f32(frame + 0x18, single);                     // FLD ST0; FST [ESP+18h]
+    const int64_t rounded = x87_to_int<64>(st0, control);
+    store64(frame + 0x10, uint64_t(rounded));            // FISTP qword [ESP+10h]
+    const double back = double(rounded);                 // FILD it back
+    eax = uint32_t(uint64_t(rounded));
+    const uint32_t high = uint32_t(uint64_t(rounded) >> 32);
+    uint32_t sign = bits_of(single);                     // EDX = the float's bits
+    if (eax == 0) {
+        sign = high;                                     // 17C447: EDX = the high dword
+        if ((high & 0x7FFFFFFF) == 0) {                  // 0, or the integer indefinite: nothing to correct
+            store_f32(frame + 0x18, float(back));        // FSTP [ESP+18h] twice: the integer, then the argument
+            store_f32(frame + 0x18, single);
+            edx = high;
+            return;
+        }
+    }
+    const float difference = float(st0 - back);          // FSUBP, then FSTP [ESP]
+    store_f32(frame, difference);
+    uint64_t value = (uint64_t(high) << 32) | eax;
+    if (int32_t(sign) >= 0) {
+        // Positive: ECX = bits + 7FFFFFFFh carries when the difference is below -0, i.e. FISTP rounded up; SBB takes
+        // the one back from EDX:EAX.
+        const uint64_t sum = uint64_t(bits_of(difference)) + 0x7FFFFFFFu;
+        ecx = uint32_t(sum);
+        value -= sum >> 32;
+    } else {
+        // Negative: the same test on the difference with its sign flipped, and ADC adds the one.
+        const uint64_t sum = uint64_t(bits_of(difference) ^ 0x80000000u) + 0x7FFFFFFFu;
+        ecx = uint32_t(sum);
+        value += sum >> 32;
+    }
+    eax = uint32_t(value);
+    edx = uint32_t(value >> 32);
 }
 
 // --- String instructions with REP (M13-D3: guest memory only) ----------------------------------------------------

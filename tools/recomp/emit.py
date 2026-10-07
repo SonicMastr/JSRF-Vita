@@ -81,7 +81,10 @@ class FunctionEmitter:
         if mem.segment != 0:
             seg = insn.reg_name(mem.segment)
             if seg == "fs":
-                parts.append("c.fs_base")
+                # fs:[0] is the thread's exception list (the TIB), every other offset its KPCR (cpu.h, spec §6.2).
+                if mem.base != 0 or mem.index != 0:
+                    raise Untranslatable("fs: with a register in the address")
+                parts.append("c.tib_base" if mem.disp == 0 else "c.fs_base")
             elif seg not in ("ds", "ss", "es", "cs"):
                 raise Untranslatable(f"segment {seg}")
         if mem.base != 0:
@@ -191,10 +194,12 @@ class FunctionEmitter:
         ret = insn.address + insn.size
         op = insn.operands[0]
         if op.type == OP_IMM and (op.imm & 0xFFFFFFFF) == fl.FTOL:
-            # _ftol: ST0 truncated toward zero into EDX:EAX, then popped (spec M11-D6: game::truncate_to_int64).
-            self.line(f"{{ const uint64_t v = uint64_t(game::truncate_to_int64({self.x87.st(insn.address, 0)})); "
-                      f"eax = uint32_t(v); edx = uint32_t(v >> 32); }}")
-            self.line(self.x87.pop(insn.address, 1))
+            # _ftol: ST0 truncated toward zero into EDX:EAX and popped, with the registers and stack bytes the CRT's own
+            # leaves (game/recomp/ops.h crt_ftol, spec M11-D6).
+            self.line(f"crt_ftol({self.x87.st(insn.address, 0)}, esp, {hexu(ret)}, ebp, c.x87_control, eax, ecx, edx);")
+            pop = self.x87.pop(insn.address, 1)
+            if pop:
+                self.line(pop)
             return
         self.sync_out()
         if op.type == OP_IMM:

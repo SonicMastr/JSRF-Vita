@@ -672,12 +672,13 @@ def string_compare(e, insn):
 def emit_locked(e, insn):
     """A LOCK read-modify-write of guest memory: the same translation inside the runtime's lock, which makes it
     atomic with respect to the other guest threads (spec M13-D3; in deterministic mode only one runs anyway)."""
-    e.line("const AtomicSection atomic_section;")
     m = insn.mnemonic.replace("lock ", "")
     h = HANDLERS.get(m)
     if h is None:
         raise Untranslatable(f"no translation for 'lock {m}'")
+    e.line("atomic_begin();")
     h(e, insn)
+    e.line("atomic_end();")
 
 
 @handles("xadd")

@@ -45,16 +45,17 @@ void call_external(Cpu& c, uint32_t target);
 // An indirect call or jump in a native build: the dispatch table's function, else call_external.
 void call_indirect(Cpu& c, uint32_t target);
 uint64_t read_timestamp();
+// How many times the translations have read the time stamp counter: a comparison with the original, which reads the
+// processor's, cannot include a call that did (spec M13-D12).
+uint64_t timestamp_reads();
 
 // LOCK read-modify-writes (M13-D3): one lock for all of them, so they are atomic with respect to each other, as the
 // guest's threads only see them. In deterministic mode one guest thread runs at a time and it is never contended.
-class AtomicSection {
-  public:
-    AtomicSection();
-    ~AtomicSection();
-    AtomicSection(const AtomicSection&) = delete;
-    AtomicSection& operator=(const AtomicSection&) = delete;
-};
+// Two calls rather than a guard object: the translated code holds no object with a destructor, because on 32-bit
+// Windows MSVC registers an exception handler for one in the thread's exception list, which the game's own SEH frames
+// share (fs:[0]), and the translation would read that host record where the original reads its caller's.
+void atomic_begin();
+void atomic_end();
 
 // The x87's 80-bit extended format in guest memory (FLD/FSTP TBYTE), converted from and to double.
 double load_f80(uint32_t address);

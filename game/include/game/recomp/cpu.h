@@ -29,8 +29,11 @@ constexpr uint16_t kX87DefaultControl = 0x027F;
 struct Cpu {
     uint32_t eax = 0, ecx = 0, edx = 0, ebx = 0, esp = 0, ebp = 0, esi = 0, edi = 0;   // +0x00..+0x1C
     uint32_t direction = 0;          // +0x20: EFLAGS.DF (0 forward, 1 backward), for the string instructions
-    uint32_t fs_base = 0;            // +0x24: the guest address `fs:` refers to (the thread's TIB)
-    uint32_t return_address = 0;    // +0x28: the hybrid entry stub's guest return address
+    // `fs:` in the game's code: fs:[0], the exception list (2,152 sites), is the thread's TIB, which the hybrid host
+    // leaves in the Windows TEB; every other offset (0x4, 0x20, 0x24, 0x28, 0x58) is the thread's KPCR, which the
+    // hybrid host keeps in a fake one (symbols/fs_accesses.csv, classes tib and kpcr; spec §6.2).
+    uint32_t fs_base = 0;            // +0x24: the KPCR
+    uint32_t tib_base = 0;           // +0x28: the TIB
     uint32_t returns_float = 0;      // +0x2C: set by a translation that returns with a value on the x87 stack
     double st0 = 0;                  // +0x30: the x87 ST0 that crosses a call or a return (M13-D5)
     uint16_t x87_control = kX87DefaultControl;   // +0x38
@@ -47,7 +50,7 @@ struct Cpu {
 static_assert(offsetof(Cpu, eax) == 0x00 && offsetof(Cpu, esp) == 0x10 && offsetof(Cpu, edi) == 0x1C,
               "the general registers, in x86 encoding order, at the offsets the entry stubs use");
 static_assert(offsetof(Cpu, direction) == 0x20 && offsetof(Cpu, fs_base) == 0x24 &&
-                  offsetof(Cpu, return_address) == 0x28 && offsetof(Cpu, returns_float) == 0x2C &&
+                  offsetof(Cpu, tib_base) == 0x28 && offsetof(Cpu, returns_float) == 0x2C &&
                   offsetof(Cpu, st0) == 0x30 && offsetof(Cpu, xmm) == 0x40,
               "the fields the entry stubs use");
 

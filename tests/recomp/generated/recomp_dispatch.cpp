@@ -22,6 +22,7 @@ const DispatchEntry kDispatch[] = {
     {0x00011E80u, f_00011E80},
     {0x00011F00u, f_00011F00},
     {0x00012000u, f_00012000},
+    {0x00012100u, f_00012100},
 };
 
 // Makes the translation's entry points known to call_indirect (spec M13-D7). The host calls it once at start.

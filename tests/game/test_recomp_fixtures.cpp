@@ -184,17 +184,42 @@ TEST_CASE("recomp: DIV leaves the quotient in EAX and the remainder in EDX") {
     CHECK(call.c.edx == 3u);
 }
 
-TEST_CASE("recomp: a call of the CRT's _ftol is translated inline: ST0 truncated into EDX:EAX") {
+TEST_CASE("recomp: a call of the CRT's _ftol is inlined with everything the CRT's own leaves") {
+    // -2.75: FISTP rounds to -3, the difference -2.75 - -3 = 0.25 has its sign flipped (0xBE800000) and 7FFFFFFFh
+    // added, which carries, and ADC brings -3 back to -2. ECX keeps the sum's low dword.
     Call call({kData});
     call.memory.at<float>(kData) = -2.75f;
+    call.c.ebp = 0x0BADF00Du;
     gen::f_00011D00(call.c);
     CHECK(call.c.eax == uint32_t(-2));
     CHECK(call.c.edx == 0xFFFFFFFFu);
+    CHECK(call.c.ecx == 0x3E7FFFFFu);
+    CHECK(call.c.ebp == 0x0BADF00Du);
+    // The stack below the CALL (ESP = kStackTop - 8 there): its return address, EBP, and the 16-byte-aligned frame
+    // (kStackTop - 8 - 8 - 20h, rounded down to 16) with the argument as a float, the rounded integer and the
+    // difference.
+    const xmem::GuestAddr call_esp = kStackTop - 8;
+    CHECK(call.memory.at<uint32_t>(call_esp - 4) == 0x00011D0Bu);
+    CHECK(call.memory.at<uint32_t>(call_esp - 8) == 0x0BADF00Du);
+    const xmem::GuestAddr frame = (call_esp - 8 - 0x20) & ~0xFu;
+    CHECK(call.memory.at<float>(frame + 0x18) == -2.75f);
+    CHECK(call.memory.at<int64_t>(frame + 0x10) == -3);
+    CHECK(call.memory.at<float>(frame) == 0.25f);
+    // 1.5 * 2^32 is an integer: nothing to correct, and the high dword is 1.
     Call big({kData});
-    big.memory.at<float>(kData) = 6442450944.0f;   // 1.5 * 2^32: the high dword is 1
+    big.memory.at<float>(kData) = 6442450944.0f;
     gen::f_00011D00(big.c);
     CHECK(big.c.eax == 0x80000000u);
     CHECK(big.c.edx == 1u);
+    CHECK(big.c.ecx == 0x7FFFFFFFu);
+    // 0.5 rounds to 0 (to even): the low dword is 0 and so is the high one's magnitude, so ECX is left alone.
+    Call zero({kData});
+    zero.memory.at<float>(kData) = 0.5f;
+    zero.c.ecx = 0x12345678u;
+    gen::f_00011D00(zero.c);
+    CHECK(zero.c.eax == 0u);
+    CHECK(zero.c.edx == 0u);
+    CHECK(zero.c.ecx == 0x12345678u);
 }
 
 TEST_CASE("recomp: flags cross a jump into another function's entry in Cpu::eflags") {
@@ -222,6 +247,17 @@ TEST_CASE("recomp: LOCK XADD under the runtime's atomic section") {
     gen::f_00012000(call.c);
     CHECK(call.c.eax == 42u);
     CHECK(call.memory.at<uint32_t>(kData) == 42u);
+}
+
+TEST_CASE("recomp: fs:[0] is the thread's TIB (its exception list), every other fs: offset its KPCR") {
+    Call call({});
+    call.c.tib_base = kData;
+    call.c.fs_base = kData + 0x100;
+    call.memory.at<uint32_t>(kData) = 0xE11E11E1u;
+    call.memory.at<uint32_t>(kData + 0x100 + 0x28) = 0x7EAD7EADu;
+    gen::f_00012100(call.c);
+    CHECK(call.c.eax == 0xE11E11E1u);
+    CHECK(call.c.ecx == 0x7EAD7EADu);
 }
 
 TEST_CASE("recomp: the dispatch table finds every entry point for indirect calls") {

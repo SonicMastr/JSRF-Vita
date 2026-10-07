@@ -31,9 +31,22 @@ void set_recompiled_rows(std::vector<game::recomp::DispatchEntry> rows);
 // The translation of an enabled row at `address`, or null.
 game::recomp::Function recompiled_row(uint32_t address);
 
-// The stub a row's JMP goes to (spec M13-D11): it stores EAX into the context and enters `translation`, which
-// returns to the guest's caller with the registers and ESP the translation left.
+// What runs a row when it is called, from x86 code or from another translation: `translation(c)` unless the host
+// installs another runner (A/B of recompiled rows, host/patch/recompiled_ab.h). `c.esp` is at the row's return address.
+using RowRunner = void (*)(game::recomp::Cpu& c, uint32_t address, game::recomp::Function translation);
+void set_row_runner(RowRunner runner);
+
+// Runs the x86 code at `target` on the guest stack at `guest_esp` with every register from the context and stores
+// every register it leaves back into it (the translations' calls out). `slot_value` goes back into the dword below
+// `guest_esp` afterwards, where the CALL pushed a host return address.
+void call_x86(uint32_t target, uint32_t guest_esp, uint32_t slot_value);
+// How many calls out to x86 code the translations have made: a run of a translation that made none touched nothing
+// but guest memory.
+uint64_t x86_calls();
+
+// The stub a row's JMP goes to (spec M13-D11): it stores EAX into the context and enters the row at `address`,
+// which returns to the guest's caller with the registers and ESP its translation left.
 constexpr size_t kRecompiledStubBytes = 15;
-void write_recompiled_stub(uint8_t* code, game::recomp::Function translation);
+void write_recompiled_stub(uint8_t* code, uint32_t address);
 
 }  // namespace game::hybrid

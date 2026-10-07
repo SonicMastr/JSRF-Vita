@@ -30,7 +30,8 @@ static_assert(offsetof(Cpu, eax) == 0x00 && offsetof(Cpu, ecx) == 0x04 && offset
                   offsetof(Cpu, ebx) == 0x0C && offsetof(Cpu, esp) == 0x10 && offsetof(Cpu, ebp) == 0x14 &&
                   offsetof(Cpu, esi) == 0x18 && offsetof(Cpu, edi) == 0x1C,
               "the general registers");
-static_assert(offsetof(Cpu, fs_base) == 0x24 && offsetof(Cpu, returns_float) == 0x2C && offsetof(Cpu, st0) == 0x30 &&
+static_assert(offsetof(Cpu, fs_base) == 0x24 && offsetof(Cpu, tib_base) == 0x28 &&
+                  offsetof(Cpu, returns_float) == 0x2C && offsetof(Cpu, st0) == 0x30 &&
                   offsetof(Cpu, x87_control) == 0x38 && offsetof(Cpu, mxcsr) == 0x3C && offsetof(Cpu, xmm) == 0x40 &&
                   offsetof(Cpu, st_top) == 0x100 && offsetof(Cpu, eflags) == 0x104,
               "the other fields the assembly reads and writes");
@@ -38,7 +39,17 @@ static_assert(sizeof(game::recomp::Xmm) == 16, "XMM0-7 are 16 bytes apart");
 
 std::vector<game::recomp::DispatchEntry> g_rows;
 
+void run_translation(game::recomp::Cpu& c, uint32_t, game::recomp::Function translation) {
+    translation(c);
+}
+
+game::hybrid::RowRunner g_runner = &run_translation;
+uint64_t g_x86_calls = 0;
+
 }  // namespace
+
+// Runs the row at `address` for recomp_enter: its translation, through the host's row runner.
+extern "C" void __cdecl recomp_run_row(game::recomp::Cpu* c, uint32_t address);
 
 // A row's entry, reached from a thread that is not on a stack block. --recompiled needs --deterministic, where every
 // guest thread is (spec M4b-D13), so this is a bug; it runs on the guest stack and ends the process.
@@ -48,14 +59,15 @@ extern "C" void __cdecl recomp_no_stack_block() {
 }
 
 // The entry of every recompiled row. Its stub (write_recompiled_stub) has stored EAX into g_recomp_cpu and put the
-// translation in EAX; ESP is the guest's, at its return address.
+// row's address in EAX; ESP is the guest's, at its return address.
 //
 //   1. Store ECX..EDI and ESP, EFLAGS (a function entered by a jump with live flags reads them, spec M13-D4), XMM0-7,
-//      the x87 control word, MXCSR, and the fs: base (the thread's fake KPCR). Nothing is written to the guest stack.
+//      the x87 control word, MXCSR, and the fs: bases: the thread's fake KPCR, and its Windows TEB (NT_TIB.Self at
+//      fs:[18h]), which holds the exception list. Nothing is written to the guest stack.
 //   2. Move to the host stack as the guest-entry stub does (xkrnl stack_switch.cpp): a frame below host_sp, which
 //      moves below it, so nested entries stack up beneath. The frame keeps the old host_sp and guest_sp, the state
 //      and the guest's return address. guest_sp becomes the guest's ESP: host->guest calls made meanwhile go below.
-//   3. Call the translation with the context.
+//   3. Run the row (recomp_run_row) with the context.
 //   4. Put host_sp and guest_sp back, load XMM0-7, MXCSR, the control word, ST0 for a float result and every
 //      register from the context, and JMP to the return address with the ESP the translation's RET left.
 extern "C" __declspec(naked) void recomp_enter() {
@@ -67,7 +79,7 @@ extern "C" __declspec(naked) void recomp_enter() {
         mov dword ptr [g_recomp_cpu + 14h], ebp
         mov dword ptr [g_recomp_cpu + 18h], esi
         mov dword ptr [g_recomp_cpu + 1Ch], edi
-        mov edi, eax                     ; the translation
+        mov edi, eax                     ; the row's address
         ; EFLAGS: LAHF puts SF ZF AF PF CF in AH at their EFLAGS bit positions (7 6 4 2 0); OF is bit 11.
         lahf
         seto al
@@ -92,6 +104,8 @@ extern "C" __declspec(naked) void recomp_enter() {
         mov eax, g_recomp_kpcr_tls_offset
         mov eax, fs:[eax]
         mov dword ptr [g_recomp_cpu + 24h], eax   ; fs_base
+        mov eax, fs:[18h]
+        mov dword ptr [g_recomp_cpu + 28h], eax   ; tib_base
         ; 2. The host stack.
         mov ecx, g_recomp_switch_tls_offset
         test ecx, ecx
@@ -111,10 +125,11 @@ extern "C" __declspec(naked) void recomp_enter() {
         mov [ecx], edx
         mov [ecx+4], esp
         mov esp, edx
-        ; 3. translation(g_recomp_cpu)
+        ; 3. recomp_run_row(&g_recomp_cpu, address)
+        push edi
         push offset g_recomp_cpu
-        call edi
-        add esp, 4
+        call recomp_run_row
+        add esp, 8
         ; 4. Back.
         mov ecx, [esp+8]
         mov eax, [esp]
@@ -164,7 +179,7 @@ extern "C" __declspec(naked) void recomp_enter() {
 //   3. Store everything the callee left, and ST0 when the x87 stack holds a result (TOP is 7 with one value, 0 with
 //      none, since the stack is empty at calls).
 //   4. Find this frame through host_sp (nested entries have put it back), restore host_sp and guest_sp, write
-//      `slot_value` back, and reload the fs: base: another guest thread may have run during the call.
+//      `slot_value` back, and reload the fs: bases: another guest thread may have run during the call.
 extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, uint32_t /*guest_esp*/,
                                                           uint32_t /*slot_value*/) {
     __asm {
@@ -256,6 +271,8 @@ extern "C" __declspec(naked) void __cdecl recomp_x86_call(uint32_t /*target*/, u
         mov eax, g_recomp_kpcr_tls_offset
         mov eax, fs:[eax]
         mov dword ptr [g_recomp_cpu + 24h], eax
+        mov eax, fs:[18h]
+        mov dword ptr [g_recomp_cpu + 28h], eax
         cld
         pop edi
         pop esi
@@ -280,20 +297,20 @@ void call_out(Cpu& c, uint32_t target, uint32_t ret) {
     if (const Function f = recompiled_row(target)) {
         c.esp -= 4;
         game::recomp::store32(c.esp, ret);
-        f(c);
+        g_runner(c, target, f);
         return;
     }
-    recomp_x86_call(target, c.esp, ret);
+    call_x86(target, c.esp, ret);
 }
 
 // A jump out of a translation (Hooks::tail_guest). The x86 target is called with ESP one dword above the jump's, so the
 // CALL's return address takes the place of the caller's return address that the target would have found there.
 void jump_out(Cpu& c, uint32_t target) {
     if (const Function f = recompiled_row(target)) {
-        f(c);
+        g_runner(c, target, f);
         return;
     }
-    recomp_x86_call(target, c.esp + 4, game::recomp::load32(c.esp));
+    call_x86(target, c.esp + 4, game::recomp::load32(c.esp));
 }
 
 uint64_t (*g_timestamp)() = nullptr;
@@ -453,6 +470,19 @@ game::recomp::Cpu& recompiled_cpu() {
     return g_recomp_cpu;
 }
 
+void set_row_runner(RowRunner runner) {
+    g_runner = runner ? runner : &run_translation;
+}
+
+void call_x86(uint32_t target, uint32_t guest_esp, uint32_t slot_value) {
+    ++g_x86_calls;
+    recomp_x86_call(target, guest_esp, slot_value);
+}
+
+uint64_t x86_calls() {
+    return g_x86_calls;
+}
+
 void install_recompiled(uint32_t kpcr_tls_offset, uint64_t (*timestamp)()) {
     g_recomp_kpcr_tls_offset = kpcr_tls_offset;
     g_recomp_switch_tls_offset = xkrnl::stack_switch_tls_offset();
@@ -475,11 +505,11 @@ game::recomp::Function recompiled_row(uint32_t address) {
     return it != g_rows.end() && it->address == address ? it->function : nullptr;
 }
 
-void write_recompiled_stub(uint8_t* code, game::recomp::Function translation) {
-    // A3 moffs32: MOV [g_recomp_cpu.eax], EAX. B8 imm32: MOV EAX, translation. E9 rel32: JMP recomp_enter (relative to
-    // the end of the 15 bytes).
+void write_recompiled_stub(uint8_t* code, uint32_t address) {
+    // A3 moffs32: MOV [g_recomp_cpu.eax], EAX. B8 imm32: MOV EAX, address. E9 rel32: JMP recomp_enter (relative to the
+    // end of the 15 bytes).
     const uint32_t eax_slot = uint32_t(uintptr_t(&g_recomp_cpu.eax));
-    const uint32_t function = uint32_t(uintptr_t(translation));
+    const uint32_t function = address;
     const int32_t rel = int32_t(uintptr_t(&recomp_enter) - (uintptr_t(code) + kRecompiledStubBytes));
     code[0] = 0xA3;
     std::memcpy(code + 1, &eax_slot, 4);
@@ -490,3 +520,9 @@ void write_recompiled_stub(uint8_t* code, game::recomp::Function translation) {
 }
 
 }  // namespace game::hybrid
+
+extern "C" void __cdecl recomp_run_row(game::recomp::Cpu* c, uint32_t address) {
+    const game::recomp::Function translation = game::hybrid::recompiled_row(address);
+    if (!translation) game::recomp::stop(address, "a recompiled row's stub for a row that is not on");
+    g_runner(*c, address, translation);
+}

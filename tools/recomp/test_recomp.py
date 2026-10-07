@@ -78,7 +78,7 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        self.assertEqual(len(self.bodies), 18)
+        self.assertEqual(len(self.bodies), 19)
 
     def test_only_the_flags_a_later_instruction_reads_are_computed(self):
         # compare_both: CMP, then SETL (SF, OF) and SETB (CF). ZF and PF are never read.
@@ -112,10 +112,21 @@ class Translation(unittest.TestCase):
         self.assertIn("c.st0 = x0; c.returns_float = 1u;", body(self.bodies, 0x00011400))
         self.assertIn("c.st0", body(self.bodies, 0x00011500))   # the caller takes ST0 after the call
 
-    def test_a_call_of_ftol_is_inlined(self):
+    def test_fs_0_is_the_tib_and_other_offsets_the_kpcr(self):
+        text = body(self.bodies, 0x00012100)
+        self.assertIn("load32(uint32_t(c.tib_base))", text)
+        self.assertIn("load32(uint32_t(c.fs_base + 0x00000028u))", text)
+
+    def test_a_call_of_ftol_is_inlined_with_its_return_address_and_frame(self):
         text = body(self.bodies, 0x00011D00)
-        self.assertIn("game::truncate_to_int64", text)
+        self.assertIn("crt_ftol(x0, esp, 0x00011D0Bu, ebp, c.x87_control, eax, ecx, edx);", text)
         self.assertNotIn("JSRF_RC_CALL", text)
+
+    def test_a_lock_prefix_takes_the_runtime_lock_with_calls_not_a_guard_object(self):
+        # A guard object would give the translated function an MSVC exception record in fs:[0]'s list (runtime.h).
+        text = body(self.bodies, 0x00012000)
+        self.assertLess(text.index("atomic_begin();"), text.index("store32(ma"))
+        self.assertLess(text.index("store32(ma"), text.index("atomic_end();"))
 
     def test_a_jump_table_becomes_a_switch_over_the_labels(self):
         text = body(self.bodies, 0x00011800)

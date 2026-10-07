@@ -38,6 +38,7 @@
 #include "patch/game_replacements.h"
 #include "patch/policy.h"
 #include "patch/recompiled.h"
+#include "patch/recompiled_ab.h"
 #include "patch/redirect.h"
 #include "patch/registry.h"
 #include "patch/trap.h"
@@ -425,7 +426,15 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     }
     // A/B mode (spec M7 criterion 3): each --ab name must be a replacement that is on.
     std::vector<const game::Replacement*> compared;
+    // Names of recompiled rows (f_0003CA20, or `recompiled` for all of them, spec M13-D11) are A/B'd by the recompiled
+    // rows' own harness, below.
+    std::vector<std::string> recompiled_ab_names;
     for (const std::string& name : o.ab) {
+        if (name == "recompiled" || name.rfind("f_", 0) == 0) {
+            if (o.recompiled.empty()) return fail("--ab: " + name + " needs --recompiled");
+            recompiled_ab_names.push_back(name);
+            continue;
+        }
         const game::Replacement* found = nullptr;
         for (const game::Replacement* r : replaced) found = name == r->name ? r : found;
         if (!found) return fail("--ab: " + name + " is not a replacement that is on");
@@ -519,6 +528,36 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         log::write(log::Level::Info,
                    "recomp: %zu translations on, %zu of them patched; %zu addresses left to other patches",
                    recompiled_plan.on.size(), recompiled_plan.patched.size(), recompiled_plan.owned.size());
+        if (!recompiled_ab_names.empty()) {
+            patch::RecompiledAbConfig ab;
+            for (const std::string& name : recompiled_ab_names) {
+                if (name == "recompiled") {
+                    for (const game::recomp::DispatchEntry& e : recompiled_plan.on) ab.rows.push_back(e.address);
+                    continue;
+                }
+                bool on = false;
+                for (const game::recomp::DispatchEntry& e : recompiled_plan.on) {
+                    if (patch::choose_recompiled(name, std::span(&e, 1), err)) {
+                        ab.rows.push_back(e.address);
+                        on = true;
+                    }
+                }
+                if (!on) return fail("--ab: " + name + " is not a recompiled row that is on");
+            }
+            for (const game::recomp::DispatchEntry& e : recompiled_plan.patched) {
+                const std::span<const uint8_t> bytes = img.bytes_at(e.address, 5);
+                ab.originals[e.address] = std::vector<uint8_t>(bytes.begin(), bytes.end());
+            }
+            ab.every = o.ab_every;
+            ab.code = mem;
+            ab.regions = patch::game_global_regions();
+            ab.stop = [](const std::string& line) { runtime::end_process(5, line.c_str()); };
+            ab.kernel_activity = [] {
+                return xkrnl::token_handoffs().value_or(0) + xkrnl::virtual_clock_now_ns().value_or(0);
+            };
+            log::write(log::Level::Info, "recomp: A/B on %zu rows, every %u calls", ab.rows.size(), o.ab_every);
+            patch::start_recompiled_ab(std::move(ab));
+        }
     }
     // Data exports point at the kernel's own storage (spec M2 §4.4): ExEventObjectType and
     // PsThreadObjectType are its type objects, the rest are variables in its low pool.

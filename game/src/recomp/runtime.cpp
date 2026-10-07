@@ -15,6 +15,7 @@ const Hooks* g_hooks = nullptr;
 const DispatchEntry* g_dispatch = nullptr;
 size_t g_dispatch_count = 0;
 const char* g_xbe_sha1 = "";
+uint64_t g_timestamp_reads = 0;
 std::mutex g_atomic;
 
 }  // namespace
@@ -76,14 +77,19 @@ void call_indirect(Cpu& c, uint32_t target) {
 
 uint64_t read_timestamp() {
     if (!g_hooks || !g_hooks->timestamp) stop(0, "RDTSC with no clock");
+    ++g_timestamp_reads;
     return g_hooks->timestamp();
 }
 
-AtomicSection::AtomicSection() {
+uint64_t timestamp_reads() {
+    return g_timestamp_reads;
+}
+
+void atomic_begin() {
     g_atomic.lock();
 }
 
-AtomicSection::~AtomicSection() {
+void atomic_end() {
     g_atomic.unlock();
 }
 

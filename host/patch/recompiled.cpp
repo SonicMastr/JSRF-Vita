@@ -101,7 +101,7 @@ bool apply_recompiled(const RecompiledPlan& plan, loader::VaSpan mem, ExecArena&
             return false;
         }
         uint8_t* stub = stubs.alloc(game::hybrid::kRecompiledStubBytes);
-        game::hybrid::write_recompiled_stub(stub, row.function);
+        game::hybrid::write_recompiled_stub(stub, row.address);
         flush_icache(stub, game::hybrid::kRecompiledStubBytes);
         const auto jmp = encode_rel32(kOpJmpRel32, uintptr_t(p), uintptr_t(stub));
         if (log) log->push_back({row.address, std::vector<uint8_t>(p, p + jmp.size())});

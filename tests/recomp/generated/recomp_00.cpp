@@ -645,8 +645,7 @@ void f_00011D00(Cpu& c) {
         }
         // 00011D06: call 0x17c3e8
         {
-            { const uint64_t v = uint64_t(game::truncate_to_int64(x0)); eax = uint32_t(v); edx = uint32_t(v >> 32); }
-            
+            crt_ftol(x0, esp, 0x00011D0Bu, ebp, c.x87_control, eax, ecx, edx);
         }
         // 00011D0B: ret
         {
@@ -750,12 +749,13 @@ void f_00012000(Cpu& c) {
         }
         // 00012009: lock xadd dword ptr [ecx], eax
         {
-            const AtomicSection atomic_section;
+            atomic_begin();
             const uint32_t ma1 = ecx;
             const uint32_t a2 = load32(ma1); const uint32_t b3 = eax;
             const uint32_t r4 = a2 + b3;
             eax = a2;
             store32(ma1, r4);
+            atomic_end();
         }
         // 0001200D: inc eax
         {
@@ -764,6 +764,27 @@ void f_00012000(Cpu& c) {
             eax = r6;
         }
         // 0001200E: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00012100(Cpu& c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    uint16_t fsw = c.x87_status;
+    L_00012100:
+        // 00012100: mov eax, dword ptr fs:[0]
+        {
+            eax = load32(uint32_t(c.tib_base));
+        }
+        // 00012106: mov ecx, dword ptr fs:[0x28]
+        {
+            ecx = load32(uint32_t(c.fs_base + 0x00000028u));
+        }
+        // 0001210D: ret
         {
             c.returns_float = 0u;
             esp += 4u;

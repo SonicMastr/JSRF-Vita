@@ -30,6 +30,7 @@ void f_00011E00(Cpu& c);
 void f_00011E80(Cpu& c);
 void f_00011F00(Cpu& c);
 void f_00012000(Cpu& c);
+void f_00012100(Cpu& c);
 
 void register_translation();
 
