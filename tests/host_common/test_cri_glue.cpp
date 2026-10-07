@@ -38,34 +38,34 @@ uint32_t* dword_at(uint32_t address) {
     return reinterpret_cast<uint32_t*>(&g_window[address - kWindowBase]);
 }
 
-std::string hex(const void* handle) {
+std::string hex(uint32_t handle) {
     char text[16];
-    std::snprintf(text, sizeof text, "%08X", unsigned(uintptr_t(handle)));
+    std::snprintf(text, sizeof text, "%08X", unsigned(handle));
     return text;
 }
 
-int32_t XBOXAPI fake_get_priority(void* thread) {
+int32_t fake_get_priority(uint32_t thread) {
     g_calls.push_back("get " + hex(thread));
     return g_priority_to_report;
 }
 
-int32_t XBOXAPI fake_set_priority(void* thread, int32_t priority) {
+int32_t fake_set_priority(uint32_t thread, int32_t priority) {
     g_calls.push_back("set " + hex(thread) + " " + std::to_string(priority));
     return kFakeSetPriorityResult;
 }
 
-uint32_t XBOXAPI fake_resume(void* thread) {
+uint32_t fake_resume(uint32_t thread) {
     g_calls.push_back("resume " + hex(thread));
     if (g_resumes_until_clear > 0 && --g_resumes_until_clear == 0) *dword_at(kCriServerFlag) = 0;
     return 1;
 }
 
-uint32_t XBOXAPI fake_suspend(void* thread) {
+uint32_t fake_suspend(uint32_t thread) {
     g_calls.push_back("suspend " + hex(thread));
     return 0;
 }
 
-void XCDECL fake_report_error(uint32_t message) {
+void fake_report_error(uint32_t message) {
     char text[32];
     std::snprintf(text, sizeof text, "error %08X", unsigned(message));
     g_calls.push_back(text);
@@ -200,19 +200,19 @@ namespace {
 thread_local int32_t t_priority = 0;
 std::mutex g_calls_lock;
 
-int32_t XBOXAPI threaded_get_priority(void*) {
+int32_t threaded_get_priority(uint32_t) {
     return t_priority;
 }
-int32_t XBOXAPI threaded_set_priority(void*, int32_t priority) {
+int32_t threaded_set_priority(uint32_t, int32_t priority) {
     t_priority = priority;
     return 1;
 }
-uint32_t XBOXAPI threaded_resume(void* thread) {
+uint32_t threaded_resume(uint32_t thread) {
     const std::lock_guard<std::mutex> guard(g_calls_lock);
     g_calls.push_back("resume " + hex(thread));
     return 1;
 }
-uint32_t XBOXAPI threaded_suspend(void* thread) {
+uint32_t threaded_suspend(uint32_t thread) {
     const std::lock_guard<std::mutex> guard(g_calls_lock);
     g_calls.push_back("suspend " + hex(thread));
     return 0;
@@ -286,7 +286,7 @@ TEST_CASE("normal mode: unlocking while the priority reads 15 releases only the 
     unlocks = &a_unlocks;
     // A locks twice and B once; then A runs 0x001437B0's loop: unlock while GetThreadPriority(current) == 15.
     auto a_loop = [] {
-        while (threaded_get_priority(nullptr) == 15) {
+        while (threaded_get_priority(0xFFFFFFFEu) == 15) {
             cri_unlock_threaded();
             ++*unlocks;
         }
@@ -306,6 +306,7 @@ TEST_CASE("normal mode: the replacement table has the two lock hooks only (the o
     CHECK(table[0].function == reinterpret_cast<const void*>(&cri_lock_threaded));
     CHECK(std::string(table[1].name) == "cri_unlock");
     CHECK(table[1].function == reinterpret_cast<const void*>(&cri_unlock_threaded));
+    for (const GameReplacement& r : table) CHECK(r.native != nullptr);   // a native host's override (spec M14-D11)
 }
 
 TEST_CASE("the replacement table names exactly the four game_patches.csv rows, each with its own function") {
@@ -319,6 +320,7 @@ TEST_CASE("the replacement table names exactly the four game_patches.csv rows, e
     CHECK(table[2].function == reinterpret_cast<const void*>(&cri_server_handshake));
     CHECK(std::string(table[3].name) == "vblank_counter_read");
     CHECK(table[3].function == reinterpret_cast<const void*>(&vblank_counter_read));
+    for (const GameReplacement& r : table) CHECK(r.native != nullptr);
 }
 
 TEST_CASE("jsrf_cri_glue_services accepts the real symbols and refuses an xdk.csv without the functions it calls") {

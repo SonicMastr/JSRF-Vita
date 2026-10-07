@@ -141,7 +141,7 @@ target_sources(jsrf_tests PRIVATE host_common/test_xbe.cpp host_common/test_csv.
   host_common/test_log_cli.cpp host_common/test_render_loop.cpp host_common/test_frame_stats.cpp
   host_common/test_input_script.cpp host_common/test_input_sources.cpp
   host_common/test_lockstep_watchdog.cpp host_common/test_lockstep_hash.cpp host_common/test_lockstep_log.cpp
-  host_common/test_frame_lockstep.cpp)
+  host_common/test_frame_lockstep.cpp host_common/test_cri_glue.cpp)
 target_link_libraries(jsrf_tests PRIVATE jsrf_host_common)
 target_include_directories(jsrf_tests PRIVATE host_common)
 
@@ -170,7 +170,7 @@ if(JSRF_BUILD_HOST)
   target_sources(jsrf_tests PRIVATE host/test_patching.cpp host/test_host_runtime.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe_header.cpp)
   target_sources(jsrf_tests PRIVATE host/test_registry_policy.cpp)
-  target_sources(jsrf_tests PRIVATE host/test_cri_glue.cpp host/test_game_patches.cpp)
+  target_sources(jsrf_tests PRIVATE host/test_game_patches.cpp)
   target_sources(jsrf_tests PRIVATE host/test_guest_arena.cpp)
   target_link_libraries(jsrf_tests PRIVATE jsrf_host_core)
   target_include_directories(jsrf_tests PRIVATE host)

@@ -3,6 +3,7 @@
 #include <xd3d8/xd3d8.h>
 #include <xkrnl/functions.h>
 #include <xkrnl/kernel.h>
+#include <xmem/guest.h>
 
 #include <mutex>
 
@@ -24,13 +25,13 @@ uint32_t& dword(uint32_t address) {
     return *g_services.dword_at(address);
 }
 
-void* handle_at(uint32_t address) {
-    return reinterpret_cast<void*>(uintptr_t(dword(address)));
+uint32_t handle_at(uint32_t address) {
+    return dword(address);
 }
 
 // XAPI's pseudo handle for the calling thread: the originals push -2 (0x0013B0AA, 0x0013B0FA).
-void* calling_thread() {
-    return reinterpret_cast<void*>(uintptr_t(0xFFFFFFFEu));
+uint32_t calling_thread() {
+    return 0xFFFFFFFEu;
 }
 
 }  // namespace
@@ -126,64 +127,49 @@ void XCDECL cri_unlock_threaded() {
 
 const std::vector<GameReplacement>& normal_game_replacements() {
     static const std::vector<GameReplacement> table = {
-        {"cri_lock", reinterpret_cast<const void*>(&cri_lock_threaded)},
-        {"cri_unlock", reinterpret_cast<const void*>(&cri_unlock_threaded)},
+        {"cri_lock", reinterpret_cast<const void*>(&cri_lock_threaded), xkrnl::adapter<&cri_lock_threaded, xkrnl::CallConv::Cdecl>()},
+        {"cri_unlock", reinterpret_cast<const void*>(&cri_unlock_threaded), xkrnl::adapter<&cri_unlock_threaded, xkrnl::CallConv::Cdecl>()},
     };
     return table;
 }
 
 const std::vector<GameReplacement>& deterministic_game_replacements() {
     static const std::vector<GameReplacement> table = {
-        {"cri_lock", reinterpret_cast<const void*>(&cri_lock)},
-        {"cri_unlock", reinterpret_cast<const void*>(&cri_unlock)},
-        {"cri_server_handshake", reinterpret_cast<const void*>(&cri_server_handshake)},
-        {"vblank_counter_read", reinterpret_cast<const void*>(&vblank_counter_read)},
+        {"cri_lock", reinterpret_cast<const void*>(&cri_lock), xkrnl::adapter<&cri_lock, xkrnl::CallConv::Cdecl>()},
+        {"cri_unlock", reinterpret_cast<const void*>(&cri_unlock), xkrnl::adapter<&cri_unlock, xkrnl::CallConv::Cdecl>()},
+        {"cri_server_handshake", reinterpret_cast<const void*>(&cri_server_handshake), xkrnl::adapter<&cri_server_handshake, xkrnl::CallConv::Cdecl>()},
+        {"vblank_counter_read", reinterpret_cast<const void*>(&vblank_counter_read), xkrnl::adapter<&vblank_counter_read, xkrnl::CallConv::Cdecl>()},
     };
     return table;
 }
 
 namespace {
 
-// The glue calls these XAPI functions, which run natively in the mapped XBE. They are guest code, so in deterministic
-// mode they run on the guest stack (spec M4b-D13); call_guest handles their stdcall and cdecl conventions alike.
-uint32_t call_xbe(uint32_t address, const uint32_t* args, uint32_t count) {
-    return xkrnl::call_guest(reinterpret_cast<const void*>(uintptr_t(address)), args, count);
+// The glue calls these XAPI functions of the game's (survey section 9.2) through call_routine: on the hybrid host the
+// original runs, on the guest stack in deterministic mode (spec M4b-D13); on a native host its translation runs
+// (spec M14-D6). call_routine handles their stdcall and cdecl conventions alike.
+int32_t guest_get_thread_priority(uint32_t thread) {
+    const uint32_t args[1] = {thread};
+    return int32_t(xkrnl::call_routine(kGetThreadPriority, args, 1));
 }
 
-int32_t XBOXAPI guest_get_thread_priority(void* thread) {
-    if (!xkrnl::on_guest_thread_stacks())
-        return reinterpret_cast<int32_t(XBOXAPI*)(void*)>(uintptr_t(kGetThreadPriority))(thread);
-    const uint32_t args[1] = {uint32_t(uintptr_t(thread))};
-    return int32_t(call_xbe(kGetThreadPriority, args, 1));
+int32_t guest_set_thread_priority(uint32_t thread, int32_t priority) {
+    const uint32_t args[2] = {thread, uint32_t(priority)};
+    return int32_t(xkrnl::call_routine(kSetThreadPriority, args, 2));
 }
 
-int32_t XBOXAPI guest_set_thread_priority(void* thread, int32_t priority) {
-    if (!xkrnl::on_guest_thread_stacks())
-        return reinterpret_cast<int32_t(XBOXAPI*)(void*, int32_t)>(uintptr_t(kSetThreadPriority))(thread, priority);
-    const uint32_t args[2] = {uint32_t(uintptr_t(thread)), uint32_t(priority)};
-    return int32_t(call_xbe(kSetThreadPriority, args, 2));
+uint32_t guest_resume_thread(uint32_t thread) {
+    const uint32_t args[1] = {thread};
+    return xkrnl::call_routine(kResumeThread, args, 1);
 }
 
-uint32_t XBOXAPI guest_resume_thread(void* thread) {
-    if (!xkrnl::on_guest_thread_stacks())
-        return reinterpret_cast<uint32_t(XBOXAPI*)(void*)>(uintptr_t(kResumeThread))(thread);
-    const uint32_t args[1] = {uint32_t(uintptr_t(thread))};
-    return call_xbe(kResumeThread, args, 1);
+uint32_t guest_suspend_thread(uint32_t thread) {
+    const uint32_t args[1] = {thread};
+    return xkrnl::call_routine(kSuspendThread, args, 1);
 }
 
-uint32_t XBOXAPI guest_suspend_thread(void* thread) {
-    if (!xkrnl::on_guest_thread_stacks())
-        return reinterpret_cast<uint32_t(XBOXAPI*)(void*)>(uintptr_t(kSuspendThread))(thread);
-    const uint32_t args[1] = {uint32_t(uintptr_t(thread))};
-    return call_xbe(kSuspendThread, args, 1);
-}
-
-void XCDECL guest_report_error(uint32_t code) {
-    if (!xkrnl::on_guest_thread_stacks()) {
-        reinterpret_cast<void(XCDECL*)(uint32_t)>(uintptr_t(kCriReportError))(code);
-        return;
-    }
-    call_xbe(kCriReportError, &code, 1);
+void guest_report_error(uint32_t code) {
+    xkrnl::call_routine(kCriReportError, &code, 1);
 }
 
 }  // namespace
@@ -210,7 +196,7 @@ std::optional<CriGlueServices> jsrf_cri_glue_services(const symbols::SymbolDb& s
     s.report_error = &guest_report_error;
     s.wait_for_next_field = &xd3d8::D3DDevice_BlockUntilVerticalBlank;
     s.delay_100ns = [](int64_t relative) { xkrnl::delay_execution(xkrnl::kKernelMode, false, relative); };
-    s.dword_at = [](uint32_t address) { return reinterpret_cast<uint32_t*>(uintptr_t(address)); };
+    s.dword_at = [](uint32_t address) { return xmem::host<uint32_t>(address); };
     s.virtual_now_ns = [] { return xkrnl::virtual_clock_now_ns().value_or(0); };
     return s;
 }

@@ -39,4 +39,4 @@ target_sources(jsrf_host_core PRIVATE patch/registry.cpp patch/policy.cpp patch/
   patch/ab_harness.cpp patch/register_keeper.cpp patch/recompiled.cpp
   patch/recompiled_ab.cpp patch/recompiled_ab_log.cpp)
 target_sources(jsrf_host_core PRIVATE runtime/guest_exit.cpp)
-target_sources(jsrf_host_core PRIVATE lockstep/cri_glue.cpp lockstep/game_patches.cpp)
+target_sources(jsrf_host_core PRIVATE lockstep/game_patches.cpp)

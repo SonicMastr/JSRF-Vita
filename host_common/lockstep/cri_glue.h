@@ -23,6 +23,7 @@
 // ESI, the loop count, read 30.6 million). Normal mode's replacements (cri_lock_threaded, cri_unlock_threaded) keep the
 // depth and the saved priority per thread; only the two hooks read those globals (Ghidra xrefs to 0x0025EFA0 and
 // 0x0027D0F8), so nothing else sees the difference.
+#include <xkrnl/adapter.h>
 #include <xkrnl/callconv.h>
 
 #include <cstdint>
@@ -54,20 +55,22 @@ constexpr uint32_t kSuspendThread = 0x00147DAC;       // RET 4 (xdk.csv: xapi__F
 constexpr uint32_t kCriReportError = 0x00141BF0;      // cdecl: its caller pops the argument (0x0013B163)
 
 struct CriGlueServices {
-    int32_t(XBOXAPI* get_thread_priority)(void* thread) = nullptr;
-    int32_t(XBOXAPI* set_thread_priority)(void* thread, int32_t priority) = nullptr;
-    uint32_t(XBOXAPI* resume_thread)(void* thread) = nullptr;
-    uint32_t(XBOXAPI* suspend_thread)(void* thread) = nullptr;   // normal mode's unlock only
-    void(XCDECL* report_error)(uint32_t message) = nullptr;
+    // The game's functions, given 32-bit guest handles (-2 is the calling thread's pseudo handle).
+    int32_t (*get_thread_priority)(uint32_t thread) = nullptr;
+    int32_t (*set_thread_priority)(uint32_t thread, int32_t priority) = nullptr;
+    uint32_t (*resume_thread)(uint32_t thread) = nullptr;
+    uint32_t (*suspend_thread)(uint32_t thread) = nullptr;   // normal mode's unlock only
+    void (*report_error)(uint32_t message) = nullptr;
     void(XBOXAPI* wait_for_next_field)() = nullptr;    // jsrf.exe: xd3d8::D3DDevice_BlockUntilVerticalBlank
     void (*delay_100ns)(int64_t relative) = nullptr;   // jsrf.exe: a kernel-mode, non-alertable KeDelayExecutionThread
     uint64_t (*virtual_now_ns)() = nullptr;            // jsrf.exe: xkrnl::virtual_clock_now_ns (does not step it)
-    uint32_t* (*dword_at)(uint32_t guest_address) = nullptr;   // jsrf.exe: the identity (the XBE is mapped in place)
+    uint32_t* (*dword_at)(uint32_t guest_address) = nullptr;   // the hosts: xmem::host
     uint32_t handshake_rounds = kHandshakeRounds;      // tests use a small bound
 };
 // Also forgets vblank_counter_read's last return (a fresh start for each test).
 void set_cri_glue_services(const CriGlueServices& services);
-// jsrf.exe's services: the game's own functions at their addresses, checked against xdk.csv's names.
+// The hosts' services: the game's own functions at their addresses, checked against xdk.csv's names, called through
+// xkrnl::call_routine (the original on the hybrid host, its translation on a native one; spec M14-D6).
 std::optional<CriGlueServices> jsrf_cri_glue_services(const symbols::SymbolDb& symbols, std::string& err);
 
 // The replacements: no arguments, `RET` (C3) like the originals (survey §9.1).
@@ -85,6 +88,7 @@ void XCDECL cri_unlock_threaded();       // 0x0013B0E0
 struct GameReplacement {
     const char* name;
     const void* function;
+    xkrnl::NativeEntry native = nullptr;   // its adapter, which a native host overrides the translation with (M14-D11)
 };
 const std::vector<GameReplacement>& deterministic_game_replacements();
 // Normal mode's: the two lock hooks, at the cri_lock and cri_unlock rows.

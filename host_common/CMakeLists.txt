@@ -9,7 +9,8 @@ add_library(jsrf_host_common STATIC
   util/file.cpp xbe/xbe.cpp symbols/csv.cpp symbols/symbol_db.cpp
   input/script.cpp input/script_input.cpp input/recording_input.cpp input/live_input.cpp
   lockstep/regions.cpp lockstep/header.cpp lockstep/host_build.cpp lockstep/hash_log.cpp lockstep/poke.cpp
-  lockstep/zcache.cpp lockstep/frame_dump.cpp lockstep/frame_lockstep.cpp lockstep/watchdog.cpp)
+  lockstep/zcache.cpp lockstep/frame_dump.cpp lockstep/frame_lockstep.cpp lockstep/watchdog.cpp
+  lockstep/cri_glue.cpp patch/xdk_policy.cpp)
 if(WIN32)
   target_sources(jsrf_host_common PRIVATE win32/platform.cpp)
 else()
@@ -17,4 +18,4 @@ else()
 endif()
 target_include_directories(jsrf_host_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(jsrf_host_common PUBLIC cxx_std_20)
-target_link_libraries(jsrf_host_common PUBLIC xkrnl xapi xdsound rhi xplat jsrf_hasher)
+target_link_libraries(jsrf_host_common PUBLIC xkrnl xapi xd3d8 xdsound rhi xplat jsrf_hasher)
