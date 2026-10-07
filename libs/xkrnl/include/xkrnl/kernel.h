@@ -260,6 +260,11 @@ void release_host_context(uint32_t id);
 // whereas guest data addresses always go through xmem.
 using GuestCaller = uint32_t (*)(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 void set_guest_caller(GuestCaller caller);   // nullptr restores the build's default
+// The return address a host->guest call leaves on the guest stack, on every host (spec M14-D10): the native host
+// pushes it and never executes it (translated code returns by C++ return); the hybrid host's CALL pushes its own
+// address and writes this over it when the call returns, so the stack bytes the game may read later are the same. No
+// code address is: the XBE's code is below 0x00300000 and the Xbox kernel's addresses start at 0x80000000.
+constexpr uint32_t kGuestCallReturnAddress = 0xFFFEFFF0;
 // Calls the routine at `fn` (a host routine's id, or guest code) with `count` dword arguments; returns its EAX.
 uint32_t call_routine(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 

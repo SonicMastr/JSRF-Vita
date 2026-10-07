@@ -67,16 +67,35 @@ bool install(uint32_t address, const Override& o) {
 }  // namespace
 
 void run_adapter(Cpu& c, xkrnl::NativeEntry entry) {
+    // The guest stack as the hybrid host's guest->host switch leaves it (libs/xkrnl/src/x86/stack_switch.cpp,
+    // xkrnl_guest_entry_common), so the two hosts' runs hash alike (spec M14-D10): the game reads stack it never wrote
+    // (MSVC's `push ecx` reserves a local; 0x0006EA90 copies a part-filled stack buffer into the heap), and what it
+    // reads there is what host calls left. Below the return address at ESP the switch pushes the target, zeroed on
+    // the way out, and its save area: EBP, ESI, EDI, EAX, ECX, EDX. Guest code a host function calls (an APC, a DPC as
+    // the virtual clock moves) runs below the save area.
+    const uint32_t ret_slot = c.esp;
+    const uint32_t ret = game::recomp::load32(ret_slot);
+    game::recomp::store32(ret_slot - 4, 0);
+    game::recomp::store32(ret_slot - 8, c.ebp);
+    game::recomp::store32(ret_slot - 12, c.esi);
+    game::recomp::store32(ret_slot - 16, c.edi);
+    game::recomp::store32(ret_slot - 20, c.eax);
+    game::recomp::store32(ret_slot - 24, c.ecx);
+    game::recomp::store32(ret_slot - 28, c.edx);
     xkrnl::GuestFrame frame;
     frame.eax = c.eax;
     frame.ecx = c.ecx;
     frame.edx = c.edx;
-    frame.esp = c.esp;
+    frame.esp = ret_slot;
+    c.esp = ret_slot - 28;
     entry(frame);
-    // ECX comes back as it was (the adapter only reads it), and so does EDX unless the result is 64 bits: a host
-    // function that called guest code meanwhile (an APC during a wait) cannot leave that code's ECX and EDX behind.
+    // The switch returns through the return address moved up by the argument bytes the callee popped (where RET n
+    // would have left ESP), over the last argument, and with ECX pointing at it. EDX comes back as it was unless the
+    // result is 64 bits: a host function that called guest code meanwhile cannot leave that code's EDX behind.
+    const uint32_t popped = frame.esp - ret_slot - 4;
+    game::recomp::store32(ret_slot + popped, ret);
     c.eax = frame.eax;
-    c.ecx = frame.ecx;
+    c.ecx = ret_slot + popped;
     c.edx = frame.edx;
     c.esp = frame.esp;
     if (frame.returns_float) c.st0 = frame.st0;

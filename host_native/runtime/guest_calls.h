@@ -11,16 +11,17 @@
 // the top of its stack block's guest stack (xkrnl::guest_stack_start) and fs: at its fake KPCR (xkrnl::current_kpcr).
 #include <game/recomp/cpu.h>
 #include <xkrnl/adapter.h>
+#include <xkrnl/kernel.h>
 #include <xmem/guest.h>
 
 #include <cstdint>
 
 namespace native {
 
-// The return address the guest-call hook pushes. Translated code returns by C++ return, not by jumping to it, so it
-// is never executed; it only fills the slot the callee's RET pops, and a value no code address can be shows up
-// plainly in a stack dump. (The XBE's code is below 0x00300000; the Xbox kernel's addresses start at 0x80000000.)
-constexpr uint32_t kHostReturnAddress = 0xFFFEFFF0;
+// The return address the guest-call hook pushes (xkrnl::kGuestCallReturnAddress, as the hybrid host leaves it).
+// Translated code returns by C++ return, not by jumping to it, so it is never executed; it only fills the slot the
+// callee's RET pops, and a value no code address can be shows up plainly in a stack dump.
+constexpr uint32_t kHostReturnAddress = xkrnl::kGuestCallReturnAddress;
 
 struct Options {
     // RDTSC in translated code (spec M13-D12): the virtual clock in deterministic mode, host time otherwise.

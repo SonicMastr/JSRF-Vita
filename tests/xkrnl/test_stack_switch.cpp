@@ -105,10 +105,12 @@ int XBOXAPI host_throws_and_catches(int x) {
 uintptr_t g_outer_host_sp = 0;
 uintptr_t g_inner_guest_sp = 0;
 uintptr_t g_inner_host_sp = 0;
+uintptr_t g_inner_return_slot = 0;   // where call_guest's CALL put its return address on the guest stack
 int (XBOXAPI* g_sum_stub)(int, int, int) = nullptr;
 
 int XBOXAPI guest_inner(int x) {
     g_inner_guest_sp = here();
+    g_inner_return_slot = uintptr_t(_AddressOfReturnAddress());
     const int r = g_sum_stub(x, 1, 1);
     g_inner_host_sp = g_host_sp;
     return r;
@@ -118,6 +120,12 @@ int XBOXAPI host_outer(int x) {
     g_outer_host_sp = here();
     const uint32_t args[1] = {uint32_t(x)};
     return int(call_guest(reinterpret_cast<const void*>(&guest_inner), args, 1));
+}
+
+// A host function whose own SSE math raises MXCSR's sticky flags; the guest must not see them (spec M14-D10).
+int XBOXAPI host_raises_sse_flags(int x) {
+    _mm_setcsr(_mm_getcsr() | 0x3F);   // IE DE ZE OE UE PE
+    return x;
 }
 
 // A host function that calls another stub while it is on the host stack: the stub's direct path.
@@ -176,6 +184,7 @@ struct Stubs {
     void(XBOXAPI* terminate)(NTSTATUS);
     int(XBOXAPI* calls_stub)(int);
     int(XBOXAPI* regs)(int);
+    int(XBOXAPI* sse_flags)(int);
 };
 Stubs g_stubs{};
 
@@ -183,7 +192,8 @@ void make_stubs() {
     if (g_stubs.sum3) return;
     g_stubs = {stub_for(&host_sum3),  stub_for(&host_cdecl5),           stub_for(&host_fast3),
                stub_for(&host_u64),   stub_for(&host_throws_and_catches), stub_for(&host_outer),
-               stub_for(&PsTerminateSystemThread), stub_for(&host_calls_stub), stub_for(&host_calls_guest_regs)};
+               stub_for(&PsTerminateSystemThread), stub_for(&host_calls_stub), stub_for(&host_calls_guest_regs),
+               stub_for(&host_raises_sse_flags)};
     g_sum_stub = g_stubs.sum3;
 }
 
@@ -228,10 +238,12 @@ struct Results {
     int nested = 0;
     bool nested_guest_side = false;
     bool nested_host_below = false;
+    uint32_t nested_return_slot = 0;   // what call_guest left in its return address's slot
     bool seh_caught = false;
     int direct = 0;
     bool registers_survive = false;
     bool regs_guest_side = false;
+    bool mxcsr_kept = false;
     uintptr_t block = 0;   // the stack block's offset in the arena
 };
 Results g_results;
@@ -268,6 +280,8 @@ void XBOXAPI root(PVOID) {
     r.u64 = g_stubs.u64();
     r.cpp = g_stubs.cpp(41);
     r.nested = g_stubs.outer(5);
+    // Read before any call: a call would write its own frame there.
+    r.nested_return_slot = *reinterpret_cast<const uint32_t*>(g_inner_return_slot);
     r.nested_guest_side = on_guest_stack(g_inner_guest_sp) && g_inner_guest_sp < sp;
     r.nested_host_below = on_host_stack(g_outer_host_sp) && on_host_stack(g_inner_host_sp) &&
                           g_inner_host_sp < g_outer_host_sp;
@@ -276,6 +290,10 @@ void XBOXAPI root(PVOID) {
     r.registers_survive = callee_saved_registers_survive();
     g_stubs.regs(0);
     r.regs_guest_side = on_guest_stack(g_regs_guest_sp);
+    const uint32_t mxcsr = _mm_getcsr() & ~0x3Fu;
+    _mm_setcsr(mxcsr);
+    g_stubs.sse_flags(0);
+    r.mxcsr_kept = _mm_getcsr() == mxcsr;
 }
 
 // ---- With no guest code range, call_guest runs a function where it is called: the thread routine stays on the host
@@ -373,9 +391,13 @@ TEST_CASE("stack switch: a guest thread runs guest code on the guest stack and h
     CHECK(r.nested == 7);
     CHECK(r.nested_guest_side);
     CHECK(r.nested_host_below);
+    // Not this build's host address, which differs between builds, but the value the native host pushes there
+    // (spec M14-D10).
+    CHECK(r.nested_return_slot == kGuestCallReturnAddress);
     CHECK(r.seh_caught);
     CHECK(r.direct == 111);
     CHECK(r.registers_survive);
+    CHECK(r.mxcsr_kept);
 }
 
 TEST_CASE("stack switch: call_guest_regs passes ECX/EDX and returns EAX, EDX and ST0 from the guest stack") {

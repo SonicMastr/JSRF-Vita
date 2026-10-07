@@ -43,7 +43,9 @@ struct NativeFixture : KernelFixture {
 // A host function translated code calls: adds its two stack arguments, and calls the guest's add_args with them on
 // the way, to show a host function can call back into guest code in the middle of a translated call.
 uint32_t g_inner_result = 0;
+uint32_t g_inner_esp = 0;   // the thread's ESP while the host function runs: where nested guest calls start
 uint32_t XBOXAPI host_add_through_guest(uint32_t a, uint32_t b) {
+    g_inner_esp = native::thread_cpu().esp;
     const uint32_t args[2] = {a, b};
     g_inner_result = call_routine(kAddArgs, args, 2);
     return a + b + 1000;
@@ -99,12 +101,50 @@ TEST_CASE("translated code reaches a host function by address through its adapte
     game::recomp::store32(cpu.esp, 0x00012345);
     game::recomp::store32(cpu.esp + 4, 5);
     game::recomp::store32(cpu.esp + 8, 7);
-    cpu.ecx = 0xC0C0C0C0;
     game::recomp::call_indirect(cpu, kHostAddress);
     CHECK(cpu.eax == 1012);
     CHECK(g_inner_result == 12);          // the guest code it called ran on the same stack, below the call's frame
     CHECK(cpu.esp == esp);                // stdcall: the return address and both arguments are gone
-    CHECK(cpu.ecx == 0xC0C0C0C0);         // the caller's ECX survives the guest code the host function ran
+}
+
+TEST_CASE("a host call leaves the guest stack and ECX as the hybrid host's stack switch does (spec M14-D10)") {
+    // libs/xkrnl/src/x86/stack_switch.cpp, xkrnl_guest_entry_common: below the return address the target (zeroed on
+    // the way out) and the save area EBP, ESI, EDI, EAX, ECX, EDX; nested guest calls below that; the return address
+    // moved up by the bytes the callee popped, and ECX pointing at it. Translated code that reads stack it never wrote
+    // then reads the same bytes on both hosts.
+    NativeFixture f;
+    constexpr uint32_t kHostAddress = 0x00055550;
+    native::set_external(kHostAddress, adapter<&host_add_through_guest, CallConv::Stdcall>());
+    game::recomp::Cpu& cpu = native::thread_cpu();
+    const uint32_t esp = cpu.esp;
+    cpu.esp -= 12;
+    const uint32_t ret_slot = cpu.esp;
+    game::recomp::store32(ret_slot, 0x00012345);
+    game::recomp::store32(ret_slot + 4, 5);
+    game::recomp::store32(ret_slot + 8, 7);
+    game::recomp::store32(ret_slot - 4, 0xEEEEEEEE);
+    cpu.ebp = 0x0B0B0B0B;
+    cpu.esi = 0x05050505;
+    cpu.edi = 0x0D0D0D0D;
+    cpu.eax = 0x0A0A0A0A;
+    cpu.ecx = 0x0C0C0C0C;
+    cpu.edx = 0x0E0E0E0E;
+    game::recomp::call_indirect(cpu, kHostAddress);
+    CHECK(game::recomp::load32(ret_slot - 4) == 0);
+    CHECK(game::recomp::load32(ret_slot - 8) == 0x0B0B0B0B);
+    CHECK(game::recomp::load32(ret_slot - 12) == 0x05050505);
+    CHECK(game::recomp::load32(ret_slot - 16) == 0x0D0D0D0D);
+    CHECK(game::recomp::load32(ret_slot - 20) == 0x0A0A0A0A);
+    CHECK(game::recomp::load32(ret_slot - 24) == 0x0C0C0C0C);
+    CHECK(game::recomp::load32(ret_slot - 28) == 0x0E0E0E0E);
+    CHECK(g_inner_esp == ret_slot - 28);
+    CHECK(game::recomp::load32(ret_slot + 8) == 0x00012345);   // RET 8 moved it over the last argument
+    CHECK(game::recomp::load32(ret_slot + 4) == 5);
+    CHECK(cpu.ecx == ret_slot + 8);
+    CHECK(cpu.esp == esp);
+    CHECK(cpu.ebp == 0x0B0B0B0B);
+    CHECK(cpu.esi == 0x05050505);
+    CHECK(cpu.edi == 0x0D0D0D0D);
 }
 
 namespace {
