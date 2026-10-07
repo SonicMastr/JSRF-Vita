@@ -27,7 +27,7 @@ int32_t XBOXAPI QueryPerformanceCounter(xmem::GuestPtr<int64_t> count) {
 
 const std::vector<xkrnl::XdkReplacement>& time_replacements() {
     static const std::vector<xkrnl::XdkReplacement> list = {
-        {"QueryPerformanceCounter", reinterpret_cast<const void*>(&QueryPerformanceCounter), xkrnl::CallConv::Stdcall},
+        xkrnl::xdk_row<&QueryPerformanceCounter, xkrnl::CallConv::Stdcall>("QueryPerformanceCounter"),
     };
     return list;
 }

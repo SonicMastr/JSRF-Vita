@@ -290,15 +290,15 @@ uint32_t XBOXAPI XInputSetState(xmem::GuestAddr device, xmem::GuestPtr<XINPUT_FE
 
 const std::vector<xkrnl::XdkReplacement>& input_replacements() {
     static const std::vector<xkrnl::XdkReplacement> list = {
-        {"XInitDevices", reinterpret_cast<const void*>(&XInitDevices), xkrnl::CallConv::Stdcall},
-        {"XGetDevices", reinterpret_cast<const void*>(&XGetDevices), xkrnl::CallConv::Stdcall},
-        {"XGetDeviceChanges", reinterpret_cast<const void*>(&XGetDeviceChanges), xkrnl::CallConv::Stdcall},
-        {"XInputOpen", reinterpret_cast<const void*>(&XInputOpen), xkrnl::CallConv::Stdcall},
-        {"XInputClose", reinterpret_cast<const void*>(&XInputClose), xkrnl::CallConv::Stdcall},
-        {"XInputGetCapabilities", reinterpret_cast<const void*>(&XInputGetCapabilities), xkrnl::CallConv::Stdcall},
-        {"XInputPoll", reinterpret_cast<const void*>(&XInputPoll), xkrnl::CallConv::Stdcall},
-        {"XInputGetState", reinterpret_cast<const void*>(&XInputGetState), xkrnl::CallConv::Stdcall},
-        {"XInputSetState", reinterpret_cast<const void*>(&XInputSetState), xkrnl::CallConv::Stdcall},
+        xkrnl::xdk_row<&XInitDevices, xkrnl::CallConv::Stdcall>("XInitDevices"),
+        xkrnl::xdk_row<&XGetDevices, xkrnl::CallConv::Stdcall>("XGetDevices"),
+        xkrnl::xdk_row<&XGetDeviceChanges, xkrnl::CallConv::Stdcall>("XGetDeviceChanges"),
+        xkrnl::xdk_row<&XInputOpen, xkrnl::CallConv::Stdcall>("XInputOpen"),
+        xkrnl::xdk_row<&XInputClose, xkrnl::CallConv::Stdcall>("XInputClose"),
+        xkrnl::xdk_row<&XInputGetCapabilities, xkrnl::CallConv::Stdcall>("XInputGetCapabilities"),
+        xkrnl::xdk_row<&XInputPoll, xkrnl::CallConv::Stdcall>("XInputPoll"),
+        xkrnl::xdk_row<&XInputGetState, xkrnl::CallConv::Stdcall>("XInputGetState"),
+        xkrnl::xdk_row<&XInputSetState, xkrnl::CallConv::Stdcall>("XInputSetState"),
     };
     return list;
 }
