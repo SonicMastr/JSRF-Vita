@@ -35,8 +35,9 @@ struct UserApc {
     xmem::GuestPtr<IO_STATUS_BLOCK> iosb;
 };
 
-// One Xbox thread as the kernel sees it (spec M2 §4.3). The context lives in the low pool, so every address the
-// guest can read out of its fake KPCR is below 2 GB.
+// One Xbox thread as the kernel sees it (spec M2 §4.3). The context itself is host state on the host heap; what
+// the guest can read (the fake KPCR, the KTHREAD and the TLS area) is in the low pool, in blocks of Xbox sizes that
+// are the same on every host (spec M14-D4), so every address the guest reads out of its fake KPCR is a guest one.
 //
 // TLS layout (the Xbox one, verified in Ghidra):
 //   tls_data -> [dword: tls_data + 4][template copy, then zero fill ...]          tls_size bytes in all
@@ -46,9 +47,7 @@ struct UserApc {
 // template for every thread XAPI creates. The entry thread has no XAPI startup, so init_tls_like_xapi() does the
 // same for it.
 struct ThreadContext {
-    // First, so it is 16-byte aligned like the pool block this struct is constructed in. (alignas would say so
-    // outright, but then MSVC warns about the padding at the end of the struct.)
-    uint8_t kpcr[kKpcrSize] = {};
+    uint8_t* kpcr = nullptr;              // the fake KPCR: a kKpcrSize pool block (16-byte aligned, like all of them)
     KernelState* owner = nullptr;         // the kernel that created this context
     uint8_t* kthread = nullptr;           // the body of the thread object: KTHREAD/ETHREAD, kKthreadSize bytes
     uint8_t* tls_area = nullptr;          // the pool block that holds the TLS area
@@ -82,9 +81,6 @@ struct ThreadContext {
     uint32_t stack_bytes = kMinStack;   // the guest stack the thread asked for (at least kMinStack)
     bool exit_hands_on_token = false;   // begin_thread_exit's result, carried off the stack block (spec M4b-D13)
 };
-// The "16-byte aligned" claim on ThreadContext::kpcr relies on it being the first member.
-static_assert(offsetof(ThreadContext, kpcr) == 0, "kpcr must be the first member of ThreadContext");
-
 // TLS area size the XBE entry computes for a template (0x00148023): align16(raw size + zero fill) + 4.
 // Saturates at UINT32_MAX instead of wrapping, so an oversized template is rejected by ThreadManager::create.
 uint32_t xapi_tls_size(const TlsTemplate& tls);

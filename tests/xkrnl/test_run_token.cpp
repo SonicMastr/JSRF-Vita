@@ -264,19 +264,19 @@ void XBOXAPI io_root(PVOID) {
 }
 
 // ---- Scenario: an exiting thread's pool blocks are free before the next holder runs (pre-flight P1).
-uintptr_t g_exited_context = 0;
+uintptr_t g_exited_kpcr = 0;
 
 void XBOXAPI note_context(PVOID) {
-    g_exited_context = uintptr_t(&detail::current_thread());   // its ThreadContext is a low-pool block
+    g_exited_kpcr = uintptr_t(detail::current_thread().kpcr);   // its fake KPCR is a low-pool block
 }
 
 void XBOXAPI pool_reuse_root(PVOID) {
     HANDLE a = start(test_support::routine<&note_context>());
     NtWaitForSingleObject(a, FALSE, nullptr);   // A runs and exits; its exit readies the root, the next holder
-    // First fit: a fresh kernel has no earlier free block this large, so the lowest one that fits is the context A's
-    // exit freed, provided the frees came before the root ran. The handle keeps A's thread object (not its context).
-    PVOID block = ExAllocatePool(ULONG(sizeof(detail::ThreadContext)));
-    trace(uintptr_t(xmem::host<void>(block)) == g_exited_context ? "reused" : "not reused");
+    // First fit: a fresh kernel has no earlier free block this large, so the lowest one that fits is the KPCR A's
+    // exit freed, provided the frees came before the root ran. The handle keeps A's thread object (not its KPCR).
+    PVOID block = ExAllocatePool(ULONG(kKpcrSize));
+    trace(uintptr_t(xmem::host<void>(block)) == g_exited_kpcr ? "reused" : "not reused");
     ExFreePool(block);
     NtClose(a);
 }

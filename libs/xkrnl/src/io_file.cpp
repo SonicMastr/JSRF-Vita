@@ -1,7 +1,9 @@
 // NtCreateFile, NtOpenFile, NtReadFile, NtWriteFile, NtFlushBuffersFile (spec M2 §4.5, M2-D4).
 #include "io_file.h"
 
-#include <new>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
 
 #include "io_constants.h"
 #include "io_raw.h"
@@ -81,9 +83,9 @@ NTSTATUS open_on_host(FileObject& f, ACCESS_MASK access, ULONG disposition, ULON
 // `information` is the IO_STATUS_BLOCK Information value.
 NTSTATUS open_object(KernelState& k, const ResolvedPath& where, ACCESS_MASK access, ULONG disposition, ULONG options,
                      HANDLE* handle, std::string& host, ULONG_PTR& information) {
-    void* body = k.ob.create(k.ob.file_type, sizeof(FileObject));
+    void* body = k.ob.create(k.ob.file_type, kFileBodySize);
     if (!body) return STATUS_INSUFFICIENT_RESOURCES;
-    auto* f = new (body) FileObject();
+    FileObject* f = &file_objects().add(body);
     f->device = where.device;
     f->raw_volume = where.raw_volume;
     f->xbox_path = k.ns.xbox_path(where);
@@ -162,15 +164,20 @@ void note_first_read(FileObject& f, int64_t bytes, uint64_t offset) {
         static_cast<long long>(bytes), static_cast<unsigned long long>(offset));
 }
 
+HostTable<FileObject>& file_objects() {
+    static HostTable<FileObject> table;
+    return table;
+}
+
 void destroy_file_object(void* body) {
-    auto* f = static_cast<FileObject*>(body);
+    const std::unique_ptr<FileObject> f = file_objects().remove(body);
+    if (!f) return;   // the open failed before the host state was added
     if (f->file) xplat_file_close(f->file);
     if (f->delete_on_close && !xplat_remove(f->host_path.c_str())) {
         // Nothing can be returned to the guest from here (the last close already succeeded), so say so in the log.
         log(LogLevel::Warn, "File \"%s\": could not delete \"%s\" on close", f->xbox_path.c_str(),
             f->host_path.c_str());
     }
-    f->~FileObject();
 }
 
 LARGE_INTEGER xbox_time(int64_t unix_ns) {
@@ -198,6 +205,13 @@ ULONG file_attributes(const Device& device, bool directory) {
 
 FileRef::FileRef(KernelState& k, HANDLE handle) : k_(k) {
     status_ = k.ob.reference_by_handle(handle, k.ob.file_type.guest, &body_);
+    if (!body_) return;
+    object_ = file_objects().find(body_);
+    if (!object_) {
+        // Every File object gets its host state as it is created (open_object), so this is corrupt kernel state.
+        std::fprintf(stderr, "xkrnl: File object %08X has no host state\n", unsigned(xmem::guest(body_)));
+        std::abort();
+    }
 }
 
 FileRef::~FileRef() {

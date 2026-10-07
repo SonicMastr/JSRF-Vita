@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "host_table.h"
 #include "io_namespace.h"
 #include "xkrnl/xbox_types.h"
 
@@ -14,8 +15,9 @@ namespace xkrnl::detail {
 
 struct KernelState;
 
-// The host side of an open file or directory (spec M2 §4.5), living in the body of a File object. One I/O call at a
-// time per object (`lock`).
+// The host side of an open file or directory (spec M2 §4.5). The File object's body in the pool is a fixed record
+// of kFileBodySize bytes, and this is its host state, kept in file_objects() under the body's address (spec M14-D4).
+// One I/O call at a time per object (`lock`).
 struct FileObject {
     std::string xbox_path;       // canonical, e.g. "\Device\CdRom0\Media\x.afs" (Namespace::xbox_path)
     std::string host_path;
@@ -37,7 +39,14 @@ struct FileObject {
     std::mutex lock;
 };
 
-// The File object type's destroy procedure: closes the host file, deletes it if asked to, runs the destructor.
+// The size of a File object's body in the pool. Nothing reads it (the guest holds only handles), so it is a
+// placeholder record, the same size on every host (spec M14-D4).
+constexpr size_t kFileBodySize = 4;
+
+// The host state of every File object, by body.
+HostTable<FileObject>& file_objects();
+
+// The File object type's destroy procedure: closes the host file, deletes it if asked to, and frees the host state.
 void destroy_file_object(void* body);
 
 // A reference to the File object behind a handle, dropped when it goes out of scope.
@@ -49,12 +58,13 @@ public:
     FileRef& operator=(const FileRef&) = delete;
     explicit operator bool() const { return body_ != nullptr; }
     NTSTATUS status() const { return status_; }
-    FileObject& operator*() const { return *static_cast<FileObject*>(body_); }
-    FileObject* operator->() const { return static_cast<FileObject*>(body_); }
+    FileObject& operator*() const { return *object_; }
+    FileObject* operator->() const { return object_; }
 
 private:
     KernelState& k_;
     void* body_ = nullptr;
+    FileObject* object_ = nullptr;   // file_objects()'s entry for body_
     NTSTATUS status_;
 };
 

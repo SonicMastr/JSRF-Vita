@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <new>
 #include <vector>
 
 #include "kernel_state.h"
@@ -77,8 +76,13 @@ std::string from_object_string(xmem::GuestPtr<OBJECT_STRING> s) {
 
 }  // namespace
 
+HostTable<LinkObject>& link_objects() {
+    static HostTable<LinkObject> table;
+    return table;
+}
+
 void destroy_link_object(void* body) {
-    static_cast<LinkObject*>(body)->~LinkObject();
+    link_objects().remove(body);
 }
 
 std::string lower_case(std::string s) {
@@ -197,9 +201,9 @@ NTSTATUS XBOXAPI NtOpenSymbolicLinkObject(xmem::GuestPtr<HANDLE> LinkHandle,
     std::string target;
     if (!k.ns.link_target(detail::from_object_string(ObjectAttributes->ObjectName), target))
         return STATUS_OBJECT_NAME_NOT_FOUND;
-    void* body = k.ob.create(k.ob.symbolic_link_type, sizeof(detail::LinkObject));
+    void* body = k.ob.create(k.ob.symbolic_link_type, detail::kLinkBodySize);
     if (!body) return STATUS_INSUFFICIENT_RESOURCES;
-    new (body) detail::LinkObject{target};
+    detail::link_objects().add(body).target = target;
     const NTSTATUS status = k.ob.insert_handle(body, LinkHandle.get());
     k.ob.dereference(body);   // the handle holds the object now
     return status;
@@ -211,7 +215,7 @@ NTSTATUS XBOXAPI NtQuerySymbolicLinkObject(HANDLE LinkHandle, xmem::GuestPtr<OBJ
     void* body = nullptr;
     NTSTATUS status = k.ob.reference_by_handle(LinkHandle, k.ob.symbolic_link_type.guest, &body);
     if (!nt_success(status)) return status;
-    const std::string& target = static_cast<detail::LinkObject*>(body)->target;
+    const std::string target = detail::link_objects().find(body)->target;
     if (ReturnedLength) *ReturnedLength = ULONG(target.size());
     if (target.size() > LinkTarget->MaximumLength) {
         status = STATUS_BUFFER_TOO_SMALL;

@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <new>
 
 #include "kernel_state.h"
 #include "ke_dispatcher.h"
@@ -39,7 +38,7 @@ uint32_t xapi_tls_size(const TlsTemplate& tls) {
 }
 
 void init_kpcr(ThreadContext& t) {
-    std::memset(t.kpcr, 0, sizeof t.kpcr);
+    std::memset(t.kpcr, 0, kKpcrSize);
     put32(t.kpcr, kpcr_off::StackBase, addr32(t.tls_data + t.tls_size));   // TLS indexing base, see ThreadContext
     put32(t.kpcr, kpcr_off::StackLimit, addr32(t.tls_data));               // unread; kept below StackBase
     put32(t.kpcr, kpcr_off::Self, addr32(t.kpcr));
@@ -110,17 +109,16 @@ ThreadContext* ThreadManager::adopt(uint32_t tls_size) {
 
 ThreadContext* ThreadManager::create(uint32_t tls_size, bool guest_thread) {
     if (tls_size > kMaxTlsSize) return nullptr;   // also keeps tls_size + 16 below from wrapping
-    void* memory = pool_.alloc(sizeof(ThreadContext));
-    if (!memory) return nullptr;
-    auto* t = new (memory) ThreadContext();
+    auto* t = new ThreadContext();
     t->owner = &owner_;
+    t->kpcr = static_cast<uint8_t*>(pool_.alloc(kKpcrSize));
     // The KTHREAD is the body of the thread object (spec M2 §4.1). The context owns the object's first pointer
     // reference until the thread ends; handles add their own.
     t->kthread = static_cast<uint8_t*>(owner_.ob.create(owner_.ob.thread_type, kKthreadSize));
     // 16 spare bytes let tls_data sit 4 bytes below a 16-byte boundary, so the block XAPI copies the template into
     // (tls_data + 4) is 16-byte aligned. Pool blocks are 16-aligned, so tls_area + 12 does that.
     t->tls_area = static_cast<uint8_t*>(pool_.alloc(size_t(tls_size) + 16));
-    if (!t->kthread || !t->tls_area) {
+    if (!t->kpcr || !t->kthread || !t->tls_area) {
         destroy(t);
         return nullptr;
     }
@@ -159,9 +157,9 @@ void ThreadManager::destroy(ThreadContext* t) {
         owner_.ob.dereference(t->kthread);   // open handles keep the object alive after this
     }
     pool_.free(t->tls_area);
+    pool_.free(t->kpcr);
     if (t->wake) xplat_cond_destroy(t->wake);
-    t->~ThreadContext();
-    pool_.free(t);
+    delete t;
 }
 
 }  // namespace xkrnl::detail

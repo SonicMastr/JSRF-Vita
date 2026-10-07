@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "host_table.h"
 #include "xkrnl/kernel.h"
 #include "xkrnl/xbox_types.h"
 
@@ -65,11 +66,15 @@ private:
 
 std::string lower_case(std::string s);
 
-// The body of a SymbolicLink object (NtOpenSymbolicLinkObject): a copy of the link's target.
+// The host state of a SymbolicLink object (NtOpenSymbolicLinkObject): a copy of the link's target. The object's
+// body in the pool is a fixed placeholder record of kLinkBodySize bytes, and this is kept in link_objects() under the
+// body's address (spec M14-D4), like a File object's.
 struct LinkObject {
     std::string target;
 };
-// The SymbolicLink type's destroy procedure (installed by the KernelState constructor).
+constexpr size_t kLinkBodySize = 4;
+HostTable<LinkObject>& link_objects();
+// The SymbolicLink type's destroy procedure (installed by the KernelState constructor): frees the host state.
 void destroy_link_object(void* body);
 
 }  // namespace xkrnl::detail
