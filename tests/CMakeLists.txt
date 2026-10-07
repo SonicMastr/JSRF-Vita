@@ -6,7 +6,20 @@ set(JSRF_GAME_TESTS
   game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_angle_table.cpp
   game/test_math_geometry.cpp
   game/test_kernel.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
-  game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp)
+  game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp game/test_crt_atol.cpp
+  game/test_progress_flags.cpp game/test_progress_spots.cpp game/test_progress_values.cpp
+  game/test_progress_records.cpp game/test_progress_save.cpp game/test_progress_lifecycle.cpp
+  game/test_media_talk.cpp game/test_media_types.cpp game/test_media_zones.cpp
+  game/test_graffiti_registry.cpp game/test_graffiti_counts.cpp game/test_graffiti_spot.cpp
+  game/test_graffiti_queries.cpp game/test_graffiti_placement.cpp game/test_graffiti_lifecycle.cpp
+  game/test_graffiti_tasks.cpp game/test_media_talk_loaded.cpp
+  game/test_text_codes.cpp game/test_text_layout.cpp game/test_text_measure.cpp game/test_text_light.cpp
+  game/test_text_checkpoints.cpp game/test_common_dword_setters.cpp
+  game/test_task_find.cpp game/test_text_in_game.cpp
+  game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp
+  game/test_random_generator.cpp game/test_motion_frame.cpp game/test_digits_write.cpp game/test_draw_object.cpp
+  game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
+  game/test_text_light_task.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
@@ -103,12 +116,18 @@ if(JSRF_BUILD_HOST)
   # The hybrid layer (spec M7, M9-D3): the replacement table, the A/B entries and game::orig, x86 only.
   target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_ab.cpp
     game_hybrid/test_bindings.cpp game_hybrid/test_footprints.cpp game_hybrid/test_x87_exact.cpp
-    game_hybrid/test_kernel_services.cpp)
+    game_hybrid/test_kernel_services.cpp game_hybrid/test_graffiti_footprints.cpp
+    game_hybrid/test_graffiti_placement_footprints.cpp
+    game_hybrid/test_footprints_text.cpp game_hybrid/test_footprints_support.cpp
+    game_hybrid/test_footprints_text_tasks.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
+  # The footprint templates (spec M12-D6) live in the hybrid's private footprints.h.
+  target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/hybrid/src)
   # RtlRaiseException is x86-only (it jumps into ntdll), and this file includes <windows.h>.
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)
   target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp host/test_game_replacements.cpp
+    host/test_register_keeper.cpp
     host/test_ab_harness.cpp
     host/test_stall_watchdog.cpp)
   target_sources(jsrf_tests PRIVATE host/test_csv.cpp host/test_symbol_db.cpp)

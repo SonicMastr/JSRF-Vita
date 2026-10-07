@@ -9,6 +9,7 @@
 
 #include "../xkrnl/kernel_fixture.h"
 #include "game/hybrid/ab.h"
+#include "game/hybrid/bindings.h"
 
 namespace {
 
@@ -51,6 +52,15 @@ struct Adder {
     int __thiscall wrong_add(int n, const int& extra) { return base + n + extra + 1; }
 };
 
+// A thiscall original and a portable function bound to it (spec M12-D4), off by one so both results show.
+struct Counter {
+    int base;
+    int __thiscall original_scale(int n) { return base * n; }
+};
+int portable_scale(Counter* self, int n) {
+    return self->base * n + 1;
+}
+
 // A float first: MSVC passes it on the stack and the int after it in ECX.
 int __fastcall original_mix(float f, int i, int j) {
     return int(f * 10) + i * 100 + j * 1000;
@@ -83,4 +93,18 @@ TEST_CASE("A/B entries: a fastcall float takes no register, so the original gets
     CHECK(g_recorded.compares == 1);
     CHECK(g_recorded.original.eax == 3215u);
     CHECK(g_recorded.replacement.eax == 3216u);
+}
+
+TEST_CASE("A/B entries: a thiscall row through its binding (spec M12-D4) gives the original this in ECX and the rest on "
+          "the stack") {
+    KernelFixture f;
+    Services services(game::detail::member_address(&Counter::original_scale));
+    Counter counter{7};
+    // The game calls the row's A/B entry as the method it replaces: thiscall, `this` in ECX, EDX whatever it holds.
+    const auto entry = reinterpret_cast<int(__thiscall*)(Counter*, int)>(
+        &game::detail::Ab<&game::detail::Thiscall<&portable_scale>::entry>::entry);
+    CHECK(entry(&counter, 3) == 22);
+    CHECK(g_recorded.compares == 1);
+    CHECK(g_recorded.original.eax == 21u);
+    CHECK(g_recorded.replacement.eax == 22u);
 }

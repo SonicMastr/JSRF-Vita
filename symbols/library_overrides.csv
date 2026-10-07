@@ -1,4 +1,6 @@
 address,library,reason
+0x0004A900,CRT,the free jump thunk: JMP 0x0017C965 (_free); its twin 0x0004A8F0 is _malloc (M12 survey §1.1)
+0x00145571,XAPILIB,QueryPerformanceFrequency: stores 733333333 (0x2BB5C755) and returns TRUE (M12 survey §2.6)
 0x001463C6,XAPILIB,GetFileSize (high; CRT survey 2026-10-06)
 0x00146AA5,XAPILIB,HMAC-SHA1 outer pass (XAPI signature helper) (high; CRT survey 2026-10-06)
 0x00146BCD,XAPILIB,XCalculateSignatureUpdate (medium; CRT survey 2026-10-06)

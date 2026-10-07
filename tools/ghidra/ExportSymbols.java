@@ -11,6 +11,8 @@
 //   header_refs.csv     references into the XBE header page from code that is not replaced
 //   xdk.csv             the XDK/CRT functions, with the redirect decision and patch prologue bytes
 //   xdk_coverage.md     a human-readable audit of what is named, unnamed or suspicious
+//   calls.csv           every call, tail jump, computed call, code pointer in data and code address in an operand
+//   discovered_functions.csv  functions Ghidra never defined, found from those references (spec M12-D2)
 // The host (host/symbols/symbol_db.cpp) and tools/validate_symbols.py consume these files.
 // Everything is written in ascending address order so a re-run is byte-identical (spec §12.1 acceptance).
 // @category JSRF
@@ -18,11 +20,15 @@ import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressIterator;
 import ghidra.program.model.address.AddressSet;
+import ghidra.program.model.lang.OperandType;
+import ghidra.program.model.lang.Register;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryBlock;
+import ghidra.program.model.scalar.Scalar;
 import ghidra.program.model.symbol.ExternalReference;
+import ghidra.program.model.symbol.FlowType;
 import ghidra.program.model.symbol.Reference;
 import ghidra.program.model.symbol.ReferenceManager;
 import ghidra.program.model.symbol.Symbol;
@@ -70,6 +76,7 @@ public class ExportSymbols extends GhidraScript {
         exportHeaderRefs();
         Set<Long> redirected = exportXdk();
         exportCoverage(redirected);
+        exportCallGraph();
         println("JSRF symbols exported to " + outDir);
     }
 
@@ -616,5 +623,325 @@ public class ExportSymbols extends GhidraScript {
         md.append("\n## ").append(title).append(" (").append(items.size()).append(")\n\n").append(note).append("\n\n");
         if (items.isEmpty()) md.append("_none_\n");
         for (String s : items) md.append("- ").append(s).append("\n");
+    }
+
+    // ---- calls.csv and discovered_functions.csv (spec M12-D1, D2) ----------
+
+    /**
+     * One reference from code or data to code, before its caller and detail columns are known. Kinds:
+     * call, jump (a direct unconditional jump; written as "tail" only when it leaves its function), vcall,
+     * indirect, import, data, imm.
+     */
+    record Site(long site, String kind, long target, String detail) {}
+
+    /** A function Ghidra never defined: [entry, end), with the reference that found it. */
+    record Discovered(long entry, long end, String evidence) {}
+
+    // A body walk stops after this many bytes: no game function is near it (the largest is 0x1720 bytes).
+    static final long MAX_DISCOVERED_BYTES = 0x10000;
+    // The XBE's code and data sections. Ghidra's XBE loader marks .rdata, .data and DOLBY executable too, so block
+    // permissions cannot tell code from data; the section names can (spec §4). DOLBY holds the audio DSP's own code,
+    // not x86, and the header page holds no pointers to code.
+    static final Set<String> CODE_SECTIONS = Set.of(".text", "D3D", "DSOUND", "MMATRIX", "XGRPH", "XPP");
+    static final Set<String> DATA_SECTIONS = Set.of(".rdata", ".data");
+
+    boolean inCodeSection(long v) {
+        if (v <= 0 || v > 0xFFFFFFFFL) return false;
+        MemoryBlock b = currentProgram.getMemory().getBlock(toAddr(v));
+        return b != null && CODE_SECTIONS.contains(b.getName());
+    }
+
+    boolean inDataSection(long v) {
+        if (v <= 0 || v > 0xFFFFFFFFL) return false;
+        MemoryBlock b = currentProgram.getMemory().getBlock(toAddr(v));
+        return b != null && DATA_SECTIONS.contains(b.getName());
+    }
+
+    /** True when v is the address of an instruction in a code section. */
+    boolean isInstructionStart(long v) {
+        return inCodeSection(v) && getInstructionAt(toAddr(v)) != null;
+    }
+
+    /**
+     * The site of a computed call or jump: "import" through the kernel thunk table (target the slot, detail the
+     * ordinal), "vcall" through [reg + disp] (detail the displacement: the virtual-call registry's slot offset), and
+     * "indirect" for anything else (a register, or a pointer in a global).
+     */
+    Site computedSite(Instruction ins, long thunkLo, long thunkHi) throws Exception {
+        long site = ins.getAddress().getOffset();
+        int type = ins.getOperandType(0);
+        boolean memory = !OperandType.isRegister(type) || OperandType.isDynamic(type);
+        Register base = null;
+        long disp = 0;
+        for (Object o : ins.getOpObjects(0)) {
+            if (o instanceof Register r) base = r;
+            else if (o instanceof Scalar s) disp = s.getUnsignedValue();
+            else if (o instanceof Address a) disp = a.getOffset();
+        }
+        if (memory && base == null && disp >= thunkLo && disp < thunkHi) {
+            long ordinal = currentProgram.getMemory().getInt(toAddr(disp)) & 0x7FFFFFFFL;
+            return new Site(site, "import", disp, Long.toString(ordinal));
+        }
+        if (memory && base != null && OperandType.isDynamic(type)) return new Site(site, "vcall", 0, "0x" + Long.toHexString(disp).toUpperCase());
+        return new Site(site, "indirect", 0, "");
+    }
+
+    /**
+     * Every reference to code (spec M12-D1). Instructions come from the code sections in address order, data from
+     * the data sections read as aligned dwords, so the result does not depend on how Ghidra typed the data. A run of code pointers in data is a "vtable" when code stores the run's first address at [reg]
+     * (MOV dword ptr [reg], imm32: a constructor), a "table" otherwise.
+     */
+    List<Site> collectSites(long thunkLo, long thunkHi) throws Exception {
+        List<Site> sites = new ArrayList<>();
+        Set<Long> vtableStarts = new HashSet<>();
+        Memory mem = currentProgram.getMemory();
+        for (MemoryBlock b : mem.getBlocks()) {
+            if (!CODE_SECTIONS.contains(b.getName())) continue;
+            for (Instruction ins : currentProgram.getListing().getInstructions(new AddressSet(b.getStart(), b.getEnd()), true)) {
+                long site = ins.getAddress().getOffset();
+                FlowType ft = ins.getFlowType();
+                Address[] flows = ins.getFlows();
+                Set<Long> flowTargets = new HashSet<>();
+                for (Address t : flows) flowTargets.add(t.getOffset());
+                if (ft.isCall()) {
+                    if (ft.isComputed()) sites.add(computedSite(ins, thunkLo, thunkHi));
+                    else for (Address t : flows) sites.add(new Site(site, "call", t.getOffset(), ""));
+                } else if (ft.isJump() && ft.isUnConditional()) {
+                    if (!ft.isComputed()) {
+                        for (Address t : flows) sites.add(new Site(site, "jump", t.getOffset(), ""));
+                    } else if (flows.length == 0) {
+                        // A computed jump with no recovered table: a jump through a register or a pointer, or an
+                        // import reached by JMP. A recovered switch (flows to its cases) stays inside its function.
+                        sites.add(computedSite(ins, thunkLo, thunkHi));
+                    }
+                }
+                for (int i = 0; i < ins.getNumOperands(); i++) {
+                    for (Object o : ins.getOpObjects(i)) {
+                        if (!(o instanceof Scalar s)) continue;
+                        long v = s.getUnsignedValue();
+                        if (!flowTargets.contains(v) && isInstructionStart(v)) sites.add(new Site(site, "imm", v, ""));
+                    }
+                }
+                // MOV dword ptr [reg], imm32 with the immediate in a data block: a constructor storing its vtable.
+                if (ins.getMnemonicString().equals("MOV") && ins.getNumOperands() == 2
+                        && OperandType.isDynamic(ins.getOperandType(0))) {
+                    Object[] dst = ins.getOpObjects(0), src = ins.getOpObjects(1);
+                    if (dst.length == 1 && dst[0] instanceof Register && src.length == 1 && src[0] instanceof Scalar s) {
+                        long v = s.getUnsignedValue();
+                        if (inDataSection(v)) vtableStarts.add(v);
+                    }
+                }
+            }
+        }
+        for (MemoryBlock b : mem.getBlocks()) {
+            if (!DATA_SECTIONS.contains(b.getName()) || !b.isInitialized()) continue;
+            long start = (b.getStart().getOffset() + 3) & ~3L;
+            long end = b.getEnd().getOffset() + 1;   // exclusive
+            if (end - start < 4) continue;
+            byte[] bytes = new byte[(int) (end - start)];
+            mem.getBytes(toAddr(start), bytes);
+            boolean inRun = false, runIsVtable = false;
+            for (int i = 0; i + 4 <= bytes.length; i += 4) {
+                long v = le32(bytes, i);
+                if (!isInstructionStart(v)) {
+                    inRun = false;
+                    continue;
+                }
+                if (!inRun) runIsVtable = vtableStarts.contains(start + i);
+                inRun = true;
+                sites.add(new Site(start + i, "data", v, runIsVtable ? "vtable" : "table"));
+            }
+        }
+        return sites;
+    }
+
+    /**
+     * True when `entry` begins a function by its surroundings: the code before it ends with an instruction that
+     * does not fall through (RET, JMP), possibly followed by alignment padding: 90 or CC bytes, NOP or INT3
+     * instructions, MSVC's filler LEAs (LEA reg,[reg+0]), MOV EDI,EDI, or MSVC's padding jump to `entry`; or it
+     * follows data Ghidra defined there, a switch table.
+     */
+    boolean atBoundary(long entry) throws Exception {
+        Memory mem = currentProgram.getMemory();
+        MemoryBlock block = mem.getBlock(toAddr(entry));
+        long a = entry;
+        for (int guard = 0; guard < 32; guard++) {
+            if (a <= block.getStart().getOffset()) return true;
+            Instruction prev = getInstructionContaining(toAddr(a - 1));
+            if (prev == null) {
+                // A switch table: MSVC puts a function's jump tables after its last instruction, so code that follows
+                // a table Ghidra defined starts a function (0x00038B10 follows 0x00038890's table and its padding).
+                if (getDataContaining(toAddr(a - 1)) != null) return true;
+                int x = mem.getByte(toAddr(a - 1)) & 0xFF;
+                if (x == 0x90 || x == 0xCC) {
+                    a--;
+                    continue;
+                }
+                return false;
+            }
+            if (prev.getAddress().getOffset() + prev.getLength() != a) return false;
+            if (isPadding(prev, entry)) {
+                a = prev.getAddress().getOffset();
+                continue;
+            }
+            return !prev.getFlowType().hasFallthrough();
+        }
+        return false;
+    }
+
+    static boolean isPadding(Instruction ins, long entry) {
+        String m = ins.getMnemonicString();
+        if (m.equals("NOP") || m.equals("INT3")) return true;
+        if (m.equals("MOV") && ins.toString().equals("MOV EDI,EDI")) return true;
+        if (m.equals("LEA")) {
+            // LEA r,[r] or LEA r,[r + 0]: the same register on both sides and no displacement.
+            Object[] dst = ins.getOpObjects(0), src = ins.getOpObjects(1);
+            if (dst.length != 1 || !(dst[0] instanceof Register r)) return false;
+            boolean sameBase = false;
+            for (Object o : src) {
+                if (o instanceof Register s && s.equals(r)) sameBase = true;
+                else if (o instanceof Scalar s && s.getValue() != 0) return false;
+                else if (o instanceof Register) return false;
+            }
+            return sameBase;
+        }
+        if (m.equals("JMP")) {
+            Address[] flows = ins.getFlows();
+            return flows.length == 1 && flows[0].getOffset() == entry;
+        }
+        return false;
+    }
+
+    /**
+     * The body of a discovered function: the instructions reached from `entry` through fall-through, branches,
+     * jumps and recovered switch cases (calls are not followed), stopping at code a Ghidra function owns and at the
+     * entries in `stops`. Returns the reached instruction addresses; their extent is the function's.
+     */
+    Set<Long> bodyOf(long entry, Set<Long> stops) {
+        Set<Long> reached = new HashSet<>();
+        java.util.ArrayDeque<Long> work = new java.util.ArrayDeque<>();
+        work.push(entry);
+        while (!work.isEmpty()) {
+            long a = work.pop();
+            if (reached.contains(a) || a < entry || a >= entry + MAX_DISCOVERED_BYTES) continue;
+            if (a != entry && stops.contains(a)) continue;
+            Address addr = toAddr(a);
+            if (getFunctionContaining(addr) != null) continue;
+            Instruction ins = getInstructionAt(addr);
+            if (ins == null) continue;
+            reached.add(a);
+            Address next = ins.getFallThrough();
+            if (next != null) work.push(next.getOffset());
+            if (!ins.getFlowType().isCall()) for (Address t : ins.getFlows()) work.push(t.getOffset());
+        }
+        return reached;
+    }
+
+    /**
+     * Functions Ghidra never defined (spec M12-D2). A candidate is the target of a call, or a 16-byte-aligned
+     * target of a data or imm reference (MSVC aligns function entries to 16; case labels and other inner code rarely
+     * are), that no Ghidra function covers and that sits at a boundary. Candidates are taken in address order; one
+     * reached by an earlier candidate's body is inner code, and is dropped unless a call targets it. A body never
+     * runs into the next function's entry.
+     */
+    List<Discovered> discover(List<Site> sites) throws Exception {
+        TreeMap<Long, String> evidence = new TreeMap<>();   // candidate -> "kind@site" of its first reference
+        Set<Long> callTargets = new HashSet<>();
+        for (Site s : sites) {
+            boolean call = s.kind().equals("call");
+            boolean pointer = s.kind().equals("data") || s.kind().equals("imm");
+            if (!call && !(pointer && s.target() % 16 == 0)) continue;
+            long t = s.target();
+            if (!isInstructionStart(t) || getFunctionContaining(toAddr(t)) != null) continue;
+            if (call) callTargets.add(t);
+            String e = s.kind() + "@" + hex8(s.site());
+            String old = evidence.get(t);
+            if (old == null || Long.decode(old.substring(old.indexOf('@') + 1)) > s.site()) evidence.put(t, e);
+        }
+        // Entries that always stop a body walk: the call targets, and every Ghidra function (handled in bodyOf).
+        List<Discovered> found = new ArrayList<>();
+        Set<Long> inner = new HashSet<>();
+        for (Map.Entry<Long, String> c : evidence.entrySet()) {
+            long entry = c.getKey();
+            if (!atBoundary(entry)) continue;
+            if (inner.contains(entry) && !callTargets.contains(entry)) continue;
+            Set<Long> body = bodyOf(entry, callTargets);
+            long end = entry;
+            for (long a : body) end = Math.max(end, a + getInstructionAt(toAddr(a)).getLength());
+            inner.addAll(body);
+            found.add(new Discovered(entry, end, c.getValue()));
+        }
+        // No body runs into the next function: neither a later discovered entry nor a Ghidra function.
+        List<Discovered> clipped = new ArrayList<>();
+        for (int i = 0; i < found.size(); i++) {
+            Discovered d = found.get(i);
+            long end = d.end();
+            if (i + 1 < found.size()) end = Math.min(end, found.get(i + 1).entry());
+            Function next = getFunctionAfter(toAddr(d.entry()));
+            if (next != null) end = Math.min(end, next.getEntryPoint().getOffset());
+            clipped.add(new Discovered(d.entry(), end, d.evidence()));
+        }
+        return clipped;
+    }
+
+    void exportCallGraph() throws Exception {
+        long thunkLo = thunkTableAddress();
+        long thunkHi = thunkLo;
+        while ((currentProgram.getMemory().getInt(toAddr(thunkHi)) & 0xFFFFFFFFL) != 0) thunkHi += 4;
+        List<Site> sites = collectSites(thunkLo, thunkHi);
+        List<Discovered> discovered = discover(sites);
+
+        TreeMap<Long, Discovered> byEntry = new TreeMap<>();
+        for (Discovered d : discovered) byEntry.put(d.entry(), d);
+        List<String> rows = new ArrayList<>();
+        for (Discovered d : discovered) {
+            String section = sectionOf(toAddr(d.entry()));
+            String library = libraryOverrides.containsKey(d.entry()) ? libraryOverrides.get(d.entry())
+                                                                       : libraryOf("FUN_", section);
+            rows.add(String.join(",", hex8(d.entry()), Long.toString(d.end() - d.entry()), section,
+                    originOf(library), d.evidence()));
+        }
+        writeCsv("discovered_functions.csv", "address,size,section,origin,evidence", rows);
+
+        // The caller of a site is the Ghidra function or the discovered function that contains it. A direct jump is
+        // a tail call when it leaves that function; inside it, it is control flow and not listed.
+        List<String[]> out = new ArrayList<>();
+        for (Site s : sites) {
+            long[] caller = containing(s.site(), byEntry);
+            String kind = s.kind();
+            String detail = s.detail();
+            if (kind.equals("jump")) {
+                if (caller == null) {
+                    if (!isEntry(s.target(), byEntry)) continue;   // a jump in code no function owns
+                } else if (s.target() >= caller[0] && s.target() < caller[1]) {
+                    continue;
+                }
+                kind = "tail";
+            }
+            if (kind.equals("call") || kind.equals("tail")) detail = isEntry(s.target(), byEntry) ? "entry" : "inside";
+            boolean dataSite = kind.equals("data");
+            out.add(new String[] { hex8(s.site()), dataSite || caller == null ? "" : hex8(caller[0]), kind,
+                    kind.equals("vcall") || kind.equals("indirect") ? "" : hex8(s.target()), detail });
+        }
+        out.sort(Comparator.<String[], String>comparing(r -> r[0]).thenComparing(r -> r[2]).thenComparing(r -> r[3]));
+        List<String> lines = new ArrayList<>();
+        for (String[] r : out) lines.add(String.join(",", r[0], r[1], r[3], r[2], r[4]));
+        writeCsv("calls.csv", "site,caller,target,kind,detail", lines);
+    }
+
+    /** True when a Ghidra function or a discovered function starts at v. */
+    boolean isEntry(long v, TreeMap<Long, Discovered> byEntry) {
+        return byEntry.containsKey(v) || getFunctionAt(toAddr(v)) != null;
+    }
+
+    /** {entry, end} of the Ghidra or discovered function containing v, or null. */
+    long[] containing(long v, TreeMap<Long, Discovered> byEntry) {
+        if (!inCodeSection(v)) return null;
+        Address a = toAddr(v);
+        Function f = getFunctionContaining(a);
+        if (f != null) return new long[] { f.getEntryPoint().getOffset(), f.getBody().getMaxAddress().getOffset() + 1 };
+        Map.Entry<Long, Discovered> d = byEntry.floorEntry(v);
+        if (d != null && v < d.getValue().end()) return new long[] { d.getKey(), d.getValue().end() };
+        return null;
     }
 }

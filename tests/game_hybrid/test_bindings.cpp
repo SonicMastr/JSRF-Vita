@@ -23,6 +23,34 @@ void store_byte(uint8_t* out, uint8_t value) {
     *out = value;
 }
 
+// A method as the core writes it (spec M12-D4): the object first, as a plain parameter.
+struct Counter {
+    int total;
+};
+int add_twice(Counter* self, int a, int b) {
+    self->total += a + b;
+    return self->total * 2;
+}
+
+// Calls `function` the way the game calls a __thiscall method: `self` in ECX, the arguments pushed right to left, a
+// junk value left in EDX, and the callee popping its arguments. `balanced` says whether ESP came back where it was.
+int call_as_thiscall(const void* function, Counter* self, int a, int b, bool* balanced) {
+    int result = 0;
+    uint32_t esp_before = 0, esp_after = 0;
+    __asm {
+        mov esp_before, esp
+        push b
+        push a
+        mov ecx, self
+        mov edx, 0xDEADBEEF
+        call function
+        mov result, eax
+        mov esp_after, esp
+    }
+    *balanced = esp_before == esp_after;
+    return result;
+}
+
 }  // namespace
 
 TEST_CASE("bindings: a portable function bound as fastcall takes ECX and EDX, and keeps its name") {
@@ -59,4 +87,21 @@ TEST_CASE("bindings: a portable function bound as stdcall, with a float result i
     CHECK(r.arg_dwords == 1);
     CHECK_FALSE(r.takes_pointers);
     CHECK(reinterpret_cast<Entry>(const_cast<void*>(r.function))(3.0f) == 1.5f);
+}
+
+TEST_CASE("bindings: a portable method bound as thiscall takes `this` in ECX, ignores EDX and pops its arguments") {
+    using Entry = decltype(&game::detail::Thiscall<&add_twice>::entry);
+    static_assert(std::is_same_v<Entry, int(__fastcall*)(Counter*, uint32_t, int, int)>);
+    const game::Replacement r = JSRF_REPLACE_THISCALL(0x000123A0, add_twice, "8B4424048B");
+    CHECK(std::string(r.name) == "add_twice");
+    CHECK(r.convention == game::Convention::Fastcall);   // the entry's own convention: thiscall's layout
+    CHECK(r.arg_dwords == 4);                             // ECX, EDX and two stack dwords
+    CHECK(r.takes_pointers);
+    CHECK(r.ab_entry ==
+          reinterpret_cast<const void*>(&game::detail::Ab<&game::detail::Thiscall<&add_twice>::entry>::entry));
+    Counter counter{10};
+    bool balanced = false;
+    CHECK(call_as_thiscall(r.function, &counter, 3, 4, &balanced) == 34);
+    CHECK(counter.total == 17);
+    CHECK(balanced);
 }

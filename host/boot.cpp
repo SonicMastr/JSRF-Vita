@@ -431,7 +431,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         entries = patched;
     }
     const auto route_game = [&](uint32_t target) { return switch_stacks ? guest_entry_stub(target) : target; };
-    if (!patch::apply_game_replacements(patched, entries, mem, route_game, err, &rt.patch_log()))
+    if (!patch::apply_game_replacements(patched, entries, mem, route_game, rt.arena(), err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
     std::string replaced_names;
     for (const game::Replacement* r : replaced) replaced_names += std::string(replaced_names.empty() ? "" : ", ") + r->name;

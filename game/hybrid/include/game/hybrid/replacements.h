@@ -7,6 +7,7 @@
 // MSVC x86 spells the conventions in the function type (__cdecl, __stdcall, __thiscall, __fastcall), which is what the
 // templates below read. The hybrid layer is built for x86 only (game/hybrid/CMakeLists.txt); the portable functions
 // it binds have no convention keyword (game/hybrid/bindings.h, spec M9-D3).
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -58,6 +59,7 @@ struct Replacement {
     Returns returns = Returns::Nothing;
     uint32_t result_bytes = 0;     // sizeof the result (0 for void): A/B compares only these bytes of EAX/EDX
     uint32_t arg_dwords = 0;       // argument dwords, counting this (thiscall) and ECX/EDX (fastcall)
+    uint32_t stack_dwords = 0;     // the argument dwords on the stack: what the register-keeping entry copies (M12-D13)
     bool takes_pointers = false;   // a pointer or reference parameter, or `this`: writes A/B would not compare (M7-D5)
     bool planted = false;          // a deliberately wrong replacement for the harness's own test; never on by default
     FootprintFunction footprint = nullptr;   // what a call writes outside the game globals (M9-D7); null: nothing known
@@ -81,6 +83,15 @@ inline Replacement lockstep_only(Replacement row, const char* reason) {
 
 // Every replacement, real and planted, in table order (game/hybrid/src/replacements.cpp).
 const std::vector<Replacement>& replacements();
+
+// One area's rows within replacements() (spec M12-D9): its name, the index of its first row and its number of rows.
+struct ReplacementArea {
+    const char* name;
+    size_t first;
+    size_t count;
+};
+// The areas, in table order (game/hybrid/src/rows/).
+const std::vector<ReplacementArea>& replacement_areas();
 // The row named `name`, or nullptr.
 const Replacement* find_replacement(const char* name);
 
@@ -120,6 +131,7 @@ struct Signature<R(__cdecl*)(A...)> {
     static constexpr Returns returns = returns_of<R>();
     static constexpr uint32_t result = result_bytes<R>();
     static constexpr uint32_t arg_dwords = (0 + ... + dwords<A>());
+    static constexpr uint32_t stack_dwords = arg_dwords;
     static constexpr bool takes_pointers = (false || ... || is_pointer_like<A>());
 };
 template <typename R, typename... A>
@@ -128,6 +140,7 @@ struct Signature<R(__stdcall*)(A...)> {
     static constexpr Returns returns = returns_of<R>();
     static constexpr uint32_t result = result_bytes<R>();
     static constexpr uint32_t arg_dwords = (0 + ... + dwords<A>());
+    static constexpr uint32_t stack_dwords = arg_dwords;
     static constexpr bool takes_pointers = (false || ... || is_pointer_like<A>());
 };
 template <typename R, typename... A>
@@ -136,6 +149,7 @@ struct Signature<R(__fastcall*)(A...)> {
     static constexpr Returns returns = returns_of<R>();
     static constexpr uint32_t result = result_bytes<R>();
     static constexpr uint32_t arg_dwords = (0 + ... + dwords<A>());
+    static constexpr uint32_t stack_dwords = fastcall_stack_dwords<A...>();
     static constexpr bool takes_pointers = (false || ... || is_pointer_like<A>());
 };
 template <typename R, typename C, typename... A>
@@ -144,6 +158,7 @@ struct Signature<R (__thiscall C::*)(A...)> {
     static constexpr Returns returns = returns_of<R>();
     static constexpr uint32_t result = result_bytes<R>();
     static constexpr uint32_t arg_dwords = 1 + (0 + ... + dwords<A>());   // this, in ECX
+    static constexpr uint32_t stack_dwords = (0 + ... + dwords<A>());
     static constexpr bool takes_pointers = true;                          // this
 };
 
@@ -165,6 +180,7 @@ Replacement make(uint32_t address, const char* name, const char* bytes, const vo
     r.returns = Signature<F>::returns;
     r.result_bytes = Signature<F>::result;
     r.arg_dwords = Signature<F>::arg_dwords;
+    r.stack_dwords = Signature<F>::stack_dwords;
     r.takes_pointers = Signature<F>::takes_pointers;
     r.planted = planted;
     return r;
@@ -189,6 +205,9 @@ Replacement make(uint32_t address, const char* name, const char* bytes, const vo
     JSRF_REPLACE_BOUND(address, function, ::game::detail::Fastcall<&function>::entry, bytes)
 #define JSRF_REPLACE_STDCALL(address, function, bytes)                                        \
     JSRF_REPLACE_BOUND(address, function, ::game::detail::Stdcall<&function>::entry, bytes)
+// A portable `R function(Self self, A... a)` standing in for a __thiscall original (spec M12-D4).
+#define JSRF_REPLACE_THISCALL(address, function, bytes)                                       \
+    JSRF_REPLACE_BOUND(address, function, ::game::detail::Thiscall<&function>::entry, bytes)
 #define JSRF_REPLACE_BOUND(address, function, binding, bytes)                                 \
     ::game::detail::make<decltype(&binding)>(                                                 \
         address, #function, bytes, reinterpret_cast<const void*>(&binding),                   \

@@ -691,7 +691,7 @@ address,size,name,section,origin
 0x0004A820,122,FUN_0004a820,.text,game
 0x0004A8A0,76,FUN_0004a8a0,.text,game
 0x0004A8F0,5,_malloc,.text,crt
-0x0004A900,5,thunk_FUN_0017c965,.text,game
+0x0004A900,5,thunk_FUN_0017c965,.text,crt
 0x0004A910,656,FUN_0004a910,.text,game
 0x0004ABA0,39,caseD_0,.text,game
 0x0004ABD0,39,caseD_3,.text,game
@@ -3816,7 +3816,7 @@ address,size,name,section,origin
 0x00145210,815,FUN_00145210,.text,game
 0x00145540,19,FUN_00145540,.text,game
 0x00145560,17,QueryPerformanceCounter,.text,xdk
-0x00145571,20,FUN_00145571,.text,game
+0x00145571,20,FUN_00145571,.text,xdk
 0x00145585,30,xapi__FUN_00145585,.text,xdk
 0x001455A3,395,xapi__FUN_001455A3,.text,xdk
 0x0014572E,738,xapi__FUN_0014572E,.text,xdk

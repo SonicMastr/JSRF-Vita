@@ -30,7 +30,7 @@ target_sources(jsrf_host_core PRIVATE runtime/host_runtime.cpp)
 target_sources(jsrf_host_core PRIVATE boot.cpp guest_arena.cpp)
 target_sources(jsrf_host_core PRIVATE loader/xbe_header.cpp)
 target_sources(jsrf_host_core PRIVATE patch/registry.cpp patch/policy.cpp patch/game_replacements.cpp
-  patch/ab_harness.cpp)
+  patch/ab_harness.cpp patch/register_keeper.cpp)
 target_sources(jsrf_host_core PRIVATE runtime/guest_exit.cpp)
 target_sources(jsrf_host_core PRIVATE render_loop.cpp frame_stats.cpp)
 target_sources(jsrf_host_core PRIVATE lockstep/cri_glue.cpp lockstep/game_patches.cpp lockstep/watchdog.cpp)

@@ -4,6 +4,7 @@
 #include <sstream>
 
 #include "patch/exec_arena.h"
+#include "patch/register_keeper.h"
 #include "patch/x86.h"
 #include "symbols/csv.h"
 
@@ -95,7 +96,7 @@ std::optional<std::vector<const game::Replacement*>> choose_replacements(
 
 bool apply_game_replacements(const std::vector<const game::Replacement*>& chosen,
                              const std::vector<const game::Replacement*>& ab, loader::VaSpan mem,
-                             const std::function<uint32_t(uint32_t)>& route, std::string& err,
+                             const std::function<uint32_t(uint32_t)>& route, ExecArena& stubs, std::string& err,
                              std::vector<PatchRecord>* log) {
     for (const game::Replacement* r : chosen) {
         const std::vector<uint8_t> expected = parse_hex(r->bytes);
@@ -116,7 +117,9 @@ bool apply_game_replacements(const std::vector<const game::Replacement*>& chosen
         bool compared = false;
         for (const game::Replacement* a : ab) compared = compared || a == r;
         const uint32_t target = route(uint32_t(uintptr_t(compared ? r->ab_entry : r->function)));
-        const auto jmp = encode_rel32(kOpJmpRel32, uintptr_t(p), uintptr_t(target));
+        uint8_t* stub = stubs.alloc(kRegisterKeepingStubBytes);
+        flush_icache(stub, write_register_keeping_stub(stub, target, kept_call_of(*r)));
+        const auto jmp = encode_rel32(kOpJmpRel32, uintptr_t(p), uintptr_t(stub));
         if (log) log->push_back({r->address, std::vector<uint8_t>(p, p + jmp.size())});
         write_with_nops(p, jmp, jmp.size());
         flush_icache(p, jmp.size());

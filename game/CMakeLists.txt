@@ -7,7 +7,20 @@ add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/matrix/stack.
   src/math/geometry.cpp
   src/xapi/heap_blocks.cpp src/xapi/heap_ranges.cpp src/xapi/heap_api.cpp
   src/xapi/heap_segments.cpp src/xapi/heap_core.cpp
-  src/xapi/heap_realloc.cpp src/xapi/virtual_memory.cpp src/crt/malloc.cpp)
+  src/xapi/heap_realloc.cpp src/xapi/virtual_memory.cpp src/crt/malloc.cpp src/crt/atol.cpp
+  src/progress/detail.cpp src/progress/flags.cpp src/progress/spots.cpp src/progress/values.cpp
+  src/progress/records.cpp src/progress/save.cpp src/progress/lifecycle.cpp src/common/read_dword_at_0c.cpp
+  src/media/talk_event.cpp src/media/title.cpp src/media/logo.cpp src/media/mark.cpp src/media/relocate.cpp
+  src/media/volume.cpp src/media/zones.cpp src/common/read_dword_at_0.cpp src/common/list_at_0c.cpp
+  src/graffiti/registry.cpp src/graffiti/counts.cpp src/graffiti/definition.cpp src/graffiti/spot_task.cpp
+  src/graffiti/marks.cpp src/graffiti/queries.cpp src/graffiti/placement.cpp src/graffiti/spots.cpp
+  src/graffiti/spot_group.cpp src/graffiti/spot_task_lifecycle.cpp src/media/talk_loaded.cpp
+  src/text/printer_codes.cpp src/text/printer_colour.cpp src/text/printer_layout.cpp src/text/printer_measure.cpp
+  src/text/checkpoints.cpp src/text/light.cpp src/common/dword_setters.cpp
+  src/text/checkpoints_task.cpp src/text/light_task.cpp src/text/printer_text.cpp src/text/phased_draw_object.cpp
+  src/progress/status.cpp
+  src/task/task.cpp src/task/kill.cpp src/task/manager.cpp src/task/chain.cpp
+  src/collision/world.cpp src/random/random.cpp src/motion/frame.cpp src/digits/digits.cpp src/draw/draw_object.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
 target_link_libraries(game PUBLIC xmem)

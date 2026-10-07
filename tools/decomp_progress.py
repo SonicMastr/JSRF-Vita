@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 """How much of the game's own code is decompiled (spec M9 criterion 6): the replaced functions and their bytes, against
-the game functions of symbols/functions.csv (origin `game`), in total and per XBE section. Rows that replace a library
-function the game calls (origin `xdk` or `crt`, such as M11's heap) count on a line of their own (spec M11-D5).
+the game functions (origin `game`) of symbols/functions.csv and symbols/discovered_functions.csv (the functions Ghidra
+never defined, spec M12-D2), in total and per XBE section. Rows that replace a library function the game calls
+(origin `xdk` or `crt`, such as M11's heap) count on a line of their own (spec M11-D5).
 
-usage: decomp_progress.py [--functions <functions.csv>] [--table <replacements.cpp>]
+usage: decomp_progress.py [--functions <functions.csv>] [--discovered <discovered_functions.csv>] [--table <file or dir>]
 
-The replaced functions are the addresses of the rows of game::replacements() (game/hybrid/src/replacements.cpp):
-every JSRF_REPLACE, JSRF_REPLACE_FASTCALL, JSRF_REPLACE_STDCALL and JSRF_REPLACE_METHOD row, but not
-JSRF_REPLACE_PLANTED (a deliberately wrong row for the harness's own test). A function counts once however many rows
-name it. Its size is functions.csv's `size` column, in bytes of code, so no disassembler is needed. Every native build
+The replaced functions are the addresses of the rows of game::replacements() (game/hybrid/src/rows/, spec M12-D9):
+every JSRF_REPLACE, JSRF_REPLACE_FASTCALL, JSRF_REPLACE_STDCALL, JSRF_REPLACE_THISCALL and JSRF_REPLACE_METHOD row,
+but not JSRF_REPLACE_PLANTED (a deliberately wrong row for the harness's own test). A function counts once however many rows
+name it. Its size is the symbol files' `size` column, in bytes of code, so no disassembler is needed. Every native build
 (x86-64, ARM, the Vita) needs both numbers at 100% (spec M9-D1).
 
-Prints, for example (after M11):
-    decomp: 104 of 4,628 game functions (2.25%), 9,472 of 1,008,568 bytes of game code (0.94%)
-      .text    63 of 4,587 functions, 5,062 of 1,004,158 bytes
+Prints, for example (after M12):
+    decomp: 281 of 6,334 game functions (4.44%), 29,823 of 1,371,963 bytes of game code (2.17%)
+      .text    240 of 6,293 functions, 25,413 of 1,367,553 bytes
       MMATRIX  41 of 41 functions, 4,410 of 4,410 bytes
-      library  32 xdk/crt functions replaced, 10,364 bytes
-Exits 1 when a row names an address that is not a function of functions.csv, and 2 on a usage error.
+      library  34 xdk/crt functions replaced, 10,500 bytes
+Exits 1 when a row names an address that is neither a function nor a discovered function, and 2 on a usage error.
 """
 import csv
 import re
@@ -26,10 +27,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_FUNCTIONS = REPO / "symbols" / "functions.csv"
-DEFAULT_TABLE = REPO / "game" / "hybrid" / "src" / "replacements.cpp"
+DEFAULT_DISCOVERED = REPO / "symbols" / "discovered_functions.csv"
+DEFAULT_TABLE = REPO / "game" / "hybrid" / "src"
 
 # A row's macro and its first argument, the original's address. JSRF_REPLACE_PLANTED is not matched.
-ROW = re.compile(r"\bJSRF_REPLACE(?:_FASTCALL|_STDCALL|_METHOD)?\(\s*(0x[0-9A-Fa-f]+)")
+ROW = re.compile(r"\bJSRF_REPLACE(?:_FASTCALL|_STDCALL|_THISCALL|_METHOD)?\(\s*(0x[0-9A-Fa-f]+)")
 
 
 def replaced_addresses(table_text):
@@ -48,11 +50,26 @@ def functions_by_address(functions_csv_text):
     return out
 
 
+def discovered_by_address(discovered_csv_text):
+    """{address: (section, size, origin)} for every function of discovered_functions.csv."""
+    out = {}
+    for row in csv.DictReader(discovered_csv_text.splitlines()):
+        out[int(row["address"], 16)] = (row["section"], int(row["size"]), row["origin"])
+    return out
+
+
+def table_text(table):
+    """The replacement table's source: one file, or every .cpp under a directory (the per-area tables, M12-D9)."""
+    if table.is_dir():
+        return "\n".join(p.read_text(encoding="utf-8") for p in sorted(table.rglob("*.cpp")))
+    return table.read_text(encoding="utf-8")
+
+
 def report(functions, addresses):
-    """The report's lines, or raises ValueError naming an address that is not a function of functions.csv."""
+    """The report's lines, or raises ValueError naming an address that is neither a function nor a discovered one."""
     unknown = [a for a in addresses if a not in functions]
     if unknown:
-        raise ValueError("not a function in functions.csv: " + ", ".join(f"0x{a:08X}" for a in unknown))
+        raise ValueError("not a known function: " + ", ".join(f"0x{a:08X}" for a in unknown))
     sections = OrderedDict()
     for section, size, origin in functions.values():
         if origin != "game":
@@ -83,21 +100,19 @@ def report(functions, addresses):
 
 def main(argv):
     args = list(argv)
-    functions_path, table_path = DEFAULT_FUNCTIONS, DEFAULT_TABLE
+    paths = {"--functions": DEFAULT_FUNCTIONS, "--discovered": DEFAULT_DISCOVERED, "--table": DEFAULT_TABLE}
     while args:
         flag = args.pop(0)
-        if flag in ("--functions", "--table") and args:
-            value = Path(args.pop(0))
-            if flag == "--functions":
-                functions_path = value
-            else:
-                table_path = value
+        if flag in paths and args:
+            paths[flag] = Path(args.pop(0))
         else:
             print(__doc__.strip().splitlines()[2], file=sys.stderr)
             return 2
+    functions = functions_by_address(paths["--functions"].read_text(encoding="utf-8"))
+    if paths["--discovered"].exists():
+        functions.update(discovered_by_address(paths["--discovered"].read_text(encoding="utf-8")))
     try:
-        lines = report(functions_by_address(functions_path.read_text(encoding="utf-8")),
-                       replaced_addresses(table_path.read_text(encoding="utf-8")))
+        lines = report(functions, replaced_addresses(table_text(paths["--table"])))
     except ValueError as e:
         print(f"decomp_progress: {e}", file=sys.stderr)
         return 1

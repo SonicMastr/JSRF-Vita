@@ -146,13 +146,19 @@ patch::AbConfig config_for(const std::vector<const game::Replacement*>& rows, co
     return config;
 }
 
+// The register-keeping stubs the patched sites jump to (spec M12-D13); they live as long as the tests.
+patch::ExecArena& stubs() {
+    static patch::ExecArena arena;
+    return arena;
+}
+
 // Patches `row` at `site` under A/B and starts the harness, recording what it would stop the run with.
 struct AbRun {
     std::vector<std::string> stops;
     AbRun(const game::Replacement& row, const Site& site, uint32_t every) {
         std::string err;
         const std::vector<const game::Replacement*> rows{&row};
-        REQUIRE_MESSAGE(patch::apply_game_replacements(rows, rows, site.span(), [](uint32_t t) { return t; }, err),
+        REQUIRE_MESSAGE(patch::apply_game_replacements(rows, rows, site.span(), [](uint32_t t) { return t; }, stubs(), err),
                         err);
         REQUIRE_MESSAGE(patch::start_ab(config_for(rows, site, every, stops), err), err);
     }
@@ -376,7 +382,7 @@ TEST_CASE("stack scrub: a row that is not replaced runs its original through its
     const std::vector<const game::Replacement*> rows{&row};
     std::string err;
     std::vector<std::string> stops;
-    REQUIRE_MESSAGE(patch::apply_game_replacements(rows, rows, site.span(), [](uint32_t t) { return t; }, err), err);
+    REQUIRE_MESSAGE(patch::apply_game_replacements(rows, rows, site.span(), [](uint32_t t) { return t; }, stubs(), err), err);
     const auto call = reinterpret_cast<uint32_t(__cdecl*)(uint32_t)>(site.code);
 
     std::memset(g_globals, 0, sizeof g_globals);
@@ -400,7 +406,7 @@ TEST_CASE("stack scrub: an original that lets other code run stops the run (spec
     const std::vector<const game::Replacement*> rows{&row};
     std::string err;
     std::vector<std::string> stops;
-    REQUIRE_MESSAGE(patch::apply_game_replacements(rows, rows, site.span(), [](uint32_t t) { return t; }, err), err);
+    REQUIRE_MESSAGE(patch::apply_game_replacements(rows, rows, site.span(), [](uint32_t t) { return t; }, stubs(), err), err);
     REQUIRE_MESSAGE(patch::start_ab(scrub_config(row, true, site, stops), err), err);
     reinterpret_cast<uint32_t(__cdecl*)(uint32_t)>(site.code)(3);
     REQUIRE(stops.size() == 1);

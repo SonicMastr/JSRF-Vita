@@ -1,0 +1,45 @@
+#pragma once
+// A/B footprints (spec M9-D7, M12-D6) of the task system's and the collision world's rows: the memory outside the game
+// globals that a call writes, worked out from its registers, its stack and the guest memory before the original runs
+// (the same reads the original makes, none of its writes). The shapes the templates in footprints.h cover use them.
+#include "game/hybrid/replacements.h"
+
+namespace game::footprints {
+
+// --- The task system (game/src/task/) ---
+
+// 0x00011000 (ECX: the task): the task, its next and previous siblings, its parent (it moves the parent's
+// first_child), and the manager (first_root, task_count).
+void task_destroyed(const FootprintCall& call, Footprint& out);
+// 0x00011B60 (ECX: the task; stack: first, parent): the task and the last sibling of `first`'s list.
+void sibling_appended(const FootprintCall& call, Footprint& out);
+// 0x00012020 (ECX: the task; stack: parent): the task, its new parent (the given one, or the root task in slot 0),
+// that parent's last child, the manager, and the dword its run list's last_link points at.
+void task_attached(const FootprintCall& call, Footprint& out);
+// 0x00012100 (ECX: the task; stack: parent, id, flags): as task_attached, the run list picked by the new flags.
+void task_constructed(const FootprintCall& call, Footprint& out);
+// 0x00011BE0 (stack: the task): nothing for a killed task; otherwise the task, the manager (its table slot and maybe a
+// run list's last_link), and the dword its run_link names and its run_next task when it is on a run list.
+void task_killed(const FootprintCall& call, Footprint& out);
+// 0x000127F0 (ECX: the manager; stack: the task): the manager, the task, and the dword the run list's last_link
+// points at.
+void task_scheduled(const FootprintCall& call, Footprint& out);
+// 0x00012840 (stack: the task): when it is on a run list, the dword its run_link names, and its run_next task or the
+// list's last_link.
+void task_unscheduled(const FootprintCall& call, Footprint& out);
+// 0x000607B0 (ECX: the parent; stack: the id): each chained child's chain_state, found as the original finds them.
+// A chain longer than Footprint::kMaxRegions overflows the footprint, which stops an A/B run (never a wrong compare).
+void chain_cleared(const FootprintCall& call, Footprint& out);
+
+// --- The collision world (game/src/collision/) ---
+
+// 0x000162A0 (ECX: the world; stack: the entry): the world, the entry, and the dword its first list's last_link
+// points at.
+void collision_entry_added(const FootprintCall& call, Footprint& out);
+
+// --- Digits (game/src/digits/) ---
+
+// 0x001087D0 (stack: value, count, digits, fill): the `count` dwords at `digits`.
+void digits_written(const FootprintCall& call, Footprint& out);
+
+}  // namespace game::footprints
