@@ -251,26 +251,55 @@ constexpr bool is_wide_result() {
         return sizeof(R) == 8;
 }
 
-template <auto F, CallConv C>
-struct PortableShape;
-template <typename R, typename... A, R (*F)(A...), CallConv C>
-struct PortableShape<F, C> {
-    static constexpr uint32_t stack_bytes = Layout<C, A...>::stack_size();
-    static constexpr bool result_in_eax = !std::is_void_v<R> && !std::is_floating_point_v<R>;
-    static constexpr bool result_in_edx = is_wide_result<R>();
-};
-
 }  // namespace adapter_detail
 
 // What a call of a function leaves besides its effects: the stack argument bytes, which the callee pops unless the
 // convention is cdecl, and where the result is (EAX, EDX:EAX, or else ST0 or nowhere). The native host reproduces what
-// the hybrid host's entry for a decompiled function keeps and copies around such a call (spec M14-D10).
+// the hybrid host's entry for a decompiled function keeps and copies around such a call (spec M14-D10), and checks
+// that an override pops what the original's RET n does (spec M14-D11).
 struct CallShape {
     uint32_t stack_bytes = 0;
     bool callee_pops = false;
     bool result_in_eax = false;
     bool result_in_edx = false;   // the high half of a 64-bit result
+    // The argument bytes a call pops besides the return address: what the original's RET n pops.
+    constexpr uint32_t popped() const { return callee_pops ? stack_bytes : 0; }
 };
+
+namespace adapter_detail {
+
+template <CallConv C, typename R, typename... A>
+constexpr CallShape shape_of() {
+    return CallShape{Layout<C, A...>::stack_size(), C != CallConv::Cdecl,
+                     !std::is_void_v<R> && !std::is_floating_point_v<R>, is_wide_result<R>()};
+}
+
+// The shape of F under C, whatever convention keyword F's type carries (a portable function's says __cdecl on x86).
+template <auto F, CallConv C>
+struct Shape;
+#if defined(_M_IX86)
+template <typename R, typename... A, R(__stdcall* F)(A...), CallConv C>
+struct Shape<F, C> {
+    static constexpr CallShape value = shape_of<C, R, A...>();
+};
+template <typename R, typename... A, R(__fastcall* F)(A...), CallConv C>
+struct Shape<F, C> {
+    static constexpr CallShape value = shape_of<C, R, A...>();
+};
+#endif
+template <typename R, typename... A, R (*F)(A...), CallConv C>
+struct Shape<F, C> {
+    static constexpr CallShape value = shape_of<C, R, A...>();
+};
+
+}  // namespace adapter_detail
+
+// The call shape of `F` under convention `C`: a library's replacement or a portable function standing in for an
+// original of that convention.
+template <auto F, CallConv C>
+constexpr CallShape call_shape() {
+    return adapter_detail::Shape<F, C>::value;
+}
 
 // The adapter of `F` under convention `C`.
 template <auto F, CallConv C>
@@ -287,8 +316,7 @@ constexpr NativeEntry portable_adapter() {
 // The call shape of a portable function `F` standing in for an original of convention `C`.
 template <auto F, CallConv C>
 constexpr CallShape portable_call_shape() {
-    using S = adapter_detail::PortableShape<F, C>;
-    return CallShape{S::stack_bytes, C != CallConv::Cdecl, S::result_in_eax, S::result_in_edx};
+    return call_shape<F, C>();
 }
 
 #if defined(_M_IX86)

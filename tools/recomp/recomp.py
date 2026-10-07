@@ -85,7 +85,8 @@ namespace game::recomp::{space} {{
 // (game/recomp/runtime.h set_override, spec M14-D11).
 {slots}
 
-// Flags: 1 a function start, 2 reached only by CALL (game/recomp/runtime.h).
+// Flags: 1 a function start, 2 reached only by CALL (game/recomp/runtime.h). The last field is the bytes the
+// function's RET pops besides the return address (0xFFFFFFFF: it has no RET of its own).
 const DispatchEntry kDispatch[] = {{
 {entries}
 }};
@@ -141,6 +142,12 @@ class Translation:
             tail = self.image.read(address + fn.size, 5 - fn.size)
             call_only = all(b in (0xCC, 0x90) for b in tail)
         return (1 if start else 0) | (2 if call_only else 0)
+
+    def ret_bytes_of(self, address):
+        """The bytes the function's RET pops besides the return address (its RET n), or 0xFFFFFFFF when it has no RET
+        of its own (it ends in tail calls): what a host checks an override of it against (spec M14-D11)."""
+        f = self.flows.get(address)
+        return f.ret_pop if f is not None and f.ret_pop is not None else 0xFFFFFFFF
 
     def callee_name(self, target):
         return f"f_{target:08X}" if target in self.functions and target not in self.failures else None
@@ -264,8 +271,9 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
         (out_dir / f"recomp_{i:02d}.cpp").write_text(SHARD.format(banner=banner, space=space, functions="\n".join(bucket)), encoding="utf-8",
                                                      newline="\n")
     slots = "\n".join(f"Function f_{a:08X}_slot = f_{a:08X};" for a in names)
-    entries = "\n".join(f"    {{0x{a:08X}u, f_{a:08X}, {translation.entry_flags_of(a)}u, &f_{a:08X}_slot}},"
-                        for a in names) or "    {0u, nullptr, 0u, nullptr},"
+    entries = "\n".join(f"    {{0x{a:08X}u, f_{a:08X}, {translation.entry_flags_of(a)}u, &f_{a:08X}_slot, "
+                        f"{translation.ret_bytes_of(a)}u}},"
+                        for a in names) or "    {0u, nullptr, 0u, nullptr, 0u},"
     (out_dir / "recomp_dispatch.cpp").write_text(DISPATCH.format(banner=banner, space=space, slots=slots, entries=entries,
                                                                  source=source), encoding="utf-8", newline="\n")
     dynamic = sorted(a for a, f in translation.flows.items() if not f.x87_static and a in bodies)

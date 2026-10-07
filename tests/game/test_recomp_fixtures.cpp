@@ -112,6 +112,13 @@ TEST_CASE("recomp: an override takes a translation's place for direct and indire
     CHECK_FALSE(rc::set_override(0x00011001, &multiply_args));   // no entry there
 }
 
+TEST_CASE("recomp: the dispatch table says what each function's RET pops, which an override must pop too") {
+    gen::register_translation();
+    CHECK(rc::original_ret_bytes(0x00011000) == 0u);              // add_args: RET
+    CHECK(rc::original_ret_bytes(0x00011200) == 8u);              // sum_dwords: RET 8
+    CHECK(rc::original_ret_bytes(0x00011001) == rc::kRetUnknown); // no entry there
+}
+
 TEST_CASE("recomp: an x87 result crosses the call in ST0, and the caller stores it") {
     Call call({kData, kData + 0x40});
     call.memory.at<float>(kData) = 1.5f;

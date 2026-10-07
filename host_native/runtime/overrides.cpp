@@ -179,6 +179,14 @@ void set_trap_handler(TrapHandler handler) {
     g_trap = handler ? handler : &default_trap;
 }
 
+bool pops_like_original(uint32_t address, const xkrnl::CallShape& shape, std::string& err) {
+    const uint32_t original = game::recomp::original_ret_bytes(address);
+    if (original == game::recomp::kRetUnknown || original == shape.popped()) return true;
+    err = "pops " + std::to_string(shape.popped()) + " argument bytes where the original's RET pops " +
+          std::to_string(original);
+    return false;
+}
+
 void clear_overrides() {
     std::lock_guard<std::mutex> guard(g_lock);
     for (uint32_t address : g_overridden) game::recomp::set_override(address, nullptr);

@@ -69,6 +69,11 @@ bool set_override(uint32_t address, Function override) {
     return true;
 }
 
+uint32_t original_ret_bytes(uint32_t address) {
+    const DispatchEntry* e = find_entry(address);
+    return e ? e->ret_bytes : kRetUnknown;
+}
+
 void call_guest(Cpu& c, uint32_t target, uint32_t ret) {
     if (!g_hooks || !g_hooks->call_guest) stop(target, "a call to x86 code with no hybrid host");
     g_hooks->call_guest(c, target, ret);

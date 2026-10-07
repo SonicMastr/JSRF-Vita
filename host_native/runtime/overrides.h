@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace native {
 
@@ -34,6 +35,11 @@ using TrapHandler = void (*)(const char* name, uint32_t address);
 void set_trap_handler(TrapHandler handler);   // nullptr restores the default
 // Puts every translation back (tests).
 void clear_overrides();
+
+// Whether a host function of call shape `shape` pops what the original at `address` pops: its RET n, which the
+// translation's dispatch table records (game::recomp::original_ret_bytes). A function of another count would leave the
+// caller's stack wrong. True when the translation knows no RET n there. On false, `err` says what each pops.
+bool pops_like_original(uint32_t address, const xkrnl::CallShape& shape, std::string& err);
 
 // Runs `entry` on `c`'s registers through a GuestFrame (call_external and the bridges both do), leaving what the
 // hybrid host's guest->host switch leaves (spec M14-D10).

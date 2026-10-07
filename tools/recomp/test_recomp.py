@@ -66,7 +66,10 @@ class CommittedTranslation(unittest.TestCase):
         self.assertIn("#define JSRF_RC_TAIL(target, fn) fn##_slot(c)", header)
         dispatch = (GENERATED / "recomp_dispatch.cpp").read_text(encoding="utf-8")
         self.assertIn("Function f_00011000_slot = f_00011000;", dispatch)
-        self.assertIn("{0x00011000u, f_00011000, 3u, &f_00011000_slot},", dispatch)
+        # The last field is the bytes the function's RET pops besides the return address: add_args's RET pops none,
+        # sum_dwords's RET 8 eight. A host checks an override's pops against it (spec M14-D11).
+        self.assertIn("{0x00011000u, f_00011000, 3u, &f_00011000_slot, 0u},", dispatch)
+        self.assertIn("{0x00011200u, f_00011200, 3u, &f_00011200_slot, 8u},", dispatch)
 
     def test_the_fixture_translation_is_marked_as_test_code_in_its_own_namespace(self):
         text = (GENERATED / "recomp_00.cpp").read_text(encoding="utf-8")

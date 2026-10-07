@@ -278,3 +278,21 @@ TEST_CASE("the native host's game overrides are the override lists' rows, each w
     CHECK(std::string(rows.front().name) == "rng_seed");
     CHECK(rows.front().address == 0x0014C2A0);
 }
+
+TEST_CASE("an override must pop what the original's RET n pops, as the translation's dispatch table says (M14-D11)") {
+    NativeFixture f;
+    xkrnl::CallShape stdcall8;
+    stdcall8.stack_bytes = 8;
+    stdcall8.callee_pops = true;
+    std::string err;
+    CHECK(native::pops_like_original(kSumDwords, stdcall8, err));   // sum_dwords: RET 8
+    xkrnl::CallShape stdcall4 = stdcall8;
+    stdcall4.stack_bytes = 4;
+    CHECK_FALSE(native::pops_like_original(kSumDwords, stdcall4, err));
+    CHECK(err == "pops 4 argument bytes where the original's RET pops 8");
+    xkrnl::CallShape cdecl8 = stdcall8;
+    cdecl8.callee_pops = false;
+    CHECK_FALSE(native::pops_like_original(kSumDwords, cdecl8, err));   // the caller would pop them twice
+    CHECK(native::pops_like_original(kAddArgs, cdecl8, err));           // add_args: RET
+    CHECK(native::pops_like_original(0x00055550, stdcall4, err));       // nothing translated there: nothing to check
+}

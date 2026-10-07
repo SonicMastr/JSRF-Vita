@@ -166,6 +166,10 @@ bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::string&
         const auto row = rows.find(x.name);
         const patch::XdkOutcome outcome = patch::decide_xdk(x, f ? f->section : std::string(), row != rows.end());
         if (outcome == patch::XdkOutcome::Registered) {
+            if (!native::pops_like_original(x.address, row->second.shape, err)) {
+                err = "XDK replacement " + x.name + " at " + symbols::hex8(x.address) + " " + err;
+                return false;
+            }
             if (!native::override_with_adapter(x.address, row->second.native)) {
                 err = "XDK replacement " + x.name + ": no translated function at " + symbols::hex8(x.address);
                 return false;
@@ -247,6 +251,10 @@ bool override_game_functions(const std::string& replacements, size_t& count, std
         const uint8_t* found = xmem::host<const uint8_t>(r.address);
         if (expected.size() < 5 || std::memcmp(found, expected.data(), expected.size()) != 0) {
             err = row + ": expected " + r.bytes + ", found " + patch::hex_bytes(found, expected.size());
+            return false;
+        }
+        if (!native::pops_like_original(r.address, r.shape, err)) {
+            err = row + " " + err;
             return false;
         }
         if (!native::override_with_game_row(r.address, r.entry, r.shape)) {

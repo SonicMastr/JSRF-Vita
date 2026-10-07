@@ -7,19 +7,21 @@
 namespace xkrnl {
 
 // `native` is the function's adapter, which a native host calls from translated code in place of the function's
-// translation (spec M14-D7, D11).
+// translation (spec M14-D7, D11), and `shape` what a call of it pops, which the native host checks against the
+// original's RET n.
 struct XdkReplacement {
     const char* name;
     const void* function;
     CallConv conv;
     NativeEntry native = nullptr;
+    CallShape shape{};
 };
 
 // The row for `F` under convention `C`, with its adapter. On 32-bit x86 the adapter also checks that C is the
 // convention F's type carries.
 template <auto F, CallConv C>
 XdkReplacement xdk_row(const char* name) {
-    return XdkReplacement{name, reinterpret_cast<const void*>(F), C, adapter<F, C>()};
+    return XdkReplacement{name, reinterpret_cast<const void*>(F), C, adapter<F, C>(), call_shape<F, C>()};
 }
 
 }  // namespace xkrnl
