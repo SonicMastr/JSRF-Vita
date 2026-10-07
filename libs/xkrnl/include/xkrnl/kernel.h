@@ -1,6 +1,8 @@
 #pragma once
 // The Xbox kernel (xboxkrnl.exe) reimplemented as a C++ object (spec M2 §4). This is the host-facing API; the
 // functions the guest calls will be declared in xkrnl/functions.h (added with the first kernel functions).
+#include <xmem/guest.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -66,10 +68,14 @@ struct TlsTemplate {
     uint32_t zero_fill = 0;         // bytes of zeros that follow it
 };
 
-// A range of address space the host reserved for the guest arena (spec M4b-D2): reserved, not committed.
+// A range of address space the host gives the kernel for the guest arena (spec M4b-D2, M14-D1): a reservation, or
+// memory already committed (`committed`, jsrf.exe's .arena image section).
 struct GuestArenaRange {
     void* base = nullptr;   // null: the kernel reserves its own
     size_t size = 0;
+    // The range is committed memory already (jsrf.exe's .arena image section, spec M14-D1), not a reservation: the
+    // arena then commits and decommits pages itself, by zeroing them and changing their protection.
+    bool committed = false;
 };
 
 // The size of the slot the host reserves for the KernelState object (spec M4b-D12); state_storage.cpp checks at compile
@@ -83,7 +89,9 @@ struct MemoryRun {
 };
 
 // The host stack of one guest thread, as the guest addresses [low, high) it occupies, and the thread's id (the
-// ETHREAD.UniqueThread that PsCreateSystemThreadEx returns). Spec M4b-D12.
+// ETHREAD.UniqueThread that PsCreateSystemThreadEx returns). Spec M4b-D12. Hybrid host only: there guest and host
+// addresses are the same, and a guest thread's host stack is where the guest code's frames are; a native host's
+// guest stacks are its stack blocks (spec M14-D8).
 struct StackRange {
     uint32_t id = 0;
     uint32_t low = 0;
@@ -94,12 +102,14 @@ struct Config {
     std::string data_dir;       // host folder behind \Device\CdRom0 (the Xbox D: drive), UTF-8
     std::string userdata_dir;   // host folder holding the hard-disk partitions, UTF-8
     TlsTemplate tls;
-    // The guest arena's address range (spec M4b-D2), reserved but not committed: jsrf.exe reserves 512 MB at
-    // 0x10000000 first thing in main(). Left null, the kernel reserves its own 96 MB anywhere below 2 GB (tests).
+    // The guest arena's address range (spec M4b-D2, M14-D1): in jsrf.exe the 128 MB at 0x02000000 of its .arena image
+    // section, committed already; in the unit tests the guest block's reservation (tests/support/guest_block.h). Left
+    // null, the kernel reserves its own 96 MB anywhere below 2 GB.
     GuestArenaRange arena;
-    // Deterministic mode (spec M4b-D12): the address range jsrf.exe reserved at 0x0F000000 for the KernelState object, so
-    // that the object's address, which host code leaves behind as stack residue, is the same on every run. Reserved,
-    // not committed, kKernelStateSlotBytes long; the kernel commits what it needs and decommits it again. Used only
+    // Deterministic mode (spec M4b-D12): the address range jsrf.exe keeps at 0x0A000000 for the KernelState object, so
+    // that the object's address, which host code leaves behind as stack residue, is the same on every run.
+    // kKernelStateSlotBytes long: a reservation the kernel commits as it needs and decommits again, or committed memory
+    // it uses in place (`committed`, jsrf.exe's .arena image section, spec M14-D1). Used only
     // when `deterministic` is set; with no slot given (unit tests) or in normal mode the object is on the host heap.
     // The host refuses to start a deterministic run without the slot (host/guest_arena.h).
     GuestArenaRange state_slot;
@@ -119,8 +129,9 @@ struct Config {
 enum class ExitReason : uint8_t { AllThreadsExited, ReturnToFirmware, Shutdown };
 const char* describe(ExitReason reason);
 
-// The XBE entry point: a plain function that takes nothing and ends in RET (0x00148023, spec §4).
-using EntryPoint = void(XCDECL*)();
+// The XBE entry point's address: a plain function that takes nothing and ends in RET (0x00148023, spec §4). A unit
+// test passes a host routine's id (host_routine).
+using EntryPoint = xmem::GuestAddr;
 
 // One kernel function xkrnl implements: the host points the XBE's thunk slot for `ordinal` at `function`
 // (spec M2 §3.3). `conv` comes from the function's own type (see implementation_entry.h).
@@ -208,6 +219,42 @@ std::optional<uint64_t> virtual_clock_now_ns();
 // (LockstepProgress::handoffs); nullopt in normal mode or with no current kernel. The A/B harness reads it to know
 // whether other guest code ran during a call (spec M7-D4).
 std::optional<uint64_t> token_handoffs();
+
+// NtAllocateVirtualMemory and NtFreeVirtualMemory for host callers (game::kernel's services, spec M11-D2): the guest's
+// base address and size, in host variables, in and out (spec M14-D2: the exports read and write them in guest memory).
+int32_t allocate_virtual_memory(xmem::GuestAddr& base, uint32_t zero_bits, uint32_t& size, uint32_t allocation_type,
+                                uint32_t protect);
+int32_t free_virtual_memory(xmem::GuestAddr& base, uint32_t& size, uint32_t free_type);
+
+// KeDelayExecutionThread for host code on a guest thread (the host's CRI glue, xd3d8's vblank wait): `interval` in
+// 100 ns, negative for relative, as the LARGE_INTEGER the export reads from guest memory. Returns its NTSTATUS.
+int32_t delay_execution(int8_t wait_mode, bool alertable, int64_t interval);
+// SHA-1 of host bytes, the computation behind XcSHAInit/Update/Final (the host's hash log header).
+void sha1(const void* data, size_t length, uint8_t digest[20]);
+
+// Routines the kernel calls (spec M14-D5, D6): thread start and system routines, DPCs, APCs, I/O completions, and the
+// libraries' guest callbacks. Each takes dword arguments, stdcall or cdecl (the caller restores the stack).
+//
+// A host routine goes where the guest would put a routine's address (a DPC of a library's own timer, a unit test's
+// thread routine): it receives the routine's dword arguments and returns its EAX.
+using HostRoutine = uint32_t (*)(const uint32_t* args, uint32_t count);
+// The routine's id, 0xFFFF0000 + n, where no Xbox code lies. The same function always gets the same id.
+xmem::GuestAddr host_routine(HostRoutine routine);
+bool is_host_routine(xmem::GuestAddr address);
+// A host object that a host routine needs back, passed where the guest would put a context value (a DPC's
+// DeferredContext, 32 bits on every host): its id, 1 or more. Release it before the object goes away.
+uint32_t host_context(void* object);
+void* host_context_object(uint32_t id);   // nullptr for an unknown or released id
+void release_host_context(uint32_t id);
+// How guest code is called. 32-bit Windows builds call the XBE's code at its own address (call_guest below, on the
+// guest stack when the thread has a stack block); a native host installs a caller that runs the code's translation
+// (spec M14-D6). Other builds stop the process when guest code is called before a caller is installed. On the hybrid
+// host a guest code address is used as a host address without xmem: the XBE's code really is there (spec §6.1),
+// whereas guest data addresses always go through xmem.
+using GuestCaller = uint32_t (*)(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
+void set_guest_caller(GuestCaller caller);   // nullptr restores the build's default
+// Calls the routine at `fn` (a host routine's id, or guest code) with `count` dword arguments; returns its EAX.
+uint32_t call_routine(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 
 // Guest and host stacks (spec M4b-D13). In deterministic mode every guest thread runs guest code on a guest stack and
 // host code on a separate host stack, both in the guest arena.

@@ -19,7 +19,7 @@ struct ObjectType {
 
 // The pseudo-handle NtCurrentThread() returns: (HANDLE)-2 in the XDK.
 inline HANDLE current_thread_handle() {
-    return reinterpret_cast<HANDLE>(intptr_t(-2));
+    return HANDLE(0xFFFFFFFE);
 }
 
 // Objects and handles (spec M2 §4.1). Every object is an OBJECT_HEADER followed by its body, allocated in the low

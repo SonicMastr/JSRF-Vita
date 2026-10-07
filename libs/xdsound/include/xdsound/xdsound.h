@@ -44,80 +44,98 @@ std::unique_ptr<AudioOutput> open_wav_output(const std::string& path, std::strin
 // platform's audio driver ("dummy" in tests), nullptr for the default.
 std::unique_ptr<AudioOutput> open_device_output(std::string& name, std::string& err, const char* driver = nullptr);
 
+// The functions below are what the game calls, so they take and give guest addresses (spec M14-D3): a typed pointer is
+// an xmem::GuestPtr<T>, an out-slot for a pointer is a GuestPtr<GuestAddr> (a 4-byte guest slot), and the opaque ones
+// (the DirectSound object or buffer, a data block, a settings structure) are an xmem::GuestAddr.
 // ---- The DirectSound object (dsound.cpp) ----
-HRESULT XBOXAPI DirectSoundCreate(const void* pguidDeviceId, void** ppDirectSound, void* pUnkOuter);   // RET 0xC
-DWORD XBOXAPI IDirectSound_AddRef(void* pDS);                                                           // RET 4
-DWORD XBOXAPI IDirectSound_Release(void* pDS);                                                          // RET 4
-HRESULT XBOXAPI IDirectSound_GetCaps(void* pDS, DSCAPS* pDSCaps);                                       // RET 8
-HRESULT XBOXAPI IDirectSound_GetSpeakerConfig(void* pDS, DWORD* pdwSpeakerConfig);                      // RET 8
-HRESULT XBOXAPI IDirectSound_DownloadEffectsImage(void* pDS, const void* pvImageBuffer, DWORD dwImageSize,
-                                                  void* pImageLoc, void** ppImageDesc);                 // RET 0x14
-HRESULT XBOXAPI IDirectSound_GetEffectData(void* pDS, DWORD dwEffectIndex, DWORD dwOffset, void* pvData,
-                                           DWORD dwDataSize);                                           // RET 0x14
-HRESULT XBOXAPI IDirectSound_SetEffectData(void* pDS, DWORD dwEffectIndex, DWORD dwOffset, const void* pvData,
-                                           DWORD dwDataSize, DWORD dwApply);                            // RET 0x18
-HRESULT XBOXAPI IDirectSound_CommitDeferredSettings(void* pDS);                                         // RET 4
-HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(void* pDS, const DSBUFFERDESC* pdsbd, void** ppBuffer,
-                                               void* pUnkOuter);                                        // RET 0x10
+HRESULT XBOXAPI DirectSoundCreate(xmem::GuestAddr pguidDeviceId, xmem::GuestPtr<xmem::GuestAddr> ppDirectSound,
+                                       xmem::GuestAddr pUnkOuter);   // RET 0xC
+DWORD XBOXAPI IDirectSound_AddRef(xmem::GuestAddr pDS);   // RET 4
+DWORD XBOXAPI IDirectSound_Release(xmem::GuestAddr pDS);   // RET 4
+HRESULT XBOXAPI IDirectSound_GetCaps(xmem::GuestAddr pDS, xmem::GuestPtr<DSCAPS> pDSCaps);   // RET 8
+HRESULT XBOXAPI IDirectSound_GetSpeakerConfig(xmem::GuestAddr pDS, xmem::GuestPtr<DWORD> pdwSpeakerConfig);   // RET 8
+HRESULT XBOXAPI IDirectSound_DownloadEffectsImage(xmem::GuestAddr pDS, xmem::GuestAddr pvImageBuffer, DWORD dwImageSize,
+                                                  xmem::GuestAddr pImageLoc,
+                                                  xmem::GuestPtr<xmem::GuestAddr> ppImageDesc);   // RET 0x14
+HRESULT XBOXAPI IDirectSound_GetEffectData(xmem::GuestAddr pDS, DWORD dwEffectIndex, DWORD dwOffset,
+                                           xmem::GuestAddr pvData,
+                                           DWORD dwDataSize);   // RET 0x14
+HRESULT XBOXAPI IDirectSound_SetEffectData(xmem::GuestAddr pDS, DWORD dwEffectIndex, DWORD dwOffset,
+                                           xmem::GuestAddr pvData,
+                                           DWORD dwDataSize, DWORD dwApply);   // RET 0x18
+HRESULT XBOXAPI IDirectSound_CommitDeferredSettings(xmem::GuestAddr pDS);   // RET 4
+HRESULT XBOXAPI IDirectSound_CreateSoundBuffer(xmem::GuestAddr pDS, xmem::GuestPtr<const DSBUFFERDESC> pdsbd,
+                                               xmem::GuestPtr<xmem::GuestAddr> ppBuffer,
+                                               xmem::GuestAddr pUnkOuter);   // RET 0x10
 // Listener (3D) settings (spec M6-D6): position, orientation, rolloff and their deferred forms are applied; velocity,
 // doppler and distance factors are accepted and change nothing; I3DL2 reverb is not rendered.
-HRESULT XBOXAPI IDirectSound_SetAllParameters(void* pDS, const void* pListener, DWORD dwApply);         // RET 0xC
-HRESULT XBOXAPI IDirectSound_SetDistanceFactor(void* pDS, float flDistanceFactor, DWORD dwApply);       // RET 0xC
-HRESULT XBOXAPI IDirectSound_SetDopplerFactor(void* pDS, float flDopplerFactor, DWORD dwApply);         // RET 0xC
-HRESULT XBOXAPI IDirectSound_SetOrientation(void* pDS, float xFront, float yFront, float zFront, float xTop,
-                                            float yTop, float zTop, DWORD dwApply);                     // RET 0x20
-HRESULT XBOXAPI IDirectSound_SetPosition(void* pDS, float x, float y, float z, DWORD dwApply);          // RET 0x14
-HRESULT XBOXAPI IDirectSound_SetRolloffFactor(void* pDS, float flRolloffFactor, DWORD dwApply);         // RET 0xC
-HRESULT XBOXAPI IDirectSound_SetVelocity(void* pDS, float x, float y, float z, DWORD dwApply);          // RET 0x14
-HRESULT XBOXAPI IDirectSound_SetI3DL2Listener(void* pDS, const void* pListener, DWORD dwApply);         // RET 0xC
-void XBOXAPI DirectSoundDoWork();                                                                       // RET 0
+HRESULT XBOXAPI IDirectSound_SetAllParameters(xmem::GuestAddr pDS, xmem::GuestAddr pListener,
+                                              DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSound_SetDistanceFactor(xmem::GuestAddr pDS, float flDistanceFactor, DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSound_SetDopplerFactor(xmem::GuestAddr pDS, float flDopplerFactor, DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSound_SetOrientation(xmem::GuestAddr pDS, float xFront, float yFront, float zFront, float xTop,
+                                            float yTop, float zTop, DWORD dwApply);   // RET 0x20
+HRESULT XBOXAPI IDirectSound_SetPosition(xmem::GuestAddr pDS, float x, float y, float z, DWORD dwApply);   // RET 0x14
+HRESULT XBOXAPI IDirectSound_SetRolloffFactor(xmem::GuestAddr pDS, float flRolloffFactor, DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSound_SetVelocity(xmem::GuestAddr pDS, float x, float y, float z, DWORD dwApply);   // RET 0x14
+HRESULT XBOXAPI IDirectSound_SetI3DL2Listener(xmem::GuestAddr pDS, xmem::GuestAddr pListener,
+                                              DWORD dwApply);   // RET 0xC
+void XBOXAPI DirectSoundDoWork();   // RET 0
 void XBOXAPI dsound__FUN_0019E523();   // DSOUND's internal init (installs hooks); nothing to do here, RET 0
 
 // ---- Buffers (buffer_api.cpp) ----
-DWORD XBOXAPI IDirectSoundBuffer_AddRef(void* pBuffer);                                                 // RET 4
-DWORD XBOXAPI IDirectSoundBuffer_Release(void* pBuffer);                                                // RET 4
-HRESULT XBOXAPI IDirectSoundBuffer_SetVolume(void* pBuffer, LONG lVolume);                              // RET 8
-HRESULT XBOXAPI IDirectSoundBuffer_SetLFO(void* pBuffer, const void* pLFODesc);                         // RET 8
-HRESULT XBOXAPI IDirectSoundBuffer_SetEG(void* pBuffer, const void* pEnvelopeDesc);                     // RET 8
-HRESULT XBOXAPI IDirectSoundBuffer_SetFilter(void* pBuffer, const void* pFilterDesc);                   // RET 8
-HRESULT XBOXAPI IDirectSoundBuffer_SetHeadroom(void* pBuffer, DWORD dwHeadroom);                        // RET 8
-HRESULT XBOXAPI IDirectSoundBuffer_SetMixBins(void* pBuffer, const void* pMixBins);                     // RET 8
-HRESULT XBOXAPI IDirectSoundBuffer_Play(void* pBuffer, DWORD dwReserved1, DWORD dwReserved2,
-                                        DWORD dwFlags);                                                 // RET 0x10
-HRESULT XBOXAPI IDirectSoundBuffer_Stop(void* pBuffer);                                                 // RET 4
-HRESULT XBOXAPI IDirectSoundBuffer_SetLoopRegion(void* pBuffer, DWORD dwLoopStart, DWORD dwLoopLength); // RET 0xC
-HRESULT XBOXAPI IDirectSoundBuffer_GetStatus(void* pBuffer, DWORD* pdwStatus);                          // RET 8
-HRESULT XBOXAPI IDirectSoundBuffer_GetCurrentPosition(void* pBuffer, DWORD* pdwPlayCursor,
-                                                      DWORD* pdwWriteCursor);                           // RET 0xC
-HRESULT XBOXAPI IDirectSoundBuffer_SetCurrentPosition(void* pBuffer, DWORD dwNewPosition);              // RET 8
-HRESULT XBOXAPI IDirectSoundBuffer_Lock(void* pBuffer, DWORD dwOffset, DWORD dwBytes, void** ppvAudioPtr1,
-                                        DWORD* pdwAudioBytes1, void** ppvAudioPtr2, DWORD* pdwAudioBytes2,
-                                        DWORD dwFlags);                                                 // RET 0x20
-HRESULT XBOXAPI IDirectSoundBuffer_SetFrequency(void* pBuffer, DWORD dwFrequency);                      // RET 8
-HRESULT XBOXAPI IDirectSoundBuffer_SetBufferData(void* pBuffer, void* pvBufferData,
-                                                 DWORD dwBufferBytes);                                  // RET 0xC
+DWORD XBOXAPI IDirectSoundBuffer_AddRef(xmem::GuestAddr pBuffer);   // RET 4
+DWORD XBOXAPI IDirectSoundBuffer_Release(xmem::GuestAddr pBuffer);   // RET 4
+HRESULT XBOXAPI IDirectSoundBuffer_SetVolume(xmem::GuestAddr pBuffer, LONG lVolume);   // RET 8
+HRESULT XBOXAPI IDirectSoundBuffer_SetLFO(xmem::GuestAddr pBuffer, xmem::GuestAddr pLFODesc);   // RET 8
+HRESULT XBOXAPI IDirectSoundBuffer_SetEG(xmem::GuestAddr pBuffer, xmem::GuestAddr pEnvelopeDesc);   // RET 8
+HRESULT XBOXAPI IDirectSoundBuffer_SetFilter(xmem::GuestAddr pBuffer, xmem::GuestAddr pFilterDesc);   // RET 8
+HRESULT XBOXAPI IDirectSoundBuffer_SetHeadroom(xmem::GuestAddr pBuffer, DWORD dwHeadroom);   // RET 8
+HRESULT XBOXAPI IDirectSoundBuffer_SetMixBins(xmem::GuestAddr pBuffer, xmem::GuestAddr pMixBins);   // RET 8
+HRESULT XBOXAPI IDirectSoundBuffer_Play(xmem::GuestAddr pBuffer, DWORD dwReserved1, DWORD dwReserved2,
+                                        DWORD dwFlags);   // RET 0x10
+HRESULT XBOXAPI IDirectSoundBuffer_Stop(xmem::GuestAddr pBuffer);   // RET 4
+HRESULT XBOXAPI IDirectSoundBuffer_SetLoopRegion(xmem::GuestAddr pBuffer, DWORD dwLoopStart,
+                                                 DWORD dwLoopLength); // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_GetStatus(xmem::GuestAddr pBuffer, xmem::GuestPtr<DWORD> pdwStatus);   // RET 8
+HRESULT XBOXAPI IDirectSoundBuffer_GetCurrentPosition(xmem::GuestAddr pBuffer, xmem::GuestPtr<DWORD> pdwPlayCursor,
+                                                      xmem::GuestPtr<DWORD> pdwWriteCursor);   // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_SetCurrentPosition(xmem::GuestAddr pBuffer, DWORD dwNewPosition);   // RET 8
+HRESULT XBOXAPI IDirectSoundBuffer_Lock(xmem::GuestAddr pBuffer, DWORD dwOffset, DWORD dwBytes,
+                                        xmem::GuestPtr<xmem::GuestAddr> ppvAudioPtr1,
+                                        xmem::GuestPtr<DWORD> pdwAudioBytes1,
+                                        xmem::GuestPtr<xmem::GuestAddr> ppvAudioPtr2,
+                                        xmem::GuestPtr<DWORD> pdwAudioBytes2,
+                                        DWORD dwFlags);   // RET 0x20
+HRESULT XBOXAPI IDirectSoundBuffer_SetFrequency(xmem::GuestAddr pBuffer, DWORD dwFrequency);   // RET 8
+HRESULT XBOXAPI IDirectSoundBuffer_SetBufferData(xmem::GuestAddr pBuffer, xmem::GuestAddr pvBufferData,
+                                                 DWORD dwBufferBytes);   // RET 0xC
 // 3D source parameters (spec M6-D6): position, minimum and maximum distance, mode and rolloff are applied; cones,
 // velocity, doppler and distance factors and the I3DL2 source are accepted and change nothing.
-HRESULT XBOXAPI IDirectSoundBuffer_SetAllParameters(void* pBuffer, const void* pds3db, DWORD dwApply);  // RET 0xC
-HRESULT XBOXAPI IDirectSoundBuffer_SetConeAngles(void* pBuffer, DWORD dwInside, DWORD dwOutside,
-                                                 DWORD dwApply);                                        // RET 0x10
-HRESULT XBOXAPI IDirectSoundBuffer_SetConeOrientation(void* pBuffer, float x, float y, float z,
-                                                      DWORD dwApply);                                   // RET 0x14
-HRESULT XBOXAPI IDirectSoundBuffer_SetConeOutsideVolume(void* pBuffer, LONG lConeOutsideVolume,
-                                                        DWORD dwApply);                                 // RET 0xC
-HRESULT XBOXAPI IDirectSoundBuffer_SetMaxDistance(void* pBuffer, float flMaxDistance, DWORD dwApply);   // RET 0xC
-HRESULT XBOXAPI IDirectSoundBuffer_SetMinDistance(void* pBuffer, float flMinDistance, DWORD dwApply);   // RET 0xC
-HRESULT XBOXAPI IDirectSoundBuffer_SetMode(void* pBuffer, DWORD dwMode, DWORD dwApply);                 // RET 0xC
-HRESULT XBOXAPI IDirectSoundBuffer_SetPosition(void* pBuffer, float x, float y, float z,
-                                               DWORD dwApply);                                          // RET 0x14
-HRESULT XBOXAPI IDirectSoundBuffer_SetVelocity(void* pBuffer, float x, float y, float z,
-                                               DWORD dwApply);                                          // RET 0x14
-HRESULT XBOXAPI IDirectSoundBuffer_SetDistanceFactor(void* pBuffer, float flDistanceFactor,
-                                                     DWORD dwApply);                                    // RET 0xC
-HRESULT XBOXAPI IDirectSoundBuffer_SetDopplerFactor(void* pBuffer, float flDopplerFactor,
-                                                    DWORD dwApply);                                     // RET 0xC
-HRESULT XBOXAPI IDirectSoundBuffer_SetRolloffFactor(void* pBuffer, float flRolloffFactor,
-                                                    DWORD dwApply);                                     // RET 0xC
-HRESULT XBOXAPI IDirectSoundBuffer_SetI3DL2Source(void* pBuffer, const void* pds3db, DWORD dwApply);    // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_SetAllParameters(xmem::GuestAddr pBuffer, xmem::GuestAddr pds3db,
+                                                    DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_SetConeAngles(xmem::GuestAddr pBuffer, DWORD dwInside, DWORD dwOutside,
+                                                 DWORD dwApply);   // RET 0x10
+HRESULT XBOXAPI IDirectSoundBuffer_SetConeOrientation(xmem::GuestAddr pBuffer, float x, float y, float z,
+                                                      DWORD dwApply);   // RET 0x14
+HRESULT XBOXAPI IDirectSoundBuffer_SetConeOutsideVolume(xmem::GuestAddr pBuffer, LONG lConeOutsideVolume,
+                                                        DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_SetMaxDistance(xmem::GuestAddr pBuffer, float flMaxDistance,
+                                                  DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_SetMinDistance(xmem::GuestAddr pBuffer, float flMinDistance,
+                                                  DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_SetMode(xmem::GuestAddr pBuffer, DWORD dwMode, DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_SetPosition(xmem::GuestAddr pBuffer, float x, float y, float z,
+                                               DWORD dwApply);   // RET 0x14
+HRESULT XBOXAPI IDirectSoundBuffer_SetVelocity(xmem::GuestAddr pBuffer, float x, float y, float z,
+                                               DWORD dwApply);   // RET 0x14
+HRESULT XBOXAPI IDirectSoundBuffer_SetDistanceFactor(xmem::GuestAddr pBuffer, float flDistanceFactor,
+                                                     DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_SetDopplerFactor(xmem::GuestAddr pBuffer, float flDopplerFactor,
+                                                    DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_SetRolloffFactor(xmem::GuestAddr pBuffer, float flRolloffFactor,
+                                                    DWORD dwApply);   // RET 0xC
+HRESULT XBOXAPI IDirectSoundBuffer_SetI3DL2Source(xmem::GuestAddr pBuffer, xmem::GuestAddr pds3db,
+                                                  DWORD dwApply);   // RET 0xC
 
 }  // namespace xdsound

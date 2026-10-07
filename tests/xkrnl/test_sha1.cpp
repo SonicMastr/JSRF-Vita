@@ -24,12 +24,12 @@ std::string hex(const uint8_t* p, size_t n) {
 std::string sha1_of(const std::string& text, size_t chunk) {
     uint8_t context[116] = {};   // the XDK's A_SHA_CTX size; XAPI reserves exactly this (0x7C - 8) per signature
     uint8_t digest[20] = {};
-    XcSHAInit(context);
+    XcSHAInit(g(context, sizeof context));
     for (size_t at = 0; at < text.size(); at += chunk) {
         const size_t n = std::min(chunk, text.size() - at);
-        XcSHAUpdate(context, reinterpret_cast<uint8_t*>(const_cast<char*>(text.data() + at)), ULONG(n));
+        XcSHAUpdate(g(context, sizeof context), g(reinterpret_cast<const uint8_t*>(text.data() + at), n), ULONG(n));
     }
-    XcSHAFinal(context, digest);
+    XcSHAFinal(g(context, sizeof context), g(digest, sizeof digest));
     return hex(digest, sizeof digest);
 }
 }  // namespace
@@ -75,9 +75,9 @@ TEST_CASE("XcSHAUpdate keeps a garbage block_used inside the block") {
     std::memset(input, 'x', sizeof input);
     uint8_t garbage_digest[20] = {};
     uint8_t preset_digest[20] = {};
-    XcSHAUpdate(garbage, input, sizeof input);
-    XcSHAFinal(garbage, garbage_digest);
-    XcSHAUpdate(preset, input, sizeof input);
-    XcSHAFinal(preset, preset_digest);
+    XcSHAUpdate(g(garbage, sizeof garbage), g(input, sizeof input), sizeof input);
+    XcSHAFinal(g(garbage, sizeof garbage), g(garbage_digest, sizeof garbage_digest));
+    XcSHAUpdate(g(preset, sizeof preset), g(input, sizeof input), sizeof input);
+    XcSHAFinal(g(preset, sizeof preset), g(preset_digest, sizeof preset_digest));
     CHECK(hex(garbage_digest, 20) == hex(preset_digest, 20));
 }

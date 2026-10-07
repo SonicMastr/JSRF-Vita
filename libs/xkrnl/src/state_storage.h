@@ -1,6 +1,6 @@
 #pragma once
 // Where the KernelState object lives (spec M4b-D12). In deterministic mode it is placement-constructed in the slot the
-// host reserved at a fixed address (Config::state_slot, 0x0F000000 in jsrf.exe) instead of on the host heap.
+// host reserved at a fixed address (Config::state_slot, 0x0A000000 in jsrf.exe) instead of on the host heap.
 // Why: every kernel function reads the current KernelState through state(), so its address ends up as a stale value
 // in the stack words that host frames leave below a guest thread's stack pointer. The guest runs on the same stack,
 // and a game that copies an uninitialised struct (the lighting code at 0x00150A70 copies a D3DLIGHT8 whose Specular

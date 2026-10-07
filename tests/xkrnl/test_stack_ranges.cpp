@@ -67,18 +67,18 @@ void XBOXAPI note_local_b(PVOID) {
 
 TEST_CASE("Kernel::guest_stack_ranges lists a range per guest thread, with its id, also after the thread exited") {
     KernelFixture f;
-    HANDLE thread_a = nullptr, thread_b = nullptr, id_a = nullptr, id_b = nullptr;
+    HANDLE thread_a = 0, thread_b = 0, id_a = 0, id_b = 0;
     g_let_a_end = false;
     LetAEnd let_a_end;
-    REQUIRE(PsCreateSystemThreadEx(&thread_a, 0, 0x40000, 0, &id_a, &note_local_a, nullptr, FALSE, FALSE, nullptr) ==
+    REQUIRE(PsCreateSystemThreadEx(g(&thread_a), 0, 0x40000, 0, g(&id_a), test_support::routine<&note_local_a>(), 0, FALSE, FALSE, 0) ==
             STATUS_SUCCESS);
     LARGE_INTEGER five_seconds;
     five_seconds.QuadPart = -5000 * 10000LL;
-    REQUIRE(PsCreateSystemThreadEx(&thread_b, 0, 0x40000, 0, &id_b, &note_local_b, nullptr, FALSE, FALSE, nullptr) ==
+    REQUIRE(PsCreateSystemThreadEx(g(&thread_b), 0, 0x40000, 0, g(&id_b), test_support::routine<&note_local_b>(), 0, FALSE, FALSE, 0) ==
             STATUS_SUCCESS);
-    REQUIRE(NtWaitForSingleObject(thread_b, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread_b, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     g_let_a_end = true;
-    REQUIRE(NtWaitForSingleObject(thread_a, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread_a, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
 
     const std::vector<StackRange> ranges = f.kernel->guest_stack_ranges();
     if (sizeof(void*) > 4) {

@@ -8,6 +8,7 @@
 
 #include <xkrnl/callconv.h>
 #include <xkrnl/xdk_replacement.h>
+#include <xmem/guest.h>
 
 namespace xapi {
 
@@ -21,7 +22,7 @@ uint64_t performance_ticks_from_ns(uint64_t ns);
 // BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER* lpPerformanceCount). 0x00145560 starts `MOV ECX,[ESP+4];
 // RDTSC` (xdk.csv bytes 8B4C24040F31) and ends in `RET 4`: stdcall with 1 argument (Ghidra, plan Task 4 Step 1).
 // Returns TRUE (1).
-int32_t XBOXAPI QueryPerformanceCounter(int64_t* count);
+int32_t XBOXAPI QueryPerformanceCounter(xmem::GuestPtr<int64_t> count);   // a guest LARGE_INTEGER (spec M14-D3)
 
 const std::vector<xkrnl::XdkReplacement>& time_replacements();
 

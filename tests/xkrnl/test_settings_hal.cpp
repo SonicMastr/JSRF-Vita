@@ -13,29 +13,29 @@ using namespace xkrnl;
 TEST_CASE("ExQueryNonVolatileSetting answers the console settings a retail NTSC-U Xbox would (spec M2 §4.6)") {
     KernelFixture f;
     ULONG type = 0, value = 0, size = 0;
-    REQUIRE(ExQueryNonVolatileSetting(0x07 /* XC_LANGUAGE */, &type, &value, sizeof value, &size) == STATUS_SUCCESS);
+    REQUIRE(ExQueryNonVolatileSetting(0x07 /* XC_LANGUAGE */, g(&type), g(&value), sizeof value, g(&size)) == STATUS_SUCCESS);
     CHECK(type == 4);   // REG_DWORD
     CHECK(size == 4);
     CHECK(value == 1);  // English
-    REQUIRE(ExQueryNonVolatileSetting(0x08 /* XC_VIDEO_FLAGS */, &type, &value, sizeof value, &size) == STATUS_SUCCESS);
+    REQUIRE(ExQueryNonVolatileSetting(0x08 /* XC_VIDEO_FLAGS */, g(&type), g(&value), sizeof value, g(&size)) == STATUS_SUCCESS);
     CHECK(value == 0x00080000);   // 480p allowed, widescreen off
-    REQUIRE(ExQueryNonVolatileSetting(0x103 /* XC_FACTORY_AV_REGION */, &type, &value, sizeof value, &size) ==
+    REQUIRE(ExQueryNonVolatileSetting(0x103 /* XC_FACTORY_AV_REGION */, g(&type), g(&value), sizeof value, g(&size)) ==
             STATUS_SUCCESS);
     CHECK(value == 0x00400100);   // NTSC-M
-    REQUIRE(ExQueryNonVolatileSetting(0x0A /* XC_PARENTAL_CONTROL_GAMES */, &type, &value, sizeof value, &size) ==
+    REQUIRE(ExQueryNonVolatileSetting(0x0A /* XC_PARENTAL_CONTROL_GAMES */, g(&type), g(&value), sizeof value, g(&size)) ==
             STATUS_SUCCESS);
     CHECK(value == 0);            // no parental control
     uint16_t small = 0;
-    CHECK(ExQueryNonVolatileSetting(0x07, &type, &small, sizeof small, &size) == STATUS_BUFFER_TOO_SMALL);
+    CHECK(ExQueryNonVolatileSetting(0x07, g(&type), g(&small), sizeof small, g(&size)) == STATUS_BUFFER_TOO_SMALL);
     CHECK(size == 4);
-    CHECK(ExQueryNonVolatileSetting(0x55, &type, &value, sizeof value, &size) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(ExQueryNonVolatileSetting(0x55, g(&type), g(&value), sizeof value, g(&size)) == STATUS_OBJECT_NAME_NOT_FOUND);
 }
 
 TEST_CASE("ExQueryNonVolatileSetting accepts a null ResultLength, as XapiInitProcess passes it") {
     // The XAPI wrapper at 0x001473BC pushes 0 for ResultLength (Ghidra, default.xbe).
     KernelFixture f;
     ULONG type = 0, value = 99;
-    REQUIRE(ExQueryNonVolatileSetting(0x0A, &type, &value, sizeof value, nullptr) == STATUS_SUCCESS);
+    REQUIRE(ExQueryNonVolatileSetting(0x0A, g(&type), g(&value), sizeof value, nullptr) == STATUS_SUCCESS);
     CHECK(value == 0);
 }
 
@@ -74,8 +74,9 @@ TEST_CASE("hardware data exports have retail values") {
 TEST_CASE("HalRegisterShutdownNotification stores and removes registrations") {
     KernelFixture f;
     detail::KernelState& k = detail::state();
-    uint8_t registration[16] = {};   // HAL_SHUTDOWN_REGISTRATION: routine, priority, list entry
-    uint8_t other[16] = {};
+    // HAL_SHUTDOWN_REGISTRATION: routine, priority, list entry; the kernel keeps their guest addresses.
+    const PVOID registration = test_support::GuestBlock::addr(f.block.bytes(16));
+    const PVOID other = test_support::GuestBlock::addr(f.block.bytes(16));
     CHECK(k.shutdown_registrations.empty());
 
     HalRegisterShutdownNotification(registration, TRUE);

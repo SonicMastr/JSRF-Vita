@@ -16,7 +16,7 @@ namespace {
 
 constexpr DWORD kPageReadWrite = 0x04;            // PAGE_READWRITE
 constexpr DWORD kSurfaceAlignment = 0x1000;
-constexpr DWORD kHighestAddress = 0x7FFFFFFF;     // anywhere below 2 GB
+constexpr DWORD kHighestAddress = 0x7FFFFFFF;     // any guest address below 2 GB
 
 DWORD round_up(DWORD value, DWORD multiple) {
     return (value + multiple - 1) / multiple * multiple;
@@ -31,9 +31,8 @@ D3DSurface* create_linear_surface(UINT width, UINT height, DWORD format_code, DW
         std::abort();
     }
     const DWORD pitch = round_up(width * info.bits_per_pixel / 8, 64);
-    void* data = xkrnl::MmAllocateContiguousMemoryEx(pitch * height, 0, kHighestAddress, kSurfaceAlignment,
-                                                     kPageReadWrite);
-    auto* surface = static_cast<D3DSurface*>(xkrnl::ExAllocatePool(sizeof(D3DSurface)));
+    void* data = contiguous_alloc(pitch * height, kHighestAddress, kSurfaceAlignment, kPageReadWrite);
+    auto* surface = static_cast<D3DSurface*>(pool_alloc(sizeof(D3DSurface)));
     if (!data || !surface) {
         std::fprintf(stderr, "xd3d8: out of memory for a %ux%u surface\n", width, height);
         std::abort();
@@ -69,9 +68,9 @@ void destroy_resource(D3DResource* resource) {
         // Spec M8-D3: the render targets on this memory go with it (a surface level's memory is its texture's, so
         // only the owner's destroy frees it).
         forget_render_targets(resource->Data);
-        xkrnl::MmFreeContiguousMemory(guest_ptr<void>(resource->Data));
+        xkrnl::MmFreeContiguousMemory(resource->Data);
     }
-    if (created) xkrnl::ExFreePool(resource);
+    if (created) pool_free(resource);
 }
 
 }  // namespace xd3d8::detail

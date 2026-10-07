@@ -27,7 +27,7 @@ constexpr uint64_t kMaxIndexableVertices = 65536;
 // What a draw settles before it reads any vertex.
 struct DrawSetup {
     FvfInfo fvf;
-    const VertexShaderRecord* program = nullptr;   // a vertex-program draw (spec M3b §4.5); null for an FVF draw
+    const VertexShaderState* program = nullptr;   // a vertex-program draw (spec M3b §4.5); null for an FVF draw
     rhi::Prim prim = rhi::Prim::TriangleList;
     PrimConversion conversion = PrimConversion::Direct;
     rhi::PipelineState pipeline;

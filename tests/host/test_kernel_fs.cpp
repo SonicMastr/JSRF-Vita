@@ -8,6 +8,7 @@
 #include "patch/exec_arena.h"
 #include "patch/fs_rewrite.h"
 #include "runtime/fs_tls.h"
+#include "guest_block.h"
 
 namespace {
 
@@ -46,7 +47,7 @@ TEST_CASE("rewritten fs: code on a kernel entry thread reads the Xbox TLS layout
     config.tls.zero_fill = 0x0C;   // JSRF's template (spec §4): a 0x14-byte TLS area, index -5
     xkrnl::Kernel kernel(config, xkrnl::HostHooks{&host::runtime::set_current_fake_kpcr, nullptr});
     kernel.make_current();
-    REQUIRE_MESSAGE(kernel.start_entry_thread(&entry, 0x10000, err), err);
+    REQUIRE_MESSAGE(kernel.start_entry_thread(test_support::routine<&entry>(), 0x10000, err), err);
     CHECK(kernel.wait_for_exit() == xkrnl::ExitReason::AllThreadsExited);
     CHECK(g_tls_data != 0);
     CHECK(g_first_dword == g_tls_data + 4);

@@ -6,6 +6,10 @@
 #include <chrono>
 #include <cmath>
 #include <string>
+
+#include "guest_block.h"
+
+using test_support::g;
 #include <thread>
 
 TEST_CASE("performance_ticks_from_ns converts exactly and does not overflow") {
@@ -19,11 +23,12 @@ TEST_CASE("performance_ticks_from_ns converts exactly and does not overflow") {
 }
 
 TEST_CASE("QueryPerformanceCounter advances at 733.33 MHz of host time and never goes back") {
+    test_support::GuestBlock block;   // the counter is written to a guest LARGE_INTEGER (spec M14-D3)
     int64_t first = 0, second = 0;
-    CHECK(xapi::QueryPerformanceCounter(&first) == 1);   // TRUE
+    CHECK(xapi::QueryPerformanceCounter(g(&first)) == 1);   // TRUE
     const uint64_t host_start = xplat_monotonic_ns();
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    CHECK(xapi::QueryPerformanceCounter(&second) == 1);
+    CHECK(xapi::QueryPerformanceCounter(g(&second)) == 1);
     const double host_s = double(xplat_monotonic_ns() - host_start) / 1e9;
     const double game_s = double(second - first) / double(xapi::kXboxPerformanceFrequency);
     CHECK(second > first);

@@ -4,12 +4,21 @@
 #include <xkrnl/functions.h>
 #include <xkrnl/kernel.h>
 
+#include <mutex>
+
 namespace host::lockstep {
 namespace {
 
 CriGlueServices g_services;
 // The virtual time at which vblank_counter_read last returned (pre-flight P2); nullopt before its first call.
 std::optional<uint64_t> g_counter_read_ns;
+
+// Normal mode's lock bookkeeping (cri_glue.h): the calling thread's own nesting depth and saved priority, and a lock
+// for the shared depth in [0x25EFA0], which decides when the idle counter is resumed and suspended. The lock is never
+// held while guest code runs.
+thread_local uint32_t t_lock_depth = 0;
+thread_local int32_t t_saved_priority = 0;
+std::mutex g_depth_lock;
 
 uint32_t& dword(uint32_t address) {
     return *g_services.dword_at(address);
@@ -84,6 +93,45 @@ uint32_t XCDECL vblank_counter_read() {
     return dword(kVblankCounter);
 }
 
+// 0x0013B0A0 in normal mode. The calling thread's outermost lock saves its priority and raises it to [0x25EF8C]; the
+// first lock anyone holds resumes the idle counter, as the original's outermost lock does.
+void XCDECL cri_lock_threaded() {
+    if (t_lock_depth++ == 0) {
+        t_saved_priority = g_services.get_thread_priority(calling_thread());
+        g_services.set_thread_priority(calling_thread(), int32_t(dword(kCriLockPriority)));
+    }
+    bool first = false;
+    {
+        const std::lock_guard<std::mutex> guard(g_depth_lock);
+        first = dword(kCriLockDepth)++ == 0;
+        if (t_lock_depth == 1) dword(kCriSavedPriority) = uint32_t(t_saved_priority);   // the original's slot
+    }
+    if (first) g_services.resume_thread(handle_at(kCriIdleThread));
+}
+
+// 0x0013B0E0 in normal mode. The calling thread's outermost unlock gives it back its own saved priority; the last
+// lock anyone held suspends the idle counter first, as the original does. An unlock with none of the calling thread's
+// locks left has nothing to release (the original would have counted the shared depth below zero).
+void XCDECL cri_unlock_threaded() {
+    if (t_lock_depth == 0) return;
+    const bool outermost = --t_lock_depth == 0;
+    bool last = false;
+    {
+        const std::lock_guard<std::mutex> guard(g_depth_lock);
+        last = --dword(kCriLockDepth) == 0;
+    }
+    if (last) g_services.suspend_thread(handle_at(kCriIdleThread));
+    if (outermost) g_services.set_thread_priority(calling_thread(), t_saved_priority);
+}
+
+const std::vector<GameReplacement>& normal_game_replacements() {
+    static const std::vector<GameReplacement> table = {
+        {"cri_lock", reinterpret_cast<const void*>(&cri_lock_threaded)},
+        {"cri_unlock", reinterpret_cast<const void*>(&cri_unlock_threaded)},
+    };
+    return table;
+}
+
 const std::vector<GameReplacement>& deterministic_game_replacements() {
     static const std::vector<GameReplacement> table = {
         {"cri_lock", reinterpret_cast<const void*>(&cri_lock)},
@@ -123,6 +171,13 @@ uint32_t XBOXAPI guest_resume_thread(void* thread) {
     return call_xbe(kResumeThread, args, 1);
 }
 
+uint32_t XBOXAPI guest_suspend_thread(void* thread) {
+    if (!xkrnl::on_guest_thread_stacks())
+        return reinterpret_cast<uint32_t(XBOXAPI*)(void*)>(uintptr_t(kSuspendThread))(thread);
+    const uint32_t args[1] = {uint32_t(uintptr_t(thread))};
+    return call_xbe(kSuspendThread, args, 1);
+}
+
 void XCDECL guest_report_error(uint32_t code) {
     if (!xkrnl::on_guest_thread_stacks()) {
         reinterpret_cast<void(XCDECL*)(uint32_t)>(uintptr_t(kCriReportError))(code);
@@ -137,7 +192,7 @@ std::optional<CriGlueServices> jsrf_cri_glue_services(const symbols::SymbolDb& s
     // The three XAPI functions run natively in the mapped XBE; their xdk.csv rows must be where survey §9.2 found them.
     const struct { uint32_t address; const char* name; } expected[] = {
         {kGetThreadPriority, "GetThreadPriority"}, {kSetThreadPriority, "SetThreadPriority"},
-        {kResumeThread, "xapi__FUN_00147DD2"}};
+        {kResumeThread, "xapi__FUN_00147DD2"}, {kSuspendThread, "xapi__FUN_00147DAC"}};
     for (const auto& e : expected) {
         bool found = false;
         for (const symbols::XdkSym& x : symbols.xdk()) found = found || (x.address == e.address && x.name == e.name);
@@ -151,13 +206,10 @@ std::optional<CriGlueServices> jsrf_cri_glue_services(const symbols::SymbolDb& s
     s.get_thread_priority = &guest_get_thread_priority;
     s.set_thread_priority = &guest_set_thread_priority;
     s.resume_thread = &guest_resume_thread;
+    s.suspend_thread = &guest_suspend_thread;
     s.report_error = &guest_report_error;
     s.wait_for_next_field = &xd3d8::D3DDevice_BlockUntilVerticalBlank;
-    s.delay_100ns = [](int64_t relative) {
-        xkrnl::LARGE_INTEGER interval;
-        interval.QuadPart = relative;
-        xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, &interval);
-    };
+    s.delay_100ns = [](int64_t relative) { xkrnl::delay_execution(xkrnl::kKernelMode, false, relative); };
     s.dword_at = [](uint32_t address) { return reinterpret_cast<uint32_t*>(uintptr_t(address)); };
     s.virtual_now_ns = [] { return xkrnl::virtual_clock_now_ns().value_or(0); };
     return s;

@@ -14,9 +14,9 @@ TEST_CASE("XeLoadSection counts references on the section header and succeeds") 
     KernelFixture f;
     XBE_SECTION_HEADER section{};
     section.VirtualAddress = 0x00300000;
-    CHECK(XeLoadSection(&section) == STATUS_SUCCESS);
+    CHECK(XeLoadSection(g(&section)) == STATUS_SUCCESS);
     CHECK(section.SectionReferenceCount == 1);
-    CHECK(XeLoadSection(&section) == STATUS_SUCCESS);
+    CHECK(XeLoadSection(g(&section)) == STATUS_SUCCESS);
     CHECK(section.SectionReferenceCount == 2);
     CHECK(section.VirtualAddress == 0x00300000);   // the caller reads the load address from here
 }
@@ -24,13 +24,13 @@ TEST_CASE("XeLoadSection counts references on the section header and succeeds") 
 TEST_CASE("XeUnloadSection drops one reference; unloading a section that is not loaded is an error") {
     KernelFixture f;
     XBE_SECTION_HEADER section{};
-    REQUIRE(XeLoadSection(&section) == STATUS_SUCCESS);
-    REQUIRE(XeLoadSection(&section) == STATUS_SUCCESS);
-    CHECK(XeUnloadSection(&section) == STATUS_SUCCESS);
+    REQUIRE(XeLoadSection(g(&section)) == STATUS_SUCCESS);
+    REQUIRE(XeLoadSection(g(&section)) == STATUS_SUCCESS);
+    CHECK(XeUnloadSection(g(&section)) == STATUS_SUCCESS);
     CHECK(section.SectionReferenceCount == 1);
-    CHECK(XeUnloadSection(&section) == STATUS_SUCCESS);
+    CHECK(XeUnloadSection(g(&section)) == STATUS_SUCCESS);
     CHECK(section.SectionReferenceCount == 0);
-    CHECK(XeUnloadSection(&section) == STATUS_INVALID_PARAMETER);
+    CHECK(XeUnloadSection(g(&section)) == STATUS_INVALID_PARAMETER);
     CHECK(section.SectionReferenceCount == 0);
 }
 

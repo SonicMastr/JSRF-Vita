@@ -501,6 +501,10 @@ uint32_t call_guest(const void* fn, const uint32_t* args, uint32_t count) {
     return xkrnl_call_on_current_stack(fn, args, count);
 }
 
+uint32_t default_guest_caller(xmem::GuestAddr fn, const uint32_t* args, uint32_t count) {
+    return call_guest(reinterpret_cast<const void*>(uintptr_t(fn)), args, count);
+}
+
 GuestRegs call_guest_regs(const void* fn, const uint32_t* args, uint32_t count, GuestRegs in) {
     // The same choice as call_guest above.
     auto* sw = g_tls_index != TLS_OUT_OF_INDEXES ? static_cast<StackSwitchState*>(TlsGetValue(g_tls_index)) : nullptr;

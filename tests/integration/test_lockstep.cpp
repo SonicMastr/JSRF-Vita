@@ -109,7 +109,7 @@ TEST_CASE("lockstep: deterministic runs agree to frame 4000, a recording replays
     const host::lockstep::HashLog log_a = read_hash_log(a.hashes);
     CHECK(log_a.header.deterministic);
     CHECK(log_a.header.zcache_warm);
-    CHECK(log_a.header.arena_base == 0x10000000u);
+    CHECK(log_a.header.arena_base == 0x02000000u);
     REQUIRE(!log_a.frames.empty());
     MESSAGE("run A: ", log_a.frames.size(), " frames; frame 1 tick ", log_a.frames.front().tick, ", frame ",
             log_a.frames.back().frame, " tick ", log_a.frames.back().tick);

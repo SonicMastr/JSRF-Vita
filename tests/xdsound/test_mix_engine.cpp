@@ -3,6 +3,7 @@
 #include <xdsound/xdsound.h>
 #include <xplat/xplat.h>
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -12,12 +13,13 @@
 #include <utility>
 #include <vector>
 
-#include "../xkrnl/kernel_fixture.h"
 #include "clock.h"
 #include "mix_engine.h"
 #include "mixer.h"
+#include "sound_support.h"
 
 using namespace xdsound;
+using namespace sound_test;
 
 namespace {
 
@@ -35,13 +37,13 @@ struct CaptureOutput : AudioOutput {
 // A DirectSound object on a fake clock, with a capture output set after DirectSoundCreate (so no kernel timer runs:
 // the tests drive mix_until themselves).
 struct MixFixture : KernelFixture {
-    void* ds = nullptr;
+    xmem::GuestAddr ds = 0;
     CaptureOutput capture;
     MixFixture() {
         g_now = 10'000'000;   // 1 s
         detail::set_clock(&fake_clock);
         detail::reset_mixing();
-        DirectSoundCreate(nullptr, &ds, nullptr);
+        ds = create_ds();
         set_outputs({&capture});
     }
     ~MixFixture() {
@@ -51,15 +53,12 @@ struct MixFixture : KernelFixture {
         detail::set_clock(nullptr);
     }
     // A buffer of 16-bit mono PCM at 48000 Hz whose every sample is `value`, looping.
-    void* constant_buffer(int16_t value, DWORD flags = 0) {
-        WAVEFORMATEX wfx{1, 1, 48000, 96000, 2, 16, 0};
-        DSBUFFERDESC desc{0x18, flags, 48000 * 2, &wfx, nullptr, 0};
-        void* b = nullptr;
-        REQUIRE(IDirectSound_CreateSoundBuffer(ds, &desc, &b, nullptr) == kDS_OK);
-        void* p1 = nullptr;
+    xmem::GuestAddr constant_buffer(int16_t value, DWORD flags = 0) {
+        const xmem::GuestAddr b = create_buffer(*this, ds, WAVEFORMATEX{1, 1, 48000, 96000, 2, 16, 0}, flags, 48000 * 2);
+        xmem::GuestAddr p1 = 0;
         DWORD n1 = 0;
-        REQUIRE(IDirectSoundBuffer_Lock(b, 0, 0, &p1, &n1, nullptr, nullptr, kLockEntireBuffer) == kDS_OK);
-        auto* samples = static_cast<int16_t*>(p1);
+        REQUIRE(IDirectSoundBuffer_Lock(b, 0, 0, g(&p1), g(&n1), 0, 0, kLockEntireBuffer) == kDS_OK);
+        auto* samples = xmem::host<int16_t>(p1);
         for (DWORD i = 0; i < n1 / 2; ++i) samples[i] = value;
         return b;
     }
@@ -78,7 +77,7 @@ struct MixFixture : KernelFixture {
 
 TEST_CASE("a playing buffer is heard at its volume less its headroom; a stopped or released one is not") {
     MixFixture f;
-    void* b = f.constant_buffer(16384);   // 0.5
+    const xmem::GuestAddr b = f.constant_buffer(16384);   // 0.5
     CHECK(f.tick() == std::pair<int, int>{0, 0});            // not playing yet
     REQUIRE(IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping) == kDS_OK);
     // A 2D buffer starts with 600 mB of headroom (FUN_001A062A): 0.5 * 10^(-0.3) * 32767 = 8211.
@@ -102,8 +101,8 @@ TEST_CASE("a playing buffer is heard at its volume less its headroom; a stopped 
 
 TEST_CASE("3D settings: deferred ones wait for CommitDeferredSettings, and a buffer without CTRL3D ignores them") {
     MixFixture f;
-    void* b = f.constant_buffer(16384, 0x10);   // DSBCAPS_CTRL3D: no headroom
-    void* flat = f.constant_buffer(16384, 0x2000);   // DSBCAPS_MIXIN: no 3D, no headroom either
+    const xmem::GuestAddr b = f.constant_buffer(16384, 0x10);   // DSBCAPS_CTRL3D: no headroom
+    const xmem::GuestAddr flat = f.constant_buffer(16384, 0x2000);   // DSBCAPS_MIXIN: no 3D, no headroom either
     IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping);
     CHECK(f.tick() == std::pair<int, int>{16383, 16383});   // at the listener's position: ahead, full level
     IDirectSoundBuffer_SetPosition(b, 1, 0, 0, 1);         // hard right, deferred
@@ -122,7 +121,7 @@ TEST_CASE("3D settings: deferred ones wait for CommitDeferredSettings, and a buf
 
 TEST_CASE("an immediate 3D call first commits the buffer's own deferred settings, as the original does") {
     MixFixture f;
-    void* b = f.constant_buffer(16384, 0x10);
+    const xmem::GuestAddr b = f.constant_buffer(16384, 0x10);
     IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping);
     IDirectSoundBuffer_SetPosition(b, 1, 0, 0, 1);        // deferred: hard right
     IDirectSoundBuffer_SetMinDistance(b, 2.0f, 0);        // immediate: commits the position, then the distance
@@ -134,16 +133,18 @@ TEST_CASE("an immediate 3D call first commits the buffer's own deferred settings
 
 TEST_CASE("a buffer playing the game's memory through SetBufferData is heard, and not after new data") {
     MixFixture f;
-    WAVEFORMATEX wfx{1, 1, 48000, 96000, 2, 16, 0};
-    DSBUFFERDESC desc{0x18, 0x2000, 0, &wfx, nullptr, 0};   // no memory of its own; MIXIN: no headroom
-    void* b = nullptr;
-    REQUIRE(IDirectSound_CreateSoundBuffer(f.ds, &desc, &b, nullptr) == kDS_OK);
-    std::vector<int16_t> bank(48000, 8192);   // the game's sound-bank memory: 0.25
-    REQUIRE(IDirectSoundBuffer_SetBufferData(b, bank.data(), DWORD(bank.size() * 2)) == kDS_OK);
+    // No memory of its own; MIXIN: no headroom.
+    const xmem::GuestAddr b = create_buffer(f, f.ds, WAVEFORMATEX{1, 1, 48000, 96000, 2, 16, 0}, 0x2000, 0);
+    // The game's sound-bank memory, 0.25 (the buffer plays it in place, so it stays in guest memory).
+    constexpr size_t kSamples = 48000;
+    auto* bank = static_cast<int16_t*>(f.block.bytes(kSamples * 2));
+    std::fill(bank, bank + kSamples, int16_t(8192));
+    REQUIRE(IDirectSoundBuffer_SetBufferData(b, test_support::GuestBlock::addr(bank), DWORD(kSamples * 2)) == kDS_OK);
     IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping);
     CHECK(f.tick().first == 8191);   // 0.25 * 32767
-    std::vector<int16_t> other(48000, -8192);
-    IDirectSoundBuffer_SetBufferData(b, other.data(), DWORD(other.size() * 2));   // withdraw, then the new data
+    auto* other = static_cast<int16_t*>(f.block.bytes(kSamples * 2));
+    std::fill(other, other + kSamples, int16_t(-8192));
+    IDirectSoundBuffer_SetBufferData(b, test_support::GuestBlock::addr(other), DWORD(kSamples * 2));   // withdraw, then the new data
     IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping);
     CHECK(f.tick().first == -8191);
     IDirectSoundBuffer_Release(b);

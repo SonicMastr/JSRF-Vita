@@ -33,9 +33,10 @@ NTSTATUS open_raw_volume(FileObject& f, ACCESS_MASK access, ULONG disposition, U
 
 // NtReadFile / NtWriteFile on a raw File object. The caller holds f.lock and has already checked that the handle
 // can be written. Both complete synchronously through complete_io.
+// `buffer` is the guest's buffer, by its guest address.
 NTSTATUS raw_read(KernelState& k, FileObject& f, HANDLE event, PIO_APC_ROUTINE apc, PVOID apc_context,
-                  IO_STATUS_BLOCK* iosb, PVOID buffer, ULONG length, const LARGE_INTEGER* byte_offset);
+                  xmem::GuestPtr<IO_STATUS_BLOCK> iosb, PVOID buffer, ULONG length, const LARGE_INTEGER* byte_offset);
 NTSTATUS raw_write(KernelState& k, FileObject& f, HANDLE event, PIO_APC_ROUTINE apc, PVOID apc_context,
-                   IO_STATUS_BLOCK* iosb, PVOID buffer, ULONG length, const LARGE_INTEGER* byte_offset);
+                   xmem::GuestPtr<IO_STATUS_BLOCK> iosb, PVOID buffer, ULONG length, const LARGE_INTEGER* byte_offset);
 
 }  // namespace xkrnl::detail

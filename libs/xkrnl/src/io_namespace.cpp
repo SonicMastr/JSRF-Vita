@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <new>
 #include <vector>
 
 #include "kernel_state.h"
@@ -71,14 +70,19 @@ bool normalize(const std::string& path, std::string& out) {
     return true;
 }
 
-std::string from_object_string(const OBJECT_STRING* s) {
-    return s && s->Buffer ? std::string(s->Buffer, s->Length) : std::string();
+std::string from_object_string(xmem::GuestPtr<OBJECT_STRING> s) {
+    return s && s->Buffer ? std::string(s->Buffer.get(), s->Length) : std::string();
 }
 
 }  // namespace
 
+HostTable<LinkObject>& link_objects() {
+    static HostTable<LinkObject> table;
+    return table;
+}
+
 void destroy_link_object(void* body) {
-    static_cast<LinkObject*>(body)->~LinkObject();
+    link_objects().remove(xmem::guest(body));
 }
 
 std::string lower_case(std::string s) {
@@ -176,7 +180,8 @@ std::string Namespace::xbox_path(const ResolvedPath& p) const {
 
 }  // namespace detail
 
-NTSTATUS XBOXAPI IoCreateSymbolicLink(OBJECT_STRING* SymbolicLinkName, OBJECT_STRING* DeviceName) {
+NTSTATUS XBOXAPI IoCreateSymbolicLink(xmem::GuestPtr<OBJECT_STRING> SymbolicLinkName,
+                                      xmem::GuestPtr<OBJECT_STRING> DeviceName) {
     const std::string name = detail::from_object_string(SymbolicLinkName);
     const std::string target = detail::from_object_string(DeviceName);
     const NTSTATUS status = detail::state().ns.create_link(name, target);
@@ -185,35 +190,37 @@ NTSTATUS XBOXAPI IoCreateSymbolicLink(OBJECT_STRING* SymbolicLinkName, OBJECT_ST
     return status;
 }
 
-NTSTATUS XBOXAPI IoDeleteSymbolicLink(OBJECT_STRING* SymbolicLinkName) {
+NTSTATUS XBOXAPI IoDeleteSymbolicLink(xmem::GuestPtr<OBJECT_STRING> SymbolicLinkName) {
     return detail::state().ns.delete_link(detail::from_object_string(SymbolicLinkName));
 }
 
-NTSTATUS XBOXAPI NtOpenSymbolicLinkObject(HANDLE* LinkHandle, OBJECT_ATTRIBUTES* ObjectAttributes) {
-    *LinkHandle = nullptr;
+NTSTATUS XBOXAPI NtOpenSymbolicLinkObject(xmem::GuestPtr<HANDLE> LinkHandle,
+                                          xmem::GuestPtr<OBJECT_ATTRIBUTES> ObjectAttributes) {
+    *LinkHandle = 0;
     detail::KernelState& k = detail::state();
     std::string target;
     if (!k.ns.link_target(detail::from_object_string(ObjectAttributes->ObjectName), target))
         return STATUS_OBJECT_NAME_NOT_FOUND;
-    void* body = k.ob.create(k.ob.symbolic_link_type, sizeof(detail::LinkObject));
+    void* body = k.ob.create(k.ob.symbolic_link_type, detail::kLinkBodySize);
     if (!body) return STATUS_INSUFFICIENT_RESOURCES;
-    new (body) detail::LinkObject{target};
-    const NTSTATUS status = k.ob.insert_handle(body, LinkHandle);
+    detail::link_objects().add(xmem::guest(body)).target = target;
+    const NTSTATUS status = k.ob.insert_handle(body, LinkHandle.get());
     k.ob.dereference(body);   // the handle holds the object now
     return status;
 }
 
-NTSTATUS XBOXAPI NtQuerySymbolicLinkObject(HANDLE LinkHandle, OBJECT_STRING* LinkTarget, ULONG* ReturnedLength) {
+NTSTATUS XBOXAPI NtQuerySymbolicLinkObject(HANDLE LinkHandle, xmem::GuestPtr<OBJECT_STRING> LinkTarget,
+                                           xmem::GuestPtr<ULONG> ReturnedLength) {
     detail::KernelState& k = detail::state();
     void* body = nullptr;
     NTSTATUS status = k.ob.reference_by_handle(LinkHandle, k.ob.symbolic_link_type.guest, &body);
     if (!nt_success(status)) return status;
-    const std::string& target = static_cast<detail::LinkObject*>(body)->target;
+    const std::string target = detail::link_objects().find(xmem::guest(body))->target;
     if (ReturnedLength) *ReturnedLength = ULONG(target.size());
     if (target.size() > LinkTarget->MaximumLength) {
         status = STATUS_BUFFER_TOO_SMALL;
     } else {
-        std::copy(target.begin(), target.end(), LinkTarget->Buffer);
+        std::copy(target.begin(), target.end(), LinkTarget->Buffer.get());
         LinkTarget->Length = USHORT(target.size());
         status = STATUS_SUCCESS;
     }

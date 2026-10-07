@@ -3,6 +3,7 @@
 // folders (spec M2 §7: kernel tests call the kernel functions directly, with Xbox-layout structures).
 #include <xkrnl/kernel.h>
 #include <xkrnl/xbox_types.h>
+#include <xmem/guest.h>
 
 #include <filesystem>
 #include <fstream>
@@ -13,14 +14,22 @@
 #include <system_error>
 #include <vector>
 
+#include "guest_block.h"
+
+using test_support::g;
+
 struct KernelFixture {
+    // Guest memory for the test's structures and the kernel's arena, at a non-zero base (spec M14 plan Task 2).
+    test_support::GuestBlock block;
     std::filesystem::path root;
     std::unique_ptr<xkrnl::Kernel> kernel;
 
     // deterministic: spec M4b-D3's mode (virtual clock, run token). Never paced: a test must not sleep for pacing.
     // guest_code_end: Config::guest_code_end (spec M4b-D13); with it above 0, every function below it counts as guest code,
     // so the test's own functions run on the guest stack when called through call_guest.
-    explicit KernelFixture(xkrnl::HostHooks hooks = {}, bool deterministic = false, uint32_t guest_code_end = 0) {
+    explicit KernelFixture(xkrnl::HostHooks hooks = {}, bool deterministic = false, uint32_t guest_code_end = 0,
+                           test_support::GuestLayout layout = test_support::GuestLayout::Block)
+        : block(layout) {
         root = std::filesystem::temp_directory_path() / ("xkrnl_test_" + std::to_string(std::random_device{}()));
         std::filesystem::create_directories(root / "data");
         std::filesystem::create_directories(root / "userdata");
@@ -31,6 +40,7 @@ struct KernelFixture {
         config.paced = false;
         config.guest_code_begin = 0;
         config.guest_code_end = guest_code_end;
+        config.arena = block.arena();
         kernel = std::make_unique<xkrnl::Kernel>(std::move(config), hooks);
         kernel->make_current();
     }
@@ -69,18 +79,20 @@ inline int count_log_lines_starting_with(const std::string& prefix) {
     return n;
 }
 
-// An OBJECT_STRING over its own copy of `text`, for passing Xbox names to kernel functions.
+// An OBJECT_STRING over its own copy of `text`, both in the test's guest memory, for passing Xbox names to kernel
+// functions.
 struct XString {
     std::string text;
-    xkrnl::OBJECT_STRING str{};
-    explicit XString(std::string t) : text(std::move(t)) {
+    xkrnl::OBJECT_STRING& str;
+    explicit XString(std::string t)
+        : text(std::move(t)), str(test_support::GuestBlock::current()->object<xkrnl::OBJECT_STRING>()) {
         str.Length = xkrnl::USHORT(text.size());
         str.MaximumLength = xkrnl::USHORT(text.size());
-        str.Buffer = text.data();
+        str.Buffer = xmem::GuestPtr<char>::from(test_support::GuestBlock::current()->string(text));
     }
     XString(const XString&) = delete;
     XString& operator=(const XString&) = delete;
-    xkrnl::OBJECT_STRING* get() { return &str; }
+    xmem::GuestPtr<xkrnl::OBJECT_STRING> get() { return xmem::GuestPtr<xkrnl::OBJECT_STRING>::from(&str); }
 };
 
 // Relative timeouts are negative counts of 100 ns.
@@ -88,13 +100,15 @@ inline xkrnl::LARGE_INTEGER relative_ms(int64_t ms) {
     return xkrnl::LARGE_INTEGER{-ms * 10000};
 }
 
-// OBJECT_ATTRIBUTES for an absolute Xbox path, for the file functions.
+// OBJECT_ATTRIBUTES for an absolute Xbox path, in the test's guest memory, for the file functions.
 struct XPath {
     XString name;
-    xkrnl::OBJECT_ATTRIBUTES attributes;
+    xkrnl::OBJECT_ATTRIBUTES& attributes;
     explicit XPath(std::string path)
-        : name(std::move(path)), attributes{nullptr, name.get(), xkrnl::OBJ_CASE_INSENSITIVE} {}
+        : name(std::move(path)),
+          attributes(test_support::GuestBlock::current()->object(
+              xkrnl::OBJECT_ATTRIBUTES{0, name.get(), xkrnl::OBJ_CASE_INSENSITIVE})) {}
     XPath(const XPath&) = delete;
     XPath& operator=(const XPath&) = delete;
-    xkrnl::OBJECT_ATTRIBUTES* get() { return &attributes; }
+    xmem::GuestPtr<xkrnl::OBJECT_ATTRIBUTES> get() { return xmem::GuestPtr<xkrnl::OBJECT_ATTRIBUTES>::from(&attributes); }
 };

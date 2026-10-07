@@ -22,15 +22,17 @@ size_t committed_bytes() {
 KernelState* create_state(Config config, HostHooks hooks) {
     if (config.deterministic && config.state_slot.base) {
         void* slot = config.state_slot.base;
+        // A slot in committed memory (jsrf.exe's image, spec M14-D1) is used as it is; a reserved one is committed.
+        const bool commit = !config.state_slot.committed;
         if (config.state_slot.size < committed_bytes() ||
-            !xplat_vm_commit(slot, committed_bytes(), XPLAT_VM_READ | XPLAT_VM_WRITE)) {
+            (commit && !xplat_vm_commit(slot, committed_bytes(), XPLAT_VM_READ | XPLAT_VM_WRITE))) {
             std::fprintf(stderr, "xkrnl: cannot commit %zu bytes at the kernel state slot %p\n", committed_bytes(), slot);
             std::abort();
         }
         try {
             return new (slot) KernelState(std::move(config), hooks, /*in_fixed_slot=*/true);
         } catch (...) {
-            xplat_vm_decommit(slot, committed_bytes());   // the host keeps the reservation; give the pages back
+            if (commit) xplat_vm_decommit(slot, committed_bytes());   // the host keeps the reservation
             throw;
         }
     }
@@ -40,8 +42,9 @@ KernelState* create_state(Config config, HostHooks hooks) {
 void StateDeleter::operator()(KernelState* state) const {
     if (!state) return;
     if (state->in_fixed_slot) {
+        const bool committed = state->config.state_slot.committed;
         state->~KernelState();
-        xplat_vm_decommit(state, committed_bytes());   // the slot's reservation belongs to the host
+        if (!committed) xplat_vm_decommit(state, committed_bytes());   // the slot's reservation belongs to the host
     } else {
         delete state;
     }

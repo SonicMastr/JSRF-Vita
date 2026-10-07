@@ -6,10 +6,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <vector>
 
 #include "clock.h"
+#include "kernel_memory.h"
 #include "mixer.h"
 #include "xdsound/xdsound.h"
 
@@ -35,14 +38,16 @@ Listener3d g_listener;
 Listener3d g_pending_listener;
 bool g_listener_pending = false;
 
-// The kernel timer and DPC of the mix clock. Host memory: only the kernel's timer code touches them.
-xkrnl::KTIMER g_timer;
-xkrnl::KDPC g_dpc;
+// The kernel timer and DPC of the mix clock, in the kernel pool (spec M14-D5: kernel objects live in guest memory),
+// whose lifetime they share.
+xkrnl::KTIMER* g_timer = nullptr;
+xkrnl::KDPC* g_dpc = nullptr;
 std::atomic<bool> g_clock_running{false};
 
 VoiceState voice_state(const Buffer& b) {
     VoiceState v;
-    v.data = b.data;
+    // The mixer is pure host code over host pointers: the guest address is converted here, when the voice is published.
+    v.data = b.data ? xmem::host<const uint8_t>(b.data) : nullptr;
     v.bytes = b.bytes;
     v.format_tag = b.format.wFormatTag;
     v.channels = b.format.nChannels;
@@ -74,15 +79,16 @@ void arm_next_tick() {
     const uint64_t now = xkrnl::KeQueryInterruptTime();
     xkrnl::LARGE_INTEGER due;
     due.QuadPart = -int64_t((now / kTickTicks + 1) * kTickTicks - now);
-    xkrnl::KeSetTimer(&g_timer, due, &g_dpc);
+    xkrnl::KeSetTimer(xmem::GuestPtr<xkrnl::KTIMER>::from(g_timer), due, xmem::GuestPtr<xkrnl::KDPC>::from(g_dpc));
 }
 
 // The mix clock's DPC: host code at DISPATCH_LEVEL (on the timer/DPC thread, or on the token holder in deterministic
-// mode). It takes only the mixer lock and calls no guest code (M6-D9).
-void XBOXAPI on_tick(xkrnl::KDPC*, xkrnl::PVOID, xkrnl::PVOID, xkrnl::PVOID) {
-    if (!g_clock_running) return;
+// mode). It takes only the mixer lock and calls no guest code (M6-D9). A host routine (spec M14-D5).
+uint32_t on_tick(const uint32_t*, uint32_t) {
+    if (!g_clock_running) return 0;
     mix_until(now());
     arm_next_tick();
+    return 0;
 }
 
 }  // namespace
@@ -174,8 +180,16 @@ void start_mix_clock() {
         if (!g_outputs_set || g_clock_running) return;
         g_has_last_tick = false;
     }
-    xkrnl::KeInitializeTimerEx(&g_timer, xkrnl::NotificationTimer);
-    xkrnl::KeInitializeDpc(&g_dpc, &on_tick, nullptr);
+    g_timer = static_cast<xkrnl::KTIMER*>(pool_alloc(sizeof(xkrnl::KTIMER)));
+    g_dpc = static_cast<xkrnl::KDPC*>(pool_alloc(sizeof(xkrnl::KDPC)));
+    if (!g_timer || !g_dpc) {
+        // The mix clock is part of every run (M6-D2), and the pool is guest memory the game sized: a full pool this
+        // early is a broken boot, not something to run without.
+        std::fprintf(stderr, "xdsound: no pool memory for the mix clock\n");
+        std::abort();
+    }
+    xkrnl::KeInitializeTimerEx(xmem::GuestPtr<xkrnl::KTIMER>::from(g_timer), xkrnl::NotificationTimer);
+    xkrnl::KeInitializeDpc(xmem::GuestPtr<xkrnl::KDPC>::from(g_dpc), xkrnl::host_routine(&on_tick), 0);
     g_clock_running = true;
     arm_next_tick();
 }
@@ -209,6 +223,8 @@ void reset_mixing() {
     g_pending_listener = Listener3d();
     g_listener_pending = false;
     g_buffers.clear();
+    buffer_table().clear();
+    forget_directsound_objects();
 }
 
 }  // namespace xdsound::detail

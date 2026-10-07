@@ -8,6 +8,7 @@
 
 #include <xkrnl/callconv.h>
 #include <xkrnl/xdk_replacement.h>
+#include <xmem/guest.h>
 
 #include "xapi/xinput_types.h"
 
@@ -93,14 +94,20 @@ void set_input_source(InputSource* source);
 // The nine replacements, named as in symbols/xdk.csv; the host registers each row.
 const std::vector<xkrnl::XdkReplacement>& input_replacements();
 
-void XBOXAPI XInitDevices(uint32_t preallocated_type_count, const XDEVICE_PREALLOC_TYPE* preallocated_types);
-uint32_t XBOXAPI XGetDevices(void* device_type);
-int32_t XBOXAPI XGetDeviceChanges(void* device_type, uint32_t* insertions, uint32_t* removals);
-void* XBOXAPI XInputOpen(void* device_type, uint32_t port, uint32_t slot, void* polling_parameters);
-void XBOXAPI XInputClose(void* device);
-uint32_t XBOXAPI XInputGetCapabilities(void* device, XINPUT_CAPABILITIES* capabilities);
-uint32_t XBOXAPI XInputPoll(void* device);
-uint32_t XBOXAPI XInputGetState(void* device, XINPUT_STATE* state);
-uint32_t XBOXAPI XInputSetState(void* device, XINPUT_FEEDBACK* feedback);
+// They take and give guest addresses (spec M14-D3): a structure the function reads or fills is a GuestPtr (a 4-byte
+// stack argument, as on the Xbox); a device type is compared by its guest address and never read; a device handle is
+// the guest address of the record XInputOpen allocated.
+void XBOXAPI XInitDevices(uint32_t preallocated_type_count,
+                          xmem::GuestPtr<const XDEVICE_PREALLOC_TYPE> preallocated_types);
+uint32_t XBOXAPI XGetDevices(xmem::GuestAddr device_type);
+int32_t XBOXAPI XGetDeviceChanges(xmem::GuestAddr device_type, xmem::GuestPtr<uint32_t> insertions,
+                                  xmem::GuestPtr<uint32_t> removals);
+xmem::GuestAddr XBOXAPI XInputOpen(xmem::GuestAddr device_type, uint32_t port, uint32_t slot,
+                                   xmem::GuestAddr polling_parameters);
+void XBOXAPI XInputClose(xmem::GuestAddr device);
+uint32_t XBOXAPI XInputGetCapabilities(xmem::GuestAddr device, xmem::GuestPtr<XINPUT_CAPABILITIES> capabilities);
+uint32_t XBOXAPI XInputPoll(xmem::GuestAddr device);
+uint32_t XBOXAPI XInputGetState(xmem::GuestAddr device, xmem::GuestPtr<XINPUT_STATE> state);
+uint32_t XBOXAPI XInputSetState(xmem::GuestAddr device, xmem::GuestPtr<XINPUT_FEEDBACK> feedback);
 
 }  // namespace xapi

@@ -14,9 +14,11 @@ if(TARGET game_recomp)
   target_compile_definitions(jsrf PRIVATE JSRF_HAVE_RECOMP)
 endif()
 # Layout flags (spec §6.1): base the exe at 0x10000 with no relocation so the XBE range 0x11000+ is
-# reserved by the Windows loader; /SECTION:.text,ERW makes the reservation array writable+executable.
+# reserved by the Windows loader; /SECTION:.text,ERW makes the reservation array writable+executable, and
+# /SECTION:.arena,ERW the guest block (the arena and the kernel-state slot, spec M14-D1).
 target_link_options(jsrf PRIVATE
-  /BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO /INCREMENTAL:NO /SECTION:.text,ERW)
+  /BASE:0x10000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE /SAFESEH:NO /INCREMENTAL:NO /SECTION:.text,ERW
+  /SECTION:.arena,ERW)
 # The host reads symbols/ next to jsrf.exe. A custom target (not a POST_BUILD step of jsrf) copies them, so an edit to
 # symbols/*.csv alone reaches the build directory without relinking jsrf; a stale copy would hide the edit.
 add_custom_target(jsrf_symbols ALL

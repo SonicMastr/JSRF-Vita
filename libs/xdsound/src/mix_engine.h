@@ -47,7 +47,9 @@ void start_mix_clock();
 // Renders the output frames of (last tick, t] to the outputs, then makes t the last tick. The DPC calls it with the
 // clock's time; tests call it directly.
 void mix_until(uint64_t t);
-// Forgets the voices, the listener and the clock's last tick (tests).
+// Forgets the voices, the listener, the clock's last tick, the buffers' and the DirectSound objects' host state (tests).
 void reset_mixing();
+// Forgets every DirectSound object's host state (dsound.cpp; reset_mixing calls it).
+void forget_directsound_objects();
 
 }  // namespace xdsound::detail

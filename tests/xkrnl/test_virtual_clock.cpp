@@ -76,10 +76,10 @@ void XBOXAPI read_every_clock(PVOID) {
     ClockReadings& r = g_readings;
     r.interrupt[0] = KeQueryInterruptTime();   // at 0
     r.interrupt[1] = KeQueryInterruptTime();   // 1 us later: 10 in 100 ns units
-    xapi::QueryPerformanceCounter(&r.qpc);     // at 2 us
+    xapi::QueryPerformanceCounter(g(&r.qpc));   // at 2 us
     r.interrupt[2] = KeQueryInterruptTime();   // at 3 us
     LARGE_INTEGER now{};
-    KeQuerySystemTime(&now);                   // at 4 us; system time does not step
+    KeQuerySystemTime(g(&now));                   // at 4 us; system time does not step
     r.system = now.QuadPart;
     KeStallExecutionProcessor(5000);           // 5 ms of virtual time, no host wait
     r.interrupt[3] = KeQueryInterruptTime();   // at 5,004 us
@@ -100,11 +100,11 @@ void XBOXAPI count_dpc(KDPC*, PVOID, PVOID argument1, PVOID) {
 TEST_CASE("in deterministic mode every guest time source reads the virtual clock (spec M4b-D4)") {
     KernelFixture f({}, /*deterministic=*/true);
     g_readings = {};
-    HANDLE thread = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &read_every_clock, nullptr, FALSE, FALSE, nullptr) ==
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&read_every_clock>(), 0, FALSE, FALSE, 0) ==
             STATUS_SUCCESS);
     LARGE_INTEGER five_seconds = relative_ms(5000);
-    REQUIRE(NtWaitForSingleObject(thread, FALSE, &five_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     NtClose(thread);
     CHECK(g_readings.interrupt[0] == 0);
     CHECK(g_readings.interrupt[1] == 10);
@@ -122,11 +122,11 @@ TEST_CASE("in deterministic mode no thread expires timers: service() does, at th
     f.kernel->start_services();   // starts nothing in deterministic mode
     g_dpc_runs = 0;
     detail::KernelState& k = detail::state();
-    KTIMER timer;
-    KDPC dpc;
-    KeInitializeTimerEx(&timer, NotificationTimer);
-    KeInitializeDpc(&dpc, &count_dpc, nullptr);
-    KeSetTimer(&timer, relative_ms(4), &dpc);
+    KTIMER& timer = test_support::GuestBlock::current()->object<KTIMER>();
+    KDPC& dpc = test_support::GuestBlock::current()->object<KDPC>();
+    KeInitializeTimerEx(g(&timer), NotificationTimer);
+    KeInitializeDpc(g(&dpc), test_support::routine<&count_dpc>(), 0);
+    KeSetTimer(g(&timer), relative_ms(4), g(&dpc));
     CHECK(k.timers.earliest_due_100ns() == std::optional<uint64_t>(40'000));   // the clock is at 0
     xplat_sleep_ns(20'000'000);   // 20 ms of host time pass, but no timer thread runs
     k.timers.service(detail::current_thread(), detail::interrupt_time_100ns(k));
@@ -151,11 +151,11 @@ TEST_CASE("service() restores the IRQL it raised from, so a guest thread at APC_
     KernelFixture f({}, /*deterministic=*/true);
     g_dpc_runs = 0;
     detail::KernelState& k = detail::state();
-    KTIMER timer;
-    KDPC dpc;
-    KeInitializeTimerEx(&timer, NotificationTimer);
-    KeInitializeDpc(&dpc, &count_dpc, nullptr);
-    KeSetTimer(&timer, relative_ms(1), &dpc);
+    KTIMER& timer = test_support::GuestBlock::current()->object<KTIMER>();
+    KDPC& dpc = test_support::GuestBlock::current()->object<KDPC>();
+    KeInitializeTimerEx(g(&timer), NotificationTimer);
+    KeInitializeDpc(g(&dpc), test_support::routine<&count_dpc>(), 0);
+    KeSetTimer(g(&timer), relative_ms(1), g(&dpc));
     k.clock->advance_to(1'000'000);
     detail::ThreadContext& self = detail::current_thread();
     REQUIRE(KfRaiseIrql(APC_LEVEL) == PASSIVE_LEVEL);
@@ -169,13 +169,13 @@ TEST_CASE("service() restores the IRQL it raised from, so a guest thread at APC_
 TEST_CASE("in deterministic mode an absolute due time is measured against the epoch-based system time (spec M4b-D4)") {
     KernelFixture f({}, /*deterministic=*/true);
     detail::KernelState& k = detail::state();
-    KTIMER timer;
-    KeInitializeTimerEx(&timer, NotificationTimer);
+    KTIMER& timer = test_support::GuestBlock::current()->object<KTIMER>();
+    KeInitializeTimerEx(g(&timer), NotificationTimer);
     LARGE_INTEGER due;
     due.QuadPart = detail::kDeterministicEpoch100ns + 40'000;   // 4 ms after the epoch, i.e. after the clock's start
-    KeSetTimer(&timer, due, nullptr);
+    KeSetTimer(g(&timer), due, nullptr);
     CHECK(k.timers.earliest_due_100ns() == std::optional<uint64_t>(40'000));
-    KeCancelTimer(&timer);
+    KeCancelTimer(g(&timer));
 }
 
 namespace {
@@ -187,12 +187,12 @@ void check_is_epoch(const char* what, const LARGE_INTEGER& time) {
 
 void check_file_times(const char* path) {
     XPath p(path);
-    HANDLE h = nullptr;
+    HANDLE h = 0;
     IO_STATUS_BLOCK iosb{};
-    REQUIRE(NtCreateFile(&h, GENERIC_READ, p.get(), &iosb, nullptr, 0, 0, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT) ==
+    REQUIRE(NtCreateFile(g(&h), GENERIC_READ, p.get(), g(&iosb), nullptr, 0, 0, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT) ==
             STATUS_SUCCESS);
     FILE_NETWORK_OPEN_INFORMATION info{};
-    REQUIRE(NtQueryInformationFile(h, &iosb, &info, sizeof info, FileNetworkOpenInformation) == STATUS_SUCCESS);
+    REQUIRE(NtQueryInformationFile(h, g(&iosb), g(&info), sizeof info, FileNetworkOpenInformation) == STATUS_SUCCESS);
     check_is_epoch("creation", info.CreationTime);
     check_is_epoch("last access", info.LastAccessTime);
     check_is_epoch("last write", info.LastWriteTime);
@@ -203,12 +203,12 @@ void check_file_times(const char* path) {
 // Lists the first entry of `path` (a directory) and checks its four times.
 void check_listing_times(const char* path) {
     XPath dir(path);
-    HANDLE h = nullptr;
+    HANDLE h = 0;
     IO_STATUS_BLOCK iosb{};
-    REQUIRE(NtOpenFile(&h, GENERIC_READ, dir.get(), &iosb, FILE_SHARE_READ, FILE_DIRECTORY_FILE) == STATUS_SUCCESS);
+    REQUIRE(NtOpenFile(g(&h), GENERIC_READ, dir.get(), g(&iosb), FILE_SHARE_READ, FILE_DIRECTORY_FILE) == STATUS_SUCCESS);
     alignas(8) uint8_t buffer[0x200];
     XString all("*");
-    REQUIRE(NtQueryDirectoryFile(h, nullptr, nullptr, nullptr, &iosb, buffer, sizeof buffer, FileDirectoryInformation,
+    REQUIRE(NtQueryDirectoryFile(h, 0, 0, 0, g(&iosb), g(buffer, sizeof buffer), sizeof buffer, FileDirectoryInformation,
                                  all.get(), FALSE) == STATUS_SUCCESS);
     const auto* e = reinterpret_cast<const FILE_DIRECTORY_INFORMATION*>(buffer);
     check_is_epoch("listing creation", e->CreationTime);
@@ -236,8 +236,8 @@ TEST_CASE("in normal mode there is no virtual clock and the QPC replacement read
     CHECK_FALSE(read_virtual_clock_ns().has_value());
     CHECK_FALSE(f.kernel->virtual_time_ns().has_value());
     int64_t a = 0, b = 0;
-    xapi::QueryPerformanceCounter(&a);
+    xapi::QueryPerformanceCounter(g(&a));
     xplat_sleep_ns(2'000'000);
-    xapi::QueryPerformanceCounter(&b);
+    xapi::QueryPerformanceCounter(g(&b));
     CHECK(b - a >= 1'400'000);   // at least 2 ms at 733 MHz, minus rounding: host time moved it
 }

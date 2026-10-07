@@ -16,32 +16,32 @@ TEST_CASE("handles are multiples of 4, carry the object's type, and closing free
     REQUIRE(thread_type != nullptr);
     const size_t pool_before = k.pool.bytes_in_use();
 
-    HANDLE h = nullptr;
-    REQUIRE(NtCreateEvent(&h, nullptr, NotificationEvent, TRUE) == STATUS_SUCCESS);
-    CHECK(h != nullptr);
-    CHECK(uintptr_t(h) % 4 == 0);
+    HANDLE h = 0;
+    REQUIRE(NtCreateEvent(g(&h), nullptr, NotificationEvent, TRUE) == STATUS_SUCCESS);
+    CHECK(h != 0);
+    CHECK(h % 4 == 0);
     CHECK(k.ob.open_handles() == 1);
 
-    PVOID body = nullptr;
-    REQUIRE(ObReferenceObjectByHandle(h, event_type, &body) == STATUS_SUCCESS);
-    const OBJECT_HEADER* header = detail::ObjectManager::header_of(body);
+    PVOID body = 0;
+    REQUIRE(ObReferenceObjectByHandle(h, test_support::GuestBlock::ptr(event_type), g(&body)) == STATUS_SUCCESS);
+    const OBJECT_HEADER* header = detail::ObjectManager::header_of(xmem::host<const void>(body));
     CHECK(header->PointerCount == 2);   // the handle's reference and ours
     CHECK(header->HandleCount == 1);
-    CHECK(header->Type == event_type);
-    CHECK(reinterpret_cast<const uint8_t*>(body) - reinterpret_cast<const uint8_t*>(header) == sizeof(OBJECT_HEADER));
-    CHECK(static_cast<KEVENT*>(body)->Header.SignalState == 1);
-    CHECK(uintptr_t(body) < 0x80000000u);
+    CHECK(header->Type.get() == event_type);
+    CHECK(xmem::host<const uint8_t>(body) - reinterpret_cast<const uint8_t*>(header) == sizeof(OBJECT_HEADER));
+    CHECK(xmem::host<KEVENT>(body)->Header.SignalState == 1);
+    CHECK(body < 0x80000000u);
 
-    PVOID wrong = &h;
-    CHECK(ObReferenceObjectByHandle(h, thread_type, &wrong) == STATUS_OBJECT_TYPE_MISMATCH);
-    CHECK(wrong == nullptr);
+    PVOID wrong = 0x1234;   // overwritten with null on failure
+    CHECK(ObReferenceObjectByHandle(h, test_support::GuestBlock::ptr(thread_type), g(&wrong)) == STATUS_OBJECT_TYPE_MISMATCH);
+    CHECK(wrong == 0);
     ObfDereferenceObject(body);
     CHECK(header->PointerCount == 1);
 
     CHECK(NtClose(h) == STATUS_SUCCESS);
     CHECK(NtClose(h) == STATUS_INVALID_HANDLE);
-    CHECK(ObReferenceObjectByHandle(h, nullptr, &body) == STATUS_INVALID_HANDLE);
-    CHECK(ObReferenceObjectByHandle(reinterpret_cast<HANDLE>(uintptr_t(6)), nullptr, &body) == STATUS_INVALID_HANDLE);
+    CHECK(ObReferenceObjectByHandle(h, nullptr, g(&body)) == STATUS_INVALID_HANDLE);
+    CHECK(ObReferenceObjectByHandle(HANDLE(6), nullptr, g(&body)) == STATUS_INVALID_HANDLE);
     CHECK(k.ob.open_handles() == 0);
     CHECK(k.pool.bytes_in_use() == pool_before);   // the object's memory went back to the pool
 }
@@ -50,21 +50,21 @@ TEST_CASE("an object stays alive after its handle is closed while a reference re
     KernelFixture f;
     detail::KernelState& k = detail::state();
     detail::current_thread();   // the waits below adopt this thread: let that allocation happen before measuring
-    HANDLE h = nullptr;
-    REQUIRE(NtCreateEvent(&h, nullptr, SynchronizationEvent, FALSE) == STATUS_SUCCESS);
-    PVOID body = nullptr;
-    REQUIRE(ObReferenceObjectByHandle(h, nullptr, &body) == STATUS_SUCCESS);
+    HANDLE h = 0;
+    REQUIRE(NtCreateEvent(g(&h), nullptr, SynchronizationEvent, FALSE) == STATUS_SUCCESS);
+    PVOID body = 0;
+    REQUIRE(ObReferenceObjectByHandle(h, nullptr, g(&body)) == STATUS_SUCCESS);
     const size_t pool_with_event = k.pool.bytes_in_use();
-    const OBJECT_HEADER* header = detail::ObjectManager::header_of(body);
+    const OBJECT_HEADER* header = detail::ObjectManager::header_of(xmem::host<const void>(body));
     REQUIRE(NtClose(h) == STATUS_SUCCESS);
     // Our reference keeps the object: the handle's reference is gone, the memory is not.
     CHECK(header->PointerCount == 1);
     CHECK(header->HandleCount == 0);
     CHECK(k.pool.bytes_in_use() == pool_with_event);
     // Still usable through the pointer: signal it and wait on it.
-    CHECK(KeSetEvent(static_cast<KEVENT*>(body), 0, FALSE) == 0);
+    CHECK(KeSetEvent(xmem::GuestPtr<KEVENT>::at(body), 0, FALSE) == 0);
     LARGE_INTEGER zero{0};
-    CHECK(KeWaitForSingleObject(body, 0, kKernelMode, FALSE, &zero) == STATUS_WAIT_0);
+    CHECK(KeWaitForSingleObject(body, 0, kKernelMode, FALSE, g(&zero)) == STATUS_WAIT_0);
     ObfDereferenceObject(body);
     CHECK(k.pool.bytes_in_use() < pool_with_event);   // the last reference went: the memory was freed
 }
@@ -72,10 +72,10 @@ TEST_CASE("an object stays alive after its handle is closed while a reference re
 TEST_CASE("named events are not supported yet (spec M2 §4.5)") {
     KernelFixture f;
     XString name("\\BaseNamedObjects\\test");
-    OBJECT_ATTRIBUTES attributes{nullptr, name.get(), OBJ_CASE_INSENSITIVE};
-    HANDLE h = nullptr;
-    CHECK(NtCreateEvent(&h, &attributes, NotificationEvent, FALSE) == STATUS_NOT_IMPLEMENTED);
-    CHECK(h == nullptr);
+    OBJECT_ATTRIBUTES attributes{0, name.get(), OBJ_CASE_INSENSITIVE};
+    HANDLE h = 0;
+    CHECK(NtCreateEvent(g(&h), g(&attributes), NotificationEvent, FALSE) == STATUS_NOT_IMPLEMENTED);
+    CHECK(h == 0);
 }
 
 TEST_CASE("data exports are kernel-owned storage below 2 GB (spec M2 §4.4)") {
@@ -87,7 +87,7 @@ TEST_CASE("data exports are kernel-owned storage below 2 GB (spec M2 §4.4)") {
     REQUIRE(tick != nullptr);
     CHECK(*static_cast<uint32_t*>(tick) == 0);
     CHECK(f.kernel->data_export(156) == tick);   // the same storage every time
-    CHECK(uintptr_t(tick) < 0x80000000u);
+    CHECK(xmem::guest(tick) < 0x80000000u);
     CHECK(f.kernel->data_export(187) == nullptr);   // NtClose is a function
     CHECK(f.kernel->data_export(5) == nullptr);     // not imported
 }

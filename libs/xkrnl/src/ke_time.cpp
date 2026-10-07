@@ -72,7 +72,7 @@ int TickCounter::run(void* self) {
 
 }  // namespace detail
 
-void XBOXAPI KeQuerySystemTime(LARGE_INTEGER* CurrentTime) {
+void XBOXAPI KeQuerySystemTime(xmem::GuestPtr<LARGE_INTEGER> CurrentTime) {
     CurrentTime->QuadPart = detail::system_time_100ns(detail::state());
 }
 
@@ -82,12 +82,21 @@ uint64_t XBOXAPI KeQueryInterruptTime() {
     return detail::interrupt_time_100ns(k);
 }
 
-NTSTATUS XBOXAPI KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, LARGE_INTEGER* Interval) {
+NTSTATUS delay_execution(KPROCESSOR_MODE wait_mode, bool alertable, int64_t interval) {
+    LARGE_INTEGER due;
+    due.QuadPart = interval;
+    const NTSTATUS status =
+        detail::state().dispatcher.wait(detail::current_thread(), nullptr, 0, WaitAny, alertable, wait_mode, &due);
+    return status == STATUS_TIMEOUT ? STATUS_SUCCESS : status;
+}
+
+NTSTATUS XBOXAPI KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
+                                        xmem::GuestPtr<LARGE_INTEGER> Interval) {
     // A wait on no objects: it ends at the timeout, or early for an APC when alertable. Only an alertable
     // user-mode wait delivers user APCs (Dispatcher::wait), so the caller's own WaitMode is passed on. Running out
     // the full interval is success for a delay.
     const NTSTATUS status = detail::state().dispatcher.wait(detail::current_thread(), nullptr, 0, WaitAny,
-                                                            Alertable != 0, WaitMode, Interval);
+                                                            Alertable != 0, WaitMode, Interval.get());
     return status == STATUS_TIMEOUT ? STATUS_SUCCESS : status;
 }
 

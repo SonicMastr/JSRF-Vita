@@ -10,6 +10,7 @@
 
 #include "log.h"
 #include "runtime/crash.h"
+#include "guest_block.h"
 
 namespace {
 
@@ -28,9 +29,10 @@ int main(int argc, char** argv) {
     host::runtime::install_crash_handler(nullptr, log_file.parent_path() / "jsrf_crash_probe.dmp");
     xkrnl::Kernel kernel(xkrnl::Config{}, xkrnl::HostHooks{});
     kernel.make_current();
-    xkrnl::HANDLE thread = nullptr;
-    if (xkrnl::PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, &crash_now, nullptr, xkrnl::FALSE, xkrnl::FALSE,
-                                      nullptr) != 0)
+    xkrnl::HANDLE thread = 0;
+    // The kernel has its own arena and xmem's base is 0 (as in jsrf.exe), so a host variable is a guest one.
+    if (xkrnl::PsCreateSystemThreadEx(xmem::GuestPtr<xkrnl::HANDLE>::from(&thread), 0, 0, 0, nullptr,
+                                      test_support::routine<&crash_now>(), 0, xkrnl::FALSE, xkrnl::FALSE, 0) != 0)
         return 4;
     kernel.wait_for_exit();   // the crash ends the process before this returns
     return 5;

@@ -128,40 +128,40 @@ NTSTATUS open_raw_volume(FileObject& f, ACCESS_MASK access, ULONG disposition, U
 }
 
 NTSTATUS raw_read(KernelState& k, FileObject& f, HANDLE event, PIO_APC_ROUTINE apc, PVOID apc_context,
-                  IO_STATUS_BLOCK* iosb, PVOID buffer, ULONG length, const LARGE_INTEGER* byte_offset) {
+                  xmem::GuestPtr<IO_STATUS_BLOCK> iosb, PVOID buffer, ULONG length, const LARGE_INTEGER* byte_offset) {
     uint64_t offset = 0;
     NTSTATUS status = choose_offset(f, byte_offset, /*for_write=*/false, offset);
-    if (!nt_success(status)) return complete_io(k, nullptr, nullptr, nullptr, iosb, status, 0);
+    if (!nt_success(status)) return complete_io(k, 0, 0, 0, iosb, status, 0);
     const uint64_t size = f.device->total_bytes;
-    if (length > 0 && offset >= size) return complete_io(k, nullptr, nullptr, nullptr, iosb, STATUS_END_OF_FILE, 0);
+    if (length > 0 && offset >= size) return complete_io(k, 0, 0, 0, iosb, STATUS_END_OF_FILE, 0);
     // A read that runs past the end of the device is cut short, like any file.
     const ULONG count = ULONG(std::min<uint64_t>(length, size - std::min(offset, size)));
     int64_t from_host = 0;
     if (f.file) {
-        from_host = xplat_file_read_at(f.file, offset, buffer, count);
-        if (from_host < 0) return complete_io(k, nullptr, nullptr, nullptr, iosb, STATUS_UNSUCCESSFUL, 0);
+        from_host = xplat_file_read_at(f.file, offset, xmem::host<void>(buffer), count);
+        if (from_host < 0) return complete_io(k, 0, 0, 0, iosb, STATUS_UNSUCCESSFUL, 0);
     }
     // What the host file does not have, a disk has as zeros: the table on a fresh disk, the volume's blocks.
-    std::memset(static_cast<uint8_t*>(buffer) + from_host, 0, size_t(count - from_host));
+    std::memset(xmem::host<uint8_t>(buffer) + from_host, 0, size_t(count - from_host));
     f.position = offset + count;
     note_first_read(f, count, offset);
     return complete_io(k, event, apc, apc_context, iosb, STATUS_SUCCESS, count);
 }
 
 NTSTATUS raw_write(KernelState& k, FileObject& f, HANDLE event, PIO_APC_ROUTINE apc, PVOID apc_context,
-                   IO_STATUS_BLOCK* iosb, PVOID buffer, ULONG length, const LARGE_INTEGER* byte_offset) {
+                   xmem::GuestPtr<IO_STATUS_BLOCK> iosb, PVOID buffer, ULONG length, const LARGE_INTEGER* byte_offset) {
     // "Write at the end of the file" means nothing on a disk.
     if (byte_offset && byte_offset->QuadPart == kWriteToEndOfFile)
-        return complete_io(k, nullptr, nullptr, nullptr, iosb, STATUS_INVALID_PARAMETER, 0);
+        return complete_io(k, 0, 0, 0, iosb, STATUS_INVALID_PARAMETER, 0);
     uint64_t offset = 0;
     NTSTATUS status = choose_offset(f, byte_offset, /*for_write=*/true, offset);
-    if (!nt_success(status)) return complete_io(k, nullptr, nullptr, nullptr, iosb, status, 0);
+    if (!nt_success(status)) return complete_io(k, 0, 0, 0, iosb, status, 0);
     // A device has a size, and the disk file must not grow without bound on the host.
     const uint64_t size = f.device->total_bytes;
     if (offset > size || length > size - offset)
-        return complete_io(k, nullptr, nullptr, nullptr, iosb, STATUS_DISK_FULL, 0);
-    if (f.file && length > 0 && xplat_file_write_at(f.file, offset, buffer, length) < 0)
-        return complete_io(k, nullptr, nullptr, nullptr, iosb, STATUS_UNSUCCESSFUL, 0);
+        return complete_io(k, 0, 0, 0, iosb, STATUS_DISK_FULL, 0);
+    if (f.file && length > 0 && xplat_file_write_at(f.file, offset, xmem::host<const void>(buffer), length) < 0)
+        return complete_io(k, 0, 0, 0, iosb, STATUS_UNSUCCESSFUL, 0);
     f.raw_bytes_written += length;
     f.position = offset + length;
     return complete_io(k, event, apc, apc_context, iosb, STATUS_SUCCESS, length);
@@ -170,8 +170,9 @@ NTSTATUS raw_write(KernelState& k, FileObject& f, HANDLE event, PIO_APC_ROUTINE 
 }  // namespace detail
 
 NTSTATUS XBOXAPI NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
-                                       IO_STATUS_BLOCK* IoStatusBlock, ULONG IoControlCode, PVOID /*InputBuffer*/,
-                                       ULONG /*InputBufferLength*/, PVOID OutputBuffer, ULONG OutputBufferLength) {
+                                       xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, ULONG IoControlCode,
+                                       PVOID /*InputBuffer*/, ULONG /*InputBufferLength*/, PVOID OutputBuffer,
+                                       ULONG OutputBufferLength) {
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();
@@ -180,10 +181,11 @@ NTSTATUS XBOXAPI NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_
     if (f->raw_volume) {
         switch (IoControlCode) {
             case IOCTL_DISK_GET_DRIVE_GEOMETRY:
-                status = detail::fill_geometry(*f->device, OutputBuffer, OutputBufferLength, written);
+                status = detail::fill_geometry(*f->device, xmem::host<void>(OutputBuffer), OutputBufferLength, written);
                 break;
             case IOCTL_DISK_GET_PARTITION_INFO:
-                status = detail::fill_partition_info(*f->device, OutputBuffer, OutputBufferLength, written);
+                status = detail::fill_partition_info(*f->device, xmem::host<void>(OutputBuffer), OutputBufferLength,
+                                                     written);
                 break;
             default:
                 detail::warn_once("NtDeviceIoControlFile", IoControlCode,
@@ -195,8 +197,9 @@ NTSTATUS XBOXAPI NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_
 }
 
 NTSTATUS XBOXAPI NtFsControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
-                                 IO_STATUS_BLOCK* IoStatusBlock, ULONG FsControlCode, PVOID /*InputBuffer*/,
-                                 ULONG /*InputBufferLength*/, PVOID /*OutputBuffer*/, ULONG /*OutputBufferLength*/) {
+                                 xmem::GuestPtr<IO_STATUS_BLOCK> IoStatusBlock, ULONG FsControlCode,
+                                 PVOID /*InputBuffer*/, ULONG /*InputBufferLength*/, PVOID /*OutputBuffer*/,
+                                 ULONG /*OutputBufferLength*/) {
     detail::KernelState& k = detail::state();
     detail::FileRef f(k, FileHandle);
     if (!f) return f.status();

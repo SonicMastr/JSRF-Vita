@@ -30,13 +30,14 @@ constexpr uint32_t kMaxTlsSize = 0x100000;
 
 // An I/O completion routine queued for a thread. It runs during that thread's next alertable wait (spec M2 §4.2).
 struct UserApc {
-    PIO_APC_ROUTINE routine = nullptr;
-    PVOID context = nullptr;
-    IO_STATUS_BLOCK* iosb = nullptr;
+    PIO_APC_ROUTINE routine = 0;
+    PVOID context = 0;
+    xmem::GuestPtr<IO_STATUS_BLOCK> iosb;
 };
 
-// One Xbox thread as the kernel sees it (spec M2 §4.3). The context lives in the low pool, so every address the
-// guest can read out of its fake KPCR is below 2 GB.
+// One Xbox thread as the kernel sees it (spec M2 §4.3). The context itself is host state on the host heap; what
+// the guest can read (the fake KPCR, the KTHREAD and the TLS area) is in the low pool, in blocks of Xbox sizes that
+// are the same on every host (spec M14-D4), so every address the guest reads out of its fake KPCR is a guest one.
 //
 // TLS layout (the Xbox one, verified in Ghidra):
 //   tls_data -> [dword: tls_data + 4][template copy, then zero fill ...]          tls_size bytes in all
@@ -46,24 +47,22 @@ struct UserApc {
 // template for every thread XAPI creates. The entry thread has no XAPI startup, so init_tls_like_xapi() does the
 // same for it.
 struct ThreadContext {
-    // First, so it is 16-byte aligned like the pool block this struct is constructed in. (alignas would say so
-    // outright, but then MSVC warns about the padding at the end of the struct.)
-    uint8_t kpcr[kKpcrSize] = {};
+    uint8_t* kpcr = nullptr;              // the fake KPCR: a kKpcrSize pool block (16-byte aligned, like all of them)
     KernelState* owner = nullptr;         // the kernel that created this context
     uint8_t* kthread = nullptr;           // the body of the thread object: KTHREAD/ETHREAD, kKthreadSize bytes
     uint8_t* tls_area = nullptr;          // the pool block that holds the TLS area
     uint8_t* tls_data = nullptr;          // KTHREAD.TlsData, inside tls_area
     uint32_t tls_size = 0;
     uint32_t unique_id = 0;               // ETHREAD.UniqueThread, which is also the Xbox thread id
-    EntryPoint host_entry = nullptr;      // the XBE entry point (entry thread only)
+    EntryPoint entry = 0;                 // the XBE entry point (entry thread only)
     // Signaled when something this thread may be waiting for changes. Guarded by the dispatcher lock, like `apcs`.
     xplat_cond* wake = nullptr;
     std::vector<UserApc> apcs;
     bool adopted = false;                 // a host thread the kernel did not create (see current_thread)
     // Set by PsCreateSystemThreadEx (null for the entry thread and adopted threads).
-    PKSTART_ROUTINE start_routine = nullptr;
-    PVOID start_context = nullptr;
-    PKSYSTEM_ROUTINE system_routine = nullptr;
+    PKSTART_ROUTINE start_routine = 0;
+    PVOID start_context = 0;
+    PKSYSTEM_ROUTINE system_routine = 0;
     // CreateSuspended: the thread waits at its start gate while this is above 0 (spec M2 §4.3). This and `started`
     // are guarded by the dispatcher lock. `started` means the thread is past its start gate and running; the entry
     // thread and adopted host threads have no gate, so they are marked started when they are set up.
@@ -82,9 +81,6 @@ struct ThreadContext {
     uint32_t stack_bytes = kMinStack;   // the guest stack the thread asked for (at least kMinStack)
     bool exit_hands_on_token = false;   // begin_thread_exit's result, carried off the stack block (spec M4b-D13)
 };
-// The "16-byte aligned" claim on ThreadContext::kpcr relies on it being the first member.
-static_assert(offsetof(ThreadContext, kpcr) == 0, "kpcr must be the first member of ThreadContext");
-
 // TLS area size the XBE entry computes for a template (0x00148023): align16(raw size + zero fill) + 4.
 // Saturates at UINT32_MAX instead of wrapping, so an oversized template is rejected by ThreadManager::create.
 uint32_t xapi_tls_size(const TlsTemplate& tls);

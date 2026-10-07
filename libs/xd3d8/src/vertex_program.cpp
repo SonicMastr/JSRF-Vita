@@ -15,7 +15,6 @@
 #include "declaration.h"
 #include "default_state.h"
 #include "draw_state.h"
-#include "guest_ptr.h"
 #include "vertex_workers.h"
 
 namespace xd3d8::detail {
@@ -62,7 +61,7 @@ struct ProgramWorkspace {
 // Runs the program for `count` vertices from `vertices` (`stride` bytes apart) and writes their ClipVertex values to
 // `out` (bytes in the frame arena), a chunk at a time: fetch, run_batch, convert. The program must be one run_batch
 // accepts (no unsupported op). `ws` belongs to the calling thread.
-void interpret_vertices(const VertexShaderRecord& shader, const float (&constants)[192][4], const uint8_t* vertices,
+void interpret_vertices(const VertexShaderState& shader, const float (&constants)[192][4], const uint8_t* vertices,
                         uint32_t stride, uint32_t count, const ClipSpace& space, uint8_t* out, ProgramWorkspace& ws) {
     // An input the program reads but the declaration does not fill reads (0, 0, 0, 0), as it did when each draw
     // started from a fresh VertexIn. fetch_inputs never writes those registers, so clearing them once is enough.
@@ -107,7 +106,7 @@ ProgramThreads& program_threads() {
 // nothing until run() returns), the guest's vertex bytes and the output range in the frame arena (nothing is appended
 // to the arena until run() returns, so it does not move). Each part writes only its own vertices' bytes.
 struct ProgramDraw {
-    const VertexShaderRecord* shader;
+    const VertexShaderState* shader;
     const float (*constants)[192][4];
     const uint8_t* vertices;
     uint32_t stride;
@@ -156,7 +155,7 @@ void write_viewport_constants(Device& d) {
     offset[3] = 0.0f;
 }
 
-bool record_program_vertices(Device& d, const VertexShaderRecord& shader, const uint8_t* vertices, uint32_t stride,
+bool record_program_vertices(Device& d, const VertexShaderState& shader, const uint8_t* vertices, uint32_t stride,
                              uint32_t count, rhi::FrameList& frame, rhi::DrawCall& call, SkipReason& reason) {
     if (!shader.decoded) {   // CreateVertexShader warned once with the decoder's reason
         reason = SkipReason::Vsh;
@@ -175,7 +174,7 @@ bool record_program_vertices(Device& d, const VertexShaderRecord& shader, const 
     if (shader.prepared.unsupported) {
         const std::string what = std::string("the vertex program uses ") + shader.prepared.unsupported +
                                  ", which the interpreter does not implement; draws with it are skipped (vsh)";
-        xkrnl::warn_once("xshader::run", guest_address(&shader), what.c_str());
+        xkrnl::warn_once("xshader::run", shader.handle, what.c_str());
         reason = SkipReason::Vsh;
         return false;
     }

@@ -1,17 +1,14 @@
 #pragma once
 // Xbox kernel types and structures, laid out exactly as in the XDK 4134 kernel headers (spec M2 §4). Each structure
-// has static_asserts on its size and field offsets. They only hold where pointers are 32 bits, like on the Xbox
-// (XKRNL_XBOX_LAYOUT); elsewhere the same declarations use native pointers and serve the kernel internally.
+// has static_asserts on its size and field offsets, which hold on every host: a pointer the guest can see is a 32-bit
+// guest address (spec M14-D2), an xmem::GuestPtr<T> field or an xmem::GuestAddr value, converted to a host pointer
+// with xmem::host where the kernel follows it.
+#include <xmem/guest.h>
+
 #include <cstddef>
 #include <cstdint>
 
 #include "xkrnl/callconv.h"
-
-#if INTPTR_MAX == INT32_MAX
-#define XKRNL_XBOX_LAYOUT 1
-#else
-#define XKRNL_XBOX_LAYOUT 0
-#endif
 
 namespace xkrnl {
 
@@ -24,15 +21,18 @@ using CSHORT = int16_t;
 using USHORT = uint16_t;
 using LONG = int32_t;
 using ULONG = uint32_t;
-using ULONG_PTR = uintptr_t;
-using SIZE_T = uintptr_t;
+// Pointer-sized on the Xbox, so 32 bits on every host (spec M14-D2).
+using ULONG_PTR = uint32_t;
+using SIZE_T = uint32_t;
 using ACCESS_MASK = uint32_t;
 using KIRQL = uint8_t;
 using KPROCESSOR_MODE = int8_t;
 constexpr KPROCESSOR_MODE kKernelMode = 0;   // the XDK's KernelMode and UserMode
 constexpr KPROCESSOR_MODE kUserMode = 1;
-using HANDLE = void*;
-using PVOID = void*;
+// A handle: a small number from the handle table (ob.cpp), or a pseudo-handle such as -2 (the current thread).
+using HANDLE = uint32_t;
+// An untyped guest address: an object's body, a buffer, or a value the kernel only passes on (a DPC's context).
+using PVOID = xmem::GuestAddr;
 
 // TRUE and FALSE as the XDK spells them. <windows.h> defines both as macros with the same values; when it is
 // included first, these are skipped.
@@ -63,15 +63,15 @@ struct LARGE_INTEGER {
 };
 
 struct LIST_ENTRY {
-    LIST_ENTRY* Flink;
-    LIST_ENTRY* Blink;
+    xmem::GuestPtr<LIST_ENTRY> Flink;
+    xmem::GuestPtr<LIST_ENTRY> Blink;
 };
 
 // STRING, also called ANSI_STRING and OBJECT_STRING: counted 8-bit characters, not necessarily NUL-terminated.
 struct STRING {
     USHORT Length;          // bytes in use
     USHORT MaximumLength;   // bytes in Buffer
-    char* Buffer;
+    xmem::GuestPtr<char> Buffer;
 };
 using ANSI_STRING = STRING;
 using OBJECT_STRING = STRING;
@@ -79,7 +79,7 @@ using OBJECT_STRING = STRING;
 // OBJECT_ATTRIBUTES (Xbox version): unlike NT, there is no Length, SecurityDescriptor or SecurityQualityOfService.
 struct OBJECT_ATTRIBUTES {
     HANDLE RootDirectory;
-    OBJECT_STRING* ObjectName;
+    xmem::GuestPtr<OBJECT_STRING> ObjectName;
     ULONG Attributes;
 };
 constexpr ULONG OBJ_CASE_INSENSITIVE = 0x40;
@@ -91,12 +91,16 @@ struct IO_STATUS_BLOCK {
 };
 
 // ---- Callbacks the guest hands to the kernel ------------------------------------------------------------------
-struct KDPC;
-using PIO_APC_ROUTINE = void(XBOXAPI*)(PVOID ApcContext, IO_STATUS_BLOCK* IoStatusBlock, ULONG Reserved);
-using PKDEFERRED_ROUTINE = void(XBOXAPI*)(KDPC* Dpc, PVOID DeferredContext, PVOID SystemArgument1,
-                                          PVOID SystemArgument2);
-using PKSTART_ROUTINE = void(XBOXAPI*)(PVOID StartContext);
-using PKSYSTEM_ROUTINE = void(XBOXAPI*)(PKSTART_ROUTINE StartRoutine, PVOID StartContext);
+// The address of a guest routine, or a host routine's id (spec M14-D5: xkrnl::host_routine). The kernel calls one
+// through call_routine (kernel.h) with its dwords; each is stdcall:
+//   PIO_APC_ROUTINE(PVOID ApcContext, IO_STATUS_BLOCK* IoStatusBlock, ULONG Reserved);
+//   PKDEFERRED_ROUTINE(KDPC* Dpc, PVOID DeferredContext, PVOID SystemArgument1, PVOID SystemArgument2);
+//   PKSTART_ROUTINE(PVOID StartContext);
+//   PKSYSTEM_ROUTINE(PKSTART_ROUTINE StartRoutine, PVOID StartContext).
+using PIO_APC_ROUTINE = xmem::GuestAddr;
+using PKDEFERRED_ROUTINE = xmem::GuestAddr;
+using PKSTART_ROUTINE = xmem::GuestAddr;
+using PKSYSTEM_ROUTINE = xmem::GuestAddr;
 
 // ---- Dispatcher objects ---------------------------------------------------------------------------------------
 
@@ -148,7 +152,7 @@ struct KTIMER {
     DISPATCHER_HEADER Header;
     uint64_t DueTime;           // interrupt time (100 ns, monotonic) at which it expires
     LIST_ENTRY TimerListEntry;
-    KDPC* Dpc;                  // queued when it expires; may be null
+    xmem::GuestPtr<KDPC> Dpc;   // queued when it expires; may be null
     LONG Period;                // milliseconds between expiries; 0 = once
 };
 
@@ -215,7 +219,7 @@ struct OBJECT_TYPE {
 struct OBJECT_HEADER {
     LONG PointerCount;
     LONG HandleCount;
-    OBJECT_TYPE* Type;
+    xmem::GuestPtr<OBJECT_TYPE> Type;
     ULONG Flags;
 };
 
@@ -309,8 +313,6 @@ struct PARTITION_INFORMATION {
     BOOLEAN RewritePartition;
 };
 
-// No host pointers, only 32-bit integers and a byte array, so this is checked on every host (win-x64 too), not only
-// under XKRNL_XBOX_LAYOUT.
 static_assert(sizeof(XBE_SECTION_HEADER) == 0x38 && offsetof(XBE_SECTION_HEADER, VirtualAddress) == 4 &&
                   offsetof(XBE_SECTION_HEADER, SectionNameAddress) == 0x14 &&
                   offsetof(XBE_SECTION_HEADER, SectionReferenceCount) == 0x18 &&
@@ -318,7 +320,6 @@ static_assert(sizeof(XBE_SECTION_HEADER) == 0x38 && offsetof(XBE_SECTION_HEADER,
                   offsetof(XBE_SECTION_HEADER, TailSharedPageReferenceCountAddress) == 0x20 &&
                   offsetof(XBE_SECTION_HEADER, SectionDigest) == 0x24, "XBE_SECTION_HEADER");
 
-#if XKRNL_XBOX_LAYOUT
 static_assert(sizeof(LARGE_INTEGER) == 8 && alignof(LARGE_INTEGER) == 8, "LARGE_INTEGER");
 static_assert(sizeof(LIST_ENTRY) == 8, "LIST_ENTRY");
 static_assert(sizeof(STRING) == 8 && offsetof(STRING, Buffer) == 4, "STRING");
@@ -361,6 +362,5 @@ static_assert(sizeof(FILE_FS_FULL_SIZE_INFORMATION) == 32, "FILE_FS_FULL_SIZE_IN
 static_assert(sizeof(DISK_GEOMETRY) == 0x18 && offsetof(DISK_GEOMETRY, BytesPerSector) == 0x14, "DISK_GEOMETRY");
 static_assert(sizeof(PARTITION_INFORMATION) == 0x20 && offsetof(PARTITION_INFORMATION, PartitionLength) == 8 &&
                   offsetof(PARTITION_INFORMATION, PartitionType) == 0x18, "PARTITION_INFORMATION");
-#endif
 
 }  // namespace xkrnl

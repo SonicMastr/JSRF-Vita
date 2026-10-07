@@ -14,52 +14,52 @@ using namespace xkrnl;
 TEST_CASE("RtlInitAnsiString and RtlEqualString") {
     KernelFixture f;
     STRING a{}, b{};
-    RtlInitAnsiString(&a, "Media");
+    RtlInitAnsiString(g(&a), g("Media", sizeof "Media"));
     CHECK(a.Length == 5);
     CHECK(a.MaximumLength == 6);   // counts the terminating NUL
-    RtlInitAnsiString(&b, "MEDIA");
-    CHECK(RtlEqualString(&a, &b, TRUE) == TRUE);
-    CHECK(RtlEqualString(&a, &b, FALSE) == FALSE);
+    RtlInitAnsiString(g(&b), g("MEDIA", sizeof "MEDIA"));
+    CHECK(RtlEqualString(g(&a), g(&b), TRUE) == TRUE);
+    CHECK(RtlEqualString(g(&a), g(&b), FALSE) == FALSE);
     STRING empty{};
-    RtlInitAnsiString(&empty, nullptr);
+    RtlInitAnsiString(g(&empty), nullptr);
     CHECK(empty.Length == 0);
-    CHECK(empty.Buffer == nullptr);
+    CHECK(!empty.Buffer);
 }
 
 TEST_CASE("RtlCompareMemoryUlong counts the bytes before the first mismatch") {
     KernelFixture f;
     const uint32_t words[4] = {0x11111111, 0x11111111, 0x22222222, 0x11111111};
-    CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(words), sizeof words, 0x11111111) == 8);
-    CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(words), 8, 0x11111111) == 8);
+    CHECK(RtlCompareMemoryUlong(g(words, sizeof words / 4), sizeof words, 0x11111111) == 8);
+    CHECK(RtlCompareMemoryUlong(g(words, sizeof words / 4), 8, 0x11111111) == 8);
     // A full match returns the whole length.
     const uint32_t same[3] = {0xFEEEFEEE, 0xFEEEFEEE, 0xFEEEFEEE};
-    CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(same), sizeof same, 0xFEEEFEEE) == sizeof same);
+    CHECK(RtlCompareMemoryUlong(g(same, sizeof same / 4), sizeof same, 0xFEEEFEEE) == sizeof same);
     // A Length that is not a multiple of 4 ignores the partial ULONG at the end: 7 bytes -> one whole ULONG.
-    CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(same), 7, 0xFEEEFEEE) == 4);
-    CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(same), 3, 0xFEEEFEEE) == 0);
-    CHECK(RtlCompareMemoryUlong(const_cast<uint32_t*>(same), 0, 0xFEEEFEEE) == 0);
+    CHECK(RtlCompareMemoryUlong(g(same, sizeof same / 4), 7, 0xFEEEFEEE) == 4);
+    CHECK(RtlCompareMemoryUlong(g(same, sizeof same / 4), 3, 0xFEEEFEEE) == 0);
+    CHECK(RtlCompareMemoryUlong(g(same, sizeof same / 4), 0, 0xFEEEFEEE) == 0);
 }
 
 TEST_CASE("RtlTimeToTimeFields and RtlTimeFieldsToTime convert both ways") {
     KernelFixture f;
     LARGE_INTEGER epoch{0};
     TIME_FIELDS t{};
-    RtlTimeToTimeFields(&epoch, &t);
+    RtlTimeToTimeFields(g(&epoch), g(&t));
     CHECK(t.Year == 1601);
     CHECK(t.Month == 1);
     CHECK(t.Day == 1);
     CHECK(t.Weekday == 1);   // 1601-01-01 was a Monday
 
     LARGE_INTEGER unix_epoch{detail::kUnixEpochIn100ns};
-    RtlTimeToTimeFields(&unix_epoch, &t);
+    RtlTimeToTimeFields(g(&unix_epoch), g(&t));
     CHECK(t.Year == 1970);
     CHECK(t.Weekday == 4);   // a Thursday
 
     TIME_FIELDS leap{2000, 2, 29, 12, 34, 56, 789, 0};
     LARGE_INTEGER time{};
-    REQUIRE(RtlTimeFieldsToTime(&leap, &time) == TRUE);
+    REQUIRE(RtlTimeFieldsToTime(g(&leap), g(&time)) == TRUE);
     TIME_FIELDS back{};
-    RtlTimeToTimeFields(&time, &back);
+    RtlTimeToTimeFields(g(&time), g(&back));
     CHECK(back.Year == 2000);
     CHECK(back.Month == 2);
     CHECK(back.Day == 29);
@@ -70,13 +70,13 @@ TEST_CASE("RtlTimeToTimeFields and RtlTimeFieldsToTime convert both ways") {
     CHECK(back.Weekday == 2);   // a Tuesday
 
     TIME_FIELDS bad{2001, 2, 29, 0, 0, 0, 0, 0};   // 2001 is not a leap year
-    CHECK(RtlTimeFieldsToTime(&bad, &time) == FALSE);
+    CHECK(RtlTimeFieldsToTime(g(&bad), g(&time)) == FALSE);
 }
 
 namespace {
 // RtlTimeFieldsToTime takes the fields by pointer; this lets a test pass a temporary.
 BOOLEAN convert(TIME_FIELDS fields, LARGE_INTEGER& time) {
-    return RtlTimeFieldsToTime(&fields, &time);
+    return RtlTimeFieldsToTime(g(&fields), g(&time));
 }
 }  // namespace
 
@@ -131,24 +131,24 @@ TEST_CASE("RtlNtStatusToDosError maps the statuses the kernel returns") {
 
 TEST_CASE("critical sections: recursion, and mutual exclusion between two threads") {
     KernelFixture f;
-    RTL_CRITICAL_SECTION cs{};
-    RtlInitializeCriticalSection(&cs);
+    RTL_CRITICAL_SECTION& cs = test_support::GuestBlock::current()->object<RTL_CRITICAL_SECTION>();
+    RtlInitializeCriticalSection(g(&cs));
     CHECK(cs.LockCount == -1);
-    RtlEnterCriticalSection(&cs);
-    RtlEnterCriticalSection(&cs);   // the owner may enter again
+    RtlEnterCriticalSection(g(&cs));
+    RtlEnterCriticalSection(g(&cs));   // the owner may enter again
     CHECK(cs.RecursionCount == 2);
-    RtlLeaveCriticalSection(&cs);
-    RtlLeaveCriticalSection(&cs);
+    RtlLeaveCriticalSection(g(&cs));
+    RtlLeaveCriticalSection(g(&cs));
     CHECK(cs.LockCount == -1);
-    CHECK(cs.OwningThread == nullptr);
+    CHECK(cs.OwningThread == 0);
 
     int counter = 0;
     auto work = [&] {
         for (int i = 0; i < 20000; ++i) {
-            RtlEnterCriticalSection(&cs);
+            RtlEnterCriticalSection(g(&cs));
             const int seen = counter;
             counter = seen + 1;   // a lost update would show up if two threads were inside at once
-            RtlLeaveCriticalSection(&cs);
+            RtlLeaveCriticalSection(g(&cs));
         }
     };
     std::thread a(work), b(work);
@@ -160,23 +160,23 @@ TEST_CASE("critical sections: recursion, and mutual exclusion between two thread
 
 TEST_CASE("a critical section blocks a second thread until the owner leaves") {
     KernelFixture f;
-    RTL_CRITICAL_SECTION cs{};
-    RtlInitializeCriticalSection(&cs);
-    RtlEnterCriticalSection(&cs);
+    RTL_CRITICAL_SECTION& cs = test_support::GuestBlock::current()->object<RTL_CRITICAL_SECTION>();
+    RtlInitializeCriticalSection(g(&cs));
+    RtlEnterCriticalSection(g(&cs));
 
     std::atomic<bool> second_got_it{false};
     std::thread second([&] {
-        RtlEnterCriticalSection(&cs);
+        RtlEnterCriticalSection(g(&cs));
         second_got_it = true;
-        RtlLeaveCriticalSection(&cs);
+        RtlLeaveCriticalSection(g(&cs));
     });
     // The second thread has counted itself as a waiter (LockCount 1) once it is blocked on the event.
     while (*static_cast<volatile LONG*>(&cs.LockCount) < 1) std::this_thread::yield();
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     CHECK(second_got_it == false);   // still held by this thread
-    RtlLeaveCriticalSection(&cs);
+    RtlLeaveCriticalSection(g(&cs));
     second.join();
     CHECK(second_got_it == true);
     CHECK(cs.LockCount == -1);
-    CHECK(cs.OwningThread == nullptr);
+    CHECK(cs.OwningThread == 0);
 }

@@ -22,7 +22,7 @@ void XBOXAPI count_apc(PVOID, IO_STATUS_BLOCK*, ULONG) {
 TEST_CASE("KeQuerySystemTime is UTC in 100 ns units since 1601") {
     KernelFixture f;
     LARGE_INTEGER now{};
-    KeQuerySystemTime(&now);
+    KeQuerySystemTime(g(&now));
     const int64_t expected = detail::system_time_100ns();
     CHECK(now.QuadPart > 132223104000000000);   // later than 2020-01-01
     CHECK(now.QuadPart <= expected);
@@ -41,24 +41,28 @@ TEST_CASE("KeDelayExecutionThread sleeps, and an alertable user-mode delay runs 
     KernelFixture f;
     LARGE_INTEGER twenty_ms = relative_ms(20);
     const uint64_t before = xplat_monotonic_ns();
-    CHECK(KeDelayExecutionThread(kUserMode, FALSE, &twenty_ms) == STATUS_SUCCESS);
+    CHECK(KeDelayExecutionThread(kUserMode, FALSE, g(&twenty_ms)) == STATUS_SUCCESS);
     CHECK(xplat_monotonic_ns() - before >= 19'000'000);
 
     g_apc_calls = 0;
-    IO_STATUS_BLOCK iosb{};
-    detail::state().dispatcher.queue_user_apc(detail::current_thread(), detail::UserApc{&count_apc, nullptr, &iosb});
+    IO_STATUS_BLOCK& iosb = f.block.object<IO_STATUS_BLOCK>();
+    detail::state().dispatcher.queue_user_apc(detail::current_thread(),
+                                              detail::UserApc{test_support::routine<&count_apc>(), 0,
+                                                              test_support::GuestBlock::ptr(&iosb)});
     LARGE_INTEGER one_second = relative_ms(1000);
-    CHECK(KeDelayExecutionThread(kUserMode, TRUE, &one_second) == STATUS_USER_APC);
+    CHECK(KeDelayExecutionThread(kUserMode, TRUE, g(&one_second)) == STATUS_USER_APC);
     CHECK(g_apc_calls == 1);
 }
 
 TEST_CASE("a kernel-mode alertable delay does not run user APCs") {
     KernelFixture f;
     g_apc_calls = 0;
-    IO_STATUS_BLOCK iosb{};
-    detail::state().dispatcher.queue_user_apc(detail::current_thread(), detail::UserApc{&count_apc, nullptr, &iosb});
+    IO_STATUS_BLOCK& iosb = f.block.object<IO_STATUS_BLOCK>();
+    detail::state().dispatcher.queue_user_apc(detail::current_thread(),
+                                              detail::UserApc{test_support::routine<&count_apc>(), 0,
+                                                              test_support::GuestBlock::ptr(&iosb)});
     LARGE_INTEGER ten_ms = relative_ms(10);
-    CHECK(KeDelayExecutionThread(kKernelMode, TRUE, &ten_ms) == STATUS_SUCCESS);
+    CHECK(KeDelayExecutionThread(kKernelMode, TRUE, g(&ten_ms)) == STATUS_SUCCESS);
     CHECK(g_apc_calls == 0);
 }
 

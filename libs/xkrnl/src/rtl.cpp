@@ -111,14 +111,15 @@ constexpr ULONG kErrorMrMidNotFound = 317;   // ERROR_MR_MID_NOT_FOUND: what NT 
 
 }  // namespace
 
-void XBOXAPI RtlInitAnsiString(ANSI_STRING* DestinationString, const char* SourceString) {
-    DestinationString->Buffer = const_cast<char*>(SourceString);
-    const size_t n = SourceString ? std::strlen(SourceString) : 0;
+void XBOXAPI RtlInitAnsiString(xmem::GuestPtr<ANSI_STRING> DestinationString, xmem::GuestPtr<const char> SourceString) {
+    DestinationString->Buffer = xmem::GuestPtr<char>::at(SourceString.address());
+    const size_t n = SourceString ? std::strlen(SourceString.get()) : 0;
     DestinationString->Length = USHORT(n);
     DestinationString->MaximumLength = SourceString ? USHORT(n + 1) : 0;   // counts the NUL
 }
 
-BOOLEAN XBOXAPI RtlEqualString(const STRING* String1, const STRING* String2, BOOLEAN CaseInSensitive) {
+BOOLEAN XBOXAPI RtlEqualString(xmem::GuestPtr<const STRING> String1, xmem::GuestPtr<const STRING> String2,
+                               BOOLEAN CaseInSensitive) {
     if (String1->Length != String2->Length) return FALSE;
     for (USHORT i = 0; i < String1->Length; ++i) {
         unsigned char a = static_cast<unsigned char>(String1->Buffer[i]);
@@ -134,7 +135,7 @@ BOOLEAN XBOXAPI RtlEqualString(const STRING* String1, const STRING* String2, BOO
 
 SIZE_T XBOXAPI RtlCompareMemoryUlong(PVOID Source, SIZE_T Length, ULONG Pattern) {
     // Compares whole ULONGs only (a trailing partial ULONG is ignored), returning the bytes that matched.
-    const auto* bytes = static_cast<const uint8_t*>(Source);
+    const auto* bytes = xmem::host<const uint8_t>(Source);
     SIZE_T matched = 0;
     for (; matched + 4 <= Length; matched += 4) {
         ULONG v = 0;
@@ -144,7 +145,7 @@ SIZE_T XBOXAPI RtlCompareMemoryUlong(PVOID Source, SIZE_T Length, ULONG Pattern)
     return matched;
 }
 
-void XBOXAPI RtlTimeToTimeFields(const LARGE_INTEGER* Time, TIME_FIELDS* TimeFields) {
+void XBOXAPI RtlTimeToTimeFields(xmem::GuestPtr<const LARGE_INTEGER> Time, xmem::GuestPtr<TIME_FIELDS> TimeFields) {
     // Times before 1601 do not exist on NT (the count is unsigned there); clamp rather than divide a negative.
     const int64_t total_ms = (Time->QuadPart < 0 ? 0 : Time->QuadPart) / kTicksPerMillisecond;
     const int64_t days_since_1601 = total_ms / kMillisecondsPerDay;
@@ -164,7 +165,7 @@ void XBOXAPI RtlTimeToTimeFields(const LARGE_INTEGER* Time, TIME_FIELDS* TimeFie
     TimeFields->Weekday = CSHORT((days_since_1601 + 1) % 7);   // 1601-01-01 was a Monday; 0 = Sunday
 }
 
-BOOLEAN XBOXAPI RtlTimeFieldsToTime(const TIME_FIELDS* TimeFields, LARGE_INTEGER* Time) {
+BOOLEAN XBOXAPI RtlTimeFieldsToTime(xmem::GuestPtr<const TIME_FIELDS> TimeFields, xmem::GuestPtr<LARGE_INTEGER> Time) {
     const TIME_FIELDS& t = *TimeFields;
     if (t.Year < 1601 || t.Month < 1 || t.Month > 12 || t.Day < 1 || t.Day > days_in_month(t.Year, t.Month) ||
         t.Hour < 0 || t.Hour > 23 || t.Minute < 0 || t.Minute > 59 || t.Second < 0 || t.Second > 59 ||

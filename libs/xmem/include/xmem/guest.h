@@ -6,6 +6,7 @@
 //
 // Game code keeps pointers that live in guest memory as GuestPtr<T> (one dword, as the original stores them) and
 // works with host pointers (T*) in parameters and locals.
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -61,6 +62,7 @@ template <typename T>
 class GuestPtr {
   public:
     GuestPtr() = default;
+    GuestPtr(std::nullptr_t) {}   // a null pointer: guest address 0
 
     static GuestPtr from(T* pointer) {
         GuestPtr p;
@@ -77,6 +79,7 @@ class GuestPtr {
     T* get() const { return address_ ? host<T>(address_) : nullptr; }
     T* operator->() const { return get(); }
     T& operator*() const { return *get(); }
+    T& operator[](size_t index) const { return get()[index]; }
     explicit operator bool() const { return address_ != 0; }
 
   private:

@@ -48,10 +48,18 @@ struct ArenaBlockInfo {
     ArenaKind kind = ArenaKind::Virtual;
 };
 
+// What backs the arena's range.
+// - Reserved: address space the OS commits and decommits (xplat_vm_commit, xplat_vm_decommit).
+// - Committed: memory that is committed already and can only change its protection: jsrf.exe's .arena image section
+//   (spec M14-D1). The arena keeps commits itself. It zeroes a page it commits fresh and takes all access away from a
+//   page it decommits, so the guest sees what a reservation would give it.
+enum class ArenaBacking : uint8_t { Reserved, Committed };
+
 class GuestArena {
 public:
-    // [base, base + size) must already be reserved and not committed; base must be on the allocation granularity.
-    GuestArena(uintptr_t base, size_t size);
+    // [base, base + size) must be on the allocation granularity, and either reserved and not committed (Reserved) or
+    // committed (Committed).
+    GuestArena(uintptr_t base, size_t size, ArenaBacking backing = ArenaBacking::Reserved);
     ~GuestArena();   // decommits what is still committed; whoever reserved the range releases it
     GuestArena(const GuestArena&) = delete;
     GuestArena& operator=(const GuestArena&) = delete;
@@ -100,6 +108,9 @@ private:
     };
     void take_locked(uintptr_t start, size_t length, ArenaKind kind, int allocation_prot);
     void give_back_locked(uintptr_t start, size_t length);
+    // Commits [first, end) of `block` (at block_base) with `prot`, or decommits it, by the arena's backing.
+    bool commit_pages_locked(const Block& block, uintptr_t block_base, uintptr_t first, uintptr_t end, int prot);
+    bool decommit_pages(uintptr_t first, size_t length);
     // The block holding [start, start + length) entirely, or nullptr.
     Block* block_for_locked(uintptr_t start, size_t length, uintptr_t& block_base);
     const Block* block_at_or_before_locked(uintptr_t p, uintptr_t& block_base) const;
@@ -107,6 +118,7 @@ private:
     const uintptr_t base_;
     const size_t size_;
     const size_t page_;
+    const ArenaBacking backing_;
     mutable std::mutex lock_;
     std::map<uintptr_t, size_t> free_;    // start -> length; neighbours are merged
     std::map<uintptr_t, Block> blocks_;   // start -> block
@@ -114,8 +126,9 @@ private:
     size_t reported_steps_ = 0;
 };
 
-// The arena's address range: the one the host reserved (jsrf.exe, first thing in main()), or, when the host gave
-// none, one this kernel reserves anywhere below 2 GB and releases again (unit tests, amendment A7). 96 MB: the 32 MB pool
+// The arena's address range: the one the host gave (jsrf.exe's .arena image section at 0x02000000, spec M14-D1; a
+// unit test's guest block), or, when the host gave none, one this kernel reserves anywhere below 2 GB and releases
+// again (amendment A7). 96 MB: the 32 MB pool
 // plus 64 MB (pre-flight P9: jsrf_tests.exe is not large-address-aware and loads D3D12, so 256 MB contiguous could
 // fail, and a failure aborts the whole unit run).
 constexpr size_t kOwnArenaBytes = size_t(96) << 20;
@@ -127,11 +140,13 @@ public:
     ArenaReservation& operator=(const ArenaReservation&) = delete;
     uintptr_t base() const { return base_; }
     size_t size() const { return size_; }
+    ArenaBacking backing() const { return backing_; }
 
 private:
     void* owned_ = nullptr;
     uintptr_t base_ = 0;
     size_t size_ = 0;
+    ArenaBacking backing_ = ArenaBacking::Reserved;
 };
 
 }  // namespace xkrnl::detail

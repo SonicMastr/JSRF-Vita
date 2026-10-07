@@ -39,9 +39,11 @@ struct ImmediateDraw {   // Begin ... End (0x001996A0, 0x001996E0)
     std::vector<ImmediateVertex> vertices;   // one per VERTEX write
 };
 
+// The device is host state. Its header pointers (front ... depth_target, and the state block's bound resources) are
+// host pointers into guest memory, used only by xd3d8; the game is given their guest addresses (spec M14-D3).
 struct Device {
     D3DPRESENT_PARAMETERS params{};
-    void* token = nullptr;                // what *ppReturnedDeviceInterface receives (pool memory, < 2 GB)
+    xkrnl::PVOID token = 0;               // what *ppReturnedDeviceInterface receives: a pool block's guest address
     uint32_t refcount = 0;
     D3DSurface* front = nullptr;          // GetBackBuffer(-1)
     D3DSurface* back[2] = {};             // GetBackBuffer(0), GetBackBuffer(1)
@@ -73,5 +75,11 @@ void destroy_device();
 // For Direct3D_CreateDevice only, which fills the device in before it counts as created.
 Device& device_storage();
 void mark_device_created();
+
+// The bodies of D3DDevice_SetViewport and D3DDevice_SetTransform (state.cpp), for xd3d8's own calls with a value in
+// host memory: SetRenderTarget's whole-target viewport, the default state's identity matrices. The entry points take
+// guest addresses (spec M14-D3).
+void set_viewport(const D3DVIEWPORT8& viewport);
+void set_transform(DWORD state, const D3DMATRIX& matrix);
 
 }  // namespace xd3d8::detail

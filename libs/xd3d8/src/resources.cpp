@@ -48,14 +48,14 @@ void base_size(const D3DPixelContainer& p, DWORD& w, DWORD& h, DWORD& d) {
 }
 
 void* allocate_data(DWORD bytes) {
-    void* data = xkrnl::MmAllocateContiguousMemoryEx(bytes, 0, kHighestAddress, kDataAlignment, kPageReadWrite);
+    void* data = contiguous_alloc(bytes, kHighestAddress, kDataAlignment, kPageReadWrite);
     if (data) std::memset(data, 0, bytes);
     return data;
 }
 
 template <typename T>
 T* allocate_header() {
-    auto* h = static_cast<T*>(xkrnl::ExAllocatePool(sizeof(T)));
+    auto* h = static_cast<T*>(pool_alloc(sizeof(T)));
     if (h) std::memset(h, 0, sizeof(T));
     return h;
 }
@@ -87,7 +87,7 @@ HRESULT create_texture(UINT w, UINT h, UINT d, UINT levels, DWORD code, bool vol
     }
     void* data = allocate_data(chain_bytes(*tex));
     if (!data) {
-        xkrnl::ExFreePool(tex);
+        detail::pool_free(tex);
         return kOutOfMemory;
     }
     tex->Data = guest_address(data);
@@ -154,19 +154,25 @@ using detail::guest_address;
 using detail::guest_ptr;
 
 HRESULT XBOXAPI D3DDevice_CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD, DWORD Format, DWORD,
-                                        D3DTexture** pp) {
-    const HRESULT hr = detail::create_texture(Width, Height, 1, Levels, Format, false, pp);
+                                        GuestSlot pp) {
+    D3DTexture* tex = nullptr;
+    const HRESULT hr = detail::create_texture(Width, Height, 1, Levels, Format, false, &tex);
+    if (hr != kS_OK) return hr;
+    *pp = guest_address(tex);
     // Spec M3b-D6: the rhi texture is created now, at load time, rather than at the first bind (facts §10.1).
-    if (hr == kS_OK) detail::create_texture_early(*pp);
-    return hr;
+    detail::create_texture_early(tex);
+    return kS_OK;
 }
 
 HRESULT XBOXAPI D3DDevice_CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD, DWORD Format,
-                                              DWORD, D3DVolumeTexture** pp) {
-    return detail::create_texture(Width, Height, Depth, Levels, Format, true, pp);
+                                              DWORD, GuestSlot pp) {
+    D3DVolumeTexture* volume = nullptr;
+    const HRESULT hr = detail::create_texture(Width, Height, Depth, Levels, Format, true, &volume);
+    if (hr == kS_OK) *pp = guest_address(volume);
+    return hr;
 }
 
-HRESULT XBOXAPI D3DDevice_CreateImageSurface(UINT Width, UINT Height, DWORD Format, D3DSurface** pp) {
+HRESULT XBOXAPI D3DDevice_CreateImageSurface(UINT Width, UINT Height, DWORD Format, GuestSlot pp) {
     // D3D_CreateStandAloneSurface (0x0018E800) writes Common 0x81050001: a surface that owns its memory. A linear
     // format gets a linear layout; any other format the same packed layout as a one-level texture.
     if (!detail::format_info(Format).known || Width == 0 || Height == 0 || Width > 4096 || Height > 4096) {
@@ -176,7 +182,7 @@ HRESULT XBOXAPI D3DDevice_CreateImageSurface(UINT Width, UINT Height, DWORD Form
     if (detail::format_info(Format).linear) {
         D3DSurface* s = detail::create_linear_surface(Width, Height, Format, 0);
         s->Common += 1;
-        *pp = s;
+        *pp = guest_address(s);
         return kS_OK;
     }
     D3DPixelContainer* tex = nullptr;
@@ -189,49 +195,50 @@ HRESULT XBOXAPI D3DDevice_CreateImageSurface(UINT Width, UINT Height, DWORD Form
     }
     std::memcpy(s, tex, sizeof *tex);
     s->Common = kCommonTypeSurface | kCommonD3DCreated | kCommonSurfaceOwnsMemory | 1;
-    xkrnl::ExFreePool(tex);   // only the temporary header: its memory now belongs to the surface
-    *pp = s;
+    detail::pool_free(tex);   // only the temporary header: its memory now belongs to the surface
+    *pp = guest_address(s);
     return kS_OK;
 }
 
-HRESULT XBOXAPI D3DDevice_CreateVertexBuffer(UINT Length, DWORD, DWORD, DWORD, D3DVertexBuffer** pp) {
+HRESULT XBOXAPI D3DDevice_CreateVertexBuffer(UINT Length, DWORD, DWORD, DWORD, GuestSlot pp) {
     auto* vb = detail::allocate_header<D3DVertexBuffer>();
     void* data = detail::allocate_data(Length ? Length : 1);
     if (!vb || !data) {
-        if (vb) xkrnl::ExFreePool(vb);
-        if (data) xkrnl::MmFreeContiguousMemory(data);
+        detail::pool_free(vb);
+        detail::contiguous_free(data);
         return kOutOfMemory;
     }
     vb->Common = kCommonTypeVertexBuffer | kCommonD3DCreated | 1;   // 0x01000001, as 0x00199760 writes
     vb->Data = guest_address(data);
-    *pp = vb;
+    *pp = guest_address(vb);
     return kS_OK;
 }
 
-HRESULT XBOXAPI D3DDevice_CreateIndexBuffer(UINT Length, DWORD, DWORD, DWORD, D3DIndexBuffer** pp) {
+HRESULT XBOXAPI D3DDevice_CreateIndexBuffer(UINT Length, DWORD, DWORD, DWORD, GuestSlot pp) {
     // The original keeps the indices inline after the header in game-heap memory (0x00199720); xd3d8 gives them their
     // own contiguous block like a vertex buffer, so destroy_resource frees every resource the same way. The game only
     // uses Data as a pointer (0x0015603B), so the difference is invisible to it.
     auto* ib = detail::allocate_header<D3DIndexBuffer>();
     void* data = detail::allocate_data(Length ? Length : 1);
     if (!ib || !data) {
-        if (ib) xkrnl::ExFreePool(ib);
-        if (data) xkrnl::MmFreeContiguousMemory(data);
+        detail::pool_free(ib);
+        detail::contiguous_free(data);
         return kOutOfMemory;
     }
     ib->Common = kCommonTypeIndexBuffer | kCommonD3DCreated | 1;    // 0x01010001
     ib->Data = guest_address(data);
-    *pp = ib;
+    *pp = guest_address(ib);
     return kS_OK;
 }
 
-void XBOXAPI D3DResource_Register(D3DResource* pResource, void* pBase) {
-    // The original stores (Data + pBase) & 0x3FFFFFF, a 26-bit physical address (0x001929E0). Here the identity-mapped
-    // address is kept whole, because every reader of Data is an xd3d8 function or uses it as a CPU pointer (notes §A).
-    pResource->Data += guest_address(pBase);
+void XBOXAPI D3DResource_Register(GuestPtr<D3DResource> pResource, xmem::GuestAddr pBase) {
+    // The original stores (Data + pBase) & 0x3FFFFFF, a 26-bit physical address (0x001929E0). Here the whole guest
+    // address is kept, because every reader of Data is an xd3d8 function or uses it as a CPU pointer (notes §A).
+    pResource->Data += pBase;
 }
 
-HRESULT XBOXAPI D3DTexture_GetSurfaceLevel(D3DTexture* pTexture, UINT Level, D3DSurface** pp) {
+HRESULT XBOXAPI D3DTexture_GetSurfaceLevel(GuestPtr<D3DTexture> texture, UINT Level, GuestSlot pp) {
+    D3DTexture* pTexture = texture.get();
     const detail::LevelLayout l = detail::level_layout(*pTexture, Level);
     auto* s = detail::allocate_header<D3DSurface>();
     if (!s) return kOutOfMemory;
@@ -244,7 +251,7 @@ HRESULT XBOXAPI D3DTexture_GetSurfaceLevel(D3DTexture* pTexture, UINT Level, D3D
                                                   detail::log2_ceil(l.height), 0);
     s->Parent = guest_address(pTexture);
     pTexture->Common += 1;
-    *pp = s;
+    *pp = guest_address(s);
     return kS_OK;
 }
 
@@ -287,41 +294,47 @@ void describe(const D3DPixelContainer& p, UINT level, D3DSURFACE_DESC* desc) {
 
 }  // namespace
 
-HRESULT XBOXAPI D3DTexture_LockRect(D3DTexture* pTexture, UINT Level, D3DLOCKED_RECT* pLockedRect,
-                                    const D3DRECT* pRect, DWORD) {
-    detail::mark_texture_dirty(pTexture);   // spec M3b-D6: upload again at the next bind
-    return lock_level(pTexture, Level, pLockedRect, pRect, "D3DTexture_LockRect");
+HRESULT XBOXAPI D3DTexture_LockRect(GuestPtr<D3DTexture> pTexture, UINT Level, GuestPtr<D3DLOCKED_RECT> pLockedRect,
+                                    GuestPtr<const D3DRECT> pRect, DWORD) {
+    D3DTexture* texture = pTexture.get();
+    detail::mark_texture_dirty(texture);   // spec M3b-D6: upload again at the next bind
+    return lock_level(texture, Level, pLockedRect.get(), pRect.get(), "D3DTexture_LockRect");
 }
 
-HRESULT XBOXAPI D3DSurface_LockRect(D3DSurface* pSurface, D3DLOCKED_RECT* pLockedRect, const D3DRECT* pRect, DWORD) {
+HRESULT XBOXAPI D3DSurface_LockRect(GuestPtr<D3DSurface> pSurface, GuestPtr<D3DLOCKED_RECT> pLockedRect,
+                                    GuestPtr<const D3DRECT> pRect, DWORD) {
+    D3DSurface* surface = pSurface.get();
     // A surface level writes its parent texture's memory (Parent, notes §C).
-    if (pSurface->Parent) detail::mark_texture_dirty(guest_ptr<void>(pSurface->Parent));
-    return lock_level(reinterpret_cast<D3DPixelContainer*>(pSurface), 0, pLockedRect, pRect, "D3DSurface_LockRect");
+    if (surface->Parent) detail::mark_texture_dirty(guest_ptr<void>(surface->Parent));
+    return lock_level(reinterpret_cast<D3DPixelContainer*>(surface), 0, pLockedRect.get(), pRect.get(),
+                      "D3DSurface_LockRect");
 }
 
-HRESULT XBOXAPI D3DVolumeTexture_LockBox(D3DVolumeTexture* pVolume, UINT Level, D3DLOCKED_BOX* out, const void* pBox,
-                                         DWORD) {
-    detail::mark_texture_dirty(pVolume);   // spec M3b-D6 (volume textures themselves bind as magenta: never bound, survey §6)
+HRESULT XBOXAPI D3DVolumeTexture_LockBox(GuestPtr<D3DVolumeTexture> pVolumeTexture, UINT Level,
+                                         GuestPtr<D3DLOCKED_BOX> pLockedVolume, xmem::GuestAddr pBox, DWORD) {
+    D3DVolumeTexture* volume = pVolumeTexture.get();
+    detail::mark_texture_dirty(volume);   // spec M3b-D6 (volume textures themselves bind as magenta: never bound, survey §6)
     if (pBox) xkrnl::warn_once("D3DVolumeTexture_LockBox", 1, "a box lock locks the whole level");
-    const detail::LevelLayout l = detail::level_layout(*pVolume, Level);
+    const detail::LevelLayout l = detail::level_layout(*volume, Level);
+    D3DLOCKED_BOX* out = pLockedVolume.get();
     out->RowPitch = INT(l.pitch);
     out->SlicePitch = INT(l.slice);
-    out->pBits = pVolume->Data + l.offset;
+    out->pBits = volume->Data + l.offset;
     return kS_OK;
 }
 
-HRESULT XBOXAPI D3DVertexBuffer_Lock(D3DVertexBuffer* pVB, UINT OffsetToLock, UINT, BYTE** ppbData, DWORD) {
-    *ppbData = guest_ptr<BYTE>(pVB->Data + OffsetToLock);   // (Data | 0x80000000) + offset in the original
+HRESULT XBOXAPI D3DVertexBuffer_Lock(GuestPtr<D3DVertexBuffer> pVB, UINT OffsetToLock, UINT, GuestSlot ppbData, DWORD) {
+    *ppbData = pVB->Data + OffsetToLock;   // a guest address; (Data | 0x80000000) + offset in the original
     return kS_OK;
 }
 
-HRESULT XBOXAPI D3DSurface_GetDesc(D3DSurface* pSurface, D3DSURFACE_DESC* pDesc) {
-    describe(*reinterpret_cast<D3DPixelContainer*>(pSurface), 0, pDesc);
+HRESULT XBOXAPI D3DSurface_GetDesc(GuestPtr<D3DSurface> pSurface, GuestPtr<D3DSURFACE_DESC> pDesc) {
+    describe(*reinterpret_cast<D3DPixelContainer*>(pSurface.get()), 0, pDesc.get());
     return kS_OK;
 }
 
-HRESULT XBOXAPI Get2DSurfaceDesc(D3DPixelContainer* pPixels, DWORD Level, D3DSURFACE_DESC* pDesc) {
-    describe(*pPixels, Level, pDesc);
+HRESULT XBOXAPI Get2DSurfaceDesc(GuestPtr<D3DPixelContainer> pPixels, DWORD Level, GuestPtr<D3DSURFACE_DESC> pDesc) {
+    describe(*pPixels, Level, pDesc.get());
     return kS_OK;
 }
 

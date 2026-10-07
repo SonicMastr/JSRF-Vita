@@ -24,6 +24,13 @@ using namespace xkrnl;
 
 namespace {
 
+// A test function's own address as a guest routine: this file runs its functions as guest code on the guest stack
+// (the fixture's guest_code_end covers them), which only a real code address does (x86 only).
+template <typename F>
+xmem::GuestAddr code_address(F* function) {
+    return xmem::GuestAddr(reinterpret_cast<uintptr_t>(function));
+}
+
 constexpr uint32_t kEverythingIsGuestCode = 0xFFFFF000;
 
 // Executable memory for the stubs (the host allocates them from its ExecArena; a test has none).
@@ -296,12 +303,12 @@ void XBOXAPI records_block(PVOID) {
 }
 
 void XBOXAPI exit_root(PVOID) {
-    HANDLE a = nullptr;
-    PsCreateSystemThreadEx(&a, 0, 0, 0, nullptr, &terminates_from_host, nullptr, FALSE, FALSE, nullptr);
+    HANDLE a = 0;
+    PsCreateSystemThreadEx(g(&a), 0, 0, 0, nullptr, code_address(&terminates_from_host), 0, FALSE, FALSE, 0);
     NtWaitForSingleObject(a, FALSE, nullptr);
     NtClose(a);
-    HANDLE b = nullptr;
-    PsCreateSystemThreadEx(&b, 0, 0, 0, nullptr, &records_block, nullptr, FALSE, FALSE, nullptr);
+    HANDLE b = 0;
+    PsCreateSystemThreadEx(g(&b), 0, 0, 0, nullptr, code_address(&records_block), 0, FALSE, FALSE, 0);
     NtWaitForSingleObject(b, FALSE, nullptr);
     NtClose(b);
 }
@@ -309,17 +316,17 @@ void XBOXAPI exit_root(PVOID) {
 void run_thread(PKSTART_ROUTINE routine) {
     make_stubs();
     KernelFixture f({}, /*deterministic=*/true, kEverythingIsGuestCode);
-    HANDLE h = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&h, 0, 0, 0, nullptr, routine, nullptr, FALSE, FALSE, nullptr) == STATUS_SUCCESS);
+    HANDLE h = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&h), 0, 0, 0, nullptr, routine, 0, FALSE, FALSE, 0) == STATUS_SUCCESS);
     LARGE_INTEGER ten_seconds;
     ten_seconds.QuadPart = -100'000'000;
-    REQUIRE(NtWaitForSingleObject(h, FALSE, &ten_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(h, FALSE, g(&ten_seconds)) == STATUS_WAIT_0);
     NtClose(h);
 }
 
 Results run_root() {
     g_results = Results{};
-    run_thread(&root);
+    run_thread(code_address(&root));
     return g_results;
 }
 
@@ -385,12 +392,12 @@ TEST_CASE("stack switch: call_guest runs a function outside the guest code range
     make_stubs();
     g_root_on_host_stack = false;
     KernelFixture f({}, /*deterministic=*/true, /*guest_code_end=*/0);
-    HANDLE h = nullptr;
-    REQUIRE(PsCreateSystemThreadEx(&h, 0, 0, 0, nullptr, &records_where_it_runs, nullptr, FALSE, FALSE, nullptr) ==
+    HANDLE h = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&h), 0, 0, 0, nullptr, code_address(&records_where_it_runs), 0, FALSE, FALSE, 0) ==
             STATUS_SUCCESS);
     LARGE_INTEGER ten_seconds;
     ten_seconds.QuadPart = -100'000'000;
-    REQUIRE(NtWaitForSingleObject(h, FALSE, &ten_seconds) == STATUS_WAIT_0);
+    REQUIRE(NtWaitForSingleObject(h, FALSE, g(&ten_seconds)) == STATUS_WAIT_0);
     NtClose(h);
     CHECK(g_root_on_host_stack);
 }
@@ -405,7 +412,7 @@ TEST_CASE("stack switch: the stack block is at the same arena address on every r
 TEST_CASE("stack switch: PsTerminateSystemThread from the host stack ends the thread and frees its block") {
     g_ended_block = 0;
     g_next_block = 0;
-    run_thread(&exit_root);
+    run_thread(code_address(&exit_root));
     CHECK(g_ended_block != 0);
     CHECK(g_next_block == g_ended_block);
 }
@@ -415,7 +422,7 @@ TEST_CASE("stack switch: guest_stack_below_entry names the guest stack below the
     CHECK_FALSE(guest_stack_below_entry(&low, &top));   // the test's own thread has no stack block
     if (!g_scrub_stub) g_scrub_stub = stub_for(&host_records_scrub_range);
     g_scrub = ScrubRange{};
-    run_thread(&scrub_root);
+    run_thread(code_address(&scrub_root));
     REQUIRE(g_scrub.found);
     CHECK(g_scrub.low == g_scrub.expected_low);   // the guest stack's bottom, above the host stack and its guard
     CHECK(g_scrub.top > g_scrub.low);

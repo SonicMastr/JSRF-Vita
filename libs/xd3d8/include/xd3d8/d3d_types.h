@@ -1,9 +1,12 @@
 #pragma once
 // Xbox D3D8 structures (XDK 4134) in the exact layouts the game and XGRAPHC read and write (spec M3a §4.3, M3a-D5).
 // Facts: docs/superpowers/notes/2026-10-02-m3a-surface.md §B (present parameters), §C (resource headers), §E (tiles),
-// §2.3 (locked rects and surface descriptions). Fields that hold guest pointers are DWORDs: the guest is 32-bit, and
-// every address the kernel hands out is below 2 GB (spec M2 §4.4), so the layout is the same on x64 test builds.
+// §2.3 (locked rects and surface descriptions). Fields that hold guest pointers are DWORDs holding guest addresses
+// (spec M14-D3): the guest is 32-bit, so every structure has the same size on every host, and xd3d8 reaches the
+// memory behind a field through xmem (guest_ptr.h). The headers xd3d8 allocates come from the kernel's pool and are
+// sized by these structures alone (spec M14-D4).
 #include <xkrnl/callconv.h>
+#include <xmem/guest.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -78,10 +81,10 @@ constexpr DWORD kClearStencil = 0x02;
 
 struct D3DResource {
     DWORD Common;
-    DWORD Data;   // the memory's address (xd3d8 keeps full pointers; spec M3a §4.3, notes §A)
+    DWORD Data;   // the memory's guest address (xd3d8 keeps it whole, unmasked; spec M3a §4.3, notes §A)
     DWORD Lock;
 };
-static_assert(sizeof(D3DResource) == 0xC);
+static_assert(sizeof(D3DResource) == 0xC && offsetof(D3DResource, Data) == 4 && offsetof(D3DResource, Lock) == 8);
 
 struct D3DPixelContainer {
     DWORD Common;
@@ -171,7 +174,8 @@ struct D3DVBLANKDATA {   // the vblank callback's argument (notes §2.4)
     DWORD Flags;
 };
 static_assert(sizeof(D3DVBLANKDATA) == 0xC);
-using D3DVBLANKCALLBACK = void(XCDECL*)(D3DVBLANKDATA*);   // 0x0015F9D0 ends in a plain RET: cdecl
+// The guest callback's address: void cdecl (D3DVBLANKDATA*); 0x0015F9D0 ends in a plain RET.
+using D3DVBLANKCALLBACK = xmem::GuestAddr;
 
 struct D3DRASTER_STATUS {   // FUN_0018D660 writes {InVBlank@0, ScanLine@4}
     BOOL InVBlank;

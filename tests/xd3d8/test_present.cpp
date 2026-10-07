@@ -67,7 +67,7 @@ TEST_CASE("the raster-status replacement and BlockUntilVerticalBlank follow the 
     D3dFixture f;
     create_jsrf_device();
     D3DRASTER_STATUS st{};
-    CHECK(d3d__FUN_0018D660(&st) == kS_OK);
+    CHECK(d3d__FUN_0018D660(g(&st)) == kS_OK);
     CHECK((st.InVBlank == 0 || st.InVBlank == 1));
     const uint64_t before = xkrnl::KeQueryInterruptTime();
     D3DDevice_BlockUntilVerticalBlank();
@@ -85,19 +85,19 @@ TEST_CASE("SetVerticalBlankCallback installs and removes the guest callback") {
     D3dFixture f;
     create_jsrf_device();
     g_game_vblanks = 0;
-    D3DDevice_SetVerticalBlankCallback(&game_vblank);
+    D3DDevice_SetVerticalBlankCallback(test_support::routine<&game_vblank>());
     xkrnl::LARGE_INTEGER t;
     t.QuadPart = -1'000'000;   // 100 ms
-    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, &t);
+    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, g(&t));
     CHECK(g_game_vblanks >= 4);
-    D3DDevice_SetVerticalBlankCallback(nullptr);   // FUN_0015F9E0(-1) passes 0
+    D3DDevice_SetVerticalBlankCallback(0);   // FUN_0015F9E0(-1) passes 0
     // A callback that was already running (it had read the pointer before it was cleared) may still count once, as on
     // the Xbox's DPC; two fields later none can be in flight, so count from there.
     xkrnl::LARGE_INTEGER two_fields;
     two_fields.QuadPart = -300'000;   // 30 ms
-    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, &two_fields);
+    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, g(&two_fields));
     const int stopped = g_game_vblanks;
-    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, &t);
+    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, g(&t));
     CHECK(g_game_vblanks == stopped);
 }
 

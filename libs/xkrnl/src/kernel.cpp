@@ -115,7 +115,7 @@ KernelState::KernelState(Config c, HostHooks h, bool fixed_slot)
       config(std::move(c)),
       hooks(h),
       arena_range(config.arena),
-      arena(arena_range.base(), arena_range.size()),
+      arena(arena_range.base(), arena_range.size(), arena_range.backing()),
       pool(carve_low_pool(arena), kLowPoolCapacity),
       ob(pool),
       data(pool, ob),
@@ -172,13 +172,10 @@ void warn_once(const char* function, uint32_t value, const char* what) {
 
 namespace {
 
-// Calls the XBE entry point, on the guest stack when the thread has a stack block (spec M4b-D13).
+// Calls the XBE entry point (through call_routine, spec M14-D6: on the guest stack when the thread has a stack block,
+// spec M4b-D13).
 void run_entry_point(ThreadContext& t) {
-    if (on_thread_stacks()) {
-        call_guest(reinterpret_cast<const void*>(t.host_entry), nullptr, 0);
-    } else {
-        t.host_entry();
-    }
+    call_routine(t.entry, nullptr, 0);
 }
 
 void run_entry_point_then_begin_exit(ThreadContext& t) {
@@ -198,7 +195,7 @@ int entry_thread_main(void* arg) {
         k.token->wait_for_turn_locked(*t);
         k.dispatcher.unlock();
     }
-    log(LogLevel::Info, "calling XBE entry point 0x%08X", unsigned(reinterpret_cast<uintptr_t>(t->host_entry)));
+    log(LogLevel::Info, "calling XBE entry point 0x%08X", unsigned(t->entry));
     if (t->owner->token && stack_switch_supported()) {
         // Spec M4b-D13: the first half of the exit runs on the block, the second after leaving it.
         run_on_thread_stacks(*t, t->stack_bytes, &run_entry_point_then_begin_exit);
@@ -250,7 +247,7 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
         return false;
     }
     detail::init_tls_like_xapi(*t, k.config.tls);
-    t->host_entry = entry;
+    t->entry = entry;
     t->started = true;   // no start gate; set before the thread exists, so no lock is needed
     if (k.token) {
         // Spec M4b-D5: the entry thread joins before its host thread exists. The token is idle, so it holds it at once.
@@ -322,7 +319,8 @@ void* Kernel::data_export(uint32_t ordinal) {
 std::vector<MemoryRun> Kernel::committed_virtual_memory() const {
     std::vector<MemoryRun> runs;
     for (const detail::ArenaRun& r : state_->arena.committed_runs(detail::ArenaKind::Virtual))
-        runs.push_back({uint32_t(r.base), uint32_t(r.size)});   // the arena is below 2 GB
+        // The arena keeps host addresses (arena.h); the run is reported by its guest address (spec M14-D2).
+        runs.push_back({xmem::guest(reinterpret_cast<const void*>(r.base)), uint32_t(r.size)});
     return runs;
 }
 

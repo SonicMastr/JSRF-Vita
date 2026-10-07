@@ -45,20 +45,20 @@ TEST_CASE("NtOpenSymbolicLinkObject and NtQuerySymbolicLinkObject return a link'
     XString d("\\??\\D:"), cdrom("\\Device\\CdRom0");
     REQUIRE(IoCreateSymbolicLink(d.get(), cdrom.get()) == STATUS_SUCCESS);
     XPath link("\\??\\d:");
-    HANDLE h = nullptr;
-    REQUIRE(NtOpenSymbolicLinkObject(&h, link.get()) == STATUS_SUCCESS);
-    char buffer[64];
-    OBJECT_STRING target{0, sizeof buffer, buffer};
+    HANDLE h = 0;
+    REQUIRE(NtOpenSymbolicLinkObject(g(&h), link.get()) == STATUS_SUCCESS);
+    char* buffer = static_cast<char*>(f.block.bytes(64));
+    OBJECT_STRING target{0, 64, test_support::GuestBlock::ptr(buffer)};
     ULONG length = 0;
-    REQUIRE(NtQuerySymbolicLinkObject(h, &target, &length) == STATUS_SUCCESS);
-    CHECK(std::string(target.Buffer, target.Length) == "\\Device\\CdRom0");
+    REQUIRE(NtQuerySymbolicLinkObject(h, g(&target), g(&length)) == STATUS_SUCCESS);
+    CHECK(std::string(target.Buffer.get(), target.Length) == "\\Device\\CdRom0");
     CHECK(length == 14);
-    char tiny[4];
-    OBJECT_STRING small{0, sizeof tiny, tiny};
-    CHECK(NtQuerySymbolicLinkObject(h, &small, &length) == STATUS_BUFFER_TOO_SMALL);
+    char* tiny = static_cast<char*>(f.block.bytes(4));
+    OBJECT_STRING small{0, 4, test_support::GuestBlock::ptr(tiny)};
+    CHECK(NtQuerySymbolicLinkObject(h, g(&small), g(&length)) == STATUS_BUFFER_TOO_SMALL);
     CHECK(NtClose(h) == STATUS_SUCCESS);
     XPath missing("\\??\\Q:");
-    CHECK(NtOpenSymbolicLinkObject(&h, missing.get()) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(NtOpenSymbolicLinkObject(g(&h), missing.get()) == STATUS_OBJECT_NAME_NOT_FOUND);
 }
 
 TEST_CASE("name components that could leave the device's folder or reach a host object are invalid") {

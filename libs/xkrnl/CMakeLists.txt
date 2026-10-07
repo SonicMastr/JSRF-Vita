@@ -26,6 +26,7 @@ add_library(xkrnl STATIC
   src/ps_thread.cpp
   src/rtl.cpp
   src/rtl_critical_section.cpp
+  src/routines.cpp
   src/run_token.cpp
   src/stack_ranges.cpp
   src/state_storage.cpp
@@ -36,6 +37,8 @@ add_library(xkrnl STATIC
 target_include_directories(xkrnl PUBLIC include PRIVATE src)
 target_compile_features(xkrnl PUBLIC cxx_std_17)
 target_link_libraries(xkrnl PRIVATE xplat)
+# Guest addresses (spec M14-D2): the Xbox structures hold xmem::GuestPtr fields, so users of the headers need it too.
+target_link_libraries(xkrnl PUBLIC xmem)
 
 # The SEH forwards jump straight into ntdll (spec M2 §4.6), and the guest/host stack switch is x86 assembly with
 # the Windows TEB (spec M4b-D13), so both exist only for 32-bit Windows; other builds get the no-switch stand-in.

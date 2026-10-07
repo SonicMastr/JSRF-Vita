@@ -3,11 +3,26 @@
 #include <xkrnl/functions.h>
 #include <xkrnl/kernel.h>
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace xd3d8::detail {
 namespace {
 
 constexpr uint64_t kLinesPerField = 525;   // 480p: 525 lines per frame, one field per frame
 constexpr uint64_t kActiveLines = 480;
+
+// `T` from the kernel pool, zeroed: guest memory the kernel can link into its lists (spec M14-D5). The vblank source
+// cannot run without it, so a full pool stops the process (guest address 0 would be the base, not a null pointer).
+template <typename T>
+T* pool_new() {
+    const xkrnl::PVOID block = xkrnl::ExAllocatePool(sizeof(T));
+    if (!block) {
+        std::fprintf(stderr, "xd3d8: no pool memory for the vblank source\n");
+        std::abort();
+    }
+    return xmem::host<T>(block);
+}
 
 // A relative due time (negative 100 ns count) from now until `target`, at least 1 tick.
 xkrnl::LARGE_INTEGER relative_until(uint64_t target, uint64_t now) {
@@ -43,8 +58,13 @@ D3DRASTER_STATUS raster_status_at(const FieldClock& clock, uint64_t t) {
 void VblankSource::start() {
     clock_ = FieldClock(xkrnl::KeQueryInterruptTime());
     fields_ = 0;
-    xkrnl::KeInitializeTimerEx(&timer_, xkrnl::NotificationTimer);
-    xkrnl::KeInitializeDpc(&dpc_, &VblankSource::on_dpc, this);
+    timer_ = pool_new<xkrnl::KTIMER>();
+    dpc_ = pool_new<xkrnl::KDPC>();
+    data_ = pool_new<D3DVBLANKDATA>();
+    context_ = xkrnl::host_context(this);
+    xkrnl::KeInitializeTimerEx(xmem::GuestPtr<xkrnl::KTIMER>::from(timer_), xkrnl::NotificationTimer);
+    xkrnl::KeInitializeDpc(xmem::GuestPtr<xkrnl::KDPC>::from(dpc_), xkrnl::host_routine(&VblankSource::on_dpc),
+                           context_);
     running_ = true;
     arm_next();
 }
@@ -57,40 +77,45 @@ void VblankSource::stop() {
     // closes both races: a DPC dequeued but not yet running when we looked, and an arm_next() after the cancel.
     // running_ is already false, so a DPC that runs after we let go does nothing and does not re-arm.
     const xkrnl::KIRQL old_irql = xkrnl::KeRaiseIrqlToDpcLevel();
-    xkrnl::KeCancelTimer(&timer_);
-    xkrnl::KeRemoveQueueDpc(&dpc_);
+    xkrnl::KeCancelTimer(xmem::GuestPtr<xkrnl::KTIMER>::from(timer_));
+    xkrnl::KeRemoveQueueDpc(xmem::GuestPtr<xkrnl::KDPC>::from(dpc_));
     xkrnl::KfLowerIrql(old_irql);
+    xkrnl::release_host_context(context_);
+    for (void* block : {static_cast<void*>(timer_), static_cast<void*>(dpc_), static_cast<void*>(data_)}) {
+        xkrnl::ExFreePool(xmem::guest(block));
+    }
+    timer_ = nullptr;
+    dpc_ = nullptr;
+    data_ = nullptr;
+    context_ = 0;
 }
 
 void VblankSource::arm_next() {
     const uint64_t now = xkrnl::KeQueryInterruptTime();
-    xkrnl::KeSetTimer(&timer_, relative_until(clock_.next_field_start(now), now), &dpc_);
+    xkrnl::KeSetTimer(xmem::GuestPtr<xkrnl::KTIMER>::from(timer_), relative_until(clock_.next_field_start(now), now),
+                      xmem::GuestPtr<xkrnl::KDPC>::from(dpc_));
 }
 
-void XBOXAPI VblankSource::on_dpc(xkrnl::KDPC*, xkrnl::PVOID context, xkrnl::PVOID, xkrnl::PVOID) {
-    auto* self = static_cast<VblankSource*>(context);
-    if (!self->running_) return;   // stop() was called; it may be about to destroy the source
-    D3DVBLANKDATA data{};
-    data.VBlank = ++self->fields_;
-    data.Swap = self->swaps_;
+uint32_t VblankSource::on_dpc(const uint32_t* args, uint32_t) {
+    auto* self = static_cast<VblankSource*>(xkrnl::host_context_object(args[1]));
+    if (!self || !self->running_) return 0;   // stop() was called; it may be about to destroy the source
+    *self->data_ = D3DVBLANKDATA{};
+    self->data_->VBlank = ++self->fields_;
+    self->data_->Swap = self->swaps_;
     // Guest code: the game's callback (0x0015F9D0) runs here, at DISPATCH_LEVEL on the timer/DPC thread, which
-    // has a guest thread context, like the Xbox's vblank DPC.
+    // has a guest thread context, like the Xbox's vblank DPC. call_routine runs it on the guest stack in deterministic
+    // mode (spec M4b-D13), and through a native host's caller elsewhere (spec M14-D6).
     if (const D3DVBLANKCALLBACK callback = self->callback_) {
-        if (xkrnl::on_guest_thread_stacks()) {
-            // Deterministic mode (spec M4b-D13): the callback is guest code, so it runs on the guest stack.
-            const uint32_t arg = uint32_t(uintptr_t(&data));
-            xkrnl::call_guest(reinterpret_cast<const void*>(callback), &arg, 1);
-        } else {
-            callback(&data);
-        }
+        const uint32_t arg = xmem::guest(self->data_);
+        xkrnl::call_routine(callback, &arg, 1);
     }
     if (self->running_) self->arm_next();
+    return 0;
 }
 
 void VblankSource::wait_for_next_field() const {
     const uint64_t now = xkrnl::KeQueryInterruptTime();
-    xkrnl::LARGE_INTEGER delay = relative_until(clock_.next_field_start(now), now);
-    xkrnl::KeDelayExecutionThread(xkrnl::kKernelMode, xkrnl::FALSE, &delay);
+    xkrnl::delay_execution(xkrnl::kKernelMode, false, relative_until(clock_.next_field_start(now), now).QuadPart);
 }
 
 }  // namespace xd3d8::detail

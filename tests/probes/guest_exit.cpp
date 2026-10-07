@@ -18,6 +18,7 @@
 
 #include "log.h"
 #include "runtime/guest_exit.h"
+#include "guest_block.h"
 
 namespace {
 
@@ -26,16 +27,15 @@ void XBOXAPI log_forever(xkrnl::PVOID) {
 }
 
 void XBOXAPI return_to_firmware_soon(xkrnl::PVOID) {
-    xkrnl::LARGE_INTEGER delay;
-    delay.QuadPart = -500'000;   // 50 ms, relative: gives the logging thread time to start
-    xkrnl::KeDelayExecutionThread(0, xkrnl::FALSE, &delay);
+    xkrnl::delay_execution(0, false, -500'000);   // 50 ms, relative: gives the logging thread time to start
     xkrnl::HalReturnToFirmware(4);   // parks this thread
 }
 
 bool start_guest_thread(xkrnl::PKSTART_ROUTINE routine) {
-    xkrnl::HANDLE thread = nullptr;
-    return xkrnl::PsCreateSystemThreadEx(&thread, 0, 0, 0, nullptr, routine, nullptr, xkrnl::FALSE, xkrnl::FALSE,
-                                         nullptr) == 0;
+    xkrnl::HANDLE thread = 0;
+    // The probe's kernel has its own arena and xmem's base is 0 (as in jsrf.exe), so a host variable is a guest one.
+    return xkrnl::PsCreateSystemThreadEx(xmem::GuestPtr<xkrnl::HANDLE>::from(&thread), 0, 0, 0, nullptr, routine, 0,
+                                         xkrnl::FALSE, xkrnl::FALSE, 0) == 0;
 }
 
 // Runs at CRT shutdown only if the process ends by returning from main() (see the header comment).
@@ -54,7 +54,9 @@ int main(int argc, char** argv) {
     // Never freed, like HostRuntime in jsrf.exe: ~Kernel would wait forever for the logging thread.
     xkrnl::Kernel* kernel = new xkrnl::Kernel(xkrnl::Config{}, xkrnl::HostHooks{});
     kernel->make_current();
-    if (!start_guest_thread(&log_forever) || !start_guest_thread(&return_to_firmware_soon)) return 4;
+    if (!start_guest_thread(test_support::routine<&log_forever>()) ||
+        !start_guest_thread(test_support::routine<&return_to_firmware_soon>()))
+        return 4;
     const xkrnl::ExitReason reason = kernel->wait_for_exit();
     if (return_from_main) {
         host::log::write(host::log::Level::Info, "guest stopped: %s", xkrnl::describe(reason));

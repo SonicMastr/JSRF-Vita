@@ -219,3 +219,48 @@ TEST_CASE("freed neighbours merge into one free run, and pages given back read a
     for (size_t i = 0; i < 0x10000; ++i) nonzero += bytes[i] != 0;
     CHECK(nonzero == 0);
 }
+
+TEST_CASE("over memory that is already committed, the arena commits for itself (jsrf.exe's image, spec M14-D1)") {
+    // A committed range standing in for jsrf.exe's .arena section, holding stale bytes.
+    TestRange r;
+    REQUIRE(xplat_vm_commit(r.base, TestRange::kBytes, kReadWrite));
+    std::memset(r.base, 0xAB, 0x30000);
+    GuestArena a(r.at(0), TestRange::kBytes, ArenaBacking::Committed);
+
+    // Pages no block has committed cannot be touched, as in a reservation.
+    xplat_vm_region os{};
+    REQUIRE(xplat_vm_query(r.base, &os));
+    CHECK(os.prot == XPLAT_VM_NOACCESS);
+
+    // Committed pages read as zero, whatever the memory held before.
+    const auto block = a.reserve(0x20000, 0x10000, ArenaKind::Virtual, kReadWrite);
+    REQUIRE(block);
+    REQUIRE(a.commit(*block, 0x10000, kReadWrite, ArenaKind::Virtual));
+    const auto* bytes = static_cast<const uint8_t*>(ptr(*block));
+    size_t nonzero = 0;
+    for (size_t i = 0; i < 0x10000; ++i) nonzero += bytes[i] != 0;
+    CHECK(nonzero == 0);
+    REQUIRE(xplat_vm_query(ptr(*block), &os));
+    CHECK(os.prot == kReadWrite);
+    CHECK(a.query(ptr(*block)).state == XPLAT_VM_COMMITTED);
+
+    // Committing them again keeps what was written; a new protection takes effect.
+    std::memset(ptr(*block), 0x5C, 0x1000);
+    REQUIRE(a.commit(*block, 0x1000, XPLAT_VM_READ, ArenaKind::Virtual));
+    CHECK(bytes[0] == 0x5C);
+    REQUIRE(xplat_vm_query(ptr(*block), &os));
+    CHECK(os.prot == XPLAT_VM_READ);
+
+    // Decommitted pages lose access again and read as zero when committed next.
+    REQUIRE(a.decommit(*block, 0x10000, ArenaKind::Virtual));
+    REQUIRE(xplat_vm_query(ptr(*block), &os));
+    CHECK(os.prot == XPLAT_VM_NOACCESS);
+    CHECK(a.query(ptr(*block)).state == XPLAT_VM_RESERVED);
+    REQUIRE(a.commit(*block, 0x1000, kReadWrite, ArenaKind::Virtual));
+    CHECK(bytes[0] == 0);
+
+    // A released block's committed pages lose access too.
+    REQUIRE(a.release(*block, ArenaKind::Virtual));
+    REQUIRE(xplat_vm_query(ptr(*block), &os));
+    CHECK(os.prot == XPLAT_VM_NOACCESS);
+}
