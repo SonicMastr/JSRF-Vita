@@ -15,7 +15,9 @@ enum class ExportKind : uint8_t { Function, Data };
 //   Fastcall - first two arguments in ECX and EDX; used by the Kf*/Iof*/Obf* functions (KfRaiseIrql, ...).
 //   Cdecl    - caller pops the arguments; used by varargs functions such as DbgPrint.
 //   None     - Data exports have no calling convention.
-enum class CallConv : uint8_t { Stdcall, Fastcall, Cdecl, None };
+//   Thiscall - `this` in ECX, the rest on the stack, callee pops them: no kernel export, but the game's own methods,
+//              whose decompiled forms override their translations (spec M12-D4, M14-D11).
+enum class CallConv : uint8_t { Stdcall, Fastcall, Cdecl, None, Thiscall };
 
 struct KernelExport {
     uint16_t ordinal;

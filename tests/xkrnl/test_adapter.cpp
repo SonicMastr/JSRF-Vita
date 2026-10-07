@@ -238,3 +238,77 @@ TEST_CASE("a cdecl adapter leaves its arguments for the caller and pops only the
     CHECK(f.eax == 5);
     CHECK(f.esp == esp + 4);
 }
+
+// ---- Portable functions (spec M14-D11): decompiled game code has no convention keyword and takes host pointers and
+// references (spec M9-D3), so its adapter takes the guest convention alone and converts guest addresses at the edge.
+namespace {
+
+struct Vec {
+    float x, y, z;
+};
+
+uint32_t g_null_seen = 0;
+
+float portable_pointers(const Vec* in, Vec& out, uint32_t* maybe) {
+    out.x = in->x * 2;
+    out.y = in->y * 2;
+    out.z = in->z * 2;
+    g_null_seen = maybe == nullptr ? 1 : 0;
+    return in->x + in->y + in->z;
+}
+
+// A thiscall method: `this` in ECX, the rest on the stack, popped by the callee (spec M12-D4).
+uint32_t portable_method(Vec* self, uint32_t a, uint32_t b) {
+    self->x = float(a);
+    return a * 10 + b;
+}
+
+Vec* portable_pick(Vec* a, Vec* b, uint32_t which) {
+    return which == 0 ? a : which == 1 ? b : nullptr;
+}
+
+}  // namespace
+
+TEST_CASE("a portable function's adapter passes host pointers and references, and a null guest address as nullptr") {
+    test_support::GuestBlock block;
+    auto& in = block.object<Vec>(Vec{1.0f, 2.0f, 3.0f});
+    auto& out = block.object<Vec>(Vec{});
+    GuestFrame f = frame_with_stack(block, {test_support::GuestBlock::addr(&in), test_support::GuestBlock::addr(&out), 0});
+    const uint32_t esp = f.esp;
+    portable_adapter<&portable_pointers, CallConv::Stdcall>()(f);
+    CHECK(out.x == 2.0f);
+    CHECK(out.z == 6.0f);
+    CHECK(g_null_seen == 1);
+    CHECK(f.returns_float == 1);
+    CHECK(f.st0 == 6.0);
+    CHECK(f.esp == esp + 4 + 12);
+}
+
+TEST_CASE("a thiscall adapter takes this from ECX and the rest from the stack, and pops them") {
+    test_support::GuestBlock block;
+    auto& self = block.object<Vec>(Vec{});
+    GuestFrame f = frame_with_stack(block, {7, 3});
+    const uint32_t esp = f.esp;
+    f.ecx = test_support::GuestBlock::addr(&self);
+    f.edx = 0xDDDDDDDD;
+    portable_adapter<&portable_method, CallConv::Thiscall>()(f);
+    CHECK(self.x == 7.0f);
+    CHECK(f.eax == 73);
+    CHECK(f.edx == 0xDDDDDDDD);
+    CHECK(f.esp == esp + 4 + 8);
+}
+
+TEST_CASE("a pointer result goes back as its guest address, and nullptr as 0") {
+    test_support::GuestBlock block;
+    auto& a = block.object<Vec>(Vec{});
+    auto& b = block.object<Vec>(Vec{});
+    for (uint32_t which : {0u, 1u, 2u}) {
+        GuestFrame f = frame_with_stack(block, {test_support::GuestBlock::addr(&a), test_support::GuestBlock::addr(&b),
+                                                which});
+        portable_adapter<&portable_pick, CallConv::Cdecl>()(f);
+        const uint32_t expected = which == 0   ? test_support::GuestBlock::addr(&a)
+                                  : which == 1 ? test_support::GuestBlock::addr(&b)
+                                               : 0u;
+        CHECK(f.eax == expected);
+    }
+}

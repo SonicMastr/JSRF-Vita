@@ -11,16 +11,19 @@
 //   - xmem::GuestPtr<T>: the guest address, one dword (GuestPtr::at);
 //   - integers, enums and 4-byte structures: one dword, truncated to the parameter's size (a BOOLEAN or a KIRQL
 //     arrives in a whole dword, of which the callee reads the low byte);
-//   - float: one dword, its bits; double, 64-bit integers and 8-byte structures (LARGE_INTEGER): two dwords.
+//   - float: one dword, its bits; double, 64-bit integers and 8-byte structures (LARGE_INTEGER): two dwords;
+//   - a host pointer T* or reference T& (decompiled game code takes them, spec M9-D3): one dword, the guest address,
+//     converted with xmem::host; guest address 0 is nullptr.
 // Results:
 //   - void: nothing (EAX is left as it was; no caller reads it);
-//   - 4 bytes or fewer: EAX, zero- or sign-extended from the type;
+//   - 4 bytes or fewer: EAX, zero- or sign-extended from the type; a host pointer as its guest address (nullptr: 0);
 //   - 64-bit integers: EDX:EAX;
 //   - float and double: the x87's ST0 (`st0`, with `returns_float` set), as the translation of an FSTP after the call
 //     reads it (game/recomp/cpu.h, spec M13-D5).
 // Conventions (the XDK's, spec M2 §3.3): stdcall pops its stack arguments, cdecl leaves them to the caller, and
 // fastcall takes the first two parameters of 4 bytes or fewer, in order, in ECX and EDX (MSVC's rule: a larger
-// parameter before them goes on the stack and does not use up a register), the rest on the stack, which it pops.
+// parameter before them goes on the stack and does not use up a register), the rest on the stack, which it pops;
+// thiscall takes the first in ECX and the rest on the stack, which it pops.
 // Every adapter also pops the return address the translated CALL pushed (JSRF_RC_CALL_EXTERNAL, tools/recomp).
 // ECX and EDX are only read: a translated caller that kept a value there across the call still has it.
 #include <array>
@@ -58,8 +61,12 @@ struct IsGuestPtr<xmem::GuestPtr<T>> : std::true_type {};
 
 template <typename T>
 constexpr uint32_t dwords_of() {
-    static_assert(sizeof(T) <= 8, "an x86 argument of more than 8 bytes is not passed by value in the XDK");
-    return sizeof(T) > 4 ? 2 : 1;
+    if constexpr (std::is_reference_v<T> || std::is_pointer_v<T>) {
+        return 1;   // a guest address
+    } else {
+        static_assert(sizeof(T) <= 8, "an x86 argument of more than 8 bytes is not passed by value in the XDK");
+        return sizeof(T) > 4 ? 2 : 1;
+    }
 }
 
 inline uint32_t stack_dword(const GuestFrame& f, uint32_t offset) {
@@ -73,7 +80,11 @@ inline uint32_t stack_dword(const GuestFrame& f, uint32_t offset) {
 template <typename T>
 T from_dwords(uint32_t low, uint32_t high) {
     using U = std::remove_cv_t<T>;
-    if constexpr (IsGuestPtr<U>::value) {
+    if constexpr (std::is_reference_v<T>) {
+        return *xmem::host<std::remove_reference_t<T>>(low);
+    } else if constexpr (std::is_pointer_v<U>) {
+        return low == 0 ? nullptr : xmem::host<std::remove_pointer_t<U>>(low);
+    } else if constexpr (IsGuestPtr<U>::value) {
         return U::at(low);
     } else if constexpr (std::is_same_v<U, bool>) {
         return (low & 0xFF) != 0;   // a C++ bool parameter: the low byte, as MSVC's callee reads it
@@ -105,10 +116,12 @@ struct Layout {
 
     static constexpr std::array<Slot, kCount == 0 ? 1 : kCount> slots() {
         std::array<Slot, kCount == 0 ? 1 : kCount> s{};
-        int next_reg = C == CallConv::Fastcall ? 0 : 2;   // 2: no registers left
+        // The registers the convention passes small parameters in: ECX and EDX (fastcall), ECX (thiscall), none.
+        const int registers = C == CallConv::Fastcall ? 2 : C == CallConv::Thiscall ? 1 : 0;
+        int next_reg = 0;
         uint32_t offset = 0;
         for (size_t i = 0; i < kCount; ++i) {
-            if (next_reg < 2 && kDwords[i] == 1) {
+            if (next_reg < registers && kDwords[i] == 1) {
                 s[i].reg = next_reg++;
             } else {
                 s[i].offset = offset;
@@ -126,7 +139,7 @@ struct Layout {
 };
 
 template <CallConv C, size_t I, typename... A>
-auto argument(const GuestFrame& f) {
+decltype(auto) argument(const GuestFrame& f) {
     using T = std::tuple_element_t<I, std::tuple<A...>>;
     constexpr Slot slot = Layout<C, A...>::slots()[I];
     if constexpr (slot.reg == 0) {
@@ -152,7 +165,9 @@ constexpr bool is_signed_value() {
 template <typename R>
 void store_result(GuestFrame& f, R r) {
     using U = std::remove_cv_t<R>;
-    if constexpr (std::is_floating_point_v<U>) {
+    if constexpr (std::is_pointer_v<U>) {
+        f.eax = r == nullptr ? 0u : uint32_t(xmem::guest(r));
+    } else if constexpr (std::is_floating_point_v<U>) {
         f.st0 = double(r);
         f.returns_float = 1;
     } else if constexpr (sizeof(U) == 8) {
@@ -212,11 +227,20 @@ struct Adapter<F, C> {
 #else
 template <typename R, typename... A, R (*F)(A...), CallConv C>
 struct Adapter<F, C> {
-    static_assert(C == CallConv::Stdcall || C == CallConv::Fastcall || C == CallConv::Cdecl,
-                  "an adapter needs the function's convention");
+    static_assert(C != CallConv::None, "an adapter needs the function's convention");
     static void call(GuestFrame& f) { invoke<C>(F, f, std::index_sequence_for<A...>{}); }
 };
 #endif
+
+// A portable function (no convention keyword: decompiled game code, spec M9-D3), whose guest convention is C alone on
+// every target, 32-bit x86 included, where its type says __cdecl whatever the original's convention.
+template <auto F, CallConv C>
+struct PortableAdapter;
+template <typename R, typename... A, R (*F)(A...), CallConv C>
+struct PortableAdapter<F, C> {
+    static_assert(C != CallConv::None, "an adapter needs the original's convention");
+    static void call(GuestFrame& f) { invoke<C>(F, f, std::index_sequence_for<A...>{}); }
+};
 
 }  // namespace adapter_detail
 
@@ -224,6 +248,12 @@ struct Adapter<F, C> {
 template <auto F, CallConv C>
 constexpr NativeEntry adapter() {
     return &adapter_detail::Adapter<F, C>::call;
+}
+
+// The adapter of a portable function `F` standing in for an original of convention `C` (spec M14-D11).
+template <auto F, CallConv C>
+constexpr NativeEntry portable_adapter() {
+    return &adapter_detail::PortableAdapter<F, C>::call;
 }
 
 #if defined(_M_IX86)
@@ -251,6 +281,7 @@ NativeEntry adapter_for(CallConv conv) {
         case CallConv::Stdcall: return adapter<F, CallConv::Stdcall>();
         case CallConv::Fastcall: return adapter<F, CallConv::Fastcall>();
         case CallConv::Cdecl: return adapter<F, CallConv::Cdecl>();
+        case CallConv::Thiscall: return adapter<F, CallConv::Thiscall>();
         case CallConv::None: break;
     }
     return nullptr;
