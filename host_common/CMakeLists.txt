@@ -10,7 +10,7 @@ add_library(jsrf_host_common STATIC
   input/script.cpp input/script_input.cpp input/recording_input.cpp input/live_input.cpp
   lockstep/regions.cpp lockstep/header.cpp lockstep/host_build.cpp lockstep/hash_log.cpp lockstep/poke.cpp
   lockstep/zcache.cpp lockstep/frame_dump.cpp lockstep/frame_lockstep.cpp lockstep/watchdog.cpp
-  lockstep/cri_glue.cpp patch/xdk_policy.cpp)
+  lockstep/cri_glue.cpp patch/xdk_policy.cpp patch/row_choice.cpp)
 if(WIN32)
   target_sources(jsrf_host_common PRIVATE win32/platform.cpp)
 else()

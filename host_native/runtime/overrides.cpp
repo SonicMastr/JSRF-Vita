@@ -20,6 +20,8 @@ struct Override {
     xkrnl::NativeEntry entry = nullptr;
     const char* trap_name = nullptr;
     uint32_t address = 0;
+    bool game_row = false;      // a decompiled function: run_game_row with `shape`
+    xkrnl::CallShape shape{};
 };
 std::array<Override, kMaxOverrides> g_overrides{};
 std::mutex g_lock;
@@ -36,7 +38,9 @@ TrapHandler g_trap = &default_trap;
 template <size_t I>
 void bridge(Cpu& c) {
     const Override& o = g_overrides[I];
-    if (o.entry)
+    if (o.game_row)
+        run_game_row(c, o.entry, o.shape);
+    else if (o.entry)
         run_adapter(c, o.entry);
     else
         g_trap(o.trap_name, o.address);
@@ -102,10 +106,65 @@ void run_adapter(Cpu& c, xkrnl::NativeEntry entry) {
     c.returns_float = frame.returns_float;
 }
 
+void run_game_row(Cpu& c, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape) {
+    using game::recomp::load32;
+    using game::recomp::store32;
+    // On the hybrid host a decompiled function's original starts with a JMP to its register-keeping entry
+    // (host/patch/register_keeper.cpp), which in deterministic mode CALLs the function through the guest->host switch
+    // (libs/xkrnl/src/x86/stack_switch.cpp). Below the caller's return address at E the two leave, in order:
+    //   - the keeper's saved EAX (only when the result is not in EAX), ECX and EDX;
+    //   - copies of the stack arguments, the last one zeroed when the callee pops them (the switch moved the keeper's
+    //     return address there, and the keeper zeroes it);
+    //   - the keeper's CALL's return address, zeroed;
+    //   - the switch's target slot, zeroed, and its save area: EBP, ESI, EDI, EAX, ECX, EDX.
+    // Guest code the function calls (XAPI's SetLastError) runs below that. The keeper then gives back ECX, EDX unless
+    // the result is 64 bits, and EAX unless the result is there, and returns as the original's RET n would.
+    const uint32_t e = c.esp;
+    const uint32_t args = shape.stack_bytes;
+    const uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx;
+    uint32_t p = e;
+    if (!shape.result_in_eax) store32(p -= 4, eax);
+    store32(p -= 4, ecx);
+    store32(p -= 4, edx);
+    for (uint32_t i = 0; i < args; i += 4) store32(p - args + i, load32(e + 4 + i));
+    const uint32_t keeper_return = p - args - 4;
+    store32(keeper_return, 0);
+    store32(keeper_return - 4, 0);
+    store32(keeper_return - 8, c.ebp);
+    store32(keeper_return - 12, c.esi);
+    store32(keeper_return - 16, c.edi);
+    store32(keeper_return - 20, eax);
+    store32(keeper_return - 24, ecx);
+    store32(keeper_return - 28, edx);
+    xkrnl::GuestFrame frame;
+    frame.eax = eax;
+    frame.ecx = ecx;
+    frame.edx = edx;
+    frame.esp = keeper_return;   // the function reads the copies, above the keeper's return address
+    c.esp = keeper_return - 28;
+    entry(frame);
+    if (shape.callee_pops && args != 0) store32(keeper_return + args, 0);
+    c.eax = shape.result_in_eax ? frame.eax : eax;
+    c.ecx = ecx;
+    c.edx = shape.result_in_edx ? frame.edx : edx;
+    c.esp = e + 4 + (shape.callee_pops ? args : 0);
+    if (frame.returns_float) c.st0 = frame.st0;
+    c.returns_float = frame.returns_float;
+}
+
 bool override_with_adapter(uint32_t address, xkrnl::NativeEntry entry) {
     Override o;
     o.entry = entry;
     o.address = address;
+    return install(address, o);
+}
+
+bool override_with_game_row(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape) {
+    Override o;
+    o.entry = entry;
+    o.address = address;
+    o.game_row = true;
+    o.shape = shape;
     return install(address, o);
 }
 

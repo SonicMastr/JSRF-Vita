@@ -21,6 +21,9 @@ constexpr size_t kMaxOverrides = 2048;
 // Makes every translated call of the function at `address` run `entry`. False when the translation has no entry
 // there (nothing calls it); stops the process when kMaxOverrides are in use.
 bool override_with_adapter(uint32_t address, xkrnl::NativeEntry entry);
+// The same for a decompiled game function (spec M14-D11), whose call leaves the guest stack and the registers as the
+// hybrid host's register-keeping entry for it does (run_game_row): `shape` is what that entry copies and keeps.
+bool override_with_game_row(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape);
 // Makes every translated call of the function at `address` stop the run, naming `name`: an XDK function the hybrid
 // host traps (redirect=yes with no replacement, AGENTS "Working with Ghidra"), whose translation would drive hardware
 // that is not there. False when the translation has no entry there.
@@ -32,7 +35,11 @@ void set_trap_handler(TrapHandler handler);   // nullptr restores the default
 // Puts every translation back (tests).
 void clear_overrides();
 
-// Runs `entry` on `c`'s registers through a GuestFrame (call_external and the bridges both do).
+// Runs `entry` on `c`'s registers through a GuestFrame (call_external and the bridges both do), leaving what the
+// hybrid host's guest->host switch leaves (spec M14-D10).
 void run_adapter(game::recomp::Cpu& c, xkrnl::NativeEntry entry);
+// Runs a decompiled game function's adapter as the hybrid host's register-keeping entry runs the function
+// (host/patch/register_keeper.cpp) through that switch, leaving what the two leave.
+void run_game_row(game::recomp::Cpu& c, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape);
 
 }  // namespace native

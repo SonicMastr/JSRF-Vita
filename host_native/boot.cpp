@@ -1,6 +1,8 @@
 #include "boot.h"
 
 #include <game/recomp/runtime.h>
+#include <game_overrides.h>
+#include <game_services.h>
 #include <guest_calls.h>
 #include <guest_memory.h>
 #include <kernel_imports.h>
@@ -33,6 +35,7 @@
 #include "lockstep/watchdog.h"
 #include "lockstep/zcache.h"
 #include "log.h"
+#include "patch/row_choice.h"
 #include "patch/xdk_policy.h"
 #include "render_loop.h"
 #include "run_setup.h"
@@ -85,6 +88,13 @@ void on_xdk_trap(const char* name, uint32_t address) {
     char line[256];
     std::snprintf(line, sizeof line, "TRAP xdk %s (0x%08X)", name, unsigned(address));
     end_process(kTrapExitCode, line);
+}
+
+// game::kernel's fatal service (spec M11-D2, D4), as on the hybrid host: decompiled code reached a path its survey
+// showed was dead, or a kernel service was missing. Logs `game: <message>` and ends the run with exit code 6.
+void on_game_fatal(const char* message) {
+    log::write(log::Level::Error, "game: %s", message);
+    end_process(6, "game: stopped (exit code 6)");
 }
 
 // RDTSC in translated code (spec M13-D12), and the frame stats' game clock: the kernel's virtual clock on
@@ -203,6 +213,47 @@ bool override_game_patches(const symbols::SymbolDb& syms, const std::vector<lock
             err = "game patch " + row->name + ": no translated function at " + symbols::hex8(row->address);
             return false;
         }
+    }
+    return true;
+}
+
+// The decompiled game functions (spec M14-D11): those --replacements chooses (every one by default, none with `none`)
+// override their translations, each after its original's first bytes are checked in the mapped XBE, as the hybrid
+// host checks them before it patches. `count` receives how many are on.
+bool override_game_functions(const std::string& replacements, size_t& count, std::string& err) {
+    const std::vector<native::GameOverride>& rows = native::game_overrides();
+    std::vector<patch::RowRef> refs;
+    for (const native::GameOverride& r : rows) refs.push_back(patch::RowRef{r.name, r.address, false});
+    std::vector<size_t> chosen;
+    if (replacements.empty()) {
+        chosen = patch::default_rows(refs);
+    } else if (replacements != "none") {
+        std::string text;
+        if (!read_text_file(replacements, text, err)) {
+            err = "replacements: " + err;
+            return false;
+        }
+        const std::optional<std::vector<size_t>> picked = patch::choose_rows(text, refs, err);
+        if (!picked) {
+            err += " (" + replacements + ")";
+            return false;
+        }
+        chosen = *picked;
+    }
+    for (size_t i : chosen) {
+        const native::GameOverride& r = rows[i];
+        const std::string row = std::string("game replacement ") + r.name + " at " + symbols::hex8(r.address);
+        const std::vector<uint8_t> expected = patch::parse_hex(r.bytes);
+        const uint8_t* found = xmem::host<const uint8_t>(r.address);
+        if (expected.size() < 5 || std::memcmp(found, expected.data(), expected.size()) != 0) {
+            err = row + ": expected " + r.bytes + ", found " + patch::hex_bytes(found, expected.size());
+            return false;
+        }
+        if (!native::override_with_game_row(r.address, r.entry, r.shape)) {
+            err = row + ": no translated function there";
+            return false;
+        }
+        ++count;
     }
     return true;
 }
@@ -356,9 +407,14 @@ int boot(const Options& o) {
                                    err))
             return fail("lockstep: " + err + " (" + cert + ")");
     }
+    // The decompiled game functions, which reach the kernel through game::kernel's services (spec M11-D2).
+    native::install_game_kernel_services(&on_game_fatal);
+    size_t game_rows = 0;
+    if (!override_game_functions(o.replacements, game_rows, err)) return fail(err + " (" + cert + ")");
     log::write(log::Level::Info, "translation: %zu entries; XDK: %zu replaced, %zu trapped, %zu translated; kernel: "
-               "%zu implemented, %zu trapped", translated, xdk_counts.registered, xdk_counts.trapped,
-               xdk_counts.native, kernel_counts.implemented + kernel_counts.data, kernel_counts.trapped);
+               "%zu implemented, %zu trapped; game: %zu decompiled functions on", translated, xdk_counts.registered,
+               xdk_counts.trapped, xdk_counts.native, kernel_counts.implemented + kernel_counts.data,
+               kernel_counts.trapped, game_rows);
     if (o.deterministic) log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
 
     // The window and the renderer, on this (the main) thread, before any guest code runs.

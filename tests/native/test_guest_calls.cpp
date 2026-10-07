@@ -3,6 +3,7 @@
 // fixture translation (tests/recomp/fixtures.py, game::recomp::fixtures), so these run on every host.
 #include <doctest/doctest.h>
 #include <game/recomp/runtime.h>
+#include <game_overrides.h>
 #include <guest_calls.h>
 #include <overrides.h>
 #include <recomp_generated.h>
@@ -12,6 +13,7 @@
 #include <xkrnl/status.h>
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 #include "../xkrnl/kernel_fixture.h"
@@ -207,4 +209,72 @@ TEST_CASE("an override puts a host function in place of a translation for its di
     CHECK_FALSE(native::override_with_adapter(0x00011001, adapter<&host_multiply, CallConv::Cdecl>()));
     native::clear_overrides();
     CHECK(call_routine(kDoubleSum, args, 2) == 46);    // the translation again: (20 + 3) * 2
+}
+
+namespace {
+// A decompiled method (spec M12-D4): `this` in ECX, two stack arguments, popped by the callee.
+uint32_t g_row_esp = 0;   // the thread's ESP while the row runs: where nested guest calls start
+uint32_t portable_scale(uint32_t* self, uint32_t a, uint32_t b) {
+    g_row_esp = native::thread_cpu().esp;
+    *self = a * b;
+    return a + b;
+}
+}  // namespace
+
+TEST_CASE("a game override leaves the guest stack and registers as the hybrid host's entry for it does (M14-D10)") {
+    // host/patch/register_keeper.cpp keeps ECX and EDX (and EAX when the result is not there) below the return address,
+    // copies the stack arguments below them and CALLs the row through the stack switch, which leaves its own residue
+    // below that call's return address (xkrnl_guest_entry_common); the keeper zeroes that return address where the
+    // switch left it, drops the copies, puts the registers back and returns as the original's RET 8 would.
+    NativeFixture f;
+    REQUIRE(native::override_with_game_row(kAddArgs, portable_adapter<&portable_scale, CallConv::Thiscall>(),
+                                           portable_call_shape<&portable_scale, CallConv::Thiscall>()));
+    auto& self = f.block.object<uint32_t>(0);
+    game::recomp::Cpu& cpu = native::thread_cpu();
+    const uint32_t esp = cpu.esp;
+    cpu.esp -= 12;
+    const uint32_t e = cpu.esp;   // the caller's CALL left its return address here
+    game::recomp::store32(e, 0x00012345);
+    game::recomp::store32(e + 4, 7);
+    game::recomp::store32(e + 8, 3);
+    cpu.ebp = 0x0B0B0B0B;
+    cpu.esi = 0x05050505;
+    cpu.edi = 0x0D0D0D0D;
+    cpu.eax = 0x0A0A0A0A;
+    cpu.ecx = test_support::GuestBlock::addr(&self);
+    cpu.edx = 0x0E0E0E0E;
+    const uint32_t this_address = cpu.ecx;
+    game::recomp::call_indirect(cpu, kAddArgs);
+    CHECK(self == 21);
+    CHECK(cpu.eax == 10);
+    CHECK(cpu.ecx == this_address);   // kept
+    CHECK(cpu.edx == 0x0E0E0E0E);     // kept
+    CHECK(cpu.esp == esp);            // RET 8
+    const uint32_t expected[] = {
+        this_address, 0x0E0E0E0E,     // e-4, e-8: the keeper's ECX and EDX (its EAX too when the result is not in EAX)
+        0, 7,                         // e-12, e-16: the argument copies; the last one where the switch put the return
+        0,                            // e-20: the keeper's CALL's return address, zeroed
+        0,                            // e-24: the switch's target slot, zeroed
+        0x0B0B0B0B, 0x05050505, 0x0D0D0D0D, 0x0A0A0A0A, this_address, 0x0E0E0E0E,   // e-28...e-48: the switch's save area
+    };
+    for (uint32_t i = 0; i < 12; ++i) {
+        INFO("e - ", 4 * (i + 1));
+        CHECK(game::recomp::load32(e - 4 * (i + 1)) == expected[i]);
+    }
+    CHECK(g_row_esp == e - 48);
+    CHECK(game::recomp::load32(e) == 0x00012345);
+    CHECK(game::recomp::load32(e + 4) == 7);
+    CHECK(game::recomp::load32(e + 8) == 3);
+}
+
+TEST_CASE("the native host's game overrides are the override lists' rows, each with an adapter (spec M14-D11)") {
+    const std::vector<native::GameOverride>& rows = native::game_overrides();
+    CHECK(rows.size() == 315);   // every area's list (game/overrides/), the hybrid host's real rows
+    for (const native::GameOverride& r : rows) {
+        INFO(r.name);
+        CHECK(r.entry != nullptr);
+        CHECK(std::strlen(r.bytes) >= 10);   // at least the 5 bytes a JMP covers
+    }
+    CHECK(std::string(rows.front().name) == "rng_seed");
+    CHECK(rows.front().address == 0x0014C2A0);
 }

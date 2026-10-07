@@ -136,9 +136,11 @@ int XBOXAPI host_calls_stub(int x) {
 // call_guest_regs (spec M7-D4), as the A/B harness calls an original: ECX and EDX go in, EAX, EDX and ST0 come back,
 // and the guest function runs on the guest stack.
 uintptr_t g_regs_guest_sp = 0;
+uintptr_t g_regs_return_slot = 0;   // where call_guest_regs's CALL put its return address on the guest stack
 
 int __fastcall guest_fast(int a, int b, int c) {
     g_regs_guest_sp = here();
+    g_regs_return_slot = uintptr_t(_AddressOfReturnAddress());
     return a * 100 + b * 10 + c;
 }
 
@@ -152,6 +154,7 @@ uint64_t __cdecl guest_u64() {
 
 struct RegsResults {
     uint32_t fast = 0;
+    uint32_t return_slot = 0;   // what call_guest_regs left there
     double half = 0;
     uint32_t u64_eax = 0, u64_edx = 0;
 };
@@ -163,6 +166,7 @@ int XBOXAPI host_calls_guest_regs(int) {
     in.ecx = 1;
     in.edx = 2;
     g_regs.fast = call_guest_regs(reinterpret_cast<const void*>(&guest_fast), three, 1, in).eax;
+    g_regs.return_slot = *reinterpret_cast<const uint32_t*>(g_regs_return_slot);   // host code: the slot is intact
     const uint32_t seven[1] = {7};
     GuestRegs f;
     f.float_return = 1;
@@ -405,6 +409,7 @@ TEST_CASE("stack switch: call_guest_regs passes ECX/EDX and returns EAX, EDX and
     const Results r = run_root();
     CHECK(r.regs_guest_side);
     CHECK(g_regs.fast == 123u);
+    CHECK(g_regs.return_slot == kGuestCallReturnAddress);   // as call_guest and the native host leave it (M14-D10)
     CHECK(g_regs.half == 3.5);
     CHECK(g_regs.u64_eax == 0x44332211u);
     CHECK(g_regs.u64_edx == 0x88776655u);

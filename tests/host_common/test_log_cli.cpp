@@ -474,17 +474,17 @@ TEST_CASE("parse_cli names the hybrid-only options a command line uses, once eac
         for (std::string& a : args) argv.push_back(a.data());
         return host::parse_cli(int(argv.size()), argv.data(), exe, err);
     };
-    // Options both hosts have: none named.
+    // Options both hosts have: none named. --replacements chooses the decompiled functions on either host (the native
+    // host's overrides, spec M14-D11).
     std::optional<host::Options> o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--unpaced", "--mute",
-                                            "--run-for", "30", "--renderer", "gles2"});
+                                            "--run-for", "30", "--renderer", "gles2", "--replacements", "none"});
     REQUIRE_MESSAGE(o, err);
     CHECK(o->hybrid_only_options.empty());
     // The options that patch or run x86 code are parsed and checked as before, and named for a host to refuse.
     o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--recompiled", "all", "--stack-scrub", "--ab", "rng_seed",
                "--ab-every", "1", "--replacements", "none", "--stack-scrub"});
     REQUIRE_MESSAGE(o, err);
-    CHECK(o->hybrid_only_options ==
-          std::vector<std::string>{"--recompiled", "--stack-scrub", "--ab", "--ab-every", "--replacements"});
+    CHECK(o->hybrid_only_options == std::vector<std::string>{"--recompiled", "--stack-scrub", "--ab", "--ab-every"});
     o = parse({"jsrf", "--check-layout"});
     REQUIRE_MESSAGE(o, err);
     CHECK(o->hybrid_only_options == std::vector<std::string>{"--check-layout"});

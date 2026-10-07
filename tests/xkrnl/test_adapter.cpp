@@ -312,3 +312,35 @@ TEST_CASE("a pointer result goes back as its guest address, and nullptr as 0") {
         CHECK(f.eax == expected);
     }
 }
+
+namespace {
+uint64_t portable_wide(uint32_t a, uint64_t b) {
+    return a + b;
+}
+double portable_double(float a) {
+    return a;
+}
+void portable_void(uint32_t, uint32_t, uint32_t) {}
+}  // namespace
+
+TEST_CASE("a portable function's call shape says which stack bytes the callee pops and where its result is") {
+    // What the hybrid host's register-keeping entry copies and keeps (host/patch/register_keeper.cpp), so that the
+    // native host can leave the same stack (spec M14-D10).
+    constexpr CallShape method = portable_call_shape<&portable_method, CallConv::Thiscall>();
+    CHECK(method.stack_bytes == 8);   // a and b; `this` is in ECX
+    CHECK(method.callee_pops);
+    CHECK(method.result_in_eax);
+    CHECK_FALSE(method.result_in_edx);
+    constexpr CallShape wide = portable_call_shape<&portable_wide, CallConv::Fastcall>();
+    CHECK(wide.stack_bytes == 8);     // b on the stack; a in ECX, EDX unused
+    CHECK(wide.result_in_eax);
+    CHECK(wide.result_in_edx);
+    constexpr CallShape dbl = portable_call_shape<&portable_double, CallConv::Cdecl>();
+    CHECK(dbl.stack_bytes == 4);
+    CHECK_FALSE(dbl.callee_pops);
+    CHECK_FALSE(dbl.result_in_eax);   // ST0
+    constexpr CallShape none = portable_call_shape<&portable_void, CallConv::Stdcall>();
+    CHECK(none.stack_bytes == 12);
+    CHECK(none.callee_pops);
+    CHECK_FALSE(none.result_in_eax);
+}

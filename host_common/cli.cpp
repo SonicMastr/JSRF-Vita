@@ -38,8 +38,8 @@ bool parse_name_list(const std::string& text, std::vector<std::string>& names) {
 }
 
 // The options only the hybrid host has: they patch or run the original x86 code (spec M14-D9, Options).
-constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout", "--replacements", "--ab", "--ab-every",
-                                                   "--stack-scrub", "--recompiled"};
+constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout", "--ab", "--ab-every", "--stack-scrub",
+                                                   "--recompiled"};
 
 // Adds `option` to `named` if it is hybrid-only and not named yet.
 void note_hybrid_only(std::string_view option, std::vector<std::string>& named) {

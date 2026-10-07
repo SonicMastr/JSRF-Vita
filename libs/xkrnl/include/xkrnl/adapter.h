@@ -242,7 +242,35 @@ struct PortableAdapter<F, C> {
     static void call(GuestFrame& f) { invoke<C>(F, f, std::index_sequence_for<A...>{}); }
 };
 
+// A result in EDX:EAX: 8 bytes that are not a double.
+template <typename R>
+constexpr bool is_wide_result() {
+    if constexpr (std::is_void_v<R> || std::is_floating_point_v<R> || std::is_pointer_v<R>)
+        return false;
+    else
+        return sizeof(R) == 8;
+}
+
+template <auto F, CallConv C>
+struct PortableShape;
+template <typename R, typename... A, R (*F)(A...), CallConv C>
+struct PortableShape<F, C> {
+    static constexpr uint32_t stack_bytes = Layout<C, A...>::stack_size();
+    static constexpr bool result_in_eax = !std::is_void_v<R> && !std::is_floating_point_v<R>;
+    static constexpr bool result_in_edx = is_wide_result<R>();
+};
+
 }  // namespace adapter_detail
+
+// What a call of a function leaves besides its effects: the stack argument bytes, which the callee pops unless the
+// convention is cdecl, and where the result is (EAX, EDX:EAX, or else ST0 or nowhere). The native host reproduces what
+// the hybrid host's entry for a decompiled function keeps and copies around such a call (spec M14-D10).
+struct CallShape {
+    uint32_t stack_bytes = 0;
+    bool callee_pops = false;
+    bool result_in_eax = false;
+    bool result_in_edx = false;   // the high half of a 64-bit result
+};
 
 // The adapter of `F` under convention `C`.
 template <auto F, CallConv C>
@@ -254,6 +282,13 @@ constexpr NativeEntry adapter() {
 template <auto F, CallConv C>
 constexpr NativeEntry portable_adapter() {
     return &adapter_detail::PortableAdapter<F, C>::call;
+}
+
+// The call shape of a portable function `F` standing in for an original of convention `C`.
+template <auto F, CallConv C>
+constexpr CallShape portable_call_shape() {
+    using S = adapter_detail::PortableShape<F, C>;
+    return CallShape{S::stack_bytes, C != CallConv::Cdecl, S::result_in_eax, S::result_in_edx};
 }
 
 #if defined(_M_IX86)

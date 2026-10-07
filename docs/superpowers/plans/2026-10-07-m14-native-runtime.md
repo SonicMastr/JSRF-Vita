@@ -173,10 +173,10 @@ The main session merges the three batches, then runs every library's tests on bo
 
 ### Task 15: Overrides by address (M14-D11)
 
-- [ ] `game/overrides/<area>.inc` X-macro lists generated once from today's row tables (a script, run once, not kept), then the hybrid row tables expand them.
-- [ ] The native build lists each override's adapter in the dispatch table in place of the translation.
-- [ ] `jsrf-native` with the overrides on matches the hybrid host with its replacements on.
-- [ ] Commit.
+- [x] `game/overrides/<area>.inc` X-macro lists generated once from today's row tables (a script, run once, not kept), then the hybrid row tables expand them. (315 rows in 15 lists; the planted row stays in the hybrid table.)
+- [x] The native build lists each override's adapter in the dispatch table in place of the translation. (Through the slots' bridges, D11 as amended; `--replacements` chooses on both hosts.)
+- [x] `jsrf-native` with the overrides on matches the hybrid host with its replacements on. (`integration_native`, both pairings, 3,597 frames each.)
+- [x] Commit.
 
 ### Task 16: M14b integration, review, PR
 

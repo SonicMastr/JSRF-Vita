@@ -231,7 +231,8 @@ extern "C" __declspec(naked) uint32_t __cdecl xkrnl_call_on_current_stack(const 
 // call_guest_regs's two paths. `regs` is an xkrnl::GuestRegs: +0 eax, +4 ecx, +8 edx, +12 float_return, +16 st0.
 // ECX and EDX are loaded last, just before the call, because the argument loop uses ECX. After the call EAX, EDX
 // and (when float_return) ST0 are stored back through `regs`, reloaded from the frame because ESI and EDI may
-// already hold other things.
+// already hold other things. The guest-stack path then writes xkrnl::kGuestCallReturnAddress over the return address
+// its CALL left, as xkrnl_call_on_guest_stack does (spec M14-D10).
 static_assert(offsetof(xkrnl::GuestRegs, eax) == 0 && offsetof(xkrnl::GuestRegs, ecx) == 4 &&
                   offsetof(xkrnl::GuestRegs, edx) == 8 && offsetof(xkrnl::GuestRegs, float_return) == 12 &&
                   offsetof(xkrnl::GuestRegs, st0) == 16,
@@ -277,6 +278,11 @@ extern "C" __declspec(naked) void __cdecl xkrnl_call_regs_on_guest_stack(xkrnl::
         je no_float
         fstp qword ptr [esi+16]
     no_float:
+        mov ecx, [ebp+20]                ; count
+        shl ecx, 2
+        mov esi, [ebx+4]                 ; guest_sp, as nested entries put it back
+        sub esi, ecx
+        mov dword ptr [esi-4], 0FFFEFFF0h   ; the return address's slot, as in xkrnl_call_on_guest_stack
         lea esp, [ebp-20]                ; back on the host stack, whatever the callee popped
         pop dword ptr [ebx+4]            ; guest_sp back
         pop dword ptr [ebx]              ; host_sp back

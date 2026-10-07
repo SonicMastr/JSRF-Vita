@@ -251,11 +251,12 @@ if(JSRF_BUILD_HOST)
   # 125 + 3 * 575 = 1850, rounded up to 1900.
   add_test(NAME integration_recomp COMMAND jsrf_integration_tests --test-case=recomp:*)
   set_tests_properties(integration_recomp PROPERTIES TIMEOUT 1900 RESOURCE_LOCK jsrf_boot)
-  # Spec M14-D10: jsrf-native (an x64 build's, integration/test_native.cpp; skipped without one) matches the hybrid
-  # host's --recompiled all run. TIMEOUT: a warm-up boot (125 s with slack) and two deterministic unpaced runs of 60
-  # virtual seconds held to kDeterministicBootSeconds plus run()'s extra wait (275 s each): 675, rounded up to 700.
+  # Spec M14-D10, D11: jsrf-native (an x64 build's, integration/test_native.cpp; skipped without one) matches the
+  # hybrid host's --recompiled all run, with no decompiled function on and with every one on. TIMEOUT: a warm-up boot
+  # (125 s with slack) and four deterministic unpaced runs of 60 virtual seconds held to kDeterministicBootSeconds plus
+  # run()'s extra wait (275 s each): 1225, rounded up to 1300. The real total is about 4 minutes on the debug builds.
   add_test(NAME integration_native COMMAND jsrf_integration_tests --test-case=native:*)
-  set_tests_properties(integration_native PROPERTIES TIMEOUT 700 RESOURCE_LOCK jsrf_boot)
+  set_tests_properties(integration_native PROPERTIES TIMEOUT 1300 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)
