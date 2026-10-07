@@ -11,6 +11,10 @@ bool stack_switch_supported() {
     return false;
 }
 
+uint32_t stack_switch_tls_offset() {
+    return 0;
+}
+
 const void* guest_entry_common_address() {
     return nullptr;
 }

@@ -31,6 +31,7 @@ struct Options {
     std::vector<std::string> ab;          // --ab <name>[,<name>...]: A/B these replacements (spec M7 criterion 3)
     uint32_t ab_every = 64;               // --ab-every <n>: compare every nth call of each (n from 1)
     bool stack_scrub = false;             // --stack-scrub: zero the guest stack below every row's call (spec M11-D8)
+    std::string recompiled;               // --recompiled all|<f_XXXXXXXX>[,...]: run these translations (spec M13-D11)
 };
 
 extern const char* const kUsage;

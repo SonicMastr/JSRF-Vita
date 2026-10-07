@@ -19,8 +19,17 @@ set(JSRF_GAME_TESTS
   game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp
   game/test_random_generator.cpp game/test_motion_frame.cpp game/test_digits_write.cpp game/test_draw_object.cpp
   game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
-  game/test_text_light_task.cpp)
+  game/test_text_light_task.cpp game/test_recomp_fixtures.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
+# The recompiler's fixtures (spec M13 §2.1 criterion 4): tools/recomp's translation of the hand-assembled test programs
+# in tests/recomp/fixtures.py, committed in tests/recomp/generated/ (they are not game code). Like game_recomp, the
+# generated code compiles without warnings (M13-D10, game/CMakeLists.txt). It keeps this directory's optimization flags:
+# MSVC's Debug /RTC1 cannot be combined with /O2.
+add_library(recomp_fixtures STATIC recomp/generated/recomp_00.cpp recomp/generated/recomp_dispatch.cpp)
+target_include_directories(recomp_fixtures PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/recomp/generated)
+target_link_libraries(recomp_fixtures PUBLIC game)
+target_compile_options(recomp_fixtures PRIVATE ${JSRF_GAME_FP_OPTIONS})
+jsrf_generated_code(recomp_fixtures)
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
 # expansion (M3b §4.1) and xshader's NV2A vertex-program decoder, interpreter and combiner reference (M3b §4.5, M5).
@@ -30,7 +39,7 @@ set(JSRF_PORTABLE_TESTS
   ${JSRF_GAME_TESTS}
   xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp
   xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp xshader/test_combiner.cpp)
-set(JSRF_PORTABLE_TEST_LIBRARIES xmem game xgraphics xshader)
+set(JSRF_PORTABLE_TEST_LIBRARIES xmem game recomp_fixtures xgraphics xshader)
 
 # Settings both test programs share.
 function(jsrf_test_program target)
@@ -119,7 +128,7 @@ if(JSRF_BUILD_HOST)
     game_hybrid/test_kernel_services.cpp game_hybrid/test_graffiti_footprints.cpp
     game_hybrid/test_graffiti_placement_footprints.cpp
     game_hybrid/test_footprints_text.cpp game_hybrid/test_footprints_support.cpp
-    game_hybrid/test_footprints_text_tasks.cpp)
+    game_hybrid/test_footprints_text_tasks.cpp game_hybrid/test_recomp_hooks.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # The footprint templates (spec M12-D6) live in the hybrid's private footprints.h.
   target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/hybrid/src)
@@ -127,7 +136,7 @@ if(JSRF_BUILD_HOST)
   target_sources(jsrf_tests PRIVATE xkrnl/test_rtl_seh.cpp)
   target_sources(jsrf_tests PRIVATE host/test_xbe.cpp)
   target_sources(jsrf_tests PRIVATE host/test_x86_patch.cpp host/test_game_replacements.cpp
-    host/test_register_keeper.cpp
+    host/test_register_keeper.cpp host/test_recompiled.cpp host/test_recompiled_ab_log.cpp
     host/test_ab_harness.cpp
     host/test_stall_watchdog.cpp)
   target_sources(jsrf_tests PRIVATE host/test_csv.cpp host/test_symbol_db.cpp)
@@ -166,7 +175,7 @@ if(JSRF_BUILD_HOST)
 
   add_executable(jsrf_integration_tests test_main.cpp integration/test_boot.cpp integration/test_input.cpp
     integration/test_lockstep.cpp integration/test_render.cpp integration/test_audio.cpp integration/test_diff.cpp
-    integration/test_save.cpp)
+    integration/test_save.cpp integration/test_recomp.cpp)
   # jsrf_host_core: the input tests read new_game.txt and recordings with the host's own parser (host/input/script.h).
   target_link_libraries(jsrf_integration_tests PRIVATE doctest jsrf_host_core)
   target_compile_features(jsrf_integration_tests PRIVATE cxx_std_20)
@@ -177,7 +186,7 @@ if(JSRF_BUILD_HOST)
   add_dependencies(jsrf_integration_tests jsrf jsrf_crash_probe jsrf_exit_probe)
   # The M4a input boots (test cases named "input: ...") are their own test, integration_input, so this one keeps the
   # M3b length and timeout below (plan ruling R11).
-  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*,audio:*,diff:*,save:*)
+  add_test(NAME integration COMMAND jsrf_integration_tests --test-case-exclude=input:*,lockstep:*,render:*,audio:*,diff:*,save:*,recomp:*)
   # A stalled boot fails instead of hanging the run. The title-path test makes 5 boots of kRunForSeconds (60, in
   # integration/test_boot.cpp) plus up to 60 s of slack each: 5 * (60 + 60) = 600 s. The other cases need under 120 s
   # together (a boot that is refused, two probes), so 600 + 120 = 720 s, rounded up to 750.
@@ -218,6 +227,12 @@ if(JSRF_BUILD_HOST)
   # to 700.
   add_test(NAME integration_save COMMAND jsrf_integration_tests --test-case=save:*)
   set_tests_properties(integration_save PROPERTIES TIMEOUT 700 RESOURCE_LOCK jsrf_boot)
+  # Spec M13 criterion 3: the recompiled code on the hybrid host (integration/test_recomp.cpp; skipped by a jsrf.exe
+  # built without -Xbe). TIMEOUT: a warm-up boot (125 s with slack) and three scrubbed runs (pristine, recompiled, and
+  # the A/B run of 60 virtual seconds), each held to kScrubbedBootSeconds plus run()'s extra wait (575 s):
+  # 125 + 3 * 575 = 1850, rounded up to 1900.
+  add_test(NAME integration_recomp COMMAND jsrf_integration_tests --test-case=recomp:*)
+  set_tests_properties(integration_recomp PROPERTIES TIMEOUT 1900 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

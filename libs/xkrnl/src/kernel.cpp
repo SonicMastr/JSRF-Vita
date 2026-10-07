@@ -344,6 +344,10 @@ bool stack_switch_supported() {
     return detail::stack_switch_supported();
 }
 
+uint32_t stack_switch_tls_offset() {
+    return detail::stack_switch_tls_offset();
+}
+
 bool write_guest_entry_stub(uint8_t* code, const void* target) {
     return detail::write_guest_entry_stub(code, target);
 }
