@@ -1,0 +1,125 @@
+// The native host's guest calls (spec M14-D6, D7, D8): host code calling translated guest code on a guest thread's
+// stack, and translated code calling host functions through the externals table. The guest code is the recompiler's
+// fixture translation (tests/recomp/fixtures.py, game::recomp::fixtures), so these run on every host.
+#include <doctest/doctest.h>
+#include <game/recomp/runtime.h>
+#include <guest_calls.h>
+#include <overrides.h>
+#include <recomp_generated.h>
+#include <xkrnl/adapter.h>
+#include <xkrnl/functions.h>
+#include <xkrnl/kernel.h>
+#include <xkrnl/status.h>
+
+#include <cstdint>
+
+#include "../xkrnl/kernel_fixture.h"
+
+using namespace xkrnl;
+
+namespace {
+
+// Fixture addresses (tests/recomp/fixtures.py).
+constexpr uint32_t kAddArgs = 0x00011000;    // cdecl int(int a, int b)
+constexpr uint32_t kSumDwords = 0x00011200;  // stdcall int(int* p, int n), RET 8
+constexpr uint32_t kStoreFma = 0x00011500;   // cdecl void(float* p, float* out): *out = p[0] * p[1] + p[2]
+
+// A kernel whose guest threads get stack blocks in every mode, as a native host's do, with the native hooks on and
+// the fixtures as the translation. The test's own thread is one the kernel adopts, so it gets a block on its first
+// guest call.
+struct NativeFixture : KernelFixture {
+    NativeFixture() : KernelFixture({}, false, 0, test_support::GuestLayout::Block, /*guest_stack_blocks=*/true) {
+        game::recomp::fixtures::register_translation();
+        native::install(native::Options{});
+    }
+    ~NativeFixture() {
+        native::clear_overrides();
+        native::clear_externals();
+        native::uninstall();
+    }
+};
+
+// A host function translated code calls: adds its two stack arguments, and calls the guest's add_args with them on
+// the way, to show a host function can call back into guest code in the middle of a translated call.
+uint32_t g_inner_result = 0;
+uint32_t XBOXAPI host_add_through_guest(uint32_t a, uint32_t b) {
+    const uint32_t args[2] = {a, b};
+    g_inner_result = call_routine(kAddArgs, args, 2);
+    return a + b + 1000;
+}
+
+}  // namespace
+
+TEST_CASE("native call_guest runs a translation on the thread's guest stack and gives ESP back") {
+    NativeFixture f;
+    game::recomp::Cpu& cpu = native::thread_cpu();
+    const uint32_t esp = cpu.esp;
+    CHECK(esp != 0);
+    CHECK(cpu.fs_base == current_kpcr());
+    CHECK(cpu.tib_base == cpu.fs_base);   // fs:[0] is the KPCR's NT_TIB (spec M14-D8)
+
+    const uint32_t cdecl_args[2] = {40, 2};
+    CHECK(call_routine(kAddArgs, cdecl_args, 2) == 42);
+    CHECK(cpu.esp == esp);
+
+    auto* values = static_cast<int32_t*>(f.block.bytes(12));
+    values[0] = 5;
+    values[1] = 6;
+    values[2] = 7;
+    const uint32_t stdcall_args[2] = {test_support::GuestBlock::addr(values), 3};
+    CHECK(call_routine(kSumDwords, stdcall_args, 2) == 18);   // RET 8 popped them; ESP is still back
+    CHECK(cpu.esp == esp);
+}
+
+TEST_CASE("a guest thread from PsCreateSystemThreadEx runs its translated system routine on its stack block") {
+    NativeFixture f;
+    auto* in = static_cast<float*>(f.block.bytes(12));
+    in[0] = 2.0f;
+    in[1] = 3.0f;
+    in[2] = 0.5f;
+    auto* out = static_cast<float*>(f.block.bytes(4));
+    // SystemRoutine(StartRoutine, StartContext) = store_fma(p, out): the kernel passes the two values through as dwords.
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0x4000, 0, nullptr, test_support::GuestBlock::addr(in),
+                                   test_support::GuestBlock::addr(out), FALSE, FALSE, kStoreFma) == STATUS_SUCCESS);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, nullptr) == STATUS_SUCCESS);
+    CHECK(*out == 6.5f);
+    CHECK(NtClose(thread) == STATUS_SUCCESS);
+}
+
+TEST_CASE("translated code reaches a host function by address through its adapter, which may call guest code") {
+    NativeFixture f;
+    constexpr uint32_t kHostAddress = 0x00055550;   // no translation there
+    native::set_external(kHostAddress, adapter<&host_add_through_guest, CallConv::Stdcall>());
+    game::recomp::Cpu& cpu = native::thread_cpu();
+    const uint32_t esp = cpu.esp;
+    // What a translated `push 7; push 5; call 0x00055550` leaves: the arguments, then the return address.
+    cpu.esp -= 12;
+    game::recomp::store32(cpu.esp, 0x00012345);
+    game::recomp::store32(cpu.esp + 4, 5);
+    game::recomp::store32(cpu.esp + 8, 7);
+    cpu.ecx = 0xC0C0C0C0;
+    game::recomp::call_indirect(cpu, kHostAddress);
+    CHECK(cpu.eax == 1012);
+    CHECK(g_inner_result == 12);          // the guest code it called ran on the same stack, below the call's frame
+    CHECK(cpu.esp == esp);                // stdcall: the return address and both arguments are gone
+    CHECK(cpu.ecx == 0xC0C0C0C0);         // the caller's ECX survives the guest code the host function ran
+}
+
+namespace {
+uint32_t XCDECL host_multiply(uint32_t a, uint32_t b) {
+    return a * b;
+}
+constexpr uint32_t kDoubleSum = 0x00011300;   // cdecl int(int a, int b): add_args(a, b) * 2, a direct call
+}  // namespace
+
+TEST_CASE("an override puts a host function in place of a translation for its direct callers (spec M14-D11)") {
+    NativeFixture f;
+    REQUIRE(native::override_with_adapter(kAddArgs, adapter<&host_multiply, CallConv::Cdecl>()));
+    const uint32_t args[2] = {20, 3};
+    CHECK(call_routine(kDoubleSum, args, 2) == 120);   // (20 * 3) * 2: double_sum's call of add_args ran the host
+    CHECK(call_routine(kAddArgs, args, 2) == 60);      // and so does an indirect call of it
+    CHECK_FALSE(native::override_with_adapter(0x00011001, adapter<&host_multiply, CallConv::Cdecl>()));
+    native::clear_overrides();
+    CHECK(call_routine(kDoubleSum, args, 2) == 46);    // the translation again: (20 + 3) * 2
+}

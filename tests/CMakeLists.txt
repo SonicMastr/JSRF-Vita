@@ -100,6 +100,10 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/suppor
 target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp xapi/test_xinput.cpp)
 target_link_libraries(jsrf_tests PRIVATE xapi)
 
+# The native host's runtime (spec M14-D6, D8) over the recompiler's fixture translation.
+target_sources(jsrf_tests PRIVATE native/test_guest_calls.cpp)
+target_link_libraries(jsrf_tests PRIVATE native_runtime recomp_fixtures)
+
 target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp rhi/test_sdlgpu.cpp
   rhi/test_frame_commands.cpp rhi/test_validate_draws.cpp rhi/test_null_backend_textures.cpp rhi/test_probe.cpp
   rhi/test_render_targets.cpp
