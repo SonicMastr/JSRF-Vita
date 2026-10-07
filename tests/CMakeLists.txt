@@ -19,8 +19,17 @@ set(JSRF_GAME_TESTS
   game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp
   game/test_random_generator.cpp game/test_motion_frame.cpp game/test_digits_write.cpp game/test_draw_object.cpp
   game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
-  game/test_text_light_task.cpp)
+  game/test_text_light_task.cpp game/test_recomp_fixtures.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
+# The recompiler's fixtures (spec M13 §2.1 criterion 4): tools/recomp's translation of the hand-assembled test programs
+# in tests/recomp/fixtures.py, committed in tests/recomp/generated/ (they are not game code). Like game_recomp, the
+# generated code compiles without warnings (M13-D10, game/CMakeLists.txt). It keeps this directory's optimization flags:
+# MSVC's Debug /RTC1 cannot be combined with /O2.
+add_library(recomp_fixtures STATIC recomp/generated/recomp_00.cpp recomp/generated/recomp_dispatch.cpp)
+target_include_directories(recomp_fixtures PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/recomp/generated)
+target_link_libraries(recomp_fixtures PUBLIC game)
+target_compile_options(recomp_fixtures PRIVATE ${JSRF_GAME_FP_OPTIONS})
+jsrf_generated_code(recomp_fixtures)
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
 # expansion (M3b §4.1) and xshader's NV2A vertex-program decoder, interpreter and combiner reference (M3b §4.5, M5).
@@ -30,7 +39,7 @@ set(JSRF_PORTABLE_TESTS
   ${JSRF_GAME_TESTS}
   xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp
   xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp xshader/test_combiner.cpp)
-set(JSRF_PORTABLE_TEST_LIBRARIES xmem game xgraphics xshader)
+set(JSRF_PORTABLE_TEST_LIBRARIES xmem game recomp_fixtures xgraphics xshader)
 
 # Settings both test programs share.
 function(jsrf_test_program target)

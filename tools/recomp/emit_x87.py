@@ -1,0 +1,290 @@
+"""The x87 instructions (spec M13-D5).
+
+Two models of the register stack. The static one, used when flow.analyse_x87 resolved every instruction's depth:
+the stack's slots are double locals x0..x7, slot k holding the value pushed when the depth was k, so ST(i) at depth
+d is x(d-1-i), and pushes and pops are only bookkeeping. The dynamic one, the fallback: the stack lives in the CPU
+context (c.st, c.st_top), with the same instructions.
+
+Doubles hold the x87's values exactly at the game's 53-bit precision (the CRT's _controlfp(_PC_53), 0x0017DB1E), apart
+from the x87's wider exponent near overflow and underflow.
+"""
+from capstone import x86
+
+import semantics as sem
+from emit import OP_MEM, OP_REG, Untranslatable, hexu
+
+CONSTANTS = {"fld1": "1.0", "fldz": "0.0", "fldpi": "3.141592653589793", "fldl2e": "1.4426950408889634",
+             "fldl2t": "3.3219280948873622", "fldlg2": "0.3010299956639812", "fldln2": "0.6931471805599453"}
+
+
+class StaticModel:
+    def __init__(self, e):
+        self.e = e
+        self.max_slot = 0
+
+    def depth(self, a):
+        return self.e.flow.x87_depth[a]
+
+    def st(self, a, i):
+        d = self.depth(a)
+        slot = d - 1 - i
+        if slot < 0:
+            raise Untranslatable(f"ST({i}) below the stack at 0x{a:08X}")
+        return f"x{slot}"
+
+    def push(self, a, value, extra=0):
+        """The value pushed: when it is the extra'th push of the instruction (0 the first), counting from the depth
+        before it, after `pops` earlier in the same instruction are already accounted by the caller."""
+        slot = self.depth(a) + extra
+        self.max_slot = max(self.max_slot, slot + 1)
+        return f"x{slot} = {value};"
+
+    def push_after_pop(self, a, pops, value):
+        slot = self.depth(a) - pops
+        self.max_slot = max(self.max_slot, slot + 1)
+        return f"x{slot} = {value};"
+
+    def pop(self, a, n):
+        return ""
+
+    def status_depth(self, a):
+        return str(self.depth(a))
+
+    def reachable(self, a):
+        return self.e.flow.x87_depth.get(a) is not None
+
+    def before_exit(self):
+        if self.e.flow.returns_float:
+            return "c.st0 = x0; c.returns_float = 1u; "
+        return "c.returns_float = 0u; "
+
+    def after_call(self, insn):
+        nxt = insn.address + insn.size
+        d = self.e.flow.x87_depth.get(nxt)
+        if d == 1:
+            self.max_slot = max(self.max_slot, 1)
+            self.e.line("x0 = c.st0;")
+
+    def declarations(self):
+        lines = ["    uint16_t fsw = c.x87_status;"]
+        if self.max_slot:
+            lines.append("    double " + ", ".join(f"x{k} = 0" for k in range(self.max_slot)) + ";")
+        return lines
+
+
+class DynamicModel:
+    def __init__(self, e):
+        self.e = e
+
+    def st(self, a, i):
+        return f"c.st[c.st_top - {1 + i}]"
+
+    def push(self, a, value, extra=0):
+        return f"c.st[c.st_top & 7] = {value}; ++c.st_top;"
+
+    def push_after_pop(self, a, pops, value):
+        return f"c.st_top -= {pops}; c.st[c.st_top & 7] = {value}; ++c.st_top;"
+
+    def pop(self, a, n):
+        return f"c.st_top -= {n};"
+
+    def status_depth(self, a):
+        return "c.st_top"
+
+    def reachable(self, a):
+        return True
+
+    def before_exit(self):
+        return ("if (c.st_top != 0) { c.st0 = c.st[c.st_top - 1]; c.returns_float = 1u; c.st_top = 0; } "
+                "else { c.returns_float = 0u; } ")
+
+    def after_call(self, insn):
+        self.e.line("if (c.returns_float) { c.st[c.st_top & 7] = c.st0; ++c.st_top; }")
+
+    def declarations(self):
+        return ["    uint16_t fsw = c.x87_status;"]
+
+
+def attach(e):
+    e.x87 = StaticModel(e) if e.flow.x87_static else DynamicModel(e)
+
+
+def mem_value(e, insn, op, integer=False):
+    addr = e.address(insn, op)
+    if integer:
+        return {2: f"double(int16_t(load16({addr})))", 4: f"double(int32_t(load32({addr})))",
+                8: f"double(int64_t(load64({addr})))"}[op.size]
+    return {4: f"double(load_f32({addr}))", 8: f"load_f64({addr})", 10: f"load_f80({addr})"}[op.size]
+
+
+def emit(e, insn):
+    m = insn.mnemonic
+    a = insn.address
+    x = e.x87
+    ops = insn.operands
+    st = lambda i: x.st(a, i)
+
+    def reg_index(op):
+        return sem.st_index(insn, op.reg)
+
+    if m in CONSTANTS:
+        e.line(x.push(a, CONSTANTS[m]))
+        return
+    if m in ("fld", "fild"):
+        op = ops[0]
+        if op.type == OP_REG:
+            v = e.tmp("v")
+            e.line(f"const double {v} = {st(reg_index(op))};")
+            e.line(x.push(a, v))
+        else:
+            e.line(x.push(a, mem_value(e, insn, op, integer=(m == "fild"))))
+        return
+    if m in ("fst", "fstp"):
+        op = ops[0]
+        if op.type == OP_REG:
+            e.line(f"{st(reg_index(op))} = {st(0)};")
+        else:
+            addr = e.address(insn, op)
+            store = {4: f"store_f32({addr}, float({st(0)}));", 8: f"store_f64({addr}, {st(0)});",
+                     10: f"store_f80({addr}, {st(0)});"}[op.size]
+            e.line(store)
+        if m == "fstp":
+            e.line(x.pop(a, 1))
+        return
+    if m in ("fist", "fistp", "fisttp"):
+        op = ops[0]
+        bits = op.size * 8
+        addr = e.address(insn, op)
+        control = "0x0C00u" if m == "fisttp" else "c.x87_control"   # FISTTP always truncates
+        value = f"x87_to_int<{bits}>({st(0)}, uint16_t({control}))"
+        e.line({16: f"store16({addr}, uint16_t({value}));", 32: f"store32({addr}, uint32_t({value}));",
+                64: f"store64({addr}, uint64_t({value}));"}[bits])
+        if m != "fist":
+            e.line(x.pop(a, 1))
+        return
+    arith = {"fadd": "+", "fsub": "-", "fsubr": "-", "fmul": "*", "fdiv": "/", "fdivr": "/"}
+    base = m[:-1] if m.endswith("p") and m[:-1] in arith else m
+    if m.startswith("fi") and "f" + m[2:] in arith:   # fiadd, fisub, fisubr, fimul, fidiv, fidivr
+        op = ops[0]
+        reverse = m.endswith("r")
+        sym = arith["f" + m[2:]]
+        v = mem_value(e, insn, op, integer=True)
+        expr = f"{v} {sym} {st(0)}" if reverse else f"{st(0)} {sym} {v}"
+        e.line(f"{st(0)} = {expr};")
+        return
+    if base in arith:
+        reverse = base.endswith("r")
+        sym = arith[base]
+        pop = m.endswith("p")
+        if not ops:   # faddp etc. with no operand: ST(1) op= ST0
+            target = st(1)
+            expr = f"{st(0)} {sym} {st(1)}" if reverse else f"{st(1)} {sym} {st(0)}"
+        elif ops[0].type == OP_MEM:
+            v = mem_value(e, insn, ops[0])
+            target = st(0)
+            expr = f"{v} {sym} {st(0)}" if reverse else f"{st(0)} {sym} {v}"
+        elif len(ops) == 1 and not pop:
+            i = reg_index(ops[0])   # ST0 = ST0 op ST(i)
+            target = st(0)
+            expr = f"{st(i)} {sym} {st(0)}" if reverse else f"{st(0)} {sym} {st(i)}"
+        else:
+            i = reg_index(ops[0])   # ST(i) = ST(i) op ST0
+            target = st(i)
+            expr = f"{st(0)} {sym} {st(i)}" if reverse else f"{st(i)} {sym} {st(0)}"
+        e.line(f"{target} = {expr};")
+        if pop:
+            e.line(x.pop(a, 1))
+        return
+    if m in ("fcom", "fcomp", "fcompp", "fucom", "fucomp", "fucompp", "ftst"):
+        if m == "ftst":
+            other = "0.0"
+        elif not ops:
+            other = st(1)
+        elif ops[0].type == OP_MEM:
+            other = mem_value(e, insn, ops[0])
+        else:
+            other = st(reg_index(ops[0]))
+        e.line(f"fsw = x87_compare({st(0)}, {other});")
+        pops = {"fcomp": 1, "fucomp": 1, "fcompp": 2, "fucompp": 2}.get(m, 0)
+        if pops:
+            e.line(x.pop(a, pops))
+        return
+    if m in ("fcomi", "fucomi", "fcomip", "fucomip", "fcompi", "fucompi"):
+        other = st(reg_index(ops[-1]))
+        s, o = e.tmp("s"), e.tmp("o")
+        e.line(f"const double {s} = {st(0)}; const double {o} = {other};")
+        unordered = f"!({s} < {o} || {s} > {o} || {s} == {o})"
+        e.set_flag(insn, sem.ZF, f"{s} == {o} || {unordered}")
+        e.set_flag(insn, sem.PF, unordered)
+        e.set_flag(insn, sem.CF, f"{s} < {o} || {unordered}")
+        e.set_flag(insn, sem.OF, "false")
+        e.set_flag(insn, sem.SF, "false")
+        if m.endswith("p") or m.endswith("pi"):
+            e.line(x.pop(a, 1))
+        return
+    if m == "fxam":
+        e.line(f"fsw = x87_examine({st(0)});")
+        return
+    if m in ("fnstsw", "fstsw"):
+        op = ops[0]
+        word = f"x87_status_word(fsw, {x.status_depth(a)})"
+        if op.type == OP_REG:
+            e.line(f"eax = (eax & 0xFFFF0000u) | {word};")
+        else:
+            e.line(f"store16({e.address(insn, op)}, uint16_t({word}));")
+        return
+    if m in ("fnstcw", "fstcw"):
+        e.line(f"store16({e.address(insn, ops[0])}, c.x87_control);")
+        return
+    if m == "fldcw":
+        e.line(f"c.x87_control = load16({e.address(insn, ops[0])});")
+        return
+    if m in ("fnclex", "fclex", "wait", "fwait", "fnop", "ffree"):
+        return
+    if m == "fninit":
+        if isinstance(x, DynamicModel):
+            e.line("c.st_top = 0;")
+        e.line("c.x87_control = 0x037Fu; fsw = 0;")
+        return
+    if m == "fxch":
+        i = reg_index(ops[-1]) if ops else 1
+        t = e.tmp("v")
+        e.line(f"const double {t} = {st(0)}; {st(0)} = {st(i)}; {st(i)} = {t};")
+        return
+    unary = {"fchs": "-{0}", "fabs": "std::fabs({0})", "fsqrt": "std::sqrt({0})",
+             "frndint": "x87_round({0}, c.x87_control)", "fsin": "x87_fsin({0})", "fcos": "x87_fcos({0})",
+             "f2xm1": "x87_f2xm1({0})"}
+    if m in unary:
+        e.line(f"{st(0)} = {unary[m].format(st(0))};")
+        return
+    if m == "fsincos":
+        v = e.tmp("v")
+        e.line(f"const double {v} = {st(0)};")
+        e.line(f"{st(0)} = x87_fsin({v});")
+        e.line(x.push(a, f"x87_fcos({v})"))
+        return
+    if m == "fptan":
+        e.line(f"{st(0)} = x87_fptan({st(0)});")
+        e.line(x.push(a, "1.0"))
+        return
+    two = {"fpatan": "x87_fpatan({1}, {0})", "fyl2x": "x87_fyl2x({0}, {1})", "fyl2xp1": "x87_fyl2xp1({0}, {1})"}
+    if m in two:
+        # ST1 = f(ST0, ST1), then pop: the result ends in ST0.
+        e.line(f"{st(1)} = {two[m].format(st(0), st(1))};")
+        e.line(x.pop(a, 1))
+        return
+    if m == "fscale":
+        e.line(f"{st(0)} = x87_fscale({st(0)}, {st(1)});")
+        return
+    if m in ("fprem", "fprem1"):
+        e.line(f"{st(0)} = x87_fprem({st(0)}, {st(1)}); fsw &= uint16_t(~0x0400u);")
+        return
+    if m.startswith("fcmov"):
+        cond, reads = {"fcmovb": ("cf", {"cf"}), "fcmovnb": ("!cf", {"cf"}), "fcmove": ("zf", {"zf"}),
+                       "fcmovne": ("!zf", {"zf"}), "fcmovbe": ("(cf || zf)", {"cf", "zf"}),
+                       "fcmovnbe": ("(!cf && !zf)", {"cf", "zf"}), "fcmovu": ("pf", {"pf"}),
+                       "fcmovnu": ("!pf", {"pf"})}[m]
+        e.flags_used.update(reads)
+        e.line(f"if ({cond}) {st(0)} = {st(reg_index(ops[-1]))};")
+        return
+    raise Untranslatable(f"no translation for x87 '{m}'")
