@@ -1,0 +1,450 @@
+// rhi on OpenGL ES 2.0 (spec M13 §3, M15): the SDL GPU backend's work (sdlgpu/sdlgpu_backend.cpp) on any GLES2-class
+// GPU, a desktop's through SDL3 or the Vita's through vitaGL (gl_context.h). Each frame:
+//   1. the frame is validated, and its texture commands checked against the textures earlier frames left
+//      (texture_table.h); the textures it creates are created and the levels it updates are uploaded;
+//   2. the arena's vertices and indices go to one GL buffer at their arena offsets (arena_runs.h);
+//   3. the passes run on the offscreen 640x480 back buffer or on target textures (spec M8-D3), a Clear inside a pass
+//      clearing in place, and each draw setting its own program, state, textures, attributes and uniforms;
+//   4. at a probe frame the back buffer is read back (spec M3b §4.7);
+//   5. the back buffer is drawn to the display, 4:3 and centred, and the context swaps;
+//   6. the textures the frame destroys are deleted.
+//
+// Orientation. D3D puts a target's top row first in memory and GL its bottom row. The vertex program negates y
+// (shaders/fixed.vert.glsl, to_gl_clip_space), so D3D pixel row r lands in GL window row r, which is memory row r: every
+// target is stored top row first, as D3D stores it and as the game's textures are uploaded. Hence a texture coordinate
+// v means the same row in an uploaded texture and in a target, D3D's top-left viewport goes to glViewport unchanged
+// (window y = D3D y), the winding rule turns round (gl_formats.h, gl_front_face), the probe reads rows top first, and
+// only the final present flips (shaders/present.vert.glsl).
+#include <xplat/xplat.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+#include <vector>
+
+#include "arena_runs.h"
+#include "gles2/gl_api.h"
+#include "gles2/gl_context.h"
+#include "gles2/gl_driver.h"
+#include "gles2/gl_formats.h"
+#include "gles2/program_inputs.h"
+#include "gles2/programs.h"
+#include "gles2/texture_store.h"
+#include "pass_clear.h"
+#include "probe_report.h"
+#include "program_uniforms.h"
+#include "rhi/rhi.h"
+#include "texture_table.h"
+
+namespace rhi {
+namespace {
+
+using namespace rhi::gles2;
+
+constexpr uint32_t kBackBufferWidth = 640;   // the Xbox frame (plan ruling R2)
+constexpr uint32_t kBackBufferHeight = 480;
+
+// The default of each attribute a layout lacks, in AttribSlot order (D3D's defaults for a missing attribute, as the
+// SDL GPU backend's defaults buffer holds them): position (0,0,0,1), normal 0, diffuse opaque white, specular 0,
+// UV0-UV3 (0,0,0,1).
+const float kDefaultAttributes[kAttributeCount][4] = {
+    {0, 0, 0, 1}, {0, 0, 0, 0}, {1, 1, 1, 1}, {0, 0, 0, 0}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1},
+};
+
+// The present triangle (shaders/present.vert.glsl): clip-space corners that enclose the [-1, 1] square.
+const float kPresentCorners[6] = {-1, -1, -1, 3, 3, -1};
+
+std::string hex(uint32_t value) {
+    char text[16];
+    std::snprintf(text, sizeof text, "0x%04X", unsigned(value));
+    return text;
+}
+
+gl::GLboolean gl_bool(bool value) {
+    return value ? gl::GLboolean(1) : gl::GLboolean(0);
+}
+
+// The offscreen back buffer: an RGBA8 texture and a D24S8 renderbuffer in one framebuffer.
+struct BackBuffer {
+    gl::GLuint texture = 0;
+    gl::GLuint depth = 0;
+    gl::GLuint framebuffer = 0;
+    bool written = false;   // both attachments share one flag (pass_clear.h)
+};
+
+class Gles2Backend : public Backend {
+public:
+    Gles2Backend(std::unique_ptr<GlContext> context, const GpuOptions& options)
+        : context_(std::move(context)),
+          traits_(context_->traits()),
+          textures_(gl_, traits_.keeps_depth_across_attach),
+          programs_(gl_),
+          pending_probes_(options.probe_frames),
+          probe_dir_(options.probe_dir), log_(options.log) {
+        std::sort(pending_probes_.begin(), pending_probes_.end());
+    }
+
+    ~Gles2Backend() override {
+        if (back_.framebuffer) gl_.DeleteFramebuffers(1, &back_.framebuffer);
+        if (back_.texture) gl_.DeleteTextures(1, &back_.texture);
+        if (back_.depth) gl_.DeleteRenderbuffers(1, &back_.depth);
+        if (arena_buffer_) gl_.DeleteBuffers(1, &arena_buffer_);
+        if (present_buffer_) gl_.DeleteBuffers(1, &present_buffer_);
+    }
+
+    bool initialize(std::string& err) {
+        const auto lookup = [](void* user, const char* name) {
+            return static_cast<GlContext*>(user)->proc_address(name);
+        };
+        if (!gl::load_functions(gl_, lookup, context_.get(), err)) return false;
+        drain_errors();   // whatever the context's creation left
+        const char* extensions = reinterpret_cast<const char*>(gl_.GetString(gl::EXTENSIONS));
+        gl::GLint max_fragment_vectors = 0;
+        gl_.GetIntegerv(gl::MAX_FRAGMENT_UNIFORM_VECTORS, &max_fragment_vectors);
+        drain_errors();
+        err = check_driver(traits_, extensions, max_fragment_vectors);
+        if (!err.empty()) return false;
+        // The pixel-store alignments stay at their default of 4 bytes, which every transfer here meets: an RGBA8 row
+        // is 4 bytes a texel, compressed uploads ignore the unpack alignment, and the probe reads 640-texel RGBA rows.
+        // (vitaGL's glPixelStorei, textures.o, accepts only GL_UNPACK_ROW_LENGTH and fails the alignments.)
+        // Dithering is on by default in GL; D3D and the SDL GPU backend write exact bytes. vitaGL never dithers and
+        // refuses the cap (gl_driver.h).
+        if (traits_.accepts_dither) gl_.Disable(gl::DITHER);
+        drain_errors();
+        if (!programs_.create(err) || !textures_.initialize(err) || !create_back_buffer(err)) return false;
+        gl_.GenBuffers(1, &arena_buffer_);
+        gl_.GenBuffers(1, &present_buffer_);
+        gl_.BindBuffer(gl::ARRAY_BUFFER, present_buffer_);
+        gl_.BufferData(gl::ARRAY_BUFFER, sizeof kPresentCorners, kPresentCorners, gl::STATIC_DRAW);
+        return check_error("starting the GLES2 backend", err);
+    }
+
+    const char* name() const override { return context_->name(); }
+
+    bool execute(const FrameList& frame, std::string& err) override {
+        err = validate(frame);
+        if (!err.empty()) return false;
+        err = detail::apply_texture_commands(frame, table_);
+        if (!err.empty()) return false;
+        for (const TextureCreate& create : frame.texture_creates()) {
+            if (!textures_.create(create, err)) return false;
+        }
+        for (const TextureUpdate& update : frame.texture_updates()) textures_.upload(update, frame.arena());
+        upload_vertices(frame);
+        if (!run_passes(frame, err)) return false;
+        if (detail::take_due_probes(pending_probes_, frame.frame_number())) probe(frame);
+        present();
+        for (const TextureId id : frame.texture_destroys()) textures_.destroy(id);
+        return check_error("frame " + std::to_string(frame.frame_number()), err);
+    }
+
+private:
+    // Clears GL's error flags. Called after the calls a driver may refuse without harm, so that such a refusal is not
+    // reported by the next step's check (vitaGL's glGetError returns its one stored error and clears it, so a stale
+    // error would fail whatever checks next). A desktop driver keeps one flag per kind of error, hence the loop; it is
+    // bounded because a lost context may report an error on every call.
+    void drain_errors() {
+        for (int i = 0; i < 16; ++i) {
+            if (gl_.GetError() == 0) return;
+        }
+    }
+
+    bool check_error(const std::string& when, std::string& err) {
+        const gl::GLenum error = gl_.GetError();
+        if (error == 0) return true;
+        err = "GL error " + hex(error) + " while " + when;
+        return false;
+    }
+
+    bool create_back_buffer(std::string& err) {
+        gl_.GenTextures(1, &back_.texture);
+        gl_.ActiveTexture(gl::TEXTURE0);
+        gl_.BindTexture(gl::TEXTURE_2D, back_.texture);
+        gl_.TexImage2D(gl::TEXTURE_2D, 0, gl::GLint(gl::RGBA), kBackBufferWidth, kBackBufferHeight, 0, gl::RGBA,
+                       gl::UNSIGNED_BYTE, nullptr);
+        // Sampled only by the present program, which scales it: linear, clamped, no mipmaps.
+        gl_.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::GLint(gl::LINEAR));
+        gl_.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::GLint(gl::LINEAR));
+        gl_.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::GLint(gl::CLAMP_TO_EDGE));
+        gl_.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::GLint(gl::CLAMP_TO_EDGE));
+        gl_.GenRenderbuffers(1, &back_.depth);
+        gl_.BindRenderbuffer(gl::RENDERBUFFER, back_.depth);
+        gl_.RenderbufferStorage(gl::RENDERBUFFER, gl::DEPTH24_STENCIL8_OES, kBackBufferWidth, kBackBufferHeight);
+        gl_.GenFramebuffers(1, &back_.framebuffer);
+        gl_.BindFramebuffer(gl::FRAMEBUFFER, back_.framebuffer);
+        gl_.FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, back_.texture, 0);
+        gl_.FramebufferRenderbuffer(gl::FRAMEBUFFER, gl::DEPTH_ATTACHMENT, gl::RENDERBUFFER, back_.depth);
+        gl_.FramebufferRenderbuffer(gl::FRAMEBUFFER, gl::STENCIL_ATTACHMENT, gl::RENDERBUFFER, back_.depth);
+        const gl::GLenum status = gl_.CheckFramebufferStatus(gl::FRAMEBUFFER);
+        if (status != gl::FRAMEBUFFER_COMPLETE) {
+            err = "the 640x480 back buffer's framebuffer is incomplete (" + hex(status) + ")";
+            return false;
+        }
+        return true;
+    }
+
+    // The arena's vertex and index runs, each at its arena offset in one buffer, which is both the vertex buffer and
+    // the index buffer of every draw (GLES2 lets one buffer serve both targets). glBufferData first gives the frame
+    // fresh storage, so the driver need not wait for the previous frame's draws.
+    void upload_vertices(const FrameList& frame) {
+        const std::vector<ArenaRange> runs = detail::vertex_index_runs(frame);
+        if (runs.empty()) return;
+        gl_.BindBuffer(gl::ARRAY_BUFFER, arena_buffer_);
+        gl_.BufferData(gl::ARRAY_BUFFER, gl::GLsizeiptr(frame.arena().size()), nullptr, gl::STREAM_DRAW);
+        for (const ArenaRange& run : runs) {
+            gl_.BufferSubData(gl::ARRAY_BUFFER, gl::GLintptr(run.offset), gl::GLsizeiptr(run.size),
+                              frame.arena().data() + run.offset);
+        }
+    }
+
+    // Runs the frame's passes, clears and draws in command order.
+    bool run_passes(const FrameList& frame, std::string& err) {
+        size_t passes = 0, clears = 0, draws = 0;
+        for (const Command c : frame.commands()) {
+            switch (c) {
+                case Command::BeginPass:
+                    if (!begin_pass(frame.pass_target(passes), frame.pass_clear(passes), err)) return false;
+                    ++passes;
+                    break;
+                case Command::Clear:
+                    // GL clears inside a pass in place; what the pass has never written was cleared when it began.
+                    clear(frame.clears()[clears++]);
+                    break;
+                case Command::Draw:
+                    draw(frame.draws()[draws++]);
+                    break;
+                default:
+                    break;   // BeginFrame, EndPass, Present and the texture commands have no work here
+            }
+        }
+        return true;
+    }
+
+    bool begin_pass(const Target& target, const ClearOp& clear_op, std::string& err) {
+        bool* color_written = &back_.written;
+        bool* depth_written = &back_.written;
+        if (target.color != 0) {
+            if (!textures_.bind_target(target, color_written, depth_written, err)) return false;
+        } else {
+            gl_.BindFramebuffer(gl::FRAMEBUFFER, back_.framebuffer);
+        }
+        clear(detail::first_use_clear(clear_op, *color_written, *depth_written));
+        return true;
+    }
+
+    // Clears what `op` names on the bound framebuffer. glClear obeys the write masks and the scissor test, so every
+    // mask is opened first; the next draw sets its own.
+    void clear(const ClearOp& op) {
+        gl::GLbitfield mask = 0;
+        if (op.color) {
+            gl_.ColorMask(1, 1, 1, 1);
+            gl_.ClearColor(op.rgba[0], op.rgba[1], op.rgba[2], op.rgba[3]);
+            mask |= gl::COLOR_BUFFER_BIT;
+        }
+        if (op.depth) {
+            gl_.DepthMask(1);
+            gl_.ClearDepthf(op.z);
+            mask |= gl::DEPTH_BUFFER_BIT;
+        }
+        if (op.stencil) {
+            gl_.StencilMask(0xFF);
+            gl_.ClearStencil(op.s);
+            mask |= gl::STENCIL_BUFFER_BIT;
+        }
+        gl_.Disable(gl::SCISSOR_TEST);
+        if (mask != 0) gl_.Clear(mask);
+    }
+
+    void draw(const DrawCall& d) {
+        const FixedProgram& program = d.program.combiners ? programs_.combiners() : programs_.stages();
+        gl_.UseProgram(program.id);
+        set_uniforms(program, d);
+        for (int stage = 0; stage < 4; ++stage)
+            textures_.bind(stage, d.textures[stage].texture, d.textures[stage].sampler);
+        set_attributes(d);
+        set_pipeline(d.pipeline);
+        gl_.Viewport(gl::GLint(d.viewport.x), gl::GLint(d.viewport.y), gl::GLsizei(d.viewport.width),
+                     gl::GLsizei(d.viewport.height));
+        gl_.DepthRangef(d.viewport.min_z, d.viewport.max_z);
+        const gl::GLenum mode = gl_primitive(d.prim);
+        if (d.indices.size != 0) {
+            // Indices are 16-bit (validate()); the arena buffer is bound as the index buffer at the draw's range.
+            gl_.BindBuffer(gl::ELEMENT_ARRAY_BUFFER, arena_buffer_);
+            const uintptr_t offset = uintptr_t(d.indices.offset) + uintptr_t(d.first) * 2;
+            gl_.DrawElements(mode, gl::GLsizei(d.count), gl::UNSIGNED_SHORT, reinterpret_cast<const void*>(offset));
+        } else {
+            gl_.DrawArrays(mode, gl::GLint(d.first), gl::GLsizei(d.count));
+        }
+    }
+
+    // One attribute per AttribSlot location: from the arena buffer at the draw's vertices when the layout has it,
+    // otherwise the constant default.
+    void set_attributes(const DrawCall& d) {
+        gl_.BindBuffer(gl::ARRAY_BUFFER, arena_buffer_);
+        for (gl::GLuint location = 0; location < kAttributeCount; ++location) {
+            const VertexAttribute* from = nullptr;
+            for (uint8_t i = 0; i < d.layout.count && i < 8; ++i)
+                if (uint32_t(d.layout.attributes[i].slot) == location) from = &d.layout.attributes[i];
+            if (!from) {
+                gl_.DisableVertexAttribArray(location);
+                gl_.VertexAttrib4fv(location, kDefaultAttributes[location]);
+                continue;
+            }
+            const AttributeFormat format = gl_attribute(from->type);
+            const uintptr_t offset = uintptr_t(d.vertices.offset) + from->offset;
+            gl_.EnableVertexAttribArray(location);
+            gl_.VertexAttribPointer(location, format.components, format.type, gl_bool(format.normalized),
+                                    gl::GLsizei(d.layout.stride), reinterpret_cast<const void*>(offset));
+        }
+    }
+
+    void set_pipeline(const PipelineState& p) {
+        if (p.blend_enable) {
+            gl_.Enable(gl::BLEND);
+            gl_.BlendFunc(gl_blend_factor(p.src), gl_blend_factor(p.dst));
+            gl_.BlendEquation(gl_blend_op(p.blend_op));
+        } else {
+            gl_.Disable(gl::BLEND);
+        }
+        gl_.ColorMask(gl_bool(p.color_write_mask & 1), gl_bool(p.color_write_mask & 2), gl_bool(p.color_write_mask & 4),
+                      gl_bool(p.color_write_mask & 8));
+        // GL neither tests nor writes depth with the test off, which is D3D's rule too.
+        if (p.depth_enable) {
+            gl_.Enable(gl::DEPTH_TEST);
+            gl_.DepthFunc(gl_compare(p.depth_func));
+            gl_.DepthMask(gl_bool(p.depth_write));
+        } else {
+            gl_.Disable(gl::DEPTH_TEST);
+        }
+        // D3D8 has one-sided stencil: one state for both faces, which is what the GLES2 calls without "Separate" set.
+        if (p.stencil.enable) {
+            gl_.Enable(gl::STENCIL_TEST);
+            gl_.StencilFunc(gl_compare(p.stencil.func), p.stencil.ref, p.stencil.read_mask);
+            gl_.StencilOp(gl_stencil_op(p.stencil.fail), gl_stencil_op(p.stencil.depth_fail),
+                          gl_stencil_op(p.stencil.pass));
+            gl_.StencilMask(p.stencil.write_mask);
+        } else {
+            gl_.Disable(gl::STENCIL_TEST);
+        }
+        if (p.cull == CullMode::None) {
+            gl_.Disable(gl::CULL_FACE);
+        } else {
+            gl_.Enable(gl::CULL_FACE);
+            gl_.CullFace(gl_cull_face(p.cull));
+            gl_.FrontFace(gl_front_face(p.front_face));
+        }
+    }
+
+    void set_uniforms(const FixedProgram& p, const DrawCall& d) {
+        const VertexUniforms& v = d.vertex_uniforms;
+        // D3D's row-major matrices go up unchanged (transpose GL_FALSE, the only value GLES2 allows); the vertex
+        // program multiplies them the other way round (shaders/fixed.vert.glsl, d3d_transform).
+        gl_.UniformMatrix4fv(p.world_view_proj, 1, 0, v.world_view_proj);
+        gl_.UniformMatrix4fv(p.world_view, 1, 0, v.world_view);
+        gl_.UniformMatrix4fv(p.tex_matrix[0], 1, 0, v.tex_matrix[0]);
+        gl_.UniformMatrix4fv(p.tex_matrix[1], 1, 0, v.tex_matrix[1]);
+        gl_.Uniform4fv(p.light_direction, 1, v.light_direction);
+        gl_.Uniform4fv(p.light_diffuse, 1, v.light_diffuse);
+        gl_.Uniform4fv(p.light_ambient, 1, v.light_ambient);
+        gl_.Uniform4fv(p.material_diffuse, 1, v.material_diffuse);
+        gl_.Uniform4fv(p.material_emissive, 1, v.material_emissive);
+        gl_.Uniform4fv(p.ambient, 1, v.ambient);
+        const VertexKeyInputs key = vertex_key_inputs(detail::vertex_key_uniforms(d.program, d.layout));
+        gl_.Uniform4fv(p.vertex_key0, 1, key.key0);
+        gl_.Uniform4fv(p.vertex_key1, 1, key.key1);
+
+        const StageInputs stages = stage_inputs(detail::pixel_key_uniforms(d.program), d.pixel_uniforms);
+        gl_.Uniform4fv(p.alpha_test, 1, stages.alpha_test);
+        float bias[4];
+        lod_bias_inputs(d, bias);
+        gl_.Uniform4fv(p.lod_bias, 1, bias);
+        if (!d.program.combiners) {
+            gl_.Uniform4fv(p.stage_color[0], 1, stages.color[0]);
+            gl_.Uniform4fv(p.stage_alpha[0], 1, stages.alpha[0]);
+            gl_.Uniform4fv(p.stage_color[1], 1, stages.color[1]);
+            gl_.Uniform4fv(p.stage_alpha[1], 1, stages.alpha[1]);
+            return;
+        }
+        const CombinerUniforms& c = d.combiner;
+        const CombinerInputs in = combiner_inputs(c);
+        gl_.Uniform4fv(p.rgb_inputs, 8, &in.rgb_inputs[0][0]);
+        gl_.Uniform4fv(p.alpha_inputs, 8, &in.alpha_inputs[0][0]);
+        gl_.Uniform4fv(p.rgb_outputs, 8, &in.rgb_outputs[0][0]);
+        gl_.Uniform4fv(p.alpha_outputs, 8, &in.alpha_outputs[0][0]);
+        gl_.Uniform4fv(p.stage_c0, 8, &c.c0[0][0]);
+        gl_.Uniform4fv(p.stage_c1, 8, &c.c1[0][0]);
+        gl_.Uniform4fv(p.final_c0, 1, c.final_c0);
+        gl_.Uniform4fv(p.final_c1, 1, c.final_c1);
+        gl_.Uniform4fv(p.fog_color, 1, c.fog_color);
+        gl_.Uniform4fv(p.bump, 4, &c.bump[0][0]);
+        gl_.Uniform4fv(p.final_abcd, 1, in.final_abcd);
+        gl_.Uniform4fv(p.final_efg, 1, in.final_efg);
+        gl_.Uniform4fv(p.combiner_settings, 1, in.settings);
+        gl_.Uniform4fv(p.combiner_extras, 1, in.extras);
+        gl_.Uniform4fv(p.texture_modes, 1, in.texture_modes);
+    }
+
+    // Reads the back buffer, top row first (the orientation note above), and reports it (probe_report.h).
+    void probe(const FrameList& frame) {
+        std::vector<uint8_t> pixels(size_t(kBackBufferWidth) * kBackBufferHeight * 4);
+        gl_.BindFramebuffer(gl::FRAMEBUFFER, back_.framebuffer);
+        gl_.ReadPixels(0, 0, kBackBufferWidth, kBackBufferHeight, gl::RGBA, gl::UNSIGNED_BYTE, pixels.data());
+        float clear_rgba[4];
+        last_color_clear(frame, clear_rgba);
+        detail::report_probe(frame.frame_number(), pixels.data(), kBackBufferWidth, kBackBufferHeight, clear_rgba,
+                             probe_dir_, log_);
+    }
+
+    // Draws the back buffer into the display's largest centred 4:3 rectangle, black around it, and swaps.
+    void present() {
+        int width = 0, height = 0;
+        context_->drawable_size(width, height);
+        gl_.BindFramebuffer(gl::FRAMEBUFFER, 0);
+        if (width > 0 && height > 0) {
+            gl_.Viewport(0, 0, width, height);
+            clear(ClearOp{true, {0, 0, 0, 1}, false, 1.0f, false, 0});
+            const PresentRect rect = present_rect(width, height);
+            gl_.Viewport(rect.x, rect.y, rect.width, rect.height);
+            gl_.Disable(gl::BLEND);
+            gl_.Disable(gl::DEPTH_TEST);
+            gl_.Disable(gl::STENCIL_TEST);
+            gl_.Disable(gl::CULL_FACE);
+            gl_.ColorMask(1, 1, 1, 1);
+            gl_.UseProgram(programs_.present().id);
+            gl_.Uniform1i(programs_.present().back_buffer, 0);
+            gl_.ActiveTexture(gl::TEXTURE0);
+            gl_.BindTexture(gl::TEXTURE_2D, back_.texture);
+            gl_.BindBuffer(gl::ARRAY_BUFFER, present_buffer_);
+            for (gl::GLuint location = 1; location < kAttributeCount; ++location) gl_.DisableVertexAttribArray(location);
+            gl_.EnableVertexAttribArray(0);   // in_corner is the present program's only attribute, at location 0
+            gl_.VertexAttribPointer(0, 2, gl::FLOAT, 0, 0, nullptr);
+            gl_.DrawArrays(gl::TRIANGLES, 0, 3);
+        }
+        context_->swap();
+    }
+
+    std::unique_ptr<GlContext> context_;   // first: the GL objects below are deleted while it is still current
+    DriverTraits traits_;
+    gl::Functions gl_{};
+    TextureStore textures_;
+    Programs programs_;
+    BackBuffer back_;
+    gl::GLuint arena_buffer_ = 0;
+    gl::GLuint present_buffer_ = 0;
+    std::vector<uint64_t> pending_probes_;
+    std::string probe_dir_;
+    std::function<void(const std::string&)> log_;
+    detail::TextureTable table_;
+};
+
+}  // namespace
+
+std::unique_ptr<Backend> create_gles2_backend(xplat_window* window, const GpuOptions& options, std::string& err) {
+    std::unique_ptr<GlContext> context = create_context(window, err);
+    if (!context) return nullptr;
+    auto backend = std::make_unique<Gles2Backend>(std::move(context), options);
+    if (!backend->initialize(err)) return nullptr;
+    return backend;
+}
+
+}  // namespace rhi

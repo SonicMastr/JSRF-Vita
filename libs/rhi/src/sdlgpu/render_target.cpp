@@ -1,5 +1,7 @@
 #include "sdlgpu/render_target.h"
 
+#include "pass_clear.h"
+
 namespace rhi::detail {
 
 SDL_GPUTextureFormat choose_depth_format(SDL_GPUDevice* device) {
@@ -43,25 +45,8 @@ SDL_GPURenderPass* RenderTarget::begin(SDL_GPUCommandBuffer* cmd, const ClearOp&
 SDL_GPURenderPass* begin_render_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color_texture,
                                      SDL_GPUTexture* depth_texture, const ClearOp& clear, bool& color_written,
                                      bool& depth_written) {
-    // Nothing to keep yet: what the first pass would load is cleared to opaque black, depth 1 and stencil 0.
-    ClearOp what = clear;
-    if (!color_written && !what.color) {
-        what.color = true;
-        what.rgba[0] = what.rgba[1] = what.rgba[2] = 0.0f;
-        what.rgba[3] = 1.0f;
-    }
-    if (!depth_written) {
-        if (!what.depth) {
-            what.depth = true;
-            what.z = 1.0f;
-        }
-        if (!what.stencil) {
-            what.stencil = true;
-            what.s = 0;
-        }
-    }
-    color_written = true;
-    depth_written = true;
+    // Nothing to keep yet: what the first pass would load is cleared instead (pass_clear.h).
+    const ClearOp what = first_use_clear(clear, color_written, depth_written);
     SDL_GPUColorTargetInfo color{};
     color.texture = color_texture;
     color.load_op = what.color ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;

@@ -6,6 +6,11 @@
  * The reference backend is SDL3 (src/sdl/). The few functions SDL3 has no API for live in src/<os>/, and each
  * of those files starts with a comment saying why.
  *
+ * On the PS Vita (src/vita/, spec M13 §3) some calls do less than they promise here, and each file says so:
+ * xplat_vm_reserve allocates real memory at once and cannot be placed (xplat_vm_reserve_fixed fails), protection is
+ * recorded but not enforced, xplat_thread_sample_pc fails, the window is only the event pump's (the GLES2 renderer
+ * owns the display), and a path without a device ("ux0:") lies under ux0:data/jsrf/.
+ *
  * Conventions: paths are UTF-8 and may use '/' or '\\'. Functions returning int return 1 on success and 0 on
  * failure unless their comment says otherwise.
  */
@@ -213,6 +218,16 @@ typedef struct xplat_window xplat_window;
  * thread that created the window (SDL3 requires this for windows and their events), which in jsrf.exe is the main
  * thread. Returns NULL on failure, with the reason in xplat_last_error(). */
 xplat_window* xplat_window_create(const char* title, int width, int height, int hidden);
+/* xplat_window_create_ex's flags. */
+enum {
+    XPLAT_WINDOW_HIDDEN = 1,      /* create the window hidden (tests) */
+    XPLAT_WINDOW_OPENGL_ES = 2    /* make it for an OpenGL ES 2.0 context (rhi's GLES2 backend, spec M13 §3): SDL's GL
+                                     attributes ask for ES 2.0 before the window exists, because some platforms choose
+                                     the window's pixel format as they create it */
+};
+/* xplat_window_create with flags (XPLAT_WINDOW_*). On the PS Vita the window is only the event pump's: the display
+ * belongs to the GLES2 backend (vitaGL), and the size is recorded but not used. */
+xplat_window* xplat_window_create_ex(const char* title, int width, int height, uint32_t flags);
 void xplat_window_set_title(xplat_window* window, const char* title);
 void xplat_window_destroy(xplat_window* window);
 /* The backend's own window handle, for a renderer backend built on the same library: an SDL_Window* for the SDL3

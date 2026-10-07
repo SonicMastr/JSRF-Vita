@@ -427,6 +427,23 @@ TEST_CASE("parse_cli reads --stack-scrub, which needs --deterministic (spec M11-
     CHECK(err == "--stack-scrub needs --deterministic");
 }
 
+TEST_CASE("parse_cli reads --renderer: sdlgpu (the default) or gles2 (spec M13 §3)") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    const auto parse = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        return host::parse_cli(int(argv.size()), argv.data(), exe, err);
+    };
+    CHECK(parse({"jsrf", "--xbe", "d.xbe"})->renderer == host::Renderer::SdlGpu);
+    CHECK(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "sdlgpu"})->renderer == host::Renderer::SdlGpu);
+    CHECK(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2"})->renderer == host::Renderer::Gles2);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "vulkan"}));
+    CHECK(err == "--renderer needs sdlgpu or gles2");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer"}));
+    CHECK(err == "--renderer needs sdlgpu or gles2");
+}
+
 TEST_CASE("parse_cli reads --recompiled, which needs --deterministic (spec M13-D11)") {
     const std::filesystem::path exe = "C:/jsrf/bin";
     std::string err;

@@ -1,15 +1,19 @@
-# Platform layer (spec M2 §6): a C API over SDL3, plus per-OS files for what SDL3 cannot do.
+# Platform layer (spec M2 §6): a C API over SDL3, plus per-OS files for what SDL3 cannot do. src/common holds the pure
+# parts the PS Vita needs (spec M13 §3), built everywhere so they are tested on every host.
 add_library(xplat STATIC
   src/sdl/thread.cpp
   src/sdl/sync.cpp
   src/sdl/time.cpp
   src/sdl/file.cpp
-  src/sdl/window.cpp
+  src/sdl/host_path.cpp
   src/sdl/input.cpp
   src/sdl/input_map.cpp
-  src/sdl/audio.cpp)
+  src/sdl/audio.cpp
+  src/common/vm_book.cpp
+  src/common/vita_path.cpp)
 if(WIN32)
   target_sources(xplat PRIVATE
+    src/sdl/window.cpp
     src/win32/thread_exit.cpp
     src/win32/file_size.cpp
     src/win32/link.cpp
@@ -18,8 +22,27 @@ if(WIN32)
     src/win32/cpu_relax.cpp
     src/win32/thread_sample.cpp
     src/win32/stack_range.cpp)
+elseif(VITA)
+  # The PS Vita (spec M13 §3, M15): no SDL video (the GLES2 backend owns the display through vitaGL), virtual memory
+  # as bookkeeping over memory blocks, and the kernel's thread calls. The POSIX files that need nothing from the OS
+  # serve as they are.
+  target_sources(xplat PRIVATE
+    src/vita/window.cpp
+    src/vita/vm.cpp
+    src/vita/thread_exit.cpp
+    src/vita/file_size.cpp
+    src/vita/stack_range.cpp
+    src/posix/timers.cpp
+    src/posix/cpu_relax.cpp
+    src/posix/thread_sample.cpp)
 else()
-  target_sources(xplat PRIVATE src/posix/link.cpp src/posix/timers.cpp src/posix/cpu_relax.cpp src/posix/thread_sample.cpp src/posix/stack_range.cpp)
+  target_sources(xplat PRIVATE
+    src/sdl/window.cpp
+    src/posix/link.cpp
+    src/posix/timers.cpp
+    src/posix/cpu_relax.cpp
+    src/posix/thread_sample.cpp
+    src/posix/stack_range.cpp)
 endif()
 target_include_directories(xplat PUBLIC include PRIVATE src)
 target_compile_features(xplat PUBLIC cxx_std_17)

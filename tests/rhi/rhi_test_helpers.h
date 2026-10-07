@@ -4,6 +4,7 @@
 #include <rhi/rhi.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace rhi_test {
@@ -42,6 +43,14 @@ inline rhi::DrawCall color_draw(rhi::FrameList& frame, const std::vector<ColorVe
 // One triangle that covers the whole target: clip-space (-1,-1), (-1,3) and (3,-1) enclose the [-1,1] square.
 inline std::vector<ColorVertex> full_screen_triangle(float r, float g, float b, float a) {
     return {{{-1, -1, 0.5f, 1}, {r, g, b, a}}, {{-1, 3, 0.5f, 1}, {r, g, b, a}}, {{3, -1, 0.5f, 1}, {r, g, b, a}}};
+}
+
+// Whether create_gles2_backend failed for want of a driver (no OpenGL ES 2.0 context, or an entry point, extension or
+// uniform capacity it needs: libs/rhi/src/gles2/gl_api.cpp, gl_driver.h), which skips a test, rather than in the
+// backend's own programs, which fails it.
+inline bool gles2_unavailable(const std::string& err) {
+    return err.rfind("SDL_GL_CreateContext", 0) == 0 || err.find(" lacks ") != std::string::npos ||
+           err.rfind("the OpenGL ES 2.0 context has no ", 0) == 0;
 }
 
 }  // namespace rhi_test

@@ -19,6 +19,10 @@ std::atomic<bool> g_close_requested{false};
 }  // namespace
 
 extern "C" xplat_window* xplat_window_create(const char* title, int width, int height, int hidden) {
+    return xplat_window_create_ex(title, width, height, hidden ? XPLAT_WINDOW_HIDDEN : 0);
+}
+
+extern "C" xplat_window* xplat_window_create_ex(const char* title, int width, int height, uint32_t flags) {
     if (width <= 0 || height <= 0) {
         SDL_SetError("xplat_window_create: size %dx%d is not positive", width, height);
         return nullptr;
@@ -26,8 +30,17 @@ extern "C" xplat_window* xplat_window_create(const char* title, int width, int h
     // SDL_InitSubSystem counts its calls, so every window adds one reference and xplat_window_destroy drops it.
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return nullptr;
     g_close_requested = false;
-    const SDL_WindowFlags flags = hidden ? SDL_WINDOW_HIDDEN : 0;
-    SDL_Window* sdl = SDL_CreateWindow(title, width, height, flags);
+    SDL_WindowFlags sdl_flags = 0;
+    if (flags & XPLAT_WINDOW_HIDDEN) sdl_flags |= SDL_WINDOW_HIDDEN;
+    if (flags & XPLAT_WINDOW_OPENGL_ES) {
+        // OpenGL ES 2.0 (the Vita's API, spec M13 §3). The attributes stay set for later windows; a window without the
+        // flag never makes a GL context, so they do not matter there.
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+        sdl_flags |= SDL_WINDOW_OPENGL;
+    }
+    SDL_Window* sdl = SDL_CreateWindow(title, width, height, sdl_flags);
     if (!sdl) {
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
         return nullptr;
