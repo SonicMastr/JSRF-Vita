@@ -21,9 +21,10 @@ struct ThreadStacks;
 bool uses_stack_blocks(const KernelState& k);
 
 // Allocates `t`'s block from the arena for a guest stack of `guest_stack_bytes` (rounded up to 64 KB), commits the
-// host and guest stacks, and fills t.stacks: block, block_size, sw.host_low, sw.host_high and sw.guest_sp (the guest
-// stack's first ESP, kGuestStackTopGap below the block's top). Guest addresses throughout. Stops the process when the
-// arena is full: a thread without a stack cannot run.
+// host and guest stacks, and fills t.stacks: block and block_size; on 32-bit x86 the stack switch's sw.host_low,
+// sw.host_high and sw.guest_sp (host addresses); and on every host guest_start (the guest stack's first ESP,
+// kGuestStackTopGap below the block's top) and terminal_record (guest addresses). Stops the process when the arena is
+// full: a thread without a stack cannot run.
 void allocate_thread_stack_block(ThreadContext& t, uint32_t guest_stack_bytes);
 
 // Readies a block for translated guest code (a native host, spec M14-D8): writes the terminal SEH record (Next = -1,
@@ -31,8 +32,5 @@ void allocate_thread_stack_block(ThreadContext& t, uint32_t guest_stack_bytes);
 // finds it in deterministic mode.
 void start_native_guest_stack(ThreadContext& t);
 
-// The guest address of the block's terminal SEH record, 16 bytes below the top of its host stack: the hybrid host
-// puts its first exception registration there (Next = -1), so it is where fs:[0] points when guest code starts.
-uint32_t terminal_seh_record(const ThreadStacks& s);
 
 }  // namespace xkrnl::detail

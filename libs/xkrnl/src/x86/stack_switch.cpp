@@ -425,8 +425,8 @@ void run_on_thread_stacks(ThreadContext& t, uint32_t guest_stack_bytes, void (*b
     ThreadStacks& s = t.stacks;
     allocate_thread_stack_block(t, guest_stack_bytes);   // the same block on every host (stack_blocks.h)
     // The block's first SEH record sits at the top of the host stack: Next = -1 and the OS's final handler, so the
-    // chain inside the block ends the way SEHOP requires. (The hybrid host's base is 0: guest addresses are host ones.)
-    auto* terminal = reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(terminal_seh_record(s)));
+    // chain inside the block ends the way SEHOP requires.
+    auto* terminal = reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(s.sw.host_high - 16));
     const EXCEPTION_REGISTRATION_RECORD* os_final = final_seh_record();
     terminal->Next = reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(-1));
     terminal->Handler = os_final ? os_final->Handler : nullptr;

@@ -35,20 +35,23 @@ void allocate_thread_stack_block(ThreadContext& t, uint32_t guest_stack_bytes) {
         std::fprintf(stderr, "xkrnl: cannot allocate a %zu-byte stack block for thread %u\n", total, t.unique_id);
         std::abort();
     }
-    const uint32_t block = xmem::guest(reinterpret_cast<const void*>(*base));
     s.block = *base;
     s.block_size = total;
-    s.sw.host_low = block + uint32_t(kStackGuardBytes);
-    s.sw.host_high = s.sw.host_low + uint32_t(kHostStackBytes);
-    s.sw.guest_sp = block + uint32_t(total - kGuestStackTopGap);
-}
-
-uint32_t terminal_seh_record(const ThreadStacks& s) {
-    return s.sw.host_high - 16;
+    const uintptr_t host_high = *base + kStackGuardBytes + kHostStackBytes;
+    const uintptr_t first_sp = *base + total - kGuestStackTopGap;
+#if defined(_M_IX86)
+    s.sw.host_low = uint32_t(*base + kStackGuardBytes);
+    s.sw.host_high = uint32_t(host_high);
+    s.sw.guest_sp = uint32_t(first_sp);
+#endif
+    // The hybrid host puts the block's first exception registration (Next = -1) 16 bytes below the top of its host
+    // stack, so that is where fs:[0] points when guest code starts.
+    s.guest_start = xmem::guest(reinterpret_cast<const void*>(first_sp));
+    s.terminal_record = xmem::guest(reinterpret_cast<const void*>(host_high - 16));
 }
 
 void start_native_guest_stack(ThreadContext& t) {
-    const uint32_t terminal = terminal_seh_record(t.stacks);
+    const uint32_t terminal = t.stacks.terminal_record;
     const uint32_t record[2] = {0xFFFFFFFFu, 0};   // Next, Handler (no handler: the native host stops on a raise)
     std::memcpy(xmem::host<void>(terminal), record, sizeof record);
     std::memcpy(t.kpcr, &terminal, 4);   // NT_TIB.ExceptionList, the KPCR's first dword

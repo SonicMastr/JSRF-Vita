@@ -44,7 +44,12 @@ static_assert(sizeof(StackSwitchState) == 16, "guest_entry_common uses fixed off
 struct ThreadStacks {
     uintptr_t block = 0;        // the arena block (0: this thread does not switch)
     size_t block_size = 0;
+    // The x86 stack switch's state: host addresses, which it loads into ESP (32 bits on that host). Unused elsewhere.
     StackSwitchState sw;
+    // The same block in guest addresses, for a native host's translated code (spec M14-D8): the guest stack's first
+    // ESP and the terminal SEH record that fs:[0] starts at.
+    uint32_t guest_start = 0;
+    uint32_t terminal_record = 0;
     uint32_t os_sp = 0;         // an ESP on the thread's own OS stack, below the frames still in use there
     // The TEB fields replaced while the thread runs on the block, restored before it leaves it.
     uint32_t saved_exception_list = 0;

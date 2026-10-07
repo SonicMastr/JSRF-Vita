@@ -353,7 +353,7 @@ uint32_t guest_stack_start() {
         detail::allocate_thread_stack_block(t, t.stack_bytes);
         detail::start_native_guest_stack(t);
     }
-    return t.stacks.sw.guest_sp;
+    return t.stacks.guest_start;
 }
 
 xmem::GuestAddr current_kpcr() {
