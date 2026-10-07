@@ -7,8 +7,11 @@ add_library(rhi STATIC
   src/draw_types.cpp
   src/texture_table.cpp
   src/probe.cpp
+  src/probe_report.cpp
+  src/arena_runs.cpp
+  src/pass_clear.cpp
+  src/program_uniforms.cpp
   src/sdlgpu/sdlgpu_backend.cpp
-  src/sdlgpu/program_uniforms.cpp
   src/sdlgpu/fixed_programs.cpp
   src/sdlgpu/gpu_formats.cpp
   src/sdlgpu/pipeline_cache.cpp

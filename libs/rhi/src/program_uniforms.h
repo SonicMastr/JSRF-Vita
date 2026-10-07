@@ -1,9 +1,10 @@
 #pragma once
 // How a ProgramKey reaches the fixed GPU programs (spec M3b §4.4). The programs have no compile-time variants: they
-// branch on these small integer blocks, which the backend pushes as uniform slot 1 of each program (slot 0 holds
-// VertexUniforms or PixelUniforms). HLSL mirrors: cbuffer VertexKey in shaders/fixed.vs.hlsl and cbuffer PixelKey in
-// shaders/fixed.ps.hlsl. Every value is the rhi enum's numeric value; program_uniforms.cpp pins them to the
-// #defines in shaders/fixed_common.hlsli.
+// branch on these small integer blocks. The SDL GPU backend pushes them as uniform slot 1 of each program (slot 0 holds
+// VertexUniforms or PixelUniforms); HLSL mirrors: cbuffer VertexKey in sdlgpu/shaders/fixed.vs.hlsl and cbuffer
+// PixelKey in sdlgpu/shaders/fixed.ps.hlsl. The GLES2 backend sets the same values as float uniforms
+// (gles2/program_inputs.h). Every value is the rhi enum's numeric value; program_uniforms.cpp pins them to the
+// #defines in sdlgpu/shaders/fixed_common.hlsli and gles2/shaders/common.glsl.
 #include <cstdint>
 
 #include "rhi/rhi.h"

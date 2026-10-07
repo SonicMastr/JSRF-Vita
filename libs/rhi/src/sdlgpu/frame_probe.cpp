@@ -13,13 +13,6 @@ constexpr uint32_t kBytes = RenderTarget::kWidth * RenderTarget::kHeight * 4;   
 
 }  // namespace
 
-bool take_due_probes(std::vector<uint64_t>& pending, uint64_t frame) {
-    const auto end = std::upper_bound(pending.begin(), pending.end(), frame);
-    const bool due = end != pending.begin();
-    pending.erase(pending.begin(), end);
-    return due;
-}
-
 FrameProbe::FrameProbe(SDL_GPUDevice* device, const SdlGpuOptions& options)
     : device_(device), pending_(options.probe_frames), dir_(options.probe_dir), log_(options.log) {
     std::sort(pending_.begin(), pending_.end());
@@ -58,17 +51,7 @@ void FrameProbe::report(uint64_t frame, const float clear_rgba[4]) {
         if (log_) log_("probe frame " + std::to_string(frame) + ": cannot read the image: " + SDL_GetError());
         return;
     }
-    const ProbeResult result = probe_image(pixels, RenderTarget::kWidth, RenderTarget::kHeight, clear_rgba);
-    if (log_) log_(format_probe_line(frame, result, clear_rgba));
-    if (!dir_.empty()) {
-        const std::string path = dir_ + "/frame_" + std::to_string(frame) + ".bmp";
-        // XBGR8888 is R, G, B, X in memory: the same bytes, with the alpha ignored so the BMP is opaque.
-        SDL_Surface* surface = SDL_CreateSurfaceFrom(int(RenderTarget::kWidth), int(RenderTarget::kHeight),
-                                                     SDL_PIXELFORMAT_XBGR8888, pixels, int(RenderTarget::kWidth * 4));
-        const bool saved = surface && SDL_SaveBMP(surface, path.c_str());
-        if (!saved && log_) log_("probe frame " + std::to_string(frame) + ": cannot save " + path + ": " + SDL_GetError());
-        SDL_DestroySurface(surface);
-    }
+    report_probe(frame, pixels, RenderTarget::kWidth, RenderTarget::kHeight, clear_rgba, dir_, log_);
     SDL_UnmapGPUTransferBuffer(device_, download_);
 }
 
