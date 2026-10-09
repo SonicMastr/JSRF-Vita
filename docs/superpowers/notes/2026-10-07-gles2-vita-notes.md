@@ -32,6 +32,23 @@ Two things about depth on vitaGL are not yet confirmed on a device:
 - **Depth storage looks per framebuffer.** The renderbuffer seems to carry no storage, which would put the depth storage in the framebuffer's render target. If so, a depth texture shared by two colour targets does not carry its contents from one to the other, as D3D's would. Take target A, then target B, then A again, with no new attach: A shows its own last depth, not B's. The game clears depth at the start of its passes, so this should not show.
 - **The back buffer's depth is attached once,** at creation, so it never meets the purge.
 
+### M15 program-binary API check (2026-10-09)
+
+The installed `libvitaGL.a` (SHA-256 `11e733b57b5cb486ea77d7d9e180ec6ab0fcf976f3e549059e0f5404d227c2a1`)
+exports `glGetProgramBinary`, `glProgramBinary` and `vglGetShaderBinary`.
+`vitaGL.h` declares both program calls and `GL_PROGRAM_BINARY_LENGTH` (`0x8741`).
+This is static evidence from `arm-vita-eabi-nm` and `arm-vita-eabi-objdump -dr`, not a device run.
+
+In `custom_shaders.o`, `glGetProgramiv` at `0x47C4` branches on `0x8741` to
+`0x4972`, which calculates the serialized program's byte count. `glGetProgramBinary`
+at `0x4558` writes program metadata and two serialized shaders into the caller's
+buffer; it uses neither the incoming buffer size nor the binary-format output
+pointer. `glProgramBinary` at `0x7A3C` reads the payload without using the incoming
+format or length. The cache must query and allocate the complete export size and
+validate its own stored payload before loading it; the usual GL size and format
+checks cannot be assumed. Whether export and reload reproduce the rendered
+program remains a device check in M15.
+
 ## 3. Open problems
 
 1. **Nothing has run on a Vita.** The VPK builds, but it has not been run on a device or in Vita3K.
