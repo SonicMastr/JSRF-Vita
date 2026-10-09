@@ -1,0 +1,53 @@
+# M15: The game on the PS Vita — Design
+
+- **Date:** 2026-10-07
+- **Status:** Draft (the route of spec M13 §3, under the user's direction of 2026-10-07: "go all in on a vita port right now").
+- **Parent specs:** M13 (`2026-10-07-m13-vita-port-design.md`, §3 sketches M15), M14 (`2026-10-07-m14-native-runtime-design.md`: `jsrf-native`, the guest block, the cross-host compare, the overrides).
+
+## 1. Goal
+
+`jsrf-native` runs on the PS Vita. A VPK built in WSL from the user's own translation boots the user's game files from `ux0:data/jsrf/`, draws through the GLES2 renderer on vitaGL, plays sound, reads the Vita's buttons, and reaches the title and the garage. A deterministic run on the device writes the same hash log as the PC's. Speed is measured here and worked on in M16 (the Cortex-A9 hot paths).
+
+### 1.1 Exit criteria
+
+1. **It builds.** `scripts/vita_build.sh` with `JSRF_RECOMP_DIR` builds and packs `build/vita/jsrf.vpk` (title ID `JSRF00002`) with warnings as errors, besides the smoke app. The VPK holds the translation of the user's XBE, so it is never committed or distributed (AGENTS rule 3).
+2. **It boots on a Vita** (the user's device, or Vita3K when the user has installed it): the log reaches `calling XBE entry point`, the title's files open, and frames are presented. A stop names its cause in `ux0:data/jsrf/jsrf.log` (a `TRAP` line, `CRASH`, `game:`).
+3. **It plays.** The logos, the warning and the title are drawn at the Vita's 960×544 with the 4:3 frame centred; `new_game.txt` reaches the garage; the buttons drive the menus; the title music plays.
+4. **It matches the PC.** A deterministic run configured on the device (`jsrf.cfg`, D2) of `new_game.txt` for 60 virtual seconds writes the hash log a PC's `jsrf-native` writes, compared with `--hash-compare` (spec M14-D10).
+5. **Speed is known.** The log's frame lines give the device's frame rate at the title and in the garage, and a profile names the functions M16 starts with.
+6. **Docs.** README (the Vita section: building, installing, the files the user copies, what has been seen on a device), AGENTS and this spec.
+
+## 2. Decisions
+
+| # | Decision | Rationale |
+|---|---|---|
+| M15-D1 | **One more Vita target.** `cmake/vita_build.cmake` adds `xapi`, `xd3d8`, `xdsound`, `host_common` and the `jsrf-native` executable (with `game_recomp` from `JSRF_RECOMP_DIR`), self-signed `UNSAFE` (vitaGL needs contiguous memory and DMA) and packed as `jsrf.vpk`, title ID `JSRF00002`, with its own placeholder LiveArea. The smoke app stays (`JSRF00001`). Without `JSRF_RECOMP_DIR` only the smoke app and the libraries build. | The Vita runs the same `jsrf-native` as the PC; only the platform files and the entry differ. |
+| M15-D2 | **Files and options on a device with no command line.** Everything lives under `ux0:data/jsrf/`: `game/` (the user's extracted disc: `default.xbe` and `Media/`), `userdata/` (the HDD partitions and the `Z:` cache), `jsrf.log`, and an optional `jsrf.cfg`, one command-line option per line, which the Vita entry reads into the same `parse_cli` (so `--deterministic`, `--run-for`, `--input-script`, `--hash-log`, `--hash-compare` work on the device). The defaults: `--xbe ux0:data/jsrf/game/default.xbe --userdata ux0:data/jsrf/userdata --log ux0:data/jsrf/jsrf.log --renderer gles2`. The symbols ship in the VPK (`app0:symbols/`); they are committed facts, not game data. | The PC's options and checks carry over unchanged, and a device run can be the other half of a cross-host compare. |
+| M15-D3 | **Paths.** Every file the host opens goes through `xplat`'s Vita path mapping (`common/vita_path.h`) or is already a device path (`ux0:`, `app0:`): `host_common`'s `std::filesystem` checks, `log::init`, `read_file` and the symbol loader take device paths, and a Vita `platform.cpp` gives `executable_path` (`app0:eboot.bin`), `current_thread_id` (`sceKernelGetThreadId`) and a stderr that writes to the log. | The kernel's own file I/O already maps paths; the host code around it must too. |
+| M15-D4 | **The guest block is one 161 MiB memory block** (`sceKernelAllocMemBlock`, `0x0A100000` bytes, spec M14-D1), backed whole, the 29.5 MB hole between the image and the arena included: the Vita cannot reserve without backing. It is allocated first, before vitaGL, whose RAM threshold, the newlib heap and the main thread's stack are then set from the measured remainder (the `sce*` link variables the smoke app leaves at their defaults). If the block cannot be had, the start is refused with its size in the log. Fallback, measured first: a 96 MB arena on the Vita (the game's measured peak is 64 MB reserved plus the 32 MB pool, spec M14-R3), which keeps every address the same while the game stays under it, since the arena hands out the lowest free range. | One block keeps the layout of every other host, so hash logs compare (M14-D1). |
+| M15-D5 | **Threads and their stacks.** A guest thread's host stack holds the translation's C++ frames (spec M14-D8): its size on the Vita comes from a measurement of the deepest translated call chain on the PC (the stack used by `new_game.txt`'s 60 s, with a margin), through `Config::host_thread_stack_bytes` (M14b); the guest stack size remains independent. The vertex workers (`VertexWorkers`) take the Vita's application cores minus the game thread. `thread_local` (the `Cpu`, the kernel's thread state) is checked on the device first. | SDL's Vita threads default to 64 KiB, far below a translated call chain; the guest stack size has nothing to do with it. |
+| M15-D6 | **The renderer.** GLES2 on vitaGL (spec M13 §3), the default on the Vita. The 640×480 frame is presented at 960×544 with its 4:3 shape (725×544, centred); rendering above 640×480 waits for M16. The combiner and fixed programs are compiled once and cached as vitaGL shader binaries under `ux0:data/jsrf/shaders/`, keyed by the source text's hash. The open problems of `docs/superpowers/notes/2026-10-07-gles2-vita-notes.md` §3 are worked through on the device, each closed in that note. | Shader compilation on the Vita takes seconds per program; the frame's look is the PC's. |
+| M15-D7 | **Input.** The Vita's pad maps to Xbox pad 1 (spec M4a-D5's map extended): the D-pad, the left stick, the right stick, ×/○/□/△ as A/B/X/Y, Start and Select as Start and Back, L and R as the left and right triggers (fully pressed), and the rear touch panel's left and right halves as White and Black; the stick clicks on the front touch screen's lower corners. | JSRF needs both triggers (spray, camera); White and Black are rarely used. |
+| M15-D8 | **Audio** through SDL's Vita audio at 48 kHz stereo (`xplat_audio_open`), as on the PC (spec M6). | It already plays the smoke app's tone. |
+| M15-D9 | **Ending the process.** `end_process` flushes the log and calls `sceKernelExitProcess(code)`; a crash on a guest thread is caught where the Vita lets it be (an exception handler through `sceKernelRegisterExceptionHandler` if the SDK allows, else the log's last line) and named in the log. Holding Start and Select for 2 s ends the run (exit code 0, `user quit`). | A device has no console; the log is the only report. |
+| M15-D10 | **Verification on a device.** Nothing in M15 is done until it has run on a Vita: the user's device (the user installs the VPK with VitaShell, runs it and returns `jsrf.log` and the hash log), or Vita3K, installed only with the user's permission. The PC side: `jsrf-native` on Windows and Linux with `--renderer gles2` where a GL ES context exists, and the cross-host compare with the device's hash log. | The desktop cannot see vitaGL's departures or the Vita's memory limits. |
+| M15-D11 | **Transcendentals.** The x87 sequences off the hybrid host use `std::` (spec M13-D12), whose results may differ between the PC's C library and VitaSDK's newlib: a device run that diverges from the PC there is fixed by giving `game::x87`'s portable bodies one implementation for every non-hybrid host (the same code, not the C library's), checked against the hybrid host's exact results in unit tests. First, count how often the game reaches them in `new_game.txt`. | Hash logs must compare across hosts (M14-D10). |
+
+## 3. Order
+
+1. The Vita target builds and packs (D1), with the entry, the options and the paths (D2, D3), and a Vita `platform.cpp`; the PC's `jsrf-native` reads `jsrf.cfg` too, so the option file is tested on the PC.
+2. The memory plan (D4) and the thread stacks (D5), from measurements on the PC.
+3. Input (D7), the exit (D9), the shader cache and the present at 960×544 (D6).
+4. The first device run (D10): boot, title, garage; fix what the device shows.
+5. The cross-host compare with the device (exit criterion 4), the transcendentals if they diverge (D11).
+6. The speed measurement and profile (criterion 5), the docs, the review, then the PR.
+
+## 4. Risks
+
+| # | Risk | Mitigation |
+|---|---|---|
+| R1 | 161 MiB is more than a Vita application can allocate in one block next to vitaGL's pools. | Measure first (D4); the 96 MB arena fallback keeps addresses; the hole could become a separate unbacked range only if `xmem` gains a second base, which would cost every guest access a branch (not planned). |
+| R2 | The translation runs far below real time on the Cortex-A9. | Expected: M16 exists for it. M15 measures and profiles; it does not optimise. |
+| R3 | vitaGL's translator rejects the combiner program (an 8-stage loop, 62 vec4 uniforms). | The GLES2 notes' fallback: unroll the stages in the source, or split the program by the number of active stages. |
+| R4 | No device or Vita3K is available to the session. | Every step that needs one is marked; the build, the PC-side tests and the option file are done first, and the device steps wait for the user. |
+| R5 | `std::filesystem` or `thread_local` misbehave on VitaSDK. | Replace the filesystem calls with `xplat` file calls (D3); `thread_local` is checked in the first device run, with an `xplat` TLS fallback. |

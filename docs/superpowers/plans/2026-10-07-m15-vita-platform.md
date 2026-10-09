@@ -1,0 +1,103 @@
+# M15 Vita Platform Implementation Plan
+
+> **For agentic workers:** the main session runs this plan inline (AGENTS "How work is organised"). Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** `jsrf-native` runs on the PS Vita: a VPK built in WSL from the user's own translation boots the user's game files from `ux0:data/jsrf/`, draws through GLES2 on vitaGL, plays sound, reads the Vita's buttons, reaches the title and the garage, and writes the PC's hash log.
+
+**Architecture:** The Vita runs the same `jsrf-native` as the PC. Only three things differ there: the platform files (`host_common/vita/platform.cpp`, xplat's `src/vita/`), the entry (options from `jsrf.cfg`, defaults under `ux0:data/jsrf/`), and the budget (one guest block allocated first, then vitaGL's pools and the heap from what is left).
+
+**Tech stack:** VitaSDK (GCC 15.2, newlib, vitaGL, SDL3-static), CMake 3.28 + Ninja in WSL, the translation from a Windows build (`JSRF_RECOMP_DIR`).
+
+**Spec:** `docs/superpowers/specs/2026-10-07-m15-vita-platform-design.md`. Also: M13 §3, M14 (D1, D8, D10), and the GLES2 note `docs/superpowers/notes/2026-10-07-gles2-vita-notes.md`.
+
+## Global constraints
+
+- AGENTS' rules hold:
+  - test first;
+  - warning-free on every preset, in the portable check, the Linux builds and the Vita build;
+  - README current.
+- Never commit game data or the XBE's translation. The VPK holds the translation, so it stays under `build/` and is never distributed (rule 3).
+- The PC's behaviour does not change. `integration_native` and `integration_recomp` pass before the PR.
+- Nothing on the device is claimed until a device run shows it (spec M15-D10). A device run needs the user: their Vita, or Vita3K installed only with their permission.
+- Downloads (Vita3K, packages) need the user's explicit permission.
+
+---
+
+### Task 1: The spec and the option file (M15-D2)
+
+- [ ] Branch `m15` from main after M14b's merge. Commit the spec, with D5 amended: M14b added `Config::host_thread_stack_bytes`, and the Vita sets it from Task 5's measurement.
+- [ ] Test first, `tests/host_common/test_cli.cpp`:
+  - `host::read_option_file(path, args, err)` reads one option per line into `args`, its value split from it at the first space, the rest kept whole (a path may hold spaces);
+  - blank lines and lines starting with `#` are skipped;
+  - a missing file is no error (no options);
+  - an unreadable file is an error;
+  - `parse_cli` of the file's options followed by argv lets argv win for single-valued options (`--run-for`).
+- [ ] `host_common/cli.cpp`: `--options <file>` on both hosts. The Vita entry reads `ux0:data/jsrf/jsrf.cfg` without it.
+- [ ] README's options table gains `--options`. Commit.
+
+### Task 2: The libraries and `host_common` on the Vita (M15-D1, D3)
+
+- [ ] `cmake/vita_build.cmake` adds `xapi`, `xd3d8`, `xdsound` and `host_common`. Fix what VitaSDK's GCC and newlib refuse (expect: 64-bit `printf` formats, `std::filesystem` corners, thread priorities).
+- [ ] `host_common/vita/platform.cpp`:
+  - `executable_path` is `app0:eboot.bin`;
+  - `current_thread_id` is `sceKernelGetThreadId`;
+  - `open_file` and `open_log_file` are `fopen`;
+  - the stderr writes go to `sceIoWrite` on fd 2 (the console the Vita gives a debug build), and to the log when one is open.
+- [ ] `host_common/CMakeLists.txt` chooses `vita/` when `VITA` is set.
+- [ ] Commit.
+
+### Task 3: `jsrf-native` for the Vita, packed (M15-D1, D2)
+
+- [ ] `host_native/CMakeLists.txt` builds `jsrf-native` on the Vita when `game_recomp` exists. `vita_create_self(UNSAFE)` (vitaGL), `vita_create_vpk(jsrf.vpk JSRF00002 ...)`, with `symbols/` packed as `app0:symbols/` (committed facts) and placeholder LiveArea art from `apps/vita_smoke/livearea/make_placeholder_art.py`, given a label argument.
+- [ ] `host_native/main.cpp`: on the Vita, argv is empty, so the entry builds the defaults from M15-D2 (`--xbe ux0:data/jsrf/game/default.xbe --userdata ux0:data/jsrf/userdata --log ux0:data/jsrf/jsrf.log --renderer gles2`), then `ux0:data/jsrf/jsrf.cfg`, through Task 1's reader. A test checks the defaults on the PC with `--options`.
+- [ ] `scripts/vita_build.sh` takes `JSRF_RECOMP_DIR` from the environment into the cache, and copies `jsrf.vpk` next to `jsrf_smoke.vpk` when it is built.
+- [ ] The VPK builds warning-free. Commit.
+
+### Task 4: The memory plan (M15-D4)
+
+- [ ] Measure on the PC: a `jsrf-native` run of `new_game.txt` logs the arena's peak, as reserved and as committed bytes, with the highest address in use, at exit (`xkrnl`: one log line, tested on a fake arena).
+- [ ] The native boot reserves the guest block (161 MiB on the Vita) before the renderer is created, which is the order already. On the Vita, vitaGL's RAM threshold comes from a link-time budget: `sceLibcHeapSize`, `_newlib_heap_size_user`, and `rhi`'s threshold, set from the measured remainder in one header (`host_native/vita/budget.h`). The values are cited from the measurement.
+- [ ] If the block cannot be had, the start is refused with its size in the log (exit code 1). A test with a failing reservation hook covers it.
+- [ ] Commit.
+
+### Task 5: Thread stacks and workers (M15-D5)
+
+- [ ] Measure on the PC: the deepest host stack any guest thread reaches in `new_game.txt`'s 60 s on x64 (Windows: the committed part of each thread's stack at its exit, from `VirtualQuery`), logged per thread.
+- [ ] Set the Vita's `host_thread_stack_bytes` from it with a margin, and the main thread's stack (`sceUserMainThreadStackSize`) likewise, citing the numbers.
+- [ ] `VertexWorkers` on the Vita: the application cores (3) minus the game thread.
+- [ ] `thread_local` on the device: a unit test runs on every host. The device check waits for Task 9.
+- [ ] Commit.
+
+### Task 6: Input and the exit (M15-D7, D9)
+
+- [ ] Test first, `tests/xplat/test_vita_pad.cpp` (pure, every host): the map from the Vita's buttons, sticks and touch points to an Xbox pad snapshot:
+  - L/R as the triggers, fully pressed;
+  - the rear panel's halves as White and Black;
+  - the front panel's lower corners as the stick clicks.
+- [ ] `libs/xplat/src/vita/pad.cpp` reads `sceCtrlPeekBufferPositive` and `sceTouchPeek` into the map, if SDL's Vita gamepad does not give all of it.
+- [ ] `end_process` on the Vita calls `sceKernelExitProcess`. Holding Start and Select for 2 s ends the run (`user quit`, exit code 0), detected in the host's pump. A crash handler is added if the SDK has one; otherwise the log's last line names where it stopped.
+- [ ] Commit.
+
+### Task 7: The renderer on the Vita (M15-D6)
+
+- [ ] Shader cache: if the installed vitaGL exports a program binary API (check `libvitaGL.a` as the note's §2 did), cache programs under `ux0:data/jsrf/shaders/`, keyed by the source text's hash; otherwise record in the note that they compile at each start.
+- [ ] Pacing: one rule for the Vita, either the host's 59.94 Hz source with no vblank wait, or vitaGL's vblank. Decided on the device, recorded in the note's §3.5.
+- [ ] Commit.
+
+### Task 8: The transcendentals off the hybrid host (M15-D11)
+
+- [ ] Count how often `new_game.txt` reaches `game::x87`'s portable bodies (a counter per sequence, logged at exit on `jsrf-native`).
+- [ ] If any are reached, Task 9's cross-host compare decides whether newlib and the PC's C library differ there. A divergence is fixed by one implementation for every non-hybrid host, checked against the hybrid host's exact results.
+- [ ] Commit.
+
+### Task 9: The device (M15-D10), with the user
+
+- [ ] The user copies the game files to `ux0:data/jsrf/game/`, installs `jsrf.vpk` and runs it (or permits Vita3K). It must reach the title and the garage. What the device shows is fixed task by task. Each fix is a commit, and each finding goes into the notes.
+- [ ] The cross-host compare: a deterministic `jsrf.cfg` run on the device against a PC `jsrf-native` log (exit criterion 4).
+- [ ] The speed: frame lines at the title and in the garage, and a profile, for M16 (exit criterion 5).
+
+### Task 10: M15 integration, review, PR
+
+- [ ] Full suite on the x86 debug build with `-Xbe`, the x64 unit tests, the Linux GCC and Clang builds, `portable_check.sh`, and `vita_build.sh` with the translation.
+- [ ] README (the Vita section: building, installing, the files to copy, what a device showed), AGENTS, and the spec.
+- [ ] Whole-branch review by `sdd-reviewer` on the strongest model; one fix round; PR; merge.
