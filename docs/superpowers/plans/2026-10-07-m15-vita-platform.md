@@ -26,7 +26,7 @@
 ### Task 1: The spec and the option file (M15-D2)
 
 - [ ] Branch `m15` from main after M14b's merge. Commit the spec, with D5 amended: M14b added `Config::host_thread_stack_bytes`, and the Vita sets it from Task 5's measurement.
-- [ ] Test first, `tests/host_common/test_cli.cpp`:
+- [ ] Test first, `tests/host_common/test_option_file.cpp`:
   - `host::read_option_file(path, args, err)` reads one option per line into `args`, its value split from it at the first space, the rest kept whole (a path may hold spaces);
   - blank lines and lines starting with `#` are skipped;
   - a missing file is no error (no options);
