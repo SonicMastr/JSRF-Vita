@@ -48,6 +48,10 @@ struct Options {
 
 extern const char* const kUsage;
 
+// M15-D2: one option per line, with a literal value after its first space or tab. Missing files are optional;
+// unreadable files and nested --options fail with err. Appends to args only after reading the complete file.
+bool read_option_file(const std::filesystem::path& path, std::vector<std::string>& args, std::string& err);
+
 // Parses jsrf.exe's command line (spec §12.2 item 8). On error returns nullopt and sets err.
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err);
 

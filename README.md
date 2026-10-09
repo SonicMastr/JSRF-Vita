@@ -125,7 +125,8 @@ On the Vita, `xplat` maps every path without a device (`ux0:`, `app0:`, ...) und
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--xbe <path>` | The game's `default.xbe` (required) | none |
+| `--xbe <path>` | The game's `default.xbe` (required, either here or in an option file) | none |
+| `--options <file>` | Read one option per line before applying the command line. Paths may contain spaces; values are literal and need no shell quotes. Blank lines and lines beginning with `#` are ignored. A missing file supplies no options; an unreadable file is an error. Multiple files are read in order, and explicit single-valued options override their values. Files cannot include another `--options` file. | none |
 | `--data <dir>` | Folder with the game's files (`Media` inside it), mapped read-only to the Xbox `D:` drive. It must exist; the host refuses to start otherwise. | the XBE's folder |
 | `--userdata <dir>` | Writable Xbox drives, created on first use: `hdd\` is the hard disk's partition 1 (saves), `cache\3` to `cache\5` are the cache partitions, and `partition0.bin` is the whole-disk image where the game keeps its cache-partition table. Delete the folder, or at least `partition0.bin`, to make the game set up (format) its cache partition again. | `userdata\` next to `jsrf.exe` |
 | `--log <file>` | Log file. Lines are also printed to the console. | `jsrf.log` next to `jsrf.exe` |

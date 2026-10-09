@@ -1,0 +1,131 @@
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "cli.h"
+
+namespace {
+
+struct OptionFile {
+    std::filesystem::path path = std::filesystem::temp_directory_path() /
+        ("jsrf_options_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".cfg");
+
+    explicit OptionFile(const std::string& contents) {
+        std::ofstream file(path, std::ios::binary);
+        file << contents;
+        REQUIRE(file.good());
+    }
+
+    ~OptionFile() {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+};
+
+std::optional<host::Options> parse(std::vector<std::string> args, std::string& err) {
+    std::vector<char*> argv;
+    for (std::string& arg : args) argv.push_back(arg.data());
+    return host::parse_cli(int(argv.size()), argv.data(), "bin", err);
+}
+
+}  // namespace
+
+TEST_CASE("option file: values preserve spaces and blank lines and comments are ignored") {
+    const OptionFile file("# Vita run\r\n\r\n  # comment\r\n--xbe game files/default.xbe\r\n"
+                          "--run-for 60\r\n--renderer null\r\n--mute\r\n");
+    std::string err;
+    const auto options = parse({"jsrf", "--options", file.path.string()}, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->xbe == "game files/default.xbe");
+    CHECK(options->data == "game files");
+    CHECK(options->run_for_seconds == 60);
+    CHECK(options->renderer == host::Renderer::Null);
+    CHECK(options->mute);
+}
+
+TEST_CASE("option file: explicit arguments win even when the file option appears last") {
+    const OptionFile file("--xbe file.xbe\n--run-for 60\n--renderer gles2\n");
+    std::string err;
+    const auto options = parse({"jsrf", "--xbe", "explicit.xbe", "--run-for", "30", "--renderer", "null",
+                                "--options", file.path.string()}, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->xbe == "explicit.xbe");
+    CHECK(options->run_for_seconds == 30);
+    CHECK(options->renderer == host::Renderer::Null);
+}
+
+TEST_CASE("option file: later files override earlier files and flags reach the normal validator") {
+    const OptionFile first("--xbe file.xbe\n--run-for 60\n");
+    const OptionFile second("--run-for 20\n--deterministic\n--unpaced\n--replacements none\n");
+    std::string err;
+    auto options = parse({"jsrf", "--options", first.path.string(), "--options", second.path.string()}, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->run_for_seconds == 20);
+    CHECK(options->deterministic);
+    CHECK(options->unpaced);
+    CHECK(options->replacements == "none");
+
+    const OptionFile invalid("--xbe file.xbe\n--unpaced\n");
+    CHECK_FALSE(parse({"jsrf", "--options", invalid.path.string()}, err));
+    CHECK(err.find("--deterministic") != std::string::npos);
+}
+
+TEST_CASE("option file: absent optional file is allowed and an unreadable path fails") {
+    const OptionFile file("");
+    const auto missing = file.path.string() + ".missing";
+    std::string err;
+    CHECK(parse({"jsrf", "--options", missing, "--xbe", "file.xbe"}, err));
+    CHECK_FALSE(parse({"jsrf", "--options", std::filesystem::temp_directory_path().string(), "--xbe", "file.xbe"}, err));
+    CHECK_FALSE(err.empty());
+    CHECK_FALSE(parse({"jsrf", "--xbe", "file.xbe", "--options"}, err));
+    CHECK(err.find("--options") != std::string::npos);
+}
+
+TEST_CASE("option file: includes and malformed lines fail with the file and line number") {
+    const OptionFile nested("# first line\n--options another.cfg\n");
+    std::string err;
+    CHECK_FALSE(parse({"jsrf", "--options", nested.path.string(), "--xbe", "file.xbe"}, err));
+    CHECK(err.find(nested.path.string()) != std::string::npos);
+    CHECK(err.find(":2:") != std::string::npos);
+
+    const OptionFile malformed("# first line\nrun-for 60\n");
+    CHECK_FALSE(parse({"jsrf", "--options", malformed.path.string(), "--xbe", "file.xbe"}, err));
+    CHECK(err.find(malformed.path.string()) != std::string::npos);
+    CHECK(err.find(":2:") != std::string::npos);
+}
+
+TEST_CASE("option file: a value named --options is not read as an include") {
+    std::string err;
+    const auto options = parse({"jsrf", "--xbe", "file.xbe", "--log", "--options"}, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->log_file == "--options");
+}
+
+TEST_CASE("option file: a line cannot hold two flags or a valueless path option") {
+    const OptionFile flags("--xbe file.xbe\n--mute --hidden-window\n");
+    std::string err;
+    CHECK_FALSE(parse({"jsrf", "--options", flags.path.string()}, err));
+    CHECK(err.find(flags.path.string()) != std::string::npos);
+
+    const OptionFile no_value("--xbe\n--mute\n");
+    CHECK_FALSE(parse({"jsrf", "--options", no_value.path.string()}, err));
+    CHECK(err.find(no_value.path.string()) != std::string::npos);
+}
+
+TEST_CASE("option file: the reader appends complete files and leaves arguments intact on failure") {
+    const OptionFile file("\xEF\xBB\xBF# UTF-8 config\n\t--xbe\tux0:data/jsrf/game/default.xbe\n--renderer gles2\n");
+    std::vector<std::string> arguments{"jsrf"};
+    std::string err;
+    REQUIRE_MESSAGE(host::read_option_file(file.path, arguments, err), err);
+    CHECK(arguments == std::vector<std::string>{"jsrf", "--xbe", "ux0:data/jsrf/game/default.xbe", "--renderer", "gles2"});
+
+    const OptionFile malformed("--run-for 60\nnot-an-option\n");
+    CHECK_FALSE(host::read_option_file(malformed.path, arguments, err));
+    CHECK(arguments == std::vector<std::string>{"jsrf", "--xbe", "ux0:data/jsrf/game/default.xbe", "--renderer", "gles2"});
+    REQUIRE(host::read_option_file(file.path.string() + ".missing", arguments, err));
+    CHECK(arguments.size() == 5);
+}
