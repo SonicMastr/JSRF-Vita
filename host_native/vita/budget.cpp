@@ -6,6 +6,7 @@
 #include <cstdlib>
 #if defined(__vita__)
 #include <unwind.h>
+#include <psp2/power.h>
 #endif
 #include "log.h"
 
@@ -46,6 +47,13 @@ void log_free_memory(const char* phase) {
     // Installed psp2/kernel/sysmem.h: free bytes for USER_RW, CDRAM_RW and MAIN_PHYCONT_*_RW blocks (M15-D4).
     log::write(log::Level::Info, "Vita memory %s: free user %d, CDRAM %d, contiguous %d bytes",
                phase, info.size_user, info.size_cdram, info.size_phycont);
+#if defined(__vita__)
+    // Installed psp2/power.h reports MHz. Record the actual clocks for M15's speed measurements;
+    // do not change a device's clock configuration or assume a plugin left it at the default.
+    log::write(log::Level::Info, "Vita clocks %s: ARM %d, bus %d, GPU %d, crossbar %d MHz",
+               phase, scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
+               scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
+#endif
 }
 }  // namespace host::native_host::vita
 

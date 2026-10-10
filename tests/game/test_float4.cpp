@@ -86,6 +86,43 @@ TEST_CASE("float and Float4 arithmetic round after the multiply and after the ad
     CHECK((Float4Scalar::splat(a) * Float4Scalar::splat(a) + Float4Scalar::splat(c)).lane<0>() == 0.0f);
 }
 
+TEST_CASE("portable SSE results preserve operand NaNs and use x86 indefinite for invalid arithmetic") {
+    const float arm_nan = from_bits(0x7FC00000);
+    const float first = from_bits(0x7FC12345);
+    const float second = from_bits(0xFFA54321);
+    CHECK(bits(game::detail::sse_arithmetic_result(arm_nan, 0.0f, INFINITY)) == 0xFFC00000);
+    CHECK(bits(game::detail::sse_arithmetic_result(arm_nan, first, second)) == 0x7FC12345);
+    CHECK(bits(game::detail::sse_arithmetic_result(arm_nan, 1.0f, second)) == 0xFFE54321);
+    CHECK(bits(game::detail::sse_arithmetic_result(-0.0f, 0.0f, -1.0f)) == 0x80000000);
+    CHECK(bits(game::detail::sse_arithmetic_result(from_bits(0x800030A6), 1.0f, 1.0f)) == 0x800030A6);
+    volatile float zero=0.0f, infinity=INFINITY;
+    CHECK(bits(game::sse_multiply(zero, infinity)) == 0xFFC00000);
+    CHECK(bits(game::sse_divide(zero, zero)) == 0xFFC00000);
+    CHECK(bits(game::sse_sqrt(-1.0f)) == 0xFFC00000);
+}
+
+TEST_CASE("Float4 invalid arithmetic agrees with the scalar SSE result bits") {
+    // Force real arithmetic: Clang folds constant invalid expressions to its own positive NaN.
+    volatile float input_a[4] = {INFINITY, -INFINITY, 0.0f, 1.0f};
+    volatile float input_b[4] = {-INFINITY, INFINITY, INFINITY, 1.0f};
+    float a[4], b[4];
+    for (unsigned lane = 0; lane < 4; ++lane) {
+        a[lane] = input_a[lane];
+        b[lane] = input_b[lane];
+    }
+    float sum[4], product[4];
+    const auto va = Float4::load(a), vb = Float4::load(b);
+    (va + vb).store(sum);
+    (va * vb).store(product);
+    check_same(va + vb, Float4Scalar::load(a) + Float4Scalar::load(b), "invalid sum");
+    check_same(va * vb, Float4Scalar::load(a) * Float4Scalar::load(b), "invalid product");
+    CHECK(bits(sum[0]) == 0xFFC00000);
+    CHECK(bits(sum[1]) == 0xFFC00000);
+    CHECK(bits(product[2]) == 0xFFC00000);
+    CHECK(sum[3] == 2.0f);
+    CHECK(product[3] == 1.0f);
+}
+
 TEST_CASE("Float4: the backend matches the scalar reference bit for bit") {
     MESSAGE("Float4 backend: " << std::string(game::float4_backend()));
     const std::vector<float> in = inputs();

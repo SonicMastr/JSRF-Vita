@@ -1,4 +1,5 @@
 #pragma once
+#include "game/sse_arithmetic.h"
 // Four floats, for game code the original wrote with packed SSE (spec M9-D5). This is the only file in game/ that may
 // include an ISA header. Decompiled code keeps the original's order of operations lane by lane, and every operation
 // here is one IEEE single-precision rounding per lane, so the result is bit-identical to the original's `mulps`,
@@ -10,8 +11,8 @@
 //   scalar  everything else, or when JSRF_FLOAT4_SCALAR is defined. Float4Scalar is always available: it is the
 //           reference the other backends are tested against (tests/game/test_float4.cpp).
 //
-// NaN payloads and signalling NaNs are outside the contract (M9-D6 g): SSE and NEON choose between two NaN operands
-// differently.
+// M15-D13 adds SSE NaN priority and invalid-result bits to ordinary arithmetic on scalar and NEON backends.
+// Estimate NaN payloads remain outside M9-D6 g's base contract unless a captured profile supplies their bits.
 //
 // A captured SSE profile (M15-D12) makes non-SSE estimates reproduce the reference PC exactly. Without it,
 // estimates (spec M10-D1) are the one operation whose bits differ between backends: the reciprocal and the reciprocal
@@ -84,13 +85,16 @@ struct Float4Scalar {
     }
 
     friend Float4Scalar operator+(const Float4Scalar& a, const Float4Scalar& b) {
-        return Float4Scalar{{a.v[0] + b.v[0], a.v[1] + b.v[1], a.v[2] + b.v[2], a.v[3] + b.v[3]}};
+        return Float4Scalar{{sse_add(a.v[0], b.v[0]), sse_add(a.v[1], b.v[1]),
+                             sse_add(a.v[2], b.v[2]), sse_add(a.v[3], b.v[3])}};
     }
     friend Float4Scalar operator-(const Float4Scalar& a, const Float4Scalar& b) {
-        return Float4Scalar{{a.v[0] - b.v[0], a.v[1] - b.v[1], a.v[2] - b.v[2], a.v[3] - b.v[3]}};
+        return Float4Scalar{{sse_subtract(a.v[0], b.v[0]), sse_subtract(a.v[1], b.v[1]),
+                             sse_subtract(a.v[2], b.v[2]), sse_subtract(a.v[3], b.v[3])}};
     }
     friend Float4Scalar operator*(const Float4Scalar& a, const Float4Scalar& b) {
-        return Float4Scalar{{a.v[0] * b.v[0], a.v[1] * b.v[1], a.v[2] * b.v[2], a.v[3] * b.v[3]}};
+        return Float4Scalar{{sse_multiply(a.v[0], b.v[0]), sse_multiply(a.v[1], b.v[1]),
+                             sse_multiply(a.v[2], b.v[2]), sse_multiply(a.v[3], b.v[3])}};
     }
 
     // Lanes I0..I3 of this one: SHUFPS of a register with itself (spec M10-D5).
@@ -171,9 +175,9 @@ class Float4 {
         return vgetq_lane_f32(v_, Lane);
     }
 
-    friend Float4 operator+(const Float4& a, const Float4& b) { return Float4(vaddq_f32(a.v_, b.v_)); }
-    friend Float4 operator-(const Float4& a, const Float4& b) { return Float4(vsubq_f32(a.v_, b.v_)); }
-    friend Float4 operator*(const Float4& a, const Float4& b) { return Float4(vmulq_f32(a.v_, b.v_)); }
+    friend Float4 operator+(const Float4& a, const Float4& b) { return arithmetic_result(vaddq_f32(a.v_, b.v_), a, b); }
+    friend Float4 operator-(const Float4& a, const Float4& b) { return arithmetic_result(vsubq_f32(a.v_, b.v_), a, b); }
+    friend Float4 operator*(const Float4& a, const Float4& b) { return arithmetic_result(vmulq_f32(a.v_, b.v_), a, b); }
 
     template <int I0, int I1, int I2, int I3>
     Float4 shuffle() const {
@@ -211,6 +215,20 @@ class Float4 {
     }
 
   private:
+    static Float4 arithmetic_result(float32x4_t value, const Float4& a, const Float4& b) {
+        // M15-D13: NEON's invalid result is positive default NaN. Keep ordinary vectors
+        // in registers; only NaN lanes need SSE operand selection / negative indefinite.
+        const uint32x4_t nan = vmvnq_u32(vceqq_f32(value, value));
+        if ((vgetq_lane_u32(nan, 0) | vgetq_lane_u32(nan, 1) |
+             vgetq_lane_u32(nan, 2) | vgetq_lane_u32(nan, 3)) == 0) return Float4(value);
+        float result[4], first[4], second[4];
+        vst1q_f32(result, value);
+        a.store(first);
+        b.store(second);
+        for (unsigned lane = 0; lane < 4; ++lane)
+            result[lane] = detail::sse_arithmetic_result(result[lane], first[lane], second[lane]);
+        return load(result);
+    }
     explicit Float4(float32x4_t v) : v_(v) {}
     float32x4_t v_;
 };

@@ -30,7 +30,7 @@
 | M15-D7 | **Input.** The Vita's pad maps to Xbox pad 1 (spec M4a-D5's map extended): the D-pad, the left stick, the right stick, ×/○/□/△ as A/B/X/Y, Start and Select as Start and Back, L and R as the left and right triggers (fully pressed), and the rear touch panel's left and right halves as White and Black; the stick clicks on the front touch screen's lower outer quarters (the bottom quarter of its active height, and the outer quarter of its width for each side). Active bounds come from `sceTouchGetPanelInfo`; contacts outside them are ignored. | JSRF needs both triggers (spray, camera); White and Black are rarely used. |
 | M15-D8 | **Audio** through SDL's Vita audio at 48 kHz stereo (`xplat_audio_open`), as on the PC (spec M6). | The shared tone path is tested on the desktop; device playback is Task 9. |
 | M15-D9 | **Ending the process.** `end_process` flushes the log and calls `sceKernelExitProcess(code)`; a crash on a guest thread is caught where the Vita lets it be (an exception handler through `sceKernelRegisterExceptionHandler` if the SDK allows, else the log's last line) and named in the log. Holding Start and Select for 2 s ends the run (exit code 0, `user quit`). | A device has no console; the log is the only report. |
-| M15-D10 | **Verification on a device.** Nothing in M15 is done until it has run on a Vita: the user's device (the user installs the VPK with VitaShell, runs it and returns `jsrf.log` and the hash log), or Vita3K, installed only with the user's permission. The PC side: `jsrf-native` on Windows and Linux with `--renderer gles2` where a GL ES context exists, and the cross-host compare with the device's hash log. | The desktop cannot see vitaGL's departures or the Vita's memory limits. |
+| M15-D10 | **Verification on a device.** Nothing in M15 is done until it has run on a Vita: the connected devkit operated through TMServer (the user directed the session to test it), the user's device through VitaShell and returned logs, or Vita3K installed only with the user's permission. Devkit Size memory does not establish retail fit; console-sized memory must also be checked. The PC side: `jsrf-native` on Windows and Linux with `--renderer gles2` where a GL ES context exists, and the cross-host compare with the device's hash log. | The desktop cannot see vitaGL's departures or the Vita's memory limits. |
 | M15-D11 | **Transcendentals.** The x87 sequences off the hybrid host use `std::` (spec M13-D12), whose results may differ between the PC's C library and VitaSDK's newlib: a device run that diverges from the PC there is fixed by giving `game::x87`'s portable bodies one implementation for every non-hybrid host (the same code, not the C library's), checked against the hybrid host's exact results in unit tests. First, count how often the game reaches both these sequences and the translation's portable x87 instruction bodies in `new_game.txt`; otherwise a run with no overrides would miss the library calls. | Hash logs must compare across hosts (M14-D10). |
 
 ### M15-D12: reference CPU SSE estimates
@@ -60,6 +60,24 @@ captured earlier on the reference PC, for a cross-build machine with a
 different CPU. The generated header stays in the build directory. A hash
 reference from another CPU needs that CPU's profile. This changes estimates
 in translated instructions and decompiled overrides together.
+
+### M15-D13: floating-point control and invalid SSE results
+
+Frame 2,161 first differs in two flushed denormals and 36 NaN signs in the
+heap, while globals and the game object match. The device probe in
+`notes/2026-10-10-m15-floating-point.md` finds FPSCR `0x03000000` in both main
+and fresh SDL threads. Native installation and each guest thread's first CPU
+initialization clear DN, FZ and rounding mode, retaining status flags.
+The guest's initial MXCSR uses gradual underflow and round-to-nearest.
+
+Translated scalar/packed SSE add, subtract, multiply, divide and square root,
+and scalar Float4 arithmetic, share helpers which preserve operand NaNs in
+SSE order and give newly invalid operations negative FP indefinite
+`0xFFC00000`. ARM's positive default NaN cannot satisfy the heap hashes.
+The PC paths retain their existing hardware arithmetic. This extends M9's
+NaN exclusion for these scalar/SSE paths; ARMv7 NEON remains disabled because
+its flush behavior is independent of FPSCR.FZ. Full-route verification remains
+required; the representative device probe passes before declaring parity.
 
 ### Device implementation rulings (D2, D3, D5, D6, D9)
 

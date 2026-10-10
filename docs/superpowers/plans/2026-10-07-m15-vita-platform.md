@@ -18,7 +18,7 @@
   - README current.
 - Never commit game data or the XBE's translation. The VPK holds the translation, so it stays under `build/` and is never distributed (rule 3).
 - The PC's behaviour does not change. `integration_native` and `integration_recomp` pass before the PR.
-- Nothing on the device is claimed until a device run shows it (spec M15-D10). A device run needs the user: their Vita, or Vita3K installed only with their permission.
+- Nothing on the device is claimed until a device run shows it (spec M15-D10). The user explicitly directed testing on their devkit through TMServer; Vita3K installation still needs separate permission.
 - Downloads (Vita3K, packages) need the user's explicit permission.
 
 ---
@@ -92,7 +92,7 @@
 
 ### Task 9: The device (M15-D10), with the user
 
-- [ ] The user copies the game files to `ux0:data/jsrf/game/`, installs `jsrf.vpk` and runs it (or permits Vita3K). It must reach the title and the garage. What the device shows is fixed task by task. Each fix is a commit, and each finding goes into the notes.
+- [ ] Stage the user's game files and private package through TMServer on their devkit. It must reach the title and the garage. What the device shows is fixed task by task. Each fix is a commit, and each finding goes into the notes.
 - [ ] The cross-host compare: a deterministic `jsrf.cfg` run on the device against a PC `jsrf-native` log (exit criterion 4).
 - [ ] The speed: frame lines at the title and in the garage, and a profile, for M16 (exit criterion 5).
 

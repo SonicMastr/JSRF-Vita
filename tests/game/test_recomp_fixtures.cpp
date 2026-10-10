@@ -164,6 +164,26 @@ TEST_CASE("recomp: MOVSS, MULSS and ADDSS, each rounded to float") {
     CHECK(call.memory.at<float>(kData + 0x20) == square - 3.0f);
 }
 
+TEST_CASE("recomp: SSE dot product preserves denormals and invalid-operation NaN bits") {
+    Call call({kData, kData + 0x10, kData + 0x20});
+    SUBCASE("denormal input") {
+        call.memory.at<uint32_t>(kData) = 0x800030A6;
+        call.memory.at<float>(kData + 4) = 0.0f;
+        call.memory.at<float>(kData + 0x10) = 1.0f;
+        call.memory.at<float>(kData + 0x14) = 1.0f;
+        gen::f_00011700(call.c);
+        CHECK(call.memory.at<uint32_t>(kData + 0x20) == 0x800030A6);
+    }
+    SUBCASE("zero times infinity") {
+        call.memory.at<float>(kData) = 0.0f;
+        call.memory.at<float>(kData + 4) = 1.0f;
+        call.memory.at<uint32_t>(kData + 0x10) = 0x7F800000;
+        call.memory.at<float>(kData + 0x14) = 1.0f;
+        gen::f_00011700(call.c);
+        CHECK(call.memory.at<uint32_t>(kData + 0x20) == 0xFFC00000);
+    }
+}
+
 TEST_CASE("recomp: a jump table becomes a switch over the function's labels") {
     for (uint32_t x = 0; x < 5; ++x) {
         Call call({x});

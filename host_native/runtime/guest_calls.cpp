@@ -15,6 +15,7 @@
 #include "kernel_imports.h"
 #include "overrides.h"
 #include "x87_profile.h"
+#include "floating_point.h"
 
 namespace native {
 namespace {
@@ -93,6 +94,7 @@ void stop_kernel(const xkrnl::KernelExport& e, uint32_t caller) {
 }  // namespace
 
 void install(const Options& options) {
+    prepare_float_environment();
     g_saved_x87_ops = game::recomp::g_x87_ops;
     game::recomp::g_x87_ops = &portable_x87_ops();
     g_hooks = game::recomp::Hooks{};
@@ -153,6 +155,7 @@ void clear_externals() {
 
 Cpu& thread_cpu() {
     if (!t_state.ready) {
+        prepare_float_environment();
         const uint32_t esp = xkrnl::guest_stack_start();
         if (!esp) {
             // A host bug, not the game's: the kernel neither created nor adopted this thread. No handler can go on.

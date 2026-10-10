@@ -2,8 +2,8 @@
 
 The native and smoke VPKs build and their package contents are checked. TMServer
 has rendered the smoke scene on the connected devkit with cold-compiled and
-cached programs. Remote buttons, triggers, stick movement and timed exit were
-observed. The audio device opens; audible output and touch remain unverified.
+cached programs. Remote buttons, triggers, stick movement, all four touch regions
+and timed exit were observed. The audio device opens; audible output remains unverified.
 Native CPU isolation and a one-second deterministic null run have passed;
 full hash parity and native GLES2 remain pending. The local staging folder and its game translation, save
 snapshot and hash references remain outside the repository (AGENTS rule 3).
@@ -154,3 +154,22 @@ and no transfer errors. All 3,221 files, including the XBE, have matching
 source/device sizes (2,498,145,117 total source bytes). This checks lengths,
 not a full media-content hash. The private warm snapshot and input script
 were transferred separately, including the 2,560-byte partition-0 image.
+
+The allocation-handler rerun identified frame-arena vector growth; explicit
+1.5x growth passed the previous title allocation failure with the unchanged
+64 MiB heap. It then stopped normally with comparison exit code 3 at frame
+2,161, tick 2,302: game globals and the game object still match the PC, but
+the heap differs. Windows and Linux dumps at this frame match each other;
+the Vita dump identified two flushed denormals and 36 invalid-result NaN
+signs. The per-thread floating-point setup and SSE result fix restore a
+byte-identical frame-2,161 dump. The run matches 2,553 frames, then reports a
+later heap mismatch at frame 2,554. A fresh snapshot run is dumping that
+frame; detailed evidence is in `2026-10-10-m15-floating-point.md`.
+
+TMServer touch playback tested front points `(100,950)` and `(1800,950)`
+within active bounds `(0,0)..(1919,1087)`, then rear points `(100,400)` and
+`(1800,400)` within `(0,108)..(1919,889)`. Smoke logged masks 64 and 128 for
+the stick clicks, then 8,192 and 4,096 for White and Black. Every one-second
+contact returned to zero, and Start+Select ended the process with exit code 0.
+The local COM round-trip check validates all six report headers, including
+unused slots, before playback. No touch events were sent during hash runs.
