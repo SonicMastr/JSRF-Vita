@@ -12,6 +12,9 @@ namespace host::platform {
 // The running executable's file (jsrf.exe, or a test program); empty if the OS cannot say.
 std::filesystem::path executable_path();
 
+// A host file path as an OS file path. Desktop paths are unchanged; Vita relative paths use ux0:data/jsrf/ (M15-D3).
+std::filesystem::path file_path(const std::filesystem::path& file);
+
 // The OS's id of the calling thread, as the log prints it.
 uint32_t current_thread_id();
 
@@ -23,7 +26,7 @@ FILE* open_file(const std::filesystem::path& file, const char* mode);
 // runs (tail it) but none may write it. nullptr on failure.
 FILE* open_log_file(const std::filesystem::path& file);
 
-// Crash-path writes (log::write_crash): `size` bytes straight to the OS, past the C library's buffers and locks.
+// Crash-path writes (log::write_crash): `size` bytes to the file descriptor, past stdio's buffers and stream locks.
 // write_to_file writes to the OS file under `file`, which must be open.
 void write_to_stderr(const char* bytes, size_t size);
 void write_to_file(FILE* file, const char* bytes, size_t size);

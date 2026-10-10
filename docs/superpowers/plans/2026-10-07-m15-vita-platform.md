@@ -39,10 +39,10 @@
 
 - [ ] `cmake/vita_build.cmake` adds `xapi`, `xd3d8`, `xdsound` and `host_common`. Fix what VitaSDK's GCC and newlib refuse (expect: 64-bit `printf` formats, `std::filesystem` corners, thread priorities).
 - [ ] `host_common/vita/platform.cpp`:
-  - `executable_path` is `app0:eboot.bin`;
+  - `executable_path` is `app0:/eboot.bin`;
   - `current_thread_id` is `sceKernelGetThreadId`;
   - `open_file` and `open_log_file` are `fopen`;
-  - the stderr writes go to `sceIoWrite` on fd 2 (the console the Vita gives a debug build), and to the log when one is open.
+  - descriptor writes use newlib's `write` on fd 2 and the log's `fileno`; newlib translates these to kernel handles (Vita notes §4), and the logger mirrors crash messages to both.
 - [ ] `host_common/CMakeLists.txt` chooses `vita/` when `VITA` is set.
 - [ ] Commit.
 

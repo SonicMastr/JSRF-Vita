@@ -1,7 +1,8 @@
 # The host code both hosts share (spec M14-D9): jsrf.exe (host/, the hybrid host) and jsrf-native (host_native/) link
 # it. It holds the command line, the log, the render loop and its frame stats, the input sources, the lockstep hashing,
 # hash log, pokes and frame dumps, the XBE parser, the symbol tables, and the boot steps both hosts take alike
-# (run_setup.h). Nothing in it patches or runs x86 code, so it builds on every desktop preset. The few OS services it needs are behind platform.h, one source file per OS.
+# (run_setup.h). Nothing in it patches or runs x86 code, so it builds on every desktop preset and on Vita. The few OS
+# services it needs are behind platform.h, one source file per OS.
 add_subdirectory(lockstep/hasher)   # jsrf_hasher: optimised in every configuration (spec M4b-D8, ruling R7)
 
 add_library(jsrf_host_common STATIC
@@ -13,6 +14,10 @@ add_library(jsrf_host_common STATIC
   lockstep/cri_glue.cpp patch/xdk_policy.cpp patch/row_choice.cpp)
 if(WIN32)
   target_sources(jsrf_host_common PRIVATE win32/platform.cpp)
+elseif(VITA)
+  target_sources(jsrf_host_common PRIVATE vita/platform.cpp)
+  target_include_directories(jsrf_host_common PRIVATE ${CMAKE_SOURCE_DIR}/libs/xplat/src)
+  target_link_libraries(jsrf_host_common PRIVATE SceLibKernel_stub SceIofilemgr_stub)
 else()
   target_sources(jsrf_host_common PRIVATE posix/platform.cpp)
 endif()

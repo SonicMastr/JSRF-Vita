@@ -20,6 +20,10 @@ uint32_t current_thread_id() {
     return GetCurrentThreadId();
 }
 
+std::filesystem::path file_path(const std::filesystem::path& file) {
+    return file;
+}
+
 FILE* open_file(const std::filesystem::path& file, const char* mode) {
     wchar_t wide_mode[8] = {};
     for (size_t i = 0; mode[i] && i + 1 < sizeof wide_mode / sizeof wide_mode[0]; ++i) wide_mode[i] = wchar_t(mode[i]);

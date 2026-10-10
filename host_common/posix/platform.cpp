@@ -31,6 +31,10 @@ uint32_t current_thread_id() {
 #endif
 }
 
+std::filesystem::path file_path(const std::filesystem::path& file) {
+    return file;
+}
+
 FILE* open_file(const std::filesystem::path& file, const char* mode) {
     return std::fopen(file.c_str(), mode);
 }

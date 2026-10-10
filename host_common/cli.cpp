@@ -132,11 +132,11 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         if (a == "--probe-dir") {
             // The folder must exist: the backend writes into it during the run, so a typo fails at startup instead.
             std::error_code ec;
-            if (i + 1 >= argc || !std::filesystem::is_directory(argv[i + 1], ec)) {
+            if (i + 1 >= argc || !std::filesystem::is_directory(platform::file_path(argv[i + 1]), ec)) {
                 err = "--probe-dir: folder does not exist";
                 return std::nullopt;
             }
-            o.probe_dir = argv[++i];
+            o.probe_dir = platform::file_path(argv[++i]).string();
             continue;
         }
         if (a == "--poke") {
@@ -219,7 +219,8 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                 err = "--replacements needs a value";
                 return std::nullopt;
             }
-            o.replacements = argv[++i];
+            const std::string value = argv[++i];
+            o.replacements = value == "none" ? value : platform::file_path(value).string();
             continue;
         }
         else if (a == "--recompiled") {
@@ -238,7 +239,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             err = std::string(a) + " needs a value";
             return std::nullopt;
         }
-        *target = argv[++i];
+        *target = platform::file_path(argv[++i]);
     }
     if (o.unpaced && !o.deterministic) {
         err = "--unpaced needs --deterministic";
@@ -354,14 +355,15 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
 }
 
 bool read_option_file(const std::filesystem::path& path, std::vector<std::string>& args, std::string& err) {
+    const std::filesystem::path io_path = platform::file_path(path);
     std::error_code ec;
-    const bool exists = std::filesystem::exists(path, ec);
+    const bool exists = std::filesystem::exists(io_path, ec);
     if (!ec && !exists) return true;
-    if (ec || !std::filesystem::is_regular_file(path, ec)) {
+    if (ec || !std::filesystem::is_regular_file(io_path, ec)) {
         err = "options: cannot read " + path.string();
         return false;
     }
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(io_path, std::ios::binary);
     if (!file) {
         err = "options: cannot open " + path.string();
         return false;

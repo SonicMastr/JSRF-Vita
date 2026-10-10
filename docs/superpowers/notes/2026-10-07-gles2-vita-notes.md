@@ -63,3 +63,16 @@ program remains a device check in M15.
    - **The per-frame vertex buffer.** Each frame re-specifies a vertex buffer the size of the whole arena (`glBufferData(arena size, NULL)`, then `glBufferSubData` of the runs), which on vitaGL is a fresh allocation every frame. A ring of smaller buffers sized to the frame's runs would avoid it.
    - **Per-draw state.** Each draw sets all GL state, uploads all its uniforms and binds four textures. A state cache would trim that.
 9. **Mipmaps on partial chains** are lost (§1). This is M16 work.
+
+## 4. M15 host file descriptors (2026-10-09)
+
+Vita newlib file descriptors are table indices, not kernel `SceUID` handles.
+The installed `libc.a` (SHA-256 `98873685f7effd5c5b0fff2abf180417c10c5a90ffa74c6b041e4ace6ba35b39`),
+`lib_a-syscalls.o`, `_write_r` at `0x0`, calls `__vita_fd_grab` at `0xC`.
+Its file branch loads the kernel handle from the descriptor record at `0x2E`
+before calling `sceIoWrite` at `0x34`, then drops the record at `0x3E`.
+This was checked with `arm-vita-eabi-objdump -dr`, not on a device.
+The host's crash output uses `write(2, ...)` and `write(fileno(log), ...)` so
+newlib performs that translation. These calls bypass stdio buffering, but can
+still take newlib's descriptor-table locks. Passing `fileno(log)` directly to
+`sceIoWrite` would address the wrong handle.
