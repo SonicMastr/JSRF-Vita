@@ -1,4 +1,5 @@
 #pragma once
+#include <iosfwd>
 // The header of hash logs and recordings (spec M4b-D9, §4.3; amendment A9; the host since M14-D10):
 //   # jsrf-lockstep 3
 //   # xbe-sha1 <40 hex> arena 0x02000000 mode deterministic epoch 2001-11-15T00:00:00Z zcache warm host hybrid ...
@@ -43,6 +44,8 @@ std::optional<std::string> header_difference(const LockstepHeader& reference, co
 // SHA-1 in lower-case hex of the executable file that is running (jsrf.exe, or the test program); empty with `err`
 // set if the file cannot be read.
 std::string host_build_sha1(std::string& err);
+// Bounded host-file hashing; no executable-sized allocation (M16 Razor note).
+std::string stream_sha1(std::istream& input, std::string& err);
 // SHA-1 (the kernel's XcSHA*, src/xc_sha1.cpp) in lower-case hex.
 std::string sha1_hex(const std::vector<uint8_t>& bytes);
 

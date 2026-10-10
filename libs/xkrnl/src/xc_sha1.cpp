@@ -9,16 +9,11 @@
 #include <cstring>
 
 #include "xkrnl/functions.h"
+#include "xkrnl/sha1.h"
 
 namespace xkrnl {
 namespace {
 
-struct Sha1State {
-    uint32_t h[5];
-    uint64_t total_bytes;
-    uint8_t block[64];
-    uint32_t block_used;
-};
 static_assert(sizeof(Sha1State) <= 116, "the SHA-1 state must fit the guest's A_SHA_CTX");
 
 uint32_t rotl(uint32_t v, int n) {
@@ -122,6 +117,12 @@ void finish(Sha1State& s, uint8_t* digest) {
 }
 
 }  // namespace
+
+Sha1State sha1_initial_state() { return initial_state(); }
+void sha1_update(Sha1State& state, const void* data, size_t bytes) {
+    update(state, static_cast<const uint8_t*>(data), bytes);
+}
+void sha1_finish(Sha1State& state, uint8_t digest[20]) { finish(state, digest); }
 
 void sha1(const void* data, size_t length, uint8_t digest[20]) {
     Sha1State s = initial_state();

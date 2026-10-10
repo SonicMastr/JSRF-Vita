@@ -6,6 +6,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include <sstream>
+#include <algorithm>
 
 #include "lockstep/hash_log.h"
 #include "lockstep/header.h"
@@ -13,6 +15,37 @@
 #include "lockstep/zcache.h"
 
 using namespace host::lockstep;
+
+TEST_CASE("host SHA streams an executable with bounded reads") {
+    class GeneratedFile : public std::streambuf {
+    public:
+        size_t remaining = 1000000;
+        size_t largest_read = 0;
+        std::streamsize xsgetn(char* data, std::streamsize count) override {
+            largest_read = std::max(largest_read, size_t(count));
+            const size_t bytes = std::min(remaining, size_t(count));
+            std::fill_n(data, bytes, 'a');
+            remaining -= bytes;
+            return std::streamsize(bytes);
+        }
+    } file;
+    std::istream input(&file);
+    std::string err;
+    CHECK(stream_sha1(input, err) == "34aa973cd4c4daa4f61eeb2bdbad27316534016f");
+    CHECK(err.empty());
+    CHECK(file.remaining == 0);
+    CHECK(file.largest_read <= 16384);
+    for (size_t bytes : {size_t(0), size_t(55), size_t(56), size_t(63), size_t(64), size_t(16384), size_t(16387)}) {
+        std::string data(bytes, '\0');
+        for (size_t i = 0; i < bytes; ++i) data[i] = char(i * 19);
+        std::istringstream stream(data);
+        CHECK(stream_sha1(stream, err) == sha1_hex(std::vector<uint8_t>(data.begin(), data.end())));
+    }
+    std::istringstream failed("abc");
+    failed.setstate(std::ios::badbit);
+    CHECK(stream_sha1(failed, err).empty());
+    CHECK_FALSE(err.empty());
+}
 
 namespace {
 
