@@ -114,6 +114,15 @@ cache identity; do not assume M15's fragment fast-math profile preserves
 NV2A exceptional results. Reject/fallback where actual SDK tests cannot meet
 the specified rendering checks.
 
+Implement every decoded MAC/ILU operation, including DPH, DST, RCP, EXP, LOG
+and LIT, across the reference, batch, native generator and GPU lowering.
+Their contracts and portable numeric policy are recorded in the
+[vertex-op note](../notes/2026-10-10-m16-vertex-ops.md). Preserve ordered dot
+terms and the zero-product rule inside LIT; EXP/LOG have distinct result
+components despite reading one scalar. Retained CPU subnormals and library
+transcendentals are explicit compatibility choices, not hardware-bit parity.
+Qualify actual GPU arithmetic and intermediate domains before adoption.
+
 ### M16-D4: CPU fallback and mixer
 
 Measure `run_batch` input gathering and workspace tiling before changing

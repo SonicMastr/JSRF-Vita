@@ -326,6 +326,16 @@ Rows compute_mac(MacOp op, const Rows& a, const Rows& b, const Rows& c, size_t n
     case MacOp::Dp4:
         dot_product(a, b, 4, n, result.rows[0]);
         return replicated(result.rows[0]);
+    case MacOp::Dph:
+        dot_product(a, b, 3, n, result.rows[0]);
+        for (size_t i = 0; i < n; ++i) result.rows[0][i] = result.rows[0][i] + b.c[3][i];
+        return replicated(result.rows[0]);
+    case MacOp::Dst:
+        fill_row(result.rows[0], 1.0f, n);
+        for (size_t i = 0; i < n; ++i) result.rows[1][i] = mul0(a.c[1][i], b.c[1][i]);
+        copy_row(result.rows[2], a.c[2], n);
+        copy_row(result.rows[3], b.c[3], n);
+        return rows_of(result);
     case MacOp::Min:
         for (int k = 0; k < 4; ++k) {
             float* __restrict out = result.rows[k];
@@ -360,8 +370,6 @@ Rows compute_mac(MacOp op, const Rows& a, const Rows& b, const Rows& c, size_t n
         return rows_of(result);
     case MacOp::Nop:
     case MacOp::Arl:
-    case MacOp::Dph:   // refused before any block runs (PreparedProgram::unsupported)
-    case MacOp::Dst:
         break;
     }
     return rows_of(st.zero);
@@ -381,17 +389,26 @@ Rows compute_ilu(IluOp op, const Rows& c, size_t n, State& st) {
         for (size_t i = 0; i < n; ++i) out[i] = detail::clamp_away_zero_inf(1.0f / x[i]);
         return replicated(result.rows[0]);
     }
+    case IluOp::Rcp:
+        for (size_t i = 0; i < n; ++i) result.rows[0][i] = 1.0f / c.c[0][i];
+        return replicated(result.rows[0]);
     case IluOp::Rsq: {
         float* __restrict out = result.rows[0];
         const float* __restrict x = c.c[0];
         for (size_t i = 0; i < n; ++i) out[i] = reciprocal_square_root(x[i]);
         return replicated(result.rows[0]);
     }
-    case IluOp::Nop:
-    case IluOp::Rcp:   // refused before any block runs (PreparedProgram::unsupported)
     case IluOp::Exp:
     case IluOp::Log:
     case IluOp::Lit:
+        for (size_t i = 0; i < n; ++i) {
+            const auto value = op == IluOp::Exp ? detail::exponential_coefficients(c.c[0][i]) :
+                op == IluOp::Log ? detail::logarithm_coefficients(c.c[0][i]) :
+                detail::light_coefficients(c.c[0][i], c.c[1][i], c.c[3][i]);
+            for (unsigned k = 0; k < 4; ++k) result.rows[k][i] = value[k];
+        }
+        return rows_of(result);
+    case IluOp::Nop:
         break;
     }
     return rows_of(st.zero);

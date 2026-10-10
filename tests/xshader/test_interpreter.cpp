@@ -352,14 +352,10 @@ TEST_CASE("oFog takes the written value's x") {
     CHECK(m.execute({ilu_out(IluOp::Mov, Output::Fog, kX, c(5, "zzzz"))}).fog == 3.0f);
 }
 
-TEST_CASE("run refuses the opcodes it does not implement, naming them") {
+TEST_CASE("run refuses invalid manually constructed opcodes, naming them") {
     Machine m;
-    CHECK(m.refused(mac_out(MacOp::Dph, Output::T0, kXYZW, v(0), c(5))) == "dph");
-    CHECK(m.refused(mac_out(MacOp::Dst, Output::T0, kXYZW, v(0), c(5))) == "dst");
-    CHECK(m.refused(ilu_out(IluOp::Rcp, Output::T0, kXYZW, c(5))) == "rcp");
-    CHECK(m.refused(ilu_out(IluOp::Exp, Output::T0, kXYZW, c(5))) == "exp");
-    CHECK(m.refused(ilu_out(IluOp::Log, Output::T0, kXYZW, c(5))) == "log");
-    CHECK(m.refused(ilu_out(IluOp::Lit, Output::T0, kXYZW, c(5))) == "lit");
+    CHECK(m.refused(mac_out(static_cast<MacOp>(14), Output::T0, kXYZW, v(0), c(5))) == "invalid MAC");
+    CHECK(m.refused(ilu_out(static_cast<IluOp>(8), Output::T0, kXYZW, c(5))) == "invalid ILU");
 }
 
 TEST_CASE("run stops at the END instruction") {
@@ -372,6 +368,84 @@ TEST_CASE("run stops at the END instruction") {
     VertexOut out;
     REQUIRE(run(p, m.constants, m.in, out, nullptr));
     check4(out.t[0], 1, 2, 3, 4);
+}
+
+TEST_CASE("NV2A DPH ignores A.w and DST reads only its distance components") {
+    Machine m;
+    m.set_v(0, 2, 3, 4, kNaN); m.set_c(5, 5, 6, 7, 8);
+    check4(m.execute({mac_out(MacOp::Dph, Output::T0, kXYZW, v(0), c(5))}).t[0], 64, 64, 64, 64);
+    m.set_v(0, kNaN, -0.0f, 4, kNaN); m.set_c(5, kNaN, kInf, kNaN, 8);
+    check4(m.execute({mac_out(MacOp::Dst, Output::T0, kXYZW, v(0), c(5))}).t[0], 1, 0, 4, 8);
+}
+
+TEST_CASE("NV2A RCP uses the selected scalar and preserves zero and infinity signs") {
+    Machine m;
+    for (float value : {0.0f, -0.0f, 1.0f, -4.0f, kInf, -kInf, kNaN}) {
+        m.set_c(5, 7, value, 8, 9);
+        auto result = m.execute({ilu_out(IluOp::Rcp, Output::T0, kXYZW, c(5, "yyyy"))});
+        const float expected = 1.0f / value;
+        for (float lane : result.t[0]) {
+            if (std::isnan(expected)) CHECK(std::isnan(lane));
+            else { CHECK(lane == expected); CHECK(std::signbit(lane) == std::signbit(expected)); }
+        }
+    }
+}
+
+TEST_CASE("NV2A EXP returns integer exponential fractional part full exponential and one") {
+    Machine m;
+    m.set_c(5, 99, -1.5f, 77, 88);
+    auto result = m.execute({ilu_out(IluOp::Exp, Output::T0, kXYZW, c(5, "yyyy"))});
+    CHECK(result.t[0][0] == .25f); CHECK(result.t[0][1] == .5f);
+    CHECK(result.t[0][2] == doctest::Approx(.3535533905932738).epsilon(.000488));
+    CHECK(result.t[0][3] == 1);
+    for (float value : {-kInf, -200.0f, 200.0f, kInf}) {
+        m.set_c(5, value, 0, 0, 0);
+        result = m.execute({ilu_out(IluOp::Exp, Output::T0, kXYZW, c(5))});
+        const float expected = value < 0 ? 0 : kInf;
+        check4(result.t[0], expected, 0, expected, 1);
+    }
+    m.set_c(5, kNaN, 0, 0, 0);
+    result = m.execute({ilu_out(IluOp::Exp, Output::T0, kXYZW, c(5))});
+    for (unsigned c = 0; c < 3; ++c) CHECK(std::isnan(result.t[0][c]));
+    CHECK(result.t[0][3] == 1);
+}
+
+TEST_CASE("NV2A LOG decomposes absolute values and defines zero and infinity") {
+    Machine m;
+    m.set_c(5, -3, 8, 9, 10);
+    auto result = m.execute({ilu_out(IluOp::Log, Output::T0, kXYZW, c(5))});
+    CHECK(result.t[0][0] == 1); CHECK(result.t[0][1] == 1.5f);
+    CHECK(result.t[0][2] == doctest::Approx(1.584962500721156).epsilon(.000488));
+    CHECK(result.t[0][3] == 1);
+    for (int exponent : {-126, -64, -1, 0, 1, 64, 127}) {
+        m.set_c(5, std::ldexp(1.0f, exponent), 0, 0, 0);
+        result = m.execute({ilu_out(IluOp::Log, Output::T0, kXYZW, c(5))});
+        check4(result.t[0], float(exponent), 1, float(exponent), 1);
+    }
+    for (float value : {0.0f, -0.0f, kInf, -kInf}) {
+        m.set_c(5, value, 0, 0, 0);
+        result = m.execute({ilu_out(IluOp::Log, Output::T0, kXYZW, c(5))});
+        const float expected = value == 0 ? -kInf : kInf;
+        check4(result.t[0], expected, 1, expected, 1);
+    }
+}
+
+TEST_CASE("NV2A LIT clamps diffuse base and power and preserves zero exponent semantics") {
+    Machine m;
+    const auto lit = ilu_out(IluOp::Lit, Output::T0, kXYZW, c(5));
+    m.set_c(5, 2, .5f, kNaN, 2);
+    check4(m.execute({lit}).t[0], 1, 2, .25f, 1);
+    m.set_c(5, -2, kNaN, kNaN, kNaN);
+    check4(m.execute({lit}).t[0], 1, 0, 0, 1);
+    for (float base : {0.0f, -1.0f, kInf, kNaN}) {
+        m.set_c(5, 1, base, kNaN, 0);
+        check4(m.execute({lit}).t[0], 1, 1, 1, 1);
+    }
+    m.set_c(5, 1, 0, 0, -1);
+    check4(m.execute({lit}).t[0], 1, 1, kInf, 1);
+    m.set_c(5, 1, 1.001f, 0, 200);
+    const auto result = m.execute({lit});
+    CHECK(result.t[0][2] == doctest::Approx(std::pow(1.001, 127.99609375)).epsilon(.000488));
 }
 
 TEST_CASE("clamp_away_zero_inf keeps the magnitude in [2^-64, 2^64] and the sign") {

@@ -109,16 +109,25 @@ struct Emitter {
     Value mac(const Instruction& ins, const std::string& id) {
         Value result{{"0.0f", "0.0f", "0.0f", "0.0f"}};
         if (ins.mac == MacOp::Nop || ins.mac == MacOp::Arl) return result;
-        if (ins.mac == MacOp::Dp3 || ins.mac == MacOp::Dp4) {
-            const int count = ins.mac == MacOp::Dp3 ? 3 : 4;
+        if (ins.mac == MacOp::Dp3 || ins.mac == MacOp::Dp4 || ins.mac == MacOp::Dph) {
+            const int count = ins.mac == MacOp::Dp4 ? 4 : 3;
             const std::string dot = id + "dot";
             code += "        [[maybe_unused]] float " + dot + " = detail::mul0(" + source(ins.a, ins, 0) + ", " +
                     source(ins.b, ins, 0) + ");\n";
             for (int lane = 1; lane < count; ++lane)
                 code += "        " + dot + " = " + dot + " + detail::mul0(" + source(ins.a, ins, size_t(lane)) +
                         ", " + source(ins.b, ins, size_t(lane)) + ");\n";
+            if (ins.mac == MacOp::Dph)
+                code += "        " + dot + " = " + dot + " + " + source(ins.b, ins, 3) + ";\n";
             // Each partial sum is a float32 assignment; never a fused dot.
             result.fill(dot);
+            return result;
+        }
+        if (ins.mac == MacOp::Dst) {
+            result[0] = "1.0f";
+            result[1] = local(id + "m1", "detail::mul0(" + source(ins.a, ins, 1) + ", " + source(ins.b, ins, 1) + ")");
+            result[2] = local(id + "m2", source(ins.a, ins, 2));
+            result[3] = local(id + "m3", source(ins.b, ins, 3));
             return result;
         }
         for (size_t lane = 0; lane < kComponents; ++lane) {
@@ -148,9 +157,19 @@ struct Emitter {
         if (ins.ilu == IluOp::Mov) {
             for (size_t lane = 0; lane < kComponents; ++lane)
                 result[lane] = local(id + "i" + std::to_string(lane), source(ins.c, ins, lane));
+        } else if (ins.ilu == IluOp::Exp || ins.ilu == IluOp::Log || ins.ilu == IluOp::Lit) {
+            const auto name = id + "coefficients";
+            const auto c = source(ins.c, ins, 0);
+            const auto expression = ins.ilu == IluOp::Exp ? "detail::exponential_coefficients(" + c + ")" :
+                ins.ilu == IluOp::Log ? "detail::logarithm_coefficients(" + c + ")" :
+                "detail::light_coefficients(" + c + ", " + source(ins.c, ins, 1) + ", " + source(ins.c, ins, 3) + ")";
+            code += "        [[maybe_unused]] const auto " + name + " = " + expression + ";\n";
+            for (size_t lane = 0; lane < kComponents; ++lane)
+                result[lane] = name + "[" + std::to_string(lane) + "]";
         } else {
             const auto c = source(ins.c, ins, 0);
-            const auto expr = ins.ilu == IluOp::Rsq ? "detail::reciprocal_square_root(" + c + ")" :
+            const auto expr = ins.ilu == IluOp::Rcp ? "1.0f / (" + c + ")" :
+                              ins.ilu == IluOp::Rsq ? "detail::reciprocal_square_root(" + c + ")" :
                               "detail::clamp_away_zero_inf(1.0f / (" + c + "))";
             result.fill(local(id + "i", expr));
         }

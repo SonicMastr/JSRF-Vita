@@ -9,11 +9,11 @@ inline std::vector<xshader::Program> native_fixtures() {
     using namespace ops;
     std::vector<Program> cases;
     cases.push_back(Program{{mac_out(MacOp::Mov, Output::Pos, ops::kXYZW, v(0))}});
-    for (MacOp op : {MacOp::Mul, MacOp::Add, MacOp::Mad, MacOp::Dp3, MacOp::Dp4,
+    for (MacOp op : {MacOp::Mul, MacOp::Add, MacOp::Mad, MacOp::Dp3, MacOp::Dph, MacOp::Dp4, MacOp::Dst,
                      MacOp::Min, MacOp::Max, MacOp::Slt, MacOp::Sge}) {
         cases.push_back(Program{{mac_out(op, Output::Pos, ops::kXYZW, v(0), c(0), r(12))}});
     }
-    for (IluOp op : {IluOp::Mov, IluOp::Rcc, IluOp::Rsq})
+    for (IluOp op : {IluOp::Mov, IluOp::Rcp, IluOp::Rcc, IluOp::Rsq, IluOp::Exp, IluOp::Log, IluOp::Lit})
         cases.push_back(Program{{ilu_out(op, Output::T0, ops::kXYZW, neg(v(0, "wzyx")))}});
     // Old r1 reads in both units; a paired MAC writing r1 is dropped.
     auto paired = mac(MacOp::Mad, 1, ops::kXYZW, r(1, "wzyx"), c(1), r(1));

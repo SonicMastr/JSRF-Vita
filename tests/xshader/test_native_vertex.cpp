@@ -56,10 +56,10 @@ TEST_CASE("native vertex lowering rejects unsupported and malformed programs wit
     REQUIRE(build_native_vertex(program, "nv_synthetic_vertex", source, reason));
     CHECK_FALSE(source.empty());
     CHECK(reason.empty());
-    program.code.push_back(ilu(IluOp::Lit, 0, 0, r(0)));
+    program.code.push_back(ilu(static_cast<IluOp>(8), 0, 0, r(0)));
     CHECK_FALSE(build_native_vertex(program, "nv_synthetic_vertex", source, reason));
     CHECK(source.empty());
-    CHECK(reason.find("lit") != std::string::npos);
+    CHECK(reason == "invalid vertex opcode");
     program.code.pop_back();
     program.code[0].a.swizzle[0] = 4;
     CHECK_FALSE(build_native_vertex(program, "nv_synthetic_vertex", source, reason));
@@ -68,13 +68,13 @@ TEST_CASE("native vertex lowering rejects unsupported and malformed programs wit
     CHECK_FALSE(build_native_vertex(program, "bad-name", source, reason));
     CHECK(source.empty());
     program.code[0].final = true;
-    program.code.push_back(ilu(IluOp::Lit, 0, 0, r(0)));
+    program.code.push_back(ilu(static_cast<IluOp>(8), 0, 0, r(0)));
     REQUIRE(build_native_vertex(program, "nv_synthetic_vertex", source, reason));
 }
 
 TEST_CASE("compiled native vertex kernels match the reference on whole programs") {
     const auto programs = xshader_test::native_fixtures();
-    REQUIRE(programs.size() == 17);
+    REQUIRE(programs.size() == 23);
     float constants[192][4];
     std::vector<VertexIn> inputs(97);
     std::vector<VertexOut> actual(inputs.size());

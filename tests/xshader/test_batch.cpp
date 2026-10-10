@@ -321,7 +321,7 @@ TEST_CASE("run_batch preserves every destination mask with paired exceptional so
         }
     }
     Program refused;
-    refused.code = {mac(MacOp::Dph, 0, 0, v(0), c(9))};
+    refused.code = {mac(static_cast<MacOp>(14), 0, 0, v(0), c(9))};
     CHECK(prepare(refused).unsupported != nullptr); // Dead results retain unsupported diagnostics.
 }
 
@@ -378,12 +378,8 @@ TEST_CASE("run_batch refuses the opcodes run refuses, with the same name, and st
     std::vector<VertexIn> inputs(3);
     std::vector<VertexOut> out(3);
     BatchWorkspace workspace;
-    const Instruction refused[] = {mac_out(MacOp::Dph, Output::T0, kXYZW, v(0), c(5)),
-                                   mac_out(MacOp::Dst, Output::T0, kXYZW, v(0), c(5)),
-                                   ilu_out(IluOp::Rcp, Output::T0, kXYZW, c(5)),
-                                   ilu_out(IluOp::Exp, Output::T0, kXYZW, c(5)),
-                                   ilu_out(IluOp::Log, Output::T0, kXYZW, c(5)),
-                                   ilu_out(IluOp::Lit, Output::T0, kXYZW, c(5))};
+    const Instruction refused[] = {mac_out(static_cast<MacOp>(14), Output::T0, kXYZW, v(0), c(5)),
+                                   ilu_out(static_cast<IluOp>(8), Output::T0, kXYZW, c(5))};
     for (const Instruction& bad : refused) {
         Program p;
         p.code = {mac_out(MacOp::Mov, Output::T1, kXYZW, v(0)), bad};
@@ -427,6 +423,33 @@ TEST_CASE("run_batch refreshes repeated, swizzled and negated constants every ca
             REQUIRE(run(p, constants, inputs[i], reference, nullptr));
             check_same(out[i], reference);
         }
+    }
+}
+
+TEST_CASE("run_batch executes every NV2A opcode across tails and exceptional inputs") {
+    float constants[192][4]{};
+    set_c(constants, 5, .75f, -.5f, 4, 0);
+    const float values[] = {0, -0.0f, .25f, -4, 1, 127.99609375f, -200,
+        std::numeric_limits<float>::min(), std::numeric_limits<float>::denorm_min(), kInf, -kInf, kNaN};
+    std::vector<VertexIn> inputs(2 * kBatchLanes + 3);
+    for (size_t i = 0; i < inputs.size(); ++i)
+        for (unsigned c = 0; c < 4; ++c) inputs[i].v[0][c] = values[(i + c) % (sizeof values / sizeof values[0])];
+    for (MacOp op : {MacOp::Dph, MacOp::Dst}) {
+        auto ins = mac_out(op, Output::T0, kXYZW, neg(v(0, "wzyx")), c(5));
+        ins.final = true;
+        check_batch_matches_run(Program{{ins}}, constants, inputs);
+    }
+    for (IluOp op : {IluOp::Rcp, IluOp::Exp, IluOp::Log, IluOp::Lit}) {
+        auto ins = ilu_out(op, Output::T0, kXYZW, neg(v(0, "wzyx")));
+        ins.final = true;
+        check_batch_matches_run(Program{{ins}}, constants, inputs);
+        // Both units snapshot old r1; the paired MAC's r1 write is dropped.
+        auto paired = mac(MacOp::Dph, 1, kXYZW, r(1, "wzyx"), c(5));
+        paired.ilu = op; paired.c = r(1); paired.ilu_temp_mask = kY | kW;
+        paired.output = Output::T2; paired.output_mask = kX | kZ; paired.output_from_ilu = true;
+        Program p{{mac(MacOp::Mov, 1, kXYZW, v(0)), paired, mac_out(MacOp::Mov, Output::T0, kXYZW, r(1))}};
+        p.code.back().final = true;
+        check_batch_matches_run(p, constants, inputs);
     }
 }
 

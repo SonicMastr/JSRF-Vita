@@ -3,6 +3,7 @@
 // (interpreter.cpp), batch interpreter (batch.cpp) and native kernels, so these paths cannot drift apart in how they
 // compute a single value.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -31,24 +32,13 @@ inline bool mac_reads_c(MacOp op) {
     return op == MacOp::Add || op == MacOp::Mad;
 }
 
-// The name the interpreters report for an op they do not implement, or null for one they do. The game's programs use
-// none of these (facts §3 "What the 19 used shaders contain"); rcp appears only in the XDK's XYZRHW pass-through
-// program, whose conversion xd3d8 does itself.
+// Every decoded opcode is implemented. Keep diagnostics for manually built
+// malformed programs; decode already rejects these encodings (facts §3).
 inline const char* unimplemented_name(MacOp op) {
-    switch (op) {
-    case MacOp::Dph: return "dph";
-    case MacOp::Dst: return "dst";
-    default: return nullptr;
-    }
+    return unsigned(op) > unsigned(MacOp::Arl) ? "invalid MAC" : nullptr;
 }
 inline const char* unimplemented_name(IluOp op) {
-    switch (op) {
-    case IluOp::Rcp: return "rcp";
-    case IluOp::Exp: return "exp";
-    case IluOp::Log: return "log";
-    case IluOp::Lit: return "lit";
-    default: return nullptr;
-    }
+    return unsigned(op) > unsigned(IluOp::Lit) ? "invalid ILU" : nullptr;
 }
 
 // x * y, except that a zero factor gives +0 whatever the other one is, inf and NaN included (NV_vertex_program
@@ -59,6 +49,47 @@ inline float mul0(float x, float y) {
     product = x == 0.0f ? 0.0f : product;
     product = y == 0.0f ? 0.0f : product;
     return product;
+}
+
+// M16 vertex-op facts / NV_vertex_program 2.14.1.10.15: EXP's scalar
+// operand produces three distinct coefficients, not a replicated value.
+// std::exp2 is the portable mathematical reference, not silicon approximation bits.
+inline std::array<float, 4> exponential_coefficients(float value) {
+    const float exponential = std::exp2(value);
+    if (exponential == 0.0f || std::isinf(exponential))
+        return {{exponential, 0.0f, exponential, 1.0f}};
+    const float integer = std::floor(value);
+    return {{std::exp2(integer), value - integer, exponential, 1.0f}};
+}
+
+// NV_vertex_program 2.14.1.10.16. frexp gives an exact decomposition near
+// powers of two; floor(log2(value)) could round across an exponent boundary.
+// The portable CPU policy retains normalized subnormal coefficients, as
+// described in the M16 vertex-op facts; GPU data admission rejects them.
+inline std::array<float, 4> logarithm_coefficients(float value) {
+    const float magnitude = std::fabs(value);
+    if (magnitude == 0.0f) {
+        const float negative_inf = -std::numeric_limits<float>::infinity();
+        return {{negative_inf, 1.0f, negative_inf, 1.0f}};
+    }
+    if (std::isinf(magnitude)) return {{magnitude, 1.0f, magnitude, 1.0f}};
+    if (std::isnan(magnitude)) return {{magnitude, magnitude, magnitude, 1.0f}};
+    int exponent = 0;
+    const float mantissa = std::frexp(magnitude, &exponent) * 2.0f;
+    return {{float(exponent - 1), mantissa, std::log2(magnitude), 1.0f}};
+}
+
+// NV_vertex_program 2.14.1.10.17: power clamps to +/- (128 - 1/256).
+// LIT uses the zero-product rule inside exp2(power * log2(base)), making
+// every base to power zero equal one, even base zero/infinity/NaN.
+inline std::array<float, 4> light_coefficients(float diffuse, float base, float power) {
+    constexpr float kPowerLimit = 127.99609375f;
+    if (diffuse < 0.0f) diffuse = 0.0f;
+    if (base < 0.0f) base = 0.0f;
+    if (power < -kPowerLimit) power = -kPowerLimit;
+    else if (power > kPowerLimit) power = kPowerLimit;
+    const float specular = diffuse > 0.0f ? std::exp2(mul0(power, std::log2(base))) : 0.0f;
+    return {{1.0f, diffuse, specular, 1.0f}};
 }
 
 // MIN and MAX per component, exactly as std::min(x, y) and std::max(x, y) define them (y < x ? y : x and

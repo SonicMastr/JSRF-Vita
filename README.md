@@ -10,6 +10,12 @@ A native Windows port of *Jet Set Radio Future* (Xbox, NTSC-U), built incrementa
 
 You need your own copy of the game. No game data is included in, or ever committed to, this repository.
 
+All decoded NV2A vertex arithmetic operations now have CPU reference, batch,
+native C++ and GLSL implementations, including DPH/DST/RCP/EXP/LOG/LIT.
+Desktop/Vita GPU comparisons and portable tests pass; complete vertex outputs,
+exceptional intermediate domains and platform pipeline qualification remain
+in progress. See [operation contracts and evidence](docs/superpowers/notes/2026-10-10-m16-vertex-ops.md).
+
 ## Requirements
 
 - Windows 10/11, 64-bit. The host itself is a 32-bit program.

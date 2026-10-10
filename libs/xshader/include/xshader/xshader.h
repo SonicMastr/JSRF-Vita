@@ -84,9 +84,9 @@ struct VertexOut {
 };
 
 // Runs `program` (from decode()) for one vertex in float32 under the NV2A rules of the facts note §4. constants: c[-96..95]
-// at index register + 96. False, with *unsupported set to the op's name ("dph", "dst", "rcp", "exp", "log", "lit"),
-// for an op outside the implemented set (MAC mov mul add mad dp3 dp4 min max slt sge arl; ILU mov rcc rsq); `out` is
-// then unspecified. `unsupported` may be null.
+// at index register + 96. Every decoded MAC/ILU opcode is implemented. For an invalid manually constructed opcode,
+// returns false with *unsupported = "invalid MAC" or "invalid ILU"; `out` is then unspecified.
+// `unsupported` may be null. EXP/LOG/LIT approximations follow the M16 vertex-op facts.
 bool run(const Program& program, const float (&constants)[192][4], const VertexIn& in, VertexOut& out,
          const char** unsupported);
 

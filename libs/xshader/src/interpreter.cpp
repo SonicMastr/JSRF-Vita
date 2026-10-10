@@ -126,6 +126,15 @@ bool run_mac(MacOp op, const float (&a)[4], const float (&b)[4], const float (&c
     case MacOp::Dp4:
         replicate(dot_product(a, b, 4), result);
         return true;
+    case MacOp::Dph:
+        // NV_vertex_program1_1 2.14.1.10.18: A.w is implicitly one.
+        replicate(dot_product(a, b, 3) + b[3], result);
+        return true;
+    case MacOp::Dst:
+        // NV_vertex_program 2.14.1.10.10/.11: only Y multiplies.
+        result[0] = 1; result[1] = mul0(a[1], b[1]);
+        result[2] = a[2]; result[3] = b[3];
+        return true;
     case MacOp::Min:
         for (int k = 0; k < 4; ++k) result[k] = minimum(a[k], b[k]);
         return true;
@@ -138,19 +147,17 @@ bool run_mac(MacOp op, const float (&a)[4], const float (&b)[4], const float (&c
     case MacOp::Sge:
         for (int k = 0; k < 4; ++k) result[k] = a[k] >= b[k] ? 1.0f : 0.0f;
         return true;
-    case MacOp::Dph:   // unused by the game's programs (nv2a_ops.h unimplemented_name)
-    case MacOp::Dst:
-        report(unsupported, unimplemented_name(op));
-        return false;
     case MacOp::Nop:
     case MacOp::Arl:
         return true;
     }
-    return true;
+    report(unsupported, unimplemented_name(op));
+    return false;
 }
 
 // The ILU's result. RCP, RCC, RSQ, EXP and LOG are scalar: they read C's x-swizzle component and replicate the
-// result (xemu ilu_force_scalar, field FLD_C_SWZ_X; facts §3). MOV and LIT read all of C.
+// result for RCP/RCC/RSQ; EXP/LOG produce distinct vector coefficients from
+// that scalar (NV_vertex_program 2.14.1.10.15/.16). MOV and LIT read all of C.
 bool run_ilu(IluOp op, const float (&c)[4], float (&result)[4], const char** unsupported) {
     switch (op) {
     case IluOp::Mov:
@@ -162,16 +169,29 @@ bool run_ilu(IluOp op, const float (&c)[4], float (&result)[4], const char** uns
     case IluOp::Rsq:
         replicate(reciprocal_square_root(c[0]), result);
         return true;
-    case IluOp::Rcp:   // not implemented (nv2a_ops.h unimplemented_name)
-    case IluOp::Exp:
-    case IluOp::Log:
-    case IluOp::Lit:
-        report(unsupported, unimplemented_name(op));
-        return false;
+    case IluOp::Rcp:
+        replicate(1.0f / c[0], result);
+        return true;
+    case IluOp::Exp: {
+        const auto value = detail::exponential_coefficients(c[0]);
+        std::copy(value.begin(), value.end(), result);
+        return true;
+    }
+    case IluOp::Log: {
+        const auto value = detail::logarithm_coefficients(c[0]);
+        std::copy(value.begin(), value.end(), result);
+        return true;
+    }
+    case IluOp::Lit: {
+        const auto value = detail::light_coefficients(c[0], c[1], c[3]);
+        std::copy(value.begin(), value.end(), result);
+        return true;
+    }
     case IluOp::Nop:
         return true;
     }
-    return true;
+    report(unsupported, unimplemented_name(op));
+    return false;
 }
 
 void write_output(Registers& regs, Output o, const float (&value)[4], uint8_t mask) {
