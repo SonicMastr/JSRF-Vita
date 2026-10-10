@@ -130,6 +130,24 @@ The native Vita host logs FPS and game QPC drift every 30 presented frames; desk
 
 M16 optimization is in progress. The direct GLES2 combiner generator passes CPU-reference pixel checks on Windows and all six synthetic devkit cases (1,960 assertions); [the profile note](docs/superpowers/notes/2026-10-10-m16-profile.md) records the driver fixes and limits. Native integration, GPU vertex lowering and the real-time opening-route criterion remain in progress.
 
+For devkit profiling, build an optimized Razor package separately:
+
+```bash
+JSRF_VITA_RAZOR=ON JSRF_RECOMP_DIR="/mnt/c/<repo>/build/win-x64-debug/recomp" bash scripts/vita_build.sh
+# Optional code-driven GPU capture at display frame 300:
+JSRF_VITA_RAZOR=ON JSRF_RAZOR_GPU_FRAME=300 JSRF_RECOMP_DIR="/mnt/c/<repo>/build/win-x64-debug/recomp" bash scripts/vita_build.sh
+```
+
+This writes `build/vita-razor/jsrf_razor.vpk` and `host_native/jsrf_razor.self`; keep the matching original `host_native/jsrf-native` ELF for source debugging. Extract the VPK outside the repository and launch its full `eboot.bin` path with `psp2run /device:host0 /elf <path>`. CPU markers and GPU capture hooks are enabled only with `JSRF_VITA_RAZOR=ON`; production uses the default OFF build. GPU captures write `host0:jsrf-razor-gpu.sgx` under TMServer's existing serving root. Preserve each SGX before another capture; it contains game imagery.
+
+With the game running, use Windows PowerShell 5 and its process ID to acquire, export and analyze CPU samples:
+
+```powershell
+powershell.exe -NoProfile -File scripts/razor_cpu_capture.ps1 -ProcessId <decimal-pid> -RazorSelf <matching-self> -OutputDirectory <new-folder-outside-repo> -Phase garage -Seconds 5
+```
+
+Installed Razor/TMServer tools are required; their directories can be supplied as parameters. Optional `-Demangler <arm-vita-eabi-c++filt.exe>` expands C++ names. The folder contains raw RZR, SQLite export, capture metadata and JSON/Markdown reports. The script checks the loaded host0 executable digest and records TMServer's module fingerprint/segments; the analyzer verifies them before rebasing functions. Razor's automatic main-module symbol lookup remains unqualified, so this explicit mapping is used. Sample shares, unresolved/ambiguous samples and scheduler CPU time are reported separately. Capture overhead is excluded from FPS claims. See the [Razor evidence and limitations](docs/superpowers/notes/2026-10-10-m16-razor.md).
+
 The native renderer stops vitaGL from taking additional user RAM once the remaining free memory is below 8 MiB. This threshold cannot restore memory already allocated: Console Size mode reports 6 MiB free immediately after the guest block. `Vita memory` lines report free user, CDRAM and contiguous memory before/after the guest block and before the renderer. The smoke app keeps its 16 MiB threshold.
 
 Successful native exits log `portable x87: <sequence> <n> calls`, counting the decompiled math sequences and translated x87 math helpers separately. The scripted route's counts are in `docs/superpowers/notes/2026-10-09-m15-x87.md`. Both no-override and default-override device runs match all 3,597 PC reference frames.

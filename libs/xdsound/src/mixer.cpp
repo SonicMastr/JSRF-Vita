@@ -1,4 +1,5 @@
 #include "mixer.h"
+#include <xplat/profile.h>
 
 #include <algorithm>
 #include <cmath>
@@ -139,6 +140,7 @@ void Mixer::render_voice(Voice& v, uint64_t first, uint32_t count, float* out) {
 }
 
 void Mixer::render(uint64_t first, uint32_t count, float* out) {
+    const xplat::ProfileScope profile("Audio mixer render");
     for (Voice& v : voices_) render_voice(v, first, count, out);
 }
 

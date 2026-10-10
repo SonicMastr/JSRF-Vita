@@ -31,6 +31,18 @@ if(NOT JSRF_BUILD_HOST AND (NOT JSRF_VITA OR TARGET game_recomp))
     # UNSAFE for vitaGL's contiguous memory and DMA, as in the smoke app (M15-D1).
     vita_create_self(jsrf.self jsrf-native UNSAFE)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    if(JSRF_VITA_RAZOR)
+      add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/jsrf_razor.self
+        COMMAND ${VITA_MAKE_FSELF} ${CMAKE_CURRENT_BINARY_DIR}/jsrf-native.velf
+          ${CMAKE_CURRENT_BINARY_DIR}/jsrf_razor_stock.self
+        COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/razor/razor_self.py
+          ${CMAKE_CURRENT_BINARY_DIR}/jsrf-native.velf ${CMAKE_CURRENT_BINARY_DIR}/jsrf_razor_stock.self
+          ${CMAKE_CURRENT_BINARY_DIR}/jsrf_razor.self
+        DEPENDS jsrf-native-velf ${CMAKE_CURRENT_BINARY_DIR}/jsrf-native.velf
+          ${CMAKE_SOURCE_DIR}/tools/razor/razor_self.py
+        COMMENT "Retaining the optimized native host's Razor symbol view" VERBATIM)
+      add_custom_target(jsrf_razor_self ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/jsrf_razor.self)
+    endif()
     set(native_art ${CMAKE_CURRENT_BINARY_DIR}/livearea)
     add_custom_command(
       OUTPUT ${native_art}/icon0.png ${native_art}/bg.png ${native_art}/startup.png
@@ -51,5 +63,14 @@ if(NOT JSRF_BUILD_HOST AND (NOT JSRF_VITA OR TARGET game_recomp))
       FILE ${native_art}/startup.png sce_sys/livearea/contents/startup.png
       FILE ${CMAKE_SOURCE_DIR}/apps/vita_smoke/livearea/template.xml sce_sys/livearea/contents/template.xml
       ${symbol_resources})
+    if(JSRF_VITA_RAZOR)
+      jsrf_vita_create_vpk(jsrf_razor.vpk JSRF00002 jsrf_razor.self
+        VERSION 01.00 NAME "JSRF Razor"
+        FILE ${native_art}/icon0.png sce_sys/icon0.png
+        FILE ${native_art}/bg.png sce_sys/livearea/contents/bg.png
+        FILE ${native_art}/startup.png sce_sys/livearea/contents/startup.png
+        FILE ${CMAKE_SOURCE_DIR}/apps/vita_smoke/livearea/template.xml sce_sys/livearea/contents/template.xml
+        ${symbol_resources})
+    endif()
   endif()
 endif()

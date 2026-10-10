@@ -17,6 +17,7 @@
 // (window y = D3D y), the winding rule turns round (gl_formats.h, gl_front_face), the probe reads rows top first, and
 // only the final present flips (shaders/present.vert.glsl).
 #include <xplat/xplat.h>
+#include <xplat/profile.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -127,6 +128,7 @@ public:
     const char* name() const override { return context_->name(); }
 
     bool execute(const FrameList& frame, std::string& err) override {
+        const xplat::ProfileScope profile("GLES2 frame execute");
         err = validate(frame);
         if (!err.empty()) return false;
         err = detail::apply_texture_commands(frame, table_);

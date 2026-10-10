@@ -3,6 +3,7 @@
 
 #include <xkrnl/log.h>
 #include <xplat/xplat.h>
+#include <xplat/profile.h>
 #include <xshader/batch.h>
 #include <xshader/xshader.h>
 
@@ -121,6 +122,7 @@ struct ProgramDraw {
 };
 
 void interpret_part(void* context, uint32_t first, uint32_t count, size_t thread) {
+    const xplat::ProfileScope profile("NV2A vertex part");
     const ProgramDraw& draw = *static_cast<const ProgramDraw*>(context);
     interpret_vertices(*draw.shader, *draw.constants, draw.vertices + size_t(first) * draw.stride, draw.stride, count,
                        draw.space, draw.out + size_t(first) * sizeof(ClipVertex), *draw.threads->workspaces[thread]);
@@ -162,6 +164,7 @@ void write_viewport_constants(Device& d) {
 
 bool record_program_vertices(Device& d, const VertexShaderState& shader, const uint8_t* vertices, uint32_t stride,
                              uint32_t count, rhi::FrameList& frame, rhi::DrawCall& call, SkipReason& reason) {
+    const xplat::ProfileScope profile("NV2A vertex preparation and waits");
     if (!shader.decoded) {   // CreateVertexShader warned once with the decoder's reason
         reason = SkipReason::Vsh;
         return false;

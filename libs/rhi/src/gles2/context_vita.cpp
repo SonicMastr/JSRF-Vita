@@ -4,6 +4,7 @@
 // display here and the xplat window is only the event pump's (libs/xplat/src/vita/window.cpp).
 #include <vitaGL.h>
 #include <rhi/rhi.h>
+#include <xplat/profile.h>
 #include <climits>
 #include <utility>
 
@@ -35,7 +36,10 @@ class VitaGlContext : public GlContext {
 public:
     explicit VitaGlContext(ProgramCacheLog log) : log_(std::move(log)) {}
     void* proc_address(const char* name) override { return vglGetProcAddress(name); }
-    void swap() override { vglSwapBuffers(GL_FALSE); }   // GL_FALSE: no common dialog is drawn over the frame
+    void swap() override {
+        const xplat::ProfileScope profile("vitaGL swap and GPU waits");
+        vglSwapBuffers(GL_FALSE); // GL_FALSE: no common dialog is drawn over the frame.
+    }
     void drawable_size(int& width, int& height) override {
         width = kWidth;
         height = kHeight;

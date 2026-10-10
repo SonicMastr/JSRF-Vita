@@ -9,6 +9,11 @@
 #   apps/vita_smoke            jsrf_smoke.vpk, title ID JSRF00001
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 include("${CMAKE_CURRENT_LIST_DIR}/vita_package.cmake")
+option(JSRF_VITA_RAZOR "Build optimized devkit Razor CPU/GPU capture support" OFF)
+set(JSRF_RAZOR_GPU_FRAME "0" CACHE STRING "Profiling display frame to capture to host0:jsrf-razor-gpu.sgx; 0 disables")
+if(NOT JSRF_RAZOR_GPU_FRAME MATCHES "^[0-9]+$" OR JSRF_RAZOR_GPU_FRAME GREATER 1000000)
+  message(FATAL_ERROR "JSRF_RAZOR_GPU_FRAME must be 0..1000000")
+endif()
 
 # VitaSDK's static SDL3 (lib/cmake/SDL3), which brings the Sce stubs it needs.
 find_package(SDL3 REQUIRED CONFIG COMPONENTS SDL3-static)

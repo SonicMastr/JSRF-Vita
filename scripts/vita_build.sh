@@ -14,7 +14,13 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 config="${1:-Release}"
 export VITASDK="${VITASDK:-/usr/local/vitasdk}"
 export PATH="$VITASDK/bin:$PATH"
-out="$repo/build/vita"
+razor="${JSRF_VITA_RAZOR:-OFF}"
+case "$razor" in
+    1|ON) default_out="$repo/build/vita-razor" ;;
+    0|OFF) default_out="$repo/build/vita" ;;
+    *) echo "vita build: JSRF_VITA_RAZOR must be ON/OFF or 1/0" >&2; exit 1 ;;
+esac
+out="${JSRF_VITA_BUILD_DIR:-$default_out}"
 
 if [ ! -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
     echo "vita build: no VitaSDK at $VITASDK (set VITASDK)" >&2
@@ -67,11 +73,16 @@ if [ -n "${JSRF_RECOMP_DIR:-}" ] && [ -z "$profile" ]; then
 fi
 
 cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$repo/cmake/toolchains/vita.cmake" \
-    -DJSRF_RECOMP_DIR="${JSRF_RECOMP_DIR:-}" -DJSRF_SSE_ESTIMATE_PROFILE="$profile"
+    -DJSRF_RECOMP_DIR="${JSRF_RECOMP_DIR:-}" -DJSRF_SSE_ESTIMATE_PROFILE="$profile" \
+    -DJSRF_VITA_RAZOR="$razor" -DJSRF_RAZOR_GPU_FRAME="${JSRF_RAZOR_GPU_FRAME:-0}"
 cmake --build "$out"
 cp "$out/apps/vita_smoke/jsrf_smoke.vpk" "$out/jsrf_smoke.vpk"
 echo "vita build: $out/jsrf_smoke.vpk"
 if [ -n "${JSRF_RECOMP_DIR:-}" ]; then
     cp "$out/host_native/jsrf.vpk" "$out/jsrf.vpk"
     echo "vita build: $out/jsrf.vpk (contains your translation; never commit or distribute it)"
+    if [ "$razor" = ON ] || [ "$razor" = 1 ]; then
+        cp "$out/host_native/jsrf_razor.vpk" "$out/jsrf_razor.vpk"
+        echo "vita build: $out/jsrf_razor.vpk (devkit CPU/GPU capture; never commit or distribute it)"
+    fi
 fi

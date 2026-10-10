@@ -38,6 +38,14 @@ to finish each milestone inline and PR/merge it.
 
 ### M16-D1: measurement before selection
 
+The user's 2026-10-10 steering prioritizes TMServer host0 deployment and
+opt-in optimized Razor CPU/GPU captures, with automated CPU analysis first.
+The [Razor integration note](../notes/2026-10-10-m16-razor.md) defines symbol
+preservation, runtime fingerprint/segment verification, finite PC sampling,
+display heartbeat coverage and real-capture qualification. Capture shares
+and scheduler bars remain separate statistics. Keep profiling artifacts
+outside committed source and production marker calls disabled.
+
 Use separate immutable profiling and production packages. Record revision,
 ELF/VPK digests, toolchain/driver identity, clocks, memory mode, resolution,
 cache and fresh warm userdata. Keep the M15 queue, heap and pacing policies.

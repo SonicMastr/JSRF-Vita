@@ -29,6 +29,15 @@ target_link_libraries(rhi PRIVATE SDL3::SDL3-static)
 
 # Where the GLES2 backend's context comes from (src/gles2/gl_context.h).
 if(VITA)
+  if(JSRF_VITA_RAZOR)
+    target_sources(rhi PRIVATE src/gles2/razor_vita.cpp)
+    target_compile_definitions(rhi PRIVATE JSRF_RAZOR_GPU_FRAME=${JSRF_RAZOR_GPU_FRAME})
+    target_link_libraries(rhi PRIVATE SceRazorCapture_stub)
+    target_link_options(rhi INTERFACE
+      "-Wl,--wrap=sceGxmInitialize" "-Wl,--wrap=sceGxmVshInitialize" "-Wl,--wrap=sceGxmTerminate"
+      "-Wl,--wrap=sceGxmBeginScene" "-Wl,--wrap=sceGxmDisplayQueueAddEntry"
+      "-Wl,--undefined=__wrap_sceGxmInitialize")
+  endif()
   # vitaGL and what it needs from VitaSDK: vitaShaRK and the SceShaccCg runtime compiler it drives, NEON math, and the
   # system modules it calls.
   target_sources(rhi PRIVATE src/gles2/context_vita.cpp src/gles2/program_cache_vita.cpp
