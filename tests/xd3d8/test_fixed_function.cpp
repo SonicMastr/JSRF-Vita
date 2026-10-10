@@ -287,3 +287,21 @@ TEST_CASE("under a pixel shader, stages 2 and 3 read UV sets 2 and 3 as they are
     detail::fixed_function_program(detail::device(), kFvfXyzTex2, key, u);
     CHECK(count_log_lines_starting_with("pixel-shader stage coordinates") == 1);
 }
+
+TEST_CASE("fixed-function pixel stages ignore coordinate state on stages 2 and 3") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device();
+    baseline();
+    // A combiner draw can leave this state behind; the next two-stage fixed-function draw must ignore it (M5-D5).
+    for (DWORD stage : {2u, 3u}) {
+        D3DDevice_SetTextureState_TexCoordIndex(stage, 0);
+        set_stage_state(stage, kTextureTransformFlags, 2);
+    }
+    auto key = two_active_stages();
+    rhi::VertexUniforms u{};
+    detail::fixed_function_program(detail::device(), kFvfXyzTex2, key, u);
+    CHECK(key.tex_source[0] == rhi::TexSource::UV0);
+    CHECK(key.tex_source[1] == rhi::TexSource::UV1);
+    CHECK(count_log_lines_starting_with("pixel-shader stage coordinates") == 0);
+}

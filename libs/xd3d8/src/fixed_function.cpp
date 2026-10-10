@@ -53,6 +53,8 @@ float channel(D3DCOLOR color, int shift) {
 bool stage_used(const rhi::ProgramKey& key, DWORD stage) {
     namespace cmb = xshader::combiner;
     if (key.combiners) return cmb::texture_mode(render_state(kRsPsTextureModes), int(stage)) != cmb::kModeNone;
+    // Only combiners have stages 2 and 3 (M5-D5); the fixed-function key holds two stages.
+    if (stage >= 2) return false;
     return key.stages[stage].color_op != rhi::StageOp::Disable || key.stages[stage].alpha_op != rhi::StageOp::Disable;
 }
 
