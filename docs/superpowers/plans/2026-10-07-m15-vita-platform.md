@@ -101,4 +101,4 @@
 - [x] Full x86 debug suite with the real XBE: 18/18, 3,300.86 seconds. Final x64 suite: 7/7, 89.05 seconds. Linux GCC/Clang: 1,241 cases each. Portable GCC/Clang/FMA/ARMv7 and the final Vita package pass; AArch64 is unavailable and skipped. Composed SDK wrapper checks pass 8/8 on MSVC and GCC; actual-context pacing regression passes.
 - [x] README (the Vita section: building, installing, the files to copy, what a device showed), AGENTS, and the spec.
 - [x] Whole-branch review by `sdd-reviewer` on the strongest model; one fix round closes all material source findings. Final validation and limits are recorded in the device note.
-- [ ] PR and merge; tracked by the milestone pull request.
+- [x] PR #20 merged with a merge commit (`5b095f25fb6923daa4f616d42cdd63e8d1fbb5ab`).
