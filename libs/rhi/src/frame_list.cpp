@@ -1,4 +1,6 @@
 #include <cstring>
+#include <algorithm>
+#include <stdexcept>
 
 #include "rhi/rhi.h"
 
@@ -33,7 +35,18 @@ ArenaRange FrameList::allocate(size_t size) {
     // Every range starts on a 4-byte boundary. The GPU reads vertices (4-byte floats and colours) and 16-bit indices in
     // place from the uploaded arena, so each element must start naturally aligned.
     const size_t offset = (arena_.size() + 3) & ~size_t(3);
-    arena_.resize(offset + size);
+    if (size > arena_.max_size() - offset) throw std::length_error("frame arena exceeds addressable storage");
+    const size_t needed = offset + size;
+    if (needed > arena_.capacity()) {
+        // M15 device memory note: libstdc++ doubles on resize, holding old and new arenas together and
+        // exhausting the 64 MiB heap at the title. Explicit 1.5x growth keeps that transient peak lower
+        // on every STL; reserve still makes the last-frame size estimate a single allocation normally.
+        const size_t capacity = arena_.capacity();
+        const size_t extra = capacity / 2;
+        const size_t grown = capacity > arena_.max_size() - extra ? arena_.max_size() : capacity + extra;
+        arena_.reserve(std::max(needed, grown));
+    }
+    arena_.resize(needed);
     return ArenaRange{uint32_t(offset), uint32_t(size)};
 }
 

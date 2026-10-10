@@ -76,6 +76,10 @@ in translated instructions and decompiled overrides together.
   compiler overflow at 256 KiB. Native cold-compile stack fit is still pending;
   O3 with sufficient stack has not been compared. Present uses two bounded
   triangles because vitaGL's viewport does not clip an oversized triangle.
+- The frame byte arena explicitly grows by 1.5 times capacity, or the larger
+  request, across STLs. The title's libstdc++ doubling failed while old and
+  replacement buffers coexisted, with only 25,053,592 live heap bytes before
+  the request. Its bytes, alignment and recorded ranges remain unchanged.
 - Platform sleeps round positive delays up to microseconds and correct against
   their deadline; zero-delay calls are invalid on the device. All Vita entry
   returns, including native startup failures, flush diagnostics and use

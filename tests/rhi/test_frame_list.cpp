@@ -1,6 +1,7 @@
 // rhi::FrameList recording and validation (spec M3a §4.2).
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
+#include <stdexcept>
 
 namespace {
 
@@ -17,6 +18,29 @@ rhi::FrameList one_cleared_frame(uint64_t n, float red) {
 }
 
 }  // namespace
+
+TEST_CASE("FrameList growth preserves bytes within the Vita title heap budget") {
+    // Representative of the observed title failure: an arena near 21 MiB plus other live host allocations.
+    // During vector growth both the old and replacement buffers must fit (M15 memory note).
+    constexpr size_t arena_bytes = 21u << 20;
+    constexpr size_t other_bytes = 4u << 20;
+    constexpr size_t heap_bytes = 64u << 20;
+    rhi::FrameList frame;
+    frame.reserve(arena_bytes, 0);
+    const auto first = frame.allocate(arena_bytes);
+    frame.arena_bytes(first)[0] = 0x31;
+    frame.arena_bytes(first)[arena_bytes - 1] = 0x72;
+    const size_t old_capacity = frame.arena().capacity();
+    const auto next = frame.allocate(4096);
+    CHECK(old_capacity + frame.arena().capacity() + other_bytes <= heap_bytes);
+    CHECK(next.offset == arena_bytes);
+    CHECK(next.size == 4096);
+    CHECK(frame.arena_bytes(first)[0] == 0x31);
+    CHECK(frame.arena_bytes(first)[arena_bytes - 1] == 0x72);
+    CHECK(frame.arena().size() == arena_bytes + 4096);
+    CHECK_THROWS_AS(frame.allocate(SIZE_MAX), std::length_error);
+    CHECK(frame.arena().size() == arena_bytes + 4096);
+}
 
 TEST_CASE("FrameList records commands, passes and their clears in order") {
     const rhi::FrameList f = one_cleared_frame(7, 0.5f);
