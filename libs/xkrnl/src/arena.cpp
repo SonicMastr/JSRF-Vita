@@ -238,7 +238,7 @@ xplat_vm_region GuestArena::query(const void* p) const {
         r.allocation_base = reinterpret_cast<void*>(block_base);
         r.size = (last - first + 1) * page_;
         r.state = state == kReservedPage ? XPLAT_VM_RESERVED : XPLAT_VM_COMMITTED;
-        r.prot = state == kReservedPage ? XPLAT_VM_NOACCESS : state;
+        r.prot = state == kReservedPage ? int(XPLAT_VM_NOACCESS) : int(state);
         r.allocation_prot = block->allocation_prot;
         return r;
     }
@@ -267,8 +267,9 @@ std::vector<ArenaRun> GuestArena::committed_runs(ArenaKind kind) const {
     std::lock_guard<std::mutex> guard(lock_);
     for (const auto& [start, block] : blocks_) {
         if (block.kind != kind) continue;
-        const auto readable = [&block](size_t i) {
-            return block.pages[i] != kReservedPage && (block.pages[i] & XPLAT_VM_READ) != 0;
+        const auto& pages = block.pages;   // a lambda cannot capture a structured binding in C++17
+        const auto readable = [&pages](size_t i) {
+            return pages[i] != kReservedPage && (pages[i] & XPLAT_VM_READ) != 0;
         };
         for (size_t i = 0; i < block.pages.size();) {
             if (!readable(i)) {

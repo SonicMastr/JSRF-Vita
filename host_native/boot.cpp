@@ -1,0 +1,505 @@
+#include "boot.h"
+
+#include <game/recomp/runtime.h>
+#include <game_overrides.h>
+#include <game_services.h>
+#include <guest_calls.h>
+#include <guest_memory.h>
+#include <kernel_imports.h>
+#include <overrides.h>
+#include <rhi/rhi.h>
+#include <xapi/input.h>
+#include <xapi/time.h>
+#include <xapi/xpp.h>
+#include <xd3d8/xd3d8.h>
+#include <xdsound/xdsound.h>
+#include <xkrnl/kernel.h>
+#include <xmem/guest.h>
+#include <xplat/xplat.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "frame_stats.h"
+#include "lockstep/cri_glue.h"
+#include "lockstep/frame_lockstep.h"
+#include "lockstep/header.h"
+#include "lockstep/watchdog.h"
+#include "lockstep/zcache.h"
+#include "log.h"
+#include "patch/row_choice.h"
+#include "patch/xdk_policy.h"
+#include "render_loop.h"
+#include "run_setup.h"
+#include "symbols/csv.h"
+#include "symbols/symbol_db.h"
+#include "util/file.h"
+#include "xbe/xbe.h"
+
+#if defined(JSRF_HAVE_RECOMP)
+// The generated translation of the user's XBE (game_recomp, spec M13-D1), built with the native call macros.
+namespace game::recomp::generated {
+void register_translation();
+}
+#endif
+
+namespace host::native_host {
+namespace {
+
+constexpr uint32_t kExpectedTitleId = 0x5345000A;   // Jet Set Radio Future (NTSC-U), spec §4
+constexpr uint32_t kExpectedVersion = 1;            // certificate version, spec §4
+
+// Ends the process with `code` after logging `line`. Guest threads may still be running, so nothing is torn down.
+[[noreturn]] void end_process(unsigned code, const char* line) {
+    log::write(code == 0 ? log::Level::Info : log::Level::Error, "%s", line);
+    log::flush();
+    std::fflush(nullptr);
+    std::_Exit(int(code));
+}
+
+void kernel_log(xkrnl::LogLevel level, const char* message) {
+    log::Level l = log::Level::Info;
+    if (level == xkrnl::LogLevel::Warn) l = log::Level::Warn;
+    if (level == xkrnl::LogLevel::Error) l = log::Level::Error;
+    log::write(l, "%s", message);
+}
+
+void on_lockstep_failed(const char*) {
+    end_process(4, "lockstep: stopped (exit code 4)");
+}
+
+// Translated code reached something nothing runs: an address with no translation and no host function, a kernel
+// function with no implementation, or a trapped XDK function. Exit code 0x7A, as the hybrid host's traps (README).
+constexpr unsigned kTrapExitCode = 0x7A;
+
+void on_native_stop(const char* line) {
+    end_process(kTrapExitCode, line);
+}
+
+void on_xdk_trap(const char* name, uint32_t address) {
+    char line[256];
+    std::snprintf(line, sizeof line, "TRAP xdk %s (0x%08X)", name, unsigned(address));
+    end_process(kTrapExitCode, line);
+}
+
+// game::kernel's fatal service (spec M11-D2, D4), as on the hybrid host: decompiled code reached a path its survey
+// showed was dead, or a kernel service was missing. Logs `game: <message>` and ends the run with exit code 6.
+void on_game_fatal(const char* message) {
+    log::write(log::Level::Error, "game: %s", message);
+    end_process(6, "game: stopped (exit code 6)");
+}
+
+// RDTSC in translated code (spec M13-D12), and the frame stats' game clock: the kernel's virtual clock on
+// QueryPerformanceCounter's 733 MHz scale in deterministic mode, host time otherwise (spec M3a-D6).
+uint64_t game_ticks() {
+    return xapi::performance_ticks_from_ns(xkrnl::virtual_clock_now_ns().value_or(xplat_monotonic_ns()));
+}
+
+lockstep::FrameLockstep* g_frame_lockstep = nullptr;
+void on_frame_presented(uint64_t frame) {
+    g_frame_lockstep->on_frame(frame);
+}
+
+std::string utf8(const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+std::string describe_cert(const xbe::Certificate& c) {
+    return "title " + symbols::hex8(c.title_id) + " version " + std::to_string(c.version) + " region " +
+           std::to_string(c.region);
+}
+
+// Maps the XBE into guest memory as its loader would: the headers at the base (native XAPI reads the certificate
+// pointer at 0x10118 and CreateThread's default stack size at 0x10130, spec M2-D3), then every section at its virtual
+// address, the part the file does not hold zero-filled.
+bool map_xbe(const xbe::Image& img, native::GuestMemory& memory, std::string& err) {
+    if (!memory.commit_image(img.base, img.size_of_image)) {
+        err = "the XBE's image (" + symbols::hex8(img.base) + " + " + symbols::hex8(img.size_of_image) +
+              ") does not fit below the arena";
+        return false;
+    }
+    const uint32_t headers = std::min<uint32_t>(img.size_of_headers, uint32_t(img.file.size()));
+    std::memcpy(xmem::host<void>(img.base), img.file.data(), headers);
+    for (const xbe::Section& s : img.sections) {
+        if (s.virtual_address < img.base || s.virtual_address + s.virtual_size > img.base + img.size_of_image) {
+            err = "section " + s.name + " lies outside the XBE's image";
+            return false;
+        }
+        const uint32_t n = std::min(s.raw_size, s.virtual_size);
+        std::memcpy(xmem::host<void>(s.virtual_address), img.file.data() + s.raw_address, n);
+        std::memset(xmem::host<uint8_t>(s.virtual_address) + n, 0, s.virtual_size - n);
+    }
+    return true;
+}
+
+// Every XDK function a library replaces, by its xdk.csv name.
+std::map<std::string, xkrnl::XdkReplacement> xdk_replacements() {
+    std::map<std::string, xkrnl::XdkReplacement> rows;
+    for (const auto* table : {&xd3d8::replacements(), &xdsound::replacements(), &xapi::input_replacements(),
+                              &xapi::time_replacements(), &xapi::xpp_replacements()})
+        for (const xkrnl::XdkReplacement& r : *table) rows[r.name] = r;
+    return rows;
+}
+
+struct XdkCounts {
+    size_t registered = 0;
+    size_t trapped = 0;
+    size_t native = 0;
+};
+
+// The XDK policy (host_common/patch/xdk_policy.h), applied as overrides of the translation (spec M14-D11): a replaced
+// function runs its library's adapter, a trapped one stops the run naming it, and the rest run their translation.
+bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::string& err) {
+    const std::map<std::string, xkrnl::XdkReplacement> rows = xdk_replacements();
+    size_t used = 0;
+    for (const symbols::XdkSym& x : syms.xdk()) {
+        const symbols::FunctionSym* f = syms.function_containing(x.address);
+        const auto row = rows.find(x.name);
+        const patch::XdkOutcome outcome = patch::decide_xdk(x, f ? f->section : std::string(), row != rows.end());
+        if (outcome == patch::XdkOutcome::Registered) {
+            if (!native::pops_like_original(x.address, row->second.shape, err)) {
+                err = "XDK replacement " + x.name + " at " + symbols::hex8(x.address) + " " + err;
+                return false;
+            }
+            if (!native::override_with_adapter(x.address, row->second.native)) {
+                err = "XDK replacement " + x.name + ": no translated function at " + symbols::hex8(x.address);
+                return false;
+            }
+            ++used;
+            ++counts.registered;
+        } else if (outcome == patch::XdkOutcome::Trapped) {
+            // A function nothing translated reaches has no entry to override; nothing can call it either.
+            native::override_with_trap(x.address, x.name.c_str());
+            ++counts.trapped;
+        } else if (outcome == patch::XdkOutcome::Native) {
+            ++counts.native;
+        }
+    }
+    if (used != rows.size()) {
+        std::string names;
+        for (const auto& [name, r] : rows) {
+            bool found = false;
+            for (const symbols::XdkSym& x : syms.xdk()) found = found || (x.name == name && x.redirect);
+            if (!found) names += " " + name;
+        }
+        err = "registered XDK functions that no redirect=yes xdk.csv row matches:" + names;
+        return false;
+    }
+    return true;
+}
+
+// The game patches (spec M4b-D6, symbols/game_patches.csv), as overrides: each row's bytes are checked in the mapped
+// XBE first, then its replacement's adapter takes the translation's place.
+bool override_game_patches(const symbols::SymbolDb& syms, const std::vector<lockstep::GameReplacement>& replacements,
+                           std::string& err) {
+    for (const lockstep::GameReplacement& r : replacements) {
+        const symbols::GamePatchSym* row = nullptr;
+        for (const symbols::GamePatchSym& p : syms.game_patches())
+            if (p.name == r.name) row = &p;
+        if (!row) {
+            err = std::string("game_patches.csv has no row ") + r.name;
+            return false;
+        }
+        if (std::memcmp(xmem::host<uint8_t>(row->address), row->bytes.data(), row->bytes.size()) != 0) {
+            err = "game patch " + row->name + " at " + symbols::hex8(row->address) + ": the XBE's bytes differ";
+            return false;
+        }
+        if (!native::pops_like_original(row->address, r.shape, err)) {
+            err = "game patch " + row->name + " at " + symbols::hex8(row->address) + " " + err;
+            return false;
+        }
+        if (!native::override_with_adapter(row->address, r.native)) {
+            err = "game patch " + row->name + ": no translated function at " + symbols::hex8(row->address);
+            return false;
+        }
+    }
+    return true;
+}
+
+// The decompiled game functions (spec M14-D11): those --replacements chooses (every one by default, none with `none`)
+// override their translations, each after its original's first bytes are checked in the mapped XBE, as the hybrid
+// host checks them before it patches. `count` receives how many are on.
+bool override_game_functions(const std::string& replacements, size_t& count, std::string& err) {
+    const std::vector<native::GameOverride>& rows = native::game_overrides();
+    std::vector<patch::RowRef> refs;
+    for (const native::GameOverride& r : rows) refs.push_back(patch::RowRef{r.name, r.address, false});
+    std::vector<size_t> chosen;
+    if (replacements.empty()) {
+        chosen = patch::default_rows(refs);
+    } else if (replacements != "none") {
+        std::string text;
+        if (!read_text_file(replacements, text, err)) {
+            err = "replacements: " + err;
+            return false;
+        }
+        const std::optional<std::vector<size_t>> picked = patch::choose_rows(text, refs, err);
+        if (!picked) {
+            err += " (" + replacements + ")";
+            return false;
+        }
+        chosen = *picked;
+    }
+    for (size_t i : chosen) {
+        const native::GameOverride& r = rows[i];
+        const std::string row = std::string("game replacement ") + r.name + " at " + symbols::hex8(r.address);
+        const std::vector<uint8_t> expected = patch::parse_hex(r.bytes);
+        const uint8_t* found = xmem::host<const uint8_t>(r.address);
+        if (expected.size() < 5 || std::memcmp(found, expected.data(), expected.size()) != 0) {
+            err = row + ": expected " + r.bytes + ", found " + patch::hex_bytes(found, expected.size());
+            return false;
+        }
+        if (!native::pops_like_original(r.address, r.shape, err)) {
+            err = row + " " + err;
+            return false;
+        }
+        if (!native::override_with_game_row(r.address, r.entry, r.shape)) {
+            err = row + ": no translated function there";
+            return false;
+        }
+        ++count;
+    }
+    return true;
+}
+
+}  // namespace
+
+int boot(const Options& o) {
+    xplat_request_precise_timers();
+    std::string err;
+    if (!log::init(o.log_file, err)) {
+        std::fprintf(stderr, "jsrf-native: %s\n", err.c_str());
+        return 1;
+    }
+    auto fail = [](const std::string& msg) {
+        log::write(log::Level::Error, "%s", msg.c_str());
+        log::flush();
+        return 1;
+    };
+    if (!o.hybrid_only_options.empty()) {
+        std::string names;
+        for (const std::string& name : o.hybrid_only_options) names += " " + name;
+        log::write(log::Level::Error, "jsrf-native runs the translation and patches no x86 code; not available here:%s",
+                   names.c_str());
+        log::flush();
+        return 2;
+    }
+    std::error_code data_error;
+    if (!std::filesystem::is_directory(o.data, data_error))
+        return fail("--data folder " + o.data.string() + " does not exist or is not a folder");
+
+    // The guest block (spec M14-D1): guest addresses 0 to 0x0A100000, anywhere in this process.
+    static native::GuestMemory memory;   // lives until the process ends, like the guest threads that use it
+    if (!memory.reserve(err)) return fail("guest memory: " + err);
+    log::write(log::Level::Info, "guest block: %u MB, arena at guest %s", unsigned(native::kGuestBlockEnd >> 20),
+               symbols::hex8(native::kArenaBase).c_str());
+
+    // The XBE, its certificate and symbols.
+    static std::vector<uint8_t> xbe_file;   // the kernel's TLS template points into it
+    if (!read_file(o.xbe, xbe_file, err)) return fail(err);
+    static xbe::Image img;
+    if (!xbe::parse(xbe_file, img, err)) return fail("XBE: " + err);
+    const std::string cert = describe_cert(img.cert);
+    log::write(log::Level::Info, "XBE %s: %s, entry %s, kernel thunks %s", o.xbe.string().c_str(), cert.c_str(),
+               symbols::hex8(img.entry_point).c_str(), symbols::hex8(img.kernel_thunk_address).c_str());
+    if (img.cert.title_id != kExpectedTitleId || img.cert.version != kExpectedVersion)
+        return fail("unsupported XBE (" + cert + "); this host targets JSRF NTSC-U, title 0x5345000A version 1");
+    static symbols::SymbolDb syms;
+    if (!syms.load(o.symbols, err)) return fail("symbols: " + err);
+    if (!map_xbe(img, memory, err)) return fail(err);
+
+    // The translation (spec M13-D1): built from the user's XBE, and only the one it was made from may run.
+    const std::string xbe_sha1 = lockstep::sha1_hex(xbe_file);
+#if defined(JSRF_HAVE_RECOMP)
+    game::recomp::generated::register_translation();
+#endif
+    size_t translated = 0;
+    game::recomp::dispatch_entries(&translated);
+    if (translated == 0) return fail("this jsrf-native has no translation of the game (build it with -Xbe, spec M13-D1)");
+    if (xbe_sha1 != game::recomp::translation_xbe_sha1())
+        return fail(std::string("this jsrf-native's translation was made from another XBE (SHA-1 ") +
+                    game::recomp::translation_xbe_sha1() + ", loaded " + xbe_sha1 + ")");
+
+    // The kernel, on the guest block's arena, with a stack block for every guest thread (spec M14-D8).
+    xkrnl::Config kernel_config;
+    kernel_config.deterministic = o.deterministic;
+    kernel_config.paced = !o.unpaced;
+    kernel_config.data_dir = utf8(o.data);
+    kernel_config.userdata_dir = utf8(o.userdata);
+    kernel_config.arena = memory.arena();
+    kernel_config.guest_stack_blocks = true;
+    // A guest thread's one host stack holds the translation's C++ frames and all host code (spec M14-D8).
+    kernel_config.host_thread_stack_bytes = 1u << 20;
+    if (img.tls) {
+        kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
+        kernel_config.tls.zero_fill = img.tls->zero_fill;
+    }
+    static xkrnl::Kernel kernel(std::move(kernel_config), xkrnl::HostHooks{nullptr, &kernel_log, &on_lockstep_failed});
+    kernel.make_current();
+
+    // How translated code meets the host (spec M14-D6, D7, D11).
+    native::Options native_options;
+    native_options.timestamp = &game_ticks;
+    native::install(native_options);
+    native::set_stop_handler(&on_native_stop);
+    native::set_trap_handler(&on_xdk_trap);
+    const native::DataExportStorage data_storage = [](const xkrnl::KernelExport& e) {
+        return xmem::guest(kernel.data_export(e.ordinal));
+    };
+    native::KernelImportCounts kernel_counts;
+    if (!native::install_kernel_imports(img.kernel_thunk_address, xkrnl::implementations(), data_storage, kernel_counts,
+                                        err))
+        return fail(err + " (" + cert + ")");
+
+    // The XPP replacements report errors through the game's own SetLastError (host/boot.cpp says why it must be the
+    // one stdcall row), which runs as its translation here.
+    const symbols::XdkSym* set_last_error = nullptr;
+    for (const symbols::XdkSym& x : syms.xdk())
+        if (x.name == "SetLastError") set_last_error = &x;
+    if (!set_last_error) return fail("symbols: xdk.csv has no SetLastError row for the XPP stubs");
+    {
+        // As the hybrid host checks (host/boot.cpp): the stubs need the game's own function, so a policy that replaced
+        // or trapped it would break every XPP error.
+        const symbols::FunctionSym* f = syms.function_containing(set_last_error->address);
+        if (!patch::runs_original(patch::decide_xdk(*set_last_error, f ? f->section : std::string(), false)))
+            return fail("policy: SetLastError (0x00146429) is not run as the game's code, but the XPP stubs call it");
+    }
+    xapi::set_services(xapi::Services{set_last_error->address});
+
+    // Lockstep (spec M4b-D8, D9, D11), as on the hybrid host.
+    lockstep::LockstepHeader lockstep_header;
+    if (o.deterministic || !o.record.empty()) {
+        lockstep_header.xbe_sha1 = xbe_sha1;
+        lockstep_header.arena_base = native::kArenaBase;
+        lockstep_header.deterministic = o.deterministic;
+        lockstep_header.host = lockstep::HostKind::Native;   // comparable with the hybrid host's logs (spec M14-D10)
+        std::string build_error;
+        lockstep_header.host_sha1 = lockstep::host_build_sha1(build_error);
+        if (lockstep_header.host_sha1.empty()) return fail("lockstep: cannot identify this build: " + build_error);
+        std::string cache_error;
+        lockstep_header.zcache_warm = lockstep::zcache_warm(o.userdata, &cache_error);
+        if (o.deterministic && !lockstep_header.zcache_warm)
+            log::write(log::Level::Warn, "lockstep: cold Z: cache, this run is not comparable");
+    }
+    lockstep::LockstepOptions lockstep_options;
+    lockstep_options.hash_log = o.hash_log;
+    lockstep_options.hash_compare = o.hash_compare;
+    lockstep_options.pokes = o.pokes;
+    lockstep_options.dump_frame = o.dump_frame;
+    lockstep_options.dump_dir = o.dump_dir;
+    if (lockstep_options.any()) {
+        lockstep::LockstepEnv env;
+        env.bytes = [](uint32_t address, uint32_t) { return xmem::host<const uint8_t>(address); };
+        env.writable_dword = [](uint32_t address) { return xmem::host<uint32_t>(address); };
+        env.heap_runs = [] { return kernel.committed_virtual_memory(); };
+        env.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
+        env.stop = [](unsigned code, const std::string& line) { end_process(code, line.c_str()); };
+        g_frame_lockstep = lockstep::FrameLockstep::create(lockstep_options, lockstep_header, env, err).release();
+        if (!g_frame_lockstep) return fail(err);
+    }
+
+    // Direct3D: the shadow globals and the default-state tables are the mapped XBE's (spec M3a-D5, M3b-D7).
+    static rhi::FrameQueue frames(2);
+    frames.keep(o.probe_frames);
+    xd3d8::set_services(xd3d8::Services{&frames, xmem::host<uint8_t>(xd3d8::kD3DGlobalsBase),
+                                        xmem::host<const uint8_t>(xd3d8::kD3DTablesBase),
+                                        g_frame_lockstep ? &on_frame_presented : nullptr});
+
+    // The XDK policy and the game patches, as overrides of the translation.
+    XdkCounts xdk_counts;
+    if (!override_xdk(syms, xdk_counts, err)) return fail(err + " (" + cert + ")");
+    {
+        const std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
+        if (!glue) return fail("lockstep: " + err);
+        lockstep::set_cri_glue_services(*glue);
+        // Deterministic mode replaces the glue that would spin with the run token held; normal mode keeps CRI's lock
+        // hooks per thread (host_common/lockstep/cri_glue.h).
+        if (!override_game_patches(syms,
+                                   o.deterministic ? lockstep::deterministic_game_replacements()
+                                                   : lockstep::normal_game_replacements(),
+                                   err))
+            return fail("lockstep: " + err + " (" + cert + ")");
+    }
+    // The decompiled game functions, which reach the kernel through game::kernel's services (spec M11-D2).
+    native::install_game_kernel_services(&on_game_fatal);
+    size_t game_rows = 0;
+    if (!override_game_functions(o.replacements, game_rows, err)) return fail(err + " (" + cert + ")");
+    log::write(log::Level::Info, "translation: %zu entries; XDK: %zu replaced, %zu trapped, %zu translated; kernel: "
+               "%zu implemented, %zu trapped; game: %zu decompiled functions on", translated, xdk_counts.registered,
+               xdk_counts.trapped, xdk_counts.native, kernel_counts.implemented + kernel_counts.data,
+               kernel_counts.trapped, game_rows);
+    if (o.deterministic) log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
+
+    // The window and the renderer, on this (the main) thread, before any guest code runs.
+    const bool null_renderer = o.renderer == Renderer::Null;
+    const bool gles2 = o.renderer == Renderer::Gles2;
+    uint32_t window_flags = o.hidden_window ? uint32_t(XPLAT_WINDOW_HIDDEN) : 0u;
+    if (gles2) window_flags |= XPLAT_WINDOW_OPENGL_ES;
+    xplat_window* window = null_renderer ? nullptr : xplat_window_create_ex("JSRF", 640, 480, window_flags);
+    if (!window && !null_renderer) return fail(std::string("window: ") + xplat_last_error());
+    rhi::GpuOptions gpu_options;
+    gpu_options.probe_frames = o.probe_frames;
+    gpu_options.probe_dir = o.probe_dir;
+    gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
+    std::unique_ptr<rhi::Backend> backend;
+    if (null_renderer) {
+        backend = rhi::create_null_backend();
+    } else if (gles2) {
+        backend = rhi::create_gles2_backend(window, gpu_options, err);
+    } else {
+#if defined(_WIN32)
+        backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
+#else
+        err = "the SDL GPU renderer needs Windows; use --renderer gles2 or null";
+#endif
+    }
+    if (!backend) return fail("rhi: " + err);
+    log::write(log::Level::Info, "rhi: %s renderer", backend->name());
+
+    RunInput input;
+    if (!set_up_input(o, lockstep_header, input, err)) return fail(err);
+    std::vector<std::unique_ptr<xdsound::AudioOutput>> audio_outputs;
+    if (!set_up_audio(o, audio_outputs, err)) return fail(err);
+
+    // The entry point's translation on the main guest thread (spec M14-D8).
+    kernel.start_services();
+    const uint64_t boot_start_ns = xplat_monotonic_ns();
+    if (!kernel.start_entry_thread(img.entry_point, img.stack_size, err)) return fail("entry thread: " + err);
+    if (o.deterministic) lockstep::start_watchdog(kernel, syms, &end_process);
+
+    FrameStats stats([] { return game_ticks(); });
+    RenderLoopHooks hooks;
+    hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };
+    hooks.poll_exit = [] { return kernel.wait_for_exit_for(0); };
+    hooks.now_ns = [] { return xplat_monotonic_ns(); };
+    hooks.frame_presented = [window, &stats](uint64_t frames_presented, uint64_t now_ns) {
+        if (window && frames_presented % 60 == 0) {
+            const std::string title = "JSRF - frame " + std::to_string(frames_presented);
+            xplat_window_set_title(window, title.c_str());
+        }
+        if (const std::optional<std::string> line = stats.on_frame(frames_presented, now_ns))
+            log::write(log::Level::Info, "%s", line->c_str());
+    };
+    hooks.warn = [](const std::string& line) { log::write(log::Level::Warn, "%s", line.c_str()); };
+    if (o.deterministic) hooks.deadline_now_ns = [] { return kernel.virtual_time_ns().value_or(0); };
+    const uint64_t run_for_ns = uint64_t(o.run_for_seconds) * 1'000'000'000;
+    const uint64_t deadline = !o.run_for_seconds ? 0 : o.deterministic ? run_for_ns : boot_start_ns + run_for_ns;
+    const LoopResult result = run_render_loop(*backend, frames, hooks, deadline);
+    switch (result.end) {
+        case LoopEnd::GuestStopped: end_process(0, (std::string("guest stopped: ") + xkrnl::describe(result.reason)).c_str());
+        case LoopEnd::WindowClosed: end_process(0, "window closed");
+        case LoopEnd::RunForElapsed: end_process(0, "run-for elapsed");
+        case LoopEnd::BackendFailed: end_process(1, ("rhi: " + result.error).c_str());
+    }
+    end_process(1, "render loop ended for an unknown reason");
+}
+
+}  // namespace host::native_host

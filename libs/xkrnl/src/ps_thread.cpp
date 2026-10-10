@@ -8,6 +8,7 @@
 #include <cstdlib>
 
 #include "kernel_state.h"
+#include "stack_blocks.h"
 #include "xkrnl/functions.h"
 #include "xkrnl/kpcr.h"
 #include "xkrnl/status.h"
@@ -70,7 +71,7 @@ int guest_thread_main(void* arg) {
     bind_current_thread(*t);
     record_current_stack(t->owner->stack_ranges, t->unique_id);   // spec M4b-D12
     pass_start_gate(*t);
-    if (t->owner->token && stack_switch_supported()) {
+    if (uses_stack_blocks(*t->owner)) {
         // Spec M4b-D13: the stack block is allocated here, after the start gate, while this thread holds the token.
         // The first half of the exit runs on the block too (due DPCs may call guest code); the block is released in
         // the second half, after the thread has left it.
@@ -187,7 +188,7 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(xmem::GuestPtr<HANDLE> ThreadHandle, ULO
                 CreateSuspended ? ", suspended" : "");
     k.exit.guest_thread_starting();
     t->stack_bytes = std::max(KernelStackSize, detail::kMinStack);
-    xplat_thread* host_thread = xplat_thread_create(&detail::guest_thread_main, t, t->stack_bytes, "xbox thread");
+    xplat_thread* host_thread = xplat_thread_create(&detail::guest_thread_main, t, detail::host_stack_bytes(*t), "xbox thread");
     if (!host_thread) {
         detail::log(LogLevel::Error, "thread %u could not be started (host thread creation failed)", id);
         k.exit.guest_thread_start_failed();

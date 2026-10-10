@@ -45,11 +45,33 @@ const char* translation_xbe_sha1() {
     return g_xbe_sha1;
 }
 
-Function find_function(uint32_t address) {
+namespace {
+
+const DispatchEntry* find_entry(uint32_t address) {
     const DispatchEntry* end = g_dispatch + g_dispatch_count;
     const DispatchEntry* it =
         std::lower_bound(g_dispatch, end, address, [](const DispatchEntry& e, uint32_t a) { return e.address < a; });
-    return it != end && it->address == address ? it->function : nullptr;
+    return it != end && it->address == address ? it : nullptr;
+}
+
+}  // namespace
+
+Function find_function(uint32_t address) {
+    const DispatchEntry* e = find_entry(address);
+    if (!e) return nullptr;
+    return e->slot ? *e->slot : e->function;
+}
+
+bool set_override(uint32_t address, Function override) {
+    const DispatchEntry* e = find_entry(address);
+    if (!e || !e->slot) return false;
+    *e->slot = override ? override : e->function;
+    return true;
+}
+
+uint32_t original_ret_bytes(uint32_t address) {
+    const DispatchEntry* e = find_entry(address);
+    return e ? e->ret_bytes : kRetUnknown;
 }
 
 void call_guest(Cpu& c, uint32_t target, uint32_t ret) {

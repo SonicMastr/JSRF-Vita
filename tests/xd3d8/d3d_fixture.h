@@ -136,7 +136,8 @@ template <typename E, typename T>
 test_support::GuestCopy<const E> g_as(const T& object) {
     static_assert(!std::is_pointer_v<T>, "pass the array or object itself, not a pointer to it");
     static_assert(sizeof(T) % sizeof(E) == 0, "the object is a whole number of E");
-    return test_support::GuestCopy<const E>(reinterpret_cast<const E*>(&object), sizeof(T) / sizeof(E));
+    constexpr size_t kBytes = sizeof(T);   // named first: GCC reads sizeof(array) / sizeof(E) as a miscount
+    return test_support::GuestCopy<const E>(reinterpret_cast<const E*>(&object), kBytes / sizeof(E));
 }
 
 // The present parameters JSRF builds in FUN_00156AB0 (notes §B), the boot configuration.

@@ -159,6 +159,9 @@ FIXTURES = [
      "asm": ["mov eax, dword ptr [esp + 4]", "movups xmm0, xmmword ptr [eax]", "movups xmm1, xmmword ptr [eax + 0x10]",
              "cmpltps xmm0, xmm1", "movups xmmword ptr [eax + 0x20], xmm0", "cvttss2si eax, dword ptr [eax + 0x30]",
              "ret"]},
+    {"name": "store_mxcsr", "address": 0x00012B80,   # cdecl void(uint32_t* out): *out = MXCSR (STMXCSR)
+     "code": "8B442404 0FAE18 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "stmxcsr dword ptr [eax]", "ret"]},
     {"name": "interlocked_increment", "address": 0x00012000,   # cdecl int(int* p): ++*p atomically (LOCK XADD)
      "code": "8B4C2404 B801000000 F00FC101 40 C3",
      "asm": ["mov ecx, dword ptr [esp + 4]", "mov eax, 1", "lock xadd dword ptr [ecx], eax", "inc eax", "ret"]},

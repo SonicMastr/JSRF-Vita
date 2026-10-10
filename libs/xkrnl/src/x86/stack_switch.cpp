@@ -11,6 +11,7 @@
 #include <optional>
 
 #include "kernel_state.h"
+#include "stack_blocks.h"
 #include "stack_switch.h"
 
 namespace xkrnl::detail {
@@ -51,10 +52,14 @@ bool make_tls_slot() {
 //   3. Build a frame on the host stack: kArgDwords argument dwords copied from the guest stack, then the save-area
 //      pointer, the old host_sp and guest_sp, and the state pointer. host_sp/guest_sp move below the frames in use,
 //      so nested entries and call_guest calls stack up below them.
-//   4. Restore EAX, ECX, EDX (register arguments) and CALL the target with ESP at the copied arguments.
-//   5. ESP - (frame base) is what the callee popped. Put host_sp/guest_sp back, move the guest's return address up by
-//      that much (where a direct RET n would have left ESP), restore EDI, EBP, ESI and RET on the guest stack.
-//      EAX and EDX (the result, EDX:EAX for 64-bit results) and the FPU stack are left as the callee set them.
+//   4. Keep the guest's MXCSR, restore EAX, ECX, EDX (register arguments) and CALL the target with ESP at the copied
+//      arguments.
+//   5. ESP - (frame base) is what the callee popped. Put the guest's MXCSR back: the host function's own SSE math
+//      raises sticky flags (PE, DE) that the game would read later (0x0015F0F0 stores MXCSR in a hashed global), and
+//      the native host's host functions never touch the guest's MXCSR (spec M14-D10). Put host_sp/guest_sp back, move
+//      the guest's return address up by what the callee popped (where a direct RET n would have left ESP), restore
+//      EDI, EBP, ESI and RET on the guest stack. EAX and EDX (the result, EDX:EAX for 64-bit results) and the FPU
+//      stack are left as the callee set them.
 //
 // Frame layout from its base (= the callee's ESP on entry minus the return address):
 //   +0      kArgDwords copied argument dwords
@@ -62,9 +67,10 @@ bool make_tls_slot() {
 //   +132    old host_sp
 //   +136    old guest_sp
 //   +140    StackSwitchState*
-// 144 bytes, a multiple of 16, so the callee's stack keeps the 16-byte alignment host_sp has.
+//   +144    the guest's MXCSR
+// 160 bytes, a multiple of 16, so the callee's stack keeps the 16-byte alignment host_sp has.
 constexpr uint32_t kArgDwords = 32;   // more than any kernel or XDK function the game calls takes
-static_assert(kArgDwords * 4 + 16 == 144, "the assembly below hard-codes the frame layout");
+static_assert(kArgDwords * 4 + 32 == 160, "the assembly below hard-codes the frame layout");
 
 }  // namespace
 }  // namespace xkrnl::detail
@@ -90,13 +96,14 @@ extern "C" __declspec(naked) void xkrnl_guest_entry_common() {
         jb direct
     on_guest_stack:
         mov edi, [eax]                   ; host_sp
-        sub edi, 144                     ; the frame's base
+        sub edi, 160                     ; the frame's base
         mov [edi+128], esi
         mov ecx, [eax]
         mov [edi+132], ecx
         mov ecx, [eax+4]
         mov [edi+136], ecx
         mov [edi+140], eax
+        stmxcsr dword ptr [edi+144]      ; the guest's MXCSR
         mov [eax], edi                   ; nested entries go below this frame
         mov [eax+4], esi                 ; nested call_guest calls go below the save area
         lea esi, [esi+32]                ; the first argument dword
@@ -111,6 +118,7 @@ extern "C" __declspec(naked) void xkrnl_guest_entry_common() {
         mov eax, [esi+8]
         call dword ptr [esi+24]
         ; back: ESI and EDI survived (callee-saved), EAX/EDX hold the result
+        ldmxcsr dword ptr [edi+144]      ; the guest's MXCSR, without the host function's flags
         mov ecx, esp
         sub ecx, edi                     ; bytes the callee popped
         push eax
@@ -146,7 +154,11 @@ extern "C" __declspec(naked) void xkrnl_guest_entry_common() {
 // ESP in host_sp first, so a guest->host entry made by fn continues below this function's frame. EBP is callee-saved
 // in every convention the guest uses, so it carries the host frame across the call, and ESP is reset from it
 // afterwards: that makes the routine right for stdcall and cdecl callees alike.
+// The CALL leaves this build's own return address on the guest stack, below the arguments, where the game may read it
+// later as stale stack; the routine writes xkrnl::kGuestCallReturnAddress over it when fn returns, the value the
+// native host pushes there, so runs on the two hosts leave the same bytes (spec M14-D10).
 // Naked: the parameters are read through EBP, so they have no names (an unused name would warn).
+static_assert(xkrnl::kGuestCallReturnAddress == 0xFFFEFFF0u, "xkrnl_call_on_guest_stack writes this value");
 extern "C" __declspec(naked) uint32_t __cdecl xkrnl_call_on_guest_stack(xkrnl::detail::StackSwitchState* /*s*/,
                                                                          const void* /*fn*/, const uint32_t* /*args*/,
                                                                          uint32_t /*count*/) {
@@ -175,6 +187,11 @@ extern "C" __declspec(naked) uint32_t __cdecl xkrnl_call_on_guest_stack(xkrnl::d
         jmp push_args
     call_fn:
         call dword ptr [ebp+12]
+        mov ecx, [ebp+20]                ; count; EBX (the state) survived the callee
+        shl ecx, 2
+        mov esi, [ebx+4]                 ; guest_sp, as nested entries put it back
+        sub esi, ecx
+        mov dword ptr [esi-4], 0FFFEFFF0h   ; the return address's slot: xkrnl::kGuestCallReturnAddress
         lea esp, [ebp-20]                ; back on the host stack, whatever the callee popped
         pop dword ptr [ebx+4]            ; guest_sp back
         pop dword ptr [ebx]              ; host_sp back
@@ -214,7 +231,8 @@ extern "C" __declspec(naked) uint32_t __cdecl xkrnl_call_on_current_stack(const 
 // call_guest_regs's two paths. `regs` is an xkrnl::GuestRegs: +0 eax, +4 ecx, +8 edx, +12 float_return, +16 st0.
 // ECX and EDX are loaded last, just before the call, because the argument loop uses ECX. After the call EAX, EDX
 // and (when float_return) ST0 are stored back through `regs`, reloaded from the frame because ESI and EDI may
-// already hold other things.
+// already hold other things. The guest-stack path then writes xkrnl::kGuestCallReturnAddress over the return address
+// its CALL left, as xkrnl_call_on_guest_stack does (spec M14-D10).
 static_assert(offsetof(xkrnl::GuestRegs, eax) == 0 && offsetof(xkrnl::GuestRegs, ecx) == 4 &&
                   offsetof(xkrnl::GuestRegs, edx) == 8 && offsetof(xkrnl::GuestRegs, float_return) == 12 &&
                   offsetof(xkrnl::GuestRegs, st0) == 16,
@@ -260,6 +278,11 @@ extern "C" __declspec(naked) void __cdecl xkrnl_call_regs_on_guest_stack(xkrnl::
         je no_float
         fstp qword ptr [esi+16]
     no_float:
+        mov ecx, [ebp+20]                ; count
+        shl ecx, 2
+        mov esi, [ebx+4]                 ; guest_sp, as nested entries put it back
+        sub esi, ecx
+        mov dword ptr [esi-4], 0FFFEFFF0h   ; the return address's slot, as in xkrnl_call_on_guest_stack
         lea esp, [ebp-20]                ; back on the host stack, whatever the callee popped
         pop dword ptr [ebx+4]            ; guest_sp back
         pop dword ptr [ebx]              ; host_sp back
@@ -421,26 +444,8 @@ bool write_guest_entry_stub(uint8_t* code, const void* target) {
 }
 
 void run_on_thread_stacks(ThreadContext& t, uint32_t guest_stack_bytes, void (*body)(ThreadContext&)) {
-    KernelState& k = *t.owner;
     ThreadStacks& s = t.stacks;
-    const size_t granule = 0x10000;
-    const size_t guest = (size_t(guest_stack_bytes) + granule - 1) / granule * granule;
-    // [guard][host stack][guard][guest stack]: the second guard makes a guest stack overflow fault instead of
-    // overwriting the host stack's top frames.
-    const size_t total = kStackGuardBytes + kHostStackBytes + kStackGuardBytes + guest;
-    const int rw = XPLAT_VM_READ | XPLAT_VM_WRITE;
-    const std::optional<uintptr_t> base = k.arena.reserve(total, granule, ArenaKind::Stack, rw);
-    const uintptr_t guest_low = base ? *base + total - guest : 0;
-    if (!base || !k.arena.commit(*base + kStackGuardBytes, kHostStackBytes, rw, ArenaKind::Stack) ||
-        !k.arena.commit(guest_low, guest, rw, ArenaKind::Stack)) {
-        std::fprintf(stderr, "xkrnl: cannot allocate a %zu-byte stack block for thread %u\n", total, t.unique_id);
-        std::abort();
-    }
-    s.block = *base;
-    s.block_size = total;
-    s.sw.host_low = uint32_t(*base + kStackGuardBytes);
-    s.sw.host_high = uint32_t(s.sw.host_low + kHostStackBytes);
-    s.sw.guest_sp = uint32_t(*base + total - kGuestStackTopGap);
+    allocate_thread_stack_block(t, guest_stack_bytes);   // the same block on every host (stack_blocks.h)
     // The block's first SEH record sits at the top of the host stack: Next = -1 and the OS's final handler, so the
     // chain inside the block ends the way SEHOP requires.
     auto* terminal = reinterpret_cast<EXCEPTION_REGISTRATION_RECORD*>(uintptr_t(s.sw.host_high - 16));
@@ -465,12 +470,6 @@ void run_on_thread_stacks(ThreadContext& t, uint32_t guest_stack_bytes, void (*b
     xkrnl_call_on_stack(t.stacks.os_sp, reinterpret_cast<void(__cdecl*)(void*)>(exit), &t);
     std::fprintf(stderr, "xkrnl: a thread's exit routine returned\n");
     std::abort();
-}
-
-void release_thread_stacks(ThreadContext& t) {
-    if (!t.stacks.block) return;
-    t.owner->arena.release(t.stacks.block, ArenaKind::Stack);
-    t.stacks.block = 0;
 }
 
 bool on_thread_stacks() {

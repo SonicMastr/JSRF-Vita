@@ -7,6 +7,7 @@ const char* callconv_name(xkrnl::CallConv conv) {
         case xkrnl::CallConv::Stdcall: return "stdcall";
         case xkrnl::CallConv::Fastcall: return "fastcall";
         case xkrnl::CallConv::Cdecl: return "cdecl";
+        case xkrnl::CallConv::Thiscall: return "thiscall";
         case xkrnl::CallConv::None: return "none";
     }
     return "none";

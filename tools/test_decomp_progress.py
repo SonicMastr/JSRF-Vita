@@ -37,6 +37,19 @@ class ProgressTest(unittest.TestCase):
     def test_rows_count_once_and_planted_rows_not_at_all(self):
         self.assertEqual(decomp_progress.replaced_addresses(TABLE), [0x00011000, 0x001BA8A0, 0x001BA8F0])
 
+    def test_override_list_rows_count(self):
+        # The rows live in the override lists both hosts expand (game/overrides/<area>.inc, spec M14-D11); the lists'
+        # header comment names the macro's parameters and is not a row.
+        text = ('// JSRF_ROW(convention, address, function, ...)\n'
+                'JSRF_ROW(THISCALL, 0x0003E6F0, graffiti::queue_query, "8B911C080000", footprints::query_queued, nullptr)\n'
+                'JSRF_ROW(CDECL, 0x0014C2A0, rng_seed,\n         "8B442404A38CE52200C3", nullptr, nullptr)\n')
+        self.assertEqual(decomp_progress.replaced_addresses(text), [0x0003E6F0, 0x0014C2A0])
+
+    def test_the_default_table_is_the_override_lists(self):
+        self.assertTrue(str(decomp_progress.DEFAULT_TABLE).replace("\\", "/").endswith("game/overrides"))
+        self.assertGreater(len(decomp_progress.replaced_addresses(decomp_progress.table_text(decomp_progress.DEFAULT_TABLE))),
+                           300)
+
     def test_thiscall_rows_count(self):
         self.assertEqual(decomp_progress.replaced_addresses('JSRF_REPLACE_THISCALL(0x00039CF0, progress::f, "8B")'),
                          [0x00039CF0])

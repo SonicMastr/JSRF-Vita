@@ -32,7 +32,7 @@ constexpr uint64_t kCompareFrames = 4000;
 constexpr uint64_t kPokeFrame = 3000;
 constexpr uint32_t kPokeAddress = 0x0022E58C;
 constexpr uint32_t kPokeValue = 0x12345678;
-// game_globals starts here; the dump file game_globals.bin begins at this address (host/lockstep/regions.h).
+// game_globals starts here; the dump file game_globals.bin begins at this address (host_common/lockstep/regions.h).
 constexpr uint32_t kGameGlobalsBegin = 0x001EB760;
 
 host::lockstep::HashLog read_hash_log(const fs::path& file) {
@@ -128,7 +128,7 @@ TEST_CASE("lockstep: deterministic runs agree to frame 4000, a recording replays
     const DeterministicRun f = deterministic_run(xbe, "jsrf_lockstep_record", script + L" --record " + quote_path(recording));
     ok = check_run(f, "lockstep: deterministic mode, unpaced", true) && ok;
     const std::string recorded = read_all(recording);
-    CHECK(recorded.rfind("# jsrf-lockstep 2\n", 0) == 0);   // amendment A9 (header version 2 since Task 7b)
+    CHECK(recorded.rfind("# jsrf-lockstep 3\n", 0) == 0);   // amendment A9; version 3 names the host (M14-D10)
     const DeterministicRun d = deterministic_run(xbe, "jsrf_lockstep_replay", L"--input-script " + quote_path(recording));
     ok = check_run(d, "lockstep: deterministic mode, unpaced", true) && ok;
     const host::lockstep::HashLog log_d = read_hash_log(d.hashes);

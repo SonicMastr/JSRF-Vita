@@ -11,6 +11,7 @@
 #include "loader/va_span.h"
 #include "patch/exec_arena.h"
 #include "patch/redirect.h"
+#include "patch/row_choice.h"   // hex_bytes, parse_hex; the --replacements rules
 
 namespace host::patch {
 
@@ -33,10 +34,5 @@ bool apply_game_replacements(const std::vector<const game::Replacement*>& chosen
                              const std::vector<const game::Replacement*>& ab, loader::VaSpan mem,
                              const std::function<uint32_t(uint32_t)>& route, ExecArena& stubs, std::string& err,
                              std::vector<PatchRecord>* log = nullptr);
-
-// "558BEC..." for `n` bytes, upper case.
-std::string hex_bytes(const uint8_t* p, size_t n);
-// The bytes a row's hex text names; empty when the text is not an even number of hex digits.
-std::vector<uint8_t> parse_hex(const char* text);
 
 }  // namespace host::patch

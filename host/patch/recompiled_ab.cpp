@@ -146,7 +146,10 @@ std::string register_difference(const Cpu& a, const Cpu& b, const ReturnAddresse
         return "the direction flag original " + hex(a.direction) + ", translation " + hex(b.direction);
     if (a.x87_control != b.x87_control)
         return "the x87 control word original " + hex(a.x87_control) + ", translation " + hex(b.x87_control);
-    if (a.mxcsr != b.mxcsr) return "MXCSR original " + hex(a.mxcsr) + ", translation " + hex(b.mxcsr);
+    // MXCSR but its PE, which the original's SSE work sets and the translation's STMXCSR reports set (ops.h).
+    const uint32_t mxcsr_a = a.mxcsr | game::recomp::kMxcsrPrecision;
+    const uint32_t mxcsr_b = b.mxcsr | game::recomp::kMxcsrPrecision;
+    if (mxcsr_a != mxcsr_b) return "MXCSR original " + hex(a.mxcsr) + ", translation " + hex(b.mxcsr);
     if (a.returns_float != b.returns_float)
         return std::string("a float result in ST0: original ") + (a.returns_float ? "yes" : "no") + ", translation " +
                (b.returns_float ? "yes" : "no");

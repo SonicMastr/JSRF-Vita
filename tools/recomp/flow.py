@@ -42,10 +42,11 @@ X87_ARGUMENT_CALLS = {FTOL}
 
 
 class Switch:
-    """`jmp [table + index*4]`: the table's address and its entries that are labels of this function."""
+    """`jmp [table + index*4]`: the table's address, its entries that are labels of this function, those that are other
+    functions' entries, and the address after its last entry."""
 
-    def __init__(self, table, targets, outside):
-        self.table, self.targets, self.outside = table, targets, outside
+    def __init__(self, table, targets, outside, end):
+        self.table, self.targets, self.outside, self.end = table, targets, outside, end
 
 
 class Flow:
@@ -175,7 +176,7 @@ def _switch(insn, decoder, program, entry, entries):
             site += 4
     if not targets and not outside:
         return None
-    return Switch(table, sorted(set(targets)), sorted(set(outside)))
+    return Switch(table, sorted(set(targets)), sorted(set(outside)), site)
 
 
 def successors(flow, a):

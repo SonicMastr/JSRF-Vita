@@ -85,6 +85,40 @@ TEST_CASE("recomp: a call to another translated function, with the arguments it 
     CHECK(call.memory.dword(kStackTop - 4 * 2 - 4 - 12) == 0x0001130Du);
 }
 
+namespace {
+// Stands in for add_args (cdecl int(int a, int b)) as an override: a * b, popping only the return address.
+void multiply_args(rc::Cpu& c) {
+    c.eax = rc::load32(c.esp + 4) * rc::load32(c.esp + 8);
+    c.esp += 4;
+}
+}  // namespace
+
+TEST_CASE("recomp: an override takes a translation's place for direct and indirect calls (spec M14-D11)") {
+    gen::register_translation();
+    REQUIRE(rc::set_override(0x00011000, &multiply_args));
+    CHECK(rc::find_function(0x00011000) == &multiply_args);
+    {
+        Call call({20, 1});
+        gen::f_00011300(call.c);   // double_sum calls add_args directly: through its slot, so the override runs
+        CHECK(call.c.eax == 40u);  // (20 * 1) * 2
+    }
+    REQUIRE(rc::set_override(0x00011000, nullptr));   // the translation again
+    CHECK(rc::find_function(0x00011000) == &gen::f_00011000);
+    {
+        Call call({20, 1});
+        gen::f_00011300(call.c);
+        CHECK(call.c.eax == 42u);
+    }
+    CHECK_FALSE(rc::set_override(0x00011001, &multiply_args));   // no entry there
+}
+
+TEST_CASE("recomp: the dispatch table says what each function's RET pops, which an override must pop too") {
+    gen::register_translation();
+    CHECK(rc::original_ret_bytes(0x00011000) == 0u);              // add_args: RET
+    CHECK(rc::original_ret_bytes(0x00011200) == 8u);              // sum_dwords: RET 8
+    CHECK(rc::original_ret_bytes(0x00011001) == rc::kRetUnknown); // no entry there
+}
+
 TEST_CASE("recomp: an x87 result crosses the call in ST0, and the caller stores it") {
     Call call({kData, kData + 0x40});
     call.memory.at<float>(kData) = 1.5f;
@@ -435,6 +469,20 @@ TEST_CASE("recomp: CMPLTPS gives all-ones masks, false for a NaN; CVTTSS2SI trun
     const uint32_t expected[4] = {0xFFFFFFFFu, 0, 0, 0};
     for (int i = 0; i < 4; ++i) CHECK(call.memory.at<uint32_t>(kData + 0x20 + 4 * i) == expected[i]);
     CHECK(call.c.eax == uint32_t(-7));
+}
+
+TEST_CASE("recomp: STMXCSR reports the precision flag set, as the original's first inexact SSE result leaves it") {
+    // The translation does not collect its own SSE flags; PE is the one every run sets, and nothing clears it (the game
+    // runs no LDMXCSR), so it is reported set, as FNSTSW reports the x87's PE (game/recomp/ops.h).
+    // 0x1F80 is the reset value (every exception masked, no flag set); 0x1F82 has DE, which is kept.
+    const std::pair<uint32_t, uint32_t> cases[] = {{0x1F80u, 0x1FA0u}, {0x1F82u, 0x1FA2u}};
+    for (const auto& [mxcsr, stored] : cases) {
+        Call call({kData});
+        call.c.mxcsr = mxcsr;
+        gen::f_00012B80(call.c);
+        CHECK(call.memory.at<uint32_t>(kData) == stored);
+        CHECK(call.c.mxcsr == mxcsr);   // the register itself is unchanged
+    }
 }
 
 TEST_CASE("recomp: the dispatch table finds every entry point for indirect calls") {

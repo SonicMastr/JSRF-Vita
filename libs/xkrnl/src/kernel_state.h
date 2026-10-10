@@ -2,6 +2,7 @@
 // Everything one kernel instance owns (spec M2 §3.1, §4). Guest-callable functions reach it through state().
 #include <xplat/xplat.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -109,6 +110,11 @@ struct KernelState {
 
 KernelState& state();           // the current kernel; aborts the process if there is none
 KernelState* state_or_null();
+// The host stack a guest thread's host thread gets: its guest stack's size, at least Config::host_thread_stack_bytes
+// (spec M14-D8).
+inline uint32_t host_stack_bytes(const ThreadContext& t) {
+    return std::max(t.stack_bytes, state().config.host_thread_stack_bytes);
+}
 // printf-style; one line to the host's log hook.
 void log(LogLevel level, const char* format, ...);
 

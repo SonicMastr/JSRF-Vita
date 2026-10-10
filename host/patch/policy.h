@@ -9,31 +9,18 @@
 #include <vector>
 
 #include "patch/registry.h"
+#include "patch/xdk_policy.h"
 #include "symbols/symbol_db.h"
 
 namespace host::patch {
-
-enum class XdkOutcome : uint8_t {
-    Untouched,    // redirect=no: only reached from inside the XDK
-    Registered,   // a host replacement exists: JMP to it
-    Native,       // XAPILIB outside the XPP section: the original code runs (spec M2-D1)
-    Trapped,      // XPP, D3D8, DSOUND, XGRAPHC (or any other library): JMP to a trap stub until replaced
-};
 
 struct XdkDecision {
     const symbols::XdkSym* sym = nullptr;
     XdkOutcome outcome = XdkOutcome::Untouched;
 };
 
-// The functions.csv section of XAPI's USB, input and memory-unit stack (0x001BC7C0-0x001C3F57; section table in
-// docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md §4). It drives hardware the host does not
-// have, so its entry points are stubbed instead of run natively (spec M2 §5).
-constexpr const char* kXppSection = "XPP";
-
+// decide_xdk (patch/xdk_policy.h) with the registry saying whether the function is registered.
 XdkOutcome decide_xdk(const symbols::XdkSym& x, const std::string& section, const Registry& registry);
-// Whether the original code runs for this outcome: Untouched and Native leave the function's bytes alone; Registered
-// and Trapped put a JMP over them.
-bool runs_original(XdkOutcome outcome);
 // One decision per xdk.csv row, in file order. A row's section is the one of the functions.csv function containing
 // its address ("" if none).
 std::vector<XdkDecision> plan_xdk(const symbols::SymbolDb& syms, const Registry& registry);

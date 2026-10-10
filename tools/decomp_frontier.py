@@ -6,7 +6,7 @@ usage: decomp_frontier.py [--symbols <dir>] [--table <file or dir>] [--window <l
 
 A game function (origin `game` in symbols/functions.csv or symbols/discovered_functions.csv) that is not yet replaced
 is closable when every function it reaches through symbols/calls.csv is portable already:
-- a replaced function (a row of game::replacements(), game/hybrid/src/replacements.cpp and game/hybrid/src/rows/);
+- a replaced function (a row of the override lists, game/overrides/<area>.inc, spec M14-D11);
 - a CRT helper with a portable form (spec M11-D6, MAPPED_CRT below);
 - the function itself (a self-call);
 - a thunk (a function of at most 5 bytes whose only reference is a tail jump) to a function that is portable.
@@ -40,7 +40,7 @@ import decomp_progress  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_SYMBOLS = REPO / "symbols"
-DEFAULT_TABLE = REPO / "game" / "hybrid" / "src"
+DEFAULT_TABLE = REPO / "game" / "overrides"
 
 # The CRT helpers decompiled game code maps to portable forms (spec M11-D6; AGENTS "Decompiling game code"), by the
 # addresses of their original entries (CRT survey, docs/superpowers/notes/2026-10-06-m11-crt-survey.md). The malloc

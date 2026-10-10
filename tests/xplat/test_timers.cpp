@@ -7,6 +7,8 @@
 
 #include <cstdint>
 
+#include "headless.h"
+
 namespace {
 
 // The average, in microseconds, of `count` timed waits of `wait_ms` on a condition nobody signals.
@@ -30,6 +32,7 @@ uint64_t average_wait_us(int count, uint64_t wait_ms) {
 
 TEST_CASE("with a hidden window and precise timers requested, a 2 ms timed wait takes about 2 ms, not a 15.6 ms tick") {
     xplat_window* window = xplat_window_create("jsrf timer test", 32, 32, 1);
+    if (skip_without_video(window)) return;
     REQUIRE_MESSAGE(window, xplat_last_error());
     xplat_request_precise_timers();
     // On the 15.6 ms tick the average is 15 ms or more; at 1 ms resolution it is 2 to 3 ms. 8 ms leaves room for a

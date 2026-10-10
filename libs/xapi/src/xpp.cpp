@@ -52,8 +52,8 @@ uint32_t XBOXAPI XUnmountMU(uint32_t, uint32_t) {
 
 const std::vector<XdkReplacement>& xpp_replacements() {
     static const std::vector<XdkReplacement> list = {
-        {"XMountMUA", reinterpret_cast<const void*>(&XMountMUA), xkrnl::CallConv::Stdcall},
-        {"XUnmountMU", reinterpret_cast<const void*>(&XUnmountMU), xkrnl::CallConv::Stdcall},
+        xkrnl::xdk_row<&XMountMUA, xkrnl::CallConv::Stdcall>("XMountMUA"),
+        xkrnl::xdk_row<&XUnmountMU, xkrnl::CallConv::Stdcall>("XUnmountMU"),
     };
     return list;
 }

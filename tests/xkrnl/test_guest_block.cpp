@@ -31,10 +31,14 @@ TEST_CASE("the guest block puts its scratch at guest 0x01000000 and the arena at
         CHECK_FALSE(arena.committed);
 
 #if UINTPTR_MAX > 0xFFFFFFFFu
-        // Above 4 GB, a host pointer outside the block is no guest address, so it cannot slip into guest memory.
+        // Above 4 GB, a host pointer below the block, the whole 32-bit range included, is no guest address, so it
+        // cannot slip into guest memory. Not every host pointer: ASLR can put a thread's stack within 4 GB above the
+        // base, and once put this test's there.
         CHECK(xmem::base() >= uintptr_t(0x100000000));
-        int on_the_stack = 0;
-        CHECK_FALSE(xmem::guest_fits(&on_the_stack));
+        CHECK_FALSE(xmem::guest_fits(reinterpret_cast<const void*>(uintptr_t(0x00010000))));
+        CHECK_FALSE(xmem::guest_fits(reinterpret_cast<const void*>(xmem::base() - 1)));
+        CHECK_FALSE(xmem::guest_fits(reinterpret_cast<const void*>(xmem::base() + uintptr_t(0x100000000))));
+        CHECK(xmem::guest_fits(reinterpret_cast<const void*>(xmem::base() + uintptr_t(0xFFFFFFFF))));
 #endif
     }
     CHECK(xmem::base() == before);

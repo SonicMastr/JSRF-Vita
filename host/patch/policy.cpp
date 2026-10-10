@@ -3,14 +3,7 @@
 namespace host::patch {
 
 XdkOutcome decide_xdk(const symbols::XdkSym& x, const std::string& section, const Registry& registry) {
-    if (!x.redirect) return XdkOutcome::Untouched;
-    if (registry.xdk(x.name)) return XdkOutcome::Registered;
-    if (x.library == "XAPILIB" && section != kXppSection) return XdkOutcome::Native;
-    return XdkOutcome::Trapped;
-}
-
-bool runs_original(XdkOutcome outcome) {
-    return outcome == XdkOutcome::Untouched || outcome == XdkOutcome::Native;
+    return decide_xdk(x, section, registry.xdk(x.name) != nullptr);
 }
 
 std::vector<XdkDecision> plan_xdk(const symbols::SymbolDb& syms, const Registry& registry) {

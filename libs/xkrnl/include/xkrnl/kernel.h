@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "xkrnl/adapter.h"
 #include "xkrnl/callconv.h"
 #include "xkrnl/exports.h"
 
@@ -123,6 +124,15 @@ struct Config {
     // which the host runs on the guest stack; anything else (a host function, a patched stub) runs where it is called.
     uint32_t guest_code_begin = 0;
     uint32_t guest_code_end = 0;
+    // A native host (spec M14-D8): every guest thread gets the hybrid host's stack block in every mode, not only in
+    // deterministic mode, because translated code keeps its x86 stack in guest memory. guest_stack_start() is its
+    // first ESP.
+    bool guest_stack_blocks = false;
+    // The least host stack a guest thread's host thread gets, whatever guest stack it asks for (0: the guest stack's
+    // size, at least 256 KB). A native host sets 1 MB (spec M14-D8): its guest thread's one host stack holds the
+    // translation's frames and all host code, where the hybrid host's host code has its own 512 KB stack. The guest
+    // stack (the arena block) keeps the size the guest asked for, so the layout does not change.
+    uint32_t host_thread_stack_bytes = 0;
 };
 
 // Why the guest stopped (spec M2 §3.1).
@@ -133,12 +143,14 @@ const char* describe(ExitReason reason);
 // test passes a host routine's id (host_routine).
 using EntryPoint = xmem::GuestAddr;
 
-// One kernel function xkrnl implements: the host points the XBE's thunk slot for `ordinal` at `function`
-// (spec M2 §3.3). `conv` comes from the function's own type (see implementation_entry.h).
+// One kernel function xkrnl implements: the hybrid host points the XBE's thunk slot for `ordinal` at `function`
+// (spec M2 §3.3); a native host calls `native`, the function's adapter, from translated code (spec M14-D7). `conv`
+// comes from the function's own type (see implementation_entry.h).
 struct Implementation {
     uint16_t ordinal;
     const void* function;
     CallConv conv;
+    NativeEntry native = nullptr;
 };
 
 // Every implemented kernel function. The order is not significant: rows are grouped by function family, in
@@ -253,6 +265,11 @@ void release_host_context(uint32_t id);
 // whereas guest data addresses always go through xmem.
 using GuestCaller = uint32_t (*)(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 void set_guest_caller(GuestCaller caller);   // nullptr restores the build's default
+// The return address a host->guest call leaves on the guest stack, on every host (spec M14-D10): the native host
+// pushes it and never executes it (translated code returns by C++ return); the hybrid host's CALL pushes its own
+// address and writes this over it when the call returns, so the stack bytes the game may read later are the same. No
+// code address is: the XBE's code is below 0x00300000 and the Xbox kernel's addresses start at 0x80000000.
+constexpr uint32_t kGuestCallReturnAddress = 0xFFFEFFF0;
 // Calls the routine at `fn` (a host routine's id, or guest code) with `count` dword arguments; returns its EAX.
 uint32_t call_routine(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 
@@ -260,6 +277,14 @@ uint32_t call_routine(xmem::GuestAddr fn, const uint32_t* args, uint32_t count);
 // host code on a separate host stack, both in the guest arena.
 // True when this build can switch stacks (32-bit Windows).
 bool stack_switch_supported();
+// A native host (spec M14-D8): the first ESP of the calling thread's guest stack, at the top of its stack block. A
+// host thread the kernel adopted (the timer/DPC thread, which runs guest DPCs in normal mode) gets its block on the
+// first call. 0 when the kernel gives no stack blocks (Config::guest_stack_blocks off, no run token) or the calling
+// thread is not the kernel's.
+uint32_t guest_stack_start();
+// The guest address of the calling thread's fake KPCR, which translated code reads fs: from (Cpu::fs_base, and
+// Cpu::tib_base: its first 0x1C bytes are the NT_TIB); 0 when the calling thread is not the kernel's.
+xmem::GuestAddr current_kpcr();
 // The stub the host puts between a patched guest call and its host target: `push target; jmp <the switch>`.
 constexpr size_t kGuestEntryStubBytes = 10;
 // Writes that stub at `code` (kGuestEntryStubBytes, executable). False when the build cannot switch stacks.

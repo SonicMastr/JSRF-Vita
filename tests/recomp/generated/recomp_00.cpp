@@ -1604,4 +1604,25 @@ void f_00012B00(Cpu& c) {
         }
 }
 
+void f_00012B80(Cpu& c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    uint16_t fsw = c.x87_status;
+    L_00012B80:
+        // 00012B80: mov eax, dword ptr [esp + 4]
+        {
+            eax = load32(uint32_t(esp + 0x00000004u));
+        }
+        // 00012B84: stmxcsr dword ptr [eax]
+        {
+            store32(eax, c.mxcsr | kMxcsrPrecision);
+        }
+        // 00012B87: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
 }  // namespace game::recomp::fixtures

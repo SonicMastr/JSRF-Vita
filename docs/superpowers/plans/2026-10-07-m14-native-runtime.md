@@ -121,8 +121,8 @@ The main session merges the three batches, then runs every library's tests on bo
 
 ### Task 8: M14a integration, review, PR
 
-- [ ] Full suite on both presets, the portable check, and README and AGENTS (the export signature rule, the fixture, the pool rule).
-- [ ] The final review (`sdd-reviewer`, opus, highest effort), one round of fixes, the PR, then merge.
+- [x] Full suite on both presets, the portable check, and README and AGENTS (the export signature rule, the fixture, the pool rule).
+- [x] The final review (`sdd-reviewer`, opus, highest effort), one round of fixes, the PR, then merge.
 
 ---
 
@@ -130,53 +130,53 @@ The main session merges the three batches, then runs every library's tests on bo
 
 ### Task 9: The adapter template (M14-D7)
 
-- [ ] `game/include/game/native/adapter.h`: `adapter<auto Fn, Convention C>(Cpu&)`.
+- [x] `libs/xkrnl/include/xkrnl/adapter.h`: `xkrnl::adapter<auto Fn, CallConv C>()`, a `void(GuestFrame&)` (in xkrnl, since the libraries' rows instantiate it; spec M14-D7 amended).
   - Parameters are read as dwords: `GuestPtr<T>`, integers and enums take one, a 64-bit value takes two. A float parameter is read from the stack as its bits.
   - Results: `void`; a 32-bit result in EAX; `int64_t`/`uint64_t` in EDX:EAX; `float`/`double` in `st0` with `returns_float`.
   - Stdcall pops its arguments; cdecl leaves them; fastcall reads ECX and EDX first.
-- [ ] Tests: adapters of hand-written functions with every parameter and result shape, run on a `Cpu` and a guest stack.
-- [ ] Registration rows instantiate their adapter. A table test checks that every kernel, D3D8, DSOUND and XAPI row has one.
-- [ ] Commit.
+- [x] Tests: adapters of hand-written functions with every parameter and result shape, run on a `Cpu` and a guest stack.
+- [x] Registration rows instantiate their adapter. A table test checks that every kernel, D3D8, DSOUND and XAPI row has one.
+- [x] Commit.
 
 ### Task 10: `host_common/`
 
-- [ ] Move the CLI core, the render loop, the frame stats, input sources, lockstep hashing/logging/dumps, the XBE parser and the section mapper into `host_common/`. `host/` keeps patching, traps, the fake KPCR's x86 parts, A/B, and the hybrid boot.
-- [ ] Both presets build; the full unit suite passes. Commit.
+- [x] Move the CLI core, the render loop, the frame stats, input sources, lockstep hashing/logging/dumps, the XBE parser and the section mapper into `host_common/`. `host/` keeps patching, traps, the fake KPCR's x86 parts, A/B, and the hybrid boot.
+- [x] Both presets build; the full unit suite passes. Commit.
 
 ### Task 11: The native guest call and threads (M14-D6, D8)
 
-- [ ] `game/native/` (or `host_native/runtime/`):
+- [x] `game/native/` (or `host_native/runtime/`):
   - a `Cpu` per guest thread;
   - the native `call_guest` hook: push the arguments and a sentinel return address on the thread's guest stack, then run `call_indirect`, which returns when the sentinel is reached;
   - thread start on an arena stack block in every mode;
   - the TIB record.
-- [ ] Tests on x64: a translated fixture function called through the hook with arguments, plus a guest thread created by `PsCreateSystemThreadEx` running a fixture routine.
-- [ ] Commit.
+- [x] Tests on x64: a translated fixture function called through the hook with arguments, plus a guest thread created by `PsCreateSystemThreadEx` running a fixture routine.
+- [x] Commit.
 
 ### Task 12: `jsrf-native` on x64 Windows (M14-D9)
 
-- [ ] `host_native/`: reserve the block, set the base, map the XBE's sections, create the kernel with the block's arena, install the adapters as `call_external` (a map from the thunk table's and the replacements' addresses), and run the entry point.
-- [ ] Run to the title in deterministic mode with `none.txt`: no stop, frames presented. Then run `new_game.txt` for 60 s.
-- [ ] Commit.
+- [x] `host_native/`: reserve the block, set the base, map the XBE's sections, create the kernel with the block's arena, install the adapters as `call_external` (a map from the thunk table's and the replacements' addresses), and run the entry point.
+- [x] Run to the title in deterministic mode with `none.txt`: no stop, frames presented. Then run `new_game.txt` for 60 s. (2026-10-07, x64 debug, `--renderer null`: both 60 virtual seconds, 3597 frames, exit 0; `new_game.txt` reaches the garage. A paced run with SDL GPU draws the logos, the title and the city at 59.94 fps. The first runs stopped at code Ghidra never disassembled, which the translator now finds: spec M14-D12.)
+- [x] Commit.
 
 ### Task 13: Linux (WSL)
 
-- [ ] `jsrf-native` builds with GCC and Clang (null renderer and audio), and runs `new_game.txt` deterministically for 60 s.
-- [ ] `portable_check.sh` builds `jsrf-native`'s core and compiles it for ARMv7.
-- [ ] Commit.
+- [x] `jsrf-native` builds with GCC and Clang (null renderer and audio), and runs `new_game.txt` deterministically for 60 s. (WSL, 2026-10-07: both compilers, warnings as errors, 1166/1166 unit tests; both runs match the hybrid host's log on all 3,597 frames.)
+- [x] `portable_check.sh` builds `jsrf-native`'s core and compiles it for ARMv7. (Ruling: the core needs `xkrnl`, which needs `xplat` and SDL, so it compiles in the Vita build, `scripts/vita_build.sh`, with the translation, rather than in the portable check, which stays the platform-free libraries.)
+- [x] Commit.
 
 ### Task 14: The cross-host compare (M14-D10)
 
-- [ ] The hash log header separates the host build from what makes runs comparable. `--hash-compare` across hosts checks the XBE, the zcache and the script.
-- [ ] `jsrf-native` (x64 Windows) and the hybrid host's `--recompiled all` run of `new_game.txt` match for 60 virtual seconds, with the replacements off on both. An integration test does this run.
-- [ ] Commit.
+- [x] The hash log header separates the host build from what makes runs comparable. `--hash-compare` across hosts checks the XBE, the zcache and the script. (Header version 3 names the host; the script is not in the header, spec D10 as amended.)
+- [x] `jsrf-native` (x64 Windows) and the hybrid host's `--recompiled all` run of `new_game.txt` match for 60 virtual seconds, with the replacements off on both. An integration test does this run. (`integration_native`, 3,597 frames, after the hosts' stack residue and MXCSR were made the same.)
+- [x] Commit.
 
 ### Task 15: Overrides by address (M14-D11)
 
-- [ ] `game/overrides/<area>.inc` X-macro lists generated once from today's row tables (a script, run once, not kept), then the hybrid row tables expand them.
-- [ ] The native build lists each override's adapter in the dispatch table in place of the translation.
-- [ ] `jsrf-native` with the overrides on matches the hybrid host with its replacements on.
-- [ ] Commit.
+- [x] `game/overrides/<area>.inc` X-macro lists generated once from today's row tables (a script, run once, not kept), then the hybrid row tables expand them. (315 rows in 15 lists; the planted row stays in the hybrid table.)
+- [x] The native build lists each override's adapter in the dispatch table in place of the translation. (Through the slots' bridges, D11 as amended; `--replacements` chooses on both hosts.)
+- [x] `jsrf-native` with the overrides on matches the hybrid host with its replacements on. (`integration_native`, both pairings, 3,597 frames each.)
+- [x] Commit.
 
 ### Task 16: M14b integration, review, PR
 

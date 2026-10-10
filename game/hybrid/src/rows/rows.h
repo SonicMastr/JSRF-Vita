@@ -7,6 +7,17 @@
 
 namespace game::rows {
 
+// A row of an area's override list (game/overrides/<area>.inc, spec M14-D11) as the hybrid host's replacement: the
+// binding entry for the original's convention (CDECL, FASTCALL, STDCALL, THISCALL), with its footprint and the reason
+// A/B cannot compare it (nullptr for none). Each area's table includes its list inside its initializer.
+inline Replacement finish(Replacement row, FootprintFunction footprint, const char* lockstep_only_reason) {
+    row.footprint = footprint;
+    row.lockstep_only_reason = lockstep_only_reason;
+    return row;
+}
+#define JSRF_ROW(kind, address, function, bytes, footprint, lockstep_only_reason) \
+    ::game::rows::finish(JSRF_REPLACE_##kind(address, function, bytes), footprint, lockstep_only_reason),
+
 // Why A/B cannot compare a row that reserves, commits or frees kernel memory (directly, or through the heap or
 // VirtualAlloc), or that relinks free lists (spec M11-D3); the hash compare of integration_diff checks it instead.
 inline constexpr const char* kKernelCalls = "it reserves, commits or releases memory in the kernel, which A/B's "

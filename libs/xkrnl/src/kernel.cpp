@@ -9,6 +9,7 @@
 
 #include "io_file.h"
 #include "kernel_state.h"
+#include "stack_blocks.h"
 #include "state_storage.h"
 #include "xkrnl/kernel.h"
 
@@ -196,7 +197,7 @@ int entry_thread_main(void* arg) {
         k.dispatcher.unlock();
     }
     log(LogLevel::Info, "calling XBE entry point 0x%08X", unsigned(t->entry));
-    if (t->owner->token && stack_switch_supported()) {
+    if (uses_stack_blocks(*t->owner)) {
         // Spec M4b-D13: the first half of the exit runs on the block, the second after leaving it.
         run_on_thread_stacks(*t, t->stack_bytes, &run_entry_point_then_begin_exit);
         complete_thread_exit(*t, t->exit_hands_on_token);
@@ -257,7 +258,7 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
     }
     k.exit.guest_thread_starting();
     t->stack_bytes = std::max(stack_size, detail::kMinStack);
-    xplat_thread* host_thread = xplat_thread_create(&detail::entry_thread_main, t, t->stack_bytes, "xbe entry");
+    xplat_thread* host_thread = xplat_thread_create(&detail::entry_thread_main, t, detail::host_stack_bytes(*t), "xbe entry");
     if (!host_thread) {
         k.exit.guest_thread_start_failed();
         if (k.token) {
@@ -340,6 +341,24 @@ std::optional<ExitReason> Kernel::wait_for_exit_for(uint64_t timeout_ns) {
 
 bool stack_switch_supported() {
     return detail::stack_switch_supported();
+}
+
+uint32_t guest_stack_start() {
+    if (!detail::state_or_null()) return 0;
+    // A host thread the kernel did not start is adopted here, like any that waits or enters a critical section.
+    detail::ThreadContext& t = detail::current_thread();
+    if (!t.stacks.block) {
+        // No block yet: an adopted thread (the kernel's guest threads get theirs as they start).
+        if (!t.adopted || !t.owner->config.guest_stack_blocks) return 0;
+        detail::allocate_thread_stack_block(t, t.stack_bytes);
+        detail::start_native_guest_stack(t);
+    }
+    return t.stacks.guest_start;
+}
+
+xmem::GuestAddr current_kpcr() {
+    if (!detail::state_or_null()) return 0;
+    return xmem::guest(detail::current_thread().kpcr);
 }
 
 uint32_t stack_switch_tls_offset() {

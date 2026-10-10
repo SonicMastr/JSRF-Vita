@@ -6,9 +6,9 @@ never defined, spec M12-D2), in total and per XBE section. Rows that replace a l
 
 usage: decomp_progress.py [--functions <functions.csv>] [--discovered <discovered_functions.csv>] [--table <file or dir>]
 
-The replaced functions are the addresses of the rows of game::replacements() (game/hybrid/src/rows/, spec M12-D9):
-every JSRF_REPLACE, JSRF_REPLACE_FASTCALL, JSRF_REPLACE_STDCALL, JSRF_REPLACE_THISCALL and JSRF_REPLACE_METHOD row,
-but not JSRF_REPLACE_PLANTED (a deliberately wrong row for the harness's own test). A function counts once however many rows
+The replaced functions are the addresses of the rows of the override lists both hosts expand (game/overrides/<area>.inc,
+spec M14-D11: every JSRF_ROW), and of any JSRF_REPLACE, JSRF_REPLACE_FASTCALL, JSRF_REPLACE_STDCALL,
+JSRF_REPLACE_THISCALL and JSRF_REPLACE_METHOD row of a table given with --table, but not JSRF_REPLACE_PLANTED (a deliberately wrong row for the harness's own test). A function counts once however many rows
 name it. Its size is the symbol files' `size` column, in bytes of code, so no disassembler is needed. Every native build
 (x86-64, ARM, the Vita) needs both numbers at 100% (spec M9-D1).
 
@@ -28,10 +28,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_FUNCTIONS = REPO / "symbols" / "functions.csv"
 DEFAULT_DISCOVERED = REPO / "symbols" / "discovered_functions.csv"
-DEFAULT_TABLE = REPO / "game" / "hybrid" / "src"
+DEFAULT_TABLE = REPO / "game" / "overrides"
 
-# A row's macro and its first argument, the original's address. JSRF_REPLACE_PLANTED is not matched.
-ROW = re.compile(r"\bJSRF_REPLACE(?:_FASTCALL|_STDCALL|_THISCALL|_METHOD)?\(\s*(0x[0-9A-Fa-f]+)")
+# A row's macro and the original's address: its first argument, or, in an override list's JSRF_ROW, its second (after
+# the convention). JSRF_REPLACE_PLANTED is not matched.
+ROW = re.compile(r"\bJSRF_(?:REPLACE(?:_FASTCALL|_STDCALL|_THISCALL|_METHOD)?\(|ROW\(\s*[A-Z]+\s*,)\s*(0x[0-9A-Fa-f]+)")
 
 
 def replaced_addresses(table_text):
@@ -59,9 +60,11 @@ def discovered_by_address(discovered_csv_text):
 
 
 def table_text(table):
-    """The replacement table's source: one file, or every .cpp under a directory (the per-area tables, M12-D9)."""
+    """The replacement table's source: one file, or every .inc and .cpp under a directory (the per-area override
+    lists, M14-D11, or tables, M12-D9)."""
     if table.is_dir():
-        return "\n".join(p.read_text(encoding="utf-8") for p in sorted(table.rglob("*.cpp")))
+        files = sorted(list(table.rglob("*.inc")) + list(table.rglob("*.cpp")))
+        return "\n".join(p.read_text(encoding="utf-8") for p in files)
     return table.read_text(encoding="utf-8")
 
 

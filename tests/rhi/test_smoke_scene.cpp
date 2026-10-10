@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "../xplat/headless.h"
 #include "rhi_test_helpers.h"
 #include "smoke_scene.h"
 
@@ -81,6 +82,7 @@ TEST_CASE("the tone is a 440 Hz sine at a quarter of full scale, the same in bot
 
 TEST_CASE("drawn by the GLES2 backend, the smoke frame shows the target and the held button's square") {
     xplat_window* window = xplat_window_create_ex("jsrf smoke test", 64, 64, XPLAT_WINDOW_HIDDEN | XPLAT_WINDOW_OPENGL_ES);
+    if (skip_without_video(window)) return;
     REQUIRE_MESSAGE(window, xplat_last_error());
     const std::filesystem::path dir =
         std::filesystem::temp_directory_path() / ("jsrf_smoke_test_" + std::to_string(SDL_GetTicksNS()));

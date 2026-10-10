@@ -23,10 +23,6 @@
 #include "game/hybrid/kernel_services.h"
 #include "game/hybrid/recomp_rows.h"
 #include "game/hybrid/x87_exact.h"
-#include "input/live_input.h"
-#include "input/recording_input.h"
-#include "input/script.h"
-#include "input/script_input.h"
 #include "loader/xbe_header.h"
 #include "lockstep/cri_glue.h"
 #include "lockstep/frame_lockstep.h"
@@ -44,6 +40,7 @@
 #include "patch/registry.h"
 #include "patch/trap.h"
 #include "render_loop.h"
+#include "run_setup.h"
 #include "runtime/crash.h"
 #include "runtime/fs_tls.h"
 #include "runtime/guest_exit.h"
@@ -407,7 +404,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
     } else {
         // Normal mode: CRI's lock hooks keep their depth and saved priority per thread, since real host threads can be
-        // inside them at once (host/lockstep/cri_glue.h). Only their two game_patches.csv rows apply.
+        // inside them at once (host_common/lockstep/cri_glue.h). Only their two game_patches.csv rows apply.
         const std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
         if (!glue) return fail(err);
         lockstep::set_cri_glue_services(*glue);
@@ -619,71 +616,42 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     // without a usable GPU is refused at startup (spec M3a §4.5, plan ruling P4). `window` and `backend` stay alive
     // until the process ends: boot() never returns from here, every way out below is a [[noreturn]] end_process*.
     // The GLES2 renderer (--renderer gles2, spec M13 §3) needs a window made for an OpenGL ES 2.0 context.
+    // --renderer null makes no window: the null backend takes each frame and draws nothing (headless runs).
     const bool gles2 = o.renderer == Renderer::Gles2;
+    const bool null_renderer = o.renderer == Renderer::Null;
     uint32_t window_flags = o.hidden_window ? uint32_t(XPLAT_WINDOW_HIDDEN) : 0u;
     if (gles2) window_flags |= XPLAT_WINDOW_OPENGL_ES;
-    xplat_window* window = xplat_window_create_ex("JSRF", 640, 480, window_flags);
-    if (!window) return fail(std::string("window: ") + xplat_last_error());
+    xplat_window* window = null_renderer ? nullptr : xplat_window_create_ex("JSRF", 640, 480, window_flags);
+    if (!window && !null_renderer) return fail(std::string("window: ") + xplat_last_error());
     // The frame probe (spec M3b §4.7): the backend reports its lines through the host log, in order with the rest.
     rhi::GpuOptions gpu_options;
     gpu_options.probe_frames = o.probe_frames;
     gpu_options.probe_dir = o.probe_dir;
     rt.frames().keep(o.probe_frames);   // a probed frame is never dropped, so it is the frame asked for (spec M5-D8)
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
-    std::unique_ptr<rhi::Backend> backend = gles2 ? rhi::create_gles2_backend(window, gpu_options, err)
-                                                  : rhi::create_sdlgpu_backend(window, gpu_options, err);
+    std::unique_ptr<rhi::Backend> backend;
+    if (null_renderer)
+        backend = rhi::create_null_backend();
+    else if (gles2)
+        backend = rhi::create_gles2_backend(window, gpu_options, err);
+    else
+        backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
     if (!backend) return fail("rhi: " + err);
-    log::write(log::Level::Info, gles2 ? "rhi: GLES2 device %s" : "rhi: SDL GPU device %s", backend->name());
+    log::write(log::Level::Info, null_renderer ? "rhi: null renderer (%s), no window"
+                                 : gles2       ? "rhi: GLES2 device %s"
+                                               : "rhi: SDL GPU device %s",
+               backend->name());
 
     // Step 11b: input (spec M4a §4.1, M4a-D3): one source for the run, set before any guest code runs. Live input
     // needs the window's thread (SDL pumps gamepad and keyboard events there, M4a-D7). Like `window` and `backend`,
     // the sources live until the process ends.
-    std::unique_ptr<xapi::InputSource> input_source;
-    if (!o.input_script.empty()) {
-        std::string script_text;
-        if (!read_text_file(o.input_script, script_text, err)) return fail("input script: " + err);
-        const std::optional<input::Script> script = input::parse_script(script_text, err);
-        if (!script) return fail("input script " + o.input_script.string() + ": " + err);
-        input_source = std::make_unique<input::ScriptInput>(*script);
-        log::write(log::Level::Info, "input: source script %s", o.input_script.string().c_str());
-    } else {
-        if (!xplat_input_init())
-            log::write(log::Level::Warn, "input: SDL gamepads unavailable (%s); keyboard only", xplat_last_error());
-        input_source = std::make_unique<input::LiveInput>();
-        log::write(log::Level::Info, "input: source live");
-    }
-    std::unique_ptr<input::RecordingInput> recorder;
-    if (!o.record.empty()) {
-        recorder =
-            input::RecordingInput::create(*input_source, o.record, err, lockstep::format_header(lockstep_header));
-        if (!recorder) return fail("input: " + err);
-        log::write(log::Level::Info, "input: recording to %s", o.record.string().c_str());
-    }
-    xapi::set_input_source(recorder ? static_cast<xapi::InputSource*>(recorder.get()) : input_source.get());
+    RunInput input;
+    if (!set_up_input(o, lockstep_header, input, err)) return fail(err);
 
     // Step 11c: audio outputs (spec M6-D7), set before DirectSoundCreate starts the mix clock. Like the input sources
     // they live until the process ends. A missing device is not an error: the game runs silent.
     std::vector<std::unique_ptr<xdsound::AudioOutput>> audio_outputs;
-    if (o.mute) {
-        log::write(log::Level::Info, "audio: muted");
-    } else {
-        std::string device_name;
-        if (std::unique_ptr<xdsound::AudioOutput> device = xdsound::open_device_output(device_name, err)) {
-            log::write(log::Level::Info, "audio: %s, 48000 Hz stereo", device_name.c_str());
-            audio_outputs.push_back(std::move(device));
-        } else {
-            log::write(log::Level::Warn, "audio: no device (%s); silent", err.c_str());
-        }
-    }
-    if (!o.audio_dump.empty()) {
-        std::unique_ptr<xdsound::AudioOutput> dump = xdsound::open_wav_output(o.audio_dump.string(), err);
-        if (!dump) return fail("audio dump: " + err);
-        log::write(log::Level::Info, "audio: dump to %s", o.audio_dump.string().c_str());
-        audio_outputs.push_back(std::move(dump));
-    }
-    std::vector<xdsound::AudioOutput*> outputs;
-    for (const auto& out : audio_outputs) outputs.push_back(out.get());
-    xdsound::set_outputs(outputs);
+    if (!set_up_audio(o, audio_outputs, err)) return fail(err);
 
     // Step 12: run the original entry point on an Xbox thread (spec §6.2 step 7). The tick thread and the timer/DPC
     // thread must run before any guest code reads KeTickCount or sets a timer.
@@ -691,7 +659,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     rt.kernel().start_services();
     const uint64_t boot_start_ns = xplat_monotonic_ns();
     if (!rt.kernel().start_entry_thread(entry, img.stack_size, err)) return fail("entry thread: " + err);
-    if (o.deterministic) lockstep::start_watchdog(rt.kernel(), syms);
+    if (o.deterministic) lockstep::start_watchdog(rt.kernel(), syms, &runtime::end_process);
     // Spec M8-D4: in normal mode a stretch with no presented frame writes a minidump next to the log. The count is
     // the render loop's, read by the watchdog's thread.
     static std::atomic<uint64_t> presented_frames{0};
@@ -711,12 +679,13 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         return uint64_t(ticks);
     });
     RenderLoopHooks hooks;
-    hooks.pump_events = [] { return xplat_pump_events() == 1; };
+    // With no window there is nothing to pump (and no window to close).
+    hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };
     hooks.poll_exit = [&rt] { return rt.kernel().wait_for_exit_for(0); };
     hooks.now_ns = [] { return xplat_monotonic_ns(); };
     hooks.frame_presented = [window, &stats](uint64_t frames, uint64_t now_ns) {
         presented_frames.store(frames);
-        if (frames % 60 == 0) {
+        if (window && frames % 60 == 0) {
             const std::string title = "JSRF - frame " + std::to_string(frames);
             xplat_window_set_title(window, title.c_str());
         }

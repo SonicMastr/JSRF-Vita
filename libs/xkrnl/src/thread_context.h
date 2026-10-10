@@ -24,7 +24,7 @@ struct KernelState;
 constexpr uint32_t kMinStack = 0x40000;
 
 // Upper bound on one thread's TLS area. A real XBE's is a few dozen bytes; the host rejects XBEs whose TLS block
-// exceeds the same 1 MiB (host/xbe/xbe.cpp kMaxTlsBytes), and guest-chosen sizes (XAPI's TlsDataSize) must not be
+// exceeds the same 1 MiB (host_common/xbe/xbe.cpp kMaxTlsBytes), and guest-chosen sizes (XAPI's TlsDataSize) must not be
 // able to wrap the 32-bit size arithmetic in ThreadManager::create.
 constexpr uint32_t kMaxTlsSize = 0x100000;
 
