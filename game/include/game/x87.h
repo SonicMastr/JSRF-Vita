@@ -8,6 +8,8 @@
 // Arguments are doubles: the original computes them at the x87's 53-bit precision (the game's control word, set by
 // the CRT at 0x0017DB1E; spec M9-D6 c), so a double holds them exactly.
 #include <cstdint>
+#include <array>
+#include <cstddef>
 
 namespace game::x87 {
 
@@ -38,5 +40,16 @@ struct ExactHooks {
 void set_exact_hooks(const ExactHooks* hooks);
 // The hooks installed, or nullptr.
 const ExactHooks* exact_hooks();
+
+// M15-D11: count portable library sequences and translated x87 bodies separately; exact hooks do not count.
+enum class PortableSequence { Atan2ToAngle, SinCos, Fsin, Fcos, Fptan, Fpatan, F2xm1, Fyl2x, Fyl2xp1, Fscale, Fprem, Count };
+constexpr size_t kPortableSequenceCount = size_t(PortableSequence::Count);
+using PortableCounts = std::array<uint64_t, kPortableSequenceCount>;
+// Configure/reset only before game threads start. Snapshot and recording are safe while they run.
+void set_portable_counting(bool enabled);
+void reset_portable_counts();
+PortableCounts portable_counts();
+const char* portable_sequence_name(PortableSequence sequence);
+void record_portable_call(PortableSequence sequence);
 
 }  // namespace game::x87

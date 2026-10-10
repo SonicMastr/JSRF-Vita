@@ -86,7 +86,7 @@
 
 ### Task 8: The transcendentals off the hybrid host (M15-D11)
 
-- [ ] Count how often `new_game.txt` reaches `game::x87`'s portable bodies (a counter per sequence, logged at exit on `jsrf-native`).
+- [x] Count `game::x87`'s portable sequences and the translation's portable x87 instruction bodies separately, at successful native exit. No-overrides and default-overrides routes both match their M14b references (census note `2026-10-09-m15-x87.md`).
 - [ ] If any are reached, Task 9's cross-host compare decides whether newlib and the PC's C library differ there. A divergence is fixed by one implementation for every non-hybrid host, checked against the hybrid host's exact results.
 - [ ] Commit.
 

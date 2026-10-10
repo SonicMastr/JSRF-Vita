@@ -120,6 +120,8 @@ The native Vita target reserves the full 161 MiB guest block and uses a 64 MiB n
 
 The native renderer leaves 8 MiB of remaining user RAM outside vitaGL's pools for future stacks and platform allocations. `Vita memory` lines report free user, CDRAM and contiguous memory before/after the guest block and before the renderer. The smoke app keeps its 16 MiB threshold. These budgets require device confirmation.
 
+Successful native exits log `portable x87: <sequence> <n> calls`, counting the decompiled math sequences and translated x87 math helpers separately. The scripted route's counts are in `docs/superpowers/notes/2026-10-09-m15-x87.md`; device hashes still need to confirm newlib's math results.
+
 The GLES2 renderer differs from SDL GPU in a few documented ways (bump-mapped mip selection, samplers shared between stages, no mipmaps on a texture whose chain stops before 1×1, the 4:3 present), and it works around several vitaGL departures from OpenGL ES 2.0; `docs/superpowers/notes/2026-10-07-gles2-vita-notes.md` lists them with the open problems (program caching, native resolution, pacing, the SGX's limits).
 
 On the Vita, `xplat` maps every path without a device (`ux0:`, `app0:`, ...) under `ux0:data/jsrf/`, where the game's files will live, and turns `\` into `/`. `jsrf_smoke.exe`, the same app for the desktop, is built by the Windows presets too (`build\<preset>\apps\vita_smoke\`).

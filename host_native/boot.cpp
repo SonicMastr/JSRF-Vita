@@ -1,6 +1,7 @@
 #include "boot.h"
 
 #include <game/recomp/runtime.h>
+#include <game/x87.h>
 #include <game_overrides.h>
 #include <game_services.h>
 #include <guest_calls.h>
@@ -69,6 +70,11 @@ std::atomic<xkrnl::Kernel*> g_kernel{nullptr};   // set after construction, live
 // Ends the process with `code` after logging `line`. Guest threads may still be running, so nothing is torn down.
 [[noreturn]] void end_process(unsigned code, const char* line) {
     if (code == 0) {
+        const auto counts = game::x87::portable_counts();
+        for (size_t i = 0; i < counts.size(); ++i)
+            log::write(log::Level::Info, "portable x87: %s %llu calls",
+                       game::x87::portable_sequence_name(game::x87::PortableSequence(i)),
+                       static_cast<unsigned long long>(counts[i]));
         uintptr_t low = 0, high = 0;
         size_t committed = 0;
         if (xplat_thread_host_stack_range(&low, &high) && xplat_stack_committed_bytes(low, high, &committed))
@@ -315,6 +321,8 @@ int boot(const Options& o) {
         return 1;
     };
     log::write(log::Level::Info, "checking native thread-local storage");
+    game::x87::reset_portable_counts();
+    game::x87::set_portable_counting(true);
     if (!native::check_thread_local_storage()) return fail("native thread-local storage check failed");
     log::write(log::Level::Info, "native thread-local storage: two-thread CPU isolation passed");
     if (!o.hybrid_only_options.empty()) {

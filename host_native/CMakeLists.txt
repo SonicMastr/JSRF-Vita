@@ -2,7 +2,7 @@
 # thread's registers and the table of host functions translated code reaches by address (spec M14-D6, D7, D8). It is
 # portable C++ and builds on every target.
 add_library(native_runtime STATIC runtime/guest_calls.cpp runtime/guest_memory.cpp runtime/kernel_imports.cpp
-  runtime/overrides.cpp runtime/game_overrides.cpp runtime/game_services.cpp)
+  runtime/overrides.cpp runtime/game_overrides.cpp runtime/game_services.cpp runtime/x87_profile.cpp)
 target_include_directories(native_runtime PUBLIC runtime)
 # The decompiled functions' overrides (runtime/game_overrides.cpp, spec M14-D11) name the core's functions, whose
 # headers are private to it (game/src), from the override lists the hybrid host shares (game/overrides/).

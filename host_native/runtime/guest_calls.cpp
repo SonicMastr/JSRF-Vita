@@ -1,6 +1,7 @@
 #include "guest_calls.h"
 
 #include <game/recomp/runtime.h>
+#include <game/recomp/ops.h>
 #include <xkrnl/kernel.h>
 #include <xplat/xplat.h>
 
@@ -13,6 +14,7 @@
 
 #include "kernel_imports.h"
 #include "overrides.h"
+#include "x87_profile.h"
 
 namespace native {
 namespace {
@@ -33,6 +35,7 @@ bool is_import_id(uint32_t address) {
 }
 
 game::recomp::Hooks g_hooks;
+const game::recomp::X87Ops* g_saved_x87_ops = nullptr;
 
 // The calling thread's registers and whether they are set up yet.
 struct ThreadState {
@@ -90,6 +93,8 @@ void stop_kernel(const xkrnl::KernelExport& e, uint32_t caller) {
 }  // namespace
 
 void install(const Options& options) {
+    g_saved_x87_ops = game::recomp::g_x87_ops;
+    game::recomp::g_x87_ops = &portable_x87_ops();
     g_hooks = game::recomp::Hooks{};
     g_hooks.call_external = &call_external;
     g_hooks.timestamp = options.timestamp;
@@ -98,6 +103,7 @@ void install(const Options& options) {
 }
 
 void uninstall() {
+    game::recomp::g_x87_ops = g_saved_x87_ops;
     xkrnl::set_guest_caller(nullptr);
     game::recomp::set_hooks(nullptr);
     t_state = ThreadState{};
