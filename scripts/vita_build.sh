@@ -54,7 +54,12 @@ else
     echo "vita build: glslangValidator not found; the GLES2 programs are not checked (apt install glslang-tools)"
 fi
 
-cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$repo/cmake/toolchains/vita.cmake"
+cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$repo/cmake/toolchains/vita.cmake" \
+    -DJSRF_RECOMP_DIR="${JSRF_RECOMP_DIR:-}"
 cmake --build "$out"
 cp "$out/apps/vita_smoke/jsrf_smoke.vpk" "$out/jsrf_smoke.vpk"
 echo "vita build: $out/jsrf_smoke.vpk"
+if [ -n "${JSRF_RECOMP_DIR:-}" ]; then
+    cp "$out/host_native/jsrf.vpk" "$out/jsrf.vpk"
+    echo "vita build: $out/jsrf.vpk (contains your translation; never commit or distribute it)"
+fi

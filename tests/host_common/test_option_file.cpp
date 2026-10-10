@@ -47,6 +47,40 @@ TEST_CASE("option file: values preserve spaces and blank lines and comments are 
     CHECK(options->mute);
 }
 
+TEST_CASE("Vita entry: a missing config uses device paths and GLES2") {
+    const OptionFile file("");
+    std::string err;
+    const auto options = host::parse_vita_cli(0, nullptr, file.path.string() + ".missing", err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->xbe == "ux0:data/jsrf/game/default.xbe");
+    CHECK(options->data == "ux0:data/jsrf/game");
+    CHECK(options->userdata == "ux0:data/jsrf/userdata");
+    CHECK(options->log_file == "ux0:data/jsrf/jsrf.log");
+    CHECK(options->symbols == "app0:/symbols");
+    CHECK(options->renderer == host::Renderer::Gles2);
+}
+
+TEST_CASE("Vita entry: config overrides defaults, option files override config, and argv wins") {
+    const OptionFile config("--xbe custom/default.xbe\n--renderer null\n--run-for 60\n");
+    const OptionFile extra("--run-for 40\n--renderer gles2\n");
+    std::vector<std::string> args{"jsrf", "--run-for", "20", "--options", extra.path.string()};
+    std::vector<char*> argv;
+    for (auto& arg : args) argv.push_back(arg.data());
+    std::string err;
+    const auto options = host::parse_vita_cli(int(argv.size()), argv.data(), config.path, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->xbe == "custom/default.xbe");
+    CHECK(options->run_for_seconds == 20);
+    CHECK(options->renderer == host::Renderer::Gles2);
+}
+
+TEST_CASE("Vita entry: malformed implicit config is reported") {
+    const OptionFile config("--run-for nope\n");
+    std::string err;
+    CHECK_FALSE(host::parse_vita_cli(0, nullptr, config.path, err));
+    CHECK(err.find("--run-for") != std::string::npos);
+}
+
 TEST_CASE("option file: explicit arguments win even when the file option appears last") {
     const OptionFile file("--xbe file.xbe\n--run-for 60\n--renderer gles2\n");
     std::string err;

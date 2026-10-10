@@ -14,7 +14,7 @@ target_link_libraries(native_runtime PRIVATE xplat)
 
 # jsrf-native, the executable (spec M14-D9): on every desktop host but 32-bit Windows, where jsrf.exe runs the game
 # and the translation is built for the hybrid host's calls (game/CMakeLists.txt, JSRF_RECOMP_HYBRID).
-if(NOT JSRF_BUILD_HOST AND NOT JSRF_VITA)
+if(NOT JSRF_BUILD_HOST AND (NOT JSRF_VITA OR TARGET game_recomp))
   add_executable(jsrf-native main.cpp boot.cpp)
   target_link_libraries(jsrf-native PRIVATE native_runtime jsrf_host_common xd3d8 xdsound xapi rhi xplat)
   if(TARGET game_recomp)
@@ -25,4 +25,30 @@ if(NOT JSRF_BUILD_HOST AND NOT JSRF_VITA)
   add_custom_target(jsrf_native_symbols ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/symbols $<TARGET_FILE_DIR:jsrf-native>/symbols)
   add_dependencies(jsrf-native jsrf_native_symbols)
+  if(VITA)
+    target_link_libraries(jsrf-native PRIVATE SceProcessmgr_stub)
+    # UNSAFE for vitaGL's contiguous memory and DMA, as in the smoke app (M15-D1).
+    vita_create_self(jsrf.self jsrf-native UNSAFE)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(native_art ${CMAKE_CURRENT_BINARY_DIR}/livearea)
+    add_custom_command(
+      OUTPUT ${native_art}/icon0.png ${native_art}/bg.png ${native_art}/startup.png
+      COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/apps/vita_smoke/livearea/make_placeholder_art.py ${native_art} "JSRF native"
+      DEPENDS ${CMAKE_SOURCE_DIR}/apps/vita_smoke/livearea/make_placeholder_art.py
+      COMMENT "Writing the native host's placeholder LiveArea images"
+      VERBATIM)
+    file(GLOB symbol_files CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/symbols/*.csv)
+    set(symbol_resources)
+    foreach(symbol IN LISTS symbol_files)
+      get_filename_component(name ${symbol} NAME)
+      list(APPEND symbol_resources FILE ${symbol} symbols/${name})
+    endforeach()
+    jsrf_vita_create_vpk(jsrf.vpk JSRF00002 jsrf.self
+      VERSION 01.00 NAME "JSRF native"
+      FILE ${native_art}/icon0.png sce_sys/icon0.png
+      FILE ${native_art}/bg.png sce_sys/livearea/contents/bg.png
+      FILE ${native_art}/startup.png sce_sys/livearea/contents/startup.png
+      FILE ${CMAKE_SOURCE_DIR}/apps/vita_smoke/livearea/template.xml sce_sys/livearea/contents/template.xml
+      ${symbol_resources})
+  endif()
 endif()

@@ -55,6 +55,10 @@ bool read_option_file(const std::filesystem::path& path, std::vector<std::string
 // Parses jsrf.exe's command line (spec §12.2 item 8). On error returns nullopt and sets err.
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err);
 
+// M15-D2: Vita defaults, the optional implicit config, then --options files and explicit arguments, in that order.
+// Built on the desktop too so tests exercise the exact entry's defaults and precedence.
+std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesystem::path& config, std::string& err);
+
 // Directory containing the running executable.
 std::filesystem::path exe_dir();
 

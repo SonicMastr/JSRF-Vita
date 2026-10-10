@@ -404,8 +404,8 @@ bool read_option_file(const std::filesystem::path& path, std::vector<std::string
     return true;
 }
 
-std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
-    std::vector<std::string> files;
+static std::optional<Options> parse_options(int argc, char** argv, const std::filesystem::path& exe_dir,
+                                          std::vector<std::string> files, std::string& err) {
     std::vector<std::string> explicit_args;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
@@ -428,6 +428,18 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
     std::vector<char*> pointers;
     for (std::string& argument : arguments) pointers.push_back(argument.data());
     return parse_arguments(int(pointers.size()), pointers.data(), exe_dir, err);
+}
+
+std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
+    return parse_options(argc, argv, exe_dir, {}, err);
+}
+
+std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesystem::path& config, std::string& err) {
+    std::vector<std::string> defaults{
+        "--xbe", "ux0:data/jsrf/game/default.xbe", "--userdata", "ux0:data/jsrf/userdata",
+        "--log", "ux0:data/jsrf/jsrf.log", "--renderer", "gles2"};
+    if (!read_option_file(config, defaults, err)) return std::nullopt;
+    return parse_options(argc, argv, "app0:", std::move(defaults), err);
 }
 
 std::filesystem::path exe_dir() {
