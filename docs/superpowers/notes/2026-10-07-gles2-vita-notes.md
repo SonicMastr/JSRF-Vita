@@ -152,4 +152,41 @@ threshold guard. This does not simulate shader compilation or device memory.
 The erroneous early exit also produced a syscall critical-usage report in
 newlib's `_free_vita_heap` (linked symbol `0x811AFF6D`, relocated on device),
 with `sceKernelFreeMemBlock` reporting `0x80024703`. That report is recorded
-separately; fixing the return interpretation does not establish its cause.
+separately; fixing the return interpretation did not fix it. Later runs and
+the process-exit correction are recorded below.
+
+## 5. Device compiler, presentation and exit findings (2026-10-09)
+
+The complete O1 smoke compile overran the default 256 KiB launcher stack:
+the completed core has SP and DFAR below its stack base inside SceShaccCg.
+A 1 MiB smoke stack rendered the scene, with peak use of 311,472 bytes.
+`vita_compiler.h` selects SHARK_OPT_SAFE (installed `vitashark.h`: O1), with
+the other installed defaults unchanged. The archive digest and a profile
+derived from those actual constants enter the program-cache driver identity.
+Three cached programs render on subsequent launches. O3 with sufficient
+stack and the native host's own cold compile remain untested; the earlier O3
+assertion does not establish that O3 itself caused the failure.
+
+The oversized present triangle drew into the right pillarbox on the devkit.
+Installed `misc.o`'s `glViewport` only updates the GXM viewport transform;
+its path calls `sceGxmSetViewport`, not a viewport clip rectangle. The
+matching local source `source/misc.c` agrees. Two triangles bounded by the
+clip-space square produce black outer columns on the device. This changes
+only present geometry; its texture-coordinate rule is unchanged.
+
+Warm smoke shutdown through newlib `_free_vita_heap` reports
+`sceKernelFreeMemBlock` error `0x80024703`, **BLOCK_IN_USE**, not an invalid
+handle. vitaGL leaves GXM alive until process exit, and freeing a still mapped
+heap is the inferred cause. After smoke cleans up its own objects, it now
+uses `sceKernelExitProcess`, as the native host does. The final console shows
+normal process unload without the free-memory syscall report.
+
+The same run revealed `sceKernelDelayThreadCB(0)` with error `0x80020005`,
+**INVALID_ARGUMENT**. SDL's Vita `SDL_SYS_DelayNS` truncates ns/1000, while
+`SDL_DelayPrecise` can issue a positive sub-microsecond final sleep. The Vita
+platform sleep now rounds positive remainders up to microseconds, corrects
+oversleep against a saturating deadline and uses a positive minimum yield.
+The actual implementation is checked against an SDK shim in
+`tests/cmake/vita_sleep`; the final device run no longer reports zero delays.
+
+See `2026-10-09-m15-device-validation.md` for observed controls and limits.

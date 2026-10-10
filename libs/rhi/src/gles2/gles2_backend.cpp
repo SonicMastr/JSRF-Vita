@@ -51,8 +51,9 @@ const float kDefaultAttributes[kAttributeCount][4] = {
     {0, 0, 0, 1}, {0, 0, 0, 0}, {1, 1, 1, 1}, {0, 0, 0, 0}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1},
 };
 
-// The present triangle (shaders/present.vert.glsl): clip-space corners that enclose the [-1, 1] square.
-const float kPresentCorners[6] = {-1, -1, -1, 3, 3, -1};
+// Two bounded triangles: vitaGL's viewport does not clip an oversized present
+// triangle to the 4:3 rectangle (device screenshot, Vita notes section 5).
+const float kPresentCorners[12] = {-1, -1, -1, 1, 1, -1, 1, -1, -1, 1, 1, 1};
 
 std::string hex(uint32_t value) {
     char text[16];
@@ -418,7 +419,7 @@ private:
             for (gl::GLuint location = 1; location < kAttributeCount; ++location) gl_.DisableVertexAttribArray(location);
             gl_.EnableVertexAttribArray(0);   // in_corner is the present program's only attribute, at location 0
             gl_.VertexAttribPointer(0, 2, gl::FLOAT, 0, 0, nullptr);
-            gl_.DrawArrays(gl::TRIANGLES, 0, 3);
+            gl_.DrawArrays(gl::TRIANGLES, 0, 6);
         }
         context_->swap();
     }

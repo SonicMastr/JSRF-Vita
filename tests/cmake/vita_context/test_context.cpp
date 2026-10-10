@@ -9,6 +9,11 @@ namespace {
 int init_calls = 0;
 bool arguments_match = false;
 bool waits_for_display = false;
+bool compiler_configured = false;
+}
+void vglSetupRuntimeShaderCompiler(shark_opt level, int fast_math, int fast_precision, int fast_int) {
+    compiler_configured = level == SHARK_OPT_SAFE && fast_math == GL_TRUE &&
+                          fast_precision == GL_FALSE && fast_int == GL_TRUE;
 }
 GLboolean vglInitExtended(int pool, int width, int height, int remaining_ram,
                          SceGxmMultisampleMode msaa) {
@@ -37,6 +42,10 @@ int main() {
     int width = 0, height = 0;
     context->drawable_size(width, height);
     if (width != 960 || height != 544) return 2;
+    if (!compiler_configured) {
+        std::fprintf(stderr, "Runtime compiler still uses implicit driver defaults\n");
+        return 4;
+    }
     options.vita_free_ram_bytes = uint32_t(INT_MAX) + 1u;
     if (rhi::gles2::create_context(nullptr, options, error) || init_calls != 1 || error.empty()) return 3;
     return 0;

@@ -13,6 +13,9 @@
 #include <vector>
 
 #include "smoke_scene.h"
+#if defined(__vita__)
+#include <psp2/kernel/processmgr.h>
+#endif
 
 namespace {
 
@@ -118,7 +121,26 @@ int run(Log& log) {
 
 }  // namespace
 
+#if defined(__vita__)
+// Device core: SceShaccCg exhausted the default 256 KiB launcher stack while
+// compiling the combiner (DFAR below stack base; Vita notes, 2026-10-09).
+// The complete O1 compile peaked at 311,472 bytes; leave margin for compiler paths.
+extern "C" {
+unsigned int sceUserMainThreadStackSize = 1u << 20;
+}
+#endif
+
 int main(int, char**) {
-    Log log;
-    return run(log);
+    int result = 0;
+    {
+        Log log;
+        result = run(log);
+    }
+#if defined(__vita__)
+    // vitaGL keeps its GXM context alive until process exit. Returning through
+    // newlib tries to free its still GPU-mapped heap (BLOCK_IN_USE on the devkit;
+    // Vita notes section 5). Release the process after our own cleanup, like native.
+    sceKernelExitProcess(result);
+#endif
+    return result;
 }

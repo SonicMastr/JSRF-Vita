@@ -6,11 +6,13 @@
 #include <cstring>
 #include "gles2/program_cache.h"
 #include "gles2/program_cache_vita.h"
+#include "gles2/vita_compiler.h"
 
 namespace rhi::gles2 {
 namespace {
 constexpr char kDirectory[] = "ux0:data/jsrf/shaders";
-const std::string kDriver = "vitaGL program format v1 " JSRF_VITAGL_SHA256;
+const std::string kDriver = std::string("vitaGL program format v1 " JSRF_VITAGL_SHA256 " ") +
+                            vita_shader_compiler_identity();
 void cache_log(const ProgramCacheLog& log, const std::string& text) {
     if (log) log("shader cache: " + text);
     else std::fprintf(stderr, "shader cache: %s\n", text.c_str());
