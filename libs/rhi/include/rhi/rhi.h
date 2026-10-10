@@ -183,6 +183,9 @@ struct GpuOptions {
     std::vector<uint64_t> probe_frames;
     std::string probe_dir;                           // where frame_<n>.bmp files go; "" = do not save images
     std::function<void(const std::string&)> log;     // receives each probe line (the host passes its log)
+    // Vita-only remaining user RAM left outside vitaGL's pools; already backed heap/guest blocks are excluded.
+    // Smoke app default; native launcher sets its measured budget (M15-D4).
+    uint32_t vita_free_ram_bytes = 16u << 20;
 };
 using SdlGpuOptions = GpuOptions;   // the SDL GPU backend's name for them, from before the GLES2 backend
 

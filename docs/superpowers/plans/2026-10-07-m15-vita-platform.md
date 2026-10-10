@@ -56,9 +56,9 @@
 ### Task 4: The memory plan (M15-D4)
 
 - [x] Measure on the PC: a `jsrf-native` run of `new_game.txt` logs the arena's peak, as reserved and as committed bytes, with the highest address in use, at exit (`xkrnl`: one log line, tested on a fake arena).
-- [ ] The native boot reserves the guest block (161 MiB on the Vita) before the renderer is created, which is the order already. Installed newlib reserves its heap before main through `_newlib_heap_size_user` (64 MiB from the PC measurement; no `sceLibcHeapSize` reference in this runtime). Set rhi's threshold from the remaining free RAM and Task 5's stack budget; cite measurements and verify on device.
+- [x] The native boot reserves the guest block (161 MiB on the Vita) before the renderer. Installed newlib reserves its heap before main through `_newlib_heap_size_user` (64 MiB from the PC measurement; no `sceLibcHeapSize` reference in this runtime). Rhi leaves 8 MiB still-free user RAM outside vitaGL, from Task 5's stack budgets plus headroom; values and limitations are in the memory note. Free-memory logs prepare device verification in Task 9.
 - [x] If the block cannot be had, the start is refused with its size in the log (exit code 1). A test with a failing reservation hook covers it.
-- [ ] Commit.
+- [x] Commit.
 
 ### Task 5: Thread stacks and workers (M15-D5)
 
@@ -66,7 +66,7 @@
 - [x] Set the Vita's `host_thread_stack_bytes` from it with a margin, and the main thread's stack (`sceUserMainThreadStackSize`) likewise, citing the numbers.
 - [x] `VertexWorkers` on the Vita: the application cores (3) minus the game thread.
 - [x] Native CPU `thread_local` isolation is checked with two concurrent host threads at every native boot, before guest allocations. A unit test also checks the calling CPU/KPCR remain unchanged. Executing the check on the device waits for Task 9.
-- [ ] Commit.
+- [x] Commit.
 
 ### Task 6: Input and the exit (M15-D7, D9)
 

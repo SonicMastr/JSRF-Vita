@@ -9,6 +9,7 @@
 #include "gles2/gl_driver.h"
 
 struct xplat_window;
+namespace rhi { struct GpuOptions; }
 
 namespace rhi::gles2 {
 
@@ -28,6 +29,6 @@ public:
 };
 
 // Makes the platform's context and makes it current on the calling thread. nullptr with `err` set on failure.
-std::unique_ptr<GlContext> create_context(xplat_window* window, std::string& err);
+std::unique_ptr<GlContext> create_context(xplat_window* window, const GpuOptions& options, std::string& err);
 
 }  // namespace rhi::gles2

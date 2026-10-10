@@ -29,7 +29,7 @@ private:
 
 }  // namespace
 
-std::unique_ptr<GlContext> create_context(xplat_window* window, std::string& err) {
+std::unique_ptr<GlContext> create_context(xplat_window* window, const GpuOptions&, std::string& err) {
     auto* sdl_window = static_cast<SDL_Window*>(xplat_window_native(window));
     if (!sdl_window || (SDL_GetWindowFlags(sdl_window) & SDL_WINDOW_OPENGL) == 0) {
         err = "the window was not created with XPLAT_WINDOW_OPENGL_ES";

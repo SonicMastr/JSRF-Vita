@@ -440,7 +440,7 @@ private:
 }  // namespace
 
 std::unique_ptr<Backend> create_gles2_backend(xplat_window* window, const GpuOptions& options, std::string& err) {
-    std::unique_ptr<GlContext> context = create_context(window, err);
+    std::unique_ptr<GlContext> context = create_context(window, options, err);
     if (!context) return nullptr;
     auto backend = std::make_unique<Gles2Backend>(std::move(context), options);
     if (!backend->initialize(err)) return nullptr;

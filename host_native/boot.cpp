@@ -331,7 +331,13 @@ int boot(const Options& o) {
 
     // The guest block (spec M14-D1): guest addresses 0 to 0x0A100000, anywhere in this process.
     static native::GuestMemory memory;   // lives until the process ends, like the guest threads that use it
+#if defined(__vita__)
+    vita::log_free_memory("before guest block");
+#endif
     if (!memory.reserve(err)) return fail("guest memory: " + err);
+#if defined(__vita__)
+    vita::log_free_memory("after guest block");
+#endif
     log::write(log::Level::Info, "guest block: %u MB, arena at guest %s", unsigned(native::kGuestBlockEnd >> 20),
                symbols::hex8(native::kArenaBase).c_str());
 
@@ -486,6 +492,12 @@ int boot(const Options& o) {
     xplat_window* window = null_renderer ? nullptr : xplat_window_create_ex("JSRF", 640, 480, window_flags);
     if (!window && !null_renderer) return fail(std::string("window: ") + xplat_last_error());
     rhi::GpuOptions gpu_options;
+#if defined(__vita__)
+    gpu_options.vita_free_ram_bytes = vita::kRendererFreeRamBytes;
+    vita::log_free_memory("before renderer");
+    log::write(log::Level::Info, "Vita renderer: leaving %u bytes free user RAM outside vitaGL pools",
+               unsigned(vita::kRendererFreeRamBytes));
+#endif
     gpu_options.probe_frames = o.probe_frames;
     gpu_options.probe_dir = o.probe_dir;
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };

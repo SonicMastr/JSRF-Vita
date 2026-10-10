@@ -63,7 +63,8 @@ void TimerQueue::start() {
     xplat_mutex_lock(lock_);
     stop_ = false;
     xplat_mutex_unlock(lock_);
-    thread_ = xplat_thread_create(&TimerQueue::run, this, 0, "xbox timers and DPCs");
+    // Native DPCs can enter translated guest functions, so they need the same host stack floor (M15-D5).
+    thread_ = xplat_thread_create(&TimerQueue::run, this, k_.config.host_thread_stack_bytes, "xbox timers and DPCs");
     if (!thread_) {
         // Without it no timer expires and no DPC runs, and the guest would hang with nothing in the log.
         std::fprintf(stderr, "xkrnl: cannot create the timer/DPC thread\n");

@@ -9,4 +9,8 @@ inline constexpr uint32_t kHeapBytes = 64u << 20;
 // Allow larger ARM/compiler/platform frames and unmeasured routes; device checks are still required.
 inline constexpr uint32_t kGuestHostStackBytes = 256u << 10;
 inline constexpr uint32_t kMainStackBytes = 512u << 10;
+// Future guest/worker/service stacks use at most 2.5 MiB in the observed route; retain 5.5 MiB extra headroom.
+// This is free RAM outside vitaGL, after the heap and guest block are backed (M15 memory note).
+inline constexpr uint32_t kRendererFreeRamBytes = 8u << 20;
+void log_free_memory(const char* phase);
 }  // namespace host::native_host::vita
