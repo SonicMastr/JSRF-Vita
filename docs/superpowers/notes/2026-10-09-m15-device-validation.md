@@ -1,7 +1,8 @@
 # M15 device validation procedure
 
-The native and smoke VPKs build and their package contents are checked. No Vita
-or Vita3K execution has been observed. This procedure prepares Task 9 without
+The native and smoke VPKs build and their package contents are checked. TMServer has launched the smoke build on the connected devkit; input and
+vitaGL initialization were observed. The initial return-value bug is fixed,
+but shader compilation stops before the scene. Native execution is pending. This procedure prepares Task 9 without
 claiming its results. The local staging folder and its game translation, save
 snapshot and hash references remain outside the repository (AGENTS rule 3).
 

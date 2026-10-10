@@ -46,10 +46,10 @@ std::unique_ptr<GlContext> create_context(xplat_window*, const GpuOptions& optio
     }
     // legacy_pool_size 0: the backend never uses vitaGL's immediate-mode emulation. No multisampling: the Xbox frame is
     // 640x480 without it.
-    if (!vglInitExtended(0, kWidth, kHeight, int(options.vita_free_ram_bytes), SCE_GXM_MULTISAMPLE_NONE)) {
-        err = "vglInitExtended failed";
-        return nullptr;
-    }
+    // Installed vitaGL returns whether it clamped the resolution, not whether
+    // initialization succeeded (Vita notes, device validation on 2026-10-09).
+    // Its normal 960x544 return is GL_FALSE; rejecting it exits a live context.
+    (void)vglInitExtended(0, kWidth, kHeight, int(options.vita_free_ram_bytes), SCE_GXM_MULTISAMPLE_NONE);
     // Swap at the display's refresh. The desktop swaps without waiting (context_sdl.cpp), because there a waiting swap
     // ran against the host's own 59.94 Hz pacing and gave 40 fps at the title; how the Vita paces is still to be
     // decided (docs/superpowers/notes/2026-10-07-gles2-vita-notes.md, open problems).

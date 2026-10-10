@@ -1,6 +1,6 @@
 # The GLES2 backend and vitaGL: deviations, facts and open problems
 
-The OpenGL ES 2.0 backend (`libs/rhi/src/gles2/`, spec M13 §3, M15) draws what the SDL GPU backend draws, on a desktop's ES 2.0 driver through SDL3 and on the PS Vita through vitaGL. Every GPU scene in `tests/rhi/test_sdlgpu.cpp` runs on both backends. This note records where the GLES2 backend differs, the facts about vitaGL it depends on, and what is still open. Nothing in it has run on a Vita or in Vita3K yet.
+The OpenGL ES 2.0 backend (`libs/rhi/src/gles2/`, spec M13 §3, M15) draws what the SDL GPU backend draws, on a desktop's ES 2.0 driver through SDL3 and on the PS Vita through vitaGL. Every GPU scene in `tests/rhi/test_sdlgpu.cpp` runs on both backends. This note records where the GLES2 backend differs, the facts about vitaGL it depends on, and what is still open. Smoke startup has now run on the devkit; the scene and native game remain unverified (device findings below).
 
 ## 1. Deviations from the SDL GPU backend
 
@@ -89,7 +89,7 @@ paths. Device export/reload rendering remains Task 9 verification.
 
 ## 3. Open problems
 
-1. **Nothing has run on a Vita.** The VPK builds, but it has not been run on a device or in Vita3K.
+1. **Device validation is incomplete.** Smoke startup has run through TMServer, but shader compilation stops before the scene and the native game is not yet tested.
 2. **The translator's limits.** vitaGL translates GLSL to Cg with macros: `vec4` to `float4`, `mix` to `lerp`, `texture2D` to `tex2D`/`tex2Dbias`, `mod` to `fmod`, `fract` to `frac`, and `s`/`t` to `x`/`y`. SceShaccCg then compiles the result at run time. The sources avoid the identifiers the translator rewrites and Cg's keywords, and they declare no mutable globals. `glslangValidator` checks the GLSL in `scripts/vita_build.sh`, but nothing checks the Cg. The combiner program's 8-stage loop, about 60 vec4 uniforms and chains of `if` on register numbers may exceed SceShaccCg's limits, compile slowly or run slowly. One specialised program per game shader (M16) is the way out.
 3. **Program cache round trip.** The loader/exporter is implemented and SDK-linked (§2). Cold and warm starts must still render identically on the device, with three stored entries followed by three hits.
 4. **Native resolution (M16).** The frame is shown at 640x480, scaled 4:3. Rendering at 960x544 needs xd3d8 and rhi to scale viewports and targets (M15-D6 defers this to M16).
@@ -131,3 +131,25 @@ first target's resource list as defaults for the next target. The SDK-backed
 regression project at `tests/cmake/vita_package/` configures two packages in a
 fresh spaced directory, rejects leaked cached flags and checks both archives:
 configure with `-DVITASDK=/usr/local/vitasdk`, build, then run `ctest` there.
+## Device initialization finding (2026-10-09)
+
+TMServer launched the smoke SELF on the connected devkit from its full host
+path; raw `ux0:` launch returned ENOENT although TMServer could list the files.
+The first smoke log reached `input: gamepads on`, then incorrectly reported
+`vglInitExtended failed`. The installed driver returns a **resolution-fallback
+flag**, not success. Its ordinary 960x544 initialization returns `GL_FALSE`.
+The linked smoke ELF disassembly confirms this: `vglInitWithCustomSizes.part.0`
+at `0x81034C10` sets the stack flag at `+0x5C` to zero at `0x81035676` when the
+requested size fits, then returns that flag at `0x81035644`; initialization
+and setting `vgl_inited` precede the return. The local driver source agrees.
+
+The frontend must continue after this return. The desktop regression under
+`tests/cmake/vita_context` compiles the actual Vita frontend against a narrow
+SDK shim and reproduces rejection of a normal return before the fix. It also
+checks the requested dimensions, memory threshold, display wait and signed
+threshold guard. This does not simulate shader compilation or device memory.
+
+The erroneous early exit also produced a syscall critical-usage report in
+newlib's `_free_vita_heap` (linked symbol `0x811AFF6D`, relocated on device),
+with `sceKernelFreeMemBlock` reporting `0x80024703`. That report is recorded
+separately; fixing the return interpretation does not establish its cause.
