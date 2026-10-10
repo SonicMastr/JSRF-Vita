@@ -40,6 +40,9 @@
 #include "platform.h"
 #include "render_loop.h"
 #include "run_setup.h"
+#if defined(__vita__)
+#include "vita/budget.h"
+#endif
 #include "symbols/csv.h"
 #include "symbols/symbol_db.h"
 #include "util/file.h"
@@ -66,9 +69,17 @@ std::atomic<xkrnl::Kernel*> g_kernel{nullptr};   // set after construction, live
 // Ends the process with `code` after logging `line`. Guest threads may still be running, so nothing is torn down.
 [[noreturn]] void end_process(unsigned code, const char* line) {
     if (code == 0) {
+        uintptr_t low = 0, high = 0;
+        size_t committed = 0;
+        if (xplat_thread_host_stack_range(&low, &high) && xplat_stack_committed_bytes(low, high, &committed))
+            log::write(log::Level::Info, "host stack: main %zu bytes reserved, %zu committed", high - low, committed);
         if (const auto peak = platform::heap_high_water())
             log::write(log::Level::Info, "host heap: high water %zu bytes (runtime allocation payloads)", *peak);
         if (auto* kernel = g_kernel.load()) {
+            for (const auto& stack : kernel->host_stack_usage())
+                log::write(log::Level::Info, "host stack: guest thread %u %zu bytes reserved, %zu committed (%s)",
+                           unsigned(stack.id), stack.reserved_bytes, stack.committed_bytes,
+                           stack.exited ? "exited" : "live");
             const auto usage = kernel->arena_usage();
             log::write(log::Level::Info,
                        "arena budget: peak %zu bytes reserved, %zu bytes committed, highest end 0x%08X (pool included)",
@@ -303,6 +314,9 @@ int boot(const Options& o) {
         log::flush();
         return 1;
     };
+    log::write(log::Level::Info, "checking native thread-local storage");
+    if (!native::check_thread_local_storage()) return fail("native thread-local storage check failed");
+    log::write(log::Level::Info, "native thread-local storage: two-thread CPU isolation passed");
     if (!o.hybrid_only_options.empty()) {
         std::string names;
         for (const std::string& name : o.hybrid_only_options) names += " " + name;
@@ -356,7 +370,13 @@ int boot(const Options& o) {
     kernel_config.arena = memory.arena();
     kernel_config.guest_stack_blocks = true;
     // A guest thread's one host stack holds the translation's C++ frames and all host code (spec M14-D8).
+#if defined(__vita__)
+    kernel_config.host_thread_stack_bytes = vita::kGuestHostStackBytes;
+    log::write(log::Level::Info, "Vita budget: %u bytes heap, %u main stack, %u guest host stack",
+               unsigned(vita::kHeapBytes), unsigned(vita::kMainStackBytes), unsigned(vita::kGuestHostStackBytes));
+#else
     kernel_config.host_thread_stack_bytes = 1u << 20;
+#endif
     if (img.tls) {
         kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
         kernel_config.tls.zero_fill = img.tls->zero_fill;

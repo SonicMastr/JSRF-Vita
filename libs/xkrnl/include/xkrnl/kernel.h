@@ -96,6 +96,14 @@ struct ArenaUsage {
     uint32_t peak_end = 0;
 };
 
+// M15-D5: committed backing is an upper bound on host stack use, including Windows guard pages.
+struct HostStackUsage {
+    uint32_t id = 0;
+    size_t reserved_bytes = 0;
+    size_t committed_bytes = 0;
+    bool exited = false;
+};
+
 // The host stack of one guest thread, as the guest addresses [low, high) it occupies, and the thread's id (the
 // ETHREAD.UniqueThread that PsCreateSystemThreadEx returns). Spec M4b-D12. Hybrid host only: there guest and host
 // addresses are the same, and a guest thread's host stack is where the guest code's frames are; a native host's
@@ -213,6 +221,7 @@ public:
     // The committed pages of every NtAllocateVirtualMemory reservation, in address order (spec M4b-D8 "heap").
     std::vector<MemoryRun> committed_virtual_memory() const;
     ArenaUsage arena_usage() const;
+    std::vector<HostStackUsage> host_stack_usage() const;
 
     // The host stack range of every guest thread this kernel started, including threads that have exited, in address
     // order (spec M4b-D12). Empty where the platform cannot tell a thread's stack range (xplat_thread_stack_range).

@@ -97,7 +97,12 @@ struct ProgramThreads {
 };
 
 ProgramThreads& program_threads() {
+#if defined(__vita__)
+    // M15-D5: three application cores, one running the game; the system core cannot run our workers.
+    static ProgramThreads* const threads = new ProgramThreads(default_worker_count(3));
+#else
     static ProgramThreads* const threads = new ProgramThreads(default_worker_count(xplat_cpu_count()));
+#endif
     return *threads;
 }
 

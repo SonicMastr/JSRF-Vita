@@ -51,6 +51,11 @@ int xplat_thread_sample_pc(uint64_t thread_id, uint64_t* pc);
  * 32 bits (a 64-bit process), with the outputs unchanged. The lockstep hash (spec M4b-D12) uses it to recognise
  * pointers into guest thread stacks. */
 int xplat_thread_stack_range(uint32_t* low, uint32_t* high);
+/* M15-D5 host measurements: full-width bounds of the calling thread, and committed bytes in those bounds.
+ * Committed bytes include the Windows guard page; this is an upper bound on stack use, not an exact call depth.
+ * Each returns 0 without changing outputs when unsupported or invalid. */
+int xplat_thread_host_stack_range(uintptr_t* low, uintptr_t* high);
+int xplat_stack_committed_bytes(uintptr_t low, uintptr_t high, size_t* bytes);
 
 typedef enum xplat_priority {
     XPLAT_PRIORITY_LOW,

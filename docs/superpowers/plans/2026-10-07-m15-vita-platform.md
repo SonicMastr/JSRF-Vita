@@ -62,10 +62,10 @@
 
 ### Task 5: Thread stacks and workers (M15-D5)
 
-- [ ] Measure on the PC: the deepest host stack any guest thread reaches in `new_game.txt`'s 60 s on x64 (Windows: the committed part of each thread's stack at its exit, from `VirtualQuery`), logged per thread.
-- [ ] Set the Vita's `host_thread_stack_bytes` from it with a margin, and the main thread's stack (`sceUserMainThreadStackSize`) likewise, citing the numbers.
-- [ ] `VertexWorkers` on the Vita: the application cores (3) minus the game thread.
-- [ ] `thread_local` on the device: a unit test runs on every host. The device check waits for Task 9.
+- [x] Measure on the PC: committed backing of every guest thread in `new_game.txt`'s 60 s on x64 (Windows `VirtualQuery` at exit or run completion for live threads), logged per thread. This is an upper bound, not an exact call depth.
+- [x] Set the Vita's `host_thread_stack_bytes` from it with a margin, and the main thread's stack (`sceUserMainThreadStackSize`) likewise, citing the numbers.
+- [x] `VertexWorkers` on the Vita: the application cores (3) minus the game thread.
+- [x] Native CPU `thread_local` isolation is checked with two concurrent host threads at every native boot, before guest allocations. A unit test also checks the calling CPU/KPCR remain unchanged. Executing the check on the device waits for Task 9.
 - [ ] Commit.
 
 ### Task 6: Input and the exit (M15-D7, D9)

@@ -2,6 +2,7 @@
 
 #include <game/recomp/runtime.h>
 #include <xkrnl/kernel.h>
+#include <xplat/xplat.h>
 
 #include <array>
 #include <atomic>
@@ -40,6 +41,31 @@ struct ThreadState {
 };
 thread_local ThreadState t_state;
 
+struct TlsProbe {
+    xplat_mutex* mutex;
+    xplat_cond* changed;
+    unsigned ready = 0;
+    bool release = false;
+    uintptr_t addresses[2]{};
+    uint32_t values[2]{};
+};
+struct TlsProbeStart { TlsProbe* probe; unsigned slot; };
+
+int run_tls_probe(void* argument) {
+    const auto& start = *static_cast<TlsProbeStart*>(argument);
+    auto& probe = *start.probe;
+    xplat_mutex_lock(probe.mutex);
+    // Both threads stay alive with different values before either reads its value back (M15-D5).
+    t_state.cpu.eax = 0x12340000u + start.slot;
+    probe.addresses[start.slot] = reinterpret_cast<uintptr_t>(&t_state);
+    ++probe.ready;
+    xplat_cond_broadcast(probe.changed);
+    while (!probe.release) xplat_cond_wait(probe.changed, probe.mutex);
+    probe.values[start.slot] = t_state.cpu.eax;
+    xplat_mutex_unlock(probe.mutex);
+    return 0;
+}
+
 void default_stop(const char* line) {
     std::fprintf(stderr, "%s\n", line);
     std::fflush(stderr);
@@ -75,6 +101,34 @@ void uninstall() {
     xkrnl::set_guest_caller(nullptr);
     game::recomp::set_hooks(nullptr);
     t_state = ThreadState{};
+}
+
+bool check_thread_local_storage() {
+    TlsProbe probe{xplat_mutex_create(), xplat_cond_create()};
+    if (!probe.mutex || !probe.changed) {
+        if (probe.changed) xplat_cond_destroy(probe.changed);
+        if (probe.mutex) xplat_mutex_destroy(probe.mutex);
+        return false;
+    }
+    TlsProbeStart starts[2]{{&probe, 0}, {&probe, 1}};
+    xplat_thread* threads[2]{};
+    unsigned created = 0;
+    for (; created < 2; ++created) {
+        threads[created] = xplat_thread_create(&run_tls_probe, &starts[created], 128u << 10, "native TLS check");
+        if (!threads[created]) break;
+    }
+    xplat_mutex_lock(probe.mutex);
+    while (probe.ready < created) xplat_cond_wait(probe.changed, probe.mutex);
+    probe.release = true;
+    xplat_cond_broadcast(probe.changed);
+    xplat_mutex_unlock(probe.mutex);
+    for (unsigned i = 0; i < created; ++i) xplat_thread_join(threads[i]);
+    xplat_cond_destroy(probe.changed);
+    xplat_mutex_destroy(probe.mutex);
+    return created == 2 && probe.addresses[0] != probe.addresses[1] &&
+           probe.addresses[0] != reinterpret_cast<uintptr_t>(&t_state) &&
+           probe.addresses[1] != reinterpret_cast<uintptr_t>(&t_state) &&
+           probe.values[0] == 0x12340000u && probe.values[1] == 0x12340001u;
 }
 
 void set_external(uint32_t address, xkrnl::NativeEntry entry) {

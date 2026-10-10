@@ -70,6 +70,7 @@ int guest_thread_main(void* arg) {
     auto* t = static_cast<ThreadContext*>(arg);
     bind_current_thread(*t);
     record_current_stack(t->owner->stack_ranges, t->unique_id);   // spec M4b-D12
+    t->owner->host_stacks.record_current(t->unique_id);   // M15-D5 host budget, full-width addresses
     pass_start_gate(*t);
     if (uses_stack_blocks(*t->owner)) {
         // Spec M4b-D13: the stack block is allocated here, after the start gate, while this thread holds the token.
@@ -134,6 +135,7 @@ bool begin_thread_exit(ThreadContext& t, NTSTATUS exit_status) {
 
 void complete_thread_exit(ThreadContext& t, bool hands_on_token) {
     KernelState& k = *t.owner;
+    k.host_stacks.finish(t.unique_id);   // the OS still owns this stack; no dispatcher lock held (M15-D5)
     unbind_current_thread();
     release_thread_stacks(t);   // spec M4b-D13: arena memory, freed before the hand-on like the pool blocks (P1)
     k.threads.destroy(&t);

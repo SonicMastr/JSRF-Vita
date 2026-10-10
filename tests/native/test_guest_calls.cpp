@@ -18,6 +18,16 @@
 
 #include "native_fixture.h"
 
+TEST_CASE("native CPU thread-local storage survives two concurrent host threads") {
+    NativeFixture fixture;
+    auto& cpu = native::thread_cpu();
+    cpu.eax = 0x87654321;
+    const uint32_t kpcr = xkrnl::current_kpcr();
+    REQUIRE(native::check_thread_local_storage());
+    CHECK(cpu.eax == 0x87654321);
+    CHECK(xkrnl::current_kpcr() == kpcr);
+}
+
 using namespace xkrnl;
 
 namespace {
