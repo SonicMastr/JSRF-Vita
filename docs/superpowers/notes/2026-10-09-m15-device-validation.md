@@ -211,3 +211,15 @@ A standalone device probe returns from its BC1/BC2 POT and NPOT mip uploads,
 but small levels report SceGxmDbg transfer-width errors despite `glGetError`
 returning zero. Successful GL returns therefore do not establish correct
 small-mip uploads, nor exclude an in-flight texture-allocation problem.
+
+The texture-snapshot and bounded frame-reuse changes pass the prior host
+allocation failures. `native-gles-frame-reuse` records 307 returned compressed
+uploads, then stops at `game::math::lerp`'s first `VLDR s14,[r1]`, linked
+ELF `0x81CEEB60`, runtime `0x81D29B60`. Module entry `0x8103CFB1` establishes
+relocation `0x3B000`. There is no allocation-handler report on this run.
+Driver diagnostics also name transfer source addresses not aligned to 16.
+Neither the pointer value nor the relationship between these failures is
+known yet. TMServer refuses register reads/suspension of the application-
+suspended process even after attachment; its private console/ELF/modules and
+upload logs were preserved and only that owned process was killed. The next
+run launches in `psp2run /debug` mode to capture the exception registers.

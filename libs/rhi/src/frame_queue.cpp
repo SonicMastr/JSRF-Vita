@@ -9,6 +9,25 @@
 
 namespace rhi {
 
+FrameList FrameQueue::acquire_frame() {
+    FrameList frame;
+    xplat_mutex_lock(lock_);
+    std::swap(frame, reusable_);
+    xplat_mutex_unlock(lock_);
+    return frame;
+}
+
+void FrameQueue::recycle_locked(FrameList&& frame) {
+    if (frame.arena().capacity() >= reusable_.arena().capacity()) reusable_ = std::move(frame);
+}
+
+void FrameQueue::recycle_frame(FrameList&& frame) {
+    frame.reset();
+    xplat_mutex_lock(lock_);
+    recycle_locked(std::move(frame));
+    xplat_mutex_unlock(lock_);
+}
+
 FrameQueue::FrameQueue(size_t capacity)
     : capacity_(capacity == 0 ? 1 : capacity), lock_(xplat_mutex_create()), arrived_(xplat_cond_create()) {
     // Nothing can hand frames over without them; stop loudly, like xkrnl's ExitSignal does.
@@ -47,6 +66,9 @@ size_t FrameQueue::push(FrameList&& frame) {
         const auto after = frames_.erase(victim);
         FrameList& next = after == frames_.end() ? frame : *after;
         next.absorb_resources(std::move(dropped));
+        // Its resources now belong to next. Reuse the obsolete draw storage instead of fragmenting the host heap.
+        dropped.reset();
+        recycle_locked(std::move(dropped));
         ++dropped_;
         dropped_now = 1;
     }

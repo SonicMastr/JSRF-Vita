@@ -1,4 +1,5 @@
 #include "render_loop.h"
+#include <utility>
 
 namespace host {
 namespace {
@@ -48,6 +49,7 @@ LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const 
         }
         last_frame_number = frame.frame_number();
         report_if_slow(hooks, "execute", execute_start, hooks.now_ns(), last_frame_number);
+        queue.recycle_frame(std::move(frame));
         ++result.frames;
         if (hooks.frame_presented) hooks.frame_presented(result.frames, hooks.now_ns());
     }

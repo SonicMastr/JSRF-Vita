@@ -37,7 +37,41 @@ TEST_CASE("frame reservation does not repeat a one-time texture upload") {
     }
     const auto& next = detail::frame();
     CHECK(next.arena().empty());
-    CHECK(next.arena().capacity() == expected_draw_bytes);
+    CHECK(next.arena().capacity() >= expected_draw_bytes);
+    CHECK(next.arena().capacity() <= expected_draw_bytes + (expected_draw_bytes ? 4 : 0));
+    CHECK(next.texture_updates().empty());
+}
+
+TEST_CASE("frame reservations fit small recurring draw growth without a replacement arena") {
+    D3dFixture fixture;
+    create_jsrf_device();
+    auto& recording = detail::frame();
+    constexpr size_t previous_bytes = 7u << 20;
+    rhi::DrawCall draw{};
+    draw.vertices = recording.allocate(previous_bytes);
+    recording.draw(draw);
+    auto finished = detail::finish_frame(); // Keep the preceding arena live while recording the next one.
+    auto& next = detail::frame();
+    const size_t reserved = next.arena().capacity();
+    const auto growth = next.allocate(previous_bytes + 1792);
+    CHECK(growth.size == previous_bytes + 1792);
+    CHECK(next.arena().capacity() == reserved);
+    CHECK(next.arena().capacity() <= (8u << 20));
+    CHECK(finished.arena().size() == previous_bytes);
+}
+
+TEST_CASE("Swap acquires dropped frame storage for the next recording") {
+    D3dFixture fixture;
+    create_jsrf_device();
+    for (unsigned i = 0; i < 3; ++i) {
+        detail::frame().allocate(2u << 20);
+        D3DDevice_Swap(0);
+    }
+    const auto& next = detail::frame();
+    CHECK(fixture.frames.dropped() == 1);
+    CHECK(next.frame_number() == 4);
+    CHECK(next.arena().empty());
+    CHECK(next.arena().capacity() >= (2u << 20));
     CHECK(next.texture_updates().empty());
 }
 

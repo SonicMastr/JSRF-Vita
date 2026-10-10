@@ -79,7 +79,7 @@ void upload_levels(const D3DBaseTexture& t, const Conversion& c, const TextureEn
         const LevelLayout l = level_layout(t, level);
         const uint8_t* src = guest_ptr<const uint8_t>(t.Data + l.offset);
         if (!c.swizzled) {
-            frame.update_texture(e.id, level, frame.append(src, l.bytes));   // BC blocks, tightly packed
+            frame.update_texture(e.id, level, src, l.bytes);   // BC blocks, tightly packed
             continue;
         }
         // Each level is a swizzled surface of its own size (resources.cpp level_layout).
@@ -87,7 +87,7 @@ void upload_levels(const D3DBaseTexture& t, const Conversion& c, const TextureEn
         xgraphics::unswizzle_rect(src, l.width, l.height, c.bytes_per_pixel, linear.data(), l.width * c.bytes_per_pixel);
         rgba.resize(size_t(l.width) * l.height * 4);
         c.expand(linear.data(), l.width * l.height, rgba.data());
-        frame.update_texture(e.id, level, frame.append(rgba.data(), rgba.size()));
+        frame.update_texture(e.id, level, rgba.data(), rgba.size());
     }
 }
 
@@ -156,7 +156,7 @@ rhi::TextureId TextureCache::magenta(rhi::FrameList& frame) {
         magenta_id_ = next_id_++;
         frame.create_texture(magenta_id_, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 1, 1, 1});
         const uint8_t texel[4] = {255, 0, 255, 255};   // opaque magenta (spec M3b-D9)
-        frame.update_texture(magenta_id_, 0, frame.append(texel, sizeof texel));
+        frame.update_texture(magenta_id_, 0, texel, sizeof texel);
     }
     return magenta_id_;
 }

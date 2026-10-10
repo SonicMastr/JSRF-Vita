@@ -110,6 +110,21 @@ extend the contract to arbitrary x87 NaN payload-selection differences.
   capped at the preceding arena size for shared ranges. One-time texture
   uploads grow their own frame but do not inflate several queued frames'
   initial reservations (device memory note, title allocation trace).
+  The draw-only hint has a 12.5% margin, aligned to four bytes and bounded
+  by the vector's maximum size, so small following-frame increases do not
+  require a second large arena to coexist with the first.
+  The texture cache records each mip in separately owned immutable storage;
+  queue drops transfer its ownership without pixel copies. The legacy arena
+  upload API remains valid. SDL packs owned mips into its transfer buffer;
+  GLES2 uploads directly and allocates a vertex buffer for the draw arena
+  only (M3b §4.2 amendment and M15 device memory note).
+  The frame queue retains at most one cleared spare frame, preferring its
+  larger arena, from completed or dropped frames after their resources have
+  been transferred. Swap acquires it for the next recording. Every record
+  and owned snapshot is cleared before reuse; vector capacity remains.
+  Existing storage large enough for the last actual draw bytes is kept
+  without reallocating for the spare-capacity hint. Pending queue capacity
+  stays two, and protected probe frames retain their existing semantics.
 - Platform sleeps round positive delays up to microseconds and correct against
   their deadline; zero-delay calls are invalid on the device. All Vita entry
   returns, including native startup failures, flush diagnostics and use

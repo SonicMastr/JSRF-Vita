@@ -1,10 +1,23 @@
 #include <cstring>
 #include <algorithm>
 #include <stdexcept>
+#include <limits>
 
 #include "rhi/rhi.h"
 
 namespace rhi {
+
+void FrameList::reset() {
+    frame_number_ = 0;
+    commands_.clear();
+    passes_.clear();
+    arena_.clear();
+    texture_creates_.clear();
+    texture_updates_.clear();
+    texture_destroys_.clear();
+    clears_.clear();
+    draws_.clear();
+}
 
 void FrameList::begin_frame(uint64_t frame_number) {
     frame_number_ = frame_number;
@@ -66,6 +79,19 @@ void FrameList::update_texture(TextureId id, uint32_t mip, ArenaRange data) {
     commands_.push_back(Command::UpdateTexture);
 }
 
+void FrameList::update_texture(TextureId id, uint32_t mip, const void* bytes, size_t size) {
+    if (size > std::numeric_limits<uint32_t>::max()) throw std::length_error("texture upload exceeds addressable storage");
+    auto pixels = std::make_shared<std::vector<uint8_t>>(size);
+    if (size != 0) std::memcpy(pixels->data(), bytes, size);
+    texture_updates_.push_back(TextureUpdate{id, mip, {0, uint32_t(size)}, std::move(pixels)});
+    commands_.push_back(Command::UpdateTexture);
+}
+
+const uint8_t* FrameList::texture_bytes(const TextureUpdate& update) const {
+    if (update.pixels) return update.pixels->data() + update.data.offset;
+    return arena_.data() + update.data.offset;
+}
+
 void FrameList::destroy_texture(TextureId id) {
     texture_destroys_.push_back(id);
     commands_.push_back(Command::DestroyTexture);
@@ -99,9 +125,14 @@ void FrameList::absorb_resources(FrameList&& dropped) {
                 moved.push_back(c);
                 break;
             case Command::UpdateTexture: {
-                // The dropped frame's records point into its own arena; copy the bytes into this arena.
                 const TextureUpdate& u = dropped.texture_updates_[update++];
-                updates.push_back(TextureUpdate{u.id, u.mip, append(dropped.arena_.data() + u.data.offset, u.data.size)});
+                if (u.pixels) {
+                    // Ownership follows the command; immutable bytes need no copy while either frame exists.
+                    updates.push_back(u);
+                } else {
+                    // Legacy ranges point into the dropped arena and must be copied before it is freed.
+                    updates.push_back(TextureUpdate{u.id, u.mip, append(dropped.texture_bytes(u), u.data.size)});
+                }
                 moved.push_back(c);
                 break;
             }

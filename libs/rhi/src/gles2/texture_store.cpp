@@ -85,7 +85,7 @@ void TextureStore::upload(const TextureUpdate& update, const std::vector<uint8_t
     const TextureDesc& d = entry.desc;
     const gl::GLsizei width = gl::GLsizei(std::max<uint32_t>(1, d.width >> update.mip));
     const gl::GLsizei height = gl::GLsizei(std::max<uint32_t>(1, d.height >> update.mip));
-    const uint8_t* bytes = arena.data() + update.data.offset;
+    const uint8_t* bytes = update.pixels ? update.pixels->data() + update.data.offset : arena.data() + update.data.offset;
     gl_.ActiveTexture(gl::TEXTURE0);
     gl_.BindTexture(gl::TEXTURE_2D, entry.texture);
     const gl::GLenum compressed = gl_compressed_format(d.format);
