@@ -11,6 +11,7 @@
 #include "gles2/program_cache_vita.h"
 #include "gles2/vita_compiler.h"
 #include "gles2/vita_data_pool.h"
+#include "gles2/vita_compressed_upload.h"
 
 #if JSRF_VITAGL_POOL_VERIFIED
 // Linker wrapping applies to the verified archive's external pool references.
@@ -41,6 +42,13 @@ public:
     }
     const char* name() const override { return "vitagl"; }
     DriverTraits traits() const override { return kVitaGlDriver; }
+    int texture_upload_status() const override {
+#if JSRF_VITAGL_POOL_VERIFIED
+        return compressed_upload_status();
+#else
+        return 0;
+#endif
+    }
     uint32_t load_cached_program(const std::string& identity) override { return load_vita_program(identity, log_); }
     void save_cached_program(uint32_t program, const std::string& identity) override {
         save_vita_program(program, identity, log_);

@@ -166,6 +166,29 @@ texture storage: four square tails (1x1/2x2) and eight rectangular cases
 (1x16, 2x32, 16x1, 32x2) all match. Its console has no GXM error reports.
 These are upload-byte checks, not assertions about sampled image pixels.
 
+### Compressed upload lifetime (2026-10-10)
+
+The installed `gpu_utils.o` compressed uploader calls `vgl_realloc` for
+higher mip levels before submitting `sceGxmTransferCopy`. These 2D writes
+are asynchronous; there is no normal-mip transfer drain in that path. Two
+fresh live native launches stop in kernel mspace reallocation reached from
+this uploader. A private before/after `sceGxmTransferFinish` experiment
+passes title loading and renders the animated logo, then reaches a separate
+CPU frame-arena allocation failure. This supports a lifetime defect without
+proving every corruption byte's origin.
+
+The SHA-256-gated compatibility layer now wraps `glCompressedTexImage2D`,
+completing earlier writes before the driver's allocation can change, and
+completing the new write before its source can be released. All GL arguments
+pass through unchanged. A failed wait prevents subsequent uploads, and the
+backend returns its SDK status through the native host's persistent log and
+controlled exit path. The lifetime regression fails without the waits and
+passes with them. An actual-wrapper shim fails both wait-error paths before
+the propagation fix and passes them afterward, including argument retention
+and suppression of later uploads after an error.
+The SDK build is warning-free; full production-wrapper device validation
+and the separate live frame-memory failure remain pending.
+
 ## 3. Open problems
 
 1. **Device validation is incomplete.** The smoke scene and controls run through TMServer. The native game completes the full route after CPU heap and packed-vector fixes; vertex-program exhaustion and compressed mip-tail repair are being validated separately. See the device and memory notes for observed limits.

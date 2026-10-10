@@ -31,7 +31,7 @@ if(VITA)
   # vitaGL and what it needs from VitaSDK: vitaShaRK and the SceShaccCg runtime compiler it drives, NEON math, and the
   # system modules it calls.
   target_sources(rhi PRIVATE src/gles2/context_vita.cpp src/gles2/program_cache_vita.cpp
-    src/gles2/vita_compressed_tail.cpp)
+    src/gles2/vita_compressed_tail.cpp src/gles2/vita_compressed_upload.cpp)
   find_library(rhi_vitagl_archive vitaGL REQUIRED)
   file(SHA256 "${rhi_vitagl_archive}" rhi_vitagl_sha256)
   set(rhi_vitagl_cache_verified 0)
@@ -40,9 +40,10 @@ if(VITA)
     # vgl.o's temporary pool ignores alignment; gpu_utils.o's transfer calls
     # require 16-byte payloads. Wrap only this archive's verified pool ABI.
     target_link_options(rhi INTERFACE "-Wl,--wrap=vgl_reserve_data_pool" "-Wl,--wrap=sceGxmTransferCopy"
+      "-Wl,--wrap=glCompressedTexImage2D"
       # The wrapped references arise in vitaGL, after rhi's static archive.
       # Pull the compatibility object before scanning that later library.
-      "-Wl,--undefined=__wrap_sceGxmTransferCopy")
+      "-Wl,--undefined=__wrap_sceGxmTransferCopy" "-Wl,--undefined=__wrap_glCompressedTexImage2D")
   else()
     message(STATUS "vitaGL archive has unverified program serialization; shader cache disabled")
   endif()

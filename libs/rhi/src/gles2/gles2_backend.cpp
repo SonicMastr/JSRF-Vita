@@ -134,7 +134,14 @@ public:
         for (const TextureCreate& create : frame.texture_creates()) {
             if (!textures_.create(create, err)) return false;
         }
-        for (const TextureUpdate& update : frame.texture_updates()) textures_.upload(update, frame.arena());
+        for (const TextureUpdate& update : frame.texture_updates()) {
+            textures_.upload(update, frame.arena());
+            const int status = context_->texture_upload_status();
+            if (status) {
+                err = "compressed texture transfer wait failed: " + hex(uint32_t(status));
+                return false;
+            }
+        }
         upload_vertices(frame);
         if (!run_passes(frame, err)) return false;
         if (detail::take_due_probes(pending_probes_, frame.frame_number())) probe(frame);

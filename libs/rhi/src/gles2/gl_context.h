@@ -27,6 +27,8 @@ public:
     virtual const char* name() const = 0;
     // What the backend must know about the driver behind the context (gl_driver.h).
     virtual DriverTraits traits() const = 0;
+    // Native upload errors that a compatibility wrapper cannot report as GL errors.
+    virtual int texture_upload_status() const { return 0; }
     // Optional platform cache. A miss returns zero and Programs compiles from its source; desktops default to misses.
     virtual uint32_t load_cached_program(const std::string&) { return 0; }
     virtual void save_cached_program(uint32_t, const std::string&) {}
