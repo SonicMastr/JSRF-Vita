@@ -26,32 +26,32 @@
 ### Task 1: The spec and the option file (M15-D2)
 
 - [ ] Branch `m15` from main after M14b's merge. Commit the spec, with D5 amended: M14b added `Config::host_thread_stack_bytes`, and the Vita sets it from Task 5's measurement.
-- [ ] Test first, `tests/host_common/test_option_file.cpp`:
+- [x] Test first, `tests/host_common/test_option_file.cpp`:
   - `host::read_option_file(path, args, err)` reads one option per line into `args`, its value split from it at the first space, the rest kept whole (a path may hold spaces);
   - blank lines and lines starting with `#` are skipped;
   - a missing file is no error (no options);
   - an unreadable file is an error;
   - `parse_cli` of the file's options followed by argv lets argv win for single-valued options (`--run-for`).
-- [ ] `host_common/cli.cpp`: `--options <file>` on both hosts. The Vita entry reads `ux0:data/jsrf/jsrf.cfg` without it.
-- [ ] README's options table gains `--options`. Commit.
+- [x] `host_common/cli.cpp`: `--options <file>` on both hosts. The Vita entry reads `ux0:data/jsrf/jsrf.cfg` without it.
+- [x] README's options table gains `--options`. Commit.
 
 ### Task 2: The libraries and `host_common` on the Vita (M15-D1, D3)
 
-- [ ] `cmake/vita_build.cmake` adds `xapi`, `xd3d8`, `xdsound` and `host_common`. Fix what VitaSDK's GCC and newlib refuse (expect: 64-bit `printf` formats, `std::filesystem` corners, thread priorities).
-- [ ] `host_common/vita/platform.cpp`:
+- [x] `cmake/vita_build.cmake` adds `xapi`, `xd3d8`, `xdsound` and `host_common`. Fix what VitaSDK's GCC and newlib refuse (expect: 64-bit `printf` formats, `std::filesystem` corners, thread priorities).
+- [x] `host_common/vita/platform.cpp`:
   - `executable_path` is `app0:/eboot.bin`;
   - `current_thread_id` is `sceKernelGetThreadId`;
   - `open_file` and `open_log_file` are `fopen`;
   - descriptor writes use newlib's `write` on fd 2 and the log's `fileno`; newlib translates these to kernel handles (Vita notes §4), and the logger mirrors crash messages to both.
-- [ ] `host_common/CMakeLists.txt` chooses `vita/` when `VITA` is set.
-- [ ] Commit.
+- [x] `host_common/CMakeLists.txt` chooses `vita/` when `VITA` is set.
+- [x] Commit.
 
 ### Task 3: `jsrf-native` for the Vita, packed (M15-D1, D2)
 
-- [ ] `host_native/CMakeLists.txt` builds `jsrf-native` on the Vita when `game_recomp` exists. `vita_create_self(UNSAFE)` (vitaGL), `vita_create_vpk(jsrf.vpk JSRF00002 ...)`, with `symbols/` packed as `app0:symbols/` (committed facts) and placeholder LiveArea art from `apps/vita_smoke/livearea/make_placeholder_art.py`, given a label argument.
-- [ ] `host_native/main.cpp`: on the Vita, argv is empty, so the entry builds the defaults from M15-D2 (`--xbe ux0:data/jsrf/game/default.xbe --userdata ux0:data/jsrf/userdata --log ux0:data/jsrf/jsrf.log --renderer gles2`), then `ux0:data/jsrf/jsrf.cfg`, through Task 1's reader. A test checks the defaults on the PC with `--options`.
-- [ ] `scripts/vita_build.sh` takes `JSRF_RECOMP_DIR` from the environment into the cache, and copies `jsrf.vpk` next to `jsrf_smoke.vpk` when it is built.
-- [ ] The VPK builds warning-free. Commit.
+- [x] `host_native/CMakeLists.txt` builds `jsrf-native` on the Vita when `game_recomp` exists. `vita_create_self(UNSAFE)` (vitaGL), `vita_create_vpk(jsrf.vpk JSRF00002 ...)`, with `symbols/` packed as `app0:symbols/` (committed facts) and placeholder LiveArea art from `apps/vita_smoke/livearea/make_placeholder_art.py`, given a label argument.
+- [x] `host_native/main.cpp`: on the Vita, argv is empty, so the entry builds the defaults from M15-D2 (`--xbe ux0:data/jsrf/game/default.xbe --userdata ux0:data/jsrf/userdata --log ux0:data/jsrf/jsrf.log --renderer gles2`), then `ux0:data/jsrf/jsrf.cfg`, through Task 1's reader. A test checks the defaults on the PC with `--options`.
+- [x] `scripts/vita_build.sh` takes `JSRF_RECOMP_DIR` from the environment into the cache, and copies `jsrf.vpk` next to `jsrf_smoke.vpk` when it is built.
+- [x] The VPK builds warning-free. Commit.
 
 ### Task 4: The memory plan (M15-D4)
 
@@ -70,13 +70,13 @@
 
 ### Task 6: Input and the exit (M15-D7, D9)
 
-- [ ] Test first, `tests/xplat/test_vita_pad.cpp` (pure, every host): the map from the Vita's buttons, sticks and touch points to an Xbox pad snapshot:
+- [x] Test first, `tests/xplat/test_vita_pad.cpp` (pure, every host): the map from the Vita's buttons, sticks and touch points to an Xbox pad snapshot:
   - L/R as the triggers, fully pressed;
   - the rear panel's halves as White and Black;
   - the front panel's lower corners as the stick clicks.
-- [ ] `libs/xplat/src/vita/pad.cpp` reads `sceCtrlPeekBufferPositive` and `sceTouchPeek` into the map, if SDL's Vita gamepad does not give all of it.
-- [ ] `end_process` on the Vita calls `sceKernelExitProcess`. Holding Start and Select for 2 s ends the run (`user quit`, exit code 0), detected in the host's pump. A crash handler is added if the SDK has one; otherwise the log's last line names where it stopped.
-- [ ] Commit.
+- [x] `libs/xplat/src/vita/pad.cpp` reads `sceCtrlPeekBufferPositive` and `sceTouchPeek` into the map, if SDL's Vita gamepad does not give all of it.
+- [x] `end_process` on the Vita calls `sceKernelExitProcess`. Holding Start and Select for 2 s ends the run (`user quit`, exit code 0), detected in the host's pump. A crash handler is added if the SDK has one; otherwise the log's last line names where it stopped.
+- [x] Commit.
 
 ### Task 7: The renderer on the Vita (M15-D6)
 
