@@ -17,6 +17,14 @@
 5. **Speed is known.** The log's frame lines give the device's frame rate at the title and in the garage, and a profile names the functions M16 starts with.
 6. **Docs.** README (the Vita section: building, installing, the files the user copies, what has been seen on a device), AGENTS and this spec.
 
+The Vita native host reports FPS every 30 presented frames so that title and
+garage windows can be measured at the current low speed. Other hosts retain
+600-frame windows and their existing pacing requirements. FPS counts actual
+presents, including render execution and display waits; hash calculation,
+protected readback and private observers must be excluded from performance
+baselines. QPC drift in unpaced deterministic mode describes virtual time
+relative to wall time, rather than clock accuracy in normal mode.
+
 ## 2. Decisions
 
 | # | Decision | Rationale |

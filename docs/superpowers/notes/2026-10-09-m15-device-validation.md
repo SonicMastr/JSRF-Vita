@@ -281,9 +281,59 @@ the stage program from 8,142 to 10,859 ms, the combiner from 10,874 to
 and matches the first 2,160 frames. Frame 2,161 (tick 2,302) differs in the
 guest heap against the default-override PC reference; this is being isolated
 with matching PC/device dumps. It is distinct from the completed no-override
-full comparison. The frame-600 probe reports 2,635 colours and the expected
-warning-screen difference hash. Full default-override hash parity and
+full comparison. The inspected frame-600 probe shows the Smilebit logo;
+frame 1,800 shows the warning screen. Full default-override hash parity and
 inspection of the protected probe images remain pending. These hash/readback
 timings are not performance baselines.
 The original devkit memory setting must be restored after console-sized
 tests finish.
+
+### Live title playback and a separate upload failure
+
+The private `native-live-drain` run reaches the animated JSRF title in Console
+Size mode with default overrides, live input and the audio device enabled.
+Its audio observer forwards arguments/results unchanged and records 5,376
+successful output calls, 217 nonzero buffers, peak sample 14,696 and no output
+failures. This establishes nonzero buffers accepted by the hardware API;
+physical audibility remains unverified. The observer and texture waits affect
+timing, so its render durations are not an uninstrumented baseline.
+
+That run eventually fails a frame-arena reservation and then the watchdog.
+It does not establish complete live gameplay. The original live build and
+a fresh build with the scalar-normalizer correction both reproduce a kernel
+mspace reallocation abort reached from `gpu_alloc_compressed_texture` during
+title loading. The latter's measured native relocation is `0x5C000`, and its
+backtrace `0x81BCFE55` resolves to linked `0x81B73E55` after `vgl_realloc`.
+The synchronization experiment drains GXM 2D transfers before and after each
+compressed upload and passes this loading point. Async writes into reallocated
+storage are a source-supported explanation, not a proven origin for every
+corrupt metadata byte. The separate rapid-mip probe completes without a fault
+and does not reproduce native drawing's lifetime pattern.
+
+
+### Corrected default-override protected comparison
+
+`native-segment-gles-parity` completes under Console Size and exits 0. The
+fetched hash log exactly matches every frame/tick and all three regions of
+the 3,597-line PC reference; its 25 later frames are outside that reference.
+The fetched frame-2,161 globals (600,340 bytes), object (34,880 bytes), heap
+(16,551,936 bytes) and region map are byte-identical to the PC dump.
+Protected images at 600, 1,800, 2,161, 2,554, 3,000 and 3,590 were fetched
+and inspected privately: Smilebit logo, anti-graffiti warning, dark scene
+transitions, Corn's garage dialogue and the playable garage scene. The
+final draw summary reports 80,544 executed and zero skipped. These hash and
+readback timings are excluded from performance baselines. The immutable
+test package uses the production successful compressed-transfer ordering;
+its earlier fatal error branch does not verify the subsequently corrected
+sticky-error path. That path is covered by the actual-wrapper shim tests.
+
+The Windows five-boot pacing diagnostic passes at the unchanged threshold.
+Its scoped observer records no file operation lasting at least 40 ms, so
+it does not reproduce or explain the earlier 51.23 FPS window. Normal
+CMake configuration and binaries were restored and rebuilt successfully
+in a fresh developer-shell process after the observer run.
+
+The installed TMServer command list and interop assembly expose controller
+recording, screenshots, performance capture and audio-owner metadata, but
+no direct audio-sample capture API was found. Hardware acceptance of nonzero
+title samples remains established; physical audibility remains unknown.

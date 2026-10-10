@@ -42,3 +42,19 @@ TEST_CASE("FrameStats shows a game clock that runs too fast as positive drift") 
     clock.speed = 3;   // what the unpatched RDTSC would look like, roughly: 3 times too many ticks
     CHECK(line_after_ten_seconds(clock) == "frame 601: 59.94 fps, game QPC drift 200.00%");
 }
+
+TEST_CASE("FrameStats supports short device windows and resets each interval") {
+    FakeGameClock clock;
+    host::FrameStats stats([&clock] { return clock.ticks(); }, 30);
+    CHECK_FALSE(stats.on_frame(11, clock.host_ns).has_value());
+    clock.host_ns = 29'000'000'000;
+    CHECK_FALSE(stats.on_frame(40, clock.host_ns).has_value());
+    clock.host_ns = 30'000'000'000;
+    REQUIRE(stats.on_frame(41, clock.host_ns) ==
+            "frame 41: 1.00 fps, game QPC drift 0.00%");
+    clock.host_ns = 44'500'000'000;
+    CHECK_FALSE(stats.on_frame(70, clock.host_ns).has_value());
+    clock.host_ns = 45'000'000'000;
+    REQUIRE(stats.on_frame(71, clock.host_ns) ==
+            "frame 71: 2.00 fps, game QPC drift 0.00%");
+}

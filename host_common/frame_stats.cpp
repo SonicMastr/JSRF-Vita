@@ -15,7 +15,7 @@ std::optional<std::string> FrameStats::on_frame(uint64_t frames, uint64_t host_n
         last_game_ticks_ = game_ticks_();
         return std::nullopt;
     }
-    if (frames - last_frames_ < kFramesPerLine) return std::nullopt;
+    if (frames - last_frames_ < frames_per_line_) return std::nullopt;
     const double host_s = double(host_ns - last_ns_) / 1e9;
     const double fps = double(frames - last_frames_) / host_s;
     // How far the game's clock is from host time over this interval (spec M3a criterion 3, plan ruling P5). The game

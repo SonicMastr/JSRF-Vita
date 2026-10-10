@@ -553,7 +553,12 @@ int boot(const Options& o) {
     if (!kernel.start_entry_thread(img.entry_point, img.stack_size, err)) return fail("entry thread: " + err);
     if (o.deterministic) lockstep::start_watchdog(kernel, syms, &end_process);
 
+#if defined(__vita__)
+    // M15 criterion 5: 600 presents take several minutes on the current device path.
+    FrameStats stats([] { return game_ticks(); }, 30);
+#else
     FrameStats stats([] { return game_ticks(); });
+#endif
     RenderLoopHooks hooks;
     hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };
     hooks.poll_exit = [] { return kernel.wait_for_exit_for(0); };
