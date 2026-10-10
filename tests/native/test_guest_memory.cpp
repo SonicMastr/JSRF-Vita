@@ -28,3 +28,16 @@ TEST_CASE("a native guest block puts guest address 0 at its start and the arena 
     }
     CHECK(xmem::base() == saved_base);   // released, and the base put back
 }
+
+TEST_CASE("a failed native guest reservation reports the full budget and leaves xmem unchanged") {
+    const uintptr_t saved_base = xmem::base();
+    static size_t requested = 0;
+    requested = 0;
+    native::GuestMemory memory;
+    std::string err;
+    CHECK_FALSE(memory.reserve(err, [](size_t bytes) -> void* { requested = bytes; return nullptr; }));
+    CHECK(requested == 0x0A100000);
+    CHECK(memory.base() == nullptr);
+    CHECK(xmem::base() == saved_base);
+    CHECK(err.find("168820736 bytes") != std::string::npos);
+}

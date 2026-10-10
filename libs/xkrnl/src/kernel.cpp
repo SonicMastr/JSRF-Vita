@@ -329,6 +329,13 @@ std::vector<StackRange> Kernel::guest_stack_ranges() const {
     return state_->stack_ranges.snapshot();
 }
 
+ArenaUsage Kernel::arena_usage() const {
+    const auto stats = state_->arena.stats();
+    // The allocator's existing counters exclude the fixed pool (M4b); the budget must include its 32 MiB backing.
+    return {stats.peak_reserved + detail::kLowPoolCapacity, stats.peak_committed + detail::kLowPoolCapacity,
+            xmem::guest(reinterpret_cast<const void*>(state_->arena.base() + stats.peak_end_offset))};
+}
+
 ExitReason Kernel::wait_for_exit() {
     return state_->exit.wait();
 }

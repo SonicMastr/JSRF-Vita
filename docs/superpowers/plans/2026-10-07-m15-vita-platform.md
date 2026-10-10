@@ -4,7 +4,7 @@
 
 **Goal:** `jsrf-native` runs on the PS Vita: a VPK built in WSL from the user's own translation boots the user's game files from `ux0:data/jsrf/`, draws through GLES2 on vitaGL, plays sound, reads the Vita's buttons, reaches the title and the garage, and writes the PC's hash log.
 
-**Architecture:** The Vita runs the same `jsrf-native` as the PC. Only three things differ there: the platform files (`host_common/vita/platform.cpp`, xplat's `src/vita/`), the entry (options from `jsrf.cfg`, defaults under `ux0:data/jsrf/`), and the budget (one guest block allocated first, then vitaGL's pools and the heap from what is left).
+**Architecture:** The Vita runs the same `jsrf-native` as the PC. Only three things differ there: the platform files (`host_common/vita/platform.cpp`, xplat's `src/vita/`), the entry (options from `jsrf.cfg`, defaults under `ux0:data/jsrf/`), and the budget (newlib's heap reserved before `main`, then the guest block at boot before vitaGL's pools).
 
 **Tech stack:** VitaSDK (GCC 15.2, newlib, vitaGL, SDL3-static), CMake 3.28 + Ninja in WSL, the translation from a Windows build (`JSRF_RECOMP_DIR`).
 
@@ -25,7 +25,7 @@
 
 ### Task 1: The spec and the option file (M15-D2)
 
-- [ ] Branch `m15` from main after M14b's merge. Commit the spec, with D5 amended: M14b added `Config::host_thread_stack_bytes`, and the Vita sets it from Task 5's measurement.
+- [x] Prepare isolated `codex/m15` from M14b and merge main after PR #19, before integration. Commit the spec, with D5 amended: M14b added `Config::host_thread_stack_bytes`, and the Vita sets it from Task 5's measurement.
 - [x] Test first, `tests/host_common/test_option_file.cpp`:
   - `host::read_option_file(path, args, err)` reads one option per line into `args`, its value split from it at the first space, the rest kept whole (a path may hold spaces);
   - blank lines and lines starting with `#` are skipped;
@@ -55,9 +55,9 @@
 
 ### Task 4: The memory plan (M15-D4)
 
-- [ ] Measure on the PC: a `jsrf-native` run of `new_game.txt` logs the arena's peak, as reserved and as committed bytes, with the highest address in use, at exit (`xkrnl`: one log line, tested on a fake arena).
-- [ ] The native boot reserves the guest block (161 MiB on the Vita) before the renderer is created, which is the order already. On the Vita, vitaGL's RAM threshold comes from a link-time budget: `sceLibcHeapSize`, `_newlib_heap_size_user`, and `rhi`'s threshold, set from the measured remainder in one header (`host_native/vita/budget.h`). The values are cited from the measurement.
-- [ ] If the block cannot be had, the start is refused with its size in the log (exit code 1). A test with a failing reservation hook covers it.
+- [x] Measure on the PC: a `jsrf-native` run of `new_game.txt` logs the arena's peak, as reserved and as committed bytes, with the highest address in use, at exit (`xkrnl`: one log line, tested on a fake arena).
+- [ ] The native boot reserves the guest block (161 MiB on the Vita) before the renderer is created, which is the order already. Installed newlib reserves its heap before main through `_newlib_heap_size_user` (64 MiB from the PC measurement; no `sceLibcHeapSize` reference in this runtime). Set rhi's threshold from the remaining free RAM and Task 5's stack budget; cite measurements and verify on device.
+- [x] If the block cannot be had, the start is refused with its size in the log (exit code 1). A test with a failing reservation hook covers it.
 - [ ] Commit.
 
 ### Task 5: Thread stacks and workers (M15-D5)

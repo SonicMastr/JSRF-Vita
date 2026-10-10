@@ -220,6 +220,23 @@ TEST_CASE("freed neighbours merge into one free run, and pages given back read a
     CHECK(nonzero == 0);
 }
 
+TEST_CASE("arena budget: the highest reserved end includes holes and survives release") {
+    TestRange r;
+    GuestArena arena(r.at(0), TestRange::kBytes);
+    CHECK(arena.stats().peak_end_offset == 0);
+    REQUIRE(arena.reserve_at(r.at(0), 0x10000, ArenaKind::Pool, kReadWrite));
+    CHECK(arena.stats().peak_end_offset == 0x10000);
+    REQUIRE(arena.reserve_at(r.at(0x500000), 0x3000, ArenaKind::Mm, kReadWrite));
+    REQUIRE(arena.commit(r.at(0x501000), 0x1000, kReadWrite, ArenaKind::Mm));
+    CHECK(arena.stats().peak_reserved == 0x3000);   // the existing counters exclude the fixed pool
+    CHECK(arena.stats().peak_committed == 0x1000);
+    CHECK(arena.stats().peak_end_offset == 0x503000);
+    REQUIRE(arena.release(r.at(0x500000), ArenaKind::Mm));
+    CHECK(arena.stats().reserved == 0);
+    CHECK(arena.stats().committed == 0);
+    CHECK(arena.stats().peak_end_offset == 0x503000);
+}
+
 TEST_CASE("over memory that is already committed, the arena commits for itself (jsrf.exe's image, spec M14-D1)") {
     // A committed range standing in for jsrf.exe's .arena section, holding stale bytes.
     TestRange r;

@@ -26,6 +26,7 @@ if(NOT JSRF_BUILD_HOST AND (NOT JSRF_VITA OR TARGET game_recomp))
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/symbols $<TARGET_FILE_DIR:jsrf-native>/symbols)
   add_dependencies(jsrf-native jsrf_native_symbols)
   if(VITA)
+    target_sources(jsrf-native PRIVATE vita/budget.cpp)
     target_link_libraries(jsrf-native PRIVATE SceProcessmgr_stub)
     # UNSAFE for vitaGL's contiguous memory and DMA, as in the smoke app (M15-D1).
     vita_create_self(jsrf.self jsrf-native UNSAFE)

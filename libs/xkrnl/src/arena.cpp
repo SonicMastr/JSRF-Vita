@@ -103,6 +103,8 @@ void GuestArena::take_locked(uintptr_t start, size_t length, ArenaKind kind, int
     block.allocation_prot = allocation_prot;
     block.pages.assign(length / page_, kReservedPage);
     blocks_[start] = std::move(block);
+    // M15-D4: the end, not the sum of allocations, determines the guest layout's high-water address.
+    stats_.peak_end_offset = std::max(stats_.peak_end_offset, size_t(start - base_) + length);
     if (kind != ArenaKind::Pool) {
         stats_.reserved += length;
         stats_.peak_reserved = std::max(stats_.peak_reserved, stats_.reserved);

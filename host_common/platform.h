@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 
 namespace host::platform {
 
@@ -17,6 +18,9 @@ std::filesystem::path file_path(const std::filesystem::path& file);
 
 // The OS's id of the calling thread, as the log prints it.
 uint32_t current_thread_id();
+
+// Peak bytes allocated through the host C/C++ heap, when the runtime exposes them (M15-D4).
+std::optional<size_t> heap_high_water();
 
 // Opens `file` with an fopen `mode` ("wb", "rb", ...): on Windows through the wide-character path, so a path outside
 // the ANSI code page works. nullptr on failure.

@@ -15,7 +15,7 @@ constexpr int kHeight = 544;
 
 // vglInitExtended's RAM threshold (vitaGL.h): how much user RAM vitaGL leaves out of its own memory pools, for the
 // application's allocations. 16 MB is enough for the smoke app (apps/vita_smoke); the game's launcher must size it from
-// its own budget, the 96 MB guest block among it (spec M13 §3, M15).
+// its own remaining-RAM budget after the fully backed 161 MiB guest block and newlib heap (M15-D4).
 constexpr int kRamThreshold = 16 * 1024 * 1024;
 
 // vitaGL has no call that ends it (vitaGL.h): the display stays vitaGL's until the application exits.

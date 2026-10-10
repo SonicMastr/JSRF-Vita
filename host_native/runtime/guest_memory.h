@@ -25,7 +25,9 @@ public:
 
     // Reserves the block and sets xmem's base (the destructor releases it and puts the old base back). False with err
     // when the host has no room.
-    bool reserve(std::string& err);
+    // An optional reservation hook lets tests exercise a host allocation failure; successful hooks must use xplat.
+    using ReserveBlock = void* (*)(size_t bytes);
+    bool reserve(std::string& err, ReserveBlock reserve_block = nullptr);
     // Commits [address, address + size) of the image area, read-write and zeroed. False outside the image area.
     bool commit_image(uint32_t address, uint32_t size);
 

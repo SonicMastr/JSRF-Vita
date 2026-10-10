@@ -37,6 +37,7 @@
 #include "log.h"
 #include "patch/row_choice.h"
 #include "patch/xdk_policy.h"
+#include "platform.h"
 #include "render_loop.h"
 #include "run_setup.h"
 #include "symbols/csv.h"
@@ -60,9 +61,20 @@ namespace {
 
 constexpr uint32_t kExpectedTitleId = 0x5345000A;   // Jet Set Radio Future (NTSC-U), spec §4
 constexpr uint32_t kExpectedVersion = 1;            // certificate version, spec §4
+std::atomic<xkrnl::Kernel*> g_kernel{nullptr};   // set after construction, lives until process exit
 
 // Ends the process with `code` after logging `line`. Guest threads may still be running, so nothing is torn down.
 [[noreturn]] void end_process(unsigned code, const char* line) {
+    if (code == 0) {
+        if (const auto peak = platform::heap_high_water())
+            log::write(log::Level::Info, "host heap: high water %zu bytes (runtime allocation payloads)", *peak);
+        if (auto* kernel = g_kernel.load()) {
+            const auto usage = kernel->arena_usage();
+            log::write(log::Level::Info,
+                       "arena budget: peak %zu bytes reserved, %zu bytes committed, highest end 0x%08X (pool included)",
+                       usage.peak_reserved_bytes, usage.peak_committed_bytes, unsigned(usage.peak_end));
+        }
+    }
     log::write(code == 0 ? log::Level::Info : log::Level::Error, "%s", line);
     log::flush();
     std::fflush(nullptr);
@@ -350,6 +362,7 @@ int boot(const Options& o) {
         kernel_config.tls.zero_fill = img.tls->zero_fill;
     }
     static xkrnl::Kernel kernel(std::move(kernel_config), xkrnl::HostHooks{nullptr, &kernel_log, &on_lockstep_failed});
+    g_kernel.store(&kernel);
     kernel.make_current();
 
     // How translated code meets the host (spec M14-D6, D7, D11).

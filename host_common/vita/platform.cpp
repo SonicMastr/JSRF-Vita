@@ -17,6 +17,8 @@ std::filesystem::path file_path(const std::filesystem::path& file) {
     return xplat::vita_path(file.generic_string());
 }
 
+std::optional<size_t> heap_high_water() { return std::nullopt; }
+
 uint32_t current_thread_id() {
     return uint32_t(sceKernelGetThreadId());
 }
@@ -26,7 +28,10 @@ FILE* open_file(const std::filesystem::path& file, const char* mode) {
 }
 
 FILE* open_log_file(const std::filesystem::path& file) {
-    return open_file(file, "wb");
+    FILE* log = open_file(file, "wb");
+    // No public exception-handler API in VitaSDK's psp2 headers (M15-D9); each completed line must survive a fault.
+    if (log) std::setvbuf(log, nullptr, _IOLBF, 0);
+    return log;
 }
 
 namespace {

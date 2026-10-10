@@ -46,6 +46,28 @@ TEST_CASE("NtAllocateVirtualMemory reserves and commits below 2 GB, and NtFreeVi
     CHECK(info.State == MEM_FREE);
 }
 
+TEST_CASE("arena budget: kernel peaks include the fixed pool and report the exclusive guest end") {
+    KernelFixture f;
+    auto usage = f.kernel->arena_usage();
+    CHECK(usage.peak_reserved_bytes == size_t(32) << 20);
+    CHECK(usage.peak_committed_bytes == size_t(32) << 20);
+    CHECK(usage.peak_end == 0x04000000);
+    // Reserve above a hole so the high-water address differs from the sum, at a non-zero xmem base.
+    PVOID base = 0x05000000;
+    SIZE_T size = 0x2000;
+    REQUIRE(NtAllocateVirtualMemory(g(&base), 0, g(&size), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    usage = f.kernel->arena_usage();
+    CHECK(usage.peak_reserved_bytes == (size_t(32) << 20) + 0x2000);
+    CHECK(usage.peak_committed_bytes == (size_t(32) << 20) + 0x2000);
+    CHECK(usage.peak_end == 0x05002000);
+    size = 0;
+    REQUIRE(NtFreeVirtualMemory(g(&base), g(&size), MEM_RELEASE) == STATUS_SUCCESS);
+    usage = f.kernel->arena_usage();
+    CHECK(usage.peak_reserved_bytes == (size_t(32) << 20) + 0x2000);
+    CHECK(usage.peak_committed_bytes == (size_t(32) << 20) + 0x2000);
+    CHECK(usage.peak_end == 0x05002000);
+}
+
 TEST_CASE("the kernel reports committed virtual memory by guest address (lockstep's heap region, spec M14-D2)") {
     KernelFixture f;
     PVOID base = 0;
