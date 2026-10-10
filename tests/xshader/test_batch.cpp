@@ -237,6 +237,36 @@ TEST_CASE("run_batch matches run on edge values: signed zeros, infinities, NaN, 
     check_batch_matches_run(skinning_program(), constants, inputs);
 }
 
+TEST_CASE("run_batch retains dual issue and fog with dead exceptional sources") {
+    Program p;
+    // Neither result is written; exceptional v15 values must not affect outputs.
+    p.code.push_back(mac(MacOp::Mul, 0, 0, v(15), c(5)));
+    p.code.push_back(mac(MacOp::Mov, 2, kY, neg(v(0, "wzyx"))));
+    // A scalar ILU observes just the source's first swizzle, here r2.y.
+    p.code.push_back(ilu(IluOp::Rsq, 3, kXYZW, r(2, "yxxx")));
+    // Both units read old r3 before the paired ILU overwrites r1. The MAC
+    // destination r1 is discarded, but its muxed T0 output remains live.
+    Instruction pair = mac_out(MacOp::Mul, Output::T0, kX, r(3), c(6));
+    pair.mac_temp = 1;
+    pair.mac_temp_mask = kXYZW;
+    pair.ilu = IluOp::Mov;
+    pair.ilu_temp_mask = kXYZW;
+    pair.c = r(3, "wzyx");
+    p.code.push_back(pair);
+    // Fog consumes result.x even when the binary's output mask names w.
+    p.code.push_back(ilu_out(IluOp::Mov, Output::Fog, kW, r(2, "yyyy")));
+    p.code.back().final = true;
+    float constants[192][4] = {};
+    set_c(constants, 5, kInf, 0, kNaN, -0.0f);
+    set_c(constants, 6, 2, 3, 4, 5);
+    std::vector<VertexIn> inputs(2 * kBatchLanes + 3);
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        inputs[i].v[0][2] = -float(i + 1);
+        inputs[i].v[15][0] = kNaN;
+    }
+    check_batch_matches_run(p, constants, inputs);
+}
+
 TEST_CASE("run_batch rounds dot products to float32 at every step, as run does") {
     // 1 + 2^-24 + 2^-24 is 1 in float32 steps and 1 + 2^-23 if the sum is kept wider (test_interpreter.cpp).
     const float tiny = std::ldexp(1.0f, -24);
@@ -256,6 +286,43 @@ TEST_CASE("run_batch rounds dot products to float32 at every step, as run does")
     REQUIRE(run_batch(prepare(p), constants, inputs.data(), inputs.size(), out.data(), workspace, nullptr));
     CHECK(out.back().t[0][0] == 1.0f);
     CHECK(out.back().t[1][0] == 1.0f);
+}
+
+TEST_CASE("run_batch preserves every destination mask with paired exceptional sources") {
+    const MacOp macs[] = {MacOp::Mov, MacOp::Mul, MacOp::Add, MacOp::Mad, MacOp::Dp3,
+                         MacOp::Dp4, MacOp::Min, MacOp::Max, MacOp::Slt, MacOp::Sge};
+    const IluOp ilus[] = {IluOp::Nop, IluOp::Mov, IluOp::Rcc, IluOp::Rsq};
+    const float values[] = {0.0f, -0.0f, kInf, -kInf, kNaN, 1e30f, -1e30f, 1e-45f, 0.5f};
+    float constants[192][4] = {};
+    set_c(constants, 9, -0.0f, 2, kInf, kNaN);
+    std::vector<VertexIn> inputs(kBatchLanes + 1);
+    for (size_t i = 0; i < inputs.size(); ++i)
+        for (size_t reg = 0; reg < 2; ++reg)
+            for (size_t k = 0; k < 4; ++k) inputs[i].v[reg][k] = values[(i + reg * 3 + k) % 9];
+    for (MacOp mac_op : macs) for (IluOp ilu_op : ilus) for (uint8_t mask = 1; mask < 16; ++mask) {
+        CAPTURE(int(mac_op));
+        CAPTURE(int(ilu_op));
+        CAPTURE(int(mask));
+        for (uint8_t destination : {uint8_t(1), uint8_t(4)}) {
+            Program p;
+            p.code = {mac(MacOp::Mov, 1, kXYZW, v(0)), mac(MacOp::Mov, 2, kXYZW, v(1))};
+            Instruction pair = mac(mac_op, destination, mask, neg(r(1, "wzyx")), c(9), r(2, "yxwz"));
+            pair.ilu = ilu_op;
+            pair.ilu_temp_mask = uint8_t(15 ^ mask);
+            pair.output = Output::T0;
+            pair.output_mask = uint8_t((mask << 1 | mask >> 3) & 15);
+            pair.output_from_ilu = (mask & 1) != 0;
+            p.code.push_back(pair);
+            p.code.push_back(mac_out(MacOp::Mov, Output::T1, kXYZW, r(4)));
+            p.code.push_back(mac_out(MacOp::Mov, Output::D0, kXYZW, r(1)));
+            p.code.push_back(ilu_out(IluOp::Mov, Output::Fog, kW, r(1, "zyxx")));
+            p.code.back().final = true;
+            check_batch_matches_run(p, constants, inputs);
+        }
+    }
+    Program refused;
+    refused.code = {mac(MacOp::Dph, 0, 0, v(0), c(9))};
+    CHECK(prepare(refused).unsupported != nullptr); // Dead results retain unsupported diagnostics.
 }
 
 TEST_CASE("run_batch gives the NV2A's start values for registers and outputs the program leaves alone") {
@@ -335,6 +402,32 @@ TEST_CASE("run_batch refuses the opcodes run refuses, with the same name, and st
     after_end.code[0].final = true;
     CHECK(run_batch(prepare(after_end), constants, inputs.data(), inputs.size(), out.data(), workspace, nullptr));
     check_batch_matches_run(after_end, constants, inputs);
+}
+
+TEST_CASE("run_batch refreshes repeated, swizzled and negated constants every call") {
+    Program p;
+    p.code = {mac(MacOp::Mov, 2, kX, c(5)), mac(MacOp::Mov, 2, kY, c(5)),
+              mac_out(MacOp::Mad, Output::T0, kXYZW, c(5), c(5), c(5)),
+              mac_out(MacOp::Mov, Output::T1, kXYZW, c(5, "wzyx")),
+              mac_out(MacOp::Mov, Output::T2, kXYZW, neg(c(5))),
+              mac_out(MacOp::Mov, Output::T3, kXYZW, c(6)),
+              mac_out(MacOp::Mov, Output::Pos, kXYZW, r(2))};
+    p.code.back().final = true;
+    const PreparedProgram prepared = prepare(p);
+    std::vector<VertexIn> inputs(2 * kBatchLanes + 3);
+    std::vector<VertexOut> out(inputs.size());
+    BatchWorkspace workspace;
+    float constants[192][4] = {};
+    for (int call = 0; call < 2; ++call) {
+        set_c(constants, 5, call ? -0.0f : 2.0f, call ? kNaN : -3.0f, call ? kInf : 4.0f, 0.5f);
+        set_c(constants, 6, -1.0f, float(call), 0.0f, std::numeric_limits<float>::denorm_min());
+        REQUIRE(run_batch(prepared, constants, inputs.data(), inputs.size(), out.data(), workspace, nullptr));
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            VertexOut reference;
+            REQUIRE(run(p, constants, inputs[i], reference, nullptr));
+            check_same(out[i], reference);
+        }
+    }
 }
 
 TEST_CASE("run_batch with no vertices succeeds and writes nothing") {

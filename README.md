@@ -130,6 +130,8 @@ The native Vita host logs FPS and game QPC drift every 30 presented frames; desk
 
 M16 optimization is in progress. The direct GLES2 combiner generator passes CPU-reference pixel checks on Windows and all six synthetic devkit cases (1,960 assertions); [the profile note](docs/superpowers/notes/2026-10-10-m16-profile.md) records the driver fixes and limits. Native integration, GPU vertex lowering and the real-time opening-route criterion remain in progress.
 
+The [CPU experiment note](docs/superpowers/notes/2026-10-10-m16-cpu.md) records matched device timings, strict batch-reference checks and ideas from the MH3 port. Component pruning and shared broadcasts gave no useful whole-frame gain and were removed from the runtime; the broader parity tests remain.
+
 For devkit profiling, build an optimized Razor package separately:
 
 ```bash
