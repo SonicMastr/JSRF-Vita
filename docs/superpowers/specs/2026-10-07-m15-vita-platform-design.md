@@ -129,6 +129,12 @@ extend the contract to arbitrary x87 NaN payload-selection differences.
   their deadline; zero-delay calls are invalid on the device. All Vita entry
   returns, including native startup failures, flush diagnostics and use
   `sceKernelExitProcess`, avoiding newlib freeing a still-mapped VitaGL heap.
+- The native vector interpolation override accepts packed inputs and outputs:
+  the title passes guest address `0x075D6C2A`, and the original `0x0014C8B0`
+  uses unaligned-capable `MOVSS`. Copy vectors through aligned locals instead
+  of dereferencing potentially unaligned `Vector3` components (device
+  validation note, exception `DFSR=1`). Arithmetic order and overlapping
+  input/output behavior stay as in the original.
 
 ### Option-file syntax (M15-D2)
 

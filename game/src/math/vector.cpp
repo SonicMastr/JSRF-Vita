@@ -112,8 +112,16 @@ double dot(const Vector3* a, const Vector3* b) {
 
 // (b - a) * t + a per component.
 void lerp(Vector3* out, const Vector3* a, const Vector3* b, float t) {
-    const Vector3 r = {(b->x - a->x) * t + a->x, (b->y - a->y) * t + a->y, (b->z - a->z) * t + a->z};
-    *out = r;
+    // MOVSS at 0x0014C8BA-0x0014C903 permits packed inputs and outputs. The title
+    // passes a vector at 0x075D6C2A on Vita (M15 device-validation note); a typed
+    // float load would require four-byte alignment there. Copy before arithmetic
+    // so packed vectors and an output overlapping either input both work.
+    Vector3 from, to;
+    std::memcpy(&from, a, sizeof from);
+    std::memcpy(&to, b, sizeof to);
+    const Vector3 r = {(to.x - from.x) * t + from.x, (to.y - from.y) * t + from.y,
+                       (to.z - from.z) * t + from.z};
+    std::memcpy(out, &r, sizeof r);
 }
 
 // In the horizontal plane: (ax - bx)^2 + (az - bz)^2, y ignored.

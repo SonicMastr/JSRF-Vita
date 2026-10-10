@@ -223,3 +223,25 @@ known yet. TMServer refuses register reads/suspension of the application-
 suspended process even after attachment; its private console/ELF/modules and
 upload logs were preserved and only that owned process was killed. The next
 run launches in `psp2run /debug` mode to capture the exception registers.
+
+The debug run `native-gles-reuse-debug2` reproduces that instruction at
+runtime `0x81D2AB60`. Its exception registers show `r1=r2=0x8D9D6C2A`,
+guest base `0x86400000`, `DFAR=0x8D9D6C2A`, and `DFSR=1` (alignment fault).
+The guest input is therefore `0x075D6C2A`, only two-byte aligned. Ghidra's
+original `0x0014C8B0` uses `MOVSS` for every vector load and store and permits
+this address. The native adapter supplies the correct converted pointer;
+the C++ override's typed component access instead emitted `VLDR`.
+
+`lerp` now copies both inputs into aligned local vectors before arithmetic
+and copies the result back. Regression coverage checks offsets 1, 2 and 3,
+an overlapping output, identical inputs and untouched neighboring bytes.
+A GCC alignment-sanitized standalone call fails on the old implementation
+and passes all offsets after the fix; both Windows presets pass the math
+tests. Vita object disassembly confirms integer `LDR`/`STR` at guest edges
+and VFP loads/stores only on the aligned stack. `native-packed-lerp` passes
+the former fault and renders through frame 2,222, then exits 1 through the
+allocation handler at the following frame reservation: 44,626,176 live
+heap bytes, 15,998,720 free, 60,624,896 obtained within the 64 MiB budget.
+This is a later memory limit, independent of the corrected alignment abort.
+The next diagnostic records reservations and frame-pool acquisition/recycle
+to identify whether available large arenas are being missed.
