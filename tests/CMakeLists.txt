@@ -74,7 +74,7 @@ target_sources(jsrf_tests PRIVATE xkrnl/test_exports.cpp)
 target_link_libraries(jsrf_tests PRIVATE xkrnl)
 
 target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp xplat/test_timers.cpp xplat/test_audio.cpp
-  xplat/test_vm_book.cpp xplat/test_vita_path.cpp)
+  xplat/test_vm_book.cpp xplat/test_vita_path.cpp xplat/test_vita_pad.cpp)
 target_link_libraries(jsrf_tests PRIVATE xplat)
 
 # The window tests push SDL events directly, so they link SDL itself as well as xplat.

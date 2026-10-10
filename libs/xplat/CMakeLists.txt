@@ -10,7 +10,8 @@ add_library(xplat STATIC
   src/sdl/input_map.cpp
   src/sdl/audio.cpp
   src/common/vm_book.cpp
-  src/common/vita_path.cpp)
+  src/common/vita_path.cpp
+  src/common/vita_pad.cpp)
 if(WIN32)
   target_sources(xplat PRIVATE
     src/sdl/window.cpp
@@ -28,6 +29,7 @@ elseif(VITA)
   # serve as they are.
   target_sources(xplat PRIVATE
     src/vita/window.cpp
+    src/vita/pad.cpp
     src/vita/vm.cpp
     src/vita/thread_exit.cpp
     src/vita/file_size.cpp
@@ -53,4 +55,6 @@ target_compile_features(xplat PUBLIC cxx_std_17)
 target_link_libraries(xplat PRIVATE SDL3::SDL3-static)
 if(WIN32)
   target_link_libraries(xplat PRIVATE winmm)   # timeBeginPeriod (src/win32/timers.cpp)
+elseif(VITA)
+  target_link_libraries(xplat PRIVATE SceCtrl_stub SceTouch_stub)
 endif()

@@ -9,6 +9,8 @@
 #include <atomic>
 
 #include "sdl/input_internal.h"
+#include "common/vita_pad.h"
+#include "vita/pad.h"
 #include "xplat/xplat.h"
 
 struct xplat_window {
@@ -19,6 +21,7 @@ namespace {
 
 // Set once a quit request has been seen (SDL_EVENT_QUIT); xplat_pump_events() keeps returning 0 after that.
 std::atomic<bool> g_close_requested{false};
+xplat::VitaQuitHold g_quit_hold;
 
 }  // namespace
 
@@ -33,7 +36,12 @@ extern "C" xplat_window* xplat_window_create_ex(const char*, int width, int heig
     }
     // Counted like the SDL backend's video reference: xplat_window_destroy drops it.
     if (!SDL_InitSubSystem(SDL_INIT_EVENTS)) return nullptr;
+    if (!xplat_vita::init_pad()) {
+        SDL_QuitSubSystem(SDL_INIT_EVENTS);
+        return nullptr;
+    }
     g_close_requested = false;
+    g_quit_hold = {};
     return new xplat_window{width, height};
 }
 
@@ -42,6 +50,7 @@ extern "C" void xplat_window_set_title(xplat_window*, const char*) {}   // the V
 extern "C" void xplat_window_destroy(xplat_window* window) {
     if (!window) return;
     delete window;
+    xplat_vita::shutdown_pad();
     SDL_QuitSubSystem(SDL_INIT_EVENTS);
 }
 
@@ -55,6 +64,8 @@ extern "C" int xplat_pump_events(void) {
         if (event.type == SDL_EVENT_QUIT) g_close_requested = true;
         xplat_sdl::input_handle_event(event);   // the pad arriving, and its buttons (spec M4a-D7)
     }
+    xplat_vita::poll_pad();
+    if (g_quit_hold.update(xplat_vita::pad_state().buttons, xplat_monotonic_ns())) g_close_requested = true;
     xplat_sdl::input_publish();
     return g_close_requested ? 0 : 1;
 }

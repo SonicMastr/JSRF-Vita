@@ -44,6 +44,10 @@
 #include "util/file.h"
 #include "xbe/xbe.h"
 
+#if defined(__vita__)
+#include <psp2/kernel/processmgr.h>
+#endif
+
 #if defined(JSRF_HAVE_RECOMP)
 // The generated translation of the user's XBE (game_recomp, spec M13-D1), built with the native call macros.
 namespace game::recomp::generated {
@@ -62,6 +66,9 @@ constexpr uint32_t kExpectedVersion = 1;            // certificate version, spec
     log::write(code == 0 ? log::Level::Info : log::Level::Error, "%s", line);
     log::flush();
     std::fflush(nullptr);
+#if defined(__vita__)
+    sceKernelExitProcess(int(code));   // VitaSDK processmgr.h; M15-D9: guest threads must not survive this run.
+#endif
     std::_Exit(int(code));
 }
 
@@ -495,7 +502,12 @@ int boot(const Options& o) {
     const LoopResult result = run_render_loop(*backend, frames, hooks, deadline);
     switch (result.end) {
         case LoopEnd::GuestStopped: end_process(0, (std::string("guest stopped: ") + xkrnl::describe(result.reason)).c_str());
-        case LoopEnd::WindowClosed: end_process(0, "window closed");
+        case LoopEnd::WindowClosed:
+#if defined(__vita__)
+            end_process(0, "user quit");
+#else
+            end_process(0, "window closed");
+#endif
         case LoopEnd::RunForElapsed: end_process(0, "run-for elapsed");
         case LoopEnd::BackendFailed: end_process(1, ("rhi: " + result.error).c_str());
     }
