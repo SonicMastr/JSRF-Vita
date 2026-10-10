@@ -72,10 +72,10 @@ std::unique_ptr<GlContext> create_context(xplat_window*, const GpuOptions& optio
     (void)vglInitExtended(0, kWidth, kHeight, int(options.vita_free_ram_bytes), SCE_GXM_MULTISAMPLE_NONE);
     vglSetupRuntimeShaderCompiler(kVitaShaderOptimization, kVitaShaderFastMath,
                                   kVitaShaderFastPrecision, kVitaShaderFastInt);
-    // Swap at the display's refresh. The desktop swaps without waiting (context_sdl.cpp), because there a waiting swap
-    // ran against the host's own 59.94 Hz pacing and gave 40 fps at the title; how the Vita paces is still to be
-    // decided (docs/superpowers/notes/2026-10-07-gles2-vita-notes.md, open problems).
-    vglWaitVblankStart(GL_TRUE);
+    // M15-D6: the kernel's 59.94 Hz source owns guest pacing and callbacks.
+    // Disable the driver's additional display wait (Vita notes section 3.5);
+    // GPU completion and display-queue synchronization still belong to vitaGL.
+    vglWaitVblankStart(GL_FALSE);
     return std::make_unique<VitaGlContext>(options.log);
 }
 

@@ -25,6 +25,12 @@ protected readback and private observers must be excluded from performance
 baselines. QPC drift in unpaced deterministic mode describes virtual time
 relative to wall time, rather than clock accuracy in normal mode.
 
+M15-D6 retains the kernel's 59.94 Hz source for guest pacing, clock behavior
+and vblank callbacks, and disables vitaGL's additional display vblank wait.
+VitaGL still owns GPU/display-queue synchronization. The production bounded
+recording run renders through the garage and exits 0 with this configuration;
+its timing baseline and package identity are in the performance note.
+
 ## 2. Decisions
 
 | # | Decision | Rationale |
