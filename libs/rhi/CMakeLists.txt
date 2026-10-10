@@ -18,6 +18,7 @@ add_library(rhi STATIC
   src/gles2/gl_formats.cpp
   src/gles2/program_inputs.cpp
   src/gles2/programs.cpp
+  src/gles2/program_cache.cpp
   src/gles2/texture_store.cpp
   src/gles2/gles2_backend.cpp)
 target_include_directories(rhi PUBLIC include PRIVATE src)

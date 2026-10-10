@@ -49,6 +49,27 @@ validate its own stored payload before loading it; the usual GL size and format
 checks cannot be assumed. Whether export and reload reproduce the rendered
 program remains a device check in M15.
 
+The installed export starts with the highest attribute index, then copies
+128 bytes of attributes: 16 `SceGxmVertexAttribute` records of eight bytes each
+(SDK `psp2/gxm.h`; `glGetProgramBinary +0x1A..0x30`). At offset 132 it writes
+a length-prefixed vertex shader, followed by a length-prefixed fragment shader.
+Each shader starts with a matrix-uniform count and that many four-byte parameter
+indices; the rest is the GPU program (`unserialize_shader +0x16..0x22`). The
+installed build has no extra sampler-size metadata in this serialization.
+The matching [upstream serialization source](https://raw.githubusercontent.com/Rinnegatamante/vitaGL/master/source/custom_shaders.c)
+explains the layout, but its compile-time options can change it; the archive
+disassembly remains the authority for this build.
+
+M15's cache record v1 uses an eight-byte `JSRFPB01` marker, four little-endian
+32-bit words (driver length, exact source identity length, binary length,
+reserved zero), then an eight-byte binary checksum. Driver, source and binary
+follow. The key and checksum use [FNV-1a 64](https://datatracker.ietf.org/doc/html/rfc9923).
+The record keeps exact source/driver bytes, so a hash collision misses rather
+than importing another program. A 4 MiB binary/256 KiB identity cap and exact
+record length reject oversized, partial or appended records. Framing validation
+bounds the two shader lengths and matrix tables before any device import.
+GPU-program validation and actual cache round trips still need the Vita path.
+
 ## 3. Open problems
 
 1. **Nothing has run on a Vita.** The VPK builds, but it has not been run on a device or in Vita3K.
