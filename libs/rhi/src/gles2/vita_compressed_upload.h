@@ -2,6 +2,7 @@
 
 namespace rhi::gles2 {
 int compressed_upload_status(); // First wait failure, retained until the native host ends the process.
+void record_compressed_upload_error(int status); // Success never overwrites an earlier failure.
 
 // The verified vitaGL mip uploader reallocates its destination before submitting
 // asynchronous GXM writes (M15 Vita driver notes). Drain both sides of that call.

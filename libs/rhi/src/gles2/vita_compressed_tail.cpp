@@ -3,6 +3,7 @@
 #include <vitaGL.h>
 #include <psp2/gxm.h>
 #include "gles2/vita_compressed_tail.h"
+#include "gles2/vita_compressed_upload.h"
 
 #if JSRF_VITAGL_POOL_VERIFIED
 extern "C" int __real_sceGxmTransferCopy(uint32_t, uint32_t, uint32_t, uint32_t, SceGxmTransferColorKeyMode,
@@ -30,7 +31,10 @@ extern "C" int __wrap_sceGxmTransferCopy(uint32_t width, uint32_t height, uint32
         // provided by the driver; no texture layout or mip offset is guessed.
         glFinish();
         const int result = sceGxmTransferFinish();
-        if (result) return result;
+        if (result) {
+            rhi::gles2::record_compressed_upload_error(result);
+            return result;
+        }
         rhi::gles2::copy_compressed_tail(layout, source, destination);
         return 0;
     }

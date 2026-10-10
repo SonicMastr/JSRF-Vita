@@ -31,7 +31,8 @@ if(VITA)
   # vitaGL and what it needs from VitaSDK: vitaShaRK and the SceShaccCg runtime compiler it drives, NEON math, and the
   # system modules it calls.
   target_sources(rhi PRIVATE src/gles2/context_vita.cpp src/gles2/program_cache_vita.cpp
-    src/gles2/vita_compressed_tail.cpp src/gles2/vita_compressed_upload.cpp)
+    src/gles2/vita_compressed_tail.cpp src/gles2/vita_compressed_upload.cpp
+    src/gles2/vita_compressed_upload_status.cpp)
   find_library(rhi_vitagl_archive vitaGL REQUIRED)
   file(SHA256 "${rhi_vitagl_archive}" rhi_vitagl_sha256)
   set(rhi_vitagl_cache_verified 0)

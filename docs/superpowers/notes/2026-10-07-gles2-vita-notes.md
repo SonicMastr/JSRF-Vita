@@ -186,8 +186,17 @@ controlled exit path. The lifetime regression fails without the waits and
 passes with them. An actual-wrapper shim fails both wait-error paths before
 the propagation fix and passes them afterward, including argument retention
 and suppression of later uploads after an error.
-The SDK build is warning-free; full production-wrapper device validation
-and the separate live frame-memory failure remain pending.
+Final review also finds a composed error path: outer-before succeeds, the
+mip-tail repair's inner wait fails, and outer-after succeeds. The installed
+uploader returns void and ignores the inner status. A shared first-error
+recorder now retains that failure across both wrappers; success or a later
+different error cannot overwrite it, and later uploads remain suppressed.
+The actual composed-wrapper test fails this path before the fix, then passes
+the repaired path, unchanged destination bytes, later suppression, successful
+copy and distinct inner/outer errors. All eight SDK-shim tests pass on MSVC
+and Linux GCC. This is an error-path regression, not an induced device fault.
+The successful ordering used in the completed production baseline is unchanged.
+The rebuilt SDK package and its fresh parity check remain final validation.
 
 ## 3. Open problems
 
