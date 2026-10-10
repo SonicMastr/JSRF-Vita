@@ -137,7 +137,9 @@ verify exact payload bytes across relocated indexed and non-indexed draws.
 The fresh device run completes all 3,597 frames and exits 0, reaching a final
 sample of 138,240 create calls, 17 distinct layouts and zero failed creates.
 The console has no vertex USSE allocation errors. This run still has the
-separately repaired mip-tail errors; complete visual validation remains pending.
+separately repaired mip-tail errors. Subsequent corrected protected images
+and the production bounded-storage route establish opening-route rendering
+(device-validation and performance notes).
 
 ### M15 compressed mip-tail transfer repair (2026-10-10)
 
@@ -196,20 +198,21 @@ the repaired path, unchanged destination bytes, later suppression, successful
 copy and distinct inner/outer errors. All eight SDK-shim tests pass on MSVC
 and Linux GCC. This is an error-path regression, not an induced device fault.
 The successful ordering used in the completed production baseline is unchanged.
-The rebuilt SDK package and its fresh parity check remain final validation.
+The rebuilt SDK package passes warning-free and its fresh null-renderer route
+exactly matches all 3,597 PC reference lines (device-validation note).
 
-## 3. Open problems
+## 3. Device constraints and remaining work
 
-1. **Device validation is incomplete.** The smoke scene and controls run through TMServer. The native game completes the full route after CPU heap and packed-vector fixes; vertex-program exhaustion and compressed mip-tail repair are being validated separately. See the device and memory notes for observed limits.
+1. **Opening-route validation is complete.** The smoke scene and controls run through TMServer. Corrected native GLES2 completes the protected opening route and matches all 3,597 PC reference hashes after the CPU, packed-vector, vertex-layout and texture-transfer fixes. The bounded queue/single-pacer production package renders all 3,597 frames and exits normally; the latest error-propagation package separately passes full null-renderer parity. Other levels, a separate retail Vita and physical audibility remain unverified. See the device, memory and performance notes for observed limits.
 2. **The translator's limits.** vitaGL translates GLSL to Cg with macros: `vec4` to `float4`, `mix` to `lerp`, `texture2D` to `tex2D`/`tex2Dbias`, `mod` to `fmod`, `fract` to `frac`, and `s`/`t` to `x`/`y`. SceShaccCg then compiles the result at run time. The sources avoid the identifiers the translator rewrites and Cg's keywords, and they declare no mutable globals. `glslangValidator` checks the GLSL in `scripts/vita_build.sh`, but nothing checks the Cg. The combiner program's 8-stage loop, about 60 vec4 uniforms and chains of `if` on register numbers may exceed SceShaccCg's limits, compile slowly or run slowly. One specialised program per game shader (M16) is the way out.
-3. **Program cache round trip.** The loader/exporter is implemented and SDK-linked (§2). Cold and warm starts must still render identically on the device, with three stored entries followed by three hits.
+3. **Program cache round trip.** All three native programs cold-compile and store in Console Size mode on the 512 KiB launcher stack. Subsequent runs report three hits and render the logos, title and garage, including the protected comparison's inspected images. This establishes the tested O1 profile and verified archive; O3 and other archive builds remain separate checks.
 4. **Native resolution (M16).** The frame is shown at 640x480, scaled 4:3. Rendering at 960x544 needs xd3d8 and rhi to scale viewports and targets (M15-D6 defers this to M16).
 5. **Pacing.** M15 retains the kernel's 59.94 Hz source and disables vitaGL's additional vblank wait through `vglWaitVblankStart(GL_FALSE)`. The verified archive's setter normalizes its argument to zero/one and stores it at its data anchor +0x4D4 (`vgl.o`, offset 0xC98); the installed `vgl.c` identifies this as `vsync_interval`. `gxm.c` tests it before waiting in the display callback and system-app scene end. GPU completion/display-queue synchronization remain intact. On the desktop the two waits gave 40 fps at the title, so that context already uses interval zero. The production Vita package renders all 3,597 opening-route frames and exits 0 with this setting. The actual-context SDK shim rejects the previous enabled wait and passes an explicit disable call. Low-speed measured rendering is M16 work; see the performance note for unpaced timing limits.
-6. **The uniform count.** The combiner program declares 62 vec4 uniforms (`combiner_fragment_vectors()`, counted from its sources). A desktop driver that reports fewer fails at startup with a message saying so. vitaGL's reported 16 is meaningless (§2), and the SGX's real budget for a fragment program's default uniform buffer is unknown until vitaShaRK compiles the program on a device.
-7. **The RAM threshold on a device.** The native launcher leaves 8 MiB still-free user RAM outside vitaGL's pools after the 161 MiB guest block and pre-main 64 MiB newlib heap; the smoke app keeps 16 MiB. PC measurements and initial stack margins are recorded in `2026-10-09-m15-memory.md`. Actual allocation and texture pressure remain device checks.
+6. **The uniform count.** The combiner program declares 62 vec4 uniforms (`combiner_fragment_vectors()`, counted from its sources). A desktop driver that reports fewer fails at startup with a message saying so. vitaGL's reported 16 is meaningless (§2); actual device compilation accepts this program. That observation does not establish a universal SGX uniform limit.
+7. **The RAM threshold on a device.** The native launcher leaves 8 MiB still-free user RAM outside vitaGL's pools after the 161 MiB guest block and pre-main 64 MiB newlib heap; the smoke app keeps 16 MiB. Console Size allocation and the protected opening route fit. PC measurements, live allocation failures and bounded-handoff validation are recorded in `2026-10-09-m15-memory.md`; this does not establish memory fit for every level.
 8. **SGX performance (M16 work, no change now).**
-   - **`discard` in both fragment programs.** Both always contain the alpha test's `discard`, even when the test is off. On PowerVR that disables hidden-surface removal for every draw. A program variant without the alpha test, chosen when the test is CMP_ALWAYS, would restore it.
-   - **The per-frame vertex buffer.** Each frame re-specifies a vertex buffer the size of the whole arena (`glBufferData(arena size, NULL)`, then `glBufferSubData` of the runs), which on vitaGL is a fresh allocation every frame. A ring of smaller buffers sized to the frame's runs would avoid it.
+   - **`discard` in both fragment programs.** Both always contain the alpha test's `discard`, even when the test is off. An Always-alpha variant can omit it. Its effect on this SGX pipeline needs device measurement before a performance claim.
+   - **Vertex buffers.** M15 replaces whole-arena uploads on Vita with draw-relative vertex and index buffers, fixing vertex-program layout exhaustion. A smaller buffer ring remains a measured M16 candidate; it needs explicit GPU fence ownership before replacing the driver's existing purge-list lifetime.
    - **Per-draw state.** Each draw sets all GL state, uploads all its uniforms and binds four textures. A state cache would trim that.
 9. **Mipmaps on partial chains** are lost (§1). This is M16 work.
 

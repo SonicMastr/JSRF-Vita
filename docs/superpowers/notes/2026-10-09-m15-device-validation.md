@@ -5,8 +5,15 @@ has rendered the smoke scene on the connected devkit with cold-compiled and
 cached programs. Remote buttons, triggers, stick movement, all four touch regions
 and timed exit were observed. The audio device opens; audible output remains unverified.
 Native CPU isolation and the full 3,597-frame null hash comparison have passed.
-The full default-override GLES2 route also exits 0 in Console Size mode;
-its cold-cache hash comparison and protected probes remain pending.
+All three native shaders cold-compile in Console Size mode. The corrected
+default-override GLES2 route then exits 0 with warm programs, matches every
+3,597-frame PC reference line and renders the privately inspected protected
+probes through the garage. The latest bounded-storage and driver-pacing
+configuration is checked separately; its production timing run has completed
+all 3,597 frames, rendered opening gameplay and exited 0. The rebuilt
+first-error-propagation package's fresh null parity check also completes and
+exactly matches all 3,597 reference lines. See the final comparison
+below and `2026-10-10-m15-performance.md` for the measured speed and limits.
 The local staging folder and its game translation, save
 snapshot and hash references remain outside the repository (AGENTS rule 3).
 
@@ -337,3 +344,49 @@ The installed TMServer command list and interop assembly expose controller
 recording, screenshots, performance capture and audio-owner metadata, but
 no direct audio-sample capture API was found. Hardware acceptance of nonzero
 title samples remains established; physical audibility remains unknown.
+
+
+### Final package parity, checks and device restoration
+
+The immutable `gles-bounded-first-error.vpk` SHA-256 is
+`e15ea1096832d02351acff87d9540b067dff9381e397ad98d87851615e40e643`;
+its matching ELF is
+`2dedcfe6f27d637850cccc24573cac4c375e149151af37a5e6ffd691859f1f59`.
+This package contains the production bounded queue, disabled extra driver
+display wait and composed first-error propagation fix. The separate
+`native-bounded-first-error-parity` run uses Console Size, fresh warm userdata,
+default 315 overrides, deterministic unpaced `new_game.txt`, 60 virtual
+seconds, null rendering and mute. No probes, dumps or WAV output are enabled.
+It exits normally by `run-for elapsed` at 1,216,434 ms, with 3,597 frames.
+Freshly fetched device hash lines exactly match all 3,597 PC frame/tick and
+game-global/object/heap reference lines; no extra frames are present.
+
+These are distinct evidence sets: prior protected GLES2 hash/dump parity,
+production GLES2 completion with dialogue/freeplay images and observer-free
+timing windows, and latest-package null guest-state parity. The null run
+does not establish GPU correctness or speed. The latest error fix leaves
+the successful GPU copy/wait order unchanged; actual composed-wrapper
+tests exercise its rare failure paths without inducing a hardware fault.
+
+Final warning-free validation: x86 full suite with the actual XBE 18/18
+(3,300.86 seconds), x64 full suite 7/7 (89.05 seconds), GCC and Clang
+1,241 unit cases each, available portable GCC/Clang/FMA/ARMv7 checks, and
+the Vita package. AArch64 is unavailable and skipped. SDK composed-wrapper
+tests pass 8/8 on MSVC and GCC; the actual-context regression verifies the
+single explicit driver-vblank disable call. Original desktop pacing
+thresholds and the ten-second token watchdog remain unchanged. The final
+strongest-model whole-branch source review closes all material findings
+after one fix round; the reviewer did not rerun these checks.
+
+After fetching the final files, TMServer's process snapshot contained only
+the firmware shell. The original saved memory-size setting, DevKit Size
+(`bootparam:/memory_size_switch = 1`), was restored and the device rebooted.
+After reconnection the setting again reads 1. The original TMServer
+file-serving root was retained. Earlier pending statements in this note
+describe the chronology before these completed checks.
+
+Coverage remains the opening route on this devkit, not every level or a
+separate retail Vita. Remote input drives the native menus/dialogue and
+quit chord; the smoke verifies the full pad/touch mapping. Nonzero music
+buffers reach the device audio API; physical audibility remains unknown.
+Performance remains far below real time and is M16 work.

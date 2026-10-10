@@ -1,7 +1,7 @@
 # M15: The game on the PS Vita — Design
 
 - **Date:** 2026-10-07
-- **Status:** Draft (the route of spec M13 §3, under the user's direction of 2026-10-07: "go all in on a vita port right now").
+- **Status:** Implemented and verified on the connected devkit in Console Size mode for the opening route. Physical audibility, other levels and a separate retail Vita remain unverified (device-validation note). The route follows M13 §3 and the user's direction of 2026-10-07: "go all in on a vita port right now".
 - **Parent specs:** M13 (`2026-10-07-m13-vita-port-design.md`, §3 sketches M15), M14 (`2026-10-07-m14-native-runtime-design.md`: `jsrf-native`, the guest block, the cross-host compare, the overrides).
 
 ## 1. Goal

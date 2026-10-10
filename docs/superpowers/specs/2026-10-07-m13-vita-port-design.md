@@ -92,7 +92,7 @@ host/patch/recompiled.cpp, recompiled_ab.cpp   choosing and patching the rows; t
 - **M15, the Vita platform:**
   - `xplat` on SDL3's Vita port: threads, time, input, audio out.
   - An `rhi` backend on vitaGL, with the combiner program as GLSL compiled once by vitaShaRK and cached.
-    - Implemented: the OpenGL ES 2.0 backend (`libs/rhi/src/gles2/`), whose GLSL ES 1.00 programs vitaGL translates to Cg and vitaShaRK compiles, and M15's cache for verified vitaGL program binaries under `ux0:data/jsrf/shaders/`. Cache rendering still needs device verification. The game's frame is shown at 640×480 scaled 4:3; rendering at native 960×544 waits for M16. `docs/superpowers/notes/2026-10-07-gles2-vita-notes.md` records the backend's deviations, binary facts and open problems.
+    - Implemented: the OpenGL ES 2.0 backend (`libs/rhi/src/gles2/`), whose GLSL ES 1.00 programs vitaGL translates to Cg and vitaShaRK compiles, and M15's cache for verified vitaGL program binaries under `ux0:data/jsrf/shaders/`. Three native programs cold-compile and subsequent cache hits render the opening route on the devkit in Console Size mode; the device notes record the tested archive/profile and remaining validation. The game's frame is shown at 640×480 scaled 4:3; rendering at native 960×544 waits for M16. `docs/superpowers/notes/2026-10-07-gles2-vita-notes.md` records the backend's deviations, binary facts and remaining work.
   - Files from `ux0:data/jsrf/` (the user's own game files).
   - A VPK built in WSL (`vita-elf-create`, `vita-make-fself`, `vita-mksfoex`, `vita-pack-vpk`).
   - Memory: the guest block (the XBE image and the 128 MB arena, spec M14-D1) plus the renderer's textures in CDRAM.

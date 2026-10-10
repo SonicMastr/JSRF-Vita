@@ -81,23 +81,24 @@
 ### Task 7: The renderer on the Vita (M15-D6)
 
 - [x] Shader cache: installed archive API/framing verified; bounded records keyed by exact sources, attribute bindings and driver archive, with SDK validation and compile fallback. Desktop tests and Vita build pass; actual round trip is Task 9.
-- [ ] Pacing: one rule for the Vita, either the host's 59.94 Hz source with no vblank wait, or vitaGL's vblank. Decided on the device, recorded in the note's §3.5.
-- [x] Commit the cache implementation; the pacing decision still needs Task 9.
+- [x] Pacing: retain the kernel's 59.94 Hz source and disable vitaGL's extra display wait. Verified archive behavior, actual-context regression and completed production opening route are recorded in the Vita/performance notes.
+- [x] Commit the cache implementation and the device-verified pacing decision.
 
 ### Task 8: The transcendentals off the hybrid host (M15-D11)
 
 - [x] Count `game::x87`'s portable sequences and the translation's portable x87 instruction bodies separately, at successful native exit. No-overrides and default-overrides routes both match their M14b references (census note `2026-10-09-m15-x87.md`).
-- [ ] If any are reached, Task 9's cross-host compare decides whether newlib and the PC's C library differ there. A divergence is fixed by one implementation for every non-hybrid host, checked against the hybrid host's exact results.
+- [x] If any are reached, Task 9's cross-host compare decides whether newlib and the PC's C library differ there. The corrected no-override and default-override device routes each match all 3,597 PC frames after ARM state, SSE estimate/invalid-result and numeric x87 invalid-result fixes (floating-point and device notes).
 - [x] Commit the census (d98442c); any device divergence fix is a later Task 9 commit.
 
-### Task 9: The device (M15-D10), with the user
+### Task 9: The device (M15-D10), through TMServer
 
-- [ ] Stage the user's game files and private package through TMServer on their devkit. It must reach the title and the garage. What the device shows is fixed task by task. Each fix is a commit, and each finding goes into the notes.
-- [ ] The cross-host compare: a deterministic `jsrf.cfg` run on the device against a PC `jsrf-native` log (exit criterion 4).
-- [ ] The speed: frame lines at the title and in the garage, and a profile, for M16 (exit criterion 5).
+- [x] Stage the user's game files and private package through TMServer on their devkit. Corrected GLES2 renders the title and garage in Console Size mode. The production bounded-recording run renders all 3,597 frames and exits normally; prototype live input passes menu/dialogue and user quit.
+- [x] The cross-host compare: corrected deterministic device routes match all 3,597 PC reference frames, including the protected GLES2 default route and null no-override route. The latest queue/pacing/error-propagation package separately matches all 3,597 reference lines with the null renderer (device note).
+- [x] The speed: observer-free production title/menu and garage-dialogue frame lines plus the qualified suspended-PC profile identify M16 starting candidates (`2026-10-10-m15-performance.md`).
 
 ### Task 10: M15 integration, review, PR
 
-- [ ] Full suite on the x86 debug build with `-Xbe`, the x64 unit tests, the Linux GCC and Clang builds, `portable_check.sh`, and `vita_build.sh` with the translation.
-- [ ] README (the Vita section: building, installing, the files to copy, what a device showed), AGENTS, and the spec.
-- [ ] Whole-branch review by `sdd-reviewer` on the strongest model; one fix round; PR; merge.
+- [x] Full x86 debug suite with the real XBE: 18/18, 3,300.86 seconds. Final x64 suite: 7/7, 89.05 seconds. Linux GCC/Clang: 1,241 cases each. Portable GCC/Clang/FMA/ARMv7 and the final Vita package pass; AArch64 is unavailable and skipped. Composed SDK wrapper checks pass 8/8 on MSVC and GCC; actual-context pacing regression passes.
+- [x] README (the Vita section: building, installing, the files to copy, what a device showed), AGENTS, and the spec.
+- [x] Whole-branch review by `sdd-reviewer` on the strongest model; one fix round closes all material source findings. Final validation and limits are recorded in the device note.
+- [ ] PR and merge; tracked by the milestone pull request.
