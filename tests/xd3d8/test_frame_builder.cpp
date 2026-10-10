@@ -60,7 +60,7 @@ TEST_CASE("frame reservations fit small recurring draw growth without a replacem
     CHECK(finished.arena().size() == previous_bytes);
 }
 
-TEST_CASE("Swap acquires dropped frame storage for the next recording") {
+TEST_CASE("frame start acquires storage from frames dropped at Swap") {
     D3dFixture fixture;
     create_jsrf_device();
     for (unsigned i = 0; i < 3; ++i) {
@@ -73,6 +73,40 @@ TEST_CASE("Swap acquires dropped frame storage for the next recording") {
     CHECK(next.arena().empty());
     CHECK(next.arena().capacity() >= (2u << 20));
     CHECK(next.texture_updates().empty());
+}
+
+TEST_CASE("title draw reservations fit one eight-MiB bucket") {
+    D3dFixture fixture;
+    create_jsrf_device();
+    auto& recording = detail::frame();
+    rhi::DrawCall draw{};
+    draw.vertices = recording.allocate(8241972); // Later title payload, M15 device memory note.
+    recording.draw(draw);
+    auto finished = detail::finish_frame();
+    const auto& next = detail::frame();
+    CHECK(next.arena().capacity() == (8u << 20));
+    CHECK(finished.arena().size() == 8241972);
+}
+
+TEST_CASE("frame start reuses storage completed after the preceding Swap") {
+    D3dFixture fixture;
+    create_jsrf_device();
+    auto& recording = detail::frame();
+    rhi::DrawCall draw{};
+    draw.vertices = recording.allocate(2u << 20);
+    recording.draw(draw);
+    const size_t capacity = recording.arena().capacity();
+    const auto* bytes = recording.arena().data();
+    D3DDevice_Swap(0);
+    rhi::FrameList completed;
+    REQUIRE(fixture.frames.pop_wait(completed, 0));
+    fixture.frames.recycle_frame(std::move(completed));
+    // Rendering can finish during guest work between Swap and the next Clear.
+    auto& next = detail::frame();
+    CHECK(next.arena().capacity() == capacity);
+    CHECK(next.arena().data() == bytes);
+    CHECK(next.arena().empty());
+    CHECK(next.frame_number() == 2);
 }
 
 TEST_CASE("frame() begins frame n+1 lazily: BeginFrame and one back-buffer pass that clears nothing") {

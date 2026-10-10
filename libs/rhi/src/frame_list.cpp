@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "rhi/rhi.h"
+#include "arena_reserve.h"
 
 namespace rhi {
 
@@ -57,14 +58,14 @@ ArenaRange FrameList::allocate(size_t size) {
         const size_t capacity = arena_.capacity();
         const size_t extra = capacity / 2;
         const size_t grown = capacity > arena_.max_size() - extra ? arena_.max_size() : capacity + extra;
-        arena_.reserve(std::max(needed, grown));
+        detail::reserve_frame_arena(arena_, std::max(needed, grown));
     }
     arena_.resize(needed);
     return ArenaRange{uint32_t(offset), uint32_t(size)};
 }
 
 void FrameList::reserve(size_t arena_bytes, size_t draw_count) {
-    arena_.reserve(arena_bytes);
+    detail::reserve_frame_arena(arena_, arena_bytes);
     draws_.reserve(draw_count);
     commands_.reserve(draw_count + 8);   // a frame's commands are mostly its draws
 }

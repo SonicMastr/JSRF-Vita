@@ -27,6 +27,14 @@ void set_services(const Services& services) {
     detail::attach_default_state_tables(services.d3d_tables);
 }
 
+namespace detail {
+
+rhi::FrameList acquire_recording_frame() {
+    return g_services.frames ? g_services.frames->acquire_frame() : rhi::FrameList{};
+}
+
+}  // namespace detail
+
 void XBOXAPI D3DDevice_Clear(DWORD Count, GuestPtr<const D3DRECT>, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil) {
     // Spec M8-D3: the clear goes to the open pass, which is on the bound render target (frame_builder.cpp).
     if (Count != 0) xkrnl::warn_once("D3DDevice_Clear", Count, "rectangle clears are treated as full clears");
@@ -58,7 +66,6 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     ++d.frames_presented;   // the number frame() gave this frame's BeginFrame
     if (g_services.frames) {
         g_services.frames->push(std::move(frame));
-        d.recording = g_services.frames->acquire_frame();
     }
     if (g_services.frame_presented) g_services.frame_presented(d.frames_presented);   // spec M4b-D8
     // M3b-D9: every 600th presented frame, the draws since the last line, then the counters restart.

@@ -10,6 +10,17 @@
 #include "gles2/gl_context.h"
 #include "gles2/program_cache_vita.h"
 #include "gles2/vita_compiler.h"
+#include "gles2/vita_data_pool.h"
+
+#if JSRF_VITAGL_POOL_VERIFIED
+// Linker wrapping applies to the verified archive's external pool references.
+// vgl.o retains the original allocation in its purge list, so an aligned
+// interior payload does not change ownership or reclamation (Vita notes).
+extern "C" void* __real_vgl_reserve_data_pool(uint32_t size);
+extern "C" void* __wrap_vgl_reserve_data_pool(uint32_t size) {
+    return rhi::gles2::reserve_aligned_vita_data(__real_vgl_reserve_data_pool, size);
+}
+#endif
 
 namespace rhi::gles2 {
 namespace {

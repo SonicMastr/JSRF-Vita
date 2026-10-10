@@ -4,8 +4,10 @@ The native and smoke VPKs build and their package contents are checked. TMServer
 has rendered the smoke scene on the connected devkit with cold-compiled and
 cached programs. Remote buttons, triggers, stick movement, all four touch regions
 and timed exit were observed. The audio device opens; audible output remains unverified.
-Native CPU isolation and a one-second deterministic null run have passed;
-full hash parity and native GLES2 remain pending. The local staging folder and its game translation, save
+Native CPU isolation and the full 3,597-frame null hash comparison have passed.
+The full default-override GLES2 route also exits 0 in Console Size mode;
+its cold-cache hash comparison and protected probes remain pending.
+The local staging folder and its game translation, save
 snapshot and hash references remain outside the repository (AGENTS rule 3).
 
 Install the smoke (`JSRF00001`) and native (`JSRF00002`) VPKs with VitaShell.
@@ -245,3 +247,43 @@ heap bytes, 15,998,720 free, 60,624,896 obtained within the 64 MiB budget.
 This is a later memory limit, independent of the corrected alignment abort.
 The next diagnostic records reservations and frame-pool acquisition/recycle
 to identify whether available large arenas are being missed.
+
+### Full route under Console Size (2026-10-10)
+
+The completed `native-console-memory` run uses TMServer's Console Size
+setting, confirmed by the reduction to 175,112,192 free user bytes before
+guest allocation. It completes all 3,597 game frames and exits 0 after the
+combined frame-arena, packed-vector, pool-alignment, stable vertex-layout
+and compressed mip-tail corrections. The console reports no GXM transfer
+or USSE allocation errors. A private devkit screenshot shows the garage,
+characters, ground/building textures and dialogue, with black outer columns;
+no screenshot is committed (AGENTS rule 3).
+
+Eighty random PC observations per thread were captured in the garage.
+Debugger suspensions total 1,074.904 ms over 20,631.006 ms wall time, so
+these observations are excluded from uninstrumented timing claims. Of 160
+vertex-worker observations, 32 resolve to `xshader::run_batch`, nine to
+`read_source` and twelve to `VertexWorkers::wait_for_job`. Of 400 observations
+across five Xbox host threads, sixteen resolve to `run_batch`, four to
+`read_source` and seven to `native::run_game_row`. Most remaining observations
+are in kernel/other-module addresses, including sleeping threads. These are
+PC frequencies, not exclusive function costs; `ClockRun` units and zero
+reported stack-use fields have not been independently verified. The actual
+module entry relocation and matching immutable ELF were used to resolve PCs.
+This identifies vertex interpretation/source gathering as M16 candidates,
+without claiming a measured percentage of rendering cost.
+
+The console-sized cold-shader run initially stops before compilation because
+its PC reference file was not staged. After staging it, the restarted run
+compiles and stores all three programs on the native 512 KiB launcher stack:
+the stage program from 8,142 to 10,859 ms, the combiner from 10,874 to
+300,546 ms and present from 300,559 to 300,995 ms. It then enters the XBE
+and matches the first 2,160 frames. Frame 2,161 (tick 2,302) differs in the
+guest heap against the default-override PC reference; this is being isolated
+with matching PC/device dumps. It is distinct from the completed no-override
+full comparison. The frame-600 probe reports 2,635 colours and the expected
+warning-screen difference hash. Full default-override hash parity and
+inspection of the protected probe images remain pending. These hash/readback
+timings are not performance baselines.
+The original devkit memory setting must be restored after console-sized
+tests finish.

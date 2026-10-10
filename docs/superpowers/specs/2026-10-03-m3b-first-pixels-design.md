@@ -135,7 +135,7 @@ host → xd3d8, xdsound, xapi → rhi, xshader, xgraphics, xkrnl → xplat
 The API stays a recorder (M3a-D2). The game's thread records; the main thread executes. Besides M3a's `BeginFrame`/`BeginPass`/`EndPass`/`Present`:
 
 M15 adds bounded storage reuse: the queue retains one cleared spare frame from a completed or dropped frame,
-after resource transfer. Swap acquires it for the next recording; reset clears every record, resource snapshot
+after resource transfer. The first command of the next recording acquires it; reset clears every record, resource snapshot
 and arena size while retaining capacity. Pending queue capacity and protected-frame behavior are unchanged.
 
 - **Arena:** `append(bytes)` copies vertex, index and texture data into the frame's arena, 4-byte aligned, and returns an `ArenaRange` (offset and size).

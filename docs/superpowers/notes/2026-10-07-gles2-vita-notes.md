@@ -87,9 +87,88 @@ until its serialization has been checked. The source identity includes both
 shader texts and attribute bindings. Cache hits, rejections and writes log their
 paths. Device export/reload rendering remains Task 9 verification.
 
+### M15 temporary upload-pool alignment (2026-10-10)
+
+The archive identified in §2 has `vgl_reserve_data_pool` in `vgl.o` at
+`0xAA8`. It returns the current pool pointer and advances it by the requested
+byte count (`0xABC..0xAC6`) without rounding. Pool overflow allocates an
+individually 16-byte-aligned block and records its original pointer in the
+frame purge list (`0xACC..0xAF8`). `gpu_utils.o`'s compressed POT upload
+reserves temporary bytes at `0x551E`, copies source bytes, then calls
+`sceGxmTransferCopy` at `0x5562`; the RAW128 path similarly reserves at
+`0x5752`. Device diagnostics confirm that preceding allocations can leave
+these transfer sources eight bytes off the required 16-byte boundary.
+
+For this verified archive only, the Vita link wraps external references to
+`vgl_reserve_data_pool`. It reserves 15 extra bytes and returns a 16-byte-
+aligned interior payload; the original pool still owns and reclaims the
+original allocation. Checked request addition prevents integer overflow;
+failed allocation remains null. The unit regression uses a skewed byte pool,
+mixed allocation sizes, payload preservation, exhaustion and overflow.
+A standalone device probe that inserts eight-byte reservations reproduces
+17 transfer-source alignment errors before the wrapper and zero afterward.
+Both logs reach `completed`; their psp2run listeners time out, so these are
+upload-return observations, not successful launcher-exit records. The 42
+small-mip transfer-width errors remain a separate defect: this archive
+divides compressed mip width/height by four without a minimum of one block.
+
+### M15 vertex-program layout growth (2026-10-10)
+
+The `native-vertex-watch` devkit run wraps the actual
+`sceGxmShaderPatcherCreateVertexProgram` and release calls. In the fixed
+program's otherwise identical 32-byte vertex layout, enabled attributes
+carry offsets 53,700/53,712/53,724 on one draw and 14,128/14,140/14,152 on
+another. `custom_shaders.o` calls the patcher at `0x2C42`; the small VBO
+offsets enter its `SceGxmVertexAttribute.offset` fields. All 3,597 frames run
+and exit 0, but the final sampled count reaches 3,546 distinct argument
+hashes and 6,841 failed creates. Failures return `0x805B0023`,
+`SCE_GXM_ERROR_OUT_OF_VERTEX_USSE_MEMORY` (installed SDK and Graphics guide).
+No vertex releases occur before process shutdown. Hash counts are diagnostic
+lower bounds, not proofs against hash collisions.
+
+The Vita backend now uploads each draw's vertex and optional index range to
+separate draw-relative buffers with `glBufferData`. Enabled attribute offsets
+are layout-relative; index offsets retain `first * 2`, and DrawArrays retains
+the original first vertex. `buffers.o` preserves replaced storage in its
+frame purge list, so queued GPU commands keep their data. The desktop retains
+its single frame buffer. `vglVertexAttribPointerMapped` is unusable here:
+this installed archive's function at `0x8708` returns immediately. Tests
+verify exact payload bytes across relocated indexed and non-indexed draws.
+The fresh device run completes all 3,597 frames and exits 0, reaching a final
+sample of 138,240 create calls, 17 distinct layouts and zero failed creates.
+The console has no vertex USSE allocation errors. This run still has the
+separately repaired mip-tail errors; complete visual validation remains pending.
+
+### M15 compressed mip-tail transfer repair (2026-10-10)
+
+`gpu_utils.o` at `0x5534..0x5562` divides the mip dimensions by four and
+passes RAW64, linear source, swizzled destination, zero coordinates, no
+color key, sync object or notification. The RAW128 path does likewise.
+For sub-four-pixel axes this produces zero, although one compressed block
+still exists. Only the verified archive's external transfer references are
+wrapped. Such zero-axis copies use at least one block, correct an undersized
+source stride, and write the mip destination pointer supplied by the driver.
+Other transfers retain every original argument and call GXM normally.
+
+`texture_swizzler.o`'s scalar recurrence (`SwizzleTexData64Bpp`,
+`0x11E..0x166`, and its RAW128 counterpart) reduces to consecutive block
+addresses when the minimum dimension is one. The repair handles only these
+one-axis tails. Before CPU writes, it calls `glFinish` (`gxm.o`, `0x111C`,
+ends the current scene and calls `sceGxmFinish`), then
+`sceGxmTransferFinish` for the independent 2D pipeline. A failed wait returns
+its error without writing. Desktop tests check odd pointers, canaries,
+source padding and both block sizes. A shim compiles the actual wrapper and
+checks GPU wait ordering, failed-wait preservation and independent guards
+with exact argument delegation. SDK builds pass with warnings as errors.
+The standalone device probe eliminates all 42 prior small-mip transfer-width
+errors and exits 0. It compares patterned BC1/BC2 bytes in the actual mapped
+texture storage: four square tails (1x1/2x2) and eight rectangular cases
+(1x16, 2x32, 16x1, 32x2) all match. Its console has no GXM error reports.
+These are upload-byte checks, not assertions about sampled image pixels.
+
 ## 3. Open problems
 
-1. **Device validation is incomplete.** Smoke startup has run through TMServer, but shader compilation stops before the scene and the native game is not yet tested.
+1. **Device validation is incomplete.** The smoke scene and controls run through TMServer. The native game completes the full route after CPU heap and packed-vector fixes; vertex-program exhaustion and compressed mip-tail repair are being validated separately. See the device and memory notes for observed limits.
 2. **The translator's limits.** vitaGL translates GLSL to Cg with macros: `vec4` to `float4`, `mix` to `lerp`, `texture2D` to `tex2D`/`tex2Dbias`, `mod` to `fmod`, `fract` to `frac`, and `s`/`t` to `x`/`y`. SceShaccCg then compiles the result at run time. The sources avoid the identifiers the translator rewrites and Cg's keywords, and they declare no mutable globals. `glslangValidator` checks the GLSL in `scripts/vita_build.sh`, but nothing checks the Cg. The combiner program's 8-stage loop, about 60 vec4 uniforms and chains of `if` on register numbers may exceed SceShaccCg's limits, compile slowly or run slowly. One specialised program per game shader (M16) is the way out.
 3. **Program cache round trip.** The loader/exporter is implemented and SDK-linked (§2). Cold and warm starts must still render identically on the device, with three stored entries followed by three hits.
 4. **Native resolution (M16).** The frame is shown at 640x480, scaled 4:3. Rendering at 960x544 needs xd3d8 and rhi to scale viewports and targets (M15-D6 defers this to M16).
@@ -163,9 +242,10 @@ A 1 MiB smoke stack rendered the scene, with peak use of 311,472 bytes.
 `vita_compiler.h` selects SHARK_OPT_SAFE (installed `vitashark.h`: O1), with
 the other installed defaults unchanged. The archive digest and a profile
 derived from those actual constants enter the program-cache driver identity.
-Three cached programs render on subsequent launches. O3 with sufficient
-stack and the native host's own cold compile remain untested; the earlier O3
-assertion does not establish that O3 itself caused the failure.
+Three cached programs render on subsequent launches. The native host also
+cold-compiles all three programs on its 512 KiB stack in Console Size mode
+(device validation note). O3 with sufficient stack remains untested; the
+earlier O3 assertion does not establish that O3 itself caused the failure.
 
 The oversized present triangle drew into the right pillarbox on the devkit.
 Installed `misc.o`'s `glViewport` only updates the GXM viewport transform;

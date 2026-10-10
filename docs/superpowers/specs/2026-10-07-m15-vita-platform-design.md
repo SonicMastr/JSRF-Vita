@@ -99,8 +99,9 @@ extend the contract to arbitrary x87 NaN payload-selection differences.
   shared across SDL threads. Device CPU isolation passed after strong linkage.
 - The shader compiler uses an explicit O1 safe profile, included in program
   cache identity. The smoke launcher uses a 1 MiB stack after a measured
-  compiler overflow at 256 KiB. Native cold-compile stack fit is still pending;
-  O3 with sufficient stack has not been compared. Present uses two bounded
+  compiler overflow at 256 KiB. All three native programs cold-compile in
+  Console Size mode on the 512 KiB launcher stack; O3 with sufficient stack
+  has not been compared. Present uses two bounded
   triangles because vitaGL's viewport does not clip an oversized triangle.
 - The frame byte arena explicitly grows by 1.5 times capacity, or the larger
   request, across STLs. The title's libstdc++ doubling failed while old and
@@ -110,21 +111,30 @@ extend the contract to arbitrary x87 NaN payload-selection differences.
   capped at the preceding arena size for shared ranges. One-time texture
   uploads grow their own frame but do not inflate several queued frames'
   initial reservations (device memory note, title allocation trace).
-  The draw-only hint has a 12.5% margin, aligned to four bytes and bounded
-  by the vector's maximum size, so small following-frame increases do not
-  require a second large arena to coexist with the first.
+  Below 1 MiB, the draw-only hint has a 12.5% margin aligned to four bytes.
+  Larger hints use the next MiB boundary directly, bounded by the vector's
+  maximum size. Applying both margins overshoots an 8 MiB title payload
+  into a 9 MiB reservation that fails on the device. Existing storage large
+  enough for actual preceding draw bytes remains unchanged.
   The texture cache records each mip in separately owned immutable storage;
   queue drops transfer its ownership without pixel copies. The legacy arena
   upload API remains valid. SDL packs owned mips into its transfer buffer;
-  GLES2 uploads directly and allocates a vertex buffer for the draw arena
-  only (M3b §4.2 amendment and M15 device memory note).
+  GLES2 uploads texture snapshots directly. The desktop allocates a vertex
+  buffer for the draw arena; Vita uses separate draw-relative vertex and
+  index uploads, keeping patched vertex-program offsets stable (Vita notes).
   The frame queue retains at most one cleared spare frame, preferring its
   larger arena, from completed or dropped frames after their resources have
-  been transferred. Swap acquires it for the next recording. Every record
+  been transferred. The next recording acquires it when its first command
+  begins, after intervening guest work has allowed rendering to finish. Every record
   and owned snapshot is cleared before reuse; vector capacity remains.
   Existing storage large enough for the last actual draw bytes is kept
   without reallocating for the spare-capacity hint. Pending queue capacity
   stays two, and protected probe frames retain their existing semantics.
+  Arena capacities of at least 1 MiB round up to MiB boundaries, bounded by
+  their maximum size. Nearby large frames can then reuse the same capacity.
+  A cleared arena releases inadequate old storage before reserving larger
+  storage; populated arenas preserve bytes and their normal failure guarantee.
+  The measured 3,597-frame desktop route peaks at 8,307,388 draw bytes.
 - Platform sleeps round positive delays up to microseconds and correct against
   their deadline; zero-delay calls are invalid on the device. All Vita entry
   returns, including native startup failures, flush diagnostics and use

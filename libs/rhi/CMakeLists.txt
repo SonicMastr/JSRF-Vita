@@ -30,17 +30,25 @@ target_link_libraries(rhi PRIVATE SDL3::SDL3-static)
 if(VITA)
   # vitaGL and what it needs from VitaSDK: vitaShaRK and the SceShaccCg runtime compiler it drives, NEON math, and the
   # system modules it calls.
-  target_sources(rhi PRIVATE src/gles2/context_vita.cpp src/gles2/program_cache_vita.cpp)
+  target_sources(rhi PRIVATE src/gles2/context_vita.cpp src/gles2/program_cache_vita.cpp
+    src/gles2/vita_compressed_tail.cpp)
   find_library(rhi_vitagl_archive vitaGL REQUIRED)
   file(SHA256 "${rhi_vitagl_archive}" rhi_vitagl_sha256)
   set(rhi_vitagl_cache_verified 0)
   if(rhi_vitagl_sha256 STREQUAL "11e733b57b5cb486ea77d7d9e180ec6ab0fcf976f3e549059e0f5404d227c2a1")
     set(rhi_vitagl_cache_verified 1)
+    # vgl.o's temporary pool ignores alignment; gpu_utils.o's transfer calls
+    # require 16-byte payloads. Wrap only this archive's verified pool ABI.
+    target_link_options(rhi INTERFACE "-Wl,--wrap=vgl_reserve_data_pool" "-Wl,--wrap=sceGxmTransferCopy"
+      # The wrapped references arise in vitaGL, after rhi's static archive.
+      # Pull the compatibility object before scanning that later library.
+      "-Wl,--undefined=__wrap_sceGxmTransferCopy")
   else()
     message(STATUS "vitaGL archive has unverified program serialization; shader cache disabled")
   endif()
   target_compile_definitions(rhi PRIVATE JSRF_VITAGL_SHA256="${rhi_vitagl_sha256}"
-    JSRF_VITAGL_CACHE_VERIFIED=${rhi_vitagl_cache_verified})
+    JSRF_VITAGL_CACHE_VERIFIED=${rhi_vitagl_cache_verified}
+    JSRF_VITAGL_POOL_VERIFIED=${rhi_vitagl_cache_verified})
   target_link_libraries(rhi PRIVATE vitaGL vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub
     SceKernelDmacMgr_stub SceGxm_stub SceDisplay_stub SceAppMgr_stub SceCommonDialog_stub SceIme_stub
     SceSysmodule_stub)

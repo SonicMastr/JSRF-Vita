@@ -2,7 +2,8 @@
 // GPU, a desktop's through SDL3 or the Vita's through vitaGL (gl_context.h). Each frame:
 //   1. the frame is validated, and its texture commands checked against the textures earlier frames left
 //      (texture_table.h); the textures it creates are created and the levels it updates are uploaded;
-//   2. the arena's vertices and indices go to one GL buffer at their arena offsets (arena_runs.h);
+//   2. vertices and indices go to one frame buffer on the desktop (arena_runs.h), or to draw-relative buffers on
+//      vitaGL, whose vertex patcher otherwise retains a program per changing VBO offset (M15 Vita notes);
 //   3. the passes run on the offscreen 640x480 back buffer or on target textures (spec M8-D3), a Clear inside a pass
 //      clearing in place, and each draw setting its own program, state, textures, attributes and uniforms;
 //   4. at a probe frame the back buffer is read back (spec M3b §4.7);
@@ -27,6 +28,7 @@
 #include "gles2/gl_context.h"
 #include "gles2/gl_driver.h"
 #include "gles2/gl_formats.h"
+#include "gles2/draw_buffers.h"
 #include "gles2/program_inputs.h"
 #include "gles2/programs.h"
 #include "gles2/texture_store.h"
@@ -90,6 +92,7 @@ public:
         if (back_.texture) gl_.DeleteTextures(1, &back_.texture);
         if (back_.depth) gl_.DeleteRenderbuffers(1, &back_.depth);
         if (arena_buffer_) gl_.DeleteBuffers(1, &arena_buffer_);
+        if (draw_index_buffer_) gl_.DeleteBuffers(1, &draw_index_buffer_);
         if (present_buffer_) gl_.DeleteBuffers(1, &present_buffer_);
     }
 
@@ -114,6 +117,7 @@ public:
         drain_errors();
         if (!programs_.create(err) || !textures_.initialize(err) || !create_back_buffer(err)) return false;
         gl_.GenBuffers(1, &arena_buffer_);
+        if (traits_.patches_vertex_offsets) gl_.GenBuffers(1, &draw_index_buffer_);
         gl_.GenBuffers(1, &present_buffer_);
         gl_.BindBuffer(gl::ARRAY_BUFFER, present_buffer_);
         gl_.BufferData(gl::ARRAY_BUFFER, sizeof kPresentCorners, kPresentCorners, gl::STATIC_DRAW);
@@ -188,6 +192,7 @@ private:
     // the index buffer of every draw (GLES2 lets one buffer serve both targets). glBufferData first gives the frame
     // fresh storage, so the driver need not wait for the previous frame's draws.
     void upload_vertices(const FrameList& frame) {
+        if (traits_.patches_vertex_offsets) return; // Draw-relative uploads keep Vita shader layouts stable.
         const std::vector<ArenaRange> runs = detail::vertex_index_runs(frame);
         if (runs.empty()) return;
         gl_.BindBuffer(gl::ARRAY_BUFFER, arena_buffer_);
@@ -212,7 +217,7 @@ private:
                     clear(frame.clears()[clears++]);
                     break;
                 case Command::Draw:
-                    draw(frame.draws()[draws++]);
+                    draw(frame, frame.draws()[draws++]);
                     break;
                 default:
                     break;   // BeginFrame, EndPass, Present and the texture commands have no work here
@@ -256,22 +261,22 @@ private:
         if (mask != 0) gl_.Clear(mask);
     }
 
-    void draw(const DrawCall& d) {
+    void draw(const FrameList& frame, const DrawCall& d) {
         const FixedProgram& program = d.program.combiners ? programs_.combiners() : programs_.stages();
         gl_.UseProgram(program.id);
         set_uniforms(program, d);
         for (int stage = 0; stage < 4; ++stage)
             textures_.bind(stage, d.textures[stage].texture, d.textures[stage].sampler);
-        set_attributes(d);
+        const auto binding = bind_draw_buffers(gl_, traits_, frame, d, arena_buffer_, draw_index_buffer_);
+        set_attributes(d, binding.vertex_offset);
         set_pipeline(d.pipeline);
         gl_.Viewport(gl::GLint(d.viewport.x), gl::GLint(d.viewport.y), gl::GLsizei(d.viewport.width),
                      gl::GLsizei(d.viewport.height));
         gl_.DepthRangef(d.viewport.min_z, d.viewport.max_z);
         const gl::GLenum mode = gl_primitive(d.prim);
         if (d.indices.size != 0) {
-            // Indices are 16-bit (validate()); the arena buffer is bound as the index buffer at the draw's range.
-            gl_.BindBuffer(gl::ELEMENT_ARRAY_BUFFER, arena_buffer_);
-            const uintptr_t offset = uintptr_t(d.indices.offset) + uintptr_t(d.first) * 2;
+            // Indices are 16-bit (validate()); binding supplies the frame or draw-relative range base.
+            const uintptr_t offset = uintptr_t(binding.index_offset) + uintptr_t(d.first) * 2;
             gl_.DrawElements(mode, gl::GLsizei(d.count), gl::UNSIGNED_SHORT, reinterpret_cast<const void*>(offset));
         } else {
             gl_.DrawArrays(mode, gl::GLint(d.first), gl::GLsizei(d.count));
@@ -280,7 +285,7 @@ private:
 
     // One attribute per AttribSlot location: from the arena buffer at the draw's vertices when the layout has it,
     // otherwise the constant default.
-    void set_attributes(const DrawCall& d) {
+    void set_attributes(const DrawCall& d, uint32_t vertex_offset) {
         gl_.BindBuffer(gl::ARRAY_BUFFER, arena_buffer_);
         for (gl::GLuint location = 0; location < kAttributeCount; ++location) {
             const VertexAttribute* from = nullptr;
@@ -292,7 +297,7 @@ private:
                 continue;
             }
             const AttributeFormat format = gl_attribute(from->type);
-            const uintptr_t offset = uintptr_t(d.vertices.offset) + from->offset;
+            const uintptr_t offset = uintptr_t(vertex_offset) + from->offset;
             gl_.EnableVertexAttribArray(location);
             gl_.VertexAttribPointer(location, format.components, format.type, gl_bool(format.normalized),
                                     gl::GLsizei(d.layout.stride), reinterpret_cast<const void*>(offset));
@@ -431,6 +436,7 @@ private:
     Programs programs_;
     BackBuffer back_;
     gl::GLuint arena_buffer_ = 0;
+    gl::GLuint draw_index_buffer_ = 0;
     gl::GLuint present_buffer_ = 0;
     std::vector<uint64_t> pending_probes_;
     std::string probe_dir_;

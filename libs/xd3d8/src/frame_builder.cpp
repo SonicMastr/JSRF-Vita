@@ -11,13 +11,20 @@ namespace xd3d8::detail {
 rhi::FrameList& frame() {
     Device& d = device();
     if (!d.recording_open) {
+        d.recording = acquire_recording_frame();
         d.recording.reset();
         // Reserve recurring draw bytes, not a previous frame's one-time texture uploads. Repeating a large upload
         // reservation across queued frames exhausted the Vita host heap (M15 device memory note).
         uint64_t hint = 0;
         if (d.recording.arena().capacity() < d.last_frame_draw_bytes) {
             const uint64_t bytes = d.last_frame_draw_bytes;
-            hint = (bytes + bytes / 8 + 3) & ~uint64_t(3);
+            constexpr uint64_t quantum = 1u << 20;
+            // M15 memory note: adding 12.5% before MiB rounding pushed an
+            // otherwise fitting title frame into a 9 MiB allocation. Large
+            // hints use the next bucket directly, including spare room when
+            // the preceding payload ends exactly at a bucket boundary.
+            hint = bytes >= quantum ? bytes + quantum - bytes % quantum
+                                    : (bytes + bytes / 8 + 3) & ~uint64_t(3);
         }
         // An acquired arena may already fit. Keep its existing spare room instead of reallocating for a new hint.
         d.recording.reserve(size_t(std::min(hint, uint64_t(d.recording.arena().max_size()))), d.last_frame_draws);
