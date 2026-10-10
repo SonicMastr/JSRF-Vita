@@ -17,6 +17,7 @@ add_library(xshader STATIC
   src/batch.cpp
   src/native_vertex.cpp
   src/glsl_vertex.cpp
+  src/vertex_domain.cpp
   src/combiner.cpp)
 target_include_directories(xshader PUBLIC include PRIVATE src)
 target_compile_features(xshader PUBLIC cxx_std_17)

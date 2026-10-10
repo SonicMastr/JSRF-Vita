@@ -256,21 +256,30 @@ constexpr const char* kLitHelper = R"(vec4 nv_lit(vec4 value) {
     return vec4(1.0, diffuse, specular, 1.0);
 }
 )";
-constexpr const char* kEntryHelpers = R"(float nv_colour(float value) {
+constexpr const char* kColourHelpers = R"(float nv_colour(float value) {
     return value != value ? 1.0 : min(max(value, 0.0), 1.0);
 }
 vec4 nv_colour4(vec4 value) {
     return vec4(nv_colour(value.x), nv_colour(value.y), nv_colour(value.z), nv_colour(value.w));
 }
-void nv2a_vertex(out vec4 nv_pos, out vec4 nv_d0, out vec4 nv_d1,
-                 out vec4 nv_uv0, out vec4 nv_uv1, out vec4 nv_uv2, out vec4 nv_uv3, out float nv_fog) {
+)";
+constexpr const char* kEntryInitialization = R"(
 nv_pos = vec4(0.0, 0.0, 0.0, 1.0);
 nv_d0 = nv_pos; nv_d1 = nv_pos;
 nv_uv0 = nv_pos; nv_uv1 = nv_pos; nv_uv2 = nv_pos; nv_uv3 = nv_pos;
 nv_fog = 0.0;
-vec4 nv_pts = nv_pos; vec4 nv_b0 = nv_pos; vec4 nv_b1 = nv_pos;
-int nv_a0 = 0;
 )";
+void append_entry(std::string& code, bool auxiliary) {
+    code += kColourHelpers;
+    code += "void nv2a_vertex(out vec4 nv_pos, out vec4 nv_d0, out vec4 nv_d1,\n"
+            "                 out vec4 nv_uv0, out vec4 nv_uv1, out vec4 nv_uv2, out vec4 nv_uv3, out float nv_fog";
+    if (auxiliary) code += ", out vec4 nv_pts, out vec4 nv_b0, out vec4 nv_b1";
+    code += ") {";
+    code += kEntryInitialization;
+    if (auxiliary) code += "nv_pts = nv_pos; nv_b0 = nv_pos; nv_b1 = nv_pos;\n";
+    else code += "vec4 nv_pts = nv_pos; vec4 nv_b0 = nv_pos; vec4 nv_b1 = nv_pos;\n";
+    code += "int nv_a0 = 0;\n";
+}
 } // namespace
 
 bool build_glsl_vertex(const Program& program, const VertexGlslLimits& limits, VertexGlsl& out, std::string& reason) {
@@ -309,6 +318,7 @@ bool build_glsl_vertex(const Program& program, const VertexGlslLimits& limits, V
     if (!ended) { reason = "vertex program has no END"; return false; }
     VertexGlsl result;
     result.relative_constants = bindings.relative_constants;
+    result.auxiliary_outputs = limits.auxiliary_outputs;
     for (size_t i = 0; i < bindings.inputs.size(); ++i)
         if (bindings.inputs[i]) result.inputs.push_back(uint8_t(i));
     for (size_t i = 0; i < bindings.constants.size(); ++i)
@@ -337,10 +347,14 @@ vec4 nv_constant_at(int nv_index) {
     if (used_ilu[unsigned(IluOp::Exp)]) result.source += kExpHelper;
     if (used_ilu[unsigned(IluOp::Log)]) result.source += kLogHelper;
     if (used_ilu[unsigned(IluOp::Lit)]) result.source += kLitHelper;
-    result.source += kEntryHelpers;
+    append_entry(result.source, result.auxiliary_outputs);
     for (unsigned i = 0; i < 12; ++i) result.source += "vec4 " + reg_name(i) + " = vec4(0.0);\n";
     for (size_t i = 0; i < count; ++i) emit_instruction(result.source, program.code[i], limits, result.relative_constants);
-    result.source += "nv_d0 = nv_colour4(nv_d0);\nnv_d1 = nv_colour4(nv_d1);\n}\n";
+    result.source += "nv_d0 = nv_colour4(nv_d0);\nnv_d1 = nv_colour4(nv_d1);\n";
+    if (result.auxiliary_outputs)
+        // Facts 4: back colors have the same NaN-to-one/clamp rule as D0/D1.
+        result.source += "nv_b0 = nv_colour4(nv_b0);\nnv_b1 = nv_colour4(nv_b1);\n";
+    result.source += "}\n";
     out = std::move(result);
     return true;
 }

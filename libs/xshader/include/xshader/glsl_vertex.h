@@ -9,15 +9,20 @@ struct VertexGlslLimits {
     size_t attributes = 8;
     size_t constants = 96;
     bool relative_constants = false; // explicit admission of the complete 192-slot array
+    // Export oPts/oB0/oB1 for backends that consume them. The ordinary entry
+    // signature/cache identity and CPU VertexOut stride stay unchanged.
+    bool auxiliary_outputs = false;
 };
 
 struct VertexGlsl {
     // Declarations/helpers plus nv2a_vertex(out pos, d0, d1, t0..t3, fog).
+    // With auxiliary_outputs, append (out pts, out b0, out b1), all vec4.
     // The caller appends main(), including exactly one target conversion.
     std::string source;
     std::vector<uint8_t> inputs;     // attribute locations in this order
     std::vector<uint8_t> constants;  // guest constant slots, biased by 96
     bool relative_constants = false;
+    bool auxiliary_outputs = false;
 };
 
 // False clears out and supplies a fallback reason. Relative constants are

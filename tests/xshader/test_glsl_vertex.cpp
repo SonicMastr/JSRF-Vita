@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include <xshader/glsl_vertex.h>
+#include <xshader/vertex_domain.h>
 #include <limits>
 
 namespace {
@@ -14,6 +15,125 @@ Instruction move_input(uint8_t input, Output output) {
     ins.final = true;
     return ins;
 }
+}
+
+TEST_CASE("GLSL vertex: intermediate admission rejects finite-binding division through zero and chained overflow") {
+    VertexInputRanges inputs{};
+    VertexConstantRanges constants{};
+    std::string reason;
+    Instruction ins;
+    ins.ilu = IluOp::Rcp; ins.c.type = RegType::Constant;
+    ins.ilu_temp_mask = 15; ins.final = true;
+    Program program{{ins}};
+    CHECK_FALSE(vertex_intermediates_supported(program,inputs,constants,reason));
+    CHECK_FALSE(reason.empty());
+    constants[96][0] = {2,4};
+    CHECK(vertex_intermediates_supported(program,inputs,constants,reason));
+    constants[96][0] = {-2,2};
+    CHECK_FALSE(vertex_intermediates_supported(program,inputs,constants,reason));
+    constants[96][0] = {-4,-2};
+    CHECK(vertex_intermediates_supported(program,inputs,constants,reason));
+    // All bindings pass the preliminary 2^62 gate. The second multiply
+    // overflows float32; checking only the original bindings misses it.
+    auto mul = move_input(0, Output::None);
+    mul.mac = MacOp::Mul; mul.b.type = RegType::Constant;
+    mul.mac_temp_mask = 15; mul.final = false;
+    auto again = mul; again.a.type = RegType::Temp; again.final = true;
+    for (auto& lane : inputs[0]) lane = {0x1p62f,0x1p62f};
+    for (auto& lane : constants[96]) lane = {0x1p62f,0x1p62f};
+    CHECK_FALSE(vertex_intermediates_supported(Program{{mul,again}},inputs,constants,reason));
+    for (auto& lane : inputs[0]) lane = {-2,3};
+    for (auto& lane : constants[96]) lane = {.5f,2};
+    CHECK(vertex_intermediates_supported(Program{{mul,again}},inputs,constants,reason));
+}
+
+TEST_CASE("GLSL vertex: intermediate ranges retain normalization masks r12 and paired ARL ordering") {
+    VertexInputRanges inputs{};
+    VertexConstantRanges constants{};
+    std::string reason;
+    auto dot = move_input(0,Output::None);
+    dot.mac = MacOp::Dp3; dot.b = dot.a;
+    dot.mac_temp_mask = 8; dot.final = false;
+    Instruction reciprocal;
+    reciprocal.ilu = IluOp::Rsq; reciprocal.c.type = RegType::Temp;
+    reciprocal.final = true;
+    inputs[0] = {{{-2,2},{.25f,.5f},{-2,2},{1,1}}};
+    CHECK(vertex_intermediates_supported(Program{{dot,reciprocal}},inputs,constants,reason));
+    inputs[0][1] = {-.5f,.5f};
+    CHECK_FALSE(vertex_intermediates_supported(Program{{dot,reciprocal}},inputs,constants,reason));
+
+    auto move = move_input(0,Output::None); move.mac_temp_mask = 1; move.final = false;
+    auto masked = move; masked.mac_temp_mask = 14;
+    reciprocal.ilu = IluOp::Rcp;
+    for (auto& lane : reciprocal.c.swizzle) lane = 3;
+    // The XYZ write must not overwrite W=1, including the r12 alias.
+    for (auto target : {uint8_t(0),uint8_t(12)}) {
+        move.mac_temp = masked.mac_temp = reciprocal.c.index = target;
+        CHECK(vertex_intermediates_supported(Program{{move,masked,reciprocal}},inputs,constants,reason));
+    }
+    reciprocal.c.index = 12;
+    auto position = move_input(0,Output::Pos); position.output_mask = 1; position.final = false;
+    inputs[0][3] = {};
+    CHECK_FALSE(vertex_intermediates_supported(Program{{position,reciprocal}},inputs,constants,reason));
+
+    Instruction paired;
+    paired.mac = MacOp::Arl; paired.a.type = RegType::Input;
+    paired.ilu = IluOp::Rcp; paired.c.type = RegType::Constant; paired.relative = true;
+    inputs[0][0] = {1,1}; constants[96][0] = {}; constants[97][0] = {2,2};
+    paired.final = true;
+    // ILU reads c[a0+0] with old a0=0, not the simultaneous ARL result=1.
+    CHECK_FALSE(vertex_intermediates_supported(Program{{paired}},inputs,constants,reason));
+    constants[96][0] = {2,2};
+    CHECK(vertex_intermediates_supported(Program{{paired}},inputs,constants,reason));
+    paired.final = false;
+    Instruction later;
+    later.ilu = IluOp::Rcp; later.c.type = RegType::Constant;
+    later.relative = true; later.final = true;
+    constants[97][0] = {};
+    CHECK_FALSE(vertex_intermediates_supported(Program{{paired,later}},inputs,constants,reason));
+    CHECK(reason == "vertex intermediate range requires CPU fallback at instruction 1");
+    inputs[0][0] = {-1000,-1000};
+    CHECK_FALSE(vertex_intermediates_supported(Program{{paired,later}},inputs,constants,reason)); // out of range reads zero
+}
+
+TEST_CASE("GLSL vertex: intermediate admission covers finite special functions and rejects their exceptional domains") {
+    VertexInputRanges inputs{};
+    VertexConstantRanges constants{};
+    std::string reason;
+    Instruction ins; ins.c.type = RegType::Constant; ins.final = true;
+    for (auto op : {IluOp::Rcp,IluOp::Rcc,IluOp::Rsq,IluOp::Exp,IluOp::Log,IluOp::Lit}) {
+        CAPTURE(op);
+        ins.ilu = op;
+        constants[96] = {{{.25f,.5f},{.5f,2},{0,0},{-2,2}}};
+        CHECK(vertex_intermediates_supported(Program{{ins}},inputs,constants,reason));
+    }
+    for (auto op : {IluOp::Rcp,IluOp::Rcc,IluOp::Rsq,IluOp::Log}) {
+        ins.ilu = op; constants[96][0] = {-1,1};
+        CHECK_FALSE(vertex_intermediates_supported(Program{{ins}},inputs,constants,reason));
+    }
+    ins.ilu = IluOp::Exp; constants[96][0] = {127,129};
+    CHECK_FALSE(vertex_intermediates_supported(Program{{ins}},inputs,constants,reason));
+    ins.ilu = IluOp::Lit;
+    constants[96] = {{{1,1},{0,0},{0,0},{-1,-1}}};
+    CHECK_FALSE(vertex_intermediates_supported(Program{{ins}},inputs,constants,reason));
+    constants[96][0] = {-2,0}; // branch never evaluates the exceptional power
+    CHECK(vertex_intermediates_supported(Program{{ins}},inputs,constants,reason));
+    constants[96][0] = {1,1}; constants[96][3] = {};
+    CHECK(vertex_intermediates_supported(Program{{ins}},inputs,constants,reason)); // zero power even with base zero
+    constants[96][3] = {1,2};
+    CHECK(vertex_intermediates_supported(Program{{ins}},inputs,constants,reason));
+    // Ordinary normal bindings can multiply into a subnormal. A GPU FZ
+    // result must not become an admitted RSQ/LOG zero operand.
+    auto tiny = move_input(0,Output::None);
+    tiny.mac = MacOp::Mul; tiny.b.type = RegType::Constant;
+    tiny.mac_temp_mask = 15; tiny.final = false;
+    for (auto& lane : inputs[0]) lane = {0x1p-80f,0x1p-80f};
+    for (auto& lane : constants[96]) lane = {0x1p-60f,0x1p-60f};
+    ins.c.type = RegType::Temp;
+    for (auto op : {IluOp::Rsq,IluOp::Log,IluOp::Rcp,IluOp::Rcc}) {
+        ins.ilu = op;
+        CHECK_FALSE(vertex_intermediates_supported(Program{{tiny,ins}},inputs,constants,reason));
+    }
 }
 
 TEST_CASE("GLSL vertex: required bindings use shared slots and declared inputs") {
@@ -174,6 +294,26 @@ TEST_CASE("GLSL vertex: relative constants require the entire explicitly admitte
     CHECK_FALSE(out.relative_constants);
     CHECK(out.constants == std::vector<uint8_t>{0});
     CHECK(out.source.find("nv_constants[192]") == std::string::npos);
+}
+
+TEST_CASE("GLSL vertex: auxiliary exports are opt in without widening ordinary CPU vertices") {
+    Instruction ins;
+    ins.mac = MacOp::Mov; ins.a.type = RegType::Input; ins.input_index = 3;
+    ins.output = Output::B0; ins.output_mask = 15; ins.final = true;
+    Program program{{ins}};
+    VertexGlsl ordinary, extended;
+    std::string reason;
+    REQUIRE(build_glsl_vertex(program, {}, ordinary, reason));
+    CHECK_FALSE(ordinary.auxiliary_outputs);
+    const auto source = ordinary.source;
+    VertexGlslLimits limits; limits.auxiliary_outputs = true;
+    REQUIRE(build_glsl_vertex(program, limits, extended, reason));
+    REQUIRE(extended.auxiliary_outputs);
+    CHECK(extended.inputs == ordinary.inputs); CHECK(extended.constants == ordinary.constants);
+    CHECK(extended.source != source);
+    REQUIRE(build_glsl_vertex(program, {}, ordinary, reason));
+    CHECK(ordinary.source == source);
+    CHECK(sizeof(VertexOut) == 116); // Ordinary CPU geometry bandwidth contract.
 }
 
 TEST_CASE("GLSL vertex: nonfinite and subnormal bound data requires CPU fallback") {
