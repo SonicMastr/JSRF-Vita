@@ -74,7 +74,8 @@ void interpret_vertices(const VertexShaderState& shader, const float (&constants
     for (uint32_t first = 0; first < count; first += uint32_t(ProgramWorkspace::kChunk)) {
         const uint32_t n = std::min(count - first, uint32_t(ProgramWorkspace::kChunk));
         for (uint32_t i = 0; i < n; ++i) fetch_inputs(shader.inputs, vertices + size_t(first + i) * stride, ws.inputs[i]);
-        xshader::run_batch(shader.prepared, constants, ws.inputs, n, ws.outputs, ws.batch, nullptr);
+        if (shader.native_kernel) shader.native_kernel(constants, ws.inputs, n, ws.outputs);
+        else xshader::run_batch(shader.prepared, constants, ws.inputs, n, ws.outputs, ws.batch, nullptr);
         for (uint32_t i = 0; i < n; ++i) {
             ClipVertex v;
             to_clip_vertex(ws.outputs[i], space, v);

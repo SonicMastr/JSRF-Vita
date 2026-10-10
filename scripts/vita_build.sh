@@ -74,7 +74,8 @@ fi
 
 cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$repo/cmake/toolchains/vita.cmake" \
     -DJSRF_RECOMP_DIR="${JSRF_RECOMP_DIR:-}" -DJSRF_SSE_ESTIMATE_PROFILE="$profile" \
-    -DJSRF_VITA_RAZOR="$razor" -DJSRF_RAZOR_GPU_FRAME="${JSRF_RAZOR_GPU_FRAME:-0}"
+    -DJSRF_VITA_RAZOR="$razor" -DJSRF_RAZOR_GPU_FRAME="${JSRF_RAZOR_GPU_FRAME:-0}" \
+    -DJSRF_NATIVE_VERTEX_SOURCE="${JSRF_NATIVE_VERTEX_SOURCE:-}"
 cmake --build "$out"
 cp "$out/apps/vita_smoke/jsrf_smoke.vpk" "$out/jsrf_smoke.vpk"
 echo "vita build: $out/jsrf_smoke.vpk"

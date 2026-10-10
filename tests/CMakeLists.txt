@@ -39,6 +39,14 @@ set(JSRF_PORTABLE_TESTS
   ${JSRF_GAME_TESTS}
   xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp
   xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp xshader/test_combiner.cpp)
+list(APPEND JSRF_PORTABLE_TESTS xshader/test_native_vertex.cpp xshader/generated_native.cpp)
+if(TARGET native_vertex_fixture_generator)
+  add_test(NAME native_vertex_generation COMMAND ${CMAKE_COMMAND}
+    "-DGENERATOR=$<TARGET_FILE:native_vertex_fixture_generator>"
+    "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/native_fixtures_check.cpp"
+    "-DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/xshader/generated_native.cpp"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/xshader/check_native_generation.cmake")
+endif()
 set(JSRF_PORTABLE_TEST_LIBRARIES xmem game recomp_fixtures xgraphics xshader)
 
 # Settings both test programs share.

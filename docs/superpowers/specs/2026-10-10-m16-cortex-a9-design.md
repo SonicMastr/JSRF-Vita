@@ -140,6 +140,41 @@ remain exact. GL state caching or a vertex ring requires explicit invalidation
 and fence ownership; retain M15's working draw-relative buffers until a
 measured, tested replacement improves them.
 
+### M16-D6: shared NV2A representation and native execution
+
+The decoded `xshader::Program` is the vertex semantic representation shared
+by the reference, CPU batch path, portable C++ kernel emitter and GPU shader
+emitters. Combiners keep their existing structural representation. RHI owns
+draw snapshots and platform resource/state translation; CPU execution is
+fallback, not a requirement to preserve the Xbox fixed-function pipeline.
+Transforms, vertex lighting, texture coordinates and combiners should execute
+in GPU shaders when the backend has qualified the complete draw. Texture
+formats, sampling, depth/stencil/blend/cull and target lifetimes remain RHI
+responsibilities. Compilation alone is not full NV2A coverage or admission.
+
+Ahead-of-time CPU kernels are ordinary C++17 compiled for each target ISA.
+Generate them privately from the user's XBE, never commit their microcode or
+generated game functions. Scan candidates through the existing decoder;
+bind only after full header/microcode equality at shader creation. Unknown
+or unsupported programs keep the existing batch path. No runtime machine-code
+generation or platform-specific executable-memory requirement is introduced.
+
+Emit explicit float32 operations with no contraction, fast math or estimates.
+Preserve old-value dual issue, r12/oPos, masks, fog-x writes, entry defaults,
+relative bounds, ordered dot terms and shared arithmetic/clamp helpers.
+Declarations, constant updates, workers and window-to-clip conversion retain
+their current contracts. The optional `JSRF_NATIVE_VERTEX_SOURCE` build input
+is initially an experiment; adoption still requires matched device timings,
+fresh phase-specific Razor evidence and full hash/image/audio checks.
+
+Complete native GPU execution is staged by capability and verified coverage:
+GLES2/Vita first using the existing emitter and owned payload, then SDL GPU
+shader lowering and equivalent tests. Each backend must qualify compiler
+precision, intermediate domains, input/uniform budgets and program ownership.
+Unsupported opcode/state coverage is explicit; it is never hidden behind a
+successful compile or silently approximated. CPU bit parity and GPU image
+tolerance remain distinct contracts.
+
 ## Verification and exit
 
 - Synthetic CPU/GPU combiner scenes cover mappings, repeated destinations,

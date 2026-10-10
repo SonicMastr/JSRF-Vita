@@ -3,6 +3,7 @@
 // its declaration parsed at creation (spec M3b §4.5); pixel shaders are stored as the combiner definition.
 #include <xshader/batch.h>
 #include <xshader/xshader.h>
+#include <xshader/native_vertex.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -39,6 +40,9 @@ struct VertexShaderState {
     // The same program prepared for the batch interpreter (xshader/batch.h; spec M3b §4.5 "Cost"), which draws run.
     // `program` stays for reference (tests compare against xshader::run).
     xshader::PreparedProgram prepared;
+    // M16-D6: immutable full-microcode match at creation; nullptr retains the
+    // reference-checked batch path. Kernels are compiled C++, never guest code.
+    xshader::NativeVertexKernel native_kernel = nullptr;
     // The declaration's stream-0 registers. inputs_ok = false: draws skip with "decl".
     ShaderInputs inputs;
     bool inputs_ok = false;

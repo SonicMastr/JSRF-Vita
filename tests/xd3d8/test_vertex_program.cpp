@@ -13,6 +13,7 @@
 #include "vertex_program.h"
 
 using namespace xd3d8;
+namespace xshader { NativeVertexKernel native_fixture_kernel(size_t); }
 
 namespace {
 
@@ -87,6 +88,31 @@ TEST_CASE("write_viewport_constants writes c[-38] and c[-37] for the 640x480 vie
     CHECK(offset[1] == 240.53125f);
     CHECK(offset[2] == 0.0f);
     CHECK(offset[3] == 0.0f);
+}
+
+TEST_CASE("compiled vertex draws keep identical input expansion and clip conversion") {
+    D3dFixture f;
+    create_jsrf_device();
+    set_full_viewport();
+    const auto handle = create_vs144_like_shader();
+    auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr);
+    std::vector<Vertex> vertices(259); // worker split, chunk boundary and tail
+    for (size_t i = 0; i < vertices.size(); ++i) vertices[i] = kVertices[i % 3];
+    rhi::FrameList reference, native;
+    rhi::DrawCall first, second;
+    detail::SkipReason reason = detail::SkipReason::State;
+    shader->native_kernel = nullptr;
+    REQUIRE(detail::record_program_vertices(detail::device(), *shader, bytes(vertices.data()), sizeof(Vertex),
+        uint32_t(vertices.size()), reference, first, reason));
+    shader->native_kernel = xshader::native_fixture_kernel(16); // synthetic vs144-shaped program
+    REQUIRE(shader->native_kernel != nullptr);
+    REQUIRE(detail::record_program_vertices(detail::device(), *shader, bytes(vertices.data()), sizeof(Vertex),
+        uint32_t(vertices.size()), native, second, reason));
+    REQUIRE(first.vertices.size == second.vertices.size);
+    CHECK(std::memcmp(reference.arena().data() + first.vertices.offset,
+                      native.arena().data() + second.vertices.offset, first.vertices.size) == 0);
+    CHECK(second.program.vertex == rhi::VertexMode::PreTransformed);
 }
 
 TEST_CASE("write_viewport_constants follows the viewport's position, size and depth range") {

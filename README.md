@@ -132,6 +132,10 @@ M16 optimization is in progress. The direct GLES2 combiner generator passes CPU-
 
 The [CPU experiment note](docs/superpowers/notes/2026-10-10-m16-cpu.md) records matched device timings, strict batch-reference checks and ideas from the MH3 port. Component pruning and shared broadcasts gave no useful whole-frame gain and were removed from the runtime; the broader parity tests remain.
 
+For focused Windows checks, `scripts/build.ps1 -Preset win-x64-debug -Target jsrf_tests -TestRegex '^unit$'` builds only the selected target and runs matching ctests. `-NoTest` still supports running individual doctest cases afterward. Omit `-Target` and `-TestRegex` for the normal full build/suite; each preset still needs its own PowerShell process.
+
+An experimental portable native vertex path (M16-D6) compiles decoded NV2A programs into C++ kernels. Build `native_vertex_generator` through `scripts/build.ps1 -Preset win-x64-debug -NoTest -Target native_vertex_generator`, then run `build/win-x64-debug/libs/xshader/native_vertex_generator.exe <your-default.xbe> <private-build-folder>/native_vertex_kernels.cpp`. The output contains your game microcode and must never be committed or distributed. On Windows, pass its absolute path as `-NativeVertexSource` to `scripts/build.ps1`; on Vita, set `JSRF_NATIVE_VERTEX_SOURCE` to its WSL path when running `scripts/vita_build.sh`. Other CMake builds accept the same `JSRF_NATIVE_VERTEX_SOURCE` file option. Keep that option empty for the existing CPU batch path. Binding requires full microcode equality; unsupported or unmatched programs retain that fallback. [Native NV2A coverage and device results](docs/superpowers/notes/2026-10-10-m16-native-nv2a.md) distinguish CPU kernels from the planned RHI GPU path. This option does not enable GPU vertex execution or establish full game performance/parity qualification.
+
 For devkit profiling, build an optimized Razor package separately:
 
 ```bash

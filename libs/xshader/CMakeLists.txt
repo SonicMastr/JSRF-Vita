@@ -15,9 +15,22 @@ add_library(xshader STATIC
   src/decode.cpp
   src/interpreter.cpp
   src/batch.cpp
+  src/native_vertex.cpp
   src/combiner.cpp)
 target_include_directories(xshader PUBLIC include PRIVATE src)
 target_compile_features(xshader PUBLIC cxx_std_17)
+if(NOT CMAKE_CROSSCOMPILING)
+  add_executable(native_vertex_generator EXCLUDE_FROM_ALL ../../tools/native_vertex/generate.cpp)
+  target_link_libraries(native_vertex_generator PRIVATE xshader)
+  add_executable(native_vertex_fixture_generator ../../tests/xshader/generate_native_fixtures.cpp)
+  target_link_libraries(native_vertex_fixture_generator PRIVATE xshader)
+endif()
+set(JSRF_NATIVE_VERTEX_SOURCE "" CACHE FILEPATH "Private AOT NV2A kernels generated from the user's XBE")
+if(JSRF_NATIVE_VERTEX_SOURCE)
+  target_sources(xshader PRIVATE "${JSRF_NATIVE_VERTEX_SOURCE}")
+else()
+  target_sources(xshader PRIVATE src/native_vertex_empty.cpp)
+endif()
 # /O2 implies /Ob2 (inlining), which the interpreter's small helpers need. GCC and Clang (the portable-only build,
 # spec M9-D8) get -O2 the same way.
 target_compile_options(xshader PRIVATE

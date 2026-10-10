@@ -203,10 +203,14 @@ HRESULT XBOXAPI D3DDevice_CreateVertexShader(GuestPtr<const DWORD> declaration, 
     }
     if (pFunction) {
         rec->microcode.assign(pFunction, pFunction + detail::program_dwords(pFunction));
-        // Spec M3b §4.5: decoded once here, kept in the record, interpreted at each draw.
+        // M3b section 4.5 / M16-D6: decode and bind once; draws use the exact
+        // matched native kernel, or the existing prepared batch interpreter.
         std::string err;
         rec->decoded = xshader::decode(rec->microcode.data(), rec->microcode.size(), rec->program, err);
-        if (rec->decoded) rec->prepared = xshader::prepare(rec->program);
+        if (rec->decoded) {
+            rec->prepared = xshader::prepare(rec->program);
+            rec->native_kernel = xshader::find_native_vertex(rec->microcode.data(), rec->microcode.size());
+        }
         if (!rec->decoded) {
             const std::string what = "vertex program not decoded (" + err + "); draws with this shader are skipped (vsh)";
             xkrnl::warn_once("D3DDevice_CreateVertexShader", rec->microcode[0], what.c_str());
