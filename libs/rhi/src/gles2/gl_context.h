@@ -32,6 +32,10 @@ public:
     // Optional platform cache. A miss returns zero and Programs compiles from its source; desktops default to misses.
     virtual uint32_t load_cached_program(const std::string&) { return 0; }
     virtual void save_cached_program(uint32_t, const std::string&) {}
+    // Platforms with postponed compilation must expose real compile failure
+    // before linking a generated pair (M16 device profile note).
+    virtual void begin_shader_pair() {}
+    virtual void end_shader_pair() {}
 };
 
 // Makes the platform's context and makes it current on the calling thread. nullptr with `err` set on failure.

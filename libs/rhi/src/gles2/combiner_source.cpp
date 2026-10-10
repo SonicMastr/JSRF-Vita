@@ -1,0 +1,263 @@
+#include "gles2/combiner_source.h"
+
+namespace rhi::gles2 {
+namespace {
+// The complete structural words: four per general stage, then final words,
+// count/flags, texture modes, presence mask and alpha function (M16-D2).
+constexpr size_t kFinalAbcd = 32, kFinalEfg = 33, kStageCount = 34, kFlags = 35;
+constexpr size_t kTextureModes = 36, kTextures = 40, kAlpha = 41;
+
+std::string number(uint32_t value) { return std::to_string(value); }
+std::string reg_name(uint32_t reg) {
+    switch (reg) {
+        case 4: return "value_v0";
+        case 5: return "value_v1";
+        case 8: return "value_tex0";
+        case 9: return "value_tex1";
+        case 10: return "value_tex2";
+        case 11: return "value_tex3";
+        case 12: return "value_r0";
+        case 13: return "value_r1";
+        default: return "";
+    }
+}
+
+// PS_REGISTER_* and PS_INPUTMAPPING_* (M5 §2.1). The generic shader and CPU
+// reference use the same register/mapping order; reserved registers read zero.
+std::string read_register(uint32_t reg, uint32_t stage, uint32_t flags) {
+    const std::string writable = reg_name(reg);
+    if (!writable.empty()) return writable;
+    if (reg == 1) return stage == 8 ? "final_c0" : "stage_c0_" + number((flags & kCombinerUniqueC0) ? stage : 0);
+    if (reg == 2) return stage == 8 ? "final_c1" : "stage_c1_" + number((flags & kCombinerUniqueC1) ? stage : 0);
+    if (reg == 3) return "vec4(fog_color.rgb, 1.0)";
+    if (reg == 14) return "vec4(value_v1r0, 0.0)";
+    if (reg == 15) return "vec4(value_ef, 0.0)";
+    return "vec4(0.0)";
+}
+
+std::string mapped_input(const std::string& value, uint32_t mapping) {
+    switch (mapping) {
+        case 0: return "max(" + value + ", 0.0)";
+        case 1: return "(1.0 - clamp(" + value + ", 0.0, 1.0))";
+        case 2: return "(2.0 * max(" + value + ", 0.0) - 1.0)";
+        case 3: return "(-2.0 * max(" + value + ", 0.0) + 1.0)";
+        case 4: return "(max(" + value + ", 0.0) - 0.5)";
+        case 5: return "(-max(" + value + ", 0.0) + 0.5)";
+        case 6: return value;
+        default: return "(-" + value + ")";
+    }
+}
+
+std::string input(uint32_t byte, bool alpha, uint32_t stage, uint32_t flags) {
+    const std::string reg = "(" + read_register(byte & 15, stage, flags) + ")";
+    const std::string component = alpha ? ((byte & 16) ? ".a" : ".b") : ((byte & 16) ? ".aaa" : ".rgb");
+    return mapped_input(reg + component, (byte >> 5) & 7);
+}
+
+std::string mapped_output(std::string value, uint32_t mapping) {
+    switch (mapping) {
+        case 1: value = "(" + value + " - 0.5)"; break;
+        case 2: value = "(" + value + " * 2.0)"; break;
+        case 3: value = "((" + value + " - 0.5) * 2.0)"; break;
+        case 4: value = "(" + value + " * 4.0)"; break;
+        case 6: value = "(" + value + " / 2.0)"; break;
+        default: break; // Undefined output mappings retain identity (M5 §2.1).
+    }
+    return "clamp(" + value + ", -1.0, 1.0)";
+}
+
+void write_rgb(std::string& out, uint32_t dest, const std::string& value, bool blue_to_alpha) {
+    const std::string reg = reg_name(dest);
+    if (reg.empty()) return; // Writes to read-only/reserved destinations are dropped (M5 §2.1).
+    out += "    " + reg + ".rgb = " + value + ";\n";
+    if (blue_to_alpha) out += "    " + reg + ".a = " + value + ".b;\n";
+}
+void write_alpha(std::string& out, uint32_t dest, const std::string& value) {
+    const std::string reg = reg_name(dest);
+    if (!reg.empty()) out += "    " + reg + ".a = " + value + ";\n";
+}
+
+void stage_source(std::string& out, const CombinerKey& key, uint32_t stage) {
+    const uint32_t flags = key.words[kFlags];
+    const uint32_t rgb_in = key.words[stage * 4], rgb_out = key.words[stage * 4 + 1];
+    const uint32_t alpha_in = key.words[stage * 4 + 2], alpha_out = key.words[stage * 4 + 3];
+    const uint32_t rgb_flags = rgb_out >> 12, alpha_flags = alpha_out >> 12;
+    out += "  {\n";
+    if ((rgb_flags | alpha_flags) & 4) {
+        out += "    bool selected_cd = ";
+        out += flags & kCombinerMuxMsb ? "value_r0.a >= 0.5;\n"
+            : "mod(floor(clamp(value_r0.a, 0.0, 1.0) * 255.0 + 0.5), 2.0) != 0.0;\n";
+    }
+    const char* const components[] = {"a", "b", "c", "d"};
+    for (uint32_t i = 0; i < 4; ++i) {
+        const uint32_t shift = 24 - i * 8;
+        out += "    vec3 rgb_" + std::string(components[i]) + " = " + input((rgb_in >> shift) & 255, false, stage, flags) + ";\n";
+        out += "    float alpha_" + std::string(components[i]) + " = " + input((alpha_in >> shift) & 255, true, stage, flags) + ";\n";
+    }
+    out += (rgb_flags & 2) ? "    vec3 rgb_ab = vec3(dot(rgb_a, rgb_b));\n" : "    vec3 rgb_ab = rgb_a * rgb_b;\n";
+    out += (rgb_flags & 1) ? "    vec3 rgb_cd = vec3(dot(rgb_c, rgb_d));\n" : "    vec3 rgb_cd = rgb_c * rgb_d;\n";
+    out += (rgb_flags & 4) ? "    vec3 rgb_sum = selected_cd ? rgb_cd : rgb_ab;\n" : "    vec3 rgb_sum = rgb_ab + rgb_cd;\n";
+    out += "    float alpha_ab = alpha_a * alpha_b;\n    float alpha_cd = alpha_c * alpha_d;\n";
+    out += (alpha_flags & 4) ? "    float alpha_sum = selected_cd ? alpha_cd : alpha_ab;\n" : "    float alpha_sum = alpha_ab + alpha_cd;\n";
+    for (const char* name : {"ab", "cd", "sum"}) {
+        const std::string suffix(name);
+        out += "    vec3 rgb_" + suffix + "_out = " + mapped_output("rgb_" + suffix, (rgb_flags >> 3) & 7) + ";\n";
+        out += "    float alpha_" + suffix + "_out = " + mapped_output("alpha_" + suffix, (alpha_flags >> 3) & 7) + ";\n";
+    }
+    // Both halves above read pre-stage state. Apply AB, CD, sum RGB writes,
+    // then alpha writes; alpha wins over blue-to-alpha (M5 §2.1, CPU run_stage).
+    write_rgb(out, (rgb_out >> 4) & 15, "rgb_ab_out", (rgb_flags & 128) != 0);
+    write_rgb(out, rgb_out & 15, "rgb_cd_out", (rgb_flags & 64) != 0);
+    write_rgb(out, (rgb_out >> 8) & 15, "rgb_sum_out", false);
+    write_alpha(out, (alpha_out >> 4) & 15, "alpha_ab_out");
+    write_alpha(out, alpha_out & 15, "alpha_cd_out");
+    write_alpha(out, (alpha_out >> 8) & 15, "alpha_sum_out");
+    out += "  }\n";
+}
+
+// Individual numeric uniforms avoid optimized array lengths on ES drivers
+// and Vita's bare-name-only parameter lookup (driver note §2, M16-D2).
+const char kHeader[] = R"GLSL(#version 100
+#ifdef GL_ES
+precision highp float;
+#endif
+varying vec4 frag_diffuse;
+varying vec4 frag_specular;
+varying vec4 frag_uv0;
+varying vec4 frag_uv1;
+varying vec4 frag_uv2;
+varying vec4 frag_uv3;
+uniform sampler2D stage_texture0;
+uniform sampler2D stage_texture1;
+uniform sampler2D stage_texture2;
+uniform sampler2D stage_texture3;
+uniform vec4 lod_bias;
+uniform vec4 stage_c0_0, stage_c0_1, stage_c0_2, stage_c0_3;
+uniform vec4 stage_c0_4, stage_c0_5, stage_c0_6, stage_c0_7;
+uniform vec4 stage_c1_0, stage_c1_1, stage_c1_2, stage_c1_3;
+uniform vec4 stage_c1_4, stage_c1_5, stage_c1_6, stage_c1_7;
+uniform vec4 final_c0;
+uniform vec4 final_c1;
+uniform vec4 fog_color;
+uniform vec4 bump_0, bump_1, bump_2, bump_3;
+)GLSL";
+
+void textures_source(std::string& out, const CombinerKey& key) {
+    bool has_bump = false;
+    for (size_t i = 0; i < 4; ++i) has_bump |= key.words[kTextureModes + i] == 6;
+    if (has_bump) {
+        // Signed byte conversion and bump order follow M5 §2.1/§2.2.
+        out += R"GLSL(float signed_byte(float value) {
+  float byte_value = floor(clamp(value, 0.0, 1.0) * 255.0 + 0.5);
+  return byte_value >= 128.0 ? (byte_value - 256.0) / 127.0 : byte_value / 127.0;
+}
+vec2 bump_offset(vec4 previous, vec4 coefficients) {
+  float du = signed_byte(previous.b);
+  float dv = signed_byte(previous.g);
+  return vec2(coefficients.x * du + coefficients.z * dv,
+              coefficients.y * du + coefficients.w * dv);
+}
+)GLSL";
+    }
+    out += "void main() {\n";
+    const char* const components[] = {"x", "y", "z", "w"};
+    for (uint32_t i = 0; i < 4; ++i) {
+        const uint32_t mode = key.words[kTextureModes + i];
+        const std::string index = number(i), tex = "value_tex" + index, uv = "frag_uv" + index;
+        if (mode == 4) {
+            out += "  vec4 " + tex + " = clamp(" + uv + ", 0.0, 1.0);\n";
+        } else if (mode == 0) {
+            out += "  vec4 " + tex + " = vec4(0.0, 0.0, 0.0, 1.0);\n";
+        } else if ((key.words[kTextures] & (1u << i)) == 0) {
+            out += "  vec4 " + tex + " = vec4(1.0);\n"; // Generic backend binds its opaque-white fallback texture.
+        } else {
+            std::string coords = uv + ".xy / (" + uv + ".w == 0.0 ? 1.0 : " + uv + ".w)";
+            if (mode == 6 && i != 0) {
+                uint32_t previous = 0;
+                if (i == 2) previous = ((key.words[kFlags] >> 16) & 15) == 1 ? 1 : 0;
+                if (i == 3) {
+                    const uint32_t selected = (key.words[kFlags] >> 20) & 15;
+                    previous = selected == 2 ? 2 : (selected == 1 ? 1 : 0);
+                }
+                coords = uv + ".xy + bump_offset(value_tex" + number(previous) + ", bump_" + index + ")";
+            }
+            // Stage zero's generic BUMPENVMAP path retains projected coords;
+            // only later stages receive offsets (combiners.frag.glsl main).
+            out += "  vec4 " + tex + " = texture2D(stage_texture" + index + ", " + coords + ", lod_bias." + components[i] + ");\n";
+        }
+    }
+}
+
+void final_source(std::string& out, const CombinerKey& key) {
+    const uint32_t abcd = key.words[kFinalAbcd], efg = key.words[kFinalEfg], flags = key.words[kFlags];
+    if (abcd == 0 && efg == 0) {
+        out += flags & kCombinerSpecular ? "  vec4 final_value = vec4(value_r0.rgb + value_v1.rgb, value_r0.a);\n"
+                                        : "  vec4 final_value = value_r0;\n";
+    } else {
+        out += "  vec3 final_e = " + input((efg >> 24) & 255, false, 8, flags) + ";\n";
+        out += "  vec3 final_f = " + input((efg >> 16) & 255, false, 8, flags) + ";\n";
+        out += "  value_ef = final_e * final_f;\n";
+        const std::string v1 = efg & 64 ? "(1.0 - value_v1.rgb)" : "value_v1.rgb";
+        const std::string r0 = efg & 32 ? "(1.0 - value_r0.rgb)" : "value_r0.rgb";
+        const std::string sum = v1 + " + " + r0;
+        out += "  value_v1r0 = " + ((efg & 128) ? "clamp(" + sum + ", 0.0, 1.0)" : sum) + ";\n";
+        const char* const names[] = {"a", "b", "c", "d"};
+        for (uint32_t i = 0; i < 4; ++i)
+            out += "  vec3 final_" + std::string(names[i]) + " = " + input((abcd >> (24 - i * 8)) & 255, false, 8, flags) + ";\n";
+        out += "  float final_g = " + input((efg >> 8) & 255, true, 8, flags) + ";\n";
+        out += "  vec4 final_value = vec4(final_d + mix(final_c, final_b, final_a), final_g);\n";
+    }
+    out += "  vec4 color = clamp(final_value, 0.0, 1.0);\n";
+    const uint32_t alpha = key.words[kAlpha];
+    if (alpha == uint32_t(CompareFunc::Never)) {
+        out += "  discard;\n";
+    } else if (alpha != uint32_t(CompareFunc::Always)) {
+        const char* const comparisons[] = {"", "<", "==", "<=", ">", "!=", ">=", ""};
+        out += "  float alpha_value = floor(color.a * 255.0 + 0.5);\n";
+        out += "  float alpha_reference = floor(alpha_test.y * 255.0 + 0.5);\n";
+        out += "  if (!(alpha_value " + std::string(comparisons[alpha]) + " alpha_reference)) discard;\n";
+    }
+    out += "  gl_FragColor = color;\n}\n";
+}
+} // namespace
+
+CombinerKey make_combiner_key(const DrawCall& draw) {
+    CombinerKey key;
+    for (size_t i = 0; i < 8; ++i) {
+        key.words[4 * i] = draw.combiner.rgb_inputs[i];
+        key.words[4 * i + 1] = draw.combiner.rgb_outputs[i];
+        key.words[4 * i + 2] = draw.combiner.alpha_inputs[i];
+        key.words[4 * i + 3] = draw.combiner.alpha_outputs[i];
+    }
+    key.words[kFinalAbcd] = draw.combiner.final_abcd;
+    key.words[kFinalEfg] = draw.combiner.final_efg;
+    key.words[kStageCount] = draw.combiner.stage_count;
+    key.words[kFlags] = draw.combiner.flags;
+    for (size_t i = 0; i < 4; ++i) key.words[kTextureModes + i] = draw.combiner.texture_modes[i];
+    key.words[kTextures] = draw.program.combiner_textures;
+    key.words[kAlpha] = uint32_t(draw.program.alpha_test);
+    return key;
+}
+
+bool build_combiner_source(const CombinerKey& key, std::string& source, std::string& reason) {
+    source.clear(); reason.clear();
+    if (key.words[kStageCount] > 8) { reason = "more than eight combiner stages"; return false; }
+    if (key.words[kAlpha] > uint32_t(CompareFunc::Always)) { reason = "unknown alpha comparison"; return false; }
+    for (size_t i = 0; i < 4; ++i) {
+        const uint32_t mode = key.words[kTextureModes + i];
+        if (mode != 0 && mode != 1 && mode != 2 && mode != 4 && mode != 6) {
+            reason = "unsupported texture mode " + number(mode); return false;
+        }
+    }
+    source = kHeader;
+    if (key.words[kAlpha] != uint32_t(CompareFunc::Always)) source += "uniform vec4 alpha_test;\n";
+    textures_source(source, key);
+    source += "  vec4 value_v0 = frag_diffuse;\n  vec4 value_v1 = frag_specular;\n";
+    source += "  vec4 value_r0 = vec4(0.0, 0.0, 0.0, ";
+    source += key.words[kTextureModes] == 0 ? "1.0);\n" : "value_tex0.a);\n";
+    source += "  vec4 value_r1 = vec4(0.0);\n  vec3 value_ef = vec3(0.0);\n  vec3 value_v1r0 = vec3(0.0);\n";
+    for (uint32_t i = 0; i < key.words[kStageCount]; ++i) stage_source(source, key, i);
+    final_source(source, key);
+    return true;
+}
+} // namespace rhi::gles2

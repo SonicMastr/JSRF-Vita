@@ -53,6 +53,14 @@ public:
     void save_cached_program(uint32_t program, const std::string& identity) override {
         save_vita_program(program, identity, log_);
     }
+    void begin_shader_pair() override {
+        // custom_shaders.c's postponed linker dereferences a null program
+        // after compilation failure. Pair mode compiles vertex then fragment
+        // immediately, preserving semantic pairing and real status checks
+        // (M16 device profile note; vitaGL.h VGL_MODE_SHADER_PAIR).
+        vglSetSemanticBindingMode(VGL_MODE_SHADER_PAIR);
+    }
+    void end_shader_pair() override { vglSetSemanticBindingMode(VGL_MODE_POSTPONED); }
 private:
     ProgramCacheLog log_;
 };

@@ -305,3 +305,22 @@ The actual implementation is checked against an SDK shim in
 `tests/cmake/vita_sleep`; the final device run no longer reports zero delays.
 
 See `2026-10-09-m15-device-validation.md` for observed controls and limits.
+
+## 6. Generated shader compilation (M16, 2026-10-10)
+
+The installed driver accepts `vglSetSemanticBindingMode`, declared in
+`vitaGL.h`. Its `glsl_utils.o` implementation stores the supplied enum in
+`glsl_sema_mode`. `VGL_MODE_SHADER_PAIR` compiles a vertex followed by its
+fragment immediately; `VGL_MODE_POSTPONED` is the default. The matching local
+source `source/utils/glsl_utils.c` establishes the paired semantic handling.
+M16 scopes immediate pairing around source compilation and restores postponed
+mode afterwards, including failure paths. This lets compile status reject a
+bad shader before the installed deferred linker dereferences a null program.
+
+The synthetic probe confirmed that comma-separated varying names become
+invalid semantic macros. Each varying must have its own declaration. A
+separate mux check also exposed sensitivity at exactly 0.5 with oversized
+synthetic geometry; two bounded triangles pass the unchanged thresholds.
+All six final generated-fragment cases pass on the devkit (1,960 assertions,
+zero skips). See `2026-10-10-m16-profile.md` for the immutable identities and
+the distinction from production performance/image checks.
