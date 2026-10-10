@@ -94,3 +94,33 @@ unavailable AArch64 compiler skipped.
 The updated Windows x86 real-game integrations also pass: recompiled
 514.75 seconds, native 186.58 seconds. These are targeted integrations;
 the final whole-milestone suites remain separate checks.
+
+## Default-override normalization at frame 2,161
+
+The Console Size cold GLES2 comparison matches the first 2,160 frames, then
+differs in 36 heap dwords at tick 2,302. A fresh null-renderer dump reproduces
+the same differences: the PC stores `0xFFC00000`, the Vita `0x7FC00000` at
+the vectors beginning `0x05D32540` and `0x05D3AD60`. All other dumped bytes
+and the region map match. A new PC default-override run matches its saved
+3,597-frame reference, excluding a stale reference as the cause.
+
+A private Linux link observer, with unchanged arguments/results and a full
+successful default-reference comparison, observes `math::normalize` creating
+negative indefinite from three `0x80000000` components on the guest stack.
+Ghidra `0x0014C410` confirms squares/sums in scalar SSE, `RSQRTSS` at
+`0x0014C43E`, then `MULSS` at `0x0014C442`, `446` and `44A`. The decompiled
+normalizer used raw scalar C++ multiplication, bypassing the M15-D13 helpers.
+
+The three normalizers now use the shared SSE multiply helper; their squared
+length and square root also retain SSE operand/result rules. The existing
+hardware path on x86 remains in those helpers. A regression checks both
+signs of zero, every output lane, the returned length and the result global.
+An actual Vita probe compiling the production vector source fails all
+24 combinations before correction and passes afterward, in main and a fresh
+SDL thread with both default and prepared FPSCR; the corrected probe exits 0.
+Both Windows math suites pass 22 cases and 231 assertions. A fresh Windows
+default run matches all 3,597 saved default-reference frames. GCC and Clang
+each pass 1,235 cases and 298,565 assertions plus the no-override reference
+comparison. The portable GCC/Clang/FMA and ARMv7 check passes; AArch64 is
+skipped because its compiler is absent. Full default device parity is being
+rerun before claiming this divergence resolved.

@@ -122,6 +122,29 @@ TEST_CASE("math: the normalizes multiply by the rsqrt estimate of the squared le
     check_vector(out, 3 * r2, 4 * r2, 12 * r2);
 }
 
+TEST_CASE("math: zero-vector normalizers retain SSE negative indefinite bits") {
+    MathFixture f;
+    // 0x0014C43E RSQRTSS(0) gives infinity; MULSS of each zero component
+    // gives negative indefinite. M15's default route reaches this with -0.
+    for (float zero : {0.0f, -0.0f}) {
+        const Vector3 source = {zero, zero, zero};
+        Vector3 result;
+        m::normalize(&result, &source);
+        CHECK(bits_of(result.x) == 0xFFC00000u);
+        CHECK(bits_of(result.y) == 0xFFC00000u);
+        CHECK(bits_of(result.z) == 0xFFC00000u);
+        CHECK(bits_of(m::normalize_and_length(&result, &source)) == 0u);
+        CHECK(bits_of(f.result()) == 0u);
+        CHECK(bits_of(result.x) == 0xFFC00000u);
+        CHECK(bits_of(result.y) == 0xFFC00000u);
+        CHECK(bits_of(result.z) == 0xFFC00000u);
+        m::normalize_to(&result, &source, 1.0f);
+        CHECK(bits_of(result.x) == 0xFFC00000u);
+        CHECK(bits_of(result.y) == 0xFFC00000u);
+        CHECK(bits_of(result.z) == 0xFFC00000u);
+    }
+}
+
 TEST_CASE("math: dot is the x87's, returned unrounded as a double (spec M10-D6)") {
     // 4097^2 = 16785409 needs 25 bits: exact in double, not in float.
     const Vector3 a = {4097, 4097, 1}, b = {4097, 4097, 1};

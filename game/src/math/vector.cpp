@@ -14,7 +14,7 @@ namespace {
 
 // (x*x + y*y) + z*z, as the original sums its squares.
 float squared_length(float x, float y, float z) {
-    return (x * x + y * y) + z * z;
+    return sse_add(sse_add(sse_multiply(x, x), sse_multiply(y, y)), sse_multiply(z, z));
 }
 
 // Stores `value` in the result dword and returns it, as the original does (MOVSS [0x00264BB4]; FLD [0x00264BB4]).
@@ -48,17 +48,19 @@ void cross(Vector3* out, const Vector3* a, const Vector3* b) {
 // v times the estimate of 1/|v| (RSQRTSS, spec M10-D1).
 void normalize(Vector3* out, const Vector3* v) {
     const float r = rsqrt_estimate(squared_length(v->x, v->y, v->z));
-    const Vector3 n = {v->x * r, v->y * r, v->z * r};
+    // 0x0014C442-0x0014C44A are MULSS. A zero vector reaches 0 * infinity;
+    // ARM's raw multiply gives positive NaN instead of SSE indefinite (M15-D13).
+    const Vector3 n = {sse_multiply(v->x, r), sse_multiply(v->y, r), sse_multiply(v->z, r)};
     *out = n;
 }
 
 // The same, and SQRTSS of the squared length, stored in the result dword and returned.
 float normalize_and_length(Vector3* out, const Vector3* v) {
     const float squared = squared_length(v->x, v->y, v->z);
-    const float len = std::sqrt(squared);
+    const float len = sse_sqrt(squared);
     const float r = rsqrt_estimate(squared);
     global<float>(kResult) = len;
-    const Vector3 n = {v->x * r, v->y * r, v->z * r};
+    const Vector3 n = {sse_multiply(v->x, r), sse_multiply(v->y, r), sse_multiply(v->z, r)};
     *out = n;
     return len;
 }
@@ -82,8 +84,8 @@ float distance_squared(const Vector3* a, const Vector3* b) {
 
 // v times (the estimate of 1/|v|) * length: the estimate is scaled first (0x0014C5F8), then each component.
 void normalize_to(Vector3* out, const Vector3* v, float length) {
-    const float r = rsqrt_estimate(squared_length(v->x, v->y, v->z)) * length;
-    const Vector3 n = {v->x * r, v->y * r, v->z * r};
+    const float r = sse_multiply(rsqrt_estimate(squared_length(v->x, v->y, v->z)), length);
+    const Vector3 n = {sse_multiply(v->x, r), sse_multiply(v->y, r), sse_multiply(v->z, r)};
     *out = n;
 }
 
