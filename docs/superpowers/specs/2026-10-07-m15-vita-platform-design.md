@@ -143,6 +143,16 @@ extend the contract to arbitrary x87 NaN payload-selection differences.
   A cleared arena releases inadequate old storage before reserving larger
   storage; populated arenas preserve bytes and their normal failure guarantee.
   The measured 3,597-frame desktop route peaks at 8,307,388 draw bytes.
+  The Vita producer permits three fresh recordings, then waits for completed
+  storage through a separate queue condition. Readiness is explicit: a
+  clear-only frame with no arena also releases a recording slot. This bounds
+  fresh allocation churn under the fixed newlib heap; desktop acquisition
+  remains nonblocking. The queue lock is released during waits, and no kernel
+  or guest code runs under it. Only one spare remains, so draining frames can
+  reduce recording/rendering overlap; device FPS must measure that cost.
+  The token watchdog remains ten seconds, with no artificial clock progress.
+  Queue destruction requires producer/consumer calls to have finished; native
+  device exits still terminate the process rather than joining blocked calls.
 - Platform sleeps round positive delays up to microseconds and correct against
   their deadline; zero-delay calls are invalid on the device. All Vita entry
   returns, including native startup failures, flush diagnostics and use

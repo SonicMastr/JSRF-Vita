@@ -3,6 +3,7 @@
 #include <rhi/rhi.h>
 
 #include <chrono>
+#include <future>
 #include <thread>
 
 namespace {
@@ -14,7 +15,107 @@ rhi::FrameList frame(uint64_t n) {
     return f;
 }
 
+rhi::FrameList acquire_after_recycle(rhi::FrameQueue& queue, rhi::FrameList&& completed) {
+    std::promise<void> entered;
+    auto started = entered.get_future();
+    std::promise<rhi::FrameList> result;
+    auto acquired = result.get_future();
+    std::thread producer([&] {
+        entered.set_value();
+        result.set_value(queue.acquire_frame());
+    });
+    started.wait();
+    const bool blocked = acquired.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout;
+    queue.recycle_frame(std::move(completed));
+    producer.join();
+    CHECK(blocked);
+    return acquired.get();
+}
+
 }  // namespace
+
+TEST_CASE("FrameQueue waits for completed storage after its recording warmup") {
+    rhi::FrameQueue queue(2, 3);
+    auto completed = queue.acquire_frame();
+    auto pending = queue.acquire_frame();
+    auto recording = queue.acquire_frame();
+    completed.begin_frame(7);
+    completed.present();
+    const uint8_t* original_bytes = nullptr;
+    SUBCASE("clear-only frames also release a recording slot") {}
+    SUBCASE("completed vertex storage returns cleared without reallocation") {
+        completed.allocate(1024);
+        original_bytes = completed.arena().data();
+    }
+
+    auto reused = acquire_after_recycle(queue, std::move(completed));
+    CHECK(reused.frame_number() == 0);
+    CHECK(reused.commands().empty());
+    CHECK(reused.arena().empty());
+    if (original_bytes) {
+        const auto bytes = reused.allocate(16);
+        CHECK(reused.arena_bytes(bytes) == original_bytes);
+    }
+}
+
+TEST_CASE("FrameQueue consumes completed readiness once without spending a fresh recording") {
+    rhi::FrameQueue queue(2, 1);
+    queue.recycle_frame(frame(1));
+    auto completed = queue.acquire_frame();
+    CHECK(completed.commands().empty());
+    // Recycling before the producer starts does not consume its one fresh allowance.
+    auto pending = queue.acquire_frame();
+    for (unsigned i = 0; i < 3; ++i) {
+        completed = acquire_after_recycle(queue, std::move(completed));
+        CHECK(completed.commands().empty());
+    }
+}
+
+TEST_CASE("FrameQueue bounded recordings reuse dropped storage after forwarding resources") {
+    rhi::FrameQueue queue(1, 2);
+    auto first = queue.acquire_frame();
+    first.begin_frame(1);
+    const uint8_t pixels[] = {1, 2, 3, 4};
+    first.update_texture(7, 0, pixels, sizeof pixels);
+    first.allocate(1024);
+    first.present();
+    const auto* storage = first.arena().data();
+    queue.push(std::move(first));
+    auto second = queue.acquire_frame();
+    second.begin_frame(2);
+    second.present();
+    CHECK(queue.push(std::move(second)) == 1);
+    auto reused = queue.acquire_frame();
+    CHECK(reused.arena().data() == storage);
+    CHECK(reused.commands().empty());
+    CHECK(reused.texture_updates().empty());
+    rhi::FrameList next;
+    REQUIRE(queue.pop_wait(next, 0));
+    REQUIRE(next.texture_updates().size() == 1);
+    CHECK(next.texture_bytes(next.texture_updates()[0])[3] == 4);
+}
+
+TEST_CASE("FrameQueue bounded recordings drain every protected frame before reuse") {
+    rhi::FrameQueue queue(1, 3);
+    queue.keep({1, 2, 3});
+    for (uint64_t number = 1; number <= 3; ++number) {
+        auto recording = queue.acquire_frame();
+        recording.begin_frame(number);
+        recording.present();
+        CHECK(queue.push(std::move(recording)) == 0);
+    }
+    rhi::FrameList completed;
+    REQUIRE(queue.pop_wait(completed, 0));
+    CHECK(completed.frame_number() == 1);
+    auto recording = acquire_after_recycle(queue, std::move(completed));
+    CHECK(recording.commands().empty());
+    for (uint64_t number : {2u, 3u}) {
+        REQUIRE(queue.pop_wait(completed, 0));
+        CHECK(completed.frame_number() == number);
+    }
+    CHECK_FALSE(queue.pop_wait(completed, 0));
+    CHECK(queue.dropped() == 0);
+}
 
 TEST_CASE("FrameQueue hands frames over in order") {
     rhi::FrameQueue q(2);

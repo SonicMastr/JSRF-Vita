@@ -468,7 +468,13 @@ int boot(const Options& o) {
     }
 
     // Direct3D: the shadow globals and the default-state tables are the mapped XBE's (spec M3a-D5, M3b-D7).
+#if defined(__vita__)
+    // M15 memory note: rotating fresh arenas fragments the fixed newlib heap.
+    // Warm three recordings, then wait for the renderer's cleared storage.
+    static rhi::FrameQueue frames(2, 3);
+#else
     static rhi::FrameQueue frames(2);
+#endif
     frames.keep(o.probe_frames);
     xd3d8::set_services(xd3d8::Services{&frames, xmem::host<uint8_t>(xd3d8::kD3DGlobalsBase),
                                         xmem::host<const uint8_t>(xd3d8::kD3DTablesBase),

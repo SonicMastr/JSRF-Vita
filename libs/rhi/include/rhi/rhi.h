@@ -241,7 +241,10 @@ void last_color_clear(const FrameList& frame, float rgba[4]);
 // queue may exceed its capacity by the number of listed frames pending. Thread-safe.
 class FrameQueue {
 public:
-    explicit FrameQueue(size_t capacity = 2);
+    // A nonzero fresh_recordings budget waits for recycled storage after that
+    // many fresh acquisitions (M15 memory note). The producer must acquire each
+    // recording here; zero retains the desktop's nonblocking behavior.
+    explicit FrameQueue(size_t capacity = 2, size_t fresh_recordings = 0);
     ~FrameQueue();
     FrameQueue(const FrameQueue&) = delete;
     FrameQueue& operator=(const FrameQueue&) = delete;
@@ -254,6 +257,7 @@ public:
     bool pop_wait(FrameList& out, uint64_t timeout_ns);
     // One cleared spare frame is shared between producer and consumer (M15 memory note). Acquisition moves it
     // out; recycling keeps the larger arena and discards resource snapshots before retaining storage.
+    // Waits release the queue lock. Producer/consumer calls must finish before destruction.
     FrameList acquire_frame();
     void recycle_frame(FrameList&& frame);
     uint64_t dropped() const;
@@ -261,12 +265,16 @@ public:
 private:
     void recycle_locked(FrameList&& frame); // Caller holds lock_; frame has already been reset.
     size_t capacity_;
+    size_t fresh_recordings_left_;
+    bool wait_for_recycled_;
+    bool reusable_ready_ = false; // A clear-only frame is ready even with no vertex bytes.
     FrameList reusable_;
     std::vector<uint64_t> kept_;   // sorted
     std::deque<FrameList> frames_;
     uint64_t dropped_ = 0;
     xplat_mutex* lock_;
     xplat_cond* arrived_;
+    xplat_cond* recycled_;
 };
 
 }  // namespace rhi
