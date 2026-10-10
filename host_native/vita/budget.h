@@ -13,4 +13,5 @@ inline constexpr uint32_t kMainStackBytes = 512u << 10;
 // This is free RAM outside vitaGL, after the heap and guest block are backed (M15 memory note).
 inline constexpr uint32_t kRendererFreeRamBytes = 8u << 20;
 void log_free_memory(const char* phase);
+void install_allocation_failure_handler();
 }  // namespace host::native_host::vita

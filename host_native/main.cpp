@@ -7,9 +7,11 @@
 #include "cli.h"
 #if defined(__vita__)
 #include "log.h"
+#include <psp2/kernel/processmgr.h>
 #endif
 
-int main(int argc, char** argv) {
+namespace {
+int run(int argc, char** argv) {
     std::string err;
 #if defined(__vita__)
     const auto options = host::parse_vita_cli(argc, argv, "ux0:data/jsrf/jsrf.cfg", err);
@@ -32,4 +34,17 @@ int main(int argc, char** argv) {
         return 2;
     }
     return host::native_host::boot(*options);
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    const int result = run(argc, argv);
+#if defined(__vita__)
+    // M15-D9: startup failures can follow VitaGL mapping the newlib heap. The device's smoke run showed
+    // BLOCK_IN_USE when CRT teardown freed that heap; every returned startup result uses process teardown instead.
+    host::log::flush();
+    std::fflush(nullptr);
+    sceKernelExitProcess(result);
+#endif
+    return result;
 }

@@ -38,6 +38,12 @@ std::optional<size_t> heap_high_water() {
 #endif
 }
 
+std::filesystem::path comparison_path(const std::filesystem::path& file) {
+    std::error_code error;
+    const auto resolved = std::filesystem::weakly_canonical(file, error);
+    return error ? file.lexically_normal() : resolved;
+}
+
 FILE* open_file(const std::filesystem::path& file, const char* mode) {
     wchar_t wide_mode[8] = {};
     for (size_t i = 0; mode[i] && i + 1 < sizeof wide_mode / sizeof wide_mode[0]; ++i) wide_mode[i] = wchar_t(mode[i]);

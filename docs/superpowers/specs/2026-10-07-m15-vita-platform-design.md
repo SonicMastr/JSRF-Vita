@@ -33,6 +33,54 @@
 | M15-D10 | **Verification on a device.** Nothing in M15 is done until it has run on a Vita: the user's device (the user installs the VPK with VitaShell, runs it and returns `jsrf.log` and the hash log), or Vita3K, installed only with the user's permission. The PC side: `jsrf-native` on Windows and Linux with `--renderer gles2` where a GL ES context exists, and the cross-host compare with the device's hash log. | The desktop cannot see vitaGL's departures or the Vita's memory limits. |
 | M15-D11 | **Transcendentals.** The x87 sequences off the hybrid host use `std::` (spec M13-D12), whose results may differ between the PC's C library and VitaSDK's newlib: a device run that diverges from the PC there is fixed by giving `game::x87`'s portable bodies one implementation for every non-hybrid host (the same code, not the C library's), checked against the hybrid host's exact results in unit tests. First, count how often the game reaches both these sequences and the translation's portable x87 instruction bodies in `new_game.txt`; otherwise a run with no overrides would miss the library calls. | Hash logs must compare across hosts (M14-D10). |
 
+### M15-D12: reference CPU SSE estimates
+
+The frame-1 device comparison first differs at `0x0022E5D4`, written by
+`0x001BAF70`'s camera matrix path using RSQRTSS/RCPSS. M10-D1 allows different
+estimate bits between backends; that allowance cannot meet M15's exact hash
+criterion. A native Vita build therefore uses tables captured from the PC CPU
+that produces its hash reference. The x86 paths retain their hardware
+instructions and the hybrid's A/B behavior. Builds without a profile retain
+M10-D1's accuracy contract.
+
+`tools/sse_estimates/capture.cpp` measures RCPSS and RSQRTSS using no game
+data. It checks all mantissas in both exponent parities and both edges of
+every table bin at every exponent and sign, including exceptional values.
+It refuses CPUs whose results do not fit the representation: the high 12
+input mantissa bits plus exponent parity select 16-bit output mantissas,
+with 11 trailing zero bits and the exponent restored separately. The two
+tables occupy 24 KiB. Exceptional-value rules follow Intel's SDM instruction
+entries; the normal-value table and exponent formula are verified hardware
+measurements, rather than a claim that Intel and AMD estimates match.
+
+`scripts/vita_build.sh` captures and verifies this profile with the host C++
+compiler whenever a translation is built, then passes its generated header
+to the core and translation. `JSRF_SSE_ESTIMATE_PROFILE` can name a profile
+captured earlier on the reference PC, for a cross-build machine with a
+different CPU. The generated header stays in the build directory. A hash
+reference from another CPU needs that CPU's profile. This changes estimates
+in translated instructions and decompiled overrides together.
+
+### Device implementation rulings (D2, D3, D5, D6, D9)
+
+- TMServer/newlib can supply a second leading `host0:.../eboot.bin` argument;
+  the Vita parser skips this specific launcher argument before normal parsing.
+- Vita newlib lacks realpath support. Cache-relative paths use lexical
+  relative paths under the iterated cache root; same-file option checks use
+  normalized, case-folded device paths. Desktop canonical checks remain.
+- The installed pthread archive must be linked with whole-archive flags:
+  otherwise weak libgcc references remain unresolved and emulated TLS is
+  shared across SDL threads. Device CPU isolation passed after strong linkage.
+- The shader compiler uses an explicit O1 safe profile, included in program
+  cache identity. The smoke launcher uses a 1 MiB stack after a measured
+  compiler overflow at 256 KiB. Native cold-compile stack fit is still pending;
+  O3 with sufficient stack has not been compared. Present uses two bounded
+  triangles because vitaGL's viewport does not clip an oversized triangle.
+- Platform sleeps round positive delays up to microseconds and correct against
+  their deadline; zero-delay calls are invalid on the device. All Vita entry
+  returns, including native startup failures, flush diagnostics and use
+  `sceKernelExitProcess`, avoiding newlib freeing a still-mapped VitaGL heap.
+
 ### Option-file syntax (M15-D2)
 
 The shared parser accepts `--options <file>` on either host. Each nonblank line holds one option and, if needed, its value after the first space or tab. Values are literal; spaces inside paths are preserved, and shell quotes are not interpreted. Leading whitespace before an option or `#` comment is ignored. Both LF and CRLF are accepted. A missing optional file supplies no options; a path that exists but cannot be read is an error. Files are applied in their named order before explicit arguments, so explicit single-valued arguments win regardless of where `--options` appears. An option file cannot include another option file: `--options` inside it is an error naming the file and line.

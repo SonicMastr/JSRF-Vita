@@ -60,6 +60,21 @@ TEST_CASE("Vita entry: a missing config uses device paths and GLES2") {
     CHECK(options->renderer == host::Renderer::Gles2);
 }
 
+TEST_CASE("Vita entry: TMServer's SELF path precedes explicit options") {
+    OptionFile config("--renderer null\n");
+    const char* arguments[] = {"eboot.bin", "host0:C:\\Local\\native\\eboot.bin", "--run-for", "1"};
+    std::string err;
+    auto argv = std::vector<char*>{};
+    for (const char* argument : arguments) argv.push_back(const_cast<char*>(argument));
+    const auto options = host::parse_vita_cli(int(argv.size()), argv.data(), config.path, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->run_for_seconds == 1);
+    arguments[1] = "unexpected.bin";
+    argv[1] = const_cast<char*>(arguments[1]);
+    CHECK_FALSE(host::parse_vita_cli(int(argv.size()), argv.data(), config.path, err));
+    CHECK(err.find("unknown argument unexpected.bin") != std::string::npos);
+}
+
 TEST_CASE("Vita entry: config overrides defaults, option files override config, and argv wins") {
     const OptionFile config("--xbe custom/default.xbe\n--renderer null\n--run-for 60\n");
     const OptionFile extra("--run-for 40\n--renderer gles2\n");

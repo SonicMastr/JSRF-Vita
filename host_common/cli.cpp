@@ -264,7 +264,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         }
         // Recording into the script being played would empty it before it is read.
         if (!o.input_script.empty() &&
-            std::filesystem::weakly_canonical(o.record, ec) == std::filesystem::weakly_canonical(o.input_script, ec)) {
+            platform::comparison_path(o.record) == platform::comparison_path(o.input_script)) {
             err = "--record must name a different file than --input-script";
             return std::nullopt;
         }
@@ -339,7 +339,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             return std::nullopt;
         }
         if (!o.hash_compare.empty() &&
-            std::filesystem::weakly_canonical(o.hash_log, ec) == std::filesystem::weakly_canonical(o.hash_compare, ec)) {
+            platform::comparison_path(o.hash_log) == platform::comparison_path(o.hash_compare)) {
             err = "--hash-log must name a different file than --hash-compare";
             return std::nullopt;
         }
@@ -439,6 +439,18 @@ std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesyst
         "--xbe", "ux0:data/jsrf/game/default.xbe", "--userdata", "ux0:data/jsrf/userdata",
         "--log", "ux0:data/jsrf/jsrf.log", "--renderer", "gles2"};
     if (!read_option_file(config, defaults, err)) return std::nullopt;
+    // Installed newlib _start prepends a synthetic argv[0]; TMServer supplies
+    // the host SELF path as its first load argument (device validation note).
+    // Recognize only that leading launch path, keeping all other args strict.
+    if (argc > 1) {
+        const std::string_view first = argv[1];
+        const size_t slash = first.find_last_of("/\\");
+        if (first.substr(0, 6) == "host0:" && slash != std::string_view::npos &&
+            first.substr(slash + 1) == "eboot.bin") {
+            --argc;
+            ++argv;
+        }
+    }
     return parse_options(argc, argv, "app0:", std::move(defaults), err);
 }
 

@@ -29,7 +29,8 @@ uint8_t* carve_low_pool(GuestArena& arena) {
     const int rwx = XPLAT_VM_READ | XPLAT_VM_WRITE | XPLAT_VM_EXEC;
     if (!arena.reserve_at(arena.base(), kLowPoolCapacity, ArenaKind::Pool, rwx) ||
         !arena.commit(arena.base(), kLowPoolCapacity, rwx, ArenaKind::Pool)) {
-        std::fprintf(stderr, "xkrnl: cannot place the %zu-byte kernel pool in the guest arena\n", kLowPoolCapacity);
+        std::fprintf(stderr, "xkrnl: cannot place the %llu-byte kernel pool in the guest arena\n",
+                     static_cast<unsigned long long>(kLowPoolCapacity));
         std::abort();
     }
     return reinterpret_cast<uint8_t*>(arena.base());

@@ -78,18 +78,22 @@ std::atomic<xkrnl::Kernel*> g_kernel{nullptr};   // set after construction, live
         uintptr_t low = 0, high = 0;
         size_t committed = 0;
         if (xplat_thread_host_stack_range(&low, &high) && xplat_stack_committed_bytes(low, high, &committed))
-            log::write(log::Level::Info, "host stack: main %zu bytes reserved, %zu committed", high - low, committed);
+            log::write(log::Level::Info, "host stack: main %llu bytes reserved, %llu committed",
+                       static_cast<unsigned long long>(high - low), static_cast<unsigned long long>(committed));
         if (const auto peak = platform::heap_high_water())
-            log::write(log::Level::Info, "host heap: high water %zu bytes (runtime allocation payloads)", *peak);
+            log::write(log::Level::Info, "host heap: high water %llu bytes (runtime allocation payloads)",
+                       static_cast<unsigned long long>(*peak));
         if (auto* kernel = g_kernel.load()) {
             for (const auto& stack : kernel->host_stack_usage())
-                log::write(log::Level::Info, "host stack: guest thread %u %zu bytes reserved, %zu committed (%s)",
-                           unsigned(stack.id), stack.reserved_bytes, stack.committed_bytes,
+                log::write(log::Level::Info, "host stack: guest thread %u %llu bytes reserved, %llu committed (%s)",
+                           unsigned(stack.id), static_cast<unsigned long long>(stack.reserved_bytes),
+                           static_cast<unsigned long long>(stack.committed_bytes),
                            stack.exited ? "exited" : "live");
             const auto usage = kernel->arena_usage();
             log::write(log::Level::Info,
-                       "arena budget: peak %zu bytes reserved, %zu bytes committed, highest end 0x%08X (pool included)",
-                       usage.peak_reserved_bytes, usage.peak_committed_bytes, unsigned(usage.peak_end));
+                       "arena budget: peak %llu bytes reserved, %llu bytes committed, highest end 0x%08X (pool included)",
+                       static_cast<unsigned long long>(usage.peak_reserved_bytes),
+                       static_cast<unsigned long long>(usage.peak_committed_bytes), unsigned(usage.peak_end));
         }
     }
     log::write(code == 0 ? log::Level::Info : log::Level::Error, "%s", line);
@@ -315,6 +319,9 @@ int boot(const Options& o) {
         std::fprintf(stderr, "jsrf-native: %s\n", err.c_str());
         return 1;
     }
+#if defined(__vita__)
+    vita::install_allocation_failure_handler();
+#endif
     auto fail = [](const std::string& msg) {
         log::write(log::Level::Error, "%s", msg.c_str());
         log::flush();
@@ -486,10 +493,14 @@ int boot(const Options& o) {
     native::install_game_kernel_services(&on_game_fatal);
     size_t game_rows = 0;
     if (!override_game_functions(o.replacements, game_rows, err)) return fail(err + " (" + cert + ")");
-    log::write(log::Level::Info, "translation: %zu entries; XDK: %zu replaced, %zu trapped, %zu translated; kernel: "
-               "%zu implemented, %zu trapped; game: %zu decompiled functions on", translated, xdk_counts.registered,
-               xdk_counts.trapped, xdk_counts.native, kernel_counts.implemented + kernel_counts.data,
-               kernel_counts.trapped, game_rows);
+    // Installed newlib omits %zu and would leave its argument unconsumed, also
+    // corrupting later fields. Explicit supported widths keep the log portable.
+    log::write(log::Level::Info, "translation: %llu entries; XDK: %llu replaced, %llu trapped, %llu translated; kernel: "
+               "%llu implemented, %llu trapped; game: %llu decompiled functions on",
+               static_cast<unsigned long long>(translated), static_cast<unsigned long long>(xdk_counts.registered),
+               static_cast<unsigned long long>(xdk_counts.trapped), static_cast<unsigned long long>(xdk_counts.native),
+               static_cast<unsigned long long>(kernel_counts.implemented + kernel_counts.data),
+               static_cast<unsigned long long>(kernel_counts.trapped), static_cast<unsigned long long>(game_rows));
     if (o.deterministic) log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
 
     // The window and the renderer, on this (the main) thread, before any guest code runs.

@@ -14,7 +14,8 @@ GuestArena::GuestArena(uintptr_t base, size_t size, ArenaBacking backing)
     : base_(base), size_(size), page_(xplat_vm_page_size()), backing_(backing) {
     // The guest commits and protects 4 KB Xbox pages (mm_constants.h kXboxPageBytes), so a host page must fit in one.
     if (page_ > kXboxPageBytes || kXboxPageBytes % page_ != 0) {
-        std::fprintf(stderr, "xkrnl: the host's %zu-byte pages do not divide the Xbox's 4 KB pages\n", page_);
+        std::fprintf(stderr, "xkrnl: the host's %llu-byte pages do not divide the Xbox's 4 KB pages\n",
+                     static_cast<unsigned long long>(page_));
         std::abort();
     }
     free_[base] = size;
@@ -310,7 +311,8 @@ ArenaReservation::ArenaReservation(const GuestArenaRange& given) {
     owned_ = xplat_vm_reserve(nullptr, kOwnArenaBytes, 1);
     if (!owned_) {
         // Nothing the guest can be given would exist without it, like the pool before it.
-        std::fprintf(stderr, "xkrnl: cannot reserve %zu bytes below 2 GB for the guest arena\n", kOwnArenaBytes);
+        std::fprintf(stderr, "xkrnl: cannot reserve %llu bytes below 2 GB for the guest arena\n",
+                     static_cast<unsigned long long>(kOwnArenaBytes));
         std::abort();
     }
     base_ = uintptr_t(owned_);

@@ -1,12 +1,17 @@
 # M15 device validation procedure
 
-The native and smoke VPKs build and their package contents are checked. TMServer has launched the smoke build on the connected devkit; input and
-vitaGL initialization were observed. The initial return-value bug is fixed,
-but shader compilation stops before the scene. Native execution is pending. This procedure prepares Task 9 without
-claiming its results. The local staging folder and its game translation, save
+The native and smoke VPKs build and their package contents are checked. TMServer
+has rendered the smoke scene on the connected devkit with cold-compiled and
+cached programs. Remote buttons, triggers, stick movement and timed exit were
+observed. The audio device opens; audible output and touch remain unverified.
+Native CPU isolation and a one-second deterministic null run have passed;
+full hash parity and native GLES2 remain pending. The local staging folder and its game translation, save
 snapshot and hash references remain outside the repository (AGENTS rule 3).
 
 Install the smoke (`JSRF00001`) and native (`JSRF00002`) VPKs with VitaShell.
+On the devkit, the installed `psp2run` also launches an extracted package's
+`eboot.bin` by its full host path with `/device:host0 /console:all /ttyFormat:text`.
+This avoids installation and preserves the existing TMServer file-serving root.
 Supply the extracted NTSC-U game at `ux0:data/jsrf/game/`, including
 `default.xbe`. The runtime compiler `libshacccg.suprx` comes from the user's own
 Vita; README gives vitaGL's required locations. Check the smoke quad, tone and
@@ -63,3 +68,89 @@ portable x87 counts and the last complete line on failure. Device findings must
 settle memory fit, cache rendering, newlib math and one pacing rule before M15
 is complete. Vita3K may test functional paths if the user permits its download;
 it cannot supply hardware Cortex-A9 timing for M16.
+
+## Observed smoke runs (2026-10-09)
+
+The O1 combiner compile overflowed the default 256 KiB launcher stack. Its
+completed core records SP `0x81240EA8` and DFAR `0x81240EA0`, below stack base
+`0x81241000`, with a data abort inside SceShaccCg. With a 1 MiB launcher stack,
+the scene rendered; a later mini core reports peak main-stack use `0x4C0B0`
+(311,472 bytes). Cold startup took roughly seven minutes; warm startup loaded
+all three programs without compiling the source. This is not an O1/O3 speed
+comparison: O3 with sufficient stack has not been tested.
+
+Screenshots exposed the oversized present triangle extending into the right
+pillarbox. With two triangles bounded by the clip-space square, all 126,208
+pixels in the sampled outer columns (0–115 and 844–959) are black, versus
+57,790 nonblack pixels before the fix. Images remain outside the repository.
+
+Remote Cross produced pad bit 256; L/R together produced 49152, with visual
+trigger indicators and left-stick movement. Start+Select produced 48, stayed
+alive after a shorter hold and exited after two seconds. The final smoke log
+ends with `smoke: done`. Returning through newlib originally reported
+`SCE_KERNEL_ERROR_BLOCK_IN_USE` while freeing its heap after vitaGL startup;
+the smoke now cleans its own objects and exits through `sceKernelExitProcess`.
+SDL's precise sleep also attempted a zero-microsecond Vita delay and produced
+`SCE_KERNEL_ERROR_INVALID_ARGUMENT`. The platform sleep now rounds positive
+delays up to microseconds and corrects oversleep against its deadline. The
+final warm run rendered and exited without either syscall report. TMServer's
+mapped drive cached an open log's contents; fetch live logs with `psp2ctrl cp`.
+
+## Native startup findings (2026-10-09)
+
+The installed newlib `_start` prepends a synthetic program-name argv entry;
+TMServer supplies its `host0:.../eboot.bin` path as the first load argument.
+The original parser refused that second program name. The Vita entry now
+recognizes only this leading host SELF path; ordinary unknown positional
+arguments still fail. The actual parser regression failed before the fix,
+then the 12 option-file cases passed with 74 assertions.
+
+The next boot's CPU-isolation check failed before guest allocation. In the
+linked ELF, libgcc `__emutls_get_address` takes its single-thread branch because
+`__gthread_active_p` returns zero; pthread key functions are unresolved weak
+symbols. SDL's threads are real kernel threads, so this branch shares CPU
+state incorrectly. Explicit whole-archive linkage of the installed
+`libpthread.a` supplies strong key/once/mutex functions; ordinary `-lpthread`
+does not extract archive members for weak references. Device retest passed:
+the native host allocates its 161 MiB guest block, calls the XBE entry, and
+completes one virtual second through the null renderer with exit code 0.
+That run reaches 8,942 translated entries, 154 replaced XDK entries and 97
+implemented kernel imports. Arena peak reservation is 66,064,384 bytes,
+peak commitment 62,230,528 bytes, highest end `0x06481000`. The devkit's large
+free-memory allowance does not establish retail memory fit.
+
+A standalone device probe found `std::filesystem::relative` returns empty
+with ENOTSUP, despite the cache marker existing; lexical relative paths fix
+the warm-cache classification. Canonicalization also returned empty for
+distinct hash paths and incorrectly rejected `--hash-compare`; normalized
+device-path comparisons now allow it. Newlib does not support `%zu` and
+does not consume its argument, corrupting later diagnostics. Portable size
+logs use `%llu` with explicit wide unsigned casts instead.
+
+The corrected comparison stops at frame 1 in all three hash regions.
+Matching frame dumps locate the first word difference at `0x0022E5D4`:
+PC `0x3F7FFC0C`, Vita `0x3F800000`. Read-only Ghidra analysis ties its writer
+to `0x001BAF70`'s RSQRTSS/RCPSS camera path. The scalar estimates computed
+exact values while the PC used AMD SSE approximations. Spec M15-D12 adds
+verified reference-CPU tables; the initial scalar regression failed at
+input 1 before the fix and now returns the PC bits. Capture verification
+and a million mixed-lane scalar/packed comparisons pass on the PC.
+The device then matched all 60 frames of a one-second run, and all 2,160
+completed frames of the full route. At the first title Begin/End draw it
+throws an unhandled `std::bad_alloc`, before the next hash record. The fault
+PC resolves, after SELF relocation, to newlib `_kill_r`'s undefined-instruction
+abort path. Allocation-failure diagnostics are being added before changing
+the 64 MiB heap budget; full parity remains pending. The first unpaced null
+timing samples are 4.81 fps at frame 601 and 5.26 fps at frame 1201; these
+are CPU-route measurements, not native GPU or real-time pacing results.
+
+The strongest whole-branch reviewer found one further startup-error exit
+path in native main. It now flushes the log and calls the process exit API
+on every returned boot status. An actual-entry shim regression fails before
+the fix and passes for returned statuses 0/1/2 and parse refusal afterward.
+
+The extracted game transfer completed with 3,220 reported media-file successes
+and no transfer errors. All 3,221 files, including the XBE, have matching
+source/device sizes (2,498,145,117 total source bytes). This checks lengths,
+not a full media-content hash. The private warm snapshot and input script
+were transferred separately, including the 2,560-byte partition-0 image.

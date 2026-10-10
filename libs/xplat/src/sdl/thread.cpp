@@ -62,6 +62,7 @@ extern "C" int xplat_thread_set_priority(xplat_priority priority) {
     return SDL_SetCurrentThreadPriority(p) ? 1 : 0;
 }
 
+#if !defined(__vita__)
 namespace {
 
 // The last stretch of a sleep is done with SDL_DelayPrecise, which wakes up early and busy-waits for the rest, so
@@ -102,3 +103,4 @@ extern "C" void xplat_yield(void) {
     // a context switch. std::this_thread::yield is SwitchToThread on MSVC and sched_yield elsewhere.
     std::this_thread::yield();
 }
+#endif

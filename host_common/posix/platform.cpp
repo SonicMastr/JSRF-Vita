@@ -37,6 +37,12 @@ std::filesystem::path file_path(const std::filesystem::path& file) {
 
 std::optional<size_t> heap_high_water() { return std::nullopt; }
 
+std::filesystem::path comparison_path(const std::filesystem::path& file) {
+    std::error_code error;
+    const auto resolved = std::filesystem::weakly_canonical(file, error);
+    return error ? file.lexically_normal() : resolved;
+}
+
 FILE* open_file(const std::filesystem::path& file, const char* mode) {
     return std::fopen(file.c_str(), mode);
 }

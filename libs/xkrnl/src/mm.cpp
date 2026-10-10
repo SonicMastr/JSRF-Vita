@@ -98,8 +98,9 @@ constexpr size_t kArenaReportStep = size_t(16) << 20;
 void report_arena_peak(KernelState& k) {
     if (!k.arena.take_peak_step(kArenaReportStep)) return;
     const ArenaStats s = k.arena.stats();
-    log(LogLevel::Info, "arena: high water %zu MB reserved, %zu MB committed, largest request %zu KB",
-        s.peak_reserved >> 20, s.peak_committed >> 20, s.largest_request >> 10);
+    log(LogLevel::Info, "arena: high water %llu MB reserved, %llu MB committed, largest request %llu KB",
+        static_cast<unsigned long long>(s.peak_reserved >> 20), static_cast<unsigned long long>(s.peak_committed >> 20),
+        static_cast<unsigned long long>(s.largest_request >> 10));
 }
 
 // MEM_DECOMMIT, and MEM_RELEASE of part of a reservation (see NtFreeVirtualMemory): decommits the pages from `address`

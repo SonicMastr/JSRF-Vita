@@ -14,7 +14,8 @@ LowPool::LowPool(size_t capacity) : capacity_(round_up(capacity, xplat_vm_granul
     base_ = static_cast<uint8_t*>(xplat_vm_reserve(nullptr, capacity_, 1));
     // Read, write and execute: the Xbox CPU has no no-execute bit, and ExAllocatePool memory comes from here.
     if (!base_ || !xplat_vm_commit(base_, capacity_, XPLAT_VM_READ | XPLAT_VM_WRITE | XPLAT_VM_EXEC)) {
-        std::fprintf(stderr, "xkrnl: cannot reserve %zu bytes below 2 GB for the kernel pool\n", capacity_);
+        std::fprintf(stderr, "xkrnl: cannot reserve %llu bytes below 2 GB for the kernel pool\n",
+                     static_cast<unsigned long long>(capacity_));
         std::abort();
     }
     free_[0] = capacity_;

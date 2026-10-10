@@ -15,6 +15,9 @@ std::filesystem::path executable_path();
 
 // A host file path as an OS file path. Desktop paths are unchanged; Vita relative paths use ux0:data/jsrf/ (M15-D3).
 std::filesystem::path file_path(const std::filesystem::path& file);
+// Identity for input/output collision checks. Desktop resolves filesystem aliases;
+// Vita normalizes device-rooted FAT names without unsupported newlib realpath.
+std::filesystem::path comparison_path(const std::filesystem::path& file);
 
 // The OS's id of the calling thread, as the log prints it.
 uint32_t current_thread_id();

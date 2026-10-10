@@ -19,6 +19,10 @@ std::filesystem::path file_path(const std::filesystem::path& file) {
 
 std::optional<size_t> heap_high_water() { return std::nullopt; }
 
+std::filesystem::path comparison_path(const std::filesystem::path& file) {
+    return xplat::vita_path_identity(file.generic_string());
+}
+
 uint32_t current_thread_id() {
     return uint32_t(sceKernelGetThreadId());
 }

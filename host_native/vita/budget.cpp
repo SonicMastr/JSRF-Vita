@@ -1,8 +1,40 @@
 #include "budget.h"
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/processmgr.h>
+#include <malloc.h>
+#include <new>
+#include <cstdlib>
+#if defined(__vita__)
+#include <unwind.h>
+#endif
 #include "log.h"
 
 namespace host::native_host::vita {
+namespace {
+#if defined(__vita__)
+_Unwind_Reason_Code allocation_frame(_Unwind_Context* context, void* data) {
+    auto& count = *static_cast<unsigned*>(data);
+    if (count == 24) return _URC_END_OF_STACK;
+    log::write_crash("Vita allocation stack %u: PC 0x%08X", count++, unsigned(_Unwind_GetIP(context)));
+    return _URC_NO_REASON;
+}
+#endif
+void allocation_failed() {
+    // The observed title failure threw bad_alloc and newlib abort obscured its call site. Query without
+    // allocating and use the crash logger (no allocation or logger lock), then the process exit API (M15-D9).
+    const auto heap = mallinfo();
+    log::write_crash("Vita allocation failed: newlib heap %llu bytes obtained, %llu in use, %llu free; budget %u",
+                    static_cast<unsigned long long>(heap.arena), static_cast<unsigned long long>(heap.uordblks),
+                    static_cast<unsigned long long>(heap.fordblks), unsigned(kHeapBytes));
+#if defined(__vita__)
+    unsigned count = 0;
+    _Unwind_Backtrace(&allocation_frame, &count);
+#endif
+    sceKernelExitProcess(1);
+    std::abort(); // The SDK exit must not return; retain a fatal fallback if it does.
+}
+}
+void install_allocation_failure_handler() { std::set_new_handler(&allocation_failed); }
 void log_free_memory(const char* phase) {
     SceKernelFreeMemorySizeInfo info{};
     info.size = sizeof info;

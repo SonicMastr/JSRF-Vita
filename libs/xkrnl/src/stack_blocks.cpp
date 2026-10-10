@@ -32,7 +32,8 @@ void allocate_thread_stack_block(ThreadContext& t, uint32_t guest_stack_bytes) {
     // The host stack is committed on every host, used or not, so the arena's committed pages are the same too.
     if (!base || !k.arena.commit(*base + kStackGuardBytes, kHostStackBytes, rw, ArenaKind::Stack) ||
         !k.arena.commit(guest_low, guest, rw, ArenaKind::Stack)) {
-        std::fprintf(stderr, "xkrnl: cannot allocate a %zu-byte stack block for thread %u\n", total, t.unique_id);
+        std::fprintf(stderr, "xkrnl: cannot allocate a %llu-byte stack block for thread %u\n",
+                     static_cast<unsigned long long>(total), t.unique_id);
         std::abort();
     }
     s.block = *base;

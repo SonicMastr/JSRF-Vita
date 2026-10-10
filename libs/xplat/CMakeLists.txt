@@ -34,6 +34,7 @@ elseif(VITA)
     src/vita/thread_exit.cpp
     src/vita/file_size.cpp
     src/vita/stack_range.cpp
+    src/vita/sleep.cpp
     src/posix/timers.cpp
     src/posix/cpu_relax.cpp
     src/posix/thread_sample.cpp)
@@ -57,4 +58,9 @@ if(WIN32)
   target_link_libraries(xplat PRIVATE winmm)   # timeBeginPeriod (src/win32/timers.cpp)
 elseif(VITA)
   target_link_libraries(xplat PRIVATE SceCtrl_stub SceTouch_stub)
+  # GCC's emulated TLS and libstdc++ locks reference pthread weakly. Without
+  # strong definitions, __gthread_active_p returns false and TLS becomes shared
+  # even on SDL-created threads (device failure; M15 device-validation note).
+  # A normal -lpthread cannot pull archive members for those weak references.
+  target_link_libraries(xplat PUBLIC -Wl,--whole-archive pthread -Wl,--no-whole-archive)
 endif()

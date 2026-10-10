@@ -14,5 +14,8 @@ namespace xplat {
 inline constexpr const char kVitaDataRoot[] = "ux0:data/jsrf/";
 
 std::string vita_path(std::string_view path);
+// Device-rooted, case-folded lexical identity for Vita's FAT paths. Newlib's
+// realpath is unsupported; use this to keep output files distinct from inputs.
+std::string vita_path_identity(std::string_view path);
 
 }  // namespace xplat
