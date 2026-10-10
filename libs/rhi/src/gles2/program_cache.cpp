@@ -85,6 +85,36 @@ bool decode_program_cache(const std::vector<uint8_t>& data, const std::string& d
     return true;
 }
 
+bool valid_vita_program_metadata(const std::vector<uint8_t>& binary, const BinaryShader& shader) {
+    // Vita3K gxm/types.h SceGxmProgram/SceGxmProgramParameter documents this GXP wire layout;
+    // see the source link and archive evidence in Vita notes section 2. Parse bytes, never cast unaligned input.
+    constexpr size_t kProgramHeaderBytes = 156, kParameterBytes = 16;
+    if (shader.program_offset > binary.size() || shader.program_bytes > binary.size() - shader.program_offset ||
+        shader.program_bytes < kProgramHeaderBytes || shader.indices_offset > binary.size() ||
+        shader.matrix_count > (binary.size() - shader.indices_offset) / 4) return false;
+    const size_t base = shader.program_offset;
+    if (std::memcmp(binary.data() + base, "GXP\0", 4)) return false;
+    const size_t program_bytes = size_t(read_integer(binary, base + 8, 4));
+    if (program_bytes < kProgramHeaderBytes || program_bytes > shader.program_bytes) return false;
+    const size_t count = size_t(read_integer(binary, base + 36, 4));
+    const size_t relative_table = size_t(read_integer(binary, base + 40, 4));
+    if (relative_table > program_bytes - 40) return false;
+    const size_t table = 40 + relative_table;
+    if (count && (table < kProgramHeaderBytes || count > (program_bytes - table) / kParameterBytes)) return false;
+    for (size_t i = 0; i < shader.matrix_count; ++i)
+        if (read_integer(binary, shader.indices_offset + i * 4, 4) >= count) return false;
+    for (size_t i = 0; i < count; ++i) {
+        const size_t parameter = table + i * kParameterBytes;
+        const uint64_t raw = read_integer(binary, base + parameter, 4);
+        // Name offsets are signed and relative to their parameter, and may point backwards to shared strings.
+        const int64_t relative_name = raw < 0x80000000ull ? int64_t(raw) : int64_t(raw) - 0x100000000ll;
+        const int64_t name = int64_t(parameter) + relative_name;
+        if (name < 0 || uint64_t(name) >= program_bytes ||
+            !std::memchr(binary.data() + base + size_t(name), 0, program_bytes - size_t(name))) return false;
+    }
+    return true;
+}
+
 bool split_vita_program_binary(const std::vector<uint8_t>& binary, VitaProgramBinary& out) {
     // Installed exporter glGetProgramBinary +0x1A..0x30: 4-byte highest index and 128 attribute bytes.
     constexpr size_t kPrefixBytes = 132;

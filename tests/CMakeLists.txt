@@ -110,6 +110,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.c
   rhi/test_render_targets.cpp
   rhi/test_draw_types.cpp
   rhi/test_program_cache.cpp
+  rhi/test_cached_programs.cpp
   rhi/test_gles2_inputs.cpp rhi/test_gles2_mapping.cpp rhi/test_gles2_driver.cpp rhi/test_smoke_scene.cpp)
 target_link_libraries(jsrf_tests PRIVATE rhi jsrf_smoke_scene)
 # The SDL GPU backend (Direct3D 12, DXBC programs) exists on Windows only (libs/rhi/CMakeLists.txt).

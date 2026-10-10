@@ -78,7 +78,7 @@ public:
         : context_(std::move(context)),
           traits_(context_->traits()),
           textures_(gl_, traits_.keeps_depth_across_attach),
-          programs_(gl_),
+          programs_(gl_, context_.get()),
           pending_probes_(options.probe_frames),
           probe_dir_(options.probe_dir), log_(options.log) {
         std::sort(pending_probes_.begin(), pending_probes_.end());

@@ -7,6 +7,7 @@
 #include <climits>
 
 #include "gles2/gl_context.h"
+#include "gles2/program_cache_vita.h"
 
 namespace rhi::gles2 {
 namespace {
@@ -26,6 +27,10 @@ public:
     }
     const char* name() const override { return "vitagl"; }
     DriverTraits traits() const override { return kVitaGlDriver; }
+    uint32_t load_cached_program(const std::string& identity) override { return load_vita_program(identity); }
+    void save_cached_program(uint32_t program, const std::string& identity) override {
+        save_vita_program(program, identity);
+    }
 };
 
 }  // namespace

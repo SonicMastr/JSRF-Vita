@@ -9,6 +9,7 @@
 #include "gles2/gl_api.h"
 
 namespace rhi::gles2 {
+class GlContext;
 
 // Attribute locations: one per rhi::AttribSlot, location = the slot's value (draw_types.h), as in the HLSL program.
 constexpr gl::GLuint kAttributeCount = 8;
@@ -56,7 +57,7 @@ struct PresentProgram {
 
 class Programs {
 public:
-    explicit Programs(const gl::Functions& gl) : gl_(gl) {}
+    explicit Programs(const gl::Functions& gl, GlContext* context = nullptr) : gl_(gl), context_(context) {}
     ~Programs();
     Programs(const Programs&) = delete;
     Programs& operator=(const Programs&) = delete;
@@ -69,10 +70,14 @@ public:
     const PresentProgram& present() const { return present_; }
 
 private:
+    gl::GLuint create_program(const char* name, std::vector<const char*> vertex_parts,
+                              std::vector<const char*> fragment_parts, const char* const* attributes,
+                              gl::GLuint attribute_count, std::string& err);
     bool link_fixed(const char* fragment_name, const char* fragment_source, ProgramKind kind, FixedProgram& out,
                     std::string& err);
 
     const gl::Functions& gl_;
+    GlContext* context_ = nullptr;
     FixedProgram stages_;
     FixedProgram combiners_;
     PresentProgram present_;

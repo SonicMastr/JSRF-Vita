@@ -80,15 +80,15 @@
 
 ### Task 7: The renderer on the Vita (M15-D6)
 
-- [ ] Shader cache: if the installed vitaGL exports a program binary API (check `libvitaGL.a` as the note's §2 did), cache programs under `ux0:data/jsrf/shaders/`, keyed by the source text's hash; otherwise record in the note that they compile at each start.
+- [x] Shader cache: installed archive API/framing verified; bounded records keyed by exact sources, attribute bindings and driver archive, with SDK validation and compile fallback. Desktop tests and Vita build pass; actual round trip is Task 9.
 - [ ] Pacing: one rule for the Vita, either the host's 59.94 Hz source with no vblank wait, or vitaGL's vblank. Decided on the device, recorded in the note's §3.5.
-- [ ] Commit.
+- [x] Commit the cache implementation; the pacing decision still needs Task 9.
 
 ### Task 8: The transcendentals off the hybrid host (M15-D11)
 
 - [x] Count `game::x87`'s portable sequences and the translation's portable x87 instruction bodies separately, at successful native exit. No-overrides and default-overrides routes both match their M14b references (census note `2026-10-09-m15-x87.md`).
 - [ ] If any are reached, Task 9's cross-host compare decides whether newlib and the PC's C library differ there. A divergence is fixed by one implementation for every non-hybrid host, checked against the hybrid host's exact results.
-- [ ] Commit.
+- [x] Commit the census (d98442c); any device divergence fix is a later Task 9 commit.
 
 ### Task 9: The device (M15-D10), with the user
 

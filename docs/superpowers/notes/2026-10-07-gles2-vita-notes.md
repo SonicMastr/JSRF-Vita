@@ -68,17 +68,34 @@ The record keeps exact source/driver bytes, so a hash collision misses rather
 than importing another program. A 4 MiB binary/256 KiB identity cap and exact
 record length reject oversized, partial or appended records. Framing validation
 bounds the two shader lengths and matrix tables before any device import.
-GPU-program validation and actual cache round trips still need the Vita path.
+The Vita loader also checks the GXP marker, declared size, parameter table,
+terminated parameter names and matrix indices before `sceGxmProgramCheck` and
+the stage-type check. Header offsets (size at 8, parameter count at 36, relative
+table at 40), the 156-byte header and 16-byte parameters come from
+[Vita3K's GXP structures](https://raw.githubusercontent.com/Vita3K/Vita3K/master/vita3k/gxm/include/gxm/types.h).
+This bounds metadata used by the importer; it is not a GPU instruction verifier
+or authentication of arbitrary shader files. The cache is the application's own
+export, with an accidental-corruption checksum.
+
+`program_cache_vita.cpp` loads from `ux0:data/jsrf/shaders/`, checks the record
+and SDK program, then imports. Missing/rejected/import-failed entries compile
+the exact source instead. Exports query the complete size, validate the result,
+write a closed temporary file and rename it. Failures leave the compiled program
+active. The driver identity includes the linked archive's SHA-256; CMake enables
+the parser only for the archive above. A different archive compiles from source
+until its serialization has been checked. The source identity includes both
+shader texts and attribute bindings. Cache hits, rejections and writes log their
+paths. Device export/reload rendering remains Task 9 verification.
 
 ## 3. Open problems
 
 1. **Nothing has run on a Vita.** The VPK builds, but it has not been run on a device or in Vita3K.
 2. **The translator's limits.** vitaGL translates GLSL to Cg with macros: `vec4` to `float4`, `mix` to `lerp`, `texture2D` to `tex2D`/`tex2Dbias`, `mod` to `fmod`, `fract` to `frac`, and `s`/`t` to `x`/`y`. SceShaccCg then compiles the result at run time. The sources avoid the identifiers the translator rewrites and Cg's keywords, and they declare no mutable globals. `glslangValidator` checks the GLSL in `scripts/vita_build.sh`, but nothing checks the Cg. The combiner program's 8-stage loop, about 60 vec4 uniforms and chains of `if` on register numbers may exceed SceShaccCg's limits, compile slowly or run slowly. One specialised program per game shader (M16) is the way out.
-3. **Program caching.** The programs compile at every start. Spec M15 wants them compiled once and cached, for example with vitaGL's `vglGetShaderBinary` / `GL_OES_get_program_binary` under `ux0:data/jsrf/`. This remains M15 work.
+3. **Program cache round trip.** The loader/exporter is implemented and SDK-linked (§2). Cold and warm starts must still render identically on the device, with three stored entries followed by three hits.
 4. **Native resolution.** The frame is shown at 640x480, scaled 4:3. Rendering at 960x544 needs xd3d8 and rhi to scale viewports and targets, and remains M15 work.
 5. **Pacing.** The Vita context waits for vblank on swap (`vglWaitVblankStart(GL_TRUE)`, `context_vita.cpp`), while the host paces frames by its own 59.94 Hz vblank source (spec M3a §4.6). On the desktop that combination gave 40 fps at the title, which is why the desktop swaps with interval 0. It is still open how the Vita should pace: drop the host's source and pace by the display, or swap without waiting.
 6. **The uniform count.** The combiner program declares 62 vec4 uniforms (`combiner_fragment_vectors()`, counted from its sources). A desktop driver that reports fewer fails at startup with a message saying so. vitaGL's reported 16 is meaningless (§2), and the SGX's real budget for a fragment program's default uniform buffer is unknown until vitaShaRK compiles the program on a device.
-7. **The RAM threshold.** `vglInitExtended` leaves 16 MB of user RAM outside vitaGL's pools (`context_vita.cpp`). That figure is a placeholder sized for the smoke app. The game's launcher must size it with the 161 MiB guest block (M14-D1), the newlib heap and the textures in CDRAM.
+7. **The RAM threshold on a device.** The native launcher leaves 8 MiB still-free user RAM outside vitaGL's pools after the 161 MiB guest block and pre-main 64 MiB newlib heap; the smoke app keeps 16 MiB. PC measurements and initial stack margins are recorded in `2026-10-09-m15-memory.md`. Actual allocation and texture pressure remain device checks.
 8. **SGX performance (M16 work, no change now).**
    - **`discard` in both fragment programs.** Both always contain the alpha test's `discard`, even when the test is off. On PowerVR that disables hidden-surface removal for every draw. A program variant without the alpha test, chosen when the test is CMP_ALWAYS, would restore it.
    - **The per-frame vertex buffer.** Each frame re-specifies a vertex buffer the size of the whole arena (`glBufferData(arena size, NULL)`, then `glBufferSubData` of the runs), which on vitaGL is a fresh allocation every frame. A ring of smaller buffers sized to the frame's runs would avoid it.

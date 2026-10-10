@@ -22,4 +22,7 @@ struct VitaProgramBinary { BinaryShader vertex, fragment; };
 // length-prefixed shaders. Each shader starts with a matrix count and those parameter indices (Vita notes §2).
 // GPU program contents are checked through the device SDK after this framing check.
 bool split_vita_program_binary(const std::vector<uint8_t>& binary, VitaProgramBinary& out);
+// Bounds the GXP header, parameter records/names and matrix indices. This does not validate GPU instructions;
+// the device additionally calls sceGxmProgramCheck. GXP layout source: Vita notes section 2.
+bool valid_vita_program_metadata(const std::vector<uint8_t>& binary, const BinaryShader& shader);
 }  // namespace rhi::gles2

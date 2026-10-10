@@ -65,3 +65,37 @@ TEST_CASE("program cache: vitaGL framing rejects unbounded lengths and matrix co
     invalid[136] = 0xFF;   // matrix count spills past its stage
     CHECK_FALSE(split_vita_program_binary(invalid, stages));
 }
+
+TEST_CASE("program cache: GPU metadata bounds parameter names and matrix indices before import") {
+    // Synthetic GXP: fixed header, one 16-byte parameter and its NUL-terminated name.
+    std::vector<uint8_t> bytes(180, 0);
+    bytes[0] = 0;   // matrix index, preceding the GXP
+    bytes[4] = 'G'; bytes[5] = 'X'; bytes[6] = 'P';
+    bytes[12] = 176;  // declared program size, relative offset 8
+    bytes[40] = 1;    // parameter count, relative offset 36
+    bytes[44] = 116;  // relative parameter table: 40 + 116 = 156
+    bytes[160] = 16;  // name is 16 bytes after its parameter
+    bytes[176] = 'a';
+    const BinaryShader shader{0, 1, 4, 176};
+    REQUIRE(valid_vita_program_metadata(bytes, shader));
+    auto invalid = bytes;
+    invalid[0] = 1;
+    CHECK_FALSE(valid_vita_program_metadata(invalid, shader));
+    invalid = bytes; invalid[12] = 177;
+    CHECK_FALSE(valid_vita_program_metadata(invalid, shader));
+    invalid = bytes; invalid[40] = 2;
+    CHECK_FALSE(valid_vita_program_metadata(invalid, shader));
+    invalid = bytes; invalid[160] = 20;
+    CHECK_FALSE(valid_vita_program_metadata(invalid, shader));
+    invalid = bytes;
+    for (size_t i = 176; i < invalid.size(); ++i) invalid[i] = 'a';
+    CHECK_FALSE(valid_vita_program_metadata(invalid, shader));
+    invalid = bytes; invalid[4] = 'x';
+    CHECK_FALSE(valid_vita_program_metadata(invalid, shader));
+    CHECK_FALSE(valid_vita_program_metadata(bytes, {0, 1, 4, 155}));
+    CHECK_FALSE(valid_vita_program_metadata(bytes, {180, 1, 4, 176}));
+    // Signed name offsets can point backwards to a shared name string.
+    bytes[159] = 0;
+    for (size_t i = 160; i < 164; ++i) bytes[i] = 0xFF;
+    CHECK(valid_vita_program_metadata(bytes, shader));
+}
