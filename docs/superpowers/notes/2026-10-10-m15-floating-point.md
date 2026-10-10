@@ -124,3 +124,23 @@ each pass 1,235 cases and 298,565 assertions plus the no-override reference
 comparison. The portable GCC/Clang/FMA and ARMv7 check passes; AArch64 is
 skipped because its compiler is absent. Full default device parity is being
 rerun before claiming this divergence resolved.
+
+The post-normalizer device run still has the same 36 differences at frame
+2,161. The earlier vector observer therefore identified a real normalization
+defect without establishing the writer of these particular heap bytes.
+A hardware GDB watchpoint at guest `0x05D32540` now captures its first
+negative-indefinite write inside `math::make_segment`, called through the
+native override. The generated-store hook did not observe this host write.
+
+Ghidra `0x0014B910` confirms `end - start`, scalar squared length, RSQRTSS
+at `0x0014B981`, and MULSS at `0x0014B985..98D`. `make_ray` at `0x0014C1C0`
+repeats that sequence without storing the end. Both now use SSE subtraction
+and the shared corrected normalizer. A coincident-endpoint regression checks
+direction bits, unchanged start/end bytes and both untouched record words.
+The production geometry source on Vita fails all 16 signed-zero/main/SDL/
+default/prepared combinations before the fix and passes them afterward.
+Both Windows math/geometry suites pass 31 cases and 349 assertions. GCC and
+Clang each pass 1,236 cases and 298,597 assertions, plus all 3,597 default
+reference frames. Portable GCC/Clang/FMA and ARMv7 checks pass; AArch64 is
+unavailable. A fresh production GLES2/protected-probe comparison is running;
+these targeted results do not establish full default device parity yet.

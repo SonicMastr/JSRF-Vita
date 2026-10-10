@@ -105,6 +105,28 @@ TEST_CASE("geometry: make_segment and make_ray set the start, the normalized dir
     CHECK(ray.end.x != 4.0f);          // not written
 }
 
+TEST_CASE("geometry: coincident segment and ray ends preserve SSE indefinite direction and unused bytes") {
+    for (float zero : {0.0f, -0.0f}) {
+        const Vector3 point = {zero, zero, zero};
+        for (bool ray : {false, true}) {
+            m::Segment segment;
+            std::memset(&segment, 0xAB, sizeof segment);
+            if (ray) m::make_ray(&segment, &point, &point);
+            else m::make_segment(&segment, &point, &point);
+            uint32_t direction[3];
+            std::memcpy(direction, &segment.direction, sizeof direction);
+            for (uint32_t bits : direction) CHECK(bits == 0xFFC00000u);
+            CHECK(std::memcmp(&segment.start, &point, sizeof point) == 0);
+            CHECK(segment.unused0 == 0xABABABABu);
+            CHECK(segment.unused1 == 0xABABABABu);
+            uint32_t end[3];
+            std::memcpy(end, &segment.end, sizeof end);
+            if (ray) { for (uint32_t bits : end) CHECK(bits == 0xABABABABu); }
+            else CHECK(std::memcmp(&segment.end, &point, sizeof point) == 0);
+        }
+    }
+}
+
 TEST_CASE("geometry: point_in_triangle tests in the two axes where the normal is smallest, by its sign") {
     MathFixture f;
     set_constants(f);
