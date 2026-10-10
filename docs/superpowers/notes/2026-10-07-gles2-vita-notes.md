@@ -76,3 +76,13 @@ The host's crash output uses `write(2, ...)` and `write(fileno(log), ...)` so
 newlib performs that translation. These calls bypass stdio buffering, but can
 still take newlib's descriptor-table locks. Passing `fileno(log)` directly to
 `sceIoWrite` would address the wrong handle.
+
+## 5. M15 packaging paths (2026-10-09)
+
+The installed VitaSDK `share/vita.cmake`, `vita_create_vpk`, appends its `FILE`
+resources to a flags string without quotes before `separate_arguments` parses
+it. A source under `JSRF Decompilation` becomes two arguments to `vita-pack-vpk`.
+`cmake/vita_package.cmake` quotes each resource pair and preserves the macro's
+`resources` dependency list in the wrapper's scope. A small VPK with a build
+folder containing spaces was packed and its archive contents checked. No SDK
+files were changed.

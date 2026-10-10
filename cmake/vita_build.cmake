@@ -8,6 +8,7 @@
 #   xapi, xd3d8, xdsound, host_common   the libraries over guest memory and shared host services (M15-D1, D3)
 #   apps/vita_smoke            jsrf_smoke.vpk, title ID JSRF00001
 include("${VITASDK}/share/vita.cmake" REQUIRED)
+include("${CMAKE_CURRENT_LIST_DIR}/vita_package.cmake")
 
 # VitaSDK's static SDL3 (lib/cmake/SDL3), which brings the Sce stubs it needs.
 find_package(SDL3 REQUIRED CONFIG COMPONENTS SDL3-static)

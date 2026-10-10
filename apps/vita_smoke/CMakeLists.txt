@@ -29,7 +29,7 @@ add_custom_command(
   VERBATIM)
 
 # Title ID JSRF00001: four letters and five digits, the format vita-mksfoex expects (vita.cmake, vita_create_vpk).
-vita_create_vpk(jsrf_smoke.vpk JSRF00001 jsrf_smoke.self
+jsrf_vita_create_vpk(jsrf_smoke.vpk JSRF00001 jsrf_smoke.self
   VERSION 01.00
   NAME "JSRF smoke"
   FILE ${smoke_art}/icon0.png sce_sys/icon0.png
