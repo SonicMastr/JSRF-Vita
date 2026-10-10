@@ -5,6 +5,7 @@
 #include <vitaGL.h>
 #include <rhi/rhi.h>
 #include <climits>
+#include <utility>
 
 #include "gles2/gl_context.h"
 #include "gles2/program_cache_vita.h"
@@ -19,6 +20,7 @@ constexpr int kHeight = 544;
 // vitaGL has no call that ends it (vitaGL.h): the display stays vitaGL's until the application exits.
 class VitaGlContext : public GlContext {
 public:
+    explicit VitaGlContext(ProgramCacheLog log) : log_(std::move(log)) {}
     void* proc_address(const char* name) override { return vglGetProcAddress(name); }
     void swap() override { vglSwapBuffers(GL_FALSE); }   // GL_FALSE: no common dialog is drawn over the frame
     void drawable_size(int& width, int& height) override {
@@ -27,10 +29,12 @@ public:
     }
     const char* name() const override { return "vitagl"; }
     DriverTraits traits() const override { return kVitaGlDriver; }
-    uint32_t load_cached_program(const std::string& identity) override { return load_vita_program(identity); }
+    uint32_t load_cached_program(const std::string& identity) override { return load_vita_program(identity, log_); }
     void save_cached_program(uint32_t program, const std::string& identity) override {
-        save_vita_program(program, identity);
+        save_vita_program(program, identity, log_);
     }
+private:
+    ProgramCacheLog log_;
 };
 
 }  // namespace
@@ -50,7 +54,7 @@ std::unique_ptr<GlContext> create_context(xplat_window*, const GpuOptions& optio
     // ran against the host's own 59.94 Hz pacing and gave 40 fps at the title; how the Vita paces is still to be
     // decided (docs/superpowers/notes/2026-10-07-gles2-vita-notes.md, open problems).
     vglWaitVblankStart(GL_TRUE);
-    return std::make_unique<VitaGlContext>();
+    return std::make_unique<VitaGlContext>(options.log);
 }
 
 }  // namespace rhi::gles2

@@ -11,6 +11,10 @@ namespace rhi::gles2 {
 namespace {
 constexpr char kDirectory[] = "ux0:data/jsrf/shaders";
 const std::string kDriver = "vitaGL program format v1 " JSRF_VITAGL_SHA256;
+void cache_log(const ProgramCacheLog& log, const std::string& text) {
+    if (log) log("shader cache: " + text);
+    else std::fprintf(stderr, "shader cache: %s\n", text.c_str());
+}
 std::string cache_path(const std::string& identity) {
     return std::string(kDirectory) + "/" + program_cache_key(kDriver, identity) + ".bin";
 }
@@ -44,17 +48,20 @@ bool valid_binary(const std::vector<uint8_t>& binary) {
 }
 }  // namespace
 
-uint32_t load_vita_program(const std::string& identity) {
+uint32_t load_vita_program(const std::string& identity, const ProgramCacheLog& log) {
     // Serialization has build-time variants upstream. Enable this parser only for the archive actually inspected.
-    if (!JSRF_VITAGL_CACHE_VERIFIED) return 0;
+    if (!JSRF_VITAGL_CACHE_VERIFIED) {
+        cache_log(log, "unverified driver serialization; compiling source");
+        return 0;
+    }
     const std::string path = cache_path(identity);
     std::vector<uint8_t> record, binary;
     if (!read_cache(path, record)) {
-        std::fprintf(stderr, "shader cache: miss %s; compiling source\n", path.c_str());
+        cache_log(log, "miss " + path + "; compiling source");
         return 0;
     }
     if (!decode_program_cache(record, kDriver, identity, binary) || !valid_binary(binary)) {
-        std::fprintf(stderr, "shader cache: rejected %s; compiling source\n", path.c_str());
+        cache_log(log, "rejected " + path + "; compiling source");
         return 0;
     }
     const GLuint program = glCreateProgram();
@@ -65,14 +72,14 @@ uint32_t load_vita_program(const std::string& identity) {
     const GLenum error = glGetError();
     if (!linked || error != GL_NO_ERROR) {
         glDeleteProgram(program);
-        std::fprintf(stderr, "shader cache: import failed %s (GL 0x%x); compiling source\n", path.c_str(), error);
+        cache_log(log, "import failed " + path + " (GL error " + std::to_string(error) + "); compiling source");
         return 0;
     }
-    std::fprintf(stderr, "shader cache: hit %s\n", path.c_str());
+    cache_log(log, "hit " + path);
     return program;
 }
 
-void save_vita_program(uint32_t program, const std::string& identity) {
+void save_vita_program(uint32_t program, const std::string& identity, const ProgramCacheLog& log) {
     if (!JSRF_VITAGL_CACHE_VERIFIED) return;
     GLint length = 0;
     glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &length);
@@ -82,7 +89,7 @@ void save_vita_program(uint32_t program, const std::string& identity) {
     GLenum format = 0;  // Installed exporter leaves this untouched and importer ignores it (notes section 2).
     glGetProgramBinary(program, length, &written, &format, binary.data());
     if (glGetError() != GL_NO_ERROR || written != length || !valid_binary(binary)) {
-        std::fprintf(stderr, "shader cache: export rejected; compiled program remains active\n");
+        cache_log(log, "export rejected; compiled program remains active");
         return;
     }
     const auto record = encode_program_cache(kDriver, identity, binary);
@@ -92,7 +99,7 @@ void save_vita_program(uint32_t program, const std::string& identity) {
     const std::string path = cache_path(identity), temporary = path + ".tmp";
     FILE* file = std::fopen(temporary.c_str(), "wb");
     if (!file) {
-        std::fprintf(stderr, "shader cache: cannot write %s\n", temporary.c_str());
+        cache_log(log, "cannot write " + temporary);
         return;
     }
     bool ok = std::fwrite(record.data(), 1, record.size(), file) == record.size();
@@ -102,6 +109,6 @@ void save_vita_program(uint32_t program, const std::string& identity) {
         ok = std::remove(path.c_str()) == 0 && std::rename(temporary.c_str(), path.c_str()) == 0;
     }
     if (!ok) std::remove(temporary.c_str());
-    std::fprintf(stderr, "shader cache: %s %s\n", ok ? "stored" : "write failed", path.c_str());
+    cache_log(log, std::string(ok ? "stored " : "write failed ") + path);
 }
 }  // namespace rhi::gles2

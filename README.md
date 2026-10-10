@@ -97,7 +97,7 @@ The unit tests (`~/.cache/jsrf-linux/tests/jsrf_tests`) pass with both compilers
 
 ### The PS Vita build (WSL)
 
-The PS Vita build (spec M13 §3, M15) uses `xplat` on SDL3's Vita port and the GLES2 renderer on vitaGL. It builds the smoke app and, when `JSRF_RECOMP_DIR` names a translation of your XBE, the native game host. Device validation, memory and stack measurements, and shader caching remain M15 work. Build from WSL (or Linux):
+The PS Vita build (spec M13 §3, M15) uses `xplat` on SDL3's Vita port and the GLES2 renderer on vitaGL. It builds the smoke app and, when `JSRF_RECOMP_DIR` names a translation of your XBE, the native game host. PC measurements and shader-cache code are implemented; device validation and pacing remain M15 work. Build from WSL (or Linux):
 
 ```bash
 bash scripts/vita_build.sh            # Smoke app; Release, or pass Debug
