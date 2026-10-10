@@ -82,8 +82,15 @@ instruction forms for operand order, single evaluation and pop sequencing.
 An actual device probe in both main and a fresh SDL thread observes raw VFP
 zero-times-infinity as `0x7FF8000000000000`, and the runtime helper produces
 `0xFFF8000000000000`, with both default and prepared FPSCR. The translated
-Vita build is warning-free. A fresh full comparison with a frame-2,554 dump
-is running; that probe alone does not establish full-route parity.
+Vita build is warning-free. The fresh `native-x87-fixed` device run exits 0
+after 3,597 frames over 60 virtual seconds. Every frame/tick and all three
+region hashes match the PC no-overrides reference. All four frame-2,554 dump
+files, including the map, are byte-identical to the PC. This establishes
+parity for this deterministic null-renderer route, not arbitrary gameplay
+or renderer correctness. It takes about 1,216 wall seconds with hashing.
 Both Windows presets pass the updated targeted suites (47 cases, 20,179
 assertions each); the portable GCC/Clang/FMA and ARMv7 checks pass, with the
 unavailable AArch64 compiler skipped.
+The updated Windows x86 real-game integrations also pass: recompiled
+514.75 seconds, native 186.58 seconds. These are targeted integrations;
+the final whole-milestone suites remain separate checks.

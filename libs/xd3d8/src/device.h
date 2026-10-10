@@ -55,8 +55,8 @@ struct Device {
     bool recording_open = false;          // recording has had BeginFrame + BeginPass and no Present yet
     rhi::Target pass_target;              // the target of recording's open pass (frame_builder.cpp)
     RenderTargets render_targets;         // off-screen targets by surface memory (spec M8-D3)
-    size_t last_frame_arena_bytes = 0;    // the last finished frame's arena and draw count, to reserve the next
-    size_t last_frame_draws = 0;          // frame's room (frame_builder.cpp)
+    size_t last_frame_draw_bytes = 0;    // recurring vertices/indices only; texture-upload bursts are not reserved again
+    size_t last_frame_draws = 0;         // previous frame's draw count, for the next reservation (frame_builder.cpp)
     uint64_t frames_presented = 0;
     StateBlock state;                     // what the setters recorded for M3b (state.cpp)
     DrawCounters draws;                   // draws the game issued, by kind (M3a, draws.cpp)

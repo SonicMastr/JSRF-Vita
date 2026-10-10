@@ -6,6 +6,41 @@
 
 using namespace xd3d8;
 
+TEST_CASE("frame reservation does not repeat a one-time texture upload") {
+    D3dFixture fixture;
+    create_jsrf_device();
+    auto& recording = detail::frame();
+    const std::vector<uint8_t> pixels(256 * 256 * 4, 0x73);
+    recording.create_texture(7, {rhi::TextureFormat::RGBA8, 256, 256, 1});
+    recording.update_texture(7, 0, recording.append(pixels.data(), pixels.size()));
+    size_t expected_draw_bytes = 0;
+    SUBCASE("texture-only frame") {}
+    SUBCASE("draws after texture bytes keep their data and alignment") {
+        const uint8_t vertices[] = {1, 2, 3, 4, 5, 6, 7};
+        const uint8_t indices[] = {8, 9, 10, 11, 12, 13};
+        rhi::DrawCall draw{};
+        draw.vertices = recording.append(vertices, sizeof vertices);
+        draw.indices = recording.append(indices, sizeof indices);
+        recording.draw(draw);
+        expected_draw_bytes = 16; // Each draw range has room for its 4-byte arena alignment.
+    }
+    auto finished = detail::finish_frame();
+    REQUIRE(finished.texture_updates().size() == 1);
+    const auto upload = finished.texture_updates()[0].data;
+    CHECK(upload.size == pixels.size());
+    CHECK(finished.arena()[upload.offset] == 0x73);
+    CHECK(finished.arena()[upload.offset + upload.size - 1] == 0x73);
+    if (!finished.draws().empty()) {
+        const auto& draw = finished.draws()[0];
+        CHECK(finished.arena()[draw.vertices.offset + 6] == 7);
+        CHECK(finished.arena()[draw.indices.offset + 5] == 13);
+    }
+    const auto& next = detail::frame();
+    CHECK(next.arena().empty());
+    CHECK(next.arena().capacity() == expected_draw_bytes);
+    CHECK(next.texture_updates().empty());
+}
+
 TEST_CASE("frame() begins frame n+1 lazily: BeginFrame and one back-buffer pass that clears nothing") {
     D3dFixture f;
     create_jsrf_device();

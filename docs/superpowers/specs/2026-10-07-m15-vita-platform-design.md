@@ -106,6 +106,10 @@ extend the contract to arbitrary x87 NaN payload-selection differences.
   request, across STLs. The title's libstdc++ doubling failed while old and
   replacement buffers coexisted, with only 25,053,592 live heap bytes before
   the request. Its bytes, alignment and recorded ranges remain unchanged.
+  Subsequent frame reservations estimate aligned vertex/index bytes only,
+  capped at the preceding arena size for shared ranges. One-time texture
+  uploads grow their own frame but do not inflate several queued frames'
+  initial reservations (device memory note, title allocation trace).
 - Platform sleeps round positive delays up to microseconds and correct against
   their deadline; zero-delay calls are invalid on the device. All Vita entry
   returns, including native startup failures, flush diagnostics and use

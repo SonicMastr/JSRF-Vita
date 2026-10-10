@@ -194,3 +194,20 @@ retained, then the owned stopped process was killed. A link-only diagnostic
 package records compressed-upload dimensions and mip levels; its build flags
 and normal SDK package were restored afterward. Full title/garage rendering,
 audible output and retail-sized memory fit remain pending.
+
+The subsequent `native-x87-fixed` null-renderer run completes all 3,597
+frames and exits 0. Its device hash file matches every frame/tick and region
+hash in the PC no-overrides reference; the frame-2,554 dump and map are
+byte-identical. The SSE and x87 arithmetic corrections are documented in
+`2026-10-10-m15-floating-point.md`. The GLES upload diagnostic now runs
+without dumps or hashes, avoiding the earlier implicit lockstep hash cost.
+
+With probes still enabled the upload diagnostic hits the unchanged token
+watchdog, so the next run omits probes as well. That run reaches the title
+and exits through the allocation handler during the next CPU frame's
+reservation; it does not reproduce the earlier compressed-reallocation
+crash. The memory note records this separate limit and its regression.
+A standalone device probe returns from its BC1/BC2 POT and NPOT mip uploads,
+but small levels report SceGxmDbg transfer-width errors despite `glGetError`
+returning zero. Successful GL returns therefore do not establish correct
+small-mip uploads, nor exclude an in-flight texture-allocation problem.
