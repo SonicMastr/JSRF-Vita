@@ -271,7 +271,8 @@ TEST_CASE("record_program_vertices skips what it cannot run, with the reason") {
     CHECK(reason == detail::SkipReason::Decl);
     CHECK(count_log_lines_starting_with("D3DDevice_SetStreamSource: stream stride shorter than") == 1);
 
-    // dph decodes but the interpreter refuses it (facts amendment 5).
+    CHECK(frame.arena().empty()); // Every rejected draw above recorded nothing.
+    // M16 vertex-ops note: DPH is now implemented in the reference and batch.
     xshader_test::Fields dph;
     dph.mac = xshader_test::kMacDph;
     dph.a_mux = xshader_test::kMuxInput;
@@ -280,13 +281,13 @@ TEST_CASE("record_program_vertices skips what it cannot run, with the reason") {
     dph.out_address = xshader_test::output_address(0);
     dph.final = 1;
     const std::vector<uint32_t> dph_program = xshader_test::program({xshader_test::encode(dph)});
-    const DWORD refused = create_shader(kVs144Declaration, dph_program.data());
-    CHECK(detail::vertex_shader(refused)->decoded);
-    CHECK_FALSE(detail::record_program_vertices(detail::device(), *detail::vertex_shader(refused), bytes(kVertices), 32,
+    const DWORD supported = create_shader(kVs144Declaration, dph_program.data());
+    CHECK(detail::vertex_shader(supported)->decoded);
+    CHECK(detail::record_program_vertices(detail::device(), *detail::vertex_shader(supported), bytes(kVertices), 32,
                                                 3, frame, call, reason));
-    CHECK(reason == detail::SkipReason::Vsh);
-    CHECK(count_log_lines_starting_with("xshader::run: the vertex program uses dph") == 1);
-    CHECK(frame.arena().empty());   // nothing was recorded by a skipped draw
+    CHECK(count_log_lines_starting_with("xshader::run: the vertex program uses dph") == 0);
+    REQUIRE(call.vertices.size > 0);
+    CHECK(call.vertices.size == 3 * call.layout.stride);
 }
 
 TEST_CASE("DrawVertices with a vertex shader records one pre-transformed draw and no skip") {
