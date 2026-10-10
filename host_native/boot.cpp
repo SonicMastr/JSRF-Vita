@@ -497,8 +497,15 @@ int boot(const Options& o) {
     const bool gles2 = o.renderer == Renderer::Gles2;
     uint32_t window_flags = o.hidden_window ? uint32_t(XPLAT_WINDOW_HIDDEN) : 0u;
     if (gles2) window_flags |= XPLAT_WINDOW_OPENGL_ES;
-    xplat_window* window = null_renderer ? nullptr : xplat_window_create_ex("JSRF", 640, 480, window_flags);
-    if (!window && !null_renderer) return fail(std::string("window: ") + xplat_last_error());
+#if defined(__vita__)
+    // Vita's window is only an event-pump record (xplat/src/vita/window.cpp), without a display or GPU context.
+    // Start it even with the null renderer: pad/touch initialization and the real quit chord must run with scripts.
+    const bool needs_event_pump = true;
+#else
+    const bool needs_event_pump = !null_renderer;
+#endif
+    xplat_window* window = needs_event_pump ? xplat_window_create_ex("JSRF", 640, 480, window_flags) : nullptr;
+    if (!window && needs_event_pump) return fail(std::string("window: ") + xplat_last_error());
     rhi::GpuOptions gpu_options;
 #if defined(__vita__)
     gpu_options.vita_free_ram_bytes = vita::kRendererFreeRamBytes;

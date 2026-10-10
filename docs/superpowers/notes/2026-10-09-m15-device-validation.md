@@ -47,9 +47,11 @@ Keep the cache failure lines if any entry does not reload. Files under
 `ux0:data/jsrf/shaders/` are owned shader cache entries and can be removed to
 force a cold compile.
 
-For the interactive audio/control and speed check, remove the deterministic,
-script, mute, run-for, replacements and hash options. Defaults use GLES2,
-regular saves at `ux0:data/jsrf/userdata/` and `jsrf.log`. Check the logos,
+For the interactive audio/control and speed check, replace the entire config
+with just `--renderer gles2`. This removes the verification userdata and log
+overrides as well as the deterministic, script, mute, run-for, replacements
+and hash options. Defaults use regular saves at `ux0:data/jsrf/userdata/` and
+`jsrf.log`. Check the logos,
 title and garage, sound, both sticks, triggers and touch mappings. Retain frame
 timing lines at the title and garage; the unpaced verification run measures
 correctness and does not establish real-time speed. Start+Select for two host

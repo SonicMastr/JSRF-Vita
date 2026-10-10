@@ -90,7 +90,10 @@ int run(Log& log) {
             if (smoke::button_held(pad, b)) held |= 1u << b;
         if (held != last_buttons) log.line("pad: buttons " + std::to_string(held));
         last_buttons = held;
+#if !defined(__vita__)
+        // Desktop smoke keeps its immediate pad shortcut; Vita's event pump owns the two-second hold (M15-D9).
         if ((pad.buttons & XPLAT_PAD_START) && (pad.buttons & XPLAT_PAD_BACK)) break;
+#endif
         if (!backend->execute(smoke::build_frame(frame, pad), err)) {
             log.line("rhi: " + err);
             result = 1;

@@ -1,6 +1,9 @@
 # M15-D1: wrap VitaSDK's vita_create_vpk so workspaces with spaces pack correctly.
 function(jsrf_vita_create_vpk target titleid eboot)
   cmake_parse_arguments(package "" "VERSION;NAME" "FILE" ${ARGN})
+  # The SDK macro persists its incoming flags on first use. Cache only caller flags before adding local resources,
+  # or the first target's files become defaults for every later package (tests/cmake/vita_package).
+  set(VITA_PACK_VPK_FLAGS "${VITA_PACK_VPK_FLAGS}" CACHE STRING "vita-pack-vpk flags")
   set(resources)
   list(LENGTH package_FILE remaining)
   while(remaining GREATER 0)
