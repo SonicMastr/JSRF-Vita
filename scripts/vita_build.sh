@@ -54,8 +54,20 @@ else
     echo "vita build: glslangValidator not found; the GLES2 programs are not checked (apt install glslang-tools)"
 fi
 
+# Capture and exhaustively check the host CPU's SSE estimates before cross-compiling. A CPU whose estimates do
+# not fit this representation is refused, never silently replaced by exact division or an ARM estimate (M15-D12).
+# An explicitly supplied profile comes from a previous capture on the PC used to produce the hash reference.
+profile="${JSRF_SSE_ESTIMATE_PROFILE:-}"
+if [ -n "${JSRF_RECOMP_DIR:-}" ] && [ -z "$profile" ]; then
+    mkdir -p "$out/sse_estimates"
+    "${CXX_FOR_BUILD:-g++}" -std=c++17 -O2 -msse2 -Wall -Wextra -Werror \
+        -I"$repo/game/include" "$repo/tools/sse_estimates/capture.cpp" -o "$out/sse_estimates/capture"
+    profile="$out/sse_estimates/profile.h"
+    "$out/sse_estimates/capture" "$profile"
+fi
+
 cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$repo/cmake/toolchains/vita.cmake" \
-    -DJSRF_RECOMP_DIR="${JSRF_RECOMP_DIR:-}"
+    -DJSRF_RECOMP_DIR="${JSRF_RECOMP_DIR:-}" -DJSRF_SSE_ESTIMATE_PROFILE="$profile"
 cmake --build "$out"
 cp "$out/apps/vita_smoke/jsrf_smoke.vpk" "$out/jsrf_smoke.vpk"
 echo "vita build: $out/jsrf_smoke.vpk"

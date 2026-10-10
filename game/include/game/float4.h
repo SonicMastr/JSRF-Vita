@@ -13,7 +13,8 @@
 // NaN payloads and signalling NaNs are outside the contract (M9-D6 g): SSE and NEON choose between two NaN operands
 // differently.
 //
-// Estimates (spec M10-D1) are the one operation whose bits differ between backends: the reciprocal and the reciprocal
+// A captured SSE profile (M15-D12) makes non-SSE estimates reproduce the reference PC exactly. Without it,
+// estimates (spec M10-D1) are the one operation whose bits differ between backends: the reciprocal and the reciprocal
 // square root are the target's fastest instruction, held to x86's accuracy, a relative error of at most 1.5 * 2^-12.
 // SSE runs RCPPS/RSQRTPS, so the hybrid host and a native x86 build give the original's exact bits on the same CPU
 // (the tables differ between Intel and AMD). NEON refines its 8-bit FRECPE/FRSQRTE with one Newton step. The scalar
@@ -25,6 +26,10 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+#include "sse_estimates.h"
+#include JSRF_SSE_ESTIMATE_PROFILE
+#endif
 
 // Spec M9-D6 a: float arithmetic must round to float at every step. An x87 build (FLT_EVAL_METHOD 2, GCC's default
 // for 32-bit x86) keeps excess precision and would not reproduce SSE results.
@@ -46,6 +51,20 @@ static_assert(FLT_EVAL_METHOD == 0, "game code needs float arithmetic evaluated 
 #endif
 
 namespace game {
+
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+namespace detail {
+inline float profiled_estimate(float x, bool root) {
+    uint32_t input;
+    std::memcpy(&input, &x, sizeof input);
+    const uint32_t result = root ? sse_rsqrt_bits(input, kSseRsqrtProfile)
+                                 : sse_reciprocal_bits(input, kSseReciprocalProfile);
+    float y;
+    std::memcpy(&y, &result, sizeof y);
+    return y;
+}
+}  // namespace detail
+#endif
 
 // The reference backend: four floats and plain float arithmetic.
 struct Float4Scalar {
@@ -83,13 +102,23 @@ struct Float4Scalar {
     // Lane 0 replaced by x, lanes 1-3 kept: MOVSS from a register (spec M10-D5).
     Float4Scalar with_lane0(float x) const { return Float4Scalar{{x, v[1], v[2], v[3]}}; }
 
-    // The exact values the estimates approximate.
+    // Exact values by default; the captured PC estimates when M15-D12 supplies a profile.
     Float4Scalar reciprocal_estimate() const {
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+        return Float4Scalar{{detail::profiled_estimate(v[0], false), detail::profiled_estimate(v[1], false),
+                             detail::profiled_estimate(v[2], false), detail::profiled_estimate(v[3], false)}};
+#else
         return Float4Scalar{{1.0f / v[0], 1.0f / v[1], 1.0f / v[2], 1.0f / v[3]}};
+#endif
     }
     Float4Scalar rsqrt_estimate() const {
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+        return Float4Scalar{{detail::profiled_estimate(v[0], true), detail::profiled_estimate(v[1], true),
+                             detail::profiled_estimate(v[2], true), detail::profiled_estimate(v[3], true)}};
+#else
         return Float4Scalar{{1.0f / std::sqrt(v[0]), 1.0f / std::sqrt(v[1]), 1.0f / std::sqrt(v[2]),
                              1.0f / std::sqrt(v[3])}};
+#endif
     }
 };
 
@@ -159,12 +188,26 @@ class Float4 {
     // One Newton step after the 8-bit estimate. FRECPS(x, y) = 2 - x*y and FRSQRTS(x, y*y) = (3 - x*y*y) / 2 define
     // 0 * inf as 2 and 1.5, so zero and infinity come out as on x86.
     Float4 reciprocal_estimate() const {
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+        float values[4];
+        vst1q_f32(values, v_);
+        Float4Scalar::load(values).reciprocal_estimate().store(values);
+        return load(values);
+#else
         const float32x4_t y = vrecpeq_f32(v_);
         return Float4(vmulq_f32(y, vrecpsq_f32(v_, y)));
+#endif
     }
     Float4 rsqrt_estimate() const {
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+        float values[4];
+        vst1q_f32(values, v_);
+        Float4Scalar::load(values).rsqrt_estimate().store(values);
+        return load(values);
+#else
         const float32x4_t y = vrsqrteq_f32(v_);
         return Float4(vmulq_f32(y, vrsqrtsq_f32(v_, vmulq_f32(y, y))));
+#endif
     }
 
   private:
