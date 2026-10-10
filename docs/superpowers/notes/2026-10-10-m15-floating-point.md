@@ -1,4 +1,4 @@
-# M15: Vita floating-point control and SSE invalid results
+# M15: Vita floating-point control and invalid results
 
 The first heap-only mismatch is frame 2,161, tick 2,302. Windows and Linux
 match all 3,597 reference frames and their frame-2,161 dumps match each other.
@@ -55,3 +55,35 @@ An additional device build forcing the ARMv7 NEON backend confirms its
 invalid-result lanes produce `0xFFC00000` in main and a fresh SDL thread.
 The same probe confirms NEON continues to flush denormals with FPSCR.FZ
 clear, supporting the scalar VFP choice for the native Vita build.
+
+## The frame-2,554 x87 result
+
+Fresh Windows, GCC and Clang dumps agree at frame 2,554. The Vita differs in
+one dword only: `0x05C92DA4` is PC `0xFFC00000`, Vita `0x7FC00000`.
+A temporary Linux link-only write observer records the store at guest
+`0x000464AE` in `FUN_00046340`, through `x87_store_f32`. Its three source
+components on the guest stack are already negative indefinite. The earlier
+normalizer `FUN_00044C40` squares and sums the vector, calls sqrt, divides
+the float constant at `0x001C4578` (verified `0x3F800000`) by the length at
+`0x00044C6C`, then multiplies each original component at `0x00044C77`,
+`0x00044C7D` and `0x00044C83`. A zero vector therefore creates infinity
+times zero. The observer's full run still matches all PC reference frames;
+its link flags and normal executable were restored afterward.
+
+Translated x87 add/subtract/multiply/divide and square root now correct a
+newly invalid result on numeric operands to double negative indefinite
+`0xFFF8000000000000`. Existing operand NaNs keep their hardware result;
+arbitrary x87 payload-selection differences remain outside this correction.
+The PC arithmetic paths are unchanged. The modeled ARM-result regression
+fails before correction; afterward 38 translated C++ cases/138 assertions
+and 26 translator tests pass. The strongest review also compares 721 decoded
+instruction forms for operand order, single evaluation and pop sequencing.
+
+An actual device probe in both main and a fresh SDL thread observes raw VFP
+zero-times-infinity as `0x7FF8000000000000`, and the runtime helper produces
+`0xFFF8000000000000`, with both default and prepared FPSCR. The translated
+Vita build is warning-free. A fresh full comparison with a frame-2,554 dump
+is running; that probe alone does not establish full-route parity.
+Both Windows presets pass the updated targeted suites (47 cases, 20,179
+assertions each); the portable GCC/Clang/FMA and ARMv7 checks pass, with the
+unavailable AArch64 compiler skipped.

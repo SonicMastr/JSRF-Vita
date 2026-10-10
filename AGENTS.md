@@ -341,6 +341,8 @@ The static recompiler of spec M13 (`docs/superpowers/specs/2026-10-07-m13-vita-p
 - **The translator also finds code Ghidra never disassembled** (`tools/recomp/gaps.py`, spec M14-D12): functions reached only through a pointer in data, an immediate, a found function's call or a tail jump. They are `sub_XXXXXXXX` in the translation and `found` lines in `recomp_manifest.txt`, with the reference that found each. A native run that reaches code with no translation stops with `TRAP native: no translation and no host function at <address>`; find why the rules missed it before adding one.
 - **Only call-only starts are patched.** An entry that code jumps or falls into, or one inside a function, has no return address at ESP when x86 code reaches it, so the host never patches it; it runs from translations only (`kEntryCallOnly`, spec M13-D11).
 
+- **Prepare ARM floating-point state per guest thread.** Vita defaults flush denormals and use default NaNs; native installation and each guest thread's first CPU initialization clear FPSCR DN/FZ/RMode (M15-D13). Translated SSE arithmetic preserves SSE NaN priority, and newly invalid x87 arithmetic on numeric operands returns negative indefinite. Keep the PC arithmetic paths unchanged; the device evidence and limited x87 NaN scope are in `docs/superpowers/notes/2026-10-10-m15-floating-point.md`.
+
 ## Verified binary facts (spec §4)
 
 | Fact | Value |

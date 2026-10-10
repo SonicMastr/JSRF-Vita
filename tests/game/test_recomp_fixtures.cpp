@@ -136,6 +136,22 @@ TEST_CASE("recomp: an x87 result crosses the call in ST0, and the caller stores 
     CHECK(wide.memory.at<float>(kData + 0x40) == 1.0f);
 }
 
+TEST_CASE("recomp: masked x87 invalid arithmetic returns negative indefinite") {
+    // Model VFP's positive default NaN for numeric operands; x87's masked result is negative.
+    const double arm_nan = rc::as_f64(0x7FF8000000000000ull);
+    const double infinity = rc::as_f64(0x7FF0000000000000ull);
+    CHECK(rc::bits_of(rc::x87_arithmetic_result(arm_nan, 0.0, infinity)) == 0xFFF8000000000000ull);
+    CHECK(rc::bits_of(rc::x87_arithmetic_result(-0.0, -0.0, 1.0)) == 0x8000000000000000ull);
+    // This helper corrects newly invalid results; existing operand NaNs keep their hardware result.
+    CHECK(rc::bits_of(rc::x87_arithmetic_result(arm_nan, arm_nan, 1.0)) == 0x7FF8000000000000ull);
+    Call call({kData, kData + 0x40});
+    call.memory.at<float>(kData) = 0.0f;
+    call.memory.at<uint32_t>(kData + 4) = 0x7F800000;
+    call.memory.at<float>(kData + 8) = 0.0f;
+    gen::f_00011500(call.c);
+    CHECK(call.memory.at<uint32_t>(kData + 0x40) == 0xFFC00000);
+}
+
 TEST_CASE("recomp: FCOMP, FNSTSW AX and TEST AH map the x87 comparison onto the integer flags") {
     Call greater({as_bits(2.0f), as_bits(1.0f)});
     gen::f_00011600(greater.c);

@@ -173,3 +173,24 @@ the stick clicks, then 8,192 and 4,096 for White and Black. Every one-second
 contact returned to zero, and Start+Select ended the process with exit code 0.
 The local COM round-trip check validates all six report headers, including
 unused slots, before playback. No touch events were sent during hash runs.
+
+Native GLES2 with default overrides loads all three cached programs and opens
+the 48 kHz stereo system audio device. The frame-600 probe renders the
+Smilebit logo, and a TMServer application screenshot shows the loading screen
+centred in the 960x544 output with black side bars. These images stay in the
+private Temp artifact folder. The frame-1800 probe also completes. This run
+has a requested heap dump, which enables per-frame hashing even without a
+hash-log option; its timings include that work and probe readback/I/O.
+
+At the first title Begin/End draw, the native GLES2 process stops. The last
+backtrace caller is `gpu_alloc_compressed_texture` at linked ELF
+`0x81AE9C14`, immediately after its call to `vgl_realloc`. The measured
+process relocation is `0x3D000`, from module start `0x8103EFB1` versus ELF
+entry `0x81001FB1`. The installed function routes GPU-pool pointers through
+`sceClibMspaceRealloc`. That establishes the allocator path, not the cause
+of its failure. TMServer refuses a manual dump of the application-suspended
+process; its console, log, module metadata and private original ELF were
+retained, then the owned stopped process was killed. A link-only diagnostic
+package records compressed-upload dimensions and mip levels; its build flags
+and normal SDK package were restored afterward. Full title/garage rendering,
+audible output and retail-sized memory fit remain pending.

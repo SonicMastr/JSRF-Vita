@@ -61,7 +61,7 @@ different CPU. The generated header stays in the build directory. A hash
 reference from another CPU needs that CPU's profile. This changes estimates
 in translated instructions and decompiled overrides together.
 
-### M15-D13: floating-point control and invalid SSE results
+### M15-D13: floating-point control and invalid arithmetic results
 
 Frame 2,161 first differs in two flushed denormals and 36 NaN signs in the
 heap, while globals and the game object match. The device probe in
@@ -78,6 +78,14 @@ The PC paths retain their existing hardware arithmetic. This extends M9's
 NaN exclusion for these scalar/SSE paths; ARMv7 NEON remains disabled because
 its flush behavior is independent of FPSCR.FZ. Full-route verification remains
 required; the representative device probe passes before declaring parity.
+
+Frame 2,554 isolates another NaN sign at `0x05C92DA4`. The original vector
+normalization at `0x00044C40` multiplies infinity by zero through x87;
+`0x000464AE` stores the propagated NaN in the object. Translated x87 add,
+subtract, multiply, divide and square root use double-result helpers to give
+newly invalid operations on numeric operands negative indefinite as well.
+Existing operand NaNs retain their hardware result; this correction does not
+extend the contract to arbitrary x87 NaN payload-selection differences.
 
 ### Device implementation rulings (D2, D3, D5, D6, D9)
 

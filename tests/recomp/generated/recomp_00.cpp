@@ -206,11 +206,11 @@ void f_00011400(Cpu& c) {
         }
         // 00011406: fmul dword ptr [eax + 4]
         {
-            x0 = x0 * x87_f32(c, load32(uint32_t(eax + 0x00000004u)));
+            x0 = x87_multiply(x0, x87_f32(c, load32(uint32_t(eax + 0x00000004u))));
         }
         // 00011409: fadd dword ptr [eax + 8]
         {
-            x0 = x0 + x87_f32(c, load32(uint32_t(eax + 0x00000008u)));
+            x0 = x87_add(x0, x87_f32(c, load32(uint32_t(eax + 0x00000008u))));
         }
         // 0001140C: ret
         {
@@ -830,7 +830,7 @@ void f_00012300(Cpu& c) {
     L_00012300:
         // 00012300: fadd st(0)
         {
-            c.st[c.st_top - 1] = c.st[c.st_top - 1] + c.st[c.st_top - 1];
+            c.st[c.st_top - 1] = x87_add(c.st[c.st_top - 1], c.st[c.st_top - 1]);
         }
         // 00012302: ret
         {
@@ -916,11 +916,11 @@ void f_00012500(Cpu& c) {
         }
         // 00012509: fsubr st(1)
         {
-            x1 = x0 - x1;
+            x1 = x87_subtract(x0, x1);
         }
         // 0001250B: fdivp st(1)
         {
-            x0 = x0 / x1;
+            x0 = x87_divide(x0, x1);
             
         }
         // 0001250D: fstp dword ptr [eax + 8]
@@ -1003,7 +1003,7 @@ void f_00012600(Cpu& c) {
         }
         // 00012606: fadd st(0)
         {
-            x0 = x0 + x0;
+            x0 = x87_add(x0, x0);
         }
         // 00012608: fistp qword ptr [eax + 8]
         {
