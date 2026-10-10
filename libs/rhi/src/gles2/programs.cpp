@@ -1,4 +1,5 @@
 #include "gles2/programs.h"
+#include "gles2/gl_context.h"
 
 #include <vector>
 
@@ -137,15 +138,8 @@ bool Programs::create(std::string& err) {
                     combiners_, err))
         return false;
 
-    const gl::GLuint vertex = compile(gl_, gl::VERTEX_SHADER, "present.vert.glsl", {kVersion, kPresentVert}, err);
-    if (!vertex) return false;
-    const gl::GLuint fragment = compile(gl_, gl::FRAGMENT_SHADER, "present.frag.glsl", {kVersion, kPresentFrag}, err);
-    if (!fragment) {
-        gl_.DeleteShader(vertex);
-        return false;
-    }
     const char* const corner[1] = {"in_corner"};
-    present_.id = link(gl_, "the present program", vertex, fragment, corner, 1, err);
+    present_.id = create_program("the present program", {kVersion, kPresentVert}, {kVersion, kPresentFrag}, corner, 1, err);
     if (!present_.id) return false;
     present_.back_buffer = gl_.GetUniformLocation(present_.id, "back_buffer");
     if (present_.back_buffer == -1) {
@@ -155,22 +149,41 @@ bool Programs::create(std::string& err) {
     return true;
 }
 
+gl::GLuint Programs::create_program(const char* name, std::vector<const char*> vertex_parts,
+                                    std::vector<const char*> fragment_parts, const char* const* attributes,
+                                    gl::GLuint attribute_count, std::string& err) {
+    // Source identity includes the exact concatenated text and attribute bindings, separated by explicit lengths.
+    // The device cache additionally keys its verified driver build (M15-D6).
+    std::string identity = "JSRF GLES2 program v1\nbindings\n";
+    for (gl::GLuint i = 0; i < attribute_count; ++i)
+        identity += std::to_string(i) + " " + attributes[i] + "\n";
+    std::string vertex_source, fragment_source;
+    for (const char* part : vertex_parts) vertex_source += part;
+    for (const char* part : fragment_parts) fragment_source += part;
+    identity += "vertex " + std::to_string(vertex_source.size()) + "\n" + vertex_source;
+    identity += "fragment " + std::to_string(fragment_source.size()) + "\n" + fragment_source;
+    if (context_) {
+        if (const gl::GLuint cached = context_->load_cached_program(identity)) return cached;
+    }
+    const std::string vertex_name = std::string(name) + " vertex shader";
+    const std::string fragment_name = std::string(name) + " fragment shader";
+    const gl::GLuint vertex = compile(gl_, gl::VERTEX_SHADER, vertex_name.c_str(), vertex_parts, err);
+    if (!vertex) return 0;
+    const gl::GLuint fragment = compile(gl_, gl::FRAGMENT_SHADER, fragment_name.c_str(), fragment_parts, err);
+    if (!fragment) { gl_.DeleteShader(vertex); return 0; }
+    const gl::GLuint program = link(gl_, name, vertex, fragment, attributes, attribute_count, err);
+    if (program && context_) context_->save_cached_program(program, identity);
+    return program;
+}
+
 // Each fixed program compiles its own copy of the vertex program rather than sharing one shader object: vitaGL
 // translates a shader for the program it is linked into (its default VGL_MODE_POSTPONED, vitaGL.h), so a shared object
 // is not something to rely on there.
 bool Programs::link_fixed(const char* fragment_name, const char* fragment_source, ProgramKind kind, FixedProgram& out,
                           std::string& err) {
     using namespace generated;
-    const gl::GLuint vertex =
-        compile(gl_, gl::VERTEX_SHADER, "the fixed vertex program (fixed.vert.glsl)", {kVersion, kCommon, kFixedVert}, err);
-    if (!vertex) return false;
-    const gl::GLuint fragment =
-        compile(gl_, gl::FRAGMENT_SHADER, fragment_name, {kVersion, kCommon, kAlphaTest, fragment_source}, err);
-    if (!fragment) {
-        gl_.DeleteShader(vertex);
-        return false;
-    }
-    out.id = link(gl_, fragment_name, vertex, fragment, kAttributeNames, kAttributeCount, err);
+    out.id = create_program(fragment_name, {kVersion, kCommon, kFixedVert},
+                            {kVersion, kCommon, kAlphaTest, fragment_source}, kAttributeNames, kAttributeCount, err);
     if (!out.id) return false;
     find_uniforms(gl_, out, kind);
     // A uniform the driver cannot find would be set nowhere, silently (glUniform* ignores -1): fail here, naming it.

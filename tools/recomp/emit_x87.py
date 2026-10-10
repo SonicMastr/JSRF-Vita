@@ -176,34 +176,37 @@ def emit(e, insn):
             e.line(x.pop(a, 1))
         return
     arith = {"fadd": "+", "fsub": "-", "fsubr": "-", "fmul": "*", "fdiv": "/", "fdivr": "/"}
+    arithmetic_helper = {"+": "x87_add", "-": "x87_subtract", "*": "x87_multiply", "/": "x87_divide"}
     base = m[:-1] if m.endswith("p") and m[:-1] in arith else m
     if m.startswith("fi") and "f" + m[2:] in arith:   # fiadd, fisub, fisubr, fimul, fidiv, fidivr
         op = ops[0]
         reverse = m.endswith("r")
         sym = arith["f" + m[2:]]
         v = mem_value(e, insn, op, integer=True)
-        expr = f"{v} {sym} {st(0)}" if reverse else f"{st(0)} {sym} {v}"
+        fn = arithmetic_helper[sym]
+        expr = f"{fn}({v}, {st(0)})" if reverse else f"{fn}({st(0)}, {v})"
         e.line(f"{st(0)} = {expr};")
         return
     if base in arith:
         reverse = base.endswith("r")
         sym = arith[base]
+        fn = arithmetic_helper[sym]
         pop = m.endswith("p")
         if not ops:   # faddp etc. with no operand: ST(1) op= ST0
             target = st(1)
-            expr = f"{st(0)} {sym} {st(1)}" if reverse else f"{st(1)} {sym} {st(0)}"
+            expr = f"{fn}({st(0)}, {st(1)})" if reverse else f"{fn}({st(1)}, {st(0)})"
         elif ops[0].type == OP_MEM:
             v = mem_value(e, insn, ops[0])
             target = st(0)
-            expr = f"{v} {sym} {st(0)}" if reverse else f"{st(0)} {sym} {v}"
+            expr = f"{fn}({v}, {st(0)})" if reverse else f"{fn}({st(0)}, {v})"
         elif len(ops) == 1 and not pop:
             i = reg_index(ops[0])   # ST0 = ST0 op ST(i)
             target = st(0)
-            expr = f"{st(i)} {sym} {st(0)}" if reverse else f"{st(0)} {sym} {st(i)}"
+            expr = f"{fn}({st(i)}, {st(0)})" if reverse else f"{fn}({st(0)}, {st(i)})"
         else:
             i = reg_index(ops[0])   # ST(i) = ST(i) op ST0
             target = st(i)
-            expr = f"{st(0)} {sym} {st(i)}" if reverse else f"{st(i)} {sym} {st(0)}"
+            expr = f"{fn}({st(0)}, {st(i)})" if reverse else f"{fn}({st(i)}, {st(0)})"
         e.line(f"{target} = {expr};")
         if pop:
             e.line(x.pop(a, 1))
@@ -273,7 +276,7 @@ def emit(e, insn):
         t = e.tmp("v")
         e.line(f"const double {t} = {st(0)}; {st(0)} = {st(i)}; {st(i)} = {t};")
         return
-    unary = {"fchs": "-{0}", "fabs": "std::fabs({0})", "fsqrt": "std::sqrt({0})",
+    unary = {"fchs": "-{0}", "fabs": "std::fabs({0})", "fsqrt": "x87_sqrt({0})",
              "frndint": "x87_round({0}, c.x87_control)", "fsin": "x87_fsin({0})", "fcos": "x87_fcos({0})",
              "f2xm1": "x87_f2xm1({0})"}
     if m in unary:

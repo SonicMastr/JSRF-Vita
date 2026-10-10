@@ -1,5 +1,5 @@
 """The SSE (and the few MMX/SSE2) instructions (spec M13-D6): XMM registers are the CPU context's four 32-bit lanes,
-operated on lane by lane as floats in plain C++, which gives SSE's results on every target. The estimates and the
+operated on lane by lane as floats through SSE-result helpers (M15-D13). The estimates and the
 float-to-integer conversions go through the seams of spec M10."""
 from capstone import x86
 
@@ -69,11 +69,12 @@ def emit(e, insn):
     if m in PACKED or m in SCALAR:
         n = 4 if m in PACKED else 1
         sym = (PACKED.get(m) or SCALAR.get(m))
+        fn = {"+": "sse_add", "-": "sse_subtract", "*": "sse_multiply", "/": "sse_divide"}[sym]
         d = snapshot(e, lanes(e, insn, dst, n))
         s = snapshot(e, lanes(e, insn, src, n))
         r = xmm(insn, dst)
         for k in range(n):
-            e.line(f"{r}.lane[{k}] = bits_of({f(d[k])} {sym} {f(s[k])});")
+            e.line(f"{r}.lane[{k}] = bits_of(game::{fn}({f(d[k])}, {f(s[k])}));")
         return
     if m in BITWISE:
         d = snapshot(e, lanes(e, insn, dst, 4))
@@ -95,7 +96,7 @@ def emit(e, insn):
         return
     if m in ("sqrtss", "sqrtps", "rcpss", "rcpps", "rsqrtss", "rsqrtps"):
         n = 4 if m.endswith("ps") else 1
-        fn = {"sqrt": "std::sqrt", "rcp": "game::reciprocal_estimate", "rsqrt": "game::rsqrt_estimate"}[m[:-2]]
+        fn = {"sqrt": "game::sse_sqrt", "rcp": "game::reciprocal_estimate", "rsqrt": "game::rsqrt_estimate"}[m[:-2]]
         s = snapshot(e, lanes(e, insn, src, n))
         r = xmm(insn, dst)
         for k in range(n):

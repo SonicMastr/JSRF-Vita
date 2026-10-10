@@ -1,6 +1,7 @@
 #include "boot.h"
 
 #include <game/recomp/runtime.h>
+#include <game/x87.h>
 #include <game_overrides.h>
 #include <game_services.h>
 #include <guest_calls.h>
@@ -37,12 +38,20 @@
 #include "log.h"
 #include "patch/row_choice.h"
 #include "patch/xdk_policy.h"
+#include "platform.h"
 #include "render_loop.h"
 #include "run_setup.h"
+#if defined(__vita__)
+#include "vita/budget.h"
+#endif
 #include "symbols/csv.h"
 #include "symbols/symbol_db.h"
 #include "util/file.h"
 #include "xbe/xbe.h"
+
+#if defined(__vita__)
+#include <psp2/kernel/processmgr.h>
+#endif
 
 #if defined(JSRF_HAVE_RECOMP)
 // The generated translation of the user's XBE (game_recomp, spec M13-D1), built with the native call macros.
@@ -56,12 +65,43 @@ namespace {
 
 constexpr uint32_t kExpectedTitleId = 0x5345000A;   // Jet Set Radio Future (NTSC-U), spec §4
 constexpr uint32_t kExpectedVersion = 1;            // certificate version, spec §4
+std::atomic<xkrnl::Kernel*> g_kernel{nullptr};   // set after construction, lives until process exit
 
 // Ends the process with `code` after logging `line`. Guest threads may still be running, so nothing is torn down.
 [[noreturn]] void end_process(unsigned code, const char* line) {
+    if (code == 0) {
+        const auto counts = game::x87::portable_counts();
+        for (size_t i = 0; i < counts.size(); ++i)
+            log::write(log::Level::Info, "portable x87: %s %llu calls",
+                       game::x87::portable_sequence_name(game::x87::PortableSequence(i)),
+                       static_cast<unsigned long long>(counts[i]));
+        uintptr_t low = 0, high = 0;
+        size_t committed = 0;
+        if (xplat_thread_host_stack_range(&low, &high) && xplat_stack_committed_bytes(low, high, &committed))
+            log::write(log::Level::Info, "host stack: main %llu bytes reserved, %llu committed",
+                       static_cast<unsigned long long>(high - low), static_cast<unsigned long long>(committed));
+        if (const auto peak = platform::heap_high_water())
+            log::write(log::Level::Info, "host heap: high water %llu bytes (runtime allocation payloads)",
+                       static_cast<unsigned long long>(*peak));
+        if (auto* kernel = g_kernel.load()) {
+            for (const auto& stack : kernel->host_stack_usage())
+                log::write(log::Level::Info, "host stack: guest thread %u %llu bytes reserved, %llu committed (%s)",
+                           unsigned(stack.id), static_cast<unsigned long long>(stack.reserved_bytes),
+                           static_cast<unsigned long long>(stack.committed_bytes),
+                           stack.exited ? "exited" : "live");
+            const auto usage = kernel->arena_usage();
+            log::write(log::Level::Info,
+                       "arena budget: peak %llu bytes reserved, %llu bytes committed, highest end 0x%08X (pool included)",
+                       static_cast<unsigned long long>(usage.peak_reserved_bytes),
+                       static_cast<unsigned long long>(usage.peak_committed_bytes), unsigned(usage.peak_end));
+        }
+    }
     log::write(code == 0 ? log::Level::Info : log::Level::Error, "%s", line);
     log::flush();
     std::fflush(nullptr);
+#if defined(__vita__)
+    sceKernelExitProcess(int(code));   // VitaSDK processmgr.h; M15-D9: guest threads must not survive this run.
+#endif
     std::_Exit(int(code));
 }
 
@@ -279,11 +319,19 @@ int boot(const Options& o) {
         std::fprintf(stderr, "jsrf-native: %s\n", err.c_str());
         return 1;
     }
+#if defined(__vita__)
+    vita::install_allocation_failure_handler();
+#endif
     auto fail = [](const std::string& msg) {
         log::write(log::Level::Error, "%s", msg.c_str());
         log::flush();
         return 1;
     };
+    log::write(log::Level::Info, "checking native thread-local storage");
+    game::x87::reset_portable_counts();
+    game::x87::set_portable_counting(true);
+    if (!native::check_thread_local_storage()) return fail("native thread-local storage check failed");
+    log::write(log::Level::Info, "native thread-local storage: two-thread CPU isolation passed");
     if (!o.hybrid_only_options.empty()) {
         std::string names;
         for (const std::string& name : o.hybrid_only_options) names += " " + name;
@@ -298,7 +346,13 @@ int boot(const Options& o) {
 
     // The guest block (spec M14-D1): guest addresses 0 to 0x0A100000, anywhere in this process.
     static native::GuestMemory memory;   // lives until the process ends, like the guest threads that use it
+#if defined(__vita__)
+    vita::log_free_memory("before guest block");
+#endif
     if (!memory.reserve(err)) return fail("guest memory: " + err);
+#if defined(__vita__)
+    vita::log_free_memory("after guest block");
+#endif
     log::write(log::Level::Info, "guest block: %u MB, arena at guest %s", unsigned(native::kGuestBlockEnd >> 20),
                symbols::hex8(native::kArenaBase).c_str());
 
@@ -337,12 +391,19 @@ int boot(const Options& o) {
     kernel_config.arena = memory.arena();
     kernel_config.guest_stack_blocks = true;
     // A guest thread's one host stack holds the translation's C++ frames and all host code (spec M14-D8).
+#if defined(__vita__)
+    kernel_config.host_thread_stack_bytes = vita::kGuestHostStackBytes;
+    log::write(log::Level::Info, "Vita budget: %u bytes heap, %u main stack, %u guest host stack",
+               unsigned(vita::kHeapBytes), unsigned(vita::kMainStackBytes), unsigned(vita::kGuestHostStackBytes));
+#else
     kernel_config.host_thread_stack_bytes = 1u << 20;
+#endif
     if (img.tls) {
         kernel_config.tls.raw = img.bytes_at(img.tls->raw_start, img.tls->raw_end - img.tls->raw_start);
         kernel_config.tls.zero_fill = img.tls->zero_fill;
     }
     static xkrnl::Kernel kernel(std::move(kernel_config), xkrnl::HostHooks{nullptr, &kernel_log, &on_lockstep_failed});
+    g_kernel.store(&kernel);
     kernel.make_current();
 
     // How translated code meets the host (spec M14-D6, D7, D11).
@@ -407,7 +468,13 @@ int boot(const Options& o) {
     }
 
     // Direct3D: the shadow globals and the default-state tables are the mapped XBE's (spec M3a-D5, M3b-D7).
+#if defined(__vita__)
+    // M15 memory note: rotating fresh arenas fragments the fixed newlib heap.
+    // Warm three recordings, then wait for the renderer's cleared storage.
+    static rhi::FrameQueue frames(2, 3);
+#else
     static rhi::FrameQueue frames(2);
+#endif
     frames.keep(o.probe_frames);
     xd3d8::set_services(xd3d8::Services{&frames, xmem::host<uint8_t>(xd3d8::kD3DGlobalsBase),
                                         xmem::host<const uint8_t>(xd3d8::kD3DTablesBase),
@@ -432,10 +499,14 @@ int boot(const Options& o) {
     native::install_game_kernel_services(&on_game_fatal);
     size_t game_rows = 0;
     if (!override_game_functions(o.replacements, game_rows, err)) return fail(err + " (" + cert + ")");
-    log::write(log::Level::Info, "translation: %zu entries; XDK: %zu replaced, %zu trapped, %zu translated; kernel: "
-               "%zu implemented, %zu trapped; game: %zu decompiled functions on", translated, xdk_counts.registered,
-               xdk_counts.trapped, xdk_counts.native, kernel_counts.implemented + kernel_counts.data,
-               kernel_counts.trapped, game_rows);
+    // Installed newlib omits %zu and would leave its argument unconsumed, also
+    // corrupting later fields. Explicit supported widths keep the log portable.
+    log::write(log::Level::Info, "translation: %llu entries; XDK: %llu replaced, %llu trapped, %llu translated; kernel: "
+               "%llu implemented, %llu trapped; game: %llu decompiled functions on",
+               static_cast<unsigned long long>(translated), static_cast<unsigned long long>(xdk_counts.registered),
+               static_cast<unsigned long long>(xdk_counts.trapped), static_cast<unsigned long long>(xdk_counts.native),
+               static_cast<unsigned long long>(kernel_counts.implemented + kernel_counts.data),
+               static_cast<unsigned long long>(kernel_counts.trapped), static_cast<unsigned long long>(game_rows));
     if (o.deterministic) log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
 
     // The window and the renderer, on this (the main) thread, before any guest code runs.
@@ -443,9 +514,22 @@ int boot(const Options& o) {
     const bool gles2 = o.renderer == Renderer::Gles2;
     uint32_t window_flags = o.hidden_window ? uint32_t(XPLAT_WINDOW_HIDDEN) : 0u;
     if (gles2) window_flags |= XPLAT_WINDOW_OPENGL_ES;
-    xplat_window* window = null_renderer ? nullptr : xplat_window_create_ex("JSRF", 640, 480, window_flags);
-    if (!window && !null_renderer) return fail(std::string("window: ") + xplat_last_error());
+#if defined(__vita__)
+    // Vita's window is only an event-pump record (xplat/src/vita/window.cpp), without a display or GPU context.
+    // Start it even with the null renderer: pad/touch initialization and the real quit chord must run with scripts.
+    const bool needs_event_pump = true;
+#else
+    const bool needs_event_pump = !null_renderer;
+#endif
+    xplat_window* window = needs_event_pump ? xplat_window_create_ex("JSRF", 640, 480, window_flags) : nullptr;
+    if (!window && needs_event_pump) return fail(std::string("window: ") + xplat_last_error());
     rhi::GpuOptions gpu_options;
+#if defined(__vita__)
+    gpu_options.vita_free_ram_bytes = vita::kRendererFreeRamBytes;
+    vita::log_free_memory("before renderer");
+    log::write(log::Level::Info, "Vita renderer: leaving %u bytes free user RAM outside vitaGL pools",
+               unsigned(vita::kRendererFreeRamBytes));
+#endif
     gpu_options.probe_frames = o.probe_frames;
     gpu_options.probe_dir = o.probe_dir;
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
@@ -475,7 +559,12 @@ int boot(const Options& o) {
     if (!kernel.start_entry_thread(img.entry_point, img.stack_size, err)) return fail("entry thread: " + err);
     if (o.deterministic) lockstep::start_watchdog(kernel, syms, &end_process);
 
+#if defined(__vita__)
+    // M15 criterion 5: 600 presents take several minutes on the current device path.
+    FrameStats stats([] { return game_ticks(); }, 30);
+#else
     FrameStats stats([] { return game_ticks(); });
+#endif
     RenderLoopHooks hooks;
     hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };
     hooks.poll_exit = [] { return kernel.wait_for_exit_for(0); };
@@ -495,7 +584,12 @@ int boot(const Options& o) {
     const LoopResult result = run_render_loop(*backend, frames, hooks, deadline);
     switch (result.end) {
         case LoopEnd::GuestStopped: end_process(0, (std::string("guest stopped: ") + xkrnl::describe(result.reason)).c_str());
-        case LoopEnd::WindowClosed: end_process(0, "window closed");
+        case LoopEnd::WindowClosed:
+#if defined(__vita__)
+            end_process(0, "user quit");
+#else
+            end_process(0, "window closed");
+#endif
         case LoopEnd::RunForElapsed: end_process(0, "run-for elapsed");
         case LoopEnd::BackendFailed: end_process(1, ("rhi: " + result.error).c_str());
     }

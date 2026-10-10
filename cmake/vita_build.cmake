@@ -4,10 +4,11 @@
 #   xplat                      SDL3's Vita port, plus src/vita/ (libs/xplat/CMakeLists.txt)
 #   rhi                        with the GLES2 backend on vitaGL (no SDL GPU backend)
 #   xkrnl, game, native_runtime   jsrf-native's core (spec M14 Task 13): the kernel, the decompiled game code (and its
-#                              translation, game_recomp, with -DJSRF_RECOMP_DIR) and the native host's runtime; the
-#                              libraries over guest memory and the executable come with M15
+#                              translation, game_recomp, with -DJSRF_RECOMP_DIR) and the native host's runtime
+#   xapi, xd3d8, xdsound, host_common   the libraries over guest memory and shared host services (M15-D1, D3)
 #   apps/vita_smoke            jsrf_smoke.vpk, title ID JSRF00001
 include("${VITASDK}/share/vita.cmake" REQUIRED)
+include("${CMAKE_CURRENT_LIST_DIR}/vita_package.cmake")
 
 # VitaSDK's static SDL3 (lib/cmake/SDL3), which brings the Sce stubs it needs.
 find_package(SDL3 REQUIRED CONFIG COMPONENTS SDL3-static)
@@ -27,6 +28,10 @@ add_subdirectory(libs/rhi)
 add_subdirectory(libs/xshader)
 add_subdirectory(libs/xgraphics)
 add_subdirectory(libs/xkrnl)
+add_subdirectory(libs/xapi)
+add_subdirectory(libs/xd3d8)
+add_subdirectory(libs/xdsound)
 add_subdirectory(game)
-add_subdirectory(host_native)   # native_runtime only: jsrf-native's Vita build comes with M15
+add_subdirectory(host_common)
+add_subdirectory(host_native)   # native_runtime; the Vita executable is the next M15 step
 add_subdirectory(apps/vita_smoke)

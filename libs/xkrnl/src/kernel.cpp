@@ -29,7 +29,8 @@ uint8_t* carve_low_pool(GuestArena& arena) {
     const int rwx = XPLAT_VM_READ | XPLAT_VM_WRITE | XPLAT_VM_EXEC;
     if (!arena.reserve_at(arena.base(), kLowPoolCapacity, ArenaKind::Pool, rwx) ||
         !arena.commit(arena.base(), kLowPoolCapacity, rwx, ArenaKind::Pool)) {
-        std::fprintf(stderr, "xkrnl: cannot place the %zu-byte kernel pool in the guest arena\n", kLowPoolCapacity);
+        std::fprintf(stderr, "xkrnl: cannot place the %llu-byte kernel pool in the guest arena\n",
+                     static_cast<unsigned long long>(kLowPoolCapacity));
         std::abort();
     }
     return reinterpret_cast<uint8_t*>(arena.base());
@@ -191,6 +192,7 @@ int entry_thread_main(void* arg) {
     auto* t = static_cast<ThreadContext*>(arg);
     bind_current_thread(*t);
     record_current_stack(t->owner->stack_ranges, t->unique_id);   // spec M4b-D12
+    t->owner->host_stacks.record_current(t->unique_id);   // M15-D5 host budget, full-width addresses
     if (KernelState& k = *t->owner; k.token) {   // spec M4b-D5: run only while holding the token
         k.dispatcher.lock();
         k.token->wait_for_turn_locked(*t);
@@ -327,6 +329,15 @@ std::vector<MemoryRun> Kernel::committed_virtual_memory() const {
 
 std::vector<StackRange> Kernel::guest_stack_ranges() const {
     return state_->stack_ranges.snapshot();
+}
+
+std::vector<HostStackUsage> Kernel::host_stack_usage() const { return state_->host_stacks.snapshot(); }
+
+ArenaUsage Kernel::arena_usage() const {
+    const auto stats = state_->arena.stats();
+    // The allocator's existing counters exclude the fixed pool (M4b); the budget must include its 32 MiB backing.
+    return {stats.peak_reserved + detail::kLowPoolCapacity, stats.peak_committed + detail::kLowPoolCapacity,
+            xmem::guest(reinterpret_cast<const void*>(state_->arena.base() + stats.peak_end_offset))};
 }
 
 ExitReason Kernel::wait_for_exit() {

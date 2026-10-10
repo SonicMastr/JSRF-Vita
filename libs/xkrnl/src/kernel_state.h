@@ -89,6 +89,7 @@ struct KernelState {
     ThreadManager threads;
     // Every guest thread's host stack range (spec M4b-D12).
     StackRanges stack_ranges;
+    HostStacks host_stacks;
     // Service threads (Kernel::start_services). Declared after `threads` so they are destroyed (stopped) first:
     // the timer/DPC thread uses a thread context.
     TimerQueue timers;

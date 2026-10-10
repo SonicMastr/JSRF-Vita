@@ -35,11 +35,12 @@ struct ArenaRun {
     size_t size = 0;
 };
 
-// Bytes in Virtual and Mm blocks (the pool is not counted): now, the highest so far, and the largest single block.
+// Bytes in Virtual, Mm and Stack blocks (the fixed pool is not counted): now, the peaks, and the largest block.
 struct ArenaStats {
     size_t reserved = 0, committed = 0;
     size_t peak_reserved = 0, peak_committed = 0;
     size_t largest_request = 0;
+    size_t peak_end_offset = 0;   // exclusive high-water end of any block, pool included, relative to the arena base
 };
 
 struct ArenaBlockInfo {

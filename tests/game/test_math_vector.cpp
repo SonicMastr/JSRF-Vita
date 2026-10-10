@@ -62,6 +62,32 @@ TEST_CASE("math: cross is a x b") {
     check_vector(out, 3 * 7 - 6 * 4, 4 * 5 - 7 * 2, 2 * 6 - 5 * 3);   // (-3, 6, -3)
 }
 
+TEST_CASE("math: lerp accepts packed vectors and overlapping output") {
+    const Vector3 a = {1.5f, -2.0f, 4.0f}, b = {0.25f, 3.0f, -1.0f};
+    for (size_t offset = 1; offset != 4; ++offset) {
+        alignas(Vector3) uint8_t from[sizeof(Vector3) + 4] = {};
+        alignas(Vector3) uint8_t to[sizeof(Vector3) + 4] = {};
+        alignas(Vector3) uint8_t output[sizeof(Vector3) + 4] = {};
+        std::memcpy(from + offset, &a, sizeof a);
+        std::memcpy(to + offset, &b, sizeof b);
+        auto* pa = reinterpret_cast<Vector3*>(from + offset);
+        auto* pb = reinterpret_cast<Vector3*>(to + offset);
+        auto* po = reinterpret_cast<Vector3*>(output + offset);
+        m::lerp(po, pa, pb, 0.5f);
+        Vector3 actual;
+        std::memcpy(&actual, output + offset, sizeof actual);
+        check_vector(actual, 0.875f, 0.5f, 1.5f);
+        m::lerp(pa, pa, pb, 0.5f);
+        std::memcpy(&actual, from + offset, sizeof actual);
+        check_vector(actual, 0.875f, 0.5f, 1.5f);
+        m::lerp(pb, pb, pb, 0.5f);
+        std::memcpy(&actual, to + offset, sizeof actual);
+        check_vector(actual, b.x, b.y, b.z);
+        CHECK(output[0] == 0);
+        CHECK(output[offset + sizeof(Vector3)] == 0);
+    }
+}
+
 TEST_CASE("math: lengths and distances sum (x*x + y*y) + z*z and store their result at 0x00264BB4") {
     MathFixture f;
     const Vector3 v = {10000.0f, 1.5f, 1.5f};
@@ -94,6 +120,29 @@ TEST_CASE("math: the normalizes multiply by the rsqrt estimate of the squared le
     m::normalize_to(&out, &v, 2.0f);   // the estimate is scaled by the length first
     const float r2 = r * 2.0f;
     check_vector(out, 3 * r2, 4 * r2, 12 * r2);
+}
+
+TEST_CASE("math: zero-vector normalizers retain SSE negative indefinite bits") {
+    MathFixture f;
+    // 0x0014C43E RSQRTSS(0) gives infinity; MULSS of each zero component
+    // gives negative indefinite. M15's default route reaches this with -0.
+    for (float zero : {0.0f, -0.0f}) {
+        const Vector3 source = {zero, zero, zero};
+        Vector3 result;
+        m::normalize(&result, &source);
+        CHECK(bits_of(result.x) == 0xFFC00000u);
+        CHECK(bits_of(result.y) == 0xFFC00000u);
+        CHECK(bits_of(result.z) == 0xFFC00000u);
+        CHECK(bits_of(m::normalize_and_length(&result, &source)) == 0u);
+        CHECK(bits_of(f.result()) == 0u);
+        CHECK(bits_of(result.x) == 0xFFC00000u);
+        CHECK(bits_of(result.y) == 0xFFC00000u);
+        CHECK(bits_of(result.z) == 0xFFC00000u);
+        m::normalize_to(&result, &source, 1.0f);
+        CHECK(bits_of(result.x) == 0xFFC00000u);
+        CHECK(bits_of(result.y) == 0xFFC00000u);
+        CHECK(bits_of(result.z) == 0xFFC00000u);
+    }
 }
 
 TEST_CASE("math: dot is the x87's, returned unrounded as a double (spec M10-D6)") {

@@ -43,7 +43,9 @@ struct Fake {
 TEST_CASE("the render loop executes queued frames until the guest stops") {
     auto backend = rhi::create_null_backend();
     rhi::FrameQueue queue(2);
-    queue.push(frame(1));
+    auto first = frame(1);
+    first.allocate(1024);
+    queue.push(std::move(first));
     queue.push(frame(2));
     Fake fake;
     fake.exit_after_frames_reason = xkrnl::ExitReason::Shutdown;
@@ -53,6 +55,11 @@ TEST_CASE("the render loop executes queued frames until the guest stops") {
     CHECK(r.reason == xkrnl::ExitReason::Shutdown);
     CHECK(r.frames == 2);
     CHECK(backend->stats().frames == 2);
+    auto reusable = queue.acquire_frame();
+    CHECK(reusable.arena().capacity() >= 1024);
+    CHECK(reusable.arena().empty());
+    CHECK(reusable.commands().empty());
+    CHECK(reusable.frame_number() == 0);
 }
 
 TEST_CASE("the render loop ends when the window is closed") {

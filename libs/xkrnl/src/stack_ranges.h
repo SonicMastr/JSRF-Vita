@@ -28,4 +28,19 @@ private:
 // Called by every guest thread right after it is bound.
 void record_current_stack(StackRanges& ranges, uint32_t id);
 
+// Independent of the 32-bit hash ranges: native host stacks can be above 4 GB (M15-D5).
+class HostStacks {
+public:
+    void record_current(uint32_t id);
+    void record(uint32_t id, uintptr_t low, uintptr_t high);
+    // Sample before the OS releases the stack; retain the result without querying a reused address later.
+    void finish(uint32_t id);
+    std::vector<HostStackUsage> snapshot() const;
+private:
+    struct Entry { uint32_t id; uintptr_t low, high; size_t committed; bool exited; };
+    // Leaf: the only calls under this lock query OS memory mappings; no kernel locks or callbacks.
+    mutable std::mutex lock_;
+    mutable std::vector<Entry> entries_;
+};
+
 }  // namespace xkrnl::detail

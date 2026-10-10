@@ -3,6 +3,8 @@
 #include <fstream>
 #include <iterator>
 
+#include "platform.h"
+
 namespace host {
 namespace {
 
@@ -10,7 +12,7 @@ namespace {
 template <typename Container>
 bool read_all(const std::filesystem::path& path, Container& out, std::string& err) {
     // Binary mode: text mode would turn CRLF into LF and stop at a 0x1A byte, which corrupts an XBE.
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(platform::file_path(path), std::ios::binary);
     if (!f) {
         err = "cannot open " + path.string();
         return false;

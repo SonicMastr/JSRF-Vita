@@ -1,8 +1,8 @@
-// Shows the 640x480 back buffer on the display (gles2/gles2_backend.cpp, present): one triangle that covers the
+// Shows the 640x480 back buffer on the display (gles2/gles2_backend.cpp, present): two triangles that cover the
 // viewport, which the backend sets to the largest 4:3 rectangle centred in the display. The backend puts
 // "#version 100" in front.
 
-attribute vec2 in_corner;       // clip-space (-1,-1), (-1,3), (3,-1): the triangle encloses the [-1,1] square
+attribute vec2 in_corner;       // clip-space corners of the [-1,1] square
 varying vec2 frag_texcoord;
 
 void main() {

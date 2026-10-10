@@ -109,17 +109,18 @@ void make_segment(Segment* out, const Vector3* a, const Vector3* b) {
     const Vector3 start = *a, end = *b;
     out->start = start;
     out->end = end;
-    const Vector3 d = minus(end, start);
-    const float r = rsqrt_estimate(squared_length(d));
-    out->direction = Vector3{d.x * r, d.y * r, d.z * r};
+    // 0x0014B955-0x0014B98D use SUBSS and the same scalar SSE
+    // normalization as math::normalize, including coincident endpoints.
+    const Vector3 d = {sse_subtract(end.x, start.x), sse_subtract(end.y, start.y), sse_subtract(end.z, start.z)};
+    normalize(&out->direction, &d);
 }
 
 void make_ray(Segment* out, const Vector3* a, const Vector3* b) {
     const Vector3 start = *a, end = *b;
     out->start = start;
-    const Vector3 d = minus(end, start);
-    const float r = rsqrt_estimate(squared_length(d));
-    out->direction = Vector3{d.x * r, d.y * r, d.z * r};
+    // 0x0014C1F6-0x0014C22E repeat the segment's SSE sequence.
+    const Vector3 d = {sse_subtract(end.x, start.x), sse_subtract(end.y, start.y), sse_subtract(end.z, start.z)};
+    normalize(&out->direction, &d);
 }
 
 // 0x0014B9B0 (drops x: (y, z)), 0x0014BAB0 (drops y: (z, x)) and 0x0014BBB0 (drops z: (x, y)): whether p is inside

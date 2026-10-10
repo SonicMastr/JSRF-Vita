@@ -1,8 +1,39 @@
 // rhi::FrameList recording and validation (spec M3a §4.2).
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
+#include <stdexcept>
+#include "arena_reserve.h"
 
 namespace {
+
+struct ArenaBudget {
+    size_t live = 0;
+    size_t limit = 12u << 20;
+};
+
+template <typename T>
+struct BoundedArenaAllocator {
+    using value_type = T;
+    ArenaBudget* budget;
+    explicit BoundedArenaAllocator(ArenaBudget* state) : budget(state) {}
+    template <typename U>
+    BoundedArenaAllocator(const BoundedArenaAllocator<U>& other) : budget(other.budget) {}
+    T* allocate(size_t count) {
+        if (count > (budget->limit - budget->live) / sizeof(T)) throw std::bad_alloc();
+        const size_t bytes = count * sizeof(T);
+        auto* result = static_cast<T*>(::operator new(bytes));
+        budget->live += bytes;
+        return result;
+    }
+    void deallocate(T* bytes, size_t count) {
+        budget->live -= count * sizeof(T);
+        ::operator delete(bytes);
+    }
+    template <typename U>
+    bool operator==(const BoundedArenaAllocator<U>& other) const { return budget == other.budget; }
+    template <typename U>
+    bool operator!=(const BoundedArenaAllocator<U>& other) const { return !(*this == other); }
+};
 
 rhi::FrameList one_cleared_frame(uint64_t n, float red) {
     rhi::FrameList f;
@@ -17,6 +48,62 @@ rhi::FrameList one_cleared_frame(uint64_t n, float red) {
 }
 
 }  // namespace
+
+TEST_CASE("frame arena reservation releases cleared storage before a larger allocation") {
+    ArenaBudget budget;
+    std::vector<uint8_t, BoundedArenaAllocator<uint8_t>> arena{BoundedArenaAllocator<uint8_t>{&budget}};
+    arena.resize(8u << 20, 0x73);
+    SUBCASE("cleared recording can grow within one arena's budget") {
+        arena.clear();
+        REQUIRE_NOTHROW(rhi::detail::reserve_frame_arena(arena, 9u << 20));
+        CHECK(arena.empty());
+        CHECK(arena.capacity() >= (9u << 20));
+        CHECK(budget.live <= budget.limit);
+    }
+    SUBCASE("recorded bytes survive a failed larger reservation") {
+        CHECK_THROWS_AS(rhi::detail::reserve_frame_arena(arena, 9u << 20), std::bad_alloc);
+        CHECK(arena.size() == (8u << 20));
+        CHECK(arena.front() == 0x73);
+        CHECK(arena.back() == 0x73);
+    }
+    SUBCASE("oversized hints leave cleared storage available") {
+        arena.clear();
+        const auto* bytes = arena.data();
+        CHECK_THROWS_AS(rhi::detail::reserve_frame_arena(arena, SIZE_MAX), std::length_error);
+        CHECK(arena.data() == bytes);
+        CHECK(arena.capacity() == (8u << 20));
+    }
+    SUBCASE("a fitting hint keeps existing storage") {
+        arena.clear();
+        const auto* bytes = arena.data();
+        rhi::detail::reserve_frame_arena(arena, (8u << 20) - 128);
+        CHECK(arena.data() == bytes);
+        CHECK(arena.capacity() == (8u << 20));
+    }
+}
+
+TEST_CASE("FrameList growth preserves bytes within the Vita title heap budget") {
+    // Representative of the observed title failure: an arena near 21 MiB plus other live host allocations.
+    // During vector growth both the old and replacement buffers must fit (M15 memory note).
+    constexpr size_t arena_bytes = 21u << 20;
+    constexpr size_t other_bytes = 4u << 20;
+    constexpr size_t heap_bytes = 64u << 20;
+    rhi::FrameList frame;
+    frame.reserve(arena_bytes, 0);
+    const auto first = frame.allocate(arena_bytes);
+    frame.arena_bytes(first)[0] = 0x31;
+    frame.arena_bytes(first)[arena_bytes - 1] = 0x72;
+    const size_t old_capacity = frame.arena().capacity();
+    const auto next = frame.allocate(4096);
+    CHECK(old_capacity + frame.arena().capacity() + other_bytes <= heap_bytes);
+    CHECK(next.offset == arena_bytes);
+    CHECK(next.size == 4096);
+    CHECK(frame.arena_bytes(first)[0] == 0x31);
+    CHECK(frame.arena_bytes(first)[arena_bytes - 1] == 0x72);
+    CHECK(frame.arena().size() == arena_bytes + 4096);
+    CHECK_THROWS_AS(frame.allocate(SIZE_MAX), std::length_error);
+    CHECK(frame.arena().size() == arena_bytes + 4096);
+}
 
 TEST_CASE("FrameList records commands, passes and their clears in order") {
     const rhi::FrameList f = one_cleared_frame(7, 0.5f);

@@ -9,6 +9,30 @@
 
 namespace game::recomp {
 
+inline double x87_arithmetic_result(double result, double first, double second) {
+    // Intel SDM vol. 1, 4.8.3.7: a masked invalid operation on numeric operands
+    // returns negative FP indefinite. VFP instead creates positive default NaN.
+    // Do not canonicalize an existing operand NaN (M15 floating-point note).
+    if (std::isnan(result) && !std::isnan(first) && !std::isnan(second))
+        return as_f64(0xFFF8000000000000ull);
+    return result;
+}
+inline double host_x87_result(double result, double first, double second) {
+#if defined(_M_IX86) || defined(_M_X64) || defined(__SSE__)
+    // Preserve the PC's existing arithmetic and hot path.
+    (void)first;
+    (void)second;
+    return result;
+#else
+    return x87_arithmetic_result(result, first, second);
+#endif
+}
+inline double x87_add(double a, double b) { return host_x87_result(a + b, a, b); }
+inline double x87_subtract(double a, double b) { return host_x87_result(a - b, a, b); }
+inline double x87_multiply(double a, double b) { return host_x87_result(a * b, a, b); }
+inline double x87_divide(double a, double b) { return host_x87_result(a / b, a, b); }
+inline double x87_sqrt(double a) { return host_x87_result(std::sqrt(a), a, a); }
+
 // --- Division (DIV, IDIV) ----------------------------------------------------------------------------------------
 // x86 raises #DE on a zero divisor or a quotient that does not fit; the game's code never does, so either stops.
 

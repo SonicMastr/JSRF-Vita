@@ -29,8 +29,8 @@ std::vector<uint8_t> fill_level(D3DTexture* texture, UINT level, uint8_t seed) {
     return data;
 }
 
-const uint8_t* arena_at(const rhi::FrameList& frame, rhi::ArenaRange range) {
-    return frame.arena().data() + range.offset;
+const uint8_t* texture_at(const rhi::FrameList& frame, const rhi::TextureUpdate& update) {
+    return frame.texture_bytes(update);
 }
 
 D3DTexture* create(UINT width, UINT height, UINT levels, DWORD format) {
@@ -108,10 +108,10 @@ TEST_CASE("the first bind of a DXT1 texture uploads every level unchanged as BC1
     CHECK(u0.id == 1);
     CHECK(u0.mip == 0);
     REQUIRE(u0.data.size == 2048);
-    CHECK(std::memcmp(arena_at(frame, u0.data), level0.data(), 2048) == 0);
+    CHECK(std::memcmp(texture_at(frame, u0), level0.data(), 2048) == 0);
     CHECK(u1.mip == 1);
     REQUIRE(u1.data.size == 512);
-    CHECK(std::memcmp(arena_at(frame, u1.data), level1.data(), 512) == 0);
+    CHECK(std::memcmp(texture_at(frame, u1), level1.data(), 512) == 0);
     // A second bind of an unchanged texture records nothing.
     CHECK(detail::textures().bind(tex, frame) == id);
     CHECK(frame.texture_creates().size() == 1);
@@ -137,7 +137,7 @@ TEST_CASE("DXT2/3 goes up as BC2 blocks") {
     REQUIRE(frame.texture_updates().size() == 1);
     // 32x32 = 8 x 8 blocks of 16 bytes = 1024 bytes.
     REQUIRE(frame.texture_updates()[0].data.size == 1024);
-    CHECK(std::memcmp(arena_at(frame, frame.texture_updates()[0].data), level0.data(), 1024) == 0);
+    CHECK(std::memcmp(texture_at(frame, frame.texture_updates()[0]), level0.data(), 1024) == 0);
 }
 
 TEST_CASE("a LockRect after the first bind makes the next bind upload every level again") {
@@ -153,7 +153,7 @@ TEST_CASE("a LockRect after the first bind makes the next bind upload every leve
     CHECK(frame.texture_creates().size() == 1);                 // same id, no new texture
     REQUIRE(frame.texture_updates().size() == 4);               // both levels again
     CHECK(frame.texture_updates()[3].mip == 1);
-    CHECK(std::memcmp(arena_at(frame, frame.texture_updates()[3].data), changed.data(), 512) == 0);
+    CHECK(std::memcmp(texture_at(frame, frame.texture_updates()[3]), changed.data(), 512) == 0);
     // A lock of one of its surface levels writes the same memory, so it marks the texture dirty too.
     D3DSurface* level = nullptr;
     REQUIRE(D3DTexture_GetSurfaceLevel(gp(tex), 0, out(level)) == kS_OK);
@@ -185,7 +185,7 @@ TEST_CASE("swizzled A8R8G8B8 is unswizzled and expanded to RGBA8") {
     CHECK(frame.texture_creates()[0].desc.mip_levels == 1);
     REQUIRE(frame.texture_updates().size() == 1);
     REQUIRE(frame.texture_updates()[0].data.size == 64);   // 16 texels x 4 bytes
-    const uint8_t* rgba = arena_at(frame, frame.texture_updates()[0].data);
+    const uint8_t* rgba = texture_at(frame, frame.texture_updates()[0]);
     // Linear texel (x, y) is swizzled texel k = swizzle_offset(x, y, 4, 4) (Task 4's 4x4 table), as R, G, B, A.
     auto check_texel = [rgba](uint32_t x, uint32_t y, uint8_t k) {
         const uint8_t* t = rgba + (y * 4 + x) * 4;
@@ -222,7 +222,7 @@ TEST_CASE("swizzled X8R8G8B8 is unswizzled with its X byte replaced by an opaque
     CHECK(frame.texture_creates()[0].desc.format == rhi::TextureFormat::RGBA8);
     REQUIRE(frame.texture_updates().size() == 1);
     REQUIRE(frame.texture_updates()[0].data.size == 16);
-    const uint8_t* rgba = arena_at(frame, frame.texture_updates()[0].data);
+    const uint8_t* rgba = texture_at(frame, frame.texture_updates()[0]);
     const uint8_t want_10[4] = {33, 17, 1, 255};   // linear texel 1 = (1, 0) = swizzled texel 1
     const uint8_t want_01[4] = {34, 18, 2, 255};   // linear texel 2 = (0, 1) = swizzled texel 2
     CHECK(std::memcmp(rgba + 4, want_10, 4) == 0);
@@ -244,7 +244,7 @@ TEST_CASE("swizzled X1R5G5B5 of a non-square size is unswizzled and expanded to 
     detail::textures().bind(tex, frame);
     REQUIRE(frame.texture_updates().size() == 1);
     REQUIRE(frame.texture_updates()[0].data.size == 64);   // 16 texels x 4 bytes
-    const uint8_t* rgba = arena_at(frame, frame.texture_updates()[0].data);
+    const uint8_t* rgba = texture_at(frame, frame.texture_updates()[0]);
     const uint8_t* red = rgba + (1 * 8 + 7) * 4;
     const uint8_t* blue = rgba + (0 * 8 + 4) * 4;
     const uint8_t* black = rgba;
@@ -270,7 +270,7 @@ TEST_CASE("a format xd3d8 cannot convert binds one shared opaque magenta texture
     CHECK(frame.texture_creates()[0].desc.height == 1);
     REQUIRE(frame.texture_updates().size() == 1);
     REQUIRE(frame.texture_updates()[0].data.size == 4);
-    const uint8_t* texel = arena_at(frame, frame.texture_updates()[0].data);
+    const uint8_t* texel = texture_at(frame, frame.texture_updates()[0]);
     CHECK((texel[0] == 255 && texel[1] == 0 && texel[2] == 255 && texel[3] == 255));
     CHECK(detail::textures().find(dxt5) == nullptr);   // no entry: nothing to destroy for it later
     CHECK(count_log_lines_starting_with("TextureCache format") == 2);

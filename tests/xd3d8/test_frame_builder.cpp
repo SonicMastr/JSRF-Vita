@@ -6,6 +6,109 @@
 
 using namespace xd3d8;
 
+TEST_CASE("frame reservation does not repeat a one-time texture upload") {
+    D3dFixture fixture;
+    create_jsrf_device();
+    auto& recording = detail::frame();
+    const std::vector<uint8_t> pixels(256 * 256 * 4, 0x73);
+    recording.create_texture(7, {rhi::TextureFormat::RGBA8, 256, 256, 1});
+    recording.update_texture(7, 0, recording.append(pixels.data(), pixels.size()));
+    size_t expected_draw_bytes = 0;
+    SUBCASE("texture-only frame") {}
+    SUBCASE("draws after texture bytes keep their data and alignment") {
+        const uint8_t vertices[] = {1, 2, 3, 4, 5, 6, 7};
+        const uint8_t indices[] = {8, 9, 10, 11, 12, 13};
+        rhi::DrawCall draw{};
+        draw.vertices = recording.append(vertices, sizeof vertices);
+        draw.indices = recording.append(indices, sizeof indices);
+        recording.draw(draw);
+        expected_draw_bytes = 16; // Each draw range has room for its 4-byte arena alignment.
+    }
+    auto finished = detail::finish_frame();
+    REQUIRE(finished.texture_updates().size() == 1);
+    const auto upload = finished.texture_updates()[0].data;
+    CHECK(upload.size == pixels.size());
+    CHECK(finished.arena()[upload.offset] == 0x73);
+    CHECK(finished.arena()[upload.offset + upload.size - 1] == 0x73);
+    if (!finished.draws().empty()) {
+        const auto& draw = finished.draws()[0];
+        CHECK(finished.arena()[draw.vertices.offset + 6] == 7);
+        CHECK(finished.arena()[draw.indices.offset + 5] == 13);
+    }
+    const auto& next = detail::frame();
+    CHECK(next.arena().empty());
+    CHECK(next.arena().capacity() >= expected_draw_bytes);
+    CHECK(next.arena().capacity() <= expected_draw_bytes + (expected_draw_bytes ? 4 : 0));
+    CHECK(next.texture_updates().empty());
+}
+
+TEST_CASE("frame reservations fit small recurring draw growth without a replacement arena") {
+    D3dFixture fixture;
+    create_jsrf_device();
+    auto& recording = detail::frame();
+    constexpr size_t previous_bytes = 7u << 20;
+    rhi::DrawCall draw{};
+    draw.vertices = recording.allocate(previous_bytes);
+    recording.draw(draw);
+    auto finished = detail::finish_frame(); // Keep the preceding arena live while recording the next one.
+    auto& next = detail::frame();
+    const size_t reserved = next.arena().capacity();
+    const auto growth = next.allocate(previous_bytes + 1792);
+    CHECK(growth.size == previous_bytes + 1792);
+    CHECK(next.arena().capacity() == reserved);
+    CHECK(next.arena().capacity() <= (8u << 20));
+    CHECK(finished.arena().size() == previous_bytes);
+}
+
+TEST_CASE("frame start acquires storage from frames dropped at Swap") {
+    D3dFixture fixture;
+    create_jsrf_device();
+    for (unsigned i = 0; i < 3; ++i) {
+        detail::frame().allocate(2u << 20);
+        D3DDevice_Swap(0);
+    }
+    const auto& next = detail::frame();
+    CHECK(fixture.frames.dropped() == 1);
+    CHECK(next.frame_number() == 4);
+    CHECK(next.arena().empty());
+    CHECK(next.arena().capacity() >= (2u << 20));
+    CHECK(next.texture_updates().empty());
+}
+
+TEST_CASE("title draw reservations fit one eight-MiB bucket") {
+    D3dFixture fixture;
+    create_jsrf_device();
+    auto& recording = detail::frame();
+    rhi::DrawCall draw{};
+    draw.vertices = recording.allocate(8241972); // Later title payload, M15 device memory note.
+    recording.draw(draw);
+    auto finished = detail::finish_frame();
+    const auto& next = detail::frame();
+    CHECK(next.arena().capacity() == (8u << 20));
+    CHECK(finished.arena().size() == 8241972);
+}
+
+TEST_CASE("frame start reuses storage completed after the preceding Swap") {
+    D3dFixture fixture;
+    create_jsrf_device();
+    auto& recording = detail::frame();
+    rhi::DrawCall draw{};
+    draw.vertices = recording.allocate(2u << 20);
+    recording.draw(draw);
+    const size_t capacity = recording.arena().capacity();
+    const auto* bytes = recording.arena().data();
+    D3DDevice_Swap(0);
+    rhi::FrameList completed;
+    REQUIRE(fixture.frames.pop_wait(completed, 0));
+    fixture.frames.recycle_frame(std::move(completed));
+    // Rendering can finish during guest work between Swap and the next Clear.
+    auto& next = detail::frame();
+    CHECK(next.arena().capacity() == capacity);
+    CHECK(next.arena().data() == bytes);
+    CHECK(next.arena().empty());
+    CHECK(next.frame_number() == 2);
+}
+
 TEST_CASE("frame() begins frame n+1 lazily: BeginFrame and one back-buffer pass that clears nothing") {
     D3dFixture f;
     create_jsrf_device();

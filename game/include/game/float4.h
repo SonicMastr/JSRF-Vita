@@ -1,4 +1,5 @@
 #pragma once
+#include "game/sse_arithmetic.h"
 // Four floats, for game code the original wrote with packed SSE (spec M9-D5). This is the only file in game/ that may
 // include an ISA header. Decompiled code keeps the original's order of operations lane by lane, and every operation
 // here is one IEEE single-precision rounding per lane, so the result is bit-identical to the original's `mulps`,
@@ -10,10 +11,11 @@
 //   scalar  everything else, or when JSRF_FLOAT4_SCALAR is defined. Float4Scalar is always available: it is the
 //           reference the other backends are tested against (tests/game/test_float4.cpp).
 //
-// NaN payloads and signalling NaNs are outside the contract (M9-D6 g): SSE and NEON choose between two NaN operands
-// differently.
+// M15-D13 adds SSE NaN priority and invalid-result bits to ordinary arithmetic on scalar and NEON backends.
+// Estimate NaN payloads remain outside M9-D6 g's base contract unless a captured profile supplies their bits.
 //
-// Estimates (spec M10-D1) are the one operation whose bits differ between backends: the reciprocal and the reciprocal
+// A captured SSE profile (M15-D12) makes non-SSE estimates reproduce the reference PC exactly. Without it,
+// estimates (spec M10-D1) are the one operation whose bits differ between backends: the reciprocal and the reciprocal
 // square root are the target's fastest instruction, held to x86's accuracy, a relative error of at most 1.5 * 2^-12.
 // SSE runs RCPPS/RSQRTPS, so the hybrid host and a native x86 build give the original's exact bits on the same CPU
 // (the tables differ between Intel and AMD). NEON refines its 8-bit FRECPE/FRSQRTE with one Newton step. The scalar
@@ -25,6 +27,10 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+#include "sse_estimates.h"
+#include JSRF_SSE_ESTIMATE_PROFILE
+#endif
 
 // Spec M9-D6 a: float arithmetic must round to float at every step. An x87 build (FLT_EVAL_METHOD 2, GCC's default
 // for 32-bit x86) keeps excess precision and would not reproduce SSE results.
@@ -47,6 +53,20 @@ static_assert(FLT_EVAL_METHOD == 0, "game code needs float arithmetic evaluated 
 
 namespace game {
 
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+namespace detail {
+inline float profiled_estimate(float x, bool root) {
+    uint32_t input;
+    std::memcpy(&input, &x, sizeof input);
+    const uint32_t result = root ? sse_rsqrt_bits(input, kSseRsqrtProfile)
+                                 : sse_reciprocal_bits(input, kSseReciprocalProfile);
+    float y;
+    std::memcpy(&y, &result, sizeof y);
+    return y;
+}
+}  // namespace detail
+#endif
+
 // The reference backend: four floats and plain float arithmetic.
 struct Float4Scalar {
     float v[4];
@@ -65,13 +85,16 @@ struct Float4Scalar {
     }
 
     friend Float4Scalar operator+(const Float4Scalar& a, const Float4Scalar& b) {
-        return Float4Scalar{{a.v[0] + b.v[0], a.v[1] + b.v[1], a.v[2] + b.v[2], a.v[3] + b.v[3]}};
+        return Float4Scalar{{sse_add(a.v[0], b.v[0]), sse_add(a.v[1], b.v[1]),
+                             sse_add(a.v[2], b.v[2]), sse_add(a.v[3], b.v[3])}};
     }
     friend Float4Scalar operator-(const Float4Scalar& a, const Float4Scalar& b) {
-        return Float4Scalar{{a.v[0] - b.v[0], a.v[1] - b.v[1], a.v[2] - b.v[2], a.v[3] - b.v[3]}};
+        return Float4Scalar{{sse_subtract(a.v[0], b.v[0]), sse_subtract(a.v[1], b.v[1]),
+                             sse_subtract(a.v[2], b.v[2]), sse_subtract(a.v[3], b.v[3])}};
     }
     friend Float4Scalar operator*(const Float4Scalar& a, const Float4Scalar& b) {
-        return Float4Scalar{{a.v[0] * b.v[0], a.v[1] * b.v[1], a.v[2] * b.v[2], a.v[3] * b.v[3]}};
+        return Float4Scalar{{sse_multiply(a.v[0], b.v[0]), sse_multiply(a.v[1], b.v[1]),
+                             sse_multiply(a.v[2], b.v[2]), sse_multiply(a.v[3], b.v[3])}};
     }
 
     // Lanes I0..I3 of this one: SHUFPS of a register with itself (spec M10-D5).
@@ -83,13 +106,23 @@ struct Float4Scalar {
     // Lane 0 replaced by x, lanes 1-3 kept: MOVSS from a register (spec M10-D5).
     Float4Scalar with_lane0(float x) const { return Float4Scalar{{x, v[1], v[2], v[3]}}; }
 
-    // The exact values the estimates approximate.
+    // Exact values by default; the captured PC estimates when M15-D12 supplies a profile.
     Float4Scalar reciprocal_estimate() const {
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+        return Float4Scalar{{detail::profiled_estimate(v[0], false), detail::profiled_estimate(v[1], false),
+                             detail::profiled_estimate(v[2], false), detail::profiled_estimate(v[3], false)}};
+#else
         return Float4Scalar{{1.0f / v[0], 1.0f / v[1], 1.0f / v[2], 1.0f / v[3]}};
+#endif
     }
     Float4Scalar rsqrt_estimate() const {
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+        return Float4Scalar{{detail::profiled_estimate(v[0], true), detail::profiled_estimate(v[1], true),
+                             detail::profiled_estimate(v[2], true), detail::profiled_estimate(v[3], true)}};
+#else
         return Float4Scalar{{1.0f / std::sqrt(v[0]), 1.0f / std::sqrt(v[1]), 1.0f / std::sqrt(v[2]),
                              1.0f / std::sqrt(v[3])}};
+#endif
     }
 };
 
@@ -142,9 +175,9 @@ class Float4 {
         return vgetq_lane_f32(v_, Lane);
     }
 
-    friend Float4 operator+(const Float4& a, const Float4& b) { return Float4(vaddq_f32(a.v_, b.v_)); }
-    friend Float4 operator-(const Float4& a, const Float4& b) { return Float4(vsubq_f32(a.v_, b.v_)); }
-    friend Float4 operator*(const Float4& a, const Float4& b) { return Float4(vmulq_f32(a.v_, b.v_)); }
+    friend Float4 operator+(const Float4& a, const Float4& b) { return arithmetic_result(vaddq_f32(a.v_, b.v_), a, b); }
+    friend Float4 operator-(const Float4& a, const Float4& b) { return arithmetic_result(vsubq_f32(a.v_, b.v_), a, b); }
+    friend Float4 operator*(const Float4& a, const Float4& b) { return arithmetic_result(vmulq_f32(a.v_, b.v_), a, b); }
 
     template <int I0, int I1, int I2, int I3>
     Float4 shuffle() const {
@@ -159,15 +192,43 @@ class Float4 {
     // One Newton step after the 8-bit estimate. FRECPS(x, y) = 2 - x*y and FRSQRTS(x, y*y) = (3 - x*y*y) / 2 define
     // 0 * inf as 2 and 1.5, so zero and infinity come out as on x86.
     Float4 reciprocal_estimate() const {
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+        float values[4];
+        vst1q_f32(values, v_);
+        Float4Scalar::load(values).reciprocal_estimate().store(values);
+        return load(values);
+#else
         const float32x4_t y = vrecpeq_f32(v_);
         return Float4(vmulq_f32(y, vrecpsq_f32(v_, y)));
+#endif
     }
     Float4 rsqrt_estimate() const {
+#if defined(JSRF_SSE_ESTIMATE_PROFILE)
+        float values[4];
+        vst1q_f32(values, v_);
+        Float4Scalar::load(values).rsqrt_estimate().store(values);
+        return load(values);
+#else
         const float32x4_t y = vrsqrteq_f32(v_);
         return Float4(vmulq_f32(y, vrsqrtsq_f32(v_, vmulq_f32(y, y))));
+#endif
     }
 
   private:
+    static Float4 arithmetic_result(float32x4_t value, const Float4& a, const Float4& b) {
+        // M15-D13: NEON's invalid result is positive default NaN. Keep ordinary vectors
+        // in registers; only NaN lanes need SSE operand selection / negative indefinite.
+        const uint32x4_t nan = vmvnq_u32(vceqq_f32(value, value));
+        if ((vgetq_lane_u32(nan, 0) | vgetq_lane_u32(nan, 1) |
+             vgetq_lane_u32(nan, 2) | vgetq_lane_u32(nan, 3)) == 0) return Float4(value);
+        float result[4], first[4], second[4];
+        vst1q_f32(result, value);
+        a.store(first);
+        b.store(second);
+        for (unsigned lane = 0; lane < 4; ++lane)
+            result[lane] = detail::sse_arithmetic_result(result[lane], first[lane], second[lane]);
+        return load(result);
+    }
     explicit Float4(float32x4_t v) : v_(v) {}
     float32x4_t v_;
 };

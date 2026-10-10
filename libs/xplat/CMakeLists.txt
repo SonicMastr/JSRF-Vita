@@ -10,7 +10,8 @@ add_library(xplat STATIC
   src/sdl/input_map.cpp
   src/sdl/audio.cpp
   src/common/vm_book.cpp
-  src/common/vita_path.cpp)
+  src/common/vita_path.cpp
+  src/common/vita_pad.cpp)
 if(WIN32)
   target_sources(xplat PRIVATE
     src/sdl/window.cpp
@@ -28,10 +29,12 @@ elseif(VITA)
   # serve as they are.
   target_sources(xplat PRIVATE
     src/vita/window.cpp
+    src/vita/pad.cpp
     src/vita/vm.cpp
     src/vita/thread_exit.cpp
     src/vita/file_size.cpp
     src/vita/stack_range.cpp
+    src/vita/sleep.cpp
     src/posix/timers.cpp
     src/posix/cpu_relax.cpp
     src/posix/thread_sample.cpp)
@@ -53,4 +56,11 @@ target_compile_features(xplat PUBLIC cxx_std_17)
 target_link_libraries(xplat PRIVATE SDL3::SDL3-static)
 if(WIN32)
   target_link_libraries(xplat PRIVATE winmm)   # timeBeginPeriod (src/win32/timers.cpp)
+elseif(VITA)
+  target_link_libraries(xplat PRIVATE SceCtrl_stub SceTouch_stub)
+  # GCC's emulated TLS and libstdc++ locks reference pthread weakly. Without
+  # strong definitions, __gthread_active_p returns false and TLS becomes shared
+  # even on SDL-created threads (device failure; M15 device-validation note).
+  # A normal -lpthread cannot pull archive members for those weak references.
+  target_link_libraries(xplat PUBLIC -Wl,--whole-archive pthread -Wl,--no-whole-archive)
 endif()

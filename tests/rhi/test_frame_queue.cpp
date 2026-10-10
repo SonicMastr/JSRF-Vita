@@ -3,6 +3,7 @@
 #include <rhi/rhi.h>
 
 #include <chrono>
+#include <future>
 #include <thread>
 
 namespace {
@@ -14,7 +15,107 @@ rhi::FrameList frame(uint64_t n) {
     return f;
 }
 
+rhi::FrameList acquire_after_recycle(rhi::FrameQueue& queue, rhi::FrameList&& completed) {
+    std::promise<void> entered;
+    auto started = entered.get_future();
+    std::promise<rhi::FrameList> result;
+    auto acquired = result.get_future();
+    std::thread producer([&] {
+        entered.set_value();
+        result.set_value(queue.acquire_frame());
+    });
+    started.wait();
+    const bool blocked = acquired.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout;
+    queue.recycle_frame(std::move(completed));
+    producer.join();
+    CHECK(blocked);
+    return acquired.get();
+}
+
 }  // namespace
+
+TEST_CASE("FrameQueue waits for completed storage after its recording warmup") {
+    rhi::FrameQueue queue(2, 3);
+    auto completed = queue.acquire_frame();
+    auto pending = queue.acquire_frame();
+    auto recording = queue.acquire_frame();
+    completed.begin_frame(7);
+    completed.present();
+    const uint8_t* original_bytes = nullptr;
+    SUBCASE("clear-only frames also release a recording slot") {}
+    SUBCASE("completed vertex storage returns cleared without reallocation") {
+        completed.allocate(1024);
+        original_bytes = completed.arena().data();
+    }
+
+    auto reused = acquire_after_recycle(queue, std::move(completed));
+    CHECK(reused.frame_number() == 0);
+    CHECK(reused.commands().empty());
+    CHECK(reused.arena().empty());
+    if (original_bytes) {
+        const auto bytes = reused.allocate(16);
+        CHECK(reused.arena_bytes(bytes) == original_bytes);
+    }
+}
+
+TEST_CASE("FrameQueue consumes completed readiness once without spending a fresh recording") {
+    rhi::FrameQueue queue(2, 1);
+    queue.recycle_frame(frame(1));
+    auto completed = queue.acquire_frame();
+    CHECK(completed.commands().empty());
+    // Recycling before the producer starts does not consume its one fresh allowance.
+    auto pending = queue.acquire_frame();
+    for (unsigned i = 0; i < 3; ++i) {
+        completed = acquire_after_recycle(queue, std::move(completed));
+        CHECK(completed.commands().empty());
+    }
+}
+
+TEST_CASE("FrameQueue bounded recordings reuse dropped storage after forwarding resources") {
+    rhi::FrameQueue queue(1, 2);
+    auto first = queue.acquire_frame();
+    first.begin_frame(1);
+    const uint8_t pixels[] = {1, 2, 3, 4};
+    first.update_texture(7, 0, pixels, sizeof pixels);
+    first.allocate(1024);
+    first.present();
+    const auto* storage = first.arena().data();
+    queue.push(std::move(first));
+    auto second = queue.acquire_frame();
+    second.begin_frame(2);
+    second.present();
+    CHECK(queue.push(std::move(second)) == 1);
+    auto reused = queue.acquire_frame();
+    CHECK(reused.arena().data() == storage);
+    CHECK(reused.commands().empty());
+    CHECK(reused.texture_updates().empty());
+    rhi::FrameList next;
+    REQUIRE(queue.pop_wait(next, 0));
+    REQUIRE(next.texture_updates().size() == 1);
+    CHECK(next.texture_bytes(next.texture_updates()[0])[3] == 4);
+}
+
+TEST_CASE("FrameQueue bounded recordings drain every protected frame before reuse") {
+    rhi::FrameQueue queue(1, 3);
+    queue.keep({1, 2, 3});
+    for (uint64_t number = 1; number <= 3; ++number) {
+        auto recording = queue.acquire_frame();
+        recording.begin_frame(number);
+        recording.present();
+        CHECK(queue.push(std::move(recording)) == 0);
+    }
+    rhi::FrameList completed;
+    REQUIRE(queue.pop_wait(completed, 0));
+    CHECK(completed.frame_number() == 1);
+    auto recording = acquire_after_recycle(queue, std::move(completed));
+    CHECK(recording.commands().empty());
+    for (uint64_t number : {2u, 3u}) {
+        REQUIRE(queue.pop_wait(completed, 0));
+        CHECK(completed.frame_number() == number);
+    }
+    CHECK_FALSE(queue.pop_wait(completed, 0));
+    CHECK(queue.dropped() == 0);
+}
 
 TEST_CASE("FrameQueue hands frames over in order") {
     rhi::FrameQueue q(2);
@@ -26,6 +127,87 @@ TEST_CASE("FrameQueue hands frames over in order") {
     REQUIRE(q.pop_wait(out, 0));
     CHECK(out.frame_number() == 2);
     CHECK_FALSE(q.pop_wait(out, 0));
+}
+
+TEST_CASE("FrameQueue retains immutable upload storage across repeated drops without copying pixels") {
+    rhi::FrameQueue queue(1);
+    rhi::FrameList first;
+    first.begin_frame(1);
+    std::vector<uint8_t> pixels(256 * 256 * 4, 0x73);
+    first.create_texture(7, {rhi::TextureFormat::RGBA8, 256, 256, 1});
+    first.update_texture(7, 0, pixels.data(), pixels.size());
+    first.present();
+    pixels.assign(pixels.size(), 0x42); // The queue owns a snapshot, independent of the caller.
+    const uint8_t* uploaded = first.texture_bytes(first.texture_updates()[0]);
+    std::weak_ptr<const std::vector<uint8_t>> storage = first.texture_updates()[0].pixels;
+    CHECK_FALSE(storage.expired());
+    CHECK(first.arena().empty());
+    queue.push(std::move(first));
+    CHECK(queue.push(frame(2)) == 1);
+    CHECK(queue.push(frame(3)) == 1);
+    rhi::FrameList out;
+    REQUIRE(queue.pop_wait(out, 0));
+    REQUIRE(out.texture_updates().size() == 1);
+    const uint8_t* retained = out.texture_bytes(out.texture_updates()[0]);
+    CHECK(retained == uploaded);
+    CHECK(retained[0] == 0x73);
+    CHECK(retained[pixels.size() - 1] == 0x73);
+    CHECK(out.arena().empty());
+    CHECK(rhi::validate(out).empty());
+    CHECK(queue.dropped() == 2);
+    out = rhi::FrameList{};
+    CHECK(storage.expired());
+}
+
+TEST_CASE("FrameQueue recycles a dropped arena after retaining its resource snapshots") {
+    rhi::FrameQueue queue(1);
+    rhi::FrameList first;
+    first.begin_frame(1);
+    const uint8_t pixels[] = {1, 2, 3, 4};
+    first.create_texture(7, {rhi::TextureFormat::RGBA8, 1, 1, 1});
+    first.update_texture(7, 0, pixels, sizeof pixels);
+    first.allocate(2u << 20);
+    first.present();
+    const size_t capacity = first.arena().capacity();
+    const uint8_t* original_arena = first.arena().data();
+    const uint8_t* original_pixels = first.texture_bytes(first.texture_updates()[0]);
+    queue.push(std::move(first));
+    REQUIRE(queue.push(frame(2)) == 1);
+    auto reused = queue.acquire_frame();
+    CHECK(reused.arena().empty());
+    CHECK(reused.commands().empty());
+    CHECK(reused.texture_updates().empty());
+    CHECK(reused.frame_number() == 0);
+    CHECK(reused.arena().capacity() == capacity);
+    const auto bytes = reused.allocate(16);
+    CHECK(reused.arena_bytes(bytes) == original_arena);
+    rhi::FrameList pending;
+    REQUIRE(queue.pop_wait(pending, 0));
+    REQUIRE(pending.texture_updates().size() == 1);
+    CHECK(pending.texture_bytes(pending.texture_updates()[0]) == original_pixels);
+    CHECK(pending.texture_bytes(pending.texture_updates()[0])[3] == 4);
+    CHECK(queue.acquire_frame().arena().capacity() == 0);
+}
+
+TEST_CASE("FrameQueue recycles completed storage and releases its texture snapshots") {
+    rhi::FrameQueue queue(2);
+    rhi::FrameList completed;
+    completed.begin_frame(1);
+    const uint8_t pixel[] = {1, 2, 3, 4};
+    completed.update_texture(7, 0, pixel, sizeof pixel);
+    completed.allocate(1024);
+    const size_t capacity = completed.arena().capacity();
+    std::weak_ptr<const std::vector<uint8_t>> snapshot = completed.texture_updates()[0].pixels;
+    queue.recycle_frame(std::move(completed));
+    CHECK(snapshot.expired());
+    rhi::FrameList smaller;
+    smaller.allocate(32);
+    queue.recycle_frame(std::move(smaller));
+    auto reused = queue.acquire_frame();
+    CHECK(reused.arena().capacity() == capacity);
+    CHECK(reused.arena().empty());
+    CHECK(reused.texture_updates().empty());
+    CHECK(reused.commands().empty());
 }
 
 TEST_CASE("FrameQueue drops the oldest frame when full, and counts it") {

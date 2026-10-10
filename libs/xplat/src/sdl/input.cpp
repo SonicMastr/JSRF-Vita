@@ -9,6 +9,10 @@
 #include "sdl/input_map.h"
 #include "xplat/xplat.h"
 
+#if defined(__vita__)
+#include "vita/pad.h"
+#endif
+
 namespace {
 
 // The Xbox keeps a motor speed until the game sets another, but SDL rumbles for a duration and caps it at
@@ -111,6 +115,13 @@ void input_publish() {
     uint32_t mask = 0;
     std::array<xplat_pad_state, XPLAT_INPUT_PORTS> pads{};
     for (size_t port = 0; port < pads.size(); ++port) {
+#if defined(__vita__)
+        if (port == 0) {
+            pads[0] = xplat_vita::pad_state();   // M15-D7: physical shoulders and both touch panels, not SDL's map.
+            mask |= 1u;
+            continue;
+        }
+#endif
         if (g_pump.pads[port]) {
             pads[port] = gamepad_pad_state(read_gamepad(g_pump.pads[port]));
             mask |= 1u << port;
@@ -125,6 +136,9 @@ void input_publish() {
         std::lock_guard<std::mutex> guard(g_shared_lock);
         g_shared.connected_mask = mask;
         g_shared.generation = g_pump.generation;
+#if defined(__vita__)
+        g_shared.generation[0] = 1;   // the built-in pad is permanently attached, regardless of SDL discovery.
+#endif
         g_shared.pads = pads;
         rumble_pending = g_shared.rumble_pending;
         left = g_shared.rumble_left;
@@ -139,7 +153,12 @@ void input_publish() {
 }  // namespace xplat_sdl
 
 extern "C" int xplat_input_init(void) {
+#if defined(__vita__)
+    if (g_pump.started) return 1;
+    if (!xplat_vita::init_pad()) return 0;
+#else
     if (g_pump.started) return g_pump.gamepads ? 1 : 0;
+#endif
     g_pump = PumpState{};
     g_pump.started = true;
     // SDL drops joystick input while the app has windows and none of them has keyboard focus
@@ -155,7 +174,11 @@ extern "C" int xplat_input_init(void) {
         SDL_free(ids);
     }
     xplat_sdl::input_publish();   // the keyboard, and gamepads already plugged in, are visible before the first pump
+#if defined(__vita__)
+    return 1;   // the physical Vita pad works even if SDL cannot start gamepad discovery.
+#else
     return g_pump.gamepads ? 1 : 0;
+#endif
 }
 
 extern "C" void xplat_input_shutdown(void) {

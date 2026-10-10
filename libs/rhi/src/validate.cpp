@@ -120,7 +120,10 @@ std::string validate(const FrameList& frame) {
                 const TextureUpdate& update = frame.texture_updates()[updates++];
                 if (update.id == 0) return "UpdateTexture of texture id 0";
                 if (update.data.size == 0) return "UpdateTexture without data";
-                if (!inside_arena(frame, update.data)) return "UpdateTexture data outside the arena";
+                if (update.pixels) {
+                    if (uint64_t(update.data.offset) + update.data.size > update.pixels->size())
+                        return "UpdateTexture data outside its owned storage";
+                } else if (!inside_arena(frame, update.data)) return "UpdateTexture data outside the arena";
                 break;
             }
             case Command::DestroyTexture:

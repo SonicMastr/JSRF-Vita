@@ -1,5 +1,5 @@
 #pragma once
-// A frame's copy pass (spec M3b §4.2, plan ruling R3). The whole arena is copied once into one transfer buffer. From
+// A frame's copy pass (spec M3b §4.2, plan ruling R3). The arena and owned texture snapshots are packed into one transfer buffer. From
 // there the ranges draws read as vertices or indices go to one GPU buffer at their arena offsets, so it is the frame's
 // vertex and index buffer (draws bind it at their ranges' offsets), and every texture level the frame updates goes
 // only to its texture. It runs before the frame's render passes.
@@ -26,7 +26,7 @@ public:
     FrameUpload& operator=(const FrameUpload&) = delete;
 
     // Records the copy pass into `cmd`. Every texture the frame updates must already be in `textures`. Nothing is
-    // recorded for a frame with an empty arena (it then has no draws and no updates).
+    // recorded when both the arena and texture updates are empty.
     // Creates the buffers at kInitialCapacity. The backend calls it once, at startup.
     bool initialize(std::string& err) { return reserve(kInitialCapacity, err); }
     bool record(SDL_GPUCommandBuffer* cmd, const FrameList& frame, const TextureStore& textures, std::string& err);

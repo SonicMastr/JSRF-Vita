@@ -58,7 +58,8 @@ constexpr std::array<game::recomp::Function, kMaxOverrides> kBridges =
 bool install(uint32_t address, const Override& o) {
     std::lock_guard<std::mutex> guard(g_lock);
     if (g_used == kMaxOverrides) {
-        std::fprintf(stderr, "native: more than %zu overrides (override at 0x%08X)\n", kMaxOverrides, unsigned(address));
+        std::fprintf(stderr, "native: more than %llu overrides (override at 0x%08X)\n",
+                     static_cast<unsigned long long>(kMaxOverrides), unsigned(address));
         std::abort();
     }
     g_overrides[g_used] = o;

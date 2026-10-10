@@ -198,6 +198,18 @@ TEST_CASE_TEMPLATE("a textured pre-transformed triangle shows its texture, and t
 
     // A 2x2 texture: red, green on the top row; blue, white below.
     const uint8_t texels[16] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    bool owned_upload = false;
+    SUBCASE("arena upload in the draw frame") {}
+    SUBCASE("owned upload in a texture-only frame") {
+        owned_upload = true;
+        rhi::FrameList upload;
+        upload.begin_frame(0);
+        upload.create_texture(1, {rhi::TextureFormat::RGBA8, 2, 2, 1});
+        upload.update_texture(1, 0, texels, sizeof texels);
+        upload.present();
+        REQUIRE(upload.arena().empty());
+        gpu.run(upload);
+    }
     // A full-screen triangle whose UVs map the [-1, 1] square onto [0, 1]: u = (x + 1) / 2, v = (1 - y) / 2.
     struct TexturedVertex {
         float position[4];
@@ -207,8 +219,10 @@ TEST_CASE_TEMPLATE("a textured pre-transformed triangle shows its texture, and t
     gpu.run(frame(
         1, color_clear(0, 0, 0),
         [&](rhi::FrameList& f) {
-            f.create_texture(1, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 2, 2, 1});
-            f.update_texture(1, 0, f.append(texels, sizeof texels));
+            if (!owned_upload) {
+                f.create_texture(1, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 2, 2, 1});
+                f.update_texture(1, 0, f.append(texels, sizeof texels));
+            }
         },
         [&](rhi::FrameList& f) {
             rhi::DrawCall d;
@@ -431,7 +445,7 @@ TEST_CASE_TEMPLATE("BC1 and BC2 textures with a full mip chain down to 1x1 uploa
                     f.create_texture(t, desc);
                     for (uint32_t mip = 0; mip < 5; ++mip) {
                         const std::vector<uint8_t> data = solid_block_level(desc, mip, colours565[mip]);
-                        f.update_texture(t, mip, f.append(data.data(), data.size()));
+                        f.update_texture(t, mip, data.data(), data.size());
                     }
                 }
             },
@@ -938,7 +952,7 @@ TEST_CASE_TEMPLATE("the combiner path draws what xshader::combiner computes, wit
                     const uint8_t rgba[4] = {byte_of(texel[s].r), byte_of(texel[s].g), byte_of(texel[s].b),
                                              byte_of(texel[s].a)};
                     f.create_texture(rhi::TextureId(s + 1), rhi::TextureDesc{rhi::TextureFormat::RGBA8, 1, 1, 1});
-                    f.update_texture(rhi::TextureId(s + 1), 0, f.append(rgba, sizeof rgba));
+                    f.update_texture(rhi::TextureId(s + 1), 0, rgba, sizeof rgba);
                 }
             },
             [&](rhi::FrameList& f) {
@@ -1133,7 +1147,7 @@ TEST_CASE_TEMPLATE("the combiner path's texture modes, mux and alpha halves matc
                     const StageTexture& t = textures[size_t(s)];
                     f.create_texture(rhi::TextureId(s + 1),
                                      rhi::TextureDesc{rhi::TextureFormat::RGBA8, t.width, t.height, 1});
-                    f.update_texture(rhi::TextureId(s + 1), 0, f.append(t.rgba.data(), t.rgba.size()));
+                    f.update_texture(rhi::TextureId(s + 1), 0, t.rgba.data(), t.rgba.size());
                 }
             },
             [&](rhi::FrameList& f) {

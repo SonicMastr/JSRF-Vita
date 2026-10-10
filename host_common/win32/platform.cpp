@@ -1,6 +1,10 @@
 // The host's OS services on Windows (platform.h).
 #include "platform.h"
 
+#if defined(_DEBUG)
+#include <crtdbg.h>
+#endif
+
 #include <windows.h>
 
 #include <io.h>
@@ -18,6 +22,26 @@ std::filesystem::path executable_path() {
 
 uint32_t current_thread_id() {
     return GetCurrentThreadId();
+}
+
+std::filesystem::path file_path(const std::filesystem::path& file) {
+    return file;
+}
+
+std::optional<size_t> heap_high_water() {
+#if defined(_DEBUG)
+    _CrtMemState state{};
+    _CrtMemCheckpoint(&state);
+    return state.lHighWaterCount;
+#else
+    return std::nullopt;
+#endif
+}
+
+std::filesystem::path comparison_path(const std::filesystem::path& file) {
+    std::error_code error;
+    const auto resolved = std::filesystem::weakly_canonical(file, error);
+    return error ? file.lexically_normal() : resolved;
 }
 
 FILE* open_file(const std::filesystem::path& file, const char* mode) {

@@ -41,8 +41,9 @@ bool zcache_warm(const std::filesystem::path& userdata, std::string* io_error) {
         }
         const std::string name = e.path().filename().string();
         if (!name.empty() && name.back() == '~') return false;   // a copy in progress
-        const fs::path relative = fs::relative(e.path(), cache, ec);   // <n>/Media/Cache/JSRF_CACHE_COMPLETE.CMP
-        if (ec) return fail(ec.message());
+        // Iterator entries are built beneath cache; only their relative names
+        // matter. Canonicalization needlessly calls Vita's unsupported realpath.
+        const fs::path relative = e.path().lexically_relative(cache); // <n>/Media/Cache/JSRF_CACHE_COMPLETE.CMP
         const std::string text = lower(relative.generic_string());
         const size_t slash = text.find('/');
         const std::string partition = slash == std::string::npos ? "" : text.substr(0, slash);

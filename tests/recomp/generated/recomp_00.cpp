@@ -206,11 +206,11 @@ void f_00011400(Cpu& c) {
         }
         // 00011406: fmul dword ptr [eax + 4]
         {
-            x0 = x0 * x87_f32(c, load32(uint32_t(eax + 0x00000004u)));
+            x0 = x87_multiply(x0, x87_f32(c, load32(uint32_t(eax + 0x00000004u))));
         }
         // 00011409: fadd dword ptr [eax + 8]
         {
-            x0 = x0 + x87_f32(c, load32(uint32_t(eax + 0x00000008u)));
+            x0 = x87_add(x0, x87_f32(c, load32(uint32_t(eax + 0x00000008u))));
         }
         // 0001140C: ret
         {
@@ -343,7 +343,7 @@ void f_00011700(Cpu& c) {
         {
             const uint32_t l1 = c.xmm[0].lane[0];
             const uint32_t l2 = load32(ecx);
-            c.xmm[0].lane[0] = bits_of(as_f32(l1) * as_f32(l2));
+            c.xmm[0].lane[0] = bits_of(game::sse_multiply(as_f32(l1), as_f32(l2)));
         }
         // 00011710: movss xmm1, dword ptr [eax + 4]
         {
@@ -353,13 +353,13 @@ void f_00011700(Cpu& c) {
         {
             const uint32_t l3 = c.xmm[1].lane[0];
             const uint32_t l4 = load32(uint32_t(ecx + 0x00000004u));
-            c.xmm[1].lane[0] = bits_of(as_f32(l3) * as_f32(l4));
+            c.xmm[1].lane[0] = bits_of(game::sse_multiply(as_f32(l3), as_f32(l4)));
         }
         // 0001171A: addss xmm0, xmm1
         {
             const uint32_t l5 = c.xmm[0].lane[0];
             const uint32_t l6 = c.xmm[1].lane[0];
-            c.xmm[0].lane[0] = bits_of(as_f32(l5) + as_f32(l6));
+            c.xmm[0].lane[0] = bits_of(game::sse_add(as_f32(l5), as_f32(l6)));
         }
         // 0001171E: mov edx, dword ptr [esp + 0xc]
         {
@@ -830,7 +830,7 @@ void f_00012300(Cpu& c) {
     L_00012300:
         // 00012300: fadd st(0)
         {
-            c.st[c.st_top - 1] = c.st[c.st_top - 1] + c.st[c.st_top - 1];
+            c.st[c.st_top - 1] = x87_add(c.st[c.st_top - 1], c.st[c.st_top - 1]);
         }
         // 00012302: ret
         {
@@ -916,11 +916,11 @@ void f_00012500(Cpu& c) {
         }
         // 00012509: fsubr st(1)
         {
-            x1 = x0 - x1;
+            x1 = x87_subtract(x0, x1);
         }
         // 0001250B: fdivp st(1)
         {
-            x0 = x0 / x1;
+            x0 = x87_divide(x0, x1);
             
         }
         // 0001250D: fstp dword ptr [eax + 8]
@@ -1003,7 +1003,7 @@ void f_00012600(Cpu& c) {
         }
         // 00012606: fadd st(0)
         {
-            x0 = x0 + x0;
+            x0 = x87_add(x0, x0);
         }
         // 00012608: fistp qword ptr [eax + 8]
         {
@@ -1488,10 +1488,10 @@ void f_00012A80(Cpu& c) {
             const uint32_t l8 = c.xmm[1].lane[1];
             const uint32_t l9 = c.xmm[1].lane[2];
             const uint32_t l10 = c.xmm[1].lane[3];
-            c.xmm[0].lane[0] = bits_of(as_f32(l3) + as_f32(l7));
-            c.xmm[0].lane[1] = bits_of(as_f32(l4) + as_f32(l8));
-            c.xmm[0].lane[2] = bits_of(as_f32(l5) + as_f32(l9));
-            c.xmm[0].lane[3] = bits_of(as_f32(l6) + as_f32(l10));
+            c.xmm[0].lane[0] = bits_of(game::sse_add(as_f32(l3), as_f32(l7)));
+            c.xmm[0].lane[1] = bits_of(game::sse_add(as_f32(l4), as_f32(l8)));
+            c.xmm[0].lane[2] = bits_of(game::sse_add(as_f32(l5), as_f32(l9)));
+            c.xmm[0].lane[3] = bits_of(game::sse_add(as_f32(l6), as_f32(l10)));
         }
         // 00012A8E: mulps xmm0, xmm0
         {
@@ -1503,10 +1503,10 @@ void f_00012A80(Cpu& c) {
             const uint32_t l16 = c.xmm[0].lane[1];
             const uint32_t l17 = c.xmm[0].lane[2];
             const uint32_t l18 = c.xmm[0].lane[3];
-            c.xmm[0].lane[0] = bits_of(as_f32(l11) * as_f32(l15));
-            c.xmm[0].lane[1] = bits_of(as_f32(l12) * as_f32(l16));
-            c.xmm[0].lane[2] = bits_of(as_f32(l13) * as_f32(l17));
-            c.xmm[0].lane[3] = bits_of(as_f32(l14) * as_f32(l18));
+            c.xmm[0].lane[0] = bits_of(game::sse_multiply(as_f32(l11), as_f32(l15)));
+            c.xmm[0].lane[1] = bits_of(game::sse_multiply(as_f32(l12), as_f32(l16)));
+            c.xmm[0].lane[2] = bits_of(game::sse_multiply(as_f32(l13), as_f32(l17)));
+            c.xmm[0].lane[3] = bits_of(game::sse_multiply(as_f32(l14), as_f32(l18)));
         }
         // 00012A91: shufps xmm0, xmm0, 0x1b
         {

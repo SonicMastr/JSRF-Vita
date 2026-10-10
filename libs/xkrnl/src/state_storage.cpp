@@ -26,7 +26,8 @@ KernelState* create_state(Config config, HostHooks hooks) {
         const bool commit = !config.state_slot.committed;
         if (config.state_slot.size < committed_bytes() ||
             (commit && !xplat_vm_commit(slot, committed_bytes(), XPLAT_VM_READ | XPLAT_VM_WRITE))) {
-            std::fprintf(stderr, "xkrnl: cannot commit %zu bytes at the kernel state slot %p\n", committed_bytes(), slot);
+            std::fprintf(stderr, "xkrnl: cannot commit %llu bytes at the kernel state slot %p\n",
+                         static_cast<unsigned long long>(committed_bytes()), slot);
             std::abort();
         }
         try {

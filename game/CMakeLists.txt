@@ -25,6 +25,14 @@ add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/matrix/stack.
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)
 target_link_libraries(game PUBLIC xmem)
+# M15-D12: a Vita build reproduces the SSE estimates of the PC that generated its hash reference.
+set(JSRF_SSE_ESTIMATE_PROFILE "" CACHE FILEPATH "verified reference PC SSE estimate tables")
+if(JSRF_SSE_ESTIMATE_PROFILE)
+  if(NOT EXISTS "${JSRF_SSE_ESTIMATE_PROFILE}")
+    message(FATAL_ERROR "SSE estimate profile does not exist: ${JSRF_SSE_ESTIMATE_PROFILE}")
+  endif()
+  target_compile_definitions(game PUBLIC "JSRF_SSE_ESTIMATE_PROFILE=\"${JSRF_SSE_ESTIMATE_PROFILE}\"")
+endif()
 # Spec M9-D6 a: every float operation rounds to float on its own, as the original's SSE code does.
 # - MSVC x86: /fp:strict. Under /fp:precise, MSVC x86 may evaluate a float expression on the x87 at the control word's
 #   53-bit precision without rounding in between: it compiled `a * b + c` to FLD, FMUL, FADD (found by

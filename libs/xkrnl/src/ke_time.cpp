@@ -44,7 +44,7 @@ void TickCounter::start(KernelState& k) {
     k_ = &k;
     tick_ = static_cast<volatile uint32_t*>(k.data.get(data_ordinal::KeTickCount));
     stop_ = false;
-    thread_ = xplat_thread_create(&TickCounter::run, this, 0, "xbox tick");
+    thread_ = xplat_thread_create(&TickCounter::run, this, k.config.host_thread_stack_bytes, "xbox tick");
     if (!thread_) {
         // KeTickCount would stay 0 and every timing loop in the guest would hang with nothing in the log.
         std::fprintf(stderr, "xkrnl: cannot create the KeTickCount thread\n");

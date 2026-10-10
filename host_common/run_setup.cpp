@@ -27,8 +27,14 @@ bool set_up_input(const Options& o, const lockstep::LockstepHeader& header, RunI
         input.source = std::make_unique<input::ScriptInput>(*script);
         log::write(log::Level::Info, "input: source script %s", o.input_script.string().c_str());
     } else {
-        if (!xplat_input_init())
+        if (!xplat_input_init()) {
+#if defined(__vita__)
+            err = std::string("input: ") + xplat_last_error();
+            return false;
+#else
             log::write(log::Level::Warn, "input: SDL gamepads unavailable (%s); keyboard only", xplat_last_error());
+#endif
+        }
         input.source = std::make_unique<input::LiveInput>();
         log::write(log::Level::Info, "input: source live");
     }

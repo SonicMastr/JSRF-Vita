@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 
 namespace rhi::detail {
 
@@ -15,7 +16,13 @@ FrameUpload::~FrameUpload() {
 bool FrameUpload::reserve(uint32_t size, std::string& err) {
     if (size <= capacity_) return true;
     uint32_t capacity = std::max<uint32_t>(capacity_, kInitialCapacity);
-    while (capacity < size) capacity *= 2;
+    while (capacity < size) {
+        if (capacity > std::numeric_limits<uint32_t>::max() / 2) {
+            capacity = size;
+            break;
+        }
+        capacity *= 2;
+    }
     if (transfer_) SDL_ReleaseGPUTransferBuffer(device_, transfer_);
     if (buffer_) SDL_ReleaseGPUBuffer(device_, buffer_);
     transfer_ = nullptr;
@@ -40,8 +47,26 @@ bool FrameUpload::reserve(uint32_t size, std::string& err) {
 bool FrameUpload::record(SDL_GPUCommandBuffer* cmd, const FrameList& frame, const TextureStore& textures,
                          std::string& err) {
     const std::vector<uint8_t>& arena = frame.arena();
-    if (arena.empty()) return true;
-    const uint32_t size = uint32_t(arena.size());
+    // Texture snapshots are separate from vertices on the CPU (M15 memory note). Pack them only into SDL's
+    // transfer buffer; their destinations remain textures, while draw offsets still address the original arena.
+    uint64_t total = arena.size();
+    std::vector<uint32_t> texture_offsets;
+    texture_offsets.reserve(frame.texture_updates().size());
+    for (const auto& update : frame.texture_updates()) {
+        if (update.pixels) {
+            total = (total + 3) & ~uint64_t(3);
+            if (total + update.data.size > std::numeric_limits<uint32_t>::max()) {
+                err = "frame upload exceeds the GPU transfer buffer's addressable storage";
+                return false;
+            }
+            texture_offsets.push_back(uint32_t(total));
+            total += update.data.size;
+        } else {
+            texture_offsets.push_back(update.data.offset);
+        }
+    }
+    if (total == 0) return true;
+    const uint32_t size = uint32_t(total);
     if (!reserve(size, err)) return false;
     // cycle = true: an earlier frame still on the GPU may be reading the old contents, so SDL gives us fresh memory
     // instead of waiting for it.
@@ -50,7 +75,12 @@ bool FrameUpload::record(SDL_GPUCommandBuffer* cmd, const FrameList& frame, cons
         err = std::string("SDL_MapGPUTransferBuffer: ") + SDL_GetError();
         return false;
     }
-    std::memcpy(mapped, arena.data(), size);
+    if (!arena.empty()) std::memcpy(mapped, arena.data(), arena.size());
+    for (size_t i = 0; i < frame.texture_updates().size(); ++i) {
+        const auto& update = frame.texture_updates()[i];
+        if (update.pixels)
+            std::memcpy(static_cast<uint8_t*>(mapped) + texture_offsets[i], frame.texture_bytes(update), update.data.size);
+    }
     SDL_UnmapGPUTransferBuffer(device_, transfer_);
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
@@ -63,10 +93,11 @@ bool FrameUpload::record(SDL_GPUCommandBuffer* cmd, const FrameList& frame, cons
         SDL_UploadToGPUBuffer(copy, &source, &destination, first);
         first = false;
     }
-    for (const TextureUpdate& update : frame.texture_updates()) {
+    for (size_t i = 0; i < frame.texture_updates().size(); ++i) {
+        const TextureUpdate& update = frame.texture_updates()[i];
         const TextureDesc* desc = textures.desc(update.id);
         // pixels_per_row and rows_per_layer 0: the data is tightly packed (FrameList::update_texture).
-        const SDL_GPUTextureTransferInfo texels{transfer_, update.data.offset, 0, 0};
+        const SDL_GPUTextureTransferInfo texels{transfer_, texture_offsets[i], 0, 0};
         SDL_GPUTextureRegion level{};
         level.texture = textures.get(update.id);
         level.mip_level = update.mip;

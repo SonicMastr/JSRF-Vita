@@ -54,7 +54,9 @@ struct TextureCreate {
 struct TextureUpdate {
     TextureId id = 0;
     uint32_t mip = 0;
-    ArenaRange data;              // the whole level, tightly packed (texture_level_size)
+    ArenaRange data;              // whole level, tightly packed; range in pixels when owned, otherwise frame arena
+    // M15 memory note: immutable snapshots survive queue drops without copying a texture burst between arenas.
+    std::shared_ptr<const std::vector<uint8_t>> pixels{};
 };
 
 // One frame's commands, in order. Arguments live in side vectors so the command list itself stays a flat sequence:
@@ -62,6 +64,7 @@ struct TextureUpdate {
 // draws()[i], and so on).
 class FrameList {
 public:
+    void reset(); // Discard commands and data, retaining vector capacity for another recording.
     void begin_frame(uint64_t frame_number);
     void begin_pass(Target target, const ClearOp& clear);
     void end_pass();
@@ -82,6 +85,9 @@ public:
     void reserve(size_t arena_bytes, size_t draw_count);
     void create_texture(TextureId id, const TextureDesc& desc);
     void update_texture(TextureId id, uint32_t mip, ArenaRange data);   // one whole mip level, tightly packed
+    // Copies a whole mip into separately owned storage, leaving the vertex/index arena small.
+    void update_texture(TextureId id, uint32_t mip, const void* bytes, size_t size);
+    const uint8_t* texture_bytes(const TextureUpdate& update) const;
     void destroy_texture(TextureId id);
     void clear(const ClearOp& op);                                     // inside a pass
     void draw(const DrawCall& call);                                   // inside a pass
@@ -183,6 +189,9 @@ struct GpuOptions {
     std::vector<uint64_t> probe_frames;
     std::string probe_dir;                           // where frame_<n>.bmp files go; "" = do not save images
     std::function<void(const std::string&)> log;     // receives each probe line (the host passes its log)
+    // Vita-only remaining user RAM left outside vitaGL's pools; already backed heap/guest blocks are excluded.
+    // Smoke app default; native launcher sets its measured budget (M15-D4).
+    uint32_t vita_free_ram_bytes = 16u << 20;
 };
 using SdlGpuOptions = GpuOptions;   // the SDL GPU backend's name for them, from before the GLES2 backend
 
@@ -232,7 +241,10 @@ void last_color_clear(const FrameList& frame, float rgba[4]);
 // queue may exceed its capacity by the number of listed frames pending. Thread-safe.
 class FrameQueue {
 public:
-    explicit FrameQueue(size_t capacity = 2);
+    // A nonzero fresh_recordings budget waits for recycled storage after that
+    // many fresh acquisitions (M15 memory note). The producer must acquire each
+    // recording here; zero retains the desktop's nonblocking behavior.
+    explicit FrameQueue(size_t capacity = 2, size_t fresh_recordings = 0);
     ~FrameQueue();
     FrameQueue(const FrameQueue&) = delete;
     FrameQueue& operator=(const FrameQueue&) = delete;
@@ -243,15 +255,26 @@ public:
     size_t push(FrameList&& frame);
     // Takes the oldest frame, waiting up to timeout_ns for one (0 = do not wait). False on timeout.
     bool pop_wait(FrameList& out, uint64_t timeout_ns);
+    // One cleared spare frame is shared between producer and consumer (M15 memory note). Acquisition moves it
+    // out; recycling keeps the larger arena and discards resource snapshots before retaining storage.
+    // Waits release the queue lock. Producer/consumer calls must finish before destruction.
+    FrameList acquire_frame();
+    void recycle_frame(FrameList&& frame);
     uint64_t dropped() const;
 
 private:
+    void recycle_locked(FrameList&& frame); // Caller holds lock_; frame has already been reset.
     size_t capacity_;
+    size_t fresh_recordings_left_;
+    bool wait_for_recycled_;
+    bool reusable_ready_ = false; // A clear-only frame is ready even with no vertex bytes.
+    FrameList reusable_;
     std::vector<uint64_t> kept_;   // sorted
     std::deque<FrameList> frames_;
     uint64_t dropped_ = 0;
     xplat_mutex* lock_;
     xplat_cond* arrived_;
+    xplat_cond* recycled_;
 };
 
 }  // namespace rhi

@@ -1,6 +1,7 @@
 #include "common/vita_path.h"
 
 #include <cctype>
+#include <filesystem>
 
 namespace xplat {
 namespace {
@@ -22,6 +23,17 @@ std::string vita_path(std::string_view path) {
     size_t start = 0;
     while (start < slashed.size() && slashed[start] == '/') ++start;   // "/Media" is the game folder's Media
     return std::string(kVitaDataRoot) + slashed.substr(start);
+}
+
+std::string vita_path_identity(std::string_view path) {
+    const std::string mapped = vita_path(path);
+    const size_t colon = mapped.find(':'); // vita_path always supplies a device.
+    std::string tail = mapped.substr(colon + 1);
+    if (tail.empty() || tail.front() != '/') tail.insert(tail.begin(), '/');
+    std::string identity = mapped.substr(0, colon + 1) +
+                           std::filesystem::path(tail).lexically_normal().generic_string();
+    for (char& c : identity) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return identity;
 }
 
 }  // namespace xplat

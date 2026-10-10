@@ -129,6 +129,11 @@ class Translation(unittest.TestCase):
     def test_stmxcsr_reports_the_precision_flag_set(self):
         self.assertIn("store32(eax, c.mxcsr | kMxcsrPrecision);", body(self.bodies, 0x00012B80))
 
+    def test_x87_arithmetic_uses_masked_invalid_result_helpers(self):
+        text = body(self.bodies, 0x00011400)
+        self.assertIn("x87_multiply(", text)
+        self.assertIn("x87_add(", text)
+
     def test_fs_0_is_the_tib_and_other_offsets_the_kpcr(self):
         text = body(self.bodies, 0x00012100)
         self.assertIn("load32(uint32_t(c.tib_base))", text)

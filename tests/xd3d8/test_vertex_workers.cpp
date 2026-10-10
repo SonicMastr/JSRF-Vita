@@ -83,6 +83,7 @@ TEST_CASE("the game's pool has one worker per core beyond the game thread, at mo
     using xd3d8::detail::default_worker_count;
     CHECK(default_worker_count(1) == 0);
     CHECK(default_worker_count(2) == 1);
+    CHECK(default_worker_count(3) == 2);   // M15-D5 Vita application cores
     CHECK(default_worker_count(4) == 3);
     CHECK(default_worker_count(5) == 4);
     CHECK(default_worker_count(32) == 4);

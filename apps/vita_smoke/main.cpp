@@ -13,6 +13,9 @@
 #include <vector>
 
 #include "smoke_scene.h"
+#if defined(__vita__)
+#include <psp2/kernel/processmgr.h>
+#endif
 
 namespace {
 
@@ -90,7 +93,10 @@ int run(Log& log) {
             if (smoke::button_held(pad, b)) held |= 1u << b;
         if (held != last_buttons) log.line("pad: buttons " + std::to_string(held));
         last_buttons = held;
+#if !defined(__vita__)
+        // Desktop smoke keeps its immediate pad shortcut; Vita's event pump owns the two-second hold (M15-D9).
         if ((pad.buttons & XPLAT_PAD_START) && (pad.buttons & XPLAT_PAD_BACK)) break;
+#endif
         if (!backend->execute(smoke::build_frame(frame, pad), err)) {
             log.line("rhi: " + err);
             result = 1;
@@ -115,7 +121,26 @@ int run(Log& log) {
 
 }  // namespace
 
+#if defined(__vita__)
+// Device core: SceShaccCg exhausted the default 256 KiB launcher stack while
+// compiling the combiner (DFAR below stack base; Vita notes, 2026-10-09).
+// The complete O1 compile peaked at 311,472 bytes; leave margin for compiler paths.
+extern "C" {
+unsigned int sceUserMainThreadStackSize = 1u << 20;
+}
+#endif
+
 int main(int, char**) {
-    Log log;
-    return run(log);
+    int result = 0;
+    {
+        Log log;
+        result = run(log);
+    }
+#if defined(__vita__)
+    // vitaGL keeps its GXM context alive until process exit. Returning through
+    // newlib tries to free its still GPU-mapped heap (BLOCK_IN_USE on the devkit;
+    // Vita notes section 5). Release the process after our own cleanup, like native.
+    sceKernelExitProcess(result);
+#endif
+    return result;
 }

@@ -4,6 +4,15 @@
 
 #include "common/vita_path.h"
 
+TEST_CASE("Vita file identity recognizes device-rooted aliases without realpath") {
+    CHECK(xplat::vita_path_identity("hashes.txt") == "ux0:/data/jsrf/hashes.txt");
+    CHECK(xplat::vita_path_identity("UX0:data/jsrf/./folder/../HASHES.txt") ==
+          xplat::vita_path_identity("ux0:/data/jsrf/hashes.txt"));
+    CHECK(xplat::vita_path_identity("ux0:/../../hashes.txt") == "ux0:/hashes.txt");
+    CHECK(xplat::vita_path_identity("app0:/hashes.txt") != xplat::vita_path_identity("hashes.txt"));
+    CHECK(xplat::vita_path_identity("ux0:data/jsrf/hashes.txt") != xplat::vita_path_identity("other.txt"));
+}
+
 TEST_CASE("a relative path goes under ux0:data/jsrf/, with forward slashes") {
     CHECK(xplat::vita_path("Media\\Title\\TitleE.dat") == "ux0:data/jsrf/Media/Title/TitleE.dat");
     CHECK(xplat::vita_path("userdata/hdd") == "ux0:data/jsrf/userdata/hdd");

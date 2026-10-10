@@ -57,7 +57,7 @@ Exactness of shading is M5's goal, not M3b's.
 | M3b-D1 | **M3b delivers the whole title screen, with approximate shading:** logos, warning, the city, the characters and the 3D title logo. | Umbrella M3 exit: "boot logos and title screen render (shading may be wrong)". Fixed function alone would leave out the title logo and the characters, which are 41% of title draws (survey §2.2). User decision. |
 | M3b-D2 | **Hybrid vertex processing.** Fixed-function draws are transformed on the GPU by one precompiled, uniform-driven vertex shader. NV2A vertex programs run in a CPU interpreter (`libs/xshader`) that outputs NV2A window coordinates (oPos, plus a clip-space w), which `xd3d8` maps to clip space (§4.5). | Fixed function covers 59% of title draws, including the 187k-index city; the GPU does that cheaply. Only about 25k vertices a frame need interpreting. The interpreter is the reference interpreter umbrella §10 asks for, so M5's GPU translator can be checked against it. No runtime shader compiler is needed yet. User decision. |
 | M3b-D3 | **Fixed, precompiled GPU programs.** A small HLSL program family in `libs/rhi`, compiled at build time by the Windows SDK's `fxc` to DXBC SM 5.1 and embedded in the binary. The SDL GPU device is created for DXBC only, which selects Direct3D 12. | SDL3's D3D12 backend accepts DXBC SM 5.1 (`SDL_GPU_SHADERFORMAT_DXBC`). `fxc` ships with every installed Windows SDK. No new dependency; no binaries committed. Vulkan waits for a SPIR-V path (M5). |
-| M3b-D4 | **`rhi` becomes the umbrella §9.1 command set, still recorded.** FrameList commands are values; each draw is one self-describing record that carries its state and its uniform blocks (plan rulings R1, R6). Per-frame bulk data (vertices, indices, texture uploads) lives in an arena owned by the FrameList. | M3a-D2's recorded design stays: the main thread never touches guest memory, and the recorded stream is the trace format umbrella §10 wants. |
+| M3b-D4 | **`rhi` becomes the umbrella §9.1 command set, still recorded.** FrameList commands are values; each draw is one self-describing record that carries its state and its uniform blocks (plan rulings R1, R6). Per-frame vertices and indices live in an arena owned by the FrameList. Texture uploads also support separate immutable mip snapshots (M15 amendment below). | M3a-D2's recorded design stays: the main thread never touches guest memory, and the recorded stream is the trace format umbrella §10 wants. |
 | M3b-D5 | **Vertex and index data are copied per draw into the frame arena**, not mirrored as GPU buffers. | The game re-locks dynamic buffers every frame and never calls Unlock (survey §7), so a per-draw copy is always correct with no dirty tracking. It also rebases base-vertex draws, which `rhi` does not support. At about 0.5 MB of indices plus vertices per frame, the cost is acceptable. |
 | M3b-D6 | **Textures are created at `CreateTexture`, upload on first bind and again after a Lock.** A `LockRect` marks the texture dirty, and the next draw that binds it re-uploads. (Amended by the final review: creation moved from the first bind to `D3DDevice_CreateTexture`, because the game creates its textures while loading but binds 100 of them first at the title's first frame, where creating them stalled the render thread about 50 ms; facts §10.1.) | Every texture write before the title goes through `D3DTexture_LockRect` (survey §6: 1,162 locks, no content change after first bind). The umbrella's write-watch fallback stays deferred (risk M3b-R2). |
 | M3b-D7 | **Load the D3D default state at CreateDevice** from the XDK's own tables in the mapped XBE. | xd3d8 skips the original default-state setup, so every state the game never sets reads 0, including COLORWRITEENABLE (survey §4). The tables are read at run time, so no game data is copied into source. |
@@ -134,10 +134,17 @@ host → xd3d8, xdsound, xapi → rhi, xshader, xgraphics, xkrnl → xplat
 
 The API stays a recorder (M3a-D2). The game's thread records; the main thread executes. Besides M3a's `BeginFrame`/`BeginPass`/`EndPass`/`Present`:
 
+M15 adds bounded storage reuse: the queue retains one cleared spare frame from a completed or dropped frame,
+after resource transfer. The first command of the next recording acquires it; reset clears every record, resource snapshot
+and arena size while retaining capacity. Pending queue capacity and protected-frame behavior are unchanged.
+
 - **Arena:** `append(bytes)` copies vertex, index and texture data into the frame's arena, 4-byte aligned, and returns an `ArenaRange` (offset and size).
 - **Textures:**
   - `create_texture(id, TextureDesc)`, with a 2D format of RGBA8, BC1 or BC2 and its size and mip count;
   - `update_texture(id, mip, arena range)`, one whole level, tightly packed;
+  - M15 adds `update_texture(id, mip, bytes, size)`: a separately owned immutable mip snapshot. The game's
+    texture cache uses this form to avoid arena growth peaks on the Vita. A queue drop transfers ownership
+    without copying pixels; the arena-range form retains its original copy/rebase behavior;
   - `destroy_texture(id)`.
 
   Ids are allocated by the recorder, are never reused and stay valid across frames.
@@ -164,7 +171,7 @@ The API stays a recorder (M3a-D2). The game's thread records; the main thread ex
 
 `validate()` grows to check, within the frame:
 - clears and draws happen only inside a pass;
-- texture ids are nonzero, a created texture has a size, and update data lies in the arena;
+- texture ids are nonzero, a created texture has a size, and update data lies in its owned snapshot or the arena;
 - a draw's layout fits its stride, its arena ranges are in bounds, its first and count fit its vertices or indices, every index names one of its vertices, and its count fits the primitive;
 - a draw binds a texture in every stage its ProgramKey reads.
 
@@ -174,7 +181,7 @@ The `null` backend records every command and its statistics, which the unit test
 
 The `sdlgpu` backend:
 - renders each frame into its own 640×480 RGBA8 colour texture and a depth-stencil texture of the same size (D24S8, or D32F-S8 where the device lacks D24S8), then blits the colour texture to the swapchain (plan ruling R2). The frame probe downloads that texture (a swapchain image cannot be downloaded), and the game's 640×480 coordinates do not depend on the window's size;
-- runs every texture create and update of a frame, and the upload of its arena into one GPU buffer that is the frame's vertex and index buffer, in one copy pass before the frame's render passes; it releases destroyed textures after submitting the frame (plan ruling R3);
+- runs every texture create and update of a frame, and the upload of its arena into one GPU buffer that is the frame's vertex and index buffer, in one copy pass before the frame's render passes; it releases destroyed textures after submitting the frame (plan ruling R3). Owned mip snapshots are packed after the arena in the transfer buffer, including in texture-only frames. GLES2 uploads them directly, so its vertex buffer contains only the draw arena;
 - caches one `SDL_GPUGraphicsPipeline` per (PipelineState, VertexLayout, primitive) and one sampler per Sampler. The ProgramKey reaches the fixed programs as uniforms (§4.4), so it does not select a pipeline;
 - runs alpha test in the pixel shader, because SDL GPU has no fixed alpha test;
 - executes a clear inside a pass by ending the render pass and beginning another that clears what the clear names and keeps the rest, because SDL GPU clears only as a render pass begins.

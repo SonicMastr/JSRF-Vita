@@ -31,6 +31,33 @@ uint32_t bits_of(float f) {
 
 }  // namespace
 
+TEST_CASE("x87: portable counters exclude exact hooks and disabled calls") {
+    struct Restore {
+        ~Restore() { game::x87::set_exact_hooks(nullptr); game::x87::set_portable_counting(false); }
+    } restore;
+    using namespace game::x87;
+    set_exact_hooks(nullptr);
+    reset_portable_counts();
+    set_portable_counting(true);
+    CHECK(atan2_to_angle(1.0, 0.0, 2.0f) == 3);
+    CHECK(sin_cos(0.0f).cos == 1.0f);
+    auto counts = portable_counts();
+    CHECK(counts[size_t(PortableSequence::Atan2ToAngle)] == 1);
+    CHECK(counts[size_t(PortableSequence::SinCos)] == 1);
+    const ExactHooks exact{&fake_atan2_to_angle, &fake_sin_cos};
+    set_exact_hooks(&exact);
+    CHECK(atan2_to_angle(1.0, 0.0, 2.0f) == 1234);
+    CHECK(sin_cos(0.0f).cos == 0.5f);
+    CHECK(portable_counts() == counts);
+    set_exact_hooks(nullptr);
+    set_portable_counting(false);
+    CHECK(atan2_to_angle(1.0, 0.0, 2.0f) == 3);
+    CHECK(portable_counts() == counts);
+    reset_portable_counts();
+    CHECK(portable_counts() == PortableCounts{});
+    CHECK(std::strcmp(portable_sequence_name(PortableSequence::SinCos), "sin_cos") == 0);
+}
+
 TEST_CASE("x87: atan2_to_angle is atan2(y, x) times the scale, rounded to nearest") {
     game::x87::set_exact_hooks(nullptr);
     CHECK(atan2_to_angle(0.0, 1.0, 2.0f) == 0);

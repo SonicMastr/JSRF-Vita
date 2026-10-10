@@ -11,11 +11,13 @@ GuestMemory::~GuestMemory() {
     xmem::set_base(saved_base_);
 }
 
-bool GuestMemory::reserve(std::string& err) {
+bool GuestMemory::reserve(std::string& err, ReserveBlock reserve_block) {
     // Anywhere: nothing in the block depends on its host address (spec M14-D2). Below 4 GB is not needed either.
-    base_ = static_cast<uint8_t*>(xplat_vm_reserve(nullptr, kGuestBlockEnd, 0));
+    base_ = static_cast<uint8_t*>(reserve_block ? reserve_block(kGuestBlockEnd)
+                                              : xplat_vm_reserve(nullptr, kGuestBlockEnd, 0));
     if (!base_) {
-        err = "cannot reserve the guest block (" + std::to_string(kGuestBlockEnd >> 20) + " MB of address space)";
+        err = "cannot reserve the guest block (" + std::to_string(kGuestBlockEnd) + " bytes, " +
+              std::to_string(kGuestBlockEnd >> 20) + " MiB)";
         return false;
     }
     saved_base_ = xmem::base();

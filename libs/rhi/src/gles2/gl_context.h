@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 // Where the GLES2 backend's OpenGL ES 2.0 context comes from (spec M13 §3, M15). One implementation per platform, each in
 // its own file:
 //   - context_sdl.cpp, desktops: an ES 2.0 context SDL3 makes on an xplat window created with XPLAT_WINDOW_OPENGL_ES;
@@ -9,6 +10,7 @@
 #include "gles2/gl_driver.h"
 
 struct xplat_window;
+namespace rhi { struct GpuOptions; }
 
 namespace rhi::gles2 {
 
@@ -25,9 +27,14 @@ public:
     virtual const char* name() const = 0;
     // What the backend must know about the driver behind the context (gl_driver.h).
     virtual DriverTraits traits() const = 0;
+    // Native upload errors that a compatibility wrapper cannot report as GL errors.
+    virtual int texture_upload_status() const { return 0; }
+    // Optional platform cache. A miss returns zero and Programs compiles from its source; desktops default to misses.
+    virtual uint32_t load_cached_program(const std::string&) { return 0; }
+    virtual void save_cached_program(uint32_t, const std::string&) {}
 };
 
 // Makes the platform's context and makes it current on the calling thread. nullptr with `err` set on failure.
-std::unique_ptr<GlContext> create_context(xplat_window* window, std::string& err);
+std::unique_ptr<GlContext> create_context(xplat_window* window, const GpuOptions& options, std::string& err);
 
 }  // namespace rhi::gles2

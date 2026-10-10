@@ -1,6 +1,7 @@
 #include "cli.h"
 
 #include <cstdlib>
+#include <fstream>
 #include <string_view>
 
 #include "platform.h"
@@ -41,6 +42,15 @@ bool parse_name_list(const std::string& text, std::vector<std::string>& names) {
 constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout", "--ab", "--ab-every", "--stack-scrub",
                                                    "--recompiled"};
 
+// The shared parser's options with no value. File lines and argv expansion must agree on their shape (M15-D2).
+bool flag_option(std::string_view option) {
+    constexpr std::string_view flags[] = {"--check-layout", "--hidden-window", "--deterministic", "--unpaced",
+                                          "--mute", "--stack-scrub"};
+    for (std::string_view flag : flags)
+        if (option == flag) return true;
+    return false;
+}
+
 // Adds `option` to `named` if it is hybrid-only and not named yet.
 void note_hybrid_only(std::string_view option, std::vector<std::string>& named) {
     for (const std::string_view hybrid_only : kHybridOnlyOptions) {
@@ -55,7 +65,7 @@ void note_hybrid_only(std::string_view option, std::vector<std::string>& named) 
 }  // namespace
 
 const char* const kUsage =
-    "usage: jsrf --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--hidden-window] [--run-for <seconds>]\n"
+    "usage: jsrf [--options <file>] --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--hidden-window] [--run-for <seconds>]\n"
     "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>] [--input-script <file>] [--record <file>]\n"
     "            [--deterministic [--unpaced]] [--hash-log <file>] [--hash-compare <file>]\n"
     "            [--poke <addr>=<dword>@<frame> | *<pointer>+<offset>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
@@ -63,7 +73,8 @@ const char* const kUsage =
     "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2|null]\n"
     "       jsrf --check-layout\n";
 
-std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
+// Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
+static std::optional<Options> parse_arguments(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
     Options o;
     bool have_data = false;
     bool have_ab_every = false;
@@ -121,11 +132,11 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         if (a == "--probe-dir") {
             // The folder must exist: the backend writes into it during the run, so a typo fails at startup instead.
             std::error_code ec;
-            if (i + 1 >= argc || !std::filesystem::is_directory(argv[i + 1], ec)) {
+            if (i + 1 >= argc || !std::filesystem::is_directory(platform::file_path(argv[i + 1]), ec)) {
                 err = "--probe-dir: folder does not exist";
                 return std::nullopt;
             }
-            o.probe_dir = argv[++i];
+            o.probe_dir = platform::file_path(argv[++i]).string();
             continue;
         }
         if (a == "--poke") {
@@ -208,7 +219,8 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
                 err = "--replacements needs a value";
                 return std::nullopt;
             }
-            o.replacements = argv[++i];
+            const std::string value = argv[++i];
+            o.replacements = value == "none" ? value : platform::file_path(value).string();
             continue;
         }
         else if (a == "--recompiled") {
@@ -227,7 +239,7 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
             err = std::string(a) + " needs a value";
             return std::nullopt;
         }
-        *target = argv[++i];
+        *target = platform::file_path(argv[++i]);
     }
     if (o.unpaced && !o.deterministic) {
         err = "--unpaced needs --deterministic";
@@ -252,7 +264,7 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         }
         // Recording into the script being played would empty it before it is read.
         if (!o.input_script.empty() &&
-            std::filesystem::weakly_canonical(o.record, ec) == std::filesystem::weakly_canonical(o.input_script, ec)) {
+            platform::comparison_path(o.record) == platform::comparison_path(o.input_script)) {
             err = "--record must name a different file than --input-script";
             return std::nullopt;
         }
@@ -327,7 +339,7 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
             return std::nullopt;
         }
         if (!o.hash_compare.empty() &&
-            std::filesystem::weakly_canonical(o.hash_log, ec) == std::filesystem::weakly_canonical(o.hash_compare, ec)) {
+            platform::comparison_path(o.hash_log) == platform::comparison_path(o.hash_compare)) {
             err = "--hash-log must name a different file than --hash-compare";
             return std::nullopt;
         }
@@ -340,6 +352,106 @@ std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::p
         if (o.data.empty()) o.data = ".";
     }
     return o;
+}
+
+bool read_option_file(const std::filesystem::path& path, std::vector<std::string>& args, std::string& err) {
+    const std::filesystem::path io_path = platform::file_path(path);
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(io_path, ec);
+    if (!ec && !exists) return true;
+    if (ec || !std::filesystem::is_regular_file(io_path, ec)) {
+        err = "options: cannot read " + path.string();
+        return false;
+    }
+    std::ifstream file(io_path, std::ios::binary);
+    if (!file) {
+        err = "options: cannot open " + path.string();
+        return false;
+    }
+
+    std::vector<std::string> parsed;
+    size_t line_number = 0;
+    for (std::string line; std::getline(file, line);) {
+        ++line_number;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        // Windows editors may write a UTF-8 BOM even for this plain-text device configuration.
+        if (line_number == 1 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
+        const size_t start = line.find_first_not_of(" \t");
+        if (start == std::string::npos || line[start] == '#') continue;
+        const size_t split = line.find_first_of(" \t", start);
+        const std::string option = line.substr(start, split == std::string::npos ? std::string::npos : split - start);
+        if (option.size() < 3 || option.compare(0, 2, "--") != 0 || option == "--options" ||
+            line.find('\0') != std::string::npos) {
+            err = "options " + path.string() + ":" + std::to_string(line_number) +
+                  ": expected one option; nested --options is not allowed";
+            return false;
+        }
+        const size_t value = split == std::string::npos ? std::string::npos : line.find_first_not_of(" \t", split);
+        const bool flag = flag_option(option);
+        if ((flag && value != std::string::npos) || (!flag && value == std::string::npos)) {
+            err = "options " + path.string() + ":" + std::to_string(line_number) + ": " + option +
+                  (flag ? " takes no value" : " needs a value");
+            return false;
+        }
+        parsed.push_back(option);
+        if (value != std::string::npos) parsed.push_back(line.substr(value));
+    }
+    if (file.bad()) {
+        err = "options: read error on " + path.string();
+        return false;
+    }
+    args.insert(args.end(), parsed.begin(), parsed.end());
+    return true;
+}
+
+static std::optional<Options> parse_options(int argc, char** argv, const std::filesystem::path& exe_dir,
+                                          std::vector<std::string> files, std::string& err) {
+    std::vector<std::string> explicit_args;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view option = argv[i];
+        if (option == "--options") {
+            if (i + 1 >= argc || std::string_view(argv[i + 1]).empty()) {
+                err = "--options needs a file";
+                return std::nullopt;
+            }
+            if (!read_option_file(argv[++i], files, err)) return std::nullopt;
+            continue;
+        }
+        explicit_args.emplace_back(option);
+        // M15-D2: file arguments precede argv even when --options is last. Keep each option's value paired with
+        // it during that split: a filename literally named --options must never be treated as an include.
+        if (!flag_option(option) && i + 1 < argc) explicit_args.emplace_back(argv[++i]);
+    }
+    std::vector<std::string> arguments{argc > 0 ? argv[0] : "jsrf"};
+    arguments.insert(arguments.end(), files.begin(), files.end());
+    arguments.insert(arguments.end(), explicit_args.begin(), explicit_args.end());
+    std::vector<char*> pointers;
+    for (std::string& argument : arguments) pointers.push_back(argument.data());
+    return parse_arguments(int(pointers.size()), pointers.data(), exe_dir, err);
+}
+
+std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
+    return parse_options(argc, argv, exe_dir, {}, err);
+}
+
+std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesystem::path& config, std::string& err) {
+    std::vector<std::string> defaults{
+        "--xbe", "ux0:data/jsrf/game/default.xbe", "--userdata", "ux0:data/jsrf/userdata",
+        "--log", "ux0:data/jsrf/jsrf.log", "--renderer", "gles2"};
+    if (!read_option_file(config, defaults, err)) return std::nullopt;
+    // Installed newlib _start prepends a synthetic argv[0]; TMServer supplies
+    // the host SELF path as its first load argument (device validation note).
+    // Recognize only that leading launch path, keeping all other args strict.
+    if (argc > 1) {
+        const std::string_view first = argv[1];
+        const size_t slash = first.find_last_of("/\\");
+        if (first.substr(0, 6) == "host0:" && slash != std::string_view::npos &&
+            first.substr(slash + 1) == "eboot.bin") {
+            --argc;
+            ++argv;
+        }
+    }
+    return parse_options(argc, argv, "app0:", std::move(defaults), err);
 }
 
 std::filesystem::path exe_dir() {

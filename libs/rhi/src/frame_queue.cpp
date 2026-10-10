@@ -9,16 +9,48 @@
 
 namespace rhi {
 
-FrameQueue::FrameQueue(size_t capacity)
-    : capacity_(capacity == 0 ? 1 : capacity), lock_(xplat_mutex_create()), arrived_(xplat_cond_create()) {
+FrameList FrameQueue::acquire_frame() {
+    FrameList frame;
+    xplat_mutex_lock(lock_);
+    while (wait_for_recycled_ && !reusable_ready_ && fresh_recordings_left_ == 0)
+        xplat_cond_wait(recycled_, lock_);
+    if (reusable_ready_) {
+        std::swap(frame, reusable_);
+        reusable_ready_ = false;
+    } else if (wait_for_recycled_) {
+        --fresh_recordings_left_;
+    }
+    xplat_mutex_unlock(lock_);
+    return frame;
+}
+
+void FrameQueue::recycle_locked(FrameList&& frame) {
+    if (!reusable_ready_ || frame.arena().capacity() >= reusable_.arena().capacity())
+        reusable_ = std::move(frame);
+    reusable_ready_ = true;
+    if (recycled_) xplat_cond_signal(recycled_);
+}
+
+void FrameQueue::recycle_frame(FrameList&& frame) {
+    frame.reset();
+    xplat_mutex_lock(lock_);
+    recycle_locked(std::move(frame));
+    xplat_mutex_unlock(lock_);
+}
+
+FrameQueue::FrameQueue(size_t capacity, size_t fresh_recordings)
+    : capacity_(capacity == 0 ? 1 : capacity), fresh_recordings_left_(fresh_recordings),
+      wait_for_recycled_(fresh_recordings != 0), lock_(xplat_mutex_create()), arrived_(xplat_cond_create()),
+      recycled_(wait_for_recycled_ ? xplat_cond_create() : nullptr) {
     // Nothing can hand frames over without them; stop loudly, like xkrnl's ExitSignal does.
-    if (!lock_ || !arrived_) {
+    if (!lock_ || !arrived_ || (wait_for_recycled_ && !recycled_)) {
         std::fprintf(stderr, "rhi: cannot create the frame queue's mutex or condition variable\n");
         std::abort();
     }
 }
 
 FrameQueue::~FrameQueue() {
+    if (recycled_) xplat_cond_destroy(recycled_);
     xplat_cond_destroy(arrived_);
     xplat_mutex_destroy(lock_);
 }
@@ -47,6 +79,9 @@ size_t FrameQueue::push(FrameList&& frame) {
         const auto after = frames_.erase(victim);
         FrameList& next = after == frames_.end() ? frame : *after;
         next.absorb_resources(std::move(dropped));
+        // Its resources now belong to next. Reuse the obsolete draw storage instead of fragmenting the host heap.
+        dropped.reset();
+        recycle_locked(std::move(dropped));
         ++dropped_;
         dropped_now = 1;
     }

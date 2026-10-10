@@ -1,8 +1,24 @@
 #include <cstring>
+#include <algorithm>
+#include <stdexcept>
+#include <limits>
 
 #include "rhi/rhi.h"
+#include "arena_reserve.h"
 
 namespace rhi {
+
+void FrameList::reset() {
+    frame_number_ = 0;
+    commands_.clear();
+    passes_.clear();
+    arena_.clear();
+    texture_creates_.clear();
+    texture_updates_.clear();
+    texture_destroys_.clear();
+    clears_.clear();
+    draws_.clear();
+}
 
 void FrameList::begin_frame(uint64_t frame_number) {
     frame_number_ = frame_number;
@@ -33,12 +49,23 @@ ArenaRange FrameList::allocate(size_t size) {
     // Every range starts on a 4-byte boundary. The GPU reads vertices (4-byte floats and colours) and 16-bit indices in
     // place from the uploaded arena, so each element must start naturally aligned.
     const size_t offset = (arena_.size() + 3) & ~size_t(3);
-    arena_.resize(offset + size);
+    if (size > arena_.max_size() - offset) throw std::length_error("frame arena exceeds addressable storage");
+    const size_t needed = offset + size;
+    if (needed > arena_.capacity()) {
+        // M15 device memory note: libstdc++ doubles on resize, holding old and new arenas together and
+        // exhausting the 64 MiB heap at the title. Explicit 1.5x growth keeps that transient peak lower
+        // on every STL; reserve still makes the last-frame size estimate a single allocation normally.
+        const size_t capacity = arena_.capacity();
+        const size_t extra = capacity / 2;
+        const size_t grown = capacity > arena_.max_size() - extra ? arena_.max_size() : capacity + extra;
+        detail::reserve_frame_arena(arena_, std::max(needed, grown));
+    }
+    arena_.resize(needed);
     return ArenaRange{uint32_t(offset), uint32_t(size)};
 }
 
 void FrameList::reserve(size_t arena_bytes, size_t draw_count) {
-    arena_.reserve(arena_bytes);
+    detail::reserve_frame_arena(arena_, arena_bytes);
     draws_.reserve(draw_count);
     commands_.reserve(draw_count + 8);   // a frame's commands are mostly its draws
 }
@@ -51,6 +78,19 @@ void FrameList::create_texture(TextureId id, const TextureDesc& desc) {
 void FrameList::update_texture(TextureId id, uint32_t mip, ArenaRange data) {
     texture_updates_.push_back(TextureUpdate{id, mip, data});
     commands_.push_back(Command::UpdateTexture);
+}
+
+void FrameList::update_texture(TextureId id, uint32_t mip, const void* bytes, size_t size) {
+    if (size > std::numeric_limits<uint32_t>::max()) throw std::length_error("texture upload exceeds addressable storage");
+    auto pixels = std::make_shared<std::vector<uint8_t>>(size);
+    if (size != 0) std::memcpy(pixels->data(), bytes, size);
+    texture_updates_.push_back(TextureUpdate{id, mip, {0, uint32_t(size)}, std::move(pixels)});
+    commands_.push_back(Command::UpdateTexture);
+}
+
+const uint8_t* FrameList::texture_bytes(const TextureUpdate& update) const {
+    if (update.pixels) return update.pixels->data() + update.data.offset;
+    return arena_.data() + update.data.offset;
 }
 
 void FrameList::destroy_texture(TextureId id) {
@@ -86,9 +126,14 @@ void FrameList::absorb_resources(FrameList&& dropped) {
                 moved.push_back(c);
                 break;
             case Command::UpdateTexture: {
-                // The dropped frame's records point into its own arena; copy the bytes into this arena.
                 const TextureUpdate& u = dropped.texture_updates_[update++];
-                updates.push_back(TextureUpdate{u.id, u.mip, append(dropped.arena_.data() + u.data.offset, u.data.size)});
+                if (u.pixels) {
+                    // Ownership follows the command; immutable bytes need no copy while either frame exists.
+                    updates.push_back(u);
+                } else {
+                    // Legacy ranges point into the dropped arena and must be copied before it is freed.
+                    updates.push_back(TextureUpdate{u.id, u.mip, append(dropped.texture_bytes(u), u.data.size)});
+                }
                 moved.push_back(c);
                 break;
             }

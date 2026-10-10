@@ -33,6 +33,10 @@ struct Options {
 void install(const Options& options);
 void uninstall();
 
+// M15-D5: exercise the actual native CPU thread-local state on two host threads before guest code starts.
+// Uses no kernel objects or guest allocations, so it cannot change a deterministic guest layout.
+bool check_thread_local_storage();
+
 // The host function translated code reaches at `address`: a kernel import's thunk value or an XDK function's start.
 // Replaces any earlier entry.
 void set_external(uint32_t address, xkrnl::NativeEntry entry);

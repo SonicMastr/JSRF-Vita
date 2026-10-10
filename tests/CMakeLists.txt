@@ -72,9 +72,10 @@ set_tests_properties(unit PROPERTIES TIMEOUT 600)
 
 target_sources(jsrf_tests PRIVATE xkrnl/test_exports.cpp)
 target_link_libraries(jsrf_tests PRIVATE xkrnl)
+target_sources(jsrf_tests PRIVATE xkrnl/test_host_stacks.cpp)
 
 target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp xplat/test_timers.cpp xplat/test_audio.cpp
-  xplat/test_vm_book.cpp xplat/test_vita_path.cpp)
+  xplat/test_vm_book.cpp xplat/test_vita_path.cpp xplat/test_vita_pad.cpp xplat/test_stack_usage.cpp)
 target_link_libraries(jsrf_tests PRIVATE xplat)
 
 # The window tests push SDL events directly, so they link SDL itself as well as xplat.
@@ -101,13 +102,15 @@ target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp xapi/test
 target_link_libraries(jsrf_tests PRIVATE xapi)
 
 # The native host's runtime (spec M14-D6, D8) over the recompiler's fixture translation.
-target_sources(jsrf_tests PRIVATE native/test_guest_calls.cpp native/test_adapter_tables.cpp native/test_kernel_imports.cpp native/test_guest_memory.cpp)
+target_sources(jsrf_tests PRIVATE native/test_guest_calls.cpp native/test_adapter_tables.cpp native/test_kernel_imports.cpp native/test_guest_memory.cpp native/test_x87_profile.cpp)
 target_link_libraries(jsrf_tests PRIVATE native_runtime recomp_fixtures)
 
 target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp
   rhi/test_frame_commands.cpp rhi/test_validate_draws.cpp rhi/test_null_backend_textures.cpp rhi/test_probe.cpp
   rhi/test_render_targets.cpp
   rhi/test_draw_types.cpp
+  rhi/test_program_cache.cpp
+  rhi/test_cached_programs.cpp
   rhi/test_gles2_inputs.cpp rhi/test_gles2_mapping.cpp rhi/test_gles2_driver.cpp rhi/test_smoke_scene.cpp)
 target_link_libraries(jsrf_tests PRIVATE rhi jsrf_smoke_scene)
 # The SDL GPU backend (Direct3D 12, DXBC programs) exists on Windows only (libs/rhi/CMakeLists.txt).
@@ -138,7 +141,7 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/s
 # The host code both hosts share (host_common/, spec M14-D9), on x86 and x64. tests/host_common also holds
 # xbe_builder.h, which the hybrid host's loader tests use too.
 target_sources(jsrf_tests PRIVATE host_common/test_xbe.cpp host_common/test_csv.cpp host_common/test_symbol_db.cpp
-  host_common/test_log_cli.cpp host_common/test_render_loop.cpp host_common/test_frame_stats.cpp
+  host_common/test_log_cli.cpp host_common/test_option_file.cpp host_common/test_render_loop.cpp host_common/test_frame_stats.cpp
   host_common/test_input_script.cpp host_common/test_input_sources.cpp
   host_common/test_lockstep_watchdog.cpp host_common/test_lockstep_hash.cpp host_common/test_lockstep_log.cpp
   host_common/test_frame_lockstep.cpp host_common/test_cri_glue.cpp)
