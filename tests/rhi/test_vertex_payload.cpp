@@ -389,6 +389,92 @@ TEST_CASE("vertex payload admission scans groups tails padding and packed bytes 
     CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
 }
 
+TEST_CASE("vertex payload admission keeps mixed unaligned declarations and group tails exact") {
+    xshader::Instruction position;
+    position.mac=xshader::MacOp::Mov; position.a.type=xshader::RegType::Input;
+    position.input_index=3; position.output=xshader::Output::Pos; position.output_mask=15;
+    xshader::Instruction reciprocal;
+    reciprocal.ilu=xshader::IluOp::Rcp; reciprocal.c.type=xshader::RegType::Input;
+    reciprocal.input_index=7; reciprocal.output=xshader::Output::D0;
+    reciprocal.output_from_ilu=true; reciprocal.output_mask=15; reciprocal.final=true;
+    std::string reason;
+    auto shader=rhi::VertexProgramSnapshot::create(xshader::Program{{position,reciprocal}},{},reason);
+    REQUIRE_MESSAGE(bool(shader),reason);
+    float constants[192][4]{};
+    auto data=rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    REQUIRE(bool(data));
+    constexpr unsigned stride=21, count=130;
+    uint8_t raw[stride*count]{};
+    for(unsigned vertex=0;vertex<count;++vertex) {
+        const float xyz[]={1,-2,3},denominator=2;
+        std::memcpy(raw+vertex*stride+1,xyz,sizeof xyz);
+        std::memcpy(raw+vertex*stride+17,&denominator,sizeof denominator);
+    }
+    rhi::FrameList frame;
+    rhi::DrawCall draw; draw.program.vertex=rhi::VertexMode::Nv2a; draw.vertex_data=data;
+    draw.layout.stride=stride; draw.layout.count=2;
+    draw.layout.attributes[0]={rhi::AttribSlot(0),rhi::AttribType::Float3,1};
+    draw.layout.attributes[1]={rhi::AttribSlot(1),rhi::AttribType::Float1,17};
+    draw.vertices=frame.append(raw,sizeof raw);
+    CHECK_MESSAGE(rhi::native_vertex_bindings_supported(frame,draw,reason),reason);
+    const float zero=0;
+    std::memcpy(raw+(count-1)*stride+17,&zero,sizeof zero);
+    draw.vertices=frame.append(raw,sizeof raw);
+    const auto before=frame.arena();
+    CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
+    CHECK(reason=="vertex intermediate range requires CPU fallback at instruction 1");
+    CHECK(frame.arena()==before);
+    const uint32_t denormal_bits=1;
+    std::memcpy(raw+129*stride+1,&denormal_bits,sizeof denormal_bits);
+    draw.vertices=frame.append(raw,sizeof raw);
+    CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
+    CHECK(reason=="exceptional vertex input requires CPU fallback");
+}
+
+TEST_CASE("vertex payload admission preserves normalized byte extrema across group tails") {
+    xshader::Instruction reciprocal;
+    reciprocal.ilu = xshader::IluOp::Rcp;
+    reciprocal.c.type = xshader::RegType::Input;
+    reciprocal.input_index = 7;
+    reciprocal.output = xshader::Output::D0;
+    reciprocal.output_from_ilu = true;
+    reciprocal.output_mask = 15;
+    reciprocal.final = true;
+    float constants[192][4]{};
+    for (unsigned lane = 0; lane < 4; ++lane) {
+        for (auto& component : reciprocal.c.swizzle) component = uint8_t(lane);
+        std::string reason;
+        auto shader = rhi::VertexProgramSnapshot::create(xshader::Program{{reciprocal}}, {}, reason);
+        REQUIRE_MESSAGE(bool(shader), reason);
+        auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+        REQUIRE(bool(data));
+        // Odd stride/offset prevent aligned-word assumptions. The last two
+        // vertices belong to a separate 128-vertex admission group (M16).
+        constexpr unsigned stride = 7, count = 130;
+        std::array<uint8_t, stride * count> raw{};
+        for (unsigned vertex = 0; vertex < count; ++vertex)
+            for (unsigned component = 0; component < 4; ++component)
+                raw[vertex * stride + 1 + component] = uint8_t(1 + vertex % 255);
+        for (unsigned value = 0; value < 256; ++value) {
+            CAPTURE(lane);
+            CAPTURE(value);
+            raw[(count - 1) * stride + 1 + lane] = uint8_t(value);
+            rhi::FrameList frame;
+            rhi::DrawCall draw;
+            draw.program.vertex = rhi::VertexMode::Nv2a;
+            draw.vertex_data = data;
+            draw.layout.stride = stride;
+            draw.layout.count = 1;
+            draw.layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::UByte4Norm, 1};
+            draw.vertices = frame.append(raw.data(), raw.size());
+            const auto before = frame.arena();
+            CHECK(rhi::native_vertex_bindings_supported(frame, draw, reason) == (value != 0));
+            CHECK(reason == (value == 0 ? "vertex intermediate range requires CPU fallback at instruction 0" : ""));
+            CHECK(frame.arena() == before);
+        }
+    }
+}
+
 TEST_CASE("vertex payload point admission checks final masked and dual-issued size") {
     xshader::Instruction point;
     point.mac = xshader::MacOp::Mov; point.a.type = xshader::RegType::Input;

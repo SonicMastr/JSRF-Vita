@@ -787,6 +787,17 @@ real-game GXM adoption. Production census/budgets remain a separate gate.
 
 ## Risks
 
+Admission optimization must preserve the existing bit domain, 128-vertex
+group boundaries, declared FLOATn padding and exact fallback reasons. On ARM
+NEON, classify integer bits before comparisons so FPSCR.FZ cannot hide
+subnormals. Use strict compare/select to retain scalar signed-zero ties.
+Normalized UBYTE4 bounds may collect byte extrema before dividing endpoints
+by 255: normalization is monotone and the endpoint arithmetic stays identical.
+Defer constant interval storage until a program needs range propagation.
+Measure against a frozen scalar implementation with captured real bindings;
+microbenchmark gains establish only local admission cost, never game FPS.
+See [actual Razor and admission evidence](../notes/2026-10-11-m16-gxm-admission-performance.md).
+
 Specialized pixel variants times vertex variants/layouts can exhaust USSE;
 measure and bound ownership. Runtime compilation can be slow; validate
 cache imports and measure cold as well as warm starts. GPU precision or

@@ -6,6 +6,9 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 namespace rhi {
 struct NativeVertexScratch {
     xshader::BatchWorkspace batch;
@@ -27,6 +30,108 @@ uint32_t components(AttribType type) {
 }
 bool range_inside(const FrameList& source, ArenaRange range) {
     return uint64_t(range.offset) + range.size <= source.arena().size();
+}
+#if defined(__ARM_NEON)
+bool supported_vector(uint32x4_t bits) {
+    // M16 binding domain: classify before floating-point comparisons, because
+    // Vita FPSCR.FZ can otherwise hide subnormal inputs. Signed zero is valid.
+    const auto magnitude=vandq_u32(bits,vdupq_n_u32(0x7FFFFFFFu));
+    // Unsigned subtraction wraps words below the smallest normal above the
+    // accepted span; zero is admitted separately. This retains both endpoints
+    // of the scalar [0x00800000,0x5E800000] interval with fewer vector compares.
+    const auto normal=vcleq_u32(vsubq_u32(magnitude,vdupq_n_u32(0x00800000u)),
+                               vdupq_n_u32(0x5E000000u));
+    const auto valid=vorrq_u32(normal,vceqq_u32(magnitude,vdupq_n_u32(0)));
+    const auto pair=vand_u32(vget_low_u32(valid),vget_high_u32(valid));
+    return (vget_lane_u32(pair,0)&vget_lane_u32(pair,1))==UINT32_MAX;
+}
+template<unsigned Lanes>
+uint32x4_t float_attribute_bits(const uint8_t* raw) {
+    static_assert(Lanes>=1 && Lanes<=4);
+    // Exact-sized memcpy handles unaligned declarations and never reads past
+    // a FLOATn attribute. Missing lanes use declared padding (M3b facts §4).
+    uint32x4_t bits;
+    if constexpr(Lanes==4) std::memcpy(&bits,raw,16);
+    else {
+        uint32_t padded[4]={0,0,0,0x3F800000u};
+        std::memcpy(padded,raw,Lanes*4);
+        bits=vld1q_u32(padded);
+    }
+    return bits;
+}
+template<unsigned Lanes>
+bool float_attribute_supported(const uint8_t* base,size_t stride,size_t count) {
+    for(size_t vertex=0;vertex<count;++vertex)
+        if(!supported_vector(float_attribute_bits<Lanes>(base+vertex*stride))) return false;
+    return true;
+}
+bool float_attribute_supported(const uint8_t* base,size_t stride,size_t count,unsigned lanes) {
+    switch(lanes) {
+    case 1:return float_attribute_supported<1>(base,stride,count);
+    case 2:return float_attribute_supported<2>(base,stride,count);
+    case 3:return float_attribute_supported<3>(base,stride,count);
+    case 4:return float_attribute_supported<4>(base,stride,count);
+    }
+    return false;
+}
+template<unsigned Lanes>
+bool float_attribute_bounds(const uint8_t* base,size_t stride,size_t count,
+                            xshader::VertexRange4& range) {
+    float32x4_t lower=vdupq_n_f32(0),upper=lower;
+    for(size_t vertex=0;vertex<count;++vertex) {
+        const auto bits=float_attribute_bits<Lanes>(base+vertex*stride);
+        if(!supported_vector(bits)) return false;
+        const auto values=vreinterpretq_f32_u32(bits);
+        if(vertex==0) lower=upper=values;
+        else {
+            // Strict comparisons retain the first value on ties, exactly like
+            // std::min/max, including the sign of zero. VMIN/VMAX have different
+            // zero tie behavior, so use compare/select instead (ARM NEON).
+            lower=vbslq_f32(vcltq_f32(values,lower),values,lower);
+            upper=vbslq_f32(vcltq_f32(upper,values),values,upper);
+        }
+    }
+    float lo[4],hi[4];vst1q_f32(lo,lower);vst1q_f32(hi,upper);
+    for(unsigned lane=0;lane<4;++lane) range[lane]={lo[lane],hi[lane]};
+    return true;
+}
+bool float_attribute_bounds(const uint8_t* base,size_t stride,size_t count,unsigned lanes,
+                            std::array<xshader::VertexRange,4>& range) {
+    // Dispatch once per declaration/group; the inner loop has a fixed load
+    // size, integer classification and four parallel bounds comparisons.
+    switch(lanes) {
+    case 1:return float_attribute_bounds<1>(base,stride,count,range);
+    case 2:return float_attribute_bounds<2>(base,stride,count,range);
+    case 3:return float_attribute_bounds<3>(base,stride,count,range);
+    case 4:return float_attribute_bounds<4>(base,stride,count,range);
+    }
+    return false;
+}
+#endif
+void packed_attribute_bounds(const uint8_t* base,size_t stride,size_t count,
+                             xshader::VertexRange4& range) {
+    // UBYTE4 normalization is monotone (M3b declaration facts §4). Collect
+    // byte extrema first, then normalize just eight endpoints per group.
+    // The resulting float endpoints match the original per-vertex divisions.
+    uint8_t lo[8]={255,255,255,255},hi[8]{};
+#if defined(__ARM_NEON)
+    auto lower=vdup_n_u8(255),upper=vdup_n_u8(0);
+    for(size_t vertex=0;vertex<count;++vertex) {
+        uint8x8_t values=vdup_n_u8(0);
+        std::memcpy(&values,base+vertex*stride,4);
+        lower=vmin_u8(lower,values);upper=vmax_u8(upper,values);
+    }
+    vst1_u8(lo,lower);vst1_u8(hi,upper);
+#else
+    for(size_t vertex=0;vertex<count;++vertex) {
+        const auto* raw=base+vertex*stride;
+        for(unsigned lane=0;lane<4;++lane) {
+            lo[lane]=std::min(lo[lane],raw[lane]);
+            hi[lane]=std::max(hi[lane],raw[lane]);
+        }
+    }
+#endif
+    for(unsigned lane=0;lane<4;++lane)range[lane]={float(lo[lane])/255.0f,float(hi[lane])/255.0f};
 }
 VertexLayout fallback_layout() {
     VertexLayout result;
@@ -145,24 +250,29 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
     }
     // Classify bits: Vita FPSCR.FZ can turn a denormal comparison into zero
     // (M16 device probe). Match xshader's preliminary 2^62 binding bound.
+#if !defined(__ARM_NEON)
     const auto supported = [](const void* value) {
         uint32_t bits;
         std::memcpy(&bits, value, sizeof bits);
         bits &= 0x7FFFFFFFu;
         return (bits == 0 || bits >= 0x00800000u) && bits <= 0x5E800000u;
     };
-    xshader::VertexConstantRanges constants{};
+#endif
     const bool points = draw.prim == Prim::PointList;
     // Finite MOV/MUL bindings alone do not prove a nonnegative final oPts.x.
     // Points use the same grouped range scan, without CPU vertex execution.
     const bool binding_only = shader.binding_bounds_sufficient() && !points;
     for (size_t binding = 0; binding < draw.vertex_data->constants().size(); ++binding) {
         const auto& constant = draw.vertex_data->constants()[binding];
+#if defined(__ARM_NEON)
+        uint32x4_t bits;std::memcpy(&bits,constant.data(),16);
+        if(!supported_vector(bits)) {reason="exceptional vertex constant requires CPU fallback";return false;}
+#else
         for (size_t lane = 0; lane < 4; ++lane) {
             const auto& value = constant[lane];
             if (!supported(&value)) { reason = "exceptional vertex constant requires CPU fallback"; return false; }
-            if (!binding_only) constants[shader.lowered().constants[binding]][lane] = {value,value};
         }
+#endif
     }
     for (size_t i = 0; i < draw.layout.count; ++i) {
         const auto& attribute = draw.layout.attributes[i];
@@ -172,14 +282,30 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
             reason = "invalid owned GPU vertex layout"; return false;
         }
         if (binding_only && attribute.type != AttribType::UByte4Norm) {
+#if defined(__ARM_NEON)
+            const auto* base=frame.arena().data()+draw.vertices.offset+attribute.offset;
+            if(!float_attribute_supported(base,draw.layout.stride,draw.vertices.size/draw.layout.stride,lanes)) {
+                reason="exceptional vertex input requires CPU fallback";return false;
+            }
+#else
             for (size_t vertex = 0; vertex < draw.vertices.size / draw.layout.stride; ++vertex) {
                 const auto* raw = frame.arena().data()+draw.vertices.offset+vertex*draw.layout.stride+attribute.offset;
                 for (size_t lane = 0; lane < lanes; ++lane)
                     if (!supported(raw+lane*4)) { reason = "exceptional vertex input requires CPU fallback"; return false; }
             }
+#endif
         }
     }
     if (binding_only) return true;
+    // MOV/MUL-only admission above needs no interval registers. Build the
+    // 6 KiB constant range table only for programs that propagate intervals;
+    // unbound registers still start at zero for relative reads (M16 domain).
+    xshader::VertexConstantRanges constants{};
+    for (size_t binding = 0; binding < draw.vertex_data->constants().size(); ++binding) {
+        const auto& constant = draw.vertex_data->constants()[binding];
+        for (size_t lane = 0; lane < 4; ++lane)
+            constants[shader.lowered().constants[binding]][lane] = {constant[lane],constant[lane]};
+    }
     // Collect bounds during the required bit scan, then propagate once per
     // group. No per-vertex CPU shader run or widened/copied vertex stream.
     // A small group reduces false rejections from unrelated vertex values.
@@ -188,22 +314,34 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
     for (size_t first = 0; first < count; first += kDomainGroup) {
         xshader::VertexInputRanges inputs{};
         const auto end = std::min(count,first+kDomainGroup);
-        for (size_t vertex = first; vertex < end; ++vertex) {
-            const auto* raw = frame.arena().data() + draw.vertices.offset + vertex * draw.layout.stride;
-            for (size_t binding = 0; binding < draw.layout.count; ++binding) {
-                const auto& attribute = draw.layout.attributes[binding];
+        // Each declaration keeps its type, offset and input register throughout
+        // the group. Hoist that work out of the per-vertex scan while preserving
+        // each lane's original vertex order, including signed-zero ties.
+        for (size_t binding = 0; binding < draw.layout.count; ++binding) {
+            const auto& attribute = draw.layout.attributes[binding];
+            const auto lanes = components(attribute.type);
+            auto& range = inputs[shader.lowered().inputs[binding]];
+            const auto* base=frame.arena().data()+draw.vertices.offset+
+                first*draw.layout.stride+attribute.offset;
+            if(attribute.type==AttribType::UByte4Norm) {
+                packed_attribute_bounds(base,draw.layout.stride,end-first,range);
+                continue;
+            }
+#if defined(__ARM_NEON)
+            if (!float_attribute_bounds(base,draw.layout.stride,end-first,lanes,range)) {
+                reason = "exceptional vertex input requires CPU fallback"; return false;
+            }
+            continue;
+#else
+            for (size_t vertex = first; vertex < end; ++vertex) {
+                const auto* raw = frame.arena().data() + draw.vertices.offset +
+                    vertex * draw.layout.stride + attribute.offset;
                 float values[4] = {0,0,0,1}; // FLOATn declaration padding, facts section 4
-                if (attribute.type == AttribType::UByte4Norm) {
-                    for (size_t lane = 0; lane < 4; ++lane) values[lane] = float(raw[attribute.offset+lane])/255.0f;
-                } else {
-                    const auto lanes = components(attribute.type);
-                    for (size_t lane = 0; lane < lanes; ++lane)
-                        if (!supported(raw+attribute.offset+lane*4)) {
-                            reason = "exceptional vertex input requires CPU fallback"; return false;
-                        }
-                    std::memcpy(values,raw+attribute.offset,lanes*sizeof(float));
-                }
-                auto& range = inputs[shader.lowered().inputs[binding]];
+                std::memcpy(values,raw,lanes*sizeof(float));
+                for (size_t lane = 0; lane < lanes; ++lane)
+                    if (!supported(values+lane)) {
+                        reason = "exceptional vertex input requires CPU fallback"; return false;
+                    }
                 for (size_t lane = 0; lane < 4; ++lane) {
                     if (vertex == first) range[lane] = {values[lane],values[lane]};
                     else {
@@ -212,6 +350,7 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
                     }
                 }
             }
+#endif
         }
         if (!xshader::vertex_intermediates_supported(shader.program(),inputs,constants,reason,points)) return false;
     }
