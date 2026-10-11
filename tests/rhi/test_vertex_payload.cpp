@@ -183,6 +183,100 @@ TEST_CASE("backend native vertex fallback scales target texel outputs after prog
     CHECK(output.t[2][2] == 2); CHECK(output.t[2][3] == 4);
 }
 
+TEST_CASE("backend native vertex fallback owns point sizes without widening ordinary vertices") {
+    kernel_calls = kernel_vertices = 0;
+    auto program = source_program();
+    program.code[0].final = false;
+    auto point = program.code[0];
+    point.mac = xshader::MacOp::Mov; point.a.type = xshader::RegType::Input;
+    point.output = xshader::Output::Pts; point.output_mask = 8; point.final = true;
+    program.code.push_back(point);
+    std::string reason;
+    // This legacy kernel computes the same ordinary outputs, but its ABI
+    // cannot export the added oPts instruction. Point draws must bypass it.
+    auto shader = rhi::VertexProgramSnapshot::create(program,{},reason,&reference_kernel);
+    REQUIRE_MESSAGE(bool(shader),reason);
+    float constants[192][4]{};
+    constants[59][3] = 1;
+    auto data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    REQUIRE_MESSAGE(bool(data),reason);
+    rhi::FrameList source;
+    source.begin_frame(1); source.begin_pass({},{});
+    rhi::DrawCall draw;
+    draw.program.vertex = rhi::VertexMode::Nv2a; draw.vertex_data = data;
+    draw.prim = rhi::Prim::PointList; draw.first = 1; draw.count = 3;
+    draw.layout.stride = 16; draw.layout.count = 1;
+    draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float4,0};
+    // More than one batch and a partial final batch. The caller's storage is
+    // destroyed before execution, and indexed order differs from source order.
+    std::vector<std::array<float,4>> raw(xshader::kBatchLanes + 3);
+    for (size_t i=0;i<raw.size();++i) raw[i] = {float(i)+0.5f,0,0,1};
+    draw.vertices = source.append(raw.data(),raw.size()*sizeof raw[0]);
+    const uint16_t indices[] = {0xFFFF,34,2,2};
+    draw.indices = source.append(indices,sizeof indices);
+    source.draw(draw); source.end_pass(); source.present();
+    CHECK(rhi::validate(source).empty());
+    raw.clear(); shader.reset(); data.reset(); draw.vertex_data.reset();
+    rhi::NativeVertexFallback fallback;
+    REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(source,source.draws()[0],fallback,reason),reason);
+    REQUIRE(fallback.point_sizes.size() == xshader::kBatchLanes + 3);
+    CHECK(kernel_calls == 0); CHECK(kernel_vertices == 0);
+    for (size_t i=0;i<fallback.point_sizes.size();++i) CHECK(fallback.point_sizes[i] == float(i)+0.5f);
+    CHECK(sizeof(xshader::VertexOut) == 116);
+    CHECK(fallback.draw.layout.stride == 116);
+    CHECK(fallback.draw.first == 1); CHECK(fallback.draw.count == 3);
+    CHECK(std::memcmp(fallback.storage.arena().data()+fallback.draw.indices.offset,indices,sizeof indices) == 0);
+    auto triangle = source.draws()[0]; triangle.prim = rhi::Prim::TriangleList;
+    REQUIRE(rhi::lower_native_vertex_draw(source,triangle,fallback,reason));
+    CHECK(kernel_calls == 2); CHECK(kernel_vertices == xshader::kBatchLanes + 3);
+    CHECK(fallback.point_sizes.empty());
+    REQUIRE(rhi::lower_native_vertex_draw(source,source.draws()[0],fallback,reason));
+    const auto retained_bytes = fallback.storage.arena();
+    CHECK_FALSE(rhi::lower_native_vertex_draw(fallback.storage,fallback.draw,fallback,reason));
+    CHECK(fallback.point_sizes.empty());
+    CHECK(fallback.storage.arena() == retained_bytes);
+    REQUIRE(rhi::lower_native_vertex_draw(source,source.draws()[0],fallback,reason));
+    auto invalid = source.draws()[0]; invalid.vertex_data.reset();
+    CHECK_FALSE(rhi::lower_native_vertex_draw(source,invalid,fallback,reason));
+    CHECK(fallback.point_sizes.empty());
+}
+
+TEST_CASE("backend native vertex point fallback preserves exceptional size bits") {
+    auto program = source_program();
+    program.code[0].final = false;
+    auto point = program.code[0];
+    point.mac = xshader::MacOp::Mov; point.a.type = xshader::RegType::Input;
+    point.output = xshader::Output::Pts; point.output_mask = 8; point.final = true;
+    program.code.push_back(point);
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(program,{},reason);
+    REQUIRE_MESSAGE(bool(shader),reason);
+    float constants[192][4]{};
+    constants[59][3] = 1;
+    auto data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    REQUIRE_MESSAGE(bool(data),reason);
+    // IEEE-754 binary32: -0, -4.5, +infinity and a quiet NaN with a distinct
+    // payload. Raw preservation must not clamp or canonicalize these sizes.
+    const uint32_t bits[] = {0x80000000,0xC0900000,0x7F800000,0x7FC12345};
+    float raw[4][4]{};
+    for (size_t i=0;i<4;++i) { std::memcpy(&raw[i][0],&bits[i],4); raw[i][3] = 1; }
+    rhi::FrameList source;
+    rhi::DrawCall draw;
+    draw.program.vertex = rhi::VertexMode::Nv2a; draw.vertex_data = data;
+    draw.prim = rhi::Prim::PointList; draw.count = 4;
+    draw.layout.stride = 16; draw.layout.count = 1;
+    draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float4,0};
+    draw.vertices = source.append(raw,sizeof raw);
+    std::memset(raw,0,sizeof raw); shader.reset(); data.reset();
+    rhi::NativeVertexFallback fallback;
+    REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(source,draw,fallback,reason),reason);
+    REQUIRE(fallback.point_sizes.size() == 4);
+    for (size_t i=0;i<4;++i) {
+        uint32_t actual; std::memcpy(&actual,&fallback.point_sizes[i],4);
+        CHECK(actual == bits[i]);
+    }
+}
+
 TEST_CASE("vertex payload target draw survives queue drop while backbuffer draw is released") {
     std::string reason;
     auto shader = rhi::VertexProgramSnapshot::create(source_program(), {}, reason);

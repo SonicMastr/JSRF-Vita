@@ -11,12 +11,17 @@ struct NativeVertexFallback {
     NativeVertexFallback& operator=(const NativeVertexFallback&) = delete;
     FrameList storage;
     DrawCall draw;
+    // M16 point fallback: raw oPts.x per source vertex, retained independently
+    // of first/index ranges. Empty for other primitives and rejected draws.
+    std::vector<float> point_sizes;
     std::unique_ptr<NativeVertexScratch> scratch; // lazy, reused across rejected draws
 };
 
 // The source draw has passed validate(). Rejection must leave a reason;
 // success produces an ordinary pre-transformed draw preserving its pipeline,
 // textures, primitive and index/first ranges. Source data remains unchanged.
+// Point rendering must also consume out.point_sizes; the ordinary vertex
+// stream alone does not carry oPts.x.
 bool lower_native_vertex_draw(const FrameList& source, const DrawCall&,
                               NativeVertexFallback& out, std::string& reason);
 // Binding scan plus grouped intermediate-range admission for experimental

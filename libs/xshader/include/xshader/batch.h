@@ -96,4 +96,11 @@ private:
 bool run_batch(const PreparedProgram& program, const float (&constants)[192][4], const VertexIn* in, size_t count,
                VertexOut* out, BatchWorkspace& workspace, const char** unsupported);
 
+// Like run_batch, also exporting raw oPts.x for each vertex in a separate
+// count-element buffer. Both output buffers are unspecified on failure;
+// when count is zero they may be null. Ordinary batch calls store no points.
+bool run_batch_with_point_sizes(const PreparedProgram& program, const float (&constants)[192][4],
+                               const VertexIn* in, size_t count, VertexOut* out, float* point_sizes,
+                               BatchWorkspace& workspace, const char** unsupported);
+
 }  // namespace xshader

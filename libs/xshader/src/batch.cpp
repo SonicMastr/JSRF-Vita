@@ -519,8 +519,10 @@ PreparedProgram prepare(const Program& program) {
     return p;
 }
 
-bool run_batch(const PreparedProgram& program, const float (&constants)[192][4], const VertexIn* in, size_t count,
-               VertexOut* out, BatchWorkspace& workspace, const char** unsupported) {
+namespace {
+template<bool Points>
+bool run_batch_impl(const PreparedProgram& program, const float (&constants)[192][4], const VertexIn* in, size_t count,
+                    VertexOut* out, float* point_sizes, BatchWorkspace& workspace, const char** unsupported) {
     if (program.unsupported) {
         if (unsupported) *unsupported = program.unsupported;
         return false;
@@ -534,8 +536,28 @@ bool run_batch(const PreparedProgram& program, const float (&constants)[192][4],
         reset_temps(program, n, st);
         for (const PreparedInstruction& ins : program.code) execute(ins, constants, n, st);
         store_outputs(program, n, st, out + first);
+        if constexpr (Points) {
+            // Never-written outputs have no initialized workspace rows.
+            // Written outputs already have their untouched components reset
+            // by set_output_start, including a masked-out oPts.x.
+            const bool written = (program.outputs_written & (1u << size_t(Output::Pts))) != 0;
+            for (size_t i = 0; i < n; ++i)
+                point_sizes[first + i] = written ? st.o[size_t(Output::Pts)].rows[0][i] : 0.0f;
+        }
     }
     return true;
+}
+} // namespace
+
+bool run_batch(const PreparedProgram& program, const float (&constants)[192][4], const VertexIn* in, size_t count,
+               VertexOut* out, BatchWorkspace& workspace, const char** unsupported) {
+    return run_batch_impl<false>(program, constants, in, count, out, nullptr, workspace, unsupported);
+}
+
+bool run_batch_with_point_sizes(const PreparedProgram& program, const float (&constants)[192][4],
+                               const VertexIn* in, size_t count, VertexOut* out, float* point_sizes,
+                               BatchWorkspace& workspace, const char** unsupported) {
+    return run_batch_impl<true>(program, constants, in, count, out, point_sizes, workspace, unsupported);
 }
 
 }  // namespace xshader

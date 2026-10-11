@@ -18,6 +18,77 @@
 using namespace xshader;
 using namespace xshader_test::ops;
 
+TEST_CASE("point-size exports preserve raw masks and dual issue across reused batches") {
+    float constants[192][4]{};
+    constants[96][0] = -3.25f;
+    std::vector<VertexIn> inputs(kBatchLanes * 2 + 3);
+    const float values[] = {-0.0f,-4.5f,std::numeric_limits<float>::infinity(),
+                            std::numeric_limits<float>::quiet_NaN(),17.25f};
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        inputs[i].v[0][0] = values[i % 5];
+        inputs[i].v[0][1] = 55; inputs[i].v[0][2] = 66; inputs[i].v[0][3] = 77;
+    }
+    const auto bits = [](float value) {
+        uint32_t result; std::memcpy(&result,&value,sizeof result); return result;
+    };
+    BatchWorkspace workspace;
+    std::vector<VertexOut> batch(inputs.size());
+    // Include all-zero and non-X masks after calls that populated oPts.x.
+    for (unsigned unit = 0; unit < 4; ++unit) {
+        for (uint8_t mask = 15;; --mask) {
+            CAPTURE(unit); CAPTURE(mask);
+            auto instruction = unit == 1 ? ilu_out(IluOp::Mov,Output::Pts,mask,v(0)) :
+                                          mac_out(MacOp::Mov,Output::Pts,mask,v(0));
+            if (unit >= 2) {
+                instruction.ilu = IluOp::Mov; instruction.c = c(0);
+                instruction.output_from_ilu = unit == 2;
+            }
+            instruction.final = true;
+            Program program{{instruction}};
+            std::vector<float> points(inputs.size() + 2,999);
+            REQUIRE(run_batch_with_point_sizes(prepare(program),constants,inputs.data(),inputs.size(),
+                    batch.data(),points.data()+1,workspace,nullptr));
+            CHECK(points.front() == 999); CHECK(points.back() == 999);
+            for (size_t i = 0; i < inputs.size(); ++i) {
+                CAPTURE(i);
+                VertexOut scalar, ordinary;
+                float point = 999;
+                REQUIRE(run_with_point_size(program,constants,inputs[i],scalar,point,nullptr));
+                REQUIRE(run(program,constants,inputs[i],ordinary,nullptr));
+                const auto expected = (mask & kX) ? (unit == 2 ? constants[96][0] : inputs[i].v[0][0]) : 0.0f;
+                CHECK(bits(point) == bits(expected));
+                CHECK(bits(points[i+1]) == bits(expected));
+                CHECK(std::memcmp(&scalar,&ordinary,sizeof scalar) == 0);
+                CHECK(std::memcmp(&batch[i],&ordinary,sizeof ordinary) == 0);
+            }
+            if (!mask) break;
+        }
+    }
+    Program partial{{mac_out(MacOp::Mov,Output::Pts,kX,v(0)),
+                     ilu_out(IluOp::Mov,Output::Pts,kY,c(0))}};
+    partial.code.back().final = true;
+    partial.code.push_back(mac_out(MacOp::Mov,Output::Pts,kX,c(0))); // after END
+    std::vector<float> points(inputs.size(),999);
+    REQUIRE(run_batch_with_point_sizes(prepare(partial),constants,inputs.data(),inputs.size(),
+            batch.data(),points.data(),workspace,nullptr));
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        VertexOut scalar;
+        float point = 999;
+        REQUIRE(run_with_point_size(partial,constants,inputs[i],scalar,point,nullptr));
+        CHECK(bits(point) == bits(inputs[i].v[0][0]));
+        CHECK(bits(points[i]) == bits(inputs[i].v[0][0]));
+    }
+    // No output write must ignore workspace contents from earlier programs.
+    REQUIRE(run_batch_with_point_sizes(prepare({}),constants,inputs.data(),inputs.size(),
+            batch.data(),points.data(),workspace,nullptr));
+    for (float point : points) CHECK(bits(point) == bits(0.0f));
+    VertexOut scalar;
+    float point = 999;
+    REQUIRE(run_with_point_size({},constants,inputs[0],scalar,point,nullptr));
+    CHECK(bits(point) == bits(0.0f));
+    REQUIRE(run_batch_with_point_sizes(prepare(partial),constants,nullptr,0,nullptr,nullptr,workspace,nullptr));
+}
+
 namespace {
 
 const float kInf = std::numeric_limits<float>::infinity();

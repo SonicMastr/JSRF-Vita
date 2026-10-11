@@ -597,6 +597,17 @@ geometry pools, fixed/texture/full fragments, indexed/non-indexed offsets,
 raster state and a strip large enough to trigger mid-scene geometry flushing.
 Point admission stays closed until the owned CPU fallback preserves oPts,
 matching the native NV2A PSIZE output (SDK context.h requires PSIZE for points).
+Preserve raw oPts.x through opt-in scalar and batched interpreter exports,
+including its zero entry value, partial masks and the dual-issue output mux
+(M3b facts section 3/4). Keep ordinary `VertexOut` at 116 bytes. The owned CPU
+fallback retains a reusable point-size buffer only for point draws, indexed by
+source vertex rather than draw index. Execute each point vertex once with the
+batched interpreter; the current AOT kernel ABI cannot export oPts, so use it
+only for other primitives until that ABI has an auxiliary-output equivalent.
+Reset point output on reuse and rejection. Do not turn raw exceptional or
+negative point sizes into a silently accepted constant size. GXM packing and
+fixed PSIZE entries still require normal/Razor device qualification before
+point admission opens.
 
 ## Verification and exit
 

@@ -90,6 +90,12 @@ struct VertexOut {
 bool run(const Program& program, const float (&constants)[192][4], const VertexIn& in, VertexOut& out,
          const char** unsupported);
 
+// M16 point parity: execute once and additionally export raw oPts.x. Its
+// entry value is zero (facts section 4); masks and output-unit selection
+// follow the same rules as every other output. VertexOut's ABI is unchanged.
+bool run_with_point_size(const Program& program, const float (&constants)[192][4], const VertexIn& in,
+                         VertexOut& out, float& point_size, const char** unsupported);
+
 // t clamped away from 0 and infinity: to [2^-64, 2^64] when t > 0 or t is +0, otherwise to [-2^64, -2^-64]; NaN stays
 // NaN (facts §4; xemu vsh.c clampAwayZeroInf). rcc uses it, and so does xd3d8 for oPos.w, as xemu's tail does.
 float clamp_away_zero_inf(float t);

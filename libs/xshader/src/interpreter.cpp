@@ -219,8 +219,10 @@ float clamp_away_zero_inf(float t) {
     return detail::clamp_away_zero_inf(t);
 }
 
-bool run(const Program& program, const float (&constants)[192][4], const VertexIn& in, VertexOut& out,
-         const char** unsupported) {
+namespace {
+template<bool Points>
+bool run_impl(const Program& program, const float (&constants)[192][4], const VertexIn& in, VertexOut& out,
+              float* point_size, const char** unsupported) {
     Registers regs;
     reset(regs);
     const Instruction* code = program.code.data();   // a plain pointer walk: no checked-iterator cost in Debug builds
@@ -255,7 +257,19 @@ bool run(const Program& program, const float (&constants)[192][4], const VertexI
         if (ins.final) break;
     }
     copy_out(regs, out);
+    if constexpr (Points) *point_size = regs.o[size_t(Output::Pts)][0];
     return true;
+}
+} // namespace
+
+bool run(const Program& program, const float (&constants)[192][4], const VertexIn& in, VertexOut& out,
+         const char** unsupported) {
+    return run_impl<false>(program, constants, in, out, nullptr, unsupported);
+}
+
+bool run_with_point_size(const Program& program, const float (&constants)[192][4], const VertexIn& in,
+                         VertexOut& out, float& point_size, const char** unsupported) {
+    return run_impl<true>(program, constants, in, out, &point_size, unsupported);
 }
 
 }  // namespace xshader

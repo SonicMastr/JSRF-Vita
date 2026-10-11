@@ -43,6 +43,7 @@ VertexLayout fallback_layout() {
 bool lower_native_vertex_draw(const FrameList& source, const DrawCall& draw,
                               NativeVertexFallback& out, std::string& reason) {
     reason.clear();
+    out.point_sizes.clear();
     if (&source == &out.storage) { reason = "CPU vertex fallback source aliases its destination"; return false; }
     out.storage.reset(); out.draw = {};
     if (draw.program.vertex != VertexMode::Nv2a || !draw.vertex_data) {
@@ -79,6 +80,8 @@ bool lower_native_vertex_draw(const FrameList& source, const DrawCall& draw,
     out.draw.program.tex_matrix[0] = false; out.draw.program.tex_matrix[1] = false;
     out.draw.layout = fallback_layout();
     out.draw.vertices = out.storage.allocate(vertex_count * sizeof(xshader::VertexOut));
+    const bool points = draw.prim == Prim::PointList;
+    if (points) out.point_sizes.resize(vertex_count);
     out.draw.viewport = {0, 0, data.width(), data.height(), 0, 1};
     for (size_t first = 0; first < vertex_count; first += xshader::kBatchLanes) {
         const size_t count = std::min(vertex_count - first, xshader::kBatchLanes);
@@ -95,12 +98,21 @@ bool lower_native_vertex_draw(const FrameList& source, const DrawCall& draw,
             }
         }
         const char* unsupported = nullptr;
-        if (const auto kernel = shader.native_kernel())
+        bool executed = true;
+        if (points) {
+            // The existing AOT ABI returns only VertexOut. Execute the whole
+            // point vertex once with the batch interpreter rather than run
+            // a second shader pass just to recover oPts (M16 point contract).
+            executed = xshader::run_batch_with_point_sizes(shader.prepared(), scratch.constants,
+                scratch.inputs.data(), count, scratch.outputs.data(), out.point_sizes.data() + first,
+                scratch.batch, &unsupported);
+        } else if (const auto kernel = shader.native_kernel())
             kernel(scratch.constants,scratch.inputs.data(),count,scratch.outputs.data());
-        else if (!xshader::run_batch(shader.prepared(), scratch.constants, scratch.inputs.data(), count,
-                                scratch.outputs.data(), scratch.batch, &unsupported)) {
+        else executed = xshader::run_batch(shader.prepared(), scratch.constants, scratch.inputs.data(), count,
+                                           scratch.outputs.data(), scratch.batch, &unsupported);
+        if (!executed) {
             reason = std::string("unsupported owned vertex program: ") + (unsupported ? unsupported : "unknown");
-            out.storage.reset(); out.draw = {}; return false;
+            out.storage.reset(); out.draw = {}; out.point_sizes.clear(); return false;
         }
         for (size_t vertex = 0; vertex < count; ++vertex) {
             auto& output = scratch.outputs[vertex];
