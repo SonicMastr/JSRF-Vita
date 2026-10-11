@@ -4,6 +4,9 @@ param(
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [Parameter(Mandatory=$true)][string]$Phase,
     [ValidateRange(1,30)][int]$Seconds=5,
+    [ValidateSet('pc-sample','pft')][string]$Mode='pc-sample',
+    [ValidateRange(1,30000)][int]$Milliseconds,
+    [ValidateSet('min','normal','max')][string]$BufferSize,
     [string]$RazorDirectory="${env:ProgramFiles(x86)}/SCE/PSP2/Tools/Razor/bin",
     [string]$TargetManagerDirectory="${env:ProgramFiles(x86)}/SCE/PSP2/Tools/Target Manager Server/bin",
     [string]$Demangler=''
@@ -12,6 +15,17 @@ param(
 # Capture/export CLI: Razor User's Guide v3.600, Appendix C. No persistent
 # Razor settings, serving-root, process suspension or device reboot changes.
 $ErrorActionPreference='Stop'
+$Mode=$Mode.ToLowerInvariant()
+if($BufferSize){$BufferSize=$BufferSize.ToLowerInvariant()}
+# PFT produces much more data than PC sampling. Start with short windows
+# and the largest buffer; never silently substitute sampling for call timing.
+if($PSBoundParameters.ContainsKey('Milliseconds') -and $PSBoundParameters.ContainsKey('Seconds')){
+    throw 'Use either -Seconds or -Milliseconds, not both'
+}
+$lengthMs=$Seconds*1000
+if($PSBoundParameters.ContainsKey('Milliseconds')){$lengthMs=$Milliseconds}
+elseif($Mode -eq 'pft' -and !$PSBoundParameters.ContainsKey('Seconds')){$lengthMs=200}
+if(!$BufferSize){$BufferSize=if($Mode -eq 'pft'){'max'}else{'min'}}
 $self=(Resolve-Path -LiteralPath $RazorSelf).Path
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 $repo=Split-Path -Parent $PSScriptRoot
@@ -85,8 +99,9 @@ $capture=Join-Path $output 'cpu.rzr'
 $database=Join-Path $output 'cpu.db'
 $metadata=[ordered]@{
     process_id=$ProcessId; loaded_path=$loaded; self_sha256=$selfHash;
-    self_path=$self; phase=$Phase; requested_seconds=$Seconds;
-    mode='pc-sample'; screenshots=$false; wrap_buffer=$false;
+    self_path=$self; phase=$Phase; requested_seconds=$lengthMs/1000.0;
+    requested_milliseconds=$lengthMs; mode=$Mode; buffer_size=$BufferSize;
+    screenshots=$false; wrap_buffer=$false;
     capture_started_utc=[DateTime]::UtcNow.ToString('o');
     runtime_module=[RazorProcessIdentity]::RuntimeOf($ProcessId);
     note='Capture overhead is excluded from production FPS.'
@@ -97,8 +112,8 @@ $memoryMode=& $tmCtrl get-setting bootparam:/memory_size_switch
 if($LASTEXITCODE){throw 'Cannot read device memory mode for capture metadata'}
 $metadata['memory_mode']=($memoryMode -join "`n").Trim()
 $metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'capture.json') -Encoding UTF8
-$captureArgs=@('cpu-trace',$capture,"--pid=$ProcessId","--elf=$self",'--mode=pc-sample',
-    "--length=$($Seconds*1000)",'--frames=0','--listen=none','--buffer-size=min',
+$captureArgs=@('cpu-trace',$capture,"--pid=$ProcessId","--elf=$self","--mode=$Mode",
+    "--length=$lengthMs",'--frames=0','--listen=none',"--buffer-size=$BufferSize",
     '--take-screenshots=no','--wrap-buffer=no','--no-interactive',
     "--log=$(Join-Path $output 'capture-tool.log')")
 try {
@@ -119,9 +134,16 @@ $metadata['capture_finished_utc']=[DateTime]::UtcNow.ToString('o')
 $metadata['capture_sha256']=(Get-FileHash -LiteralPath $capture -Algorithm SHA256).Hash
 $metadata['export_sha256']=(Get-FileHash -LiteralPath $database -Algorithm SHA256).Hash
 $metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'capture.json') -Encoding UTF8
-$analysisArgs=@((Join-Path $repo 'tools/razor/analyze_cpu.py'),$database,'--output',(Join-Path $output 'report'),
-    '--self',$self,'--capture-metadata',(Join-Path $output 'capture.json'))
-if($Demangler){$analysisArgs+=@('--demangler',$Demangler)}
+if($Mode -eq 'pft'){
+    # Validate Razor's own timed records. PC HitCount rows cannot establish
+    # entry/exit tracing or supply inclusive/exclusive call durations.
+    $analysisArgs=@((Join-Path $repo 'tools/razor/analyze_pft.py'),$database,
+        '--output',(Join-Path $output 'report'),'--capture-metadata',(Join-Path $output 'capture.json'))
+}else{
+    $analysisArgs=@((Join-Path $repo 'tools/razor/analyze_cpu.py'),$database,'--output',(Join-Path $output 'report'),
+        '--self',$self,'--capture-metadata',(Join-Path $output 'capture.json'))
+    if($Demangler){$analysisArgs+=@('--demangler',$Demangler)}
+}
 & python @analysisArgs
 if($LASTEXITCODE){throw 'CPU analysis failed; capture/export preserved'}
 Write-Output "CPU capture and analysis: $output"
