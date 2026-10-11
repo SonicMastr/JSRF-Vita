@@ -25,30 +25,63 @@ bool stage_valid(const StageKey& stage) {
         unsigned(stage.alpha_arg2) <= unsigned(StageArg::Diffuse);
 }
 }
-VertexLayout diagnostic_layout() {
+namespace {
+VertexLayout add_point_size(VertexLayout layout, bool points) {
+    if (points) {
+        layout.attributes[layout.count++] = {AttribSlot::PointSize,AttribType::Float1,layout.stride};
+        layout.stride += 4;
+    }
+    return layout;
+}
+bool explicit_point_size(const DrawCall& draw) {
+    return draw.layout.count && draw.layout.attributes[draw.layout.count-1].slot == AttribSlot::PointSize;
+}
+bool expand_point_vertices(const DrawCall& draw) {
+    return draw.prim == Prim::PointList && draw.program.vertex != VertexMode::Nv2a &&
+        !explicit_point_size(draw) && draw.layout.stride;
+}
+}
+VertexLayout diagnostic_layout(bool points) {
     VertexLayout layout{};
     layout.stride = 32;
     layout.count = 2;
     layout.attributes[0] = {AttribSlot::Position, AttribType::Float4, 0};
     layout.attributes[1] = {AttribSlot::Diffuse, AttribType::Float4, 16};
-    return layout;
+    return add_point_size(layout,points);
 }
-VertexLayout diagnostic_textured_layout() {
+VertexLayout diagnostic_textured_layout(bool points) {
     auto layout = diagnostic_layout();
     layout.stride = 48; layout.count = 3;
     layout.attributes[2] = {AttribSlot::Tex0, AttribType::Float4, 32};
-    return layout;
+    return add_point_size(layout,points);
 }
-VertexLayout diagnostic_combiner_layout() {
+VertexLayout diagnostic_combiner_layout(bool points) {
     VertexLayout layout{}; layout.stride=112; layout.count=7;
     const AttribSlot slots[] = {AttribSlot::Position,AttribSlot::Diffuse,AttribSlot::Specular,
         AttribSlot::Tex0,AttribSlot::Tex1,AttribSlot::Tex2,AttribSlot::Tex3};
     for (unsigned i=0;i<7;++i) layout.attributes[i]={slots[i],AttribType::Float4,uint16_t(i*16)};
-    return layout;
+    return add_point_size(layout,points);
+}
+uint64_t diagnostic_vertex_bytes(const DrawCall& draw) {
+    if (!expand_point_vertices(draw)) return draw.vertices.size;
+    return uint64_t(draw.vertices.size/draw.layout.stride) * (uint32_t(draw.layout.stride)+4);
+}
+void diagnostic_write_vertices(const FrameList& frame, const DrawCall& draw, uint8_t* destination) {
+    const auto* source=frame.arena().data()+draw.vertices.offset;
+    if (!expand_point_vertices(draw)) {
+        std::memcpy(destination,source,draw.vertices.size); return;
+    }
+    const float one=1;
+    for (size_t vertex=0;vertex<draw.vertices.size/draw.layout.stride;++vertex) {
+        std::memcpy(destination,source,draw.layout.stride);
+        std::memcpy(destination+draw.layout.stride,&one,4);
+        source+=draw.layout.stride; destination+=draw.layout.stride+4;
+    }
 }
 bool full_fragment(const DrawCall& draw) {
     return draw.program.combiners || draw.program.alpha_test != CompareFunc::Always ||
-        program_stage_active(draw.program,1) || draw.layout == diagnostic_combiner_layout();
+        program_stage_active(draw.program,1) || draw.layout == diagnostic_combiner_layout() ||
+        draw.layout == diagnostic_combiner_layout(true);
 }
 
 std::string diagnostic_error(const FrameList& frame) {
@@ -68,11 +101,12 @@ std::string diagnostic_error(const FrameList& frame) {
             return "GXM diagnostic draw exceeds a bounded geometry slot";
         const bool textured = program_reads_texture(draw.program, 0);
         const bool native = draw.program.vertex == VertexMode::Nv2a;
+        const bool points = draw.prim == Prim::PointList && explicit_point_size(draw);
         const bool full = full_fragment(draw);
-        if (!native && full && !(draw.layout == diagnostic_combiner_layout()))
+        if (!native && full && !(draw.layout == diagnostic_combiner_layout(points)))
             return "GXM full pixel path requires both colors and four coordinate sets";
-        if (!native && !full && !(draw.layout == diagnostic_textured_layout()) &&
-            (textured || !(draw.layout == diagnostic_layout())))
+        if (!native && !full && !(draw.layout == diagnostic_textured_layout(points)) &&
+            (textured || !(draw.layout == diagnostic_layout(points))))
             return "GXM diagnostic requires clip-position/diffuse vertices with optional stage zero UV";
         auto base_program = draw.program;
         if (native) base_program.vertex = VertexMode::PreTransformed;
@@ -115,8 +149,18 @@ std::string diagnostic_error(const FrameList& frame) {
                 unsigned(sampler.mip) > unsigned(Filter::Linear) || !std::isfinite(sampler.lod_bias))
                 return "GXM invalid texture sampler";
         }
-        if (draw.prim == Prim::PointList)
-            return "GXM diagnostic primitive is not implemented";
+        if (points) {
+            const auto offset=draw.layout.attributes[draw.layout.count-1].offset;
+            for (size_t vertex=0;vertex<draw.vertices.size/draw.layout.stride;++vertex) {
+                uint32_t bits;
+                std::memcpy(&bits,frame.arena().data()+draw.vertices.offset+vertex*draw.layout.stride+offset,4);
+                // Bit checks retain negative-subnormal detection under Vita
+                // FPSCR.FZ, and admit either signed zero without changing it.
+                const auto magnitude=bits&0x7FFFFFFFu;
+                if (magnitude>=0x7F800000u || ((bits>>31) && magnitude))
+                    return "GXM point size must be finite and nonnegative";
+            }
+        }
         // GXM has only indexed draws. Generated U16 indices must be exact.
         if (!draw.indices.size && uint64_t(draw.first) + draw.count > 65536)
             return "GXM diagnostic generated indices exceed U16";
@@ -157,7 +201,7 @@ void diagnostic_write_indices(const FrameList& frame, const DrawCall& draw, uint
 size_t diagnostic_draw_bytes(const DrawCall& draw) {
     // Typed GXM vertex fetch can overfetch (SDK graphics guide 4.2).
     // Retain a zeroed 32-byte guard after either admitted vertex layout.
-    const uint64_t size = (uint64_t(draw.vertices.size) + 15) / 16 * 16 + 32 +
+    const uint64_t size = (diagnostic_vertex_bytes(draw) + 15) / 16 * 16 + 32 +
         (diagnostic_index_count(draw) * 2 + 15) / 16 * 16;
     return size > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(size);
 }

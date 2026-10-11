@@ -7,6 +7,7 @@
 #include "combiner_programs_vita.h"
 #include "vertex_programs_vita.h"
 #include "vertex_fallback.h"
+#include "point_programs_vita.h"
 #include "texture_memory_vita.h"
 #include "gxm_diagnostic_shaders.h"
 #include "raster_vita.h"
@@ -58,6 +59,7 @@ private:
     GxmCombinerBank combiner_bank_;
     gxm::VertexPrograms native_programs_;
     gxm::CombinerPrograms combiners_;
+    gxm::PointPrograms points_;
     NativeVertexFallback native_fallback_;
     gxm::StreamSlots slots_{kSlotCount, kSlotBytes, gxm::CompletionStage::Vertex};
     std::array<gxm::MappedMemory, 4> rings_;
@@ -212,7 +214,7 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
         }
     }
     if (!linear_fragments_.initialize(patcher_, linear_fragment_id_, texture_vp, err, FragmentFamily::Linear)) return false;
-    if (!combiners_.initialize(patcher_,combiner_bank_,err) || !native_programs_.initialize(patcher_,vertex_bank_,
+    if (!points_.initialize(patcher_,err) || !combiners_.initialize(patcher_,combiner_bank_,err) || !native_programs_.initialize(patcher_,vertex_bank_,
         {fragment_id_,texture_fragment_id_,linear_fragment_id_,combiners_.fragment_id()},err)) return false;
     if (!color_.allocate(640 * 480 * 4, true, Mapping::Data, err) ||
         !geometry_.allocate(kSlotCount * kSlotBytes, pool == GxmStreamPool::Cdram, Mapping::Data, err)) return false;
@@ -404,7 +406,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
     size_t pass_index = 0;
     SceGxmVertexProgram* last_vertex = nullptr;
     std::optional<gxm::RasterState> last_raster;
-    std::optional<bool> last_lines;
+    std::optional<SceGxmPolygonMode> last_polygon;
     for (const auto command : frame.commands()) {
         if (command == Command::BeginPass) {
             const auto& pass = texture_plan.passes[pass_index];
@@ -441,7 +443,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
             scene_open_ = true;
             // SDK context.h: NV2A already performs its signed W clamp.
             sceGxmSetWClampEnable(context_, SCE_GXM_WCLAMP_MODE_DISABLED);
-            last_vertex = nullptr; last_raster.reset(); last_lines.reset();
+            last_vertex = nullptr; last_raster.reset(); last_polygon.reset();
             if (!clear(op, target_viewport, lease, err)) { failed_ = true; break; }
             continue;
         }
@@ -459,7 +461,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
             auto op = frame.clears()[clear_index++];
             if (!depth_attachment) op.depth = op.stencil = false;
             if (!clear(op, target_viewport, lease, err)) { failed_ = true; break; }
-            if (op.color || op.depth || op.stencil) { last_vertex = nullptr; last_raster.reset(); last_lines.reset(); }
+            if (op.color || op.depth || op.stencil) { last_vertex = nullptr; last_raster.reset(); last_polygon.reset(); }
             continue;
         }
         if (command != Command::Draw) continue;
@@ -471,7 +473,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         const auto& texture = descriptors[0];
         const bool full = gxm::full_fragment(draw);
         const bool linear = texture && gxm::manual_texture_filter(draw.textures[0].sampler);
-        auto* vertex = native_index ? native_programs_.vertex(*native_index) : full ? combiners_.vertex() :
+        auto* vertex = native_index ? native_programs_.vertex(*native_index) : draw.prim==Prim::PointList ? points_.vertex(draw) : full ? combiners_.vertex() :
             (texture ? texture_vertex_ : (draw.layout.stride == 48 ? wide_vertex_ : vertex_));
         if (last_vertex != vertex) { sceGxmSetVertexProgram(context_, vertex); last_vertex = vertex; }
         auto* fragment = native_index ? native_programs_.fragment(*native_index) : full ? combiners_.fragment(draw.pipeline,draw_index-1) :
@@ -481,10 +483,12 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         const auto raster = gxm::raster_state(draw.pipeline, depth_attachment);
         if (!last_raster || !(*last_raster == raster)) { gxm::set_raster(context_, raster); last_raster = raster; }
         const bool lines = draw.prim == Prim::LineList || draw.prim == Prim::LineStrip;
-        if (!last_lines || *last_lines != lines) {
-            sceGxmSetFrontPolygonMode(context_, lines ? SCE_GXM_POLYGON_MODE_LINE : SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+        const auto polygon=draw.prim==Prim::PointList ? SCE_GXM_POLYGON_MODE_POINT :
+            lines ? SCE_GXM_POLYGON_MODE_LINE : SCE_GXM_POLYGON_MODE_TRIANGLE_FILL;
+        if (!last_polygon || *last_polygon != polygon) {
+            sceGxmSetFrontPolygonMode(context_, polygon);
             if (lines) sceGxmSetFrontPointLineWidth(context_, 1);
-            last_lines = lines;
+            last_polygon = polygon;
         }
         // Native tails already apply Xbox window-space/depth transforms.
         gxm::set_viewport(context_, frame.draws()[i].program.vertex == VertexMode::Nv2a ? target_viewport : draw.viewport);
@@ -519,19 +523,21 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
                 failed_ = true; break;
             }
         }
-        const auto vertices = slots_.allocate(lease, (size_t(draw.vertices.size) + 15) / 16 * 16 + 32, 16);
+        const auto vertex_bytes=gxm::diagnostic_vertex_bytes(draw);
+        const auto vertices = slots_.allocate(lease, (size_t(vertex_bytes) + 15) / 16 * 16 + 32, 16);
         const auto index_count = static_cast<uint32_t>(gxm::diagnostic_index_count(draw));
         const auto indices = slots_.allocate(lease, (size_t(index_count) * 2 + 15) / 16 * 16, 16);
         if (!vertices || !indices) {
             err = "GXM geometry preflight disagrees with allocation"; failed_ = true; break;
         }
-        std::memcpy(base + vertices->offset, source.arena().data() + draw.vertices.offset, draw.vertices.size);
-        std::memset(base + vertices->offset + draw.vertices.size, 0, vertices->size - draw.vertices.size);
+        gxm::diagnostic_write_vertices(source,draw,base+vertices->offset);
+        std::memset(base + vertices->offset + vertex_bytes, 0, vertices->size - size_t(vertex_bytes));
         auto* order = reinterpret_cast<uint16_t*>(base + indices->offset);
         gxm::diagnostic_write_indices(source, draw, order);
-        bytes_ += draw.vertices.size + uint64_t(index_count) * 2;
+        bytes_ += vertex_bytes + uint64_t(index_count) * 2;
         const auto primitive = draw.prim == Prim::TriangleList ? SCE_GXM_PRIMITIVE_TRIANGLES :
-            draw.prim == Prim::TriangleStrip ? SCE_GXM_PRIMITIVE_TRIANGLE_STRIP : SCE_GXM_PRIMITIVE_LINES;
+            draw.prim == Prim::TriangleStrip ? SCE_GXM_PRIMITIVE_TRIANGLE_STRIP :
+            draw.prim == Prim::PointList ? SCE_GXM_PRIMITIVE_POINTS : SCE_GXM_PRIMITIVE_LINES;
         if (!gxm::check(sceGxmSetVertexStream(context_, 0, base + vertices->offset), "set stream", err) ||
             !gxm::check(sceGxmDraw(context_, primitive, SCE_GXM_INDEX_FORMAT_U16, order, index_count), "draw", err)) {
             failed_ = true; break;
@@ -649,6 +655,7 @@ Diagnostic::~Diagnostic() {
     targets_.reset();
     if (patcher_) {
         native_programs_.reset();
+        points_.reset();
         combiners_.reset();
         if (vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, vertex_);
         if (wide_vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, wide_vertex_);

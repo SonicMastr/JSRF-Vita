@@ -80,7 +80,9 @@ struct TextureBinding {
 
 // Vertex attributes. A slot's value is its shader input location (libs/rhi/src/sdlgpu/shaders/fixed.vs.hlsl).
 // UByte4Norm is a D3DCOLOR: bytes B, G, R, A in memory; the fixed vertex program reorders it to R, G, B, A.
-enum class AttribSlot : uint8_t { Position, Normal, Diffuse, Specular, Tex0, Tex1, Tex2, Tex3 };
+// PointSize is an optional raw float in backend point entries. The original
+// eight fixed shader locations retain their values; point entries reflect it.
+enum class AttribSlot : uint8_t { Position, Normal, Diffuse, Specular, Tex0, Tex1, Tex2, Tex3, PointSize };
 enum class AttribType : uint8_t { Float1, Float2, Float3, Float4, UByte4Norm };
 struct VertexAttribute {
     AttribSlot slot = AttribSlot::Position;

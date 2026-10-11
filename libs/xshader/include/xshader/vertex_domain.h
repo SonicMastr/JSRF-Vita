@@ -13,7 +13,9 @@ using VertexConstantRanges = std::array<VertexRange4, 192>;
 // Propagate one group of input ranges through a validated decoded program.
 // Reject possible nonfinite arithmetic, including finite-binding RCP(0).
 // This does not qualify GPU rounding, denormal intermediates or raster tails;
-// driver/image qualification remains required (M16-D3/D8).
+// driver/image qualification remains required (M16-D3/D8). Point draws can
+// additionally require a nonnegative final oPts.x range (default zero).
 bool vertex_intermediates_supported(const Program&, const VertexInputRanges&,
-                                   const VertexConstantRanges&, std::string& reason);
+                                   const VertexConstantRanges&, std::string& reason,
+                                   bool require_nonnegative_point_size = false);
 } // namespace xshader

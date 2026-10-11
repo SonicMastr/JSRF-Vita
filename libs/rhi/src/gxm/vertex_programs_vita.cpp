@@ -112,7 +112,8 @@ PrepareResult VertexPrograms::prepare(const FrameList& frame, std::vector<std::o
     for (size_t i=0;i<draws.size();++i) if (!draws[i] && frame.draws()[i].program.vertex == VertexMode::Nv2a) {
         auto packed = frame.draws()[i];
         const uint64_t size = uint64_t(packed.vertices.size / packed.layout.stride) *
-            (full_fragment(packed) ? 112u : (program_reads_texture(packed.program,0) ? 48u : 32u));
+            ((full_fragment(packed) ? 112u : (program_reads_texture(packed.program,0) ? 48u : 32u)) +
+             (packed.prim==Prim::PointList ? 4u : 0u));
         if (size > UINT32_MAX) { err = "GXM CPU vertex fallback size overflow"; return PrepareResult::BudgetExceeded; }
         packed.vertices.size = uint32_t(size);
         if (diagnostic_draw_bytes(packed) > kDiagnosticSlotBytes) {

@@ -2,6 +2,8 @@
 #include <rhi/rhi.h>
 #include <rhi/vertex_payload.h>
 #include <rhi/native_vertices.h>
+#include "gxm/vertex_fallback.h"
+#include "gxm/diagnostic_support.h"
 #include <cstring>
 #include <limits>
 #include <cmath>
@@ -369,6 +371,71 @@ TEST_CASE("vertex payload admission scans groups tails padding and packed bytes 
     CHECK(rhi::native_vertex_bindings_supported(frame,draw,reason));
     packed[3] = 0; draw.vertices = frame.append(packed,sizeof packed);
     CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
+}
+
+TEST_CASE("vertex payload point admission checks final masked and dual-issued size") {
+    xshader::Instruction point;
+    point.mac = xshader::MacOp::Mov; point.a.type = xshader::RegType::Input;
+    point.input_index = 3; point.output = xshader::Output::Pts;
+    point.output_mask = 8; point.final = true;
+    float constants[192][4]{};
+    std::string reason;
+    const auto admitted = [&](xshader::Program program, rhi::Prim primitive) {
+        auto shader = rhi::VertexProgramSnapshot::create(program,{},reason);
+        REQUIRE_MESSAGE(bool(shader),reason);
+        auto data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+        REQUIRE(bool(data));
+        auto frame = record_draw(data);
+        auto draw = frame.draws()[0]; draw.prim = primitive;
+        return rhi::native_vertex_bindings_supported(frame,draw,reason);
+    };
+    CHECK(admitted(xshader::Program{{point}},rhi::Prim::PointList));
+    point.a.negate = true;
+    CHECK_FALSE(admitted(xshader::Program{{point}},rhi::Prim::PointList));
+    CHECK(reason == "vertex point-size range requires CPU fallback");
+    CHECK(admitted(xshader::Program{{point}},rhi::Prim::TriangleList));
+    point.output_mask = 4; // oPts.y leaves the default x=0 intact.
+    CHECK(admitted(xshader::Program{{point}},rhi::Prim::PointList));
+    point.output_mask = 8; point.final = false;
+    auto overwrite = point; overwrite.a.negate = false; overwrite.final = true;
+    CHECK(admitted(xshader::Program{{point,overwrite}},rhi::Prim::PointList));
+    point.final = true; // A post-END write cannot rescue a negative size.
+    CHECK_FALSE(admitted(xshader::Program{{point,overwrite}},rhi::Prim::PointList));
+    point.ilu = xshader::IluOp::Mov; point.c.type = xshader::RegType::Input;
+    point.output_from_ilu = true;
+    CHECK(admitted(xshader::Program{{point}},rhi::Prim::PointList));
+    point.c.negate = true;
+    CHECK_FALSE(admitted(xshader::Program{{point}},rhi::Prim::PointList));
+}
+
+TEST_CASE("GXM CPU point fallback packs owned sizes with original first and indices") {
+    auto program=source_program(); program.code[0].final=false;
+    auto point=program.code[0]; point.mac=xshader::MacOp::Mov;
+    point.output=xshader::Output::Pts; point.output_mask=8; point.final=true;
+    program.code.push_back(point);
+    float constants[192][4]{};
+    std::string reason;
+    auto shader=rhi::VertexProgramSnapshot::create(program,{},reason);
+    REQUIRE(bool(shader));
+    auto data=rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    auto frame=record_draw(data); auto draw=frame.draws()[0];
+    draw.prim=rhi::Prim::PointList; draw.first=1; draw.count=2;
+    const uint16_t indices[]={2,1,0}; draw.indices=frame.append(indices,sizeof indices);
+    rhi::NativeVertexFallback scratch; rhi::FrameList packed; rhi::DrawCall output;
+    REQUIRE_MESSAGE(rhi::gxm::vertex_fallback(frame,draw,scratch,packed,output,reason),reason);
+    CHECK(output.layout==rhi::gxm::diagnostic_layout(true));
+    CHECK(output.first==1); CHECK(output.count==2);
+    CHECK(std::memcmp(packed.arena_bytes(output.indices),indices,sizeof indices)==0);
+    for (unsigned i=0;i<3;++i) {
+        float size; std::memcpy(&size,packed.arena_bytes(output.vertices)+i*36+32,4);
+        CHECK(size==float(i*4+1));
+    }
+    point.a.negate=true; program.code.back()=point;
+    shader=rhi::VertexProgramSnapshot::create(program,{},reason);
+    draw.vertex_data=rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    CHECK_FALSE(rhi::gxm::vertex_fallback(frame,draw,scratch,packed,output,reason));
+    CHECK(reason=="GXM point size must be finite and nonnegative");
+    CHECK(packed.arena().empty()); CHECK(output.vertices.size==0);
 }
 
 TEST_CASE("vertex payload validation refuses NV2A draws without immutable metadata") {

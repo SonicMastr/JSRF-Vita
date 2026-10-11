@@ -46,6 +46,69 @@ TEST_CASE("GXM admits line lists and strips with bounded expanded indices") {
     CHECK(gxm::diagnostic_error(oversized) == "GXM diagnostic draw exceeds a bounded geometry slot");
 }
 
+TEST_CASE("GXM point packing preserves explicit sizes and accounts fixed default expansion") {
+    using namespace rhi;
+    for (unsigned family=0;family<3;++family) {
+        const auto base = family==2 ? gxm::diagnostic_combiner_layout() :
+            family==1 ? gxm::diagnostic_textured_layout() : gxm::diagnostic_layout();
+        const auto points = family==2 ? gxm::diagnostic_combiner_layout(true) :
+            family==1 ? gxm::diagnostic_textured_layout(true) : gxm::diagnostic_layout(true);
+        REQUIRE(points.stride == base.stride+4);
+        REQUIRE(points.count == base.count+1);
+        CHECK(points.attributes[base.count].slot == AttribSlot::PointSize);
+        CHECK(points.attributes[base.count].type == AttribType::Float1);
+        CHECK(points.attributes[base.count].offset == base.stride);
+        for (bool explicit_size : {false,true}) {
+            FrameList frame; frame.begin_frame(1); frame.begin_pass({},{});
+            DrawCall draw; draw.prim=Prim::PointList; draw.first=1; draw.count=2;
+            draw.layout=explicit_size ? points : base;
+            const auto allocation=frame.allocate(3*draw.layout.stride+1);
+            draw.vertices={allocation.offset+1,uint32_t(3*draw.layout.stride)};
+            for (unsigned v=0;v<3;++v) {
+                auto* data=frame.arena_bytes(draw.vertices)+v*draw.layout.stride;
+                for (unsigned byte=0;byte<base.stride;++byte) data[byte]=uint8_t(byte+v);
+                const float size=float(v)*4;
+                if (explicit_size) std::memcpy(data+base.stride,&size,4);
+            }
+            frame.draw(draw); frame.end_pass(); frame.present();
+            CHECK(gxm::diagnostic_error(frame).empty());
+            CHECK(gxm::diagnostic_vertex_bytes(draw) == uint64_t(3)*points.stride);
+            std::vector<uint8_t> destination(3*points.stride+2,0xCD);
+            gxm::diagnostic_write_vertices(frame,draw,destination.data()+1);
+            CHECK(destination.front()==0xCD); CHECK(destination.back()==0xCD);
+            for (unsigned v=0;v<3;++v) {
+                const auto* written=destination.data()+1+v*points.stride;
+                CHECK(std::memcmp(written,frame.arena_bytes(draw.vertices)+v*draw.layout.stride,base.stride)==0);
+                float size; std::memcpy(&size,written+base.stride,4);
+                CHECK(size==(explicit_size ? float(v)*4 : 1.0f));
+            }
+        }
+    }
+    // Expansion itself must cross the existing slot limit before submission.
+    FrameList frame; frame.begin_frame(2); frame.begin_pass({},{});
+    DrawCall draw; draw.prim=Prim::PointList; draw.layout=gxm::diagnostic_layout();
+    draw.vertices=frame.allocate(240000); draw.count=7500;
+    frame.draw(draw); frame.end_pass(); frame.present();
+    CHECK(gxm::diagnostic_error(frame)=="GXM diagnostic draw exceeds a bounded geometry slot");
+    // One unused tail word makes source bytes equal expanded bytes. That
+    // equality must not select memcpy and mistake padding for point size.
+    FrameList tail;
+    draw.count=1; draw.vertices=tail.allocate(36);
+    std::memset(tail.arena_bytes(draw.vertices),0xCD,36);
+    uint8_t packed[36]{};
+    gxm::diagnostic_write_vertices(tail,draw,packed);
+    float size; std::memcpy(&size,packed+32,4);
+    CHECK(size==1);
+    for (uint32_t bits : {0xBF800000u,0x80000001u,0x7F800000u,0x7FC12345u,0x80000000u}) {
+        FrameList explicit_frame; explicit_frame.begin_frame(3); explicit_frame.begin_pass({},{});
+        draw.layout=gxm::diagnostic_layout(true); draw.vertices=explicit_frame.allocate(36);
+        std::memcpy(explicit_frame.arena_bytes(draw.vertices)+32,&bits,4);
+        explicit_frame.draw(draw); explicit_frame.end_pass(); explicit_frame.present();
+        const auto error=gxm::diagnostic_error(explicit_frame);
+        CHECK(error==(bits==0x80000000u ? "" : "GXM point size must be finite and nonnegative"));
+    }
+}
+
 TEST_CASE("GXM streamed strip indices preserve offsets and degenerate segments") {
     using namespace rhi;
     for (bool indexed : {false, true}) {

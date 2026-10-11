@@ -152,7 +152,10 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
         return (bits == 0 || bits >= 0x00800000u) && bits <= 0x5E800000u;
     };
     xshader::VertexConstantRanges constants{};
-    const bool binding_only = shader.binding_bounds_sufficient();
+    const bool points = draw.prim == Prim::PointList;
+    // Finite MOV/MUL bindings alone do not prove a nonnegative final oPts.x.
+    // Points use the same grouped range scan, without CPU vertex execution.
+    const bool binding_only = shader.binding_bounds_sufficient() && !points;
     for (size_t binding = 0; binding < draw.vertex_data->constants().size(); ++binding) {
         const auto& constant = draw.vertex_data->constants()[binding];
         for (size_t lane = 0; lane < 4; ++lane) {
@@ -210,7 +213,7 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
                 }
             }
         }
-        if (!xshader::vertex_intermediates_supported(shader.program(),inputs,constants,reason)) return false;
+        if (!xshader::vertex_intermediates_supported(shader.program(),inputs,constants,reason,points)) return false;
     }
     return true;
 }

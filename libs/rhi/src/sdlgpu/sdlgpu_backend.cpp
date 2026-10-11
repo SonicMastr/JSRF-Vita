@@ -68,6 +68,14 @@ public:
         err = validate(frame);
         if (!err.empty()) return false;
         for (const auto& draw : frame.draws()) {
+            // M16: the optional GXM point layout needs a qualified desktop
+            // entry before it can mutate resources or submit a fixed draw.
+            for (unsigned i=0;i<draw.layout.count;++i) {
+                if (draw.program.vertex!=VertexMode::Nv2a && draw.layout.attributes[i].slot==AttribSlot::PointSize) {
+                    err="per-vertex fixed point sizes are unavailable on this backend";
+                    return false;
+                }
+            }
             if (draw.program.vertex == VertexMode::Nv2a && !supports_nv2a_vertices()) {
                 err = "NV2A vertex lowering is unavailable on this backend";
                 return false;

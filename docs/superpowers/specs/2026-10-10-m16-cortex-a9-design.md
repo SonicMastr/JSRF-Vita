@@ -606,8 +606,26 @@ batched interpreter; the current AOT kernel ABI cannot export oPts, so use it
 only for other primitives until that ABI has an auxiliary-output equivalent.
 Reset point output on reuse and rejection. Do not turn raw exceptional or
 negative point sizes into a silently accepted constant size. GXM packing and
-fixed PSIZE entries still require normal/Razor device qualification before
-point admission opens.
+fixed PSIZE entries require normal/Razor device qualification before point
+admission opens. Both builds now pass the point gate described in
+`../notes/2026-10-11-m16-gxm-points.md`; production and other-platform gates
+remain independent.
+
+GXM fixed point entries add a single raw float PSIZE input after their existing
+32/48/112-byte attributes, producing 36/52/116-byte point vertices. Name this
+optional RHI attribute PointSize; preserve every existing attribute value and
+offset. Fixed points without that attribute have size one, matching the existing
+RHI fixed point contract. Expand those vertices directly in the leased geometry
+slot, without a temporary per-draw vertex vector. Native NV2A points retain their
+compact input bytes and native PSIZE export. CPU fallback points carry the owned
+oPts.x buffer through the point layout. Account every expanded byte before
+shader/resource creation, and reject nonfinite or negative explicit fixed sizes
+atomically. Point, line and triangle polygon modes must be cached independently
+and cleared after an ordered clear. Retain all existing memory/program limits.
+Finite binding bounds alone cannot admit points: propagate the existing grouped
+input/constant ranges through the program and require the final masked oPts.x
+range to be nonnegative. Honor the output mux, overwritten outputs and END;
+never run the shader per vertex on the CPU merely to admit native points.
 
 ## Verification and exit
 

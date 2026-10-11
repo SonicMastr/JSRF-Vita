@@ -147,6 +147,14 @@ public:
         const xplat::ProfileScope profile("GLES2 frame execute");
         err = validate(frame);
         if (!err.empty()) return false;
+        // M16: PointSize is qualified by the GXM entries only. Reject before
+        // applying resources; the existing GL fixed entry exports size one.
+        for (const auto& draw : frame.draws()) for (unsigned i=0;i<draw.layout.count;++i) {
+            if (draw.program.vertex!=VertexMode::Nv2a && draw.layout.attributes[i].slot==AttribSlot::PointSize) {
+                err="per-vertex fixed point sizes are unavailable on this backend";
+                return false;
+            }
+        }
         err = detail::apply_texture_commands(frame, table_);
         if (!err.empty()) return false;
         for (const TextureCreate& create : frame.texture_creates()) {

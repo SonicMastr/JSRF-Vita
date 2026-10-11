@@ -105,6 +105,7 @@ else()
   target_sources(rhi_gxm PRIVATE src/gxm/vertex_bank_empty.cpp)
 endif()
 if(VITA AND JSRF_GXM_SHADER_DIR)
+  target_sources(rhi_gxm PRIVATE src/gxm/point_programs_vita.cpp)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   set(gxm_generated_dir ${CMAKE_CURRENT_BINARY_DIR}/generated)
   file(MAKE_DIRECTORY ${gxm_generated_dir})
@@ -131,6 +132,11 @@ if(VITA AND JSRF_GXM_SHADER_DIR)
       src/gxm/shaders/texture_linear.frag.cg
       src/gxm/shaders/sampling.cginc
       src/gxm/shaders/combiner.vert.cg src/gxm/shaders/combiner.frag.cg
+      ${JSRF_GXM_SHADER_DIR}/diagnostic_point.vert.gxp ${JSRF_GXM_SHADER_DIR}/diagnostic_point.vert.sdb
+      ${JSRF_GXM_SHADER_DIR}/texture_point.vert.gxp ${JSRF_GXM_SHADER_DIR}/texture_point.vert.sdb
+      ${JSRF_GXM_SHADER_DIR}/combiner_point.vert.gxp ${JSRF_GXM_SHADER_DIR}/combiner_point.vert.sdb
+      src/gxm/shaders/diagnostic_point.vert.cg src/gxm/shaders/texture_point.vert.cg
+      src/gxm/shaders/combiner_point.vert.cg
       ${CMAKE_SOURCE_DIR}/tools/gxm/verify_shader_bank.py
       ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_gxp.cmake
     VERBATIM)

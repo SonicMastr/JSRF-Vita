@@ -203,6 +203,29 @@ TEST_CASE("GLES2 queued NV2A draws preserve subsequent frame arena bindings") {
     if (gpu_vertices) CHECK(std::find(gpu.lines.begin(),gpu.lines.end(),"GLES2 NV2A GPU draw admitted") != gpu.lines.end());
 }
 
+TEST_CASE_TEMPLATE("unqualified fixed point-size layouts reject before desktop resource changes", Api, SdlGpuApi, Gles2Api) {
+    GpuFixture gpu(Api::kind);
+    if (!gpu.backend) return;
+    rhi::FrameList rejected; rejected.begin_frame(1);
+    rejected.create_texture(842351,{rhi::TextureFormat::RGBA8,1,1,1});
+    rejected.begin_pass({},{});
+    const float vertex[]={0,0,.5f,1,0,1,0,1,7};
+    rhi::DrawCall draw; draw.prim=rhi::Prim::PointList; draw.count=1;
+    draw.layout.stride=36; draw.layout.count=3;
+    draw.layout.attributes[0]={rhi::AttribSlot::Position,rhi::AttribType::Float4,0};
+    draw.layout.attributes[1]={rhi::AttribSlot::Diffuse,rhi::AttribType::Float4,16};
+    draw.layout.attributes[2]={rhi::AttribSlot::PointSize,rhi::AttribType::Float1,32};
+    draw.vertices=rejected.append(vertex,sizeof vertex); rejected.draw(draw);
+    rejected.end_pass(); rejected.present();
+    std::string err;
+    CHECK_FALSE(gpu.backend->execute(rejected,err));
+    CHECK(err=="per-vertex fixed point sizes are unavailable on this backend");
+    rhi::FrameList valid; valid.begin_frame(2);
+    valid.create_texture(842351,{rhi::TextureFormat::RGBA8,1,1,1});
+    valid.begin_pass({},{}); valid.end_pass(); valid.present();
+    CHECK_MESSAGE(gpu.backend->execute(valid,err),err);
+}
+
 TEST_CASE("the SDL GPU backend clears and presents frames to a window, on Direct3D 12") {
     GpuFixture gpu(BackendKind::SdlGpu);
     if (!gpu.backend) return;

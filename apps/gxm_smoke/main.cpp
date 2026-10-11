@@ -14,6 +14,7 @@
 #include "state_checks.h"
 #include "target_checks.h"
 #include "line_checks.h"
+#include "point_checks.h"
 
 unsigned int _newlib_heap_size_user = 8u << 20;
 // VitaSDK's main-thread startup override, as used by host_native/vita/budget.cpp.
@@ -184,6 +185,8 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
     if (!target_checks(*backend, target_frames, err)) return false;
     unsigned line_frames = 0;
     if (!line_checks(*backend, line_frames, err)) return false;
+    unsigned point_frames = 0;
+    if (!point_checks(*backend, point_frames, err)) return false;
     if (!memory("after textures", err)) return false;
     backend->report_statistics();
     backend.reset(); // Exercises context/program/memory/driver teardown twice.

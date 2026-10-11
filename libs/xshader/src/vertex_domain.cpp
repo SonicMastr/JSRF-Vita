@@ -173,11 +173,13 @@ bool source_valid(const Source& s) {
 } // namespace
 
 bool vertex_intermediates_supported(const Program& program, const VertexInputRanges& inputs,
-                                   const VertexConstantRanges& constants, std::string& reason) {
+                                   const VertexConstantRanges& constants, std::string& reason,
+                                   bool require_nonnegative_point_size) {
     reason.clear();
     Bounds bounds;
     std::array<Vector,13> temps{};
     temps[12][3] = {1,1}; // r12 aliases oPos, facts sections 3/4
+    Range point_size{}; // NV2A oPts defaults to zero; M16 point-output contract.
     int address_lower = 0, address_upper = 0;
     for (size_t index = 0; index < program.code.size(); ++index) {
         const auto& ins = program.code[index];
@@ -206,7 +208,14 @@ bool vertex_intermediates_supported(const Program& program, const VertexInputRan
             address_upper = detail::address_register(a[0].upper);
         } else if (ins.mac != MacOp::Nop && !(paired && ins.mac_temp == 1)) write(temps[ins.mac_temp],mac,ins.mac_temp_mask);
         if (ins.output == Output::Pos) write(temps[12],ins.output_from_ilu ? ilu : mac,ins.output_mask);
-        if (ins.final) return true;
+        if (require_nonnegative_point_size && ins.output == Output::Pts && (ins.output_mask & 8))
+            point_size = (ins.output_from_ilu ? ilu : mac)[0];
+        if (ins.final) {
+            if (require_nonnegative_point_size && point_size.lower < 0) {
+                reason = "vertex point-size range requires CPU fallback"; return false;
+            }
+            return true;
+        }
     }
     reason = "vertex intermediate program has no END"; return false;
 }
