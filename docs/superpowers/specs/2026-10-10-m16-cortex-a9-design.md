@@ -358,6 +358,20 @@ diagnostic GXM viewport's 0.5/0.5 depth transform. SDK program size excludes
 four-byte file padding; validate the reflected size rounded to four bytes.
 See [actual native RHI submission qualification](../notes/2026-10-10-m16-gxm-vertices.md).
 
+Offline bank generation scans aligned XVS candidates in the user's XBE and
+deduplicates complete words. Scan hits do not admit runtime draws. Before
+embedding, verify full word/source/GXP/SDB digests, compiler identity and the
+qualified strict profile, plus an identity of the current decoder/lowering/
+native entry sources. Regenerate Cg from each exact word sequence with the
+current host emitter and compare bytes; a re-signed stale source must fail.
+Retain SDBs for Razor. Generated files remain private and uncommitted.
+`JSRF_GXM_VERTEX_DIR` supplies the diagnostic factory's static default bank;
+an explicit empty bank selects CPU reference, and an unset directory builds
+an empty provider. Verify on every bank build. Reuse the host tool and compiled
+pairs only when source/compiler/binary/symbol identities match. A cross build
+executes a host emitter, never an ARM target binary. This packaging does not
+enable game renderer selection or replace the remaining production gates.
+
 GXM blend/mask state is patched into fragment programs, not a dynamic draw
 command (SDK graphics guide 4.6). Prepare all missing variants before scene
 submission. Normalize inactive factors and MIN/MAX's required ONE factors;

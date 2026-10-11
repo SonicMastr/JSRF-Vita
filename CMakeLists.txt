@@ -109,6 +109,8 @@ add_test(NAME validate_symbols
 add_test(NAME lockstep_diff COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_lockstep_diff.py)
 add_test(NAME frame_windows COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_frame_windows.py)
 add_test(NAME gxm_shader_bank COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxm/test_shader_bank.py)
+add_test(NAME gxm_vertex_bank COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxm/test_vertex_bank.py
+  --tool $<TARGET_FILE:gxm_vertex_generator>)
 add_test(NAME razor_tools COMMAND Python3::Interpreter -m unittest discover
   -s ${CMAKE_SOURCE_DIR}/tools/razor)
 # tools/bisect_replacements.py (spec M7 criterion 4): its unit tests, run against a stand-in for jsrf.exe.

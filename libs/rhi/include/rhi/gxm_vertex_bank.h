@@ -15,4 +15,7 @@ struct GxmVertexBank {
     const GxmVertexBankEntry* entries = nullptr;
     size_t count = 0;
 };
+// Static verified build data. Empty unless JSRF_GXM_VERTEX_DIR is supplied.
+// Explicitly passing {} to the diagnostic factory selects CPU reference.
+GxmVertexBank compiled_gxm_vertex_bank();
 } // namespace rhi

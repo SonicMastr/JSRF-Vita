@@ -17,9 +17,9 @@ usable by the CPU path but cannot match an offline GXP bank.
 lifetime. Matching compares every word, never just a hash or decoded IR.
 A bounded weak ownership cache avoids repeating this comparison on each
 draw and guards against reused host addresses after shader deletion. It
-does not keep deleted shader source allocations alive. Packaging and
-verification of a user-generated bank remain a separate build-tool task;
-the qualified device harness supplies a private compiled bank directly.
+does not keep deleted shader source allocations alive. The initial qualified
+device harness supplies a private compiled bank directly; the subsequent
+build-tool integration generates and verifies the same static-bank contract.
 
 The native Cg entry uses canonical referenced inputs independent of the
 declaration mask. It runs the shared NV2A lowering, converts window position
@@ -126,10 +126,52 @@ checks do not replace the pending real-game integration suite or fresh
 production Razor intervals. Original devkit memory mode 1 is restored and
 the process listing contains only the shell.
 
+## Offline build packaging checkpoint
+
+`gxm_vertex_generator` scans aligned XVS records in the user's XBE and
+deduplicates complete words, or emits the exact native entry from one word
+file. `vertex_bank.py` records source/tool identity, verifies strict compiler
+and word/Cg/GXP/SDB digests and regenerates each source through a current host
+emitter before embedding. A changed source with a freshly signed digest still
+fails the actual CMake build. Source generation and compilation invalidate
+prior compiled identities before operations that can fail. Generated source
+and compiled bank files remain private.
+
+The SDK compiler script retains SDBs and reuses pairs only when compiler,
+strict profile, source and both GXP/SDB digests agree. The three-entry bank
+reused all three unchanged pairs; deliberate GXP corruption recompiled one
+pair and reused the other two. The host tool caches current source/compiler
+identity. A repeat Vita build verifies the bank without recompiling C++.
+`JSRF_GXM_VERTEX_DIR` embeds the verified static provider. The factory defaults
+to this provider, while explicit `{}` selects owned CPU reference. No supplied
+directory builds an empty provider. Direct CMake cross builds require a host
+emitter in `JSRF_GXM_VERTEX_TOOL`; the build script prepares it automatically.
+
+All 124 accepted private census entries compile, verify against the current
+emitter and embed in a warning-free Vita build. Ten rejected scan candidates
+do not enter the bank. This remains compile coverage, not game rendering.
+The repeatable packaged device probe embeds only three synthetic programs,
+without its original hand-written header. It uses the factory's static default
+and explicit CPU reference. Both pools again pass all 19 reference cases at
+0/255 error, the same 32-pair/fallback/stream pressure checks and exact memory
+restoration recorded above. Final packaged v6 SELF SHA-256 is
+`799e28161a56c375f558ab3b77f0148a2b8763a9a09722efdd89dfac05c8ebe3`;
+matching ELF is
+`830a4623706c59f25c7aaaf53794eec066c13cb23bf22ab5d741cf0f710cc2c3`.
+Sources, verified synthetic bank identity and matching binaries are frozen
+privately in `gxm-packaged-frozen-v6`; the v6 console log contains the PASS.
+
+Eight packaging tests pass with the actual Windows x86/x64 and Linux host
+emitters, including re-signed stale-source rejection. Targeted Windows RHI
+tests pass 34 cases/547 assertions on each architecture. Normal and Razor
+native-host builds also pass with their default empty bank. Final builds
+remain warning-free; original device memory mode 1 and shell-only process
+state are restored. No new game performance or Razor interval is inferred.
+
 ## Remaining qualification
 
-The diagnostic API now submits owned NV2A vertices natively. Production bank
-generation/embedding, complete combiner/texture/state/target coverage,
+The diagnostic API now submits owned NV2A vertices natively. Bank generation/
+verification/embedding is implemented; complete combiner/texture/state/target coverage,
 general raster/domain qualification, game budgets and matched native-game
 Razor/image/hash/audio/FPS windows remain required. The host exposes no
 `--renderer gxm` option and GPU vertices remain experimental. No new game

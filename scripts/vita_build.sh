@@ -85,11 +85,19 @@ if [ -n "${JSRF_RECOMP_DIR:-}" ] && [ -z "$profile" ]; then
     "$out/sse_estimates/capture" "$profile"
 fi
 
+# The cross build cannot execute an ARM tool. Build a current host emitter
+# when embedding a private bank; its output is compared to each compiled Cg.
+vertex_tool=""
+if [ -n "${JSRF_GXM_VERTEX_DIR:-}" ]; then
+    vertex_tool="$(bash "$repo/scripts/gxm_vertex_tool.sh" "$out/gxm-tools")"
+fi
+
 cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$repo/cmake/toolchains/vita.cmake" \
     -DJSRF_RECOMP_DIR="${JSRF_RECOMP_DIR:-}" -DJSRF_SSE_ESTIMATE_PROFILE="$profile" \
     -DJSRF_VITA_RAZOR="$razor" -DJSRF_RAZOR_GPU_FRAME="${JSRF_RAZOR_GPU_FRAME:-0}" \
     -DJSRF_NATIVE_VERTEX_SOURCE="${JSRF_NATIVE_VERTEX_SOURCE:-}" \
-    -DJSRF_GXM_SHADER_DIR="${JSRF_GXM_SHADER_DIR:-}"
+    -DJSRF_GXM_SHADER_DIR="${JSRF_GXM_SHADER_DIR:-}" \
+    -DJSRF_GXM_VERTEX_DIR="${JSRF_GXM_VERTEX_DIR:-}" -DJSRF_GXM_VERTEX_TOOL="$vertex_tool"
 if [ "$build_target" = gxm-smoke ]; then
     if [ "$razor" = ON ] || [ "$razor" = 1 ]; then
         cmake --build "$out" --target jsrf_gxm_razor_self \

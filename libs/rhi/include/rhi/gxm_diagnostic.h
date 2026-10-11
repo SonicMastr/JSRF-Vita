@@ -30,5 +30,6 @@ public:
     virtual GxmVertexStatistics vertex_statistics() const = 0;
 };
 std::unique_ptr<GxmDiagnosticBackend> create_gxm_diagnostic_backend(
-    GxmStreamPool pool, const GpuOptions& options, std::string& err, GxmVertexBank vertices = {});
+    GxmStreamPool pool, const GpuOptions& options, std::string& err,
+    GxmVertexBank vertices = compiled_gxm_vertex_bank());
 } // namespace rhi

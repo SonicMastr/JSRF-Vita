@@ -19,6 +19,11 @@ add_library(rhi_gxm STATIC src/gxm/stream_slots.cpp src/gxm/diagnostic_support.c
 target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
 target_compile_features(rhi_gxm PUBLIC cxx_std_17)
 target_link_libraries(rhi_gxm PUBLIC rhi_commands)
+if(NOT CMAKE_CROSSCOMPILING)
+  add_executable(gxm_vertex_generator ../../tools/gxm/vertex_bank_tool.cpp)
+  target_include_directories(gxm_vertex_generator PRIVATE src)
+  target_link_libraries(gxm_vertex_generator PRIVATE rhi_gxm)
+endif()
 
 add_library(rhi STATIC
   src/frame_queue.cpp
@@ -47,6 +52,28 @@ target_link_libraries(rhi PRIVATE SDL3::SDL3-static)
 # Native GXM geometry bring-up is opt-in, using offline GXP binaries generated
 # by scripts/gxm_shaders.ps1. It is deliberately not a host renderer option.
 set(JSRF_GXM_SHADER_DIR "" CACHE PATH "Offline GXM diagnostic shaders, never committed")
+set(JSRF_GXM_VERTEX_DIR "" CACHE PATH "Private compiled NV2A-to-GXM vertex bank, never committed")
+set(JSRF_GXM_VERTEX_TOOL "" CACHE FILEPATH "Current host gxm_vertex_generator used to verify the offline bank")
+if(JSRF_GXM_VERTEX_DIR)
+  if(NOT VITA OR NOT JSRF_GXM_SHADER_DIR OR NOT JSRF_GXM_VERTEX_TOOL)
+    message(FATAL_ERROR "JSRF_GXM_VERTEX_DIR requires the Vita diagnostic shader bank and a current host JSRF_GXM_VERTEX_TOOL")
+  endif()
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  set(gxm_vertex_cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/gxm_vertex_bank.cpp)
+  # Always verify at build time, including an edited words/source/identity
+  # file or emitter header. The embedder writes only if bytes changed.
+  add_custom_target(gxm_vertex_bank_verify
+    COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxm/vertex_bank.py embed
+      --directory "${JSRF_GXM_VERTEX_DIR}" --repo ${CMAKE_SOURCE_DIR}
+      --tool "${JSRF_GXM_VERTEX_TOOL}" --output "${gxm_vertex_cpp}"
+    BYPRODUCTS "${gxm_vertex_cpp}"
+    COMMENT "Verifying exact native vertex microcode, current Cg and strict GXP/SDB identity"
+    VERBATIM)
+  add_dependencies(rhi_gxm gxm_vertex_bank_verify)
+  target_sources(rhi_gxm PRIVATE "${gxm_vertex_cpp}")
+else()
+  target_sources(rhi_gxm PRIVATE src/gxm/vertex_bank_empty.cpp)
+endif()
 if(VITA AND JSRF_GXM_SHADER_DIR)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   set(gxm_generated_dir ${CMAKE_CURRENT_BINARY_DIR}/generated)
