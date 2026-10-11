@@ -7,6 +7,9 @@ constexpr uint32_t kDiagnosticSlotCount = 3, kDiagnosticSlotBytes = 256u << 10;
 VertexLayout diagnostic_layout(bool points = false);
 VertexLayout diagnostic_textured_layout(bool points = false);
 VertexLayout diagnostic_combiner_layout(bool points = false);
+// M3b ruling R8 / fixed.vs.hlsl pre_transformed_uv: UV1 selects the second
+// input; every other valid source selects UV0. Bits name stages zero/one.
+unsigned diagnostic_uv_variant(const DrawCall&);
 uint64_t diagnostic_vertex_bytes(const DrawCall& draw);
 // Write prevalidated source vertices into diagnostic_vertex_bytes(draw)
 // bytes in the leased slot, adding size one for fixed points that omit it.

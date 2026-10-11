@@ -28,6 +28,9 @@ void copy(float* to, const cb::Vec4& from) {
 rhi::DrawCall combiner_draw(const Case& test) {
     rhi::DrawCall draw;
     draw.program.combiners = test.combiners;
+    // M3b R8: the fixture supplies each stage's final coordinates in its own
+    // set, matching xd3d8 and the CPU sampling reference in combiner_checks.
+    draw.program.tex_source[1] = rhi::TexSource::UV1;
     draw.program.alpha_test = test.alpha;
     draw.pixel_uniforms.alpha_ref = .5f;
     draw.program.stages[0] = test.stages[0];

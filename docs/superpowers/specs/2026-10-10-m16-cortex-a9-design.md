@@ -687,6 +687,18 @@ zero GPU cost or infer a bandwidth/FPS gain from readback checks.
 
 ## Fixed-function GXM vertex integration
 
+PreTransformed draws retain the M3b R8 coordinate-selection contract: UV1
+selects the second input for stages zero/one; other valid sources select UV0,
+and stages two/three retain their own input. Fixed lighting/matrices stay
+inactive. GXM selects fetch offsets using four static full variants per ordinary
+and point entry, plus two compact texture variants per ordinary and point
+entry. Missing compact UV1 supplies default xy from the existing immutable
+zero-stride stream. The eight added patched vertex programs reuse existing
+GXPs/fragment linkage and must fit the unchanged shader budgets. No vertex
+rewrites, extra CDRAM textures or per-draw uniforms are added. Qualify distinct
+coordinates, points, state transitions and teardown on normal/Razor hardware;
+see the [pre-transformed note](../notes/2026-10-11-m16-gxm-pretransformed-vertices.md).
+
 Execute `VertexMode::FixedFunction` on the GPU from the original compact typed
 layout. Match M3b section 4.4 and M5-D5: row-vector world/view/projection,
 unnormalized transformed normals, one directional light, packed BGRA colors,

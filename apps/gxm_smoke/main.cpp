@@ -17,6 +17,7 @@
 #include "point_checks.h"
 #include "resource_checks.h"
 #include "fixed_vertex_checks.h"
+#include "pretransformed_vertex_checks.h"
 
 unsigned int _newlib_heap_size_user = 8u << 20;
 // VitaSDK's main-thread startup override, as used by host_native/vita/budget.cpp.
@@ -193,6 +194,8 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
     if (!resource_checks(*backend, resource_frames, err)) return false;
     unsigned fixed_frames = 0;
     if (!fixed_vertex_checks(*backend, fixed_frames, err)) return false;
+    unsigned pretransformed_frames=0;
+    if (!pretransformed_vertex_checks(*backend,pretransformed_frames,err)) return false;
     if (!memory("after textures", err)) return false;
     backend->report_statistics();
     backend.reset(); // Exercises context/program/memory/driver teardown twice.

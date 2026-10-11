@@ -18,7 +18,7 @@ class CombinerPrograms {
     PrepareResult prepare(const FrameList&, std::string&);
     bool uniforms(SceGxmContext*, const DrawCall&, const TextureDraw&, const TextureDescriptors&,
                   std::string&, unsigned draw_index);
-    SceGxmVertexProgram* vertex() const { return vertex_; }
+    SceGxmVertexProgram* vertex(const DrawCall&) const;
     SceGxmFragmentProgram* fragment(const PipelineState&, unsigned draw_index) const;
     SceGxmShaderPatcherId fragment_id() const { return fragment_id_; }
     unsigned size() const { return fragments_.size() + keys_.size(); }
@@ -51,7 +51,7 @@ class CombinerPrograms {
     uint64_t specialized_draws_ = 0, generic_draws_ = 0, bank_misses_ = 0, budget_rejections_ = 0;
     SceGxmShaderPatcher* patcher_ = nullptr;
     SceGxmShaderPatcherId vertex_id_ = nullptr, fragment_id_ = nullptr;
-    SceGxmVertexProgram* vertex_ = nullptr;
+    std::array<SceGxmVertexProgram*,4> vertices_{};
     FragmentPrograms fragments_;
     std::array<const SceGxmProgramParameter*, 21> uniforms_{};
     MappedMemory white_memory_;

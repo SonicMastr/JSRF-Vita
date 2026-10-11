@@ -15,6 +15,6 @@ public:
 private:
     SceGxmShaderPatcher* patcher_ = nullptr;
     std::array<SceGxmShaderPatcherId,3> ids_{};
-    std::array<SceGxmVertexProgram*,4> vertices_{};
+    std::array<SceGxmVertexProgram*,8> vertices_{};
 };
 } // namespace rhi::gxm

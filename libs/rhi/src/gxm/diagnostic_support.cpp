@@ -87,6 +87,11 @@ bool full_fragment(const DrawCall& draw) {
         draw.layout == diagnostic_combiner_layout(true);
 }
 
+unsigned diagnostic_uv_variant(const DrawCall& draw) {
+    return (draw.program.tex_source[0]==TexSource::UV1 ? 1u : 0u) |
+           (draw.program.tex_source[1]==TexSource::UV1 ? 2u : 0u);
+}
+
 std::string diagnostic_error(const FrameList& frame) {
     if (auto error = validate(frame); !error.empty()) return error;
     // The bring-up backend admits its entire frame before touching GXM. It
@@ -106,6 +111,7 @@ std::string diagnostic_error(const FrameList& frame) {
         const bool textured = program_reads_texture(draw.program, 0);
         const bool native = draw.program.vertex == VertexMode::Nv2a;
         const bool fixed = draw.program.vertex == VertexMode::FixedFunction;
+        const bool pretransformed = draw.program.vertex == VertexMode::PreTransformed;
         const bool points = draw.prim == Prim::PointList && explicit_point_size(draw);
         const bool full = full_fragment(draw);
         if (!native && !fixed && full && !(draw.layout == diagnostic_combiner_layout(points)))
@@ -120,10 +126,15 @@ std::string diagnostic_error(const FrameList& frame) {
             for (auto source : draw.program.tex_source)
                 if (unsigned(source)>unsigned(TexSource::CameraSpaceNormal)) return "GXM invalid fixed texgen source";
         }
-        if (fixed || native) {
+        if (pretransformed)
+            for (auto source : draw.program.tex_source)
+                if (unsigned(source)>unsigned(TexSource::CameraSpaceNormal)) return "GXM invalid pretransformed coordinate source";
+        if (fixed || native || pretransformed) {
             // M16-D3: programmable outputs come from the owned NV2A program,
             // as lower_native_vertex_draw and VertexPrograms::uniforms do.
             // Inherited fixed lighting/texgen/matrix state is not a pixel key.
+            // PreTransformed selectors are handled by vertex-fetch variants;
+            // its positions/colors are final, so fixed transforms stay unused.
             base_program.vertex=VertexMode::PreTransformed; base_program.lighting=false;
             base_program.tex_source[0]=base_program.tex_source[1]=TexSource::UV0;
             base_program.tex_matrix[0]=base_program.tex_matrix[1]=false;

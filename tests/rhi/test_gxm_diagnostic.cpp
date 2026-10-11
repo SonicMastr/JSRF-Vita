@@ -159,6 +159,42 @@ TEST_CASE("GXM diagnostic admits full combiner varyings and alpha testing") {
     CHECK_MESSAGE(rhi::gxm::diagnostic_error(frame).empty(),rhi::gxm::diagnostic_error(frame));
 }
 
+TEST_CASE("GXM pretransformed coordinates admit recorded selectors without fixed transforms") {
+    using namespace rhi;
+    for (unsigned family=0; family<3; ++family)
+        for (bool points : {false,true})
+            for (auto first : {TexSource::UV0,TexSource::UV1,TexSource::CameraSpaceNormal})
+                for (auto second : {TexSource::UV0,TexSource::UV1}) {
+                    FrameList frame; frame.begin_frame(1); frame.begin_pass({},{});
+                    DrawCall draw;
+                    draw.layout=family==2 ? gxm::diagnostic_combiner_layout(points) :
+                        family==1 ? gxm::diagnostic_textured_layout(points) : gxm::diagnostic_layout(points);
+                    draw.prim=points ? Prim::PointList : Prim::TriangleList;
+                    draw.count=3; draw.vertices=frame.allocate(3*draw.layout.stride);
+                    draw.program.tex_source[0]=first; draw.program.tex_source[1]=second;
+                    draw.program.lighting=true;
+                    draw.program.tex_matrix[0]=draw.program.tex_matrix[1]=true;
+                    // Already transformed positions and coordinates must not
+                    // consume fixed-function uniforms (M3b ruling R8).
+                    std::memset(&draw.vertex_uniforms,0xFF,sizeof draw.vertex_uniforms);
+                    if (family) {
+                        const uint8_t pixels[16]{};
+                        frame.create_texture(1,{TextureFormat::RGBA8,2,2});
+                        frame.update_texture(1,0,pixels,sizeof pixels);
+                        draw.textures[0].texture=1;
+                        draw.program.stages[0].color_op=StageOp::SelectArg1;
+                    }
+                    frame.draw(draw); frame.end_pass(); frame.present();
+                    REQUIRE(validate(frame).empty());
+                    CHECK_MESSAGE(gxm::diagnostic_error(frame).empty(),gxm::diagnostic_error(frame));
+                }
+    auto frame=diagnostic_frame(); auto draw=frame.draws()[0];
+    frame.reset(); frame.begin_frame(2); frame.begin_pass({},{});
+    draw.vertices=frame.allocate(3*draw.layout.stride); draw.program.tex_source[1]=TexSource(255);
+    frame.draw(draw); frame.end_pass(); frame.present();
+    CHECK_FALSE(gxm::diagnostic_error(frame).empty());
+}
+
 TEST_CASE("GXM full pixel admission rejects unsupported modes and malformed state") {
     rhi::FrameList frame;
     frame.begin_frame(1); frame.begin_pass({}, {});

@@ -37,10 +37,16 @@ bool CombinerPrograms::initialize(SceGxmShaderPatcher* patcher, GxmCombinerBank 
         attributes[i].regIndex = sceGxmProgramParameterGetResourceIndex(parameter);
     }
     const SceGxmVertexStream stream{112, SCE_GXM_INDEX_SOURCE_INDEX_16BIT};
-    if (!check(
-            sceGxmShaderPatcherCreateVertexProgram(patcher_, vertex_id_, attributes, 7, &stream, 1, &vertex_),
-            "patch full varying vertex", err) ||
-        !fragments_.initialize(patcher_, fragment_id_, vp, err, FragmentFamily::Full))
+    // Select stage coordinates through typed vertex fetch. These four static
+    // variants keep all bytes/varyings intact and add no draw-sized copies or
+    // vertex uniforms. Fragment linkage uses the same unchanged GXP.
+    for (unsigned variant=0; variant<vertices_.size(); ++variant) {
+        attributes[3].offset=(variant&1) ? 64 : 48;
+        attributes[4].offset=(variant&2) ? 64 : 48;
+        if (!check(sceGxmShaderPatcherCreateVertexProgram(patcher_,vertex_id_,attributes,7,&stream,1,
+                   &vertices_[variant]),"patch full varying UV selection",err)) return false;
+    }
+    if (!fragments_.initialize(patcher_, fragment_id_, vp, err, FragmentFamily::Full))
         return false;
     const char* names[] = {
         "rgb_inputs", "alpha_inputs", "rgb_outputs",       "alpha_outputs",   "stage_c0",
@@ -76,6 +82,9 @@ bool CombinerPrograms::initialize(SceGxmShaderPatcher* patcher, GxmCombinerBank 
                                          1),
                  "initialize inactive combiner texture", err) &&
            check(sceGxmTextureValidate(&white_), "validate inactive combiner texture", err);
+}
+SceGxmVertexProgram* CombinerPrograms::vertex(const DrawCall& draw) const {
+    return vertices_[diagnostic_uv_variant(draw)];
 }
 bool CombinerPrograms::uniforms(SceGxmContext* context, const DrawCall& draw, const TextureDraw& images,
                                 const TextureDescriptors& descriptors, std::string& err,
@@ -332,15 +341,15 @@ void CombinerPrograms::reset() {
                 source.id = nullptr;
             }
         fragments_.reset();
-        if (vertex_)
-            (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, vertex_);
+        for (auto& vertex : vertices_) if (vertex) {
+            (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_,vertex); vertex=nullptr;
+        }
         if (fragment_id_)
             (void)sceGxmShaderPatcherUnregisterProgram(patcher_, fragment_id_);
         if (vertex_id_)
             (void)sceGxmShaderPatcherUnregisterProgram(patcher_, vertex_id_);
     }
     patcher_ = nullptr;
-    vertex_ = nullptr;
     fragment_id_ = nullptr;
     vertex_id_ = nullptr;
     white_memory_.reset();

@@ -71,7 +71,8 @@ private:
     SceGxmShaderPatcher* patcher_ = nullptr;
     SceGxmShaderPatcherId vertex_id_ = nullptr, fragment_id_ = nullptr;
     SceGxmVertexProgram* vertex_ = nullptr;
-    SceGxmVertexProgram* wide_vertex_ = nullptr, *texture_vertex_ = nullptr;
+    SceGxmVertexProgram* wide_vertex_ = nullptr;
+    std::array<SceGxmVertexProgram*,2> texture_vertices_{};
     SceGxmShaderPatcherId texture_vertex_id_ = nullptr, texture_fragment_id_ = nullptr;
     SceGxmShaderPatcherId linear_fragment_id_ = nullptr;
     std::array<const SceGxmProgramParameter*, 2> texture_uniforms_{};
@@ -192,9 +193,17 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
             err = "GXM texture uniform reflection mismatch"; return false;
         }
     }
-    if (!check(sceGxmShaderPatcherCreateVertexProgram(patcher_, texture_vertex_id_, texture_attributes, 3,
-            &wide_stream, 1, &texture_vertex_), "patch texture vertex", err) ||
-        !texture_fragments_.initialize(patcher_, texture_fragment_id_, texture_vp, err, FragmentFamily::Point)) return false;
+    const SceGxmVertexStream texture_streams[]={{48,SCE_GXM_INDEX_SOURCE_INDEX_16BIT},
+                                               {0,SCE_GXM_INDEX_SOURCE_INDEX_16BIT}};
+    for (unsigned variant=0; variant<texture_vertices_.size(); ++variant) {
+        // This compact layout has only UV0. Selecting absent UV1 fetches
+        // default xy=(0,0) from the existing immutable native zero stream.
+        texture_attributes[2].streamIndex=uint16_t(variant);
+        texture_attributes[2].offset=variant ? 0 : 32;
+        if (!check(sceGxmShaderPatcherCreateVertexProgram(patcher_,texture_vertex_id_,texture_attributes,3,
+                   texture_streams,2,&texture_vertices_[variant]),"patch texture UV selection",err)) return false;
+    }
+    if (!texture_fragments_.initialize(patcher_,texture_fragment_id_,texture_vp,err,FragmentFamily::Point)) return false;
     const auto* linear_fp = reinterpret_cast<const SceGxmProgram*>(generated::kGxmTextureLinearFragment);
     if (!check(sceGxmProgramCheck(linear_fp), "linear texture fragment binary", err) ||
         !check(sceGxmShaderPatcherRegisterProgram(patcher_, linear_fp, &linear_fragment_id_), "register linear texture", err))
@@ -477,8 +486,8 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         const auto& texture = descriptors[0];
         const bool full = gxm::full_fragment(draw);
         const bool linear = texture && gxm::manual_texture_filter(draw.textures[0].sampler);
-        auto* vertex = native_index ? native_programs_.vertex(*native_index) : draw.prim==Prim::PointList ? points_.vertex(draw) : full ? combiners_.vertex() :
-            (texture ? texture_vertex_ : (draw.layout.stride == 48 ? wide_vertex_ : vertex_));
+        auto* vertex = native_index ? native_programs_.vertex(*native_index) : draw.prim==Prim::PointList ? points_.vertex(draw) : full ? combiners_.vertex(draw) :
+            (texture ? texture_vertices_[gxm::diagnostic_uv_variant(draw)&1] : (draw.layout.stride == 48 ? wide_vertex_ : vertex_));
         if (last_vertex != vertex) { sceGxmSetVertexProgram(context_, vertex); last_vertex = vertex; }
         auto* fragment = native_index ? native_programs_.fragment(*native_index) : full ? combiners_.fragment(draw.pipeline,draw_index-1) :
             (texture ? (linear ? linear_fragments_ : texture_fragments_) : fragments_).get(draw.pipeline);
@@ -505,6 +514,8 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         // after any mid-scene geometry flush (SDK graphics guide 4.9/4.11).
         if (native_index && (!native_programs_.uniforms(context_,*native_index,draw,err) ||
             !native_programs_.zero_stream(context_,err))) { failed_ = true; break; }
+        if (!native_index && texture && !full && (gxm::diagnostic_uv_variant(draw)&1) &&
+            !native_programs_.zero_stream(context_,err)) { failed_=true; break; }
         if (full && !combiners_.uniforms(context_,draw,texture_plan.draws[draw_index-1],descriptors,err,draw_index-1)) {
             failed_=true; break;
         }
@@ -666,7 +677,8 @@ Diagnostic::~Diagnostic() {
         combiners_.reset();
         if (vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, vertex_);
         if (wide_vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, wide_vertex_);
-        if (texture_vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, texture_vertex_);
+        for (auto* vertex : texture_vertices_)
+            if (vertex) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_,vertex);
         fragments_.reset();
         texture_fragments_.reset();
         linear_fragments_.reset();
