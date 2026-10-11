@@ -71,6 +71,12 @@ flags. GPU depth backing in ordinary main memory is the next allocation to
 investigate. Live-bank pixels/USSE, complete-host memory, real-game GXM and the
 broader NV2A/platform gates remain open.
 
+Subsequent [depth and vertex-ring relocation](2026-10-11-m16-gxm-depth-memory.md)
+lets that smaller-code startup model hold the full eight-MiB reserve in both
+geometry pools. Its longer actual-Vita run matches all 2,998 guest records.
+These results do not retroactively qualify the original footprint or complete
+native-game GXM adoption; matched performance and live-bank checks remain open.
+
 The fresh Razor frame-1475 capture is 4,649,424 bytes, SHA256
 `80a9b7918083f2fd59e4e5c4f29401613fce399ab0db6220c8a9ecd47155f321`.
 Occam loads it but refuses GPU-model export. No GPU cycles, bandwidth or FPS

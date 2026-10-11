@@ -111,8 +111,13 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
     for (unsigned i = 0; i <= kSlotCount; ++i) notifications_[i] = 0;
     const uint32_t sizes[] = {SCE_GXM_DEFAULT_VDM_RING_BUFFER_SIZE, SCE_GXM_DEFAULT_VERTEX_RING_BUFFER_SIZE,
         SCE_GXM_DEFAULT_FRAGMENT_RING_BUFFER_SIZE, SCE_GXM_DEFAULT_FRAGMENT_USSE_RING_BUFFER_SIZE};
-    for (unsigned i = 0; i < rings_.size(); ++i)
-        if (!rings_[i].allocate(sizes[i], MemoryPool::UncachedMain, i == 3 ? Mapping::FragmentUsse : Mapping::Data, err)) return false;
+    for (unsigned i = 0; i < rings_.size(); ++i) {
+        // SDK context.h: the vertex ring is 2 MiB of GPU-readable PDS/uniform
+        // storage. Uncached contiguous LPDDR2 preserves its access and size
+        // while leaving ordinary main pages for future host thread stacks.
+        const auto ring_pool = i == 1 ? MemoryPool::UncachedContiguous : MemoryPool::UncachedMain;
+        if (!rings_[i].allocate(sizes[i], ring_pool, i == 3 ? Mapping::FragmentUsse : Mapping::Data, err)) return false;
+    }
     host_memory_ = std::calloc(1, SCE_GXM_MINIMUM_CONTEXT_HOST_MEM_SIZE);
     if (!host_memory_) { err = "GXM context host allocation failed"; return false; }
     SceGxmContextParams cp{};
@@ -243,7 +248,10 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
         !check(sceGxmColorSurfaceInit(&surface_, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
             SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, 640, 480, 640, color_.data()),
             "create surface", err) ||
-        !depth_memory_.allocate(640 * 480 * 5, MemoryPool::UncachedMain, Mapping::Data, err) ||
+        // SDK graphics 3.2: uncached physical-contiguous LPDDR2 also supports
+        // writable GPU surfaces. Keep DF32/S8 bytes and history, leaving
+        // ordinary main pages available for the host's future thread reserve.
+        !depth_memory_.allocate(640 * 480 * 5, MemoryPool::UncachedContiguous, Mapping::Data, err) ||
         !check(sceGxmDepthStencilSurfaceInit(&depth_, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32_S8,
             SCE_GXM_DEPTH_STENCIL_SURFACE_LINEAR, 640, depth_memory_.data(),
             static_cast<uint8_t*>(depth_memory_.data()) + 640 * 480 * 4), "create depth/stencil surface", err) ||
@@ -620,7 +628,7 @@ void Diagnostic::report_statistics() {
         static_cast<unsigned long long>(waits_), static_cast<unsigned long long>(flushes_), geometry_.size(),
         fragments_.size() + texture_fragments_.size() + linear_fragments_.size() + combiners_.size());
     options_.log(line);
-    std::snprintf(line, sizeof line, "GXM depth history: %llu scenes, %llu forced loads; %u-byte back-buffer uncached-main backing",
+    std::snprintf(line, sizeof line, "GXM depth history: %llu scenes, %llu forced loads; %u-byte back-buffer uncached-contiguous-main backing",
         static_cast<unsigned long long>(depth_scenes_), static_cast<unsigned long long>(depth_loads_), depth_memory_.size());
     options_.log(line);
     std::snprintf(line, sizeof line, "GXM passes: %llu scenes; %u native color targets, %u depth images",

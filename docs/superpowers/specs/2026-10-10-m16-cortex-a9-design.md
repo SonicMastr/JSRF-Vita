@@ -621,12 +621,21 @@ fragment allocations through the SDK shader-patcher accounting functions.
 The 32-native/32-fixed device pressure check uses 1,197,368 fragment USSE bytes;
 this is evidence for that synthetic workload, not a production memory budget.
 
-The fragment patcher reservation uses `USER_MAIN_PHYCONT_NC_RW`, independently
-of the uncached ordinary-main rings, vertex USSE and depth backing. The SDK's
+The fragment patcher reservation uses `USER_MAIN_PHYCONT_NC_RW`, along with
+the existing 2 MiB vertex ring and back-buffer DF32/S8 depth backing. Other
+rings and vertex USSE remain ordinary uncached main memory. The SDK's
 `gxm/memory.h` requires a 4-KiB-aligned USSE address/size; `kernel/sysmem/memblock.h`
 defines the CPU-uncached physical-contiguous LPDDR2 area. Keep the same 3 MiB
 capacity, mapping, completion-before-unmap lifetime and program limits. Device
 checks must verify the exact contiguous-pool charge and drained restoration.
+GXM's 4-KiB mapping alignment is insufficient for the kernel contiguous-block
+size: Console Size checks reject 4/64/256 KiB and 1.5 MiB, but accept 1/2/3 MiB.
+Round contiguous allocations to MiB blocks with checked arithmetic. The
+1,536,000-byte depth layout therefore has a 2 MiB mapped block; keep its plane
+offsets, format and history. Total reserved contiguous main memory is 7 MiB.
+This changes pool placement and required allocation padding, without staging
+copies or ring-capacity reductions. The generated-only size candidate must
+still pass full-host hash/performance and live-bank checks before adoption.
 Do not infer total-main headroom from successful allocation: the signed SDK
 `size_user` counter can be negative in the constrained startup model. This
 relocation does not admit the complete native host or relax its 8 MiB reserve.

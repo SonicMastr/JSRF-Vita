@@ -13,8 +13,11 @@ bool check(int status, const char* operation, std::string& err) {
 
 bool MappedMemory::allocate(uint32_t bytes, MemoryPool pool, Mapping mapping, std::string& err) {
     if (uid_ >= 0 || !bytes) { err = "GXM invalid allocation request"; return false; }
-    // SDK graphics guide 3.2/10.1; also verified against VitaSDK sysmem.h.
-    const uint32_t alignment = pool == MemoryPool::Cdram ? 256u << 10 : 4096;
+    // GXM mapping needs 4K alignment, but the kernel's contiguous pool rejects
+    // sub-MiB sizes. Console Size allocation checks accept 1/2/3 MiB and reject
+    // 4/64/256 KiB and 1.5 MiB (M16 depth-memory note). Round its blocks to 1 MiB.
+    const uint32_t alignment = pool == MemoryPool::UncachedContiguous ? 1u << 20 :
+        pool == MemoryPool::Cdram ? 256u << 10 : 4096;
     if (bytes > std::numeric_limits<uint32_t>::max() - (alignment - 1)) {
         err = "GXM allocation size overflows";
         return false;

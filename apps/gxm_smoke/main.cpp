@@ -75,8 +75,11 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
     if (!backend) return false;
     SceKernelFreeMemorySizeInfo active{};
     if (!memory("after context", err, &active)) return false;
-    if (before.size_phycont - active.size_phycont != 3 << 20) {
-        err = "GXM fragment USSE did not reserve exactly 3 MiB contiguous main memory";
+    const auto contiguous_bytes = before.size_phycont - active.size_phycont;
+    // Contiguous main backs 3 MiB fragment code, the existing 2 MiB vertex
+    // ring, and DF32/S8 rounded to a kernel-accepted 2 MiB block.
+    if (contiguous_bytes != 7 << 20) {
+        err = "GXM shader/depth/vertex-ring contiguous-main reservation differs";
         return false;
     }
     sceClibPrintf("GXM active clocks: CPU %d, bus %d, GPU %d MHz\n", scePowerGetArmClockFrequency(),
