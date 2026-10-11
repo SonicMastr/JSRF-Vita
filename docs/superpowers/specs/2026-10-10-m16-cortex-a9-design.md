@@ -798,6 +798,18 @@ Measure against a frozen scalar implementation with captured real bindings;
 microbenchmark gains establish only local admission cost, never game FPS.
 See [actual Razor and admission evidence](../notes/2026-10-11-m16-gxm-admission-performance.md).
 
+Owned CPU fallback may write its final backend packet directly from batch
+results. Preserve clip conversion, UV scales, point-size validation and original
+index/first/count ranges. The ordinary portable fallback retains the complete
+116-byte VertexOut, including fog; GXM packets retain their existing 32/48/112
+byte layouts with four additional bytes for points. No intermediate full arena
+or index copy is needed. Clear input scratch once per draw and establish
+declaration padding before batches: kernels read inputs as const and every
+declared component is overwritten each vertex. Reset all active slots on the
+next draw so previously declared registers cannot become stale undeclared
+values. Device differential benchmarks must bind matching real AOT kernels
+and compare final bytes, not infer gains from eliminated stores alone.
+
 Specialized pixel variants times vertex variants/layouts can exhaust USSE;
 measure and bound ownership. Runtime compilation can be slow; validate
 cache imports and measure cold as well as warm starts. GPU precision or

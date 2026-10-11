@@ -2,6 +2,7 @@
 #include <rhi/rhi.h>
 #include <rhi/vertex_payload.h>
 #include <rhi/native_vertices.h>
+#include <xshader/vertex_output.h>
 #include "gxm/vertex_fallback.h"
 #include "gxm/diagnostic_support.h"
 #include <cstring>
@@ -19,6 +20,16 @@ xshader::Program source_program() {
     return xshader::Program{{ins}};
 }
 size_t kernel_calls = 0, kernel_vertices = 0;
+void padding_kernel(const float (&)[192][4], const xshader::VertexIn* inputs, size_t count,
+                    xshader::VertexOut* outputs) {
+    for (size_t i = 0; i < count; ++i) {
+        outputs[i] = {};
+        outputs[i].d1[3] = 1;
+        for (auto& texture : outputs[i].t) texture[3] = 1;
+        std::memcpy(outputs[i].pos, inputs[i].v[3], 16);
+        std::memcpy(outputs[i].d0, inputs[i].v[7], 16);
+    }
+}
 void reference_kernel(const float (&constants)[192][4],const xshader::VertexIn* inputs,size_t count,
                        xshader::VertexOut* outputs) {
     ++kernel_calls; kernel_vertices += count;
@@ -508,6 +519,114 @@ TEST_CASE("vertex payload point admission checks final masked and dual-issued si
     CHECK(admitted(xshader::Program{{point}},rhi::Prim::PointList));
     point.c.negate = true;
     CHECK_FALSE(admitted(xshader::Program{{point}},rhi::Prim::PointList));
+}
+
+TEST_CASE("vertex payload fallback reuses batches without stale undeclared inputs or FLOATn padding") {
+    xshader::Instruction position;
+    position.mac = xshader::MacOp::Mov; position.a.type = xshader::RegType::Input;
+    position.input_index = 3; position.output = xshader::Output::Pos; position.output_mask = 15;
+    auto color = position;
+    color.input_index = 7; color.output = xshader::Output::D0; color.final = true;
+    xshader::VertexGlslLimits limits; limits.declared_inputs = 1u << 3;
+    float constants[192][4]{};
+    std::string reason;
+    rhi::NativeVertexFallback reused;
+    for (bool native : {false, true}) for (unsigned lanes : {4u,1u,3u,2u,4u}) {
+        CAPTURE(native); CAPTURE(lanes);
+        auto seeded_limits = limits;
+        seeded_limits.declared_inputs |= 1u << 7;
+        auto seeded_shader = rhi::VertexProgramSnapshot::create(xshader::Program{{position,color}}, seeded_limits,
+            reason, native ? padding_kernel : nullptr);
+        REQUIRE(bool(seeded_shader));
+        auto seeded_data = rhi::VertexDrawData::create(seeded_shader, constants, 640, 480, 1, reason);
+        REQUIRE(bool(seeded_data));
+        float seeded_vertices[65][8];
+        for (auto& vertex : seeded_vertices) for (auto& value : vertex) value = 1;
+        rhi::FrameList seeded_frame; rhi::DrawCall seeded_draw;
+        seeded_draw.program.vertex = rhi::VertexMode::Nv2a; seeded_draw.vertex_data = seeded_data;
+        seeded_draw.layout.stride = 32; seeded_draw.layout.count = 2;
+        seeded_draw.layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
+        seeded_draw.layout.attributes[1] = {rhi::AttribSlot(1), rhi::AttribType::Float4, 16};
+        seeded_draw.vertices = seeded_frame.append(seeded_vertices, sizeof seeded_vertices);
+        REQUIRE(rhi::lower_native_vertex_draw(seeded_frame, seeded_draw, reused, reason));
+        auto shader = rhi::VertexProgramSnapshot::create(xshader::Program{{position,color}}, limits,
+            reason, native ? padding_kernel : nullptr);
+        REQUIRE_MESSAGE(bool(shader), reason);
+        REQUIRE(shader->lowered().inputs == std::vector<uint8_t>{3});
+        auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+        REQUIRE(bool(data));
+        constexpr unsigned count = 65; // two complete batches and one tail
+        const unsigned stride = lanes * 4 + 1;
+        std::vector<uint8_t> raw(count * stride);
+        for (unsigned vertex = 0; vertex < count; ++vertex) for (unsigned lane = 0; lane < lanes; ++lane) {
+            const float value = float(vertex + lane + 1);
+            std::memcpy(raw.data() + vertex * stride + 1 + lane * 4, &value, 4);
+        }
+        rhi::FrameList frame; rhi::DrawCall draw;
+        draw.program.vertex = rhi::VertexMode::Nv2a; draw.vertex_data = data;
+        draw.layout.stride = uint16_t(stride); draw.layout.count = 1;
+        draw.layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType(lanes - 1), 1};
+        draw.vertices = frame.append(raw.data(), raw.size());
+        REQUIRE(rhi::lower_native_vertex_draw(frame, draw, reused, reason));
+        for (unsigned vertex = 0; vertex < count; ++vertex) {
+            xshader::VertexIn input{};
+            input.v[3][3] = 1;
+            std::memcpy(input.v[3], raw.data() + vertex * stride + 1, lanes * 4);
+            xshader::VertexOut expected;
+            const char* unsupported = nullptr;
+            REQUIRE(xshader::run(shader->program(), constants, input, expected, &unsupported));
+            float clip[4];
+            xshader::window_to_clip(expected.pos, 640, 480, 1, clip);
+            std::memcpy(expected.pos, clip, sizeof clip);
+            CHECK(std::memcmp(reused.storage.arena_bytes(reused.draw.vertices) + vertex * sizeof expected,
+                &expected, sizeof expected) == 0);
+        }
+    }
+}
+
+TEST_CASE("GXM CPU vertex fallback writes final packets without an intermediate arena") {
+    std::string reason;
+    float constants[192][4]{};
+    for (auto& value : constants[59]) value = 1;
+    auto shader = rhi::VertexProgramSnapshot::create(source_program(), {}, reason);
+    REQUIRE(bool(shader));
+    auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 16777215, reason);
+    REQUIRE(bool(data));
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        CAPTURE(mode);
+        auto frame = record_draw(data);
+        auto draw = frame.draws()[0];
+        draw.first = 1; draw.count = 2;
+        draw.program.combiners = mode == 2;
+        if (mode == 1) {
+            draw.program.stages[0].color_op = rhi::StageOp::SelectArg1;
+            draw.program.stages[0].color_arg1 = rhi::StageArg::Texture;
+        }
+        const uint16_t indices[] = {2,1,0};
+        draw.indices = frame.append(indices, sizeof indices);
+        draw.vertex_texture_scale[0][0] = 0.125f;
+        draw.vertex_texture_scale[0][1] = 0.25f;
+        const auto original = frame.arena();
+        rhi::NativeVertexFallback reference, scratch;
+        REQUIRE(rhi::lower_native_vertex_draw(frame, draw, reference, reason));
+        rhi::FrameList packed; rhi::DrawCall output;
+        REQUIRE_MESSAGE(rhi::gxm::vertex_fallback(frame, draw, scratch, packed, output, reason), reason);
+        CHECK(scratch.storage.arena().empty());
+        const auto layout = mode == 2 ? rhi::gxm::diagnostic_combiner_layout() :
+            (mode == 1 ? rhi::gxm::diagnostic_textured_layout() : rhi::gxm::diagnostic_layout());
+        CHECK(output.layout == layout);
+        CHECK(output.first == draw.first); CHECK(output.count == draw.count);
+        CHECK(output.vertices.size == 3 * layout.stride);
+        CHECK(std::memcmp(packed.arena_bytes(output.indices), indices, sizeof indices) == 0);
+        for (unsigned vertex = 0; vertex < 3; ++vertex) {
+            xshader::VertexOut expected;
+            std::memcpy(&expected, reference.storage.arena_bytes(reference.draw.vertices) + vertex * sizeof expected, sizeof expected);
+            const auto* actual = packed.arena_bytes(output.vertices) + vertex * layout.stride;
+            CHECK(std::memcmp(actual, &expected, mode == 2 ? 112 : 32) == 0);
+            if (mode == 1) CHECK(std::memcmp(actual + 32, expected.t[0], 16) == 0);
+        }
+        CHECK(frame.arena() == original);
+    }
 }
 
 TEST_CASE("GXM CPU point fallback packs owned sizes with original first and indices") {

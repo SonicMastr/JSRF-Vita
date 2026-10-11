@@ -67,3 +67,38 @@ pixels per geometry pool at max 0/255, retaining 17 GPU/12 CPU submissions and
 exact backend memory restoration. These short probes use the original devkit
 memory setting; they verify unchanged pixels, not retail runtime capacity.
 Matching evidence is frozen in `gxm-admission-qualified-inputs-v2`.
+
+## Direct owned CPU fallback
+
+The previous GXM fallback first wrote complete 116-byte CPU VertexOut records
+and indices into scratch's frame arena, then read those records and repacked
+them into a second destination arena. The new path packs directly from batch
+results into the final 32/48/112-byte GXM packet (plus four bytes for points).
+Indices are copied once from their owned source. The ordinary portable fallback
+still retains its complete record and fog field. Clip depth, UV scales,
+first/count/index ranges and point validation remain unchanged.
+
+Input registers now clear once per draw, covering every active batch slot.
+Kernels read inputs as const, and actual declaration components overwrite
+their slot each vertex. FLOATn padding remains fixed through that draw; the
+next draw resets slots again. A regression poisons a previously declared input
+before making it undeclared and cycles unaligned FLOAT4/1/3/2/4 declarations
+through two full batches and a tail. Both batch and native kernels match the
+independent scalar reference exactly.
+
+The private device benchmark binds all 29 matching AOT kernels and forces each
+captured binding through three packet layouts: 87 cases, ten warmups, 100 calls
+per round and three alternating rounds at 333 MHz. Frozen old/new paths must
+produce identical final packet/index bytes. Direct packing alone reduces
+summed time from 45,995,802 to 40,487,888 us (11.97%). Including per-draw scratch
+initialization gives 46,012,274 to 38,907,603 us (15.44%); a repeat gives
+46,026,298 to 38,881,113 us (15.52%). These forced CPU timings do not model the
+actual GPU/CPU draw mix or establish game FPS.
+
+Windows x86/x64 and Linux GCC/Clang checks each pass 82 cases / 9,858 assertions.
+Normal/Razor native device tests retain 145 ordinary and 24 point parity cases
+per pool at max 0/255, including mixed-cache overflow and recovery. Captured
+GPU/CPU checks retain 41,674 sampled pixels per pool at max 0/255 and the same
+17 GPU/12 CPU decisions. Backend memory restores exactly. These short probes
+use the original devkit memory setting; runtime retail capacity remains open.
+Matching private evidence is frozen in `gxm-direct-fallback-qualified-inputs-v1`.

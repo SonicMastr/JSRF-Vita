@@ -1,11 +1,13 @@
 #include "rhi/native_vertices.h"
 #include "rhi/vertex_payload.h"
+#include "native_vertex_packing.h"
 #include <xshader/vertex_output.h>
 #include <xshader/vertex_domain.h>
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <limits>
+#include <iterator>
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
@@ -144,13 +146,33 @@ VertexLayout fallback_layout() {
             uint16_t(offsetof(xshader::VertexOut, t) + stage * sizeof(float) * 4)};
     return result;
 }
+VertexLayout packed_layout(NativeVertexPacking packing, bool points) {
+    auto result = fallback_layout();
+    if (packing == NativeVertexPacking::Combiner) {
+        // The GXM combiner consumes the seven float4 outputs, not VertexOut's
+        // trailing CPU fog scalar (M16 diagnostic combiner layout).
+        result.stride = offsetof(xshader::VertexOut, fog);
+    } else if (packing != NativeVertexPacking::Complete) {
+        result.count = packing == NativeVertexPacking::Textured ? 3 : 2;
+        result.stride = uint16_t(result.count * 16);
+        result.attributes[2] = {AttribSlot::Tex0, AttribType::Float4, 32};
+        for (size_t i = result.count; i < std::size(result.attributes); ++i) result.attributes[i] = {};
+    }
+    if (points) {
+        result.attributes[result.count++] = {AttribSlot::PointSize, AttribType::Float1, result.stride};
+        result.stride += 4;
+    }
+    return result;
 }
-bool lower_native_vertex_draw(const FrameList& source, const DrawCall& draw,
-                              NativeVertexFallback& out, std::string& reason) {
+bool lower_native_vertex_draw_impl(const FrameList& source, const DrawCall& draw,
+    NativeVertexFallback& out, FrameList& storage, DrawCall& result,
+    NativeVertexPacking packing, bool packed_points, std::string& reason) {
     reason.clear();
     out.point_sizes.clear();
-    if (&source == &out.storage) { reason = "CPU vertex fallback source aliases its destination"; return false; }
-    out.storage.reset(); out.draw = {};
+    if (&source == &storage || &source == &out.storage) {
+        reason = "CPU vertex fallback source aliases its destination"; return false;
+    }
+    out.storage.reset(); out.draw = {}; storage.reset(); result = {};
     if (draw.program.vertex != VertexMode::Nv2a || !draw.vertex_data) {
         reason = "CPU vertex fallback requires an owned NV2A draw"; return false;
     }
@@ -171,7 +193,8 @@ bool lower_native_vertex_draw(const FrameList& source, const DrawCall& draw,
         }
     }
     const size_t vertex_count = draw.vertices.size / draw.layout.stride;
-    if (vertex_count > std::numeric_limits<uint32_t>::max() / sizeof(xshader::VertexOut)) {
+    const auto layout = packed_layout(packing, packed_points);
+    if (vertex_count > std::numeric_limits<uint32_t>::max() / layout.stride) {
         reason = "CPU vertex fallback output exceeds frame range"; return false;
     }
     if (!out.scratch) out.scratch = std::make_unique<NativeVertexScratch>();
@@ -179,24 +202,31 @@ bool lower_native_vertex_draw(const FrameList& source, const DrawCall& draw,
     std::memset(scratch.constants, 0, sizeof scratch.constants);
     for (size_t i = 0; i < data.constants().size(); ++i)
         std::memcpy(scratch.constants[shader.lowered().constants[i]], data.constants()[i].data(), sizeof(float) * 4);
-    out.draw = draw; out.draw.vertex_data.reset();
-    out.draw.program.vertex = VertexMode::PreTransformed; out.draw.program.lighting = false;
-    out.draw.program.tex_source[0] = TexSource::UV0; out.draw.program.tex_source[1] = TexSource::UV1;
-    out.draw.program.tex_matrix[0] = false; out.draw.program.tex_matrix[1] = false;
-    out.draw.layout = fallback_layout();
-    out.draw.vertices = out.storage.allocate(vertex_count * sizeof(xshader::VertexOut));
+    result = draw; result.vertex_data.reset();
+    result.program.vertex = VertexMode::PreTransformed; result.program.lighting = false;
+    result.program.tex_source[0] = TexSource::UV0; result.program.tex_source[1] = TexSource::UV1;
+    result.program.tex_matrix[0] = false; result.program.tex_matrix[1] = false;
+    result.layout = layout;
+    result.vertices = storage.allocate(vertex_count * layout.stride);
     const bool points = draw.prim == Prim::PointList;
     if (points) out.point_sizes.resize(vertex_count);
-    out.draw.viewport = {0, 0, data.width(), data.height(), 0, 1};
+    result.viewport = {0, 0, data.width(), data.height(), 0, 1};
+    // Every batch has the same declaration and kernels read inputs as const.
+    // Clear undeclared registers and establish FLOATn padding once per draw,
+    // then overwrite only actual attribute components for each vertex. Reset
+    // again on the next draw so shader/declaration changes cannot retain data.
+    const auto active = std::min(vertex_count, xshader::kBatchLanes);
+    std::fill_n(scratch.inputs.begin(), active, xshader::VertexIn{});
+    for (size_t vertex = 0; vertex < active; ++vertex)
+        for (size_t i = 0; i < draw.layout.count; ++i)
+            scratch.inputs[vertex].v[shader.lowered().inputs[i]][3] = 1.0f;
     for (size_t first = 0; first < vertex_count; first += xshader::kBatchLanes) {
         const size_t count = std::min(vertex_count - first, xshader::kBatchLanes);
         for (size_t vertex = 0; vertex < count; ++vertex) {
-            scratch.inputs[vertex] = {}; // no stale undeclared inputs across shader changes
             const uint8_t* raw = source.arena().data() + draw.vertices.offset + (first + vertex) * draw.layout.stride;
             for (size_t i = 0; i < draw.layout.count; ++i) {
                 const auto& attribute = draw.layout.attributes[i];
                 auto& input = scratch.inputs[vertex].v[shader.lowered().inputs[i]];
-                input[3] = 1.0f; // declared FLOATn padding (M3b facts section 4)
                 if (attribute.type == AttribType::UByte4Norm) {
                     for (size_t lane = 0; lane < 4; ++lane) input[lane] = float(raw[attribute.offset + lane]) / 255.0f;
                 } else std::memcpy(input, raw + attribute.offset, components(attribute.type) * sizeof(float));
@@ -217,7 +247,7 @@ bool lower_native_vertex_draw(const FrameList& source, const DrawCall& draw,
                                            scratch.outputs.data(), scratch.batch, &unsupported);
         if (!executed) {
             reason = std::string("unsupported owned vertex program: ") + (unsupported ? unsupported : "unknown");
-            out.storage.reset(); out.draw = {}; out.point_sizes.clear(); return false;
+            storage.reset(); result = {}; out.point_sizes.clear(); return false;
         }
         for (size_t vertex = 0; vertex < count; ++vertex) {
             auto& output = scratch.outputs[vertex];
@@ -228,14 +258,46 @@ bool lower_native_vertex_draw(const FrameList& source, const DrawCall& draw,
                 output.t[stage][0] *= draw.vertex_texture_scale[stage][0];
                 output.t[stage][1] *= draw.vertex_texture_scale[stage][1];
             }
+            if (packing != NativeVertexPacking::Complete || packed_points) {
+                // Pack directly from the batch result: no full VertexOut
+                // write/read cycle through a second frame arena (M16).
+                auto* to = storage.arena_bytes(result.vertices) + (first + vertex) * layout.stride;
+                const auto bytes = packing == NativeVertexPacking::Complete ? sizeof output :
+                    (packing == NativeVertexPacking::Combiner ? offsetof(xshader::VertexOut, fog) : 32);
+                std::memcpy(to, &output, bytes);
+                if (packing == NativeVertexPacking::Textured) std::memcpy(to + 32, output.t[0], 16);
+                if (packed_points) {
+                    const auto size = out.point_sizes[first + vertex];
+                    uint32_t bits; std::memcpy(&bits, &size, 4);
+                    const auto magnitude = bits & 0x7FFFFFFFu;
+                    if (magnitude >= 0x7F800000u || ((bits >> 31) && magnitude)) {
+                        reason = "GXM point size must be finite and nonnegative";
+                        storage.reset(); result = {}; out.point_sizes.clear(); return false;
+                    }
+                    std::memcpy(to + layout.stride - 4, &size, 4);
+                }
+            }
         }
-        std::memcpy(out.storage.arena_bytes(out.draw.vertices) + first * sizeof(xshader::VertexOut),
-                    scratch.outputs.data(), count * sizeof(xshader::VertexOut));
+        if (packing == NativeVertexPacking::Complete && !packed_points)
+            std::memcpy(storage.arena_bytes(result.vertices) + first * sizeof(xshader::VertexOut),
+                        scratch.outputs.data(), count * sizeof(xshader::VertexOut));
     }
     // Appending indices can relocate the destination arena, after output
     // pointers have expired. Keep original indices and first/count.
-    if (draw.indices.size) out.draw.indices = out.storage.append(source.arena().data() + draw.indices.offset, draw.indices.size);
+    if (draw.indices.size) result.indices = storage.append(source.arena().data() + draw.indices.offset, draw.indices.size);
     return true;
+}
+}
+bool lower_native_vertex_draw(const FrameList& source, const DrawCall& draw,
+                              NativeVertexFallback& out, std::string& reason) {
+    return lower_native_vertex_draw_impl(source, draw, out, out.storage, out.draw,
+        NativeVertexPacking::Complete, false, reason);
+}
+bool lower_native_vertex_draw_packed(const FrameList& source, const DrawCall& draw,
+    NativeVertexFallback& scratch, FrameList& destination, DrawCall& output,
+    NativeVertexPacking packing, std::string& reason) {
+    return lower_native_vertex_draw_impl(source, draw, scratch, destination, output,
+        packing, draw.prim == Prim::PointList, reason);
 }
 bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& draw, std::string& reason) {
     reason.clear();
