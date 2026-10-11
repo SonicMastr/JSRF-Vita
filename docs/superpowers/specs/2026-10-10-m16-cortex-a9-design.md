@@ -478,6 +478,27 @@ Keep disabled samplers bound to one immutable 4 KiB uncached-main white block,
 as the compiler may hoist nondependent queries. Persistent image revisions and
 fragment retirement cover all four descriptors, with no per-draw image upload.
 
+Target integration keeps the same bounded resource plan and command-order
+validation. Allocate sampled RGBA8 and target RGBA8/D24S8 images within the
+existing 4 MiB image budget. Color target storage doubles as its sampling
+storage, with no CPU target readback/re-upload. Its pool must be GPU writable
+before target rendering is admitted. Keep 16-byte image bases (SDK defs.h),
+eight-pixel implicit RGBA8 row pitch, and DF32/S8 depth target backing with
+32-sample row pitch and border-tile storage. Depth and stencil pointers each
+remain 16-byte aligned. Logical target descriptions retain D24S8.
+
+Every pass plan captures its color/depth image revisions and pins them through
+the frame's fragment epoch, including empty and clear-only passes. Destruction
+removes the public id in command order, but neither image storage nor native
+target objects may retire before their final fragment use. Shared depth ids
+retain independent history when color attachments change. Target creation
+adds no CPU image initialization/upload; the scene's first-use attachment
+clear supplies black/depth-one/stencil-zero as the existing M8 contract does.
+Complete preflight must still reject feedback, target uploads, depth sampling,
+mismatched attachments and budget exhaustion atomically. Do not expose target
+frame admission until native surfaces/scenes, per-pass viewport/dimensions,
+direct sampling and retirement are integrated and device-qualified.
+
 The old 64 KiB fragment USSE pool fails linking the second generic combiner.
 Use a bounded 3 MiB uncached-main fragment USSE reservation for this diagnostic
 checkpoint: 32 fixed full variants plus at most 32 native full pairs, along with

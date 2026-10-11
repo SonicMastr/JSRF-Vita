@@ -124,6 +124,63 @@ TEST_CASE("GXM texture budget rejection is atomic and later completion permits r
     CHECK(plan.draws[0][0]->offset == offset);
 }
 
+TEST_CASE("GXM target plans share render and sample storage and preserve independent depth") {
+    FrameList frame; frame.begin_frame(1);
+    frame.create_texture(1, {TextureFormat::RGBA8, 17, 13, 1, TextureUsage::ColorTarget});
+    frame.create_texture(2, {TextureFormat::D24S8, 17, 13, 1, TextureUsage::DepthTarget});
+    frame.create_texture(3, {TextureFormat::RGBA8, 17, 13, 1, TextureUsage::ColorTarget});
+    frame.begin_pass({1,2}, {}); frame.end_pass();
+    frame.begin_pass({3,2}, {}); frame.end_pass();
+    frame.begin_pass({}, {}); draw_texture(frame, 1); frame.end_pass();
+    frame.destroy_texture(2); frame.present();
+    gxm::TextureHeap heap; gxm::TexturePlan plan; std::string err;
+    REQUIRE_MESSAGE(heap.prepare(frame, 1, 0, plan, err), err);
+    REQUIRE(plan.passes.size() == 3);
+    REQUIRE(plan.passes[0].color); REQUIRE(plan.passes[0].depth);
+    REQUIRE(plan.passes[1].color); REQUIRE(plan.passes[1].depth);
+    CHECK(plan.passes[0].color->row_bytes == 96);
+    CHECK(plan.passes[0].color->bytes == 1248);
+    CHECK(plan.passes[0].depth->row_bytes == 128);
+    CHECK(plan.passes[0].depth->stencil_offset == 4096);
+    CHECK(plan.passes[0].depth->bytes == 5120);
+    CHECK(plan.passes[0].depth->offset == plan.passes[1].depth->offset);
+    CHECK(plan.passes[0].color->offset != plan.passes[1].color->offset);
+    REQUIRE(plan.draws.size() == 1); REQUIRE(plan.draws[0][0]);
+    CHECK(plan.draws[0][0]->offset == plan.passes[0].color->offset);
+    CHECK(plan.writes.empty()); // GPU first-use clears, no CPU target image fill.
+    CHECK_FALSE(plan.passes[2].color); CHECK_FALSE(plan.passes[2].depth);
+    CHECK(plan.passes[0].depth->last_fragment == 1);
+    heap.retire(0); CHECK(heap.resident_images() == 3);
+    heap.retire(1); CHECK(heap.resident_images() == 2);
+    CHECK(heap.resident_bytes() == 2496);
+}
+
+TEST_CASE("GXM clear-only targets retain bytes until fragments finish and reject pressure atomically") {
+    gxm::TextureHeap heap(64, 2); gxm::TexturePlan plan; std::string err;
+    FrameList first; first.begin_frame(1);
+    first.create_texture(1, {TextureFormat::RGBA8, 1, 1, 1, TextureUsage::ColorTarget});
+    ClearOp clear; clear.color = true;
+    first.begin_pass({1,0}, clear); first.destroy_texture(1); first.end_pass();
+    first.create_texture(2, {TextureFormat::RGBA8, 1, 1, 1, TextureUsage::ColorTarget});
+    first.begin_pass({2,0}, clear); first.end_pass(); first.present();
+    REQUIRE_MESSAGE(heap.prepare(first, 1, 0, plan, err), err);
+    REQUIRE(plan.passes.size() == 2);
+    REQUIRE(plan.passes[0].color); REQUIRE(plan.passes[1].color);
+    CHECK(plan.passes[0].color->offset != plan.passes[1].color->offset);
+    CHECK(heap.resident_images() == 2);
+    FrameList next; next.begin_frame(2); next.destroy_texture(2);
+    next.create_texture(3, {TextureFormat::RGBA8, 1, 1, 1, TextureUsage::ColorTarget});
+    next.begin_pass({3,0}, clear); next.end_pass(); next.present();
+    gxm::TextureFailure failure;
+    CHECK_FALSE(heap.prepare(next, 2, 0, plan, err, &failure));
+    CHECK(failure == gxm::TextureFailure::BudgetExceeded);
+    CHECK(plan.passes.empty()); CHECK(plan.draws.empty()); CHECK(plan.writes.empty());
+    CHECK(heap.resident_images() == 2);
+    REQUIRE_MESSAGE(heap.prepare(next, 2, 1, plan, err), err);
+    CHECK(heap.resident_images() == 1); CHECK(heap.resident_bytes() == 32);
+    REQUIRE(plan.passes[0].color); CHECK(plan.passes[0].color->offset == 0);
+}
+
 TEST_CASE("GXM texture preflight rejects unknown bindings formats mips and oversized dimensions atomically") {
     gxm::TextureHeap heap;
     gxm::TexturePlan plan;
@@ -136,7 +193,7 @@ TEST_CASE("GXM texture preflight rejects unknown bindings formats mips and overs
         if (invalid == 0) desc.format = TextureFormat::BC1;
         if (invalid == 1) desc.mip_levels = 2;
         if (invalid == 2) desc.width = 4097;
-        if (invalid == 3) desc.usage = TextureUsage::ColorTarget;
+        if (invalid == 3) { desc.usage = TextureUsage::ColorTarget; desc.format = TextureFormat::D24S8; }
         if (invalid != 4) frame.create_texture(2, desc);
         frame.begin_pass({}, {}); draw_texture(frame, 2); frame.end_pass(); frame.present();
         CHECK_FALSE(heap.prepare(frame, 2, 0, plan, err));
@@ -145,4 +202,29 @@ TEST_CASE("GXM texture preflight rejects unknown bindings formats mips and overs
     }
     CHECK_FALSE(heap.prepare(reused_texture(false), 1, 0, plan, err)); // No repeated submission epoch.
     REQUIRE(heap.prepare(reused_texture(false), 2, 1, plan, err));
+}
+
+TEST_CASE("GXM target preflight preserves the existing heap after invalid attachment commands") {
+    gxm::TextureHeap heap; gxm::TexturePlan plan; std::string err;
+    REQUIRE(heap.prepare(initial_texture(), 1, 0, plan, err));
+    for (unsigned invalid = 0; invalid < 5; ++invalid) {
+        FrameList frame; frame.begin_frame(2);
+        frame.create_texture(2, {TextureFormat::RGBA8, 17, 13, 1, TextureUsage::ColorTarget});
+        TextureDesc depth{TextureFormat::D24S8, 17, 13, 1, TextureUsage::DepthTarget};
+        if (invalid == 3) depth.width = 16;
+        if (invalid == 4) depth.format = TextureFormat::RGBA8;
+        frame.create_texture(3, depth);
+        if (invalid == 0) {
+            std::vector<uint8_t> pixels(17 * 13 * 4);
+            frame.update_texture(2, 0, pixels.data(), pixels.size());
+        }
+        frame.begin_pass({2,3}, {});
+        draw_texture(frame, invalid == 1 ? 2 : invalid == 2 ? 3 : 1);
+        frame.end_pass(); frame.present();
+        CHECK_FALSE(heap.prepare(frame, 2, 0, plan, err));
+        CHECK_FALSE(err.empty());
+        CHECK(plan.passes.empty()); CHECK(plan.writes.empty()); CHECK(plan.draws.empty());
+        CHECK(heap.resident_images() == 1); CHECK(heap.resident_bytes() == 64);
+    }
+    REQUIRE(heap.prepare(reused_texture(false), 2, 0, plan, err));
 }

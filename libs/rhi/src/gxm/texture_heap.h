@@ -12,6 +12,7 @@ struct TextureImage {
     uint32_t offset = 0, row_bytes = 0, bytes = 0;
     uint64_t last_fragment = 0;
     bool current = true;
+    uint32_t stencil_offset = 0; // Within the image; only DF32/S8 target storage.
 };
 struct TextureWrite {
     TextureImage image;
@@ -21,9 +22,13 @@ struct TextureWrite {
     bool copy_on_write = false;
 };
 using TextureDraw = std::array<std::optional<TextureImage>, 4>;
+struct TexturePass {
+    std::optional<TextureImage> color, depth;
+};
 struct TexturePlan {
     std::vector<TextureWrite> writes;
     std::vector<TextureDraw> draws;
+    std::vector<TexturePass> passes; // BeginPass order; back-buffer entries are empty.
 };
 enum class TextureFailure { None, Invalid, BudgetExceeded };
 
