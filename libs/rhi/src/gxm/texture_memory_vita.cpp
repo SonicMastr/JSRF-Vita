@@ -29,8 +29,15 @@ bool TextureMemory::descriptors(const FrameList& frame, const TexturePlan& plan,
         const auto filter = [](Filter mode) {
             return mode == Filter::Point ? SCE_GXM_TEXTURE_FILTER_POINT : SCE_GXM_TEXTURE_FILTER_LINEAR;
         };
-        if (!check(sceGxmTextureInitLinear(&texture, static_cast<uint8_t*>(memory_.data()) + image.offset,
-                SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, image.desc.width, image.desc.height, 1), "initialize sampled texture", err) ||
+        const auto* pixels=static_cast<uint8_t*>(memory_.data())+image.offset;
+        // SDK texture.h: block compression requires swizzled storage. The
+        // arbitrary descriptor preserves logical NPOT sizes over padded blocks.
+        const int init=compressed_texture(image.desc.format) ?
+            sceGxmTextureInitSwizzledArbitrary(&texture,pixels,
+                image.desc.format==TextureFormat::BC1?SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR:SCE_GXM_TEXTURE_FORMAT_UBC2_ABGR,
+                image.desc.width,image.desc.height,1) :
+            sceGxmTextureInitLinear(&texture,pixels,SCE_GXM_TEXTURE_FORMAT_A8B8G8R8,image.desc.width,image.desc.height,1);
+        if (!check(init, "initialize sampled texture", err) ||
             !check(sceGxmTextureSetMinFilter(&texture, filter(manual ? Filter::Point : sampler.min)), "sampled min filter", err) ||
             !check(sceGxmTextureSetMagFilter(&texture, filter(manual ? Filter::Point : sampler.mag)), "sampled mag filter", err) ||
             !check(sceGxmTextureSetMipFilter(&texture, SCE_GXM_TEXTURE_MIP_FILTER_DISABLED), "disable sampled mips", err) ||
@@ -54,12 +61,9 @@ void TextureMemory::upload(const FrameList& frame, const TexturePlan& plan) {
         }
         const auto& update = frame.texture_updates()[*write.update];
         const auto* source = frame.texture_bytes(update);
-        const uint32_t source_row = write.image.desc.width * 4;
         // Copy directly into native storage; no temporary tightly-packed image
         // or per-draw upload. Padding was initialized when the revision began.
-        if (source_row == write.image.row_bytes) std::memcpy(destination, source, update.data.size);
-        else for (uint32_t y = 0; y < write.image.desc.height; ++y)
-            std::memcpy(destination + size_t(y) * write.image.row_bytes, source + size_t(y) * source_row, source_row);
+        copy_texture_pixels(write.image,source,destination);
         uploaded_ += update.data.size;
     }
 }

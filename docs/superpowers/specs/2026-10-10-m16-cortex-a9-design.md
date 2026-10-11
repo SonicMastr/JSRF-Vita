@@ -460,7 +460,26 @@ nondependent query; use a separate offline linear-filter shader that
 interpolates four point samples in float. This is a measured compatibility
 choice, not a hardware-filter performance claim. The initial level-zero path
 requires matching min/mag filters; mixed min/mag, MIRROR on linear storage,
-nonzero LOD bias, compressed formats and mips reject before submission.
+nonzero LOD bias and mips reject before submission. Level-zero sampled BC1/BC2
+use native UBC1/UBC2 swizzled storage. SDK texture.h disallows compressed linear
+storage; SDK sce_texture_core swizzle/gxt_util define power-of-two padding of
+the 4x4 block grid, Y-first Morton ordering and rectangular remaining bits.
+Reorder encoded blocks only when uploading a dirty revision, never expand
+them into RGBA. Keep 16-byte image bases even for a singleton 8-byte BC1 block.
+Use the arbitrary swizzled descriptor to preserve logical NPOT dimensions.
+
+The BC device v1 reference exposes UBC2's ascending-endpoint three-color
+palette (128 rather than BC2's required 85 red for selector two). Normalize
+BC2 color endpoints to descending order and exchange selectors 0/1 and 2/3
+losslessly; equal endpoints use selector zero for every texel. Explicit alpha
+stays unchanged. BC1 retains its three-color/transparent rule. Validate these
+rules against independent reference pixels, including equal BC2 endpoints,
+before adoption; never relax the existing 2/255 bound. Source blocks stay owned,
+and image copies/lifetimes still follow accepted fragment epochs.
+Normal/Razor actual-RHI qualification passes 69 compressed references per
+geometry pool and 55 native/CPU parity cases with zero pixel error; evidence
+and the remaining gates are recorded in the
+[compressed-texture note](../notes/2026-10-10-m16-gxm-compressed.md).
 Keep four independent 32-program families (color, point, linear, full
 combiner), bounded to 128 fixed patched programs in total. The 32 native
 vertex/fragment pair budget remains separate. Full NV2A and shader/resource budgets remain

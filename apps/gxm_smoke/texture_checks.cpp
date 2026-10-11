@@ -87,6 +87,102 @@ void reference(const rhi::StageKey& stage, const uint8_t* texel, uint8_t (&out)[
 }
 }
 
+namespace {
+void encoded_block(uint8_t* block, bool bc2, uint16_t color, uint8_t alpha=15) {
+    if (bc2) { std::memset(block,alpha*17,8); block+=8; }
+    block[0]=block[2]=uint8_t(color); block[1]=block[3]=uint8_t(color>>8);
+    std::memset(block+4,0,4);
+}
+bool compressed_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::string& err) {
+    const uint16_t colors[]={0xF800,0x07E0,0x001F,0xFFFF,0xFFE0,0xF81F,0x07FF,0};
+    const uint8_t rgba[][4]={{255,0,0,255},{0,255,0,255},{0,0,255,255},{255,255,255,255},
+        {255,255,0,255},{255,0,255,255},{0,255,255,255},{0,0,0,255}};
+    const unsigned sizes[][2]={{16,8},{8,16},{9,5},{5,9},{1,1},{3,2}};
+    rhi::Sampler point; point.min=point.mag=rhi::Filter::Point;
+    point.u=point.v=rhi::AddressMode::Clamp; point.mipmaps=false;
+    rhi::TextureId id=900000;
+    unsigned checked=0;
+    for(bool bc2:{false,true}) for(const auto& size:sizes) {
+        const unsigned width=size[0],height=size[1],columns=(width+3)/4,rows=(height+3)/4;
+        const unsigned block_bytes=bc2?16:8,count=columns*rows;
+        std::vector<uint8_t> blocks(count*block_bytes);
+        for(unsigned block=0;block<count;++block)
+            encoded_block(blocks.data()+block*block_bytes,bc2,colors[block%8],uint8_t(block%16));
+        auto f=begin(frames); f.create_texture(id,{bc2?rhi::TextureFormat::BC2:rhi::TextureFormat::BC1,width,height,1});
+        f.update_texture(id,0,blocks.data(),blocks.size());
+        for(unsigned block=0;block<count;++block) {
+            const unsigned x=std::min((block%columns)*4+2,width-1),y=std::min((block/columns)*4+2,height-1);
+            draw(f,select_texture(),(float(x)+.5f)/float(width),(float(y)+.5f)/float(height),point,
+                -1+2*float(block)/float(count),-1+2*float(block+1)/float(count),4,id);
+        }
+        const auto before=backend.texture_statistics();
+        if(!execute(backend,f,frames,err)) return false;
+        std::fill(blocks.begin(),blocks.end(),0xA5);
+        if(backend.texture_statistics().uploaded_bytes-before.uploaded_bytes!=blocks.size()) {
+            err="GXM compressed upload expanded or omitted source blocks"; return false;
+        }
+        for(unsigned block=0;block<count;++block) {
+            uint8_t expected[4]; std::memcpy(expected,rgba[block%8],4);
+            if(bc2) expected[3]=uint8_t((block%16)*17);
+            if(!pixel(backend,unsigned((float(block)+.5f)*640/float(count)),expected,err)) return false;
+            ++checked;
+        }
+        // A later frame must sample the unchanged compressed revision without
+        // another upload. Source and queued frame bytes were already poisoned.
+        const auto uploaded=backend.texture_statistics().uploaded_bytes;
+        auto reused=begin(frames); draw(reused,select_texture(),.5f/float(width),.5f/float(height),point,-1,1,4,id);
+        uint8_t first[4]; std::memcpy(first,rgba[0],4); if(bc2) first[3]=0;
+        reused.destroy_texture(id);
+        if(!execute(backend,reused,frames,err) || !pixel(backend,320,first,err) ||
+            backend.texture_statistics().uploaded_bytes!=uploaded) return false;
+        ++id;
+    }
+    for(bool bc2:{false,true}) {
+        const unsigned bytes=bc2?16:8; uint8_t block[16]{};
+        auto f=begin(frames); f.create_texture(id,{bc2?rhi::TextureFormat::BC2:rhi::TextureFormat::BC1,4,4,1});
+        encoded_block(block,bc2,0xF800); f.update_texture(id,0,block,bytes);
+        draw(f,select_texture(),.5f,.5f,point,-1,0,4,id);
+        encoded_block(block,bc2,0x07E0); f.update_texture(id,0,block,bytes);
+        draw(f,select_texture(),.5f,.5f,point,0,1,4,id); f.destroy_texture(id);
+        const auto before=backend.texture_statistics();
+        if(!execute(backend,f,frames,err) || !pixel(backend,160,rgba[0],err) || !pixel(backend,480,rgba[1],err)) return false;
+        const auto after=backend.texture_statistics();
+        if(after.copied_images!=before.copied_images+1 || after.uploaded_bytes!=before.uploaded_bytes+2*bytes) {
+            err="GXM compressed same-frame copy-on-write counters differ"; return false;
+        }
+        ++id;
+    }
+    // Independent DXT1 three-color/transparent and DXT3 four-color rules.
+    for(bool bc2:{false,true}) {
+        uint8_t block[16]{}; if(bc2) std::memset(block,0xAA,8);
+        auto* color=block+(bc2?8:0); color[0]=0xE0;color[1]=7;color[2]=0;color[3]=0xF8;
+        std::memset(color+4,0xE4,4); // Each row's selectors are 0,1,2,3.
+        auto f=begin(frames); f.create_texture(id,{bc2?rhi::TextureFormat::BC2:rhi::TextureFormat::BC1,4,4,1});
+        f.update_texture(id,0,block,bc2?16:8);
+        for(unsigned x=0;x<4;++x) draw(f,select_texture(),(float(x)+.5f)/4,.375f,point,-1+float(x)/2,-.5f+float(x)/2,4,id);
+        f.destroy_texture(id); if(!execute(backend,f,frames,err)) return false;
+        const uint8_t expected1[][4]={{0,255,0,255},{255,0,0,255},{128,128,0,255},{0,0,0,0}};
+        const uint8_t expected2[][4]={{0,255,0,170},{255,0,0,170},{85,170,0,170},{170,85,0,170}};
+        for(unsigned x=0;x<4;++x) if(!pixel(backend,x*160+80,bc2?expected2[x]:expected1[x],err)) return false;
+        ++id; checked+=4;
+    }
+    {
+        uint8_t block[16]{}; encoded_block(block,true,0x07E0,10); std::memset(block+12,0xFF,4);
+        auto f=begin(frames); f.create_texture(id,{rhi::TextureFormat::BC2,4,4,1});
+        f.update_texture(id,0,block,16); draw(f,select_texture(),.5f,.5f,point,-1,1,4,id);
+        f.destroy_texture(id); const uint8_t expected[]={0,255,0,170};
+        if(!execute(backend,f,frames,err) || !pixel(backend,320,expected,err)) return false;
+        ++checked;
+    }
+    auto retired=begin(frames);
+    if(!execute(backend,retired,frames,err) || backend.texture_statistics().resident_images!=0) {
+        err="GXM compressed revisions did not retire after fragments"; return false;
+    }
+    sceClibPrintf("GXM compressed PASS: %u point references, BC1/BC2 encoded blocks, rectangular/NPOT/partial storage, static reuse, alpha/selectors and same-frame revisions\n",checked);
+    return true;
+}
+}
+
 bool check_textures(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::string& err) {
     const auto start = backend.texture_statistics();
     rhi::Sampler point;
@@ -242,6 +338,7 @@ bool check_textures(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::s
     if (!execute(backend, retired, frames, err) || backend.texture_statistics().resident_images != 0) {
         err = "GXM destroyed texture was not retired at fragment completion"; return false;
     }
+    if(!compressed_checks(backend,frames,err)) return false;
     sceClibPrintf("GXM textures PASS: NPOT pitch, RGBA, 40 RGB/alpha references, filters/addressing, 100 static reuses, updates, COW, mid-scene uniforms and budget recovery; %u frames\n", frames);
     return true;
 }

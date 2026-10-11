@@ -6,6 +6,8 @@
 namespace rhi::gxm {
 constexpr uint32_t kTexturePoolBytes = 4u << 20, kMaxTextureImages = 128;
 bool manual_linear_filter(const TextureDesc& desc, const Sampler& sampler);
+bool compressed_texture(TextureFormat);
+bool valid_texture_desc(const TextureDesc&);
 struct TextureImage {
     TextureId id = 0;
     TextureDesc desc{};
@@ -21,6 +23,9 @@ struct TextureWrite {
     std::optional<size_t> update;
     bool copy_on_write = false;
 };
+// Copy an admitted level-zero upload directly into its native storage.
+// Compressed blocks are reordered, never decoded or expanded.
+void copy_texture_pixels(const TextureImage&, const void* source, void* destination);
 using TextureDraw = std::array<std::optional<TextureImage>, 4>;
 struct TexturePass {
     std::optional<TextureImage> color, depth;

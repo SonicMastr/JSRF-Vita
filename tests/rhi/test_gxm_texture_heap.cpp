@@ -48,6 +48,79 @@ TEST_CASE("GXM texture heap pads GPU rows and retains static images without anot
     CHECK(heap.resident_images() == 1); CHECK(heap.resident_bytes() == 64);
 }
 
+TEST_CASE("GXM compressed images retain BC blocks and align padded native revisions") {
+    for (const auto format : {TextureFormat::BC1,TextureFormat::BC2}) {
+        gxm::TextureHeap heap; gxm::TexturePlan plan; std::string err;
+        FrameList frame; frame.begin_frame(1);
+        const TextureDesc desc{format,9,5,1};
+        frame.create_texture(1,desc);
+        std::vector<uint8_t> blocks(texture_level_size(desc,0),0);
+        frame.update_texture(1,0,blocks.data(),blocks.size());
+        frame.begin_pass({},{}); draw_texture(frame,1); frame.end_pass(); frame.present();
+        REQUIRE_MESSAGE(heap.prepare(frame,1,0,plan,err),err);
+        REQUIRE(plan.draws[0][0]); const auto image=*plan.draws[0][0];
+        const uint32_t block_bytes=format==TextureFormat::BC1?8:16;
+        CHECK(image.row_bytes==4*block_bytes); CHECK(image.bytes==8*block_bytes);
+        CHECK(image.bytes<9*5*4); CHECK(image.offset%16==0);
+        FrameList reuse; reuse.begin_frame(2); reuse.begin_pass({},{});
+        draw_texture(reuse,1); reuse.end_pass(); reuse.present();
+        REQUIRE(heap.prepare(reuse,2,0,plan,err)); CHECK(plan.writes.empty());
+        CHECK(plan.draws[0][0]->offset==image.offset);
+        FrameList change; change.begin_frame(3);
+        change.update_texture(1,0,blocks.data(),blocks.size());
+        change.create_texture(2,{TextureFormat::BC1,1,1,1});
+        change.begin_pass({},{}); draw_texture(change,1); draw_texture(change,2);
+        change.end_pass(); change.present();
+        REQUIRE(heap.prepare(change,3,0,plan,err));
+        CHECK(plan.draws[0][0]->offset!=image.offset);
+        CHECK(plan.draws[1][0]->offset%16==0); CHECK(plan.draws[1][0]->bytes==16);
+        CHECK(heap.resident_images()==3);
+    }
+}
+
+TEST_CASE("GXM compressed upload preserves block bytes in Y-first rectangular Morton order") {
+    for (const auto format : {TextureFormat::BC1,TextureFormat::BC2}) for (bool tall : {false,true}) {
+        gxm::TextureHeap heap; gxm::TexturePlan plan; std::string err;
+        FrameList frame; frame.begin_frame(1);
+        frame.create_texture(1,{format,tall?5u:9u,tall?9u:5u,1});
+        frame.begin_pass({},{}); draw_texture(frame,1); frame.end_pass(); frame.present();
+        REQUIRE(heap.prepare(frame,1,0,plan,err)); const auto image=*plan.draws[0][0];
+        const uint32_t block_bytes=format==TextureFormat::BC1?8:16;
+        std::vector<uint8_t> source(6*block_bytes);
+        for(unsigned block=0;block<6;++block)
+            for(unsigned byte=0;byte<block_bytes;++byte) source[block*block_bytes+byte]=uint8_t(32+block*16+byte);
+        if(format==TextureFormat::BC2) for(unsigned block=0;block<6;++block) {
+            auto* color=source.data()+block*block_bytes+8;
+            color[0]=0;color[1]=0xF8;color[2]=0xE0;color[3]=7;
+        }
+        std::vector<uint8_t> destination(image.bytes+16,0xEE);
+        gxm::copy_texture_pixels(image,source.data(),destination.data());
+        // Independently enumerated 4x2 and 2x4 block-grid addresses. The
+        // incomplete final row/column is padding, not decoded RGBA texels.
+        const unsigned wide_order[]={0,3,1,4,2,5,6,6}, tall_order[]={0,2,1,3,4,6,5,6};
+        const auto* order=tall?tall_order:wide_order;
+        for(unsigned block=0;block<8;++block) for(unsigned byte=0;byte<block_bytes;++byte)
+            CHECK(destination[block*block_bytes+byte]==(order[block]==6?0xEE:source[order[block]*block_bytes+byte]));
+        for(size_t at=image.bytes;at<destination.size();++at) CHECK(destination[at]==0xEE);
+    }
+}
+
+TEST_CASE("GXM BC2 encoded normalization preserves four colors and independent alpha") {
+    for(bool equal : {false,true}) {
+        gxm::TextureImage image{1,{TextureFormat::BC2,4,4,1},0,16,16};
+        const uint8_t source[]={0xAA,0x12,0x34,0x56,0x78,0x9A,0xBC,0xDE,
+            0xE0,7,uint8_t(equal?0xE0:0),uint8_t(equal?7:0xF8),0xE4,0xE4,0xE4,0xE4};
+        uint8_t actual[16]{}; gxm::copy_texture_pixels(image,source,actual);
+        for(unsigned i=0;i<8;++i) CHECK(actual[i]==source[i]);
+        if(equal) { CHECK(actual[8]==0xE0); CHECK(actual[9]==7); }
+        else { CHECK(actual[8]==0); CHECK(actual[9]==0xF8); }
+        CHECK(actual[10]==0xE0); CHECK(actual[11]==7);
+        // Swapped endpoint palette: green, red, 2/3 green, 2/3 red retain
+        // their original selection through selectors 1,0,3,2 (0xB1).
+        for(unsigned i=12;i<16;++i) CHECK(actual[i]==(equal?0:0xB1));
+    }
+}
+
 TEST_CASE("GXM linear filtering selects explicit interpolation and rejects mixed min mag atomically") {
     gxm::TextureHeap heap;
     gxm::TexturePlan plan;
@@ -190,7 +263,7 @@ TEST_CASE("GXM texture preflight rejects unknown bindings formats mips and overs
         FrameList frame;
         frame.begin_frame(2);
         TextureDesc desc{TextureFormat::RGBA8, 3, 2, 1};
-        if (invalid == 0) desc.format = TextureFormat::BC1;
+        if (invalid == 0) desc.format = TextureFormat(255);
         if (invalid == 1) desc.mip_levels = 2;
         if (invalid == 2) desc.width = 4097;
         if (invalid == 3) { desc.usage = TextureUsage::ColorTarget; desc.format = TextureFormat::D24S8; }

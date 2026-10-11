@@ -58,11 +58,8 @@ std::string diagnostic_error(const FrameList& frame) {
         if (!valid_clear(frame.pass_clear(pass))) return "GXM invalid pass clear";
     for (const auto& op : frame.clears()) if (!valid_clear(op)) return "GXM invalid ordered clear";
     for (const auto& create : frame.texture_creates()) {
-        const auto& d = create.desc;
-        const auto format = d.usage == TextureUsage::DepthTarget ? TextureFormat::D24S8 : TextureFormat::RGBA8;
-        if (unsigned(d.usage) > unsigned(TextureUsage::DepthTarget) || d.format != format || d.mip_levels != 1 ||
-            d.width > 4096 || d.height > 4096)
-            return "GXM diagnostic supports RGBA8 color/sample and D24S8 depth level zero only";
+        if (!valid_texture_desc(create.desc))
+            return "GXM diagnostic supports RGBA8/BC1/BC2 samples and RGBA8/D24S8 targets at level zero only";
     }
     for (const auto& draw : frame.draws()) {
         if (diagnostic_draw_bytes(draw) > kDiagnosticSlotBytes)

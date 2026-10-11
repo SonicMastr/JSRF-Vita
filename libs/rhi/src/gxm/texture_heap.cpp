@@ -1,9 +1,79 @@
 #include "texture_heap.h"
 #include "../texture_table.h"
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 namespace rhi::gxm {
+namespace {
+uint32_t padded_extent(uint32_t value) {
+    uint32_t result=1;
+    while (result<value) result*=2;
+    return result;
+}
+uint32_t block_address(uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+    // SDK sce_texture_core common/swizzle.cpp: Morton order takes Y's bit
+    // first, then X's, and packs remaining bits of a rectangular extent.
+    uint32_t result=0, output_bit=1;
+    for (uint32_t bit=1; bit<width || bit<height; bit*=2) {
+        if (bit<height) { if (y&bit) result|=output_bit; output_bit*=2; }
+        if (bit<width) { if (x&bit) result|=output_bit; output_bit*=2; }
+    }
+    return result;
+}
+void copy_block(const uint8_t* source, uint8_t* destination, uint32_t bytes) {
+    if (bytes==8) { std::memcpy(destination,source,8); return; }
+    // M16-D8 / device BC v1: UBC2 ascending endpoints select the three-color palette,
+    // unlike BC2's mandatory four colors. Preserve DXT3 exactly by exchanging
+    // endpoints and XORing selector bit zero (0<->1, 2<->3). Equal endpoints
+    // make all four BC2 colors identical, so select color zero for every texel.
+    // Alpha is independent and unchanged. Only encoded bytes cross to CDRAM.
+    const uint16_t first=uint16_t(source[8])|uint16_t(uint16_t(source[9])<<8);
+    const uint16_t second=uint16_t(source[10])|uint16_t(uint16_t(source[11])<<8);
+    if (first>second) { std::memcpy(destination,source,16); return; }
+    uint8_t color[8]; std::memcpy(color,source+8,8);
+    if (first==second) std::memset(color+4,0,4);
+    else {
+        std::swap(color[0],color[2]); std::swap(color[1],color[3]);
+        for (unsigned i=4;i<8;++i) color[i]^=0x55;
+    }
+    std::memcpy(destination,source,8); std::memcpy(destination+8,color,8);
+}
+}
+bool compressed_texture(TextureFormat format) {
+    return format==TextureFormat::BC1 || format==TextureFormat::BC2;
+}
+bool valid_texture_desc(const TextureDesc& desc) {
+    if (!desc.width || !desc.height || desc.width>4096 || desc.height>4096 || desc.mip_levels!=1) return false;
+    if (desc.usage==TextureUsage::Sampled) return desc.format==TextureFormat::RGBA8 || compressed_texture(desc.format);
+    if (desc.usage==TextureUsage::ColorTarget) return desc.format==TextureFormat::RGBA8;
+    return desc.usage==TextureUsage::DepthTarget && desc.format==TextureFormat::D24S8;
+}
+void copy_texture_pixels(const TextureImage& image, const void* source, void* destination) {
+    const auto* src=static_cast<const uint8_t*>(source);
+    auto* dst=static_cast<uint8_t*>(destination);
+    if (!compressed_texture(image.desc.format)) {
+        const uint32_t row=image.desc.width*4;
+        if (row==image.row_bytes) std::memcpy(dst,src,size_t(row)*image.desc.height);
+        else for (uint32_t y=0;y<image.desc.height;++y)
+            std::memcpy(dst+size_t(y)*image.row_bytes,src+size_t(y)*row,row);
+        return;
+    }
+    // SDK gxt_util.cpp: UBC blocks are 4x4, retain their encoded bytes and
+    // swizzle the block grid, padded to power-of-two extents. Compute column
+    // addresses once per dirty upload, not once per block or sampled draw.
+    const uint32_t block_bytes=image.desc.format==TextureFormat::BC1?8:16;
+    const uint32_t columns=(image.desc.width+3)/4, rows=(image.desc.height+3)/4;
+    const uint32_t width=padded_extent(columns), height=padded_extent(rows);
+    std::vector<uint32_t> column_offsets(columns);
+    for (uint32_t x=0;x<columns;++x) column_offsets[x]=block_address(x,0,width,height);
+    for (uint32_t y=0;y<rows;++y) {
+        const auto row=block_address(0,y,width,height);
+        for (uint32_t x=0;x<columns;++x)
+            copy_block(src+(size_t(y)*columns+x)*block_bytes,
+                dst+size_t(row|column_offsets[x])*block_bytes,block_bytes);
+    }
+}
 bool manual_linear_filter(const TextureDesc&, const Sampler& sampler) {
     return sampler.min == Filter::Linear && sampler.mag == Filter::Linear;
 }
@@ -21,10 +91,16 @@ std::optional<TextureImage> TextureHeap::allocate(TextureId id, const TextureDes
     // conservative full border-tile backing for partial renders (M16-D8).
     const bool depth = desc.usage == TextureUsage::DepthTarget;
     const uint32_t alignment = depth ? 32 : 8;
-    const uint32_t row_bytes = ((desc.width + alignment - 1) & ~(alignment - 1)) * 4;
-    const uint32_t rows = depth ? (desc.height + 31) & ~31u : desc.height;
+    const bool compressed=compressed_texture(desc.format);
+    const uint32_t block_bytes=desc.format==TextureFormat::BC1?8:16;
+    const uint32_t row_bytes = compressed ? padded_extent((desc.width+3)/4)*block_bytes :
+        ((desc.width + alignment - 1) & ~(alignment - 1)) * 4;
+    const uint32_t rows = compressed ? padded_extent((desc.height+3)/4) :
+        depth ? (desc.height + 31) & ~31u : desc.height;
     const uint64_t plane_bytes = uint64_t(row_bytes) * rows;
-    const uint64_t bytes = depth ? plane_bytes + plane_bytes / 4 : plane_bytes;
+    // A singleton BC1 block is eight bytes, but each subsequent image base
+    // must still satisfy SDK SCE_GXM_TEXTURE_ALIGNMENT (16 bytes).
+    const uint64_t bytes = ((depth ? plane_bytes + plane_bytes / 4 : plane_bytes)+15)&~uint64_t(15);
     if (bytes > capacity_) return std::nullopt;
     uint32_t offset = 0;
     auto position = images_.begin();
@@ -71,10 +147,8 @@ bool TextureHeap::prepare(const FrameList& frame, uint64_t serial, uint64_t comp
         if (command == Command::CreateTexture) {
             const auto& create = frame.texture_creates()[creates++];
             const auto& desc = create.desc;
-            const auto format = desc.usage == TextureUsage::DepthTarget ? TextureFormat::D24S8 : TextureFormat::RGBA8;
-            if (unsigned(desc.usage) > unsigned(TextureUsage::DepthTarget) || desc.format != format ||
-                desc.mip_levels != 1 || desc.width > 4096 || desc.height > 4096) {
-                err = "GXM image requires RGBA8 color/sample or D24S8 depth target level zero within 4096x4096"; return false;
+            if (!valid_texture_desc(desc)) {
+                err = "GXM image requires RGBA8/BC1/BC2 sample or RGBA8/D24S8 target level zero within 4096x4096"; return false;
             }
             const auto image = next.allocate(create.id, desc);
             if (!image) {
