@@ -41,7 +41,7 @@ void Display::flip(const void* payload) {
 bool Display::initialize(SceGxmShaderPatcher* patcher, const void* source, std::string& err) {
     patcher_ = patcher;
     for (unsigned i = 0; i < buffers_.size(); ++i) {
-        if (!buffers_[i].allocate(960 * 544 * 4, true, Mapping::Data, err) ||
+        if (!buffers_[i].allocate(960 * 544 * 4, MemoryPool::Cdram, Mapping::Data, err) ||
             !check(sceGxmColorSurfaceInit(&surfaces_[i], SCE_GXM_COLOR_FORMAT_A8B8G8R8,
                 SCE_GXM_COLOR_SURFACE_LINEAR, SCE_GXM_COLOR_SURFACE_SCALE_NONE,
                 SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, 960, 544, 960, buffers_[i].data()), "display surface", err) ||
@@ -102,7 +102,7 @@ bool Display::initialize(SceGxmShaderPatcher* patcher, const void* source, std::
             "patch present vertex", err) ||
         !check(sceGxmShaderPatcherCreateFragmentProgram(patcher_, fragment_id_, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,
             SCE_GXM_MULTISAMPLE_NONE, nullptr, vp, &fragment_), "patch present fragment", err) ||
-        !geometry_.allocate(4096, false, Mapping::Data, err)) return false;
+        !geometry_.allocate(4096, MemoryPool::UncachedMain, Mapping::Data, err)) return false;
     // Same 4:3 scaling as the existing RHI: full height, centered pillarboxes.
     constexpr float half_width = (544.0f * 4.0f / 3.0f) / 960.0f;
     const float vertices[4][8] = {{-half_width,-1,.5f,1,0,1,0,0}, {half_width,-1,.5f,1,1,1,0,0},

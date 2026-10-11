@@ -75,7 +75,7 @@ bool CombinerPrograms::initialize(SceGxmShaderPatcher* patcher, GxmCombinerBank 
     // SDK graphics 2.6: the compiler may hoist nondependent queries. Bind a
     // valid immutable white descriptor even for disabled/missing stages.
     // One read-only 4 KiB main block; no per-draw texture expansion or upload.
-    if (!white_memory_.allocate(4096, false, Mapping::ReadOnlyData, err))
+    if (!white_memory_.allocate(4096, MemoryPool::UncachedMain, Mapping::ReadOnlyData, err))
         return false;
     std::memset(white_memory_.data(), 255, white_memory_.size());
     return check(sceGxmTextureInitLinear(&white_, white_memory_.data(), SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, 1, 1,

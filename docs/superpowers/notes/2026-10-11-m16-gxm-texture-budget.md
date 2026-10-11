@@ -64,6 +64,12 @@ successful small candidate cannot qualify full-host memory. Main-RAM/code/heap
 footprint must be addressed and the actual native host tested before adoption;
 the existing eight-MiB free-RAM floor has not been relaxed.
 
+A later [USSE-storage change](2026-10-11-m16-gxm-usse-memory.md) makes this same
+model initialize and render by using uncached contiguous main memory for the
+fragment patcher's unchanged 3 MiB reservation. Its signed free-user balances
+are still negative, so successful initialization does not qualify complete-host
+headroom. The failure above remains the original pre-change evidence.
+
 A symbol-size scan groups approximately 11.3 MB in translation/runtime-named
 functions. This suggests generated-code density as the next optimization target;
 it is not a CPU hotspot measurement. The fresh default Razor frame-1475 capture

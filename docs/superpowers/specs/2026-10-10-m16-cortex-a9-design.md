@@ -614,12 +614,22 @@ do not close other formats/mips, resource-only frames, production budgets or
 real-game gates; see the [target qualification](../notes/2026-10-10-m16-gxm-targets.md).
 
 The old 64 KiB fragment USSE pool fails linking the second generic combiner.
-Use a bounded 3 MiB uncached-main fragment USSE reservation for this diagnostic
+Use a bounded 3 MiB uncached-contiguous-main fragment USSE reservation for this diagnostic
 checkpoint: 32 fixed full variants plus at most 32 native full pairs, along with
 the smaller fixed families and patcher tails. Report actual host/buffer/vertex/
 fragment allocations through the SDK shader-patcher accounting functions.
 The 32-native/32-fixed device pressure check uses 1,197,368 fragment USSE bytes;
 this is evidence for that synthetic workload, not a production memory budget.
+
+The fragment patcher reservation uses `USER_MAIN_PHYCONT_NC_RW`, independently
+of the uncached ordinary-main rings, vertex USSE and depth backing. The SDK's
+`gxm/memory.h` requires a 4-KiB-aligned USSE address/size; `kernel/sysmem/memblock.h`
+defines the CPU-uncached physical-contiguous LPDDR2 area. Keep the same 3 MiB
+capacity, mapping, completion-before-unmap lifetime and program limits. Device
+checks must verify the exact contiguous-pool charge and drained restoration.
+Do not infer total-main headroom from successful allocation: the signed SDK
+`size_user` counter can be negative in the constrained startup model. This
+relocation does not admit the complete native host or relax its 8 MiB reserve.
 
 156 independent CPU-reference cases pass per pool on the normal and Razor
 builds within 2/255. Generic full-screen costs are nevertheless unacceptable

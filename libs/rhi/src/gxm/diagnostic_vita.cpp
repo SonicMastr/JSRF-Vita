@@ -112,7 +112,7 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
     const uint32_t sizes[] = {SCE_GXM_DEFAULT_VDM_RING_BUFFER_SIZE, SCE_GXM_DEFAULT_VERTEX_RING_BUFFER_SIZE,
         SCE_GXM_DEFAULT_FRAGMENT_RING_BUFFER_SIZE, SCE_GXM_DEFAULT_FRAGMENT_USSE_RING_BUFFER_SIZE};
     for (unsigned i = 0; i < rings_.size(); ++i)
-        if (!rings_[i].allocate(sizes[i], false, i == 3 ? Mapping::FragmentUsse : Mapping::Data, err)) return false;
+        if (!rings_[i].allocate(sizes[i], MemoryPool::UncachedMain, i == 3 ? Mapping::FragmentUsse : Mapping::Data, err)) return false;
     host_memory_ = std::calloc(1, SCE_GXM_MINIMUM_CONTEXT_HOST_MEM_SIZE);
     if (!host_memory_) { err = "GXM context host allocation failed"; return false; }
     SceGxmContextParams cp{};
@@ -123,13 +123,14 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
     cp.fragmentUsseRingBufferMem = rings_[3].data(); cp.fragmentUsseRingBufferMemSize = rings_[3].size();
     cp.fragmentUsseRingBufferOffset = rings_[3].usse_offset();
     if (!check(sceGxmCreateContext(&cp, &context_), "create context", err)) return false;
-    if (!patch_memory_[0].allocate(64u << 10, false, Mapping::Data, err) ||
-        !patch_memory_[1].allocate(64u << 10, false, Mapping::VertexUsse, err) ||
+    if (!patch_memory_[0].allocate(64u << 10, MemoryPool::UncachedMain, Mapping::Data, err) ||
+        !patch_memory_[1].allocate(64u << 10, MemoryPool::UncachedMain, Mapping::VertexUsse, err) ||
         // M16-D8: at most 32 full fixed pairs plus 32 native pairs can
         // retain the generic combiner. Its strict GXP is about 38 KiB;
         // 3 MiB includes those 64 copies, simple families and patcher overhead.
-        // This is a bounded bring-up budget, pending production qualification.
-        !patch_memory_[2].allocate(3u << 20, false, Mapping::FragmentUsse, err)) return false;
+        // M16 memory ruling: use uncached contiguous LPDDR2 for shader code
+        // to leave ordinary main RAM for the guest, depth backing and rings.
+        !patch_memory_[2].allocate(3u << 20, MemoryPool::UncachedContiguous, Mapping::FragmentUsse, err)) return false;
     SceGxmShaderPatcherParams pp{};
     pp.hostAllocCallback = host_allocate; pp.hostFreeCallback = host_free;
     pp.bufferMem = patch_memory_[0].data(); pp.bufferMemSize = patch_memory_[0].size();
@@ -228,8 +229,9 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
     if (!linear_fragments_.initialize(patcher_, linear_fragment_id_, texture_vp, err, FragmentFamily::Linear)) return false;
     if (!points_.initialize(patcher_,err) || !combiners_.initialize(patcher_,combiner_bank_,err) || !native_programs_.initialize(patcher_,vertex_bank_,
         {fragment_id_,texture_fragment_id_,linear_fragment_id_,combiners_.fragment_id()},err)) return false;
-    if (!color_.allocate(640 * 480 * 4, true, Mapping::Data, err) ||
-        !geometry_.allocate(kSlotCount * kSlotBytes, pool == GxmStreamPool::Cdram, Mapping::Data, err)) return false;
+    if (!color_.allocate(640 * 480 * 4, MemoryPool::Cdram, Mapping::Data, err) ||
+        !geometry_.allocate(kSlotCount * kSlotBytes,
+            pool == GxmStreamPool::Cdram ? MemoryPool::Cdram : MemoryPool::UncachedMain, Mapping::Data, err)) return false;
     // M3b back-buffer contract: the first frame is black, and a frame without
     // a color clear retains prior pixels. Initialize once, outside submission.
     auto* pixels = static_cast<uint32_t*>(color_.data());
@@ -241,7 +243,7 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
         !check(sceGxmColorSurfaceInit(&surface_, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
             SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, 640, 480, 640, color_.data()),
             "create surface", err) ||
-        !depth_memory_.allocate(640 * 480 * 5, false, Mapping::Data, err) ||
+        !depth_memory_.allocate(640 * 480 * 5, MemoryPool::UncachedMain, Mapping::Data, err) ||
         !check(sceGxmDepthStencilSurfaceInit(&depth_, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32_S8,
             SCE_GXM_DEPTH_STENCIL_SURFACE_LINEAR, 640, depth_memory_.data(),
             static_cast<uint8_t*>(depth_memory_.data()) + 640 * 480 * 4), "create depth/stencil surface", err) ||
@@ -628,7 +630,7 @@ void Diagnostic::report_statistics() {
     // reserved mapped pools and geometry/texture traffic.
     if (patcher_) {
         std::snprintf(line,sizeof line,
-            "GXM patcher: %u host bytes, %u buffer bytes, %u vertex USSE bytes, %u fragment USSE bytes / %u reserved",
+            "GXM patcher: %u host bytes, %u buffer bytes, %u vertex USSE bytes, %u fragment USSE bytes / %u reserved in uncached contiguous main",
             sceGxmShaderPatcherGetHostMemAllocated(patcher_),sceGxmShaderPatcherGetBufferMemAllocated(patcher_),
             sceGxmShaderPatcherGetVertexUsseMemAllocated(patcher_),sceGxmShaderPatcherGetFragmentUsseMemAllocated(patcher_),
             unsigned(patch_memory_[2].size()));

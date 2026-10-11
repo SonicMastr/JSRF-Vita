@@ -16,7 +16,7 @@ bool TextureMemory::descriptors(const FrameList& frame, const TexturePlan& plan,
         // One persistent CDRAM block, allocated only when textures first appear.
         // Target rendering writes this same backing that later textures sample.
         // SDK graphics 3.2 requires writable GPU mappings for surfaces.
-        if (!memory_.allocate(capacity_, true, Mapping::Data, err)) return false;
+        if (!memory_.allocate(capacity_, MemoryPool::Cdram, Mapping::Data, err)) return false;
     }
     out.resize(plan.draws.size());
     for (size_t index = 0; index < plan.draws.size(); ++index) {

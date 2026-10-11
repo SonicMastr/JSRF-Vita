@@ -27,7 +27,7 @@ bool VertexPrograms::initialize(SceGxmShaderPatcher* patcher, GxmVertexBank bank
     patcher_ = patcher; bank_ = bank; fragment_ids_ = fragments;
     // Graphics guide 4.4: constant stream, with room for typed fetch overread.
     // Immutable read-only main memory; no draw-sized CDRAM zero expansion.
-    if (!zero_.allocate(4096,false,Mapping::ReadOnlyData,err)) return false;
+    if (!zero_.allocate(4096,MemoryPool::UncachedMain,Mapping::ReadOnlyData,err)) return false;
     std::memset(zero_.data(),0,zero_.size());
     const auto defaults=fixed_vertex_defaults();
     std::memcpy(static_cast<uint8_t*>(zero_.data())+kFixedDefaultsOffset,defaults.data(),sizeof defaults);

@@ -5,6 +5,7 @@
 
 namespace rhi::gxm {
 enum class Mapping { Data, ReadOnlyData, VertexUsse, FragmentUsse };
+enum class MemoryPool { UncachedMain, Cdram, UncachedContiguous };
 bool check(int status, const char* operation, std::string& err);
 
 // The owning context must drain GPU work before these allocations are reset.
@@ -14,7 +15,7 @@ public:
     MappedMemory() = default;
     MappedMemory(const MappedMemory&) = delete;
     MappedMemory& operator=(const MappedMemory&) = delete;
-    bool allocate(uint32_t bytes, bool cdram, Mapping mapping, std::string& err);
+    bool allocate(uint32_t bytes, MemoryPool pool, Mapping mapping, std::string& err);
     void reset();
     void* data() const { return base_; }
     uint32_t size() const { return size_; }

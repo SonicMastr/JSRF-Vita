@@ -11,20 +11,36 @@ bool check(int status, const char* operation, std::string& err) {
     return false;
 }
 
-bool MappedMemory::allocate(uint32_t bytes, bool cdram, Mapping mapping, std::string& err) {
+bool MappedMemory::allocate(uint32_t bytes, MemoryPool pool, Mapping mapping, std::string& err) {
     if (uid_ >= 0 || !bytes) { err = "GXM invalid allocation request"; return false; }
     // SDK graphics guide 3.2/10.1; also verified against VitaSDK sysmem.h.
-    const uint32_t alignment = cdram ? 256u << 10 : 4096;
+    const uint32_t alignment = pool == MemoryPool::Cdram ? 256u << 10 : 4096;
     if (bytes > std::numeric_limits<uint32_t>::max() - (alignment - 1)) {
         err = "GXM allocation size overflows";
         return false;
     }
     size_ = (bytes + alignment - 1) & ~(alignment - 1);
     mapping_ = mapping;
-    uid_ = sceKernelAllocMemBlock("jsrf-gxm", cdram ? SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW :
-        SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, size_, nullptr);
-    if (!check(uid_, "allocate mapped memory", err) ||
-        !check(sceKernelGetMemBlockBase(uid_, &base_), "get memory base", err)) return false;
+    auto type = SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE;
+    const char* pool_name = "uncached main";
+    if (pool == MemoryPool::Cdram) {
+        type = SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW;
+        pool_name = "CDRAM";
+    } else if (pool == MemoryPool::UncachedContiguous) {
+        // SDK kernel/sysmem/memblock.h: a separate LPDDR2 physical-contiguous
+        // area, still CPU-uncached. GXM memory.h accepts its 4K-aligned USSE mapping.
+        type = SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW;
+        pool_name = "uncached contiguous main";
+    }
+    uid_ = sceKernelAllocMemBlock("jsrf-gxm", type, size_, nullptr);
+    if (uid_ < 0) {
+        char message[160];
+        std::snprintf(message, sizeof message,
+            "GXM allocate %u bytes in %s failed: 0x%08X", size_, pool_name, unsigned(uid_));
+        err = message;
+        return false;
+    }
+    if (!check(sceKernelGetMemBlockBase(uid_, &base_), "get memory base", err)) return false;
     int status;
     if (mapping == Mapping::VertexUsse) status = sceGxmMapVertexUsseMemory(base_, size_, &offset_);
     else if (mapping == Mapping::FragmentUsse) status = sceGxmMapFragmentUsseMemory(base_, size_, &offset_);

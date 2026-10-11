@@ -28,8 +28,10 @@ bool memory(const char* phase, std::string& err, SceKernelFreeMemorySizeInfo* sn
     SceKernelFreeMemorySizeInfo info{}; info.size = sizeof info;
     const int status = sceKernelGetFreeMemorySize(&info);
     if (status < 0) { err = "GXM smoke memory query failed"; return false; }
-    sceClibPrintf("GXM memory %s: free user %u, CDRAM %u, contiguous %u bytes\n",
-        phase, unsigned(info.size_user), unsigned(info.size_cdram), unsigned(info.size_phycont));
+    // SDK sysmem.h uses signed counters; pressure can report a negative user
+    // balance, which must not wrap into apparent gigabytes of free memory.
+    sceClibPrintf("GXM memory %s: free user %d, CDRAM %d, contiguous %d bytes\n",
+        phase, info.size_user, info.size_cdram, info.size_phycont);
     if (snapshot) *snapshot = info;
     return true;
 }
@@ -71,7 +73,12 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
     options.log = [](const std::string& line) { sceClibPrintf("%s\n", line.c_str()); };
     auto backend = rhi::create_gxm_diagnostic_backend(pool, options, err);
     if (!backend) return false;
-    if (!memory("after context", err)) return false;
+    SceKernelFreeMemorySizeInfo active{};
+    if (!memory("after context", err, &active)) return false;
+    if (before.size_phycont - active.size_phycont != 3 << 20) {
+        err = "GXM fragment USSE did not reserve exactly 3 MiB contiguous main memory";
+        return false;
+    }
     sceClibPrintf("GXM active clocks: CPU %d, bus %d, GPU %d MHz\n", scePowerGetArmClockFrequency(),
         scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency());
     rhi::FrameList initial;
