@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 #include "gxm/diagnostic_support.h"
 #include "gxm/raster_state.h"
+#include <cstring>
 #include <limits>
 
 namespace {
@@ -18,6 +19,64 @@ rhi::FrameList diagnostic_frame() {
     frame.present();
     return frame;
 }
+}
+
+TEST_CASE("GXM admits line lists and strips with bounded expanded indices") {
+    using namespace rhi;
+    for (auto primitive : {Prim::LineList, Prim::LineStrip}) {
+        FrameList frame; frame.begin_frame(1); frame.begin_pass({}, {});
+        DrawCall draw; draw.layout = gxm::diagnostic_layout();
+        draw.vertices = frame.allocate(6 * 32);
+        draw.prim = primitive; draw.first = 2; draw.count = 4;
+        frame.draw(draw); frame.end_pass(); frame.present();
+        CHECK_MESSAGE(gxm::diagnostic_error(frame).empty(), gxm::diagnostic_error(frame));
+        // 192 vertex bytes + 32 fetch guard + one aligned U16 index range.
+        CHECK(gxm::diagnostic_draw_bytes(draw) == 240);
+    }
+    DrawCall large; large.vertices.size = 246752;
+    large.prim = Prim::LineStrip; large.count = 7680;
+    // Expansion needs 15,358 indices, exceeding the 256 KiB slot. Counting
+    // only source vertices/indices would incorrectly admit this draw.
+    CHECK(gxm::diagnostic_draw_bytes(large) == 277504);
+    CHECK(gxm::diagnostic_draw_bytes(large) > gxm::kDiagnosticSlotBytes);
+    FrameList oversized; oversized.begin_frame(2); oversized.begin_pass({}, {});
+    large.layout = gxm::diagnostic_layout(); large.vertices = oversized.allocate(large.vertices.size);
+    oversized.draw(large); oversized.end_pass(); oversized.present();
+    CHECK(validate(oversized).empty());
+    CHECK(gxm::diagnostic_error(oversized) == "GXM diagnostic draw exceeds a bounded geometry slot");
+}
+
+TEST_CASE("GXM streamed strip indices preserve offsets and degenerate segments") {
+    using namespace rhi;
+    for (bool indexed : {false, true}) {
+        FrameList frame; frame.begin_frame(1); frame.begin_pass({}, {});
+        DrawCall draw; draw.layout = gxm::diagnostic_layout();
+        draw.vertices = frame.allocate(6 * 32); draw.prim = Prim::LineStrip;
+        draw.first = 1; draw.count = 4;
+        if (indexed) {
+            const uint16_t source[] = {5,4,2,2,0,5};
+            const auto range = frame.allocate(sizeof source + 1);
+            draw.indices = {range.offset + 1, sizeof source};
+            std::memcpy(frame.arena_bytes(draw.indices), source, sizeof source);
+        }
+        frame.draw(draw); frame.end_pass(); frame.present();
+        REQUIRE(gxm::diagnostic_error(frame).empty());
+        uint16_t output[8] = {99,99,99,99,99,99,99,99};
+        gxm::diagnostic_write_indices(frame, draw, output + 1);
+        const uint16_t generated[] = {1,2,2,3,3,4};
+        const uint16_t supplied[] = {4,2,2,2,2,0};
+        CHECK(gxm::diagnostic_index_count(draw) == 6);
+        for (unsigned i = 0; i < 6; ++i) CHECK(output[i + 1] == (indexed ? supplied[i] : generated[i]));
+        CHECK(output[0] == 99); CHECK(output[7] == 99);
+        draw.prim = Prim::LineList;
+        gxm::diagnostic_write_indices(frame, draw, output + 1);
+        const uint16_t supplied_list[] = {4,2,2,0};
+        for (unsigned i = 0; i < 4; ++i) CHECK(output[i + 1] == (indexed ? supplied_list[i] : i + 1));
+        CHECK(gxm::diagnostic_index_count(draw) == 4);
+    }
+    DrawCall overflow; overflow.prim = Prim::LineStrip; overflow.count = UINT32_MAX;
+    CHECK(gxm::diagnostic_index_count(overflow) == uint64_t(8589934588ULL));
+    CHECK(gxm::diagnostic_draw_bytes(overflow) >= gxm::kDiagnosticSlotBytes);
 }
 
 TEST_CASE("GXM diagnostic admits full combiner varyings and alpha testing") {

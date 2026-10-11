@@ -307,6 +307,9 @@ bool Diagnostic::clear(const ClearOp& op, const Viewport& viewport, gxm::StreamL
     sceGxmSetVertexProgram(context_, vertex_);
     sceGxmSetFragmentProgram(context_, fragments_.get({}));
     gxm::set_raster(context_, gxm::clear_state(op));
+    // SDK context.h: primitive and polygon mode are independent. A preceding
+    // line draw must not turn this triangle-based clear into an outline.
+    sceGxmSetFrontPolygonMode(context_, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
     gxm::set_viewport(context_, viewport);
     // SDK graphics 2/11: clears are geometry inside the current scene. HSR
     // can eliminate covered clear fragments without a surface round trip.
@@ -401,6 +404,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
     size_t pass_index = 0;
     SceGxmVertexProgram* last_vertex = nullptr;
     std::optional<gxm::RasterState> last_raster;
+    std::optional<bool> last_lines;
     for (const auto command : frame.commands()) {
         if (command == Command::BeginPass) {
             const auto& pass = texture_plan.passes[pass_index];
@@ -437,7 +441,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
             scene_open_ = true;
             // SDK context.h: NV2A already performs its signed W clamp.
             sceGxmSetWClampEnable(context_, SCE_GXM_WCLAMP_MODE_DISABLED);
-            last_vertex = nullptr; last_raster.reset();
+            last_vertex = nullptr; last_raster.reset(); last_lines.reset();
             if (!clear(op, target_viewport, lease, err)) { failed_ = true; break; }
             continue;
         }
@@ -455,7 +459,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
             auto op = frame.clears()[clear_index++];
             if (!depth_attachment) op.depth = op.stencil = false;
             if (!clear(op, target_viewport, lease, err)) { failed_ = true; break; }
-            if (op.color || op.depth || op.stencil) { last_vertex = nullptr; last_raster.reset(); }
+            if (op.color || op.depth || op.stencil) { last_vertex = nullptr; last_raster.reset(); last_lines.reset(); }
             continue;
         }
         if (command != Command::Draw) continue;
@@ -476,6 +480,12 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         sceGxmSetFragmentProgram(context_, fragment);
         const auto raster = gxm::raster_state(draw.pipeline, depth_attachment);
         if (!last_raster || !(*last_raster == raster)) { gxm::set_raster(context_, raster); last_raster = raster; }
+        const bool lines = draw.prim == Prim::LineList || draw.prim == Prim::LineStrip;
+        if (!last_lines || *last_lines != lines) {
+            sceGxmSetFrontPolygonMode(context_, lines ? SCE_GXM_POLYGON_MODE_LINE : SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+            if (lines) sceGxmSetFrontPointLineWidth(context_, 1);
+            last_lines = lines;
+        }
         // Native tails already apply Xbox window-space/depth transforms.
         gxm::set_viewport(context_, frame.draws()[i].program.vertex == VertexMode::Nv2a ? target_viewport : draw.viewport);
         const auto remaining = slots_.remaining(lease);
@@ -510,20 +520,20 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
             }
         }
         const auto vertices = slots_.allocate(lease, (size_t(draw.vertices.size) + 15) / 16 * 16 + 32, 16);
-        const auto indices = slots_.allocate(lease, (size_t(draw.count) * 2 + 15) / 16 * 16, 16);
+        const auto index_count = static_cast<uint32_t>(gxm::diagnostic_index_count(draw));
+        const auto indices = slots_.allocate(lease, (size_t(index_count) * 2 + 15) / 16 * 16, 16);
         if (!vertices || !indices) {
             err = "GXM geometry preflight disagrees with allocation"; failed_ = true; break;
         }
         std::memcpy(base + vertices->offset, source.arena().data() + draw.vertices.offset, draw.vertices.size);
         std::memset(base + vertices->offset + draw.vertices.size, 0, vertices->size - draw.vertices.size);
         auto* order = reinterpret_cast<uint16_t*>(base + indices->offset);
-        if (draw.indices.size)
-            std::memcpy(order, source.arena().data() + draw.indices.offset + size_t(draw.first) * 2, draw.count * 2);
-        else for (uint32_t i = 0; i < draw.count; ++i) order[i] = static_cast<uint16_t>(draw.first + i);
-        bytes_ += draw.vertices.size + uint64_t(draw.count) * 2;
-        const auto primitive = draw.prim == Prim::TriangleList ? SCE_GXM_PRIMITIVE_TRIANGLES : SCE_GXM_PRIMITIVE_TRIANGLE_STRIP;
+        gxm::diagnostic_write_indices(source, draw, order);
+        bytes_ += draw.vertices.size + uint64_t(index_count) * 2;
+        const auto primitive = draw.prim == Prim::TriangleList ? SCE_GXM_PRIMITIVE_TRIANGLES :
+            draw.prim == Prim::TriangleStrip ? SCE_GXM_PRIMITIVE_TRIANGLE_STRIP : SCE_GXM_PRIMITIVE_LINES;
         if (!gxm::check(sceGxmSetVertexStream(context_, 0, base + vertices->offset), "set stream", err) ||
-            !gxm::check(sceGxmDraw(context_, primitive, SCE_GXM_INDEX_FORMAT_U16, order, draw.count), "draw", err)) {
+            !gxm::check(sceGxmDraw(context_, primitive, SCE_GXM_INDEX_FORMAT_U16, order, index_count), "draw", err)) {
             failed_ = true; break;
         }
     }

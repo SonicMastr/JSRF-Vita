@@ -586,6 +586,18 @@ code and matched production Razor/image/hash/audio/FPS windows remain necessary.
 Evidence and the unchanged unsupported state/target/format limits are in
 `docs/superpowers/notes/2026-10-10-m16-gxm-combiners.md`.
 
+Line lists submit as indexed GXM lines. GXM has no line-strip primitive
+(SDK context.h / SceGxmPrimitiveType), so expand each strip to adjacent U16
+pairs in the existing bounded geometry slot. Preserve the source index order,
+nonzero `first`, repeated vertices and degenerate segments; reserve and count
+the expanded traffic before submission. Use no per-draw heap allocation and
+retain the existing per-slot vertex-completion fence. RHI indices are U16;
+generated indices must still fit U16 exactly. Device checks must exercise both
+geometry pools, fixed/texture/full fragments, indexed/non-indexed offsets,
+raster state and a strip large enough to trigger mid-scene geometry flushing.
+Point admission stays closed until the owned CPU fallback preserves oPts,
+matching the native NV2A PSIZE output (SDK context.h requires PSIZE for points).
+
 ## Verification and exit
 
 - Synthetic CPU/GPU combiner scenes cover mappings, repeated destinations,

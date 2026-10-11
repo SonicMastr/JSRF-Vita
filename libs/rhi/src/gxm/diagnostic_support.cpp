@@ -2,6 +2,7 @@
 #include "raster_state.h"
 #include <rhi/vertex_payload.h>
 #include <cmath>
+#include <cstring>
 
 namespace rhi::gxm {
 namespace {
@@ -114,7 +115,7 @@ std::string diagnostic_error(const FrameList& frame) {
                 unsigned(sampler.mip) > unsigned(Filter::Linear) || !std::isfinite(sampler.lod_bias))
                 return "GXM invalid texture sampler";
         }
-        if (draw.prim != Prim::TriangleList && draw.prim != Prim::TriangleStrip)
+        if (draw.prim == Prim::PointList)
             return "GXM diagnostic primitive is not implemented";
         // GXM has only indexed draws. Generated U16 indices must be exact.
         if (!draw.indices.size && uint64_t(draw.first) + draw.count > 65536)
@@ -123,11 +124,41 @@ std::string diagnostic_error(const FrameList& frame) {
     return {};
 }
 
+uint64_t diagnostic_index_count(const DrawCall& draw) {
+    // SDK context.h lists LINES but no line strip. Adjacent source vertices
+    // become independent segments; degenerate segments retain their order.
+    return draw.prim == Prim::LineStrip ? (draw.count ? uint64_t(draw.count - 1) * 2 : 0) : draw.count;
+}
+
+void diagnostic_write_indices(const FrameList& frame, const DrawCall& draw, uint16_t* destination) {
+    const auto index = [&](uint32_t i) {
+        if (!draw.indices.size) return static_cast<uint16_t>(draw.first + i);
+        uint16_t value;
+        // Arena offsets need not be U16 aligned. Read the prevalidated range
+        // without an unaligned host dereference (Cortex-A9).
+        std::memcpy(&value, frame.arena().data() + draw.indices.offset + (size_t(draw.first) + i) * 2, 2);
+        return value;
+    };
+    if (draw.prim == Prim::LineStrip) {
+        auto previous = index(0);
+        for (uint32_t i = 1; i < draw.count; ++i) {
+            const auto current = index(i);
+            *destination++ = previous;
+            *destination++ = current;
+            previous = current;
+        }
+    } else if (draw.indices.size) {
+        std::memcpy(destination, frame.arena().data() + draw.indices.offset + size_t(draw.first) * 2, size_t(draw.count) * 2);
+    } else {
+        for (uint32_t i = 0; i < draw.count; ++i) destination[i] = index(i);
+    }
+}
+
 size_t diagnostic_draw_bytes(const DrawCall& draw) {
     // Typed GXM vertex fetch can overfetch (SDK graphics guide 4.2).
     // Retain a zeroed 32-byte guard after either admitted vertex layout.
     const uint64_t size = (uint64_t(draw.vertices.size) + 15) / 16 * 16 + 32 +
-        (uint64_t(draw.count) * 2 + 15) / 16 * 16;
+        (diagnostic_index_count(draw) * 2 + 15) / 16 * 16;
     return size > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(size);
 }
 
