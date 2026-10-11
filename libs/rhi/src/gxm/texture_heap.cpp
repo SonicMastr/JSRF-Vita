@@ -158,6 +158,11 @@ std::optional<TextureImage> TextureHeap::allocate(TextureId id, const TextureDes
     TextureImage image{id, desc, offset, row_bytes, static_cast<uint32_t>(bytes), 0, true};
     if (depth) image.stencil_offset = static_cast<uint32_t>(plane_bytes);
     images_.insert(position, image);
+    if (census_peaks_) {
+        peak_bytes_ = std::max(peak_bytes_, resident_bytes());
+        peak_extent_ = std::max(peak_extent_, offset + image.bytes);
+        peak_images_ = std::max(peak_images_, images_.size());
+    }
     return image;
 }
 void TextureHeap::retire(uint64_t completed) {

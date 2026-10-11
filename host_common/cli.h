@@ -40,6 +40,7 @@ struct Options {
     bool stack_scrub = false;             // --stack-scrub: zero the guest stack below every row's call (spec M11-D8)
     Renderer renderer = Renderer::SdlGpu; // --renderer <sdlgpu|gles2|null>
     bool gpu_vertices = false;           // --gpu-vertices: experimental GLES2 NV2A execution
+    std::filesystem::path rhi_census;     // --rhi-census <file>: separate null-renderer observer run
     std::string recompiled;               // --recompiled all|<f_XXXXXXXX>[,...]: run these translations (spec M13-D11)
     // The options given that only the hybrid host has, because they patch or run the original x86 code (spec M14-D9):
     // --check-layout, --ab, --ab-every, --stack-scrub and --recompiled, each once, in the order first given. Both

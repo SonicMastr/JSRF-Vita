@@ -62,12 +62,25 @@ void FrameQueue::keep(std::vector<uint64_t> frame_numbers) {
     xplat_mutex_unlock(lock_);
 }
 
+void FrameQueue::preserve_all() {
+    // Startup-only: no recording has escaped the queue yet. The bounded
+    // ownership budget includes one frame being recorded or executed.
+    if (!recycled_) recycled_ = xplat_cond_create();
+    if (!recycled_) {
+        std::fprintf(stderr, "rhi: cannot create census recycling condition variable\n");
+        std::abort();
+    }
+    preserve_all_ = true;
+    wait_for_recycled_ = true;
+    fresh_recordings_left_ = capacity_ + 1;
+}
+
 size_t FrameQueue::push(FrameList&& frame) {
     xplat_mutex_lock(lock_);
     size_t dropped_now = 0;
     // The oldest pending frame that keep() did not list, if the queue is full and there is one.
     auto victim = frames_.end();
-    if (frames_.size() >= capacity_) {
+    if (!preserve_all_ && frames_.size() >= capacity_) {
         victim = std::find_if(frames_.begin(), frames_.end(), [this](const FrameList& f) {
             return !std::binary_search(kept_.begin(), kept_.end(), f.frame_number());
         });

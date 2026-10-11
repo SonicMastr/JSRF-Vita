@@ -58,6 +58,25 @@ TEST_CASE("FrameQueue waits for completed storage after its recording warmup") {
     }
 }
 
+TEST_CASE("FrameQueue census preserves all frames with bounded recycled recordings") {
+    rhi::FrameQueue queue(1);
+    queue.preserve_all();
+    for (uint64_t number : {1u, 2u}) {
+        auto recording = queue.acquire_frame();
+        recording.begin_frame(number); recording.present();
+        CHECK(queue.push(std::move(recording)) == 0);
+    }
+    rhi::FrameList completed;
+    REQUIRE(queue.pop_wait(completed, 0));
+    CHECK(completed.frame_number() == 1);
+    auto recording = acquire_after_recycle(queue, std::move(completed));
+    recording.begin_frame(3); recording.present();
+    CHECK(queue.push(std::move(recording)) == 0);
+    REQUIRE(queue.pop_wait(completed, 0)); CHECK(completed.frame_number() == 2);
+    REQUIRE(queue.pop_wait(completed, 0)); CHECK(completed.frame_number() == 3);
+    CHECK(queue.dropped() == 0);
+}
+
 TEST_CASE("FrameQueue consumes completed readiness once without spending a fresh recording") {
     rhi::FrameQueue queue(2, 1);
     queue.recycle_frame(frame(1));

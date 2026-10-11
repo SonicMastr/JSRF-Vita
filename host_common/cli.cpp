@@ -71,6 +71,7 @@ const char* const kUsage =
     "            [--poke <addr>=<dword>@<frame> | *<pointer>+<offset>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
     "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
     "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2|null] [--gpu-vertices]\n"
+    "            [--rhi-census <private-report.json> (requires --renderer null)]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -215,6 +216,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         else if (a == "--hash-compare") target = &o.hash_compare;
         else if (a == "--dump-dir") target = &o.dump_dir;
         else if (a == "--audio-dump") target = &o.audio_dump;
+        else if (a == "--rhi-census") target = &o.rhi_census;
         else if (a == "--replacements") {
             if (i + 1 >= argc) {
                 err = "--replacements needs a value";
@@ -236,7 +238,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             err = "unknown argument " + std::string(a);
             return std::nullopt;
         }
-        if (i + 1 >= argc) {
+        if (i + 1 >= argc || (a == "--rhi-census" && std::string_view(argv[i + 1]).empty())) {
             err = std::string(a) + " needs a value";
             return std::nullopt;
         }
@@ -355,6 +357,27 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     if (o.gpu_vertices && o.renderer != Renderer::Gles2) {
         err = "--gpu-vertices currently requires --renderer gles2";
         return std::nullopt;
+    }
+    if (!o.rhi_census.empty()) {
+        if (o.renderer != Renderer::Null) {
+            err = "--rhi-census requires --renderer null";
+            return std::nullopt;
+        }
+        const auto folder = o.rhi_census.parent_path();
+        if (!folder.empty() && !std::filesystem::is_directory(folder, ec)) {
+            err = "--rhi-census: folder does not exist";
+            return std::nullopt;
+        }
+        // The report opens before the guest starts. Never truncate a known
+        // input or another output merely because their options share a path.
+        const auto report = platform::comparison_path(o.rhi_census);
+        const std::filesystem::path others[] = {o.xbe, o.input_script, o.record, o.hash_log, o.hash_compare,
+                                               o.log_file, o.audio_dump,
+                                               o.replacements == "none" ? "" : o.replacements};
+        for (const auto& other : others) if (!other.empty() && report == platform::comparison_path(other)) {
+            err = "--rhi-census must name a different file than all inputs and other outputs";
+            return std::nullopt;
+        }
     }
     return o;
 }

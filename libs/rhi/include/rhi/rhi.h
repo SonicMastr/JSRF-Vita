@@ -247,10 +247,11 @@ std::string format_probe_line(uint64_t frame, const ProbeResult& r, const float 
 void last_color_clear(const FrameList& frame, float rgba[4]);
 
 // A bounded hand-off from one producer (the game's D3D thread) to one consumer (the render thread). Pushing never
-// blocks the game: when the queue is full the oldest pending frame is dropped, because the newest frame is the one
+// blocks the game by default: when the queue is full the oldest pending frame is dropped, because the newest frame is the one
 // worth showing (spec M3a §4.3, Swap); the dropped frame's texture commands move into the frame after it (plan ruling
 // R4). Frames listed with keep() are never dropped (spec M5-D8): the oldest frame not listed goes instead, so the
-// queue may exceed its capacity by the number of listed frames pending. Thread-safe.
+// queue may exceed its capacity by the number of listed frames pending. The separate M16 census uses preserve_all()
+// and recycled-storage backpressure instead. Thread-safe after startup configuration.
 class FrameQueue {
 public:
     // A nonzero fresh_recordings budget waits for recycled storage after that
@@ -263,6 +264,9 @@ public:
 
     // The frame numbers never to drop: the probed frames (spec M5-D8). Set once, before the first push.
     void keep(std::vector<uint64_t> frame_numbers);
+    // M16-D1 census: call before the first acquisition. Keep every recording,
+    // warming at most capacity+1 owners, then waiting for recycled storage.
+    void preserve_all();
     // Returns how many frames were dropped to make room: 0, or 1 when the queue was full.
     size_t push(FrameList&& frame);
     // Takes the oldest frame, waiting up to timeout_ns for one (0 = do not wait). False on timeout.
@@ -279,6 +283,7 @@ private:
     size_t capacity_;
     size_t fresh_recordings_left_;
     bool wait_for_recycled_;
+    bool preserve_all_ = false;
     bool reusable_ready_ = false; // A clear-only frame is ready even with no vertex bytes.
     FrameList reusable_;
     std::vector<uint64_t> kept_;   // sorted

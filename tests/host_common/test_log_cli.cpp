@@ -13,6 +13,24 @@ TEST_CASE("log lines carry time, thread and level") {
     CHECK(host::log::format_line(0, 1, host::log::Level::Info, "hi") == "[0][1] INFO: hi");
 }
 
+TEST_CASE("parse_cli: RHI census is an explicit null-renderer observer") {
+    char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe", a3[] = "--rhi-census",
+         a4[] = "census.json", a5[] = "--renderer", a6[] = "null";
+    char* args[] = {a0,a1,a2,a3,a4,a5,a6};
+    std::string err;
+    auto options = host::parse_cli(7, args, ".", err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->rhi_census == "census.json");
+    CHECK_FALSE(options->gpu_vertices);
+    CHECK_FALSE(host::parse_cli(5, args, ".", err));
+    CHECK(err.find("requires --renderer null") != std::string::npos);
+    CHECK_FALSE(host::parse_cli(4, args, ".", err));
+    CHECK(err.find("needs a value") != std::string::npos);
+    args[4] = a2;
+    CHECK_FALSE(host::parse_cli(7, args, ".", err));
+    CHECK(err.find("different file") != std::string::npos);
+}
+
 TEST_CASE("parse_cli: --data defaults to the XBE's folder, which is the current folder for a bare filename") {
     const std::filesystem::path exe = "C:/jsrf/bin";
     std::string err;

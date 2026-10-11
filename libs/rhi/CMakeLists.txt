@@ -41,6 +41,7 @@ if(NOT CMAKE_CROSSCOMPILING)
 endif()
 
 add_library(rhi STATIC
+  src/frame_census.cpp
   src/frame_queue.cpp
   src/null_backend.cpp
   src/probe.cpp

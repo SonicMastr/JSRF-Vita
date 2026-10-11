@@ -130,6 +130,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.c
 target_sources(jsrf_tests PRIVATE rhi/test_draw_uniforms.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_stream_slots.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_diagnostic.cpp)
+target_sources(jsrf_tests PRIVATE rhi/test_frame_census.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_blend_keys.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_texture_heap.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_vertex_bank.cpp rhi/test_gxm_combiner_bank.cpp)

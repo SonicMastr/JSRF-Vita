@@ -71,6 +71,24 @@ separate observer run. The census is not a timing baseline. Hash/probe and
 TM screenshot windows are excluded from measured production FPS. Restore
 the original device memory mode and preserve the TMServer serving root.
 
+The shared `--renderer null --rhi-census <private-report.json>` observer requests
+owned raw NV2A recording without claiming GPU backend capability. Its queue
+preserves every recording with at most capacity+1 owners and waits for recycled
+storage. The report describes the executed prefix; deadline tail frames can
+remain pending. Report first/last frames, gaps and completeness explicitly.
+Keep the exact-word report outside the repository (AGENTS rule 3), retain no
+vertex/constant/image snapshots in census state, and suppress FPS lines.
+Bound structural sets to 4096 entries each, programs to 1024 words and texture
+identities to 65536; exhaustion must fail rather than silently truncate.
+Model GXM textures with three outstanding submissions in a virtual metadata
+heap (1 GiB/65536 images), including transient and COW peaks/allocator extent.
+This does not enlarge device pools. Unsupported/exhausted models stop peak
+accumulation and report incomplete. Apply the existing native numeric guard and
+measure expanded CPU fallback draw storage separately; neither preliminary
+admission nor a first-error-per-frame histogram proves whole-game GPU coverage.
+The [live census note](../notes/2026-10-11-m16-rhi-census.md) records the schema,
+measured requirements and remaining adoption gates.
+
 ### M16-D2: specialized GLES2 and offline GXM combiners
 
 Add a pure GLSL ES 1.00 emitter over the current draw's combiner configuration.

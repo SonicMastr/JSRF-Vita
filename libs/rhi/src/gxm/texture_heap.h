@@ -55,18 +55,27 @@ enum class TextureFailure { None, Invalid, BudgetExceeded };
 // commit the copy only after every resource/program admits the whole frame.
 class TextureHeap {
 public:
-    explicit TextureHeap(uint32_t bytes = kTexturePoolBytes, uint32_t images = kMaxTextureImages)
-        : capacity_(bytes), image_limit_(images) {}
+    explicit TextureHeap(uint32_t bytes = kTexturePoolBytes, uint32_t images = kMaxTextureImages,
+                         bool census_peaks = false)
+        : capacity_(bytes), image_limit_(images), census_peaks_(census_peaks) {}
     bool prepare(const FrameList& frame, uint64_t serial, uint64_t completed,
                  TexturePlan& out, std::string& err, TextureFailure* failure = nullptr);
     void retire(uint64_t completed);
     uint32_t resident_bytes() const;
     size_t resident_images() const { return images_.size(); }
     const std::vector<TextureImage>& image_records() const { return images_; }
+    // Observer-only high water, including creates destroyed within one frame.
+    // Disabled in the device path to avoid additional allocation-time walks.
+    uint32_t peak_bytes() const { return peak_bytes_; }
+    uint32_t peak_extent() const { return peak_extent_; }
+    size_t peak_images() const { return peak_images_; }
 private:
     std::optional<TextureImage> allocate(TextureId id, const TextureDesc& desc);
     TextureImage* find(uint32_t offset);
     uint32_t capacity_, image_limit_;
+    bool census_peaks_;
+    uint32_t peak_bytes_ = 0, peak_extent_ = 0;
+    size_t peak_images_ = 0;
     uint64_t serial_ = 0, completed_ = 0;
     detail::TextureTable table_;
     std::unordered_map<TextureId, uint32_t> current_;

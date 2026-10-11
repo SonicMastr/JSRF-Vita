@@ -9,6 +9,7 @@
 #include <kernel_imports.h>
 #include <overrides.h>
 #include <rhi/rhi.h>
+#include <rhi/frame_census.h>
 #include <xapi/input.h>
 #include <xapi/time.h>
 #include <xapi/xpp.h>
@@ -476,6 +477,7 @@ int boot(const Options& o) {
     static rhi::FrameQueue frames(2);
 #endif
     frames.keep(o.probe_frames);
+    if (!o.rhi_census.empty()) frames.preserve_all();
     xd3d8::set_services(xd3d8::Services{&frames, xmem::host<uint8_t>(xd3d8::kD3DGlobalsBase),
                                         xmem::host<const uint8_t>(xd3d8::kD3DTablesBase),
                                         g_frame_lockstep ? &on_frame_presented : nullptr});
@@ -537,7 +539,8 @@ int boot(const Options& o) {
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
     if (null_renderer) {
-        backend = rhi::create_null_backend();
+        backend = o.rhi_census.empty() ? std::unique_ptr<rhi::Backend>(rhi::create_null_backend())
+                                       : rhi::create_census_backend(o.rhi_census, err);
     } else if (gles2) {
         backend = rhi::create_gles2_backend(window, gpu_options, err);
     } else {
@@ -548,7 +551,9 @@ int boot(const Options& o) {
 #endif
     }
     if (!backend) return fail("rhi: " + err);
-    xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices());
+    xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices() || !o.rhi_census.empty());
+    if (!o.rhi_census.empty()) log::write(log::Level::Info,
+        "RHI census: raw snapshots, all frames retained; observer run excluded from performance baselines");
     if (o.gpu_vertices)
         log::write(log::Level::Info,"NV2A GPU vertices: experimental driver/domain qualification run");
     log::write(log::Level::Info, "rhi: %s renderer", backend->name());
@@ -574,13 +579,15 @@ int boot(const Options& o) {
     hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };
     hooks.poll_exit = [] { return kernel.wait_for_exit_for(0); };
     hooks.now_ns = [] { return xplat_monotonic_ns(); };
-    hooks.frame_presented = [window, &stats](uint64_t frames_presented, uint64_t now_ns) {
+    hooks.frame_presented = [window, &stats, &o](uint64_t frames_presented, uint64_t now_ns) {
         if (window && frames_presented % 60 == 0) {
             const std::string title = "JSRF - frame " + std::to_string(frames_presented);
             xplat_window_set_title(window, title.c_str());
         }
-        if (const std::optional<std::string> line = stats.on_frame(frames_presented, now_ns))
-            log::write(log::Level::Info, "%s", line->c_str());
+        if (o.rhi_census.empty()) {
+            if (const std::optional<std::string> line = stats.on_frame(frames_presented, now_ns))
+                log::write(log::Level::Info, "%s", line->c_str());
+        }
     };
     hooks.warn = [](const std::string& line) { log::write(log::Level::Warn, "%s", line.c_str()); };
     if (o.deterministic) hooks.deadline_now_ns = [] { return kernel.virtual_time_ns().value_or(0); };
