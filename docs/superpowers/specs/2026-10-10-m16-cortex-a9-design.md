@@ -147,6 +147,13 @@ fallback. Other-level pressure remains untested.
 
 ### M16-D3: GPU NV2A vertices
 
+Owned NV2A programs supply their own vertex outputs. Inherited fixed-function
+lighting, texgen and texture-matrix state must not reject their pixel program
+or alter GPU/CPU fallback coordinates. Normalize only the local pixel-admission
+comparison; retain the draw and all numeric, pipeline and fragment validation.
+PreTransformed coordinate selectors remain meaningful and require their own
+mapping. See the post-census admission evidence in the live census note.
+
 Add a pure vertex emitter consuming decoded `xshader::Program` instructions.
 GLSL ES and native offline Cg share instruction/source/destination emission
 and arithmetic helpers. Native Cg receives used inputs as explicit function

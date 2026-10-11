@@ -127,6 +127,22 @@ TEST_CASE("backend native vertex fallback renders exclusively from owned snapsho
     REQUIRE(rhi::validate(source).empty());
     constants[59][0] = 99; program.code.clear(); shader.reset(); data.reset();
     const auto source_bytes = source.arena();
+    SUBCASE("inherited fixed-function state leaves every programmable output unchanged") {
+        rhi::NativeVertexFallback baseline, altered;
+        REQUIRE(rhi::lower_native_vertex_draw(source, source.draws()[0], baseline, reason));
+        auto draw = source.draws()[0];
+        draw.program.lighting = true;
+        draw.program.tex_source[0] = rhi::TexSource::CameraSpaceNormal;
+        draw.program.tex_source[1] = rhi::TexSource::UV1;
+        draw.program.tex_matrix[0] = draw.program.tex_matrix[1] = true;
+        // These uniforms belong only to fixed-function execution. An NV2A
+        // snapshot must not read them or apply another coordinate transform.
+        std::memset(&draw.vertex_uniforms, 0xFF, sizeof draw.vertex_uniforms);
+        REQUIRE(rhi::lower_native_vertex_draw(source, draw, altered, reason));
+        CHECK(altered.storage.arena() == baseline.storage.arena());
+        CHECK(altered.draw.program == baseline.draw.program);
+        CHECK(source.arena() == source_bytes);
+    }
     rhi::NativeVertexFallback fallback;
     REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(source, source.draws()[0], fallback, reason), reason);
     CHECK(source.arena() == source_bytes);

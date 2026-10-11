@@ -165,8 +165,28 @@ TEST_CASE("GXM vertex bank diagnostic admits owned compact NV2A draws while reta
         const auto error = rhi::gxm::diagnostic_error(frame);
         CHECK_MESSAGE(error.empty(),error);
     }
+    SUBCASE("live inherited UV1 source does not select a pixel program") {
+        draw.program.tex_source[1] = rhi::TexSource::UV1;
+        frame.draw(draw); frame.end_pass(); frame.present();
+        CHECK_MESSAGE(rhi::gxm::diagnostic_error(frame).empty(), rhi::gxm::diagnostic_error(frame));
+    }
+    SUBCASE("fixed lighting texgen and matrices do not modify programmable outputs") {
+        draw.program.lighting = true;
+        draw.program.tex_source[0] = rhi::TexSource::CameraSpaceNormal;
+        draw.program.tex_source[1] = rhi::TexSource::UV1;
+        draw.program.tex_matrix[0] = draw.program.tex_matrix[1] = true;
+        frame.draw(draw); frame.end_pass(); frame.present();
+        CHECK_MESSAGE(rhi::gxm::diagnostic_error(frame).empty(), rhi::gxm::diagnostic_error(frame));
+    }
     SUBCASE("unsupported pipeline remains rejected") {
-        draw.program.lighting = true; frame.draw(draw); frame.end_pass(); frame.present();
+        draw.pipeline.depth_func = rhi::CompareFunc(255);
+        frame.draw(draw); frame.end_pass(); frame.present();
+        CHECK_FALSE(rhi::gxm::diagnostic_error(frame).empty());
+    }
+    SUBCASE("unsupported pixel stage remains rejected") {
+        draw.program.tex_source[1] = rhi::TexSource::UV1;
+        draw.program.stages[0].color_op = rhi::StageOp(255);
+        frame.draw(draw); frame.end_pass(); frame.present();
         CHECK_FALSE(rhi::gxm::diagnostic_error(frame).empty());
     }
 }

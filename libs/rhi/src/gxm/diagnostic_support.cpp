@@ -119,11 +119,15 @@ std::string diagnostic_error(const FrameList& frame) {
             if (!fixed_vertex_binding_plan(draw.layout,bindings,reason)) return reason;
             for (auto source : draw.program.tex_source)
                 if (unsigned(source)>unsigned(TexSource::CameraSpaceNormal)) return "GXM invalid fixed texgen source";
+        }
+        if (fixed || native) {
+            // M16-D3: programmable outputs come from the owned NV2A program,
+            // as lower_native_vertex_draw and VertexPrograms::uniforms do.
+            // Inherited fixed lighting/texgen/matrix state is not a pixel key.
             base_program.vertex=VertexMode::PreTransformed; base_program.lighting=false;
             base_program.tex_source[0]=base_program.tex_source[1]=TexSource::UV0;
             base_program.tex_matrix[0]=base_program.tex_matrix[1]=false;
         }
-        if (native) base_program.vertex = VertexMode::PreTransformed;
         base_program.stages[0] = {}; base_program.stages[1] = {};
         base_program.combiners = false; base_program.combiner_textures = 0; base_program.alpha_test = CompareFunc::Always;
         if (!(base_program == ProgramKey{}) || unsigned(draw.program.alpha_test)>unsigned(CompareFunc::Always) ||
