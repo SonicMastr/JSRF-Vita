@@ -9,6 +9,7 @@
 #include "vertex_fallback.h"
 #include "texture_memory_vita.h"
 #include "gxm_diagnostic_shaders.h"
+#include "raster_vita.h"
 
 #include <array>
 #include <cstdlib>
@@ -48,6 +49,7 @@ private:
     bool acquire(gxm::StreamLease& lease, std::string& err);
     bool end_scene(const gxm::StreamLease& lease, std::string& err);
     bool flush_geometry(gxm::StreamLease& lease, std::string& err);
+    bool clear(const ClearOp&, gxm::StreamLease&, std::string&);
     void poll();
     GpuOptions options_;
     GxmVertexBank vertex_bank_;
@@ -58,7 +60,7 @@ private:
     gxm::StreamSlots slots_{kSlotCount, kSlotBytes, gxm::CompletionStage::Vertex};
     std::array<gxm::MappedMemory, 4> rings_;
     std::array<gxm::MappedMemory, 3> patch_memory_;
-    gxm::MappedMemory geometry_, color_;
+    gxm::MappedMemory geometry_, color_, depth_memory_;
     gxm::Display display_;
     void* host_memory_ = nullptr;
     SceGxmContext* context_ = nullptr;
@@ -79,9 +81,12 @@ private:
     SceGxmRenderTarget* target_ = nullptr;
     SceGxmColorSurface surface_{};
     SceGxmDepthStencilSurface depth_{};
+    SceGxmDepthStencilSurface unused_depth_{};
+    bool depth_history_ = false;
     volatile unsigned* notifications_ = nullptr;
     uint32_t fragment_serial_ = 0;
     uint64_t frames_ = 0, bytes_ = 0, waits_ = 0, flushes_ = 0;
+    uint64_t depth_scenes_ = 0, depth_loads_ = 0;
     bool initialized_ = false, scene_open_ = false, failed_ = false, reported_ = false;
 };
 
@@ -218,7 +223,16 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
         !check(sceGxmColorSurfaceInit(&surface_, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
             SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, 640, 480, 640, color_.data()),
             "create surface", err) ||
-        !check(sceGxmDepthStencilSurfaceInitDisabled(&depth_), "disable depth surface", err)) return false;
+        !depth_memory_.allocate(640 * 480 * 5, false, Mapping::Data, err) ||
+        !check(sceGxmDepthStencilSurfaceInit(&depth_, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32_S8,
+            SCE_GXM_DEPTH_STENCIL_SURFACE_LINEAR, 640, depth_memory_.data(),
+            static_cast<uint8_t*>(depth_memory_.data()) + 640 * 480 * 4), "create depth/stencil surface", err) ||
+        !check(sceGxmDepthStencilSurfaceInitDisabled(&unused_depth_), "disable unused depth surface", err)) return false;
+    // SDK surface.h: background seeds initial tile values, force store/load
+    // preserve later history; DF32/S8 avoids a quantization on scene reload.
+    sceGxmDepthStencilSurfaceSetBackgroundDepth(&depth_, 1);
+    sceGxmDepthStencilSurfaceSetBackgroundStencil(&depth_, 0);
+    sceGxmDepthStencilSurfaceSetForceStoreMode(&depth_, SCE_GXM_DEPTH_STENCIL_FORCE_STORE_ENABLED);
     return display_.initialize(patcher_, color_.data(), err);
 }
 
@@ -268,6 +282,33 @@ bool Diagnostic::flush_geometry(gxm::StreamLease& lease, std::string& err) {
     if (!slots_.submit(lease) || !gxm::check(status, "flush geometry", err)) { failed_ = true; return false; }
     ++flushes_;
     return acquire(lease, err);
+}
+
+bool Diagnostic::clear(const ClearOp& op, gxm::StreamLease& lease, std::string& err) {
+    if (!op.color && !op.depth && !op.stencil) return true;
+    constexpr uint32_t vertex_bytes = 3 * 32 + 32, index_bytes = 16;
+    const auto remaining = slots_.remaining(lease);
+    if (!remaining) { err = "GXM clear has no recording lease"; return false; }
+    if (*remaining < vertex_bytes + index_bytes && !flush_geometry(lease, err)) return false;
+    const auto vertices = slots_.allocate(lease, vertex_bytes, 16);
+    const auto indices = slots_.allocate(lease, index_bytes, 16);
+    if (!vertices || !indices) { err = "GXM clear geometry reservation differs"; return false; }
+    auto* base = static_cast<uint8_t*>(geometry_.data());
+    float values[3][8]{};
+    gxm::clear_vertices(op, values);
+    std::memcpy(base + vertices->offset, values, sizeof values);
+    std::memset(base + vertices->offset + sizeof values, 0, vertex_bytes - sizeof values);
+    auto* order = reinterpret_cast<uint16_t*>(base + indices->offset);
+    order[0] = 0; order[1] = 1; order[2] = 2;
+    sceGxmSetVertexProgram(context_, vertex_);
+    sceGxmSetFragmentProgram(context_, fragments_.get({}));
+    gxm::set_raster(context_, gxm::clear_state(op));
+    gxm::set_viewport(context_, {});
+    // SDK graphics 2/11: clears are geometry inside the current scene. HSR
+    // can eliminate covered clear fragments without a surface round trip.
+    bytes_ += sizeof values + 6;
+    return gxm::check(sceGxmSetVertexStream(context_, 0, base + vertices->offset), "clear stream", err) &&
+        gxm::check(sceGxmDraw(context_, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, order, 3), "ordered clear", err);
 }
 
 bool Diagnostic::execute(const FrameList& frame, std::string& err) {
@@ -336,20 +377,30 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
     textures_ = std::move(proposed_textures);
     gxm::StreamLease lease{};
     if (!acquire(lease, err)) { failed_ = true; return false; }
-    if (!gxm::check(sceGxmBeginScene(context_, 0, target_, nullptr, nullptr, nullptr, &surface_, &depth_),
+    const bool uses_depth = gxm::depth_stencil_work(frame);
+    const bool loads_depth = gxm::needs_depth_history(frame, depth_history_);
+    sceGxmDepthStencilSurfaceSetForceLoadMode(&depth_, loads_depth ? SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_ENABLED : SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_DISABLED);
+    if (!gxm::check(sceGxmBeginScene(context_, 0, target_, nullptr, nullptr, nullptr, &surface_, uses_depth ? &depth_ : &unused_depth_),
         "begin scene", err)) { slots_.abort(lease); failed_ = true; return false; }
     scene_open_ = true;
     sceGxmSetViewport(context_, 320, 320, 240, -240, 0.5f, 0.5f);
-    sceGxmSetCullMode(context_, SCE_GXM_CULL_NONE);
-    sceGxmSetFrontDepthFunc(context_, SCE_GXM_DEPTH_FUNC_ALWAYS);
-    sceGxmSetFrontDepthWriteEnable(context_, SCE_GXM_DEPTH_WRITE_DISABLED);
     // SDK context.h: the default W clamp is enabled at 1e-5. NV2A's
     // signed 2^-64 clamp already belongs to our vertex tail; apply it once.
     sceGxmSetWClampEnable(context_, SCE_GXM_WCLAMP_MODE_DISABLED);
     auto* base = static_cast<uint8_t*>(geometry_.data());
     size_t draw_index = 0;
+    size_t clear_index = 0;
     SceGxmVertexProgram* last_vertex = nullptr;
-    for (size_t i=0;i<frame.draws().size();++i) {
+    std::optional<gxm::RasterState> last_raster;
+    for (const auto command : frame.commands()) {
+        if (command == Command::BeginPass || command == Command::Clear) {
+            const auto& op = command == Command::BeginPass ? frame.pass_clear(0) : frame.clears()[clear_index++];
+            if (!clear(op, lease, err)) { failed_ = true; break; }
+            if (op.color || op.depth || op.stencil) { last_vertex = nullptr; last_raster.reset(); }
+            continue;
+        }
+        if (command != Command::Draw) continue;
+        const size_t i = draw_index;
         const auto& draw = fallbacks[i] ? fallbacks[i]->draw : frame.draws()[i];
         const auto native_index = native_draws[draw_index];
         const auto& source = fallbacks[i] ? fallbacks[i]->storage : frame;
@@ -364,6 +415,10 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
             (texture ? (linear ? linear_fragments_ : texture_fragments_) : fragments_).get(draw.pipeline);
         if (!fragment) { err = "GXM missing prepared fragment program"; failed_ = true; break; }
         sceGxmSetFragmentProgram(context_, fragment);
+        const auto raster = gxm::raster_state(draw.pipeline);
+        if (!last_raster || !(*last_raster == raster)) { gxm::set_raster(context_, raster); last_raster = raster; }
+        // Native tails already apply Xbox window-space/depth transforms.
+        gxm::set_viewport(context_, frame.draws()[i].program.vertex == VertexMode::Nv2a ? Viewport{} : draw.viewport);
         const auto remaining = slots_.remaining(lease);
         if (!remaining) { err = "GXM invalid recording lease"; failed_ = true; break; }
         if (*remaining < gxm::diagnostic_draw_bytes(draw) && !flush_geometry(lease, err)) {
@@ -422,6 +477,8 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
     } else ended = end_scene(lease, err);
     if (failed_ && !draw_error.empty()) err = draw_error;
     if (!ended || failed_) return false;
+    if (uses_depth) { depth_history_ = true; ++depth_scenes_; }
+    if (loads_depth) ++depth_loads_;
     if (!display_.present(context_, err)) { failed_ = true; return false; }
     ++frames_;
     return true;
@@ -463,6 +520,9 @@ void Diagnostic::report_statistics() {
         static_cast<unsigned long long>(frames_), static_cast<unsigned long long>(bytes_),
         static_cast<unsigned long long>(waits_), static_cast<unsigned long long>(flushes_), geometry_.size(),
         fragments_.size() + texture_fragments_.size() + linear_fragments_.size() + combiners_.size());
+    options_.log(line);
+    std::snprintf(line, sizeof line, "GXM depth history: %llu scenes, %llu forced loads; %u-byte uncached-main backing",
+        static_cast<unsigned long long>(depth_scenes_), static_cast<unsigned long long>(depth_loads_), depth_memory_.size());
     options_.log(line);
     // SDK shader_patcher.h: report actual allocations, independently of the
     // reserved mapped pools and geometry/texture traffic.
@@ -531,7 +591,7 @@ Diagnostic::~Diagnostic() {
         (void)sceGxmShaderPatcherDestroy(patcher_);
     }
     if (target_) (void)sceGxmDestroyRenderTarget(target_);
-    geometry_.reset(); color_.reset(); texture_memory_.reset();
+    geometry_.reset(); color_.reset(); depth_memory_.reset(); texture_memory_.reset();
     for (auto& memory : patch_memory_) memory.reset();
     for (auto& memory : rings_) memory.reset();
     if (initialized_) (void)sceGxmTerminate();

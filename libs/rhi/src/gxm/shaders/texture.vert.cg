@@ -2,6 +2,7 @@
 void main(float4 position : ATTR0, float4 color : ATTR1, float4 uv : ATTR2,
           out float4 clip : POSITION, out float4 shade : COLOR0, out float2 coordinates : TEXCOORD0) {
     clip = position;
+    clip.z = 2.0 * position.z - position.w; // M16-D8: convert RHI depth once.
     shade = color;
     coordinates = uv.xy;
 }

@@ -1,4 +1,5 @@
 #include "diagnostic_support.h"
+#include "raster_state.h"
 #include <rhi/vertex_payload.h>
 
 namespace rhi::gxm {
@@ -55,8 +56,8 @@ std::string diagnostic_error(const FrameList& frame) {
     if (frame.pass_count() != 1 || frame.pass_target(0) != Target::Backbuffer)
         return "GXM diagnostic requires one back-buffer pass";
     const auto& clear = frame.pass_clear(0);
-    if (clear.color || clear.depth || clear.stencil || !frame.clears().empty())
-        return "GXM diagnostic clears are not implemented";
+    if (!valid_clear(clear)) return "GXM invalid pass clear";
+    for (const auto& op : frame.clears()) if (!valid_clear(op)) return "GXM invalid ordered clear";
     for (const auto& create : frame.texture_creates()) {
         const auto& d = create.desc;
         if (d.usage != TextureUsage::Sampled || d.format != TextureFormat::RGBA8 || d.mip_levels != 1 ||
@@ -91,16 +92,21 @@ std::string diagnostic_error(const FrameList& frame) {
                     return "GXM unsupported combiner texture mode";
         }
         const auto& pipeline = draw.pipeline;
-        if (pipeline.depth_enable || pipeline.stencil.enable || pipeline.cull != CullMode::None)
-            return "GXM diagnostic depth, stencil and culling are not implemented";
+        if (unsigned(pipeline.depth_func) > unsigned(CompareFunc::Always) ||
+            unsigned(pipeline.stencil.func) > unsigned(CompareFunc::Always) ||
+            unsigned(pipeline.stencil.fail) > unsigned(StencilOp::DecrementWrap) ||
+            unsigned(pipeline.stencil.depth_fail) > unsigned(StencilOp::DecrementWrap) ||
+            unsigned(pipeline.stencil.pass) > unsigned(StencilOp::DecrementWrap) ||
+            unsigned(pipeline.cull) > unsigned(CullMode::Back) ||
+            unsigned(pipeline.front_face) > unsigned(FrontFace::Clockwise))
+            return "GXM invalid depth/stencil/cull state";
         if (pipeline.color_write_mask > 15 || (pipeline.blend_enable &&
             (unsigned(pipeline.src) > unsigned(BlendFactor::SrcAlphaSaturate) ||
              unsigned(pipeline.dst) > unsigned(BlendFactor::SrcAlphaSaturate) ||
              unsigned(pipeline.blend_op) > unsigned(BlendOp::Max))))
             return "GXM diagnostic invalid blend state";
         const auto& v = draw.viewport;
-        if (v.x != 0 || v.y != 0 || v.width != 640 || v.height != 480 || v.min_z != 0 || v.max_z != 1)
-            return "GXM diagnostic requires the 640x480 viewport";
+        if (!valid_viewport(v)) return "GXM invalid back-buffer viewport";
         for (unsigned slot = 0; slot < 4; ++slot) {
             const auto& texture = draw.textures[slot];
             if (slot && texture.texture && !full) return "GXM diagnostic supports stage zero texture bindings only";

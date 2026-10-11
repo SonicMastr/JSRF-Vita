@@ -17,8 +17,7 @@ bool vertex_fallback(const FrameList& frame, const DrawCall& source, NativeVerte
     for (size_t i=0;i<count;++i) {
         xshader::VertexOut vertex;
         std::memcpy(&vertex,scratch.storage.arena().data()+scratch.draw.vertices.offset+i*sizeof vertex,sizeof vertex);
-        // Match native entry z and the diagnostic viewport's 0.5/0.5 depth.
-        vertex.pos[2] = 2.0f*vertex.pos[2]-vertex.pos[3];
+        // Ordinary RHI depth: the fixed GXM entry performs 2*z-w once.
         auto* to = storage.arena_bytes(output.vertices)+i*output.layout.stride;
         std::memcpy(to,vertex.pos,16); std::memcpy(to+16,vertex.d0,16);
         if (full) {

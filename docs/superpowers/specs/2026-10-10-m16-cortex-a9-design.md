@@ -373,8 +373,9 @@ after any mid-scene flush, and release after context draining/unbinding.
 Missing entries, numeric rejections and exhausted keys use counted bounded
 CPU fallback; driver failures drain instead of retrying partial handles.
 The SDK's default 1e-5 W clamp must be disabled when the NV2A tail clamps W.
-Native Cg conversion and CPU fallback both use clip Z `2*depth-W` for the
-diagnostic GXM viewport's 0.5/0.5 depth transform. SDK program size excludes
+Native Cg conversion uses clip Z `2*depth-W` for the diagnostic GXM viewport's
+0.5/0.5 depth transform. CPU fallback retains ordinary RHI clip depth; its
+fixed GXM vertex entry applies that conversion once. SDK program size excludes
 four-byte file padding; validate the reflected size rounded to four bytes.
 See [actual native RHI submission qualification](../notes/2026-10-10-m16-gxm-vertices.md).
 
@@ -410,6 +411,27 @@ and uniform/state work where equivalence is proved; never reorder transparent
 or guest-visible draws merely to reduce hardware flushes. Measure parameter
 buffer and ring pressure with Razor rather than guessing pool sizes. The
 hardware investigation is recorded in the M16 GXM note.
+
+Back-buffer depth/stencil and clear bring-up uses a persistent mapped DF32/S8
+surface (the backend's D24S8 representation). Preserve its history across
+scenes by forced load/store only when depth/stencil commands use it. Skip a
+history load when the pass begins by clearing both planes before any draw;
+an ordered later clear cannot justify discarding earlier history. A frame
+without such work must leave stored history unchanged. Initial background is
+depth one/stencil zero. Clear geometry belongs in the same scene, in exact RHI
+command order, and independently writes color/depth/stencil without inheriting
+prior draw masks, culling, tests or viewport. Store/load backing must also keep
+partial renders correct. Fixed GXM entries convert RHI clip depth with
+`2*z-w`; native NV2A entries already perform that conversion, while owned CPU
+fallback supplies ordinary RHI depth to the fixed entry. Map all RHI depth and
+stencil comparisons/operations, masks/reference and winding/culling. Native
+window-space tails use the full target viewport; fixed entries use the draw
+viewport and depth range. Reset front stencil/fragment enable and two-sided
+state before the presentation pass because GXM state survives scene boundaries.
+Device reference checks must prove clear order, masked stencil operations,
+depth write disabling, winding, viewport and history across frames, together
+with native/CPU vertex parity. This bring-up does not admit production targets
+or establish the game-host memory budget.
 
 Native sampled textures use bounded persistent mapped storage, rather than a
 kernel block or upload for each draw. CPU uploads copy directly into the GPU

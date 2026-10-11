@@ -10,6 +10,7 @@
 #include "blend_checks.h"
 #include "texture_checks.h"
 #include "combiner_checks.h"
+#include "state_checks.h"
 
 unsigned int _newlib_heap_size_user = 8u << 20;
 // VitaSDK's main-thread startup override, as used by host_native/vita/budget.cpp.
@@ -172,6 +173,8 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
     if (!check_textures(*backend, texture_frames, err)) return false;
     unsigned combiner_frames = 0;
     if (!combiner_checks(*backend, combiner_frames, err)) return false;
+    unsigned state_frames = 0;
+    if (!state_checks(*backend, state_frames, err)) return false;
     if (!memory("after textures", err)) return false;
     backend->report_statistics();
     backend.reset(); // Exercises context/program/memory/driver teardown twice.

@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 #include "gxm/diagnostic_support.h"
+#include "gxm/raster_state.h"
+#include <limits>
 
 namespace {
 rhi::FrameList diagnostic_frame() {
@@ -58,13 +60,12 @@ TEST_CASE("GXM diagnostic admission rejects unsupported frames before submission
     frame.reset();
     frame.begin_frame(2);
     SUBCASE("target textures") { frame.begin_pass({1,2}, {}); }
-    SUBCASE("clear") { rhi::ClearOp clear; clear.color = true; frame.begin_pass({}, clear); }
-    SUBCASE("cull") { draw.pipeline.cull = rhi::CullMode::Back; frame.begin_pass({}, {}); }
-    SUBCASE("depth") { draw.pipeline.depth_enable = true; frame.begin_pass({}, {}); }
-    SUBCASE("stencil") { draw.pipeline.stencil.enable = true; frame.begin_pass({}, {}); }
+    SUBCASE("cull") { draw.pipeline.cull = rhi::CullMode(255); frame.begin_pass({}, {}); }
+    SUBCASE("depth") { draw.pipeline.depth_func = rhi::CompareFunc(255); frame.begin_pass({}, {}); }
+    SUBCASE("stencil") { draw.pipeline.stencil.pass = rhi::StencilOp(255); frame.begin_pass({}, {}); }
     SUBCASE("combiners") { draw.program.combiners = true; frame.begin_pass({}, {}); }
     SUBCASE("NV2A") { draw.program.vertex = rhi::VertexMode::Nv2a; frame.begin_pass({}, {}); }
-    SUBCASE("viewport") { draw.viewport.width = 64; frame.begin_pass({}, {}); }
+    SUBCASE("viewport") { draw.viewport.width = -64; frame.begin_pass({}, {}); }
     SUBCASE("layout") { draw.layout.attributes[1].offset = 12; frame.begin_pass({}, {}); }
     SUBCASE("texture commands") {
         frame.create_texture(1, {rhi::TextureFormat::RGBA8, 2, 2, 1, rhi::TextureUsage::ColorTarget});
@@ -76,6 +77,40 @@ TEST_CASE("GXM diagnostic admission rejects unsupported frames before submission
     frame.end_pass();
     frame.present();
     CHECK_FALSE(rhi::gxm::diagnostic_error(frame).empty());
+}
+TEST_CASE("GXM admits ordered clears and complete back-buffer raster state") {
+    auto frame = diagnostic_frame();
+    const auto recorded = frame.draws()[0];
+    frame.reset(); frame.begin_frame(2);
+    rhi::ClearOp clear; clear.color = clear.depth = clear.stencil = true;
+    frame.begin_pass({}, clear);
+    auto draw = recorded;
+    draw.vertices = frame.allocate(3 * 32);
+    draw.pipeline.depth_enable = draw.pipeline.stencil.enable = true;
+    draw.pipeline.stencil.pass = rhi::StencilOp::IncrementWrap;
+    draw.pipeline.cull = rhi::CullMode::Back;
+    draw.viewport = {32, 24, 320, 240, .2f, .8f};
+    frame.draw(draw); frame.clear(clear); frame.draw(draw);
+    frame.end_pass(); frame.present();
+    CHECK_MESSAGE(rhi::gxm::diagnostic_error(frame).empty(), rhi::gxm::diagnostic_error(frame));
+}
+TEST_CASE("GXM clear and viewport admission rejects nonfinite values before submission") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    rhi::ClearOp clear; clear.z = nan; clear.rgba[0] = nan;
+    CHECK(rhi::gxm::valid_clear(clear)); // Unused fields do not create commands.
+    clear.depth = true; CHECK_FALSE(rhi::gxm::valid_clear(clear));
+    clear.z = .5f; CHECK(rhi::gxm::valid_clear(clear));
+    clear.color = true; CHECK_FALSE(rhi::gxm::valid_clear(clear));
+    rhi::Viewport viewport;
+    CHECK(rhi::gxm::valid_viewport(viewport));
+    viewport.max_z = nan; CHECK_FALSE(rhi::gxm::valid_viewport(viewport));
+    viewport.max_z = .5f; viewport.min_z = .75f;
+    CHECK_FALSE(rhi::gxm::valid_viewport(viewport));
+    rhi::PipelineState pipeline;
+    pipeline.depth_write = true; pipeline.depth_func = rhi::CompareFunc::Never;
+    const auto disabled = rhi::gxm::raster_state(pipeline);
+    CHECK_FALSE(disabled.depth_write);
+    CHECK(disabled.depth == rhi::CompareFunc::Always);
 }
 
 TEST_CASE("GXM diagnostic admits native stage zero texture programs with explicit unsupported sampler rejection") {
@@ -109,6 +144,25 @@ TEST_CASE("GXM diagnostic admits native stage zero texture programs with explici
         rejected.draw(draw); rejected.end_pass(); rejected.present();
         CHECK_FALSE(gxm::diagnostic_error(rejected).empty());
     }
+}
+
+TEST_CASE("GXM discards depth history only when both planes clear before any draw") {
+    for (unsigned planes = 0; planes < 4; ++planes) {
+        rhi::FrameList frame; frame.begin_frame(1);
+        rhi::ClearOp clear; clear.depth = (planes & 1) != 0; clear.stencil = (planes & 2) != 0;
+        frame.begin_pass({}, clear);
+        auto draw = diagnostic_frame().draws()[0];
+        draw.vertices = frame.allocate(3 * 32);
+        draw.pipeline.depth_enable = draw.pipeline.stencil.enable = true;
+        frame.draw(draw);
+        // A later full clear cannot discard history observed by this draw.
+        clear.depth = clear.stencil = true; frame.clear(clear);
+        frame.end_pass(); frame.present();
+        CHECK_FALSE(rhi::gxm::needs_depth_history(frame, false));
+        CHECK(rhi::gxm::needs_depth_history(frame, true) == (planes != 3));
+    }
+    auto color_only = diagnostic_frame();
+    CHECK_FALSE(rhi::gxm::needs_depth_history(color_only, true));
 }
 
 TEST_CASE("GXM diagnostic admits complete blend and mask states") {

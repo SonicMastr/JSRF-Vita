@@ -35,6 +35,16 @@ SceGxmBlendFunc operation(const BlendKey& key) {
 
 SceGxmBlendInfo blend_info(const BlendKey& key) {
     SceGxmBlendInfo info{};
+    if (!key.mask) {
+        // SDK graphics 4.6: NONE disables fragment processing, losing discard
+        // and its depth/stencil effects. Preserve destination through blending
+        // while still executing the shader (M16-D8 zero-mask contract).
+        info.colorMask = SCE_GXM_COLOR_MASK_ALL;
+        info.colorFunc = info.alphaFunc = SCE_GXM_BLEND_FUNC_ADD;
+        info.colorSrc = info.alphaSrc = SCE_GXM_BLEND_FACTOR_ZERO;
+        info.colorDst = info.alphaDst = SCE_GXM_BLEND_FACTOR_ONE;
+        return info;
+    }
     // VitaSDK SceGxmColorMask orders A,R,G,B; RHI orders R,G,B,A.
     info.colorMask = static_cast<uint8_t>(((key.mask & 7) << 1) | ((key.mask >> 3) & 1));
     info.colorFunc = info.alphaFunc = operation(key);

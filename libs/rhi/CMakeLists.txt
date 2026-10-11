@@ -17,7 +17,7 @@ target_link_libraries(rhi_commands PUBLIC xshader)
 # Native GXM shares the real frame/validation code without pulling vitaGL's
 # archive compatibility wrappers or runtime compiler into the geometry app.
 add_library(rhi_gxm STATIC src/gxm/stream_slots.cpp src/gxm/diagnostic_support.cpp src/gxm/blend_keys.cpp
-  src/gxm/texture_heap.cpp src/gxm/combiner_bank.cpp src/gxm/combiner_keys.cpp src/gxm/vertex_bank.cpp src/gxm/vertex_keys.cpp src/gxm/vertex_fallback.cpp)
+  src/gxm/texture_heap.cpp src/gxm/raster_state.cpp src/gxm/combiner_bank.cpp src/gxm/combiner_keys.cpp src/gxm/vertex_bank.cpp src/gxm/vertex_keys.cpp src/gxm/vertex_fallback.cpp)
 target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
 target_compile_features(rhi_gxm PUBLIC cxx_std_17)
 target_link_libraries(rhi_gxm PUBLIC rhi_commands)
@@ -130,6 +130,7 @@ if(VITA AND JSRF_GXM_SHADER_DIR)
       ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_gxp.cmake
     VERBATIM)
   target_sources(rhi_gxm PRIVATE src/gxm/memory_vita.cpp src/gxm/diagnostic_vita.cpp src/gxm/display_vita.cpp
+    src/gxm/raster_vita.cpp
     src/gxm/fragment_programs_vita.cpp
     src/gxm/combiner_programs_vita.cpp
     src/gxm/vertex_programs_vita.cpp

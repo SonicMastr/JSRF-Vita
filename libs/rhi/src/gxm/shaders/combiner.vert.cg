@@ -5,5 +5,6 @@ void main(float4 position : ATTR0, float4 color : ATTR1, float4 secondary : ATTR
           out float4 texture0 : TEXCOORD0, out float4 texture1 : TEXCOORD1,
           out float4 texture2 : TEXCOORD2, out float4 texture3 : TEXCOORD3) {
     clip=position; diffuse=color; specular=secondary;
+    clip.z = 2.0 * position.z - position.w; // M16-D8: convert RHI depth once.
     texture0=uv0; texture1=uv1; texture2=uv2; texture3=uv3;
 }

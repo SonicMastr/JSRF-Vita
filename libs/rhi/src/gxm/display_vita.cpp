@@ -1,4 +1,5 @@
 #include "display_vita.h"
+#include "raster_vita.h"
 #include "gxm_diagnostic_shaders.h"
 #include <psp2/display.h>
 #include <psp2/kernel/clib.h>
@@ -125,9 +126,7 @@ bool Display::present(SceGxmContext* context, std::string& err) {
         "begin present", err)) return false;
     scene_open_ = true;
     sceGxmSetViewport(context, 480, 480, 272, -272, .5f, .5f);
-    sceGxmSetCullMode(context, SCE_GXM_CULL_NONE);
-    sceGxmSetFrontDepthFunc(context, SCE_GXM_DEPTH_FUNC_ALWAYS);
-    sceGxmSetFrontDepthWriteEnable(context, SCE_GXM_DEPTH_WRITE_DISABLED);
+    set_raster(context, {}); // State survives scenes, including stencil and fragment enable.
     sceGxmSetVertexProgram(context, vertex_); sceGxmSetFragmentProgram(context, fragment_);
     bool success = check(sceGxmSetVertexStream(context, 0, geometry_.data()), "present stream", err) &&
         check(sceGxmSetFragmentTexture(context, 0, &source_), "present texture", err) &&
