@@ -88,7 +88,8 @@ std::string diagnostic_error(const FrameList& frame) {
     if (auto error = validate(frame); !error.empty()) return error;
     // The bring-up backend admits its entire frame before touching GXM. It
     // cannot silently ignore unsupported state as coverage grows (M16-D8).
-    if (!frame.pass_count()) return "GXM diagnostic requires a render pass";
+    // M16 resource-only contract: a valid frame can update textures or present
+    // its retained back buffer without recording a render pass.
     for (size_t pass=0; pass<frame.pass_count(); ++pass)
         if (!valid_clear(frame.pass_clear(pass))) return "GXM invalid pass clear";
     for (const auto& op : frame.clears()) if (!valid_clear(op)) return "GXM invalid ordered clear";

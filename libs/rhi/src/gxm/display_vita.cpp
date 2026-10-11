@@ -127,6 +127,10 @@ bool Display::present(SceGxmContext* context, std::string& err) {
     scene_open_ = true;
     sceGxmSetViewport(context, 480, 480, 272, -272, .5f, .5f);
     set_raster(context, {}); // State survives scenes, including stencil and fragment enable.
+    // SDK context.h: polygon mode survives scenes independently of primitive
+    // type. A point/line draw must not turn this display quad into its corners
+    // or outline, including after a resource-only frame with no render pass.
+    sceGxmSetFrontPolygonMode(context, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
     sceGxmSetVertexProgram(context, vertex_); sceGxmSetFragmentProgram(context, fragment_);
     bool success = check(sceGxmSetVertexStream(context, 0, geometry_.data()), "present stream", err) &&
         check(sceGxmSetFragmentTexture(context, 0, &source_), "present texture", err) &&

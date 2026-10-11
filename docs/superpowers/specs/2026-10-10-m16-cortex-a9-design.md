@@ -627,6 +627,16 @@ input/constant ranges through the program and require the final masked oPts.x
 range to be nonnegative. Honor the output mux, overwritten outputs and END;
 never run the shader per vertex on the CPU merely to admit native points.
 
+Resource-only frames must accept empty submission, owned texture creation,
+updates, destruction and absorbed dropped-frame resources without a render
+pass. Preserve back-buffer and scan-out pixels, create no RHI scene or leased
+geometry, and reject a malformed resource batch without partial mutation.
+The display's separate texture pass must restore triangle polygon mode after
+point/line draws, including when the following frame has no render pass.
+Qualify both memory pools on normal/Razor device builds and keep the existing
+image/program limits. Presentation is still GPU work; do not call these frames
+zero GPU cost or infer a bandwidth/FPS gain from readback checks.
+
 ## Verification and exit
 
 - Synthetic CPU/GPU combiner scenes cover mappings, repeated destinations,

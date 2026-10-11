@@ -409,3 +409,24 @@ TEST_CASE("GXM stream admission bounds each draw rather than the entire pass") {
     frame.draw(draw); frame.end_pass(); frame.present();
     CHECK_FALSE(rhi::gxm::diagnostic_error(frame).empty());
 }
+
+TEST_CASE("GXM admits empty and owned resource-only frames without scene geometry") {
+    using namespace rhi;
+    FrameList empty; empty.begin_frame(1); empty.present();
+    CHECK(gxm::diagnostic_error(empty).empty());
+    CHECK(gxm::diagnostic_geometry_bytes(empty)==0);
+    FrameList dropped; dropped.begin_frame(2);
+    dropped.create_texture(71,{TextureFormat::RGBA8,1,1,1});
+    uint8_t pixels[]={255,0,0,255}; dropped.update_texture(71,0,pixels,4); dropped.present();
+    std::memset(pixels,0,4);
+    FrameList absorbed; absorbed.begin_frame(3); absorbed.absorb_resources(std::move(dropped)); absorbed.present();
+    dropped.reset();
+    CHECK(gxm::diagnostic_error(absorbed).empty());
+    CHECK(absorbed.pass_count()==0); CHECK(absorbed.draws().empty());
+    CHECK(gxm::diagnostic_geometry_bytes(absorbed)==0);
+    REQUIRE(absorbed.texture_updates().size()==1);
+    CHECK(absorbed.texture_bytes(absorbed.texture_updates()[0])[0]==255);
+    FrameList destroy; destroy.begin_frame(4); destroy.destroy_texture(71); destroy.present();
+    CHECK(gxm::diagnostic_error(destroy).empty());
+    CHECK(gxm::diagnostic_geometry_bytes(destroy)==0);
+}
