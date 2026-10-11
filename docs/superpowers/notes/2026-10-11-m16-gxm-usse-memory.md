@@ -58,11 +58,18 @@ matches all 301 guest frame records against the existing longer Windows-native
 reference. This qualifies that prefix only: it does not establish later-route
 hashes, game GXM pixels or performance. Production stays at its current flags.
 
-The next private size experiment applies `-Os` only to `game_recomp`, leaving
-hand-written game/vertex kernels and other libraries at Release `-O3`. Inspect
-its actual load footprint, then qualify device hashes and matched performance
-before adopting any compiler change. Live-bank pixels/USSE, complete-host
-memory, real-game GXM and the broader NV2A/platform gates remain open.
+A second private size experiment applies `-Os` only to `game_recomp`, leaving
+hand-written game/vertex kernels and other libraries at Release `-O3`. The
+actual Ninja rules confirm this split. Its rounded native load footprint is
+14,680,064 bytes, five MiB below the original baseline. Actual-Vita free user
+memory before rendering is 11,534,336 bytes, and all 301 short-run guest records
+match the Windows reference. The corresponding loaded-footprint pressure model
+still rejects an eight-MiB ordinary-main reserve after context creation in both
+geometry pools, with exact failure restoration. A longer guest-hash run and
+matched performance qualification remain necessary before adopting compiler
+flags. GPU depth backing in ordinary main memory is the next allocation to
+investigate. Live-bank pixels/USSE, complete-host memory, real-game GXM and the
+broader NV2A/platform gates remain open.
 
 The fresh Razor frame-1475 capture is 4,649,424 bytes, SHA256
 `80a9b7918083f2fd59e4e5c4f29401613fce399ab0db6220c8a9ecd47155f321`.
