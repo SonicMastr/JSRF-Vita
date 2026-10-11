@@ -11,8 +11,8 @@ class FragmentPrograms {
 public:
     bool initialize(SceGxmShaderPatcher* patcher, SceGxmShaderPatcherId id,
                     const SceGxmProgram* vertex, std::string& err, FragmentFamily family = FragmentFamily::Color);
-    bool admits(const FrameList& frame, std::string& err) const;
-    PrepareResult prepare(const FrameList& frame, std::string& err);
+    bool admits(const FrameList& frame, std::string& err, const std::vector<bool>* skip = nullptr) const;
+    PrepareResult prepare(const FrameList& frame, std::string& err, const std::vector<bool>* skip = nullptr);
     SceGxmFragmentProgram* get(const PipelineState& state) const;
     void reset(); // Caller drains and unbinds its context first.
     unsigned size() const { return keys_.size(); }

@@ -179,6 +179,15 @@ In PowerShell, compile those generated sources with the installed SDK:
 
 Set `JSRF_GXM_VERTEX_DIR="$PWD/build/gxm-vertices"` alongside `JSRF_GXM_SHADER_DIR` when running `scripts/vita_build.sh`. Every embedding verifies the exact word/source/GXP/SDB digests, strict compiler profile and current emitter, then regenerates each Cg source from its words before accepting it. The host emitter and unchanged compiled pairs are cached for faster rebuilds. Direct CMake cross builds also require `JSRF_GXM_VERTEX_TOOL` pointing to the current host tool. The diagnostic factory uses this static bank by default; an explicit empty bank selects CPU reference. An unset directory preserves the empty-bank build. Generated words, sources, GXPs, SDBs and packages are private game-derived data: never commit or distribute them. Supplying a bank does not enable the game GXM renderer or establish complete NV2A coverage.
 
+The native GXM diagnostic can also embed offline material-specific combiner programs. Build `gxm_combiner_generator` through `scripts/build.ps1`, supply a directory of complete 168-byte little-endian structural `.key` files, and run:
+
+```powershell
+python tools/gxm/combiner_bank.py sources --directory <private-output> --keys <private-key-directory> --tool build/win-x64-debug/libs/rhi/gxm_combiner_generator.exe
+powershell.exe -NoProfile -File scripts/gxm_combiner_shaders.ps1 -Compiler <psp2cgc.exe> -Directory <private-output> -Tool <absolute-host-generator.exe>
+```
+
+Set `JSRF_GXM_COMBINER_DIR` beside the fixed shader directory for `scripts/vita_build.sh`; direct CMake cross builds also need `JSRF_GXM_COMBINER_TOOL`. An unset directory retains the generic combiner. Embedding verifies the exact 42-word key, current Cg emitter, strict fragment profile and matching GXP/SDB digests. Numeric constants and sampling values remain current-draw uniforms. The bounded material cache reports specialized/generic draws, bank misses and budget fallbacks; it never evicts submitted programs. `gxm_combiner_fixture_keys` writes synthetic smoke keys for device validation. Generated keys, Cg, GXPs, SDBs and packages stay private and uncommitted. This bank supports the diagnostic RHI; game-renderer selection and production performance remain unqualified. [Device evidence and limits](docs/superpowers/notes/2026-10-10-m16-gxm-materials.md).
+
 After staging the game and `new_game.txt`, launch a fresh warm production trial through host0:
 
 ```powershell

@@ -2,6 +2,7 @@
 #include "vertex_keys.h"
 #include "fragment_programs_vita.h"
 #include "memory_vita.h"
+#include "combiner_programs_vita.h"
 
 namespace rhi::gxm {
 struct VertexStatistics {
@@ -13,7 +14,7 @@ public:
     // Missing entries, numeric domains and exhausted CPU keys select fallback
     // before any submission. Driver failures are terminal and retain handles
     // for context-drained teardown; never retry a partially patched program.
-    PrepareResult prepare(const FrameList&, std::vector<std::optional<unsigned>>&, std::string&);
+    PrepareResult prepare(const FrameList&, std::vector<std::optional<unsigned>>&, std::string&, const std::vector<CombinerSelection>& = {});
     SceGxmVertexProgram* vertex(unsigned i) const { return variants_[i].vertex; }
     SceGxmFragmentProgram* fragment(unsigned i) const { return variants_[i].fragment; }
     bool uniforms(SceGxmContext*, unsigned, const DrawCall&, std::string&);
@@ -22,7 +23,7 @@ public:
     const VertexStatistics& statistics() const { return statistics_; }
     unsigned size() const { return keys_.size(); }
 private:
-    bool create(unsigned, const VertexKey&, const VertexProgramSnapshot&, std::string&);
+    bool create(unsigned, const VertexKey&, const VertexProgramSnapshot&, std::string&, SceGxmShaderPatcherId);
     struct Variant {
         SceGxmShaderPatcherId id = nullptr;
         SceGxmVertexProgram* vertex = nullptr;

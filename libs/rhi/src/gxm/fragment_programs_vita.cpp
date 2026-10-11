@@ -61,20 +61,24 @@ bool FragmentPrograms::matches(const DrawCall& draw) const {
     if (!program_reads_texture(draw.program, 0)) return family_ == FragmentFamily::Color;
     return family_ == (draw.textures[0].sampler.min == Filter::Linear ? FragmentFamily::Linear : FragmentFamily::Point);
 }
-bool FragmentPrograms::admits(const FrameList& frame, std::string& err) const {
+bool FragmentPrograms::admits(const FrameList& frame, std::string& err, const std::vector<bool>* skip) const {
+    if (skip && skip->size() != frame.draws().size()) {
+        err = "GXM fragment selection count differs from frame";
+        return false;
+    }
     // Atomic CPU budget check before creating programs or submitting a scene.
     auto proposed = keys_;
-    for (const auto& draw : frame.draws()) if (matches(draw) &&
-        !proposed.add(blend_key(draw.pipeline))) {
+    for (size_t i=0;i<frame.draws().size();++i) if ((!skip || !(*skip)[i]) && matches(frame.draws()[i]) &&
+        !proposed.add(blend_key(frame.draws()[i].pipeline))) {
         err = "GXM diagnostic fragment program budget exhausted"; return false;
     }
     return true;
 }
-PrepareResult FragmentPrograms::prepare(const FrameList& frame, std::string& err) {
-    if (!admits(frame, err)) return PrepareResult::BudgetExceeded;
+PrepareResult FragmentPrograms::prepare(const FrameList& frame, std::string& err, const std::vector<bool>* skip) {
+    if (!admits(frame, err, skip)) return PrepareResult::BudgetExceeded;
     auto proposed = keys_;
-    for (const auto& draw : frame.draws()) if (matches(draw))
-        (void)proposed.add(blend_key(draw.pipeline));
+    for (size_t i=0;i<frame.draws().size();++i) if ((!skip || !(*skip)[i]) && matches(frame.draws()[i]))
+        (void)proposed.add(blend_key(frame.draws()[i].pipeline));
     for (unsigned i = keys_.size(); i < proposed.size(); ++i) {
         if (!create(i, proposed[i], err)) return PrepareResult::DriverFailure;
         (void)keys_.add(proposed[i]);

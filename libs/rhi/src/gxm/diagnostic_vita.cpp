@@ -30,7 +30,7 @@ struct FallbackDraw {
 
 class Diagnostic final : public GxmDiagnosticBackend {
 public:
-    Diagnostic(const GpuOptions& options, GxmVertexBank bank) : options_(options), vertex_bank_(bank) {}
+    Diagnostic(const GpuOptions& options, GxmVertexBank bank, GxmCombinerBank combiners) : options_(options), vertex_bank_(bank), combiner_bank_(combiners) {}
     ~Diagnostic() override;
     bool initialize(GxmStreamPool pool, std::string& err);
     bool execute(const FrameList& frame, std::string& err) override;
@@ -41,6 +41,9 @@ public:
     void report_statistics() override;
     GxmTextureStatistics texture_statistics() const override;
     GxmVertexStatistics vertex_statistics() const override;
+    GxmCombinerStatistics combiner_statistics() const override {
+        return {combiners_.specialized_draws(),combiners_.generic_draws(),combiners_.bank_misses(),combiners_.budget_rejections()};
+    }
 private:
     bool acquire(gxm::StreamLease& lease, std::string& err);
     bool end_scene(const gxm::StreamLease& lease, std::string& err);
@@ -48,6 +51,7 @@ private:
     void poll();
     GpuOptions options_;
     GxmVertexBank vertex_bank_;
+    GxmCombinerBank combiner_bank_;
     gxm::VertexPrograms native_programs_;
     gxm::CombinerPrograms combiners_;
     NativeVertexFallback native_fallback_;
@@ -199,7 +203,7 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
         }
     }
     if (!linear_fragments_.initialize(patcher_, linear_fragment_id_, texture_vp, err, FragmentFamily::Linear)) return false;
-    if (!combiners_.initialize(patcher_,err) || !native_programs_.initialize(patcher_,vertex_bank_,
+    if (!combiners_.initialize(patcher_,combiner_bank_,err) || !native_programs_.initialize(patcher_,vertex_bank_,
         {fragment_id_,texture_fragment_id_,linear_fragment_id_,combiners_.fragment_id()},err)) return false;
     if (!color_.allocate(640 * 480 * 4, true, Mapping::Data, err) ||
         !geometry_.allocate(kSlotCount * kSlotBytes, pool == GxmStreamPool::Cdram, Mapping::Data, err)) return false;
@@ -293,7 +297,11 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
     if (!fragments_.admits(frame, err) || !texture_fragments_.admits(frame, err) || !linear_fragments_.admits(frame, err))
         return false;
     std::vector<std::optional<unsigned>> native_draws;
-    const auto native_prepared = native_programs_.prepare(frame,native_draws,err);
+    const auto combiner_prepared=combiners_.prepare(frame,err);
+    if (combiner_prepared!=gxm::PrepareResult::Ready) {
+        failed_=combiner_prepared==gxm::PrepareResult::DriverFailure; return false;
+    }
+    const auto native_prepared = native_programs_.prepare(frame,native_draws,err,combiners_.selections());
     if (native_prepared != gxm::PrepareResult::Ready) {
         failed_ = native_prepared == gxm::PrepareResult::DriverFailure; return false;
     }
@@ -320,11 +328,6 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
     const auto linear_prepared = linear_fragments_.prepare(frame, err);
     if (linear_prepared != gxm::PrepareResult::Ready) {
         failed_ = linear_prepared == gxm::PrepareResult::DriverFailure;
-        return false;
-    }
-    const auto combiner_prepared = combiners_.prepare(frame,err);
-    if (combiner_prepared != gxm::PrepareResult::Ready) {
-        failed_ = combiner_prepared == gxm::PrepareResult::DriverFailure;
         return false;
     }
     std::vector<gxm::TextureDescriptors> texture_descriptors;
@@ -357,7 +360,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         auto* vertex = native_index ? native_programs_.vertex(*native_index) : full ? combiners_.vertex() :
             (texture ? texture_vertex_ : (draw.layout.stride == 48 ? wide_vertex_ : vertex_));
         if (last_vertex != vertex) { sceGxmSetVertexProgram(context_, vertex); last_vertex = vertex; }
-        auto* fragment = native_index ? native_programs_.fragment(*native_index) : full ? combiners_.fragment(draw.pipeline) :
+        auto* fragment = native_index ? native_programs_.fragment(*native_index) : full ? combiners_.fragment(draw.pipeline,draw_index-1) :
             (texture ? (linear ? linear_fragments_ : texture_fragments_) : fragments_).get(draw.pipeline);
         if (!fragment) { err = "GXM missing prepared fragment program"; failed_ = true; break; }
         sceGxmSetFragmentProgram(context_, fragment);
@@ -370,7 +373,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         // after any mid-scene geometry flush (SDK graphics guide 4.9/4.11).
         if (native_index && (!native_programs_.uniforms(context_,*native_index,draw,err) ||
             !native_programs_.zero_stream(context_,err))) { failed_ = true; break; }
-        if (full && !combiners_.uniforms(context_,draw,texture_plan.draws[draw_index-1],descriptors,err)) {
+        if (full && !combiners_.uniforms(context_,draw,texture_plan.draws[draw_index-1],descriptors,err,draw_index-1)) {
             failed_=true; break;
         }
         if (texture && !full) {
@@ -471,6 +474,11 @@ void Diagnostic::report_statistics() {
             unsigned(patch_memory_[2].size()));
         options_.log(line);
     }
+    const auto combo=combiner_statistics();
+    std::snprintf(line,sizeof line,"GXM combiner admission: %llu specialized, %llu generic draws; %llu bank misses, %llu budget rejects",
+        static_cast<unsigned long long>(combo.specialized_draws),static_cast<unsigned long long>(combo.generic_draws),
+        static_cast<unsigned long long>(combo.bank_misses),static_cast<unsigned long long>(combo.budget_rejections));
+    options_.log(line);
     const auto native = vertex_statistics();
     std::snprintf(line,sizeof line,"GXM native vertex admission: %llu GPU, %llu CPU draws; %llu bank misses, %llu numeric rejects, %llu budget rejects; %u retained program pairs",
         static_cast<unsigned long long>(native.gpu_draws),static_cast<unsigned long long>(native.cpu_draws),
@@ -531,8 +539,8 @@ Diagnostic::~Diagnostic() {
 } // namespace
 
 std::unique_ptr<GxmDiagnosticBackend> create_gxm_diagnostic_backend(
-    GxmStreamPool pool, const GpuOptions& options, std::string& err, GxmVertexBank vertices) {
-    auto backend = std::make_unique<Diagnostic>(options,vertices);
+    GxmStreamPool pool, const GpuOptions& options, std::string& err, GxmVertexBank vertices, GxmCombinerBank combiners) {
+    auto backend = std::make_unique<Diagnostic>(options,vertices,combiners);
     if (!backend->initialize(pool, err)) return nullptr;
     return backend;
 }

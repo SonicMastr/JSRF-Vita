@@ -28,7 +28,7 @@ bool VertexPrograms::initialize(SceGxmShaderPatcher* patcher, GxmVertexBank bank
     if (zero_.data()) std::memset(zero_.data(),0,zero_.size());
     return true;
 }
-bool VertexPrograms::create(unsigned slot, const VertexKey& key, const VertexProgramSnapshot& snapshot, std::string& err) {
+bool VertexPrograms::create(unsigned slot, const VertexKey& key, const VertexProgramSnapshot& snapshot, std::string& err, SceGxmShaderPatcherId selected_fragment) {
     auto& result = variants_[slot];
     const auto* program = reinterpret_cast<const SceGxmProgram*>(key.entry->gxp);
     // The bank is immutable generated build data, not a user byte stream.
@@ -65,7 +65,7 @@ bool VertexPrograms::create(unsigned slot, const VertexKey& key, const VertexPro
     const auto blend = blend_info(key.blend);
     // Graphics guide 5.9: link against this exact vertex GXP to remap sparse
     // TEXCOORD outputs. The fixed diagnostic VP is not a valid substitute.
-    if (!check(sceGxmShaderPatcherCreateFragmentProgram(patcher_,fragment_ids_[unsigned(key.fragment)],
+    if (!check(sceGxmShaderPatcherCreateFragmentProgram(patcher_,selected_fragment ? selected_fragment : fragment_ids_[unsigned(key.fragment)],
         SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,SCE_GXM_MULTISAMPLE_NONE,&blend,program,&result.fragment),
         "link native vertex fragment pair",err)) return false;
     result.target = uniform(program,"rhi_target");
@@ -76,9 +76,14 @@ bool VertexPrograms::create(unsigned slot, const VertexKey& key, const VertexPro
         result.constants.push_back(uniform(program,"nv_constant_"+std::to_string(constant)));
     return true;
 }
-PrepareResult VertexPrograms::prepare(const FrameList& frame, std::vector<std::optional<unsigned>>& draws, std::string& err) {
+PrepareResult VertexPrograms::prepare(const FrameList& frame, std::vector<std::optional<unsigned>>& draws, std::string& err, const std::vector<CombinerSelection>& selected) {
+    if (!selected.empty() && selected.size() != frame.draws().size()) {
+        err = "GXM vertex fragment selection count differs from frame";
+        return PrepareResult::DriverFailure;
+    }
     auto proposed = keys_;
     std::array<const VertexProgramSnapshot*,kMaxVertexPrograms> sources{};
+    std::array<SceGxmShaderPatcherId,kMaxVertexPrograms> selected_fragments{};
     draws.assign(frame.draws().size(),{});
     for (size_t i=0;i<frame.draws().size();++i) {
         const auto& draw = frame.draws()[i];
@@ -94,10 +99,15 @@ PrepareResult VertexPrograms::prepare(const FrameList& frame, std::vector<std::o
         if (!vertex_binding_plan(snapshot,draw.layout,key.bindings,err)) return PrepareResult::DriverFailure;
         if (program_reads_texture(draw.program,0)) key.fragment = draw.textures[0].sampler.min == Filter::Linear ?
             VertexFragment::Linear : VertexFragment::Point;
-        if (full_fragment(draw)) key.fragment=VertexFragment::Full;
+        if (full_fragment(draw)) {
+            key.fragment=VertexFragment::Full;
+            if (!selected.empty()) key.combiner=selected[i].entry;
+        }
         const auto index = proposed.add(key);
         if (!index) { ++statistics_.budget_rejections; ++statistics_.cpu_draws; continue; }
-        draws[i] = index; sources[*index] = &snapshot; ++statistics_.gpu_draws;
+        draws[i] = index; sources[*index] = &snapshot;
+        if (!selected.empty()) selected_fragments[*index]=selected[i].id;
+        ++statistics_.gpu_draws;
     }
     for (size_t i=0;i<draws.size();++i) if (!draws[i] && frame.draws()[i].program.vertex == VertexMode::Nv2a) {
         auto packed = frame.draws()[i];
@@ -110,7 +120,7 @@ PrepareResult VertexPrograms::prepare(const FrameList& frame, std::vector<std::o
         }
     }
     for (unsigned i=keys_.size();i<proposed.size();++i) {
-        if (!create(i,proposed[i],*sources[i],err)) return PrepareResult::DriverFailure;
+        if (!create(i,proposed[i],*sources[i],err,selected_fragments[i])) return PrepareResult::DriverFailure;
         (void)keys_.add(proposed[i]);
     }
     return PrepareResult::Ready;

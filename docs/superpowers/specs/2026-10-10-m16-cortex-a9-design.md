@@ -71,7 +71,7 @@ separate observer run. The census is not a timing baseline. Hash/probe and
 TM screenshot windows are excluded from measured production FPS. Restore
 the original device memory mode and preserve the TMServer serving root.
 
-### M16-D2: specialized GLES2 combiners
+### M16-D2: specialized GLES2 and offline GXM combiners
 
 Add a pure GLSL ES 1.00 emitter over the current draw's combiner configuration.
 Its exact structural key includes all general RGB/alpha input/output words,
@@ -84,10 +84,30 @@ Emit direct expressions with unrolled stages and snapshot every stage's
 source registers before its writes. Preserve input/output mapping, dot/mux,
 simultaneous destinations, sum/scale/clamps, initial R0 alpha and final-zero
 fallback. An Always-alpha variant has no discard. This is an explicit M16
-exception to M5's single GPU interpreter rule on GLES2; SDL GPU retains its
+exception to M5's single GPU interpreter rule on GLES2 and offline GXM; SDL GPU retains its
 HLSL interpreter. The generic GLES2 interpreter and CPU combiner reference
 remain available for comparison and unsupported variants. Unknown behavior
 falls back with a reason/counter; it does not silently skip a draw.
+
+The diagnostic GXM path uses the same arithmetic lowering with a native Cg
+entry, four explicit TEXUNIT bindings and the qualified point/four-point-float
+sampling contract. Compile material sources offline, with strict fragment
+flags and SDBs. Embed an immutable bank keyed by all 42 structural words;
+numeric colors, bump coefficients, filter/dimension values and alpha reference
+are reflected current-draw uniforms, never baked constants. Bound retained
+material/blend programs to 32, without eviction; missing or saturated entries
+use the counted generic GPU combiner. Native NV2A vertex/fragment pair identity
+includes the exact material entry, and patches against the exact vertex GXP.
+Register each admitted fragment source once. Drain/unbind before releasing
+patched programs and source registrations. This is still a diagnostic budget,
+not a qualified game-host memory or performance configuration.
+
+`JSRF_GXM_COMBINER_DIR` supplies the private bank. Verify key/source/GXP/SDB
+digests, strict fragment compiler profile and current emitter source identity
+before embedding. Regenerate Cg with the current host emitter and compare
+bytes; even a re-signed stale source must fail. An unset directory builds an
+empty provider. Cache host tools and compiler output only under matching
+source/compiler/binary/symbol identities. Keep all generated artifacts private.
 
 Only compile on the render thread. Reuse exact-source/attribute/compiler/
 archive identity and validated persistent cache framing. Bound live variants

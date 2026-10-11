@@ -1,6 +1,7 @@
 #pragma once
 #include "vertex_bank.h"
 #include "blend_keys.h"
+#include <rhi/gxm_combiner_bank.h>
 #include <optional>
 
 namespace rhi::gxm {
@@ -10,6 +11,7 @@ struct VertexKey {
     VertexBindingPlan bindings;
     VertexFragment fragment = VertexFragment::Color;
     BlendKey blend;
+    const GxmCombinerBankEntry* combiner = nullptr;
 };
 bool operator==(const VertexKey&, const VertexKey&);
 // Whole-frame preflight copies these CPU keys before creating GPU handles.

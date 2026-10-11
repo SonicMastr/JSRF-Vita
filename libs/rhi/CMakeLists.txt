@@ -7,6 +7,7 @@ add_library(rhi_commands STATIC
   src/validate.cpp
   src/vertex_payload.cpp
   src/native_vertices.cpp
+  src/gles2/combiner_source.cpp
   src/gles2/program_inputs.cpp
   src/draw_types.cpp)
 target_include_directories(rhi_commands PUBLIC include PRIVATE src)
@@ -16,11 +17,18 @@ target_link_libraries(rhi_commands PUBLIC xshader)
 # Native GXM shares the real frame/validation code without pulling vitaGL's
 # archive compatibility wrappers or runtime compiler into the geometry app.
 add_library(rhi_gxm STATIC src/gxm/stream_slots.cpp src/gxm/diagnostic_support.cpp src/gxm/blend_keys.cpp
-  src/gxm/texture_heap.cpp src/gxm/vertex_bank.cpp src/gxm/vertex_keys.cpp src/gxm/vertex_fallback.cpp)
+  src/gxm/texture_heap.cpp src/gxm/combiner_bank.cpp src/gxm/combiner_keys.cpp src/gxm/vertex_bank.cpp src/gxm/vertex_keys.cpp src/gxm/vertex_fallback.cpp)
 target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
 target_compile_features(rhi_gxm PUBLIC cxx_std_17)
 target_link_libraries(rhi_gxm PUBLIC rhi_commands)
 if(NOT CMAKE_CROSSCOMPILING)
+  add_executable(gxm_combiner_generator ../../tools/gxm/combiner_bank_tool.cpp)
+  target_include_directories(gxm_combiner_generator PRIVATE src)
+  target_link_libraries(gxm_combiner_generator PRIVATE rhi_gxm)
+  add_executable(gxm_combiner_fixture_keys ../../tools/gxm/combiner_fixture_keys.cpp
+    ../../apps/gxm_smoke/combiner_cases.cpp)
+  target_include_directories(gxm_combiner_fixture_keys PRIVATE src ../../apps/gxm_smoke)
+  target_link_libraries(gxm_combiner_fixture_keys PRIVATE rhi_gxm)
   add_executable(gxm_vertex_generator ../../tools/gxm/vertex_bank_tool.cpp)
   target_include_directories(gxm_vertex_generator PRIVATE src)
   target_link_libraries(gxm_vertex_generator PRIVATE rhi_gxm)
@@ -38,7 +46,6 @@ add_library(rhi STATIC
   src/gles2/gl_driver.cpp
   src/gles2/gl_formats.cpp
   src/gles2/draw_uniforms.cpp
-  src/gles2/combiner_source.cpp
   src/gles2/programs.cpp
   src/gles2/program_cache.cpp
   src/gles2/shader_plan.cpp
@@ -52,6 +59,25 @@ target_link_libraries(rhi PRIVATE SDL3::SDL3-static)
 # Native GXM geometry bring-up is opt-in, using offline GXP binaries generated
 # by scripts/gxm_shaders.ps1. It is deliberately not a host renderer option.
 set(JSRF_GXM_SHADER_DIR "" CACHE PATH "Offline GXM diagnostic shaders, never committed")
+set(JSRF_GXM_COMBINER_DIR "" CACHE PATH "Private verified offline native combiner bank")
+set(JSRF_GXM_COMBINER_TOOL "" CACHE FILEPATH "Current host native combiner emitter")
+if(JSRF_GXM_COMBINER_DIR)
+  if(NOT VITA OR NOT JSRF_GXM_SHADER_DIR OR NOT JSRF_GXM_COMBINER_TOOL)
+    message(FATAL_ERROR "Native combiner bank requires Vita, fixed shaders and a current host emitter")
+  endif()
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  set(gxm_combiner_cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/gxm_combiner_bank.cpp)
+  add_custom_target(gxm_combiner_bank_verify
+    COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxm/combiner_bank.py embed
+      --directory "${JSRF_GXM_COMBINER_DIR}" --repo ${CMAKE_SOURCE_DIR}
+      --tool "${JSRF_GXM_COMBINER_TOOL}" --output "${gxm_combiner_cpp}"
+    BYPRODUCTS "${gxm_combiner_cpp}"
+    COMMENT "Verifying exact native combiner key/current Cg/strict GXP/SDB identity" VERBATIM)
+  add_dependencies(rhi_gxm gxm_combiner_bank_verify)
+  target_sources(rhi_gxm PRIVATE "${gxm_combiner_cpp}")
+else()
+  target_sources(rhi_gxm PRIVATE src/gxm/combiner_bank_empty.cpp)
+endif()
 set(JSRF_GXM_VERTEX_DIR "" CACHE PATH "Private compiled NV2A-to-GXM vertex bank, never committed")
 set(JSRF_GXM_VERTEX_TOOL "" CACHE FILEPATH "Current host gxm_vertex_generator used to verify the offline bank")
 if(JSRF_GXM_VERTEX_DIR)

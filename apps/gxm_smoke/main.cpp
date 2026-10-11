@@ -186,7 +186,9 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
 
 int main() {
     std::string err;
-    const bool passed = run(rhi::GxmStreamPool::UncachedMain, err) && run(rhi::GxmStreamPool::Cdram, err);
+    const bool passed = run(rhi::GxmStreamPool::UncachedMain, err) && run(rhi::GxmStreamPool::Cdram, err) &&
+        specialized_combiner_checks(rhi::GxmStreamPool::UncachedMain, err) &&
+        specialized_combiner_checks(rhi::GxmStreamPool::Cdram, err);
     if (passed) sceClibPrintf("GXM RHI checks PASS: both pools, presentation, streaming, blend, texture and combiner references\n");
     if (!passed) sceClibPrintf("GXM RHI FAIL: %s\n", err.c_str());
     sceKernelExitProcess(passed ? 0 : 2);

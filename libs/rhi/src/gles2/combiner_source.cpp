@@ -1,4 +1,5 @@
 #include "gles2/combiner_source.h"
+#include <cctype>
 
 namespace rhi::gles2 {
 namespace {
@@ -142,7 +143,7 @@ uniform vec4 fog_color;
 uniform vec4 bump_0, bump_1, bump_2, bump_3;
 )GLSL";
 
-void textures_source(std::string& out, const CombinerKey& key) {
+void textures_source(std::string& out, const CombinerKey& key, CombinerDialect dialect) {
     bool has_bump = false;
     for (size_t i = 0; i < 4; ++i) has_bump |= key.words[kTextureModes + i] == 6;
     if (has_bump) {
@@ -159,7 +160,29 @@ vec2 bump_offset(vec4 previous, vec4 coefficients) {
 }
 )GLSL";
     }
-    out += "void main() {\n";
+    if (dialect == CombinerDialect::NativeCg) {
+        for (unsigned i=0;i<4;++i) {
+            const auto mode=key.words[kTextureModes+i];
+            if ((mode!=1 && mode!=2 && mode!=6) || !(key.words[kTextures] & (1u<<i))) continue;
+            const auto index=number(i), sample="native_sampling_"+index, texture="stage_texture"+index;
+            out += "uniform vec4 "+sample+";\n";
+            out += "vec4 native_sample_"+index+"(vec2 uv) {\n";
+            out += "  if ("+sample+".w == 0.0) return vec4(1.0);\n";
+            out += "  if ("+sample+".z == 0.0) return tex2D<float4>("+texture+", uv);\n";
+            // M16-D8: match the qualified four point/float interpolation path.
+            out += "  vec2 position = uv * "+sample+".xy - 0.5;\n";
+            out += "  vec2 base = floor(position), weight = position - base;\n";
+            out += "  vec2 first = (base + 0.5) / "+sample+".xy, texel_step = 1.0 / "+sample+".xy;\n";
+            out += "  vec4 ul = tex2D<float4>("+texture+", first);\n";
+            out += "  vec4 ur = tex2D<float4>("+texture+", first + vec2(texel_step.x, 0.0));\n";
+            out += "  vec4 ll = tex2D<float4>("+texture+", first + vec2(0.0, texel_step.y));\n";
+            out += "  vec4 lr = tex2D<float4>("+texture+", first + texel_step);\n";
+            out += "  return mix(mix(ul, ur, weight.x), mix(ll, lr, weight.x), weight.y);\n}\n";
+        }
+        out += "float4 main(float4 frag_diffuse : COLOR0, float4 frag_specular : COLOR1,\n"
+               "  float4 frag_uv0 : TEXCOORD0, float4 frag_uv1 : TEXCOORD1,\n"
+               "  float4 frag_uv2 : TEXCOORD2, float4 frag_uv3 : TEXCOORD3) : COLOR0 {\n";
+    } else out += "void main() {\n";
     const char* const components[] = {"x", "y", "z", "w"};
     for (uint32_t i = 0; i < 4; ++i) {
         const uint32_t mode = key.words[kTextureModes + i];
@@ -183,12 +206,15 @@ vec2 bump_offset(vec4 previous, vec4 coefficients) {
             }
             // Stage zero's generic BUMPENVMAP path retains projected coords;
             // only later stages receive offsets (combiners.frag.glsl main).
+            if (dialect == CombinerDialect::NativeCg)
+                out += "  vec4 "+tex+" = native_sample_"+index+"("+coords+");\n";
+            else
             out += "  vec4 " + tex + " = texture2D(stage_texture" + index + ", " + coords + ", lod_bias." + components[i] + ");\n";
         }
     }
 }
 
-void final_source(std::string& out, const CombinerKey& key) {
+void final_source(std::string& out, const CombinerKey& key, CombinerDialect dialect) {
     const uint32_t abcd = key.words[kFinalAbcd], efg = key.words[kFinalEfg], flags = key.words[kFlags];
     if (abcd == 0 && efg == 0) {
         out += flags & kCombinerSpecular ? "  vec4 final_value = vec4(value_r0.rgb + value_v1.rgb, value_r0.a);\n"
@@ -210,14 +236,38 @@ void final_source(std::string& out, const CombinerKey& key) {
     out += "  vec4 color = clamp(final_value, 0.0, 1.0);\n";
     const uint32_t alpha = key.words[kAlpha];
     if (alpha == uint32_t(CompareFunc::Never)) {
-        out += "  discard;\n";
+        // Strict psp2cgc rejects a statically unconditional discard (D8210)
+        // and any required return after it (D6203). The native binding always
+        // writes zero to alpha_test.x; retain that uniform-controlled kill.
+        out += dialect == CombinerDialect::NativeCg ? "  if (alpha_test.x == 0.0) discard;\n"
+                                                     : "  discard;\n";
     } else if (alpha != uint32_t(CompareFunc::Always)) {
         const char* const comparisons[] = {"", "<", "==", "<=", ">", "!=", ">=", ""};
         out += "  float alpha_value = floor(color.a * 255.0 + 0.5);\n";
         out += "  float alpha_reference = floor(alpha_test.y * 255.0 + 0.5);\n";
         out += "  if (!(alpha_value " + std::string(comparisons[alpha]) + " alpha_reference)) discard;\n";
     }
-    out += "  gl_FragColor = color;\n}\n";
+    out += dialect == CombinerDialect::NativeCg ? "  return color;\n}\n" : "  gl_FragColor = color;\n}\n";
+}
+std::string native_vocabulary(const std::string& source) {
+    std::string out;
+    for (size_t at=0;at<source.size();) {
+        if (!std::isalpha(static_cast<unsigned char>(source[at])) && source[at]!='_') {
+            out+=source[at++]; continue;
+        }
+        const auto start=at++;
+        while (at<source.size() && (std::isalnum(static_cast<unsigned char>(source[at])) || source[at]=='_')) ++at;
+        auto token=source.substr(start,at-start);
+        if (token=="vec2") token="float2";
+        else if (token=="vec3") token="float3";
+        else if (token=="vec4") token="float4";
+        else if (token=="mix") token="lerp";
+        // M5 LSB mux first rounds clamped alpha to a nonnegative byte.
+        // GLSL mod and Cg fmod agree for that domain and positive divisor 2.
+        else if (token=="mod") token="fmod";
+        out+=token;
+    }
+    return out;
 }
 } // namespace
 
@@ -239,7 +289,7 @@ CombinerKey make_combiner_key(const DrawCall& draw) {
     return key;
 }
 
-bool build_combiner_source(const CombinerKey& key, std::string& source, std::string& reason) {
+bool build_combiner_source(const CombinerKey& key, std::string& source, std::string& reason, CombinerDialect dialect) {
     source.clear(); reason.clear();
     if (key.words[kStageCount] > 8) { reason = "more than eight combiner stages"; return false; }
     if (key.words[kAlpha] > uint32_t(CompareFunc::Always)) { reason = "unknown alpha comparison"; return false; }
@@ -250,14 +300,24 @@ bool build_combiner_source(const CombinerKey& key, std::string& source, std::str
         }
     }
     source = kHeader;
+    if (dialect == CombinerDialect::NativeCg) {
+        // Omit GL precision/varying declarations; native entry semantics carry
+        // the inputs. Sampler slots are explicit even after dead-code removal.
+        source=source.substr(source.find("uniform sampler2D"));
+        for (unsigned i=0;i<4;++i) {
+            const auto declaration="uniform sampler2D stage_texture"+number(i);
+            source.insert(source.find(declaration)+declaration.size()," : TEXUNIT"+number(i));
+        }
+    }
     if (key.words[kAlpha] != uint32_t(CompareFunc::Always)) source += "uniform vec4 alpha_test;\n";
-    textures_source(source, key);
+    textures_source(source, key, dialect);
     source += "  vec4 value_v0 = frag_diffuse;\n  vec4 value_v1 = frag_specular;\n";
     source += "  vec4 value_r0 = vec4(0.0, 0.0, 0.0, ";
     source += key.words[kTextureModes] == 0 ? "1.0);\n" : "value_tex0.a);\n";
     source += "  vec4 value_r1 = vec4(0.0);\n  vec3 value_ef = vec3(0.0);\n  vec3 value_v1r0 = vec3(0.0);\n";
     for (uint32_t i = 0; i < key.words[kStageCount]; ++i) stage_source(source, key, i);
-    final_source(source, key);
+    final_source(source, key, dialect);
+    if (dialect == CombinerDialect::NativeCg) source=native_vocabulary(source);
     return true;
 }
 } // namespace rhi::gles2

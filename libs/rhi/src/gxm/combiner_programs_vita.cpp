@@ -1,13 +1,18 @@
 #include "combiner_programs_vita.h"
 #include "gxm_diagnostic_shaders.h"
 #include "gles2/program_inputs.h"
+#include "combiner_bank.h"
+#include "diagnostic_support.h"
 #include <cstring>
+#include <algorithm>
 
 namespace rhi::gxm {
-bool CombinerPrograms::initialize(SceGxmShaderPatcher *patcher, std::string &err) {
+bool CombinerPrograms::initialize(SceGxmShaderPatcher* patcher, GxmCombinerBank bank, std::string& err) {
     patcher_ = patcher;
-    const auto *vp = reinterpret_cast<const SceGxmProgram *>(generated::kGxmCombinerVertex);
-    const auto *fp = reinterpret_cast<const SceGxmProgram *>(generated::kGxmCombinerFragment);
+    bank_ = bank;
+    const auto* vp = reinterpret_cast<const SceGxmProgram*>(generated::kGxmCombinerVertex);
+    vertex_definition_ = vp;
+    const auto* fp = reinterpret_cast<const SceGxmProgram*>(generated::kGxmCombinerFragment);
     if (!check(sceGxmProgramCheck(vp), "check full varying vertex", err) ||
         !check(sceGxmProgramCheck(fp), "check full combiner fragment", err) ||
         !check(sceGxmShaderPatcherRegisterProgram(patcher_, vp, &vertex_id_), "register full varying vertex",
@@ -15,10 +20,10 @@ bool CombinerPrograms::initialize(SceGxmShaderPatcher *patcher, std::string &err
         !check(sceGxmShaderPatcherRegisterProgram(patcher_, fp, &fragment_id_), "register combiner fragment",
                err))
         return false;
-    const char *inputs[] = {"position", "color", "secondary", "uv0", "uv1", "uv2", "uv3"};
+    const char* inputs[] = {"position", "color", "secondary", "uv0", "uv1", "uv2", "uv3"};
     SceGxmVertexAttribute attributes[7]{};
     for (unsigned i = 0; i < 7; ++i) {
-        const auto *parameter = sceGxmProgramFindParameterByName(vp, inputs[i]);
+        const auto* parameter = sceGxmProgramFindParameterByName(vp, inputs[i]);
         if (!parameter ||
             sceGxmProgramParameterGetCategory(parameter) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE ||
             sceGxmProgramParameterGetComponentCount(parameter) != 4) {
@@ -37,7 +42,7 @@ bool CombinerPrograms::initialize(SceGxmShaderPatcher *patcher, std::string &err
             "patch full varying vertex", err) ||
         !fragments_.initialize(patcher_, fragment_id_, vp, err, FragmentFamily::Full))
         return false;
-    const char *names[] = {
+    const char* names[] = {
         "rgb_inputs", "alpha_inputs", "rgb_outputs",       "alpha_outputs",   "stage_c0",
         "stage_c1",   "final_c0",     "final_c1",          "fog_color",       "bump",
         "final_abcd", "final_efg",    "combiner_settings", "combiner_extras", "texture_modes",
@@ -53,7 +58,7 @@ bool CombinerPrograms::initialize(SceGxmShaderPatcher *patcher, std::string &err
     }
     for (unsigned i = 0; i < 4; ++i) {
         const auto name = "stage_texture" + std::to_string(i);
-        const auto *parameter = sceGxmProgramFindParameterByName(fp, name.c_str());
+        const auto* parameter = sceGxmProgramFindParameterByName(fp, name.c_str());
         if (!parameter ||
             sceGxmProgramParameterGetCategory(parameter) != SCE_GXM_PARAMETER_CATEGORY_SAMPLER ||
             sceGxmProgramParameterGetResourceIndex(parameter) != i) {
@@ -72,10 +77,10 @@ bool CombinerPrograms::initialize(SceGxmShaderPatcher *patcher, std::string &err
                  "initialize inactive combiner texture", err) &&
            check(sceGxmTextureValidate(&white_), "validate inactive combiner texture", err);
 }
-bool CombinerPrograms::uniforms(SceGxmContext *context, const DrawCall &draw, const TextureDraw &images,
-                                const TextureDescriptors &descriptors, std::string &err) {
+bool CombinerPrograms::uniforms(SceGxmContext* context, const DrawCall& draw, const TextureDraw& images,
+                                const TextureDescriptors& descriptors, std::string& err,
+                                unsigned draw_index) {
     // Pure float/byte packing is shared with GLES2; no GL API reaches GXM.
-    const auto unpacked = gles2::combiner_inputs(draw.combiner);
     float sampling[4][4]{};
     for (unsigned i = 0; i < 4; ++i) {
         sampling[i][0] = sampling[i][1] = 1;
@@ -89,10 +94,13 @@ bool CombinerPrograms::uniforms(SceGxmContext *context, const DrawCall &draw, co
                    "bind combiner texture stage", err))
             return false;
     }
+    if (selections_[draw_index].slot)
+        return specialized_uniforms(context, draw, images, *selections_[draw_index].slot, err);
+    const auto unpacked = gles2::combiner_inputs(draw.combiner);
     float color[2][4]{}, alpha[2][4]{};
     for (unsigned i = 0; i < 2; ++i)
         if (program_stage_active(draw.program, int(i))) {
-            const auto &stage = draw.program.stages[i];
+            const auto& stage = draw.program.stages[i];
             color[i][0] = float(stage.color_op);
             color[i][1] = float(stage.color_arg1);
             color[i][2] = float(stage.color_arg2);
@@ -102,7 +110,7 @@ bool CombinerPrograms::uniforms(SceGxmContext *context, const DrawCall &draw, co
         }
     const float settings[] = {draw.program.combiners ? 1.0f : 0.0f, float(draw.program.alpha_test),
                               draw.pixel_uniforms.alpha_ref, 0};
-    const float *values[] = {unpacked.rgb_inputs[0],
+    const float* values[] = {unpacked.rgb_inputs[0],
                              unpacked.alpha_inputs[0],
                              unpacked.rgb_outputs[0],
                              unpacked.alpha_outputs[0],
@@ -122,7 +130,7 @@ bool CombinerPrograms::uniforms(SceGxmContext *context, const DrawCall &draw, co
                              alpha[0],
                              settings};
     const unsigned counts[] = {32, 32, 32, 32, 32, 32, 4, 4, 4, 16, 4, 4, 4, 4, 4, 16, 8, 8, 4};
-    void *buffer = nullptr;
+    void* buffer = nullptr;
     if (!check(sceGxmReserveFragmentDefaultUniformBuffer(context, &buffer), "reserve combiner uniforms", err))
         return false;
     for (unsigned i = 0; i < uniforms_.size(); ++i)
@@ -131,8 +139,185 @@ bool CombinerPrograms::uniforms(SceGxmContext *context, const DrawCall &draw, co
             return false;
     return true;
 }
+void CombinerPrograms::plan(const FrameList& frame, CombinerKeys& proposed,
+                            std::vector<CombinerSelection>& selections, std::vector<bool>& skip) const {
+    selections.assign(frame.draws().size(), {});
+    skip.assign(frame.draws().size(), false);
+    for (size_t i = 0; i < frame.draws().size(); ++i) {
+        const auto& draw = frame.draws()[i];
+        const auto* entry = match_combiner_bank(bank_, draw);
+        if (!entry)
+            continue;
+        const auto slot = proposed.add({entry, blend_key(draw.pipeline)});
+        if (!slot)
+            continue; // Counted generic fallback; retained programs do not rotate.
+        selections[i].entry = entry;
+        selections[i].slot = slot;
+        skip[i] = true;
+    }
+}
+bool CombinerPrograms::admits(const FrameList& frame, std::string& err) const {
+    auto proposed = keys_;
+    std::vector<CombinerSelection> selections;
+    std::vector<bool> skip;
+    plan(frame, proposed, selections, skip);
+    return fragments_.admits(frame, err, &skip);
+}
+bool CombinerPrograms::create(unsigned slot, const CombinerProgramKey& key, std::string& err) {
+    unsigned source = 0;
+    while (source < source_count_ && sources_[source].entry != key.entry)
+        ++source;
+    if (source == source_count_) {
+        auto& stored = sources_[source_count_++];
+        stored.entry = key.entry;
+        const auto* program = reinterpret_cast<const SceGxmProgram*>(key.entry->gxp);
+        if (!check(sceGxmProgramCheck(program), "check direct combiner GXP", err))
+            return false;
+        if ((uint64_t(sceGxmProgramGetSize(program)) + 3) / 4 * 4 != key.entry->gxp_bytes) {
+            err = "GXM direct combiner GXP length mismatch";
+            return false;
+        }
+        if (!check(sceGxmShaderPatcherRegisterProgram(patcher_, program, &stored.id),
+                   "register direct combiner", err))
+            return false;
+        for (unsigned i = 0; i < stored.uniforms.size(); ++i) {
+            std::string name;
+            if (i < 8)
+                name = "stage_c0_" + std::to_string(i);
+            else if (i < 16)
+                name = "stage_c1_" + std::to_string(i - 8);
+            else if (i < 19)
+                name = i == 16 ? "final_c0" : (i == 17 ? "final_c1" : "fog_color");
+            else if (i < 23)
+                name = "bump_" + std::to_string(i - 19);
+            else if (i < 27)
+                name = "native_sampling_" + std::to_string(i - 23);
+            else
+                name = "alpha_test";
+            const auto* parameter = sceGxmProgramFindParameterByName(program, name.c_str());
+            if (parameter &&
+                (sceGxmProgramParameterGetCategory(parameter) != SCE_GXM_PARAMETER_CATEGORY_UNIFORM ||
+                 sceGxmProgramParameterGetComponentCount(parameter) != 4)) {
+                err = "GXM direct combiner uniform mismatch: " + name;
+                return false;
+            }
+            stored.uniforms[i] = parameter; // Offline dead-code removal may omit numeric inputs.
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto name = "stage_texture" + std::to_string(i);
+            const auto* parameter = sceGxmProgramFindParameterByName(program, name.c_str());
+            if (parameter &&
+                (sceGxmProgramParameterGetCategory(parameter) != SCE_GXM_PARAMETER_CATEGORY_SAMPLER ||
+                 sceGxmProgramParameterGetResourceIndex(parameter) != i)) {
+                err = "GXM direct combiner sampler slot mismatch";
+                return false;
+            }
+        }
+    }
+    auto& material = materials_[slot];
+    material.source = source;
+    const auto blend = blend_info(key.blend);
+    return check(sceGxmShaderPatcherCreateFragmentProgram(
+                     patcher_, sources_[source].id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,
+                     SCE_GXM_MULTISAMPLE_NONE, &blend, vertex_definition_, &material.program),
+                 "patch direct combiner blend", err);
+}
+PrepareResult CombinerPrograms::prepare(const FrameList& frame, std::string& err) {
+    auto proposed = keys_;
+    std::vector<bool> skip;
+    plan(frame, proposed, selections_, skip);
+    if (!fragments_.admits(frame, err, &skip))
+        return PrepareResult::BudgetExceeded;
+    for (unsigned i = keys_.size(); i < proposed.size(); ++i) {
+        if (!create(i, proposed[i], err))
+            return PrepareResult::DriverFailure;
+        (void)keys_.add(proposed[i]);
+    }
+    const auto result = fragments_.prepare(frame, err, &skip);
+    if (result != PrepareResult::Ready)
+        return result;
+    for (size_t i = 0; i < selections_.size(); ++i) {
+        auto& selected = selections_[i];
+        const auto& draw = frame.draws()[i];
+        if (!full_fragment(draw))
+            continue;
+        if (selected.slot) {
+            selected.id = sources_[materials_[*selected.slot].source].id;
+            ++specialized_draws_;
+        } else {
+            ++generic_draws_;
+            if (draw.program.combiners) {
+                if (match_combiner_bank(bank_, draw))
+                    ++budget_rejections_;
+                else
+                    ++bank_misses_;
+            }
+        }
+    }
+    return PrepareResult::Ready;
+}
+SceGxmFragmentProgram* CombinerPrograms::fragment(const PipelineState& pipeline, unsigned draw_index) const {
+    const auto slot = selections_[draw_index].slot;
+    return slot ? materials_[*slot].program : fragments_.get(pipeline);
+}
+bool CombinerPrograms::specialized_uniforms(SceGxmContext* context, const DrawCall& draw,
+                                            const TextureDraw& images, unsigned slot, std::string& err) {
+    float sampling[4][4]{};
+    for (unsigned i = 0; i < 4; ++i) {
+        sampling[i][0] = sampling[i][1] = 1;
+        if (images[i]) {
+            sampling[i][0] = float(images[i]->desc.width);
+            sampling[i][1] = float(images[i]->desc.height);
+            sampling[i][2] = manual_linear_filter(images[i]->desc, draw.textures[i].sampler) ? 1.0f : 0.0f;
+            sampling[i][3] = 1;
+        }
+    }
+    const auto& parameters = sources_[materials_[slot].source].uniforms;
+    if (std::none_of(parameters.begin(), parameters.end(),
+                     [](const auto* parameter) { return parameter != nullptr; }))
+        return true;
+    const float alpha[] = {0, draw.pixel_uniforms.alpha_ref, 0, 0};
+    void* buffer = nullptr;
+    if (!check(sceGxmReserveFragmentDefaultUniformBuffer(context, &buffer),
+               "reserve direct combiner uniforms", err))
+        return false;
+    for (unsigned i = 0; i < parameters.size(); ++i)
+        if (parameters[i]) {
+            const float* value = nullptr;
+            if (i < 8)
+                value = draw.combiner.c0[i];
+            else if (i < 16)
+                value = draw.combiner.c1[i - 8];
+            else if (i == 16)
+                value = draw.combiner.final_c0;
+            else if (i == 17)
+                value = draw.combiner.final_c1;
+            else if (i == 18)
+                value = draw.combiner.fog_color;
+            else if (i < 23)
+                value = draw.combiner.bump[i - 19];
+            else if (i < 27)
+                value = sampling[i - 23];
+            else
+                value = alpha;
+            if (!check(sceGxmSetUniformDataF(buffer, parameters[i], 0, 4, value),
+                       "set direct combiner uniform", err))
+                return false;
+        }
+    return true;
+}
 void CombinerPrograms::reset() {
     if (patcher_) {
+        for (auto& material : materials_)
+            if (material.program) {
+                (void)sceGxmShaderPatcherReleaseFragmentProgram(patcher_, material.program);
+                material.program = nullptr;
+            }
+        for (auto& source : sources_)
+            if (source.id) {
+                (void)sceGxmShaderPatcherUnregisterProgram(patcher_, source.id);
+                source.id = nullptr;
+            }
         fragments_.reset();
         if (vertex_)
             (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, vertex_);

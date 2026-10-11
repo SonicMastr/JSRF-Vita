@@ -111,6 +111,8 @@ add_test(NAME frame_windows COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/too
 add_test(NAME gxm_shader_bank COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxm/test_shader_bank.py)
 add_test(NAME gxm_vertex_bank COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxm/test_vertex_bank.py
   --tool $<TARGET_FILE:gxm_vertex_generator>)
+add_test(NAME gxm_combiner_bank COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxm/test_combiner_bank.py
+  --tool $<TARGET_FILE:gxm_combiner_generator>)
 add_test(NAME razor_tools COMMAND Python3::Interpreter -m unittest discover
   -s ${CMAKE_SOURCE_DIR}/tools/razor)
 # tools/bisect_replacements.py (spec M7 criterion 4): its unit tests, run against a stand-in for jsrf.exe.

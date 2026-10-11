@@ -13,5 +13,7 @@ struct CombinerKey {
 CombinerKey make_combiner_key(const DrawCall& draw);
 // Complete standalone fragment source, or false with a fallback reason and
 // empty source. Does not compile or retain GL/guest state.
-bool build_combiner_source(const CombinerKey& key, std::string& source, std::string& reason);
+enum class CombinerDialect { GlslEs, NativeCg };
+bool build_combiner_source(const CombinerKey& key, std::string& source, std::string& reason,
+                           CombinerDialect dialect = CombinerDialect::GlslEs);
 } // namespace rhi::gles2
