@@ -7,6 +7,7 @@
 namespace rhi::gxm {
 struct VertexStatistics {
     uint64_t gpu_draws = 0, cpu_draws = 0, bank_misses = 0, numeric_rejections = 0, budget_rejections = 0;
+    uint64_t fixed_gpu_draws = 0;
 };
 class VertexPrograms {
 public:
@@ -14,7 +15,10 @@ public:
     // Missing entries, numeric domains and exhausted CPU keys select fallback
     // before any submission. Driver failures are terminal and retain handles
     // for context-drained teardown; never retry a partially patched program.
+    // Fixed-function pairs share the same bound, but overflow rejects the
+    // frame rather than substituting CPU transforms for native integration.
     PrepareResult prepare(const FrameList&, std::vector<std::optional<unsigned>>&, std::string&, const std::vector<CombinerSelection>& = {});
+    PrepareResult admits(const FrameList&, std::string&, const std::vector<CombinerSelection>&);
     SceGxmVertexProgram* vertex(unsigned i) const { return variants_[i].vertex; }
     SceGxmFragmentProgram* fragment(unsigned i) const { return variants_[i].fragment; }
     bool uniforms(SceGxmContext*, unsigned, const DrawCall&, std::string&);
@@ -23,7 +27,9 @@ public:
     const VertexStatistics& statistics() const { return statistics_; }
     unsigned size() const { return keys_.size(); }
 private:
-    bool create(unsigned, const VertexKey&, const VertexProgramSnapshot&, std::string&, SceGxmShaderPatcherId);
+    PrepareResult prepare_impl(const FrameList&, std::vector<std::optional<unsigned>>&, std::string&,
+                               const std::vector<CombinerSelection>&, bool preflight);
+    bool create(unsigned, const VertexKey&, const VertexProgramSnapshot*, std::string&, SceGxmShaderPatcherId);
     struct Variant {
         SceGxmShaderPatcherId id = nullptr;
         SceGxmVertexProgram* vertex = nullptr;
@@ -32,6 +38,8 @@ private:
         std::array<const SceGxmProgramParameter*,4> uv{};
         std::vector<const SceGxmProgramParameter*> constants;
         bool relative = false;
+        const SceGxmProgramParameter* fixed_data = nullptr;
+        std::array<const SceGxmProgramParameter*,2> fixed_keys{};
     };
     SceGxmShaderPatcher* patcher_ = nullptr;
     GxmVertexBank bank_;
@@ -41,5 +49,13 @@ private:
     std::array<Variant,kMaxVertexPrograms> variants_{};
     MappedMemory zero_;
     VertexStatistics statistics_;
+    struct Pending {
+        const FrameList* owner = nullptr;
+        VertexKeys keys;
+        std::vector<std::optional<unsigned>> draws;
+        std::array<const VertexProgramSnapshot*,kMaxVertexPrograms> sources{};
+        VertexStatistics delta;
+    };
+    std::optional<Pending> pending_;
 };
 } // namespace rhi::gxm

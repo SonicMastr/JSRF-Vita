@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 
-SHADERS = {"diagnostic.vert", "diagnostic.frag", "present.vert", "present.frag", "texture.vert", "texture.frag", "texture_linear.frag", "combiner.vert", "combiner.frag", "diagnostic_point.vert", "texture_point.vert", "combiner_point.vert"}
+SHADERS = {"diagnostic.vert", "diagnostic.frag", "present.vert", "present.frag", "texture.vert", "texture.frag", "texture_linear.frag", "combiner.vert", "combiner.frag", "diagnostic_point.vert", "texture_point.vert", "combiner_point.vert", "fixed_function.vert"}
 ARGUMENTS = ["-O1", "-nofastmath", "-bestprecision", "-nofastint", "-Werror"]
 
 

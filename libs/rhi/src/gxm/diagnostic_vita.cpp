@@ -354,6 +354,10 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
     if (!fragments_.admits(frame, err) || !texture_fragments_.admits(frame, err) || !linear_fragments_.admits(frame, err))
         return false;
     std::vector<std::optional<unsigned>> native_draws;
+    // Fixed vertices share native's bounded pair cache. Check it before any
+    // fragment family patches GPU handles, so overflow leaves live keys intact.
+    const auto vertex_admitted=native_programs_.admits(frame,err,combiners_.preview(frame));
+    if (vertex_admitted!=gxm::PrepareResult::Ready) return false;
     const auto combiner_prepared=combiners_.prepare(frame,err);
     if (combiner_prepared!=gxm::PrepareResult::Ready) {
         failed_=combiner_prepared==gxm::PrepareResult::DriverFailure; return false;
@@ -617,6 +621,9 @@ void Diagnostic::report_statistics() {
         static_cast<unsigned long long>(combo.bank_misses),static_cast<unsigned long long>(combo.budget_rejections));
     options_.log(line);
     const auto native = vertex_statistics();
+    std::snprintf(line,sizeof line,"GXM fixed vertex admission: %llu GPU draws; shared 32-pair bound",
+        static_cast<unsigned long long>(native.fixed_gpu_draws));
+    options_.log(line);
     std::snprintf(line,sizeof line,"GXM native vertex admission: %llu GPU, %llu CPU draws; %llu bank misses, %llu numeric rejects, %llu budget rejects; %u retained program pairs",
         static_cast<unsigned long long>(native.gpu_draws),static_cast<unsigned long long>(native.cpu_draws),
         static_cast<unsigned long long>(native.bank_misses),static_cast<unsigned long long>(native.numeric_rejections),
@@ -638,7 +645,7 @@ GxmTextureStatistics Diagnostic::texture_statistics() const {
 }
 GxmVertexStatistics Diagnostic::vertex_statistics() const {
     const auto& s = native_programs_.statistics();
-    return {s.gpu_draws,s.cpu_draws,s.bank_misses,s.numeric_rejections,s.budget_rejections,native_programs_.size()};
+    return {s.gpu_draws,s.cpu_draws,s.bank_misses,s.numeric_rejections,s.budget_rejections,native_programs_.size(),s.fixed_gpu_draws};
 }
 
 Diagnostic::~Diagnostic() {

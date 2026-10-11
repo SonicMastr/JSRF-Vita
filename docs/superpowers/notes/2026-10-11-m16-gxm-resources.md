@@ -68,9 +68,11 @@ SQLite export. No GPU-cycle, bandwidth saving or real-game FPS claim follows.
 After qualification, the devkit's original memory setting 1 was restored and
 read back after reboot; only SceShell was running.
 
-`VertexMode::FixedFunction` remains rejected by GXM admission, although
+At this checkpoint, `VertexMode::FixedFunction` remained rejected by GXM admission, although
 `libs/xd3d8/src/fixed_function.cpp` records it. GPU matrix, lighting and texgen
 integration is the next concrete vertex gap. The native host currently selects
 null, GLES2 or SDL GPU. Production shader census/budgets, broader NV2A domains,
 other-platform vertices, real-game image/hash/audio/performance validation and
 whole-milestone suites/reviewer/PR/merge remain open.
+The later [fixed vertex checkpoint](2026-10-11-m16-gxm-fixed-vertices.md)
+qualifies GPU matrices, lighting and texgen; production gates remain open.

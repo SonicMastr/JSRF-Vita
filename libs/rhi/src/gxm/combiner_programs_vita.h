@@ -14,6 +14,7 @@ class CombinerPrograms {
   public:
     bool initialize(SceGxmShaderPatcher*, GxmCombinerBank, std::string&);
     bool admits(const FrameList&, std::string&) const;
+    std::vector<CombinerSelection> preview(const FrameList&) const;
     PrepareResult prepare(const FrameList&, std::string&);
     bool uniforms(SceGxmContext*, const DrawCall&, const TextureDraw&, const TextureDescriptors&,
                   std::string&, unsigned draw_index);

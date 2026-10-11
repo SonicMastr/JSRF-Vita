@@ -14,7 +14,7 @@ $arguments = @('-O1', '-nofastmath', '-bestprecision', '-nofastint', '-Werror')
 $version = (& $compilerPath -version 2>&1 | Out-String).Trim()
 if ($LASTEXITCODE) { throw 'GXM compiler version query failed' }
 $records = @()
-foreach ($shader in @('diagnostic.vert', 'diagnostic.frag', 'present.vert', 'present.frag', 'texture.vert', 'texture.frag', 'texture_linear.frag', 'combiner.vert', 'combiner.frag', 'diagnostic_point.vert', 'texture_point.vert', 'combiner_point.vert')) {
+foreach ($shader in @('diagnostic.vert', 'diagnostic.frag', 'present.vert', 'present.frag', 'texture.vert', 'texture.frag', 'texture_linear.frag', 'combiner.vert', 'combiner.frag', 'diagnostic_point.vert', 'texture_point.vert', 'combiner_point.vert', 'fixed_function.vert')) {
     $stage = $shader.Split('.')[1]
     $source = Join-Path $sources "$shader.cg"
     $binary = Join-Path $outputPath "$shader.gxp"

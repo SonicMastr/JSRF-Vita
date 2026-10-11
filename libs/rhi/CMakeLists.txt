@@ -8,6 +8,7 @@ add_library(rhi_commands STATIC
   src/validate.cpp
   src/vertex_payload.cpp
   src/native_vertices.cpp
+  src/program_uniforms.cpp
   src/gles2/combiner_source.cpp
   src/gles2/program_inputs.cpp
   src/draw_types.cpp)
@@ -22,7 +23,7 @@ target_link_libraries(rhi_commands PUBLIC xshader)
 # Native GXM shares the real frame/validation code without pulling vitaGL's
 # archive compatibility wrappers or runtime compiler into the geometry app.
 add_library(rhi_gxm STATIC src/gxm/stream_slots.cpp src/gxm/diagnostic_support.cpp src/gxm/blend_keys.cpp
-  src/gxm/texture_heap.cpp src/gxm/raster_state.cpp src/gxm/combiner_bank.cpp src/gxm/combiner_keys.cpp src/gxm/vertex_bank.cpp src/gxm/vertex_keys.cpp src/gxm/vertex_fallback.cpp)
+  src/gxm/texture_heap.cpp src/gxm/raster_state.cpp src/gxm/combiner_bank.cpp src/gxm/combiner_keys.cpp src/gxm/vertex_bank.cpp src/gxm/vertex_keys.cpp src/gxm/vertex_fallback.cpp src/gxm/fixed_vertices.cpp)
 target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
 target_compile_features(rhi_gxm PUBLIC cxx_std_17)
 target_link_libraries(rhi_gxm PUBLIC rhi_commands)
@@ -45,7 +46,6 @@ add_library(rhi STATIC
   src/probe.cpp
   src/probe_report.cpp
   src/arena_runs.cpp
-  src/program_uniforms.cpp
   src/gles2/gl_api.cpp
   src/gles2/gl_driver.cpp
   src/gles2/gl_formats.cpp
@@ -137,6 +137,8 @@ if(VITA AND JSRF_GXM_SHADER_DIR)
       ${JSRF_GXM_SHADER_DIR}/combiner_point.vert.gxp ${JSRF_GXM_SHADER_DIR}/combiner_point.vert.sdb
       src/gxm/shaders/diagnostic_point.vert.cg src/gxm/shaders/texture_point.vert.cg
       src/gxm/shaders/combiner_point.vert.cg
+      ${JSRF_GXM_SHADER_DIR}/fixed_function.vert.gxp ${JSRF_GXM_SHADER_DIR}/fixed_function.vert.sdb
+      src/gxm/shaders/fixed_function.vert.cg
       ${CMAKE_SOURCE_DIR}/tools/gxm/verify_shader_bank.py
       ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_gxp.cmake
     VERBATIM)

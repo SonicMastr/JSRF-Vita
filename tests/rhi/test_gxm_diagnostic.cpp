@@ -430,3 +430,47 @@ TEST_CASE("GXM admits empty and owned resource-only frames without scene geometr
     CHECK(gxm::diagnostic_error(destroy).empty());
     CHECK(gxm::diagnostic_geometry_bytes(destroy)==0);
 }
+
+TEST_CASE("GXM admits compact GPU fixed-function vertices without CPU expansion") {
+    using namespace rhi;
+    FrameList frame; frame.begin_frame(1); frame.begin_pass({},{});
+    DrawCall draw; draw.program.vertex=VertexMode::FixedFunction;
+    draw.program.lighting=true; draw.program.tex_source[0]=TexSource::CameraSpaceNormal;
+    draw.program.tex_source[1]=TexSource::UV1; draw.program.tex_matrix[0]=true;
+    draw.layout.stride=24; draw.layout.count=3;
+    draw.layout.attributes[0]={AttribSlot::Position,AttribType::Float3,0};
+    draw.layout.attributes[1]={AttribSlot::Diffuse,AttribType::UByte4Norm,12};
+    draw.layout.attributes[2]={AttribSlot::Tex0,AttribType::Float2,16};
+    draw.vertices=frame.allocate(3*24); draw.count=3;
+    SUBCASE("triangles") {}
+    SUBCASE("default points remain compact") {
+        draw.prim=Prim::PointList;
+        CHECK(gxm::diagnostic_vertex_bytes(draw)==72);
+    }
+    SUBCASE("full combiners consume fixed outputs") { draw.program.combiners=true; }
+    SUBCASE("explicit point size can precede UV") {
+        draw.prim=Prim::PointList; draw.layout.count=4;
+        draw.layout.attributes[3]=draw.layout.attributes[2];
+        draw.layout.attributes[2]={AttribSlot::PointSize,AttribType::Float1,20};
+        const float size=7;
+        for (unsigned i=0;i<3;++i) std::memcpy(frame.arena_bytes(draw.vertices)+24*i+20,&size,4);
+        CHECK(gxm::diagnostic_vertex_bytes(draw)==72);
+    }
+    SUBCASE("negative point size before UV rejects") {
+        draw.prim=Prim::PointList; draw.layout.count=4;
+        draw.layout.attributes[3]=draw.layout.attributes[2];
+        draw.layout.attributes[2]={AttribSlot::PointSize,AttribType::Float1,20};
+        const float size=-1;
+        std::memcpy(frame.arena_bytes(draw.vertices)+20,&size,4);
+        frame.draw(draw); frame.end_pass(); frame.present();
+        CHECK(gxm::diagnostic_error(frame)=="GXM point size must be finite and nonnegative"); return;
+    }
+    SUBCASE("invalid texgen rejected") {
+        draw.program.tex_source[0]=TexSource(255);
+        frame.draw(draw); frame.end_pass(); frame.present();
+        CHECK_FALSE(gxm::diagnostic_error(frame).empty()); return;
+    }
+    frame.draw(draw); frame.end_pass(); frame.present();
+    REQUIRE(validate(frame).empty());
+    CHECK_MESSAGE(gxm::diagnostic_error(frame).empty(),gxm::diagnostic_error(frame));
+}

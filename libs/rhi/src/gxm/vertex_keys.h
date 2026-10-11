@@ -7,6 +7,7 @@
 namespace rhi::gxm {
 enum class VertexFragment { Color, Point, Linear, Full };
 struct VertexKey {
+    bool fixed_function = false;
     const GxmVertexBankEntry* entry = nullptr;
     VertexBindingPlan bindings;
     VertexFragment fragment = VertexFragment::Color;

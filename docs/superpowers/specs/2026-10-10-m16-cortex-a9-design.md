@@ -660,6 +660,29 @@ zero GPU cost or infer a bandwidth/FPS gain from readback checks.
   full Windows/Linux/portable/Vita checks pass warning-free, then one
   strongest-model whole-branch review and fix round, PR and merge.
 
+## Fixed-function GXM vertex integration
+
+Execute `VertexMode::FixedFunction` on the GPU from the original compact typed
+layout. Match M3b section 4.4 and M5-D5: row-vector world/view/projection,
+unnormalized transformed normals, one directional light, packed BGRA colors,
+UV0/UV1/camera-normal texgen and optional stage matrices, UV2/3 pass-through.
+Match the existing approximate normal matrix contract; do not silently alter
+it. D3D depth converts once; GXM's negative Y viewport already handles image
+orientation. Default missing position/UV W is one, normal/specular are zero,
+diffuse is opaque white and default point size is one.
+
+One strict offline Cg entry branches on per-draw vertex keys. Upload matrices
+as float4 rows to avoid host/Cg transpose ambiguity. Bind missing attributes
+from a small immutable stride-zero main-memory stream, separate from native
+NV2A's all-zero defaults; never expand fixed vertices per draw. Link fragments
+against the exact vertex GXP. Fixed and NV2A pairs share the existing 32-pair
+bound and geometry/USSE reservations. Preflight fixed-pair overflow atomically
+and recover with existing keys; no CPU transform fallback hides failed native
+integration. Normal/Razor device checks in both pools must independently prove
+matrix order, color/default packing, lighting, texgen/stage transforms, full
+combiner linkage, point/line/triangle transitions and source ownership before
+real-game GXM adoption. Production census/budgets remain a separate gate.
+
 ## Risks
 
 Specialized pixel variants times vertex variants/layouts can exhaust USSE;

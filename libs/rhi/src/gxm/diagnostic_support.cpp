@@ -1,5 +1,6 @@
 #include "diagnostic_support.h"
 #include "raster_state.h"
+#include "fixed_vertices.h"
 #include <rhi/vertex_payload.h>
 #include <cmath>
 #include <cstring>
@@ -34,10 +35,12 @@ VertexLayout add_point_size(VertexLayout layout, bool points) {
     return layout;
 }
 bool explicit_point_size(const DrawCall& draw) {
-    return draw.layout.count && draw.layout.attributes[draw.layout.count-1].slot == AttribSlot::PointSize;
+    for (unsigned i=0;i<draw.layout.count;++i)
+        if (draw.layout.attributes[i].slot==AttribSlot::PointSize) return true;
+    return false;
 }
 bool expand_point_vertices(const DrawCall& draw) {
-    return draw.prim == Prim::PointList && draw.program.vertex != VertexMode::Nv2a &&
+    return draw.prim == Prim::PointList && draw.program.vertex == VertexMode::PreTransformed &&
         !explicit_point_size(draw) && draw.layout.stride;
 }
 }
@@ -102,14 +105,24 @@ std::string diagnostic_error(const FrameList& frame) {
             return "GXM diagnostic draw exceeds a bounded geometry slot";
         const bool textured = program_reads_texture(draw.program, 0);
         const bool native = draw.program.vertex == VertexMode::Nv2a;
+        const bool fixed = draw.program.vertex == VertexMode::FixedFunction;
         const bool points = draw.prim == Prim::PointList && explicit_point_size(draw);
         const bool full = full_fragment(draw);
-        if (!native && full && !(draw.layout == diagnostic_combiner_layout(points)))
+        if (!native && !fixed && full && !(draw.layout == diagnostic_combiner_layout(points)))
             return "GXM full pixel path requires both colors and four coordinate sets";
-        if (!native && !full && !(draw.layout == diagnostic_textured_layout(points)) &&
+        if (!native && !fixed && !full && !(draw.layout == diagnostic_textured_layout(points)) &&
             (textured || !(draw.layout == diagnostic_layout(points))))
             return "GXM diagnostic requires clip-position/diffuse vertices with optional stage zero UV";
         auto base_program = draw.program;
+        if (fixed) {
+            VertexBindingPlan bindings; std::string reason;
+            if (!fixed_vertex_binding_plan(draw.layout,bindings,reason)) return reason;
+            for (auto source : draw.program.tex_source)
+                if (unsigned(source)>unsigned(TexSource::CameraSpaceNormal)) return "GXM invalid fixed texgen source";
+            base_program.vertex=VertexMode::PreTransformed; base_program.lighting=false;
+            base_program.tex_source[0]=base_program.tex_source[1]=TexSource::UV0;
+            base_program.tex_matrix[0]=base_program.tex_matrix[1]=false;
+        }
         if (native) base_program.vertex = VertexMode::PreTransformed;
         base_program.stages[0] = {}; base_program.stages[1] = {};
         base_program.combiners = false; base_program.combiner_textures = 0; base_program.alpha_test = CompareFunc::Always;
@@ -151,7 +164,9 @@ std::string diagnostic_error(const FrameList& frame) {
                 return "GXM invalid texture sampler";
         }
         if (points) {
-            const auto offset=draw.layout.attributes[draw.layout.count-1].offset;
+            uint16_t offset=0;
+            for (unsigned i=0;i<draw.layout.count;++i)
+                if (draw.layout.attributes[i].slot==AttribSlot::PointSize) offset=draw.layout.attributes[i].offset;
             for (size_t vertex=0;vertex<draw.vertices.size/draw.layout.stride;++vertex) {
                 uint32_t bits;
                 std::memcpy(&bits,frame.arena().data()+draw.vertices.offset+vertex*draw.layout.stride+offset,4);

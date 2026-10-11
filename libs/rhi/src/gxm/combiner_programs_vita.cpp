@@ -260,6 +260,11 @@ PrepareResult CombinerPrograms::prepare(const FrameList& frame, std::string& err
     }
     return PrepareResult::Ready;
 }
+std::vector<CombinerSelection> CombinerPrograms::preview(const FrameList& frame) const {
+    auto proposed=keys_; std::vector<CombinerSelection> selected; std::vector<bool> skip;
+    plan(frame,proposed,selected,skip);
+    return selected;
+}
 SceGxmFragmentProgram* CombinerPrograms::fragment(const PipelineState& pipeline, unsigned draw_index) const {
     const auto slot = selections_[draw_index].slot;
     return slot ? materials_[*slot].program : fragments_.get(pipeline);
