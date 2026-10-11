@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 #include <xshader/glsl_vertex.h>
 #include <xshader/vertex_domain.h>
+#include <xshader/cg_vertex.h>
 #include <limits>
 
 namespace {
@@ -15,6 +16,44 @@ Instruction move_input(uint8_t input, Output output) {
     ins.final = true;
     return ins;
 }
+}
+
+TEST_CASE("GPU vertex: native Cg shares bindings instructions and explicit input arguments") {
+    auto ins = move_input(7,Output::Pos);
+    ins.mac = MacOp::Mad; ins.b.type = ins.c.type = RegType::Constant;
+    ins.constant_index = -37;
+    Program program{{ins}};
+    VertexGlsl glsl;
+    VertexCg cg;
+    std::string reason;
+    REQUIRE(build_glsl_vertex(program,{},glsl,reason));
+    REQUIRE(build_cg_vertex(program,{},cg,reason));
+    CHECK(cg.inputs == glsl.inputs); CHECK(cg.constants == glsl.constants);
+    CHECK(cg.source.find("precision highp") == std::string::npos);
+    CHECK(cg.source.find("attribute ") == std::string::npos);
+    CHECK(cg.source.find("vec4") == std::string::npos);
+    CHECK(cg.source.find("uniform float4 nv_constant_59;") != std::string::npos);
+    CHECK(cg.source.find("out float nv_fog, float4 nv_input_7)") != std::string::npos);
+    CHECK(cg.source.find("nv_mac.x = nv_mul(nv_a.x, nv_b.x) + nv_c.x;") != std::string::npos);
+    VertexCgLimits limits;
+    limits.declared_inputs = 0;
+    REQUIRE(build_cg_vertex(program,limits,cg,reason));
+    CHECK(cg.inputs.empty());
+    CHECK(cg.source.find("nv_input_7") == std::string::npos);
+    CHECK(cg.source.find("float4(0.0).xyzw") != std::string::npos);
+    limits.auxiliary_outputs = true;
+    REQUIRE(build_cg_vertex(program,limits,cg,reason));
+    CHECK(cg.auxiliary_outputs);
+    CHECK(cg.source.find("out float4 nv_pts, out float4 nv_b0, out float4 nv_b1") != std::string::npos);
+    ins.relative = true; program.code = {ins};
+    limits.relative_constants = true; limits.constants = 192;
+    REQUIRE(build_cg_vertex(program,limits,cg,reason));
+    CHECK(cg.relative_constants); CHECK(cg.constants.size() == 192);
+    CHECK(cg.source.find("uniform float4 nv_constants[192]") != std::string::npos);
+    CHECK(cg.source.find("float4 nv_constant_at(int nv_index)") != std::string::npos);
+    program.code[0].final = false;
+    CHECK_FALSE(build_cg_vertex(program,limits,cg,reason));
+    CHECK(cg.source.empty()); CHECK(reason == "vertex program has no END");
 }
 
 TEST_CASE("GLSL vertex: intermediate admission rejects finite-binding division through zero and chained overflow") {

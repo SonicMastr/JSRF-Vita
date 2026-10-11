@@ -1,29 +1,11 @@
 #pragma once
 // M16-D3: pure NV2A-to-GLSL lowering. The caller supplies expanded inputs,
 // numeric constants and the window-to-clip tail; no guest pointers survive.
-#include "xshader.h"
+#include "gpu_vertex.h"
 
 namespace xshader {
-struct VertexGlslLimits {
-    uint16_t declared_inputs = 0xFFFF;
-    size_t attributes = 8;
-    size_t constants = 96;
-    bool relative_constants = false; // explicit admission of the complete 192-slot array
-    // Export oPts/oB0/oB1 for backends that consume them. The ordinary entry
-    // signature/cache identity and CPU VertexOut stride stay unchanged.
-    bool auxiliary_outputs = false;
-};
-
-struct VertexGlsl {
-    // Declarations/helpers plus nv2a_vertex(out pos, d0, d1, t0..t3, fog).
-    // With auxiliary_outputs, append (out pts, out b0, out b1), all vec4.
-    // The caller appends main(), including exactly one target conversion.
-    std::string source;
-    std::vector<uint8_t> inputs;     // attribute locations in this order
-    std::vector<uint8_t> constants;  // guest constant slots, biased by 96
-    bool relative_constants = false;
-    bool auxiliary_outputs = false;
-};
+using VertexGlslLimits = VertexGpuLimits;
+using VertexGlsl = VertexGpuSource;
 
 // False clears out and supplies a fallback reason. Relative constants are
 // refused unless the caller explicitly admits all 192 slots. Backend compile

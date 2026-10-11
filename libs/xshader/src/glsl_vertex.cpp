@@ -1,4 +1,7 @@
+// M16-D3/D8: shared decoded instruction emission for GLSL ES and native Cg.
+// Backend declarations/types differ; NV2A source/destination rules do not.
 #include "xshader/glsl_vertex.h"
+#include "xshader/cg_vertex.h"
 #include "nv2a_ops.h"
 #include <array>
 #include <cstring>
@@ -40,7 +43,22 @@ bool glsl_vertex_data_supported(const VertexGlsl& program, const float (&constan
     }
     return true;
 }
+
 namespace {
+enum class Dialect { Glsl, Cg };
+const char* vector_type(Dialect dialect) { return dialect == Dialect::Cg ? "float4" : "vec4"; }
+// Fixed helper templates share arithmetic, not a generated GLSL translation.
+// Only the vector type differs. GLSL templates are appended byte-for-byte to
+// retain qualified cache identities; native Cg uses its actual float4 type.
+void append_template(std::string& code, const char* text, Dialect dialect) {
+    if (dialect == Dialect::Glsl) { code += text; return; }
+    const std::string helper(text);
+    size_t first = 0;
+    for (size_t at = helper.find("vec4"); at != std::string::npos; at = helper.find("vec4",first)) {
+        code.append(helper,first,at-first); code += "float4"; first = at+4;
+    }
+    code.append(helper,first,std::string::npos);
+}
 constexpr char kComponents[] = "xyzw";
 std::string reg_name(unsigned index) { return index == 12 ? "nv_pos" : "nv_r" + std::to_string(index); }
 const char* output_name(Output output) {
@@ -67,7 +85,7 @@ struct Bindings {
     bool relative_constants = false;
 };
 
-bool add_source(const Source& source, const Instruction& ins, const VertexGlslLimits& limits,
+bool add_source(const Source& source, const Instruction& ins, const VertexGpuLimits& limits,
                 Bindings& bindings, std::string& reason) {
     for (const auto component : source.swizzle)
         if (component > 3) { reason = "invalid vertex source"; return false; }
@@ -93,14 +111,14 @@ bool add_source(const Source& source, const Instruction& ins, const VertexGlslLi
     return false;
 }
 
-std::string source_expr(const Source& source, const Instruction& ins, const VertexGlslLimits& limits,
-                        bool relative_constants) {
+std::string source_expr(const Source& source, const Instruction& ins, const VertexGpuLimits& limits,
+                        bool relative_constants, Dialect dialect) {
     std::string result;
     switch (source.type) {
     case RegType::Temp: result = reg_name(source.index); break;
     case RegType::Input:
         result = (limits.declared_inputs & (1u << ins.input_index)) ?
-                 "nv_input_" + std::to_string(ins.input_index) : "vec4(0.0)";
+                 "nv_input_" + std::to_string(ins.input_index) : std::string(vector_type(dialect))+"(0.0)";
         break;
     case RegType::Constant:
         if (ins.relative)
@@ -121,7 +139,7 @@ void write_masked(std::string& code, const std::string& destination, const std::
             code += destination + "." + kComponents[lane] + " = " + value + "." + kComponents[lane] + ";\n";
 }
 
-void emit_mac(std::string& code, MacOp op) {
+void emit_mac(std::string& code, MacOp op, Dialect dialect) {
     if (op == MacOp::Mov) { code += "nv_mac = nv_a;\n"; return; }
     if (op == MacOp::Arl) {
         // Facts §4: floor, NaN -> -1000, clamp before integer conversion.
@@ -130,7 +148,7 @@ void emit_mac(std::string& code, MacOp op) {
         return;
     }
     if (op == MacOp::Dst) {
-        code += "nv_mac = vec4(1.0, nv_mul(nv_a.y, nv_b.y), nv_a.z, nv_b.w);\n";
+        code += std::string("nv_mac = ")+vector_type(dialect)+"(1.0, nv_mul(nv_a.y, nv_b.y), nv_a.z, nv_b.w);\n";
         return;
     }
     if (op == MacOp::Dp3 || op == MacOp::Dp4 || op == MacOp::Dph) {
@@ -140,7 +158,7 @@ void emit_mac(std::string& code, MacOp op) {
         for (int lane = 1; lane < count; ++lane)
             code += std::string("nv_dot = nv_dot + nv_mul(nv_a.") + kComponents[lane] + ", nv_b." + kComponents[lane] + ");\n";
         if (op == MacOp::Dph) code += "nv_dot = nv_dot + nv_b.w;\n";
-        code += "nv_mac = vec4(nv_dot);\n";
+        code += std::string("nv_mac = ")+vector_type(dialect)+"(nv_dot);\n";
         return;
     }
     for (int lane = 0; lane < 4; ++lane) {
@@ -161,20 +179,20 @@ void emit_mac(std::string& code, MacOp op) {
     }
 }
 
-void emit_instruction(std::string& code, const Instruction& ins, const VertexGlslLimits& limits,
-                      bool relative_constants) {
+void emit_instruction(std::string& code, const Instruction& ins, const VertexGpuLimits& limits,
+                      bool relative_constants, Dialect dialect) {
     const bool mac = ins.mac != MacOp::Nop, ilu = ins.ilu != IluOp::Nop;
-    code += "{\nvec4 nv_mac = vec4(0.0);\nvec4 nv_ilu = vec4(0.0);\n";
+    append_template(code,"{\nvec4 nv_mac = vec4(0.0);\nvec4 nv_ilu = vec4(0.0);\n",dialect);
     // Facts §4 dual issue: snapshot all used sources before either destination.
-    if (mac) code += "vec4 nv_a = " + source_expr(ins.a, ins, limits, relative_constants) + ";\n";
-    if (detail::mac_reads_b(ins.mac)) code += "vec4 nv_b = " + source_expr(ins.b, ins, limits, relative_constants) + ";\n";
-    if (ilu || detail::mac_reads_c(ins.mac)) code += "vec4 nv_c = " + source_expr(ins.c, ins, limits, relative_constants) + ";\n";
-    if (mac) emit_mac(code, ins.mac);
+    if (mac) code += std::string(vector_type(dialect))+" nv_a = " + source_expr(ins.a, ins, limits, relative_constants,dialect) + ";\n";
+    if (detail::mac_reads_b(ins.mac)) code += std::string(vector_type(dialect))+" nv_b = " + source_expr(ins.b, ins, limits, relative_constants,dialect) + ";\n";
+    if (ilu || detail::mac_reads_c(ins.mac)) code += std::string(vector_type(dialect))+" nv_c = " + source_expr(ins.c, ins, limits, relative_constants,dialect) + ";\n";
+    if (mac) emit_mac(code, ins.mac,dialect);
     switch (ins.ilu) {
     case IluOp::Mov: code += "nv_ilu = nv_c;\n"; break;
-    case IluOp::Rcp: code += "nv_ilu = vec4(1.0 / nv_c.x);\n"; break;
-    case IluOp::Rcc: code += "nv_ilu = vec4(nv_rcc(nv_c.x));\n"; break;
-    case IluOp::Rsq: code += "nv_ilu = vec4(nv_rsq(nv_c.x));\n"; break;
+    case IluOp::Rcp: append_template(code,"nv_ilu = vec4(1.0 / nv_c.x);\n",dialect); break;
+    case IluOp::Rcc: append_template(code,"nv_ilu = vec4(nv_rcc(nv_c.x));\n",dialect); break;
+    case IluOp::Rsq: append_template(code,"nv_ilu = vec4(nv_rsq(nv_c.x));\n",dialect); break;
     case IluOp::Exp: code += "nv_ilu = nv_exp(nv_c.x);\n"; break;
     case IluOp::Log: code += "nv_ilu = nv_log(nv_c.x);\n"; break;
     case IluOp::Lit: code += "nv_ilu = nv_lit(nv_c);\n"; break;
@@ -269,20 +287,23 @@ nv_d0 = nv_pos; nv_d1 = nv_pos;
 nv_uv0 = nv_pos; nv_uv1 = nv_pos; nv_uv2 = nv_pos; nv_uv3 = nv_pos;
 nv_fog = 0.0;
 )";
-void append_entry(std::string& code, bool auxiliary) {
-    code += kColourHelpers;
-    code += "void nv2a_vertex(out vec4 nv_pos, out vec4 nv_d0, out vec4 nv_d1,\n"
+void append_entry(std::string& code, const VertexGpuSource& result, Dialect dialect) {
+    append_template(code,kColourHelpers,dialect);
+    std::string signature = "void nv2a_vertex(out vec4 nv_pos, out vec4 nv_d0, out vec4 nv_d1,\n"
             "                 out vec4 nv_uv0, out vec4 nv_uv1, out vec4 nv_uv2, out vec4 nv_uv3, out float nv_fog";
-    if (auxiliary) code += ", out vec4 nv_pts, out vec4 nv_b0, out vec4 nv_b1";
-    code += ") {";
-    code += kEntryInitialization;
-    if (auxiliary) code += "nv_pts = nv_pos; nv_b0 = nv_pos; nv_b1 = nv_pos;\n";
-    else code += "vec4 nv_pts = nv_pos; vec4 nv_b0 = nv_pos; vec4 nv_b1 = nv_pos;\n";
+    if (result.auxiliary_outputs) signature += ", out vec4 nv_pts, out vec4 nv_b0, out vec4 nv_b1";
+    if (dialect == Dialect::Cg)
+        for (auto input : result.inputs) signature += ", vec4 nv_input_"+std::to_string(input);
+    signature += ") {";
+    append_template(code,signature.c_str(),dialect);
+    append_template(code,kEntryInitialization,dialect);
+    if (result.auxiliary_outputs) code += "nv_pts = nv_pos; nv_b0 = nv_pos; nv_b1 = nv_pos;\n";
+    else append_template(code,"vec4 nv_pts = nv_pos; vec4 nv_b0 = nv_pos; vec4 nv_b1 = nv_pos;\n",dialect);
     code += "int nv_a0 = 0;\n";
 }
-} // namespace
 
-bool build_glsl_vertex(const Program& program, const VertexGlslLimits& limits, VertexGlsl& out, std::string& reason) {
+bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, VertexGpuSource& out,
+                      std::string& reason, Dialect dialect) {
     out = {};
     reason.clear();
     Bindings bindings;
@@ -316,7 +337,7 @@ bool build_glsl_vertex(const Program& program, const VertexGlslLimits& limits, V
         if (ins.final) { ended = true; break; }
     }
     if (!ended) { reason = "vertex program has no END"; return false; }
-    VertexGlsl result;
+    VertexGpuSource result;
     result.relative_constants = bindings.relative_constants;
     result.auxiliary_outputs = limits.auxiliary_outputs;
     for (size_t i = 0; i < bindings.inputs.size(); ++i)
@@ -325,31 +346,34 @@ bool build_glsl_vertex(const Program& program, const VertexGlslLimits& limits, V
         if (bindings.constants[i]) result.constants.push_back(uint8_t(i));
     if (result.inputs.size() > limits.attributes) { reason = "vertex attribute budget exceeded"; return false; }
     if (result.constants.size() > limits.constants) { reason = "vertex constant budget exceeded"; return false; }
-    result.source = "precision highp float;\nprecision highp int;\n";
-    for (const auto input : result.inputs)
-        result.source += "attribute vec4 nv_input_" + std::to_string(input) + ";\n";
+    if (dialect == Dialect::Glsl) {
+        result.source = "precision highp float;\nprecision highp int;\n";
+        for (const auto input : result.inputs)
+            result.source += "attribute vec4 nv_input_" + std::to_string(input) + ";\n";
+    }
     if (result.relative_constants) {
         // Facts section 4: relative reads outside c[-96..95] yield zero.
         // Bound the actual load even if a driver speculates both select arms.
-        result.source += R"(
+        append_template(result.source,R"(
 uniform vec4 nv_constants[192];
 vec4 nv_constant_at(int nv_index) {
     int safe_index = nv_index < 0 ? 0 : (nv_index > 191 ? 191 : nv_index);
     vec4 value = nv_constants[safe_index];
     return nv_index < 0 || nv_index > 191 ? vec4(0.0) : value;
 }
-)";
+)",dialect);
     } else {
         for (const auto slot : result.constants)
-            result.source += "uniform vec4 nv_constant_" + std::to_string(slot) + ";\n";
+            result.source += std::string("uniform ")+vector_type(dialect)+" nv_constant_" + std::to_string(slot) + ";\n";
     }
-    result.source += kArithmeticHelpers;
-    if (used_ilu[unsigned(IluOp::Exp)]) result.source += kExpHelper;
-    if (used_ilu[unsigned(IluOp::Log)]) result.source += kLogHelper;
-    if (used_ilu[unsigned(IluOp::Lit)]) result.source += kLitHelper;
-    append_entry(result.source, result.auxiliary_outputs);
-    for (unsigned i = 0; i < 12; ++i) result.source += "vec4 " + reg_name(i) + " = vec4(0.0);\n";
-    for (size_t i = 0; i < count; ++i) emit_instruction(result.source, program.code[i], limits, result.relative_constants);
+    append_template(result.source,kArithmeticHelpers,dialect);
+    if (used_ilu[unsigned(IluOp::Exp)]) append_template(result.source,kExpHelper,dialect);
+    if (used_ilu[unsigned(IluOp::Log)]) append_template(result.source,kLogHelper,dialect);
+    if (used_ilu[unsigned(IluOp::Lit)]) append_template(result.source,kLitHelper,dialect);
+    append_entry(result.source, result,dialect);
+    for (unsigned i = 0; i < 12; ++i)
+        result.source += std::string(vector_type(dialect))+" " + reg_name(i) + " = "+vector_type(dialect)+"(0.0);\n";
+    for (size_t i = 0; i < count; ++i) emit_instruction(result.source, program.code[i], limits, result.relative_constants,dialect);
     result.source += "nv_d0 = nv_colour4(nv_d0);\nnv_d1 = nv_colour4(nv_d1);\n";
     if (result.auxiliary_outputs)
         // Facts 4: back colors have the same NaN-to-one/clamp rule as D0/D1.
@@ -357,5 +381,13 @@ vec4 nv_constant_at(int nv_index) {
     result.source += "}\n";
     out = std::move(result);
     return true;
+}
+} // namespace
+
+bool build_glsl_vertex(const Program& program, const VertexGlslLimits& limits, VertexGlsl& out, std::string& reason) {
+    return build_gpu_vertex(program,limits,out,reason,Dialect::Glsl);
+}
+bool build_cg_vertex(const Program& program, const VertexCgLimits& limits, VertexCg& out, std::string& reason) {
+    return build_gpu_vertex(program,limits,out,reason,Dialect::Cg);
 }
 }
