@@ -606,16 +606,17 @@ void Diagnostic::report_statistics() {
     options_.log(line);
     const auto texture = texture_statistics();
     std::snprintf(line, sizeof line,
-        "GXM textures: %llu uploaded bytes, %llu initialized bytes, %llu copy-on-write images, %llu pool fragment waits; %u images, %u resident bytes",
+        "GXM textures: %llu uploaded bytes, %llu initialized bytes, %llu copy-on-write images, %llu pool fragment waits; %u images, %u resident bytes; %llu preserved mip bytes",
         static_cast<unsigned long long>(texture.uploaded_bytes), static_cast<unsigned long long>(texture.initialized_bytes),
         static_cast<unsigned long long>(texture.copied_images), static_cast<unsigned long long>(texture.fragment_waits),
-        unsigned(texture.resident_images), texture.resident_bytes);
+        unsigned(texture.resident_images), texture.resident_bytes,
+        static_cast<unsigned long long>(texture.preserved_bytes));
     options_.log(line);
 }
 
 GxmTextureStatistics Diagnostic::texture_statistics() const {
     return {texture_memory_.upload_bytes(), texture_memory_.initialized_bytes(), texture_memory_.copied_images(),
-            texture_waits_, textures_.resident_bytes(), textures_.resident_images()};
+            texture_waits_, textures_.resident_bytes(), textures_.resident_images(),texture_memory_.preserved_bytes()};
 }
 GxmVertexStatistics Diagnostic::vertex_statistics() const {
     const auto& s = native_programs_.statistics();

@@ -44,27 +44,51 @@ bool compressed_texture(TextureFormat format) {
     return format==TextureFormat::BC1 || format==TextureFormat::BC2;
 }
 bool valid_texture_desc(const TextureDesc& desc) {
-    if (!desc.width || !desc.height || desc.width>4096 || desc.height>4096 || desc.mip_levels!=1) return false;
+    if (!desc.width || !desc.height || desc.width>4096 || desc.height>4096 || !desc.mip_levels) return false;
+    uint32_t levels=1;
+    for(uint32_t extent=std::max(desc.width,desc.height);extent>1;extent/=2) ++levels;
+    if(desc.mip_levels>levels) return false;
     if (desc.usage==TextureUsage::Sampled) return desc.format==TextureFormat::RGBA8 || compressed_texture(desc.format);
+    if(desc.mip_levels!=1) return false;
     if (desc.usage==TextureUsage::ColorTarget) return desc.format==TextureFormat::RGBA8;
     return desc.usage==TextureUsage::DepthTarget && desc.format==TextureFormat::D24S8;
 }
-void copy_texture_pixels(const TextureImage& image, const void* source, void* destination) {
+TextureMipLayout texture_mip_layout(const TextureDesc& desc, uint32_t mip) {
+    // SDK sce_texture_core/common/gxt_util.cpp: derive mip backing from the
+    // enclosing base extents, not independently rounded logical mip sizes.
+    // UBC levels bottom out at one block; linear RGBA keeps an eight-pixel pitch.
+    const bool compressed=compressed_texture(desc.format);
+    const uint32_t minimum=compressed?4:1;
+    uint32_t width=compressed || desc.mip_levels>1?padded_extent(desc.width):desc.width;
+    uint32_t height=compressed || desc.mip_levels>1?padded_extent(desc.height):desc.height;
+    uint32_t offset=0;
+    for(uint32_t level=0;;++level) {
+        width=std::max(width,minimum); height=std::max(height,minimum);
+        const uint32_t row=compressed?(width/4)*(desc.format==TextureFormat::BC1?8:16):((width+7)&~7u)*4;
+        const uint32_t bytes=row*(compressed?height/4:height);
+        if(level==mip) return {offset,row,bytes,compressed?width:row/4,height};
+        offset+=bytes; width=std::max(width/2,minimum); height=std::max(height/2,minimum);
+    }
+}
+void copy_texture_pixels(const TextureImage& image, const void* source, void* destination, uint32_t mip) {
     const auto* src=static_cast<const uint8_t*>(source);
-    auto* dst=static_cast<uint8_t*>(destination);
+    const auto level=texture_mip_layout(image.desc,mip);
+    auto* dst=static_cast<uint8_t*>(destination)+level.offset;
+    const uint32_t logical_width=std::max(image.desc.width>>mip,1u);
+    const uint32_t logical_height=std::max(image.desc.height>>mip,1u);
     if (!compressed_texture(image.desc.format)) {
-        const uint32_t row=image.desc.width*4;
-        if (row==image.row_bytes) std::memcpy(dst,src,size_t(row)*image.desc.height);
-        else for (uint32_t y=0;y<image.desc.height;++y)
-            std::memcpy(dst+size_t(y)*image.row_bytes,src+size_t(y)*row,row);
+        const uint32_t row=logical_width*4;
+        if (row==level.row_bytes) std::memcpy(dst,src,size_t(row)*logical_height);
+        else for (uint32_t y=0;y<logical_height;++y)
+            std::memcpy(dst+size_t(y)*level.row_bytes,src+size_t(y)*row,row);
         return;
     }
     // SDK gxt_util.cpp: UBC blocks are 4x4, retain their encoded bytes and
     // swizzle the block grid, padded to power-of-two extents. Compute column
     // addresses once per dirty upload, not once per block or sampled draw.
     const uint32_t block_bytes=image.desc.format==TextureFormat::BC1?8:16;
-    const uint32_t columns=(image.desc.width+3)/4, rows=(image.desc.height+3)/4;
-    const uint32_t width=padded_extent(columns), height=padded_extent(rows);
+    const uint32_t columns=(logical_width+3)/4, rows=(logical_height+3)/4;
+    const uint32_t width=level.storage_width/4, height=level.storage_height/4;
     std::vector<uint32_t> column_offsets(columns);
     for (uint32_t x=0;x<columns;++x) column_offsets[x]=block_address(x,0,width,height);
     for (uint32_t y=0;y<rows;++y) {
@@ -73,6 +97,24 @@ void copy_texture_pixels(const TextureImage& image, const void* source, void* de
             copy_block(src+(size_t(y)*columns+x)*block_bytes,
                 dst+size_t(row|column_offsets[x])*block_bytes,block_bytes);
     }
+}
+uint32_t initialize_texture_revision(const TextureWrite& write, void* pool) {
+    auto* bytes=static_cast<uint8_t*>(pool);
+    auto* destination=bytes+write.image.offset;
+    if(!write.copy_source) {
+        std::memset(destination,0,write.image.bytes);
+        return 0;
+    }
+    // The replaced level is a whole upload. Avoid copying its old bytes or
+    // zeroing preserved levels: only two contiguous unchanged ranges cross
+    // CDRAM. The old sampled image remains pinned until fragments complete.
+    const auto level=texture_mip_layout(write.image.desc,write.replaced_mip);
+    const auto* source=bytes+*write.copy_source;
+    std::memcpy(destination,source,level.offset);
+    std::memset(destination+level.offset,0,level.bytes);
+    const uint32_t end=level.offset+level.bytes;
+    std::memcpy(destination+end,source+end,write.image.bytes-end);
+    return write.image.bytes-level.bytes;
 }
 bool manual_linear_filter(const TextureDesc&, const Sampler& sampler) {
     return sampler.min == Filter::Linear && sampler.mag == Filter::Linear;
@@ -90,14 +132,10 @@ std::optional<TextureImage> TextureHeap::allocate(TextureId id, const TextureDes
     // pitch. DF32/S8 uses a 32-sample pitch (SDK surface.h / defs.h), with
     // conservative full border-tile backing for partial renders (M16-D8).
     const bool depth = desc.usage == TextureUsage::DepthTarget;
-    const uint32_t alignment = depth ? 32 : 8;
-    const bool compressed=compressed_texture(desc.format);
-    const uint32_t block_bytes=desc.format==TextureFormat::BC1?8:16;
-    const uint32_t row_bytes = compressed ? padded_extent((desc.width+3)/4)*block_bytes :
-        ((desc.width + alignment - 1) & ~(alignment - 1)) * 4;
-    const uint32_t rows = compressed ? padded_extent((desc.height+3)/4) :
-        depth ? (desc.height + 31) & ~31u : desc.height;
-    const uint64_t plane_bytes = uint64_t(row_bytes) * rows;
+    const auto first=texture_mip_layout(desc,0);
+    const auto last=texture_mip_layout(desc,desc.mip_levels-1);
+    const uint32_t row_bytes=depth?((desc.width+31)&~31u)*4:first.row_bytes;
+    const uint64_t plane_bytes=depth?uint64_t(row_bytes)*((desc.height+31)&~31u):last.offset+last.bytes;
     // A singleton BC1 block is eight bytes, but each subsequent image base
     // must still satisfy SDK SCE_GXM_TEXTURE_ALIGNMENT (16 bytes).
     const uint64_t bytes = ((depth ? plane_bytes + plane_bytes / 4 : plane_bytes)+15)&~uint64_t(15);
@@ -148,7 +186,7 @@ bool TextureHeap::prepare(const FrameList& frame, uint64_t serial, uint64_t comp
             const auto& create = frame.texture_creates()[creates++];
             const auto& desc = create.desc;
             if (!valid_texture_desc(desc)) {
-                err = "GXM image requires RGBA8/BC1/BC2 sample or RGBA8/D24S8 target level zero within 4096x4096"; return false;
+                err = "GXM image requires valid RGBA8/BC1/BC2 sampled mips or RGBA8/D24S8 target level zero within 4096x4096"; return false;
             }
             const auto image = next.allocate(create.id, desc);
             if (!image) {
@@ -178,6 +216,7 @@ bool TextureHeap::prepare(const FrameList& frame, uint64_t serial, uint64_t comp
             auto* image = next.find(next.current_.at(update.id));
             if (image->last_fragment > next.completed_) {
                 const auto desc = image->desc;
+                const auto previous_offset=image->offset;
                 image->current = false;
                 const auto replacement = next.allocate(update.id, desc);
                 if (!replacement) {
@@ -185,7 +224,12 @@ bool TextureHeap::prepare(const FrameList& frame, uint64_t serial, uint64_t comp
                     err = "GXM texture copy-on-write budget exhausted"; return false;
                 }
                 next.current_[update.id] = replacement->offset;
-                proposed.writes.push_back({*replacement, std::nullopt, true});
+                TextureWrite initialize{*replacement,std::nullopt,true};
+                if(desc.mip_levels>1) {
+                    initialize.copy_source=previous_offset;
+                    initialize.replaced_mip=update.mip;
+                }
+                proposed.writes.push_back(initialize);
                 image = next.find(replacement->offset);
             }
             proposed.writes.push_back({*image, index});

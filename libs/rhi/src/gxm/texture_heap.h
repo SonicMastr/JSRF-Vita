@@ -22,10 +22,20 @@ struct TextureWrite {
     // the frame's updates, including separately owned pixel bursts (M16-D8).
     std::optional<size_t> update;
     bool copy_on_write = false;
+    std::optional<uint32_t> copy_source = std::nullopt;
+    uint32_t replaced_mip = 0;
 };
-// Copy an admitted level-zero upload directly into its native storage.
+struct TextureMipLayout {
+    uint32_t offset = 0, row_bytes = 0, bytes = 0;
+    uint32_t storage_width = 0, storage_height = 0;
+};
+TextureMipLayout texture_mip_layout(const TextureDesc&, uint32_t mip);
+// Initialize a revision in the pool, preserving unchanged mips on COW.
+// Returns bytes copied from the old native revision; other bytes are zeroed.
+uint32_t initialize_texture_revision(const TextureWrite&, void* pool);
+// Copy an admitted whole-mip upload directly into its native storage.
 // Compressed blocks are reordered, never decoded or expanded.
-void copy_texture_pixels(const TextureImage&, const void* source, void* destination);
+void copy_texture_pixels(const TextureImage&, const void* source, void* destination, uint32_t mip = 0);
 using TextureDraw = std::array<std::optional<TextureImage>, 4>;
 struct TexturePass {
     std::optional<TextureImage> color, depth;

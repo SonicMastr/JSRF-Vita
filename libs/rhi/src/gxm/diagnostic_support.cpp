@@ -59,7 +59,11 @@ std::string diagnostic_error(const FrameList& frame) {
     for (const auto& op : frame.clears()) if (!valid_clear(op)) return "GXM invalid ordered clear";
     for (const auto& create : frame.texture_creates()) {
         if (!valid_texture_desc(create.desc))
-            return "GXM diagnostic supports RGBA8/BC1/BC2 samples and RGBA8/D24S8 targets at level zero only";
+            return "GXM diagnostic texture descriptor is not supported";
+        // Mip ownership/storage is prepared, but manual filter/LOD parity must
+        // pass actual-RHI device qualification before admitting mip sampling.
+        if (create.desc.mip_levels != 1)
+            return "GXM mip sampling is not yet qualified";
     }
     for (const auto& draw : frame.draws()) {
         if (diagnostic_draw_bytes(draw) > kDiagnosticSlotBytes)

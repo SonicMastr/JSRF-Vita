@@ -480,6 +480,16 @@ Normal/Razor actual-RHI qualification passes 69 compressed references per
 geometry pool and 55 native/CPU parity cases with zero pixel error; evidence
 and the remaining gates are recorded in the
 [compressed-texture note](../notes/2026-10-10-m16-gxm-compressed.md).
+Mip ownership preparation derives contiguous level offsets from padded base
+extents (SDK `sce_texture_core/common/gxt_util.cpp`), preserving a minimum 4x4
+UBC block and an eight-pixel RGBA linear pitch. Uploads write only their logical
+whole level. A queued partial-mip revision copies the unchanged prefix/suffix
+from its pinned predecessor and initializes only the replaced level; completed
+revisions update in place. Report preserved native mip bytes separately from
+source uploads and zero initialization so CDRAM copy cost remains visible.
+This preparation does not admit mip sampling: the diagnostic gate stays closed
+until filter/LOD, NPOT level interpretation and native/CPU parity pass actual
+device references. See [mip ownership](../notes/2026-10-10-m16-gxm-mip-ownership.md).
 Keep four independent 32-program families (color, point, linear, full
 combiner), bounded to 128 fixed patched programs in total. The 32 native
 vertex/fragment pair budget remains separate. Full NV2A and shader/resource budgets remain

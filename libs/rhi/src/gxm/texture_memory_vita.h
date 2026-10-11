@@ -20,8 +20,9 @@ public:
     uint64_t upload_bytes() const { return uploaded_; }
     uint64_t initialized_bytes() const { return initialized_; }
     uint64_t copied_images() const { return copies_; }
+    uint64_t preserved_bytes() const { return preserved_; }
 private:
     MappedMemory memory_;
-    uint64_t uploaded_ = 0, initialized_ = 0, copies_ = 0;
+    uint64_t uploaded_ = 0, initialized_ = 0, copies_ = 0, preserved_ = 0;
 };
 } // namespace rhi::gxm

@@ -170,6 +170,8 @@ Offscreen RGBA8 targets render and sample the same writable CDRAM image storage,
 
 Level-zero BC1/BC2 textures now stay compressed in native swizzled storage; dirty uploads reorder blocks directly into CDRAM and unchanged draws reuse them. Normal/Razor device builds pass 69 compressed references per geometry pool, including rectangular/NPOT/partial blocks, alpha/palette rules and same-frame revisions. Native/CPU probes match all 55 cases exactly. Mips and remaining sampler domains are still pending. See [compressed qualification](docs/superpowers/notes/2026-10-10-m16-gxm-compressed.md).
 
+Mip-chain allocation and queued partial-update ownership are prepared; mip sampling remains gated while shader/device qualification is in progress. The `GXM textures` counters now include `preserved mip bytes`, separating unchanged native levels copied during COW from source uploads and initialization. Completed revisions update in place. See [mip ownership](docs/superpowers/notes/2026-10-10-m16-gxm-mip-ownership.md).
+
 Generate a private offline vertex bank with the current host emitter (WSL):
 
 ```bash

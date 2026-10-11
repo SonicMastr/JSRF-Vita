@@ -35,8 +35,8 @@ bool TextureMemory::descriptors(const FrameList& frame, const TexturePlan& plan,
         const int init=compressed_texture(image.desc.format) ?
             sceGxmTextureInitSwizzledArbitrary(&texture,pixels,
                 image.desc.format==TextureFormat::BC1?SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR:SCE_GXM_TEXTURE_FORMAT_UBC2_ABGR,
-                image.desc.width,image.desc.height,1) :
-            sceGxmTextureInitLinear(&texture,pixels,SCE_GXM_TEXTURE_FORMAT_A8B8G8R8,image.desc.width,image.desc.height,1);
+                image.desc.width,image.desc.height,image.desc.mip_levels) :
+            sceGxmTextureInitLinear(&texture,pixels,SCE_GXM_TEXTURE_FORMAT_A8B8G8R8,image.desc.width,image.desc.height,image.desc.mip_levels);
         if (!check(init, "initialize sampled texture", err) ||
             !check(sceGxmTextureSetMinFilter(&texture, filter(manual ? Filter::Point : sampler.min)), "sampled min filter", err) ||
             !check(sceGxmTextureSetMagFilter(&texture, filter(manual ? Filter::Point : sampler.mag)), "sampled mag filter", err) ||
@@ -54,8 +54,9 @@ void TextureMemory::upload(const FrameList& frame, const TexturePlan& plan) {
     for (const auto& write : plan.writes) {
         auto* destination = static_cast<uint8_t*>(memory_.data()) + write.image.offset;
         if (!write.update) {
-            std::memset(destination, 0, write.image.bytes);
-            initialized_ += write.image.bytes;
+            const auto preserved=initialize_texture_revision(write,memory_.data());
+            preserved_ += preserved;
+            initialized_ += write.image.bytes-preserved;
             copies_ += write.copy_on_write ? 1 : 0;
             continue;
         }
@@ -63,7 +64,7 @@ void TextureMemory::upload(const FrameList& frame, const TexturePlan& plan) {
         const auto* source = frame.texture_bytes(update);
         // Copy directly into native storage; no temporary tightly-packed image
         // or per-draw upload. Padding was initialized when the revision began.
-        copy_texture_pixels(write.image,source,destination);
+        copy_texture_pixels(write.image,source,destination,update.mip);
         uploaded_ += update.data.size;
     }
 }

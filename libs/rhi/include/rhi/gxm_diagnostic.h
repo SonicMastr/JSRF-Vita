@@ -9,6 +9,7 @@ struct GxmTextureStatistics {
     uint64_t uploaded_bytes = 0, initialized_bytes = 0, copied_images = 0, fragment_waits = 0;
     uint32_t resident_bytes = 0;
     size_t resident_images = 0;
+    uint64_t preserved_bytes = 0;
 };
 struct GxmCombinerStatistics {
     uint64_t specialized_draws=0,generic_draws=0,bank_misses=0,budget_rejections=0;
@@ -18,7 +19,7 @@ struct GxmVertexStatistics {
     unsigned programs = 0;
 };
 // Native-GXM bring-up only: 640x480 clip-position/diffuse, owned NV2A vertices
-// from a static offline bank, and four level-zero RGBA8 texture stages.
+// from a static offline bank, and four qualified level-zero texture stages.
 // Empty banks use owned CPU vertices and the generic GPU combiner. Supplied
 // bank entries and their GXP bytes must remain immutable for backend lifetime.
 // The back buffer is presented
