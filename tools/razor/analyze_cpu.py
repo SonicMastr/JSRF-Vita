@@ -66,7 +66,13 @@ def analyze(path, self_data=None, metadata=None):
             if self_data is not None:
                 if metadata is None or metadata.get('process_id')!=pid:
                     raise ValueError('capture process differs from runtime metadata')
+                native_ranges={(s[0],s[1]) for s in symbols if s[4]=='function'}
                 for start,size,name,module in runtime_symbols(self_data,metadata):
+                    # Razor stores demangled names. A verified SELF fallback
+                    # for that same range must not turn one named function
+                    # into two ambiguous candidates merely due to spelling.
+                    if (start,start+size) in native_ranges:
+                        continue
                     symbols.append((start,start+size,name,module,'function'))
                 resolution={'method':'SELF digest and runtime fingerprint/segments',
                             'self_sha256':hashlib.sha256(self_data).hexdigest(),

@@ -32,6 +32,23 @@ def database(path):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_native_razor_names_are_not_duplicated_by_runtime_fallback(self):
+        elf, stock = fixture()
+        profiling, _ = make_razor_self(elf, stock)
+        metadata={'process_id':7,'self_sha256':hashlib.sha256(profiling).hexdigest(),
+                  'runtime_module':{'name':'game','fingerprint':0,
+                  'segments':[{'base':4096,'size':64,'attributes':5}]}}
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'capture.db'
+            database(path)
+            with closing(sqlite3.connect(path,isolation_level=None)) as db:
+                db.execute('DELETE FROM Function')
+                db.execute("INSERT INTO Function VALUES(4100,1,'fn()',8)")
+            result=analyze(path,profiling,metadata)
+            self.assertEqual(result['functions'][0]['name'],'fn()')
+            self.assertEqual(result['functions'][0]['samples'],6)
+            self.assertEqual(result['ambiguous_samples'],0)
+
     def test_verified_runtime_functions_override_module_attribution(self):
         elf,stock=fixture()
         profiling,_=make_razor_self(elf,stock)

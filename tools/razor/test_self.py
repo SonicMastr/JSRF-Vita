@@ -45,6 +45,25 @@ def fixture():
 
 
 class SelfTests(unittest.TestCase):
+    def test_module_identity_extent_preserves_process_parameters_and_load_bytes(self):
+        elf, stock = fixture()
+        elf = bytearray(elf)
+        names = b'\0.text\0.symtab\0.strtab\0.shstrtab\0.debug_info\0.ARM.exidx\0.sceModuleInfo.rodata\0'
+        elf[400:400+len(names)] = names
+        struct.pack_into('<I', elf, 640+4*40+20, len(names))
+        struct.pack_into('<H', elf, 48, 8)
+        # This allocated record includes module info followed by process params.
+        struct.pack_into('<10I', elf, 640+7*40,
+                         56, 1, 2, 0x81000100, 496, 0x90, 0, 0, 4, 0)
+        elf[496:496+0x90] = bytes(range(0x90))
+        for size in (0x90, 0x5c):
+            with self.subTest(size=size):
+                struct.pack_into('<I', elf, 640+7*40+20, size)
+                result, _ = make_razor_self(elf, stock)
+                self.assertEqual(struct.unpack_from('<I', result, 4096+640+7*40+20)[0], 0x5c)
+                self.assertEqual(result[4096+496:4096+496+0x90], elf[496:496+0x90])
+                self.assertEqual(result[4096+128:4096+160], stock[4096+128:4096+160])
+
     def test_malformed_runtime_metadata_fails_with_clear_error(self):
         elf,stock=fixture()
         result,_=make_razor_self(elf,stock)
@@ -78,7 +97,9 @@ class SelfTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<I',result,224+12)[0],0)
         self.assertEqual(struct.unpack_from('<I',result,4096+52+12)[0],0)
         self.assertEqual(struct.unpack_from('<I',result,4096+224+4)[0],5)
-        self.assertEqual(struct.unpack_from('<I',result,4096+640+2*40+20)[0],48)
+        self.assertEqual(struct.unpack_from('<I',result,4096+640+2*40+20)[0],64)
+        self.assertEqual(struct.unpack_from('<I',result,4096+640+2*40+28)[0],3)
+        self.assertEqual(result[4096+240:4096+256],bytes(16))
         self.assertEqual(struct.unpack_from('<I',result,4096+640+5*40+4)[0],0)
         self.assertEqual(struct.unpack_from('<I',result,4096+640+6*40+4)[0],1)
         self.assertEqual(info['function_symbols'],1)

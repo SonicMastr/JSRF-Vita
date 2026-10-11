@@ -78,6 +78,12 @@ def make_razor_self(elf, stock):
     for section_index, section in enumerate(sections):
         sec_name = name(names,section[0])
         offset,size = section[4:6]
+        if sec_name == b'.sceModuleInfo.rodata' and size == 0x90:
+            # VitaSDK includes the adjacent 0x34-byte process parameters in
+            # this section. Razor 3.60's RELEXEC identity reader requires the
+            # module-info structure's exact 0x5C extent (PSP2Razor.dll RVA
+            # 0x30BE5D). Change only the section view, never either record.
+            struct.pack_into('<I',payload,shoff+section_index*40+20,0x5c)
         if section[1] == 2:
             found_symtab = True
             if section[9] != 16 or size % 16 or section[6] >= shnum:
@@ -85,7 +91,7 @@ def make_razor_self(elf, stock):
             writable(offset,size)
             strings_section = sections[section[6]]
             strings = checked(payload,strings_section[4],strings_section[5])
-            locals_, globals_ = [], []
+            kept = []
             # Keep all function and mapping symbols; never discard small hot
             # functions to meet an undocumented Razor recursion limit.
             for j in range(size//16):
@@ -95,7 +101,7 @@ def make_razor_self(elf, stock):
                 if j == 0:
                     if any(symbol):
                         raise ValueError('invalid null symbol')
-                    locals_.append(symbol)
+                    kept.append((j, symbol))
                     continue
                 if symbol[5] == 0 or ((symbol[3]&15) != 2 and not is_mapping):
                     continue
@@ -109,13 +115,12 @@ def make_razor_self(elf, stock):
                 symbol[1] -= sec_addr
                 functions += (symbol[3]&15) == 2
                 mapping += is_mapping
-                (locals_ if symbol[3] >> 4 == 0 else globals_).append(symbol)
-            kept = locals_+globals_
+                kept.append((j, symbol))
             payload[offset:offset+size] = b'\0'*size
-            for j,symbol in enumerate(kept):
+            for j,symbol in kept:
                 struct.pack_into('<IIIBBH',payload,offset+j*16,*symbol)
-            struct.pack_into('<I',payload,shoff+section_index*40+20,len(kept)*16)
-            struct.pack_into('<I',payload,shoff+section_index*40+28,len(locals_))
+            # Nevak's debug-SELF recipe preserves sh_size/sh_info for module
+            # matching. Original slots also retain the local/global boundary.
         # DWARF relocations reference absolute symbols. Hide this conflicting
         # non-runtime view; preserve allocated unwind/SCE relocation sections.
         elif not (section[2]&2) and (sec_name.startswith(b'.debug_') or section[1] in (4,9)):
