@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 #include <array>
+#include <memory>
+#include <rhi/vertex_payload.h>
 
 #include "gles2/gl_api.h"
 #include "gles2/draw_uniforms.h"
@@ -126,6 +128,7 @@ private:
     std::array<Variant, kMaxCombinerVariants> variants_;
     size_t variant_count_ = 0;
     struct VertexVariant {
+        std::shared_ptr<const VertexProgramSnapshot> snapshot;
         std::string source;
         VertexLayout layout;
         bool combiners = false;

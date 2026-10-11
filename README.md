@@ -243,6 +243,8 @@ An experimental portable native vertex path (M16-D6) compiles decoded NV2A progr
 
 Experimental GLES2 point draws now consume NV2A point-size output on the GPU and preserve it through owned CPU fallback. Fixed point packets require nine GL attribute locations. Vita checks pass indexed point pixels, forced CPU fallback and invalid-size rejection. Larger/fractional sizes and actual-game point usage remain unqualified. [Point coverage and limits](docs/superpowers/notes/2026-10-11-m16-gles2-points.md).
 
+GLES2 GPU-pair lookup reuses owned immutable shader snapshots before comparing generated source, retaining exact source/layout/pixel keys and the 32-pair limit. A Vita benchmark over captured game bindings reduces lookup cost by 64.18%; this is a local CPU result, not a game FPS gain. [Cache measurements and actual JSRF validation](docs/superpowers/notes/2026-10-11-m16-gles2-cache-performance.md).
+
 For devkit profiling, build an optimized Razor package separately:
 
 Use the actual `jsrf-native` game with `--renderer gles2` (VitaGL) as the Vita iteration and optimization baseline. The public Vita CLI and trial script already select it. Retain both CPU and GPU capture support; take them in separate game runs because HUD GPU tracing occupies PerfMon. The standalone GXM diagnostics remain available for renderer qualification, while performance decisions come from JSRF.

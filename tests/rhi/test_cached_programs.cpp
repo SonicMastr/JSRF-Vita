@@ -311,6 +311,44 @@ TEST_CASE("Programs vertex pairs: point outputs have separate identities and ret
     CHECK(context.identities.size() == 5);
 }
 
+TEST_CASE("Programs vertex pairs: snapshot identity is owned and equal sources still share handles") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    std::weak_ptr<const VertexProgramSnapshot> retained;
+    {
+        gles2::Programs programs(gl,&context);
+        std::string reason; REQUIRE(programs.create(reason));
+        xshader::Instruction move;
+        move.mac = xshader::MacOp::Mov; move.a.type = xshader::RegType::Input;
+        move.output = xshader::Output::Pos; move.output_mask = 15; move.final = true;
+        auto shader = VertexProgramSnapshot::create(xshader::Program{{move}}, {}, reason);
+        auto equal = VertexProgramSnapshot::create(xshader::Program{{move}}, {}, reason);
+        REQUIRE(bool(shader)); REQUIRE(bool(equal)); REQUIRE(bool(shader != equal));
+        retained = shader;
+        float constants[192][4]{};
+        DrawCall draw; draw.program.vertex = VertexMode::Nv2a;
+        draw.vertex_data = VertexDrawData::create(shader,constants,640,480,1,reason);
+        const auto* first = programs.vertex(draw,reason); REQUIRE(first);
+        draw.vertex_data.reset(); shader.reset();
+        // A stored pointer must own its snapshot so allocator address reuse
+        // cannot turn a different program into a cache hit (M16-D3).
+        CHECK_FALSE(retained.expired());
+        draw.vertex_data = VertexDrawData::create(equal,constants,640,480,1,reason);
+        CHECK(programs.vertex(draw,reason) == first);
+        CHECK(context.identities.size() == 4);
+        draw.layout.stride = 16; draw.layout.count = 1;
+        draw.layout.attributes[0] = {AttribSlot::Position,AttribType::Float4,0};
+        const auto* changed = programs.vertex(draw,reason); REQUIRE(changed);
+        CHECK(changed != first);
+        CHECK(context.identities.size() == 5);
+        draw.layout = {};
+        CHECK(programs.vertex(draw,reason) == first);
+    }
+    CHECK(retained.expired());
+}
+
 TEST_CASE("Programs point entries: require ninth driver location and retain bounded point handles") {
     gl::Functions gl{};
     gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;

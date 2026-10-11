@@ -268,13 +268,28 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
         reason = "GPU vertex pair requires an owned NV2A draw"; return nullptr;
     }
     const bool points = draw.prim == Prim::PointList;
+    const auto& snapshot = draw.vertex_data->shader_snapshot();
     const auto& original = draw.vertex_data->shader().lowered();
     const CombinerKey fragment_key = draw.program.combiners ? make_combiner_key(draw) : CombinerKey{};
+    const auto matches_draw = [&](const VertexVariant& variant) {
+        return same_layout(variant.layout,draw.layout) && variant.combiners == draw.program.combiners &&
+            variant.points == points && variant.fragment_key == fragment_key;
+    };
+    // xd3d8 retains immutable snapshots per shader (M16-D3). First match
+    // their owned identities, avoiding repeated long GLSL comparisons on
+    // ordinary draws. Shared ownership prevents allocator-address reuse.
     for (size_t i = 0; i < vertex_variant_count_; ++i) {
         const auto& variant = vertex_variants_[i];
-        if (variant.source == original.source && same_layout(variant.layout,draw.layout) &&
-            variant.combiners == draw.program.combiners && variant.points == points &&
-            variant.fragment_key == fragment_key) {
+        if (variant.snapshot == snapshot && matches_draw(variant)) {
+            reason = variant.reason;
+            return variant.program.pixel.id ? &variant.program : nullptr;
+        }
+    }
+    // Distinct snapshots can lower to identical source. Preserve exact
+    // deduplication and all declaration/pixel/point keys without hashing.
+    for (size_t i = 0; i < vertex_variant_count_; ++i) {
+        const auto& variant = vertex_variants_[i];
+        if (matches_draw(variant) && variant.source == original.source) {
             reason = variant.reason;
             return variant.program.pixel.id ? &variant.program : nullptr;
         }
@@ -283,6 +298,7 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
         reason = "vertex pair budget reached"; return nullptr;
     }
     auto& variant = vertex_variants_[vertex_variant_count_++];
+    variant.snapshot = snapshot;
     variant.source = original.source; variant.combiners = draw.program.combiners;
     variant.points = points;
     variant.layout = draw.layout;

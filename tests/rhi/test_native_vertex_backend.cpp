@@ -243,6 +243,14 @@ TEST_CASE("NV2A backend point sizes reach GPU and owned CPU fallback with indexe
     CHECK(std::any_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
         return line.find("GLES2 vertex fallback:") != std::string::npos;
     }));
+    // Return to the retained GPU pair after CPU fallback. This exercises the
+    // owned snapshot hit and retires the fallback's ninth attribute correctly.
+    std::memcpy(bytes.arena_bytes(draw.vertices),raw,sizeof raw);
+    gpu.run(frame_from_draw(3,bytes,draw));
+    CHECK(gpu.rgb(3) == expected);
+    gpu.backend.reset();
+    CHECK(std::count(gpu.lines.begin(),gpu.lines.end(),
+        "GLES2 vertices: GPU draws 2, CPU fallbacks 1") == 1);
 }
 
 TEST_CASE("NV2A backend fixed point packets reject invalid sizes before rendering") {

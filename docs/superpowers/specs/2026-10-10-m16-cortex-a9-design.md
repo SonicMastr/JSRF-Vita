@@ -169,6 +169,14 @@ fallback. Other-level pressure remains untested.
 
 ### M16-D3: GPU NV2A vertices
 
+GPU-pair lookup may first match an owned immutable shader snapshot and the
+complete layout/point/pixel key, avoiding per-draw generated-source comparisons.
+Retain exact source matching for distinct snapshots and the existing 32-pair
+bound, stable handles and remembered rejection reasons. The cached snapshot
+must remain owned until its entry is destroyed, preventing allocator-address
+reuse from aliasing another program. Measure against frozen code on Vita
+captured bindings and qualify the changed cache in actual JSRF.
+
 GLES2 point entries export oPts.x through gl_PointSize, with sizes below one
 clamped to one as in the qualified GXM entry. Point and triangle pairs have
 distinct bounded cache identities. Owned point CPU fallback writes validated
