@@ -94,6 +94,8 @@ public:
     // Renderer-owned, stable until destruction. Failed admissions are also
     // bounded/remembered; fallback renders with current generic uniforms.
     const FixedProgram& combiner(const DrawCall& draw, std::string& reason);
+    // Two lazy point entries retain the ordinary vertex semantics plus PSIZE.
+    const FixedProgram* points(bool combiners, std::string& reason);
     // nullptr supplies a remembered rejection reason; caller renders the
     // same owned draw through the CPU fallback. Numeric constants are uniforms.
     const NativeVertexProgram* vertex(const DrawCall& draw, std::string& reason);
@@ -114,6 +116,7 @@ private:
     GlContext* context_ = nullptr;
     FixedProgram stages_;
     FixedProgram combiners_;
+    std::array<FixedProgram, 2> point_programs_;
     PresentProgram present_;
     struct Variant {
         CombinerKey key;
@@ -126,6 +129,7 @@ private:
         std::string source;
         VertexLayout layout;
         bool combiners = false;
+        bool points = false;
         CombinerKey fragment_key;
         NativeVertexProgram program;
         std::string reason;

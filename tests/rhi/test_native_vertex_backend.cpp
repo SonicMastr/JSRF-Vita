@@ -19,7 +19,7 @@ struct VertexBackendFixture {
     std::unique_ptr<rhi::Backend> backend;
     std::filesystem::path dir;
     std::vector<std::string> lines;
-    VertexBackendFixture() {
+    explicit VertexBackendFixture(bool gpu_vertices = true) {
         uint32_t flags = XPLAT_WINDOW_HIDDEN;
 #if !defined(__vita__)
         flags |= XPLAT_WINDOW_OPENGL_ES;
@@ -36,7 +36,7 @@ struct VertexBackendFixture {
         std::filesystem::create_directories(dir);
         rhi::GpuOptions options;
         for (uint64_t i = 1; i <= 24; ++i) options.probe_frames.push_back(i);
-        options.probe_dir = dir.string(); options.experimental_gpu_vertices = true;
+        options.probe_dir = dir.string(); options.experimental_gpu_vertices = gpu_vertices;
         options.log = [this](const std::string& line) { lines.push_back(line); };
         std::string reason;
         backend = rhi::create_gles2_backend(window,options,reason);
@@ -175,6 +175,95 @@ TEST_CASE("NV2A backend GPU vertices match owned CPU pixels across declaration f
     CHECK(std::count(gpu.lines.begin(),gpu.lines.end(),totals) == 1);
     gpu.backend.reset();
     CHECK(std::count(gpu.lines.begin(),gpu.lines.end(),totals) == 1);
+}
+
+TEST_CASE("NV2A backend point sizes reach GPU and owned CPU fallback with indexed ranges") {
+    xshader::Instruction position;
+    position.mac = xshader::MacOp::Mov; position.a.type = xshader::RegType::Input;
+    position.input_index = 3; position.output = xshader::Output::Pos; position.output_mask = 15;
+    auto color = position; color.input_index = 15; color.output = xshader::Output::D0;
+    auto size = position; size.input_index = 4; size.output = xshader::Output::Pts; size.final = true;
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(xshader::Program{{position,color,size}}, {}, reason);
+    REQUIRE_MESSAGE(shader, reason);
+    float constants[192][4]{};
+    auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+    struct Raw { float position[4], color[4], size[4]; };
+    const Raw raw[] = {
+        {{100.53125f,100.53125f,0.5f,1},{1,0,0,1},{3,0,0,1}},
+        {{200.53125f,100.53125f,0.5f,1},{1,0,0,1},{7,0,0,1}},
+        {{400.53125f,100.53125f,0.5f,1},{1,0,0,1},{11,0,0,1}}};
+    rhi::FrameList bytes;
+    rhi::DrawCall draw;
+    draw.program.vertex = rhi::VertexMode::Nv2a; draw.vertex_data = data;
+    draw.program.stages[0].color_op = draw.program.stages[0].alpha_op = rhi::StageOp::SelectArg1;
+    draw.program.stages[0].color_arg1 = draw.program.stages[0].alpha_arg1 = rhi::StageArg::Diffuse;
+    draw.prim = rhi::Prim::PointList;
+    draw.layout.stride = sizeof(Raw); draw.layout.count = 3;
+    REQUIRE(shader->lowered().inputs == std::vector<uint8_t>{3,4,15});
+    draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float4,0};
+    draw.layout.attributes[1] = {rhi::AttribSlot(1),rhi::AttribType::Float4,32};
+    draw.layout.attributes[2] = {rhi::AttribSlot(2),rhi::AttribType::Float4,16};
+    draw.vertices = bytes.append(raw, sizeof raw);
+    const uint16_t indices[] = {2,0,1};
+    draw.indices = bytes.append(indices,sizeof indices); draw.first = 1; draw.count = 2;
+    const auto frame = frame_from_draw(1,bytes,draw);
+    std::vector<uint8_t> expected;
+    {
+        VertexBackendFixture cpu(false);
+        if (!cpu.backend) return;
+        cpu.run(frame); expected = cpu.rgb(1);
+    }
+    VertexBackendFixture gpu;
+    if (!gpu.backend) return;
+    gpu.run(frame);
+    const auto actual = gpu.rgb(1);
+    CHECK(actual == expected);
+    // Independent coverage catches two equally broken size-one paths.
+    auto red_pixels = [](const std::vector<uint8_t>& rgb, int x) {
+        size_t count = 0;
+        for (int y = 90; y < 111; ++y) for (int col = x-10; col <= x+10; ++col)
+            count += rgb[(size_t(y)*640+size_t(col))*3] == 255;
+        return count;
+    };
+    CHECK(red_pixels(actual,100) == 9); CHECK(red_pixels(actual,200) == 49);
+    CHECK(red_pixels(actual,400) == 0);
+    CHECK(std::find(gpu.lines.begin(),gpu.lines.end(),"GLES2 NV2A GPU draw admitted") != gpu.lines.end());
+    CHECK(std::none_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
+        return line.find("GLES2 vertex fallback:") != std::string::npos;
+    }));
+    // Exceptional color forces admission rejection while finite point sizes
+    // remain valid. CPU color clamps +infinity to one, preserving these pixels.
+    for (size_t vertex = 0; vertex < 3; ++vertex) {
+        const float infinity = std::numeric_limits<float>::infinity();
+        std::memcpy(bytes.arena_bytes(draw.vertices) + vertex*sizeof(Raw) + offsetof(Raw,color), &infinity, 4);
+    }
+    gpu.run(frame_from_draw(2,bytes,draw));
+    CHECK(gpu.rgb(2) == expected);
+    CHECK(std::any_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
+        return line.find("GLES2 vertex fallback:") != std::string::npos;
+    }));
+}
+
+TEST_CASE("NV2A backend fixed point packets reject invalid sizes before rendering") {
+    VertexBackendFixture gpu;
+    if (!gpu.backend) return;
+    struct Raw { float position[4], color[4], size[2]; };
+    for (float size : {-1.0f,std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+        Raw raw{{0,0,0.5f,1},{1,0,0,1},{size,0}};
+        rhi::FrameList frame;
+        frame.begin_frame(1); frame.begin_pass(rhi::Target::Backbuffer,black_clear());
+        rhi::DrawCall draw; draw.program.vertex = rhi::VertexMode::PreTransformed;
+        draw.prim = rhi::Prim::PointList; draw.count = 1;
+        draw.layout.stride = sizeof raw; draw.layout.count = 3;
+        draw.layout.attributes[0] = {rhi::AttribSlot::Position,rhi::AttribType::Float4,0};
+        draw.layout.attributes[1] = {rhi::AttribSlot::Diffuse,rhi::AttribType::Float4,16};
+        draw.layout.attributes[2] = {rhi::AttribSlot::PointSize,rhi::AttribType::Float1,32};
+        draw.vertices = frame.append(&raw,sizeof raw); frame.draw(draw); frame.end_pass(); frame.present();
+        std::string reason;
+        CHECK_FALSE(gpu.backend->execute(frame,reason));
+        CHECK(reason == "point size must be finite and nonnegative");
+    }
 }
 
 TEST_CASE("NV2A backend GPU admission preserves exceptional constant bits in its CPU fallback") {

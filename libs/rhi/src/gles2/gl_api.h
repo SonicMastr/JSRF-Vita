@@ -33,6 +33,7 @@ using GLintptr = ptrdiff_t;
 
 // GLES2/gl2.h.
 constexpr GLenum OUT_OF_MEMORY = 0x0505;
+constexpr GLenum MAX_VERTEX_ATTRIBS = 0x8869;
 constexpr GLbitfield DEPTH_BUFFER_BIT = 0x00000100;
 constexpr GLbitfield STENCIL_BUFFER_BIT = 0x00000400;
 constexpr GLbitfield COLOR_BUFFER_BIT = 0x00004000;

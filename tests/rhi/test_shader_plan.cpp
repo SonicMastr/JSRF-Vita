@@ -39,6 +39,20 @@ TEST_CASE("shader warmup plans: reject excessive or invalid input before persist
     plan.vertex = std::string("v\0bad", 5);
     CHECK(encode_shader_plan("driver", plan).empty());
 }
+
+TEST_CASE("shader warmup plans: ninth point binding survives framing without enlarging NV2A inputs") {
+    ShaderPlan plan{"v", "f", {"in_position", "in_normal", "in_diffuse", "in_specular",
+        "in_uv0", "in_uv1", "in_uv2", "in_uv3", "in_point_size"}, false};
+    const auto bytes = encode_shader_plan("driver",plan);
+    REQUIRE_FALSE(bytes.empty());
+    ShaderPlan decoded;
+    REQUIRE(decode_shader_plan(bytes,"driver",decoded));
+    CHECK(decoded.attributes == plan.attributes);
+    plan.strict_vertex = true;
+    CHECK(encode_shader_plan("driver",plan).empty());
+    plan.strict_vertex = false; plan.attributes.push_back("in_extra");
+    CHECK(encode_shader_plan("driver",plan).empty());
+}
 TEST_CASE("shader warmup plans: reject checksummed malformed payloads without changing output") {
     ShaderPlan decoded; decoded.vertex = "untouched";
     const auto reject = [&decoded](const std::vector<uint8_t>& payload) {

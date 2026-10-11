@@ -16,7 +16,12 @@ void RHI_GL_APIENTRY object_action(gl::GLuint) {}
 void RHI_GL_APIENTRY shader_status(gl::GLuint, gl::GLenum, gl::GLint* status) { *status = 0; }
 void RHI_GL_APIENTRY delete_program(gl::GLuint) { ++deleted_programs; }
 gl::GLint RHI_GL_APIENTRY uniform_location(gl::GLuint, const gl::GLchar*) { return 7; }
+gl::GLint RHI_GL_APIENTRY missing_point_uniform(gl::GLuint, const gl::GLchar* name) {
+    return std::string(name) == "world_view_proj" ? -1 : 7;
+}
 void RHI_GL_APIENTRY set_sampler(gl::GLint, gl::GLint) {}
+gl::GLint attribute_limit = 8;
+void RHI_GL_APIENTRY get_attribute_limit(gl::GLenum, gl::GLint* result) { *result = attribute_limit; }
 void RHI_GL_APIENTRY successful_status(gl::GLuint, gl::GLenum, gl::GLint* status) { *status = 1; }
 gl::GLuint RHI_GL_APIENTRY new_program() { return ++created_programs; }
 gl::GLuint RHI_GL_APIENTRY no_shader(gl::GLenum) { ++shader_calls; return 0; }
@@ -275,6 +280,77 @@ TEST_CASE("Programs vertex pairs: bounded ownership keeps admitted handles alive
         CHECK(context.identities.size() == 3 + gles2::kMaxVertexVariants);
     }
     CHECK(deleted_programs == 3 + gles2::kMaxVertexVariants); CHECK(finished == 1);
+}
+
+TEST_CASE("Programs vertex pairs: point outputs have separate identities and retained cache hits") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    gles2::Programs programs(gl,&context);
+    std::string reason; REQUIRE(programs.create(reason));
+    xshader::Instruction move;
+    move.mac = xshader::MacOp::Mov; move.a.type = xshader::RegType::Input;
+    move.output = xshader::Output::Pos; move.output_mask = 15; move.final = true;
+    auto shader = VertexProgramSnapshot::create(xshader::Program{{move}}, {}, reason);
+    float constants[192][4]{};
+    DrawCall draw; draw.program.vertex = VertexMode::Nv2a;
+    draw.vertex_data = VertexDrawData::create(shader,constants,640,480,1,reason);
+    const auto* triangle = programs.vertex(draw,reason);
+    REQUIRE_MESSAGE(triangle,reason);
+    draw.prim = Prim::PointList;
+    const auto* point = programs.vertex(draw,reason);
+    REQUIRE_MESSAGE(point,reason);
+    CHECK(point != triangle);
+    REQUIRE(context.identities.size() == 5);
+    CHECK(context.identities[3] != context.identities[4]);
+    CHECK(context.identities[4].find("gl_PointSize = max(1.0, result_pts.x)") != std::string::npos);
+    CHECK(programs.vertex(draw,reason) == point);
+    draw.prim = Prim::TriangleList;
+    CHECK(programs.vertex(draw,reason) == triangle);
+    CHECK(context.identities.size() == 5);
+}
+
+TEST_CASE("Programs point entries: require ninth driver location and retain bounded point handles") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler; gl.GetIntegerv = &get_attribute_limit;
+    gl.Finish = &finish_commands; finished = 0;
+    CacheContext context;
+    {
+        gles2::Programs programs(gl,&context);
+        std::string reason; REQUIRE(programs.create(reason));
+        attribute_limit = 8;
+        CHECK(programs.points(false,reason) == nullptr);
+        CHECK(reason == "point vertex entry requires nine attribute locations");
+        CHECK(context.identities.size() == 3);
+        attribute_limit = 16;
+        const auto* point = programs.points(false,reason);
+        REQUIRE(point);
+        CHECK(programs.points(false,reason) == point);
+        CHECK(context.identities.size() == 4);
+        CHECK(context.identities.back().find("8 in_point_size") != std::string::npos);
+        CHECK(context.identities.back().find("gl_PointSize = max(1.0, in_point_size)") != std::string::npos);
+    }
+    CHECK(finished == 1);
+}
+
+TEST_CASE("Programs point entries: missing required uniforms reject the cached handle") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler; gl.GetIntegerv = &get_attribute_limit;
+    CacheContext context;
+    gles2::Programs programs(gl,&context);
+    std::string reason; REQUIRE(programs.create(reason));
+    attribute_limit = 16;
+    gl.GetUniformLocation = &missing_point_uniform;
+    const auto deleted = deleted_programs;
+    CHECK(programs.points(false,reason) == nullptr);
+    CHECK(reason == "uniform world_view_proj of the point vertex pair is not found (location -1)");
+    CHECK(deleted_programs == deleted + 1);
+    gl.GetUniformLocation = &uniform_location;
+    REQUIRE(programs.points(false,reason));
+    CHECK(reason.empty());
 }
 
 TEST_CASE("Programs variants: constants reuse programs and structural changes have exact identities") {

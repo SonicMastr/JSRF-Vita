@@ -46,6 +46,20 @@ display heartbeat coverage and real-capture qualification. Capture shares
 and scheduler bars remain separate statistics. Keep profiling artifacts
 outside committed source and production marker calls disabled.
 
+The user's 2026-10-11 steering restores VitaGL/GLES2 as the actual-game
+iteration baseline while retaining CPU and GPU workflows. Load
+`SCE_SYSMODULE_PERF` before CPU markers/custom frame sync, preserving external
+module ownership and cleaning up owned loads on initialization failure.
+Keep CPU PFT/sampling and HUD GPU tracing in separate actual JSRF runs.
+Preserve the native loader log: a successful SQLite export and named records
+can coexist with dropped callgraphs. Report these errors alongside warnings.
+
+The user's 2026-10-11 steering prioritizes Vita execution over desktop/Vita
+parity campaigns. Use desktop checks for quick development feedback only;
+qualify changed rendering and performance in actual JSRF on the Vita. Retain
+on-device CPU references and rendering checks without expanding each change
+into a cross-host qualification run.
+
 Use separate immutable profiling and production packages. Record revision,
 ELF/VPK digests, toolchain/driver identity, clocks, memory mode, resolution,
 cache and fresh warm userdata. Keep the M15 queue, heap and pacing policies.
@@ -154,6 +168,15 @@ The complete native opening route uses two variants without a reported
 fallback. Other-level pressure remains untested.
 
 ### M16-D3: GPU NV2A vertices
+
+GLES2 point entries export oPts.x through gl_PointSize, with sizes below one
+clamped to one as in the qualified GXM entry. Point and triangle pairs have
+distinct bounded cache identities. Owned point CPU fallback writes validated
+PSIZE directly after the complete vertex packet, preserving first/index
+ranges. Two lazy fixed point programs use a ninth GL attribute location and
+require the driver to report at least nine; NV2A entries retain eight inputs.
+Disable that extra binding after submission. Qualify point pixels on the Vita
+and retain actual-JSRF CPU/GPU profiling under Desktop/jsrf-razor.
 
 Owned NV2A programs supply their own vertex outputs. Inherited fixed-function
 lighting, texgen and texture-matrix state must not reject their pixel program

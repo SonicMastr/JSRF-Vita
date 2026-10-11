@@ -143,11 +143,14 @@ std::string missing_uniform(FixedProgram& program, ProgramKind kind) {
 Programs::~Programs() {
     // No variant is evicted during rendering. Complete submitted references
     // before the final release (Vita glFinish, driver notes section 2).
-    if ((variant_count_ || vertex_variant_count_) && gl_.Finish) gl_.Finish();
+    if ((variant_count_ || vertex_variant_count_ || point_programs_[0].id || point_programs_[1].id) && gl_.Finish)
+        gl_.Finish();
     for (size_t i = 0; i < vertex_variant_count_; ++i)
         if (vertex_variants_[i].program.pixel.id) gl_.DeleteProgram(vertex_variants_[i].program.pixel.id);
     for (size_t i = 0; i < variant_count_; ++i)
         if (variants_[i].program.id) gl_.DeleteProgram(variants_[i].program.id);
+    for (auto& program : point_programs_)
+        if (program.id) gl_.DeleteProgram(program.id);
     if (stages_.id) gl_.DeleteProgram(stages_.id);
     if (combiners_.id) gl_.DeleteProgram(combiners_.id);
     if (present_.id) gl_.DeleteProgram(present_.id);
@@ -264,12 +267,13 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
     if (draw.program.vertex != VertexMode::Nv2a || !draw.vertex_data || draw.layout.count > 8) {
         reason = "GPU vertex pair requires an owned NV2A draw"; return nullptr;
     }
-    const auto& lowered = draw.vertex_data->shader().lowered();
+    const bool points = draw.prim == Prim::PointList;
+    const auto& original = draw.vertex_data->shader().lowered();
     const CombinerKey fragment_key = draw.program.combiners ? make_combiner_key(draw) : CombinerKey{};
     for (size_t i = 0; i < vertex_variant_count_; ++i) {
         const auto& variant = vertex_variants_[i];
-        if (variant.source == lowered.source && same_layout(variant.layout,draw.layout) &&
-            variant.combiners == draw.program.combiners &&
+        if (variant.source == original.source && same_layout(variant.layout,draw.layout) &&
+            variant.combiners == draw.program.combiners && variant.points == points &&
             variant.fragment_key == fragment_key) {
             reason = variant.reason;
             return variant.program.pixel.id ? &variant.program : nullptr;
@@ -279,9 +283,23 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
         reason = "vertex pair budget reached"; return nullptr;
     }
     auto& variant = vertex_variants_[vertex_variant_count_++];
-    variant.source = lowered.source; variant.combiners = draw.program.combiners;
+    variant.source = original.source; variant.combiners = draw.program.combiners;
+    variant.points = points;
     variant.layout = draw.layout;
     variant.fragment_key = fragment_key;
+    xshader::VertexGlsl point_lowering;
+    if (points) {
+        // Lower only on the first pair admission. Subsequent point draws use
+        // the same bounded cache as triangles; no per-draw source generation.
+        xshader::VertexGlslLimits limits;
+        limits.relative_constants = original.relative_constants;
+        limits.constants = original.relative_constants ? 192 : original.constants.size();
+        limits.auxiliary_outputs = true;
+        if (!xshader::build_glsl_vertex(draw.vertex_data->shader().program(), limits, point_lowering, variant.reason)) {
+            reason = variant.reason; return nullptr;
+        }
+    }
+    const auto& lowered = points ? point_lowering : original;
     // The NV2A tail produces window coordinates. Convert them once to the
     // bound target's D3D clip space, then to GL's top-row-first convention
     // (M3b facts sections 2/4; fixed.vert.glsl).
@@ -312,6 +330,19 @@ void main() {
     frag_uv2.xy *= nv_texture_scale23.xy; frag_uv3.xy *= nv_texture_scale23.zw;
 }
 )";
+    std::string vertex_tail = tail;
+    if (points) {
+        // Keep the qualified window/clip conversion byte-for-byte. Extend
+        // only the call signature and PSIZE output of this point entry.
+        const std::string declaration = "float result_fog;";
+        vertex_tail.replace(vertex_tail.find(declaration), declaration.size(),
+            declaration + "\n    vec4 result_pts, result_b0, result_b1;");
+        const std::string end = "result_uv3, result_fog);";
+        vertex_tail.replace(vertex_tail.find(end), end.size(),
+            "result_uv3, result_fog, result_pts, result_b0, result_b1);");
+        const std::string size = "gl_PointSize = 1.0;";
+        vertex_tail.replace(vertex_tail.find(size), size.size(), "gl_PointSize = max(1.0, result_pts.x);");
+    }
     std::vector<std::string> names;
     for (const auto input : lowered.inputs) names.push_back("nv_input_" + std::to_string(input));
     std::vector<const char*> attributes;
@@ -340,7 +371,7 @@ void main() {
     auto& program = variant.program;
     auto& pixel = program.pixel;
     if (variant.reason.empty())
-        pixel.id = create_program("the NV2A vertex pair", {kVersion, kCommon, lowered.source.c_str(),layout_identity.c_str(), tail},
+        pixel.id = create_program("the NV2A vertex pair", {kVersion, kCommon, lowered.source.c_str(),layout_identity.c_str(), vertex_tail.c_str()},
             fragment_parts, attributes.data(), gl::GLuint(attributes.size()), variant.reason, true);
     if (gl_.GetError) {
         for (int i = 0; i < 16; ++i) {
@@ -377,6 +408,44 @@ void main() {
     gl_.UseProgram(pixel.id);
     for (int i = 0; i < 4; ++i)
         if (pixel.stage_texture[i] != -1) gl_.Uniform1i(pixel.stage_texture[i], i);
+    return &program;
+}
+
+const FixedProgram* Programs::points(bool combiners, std::string& reason) {
+    reason.clear();
+    auto& program = point_programs_[combiners ? 1 : 0];
+    if (program.id) return &program;
+    gl::GLint attributes = 0;
+    gl_.GetIntegerv(gl::MAX_VERTEX_ATTRIBS, &attributes);
+    if (attributes <= gl::GLint(kAttributeCount)) {
+        reason = "point vertex entry requires nine attribute locations"; return nullptr;
+    }
+    std::vector<const char*> names(kAttributeNames, kAttributeNames + kAttributeCount);
+    names.push_back("in_point_size");
+    using namespace generated;
+    // Preserve the ordinary fixed source/cache identity. Only the lazy point
+    // pair adds PSIZE; existing game startup programs remain warm.
+    std::string vertex = "attribute float in_point_size;\n";
+    vertex += kFixedVert;
+    const std::string size = "gl_PointSize = 1.0;";
+    vertex.replace(vertex.find(size), size.size(), "gl_PointSize = max(1.0, in_point_size);");
+    program.id = create_program("the point vertex pair",
+        {kVersion, kCommon, vertex.c_str()},
+        {kVersion, kCommon, kAlphaTest, combiners ? kCombinersFrag : kStagesFrag},
+        names.data(), gl::GLuint(names.size()), reason);
+    if (!program.id) return nullptr;
+    const auto kind = combiners ? ProgramKind::Combiners : ProgramKind::Stages;
+    find_uniforms(gl_, program, kind);
+    const auto missing = missing_uniform(program, kind);
+    if (!missing.empty()) {
+        reason = "uniform " + missing + " of the point vertex pair is not found (location -1)";
+        gl_.DeleteProgram(program.id);
+        program = {};
+        return nullptr;
+    }
+    gl_.UseProgram(program.id);
+    for (int i = 0; i < 4; ++i)
+        if (program.stage_texture[i] != -1) gl_.Uniform1i(program.stage_texture[i], i);
     return &program;
 }
 

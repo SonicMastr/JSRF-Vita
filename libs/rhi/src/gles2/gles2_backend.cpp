@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -33,6 +34,7 @@
 #include "gles2/program_inputs.h"
 #include "gles2/programs.h"
 #include <rhi/native_vertices.h>
+#include "native_vertex_packing.h"
 #include <rhi/vertex_payload.h>
 #include "gles2/texture_store.h"
 #include "pass_clear.h"
@@ -147,12 +149,25 @@ public:
         const xplat::ProfileScope profile("GLES2 frame execute");
         err = validate(frame);
         if (!err.empty()) return false;
-        // M16: PointSize is qualified by the GXM entries only. Reject before
-        // applying resources; the existing GL fixed entry exports size one.
-        for (const auto& draw : frame.draws()) for (unsigned i=0;i<draw.layout.count;++i) {
-            if (draw.program.vertex!=VertexMode::Nv2a && draw.layout.attributes[i].slot==AttribSlot::PointSize) {
-                err="per-vertex fixed point sizes are unavailable on this backend";
-                return false;
+        // Fixed point packets carry an explicit float PSIZE. Validate before
+        // changing resources; NV2A fallback validates its generated packet.
+        for (const auto& draw : frame.draws()) {
+            if (draw.program.vertex == VertexMode::Nv2a) continue;
+            for (uint8_t i = 0; i < draw.layout.count; ++i) {
+                const auto& attribute = draw.layout.attributes[i];
+                if (attribute.slot != AttribSlot::PointSize) continue;
+                if (attribute.type != AttribType::Float1 || draw.prim != Prim::PointList) {
+                    err = "point size requires a float point-list attribute"; return false;
+                }
+                for (size_t vertex = 0; vertex < draw.vertices.size / draw.layout.stride; ++vertex) {
+                    uint32_t bits;
+                    std::memcpy(&bits, frame.arena().data() + draw.vertices.offset +
+                        vertex * draw.layout.stride + attribute.offset, sizeof bits);
+                    const uint32_t magnitude = bits & 0x7FFFFFFFu;
+                    if (magnitude >= 0x7F800000u || ((bits >> 31) && magnitude)) {
+                        err = "point size must be finite and nonnegative"; return false;
+                    }
+                }
             }
         }
         err = detail::apply_texture_commands(frame, table_);
@@ -321,7 +336,11 @@ private:
                     vertex_reasons_[vertex_reason_count_++] = reason;
                     if (log_) log_("GLES2 vertex fallback: " + reason);
                 }
-                if (!lower_native_vertex_draw(frame, source, vertex_fallback_, err)) return false;
+                const bool lowered = source.prim == Prim::PointList ?
+                    lower_native_vertex_draw_packed(frame, source, vertex_fallback_, vertex_fallback_.storage,
+                        vertex_fallback_.draw, NativeVertexPacking::Complete, err) :
+                    lower_native_vertex_draw(frame, source, vertex_fallback_, err);
+                if (!lowered) return false;
                 selected = &vertex_fallback_.draw;
                 vertices = &vertex_fallback_.storage;
                 vertex_buffer = fallback_vertex_buffer_; index_buffer = fallback_index_buffer_;
@@ -331,9 +350,14 @@ private:
             }
         }
         const DrawCall& d = *selected;
+        bool point_attribute = false;
+        for (uint8_t i = 0; i < d.layout.count && !native_program; ++i)
+            point_attribute |= d.layout.attributes[i].slot == AttribSlot::PointSize;
+        const FixedProgram* point_program = point_attribute ? programs_.points(d.program.combiners, err) : nullptr;
+        if (point_attribute && !point_program) return false;
         std::string fallback;
         const FixedProgram& program = native_program ? native_program->pixel :
-            (d.program.combiners ? programs_.combiner(d, fallback) : programs_.stages());
+            point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback) : programs_.stages());
         if (!fallback.empty()) {
             ++combiner_fallbacks_;
             bool reported = false;
@@ -364,6 +388,15 @@ private:
             textures_.bind(stage, d.textures[stage].texture, d.textures[stage].sampler);
         const auto binding = bind_draw_buffers(gl_, placement, *vertices, d, vertex_buffer, index_buffer);
         set_attributes(d, binding.vertex_offset, vertex_buffer);
+        if (point_attribute) {
+            for (uint8_t i = 0; i < d.layout.count; ++i) {
+                const auto& attribute = d.layout.attributes[i];
+                if (attribute.slot != AttribSlot::PointSize) continue;
+                gl_.EnableVertexAttribArray(kAttributeCount);
+                gl_.VertexAttribPointer(kAttributeCount, 1, gl::FLOAT, 0, gl::GLsizei(d.layout.stride),
+                    reinterpret_cast<const void*>(uintptr_t(binding.vertex_offset) + attribute.offset));
+            }
+        }
         set_pipeline(d.pipeline);
         const Viewport viewport = native_program ?
             Viewport{0,0,d.vertex_data->width(),d.vertex_data->height(),0,1} : d.viewport;
@@ -378,6 +411,9 @@ private:
         } else {
             gl_.DrawArrays(mode, gl::GLint(d.first), gl::GLsizei(d.count));
         }
+        // Retire the extra fallback attribute from current GL state. Raw
+        // NV2A and ordinary entries retain their original eight-slot layout.
+        if (point_attribute) gl_.DisableVertexAttribArray(kAttributeCount);
         return true;
     }
 

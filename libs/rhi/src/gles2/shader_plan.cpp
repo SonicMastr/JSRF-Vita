@@ -5,7 +5,11 @@ namespace rhi::gles2 {
 namespace {
 constexpr char kRecordIdentity[] = "JSRF deferred shader plan v1";
 bool valid(const ShaderPlan& plan) {
-    if (plan.attributes.size() > 8 || plan.vertex.empty() || plan.fragment.empty() ||
+    // NV2A inputs retain eight locations. The fixed point fallback has one
+    // additional PSIZE binding, guarded by the driver's attribute limit.
+    if (plan.attributes.size() > 9 ||
+        (plan.attributes.size() == 9 && (plan.strict_vertex || plan.attributes.back() != "in_point_size")) ||
+        plan.vertex.empty() || plan.fragment.empty() ||
         plan.vertex.size() > kMaxProgramIdentityBytes || plan.fragment.size() > kMaxProgramIdentityBytes ||
         plan.vertex.find('\0') != std::string::npos || plan.fragment.find('\0') != std::string::npos) return false;
     size_t size = plan.vertex.size() + plan.fragment.size() + 256;
@@ -76,7 +80,7 @@ bool decode_shader_plan(const std::vector<uint8_t>& record, const std::string& d
     ShaderPlan plan;
     Reader reader(bytes);
     uint32_t strict, count;
-    if (!reader.word(strict) || strict > 1 || !reader.word(count) || count > 8) return false;
+    if (!reader.word(strict) || strict > 1 || !reader.word(count) || count > 9) return false;
     plan.strict_vertex = strict != 0;
     plan.attributes.resize(count);
     for (auto& name : plan.attributes) if (!reader.string(name)) return false;
