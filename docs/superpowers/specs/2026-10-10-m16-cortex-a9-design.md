@@ -613,6 +613,14 @@ Owned native/CPU parity covers 49 cases including 17×13 targets. These results
 do not close other formats/mips, resource-only frames, production budgets or
 real-game gates; see the [target qualification](../notes/2026-10-10-m16-gxm-targets.md).
 
+The vertex USSE reservation is 128 KiB of ordinary uncached main memory. The
+actual live-bank replay exhausts the former 64 KiB on its eighth native program
+with `0x805B0023` (`OUT_OF_VERTEX_USSE_MEMORY`), after 62,984 allocated bytes.
+Eleven admitted live programs require 105,632 bytes with shared registrations.
+Qualify the increased reservation with normal/Razor pixel and host-headroom
+checks; do not infer later-route capacity from that prefix or loosen the
+eight-MiB ordinary-main reserve. See the M16 live-bank qualification note.
+
 The old 64 KiB fragment USSE pool fails linking the second generic combiner.
 Use a bounded 3 MiB uncached-contiguous-main fragment USSE reservation for this diagnostic
 checkpoint: 32 fixed full variants plus at most 32 native full pairs, along with

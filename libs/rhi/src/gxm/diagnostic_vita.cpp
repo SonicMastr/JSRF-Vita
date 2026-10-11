@@ -129,7 +129,10 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
     cp.fragmentUsseRingBufferOffset = rings_[3].usse_offset();
     if (!check(sceGxmCreateContext(&cp, &context_), "create context", err)) return false;
     if (!patch_memory_[0].allocate(64u << 10, MemoryPool::UncachedMain, Mapping::Data, err) ||
-        !patch_memory_[1].allocate(64u << 10, MemoryPool::UncachedMain, Mapping::VertexUsse, err) ||
+        // M16 live-bank replay: the eighth measured program exhausts the
+        // former 64 KiB at 62,984 allocated bytes (OUT_OF_VERTEX_USSE_MEMORY).
+        // Reserve 128 KiB; verify live pixels and the unchanged host reserve.
+        !patch_memory_[1].allocate(128u << 10, MemoryPool::UncachedMain, Mapping::VertexUsse, err) ||
         // M16-D8: at most 32 full fixed pairs plus 32 native pairs can
         // retain the generic combiner. Its strict GXP is about 38 KiB;
         // 3 MiB includes those 64 copies, simple families and patcher overhead.

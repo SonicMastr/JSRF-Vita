@@ -192,6 +192,8 @@ The diagnostic factory shares an explicit immutable texture budget between its p
 
 For a separate renderer requirements run, add `--renderer null --rhi-census <private-report.json>` to either host. It records exact raw NV2A identities, layouts, material/pipeline/sampler combinations, numeric fallback counts and modeled native texture residency while preserving a bounded set of queued frames. The report covers the executed prefix; inspect its completeness/model flags and frame range. It contains game shader words: keep it outside the repository and never commit or distribute it. This observer suppresses FPS lines and does not qualify GPU execution. The measured title/early-garage route uses 18 raw programs and peaks near 19 MiB / 230 native images, beyond the diagnostic texture pool. See the [census contract and production requirements](docs/superpowers/notes/2026-10-11-m16-rhi-census.md).
 
+Actual captured game bindings now pass normal/Razor GXM color-pixel checks with GPU admission and required CPU fallbacks. The live shaders exhaust the former 64 KiB vertex-code pool; its 128 KiB replacement and simultaneous shader/texture/headroom checks pass. A private real-game GXM opening run also matches the reference guest records; full game vertex/material and performance qualification remains open. See [live-bank evidence and limits](docs/superpowers/notes/2026-10-11-m16-gxm-live-bank.md).
+
 Generate a private offline vertex bank with the current host emitter (WSL):
 
 ```bash
