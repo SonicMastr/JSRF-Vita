@@ -5,6 +5,12 @@
 
 namespace rhi {
 enum class GxmStreamPool { UncachedMain, Cdram };
+struct GxmTextureBudget {
+    // M16-D8: immutable planner/backing budget. Larger qualification candidates
+    // do not establish the real native host's main-RAM or shader budget.
+    uint32_t bytes = 4u << 20;
+    uint32_t images = 128;
+};
 struct GxmTextureStatistics {
     uint64_t uploaded_bytes = 0, initialized_bytes = 0, copied_images = 0, fragment_waits = 0;
     uint32_t resident_bytes = 0;
@@ -43,5 +49,6 @@ public:
 std::unique_ptr<GxmDiagnosticBackend> create_gxm_diagnostic_backend(
     GxmStreamPool pool, const GpuOptions& options, std::string& err,
     GxmVertexBank vertices = compiled_gxm_vertex_bank(),
-    GxmCombinerBank combiners = compiled_gxm_combiner_bank());
+    GxmCombinerBank combiners = compiled_gxm_combiner_bank(),
+    GxmTextureBudget textures = {});
 } // namespace rhi

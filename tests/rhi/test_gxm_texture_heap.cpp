@@ -3,6 +3,41 @@
 #include "gxm/diagnostic_support.h"
 #include <limits>
 
+TEST_CASE("GXM texture backend budgets reject impossible capacities before device allocation") {
+    using namespace rhi;
+    CHECK(gxm::texture_budget_error({}).empty());
+    CHECK(gxm::texture_budget_error({24u<<20,256}).empty());
+    CHECK_FALSE(gxm::texture_budget_error({0,128}).empty());
+    CHECK_FALSE(gxm::texture_budget_error({4u<<20,0}).empty());
+    CHECK_FALSE(gxm::texture_budget_error({(4u<<20)+1,128}).empty());
+    CHECK_FALSE(gxm::texture_budget_error({33u<<20,128}).empty());
+    CHECK_FALSE(gxm::texture_budget_error({4u<<20,513}).empty());
+    GpuOptions options; std::string err;
+    CHECK_FALSE(create_gxm_diagnostic_backend(GxmStreamPool::UncachedMain,options,err,{}, {},{0,128}));
+    CHECK(err==gxm::texture_budget_error({0,128}));
+}
+TEST_CASE("GXM texture mapped backing bounds cover writes samples and target attachments") {
+    using namespace rhi::gxm;
+    TexturePlan plan;
+    TextureImage image; image.offset=4u<<20; image.bytes=1024;
+    TextureWrite write; write.image=image; plan.writes.push_back(write);
+    CHECK(texture_plan_fits(plan,24u<<20));
+    CHECK_FALSE(texture_plan_fits(plan,4u<<20));
+    plan.writes[0].copy_source=std::numeric_limits<uint32_t>::max();
+    CHECK_FALSE(texture_plan_fits(plan,24u<<20));
+    plan.writes[0].copy_source.reset();
+    plan.writes.clear(); TextureDraw draw{}; draw[3]=image; plan.draws.push_back(draw);
+    CHECK_FALSE(texture_plan_fits(plan,4u<<20));
+    plan.draws.clear(); TexturePass pass; pass.depth=image; plan.passes.push_back(pass);
+    CHECK_FALSE(texture_plan_fits(plan,4u<<20));
+    pass.depth.reset(); pass.color=image; plan.passes[0]=pass;
+    CHECK_FALSE(texture_plan_fits(plan,4u<<20));
+    plan.passes[0].color->offset=std::numeric_limits<uint32_t>::max();
+    CHECK_FALSE(texture_plan_fits(plan,24u<<20));
+    plan.passes[0].color->offset=(24u<<20)-1024;
+    CHECK(texture_plan_fits(plan,24u<<20));
+}
+
 namespace {
 using namespace rhi;
 void draw_texture(FrameList& frame, TextureId id) {

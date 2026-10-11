@@ -5,6 +5,29 @@
 #include <utility>
 
 namespace rhi::gxm {
+std::string texture_budget_error(const GxmTextureBudget& budget) {
+    // M16-D8 qualification bounds; CDRAM MemBlocks use 256 KiB alignment
+    // (SDK graphics 3.2 and installed sysmem.h, as in MappedMemory).
+    if (!budget.bytes || budget.bytes>(32u<<20) || budget.bytes% (256u<<10) ||
+        !budget.images || budget.images>512)
+        return "GXM texture budget requires aligned 256 KiB..32 MiB and 1..512 images";
+    return {};
+}
+bool texture_plan_fits(const TexturePlan& plan, uint32_t capacity) {
+    const auto fits=[capacity](const TextureImage& image) {
+        return image.bytes && image.offset<=capacity && image.bytes<=capacity-image.offset;
+    };
+    for (const auto& write:plan.writes) {
+        if (!fits(write.image)) return false;
+        if (write.copy_source && (*write.copy_source>capacity || write.image.bytes>capacity-*write.copy_source))
+            return false;
+    }
+    for (const auto& draw:plan.draws) for (const auto& image:draw)
+        if (image && !fits(*image)) return false;
+    for (const auto& pass:plan.passes)
+        if ((pass.color && !fits(*pass.color)) || (pass.depth && !fits(*pass.depth))) return false;
+    return true;
+}
 namespace {
 uint32_t padded_extent(uint32_t value) {
     uint32_t result=1;

@@ -10,6 +10,7 @@ using TextureDescriptors = std::array<std::optional<SceGxmTexture>,4>;
 // pinned by TextureHeap until fragment completion, independently of geometry.
 class TextureMemory {
 public:
+    explicit TextureMemory(uint32_t capacity = kTexturePoolBytes) : capacity_(capacity) {}
     bool descriptors(const FrameList& frame, const TexturePlan& plan,
                      std::vector<TextureDescriptors>& out, std::string& err);
     void upload(const FrameList& frame, const TexturePlan& plan);
@@ -22,6 +23,7 @@ public:
     uint64_t copied_images() const { return copies_; }
     uint64_t preserved_bytes() const { return preserved_; }
 private:
+    uint32_t capacity_;
     MappedMemory memory_;
     uint64_t uploaded_ = 0, initialized_ = 0, copies_ = 0, preserved_ = 0;
 };

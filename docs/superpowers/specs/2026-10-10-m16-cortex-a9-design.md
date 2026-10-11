@@ -380,6 +380,16 @@ real shader/uniform, target/depth and frame-budget qualification remains
 required. The bring-up context's measured 5-6 MiB user-RAM and 22 MiB CDRAM
 footprint excludes the game, so it is not an admitted native-host budget.
 
+Texture capacity is an explicit immutable backend budget shared by the CPU
+revision planner and its single mapped writable CDRAM block. Keep the diagnostic
+default 4 MiB / 128 images. Qualification candidates may request aligned positive
+capacities up to 32 MiB / 512 images; reject invalid budgets before GXM setup.
+The measured approximately 19 MiB / 230-image prefix motivates a 24 MiB /
+256-image candidate, not a production default. Validate planner/backing bounds,
+pixels above the old 4 MiB extent, image-count pressure, atomic rejection and
+drained restoration on Console Size hardware. This does not qualify the complete
+native-host memory budget or live-bank pixels; those remain adoption gates.
+
 Use offline GXP compilation and reflection where the installed compiler is
 available, with strict vertex arithmetic and source/debug metadata for Razor.
 Generated game shaders remain user-derived build/cache artifacts. Qualify

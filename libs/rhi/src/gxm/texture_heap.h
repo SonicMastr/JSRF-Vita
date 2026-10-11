@@ -1,10 +1,12 @@
 #pragma once
 #include <rhi/rhi.h>
+#include <rhi/gxm_diagnostic.h>
 #include <array>
 #include <optional>
 
 namespace rhi::gxm {
-constexpr uint32_t kTexturePoolBytes = 4u << 20, kMaxTextureImages = 128;
+constexpr uint32_t kTexturePoolBytes = GxmTextureBudget{}.bytes, kMaxTextureImages = GxmTextureBudget{}.images;
+std::string texture_budget_error(const GxmTextureBudget&);
 bool manual_texture_filter(const Sampler& sampler);
 struct TextureSampling {
     std::array<float,4> size{}, filters{}, addressing{};
@@ -49,6 +51,7 @@ struct TexturePlan {
     std::vector<TextureDraw> draws;
     std::vector<TexturePass> passes; // BeginPass order; back-buffer entries are empty.
 };
+bool texture_plan_fits(const TexturePlan&, uint32_t capacity);
 enum class TextureFailure { None, Invalid, BudgetExceeded };
 
 // Pure allocation/retirement plan. Copy this heap before device preparation;

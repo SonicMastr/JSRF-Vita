@@ -34,7 +34,9 @@ struct FallbackDraw {
 
 class Diagnostic final : public GxmDiagnosticBackend {
 public:
-    Diagnostic(const GpuOptions& options, GxmVertexBank bank, GxmCombinerBank combiners) : options_(options), vertex_bank_(bank), combiner_bank_(combiners) {}
+    Diagnostic(const GpuOptions& options, GxmVertexBank bank, GxmCombinerBank combiners, GxmTextureBudget textures) :
+        options_(options), vertex_bank_(bank), combiner_bank_(combiners), texture_budget_(textures),
+        textures_(textures.bytes,textures.images), texture_memory_(textures.bytes) {}
     ~Diagnostic() override;
     bool initialize(GxmStreamPool pool, std::string& err);
     bool execute(const FrameList& frame, std::string& err) override;
@@ -57,6 +59,7 @@ private:
     GpuOptions options_;
     GxmVertexBank vertex_bank_;
     GxmCombinerBank combiner_bank_;
+    GxmTextureBudget texture_budget_;
     gxm::VertexPrograms native_programs_;
     gxm::CombinerPrograms combiners_;
     gxm::PointPrograms points_;
@@ -607,6 +610,9 @@ void Diagnostic::report_statistics() {
     // Keep the pair/source fields even when all five draw counters grow to
     // their full 64-bit decimal width (M16 admission statistics contract).
     char line[512];
+    std::snprintf(line,sizeof line,"GXM texture budget: %u bytes; %u images; writable CDRAM",
+        texture_budget_.bytes,texture_budget_.images);
+    options_.log(line);
     std::snprintf(line, sizeof line, "GXM diagnostic: %llu frames, %llu geometry bytes, %llu vertex waits, %llu mid-scene flushes; %u-byte fixed pool; %u fragment programs",
         static_cast<unsigned long long>(frames_), static_cast<unsigned long long>(bytes_),
         static_cast<unsigned long long>(waits_), static_cast<unsigned long long>(flushes_), geometry_.size(),
@@ -700,8 +706,10 @@ Diagnostic::~Diagnostic() {
 } // namespace
 
 std::unique_ptr<GxmDiagnosticBackend> create_gxm_diagnostic_backend(
-    GxmStreamPool pool, const GpuOptions& options, std::string& err, GxmVertexBank vertices, GxmCombinerBank combiners) {
-    auto backend = std::make_unique<Diagnostic>(options,vertices,combiners);
+    GxmStreamPool pool, const GpuOptions& options, std::string& err, GxmVertexBank vertices, GxmCombinerBank combiners, GxmTextureBudget textures) {
+    err=gxm::texture_budget_error(textures);
+    if (!err.empty()) return nullptr;
+    auto backend = std::make_unique<Diagnostic>(options,vertices,combiners,textures);
     if (!backend->initialize(pool, err)) return nullptr;
     return backend;
 }
