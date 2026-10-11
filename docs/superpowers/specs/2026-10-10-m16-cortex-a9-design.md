@@ -752,7 +752,8 @@ zero GPU cost or infer a bandwidth/FPS gain from readback checks.
 - Synthetic CPU/GPU combiner scenes cover mappings, repeated destinations,
   constants changing without recompilation, mux/final fallback, texture
   modes and alpha boundaries. Generic/specialized/reference output stays
-  within the existing 2/255 image limit on desktop and actual Vita.
+  within the existing 2/255 image limit on actual Vita. Desktop scenes are
+  optional quick development checks under the user's Vita-priority ruling.
 - Synthetic vertex programs cover reset, input formats, dual writes/masks,
   relative bounds, zero/NaN/infinity/denormal cases, viewport/depth conversion
   and target textures. Delayed rendering after source mutation and queue
