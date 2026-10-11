@@ -5,7 +5,7 @@
 
 namespace rhi::gxm {
 enum class PrepareResult { Ready, BudgetExceeded, DriverFailure };
-enum class FragmentFamily { Color, Point, Linear };
+enum class FragmentFamily { Color, Point, Linear, Full };
 SceGxmBlendInfo blend_info(const BlendKey&);
 class FragmentPrograms {
 public:

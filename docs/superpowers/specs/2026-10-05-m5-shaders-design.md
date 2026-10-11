@@ -62,6 +62,12 @@
 | M5-D7 | **The reference interpreter lives in `libs/xshader`**, next to the vertex-program interpreter. It is pure C++17 with no dependencies, and it is tested on both presets. | The umbrella §10 row asks for a CPU reference for vertex programs *and* combiners; one place for NV2A shader semantics. |
 | M5-D8 | **The frame queue never drops a probed frame.** The host gives the `--probe-frames` list to `FrameQueue::keep`. When the queue is full it drops the oldest frame that is not listed, so it may exceed its capacity by the number of listed frames pending. The game never waits. The probe line carries the dHash: `probe frame <n>: ..., <k> colours, dhash <16 hex digits>`. | An unpaced run produces frames faster than the render thread at times, and a dropped probe frame was probed at the next executed one (M3b), so its golden hash would change from run to run. Keeping the few listed frames costs nothing else, and the M3b title-path test can now require the exact frame. Logging the hash lets the test read only the log, with no image on disk. |
 
+M16's diagnostic native GXM backend adds an offline Cg implementation of the
+same M5-D2 semantics. It is checked on the devkit against the CPU reference;
+its generic full-screen cost prevents production use. This extends the shader
+implementation contract without changing the arithmetic or runtime-compilation
+rule. GXM coverage/performance limits are governed by M16-D8 and its evidence note.
+
 ### 2.1 Combiner semantics (M5-D2)
 - **Input byte:** register in bits 0–3, channel in bit 4 (RGB/blue = 0, alpha = 1), mapping in bits 5–7.
 - **Input mappings:**

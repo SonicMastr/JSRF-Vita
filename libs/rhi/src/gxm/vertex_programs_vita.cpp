@@ -20,7 +20,7 @@ const SceGxmProgramParameter* uniform(const SceGxmProgram* program, const std::s
 }
 }
 bool VertexPrograms::initialize(SceGxmShaderPatcher* patcher, GxmVertexBank bank,
-                               const std::array<SceGxmShaderPatcherId,3>& fragments, std::string& err) {
+                               const std::array<SceGxmShaderPatcherId,4>& fragments, std::string& err) {
     patcher_ = patcher; bank_ = bank; fragment_ids_ = fragments;
     // Graphics guide 4.4: constant stream, with room for typed fetch overread.
     // Immutable read-only main memory; no draw-sized CDRAM zero expansion.
@@ -94,6 +94,7 @@ PrepareResult VertexPrograms::prepare(const FrameList& frame, std::vector<std::o
         if (!vertex_binding_plan(snapshot,draw.layout,key.bindings,err)) return PrepareResult::DriverFailure;
         if (program_reads_texture(draw.program,0)) key.fragment = draw.textures[0].sampler.min == Filter::Linear ?
             VertexFragment::Linear : VertexFragment::Point;
+        if (full_fragment(draw)) key.fragment=VertexFragment::Full;
         const auto index = proposed.add(key);
         if (!index) { ++statistics_.budget_rejections; ++statistics_.cpu_draws; continue; }
         draws[i] = index; sources[*index] = &snapshot; ++statistics_.gpu_draws;
@@ -101,7 +102,7 @@ PrepareResult VertexPrograms::prepare(const FrameList& frame, std::vector<std::o
     for (size_t i=0;i<draws.size();++i) if (!draws[i] && frame.draws()[i].program.vertex == VertexMode::Nv2a) {
         auto packed = frame.draws()[i];
         const uint64_t size = uint64_t(packed.vertices.size / packed.layout.stride) *
-            (program_reads_texture(packed.program,0) ? 48u : 32u);
+            (full_fragment(packed) ? 112u : (program_reads_texture(packed.program,0) ? 48u : 32u));
         if (size > UINT32_MAX) { err = "GXM CPU vertex fallback size overflow"; return PrepareResult::BudgetExceeded; }
         packed.vertices.size = uint32_t(size);
         if (diagnostic_draw_bytes(packed) > kDiagnosticSlotBytes) {

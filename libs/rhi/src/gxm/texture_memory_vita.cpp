@@ -4,19 +4,20 @@
 
 namespace rhi::gxm {
 bool TextureMemory::descriptors(const FrameList& frame, const TexturePlan& plan,
-                                std::vector<std::optional<SceGxmTexture>>& out, std::string& err) {
+                                std::vector<TextureDescriptors>& out, std::string& err) {
     out.clear();
     if (!memory_.data() && (!plan.writes.empty() || std::any_of(plan.draws.begin(), plan.draws.end(),
-        [](const TextureDraw& draw) { return draw[0].has_value(); }))) {
+        [](const TextureDraw& draw) { return std::any_of(draw.begin(),draw.end(),[](const auto& image) { return image.has_value(); }); }))) {
         // One persistent CDRAM block, allocated only when textures first appear.
         // The GPU only reads it; CPU writes go through uncached mapped storage.
         if (!memory_.allocate(kTexturePoolBytes, true, Mapping::ReadOnlyData, err)) return false;
     }
     out.resize(plan.draws.size());
     for (size_t index = 0; index < plan.draws.size(); ++index) {
-        if (!plan.draws[index][0]) continue;
-        const auto& image = *plan.draws[index][0];
-        const auto& sampler = frame.draws()[index].textures[0].sampler;
+      for (unsigned stage=0;stage<4;++stage) {
+        if (!plan.draws[index][stage]) continue;
+        const auto& image = *plan.draws[index][stage];
+        const auto& sampler = frame.draws()[index].textures[stage].sampler;
         const bool manual = manual_linear_filter(image.desc, sampler);
         SceGxmTexture texture{};
         const auto address = [](AddressMode mode) {
@@ -33,7 +34,8 @@ bool TextureMemory::descriptors(const FrameList& frame, const TexturePlan& plan,
             !check(sceGxmTextureSetUAddrMode(&texture, address(sampler.u)), "sampled U address", err) ||
             !check(sceGxmTextureSetVAddrMode(&texture, address(sampler.v)), "sampled V address", err) ||
             !check(sceGxmTextureValidate(&texture), "validate sampled texture", err)) return false;
-        out[index] = texture;
+        out[index][stage] = texture;
+      }
     }
     return true;
 }

@@ -9,7 +9,7 @@ struct VertexStatistics {
 };
 class VertexPrograms {
 public:
-    bool initialize(SceGxmShaderPatcher*, GxmVertexBank, const std::array<SceGxmShaderPatcherId,3>&, std::string&);
+    bool initialize(SceGxmShaderPatcher*, GxmVertexBank, const std::array<SceGxmShaderPatcherId,4>&, std::string&);
     // Missing entries, numeric domains and exhausted CPU keys select fallback
     // before any submission. Driver failures are terminal and retain handles
     // for context-drained teardown; never retry a partially patched program.
@@ -35,7 +35,7 @@ private:
     SceGxmShaderPatcher* patcher_ = nullptr;
     GxmVertexBank bank_;
     VertexBankMatches matches_;
-    std::array<SceGxmShaderPatcherId,3> fragment_ids_{};
+    std::array<SceGxmShaderPatcherId,4> fragment_ids_{};
     VertexKeys keys_;
     std::array<Variant,kMaxVertexPrograms> variants_{};
     MappedMemory zero_;

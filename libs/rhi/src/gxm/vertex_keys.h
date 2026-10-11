@@ -4,7 +4,7 @@
 #include <optional>
 
 namespace rhi::gxm {
-enum class VertexFragment { Color, Point, Linear };
+enum class VertexFragment { Color, Point, Linear, Full };
 struct VertexKey {
     const GxmVertexBankEntry* entry = nullptr;
     VertexBindingPlan bindings;

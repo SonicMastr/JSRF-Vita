@@ -1,7 +1,7 @@
 if(NOT VITA OR NOT JSRF_GXM_SHADER_DIR)
   return()
 endif()
-add_executable(jsrf_gxm_smoke main.cpp blend_checks.cpp texture_checks.cpp)
+add_executable(jsrf_gxm_smoke main.cpp blend_checks.cpp texture_checks.cpp combiner_checks.cpp)
 target_link_libraries(jsrf_gxm_smoke PRIVATE rhi_gxm SceLibKernel_stub ScePower_stub)
 vita_create_self(jsrf_gxm_smoke.self jsrf_gxm_smoke UNSAFE)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)

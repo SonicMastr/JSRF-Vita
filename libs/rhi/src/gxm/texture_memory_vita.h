@@ -1,14 +1,17 @@
 #pragma once
 #include "memory_vita.h"
 #include "texture_heap.h"
+#include <array>
+#include <optional>
 
 namespace rhi::gxm {
+using TextureDescriptors = std::array<std::optional<SceGxmTexture>,4>;
 // Native descriptors are CPU values; their underlying image revisions remain
 // pinned by TextureHeap until fragment completion, independently of geometry.
 class TextureMemory {
 public:
     bool descriptors(const FrameList& frame, const TexturePlan& plan,
-                     std::vector<std::optional<SceGxmTexture>>& out, std::string& err);
+                     std::vector<TextureDescriptors>& out, std::string& err);
     void upload(const FrameList& frame, const TexturePlan& plan);
     void reset() { memory_.reset(); }
     uint64_t upload_bytes() const { return uploaded_; }

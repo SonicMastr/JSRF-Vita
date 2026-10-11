@@ -8,6 +8,8 @@ from verify_shader_bank import SHADERS, verify_bank
 
 
 class ShaderBankTests(unittest.TestCase):
+    def test_native_bank_requires_full_combiner_pair(self):
+        self.assertTrue({'combiner.vert', 'combiner.frag'}.issubset(SHADERS))
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

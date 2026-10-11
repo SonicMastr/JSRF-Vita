@@ -7,6 +7,7 @@ add_library(rhi_commands STATIC
   src/validate.cpp
   src/vertex_payload.cpp
   src/native_vertices.cpp
+  src/gles2/program_inputs.cpp
   src/draw_types.cpp)
 target_include_directories(rhi_commands PUBLIC include PRIVATE src)
 target_compile_features(rhi_commands PUBLIC cxx_std_17)
@@ -36,7 +37,6 @@ add_library(rhi STATIC
   src/gles2/gl_api.cpp
   src/gles2/gl_driver.cpp
   src/gles2/gl_formats.cpp
-  src/gles2/program_inputs.cpp
   src/gles2/draw_uniforms.cpp
   src/gles2/combiner_source.cpp
   src/gles2/programs.cpp
@@ -88,6 +88,8 @@ if(VITA AND JSRF_GXM_SHADER_DIR)
       ${JSRF_GXM_SHADER_DIR}/present.vert.gxp ${JSRF_GXM_SHADER_DIR}/present.frag.gxp
       ${JSRF_GXM_SHADER_DIR}/texture.vert.gxp ${JSRF_GXM_SHADER_DIR}/texture.frag.gxp
       ${JSRF_GXM_SHADER_DIR}/texture_linear.frag.gxp
+      ${JSRF_GXM_SHADER_DIR}/combiner.vert.gxp ${JSRF_GXM_SHADER_DIR}/combiner.frag.gxp
+      ${JSRF_GXM_SHADER_DIR}/combiner.vert.sdb ${JSRF_GXM_SHADER_DIR}/combiner.frag.sdb
       ${JSRF_GXM_SHADER_DIR}/identity.json
       ${JSRF_GXM_SHADER_DIR}/diagnostic.vert.sdb ${JSRF_GXM_SHADER_DIR}/diagnostic.frag.sdb
       ${JSRF_GXM_SHADER_DIR}/present.vert.sdb ${JSRF_GXM_SHADER_DIR}/present.frag.sdb
@@ -97,11 +99,13 @@ if(VITA AND JSRF_GXM_SHADER_DIR)
       src/gxm/shaders/present.vert.cg src/gxm/shaders/present.frag.cg
       src/gxm/shaders/texture.vert.cg src/gxm/shaders/texture.frag.cg
       src/gxm/shaders/texture_linear.frag.cg
+      src/gxm/shaders/combiner.vert.cg src/gxm/shaders/combiner.frag.cg
       ${CMAKE_SOURCE_DIR}/tools/gxm/verify_shader_bank.py
       ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_gxp.cmake
     VERBATIM)
   target_sources(rhi_gxm PRIVATE src/gxm/memory_vita.cpp src/gxm/diagnostic_vita.cpp src/gxm/display_vita.cpp
     src/gxm/fragment_programs_vita.cpp
+    src/gxm/combiner_programs_vita.cpp
     src/gxm/vertex_programs_vita.cpp
     src/gxm/texture_memory_vita.cpp
     ${gxm_generated_dir}/gxm_diagnostic_shaders.h)

@@ -9,6 +9,7 @@
 #include <vector>
 #include "blend_checks.h"
 #include "texture_checks.h"
+#include "combiner_checks.h"
 
 unsigned int _newlib_heap_size_user = 8u << 20;
 // VitaSDK's main-thread startup override, as used by host_native/vita/budget.cpp.
@@ -169,6 +170,8 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
     if (!check_blends(*backend, blend_frames, err)) return false;
     unsigned texture_frames = 0;
     if (!check_textures(*backend, texture_frames, err)) return false;
+    unsigned combiner_frames = 0;
+    if (!combiner_checks(*backend, combiner_frames, err)) return false;
     if (!memory("after textures", err)) return false;
     backend->report_statistics();
     backend.reset(); // Exercises context/program/memory/driver teardown twice.
@@ -184,7 +187,7 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
 int main() {
     std::string err;
     const bool passed = run(rhi::GxmStreamPool::UncachedMain, err) && run(rhi::GxmStreamPool::Cdram, err);
-    if (passed) sceClibPrintf("GXM RHI checks PASS: both pools, presentation, streaming, blend and texture references\n");
+    if (passed) sceClibPrintf("GXM RHI checks PASS: both pools, presentation, streaming, blend, texture and combiner references\n");
     if (!passed) sceClibPrintf("GXM RHI FAIL: %s\n", err.c_str());
     sceKernelExitProcess(passed ? 0 : 2);
     return passed ? 0 : 2;

@@ -36,6 +36,17 @@ VertexLayout diagnostic_textured_layout() {
     layout.attributes[2] = {AttribSlot::Tex0, AttribType::Float4, 32};
     return layout;
 }
+VertexLayout diagnostic_combiner_layout() {
+    VertexLayout layout{}; layout.stride=112; layout.count=7;
+    const AttribSlot slots[] = {AttribSlot::Position,AttribSlot::Diffuse,AttribSlot::Specular,
+        AttribSlot::Tex0,AttribSlot::Tex1,AttribSlot::Tex2,AttribSlot::Tex3};
+    for (unsigned i=0;i<7;++i) layout.attributes[i]={slots[i],AttribType::Float4,uint16_t(i*16)};
+    return layout;
+}
+bool full_fragment(const DrawCall& draw) {
+    return draw.program.combiners || draw.program.alpha_test != CompareFunc::Always ||
+        program_stage_active(draw.program,1) || draw.layout == diagnostic_combiner_layout();
+}
 
 std::string diagnostic_error(const FrameList& frame) {
     if (auto error = validate(frame); !error.empty()) return error;
@@ -59,15 +70,26 @@ std::string diagnostic_error(const FrameList& frame) {
         const bool native = draw.program.vertex == VertexMode::Nv2a;
         if (native && (draw.vertex_data->width() != 640 || draw.vertex_data->height() != 480))
             return "GXM diagnostic native target dimensions disagree with its pass";
-        if (!native && !(draw.layout == diagnostic_textured_layout()) &&
+        const bool full = full_fragment(draw);
+        if (!native && full && !(draw.layout == diagnostic_combiner_layout()))
+            return "GXM full pixel path requires both colors and four coordinate sets";
+        if (!native && !full && !(draw.layout == diagnostic_textured_layout()) &&
             (textured || !(draw.layout == diagnostic_layout())))
             return "GXM diagnostic requires clip-position/diffuse vertices with optional stage zero UV";
         auto base_program = draw.program;
         if (native) base_program.vertex = VertexMode::PreTransformed;
         base_program.stages[0] = {}; base_program.stages[1] = {};
-        if (!(base_program == ProgramKey{}) || draw.program.stages[1].color_op != StageOp::Disable ||
-            !stage_valid(draw.program.stages[0]) || (!textured && !identity_stage(draw.program.stages[0])))
+        base_program.combiners = false; base_program.combiner_textures = 0; base_program.alpha_test = CompareFunc::Always;
+        if (!(base_program == ProgramKey{}) || unsigned(draw.program.alpha_test)>unsigned(CompareFunc::Always) ||
+            !stage_valid(draw.program.stages[0]) || !stage_valid(draw.program.stages[1]) ||
+            (!full && !textured && !identity_stage(draw.program.stages[0])))
             return "GXM diagnostic pixel program is not implemented";
+        if (draw.program.combiners) {
+            if (draw.combiner.stage_count>8) return "GXM combiner stage count exceeds eight";
+            for (auto mode : draw.combiner.texture_modes)
+                if (mode!=0 && mode!=1 && mode!=2 && mode!=4 && mode!=6)
+                    return "GXM unsupported combiner texture mode";
+        }
         const auto& pipeline = draw.pipeline;
         if (pipeline.depth_enable || pipeline.stencil.enable || pipeline.cull != CullMode::None)
             return "GXM diagnostic depth, stencil and culling are not implemented";
@@ -81,7 +103,7 @@ std::string diagnostic_error(const FrameList& frame) {
             return "GXM diagnostic requires the 640x480 viewport";
         for (unsigned slot = 0; slot < 4; ++slot) {
             const auto& texture = draw.textures[slot];
-            if (slot && texture.texture) return "GXM diagnostic supports stage zero texture bindings only";
+            if (slot && texture.texture && !full) return "GXM diagnostic supports stage zero texture bindings only";
             if (!texture.texture) continue;
             const auto& sampler = texture.sampler;
             // SDK texture.h: MIRROR requires SWIZZLED, not LINEAR storage.

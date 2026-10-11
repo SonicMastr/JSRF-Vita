@@ -126,7 +126,7 @@ TEST_CASE("GXM vertex bank diagnostic admits owned compact NV2A draws while reta
         CHECK_MESSAGE(error.empty(),error);
     }
     SUBCASE("unsupported pipeline remains rejected") {
-        draw.program.combiners = true; frame.draw(draw); frame.end_pass(); frame.present();
+        draw.program.lighting = true; frame.draw(draw); frame.end_pass(); frame.present();
         CHECK_FALSE(rhi::gxm::diagnostic_error(frame).empty());
     }
 }

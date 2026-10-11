@@ -405,7 +405,7 @@ unchanged and later supported frames can reuse it.
 The sampled-texture checkpoint uses a fixed 4 MiB CDRAM texture pool and at most
 128 resident image revisions. Sampled RGBA8 level zero starts the native
 layout/sampler qualification; BC formats, mip chains, render targets and the
-complete combiner path remain required coverage. Linear image rows use the
+general texture modes and production combiner qualification remain required coverage. Linear image rows use the
 eight-pixel implicit stride verified by the 3x2 device readbacks, and the
 SDK's 16-byte texture base alignment. Allocate
 the pool lazily, map it GPU-read-only, and keep texture bytes separate from
@@ -419,12 +419,38 @@ interpolates four point samples in float. This is a measured compatibility
 choice, not a hardware-filter performance claim. The initial level-zero path
 requires matching min/mag filters; mixed min/mag, MIRROR on linear storage,
 nonzero LOD bias, compressed formats and mips reject before submission.
-Keep three independent 32-program families (color, point, linear), bounded
-to 96 patched programs in total. Full NV2A and shader/resource budgets remain
+Keep four independent 32-program families (color, point, linear, full
+combiner), bounded to 128 fixed patched programs in total. The 32 native
+vertex/fragment pair budget remains separate. Full NV2A and shader/resource budgets remain
 unqualified. On texture-pool pressure, wait for the latest fragment epoch
 once and replan; a frame whose live images still exceed the bound rejects
 atomically. Waiting cannot retire images needed by earlier draws in that
 same frame.
+
+The full fragment checkpoint implements M5's general/final combiner arithmetic,
+FOGCOLOR register contract, four stage modes and two fixed stages in offline Cg.
+It accepts the seven-float4 owned CPU fallback layout or a native NV2A entry
+linked against the exact vertex GXP. Uniform packing shares the pure float
+combiner-input helper with GLES2; there is no GL call or runtime compiler.
+Keep disabled samplers bound to one immutable 4 KiB uncached-main white block,
+as the compiler may hoist nondependent queries. Persistent image revisions and
+fragment retirement cover all four descriptors, with no per-draw image upload.
+
+The old 64 KiB fragment USSE pool fails linking the second generic combiner.
+Use a bounded 3 MiB uncached-main fragment USSE reservation for this diagnostic
+checkpoint: 32 fixed full variants plus at most 32 native full pairs, along with
+the smaller fixed families and patcher tails. Report actual host/buffer/vertex/
+fragment allocations through the SDK shader-patcher accounting functions.
+The 32-native/32-fixed device pressure check uses 1,197,368 fragment USSE bytes;
+this is evidence for that synthetic workload, not a production memory budget.
+
+156 independent CPU-reference cases pass per pool on the normal and Razor
+builds within 2/255. Generic full-screen costs are nevertheless unacceptable
+(about 1.42 s for one stage and 5.33 s for eight, uncaptured submit/retire/readback).
+Do not promote the generic path to game rendering. Direct material-specific
+code and matched production Razor/image/hash/audio/FPS windows remain necessary.
+Evidence and the unchanged unsupported state/target/format limits are in
+`docs/superpowers/notes/2026-10-10-m16-gxm-combiners.md`.
 
 ## Verification and exit
 

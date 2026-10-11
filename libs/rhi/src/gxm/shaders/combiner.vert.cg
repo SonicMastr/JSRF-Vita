@@ -1,0 +1,9 @@
+// M16-D8: owned CPU vertex fallback's full M5 varyings, packed as seven float4s.
+void main(float4 position : ATTR0, float4 color : ATTR1, float4 secondary : ATTR2,
+          float4 uv0 : ATTR3, float4 uv1 : ATTR4, float4 uv2 : ATTR5, float4 uv3 : ATTR6,
+          out float4 clip : POSITION, out float4 diffuse : COLOR0, out float4 specular : COLOR1,
+          out float4 texture0 : TEXCOORD0, out float4 texture1 : TEXCOORD1,
+          out float4 texture2 : TEXCOORD2, out float4 texture3 : TEXCOORD3) {
+    clip=position; diffuse=color; specular=secondary;
+    texture0=uv0; texture1=uv1; texture2=uv2; texture3=uv3;
+}

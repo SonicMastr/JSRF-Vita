@@ -1,5 +1,6 @@
 #include "fragment_programs_vita.h"
 #include "memory_vita.h"
+#include "diagnostic_support.h"
 
 namespace rhi::gxm {
 namespace {
@@ -55,6 +56,8 @@ bool FragmentPrograms::initialize(SceGxmShaderPatcher* patcher, SceGxmShaderPatc
     return slot && create(*slot, key, err);
 }
 bool FragmentPrograms::matches(const DrawCall& draw) const {
+    if (full_fragment(draw)) return family_ == FragmentFamily::Full;
+    if (family_ == FragmentFamily::Full) return false;
     if (!program_reads_texture(draw.program, 0)) return family_ == FragmentFamily::Color;
     return family_ == (draw.textures[0].sampler.min == Filter::Linear ? FragmentFamily::Linear : FragmentFamily::Point);
 }

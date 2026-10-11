@@ -18,6 +18,39 @@ rhi::FrameList diagnostic_frame() {
 }
 }
 
+TEST_CASE("GXM diagnostic admits full combiner varyings and alpha testing") {
+    rhi::FrameList frame;
+    frame.begin_frame(1); frame.begin_pass({}, {});
+    float vertices[3][28]{}; // Clip position, both colors, four float4 UVs.
+    rhi::DrawCall draw;
+    draw.layout.stride = 112; draw.layout.count = 7;
+    const rhi::AttribSlot slots[] = {rhi::AttribSlot::Position,rhi::AttribSlot::Diffuse,
+        rhi::AttribSlot::Specular,rhi::AttribSlot::Tex0,rhi::AttribSlot::Tex1,
+        rhi::AttribSlot::Tex2,rhi::AttribSlot::Tex3};
+    for (unsigned i=0;i<7;++i) draw.layout.attributes[i] = {slots[i],rhi::AttribType::Float4,uint16_t(i*16)};
+    draw.vertices = frame.append(vertices,sizeof vertices); draw.count=3;
+    draw.program.combiners = true; draw.program.alpha_test = rhi::CompareFunc::Greater;
+    draw.combiner.stage_count = 8;
+    frame.draw(draw); frame.end_pass(); frame.present();
+    CHECK_MESSAGE(rhi::gxm::diagnostic_error(frame).empty(),rhi::gxm::diagnostic_error(frame));
+}
+
+TEST_CASE("GXM full pixel admission rejects unsupported modes and malformed state") {
+    rhi::FrameList frame;
+    frame.begin_frame(1); frame.begin_pass({}, {});
+    rhi::DrawCall draw;
+    draw.layout = rhi::gxm::diagnostic_combiner_layout();
+    draw.vertices = frame.allocate(3 * draw.layout.stride); draw.count = 3;
+    draw.program.combiners = true;
+    SUBCASE("stage overflow") { draw.combiner.stage_count = 9; }
+    SUBCASE("cube mode") { draw.combiner.texture_modes[2] = 3; }
+    SUBCASE("clip plane mode") { draw.combiner.texture_modes[3] = 5; }
+    SUBCASE("invalid alpha comparison") { draw.program.alpha_test = rhi::CompareFunc(255); }
+    SUBCASE("invalid fixed stage argument") { draw.program.stages[1].alpha_arg1 = rhi::StageArg(255); }
+    frame.draw(draw); frame.end_pass(); frame.present();
+    CHECK_FALSE(rhi::gxm::diagnostic_error(frame).empty());
+}
+
 TEST_CASE("GXM diagnostic admission rejects unsupported frames before submission") {
     auto frame = diagnostic_frame();
     CHECK(rhi::gxm::diagnostic_error(frame).empty());

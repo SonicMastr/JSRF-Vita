@@ -4,6 +4,7 @@
 #include "display_vita.h"
 #include "stream_slots.h"
 #include "fragment_programs_vita.h"
+#include "combiner_programs_vita.h"
 #include "vertex_programs_vita.h"
 #include "vertex_fallback.h"
 #include "texture_memory_vita.h"
@@ -48,6 +49,7 @@ private:
     GpuOptions options_;
     GxmVertexBank vertex_bank_;
     gxm::VertexPrograms native_programs_;
+    gxm::CombinerPrograms combiners_;
     NativeVertexFallback native_fallback_;
     gxm::StreamSlots slots_{kSlotCount, kSlotBytes, gxm::CompletionStage::Vertex};
     std::array<gxm::MappedMemory, 4> rings_;
@@ -104,7 +106,11 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
     if (!check(sceGxmCreateContext(&cp, &context_), "create context", err)) return false;
     if (!patch_memory_[0].allocate(64u << 10, false, Mapping::Data, err) ||
         !patch_memory_[1].allocate(64u << 10, false, Mapping::VertexUsse, err) ||
-        !patch_memory_[2].allocate(64u << 10, false, Mapping::FragmentUsse, err)) return false;
+        // M16-D8: at most 32 full fixed pairs plus 32 native pairs can
+        // retain the generic combiner. Its strict GXP is about 38 KiB;
+        // 3 MiB includes those 64 copies, simple families and patcher overhead.
+        // This is a bounded bring-up budget, pending production qualification.
+        !patch_memory_[2].allocate(3u << 20, false, Mapping::FragmentUsse, err)) return false;
     SceGxmShaderPatcherParams pp{};
     pp.hostAllocCallback = host_allocate; pp.hostFreeCallback = host_free;
     pp.bufferMem = patch_memory_[0].data(); pp.bufferMemSize = patch_memory_[0].size();
@@ -193,8 +199,8 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
         }
     }
     if (!linear_fragments_.initialize(patcher_, linear_fragment_id_, texture_vp, err, FragmentFamily::Linear)) return false;
-    if (!native_programs_.initialize(patcher_,vertex_bank_,
-        {fragment_id_,texture_fragment_id_,linear_fragment_id_},err)) return false;
+    if (!combiners_.initialize(patcher_,err) || !native_programs_.initialize(patcher_,vertex_bank_,
+        {fragment_id_,texture_fragment_id_,linear_fragment_id_,combiners_.fragment_id()},err)) return false;
     if (!color_.allocate(640 * 480 * 4, true, Mapping::Data, err) ||
         !geometry_.allocate(kSlotCount * kSlotBytes, pool == GxmStreamPool::Cdram, Mapping::Data, err)) return false;
     // M3b back-buffer contract: the first frame is black, and a frame without
@@ -283,6 +289,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         if (!proposed_textures.prepare(frame, frames_ + 1, completed_textures_, texture_plan, err)) return false;
     }
     // Every family preflights before any creates a missing variant.
+    if (!combiners_.admits(frame,err)) return false;
     if (!fragments_.admits(frame, err) || !texture_fragments_.admits(frame, err) || !linear_fragments_.admits(frame, err))
         return false;
     std::vector<std::optional<unsigned>> native_draws;
@@ -315,7 +322,12 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         failed_ = linear_prepared == gxm::PrepareResult::DriverFailure;
         return false;
     }
-    std::vector<std::optional<SceGxmTexture>> texture_descriptors;
+    const auto combiner_prepared = combiners_.prepare(frame,err);
+    if (combiner_prepared != gxm::PrepareResult::Ready) {
+        failed_ = combiner_prepared == gxm::PrepareResult::DriverFailure;
+        return false;
+    }
+    std::vector<gxm::TextureDescriptors> texture_descriptors;
     if (!texture_memory_.descriptors(frame, texture_plan, texture_descriptors, err)) { failed_ = true; return false; }
     texture_memory_.upload(frame, texture_plan);
     textures_ = std::move(proposed_textures);
@@ -338,12 +350,14 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         const auto& draw = fallbacks[i] ? fallbacks[i]->draw : frame.draws()[i];
         const auto native_index = native_draws[draw_index];
         const auto& source = fallbacks[i] ? fallbacks[i]->storage : frame;
-        const auto& texture = texture_descriptors[draw_index++];
+        const auto& descriptors = texture_descriptors[draw_index++];
+        const auto& texture = descriptors[0];
+        const bool full = gxm::full_fragment(draw);
         const bool linear = texture && draw.textures[0].sampler.min == Filter::Linear;
-        auto* vertex = native_index ? native_programs_.vertex(*native_index) :
+        auto* vertex = native_index ? native_programs_.vertex(*native_index) : full ? combiners_.vertex() :
             (texture ? texture_vertex_ : (draw.layout.stride == 48 ? wide_vertex_ : vertex_));
         if (last_vertex != vertex) { sceGxmSetVertexProgram(context_, vertex); last_vertex = vertex; }
-        auto* fragment = native_index ? native_programs_.fragment(*native_index) :
+        auto* fragment = native_index ? native_programs_.fragment(*native_index) : full ? combiners_.fragment(draw.pipeline) :
             (texture ? (linear ? linear_fragments_ : texture_fragments_) : fragments_).get(draw.pipeline);
         if (!fragment) { err = "GXM missing prepared fragment program"; failed_ = true; break; }
         sceGxmSetFragmentProgram(context_, fragment);
@@ -356,7 +370,10 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         // after any mid-scene geometry flush (SDK graphics guide 4.9/4.11).
         if (native_index && (!native_programs_.uniforms(context_,*native_index,draw,err) ||
             !native_programs_.zero_stream(context_,err))) { failed_ = true; break; }
-        if (texture) {
+        if (full && !combiners_.uniforms(context_,draw,texture_plan.draws[draw_index-1],descriptors,err)) {
+            failed_=true; break;
+        }
+        if (texture && !full) {
             void* uniform_buffer = nullptr;
             const auto& stage = draw.program.stages[0];
             const float color_key[] = {float(stage.color_op), float(stage.color_arg1), float(stage.color_arg2), 0};
@@ -442,8 +459,18 @@ void Diagnostic::report_statistics() {
     std::snprintf(line, sizeof line, "GXM diagnostic: %llu frames, %llu geometry bytes, %llu vertex waits, %llu mid-scene flushes; %u-byte fixed pool; %u fragment programs",
         static_cast<unsigned long long>(frames_), static_cast<unsigned long long>(bytes_),
         static_cast<unsigned long long>(waits_), static_cast<unsigned long long>(flushes_), geometry_.size(),
-        fragments_.size() + texture_fragments_.size() + linear_fragments_.size());
+        fragments_.size() + texture_fragments_.size() + linear_fragments_.size() + combiners_.size());
     options_.log(line);
+    // SDK shader_patcher.h: report actual allocations, independently of the
+    // reserved mapped pools and geometry/texture traffic.
+    if (patcher_) {
+        std::snprintf(line,sizeof line,
+            "GXM patcher: %u host bytes, %u buffer bytes, %u vertex USSE bytes, %u fragment USSE bytes / %u reserved",
+            sceGxmShaderPatcherGetHostMemAllocated(patcher_),sceGxmShaderPatcherGetBufferMemAllocated(patcher_),
+            sceGxmShaderPatcherGetVertexUsseMemAllocated(patcher_),sceGxmShaderPatcherGetFragmentUsseMemAllocated(patcher_),
+            unsigned(patch_memory_[2].size()));
+        options_.log(line);
+    }
     const auto native = vertex_statistics();
     std::snprintf(line,sizeof line,"GXM native vertex admission: %llu GPU, %llu CPU draws; %llu bank misses, %llu numeric rejects, %llu budget rejects; %u retained program pairs",
         static_cast<unsigned long long>(native.gpu_draws),static_cast<unsigned long long>(native.cpu_draws),
@@ -481,6 +508,7 @@ Diagnostic::~Diagnostic() {
     display_.reset();
     if (patcher_) {
         native_programs_.reset();
+        combiners_.reset();
         if (vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, vertex_);
         if (wide_vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, wide_vertex_);
         if (texture_vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, texture_vertex_);

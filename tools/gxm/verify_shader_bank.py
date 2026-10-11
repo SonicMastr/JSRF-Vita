@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 
-SHADERS = {"diagnostic.vert", "diagnostic.frag", "present.vert", "present.frag", "texture.vert", "texture.frag", "texture_linear.frag"}
+SHADERS = {"diagnostic.vert", "diagnostic.frag", "present.vert", "present.frag", "texture.vert", "texture.frag", "texture_linear.frag", "combiner.vert", "combiner.frag"}
 ARGUMENTS = ["-O1", "-nofastmath", "-bestprecision", "-nofastint", "-Werror"]
 
 
@@ -58,7 +58,7 @@ def main():
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2
-    print("GXM shader bank: seven strict, current GXP/SDB pairs verified")
+    print(f"GXM shader bank: {len(SHADERS)} strict, current GXP/SDB pairs verified")
     return 0
 
 
