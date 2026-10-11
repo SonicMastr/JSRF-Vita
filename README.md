@@ -245,6 +245,8 @@ Experimental GLES2 point draws now consume NV2A point-size output on the GPU and
 
 GLES2 GPU-pair lookup reuses owned immutable shader snapshots before comparing generated source, retaining exact source/layout/pixel keys and the 32-pair limit. A Vita benchmark over captured game bindings reduces lookup cost by 64.18%; this is a local CPU result, not a game FPS gain. [Cache measurements and actual JSRF validation](docs/superpowers/notes/2026-10-11-m16-gles2-cache-performance.md).
 
+Vertex admission checks fetched float32 source endpoints directly while preserving temporary checks and operation rounding. The captured-binding Vita benchmark reduces aggregate admission cost by 8.17%, with identical decisions and fallback reasons. Whole-game speed qualification remains open. [Admission measurements](docs/superpowers/notes/2026-10-11-m16-vertex-source-admission.md).
+
 For devkit profiling, build an optimized Razor package separately:
 
 Use the actual `jsrf-native` game with `--renderer gles2` (VitaGL) as the Vita iteration and optimization baseline. The public Vita CLI and trial script already select it. Retain both CPU and GPU capture support; take them in separate game runs because HUD GPU tracing occupies PerfMon. The standalone GXM diagnostics remain available for renderer qualification, while performance decisions come from JSRF.

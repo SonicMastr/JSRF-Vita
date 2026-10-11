@@ -3,6 +3,7 @@
 #include <xshader/vertex_domain.h>
 #include <xshader/cg_vertex.h>
 #include <limits>
+#include <cmath>
 
 namespace {
 using namespace xshader;
@@ -84,6 +85,37 @@ TEST_CASE("GLSL vertex: intermediate admission rejects finite-binding division t
     for (auto& lane : inputs[0]) lane = {-2,3};
     for (auto& lane : constants[96]) lane = {.5f,2};
     CHECK(vertex_intermediates_supported(Program{{mul,again}},inputs,constants,reason));
+}
+
+TEST_CASE("GLSL vertex: source admission checks used operands and outward-rounded temporary endpoints") {
+    VertexInputRanges inputs{};
+    VertexConstantRanges constants{};
+    std::string reason;
+    auto move = move_input(0,Output::Pos);
+    for (auto& lane : inputs[0]) lane = {1,2};
+    for (auto& lane : constants[96]) lane = {std::numeric_limits<float>::quiet_NaN(),0};
+    move.b.type = move.c.type = RegType::Constant;
+    CHECK(vertex_intermediates_supported(Program{{move}},inputs,constants,reason));
+    move.mac = MacOp::Add; // ADD reads C; MOV above does not.
+    CHECK_FALSE(vertex_intermediates_supported(Program{{move}},inputs,constants,reason));
+    CHECK(reason == "vertex intermediate range requires CPU fallback at instruction 0");
+    move.mac = MacOp::Mov; move.b.swizzle[0] = 4;
+    CHECK_FALSE(vertex_intermediates_supported(Program{{move}},inputs,constants,reason));
+    CHECK(reason == "invalid vertex intermediate program"); // Unused source metadata still validates.
+
+    // A normal divisor just above FLT_MIN produces a finite reciprocal whose
+    // outward approximation crosses the admission headroom. The later MOV
+    // must validate its temp source even though the RCP operation succeeded.
+    const float divisor = std::nextafter(std::numeric_limits<float>::min(),1.0f);
+    for (auto& lane : inputs[0]) lane = {divisor,divisor};
+    Instruction reciprocal;
+    reciprocal.ilu = IluOp::Rcp; reciprocal.c.type = RegType::Input;
+    reciprocal.ilu_temp_mask = 15; reciprocal.final = true;
+    CHECK(vertex_intermediates_supported(Program{{reciprocal}},inputs,constants,reason));
+    auto later = move_input(0,Output::Pos); later.a.type = RegType::Temp;
+    reciprocal.final = false;
+    CHECK_FALSE(vertex_intermediates_supported(Program{{reciprocal,later}},inputs,constants,reason));
+    CHECK(reason == "vertex intermediate range requires CPU fallback at instruction 1");
 }
 
 TEST_CASE("GLSL vertex: intermediate ranges retain normalization masks r12 and paired ARL ordering") {

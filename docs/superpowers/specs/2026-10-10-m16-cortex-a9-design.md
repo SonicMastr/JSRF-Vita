@@ -838,6 +838,13 @@ Measure against a frozen scalar implementation with captured real bindings;
 microbenchmark gains establish only local admission cost, never game FPS.
 See [actual Razor and admission evidence](../notes/2026-10-11-m16-gxm-admission-performance.md).
 
+Interval source validation may omit unused zero operands and validate fetched
+float32 endpoints directly. Preserve all source metadata checks, used temp
+checks, numeric headroom, operation rounding, simultaneous reads and exact
+fallback reasons. Qualify against frozen current admission on the Vita,
+including FPSCR.FZ modes and outward-rounded temp results. See
+[source-admission measurements](../notes/2026-10-11-m16-vertex-source-admission.md).
+
 Owned CPU fallback may write its final backend packet directly from batch
 results. Preserve clip conversion, UV scales, point-size validation and original
 index/first/count ranges. The ordinary portable fallback retains the complete

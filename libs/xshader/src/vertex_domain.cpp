@@ -189,10 +189,22 @@ bool vertex_intermediates_supported(const Program& program, const VertexInputRan
             reason = "invalid vertex intermediate program"; return false;
         }
         Vector a{},b{},c{};
-        if (ins.mac != MacOp::Nop) a = fetch(ins.a,ins,temps,inputs,constants,address_lower,address_upper);
-        if (detail::mac_reads_b(ins.mac)) b = fetch(ins.b,ins,temps,inputs,constants,address_lower,address_upper);
-        if (detail::mac_reads_c(ins.mac) || ins.ilu != IluOp::Nop) c = fetch(ins.c,ins,temps,inputs,constants,address_lower,address_upper);
-        for (const auto& vector : {a,b,c}) for (auto value : vector) bounds.rounded(value.lower,value.upper);
+        // M16 admission: unused operands are zero and already inside the domain.
+        // Check fetched sources by reference, including temps: outward rounding
+        // can put a previous result beyond the headroom on its next use.
+        const auto checked_fetch = [&](const Source& source) {
+            auto vector = fetch(source,ins,temps,inputs,constants,address_lower,address_upper);
+            // Fetched endpoints are already float32. rounded() cannot change
+            // them, so validate directly without double conversions or copies.
+            for (const auto& value : vector)
+                if (!std::isfinite(value.lower) || !std::isfinite(value.upper) ||
+                    value.lower > value.upper || value.lower < -kHeadroom || value.upper > kHeadroom)
+                    bounds.valid = false;
+            return vector;
+        };
+        if (ins.mac != MacOp::Nop) a = checked_fetch(ins.a);
+        if (detail::mac_reads_b(ins.mac)) b = checked_fetch(ins.b);
+        if (detail::mac_reads_c(ins.mac) || ins.ilu != IluOp::Nop) c = checked_fetch(ins.c);
         // Both units read before ARL or temp writes (facts section 4).
         // Only oPos/r12 outputs can feed later source operands.
         const auto mac = mac_result(ins,a,b,c,bounds);
