@@ -73,3 +73,35 @@ callgraph fragments make these partial observations; retain their raw RZR,
 native logs and quality reports. Their timings cannot establish a game-speed
 comparison with v5/v6. The separate clean-native-loader GPU v4 SGX/PMON remains
 available with its own symbols; GUI/replay qualification stays open.
+
+## Direct packed-input kernel experiment
+
+A separate private prototype generates native kernels that load only their
+referenced input registers from the original typed vertex bytes. Per-draw
+descriptors preserve FLOAT1–4 padding, unaligned loads, normalized UBYTE4 and
+zero undeclared registers. It skips expanded `VertexIn` scratch for matched
+ordinary kernels, retaining point/batch fallback, complete microcode identity,
+constants, output packets, clip conversion and UV scales. The public ABI is
+unchanged.
+
+The probe bank is limited to the 18 distinct captured programs. The control
+and candidate share compiled kernel/comparator objects, so subsequent loop
+changes rebuild only the small measurement entry point. All four packet
+layouts have byte checks; timed rounds use the complete GLES2 packet only.
+At 333 MHz, 29 captured bindings each execute 100 calls in three alternating
+rounds after warmup. All 116 packet checks preserve bytes/indices/layouts and
+owned source bytes; all 29 bindings match existing AOT kernels.
+
+The unchanged-code control totals 13,120,493 versus 13,133,707 us and fails
+the five-percent gate as expected. The prototype totals 13,097,180 versus
+12,906,710 us: only **1.45%** lower aggregate cost, below the same gate. Keep
+this as a failed performance experiment rather than changing the public ABI.
+The generic descriptor loads and register-pressure effects remain included in
+the measured prototype; the result does not rule out a future layout-specific
+design with separate proof. No actual-game speedup is established.
+
+Executables, matching ELFs, hashes, console logs and private sources are under
+`Desktop/jsrf-razor/JSRF-Razor-packed-kernel-{control-v1,control-v2,prototype-v2}-20261011`.
+The earlier control-v1 times all four layouts (52,284,663 versus 52,320,776 us)
+and is retained separately. Performance-gate failures occur after successful
+packet checks; they are deliberate failing process results.
