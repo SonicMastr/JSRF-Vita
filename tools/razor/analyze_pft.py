@@ -9,13 +9,14 @@ from collections import defaultdict
 from contextlib import closing
 import hashlib
 import json
+import re
 from pathlib import Path
 import sqlite3
 
 from analyze_cpu import integer
 
 
-def analyze(path, metadata=None):
+def analyze(path, metadata=None, native_log=None):
     path = Path(path).resolve()
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
@@ -79,6 +80,16 @@ def analyze(path, metadata=None):
               'inclusive_ms': values['inclusive_ticks'] * 1000 / rate,
               'exclusive_ms': values['exclusive_ticks'] * 1000 / rate}
              for name, values in functions.items()]
+    # Razor can report dropped callgraph fragments in its native loader log
+    # while exporting a successful SQLite model with no corresponding Warning
+    # row. Keep that evidence rather than declaring the retained records clean.
+    native_errors = []
+    native_log_digest = None
+    if native_log is not None:
+        log_bytes = Path(native_log).read_bytes()
+        native_log_digest = hashlib.sha256(log_bytes).hexdigest()
+        native_errors = re.findall(r'(?m)^\s*\d+\s+\d+(?:\.\d+)?\s+ERROR\s+([^\r\n]+)',
+                                   log_bytes.decode('utf-8-sig', errors='replace'))
     return {'source_sha256': digest, 'mode': 'pft', 'schema_version': version,
             'game_process_id': pid, 'clock_hz': rate, 'capture_ms': duration * 1000 / rate,
             'timed_function_records': timed, 'named_timed_function_records': resolved,
@@ -86,7 +97,9 @@ def analyze(path, metadata=None):
             'distinct_timed_function_names': len(costs), 'exclusive_calls': total_calls,
             'named_exclusive_calls': sum(row['calls'] for row in costs),
             'functions': sorted(costs, key=lambda row: (-row['exclusive_ms'], row['name'])),
-            'warnings': warnings, 'warning_free': not warnings,
+            'warnings': warnings, 'warning_free': not warnings and not native_errors,
+            'native_model_errors': native_errors, 'native_log_sha256': native_log_digest,
+            'native_log_checked': native_log is not None,
             'limits': ['Native game-thread function records only; no symbol fallback is inferred.',
                        'Inclusive costs overlap nested calls and must not be added as CPU time.',
                        'Warnings can indicate lost data even when named timings are present.',
@@ -105,6 +118,9 @@ def markdown(report):
                      f"{function['exclusive_ms']:.3f} |")
     lines += ['', 'Capture warnings:']
     lines += [row['Description'].strip() for row in report['warnings']] or ['None in native model.']
+    lines += ['', 'Native loader errors:']
+    lines += report['native_model_errors'] or [
+        'None in supplied log.' if report['native_log_checked'] else 'Not checked; no native log supplied.']
     return '\n'.join(lines + [''] + report['limits']) + '\n'
 
 
@@ -113,11 +129,12 @@ def main():
     parser.add_argument('database', type=Path)
     parser.add_argument('--output', type=Path, required=True, help='report base path; writes .json and .md')
     parser.add_argument('--capture-metadata', type=Path)
+    parser.add_argument('--native-log', type=Path, help='official export loader log, including dropped callgraphs')
     args = parser.parse_args()
     try:
         metadata = (json.loads(args.capture_metadata.read_text(encoding='utf-8-sig'))
                     if args.capture_metadata else None)
-        report = analyze(args.database, metadata)
+        report = analyze(args.database, metadata, args.native_log)
         outputs = [(args.output.with_suffix('.json'), json.dumps(report, indent=2) + '\n'),
                    (args.output.with_suffix('.md'), markdown(report))]
         for path, _ in outputs:
@@ -128,7 +145,8 @@ def main():
     except (OSError, ValueError) as error:
         parser.exit(1, f'razor PFT: {error}\n')
     print(f"razor PFT: {report['named_timed_function_records']} named timed records, "
-          f"{report['distinct_timed_function_names']} names, {len(report['warnings'])} warnings")
+          f"{report['distinct_timed_function_names']} names, {len(report['warnings'])} warnings, "
+          f"{len(report['native_model_errors'])} native loader errors")
 
 
 if __name__ == '__main__':

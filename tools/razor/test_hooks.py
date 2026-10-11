@@ -32,6 +32,7 @@ extern "C" int sceGxmPadHeartbeat(const SceGxmColorSurface*,SceGxmSyncObject*);
 ''')
             (root/'psp2/sysmodule.h').write_text('''#pragma once
 constexpr int SCE_SYSMODULE_RAZOR_CAPTURE=9;
+constexpr int SCE_SYSMODULE_PERF=5;
 extern "C" int sceSysmoduleIsLoaded(int);
 extern "C" int sceSysmoduleLoadModule(int);
 extern "C" int sceSysmoduleUnloadModule(int);
@@ -51,13 +52,21 @@ extern "C" int sceClibPrintf(const char*,...);
 #include <xplat/profile.h>
 std::vector<std::string> events;
 bool loaded=false;
+bool perf_loaded=false;
+int perf_load_result=0;
 int load_result=0,init_result=0,scene_result=0,queue_result=0,term_result=0;
 int marker_result=0,pops=0;
 SceGxmSyncObject* expected_sync;
 int expected_color;
-extern "C" int sceSysmoduleIsLoaded(int) {return loaded?0:-1;}
-extern "C" int sceSysmoduleLoadModule(int) {events.push_back("load");loaded=load_result>=0;return load_result;}
-extern "C" int sceSysmoduleUnloadModule(int) {events.push_back("unload");loaded=false;return 0;}
+extern "C" int sceSysmoduleIsLoaded(int id) {return (id==5?perf_loaded:loaded)?0:-1;}
+extern "C" int sceSysmoduleLoadModule(int id) {
+ if(id==5){events.push_back("perf-load");perf_loaded=perf_load_result>=0;return perf_load_result;}
+ events.push_back("load");loaded=load_result>=0;return load_result;
+}
+extern "C" int sceSysmoduleUnloadModule(int id) {
+ if(id==5){events.push_back("perf-unload");perf_loaded=false;return 0;}
+ events.push_back("unload");loaded=false;return 0;
+}
 extern "C" int __real_sceGxmInitialize(const SceGxmInitializeParams*) {events.push_back("init");return init_result;}
 extern "C" int __real_sceGxmVshInitialize(const SceGxmInitializeParams*) {events.push_back("vsh");return init_result;}
 extern "C" int __real_sceGxmTerminate() {events.push_back("terminate");return term_result;}
@@ -74,9 +83,9 @@ extern "C" void sceRazorGpuCaptureSetTriggerNextFrame(const char* path) {
  assert(std::string(path)=="host0:jsrf-razor-gpu.sgx");events.push_back("trigger");
 }
 extern "C" int sceClibPrintf(const char*,...) {return 0;}
-extern "C" int sceRazorCpuPushMarkerWithHud(const char*,unsigned,unsigned) {return marker_result;}
+extern "C" int sceRazorCpuPushMarkerWithHud(const char*,unsigned,unsigned) {assert(perf_loaded);return marker_result;}
 extern "C" int sceRazorCpuPopMarker() {++pops;return 0;}
-extern "C" int sceRazorCpuSync() {events.push_back("sync");return 0;}
+extern "C" int sceRazorCpuSync() {assert(perf_loaded);events.push_back("sync");return 0;}
 extern "C" int __wrap_sceGxmInitialize(const SceGxmInitializeParams*);
 extern "C" int __wrap_sceGxmVshInitialize(const SceGxmInitializeParams*);
 extern "C" int __wrap_sceGxmTerminate();
@@ -85,14 +94,18 @@ const SceGxmValidRegion*,SceGxmSyncObject*,SceGxmSyncObject*,const SceGxmColorSu
 const SceGxmDepthStencilSurface*);
 extern "C" int __wrap_sceGxmDisplayQueueAddEntry(SceGxmSyncObject*,SceGxmSyncObject*,const void*);
 int main() {
+ perf_load_result=-3;
+ assert(__wrap_sceGxmInitialize(nullptr)==-3 && events==std::vector<std::string>{"perf-load"});
+ perf_load_result=0;events.clear();
  load_result=-4;
- assert(__wrap_sceGxmInitialize(nullptr)==-4 && events==std::vector<std::string>{"load"});
+ assert(__wrap_sceGxmInitialize(nullptr)==-4);
+ assert((events==std::vector<std::string>{"perf-load","load","perf-unload"}));
  load_result=0;init_result=-5;events.clear();
  assert(__wrap_sceGxmInitialize(nullptr)==-5);
- assert((events==std::vector<std::string>{"load","init","unload"}));
+ assert((events==std::vector<std::string>{"perf-load","load","init","unload","perf-unload"}));
  init_result=0;events.clear();
  assert(__wrap_sceGxmVshInitialize(nullptr)==0);
- assert((events==std::vector<std::string>{"load","vsh"}));
+ assert((events==std::vector<std::string>{"perf-load","load","vsh"}));
  SceGxmSyncObject front,back,offscreen;
  SceGxmColorSurface color{10};
  assert(__wrap_sceGxmBeginScene(nullptr,0,nullptr,nullptr,nullptr,&front,&color,nullptr)==0);
@@ -112,14 +125,16 @@ int main() {
  term_result=-8;events.clear();
  assert(__wrap_sceGxmTerminate()==-8 && events==std::vector<std::string>{"terminate"});
  term_result=0;events.clear();assert(__wrap_sceGxmTerminate()==0);
- assert((events==std::vector<std::string>{"terminate","unload"}));
+ assert((events==std::vector<std::string>{"terminate","unload","perf-unload"}));
  // An externally loaded capture module stays externally owned.
- loaded=true;events.clear();assert(__wrap_sceGxmInitialize(nullptr)==0);
+ loaded=perf_loaded=true;events.clear();assert(__wrap_sceGxmInitialize(nullptr)==0);
  assert(events==std::vector<std::string>{"init"});
  events.clear();assert(__wrap_sceGxmTerminate()==0);
- assert(events==std::vector<std::string>{"terminate"} && loaded);
+ assert(events==std::vector<std::string>{"terminate"} && loaded && perf_loaded);
+ events.clear();assert(xplat::profile_initialize()==0 && events.empty());
  marker_result=-1;{const xplat::ProfileScope failed("failed");}assert(pops==0);
  marker_result=0;{const xplat::ProfileScope good("good");}assert(pops==1);
+ xplat::profile_shutdown();assert(perf_loaded && events.empty());
 }
 ''')
             executable=root/'hooks-test'

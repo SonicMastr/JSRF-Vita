@@ -24,3 +24,39 @@ on those same snapshots and a production route without hash/readback overhead.
 Razor CPU and GPU traces must be usable and correctly attributed before making
 whole-game performance claims. No vitaGL speedhack flags, numeric guard
 relaxations, larger pixel tolerances or new memory budgets are adopted here.
+
+## GLES2 iteration and build options, 2026-10-11
+
+The user restored VitaGL/GLES2 as the actual-game iteration baseline and
+requested source/README build switches be considered after trace analysis.
+The local clean reference checkout is
+`6e7fe40292e8f1d10f9a94ff2cd2f4fb1ba452a5`; this is a source reference,
+not proof of the installed archive's build flags. The baseline installed
+`libvitaGL.a` digest is
+`11e733b57b5cb486ea77d7d9e180ec6ab0fcf976f3e549059e0f5404d227c2a1`.
+Rebuild candidates in isolated directories and retain each archive/build
+command, matching game ELF/SELF and shader cache. Measure in JSRF.
+
+| Build option | Source behavior and relevance |
+|---|---|
+| `INDICES_SPEEDHACK` | Omits instancing/index-source selection; JSRF's RHI uses U16, non-instanced draws. Candidate for a measured rebuild. |
+| `NO_DMAC` | Changes the copy implementation; inspect copy samples/transfer sizes before selecting it. |
+| `BUFFERS_SPEEDHACK` | Removes retention of recently used buffers during subdata updates. Vita draw-relative uploads currently use fresh `BufferData`, so this is not the primary copy path. |
+| `DRAW_SPEEDHACK` / `DRAW_SPEEDHACK=2` | Can bypass client-attribute copies. Our VBO path and GPU-visible storage lifetime must be checked before using it. |
+| `SAMPLERS_SPEEDHACK` | Removes checks for missing sampler slots. Specialized shaders can leave gaps; verify each active program's sampler layout first. |
+| `CIRCULAR_POOL_SPEEDHACK` | Reuses one pool instead of rotating frame pools. Requires completion/lifetime proof. |
+| `READBACKS_SPEEDHACK` | Not relevant to runs without readbacks; keep image qualification exact. |
+
+References: [README build switches](https://github.com/Rinnegatamante/vitaGL/blob/6e7fe40292e8f1d10f9a94ff2cd2f4fb1ba452a5/README.md),
+[Makefile](https://github.com/Rinnegatamante/vitaGL/blob/6e7fe40292e8f1d10f9a94ff2cd2f4fb1ba452a5/Makefile),
+[custom shader submission](https://github.com/Rinnegatamante/vitaGL/blob/6e7fe40292e8f1d10f9a94ff2cd2f4fb1ba452a5/source/custom_shaders.c),
+[buffer updates](https://github.com/Rinnegatamante/vitaGL/blob/6e7fe40292e8f1d10f9a94ff2cd2f4fb1ba452a5/source/buffers.c),
+[copy implementation](https://github.com/Rinnegatamante/vitaGL/blob/6e7fe40292e8f1d10f9a94ff2cd2f4fb1ba452a5/source/utils/mem_utils.h).
+
+The first GLES2 late-title PC sample has 846,998 process samples over
+1,332.2 ms, including 14.68% in worker job polling. Vertex kernels, input
+gathering, clip conversion and translated memory/call helpers are prominent.
+Kernel-module attribution and unresolved samples remain separate. This is
+a selection signal, not exclusive elapsed time or proof that a VitaGL flag
+will improve the route. CPU frequency warnings and PFT dropped callgraphs
+remain disclosed in the [Razor evidence](2026-10-10-m16-razor.md).

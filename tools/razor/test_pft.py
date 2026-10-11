@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from analyze_pft import analyze
+from analyze_pft import analyze, markdown
 
 
 def database(path):
@@ -32,6 +32,19 @@ def database(path):
 
 
 class PftTests(unittest.TestCase):
+    def test_native_export_errors_are_preserved_when_sqlite_warnings_are_empty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'capture.db'
+            log = Path(folder) / 'export.log'
+            database(path)
+            log.write_text('  123  0.100 INFO  Loading capture\n'
+                           '  123  0.200 ERROR  Dropped callgraph fragments=2\n', encoding='utf-8')
+            result = analyze(path, native_log=log)
+            self.assertFalse(result['warning_free'])
+            self.assertEqual(result['native_model_errors'], ['Dropped callgraph fragments=2'])
+            self.assertEqual(result['native_log_sha256'], hashlib.sha256(log.read_bytes()).hexdigest())
+            self.assertIn('Dropped callgraph fragments=2', markdown(result))
+
     def test_native_game_function_times_use_clock_ticks_and_exclude_other_processes(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'capture.db'

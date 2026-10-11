@@ -61,7 +61,7 @@ elseif(VITA)
   if(JSRF_VITA_RAZOR)
     target_sources(xplat PRIVATE src/vita/profile.cpp)
     target_compile_definitions(xplat PUBLIC JSRF_ENABLE_RAZOR=1)
-    target_link_libraries(xplat PRIVATE ScePerf_stub)
+    target_link_libraries(xplat PRIVATE ScePerf_stub SceSysmodule_stub)
   endif()
   # GCC's emulated TLS and libstdc++ locks reference pthread weakly. Without
   # strong definitions, __gthread_active_p returns false and TLS becomes shared

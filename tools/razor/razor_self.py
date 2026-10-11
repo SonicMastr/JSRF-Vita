@@ -73,7 +73,7 @@ def make_razor_self(elf, stock):
             raise ValueError('invalid string table index')
         return table[index:table.find(b'\0',index)]
 
-    functions = mapping = 0
+    functions = mapping = import_stub_extents = bpabi_division_extents = 0
     found_symtab = False
     for section_index, section in enumerate(sections):
         sec_name = name(names,section[0])
@@ -91,6 +91,65 @@ def make_razor_self(elf, stock):
             writable(offset,size)
             strings_section = sections[section[6]]
             strings = checked(payload,strings_section[4],strings_section[5])
+            # GCC 15 libgcc/config/arm/bpabi.S omits FUNC_END for these two
+            # 64-bit division wrappers. The linked Thumb functions consequently
+            # have size zero. Actual PFT's main-thread root failure at the
+            # __aeabi_ldivmod entry confirmed the missing range. Use the next
+            # distinct function in the same executable section, preserving the
+            # Thumb entry bit; do not infer extents for other zero-size functions.
+            function_starts = {}
+            division_starts = []
+            for j in range(size//16):
+                candidate = unpack('<IIIBBH',payload,offset+j*16)
+                section_id = candidate[5]
+                if (candidate[3]&15) != 2 or not 0 < section_id < shnum:
+                    continue
+                source_section = sections[section_id]
+                start = candidate[1]&~1
+                if ((source_section[2]&6) != 6 or
+                        not source_section[3] <= start < source_section[3]+source_section[5]):
+                    continue
+                function_starts.setdefault(section_id,set()).add(start)
+                if (candidate[2] == 0 and candidate[1]&1 and
+                        name(strings,candidate[0]) in (b'__aeabi_ldivmod',b'__aeabi_uldivmod')):
+                    division_starts.append((section_id,start))
+            division_bounds = {}
+            for section_id,start in division_starts:
+                following = [value for value in function_starts[section_id] if value > start]
+                if following:
+                    division_bounds[(section_id,start)] = min(following)-start
+            # VitaSDK's generated .vitalink.fstubs.* sections become
+            # .text.fstubs.* in vita-elf-create. vita-toolchain's
+            # src/vita-libs-gen/vita-libs-gen.c emits three words followed by
+            # .align 4, with no .size: ARM import functions occupy 16-byte slots
+            # with zero-size FUNC symbols. sce-elf.c's sce_elf_rewrite_stubs
+            # replaces the first three words with ARM instructions and clears
+            # the fourth padding word; its original $d mapping is now stale.
+            # Actual Razor PFT reports a missing root at sceDisplaySetFrameBuf
+            # when that extent is absent. Bound each slot by the next distinct
+            # function or section end; leave other zero-size symbols unchanged.
+            import_starts = {}
+            for j in range(size//16):
+                candidate = unpack('<IIIBBH',payload,offset+j*16)
+                section_id = candidate[5]
+                if (candidate[3]&15) != 2 or not 0 < section_id < shnum:
+                    continue
+                source_section = sections[section_id]
+                if (source_section[2]&6) != 6 or not name(names,source_section[0]).startswith(b'.text.fstubs.'):
+                    continue
+                start = candidate[1]
+                if source_section[3] <= start < source_section[3]+source_section[5]:
+                    import_starts.setdefault(section_id,set()).add(start)
+            import_bounds = {}
+            for section_id, starts in import_starts.items():
+                ordered = sorted(starts)
+                end = sections[section_id][3]+sections[section_id][5]
+                for start, next_start in zip(ordered,ordered[1:]+[end]):
+                    if start%4 == 0 and next_start-start == 16:
+                        import_bounds[(section_id,start)] = 12
+            arm_mapping_name = strings.find(b'\0$a\0')
+            if arm_mapping_name >= 0:
+                arm_mapping_name += 1
             kept = []
             # Keep all function and mapping symbols; never discard small hot
             # functions to meet an undocumented Razor recursion limit.
@@ -110,6 +169,19 @@ def make_razor_self(elf, stock):
                 sec_addr = sections[symbol[5]][3]
                 if symbol[1] < sec_addr:
                     raise ValueError('symbol precedes its section')
+                if symbol_name[:2] == b'$d' and (symbol[5],symbol[1]) in import_bounds:
+                    if arm_mapping_name < 0:
+                        raise ValueError('import stubs require an existing ARM mapping name')
+                    symbol[0] = arm_mapping_name
+                if (symbol[3]&15) == 2 and symbol[2] == 0:
+                    extent = import_bounds.get((symbol[5],symbol[1]))
+                    if extent is not None:
+                        symbol[2] = extent
+                        import_stub_extents += 1
+                    extent = division_bounds.get((symbol[5],symbol[1]&~1))
+                    if extent is not None:
+                        symbol[2] = extent
+                        bpabi_division_extents += 1
                 # Razor's RELEXEC reader adds sh_addr to st_value. Thumb's
                 # low bit survives subtraction of the aligned section base.
                 symbol[1] -= sec_addr
@@ -138,6 +210,8 @@ def make_razor_self(elf, stock):
         struct.pack_into('<I',result,header_len+phoff+i*32+12,0)
         struct.pack_into('<4Q',result,segments_off+i*32,header_len+ph[1],ph[4],1,2)
     return bytes(result), {'function_symbols':functions,'mapping_symbols':mapping,
+                           'import_stub_extents':import_stub_extents,
+                           'bpabi_division_extents':bpabi_division_extents,
                            'velf_sha256':hashlib.sha256(elf).hexdigest(),
                            'stock_self_sha256':hashlib.sha256(stock).hexdigest(),
                            'razor_self_sha256':hashlib.sha256(result).hexdigest()}

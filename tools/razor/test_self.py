@@ -9,7 +9,7 @@ import hashlib
 def fixture():
     elf = bytearray(1024)
     names = b'\0.text\0.symtab\0.strtab\0.shstrtab\0.debug_info\0.ARM.exidx\0'
-    strings = b'\0fn\0$t\0object\0'
+    strings = b'\0fn\0$t\0object\0$a\0$d\0'
     struct.pack_into('<16sHHIIIIIHHHHHH', elf, 0,
                      b'\x7fELF\x01\x01\x01'+b'\0'*9, 0xfe04, 40, 1,
                      0, 52, 640, 0, 52, 32, 1, 40, 7, 4)
@@ -45,6 +45,76 @@ def fixture():
 
 
 class SelfTests(unittest.TestCase):
+    def test_bpabi_division_extent_uses_next_function_and_preserves_thumb_entry(self):
+        elf, stock = fixture()
+        elf = bytearray(elf)
+        strings = b'\0fn\0$t\0object\0$a\0$d\0__aeabi_ldivmod\0'
+        elf[350:350+len(strings)] = strings
+        struct.pack_into('<I', elf, 640+3*40+20, len(strings))
+        struct.pack_into('<IIIBBH', elf, 224, 20, 0x81000001, 0, 0x12, 0, 1)
+        struct.pack_into('<IIIBBH', elf, 240, 1, 0x81000011, 4, 0x12, 0, 1)
+        result, info = make_razor_self(elf, stock)
+        self.assertEqual(struct.unpack_from('<I', result, 4096+224+8)[0], 16)
+        self.assertEqual(struct.unpack_from('<I', result, 4096+224+4)[0], 1)
+        self.assertEqual(info['bpabi_division_extents'], 1)
+        self.assertEqual(result[4096+128:4096+160], stock[4096+128:4096+160])
+
+    def test_zero_size_import_stubs_have_bounded_extents_without_load_changes(self):
+        elf, stock = fixture()
+        elf = bytearray(elf)
+        names = b'\0.text\0.symtab\0.strtab\0.shstrtab\0.debug_info\0.ARM.exidx\0.text.fstubs.Test\0'
+        elf[400:400+len(names)] = names
+        struct.pack_into('<I', elf, 640+4*40+20, len(names))
+        struct.pack_into('<I', elf, 640+40, 56)
+        # VitaSDK import stubs are ARM functions in executable 16-byte slots.
+        # Their original FUNC symbols have st_size zero, including the final slot.
+        struct.pack_into('<IIIBBH', elf, 224, 1, 0x81000000, 0, 0x12, 0, 1)
+        struct.pack_into('<IIIBBH', elf, 240, 7, 0x81000010, 0, 0x12, 0, 1)
+        result, info = make_razor_self(elf, stock)
+        self.assertEqual(struct.unpack_from('<I', result, 4096+224+8)[0], 12)
+        self.assertEqual(struct.unpack_from('<I', result, 4096+240+8)[0], 12)
+        self.assertEqual(info['import_stub_extents'], 2)
+        self.assertEqual(result[4096+128:4096+160], stock[4096+128:4096+160])
+
+    def test_zero_size_ordinary_functions_are_not_inflated(self):
+        elf, stock = fixture()
+        elf = bytearray(elf)
+        struct.pack_into('<I', elf, 224+8, 0)
+        result, info = make_razor_self(elf, stock)
+        self.assertEqual(struct.unpack_from('<I', result, 4096+224+8)[0], 0)
+        self.assertEqual(info['import_stub_extents'], 0)
+
+    def test_incomplete_import_slot_does_not_extend_beyond_its_section(self):
+        elf, stock = fixture()
+        elf = bytearray(elf)
+        names = b'\0.text\0.symtab\0.strtab\0.shstrtab\0.debug_info\0.ARM.exidx\0.text.fstubs.Test\0'
+        elf[400:400+len(names)] = names
+        struct.pack_into('<I', elf, 640+4*40+20, len(names))
+        struct.pack_into('<I', elf, 640+40, 56)
+        struct.pack_into('<I', elf, 640+40+20, 31)
+        struct.pack_into('<IIIBBH', elf, 224, 1, 0x81000000, 0, 0x12, 0, 1)
+        struct.pack_into('<IIIBBH', elf, 240, 7, 0x81000010, 0, 0x12, 0, 1)
+        result, info = make_razor_self(elf, stock)
+        self.assertEqual(struct.unpack_from('<I', result, 4096+224+8)[0], 12)
+        self.assertEqual(struct.unpack_from('<I', result, 4096+240+8)[0], 0)
+        self.assertEqual(info['import_stub_extents'], 1)
+
+    def test_import_data_mapping_is_arm_after_stub_conversion(self):
+        elf, stock = fixture()
+        elf = bytearray(elf)
+        names = b'\0.text\0.symtab\0.strtab\0.shstrtab\0.debug_info\0.ARM.exidx\0.text.fstubs.Test\0'
+        elf[400:400+len(names)] = names
+        struct.pack_into('<I', elf, 640+4*40+20, len(names))
+        struct.pack_into('<I', elf, 640+40, 56)
+        # vita-elf-create replaces the NID data with ARM instructions, but
+        # leaves the input assembly's $d mapping at the same entry address.
+        struct.pack_into('<IIIBBH', elf, 208, 17, 0x81000000, 0, 0, 0, 1)
+        struct.pack_into('<IIIBBH', elf, 224, 1, 0x81000000, 0, 0x12, 0, 1)
+        struct.pack_into('<IIIBBH', elf, 240, 7, 0x81000010, 0, 0x12, 0, 1)
+        result, _ = make_razor_self(elf, stock)
+        self.assertEqual(struct.unpack_from('<I', result, 4096+208)[0], 14)
+        self.assertEqual(result[4096+128:4096+160], stock[4096+128:4096+160])
+
     def test_module_identity_extent_preserves_process_parameters_and_load_bytes(self):
         elf, stock = fixture()
         elf = bytearray(elf)

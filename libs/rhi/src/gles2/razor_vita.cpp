@@ -25,11 +25,17 @@ unsigned display_frame = 0;
 namespace {
 int initialize_capture(const SceGxmInitializeParams* params,
                        int (*initialize)(const SceGxmInitializeParams*)) {
+    const int perf_result = xplat::profile_initialize();
+    if (perf_result < 0) {
+        sceClibPrintf("Razor CPU module load failed: 0x%08X\n", unsigned(perf_result));
+        return perf_result;
+    }
     capture_loaded = sceSysmoduleIsLoaded(SCE_SYSMODULE_RAZOR_CAPTURE) >= 0;
     if (!capture_loaded) {
         const int result = sceSysmoduleLoadModule(SCE_SYSMODULE_RAZOR_CAPTURE);
         if (result < 0) {
             sceClibPrintf("Razor GPU module load failed: 0x%08X\n", unsigned(result));
+            xplat::profile_shutdown();
             return result;
         }
         capture_loaded = capture_owned = true;
@@ -42,6 +48,7 @@ int initialize_capture(const SceGxmInitializeParams* params,
     if (result >= 0) {
         sceClibPrintf("Razor CPU/GPU capture hooks enabled\n");
     } else {
+        xplat::profile_shutdown();
         sceClibPrintf("Razor GXM initialization failed: 0x%08X\n", unsigned(result));
     }
     return result;
@@ -67,6 +74,7 @@ extern "C" int __wrap_sceGxmTerminate() {
         capture_loaded = capture_owned = false;
     }
     if (result >= 0) {
+        xplat::profile_shutdown();
         for (auto& surface : display_surfaces) surface.sync = nullptr;
         display_frame = 0;
     }

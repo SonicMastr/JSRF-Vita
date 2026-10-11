@@ -2,6 +2,10 @@
 
 namespace xplat {
 #if defined(JSRF_ENABLE_RAZOR)
+// Initialize on the renderer owner before spawning profiled workers; shut
+// down after those workers have stopped. Return the platform load result.
+int profile_initialize();
+void profile_shutdown();
 bool profile_push(const char* label);
 void profile_pop();
 void profile_frame();

@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][uint32]$ProcessId,
     [Parameter(Mandatory=$true)][string]$RazorSelf,
-    [Parameter(Mandatory=$true)][string]$OutputDirectory,
+    [string]$OutputDirectory,
     [Parameter(Mandatory=$true)][string]$Phase,
     [ValidateRange(1,30)][int]$Seconds=5,
     [ValidateSet('pc-sample','pft')][string]$Mode='pc-sample',
@@ -27,6 +27,11 @@ if($PSBoundParameters.ContainsKey('Milliseconds')){$lengthMs=$Milliseconds}
 elseif($Mode -eq 'pft' -and !$PSBoundParameters.ContainsKey('Seconds')){$lengthMs=200}
 if(!$BufferSize){$BufferSize=if($Mode -eq 'pft'){'max'}else{'min'}}
 $self=(Resolve-Path -LiteralPath $RazorSelf).Path
+if(!$OutputDirectory){
+    $captureRoot=Join-Path ([Environment]::GetFolderPath('Desktop')) 'jsrf-razor'
+    $captureName='CPU-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N')
+    $OutputDirectory=Join-Path $captureRoot $captureName
+}
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 $repo=Split-Path -Parent $PSScriptRoot
 $repoPrefix=[IO.Path]::GetFullPath($repo).TrimEnd([char[]]@('\','/'))+[IO.Path]::DirectorySeparatorChar
@@ -138,7 +143,8 @@ if($Mode -eq 'pft'){
     # Validate Razor's own timed records. PC HitCount rows cannot establish
     # entry/exit tracing or supply inclusive/exclusive call durations.
     $analysisArgs=@((Join-Path $repo 'tools/razor/analyze_pft.py'),$database,
-        '--output',(Join-Path $output 'report'),'--capture-metadata',(Join-Path $output 'capture.json'))
+        '--output',(Join-Path $output 'report'),'--capture-metadata',(Join-Path $output 'capture.json'),
+        '--native-log',(Join-Path $output 'export-tool.log'))
 }else{
     $analysisArgs=@((Join-Path $repo 'tools/razor/analyze_cpu.py'),$database,'--output',(Join-Path $output 'report'),
         '--self',$self,'--capture-metadata',(Join-Path $output 'capture.json'))
