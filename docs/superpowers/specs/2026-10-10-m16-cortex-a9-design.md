@@ -571,6 +571,14 @@ FOGCOLOR register contract, four stage modes and two fixed stages in offline Cg.
 It accepts the seven-float4 owned CPU fallback layout or a native NV2A entry
 linked against the exact vertex GXP. Uniform packing shares the pure float
 combiner-input helper with GLES2; there is no GL call or runtime compiler.
+The offline full `combiner.frag` alone uses O2 with `-nofastmath`,
+`-bestprecision`, `-nofastint` and warnings as errors. Other fixed-bank
+programs and direct material/vertex banks retain their qualified O1 profiles.
+The fixed-bank verifier rejects stale O1 full fragments, higher optimization
+levels and missing precision guards. This changes compiler optimization only;
+sampling and combiner arithmetic, cache limits and uniform layout remain fixed.
+Device pixel, sampler, combiner and memory qualification must precede adoption;
+the local alternating completion benchmark is not a game FPS measurement.
 Keep disabled samplers bound to one immutable 4 KiB uncached-main white block,
 as the compiler may hoist nondependent queries. Persistent image revisions and
 fragment retirement cover all four descriptors, with no per-draw image upload.

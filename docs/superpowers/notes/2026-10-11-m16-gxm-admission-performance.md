@@ -102,3 +102,44 @@ GPU/CPU checks retain 41,674 sampled pixels per pool at max 0/255 and the same
 17 GPU/12 CPU decisions. Backend memory restores exactly. These short probes
 use the original devkit memory setting; runtime retail capacity remains open.
 Matching private evidence is frozen in `gxm-direct-fallback-qualified-inputs-v1`.
+
+## Strict full-fragment compilation
+
+The actual native route submits 231,309 generic full-fragment fixed-stage
+draws. Its zero combiner-bank misses distinguish those draws from unbanked
+NV2A materials. A private alternating device benchmark compares the unchanged
+full fragment at O1 and O2, retaining no-fast-math, best precision, no-fast-int
+and warnings as errors. Each side matches all 480 stage/alpha/filter fixtures
+at 4,320 sampled pixels, max 0/255.
+
+Three alternating rounds, four frames of eight fullscreen draws per round,
+reduce summed completion time from 15,834,798 to 14,821,594 us (6.40%). The
+readback waits for fragment completion; this wall time includes CPU submission
+and presentation. CPU clock reports 333 MHz. The pre-initialization GPU clock
+query returns zero, so GPU frequency is unverified. This is a local workload
+measurement, not a game FPS improvement. GXP storage falls from 80,768 to
+72,524 bytes, retaining the same 1,232-byte default uniforms and 25 parameters.
+
+Only the full fixed-bank fragment adopts O2. The verifier requires that exact
+profile and rejects stale O1 binaries, O3, missing precision guards, and O2 on
+other fixed programs. Shader source, sampling arithmetic, program-family
+budgets, direct material and vertex compiler profiles remain unchanged.
+
+Normal and Razor full RHI suites each pass 1,590 frames / 1,658 scenes per
+geometry pool. All 639 sampler references per pool retain their bounds,
+including mixed min/mag, NPOT/mips, mirror/bias and queued revisions. General,
+final and fixed combiner references, targets, points, lines, fixed vertices,
+cache pressure and recovery pass. All three memory pools restore exactly after
+each context. The 25 Python bank tests pass with two emitter integrations
+skipped; compiler and cross builds are warning-free. Matching evidence is
+frozen in `gxm-o2-qualified-inputs-v1`. Retail runtime capacity and actual-game
+parity/performance remain separate gates.
+
+Other private probes remain experiments: a fixed-stage-only shader completes
+two alternating pairs around 5.8% faster but its oversized overdraw run times
+out before the last result. A fixed-only/single-level combination finishes
+10.8% faster with exact fixture pixels; its gain combines both changes. A
+shared single-level shortcut alone finishes 4.61% faster but enlarges the full
+GXP. None changes public shader source. The strict O3 full fragment fails with
+compiler out-of-memory, and an offline shader-cost tool produces no result.
+Qualification uses actual device timings and pixels instead.

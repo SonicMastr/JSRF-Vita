@@ -10,6 +10,12 @@ SHADERS = {"diagnostic.vert", "diagnostic.frag", "present.vert", "present.frag",
 ARGUMENTS = ["-O1", "-nofastmath", "-bestprecision", "-nofastint", "-Werror"]
 
 
+def arguments_for(shader):
+    # The full fragment's O2 profile is measured on device. Other programs keep
+    # their existing qualified profile; every precision guard remains mandatory.
+    return ["-O2", *ARGUMENTS[1:]] if shader == "combiner.frag" else ARGUMENTS
+
+
 def digest(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{64}", value) is not None
 
@@ -38,7 +44,7 @@ def verify_bank(directory: Path, sources: Path):
             seen.add(name)
             stage = name.rsplit(".", 1)[1]
             profile = "sce_vp_psp2" if stage == "vert" else "sce_fp_psp2"
-            if record.get("stage") != stage or record.get("profile") != profile or record.get("arguments") != ARGUMENTS:
+            if record.get("stage") != stage or record.get("profile") != profile or record.get("arguments") != arguments_for(name):
                 raise ValueError("GXM compiler profile differs from the qualified strict profile")
             files = ((sources / (name + ".cg"), "source_sha256", "source"),
                      (directory / (name + ".gxp"), "gxp_sha256", "GXP"),

@@ -30,7 +30,7 @@ class ShaderBankTests(unittest.TestCase):
             stage = name.rsplit(".", 1)[1]
             self.records.append({"shader": name, "stage": stage,
                 "profile": "sce_vp_psp2" if stage == "vert" else "sce_fp_psp2",
-                "arguments": ["-O1", "-nofastmath", "-bestprecision", "-nofastint", "-Werror"],
+                "arguments": ["-O2" if name == 'combiner.frag' else "-O1", "-nofastmath", "-bestprecision", "-nofastint", "-Werror"],
                 "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
                 "gxp_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                 "sdb_sha256": hashlib.sha256(symbols.read_bytes()).hexdigest()})
@@ -44,6 +44,32 @@ class ShaderBankTests(unittest.TestCase):
 
     def test_matching_bank(self):
         verify_bank(self.root, self.sources)
+
+    def test_full_combiner_requires_qualified_o2_without_relaxing_precision(self):
+        record = next(record for record in self.records if record['shader'] == 'combiner.frag')
+        record['arguments'] = ['-O2', '-nofastmath', '-bestprecision', '-nofastint', '-Werror']
+        self.save()
+        verify_bank(self.root, self.sources)
+        for rejected in (
+                ['-O1', '-nofastmath', '-bestprecision', '-nofastint', '-Werror'],
+                ['-O2', '-nofastmath', '-nofastint', '-Werror'],
+                ['-O3', '-nofastmath', '-bestprecision', '-nofastint', '-Werror']):
+            with self.subTest(arguments=rejected):
+                record['arguments'] = rejected
+                self.save()
+                with self.assertRaisesRegex(ValueError, 'compiler profile'):
+                    verify_bank(self.root, self.sources)
+
+    def test_other_programs_reject_unqualified_o2(self):
+        for record in self.records:
+            if record['shader'] == 'combiner.frag':
+                continue
+            with self.subTest(shader=record['shader']):
+                record['arguments'][0] = '-O2'
+                self.save()
+                with self.assertRaisesRegex(ValueError, 'compiler profile'):
+                    verify_bank(self.root, self.sources)
+                record['arguments'][0] = '-O1'
 
     def test_changed_source_rejects_stale_gxp(self):
         (self.sources / "present.vert.cg").write_bytes(b"changed source")

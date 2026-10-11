@@ -10,11 +10,14 @@ $compilerPath = (Resolve-Path -LiteralPath $Compiler).Path
 $outputPath = [System.IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
 $sources = Join-Path $repo 'libs/rhi/src/gxm/shaders'
-$arguments = @('-O1', '-nofastmath', '-bestprecision', '-nofastint', '-Werror')
 $version = (& $compilerPath -version 2>&1 | Out-String).Trim()
 if ($LASTEXITCODE) { throw 'GXM compiler version query failed' }
 $records = @()
 foreach ($shader in @('diagnostic.vert', 'diagnostic.frag', 'present.vert', 'present.frag', 'texture.vert', 'texture.frag', 'texture_linear.frag', 'combiner.vert', 'combiner.frag', 'diagnostic_point.vert', 'texture_point.vert', 'combiner_point.vert', 'fixed_function.vert')) {
+    # M16-D8: only the measured full fragment changes optimization level.
+    # Keep all precision guards, and retain O1 for the other qualified programs.
+    $optimization = if ($shader -eq 'combiner.frag') { '-O2' } else { '-O1' }
+    $arguments = @($optimization, '-nofastmath', '-bestprecision', '-nofastint', '-Werror')
     $stage = $shader.Split('.')[1]
     $source = Join-Path $sources "$shader.cg"
     $binary = Join-Path $outputPath "$shader.gxp"
