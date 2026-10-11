@@ -42,7 +42,7 @@ private:
     };
     static int worker_main(void* start);
     void work(size_t thread);
-    void wait_for_job(uint64_t seen);       // returns with mutex_ held
+    void wait_for_job(uint32_t seen);       // returns with mutex_ held
     void run_parts(size_t thread);          // called and returns with mutex_ held
     void wait_for_parts();                  // called and returns with mutex_ held
 
@@ -58,7 +58,10 @@ private:
     uint32_t total_ = 0, part_size_ = 1, part_count_ = 0, next_part_ = 0;
     bool stopping_ = false;
     // Also read without the lock, by threads polling before they sleep; changed only under mutex_.
-    std::atomic<uint64_t> job_serial_{0};   // +1 for every published job (and once more to stop)
+    // Equality is only a wake hint: run() completes all parts before the next
+    // publication. Wrapping cannot lose queued work; there is no job queue.
+    // Use native 32-bit loads on Cortex-A9 instead of exclusive doubleword loads.
+    std::atomic<uint32_t> job_serial_{0};   // +1 for every published job (and once more to stop)
     std::atomic<uint32_t> parts_done_{0};
 };
 

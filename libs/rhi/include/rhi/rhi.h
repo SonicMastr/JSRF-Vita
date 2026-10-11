@@ -144,6 +144,12 @@ public:
     virtual bool execute(const FrameList& frame, std::string& err) = 0;
     // "null", or the GPU driver's name ("direct3d12") for the SDL GPU backend.
     virtual const char* name() const = 0;
+    // M16-D3: recording keeps CPU vertices until a backend has qualified its
+    // compiler/domain, program budget and owned-payload path on the driver.
+    virtual bool supports_nv2a_vertices() const { return false; }
+    // The native host may exit without destructing the backend. The render
+    // thread reports its final counters before returning to that host.
+    virtual void report_statistics() {}
 };
 
 namespace detail {
@@ -192,6 +198,12 @@ struct GpuOptions {
     // Vita-only remaining user RAM left outside vitaGL's pools; already backed heap/guest blocks are excluded.
     // Smoke app default; native launcher sets its measured budget (M15-D4).
     uint32_t vita_free_ram_bytes = 16u << 20;
+    // M16 experimental driver qualification. The production recorder keeps
+    // CPU execution until intermediate-domain and complete-route checks pass.
+    bool experimental_gpu_vertices = false;
+    // Vita native host: cold NV2A pairs use CPU fallback and are compiled
+    // before guest threads on the next launch. Tests may compile immediately.
+    bool defer_vertex_compilation = false;
 };
 using SdlGpuOptions = GpuOptions;   // the SDL GPU backend's name for them, from before the GLES2 backend
 

@@ -28,6 +28,7 @@ bool load_functions(Functions& gl, ProcLookup lookup, void* user, std::string& e
     // Each line loads Functions::X from "glX". `ok` collects every result, so `err` names the first missing one.
 #define RHI_GL_LOAD(name) ok = load(gl.name, "gl" #name, lookup, user, err) && ok
     RHI_GL_LOAD(GetError);
+    RHI_GL_LOAD(Finish);
     RHI_GL_LOAD(GetString);
     RHI_GL_LOAD(Enable);
     RHI_GL_LOAD(Disable);

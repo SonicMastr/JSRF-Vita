@@ -1,6 +1,7 @@
 #include <cstring>
 
 #include "rhi/rhi.h"
+#include "rhi/vertex_payload.h"
 
 namespace rhi {
 namespace {
@@ -62,6 +63,17 @@ bool indices_inside_vertices(const FrameList& frame, const DrawCall& d) {
 std::string check_draw(const FrameList& frame, const DrawCall& d) {
     const std::string layout_error = check_layout(d.layout);
     if (!layout_error.empty()) return layout_error;
+    if (d.program.vertex == VertexMode::Nv2a) {
+        if (!d.vertex_data) return "NV2A draw without vertex data";
+        if (d.layout.count != d.vertex_data->shader().lowered().inputs.size())
+            return "NV2A draw input layout disagrees with its program";
+        // NV2A input locations are compacted by the immutable definition,
+        // rather than the fixed shader's Position/Diffuse/Tex semantics.
+        for (uint8_t i = 0; i < d.layout.count; ++i)
+            if (unsigned(d.layout.attributes[i].slot) != i ||
+                unsigned(d.layout.attributes[i].type) > unsigned(AttribType::UByte4Norm))
+                return "NV2A draw input layout disagrees with its program";
+    } else if (d.vertex_data) return "vertex payload on a fixed draw";
     if (d.vertices.size == 0) return "Draw without vertices";
     if (!inside_arena(frame, d.vertices)) return "Draw vertices outside the arena";
     if (!count_fits(d.prim, d.count)) return "Draw count " + std::to_string(d.count) + " does not fit its primitive";

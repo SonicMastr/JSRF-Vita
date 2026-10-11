@@ -1,0 +1,50 @@
+#pragma once
+#include <rhi/rhi.h>
+#include <array>
+#include <optional>
+
+namespace rhi::gxm {
+constexpr uint32_t kTexturePoolBytes = 4u << 20, kMaxTextureImages = 128;
+bool manual_linear_filter(const TextureDesc& desc, const Sampler& sampler);
+struct TextureImage {
+    TextureId id = 0;
+    TextureDesc desc{};
+    uint32_t offset = 0, row_bytes = 0, bytes = 0;
+    uint64_t last_fragment = 0;
+    bool current = true;
+};
+struct TextureWrite {
+    TextureImage image;
+    // None initializes a new image to zero; otherwise this is an index into
+    // the frame's updates, including separately owned pixel bursts (M16-D8).
+    std::optional<size_t> update;
+    bool copy_on_write = false;
+};
+using TextureDraw = std::array<std::optional<TextureImage>, 4>;
+struct TexturePlan {
+    std::vector<TextureWrite> writes;
+    std::vector<TextureDraw> draws;
+};
+enum class TextureFailure { None, Invalid, BudgetExceeded };
+
+// Pure allocation/retirement plan. Copy this heap before device preparation;
+// commit the copy only after every resource/program admits the whole frame.
+class TextureHeap {
+public:
+    explicit TextureHeap(uint32_t bytes = kTexturePoolBytes, uint32_t images = kMaxTextureImages)
+        : capacity_(bytes), image_limit_(images) {}
+    bool prepare(const FrameList& frame, uint64_t serial, uint64_t completed,
+                 TexturePlan& out, std::string& err, TextureFailure* failure = nullptr);
+    void retire(uint64_t completed);
+    uint32_t resident_bytes() const;
+    size_t resident_images() const { return images_.size(); }
+private:
+    std::optional<TextureImage> allocate(TextureId id, const TextureDesc& desc);
+    TextureImage* find(uint32_t offset);
+    uint32_t capacity_, image_limit_;
+    uint64_t serial_ = 0, completed_ = 0;
+    detail::TextureTable table_;
+    std::unordered_map<TextureId, uint32_t> current_;
+    std::vector<TextureImage> images_; // Sorted by offset; holes coalesce implicitly.
+};
+} // namespace rhi::gxm

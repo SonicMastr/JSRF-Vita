@@ -1,0 +1,117 @@
+#include "diagnostic_support.h"
+#include <rhi/vertex_payload.h>
+
+namespace rhi::gxm {
+namespace {
+bool identity_stage(const StageKey& stage) {
+    const auto diffuse = [](StageOp op, StageArg a, StageArg b, bool alpha) {
+        return (op == StageOp::Disable && alpha) ||
+            (op == StageOp::SelectArg1 && a != StageArg::Texture) ||
+            (op == StageOp::SelectArg2 && b != StageArg::Texture);
+    };
+    return stage.color_op == StageOp::Disable ||
+        (diffuse(stage.color_op, stage.color_arg1, stage.color_arg2, false) &&
+         diffuse(stage.alpha_op, stage.alpha_arg1, stage.alpha_arg2, true));
+}
+bool stage_valid(const StageKey& stage) {
+    return unsigned(stage.color_op) <= unsigned(StageOp::BlendTextureAlpha) &&
+        unsigned(stage.alpha_op) <= unsigned(StageOp::BlendTextureAlpha) &&
+        unsigned(stage.color_arg1) <= unsigned(StageArg::Diffuse) &&
+        unsigned(stage.color_arg2) <= unsigned(StageArg::Diffuse) &&
+        unsigned(stage.alpha_arg1) <= unsigned(StageArg::Diffuse) &&
+        unsigned(stage.alpha_arg2) <= unsigned(StageArg::Diffuse);
+}
+}
+VertexLayout diagnostic_layout() {
+    VertexLayout layout{};
+    layout.stride = 32;
+    layout.count = 2;
+    layout.attributes[0] = {AttribSlot::Position, AttribType::Float4, 0};
+    layout.attributes[1] = {AttribSlot::Diffuse, AttribType::Float4, 16};
+    return layout;
+}
+VertexLayout diagnostic_textured_layout() {
+    auto layout = diagnostic_layout();
+    layout.stride = 48; layout.count = 3;
+    layout.attributes[2] = {AttribSlot::Tex0, AttribType::Float4, 32};
+    return layout;
+}
+
+std::string diagnostic_error(const FrameList& frame) {
+    if (auto error = validate(frame); !error.empty()) return error;
+    // The bring-up backend admits its entire frame before touching GXM. It
+    // cannot silently ignore unsupported state as coverage grows (M16-D8).
+    if (frame.pass_count() != 1 || frame.pass_target(0) != Target::Backbuffer)
+        return "GXM diagnostic requires one back-buffer pass";
+    const auto& clear = frame.pass_clear(0);
+    if (clear.color || clear.depth || clear.stencil || !frame.clears().empty())
+        return "GXM diagnostic clears are not implemented";
+    for (const auto& create : frame.texture_creates()) {
+        const auto& d = create.desc;
+        if (d.usage != TextureUsage::Sampled || d.format != TextureFormat::RGBA8 || d.mip_levels != 1 ||
+            d.width > 4096 || d.height > 4096)
+            return "GXM diagnostic supports sampled RGBA8 level zero only";
+    }
+    for (const auto& draw : frame.draws()) {
+        if (diagnostic_draw_bytes(draw) > kDiagnosticSlotBytes)
+            return "GXM diagnostic draw exceeds a bounded geometry slot";
+        const bool textured = program_reads_texture(draw.program, 0);
+        const bool native = draw.program.vertex == VertexMode::Nv2a;
+        if (native && (draw.vertex_data->width() != 640 || draw.vertex_data->height() != 480))
+            return "GXM diagnostic native target dimensions disagree with its pass";
+        if (!native && !(draw.layout == diagnostic_textured_layout()) &&
+            (textured || !(draw.layout == diagnostic_layout())))
+            return "GXM diagnostic requires clip-position/diffuse vertices with optional stage zero UV";
+        auto base_program = draw.program;
+        if (native) base_program.vertex = VertexMode::PreTransformed;
+        base_program.stages[0] = {}; base_program.stages[1] = {};
+        if (!(base_program == ProgramKey{}) || draw.program.stages[1].color_op != StageOp::Disable ||
+            !stage_valid(draw.program.stages[0]) || (!textured && !identity_stage(draw.program.stages[0])))
+            return "GXM diagnostic pixel program is not implemented";
+        const auto& pipeline = draw.pipeline;
+        if (pipeline.depth_enable || pipeline.stencil.enable || pipeline.cull != CullMode::None)
+            return "GXM diagnostic depth, stencil and culling are not implemented";
+        if (pipeline.color_write_mask > 15 || (pipeline.blend_enable &&
+            (unsigned(pipeline.src) > unsigned(BlendFactor::SrcAlphaSaturate) ||
+             unsigned(pipeline.dst) > unsigned(BlendFactor::SrcAlphaSaturate) ||
+             unsigned(pipeline.blend_op) > unsigned(BlendOp::Max))))
+            return "GXM diagnostic invalid blend state";
+        const auto& v = draw.viewport;
+        if (v.x != 0 || v.y != 0 || v.width != 640 || v.height != 480 || v.min_z != 0 || v.max_z != 1)
+            return "GXM diagnostic requires the 640x480 viewport";
+        for (unsigned slot = 0; slot < 4; ++slot) {
+            const auto& texture = draw.textures[slot];
+            if (slot && texture.texture) return "GXM diagnostic supports stage zero texture bindings only";
+            if (!texture.texture) continue;
+            const auto& sampler = texture.sampler;
+            // SDK texture.h: MIRROR requires SWIZZLED, not LINEAR storage.
+            if (sampler.u == AddressMode::Mirror || sampler.v == AddressMode::Mirror ||
+                unsigned(sampler.u) > unsigned(AddressMode::Clamp) || unsigned(sampler.v) > unsigned(AddressMode::Clamp) ||
+                unsigned(sampler.min) > unsigned(Filter::Linear) || unsigned(sampler.mag) > unsigned(Filter::Linear) ||
+                unsigned(sampler.mip) > unsigned(Filter::Linear) || sampler.lod_bias != 0)
+                return "GXM diagnostic linear texture sampler is not implemented";
+        }
+        if (draw.prim != Prim::TriangleList && draw.prim != Prim::TriangleStrip)
+            return "GXM diagnostic primitive is not implemented";
+        // GXM has only indexed draws. Generated U16 indices must be exact.
+        if (!draw.indices.size && uint64_t(draw.first) + draw.count > 65536)
+            return "GXM diagnostic generated indices exceed U16";
+    }
+    return {};
+}
+
+size_t diagnostic_draw_bytes(const DrawCall& draw) {
+    // Typed GXM vertex fetch can overfetch (SDK graphics guide 4.2).
+    // Retain a zeroed 32-byte guard after either admitted vertex layout.
+    const uint64_t size = (uint64_t(draw.vertices.size) + 15) / 16 * 16 + 32 +
+        (uint64_t(draw.count) * 2 + 15) / 16 * 16;
+    return size > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(size);
+}
+
+size_t diagnostic_geometry_bytes(const FrameList& frame) {
+    uint64_t size = 0;
+    for (const auto& draw : frame.draws()) size += diagnostic_draw_bytes(draw);
+    // Total traffic for diagnostics; stream admission applies per draw.
+    return size > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(size);
+}
+} // namespace rhi::gxm

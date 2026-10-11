@@ -8,6 +8,7 @@
 #include <rhi/rhi.h>
 #include <xplat/xplat.h>
 #include <xshader/combiner.h>
+#include <rhi/vertex_payload.h>
 
 #include <algorithm>
 #include <cmath>
@@ -140,6 +141,67 @@ Rgb bmp_pixel(const std::filesystem::path& file, int x, int y) {
 // Names for the template's types in doctest's report: "<test name><SDL GPU>" and "<test name><GLES2>".
 TYPE_TO_STRING_AS("SDL GPU", SdlGpuApi);
 TYPE_TO_STRING_AS("GLES2", Gles2Api);
+
+TEST_CASE("GLES2 queued NV2A draws preserve subsequent frame arena bindings") {
+    TempDir dir("jsrf_native_vertex_backend");
+    rhi::GpuOptions options;
+    options.probe_frames = {1}; options.probe_dir = dir.path.string();
+    bool gpu_vertices = false, combiners = false;
+    SUBCASE("owned CPU fallback") {}
+    SUBCASE("linked GPU vertex pair") { gpu_vertices = true; }
+    SUBCASE("linked GPU vertex and direct combiner pair") { gpu_vertices = combiners = true; }
+    options.experimental_gpu_vertices = gpu_vertices;
+    GpuFixture gpu(BackendKind::Gles2, options);
+    if (!gpu.backend) return;
+    xshader::Program program;
+    xshader::Instruction position;
+    position.mac = xshader::MacOp::Mov; position.a.type = xshader::RegType::Input;
+    position.input_index = 0; position.output = xshader::Output::Pos; position.output_mask = 15;
+    auto color = position;
+    color.input_index = 1; color.output = xshader::Output::D0; color.final = true;
+    program.code = {position, color};
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(program, {}, reason);
+    REQUIRE_MESSAGE(shader, reason);
+    float constants[192][4]{};
+    auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+    REQUIRE_MESSAGE(data, reason);
+    struct RawVertex { float window[4], color[4]; };
+    const RawVertex raw[] = {
+        {{0,480,0.5f,1},{1,0,0,1}}, {{0,0,0.5f,1},{1,0,0,1}}, {{320,480,0.5f,1},{1,0,0,1}},
+        {{320,480,0.5f,1},{1,0,0,1}}, {{0,0,0.5f,1},{1,0,0,1}}, {{320,0,0.5f,1},{1,0,0,1}}
+    };
+    gpu.run(frame(1, color_clear(0,0,0), nothing, [&](rhi::FrameList& f) {
+        rhi::DrawCall draw;
+        draw.program.vertex = rhi::VertexMode::Nv2a; draw.vertex_data = data;
+        // Both fragment paths should link with the generated vertex source.
+        draw.program.combiners = combiners;
+        if (combiners) {
+            // M5 register combiner: V0 times inverted ZERO, into R0.
+            draw.combiner.stage_count = 1;
+            draw.combiner.rgb_inputs[0] = 0x04200000;
+            draw.combiner.rgb_outputs[0] = 0x00000C00;
+            draw.combiner.alpha_inputs[0] = 0x14200000;
+            draw.combiner.alpha_outputs[0] = 0x00000C00;
+        }
+        draw.layout.stride = sizeof(RawVertex); draw.layout.count = 2;
+        draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float4,0};
+        draw.layout.attributes[1] = {rhi::AttribSlot(1),rhi::AttribType::Float4,16};
+        draw.vertices = f.append(raw, sizeof raw); draw.count = 6;
+        f.draw(draw);
+        using rhi_test::ColorVertex;
+        const std::vector<ColorVertex> right = {
+            {{0,-1,0.5f,1},{0,1,0,1}}, {{0,1,0.5f,1},{0,1,0,1}}, {{1,-1,0.5f,1},{0,1,0,1}},
+            {{1,-1,0.5f,1},{0,1,0,1}}, {{0,1,0.5f,1},{0,1,0,1}}, {{1,1,0.5f,1},{0,1,0,1}}
+        };
+        f.draw(rhi_test::color_draw(f, right));
+    }));
+    const auto left = bmp_pixel(dir.path / "frame_1.bmp",160,240);
+    CHECK(left.r == 255); CHECK(left.g == 0);
+    const auto right = bmp_pixel(dir.path / "frame_1.bmp",480,240);
+    CHECK(right.r == 0); CHECK(right.g == 255);
+    if (gpu_vertices) CHECK(std::find(gpu.lines.begin(),gpu.lines.end(),"GLES2 NV2A GPU draw admitted") != gpu.lines.end());
+}
 
 TEST_CASE("the SDL GPU backend clears and presents frames to a window, on Direct3D 12") {
     GpuFixture gpu(BackendKind::SdlGpu);

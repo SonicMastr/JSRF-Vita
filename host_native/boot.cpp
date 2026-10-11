@@ -526,11 +526,13 @@ int boot(const Options& o) {
     rhi::GpuOptions gpu_options;
 #if defined(__vita__)
     gpu_options.vita_free_ram_bytes = vita::kRendererFreeRamBytes;
+    gpu_options.defer_vertex_compilation = o.gpu_vertices;
     vita::log_free_memory("before renderer");
     log::write(log::Level::Info, "Vita renderer: leaving %u bytes free user RAM outside vitaGL pools",
                unsigned(vita::kRendererFreeRamBytes));
 #endif
     gpu_options.probe_frames = o.probe_frames;
+    gpu_options.experimental_gpu_vertices = o.gpu_vertices;
     gpu_options.probe_dir = o.probe_dir;
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
@@ -546,6 +548,9 @@ int boot(const Options& o) {
 #endif
     }
     if (!backend) return fail("rhi: " + err);
+    xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices());
+    if (o.gpu_vertices)
+        log::write(log::Level::Info,"NV2A GPU vertices: experimental driver/domain qualification run");
     log::write(log::Level::Info, "rhi: %s renderer", backend->name());
 
     RunInput input;

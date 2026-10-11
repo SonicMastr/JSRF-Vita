@@ -1,11 +1,15 @@
 #include <doctest/doctest.h>
 #include "gles2/gl_context.h"
 #include "gles2/programs.h"
+#include <rhi/draw_types.h>
+#include <rhi/vertex_payload.h>
 
 namespace {
 using namespace rhi;
 unsigned shader_calls = 0, deleted_programs = 0;
 unsigned created_programs = 0;
+unsigned finished = 0;
+void RHI_GL_APIENTRY finish_commands() { ++finished; }
 gl::GLuint RHI_GL_APIENTRY fail_shader(gl::GLenum) { ++shader_calls; return 1; }
 void RHI_GL_APIENTRY shader_source(gl::GLuint, gl::GLsizei, const gl::GLchar* const*, const gl::GLint*) {}
 void RHI_GL_APIENTRY object_action(gl::GLuint) {}
@@ -15,12 +19,21 @@ gl::GLint RHI_GL_APIENTRY uniform_location(gl::GLuint, const gl::GLchar*) { retu
 void RHI_GL_APIENTRY set_sampler(gl::GLint, gl::GLint) {}
 void RHI_GL_APIENTRY successful_status(gl::GLuint, gl::GLenum, gl::GLint* status) { *status = 1; }
 gl::GLuint RHI_GL_APIENTRY new_program() { return ++created_programs; }
+gl::GLuint RHI_GL_APIENTRY no_shader(gl::GLenum) { ++shader_calls; return 0; }
+gl::GLuint RHI_GL_APIENTRY no_program() { ++created_programs; return 0; }
+gl::GLenum mock_error = 0;
+gl::GLenum RHI_GL_APIENTRY get_error() { const auto error = mock_error; mock_error = 0; return error; }
+gl::GLuint RHI_GL_APIENTRY oom_shader(gl::GLenum) { ++shader_calls; mock_error = gl::OUT_OF_MEMORY; return 0; }
 void RHI_GL_APIENTRY attach(gl::GLuint, gl::GLuint) {}
 void RHI_GL_APIENTRY attribute(gl::GLuint, gl::GLuint, const gl::GLchar*) {}
 struct CacheContext : gles2::GlContext {
     std::vector<std::string> identities;
     std::vector<std::string> saved;
     bool hit = true;
+    unsigned pair_begins = 0, pair_ends = 0;
+    std::vector<std::pair<bool,bool>> compiler_stages;
+    bool defer = false;
+    std::vector<gles2::ShaderPlan> queued, pending;
     void* proc_address(const char*) override { return nullptr; }
     void swap() override {}
     void drawable_size(int& width, int& height) override { width = height = 1; }
@@ -31,7 +44,108 @@ struct CacheContext : gles2::GlContext {
         return hit ? uint32_t(100 + identities.size()) : 0;
     }
     void save_cached_program(uint32_t, const std::string& identity) override { saved.push_back(identity); }
+    void begin_shader_pair() override { ++pair_begins; }
+    void shader_compiler_stage(bool vertex,bool strict) override { compiler_stages.emplace_back(vertex,strict); }
+    void end_shader_pair() override { ++pair_ends; }
+    bool defer_vertex_compilation() const override { return defer; }
+    bool queue_shader_plan(const gles2::ShaderPlan& plan) override { queued.push_back(plan); return true; }
+    bool next_shader_plan(gles2::ShaderPlan& plan) override {
+        if (pending.empty()) return false;
+        plan = pending.front(); pending.erase(pending.begin()); return true;
+    }
 };
+}
+TEST_CASE("Programs vertex pairs: cold gameplay defers compile and startup warms the exact owned pair") {
+    shader_calls = deleted_programs = created_programs = 0;
+    gl::Functions gl{};
+    gl.CreateShader = &fail_shader; gl.ShaderSource = &shader_source; gl.CompileShader = &object_action;
+    gl.GetShaderiv = &successful_status; gl.DeleteShader = &object_action;
+    gl.CreateProgram = &new_program; gl.AttachShader = &attach; gl.BindAttribLocation = &attribute;
+    gl.LinkProgram = &object_action; gl.GetProgramiv = &successful_status;
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    context.defer = true;
+    std::string reason;
+    {
+        gles2::Programs programs(gl, &context);
+        REQUIRE(programs.create(reason));
+        context.hit = false;
+        xshader::Instruction move;
+        move.mac = xshader::MacOp::Mov; move.a.type = xshader::RegType::Input;
+        move.output = xshader::Output::Pos; move.output_mask = 15; move.final = true;
+        auto shader = VertexProgramSnapshot::create(xshader::Program{{move}}, {}, reason);
+        REQUIRE(bool(shader));
+        float constants[192][4]{};
+        DrawCall draw; draw.program.vertex = VertexMode::Nv2a;
+        draw.vertex_data = VertexDrawData::create(shader, constants, 640,480,1,reason);
+        CHECK(programs.vertex(draw, reason) == nullptr);
+        CHECK(reason == "NV2A pair queued for next startup");
+        CHECK(shader_calls == 0); CHECK(context.pair_begins == 0);
+        CHECK(programs.vertex(draw, reason) == nullptr);
+        REQUIRE(context.queued.size() == 1);
+        CHECK(gles2::shader_plan_identity(context.queued.front()) == context.identities.back());
+    }
+    context.pending = context.queued;
+    context.hit = true;
+    {
+        gles2::Programs programs(gl, &context);
+        REQUIRE(programs.create(reason));
+        CHECK(shader_calls == 2); CHECK(created_programs == 1);
+        REQUIRE(context.saved.size() == 1);
+        CHECK(context.saved.front() == gles2::shader_plan_identity(context.queued.front()));
+        CHECK(context.compiler_stages == std::vector<std::pair<bool,bool>>{{true,true},{false,true}});
+        CHECK(context.pair_begins == 1); CHECK(context.pair_ends == 1);
+        CHECK(context.pending.empty());
+    }
+}
+TEST_CASE("Programs vertex pairs: numeric updates reuse source while fragment structure and input bindings differ") {
+    deleted_programs = 0; finished = 0;
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler; gl.Finish = &finish_commands;
+    CacheContext context;
+    context.defer = true; // cache hits remain GPU-admissible in deferred gameplay
+    {
+        gles2::Programs programs(gl, &context);
+        std::string reason;
+        REQUIRE(programs.create(reason));
+        xshader::Instruction move;
+        move.mac = xshader::MacOp::Mov; move.a.type = xshader::RegType::Input;
+        move.output = xshader::Output::Pos; move.output_mask = 15; move.final = true;
+        auto shader = VertexProgramSnapshot::create(xshader::Program{{move}}, {}, reason);
+        REQUIRE(bool(shader));
+        float constants[192][4]{};
+        DrawCall draw; draw.program.vertex = VertexMode::Nv2a;
+        draw.vertex_data = VertexDrawData::create(shader, constants, 640,480,1,reason);
+        const auto* first = programs.vertex(draw, reason);
+        REQUIRE_MESSAGE(first, reason);
+        const auto first_id = first->pixel.id;
+        CHECK(context.identities.back().find("nv2a_vertex") != std::string::npos);
+        CHECK(context.identities.back().find("strict NV2A vertex") != std::string::npos);
+        draw.vertex_data = VertexDrawData::create(shader, constants, 320,240,16777215,reason);
+        CHECK(programs.vertex(draw,reason)->pixel.id == first_id);
+        draw.program.combiners = true;
+        const auto* combined = programs.vertex(draw,reason);
+        REQUIRE(combined);
+        CHECK(combined->pixel.id != first_id);
+        move.input_index = 3;
+        shader = VertexProgramSnapshot::create(xshader::Program{{move}}, {},reason);
+        draw.vertex_data = VertexDrawData::create(shader,constants,640,480,1,reason);
+        REQUIRE(programs.vertex(draw,reason));
+        REQUIRE(context.identities.size() == 6);
+        CHECK(context.identities[3] != context.identities[4]);
+        CHECK(context.identities[4] != context.identities[5]);
+        draw.layout.stride = 20;
+        draw.layout.count = 1;
+        draw.layout.attributes[0] = {AttribSlot(0),AttribType::Float4,4};
+        REQUIRE(programs.vertex(draw,reason));
+        REQUIRE(context.identities.size() == 7);
+        CHECK(context.identities[6].find("layout stride 20") != std::string::npos);
+        CHECK(context.identities[5] != context.identities[6]);
+        CHECK(finished == 0); CHECK(deleted_programs == 0);
+    }
+    CHECK(finished == 1); CHECK(deleted_programs == 7);
 }
 TEST_CASE("Programs cache: a hit loads all three programs without invoking the shader compiler") {
     shader_calls = deleted_programs = 0;
@@ -60,6 +174,7 @@ TEST_CASE("Programs cache: a hit loads all three programs without invoking the s
         CHECK(programs.stages().id == 101);
         CHECK(programs.combiners().id == 102);
         CHECK(programs.present().id == 103);
+        CHECK(context.pair_begins == 0);
     }
     CHECK(deleted_programs == 3);
 }
@@ -91,6 +206,266 @@ TEST_CASE("Programs cache: a rejected entry compiles source and saves all linked
         CHECK(created_programs == 3);
         CHECK(context.saved == context.identities);
         CHECK(context.saved.size() == 3);
+        CHECK(context.pair_begins == 3);
+        CHECK(context.pair_ends == 3);
+        REQUIRE(context.compiler_stages.size() == 6);
+        CHECK(context.compiler_stages[0] == std::make_pair(true,false));
+        CHECK(context.compiler_stages[1] == std::make_pair(false,false));
     }
     CHECK(deleted_programs == 3);
+}
+
+TEST_CASE("Programs vertex pairs: rejected compile is remembered and strict profile restores the pair") {
+    shader_calls = deleted_programs = 0;
+    gl::Functions gl{};
+    gl.CreateShader = &fail_shader; gl.ShaderSource = &shader_source; gl.CompileShader = &object_action;
+    gl.GetShaderiv = &shader_status; gl.DeleteShader = &object_action;
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    gles2::Programs programs(gl,&context);
+    std::string reason;
+    REQUIRE(programs.create(reason));
+    context.hit = false;
+    xshader::Instruction move;
+    move.mac = xshader::MacOp::Mov; move.a.type = xshader::RegType::Input;
+    move.output = xshader::Output::Pos; move.output_mask = 15; move.final = true;
+    auto shader = VertexProgramSnapshot::create(xshader::Program{{move}},{},reason);
+    REQUIRE(bool(shader));
+    float constants[192][4]{};
+    DrawCall draw; draw.program.vertex = VertexMode::Nv2a;
+    draw.vertex_data = VertexDrawData::create(shader,constants,640,480,1,reason);
+    CHECK(programs.vertex(draw,reason) == nullptr);
+    CHECK(reason.find("compile") != std::string::npos);
+    CHECK(programs.vertex(draw,reason) == nullptr);
+    CHECK(shader_calls == 1); CHECK(context.pair_begins == 1); CHECK(context.pair_ends == 1);
+    REQUIRE(context.compiler_stages.size() == 1);
+    CHECK(context.compiler_stages[0] == std::make_pair(true,true));
+}
+
+TEST_CASE("Programs vertex pairs: bounded ownership keeps admitted handles alive and remembers saturation") {
+    deleted_programs = finished = 0;
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler; gl.Finish = &finish_commands;
+    CacheContext context;
+    {
+        gles2::Programs programs(gl,&context);
+        std::string reason; REQUIRE(programs.create(reason));
+        float constants[192][4]{};
+        DrawCall draw; draw.program.vertex = VertexMode::Nv2a;
+        gl::GLuint first = 0;
+        for (size_t i = 0; i <= gles2::kMaxVertexVariants; ++i) {
+            xshader::Instruction move;
+            move.mac = xshader::MacOp::Mov; move.a.type = xshader::RegType::Input;
+            move.input_index = uint8_t(i % 16); move.a.negate = i >= 16;
+            move.output = xshader::Output::Pos; move.output_mask = i == 32 ? 14 : 15; move.final = true;
+            auto shader = VertexProgramSnapshot::create(xshader::Program{{move}},{},reason);
+            REQUIRE(bool(shader));
+            draw.vertex_data = VertexDrawData::create(shader,constants,640,480,1,reason);
+            const auto* admitted = programs.vertex(draw,reason);
+            if (i < gles2::kMaxVertexVariants) {
+                REQUIRE_MESSAGE(admitted,reason);
+                if (i == 0) first = admitted->pixel.id;
+            } else {
+                CHECK(admitted == nullptr); CHECK(reason == "vertex pair budget reached");
+            }
+        }
+        CHECK(first == 104); CHECK(deleted_programs == 0); CHECK(finished == 0);
+        CHECK(context.identities.size() == 3 + gles2::kMaxVertexVariants);
+    }
+    CHECK(deleted_programs == 3 + gles2::kMaxVertexVariants); CHECK(finished == 1);
+}
+
+TEST_CASE("Programs variants: constants reuse programs and structural changes have exact identities") {
+    shader_calls = deleted_programs = created_programs = 0;
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program;
+    gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action;
+    gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    {
+        gles2::Programs programs(gl, &context);
+        std::string reason;
+        REQUIRE(programs.create(reason));
+        DrawCall draw;
+        draw.program.combiners = true;
+        const auto first = programs.combiner(draw, reason).id;
+        REQUIRE(reason.empty());
+        CHECK(first != programs.combiners().id);
+        draw.combiner.c0[0][0] = 0.75f;
+        draw.pixel_uniforms.alpha_ref = 0.5f;
+        CHECK(programs.combiner(draw, reason).id == first);
+        CHECK(context.identities.size() == 4);
+        draw.combiner.flags ^= kCombinerSpecular;
+        CHECK(programs.combiner(draw, reason).id != first);
+        REQUIRE(context.identities.size() == 5);
+        CHECK(context.identities[3] != context.identities[4]);
+    }
+    CHECK(deleted_programs == 5);
+}
+
+TEST_CASE("Programs variants: bounded admission preserves submitted programs and falls back on saturation") {
+    shader_calls = deleted_programs = created_programs = 0;
+    finished = 0;
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program;
+    gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action;
+    gl.Uniform1i = &set_sampler;
+    gl.Finish = &finish_commands;
+    CacheContext context;
+    {
+        gles2::Programs programs(gl, &context);
+        std::string reason;
+        REQUIRE(programs.create(reason));
+        DrawCall draw;
+        draw.program.combiners = true;
+        const auto first = programs.combiner(draw, reason).id;
+        for (unsigned i = 1; i < gles2::kMaxCombinerVariants; ++i) {
+            draw.combiner.flags = i;
+            CHECK(programs.combiner(draw, reason).id != programs.combiners().id);
+            CHECK(reason.empty());
+        }
+        draw.combiner.flags = 0;
+        CHECK(programs.combiner(draw, reason).id == first);
+        draw.combiner.flags = 128;
+        CHECK(programs.combiner(draw, reason).id == programs.combiners().id);
+        CHECK_FALSE(reason.empty());
+        CHECK(context.identities.size() == 3 + gles2::kMaxCombinerVariants);
+        CHECK(deleted_programs == 0); // Nothing submitted can be evicted mid-frame.
+        CHECK(finished == 0); // Admission adds no synchronous wait to a draw.
+    }
+    CHECK(finished == 1);
+    CHECK(deleted_programs == 3 + gles2::kMaxCombinerVariants);
+}
+
+TEST_CASE("Programs variants: rejected compilation is remembered and unsupported structure never links") {
+    shader_calls = deleted_programs = created_programs = 0;
+    gl::Functions gl{};
+    gl.CreateShader = &fail_shader;
+    gl.ShaderSource = &shader_source;
+    gl.CompileShader = &object_action;
+    gl.GetShaderiv = &shader_status;
+    gl.DeleteShader = &object_action;
+    gl.DeleteProgram = &delete_program;
+    gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action;
+    gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    gles2::Programs programs(gl, &context);
+    std::string reason;
+    REQUIRE(programs.create(reason));
+    context.hit = false;
+    DrawCall draw;
+    draw.program.combiners = true;
+    CHECK(programs.combiner(draw, reason).id == programs.combiners().id);
+    CHECK_FALSE(reason.empty());
+    CHECK(shader_calls == 1);
+    CHECK(context.pair_begins == 1);
+    CHECK(context.pair_ends == 1);
+    CHECK(programs.combiner(draw, reason).id == programs.combiners().id);
+    CHECK(shader_calls == 1);
+    draw.combiner.texture_modes[0] = 31;
+    CHECK(programs.combiner(draw, reason).id == programs.combiners().id);
+    CHECK(reason.find("texture mode") != std::string::npos);
+    CHECK(shader_calls == 1);
+}
+
+TEST_CASE("Programs variants: handle allocation failure falls back without using zero handles") {
+    shader_calls = deleted_programs = created_programs = 0;
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program;
+    gl.DeleteShader = &object_action;
+    gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action;
+    gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    gles2::Programs programs(gl, &context);
+    std::string reason;
+    REQUIRE(programs.create(reason));
+    context.hit = false;
+    // Deliberately leave ShaderSource/CompileShader null: a zero allocation
+    // must return before any entry point tries to use the invalid handle.
+    gl.CreateShader = &no_shader;
+    DrawCall draw;
+    CHECK(programs.combiner(draw, reason).id == programs.combiners().id);
+    CHECK(reason.find("allocate") != std::string::npos);
+    CHECK(shader_calls == 1);
+    gl.CreateShader = &fail_shader;
+    gl.ShaderSource = &shader_source;
+    gl.CompileShader = &object_action;
+    gl.GetShaderiv = &successful_status;
+    gl.CreateProgram = &no_program;
+    draw.combiner.flags = kCombinerSpecular;
+    CHECK(programs.combiner(draw, reason).id == programs.combiners().id);
+    CHECK(reason.find("allocate") != std::string::npos);
+    CHECK(created_programs == 1);
+    CHECK(deleted_programs == 0);
+    CHECK(context.pair_begins == 2);
+    CHECK(context.pair_ends == 2);
+}
+
+TEST_CASE("Programs variants: failed links release the new object and restore compilation mode") {
+    shader_calls = deleted_programs = created_programs = 0;
+    gl::Functions gl{};
+    gl.CreateShader = &fail_shader;
+    gl.ShaderSource = &shader_source;
+    gl.CompileShader = &object_action;
+    gl.GetShaderiv = &successful_status;
+    gl.DeleteShader = &object_action;
+    gl.CreateProgram = &new_program;
+    gl.AttachShader = &attach;
+    gl.BindAttribLocation = &attribute;
+    gl.LinkProgram = &object_action;
+    gl.GetProgramiv = &shader_status;
+    gl.DeleteProgram = &delete_program;
+    gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action;
+    gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    {
+        gles2::Programs programs(gl, &context);
+        std::string reason;
+        REQUIRE(programs.create(reason));
+        context.hit = false;
+        DrawCall draw;
+        CHECK(programs.combiner(draw, reason).id == programs.combiners().id);
+        CHECK(reason.find("link") != std::string::npos);
+        CHECK(created_programs == 1);
+        CHECK(deleted_programs == 1);
+        CHECK(context.pair_begins == 1);
+        CHECK(context.pair_ends == 1);
+        CHECK(programs.combiner(draw, reason).id == programs.combiners().id);
+        CHECK(created_programs == 1);
+        CHECK(context.saved.empty());
+    }
+    CHECK(deleted_programs == 4);
+}
+
+TEST_CASE("Programs variants: allocation errors are isolated and previous GL errors stay fatal") {
+    shader_calls = deleted_programs = created_programs = 0;
+    mock_error = 0;
+    gl::Functions gl{};
+    gl.CreateShader = &oom_shader;
+    gl.GetError = &get_error;
+    gl.DeleteProgram = &delete_program;
+    gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action;
+    gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    gles2::Programs programs(gl, &context);
+    std::string reason;
+    REQUIRE(programs.create(reason));
+    context.hit = false;
+    DrawCall draw;
+    CHECK(programs.combiner(draw, reason).id == programs.combiners().id);
+    CHECK_FALSE(reason.empty());
+    CHECK(get_error() == 0); // The handled GL_OUT_OF_MEMORY must not poison the frame check.
+    mock_error = 0x0501; // GL_INVALID_VALUE from earlier frame work is a different failure.
+    draw.combiner.flags = kCombinerSpecular;
+    CHECK(programs.combiner(draw, reason).id == programs.combiners().id);
+    CHECK(shader_calls == 1); // Do not allocate after observing a prior failure.
+    CHECK(programs.admission_error() == 0x0501);
 }

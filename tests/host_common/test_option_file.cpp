@@ -47,6 +47,16 @@ TEST_CASE("option file: values preserve spaces and blank lines and comments are 
     CHECK(options->mute);
 }
 
+TEST_CASE("option file: experimental GPU vertices is a flag in the Vita configuration") {
+    const OptionFile file("--xbe d.xbe\n--renderer gles2\n--gpu-vertices\n");
+    std::string err;
+    const auto options = parse({"jsrf","--options",file.path.string()},err);
+    REQUIRE_MESSAGE(bool(options),err);
+    CHECK(options->gpu_vertices);
+    const OptionFile invalid("--xbe d.xbe\n--renderer gles2\n--gpu-vertices yes\n");
+    CHECK_FALSE(parse({"jsrf","--options",invalid.path.string()},err));
+}
+
 TEST_CASE("Vita entry: a missing config uses device paths and GLES2") {
     const OptionFile file("");
     std::string err;

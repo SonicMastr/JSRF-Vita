@@ -14,6 +14,9 @@
 #include "frame_builder.h"
 #include "render_states.h"
 #include "vertex_path.h"
+#include "../xshader/microcode_builder.h"
+#include <rhi/native_vertices.h>
+#include <xshader/xshader.h>
 
 using namespace xd3d8;
 
@@ -170,6 +173,55 @@ TEST_CASE("a frame begins on the bound target, and rebinding the same target kee
     D3DDevice_Swap(0);
     CHECK(detail::frame().pass_target(0) == t);
     CHECK(detail::frame().texture_creates().empty());
+}
+
+TEST_CASE("GPU vertex recording keeps target texel normalization outside the copied raw inputs") {
+    D3dFixture f;
+    create_jsrf_device();
+    TargetSetup target;
+    REQUIRE(D3DDevice_SetRenderTarget(gp(target.level),gp(target.depth)) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(target.back),gp(target.back_depth)) == kS_OK);
+    const D3DVIEWPORT8 viewport{0,0,640,480,0,1};
+    D3DDevice_SetViewport(g(&viewport));
+    using namespace xshader_test;
+    Fields position;
+    position.mac = kMacMov; position.a_mux = kMuxInput;
+    position.out_address = output_address(0); position.out_mask = 15;
+    auto uv = position; uv.input = 1; uv.out_address = output_address(9); uv.out_mask = 12; uv.final = 1;
+    const auto code = program({encode(position),encode(uv)});
+    const DWORD declaration[] = {0x20000000,0x40420000,0x40220001,0xFFFFFFFF};
+    DWORD handle = 0;
+    set_gpu_vertex_recording(true);
+    REQUIRE(D3DDevice_CreateVertexShader(g(declaration,4),g(code.data(),code.size()),g(&handle),0) == kS_OK);
+    D3DDevice_SetVertexShader(handle);
+    struct Raw {float position[4],texel[2];};
+    const Raw vertices[] = {{{0,480,0.5f,1},{0,64}},{{0,-480,0.5f,1},{0,-64}},{{1280,480,0.5f,1},{128,64}}};
+    D3DVertexBuffer* vb = nullptr;
+    REQUIRE(D3DDevice_CreateVertexBuffer(sizeof vertices,0,0,0,out(vb)) == kS_OK);
+    BYTE* bytes = nullptr;
+    D3DVertexBuffer_Lock(gp(vb),0,sizeof vertices,out(bytes),0);
+    std::memcpy(bytes,vertices,sizeof vertices);
+    D3DDevice_SetStreamSource(0,gp(vb),sizeof(Raw));
+    D3DResource_Release(resource(vb));
+    select_stage(f,2);
+    D3DDevice_SetTexture(0,gp(target.texture));
+    D3DDevice_DrawVertices(6,0,3);
+    set_gpu_vertex_recording(false);
+    const auto& frame = detail::frame();
+    REQUIRE(frame.draws().size() == 1);
+    const auto& draw = frame.draws()[0];
+    REQUIRE(draw.program.vertex == rhi::VertexMode::Nv2a);
+    CHECK(draw.vertex_texture_scale[0][0] == 1.0f/64);
+    CHECK(draw.vertex_texture_scale[0][1] == 1.0f/64);
+    CHECK(std::memcmp(frame.arena().data()+draw.vertices.offset,vertices,sizeof vertices) == 0);
+    rhi::NativeVertexFallback fallback;
+    std::string reason;
+    REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(frame,draw,fallback,reason),reason);
+    xshader::VertexOut last;
+    std::memcpy(&last,fallback.storage.arena().data()+fallback.draw.vertices.offset+2*sizeof last,sizeof last);
+    CHECK(last.t[0][0] == 2); CHECK(last.t[0][1] == 1);
+    D3DDevice_SetVertexShader(0);
+    D3DDevice_DeleteVertexShader(handle);
 }
 
 TEST_CASE("a target's textures go when its memory is freed, and new memory there gets new ones") {

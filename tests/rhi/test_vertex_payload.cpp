@@ -1,0 +1,314 @@
+#include <doctest/doctest.h>
+#include <rhi/rhi.h>
+#include <rhi/vertex_payload.h>
+#include <rhi/native_vertices.h>
+#include <cstring>
+#include <limits>
+#include <cmath>
+#include "../xshader/microcode_builder.h"
+
+namespace {
+xshader::Program source_program() {
+    xshader::Instruction ins;
+    ins.mac = xshader::MacOp::Mad; ins.a.type = xshader::RegType::Input;
+    ins.b.type = ins.c.type = xshader::RegType::Constant;
+    ins.input_index = 3; ins.constant_index = -37;
+    ins.output = xshader::Output::Pos; ins.output_mask = 15; ins.final = true;
+    return xshader::Program{{ins}};
+}
+size_t kernel_calls = 0, kernel_vertices = 0;
+void reference_kernel(const float (&constants)[192][4],const xshader::VertexIn* inputs,size_t count,
+                       xshader::VertexOut* outputs) {
+    ++kernel_calls; kernel_vertices += count;
+    for (size_t i = 0; i < count; ++i) {
+        const char* unsupported = nullptr;
+        CHECK(xshader::run(source_program(),constants,inputs[i],outputs[i],&unsupported));
+    }
+}
+rhi::FrameList record_draw(std::shared_ptr<const rhi::VertexDrawData> data, rhi::Target target = {},
+    uint8_t layout_count = 1, rhi::AttribSlot slot = rhi::AttribSlot::Position,
+    rhi::VertexMode mode = rhi::VertexMode::Nv2a) {
+    float vertices[3][4] = {{1,2,3,4}, {5,6,7,8}, {9,10,11,12}};
+    rhi::FrameList frame;
+    frame.begin_frame(1); frame.begin_pass(target, {});
+    rhi::DrawCall draw;
+    draw.program.vertex = mode;
+    draw.vertex_data = std::move(data);
+    draw.layout.stride = 16; draw.layout.count = layout_count;
+    draw.layout.attributes[0] = {slot, rhi::AttribType::Float4, 0};
+    draw.vertices = frame.append(vertices, sizeof vertices);
+    draw.count = 3;
+    frame.draw(draw); frame.end_pass(); frame.present();
+    std::memset(vertices, 0, sizeof vertices); // the caller's source dies on return
+    return frame;
+}
+}
+
+TEST_CASE("vertex payload owns exact microcode including words after END") {
+    xshader_test::Fields fields;
+    fields.mac = xshader_test::kMacMov; fields.a_mux = xshader_test::kMuxInput;
+    fields.input = 3; fields.out_mask = 15; fields.out_address = 0; fields.final = 1;
+    auto words = xshader_test::program({xshader_test::encode(fields), xshader_test::encode({})});
+    const auto original = words;
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create_microcode(words.data(), words.size(), {}, reason);
+    REQUIRE_MESSAGE(bool(shader), reason);
+    REQUIRE(shader->program().code.size() == 1);
+    CHECK(shader->microcode() == original);
+    words.back() ^= 0x80000000u; // after END: same decoded program, different bank identity
+    auto other = rhi::VertexProgramSnapshot::create_microcode(words.data(), words.size(), {}, reason);
+    REQUIRE_MESSAGE(bool(other), reason);
+    CHECK(shader->microcode() != other->microcode());
+    float constants[192][4]{};
+    auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+    auto frame = record_draw(data);
+    words.clear(); words.shrink_to_fit(); data.reset(); shader.reset(); other.reset();
+    CHECK(frame.draws()[0].vertex_data->shader().microcode() == original);
+    CHECK(frame.draws()[0].vertex_data->shader().lowered().inputs == std::vector<uint8_t>{3});
+    CHECK(rhi::validate(frame).empty());
+    CHECK(rhi::VertexProgramSnapshot::create(source_program(), {}, reason)->microcode().empty());
+}
+
+TEST_CASE("vertex payload refuses ambiguous or malformed microcode identities") {
+    const auto valid = xshader_test::vs144_like_program();
+    std::string reason;
+    CHECK_FALSE(bool(rhi::VertexProgramSnapshot::create_microcode(nullptr, valid.size(), {}, reason)));
+    CHECK_FALSE(reason.empty());
+    CHECK_FALSE(bool(rhi::VertexProgramSnapshot::create_microcode(valid.data(), 0, {}, reason)));
+    CHECK_FALSE(bool(rhi::VertexProgramSnapshot::create_microcode(valid.data(), valid.size()-1, {}, reason)));
+    auto words = valid; words.push_back(0);
+    CHECK_FALSE(bool(rhi::VertexProgramSnapshot::create_microcode(words.data(), words.size(), {}, reason)));
+    words = valid; words[0] ^= 1;
+    CHECK_FALSE(bool(rhi::VertexProgramSnapshot::create_microcode(words.data(), words.size(), {}, reason)));
+    words = valid; words[1+4+1] |= 15u << 21; // invalid MAC opcode before END
+    CHECK_FALSE(bool(rhi::VertexProgramSnapshot::create_microcode(words.data(), words.size(), {}, reason)));
+    CHECK_FALSE(reason.empty());
+}
+
+TEST_CASE("vertex payload snapshots program constants and caller bytes before delayed use") {
+    auto program = source_program();
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(program, {}, reason);
+    REQUIRE_MESSAGE(bool(shader), reason);
+    CHECK(shader->binding_bounds_sufficient()); // one MAD cannot overflow this binding envelope
+    float constants[192][4]{};
+    constants[59][2] = 0.75f;
+    auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 16777215, reason);
+    REQUIRE_MESSAGE(bool(data), reason);
+    auto frame = record_draw(data);
+    program.code[0].input_index = 5; program.code.clear();
+    constants[59][2] = 99;
+    data.reset(); shader.reset();
+    REQUIRE(frame.draws().size() == 1);
+    const auto& owned = *frame.draws()[0].vertex_data;
+    CHECK(owned.shader().program().code[0].input_index == 3);
+    CHECK(owned.shader().lowered().constants == std::vector<uint8_t>{59});
+    REQUIRE(owned.constants().size() == 1); // no per-draw copy of all 192 slots
+    CHECK(owned.constants()[0][2] == 0.75f);
+    CHECK(owned.width() == 640); CHECK(owned.height() == 480); CHECK(owned.depth_scale() == 16777215);
+    float copied[12]{};
+    std::memcpy(copied, frame.arena().data() + frame.draws()[0].vertices.offset, sizeof copied);
+    CHECK(copied[0] == 1); CHECK(copied[11] == 12);
+    CHECK(rhi::validate(frame).empty());
+}
+
+TEST_CASE("backend native vertex fallback renders exclusively from owned snapshots") {
+    std::string reason;
+    auto program = source_program();
+    auto shader = rhi::VertexProgramSnapshot::create(program, {}, reason);
+    REQUIRE(bool(shader));
+    float constants[192][4]{};
+    constants[59][0] = 2.0f; constants[59][1] = 3.0f;
+    constants[59][2] = 4.0f; constants[59][3] = 1.0f;
+    auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+    auto source = record_draw(data);
+    REQUIRE(rhi::validate(source).empty());
+    constants[59][0] = 99; program.code.clear(); shader.reset(); data.reset();
+    const auto source_bytes = source.arena();
+    rhi::NativeVertexFallback fallback;
+    REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(source, source.draws()[0], fallback, reason), reason);
+    CHECK(source.arena() == source_bytes);
+    CHECK(fallback.draw.program.vertex == rhi::VertexMode::PreTransformed);
+    CHECK_FALSE(bool(fallback.draw.vertex_data));
+    CHECK(fallback.draw.layout.count == 7);
+    CHECK(fallback.draw.count == 3);
+    // MAD produces window position (4,9,16,5) for the first source vertex;
+    // target conversion must happen exactly once, with the snap-to-1/16 rule.
+    float position[4];
+    std::memcpy(position, fallback.storage.arena().data() + fallback.draw.vertices.offset, sizeof position);
+    CHECK(position[0] == (2.0f * 4.0f / 640.0f - 1.0f) * 5.0f);
+    CHECK(position[1] == (1.0f - 2.0f * 9.0f / 480.0f) * 5.0f);
+    CHECK(position[2] == 80.0f);
+    CHECK(position[3] == 5.0f);
+}
+
+TEST_CASE("backend native vertex fallback retains the verified native kernel across delayed draws") {
+    kernel_calls = kernel_vertices = 0;
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(source_program(),{},reason,&reference_kernel);
+    REQUIRE(bool(shader));
+    float constants[192][4]{};
+    constants[59][0] = 2; constants[59][1] = 3; constants[59][2] = 4; constants[59][3] = 1;
+    auto data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    auto source = record_draw(data);
+    std::memset(constants,0,sizeof constants); shader.reset(); data.reset();
+    rhi::NativeVertexFallback fallback;
+    REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(source,source.draws()[0],fallback,reason),reason);
+    CHECK(kernel_calls == 1); CHECK(kernel_vertices == 3);
+    float position[4];
+    std::memcpy(position,fallback.storage.arena().data()+fallback.draw.vertices.offset,sizeof position);
+    CHECK(position[3] == 5);
+}
+
+TEST_CASE("backend native vertex fallback scales target texel outputs after program execution") {
+    auto program = source_program();
+    auto& ins = program.code[0];
+    ins.mac = xshader::MacOp::Mov; ins.a.type = xshader::RegType::Constant;
+    ins.output = xshader::Output::T2;
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(program,{},reason);
+    REQUIRE(bool(shader));
+    float constants[192][4]{};
+    constants[59][0] = 64; constants[59][1] = 32; constants[59][2] = 2; constants[59][3] = 4;
+    auto data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    auto source = record_draw(data,{},0);
+    auto draw = source.draws()[0];
+    draw.vertex_texture_scale[2][0] = 1.0f/64;
+    draw.vertex_texture_scale[2][1] = 1.0f/32;
+    rhi::NativeVertexFallback fallback;
+    REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(source,draw,fallback,reason),reason);
+    xshader::VertexOut output;
+    std::memcpy(&output,fallback.storage.arena().data()+fallback.draw.vertices.offset,sizeof output);
+    CHECK(output.t[2][0] == 1); CHECK(output.t[2][1] == 1);
+    CHECK(output.t[2][2] == 2); CHECK(output.t[2][3] == 4);
+}
+
+TEST_CASE("vertex payload target draw survives queue drop while backbuffer draw is released") {
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(source_program(), {}, reason);
+    REQUIRE_MESSAGE(bool(shader), reason);
+    float constants[192][4]{};
+    auto data = rhi::VertexDrawData::create(shader, constants, 32, 32, 1, reason);
+    REQUIRE_MESSAGE(bool(data), reason);
+    std::weak_ptr<const rhi::VertexDrawData> lifetime = data;
+    SUBCASE("render target survives") {
+        auto dropped = record_draw(data, rhi::Target{7,0}); data.reset();
+        rhi::FrameList next; next.begin_frame(2); next.begin_pass({}, {}); next.end_pass(); next.present();
+        next.absorb_resources(std::move(dropped)); dropped.reset();
+        CHECK_FALSE(lifetime.expired());
+        REQUIRE(next.draws().size() == 1);
+        CHECK(next.draws()[0].vertex_data->width() == 32);
+        float first = 0; std::memcpy(&first, next.arena().data() + next.draws()[0].vertices.offset, sizeof first);
+        CHECK(first == 1);
+        CHECK(rhi::validate(next).empty());
+        next.reset(); CHECK(lifetime.expired());
+    }
+    SUBCASE("back buffer draw is discarded") {
+        auto dropped = record_draw(data); data.reset();
+        rhi::FrameList next; next.begin_frame(2); next.begin_pass({}, {}); next.end_pass(); next.present();
+        next.absorb_resources(std::move(dropped)); dropped.reset();
+        CHECK(lifetime.expired()); CHECK(next.draws().empty());
+    }
+}
+
+TEST_CASE("vertex payload rejects exceptional intermediates and preserves their owned CPU fallback") {
+    xshader::Instruction position;
+    position.mac = xshader::MacOp::Mov; position.a.type = xshader::RegType::Input;
+    position.output = xshader::Output::Pos; position.output_mask = 15;
+    xshader::Instruction reciprocal;
+    reciprocal.ilu = xshader::IluOp::Rcp; reciprocal.c.type = xshader::RegType::Constant;
+    reciprocal.ilu_temp_mask = 15;
+    xshader::Instruction nan;
+    nan.mac = xshader::MacOp::Add; nan.a.type = nan.c.type = xshader::RegType::Temp;
+    nan.c.negate = true; nan.output = xshader::Output::D0; nan.output_mask = 15; nan.final = true;
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(xshader::Program{{position,reciprocal,nan}},{},reason);
+    REQUIRE_MESSAGE(bool(shader),reason);
+    CHECK_FALSE(shader->binding_bounds_sufficient()); // RCP needs draw-specific denominator bounds
+    float constants[192][4]{}; // all finite, but RCP(0) makes a nonfinite intermediate
+    auto data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    REQUIRE(bool(data));
+    auto frame = record_draw(data);
+    CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,frame.draws()[0],reason));
+    CHECK(reason == "vertex intermediate range requires CPU fallback at instruction 1");
+    rhi::NativeVertexFallback fallback;
+    REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(frame,frame.draws()[0],fallback,reason),reason);
+    for (size_t i = 0; i < 3; ++i) {
+        xshader::VertexOut output;
+        std::memcpy(&output,fallback.storage.arena().data()+fallback.draw.vertices.offset+i*sizeof output,sizeof output);
+        for (float channel : output.d0) CHECK(channel == 1); // NaN-to-one colour rule
+    }
+    constants[96][0] = 2;
+    data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    frame = record_draw(data);
+    CHECK_MESSAGE(rhi::native_vertex_bindings_supported(frame,frame.draws()[0],reason),reason);
+}
+
+TEST_CASE("vertex payload admission scans groups tails padding and packed bytes without changing owned data") {
+    xshader::Instruction ins;
+    ins.ilu = xshader::IluOp::Rcp; ins.c.type = xshader::RegType::Input;
+    ins.output = xshader::Output::D0; ins.output_from_ilu = true; ins.output_mask = 15; ins.final = true;
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(xshader::Program{{ins}},{},reason);
+    REQUIRE(bool(shader));
+    float constants[192][4]{};
+    auto data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    rhi::FrameList frame;
+    float vertices[130]; for (auto& value : vertices) value = 2;
+    rhi::DrawCall draw; draw.vertex_data = data; draw.program.vertex = rhi::VertexMode::Nv2a;
+    draw.layout.stride = 4; draw.layout.count = 1;
+    draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float1,0};
+    draw.vertices = frame.append(vertices,sizeof vertices);
+    CHECK_MESSAGE(rhi::native_vertex_bindings_supported(frame,draw,reason),reason);
+    vertices[129] = 0; draw.vertices = frame.append(vertices,sizeof vertices);
+    const auto before = frame.arena();
+    CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
+    CHECK(reason == "vertex intermediate range requires CPU fallback at instruction 0");
+    CHECK(frame.arena() == before);
+    // FLOAT1's declared W is one, not an undeclared zero lane.
+    for (auto& lane : ins.c.swizzle) lane = 3;
+    shader = rhi::VertexProgramSnapshot::create(xshader::Program{{ins}},{},reason);
+    draw.vertex_data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    CHECK_MESSAGE(rhi::native_vertex_bindings_supported(frame,draw,reason),reason);
+    draw.layout.attributes[0].type = rhi::AttribType::UByte4Norm;
+    uint8_t packed[4] = {128,64,32,255}; draw.vertices = frame.append(packed,sizeof packed);
+    CHECK(rhi::native_vertex_bindings_supported(frame,draw,reason));
+    packed[3] = 0; draw.vertices = frame.append(packed,sizeof packed);
+    CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
+}
+
+TEST_CASE("vertex payload validation refuses NV2A draws without immutable metadata") {
+    auto frame = record_draw({});
+    CHECK(rhi::validate(frame) == "NV2A draw without vertex data");
+}
+
+TEST_CASE("vertex payload rejects malformed dimensions constants and layouts before use") {
+    std::string reason;
+    float constants[192][4]{};
+    CHECK_FALSE(bool(rhi::VertexDrawData::create({}, constants, 640, 480, 1, reason)));
+    CHECK(reason == "vertex snapshot has no program");
+    auto shader = rhi::VertexProgramSnapshot::create(source_program(), {}, reason);
+    REQUIRE(bool(shader));
+    for (float bad : {0.0f, -1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        CAPTURE(bad);
+        CHECK_FALSE(bool(rhi::VertexDrawData::create(shader, constants, bad, 480, 1, reason)));
+        CHECK_FALSE(bool(rhi::VertexDrawData::create(shader, constants, 640, bad, 1, reason)));
+        CHECK_FALSE(bool(rhi::VertexDrawData::create(shader, constants, 640, 480, bad, reason)));
+        CHECK(reason == "vertex snapshot has invalid target dimensions");
+    }
+    constants[59][0] = std::numeric_limits<float>::quiet_NaN();
+    const auto exceptional = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+    REQUIRE(bool(exceptional)); // keep exceptional bits for backend fallback
+    CHECK(std::isnan(exceptional->constants()[0][0]));
+    constants[59][0] = 0;
+    constants[0][0] = std::numeric_limits<float>::quiet_NaN(); // unread data is irrelevant
+    auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+    REQUIRE(bool(data));
+    CHECK(rhi::validate(record_draw(data, {}, 9)) == "Draw layout with more than 8 attributes");
+    CHECK(rhi::validate(record_draw(data, {}, 0)) == "NV2A draw input layout disagrees with its program");
+    CHECK(rhi::validate(record_draw(data, {}, 1, rhi::AttribSlot::Tex3)) == "NV2A draw input layout disagrees with its program");
+    CHECK(rhi::validate(record_draw(data, {}, 1, rhi::AttribSlot::Position, rhi::VertexMode::PreTransformed)) == "vertex payload on a fixed draw");
+    auto relative = source_program(); relative.code[0].relative = true;
+    CHECK_FALSE(bool(rhi::VertexProgramSnapshot::create(relative, {}, reason)));
+    CHECK(reason == "relative vertex constants require CPU fallback");
+}

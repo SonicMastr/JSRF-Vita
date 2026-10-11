@@ -56,6 +56,15 @@ cross-thread durations as exclusive cost. Record call counts to prove
 wrapper coverage and disclose observation overhead. Store instrumentation
 outside the guest block and game data outside the repository.
 
+Exploratory iterations may build only the native SELF and deploy it through
+host0 with matching symbols; VPK packaging remains the default full build.
+Use 40 virtual seconds for title windows or 50 for early garage windows,
+and compare only identical complete 30-frame windows. Freeze the executable
+before overlapping the next build with a device run. Record staging and
+execution time separately, and start every trial from its own fresh copy of
+the same warm snapshot. These shorter runs select candidates; they do not
+replace full-route hashes, protected images, audio or the 59.94 Hz criterion.
+
 Collect a bounded census of actual combiner structural configurations,
 vertex programs, draw/vertex counts, texture updates and input layouts in a
 separate observer run. The census is not a timing baseline. Hash/probe and
@@ -88,9 +97,26 @@ draw-relative attribute offsets; program variants must not recreate M15's
 USSE exhaustion. Choose the initial live-program limit from the census and
 measured allocation results before production integration.
 
+The initial cache admits eight complete keys (four times the two-key title/
+garage census), including failed attempts, and never evicts during rendering.
+Saturation renders through the generic interpreter with a counted reason;
+known keys continue to use their retained programs. Final resource release
+waits for GPU completion. This avoids a per-draw fence or unbounded retries;
+the devkit probe submits all eight six-stage variants with the full 161 MiB
+guest-memory reservation and 7 MiB free user memory before context creation.
+The complete native opening route uses two variants without a reported
+fallback. Other-level pressure remains untested.
+
 ### M16-D3: GPU NV2A vertices
 
 Add a pure vertex emitter consuming decoded `xshader::Program` instructions.
+GLSL ES and native offline Cg share instruction/source/destination emission
+and arithmetic helpers. Native Cg receives used inputs as explicit function
+arguments and constants as globals (SDK Graphics guide sections 5.1/5.2).
+Backend entry semantics, raster conversion, reflection and full-microcode
+bank admission remain explicit integration responsibilities. Preserve the
+qualified ordinary GLSL source/cache identity when adding a source backend.
+See [native Cg qualification](../notes/2026-10-10-m16-cg-vertices.md).
 Treat interpreter reset as authoritative: temporaries and a0 zero, r12/oPos
 and output registers (0,0,0,1). Inputs follow `fetch_inputs`: FLOATn pads
 (0,0,0,1), packed bytes normalize by 255, and undeclared registers are zero.
@@ -98,21 +124,6 @@ Preserve dual-source reads before writes, r12 aliasing, masks, ARL floor,
 relative constant bounds and documented zero/clamp/reciprocal rules. Static
 constant bindings use only required constants; relative addressing falls
 back if the driver cannot support its bounds and uniform budget.
-
-The draw payload owns its decoded program identity, constants and copied
-raw input bytes before guest recording continues. No guest/UP caller pointer
-reaches the render thread. Backend capability chooses lowering; unsupported
-programs retain the CPU batch path with explicit reason/counter. Queued and
-dropped frame resource ownership remains as in M15.
-
-The XDK tail already makes oPos.xyz window coordinates and keeps clip w.
-Apply the CPU path's sign-aware w clamp, 1/16-pixel truncation, target size,
-depth scale and GL orientation once. Render-target texel coordinates and
-surface lifetime remain binding. GPU rendering tolerances are separate from
-guest-exact CPU arithmetic. New compiler options and precision policy enter
-cache identity; do not assume M15's fragment fast-math profile preserves
-NV2A exceptional results. Reject/fallback where actual SDK tests cannot meet
-the specified rendering checks.
 
 Implement every decoded MAC/ILU operation, including DPH, DST, RCP, EXP, LOG
 and LIT, across the reference, batch, native generator and GPU lowering.
@@ -123,6 +134,92 @@ components despite reading one scalar. Retained CPU subnormals and library
 transcendentals are explicit compatibility choices, not hardware-bit parity.
 Qualify actual GPU arithmetic and intermediate domains before adoption.
 
+The initial emitter binds at most eight declared inputs and 96 static
+constants by default; its caller can reduce these limits for additional
+attributes or uniforms. The explicit GPU qualification path admits a
+192-vector uniform array for relative programs, copied in its entirety and
+uploaded in one call. Every dynamic load clamps its actual index to 0..191
+before selecting zero for an out-of-range guest address. Source snapshots
+precede a paired ARL update. Drivers whose compiler cannot accommodate that
+array reject to the owned CPU fallback; Vita's reported 128-vector limit is
+hardcoded (M15 driver notes section 2), so actual compilation and device
+parity must qualify this path. Its preliminary
+data check rejects nonfinite/subnormal bound values and magnitudes above
+2^62 (headroom for one four-product float32 dot). Classification uses IEEE-754
+bits because default Vita FPSCR.FZ defeats comparison-based classification.
+These checks are necessary, not proof of safe intermediate values throughout
+a program. Driver/profile and intermediate-domain qualification must precede
+production admission; GPU vertices remain disabled while that work is pending.
+
+The experimental owned GLES2 draw gate also propagates float32 ranges through
+the decoded program once per group of at most 128 vertices. Reject possible
+division through zero, overflow and subnormal reciprocal/root/log operands
+before GPU compilation/admission; preserve the original owned CPU fallback.
+At shader creation, test the complete preliminary binding envelope once:
+programs safe over that envelope retain the bit scan without per-draw range
+propagation. This engineering guard is not a GPU error-bound proof or complete
+denormal/raster-tail qualification. See the
+[intermediate-domain evidence](../notes/2026-10-10-m16-vertex-domains.md).
+
+An opt-in auxiliary emitter signature returns raw oPts and clamped oB0/oB1
+without changing the ordinary entry source/cache identity or CPU VertexOut
+stride. This exports the register results only; point-size rasterization and
+two-sided selection remain separate pipeline work, with the existing raster
+contract retained until explicitly qualified.
+
+An explicit `--gpu-vertices` option enables GLES2 qualification trials;
+default recording retains CPU vertices. Publish this immutable renderer
+capability before guest threads start. At shader creation, own the decoded
+program and declared-input bindings; recording copies raw vertices and only
+used constants, without running CPU instructions or workers. Renderer
+rejection executes the copied program/inputs through the CPU reference path
+with independent draw-relative buffers, preserving queued draw ownership and
+subsequent frame arena bindings.
+An owned snapshot may retain an immutable native-kernel pointer only after
+the full microcode identity matches; its CPU fallback dispatches that kernel
+on the copied inputs/constants instead of regressing to interpretation.
+
+The initial experimental cache bounds complete vertex/layout/fragment pairs
+and failed attempts to 32. Layout identity includes stride and every compact
+slot/type/offset, preventing unbounded vitaGL per-layout patch retention.
+Numeric constants and target dimensions do not create variants. Retain pairs
+until GPU completion at renderer shutdown. Strict vertex compilation uses O1
+with fast-math/fast-precision off; fragment compilation retains its existing
+profile, restored after every pair scope. Persistent identity includes the
+stage profile and exact layout/source/attribute identity. Count GPU draws and
+CPU fallbacks; report each rejection cause once within bounded diagnostics.
+This trial limit still needs real-game allocation/coverage measurements.
+
+Vita native-host qualification defers cold strict NV2A pair compilation to
+the next renderer startup, before guest threads/watchdog. A miss writes one
+of at most 32 driver-specific, checksummed source/binding plans into owned
+shader-cache userdata and renders the current draw through CPU fallback.
+Startup renames `.pending` to `.attempted` before entering the compiler,
+preventing crash/rejection retry loops; attempts occupy their bounded slots
+until explicitly removed. Compile/link uses the same O1 stage profiles and
+exports the existing validated binary cache. Later gameplay imports exact
+cache hits, without changing scheduling or watchdog thresholds. Synthetic
+qualification remains immediate so it actually exercises compilation.
+
+The draw payload owns its decoded program identity, constants and copied
+raw input bytes before guest recording continues. No guest/UP caller pointer
+reaches the render thread. Backend capability chooses lowering; unsupported
+programs retain the CPU batch path with explicit reason/counter. Queued and
+dropped frame resource ownership remains as in M15.
+
+The XDK tail already makes oPos.xyz window coordinates and keeps clip w.
+Apply the CPU path's sign-aware w clamp, 1/16-pixel truncation, target size,
+depth scale and GL orientation once. Render-target texel coordinates and
+surface lifetime remain binding. A per-draw stage scale normalizes target texel
+coordinates after NV2A execution, on GPU or CPU fallback; it never rewrites
+copied raw inputs or creates another program variant. Scale only x/y and
+preserve projection z/w.
+GPU rendering tolerances remain separate from guest-exact CPU arithmetic.
+New compiler options and precision policy enter
+cache identity; do not assume M15's fragment fast-math profile preserves
+NV2A exceptional results. Reject/fallback where actual SDK tests cannot meet
+the specified rendering checks.
+
 ### M16-D4: CPU fallback and mixer
 
 Measure `run_batch` input gathering and workspace tiling before changing
@@ -131,6 +228,20 @@ bounds and unaligned input. No global ARMv7 NEON, fast-math or FMA switch.
 NEON arithmetic needs per-operation exceptional-lane handling: FPSCR.FZ
 alone does not prevent NEON flushing. Integer/layout work can improve
 without altering arithmetic.
+
+Prepared CPU instructions may omit unconsumed result components and their
+source gathers. Derive consumers after destination rules: union the actual
+temp/output masks, discard paired MAC writes to r1, and treat fog as x.
+DP3/DP4 still read every term, scalar RCC/RSQ read source x, and ARL always
+reads A.x before writes. Preserve unsupported-op rejection even for dead
+results, dual issue's old-value snapshot and float32 evaluation order. Gate
+adoption on bitwise reference tests and matched production device windows.
+
+Identical constant slot/swizzle/sign operands may share one broadcast lane
+register. Union all consumers' component masks and refresh each unique
+broadcast from the current constants on every call. Relative reads do not
+share across vertices. Measure working-set changes on the device before
+adoption; a smaller allocation alone does not prove a frame-rate improvement.
 
 Vectorize measured mixer conversion/gain/accumulation behind a strict scalar
 reference. Preserve voice insertion order, the double cursor formula, ADPCM
@@ -177,12 +288,129 @@ is initially an experiment; adoption still requires matched device timings,
 fresh phase-specific Razor evidence and full hash/image/audio checks.
 
 Complete native GPU execution is staged by capability and verified coverage:
-GLES2/Vita first using the existing emitter and owned payload, then SDL GPU
-shader lowering and equivalent tests. Each backend must qualify compiler
+GLES2/Vita qualification using the existing emitter and owned payload, a
+direct GXM RHI target for Vita, and SDL GPU shader lowering with equivalent
+tests. Each backend must qualify compiler
 precision, intermediate domains, input/uniform budgets and program ownership.
 Unsupported opcode/state coverage is explicit; it is never hidden behind a
 successful compile or silently approximated. CPU bit parity and GPU image
 tolerance remain distinct contracts.
+
+### M16-D8: Native GXM ownership and memory traffic
+
+Implement the Vita renderer behind RHI, leaving libraries independent of
+the host/kernel. Use stable, layout-relative shader-patcher attributes and
+bind draw stream bases with `sceGxmSetVertexStream`. Measure upload bytes,
+successful allocation pools, CPU-copy time and synchronization separately;
+frame-arena size and unresolved kernel samples are not bandwidth measurements.
+Frequently rewritten geometry belongs in bounded CPU-uncached main-memory
+storage; repeated GPU-read textures/surfaces favour CDRAM. Actual Console Size
+budgets determine allocation sizes; do not assume an extra multi-frame copy
+of the entire arena fits. Avoid per-draw allocate/copy and global finish.
+
+Buffer ownership progresses from CPU-writeable to submitted to completed.
+Vertex notifications from scene end or mid-scene flush gate vertex/index reuse, fragment notifications gate
+fragment resources, and framebuffer sync objects gate presentation. Preserve
+owned queued/dropped frame semantics; returning from `execute` alone is not
+GPU completion. No cached-heap pointer may be recycled while submitted work
+still reads it. A borrowed vitaGL pointer is only a bounded diagnostic option
+until its ownership and retirement contracts pass actual-device tests.
+
+For passes larger than a mapped geometry slot, flush completed vertex work
+within the same scene using `sceGxmMidSceneFlush` and its vertex notification.
+Preserve reserved default uniform buffers with
+`SCE_GXM_MIDSCENE_PRESERVE_DEFAULT_UNIFORM_BUFFERS`, or explicitly renew them;
+never infer uniform lifetime from sticky program state. Reject a draw that
+cannot fit the bounded slot before submitting any part of its frame. The
+synthetic GXM RHI check exercises 6.27 MB through a 768 KiB pool in one pass;
+real shader/uniform, target/depth and frame-budget qualification remains
+required. The bring-up context's measured 5-6 MiB user-RAM and 22 MiB CDRAM
+footprint excludes the game, so it is not an admitted native-host budget.
+
+Use offline GXP compilation and reflection where the installed compiler is
+available, with strict vertex arithmetic and source/debug metadata for Razor.
+Generated game shaders remain user-derived build/cache artifacts. Qualify
+compiler identity, binary metadata, stage linkage and reference pixels before
+admission. Cache registered/patched programs by complete source/profile/layout
+and fragment blend/output configuration, balance references, and release only
+after completion and unbinding. Reuse the portable NV2A semantics; retain
+explicit CPU fallback for unsupported operations or rejected resources.
+
+The native diagnostic bank view is immutable static build data. Own exactly
+the XVS header-sized microcode in each queued program, including words after
+END, and match every word. IR-only snapshots select CPU fallback. Cache
+ownership identity weakly so deleted shader addresses cannot reuse a prior
+match or retain large source allocations. Compile canonical referenced
+inputs once per microcode; typed compact attributes feed declared inputs,
+and a read-only main-memory zero-stride float4 stream supplies undeclared
+zeros (SDK guide 4.4). Preserve the 32-byte geometry overfetch guard.
+
+Bound this diagnostic native cache to 32 retained vertex/fragment pairs,
+including layout, input/zero mapping, fragment family and blend identity.
+Use fixed CPU preflight registries, reflect bindings, link against the exact
+vertex GXP for TEXCOORD remapping, reserve owned default uniforms per draw
+after any mid-scene flush, and release after context draining/unbinding.
+Missing entries, numeric rejections and exhausted keys use counted bounded
+CPU fallback; driver failures drain instead of retrying partial handles.
+The SDK's default 1e-5 W clamp must be disabled when the NV2A tail clamps W.
+Native Cg conversion and CPU fallback both use clip Z `2*depth-W` for the
+diagnostic GXM viewport's 0.5/0.5 depth transform. SDK program size excludes
+four-byte file padding; validate the reflected size rounded to four bytes.
+See [actual native RHI submission qualification](../notes/2026-10-10-m16-gxm-vertices.md).
+
+GXM blend/mask state is patched into fragment programs, not a dynamic draw
+command (SDK graphics guide 4.6). Prepare all missing variants before scene
+submission. Normalize inactive factors and MIN/MAX's required ONE factors;
+map RHI RGBA write bits to GXM's ARGB mask ordering. Preflight the complete
+frame against a fixed program bound before changing cache contents. Reject
+budget overflow without submitting an earlier draw, and permit later reuse
+of live keys. A driver patch failure stops acceptance and drains on teardown.
+Never evict a program still referenced by submitted fragment work. The
+diagnostic cache's 32 programs per offline fragment family do not establish a full NV2A USSE budget; a
+production composite key must include shader identity, profile and linkage.
+Also preserve discard/depth side effects when no color channels are written:
+GXM's ordinary zero color mask disables the fragment program.
+
+Keep pass order and target dependencies exact. Reduce redundant scene breaks
+and uniform/state work where equivalence is proved; never reorder transparent
+or guest-visible draws merely to reduce hardware flushes. Measure parameter
+buffer and ring pressure with Razor rather than guessing pool sizes. The
+hardware investigation is recorded in the M16 GXM note.
+
+Native sampled textures use bounded persistent mapped storage, rather than a
+kernel block or upload for each draw. CPU uploads copy directly into the GPU
+layout once; unchanged textures retain their storage. Fragment completion,
+not vertex notifications, gates updates and destruction. If a texture is
+updated after an earlier draw in the same frame, or while an earlier frame
+still samples it, use a new image revision and retire the old one after its
+last fragment use. Preflight resource commands in their RHI order against a
+copied allocation state, so budget/format rejection submits no earlier draw
+and does not corrupt a live image. A rejected frame leaves live metadata
+unchanged and later supported frames can reuse it.
+
+The sampled-texture checkpoint uses a fixed 4 MiB CDRAM texture pool and at most
+128 resident image revisions. Sampled RGBA8 level zero starts the native
+layout/sampler qualification; BC formats, mip chains, render targets and the
+complete combiner path remain required coverage. Linear image rows use the
+eight-pixel implicit stride verified by the 3x2 device readbacks, and the
+SDK's 16-byte texture base alignment. Allocate
+the pool lazily, map it GPU-read-only, and keep texture bytes separate from
+the frequently rewritten uncached-main geometry ring. Track upload/copy-on-
+write bytes and fragment waits separately from geometry bytes and game FPS.
+
+The native GXM bilinear filter exceeds the unchanged 2/255 reference bound
+on both the asymmetric 3x2 and 2x2 tests. Keep point sampling as one
+nondependent query; use a separate offline linear-filter shader that
+interpolates four point samples in float. This is a measured compatibility
+choice, not a hardware-filter performance claim. The initial level-zero path
+requires matching min/mag filters; mixed min/mag, MIRROR on linear storage,
+nonzero LOD bias, compressed formats and mips reject before submission.
+Keep three independent 32-program families (color, point, linear), bounded
+to 96 patched programs in total. Full NV2A and shader/resource budgets remain
+unqualified. On texture-pool pressure, wait for the latest fragment epoch
+once and replan; a frame whose live images still exceed the bound rejects
+atomically. Waiting cannot retire images needed by earlier draws in that
+same frame.
 
 ## Verification and exit
 

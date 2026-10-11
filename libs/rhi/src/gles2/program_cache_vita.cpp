@@ -20,12 +20,12 @@ void cache_log(const ProgramCacheLog& log, const std::string& text) {
 std::string cache_path(const std::string& identity) {
     return std::string(kDirectory) + "/" + program_cache_key(kDriver, identity) + ".bin";
 }
-bool read_cache(const std::string& path, std::vector<uint8_t>& bytes) {
+bool read_cache(const std::string& path, std::vector<uint8_t>& bytes, size_t maximum = kMaxProgramCacheBytes) {
     FILE* file = std::fopen(path.c_str(), "rb");
     if (!file) return false;
     bool ok = std::fseek(file, 0, SEEK_END) == 0;
     const long length = ok ? std::ftell(file) : -1;
-    ok = length > 0 && size_t(length) <= kMaxProgramCacheBytes && std::fseek(file, 0, SEEK_SET) == 0;
+    ok = length > 0 && size_t(length) <= maximum && std::fseek(file, 0, SEEK_SET) == 0;
     if (ok) {
         bytes.resize(size_t(length));
         ok = std::fread(bytes.data(), 1, bytes.size(), file) == bytes.size() && std::fgetc(file) == EOF &&
@@ -48,7 +48,68 @@ bool valid_binary(const std::vector<uint8_t>& binary) {
     return split_vita_program_binary(binary, stages) && valid_shader(binary, stages.vertex, SCE_GXM_VERTEX_PROGRAM) &&
            valid_shader(binary, stages.fragment, SCE_GXM_FRAGMENT_PROGRAM);
 }
+std::string plan_path(size_t slot, bool attempted) {
+    return std::string(kDirectory) + "/warmup-" + std::to_string(slot) + (attempted ? ".attempted" : ".pending");
+}
+bool exists(const std::string& path) {
+    SceIoStat status{};
+    return sceIoGetstat(path.c_str(), &status) == 0;
+}
 }  // namespace
+
+bool queue_vita_shader_plan(const ShaderPlan& plan, const ProgramCacheLog& log) {
+    if (!JSRF_VITAGL_CACHE_VERIFIED || !plan.strict_vertex) return false;
+    const auto identity = shader_plan_identity(plan);
+    const auto record = encode_shader_plan(kDriver, plan);
+    if (identity.empty() || record.empty()) return false;
+    size_t empty = kMaxDeferredShaderPlans;
+    for (size_t slot = 0; slot < kMaxDeferredShaderPlans; ++slot) {
+        bool occupied = false;
+        for (bool attempted : {false, true}) {
+            const auto path = plan_path(slot, attempted);
+            if (!exists(path)) continue;
+            occupied = true;
+            std::vector<uint8_t> bytes;
+            ShaderPlan stored;
+            if (read_cache(path, bytes, kMaxProgramIdentityBytes + 2048) &&
+                decode_shader_plan(bytes, kDriver, stored) && shader_plan_identity(stored) == identity)
+                return !attempted;
+        }
+        if (!occupied && empty == kMaxDeferredShaderPlans) empty = slot;
+    }
+    if (empty == kMaxDeferredShaderPlans) { cache_log(log, "startup plan budget reached"); return false; }
+    sceIoMkdir("ux0:data/jsrf", 0777);
+    sceIoMkdir(kDirectory, 0777);
+    const auto path = plan_path(empty, false), temporary = path + ".tmp";
+    FILE* file = std::fopen(temporary.c_str(), "wb");
+    if (!file) return false;
+    bool ok = std::fwrite(record.data(), 1, record.size(), file) == record.size();
+    if (std::fclose(file) != 0) ok = false;
+    if (ok) ok = std::rename(temporary.c_str(), path.c_str()) == 0;
+    if (!ok) std::remove(temporary.c_str());
+    cache_log(log, std::string(ok ? "queued startup plan " : "startup plan write failed ") + path);
+    return ok;
+}
+
+bool next_vita_shader_plan(ShaderPlan& out, const ProgramCacheLog& log) {
+    if (!JSRF_VITAGL_CACHE_VERIFIED) return false;
+    for (size_t slot = 0; slot < kMaxDeferredShaderPlans; ++slot) {
+        const auto path = plan_path(slot, false), attempted = plan_path(slot, true);
+        if (!exists(path)) continue;
+        std::vector<uint8_t> record;
+        ShaderPlan plan;
+        const bool valid = read_cache(path, record, kMaxProgramIdentityBytes + 2048) &&
+                           decode_shader_plan(record, kDriver, plan) && plan.strict_vertex;
+        // Claim before entering the compiler. A compiler crash must not
+        // make every later startup repeat that crash (M16-D3).
+        if (exists(attempted) || std::rename(path.c_str(), attempted.c_str()) != 0) {
+            cache_log(log, "cannot claim startup plan " + path); continue;
+        }
+        cache_log(log, std::string(valid ? "claimed startup plan " : "rejected startup plan ") + path);
+        if (valid) { out = std::move(plan); return true; }
+    }
+    return false;
+}
 
 uint32_t load_vita_program(const std::string& identity, const ProgramCacheLog& log) {
     // Serialization has build-time variants upstream. Enable this parser only for the archive actually inspected.

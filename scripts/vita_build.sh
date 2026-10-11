@@ -12,6 +12,19 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 config="${1:-Release}"
+build_target="${JSRF_VITA_BUILD_TARGET:-all}"
+case "$build_target" in
+    all) ;;
+    native-self)
+        if [ -z "${JSRF_RECOMP_DIR:-}" ]; then
+            echo "vita build: native-self needs JSRF_RECOMP_DIR" >&2; exit 1
+        fi ;;
+    gxm-smoke)
+        if [ -z "${JSRF_GXM_SHADER_DIR:-}" ]; then
+            echo "vita build: gxm-smoke needs JSRF_GXM_SHADER_DIR (scripts/gxm_shaders.ps1)" >&2; exit 1
+        fi ;;
+    *) echo "vita build: JSRF_VITA_BUILD_TARGET must be all, native-self or gxm-smoke" >&2; exit 1 ;;
+esac
 export VITASDK="${VITASDK:-/usr/local/vitasdk}"
 export PATH="$VITASDK/bin:$PATH"
 razor="${JSRF_VITA_RAZOR:-OFF}"
@@ -75,7 +88,43 @@ fi
 cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$repo/cmake/toolchains/vita.cmake" \
     -DJSRF_RECOMP_DIR="${JSRF_RECOMP_DIR:-}" -DJSRF_SSE_ESTIMATE_PROFILE="$profile" \
     -DJSRF_VITA_RAZOR="$razor" -DJSRF_RAZOR_GPU_FRAME="${JSRF_RAZOR_GPU_FRAME:-0}" \
-    -DJSRF_NATIVE_VERTEX_SOURCE="${JSRF_NATIVE_VERTEX_SOURCE:-}"
+    -DJSRF_NATIVE_VERTEX_SOURCE="${JSRF_NATIVE_VERTEX_SOURCE:-}" \
+    -DJSRF_GXM_SHADER_DIR="${JSRF_GXM_SHADER_DIR:-}"
+if [ "$build_target" = gxm-smoke ]; then
+    if [ "$razor" = ON ] || [ "$razor" = 1 ]; then
+        cmake --build "$out" --target jsrf_gxm_razor_self \
+          apps/gxm_smoke/jsrf_gxm_smoke.vpk_param.sfo apps/gxm_smoke/livearea/icon0.png
+        echo "vita build: $out/apps/gxm_smoke/jsrf_gxm_razor.self (synthetic native GXM RHI; keep matching ELF/SDB)"
+    else
+        cmake --build "$out" --target jsrf_gxm_smoke.self-self \
+          apps/gxm_smoke/jsrf_gxm_smoke.vpk_param.sfo apps/gxm_smoke/livearea/icon0.png
+        echo "vita build: $out/apps/gxm_smoke/jsrf_gxm_smoke.self (synthetic native GXM RHI; not the game renderer)"
+    fi
+    mkdir -p "$out/apps/gxm_smoke/sce_sys/livearea/contents"
+    cp "$out/apps/gxm_smoke/jsrf_gxm_smoke.vpk_param.sfo" "$out/apps/gxm_smoke/sce_sys/param.sfo"
+    cp "$out/apps/gxm_smoke/livearea/icon0.png" "$out/apps/gxm_smoke/sce_sys/icon0.png"
+    cp "$out/apps/gxm_smoke/livearea/"{bg,startup}.png "$out/apps/gxm_smoke/sce_sys/livearea/contents/"
+    cp "$repo/apps/vita_smoke/livearea/template.xml" "$out/apps/gxm_smoke/sce_sys/livearea/contents/template.xml"
+    exit 0
+fi
+if [ "$build_target" = native-self ]; then
+    if [ "$razor" = ON ] || [ "$razor" = 1 ]; then
+        cmake --build "$out" --target jsrf_razor_self host_native/jsrf_razor.vpk_param.sfo host_native/livearea/icon0.png
+        param_sfo="$out/host_native/jsrf_razor.vpk_param.sfo"
+        echo "vita build: $out/host_native/jsrf_razor.self (host0; retain matching jsrf-native ELF)"
+    else
+        cmake --build "$out" --target jsrf.self-self host_native/jsrf.vpk_param.sfo host_native/livearea/icon0.png
+        param_sfo="$out/host_native/jsrf.vpk_param.sfo"
+        echo "vita build: $out/host_native/jsrf.self (host0; retain matching jsrf-native ELF)"
+    fi
+    # TMServer reads these beside the host0 SELF. Without param.sfo it uses the launcher's title identity.
+    mkdir -p "$out/host_native/sce_sys/livearea/contents"
+    cp "$param_sfo" "$out/host_native/sce_sys/param.sfo"
+    cp "$out/host_native/livearea/icon0.png" "$out/host_native/sce_sys/icon0.png"
+    cp "$out/host_native/livearea/"{bg,startup}.png "$out/host_native/sce_sys/livearea/contents/"
+    cp "$repo/apps/vita_smoke/livearea/template.xml" "$out/host_native/sce_sys/livearea/contents/template.xml"
+    exit 0
+fi
 cmake --build "$out"
 cp "$out/apps/vita_smoke/jsrf_smoke.vpk" "$out/jsrf_smoke.vpk"
 echo "vita build: $out/jsrf_smoke.vpk"

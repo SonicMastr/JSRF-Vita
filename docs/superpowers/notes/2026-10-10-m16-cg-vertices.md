@@ -94,11 +94,11 @@ while adding the native source backend; they do not exercise a GXM game bank.
 
 ## Limits and integration next
 
-The pure function emitter is implemented; the game does not yet submit its
-NV2A draws through the native GXM backend. Integrate the offline shader bank
-with full microcode identity and bounded patched layout variants, actual
-RHI target conversion/texture-coordinate scales and owned numeric fallback.
-Preserve copied constant/frame ownership and stage-specific retirement.
-Then qualify complete state/target/combiners, native-game budgets and matched
+The pure function emitter and [native diagnostic RHI submission](2026-10-10-m16-gxm-vertices.md)
+are implemented. The diagnostic API matches a supplied private offline bank,
+patches bounded compact layouts, applies RHI target/texture-coordinate scales
+and retains counted owned numeric fallback and stage-specific retirement.
+Production bank packaging remains pending; the game does not yet submit its
+NV2A draws through a native GXM renderer. Qualify complete state/target/combiners, native-game budgets and matched
 Razor/image/hash/audio/FPS windows. No new game FPS gain or fresh production
 Razor evidence is claimed by these synthetic shader/unpack tests.

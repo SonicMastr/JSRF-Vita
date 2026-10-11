@@ -26,8 +26,10 @@ void set_services(const Services& services) {
     detail::shadows().attach(services.d3d_globals);
     detail::attach_default_state_tables(services.d3d_tables);
 }
+void set_gpu_vertex_recording(bool enabled) { g_services.gpu_vertex_recording = enabled; }
 
 namespace detail {
+bool gpu_vertex_recording_enabled() { return g_services.gpu_vertex_recording; }
 
 rhi::FrameList acquire_recording_frame() {
     return g_services.frames ? g_services.frames->acquire_frame() : rhi::FrameList{};

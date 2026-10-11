@@ -32,6 +32,7 @@ using GLsizeiptr = ptrdiff_t;
 using GLintptr = ptrdiff_t;
 
 // GLES2/gl2.h.
+constexpr GLenum OUT_OF_MEMORY = 0x0505;
 constexpr GLbitfield DEPTH_BUFFER_BIT = 0x00000100;
 constexpr GLbitfield STENCIL_BUFFER_BIT = 0x00000400;
 constexpr GLbitfield COLOR_BUFFER_BIT = 0x00004000;
@@ -202,6 +203,7 @@ struct Functions {
     void(RHI_GL_APIENTRY* DrawElements)(GLenum mode, GLsizei count, GLenum type, const void* indices);
     void(RHI_GL_APIENTRY* ReadPixels)(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type,
                                       void* pixels);
+    void(RHI_GL_APIENTRY* Finish)();
 };
 
 // Looks up a GL entry point by its full name ("glClear"); nullptr when the context has none.

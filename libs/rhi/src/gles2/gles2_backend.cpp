@@ -32,6 +32,8 @@
 #include "gles2/draw_buffers.h"
 #include "gles2/program_inputs.h"
 #include "gles2/programs.h"
+#include <rhi/native_vertices.h>
+#include <rhi/vertex_payload.h>
 #include "gles2/texture_store.h"
 #include "pass_clear.h"
 #include "probe_report.h"
@@ -84,16 +86,22 @@ public:
           textures_(gl_, traits_.keeps_depth_across_attach),
           programs_(gl_, context_.get()),
           pending_probes_(options.probe_frames),
-          probe_dir_(options.probe_dir), log_(options.log) {
+          probe_dir_(options.probe_dir), log_(options.log), gpu_vertices_(options.experimental_gpu_vertices) {
         std::sort(pending_probes_.begin(), pending_probes_.end());
     }
 
     ~Gles2Backend() override {
+        // Complete commands before releasing any buffers/textures as well
+        // as the retained program variants (M16-D2). Never wait per draw.
+        if (gl_.Finish) gl_.Finish();
+        report_statistics();
         if (back_.framebuffer) gl_.DeleteFramebuffers(1, &back_.framebuffer);
         if (back_.texture) gl_.DeleteTextures(1, &back_.texture);
         if (back_.depth) gl_.DeleteRenderbuffers(1, &back_.depth);
         if (arena_buffer_) gl_.DeleteBuffers(1, &arena_buffer_);
         if (draw_index_buffer_) gl_.DeleteBuffers(1, &draw_index_buffer_);
+        if (fallback_vertex_buffer_) gl_.DeleteBuffers(1, &fallback_vertex_buffer_);
+        if (fallback_index_buffer_) gl_.DeleteBuffers(1, &fallback_index_buffer_);
         if (present_buffer_) gl_.DeleteBuffers(1, &present_buffer_);
     }
 
@@ -118,6 +126,8 @@ public:
         drain_errors();
         if (!programs_.create(err) || !textures_.initialize(err) || !create_back_buffer(err)) return false;
         gl_.GenBuffers(1, &arena_buffer_);
+        gl_.GenBuffers(1, &fallback_vertex_buffer_);
+        gl_.GenBuffers(1, &fallback_index_buffer_);
         if (traits_.patches_vertex_offsets) gl_.GenBuffers(1, &draw_index_buffer_);
         gl_.GenBuffers(1, &present_buffer_);
         gl_.BindBuffer(gl::ARRAY_BUFFER, present_buffer_);
@@ -126,6 +136,12 @@ public:
     }
 
     const char* name() const override { return context_->name(); }
+    bool supports_nv2a_vertices() const override { return gpu_vertices_; }
+    void report_statistics() override {
+        if (final_statistics_reported_) return;
+        final_statistics_reported_ = true;
+        report_vertex_counts();
+    }
 
     bool execute(const FrameList& frame, std::string& err) override {
         const xplat::ProfileScope profile("GLES2 frame execute");
@@ -146,6 +162,11 @@ public:
         }
         upload_vertices(frame);
         if (!run_passes(frame, err)) return false;
+        if (frame.frame_number() % 600 == 0) report_vertex_counts();
+        if (programs_.admission_error()) {
+            err = "GL error " + hex(programs_.admission_error()) + " at combiner admission";
+            return false;
+        }
         if (detail::take_due_probes(pending_probes_, frame.frame_number())) probe(frame);
         present();
         for (const TextureId id : frame.texture_destroys()) textures_.destroy(id);
@@ -226,7 +247,7 @@ private:
                     clear(frame.clears()[clears++]);
                     break;
                 case Command::Draw:
-                    draw(frame, frame.draws()[draws++]);
+                    if (!draw(frame, frame.draws()[draws++], err)) return false;
                     break;
                 default:
                     break;   // BeginFrame, EndPass, Present and the texture commands have no work here
@@ -270,18 +291,77 @@ private:
         if (mask != 0) gl_.Clear(mask);
     }
 
-    void draw(const FrameList& frame, const DrawCall& d) {
-        const FixedProgram& program = d.program.combiners ? programs_.combiners() : programs_.stages();
+    bool draw(const FrameList& frame, const DrawCall& source, std::string& err) {
+        const FrameList* vertices = &frame;
+        const DrawCall* selected = &source;
+        gl::GLuint vertex_buffer = arena_buffer_, index_buffer = draw_index_buffer_;
+        DriverTraits placement = traits_;
+        const NativeVertexProgram* native_program = nullptr;
+        if (source.program.vertex == VertexMode::Nv2a) {
+            std::string reason;
+            if (gpu_vertices_) {
+                if (native_vertex_bindings_supported(frame, source, reason))
+                    native_program = programs_.vertex(source, reason);
+            } else reason = "GPU vertex path is not enabled";
+            if (native_program) {
+                if (++gpu_vertex_draws_ == 1 && log_) log_("GLES2 NV2A GPU draw admitted");
+            } else {
+                ++vertex_fallbacks_;
+                bool reported = false;
+                for (size_t i = 0; i < vertex_reason_count_; ++i) reported |= vertex_reasons_[i] == reason;
+                if (!reported && vertex_reason_count_ < vertex_reasons_.size()) {
+                    vertex_reasons_[vertex_reason_count_++] = reason;
+                    if (log_) log_("GLES2 vertex fallback: " + reason);
+                }
+                if (!lower_native_vertex_draw(frame, source, vertex_fallback_, err)) return false;
+                selected = &vertex_fallback_.draw;
+                vertices = &vertex_fallback_.storage;
+                vertex_buffer = fallback_vertex_buffer_; index_buffer = fallback_index_buffer_;
+                // Renderer-generated bytes are outside the uploaded frame arena.
+                // Separate draw-relative buffers preserve subsequent frame offsets.
+                placement.patches_vertex_offsets = true;
+            }
+        }
+        const DrawCall& d = *selected;
+        std::string fallback;
+        const FixedProgram& program = native_program ? native_program->pixel :
+            (d.program.combiners ? programs_.combiner(d, fallback) : programs_.stages());
+        if (!fallback.empty()) {
+            ++combiner_fallbacks_;
+            bool reported = false;
+            for (size_t i = 0; i < fallback_reason_count_; ++i) reported |= fallback_reasons_[i] == fallback;
+            // Eight remembered admissions plus one saturation reason bound
+            // diagnostic storage. Count every fallback and report each cause.
+            if (!reported && fallback_reason_count_ < fallback_reasons_.size()) {
+                fallback_reasons_[fallback_reason_count_++] = fallback;
+                if (log_) log_("GLES2 combiner fallback: " + fallback + " (total " + std::to_string(combiner_fallbacks_) + ")");
+            }
+        }
         gl_.UseProgram(program.id);
         set_uniforms(program, d);
+        if (native_program) {
+            const auto& data = *d.vertex_data;
+            const float target[4] = {data.width(), data.height(), data.depth_scale(), 0};
+            gl_.Uniform4fv(native_program->target, 1, target);
+            for (size_t pair = 0; pair < 2; ++pair)
+                if (native_program->texture_scale[pair] != -1)
+                    gl_.Uniform4fv(native_program->texture_scale[pair],1,d.vertex_texture_scale[pair*2]);
+            if (native_program->relative_constants != -1)
+                gl_.Uniform4fv(native_program->relative_constants,192,data.constants().front().data());
+            for (size_t i = 0; i < native_program->constants.size(); ++i)
+                if (native_program->constants[i] != -1)
+                    gl_.Uniform4fv(native_program->constants[i], 1, data.constants()[i].data());
+        }
         for (int stage = 0; stage < 4; ++stage)
             textures_.bind(stage, d.textures[stage].texture, d.textures[stage].sampler);
-        const auto binding = bind_draw_buffers(gl_, traits_, frame, d, arena_buffer_, draw_index_buffer_);
-        set_attributes(d, binding.vertex_offset);
+        const auto binding = bind_draw_buffers(gl_, placement, *vertices, d, vertex_buffer, index_buffer);
+        set_attributes(d, binding.vertex_offset, vertex_buffer);
         set_pipeline(d.pipeline);
-        gl_.Viewport(gl::GLint(d.viewport.x), gl::GLint(d.viewport.y), gl::GLsizei(d.viewport.width),
-                     gl::GLsizei(d.viewport.height));
-        gl_.DepthRangef(d.viewport.min_z, d.viewport.max_z);
+        const Viewport viewport = native_program ?
+            Viewport{0,0,d.vertex_data->width(),d.vertex_data->height(),0,1} : d.viewport;
+        gl_.Viewport(gl::GLint(viewport.x), gl::GLint(viewport.y), gl::GLsizei(viewport.width),
+                     gl::GLsizei(viewport.height));
+        gl_.DepthRangef(viewport.min_z, viewport.max_z);
         const gl::GLenum mode = gl_primitive(d.prim);
         if (d.indices.size != 0) {
             // Indices are 16-bit (validate()); binding supplies the frame or draw-relative range base.
@@ -290,12 +370,13 @@ private:
         } else {
             gl_.DrawArrays(mode, gl::GLint(d.first), gl::GLsizei(d.count));
         }
+        return true;
     }
 
     // One attribute per AttribSlot location: from the arena buffer at the draw's vertices when the layout has it,
     // otherwise the constant default.
-    void set_attributes(const DrawCall& d, uint32_t vertex_offset) {
-        gl_.BindBuffer(gl::ARRAY_BUFFER, arena_buffer_);
+    void set_attributes(const DrawCall& d, uint32_t vertex_offset, gl::GLuint buffer) {
+        gl_.BindBuffer(gl::ARRAY_BUFFER, buffer);
         for (gl::GLuint location = 0; location < kAttributeCount; ++location) {
             const VertexAttribute* from = nullptr;
             for (uint8_t i = 0; i < d.layout.count && i < 8; ++i)
@@ -350,53 +431,19 @@ private:
         }
     }
 
-    void set_uniforms(const FixedProgram& p, const DrawCall& d) {
-        const VertexUniforms& v = d.vertex_uniforms;
-        // D3D's row-major matrices go up unchanged (transpose GL_FALSE, the only value GLES2 allows); the vertex
-        // program multiplies them the other way round (shaders/fixed.vert.glsl, d3d_transform).
-        gl_.UniformMatrix4fv(p.world_view_proj, 1, 0, v.world_view_proj);
-        gl_.UniformMatrix4fv(p.world_view, 1, 0, v.world_view);
-        gl_.UniformMatrix4fv(p.tex_matrix[0], 1, 0, v.tex_matrix[0]);
-        gl_.UniformMatrix4fv(p.tex_matrix[1], 1, 0, v.tex_matrix[1]);
-        gl_.Uniform4fv(p.light_direction, 1, v.light_direction);
-        gl_.Uniform4fv(p.light_diffuse, 1, v.light_diffuse);
-        gl_.Uniform4fv(p.light_ambient, 1, v.light_ambient);
-        gl_.Uniform4fv(p.material_diffuse, 1, v.material_diffuse);
-        gl_.Uniform4fv(p.material_emissive, 1, v.material_emissive);
-        gl_.Uniform4fv(p.ambient, 1, v.ambient);
-        const VertexKeyInputs key = vertex_key_inputs(detail::vertex_key_uniforms(d.program, d.layout));
-        gl_.Uniform4fv(p.vertex_key0, 1, key.key0);
-        gl_.Uniform4fv(p.vertex_key1, 1, key.key1);
+    void report_vertex_counts() const {
+        // A short trial may stop before the next 600-frame report, or the
+        // queue may drop that frame. Render-loop exit reports every admission
+        // even when the native host bypasses backend destruction.
+        if (log_ && (gpu_vertex_draws_ || vertex_fallbacks_))
+            log_("GLES2 vertices: GPU draws " + std::to_string(gpu_vertex_draws_) +
+                 ", CPU fallbacks " + std::to_string(vertex_fallbacks_));
+    }
 
-        const StageInputs stages = stage_inputs(detail::pixel_key_uniforms(d.program), d.pixel_uniforms);
-        gl_.Uniform4fv(p.alpha_test, 1, stages.alpha_test);
-        float bias[4];
-        lod_bias_inputs(d, bias);
-        gl_.Uniform4fv(p.lod_bias, 1, bias);
-        if (!d.program.combiners) {
-            gl_.Uniform4fv(p.stage_color[0], 1, stages.color[0]);
-            gl_.Uniform4fv(p.stage_alpha[0], 1, stages.alpha[0]);
-            gl_.Uniform4fv(p.stage_color[1], 1, stages.color[1]);
-            gl_.Uniform4fv(p.stage_alpha[1], 1, stages.alpha[1]);
-            return;
-        }
-        const CombinerUniforms& c = d.combiner;
-        const CombinerInputs in = combiner_inputs(c);
-        gl_.Uniform4fv(p.rgb_inputs, 8, &in.rgb_inputs[0][0]);
-        gl_.Uniform4fv(p.alpha_inputs, 8, &in.alpha_inputs[0][0]);
-        gl_.Uniform4fv(p.rgb_outputs, 8, &in.rgb_outputs[0][0]);
-        gl_.Uniform4fv(p.alpha_outputs, 8, &in.alpha_outputs[0][0]);
-        gl_.Uniform4fv(p.stage_c0, 8, &c.c0[0][0]);
-        gl_.Uniform4fv(p.stage_c1, 8, &c.c1[0][0]);
-        gl_.Uniform4fv(p.final_c0, 1, c.final_c0);
-        gl_.Uniform4fv(p.final_c1, 1, c.final_c1);
-        gl_.Uniform4fv(p.fog_color, 1, c.fog_color);
-        gl_.Uniform4fv(p.bump, 4, &c.bump[0][0]);
-        gl_.Uniform4fv(p.final_abcd, 1, in.final_abcd);
-        gl_.Uniform4fv(p.final_efg, 1, in.final_efg);
-        gl_.Uniform4fv(p.combiner_settings, 1, in.settings);
-        gl_.Uniform4fv(p.combiner_extras, 1, in.extras);
-        gl_.Uniform4fv(p.texture_modes, 1, in.texture_modes);
+    bool final_statistics_reported_ = false;
+
+    void set_uniforms(const FixedProgram& p, const DrawCall& d) {
+        upload_draw_uniforms(gl_, p, d);
     }
 
     // Reads the back buffer, top row first (the orientation note above), and reports it (probe_report.h).
@@ -443,13 +490,22 @@ private:
     gl::Functions gl_{};
     TextureStore textures_;
     Programs programs_;
+    uint64_t combiner_fallbacks_ = 0;
+    std::array<std::string, kMaxCombinerVariants + 1> fallback_reasons_;
+    size_t fallback_reason_count_ = 0;
     BackBuffer back_;
     gl::GLuint arena_buffer_ = 0;
     gl::GLuint draw_index_buffer_ = 0;
+    gl::GLuint fallback_vertex_buffer_ = 0, fallback_index_buffer_ = 0;
+    NativeVertexFallback vertex_fallback_;
     gl::GLuint present_buffer_ = 0;
     std::vector<uint64_t> pending_probes_;
     std::string probe_dir_;
     std::function<void(const std::string&)> log_;
+    bool gpu_vertices_ = false;
+    uint64_t gpu_vertex_draws_ = 0, vertex_fallbacks_ = 0;
+    std::array<std::string,kMaxVertexVariants+8> vertex_reasons_;
+    size_t vertex_reason_count_ = 0;
     detail::TextureTable table_;
 };
 

@@ -6,10 +6,12 @@
 #include <xplat/profile.h>
 #include <xshader/batch.h>
 #include <xshader/xshader.h>
+#include <rhi/vertex_payload.h>
 
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -191,6 +193,50 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
     float width = 0, height = 0;
     target_size(d, width, height);   // the bound render target's (spec M8-D3)
     const ClipSpace space{width, height, depth_scale(d)};
+
+    const bool raw_gpu_layout = stride <= std::numeric_limits<uint16_t>::max();
+    if (gpu_vertex_recording_enabled() && shader.gpu_program && !raw_gpu_layout)
+        xkrnl::warn_once("GPU vertex recording", shader.handle,
+            "guest stride exceeds the RHI GPU layout; using CPU vertices");
+    if (gpu_vertex_recording_enabled() && shader.gpu_program && raw_gpu_layout) {
+        std::string fallback;
+        auto data = rhi::VertexDrawData::create(shader.gpu_program,d.state.vs_constants,
+            space.width,space.height,space.zscale,fallback);
+        if (data) {
+            rhi::VertexLayout layout;
+            // The guest stride is 32-bit; the raw GPU layout above proves
+            // that narrowing to RHI's 16-bit stride preserves it exactly.
+            layout.stride = uint16_t(stride);
+            for (const auto reg : shader.gpu_program->lowered().inputs) {
+                for (uint8_t i = 0; i < shader.inputs.count; ++i) {
+                    const auto& input = shader.inputs.registers[i];
+                    if (input.reg != reg) continue;
+                    rhi::AttribType type = rhi::AttribType::Float1;
+                    switch (input.type) {
+                        case 0x12: type = rhi::AttribType::Float1; break;
+                        case 0x22: type = rhi::AttribType::Float2; break;
+                        case 0x32: type = rhi::AttribType::Float3; break;
+                        case 0x42: type = rhi::AttribType::Float4; break;
+                        case 0x44: type = rhi::AttribType::UByte4Norm; break;
+                    }
+                    // Bind compact physical locations to sparse NV2A input
+                    // registers. The parsed declaration proves format/offset.
+                    layout.attributes[layout.count] = {rhi::AttribSlot(layout.count),type,input.offset};
+                    ++layout.count; break;
+                }
+            }
+            call.vertices = frame.append(vertices,size_t(count)*stride);
+            call.layout = layout; call.vertex_data = std::move(data);
+            call.viewport = {0,0,width,height,0,1};
+            call.program.vertex = rhi::VertexMode::Nv2a;
+            call.program.lighting = false;
+            call.program.tex_source[0] = rhi::TexSource::UV0;
+            call.program.tex_source[1] = rhi::TexSource::UV1;
+            call.program.tex_matrix[0] = call.program.tex_matrix[1] = false;
+            return true; // no input expansion, CPU program, workers or wait
+        }
+    }
+    call.vertex_data.reset();
 
     // The results go straight into the frame's arena (spec M3b §4.5 "Cost"): no per-draw buffer, no second copy.
     call.vertices = frame.allocate(size_t(count) * sizeof(ClipVertex));

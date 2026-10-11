@@ -4,8 +4,10 @@
 // rhi.h.
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace rhi {
+class VertexDrawData;
 
 // A texture's id. The recorder allocates ids; they are never reused and stay valid across frames. 0 = no texture.
 using TextureId = uint32_t;
@@ -93,7 +95,7 @@ struct VertexLayout {
 
 // The fixed program family (spec M3b §4.4). Its fields reach the GPU programs as integer uniforms
 // (libs/rhi/src/program_uniforms.h).
-enum class VertexMode : uint8_t { FixedFunction, PreTransformed };
+enum class VertexMode : uint8_t { FixedFunction, PreTransformed, Nv2a };
 enum class TexSource : uint8_t { UV0, UV1, CameraSpaceNormal };
 enum class StageOp : uint8_t { Disable, Modulate, SelectArg1, SelectArg2, BlendTextureAlpha };
 enum class StageArg : uint8_t { Texture, Current, Diffuse };
@@ -200,6 +202,10 @@ struct DrawCall {
     PixelUniforms pixel_uniforms{};
     ArenaRange vertices;          // the draw's vertices, already rebased so index 0 is the first byte
     ArenaRange indices;           // uint16 indices; size 0 = non-indexed
+    std::shared_ptr<const VertexDrawData> vertex_data; // Nv2a only; immutable, never a guest/caller pointer
+    // NV2A outputs use texels for linear render-target textures (M8-D3).
+    // Applied after shader execution, once; other draws keep unit scales.
+    float vertex_texture_scale[4][2] = {{1,1},{1,1},{1,1},{1,1}};
     Prim prim = Prim::TriangleList;
     uint32_t first = 0;           // first vertex (non-indexed) or first index (indexed)
     uint32_t count = 0;           // vertices or indices

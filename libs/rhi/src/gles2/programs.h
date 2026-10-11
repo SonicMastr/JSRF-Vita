@@ -5,19 +5,31 @@
 // starts. On the Vita, vitaGL compiles them through its GLSL-to-Cg translator and vitaShaRK (gles2/context_vita.cpp).
 #include <string>
 #include <vector>
+#include <array>
 
 #include "gles2/gl_api.h"
+#include "gles2/draw_uniforms.h"
+#include "gles2/combiner_source.h"
+#include "gles2/shader_plan.h"
 
 namespace rhi::gles2 {
 class GlContext;
 
 // Attribute locations: one per rhi::AttribSlot, location = the slot's value (draw_types.h), as in the HLSL program.
 constexpr gl::GLuint kAttributeCount = 8;
+// Two observed opening-route keys; allow four times that census without
+// unbounded USSE allocation. Saturation uses the interpreter (M16-D2).
+constexpr size_t kMaxCombinerVariants = 8;
+// Generated vertex/fragment pairs are retained until shutdown, including
+// failed admissions. A fixed bound prevents unbounded Vita USSE allocation.
+constexpr size_t kMaxVertexVariants = 32;
 
 // A linked fixed program and its uniform locations. A location is -1 when the program has no such uniform: the stage
 // program reads no combiner uniform. -1 is the only "none": vitaGL's locations are negated pointers (glGetUniformLocation
 // in libvitaGL.a's custom_shaders.o ends with `negs r0, r2`), so a location it finds may be any other negative number.
 struct FixedProgram {
+    // Render-thread-only shadow state; persists with this linked program, not the current GL binding.
+    mutable DrawUniformCache uniforms;
     gl::GLuint id = 0;
     // The vertex program's (shaders/fixed.vert.glsl).
     gl::GLint world_view_proj = -1, world_view = -1, tex_matrix[2] = {-1, -1};
@@ -33,6 +45,10 @@ struct FixedProgram {
     gl::GLint rgb_inputs = -1, alpha_inputs = -1, rgb_outputs = -1, alpha_outputs = -1;
     gl::GLint stage_c0 = -1, stage_c1 = -1, final_c0 = -1, final_c1 = -1, fog_color = -1, bump = -1;
     gl::GLint final_abcd = -1, final_efg = -1, combiner_settings = -1, combiner_extras = -1, texture_modes = -1;
+    bool specialized = false;
+    std::array<gl::GLint, 8> direct_c0{{-1,-1,-1,-1,-1,-1,-1,-1}};
+    std::array<gl::GLint, 8> direct_c1{{-1,-1,-1,-1,-1,-1,-1,-1}};
+    std::array<gl::GLint, 4> direct_bump{{-1,-1,-1,-1}};
 };
 
 // The two fixed programs: the fixed vertex program with shaders/stages.frag.glsl, or with shaders/combiners.frag.glsl.
@@ -55,6 +71,14 @@ struct PresentProgram {
     gl::GLint back_buffer = -1;   // the sampler
 };
 
+struct NativeVertexProgram {
+    FixedProgram pixel;
+    gl::GLint target = -1;
+    gl::GLint texture_scale[2] = {-1,-1};
+    gl::GLint relative_constants = -1;
+    std::vector<gl::GLint> constants;
+};
+
 class Programs {
 public:
     explicit Programs(const gl::Functions& gl, GlContext* context = nullptr) : gl_(gl), context_(context) {}
@@ -67,12 +91,22 @@ public:
     bool create(std::string& err);
     const FixedProgram& stages() const { return stages_; }
     const FixedProgram& combiners() const { return combiners_; }
+    // Renderer-owned, stable until destruction. Failed admissions are also
+    // bounded/remembered; fallback renders with current generic uniforms.
+    const FixedProgram& combiner(const DrawCall& draw, std::string& reason);
+    // nullptr supplies a remembered rejection reason; caller renders the
+    // same owned draw through the CPU fallback. Numeric constants are uniforms.
+    const NativeVertexProgram* vertex(const DrawCall& draw, std::string& reason);
+    // A pre-existing error, or an unexpected admission error, must still fail
+    // the frame. Handled allocation rejection alone allows generic fallback.
+    gl::GLenum admission_error() const { return admission_error_; }
     const PresentProgram& present() const { return present_; }
 
 private:
     gl::GLuint create_program(const char* name, std::vector<const char*> vertex_parts,
                               std::vector<const char*> fragment_parts, const char* const* attributes,
-                              gl::GLuint attribute_count, std::string& err);
+                              gl::GLuint attribute_count, std::string& err, bool strict_vertex = false);
+    gl::GLuint compile_plan(const ShaderPlan& plan, const char* name, std::string& err);
     bool link_fixed(const char* fragment_name, const char* fragment_source, ProgramKind kind, FixedProgram& out,
                     std::string& err);
 
@@ -81,6 +115,24 @@ private:
     FixedProgram stages_;
     FixedProgram combiners_;
     PresentProgram present_;
+    struct Variant {
+        CombinerKey key;
+        FixedProgram program;
+        std::string reason;
+    };
+    std::array<Variant, kMaxCombinerVariants> variants_;
+    size_t variant_count_ = 0;
+    struct VertexVariant {
+        std::string source;
+        VertexLayout layout;
+        bool combiners = false;
+        CombinerKey fragment_key;
+        NativeVertexProgram program;
+        std::string reason;
+    };
+    std::array<VertexVariant, kMaxVertexVariants> vertex_variants_;
+    size_t vertex_variant_count_ = 0;
+    gl::GLenum admission_error_ = 0;
 };
 
 }  // namespace rhi::gles2

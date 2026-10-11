@@ -626,6 +626,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     // The frame probe (spec M3b §4.7): the backend reports its lines through the host log, in order with the rest.
     rhi::GpuOptions gpu_options;
     gpu_options.probe_frames = o.probe_frames;
+    gpu_options.experimental_gpu_vertices = o.gpu_vertices;
     gpu_options.probe_dir = o.probe_dir;
     rt.frames().keep(o.probe_frames);   // a probed frame is never dropped, so it is the frame asked for (spec M5-D8)
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
@@ -637,6 +638,9 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     else
         backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
     if (!backend) return fail("rhi: " + err);
+    xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices());
+    if (o.gpu_vertices)
+        log::write(log::Level::Info,"NV2A GPU vertices: experimental driver/domain qualification run");
     log::write(log::Level::Info, null_renderer ? "rhi: null renderer (%s), no window"
                                  : gles2       ? "rhi: GLES2 device %s"
                                                : "rhi: SDL GPU device %s",

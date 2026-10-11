@@ -193,6 +193,11 @@ void scale_by_texture_matrix(int stage, float sx, float sy, rhi::DrawCall& call)
 // stages 2 and 3 pass their coordinates through untouched (spec M5-D5) and are warned about.
 void scale_target_coordinates(const RenderTargets::Entry& target, int stage, rhi::FrameList& f, rhi::DrawCall& call) {
     const float sx = 1.0f / float(target.width), sy = 1.0f / float(target.height);
+    if (call.program.vertex == rhi::VertexMode::Nv2a) {
+        call.vertex_texture_scale[stage][0] *= sx;
+        call.vertex_texture_scale[stage][1] *= sy;
+        return; // normalize owned shader outputs, never rewrite raw inputs
+    }
     if (call.program.vertex != rhi::VertexMode::PreTransformed) {
         if (stage <= 1) scale_by_texture_matrix(stage, sx, sy, call);
         else xkrnl::warn_once("draw_target", uint32_t(stage),

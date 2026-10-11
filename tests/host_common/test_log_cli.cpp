@@ -445,6 +445,23 @@ TEST_CASE("parse_cli reads --renderer: sdlgpu (the default), gles2 (spec M13 §3
     CHECK(err == "--renderer needs sdlgpu, gles2 or null");
 }
 
+TEST_CASE("parse_cli enables experimental GPU vertices only with a supported renderer") {
+    std::string err;
+    const auto parse = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (auto& arg : args) argv.push_back(arg.data());
+        return host::parse_cli(int(argv.size()),argv.data(),"C:/jsrf/bin",err);
+    };
+    auto options = parse({"jsrf","--xbe","d.xbe","--renderer","gles2"});
+    REQUIRE(bool(options)); CHECK_FALSE(options->gpu_vertices);
+    options = parse({"jsrf","--xbe","d.xbe","--gpu-vertices","--renderer","gles2"});
+    REQUIRE_MESSAGE(bool(options),err); CHECK(options->gpu_vertices);
+    CHECK_FALSE(parse({"jsrf","--xbe","d.xbe","--gpu-vertices"}));
+    CHECK(err == "--gpu-vertices currently requires --renderer gles2");
+    CHECK_FALSE(parse({"jsrf","--xbe","d.xbe","--renderer","null","--gpu-vertices"}));
+    CHECK(err == "--gpu-vertices currently requires --renderer gles2");
+}
+
 TEST_CASE("parse_cli reads --recompiled, which needs --deterministic (spec M13-D11)") {
     const std::filesystem::path exe = "C:/jsrf/bin";
     std::string err;

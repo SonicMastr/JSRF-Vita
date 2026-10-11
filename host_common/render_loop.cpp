@@ -17,6 +17,12 @@ void report_if_slow(const RenderLoopHooks& hooks, const char* step, uint64_t sta
 
 LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const RenderLoopHooks& hooks,
                            uint64_t deadline_ns) {
+    // Native process exit bypasses stack destruction in the caller. Report
+    // while the render-thread-owned backend and its logging sink still live.
+    struct FinalStatistics {
+        rhi::Backend& backend;
+        ~FinalStatistics() { backend.report_statistics(); }
+    } final_statistics{backend};
     LoopResult result;
     uint64_t last_frame_number = 0;   // of the last frame executed, for the slow-step lines
     for (;;) {

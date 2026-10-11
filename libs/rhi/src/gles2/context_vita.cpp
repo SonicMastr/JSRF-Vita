@@ -6,6 +6,7 @@
 #include <rhi/rhi.h>
 #include <xplat/profile.h>
 #include <climits>
+#include <cstdio>
 #include <utility>
 
 #include "gles2/gl_context.h"
@@ -34,7 +35,7 @@ constexpr int kHeight = 544;
 // vitaGL has no call that ends it (vitaGL.h): the display stays vitaGL's until the application exits.
 class VitaGlContext : public GlContext {
 public:
-    explicit VitaGlContext(ProgramCacheLog log) : log_(std::move(log)) {}
+    VitaGlContext(ProgramCacheLog log, bool defer) : log_(std::move(log)), defer_(defer) {}
     void* proc_address(const char* name) override { return vglGetProcAddress(name); }
     void swap() override {
         const xplat::ProfileScope profile("vitaGL swap and GPU waits");
@@ -57,6 +58,16 @@ public:
     void save_cached_program(uint32_t program, const std::string& identity) override {
         save_vita_program(program, identity, log_);
     }
+    bool defer_vertex_compilation() const override { return defer_; }
+    bool queue_shader_plan(const ShaderPlan& plan) override { return queue_vita_shader_plan(plan, log_); }
+    bool next_shader_plan(ShaderPlan& plan) override {
+        return defer_ && next_vita_shader_plan(plan, log_);
+    }
+    void shader_plan_result(bool success, const std::string& reason) override {
+        const std::string text = success ? "shader warmup: pair compiled and export attempted" :
+                                          "shader warmup: CPU fallback retained: " + reason;
+        if (log_) log_(text); else std::fprintf(stderr, "%s\n", text.c_str());
+    }
     void begin_shader_pair() override {
         // custom_shaders.c's postponed linker dereferences a null program
         // after compilation failure. Pair mode compiles vertex then fragment
@@ -64,9 +75,18 @@ public:
         // (M16 device profile note; vitaGL.h VGL_MODE_SHADER_PAIR).
         vglSetSemanticBindingMode(VGL_MODE_SHADER_PAIR);
     }
-    void end_shader_pair() override { vglSetSemanticBindingMode(VGL_MODE_POSTPONED); }
+    void shader_compiler_stage(bool vertex, bool strict_vertex) override {
+        vglSetupRuntimeShaderCompiler(kVitaShaderOptimization,
+            vertex && strict_vertex ? GL_FALSE : kVitaShaderFastMath,
+            kVitaShaderFastPrecision, kVitaShaderFastInt);
+    }
+    void end_shader_pair() override {
+        shader_compiler_stage(false, false);
+        vglSetSemanticBindingMode(VGL_MODE_POSTPONED);
+    }
 private:
     ProgramCacheLog log_;
+    bool defer_ = false;
 };
 
 }  // namespace
@@ -88,7 +108,7 @@ std::unique_ptr<GlContext> create_context(xplat_window*, const GpuOptions& optio
     // Disable the driver's additional display wait (Vita notes section 3.5);
     // GPU completion and display-queue synchronization still belong to vitaGL.
     vglWaitVblankStart(GL_FALSE);
-    return std::make_unique<VitaGlContext>(options.log);
+    return std::make_unique<VitaGlContext>(options.log, options.defer_vertex_compilation);
 }
 
 }  // namespace rhi::gles2

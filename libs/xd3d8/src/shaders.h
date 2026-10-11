@@ -8,10 +8,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include <memory>
 
 #include "declaration.h"
 #include "xd3d8/d3d_types.h"
 
+namespace rhi { class VertexProgramSnapshot; }
 namespace xd3d8::detail {
 
 // A vertex shader's record in the pool: what its handle points at (handle = the record's guest address | 1). Spec
@@ -43,6 +45,9 @@ struct VertexShaderState {
     // M16-D6: immutable full-microcode match at creation; nullptr retains the
     // reference-checked batch path. Kernels are compiled C++, never guest code.
     xshader::NativeVertexKernel native_kernel = nullptr;
+    // Immutable lowering owns a copy of the IR/declaration binding identity.
+    // Queued draws retain it after the guest deletes this shader handle.
+    std::shared_ptr<const rhi::VertexProgramSnapshot> gpu_program;
     // The declaration's stream-0 registers. inputs_ok = false: draws skip with "decl".
     ShaderInputs inputs;
     bool inputs_ok = false;

@@ -40,3 +40,4 @@ add_subdirectory(game)
 add_subdirectory(host_common)
 add_subdirectory(host_native)   # native_runtime; the Vita executable is the next M15 step
 add_subdirectory(apps/vita_smoke)
+add_subdirectory(apps/gxm_smoke)

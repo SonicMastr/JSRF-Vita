@@ -1,13 +1,28 @@
 # The render interface (umbrella spec §9.1; spec M3a §4.2, M3b §4.2): portable C++17 over xplat, with two GPU backends:
 # SDL GPU on Windows (src/sdlgpu/, Direct3D 12 with DXBC programs) and OpenGL ES 2.0 everywhere (src/gles2/; spec M13
 # §3, M15), on a desktop through SDL3 and on the PS Vita through vitaGL.
-add_library(rhi STATIC
+add_library(rhi_commands STATIC
   src/frame_list.cpp
+  src/texture_table.cpp
   src/validate.cpp
+  src/vertex_payload.cpp
+  src/native_vertices.cpp
+  src/draw_types.cpp)
+target_include_directories(rhi_commands PUBLIC include PRIVATE src)
+target_compile_features(rhi_commands PUBLIC cxx_std_17)
+target_link_libraries(rhi_commands PUBLIC xshader)
+
+# Native GXM shares the real frame/validation code without pulling vitaGL's
+# archive compatibility wrappers or runtime compiler into the geometry app.
+add_library(rhi_gxm STATIC src/gxm/stream_slots.cpp src/gxm/diagnostic_support.cpp src/gxm/blend_keys.cpp
+  src/gxm/texture_heap.cpp src/gxm/vertex_bank.cpp src/gxm/vertex_keys.cpp src/gxm/vertex_fallback.cpp)
+target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
+target_compile_features(rhi_gxm PUBLIC cxx_std_17)
+target_link_libraries(rhi_gxm PUBLIC rhi_commands)
+
+add_library(rhi STATIC
   src/frame_queue.cpp
   src/null_backend.cpp
-  src/draw_types.cpp
-  src/texture_table.cpp
   src/probe.cpp
   src/probe_report.cpp
   src/arena_runs.cpp
@@ -17,23 +32,66 @@ add_library(rhi STATIC
   src/gles2/gl_driver.cpp
   src/gles2/gl_formats.cpp
   src/gles2/program_inputs.cpp
+  src/gles2/draw_uniforms.cpp
   src/gles2/combiner_source.cpp
   src/gles2/programs.cpp
   src/gles2/program_cache.cpp
+  src/gles2/shader_plan.cpp
   src/gles2/texture_store.cpp
   src/gles2/gles2_backend.cpp)
 target_include_directories(rhi PUBLIC include PRIVATE src)
 target_compile_features(rhi PUBLIC cxx_std_17)
-target_link_libraries(rhi PUBLIC xplat)
+target_link_libraries(rhi PUBLIC xplat xshader rhi_commands rhi_gxm)
 target_link_libraries(rhi PRIVATE SDL3::SDL3-static)
+
+# Native GXM geometry bring-up is opt-in, using offline GXP binaries generated
+# by scripts/gxm_shaders.ps1. It is deliberately not a host renderer option.
+set(JSRF_GXM_SHADER_DIR "" CACHE PATH "Offline GXM diagnostic shaders, never committed")
+if(VITA AND JSRF_GXM_SHADER_DIR)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  set(gxm_generated_dir ${CMAKE_CURRENT_BINARY_DIR}/generated)
+  file(MAKE_DIRECTORY ${gxm_generated_dir})
+  add_custom_command(OUTPUT ${gxm_generated_dir}/gxm_diagnostic_shaders.h
+    COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxm/verify_shader_bank.py
+      "${JSRF_GXM_SHADER_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src/gxm/shaders
+    COMMAND ${CMAKE_COMMAND} "-DSHADER_DIR=${JSRF_GXM_SHADER_DIR}"
+      "-DOUT=${gxm_generated_dir}/gxm_diagnostic_shaders.h"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_gxp.cmake
+    DEPENDS ${JSRF_GXM_SHADER_DIR}/diagnostic.vert.gxp ${JSRF_GXM_SHADER_DIR}/diagnostic.frag.gxp
+      ${JSRF_GXM_SHADER_DIR}/present.vert.gxp ${JSRF_GXM_SHADER_DIR}/present.frag.gxp
+      ${JSRF_GXM_SHADER_DIR}/texture.vert.gxp ${JSRF_GXM_SHADER_DIR}/texture.frag.gxp
+      ${JSRF_GXM_SHADER_DIR}/texture_linear.frag.gxp
+      ${JSRF_GXM_SHADER_DIR}/identity.json
+      ${JSRF_GXM_SHADER_DIR}/diagnostic.vert.sdb ${JSRF_GXM_SHADER_DIR}/diagnostic.frag.sdb
+      ${JSRF_GXM_SHADER_DIR}/present.vert.sdb ${JSRF_GXM_SHADER_DIR}/present.frag.sdb
+      ${JSRF_GXM_SHADER_DIR}/texture.vert.sdb ${JSRF_GXM_SHADER_DIR}/texture.frag.sdb
+      ${JSRF_GXM_SHADER_DIR}/texture_linear.frag.sdb
+      src/gxm/shaders/diagnostic.vert.cg src/gxm/shaders/diagnostic.frag.cg
+      src/gxm/shaders/present.vert.cg src/gxm/shaders/present.frag.cg
+      src/gxm/shaders/texture.vert.cg src/gxm/shaders/texture.frag.cg
+      src/gxm/shaders/texture_linear.frag.cg
+      ${CMAKE_SOURCE_DIR}/tools/gxm/verify_shader_bank.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_gxp.cmake
+    VERBATIM)
+  target_sources(rhi_gxm PRIVATE src/gxm/memory_vita.cpp src/gxm/diagnostic_vita.cpp src/gxm/display_vita.cpp
+    src/gxm/fragment_programs_vita.cpp
+    src/gxm/vertex_programs_vita.cpp
+    src/gxm/texture_memory_vita.cpp
+    ${gxm_generated_dir}/gxm_diagnostic_shaders.h)
+  target_include_directories(rhi_gxm PRIVATE ${gxm_generated_dir})
+  target_link_libraries(rhi_gxm PRIVATE SceGxm_stub SceLibKernel_stub SceDisplay_stub)
+else()
+  target_sources(rhi_gxm PRIVATE src/gxm/diagnostic_stub.cpp)
+endif()
 
 # Where the GLES2 backend's context comes from (src/gles2/gl_context.h).
 if(VITA)
   if(JSRF_VITA_RAZOR)
-    target_sources(rhi PRIVATE src/gles2/razor_vita.cpp)
-    target_compile_definitions(rhi PRIVATE JSRF_RAZOR_GPU_FRAME=${JSRF_RAZOR_GPU_FRAME})
-    target_link_libraries(rhi PRIVATE SceRazorCapture_stub)
-    target_link_options(rhi INTERFACE
+    # Both native GXM and vitaGL use the same driver capture/heartbeat hooks.
+    target_sources(rhi_gxm PRIVATE src/gles2/razor_vita.cpp)
+    target_compile_definitions(rhi_gxm PRIVATE JSRF_RAZOR_GPU_FRAME=${JSRF_RAZOR_GPU_FRAME})
+    target_link_libraries(rhi_gxm PRIVATE xplat SceRazorCapture_stub SceSysmodule_stub SceGxm_stub)
+    target_link_options(rhi_gxm INTERFACE
       "-Wl,--wrap=sceGxmInitialize" "-Wl,--wrap=sceGxmVshInitialize" "-Wl,--wrap=sceGxmTerminate"
       "-Wl,--wrap=sceGxmBeginScene" "-Wl,--wrap=sceGxmDisplayQueueAddEntry"
       "-Wl,--undefined=__wrap_sceGxmInitialize")

@@ -67,6 +67,12 @@ public:
     bool execute(const FrameList& frame, std::string& err) override {
         err = validate(frame);
         if (!err.empty()) return false;
+        for (const auto& draw : frame.draws()) {
+            if (draw.program.vertex == VertexMode::Nv2a && !supports_nv2a_vertices()) {
+                err = "NV2A vertex lowering is unavailable on this backend";
+                return false;
+            }
+        }
         err = apply_texture_commands(frame, table_);
         if (!err.empty()) return false;
         for (const TextureCreate& create : frame.texture_creates()) {

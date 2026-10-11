@@ -30,6 +30,7 @@
 // build those fields, so it ORs all three every time. The game own writes to 0x0019DED8 only OR bits in, and the
 // readers are the (replaced) draw paths, so the surplus bits are harmless.
 #include "shaders.h"
+#include <rhi/vertex_payload.h>
 
 #include <xkrnl/functions.h>
 #include <xkrnl/host_table.h>
@@ -46,6 +47,7 @@
 #include "device.h"
 #include "guest_ptr.h"
 #include "shadows.h"
+#include "vertex_program.h"
 #include "xd3d8/xd3d8.h"
 
 namespace xd3d8 {
@@ -210,6 +212,21 @@ HRESULT XBOXAPI D3DDevice_CreateVertexShader(GuestPtr<const DWORD> declaration, 
         if (rec->decoded) {
             rec->prepared = xshader::prepare(rec->program);
             rec->native_kernel = xshader::find_native_vertex(rec->microcode.data(), rec->microcode.size());
+            if (detail::gpu_vertex_recording_enabled() && rec->inputs_ok && !rec->prepared.unsupported) {
+                xshader::VertexGlslLimits limits;
+                // Experimental GLES2 admission: compile the complete bounded
+                // relative array; a smaller driver budget rejects to CPU.
+                limits.constants = 192;
+                limits.relative_constants = true;
+                limits.declared_inputs = 0;
+                for (uint8_t i = 0; i < rec->inputs.count; ++i)
+                    limits.declared_inputs |= uint16_t(1u << rec->inputs.registers[i].reg);
+                std::string fallback;
+                rec->gpu_program = rhi::VertexProgramSnapshot::create_microcode(
+                    rec->microcode.data(),rec->microcode.size(),limits,fallback,rec->native_kernel);
+                // Renderer capability is published separately before guest
+                // execution; an unavailable lowering retains the CPU path.
+            }
         }
         if (!rec->decoded) {
             const std::string what = "vertex program not decoded (" + err + "); draws with this shader are skipped (vsh)";

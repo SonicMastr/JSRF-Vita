@@ -32,8 +32,12 @@ struct Services {
     // Called by Swap with the presented frame's number, on the game thread, after the frame is handed over and before
     // the vblank wait: the host's per-frame lockstep hash (spec M4b-D8). Null: nothing (normal runs, tests).
     void (*frame_presented)(uint64_t frame) = nullptr;
+    bool gpu_vertex_recording = false;
 };
 void set_services(const Services& services);
+// Publish the renderer's experimental owned-vertex capability before any
+// guest thread starts. Tests may change it only between synchronous draws.
+void set_gpu_vertex_recording(bool enabled);
 
 const std::vector<xkrnl::XdkReplacement>& replacements();
 

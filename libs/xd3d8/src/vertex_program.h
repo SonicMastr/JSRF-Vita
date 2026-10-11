@@ -11,6 +11,7 @@
 #include "vertex_path.h"
 
 namespace xd3d8::detail {
+bool gpu_vertex_recording_enabled();
 
 // c[-38] and c[-37], the NV2A viewport scale and offset registers (XFCTX_VPSCL 0x3A, XFCTX_VPOFF 0x3B; facts §2), into
 // d.state.vs_constants[58] and [59], as FUN_0018F3B0 computes them for a program from the viewport SetViewport stored:

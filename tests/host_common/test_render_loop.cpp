@@ -91,6 +91,36 @@ TEST_CASE("the render loop stops with the backend's error when a frame fails") {
     CHECK(r.error == "a frame must start with BeginFrame");
 }
 
+TEST_CASE("the render loop reports backend counters on every exit path") {
+    struct ReportingBackend : rhi::Backend {
+        int reports = 0;
+        bool fail = false;
+        bool execute(const rhi::FrameList&, std::string& error) override {
+            if (fail) error = "failed draw";
+            return !fail;
+        }
+        const char* name() const override { return "reporting"; }
+        void report_statistics() override { ++reports; }
+    };
+    for (const auto end : {host::LoopEnd::WindowClosed, host::LoopEnd::GuestStopped,
+                          host::LoopEnd::RunForElapsed, host::LoopEnd::BackendFailed}) {
+        CAPTURE(end);
+        ReportingBackend backend;
+        rhi::FrameQueue queue(2);
+        Fake fake;
+        uint64_t deadline = 0;
+        if (end == host::LoopEnd::WindowClosed) fake.pumps_until_close = 0;
+        if (end == host::LoopEnd::GuestStopped) fake.exit_after_frames_reason = xkrnl::ExitReason::Shutdown;
+        if (end == host::LoopEnd::RunForElapsed) deadline = 1;
+        if (end == host::LoopEnd::BackendFailed) {
+            backend.fail = true;
+            queue.push(frame(1));
+        }
+        CHECK(host::run_render_loop(backend, queue, fake.hooks(), deadline).end == end);
+        CHECK(backend.reports == 1);
+    }
+}
+
 namespace {
 
 // A backend whose execute() takes the time listed for each frame number on the test's clock.

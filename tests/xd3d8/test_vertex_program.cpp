@@ -4,8 +4,11 @@
 
 #include <cstring>
 #include <vector>
+#include <rhi/native_vertices.h>
+#include <rhi/vertex_payload.h>
 
 #include "../xshader/microcode_builder.h"
+#include "../xshader/native_fixtures.h"
 #include "d3d_fixture.h"
 #include "declaration.h"
 #include "frame_builder.h"
@@ -105,7 +108,11 @@ TEST_CASE("compiled vertex draws keep identical input expansion and clip convers
     shader->native_kernel = nullptr;
     REQUIRE(detail::record_program_vertices(detail::device(), *shader, bytes(vertices.data()), sizeof(Vertex),
         uint32_t(vertices.size()), reference, first, reason));
-    shader->native_kernel = xshader::native_fixture_kernel(16); // synthetic vs144-shaped program
+    // native_fixtures appends the vs144-shaped program after its opcode
+    // cases. Adding EXP/LOG/LIT moved it; never pin its old numeric index.
+    const auto fixtures = xshader_test::native_fixtures();
+    REQUIRE_FALSE(fixtures.empty());
+    shader->native_kernel = xshader::native_fixture_kernel(fixtures.size()-1);
     REQUIRE(shader->native_kernel != nullptr);
     REQUIRE(detail::record_program_vertices(detail::device(), *shader, bytes(vertices.data()), sizeof(Vertex),
         uint32_t(vertices.size()), native, second, reason));
@@ -113,6 +120,87 @@ TEST_CASE("compiled vertex draws keep identical input expansion and clip convers
     CHECK(std::memcmp(reference.arena().data() + first.vertices.offset,
                       native.arena().data() + second.vertices.offset, first.vertices.size) == 0);
     CHECK(second.program.vertex == rhi::VertexMode::PreTransformed);
+}
+
+TEST_CASE("GPU vertex recording keeps CPU output when a stride exceeds the RHI layout") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    set_gpu_vertex_recording(true);
+    const auto handle = create_vs144_like_shader();
+    auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr);
+    REQUIRE(bool(shader->gpu_program));
+    // The guest stream's stride is 32-bit; RHI's layout stride is 16-bit.
+    // Only one vertex is used, so this is valid source padding, not a range error.
+    std::vector<uint8_t> input(65536);
+    std::memcpy(input.data(),kVertices,sizeof(Vertex));
+    rhi::FrameList cpu, candidate;
+    rhi::DrawCall expected, actual;
+    detail::SkipReason reason = detail::SkipReason::State;
+    set_gpu_vertex_recording(false);
+    REQUIRE(detail::record_program_vertices(detail::device(),*shader,input.data(),65536,1,cpu,expected,reason));
+    set_gpu_vertex_recording(true);
+    REQUIRE(detail::record_program_vertices(detail::device(),*shader,input.data(),65536,1,candidate,actual,reason));
+    set_gpu_vertex_recording(false);
+    CHECK(actual.program.vertex == rhi::VertexMode::PreTransformed);
+    CHECK_FALSE(actual.vertex_data);
+    CHECK(actual.layout.stride == expected.layout.stride);
+    REQUIRE(actual.vertices.size == expected.vertices.size);
+    CHECK(std::memcmp(candidate.arena().data()+actual.vertices.offset,
+                      cpu.arena().data()+expected.vertices.offset,expected.vertices.size) == 0);
+}
+
+TEST_CASE("GPU vertex recording copies raw bytes and constants without running the CPU program") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    set_gpu_vertex_recording(true);
+    const auto handle = create_vs144_like_shader();
+    auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr);
+    const auto original_kernel = shader->native_kernel;
+    static bool ran_cpu_kernel = false;
+    ran_cpu_kernel = false;
+    shader->native_kernel = [](const float (&)[192][4],const xshader::VertexIn*,size_t,xshader::VertexOut*) {
+        ran_cpu_kernel = true;
+    };
+    std::vector<Vertex> input(65);
+    for (size_t i = 0; i < input.size(); ++i) input[i] = kVertices[i % 3];
+    rhi::FrameList raw, cpu;
+    rhi::DrawCall raw_draw, cpu_draw;
+    detail::SkipReason reason = detail::SkipReason::State;
+    REQUIRE(detail::record_program_vertices(detail::device(),*shader,bytes(input.data()),sizeof(Vertex),
+        uint32_t(input.size()),raw,raw_draw,reason));
+    CHECK_FALSE(ran_cpu_kernel);
+    REQUIRE(raw_draw.program.vertex == rhi::VertexMode::Nv2a);
+    REQUIRE(bool(raw_draw.vertex_data));
+    CHECK(raw_draw.vertices.size == sizeof(Vertex) * input.size());
+    CHECK(std::memcmp(raw.arena().data() + raw_draw.vertices.offset,input.data(),raw_draw.vertices.size) == 0);
+    CHECK(raw_draw.layout.count == raw_draw.vertex_data->shader().lowered().inputs.size());
+    CHECK(raw_draw.layout.stride == sizeof(Vertex));
+    CHECK(raw_draw.vertex_data->width() == 640);
+    CHECK(raw_draw.vertex_data->height() == 480);
+    set_gpu_vertex_recording(false);
+    shader->native_kernel = original_kernel;
+    REQUIRE(detail::record_program_vertices(detail::device(),*shader,bytes(input.data()),sizeof(Vertex),
+        uint32_t(input.size()),cpu,cpu_draw,reason));
+    std::memset(input.data(),0,input.size() * sizeof(Vertex));
+    std::memset(detail::device().state.vs_constants,0,sizeof detail::device().state.vs_constants);
+    D3DDevice_DeleteVertexShader(handle);
+    rhi::NativeVertexFallback fallback;
+    std::string why;
+    REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(raw,raw_draw,fallback,why),why);
+    // Compare meaningful fields, since the renderer fallback carries fog
+    // too and its stride is deliberately independent of ClipVertex.
+    for (size_t i = 0; i < 65; ++i) {
+        detail::ClipVertex expected;
+        xshader::VertexOut actual;
+        std::memcpy(&expected,cpu.arena().data()+cpu_draw.vertices.offset+i*sizeof expected,sizeof expected);
+        std::memcpy(&actual,fallback.storage.arena().data()+fallback.draw.vertices.offset+i*sizeof actual,sizeof actual);
+        CHECK(std::memcmp(expected.position,actual.pos,sizeof actual.pos) == 0);
+        CHECK(std::memcmp(expected.diffuse,actual.d0,sizeof actual.d0) == 0);
+        CHECK(std::memcmp(expected.specular,actual.d1,sizeof actual.d1) == 0);
+        CHECK(std::memcmp(expected.uv,actual.t,sizeof actual.t) == 0);
+    }
 }
 
 TEST_CASE("write_viewport_constants follows the viewport's position, size and depth range") {

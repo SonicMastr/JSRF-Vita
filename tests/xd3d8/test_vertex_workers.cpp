@@ -69,6 +69,28 @@ TEST_CASE("VertexWorkers runs parts on several threads at once") {
     CHECK(r.met.load() == 2);
 }
 
+TEST_CASE("VertexWorkers publishes plain results before returning across back-to-back jobs") {
+    struct Results {
+        uint32_t generation = 0;
+        uint32_t values[257]{};
+        std::atomic<bool> worker_used{false};
+    } results;
+    const auto write = [](void* context, uint32_t first, uint32_t count, size_t thread) {
+        auto& r = *static_cast<Results*>(context);
+        if (thread) r.worker_used.store(true, std::memory_order_relaxed);
+        else xplat_yield(); // Let workers claim parts; their ordinary stores are what this case checks.
+        for (uint32_t i = first; i < first + count; ++i) r.values[i] = r.generation ^ (i * 37);
+    };
+    VertexWorkers pool(2);
+    REQUIRE(pool.worker_count() == 2);
+    for (uint32_t generation = 1; generation <= 200; ++generation) {
+        results.generation = generation;
+        pool.run(write, &results, 257, 3);
+        for (uint32_t i = 0; i < 257; ++i) REQUIRE(results.values[i] == (generation ^ (i * 37)));
+    }
+    CHECK(results.worker_used.load(std::memory_order_relaxed));
+}
+
 TEST_CASE("VertexWorkers without workers runs every part on the calling thread") {
     VertexWorkers pool(0);
     Coverage c(100);

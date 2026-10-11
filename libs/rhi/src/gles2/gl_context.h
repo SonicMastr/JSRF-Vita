@@ -8,6 +8,7 @@
 #include <string>
 
 #include "gles2/gl_driver.h"
+#include "gles2/shader_plan.h"
 
 struct xplat_window;
 namespace rhi { struct GpuOptions; }
@@ -32,9 +33,18 @@ public:
     // Optional platform cache. A miss returns zero and Programs compiles from its source; desktops default to misses.
     virtual uint32_t load_cached_program(const std::string&) { return 0; }
     virtual void save_cached_program(uint32_t, const std::string&) {}
+    // Vita gameplay only imports strict NV2A pairs. A miss is recorded for
+    // the next startup; CPU fallback owns the current draw (M16-D3).
+    virtual bool defer_vertex_compilation() const { return false; }
+    virtual bool queue_shader_plan(const ShaderPlan&) { return false; }
+    virtual bool next_shader_plan(ShaderPlan&) { return false; }
+    virtual void shader_plan_result(bool, const std::string&) {}
     // Platforms with postponed compilation must expose real compile failure
     // before linking a generated pair (M16 device profile note).
     virtual void begin_shader_pair() {}
+    // Compiler options are stage-specific: NV2A vertex arithmetic must not
+    // inherit the generic fragment program's fast-math profile (M16-D3).
+    virtual void shader_compiler_stage(bool /*vertex*/, bool /*strict_vertex*/) {}
     virtual void end_shader_pair() {}
 };
 

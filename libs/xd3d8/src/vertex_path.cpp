@@ -3,6 +3,7 @@
 
 #include <xkrnl/log.h>
 #include <xshader/xshader.h>
+#include <xshader/vertex_output.h>
 
 #include <cmath>
 #include <cstddef>
@@ -156,16 +157,10 @@ void hw_to_clip(const float hw[4], float width, float height, float zscale, floa
     // w away from 0 and infinity by its sign, -0 to -2^-64 (xemu clampAwayZeroInf; facts §2, §4): the interpreter's
     // own rule, so rcc and oPos.w can never disagree. NaN stays NaN: garbage vertices (survey §7) may draw garbage,
     // never crash.
-    const float w = xshader::clamp_away_zero_inf(hw[3]);
     // The NV2A's subpixel grid: window x and y are truncated to 1/16 pixel (xemu roundScreenCoords,
     // trunc(pos * 16) / 16; facts §2). With the 0.53125 bias, an integer D3D x lands exactly on x + 0.5, the pixel
     // centre on D3D12 as on the NV2A.
-    const float x_hw = std::trunc(hw[0] * 16.0f) / 16.0f;
-    const float y_hw = std::trunc(hw[1] * 16.0f) / 16.0f;
-    const float ndc_x = 2.0f * x_hw / width - 1.0f;
-    const float ndc_y = 1.0f - 2.0f * y_hw / height;
-    const float depth = hw[2] / zscale;
-    set4(clip, ndc_x * w, ndc_y * w, depth * w, w);
+    xshader::window_to_clip(hw, width, height, zscale, clip);
 }
 
 void xyzrhw_to_clip(const float xyzrhw[4], float width, float height, float zscale, float clip[4]) {

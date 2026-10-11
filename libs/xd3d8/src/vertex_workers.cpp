@@ -48,7 +48,7 @@ VertexWorkers::VertexWorkers(size_t worker_count) {
 VertexWorkers::~VertexWorkers() {
     xplat_mutex_lock(mutex_);
     stopping_ = true;
-    ++job_serial_;   // wakes pollers as well as sleepers
+    job_serial_.store(job_serial_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     xplat_cond_broadcast(work_ready_);
     xplat_mutex_unlock(mutex_);
     for (xplat_thread* t : threads_) xplat_thread_join(t);
@@ -64,22 +64,24 @@ int VertexWorkers::worker_main(void* start) {
 }
 
 void VertexWorkers::work(size_t thread) {
-    uint64_t seen = 0;
+    uint32_t seen = 0;
     for (;;) {
         wait_for_job(seen);
         if (stopping_) break;
-        seen = job_serial_.load();
+        seen = job_serial_.load(std::memory_order_relaxed);
         run_parts(thread);
         xplat_mutex_unlock(mutex_);
     }
     xplat_mutex_unlock(mutex_);
 }
 
-void VertexWorkers::wait_for_job(uint64_t seen) {
-    poll_briefly([&] { return job_serial_.load() != seen; });
+void VertexWorkers::wait_for_job(uint32_t seen) {
+    // Polling never consumes job data. The lock below acquires its publication
+    // (M3b worker contract); seq_cst barriers in every Cortex-A9 poll add no ordering.
+    poll_briefly([&] { return job_serial_.load(std::memory_order_relaxed) != seen; });
     xplat_mutex_lock(mutex_);
     // Publishing happens under mutex_, so checking here cannot miss a broadcast.
-    while (job_serial_.load() == seen && !stopping_) xplat_cond_wait(work_ready_, mutex_);
+    while (job_serial_.load(std::memory_order_relaxed) == seen && !stopping_) xplat_cond_wait(work_ready_, mutex_);
 }
 
 void VertexWorkers::run_parts(size_t thread) {
@@ -93,16 +95,20 @@ void VertexWorkers::run_parts(size_t thread) {
         job(context, first, count, thread);
         xplat_mutex_lock(mutex_);
         // The mutex also publishes this part's results to run()'s caller, which takes it before returning.
-        if (++parts_done_ == part_count_) xplat_cond_signal(work_done_);
+        // Writers are serialized by mutex_; no exclusive RMW is needed.
+        const auto done = parts_done_.load(std::memory_order_relaxed) + 1;
+        parts_done_.store(done, std::memory_order_relaxed);
+        if (done == part_count_) xplat_cond_signal(work_done_);
     }
 }
 
 void VertexWorkers::wait_for_parts() {
-    if (parts_done_.load() == part_count_) return;
+    if (parts_done_.load(std::memory_order_relaxed) == part_count_) return;
     xplat_mutex_unlock(mutex_);
-    poll_briefly([&] { return parts_done_.load() == part_count_; });   // part_count_ is fixed until run() returns
+    // The count is a hint; reacquiring mutex_ publishes every part's ordinary stores.
+    poll_briefly([&] { return parts_done_.load(std::memory_order_relaxed) == part_count_; });
     xplat_mutex_lock(mutex_);
-    while (parts_done_.load() != part_count_) xplat_cond_wait(work_done_, mutex_);
+    while (parts_done_.load(std::memory_order_relaxed) != part_count_) xplat_cond_wait(work_done_, mutex_);
 }
 
 void VertexWorkers::run(Job job, void* context, uint32_t total, uint32_t part_size) {
@@ -121,8 +127,8 @@ void VertexWorkers::run(Job job, void* context, uint32_t total, uint32_t part_si
     part_size_ = part_size;
     part_count_ = parts;
     next_part_ = 0;
-    parts_done_ = 0;
-    ++job_serial_;
+    parts_done_.store(0, std::memory_order_relaxed);
+    job_serial_.store(job_serial_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     xplat_cond_broadcast(work_ready_);
     run_parts(0);   // the caller takes parts too
     wait_for_parts();

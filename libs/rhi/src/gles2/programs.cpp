@@ -2,6 +2,7 @@
 #include "gles2/gl_context.h"
 
 #include <vector>
+#include <rhi/vertex_payload.h>
 
 #include "gles2_shaders.h"   // generated in the build tree by libs/rhi/cmake/embed_glsl.cmake
 
@@ -37,6 +38,7 @@ std::string info_log(const gl::Functions& gl, gl::GLuint object, bool is_program
 gl::GLuint compile(const gl::Functions& gl, gl::GLenum type, const char* name, std::vector<const char*> parts,
                    std::string& err) {
     const gl::GLuint shader = gl.CreateShader(type);
+    if (!shader) { err = std::string("cannot allocate ") + name; return 0; }
     gl.ShaderSource(shader, gl::GLsizei(parts.size()), parts.data(), nullptr);
     gl.CompileShader(shader);
     gl::GLint compiled = 0;
@@ -54,6 +56,12 @@ gl::GLuint compile(const gl::Functions& gl, gl::GLenum type, const char* name, s
 gl::GLuint link(const gl::Functions& gl, const char* name, gl::GLuint vertex, gl::GLuint fragment,
                 const char* const* attributes, gl::GLuint attribute_count, std::string& err) {
     const gl::GLuint program = gl.CreateProgram();
+    if (!program) {
+        err = std::string("cannot allocate ") + name;
+        gl.DeleteShader(vertex);
+        gl.DeleteShader(fragment);
+        return 0;
+    }
     gl.AttachShader(program, vertex);
     gl.AttachShader(program, fragment);
     for (gl::GLuint location = 0; location < attribute_count; ++location)
@@ -73,6 +81,14 @@ gl::GLuint link(const gl::Functions& gl, const char* name, gl::GLuint vertex, gl
 
 void find_uniforms(const gl::Functions& gl, FixedProgram& p, ProgramKind kind) {
     for (const UniformSlot& slot : uniform_slots(p, kind)) *slot.location = gl.GetUniformLocation(p.id, slot.name);
+}
+bool same_layout(const VertexLayout& left, const VertexLayout& right) {
+    if (left.stride != right.stride || left.count != right.count) return false;
+    for (size_t i = 0; i < left.count; ++i) {
+        const auto& a = left.attributes[i]; const auto& b = right.attributes[i];
+        if (a.slot != b.slot || a.type != b.type || a.offset != b.offset) return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -125,13 +141,107 @@ std::string missing_uniform(FixedProgram& program, ProgramKind kind) {
 }
 
 Programs::~Programs() {
+    // No variant is evicted during rendering. Complete submitted references
+    // before the final release (Vita glFinish, driver notes section 2).
+    if ((variant_count_ || vertex_variant_count_) && gl_.Finish) gl_.Finish();
+    for (size_t i = 0; i < vertex_variant_count_; ++i)
+        if (vertex_variants_[i].program.pixel.id) gl_.DeleteProgram(vertex_variants_[i].program.pixel.id);
+    for (size_t i = 0; i < variant_count_; ++i)
+        if (variants_[i].program.id) gl_.DeleteProgram(variants_[i].program.id);
     if (stages_.id) gl_.DeleteProgram(stages_.id);
     if (combiners_.id) gl_.DeleteProgram(combiners_.id);
     if (present_.id) gl_.DeleteProgram(present_.id);
 }
 
+const FixedProgram& Programs::combiner(const DrawCall& draw, std::string& reason) {
+    const CombinerKey key = make_combiner_key(draw);
+    reason.clear();
+    // Eight keys make a plain full comparison cheaper and easier to audit
+    // than hash buckets; there is no collision aliasing (M16-D2).
+    for (size_t i = 0; i < variant_count_; ++i) {
+        if (variants_[i].key == key) {
+            reason = variants_[i].reason;
+            return variants_[i].program.id ? variants_[i].program : combiners_;
+        }
+    }
+    if (variant_count_ == variants_.size()) {
+        reason = "combiner variant budget reached";
+        return combiners_;
+    }
+    auto& variant = variants_[variant_count_++];
+    variant.key = key;
+    std::string fragment;
+    if (build_combiner_source(key, fragment, variant.reason)) {
+        using namespace generated;
+        auto& program = variant.program;
+        if (gl_.GetError) {
+            const auto prior = gl_.GetError();
+            if (prior) {
+                admission_error_ = prior;
+                variant.reason = "GL error before combiner admission";
+                reason = variant.reason;
+                return combiners_;
+            }
+        }
+        program.id = create_program("the direct combiner program", {kVersion, kCommon, kFixedVert},
+                                    {fragment.c_str()}, kAttributeNames, kAttributeCount, variant.reason);
+        // GL_OUT_OF_MEMORY from a rejected allocation belongs to this
+        // admission and permits fallback. Preserve every other error, and
+        // every error on apparent success, for the frame's failure report.
+        if (gl_.GetError) {
+            for (int i = 0; i < 16; ++i) {
+                const auto error = gl_.GetError();
+                if (!error) break;
+                if ((program.id || error != gl::OUT_OF_MEMORY) && !admission_error_) admission_error_ = error;
+            }
+        }
+        if (program.id) {
+            program.specialized = true;
+            // Optimized-away uniforms are expected. -1 alone means absent,
+            // including on Vita, whose present locations can be negative.
+            find_uniforms(gl_, program, ProgramKind::Combiners);
+            for (size_t i = 0; i < 8; ++i) {
+                program.direct_c0[i] = gl_.GetUniformLocation(program.id, ("stage_c0_" + std::to_string(i)).c_str());
+                program.direct_c1[i] = gl_.GetUniformLocation(program.id, ("stage_c1_" + std::to_string(i)).c_str());
+            }
+            for (size_t i = 0; i < 4; ++i)
+                program.direct_bump[i] = gl_.GetUniformLocation(program.id, ("bump_" + std::to_string(i)).c_str());
+            gl_.UseProgram(program.id);
+            for (int i = 0; i < 4; ++i)
+                if (program.stage_texture[i] != -1) gl_.Uniform1i(program.stage_texture[i], i);
+        }
+    }
+    reason = variant.reason;
+    return variant.program.id ? variant.program : combiners_;
+}
+
 bool Programs::create(std::string& err) {
     using namespace generated;
+    if (context_) {
+        // The native host creates the renderer before guest threads/watchdog.
+        // Never compile these pairs while the game holds its scheduling token.
+        for (size_t attempt = 0; attempt < kMaxDeferredShaderPlans; ++attempt) {
+            ShaderPlan plan;
+            // Claim one at a time: a crash must not consume unattempted pairs.
+            if (!context_->next_shader_plan(plan)) break;
+            std::string failure;
+            const auto program = plan.strict_vertex ? compile_plan(plan, "the startup NV2A pair", failure) : 0;
+            if (!plan.strict_vertex) failure = "startup plan requires strict NV2A profile";
+            if (program) gl_.DeleteProgram(program);
+            if (gl_.GetError) {
+                for (int i = 0; i < 16; ++i) {
+                    const auto error = gl_.GetError();
+                    if (!error) break;
+                    if (error != gl::OUT_OF_MEMORY) {
+                        err = "GL error during shader warmup: " + std::to_string(error);
+                        return false;
+                    }
+                    failure = "shader warmup allocation rejected";
+                }
+            }
+            context_->shader_plan_result(program != 0 && failure.empty(), failure);
+        }
+    }
     if (!link_fixed("the stage pixel program (stages.frag.glsl)", kStagesFrag, ProgramKind::Stages, stages_, err))
         return false;
     if (!link_fixed("the combiner pixel program (combiners.frag.glsl)", kCombinersFrag, ProgramKind::Combiners,
@@ -149,29 +259,170 @@ bool Programs::create(std::string& err) {
     return true;
 }
 
+const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& reason) {
+    reason.clear();
+    if (draw.program.vertex != VertexMode::Nv2a || !draw.vertex_data || draw.layout.count > 8) {
+        reason = "GPU vertex pair requires an owned NV2A draw"; return nullptr;
+    }
+    const auto& lowered = draw.vertex_data->shader().lowered();
+    const CombinerKey fragment_key = draw.program.combiners ? make_combiner_key(draw) : CombinerKey{};
+    for (size_t i = 0; i < vertex_variant_count_; ++i) {
+        const auto& variant = vertex_variants_[i];
+        if (variant.source == lowered.source && same_layout(variant.layout,draw.layout) &&
+            variant.combiners == draw.program.combiners &&
+            variant.fragment_key == fragment_key) {
+            reason = variant.reason;
+            return variant.program.pixel.id ? &variant.program : nullptr;
+        }
+    }
+    if (vertex_variant_count_ == vertex_variants_.size()) {
+        reason = "vertex pair budget reached"; return nullptr;
+    }
+    auto& variant = vertex_variants_[vertex_variant_count_++];
+    variant.source = lowered.source; variant.combiners = draw.program.combiners;
+    variant.layout = draw.layout;
+    variant.fragment_key = fragment_key;
+    // The NV2A tail produces window coordinates. Convert them once to the
+    // bound target's D3D clip space, then to GL's top-row-first convention
+    // (M3b facts sections 2/4; fixed.vert.glsl).
+    const char* tail = R"(
+uniform vec4 nv_target;
+uniform vec4 nv_texture_scale01;
+uniform vec4 nv_texture_scale23;
+float nv_window_w(float value) {
+    if (value != value) return value;
+    bool positive = value > 0.0 || (value == 0.0 && 1.0 / value > 0.0);
+    return positive ? min(max(value, 5.42101086242752217e-20), 18446744073709551616.0)
+                    : min(max(value, -18446744073709551616.0), -5.42101086242752217e-20);
+}
+void main() {
+    vec4 result_pos, result_d0, result_d1, result_uv0, result_uv1, result_uv2, result_uv3;
+    float result_fog;
+    nv2a_vertex(result_pos, result_d0, result_d1, result_uv0, result_uv1, result_uv2, result_uv3, result_fog);
+    float window_w = nv_window_w(result_pos.w);
+    vec2 snapped = sign(result_pos.xy) * floor(abs(result_pos.xy * 16.0)) / 16.0;
+    float clip_x = (2.0 * snapped.x / nv_target.x - 1.0) * window_w;
+    float clip_y = (1.0 - 2.0 * snapped.y / nv_target.y) * window_w;
+    float clip_z = (result_pos.z / nv_target.z) * window_w;
+    gl_Position = vec4(clip_x, -clip_y, 2.0 * clip_z - window_w, window_w);
+    gl_PointSize = 1.0;
+    frag_diffuse = result_d0; frag_specular = result_d1;
+    frag_uv0 = result_uv0; frag_uv1 = result_uv1; frag_uv2 = result_uv2; frag_uv3 = result_uv3;
+    frag_uv0.xy *= nv_texture_scale01.xy; frag_uv1.xy *= nv_texture_scale01.zw;
+    frag_uv2.xy *= nv_texture_scale23.xy; frag_uv3.xy *= nv_texture_scale23.zw;
+}
+)";
+    std::vector<std::string> names;
+    for (const auto input : lowered.inputs) names.push_back("nv_input_" + std::to_string(input));
+    std::vector<const char*> attributes;
+    for (const auto& name : names) attributes.push_back(name.c_str());
+    // vitaGL retains patched programs for each physical layout. Keep a
+    // single immutable layout per pair so the 32-pair bound also limits
+    // these patches (M15 driver notes, custom_shaders.o). This source comment
+    // includes the layout in persistent binary identity without a uniform.
+    std::string layout_identity = "// NV2A layout stride " + std::to_string(draw.layout.stride) + "\n";
+    for (size_t i = 0; i < draw.layout.count; ++i) {
+        const auto& attribute = draw.layout.attributes[i];
+        layout_identity += "// attribute " + std::to_string(unsigned(attribute.slot)) + " type " +
+            std::to_string(unsigned(attribute.type)) + " offset " + std::to_string(attribute.offset) + "\n";
+    }
+    using namespace generated;
+    std::string direct_fragment;
+    std::string direct_reason;
+    const bool direct = draw.program.combiners &&
+        build_combiner_source(fragment_key, direct_fragment, direct_reason);
+    const std::vector<const char*> fragment_parts = direct ? std::vector<const char*>{direct_fragment.c_str()} :
+        std::vector<const char*>{kVersion, kCommon, kAlphaTest, draw.program.combiners ? kCombinersFrag : kStagesFrag};
+    if (gl_.GetError) {
+        const auto prior = gl_.GetError();
+        if (prior) { admission_error_ = prior; variant.reason = "GL error before vertex admission"; }
+    }
+    auto& program = variant.program;
+    auto& pixel = program.pixel;
+    if (variant.reason.empty())
+        pixel.id = create_program("the NV2A vertex pair", {kVersion, kCommon, lowered.source.c_str(),layout_identity.c_str(), tail},
+            fragment_parts, attributes.data(), gl::GLuint(attributes.size()), variant.reason, true);
+    if (gl_.GetError) {
+        for (int i = 0; i < 16; ++i) {
+            const auto error = gl_.GetError();
+            if (!error) break;
+            if ((pixel.id || error != gl::OUT_OF_MEMORY) && !admission_error_) admission_error_ = error;
+        }
+    }
+    if (!pixel.id) { reason = variant.reason; return nullptr; }
+    const auto kind = draw.program.combiners ? ProgramKind::Combiners : ProgramKind::Stages;
+    find_uniforms(gl_, pixel, kind);
+    pixel.specialized = direct;
+    if (direct) {
+        for (size_t i = 0; i < 8; ++i) {
+            pixel.direct_c0[i] = gl_.GetUniformLocation(pixel.id, ("stage_c0_" + std::to_string(i)).c_str());
+            pixel.direct_c1[i] = gl_.GetUniformLocation(pixel.id, ("stage_c1_" + std::to_string(i)).c_str());
+        }
+        for (size_t i = 0; i < 4; ++i)
+            pixel.direct_bump[i] = gl_.GetUniformLocation(pixel.id, ("bump_" + std::to_string(i)).c_str());
+    }
+    program.target = gl_.GetUniformLocation(pixel.id, "nv_target");
+    program.texture_scale[0] = gl_.GetUniformLocation(pixel.id,"nv_texture_scale01");
+    program.texture_scale[1] = gl_.GetUniformLocation(pixel.id,"nv_texture_scale23");
+    if (lowered.relative_constants)
+        program.relative_constants = gl_.GetUniformLocation(pixel.id,"nv_constants"); // Vita requires the bare array name
+    else for (const auto constant : lowered.constants)
+        program.constants.push_back(gl_.GetUniformLocation(pixel.id, ("nv_constant_" + std::to_string(constant)).c_str()));
+    if (program.target == -1) {
+        // This tail always uses target dimensions. Missing constants may
+        // legitimately be optimized away; the target may not.
+        gl_.DeleteProgram(pixel.id); pixel.id = 0;
+        reason = variant.reason = "NV2A target uniform is missing"; return nullptr;
+    }
+    gl_.UseProgram(pixel.id);
+    for (int i = 0; i < 4; ++i)
+        if (pixel.stage_texture[i] != -1) gl_.Uniform1i(pixel.stage_texture[i], i);
+    return &program;
+}
+
 gl::GLuint Programs::create_program(const char* name, std::vector<const char*> vertex_parts,
                                     std::vector<const char*> fragment_parts, const char* const* attributes,
-                                    gl::GLuint attribute_count, std::string& err) {
+                                    gl::GLuint attribute_count, std::string& err, bool strict_vertex) {
     // Source identity includes the exact concatenated text and attribute bindings, separated by explicit lengths.
     // The device cache additionally keys its verified driver build (M15-D6).
-    std::string identity = "JSRF GLES2 program v1\nbindings\n";
+    ShaderPlan plan;
+    plan.strict_vertex = strict_vertex;
     for (gl::GLuint i = 0; i < attribute_count; ++i)
-        identity += std::to_string(i) + " " + attributes[i] + "\n";
-    std::string vertex_source, fragment_source;
-    for (const char* part : vertex_parts) vertex_source += part;
-    for (const char* part : fragment_parts) fragment_source += part;
-    identity += "vertex " + std::to_string(vertex_source.size()) + "\n" + vertex_source;
-    identity += "fragment " + std::to_string(fragment_source.size()) + "\n" + fragment_source;
+        plan.attributes.emplace_back(attributes[i]);
+    for (const char* part : vertex_parts) plan.vertex += part;
+    for (const char* part : fragment_parts) plan.fragment += part;
+    const auto identity = shader_plan_identity(plan);
+    if (identity.empty()) { err = "shader pair exceeds source/binding limits"; return 0; }
     if (context_) {
         if (const gl::GLuint cached = context_->load_cached_program(identity)) return cached;
+        if (strict_vertex && context_->defer_vertex_compilation()) {
+            err = context_->queue_shader_plan(plan) ? "NV2A pair queued for next startup" :
+                                                    "NV2A startup plan unavailable or previously attempted";
+            return 0;
+        }
     }
+    return compile_plan(plan, name, err);
+}
+
+gl::GLuint Programs::compile_plan(const ShaderPlan& plan, const char* name, std::string& err) {
+    const auto identity = shader_plan_identity(plan);
+    if (identity.empty()) { err = "shader warmup plan exceeds source/binding limits"; return 0; }
+    struct ShaderPairScope {
+        GlContext* context;
+        explicit ShaderPairScope(GlContext* value) : context(value) { if (context) context->begin_shader_pair(); }
+        ~ShaderPairScope() { if (context) context->end_shader_pair(); }
+    } shader_pair(context_);
     const std::string vertex_name = std::string(name) + " vertex shader";
     const std::string fragment_name = std::string(name) + " fragment shader";
-    const gl::GLuint vertex = compile(gl_, gl::VERTEX_SHADER, vertex_name.c_str(), vertex_parts, err);
+    if (context_) context_->shader_compiler_stage(true, plan.strict_vertex);
+    const gl::GLuint vertex = compile(gl_, gl::VERTEX_SHADER, vertex_name.c_str(), {plan.vertex.c_str()}, err);
     if (!vertex) return 0;
-    const gl::GLuint fragment = compile(gl_, gl::FRAGMENT_SHADER, fragment_name.c_str(), fragment_parts, err);
+    if (context_) context_->shader_compiler_stage(false, plan.strict_vertex);
+    const gl::GLuint fragment = compile(gl_, gl::FRAGMENT_SHADER, fragment_name.c_str(), {plan.fragment.c_str()}, err);
     if (!fragment) { gl_.DeleteShader(vertex); return 0; }
-    const gl::GLuint program = link(gl_, name, vertex, fragment, attributes, attribute_count, err);
+    std::vector<const char*> attributes;
+    for (const auto& attribute : plan.attributes) attributes.push_back(attribute.c_str());
+    const gl::GLuint program = link(gl_, name, vertex, fragment, attributes.data(), gl::GLuint(attributes.size()), err);
     if (program && context_) context_->save_cached_program(program, identity);
     return program;
 }

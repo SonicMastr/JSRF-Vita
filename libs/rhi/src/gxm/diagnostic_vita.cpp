@@ -1,0 +1,511 @@
+#include <rhi/gxm_diagnostic.h>
+#include "diagnostic_support.h"
+#include "memory_vita.h"
+#include "display_vita.h"
+#include "stream_slots.h"
+#include "fragment_programs_vita.h"
+#include "vertex_programs_vita.h"
+#include "vertex_fallback.h"
+#include "texture_memory_vita.h"
+#include "gxm_diagnostic_shaders.h"
+
+#include <array>
+#include <cstdlib>
+#include <cstring>
+#include <cstdio>
+#if defined(JSRF_ENABLE_RAZOR)
+#include <xplat/profile.h>
+#endif
+
+namespace rhi {
+namespace {
+constexpr uint32_t kSlotCount = gxm::kDiagnosticSlotCount, kSlotBytes = gxm::kDiagnosticSlotBytes;
+void* host_allocate(void*, SceSize bytes) { return std::malloc(bytes); }
+void host_free(void*, void* memory) { std::free(memory); }
+struct FallbackDraw {
+    FrameList storage;
+    DrawCall draw;
+};
+
+class Diagnostic final : public GxmDiagnosticBackend {
+public:
+    Diagnostic(const GpuOptions& options, GxmVertexBank bank) : options_(options), vertex_bank_(bank) {}
+    ~Diagnostic() override;
+    bool initialize(GxmStreamPool pool, std::string& err);
+    bool execute(const FrameList& frame, std::string& err) override;
+    const char* name() const override { return "gxm-diagnostic"; }
+    bool read_pixel(uint32_t x, uint32_t y, uint8_t (&rgba)[4], std::string& err) override;
+    bool read_display_pixel(uint32_t x, uint32_t y, uint8_t (&rgba)[4], std::string& err) override;
+    bool poison_completed_geometry(std::string& err) override;
+    void report_statistics() override;
+    GxmTextureStatistics texture_statistics() const override;
+    GxmVertexStatistics vertex_statistics() const override;
+private:
+    bool acquire(gxm::StreamLease& lease, std::string& err);
+    bool end_scene(const gxm::StreamLease& lease, std::string& err);
+    bool flush_geometry(gxm::StreamLease& lease, std::string& err);
+    void poll();
+    GpuOptions options_;
+    GxmVertexBank vertex_bank_;
+    gxm::VertexPrograms native_programs_;
+    NativeVertexFallback native_fallback_;
+    gxm::StreamSlots slots_{kSlotCount, kSlotBytes, gxm::CompletionStage::Vertex};
+    std::array<gxm::MappedMemory, 4> rings_;
+    std::array<gxm::MappedMemory, 3> patch_memory_;
+    gxm::MappedMemory geometry_, color_;
+    gxm::Display display_;
+    void* host_memory_ = nullptr;
+    SceGxmContext* context_ = nullptr;
+    SceGxmShaderPatcher* patcher_ = nullptr;
+    SceGxmShaderPatcherId vertex_id_ = nullptr, fragment_id_ = nullptr;
+    SceGxmVertexProgram* vertex_ = nullptr;
+    SceGxmVertexProgram* wide_vertex_ = nullptr, *texture_vertex_ = nullptr;
+    SceGxmShaderPatcherId texture_vertex_id_ = nullptr, texture_fragment_id_ = nullptr;
+    SceGxmShaderPatcherId linear_fragment_id_ = nullptr;
+    std::array<const SceGxmProgramParameter*, 2> texture_uniforms_{};
+    std::array<const SceGxmProgramParameter*, 3> linear_uniforms_{};
+    gxm::FragmentPrograms fragments_;
+    gxm::FragmentPrograms texture_fragments_;
+    gxm::FragmentPrograms linear_fragments_;
+    gxm::TextureHeap textures_;
+    gxm::TextureMemory texture_memory_;
+    uint64_t completed_textures_ = 0, texture_waits_ = 0;
+    SceGxmRenderTarget* target_ = nullptr;
+    SceGxmColorSurface surface_{};
+    SceGxmDepthStencilSurface depth_{};
+    volatile unsigned* notifications_ = nullptr;
+    uint32_t fragment_serial_ = 0;
+    uint64_t frames_ = 0, bytes_ = 0, waits_ = 0, flushes_ = 0;
+    bool initialized_ = false, scene_open_ = false, failed_ = false, reported_ = false;
+};
+
+bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
+    using namespace gxm;
+    SceGxmInitializeParams init{};
+    init.parameterBufferSize = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE;
+    display_.configure(init);
+    if (!check(sceGxmInitialize(&init), "initialize", err)) return false;
+    initialized_ = true;
+    notifications_ = sceGxmGetNotificationRegion();
+    for (unsigned i = 0; i <= kSlotCount; ++i) notifications_[i] = 0;
+    const uint32_t sizes[] = {SCE_GXM_DEFAULT_VDM_RING_BUFFER_SIZE, SCE_GXM_DEFAULT_VERTEX_RING_BUFFER_SIZE,
+        SCE_GXM_DEFAULT_FRAGMENT_RING_BUFFER_SIZE, SCE_GXM_DEFAULT_FRAGMENT_USSE_RING_BUFFER_SIZE};
+    for (unsigned i = 0; i < rings_.size(); ++i)
+        if (!rings_[i].allocate(sizes[i], false, i == 3 ? Mapping::FragmentUsse : Mapping::Data, err)) return false;
+    host_memory_ = std::calloc(1, SCE_GXM_MINIMUM_CONTEXT_HOST_MEM_SIZE);
+    if (!host_memory_) { err = "GXM context host allocation failed"; return false; }
+    SceGxmContextParams cp{};
+    cp.hostMem = host_memory_; cp.hostMemSize = SCE_GXM_MINIMUM_CONTEXT_HOST_MEM_SIZE;
+    cp.vdmRingBufferMem = rings_[0].data(); cp.vdmRingBufferMemSize = rings_[0].size();
+    cp.vertexRingBufferMem = rings_[1].data(); cp.vertexRingBufferMemSize = rings_[1].size();
+    cp.fragmentRingBufferMem = rings_[2].data(); cp.fragmentRingBufferMemSize = rings_[2].size();
+    cp.fragmentUsseRingBufferMem = rings_[3].data(); cp.fragmentUsseRingBufferMemSize = rings_[3].size();
+    cp.fragmentUsseRingBufferOffset = rings_[3].usse_offset();
+    if (!check(sceGxmCreateContext(&cp, &context_), "create context", err)) return false;
+    if (!patch_memory_[0].allocate(64u << 10, false, Mapping::Data, err) ||
+        !patch_memory_[1].allocate(64u << 10, false, Mapping::VertexUsse, err) ||
+        !patch_memory_[2].allocate(64u << 10, false, Mapping::FragmentUsse, err)) return false;
+    SceGxmShaderPatcherParams pp{};
+    pp.hostAllocCallback = host_allocate; pp.hostFreeCallback = host_free;
+    pp.bufferMem = patch_memory_[0].data(); pp.bufferMemSize = patch_memory_[0].size();
+    pp.vertexUsseMem = patch_memory_[1].data(); pp.vertexUsseMemSize = patch_memory_[1].size();
+    pp.vertexUsseOffset = patch_memory_[1].usse_offset();
+    pp.fragmentUsseMem = patch_memory_[2].data(); pp.fragmentUsseMemSize = patch_memory_[2].size();
+    pp.fragmentUsseOffset = patch_memory_[2].usse_offset();
+    if (!check(sceGxmShaderPatcherCreate(&pp, &patcher_), "create patcher", err)) return false;
+    const auto* vp = reinterpret_cast<const SceGxmProgram*>(generated::kGxmDiagnosticVertex);
+    const auto* fp = reinterpret_cast<const SceGxmProgram*>(generated::kGxmDiagnosticFragment);
+    if (!check(sceGxmProgramCheck(vp), "check vertex binary", err) ||
+        !check(sceGxmProgramCheck(fp), "check fragment binary", err) ||
+        !check(sceGxmShaderPatcherRegisterProgram(patcher_, vp, &vertex_id_), "register vertex", err) ||
+        !check(sceGxmShaderPatcherRegisterProgram(patcher_, fp, &fragment_id_), "register fragment", err)) return false;
+    SceGxmVertexAttribute attributes[2]{};
+    const char* names[] = {"position", "color"};
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto* parameter = sceGxmProgramFindParameterByName(vp, names[i]);
+        if (!parameter || sceGxmProgramParameterGetCategory(parameter) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE ||
+            sceGxmProgramParameterGetComponentCount(parameter) != 4) {
+            err = "GXM diagnostic attribute reflection mismatch"; return false;
+        }
+        attributes[i].streamIndex = 0; attributes[i].offset = i * 16;
+        attributes[i].format = SCE_GXM_ATTRIBUTE_FORMAT_F32; attributes[i].componentCount = 4;
+        attributes[i].regIndex = sceGxmProgramParameterGetResourceIndex(parameter);
+    }
+    const SceGxmVertexStream stream{32, SCE_GXM_INDEX_SOURCE_INDEX_16BIT};
+    if (!check(sceGxmShaderPatcherCreateVertexProgram(patcher_, vertex_id_, attributes, 2, &stream, 1, &vertex_),
+            "patch vertex", err) ||
+        !fragments_.initialize(patcher_, fragment_id_, vp, err)) return false;
+    const SceGxmVertexStream wide_stream{48, SCE_GXM_INDEX_SOURCE_INDEX_16BIT};
+    if (!check(sceGxmShaderPatcherCreateVertexProgram(patcher_, vertex_id_, attributes, 2, &wide_stream, 1, &wide_vertex_),
+            "patch wide color vertex", err)) return false;
+    const auto* texture_vp = reinterpret_cast<const SceGxmProgram*>(generated::kGxmTextureVertex);
+    const auto* texture_fp = reinterpret_cast<const SceGxmProgram*>(generated::kGxmTextureFragment);
+    if (!check(sceGxmProgramCheck(texture_vp), "texture vertex binary", err) ||
+        !check(sceGxmProgramCheck(texture_fp), "texture fragment binary", err) ||
+        !check(sceGxmShaderPatcherRegisterProgram(patcher_, texture_vp, &texture_vertex_id_), "register texture vertex", err) ||
+        !check(sceGxmShaderPatcherRegisterProgram(patcher_, texture_fp, &texture_fragment_id_), "register texture fragment", err))
+        return false;
+    const char* texture_names[] = {"position", "color", "uv"};
+    SceGxmVertexAttribute texture_attributes[3]{};
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto* parameter = sceGxmProgramFindParameterByName(texture_vp, texture_names[i]);
+        if (!parameter || sceGxmProgramParameterGetCategory(parameter) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE ||
+            sceGxmProgramParameterGetComponentCount(parameter) != 4) {
+            err = "GXM texture attribute reflection mismatch"; return false;
+        }
+        texture_attributes[i].streamIndex = 0; texture_attributes[i].offset = i * 16;
+        texture_attributes[i].format = SCE_GXM_ATTRIBUTE_FORMAT_F32; texture_attributes[i].componentCount = 4;
+        texture_attributes[i].regIndex = sceGxmProgramParameterGetResourceIndex(parameter);
+    }
+    const auto* sampler = sceGxmProgramFindParameterByName(texture_fp, "source");
+    if (!sampler || sceGxmProgramParameterGetCategory(sampler) != SCE_GXM_PARAMETER_CATEGORY_SAMPLER ||
+        sceGxmProgramParameterGetResourceIndex(sampler) != 0) {
+        err = "GXM texture sampler reflection mismatch"; return false;
+    }
+    const char* uniform_names[] = {"stage_color", "stage_alpha"};
+    for (unsigned i = 0; i < texture_uniforms_.size(); ++i) {
+        texture_uniforms_[i] = sceGxmProgramFindParameterByName(texture_fp, uniform_names[i]);
+        if (!texture_uniforms_[i] ||
+            sceGxmProgramParameterGetCategory(texture_uniforms_[i]) != SCE_GXM_PARAMETER_CATEGORY_UNIFORM ||
+            sceGxmProgramParameterGetComponentCount(texture_uniforms_[i]) != 4) {
+            err = "GXM texture uniform reflection mismatch"; return false;
+        }
+    }
+    if (!check(sceGxmShaderPatcherCreateVertexProgram(patcher_, texture_vertex_id_, texture_attributes, 3,
+            &wide_stream, 1, &texture_vertex_), "patch texture vertex", err) ||
+        !texture_fragments_.initialize(patcher_, texture_fragment_id_, texture_vp, err, FragmentFamily::Point)) return false;
+    const auto* linear_fp = reinterpret_cast<const SceGxmProgram*>(generated::kGxmTextureLinearFragment);
+    if (!check(sceGxmProgramCheck(linear_fp), "linear texture fragment binary", err) ||
+        !check(sceGxmShaderPatcherRegisterProgram(patcher_, linear_fp, &linear_fragment_id_), "register linear texture", err))
+        return false;
+    const auto* linear_sampler = sceGxmProgramFindParameterByName(linear_fp, "source");
+    if (!linear_sampler || sceGxmProgramParameterGetCategory(linear_sampler) != SCE_GXM_PARAMETER_CATEGORY_SAMPLER ||
+        sceGxmProgramParameterGetResourceIndex(linear_sampler) != 0) {
+        err = "GXM linear texture sampler reflection mismatch"; return false;
+    }
+    const char* linear_names[] = {"stage_color", "stage_alpha", "sampling"};
+    for (unsigned i = 0; i < linear_uniforms_.size(); ++i) {
+        linear_uniforms_[i] = sceGxmProgramFindParameterByName(linear_fp, linear_names[i]);
+        if (!linear_uniforms_[i] ||
+            sceGxmProgramParameterGetCategory(linear_uniforms_[i]) != SCE_GXM_PARAMETER_CATEGORY_UNIFORM ||
+            sceGxmProgramParameterGetComponentCount(linear_uniforms_[i]) != 4) {
+            err = "GXM linear texture uniform reflection mismatch"; return false;
+        }
+    }
+    if (!linear_fragments_.initialize(patcher_, linear_fragment_id_, texture_vp, err, FragmentFamily::Linear)) return false;
+    if (!native_programs_.initialize(patcher_,vertex_bank_,
+        {fragment_id_,texture_fragment_id_,linear_fragment_id_},err)) return false;
+    if (!color_.allocate(640 * 480 * 4, true, Mapping::Data, err) ||
+        !geometry_.allocate(kSlotCount * kSlotBytes, pool == GxmStreamPool::Cdram, Mapping::Data, err)) return false;
+    // M3b back-buffer contract: the first frame is black, and a frame without
+    // a color clear retains prior pixels. Initialize once, outside submission.
+    auto* pixels = static_cast<uint32_t*>(color_.data());
+    for (unsigned i = 0; i < 640 * 480; ++i) pixels[i] = 0xFF000000;
+    SceGxmRenderTargetParams rp{};
+    rp.width = 640; rp.height = 480; rp.scenesPerFrame = 1;
+    rp.multisampleMode = SCE_GXM_MULTISAMPLE_NONE; rp.driverMemBlock = -1;
+    if (!check(sceGxmCreateRenderTarget(&rp, &target_), "create target", err) ||
+        !check(sceGxmColorSurfaceInit(&surface_, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
+            SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, 640, 480, 640, color_.data()),
+            "create surface", err) ||
+        !check(sceGxmDepthStencilSurfaceInitDisabled(&depth_), "disable depth surface", err)) return false;
+    return display_.initialize(patcher_, color_.data(), err);
+}
+
+void Diagnostic::poll() {
+    for (uint32_t i = 0; i < kSlotCount; ++i)
+        slots_.observe(i, gxm::CompletionStage::Vertex, notifications_[i]);
+}
+
+bool Diagnostic::acquire(gxm::StreamLease& lease, std::string& err) {
+    poll();
+    if (slots_.acquire(lease)) return true;
+    // Only wait on a bounded pool's pending vertex stage. No per-draw memory
+    // allocations or global finish in the submission loop (M16-D8).
+    for (uint32_t i = 0; i < kSlotCount; ++i) {
+        const auto pending = slots_.pending(i);
+        if (!pending) continue;
+        const SceGxmNotification done{notifications_ + i, pending->notification};
+        ++waits_;
+        if (!gxm::check(sceGxmNotificationWait(&done), "wait for geometry", err)) return false;
+        poll();
+        if (slots_.acquire(lease)) return true;
+    }
+    err = "GXM geometry ownership exhausted";
+    return false;
+}
+
+bool Diagnostic::end_scene(const gxm::StreamLease& lease, std::string& err) {
+    ++fragment_serial_;
+    if (!fragment_serial_) ++fragment_serial_;
+    const SceGxmNotification vertex_done{notifications_ + lease.slot, lease.notification};
+    const SceGxmNotification fragment_done{notifications_ + kSlotCount, fragment_serial_};
+    const int status = sceGxmEndScene(context_, &vertex_done, &fragment_done);
+    scene_open_ = status < 0;
+    // Even a failed submission never releases possibly referenced bytes. The
+    // failed backend can only drain and tear down, not accept another frame.
+    if (!slots_.submit(lease)) { err = "GXM invalid submission lease"; failed_ = true; return false; }
+    if (!gxm::check(status, "end scene", err)) { failed_ = true; return false; }
+    return true;
+}
+
+bool Diagnostic::flush_geometry(gxm::StreamLease& lease, std::string& err) {
+    // SDK sceGxmMidSceneFlush / VitaSDK SceGxmMidSceneFlags: submit vertex
+    // work with a retirement notification while keeping the same scene open.
+    // This avoids a full-frame pool or splitting a pass into new scenes.
+    const SceGxmNotification done{notifications_ + lease.slot, lease.notification};
+    const int status = sceGxmMidSceneFlush(context_, SCE_GXM_MIDSCENE_PRESERVE_DEFAULT_UNIFORM_BUFFERS, nullptr, &done);
+    if (!slots_.submit(lease) || !gxm::check(status, "flush geometry", err)) { failed_ = true; return false; }
+    ++flushes_;
+    return acquire(lease, err);
+}
+
+bool Diagnostic::execute(const FrameList& frame, std::string& err) {
+#if defined(JSRF_ENABLE_RAZOR)
+    xplat::ProfileScope profile("GXM RHI execute");
+#endif
+    if (failed_) { err = "GXM backend failed earlier"; return false; }
+    err = gxm::diagnostic_error(frame);
+    if (!err.empty()) return false;
+    if (frames_ && notifications_[kSlotCount] == fragment_serial_) completed_textures_ = frames_;
+    auto proposed_textures = textures_;
+    gxm::TexturePlan texture_plan;
+    gxm::TextureFailure texture_failure;
+    if (!proposed_textures.prepare(frame, frames_ + 1, completed_textures_, texture_plan, err, &texture_failure)) {
+        if (texture_failure != gxm::TextureFailure::BudgetExceeded || completed_textures_ == frames_) return false;
+        // Only pool pressure waits on fragments. Replan once; live resources
+        // and same-scene revisions cannot be recovered by waiting here.
+        const SceGxmNotification done{notifications_ + kSlotCount, fragment_serial_};
+        ++texture_waits_;
+        if (!gxm::check(sceGxmNotificationWait(&done), "wait for texture pool", err)) { failed_ = true; return false; }
+        completed_textures_ = frames_;
+        proposed_textures = textures_;
+        if (!proposed_textures.prepare(frame, frames_ + 1, completed_textures_, texture_plan, err)) return false;
+    }
+    // Every family preflights before any creates a missing variant.
+    if (!fragments_.admits(frame, err) || !texture_fragments_.admits(frame, err) || !linear_fragments_.admits(frame, err))
+        return false;
+    std::vector<std::optional<unsigned>> native_draws;
+    const auto native_prepared = native_programs_.prepare(frame,native_draws,err);
+    if (native_prepared != gxm::PrepareResult::Ready) {
+        failed_ = native_prepared == gxm::PrepareResult::DriverFailure; return false;
+    }
+    // Both paths read owned snapshots only. Admitted draws retain their raw
+    // compact arena; rejected draws become bounded diagnostic CPU vertices.
+    std::vector<std::unique_ptr<FallbackDraw>> fallbacks(frame.draws().size());
+    for (size_t i=0;i<fallbacks.size();++i) if (frame.draws()[i].program.vertex == VertexMode::Nv2a && !native_draws[i]) {
+        auto fallback = std::make_unique<FallbackDraw>();
+        if (!gxm::vertex_fallback(frame,frame.draws()[i],native_fallback_,fallback->storage,fallback->draw,err)) return false;
+        fallbacks[i] = std::move(fallback);
+    }
+    const auto prepared = fragments_.prepare(frame, err);
+    if (prepared != gxm::PrepareResult::Ready) {
+        // A budget rejection is recoverable and changed no programs or GPU
+        // state. A patcher failure drains/tears down without retrying handles.
+        failed_ = prepared == gxm::PrepareResult::DriverFailure;
+        return false;
+    }
+    const auto texture_prepared = texture_fragments_.prepare(frame, err);
+    if (texture_prepared != gxm::PrepareResult::Ready) {
+        failed_ = texture_prepared == gxm::PrepareResult::DriverFailure;
+        return false;
+    }
+    const auto linear_prepared = linear_fragments_.prepare(frame, err);
+    if (linear_prepared != gxm::PrepareResult::Ready) {
+        failed_ = linear_prepared == gxm::PrepareResult::DriverFailure;
+        return false;
+    }
+    std::vector<std::optional<SceGxmTexture>> texture_descriptors;
+    if (!texture_memory_.descriptors(frame, texture_plan, texture_descriptors, err)) { failed_ = true; return false; }
+    texture_memory_.upload(frame, texture_plan);
+    textures_ = std::move(proposed_textures);
+    gxm::StreamLease lease{};
+    if (!acquire(lease, err)) { failed_ = true; return false; }
+    if (!gxm::check(sceGxmBeginScene(context_, 0, target_, nullptr, nullptr, nullptr, &surface_, &depth_),
+        "begin scene", err)) { slots_.abort(lease); failed_ = true; return false; }
+    scene_open_ = true;
+    sceGxmSetViewport(context_, 320, 320, 240, -240, 0.5f, 0.5f);
+    sceGxmSetCullMode(context_, SCE_GXM_CULL_NONE);
+    sceGxmSetFrontDepthFunc(context_, SCE_GXM_DEPTH_FUNC_ALWAYS);
+    sceGxmSetFrontDepthWriteEnable(context_, SCE_GXM_DEPTH_WRITE_DISABLED);
+    // SDK context.h: the default W clamp is enabled at 1e-5. NV2A's
+    // signed 2^-64 clamp already belongs to our vertex tail; apply it once.
+    sceGxmSetWClampEnable(context_, SCE_GXM_WCLAMP_MODE_DISABLED);
+    auto* base = static_cast<uint8_t*>(geometry_.data());
+    size_t draw_index = 0;
+    SceGxmVertexProgram* last_vertex = nullptr;
+    for (size_t i=0;i<frame.draws().size();++i) {
+        const auto& draw = fallbacks[i] ? fallbacks[i]->draw : frame.draws()[i];
+        const auto native_index = native_draws[draw_index];
+        const auto& source = fallbacks[i] ? fallbacks[i]->storage : frame;
+        const auto& texture = texture_descriptors[draw_index++];
+        const bool linear = texture && draw.textures[0].sampler.min == Filter::Linear;
+        auto* vertex = native_index ? native_programs_.vertex(*native_index) :
+            (texture ? texture_vertex_ : (draw.layout.stride == 48 ? wide_vertex_ : vertex_));
+        if (last_vertex != vertex) { sceGxmSetVertexProgram(context_, vertex); last_vertex = vertex; }
+        auto* fragment = native_index ? native_programs_.fragment(*native_index) :
+            (texture ? (linear ? linear_fragments_ : texture_fragments_) : fragments_).get(draw.pipeline);
+        if (!fragment) { err = "GXM missing prepared fragment program"; failed_ = true; break; }
+        sceGxmSetFragmentProgram(context_, fragment);
+        const auto remaining = slots_.remaining(lease);
+        if (!remaining) { err = "GXM invalid recording lease"; failed_ = true; break; }
+        if (*remaining < gxm::diagnostic_draw_bytes(draw) && !flush_geometry(lease, err)) {
+            failed_ = true; break;
+        }
+        // Default uniform reservations are per draw, not sticky. Reserve
+        // after any mid-scene geometry flush (SDK graphics guide 4.9/4.11).
+        if (native_index && (!native_programs_.uniforms(context_,*native_index,draw,err) ||
+            !native_programs_.zero_stream(context_,err))) { failed_ = true; break; }
+        if (texture) {
+            void* uniform_buffer = nullptr;
+            const auto& stage = draw.program.stages[0];
+            const float color_key[] = {float(stage.color_op), float(stage.color_arg1), float(stage.color_arg2), 0};
+            const float alpha_key[] = {float(stage.alpha_op), float(stage.alpha_arg1), float(stage.alpha_arg2), 0};
+            const auto& image = *texture_plan.draws[draw_index - 1][0];
+            const float sampling[] = {float(image.desc.width), float(image.desc.height), 0, 0};
+            const auto* color_parameter = linear ? linear_uniforms_[0] : texture_uniforms_[0];
+            const auto* alpha_parameter = linear ? linear_uniforms_[1] : texture_uniforms_[1];
+            if (!gxm::check(sceGxmSetFragmentTexture(context_, 0, &*texture), "set sampled texture", err) ||
+                !gxm::check(sceGxmReserveFragmentDefaultUniformBuffer(context_, &uniform_buffer), "texture uniform reserve", err) ||
+                !gxm::check(sceGxmSetUniformDataF(uniform_buffer, color_parameter, 0, 4, color_key), "texture color key", err) ||
+                !gxm::check(sceGxmSetUniformDataF(uniform_buffer, alpha_parameter, 0, 4, alpha_key), "texture alpha key", err) ||
+                (linear && !gxm::check(sceGxmSetUniformDataF(uniform_buffer, linear_uniforms_[2], 0, 4, sampling), "texture sampling key", err))) {
+                failed_ = true; break;
+            }
+        }
+        const auto vertices = slots_.allocate(lease, (size_t(draw.vertices.size) + 15) / 16 * 16 + 32, 16);
+        const auto indices = slots_.allocate(lease, (size_t(draw.count) * 2 + 15) / 16 * 16, 16);
+        if (!vertices || !indices) {
+            err = "GXM geometry preflight disagrees with allocation"; failed_ = true; break;
+        }
+        std::memcpy(base + vertices->offset, source.arena().data() + draw.vertices.offset, draw.vertices.size);
+        std::memset(base + vertices->offset + draw.vertices.size, 0, vertices->size - draw.vertices.size);
+        auto* order = reinterpret_cast<uint16_t*>(base + indices->offset);
+        if (draw.indices.size)
+            std::memcpy(order, source.arena().data() + draw.indices.offset + size_t(draw.first) * 2, draw.count * 2);
+        else for (uint32_t i = 0; i < draw.count; ++i) order[i] = static_cast<uint16_t>(draw.first + i);
+        bytes_ += draw.vertices.size + uint64_t(draw.count) * 2;
+        const auto primitive = draw.prim == Prim::TriangleList ? SCE_GXM_PRIMITIVE_TRIANGLES : SCE_GXM_PRIMITIVE_TRIANGLE_STRIP;
+        if (!gxm::check(sceGxmSetVertexStream(context_, 0, base + vertices->offset), "set stream", err) ||
+            !gxm::check(sceGxmDraw(context_, primitive, SCE_GXM_INDEX_FORMAT_U16, order, draw.count), "draw", err)) {
+            failed_ = true; break;
+        }
+    }
+    const std::string draw_error = err;
+    // A failed flush may already have submitted this lease. Close the scene
+    // without reusing or submitting that lease again, then drain on teardown.
+    bool ended;
+    if (failed_ && !slots_.remaining(lease)) {
+        const int status = sceGxmEndScene(context_, nullptr, nullptr);
+        scene_open_ = status < 0;
+        ended = gxm::check(status, "end failed scene", err);
+    } else ended = end_scene(lease, err);
+    if (failed_ && !draw_error.empty()) err = draw_error;
+    if (!ended || failed_) return false;
+    if (!display_.present(context_, err)) { failed_ = true; return false; }
+    ++frames_;
+    return true;
+}
+
+bool Diagnostic::read_pixel(uint32_t x, uint32_t y, uint8_t (&rgba)[4], std::string& err) {
+    if (failed_ || !frames_ || x >= 640 || y >= 480) { err = "GXM invalid readback"; return false; }
+    const SceGxmNotification done{notifications_ + kSlotCount, fragment_serial_};
+    if (!gxm::check(sceGxmNotificationWait(&done), "wait for readback", err)) return false;
+    std::memcpy(rgba, static_cast<const uint8_t*>(color_.data()) + (size_t(y) * 640 + x) * 4, 4);
+    return true;
+}
+
+bool Diagnostic::poison_completed_geometry(std::string& err) {
+    if (failed_) { err = "GXM backend failed earlier"; return false; }
+    for (uint32_t i = 0; i < kSlotCount; ++i) {
+        const auto pending = slots_.pending(i);
+        if (pending) {
+            const SceGxmNotification done{notifications_ + i, pending->notification};
+            if (!gxm::check(sceGxmNotificationWait(&done), "wait before poisoning geometry", err)) return false;
+        }
+    }
+    poll();
+    std::memset(geometry_.data(), 0xA5, geometry_.size());
+    return true;
+}
+
+bool Diagnostic::read_display_pixel(uint32_t x, uint32_t y, uint8_t (&rgba)[4], std::string& err) {
+    if (failed_) { err = "GXM backend failed earlier"; return false; }
+    return display_.read_pixel(x, y, rgba, err);
+}
+
+void Diagnostic::report_statistics() {
+    if (reported_) return;
+    reported_ = true;
+    if (!options_.log) return;
+    char line[256];
+    std::snprintf(line, sizeof line, "GXM diagnostic: %llu frames, %llu geometry bytes, %llu vertex waits, %llu mid-scene flushes; %u-byte fixed pool; %u fragment programs",
+        static_cast<unsigned long long>(frames_), static_cast<unsigned long long>(bytes_),
+        static_cast<unsigned long long>(waits_), static_cast<unsigned long long>(flushes_), geometry_.size(),
+        fragments_.size() + texture_fragments_.size() + linear_fragments_.size());
+    options_.log(line);
+    const auto native = vertex_statistics();
+    std::snprintf(line,sizeof line,"GXM native vertex admission: %llu GPU, %llu CPU draws; %llu bank misses, %llu numeric rejects, %llu budget rejects; %u retained program pairs",
+        static_cast<unsigned long long>(native.gpu_draws),static_cast<unsigned long long>(native.cpu_draws),
+        static_cast<unsigned long long>(native.bank_misses),static_cast<unsigned long long>(native.numeric_rejections),
+        static_cast<unsigned long long>(native.budget_rejections),native.programs);
+    options_.log(line);
+    const auto texture = texture_statistics();
+    std::snprintf(line, sizeof line,
+        "GXM textures: %llu uploaded bytes, %llu initialized bytes, %llu copy-on-write images, %llu pool fragment waits; %u images, %u resident bytes",
+        static_cast<unsigned long long>(texture.uploaded_bytes), static_cast<unsigned long long>(texture.initialized_bytes),
+        static_cast<unsigned long long>(texture.copied_images), static_cast<unsigned long long>(texture.fragment_waits),
+        unsigned(texture.resident_images), texture.resident_bytes);
+    options_.log(line);
+}
+
+GxmTextureStatistics Diagnostic::texture_statistics() const {
+    return {texture_memory_.upload_bytes(), texture_memory_.initialized_bytes(), texture_memory_.copied_images(),
+            texture_waits_, textures_.resident_bytes(), textures_.resident_images()};
+}
+GxmVertexStatistics Diagnostic::vertex_statistics() const {
+    const auto& s = native_programs_.statistics();
+    return {s.gpu_draws,s.cpu_draws,s.bank_misses,s.numeric_rejections,s.budget_rejections,native_programs_.size()};
+}
+
+Diagnostic::~Diagnostic() {
+    report_statistics();
+    if (context_) {
+        display_.close_scene(context_);
+        if (scene_open_) (void)sceGxmEndScene(context_, nullptr, nullptr);
+        sceGxmFinish(context_);
+        // SDK graphics guide 4.10: drain and unbind before releasing programs.
+        (void)sceGxmDestroyContext(context_);
+    }
+    std::free(host_memory_);
+    display_.reset();
+    if (patcher_) {
+        native_programs_.reset();
+        if (vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, vertex_);
+        if (wide_vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, wide_vertex_);
+        if (texture_vertex_) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_, texture_vertex_);
+        fragments_.reset();
+        texture_fragments_.reset();
+        linear_fragments_.reset();
+        if (vertex_id_) (void)sceGxmShaderPatcherUnregisterProgram(patcher_, vertex_id_);
+        if (fragment_id_) (void)sceGxmShaderPatcherUnregisterProgram(patcher_, fragment_id_);
+        if (texture_vertex_id_) (void)sceGxmShaderPatcherUnregisterProgram(patcher_, texture_vertex_id_);
+        if (texture_fragment_id_) (void)sceGxmShaderPatcherUnregisterProgram(patcher_, texture_fragment_id_);
+        if (linear_fragment_id_) (void)sceGxmShaderPatcherUnregisterProgram(patcher_, linear_fragment_id_);
+        (void)sceGxmShaderPatcherDestroy(patcher_);
+    }
+    if (target_) (void)sceGxmDestroyRenderTarget(target_);
+    geometry_.reset(); color_.reset(); texture_memory_.reset();
+    for (auto& memory : patch_memory_) memory.reset();
+    for (auto& memory : rings_) memory.reset();
+    if (initialized_) (void)sceGxmTerminate();
+}
+} // namespace
+
+std::unique_ptr<GxmDiagnosticBackend> create_gxm_diagnostic_backend(
+    GxmStreamPool pool, const GpuOptions& options, std::string& err, GxmVertexBank vertices) {
+    auto backend = std::make_unique<Diagnostic>(options,vertices);
+    if (!backend->initialize(pool, err)) return nullptr;
+    return backend;
+}
+} // namespace rhi
