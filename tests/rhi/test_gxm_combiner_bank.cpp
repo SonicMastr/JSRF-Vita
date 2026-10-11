@@ -82,7 +82,7 @@ TEST_CASE("GXM LSB mux uses the native nonnegative remainder intrinsic") {
     draw.combiner.texture_modes[0] = 1;
     draw.program.combiner_textures = 1;
     REQUIRE(rhi::gxm::build_combiner_cg(rhi::gxm::combiner_key(draw), source, reason));
-    CHECK(source.find("texel_step =") != std::string::npos);
+    CHECK(source.find("gxm_level(") != std::string::npos);
     CHECK(source.find(", step =") == std::string::npos);
     draw.program.alpha_test = rhi::CompareFunc::Never;
     REQUIRE(rhi::gxm::build_combiner_cg(rhi::gxm::combiner_key(draw), source, reason));

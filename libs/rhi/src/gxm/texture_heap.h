@@ -5,7 +5,11 @@
 
 namespace rhi::gxm {
 constexpr uint32_t kTexturePoolBytes = 4u << 20, kMaxTextureImages = 128;
-bool manual_linear_filter(const TextureDesc& desc, const Sampler& sampler);
+bool manual_texture_filter(const Sampler& sampler);
+struct TextureSampling {
+    std::array<float,4> size{}, filters{}, addressing{};
+};
+TextureSampling texture_sampling(const TextureDesc&, const Sampler&);
 bool compressed_texture(TextureFormat);
 bool valid_texture_desc(const TextureDesc&);
 struct TextureImage {

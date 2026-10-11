@@ -1,0 +1,5 @@
+#pragma once
+namespace rhi::gxm {
+// CMake embeds the same authored Cg included by the fixed shader bank.
+inline constexpr char kSamplingCg[] = R"GXM(@JSRF_GXM_SAMPLING_CG@)GXM";
+}

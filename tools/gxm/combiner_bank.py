@@ -12,7 +12,8 @@ from vertex_bank import ARGUMENTS, digest, sha, tool_emitter
 EMITTER_FILES = ['tools/gxm/combiner_bank_tool.cpp', 'libs/rhi/src/gxm/combiner_bank.cpp',
                  'libs/rhi/src/gxm/combiner_bank.h', 'libs/rhi/include/rhi/gxm_combiner_bank.h',
                  'libs/rhi/src/gles2/combiner_source.cpp', 'libs/rhi/src/gles2/combiner_source.h',
-                 'libs/rhi/include/rhi/draw_types.h']
+                 'libs/rhi/include/rhi/draw_types.h', 'libs/rhi/src/gxm/shaders/sampling.cginc',
+                 'libs/rhi/src/gxm/sampling_source.h.in']
 
 
 def emitter_digest(repo):

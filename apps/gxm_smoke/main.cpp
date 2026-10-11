@@ -10,6 +10,7 @@
 #include "blend_checks.h"
 #include "texture_checks.h"
 #include "combiner_checks.h"
+#include "sampler_checks.h"
 #include "state_checks.h"
 #include "target_checks.h"
 
@@ -172,6 +173,8 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
     if (!check_blends(*backend, blend_frames, err)) return false;
     unsigned texture_frames = 0;
     if (!check_textures(*backend, texture_frames, err)) return false;
+    unsigned sampler_frames=0;
+    if (!sampler_checks(*backend,sampler_frames,err)) return false;
     unsigned combiner_frames = 0;
     if (!combiner_checks(*backend, combiner_frames, err)) return false;
     unsigned state_frames = 0;

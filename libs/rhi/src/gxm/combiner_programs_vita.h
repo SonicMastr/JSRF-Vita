@@ -34,7 +34,7 @@ class CombinerPrograms {
     struct Source {
         const GxmCombinerBankEntry* entry = nullptr;
         SceGxmShaderPatcherId id = nullptr;
-        std::array<const SceGxmProgramParameter*, 28> uniforms{};
+        std::array<const SceGxmProgramParameter*, 36> uniforms{};
     };
     struct Material {
         unsigned source = 0;
@@ -52,7 +52,7 @@ class CombinerPrograms {
     SceGxmShaderPatcherId vertex_id_ = nullptr, fragment_id_ = nullptr;
     SceGxmVertexProgram* vertex_ = nullptr;
     FragmentPrograms fragments_;
-    std::array<const SceGxmProgramParameter*, 19> uniforms_{};
+    std::array<const SceGxmProgramParameter*, 21> uniforms_{};
     MappedMemory white_memory_;
     SceGxmTexture white_{};
 };

@@ -1,5 +1,6 @@
 #include "gles2/combiner_source.h"
 #include <cctype>
+#include "gxm_sampling_source.h"
 
 namespace rhi::gles2 {
 namespace {
@@ -161,23 +162,16 @@ vec2 bump_offset(vec4 previous, vec4 coefficients) {
 )GLSL";
     }
     if (dialect == CombinerDialect::NativeCg) {
+        out += gxm::kSamplingCg;
         for (unsigned i=0;i<4;++i) {
             const auto mode=key.words[kTextureModes+i];
             if ((mode!=1 && mode!=2 && mode!=6) || !(key.words[kTextures] & (1u<<i))) continue;
             const auto index=number(i), sample="native_sampling_"+index, texture="stage_texture"+index;
-            out += "uniform vec4 "+sample+";\n";
+            out += "uniform vec4 "+sample+", native_filters_"+index+", native_addressing_"+index+";\n";
             out += "vec4 native_sample_"+index+"(vec2 uv) {\n";
             out += "  if ("+sample+".w == 0.0) return vec4(1.0);\n";
             out += "  if ("+sample+".z == 0.0) return tex2D<float4>("+texture+", uv);\n";
-            // M16-D8: match the qualified four point/float interpolation path.
-            out += "  vec2 position = uv * "+sample+".xy - 0.5;\n";
-            out += "  vec2 base = floor(position), weight = position - base;\n";
-            out += "  vec2 first = (base + 0.5) / "+sample+".xy, texel_step = 1.0 / "+sample+".xy;\n";
-            out += "  vec4 ul = tex2D<float4>("+texture+", first);\n";
-            out += "  vec4 ur = tex2D<float4>("+texture+", first + vec2(texel_step.x, 0.0));\n";
-            out += "  vec4 ll = tex2D<float4>("+texture+", first + vec2(0.0, texel_step.y));\n";
-            out += "  vec4 lr = tex2D<float4>("+texture+", first + texel_step);\n";
-            out += "  return mix(mix(ul, ur, weight.x), mix(ll, lr, weight.x), weight.y);\n}\n";
+            out += "  return gxm_sample("+texture+", uv, "+sample+", native_filters_"+index+", native_addressing_"+index+");\n}\n";
         }
         out += "float4 main(float4 frag_diffuse : COLOR0, float4 frag_specular : COLOR1,\n"
                "  float4 frag_uv0 : TEXCOORD0, float4 frag_uv1 : TEXCOORD1,\n"

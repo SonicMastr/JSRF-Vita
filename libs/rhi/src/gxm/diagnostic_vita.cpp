@@ -73,7 +73,7 @@ private:
     SceGxmShaderPatcherId texture_vertex_id_ = nullptr, texture_fragment_id_ = nullptr;
     SceGxmShaderPatcherId linear_fragment_id_ = nullptr;
     std::array<const SceGxmProgramParameter*, 2> texture_uniforms_{};
-    std::array<const SceGxmProgramParameter*, 3> linear_uniforms_{};
+    std::array<const SceGxmProgramParameter*, 5> linear_uniforms_{};
     gxm::FragmentPrograms fragments_;
     gxm::FragmentPrograms texture_fragments_;
     gxm::FragmentPrograms linear_fragments_;
@@ -202,7 +202,7 @@ bool Diagnostic::initialize(GxmStreamPool pool, std::string& err) {
         sceGxmProgramParameterGetResourceIndex(linear_sampler) != 0) {
         err = "GXM linear texture sampler reflection mismatch"; return false;
     }
-    const char* linear_names[] = {"stage_color", "stage_alpha", "sampling"};
+    const char* linear_names[] = {"stage_color", "stage_alpha", "sampling", "sampling_filters", "sampling_addressing"};
     for (unsigned i = 0; i < linear_uniforms_.size(); ++i) {
         linear_uniforms_[i] = sceGxmProgramFindParameterByName(linear_fp, linear_names[i]);
         if (!linear_uniforms_[i] ||
@@ -466,7 +466,7 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
         const auto& descriptors = texture_descriptors[draw_index++];
         const auto& texture = descriptors[0];
         const bool full = gxm::full_fragment(draw);
-        const bool linear = texture && draw.textures[0].sampler.min == Filter::Linear;
+        const bool linear = texture && gxm::manual_texture_filter(draw.textures[0].sampler);
         auto* vertex = native_index ? native_programs_.vertex(*native_index) : full ? combiners_.vertex() :
             (texture ? texture_vertex_ : (draw.layout.stride == 48 ? wide_vertex_ : vertex_));
         if (last_vertex != vertex) { sceGxmSetVertexProgram(context_, vertex); last_vertex = vertex; }
@@ -496,14 +496,16 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
             const float color_key[] = {float(stage.color_op), float(stage.color_arg1), float(stage.color_arg2), 0};
             const float alpha_key[] = {float(stage.alpha_op), float(stage.alpha_arg1), float(stage.alpha_arg2), 0};
             const auto& image = *texture_plan.draws[draw_index - 1][0];
-            const float sampling[] = {float(image.desc.width), float(image.desc.height), 0, 0};
+            const auto sampling=gxm::texture_sampling(image.desc,draw.textures[0].sampler);
             const auto* color_parameter = linear ? linear_uniforms_[0] : texture_uniforms_[0];
             const auto* alpha_parameter = linear ? linear_uniforms_[1] : texture_uniforms_[1];
             if (!gxm::check(sceGxmSetFragmentTexture(context_, 0, &*texture), "set sampled texture", err) ||
                 !gxm::check(sceGxmReserveFragmentDefaultUniformBuffer(context_, &uniform_buffer), "texture uniform reserve", err) ||
                 !gxm::check(sceGxmSetUniformDataF(uniform_buffer, color_parameter, 0, 4, color_key), "texture color key", err) ||
                 !gxm::check(sceGxmSetUniformDataF(uniform_buffer, alpha_parameter, 0, 4, alpha_key), "texture alpha key", err) ||
-                (linear && !gxm::check(sceGxmSetUniformDataF(uniform_buffer, linear_uniforms_[2], 0, 4, sampling), "texture sampling key", err))) {
+                (linear && (!gxm::check(sceGxmSetUniformDataF(uniform_buffer, linear_uniforms_[2], 0, 4, sampling.size.data()), "texture sampling size", err) ||
+                    !gxm::check(sceGxmSetUniformDataF(uniform_buffer, linear_uniforms_[3], 0, 4, sampling.filters.data()), "texture sampling filters", err) ||
+                    !gxm::check(sceGxmSetUniformDataF(uniform_buffer, linear_uniforms_[4], 0, 4, sampling.addressing.data()), "texture sampling addressing", err)))) {
                 failed_ = true; break;
             }
         }

@@ -69,7 +69,7 @@ bool FragmentPrograms::matches(const DrawCall& draw) const {
     if (full_fragment(draw)) return family_ == FragmentFamily::Full;
     if (family_ == FragmentFamily::Full) return false;
     if (!program_reads_texture(draw.program, 0)) return family_ == FragmentFamily::Color;
-    return family_ == (draw.textures[0].sampler.min == Filter::Linear ? FragmentFamily::Linear : FragmentFamily::Point);
+    return family_ == (manual_texture_filter(draw.textures[0].sampler) ? FragmentFamily::Linear : FragmentFamily::Point);
 }
 bool FragmentPrograms::admits(const FrameList& frame, std::string& err, const std::vector<bool>* skip) const {
     if (skip && skip->size() != frame.draws().size()) {

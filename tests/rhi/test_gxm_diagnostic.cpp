@@ -194,9 +194,9 @@ TEST_CASE("GXM diagnostic admits native stage zero texture programs with explici
         rejected.begin_frame(2); rejected.begin_pass({}, {});
         draw.vertices = rejected.allocate(3 * 48);
         draw.textures[0].sampler = {};
-        if (invalid == 0) draw.textures[0].sampler.u = AddressMode::Mirror;
+        if (invalid == 0) draw.textures[0].sampler.u = static_cast<AddressMode>(99);
         if (invalid == 1) draw.textures[0].sampler.min = static_cast<Filter>(99);
-        if (invalid == 2) draw.textures[0].sampler.lod_bias = 1;
+        if (invalid == 2) draw.textures[0].sampler.lod_bias = std::numeric_limits<float>::infinity();
         if (invalid == 3) draw.program.stages[1].color_op = StageOp::SelectArg1;
         rejected.draw(draw); rejected.end_pass(); rejected.present();
         CHECK_FALSE(gxm::diagnostic_error(rejected).empty());

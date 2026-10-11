@@ -33,6 +33,7 @@ $manifest = [ordered]@{
     schema = 1; compiler_version = $version
     compiler_sha256 = (Get-FileHash -LiteralPath $compilerPath -Algorithm SHA256).Hash
     shaders = $records
+    sampling_sha256 = (Get-FileHash -LiteralPath (Join-Path $sources 'sampling.cginc') -Algorithm SHA256).Hash
 }
 $json = $manifest | ConvertTo-Json -Depth 5
 [System.IO.File]::WriteAllText((Join-Path $outputPath 'identity.json'), $json + "`n", [System.Text.UTF8Encoding]::new($false))

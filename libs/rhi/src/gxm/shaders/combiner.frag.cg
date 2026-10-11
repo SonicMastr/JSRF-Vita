@@ -1,3 +1,4 @@
+#include "sampling.cginc"
 // Native GXM NV2A register combiners, M5 section 2.1 and M16-D8.
 // Arithmetic follows the GLSL/HLSL programs and xshader CPU reference.
 // Offline strict compilation; no game shader or runtime compiler is needed.
@@ -6,7 +7,9 @@ uniform sampler2D stage_texture0 : TEXUNIT0;
 uniform sampler2D stage_texture1 : TEXUNIT1;
 uniform sampler2D stage_texture2 : TEXUNIT2;
 uniform sampler2D stage_texture3 : TEXUNIT3;
-uniform float4 sampling[4]; // width, height, explicit linear, texture present
+uniform float4 sampling[4]; // width, height, manual filtering, texture present
+uniform float4 sampling_filters[4];
+uniform float4 sampling_addressing[4]; // U/V modes, LOD bias, mipmaps enabled
 uniform float4 stage_color[2];
 uniform float4 stage_alpha[2];
 uniform float4 pixel_settings; // combiners, alpha CompareFunc, ALPHAREF/255, unused
@@ -261,64 +264,28 @@ float4 sample_0(float2 coordinates) {
     // Keep inactive samplers bound to immutable white storage: a compiler may
     // hoist a nondependent query (SDK graphics guide 2.6).
     if (sampling[0].z == 0.0) return tex2D<float4>(stage_texture0, coordinates);
-    // Native bilinear exceeds 2/255; keep the qualified point/float path.
-    float2 position = coordinates * sampling[0].xy - 0.5;
-    float2 base = floor(position), weight = position-base;
-    float2 first_coordinate = (base+0.5)/sampling[0].xy;
-    float2 texel_step = 1.0/sampling[0].xy;
-    float4 ul = tex2D<float4>(stage_texture0,first_coordinate);
-    float4 ur = tex2D<float4>(stage_texture0,first_coordinate+float2(texel_step.x,0.0));
-    float4 ll = tex2D<float4>(stage_texture0,first_coordinate+float2(0.0,texel_step.y));
-    float4 lr = tex2D<float4>(stage_texture0,first_coordinate+texel_step);
-    return lerp(lerp(ul,ur,weight.x),lerp(ll,lr,weight.x),weight.y);
+    return gxm_sample(stage_texture0, coordinates, sampling[0], sampling_filters[0], sampling_addressing[0]);
 }
 float4 sample_1(float2 coordinates) {
     if (sampling[1].w == 0.0) return float4(1.0);
     // Keep inactive samplers bound to immutable white storage: a compiler may
     // hoist a nondependent query (SDK graphics guide 2.6).
     if (sampling[1].z == 0.0) return tex2D<float4>(stage_texture1, coordinates);
-    // Native bilinear exceeds 2/255; keep the qualified point/float path.
-    float2 position = coordinates * sampling[1].xy - 0.5;
-    float2 base = floor(position), weight = position-base;
-    float2 first_coordinate = (base+0.5)/sampling[1].xy;
-    float2 texel_step = 1.0/sampling[1].xy;
-    float4 ul = tex2D<float4>(stage_texture1,first_coordinate);
-    float4 ur = tex2D<float4>(stage_texture1,first_coordinate+float2(texel_step.x,0.0));
-    float4 ll = tex2D<float4>(stage_texture1,first_coordinate+float2(0.0,texel_step.y));
-    float4 lr = tex2D<float4>(stage_texture1,first_coordinate+texel_step);
-    return lerp(lerp(ul,ur,weight.x),lerp(ll,lr,weight.x),weight.y);
+    return gxm_sample(stage_texture1, coordinates, sampling[1], sampling_filters[1], sampling_addressing[1]);
 }
 float4 sample_2(float2 coordinates) {
     if (sampling[2].w == 0.0) return float4(1.0);
     // Keep inactive samplers bound to immutable white storage: a compiler may
     // hoist a nondependent query (SDK graphics guide 2.6).
     if (sampling[2].z == 0.0) return tex2D<float4>(stage_texture2, coordinates);
-    // Native bilinear exceeds 2/255; keep the qualified point/float path.
-    float2 position = coordinates * sampling[2].xy - 0.5;
-    float2 base = floor(position), weight = position-base;
-    float2 first_coordinate = (base+0.5)/sampling[2].xy;
-    float2 texel_step = 1.0/sampling[2].xy;
-    float4 ul = tex2D<float4>(stage_texture2,first_coordinate);
-    float4 ur = tex2D<float4>(stage_texture2,first_coordinate+float2(texel_step.x,0.0));
-    float4 ll = tex2D<float4>(stage_texture2,first_coordinate+float2(0.0,texel_step.y));
-    float4 lr = tex2D<float4>(stage_texture2,first_coordinate+texel_step);
-    return lerp(lerp(ul,ur,weight.x),lerp(ll,lr,weight.x),weight.y);
+    return gxm_sample(stage_texture2, coordinates, sampling[2], sampling_filters[2], sampling_addressing[2]);
 }
 float4 sample_3(float2 coordinates) {
     if (sampling[3].w == 0.0) return float4(1.0);
     // Keep inactive samplers bound to immutable white storage: a compiler may
     // hoist a nondependent query (SDK graphics guide 2.6).
     if (sampling[3].z == 0.0) return tex2D<float4>(stage_texture3, coordinates);
-    // Native bilinear exceeds 2/255; keep the qualified point/float path.
-    float2 position = coordinates * sampling[3].xy - 0.5;
-    float2 base = floor(position), weight = position-base;
-    float2 first_coordinate = (base+0.5)/sampling[3].xy;
-    float2 texel_step = 1.0/sampling[3].xy;
-    float4 ul = tex2D<float4>(stage_texture3,first_coordinate);
-    float4 ur = tex2D<float4>(stage_texture3,first_coordinate+float2(texel_step.x,0.0));
-    float4 ll = tex2D<float4>(stage_texture3,first_coordinate+float2(0.0,texel_step.y));
-    float4 lr = tex2D<float4>(stage_texture3,first_coordinate+texel_step);
-    return lerp(lerp(ul,ur,weight.x),lerp(ll,lr,weight.x),weight.y);
+    return gxm_sample(stage_texture3, coordinates, sampling[3], sampling_filters[3], sampling_addressing[3]);
 }
 
 float4 stage_operation(float operation, float4 first, float4 second, float alpha) {

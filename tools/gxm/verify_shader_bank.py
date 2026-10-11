@@ -22,6 +22,9 @@ def verify_bank(directory: Path, sources: Path):
         version = identity.get("compiler_version")
         if not isinstance(version, str) or not version.strip() or not digest(identity.get("compiler_sha256")):
             raise ValueError("missing GXM compiler identity")
+        sampling = identity.get('sampling_sha256')
+        if not digest(sampling) or hashlib.sha256((sources/'sampling.cginc').read_bytes()).hexdigest() != sampling.lower():
+            raise ValueError('shared sampling digest differs; rerun scripts/gxm_shaders.ps1')
         records = identity.get("shaders")
         if not isinstance(records, list) or len(records) != len(SHADERS):
             raise ValueError("incomplete GXM shader bank")

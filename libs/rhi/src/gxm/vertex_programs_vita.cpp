@@ -97,7 +97,7 @@ PrepareResult VertexPrograms::prepare(const FrameList& frame, std::vector<std::o
         }
         VertexKey key; key.entry = entry; key.blend = blend_key(draw.pipeline);
         if (!vertex_binding_plan(snapshot,draw.layout,key.bindings,err)) return PrepareResult::DriverFailure;
-        if (program_reads_texture(draw.program,0)) key.fragment = draw.textures[0].sampler.min == Filter::Linear ?
+        if (program_reads_texture(draw.program,0)) key.fragment = manual_texture_filter(draw.textures[0].sampler) ?
             VertexFragment::Linear : VertexFragment::Point;
         if (full_fragment(draw)) {
             key.fragment=VertexFragment::Full;

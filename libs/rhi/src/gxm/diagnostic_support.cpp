@@ -1,6 +1,7 @@
 #include "diagnostic_support.h"
 #include "raster_state.h"
 #include <rhi/vertex_payload.h>
+#include <cmath>
 
 namespace rhi::gxm {
 namespace {
@@ -60,10 +61,6 @@ std::string diagnostic_error(const FrameList& frame) {
     for (const auto& create : frame.texture_creates()) {
         if (!valid_texture_desc(create.desc))
             return "GXM diagnostic texture descriptor is not supported";
-        // Mip ownership/storage is prepared, but manual filter/LOD parity must
-        // pass actual-RHI device qualification before admitting mip sampling.
-        if (create.desc.mip_levels != 1)
-            return "GXM mip sampling is not yet qualified";
     }
     for (const auto& draw : frame.draws()) {
         if (diagnostic_draw_bytes(draw) > kDiagnosticSlotBytes)
@@ -112,12 +109,10 @@ std::string diagnostic_error(const FrameList& frame) {
             if (slot && texture.texture && !full) return "GXM diagnostic supports stage zero texture bindings only";
             if (!texture.texture) continue;
             const auto& sampler = texture.sampler;
-            // SDK texture.h: MIRROR requires SWIZZLED, not LINEAR storage.
-            if (sampler.u == AddressMode::Mirror || sampler.v == AddressMode::Mirror ||
-                unsigned(sampler.u) > unsigned(AddressMode::Clamp) || unsigned(sampler.v) > unsigned(AddressMode::Clamp) ||
+            if (unsigned(sampler.u) > unsigned(AddressMode::Clamp) || unsigned(sampler.v) > unsigned(AddressMode::Clamp) ||
                 unsigned(sampler.min) > unsigned(Filter::Linear) || unsigned(sampler.mag) > unsigned(Filter::Linear) ||
-                unsigned(sampler.mip) > unsigned(Filter::Linear) || sampler.lod_bias != 0)
-                return "GXM diagnostic linear texture sampler is not implemented";
+                unsigned(sampler.mip) > unsigned(Filter::Linear) || !std::isfinite(sampler.lod_bias))
+                return "GXM invalid texture sampler";
         }
         if (draw.prim != Prim::TriangleList && draw.prim != Prim::TriangleStrip)
             return "GXM diagnostic primitive is not implemented";

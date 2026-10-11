@@ -21,7 +21,7 @@ bool TextureMemory::descriptors(const FrameList& frame, const TexturePlan& plan,
         if (!plan.draws[index][stage]) continue;
         const auto& image = *plan.draws[index][stage];
         const auto& sampler = frame.draws()[index].textures[stage].sampler;
-        const bool manual = manual_linear_filter(image.desc, sampler);
+        const bool manual = manual_texture_filter(sampler);
         SceGxmTexture texture{};
         const auto address = [](AddressMode mode) {
             return mode == AddressMode::Wrap ? SCE_GXM_TEXTURE_ADDR_REPEAT : SCE_GXM_TEXTURE_ADDR_CLAMP;
@@ -40,7 +40,12 @@ bool TextureMemory::descriptors(const FrameList& frame, const TexturePlan& plan,
         if (!check(init, "initialize sampled texture", err) ||
             !check(sceGxmTextureSetMinFilter(&texture, filter(manual ? Filter::Point : sampler.min)), "sampled min filter", err) ||
             !check(sceGxmTextureSetMagFilter(&texture, filter(manual ? Filter::Point : sampler.mag)), "sampled mag filter", err) ||
-            !check(sceGxmTextureSetMipFilter(&texture, SCE_GXM_TEXTURE_MIP_FILTER_DISABLED), "disable sampled mips", err) ||
+            // Manual queries interpolate levels in float; native point uses
+            // nearest mip selection. DISABLED disables inter-mip filtering,
+            // not mip addressing (SDK constants.h / texture.h).
+            !check(sceGxmTextureSetMipFilter(&texture, SCE_GXM_TEXTURE_MIP_FILTER_DISABLED), "sampled mip filter", err) ||
+            !check(sceGxmTextureSetMipmapCount(&texture,sampler.mipmaps?image.desc.mip_levels:1), "sampled mip count",err) ||
+            !check(sceGxmTextureSetLodBias(&texture,31), "neutral native LOD bias",err) ||
             !check(sceGxmTextureSetUAddrMode(&texture, address(sampler.u)), "sampled U address", err) ||
             !check(sceGxmTextureSetVAddrMode(&texture, address(sampler.v)), "sampled V address", err) ||
             !check(sceGxmTextureValidate(&texture), "validate sampled texture", err)) return false;

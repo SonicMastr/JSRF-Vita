@@ -116,8 +116,16 @@ uint32_t initialize_texture_revision(const TextureWrite& write, void* pool) {
     std::memcpy(destination+end,source+end,write.image.bytes-end);
     return write.image.bytes-level.bytes;
 }
-bool manual_linear_filter(const TextureDesc&, const Sampler& sampler) {
-    return sampler.min == Filter::Linear && sampler.mag == Filter::Linear;
+bool manual_texture_filter(const Sampler& sampler) {
+    return sampler.min==Filter::Linear || sampler.mag==Filter::Linear ||
+        sampler.u==AddressMode::Mirror || sampler.v==AddressMode::Mirror ||
+        sampler.lod_bias!=0 || (sampler.mipmaps && sampler.mip==Filter::Linear);
+}
+TextureSampling texture_sampling(const TextureDesc& desc, const Sampler& sampler) {
+    return {{float(desc.width),float(desc.height),manual_texture_filter(sampler)?1.0f:0.0f,1.0f},
+        {sampler.min==Filter::Linear?1.0f:0.0f,sampler.mag==Filter::Linear?1.0f:0.0f,
+            sampler.mip==Filter::Linear?1.0f:0.0f,sampler.mipmaps?float(desc.mip_levels-1):0.0f},
+        {float(sampler.u),float(sampler.v),sampler.lod_bias,sampler.mipmaps?1.0f:0.0f}};
 }
 TextureImage* TextureHeap::find(uint32_t offset) {
     const auto image = std::find_if(images_.begin(), images_.end(), [offset](const TextureImage& value) {
@@ -243,10 +251,6 @@ bool TextureHeap::prepare(const FrameList& frame, uint64_t serial, uint64_t comp
             TextureDraw textures{};
             for (unsigned slot = 0; slot < textures.size(); ++slot) if (program_reads_texture(draw.program, int(slot))) {
                 auto* image = next.find(next.current_.at(draw.textures[slot].texture));
-                const auto& sampler = draw.textures[slot].sampler;
-                if (sampler.min != sampler.mag) {
-                    err = "GXM mixed min/mag texture filters are not qualified"; return false;
-                }
                 image->last_fragment = serial;
                 textures[slot] = *image;
             }

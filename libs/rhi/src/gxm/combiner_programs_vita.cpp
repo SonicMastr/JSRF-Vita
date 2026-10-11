@@ -46,7 +46,7 @@ bool CombinerPrograms::initialize(SceGxmShaderPatcher* patcher, GxmCombinerBank 
         "rgb_inputs", "alpha_inputs", "rgb_outputs",       "alpha_outputs",   "stage_c0",
         "stage_c1",   "final_c0",     "final_c1",          "fog_color",       "bump",
         "final_abcd", "final_efg",    "combiner_settings", "combiner_extras", "texture_modes",
-        "sampling",   "stage_color",  "stage_alpha",       "pixel_settings"};
+        "sampling",   "stage_color",  "stage_alpha",       "pixel_settings", "sampling_filters", "sampling_addressing"};
     for (unsigned i = 0; i < uniforms_.size(); ++i) {
         uniforms_[i] = sceGxmProgramFindParameterByName(fp, names[i]);
         if (!uniforms_[i] ||
@@ -81,14 +81,14 @@ bool CombinerPrograms::uniforms(SceGxmContext* context, const DrawCall& draw, co
                                 const TextureDescriptors& descriptors, std::string& err,
                                 unsigned draw_index) {
     // Pure float/byte packing is shared with GLES2; no GL API reaches GXM.
-    float sampling[4][4]{};
+    float sampling[4][4]{}, filters[4][4]{}, addressing[4][4]{};
     for (unsigned i = 0; i < 4; ++i) {
         sampling[i][0] = sampling[i][1] = 1;
         if (images[i]) {
-            sampling[i][0] = float(images[i]->desc.width);
-            sampling[i][1] = float(images[i]->desc.height);
-            sampling[i][2] = manual_linear_filter(images[i]->desc, draw.textures[i].sampler) ? 1.0f : 0.0f;
-            sampling[i][3] = 1;
+            const auto state=texture_sampling(images[i]->desc,draw.textures[i].sampler);
+            std::copy(state.size.begin(),state.size.end(),sampling[i]);
+            std::copy(state.filters.begin(),state.filters.end(),filters[i]);
+            std::copy(state.addressing.begin(),state.addressing.end(),addressing[i]);
         }
         if (!check(sceGxmSetFragmentTexture(context, i, descriptors[i] ? &*descriptors[i] : &white_),
                    "bind combiner texture stage", err))
@@ -128,8 +128,8 @@ bool CombinerPrograms::uniforms(SceGxmContext* context, const DrawCall& draw, co
                              sampling[0],
                              color[0],
                              alpha[0],
-                             settings};
-    const unsigned counts[] = {32, 32, 32, 32, 32, 32, 4, 4, 4, 16, 4, 4, 4, 4, 4, 16, 8, 8, 4};
+                             settings, filters[0], addressing[0]};
+    const unsigned counts[] = {32, 32, 32, 32, 32, 32, 4, 4, 4, 16, 4, 4, 4, 4, 4, 16, 8, 8, 4, 16, 16};
     void* buffer = nullptr;
     if (!check(sceGxmReserveFragmentDefaultUniformBuffer(context, &buffer), "reserve combiner uniforms", err))
         return false;
@@ -192,8 +192,12 @@ bool CombinerPrograms::create(unsigned slot, const CombinerProgramKey& key, std:
                 name = "bump_" + std::to_string(i - 19);
             else if (i < 27)
                 name = "native_sampling_" + std::to_string(i - 23);
-            else
+            else if (i == 27)
                 name = "alpha_test";
+            else if (i < 32)
+                name = "native_filters_" + std::to_string(i-28);
+            else
+                name = "native_addressing_" + std::to_string(i-32);
             const auto* parameter = sceGxmProgramFindParameterByName(program, name.c_str());
             if (parameter &&
                 (sceGxmProgramParameterGetCategory(parameter) != SCE_GXM_PARAMETER_CATEGORY_UNIFORM ||
@@ -262,14 +266,14 @@ SceGxmFragmentProgram* CombinerPrograms::fragment(const PipelineState& pipeline,
 }
 bool CombinerPrograms::specialized_uniforms(SceGxmContext* context, const DrawCall& draw,
                                             const TextureDraw& images, unsigned slot, std::string& err) {
-    float sampling[4][4]{};
+    float sampling[4][4]{}, filters[4][4]{}, addressing[4][4]{};
     for (unsigned i = 0; i < 4; ++i) {
         sampling[i][0] = sampling[i][1] = 1;
         if (images[i]) {
-            sampling[i][0] = float(images[i]->desc.width);
-            sampling[i][1] = float(images[i]->desc.height);
-            sampling[i][2] = manual_linear_filter(images[i]->desc, draw.textures[i].sampler) ? 1.0f : 0.0f;
-            sampling[i][3] = 1;
+            const auto state=texture_sampling(images[i]->desc,draw.textures[i].sampler);
+            std::copy(state.size.begin(),state.size.end(),sampling[i]);
+            std::copy(state.filters.begin(),state.filters.end(),filters[i]);
+            std::copy(state.addressing.begin(),state.addressing.end(),addressing[i]);
         }
     }
     const auto& parameters = sources_[materials_[slot].source].uniforms;
@@ -298,8 +302,12 @@ bool CombinerPrograms::specialized_uniforms(SceGxmContext* context, const DrawCa
                 value = draw.combiner.bump[i - 19];
             else if (i < 27)
                 value = sampling[i - 23];
-            else
+            else if (i == 27)
                 value = alpha;
+            else if (i < 32)
+                value = filters[i-28];
+            else
+                value = addressing[i-32];
             if (!check(sceGxmSetUniformDataF(buffer, parameters[i], 0, 4, value),
                        "set direct combiner uniform", err))
                 return false;

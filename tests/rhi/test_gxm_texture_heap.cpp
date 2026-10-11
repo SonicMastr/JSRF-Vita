@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 #include "gxm/texture_heap.h"
+#include "gxm/diagnostic_support.h"
+#include <limits>
 
 namespace {
 using namespace rhi;
@@ -223,25 +225,50 @@ TEST_CASE("GXM mip-chain admission bounds complete storage and rolls back reject
     CHECK_FALSE(plan.writes[0].copy_source); CHECK(heap.resident_bytes()==96);
 }
 
-TEST_CASE("GXM linear filtering selects explicit interpolation and rejects mixed min mag atomically") {
+TEST_CASE("GXM filtering admits mixed min mag and retains explicit interpolation") {
     gxm::TextureHeap heap;
     gxm::TexturePlan plan;
     std::string err;
     REQUIRE(heap.prepare(initial_texture(), 1, 0, plan, err));
-    CHECK(gxm::manual_linear_filter(plan.draws[0][0]->desc, {}));
-    CHECK(gxm::manual_linear_filter({TextureFormat::RGBA8, 4, 2, 1}, {}));
-    Sampler point; point.min = point.mag = Filter::Point;
-    CHECK_FALSE(gxm::manual_linear_filter(plan.draws[0][0]->desc, point));
+    CHECK(gxm::manual_texture_filter({}));
+    CHECK(gxm::manual_texture_filter({}));
+    Sampler point; point.min = point.mag = Filter::Point; point.mipmaps=false;
+    CHECK_FALSE(gxm::manual_texture_filter(point));
     auto frame = reused_texture(false);
     auto mixed = frame.draws()[0]; mixed.textures[0].sampler.mag = Filter::Point;
     FrameList rejected;
     rejected.begin_frame(2); rejected.begin_pass({}, {});
     mixed.vertices = rejected.allocate(mixed.vertices.size);
     rejected.draw(mixed); rejected.end_pass(); rejected.present();
-    CHECK_FALSE(heap.prepare(rejected, 2, 1, plan, err));
-    CHECK(err == "GXM mixed min/mag texture filters are not qualified");
-    CHECK(heap.resident_images() == 1); CHECK(plan.draws.empty());
-    CHECK(heap.prepare(frame, 2, 1, plan, err));
+    REQUIRE_MESSAGE(heap.prepare(rejected, 2, 1, plan, err),err);
+    CHECK(heap.resident_images() == 1); REQUIRE(plan.draws.size()==1);
+    CHECK(gxm::manual_texture_filter(mixed.textures[0].sampler));
+}
+
+TEST_CASE("GXM complete sampler admission packs exact LOD and chooses the point fast path") {
+    const TextureDesc desc{TextureFormat::BC2,9,5,4};
+    Sampler sampler; sampler.min=Filter::Point; sampler.mag=Filter::Linear;
+    sampler.u=AddressMode::Mirror; sampler.v=AddressMode::Clamp; sampler.lod_bias=3.0625f;
+    const auto values=gxm::texture_sampling(desc,sampler);
+    CHECK(values.size==std::array<float,4>{9,5,1,1});
+    CHECK(values.filters==std::array<float,4>{0,1,1,3});
+    CHECK(values.addressing==std::array<float,4>{1,2,3.0625f,1});
+    FrameList frame; frame.begin_frame(1); frame.create_texture(1,desc);
+    frame.begin_pass({},{}); draw_texture(frame,1); frame.end_pass(); frame.present();
+    auto mixed=frame.draws()[0]; mixed.textures[0].sampler=sampler;
+    FrameList admitted; admitted.begin_frame(1); admitted.create_texture(1,desc); admitted.begin_pass({},{});
+    mixed.vertices=admitted.allocate(mixed.vertices.size); admitted.draw(mixed); admitted.end_pass(); admitted.present();
+    CHECK(gxm::diagnostic_error(admitted).empty());
+    sampler.min=sampler.mag=sampler.mip=Filter::Point; sampler.u=sampler.v=AddressMode::Wrap; sampler.lod_bias=0;
+    CHECK_FALSE(gxm::manual_texture_filter(sampler));
+    sampler.mipmaps=false; sampler.mip=Filter::Linear;
+    CHECK_FALSE(gxm::manual_texture_filter(sampler));
+    const auto base_only=gxm::texture_sampling(desc,sampler);
+    CHECK(base_only.filters[3]==0); CHECK(base_only.addressing[3]==0);
+    sampler.lod_bias=std::numeric_limits<float>::quiet_NaN(); mixed.textures[0].sampler=sampler;
+    FrameList invalid; invalid.begin_frame(1); invalid.create_texture(1,desc); invalid.begin_pass({},{});
+    mixed.vertices=invalid.allocate(mixed.vertices.size); invalid.draw(mixed); invalid.end_pass(); invalid.present();
+    CHECK_FALSE(gxm::diagnostic_error(invalid).empty());
 }
 
 TEST_CASE("GXM texture updates copy on write until fragment completion rather than vertex completion") {

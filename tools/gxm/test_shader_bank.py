@@ -16,6 +16,8 @@ class ShaderBankTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.sources = self.root / "sources"
         self.sources.mkdir()
+        shared = self.sources / 'sampling.cginc'
+        shared.write_bytes(b'synthetic shared sampling')
         self.records = []
         for name in sorted(SHADERS):
             source = self.sources / (name + ".cg")
@@ -32,7 +34,8 @@ class ShaderBankTests(unittest.TestCase):
                 "gxp_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                 "sdb_sha256": hashlib.sha256(symbols.read_bytes()).hexdigest()})
         self.manifest = {"schema": 1, "compiler_version": "synthetic compiler",
-            "compiler_sha256": "a" * 64, "shaders": self.records}
+            "compiler_sha256": "a" * 64, "shaders": self.records,
+            "sampling_sha256": hashlib.sha256(shared.read_bytes()).hexdigest()}
         self.save()
 
     def save(self):
@@ -44,6 +47,16 @@ class ShaderBankTests(unittest.TestCase):
     def test_changed_source_rejects_stale_gxp(self):
         (self.sources / "present.vert.cg").write_bytes(b"changed source")
         with self.assertRaisesRegex(ValueError, "source digest"):
+            verify_bank(self.root, self.sources)
+
+    def test_changed_shared_sampling_source_rejects_stale_gxp(self):
+        shared = self.sources / 'sampling.cginc'
+        shared.write_bytes(b'synthetic shared sampling')
+        self.manifest['sampling_sha256'] = hashlib.sha256(shared.read_bytes()).hexdigest()
+        self.save()
+        verify_bank(self.root, self.sources)
+        shared.write_bytes(b'changed shared sampling')
+        with self.assertRaisesRegex(ValueError, 'sampling digest'):
             verify_bank(self.root, self.sources)
 
     def test_changed_binary_or_symbols_reject(self):

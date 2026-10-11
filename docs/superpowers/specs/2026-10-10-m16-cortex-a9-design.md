@@ -459,8 +459,9 @@ on both the asymmetric 3x2 and 2x2 tests. Keep point sampling as one
 nondependent query; use a separate offline linear-filter shader that
 interpolates four point samples in float. This is a measured compatibility
 choice, not a hardware-filter performance claim. The initial level-zero path
-requires matching min/mag filters; mixed min/mag, MIRROR on linear storage,
-nonzero LOD bias and mips reject before submission. Level-zero sampled BC1/BC2
+required matching min/mag filters and rejected mixed filters, MIRROR on linear
+storage, nonzero LOD bias and mips; the extension below qualifies these domains.
+Level-zero sampled BC1/BC2
 use native UBC1/UBC2 swizzled storage. SDK texture.h disallows compressed linear
 storage; SDK sce_texture_core swizzle/gxt_util define power-of-two padding of
 the 4x4 block grid, Y-first Morton ordering and rectangular remaining bits.
@@ -487,9 +488,33 @@ whole level. A queued partial-mip revision copies the unchanged prefix/suffix
 from its pinned predecessor and initializes only the replaced level; completed
 revisions update in place. Report preserved native mip bytes separately from
 source uploads and zero initialization so CDRAM copy cost remains visible.
-This preparation does not admit mip sampling: the diagnostic gate stays closed
-until filter/LOD, NPOT level interpretation and native/CPU parity pass actual
-device references. See [mip ownership](../notes/2026-10-10-m16-gxm-mip-ownership.md).
+Ownership preparation alone did not admit mip sampling. The completed sampler
+extension shares one authored Cg helper across fixed, generic and specialized
+fragments and includes its digest in both offline banks. Preserve independent
+min/mag filters, point/linear mip selection, finite floating LOD bias, disabled
+mips and wrap/clamp/mirror. Fold each mirror point tap in the shader because
+SDK texture.h restricts native MIRROR on linear/arbitrary storage. Retain the
+nondependent native point-query fast path without mirror, bias or mip
+interpolation. Other configurations query native point samples at explicit
+levels and interpolate bilinear/trilinear results in float.
+
+Derive LOD from unfurled projected UV derivatives and logical base dimensions;
+clamp to the admitted mip chain. Follow OpenGL 2.0 sections 3.8.8/3.8.9 for the
+RHI filter contract: magnification ends at lambda 0.5 for linear mag / point
+min with mips, otherwise at zero; nearest mip half ties select the lower level.
+Compare squared footprints at discrete boundaries rather than trusting log2
+rounding. Native mip interpolation is disabled, native bias is neutral, and
+the shader applies the current floating bias without integer quantization.
+Do not treat analytic boundary fixtures with inexact native interpolation as
+proof of a filter defect: exact-tie tests use binary-exact footprints and M5's
+zero-w projection fallback; unit-w/NPOT tests still straddle the boundary.
+
+Normal/Razor actual-RHI runs qualify 639 independent fixed/generic/material
+sampler references per geometry pool, including nonconstant NPOT mip levels,
+mixed min/mag, bias, mirror borders and queued partial updates. Native/CPU
+probes match 109 cases exactly. This removes the diagnostic sampled-mip gate,
+not the production renderer gate. See [sampler qualification](../notes/2026-10-11-m16-gxm-samplers.md)
+and [mip ownership](../notes/2026-10-10-m16-gxm-mip-ownership.md).
 Keep four independent 32-program families (color, point, linear, full
 combiner), bounded to 128 fixed patched programs in total. The 32 native
 vertex/fragment pair budget remains separate. Full NV2A and shader/resource budgets remain

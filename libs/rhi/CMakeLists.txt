@@ -12,6 +12,10 @@ add_library(rhi_commands STATIC
   src/gles2/program_inputs.cpp
   src/draw_types.cpp)
 target_include_directories(rhi_commands PUBLIC include PRIVATE src)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/gxm/shaders/sampling.cginc" JSRF_GXM_SAMPLING_CG)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/gxm/shaders/sampling.cginc)
+configure_file(src/gxm/sampling_source.h.in generated/gxm_sampling_source.h @ONLY)
+target_include_directories(rhi_commands PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_features(rhi_commands PUBLIC cxx_std_17)
 target_link_libraries(rhi_commands PUBLIC xshader)
 
@@ -125,6 +129,7 @@ if(VITA AND JSRF_GXM_SHADER_DIR)
       src/gxm/shaders/present.vert.cg src/gxm/shaders/present.frag.cg
       src/gxm/shaders/texture.vert.cg src/gxm/shaders/texture.frag.cg
       src/gxm/shaders/texture_linear.frag.cg
+      src/gxm/shaders/sampling.cginc
       src/gxm/shaders/combiner.vert.cg src/gxm/shaders/combiner.frag.cg
       ${CMAKE_SOURCE_DIR}/tools/gxm/verify_shader_bank.py
       ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_gxp.cmake
