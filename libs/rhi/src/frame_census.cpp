@@ -3,6 +3,8 @@
 #include <rhi/native_vertices.h>
 #include "gxm/combiner_bank.h"
 #include "gxm/diagnostic_support.h"
+#include "gxm/fixed_vertices.h"
+#include "gxm/vertex_keys.h"
 #include "texture_table.h"
 #include <algorithm>
 #include <filesystem>
@@ -33,6 +35,20 @@ struct Combination {
                vertex_flags == other.vertex_flags;
     }
 };
+struct VertexPair {
+    // Exact shader ID substitutes for a live bank pointer. SIZE_MAX is the
+    // single immutable fixed-function source; numeric CPU fallbacks add no pair.
+    size_t source = SIZE_MAX;
+    gxm::VertexBindingPlan bindings;
+    gxm::VertexFragment fragment = gxm::VertexFragment::Color;
+    gxm::BlendKey blend;
+    bool specialized = false;
+    GxmCombinerKey combiner{};
+    bool operator==(const VertexPair& other) const {
+        return source==other.source && bindings==other.bindings && fragment==other.fragment &&
+            blend==other.blend && specialized==other.specialized && combiner==other.combiner;
+    }
+};
 template<class T> size_t remember(std::vector<T>& entries, const T& value, size_t limit, std::string& err) {
     const auto found = std::find(entries.begin(), entries.end(), value);
     if (found != entries.end()) return size_t(found - entries.begin());
@@ -43,6 +59,31 @@ template<class T> size_t remember(std::vector<T>& entries, const T& value, size_
     entries.push_back(value);
     return entries.size() - 1;
 }
+struct PairModel {
+    std::vector<VertexPair> pairs;
+    std::vector<std::vector<size_t>> recent_frames;
+    FrameCensusPairStats counts;
+    bool add(const VertexPair& key, std::vector<size_t>& frame_pairs, size_t limit, std::string& err) {
+        const auto id=remember(pairs,key,limit,err);
+        if (id==SIZE_MAX) return false;
+        remember(frame_pairs,id,limit,err);
+        return err.empty();
+    }
+    void finish(std::vector<size_t> frame_pairs) {
+        counts.unique_pairs=pairs.size();
+        counts.peak_frame_pairs=std::max(counts.peak_frame_pairs,frame_pairs.size());
+        if (recent_frames.size()==3) recent_frames.erase(recent_frames.begin());
+        recent_frames.push_back(std::move(frame_pairs));
+        // M16 census contract: a hypothetical three-submission working set,
+        // not observed GPU completion and not permission to evict live handles.
+        std::vector<bool> seen(pairs.size());
+        size_t total=0;
+        for (const auto& frame:recent_frames) for (const auto id:frame) if (!seen[id]) {
+            seen[id]=true; ++total;
+        }
+        counts.peak_three_frame_pairs=std::max(counts.peak_three_frame_pairs,total);
+    }
+};
 void json_string(std::ostream& out, const std::string& value) {
     out << '"';
     constexpr char digits[] = "0123456789abcdef";
@@ -62,6 +103,11 @@ template<class T> void json_numbers(std::ostream& out, const T& values) {
         out << uint64_t(value);
     }
     out << ']';
+}
+void json_pair_counts(std::ostream& out, const FrameCensusPairStats& counts) {
+    out << "{\"unique_pairs\":" << counts.unique_pairs
+        << ",\"peak_frame_pairs\":" << counts.peak_frame_pairs
+        << ",\"peak_three_frame_pairs\":" << counts.peak_three_frame_pairs << '}';
 }
 } // namespace
 
@@ -83,6 +129,8 @@ struct FrameCensus::State {
     std::vector<Combination> combinations;
     std::map<std::string, uint64_t> first_errors;
     std::map<std::string, uint64_t> domain_errors;
+    PairModel generic_pairs, specialized_pairs;
+    std::string pair_model_error;
     bool complete = true;
     size_t texture_creates = 0;
 };
@@ -108,8 +156,13 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     ++stats.frames;
     const auto diagnostic = gxm::diagnostic_error(frame);
     if (!diagnostic.empty()) ++state.first_errors[diagnostic];
+    if (stats.vertex_pair_model_complete && !diagnostic.empty()) {
+        stats.vertex_pair_model_complete=false;
+        state.pair_model_error=diagnostic;
+    }
     stats.peak_frame_geometry = std::max(stats.peak_frame_geometry, uint64_t(gxm::diagnostic_geometry_bytes(frame)));
     for (const auto& update : frame.texture_updates()) stats.upload_bytes += update.data.size;
+    std::vector<size_t> generic_frame_pairs, specialized_frame_pairs;
     for (const auto& draw : frame.draws()) {
         const auto mode = size_t(draw.program.vertex);
         if (mode >= stats.mode_draws.size()) {
@@ -140,9 +193,11 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
                 state.limit, err);
         }
         size_t shader = SIZE_MAX;
+        bool native_accepted=false;
         if (draw.program.vertex == VertexMode::Nv2a) {
             std::string domain_error;
-            if (native_vertex_bindings_supported(frame, draw, domain_error)) ++stats.native_domain_accepted;
+            native_accepted=native_vertex_bindings_supported(frame, draw, domain_error);
+            if (native_accepted) ++stats.native_domain_accepted;
             else {
                 ++stats.native_domain_rejected; ++state.domain_errors[domain_error];
                 auto packed = draw;
@@ -179,6 +234,26 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
         const auto combination = remember(state.combinations, key, state.limit, err);
         if (!err.empty()) { state.complete = false; return false; }
         ++state.combinations[combination].draws;
+        if (stats.vertex_pair_model_complete && (program.vertex==VertexMode::FixedFunction || native_accepted)) {
+            VertexPair pair; pair.source=shader;
+            const bool bound=program.vertex==VertexMode::FixedFunction ?
+                gxm::fixed_vertex_binding_plan(draw.layout,pair.bindings,state.pair_model_error) :
+                gxm::vertex_binding_plan(draw.vertex_data->shader(),draw.layout,pair.bindings,state.pair_model_error);
+            pair.blend=gxm::blend_key(draw.pipeline); pair.fragment=gxm::vertex_fragment(draw);
+            bool modeled=bound && state.generic_pairs.add(pair,generic_frame_pairs,state.limit,state.pair_model_error);
+            if (modeled) {
+                pair.specialized=program.combiners && pair.fragment==gxm::VertexFragment::Full;
+                if (pair.specialized) pair.combiner=material.combiner;
+                modeled=state.specialized_pairs.add(pair,specialized_frame_pairs,state.limit,state.pair_model_error);
+            }
+            if (!modeled) stats.vertex_pair_model_complete=false;
+        }
+    }
+    if (stats.vertex_pair_model_complete) {
+        state.generic_pairs.finish(std::move(generic_frame_pairs));
+        state.specialized_pairs.finish(std::move(specialized_frame_pairs));
+        stats.generic_vertex_pairs=state.generic_pairs.counts;
+        stats.specialized_vertex_pairs=state.specialized_pairs.counts;
     }
     stats.vertex_programs = state.shaders.size();
     stats.layouts = state.layouts.size(); stats.materials = state.materials.size();
@@ -225,6 +300,13 @@ void FrameCensus::write_json(std::ostream& out) const {
     out << ",\"fragment_lag\":3,\"peak_texture_bytes\":" << n.peak_texture_bytes
         << ",\"peak_texture_extent\":" << n.peak_texture_extent
         << ",\"peak_texture_images\":" << n.peak_texture_images << ",\"cow_revisions\":" << n.cow_revisions;
+    out << ",\"vertex_pair_model\":{\"complete\":" << (n.vertex_pair_model_complete ? "true" : "false")
+        << ",\"error\":"; json_string(out,s.pair_model_error);
+    out << ",\"raw_bank_assumption\":\"all_recorded_programs_available\""
+        << ",\"specialized_bank_assumption\":\"all_live_combiner_keys_available\""
+        << ",\"numeric_cpu_fallbacks_excluded\":true,\"window_submissions\":3,\"generic\":";
+    json_pair_counts(out,n.generic_vertex_pairs); out << ",\"specialized\":";
+    json_pair_counts(out,n.specialized_vertex_pairs); out << '}';
     out << ",\"vertex_programs\":[";
     bool first = true;
     for (const auto& entry : s.shaders) {

@@ -72,6 +72,111 @@ TEST_CASE("RHI census metadata limit fails explicitly rather than truncating cov
     CHECK(err.find("metadata limit") != std::string::npos);
 }
 
+TEST_CASE("RHI census vertex pairs use fetch and fragment keys rather than dynamic vertex or raster state") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    for (uint64_t number=1;number<=4;++number) {
+        FrameList frame; frame.begin_frame(number);
+        if (number==1) frame.create_texture(1,{TextureFormat::RGBA8,1,1,1});
+        frame.begin_pass({},{});
+        DrawCall draw; draw.program.vertex=VertexMode::FixedFunction;
+        draw.layout.stride=16; draw.layout.count=1;
+        draw.layout.attributes[0]={AttribSlot::Position,AttribType::Float4,0};
+        draw.vertices=frame.allocate(3*16); draw.count=3;
+        draw.program.lighting=number==2;
+        draw.pipeline.depth_enable=number==2;
+        draw.pipeline.cull=number==2 ? CullMode::Back : CullMode::None;
+        if (number>=3) {
+            draw.program.stages[0]={StageOp::SelectArg1,StageArg::Texture,StageArg::Current,
+                StageOp::SelectArg1,StageArg::Texture,StageArg::Current};
+            draw.textures[0].texture=1;
+            draw.textures[0].sampler.min=draw.textures[0].sampler.mag=
+                number==4 ? Filter::Linear : Filter::Point;
+            draw.textures[0].sampler.mipmaps=false;
+        }
+        frame.draw(draw); frame.end_pass(); frame.present();
+        REQUIRE_MESSAGE(census.observe(frame,err),err);
+    }
+    const auto& pairs=census.stats().generic_vertex_pairs;
+    CHECK(pairs.unique_pairs==3); CHECK(pairs.peak_frame_pairs==1);
+    CHECK(pairs.peak_three_frame_pairs==3);
+    CHECK(census.stats().specialized_vertex_pairs.unique_pairs==3);
+    CHECK(census.stats().vertex_pair_model_complete);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"vertex_pair_model\":")!=std::string::npos);
+}
+
+TEST_CASE("RHI census generic vertex pairs share uniform combiners while offline material pairs remain distinct") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    FrameList frame; frame.begin_frame(1); frame.begin_pass({},{});
+    DrawCall draw; draw.program.vertex=VertexMode::FixedFunction;
+    draw.layout.stride=16; draw.layout.count=1;
+    draw.layout.attributes[0]={AttribSlot::Position,AttribType::Float4,0};
+    draw.vertices=frame.allocate(3*16); draw.count=3; draw.program.combiners=true;
+    frame.draw(draw);
+    draw.program.alpha_test=CompareFunc::Greater;
+    frame.draw(draw); frame.end_pass(); frame.present();
+    REQUIRE_MESSAGE(census.observe(frame,err),err);
+    CHECK(census.stats().generic_vertex_pairs.unique_pairs==1);
+    CHECK(census.stats().generic_vertex_pairs.peak_frame_pairs==1);
+    CHECK(census.stats().specialized_vertex_pairs.unique_pairs==2);
+    CHECK(census.stats().specialized_vertex_pairs.peak_frame_pairs==2);
+}
+
+TEST_CASE("RHI census vertex pair working set advances on empty frames and never truncates a full model") {
+    using namespace rhi;
+    FrameCensus census(2); std::string err;
+    for (uint64_t number=1;number<=4;++number) {
+        auto frame=census_frame(number,number==1,false);
+        // Use the existing owned bytes with fixed-function fetch. The two
+        // sampler classes and two blend states need three pairs but only two
+        // entries in every earlier structural category.
+        DrawCall draw=frame.draws()[0]; draw.program.vertex=VertexMode::FixedFunction;
+        draw.textures[0].sampler.mipmaps=false;
+        draw.textures[0].sampler.min=draw.textures[0].sampler.mag=number==2 ? Filter::Linear : Filter::Point;
+        draw.pipeline.blend_enable=number>=3;
+        FrameList modeled; modeled.begin_frame(number);
+        if (number==1) modeled.create_texture(1,{TextureFormat::RGBA8,3,2,1});
+        modeled.begin_pass({},{}); draw.vertices=modeled.allocate(3*48);
+        modeled.draw(draw); modeled.end_pass(); modeled.present();
+        REQUIRE_MESSAGE(census.observe(modeled,err),err);
+    }
+    CHECK_FALSE(census.stats().vertex_pair_model_complete);
+    CHECK(census.stats().generic_vertex_pairs.unique_pairs==2);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"vertex_pair_model\":{\"complete\":false")!=std::string::npos);
+    CHECK(report.str().find("metadata limit exhausted")!=std::string::npos);
+
+    FrameCensus window;
+    for (uint64_t number=1;number<=6;++number) {
+        FrameList frame; frame.begin_frame(number); frame.begin_pass({},{});
+        DrawCall draw; draw.program.vertex=VertexMode::FixedFunction;
+        draw.layout.stride=16; draw.layout.count=1;
+        draw.layout.attributes[0]={AttribSlot::Position,AttribType::Float4,0};
+        draw.vertices=frame.allocate(3*16); draw.count=3;
+        draw.pipeline.color_write_mask=uint8_t(number);
+        frame.draw(draw); frame.end_pass(); frame.present();
+        REQUIRE(window.observe(frame,err));
+    }
+    CHECK(window.stats().generic_vertex_pairs.unique_pairs==6);
+    CHECK(window.stats().generic_vertex_pairs.peak_three_frame_pairs==3);
+    for (uint64_t number=7;number<=9;++number) {
+        FrameList empty; empty.begin_frame(number); empty.present();
+        REQUIRE(window.observe(empty,err));
+    }
+    FrameList next; next.begin_frame(10); next.begin_pass({},{});
+    DrawCall draw; draw.program.vertex=VertexMode::FixedFunction;
+    draw.layout.stride=16; draw.layout.count=1;
+    draw.layout.attributes[0]={AttribSlot::Position,AttribType::Float4,0};
+    draw.vertices=next.allocate(3*16); draw.count=3;
+    draw.pipeline.color_write_mask=7; next.draw(draw);
+    draw.pipeline.color_write_mask=8; next.draw(draw);
+    next.end_pass(); next.present(); REQUIRE(window.observe(next,err));
+    CHECK(window.stats().generic_vertex_pairs.unique_pairs==8);
+    CHECK(window.stats().generic_vertex_pairs.peak_three_frame_pairs==3);
+}
+
 TEST_CASE("RHI census exact shader identity includes words after END and releases snapshots") {
     rhi::FrameCensus census; std::string err;
     xshader_test::Fields position;
@@ -106,6 +211,8 @@ TEST_CASE("RHI census exact shader identity includes words after END and release
     CHECK(census.stats().native_domain_accepted == 2);
     CHECK(census.stats().native_domain_rejected == 1);
     CHECK(census.stats().peak_numeric_fallback_draw_geometry == 144);
+    CHECK(census.stats().generic_vertex_pairs.unique_pairs == 1);
+    CHECK(census.stats().generic_vertex_pairs.peak_frame_pairs == 1);
     std::ostringstream report; census.write_json(report);
     CHECK(report.str().find("\"draws\":2,\"words\"") != std::string::npos);
 }

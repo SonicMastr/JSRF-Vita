@@ -6,6 +6,11 @@
 #include <filesystem>
 
 namespace rhi {
+struct FrameCensusPairStats {
+    // Potential GXM fixed/native pairs with complete offline banks assumed.
+    // Three-frame demand is a model, not measured GPU handle retirement.
+    size_t unique_pairs = 0, peak_frame_pairs = 0, peak_three_frame_pairs = 0;
+};
 struct FrameCensusStats {
     // Vertex totals count submitted elements (including repeated indices).
     uint64_t frames = 0, draws = 0, vertices = 0;
@@ -19,6 +24,8 @@ struct FrameCensusStats {
     size_t vertex_programs = 0, layouts = 0, materials = 0;
     uint64_t native_domain_accepted = 0, native_domain_rejected = 0;
     bool texture_model_complete = true;
+    FrameCensusPairStats generic_vertex_pairs, specialized_vertex_pairs;
+    bool vertex_pair_model_complete = true;
 };
 class FrameCensus {
 public:

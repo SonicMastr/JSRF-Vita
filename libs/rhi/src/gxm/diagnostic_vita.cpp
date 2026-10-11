@@ -604,7 +604,9 @@ void Diagnostic::report_statistics() {
     if (reported_) return;
     reported_ = true;
     if (!options_.log) return;
-    char line[256];
+    // Keep the pair/source fields even when all five draw counters grow to
+    // their full 64-bit decimal width (M16 admission statistics contract).
+    char line[512];
     std::snprintf(line, sizeof line, "GXM diagnostic: %llu frames, %llu geometry bytes, %llu vertex waits, %llu mid-scene flushes; %u-byte fixed pool; %u fragment programs",
         static_cast<unsigned long long>(frames_), static_cast<unsigned long long>(bytes_),
         static_cast<unsigned long long>(waits_), static_cast<unsigned long long>(flushes_), geometry_.size(),

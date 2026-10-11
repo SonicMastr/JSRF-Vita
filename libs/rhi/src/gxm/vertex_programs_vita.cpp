@@ -158,12 +158,8 @@ PrepareResult VertexPrograms::prepare_impl(const FrameList& frame, std::vector<s
                 }
                 if (!vertex_binding_plan(*snapshot,draw.layout,key.bindings,err)) return PrepareResult::DriverFailure;
             }
-            if (program_reads_texture(draw.program,0)) key.fragment = manual_texture_filter(draw.textures[0].sampler) ?
-                VertexFragment::Linear : VertexFragment::Point;
-            if (full_fragment(draw)) {
-                key.fragment=VertexFragment::Full;
-                if (!selected.empty()) key.combiner=selected[i].entry;
-            }
+            key.fragment=vertex_fragment(draw);
+            if (key.fragment==VertexFragment::Full && !selected.empty()) key.combiner=selected[i].entry;
             const auto index = proposed.add(key);
             if (!index) {
                 ++delta.budget_rejections;

@@ -6,6 +6,7 @@
 
 namespace rhi::gxm {
 enum class VertexFragment { Color, Point, Linear, Full };
+VertexFragment vertex_fragment(const DrawCall&);
 struct VertexKey {
     bool fixed_function = false;
     const GxmVertexBankEntry* entry = nullptr;

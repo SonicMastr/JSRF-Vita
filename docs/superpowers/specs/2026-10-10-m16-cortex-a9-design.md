@@ -86,6 +86,14 @@ This does not enlarge device pools. Unsupported/exhausted models stop peak
 accumulation and report incomplete. Apply the existing native numeric guard and
 measure expanded CPU fallback draw storage separately; neither preliminary
 admission nor a first-error-per-frame histogram proves whole-game GPU coverage.
+Model fixed/native vertex pairs from exact source identity, the shared typed
+binding plan, normalized GXM blend key and actual fragment selector. Exclude
+PreTransformed and numeric CPU fallbacks. Report generic-combiner and hypothetical
+all-live-specialized-bank demand separately, with explicit bank assumptions,
+lifetime distinct pairs, per-frame and three-submission working-set peaks.
+Use bounded metadata; an unsupported/exhausted pair model stops accumulating
+and reports incomplete independently of the rest of the census. The window is
+not observed GPU completion and cannot authorize eviction of submitted handles.
 The [live census note](../notes/2026-10-11-m16-rhi-census.md) records the schema,
 measured requirements and remaining adoption gates.
 
