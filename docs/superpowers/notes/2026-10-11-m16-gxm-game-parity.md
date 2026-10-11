@@ -60,7 +60,70 @@ report approximately 8.84 MiB free at 2251 and 23.74 MiB at 2851, inside
 already allocated heap storage. CDRAM free is 66 MiB and contiguous main free
 19 MiB at both selected frames. These distinct pools cannot be summed into an
 unqualified reserve claim. The full native runtime memory/headroom gate stays
-open; the earlier held-reserve footprint probes do not establish it here.
+open for the public build; the earlier held-reserve footprint probes do not
+establish it here. The later private candidate below exercises the actual host.
+
+### Actual cached reserve, private heap candidate
+
+An ordinary cached `USER_RW` eight-MiB block was allocated, touched at every
+4,096-byte page and held until process exit. With the unchanged 64-MiB newlib
+heap, the actual game fails: guest threads cannot start and hashes diverge at
+frame one. This is a runtime failure, not just an unfavorable free-memory query.
+The older uncached allocate/free check did not test the same lifetime or pool.
+
+A private 48-MiB heap candidate completes the same 50-second virtual route in
+Console Size mode with that cached block still held. It exits zero, renders
+2,998 frames and matches all 2,999 guest records against the reference prefix.
+Both selected GPU images are byte-identical to the prior 64-MiB GPU route.
+Free user RAM is 14 MiB at startup and 13 MiB at both selected frames, in
+addition to the held block. At 2251 the heap arena is 46,125,056 bytes with
+36,853,728 used and 9,271,328 free; at 2851 it is 38,100,992 with 20,063,432
+used and 18,037,560 free. These heap statistics describe a separate allocation.
+
+The frozen candidate SELF SHA-256 is
+`8b67c549f2bfec9acef549f410a8a71a976c77c82cd1b7a6b03bbe1ec1a4e681`;
+raw ELF is `dd756253c4072acd9b41e608b5f7b4a7a0c5885e2c5fc1c32eba30ed2fe75d6d`.
+Artifacts are private `gxm-held-reserve-v{1,2}-gpu` under the M16 profiling
+artifact root. Public heap constants remain unchanged: GLES2, profiling,
+additional game routes and concurrent audio require their own qualification.
+The original config and Console Size setting 1 were restored, with fresh
+readback and a shell-only process snapshot after reboot.
+
+### Single-frame replay isolates the vertex differences
+
+A private Windows observer records owned RHI snapshots at 2251 and 2851 in
+approximately 15.6 seconds. Decode/validate/re-encode is byte-identical for both
+files. They contain 588/70 draws, 230/163 live textures and the full owned
+microcode, constants, vertex/index data and texture levels. No snapshot,
+microcode, shader bank or image enters source control.
+
+Standalone Vita replay restores those textures and executes each selected
+frame with identical fresh black/color/depth/stencil history. It reproduces
+the same five different pixels per frame and the original 1/2 pixels outside
+2/255. The GPU replay images are byte-identical to the actual-game GPU images.
+The replay does not reconstruct arbitrary prior backbuffer or target history,
+so this agreement is evidence for these inputs, not a general replay contract.
+
+Strict `-invpos` variants for all 18 live vertex programs produce exactly the
+same images and counters as the baseline. That compiler option is rejected
+as a fix for these differences; no public compiler profile changes.
+
+Keeping the live GPU bank but lowering only draw 296 at 2251 through the
+existing GXM packed CPU fallback removes its sole out-of-tolerance pixel.
+The remaining four differences have maximum delta 2. Lowering only draw 54
+at 2851 removes both out-of-tolerance pixels; the remaining three differences
+have maximum delta 1. The GPU counts fall only from 158 to 157 and from 7
+to 6. These are diagnostic substitutions, not game-specific production
+exceptions. They locate the responsible draws; raw arithmetic, clip conversion
+and rasterization still need separation to identify the actual cause.
+
+Private evidence: `game-frame-replay-v1-console.log`,
+`game-frame-isolation-v3-console.log`, and
+`held-reserve-and-replay-v1-comparison.json`. The first isolation attempt used
+the generic full CPU layout, which the GXM diagnostic correctly rejected.
+The successful retry uses its existing packed fallback and validates the
+modified frame before submission. All replay jobs terminate, and the final
+device snapshot contains only SceShell with memory setting 1.
 
 ## Partial mip chains affect the desktop reference
 
