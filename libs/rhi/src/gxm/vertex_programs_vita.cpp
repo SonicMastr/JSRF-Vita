@@ -33,21 +33,39 @@ bool VertexPrograms::initialize(SceGxmShaderPatcher* patcher, GxmVertexBank bank
     std::memcpy(static_cast<uint8_t*>(zero_.data())+kFixedDefaultsOffset,defaults.data(),sizeof defaults);
     return true;
 }
-bool VertexPrograms::create(unsigned slot, const VertexKey& key, const VertexProgramSnapshot* snapshot, std::string& err, SceGxmShaderPatcherId selected_fragment) {
-    auto& result = variants_[slot];
-    const auto* program = reinterpret_cast<const SceGxmProgram*>(key.fixed_function ?
-        generated::kGxmFixedFunctionVertex : key.entry->gxp);
+bool VertexPrograms::source_id(const SceGxmProgram* program, size_t stored_bytes,
+                               SceGxmShaderPatcherId& id, std::string& err) {
+    // M16 registration contract: bank storage is immutable for this backend's
+    // lifetime. Shared IDs let CreateVertexProgram find existing fetch handles;
+    // layouts/blends/fragment links must not re-register the same offline GXP.
+    for (unsigned i=0;i<source_count_;++i) if (sources_[i].definition==program) {
+        if (sources_[i].stored_bytes!=stored_bytes) {
+            err="GXM native vertex bank GXP length mismatch"; return false;
+        }
+        id=sources_[i].id; return true;
+    }
     // The bank is immutable generated build data, not a user byte stream.
     // SceGxmProgram is opaque; use SDK reflection, never sizeof(host type).
     // psp2cgc rounds file storage to four bytes; GetSize excludes that tail.
     // Checked on all 127 native RHI bank files (M16 native-Cg note).
     const uint64_t program_bytes = sceGxmProgramGetSize(program);
-    const auto stored_bytes=key.fixed_function ? sizeof generated::kGxmFixedFunctionVertex : key.entry->gxp_bytes;
     if ((program_bytes + 3) / 4 * 4 != stored_bytes) {
         err = "GXM native vertex bank GXP length mismatch"; return false;
     }
+    if (source_count_==sources_.size()) { err="GXM vertex source registration budget exhausted"; return false; }
+    auto& source=sources_[source_count_];
     if (!check(sceGxmProgramCheck(program),"check native vertex bank GXP",err) ||
-        !check(sceGxmShaderPatcherRegisterProgram(patcher_,program,&result.id),"register native vertex bank",err)) return false;
+        !check(sceGxmShaderPatcherRegisterProgram(patcher_,program,&source.id),"register native vertex bank",err)) return false;
+    source.definition=program; source.stored_bytes=stored_bytes;
+    ++source_count_; id=source.id; return true;
+}
+bool VertexPrograms::create(unsigned slot, const VertexKey& key, const VertexProgramSnapshot* snapshot, std::string& err, SceGxmShaderPatcherId selected_fragment) {
+    auto& result = variants_[slot];
+    const auto* program = reinterpret_cast<const SceGxmProgram*>(key.fixed_function ?
+        generated::kGxmFixedFunctionVertex : key.entry->gxp);
+    SceGxmShaderPatcherId id=nullptr;
+    if (!source_id(program,key.fixed_function ? sizeof generated::kGxmFixedFunctionVertex : key.entry->gxp_bytes,id,err))
+        return false;
     std::vector<SceGxmVertexAttribute> attributes;
     const char* fixed_names[]={"position","normal","color","secondary","uv0","uv1","uv2","uv3","point_size"};
     for (unsigned i=0;i<key.bindings.count;++i) {
@@ -68,7 +86,7 @@ bool VertexPrograms::create(unsigned slot, const VertexKey& key, const VertexPro
     }
     const SceGxmVertexStream streams[] = {{key.bindings.stride,SCE_GXM_INDEX_SOURCE_INDEX_16BIT},
                                           {0,SCE_GXM_INDEX_SOURCE_INDEX_16BIT}};
-    if (!check(sceGxmShaderPatcherCreateVertexProgram(patcher_,result.id,attributes.data(),attributes.size(),
+    if (!check(sceGxmShaderPatcherCreateVertexProgram(patcher_,id,attributes.data(),attributes.size(),
         streams,2,&result.vertex),"patch native compact vertex layout",err)) return false;
     const auto blend = blend_info(key.blend);
     // Graphics guide 5.9: link against this exact vertex GXP to remap sparse
@@ -219,13 +237,22 @@ bool VertexPrograms::uniforms(SceGxmContext* context, unsigned index, const Draw
 bool VertexPrograms::zero_stream(SceGxmContext* context, std::string& err) {
     return check(sceGxmSetVertexStream(context,1,zero_.data()),"native undeclared zero stream",err);
 }
+unsigned VertexPrograms::registered_sources() const {
+    return source_count_;
+}
 void VertexPrograms::reset() {
     if (patcher_) for (auto& variant : variants_) {
         if (variant.fragment) (void)sceGxmShaderPatcherReleaseFragmentProgram(patcher_,variant.fragment);
         if (variant.vertex) (void)sceGxmShaderPatcherReleaseVertexProgram(patcher_,variant.vertex);
-        if (variant.id) (void)sceGxmShaderPatcherUnregisterProgram(patcher_,variant.id);
         variant = {};
     }
+    // Shared fetch handles acquire one patcher reference per pair. Release
+    // all vertex/fragment references before unregistering any source once.
+    if (patcher_) for (auto& source : sources_) {
+        if (source.id) (void)sceGxmShaderPatcherUnregisterProgram(patcher_,source.id);
+        source={};
+    }
+    source_count_=0;
     keys_ = {}; matches_ = {}; pending_.reset(); patcher_ = nullptr; zero_.reset();
 }
 } // namespace rhi::gxm

@@ -59,6 +59,7 @@ void texture(DrawCall& draw) {
 bool fixed_vertex_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::string& err) {
     using namespace rhi;
     frames=0; const auto initial=backend.texture_statistics();
+    const auto initial_vertices=backend.vertex_statistics();
     // Deliberately nonsymmetric rows and W=2. Object W=7 must be ignored:
     // the small transformed quad centers at NDC(.25,.25), pixel(400,180).
     {
@@ -237,8 +238,10 @@ bool fixed_vertex_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std
         frame.create_texture(kTexture+1,{TextureFormat::RGBA8,1,1,1});
         frame.draw(draw); frame.end_pass(); frame.present();
         const auto before=backend.texture_statistics(); const auto programs=backend.vertex_statistics().programs;
+        const auto sources=backend.vertex_statistics().registered_sources;
         if (backend.execute(frame,err) || err.find("pair budget")==std::string::npos ||
-            backend.vertex_statistics().programs!=programs || backend.texture_statistics().resident_images!=before.resident_images) {
+            backend.vertex_statistics().programs!=programs || backend.vertex_statistics().registered_sources!=sources ||
+            backend.texture_statistics().resident_images!=before.resident_images) {
             err="GXM fixed pair overflow mutated cache/resources or was accepted"; return false;
         }
         err.clear();
@@ -250,6 +253,12 @@ bool fixed_vertex_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std
     if (!backend.execute(cleanup,err)) return false;
     ++frames;
     if (backend.texture_statistics().resident_images!=initial.resident_images) { err="GXM fixed texture cleanup differs"; return false; }
+    const unsigned expected_sources=initial_vertices.registered_sources+(initial_vertices.fixed_gpu_draws ? 0 : 1);
+    if (backend.vertex_statistics().registered_sources!=expected_sources) {
+        err="GXM fixed pairs duplicate the same offline vertex registration: expected "+
+            std::to_string(expected_sources)+" got "+std::to_string(backend.vertex_statistics().registered_sources);
+        return false;
+    }
     sceClibPrintf("GXM fixed vertices PASS: %u submissions, matrix/W, unnormalized lighting/clamps, typed/default colors, texgen/matrices, four UVs/full linkage, points/lines/indexing, 32-pair rejection/recovery\n",frames);
     return true;
 }

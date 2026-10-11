@@ -26,12 +26,18 @@ public:
     void reset(); // Drain and destroy the owning context first.
     const VertexStatistics& statistics() const { return statistics_; }
     unsigned size() const { return keys_.size(); }
+    unsigned registered_sources() const;
 private:
     PrepareResult prepare_impl(const FrameList&, std::vector<std::optional<unsigned>>&, std::string&,
                                const std::vector<CombinerSelection>&, bool preflight);
     bool create(unsigned, const VertexKey&, const VertexProgramSnapshot*, std::string&, SceGxmShaderPatcherId);
-    struct Variant {
+    bool source_id(const SceGxmProgram*, size_t stored_bytes, SceGxmShaderPatcherId&, std::string&);
+    struct Source {
+        const SceGxmProgram* definition = nullptr;
+        size_t stored_bytes = 0;
         SceGxmShaderPatcherId id = nullptr;
+    };
+    struct Variant {
         SceGxmVertexProgram* vertex = nullptr;
         SceGxmFragmentProgram* fragment = nullptr;
         const SceGxmProgramParameter* target = nullptr;
@@ -47,6 +53,8 @@ private:
     std::array<SceGxmShaderPatcherId,4> fragment_ids_{};
     VertexKeys keys_;
     std::array<Variant,kMaxVertexPrograms> variants_{};
+    std::array<Source,kMaxVertexPrograms> sources_{};
+    unsigned source_count_ = 0;
     MappedMemory zero_;
     VertexStatistics statistics_;
     struct Pending {

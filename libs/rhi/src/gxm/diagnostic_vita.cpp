@@ -635,10 +635,10 @@ void Diagnostic::report_statistics() {
     std::snprintf(line,sizeof line,"GXM fixed vertex admission: %llu GPU draws; shared 32-pair bound",
         static_cast<unsigned long long>(native.fixed_gpu_draws));
     options_.log(line);
-    std::snprintf(line,sizeof line,"GXM native vertex admission: %llu GPU, %llu CPU draws; %llu bank misses, %llu numeric rejects, %llu budget rejects; %u retained program pairs",
+    std::snprintf(line,sizeof line,"GXM native vertex admission: %llu GPU, %llu CPU draws; %llu bank misses, %llu numeric rejects, %llu budget rejects; %u retained program pairs; %u registered vertex sources",
         static_cast<unsigned long long>(native.gpu_draws),static_cast<unsigned long long>(native.cpu_draws),
         static_cast<unsigned long long>(native.bank_misses),static_cast<unsigned long long>(native.numeric_rejections),
-        static_cast<unsigned long long>(native.budget_rejections),native.programs);
+        static_cast<unsigned long long>(native.budget_rejections),native.programs,native.registered_sources);
     options_.log(line);
     const auto texture = texture_statistics();
     std::snprintf(line, sizeof line,
@@ -656,7 +656,7 @@ GxmTextureStatistics Diagnostic::texture_statistics() const {
 }
 GxmVertexStatistics Diagnostic::vertex_statistics() const {
     const auto& s = native_programs_.statistics();
-    return {s.gpu_draws,s.cpu_draws,s.bank_misses,s.numeric_rejections,s.budget_rejections,native_programs_.size(),s.fixed_gpu_draws};
+    return {s.gpu_draws,s.cpu_draws,s.bank_misses,s.numeric_rejections,s.budget_rejections,native_programs_.size(),s.fixed_gpu_draws,native_programs_.registered_sources()};
 }
 
 Diagnostic::~Diagnostic() {

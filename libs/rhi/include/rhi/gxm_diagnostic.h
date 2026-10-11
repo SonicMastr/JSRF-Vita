@@ -18,6 +18,7 @@ struct GxmVertexStatistics {
     uint64_t gpu_draws = 0, cpu_draws = 0, bank_misses = 0, numeric_rejections = 0, budget_rejections = 0;
     unsigned programs = 0;
     uint64_t fixed_gpu_draws = 0;
+    unsigned registered_sources = 0;
 };
 // Native-GXM bring-up only: 640x480 clip-position/diffuse, GPU fixed-function
 // transforms/lighting/texgen from compact inputs, owned NV2A vertices

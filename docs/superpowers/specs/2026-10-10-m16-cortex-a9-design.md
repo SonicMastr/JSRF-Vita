@@ -687,6 +687,17 @@ zero GPU cost or infer a bandwidth/FPS gain from readback checks.
 
 ## Fixed-function GXM vertex integration
 
+Register each immutable offline vertex GXP once for the retained fixed/native
+pair cache. Its layouts, blends and fragment links use the same registration;
+the SDK shader patcher can find/reuse final vertex programs for matching fetch
+descriptors (`shader_patcher.h`, CreateVertexProgram). The registration table
+shares the existing 32-source upper bound implied by at most 32 retained pairs.
+Admission, numeric guards and pair limits do not change. Release every pair's
+vertex/fragment reference before unregistering each source once, after context
+drain. Failed whole-frame budget admission must allocate no source registration.
+Qualify actual registration counts, typed fetch/pixels, pressure/recovery and
+normal/Razor teardown; report source count separately from retained pair count.
+
 PreTransformed draws retain the M3b R8 coordinate-selection contract: UV1
 selects the second input for stages zero/one; other valid sources select UV0,
 and stages two/three retain their own input. Fixed lighting/matrices stay
