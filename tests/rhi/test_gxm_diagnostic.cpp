@@ -290,7 +290,7 @@ TEST_CASE("GXM clear and viewport admission rejects nonfinite values before subm
     CHECK(disabled.depth == rhi::CompareFunc::Always);
 }
 
-TEST_CASE("GXM target bounds use planned persistent dimensions before GPU submission") {
+TEST_CASE("GXM target admission preserves oversized viewport transforms and clips to the surface") {
     rhi::gxm::TextureHeap heap; rhi::gxm::TexturePlan plan; std::string err;
     rhi::FrameList create; create.begin_frame(1);
     create.create_texture(1, {rhi::TextureFormat::RGBA8, 17, 13, 1, rhi::TextureUsage::ColorTarget});
@@ -307,7 +307,19 @@ TEST_CASE("GXM target bounds use planned persistent dimensions before GPU submis
     draw.vertices = oversized.allocate(3 * 32); draw.viewport = {0,0,18,13,0,1};
     oversized.draw(draw); oversized.end_pass(); oversized.present();
     REQUIRE(heap.prepare(oversized,3,2,plan,err));
-    CHECK_FALSE(rhi::gxm::diagnostic_target_error(oversized,plan).empty());
+    // Graphics guide viewport/region-clip contract: the transform can extend
+    // beyond a color target. BeginScene still clips storage to that surface.
+    CHECK(rhi::gxm::diagnostic_target_error(oversized,plan).empty());
+    rhi::FrameList inherited; inherited.begin_frame(4); inherited.begin_pass({1,0}, {});
+    draw.vertices = inherited.allocate(3 * 32); draw.viewport = {0,0,640,480,0,1};
+    inherited.draw(draw); inherited.end_pass(); inherited.present();
+    REQUIRE(heap.prepare(inherited,4,3,plan,err));
+    CHECK(rhi::gxm::diagnostic_target_error(inherited,plan).empty());
+    rhi::FrameList invalid; invalid.begin_frame(5); invalid.begin_pass({1,0}, {});
+    draw.vertices = invalid.allocate(3 * 32); draw.viewport.width = 4097;
+    invalid.draw(draw); invalid.end_pass(); invalid.present();
+    REQUIRE(heap.prepare(invalid,5,4,plan,err));
+    CHECK_FALSE(rhi::gxm::diagnostic_target_error(invalid,plan).empty());
 }
 
 TEST_CASE("GXM per-pass depth work and absent attachments cannot inherit another target state") {

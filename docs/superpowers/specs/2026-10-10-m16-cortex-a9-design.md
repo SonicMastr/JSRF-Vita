@@ -607,11 +607,20 @@ Scope depth work, history loads, viewport and native payload dimensions to the
 bound pass. A color target without a depth attachment ignores depth/stencil
 clears/tests/writes, as the RHI's optional attachment contract requires.
 
-This target route is integrated in the diagnostic RHI and qualified by 44
+The draw viewport is an affine transform independent of attachment dimensions
+(installed SDK `gxm/context.h`, `sceGxmSetViewport`/`sceGxmBeginScene`; Graphics
+Internals guide, viewport and region clipping). Preserve the transform when it
+extends beyond the target; the scene's valid region and color surface clip the
+result. Retain the finite, positive, 4096-coordinate admission envelope and
+native payload target-dimension checks. Never resize an inherited viewport to
+fit a smaller target.
+
+This target route is integrated in the diagnostic RHI and qualified by 46
 normal/Razor target frames per pool, with zero incremental CPU image traffic.
 Owned native/CPU parity covers 49 cases including 17×13 targets. These results
 do not close other formats/mips, resource-only frames, production budgets or
-real-game gates; see the [target qualification](../notes/2026-10-10-m16-gxm-targets.md).
+real-game gates; see the [target qualification](../notes/2026-10-10-m16-gxm-targets.md)
+and [viewport clipping regression](../notes/2026-10-11-m16-gxm-viewport.md).
 
 The vertex USSE reservation is 128 KiB of ordinary uncached main memory. The
 actual live-bank replay exhausts the former 64 KiB on its eighth native program

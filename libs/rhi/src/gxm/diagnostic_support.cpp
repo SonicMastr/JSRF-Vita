@@ -248,7 +248,12 @@ std::string diagnostic_target_error(const FrameList& frame, const TexturePlan& p
             height = pass.color ? pass.color->desc.height : 480;
         } else if (command == Command::Draw) {
             const auto& draw = frame.draws()[draws++];
-            if (!valid_viewport(draw.viewport,width,height)) return "GXM viewport exceeds its target";
+            // Graphics guide viewport/region clipping and SDK context.h:
+            // SetViewport defines an affine transform, independently of the
+            // color surface. BeginScene clips to the target's valid region.
+            // Preserve the existing 4096 transform envelope; do not resize
+            // an inherited viewport when the game binds a smaller target.
+            if (!valid_viewport(draw.viewport,4096,4096)) return "GXM invalid viewport";
             if (draw.program.vertex == VertexMode::Nv2a &&
                 (draw.vertex_data->width() != float(width) || draw.vertex_data->height() != float(height)))
                 return "GXM native target dimensions disagree with its pass";

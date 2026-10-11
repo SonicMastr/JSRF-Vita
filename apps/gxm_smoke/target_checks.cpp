@@ -110,6 +110,24 @@ bool target_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::stri
         for(auto id:{kA,kB,kDepth,kNewDepth,kChain}) f.destroy_texture(id);
         if(!submit(backend,f,frames,err) || !pixel(backend,320,240,kGreen,err)) return false;
     }
+    // SDK viewport/region clip: a transform larger than the attachment stays
+    // unchanged; the color surface clips its stores. Resizing this viewport
+    // would expose the blue right half in the 17-pixel target.
+    {
+        constexpr TextureId clipped=500050;
+        auto f=begin(frames); f.create_texture(clipped,{TextureFormat::RGBA8,17,13,1,TextureUsage::ColorTarget});
+        f.begin_pass({clipped,0},black());
+        color(f,kRed,.25f,{},area(34,26),-1,0);
+        color(f,kBlue,.25f,{},area(34,26),0,1); f.end_pass(); back(f,clipped);
+        if(!submit(backend,f,frames,err) || !pixel(backend,80,240,kRed,err) ||
+           !pixel(backend,600,240,kRed,err)) return false;
+        f=begin(frames); f.begin_pass({clipped,0},black());
+        auto offset=area(34,26); offset.x=2; offset.y=1;
+        color(f,kRed,.25f,{},offset,-1,0); color(f,kBlue,.25f,{},offset,0,1);
+        f.end_pass(); back(f,clipped); f.destroy_texture(clipped);
+        if(!submit(backend,f,frames,err) || !pixel(backend,40,240,{0,0,0,255},err) ||
+           !pixel(backend,160,240,kRed,err) || !pixel(backend,600,240,kRed,err)) return false;
+    }
     // The real queue's dropped-frame resource merge must retain target draws.
     {
         auto dropped=begin(frames); dropped.create_texture(500100,{TextureFormat::RGBA8,17,13,1,TextureUsage::ColorTarget});
