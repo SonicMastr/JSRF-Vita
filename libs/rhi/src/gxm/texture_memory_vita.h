@@ -14,6 +14,9 @@ public:
                      std::vector<TextureDescriptors>& out, std::string& err);
     void upload(const FrameList& frame, const TexturePlan& plan);
     void reset() { memory_.reset(); }
+    void* data(const TextureImage& image) const {
+        return static_cast<uint8_t*>(memory_.data()) + image.offset;
+    }
     uint64_t upload_bytes() const { return uploaded_; }
     uint64_t initialized_bytes() const { return initialized_; }
     uint64_t copied_images() const { return copies_; }

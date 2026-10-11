@@ -43,6 +43,7 @@ public:
     void retire(uint64_t completed);
     uint32_t resident_bytes() const;
     size_t resident_images() const { return images_.size(); }
+    const std::vector<TextureImage>& image_records() const { return images_; }
 private:
     std::optional<TextureImage> allocate(TextureId id, const TextureDesc& desc);
     TextureImage* find(uint32_t offset);

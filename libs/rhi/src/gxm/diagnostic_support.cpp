@@ -53,24 +53,22 @@ std::string diagnostic_error(const FrameList& frame) {
     if (auto error = validate(frame); !error.empty()) return error;
     // The bring-up backend admits its entire frame before touching GXM. It
     // cannot silently ignore unsupported state as coverage grows (M16-D8).
-    if (frame.pass_count() != 1 || frame.pass_target(0) != Target::Backbuffer)
-        return "GXM diagnostic requires one back-buffer pass";
-    const auto& clear = frame.pass_clear(0);
-    if (!valid_clear(clear)) return "GXM invalid pass clear";
+    if (!frame.pass_count()) return "GXM diagnostic requires a render pass";
+    for (size_t pass=0; pass<frame.pass_count(); ++pass)
+        if (!valid_clear(frame.pass_clear(pass))) return "GXM invalid pass clear";
     for (const auto& op : frame.clears()) if (!valid_clear(op)) return "GXM invalid ordered clear";
     for (const auto& create : frame.texture_creates()) {
         const auto& d = create.desc;
-        if (d.usage != TextureUsage::Sampled || d.format != TextureFormat::RGBA8 || d.mip_levels != 1 ||
+        const auto format = d.usage == TextureUsage::DepthTarget ? TextureFormat::D24S8 : TextureFormat::RGBA8;
+        if (unsigned(d.usage) > unsigned(TextureUsage::DepthTarget) || d.format != format || d.mip_levels != 1 ||
             d.width > 4096 || d.height > 4096)
-            return "GXM diagnostic supports sampled RGBA8 level zero only";
+            return "GXM diagnostic supports RGBA8 color/sample and D24S8 depth level zero only";
     }
     for (const auto& draw : frame.draws()) {
         if (diagnostic_draw_bytes(draw) > kDiagnosticSlotBytes)
             return "GXM diagnostic draw exceeds a bounded geometry slot";
         const bool textured = program_reads_texture(draw.program, 0);
         const bool native = draw.program.vertex == VertexMode::Nv2a;
-        if (native && (draw.vertex_data->width() != 640 || draw.vertex_data->height() != 480))
-            return "GXM diagnostic native target dimensions disagree with its pass";
         const bool full = full_fragment(draw);
         if (!native && full && !(draw.layout == diagnostic_combiner_layout()))
             return "GXM full pixel path requires both colors and four coordinate sets";
@@ -106,7 +104,8 @@ std::string diagnostic_error(const FrameList& frame) {
              unsigned(pipeline.blend_op) > unsigned(BlendOp::Max))))
             return "GXM diagnostic invalid blend state";
         const auto& v = draw.viewport;
-        if (!valid_viewport(v)) return "GXM invalid back-buffer viewport";
+        // Persistent target dimensions are checked after resource planning.
+        if (!valid_viewport(v,4096,4096)) return "GXM invalid viewport";
         for (unsigned slot = 0; slot < 4; ++slot) {
             const auto& texture = draw.textures[slot];
             if (slot && texture.texture && !full) return "GXM diagnostic supports stage zero texture bindings only";
@@ -134,6 +133,26 @@ size_t diagnostic_draw_bytes(const DrawCall& draw) {
     const uint64_t size = (uint64_t(draw.vertices.size) + 15) / 16 * 16 + 32 +
         (uint64_t(draw.count) * 2 + 15) / 16 * 16;
     return size > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(size);
+}
+
+std::string diagnostic_target_error(const FrameList& frame, const TexturePlan& plan) {
+    if (plan.passes.size() != frame.pass_count()) return "GXM target plan pass count differs";
+    size_t passes = 0, draws = 0;
+    uint32_t width = 640, height = 480;
+    for (const auto command : frame.commands()) {
+        if (command == Command::BeginPass) {
+            const auto& pass = plan.passes[passes++];
+            width = pass.color ? pass.color->desc.width : 640;
+            height = pass.color ? pass.color->desc.height : 480;
+        } else if (command == Command::Draw) {
+            const auto& draw = frame.draws()[draws++];
+            if (!valid_viewport(draw.viewport,width,height)) return "GXM viewport exceeds its target";
+            if (draw.program.vertex == VertexMode::Nv2a &&
+                (draw.vertex_data->width() != float(width) || draw.vertex_data->height() != float(height)))
+                return "GXM native target dimensions disagree with its pass";
+        }
+    }
+    return {};
 }
 
 size_t diagnostic_geometry_bytes(const FrameList& frame) {

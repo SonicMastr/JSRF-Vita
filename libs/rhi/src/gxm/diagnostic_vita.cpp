@@ -10,6 +10,8 @@
 #include "texture_memory_vita.h"
 #include "gxm_diagnostic_shaders.h"
 #include "raster_vita.h"
+#include "target_surfaces_vita.h"
+#include "../pass_clear.h"
 
 #include <array>
 #include <cstdlib>
@@ -49,7 +51,7 @@ private:
     bool acquire(gxm::StreamLease& lease, std::string& err);
     bool end_scene(const gxm::StreamLease& lease, std::string& err);
     bool flush_geometry(gxm::StreamLease& lease, std::string& err);
-    bool clear(const ClearOp&, gxm::StreamLease&, std::string&);
+    bool clear(const ClearOp&, const Viewport&, gxm::StreamLease&, std::string&);
     void poll();
     GpuOptions options_;
     GxmVertexBank vertex_bank_;
@@ -77,6 +79,7 @@ private:
     gxm::FragmentPrograms linear_fragments_;
     gxm::TextureHeap textures_;
     gxm::TextureMemory texture_memory_;
+    gxm::TargetSurfaces targets_;
     uint64_t completed_textures_ = 0, texture_waits_ = 0;
     SceGxmRenderTarget* target_ = nullptr;
     SceGxmColorSurface surface_{};
@@ -87,6 +90,7 @@ private:
     uint32_t fragment_serial_ = 0;
     uint64_t frames_ = 0, bytes_ = 0, waits_ = 0, flushes_ = 0;
     uint64_t depth_scenes_ = 0, depth_loads_ = 0;
+    uint64_t scenes_ = 0;
     bool initialized_ = false, scene_open_ = false, failed_ = false, reported_ = false;
 };
 
@@ -284,7 +288,7 @@ bool Diagnostic::flush_geometry(gxm::StreamLease& lease, std::string& err) {
     return acquire(lease, err);
 }
 
-bool Diagnostic::clear(const ClearOp& op, gxm::StreamLease& lease, std::string& err) {
+bool Diagnostic::clear(const ClearOp& op, const Viewport& viewport, gxm::StreamLease& lease, std::string& err) {
     if (!op.color && !op.depth && !op.stencil) return true;
     constexpr uint32_t vertex_bytes = 3 * 32 + 32, index_bytes = 16;
     const auto remaining = slots_.remaining(lease);
@@ -303,7 +307,7 @@ bool Diagnostic::clear(const ClearOp& op, gxm::StreamLease& lease, std::string& 
     sceGxmSetVertexProgram(context_, vertex_);
     sceGxmSetFragmentProgram(context_, fragments_.get({}));
     gxm::set_raster(context_, gxm::clear_state(op));
-    gxm::set_viewport(context_, {});
+    gxm::set_viewport(context_, viewport);
     // SDK graphics 2/11: clears are geometry inside the current scene. HSR
     // can eliminate covered clear fragments without a surface round trip.
     bytes_ += sizeof values + 6;
@@ -319,19 +323,26 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
     err = gxm::diagnostic_error(frame);
     if (!err.empty()) return false;
     if (frames_ && notifications_[kSlotCount] == fragment_serial_) completed_textures_ = frames_;
+    targets_.retire(textures_, completed_textures_);
     auto proposed_textures = textures_;
     gxm::TexturePlan texture_plan;
     gxm::TextureFailure texture_failure;
-    if (!proposed_textures.prepare(frame, frames_ + 1, completed_textures_, texture_plan, err, &texture_failure)) {
-        if (texture_failure != gxm::TextureFailure::BudgetExceeded || completed_textures_ == frames_) return false;
+    for (unsigned attempt=0;;++attempt) {
+        proposed_textures = textures_;
+        const bool prepared = proposed_textures.prepare(frame, frames_ + 1, completed_textures_, texture_plan, err, &texture_failure);
+        if (prepared) {
+            err = gxm::diagnostic_target_error(frame, texture_plan);
+            if (!err.empty()) return false;
+            if (targets_.admits(texture_plan, err)) break;
+        } else if (texture_failure != gxm::TextureFailure::BudgetExceeded) return false;
+        if (attempt || completed_textures_ == frames_) return false;
         // Only pool pressure waits on fragments. Replan once; live resources
         // and same-scene revisions cannot be recovered by waiting here.
         const SceGxmNotification done{notifications_ + kSlotCount, fragment_serial_};
         ++texture_waits_;
         if (!gxm::check(sceGxmNotificationWait(&done), "wait for texture pool", err)) { failed_ = true; return false; }
         completed_textures_ = frames_;
-        proposed_textures = textures_;
-        if (!proposed_textures.prepare(frame, frames_ + 1, completed_textures_, texture_plan, err)) return false;
+        targets_.retire(textures_, completed_textures_);
     }
     // Every family preflights before any creates a missing variant.
     if (!combiners_.admits(frame,err)) return false;
@@ -373,29 +384,77 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
     }
     std::vector<gxm::TextureDescriptors> texture_descriptors;
     if (!texture_memory_.descriptors(frame, texture_plan, texture_descriptors, err)) { failed_ = true; return false; }
+    const auto target_prepared = targets_.prepare(texture_plan, texture_memory_, err);
+    if (target_prepared != gxm::PrepareResult::Ready) {
+        failed_ = target_prepared == gxm::PrepareResult::DriverFailure; return false;
+    }
     texture_memory_.upload(frame, texture_plan);
     textures_ = std::move(proposed_textures);
     gxm::StreamLease lease{};
-    if (!acquire(lease, err)) { failed_ = true; return false; }
-    const bool uses_depth = gxm::depth_stencil_work(frame);
-    const bool loads_depth = gxm::needs_depth_history(frame, depth_history_);
-    sceGxmDepthStencilSurfaceSetForceLoadMode(&depth_, loads_depth ? SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_ENABLED : SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_DISABLED);
-    if (!gxm::check(sceGxmBeginScene(context_, 0, target_, nullptr, nullptr, nullptr, &surface_, uses_depth ? &depth_ : &unused_depth_),
-        "begin scene", err)) { slots_.abort(lease); failed_ = true; return false; }
-    scene_open_ = true;
-    sceGxmSetViewport(context_, 320, 320, 240, -240, 0.5f, 0.5f);
-    // SDK context.h: the default W clamp is enabled at 1e-5. NV2A's
-    // signed 2^-64 clamp already belongs to our vertex tail; apply it once.
-    sceGxmSetWClampEnable(context_, SCE_GXM_WCLAMP_MODE_DISABLED);
+    const auto depth_work = gxm::depth_stencil_work_by_pass(frame);
+    bool uses_depth = false, loads_depth = false, depth_attachment = true;
+    bool* stored_depth = nullptr;
+    Viewport target_viewport{};
     auto* base = static_cast<uint8_t*>(geometry_.data());
     size_t draw_index = 0;
     size_t clear_index = 0;
+    size_t pass_index = 0;
     SceGxmVertexProgram* last_vertex = nullptr;
     std::optional<gxm::RasterState> last_raster;
     for (const auto command : frame.commands()) {
-        if (command == Command::BeginPass || command == Command::Clear) {
-            const auto& op = command == Command::BeginPass ? frame.pass_clear(0) : frame.clears()[clear_index++];
-            if (!clear(op, lease, err)) { failed_ = true; break; }
+        if (command == Command::BeginPass) {
+            const auto& pass = texture_plan.passes[pass_index];
+            auto op = frame.pass_clear(pass_index);
+            auto* render_target = target_;
+            auto* color_surface = &surface_;
+            auto* depth_surface = &depth_;
+            stored_depth = &depth_history_;
+            target_viewport = {};
+            bool history = depth_history_;
+            if (pass.color) {
+                const auto binding = targets_.binding(pass);
+                render_target = binding.target; color_surface = binding.color;
+                depth_surface = binding.depth; stored_depth = binding.depth_written;
+                history = stored_depth && *stored_depth;
+                bool absent_depth = true;
+                op = detail::first_use_clear(op, *binding.color_written,
+                    stored_depth ? *stored_depth : absent_depth);
+                target_viewport.width = float(pass.color->desc.width);
+                target_viewport.height = float(pass.color->desc.height);
+            }
+            depth_attachment = depth_surface != nullptr;
+            if (!depth_attachment) op.depth = op.stencil = false;
+            uses_depth = depth_attachment && (depth_work[pass_index] || op.depth || op.stencil);
+            loads_depth = uses_depth && history && !(op.depth && op.stencil);
+            ++pass_index;
+            if (!acquire(lease, err)) { failed_ = true; break; }
+            if (depth_surface) sceGxmDepthStencilSurfaceSetForceLoadMode(depth_surface,
+                loads_depth ? SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_ENABLED : SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_DISABLED);
+            if (!gxm::check(sceGxmBeginScene(context_, 0, render_target, nullptr, nullptr, nullptr, color_surface,
+                uses_depth ? depth_surface : &unused_depth_), "begin scene", err)) {
+                slots_.abort(lease); failed_ = true; break;
+            }
+            scene_open_ = true;
+            // SDK context.h: NV2A already performs its signed W clamp.
+            sceGxmSetWClampEnable(context_, SCE_GXM_WCLAMP_MODE_DISABLED);
+            last_vertex = nullptr; last_raster.reset();
+            if (!clear(op, target_viewport, lease, err)) { failed_ = true; break; }
+            continue;
+        }
+        if (command == Command::EndPass) {
+            if (!end_scene(lease, err)) { failed_ = true; break; }
+            // SDK Graphics guide 3.5: fragment scenes execute in submission
+            // order. The last scene notification therefore fences this frame's
+            // target images; vertex-texture dependencies are not admitted.
+            ++scenes_;
+            if (uses_depth) { *stored_depth = true; ++depth_scenes_; }
+            if (loads_depth) ++depth_loads_;
+            continue;
+        }
+        if (command == Command::Clear) {
+            auto op = frame.clears()[clear_index++];
+            if (!depth_attachment) op.depth = op.stencil = false;
+            if (!clear(op, target_viewport, lease, err)) { failed_ = true; break; }
             if (op.color || op.depth || op.stencil) { last_vertex = nullptr; last_raster.reset(); }
             continue;
         }
@@ -415,10 +474,10 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
             (texture ? (linear ? linear_fragments_ : texture_fragments_) : fragments_).get(draw.pipeline);
         if (!fragment) { err = "GXM missing prepared fragment program"; failed_ = true; break; }
         sceGxmSetFragmentProgram(context_, fragment);
-        const auto raster = gxm::raster_state(draw.pipeline);
+        const auto raster = gxm::raster_state(draw.pipeline, depth_attachment);
         if (!last_raster || !(*last_raster == raster)) { gxm::set_raster(context_, raster); last_raster = raster; }
         // Native tails already apply Xbox window-space/depth transforms.
-        gxm::set_viewport(context_, frame.draws()[i].program.vertex == VertexMode::Nv2a ? Viewport{} : draw.viewport);
+        gxm::set_viewport(context_, frame.draws()[i].program.vertex == VertexMode::Nv2a ? target_viewport : draw.viewport);
         const auto remaining = slots_.remaining(lease);
         if (!remaining) { err = "GXM invalid recording lease"; failed_ = true; break; }
         if (*remaining < gxm::diagnostic_draw_bytes(draw) && !flush_geometry(lease, err)) {
@@ -469,16 +528,13 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
     const std::string draw_error = err;
     // A failed flush may already have submitted this lease. Close the scene
     // without reusing or submitting that lease again, then drain on teardown.
-    bool ended;
-    if (failed_ && !slots_.remaining(lease)) {
+    if (scene_open_ && failed_ && !slots_.remaining(lease)) {
         const int status = sceGxmEndScene(context_, nullptr, nullptr);
         scene_open_ = status < 0;
-        ended = gxm::check(status, "end failed scene", err);
-    } else ended = end_scene(lease, err);
+        (void)gxm::check(status, "end failed scene", err);
+    } else if (scene_open_) (void)end_scene(lease, err);
     if (failed_ && !draw_error.empty()) err = draw_error;
-    if (!ended || failed_) return false;
-    if (uses_depth) { depth_history_ = true; ++depth_scenes_; }
-    if (loads_depth) ++depth_loads_;
+    if (failed_) return false;
     if (!display_.present(context_, err)) { failed_ = true; return false; }
     ++frames_;
     return true;
@@ -521,8 +577,11 @@ void Diagnostic::report_statistics() {
         static_cast<unsigned long long>(waits_), static_cast<unsigned long long>(flushes_), geometry_.size(),
         fragments_.size() + texture_fragments_.size() + linear_fragments_.size() + combiners_.size());
     options_.log(line);
-    std::snprintf(line, sizeof line, "GXM depth history: %llu scenes, %llu forced loads; %u-byte uncached-main backing",
+    std::snprintf(line, sizeof line, "GXM depth history: %llu scenes, %llu forced loads; %u-byte back-buffer uncached-main backing",
         static_cast<unsigned long long>(depth_scenes_), static_cast<unsigned long long>(depth_loads_), depth_memory_.size());
+    options_.log(line);
+    std::snprintf(line, sizeof line, "GXM passes: %llu scenes; %u native color targets, %u depth images",
+        static_cast<unsigned long long>(scenes_), unsigned(targets_.colors()), unsigned(targets_.depths()));
     options_.log(line);
     // SDK shader_patcher.h: report actual allocations, independently of the
     // reserved mapped pools and geometry/texture traffic.
@@ -574,6 +633,7 @@ Diagnostic::~Diagnostic() {
     }
     std::free(host_memory_);
     display_.reset();
+    targets_.reset();
     if (patcher_) {
         native_programs_.reset();
         combiners_.reset();

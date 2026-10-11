@@ -499,6 +499,23 @@ mismatched attachments and budget exhaustion atomically. Do not expose target
 frame admission until native surfaces/scenes, per-pass viewport/dimensions,
 direct sampling and retirement are integrated and device-qualified.
 
+Bound native color rendering objects to 32 alongside the image budget; depth
+surface descriptors follow the bounded image records independently. Preflight
+the object budget before patching programs or allocating new resources. Retire
+only accepted destroyed ids after their fragment completion. Use one queued
+scene per native target as the initial bounded firmware allocation (SDK
+render_target.h); production queue-depth tuning requires profiling. Every RHI
+pass opens/closes its own scene, retaining clear geometry inside that scene.
+Scope depth work, history loads, viewport and native payload dimensions to the
+bound pass. A color target without a depth attachment ignores depth/stencil
+clears/tests/writes, as the RHI's optional attachment contract requires.
+
+This target route is integrated in the diagnostic RHI and qualified by 44
+normal/Razor target frames per pool, with zero incremental CPU image traffic.
+Owned native/CPU parity covers 49 cases including 17×13 targets. These results
+do not close other formats/mips, resource-only frames, production budgets or
+real-game gates; see the [target qualification](../notes/2026-10-10-m16-gxm-targets.md).
+
 The old 64 KiB fragment USSE pool fails linking the second generic combiner.
 Use a bounded 3 MiB uncached-main fragment USSE reservation for this diagnostic
 checkpoint: 32 fixed full variants plus at most 32 native full pairs, along with

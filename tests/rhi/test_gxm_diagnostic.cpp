@@ -59,7 +59,7 @@ TEST_CASE("GXM diagnostic admission rejects unsupported frames before submission
     auto draw = frame.draws()[0];
     frame.reset();
     frame.begin_frame(2);
-    SUBCASE("target textures") { frame.begin_pass({1,2}, {}); }
+    SUBCASE("target textures") { frame.begin_pass({0,2}, {}); }
     SUBCASE("cull") { draw.pipeline.cull = rhi::CullMode(255); frame.begin_pass({}, {}); }
     SUBCASE("depth") { draw.pipeline.depth_func = rhi::CompareFunc(255); frame.begin_pass({}, {}); }
     SUBCASE("stencil") { draw.pipeline.stencil.pass = rhi::StencilOp(255); frame.begin_pass({}, {}); }
@@ -68,7 +68,7 @@ TEST_CASE("GXM diagnostic admission rejects unsupported frames before submission
     SUBCASE("viewport") { draw.viewport.width = -64; frame.begin_pass({}, {}); }
     SUBCASE("layout") { draw.layout.attributes[1].offset = 12; frame.begin_pass({}, {}); }
     SUBCASE("texture commands") {
-        frame.create_texture(1, {rhi::TextureFormat::RGBA8, 2, 2, 1, rhi::TextureUsage::ColorTarget});
+        frame.create_texture(1, {rhi::TextureFormat::RGBA8, 2, 2, 1, rhi::TextureUsage::DepthTarget});
         frame.begin_pass({}, {});
     }
     const float vertices[3][8]{};
@@ -94,6 +94,25 @@ TEST_CASE("GXM admits ordered clears and complete back-buffer raster state") {
     frame.end_pass(); frame.present();
     CHECK_MESSAGE(rhi::gxm::diagnostic_error(frame).empty(), rhi::gxm::diagnostic_error(frame));
 }
+
+TEST_CASE("GXM admits target passes followed by direct back-buffer sampling") {
+    rhi::FrameList frame; frame.begin_frame(1);
+    frame.create_texture(1, {rhi::TextureFormat::RGBA8, 17, 13, 1, rhi::TextureUsage::ColorTarget});
+    frame.create_texture(2, {rhi::TextureFormat::D24S8, 17, 13, 1, rhi::TextureUsage::DepthTarget});
+    rhi::ClearOp clear; clear.color = clear.depth = clear.stencil = true;
+    frame.begin_pass({1,2}, clear);
+    auto draw = diagnostic_frame().draws()[0];
+    draw.vertices = frame.allocate(3 * 32); draw.viewport = {0,0,17,13,0,1};
+    draw.pipeline.depth_enable = true; frame.draw(draw); frame.end_pass();
+    frame.begin_pass({}, clear);
+    draw.layout = rhi::gxm::diagnostic_textured_layout();
+    draw.vertices = frame.allocate(3 * 48); draw.viewport = {};
+    draw.textures[0].texture = 1;
+    draw.program.stages[0].color_op = rhi::StageOp::SelectArg1;
+    draw.program.stages[0].color_arg1 = rhi::StageArg::Texture;
+    frame.draw(draw); frame.end_pass(); frame.present();
+    CHECK_MESSAGE(rhi::gxm::diagnostic_error(frame).empty(), rhi::gxm::diagnostic_error(frame));
+}
 TEST_CASE("GXM clear and viewport admission rejects nonfinite values before submission") {
     const float nan = std::numeric_limits<float>::quiet_NaN();
     rhi::ClearOp clear; clear.z = nan; clear.rgba[0] = nan;
@@ -111,6 +130,44 @@ TEST_CASE("GXM clear and viewport admission rejects nonfinite values before subm
     const auto disabled = rhi::gxm::raster_state(pipeline);
     CHECK_FALSE(disabled.depth_write);
     CHECK(disabled.depth == rhi::CompareFunc::Always);
+}
+
+TEST_CASE("GXM target bounds use planned persistent dimensions before GPU submission") {
+    rhi::gxm::TextureHeap heap; rhi::gxm::TexturePlan plan; std::string err;
+    rhi::FrameList create; create.begin_frame(1);
+    create.create_texture(1, {rhi::TextureFormat::RGBA8, 17, 13, 1, rhi::TextureUsage::ColorTarget});
+    create.begin_pass({1,0}, {}); create.end_pass(); create.present();
+    REQUIRE(heap.prepare(create,1,0,plan,err));
+    rhi::FrameList frame; frame.begin_frame(2); frame.begin_pass({1,0}, {});
+    auto exact = diagnostic_frame().draws()[0];
+    exact.vertices = frame.allocate(3 * 32); exact.viewport = {0,0,17,13,0,1};
+    frame.draw(exact); frame.end_pass(); frame.present();
+    REQUIRE(heap.prepare(frame,2,1,plan,err));
+    CHECK(rhi::gxm::diagnostic_target_error(frame,plan).empty());
+    rhi::FrameList oversized; oversized.begin_frame(3); oversized.begin_pass({1,0}, {});
+    auto draw = diagnostic_frame().draws()[0];
+    draw.vertices = oversized.allocate(3 * 32); draw.viewport = {0,0,18,13,0,1};
+    oversized.draw(draw); oversized.end_pass(); oversized.present();
+    REQUIRE(heap.prepare(oversized,3,2,plan,err));
+    CHECK_FALSE(rhi::gxm::diagnostic_target_error(oversized,plan).empty());
+}
+
+TEST_CASE("GXM per-pass depth work and absent attachments cannot inherit another target state") {
+    rhi::FrameList frame; frame.begin_frame(1);
+    rhi::ClearOp color; color.color = true;
+    frame.begin_pass({},color); frame.end_pass();
+    rhi::ClearOp depth; depth.depth = true;
+    frame.begin_pass({},depth); frame.end_pass(); frame.present();
+    const auto work = rhi::gxm::depth_stencil_work_by_pass(frame);
+    REQUIRE(work.size() == 2); CHECK_FALSE(work[0]); CHECK(work[1]);
+    CHECK_FALSE(rhi::gxm::needs_depth_history(frame,true,0));
+    CHECK(rhi::gxm::needs_depth_history(frame,true,1));
+    rhi::PipelineState pipeline; pipeline.depth_enable = true;
+    pipeline.depth_func = rhi::CompareFunc::Never; pipeline.stencil.enable = true;
+    pipeline.stencil.func = rhi::CompareFunc::Never;
+    const auto missing = rhi::gxm::raster_state(pipeline,false);
+    CHECK(missing.depth == rhi::CompareFunc::Always); CHECK_FALSE(missing.depth_write);
+    CHECK_FALSE(missing.stencil.enable);
 }
 
 TEST_CASE("GXM diagnostic admits native stage zero texture programs with explicit unsupported sampler rejection") {

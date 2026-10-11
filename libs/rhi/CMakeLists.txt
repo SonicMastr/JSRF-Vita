@@ -4,6 +4,7 @@
 add_library(rhi_commands STATIC
   src/frame_list.cpp
   src/texture_table.cpp
+  src/pass_clear.cpp
   src/validate.cpp
   src/vertex_payload.cpp
   src/native_vertices.cpp
@@ -40,7 +41,6 @@ add_library(rhi STATIC
   src/probe.cpp
   src/probe_report.cpp
   src/arena_runs.cpp
-  src/pass_clear.cpp
   src/program_uniforms.cpp
   src/gles2/gl_api.cpp
   src/gles2/gl_driver.cpp
@@ -135,6 +135,7 @@ if(VITA AND JSRF_GXM_SHADER_DIR)
     src/gxm/combiner_programs_vita.cpp
     src/gxm/vertex_programs_vita.cpp
     src/gxm/texture_memory_vita.cpp
+    src/gxm/target_surfaces_vita.cpp
     ${gxm_generated_dir}/gxm_diagnostic_shaders.h)
   target_include_directories(rhi_gxm PRIVATE ${gxm_generated_dir})
   target_link_libraries(rhi_gxm PRIVATE SceGxm_stub SceLibKernel_stub SceDisplay_stub)

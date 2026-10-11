@@ -6,11 +6,14 @@ namespace rhi::gxm {
 bool TextureMemory::descriptors(const FrameList& frame, const TexturePlan& plan,
                                 std::vector<TextureDescriptors>& out, std::string& err) {
     out.clear();
-    if (!memory_.data() && (!plan.writes.empty() || std::any_of(plan.draws.begin(), plan.draws.end(),
+    if (!memory_.data() && (!plan.writes.empty() || std::any_of(plan.passes.begin(), plan.passes.end(),
+        [](const TexturePass& pass) { return pass.color.has_value() || pass.depth.has_value(); }) ||
+        std::any_of(plan.draws.begin(), plan.draws.end(),
         [](const TextureDraw& draw) { return std::any_of(draw.begin(),draw.end(),[](const auto& image) { return image.has_value(); }); }))) {
         // One persistent CDRAM block, allocated only when textures first appear.
-        // The GPU only reads it; CPU writes go through uncached mapped storage.
-        if (!memory_.allocate(kTexturePoolBytes, true, Mapping::ReadOnlyData, err)) return false;
+        // Target rendering writes this same backing that later textures sample.
+        // SDK graphics 3.2 requires writable GPU mappings for surfaces.
+        if (!memory_.allocate(kTexturePoolBytes, true, Mapping::Data, err)) return false;
     }
     out.resize(plan.draws.size());
     for (size_t index = 0; index < plan.draws.size(); ++index) {
