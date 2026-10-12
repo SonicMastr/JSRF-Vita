@@ -281,3 +281,33 @@ matching CPU/GPU symbols, then use matched observer-free production windows
 before deciding adoption. Broaden admission regression cases before any public
 scan change. Full native NV2A coverage, production FPS,
 memory, pixels/hash/audio qualification and milestone review/PR remain open.
+## Current serial wide-proof refresh
+
+The current public reference includes the later small-draw retry. An isolated
+serial wide enclosure retains that retry and replays the original 128-vertex
+proof on enclosure failure. Captured decisions/reasons match: 26 GPU / 3 CPU
+qualified bindings and 18 GPU / 11 CPU conservative bindings. The bounded
+main and boundary probes pass 102 / 252 checks, including both FZ policies.
+Qualified local medians are 5,679,946 / 3,979,063 us (29.9454%). No fresh
+identical-code RED control was run for this refresh; older controls are not
+presented as current controls. This trial adds no parallel prepass or workers.
+
+Private actual CPU v56 and separate SGX v57 complete fifty virtual seconds
+with unchanged 86,227 GPU / 9,575 CPU / 11,000 opaque draws and guest peaks
+100,737,024 reserved / 93,237,248 committed bytes. Configuration restoration
+and application absence are recorded. CPU garage windows are 15.19/15.77/15.27
+FPS; uncaptured GPU windows are 15.40/15.28. No sustained frame-rate gain is
+established, so the wide proof stays private. The title PC interval has 88.1%
+unresolved samples and cannot establish title cost. Garage has 224,139 samples
+over 568.972 ms, 7,214 unresolved and 1,246 resolved functions; own-SELF native
+export is clean. Fresh filenames avoid the earlier repeated-log-copy failure.
+
+The initial GPU build fails because its 4,688-byte RX/RW gap cannot hold
+4,804 bytes of SCE metadata. Its failure log is retained. A private capture
+link option moves `.init_array` to `0x81a51000`, increasing the gap to 8,784
+bytes without changing code/data/BSS contents or game memory limits. This
+hardcoded capture correction is not public policy; ordinary public v59/v60
+builds already fit. The corrected 15,349,464-byte SGX loads with zero native
+errors/warnings; GUI/replay is unverified. Packages retain matching binaries,
+source, cache provenance and hashes in Desktop/jsrf-razor. All full production
+and stable-60-FPS gates stay open.
