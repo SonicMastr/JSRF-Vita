@@ -909,6 +909,18 @@ their own acceptance evidence exists.
 
 ## Risks
 
+### Cortex-A9 dword-store call overhead
+
+The measured Vita size-profile executable emits a separate `note_write`
+call inside every `store32`. Private inline trials must preserve the optional
+M13-D11 hook, its before-write order, guest base, unaligned memcpy and all
+dword bits. Inlining only the hook fails the isolated device gate; combining
+it with the store passes the local loop gate but grows actual JSRF text21.38%
+without establishing a frame-rate gain. Neither candidate is adopted.
+Check whole-executable size and actual-game benefit as well as short-loop
+speed. Local timings and eliminated sample names are not production
+frame-time evidence. Keep the existing compiler policy and verification hook.
+
 Admission optimization must preserve the existing bit domain, 128-vertex
 group boundaries, declared FLOATn padding and exact fallback reasons. On ARM
 NEON, classify integer bits before comparisons so FPSCR.FZ cannot hide

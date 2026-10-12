@@ -59,5 +59,12 @@ fragmentO1/fastmath1/precision0 without overriding the context's arguments.
 This probe qualifies assembly and GPU pixel equivalence in the tested domain.
 It does not measure JSRF FPS or transfer bandwidth, qualify unsupported raster
 states, or replace actual-game capture/hash/image/audio and production-memory
-gates. The prior actual JSRF indexed capture remains documented separately;
-fresh actual-game validation of this topology integration remains open.
+gates. Actual JSRF v31 on source `9802b87` subsequently reaches guest frame2998
+and run-for elapsed, with GPU86,227/CPU9,575 and unchanged guest arena peaks
+100,737,024 reserved /93,237,248 committed bytes. Configuration readback matches
+exactly and the device has no remaining application. Its garage PC trace has
+49,097 samples over541.055ms, clean native export and matching SELF symbols.
+PC samples do not establish timed PFT timeline functions. Garage observations
+remain1.72–1.73fps; this is not a production FPS gain or complete raster proof.
+Raw `CPU-early-garage/cpu.rzr`, its own SELF/ELF, source, loader diagnostics and
+hashes are in `Desktop/jsrf-razor/JSRF-Razor-GLES2-GPU-vertices-v31-20261012`.

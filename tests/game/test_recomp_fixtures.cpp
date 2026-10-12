@@ -48,6 +48,38 @@ uint32_t as_bits(float f) {
 
 }  // namespace
 
+TEST_CASE("recomp: dword stores retain before-write hooks and exact unaligned bytes") {
+    Call call({});
+    struct RestoreHook {
+        rc::WriteHook saved = rc::g_write_hook;
+        ~RestoreHook() { rc::g_write_hook = saved; }
+    } restore;
+    static uint32_t calls, address, size, prior;
+    const auto observe = +[](uint32_t a, uint32_t bytes) {
+        ++calls; address = a; size = bytes; prior = rc::load32(a);
+    };
+    for (uint32_t offset = 0; offset < 8; ++offset) {
+        for (uint32_t value : {0u, 0xFFFFFFFFu, 0x80000000u, 0x7FC00042u}) {
+            auto* bytes = xmem::host<uint8_t>(kData);
+            std::memset(bytes, 0x5A, 32);
+            calls = 0;
+            rc::g_write_hook = observe;
+            rc::store32(kData + offset, value);
+            CHECK(calls == 1);
+            CHECK(address == kData + offset);
+            CHECK(size == 4);
+            CHECK(prior == 0x5A5A5A5Au);
+            CHECK(rc::load32(kData + offset) == value);
+            rc::g_write_hook = nullptr;
+            rc::store32(kData + offset, ~value);
+            CHECK(calls == 1);
+            CHECK(rc::load32(kData + offset) == ~value);
+            for (uint32_t i = 0; i < 32; ++i)
+                if (i < offset || i >= offset + 4) CHECK(bytes[i] == 0x5A);
+        }
+    }
+}
+
 TEST_CASE("recomp: ADD of two stack arguments, RET with cdecl's caller cleanup") {
     Call call({40, 2});
     gen::f_00011000(call.c);
