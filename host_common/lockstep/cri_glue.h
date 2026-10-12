@@ -66,6 +66,9 @@ struct CriGlueServices {
     uint64_t (*virtual_now_ns)() = nullptr;            // jsrf.exe: xkrnl::virtual_clock_now_ns (does not step it)
     uint32_t* (*dword_at)(uint32_t guest_address) = nullptr;   // the hosts: xmem::host
     uint32_t handshake_rounds = kHandshakeRounds;      // tests use a small bound
+    // M16: the optional unused idle counter is independent of server handshakes
+    // and lock priority bookkeeping. Defaults preserve the existing host policy.
+    bool resume_idle_counter = true;
 };
 // Also forgets vblank_counter_read's last return (a fresh start for each test).
 void set_cri_glue_services(const CriGlueServices& services);
@@ -80,7 +83,7 @@ int32_t XCDECL cri_server_handshake();     // 0x0013B110, returns SetThreadPrior
 uint32_t XCDECL vblank_counter_read();   // 0x0015FA10, returns in EAX
 
 // Normal mode's lock hooks (see above): the originals' calls (GetThreadPriority, SetThreadPriority, ResumeThread and
-// SuspendThread of the idle counter), with the depth and the saved priority kept per thread.
+// SuspendThread of the idle counter when enabled), with the depth and saved priority kept per thread.
 void XCDECL cri_lock_threaded();         // 0x0013B0A0
 void XCDECL cri_unlock_threaded();       // 0x0013B0E0
 

@@ -341,6 +341,11 @@ opacity scans, uploads, uniforms, submission and presentation. They compile
 out of production. See [actual JSRF phase measurements](docs/superpowers/notes/2026-10-12-m16-renderer-phases.md)
 for the current costs and capture limits.
 
+The Vita native host logs `CRI unused idle counter remains dormant` and
+keeps that unused statistics thread suspended. Normal CRI locks still restore
+each caller's priority, and the audio server still runs. This reclaims CPU
+capacity; it has not established an FPS gain. See [counter evidence](docs/superpowers/notes/2026-10-12-m16-cri-idle-counter.md).
+
 PFT defaults to a 50 ms request and minimum buffer. An actual JSRF max-buffer transfer stalled execution beyond the unchanged watchdog; minimum-buffer tracing retained named timings with a much shorter transfer. Start short: busy loops and memory operations can fill the trace buffer. The native export must contain named timed game-thread `FunctionRecord` entries, not just a named `Function` table. The report converts clock ticks with the exported timestamp clock rate, separates unresolved timed records, and preserves Razor warnings and native loader errors (including dropped callgraphs that have no SQLite warning row). A frequency-change or overflow warning can indicate lost data even when function names are visible. PFT itself needs no compiler instrumentation; the matching symbols enable names. Application markers require the profiling build separately. The profiling build loads `SCE_SYSMODULE_PERF` before frame sync; rebuilding is required to correct the older build's stop-capture synchronization timeout. `psp2run` can exit on Razor's deliberate software breakpoint while the game continues; verify the selected process and device log before treating that as a game exit.
 
 For statistical PC samples, use `-Mode pc-sample -Seconds 5` instead. This remains the default mode for existing commands, with the minimum buffer. Sampling supplies hit counts and scheduler CPU time; it does not provide timed function calls. Use either `-Seconds` or `-Milliseconds` for the request, up to 30 seconds, and `-BufferSize min|normal|max` to override the mode's buffer default.

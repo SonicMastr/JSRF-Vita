@@ -447,6 +447,15 @@ remain exact. GL state caching or a vertex ring requires explicit invalidation
 and fence ownership; retain M15's working draw-relative buffers until a
 measured, tested replacement improves them.
 
+On the Vita native host, normal CRI lock hooks may leave the unused idle
+counter 0x0013B180 at its suspended start gate, as M4b-D6 already does under
+the run token. Its statistic 0x0025EFA8 has no readers outside that loop
+(M4b survey9.1). Omit its resume and suspend together; preserve per-thread
+priority/depth bookkeeping, shared lock depth and the server handshake.
+Use VitaSDK's __vita__ compiler guard; other hosts retain their existing
+default policy. Reclaimed scheduling capacity does not establish FPS gain.
+See [counter evidence](../notes/2026-10-12-m16-cri-idle-counter.md).
+
 ### M16-D6: shared NV2A representation and native execution
 
 The decoded `xshader::Program` is the vertex semantic representation shared

@@ -88,7 +88,7 @@ void fake_delay(int64_t relative_100ns) {
     if (relative_100ns == 0 && g_clear_on_zero_delay) *dword_at(kCriServerFlag) = 0;
 }
 
-void reset(uint32_t handshake_rounds = kHandshakeRounds) {
+void reset(uint32_t handshake_rounds = kHandshakeRounds, bool resume_idle_counter = true) {
     std::fill(g_window.begin(), g_window.end(), uint8_t(0));
     g_calls.clear();
     g_resumes_until_clear = -1;
@@ -107,6 +107,7 @@ void reset(uint32_t handshake_rounds = kHandshakeRounds) {
     s.dword_at = &dword_at;
     s.virtual_now_ns = &fake_virtual_now;
     s.handshake_rounds = handshake_rounds;
+    s.resume_idle_counter = resume_idle_counter;
     g_virtual_now = 1'000'000;
     set_cri_glue_services(s);
 }
@@ -218,7 +219,7 @@ uint32_t threaded_suspend(uint32_t thread) {
     return 0;
 }
 
-void reset_threaded() {
+void reset_threaded(bool resume_idle_counter = true) {
     reset();
     *dword_at(0x0027D0E0) = 0x5678;   // the idle counter's handle
     CriGlueServices s;
@@ -227,6 +228,7 @@ void reset_threaded() {
     s.resume_thread = &threaded_resume;
     s.suspend_thread = &threaded_suspend;
     s.dword_at = &dword_at;
+    s.resume_idle_counter = resume_idle_counter;
     set_cri_glue_services(s);
 }
 
@@ -277,6 +279,26 @@ TEST_CASE("normal mode: interleaved CRI locks give each thread its own priority 
     CHECK(*dword_at(kCriLockDepth) == 0);
     // The idle counter is resumed when the lock is first taken and suspended when nobody holds it, as the original does.
     CHECK(g_calls == std::vector<std::string>{"resume 00005678", "suspend 00005678"});
+}
+
+TEST_CASE("normal mode: dormant unused CRI counter preserves nested locks and each caller's priority") {
+    reset_threaded(false);
+    const Interleaving after = interleave(
+        {&cri_lock_threaded, &cri_lock_threaded, &cri_unlock_threaded, &cri_unlock_threaded},
+        {&cri_lock_threaded, &cri_unlock_threaded}, "aababa", 2, -1);
+    CHECK(after.a_priority == 2);
+    CHECK(after.b_priority == -1);
+    CHECK(*dword_at(kCriLockDepth) == 0);
+    CHECK(g_calls.empty());
+    CHECK(*dword_at(0x0025EFA8) == 0);
+}
+
+TEST_CASE("dormant idle counter policy still resumes the CRI audio server and restores its priority") {
+    reset(3, false);
+    g_resumes_until_clear = 1;
+    CHECK(cri_server_handshake() == kFakeSetPriorityResult);
+    CHECK(*dword_at(kCriServerFlag) == 0);
+    CHECK(g_calls == std::vector<std::string>{"set 00001234 15", "resume 00001234", "set 00001234 -15"});
 }
 
 TEST_CASE("normal mode: unlocking while the priority reads 15 releases only the calling thread's locks (0x001437B0)") {

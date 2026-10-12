@@ -486,8 +486,15 @@ int boot(const Options& o) {
     XdkCounts xdk_counts;
     if (!override_xdk(syms, xdk_counts, err)) return fail(err + " (" + cert + ")");
     {
-        const std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
+        std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
         if (!glue) return fail("lockstep: " + err);
+#if defined(__vita__)
+        // M16-D5: only 0x0013B180 reads its idle statistic at 0x0025EFA8.
+        // Keep it at its suspended start gate, as M4b-D6 already does in
+        // deterministic mode. Normal lock priorities and audio server stay active.
+        glue->resume_idle_counter = false;
+        if (!o.deterministic) log::write(log::Level::Info, "CRI unused idle counter remains dormant");
+#endif
         lockstep::set_cri_glue_services(*glue);
         // Deterministic mode replaces the glue that would spin with the run token held; normal mode keeps CRI's lock
         // hooks per thread (host_common/lockstep/cri_glue.h).

@@ -95,7 +95,7 @@ uint32_t XCDECL vblank_counter_read() {
 }
 
 // 0x0013B0A0 in normal mode. The calling thread's outermost lock saves its priority and raises it to [0x25EF8C]; the
-// first lock anyone holds resumes the idle counter, as the original's outermost lock does.
+// first lock anyone holds resumes the idle counter when enabled, as the original's outermost lock does.
 void XCDECL cri_lock_threaded() {
     if (t_lock_depth++ == 0) {
         t_saved_priority = g_services.get_thread_priority(calling_thread());
@@ -107,11 +107,11 @@ void XCDECL cri_lock_threaded() {
         first = dword(kCriLockDepth)++ == 0;
         if (t_lock_depth == 1) dword(kCriSavedPriority) = uint32_t(t_saved_priority);   // the original's slot
     }
-    if (first) g_services.resume_thread(handle_at(kCriIdleThread));
+    if (first && g_services.resume_idle_counter) g_services.resume_thread(handle_at(kCriIdleThread));
 }
 
 // 0x0013B0E0 in normal mode. The calling thread's outermost unlock gives it back its own saved priority; the last
-// lock anyone held suspends the idle counter first, as the original does. An unlock with none of the calling thread's
+// lock anyone held suspends the enabled idle counter first, as the original does. An unlock with none of the calling thread's
 // locks left has nothing to release (the original would have counted the shared depth below zero).
 void XCDECL cri_unlock_threaded() {
     if (t_lock_depth == 0) return;
@@ -121,7 +121,7 @@ void XCDECL cri_unlock_threaded() {
         const std::lock_guard<std::mutex> guard(g_depth_lock);
         last = --dword(kCriLockDepth) == 0;
     }
-    if (last) g_services.suspend_thread(handle_at(kCriIdleThread));
+    if (last && g_services.resume_idle_counter) g_services.suspend_thread(handle_at(kCriIdleThread));
     if (outermost) g_services.set_thread_priority(calling_thread(), t_saved_priority);
 }
 
