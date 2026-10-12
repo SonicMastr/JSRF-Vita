@@ -24,6 +24,7 @@
 #include <cstring>
 #include <memory>
 #include <vector>
+#include <utility>
 
 #include "arena_runs.h"
 #include "gles2/gl_api.h"
@@ -47,6 +48,14 @@ namespace rhi {
 namespace {
 
 using namespace rhi::gles2;
+
+// Razor scopes preserve the original call order,
+// arguments and result. Inclusive wall intervals include preemption/driver waits.
+template<class F>
+decltype(auto) profile_step(const char* label, F&& action) {
+    const xplat::ProfileScope scope(label);
+    return std::forward<F>(action)();
+}
 
 constexpr uint32_t kBackBufferWidth = 640;   // the Xbox frame (plan ruling R2)
 constexpr uint32_t kBackBufferHeight = 480;
@@ -147,7 +156,7 @@ public:
 
     bool execute(const FrameList& frame, std::string& err) override {
         const xplat::ProfileScope profile("GLES2 frame execute");
-        err = validate(frame);
+        err = profile_step("GLES2 frame validation", [&] { return validate(frame); });
         if (!err.empty()) return false;
         // Fixed point packets carry an explicit float PSIZE. Validate before
         // changing resources; NV2A fallback validates its generated packet.
@@ -170,28 +179,28 @@ public:
                 }
             }
         }
-        err = detail::apply_texture_commands(frame, table_);
+        err = profile_step("GLES2 texture commands", [&] { return detail::apply_texture_commands(frame, table_); });
         if (!err.empty()) return false;
         for (const TextureCreate& create : frame.texture_creates()) {
-            if (!textures_.create(create, err)) return false;
+            if (!profile_step("GLES2 texture creation", [&] { return textures_.create(create, err); })) return false;
         }
         for (const TextureUpdate& update : frame.texture_updates()) {
-            textures_.upload(update, frame.arena());
+            profile_step("GLES2 texture upload", [&] { textures_.upload(update, frame.arena()); });
             const int status = context_->texture_upload_status();
             if (status) {
                 err = "compressed texture transfer wait failed: " + hex(uint32_t(status));
                 return false;
             }
         }
-        upload_vertices(frame);
-        if (!run_passes(frame, err)) return false;
+        profile_step("GLES2 frame vertex upload", [&] { upload_vertices(frame); });
+        if (!profile_step("GLES2 passes", [&] { return run_passes(frame, err); })) return false;
         if (frame.frame_number() % 600 == 0) report_vertex_counts();
         if (programs_.admission_error()) {
             err = "GL error " + hex(programs_.admission_error()) + " at combiner admission";
             return false;
         }
         if (detail::take_due_probes(pending_probes_, frame.frame_number())) probe(frame);
-        present();
+        profile_step("GLES2 present", [&] { present(); });
         for (const TextureId id : frame.texture_destroys()) textures_.destroy(id);
         return check_error("frame " + std::to_string(frame.frame_number()), err);
     }
@@ -325,8 +334,8 @@ private:
             if (gpu_vertices_) {
                 xshader::VertexDomainOptions domain;
                 domain.clamped_reciprocal_zero = traits_.supports_rcc_zero_clamp;
-                if (native_vertex_bindings_supported(frame, source, reason, domain))
-                    native_program = programs_.vertex(source, reason);
+                if (profile_step("GLES2 vertex admission", [&] { return native_vertex_bindings_supported(frame, source, reason, domain); }))
+                    native_program = profile_step("GLES2 native program lookup", [&] { return programs_.vertex(source, reason); });
             } else reason = "GPU vertex path is not enabled";
             if (native_program) {
                 if (++gpu_vertex_draws_ == 1 && log_) log_("GLES2 NV2A GPU draw admitted");
@@ -338,10 +347,12 @@ private:
                     vertex_reasons_[vertex_reason_count_++] = reason;
                     if (log_) log_("GLES2 vertex fallback: " + reason);
                 }
-                const bool lowered = source.prim == Prim::PointList ?
-                    lower_native_vertex_draw_packed(frame, source, vertex_fallback_, vertex_fallback_.storage,
-                        vertex_fallback_.draw, NativeVertexPacking::Complete, err) :
-                    lower_native_vertex_draw(frame, source, vertex_fallback_, err);
+                const bool lowered = profile_step("GLES2 CPU vertex fallback", [&] {
+                    return source.prim == Prim::PointList ?
+                        lower_native_vertex_draw_packed(frame, source, vertex_fallback_, vertex_fallback_.storage,
+                            vertex_fallback_.draw, NativeVertexPacking::Complete, err) :
+                        lower_native_vertex_draw(frame, source, vertex_fallback_, err);
+                });
                 if (!lowered) return false;
                 selected = &vertex_fallback_.draw;
                 vertices = &vertex_fallback_.storage;
@@ -360,7 +371,7 @@ private:
         std::string fallback;
         const bool opaque = !native_program && !point_program && opaque_stage_material(d) &&
             textures_.opaque_alpha(d.textures[0].texture) && textures_.opaque_alpha(d.textures[1].texture) &&
-            opaque_stage_vertices(frame.arena(),d);
+            profile_step("GLES2 opaque vertex scan", [&] { return opaque_stage_vertices(frame.arena(),d); });
         const FixedProgram& program = native_program ? native_program->pixel :
             point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback) :
                 programs_.stages(d,opaque ? CompareFunc::Always : d.program.alpha_test,fallback));
@@ -378,9 +389,12 @@ private:
                     fallback + " (total " + std::to_string(combiner_fallbacks_) + ")");
             }
         }
-        gl_.UseProgram(program.id);
-        set_uniforms(program, d);
+        profile_step("GLES2 fixed uniforms", [&] {
+            gl_.UseProgram(program.id);
+            set_uniforms(program, d);
+        });
         if (native_program) {
+            const xplat::ProfileScope native_uniforms("GLES2 native uniforms");
             const auto& data = *d.vertex_data;
             const float target[4] = {data.width(), data.height(), data.depth_scale(), 0};
             gl_.Uniform4fv(native_program->target, 1, target);
@@ -393,10 +407,12 @@ private:
                 if (native_program->constants[i] != -1)
                     gl_.Uniform4fv(native_program->constants[i], 1, data.constants()[i].data());
         }
-        for (int stage = 0; stage < 4; ++stage)
-            textures_.bind(stage, d.textures[stage].texture, d.textures[stage].sampler);
-        const auto binding = bind_draw_buffers(gl_, placement, *vertices, d, vertex_buffer, index_buffer);
-        set_attributes(d, binding.vertex_offset, vertex_buffer);
+        profile_step("GLES2 texture bindings", [&] {
+            for (int stage = 0; stage < 4; ++stage)
+                textures_.bind(stage, d.textures[stage].texture, d.textures[stage].sampler);
+        });
+        const auto binding = profile_step("GLES2 draw buffer uploads", [&] { return bind_draw_buffers(gl_, placement, *vertices, d, vertex_buffer, index_buffer); });
+        profile_step("GLES2 vertex attributes", [&] { set_attributes(d, binding.vertex_offset, vertex_buffer); });
         if (point_attribute) {
             for (uint8_t i = 0; i < d.layout.count; ++i) {
                 const auto& attribute = d.layout.attributes[i];
@@ -406,7 +422,7 @@ private:
                     reinterpret_cast<const void*>(uintptr_t(binding.vertex_offset) + attribute.offset));
             }
         }
-        set_pipeline(d.pipeline);
+        profile_step("GLES2 pipeline state", [&] { set_pipeline(d.pipeline); });
         const Viewport viewport = native_program ?
             Viewport{0,0,d.vertex_data->width(),d.vertex_data->height(),0,1} : d.viewport;
         gl_.Viewport(gl::GLint(viewport.x), gl::GLint(viewport.y), gl::GLsizei(viewport.width),
@@ -416,9 +432,9 @@ private:
         if (d.indices.size != 0) {
             // Indices are 16-bit (validate()); binding supplies the frame or draw-relative range base.
             const uintptr_t offset = uintptr_t(binding.index_offset) + uintptr_t(d.first) * 2;
-            gl_.DrawElements(mode, gl::GLsizei(d.count), gl::UNSIGNED_SHORT, reinterpret_cast<const void*>(offset));
+            profile_step("GLES2 draw submission", [&] { gl_.DrawElements(mode, gl::GLsizei(d.count), gl::UNSIGNED_SHORT, reinterpret_cast<const void*>(offset)); });
         } else {
-            gl_.DrawArrays(mode, gl::GLint(d.first), gl::GLsizei(d.count));
+            profile_step("GLES2 draw submission", [&] { gl_.DrawArrays(mode, gl::GLint(d.first), gl::GLsizei(d.count)); });
         }
         // Retire the extra fallback attribute from current GL state. Raw
         // NV2A and ordinary entries retain their original eight-slot layout.

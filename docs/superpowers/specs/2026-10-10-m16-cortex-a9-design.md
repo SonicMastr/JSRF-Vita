@@ -84,6 +84,13 @@ cross-thread durations as exclusive cost. Record call counts to prove
 wrapper coverage and disclose observation overhead. Store instrumentation
 outside the guest block and game data outside the repository.
 
+Retain per-phase Razor scopes around actual GLES2 admission, CPU fallback,
+opacity scans, uploads, uniforms, submission and presentation. Preserve
+ordering and return values; compile all scopes out of production. Report
+complete-call inclusive wall intervals separately from PC shares and PFT
+functions, including boundary and instrumentation limits. Current evidence:
+[renderer phases](../notes/2026-10-12-m16-renderer-phases.md).
+
 Exploratory iterations may build only the native SELF and deploy it through
 host0 with matching symbols; VPK packaging remains the default full build.
 Use 40 virtual seconds for title windows or 50 for early garage windows,
