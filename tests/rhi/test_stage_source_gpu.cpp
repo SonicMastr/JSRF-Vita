@@ -119,3 +119,24 @@ TEST_CASE("Stage source GPU: alpha byte boundaries and numeric updates use the s
         }
     }
 }
+
+TEST_CASE("Stage source GPU: opaque material preserves RGBA with comparison omitted") {
+    combiner_test::GpuFixture gpu;
+    if (!gpu.available) return;
+    DrawCall draw;
+    for (int i = 0; i < 2; ++i) {
+        const auto second = i ? StageArg::Current : StageArg::Diffuse;
+        draw.program.stages[i] = {StageOp::Modulate,StageArg::Texture,second,
+                                 StageOp::Modulate,StageArg::Texture,second};
+    }
+    combiner_test::PixelInputs inputs;
+    inputs.diffuse[3] = 1;
+    inputs.texels[0][3] = inputs.texels[1][3] = 255;
+    for (int reference : {0,1,63,127}) {
+        draw.pixel_uniforms.alpha_ref = float(reference) / 255;
+        draw.program.alpha_test = CompareFunc::Greater;
+        check_stage(gpu,draw,inputs);
+        draw.program.alpha_test = CompareFunc::Always;
+        check_stage(gpu,draw,inputs);
+    }
+}

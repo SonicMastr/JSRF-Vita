@@ -219,8 +219,13 @@ const FixedProgram& Programs::combiner(const DrawCall& draw, std::string& reason
 }
 
 const FixedProgram& Programs::stages(const DrawCall& draw, std::string& reason) {
+    return stages(draw,draw.program.alpha_test,reason);
+}
+
+const FixedProgram& Programs::stages(const DrawCall& draw, CompareFunc comparison, std::string& reason) {
     reason.clear();
-    const auto key = make_stage_key(draw.program);
+    auto key = make_stage_key(draw.program);
+    key.values.back() = uint8_t(comparison);
     for (size_t i = 0; i < variant_count_; ++i) {
         const auto& variant = variants_[i];
         if (variant.stages && variant.stage_key == key) {

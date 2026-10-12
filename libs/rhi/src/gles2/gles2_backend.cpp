@@ -358,8 +358,13 @@ private:
         const FixedProgram* point_program = point_attribute ? programs_.points(d.program.combiners, err) : nullptr;
         if (point_attribute && !point_program) return false;
         std::string fallback;
+        const bool opaque = !native_program && !point_program && opaque_stage_material(d) &&
+            textures_.opaque_alpha(d.textures[0].texture) && textures_.opaque_alpha(d.textures[1].texture) &&
+            opaque_stage_vertices(frame.arena(),d);
         const FixedProgram& program = native_program ? native_program->pixel :
-            point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback) : programs_.stages(d, fallback));
+            point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback) :
+                programs_.stages(d,opaque ? CompareFunc::Always : d.program.alpha_test,fallback));
+        if (opaque && program.id != programs_.stages().id) ++opaque_alpha_draws_;
         if (!fallback.empty()) {
             ++combiner_fallbacks_;
             bool reported = false;
@@ -480,6 +485,8 @@ private:
     }
 
     void report_vertex_counts() const {
+        if (log_ && opaque_alpha_draws_)
+            log_("GLES2 opaque alpha: " + std::to_string(opaque_alpha_draws_) + " draws without fragment discard");
         // A short trial may stop before the next 600-frame report, or the
         // queue may drop that frame. Render-loop exit reports every admission
         // even when the native host bypasses backend destruction.
@@ -552,6 +559,7 @@ private:
     std::function<void(const std::string&)> log_;
     bool gpu_vertices_ = false;
     uint64_t gpu_vertex_draws_ = 0, vertex_fallbacks_ = 0;
+    uint64_t opaque_alpha_draws_ = 0;
     std::array<std::string,kMaxVertexVariants+8> vertex_reasons_;
     size_t vertex_reason_count_ = 0;
     detail::TextureTable table_;

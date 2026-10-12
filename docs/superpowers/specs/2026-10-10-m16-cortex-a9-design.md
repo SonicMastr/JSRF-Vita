@@ -1024,6 +1024,13 @@ next draw so previously declared registers cannot become stale undeclared
 values. Device differential benchmarks must bind matching real AOT kernels
 and compare final bytes, not infer gains from eliminated stores alone.
 
+An opaque-only stage candidate may change Greater to Always only when owned
+uploaded texture levels, vertex alpha, finite UVs and positive clip w prove
+the comparison passes. Preserve RGBA, blending and depth/stencil. Cold or
+saturated admission retains the original comparison uniforms and generic
+shader; the existing eight/32 caps remain binding. See
+[opaque alpha certificate and qualification](../notes/2026-10-12-m16-opaque-alpha.md).
+
 Specialized pixel variants times vertex variants/layouts can exhaust USSE;
 measure and bound ownership. Runtime compilation can be slow; validate
 cache imports and measure cold as well as warm starts. GPU precision or

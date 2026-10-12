@@ -226,6 +226,31 @@ TEST_CASE("Programs startup plans: fixed stage warmup preserves the fixed compil
     CHECK(context.warmup_completions == 2); // Before any guest draw on each renderer startup.
 }
 
+TEST_CASE("Programs stage pairs: certified comparison has its own key and cold fallback keeps original uniforms") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    gles2::Programs programs(gl,&context);
+    std::string reason;
+    REQUIRE(programs.create(reason));
+    DrawCall draw; draw.program.vertex = VertexMode::FixedFunction;
+    draw.program.alpha_test = CompareFunc::Greater; draw.pixel_uniforms.alpha_ref = 0.5f;
+    const auto tested = programs.stages(draw,reason).id;
+    const auto opaque = programs.stages(draw,CompareFunc::Always,reason).id;
+    CHECK(opaque != tested); CHECK(draw.program.alpha_test == CompareFunc::Greater);
+    CHECK(draw.pixel_uniforms.alpha_ref == 0.5f);
+    CHECK(programs.stages(draw,reason).id == tested);
+    CHECK(programs.stages(draw,CompareFunc::Always,reason).id == opaque);
+    context.hit = false; context.defer = true;
+    draw.program.stages[0].color_op = StageOp::SelectArg1;
+    CHECK(programs.stages(draw,CompareFunc::Always,reason).id == programs.stages().id);
+    CHECK(reason == "stage pair queued for next startup");
+    CHECK(draw.program.alpha_test == CompareFunc::Greater);
+    REQUIRE(context.queued.size() == 1);
+    CHECK(context.queued[0].fragment.find("discard") == std::string::npos);
+}
+
 TEST_CASE("Programs stage pairs: stages and combiners share eight stable admissions and generic saturation") {
     gl::Functions gl{};
     gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;

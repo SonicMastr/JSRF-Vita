@@ -124,6 +124,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.c
   rhi/test_combiner_source.cpp
   rhi/test_combiner_source_gpu.cpp
   rhi/test_stage_source.cpp
+  rhi/test_opaque_alpha.cpp
   rhi/test_stage_source_gpu.cpp
   rhi/test_glsl_vertex_gpu.cpp
   rhi/test_vertex_payload.cpp

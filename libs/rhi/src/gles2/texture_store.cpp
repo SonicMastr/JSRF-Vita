@@ -86,6 +86,7 @@ void TextureStore::upload(const TextureUpdate& update, const std::vector<uint8_t
     const gl::GLsizei width = gl::GLsizei(std::max<uint32_t>(1, d.width >> update.mip));
     const gl::GLsizei height = gl::GLsizei(std::max<uint32_t>(1, d.height >> update.mip));
     const uint8_t* bytes = update.pixels ? update.pixels->data() + update.data.offset : arena.data() + update.data.offset;
+    entry.alpha.update(d,update.mip,bytes,update.data.size);
     gl_.ActiveTexture(gl::TEXTURE0);
     gl_.BindTexture(gl::TEXTURE_2D, entry.texture);
     const gl::GLenum compressed = gl_compressed_format(d.format);
@@ -112,6 +113,12 @@ void TextureStore::destroy(TextureId id) {
         gl_.DeleteRenderbuffers(1, &e.renderbuffer);
     }
     textures_.erase(it);
+}
+
+bool TextureStore::opaque_alpha(TextureId id) const {
+    if (!id) return true; // initialize() creates an opaque white fallback.
+    const auto found = textures_.find(id);
+    return found != textures_.end() && found->second.alpha.all_opaque(found->second.desc);
 }
 
 void TextureStore::bind(int unit, TextureId id, const Sampler& sampler) {

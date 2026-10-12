@@ -94,6 +94,9 @@ public:
     bool create(std::string& err);
     const FixedProgram& stages() const { return stages_; }
     const FixedProgram& stages(const DrawCall& draw, std::string& reason);
+    // An opaque certificate changes only the fragment comparison key. A
+    // rejected/cold admission returns the generic program with original uniforms.
+    const FixedProgram& stages(const DrawCall& draw, CompareFunc comparison, std::string& reason);
     const FixedProgram& combiners() const { return combiners_; }
     // Renderer-owned, stable until destruction. Failed admissions are also
     // bounded/remembered; fallback renders with current generic uniforms.

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "gles2/gl_api.h"
+#include "gles2/opaque_alpha.h"
 #include "rhi/rhi.h"
 
 namespace rhi::gles2 {
@@ -34,6 +35,7 @@ public:
     void destroy(TextureId id);
     // Binds texture `id` (0: the 1x1 opaque white texture) to texture unit `unit` with `sampler`'s parameters.
     void bind(int unit, TextureId id, const Sampler& sampler);
+    bool opaque_alpha(TextureId id) const;
 
     // Binds the framebuffer of a pass on a target texture (spec M8-D3), and says through the flags whether each
     // attachment has been written before (pass_clear.h). A target without a depth texture draws with a scratch depth
@@ -48,6 +50,7 @@ public:
 private:
     struct Entry {
         TextureDesc desc;
+        TextureAlphaLevels alpha;
         gl::GLuint texture = 0;        // sampled textures and color targets
         gl::GLuint renderbuffer = 0;   // depth targets
         gl::GLuint framebuffer = 0;    // color targets
