@@ -273,6 +273,13 @@ Vita benchmark with26321 exact decisions. Its actual JSRF PC share falls
 Separate matching CPU/SGX captures are retained. [Scan evidence and
 limits](docs/superpowers/notes/2026-10-12-m16-opaque-scan.md).
 
+ARM dword stores bypass the optional tracking call when no hook is installed,
+with the tracked body kept in a separate helper. A Vita probe preserves all
+36 behavior cases and reduces local store cost by 24.4%; actual JSRF text
+grows by 318 bytes. Matching CPU/SGX captures show unchanged draw and guest
+memory counts, but garage FPS remains about 15. [Store measurements and
+limits](docs/superpowers/notes/2026-10-12-m16-outlined-stores.md).
+
 Experimental GPU admission can now prove rejected draws of 5-32 vertices in
 bounded four-vertex parts. Captured coverage rises from 25 to 26 GPU draws;
 the newly admitted draw matches CPU pixels exactly. The local admission plus

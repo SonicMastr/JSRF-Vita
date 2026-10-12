@@ -80,6 +80,30 @@ TEST_CASE("recomp: dword stores retain before-write hooks and exact unaligned by
     }
 }
 
+TEST_CASE("recomp: dword tracking resolves the guest base after its callback") {
+    Call call({});
+    struct Restore {
+        uintptr_t base = xmem::base();
+        rc::WriteHook hook = rc::g_write_hook;
+        ~Restore() { xmem::set_base(base); rc::g_write_hook = hook; }
+    } restore;
+    std::array<uint8_t,32> destination;
+    destination.fill(0x7E);
+    static uintptr_t next_base;
+    next_base = reinterpret_cast<uintptr_t>(destination.data()) - kData;
+    auto* original = xmem::host<uint8_t>(kData);
+    std::memset(original,0x5A,32);
+    rc::g_write_hook = +[](uint32_t, uint32_t) { xmem::set_base(next_base); };
+    rc::store32(kData+3,0x7FC00042u);
+    uint32_t written;
+    std::memcpy(&written,destination.data()+3,4);
+    CHECK(written == 0x7FC00042u);
+    for (size_t i=0;i<destination.size();++i) {
+        CHECK(original[i] == 0x5A);
+        if (i<3 || i>=7) CHECK(destination[i] == 0x7E);
+    }
+}
+
 TEST_CASE("recomp: ADD of two stack arguments, RET with cdecl's caller cleanup") {
     Call call({40, 2});
     gen::f_00011000(call.c);

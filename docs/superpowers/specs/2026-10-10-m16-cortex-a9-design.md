@@ -972,6 +972,15 @@ Check whole-executable size and actual-game benefit as well as short-loop
 speed. Local timings and eliminated sample names are not production
 frame-time evidence. Keep the existing compiler policy and verification hook.
 
+A separate outlined ARM fast path may bypass `note_write` when the hook is
+null. With tracking enabled, invoke the original before-write check and
+resolve the guest base after that callback; preserve unaligned memcpy and
+all dword bits. Keep other store widths and compilers unchanged. The public
+device probe gains 24.4% locally with 36 exact cases; actual JSRF text grows
+318 bytes and store/hook PC share falls 10.47% to 9.10%. Garage FPS remains
+about 15. This qualifies local cost only, retaining all production gates.
+See [outlined-store evidence](../notes/2026-10-12-m16-outlined-stores.md).
+
 Native call bridges may batch their contiguous private stack-residue words
 when the M13-D11 write hook is null. Preserve every M14-D10 byte, guest-base
 conversion, unaligned access, argument-copy bounds and nested callback stack

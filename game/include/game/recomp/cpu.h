@@ -117,10 +117,28 @@ inline void store16(uint32_t a, uint16_t v) {
     note_write(a, 2);
     std::memcpy(host(a), &v, 2);
 }
+#if defined(__arm__) && defined(__GNUC__)
+// Keep M13-D11's tracking path separate on ARM: the measured -Os helper
+// otherwise calls note_write even with no hook. Keeping this helper outlined
+// preserves before-write order without duplicating the tracked body at callers
+// (2026-10-12-m16-outlined-stores.md). All bits and unaligned memcpy stay exact.
+__attribute__((noinline)) inline void tracked_store32(uint32_t a, uint32_t v) {
+    note_write(a, 4);
+    std::memcpy(host(a), &v, 4);
+}
+inline void store32(uint32_t a, uint32_t v) {
+    if (g_write_hook) {
+        tracked_store32(a, v);
+        return;
+    }
+    std::memcpy(host(a), &v, 4);
+}
+#else
 inline void store32(uint32_t a, uint32_t v) {
     note_write(a, 4);
     std::memcpy(host(a), &v, 4);
 }
+#endif
 inline void store64(uint32_t a, uint64_t v) {
     note_write(a, 8);
     std::memcpy(host(a), &v, 8);
