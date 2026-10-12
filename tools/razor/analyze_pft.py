@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 import sqlite3
 
-from analyze_cpu import integer
+from analyze_cpu import integer, scheduler_report, scheduler_markdown
 
 
 def analyze(path, metadata=None, native_log=None):
@@ -74,6 +74,7 @@ def analyze(path, metadata=None, native_log=None):
             if not resolved:
                 raise ValueError('no named timed game functions; use --mode=pft with matching symbols')
             warnings = [dict(row) for row in db.execute('SELECT * FROM Warning')]
+            scheduler = scheduler_report(db, pid, duration, rate)
         except (sqlite3.Error, KeyError, IndexError) as error:
             raise ValueError(f'unsupported or malformed Razor PFT export: {error}') from error
     costs = [{'name': name, 'records': values['records'], 'calls': values['calls'],
@@ -99,7 +100,7 @@ def analyze(path, metadata=None, native_log=None):
             'functions': sorted(costs, key=lambda row: (-row['exclusive_ms'], row['name'])),
             'warnings': warnings, 'warning_free': not warnings and not native_errors,
             'native_model_errors': native_errors, 'native_log_sha256': native_log_digest,
-            'native_log_checked': native_log is not None,
+            'native_log_checked': native_log is not None, 'scheduler': scheduler,
             'limits': ['Native game-thread function records only; no symbol fallback is inferred.',
                        'Inclusive costs overlap nested calls and must not be added as CPU time.',
                        'Warnings can indicate lost data even when named timings are present.',
@@ -121,7 +122,7 @@ def markdown(report):
     lines += ['', 'Native loader errors:']
     lines += report['native_model_errors'] or [
         'None in supplied log.' if report['native_log_checked'] else 'Not checked; no native log supplied.']
-    return '\n'.join(lines + [''] + report['limits']) + '\n'
+    return '\n'.join(lines + scheduler_markdown(report['scheduler']) + [''] + report['limits']) + '\n'
 
 
 def main():

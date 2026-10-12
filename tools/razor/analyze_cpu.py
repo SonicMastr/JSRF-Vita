@@ -29,6 +29,93 @@ def union_ticks(intervals):
     return total
 
 
+def scheduler_report(db, pid, duration, rate):
+    """Union clipped ThreadBar intervals on Vita application cores 0-2.
+
+    Razor v3.600 Appendix B: bars are scheduler intervals, separate from
+    nested function timings. Missing bars cannot establish zero utilization.
+    """
+    empty = {'available': False, 'cores': [], 'threads': [], 'ignored_core_bars': 0}
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ThreadBar'").fetchone():
+        return {**empty, 'reason': 'ThreadBar data is absent'}
+    bars = db.execute('SELECT * FROM ThreadBar').fetchall()
+    if not bars:
+        return {**empty, 'reason': 'ThreadBar data is empty'}
+    threads = {}
+    for row in db.execute('SELECT * FROM Thread'):
+        key = integer(row['ProcessThreadId'])
+        idle = integer(row['IsKernelIdle'])
+        if key in threads or idle not in (0, 1):
+            raise ValueError('invalid scheduler thread identity or idle flag')
+        threads[key] = dict(row)
+    game = defaultdict(list)
+    nonidle = defaultdict(list)
+    per_thread = defaultdict(lambda: defaultdict(list))
+    priorities = defaultdict(set)
+    ignored = observed = 0
+    for row in bars:
+        key, core = integer(row['ProcessThreadId']), integer(row['CpuCoreId'])
+        start, stop = integer(row['Start']), integer(row['Stop'])
+        if key not in threads or core < 0 or core > 3 or stop < start:
+            raise ValueError('invalid scheduler interval, core or thread reference')
+        if core == 3:
+            ignored += 1
+            continue
+        clipped = (max(0, start), min(duration, stop))
+        if clipped[1] <= clipped[0]:
+            continue
+        observed += 1
+        thread = threads[key]
+        if thread['IsKernelIdle']:
+            continue
+        nonidle[core].append(clipped)
+        if integer(thread['ProcessId']) == pid:
+            game[core].append(clipped)
+            per_thread[key][core].append(clipped)
+            if 'StartThreadIncidentPriority' in row.keys() and row['StartThreadIncidentPriority'] is not None:
+                priorities[key].add(integer(row['StartThreadIncidentPriority']))
+    if not observed:
+        return {**empty, 'ignored_core_bars': ignored,
+                'reason': 'No application-core intervals inside the capture'}
+    scheduled = []
+    for key, thread in threads.items():
+        if integer(thread['ProcessId']) != pid or thread['IsKernelIdle']:
+            continue
+        ticks = {str(core): union_ticks(per_thread[key][core]) for core in range(3)}
+        total = sum(ticks.values())
+        scheduled.append({'name': thread['ThreadName'] or 'unnamed', 'thread_id': integer(thread['ThreadId']),
+                          'core_ms': {core: 1000 * value / rate for core, value in ticks.items()},
+                          'scheduled_ms': 1000 * total / rate, 'wall_percent': 100 * total / duration,
+                          'observed_priorities': sorted(priorities[key])})
+    return {'available': True, 'ignored_core_bars': ignored, 'observed_application_bars': observed,
+            'cores': [{'core': core, 'game_scheduled_ms': 1000 * union_ticks(game[core]) / rate,
+                       'game_occupancy_percent': 100 * union_ticks(game[core]) / duration,
+                       'recorded_nonidle_occupancy_percent': 100 * union_ticks(nonidle[core]) / duration}
+                      for core in range(3)],
+            'threads': sorted(scheduled, key=lambda row: (-row['scheduled_ms'], row['thread_id'])),
+            'limits': ['Scheduler occupancy describes recorded intervals; missing events can undercount it.',
+                       'Capture overhead affects scheduling; this is not production utilization.',
+                       'Core residence does not establish affinity masks or explicit thread pinning.']}
+
+
+def scheduler_markdown(scheduler):
+    if not scheduler['available']:
+        return ['', 'Application-core scheduler data unavailable: ' + scheduler['reason'] + '.']
+    lines = ['', '| Application core | Game occupancy | Recorded non-idle occupancy, all processes |',
+             '|---|---:|---:|']
+    for core in scheduler['cores']:
+        lines.append(f"| {core['core']} | {core['game_occupancy_percent']:.2f}% | "
+                     f"{core['recorded_nonidle_occupancy_percent']:.2f}% |")
+    lines += ['', '| Game thread | Core 0 ms | Core 1 ms | Core 2 ms | Observed priorities |',
+              '|---|---:|---:|---:|---|']
+    for thread in scheduler['threads'][:15]:
+        name = thread['name'].replace('|', '\\|').replace('\n', ' ')
+        times = thread['core_ms']
+        priorities = ', '.join(map(str, thread['observed_priorities'])) or 'unavailable'
+        lines.append(f"| {name} | {times['0']:.3f} | {times['1']:.3f} | {times['2']:.3f} | {priorities} |")
+    return lines + [''] + scheduler['limits']
+
+
 def analyze(path, self_data=None, metadata=None):
     path=Path(path).resolve()
     source_hash=hashlib.sha256(path.read_bytes()).hexdigest()
@@ -119,23 +206,8 @@ def analyze(path, self_data=None, metadata=None):
                         'name':s[2],'module':s[3],'kind':s[4],'samples':count,
                         'sample_percent':100*count/total}
                        for s,count in sorted(counts.items(),key=lambda item:(-item[1],item[0][0]))]
-            threads=[]
-            # Union duplicate/overlapping bars per thread/core; sum across cores
-            # is CPU time and can exceed elapsed wall time for multiple threads.
-            for thread in db.execute('SELECT * FROM Thread WHERE ProcessId=?',(pid,)):
-                by_core=defaultdict(list)
-                for row in db.execute('SELECT * FROM ThreadBar WHERE ProcessThreadId=?',
-                                      (thread['ProcessThreadId'],)):
-                    start,stop=integer(row['Start']),integer(row['Stop'])
-                    if stop<start:
-                        raise ValueError('reversed scheduler interval')
-                    clipped=(max(0,start),min(duration,stop))
-                    if clipped[1]>clipped[0]:
-                        by_core[integer(row['CpuCoreId'])].append(clipped)
-                ticks=sum(union_ticks(bars) for bars in by_core.values())
-                threads.append({'name':thread['ThreadName'],'thread_id':thread['ThreadId'],
-                                'scheduled_ms':1000*ticks/rate,
-                                'wall_percent':100*ticks/duration})
+            scheduler = scheduler_report(db, pid, duration, rate)
+            threads = scheduler['threads']
             frames=defaultdict(list)
             for frame in db.execute('SELECT * FROM Frame'):
                 start,stop=integer(frame['Start']),integer(frame['Stop'])
@@ -152,7 +224,7 @@ def analyze(path, self_data=None, metadata=None):
             'ambiguous_samples':sum(row['samples'] for row in ambiguous),
             'module_only_samples':sum(row['samples'] for row in functions if row['kind']=='module'),
             'functions':functions,'unresolved':unknown,'ambiguous':ambiguous,
-            'threads':sorted(threads,key=lambda row:-row['scheduled_ms']),
+            'threads':threads, 'scheduler':scheduler,
             'frames':[{'type_id':kind,'complete_count':len(ticks),
                        'mean_ms':1000*sum(ticks)/(rate*len(ticks))}
                       for kind,ticks in sorted(frames.items())],
@@ -175,7 +247,7 @@ def markdown(report):
     for thread in report['threads']:
         label=thread['name'].replace('|','\\|')
         lines.append(f"| {label} | {thread['scheduled_ms']:.2f} | {thread['wall_percent']:.2f}% |")
-    lines+=['']+report['limits']
+    lines+=scheduler_markdown(report['scheduler'])+['']+report['limits']
     return '\n'.join(lines)+'\n'
 
 
