@@ -17,15 +17,16 @@ param(
 $ErrorActionPreference='Stop'
 $Mode=$Mode.ToLowerInvariant()
 if($BufferSize){$BufferSize=$BufferSize.ToLowerInvariant()}
-# PFT produces much more data than PC sampling. Start with short windows
-# and the largest buffer; never silently substitute sampling for call timing.
+# M16 Razor evidence: a 496 MiB max-buffer transfer stalled actual JSRF
+# beyond its watchdog; a 64 MiB min-buffer PFT retained native timed names.
+# Start short with min. Explicit larger requests/buffers remain available.
 if($PSBoundParameters.ContainsKey('Milliseconds') -and $PSBoundParameters.ContainsKey('Seconds')){
     throw 'Use either -Seconds or -Milliseconds, not both'
 }
 $lengthMs=$Seconds*1000
 if($PSBoundParameters.ContainsKey('Milliseconds')){$lengthMs=$Milliseconds}
-elseif($Mode -eq 'pft' -and !$PSBoundParameters.ContainsKey('Seconds')){$lengthMs=200}
-if(!$BufferSize){$BufferSize=if($Mode -eq 'pft'){'max'}else{'min'}}
+elseif($Mode -eq 'pft' -and !$PSBoundParameters.ContainsKey('Seconds')){$lengthMs=50}
+if(!$BufferSize){$BufferSize='min'}
 $self=(Resolve-Path -LiteralPath $RazorSelf).Path
 if(!$OutputDirectory){
     $captureRoot=Join-Path ([Environment]::GetFolderPath('Desktop')) 'jsrf-razor'

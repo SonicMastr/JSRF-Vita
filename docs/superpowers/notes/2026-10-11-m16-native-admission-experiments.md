@@ -125,8 +125,11 @@ the final TTY result line was not retained during teardown.
 
 This extends conservative comparison precision. It is not a whole-game
 performance qualification. A separately frozen actual JSRF CPU profiling
-run v24 follows; it has its own SELF/ELF and source identity. The previous
-v22 CPU and v23 GPU packages retain their independent matching binaries.
+run v24 fails during a maximum-buffer transfer. Its same-binary minimum-buffer
+retry v26 reaches frame 2998 and retains named PFT and PC exports with their
+limitations. See [CPU transfer qualification](2026-10-10-m16-razor.md#bounded-cpu-transfers-2026-10-12).
+The previous v22 CPU and v23 GPU packages retain their independent matching
+binaries. No new GPU-frame capture is established by this CPU-only retry.
 
 Sources, SELF/ELF, build logs, raw device output, hashes and failed gates stay
 under Desktop `jsrf-razor`, with `JSRF-Razor-domain-products-{control,candidate}-v1-20261011`
