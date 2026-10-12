@@ -249,6 +249,14 @@ Vertex admission checks fetched float32 source endpoints directly while preservi
 
 The experimental VitaGL GPU vertex path now qualifies RCC ranges spanning zero through the NV2A finite signed clamp. A captured-binding device replay confirms 25 GPU draws and four CPU fallbacks with exact CPU-reference pixels; the previous check admitted 17. JSRF's opening profiling run moves 15,342 draws from CPU fallback to GPU execution, with unchanged guest arena peaks. RCP/RSQ, exceptional bindings, point-size and later-overflow guards remain. The late-title slowdown persists; a whole-game FPS gain is unqualified. [RCC hardware evidence and trace limits](docs/superpowers/notes/2026-10-11-m16-rcc-gpu-admission.md).
 
+Private Vita scheduling experiments use application cores 0-2: renderer on 1,
+worker on 0 and guest callbacks on 2. Isolated tests reduce owned fallback cost
+by 45.4%, parallel admission cost by 39.9%, and qualified wide-first admission
+scan cost by 14.0%; these are separate comparisons, not additive FPS gains.
+Actual JSRF confirms core residence, but late-title slowdown persists and CPU
+trace loss limits timing comparisons. Production scheduling is unchanged.
+[Worker measurements and trace qualification](docs/superpowers/notes/2026-10-11-m16-native-workers.md).
+
 For devkit profiling, build an optimized Razor package separately:
 
 Use the actual `jsrf-native` game with `--renderer gles2` (VitaGL) as the Vita iteration and optimization baseline. The public Vita CLI and trial script already select it. Retain both CPU and GPU capture support; take them in separate game runs because HUD GPU tracing occupies PerfMon. The standalone GXM diagnostics remain available for renderer qualification, while performance decisions come from JSRF.
