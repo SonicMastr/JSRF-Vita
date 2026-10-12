@@ -123,7 +123,7 @@ Own CPU/SELF/ELF/source/cache are in the v38 package beside v37's SGX.
 
 SDK shader-cost reports on GXPs actually used by v37 estimate19–26 cycles for
 direct stages,260.5 for generic fixed stages, and71/79 for direct combiners.
-Ten of eleven unique fragment reports complete; native generic-stage analysis
+Ten of eleven unique fragment reports complete; generic-combiner analysis
 times out and its cost remains unknown. Four complete bounded reports have an
 unavailable process exit code, documented with their raw reports. Estimates
 are not measured GPU durations or weighted frame shares. No arithmetic/profile

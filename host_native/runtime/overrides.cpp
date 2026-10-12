@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -34,6 +35,33 @@ void default_trap(const char* name, uint32_t address) {
     std::abort();
 }
 TrapHandler g_trap = &default_trap;
+
+template <size_t N>
+void store_stack_words(uint32_t address, const uint32_t (&words)[N]) {
+    // M14-D10's private save area is contiguous and unaligned guest memory.
+    // No guest callback runs until it is complete. With no M13-D11 observer,
+    // one memcpy avoids a base lookup/hook call for every saved register.
+    if (!game::recomp::g_write_hook) {
+        std::memcpy(xmem::host<uint8_t>(address), words, sizeof words);
+        return;
+    }
+    // The original keeper/switch writes downward. Retain hook-before-write
+    // order, including a hook that changes or clears itself during a call.
+    for (size_t i = N; i-- > 0;)
+        game::recomp::store32(address + uint32_t(i * 4), words[i]);
+}
+
+void copy_stack_arguments(uint32_t destination, uint32_t source, uint32_t bytes) {
+    if (!bytes) return;
+    // The copied arguments end below the caller's return address; originals
+    // begin above it. M14-D10 guarantees these ranges never overlap.
+    if (!game::recomp::g_write_hook) {
+        std::memcpy(xmem::host<uint8_t>(destination), xmem::host<uint8_t>(source), bytes);
+        return;
+    }
+    for (uint32_t i = 0; i < bytes; i += 4)
+        game::recomp::store32(destination + i, game::recomp::load32(source + i));
+}
 
 template <size_t I>
 void bridge(Cpu& c) {
@@ -80,13 +108,8 @@ void run_adapter(Cpu& c, xkrnl::NativeEntry entry) {
     // the virtual clock moves) runs below the save area.
     const uint32_t ret_slot = c.esp;
     const uint32_t ret = game::recomp::load32(ret_slot);
-    game::recomp::store32(ret_slot - 4, 0);
-    game::recomp::store32(ret_slot - 8, c.ebp);
-    game::recomp::store32(ret_slot - 12, c.esi);
-    game::recomp::store32(ret_slot - 16, c.edi);
-    game::recomp::store32(ret_slot - 20, c.eax);
-    game::recomp::store32(ret_slot - 24, c.ecx);
-    game::recomp::store32(ret_slot - 28, c.edx);
+    const uint32_t saved[] = {c.edx, c.ecx, c.eax, c.edi, c.esi, c.ebp, 0};
+    store_stack_words(ret_slot - sizeof saved, saved);
     xkrnl::GuestFrame frame;
     frame.eax = c.eax;
     frame.ecx = c.ecx;
@@ -111,7 +134,6 @@ void run_adapter(Cpu& c, xkrnl::NativeEntry entry) {
 }
 
 void run_game_row(Cpu& c, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape) {
-    using game::recomp::load32;
     using game::recomp::store32;
     // On the hybrid host a decompiled function's original starts with a JMP to its register-keeping entry
     // (host/patch/register_keeper.cpp), which in deterministic mode CALLs the function through the guest->host switch
@@ -127,19 +149,17 @@ void run_game_row(Cpu& c, xkrnl::NativeEntry entry, const xkrnl::CallShape& shap
     const uint32_t args = shape.stack_bytes;
     const uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx;
     uint32_t p = e;
-    if (!shape.result_in_eax) store32(p -= 4, eax);
-    store32(p -= 4, ecx);
-    store32(p -= 4, edx);
-    for (uint32_t i = 0; i < args; i += 4) store32(p - args + i, load32(e + 4 + i));
+    if (shape.result_in_eax) {
+        const uint32_t kept[] = {edx, ecx};
+        p -= sizeof kept; store_stack_words(p, kept);
+    } else {
+        const uint32_t kept[] = {edx, ecx, eax};
+        p -= sizeof kept; store_stack_words(p, kept);
+    }
+    copy_stack_arguments(p - args, e + 4, args);
     const uint32_t keeper_return = p - args - 4;
-    store32(keeper_return, 0);
-    store32(keeper_return - 4, 0);
-    store32(keeper_return - 8, c.ebp);
-    store32(keeper_return - 12, c.esi);
-    store32(keeper_return - 16, c.edi);
-    store32(keeper_return - 20, eax);
-    store32(keeper_return - 24, ecx);
-    store32(keeper_return - 28, edx);
+    const uint32_t saved[] = {edx, ecx, eax, c.edi, c.esi, c.ebp, 0, 0};
+    store_stack_words(keeper_return - 28, saved);
     xkrnl::GuestFrame frame;
     frame.eax = eax;
     frame.ecx = ecx;

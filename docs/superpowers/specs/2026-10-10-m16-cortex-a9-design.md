@@ -972,6 +972,17 @@ Check whole-executable size and actual-game benefit as well as short-loop
 speed. Local timings and eliminated sample names are not production
 frame-time evidence. Keep the existing compiler policy and verification hook.
 
+Native call bridges may batch their contiguous private stack-residue words
+when the M13-D11 write hook is null. Preserve every M14-D10 byte, guest-base
+conversion, unaligned access, argument-copy bounds and nested callback stack
+floor. With tracking enabled, retain the original dword write order and invoke
+the hook before each mutation. Keep register restoration, return-address
+relocation, callee pops and floating results unchanged. Use fixed local word
+arrays rather than new heap scratch or per-row duplicated inline helpers.
+Qualify tracking and unaligned cases, a paired Vita benchmark against the
+frozen serial bridge, then actual JSRF with its own CPU/GPU artifacts. The
+unchanged5% gate and whole-executable/FPS checks still apply.
+
 Admission optimization must preserve the existing bit domain, 128-vertex
 group boundaries, declared FLOATn padding and exact fallback reasons. On ARM
 NEON, classify integer bits before comparisons so FPSCR.FZ cannot hide

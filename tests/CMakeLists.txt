@@ -111,7 +111,7 @@ target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp xapi/test
 target_link_libraries(jsrf_tests PRIVATE xapi)
 
 # The native host's runtime (spec M14-D6, D8) over the recompiler's fixture translation.
-target_sources(jsrf_tests PRIVATE native/test_guest_calls.cpp native/test_adapter_tables.cpp native/test_kernel_imports.cpp native/test_guest_memory.cpp native/test_x87_profile.cpp)
+target_sources(jsrf_tests PRIVATE native/test_guest_calls.cpp native/test_adapter_tables.cpp native/test_kernel_imports.cpp native/test_guest_memory.cpp native/test_x87_profile.cpp native/test_stack_residue.cpp)
 target_link_libraries(jsrf_tests PRIVATE native_runtime recomp_fixtures)
 
 target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp
