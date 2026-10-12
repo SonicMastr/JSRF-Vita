@@ -29,6 +29,91 @@ def union_ticks(intervals):
     return total
 
 
+def marker_report(db, pid, duration, rate):
+    """Report complete owned-thread marker bars as inclusive wall intervals.
+
+    Razor v3.600 Appendix B / FieldDocumentation: UserMarkerBar.Start/Stop
+    are clock ticks. They are separate from PC hits and scheduled CPU time.
+    Never subtract nested scopes or treat aggregate marker call counts as
+    function invocations. Partial bars cannot establish a complete-call mean.
+    """
+    empty = {'available': False, 'scopes': [], 'partial_bars_excluded': 0,
+             'unsupported_owner_bars': 0}
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {'UserMarkerBar', 'Thread', 'ObjectType'} <= tables:
+        return {**empty, 'reason': 'Marker bars or owner metadata is absent'}
+    bars = db.execute('SELECT * FROM UserMarkerBar').fetchall()
+    if not bars:
+        return {**empty, 'reason': 'Marker bars are empty'}
+    kinds = db.execute("SELECT ObjectTypeId FROM ObjectType WHERE ObjectTypeName='Thread'").fetchall()
+    if len(kinds) != 1:
+        raise ValueError('expected one marker thread owner type')
+    thread_kind = integer(kinds[0][0])
+    threads = {}
+    for row in db.execute('SELECT * FROM Thread'):
+        key = integer(row['ProcessThreadId'])
+        if key in threads:
+            raise ValueError('duplicate marker thread identity')
+        threads[key] = dict(row)
+    groups = defaultdict(list)
+    partial = unsupported = owned = 0
+    for row in bars:
+        start, stop = integer(row['Start']), integer(row['Stop'])
+        kind, key = integer(row['ScheduledObjectTypeId']), integer(row['ScheduledObjectId'])
+        label = row['UserMarkerName']
+        if stop < start or not isinstance(label, str) or not label:
+            raise ValueError('invalid marker interval or label')
+        if kind != thread_kind:
+            unsupported += 1
+            continue
+        if key not in threads:
+            raise ValueError('orphan marker thread reference')
+        if integer(threads[key]['ProcessId']) != pid or label == '<RazorDummyMarker>':
+            continue
+        owned += 1
+        if start < 0 or stop > duration:
+            partial += 1
+            continue
+        groups[(label, key)].append((start, stop))
+    if not owned:
+        return {**empty, 'unsupported_owner_bars': unsupported,
+                'reason': 'No owned game-thread marker bars'}
+    scopes = []
+    for (label, key), intervals in groups.items():
+        spans = [stop-start for start, stop in intervals]
+        total = sum(spans)
+        scopes.append({'name': label, 'thread': threads[key]['ThreadName'] or 'unnamed',
+                       'thread_id': integer(threads[key]['ThreadId']), 'complete_calls': len(spans),
+                       'sum_call_wall_ms': 1000*total/rate,
+                       'union_wall_ms': 1000*union_ticks(intervals)/rate,
+                       'mean_call_wall_ms': 1000*total/(rate*len(spans)),
+                       'max_call_wall_ms': 1000*max(spans)/rate})
+    return {'available': True, 'partial_bars_excluded': partial,
+            'unsupported_owner_bars': unsupported,
+            'scopes': sorted(scopes, key=lambda s: (-s['sum_call_wall_ms'], s['name'], s['thread_id'])),
+            'limits': ['Markers measure inclusive wall intervals, including waits and preemption.',
+                       'Nested or parallel scopes must not be summed into exclusive CPU costs.',
+                       'These are timed user scopes, not timed PFT function records.']}
+
+
+def marker_markdown(markers):
+    if not markers['available']:
+        return ['', 'Timed user markers unavailable: ' + markers['reason'] + '.']
+    lines = ['', '| Timed user scope | Thread | Complete calls | Mean wall ms | Max wall ms |',
+             '|---|---|---:|---:|---:|']
+    for scope in markers['scopes']:
+        label = scope['name'].replace('|', '\\|').replace('\n', ' ')
+        thread = scope['thread'].replace('|', '\\|').replace('\n', ' ')
+        thread += f" ({scope['thread_id']})"
+        lines.append(f"| {label} | {thread} | {scope['complete_calls']} | "
+                     f"{scope['mean_call_wall_ms']:.3f} | {scope['max_call_wall_ms']:.3f} |")
+    if not markers['scopes']:
+        lines.append('No complete owned marker calls; complete-call durations are unknown.')
+    lines.append(f"Partial marker bars excluded: {markers['partial_bars_excluded']}.")
+    # Keep the key distinction adjacent to the table, including direct callers.
+    return lines + markers['limits'][1:] + [markers['limits'][0]]
+
+
 def scheduler_report(db, pid, duration, rate):
     """Union clipped ThreadBar intervals on Vita application cores 0-2.
 
@@ -207,6 +292,7 @@ def analyze(path, self_data=None, metadata=None):
                         'sample_percent':100*count/total}
                        for s,count in sorted(counts.items(),key=lambda item:(-item[1],item[0][0]))]
             scheduler = scheduler_report(db, pid, duration, rate)
+            markers = marker_report(db, pid, duration, rate)
             threads = scheduler['threads']
             frames=defaultdict(list)
             for frame in db.execute('SELECT * FROM Frame'):
@@ -224,7 +310,7 @@ def analyze(path, self_data=None, metadata=None):
             'ambiguous_samples':sum(row['samples'] for row in ambiguous),
             'module_only_samples':sum(row['samples'] for row in functions if row['kind']=='module'),
             'functions':functions,'unresolved':unknown,'ambiguous':ambiguous,
-            'threads':threads, 'scheduler':scheduler,
+            'threads':threads, 'scheduler':scheduler, 'markers':markers,
             'frames':[{'type_id':kind,'complete_count':len(ticks),
                        'mean_ms':1000*sum(ticks)/(rate*len(ticks))}
                       for kind,ticks in sorted(frames.items())],
@@ -247,7 +333,7 @@ def markdown(report):
     for thread in report['threads']:
         label=thread['name'].replace('|','\\|')
         lines.append(f"| {label} | {thread['scheduled_ms']:.2f} | {thread['wall_percent']:.2f}% |")
-    lines+=scheduler_markdown(report['scheduler'])+['']+report['limits']
+    lines+=scheduler_markdown(report['scheduler'])+marker_markdown(report['markers'])+['']+report['limits']
     return '\n'.join(lines)+'\n'
 
 

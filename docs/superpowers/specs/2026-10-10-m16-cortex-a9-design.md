@@ -46,6 +46,13 @@ display heartbeat coverage and real-capture qualification. Capture shares
 and scheduler bars remain separate statistics. Keep profiling artifacts
 outside committed source and production marker calls disabled.
 
+When PC exports contain UserMarkerBar records, report owned-thread complete
+scope durations separately. Start/Stop use the exported timestamp clock;
+exclude boundary-truncated calls from means and union overlaps per thread
+and label. Scope wall time includes waits/preemption and nested work; it is
+neither scheduled CPU time nor timed PFT function cost. Preserve native
+exports and source identity when adding analysis to an older package.
+
 The user's 2026-10-11 steering restores VitaGL/GLES2 as the actual-game
 iteration baseline while retaining CPU and GPU workflows. Load
 `SCE_SYSMODULE_PERF` before CPU markers/custom frame sync, preserving external
