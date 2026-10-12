@@ -210,6 +210,63 @@ are available; they do not qualify complete frame costs or production FPS.
 V16's failed conversion remains separate. The v18 ELF/SELF are byte-identical
 to the frozen v16 executable, and the source identity is retained with both.
 
+## Strict ARM32 bounds comparisons
+
+The v19 actual-JSRF PC capture identifies admission scanning as 21.58% of
+260,204 game-process samples; interval propagation accounts for 5.69%.
+These are sample shares, not elapsed durations. Matching SELF fingerprint,
+segment digest and function extent map the hot runtime PCs to the frozen
+ELF. Disassembly shows scalar VFP comparisons and spills in the FLOAT bounds
+loop: GCC scalarizes the NEON floating comparison intrinsic under strict FP.
+
+Keep the existing integer normal-or-zero classifier and compare/select tie
+behavior. After classification, ARM32 uses an explicit `vclt.f32` comparison;
+the assembler encodes this as `vcgt.f32` with exchanged operands. AArch64
+retains its intrinsic. No fast-math, FMA, FPSCR setting, load extent, numeric
+bound, group size, point check or shader profile changes. NEON's denormal
+behavior is irrelevant here because denormals are rejected before comparison.
+Comparison masks retain the first value on ties, including signed zero.
+
+An independent bounds harness compares exact endpoints and rejection results
+for FLOAT1-4, offsets 0/1/3, counts 0/1/2/127/128/129/4096, signed-zero ties,
+normal endpoints and exceptional inputs under both FPSCR.FZ settings.
+All 384 checks pass. The same-code control fails the five-percent speed gate
+as expected (8,461,142 / 8,462,226 us); the changed comparison passes
+(8,458,231 / 3,345,533 us), a 60.4% isolated scan reduction at ARM 333 MHz.
+
+The combined private wide-first candidate also passes 102 captured admission
+checks and 252 boundary checks against the independent original serial guard.
+Qualified-policy totals are 8,067,410 / 3,789,889 us, a 53.0% local reduction;
+conservative-policy decisions and reasons remain exact. This combined result
+must not be added to the separate component percentages. Private worker,
+affinity, prepass and wide-first changes remain unadopted.
+
+A separate actual VitaGL pixel replay changes only the comparison helper
+against the public libraries. All 29 captured cases pass 614,843 assertions:
+zero RGB differences, 25 GPU draws and four CPU fallbacks. Source, binaries,
+build logs and hashes are retained in `JSRF-Razor-GLES2-neon-live-v1-20261011`
+and `JSRF-Razor-admission-neon-{candidate,boundaries}-v1-20261011` under the
+Desktop `jsrf-razor` directory. The first pixel build failed because the
+fixture source was missing; the corrected sequential build is warning-free.
+Only that corrected build supplies rendered qualification.
+
+Actual JSRF CPU v20 uses the frozen combined private candidate. The route
+reaches `run-for elapsed`, preserves 49,371 GPU / 7,047 CPU draws and the
+100,737,024 reserved / 93,237,248 committed guest peaks, and restores the
+configuration byte-for-byte after application absence. Startup has 77 named
+records / 32 names and two unresolved records; late title has 559 / 212 with
+none unresolved. Their actual lengths are 108.933 and 153.097 ms for 50-ms
+requests. Native Razor reports ten and nine errors respectively, including
+dropped callgraph fragments. Keep these qualified partial function timelines
+with their own SELF/ELF; they do not establish full-frame or production FPS.
+The separate v21 GPU package has its own GPU-enabled binary and symbols.
+
+The public admission helper now uses the tested ARM32 comparison. Its normal
+GLES2 host build is warning-free and disassembly confirms vector comparisons
+in all four FLOAT specializations. Targeted Windows x64 checks pass
+18 cases / 4,723 assertions; GCC and Clang each pass 75 / 34,762.
+No scheduling or wide-first behavior is included in that public change.
+
 ## Next measured work
 
 Qualify the combined private prepass/wide-proof candidate in actual JSRF with

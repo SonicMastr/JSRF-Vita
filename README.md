@@ -257,6 +257,12 @@ Actual JSRF confirms core residence, but late-title slowdown persists and CPU
 trace loss limits timing comparisons. Production scheduling is unchanged.
 [Worker measurements and trace qualification](docs/superpowers/notes/2026-10-11-m16-native-workers.md).
 
+ARM32 vertex admission now keeps its bounds comparisons in NEON under strict
+floating-point compilation. Hardware checks preserve exact bounds and all 29
+captured pixel comparisons; the isolated bounds scan is 60.4% faster.
+This does not establish a whole-game FPS gain. See the worker note above for
+the matching JSRF traces, capture errors and separate component measurements.
+
 For devkit profiling, build an optimized Razor package separately:
 
 Use the actual `jsrf-native` game with `--renderer gles2` (VitaGL) as the Vita iteration and optimization baseline. The public Vita CLI and trial script already select it. Retain both CPU and GPU capture support; take them in separate game runs because HUD GPU tracing occupies PerfMon. The standalone GXM diagnostics remain available for renderer qualification, while performance decisions come from JSRF.

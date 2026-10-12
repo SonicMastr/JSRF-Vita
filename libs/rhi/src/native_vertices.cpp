@@ -76,6 +76,20 @@ bool float_attribute_supported(const uint8_t* base,size_t stride,size_t count,un
     }
     return false;
 }
+// Only called after supported_vector admits normal values or signed zero.
+// ARM32 GCC scalarizes the intrinsic under strict FP; explicit VCLT keeps the
+// four comparisons parallel without changing flags or admitting denormals.
+// M16 native-workers note: hardware FZ/tie checks and actual binding pixels.
+inline uint32x4_t strict_less(float32x4_t a, float32x4_t b) {
+#if defined(__arm__)
+    uint32x4_t mask;
+    asm("vclt.f32 %q0, %q1, %q2" : "=w"(mask) : "w"(a), "w"(b));
+    return mask;
+#else
+    return vcltq_f32(a,b);
+#endif
+}
+
 template<unsigned Lanes>
 bool float_attribute_bounds(const uint8_t* base,size_t stride,size_t count,
                             xshader::VertexRange4& range) {
@@ -89,8 +103,8 @@ bool float_attribute_bounds(const uint8_t* base,size_t stride,size_t count,
             // Strict comparisons retain the first value on ties, exactly like
             // std::min/max, including the sign of zero. VMIN/VMAX have different
             // zero tie behavior, so use compare/select instead (ARM NEON).
-            lower=vbslq_f32(vcltq_f32(values,lower),values,lower);
-            upper=vbslq_f32(vcltq_f32(upper,values),values,upper);
+            lower=vbslq_f32(strict_less(values,lower),values,lower);
+            upper=vbslq_f32(strict_less(upper,values),values,upper);
         }
     }
     float lo[4],hi[4];vst1q_f32(lo,lower);vst1q_f32(hi,upper);
