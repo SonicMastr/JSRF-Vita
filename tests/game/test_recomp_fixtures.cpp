@@ -104,6 +104,84 @@ TEST_CASE("recomp: dword tracking resolves the guest base after its callback") {
     }
 }
 
+TEST_CASE("recomp: REP stores preserve raw bytes, direction, registers and before-write callbacks") {
+    Call call({});
+    struct RestoreHook {
+        rc::WriteHook saved = rc::g_write_hook;
+        ~RestoreHook() { rc::g_write_hook = saved; }
+    } restore;
+    struct Write { uint32_t address, size, before; };
+    static std::array<Write, 65> writes;
+    static size_t written;
+    const auto observe = +[](uint32_t address, uint32_t size) {
+        auto& record = writes[written++];
+        record = {address, size, 0};
+        std::memcpy(&record.before, rc::host(address), size);
+    };
+    for (uint32_t size : {1u, 2u, 4u})
+        for (uint32_t count : {0u, 1u, 15u, 16u, 17u, 65u})
+            for (uint32_t value : {0u, 0xFFFFFFFFu, 0x55555555u, 0xABCDABCDu, 0x12345678u})
+                for (uint32_t alignment : {0u, 1u, 3u})
+                    for (uint32_t direction : {0u, 1u})
+                        for (bool tracked : {false, true}) {
+                            auto* bytes = rc::host(kData);
+                            std::memset(bytes, 0x5A, 512);
+                            std::array<uint8_t, 512> expected;
+                            expected.fill(0x5A);
+                            const uint32_t first = 32 + alignment;
+                            for (uint32_t element = 0; element < count; ++element)
+                                for (uint32_t lane = 0; lane < size; ++lane)
+                                    expected[first + element * size + lane] = uint8_t(value >> (lane * 8));
+                            const uint32_t start = kData + first + (direction && count ? (count - 1) * size : 0);
+                            uint32_t destination = start, remaining = count;
+                            written = 0;
+                            rc::g_write_hook = tracked ? observe : nullptr;
+                            if (size == 1) rc::rep_stos<1>(value, destination, remaining, direction);
+                            else if (size == 2) rc::rep_stos<2>(value, destination, remaining, direction);
+                            else rc::rep_stos<4>(value, destination, remaining, direction);
+                            CHECK(std::memcmp(bytes, expected.data(), expected.size()) == 0);
+                            CHECK(remaining == 0);
+                            CHECK(destination == start + (direction ? 0u - count * size : count * size));
+                            REQUIRE(written == (tracked ? count : 0));
+                            for (size_t i = 0; i < written; ++i) {
+                                CHECK(writes[i].address == start + (direction ? 0u - uint32_t(i) * size : uint32_t(i) * size));
+                                CHECK(writes[i].size == size);
+                                CHECK(writes[i].before == (size == 1 ? 0x5Au : size == 2 ? 0x5A5Au : 0x5A5A5A5Au));
+                            }
+                        }
+}
+
+TEST_CASE("recomp: REP tracking can move the guest base and disable later callbacks") {
+    Call call({});
+    struct Restore {
+        uintptr_t base = xmem::base();
+        rc::WriteHook hook = rc::g_write_hook;
+        ~Restore() { xmem::set_base(base); rc::g_write_hook = hook; }
+    } restore;
+    std::array<uint8_t, 128> destination;
+    destination.fill(0x7E);
+    static uintptr_t next_base;
+    static unsigned callbacks;
+    next_base = reinterpret_cast<uintptr_t>(destination.data()) - kData;
+    auto* original = rc::host(kData);
+    std::memset(original, 0x5A, destination.size());
+    callbacks = 0;
+    rc::g_write_hook = +[](uint32_t, uint32_t) {
+        ++callbacks;
+        xmem::set_base(next_base);
+        rc::g_write_hook = nullptr;
+    };
+    uint32_t address = kData + 3, count = 16;
+    rc::rep_stos<4>(0x55555555u, address, count, 0);
+    CHECK(callbacks == 1);
+    CHECK(address == kData + 67);
+    CHECK(count == 0);
+    for (size_t i = 0; i < destination.size(); ++i) {
+        CHECK(original[i] == 0x5A);
+        CHECK(destination[i] == (i >= 3 && i < 67 ? 0x55 : 0x7E));
+    }
+}
+
 TEST_CASE("recomp: ADD of two stack arguments, RET with cdecl's caller cleanup") {
     Call call({40, 2});
     gen::f_00011000(call.c);

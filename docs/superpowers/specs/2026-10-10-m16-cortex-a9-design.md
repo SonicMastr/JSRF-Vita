@@ -999,6 +999,16 @@ Qualify tracking and unaligned cases, a paired Vita benchmark against the
 frozen serial bridge, then actual JSRF with its own CPU/GPU artifacts. The
 unchanged5% gate and whole-executable/FPS checks still apply.
 
+REP stores may use the platform memory-fill routine only for forward,
+untracked repeated-byte fills of at least sixteen elements whose final
+address does not exceed UINT32_MAX. Preserve element width, low source bits,
+final registers and exact callback-before-write ordering. Short, reverse,
+tracked, non-repeated and potentially wrapping fills keep the original loop.
+Callbacks may change the guest base or disable tracking between elements.
+Use independent byte/register/callback controls and actual JSRF CPU/SGX,
+including allocated executable size. Local fill gains do not establish FPS
+or any production gate. See [qualification](../notes/2026-10-12-m16-rep-fills.md).
+
 Admission optimization must preserve the existing bit domain, 128-vertex
 group boundaries, declared FLOATn padding and exact fallback reasons. On ARM
 NEON, classify integer bits before comparisons so FPSCR.FZ cannot hide

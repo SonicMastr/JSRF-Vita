@@ -280,6 +280,11 @@ grows by 318 bytes. Matching CPU/SGX captures show unchanged draw and guest
 memory counts, but garage FPS remains about 15. [Store measurements and
 limits](docs/superpowers/notes/2026-10-12-m16-outlined-stores.md).
 
+Forward, untracked REP fills of repeated bytes now use the native memory-fill
+routine; other fills retain the original element loop and callback order.
+The device probe saves 95.9% on zero-fill work, while the actual garage still
+runs around 15 FPS. [Fill measurements and validation limits](docs/superpowers/notes/2026-10-12-m16-rep-fills.md).
+
 Experimental GPU admission can now prove rejected draws of 5-32 vertices in
 bounded four-vertex parts. Captured coverage rises from 25 to 26 GPU draws;
 the newly admitted draw matches CPU pixels exactly. The local admission plus

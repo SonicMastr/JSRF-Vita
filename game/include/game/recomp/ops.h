@@ -318,6 +318,23 @@ inline void rep_movs(uint32_t& esi, uint32_t& edi, uint32_t& ecx, uint32_t direc
 
 template <int Size>
 inline void rep_stos(uint32_t eax, uint32_t& edi, uint32_t& ecx, uint32_t direction) {
+    // M13-D3/D11: a forward repeated-byte fill has the same bytes as memset.
+    // Keep tracked writes on the element loop: callbacks observe old bytes
+    // and may change the guest base or disable tracking between elements.
+    // The conservative no-wrap guard leaves address rollover on that loop.
+    if (!g_write_hook && !direction && ecx >= 16 && ecx <= (UINT32_MAX - edi) / Size) {
+        const uint8_t byte = uint8_t(eax);
+        const bool repeated = Size == 1 ||
+            (Size == 2 && uint16_t(eax) == uint16_t(byte * 0x0101u)) ||
+            (Size == 4 && eax == uint32_t(byte) * 0x01010101u);
+        if (repeated) {
+            const uint32_t bytes = ecx * Size;
+            std::memset(host(edi), byte, bytes);
+            edi += bytes;
+            ecx = 0;
+            return;
+        }
+    }
     const int32_t step = direction ? -Size : Size;
     for (; ecx != 0; --ecx) {
         note_write(edi, Size);
