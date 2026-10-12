@@ -255,6 +255,17 @@ Shader source/cache identity stays unchanged. Qualify newly admitted actual
 bindings against owned CPU fallback on Vita and then in actual JSRF; finite
 enclosure alone establishes neither pixel parity nor a whole-game FPS gain.
 
+The experimental owned draw gate may refine a failed intermediate enclosure
+for draws of 5-32 vertices into at most eight four-vertex subranges. Each part
+runs the complete original binding/intermediate/point proof on immutable bytes;
+all parts must pass. Do not retry exceptional bindings or change arithmetic,
+numeric limits, the initial 128-vertex grouping or shader/cache identity.
+Four-vertex leaves stop recursion after one extra level. Preserve the initial
+failure diagnostic if any part fails. These counts bound additional CPU work,
+not NV2A hardware limits. Measure the total admission plus native fallback cost
+and actual rendered coverage; broader production adoption still needs the
+existing performance/parity gates.
+
 An opt-in auxiliary emitter signature returns raw oPts and clamped oB0/oB1
 without changing the ordinary entry source/cache identity or CPU VertexOut
 stride. This exports the register results only; point-size rasterization and

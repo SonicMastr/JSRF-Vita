@@ -474,6 +474,50 @@ TEST_CASE("vertex payload admission keeps mixed unaligned declarations and group
     CHECK(reason=="exceptional vertex input requires CPU fallback");
 }
 
+TEST_CASE("vertex payload admission refines small rejected ranges without admitting zero divisors") {
+    xshader::Instruction reciprocal;
+    reciprocal.ilu=xshader::IluOp::Rcp; reciprocal.c.type=xshader::RegType::Input;
+    reciprocal.output=xshader::Output::D0; reciprocal.output_from_ilu=true;
+    reciprocal.output_mask=15; reciprocal.final=true;
+    std::string reason;
+    auto shader=rhi::VertexProgramSnapshot::create(xshader::Program{{reciprocal}},{},reason);
+    REQUIRE_MESSAGE(bool(shader),reason);
+    float constants[192][4]{};
+    auto data=rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    REQUIRE(bool(data));
+    // Four-vertex subranges have nonzero divisors; the whole enclosure spans
+    // zero even though no vertex does. M16 admission still proves every part.
+    for (unsigned count:{16u,17u,32u,33u,129u}) {
+        CAPTURE(count);
+        std::vector<float> values(count);
+        for(unsigned i=0;i<count;++i) values[i]=(i/4)%2 ? 2.0f : -2.0f;
+        rhi::FrameList frame;
+        rhi::DrawCall draw; draw.program.vertex=rhi::VertexMode::Nv2a; draw.vertex_data=data;
+        draw.layout.stride=4; draw.layout.count=1;
+        draw.layout.attributes[0]={rhi::AttribSlot(0),rhi::AttribType::Float1,0};
+        draw.vertices=frame.append(values.data(),values.size()*sizeof(float));
+        const auto before=frame.arena();
+        CHECK(rhi::native_vertex_bindings_supported(frame,draw,reason)==(count<=32));
+        CHECK(frame.arena()==before);
+        auto point_program=reciprocal;
+        point_program.output=xshader::Output::Pts; point_program.output_mask=8;
+        auto point_shader=rhi::VertexProgramSnapshot::create(xshader::Program{{point_program}},{},reason);
+        REQUIRE(bool(point_shader));
+        auto point_draw=draw; point_draw.prim=rhi::Prim::PointList;
+        point_draw.vertex_data=rhi::VertexDrawData::create(point_shader,constants,640,480,1,reason);
+        REQUIRE(bool(point_draw.vertex_data));
+        CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,point_draw,reason));
+        CHECK(frame.arena()==before);
+        // Failure retains the original group diagnostic, including late tails.
+        values.back()=0;
+        draw.vertices=frame.append(values.data(),values.size()*sizeof(float));
+        const auto with_zero=frame.arena();
+        CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
+        CHECK(reason=="vertex intermediate range requires CPU fallback at instruction 0");
+        CHECK(frame.arena()==with_zero);
+    }
+}
+
 TEST_CASE("vertex payload admission preserves normalized byte extrema across group tails") {
     xshader::Instruction reciprocal;
     reciprocal.ilu = xshader::IluOp::Rcp;

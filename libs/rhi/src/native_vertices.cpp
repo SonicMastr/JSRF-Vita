@@ -434,7 +434,24 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
             }
 #endif
         }
-        if (!xshader::vertex_intermediates_supported(shader.program(),inputs,constants,reason,domain)) return false;
+        if (!xshader::vertex_intermediates_supported(shader.program(),inputs,constants,reason,domain)) {
+            // M16 small-draw coverage: unrelated vertices can make an enclosure
+            // contain a zero divisor even when each smaller part is safe. Keep
+            // the common scan unchanged; retry only failed draws of 5-32 vertices.
+            // Subranges contain at most four vertices, so recursion stops after
+            // one level and performs at most eight additional complete proofs.
+            if (count <= 4 || count > 32) return false;
+            const auto original_reason = reason;
+            auto part_draw = draw;
+            for (size_t part = first; part < end; part += 4) {
+                part_draw.vertices = {draw.vertices.offset + uint32_t(part * draw.layout.stride),
+                    uint32_t(std::min(end-part,size_t(4)) * draw.layout.stride)};
+                if (!native_vertex_bindings_supported(frame,part_draw,reason,domain)) {
+                    reason = original_reason;
+                    return false;
+                }
+            }
+        }
     }
     return true;
 }

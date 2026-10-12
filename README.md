@@ -263,6 +263,13 @@ captured pixel comparisons; the isolated bounds scan is 60.4% faster.
 This does not establish a whole-game FPS gain. See the worker note above for
 the matching JSRF traces, capture errors and separate component measurements.
 
+Experimental GPU admission can now prove rejected draws of 5-32 vertices in
+bounded four-vertex parts. Captured coverage rises from 25 to 26 GPU draws;
+the newly admitted draw matches CPU pixels exactly. The local admission plus
+fallback benchmark is about 2.6% slower, so this is a coverage extension with
+production performance qualification still open.
+[Small-draw proof, measurements and JSRF traces](docs/superpowers/notes/2026-10-11-m16-small-draw-coverage.md).
+
 For devkit profiling, build an optimized Razor package separately:
 
 Use the actual `jsrf-native` game with `--renderer gles2` (VitaGL) as the Vita iteration and optimization baseline. The public Vita CLI and trial script already select it. Retain both CPU and GPU capture support; take them in separate game runs because HUD GPU tracing occupies PerfMon. The standalone GXM diagnostics remain available for renderer qualification, while performance decisions come from JSRF.
