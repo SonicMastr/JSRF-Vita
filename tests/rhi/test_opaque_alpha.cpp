@@ -106,3 +106,24 @@ TEST_CASE("Opaque alpha: missing color uses the fixed shader's opaque white defa
     scene.set_float(2*28+24,std::numeric_limits<float>::quiet_NaN());
     CHECK_FALSE(opaque_stage_vertices(scene.arena,scene.draw));
 }
+
+TEST_CASE("Opaque alpha: packed coordinate classifications match the generic padded record") {
+    Scene scene;
+    auto packed = scene.draw;
+    packed.layout={28,3,{{AttribSlot::Position,AttribType::Float3,0},
+        {AttribSlot::Tex0,AttribType::Float2,12},{AttribSlot::Tex1,AttribType::Float2,20}}};
+    auto padded=packed; padded.layout.stride=32;
+    const uint32_t values[]={0,0x80000000,1,0x80000001,0x007fffff,0x00800000,0x3f800000,
+        0x45800000,0x45800001,0x49742400,0x49742401,0x7f7fffff,0x7f800000,0xff800000,0x7fc12345,0x7f812345};
+    const float vertex[7]={0,0,0,0,0,0,0};
+    for (uint32_t alignment=0;alignment<4;++alignment) {
+        packed.vertices={alignment,28}; padded.vertices={alignment,32};
+        for (size_t field=0;field<7;++field) for (uint32_t bits:values) {
+            std::vector<uint8_t> tight(28+alignment),wide(32+alignment);
+            std::memcpy(tight.data()+alignment,vertex,28); std::memcpy(wide.data()+alignment,vertex,28);
+            std::memcpy(tight.data()+alignment+field*4,&bits,4);
+            std::memcpy(wide.data()+alignment+field*4,&bits,4);
+            CHECK(opaque_stage_vertices(tight,packed)==opaque_stage_vertices(wide,padded));
+        }
+    }
+}

@@ -267,6 +267,12 @@ captured pixel comparisons; the isolated bounds scan is 60.4% faster.
 This does not establish a whole-game FPS gain. See the worker note above for
 the matching JSRF traces, capture errors and separate component measurements.
 
+The common packed opaque-alpha certificate scan is29.1% faster in a paired
+Vita benchmark with26321 exact decisions. Its actual JSRF PC share falls
+8.17% to6.60%, with unchanged draw counts; garage FPS remains about15.
+Separate matching CPU/SGX captures are retained. [Scan evidence and
+limits](docs/superpowers/notes/2026-10-12-m16-opaque-scan.md).
+
 Experimental GPU admission can now prove rejected draws of 5-32 vertices in
 bounded four-vertex parts. Captured coverage rises from 25 to 26 GPU draws;
 the newly admitted draw matches CPU pixels exactly. The local admission plus

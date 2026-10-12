@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#if defined(__ARM_NEON) && defined(__arm__)
+#include <arm_neon.h>
+#endif
 namespace rhi::gles2 {
 bool opaque_texture_level(TextureFormat format, uint32_t width, uint32_t height,
                           const uint8_t* bytes, size_t size) {
@@ -78,6 +81,43 @@ size_t attribute_size(AttribType type) {
     }
     return 0;
 }
+bool positive_w(float x, float y, float z, const float* transform) {
+    const float xyz[3] = {x,y,z};
+    float w = transform[15], magnitude = std::fabs(w);
+    for (size_t i = 0; i < 3; ++i) {
+        const float term = xyz[i] * transform[i*4+3];
+        w += term; magnitude += std::fabs(term);
+    }
+    return w > (magnitude + 1.0f) / 256.0f;
+}
+bool packed_vertices(const uint8_t* begin, size_t size, const float* transform) {
+    for (size_t offset = 0; offset < size; offset += 28) {
+        const uint8_t* vertex = begin + offset;
+        float x, y, z;
+#if defined(__ARM_NEON) && defined(__arm__)
+        // The census's Float3/Float2/Float2 record is exactly 28 bytes
+        // (2026-10-12-m16-opaque-scan.md).
+        // These byte loads overlap UV0.x but never read beyond the record;
+        // no aligned float pointer or NEON floating arithmetic is needed.
+        const auto position = vreinterpretq_f32_u8(vld1q_u8(vertex));
+        const auto uv = vreinterpretq_u32_u8(vld1q_u8(vertex+12));
+        const auto absolute = vdupq_n_u32(0x7FFFFFFFu); // IEEE float32 sign mask.
+        // Positive float32 bit order is monotone. These are the exact bits
+        // of 1e6 and 4096; infinities and every NaN exceed either bound.
+        auto bad = vcgtq_u32(vandq_u32(vreinterpretq_u32_f32(position),absolute),vdupq_n_u32(0x49742400u));
+        bad = vorrq_u32(bad,vcgtq_u32(vandq_u32(uv,absolute),vdupq_n_u32(0x45800000u)));
+        const auto halves = vorr_u32(vget_low_u32(bad),vget_high_u32(bad));
+        if (vget_lane_u32(vpmax_u32(halves,halves),0)) return false;
+        x = vgetq_lane_f32(position,0); y = vgetq_lane_f32(position,1); z = vgetq_lane_f32(position,2);
+#else
+        x = read_float(vertex); y = read_float(vertex+4); z = read_float(vertex+8);
+        if (!bounded(x,1000000) || !bounded(y,1000000) || !bounded(z,1000000)) return false;
+        for (size_t i = 0; i < 4; ++i) if (!bounded(read_float(vertex+12+i*4),4096)) return false;
+#endif
+        if (!positive_w(x,y,z,transform)) return false;
+    }
+    return true;
+}
 }
 bool opaque_stage_vertices(const std::vector<uint8_t>& arena, const DrawCall& draw) {
     if (!opaque_stage_material(draw)) return false;
@@ -106,6 +146,13 @@ bool opaque_stage_vertices(const std::vector<uint8_t>& arena, const DrawCall& dr
     const float* transform = draw.vertex_uniforms.world_view_proj;
     for (size_t i = 0; i < 16; ++i) if (!bounded(transform[i],1000000)) return false;
     const uint8_t* begin = arena.data() + draw.vertices.offset;
+    const auto* uv0 = attributes[size_t(AttribSlot::Tex0)];
+    const auto* uv1 = attributes[size_t(AttribSlot::Tex1)];
+    if (layout.stride == 28 && layout.count == 3 && !diffuse &&
+        position->type == AttribType::Float3 && position->offset == 0 &&
+        uv0 && uv0->type == AttribType::Float2 && uv0->offset == 12 &&
+        uv1 && uv1->type == AttribType::Float2 && uv1->offset == 20)
+        return packed_vertices(begin,draw.vertices.size,transform);
     for (size_t offset = 0; offset < draw.vertices.size; offset += layout.stride) {
         const uint8_t* vertex = begin + offset;
         if (diffuse && vertex[diffuse->offset+3] != 255) return false;
@@ -118,12 +165,7 @@ bool opaque_stage_vertices(const std::vector<uint8_t>& arena, const DrawCall& dr
         // cancellation in w by much more than seven highp roundings (ES1.00
         // section 4.5.2, relative precision 2^-16). Bounds prevent overflow;
         // positive w keeps constant alpha interpolation and finite UVs safe.
-        float w = transform[15], magnitude = std::fabs(w);
-        for (size_t i = 0; i < 3; ++i) {
-            const float term = xyz[i] * transform[i*4+3];
-            w += term; magnitude += std::fabs(term);
-        }
-        if (!(w > (magnitude + 1.0f) / 256.0f)) return false;
+        if (!positive_w(xyz[0],xyz[1],xyz[2],transform)) return false;
         for (size_t stage = 0; stage < 2; ++stage) {
             const auto* uv = attributes[size_t(AttribSlot::Tex0)+stage];
             if (uv)
