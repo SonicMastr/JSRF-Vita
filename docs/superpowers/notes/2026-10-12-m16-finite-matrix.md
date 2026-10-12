@@ -29,7 +29,17 @@ five-percent gate fails as expected. GREEN medians are 190,653 / 131,484 us
 (31.0349%) and pass. These are local transform costs, not a frame-rate gain.
 Own ELF/SELF, source, reports and hashes are indexed in Desktop/jsrf-razor.
 
-The public matrix helper is unchanged. Actual JSRF integration with its own
-CPU and separate GPU capture, allocated-size checks and the production
-image/hash/audio/memory gates remain pending. The global Float4 NEON
-experiment remains rejected; this does not revive it.
+Private actual CPU v63 and separate GPU v64 complete fifty virtual seconds
+with unchanged draw counts and guest peaks, exact restored configuration
+and application absence. The clean own-SELF CPU export has 232,407 samples
+over 579.069 ms, 7,272 unresolved and 1,250 named functions. Matrix sample
+share falls from v59's 2.85% to 2.14%; those are sample statistics, not timed
+costs. CPU garage windows are 15.05/15.24/15.11 FPS, while uncaptured GPU
+windows are 15.24/15.14. No material whole-game gain is established.
+
+Allocated CPU text grows 644 bytes versus ordinary public v59; data/BSS stay
+unchanged. The 15,346,056-byte SGX loads with zero native errors/warnings;
+GUI/replay is unverified. Own trace/binaries/source/cache provenance/hashes
+remain available. The public matrix helper stays unchanged and this candidate
+stays private. Production images/hashes/audio/memory and stable60 remain open.
+The global Float4 NEON experiment remains rejected; this does not revive it.
