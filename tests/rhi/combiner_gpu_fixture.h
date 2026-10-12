@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include "gles2/combiner_source.h"
+#include "gles2/stage_source.h"
 #include "gles2/gl_context.h"
 #include "gles2/gl_api.h"
 #include "rhi_test_helpers.h"
@@ -121,14 +122,17 @@ public:
     }
     bool available = false;
 
-    void compile(const DrawCall& draw) {
+    void compile(const DrawCall& draw, bool stage_program = false) {
         struct PairScope {
             gles2::GlContext& context;
             explicit PairScope(gles2::GlContext& value) : context(value) { context.begin_shader_pair(); }
             ~PairScope() { context.end_shader_pair(); }
         } pair(*context_);
         std::string fragment, reason;
-        REQUIRE_MESSAGE(gles2::build_combiner_source(gles2::make_combiner_key(draw), fragment, reason), reason);
+        const bool built = stage_program ?
+            gles2::build_stage_source(gles2::make_stage_key(draw.program), fragment, reason) :
+            gles2::build_combiner_source(gles2::make_combiner_key(draw), fragment, reason);
+        REQUIRE_MESSAGE(built, reason);
         const char* vertex_source = R"GLSL(#version 100
 #ifdef GL_ES
 precision highp float;

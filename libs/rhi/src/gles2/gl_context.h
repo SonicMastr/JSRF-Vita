@@ -33,12 +33,14 @@ public:
     // Optional platform cache. A miss returns zero and Programs compiles from its source; desktops default to misses.
     virtual uint32_t load_cached_program(const std::string&) { return 0; }
     virtual void save_cached_program(uint32_t, const std::string&) {}
-    // Vita gameplay only imports strict NV2A pairs. A miss is recorded for
-    // the next startup; CPU fallback owns the current draw (M16-D3).
+    // Vita gameplay imports cached NV2A and specialized stage pairs. A miss
+    // queues its exact profile for startup; current draws use the existing
+    // CPU vertex / generic fragment fallback (M16-D3/D2a).
     virtual bool defer_vertex_compilation() const { return false; }
     virtual bool queue_shader_plan(const ShaderPlan&) { return false; }
     virtual bool next_shader_plan(ShaderPlan&) { return false; }
     virtual void shader_plan_result(bool, const std::string&) {}
+    virtual void shader_warmup_complete() {}
     // Platforms with postponed compilation must expose real compile failure
     // before linking a generated pair (M16 device profile note).
     virtual void begin_shader_pair() {}

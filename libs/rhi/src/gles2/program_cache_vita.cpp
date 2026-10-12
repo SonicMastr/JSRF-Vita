@@ -57,26 +57,52 @@ bool exists(const std::string& path) {
 }
 }  // namespace
 
-bool queue_vita_shader_plan(const ShaderPlan& plan, const ProgramCacheLog& log) {
-    if (!JSRF_VITAGL_CACHE_VERIFIED || !plan.strict_vertex) return false;
+void load_vita_shader_index(ShaderPlanIndex& index) {
+    if (!JSRF_VITAGL_CACHE_VERIFIED) return;
+    index = ShaderPlanIndex{};
+    // Scan before guest/watchdog startup. Rereading every older record for
+    // each new pair exceeded ten seconds in one actual frame (M16-D2a).
+    // Retain short fingerprints, not source strings.
+    for (size_t slot = 0; slot < kMaxDeferredShaderPlans; ++slot) for (bool attempted : {false, true}) {
+        const auto path = plan_path(slot, attempted);
+        if (!exists(path)) continue;
+        std::vector<uint8_t> bytes;
+        ShaderPlan plan;
+        std::string key;
+        if (read_cache(path, bytes, kMaxProgramIdentityBytes + 2048) && decode_shader_plan(bytes, kDriver, plan)) {
+            const auto identity = shader_plan_identity(plan);
+            key = program_cache_key(kDriver, identity);
+            if (attempted) {
+                std::vector<uint8_t> cached, binary;
+                // Retire only completed requests whose exact driver/source/
+                // bindings/profile cache validates through both framing and
+                // SDK GXP checks. Failed/corrupt/unexported attempts stay put.
+                // This runs only before guest startup (M16-D2a).
+                if (read_cache(cache_path(identity), cached) &&
+                    decode_program_cache(cached, kDriver, identity, binary) && valid_binary(binary) &&
+                    std::remove(path.c_str()) == 0) continue;
+            }
+        }
+        index.observe(slot, attempted, key); // Malformed files remain occupied.
+    }
+}
+
+bool queue_vita_shader_plan(const ShaderPlan& plan, ShaderPlanIndex& index, const ProgramCacheLog& log) {
+    if (!JSRF_VITAGL_CACHE_VERIFIED) return false;
     const auto identity = shader_plan_identity(plan);
     const auto record = encode_shader_plan(kDriver, plan);
     if (identity.empty() || record.empty()) return false;
-    size_t empty = kMaxDeferredShaderPlans;
-    for (size_t slot = 0; slot < kMaxDeferredShaderPlans; ++slot) {
-        bool occupied = false;
-        for (bool attempted : {false, true}) {
-            const auto path = plan_path(slot, attempted);
-            if (!exists(path)) continue;
-            occupied = true;
-            std::vector<uint8_t> bytes;
-            ShaderPlan stored;
-            if (read_cache(path, bytes, kMaxProgramIdentityBytes + 2048) &&
-                decode_shader_plan(bytes, kDriver, stored) && shader_plan_identity(stored) == identity)
-                return !attempted;
-        }
-        if (!occupied && empty == kMaxDeferredShaderPlans) empty = slot;
-    }
+    const auto key = program_cache_key(kDriver, identity);
+    const auto status = index.status(key, [&](size_t slot, bool attempted) {
+        std::vector<uint8_t> bytes;
+        ShaderPlan stored;
+        // Fingerprints select candidates only. Full framing and identity
+        // prevent collisions from suppressing or aliasing a different plan.
+        return read_cache(plan_path(slot, attempted), bytes, kMaxProgramIdentityBytes + 2048) &&
+            decode_shader_plan(bytes, kDriver, stored) && shader_plan_identity(stored) == identity;
+    });
+    if (status != ShaderPlanStatus::Missing) return status == ShaderPlanStatus::Pending;
+    const size_t empty = index.first_empty();
     if (empty == kMaxDeferredShaderPlans) { cache_log(log, "startup plan budget reached"); return false; }
     sceIoMkdir("ux0:data/jsrf", 0777);
     sceIoMkdir(kDirectory, 0777);
@@ -87,11 +113,12 @@ bool queue_vita_shader_plan(const ShaderPlan& plan, const ProgramCacheLog& log) 
     if (std::fclose(file) != 0) ok = false;
     if (ok) ok = std::rename(temporary.c_str(), path.c_str()) == 0;
     if (!ok) std::remove(temporary.c_str());
+    if (ok) index.observe(empty, false, key);
     cache_log(log, std::string(ok ? "queued startup plan " : "startup plan write failed ") + path);
     return ok;
 }
 
-bool next_vita_shader_plan(ShaderPlan& out, const ProgramCacheLog& log) {
+bool next_vita_shader_plan(ShaderPlan& out, ShaderPlanIndex& index, const ProgramCacheLog& log) {
     if (!JSRF_VITAGL_CACHE_VERIFIED) return false;
     for (size_t slot = 0; slot < kMaxDeferredShaderPlans; ++slot) {
         const auto path = plan_path(slot, false), attempted = plan_path(slot, true);
@@ -99,12 +126,13 @@ bool next_vita_shader_plan(ShaderPlan& out, const ProgramCacheLog& log) {
         std::vector<uint8_t> record;
         ShaderPlan plan;
         const bool valid = read_cache(path, record, kMaxProgramIdentityBytes + 2048) &&
-                           decode_shader_plan(record, kDriver, plan) && plan.strict_vertex;
+                           decode_shader_plan(record, kDriver, plan);
         // Claim before entering the compiler. A compiler crash must not
         // make every later startup repeat that crash (M16-D3).
         if (exists(attempted) || std::rename(path.c_str(), attempted.c_str()) != 0) {
             cache_log(log, "cannot claim startup plan " + path); continue;
         }
+        index.claim(slot);
         cache_log(log, std::string(valid ? "claimed startup plan " : "rejected startup plan ") + path);
         if (valid) { out = std::move(plan); return true; }
     }

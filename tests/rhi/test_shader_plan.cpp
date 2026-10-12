@@ -2,6 +2,27 @@
 #include "gles2/shader_plan.h"
 #include "gles2/program_cache.h"
 using namespace rhi::gles2;
+TEST_CASE("shader warmup index: new fingerprints perform no old-record reads and collisions verify exact identity") {
+    ShaderPlanIndex index;
+    index.observe(0, false, "collision");
+    index.observe(1, true, "collision");
+    index.observe(2, true, ""); // Malformed file still occupies its slot.
+    CHECK(index.first_empty() == 3);
+    unsigned reads = 0;
+    const auto verify = [&](size_t slot, bool attempted) {
+        ++reads;
+        return slot == 1 && attempted;
+    };
+    CHECK(index.status("new", verify) == ShaderPlanStatus::Missing);
+    CHECK(reads == 0);
+    CHECK(index.status("collision", verify) == ShaderPlanStatus::Attempted);
+    CHECK(reads == 2); // First candidate collides but fails full verification.
+    for (size_t slot = 3; slot < kMaxDeferredShaderPlans; ++slot) index.observe(slot, false, "key");
+    CHECK(index.first_empty() == kMaxDeferredShaderPlans);
+    index.claim(0);
+    CHECK(index.status("collision", [](size_t slot, bool attempted) { return slot == 0 && attempted; }) == ShaderPlanStatus::Attempted);
+    CHECK(index.first_empty() == kMaxDeferredShaderPlans); // Failed attempts retain occupancy.
+}
 TEST_CASE("shader warmup plans: exact pair and bindings survive bounded driver-specific records") {
     ShaderPlan plan{"#version 100\nvertex\n", "#version 100\nfragment\n", {"in_v0", "in_v15"}, true};
     const auto bytes = encode_shader_plan("driver A", plan);

@@ -359,16 +359,18 @@ private:
         if (point_attribute && !point_program) return false;
         std::string fallback;
         const FixedProgram& program = native_program ? native_program->pixel :
-            point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback) : programs_.stages());
+            point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback) : programs_.stages(d, fallback));
         if (!fallback.empty()) {
             ++combiner_fallbacks_;
             bool reported = false;
             for (size_t i = 0; i < fallback_reason_count_; ++i) reported |= fallback_reasons_[i] == fallback;
-            // Eight remembered admissions plus one saturation reason bound
+            // Eight remembered admissions plus the stage policy and two
+            // saturation reasons bound
             // diagnostic storage. Count every fallback and report each cause.
             if (!reported && fallback_reason_count_ < fallback_reasons_.size()) {
                 fallback_reasons_[fallback_reason_count_++] = fallback;
-                if (log_) log_("GLES2 combiner fallback: " + fallback + " (total " + std::to_string(combiner_fallbacks_) + ")");
+                if (log_) log_(std::string(d.program.combiners ? "GLES2 combiner fallback: " : "GLES2 stage fallback: ") +
+                    fallback + " (total " + std::to_string(combiner_fallbacks_) + ")");
             }
         }
         gl_.UseProgram(program.id);
@@ -537,7 +539,7 @@ private:
     TextureStore textures_;
     Programs programs_;
     uint64_t combiner_fallbacks_ = 0;
-    std::array<std::string, kMaxCombinerVariants + 1> fallback_reasons_;
+    std::array<std::string, kMaxCombinerVariants + 3> fallback_reasons_;
     size_t fallback_reason_count_ = 0;
     BackBuffer back_;
     gl::GLuint arena_buffer_ = 0;

@@ -167,6 +167,57 @@ guest-memory reservation and 7 MiB free user memory before context creation.
 The complete native opening route uses two variants without a reported
 fallback. Other-level pressure remains untested.
 
+### M16-D2a: exact GLES2 texture-stage specialization
+
+The complete opening-route census uses the stage path for94.32% of draws.
+Specialize its two StageKeys and alpha comparison with a complete structural
+key. Numeric alpha reference and LOD bias remain uniforms. Preserve the
+original operation order, pre-stage CURRENT reads, diffuse initial value,
+Disable chain termination, alpha Disable preservation, final clamp and byte
+alpha rounding. BlendTextureAlpha remains mix(arg2,arg1,texture.a). Only sample
+textures used by active operations. Keep varying declarations in the original
+order for vitaGL's semantic translation. Unknown enums reject specialization.
+
+Only FixedFunction stage draws initiate fixed-bank admissions. PreTransformed
+draws, including owned native CPU fallbacks, can reuse an already-admitted
+matching stage entry; an unseen key uses the generic shader with a counted
+policy reason. The first cold run exposed fallback-only keys filling all eight
+slots before combiners arrived; its admission policy is rejected.
+Stage and combiner fixed variants share the existing eight-entry budget,
+including remembered failed admissions; retain generic fallback on rejection
+or saturation. Native vertex pairs include the exact stage key and retain the
+32-pair bound. Fixed point entries retain their existing generic fragments.
+Fixed-stage cold misses on Vita queue bounded owned ShaderPlans, use the
+generic current-draw shader, and compile before guest/watchdog startup.
+Permit non-strict plans in the existing framed queue without changing its
+32-entry limit or driver/source/binding identity validation. Preserve each
+plan's compiler profile: fixed vertices remain non-strict; NV2A stays strict.
+
+The first cold run hits the unchanged ten-second watchdog while queuing many
+pairs in one frame: repeated directory record scans cost about700ms per miss.
+Index the existing32 pending/attempted slots once at renderer startup. Retain
+only occupancy and short driver/identity fingerprints, not source strings.
+New distinct fingerprints perform no old-record reads. A matching candidate
+always requires full framed driver/checksum/identity verification; collisions
+cannot alias or suppress requests. Claims update the index before compilation;
+malformed files retain occupancy and failed attempts stay remembered. Preserve
+the32-slot bound and watchdog. Gameplay-time directory mutation outside the
+owning context is not supported by this session index.
+
+At startup and after startup warmup, a completed attempted record may be
+retired only when its exact driver/source/binding/profile identity decodes
+a checksum-valid binary cache with validated metadata and SDK GXP checks for
+both stages. Never retire failed, unexported, unreadable or malformed attempts.
+Rebuild the small slot index afterward. The32-slot pending/failed queue cap,
+32 retained native pairs and eight fixed variants stay unchanged. This avoids
+successful old iterations consuming the entire discovery queue indefinitely.
+
+Qualify key isolation, numeric updates, warmup profile, budget/failure behavior,
+all stage operations/arguments and alpha-byte boundaries in rendered pixels.
+Then measure warm actual JSRF with own matching CPU/GPU capture artifacts.
+Offline cost estimates alone cannot authorize a production speedup claim.
+See [stage cost evidence](../notes/2026-10-12-m16-stage-specialization.md).
+
 ### M16-D3: GPU NV2A vertices
 
 GPU-pair lookup may first match an owned immutable shader snapshot and the

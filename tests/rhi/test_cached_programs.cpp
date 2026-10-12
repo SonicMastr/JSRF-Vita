@@ -38,6 +38,7 @@ struct CacheContext : gles2::GlContext {
     unsigned pair_begins = 0, pair_ends = 0;
     std::vector<std::pair<bool,bool>> compiler_stages;
     bool defer = false;
+    unsigned warmup_completions = 0;
     std::vector<gles2::ShaderPlan> queued, pending;
     void* proc_address(const char*) override { return nullptr; }
     void swap() override {}
@@ -58,6 +59,7 @@ struct CacheContext : gles2::GlContext {
         if (pending.empty()) return false;
         plan = pending.front(); pending.erase(pending.begin()); return true;
     }
+    void shader_warmup_complete() override { ++warmup_completions; }
 };
 }
 TEST_CASE("Programs vertex pairs: cold gameplay defers compile and startup warms the exact owned pair") {
@@ -152,6 +154,171 @@ TEST_CASE("Programs vertex pairs: numeric updates reuse source while fragment st
     }
     CHECK(finished == 1); CHECK(deleted_programs == 7);
 }
+TEST_CASE("Programs stage pairs: stage structure changes native identity but alpha reference does not") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    gles2::Programs programs(gl, &context);
+    std::string reason;
+    REQUIRE(programs.create(reason));
+    xshader::Instruction move;
+    move.mac = xshader::MacOp::Mov; move.a.type = xshader::RegType::Input;
+    move.output = xshader::Output::Pos; move.output_mask = 15; move.final = true;
+    auto shader = VertexProgramSnapshot::create(xshader::Program{{move}}, {}, reason);
+    REQUIRE(bool(shader));
+    float constants[192][4]{};
+    DrawCall draw; draw.program.vertex = VertexMode::Nv2a;
+    draw.vertex_data = VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+    draw.program.stages[0].color_op = StageOp::SelectArg1;
+    draw.program.stages[0].color_arg1 = StageArg::Diffuse;
+    const auto* first = programs.vertex(draw, reason);
+    REQUIRE(first);
+    const auto first_id = first->pixel.id;
+    draw.pixel_uniforms.alpha_ref = 0.25f;
+    CHECK(programs.vertex(draw, reason)->pixel.id == first_id);
+    draw.program.stages[0].color_arg1 = StageArg::Texture;
+    const auto* textured = programs.vertex(draw, reason);
+    REQUIRE(textured);
+    CHECK(textured->pixel.id != first_id);
+    draw.program.alpha_test = CompareFunc::Greater;
+    const auto* tested = programs.vertex(draw, reason);
+    REQUIRE(tested);
+    CHECK(tested->pixel.id != textured->pixel.id);
+}
+
+TEST_CASE("Programs startup plans: fixed stage warmup preserves the fixed compiler profile") {
+    shader_calls = created_programs = 0;
+    gl::Functions gl{};
+    gl.CreateShader = &fail_shader; gl.ShaderSource = &shader_source; gl.CompileShader = &object_action;
+    gl.GetShaderiv = &successful_status; gl.DeleteShader = &object_action;
+    gl.CreateProgram = &new_program; gl.AttachShader = &attach; gl.BindAttribLocation = &attribute;
+    gl.LinkProgram = &object_action; gl.GetProgramiv = &successful_status;
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    context.defer = true;
+    std::string reason;
+    {
+        gles2::Programs programs(gl, &context);
+        REQUIRE(programs.create(reason));
+        context.hit = false;
+        DrawCall draw; draw.program.vertex = VertexMode::FixedFunction;
+        draw.program.stages[0].color_op = StageOp::SelectArg1;
+        draw.program.stages[0].color_arg1 = StageArg::Diffuse;
+        CHECK(programs.stages(draw, reason).id == programs.stages().id);
+        CHECK(reason == "stage pair queued for next startup");
+        CHECK(shader_calls == 0); CHECK(context.pair_begins == 0);
+        draw.pixel_uniforms.alpha_ref = 0.75f;
+        CHECK(programs.stages(draw, reason).id == programs.stages().id);
+        REQUIRE(context.queued.size() == 1);
+        CHECK_FALSE(context.queued.front().strict_vertex);
+        CHECK(gles2::shader_plan_identity(context.queued.front()) == context.identities.back());
+    }
+    const auto plan = context.queued.front();
+    context.pending = context.queued; context.hit = true;
+    gles2::Programs programs(gl, &context);
+    REQUIRE(programs.create(reason));
+    CHECK(shader_calls == 2);
+    REQUIRE(context.saved.size() == 1);
+    CHECK(context.saved.front() == gles2::shader_plan_identity(plan));
+    CHECK(context.compiler_stages == std::vector<std::pair<bool,bool>>{{true,false},{false,false}});
+    CHECK(context.warmup_completions == 2); // Before any guest draw on each renderer startup.
+}
+
+TEST_CASE("Programs stage pairs: stages and combiners share eight stable admissions and generic saturation") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    gles2::Programs programs(gl, &context);
+    std::string reason;
+    REQUIRE(programs.create(reason));
+    DrawCall draw; draw.program.vertex = VertexMode::FixedFunction;
+    draw.program.alpha_test = CompareFunc::Never;
+    draw.program.stages[0].color_op = StageOp::SelectArg1;
+    draw.program.stages[0].color_arg1 = StageArg::Diffuse;
+    const auto first = programs.stages(draw, reason).id;
+    REQUIRE(first != programs.stages().id);
+    for (int comparison = 1; comparison <= 4; ++comparison) {
+        draw.program.alpha_test = CompareFunc(comparison);
+        CHECK(programs.stages(draw, reason).id != programs.stages().id);
+    }
+    draw.program.combiners = true;
+    for (int comparison : {0, 5, 6}) {
+        draw.program.alpha_test = CompareFunc(comparison);
+        const auto id = programs.combiner(draw, reason).id;
+        CHECK(id != programs.combiners().id);
+        CHECK(id != first); // A zero combiner key must not alias a stage entry.
+    }
+    const auto attempts = context.identities.size();
+    draw.program.combiners = false;
+    draw.program.alpha_test = CompareFunc::Always;
+    CHECK(programs.stages(draw, reason).id == programs.stages().id);
+    CHECK(reason == "stage variant budget reached");
+    draw.program.alpha_test = CompareFunc::Never;
+    CHECK(programs.stages(draw, reason).id == first);
+    CHECK(reason.empty());
+    CHECK(context.identities.size() == attempts);
+}
+
+TEST_CASE("Programs stage pairs: failed allocations stay remembered and unexpected errors stay visible") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    gl.CreateShader = &oom_shader; gl.GetError = &get_error;
+    CacheContext context;
+    gles2::Programs programs(gl, &context);
+    std::string reason;
+    REQUIRE(programs.create(reason));
+    context.hit = false; shader_calls = 0; mock_error = 0;
+    DrawCall draw; draw.program.vertex = VertexMode::FixedFunction;
+    CHECK(programs.stages(draw, reason).id == programs.stages().id);
+    CHECK(reason.find("allocate") != std::string::npos);
+    CHECK(programs.admission_error() == 0);
+    CHECK(shader_calls == 1);
+    CHECK(programs.stages(draw, reason).id == programs.stages().id);
+    CHECK(shader_calls == 1);
+    draw.program.alpha_test = CompareFunc::Greater;
+    mock_error = 0x0500; // GL_INVALID_ENUM, already pending before admission.
+    CHECK(programs.stages(draw, reason).id == programs.stages().id);
+    CHECK(programs.admission_error() == 0x0500);
+    CHECK(reason == "GL error before stage admission");
+    CHECK(shader_calls == 1);
+}
+
+TEST_CASE("Programs stage pairs: fallback-only stage keys cannot crowd out fixed draws and combiners") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    gles2::Programs programs(gl, &context);
+    std::string reason;
+    REQUIRE(programs.create(reason));
+    DrawCall draw; draw.program.vertex = VertexMode::PreTransformed;
+    for (int comparison = 0; comparison < 8; ++comparison) {
+        draw.program.alpha_test = CompareFunc(comparison);
+        CHECK(programs.stages(draw, reason).id == programs.stages().id);
+    }
+    CHECK(context.identities.size() == 3); // No cold admission/source creation.
+    draw.program.vertex = VertexMode::FixedFunction;
+    draw.program.alpha_test = CompareFunc::Always;
+    const auto first = programs.stages(draw, reason).id;
+    CHECK(first != programs.stages().id);
+    for (int comparison = 0; comparison < 4; ++comparison) {
+        draw.program.alpha_test = CompareFunc(comparison);
+        CHECK(programs.stages(draw, reason).id != programs.stages().id);
+    }
+    draw.program.combiners = true;
+    for (int comparison : {0, 7}) {
+        draw.program.alpha_test = CompareFunc(comparison);
+        CHECK(programs.combiner(draw, reason).id != programs.combiners().id);
+    }
+    draw.program.combiners = false; draw.program.vertex = VertexMode::PreTransformed;
+    CHECK(programs.stages(draw, reason).id == first); // Same fixed entry is safe to reuse.
+    CHECK(context.identities.size() == 10);
+}
+
 TEST_CASE("Programs cache: a hit loads all three programs without invoking the shader compiler") {
     shader_calls = deleted_programs = 0;
     rhi::gl::Functions gl{};

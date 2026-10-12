@@ -162,7 +162,7 @@ const FixedProgram& Programs::combiner(const DrawCall& draw, std::string& reason
     // Eight keys make a plain full comparison cheaper and easier to audit
     // than hash buckets; there is no collision aliasing (M16-D2).
     for (size_t i = 0; i < variant_count_; ++i) {
-        if (variants_[i].key == key) {
+        if (!variants_[i].stages && variants_[i].key == key) {
             reason = variants_[i].reason;
             return variants_[i].program.id ? variants_[i].program : combiners_;
         }
@@ -218,6 +218,63 @@ const FixedProgram& Programs::combiner(const DrawCall& draw, std::string& reason
     return variant.program.id ? variant.program : combiners_;
 }
 
+const FixedProgram& Programs::stages(const DrawCall& draw, std::string& reason) {
+    reason.clear();
+    const auto key = make_stage_key(draw.program);
+    for (size_t i = 0; i < variant_count_; ++i) {
+        const auto& variant = variants_[i];
+        if (variant.stages && variant.stage_key == key) {
+            reason = variant.reason;
+            return variant.program.id ? variant.program : stages_;
+        }
+    }
+    // M16-D2a's census has five fixed keys but eleven native/fallback keys.
+    // Let fallback draws reuse an existing fixed entry; admitting their cold
+    // keys first would crowd out both fixed materials and the two combiners.
+    if (draw.program.vertex != VertexMode::FixedFunction) {
+        reason = "stage admission reserved for fixed-function draws"; return stages_;
+    }
+    if (variant_count_ == variants_.size()) {
+        reason = "stage variant budget reached"; return stages_;
+    }
+    auto& variant = variants_[variant_count_++];
+    variant.stages = true; variant.stage_key = key;
+    std::string fragment;
+    if (build_stage_source(key, fragment, variant.reason)) {
+        auto& program = variant.program;
+        if (gl_.GetError) {
+            const auto prior = gl_.GetError();
+            if (prior) {
+                admission_error_ = prior;
+                variant.reason = "GL error before stage admission";
+                reason = variant.reason; return stages_;
+            }
+        }
+        using namespace generated;
+        program.id = create_program("the direct stage program", {kVersion, kCommon, kFixedVert},
+            {fragment.c_str()}, kAttributeNames, kAttributeCount, variant.reason, false, true);
+        // Match combiner admission: only a rejected allocation's OOM is
+        // handled locally. Every unexpected error still fails the frame.
+        if (gl_.GetError) {
+            for (int i = 0; i < 16; ++i) {
+                const auto error = gl_.GetError();
+                if (!error) break;
+                if ((program.id || error != gl::OUT_OF_MEMORY) && !admission_error_) admission_error_ = error;
+            }
+        }
+        if (program.id) {
+            // Optimized-away selectors/textures are expected; only -1 is
+            // absent on vitaGL. specialized remains the combiner-only flag.
+            find_uniforms(gl_, program, ProgramKind::Stages);
+            gl_.UseProgram(program.id);
+            for (int i = 0; i < 2; ++i)
+                if (program.stage_texture[i] != -1) gl_.Uniform1i(program.stage_texture[i], i);
+        }
+    }
+    reason = variant.reason;
+    return variant.program.id ? variant.program : stages_;
+}
+
 bool Programs::create(std::string& err) {
     using namespace generated;
     if (context_) {
@@ -228,8 +285,7 @@ bool Programs::create(std::string& err) {
             // Claim one at a time: a crash must not consume unattempted pairs.
             if (!context_->next_shader_plan(plan)) break;
             std::string failure;
-            const auto program = plan.strict_vertex ? compile_plan(plan, "the startup NV2A pair", failure) : 0;
-            if (!plan.strict_vertex) failure = "startup plan requires strict NV2A profile";
+            const auto program = compile_plan(plan, "the startup shader pair", failure);
             if (program) gl_.DeleteProgram(program);
             if (gl_.GetError) {
                 for (int i = 0; i < 16; ++i) {
@@ -244,6 +300,7 @@ bool Programs::create(std::string& err) {
             }
             context_->shader_plan_result(program != 0 && failure.empty(), failure);
         }
+        context_->shader_warmup_complete();
     }
     if (!link_fixed("the stage pixel program (stages.frag.glsl)", kStagesFrag, ProgramKind::Stages, stages_, err))
         return false;
@@ -271,9 +328,10 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
     const auto& snapshot = draw.vertex_data->shader_snapshot();
     const auto& original = draw.vertex_data->shader().lowered();
     const CombinerKey fragment_key = draw.program.combiners ? make_combiner_key(draw) : CombinerKey{};
+    const StageProgramKey stage_key = draw.program.combiners ? StageProgramKey{} : make_stage_key(draw.program);
     const auto matches_draw = [&](const VertexVariant& variant) {
         return same_layout(variant.layout,draw.layout) && variant.combiners == draw.program.combiners &&
-            variant.points == points && variant.fragment_key == fragment_key;
+            variant.points == points && variant.fragment_key == fragment_key && variant.stage_key == stage_key;
     };
     // xd3d8 retains immutable snapshots per shader (M16-D3). First match
     // their owned identities, avoiding repeated long GLSL comparisons on
@@ -303,6 +361,7 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
     variant.points = points;
     variant.layout = draw.layout;
     variant.fragment_key = fragment_key;
+    variant.stage_key = stage_key;
     xshader::VertexGlsl point_lowering;
     if (points) {
         // Lower only on the first pair admission. Subsequent point draws use
@@ -378,7 +437,9 @@ void main() {
     std::string direct_reason;
     const bool direct = draw.program.combiners &&
         build_combiner_source(fragment_key, direct_fragment, direct_reason);
-    const std::vector<const char*> fragment_parts = direct ? std::vector<const char*>{direct_fragment.c_str()} :
+    const bool direct_stage = !draw.program.combiners &&
+        build_stage_source(stage_key, direct_fragment, direct_reason);
+    const std::vector<const char*> fragment_parts = (direct || direct_stage) ? std::vector<const char*>{direct_fragment.c_str()} :
         std::vector<const char*>{kVersion, kCommon, kAlphaTest, draw.program.combiners ? kCombinersFrag : kStagesFrag};
     if (gl_.GetError) {
         const auto prior = gl_.GetError();
@@ -467,7 +528,7 @@ const FixedProgram* Programs::points(bool combiners, std::string& reason) {
 
 gl::GLuint Programs::create_program(const char* name, std::vector<const char*> vertex_parts,
                                     std::vector<const char*> fragment_parts, const char* const* attributes,
-                                    gl::GLuint attribute_count, std::string& err, bool strict_vertex) {
+                                    gl::GLuint attribute_count, std::string& err, bool strict_vertex, bool defer_stage) {
     // Source identity includes the exact concatenated text and attribute bindings, separated by explicit lengths.
     // The device cache additionally keys its verified driver build (M15-D6).
     ShaderPlan plan;
@@ -480,9 +541,10 @@ gl::GLuint Programs::create_program(const char* name, std::vector<const char*> v
     if (identity.empty()) { err = "shader pair exceeds source/binding limits"; return 0; }
     if (context_) {
         if (const gl::GLuint cached = context_->load_cached_program(identity)) return cached;
-        if (strict_vertex && context_->defer_vertex_compilation()) {
-            err = context_->queue_shader_plan(plan) ? "NV2A pair queued for next startup" :
-                                                    "NV2A startup plan unavailable or previously attempted";
+        if ((strict_vertex || defer_stage) && context_->defer_vertex_compilation()) {
+            const auto type = strict_vertex ? "NV2A" : "stage";
+            err = std::string(type) + (context_->queue_shader_plan(plan) ? " pair queued for next startup" :
+                                        " startup plan unavailable or previously attempted");
             return 0;
         }
     }

@@ -10,6 +10,7 @@ add_library(rhi_commands STATIC
   src/native_vertices.cpp
   src/program_uniforms.cpp
   src/gles2/combiner_source.cpp
+  src/gles2/stage_source.cpp
   src/gles2/program_inputs.cpp
   src/draw_types.cpp)
 target_include_directories(rhi_commands PUBLIC include PRIVATE src)

@@ -2,6 +2,32 @@
 #include "gles2/program_cache.h"
 #include <utility>
 namespace rhi::gles2 {
+void ShaderPlanIndex::observe(size_t slot, bool attempted, const std::string& key) {
+    if (slot >= slots_.size()) return;
+    auto& entry = slots_[slot];
+    entry.occupied = true;
+    (attempted ? entry.attempted : entry.pending) = key;
+}
+void ShaderPlanIndex::claim(size_t slot) {
+    if (slot >= slots_.size()) return;
+    auto& entry = slots_[slot];
+    entry.attempted = std::move(entry.pending);
+    entry.pending.clear();
+}
+size_t ShaderPlanIndex::first_empty() const {
+    for (size_t slot = 0; slot < slots_.size(); ++slot) if (!slots_[slot].occupied) return slot;
+    return slots_.size();
+}
+ShaderPlanStatus ShaderPlanIndex::status(const std::string& key,
+    const std::function<bool(size_t,bool)>& verify) const {
+    if (key.empty()) return ShaderPlanStatus::Missing;
+    for (size_t slot = 0; slot < slots_.size(); ++slot) {
+        const auto& entry = slots_[slot];
+        if (entry.pending == key && verify(slot, false)) return ShaderPlanStatus::Pending;
+        if (entry.attempted == key && verify(slot, true)) return ShaderPlanStatus::Attempted;
+    }
+    return ShaderPlanStatus::Missing;
+}
 namespace {
 constexpr char kRecordIdentity[] = "JSRF deferred shader plan v1";
 bool valid(const ShaderPlan& plan) {

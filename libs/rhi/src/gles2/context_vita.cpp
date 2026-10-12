@@ -35,7 +35,9 @@ constexpr int kHeight = 544;
 // vitaGL has no call that ends it (vitaGL.h): the display stays vitaGL's until the application exits.
 class VitaGlContext : public GlContext {
 public:
-    VitaGlContext(ProgramCacheLog log, bool defer) : log_(std::move(log)), defer_(defer) {}
+    VitaGlContext(ProgramCacheLog log, bool defer) : log_(std::move(log)), defer_(defer) {
+        if (defer_) load_vita_shader_index(plan_index_);
+    }
     void* proc_address(const char* name) override { return vglGetProcAddress(name); }
     void swap() override {
         const xplat::ProfileScope profile("vitaGL swap and GPU waits");
@@ -59,9 +61,12 @@ public:
         save_vita_program(program, identity, log_);
     }
     bool defer_vertex_compilation() const override { return defer_; }
-    bool queue_shader_plan(const ShaderPlan& plan) override { return queue_vita_shader_plan(plan, log_); }
+    bool queue_shader_plan(const ShaderPlan& plan) override { return queue_vita_shader_plan(plan, plan_index_, log_); }
     bool next_shader_plan(ShaderPlan& plan) override {
-        return defer_ && next_vita_shader_plan(plan, log_);
+        return defer_ && next_vita_shader_plan(plan, plan_index_, log_);
+    }
+    void shader_warmup_complete() override {
+        if (defer_) load_vita_shader_index(plan_index_);
     }
     void shader_plan_result(bool success, const std::string& reason) override {
         const std::string text = success ? "shader warmup: pair compiled and export attempted" :
@@ -87,6 +92,7 @@ public:
 private:
     ProgramCacheLog log_;
     bool defer_ = false;
+    ShaderPlanIndex plan_index_;
 };
 
 }  // namespace

@@ -12,6 +12,7 @@
 #include "gles2/gl_api.h"
 #include "gles2/draw_uniforms.h"
 #include "gles2/combiner_source.h"
+#include "gles2/stage_source.h"
 #include "gles2/shader_plan.h"
 
 namespace rhi::gles2 {
@@ -19,8 +20,8 @@ class GlContext;
 
 // Attribute locations: one per rhi::AttribSlot, location = the slot's value (draw_types.h), as in the HLSL program.
 constexpr gl::GLuint kAttributeCount = 8;
-// Two observed opening-route keys; allow four times that census without
-// unbounded USSE allocation. Saturation uses the interpreter (M16-D2).
+// Stage and combiner keys share eight retained admissions (M16-D2/D2a).
+// Saturation uses the interpreter; there is no rendering-time eviction.
 constexpr size_t kMaxCombinerVariants = 8;
 // Generated vertex/fragment pairs are retained until shutdown, including
 // failed admissions. A fixed bound prevents unbounded Vita USSE allocation.
@@ -92,6 +93,7 @@ public:
     // name of a uniform the driver cannot find, in `err` on failure.
     bool create(std::string& err);
     const FixedProgram& stages() const { return stages_; }
+    const FixedProgram& stages(const DrawCall& draw, std::string& reason);
     const FixedProgram& combiners() const { return combiners_; }
     // Renderer-owned, stable until destruction. Failed admissions are also
     // bounded/remembered; fallback renders with current generic uniforms.
@@ -109,7 +111,8 @@ public:
 private:
     gl::GLuint create_program(const char* name, std::vector<const char*> vertex_parts,
                               std::vector<const char*> fragment_parts, const char* const* attributes,
-                              gl::GLuint attribute_count, std::string& err, bool strict_vertex = false);
+                              gl::GLuint attribute_count, std::string& err, bool strict_vertex = false,
+                              bool defer_stage = false);
     gl::GLuint compile_plan(const ShaderPlan& plan, const char* name, std::string& err);
     bool link_fixed(const char* fragment_name, const char* fragment_source, ProgramKind kind, FixedProgram& out,
                     std::string& err);
@@ -121,7 +124,9 @@ private:
     std::array<FixedProgram, 2> point_programs_;
     PresentProgram present_;
     struct Variant {
+        bool stages = false;
         CombinerKey key;
+        StageProgramKey stage_key;
         FixedProgram program;
         std::string reason;
     };
@@ -134,6 +139,7 @@ private:
         bool combiners = false;
         bool points = false;
         CombinerKey fragment_key;
+        StageProgramKey stage_key;
         NativeVertexProgram program;
         std::string reason;
     };
