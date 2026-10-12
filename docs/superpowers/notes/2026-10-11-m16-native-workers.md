@@ -260,6 +260,13 @@ requests. Native Razor reports ten and nine errors respectively, including
 dropped callgraph fragments. Keep these qualified partial function timelines
 with their own SELF/ELF; they do not establish full-frame or production FPS.
 The separate v21 GPU package has its own GPU-enabled binary and symbols.
+Its actual JSRF route exits normally with the same draw totals and guest peaks;
+application absence, exact configuration readback and HUD restoration pass.
+The fresh 27,433,448-byte SGX loads with zero native errors/warnings, while
+the 100,664,012-byte PMON still fails Vertex/Fragment Job Active correlation.
+Both raw files, shader cache, matching SELF/ELF, sources and native loader
+reports are retained. SGX GUI replay remains unverified; PMON is not usable
+as a performance overview. The older clean v4 overview remains separate.
 
 The public admission helper now uses the tested ARM32 comparison. Its normal
 GLES2 host build is warning-free and disassembly confirms vector comparisons
