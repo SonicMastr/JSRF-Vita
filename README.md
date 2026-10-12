@@ -280,6 +280,14 @@ draw/guest-memory counts; garage FPS is essentially unchanged. Whole-game
 performance qualification remains open. [Indexed recording
 evidence and limits](docs/superpowers/notes/2026-10-12-m16-indexed-vertices.md).
 
+The draw recorder now recognizes all ten NV097 primitive types. Line loops
+close through indexed line strips, quad strips retain paired winding, and
+convex polygons use triangle fans. The three new conversions require smooth
+shading; quad strips and polygons also require solid front/back fill. Other
+raster states are skipped with a warning and a `state` counter. Actual Vita
+pixels match explicit reference topology; full NV2A raster-state coverage
+remains open. [Primitive qualification](docs/superpowers/notes/2026-10-12-m16-primitive-coverage.md).
+
 For devkit profiling, build an optimized Razor package separately:
 
 Use the actual `jsrf-native` game with `--renderer gles2` (VitaGL) as the Vita iteration and optimization baseline. The public Vita CLI and trial script already select it. Retain both CPU and GPU capture support; take them in separate game runs because HUD GPU tracing occupies PerfMon. The standalone GXM diagnostics remain available for renderer qualification, while performance decisions come from JSRF.
@@ -436,7 +444,7 @@ When the guest stops — it asks to reboot, return to the dashboard or shut down
 
       d3d: draws <executed> executed, <skipped> skipped (<reason>: <n>, ...)
 
-  For example `d3d: draws 1541 executed, 0 skipped (none)`. A skipped draw is one `xd3d8` cannot render yet. Each reason is listed with its count, only when it is nonzero, and `(none)` stands for no skips. The reasons are `state` (a render-state value with no equivalent), `fvf` (a vertex format it cannot read), `prim` (line loops, quad strips and polygons), `vsh` (a vertex program `xd3d8` cannot run), `decl` (a vertex-shader declaration type it cannot read) and `range` (vertices outside their buffer, which happens when the game reuses memory in a transition frame). Each cause also gets one warning line the first time it happens. During the logos and the warning the line reads `0 skipped (none)`; from the title on, only `range` may appear (spec M3b §4.3), for example `d3d: draws 282942 executed, 0 skipped (none)`;
+  For example `d3d: draws 1541 executed, 0 skipped (none)`. A skipped draw is one `xd3d8` cannot render yet. Each reason is listed with its count, only when it is nonzero, and `(none)` stands for no skips. The reasons are `state` (a render-state value with no equivalent, including flat/non-solid states on the new primitive conversions), `fvf` (a vertex format it cannot read), `prim` (a topology without a recorder conversion), `vsh` (a vertex program `xd3d8` cannot run), `decl` (a vertex-shader declaration type it cannot read) and `range` (vertices outside their buffer, which happens when the game reuses memory in a transition frame). Each cause also gets one warning line the first time it happens. During the logos and the warning the line reads `0 skipped (none)`; from the title on, only `range` may appear (spec M3b §4.3), for example `d3d: draws 282942 executed, 0 skipped (none)`;
 - with `--probe-frames`, one line per probed frame, from the render thread (see the options above), for example:
 
       probe frame 3000: 66.1% differs from clear 000000, 25510 colours, dhash 108cf9516458c4f0

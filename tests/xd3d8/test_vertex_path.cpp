@@ -245,9 +245,12 @@ TEST_CASE("convert_primitive: Xbox D3DPT 1-10 (facts §9)") {
     CHECK(p == rhi::Prim::TriangleList);
     CHECK(detail::convert_primitive(8, p) == detail::PrimConversion::QuadListToTriangles);
     CHECK(p == rhi::Prim::TriangleList);
-    CHECK(detail::convert_primitive(3, p) == detail::PrimConversion::Unsupported);    // LINELOOP
-    CHECK(detail::convert_primitive(9, p) == detail::PrimConversion::Unsupported);    // QUADSTRIP
-    CHECK(detail::convert_primitive(10, p) == detail::PrimConversion::Unsupported);   // POLYGON
+    CHECK(detail::convert_primitive(3, p) == detail::PrimConversion::LineLoopToStrip);
+    CHECK(p == rhi::Prim::LineStrip);
+    CHECK(detail::convert_primitive(9, p) == detail::PrimConversion::QuadStripToTriangles);
+    CHECK(p == rhi::Prim::TriangleList);
+    CHECK(detail::convert_primitive(10, p) == detail::PrimConversion::FanToTriangles);
+    CHECK(p == rhi::Prim::TriangleList);
     CHECK(detail::convert_primitive(0, p) == detail::PrimConversion::Unsupported);
 }
 
@@ -261,6 +264,41 @@ TEST_CASE("quad lists and fans become triangle lists with the same winding") {
     CHECK(out == std::vector<uint16_t>{0, 1, 2, 0, 2, 3, 0, 3, 4});
     detail::fan_indices(2, out);
     CHECK(out.empty());
+}
+
+TEST_CASE("converted primitive patterns retain full U16 vertex addresses") {
+    using detail::PrimConversion;
+    std::vector<uint16_t> out;
+    detail::converted_indices(PrimConversion::LineLoopToStrip, 65536, out);
+    REQUIRE(out.size() == 65537);
+    CHECK(out[65535] == 65535);
+    CHECK(out.back() == 0);
+    detail::converted_indices(PrimConversion::QuadStripToTriangles, 65536, out);
+    REQUIRE(out.size() == 32767 * 6);
+    CHECK(out[out.size() - 4] == 65535);
+    CHECK(out.back() == 65534);
+    const uint16_t source[] = {65535, 65533, 65534};
+    detail::converted_indices(PrimConversion::FanToTriangles, 3, out, source, 65533);
+    CHECK(out == std::vector<uint16_t>{2, 0, 1});
+    for (const auto conversion : {PrimConversion::LineLoopToStrip, PrimConversion::QuadStripToTriangles,
+                                 PrimConversion::FanToTriangles}) {
+        detail::converted_indices(conversion, 0, out);
+        CHECK(out.empty());
+    }
+}
+
+TEST_CASE("converted fan and quad lists map long indexed inputs before narrowing") {
+    using detail::PrimConversion;
+    std::vector<uint16_t> source(65540, 0), out;
+    for (size_t i = 65536; i < source.size(); ++i) source[i] = 1;
+    detail::converted_indices(PrimConversion::QuadListToTriangles, uint32_t(source.size()), out, source.data());
+    REQUIRE(out.size() == source.size() / 4 * 6);
+    for (size_t i = out.size() - 6; i < out.size(); ++i) CHECK(out[i] == 1);
+    detail::converted_indices(PrimConversion::FanToTriangles, uint32_t(source.size()), out, source.data());
+    REQUIRE(out.size() == (source.size() - 2) * 3);
+    CHECK(out[out.size() - 3] == 0);
+    CHECK(out[out.size() - 2] == 1);
+    CHECK(out.back() == 1);
 }
 
 TEST_CASE("drawable_count drops a trailing partial primitive") {

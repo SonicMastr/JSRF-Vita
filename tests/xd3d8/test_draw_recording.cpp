@@ -309,6 +309,135 @@ TEST_CASE("a triangle fan (prim 7) becomes an indexed triangle list") {
     CHECK(indices_of(only_draw()) == std::vector<uint16_t>{0, 1, 2, 0, 2, 3, 0, 3, 4});
 }
 
+TEST_CASE("NV2A line loops close their indexed and non-indexed boundary") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorVertex vertices[8] = {};
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_DrawVertices(3, 2, 4);
+    REQUIRE(detail::frame().draws().size() == 1);
+    const auto& first = only_draw();
+    CHECK(first.prim == rhi::Prim::LineStrip);
+    CHECK(first.count == 5);
+    CHECK(indices_of(first) == std::vector<uint16_t>{0, 1, 2, 3, 0});
+    const uint16_t indices[] = {6, 2, 5, 3};
+    D3DDevice_DrawIndexedVertices(3, 4, g_as<uint16_t>(indices));
+    CHECK(indices_of(detail::frame().draws().back()) == std::vector<uint16_t>{4, 0, 3, 1, 4});
+    D3DDevice_Swap(0);
+    rhi::FrameList presented;
+    REQUIRE(f.frames.pop_wait(presented, 0));
+    CHECK(rhi::validate(presented).empty());
+}
+
+TEST_CASE("NV2A quad strips keep paired winding and ignore a trailing vertex") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorVertex vertices[8] = {};
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_DrawVertices(9, 0, 7);
+    REQUIRE(detail::frame().draws().size() == 1);
+    CHECK(indices_of(only_draw()) == std::vector<uint16_t>{0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4});
+    const uint16_t indices[] = {7, 2, 6, 3, 5, 4, 1};
+    D3DDevice_DrawIndexedVertices(9, 7, g_as<uint16_t>(indices));
+    CHECK(indices_of(detail::frame().draws().back()) == std::vector<uint16_t>{6, 1, 2, 6, 2, 5, 5, 2, 3, 5, 3, 4});
+}
+
+TEST_CASE("NV2A convex polygons preserve their boundary as a triangle fan") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorVertex vertices[8] = {};
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_DrawVertices(10, 0, 5);
+    REQUIRE(detail::frame().draws().size() == 1);
+    CHECK(indices_of(only_draw()) == std::vector<uint16_t>{0, 1, 2, 0, 2, 3, 0, 3, 4});
+    const uint16_t indices[] = {7, 2, 6, 3, 5};
+    D3DDevice_DrawIndexedVertices(10, 5, g_as<uint16_t>(indices));
+    CHECK(indices_of(detail::frame().draws().back()) == std::vector<uint16_t>{5, 0, 4, 5, 4, 1, 5, 1, 3});
+}
+
+TEST_CASE("NV2A converted indexed loops do not truncate input positions above U16") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorVertex vertices[2] = {};
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    std::vector<uint16_t> indices(65537, 0);
+    indices.back() = 1;
+    D3DDevice_DrawIndexedVertices(3, UINT(indices.size()), g(indices.data(), indices.size()));
+    REQUIRE(detail::frame().draws().size() == 1);
+    const auto recorded = indices_of(only_draw());
+    REQUIRE(recorded.size() == 65538);
+    CHECK(recorded[65536] == 1);
+    CHECK(recorded.back() == 0);
+}
+
+TEST_CASE("NV2A new primitive conversions reject unrepresented raster states") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorVertex vertices[4] = {};
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    // Facts §5/§7: SHADEMODE slot66, FILLMODE120, BACKFILLMODE121.
+    f.set_render_state(66, 0x1D00);
+    for (DWORD primitive : {DWORD(3), DWORD(9), DWORD(10)}) D3DDevice_DrawVertices(primitive, 0, 4);
+    f.set_render_state(66, 0x1D01);
+    f.set_render_state(120, 0x1B01);
+    D3DDevice_DrawVertices(9, 0, 4);
+    f.set_render_state(120, 0x1B02);
+    f.set_render_state(121, 0x1B00);
+    D3DDevice_DrawVertices(10, 0, 4);
+    CHECK(detail::frame().draws().empty());
+    CHECK(detail::device().stats.skipped[size_t(detail::SkipReason::State)] == 5);
+    CHECK(detail::device().stats.skipped[size_t(detail::SkipReason::Prim)] == 0);
+}
+
+TEST_CASE("NV2A new primitive conversions retain UP and immediate ownership") {
+    D3dFixture f;
+    create_jsrf_device();
+    const uint16_t source_indices[] = {5, 1, 4, 2};
+    ColorVertex vertices[6] = {};
+    D3DDevice_SetVertexShader(0x042);
+    for (const DWORD primitive : {DWORD(3), DWORD(9), DWORD(10)}) {
+        D3DDevice_DrawIndexedVerticesUP(primitive, 4, g_as<uint16_t>(source_indices), g_as<BYTE>(vertices), sizeof(ColorVertex));
+        REQUIRE(detail::frame().draws().size() >= 1);
+        const auto& draw = detail::frame().draws().back();
+        const auto expected = primitive == 3 ? std::vector<uint16_t>{4, 0, 3, 1, 4} :
+            primitive == 9 ? std::vector<uint16_t>{4, 0, 1, 4, 1, 3} : std::vector<uint16_t>{4, 0, 3, 4, 3, 1};
+        CHECK(indices_of(draw) == expected);
+    }
+    D3DDevice_SetVertexShader(0x1C4);
+    for (const DWORD primitive : {DWORD(3), DWORD(9), DWORD(10)}) {
+        D3DDevice_Begin(primitive);
+        for (int i = 0; i < 4; ++i) D3DDevice_SetVertexData4f(-1, float(i), 0, 0.5f, 1);
+        D3DDevice_End();
+        const auto& draw = detail::frame().draws().back();
+        CHECK(draw.program.vertex == rhi::VertexMode::PreTransformed);
+        CHECK(indices_of(draw) == (primitive == 3 ? std::vector<uint16_t>{0, 1, 2, 3, 0} :
+            primitive == 9 ? std::vector<uint16_t>{0, 1, 3, 0, 3, 2} : std::vector<uint16_t>{0, 1, 2, 0, 2, 3}));
+    }
+    D3DDevice_Swap(0);
+    rhi::FrameList presented;
+    REQUIRE(f.frames.pop_wait(presented, 0));
+    CHECK(rhi::validate(presented).empty());
+}
+
+TEST_CASE("NV2A new primitive conversions discard incomplete inputs without skips") {
+    D3dFixture f;
+    create_jsrf_device();
+    ColorVertex vertices[4] = {};
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_DrawVertices(3, 0, 1);
+    D3DDevice_DrawVertices(9, 0, 3);
+    D3DDevice_DrawVertices(10, 0, 2);
+    CHECK(detail::frame().draws().empty());
+    CHECK(detail::device().stats.executed == 0);
+    for (const auto skipped : detail::device().stats.skipped) CHECK(skipped == 0);
+}
+
 TEST_CASE("draws the design cannot render are skipped, counted by reason and warned once") {
     g_log.clear();
     D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
@@ -316,7 +445,7 @@ TEST_CASE("draws the design cannot render are skipped, counted by reason and war
     const ColorVertex quad[4] = {};
     bind_stream(quad);
     D3DDevice_SetVertexShader(0x042);
-    D3DDevice_DrawVertices(9, 0, 4);                     // QUADSTRIP: prim
+    D3DDevice_DrawVertices(11, 0, 4);                    // outside NV097's 1..10: prim
     f.set_render_state(62, 0x8001);                       // SRCBLEND CONSTANTCOLOR: state
     D3DDevice_DrawVertices(5, 0, 3);
     f.set_render_state(62, 1);
@@ -333,13 +462,13 @@ TEST_CASE("draws the design cannot render are skipped, counted by reason and war
     D3DDevice_DrawVertices(5, 0, 3);
     const detail::DrawStats& s = detail::device().stats;
     CHECK(s.executed == 0);
-    CHECK(s.skipped[size_t(detail::SkipReason::Prim)] == 1);
+    CHECK(s.skipped[size_t(detail::SkipReason::Prim)] == 0); // invalid topology is rejected before recording
     CHECK(s.skipped[size_t(detail::SkipReason::State)] == 1);
     CHECK(s.skipped[size_t(detail::SkipReason::Range)] == 2);
     CHECK(s.skipped[size_t(detail::SkipReason::Fvf)] == 1);
     CHECK(s.skipped[size_t(detail::SkipReason::Vsh)] == 1);
     CHECK(detail::frame().draws().empty());
-    CHECK(count_log_lines_starting_with("draw: a primitive type") == 1);
+    CHECK(count_log_lines_starting_with("D3DDevice_DrawVertices: unknown primitive type") == 1);
     CHECK(count_log_lines_starting_with("render state SRCBLEND") == 1);
     CHECK(count_log_lines_starting_with("draw: vertices outside") == 1);   // two range skips, one warning
     CHECK(count_log_lines_starting_with("fvf_layout") == 1);

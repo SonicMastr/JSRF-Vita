@@ -252,7 +252,9 @@ Formats:
   - triangle lists and strips and line lists and strips pass through;
   - quad lists and triangle fans become indexed triangle lists built in the arena;
   - point lists draw as points of size 1;
-  - quad strips, polygons and line loops → `warn_once`, and the draw is skipped with reason "prim".
+  - M3b initially skips quad strips, polygons and line loops with reason "prim".
+    M16 extends these through owned indices in its "Remaining NV097 primitive
+    conversions" amendment, with explicit raster-state limits.
 - **Immediate mode.** `Begin`/`SetVertexData*`/`End` collect vertices in a device-side array in FVF-like slots (position, diffuse, specular, UV0, UV1), then draw at `End` like a vertex-buffer draw.
 
 **Clears.** `D3DDevice_Clear` records `clear` inside the current pass with the requested colour, depth and stencil flags. Clear rectangles → `warn_once`, and the whole target is cleared. This includes the Z+stencil clear in the middle of a frame (survey §2.2).

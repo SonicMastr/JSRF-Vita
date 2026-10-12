@@ -210,26 +210,52 @@ PrimConversion convert_primitive(DWORD d3dpt, rhi::Prim& prim) {
     switch (d3dpt) {
         case 1: prim = rhi::Prim::PointList; return PrimConversion::Direct;       // drawn as points of size 1
         case 2: prim = rhi::Prim::LineList; return PrimConversion::Direct;
+        case 3: prim = rhi::Prim::LineStrip; return PrimConversion::LineLoopToStrip;
         case 4: prim = rhi::Prim::LineStrip; return PrimConversion::Direct;
         case 5: prim = rhi::Prim::TriangleList; return PrimConversion::Direct;
         case 6: prim = rhi::Prim::TriangleStrip; return PrimConversion::Direct;
         case 7: prim = rhi::Prim::TriangleList; return PrimConversion::FanToTriangles;
         case 8: prim = rhi::Prim::TriangleList; return PrimConversion::QuadListToTriangles;
-        default: return PrimConversion::Unsupported;   // 3 LINELOOP, 9 QUADSTRIP, 10 POLYGON, and anything else
+        case 9: prim = rhi::Prim::TriangleList; return PrimConversion::QuadStripToTriangles;
+        case 10: prim = rhi::Prim::TriangleList; return PrimConversion::FanToTriangles;
+        default: return PrimConversion::Unsupported;
+    }
+}
+
+void converted_indices(PrimConversion conversion, uint32_t count, std::vector<uint16_t>& out,
+                       const uint16_t* source, uint16_t base) {
+    out.clear();
+    const auto index = [source, base](uint32_t position) {
+        return source ? uint16_t(source[position] - base) : uint16_t(position);
+    };
+    // OpenGL 1.3 §2.6.1, mapped to NV097 opcodes in M3b facts §9. Map each 32-bit input position before
+    // narrowing; narrowing positions first would wrap a long indexed loop/fan/quad list at input65536.
+    if (conversion == PrimConversion::LineLoopToStrip) {
+        if (count < 2) return;
+        for (uint32_t i = 0; i < count; ++i) out.push_back(index(i));
+        out.push_back(index(0));
+    } else if (conversion == PrimConversion::FanToTriangles) {
+        if (count < 3) return;
+        for (uint32_t i = 1; i < count - 1; ++i) out.insert(out.end(), {index(0), index(i), index(i + 1)});
+    } else if (conversion == PrimConversion::QuadListToTriangles ||
+               conversion == PrimConversion::QuadStripToTriangles) {
+        if (count < 4) return;
+        const bool strip = conversion == PrimConversion::QuadStripToTriangles;
+        const uint32_t step = strip ? 2 : 4;
+        for (uint32_t i = 0; i <= count - 4; i += step) {
+            const uint16_t a = index(i), b = index(i + 1);
+            const uint16_t c = index(i + (strip ? 3 : 2)), d = index(i + (strip ? 2 : 3));
+            out.insert(out.end(), {a, b, c, a, c, d});
+        }
     }
 }
 
 void quad_list_indices(uint32_t vertex_count, std::vector<uint16_t>& out) {
-    out.clear();
-    for (uint32_t q = 0; q + 4 <= vertex_count; q += 4) {
-        const uint16_t a = uint16_t(q), b = uint16_t(q + 1), c = uint16_t(q + 2), d = uint16_t(q + 3);
-        out.insert(out.end(), {a, b, c, a, c, d});
-    }
+    converted_indices(PrimConversion::QuadListToTriangles, vertex_count, out);
 }
 
 void fan_indices(uint32_t vertex_count, std::vector<uint16_t>& out) {
-    out.clear();
-    for (uint32_t i = 1; i + 1 < vertex_count; ++i) out.insert(out.end(), {uint16_t(0), uint16_t(i), uint16_t(i + 1)});
+    converted_indices(PrimConversion::FanToTriangles, vertex_count, out);
 }
 
 uint32_t drawable_count(rhi::Prim prim, uint32_t count) {

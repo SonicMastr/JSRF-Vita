@@ -62,8 +62,18 @@ bool prepare(Device& d, DWORD primitive, DrawSetup& s) {
     s.conversion = convert_primitive(primitive, s.prim);
     if (s.conversion == PrimConversion::Unsupported) {
         xkrnl::warn_once("draw", primitive,
-                         "a primitive type with no rhi conversion (line loop, quad strip, polygon); skipped (reason prim)");
+                         "a primitive type outside NV097's 1..10 topology set; skipped (reason prim)");
         skip(d, SkipReason::Prim);
+        return false;
+    }
+    // M16 remaining primitive conversions; M3b facts §5/§7. RHI has no flat/provoking-vertex or polygon
+    // edge-fill contract yet. Do not expose a new topology by silently approximating these states.
+    if ((primitive == 3 || primitive == 9 || primitive == 10) &&
+        (render_state(66) != 0x1D01 ||
+         (primitive != 3 && (render_state(120) != 0x1B02 || render_state(121) != 0x1B02)))) {
+        xkrnl::warn_once("draw raster state", primitive,
+                         "converted loop/quad-strip/polygon requires smooth shading and solid polygon fill; skipped (reason state)");
+        skip(d, SkipReason::State);
         return false;
     }
     bool unmapped = false;
@@ -77,13 +87,13 @@ bool prepare(Device& d, DWORD primitive, DrawSetup& s) {
 
 // The indices a draw records (spec §4.3 Primitives): none for a direct non-indexed draw; the guest's own, rebased to
 // the copied vertex range, for a direct indexed draw (written straight into the arena at submit, since this runs for
-// every index of every draw); for quad lists and fans, triangle-list indices built over them, or over the copied
-// vertices for a non-indexed draw.
+// every index of every draw); converted topologies assemble owned indices over the source sequence, or over the
+// copied vertices for a non-indexed draw (M16 remaining primitive conversions).
 struct DrawIndices {
     const uint16_t* source = nullptr;   // direct indexed: the guest's indices ...
     uint32_t source_count = 0;
     uint16_t base = 0;                  // ... less this (their smallest), when written
-    std::vector<uint16_t> converted;    // quad lists and fans: already rebased
+    std::vector<uint16_t> converted;    // generated topology: already rebased
     uint32_t size() const { return source ? source_count : uint32_t(converted.size()); }
 };
 
@@ -105,10 +115,7 @@ DrawIndices draw_indices(PrimConversion conversion, const uint16_t* source, uint
         out.base = base;
         return out;
     }
-    if (conversion == PrimConversion::QuadListToTriangles) quad_list_indices(n, out.converted);
-    else fan_indices(n, out.converted);
-    if (source)   // the pattern numbers the draw's indices; replace each with the rebased index it names
-        for (uint16_t& i : out.converted) i = uint16_t(source[i] - base);
+    converted_indices(conversion, n, out.converted, source, base);
     return out;
 }
 
@@ -129,7 +136,7 @@ rhi::ArenaRange write_indices(const DrawIndices& indices, rhi::FrameList& f) {
     return range;
 }
 
-// The vertex or index count the call draws. For a quad list or a fan the generated pattern is the whole draw: an
+// The vertex or index count the call draws. For converted topology the generated pattern is the whole draw: an
 // empty one (a partial quad, a fan of fewer than 3 vertices) draws nothing, and must not fall back to the input
 // vertex count, which would draw a stray triangle or read past the copied vertices. 0 means draw nothing.
 uint32_t draw_count(const DrawSetup& s, const DrawIndices& indices, uint32_t n) {
@@ -284,7 +291,7 @@ void record_draw(Device& d, const DrawRequest& r) {
     uint32_t recorded_vertices = uint32_t(vertex_count);
     // M16 indexed-vertex ruling: compact only experimental owned NV2A draws.
     // Shader execution has no per-vertex side effects or vertex-id input.
-    // Converted fan/quad indices already encode primitive order; retaining
+    // Converted indices already encode primitive order; retaining
     // their occurrences also preserves winding and provoking vertices.
     thread_local IndexedVertices compact;
     if (s.program && s.program->gpu_program && gpu_vertex_recording_enabled() &&

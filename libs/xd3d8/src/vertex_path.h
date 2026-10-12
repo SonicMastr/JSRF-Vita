@@ -60,10 +60,14 @@ float depth_scale(const Device& d);
 void xyzrhw_vertex(const uint8_t* vertex, const FvfInfo& info, const uint32_t tex_set[4], float width, float height,
                    float zscale, ClipVertex& out);
 
-// D3DPRIMITIVETYPE (Xbox numbering = NV097_SET_BEGIN_END_OP 1-10, facts §9) to rhi. Quad lists and fans draw as
-// triangle lists over generated indices; line loops, quad strips and polygons have no conversion (spec §4.3).
-enum class PrimConversion { Direct, QuadListToTriangles, FanToTriangles, Unsupported };
+// NV097_SET_BEGIN_END_OP 1-10 (facts §9; M16 remaining primitive conversions).
+enum class PrimConversion { Direct, QuadListToTriangles, FanToTriangles, LineLoopToStrip, QuadStripToTriangles,
+                            Unsupported };
 PrimConversion convert_primitive(DWORD d3dpt, rhi::Prim& prim);
+// Assemble through input positions before narrowing vertex indices. Indexed draws can contain more than 65536
+// inputs; non-indexed callers must bound their vertex count to 65536. Source indices are rebased by `base`.
+void converted_indices(PrimConversion conversion, uint32_t count, std::vector<uint16_t>& out,
+                       const uint16_t* source = nullptr, uint16_t base = 0);
 // Quad (a, b, c, d) -> triangles (a, b, c), (a, c, d), keeping the quad's winding; a trailing partial quad is dropped.
 void quad_list_indices(uint32_t vertex_count, std::vector<uint16_t>& out);
 // Fan -> (0, i, i + 1) for i = 1 .. n - 2.

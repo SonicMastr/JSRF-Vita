@@ -856,6 +856,32 @@ matrix order, color/default packing, lighting, texgen/stage transforms, full
 combiner linkage, point/line/triangle transitions and source ownership before
 real-game GXM adoption. Production census/budgets remain a separate gate.
 
+## Remaining NV097 primitive conversions
+
+M16 extends the M3b primitive subset to NV097's complete 1..10 topology set
+(M3b facts §9). A line loop becomes an indexed line strip with its first
+index appended, and fewer than two inputs draw nothing. Quad strips advance
+by two inputs, ordering each quad `(i,i+1,i+3,i+2)` and using the existing
+quad diagonal: `(a,b,c),(a,c,d)`. Ignore a trailing incomplete pair. Convex
+polygons become triangle fans; fewer than three inputs draw nothing.
+These assembly rules follow [OpenGL 1.3 §2.6.1](https://registry.khronos.org/OpenGL/specs/gl/glspec13.pdf).
+Nonconvex polygon rasterization and arbitrary nonplanar interpolation are
+not qualified by this conversion. This does not establish complete NV2A
+raster-state coverage.
+
+The new topologies require smooth shading; quad strips/polygons additionally
+require solid front/back fill. Unsupported flat/wireframe/point fill receives
+`warn_once` and `SkipReason::State` until RHI represents those semantics.
+State slots/values are M3b facts §5/§7: SHADEMODE66=0x1D01,
+FILLMODE120/BACKFILLMODE121=0x1B02. Existing topology behavior is unchanged.
+Generate converted indices directly from 32-bit input positions, then map
+each position through the guest's U16 index (minus its base); the input list
+can exceed 65536 entries even though its vertex addresses fit U16. Preserve
+full U16 vertex65535, original range validation and owned frame storage.
+Qualify indexed/non-indexed/UP/immediate assembly, incomplete primitives,
+state rejection and actual GLES2 pixels; synthetic topology qualification
+does not substitute for JSRF performance, capture and full coverage gates.
+
 ## Indexed vertex recording
 
 Experimental owned NV2A recording may compact an indexed draw's referenced

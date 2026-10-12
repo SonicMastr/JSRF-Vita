@@ -499,3 +499,33 @@ TEST_CASE("GPU vertex recording compacts converted fan and quad primitives") {
             CHECK(std::memcmp(frame.arena().data()+draw.vertices.offset+i*sizeof(Vertex),&vertices[indices[i]],sizeof(Vertex)) == 0);
     }
 }
+
+TEST_CASE("GPU vertex recording compacts loops quad strips and polygons without changing assembly") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    D3DDevice_SetVertexShader(create_vs144_like_shader());
+    Vertex vertices[8];
+    for (size_t i = 0; i < 8; ++i) { vertices[i] = kVertices[i % 3]; vertices[i].uv[0] = float(i); }
+    const uint16_t indices[] = {7, 1, 5, 3};
+    for (const DWORD primitive : {DWORD(3), DWORD(9), DWORD(10)}) {
+        D3DDevice_DrawIndexedVerticesUP(primitive, 4, g_as<uint16_t>(indices), g_as<BYTE>(vertices), sizeof(Vertex));
+        const auto& frame = detail::frame();
+        REQUIRE(!frame.draws().empty());
+        const auto& draw = frame.draws().back();
+        CHECK(draw.vertices.size == 4 * sizeof(Vertex));
+        CHECK(draw.prim == (primitive == 3 ? rhi::Prim::LineStrip : rhi::Prim::TriangleList));
+        const std::vector<uint16_t> expected = primitive == 3 ? std::vector<uint16_t>{0, 1, 2, 3, 0} :
+            std::vector<uint16_t>{0, 1, 2, 0, 2, 3};
+        REQUIRE(draw.indices.size == expected.size() * sizeof(uint16_t));
+        CHECK(std::memcmp(frame.arena().data() + draw.indices.offset, expected.data(), draw.indices.size) == 0);
+        const uint16_t strip_order[] = {7, 1, 3, 5};
+        for (size_t i = 0; i < 4; ++i)
+            CHECK(std::memcmp(frame.arena().data() + draw.vertices.offset + i * sizeof(Vertex),
+                              &vertices[primitive == 9 ? strip_order[i] : indices[i]], sizeof(Vertex)) == 0);
+        rhi::NativeVertexFallback fallback;
+        std::string reason;
+        CHECK_MESSAGE(rhi::lower_native_vertex_draw(frame, draw, fallback, reason), reason);
+    }
+}

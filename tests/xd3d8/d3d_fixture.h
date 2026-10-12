@@ -35,6 +35,7 @@ inline std::vector<uint8_t> default_tables() {
     state(58, 0x207);          // ALPHAFUNC ALWAYS
     state(62, 1);              // SRCBLEND ONE (DESTBLEND 63 stays ZERO)
     state(64, 1);              // ZWRITEENABLE
+    state(66, 0x1D01);         // SHADEMODE SMOOTH (facts §5)
     state(67, 0x01010101);     // COLORWRITEENABLE: A, R, G, B
     state(68, 0x1E00);         // STENCILZFAIL KEEP
     state(69, 0x1E00);         // STENCILPASS KEEP
