@@ -545,6 +545,75 @@ TEST_CASE("NV2A backend GPU relative constants preserve bounds and old addresses
     }));
 }
 
+TEST_CASE("NV2A backend GPU determined comparisons retain reciprocal colors without CPU fallback") {
+    VertexBackendFixture gpu;
+    if (!gpu.backend) return;
+    using namespace xshader;
+    Instruction position;
+    position.mac = MacOp::Mov; position.a.type = RegType::Input;
+    position.output = Output::Pos; position.output_mask = 15;
+    Instruction compare;
+    compare.a.type = RegType::Input; compare.input_index = 1;
+    compare.b.type = RegType::Constant; compare.mac_temp_mask = 15;
+    Instruction complement;
+    complement.mac = MacOp::Add; complement.a.type = RegType::Constant;
+    complement.constant_index = 1; complement.c.type = RegType::Temp;
+    complement.c.negate = true; complement.mac_temp_mask = 15;
+    Instruction color;
+    color.ilu = IluOp::Rcp; color.c.type = RegType::Temp;
+    color.output = Output::D0; color.output_from_ilu = true;
+    color.output_mask = 15; color.final = true;
+    uint64_t number = 1;
+    for (auto op : {MacOp::Slt,MacOp::Sge}) for (bool inverted : {false,true}) {
+        CAPTURE(op); CAPTURE(inverted);
+        compare.mac = op;
+        Program program{{position,compare}};
+        if (inverted) program.code.push_back(complement);
+        program.code.push_back(color);
+        std::string reason;
+        auto shader = rhi::VertexProgramSnapshot::create(program,{},reason);
+        REQUIRE_MESSAGE(bool(shader),reason);
+        float constants[192][4]{};
+        for (auto& lane : constants[96]) lane = 1;
+        for (auto& lane : constants[97]) lane = 1;
+        auto data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+        REQUIRE(bool(data));
+        struct Raw {float position[4], value[4];};
+        Raw vertices[] = {{{0,480,.5f,1},{}},{{0,-480,.5f,1},{}},{{1280,480,.5f,1},{}}};
+        const bool below = (op == MacOp::Slt) != inverted;
+        for (size_t vertex = 0; vertex < 3; ++vertex)
+            for (auto& lane : vertices[vertex].value)
+                lane = below ? -float(vertex) : float(vertex)+2;
+        rhi::FrameList bytes;
+        rhi::DrawCall draw;
+        draw.program.vertex = rhi::VertexMode::Nv2a; draw.vertex_data = data;
+        draw.program.stages[0].color_op = draw.program.stages[0].alpha_op = rhi::StageOp::SelectArg1;
+        draw.program.stages[0].color_arg1 = draw.program.stages[0].alpha_arg1 = rhi::StageArg::Diffuse;
+        draw.prim = rhi::Prim::TriangleList; draw.count = 3;
+        draw.layout.stride = sizeof(Raw); draw.layout.count = 2;
+        draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float4,0};
+        draw.layout.attributes[1] = {rhi::AttribSlot(1),rhi::AttribType::Float4,16};
+        draw.vertices = bytes.append(vertices,sizeof(vertices));
+        const auto original = bytes.arena();
+        REQUIRE_MESSAGE(rhi::native_vertex_bindings_supported(bytes,draw,reason),reason);
+        rhi::NativeVertexFallback reference;
+        REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(bytes,draw,reference,reason),reason);
+        gpu.run(frame_from_draw(number,bytes,draw));
+        gpu.run(frame_from_draw(number+1,reference.storage,reference.draw));
+        const auto actual = gpu.rgb(number), expected = gpu.rgb(number+1);
+        REQUIRE(actual.size() == expected.size());
+        int error = 0;
+        for (size_t i = 0; i < actual.size(); ++i)
+            error = std::max(error,std::abs(int(actual[i])-int(expected[i])));
+        CHECK(error <= 2);
+        CHECK(actual[0] == 255); CHECK(actual[1] == 255); CHECK(actual[2] == 255);
+        CHECK(bytes.arena() == original);
+        number += 2;
+    }
+    gpu.backend->report_statistics();
+    CHECK(std::find(gpu.lines.begin(),gpu.lines.end(),"GLES2 vertices: GPU draws 4, CPU fallbacks 0") != gpu.lines.end());
+}
+
 TEST_CASE("NV2A backend GPU relative constants preserve packed byte addresses at every ARL boundary") {
     VertexBackendFixture gpu;
     if (!gpu.backend) return;

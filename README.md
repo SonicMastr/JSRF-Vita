@@ -247,6 +247,8 @@ GLES2 GPU-pair lookup reuses owned immutable shader snapshots before comparing g
 
 Vertex admission checks fetched float32 source endpoints directly while preserving temporary checks and operation rounding. The captured-binding Vita benchmark reduces aggregate admission cost by 8.17%, with identical decisions and fallback reasons. Whole-game speed qualification remains open. [Admission measurements](docs/superpowers/notes/2026-10-11-m16-vertex-source-admission.md).
 
+Vertex admission retains definite SLT/SGE results when operand ranges prove the comparison. Subnormal endpoints keep both outcomes for flush-to-zero safety. This prevents unnecessary reciprocal fallbacks without changing shader arithmetic or numeric limits; the two large captured RSQ draws still require CPU fallback under grouped admission. [Diagnosis and qualification](docs/superpowers/notes/2026-10-11-m16-native-admission-experiments.md).
+
 The experimental VitaGL GPU vertex path now qualifies RCC ranges spanning zero through the NV2A finite signed clamp. A captured-binding device replay confirms 25 GPU draws and four CPU fallbacks with exact CPU-reference pixels; the previous check admitted 17. JSRF's opening profiling run moves 15,342 draws from CPU fallback to GPU execution, with unchanged guest arena peaks. RCP/RSQ, exceptional bindings, point-size and later-overflow guards remain. The late-title slowdown persists; a whole-game FPS gain is unqualified. [RCC hardware evidence and trace limits](docs/superpowers/notes/2026-10-11-m16-rcc-gpu-admission.md).
 
 Private Vita scheduling experiments use application cores 0-2: renderer on 1,

@@ -2,6 +2,7 @@
 #include "xshader/vertex_math.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace xshader {
@@ -80,6 +81,22 @@ Vector fetch(const Source& source, const Instruction& ins, const std::array<Vect
 void write(Vector& destination, const Vector& value, uint8_t mask) {
     for (unsigned lane = 0; lane < 4; ++lane) if (mask & (8 >> lane)) destination[lane] = value[lane];
 }
+bool subnormal_endpoint(float value) {
+    uint32_t bits;
+    std::memcpy(&bits,&value,sizeof(bits));
+    const auto magnitude = bits & 0x7FFFFFFFu;
+    return magnitude != 0 && magnitude < 0x00800000u;
+}
+Range comparison(MacOp op, Range a, Range b) {
+    // M16 comparison enclosure: separated finite ranges determine the boolean.
+    // Subnormal endpoints can become zero on a GPU or an FZ host. Classify
+    // their bits before comparing, and retain both outcomes in that case.
+    if (subnormal_endpoint(a.lower) || subnormal_endpoint(a.upper) ||
+        subnormal_endpoint(b.lower) || subnormal_endpoint(b.upper)) return {0,1};
+    if (a.upper < b.lower) return op == MacOp::Slt ? Range{1,1} : Range{};
+    if (a.lower >= b.upper) return op == MacOp::Sge ? Range{1,1} : Range{};
+    return {0,1};
+}
 Vector mac_result(const Instruction& ins, const Vector& a, const Vector& b, const Vector& c, Bounds& bounds) {
     Vector result{};
     if (ins.mac == MacOp::Dp3 || ins.mac == MacOp::Dp4 || ins.mac == MacOp::Dph) {
@@ -102,7 +119,7 @@ Vector mac_result(const Instruction& ins, const Vector& a, const Vector& b, cons
         case MacOp::Mad: result[lane] = bounds.add(bounds.multiply(a[lane],b[lane]),c[lane]); break;
         case MacOp::Min: result[lane] = {std::min(a[lane].lower,b[lane].lower),std::min(a[lane].upper,b[lane].upper)}; break;
         case MacOp::Max: result[lane] = {std::max(a[lane].lower,b[lane].lower),std::max(a[lane].upper,b[lane].upper)}; break;
-        case MacOp::Slt: case MacOp::Sge: result[lane] = {0,1}; break;
+        case MacOp::Slt: case MacOp::Sge: result[lane] = comparison(ins.mac,a[lane],b[lane]); break;
         default: break;
         }
     }

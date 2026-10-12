@@ -876,6 +876,17 @@ fallback reasons. Qualify against frozen current admission on the Vita,
 including FPSCR.FZ modes and outward-rounded temp results. See
 [source-admission measurements](../notes/2026-10-11-m16-vertex-source-admission.md).
 
+Comparison enclosures may determine SLT/SGE when finite operand intervals
+prove one outcome for every value. Preserve strict SLT and inclusive SGE
+equality, signed-zero equality, masks and simultaneous reads. Classify
+subnormal endpoint bits before comparing and retain both boolean outcomes
+there: GPU/host FZ can change the relation. This is a precision extension,
+not a change to headroom, special-function zero guards, grouping or shader
+arithmetic. Qualify definite true/false chains through a later reciprocal on
+the actual backend, including pixels and GPU/fallback counters. Individual
+vertex proofs do not establish grouped admission or permit per-vertex scans
+on large draws. See [comparison diagnosis and rejected experiments](../notes/2026-10-11-m16-native-admission-experiments.md).
+
 Owned CPU fallback may write its final backend packet directly from batch
 results. Preserve clip conversion, UV scales, point-size validation and original
 index/first/count ranges. The ordinary portable fallback retains the complete

@@ -205,6 +205,67 @@ TEST_CASE("GLSL vertex: intermediate ranges retain normalization masks r12 and p
     CHECK_FALSE(vertex_intermediates_supported(Program{{paired,later}},inputs,constants,reason)); // out of range reads zero
 }
 
+TEST_CASE("GLSL vertex: determined comparisons preserve nonzero reciprocal domains") {
+    VertexInputRanges inputs{};
+    VertexConstantRanges constants{};
+    std::string reason;
+    auto compare = move_input(0,Output::None);
+    compare.b.type = RegType::Constant;
+    compare.mac_temp_mask = 15; compare.final = false;
+    Instruction reciprocal;
+    reciprocal.ilu = IluOp::Rcp; reciprocal.c.type = RegType::Temp;
+    reciprocal.final = true;
+    for (auto op : {MacOp::Slt,MacOp::Sge}) {
+        compare.mac = op;
+        for (auto& lane : constants[96]) lane = {1,2};
+        for (auto& lane : inputs[0]) lane = op == MacOp::Slt ? VertexRange{-2,0} : VertexRange{2,3};
+        CHECK(vertex_intermediates_supported(Program{{compare,reciprocal}},inputs,constants,reason));
+        CHECK(reason.empty());
+        for (auto& lane : inputs[0]) lane = {1,1};
+        for (auto& lane : constants[96]) lane = {1,1};
+        CHECK(vertex_intermediates_supported(Program{{compare,reciprocal}},inputs,constants,reason) == (op == MacOp::Sge));
+        // Overlap and a single equality at the wrong edge still include zero.
+        for (auto& lane : inputs[0]) lane = {0,2};
+        CHECK_FALSE(vertex_intermediates_supported(Program{{compare,reciprocal}},inputs,constants,reason));
+        for (auto& lane : inputs[0]) lane = op == MacOp::Slt ? VertexRange{-2,1} : VertexRange{0,1};
+        CHECK_FALSE(vertex_intermediates_supported(Program{{compare,reciprocal}},inputs,constants,reason));
+    }
+}
+
+TEST_CASE("GLSL vertex: determined false comparisons and signed zero preserve zero guards") {
+    VertexInputRanges inputs{};
+    VertexConstantRanges constants{};
+    std::string reason;
+    auto compare = move_input(0,Output::None);
+    compare.b.type = RegType::Constant;
+    compare.mac_temp_mask = 15; compare.final = false;
+    auto subtract = move_input(0,Output::None);
+    subtract.mac = MacOp::Add; subtract.a.type = RegType::Constant;
+    subtract.c.type = RegType::Temp; subtract.c.negate = true;
+    subtract.constant_index = 1; subtract.mac_temp_mask = 15; subtract.final = false;
+    for (auto& lane : constants[97]) lane = {1,1};
+    Instruction reciprocal;
+    reciprocal.ilu = IluOp::Rcp; reciprocal.c.type = RegType::Temp;
+    reciprocal.final = true;
+    for (auto op : {MacOp::Slt,MacOp::Sge}) {
+        compare.mac = op;
+        for (auto& lane : inputs[0]) lane = op == MacOp::Slt ? VertexRange{2,3} : VertexRange{-2,0};
+        for (auto& lane : constants[96]) lane = {1,2};
+        CHECK(vertex_intermediates_supported(Program{{compare,subtract,reciprocal}},inputs,constants,reason));
+        CHECK_FALSE(vertex_intermediates_supported(Program{{compare,reciprocal}},inputs,constants,reason));
+        for (auto& lane : inputs[0]) lane = {-0.0f,0.0f};
+        for (auto& lane : constants[96]) lane = {0.0f,-0.0f};
+        CHECK(vertex_intermediates_supported(Program{{compare,reciprocal}},inputs,constants,reason) == (op == MacOp::Sge));
+        // CPU/GPU FZ can collapse subnormal endpoints to zero. Do not tighten
+        // these comparisons using the host's current floating-point mode.
+        const float tiny = std::numeric_limits<float>::denorm_min();
+        for (auto& lane : inputs[0]) lane = {tiny,tiny};
+        for (auto& lane : constants[96]) lane = {0,0};
+        CHECK_FALSE(vertex_intermediates_supported(Program{{compare,reciprocal}},inputs,constants,reason));
+        CHECK_FALSE(vertex_intermediates_supported(Program{{compare,subtract,reciprocal}},inputs,constants,reason));
+    }
+}
+
 TEST_CASE("GLSL vertex: intermediate admission covers finite special functions and rejects their exceptional domains") {
     VertexInputRanges inputs{};
     VertexConstantRanges constants{};
