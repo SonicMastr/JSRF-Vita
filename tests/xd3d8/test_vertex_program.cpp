@@ -14,6 +14,7 @@
 #include "frame_builder.h"
 #include "shaders.h"
 #include "vertex_program.h"
+#include "indexed_vertices.h"
 
 using namespace xd3d8;
 namespace xshader { NativeVertexKernel native_fixture_kernel(size_t); }
@@ -405,4 +406,96 @@ TEST_CASE("DrawVertices with a vertex shader records one pre-transformed draw an
     float expected[4];
     detail::hw_to_clip(kWindowPosition, 640.0f, 480.0f, 16777215.0f, expected);
     for (int k = 0; k < 4; ++k) CHECK(first.position[k] == expected[k]);
+}
+
+TEST_CASE("GPU vertex recording compacts sparse indices in primitive order") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    const auto handle = create_vs144_like_shader();
+    D3DDevice_SetVertexShader(handle);
+    Vertex vertices[6];
+    for (size_t i = 0; i < 6; ++i) {
+        vertices[i] = kVertices[i % 3];
+        vertices[i].uv[0] = float(i);
+    }
+    const auto original = std::vector<uint8_t>(bytes(vertices), bytes(vertices) + sizeof vertices);
+    const uint16_t indices[] = {5,1,3,3,1,5};
+    D3DDevice_DrawIndexedVerticesUP(5,6,g_as<uint16_t>(indices),g_as<BYTE>(vertices),sizeof(Vertex));
+    const auto& frame = detail::frame();
+    REQUIRE(frame.draws().size() == 1);
+    const auto& draw = frame.draws()[0];
+    REQUIRE(draw.program.vertex == rhi::VertexMode::Nv2a);
+    REQUIRE(draw.vertices.size == 3 * sizeof(Vertex));
+    CHECK(draw.first == 0); CHECK(draw.count == 6);
+    const uint16_t expected[] = {0,1,2,2,1,0};
+    CHECK(draw.indices.size == sizeof expected);
+    CHECK(std::memcmp(frame.arena().data()+draw.indices.offset,expected,sizeof expected) == 0);
+    const unsigned source_index[] = {5,1,3};
+    for (size_t i = 0; i < 3; ++i)
+        CHECK(std::memcmp(frame.arena().data()+draw.vertices.offset+i*sizeof(Vertex),
+                          &vertices[source_index[i]],sizeof(Vertex)) == 0);
+    CHECK(std::memcmp(vertices,original.data(),sizeof vertices) == 0);
+    const auto saved_draw = draw;
+    const std::vector<uint8_t> saved_vertices(frame.arena().data()+draw.vertices.offset,
+                                             frame.arena().data()+draw.vertices.offset+draw.vertices.size);
+    std::memset(vertices,0,sizeof vertices);
+    D3DDevice_DrawIndexedVerticesUP(5,6,g_as<uint16_t>(indices),g_as<BYTE>(vertices),sizeof(Vertex));
+    D3DDevice_DeleteVertexShader(handle);
+    CHECK(std::memcmp(frame.arena().data()+saved_draw.vertices.offset,saved_vertices.data(),saved_vertices.size()) == 0);
+    CHECK(std::memcmp(frame.arena().data()+saved_draw.indices.offset,expected,sizeof expected) == 0);
+    rhi::NativeVertexFallback delayed;
+    std::string reason;
+    REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(frame,saved_draw,delayed,reason),reason);
+}
+
+TEST_CASE("indexed vertex compaction retains dense draws and supports the full U16 domain") {
+    detail::IndexedVertices compact;
+    const auto raw = [](const uint32_t* values) { return reinterpret_cast<const uint8_t*>(values); };
+    const uint32_t values[] = {10,20,30,40};
+    const uint16_t dense[] = {6,3,5,4,6};
+    CHECK_FALSE(compact.compact(raw(values),sizeof(uint32_t),4,dense,5,3));
+    CHECK(compact.vertices().empty());
+    const uint16_t sparse[] = {6,4,6};
+    REQUIRE(compact.compact(raw(values),sizeof(uint32_t),4,sparse,3,3));
+    const uint32_t expected_values[] = {40,20};
+    const uint16_t expected_indices[] = {0,1,0};
+    CHECK(compact.count() == 2);
+    CHECK(std::memcmp(compact.vertices().data(),expected_values,sizeof expected_values) == 0);
+    CHECK(std::memcmp(compact.indices().data(),expected_indices,sizeof expected_indices) == 0);
+    std::vector<uint32_t> large(65536);
+    large[65535] = 77; large[0] = 88;
+    const uint16_t edge[] = {65535,0,65535};
+    REQUIRE(compact.compact(raw(large.data()),4,65536,edge,3,0));
+    const uint32_t expected_edge[] = {77,88};
+    CHECK(std::memcmp(compact.vertices().data(),expected_edge,sizeof expected_edge) == 0);
+    const uint16_t too_low[] = {2},too_high[] = {7};
+    CHECK_FALSE(compact.compact(raw(values),4,4,too_low,1,3));
+    CHECK_FALSE(compact.compact(raw(values),4,4,too_high,1,3));
+    CHECK_FALSE(compact.compact(raw(values),0,4,sparse,3,3));
+    CHECK_FALSE(compact.compact(raw(values),4,4,sparse,0,3));
+}
+
+TEST_CASE("GPU vertex recording compacts converted fan and quad primitives") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    D3DDevice_SetVertexShader(create_vs144_like_shader());
+    Vertex vertices[8];
+    for (size_t i = 0; i < 8; ++i) { vertices[i] = kVertices[i % 3]; vertices[i].uv[0] = float(i); }
+    const uint16_t indices[] = {7,1,5,3};
+    // Xbox primitive 7 = triangle fan, 8 = quad list (M3b primitive facts).
+    for (const DWORD primitive : {DWORD(7),DWORD(8)}) {
+        D3DDevice_DrawIndexedVerticesUP(primitive,4,g_as<uint16_t>(indices),g_as<BYTE>(vertices),sizeof(Vertex));
+        const auto& frame = detail::frame(); const auto& draw = frame.draws().back();
+        REQUIRE(draw.vertices.size == 4 * sizeof(Vertex));
+        CHECK(draw.prim == rhi::Prim::TriangleList); CHECK(draw.count == 6);
+        const uint16_t expected[] = {0,1,2,0,2,3};
+        REQUIRE(draw.indices.size == sizeof expected);
+        CHECK(std::memcmp(frame.arena().data()+draw.indices.offset,expected,sizeof expected) == 0);
+        for (size_t i = 0; i < 4; ++i)
+            CHECK(std::memcmp(frame.arena().data()+draw.vertices.offset+i*sizeof(Vertex),&vertices[indices[i]],sizeof(Vertex)) == 0);
+    }
 }

@@ -272,6 +272,14 @@ fallback benchmark is about 2.6% slower, so this is a coverage extension with
 production performance qualification still open.
 [Small-draw proof, measurements and JSRF traces](docs/superpowers/notes/2026-10-11-m16-small-draw-coverage.md).
 
+Experimental GPU vertex recording compacts unused gaps in indexed NV2A streams,
+preserving exact vertex bytes and primitive order. The reusable helper reduces
+captured-draw Vita copy/remap/admission/fallback cost by 25.06%, with exact
+pixels on all29 captured draws. Actual JSRF completes the route with unchanged
+draw/guest-memory counts; garage FPS is essentially unchanged. Whole-game
+performance qualification remains open. [Indexed recording
+evidence and limits](docs/superpowers/notes/2026-10-12-m16-indexed-vertices.md).
+
 For devkit profiling, build an optimized Razor package separately:
 
 Use the actual `jsrf-native` game with `--renderer gles2` (VitaGL) as the Vita iteration and optimization baseline. The public Vita CLI and trial script already select it. Retain both CPU and GPU capture support; take them in separate game runs because HUD GPU tracing occupies PerfMon. The standalone GXM diagnostics remain available for renderer qualification, while performance decisions come from JSRF.

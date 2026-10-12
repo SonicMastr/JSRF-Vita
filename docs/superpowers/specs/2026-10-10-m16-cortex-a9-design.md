@@ -856,6 +856,31 @@ matrix order, color/default packing, lighting, texgen/stage transforms, full
 combiner linkage, point/line/triangle transitions and source ownership before
 real-game GXM adoption. Production census/budgets remain a separate gate.
 
+## Indexed vertex recording
+
+Experimental owned NV2A recording may compact an indexed draw's referenced
+vertices before queueing it. Keep exact vertex bytes and constant ownership;
+remap indices in first-use order without changing the index sequence's primitive
+order, repetitions, winding or provoking vertex. Apply this after fan/quad
+conversion and only to the drawable index count. Each occurrence must reference
+the same source vertex as before. The NV2A vertex program has no vertex-id input
+or per-vertex side effects; no shader arithmetic is changed by the remap.
+
+The original range validation remains before any read. Support the full U16
+domain (65536 vertices), and retain the bulk-copy path when every vertex is
+referenced. Reuse scratch on the draw-recording thread, then copy final vertices
+and indices into the frame arena so no scratch pointer reaches the renderer.
+No additional CDRAM allocation or copy is introduced. The option remains
+`--gpu-vertices`; normal CPU recording retains its existing representation.
+
+Every compacted binding still passes the existing input/intermediate numeric
+guards. Removed vertices are never drawn; do not infer GPU eligibility for a
+referenced vertex from their removal. Qualify referenced native output bytes
+under both FZ settings, primitive pixels on actual GLES2, mapping-inclusive
+admission/fallback cost with the unchanged 5% gate, and actual JSRF profiling.
+Keep whole-game FPS, host memory, hashes, audio and full NV2A gates open until
+their own acceptance evidence exists.
+
 ## Risks
 
 Admission optimization must preserve the existing bit domain, 128-vertex

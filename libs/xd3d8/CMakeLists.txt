@@ -20,6 +20,7 @@ add_library(xd3d8 STATIC
   src/draw_stats.cpp
   src/fixed_function.cpp
   src/draw_recorder.cpp
+  src/indexed_vertices.cpp
   src/declaration.cpp
   src/vertex_program.cpp
   src/vertex_workers.cpp

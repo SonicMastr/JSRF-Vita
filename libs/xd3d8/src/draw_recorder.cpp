@@ -15,6 +15,7 @@
 #include "texture_cache.h"
 #include "vertex_path.h"
 #include "vertex_program.h"
+#include "indexed_vertices.h"
 
 namespace xd3d8::detail {
 namespace {
@@ -274,17 +275,32 @@ void record_draw(Device& d, const DrawRequest& r) {
         skip_range(d);
         return;
     }
-    const DrawIndices indices = draw_indices(s.conversion, r.indices, n, smallest);
+    DrawIndices indices = draw_indices(s.conversion, r.indices, n, smallest);
     const uint32_t count = draw_count(s, indices, n);
     if (count == 0) return;   // nothing to draw: neither executed nor skipped, as for any empty draw
 
     rhi::DrawCall call = begin_call(d, s);
     const uint8_t* first = r.source.base + size_t(lo) * stride;
+    uint32_t recorded_vertices = uint32_t(vertex_count);
+    // M16 indexed-vertex ruling: compact only experimental owned NV2A draws.
+    // Shader execution has no per-vertex side effects or vertex-id input.
+    // Converted fan/quad indices already encode primitive order; retaining
+    // their occurrences also preserves winding and provoking vertices.
+    thread_local IndexedVertices compact;
+    if (s.program && s.program->gpu_program && gpu_vertex_recording_enabled() &&
+        stride <= 65535 && indices.size()) {
+        const auto* input = indices.source ? indices.source : indices.converted.data();
+        const uint16_t base = indices.source ? indices.base : 0;
+        if (compact.compact(first, stride, recorded_vertices, input, count, base)) {
+            first = compact.vertices().data(); recorded_vertices = compact.count();
+            indices.source = compact.indices().data(); indices.source_count = count; indices.base = 0;
+        }
+    }
     if (s.program) {
         // Spec M3b §4.5: the program runs on the CPU over the used range, already bounds-checked above; the result is
         // pre-transformed (rulings R5, R7). Nothing is recorded before it succeeds, so a skip leaves the frame as it was.
         SkipReason reason = SkipReason::Vsh;
-        if (!record_program_vertices(d, *s.program, first, stride, uint32_t(vertex_count), frame(), call, reason)) {
+        if (!record_program_vertices(d, *s.program, first, stride, recorded_vertices, frame(), call, reason)) {
             skip(d, reason);
             return;
         }
