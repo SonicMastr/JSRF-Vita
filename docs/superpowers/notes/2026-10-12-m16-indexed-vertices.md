@@ -73,6 +73,24 @@ Fresh matching GPU traces, host-heap peaks, production
 FPS/hashes/audio and complete NV2A coverage remain open. Isolated device
 probes and Devkit Size profiling do not satisfy those acceptance gates.
 
+## Actual GPU capture qualification
+
+`JSRF-Razor-GLES2-GPU-vertices-v30-20261012` completes the2998-frame
+JSRF route at333MHz with its own frozen SELF/ELF/cache/source. Configuration
+readback is exact, the HUD is restored and the application is absent after
+completion. The SGX native loader reports zero data errors and warnings;
+GPU SQLite export is unsupported and GUI replay remains unverified.
+
+PMON still fails native correlation with the message that its metrics group
+must include Vertex and Fragment Processing Job Active. This controlled run
+uses group0, low rate and stop2460, with SGX3060. A stable PMON copied before
+the SGX trigger fails with the same message and is byte-identical to the final
+PMON (SHA256 `3aa8753210e490fc5f62b7402d07a41841adee9b6b087f18283488fcb9b9aa3d`).
+The later SGX trigger therefore does not cause this correlation failure.
+Retain both copies and the native logs; this run does not qualify usable
+PMON correlation, GUI replay or production performance. Further work must
+inspect metric configuration/content instead of repeating timing variants.
+
 ## Development checks
 
 The recorder test first failed at160 copied bytes instead of96. After
