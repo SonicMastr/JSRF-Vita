@@ -115,7 +115,9 @@ not evidence of new GPU coverage. Raw vertex bytes for cases20/23 reduce from
 
 Reports `capture-reference-coverage-v1.json`, `reference-compaction-v1.txt`,
 their private parser/prototype sources and original capture digests remain
-under the external profiling workspace. Hardware cost, FZ0/FZ1 native-kernel
-parity, actual GLES2 pixels, valid index limits/first/count, primitive ordering,
-queue ownership and fresh actual JSRF profiling still need qualification
-before adopting compaction. It is not implemented in the public runtime.
+under the external profiling workspace. The initial offline diagnostic did
+not establish hardware cost, native FZ parity or GPU pixels. The subsequent
+[indexed-recording implementation and qualification](2026-10-12-m16-indexed-vertices.md)
+records those device checks, valid U16/primitive/ownership tests and actual
+JSRF CPU trialv29. It remains experimental: whole-game performance, host
+memory, hashes/audio, fresh GPU trace qualification and full coverage stay open.
