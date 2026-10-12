@@ -76,3 +76,25 @@ and every RGBA statement exactly; only alpha comparison statements differ.
 Its GXP compiler estimate falls 24 to 10 cycles with two unconditional texture
 reads. The bounded helper completed with a complete warning-free report, but
 its process exit code was unavailable. This is compiler cost, not GPU timing.
+## Retaining the original alpha-test shader: rejected
+
+Public CPU v59 attributes 16,997 / 243,338 PC samples (6.98%) to the opaque
+vertex certificate. A private v61 tests whether avoiding that scan outweighs
+its GPU saving: select the original fixed alpha-test shader for every draw.
+Shader source, RGBA/depth behavior, vertex admission and all budgets stay
+unchanged. The ordinary public certificate remains enabled.
+
+Actual JSRF v61 completes fifty virtual seconds with unchanged GPU/CPU draw
+counts and guest peaks, exact restored configuration and application absence.
+Its own-SELF native CPU export is clean: 205,309 samples over 577.419 ms,
+6,469 unresolved and 1,245 resolved functions. The certificate disappears
+from the sample table, but that does not establish a wall-time saving.
+Uncaptured garage windows 2881/2941 fall from v59's 15.28/15.16 to
+13.37/13.28 FPS: the matched mean is 12.45% lower. Reject the experiment.
+The capture-affected 2851 window is excluded.
+
+The CPU package retains its own raw trace, ELF/SELF, source, reports, cache
+provenance and hashes under Desktop/jsrf-razor. A separate GPU v62 build is
+frozen but never launched; its negative CPU result makes another long route
+unnecessary. No candidate SGX qualification or GUI replay is claimed.
+The current public CPU v59 and SGX v60 remain available for inspection.
