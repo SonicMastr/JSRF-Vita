@@ -200,6 +200,16 @@ Application absence and restored configuration readback are verified. A separate
 fifty-ms PFT trial uses the same frozen executable to test a shorter trace,
 rather than replacing or relabeling the failed hundred-ms capture.
 
+That shorter v18 trial completes successfully with the same draw totals and
+guest peaks, verified application absence and exact restored configuration.
+Startup has 1,429 named records / 486 names with ten native errors. Late title
+has 334 named records / 152 names, no unresolved records, one native illegal-PFT
+error and one frequency warning. The measured late capture length is 105.856 ms,
+not the requested fifty ms. Both function timelines and their matching symbols
+are available; they do not qualify complete frame costs or production FPS.
+V16's failed conversion remains separate. The v18 ELF/SELF are byte-identical
+to the frozen v16 executable, and the source identity is retained with both.
+
 ## Next measured work
 
 Qualify the combined private prepass/wide-proof candidate in actual JSRF with
