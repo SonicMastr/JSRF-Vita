@@ -51,6 +51,13 @@ iteration baseline while retaining CPU and GPU workflows. Load
 `SCE_SYSMODULE_PERF` before CPU markers/custom frame sync, preserving external
 module ownership and cleaning up owned loads on initialization failure.
 Keep CPU PFT/sampling and HUD GPU tracing in separate actual JSRF runs.
+For a bounded iteration, an earlier PC-only phase may share an executable/run
+with a later SGX if sampling and export finish before its GPU trigger. Keep
+phase timing and own symbol identity, report both independently and exclude
+captured windows from comparisons. This does not permit overlapping captures
+or qualify a timed PFT/PMON timeline. The v50 title-transition exception and
+its substantial unresolved sample limit are recorded in
+[unlit-pair evidence](../notes/2026-10-12-m16-unlit-fixed-pair.md).
 Preserve the native loader log: a successful SQLite export and named records
 can coexist with dropped callgraphs. Report these errors alongside warnings.
 
