@@ -118,6 +118,44 @@ TEST_CASE("GLSL vertex: source admission checks used operands and outward-rounde
     CHECK(reason == "vertex intermediate range requires CPU fallback at instruction 1");
 }
 
+TEST_CASE("GLSL vertex: qualified RCC crossing-zero ranges retain finite clamps and other domain guards") {
+    VertexInputRanges inputs{};
+    VertexConstantRanges constants{};
+    Instruction reciprocal;
+    reciprocal.ilu = IluOp::Rcc; reciprocal.c.type = RegType::Input;
+    reciprocal.ilu_temp_mask = 15; reciprocal.final = true;
+    Program program{{reciprocal}};
+    VertexDomainOptions qualified; qualified.clamped_reciprocal_zero = true;
+    std::string reason;
+    for (VertexRange range : {VertexRange{0,0},VertexRange{-0.0f,-0.0f},VertexRange{-1,1}}) {
+        for (auto& lane : inputs[0]) lane = range;
+        CHECK_FALSE(vertex_intermediates_supported(program,inputs,constants,reason));
+        CHECK(vertex_intermediates_supported(program,inputs,constants,reason,qualified));
+        CHECK(reason.empty());
+    }
+    for (auto op : {IluOp::Rcp,IluOp::Rsq}) {
+        program.code[0].ilu = op;
+        CHECK_FALSE(vertex_intermediates_supported(program,inputs,constants,reason,qualified));
+    }
+    program.code[0].ilu = IluOp::Rcc;
+    for (auto& lane : inputs[0]) lane = {std::numeric_limits<float>::quiet_NaN(),0};
+    CHECK_FALSE(vertex_intermediates_supported(program,inputs,constants,reason,qualified));
+    for (auto& lane : inputs[0]) lane = {2,1};
+    CHECK_FALSE(vertex_intermediates_supported(program,inputs,constants,reason,qualified));
+    // The clamped reciprocal remains bounded at 2^64. Two further multiplies
+    // by 2^61 must still reject overflow instead of broadening that contract.
+    for (auto& lane : inputs[0]) lane = {-1,1};
+    for (auto& lane : constants[96]) lane = {0x1p61f,0x1p61f};
+    auto multiply = move_input(0,Output::None);
+    multiply.mac = MacOp::Mul; multiply.a.type = RegType::Temp;
+    multiply.b.type = RegType::Constant; multiply.mac_temp_mask = 15;
+    program.code[0].final = false; multiply.final = false;
+    auto overflow = multiply; overflow.final = true;
+    program.code.push_back(multiply); program.code.push_back(overflow);
+    CHECK_FALSE(vertex_intermediates_supported(program,inputs,constants,reason,qualified));
+    CHECK(reason == "vertex intermediate range requires CPU fallback at instruction 2");
+}
+
 TEST_CASE("GLSL vertex: intermediate ranges retain normalization masks r12 and paired ARL ordering") {
     VertexInputRanges inputs{};
     VertexConstantRanges constants{};

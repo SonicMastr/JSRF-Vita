@@ -19,6 +19,38 @@ xshader::Program source_program() {
     ins.output = xshader::Output::Pos; ins.output_mask = 15; ins.final = true;
     return xshader::Program{{ins}};
 }
+
+TEST_CASE("backend native qualified RCC admission preserves binding and point guards") {
+    xshader::Instruction ins;
+    ins.ilu = xshader::IluOp::Rcc; ins.c.type = xshader::RegType::Input;
+    ins.output = xshader::Output::Pts; ins.output_mask = 8;
+    ins.output_from_ilu = true; ins.final = true;
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(xshader::Program{{ins}},{},reason);
+    REQUIRE_MESSAGE(bool(shader),reason);
+    float constants[192][4]{};
+    auto data = rhi::VertexDrawData::create(shader,constants,640,480,1,reason);
+    REQUIRE_MESSAGE(bool(data),reason);
+    rhi::FrameList frame;
+    rhi::DrawCall draw; draw.program.vertex = rhi::VertexMode::Nv2a; draw.vertex_data = data;
+    draw.layout.count = 1; draw.layout.stride = 4;
+    draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float1,0};
+    const float values[] = {-1,0,1}; draw.vertices = frame.append(values,sizeof values);
+    const auto original = frame.arena();
+    xshader::VertexDomainOptions qualified; qualified.clamped_reciprocal_zero = true;
+    CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
+    CHECK(rhi::native_vertex_bindings_supported(frame,draw,reason,qualified));
+    draw.prim = rhi::Prim::PointList;
+    CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason,qualified));
+    CHECK(reason == "vertex point-size range requires CPU fallback");
+    draw.prim = rhi::Prim::TriangleList;
+    uint32_t nan = 0x7FC00000u;
+    std::memcpy(frame.arena_bytes(draw.vertices),&nan,4);
+    CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason,qualified));
+    CHECK(reason == "exceptional vertex input requires CPU fallback");
+    std::memcpy(frame.arena_bytes(draw.vertices),original.data()+draw.vertices.offset,draw.vertices.size);
+    CHECK(frame.arena() == original);
+}
 size_t kernel_calls = 0, kernel_vertices = 0;
 void padding_kernel(const float (&)[192][4], const xshader::VertexIn* inputs, size_t count,
                     xshader::VertexOut* outputs) {

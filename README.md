@@ -247,6 +247,8 @@ GLES2 GPU-pair lookup reuses owned immutable shader snapshots before comparing g
 
 Vertex admission checks fetched float32 source endpoints directly while preserving temporary checks and operation rounding. The captured-binding Vita benchmark reduces aggregate admission cost by 8.17%, with identical decisions and fallback reasons. Whole-game speed qualification remains open. [Admission measurements](docs/superpowers/notes/2026-10-11-m16-vertex-source-admission.md).
 
+The experimental VitaGL GPU vertex path now qualifies RCC ranges spanning zero through the NV2A finite signed clamp. A captured-binding device replay confirms 25 GPU draws and four CPU fallbacks with exact CPU-reference pixels; the previous check admitted 17. JSRF's opening profiling run moves 15,342 draws from CPU fallback to GPU execution, with unchanged guest arena peaks. RCP/RSQ, exceptional bindings, point-size and later-overflow guards remain. The late-title slowdown persists; a whole-game FPS gain is unqualified. [RCC hardware evidence and trace limits](docs/superpowers/notes/2026-10-11-m16-rcc-gpu-admission.md).
+
 For devkit profiling, build an optimized Razor package separately:
 
 Use the actual `jsrf-native` game with `--renderer gles2` (VitaGL) as the Vita iteration and optimization baseline. The public Vita CLI and trial script already select it. Retain both CPU and GPU capture support; take them in separate game runs because HUD GPU tracing occupies PerfMon. The standalone GXM diagnostics remain available for renderer qualification, while performance decisions come from JSRF.

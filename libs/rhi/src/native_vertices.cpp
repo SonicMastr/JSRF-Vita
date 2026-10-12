@@ -300,6 +300,10 @@ bool lower_native_vertex_draw_packed(const FrameList& source, const DrawCall& dr
         packing, draw.prim == Prim::PointList, reason);
 }
 bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& draw, std::string& reason) {
+    return native_vertex_bindings_supported(frame,draw,reason,xshader::VertexDomainOptions{});
+}
+bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& draw, std::string& reason,
+                                     const xshader::VertexDomainOptions& options) {
     reason.clear();
     if (!draw.vertex_data || draw.layout.stride == 0 || draw.layout.count > 8 || !range_inside(frame, draw.vertices) ||
         draw.vertices.size % draw.layout.stride != 0) {
@@ -321,6 +325,8 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
     };
 #endif
     const bool points = draw.prim == Prim::PointList;
+    auto domain = options;
+    domain.require_nonnegative_point_size = points;
     // Finite MOV/MUL bindings alone do not prove a nonnegative final oPts.x.
     // Points use the same grouped range scan, without CPU vertex execution.
     const bool binding_only = shader.binding_bounds_sufficient() && !points;
@@ -414,7 +420,7 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
             }
 #endif
         }
-        if (!xshader::vertex_intermediates_supported(shader.program(),inputs,constants,reason,points)) return false;
+        if (!xshader::vertex_intermediates_supported(shader.program(),inputs,constants,reason,domain)) return false;
     }
     return true;
 }

@@ -108,7 +108,7 @@ Vector mac_result(const Instruction& ins, const Vector& a, const Vector& b, cons
     }
     return result;
 }
-Vector ilu_result(IluOp op, const Vector& c, Bounds& bounds) {
+Vector ilu_result(IluOp op, const Vector& c, Bounds& bounds, const VertexDomainOptions& options) {
     Vector result{};
     switch (op) {
     case IluOp::Nop: return result;
@@ -116,6 +116,14 @@ Vector ilu_result(IluOp op, const Vector& c, Bounds& bounds) {
     case IluOp::Rcp: case IluOp::Rcc: case IluOp::Rsq: {
         auto value = c[0];
         if (op == IluOp::Rsq) value = magnitude(value);
+        if (op == IluOp::Rcc && options.clamped_reciprocal_zero &&
+            value.lower <= 0 && value.upper >= 0) {
+            // M3b facts §4 RCC: both signed infinities clamp to +/-2^64.
+            // Qualified strict drivers therefore have a finite enclosure even
+            // across zero. Preserve both signs; later operations still validate.
+            result.fill(bounds.rounded(-0x1p64f,0x1p64f));
+            return result;
+        }
         // GPU flush-to-zero can turn a subnormal divisor/root into zero.
         // A finite reciprocal range alone cannot qualify that domain.
         if ((value.lower <= 0 && value.upper >= 0) || magnitude(value).lower < std::numeric_limits<float>::min()) {
@@ -175,6 +183,14 @@ bool source_valid(const Source& s) {
 bool vertex_intermediates_supported(const Program& program, const VertexInputRanges& inputs,
                                    const VertexConstantRanges& constants, std::string& reason,
                                    bool require_nonnegative_point_size) {
+    VertexDomainOptions options;
+    options.require_nonnegative_point_size = require_nonnegative_point_size;
+    return vertex_intermediates_supported(program,inputs,constants,reason,options);
+}
+
+bool vertex_intermediates_supported(const Program& program, const VertexInputRanges& inputs,
+                                   const VertexConstantRanges& constants, std::string& reason,
+                                   const VertexDomainOptions& options) {
     reason.clear();
     Bounds bounds;
     std::array<Vector,13> temps{};
@@ -208,7 +224,7 @@ bool vertex_intermediates_supported(const Program& program, const VertexInputRan
         // Both units read before ARL or temp writes (facts section 4).
         // Only oPos/r12 outputs can feed later source operands.
         const auto mac = mac_result(ins,a,b,c,bounds);
-        const auto ilu = ilu_result(ins.ilu,c,bounds);
+        const auto ilu = ilu_result(ins.ilu,c,bounds,options);
         if (!bounds.valid) {
             reason = "vertex intermediate range requires CPU fallback at instruction " + std::to_string(index);
             return false;
@@ -220,10 +236,10 @@ bool vertex_intermediates_supported(const Program& program, const VertexInputRan
             address_upper = detail::address_register(a[0].upper);
         } else if (ins.mac != MacOp::Nop && !(paired && ins.mac_temp == 1)) write(temps[ins.mac_temp],mac,ins.mac_temp_mask);
         if (ins.output == Output::Pos) write(temps[12],ins.output_from_ilu ? ilu : mac,ins.output_mask);
-        if (require_nonnegative_point_size && ins.output == Output::Pts && (ins.output_mask & 8))
+        if (options.require_nonnegative_point_size && ins.output == Output::Pts && (ins.output_mask & 8))
             point_size = (ins.output_from_ilu ? ilu : mac)[0];
         if (ins.final) {
-            if (require_nonnegative_point_size && point_size.lower < 0) {
+            if (options.require_nonnegative_point_size && point_size.lower < 0) {
                 reason = "vertex point-size range requires CPU fallback"; return false;
             }
             return true;

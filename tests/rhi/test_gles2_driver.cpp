@@ -196,6 +196,8 @@ TEST_CASE("vitaGL is checked only for what it reports truthfully") {
     CHECK_FALSE(kVitaGlDriver.keeps_depth_across_attach);
     CHECK(kDesktopDriver.accepts_dither);
     CHECK(kDesktopDriver.keeps_depth_across_attach);
+    CHECK(kVitaGlDriver.supports_rcc_zero_clamp);
+    CHECK_FALSE(kDesktopDriver.supports_rcc_zero_clamp);
 }
 
 TEST_CASE("uniforms are looked up by bare names, and a program missing one fails naming it") {

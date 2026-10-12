@@ -245,6 +245,16 @@ propagation. This engineering guard is not a GPU error-bound proof or complete
 denormal/raster-tail qualification. See the
 [intermediate-domain evidence](../notes/2026-10-10-m16-vertex-domains.md).
 
+A driver-qualified RCC option may enclose crossing-zero reciprocal ranges
+in [-2^64,+2^64], applying the NV2A finite clamp instead of rejecting before it.
+VitaGL's strict O1/math0 vertex profile must independently render signed zero,
+negated operands and both clamp endpoints correctly before enabling its trait.
+Keep the portable default conservative. Preserve RCP/RSQ rejection, binding-bit
+limits, group size, source metadata, later overflow and point-size checks.
+Shader source/cache identity stays unchanged. Qualify newly admitted actual
+bindings against owned CPU fallback on Vita and then in actual JSRF; finite
+enclosure alone establishes neither pixel parity nor a whole-game FPS gain.
+
 An opt-in auxiliary emitter signature returns raw oPts and clamped oB0/oB1
 without changing the ordinary entry source/cache identity or CPU VertexOut
 stride. This exports the register results only; point-size rasterization and
@@ -312,6 +322,16 @@ bounds and unaligned input. No global ARMv7 NEON, fast-math or FMA switch.
 NEON arithmetic needs per-operation exceptional-lane handling: FPSCR.FZ
 alone does not prevent NEON flushing. Integer/layout work can improve
 without altering arithmetic.
+
+The user's three-core steering targets application cores 0-2 only. Measure
+renderer-native fallback partitioning on the Vita with bounded persistent
+workers, independent scratch and disjoint output ranges. Count the caller,
+game, renderer and audio load when selecting worker count; spare hardware
+does not justify spinning on all application cores. Qualify exact packets,
+indices, declaration padding, tails and point outputs before adoption.
+Choose affinity and priority from scheduler evidence and measured wake/wait
+cost, using the SDK's user-core masks; do not use the reserved fourth core.
+The RCC trace note records the current unpinned scheduling and core-0 headroom.
 
 Prepared CPU instructions may omit unconsumed result components and their
 source gathers. Derive consumers after destination rules: union the actual

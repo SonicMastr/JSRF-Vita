@@ -30,12 +30,15 @@ struct DriverTraits {
     // every new offset then retains a patched vertex program. The M15 device
     // trace reaches OUT_OF_VERTEX_USSE_MEMORY; use draw-relative VBOs instead.
     bool patches_vertex_offsets = false;
+    // M16-D3 Vita strict-profile render qualification: RCC at signed zero
+    // reaches finite +/-2^64 clamps. Other drivers retain conservative ranges.
+    bool supports_rcc_zero_clamp = false;
 };
 
 // A desktop OpenGL ES 2.0 driver (gles2/context_sdl.cpp).
 constexpr DriverTraits kDesktopDriver{};
 // vitaGL (gles2/context_vita.cpp).
-constexpr DriverTraits kVitaGlDriver{false, false, false, false, true};
+constexpr DriverTraits kVitaGlDriver{false, false, false, false, true, true};
 
 // How many vec4 uniforms the combiner pixel program declares (shaders/combiners.frag.glsl with common.glsl and
 // alpha_test.glsl, as Programs compiles it): what the driver's GL_MAX_FRAGMENT_UNIFORM_VECTORS must reach.

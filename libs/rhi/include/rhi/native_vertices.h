@@ -1,6 +1,7 @@
 #pragma once
 // M16-D3/D6: renderer fallback consumes owned draw bytes, never guest memory.
 #include "rhi.h"
+#include <xshader/vertex_domain.h>
 
 namespace rhi {
 struct NativeVertexScratch;
@@ -27,4 +28,8 @@ bool lower_native_vertex_draw(const FrameList& source, const DrawCall&,
 // Binding scan plus grouped intermediate-range admission for experimental
 // GPU trials. Driver rounding, denormals and raster tails need qualification.
 bool native_vertex_bindings_supported(const FrameList&, const DrawCall&, std::string& reason);
+// Options describe qualified driver arithmetic. Point validation always
+// follows the draw's primitive, independently of the caller's options.
+bool native_vertex_bindings_supported(const FrameList&, const DrawCall&, std::string& reason,
+                                     const xshader::VertexDomainOptions&);
 } // namespace rhi

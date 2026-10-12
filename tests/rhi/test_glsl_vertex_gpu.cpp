@@ -3,6 +3,39 @@
 #include <limits>
 #include <cstring>
 
+#if defined(__vita__)
+TEST_CASE("GLSL vertex GPU: Vita RCC signed zero and finite clamp endpoints") {
+    vertex_test::GpuFixture gpu;
+    REQUIRE(gpu.available);
+    // M3b facts §4 RCC: map +/-2^64 to distinct endpoints without overflow
+    // in the observing expression. Match the strict production vertex profile.
+    gpu.encode_scale = 0x1p-65f;
+    xshader::Instruction ins; ins.ilu = xshader::IluOp::Rcc;
+    ins.output = xshader::Output::T0; ins.output_mask = 15;
+    ins.output_from_ilu = true; ins.final = true;
+    for (auto type : {xshader::RegType::Input,xshader::RegType::Constant}) {
+        ins.c.type = type;
+        for (bool negate : {false,true}) {
+            ins.c.negate = negate;
+            for (float value : {0.0f,-0.0f,0x1p-64f,-0x1p-64f,
+                std::numeric_limits<float>::min(),-std::numeric_limits<float>::min()}) {
+                CAPTURE(type); CAPTURE(negate); CAPTURE(value);
+                for (auto& lane : gpu.inputs.v[0]) lane = value;
+                for (auto& lane : gpu.constants[96]) lane = value;
+                gpu.check(xshader::Program{{ins}},xshader::Output::T0);
+            }
+        }
+    }
+    gpu.encode_scale = 0x1p63f; // amplify +/-2^-64; both signs must remain visible
+    for (float value : {0x1p62f,-0x1p62f,0x1p64f,-0x1p64f,
+        std::numeric_limits<float>::max(),-std::numeric_limits<float>::max()}) {
+        ins.c.type = xshader::RegType::Input; ins.c.negate = false;
+        for (auto& lane : gpu.inputs.v[0]) lane = value;
+        gpu.check(xshader::Program{{ins}},xshader::Output::T0);
+    }
+}
+#endif
+
 namespace {
 using namespace xshader;
 Instruction instruction(MacOp mac, Output output) {

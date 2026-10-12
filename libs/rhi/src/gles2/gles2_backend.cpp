@@ -323,7 +323,9 @@ private:
         if (source.program.vertex == VertexMode::Nv2a) {
             std::string reason;
             if (gpu_vertices_) {
-                if (native_vertex_bindings_supported(frame, source, reason))
+                xshader::VertexDomainOptions domain;
+                domain.clamped_reciprocal_zero = traits_.supports_rcc_zero_clamp;
+                if (native_vertex_bindings_supported(frame, source, reason, domain))
                     native_program = programs_.vertex(source, reason);
             } else reason = "GPU vertex path is not enabled";
             if (native_program) {
