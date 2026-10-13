@@ -69,5 +69,20 @@ versus 5,968,355 us: 60.635% shorter. ARM remains 333 MHz before/after and
 shutdown/affinity checks pass. The injected faults are compiled only into the
 local probe. Own sources, binaries and hashes are separately indexed.
 CPU82/GPU83 belong to v3's normal path and cannot qualify this later body.
+
+The corrected body subsequently runs in actual JSRF CPU84/GPU85, with fault
+injection compiled out. CPU84's clean export resolves 1,336 functions from
+418,294 samples over 798.144 ms. Three complete renderer scopes average
+146.727 ms; frame2401 reports 3.75 FPS versus serial CPU80's 3.22. The sparse
+normal-route comparison is exploratory. Matched .text grows 6,366 bytes and
+.bss 16 bytes, with .data unchanged. Audio-active GPU85 saves a 26,976,492-byte
+SGX whose native model loads without data errors or warnings. Both runs finish
+their 210-second request, leave the app absent and restore configuration exactly;
+GPU85 also restores its HUD wrapper. Own binaries/source/archives/cache/hashes
+and the CPU80/84 comparison are indexed. Current-JSRF-Captures.md links the
+latest raw captures and each one's matching SELF/ELF directly. The separate
+[scheduler-overlap analysis](2026-10-12-m16-marker-scheduled-overlap.md)
+preserves original trace/report files.
+
 Full boundary, ownership/memory, image/hash/audio, clean timed PFT and
 production frame-rate gates remain open. The worker implementation stays private.
