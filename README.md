@@ -142,6 +142,8 @@ Private post-queue-repair trials combine the unpinned recording producer, except
 
 A private four-vertex admission scan passes exact device checks and the unchanged local performance gates: 27.74% lower isolated scan cost and 5.52% lower combined admission/native fallback cost. Actual JSRF CPU98 reports 6.00 FPS at the exploratory frame2401 window; sustained performance remains unqualified. Read-only draw/proof censuses reject broad proof caching, and marker-density/priority controls show no overall gain. See the [actual-game census and scanner evidence](docs/superpowers/notes/2026-10-12-m16-draw-census-and-four-vertex-scan.md). Detailed CPU92/GPU93 captures remain available with their own symbols.
 
+Actual JSRF CPU102 resolves `sceClibMemcpy` at 13.14% of PC samples and `sceClibMemset` at 2.10%. Exact-byte device copy trials reject a general NEON replacement; a bulk CDRAM subset improves, while main RAM regresses. Own CPU trace/symbols and the existing GPU pairs remain available. See the [kernel copy evidence](docs/superpowers/notes/2026-10-13-m16-kernel-copy-hotspots.md).
+
 For faster devkit iterations, set `JSRF_VITA_BUILD_TARGET=native-self` when running `scripts/vita_build.sh`; this builds `host_native/jsrf.self` (or `jsrf_razor.self` with Razor enabled) and its matching `jsrf-native` ELF without packing VPKs. The normal build still packs all packages. Reuse the captured `JSRF_SSE_ESTIMATE_PROFILE` from the PC used for the reference hashes to avoid recapturing it on every build.
 
 All decoded NV2A vertex arithmetic operations now have CPU reference, batch,
