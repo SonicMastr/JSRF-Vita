@@ -10,6 +10,8 @@ A native Windows port of *Jet Set Radio Future* (Xbox, NTSC-U), built incrementa
 
 You need your own copy of the game. No game data is included in, or ever committed to, this repository.
 
+The [optimization guide](docs/optimizations.md) records native CPU, shader, memory and threading changes, their reasons, measured results, rejected experiments and current priorities.
+
 ## Requirements
 
 - Windows 10/11, 64-bit. The host itself is a 32-bit program.
