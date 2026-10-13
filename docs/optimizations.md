@@ -5,7 +5,7 @@ what the measurements actually establish. It follows the organization of the
 [Monster Hunter port's optimization guide](https://github.com/Grarak/mh3-wii/tree/main/docs/optimizations),
 using JSRF's own code, contracts and Vita measurements.
 
-Updated: 2026-10-13. Implementation snapshot: `codex/m16`, through `b249eb1`.
+Updated: 2026-10-13. Implementation snapshot: `codex/m16`, through `7c72b21`.
 The target is stable 60 FPS on the Vita. **That target has not been achieved.**
 Recent normal-scheduled late-title profiling runs report roughly 5–6 FPS;
 earlier garage measurements use different routes and cannot be substituted
@@ -38,8 +38,9 @@ Jump to [native CPU work](#recompilation-and-native-cpu-code),
 ## Current priorities
 
 1. Reduce the actual cost of vertex binding scans, interval proofs and CPU
-   fallback. CPU119 still spends about 96.81 ms in admission/setup per complete
-   captured frame; render execution averages 179.16 ms in that window.
+   fallback. CPU121 still spends about 87.85 ms in admission/setup per complete
+   captured frame; render execution averages 165.48 ms in that window. Its
+   three frames have different draw counts, so this is not a paired speedup.
    Admission is the safety check that decides whether a vertex program can
    run on the GPU; rejected draws execute native CPU fallback. These are
    inclusive wall scopes, with worker waits and overlapping setup.
@@ -112,6 +113,7 @@ Evidence: [native NV2A paths](superpowers/notes/2026-10-10-m16-native-nv2a.md),
 | Outline the tracked ARM store32 path — implemented | The null-hook store helper still paid for note_write. The tracking body is separate; ordinary writes use the current guest base directly. | Public device loop: 24.40% lower local cost, only 318 bytes of actual text growth. Hooks can move the guest base, so resolution remains after the callback. [Evidence](superpowers/notes/2026-10-12-m16-outlined-stores.md) |
 | Native repeated-byte REP fills — implemented | Forward untracked fills repeatedly invoked guest element stores. Eligible fills use native memset with the same final registers. | 95.95% lower synthetic fill cost. Short, reverse, non-repeated, wrapped and tracked cases retain the original loop. This is not a 95.95% game gain. [Evidence](superpowers/notes/2026-10-12-m16-rep-fills.md) |
 | Keep the CRI idle statistic dormant on Vita — implemented | An unused idle-counter thread kept spinning after its last unlock; suspending an already-running foreign guest thread is unsupported. Vita leaves it at its suspended start gate. | Idle-loop PCs fall from 62,219 to zero; about 0.887 recorded core equivalents reclaimed. Garage FPS stayed essentially unchanged. The statistic is documented as unused. [Evidence](superpowers/notes/2026-10-12-m16-cri-idle-counter.md) |
+| CPU-keyed indirect dispatch metadata — private trial | Repeated calls binary-search the translation table. A bounded cache uses the existing CPU identity, retains live override reads and invalidates on registration; exhaustion falls back. | CPU121 indirect-call PC share is 1.15% versus CPU119's 2.48%, but logged FPS is effectively unchanged. Local timing has same-code placement bias and streaming regressions; no default adoption. [Evidence](superpowers/notes/2026-10-13-m16-indirect-dispatch-cache.md) |
 
 These paths preserve unaligned access, raw bits, hook-before-write ordering,
 guest stack layout and calling conventions. Global fast-math, blanket
@@ -301,6 +303,7 @@ mismatch and the exact earlier CPU112 branch remain unproven.
 | Singleton constant fetch; quadrant interval products | Singleton fetch is 1.16% slower; product rewrite also fails the local gate. | [Fetch](superpowers/notes/2026-10-12-m16-domain-fetch.md), [admission experiments](superpowers/notes/2026-10-11-m16-native-admission-experiments.md) |
 | Ordered NEON relative fold; lazy eight-row blocks | Fold is 10.74% slower; block cache gains 1.80%, below 5%. | [Relative proof trials](superpowers/notes/2026-10-12-m16-producer-and-scratch-pipeline.md) |
 | Generic memcpy replacements | Kernel implementation is already optimized; candidates lose on actual uncached-main upload storage. A CDRAM-only microbenchmark win does not apply. | [Copy experiments](superpowers/notes/2026-10-13-m16-kernel-copy-hotspots.md) |
+| Emulated-TLS indirect lookup cache | Exact behavior passes, but hot/mixed cost is 25.63% worse and streaming cost more than doubles. The CPU-keyed variant remains a separate private trial. | [Dispatch experiments](superpowers/notes/2026-10-13-m16-indirect-dispatch-cache.md) |
 | Pin the recording producer to core 0/core 2 | Logged rates regress; core 2 placement also has unresolved immediate affinity-restoration behavior. Producer remains unpinned. | [Placement trials](superpowers/notes/2026-10-12-m16-producer-and-scratch-pipeline.md) |
 | Global worker boost; coarse replacement markers | Scheduling/instrumentation regress actual runs. Use bounded detailed scopes and measured phase-specific trials. | [Draw/proof census](superpowers/notes/2026-10-12-m16-draw-census-and-four-vertex-scan.md) |
 | Broad draw batching | Actual compatible list edges represent only 7.17% of observed submissions; strips and state changes cannot be blindly merged. Census is implemented, batching is not. | [Draw census](superpowers/notes/2026-10-12-m16-draw-census-and-four-vertex-scan.md) |
