@@ -194,7 +194,8 @@ if(VITA)
   target_compile_definitions(rhi PRIVATE JSRF_VITAGL_SHA256="${rhi_vitagl_sha256}"
     JSRF_VITAGL_CACHE_VERIFIED=${rhi_vitagl_cache_verified}
     JSRF_VITAGL_POOL_VERIFIED=${rhi_vitagl_cache_verified})
-  target_link_libraries(rhi PRIVATE vitaGL vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub
+  # Link the same archive whose checksum selects the internal compatibility hooks.
+  target_link_libraries(rhi PRIVATE "${rhi_vitagl_archive}" vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub
     SceKernelDmacMgr_stub SceGxm_stub SceDisplay_stub SceAppMgr_stub SceCommonDialog_stub SceIme_stub
     SceSysmodule_stub)
 else()

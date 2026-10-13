@@ -988,6 +988,19 @@ admission/fallback cost with the unchanged 5% gate, and actual JSRF profiling.
 Keep whole-game FPS, host memory, hashes, audio and full NV2A gates open until
 their own acceptance evidence exists.
 
+## Frame arena payload copies
+
+FrameList::append may construct copied vertex/index bytes directly instead
+of value-initializing the payload and overwriting it. Preserve exact owned
+bytes, four-byte range alignment, zero padding, empty-range behavior, size
+checks, 1.5x growth, MiB reservation classes and failure preservation.
+FrameList::allocate must continue returning zero-initialized storage. Keep
+guest/scratch ownership and the existing queue/memory budgets unchanged.
+Use independent original/candidate byte, range, capacity and allocation
+checks, an identical-code device control with the unchanged 5% local gate,
+then actual JSRF CPU/GPU captures and executable-size checks. Local copy
+timings do not establish protected-scene FPS or the stable60 criterion.
+
 ## Risks
 
 ### Cortex-A9 dword-store call overhead

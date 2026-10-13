@@ -1,6 +1,7 @@
 // rhi::FrameList recording and validation (spec M3a §4.2).
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
+#include <algorithm>
 #include <stdexcept>
 #include "arena_reserve.h"
 
@@ -103,6 +104,49 @@ TEST_CASE("FrameList growth preserves bytes within the Vita title heap budget") 
     CHECK(frame.arena().size() == arena_bytes + 4096);
     CHECK_THROWS_AS(frame.allocate(SIZE_MAX), std::length_error);
     CHECK(frame.arena().size() == arena_bytes + 4096);
+}
+
+TEST_CASE("FrameList append owns exact bytes through alignment, growth and allocation") {
+    rhi::FrameList frame;
+    std::vector<uint8_t> expected;
+    for (const size_t size : {size_t(1), size_t(3), size_t(4), size_t(5), size_t(511), size_t(1u << 20)}) {
+        std::vector<uint8_t> source(size);
+        for (size_t i = 0; i < size; ++i) source[i] = uint8_t(i * 37 + 19);
+        const size_t offset = (expected.size() + 3) & ~size_t(3);
+        expected.resize(offset, 0);
+        expected.insert(expected.end(), source.begin(), source.end());
+        const auto copied = frame.append(source.data(), source.size());
+        CHECK(copied.offset == offset);
+        CHECK(copied.size == size);
+        CHECK(frame.arena() == expected);
+        std::fill(source.begin(), source.end(), 0xA7);
+        CHECK(frame.arena() == expected);
+    }
+    const auto zero = frame.append(nullptr, 0);
+    CHECK(zero.offset == 0);
+    CHECK(zero.size == 0);
+    CHECK(frame.arena() == expected);
+    CHECK_THROWS_AS(frame.append(nullptr, SIZE_MAX), std::length_error);
+    CHECK(frame.arena() == expected);
+    const size_t offset = (expected.size() + 3) & ~size_t(3);
+    const auto blank = frame.allocate(17);
+    expected.resize(offset + 17, 0);
+    CHECK(blank.offset == offset);
+    CHECK(blank.size == 17);
+    CHECK(frame.arena() == expected);
+}
+
+TEST_CASE("FrameList append copies an owned arena slice across growth") {
+    rhi::FrameList frame;
+    SUBCASE("existing capacity") { frame.reserve(1u << 16, 0); }
+    SUBCASE("capacity must grow") {}
+    std::vector<uint8_t> source(1u << 15);
+    for (size_t i = 0; i < source.size(); ++i) source[i] = uint8_t(i * 29 + 7);
+    const auto original = frame.append(source.data(), source.size());
+    const auto copied = frame.append(frame.arena_bytes(original), source.size());
+    REQUIRE(copied.size == source.size());
+    CHECK(std::equal(source.begin(), source.end(), frame.arena_bytes(copied)));
+    CHECK(std::equal(source.begin(), source.end(), frame.arena_bytes(original)));
 }
 
 TEST_CASE("FrameList records commands, passes and their clears in order") {

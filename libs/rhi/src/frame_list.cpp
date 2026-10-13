@@ -39,9 +39,37 @@ void FrameList::present() {
 }
 
 ArenaRange FrameList::append(const void* bytes, size_t size) {
-    const ArenaRange range = allocate(size);
-    if (size != 0) std::memcpy(arena_bytes(range), bytes, size);
-    return range;
+    if (size == 0) return ArenaRange{};
+    const auto source_address = reinterpret_cast<uintptr_t>(bytes);
+    const auto arena_address = reinterpret_cast<uintptr_t>(arena_.data());
+    if (source_address >= arena_address && source_address - arena_address < arena_.size()) {
+        // vector::insert cannot take a range from itself (C++ sequence.reqmts).
+        // Keep an offset across reserve so growth cannot leave a dangling source.
+        const size_t source_offset = source_address - arena_address;
+        const auto range = allocate(size);
+        std::memcpy(arena_bytes(range), arena_.data() + source_offset, size);
+        return range;
+    }
+    // Every range starts on a 4-byte boundary. The GPU reads vertices (4-byte floats and colours) and 16-bit indices in
+    // place from the uploaded arena, so each element must start naturally aligned.
+    const size_t offset = (arena_.size() + 3) & ~size_t(3);
+    if (size > arena_.max_size() - offset) throw std::length_error("frame arena exceeds addressable storage");
+    const size_t needed = offset + size;
+    if (needed > arena_.capacity()) {
+        // M15 device memory note: libstdc++ doubles on resize, holding old and new arenas together and
+        // exhausting the 64 MiB heap at the title. Explicit 1.5x growth keeps that transient peak lower
+        // on every STL; reserve still makes the last-frame size estimate a single allocation normally.
+        const size_t capacity = arena_.capacity();
+        const size_t extra = capacity / 2;
+        const size_t grown = capacity > arena_.max_size() - extra ? arena_.max_size() : capacity + extra;
+        detail::reserve_frame_arena(arena_, std::max(needed, grown));
+    }
+    // Insert constructs the payload from its bytes once. Only alignment padding
+    // needs value initialization. Keep allocate() zero-initializing for its callers.
+    arena_.resize(offset);
+    const auto* input = static_cast<const uint8_t*>(bytes);
+    arena_.insert(arena_.end(), input, input + size);
+    return ArenaRange{uint32_t(offset), uint32_t(size)};
 }
 
 ArenaRange FrameList::allocate(size_t size) {
