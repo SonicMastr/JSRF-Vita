@@ -39,9 +39,12 @@ The first new normal/audio GPU68 build used the wrong VITA compiler guard;
 the request compiled out. Preserve it as an audio-enabled baseline, with
 its initial identity claim corrected in qualification.json. GPU69 uses the
 verified __vita__ guard; its ELF contains the dormant-counter diagnostic.
-Its fresh device boot log and separate native SGX verification must confirm
-that path. Neither run is a stable60 result or an audio sample/reference
-qualification.
+Its fresh device boot log confirms that path and active 48 kHz stereo
+output. The owned 15,354,136-byte GPU69 SGX loads with zero native errors
+and warnings. The application exits after the requested run; configuration
+readback is exact and the HUD settings are restored. Uncaptured frame2881
+and frame2941 report15.21 and15.01 FPS. GUI replay remains unverified.
+Neither run is a stable60 result or an audio sample/reference qualification.
 
 The first regression fails to compile before the service flag exists.
 Fourteen CRI cases then pass, including nested/interleaved priority
