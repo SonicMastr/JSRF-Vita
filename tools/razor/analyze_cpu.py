@@ -29,6 +29,60 @@ def union_ticks(intervals):
     return total
 
 
+def merged_intervals(intervals):
+    result=[]
+    for start,stop in sorted(intervals):
+        if result and start<=result[-1][1]:
+            result[-1]=(result[-1][0],max(result[-1][1],stop))
+        else:
+            result.append((start,stop))
+    return result
+
+
+def marker_schedules(db, threads, pid, duration):
+    """Recorded scheduler bars, in the marker clock domain (Razor Appendix B).
+
+    Union duplicate/migrating intervals per owner before intersecting markers.
+    Missing owner bars mean unknown coverage, not zero scheduled CPU time.
+    """
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ThreadBar'").fetchone():
+        return {}
+    schedules=defaultdict(list)
+    for row in db.execute('SELECT ProcessThreadId,CpuCoreId,Start,Stop FROM ThreadBar'):
+        key,core=integer(row['ProcessThreadId']),integer(row['CpuCoreId'])
+        start,stop=integer(row['Start']),integer(row['Stop'])
+        if key not in threads or core<0 or core>3 or stop<start:
+            raise ValueError('invalid marker scheduler interval, core or thread reference')
+        thread=threads[key]
+        idle=integer(thread['IsKernelIdle'])
+        if idle not in (0,1):
+            raise ValueError('invalid marker scheduler idle flag')
+        start,stop=max(0,start),min(duration,stop)
+        if core<3 and integer(thread['ProcessId'])==pid and not idle and stop>start:
+            schedules[key].append((start,stop))
+    return {key:merged_intervals(spans) for key,spans in schedules.items()}
+
+
+def scheduled_marker_overlap(markers, scheduled, rate):
+    if not scheduled:
+        return {'available':False,'reason':'No recorded application-core intervals for this owner'}
+    stops=[stop for _,stop in scheduled]
+    def overlap(start,stop):
+        ticks=0
+        index=bisect_right(stops,start)
+        while index<len(scheduled) and scheduled[index][0]<stop:
+            first,last=scheduled[index]
+            ticks+=max(0,min(stop,last)-max(start,first))
+            index+=1
+        return ticks
+    # Sum preserves complete-call accounting; union avoids double counting
+    # overlapping calls of the same label. Neither can be summed across scopes.
+    total=sum(overlap(start,stop) for start,stop in markers)
+    united=sum(overlap(start,stop) for start,stop in merged_intervals(markers))
+    return {'available':True,'sum_call_ms':1000*total/rate,
+            'union_ms':1000*united/rate,'mean_call_ms':1000*total/(rate*len(markers))}
+
+
 def marker_report(db, pid, duration, rate):
     """Report complete owned-thread marker bars as inclusive wall intervals.
 
@@ -78,6 +132,7 @@ def marker_report(db, pid, duration, rate):
     if not owned:
         return {**empty, 'unsupported_owner_bars': unsupported,
                 'reason': 'No owned game-thread marker bars'}
+    schedules=marker_schedules(db,threads,pid,duration)
     scopes = []
     for (label, key), intervals in groups.items():
         spans = [stop-start for start, stop in intervals]
@@ -87,13 +142,16 @@ def marker_report(db, pid, duration, rate):
                        'sum_call_wall_ms': 1000*total/rate,
                        'union_wall_ms': 1000*union_ticks(intervals)/rate,
                        'mean_call_wall_ms': 1000*total/(rate*len(spans)),
-                       'max_call_wall_ms': 1000*max(spans)/rate})
+                       'max_call_wall_ms': 1000*max(spans)/rate,
+                       'recorded_scheduled_overlap':scheduled_marker_overlap(intervals,schedules.get(key,[]),rate)})
     return {'available': True, 'partial_bars_excluded': partial,
             'unsupported_owner_bars': unsupported,
             'scopes': sorted(scopes, key=lambda s: (-s['sum_call_wall_ms'], s['name'], s['thread_id'])),
             'limits': ['Markers measure inclusive wall intervals, including waits and preemption.',
                        'Nested or parallel scopes must not be summed into exclusive CPU costs.',
-                       'These are timed user scopes, not timed PFT function records.']}
+                       'These are timed user scopes, not timed PFT function records.',
+                       'Recorded scheduled overlap uses exported user-core bars; missing events can undercount it. '
+                       'It is not exclusive CPU cost or per-thread PC/function attribution.']}
 
 
 def marker_markdown(markers):
@@ -109,6 +167,16 @@ def marker_markdown(markers):
                      f"{scope['mean_call_wall_ms']:.3f} | {scope['max_call_wall_ms']:.3f} |")
     if not markers['scopes']:
         lines.append('No complete owned marker calls; complete-call durations are unknown.')
+    overlaps=[scope for scope in markers['scopes'] if scope.get('recorded_scheduled_overlap',{}).get('available')]
+    if overlaps:
+        lines+=['','| Recorded scheduled overlap within complete scopes | Thread | Mean call ms | Union ms |',
+                '|---|---|---:|---:|']
+        for scope in overlaps:
+            label=scope['name'].replace('|','\\|').replace('\n',' ')
+            thread=scope['thread'].replace('|','\\|').replace('\n',' ')
+            value=scope['recorded_scheduled_overlap']
+            lines.append(f"| {label} | {thread} ({scope['thread_id']}) | "
+                         f"{value['mean_call_ms']:.3f} | {value['union_ms']:.3f} |")
     lines.append(f"Partial marker bars excluded: {markers['partial_bars_excluded']}.")
     # Keep the key distinction adjacent to the table, including direct callers.
     return lines + markers['limits'][1:] + [markers['limits'][0]]

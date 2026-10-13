@@ -73,6 +73,43 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual({s['thread']:s['union_wall_ms'] for s in report['scopes']},
                          {'renderer':80,'worker':60})
 
+    def test_scheduled_overlap_unions_duplicates_and_migration_without_inflating_calls(self):
+        report=self.report('''
+            CREATE TABLE ThreadBar(ProcessThreadId,CpuCoreId,Start,Stop);
+            INSERT INTO ThreadBar VALUES(1,0,-10,20),(1,0,50,70),(1,0,50,70),
+                (1,1,60,80),(1,3,0,100),(2,2,0,100);
+        ''')
+        scope=report['scopes'][0]
+        overlap=scope['recorded_scheduled_overlap']
+        self.assertTrue(overlap['available'])
+        self.assertEqual(overlap['sum_call_ms'],60)
+        self.assertEqual(overlap['union_ms'],40)
+        self.assertEqual(overlap['mean_call_ms'],30)
+        self.assertIn('recorded scheduled', '\n'.join(marker_markdown(report)).lower())
+
+    def test_missing_owner_schedule_is_unknown_and_parallel_owners_are_separate(self):
+        self.assertFalse(self.report()['scopes'][0]['recorded_scheduled_overlap']['available'])
+        report=self.report('''
+            INSERT INTO Thread VALUES(3,7,13,'worker',0);
+            INSERT INTO UserMarkerBar VALUES(10,70,'frame execute',3,3);
+            CREATE TABLE ThreadBar(ProcessThreadId,CpuCoreId,Start,Stop);
+            INSERT INTO ThreadBar VALUES(1,0,0,20),(3,2,20,50);
+        ''')
+        overlaps={s['thread']:s['recorded_scheduled_overlap'] for s in report['scopes']}
+        self.assertEqual(overlaps['renderer']['union_ms'],10)
+        self.assertEqual(overlaps['worker']['union_ms'],30)
+        report=self.report('''
+            CREATE TABLE ThreadBar(ProcessThreadId,CpuCoreId,Start,Stop);
+            INSERT INTO ThreadBar VALUES(2,2,0,100);
+        ''')
+        self.assertFalse(report['scopes'][0]['recorded_scheduled_overlap']['available'])
+
+    def test_marker_schedule_rejects_malformed_data_instead_of_guessing_cost(self):
+        for row in ['(99,0,0,100)','(1,4,0,100)','(1,0,50,20)','(1,0,0.5,100)']:
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                self.report('CREATE TABLE ThreadBar(ProcessThreadId,CpuCoreId,Start,Stop);'
+                            'INSERT INTO ThreadBar VALUES'+row+';')
+
 
 if __name__=='__main__':
     unittest.main()
