@@ -144,6 +144,8 @@ A private four-vertex admission scan passes exact device checks and the unchange
 
 Actual JSRF CPU102 resolves `sceClibMemcpy` at 13.14% of PC samples and `sceClibMemset` at 2.10%. Exact-byte device copy trials reject a general NEON replacement; a bulk CDRAM subset improves, while main RAM regresses. Own CPU trace/symbols and the existing GPU pairs remain available. See the [kernel copy evidence](docs/superpowers/notes/2026-10-13-m16-kernel-copy-hotspots.md).
 
+Actual JSRF CPU103's bounded copy census attributes 39.87% of copied bytes to draw-buffer uploads and 32.93% to frame-arena append. The upload destinations are confirmed uncached main RAM. A fresh CPU trace and own symbols are retained; observer timings are excluded from FPS comparisons. See the [copy caller and memory-placement evidence](docs/superpowers/notes/2026-10-13-m16-copy-caller-census.md).
+
 For faster devkit iterations, set `JSRF_VITA_BUILD_TARGET=native-self` when running `scripts/vita_build.sh`; this builds `host_native/jsrf.self` (or `jsrf_razor.self` with Razor enabled) and its matching `jsrf-native` ELF without packing VPKs. The normal build still packs all packages. Reuse the captured `JSRF_SSE_ESTIMATE_PROFILE` from the PC used for the reference hashes to avoid recapturing it on every build.
 
 All decoded NV2A vertex arithmetic operations now have CPU reference, batch,
