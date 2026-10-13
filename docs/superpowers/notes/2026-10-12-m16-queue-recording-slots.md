@@ -74,6 +74,16 @@ guest totals do not qualify host-heap or CDRAM peaks. CPU87 completes the
 Own evidence and queue-recording-slots-cpu86-v87-comparison.json are indexed
 on Desktop/jsrf-razor.
 
-GPU qualification of the repaired ownership accounting is in progress.
-Stable60, scene identity, production memory, image/hash/audio and a clean
+Audio-active GPU88 captures display frame2460 with the same repaired queue,
+private workers and baseline vitaGL. Its 27,400,412-byte SGX loads in Razor's
+native model with zero data errors or warnings. SQLite export for this model
+is unsupported; that diagnostic is retained separately. GUI replay and pixel
+correctness are unverified. The run completes its 210-second request, leaves
+the application absent and restores configuration and its private HUD settings.
+Its own SELF/ELF, raw capture, source, archive, cache and hashes are adjacent.
+
+Current-JSRF-Captures.md directly links CPU87/GPU88 and matching symbols.
+The final source check strips only the private queue scopes and verifies that
+both capture builds' queue body equals the committed public implementation.
+Stable 60 FPS, scene identity, production memory, image/hash/audio and a clean
 timed PFT function timeline remain open.
