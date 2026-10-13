@@ -154,6 +154,8 @@ Actual JSRF CPU108/GPU109 test native CPU fallback across the existing workers. 
 
 Actual JSRF CPU110/GPU111 test a worker priority boost limited to fallback draws. Workers start promptly, but the caller remains delayed and frame time still regresses. Raw traces and exact symbols remain available; the next control targets the caller during the same joined scope. See the [scoped priority evidence](docs/superpowers/notes/2026-10-13-m16-scoped-fallback-priority.md).
 
+Actual CPU114/CPU116 reuse one diagnostic executable with different capture windows; GPU115 retains matching source and its own symbols. The captured caller-and-worker fallback has short completion tails, while admission/setup remains the larger bottleneck. The earlier CPU112 exit remains unresolved. See the [diagnostic repeats and retained traces](docs/superpowers/notes/2026-10-13-m16-caller-fallback-diagnostics.md).
+
 For faster devkit iterations, set `JSRF_VITA_BUILD_TARGET=native-self` when running `scripts/vita_build.sh`; this builds `host_native/jsrf.self` (or `jsrf_razor.self` with Razor enabled) and its matching `jsrf-native` ELF without packing VPKs. The normal build still packs all packages. Reuse the captured `JSRF_SSE_ESTIMATE_PROFILE` from the PC used for the reference hashes to avoid recapturing it on every build.
 
 All decoded NV2A vertex arithmetic operations now have CPU reference, batch,
