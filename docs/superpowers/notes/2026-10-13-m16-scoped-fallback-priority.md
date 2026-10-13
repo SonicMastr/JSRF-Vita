@@ -70,6 +70,17 @@ original priority and worker160 before returning to admission. The existing
 packet/FPSCR/errno, exception, lifetime, reuse and priority-restoration tests
 remain mandatory before running that candidate in JSRF.
 
+That caller-plus-worker follow-up passes928+126 local checks, including caller
+priority restoration, and reduces the isolated loop991,246us to478,411us
+(51.74%). However, actual CPU112 exits with monitor code3 before frame2401,
+after about122.76s of execution. No CPU capture is produced. The owned app is
+absent and configuration readback is exact;251 files preserve its own
+SELF/ELF, source, build and failure logs. Frozen GPU113 is not run. The exact
+fatal branch is still unknown, so this candidate remains rejected. A separate
+diagnostic build adds named fatal branches and expected/observed priority
+values, retaining all guards and numeric/scheduling decisions. It requests an
+earlier frame2161 CPU capture to investigate the failure.
+
 Raw traces and exact symbols are linked from Desktop
 `jsrf-razor/Scoped-Fallback-JSRF-Captures.md`. Existing preferred CPU92/GPU93,
 scanner CPU98/GPU99, overlap CPU106/GPU107 and fallback CPU108/GPU109 stay
