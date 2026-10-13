@@ -146,6 +146,8 @@ Actual JSRF CPU102 resolves `sceClibMemcpy` at 13.14% of PC samples and `sceClib
 
 Actual JSRF CPU103's bounded copy census attributes 39.87% of copied bytes to draw-buffer uploads and 32.93% to frame-arena append. The upload destinations are confirmed uncached main RAM. A fresh CPU trace and own symbols are retained; observer timings are excluded from FPS comparisons. See the [copy caller and memory-placement evidence](docs/superpowers/notes/2026-10-13-m16-copy-caller-census.md).
 
+Actual JSRF CPU104/GPU105 test one frame upload with draw-relative GPU buffer views. Draw setup becomes cheaper, but the captured full frame shows no overall gain; the renderer default remains unchanged. Both raw traces retain their exact symbols, and the GPU model loads without native errors or warnings. See the [upload-view trial](docs/superpowers/notes/2026-10-13-m16-upload-views.md).
+
 For faster devkit iterations, set `JSRF_VITA_BUILD_TARGET=native-self` when running `scripts/vita_build.sh`; this builds `host_native/jsrf.self` (or `jsrf_razor.self` with Razor enabled) and its matching `jsrf-native` ELF without packing VPKs. The normal build still packs all packages. Reuse the captured `JSRF_SSE_ESTIMATE_PROFILE` from the PC used for the reference hashes to avoid recapturing it on every build.
 
 All decoded NV2A vertex arithmetic operations now have CPU reference, batch,
