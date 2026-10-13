@@ -90,6 +90,42 @@ TEST_CASE("FrameQueue consumes completed readiness once without spending a fresh
     }
 }
 
+TEST_CASE("FrameQueue preserves bounded recording slots when completed frames arrive together") {
+    rhi::FrameQueue queue(2, 3);
+    auto first = queue.acquire_frame();
+    auto second = queue.acquire_frame();
+    auto executing = queue.acquire_frame();
+    first.allocate(1024);
+    second.allocate(32);
+    queue.recycle_frame(std::move(first));
+    queue.recycle_frame(std::move(second));
+
+    // Both completed owners must permit another recording. A single retained
+    // arena may replace the smaller one, but its discarded slot must survive.
+    std::promise<void> ready;
+    auto available = ready.get_future();
+    std::thread producer([&] {
+        auto next = queue.acquire_frame();
+        auto following = queue.acquire_frame();
+        CHECK(next.arena().capacity() >= 1024);
+        CHECK(next.commands().empty());
+        CHECK(following.commands().empty());
+        ready.set_value();
+    });
+    const bool stalled = available.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout;
+    // Release the final owner even on the broken implementation so failure
+    // reports normally instead of leaving a test thread blocked indefinitely.
+    if (stalled) queue.recycle_frame(std::move(executing));
+    producer.join();
+    CHECK_FALSE(stalled);
+    if (!stalled) {
+        // Returning a discarded owner restores one allowance, not an
+        // unbounded supply: after both acquisitions the next still waits.
+        auto reused = acquire_after_recycle(queue, std::move(executing));
+        CHECK(reused.commands().empty());
+    }
+}
+
 TEST_CASE("FrameQueue bounded recordings reuse dropped storage after forwarding resources") {
     rhi::FrameQueue queue(1, 2);
     auto first = queue.acquire_frame();

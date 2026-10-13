@@ -254,9 +254,10 @@ void last_color_clear(const FrameList& frame, float rgba[4]);
 // and recycled-storage backpressure instead. Thread-safe after startup configuration.
 class FrameQueue {
 public:
-    // A nonzero fresh_recordings budget waits for recycled storage after that
-    // many fresh acquisitions (M15 memory note). The producer must acquire each
-    // recording here; zero retains the desktop's nonblocking behavior.
+    // A nonzero fresh_recordings budget limits recording owners (M15 memory
+    // note). A discarded spare returns its allowance for a fresh acquisition;
+    // otherwise acquisitions wait for recycled storage. The producer must
+    // acquire each recording here; zero retains desktop nonblocking behavior.
     explicit FrameQueue(size_t capacity = 2, size_t fresh_recordings = 0);
     ~FrameQueue();
     FrameQueue(const FrameQueue&) = delete;

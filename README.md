@@ -355,6 +355,10 @@ Frame-arena copies construct payload bytes once while preserving zero padding
 and zero-initialized allocations. See [copy-path evidence](docs/superpowers/notes/2026-10-12-m16-frame-append.md)
 and [private three-core admission measurements](docs/superpowers/notes/2026-10-12-m16-three-core-admission.md)
 for byte checks, device timings and actual-game profiling limits.
+The bounded frame queue returns a discarded spare's recording allowance, so
+completed bursts preserve the configured recording budget and permit producer
+and renderer overlap. Its queue capacity and largest-arena reuse policy stay
+the same. See [queue-wait evidence](docs/superpowers/notes/2026-10-12-m16-queue-recording-slots.md).
 CPU reports also show [recorded scheduler overlap within complete scopes](docs/superpowers/notes/2026-10-12-m16-marker-scheduled-overlap.md),
 with missing coverage marked unknown. This separates recorded activity from
 wall intervals without inventing per-thread PC or exclusive function costs.

@@ -25,6 +25,11 @@ FrameList FrameQueue::acquire_frame() {
 }
 
 void FrameQueue::recycle_locked(FrameList&& frame) {
+    // Only one spare arena is retained. When two owners finish before an
+    // acquire, discarding either arena must return its recording allowance;
+    // otherwise the bounded pipeline gradually collapses to a single owner
+    // (M16 CPU86 queue-wait trace and the completed-burst regression test).
+    if (wait_for_recycled_ && reusable_ready_) ++fresh_recordings_left_;
     if (!reusable_ready_ || frame.arena().capacity() >= reusable_.arena().capacity())
         reusable_ = std::move(frame);
     reusable_ready_ = true;

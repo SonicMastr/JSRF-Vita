@@ -111,6 +111,12 @@ owned raw NV2A recording without claiming GPU backend capability. Its queue
 preserves every recording with at most capacity+1 owners and waits for recycled
 storage. The report describes the executed prefix; deadline tail frames can
 remain pending. Report first/last frames, gaps and completeness explicitly.
+The bounded recording budget counts owners, including the retained cleared
+spare. Recycling retains the larger of two spare arenas and returns the
+discarded owner's allowance. Keeping that allowance spent would collapse the
+pipeline after completed bursts. This repairs ownership accounting without
+increasing the configured budget, queue capacity or protected-frame limits
+(CPU86 queue-wait trace and completed-burst regression).
 Keep the exact-word report outside the repository (AGENTS rule 3), retain no
 vertex/constant/image snapshots in census state, and suppress FPS lines.
 Bound structural sets to 4096 entries each, programs to 1024 words and texture
