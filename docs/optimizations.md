@@ -38,9 +38,10 @@ Jump to [native CPU work](#recompilation-and-native-cpu-code),
 ## Current priorities
 
 1. Reduce the actual cost of vertex binding scans, interval proofs and CPU
-   fallback. CPU121 still spends about 87.85 ms in admission/setup per complete
-   captured frame; render execution averages 165.48 ms in that window. Its
-   three frames have different draw counts, so this is not a paired speedup.
+   fallback. CPU123 spends about 103.47 ms in admission/setup per complete
+   captured frame; render execution averages 189.26 ms in that window. Its
+   local cache gain did not establish a game gain; comparisons with CPU121
+   use unpaired windows and different draw counts.
    Admission is the safety check that decides whether a vertex program can
    run on the GPU; rejected draws execute native CPU fallback. These are
    inclusive wall scopes, with worker waits and overlapping setup.
@@ -183,6 +184,7 @@ driver serialization without changing the game's vblank or pacing contracts.
 | Qualified finite RCC enclosure — conditional VitaGL trait | Enclose signed clamped reciprocals when an RCC interval crosses zero instead of rejecting before the clamp. | Captured eligibility changes from 17 GPU/12 CPU to 25/4. RCP/RSQ and later intermediate guards remain. Direct GXM does not inherit the opt-in. [Evidence](superpowers/notes/2026-10-11-m16-rcc-gpu-admission.md) |
 | Bounded small-draw refinement — conditional GPU path | Failed draws of 5–32 vertices retry at most eight four-vertex proofs. | Recovers one captured safe draw without per-vertex production proofs or wider bounds; qualified corpus coverage becomes 26 GPU/3 CPU. [Evidence](superpowers/notes/2026-10-11-m16-small-draw-coverage.md) |
 | Definite SLT/SGE intervals — implemented | Ordered separated ranges determine comparison outcomes; subnormal endpoints keep both possibilities. | Removes false choices from subsequent arithmetic, preserving FZ safety. Large correlated RSQ draws can still reject. [Evidence](superpowers/notes/2026-10-11-m16-native-admission-experiments.md) |
+| Draw-local constant range queries — private trial | Relative reads repeatedly fold the same immutable constants across vertex groups. Cache exact raw ranges within one draw, leaving exceptional rows and one-row reads uncached. | 10.30% lower local admission replay cost; 92,926 ordinary and 102,802 extended checks pass. Actual CPU123 averages 189.26 ms render / 103.47 ms admission, logged 5.27 FPS; no game gain or default adoption. [Evidence](superpowers/notes/2026-10-13-m16-constant-query-cache.md) |
 | Four-vertex grouped bit scan — private trial | Classify four records together while preserving each lane's original min/max and signed-zero ordering. | 27.74% lower local scan cost and 5.52% lower combined admission/fallback cost. CPU98/GPU99 retain actual-game evidence; not a default. [Evidence](superpowers/notes/2026-10-12-m16-draw-census-and-four-vertex-scan.md) |
 
 Finite bindings alone do not prove finite intermediates. Admission still
