@@ -148,6 +148,8 @@ Actual JSRF CPU103's bounded copy census attributes 39.87% of copied bytes to dr
 
 Actual JSRF CPU104/GPU105 test one frame upload with draw-relative GPU buffer views. Draw setup becomes cheaper, but the captured full frame shows no overall gain; the renderer default remains unchanged. Both raw traces retain their exact symbols, and the GPU model loads without native errors or warnings. See the [upload-view trial](docs/superpowers/notes/2026-10-13-m16-upload-views.md).
 
+Actual JSRF CPU106/GPU107 overlap admission workers with renderer setup. Three complete CPU frames confirm scheduled worker/upload overlap and a lower captured execution mean, with own CPU/GPU traces and clean native GPU loading. Sustained FPS and production correctness remain unqualified. See the [joined setup-overlap evidence](docs/superpowers/notes/2026-10-13-m16-admission-setup-overlap.md).
+
 For faster devkit iterations, set `JSRF_VITA_BUILD_TARGET=native-self` when running `scripts/vita_build.sh`; this builds `host_native/jsrf.self` (or `jsrf_razor.self` with Razor enabled) and its matching `jsrf-native` ELF without packing VPKs. The normal build still packs all packages. Reuse the captured `JSRF_SSE_ESTIMATE_PROFILE` from the PC used for the reference hashes to avoid recapturing it on every build.
 
 All decoded NV2A vertex arithmetic operations now have CPU reference, batch,
