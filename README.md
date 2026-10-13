@@ -154,6 +154,8 @@ Actual JSRF CPU108/GPU109 test native CPU fallback across the existing workers. 
 
 Actual JSRF CPU110/GPU111 test a worker priority boost limited to fallback draws. Workers start promptly, but the caller remains delayed and frame time still regresses. Raw traces and exact symbols remain available; the next control targets the caller during the same joined scope. See the [scoped priority evidence](docs/superpowers/notes/2026-10-13-m16-scoped-fallback-priority.md).
 
+In jsrf-native, the logged QPC drift compares Xbox-scaled runtime ticks with the same host monotonic clock. Values below 0.005% print as 0.00%; this is a clock-conversion consistency check, not independent game-clock or frame-pacing validation. The hybrid host instead samples the patched game QPC entry.
+
 Actual CPU117 shortens captured render/admission scopes but lowers logged game FPS; its matching GPU118 captures before a named worker-priority restoration failure. Neither is adopted. See the [admission-priority traces and failure](docs/superpowers/notes/2026-10-13-m16-admission-priority.md).
 
 Actual CPU114/CPU116 reuse one diagnostic executable with different capture windows; GPU115 retains matching source and its own symbols. The captured caller-and-worker fallback has short completion tails, while admission/setup remains the larger bottleneck. The earlier CPU112 exit remains unresolved. See the [diagnostic repeats and retained traces](docs/superpowers/notes/2026-10-13-m16-caller-fallback-diagnostics.md).

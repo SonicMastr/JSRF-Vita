@@ -12,9 +12,11 @@ namespace host {
 class FrameStats {
 public:
     static constexpr uint64_t kFramesPerLine = 600;
-    // game_ticks returns the game's own view of time: the host passes a call through the game's QueryPerformanceCounter
-    // entry (0x00145560), so the drift is a measurement of what the game sees, not a recomputation of host time.
-    // It is sampled together with the host time at the first frame and at every line.
+    // The hybrid host calls the game's QueryPerformanceCounter entry (0x00145560).
+    // The native host supplies its runtime clock scaled to Xbox ticks instead
+    // (host_native/boot.cpp game_ticks), so its drift is a shared-clock consistency
+    // check, not an independent observation of the game's QPC calls or pacing.
+    // Sample both providers at the first frame and at every line.
     explicit FrameStats(std::function<uint64_t()> game_ticks, uint64_t frames_per_line = kFramesPerLine)
         : game_ticks_(std::move(game_ticks)), frames_per_line_(frames_per_line ? frames_per_line : kFramesPerLine) {}
 

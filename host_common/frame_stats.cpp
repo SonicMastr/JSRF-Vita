@@ -20,9 +20,10 @@ std::optional<std::string> FrameStats::on_frame(uint64_t frames, uint64_t host_n
     const double fps = double(frames - last_frames_) / host_s;
     // How far the game's clock is from host time over this interval (spec M3a criterion 3, plan ruling P5). The game
     // counts time in ticks of the 733.33 MHz counter that QueryPerformanceFrequency reports (spec M3a-D6), so the
-    // ticks it saw, divided by that frequency, are the seconds it believes have passed. This is a real measurement
-    // only because game_ticks_ reads the game's own QueryPerformanceCounter: the figure is about 0% when our
-    // replacement is patched in and clearly wrong when the original RDTSC runs.
+    // ticks, divided by that frequency, give its supplied clock's elapsed seconds.
+    // The hybrid provider calls the game's own QPC: drift exposes an unpatched
+    // RDTSC. The native provider derives ticks from the runtime clock also used
+    // for host timing; near-zero drift there does not independently prove pacing.
     const uint64_t now_game_ticks = game_ticks_();
     const double game_s = double(now_game_ticks - last_game_ticks_) / double(xapi::kXboxPerformanceFrequency);
     double drift_percent = (game_s - host_s) / host_s * 100.0;
