@@ -44,6 +44,25 @@ skip points, updates or RNG advances. Qualify complete Cpu, guest memory and
 stack residue, ordered helper entries, aliases and numeric state against the
 original generated body before an actual JSRF comparison with identical scopes.
 
+The private356 candidate now implements the whole function as structured
+phases, with compile-time helper calls and the original guest frame/residue.
+It passes188fixtures under both generic and specialized helper-call policies
+in Clang and GCC with address/undefined-behavior sanitizers. Comparisons cover
+complete Cpu,3MiB guest memory including stale stack bytes, ordered helper-entry
+Cpu and host exception flags; all19helper targets and37static callsites execute.
+Cases include reset/normal updates, independent descriptor totals, different
+chain/segment/entry counts, stack alignments, overlapping descriptor/matrix
+outputs, zero/non-finite/subnormal inputs, four rounding modes and repeated
+updates. A deliberately empty candidate fails the stack/return contract.
+
+These are host-only qualification results. The candidate requires a null
+write hook and the exact selected helper mappings. ARM numeric qualification,
+installation ownership checks and actual JSRF performance comparison remain
+required. It is not installed or adopted. Clang's sanitizer runtime is absent;
+the sanitizer result comes from GCC, without downloading anything. An earlier
+repeated-update fixture omitted the caller's ECX/ESP setup and crashed; that
+fixture was corrected before the passing188-case runs.
+
 Evidence is outside Git under
 `Desktop/jsrf-razor/JSRF-Razor-GLES2-gpu-only-measurement-v355-20261015`:
 `RESULT.md`, `late-detail.md/json`, raw`CPU-pc-sample/cpu.rzr`, exported database,
