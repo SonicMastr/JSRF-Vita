@@ -33,7 +33,14 @@ uint64_t g_last_tick = 0;
 bool g_has_last_tick = false;
 
 // Under the API lock.
-std::vector<Buffer*> g_buffers;
+struct RegisteredBuffer {
+    Buffer* buffer;
+    VoiceState staged;
+    bool ready = false;
+};
+// Staging grows with registration, not with a per-frame commit. The API lock
+// keeps these host pointers alive until the prepared group is published.
+std::vector<RegisteredBuffer> g_buffers;
 Listener3d g_listener;
 Listener3d g_pending_listener;
 bool g_listener_pending = false;
@@ -69,6 +76,20 @@ VoiceState voice_state(const Buffer& b) {
     return v;
 }
 
+void publish_staged() {
+    const bool changed = std::any_of(g_buffers.begin(), g_buffers.end(),
+        [](const RegisteredBuffer& entry) { return entry.ready; });
+    if (!changed) return;
+    // M16 deferred audio publication: do the gain/spatial work before this leaf
+    // lock, then expose one coherent commit instead of locking for every voice.
+    const std::lock_guard<std::timed_mutex> lock(g_mixer_lock);
+    for (auto& entry : g_buffers) {
+        if (!entry.ready) continue;
+        g_mixer.set(entry.buffer, entry.staged);
+        entry.ready = false;
+    }
+}
+
 int16_t to_s16(float x) {
     const float clamped = std::clamp(x, -1.0f, 1.0f);
     return int16_t(clamped * 32767.0f);
@@ -94,11 +115,12 @@ uint32_t on_tick(const uint32_t*, uint32_t) {
 }  // namespace
 
 void register_buffer(Buffer& b) {
-    g_buffers.push_back(&b);
+    g_buffers.push_back(RegisteredBuffer{&b, VoiceState{}, false});
 }
 
 void unregister_buffer(Buffer& b) {
-    g_buffers.erase(std::remove(g_buffers.begin(), g_buffers.end(), &b), g_buffers.end());
+    g_buffers.erase(std::remove_if(g_buffers.begin(), g_buffers.end(),
+        [&b](const RegisteredBuffer& entry) { return entry.buffer == &b; }), g_buffers.end());
 }
 
 void publish(const Buffer& b) {
@@ -135,17 +157,23 @@ void commit_deferred() {
     const bool listener_moved = g_listener_pending;
     if (g_listener_pending) g_listener = g_pending_listener;
     g_listener_pending = false;
-    for (Buffer* b : g_buffers) {
+    for (auto& entry : g_buffers) {
+        Buffer* b = entry.buffer;
         const bool changed = b->has_pending;
         if (b->has_pending) b->source = b->pending;
         b->has_pending = false;
-        if (changed || (listener_moved && b->is3d)) publish(*b);
+        entry.ready = changed || (listener_moved && b->is3d);
+        if (entry.ready) entry.staged = voice_state(*b);
     }
+    publish_staged();
 }
 
 void republish_3d() {
-    for (Buffer* b : g_buffers)
-        if (b->is3d) publish(*b);
+    for (auto& entry : g_buffers) {
+        entry.ready = entry.buffer->is3d;
+        if (entry.ready) entry.staged = voice_state(*entry.buffer);
+    }
+    publish_staged();
 }
 
 void commit_listener() {

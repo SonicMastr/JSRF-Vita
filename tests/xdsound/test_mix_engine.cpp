@@ -4,12 +4,14 @@
 #include <xplat/xplat.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -129,6 +131,66 @@ TEST_CASE("an immediate 3D call first commits the buffer's own deferred settings
     IDirectSound_CommitDeferredSettings(f.ds);            // nothing stale is left to overwrite it
     CHECK(f.tick() == std::pair<int, int>{0, 16383});
     IDirectSoundBuffer_Release(b);
+}
+
+TEST_CASE("a deferred commit publishes a coherent group of spatial voices to the mixer") {
+    MixFixture f;
+    // All voices pan together. A mixer tick may hear either commit, but never
+    // some old left-panned voices together with some new right-panned voices.
+    // Tiny looping buffers keep this a publication test rather than a memory test.
+    std::vector<xmem::GuestAddr> buffers;
+    for (int i = 0; i < 96; ++i) {
+        const auto b = create_buffer(f, f.ds, WAVEFORMATEX{1, 1, 48000, 96000, 2, 16, 0}, 0x10, 4);
+        auto* data = xmem::host<int16_t>(detail::as_buffer(b)->data);
+        data[0] = data[1] = 32;
+        REQUIRE(IDirectSoundBuffer_SetPosition(b, -1, 0, 0, 0) == kDS_OK);
+        REQUIRE(IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping) == kDS_OK);
+        buffers.push_back(b);
+    }
+    struct CoherentOutput : AudioOutput {
+        std::atomic<unsigned> mixed{0};
+        std::atomic<unsigned> torn{0};
+        std::atomic<unsigned> wrong_level{0};
+        void write(const int16_t* samples, uint32_t count) override {
+            for (uint32_t i = 0; i < count; ++i) {
+                const int left = samples[2 * i], right = samples[2 * i + 1];
+                if (left != 0 && right != 0) ++torn;
+                // M6-D2 conversion: 96 * (32 / 32768) * 32767 truncates to3071.
+                if (!((left == 3071 && right == 0) || (left == 0 && right == 3071))) ++wrong_level;
+            }
+            ++mixed;
+        }
+    } output;
+    set_outputs({&output});
+    const auto start = g_now;
+    std::atomic<bool> stop{false};
+    std::thread mixer([&] {
+        uint64_t t = start;
+        detail::mix_until(t);
+        do {
+            t += 1'000;
+            detail::mix_until(t);
+            std::this_thread::yield();
+        } while (!stop.load());
+    });
+    while (output.mixed.load() == 0) std::this_thread::yield();
+    unsigned failures = 0;
+    for (int commit = 0; commit < 40; ++commit) {
+        const float x = commit % 2 ? -1.0f : 1.0f;
+        for (auto b : buffers) {
+            if (IDirectSoundBuffer_SetPosition(b, x, 0, 0, 1) != kDS_OK) ++failures;
+        }
+        if (IDirectSound_CommitDeferredSettings(f.ds) != kDS_OK) ++failures;
+    }
+    stop = true;
+    mixer.join();
+    // Restore outputs before destroying the stack-owned publication observer.
+    set_outputs({&f.capture});
+    CHECK(failures == 0);
+    CHECK(output.mixed.load() > 0);
+    CHECK(output.torn.load() == 0);
+    CHECK(output.wrong_level.load() == 0);
+    for (auto b : buffers) IDirectSoundBuffer_Release(b);
 }
 
 TEST_CASE("a buffer playing the game's memory through SetBufferData is heard, and not after new data") {
