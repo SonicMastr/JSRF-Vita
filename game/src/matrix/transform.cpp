@@ -122,7 +122,32 @@ void transform_points(const PointBatch* batch, uint32_t count) {
     const Matrix& m = current();
     do {
         const Vector3& p = *xmem::host<Vector3>(in);
+#if !defined(JSRF_FLOAT4_SSE) && !defined(JSRF_FLOAT4_NEON)
+        // 0x001BABA0, M9-D6: each scalar operation rounds separately; no FMA or
+        // reassociation. Read every input/row before writing an aliased output.
+        const float x = p.x, y = p.y, z = p.z;
+        float values[4];
+        for (unsigned lane = 0; lane < 4; ++lane) {
+            const float xr = x * m.m[0][lane];
+            const float yr = y * m.m[1][lane];
+            const float zr = z * m.m[2][lane];
+            values[lane] = (xr + m.m[3][lane]) + (yr + zr);
+        }
+        uint32_t result_bits[4];
+        std::memcpy(result_bits, values, sizeof values);
+        bool has_nan = false;
+        for (uint32_t bits : result_bits)
+            has_nan |= (bits & 0x7FFFFFFFu) > 0x7F800000u;
+        // M15-D13: NaNs cannot become finite through this add/multiply tree.
+        // Repair all lanes with the unchanged strict helper before the store.
+        // Integer classification adds no FP comparison/status side effects.
+        if (has_nan)
+            transformed_point(m, x, y, z).store(xmem::host<float>(out));
+        else
+            std::memcpy(xmem::host<float>(out), values, sizeof values);
+#else
         transformed_point(m, p.x, p.y, p.z).store(xmem::host<float>(out));
+#endif
         in += in_stride;
         out += out_stride;
     } while (--count != 0);

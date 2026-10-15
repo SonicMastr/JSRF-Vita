@@ -626,3 +626,14 @@ At the title, START opens the menu (New Game / Load Game / VS Mode) and START or
 | `docs/superpowers/` | Specs, plans and notes |
 
 Contributors and AI agents should read [AGENTS.md](AGENTS.md) first. It has the project rules, Ghidra workflow and toolchain details.
+
+## Vita matrix batch optimization
+
+The scalar matrix batch transform now avoids repeated NaN-payload handling for
+finite results, while retaining the original rounding, exceptional result bits
+and overlapping-memory order. It uses the same code qualified on the Vita and
+measured in two actual JSRF runs. With the preceding collision-store change,
+observed gameplay-update CPU time falls from 11.24 to 9.89–9.98 ms; this is a
+local CPU measurement, not a whole-game FPS result. See the
+[matrix implementation and tests](game/src/matrix/README.md) and the
+[optimization guide](docs/optimizations.md) for qualification and limits.

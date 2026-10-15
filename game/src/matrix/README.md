@@ -13,6 +13,18 @@ The game's matrix library, decompiled into portable C++ (spec `docs/superpowers/
 
 The hybrid host binds each function to its original's convention, and gives each its A/B footprint, in `game/hybrid/src/replacements.cpp` and `footprints.cpp`. Unit tests are `tests/game/test_matrix_*.cpp`.
 
+On the Vita's scalar VFP backend, `transform_points` performs the original
+multiply/add tree directly and checks the final four lanes for NaNs. A NaN
+result is recomputed with the strict SSE-compatible helper before storing, so
+payload priority and invalid-result bits are preserved (M15-D13). Matrix rows
+remain live between points, and descriptor fields are captured before the loop
+so overlapping output keeps the original order. The SSE and NEON paths retain
+their existing vector implementation. Permanent batch regressions live in
+`tests/game/test_matrix_batch.cpp`; actual ARM qualification and repeated JSRF
+CPU measurements are recorded in the
+[promotion note](../../../docs/superpowers/notes/2026-10-15-m16-matrix-batch-promotion.md)
+and [optimization guide](../../../docs/optimizations.md).
+
 ## Decompiled later
 
 M10 decompiled three functions M9 deferred, in `derived.cpp`: the look-at (0x001BAF70), the inverse (0x001BB460) and the Euler angles (0x001BB9C0), with the reciprocal estimates and the x87 seam (spec M10-D1, D2).
