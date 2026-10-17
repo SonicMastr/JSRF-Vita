@@ -152,7 +152,7 @@ void radix_pass_sorted(const FootprintCall& call, Footprint& out) {
             std::memcpy(&n, xmem::host<uint8_t>(n + kNext), 4);   // a node may be at any address
         }
     };
-    each_or_span(each, 4, out);
+    each_or_clusters(each, 4, out);
     if (truncated) out.overflowed = true;
 }
 

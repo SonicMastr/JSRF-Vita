@@ -31,8 +31,9 @@ void task_unscheduled(const FootprintCall& call, Footprint& out);
 // A chain longer than Footprint::kMaxRegions overflows the footprint, which stops an A/B run (never a wrong compare).
 void chain_cleared(const FootprintCall& call, Footprint& out);
 // 0x00012A20 (ECX: the manager; stack: the shift): the sort list's head and buckets (+0x7FAC-+0x87B3, one region), and
-// the sort_next (+0x40) of each node on the sort list: one region each while they fit in the 7 regions left, or one
-// span from the lowest to the highest (each_or_span). A list of more than 0x10000 nodes overflows the footprint.
+// the sort_next (+0x40) of each node on the sort list: one region each while they fit in the 7 regions left, or runs
+// of them cut at the widest gaps (each_or_clusters: the nodes are tasks, which lie in more than one heap). A list of
+// more than 0x10000 nodes overflows the footprint.
 void radix_pass_sorted(const FootprintCall& call, Footprint& out);
 
 // --- The collision world (game/src/collision/) ---

@@ -1,5 +1,8 @@
 #include "footprints.h"
 
+#include <algorithm>
+#include <cstddef>
+
 #include "game/global.h"
 #include "math/math.h"
 #include "matrix/matrix.h"
@@ -186,5 +189,24 @@ void light_vectors(const FootprintCall& call, Footprint& out) {
 }
 
 void nothing(const FootprintCall&, Footprint&) {}
+
+void clustered_regions(std::vector<uint32_t> addresses, uint32_t size, uint32_t regions, Footprint& out) {
+    std::sort(addresses.begin(), addresses.end());
+    addresses.erase(std::unique(addresses.begin(), addresses.end()), addresses.end());
+    // The gaps between neighbours, widest first (the lower one first among equals): the first `regions - 1` are cuts.
+    std::vector<size_t> gaps(addresses.size() - 1);
+    for (size_t i = 0; i < gaps.size(); ++i) gaps[i] = i;   // gap i lies between addresses[i] and addresses[i + 1]
+    std::stable_sort(gaps.begin(), gaps.end(), [&](size_t a, size_t b) {
+        return addresses[a + 1] - addresses[a] > addresses[b + 1] - addresses[b];
+    });
+    gaps.resize(std::min<size_t>(gaps.size(), regions - 1));
+    std::sort(gaps.begin(), gaps.end());
+    size_t first = 0;
+    for (size_t cut : gaps) {
+        out.add(addresses[first], addresses[cut] - addresses[first] + size);
+        first = cut + 1;
+    }
+    out.add(addresses[first], addresses.back() - addresses[first] + size);
+}
 
 }  // namespace game::footprints

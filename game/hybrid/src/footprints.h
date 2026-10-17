@@ -3,6 +3,10 @@
 // the call's registers and the state before the original runs. MMATRIX's matrix stack is on the game's heap, so the
 // current matrix, the next slot and the caller's output buffers are outside the globals; the stack's cells and the
 // math library's result dwords (0x00264xxx) are inside them.
+#include <cstdint>
+#include <utility>
+#include <vector>
+
 #include "game/hybrid/replacements.h"
 
 namespace game::footprints {
@@ -108,9 +112,16 @@ void bytes_at_argument(const FootprintCall& call, Footprint& out) {
     if (Index < call.stack_count && call.stack[Index] != 0) out.add(call.stack[Index] + Offset, Size);
 }
 
-// Adds `size` bytes at each address `each` names: one region each while they fit in the regions `out` has left, or
-// else one region from the lowest to the end of the highest, which only adds memory the call leaves alone. `each` is
-// called twice, as each(visit), and calls visit(address) for every address in the same order both times.
+// `size` bytes at each of `addresses` in at most `regions` regions (at least 1), appended to `out`: the addresses in
+// order, cut into runs at the `regions - 1` widest gaps between neighbours, each run one region from its first address
+// to the end of its last. The memory between the addresses of a run is added too, which only adds memory the call leaves
+// alone; cutting at the widest gaps keeps out the distance between two heaps, whose pages between may not be committed
+// (A/B reads every byte of a region: a span from 0x05Dxxxxx to 0x07E4xxxx crossed decommitted arena pages).
+void clustered_regions(std::vector<uint32_t> addresses, uint32_t size, uint32_t regions, Footprint& out);
+
+// Adds `size` bytes at each address `each` names: one region each while they fit in the regions `out` has left, or else
+// one region from the lowest to the end of the highest, which only adds memory the call leaves alone. `each` is called
+// twice, as each(visit), and calls visit(address) for every address in the same order both times.
 template <typename Each>
 void each_or_span(Each each, uint32_t size, Footprint& out) {
     uint32_t count = 0;
@@ -123,6 +134,18 @@ void each_or_span(Each each, uint32_t size, Footprint& out) {
     if (count == 0) return;
     if (count <= Footprint::kMaxRegions - out.count) each([&](uint32_t a) { out.add(a, size); });
     else out.add(low, high - low + size);
+}
+
+// The same, but past the regions left, clustered_regions over them (an overflow when none are left): for addresses
+// that may lie in different heaps, which one span could join across pages that are not committed.
+template <typename Each>
+void each_or_clusters(Each each, uint32_t size, Footprint& out) {
+    std::vector<uint32_t> addresses;
+    each([&](uint32_t a) { addresses.push_back(a); });
+    if (addresses.empty()) return;
+    const uint32_t left = Footprint::kMaxRegions - out.count;
+    if (addresses.size() <= left) each([&](uint32_t a) { out.add(a, size); });
+    else clustered_regions(std::move(addresses), size, left == 0 ? 1 : left, out);
 }
 
 }  // namespace game::footprints

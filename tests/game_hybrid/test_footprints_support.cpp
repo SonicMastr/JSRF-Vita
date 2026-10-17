@@ -170,14 +170,22 @@ TEST_CASE("support footprints: the radix pass names the buckets and each node's 
     check_region(seven, 0, kSortFields, kSortBytes);
     for (uint32_t i = 0; i < 7; ++i) check_region(seven, i + 1, nodes[i] + 0x40, 4);
 
-    // An eighth: one span from the lowest node's link to the end of the highest's.
-    nodes.push_back(TaskFixture::node(8));
+    // Past seven: the links in address order, cut at the six widest gaps. Two heaps of ten nodes 0x20000 bytes apart
+    // (listed alternately): the gap between them is one cut, the first five 0x100-byte gaps (the lowest first among
+    // equals) the others, and the rest of each heap one run, never the memory between the heaps.
+    nodes.clear();
+    for (uint32_t n = 0; n < 10; ++n) {
+        nodes.push_back(TaskFixture::node(10 + n) + 0x20000);
+        nodes.push_back(TaskFixture::node(10 + n));
+    }
     f.make_sort_list(nodes);
-    const game::Footprint eight = footprint_of("task::radix_pass_descending", TaskFixture::kManager, {8});
-    CHECK(eight.count == 2);
-    CHECK(!eight.overflowed);
-    check_region(eight, 0, kSortFields, kSortBytes);
-    check_region(eight, 1, TaskFixture::node(1, 1) + 0x40, TaskFixture::node(8) - TaskFixture::node(1, 1) + 4);
+    const game::Footprint twenty = footprint_of("task::radix_pass_descending", TaskFixture::kManager, {8});
+    CHECK(twenty.count == 8);
+    CHECK(!twenty.overflowed);
+    check_region(twenty, 0, kSortFields, kSortBytes);
+    for (uint32_t n = 0; n < 5; ++n) check_region(twenty, 1 + n, TaskFixture::node(10 + n) + 0x40, 4);
+    check_region(twenty, 6, TaskFixture::node(15) + 0x40, 4 * 0x100 + 4);   // nodes 15 to 19
+    check_region(twenty, 7, TaskFixture::node(10) + 0x20040, 9 * 0x100 + 4);   // the other heap's ten
 }
 
 TEST_CASE("support footprints: the task manager's table and values, by template") {
