@@ -32,7 +32,7 @@ target_sources(rhi_gxm PRIVATE src/gxm/m17/slot_ring.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/geometry_plan.cpp)
 target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
 # M17's portable core (docs/superpowers/plans/2026-10-17-m17-native-gxm-renderer.md, phase 3).
-target_sources(rhi_gxm PRIVATE src/gxm/m17/state_shadow.cpp)
+target_sources(rhi_gxm PRIVATE src/gxm/m17/state_shadow.cpp src/gxm/m17/pass_plan.cpp)
 target_compile_features(rhi_gxm PUBLIC cxx_std_17)
 target_link_libraries(rhi_gxm PUBLIC rhi_commands)
 if(NOT CMAKE_CROSSCOMPILING)
