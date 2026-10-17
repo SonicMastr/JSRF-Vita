@@ -127,7 +127,9 @@ M17-D10). Its device findings are binding (the "GXM traps" list in M17-D4).
 The GLES2 contract, not the diagnostic's:
 
 - combiner and stage colour math within 2/255 of `xshader::combiner` (spec M5 §2.1), checked by device fixtures that
-  sample at texel centres or with point filtering, so filtering is not under test;
+  sample at texel centres or with point filtering, so filtering is not under test (on the device "at a texel centre" means
+  1/256 of a texel past it, with every LOD at least 0.2 from a mip-level boundary: the SGX truncates the bilinear
+  fraction to 64ths and selects levels by its own LOD, `notes/2026-10-17-m17-gxm-spikes.md`, "Device bring-up");
 - **discrete decisions exact**: alpha-test kill/keep (byte-rounded `floor(x*255+0.5)` against ALPHAREF) and the
   combiner LSB mux select the same pixels as the CPU reference, checked at ALPHAREF-1/ALPHAREF/ALPHAREF+1, the mux
   thresholds 0, 1/255, 2/255, 0.499, 0.5, 0.501, 1, and byte products within 0.01 of a half-byte point
@@ -648,7 +650,7 @@ pinned it goes on a core other than the display queue's.
    free bytes and the heap's `mallinfo`.
 3. Device fixtures, in `apps/gxm_smoke` retargeted to the renderer (`rhi::create_gxm_renderer`) through a test-only readback
    (`Backend::read_color_image`, a 2D-engine copy into the probe buffer; its checks that exist only for the diagnostic's
-   contract are dropped; sampler checks sample at texel centres; the targets are 640x480 and the textures powers of two,
+   contract are dropped; sampler checks sample at texel centres (as M17-D1 qualifies it); the targets are 640x480 and the textures powers of two,
    because the render-target budget holds only three sizes beyond those two and the texture arena refuses the others; the fixtures need a bank of
    their own, `gxm-smoke-bank.bin`, and a collector for their keys):
    - every stage and combiner family within 2/255 at texel centres, with M17-D1's exact discrete checks;
