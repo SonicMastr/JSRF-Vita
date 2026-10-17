@@ -374,6 +374,36 @@ GXM_TEST("--gxm-strict-bank and a deterministic run fail on the first miss, with
     }
 }
 
+GXM_TEST("the patched-program budgets come from GpuOptions, and a full cache fails execute naming the budget") {
+    // The synthetic frame patches a fixed and an NV2A vertex program and a stage and a combiner fragment program, so a
+    // budget of one of either kind is exceeded by its second program (M17-D10 "Patched objects": never evicted).
+    for (int kind = 0; kind < 2; ++kind) {
+        Rig rig;
+        if (kind == 0) rig.options.gxm_patched_vertex_programs = 1;
+        else rig.options.gxm_patched_fragment_programs = 1;
+        const FrameList frame = synthetic_frame(1);
+        rig.bank.expect(frame);
+        rig.create_ok();
+        shim_set_auto_complete_on_wait(true);
+        std::string err;
+        require(!rig.renderer->execute(frame, err), "the second program does not fit a budget of one");
+        const std::string cache = kind == 0 ? "patched vertex program cache is full (1 programs)"
+                                            : "patched fragment program cache is full (1 programs)";
+        require(err.find(cache) != std::string::npos, "the message names the cache and its budget: " + err);
+        require(count_named("sceGxmBeginScene") == count_named("sceGxmEndScene"), "scenes stayed paired");
+    }
+    // The defaults are the game's census budgets, and they hold the frame.
+    Rig rig;
+    require(rig.options.gxm_patched_vertex_programs == 96 && rig.options.gxm_patched_fragment_programs == 64,
+            "the defaults are the census budgets");
+    const FrameList frame = synthetic_frame(1);
+    rig.bank.expect(frame);
+    rig.create_ok();
+    shim_set_auto_complete_on_wait(true);
+    execute_ok(*rig.renderer, frame);
+    require_clean();
+}
+
 GXM_TEST("a missing vertex program fails execute even without --gxm-strict-bank") {
     Rig rig;
     const FrameList warm = synthetic_frame(1);

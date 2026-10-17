@@ -199,6 +199,8 @@ public:
         if (!start_display(device_, err)) return false;
         ProgramCacheConfig cache_config;
         cache_config.fail_on_miss = options_.gxm_strict_bank || options_.gxm_deterministic;
+        cache_config.max_vertex_programs = options_.gxm_patched_vertex_programs;
+        cache_config.max_fragment_programs = options_.gxm_patched_fragment_programs;
         cache_ = std::make_unique<ProgramCache>(device_, *bank_, cache_config, stats_, misses_,
                                                 [this](const std::string& line) { log(line); });
         if (!cache_->initialize(err)) return false;

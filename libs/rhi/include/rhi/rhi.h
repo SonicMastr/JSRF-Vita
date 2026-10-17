@@ -260,6 +260,12 @@ struct GpuOptions {
     bool gxm_drop_depth_store = false;
     bool gxm_alpha_one_targets = false;
     uint32_t gxm_display_queue = 3;        // display images queued ahead (3 or 4): M17-D13's trial
+    // The patched-program caches' budgets (M17-D10 "Patched objects": census-sized, never evicted; a full cache fails
+    // execute()). Not command-line options: the game's routes patch at most 36 vertex and 25 fragment programs (the
+    // census), so these defaults leave a margin; the device fixtures (apps/gxm_smoke), which patch every combiner and
+    // blend they check, set their own.
+    uint32_t gxm_patched_vertex_programs = 96;
+    uint32_t gxm_patched_fragment_programs = 64;
     // Both the GLES2 and the gxm renderers (M17-D12 lever 5): cache the opaque-alpha vertex scan by vertex-buffer
     // identity. Off until the lever is measured and kept.
     bool cache_opaque_scan = false;

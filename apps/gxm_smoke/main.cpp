@@ -50,6 +50,12 @@ bool run(std::string& err) {
     options.gxm_bank_path = "ux0:data/jsrf/gxm-smoke-bank.bin";
     options.gxm_miss_path = "ux0:data/jsrf/gxm-smoke-misses.txt";
     options.gxm_strict_bank = true;
+    // The fixtures' own census: they patch every combiner case (155 bank keys) and blend they check, far past the game's
+    // 25 fragment programs a route (the default budget of 64 failed at the second combiner case on the devkit). The whole
+    // suite patched 43 vertex and 222 fragment programs on the devkit (2026-10-17), 59,144 bytes of the 4 MiB fragment
+    // USSE pool (M17-D3); the budgets add about 45% for fixtures to come.
+    options.gxm_patched_vertex_programs = 64;
+    options.gxm_patched_fragment_programs = 320;
     // The read-back needs the probe buffer; listing a frame that is never reached creates it without probing anything.
     options.probe_frames = {~uint64_t(0)};
     auto created = rhi::create_gxm_renderer(nullptr, options, err);
