@@ -65,6 +65,8 @@ struct Fixture {
     std::optional<rhi::gxm::m17::BankView> bank;
     rhi::gxm::m17::BackendStats stats;
     rhi::gxm::m17::MissLog misses;
+    // The key ids of the program caches a test makes over this fixture (ProgramCache's KeyTable).
+    rhi::gxm::m17::KeyTable keys;
     std::vector<std::string> log_lines;
     SceGxmColorSurface color_surface{};
 
@@ -100,8 +102,8 @@ std::vector<SceGxmVertexStream> streams_of(const GxmCall& create);
 rhi::DrawCall fixed_draw(rhi::FrameList& frame, uint32_t vertex_count = 3);
 
 // An NV2A program reading registers 0 and 3 and constant c[1] (mov oPos, v0 ; mov oD0, v3 ; mov oD1, c[1]), the strict
-// lowering.
-std::shared_ptr<const rhi::VertexProgramSnapshot> nv2a_snapshot();
+// lowering, and with `bounded` the bounded lowering as well (VertexArithmetic::Bounded, as an FVL build records it).
+std::shared_ptr<const rhi::VertexProgramSnapshot> nv2a_snapshot(bool bounded = false);
 // An NV2A draw of `vertex_count` vertices with that program: position Float4 at 0, "normal" (register 3) Float4 at 16, stride
 // 32, the draw data built with `generation` as its constant generation (0: unknown).
 rhi::DrawCall nv2a_draw(rhi::FrameList& frame, const std::shared_ptr<const rhi::VertexProgramSnapshot>& snapshot,
@@ -118,6 +120,10 @@ rhi::FrameList make_frame(const std::function<void(rhi::FrameList&)>& fill);
 struct Rig {
     Fixture f;
     TestBank bank;
+    // The emitter derives each draw's keys with this one (its table is the cache's); expect() collects with its own,
+    // walking the frames it is given in order, as the bank builder's collector would have.
+    rhi::gxm::m17::KeyDeriver deriver;
+    rhi::gxm::m17::KeyDeriver expect_deriver;
     rhi::gxm::m17::vita::ProgramCacheConfig cache_config;
     rhi::gxm::m17::vita::DrawEmitterConfig emitter_config;
     std::unique_ptr<rhi::gxm::m17::vita::GxmNotifications> notifications;

@@ -242,7 +242,7 @@ DrawCall fixed_draw(FrameList& frame, uint32_t vertex_count) {
     return draw;
 }
 
-std::shared_ptr<const VertexProgramSnapshot> nv2a_snapshot() {
+std::shared_ptr<const VertexProgramSnapshot> nv2a_snapshot(bool bounded) {
     namespace xt = xshader_test;
     auto mov = [](uint32_t input, uint32_t out, bool last) {
         xt::Fields fields;
@@ -264,6 +264,7 @@ std::shared_ptr<const VertexProgramSnapshot> nv2a_snapshot() {
     const std::vector<uint32_t> words = xt::program({mov(0, 0, false), mov(3, 3, false), xt::encode(constant)});
     xshader::VertexGlslLimits limits;
     limits.declared_inputs = 0x0009;
+    if (bounded) limits.arithmetic = xshader::VertexArithmetic::Bounded;
     std::string reason;
     auto snapshot = VertexProgramSnapshot::create_microcode(words.data(), words.size(), limits, reason);
     require(bool(snapshot), reason);
@@ -314,16 +315,15 @@ FrameList make_frame(const std::function<void(FrameList&)>& fill) {
 Rig::Rig() { f.open(); }
 
 void Rig::expect(const FrameList& frame) {
-    KeyDeriver deriver;
-    deriver.walk(frame, [&](const DrawCall& call) {
-        const DrawKeys keys = deriver.derive(frame, call, emitter_config.compat);
+    expect_deriver.walk(frame, [&](const DrawCall& call) {
+        const DrawKeys keys = expect_deriver.derive(frame, call, emitter_config.compat);
         bank.add(keys, inputs_of(call, keys));
     });
 }
 
 bool Rig::start(std::string& err) {
     f.load_bank(bank);
-    cache = std::make_unique<vita::ProgramCache>(f.device, *f.bank, cache_config, f.stats, f.misses,
+    cache = std::make_unique<vita::ProgramCache>(f.device, *f.bank, deriver.table(), cache_config, f.stats, f.misses,
                                                  [this](const std::string& line) { f.log_lines.push_back(line); });
     if (!cache->initialize(err)) return false;
     notifications = std::make_unique<vita::GxmNotifications>(f.device.serials.word);
@@ -335,18 +335,12 @@ bool Rig::start(std::string& err) {
 
 bool Rig::run(const FrameList& frame, std::string& err) {
     if (!arena->validate_frame(frame, err)) return false;
-    // The keys of every draw, derived where the draw sits among the frame's texture commands.
-    KeyDeriver deriver;
-    std::vector<DrawKeys> all_keys;
-    deriver.walk(frame, [&](const DrawCall& call) { all_keys.push_back(deriver.derive(frame, call, emitter_config.compat)); });
-
+    // The emitter derives each draw's keys with `deriver`, which sees the texture commands where they sit in the frame.
     struct Visitor {
         Rig& rig;
         const FrameList& frame;
-        const std::vector<DrawKeys>& keys;
         std::string& err;
         bool ok = true;
-        size_t draw_index = 0;
         void begin_frame(uint64_t) {
             const uint32_t last = rig.f.device.serials.next + uint32_t(frame.pass_count()) - 1;
             ok = rig.emitter->begin_frame(last, err);
@@ -359,7 +353,7 @@ bool Rig::run(const FrameList& frame, std::string& err) {
         void clear(const ClearOp&) {}
         void draw(const DrawCall& call) {
             if (!ok) return;
-            ok = rig.emitter->draw(frame, call, keys[draw_index++], true, err);
+            ok = rig.emitter->draw(frame, call, rig.deriver, true, err);
         }
         void end_pass() {
             if (!ok) return;
@@ -367,17 +361,20 @@ bool Rig::run(const FrameList& frame, std::string& err) {
         }
         void present() {}
         void create_texture(const TextureCreate& create) {
+            rig.deriver.apply_create(create);
             // Colour and depth targets live in the render-target pool (plan Task 26), not in the texture arena.
             if (ok && create.desc.usage == TextureUsage::Sampled) ok = rig.arena->create(create.id, create.desc, err);
         }
         void update_texture(const TextureUpdate& update) {
+            rig.deriver.apply_update(frame, update);
             if (ok) ok = rig.arena->update(update.id, update.mip, frame.texture_bytes(update), update.data.size, err);
         }
         void destroy_texture(TextureId id) {
+            rig.deriver.apply_destroy(id);
             if (ok) ok = rig.arena->destroy(id, err);
         }
     };
-    Visitor visitor{*this, frame, all_keys, err};
+    Visitor visitor{*this, frame, err};
     walk_frame(frame, visitor);
     emitter->end_frame();
     return visitor.ok;

@@ -14,6 +14,11 @@
 //     failed is not tried again;
 //   - applies the miss policy of miss_policy.h to each draw, and counts the outcome.
 //
+// Keys arrive interned (key_table.h, K1): a draw names its programs by the ids of the KeyTable it shares with the
+// renderer's KeyDeriver, and its vertex inputs by an id this cache gives them. So a repeat of the last draw's pair is
+// five integer compares, and any other pair one hash of five integers; the canonical bytes of a key are built only
+// when a pair is first seen (the bank lookup, the miss file).
+//
 // Nothing is compiled on the device. A create that fails (out of vertex or fragment USSE memory 0x805B0023/0x805B0024,
 // patcher buffer or host memory) or a full cache fails the draw with an error naming the pool: the pools and caches are
 // census-sized, so a failure means the budget is wrong, not a draw to drop (M17-D10).
@@ -28,6 +33,7 @@
 
 #include "gxm/blend_keys.h"
 #include "gxm/m17/bank_format.h"
+#include "gxm/m17/key_table.h"
 #include "gxm/m17/miss_policy.h"
 #include "gxm/m17/statistics.h"
 #include "gxm/m17/vertex_inputs.h"
@@ -100,10 +106,10 @@ class ProgramCache {
 public:
     using Log = std::function<void(const std::string&)>;
 
-    // `bank` must be a view over Device::bank (registered programs have to stay resident). The references must outlive
-    // the cache.
-    ProgramCache(Device& device, const BankView& bank, const ProgramCacheConfig& config, BackendStats& stats,
-                 MissLog& misses, Log log = {});
+    // `bank` must be a view over Device::bank (registered programs have to stay resident). `keys` is the table the
+    // draws' key ids come from (the renderer's KeyDeriver::table()). The references must outlive the cache.
+    ProgramCache(Device& device, const BankView& bank, KeyTable& keys, const ProgramCacheConfig& config,
+                 BackendStats& stats, MissLog& misses, Log log = {});
     ~ProgramCache();
     ProgramCache(const ProgramCache&) = delete;
     ProgramCache& operator=(const ProgramCache&) = delete;
@@ -112,10 +118,15 @@ public:
     // so cannot surprise a frame.
     bool initialize(std::string& err);
 
-    // The programs for one draw, by the miss policy (M17-D11): `keys` are the draw's bank keys, `inputs` how its vertex
-    // bytes reach the vertex program, `blend` the effective blend (state_shadow.h effective_blend). False with `err`
-    // set when the draw cannot be drawn: no usable vertex program, any miss in a strict run, or a patch failure.
-    // The outcome is counted in the statistics on every call, including calls answered from the cache.
+    // The id of `inputs` (how a draw's vertex bytes reach its vertex program) for resolve(). Equal inputs, equal ids.
+    KeyId intern_inputs(const VertexInputs& inputs);
+
+    // The programs for one draw, by the miss policy (M17-D11): `keys` are the draw's bank keys as ids of the cache's
+    // KeyTable, `inputs` an id from intern_inputs, `blend` the effective blend (state_shadow.h effective_blend). False
+    // with `err` set when the draw cannot be drawn: no usable vertex program, any miss in a strict run, or a patch
+    // failure. The outcome is counted in the statistics on every call, including calls answered from the cache.
+    bool resolve(const DrawKeyIds& keys, KeyId inputs, const BlendKey& blend, DrawPrograms& out, std::string& err);
+    // The same for keys and inputs that are not interned yet: interns them, then resolves.
     bool resolve(const DrawKeys& keys, const VertexInputs& inputs, const BlendKey& blend, DrawPrograms& out,
                  std::string& err);
 
@@ -146,18 +157,11 @@ private:
         bool ok = false;
         std::string error;
     };
-    struct Recent {
-        bool valid = false;
-        DrawKeys keys;
-        VertexInputs inputs;
-        BlendKey blend;
-        const PairSlot* slot = nullptr;
-    };
 
-    const PairSlot& pair_for(const DrawKeys& keys, const VertexInputs& inputs, const BlendKey& blend);
-    PairSlot build_pair(const DrawKeys& keys, const VertexInputs& inputs, const BlendKey& blend);
-    const VertexSlot& vertex_for(const VertexProgramKey& key, const VertexInputs& inputs);
-    const FragmentSlot& fragment_for(const FragmentProgramKey& key, const BlendKey& blend);
+    const PairSlot& pair_for(const PairKey& key, const BlendKey& blend);
+    PairSlot build_pair(const PairKey& key, const BlendKey& blend);
+    const VertexSlot& vertex_for(KeyId vertex, KeyId inputs);
+    const FragmentSlot& fragment_for(KeyId fragment, const BlendKey& blend);
     const FragmentSlot& magenta_for(const BlendKey& blend);
 
     bool register_program(const BankProgram& program, const char* what, SceGxmShaderPatcherId& id, std::string& err);
@@ -170,6 +174,7 @@ private:
 
     Device& device_;
     const BankView& bank_;
+    KeyTable& keys_;
     ProgramCacheConfig config_;
     BackendStats& stats_;
     MissLog& misses_;
@@ -178,13 +183,22 @@ private:
     std::unordered_map<const SceGxmProgram*, SceGxmShaderPatcherId> registered_;
     std::deque<PatchedVertex> vertex_store_;
     std::deque<PatchedFragment> fragment_store_;
-    std::unordered_map<std::string, VertexSlot> vertices_;
-    std::unordered_map<std::string, FragmentSlot> fragments_;
-    std::unordered_map<std::string, PairSlot> pairs_;
+    // The component caches, by ids: (vertex key, inputs), (fragment key, blend bits) and the magenta program's blend
+    // bits, each packed into 64 bits.
+    std::unordered_map<uint64_t, VertexSlot> vertices_;
+    std::unordered_map<uint64_t, FragmentSlot> fragments_;
+    std::unordered_map<uint64_t, FragmentSlot> magentas_;
+    IdMap<VertexInputs> inputs_;
+    // The pairs: PairKey to an id, the id to its slot (pairs_[id - 1]).
+    IdMap<PairKey> pair_ids_;
+    std::deque<PairSlot> pairs_;
     size_t vertex_live_ = 0, fragment_live_ = 0;     // programs made for draws (the synthetic pairs are not counted)
     bool vertex_full_logged_ = false, fragment_full_logged_ = false;
     uint32_t next_id_ = 1;
-    Recent recent_;
+    // The last pair answered: consecutive draws mostly repeat it.
+    bool recent_valid_ = false;
+    PairKey recent_key_;
+    const PairSlot* recent_slot_ = nullptr;
     SyntheticPrograms present_, clear_;
     bool shut_down_ = false;
 };

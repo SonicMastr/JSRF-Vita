@@ -12,6 +12,9 @@ namespace {
 // component caches below it can reproduce.
 constexpr size_t kMaxPairs = 4096;
 
+// Two 32-bit values as one map key.
+uint64_t pack(uint32_t high, uint32_t low) { return uint64_t(high) << 32 | low; }
+
 std::string code_text(int code) {
     char text[16];
     std::snprintf(text, sizeof text, "0x%08X", unsigned(code));
@@ -72,21 +75,6 @@ SceGxmBlendInfo to_blend_info(const BlendKey& key) {
     return info;
 }
 
-// The cache key's part for a blend: every field BlendKey compares.
-void append_blend(std::string& key, const BlendKey& blend) {
-    key.push_back(char(blend.enabled));
-    key.push_back(char(blend.mask));
-    key.push_back(char(blend.op));
-    key.push_back(char(blend.src));
-    key.push_back(char(blend.dst));
-    key.push_back(char(blend.alpha_src));
-    key.push_back(char(blend.alpha_dst));
-}
-
-void append_bytes(std::string& key, const std::vector<uint8_t>& bytes) {
-    key.append(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-}
-
 const SceGxmProgramParameter* find_uniform(const SceGxmProgram* program, const char* name) {
     const SceGxmProgramParameter* parameter = sceGxmProgramFindParameterByName(program, name);
     return parameter && sceGxmProgramParameterGetCategory(parameter) == SCE_GXM_PARAMETER_CATEGORY_UNIFORM ? parameter
@@ -95,9 +83,9 @@ const SceGxmProgramParameter* find_uniform(const SceGxmProgram* program, const c
 
 }  // namespace
 
-ProgramCache::ProgramCache(Device& device, const BankView& bank, const ProgramCacheConfig& config, BackendStats& stats,
-                           MissLog& misses, Log log)
-    : device_(device), bank_(bank), config_(config), stats_(stats), misses_(misses), log_(std::move(log)) {}
+ProgramCache::ProgramCache(Device& device, const BankView& bank, KeyTable& keys, const ProgramCacheConfig& config,
+                           BackendStats& stats, MissLog& misses, Log log)
+    : device_(device), bank_(bank), keys_(keys), config_(config), stats_(stats), misses_(misses), log_(std::move(log)) {}
 
 ProgramCache::~ProgramCache() { shutdown(); }
 
@@ -231,12 +219,11 @@ PatchedFragment* ProgramCache::patch_fragment(const BankProgram& bank_program, c
     return &patched;
 }
 
-const ProgramCache::VertexSlot& ProgramCache::vertex_for(const VertexProgramKey& key, const VertexInputs& inputs) {
-    std::string name = "V";
-    append_bytes(name, encode_key(key));
-    append_bytes(name, inputs.encode());
+const ProgramCache::VertexSlot& ProgramCache::vertex_for(KeyId vertex, KeyId inputs) {
+    const uint64_t name = pack(vertex, inputs);
     const auto found = vertices_.find(name);
     if (found != vertices_.end()) return found->second;
+    const VertexProgramKey& key = keys_.vertex(vertex);
 
     VertexSlot slot;
     if (vertex_live_ >= config_.max_vertex_programs) {
@@ -251,22 +238,21 @@ const ProgramCache::VertexSlot& ProgramCache::vertex_for(const VertexProgramKey&
         if (!program.gxp) {
             slot.error = "GXM bank: no vertex program for " + key_text(key);
         } else {
-            slot.program = patch_vertex(program, inputs, "vertex", slot.error);
+            slot.program = patch_vertex(program, inputs_.at(inputs), "vertex", slot.error);
             if (slot.program) {
                 ++vertex_live_;
                 slot.program->bounded_nv2a = key.family == Family::Nv2aVertex && key.lowering == Lowering::Bounded;
             }
         }
     }
-    return vertices_.emplace(std::move(name), std::move(slot)).first->second;
+    return vertices_.emplace(name, std::move(slot)).first->second;
 }
 
-const ProgramCache::FragmentSlot& ProgramCache::fragment_for(const FragmentProgramKey& key, const BlendKey& blend) {
-    std::string name = "F";
-    append_bytes(name, encode_key(key));
-    append_blend(name, blend);
+const ProgramCache::FragmentSlot& ProgramCache::fragment_for(KeyId fragment, const BlendKey& blend) {
+    const uint64_t name = pack(fragment, blend_bits(blend));
     const auto found = fragments_.find(name);
     if (found != fragments_.end()) return found->second;
+    const FragmentProgramKey& key = keys_.fragment(fragment);
 
     FragmentSlot slot;
     if (fragment_live_ >= config_.max_fragment_programs) {
@@ -285,24 +271,25 @@ const ProgramCache::FragmentSlot& ProgramCache::fragment_for(const FragmentProgr
             if (slot.program) ++fragment_live_;
         }
     }
-    return fragments_.emplace(std::move(name), std::move(slot)).first->second;
+    return fragments_.emplace(name, std::move(slot)).first->second;
 }
 
 const ProgramCache::FragmentSlot& ProgramCache::magenta_for(const BlendKey& blend) {
-    std::string name = "M";
-    append_blend(name, blend);
-    const auto found = fragments_.find(name);
-    if (found != fragments_.end()) return found->second;
+    const uint64_t name = blend_bits(blend);
+    const auto found = magentas_.find(name);
+    if (found != magentas_.end()) return found->second;
     // The magenta program is one repository-source program per blend; like the synthetic pairs it does not count against
     // the bank-key cache bound.
     FragmentSlot slot;
     slot.program = patch_fragment(bank_.synthetic_program(SyntheticProgram::MagentaFragment), &blend, "magenta fragment",
                                   slot.error);
-    return fragments_.emplace(std::move(name), std::move(slot)).first->second;
+    return magentas_.emplace(name, std::move(slot)).first->second;
 }
 
-ProgramCache::PairSlot ProgramCache::build_pair(const DrawKeys& keys, const VertexInputs& inputs, const BlendKey& blend) {
+ProgramCache::PairSlot ProgramCache::build_pair(const PairKey& pair, const BlendKey& blend) {
     PairSlot slot;
+    // The keys themselves, once per new pair: the bank lookups and the miss file need their bytes.
+    const DrawKeys keys = keys_.keys(pair.keys);
     const Resolved resolved = resolve_draw(keys, bank_, config_.fail_on_miss, misses_);
     slot.programs.resolution = resolved.resolution;
     if (resolved.resolution == Resolution::Fail) {
@@ -314,14 +301,14 @@ ProgramCache::PairSlot ProgramCache::build_pair(const DrawKeys& keys, const Vert
                                     : "GXM bank: strict run missed the fragment program " + key_text(keys.fragment);
         return slot;
     }
-    const VertexProgramKey& vertex_key = resolved.strict_vertex ? *keys.strict_fallback : keys.vertex;
-    const VertexSlot& vertex = vertex_for(vertex_key, inputs);
+    const KeyId vertex_key = resolved.strict_vertex ? pair.keys.strict_fallback : pair.keys.vertex;
+    const VertexSlot& vertex = vertex_for(vertex_key, pair.inputs);
     if (!vertex.program) {
         slot.error = vertex.error;
         return slot;
     }
     const bool magenta = resolved.resolution == Resolution::Magenta;
-    const FragmentSlot& fragment = magenta ? magenta_for(blend) : fragment_for(keys.fragment, blend);
+    const FragmentSlot& fragment = magenta ? magenta_for(blend) : fragment_for(pair.keys.fragment, blend);
     if (!fragment.program) {
         slot.error = fragment.error;
         return slot;
@@ -333,41 +320,40 @@ ProgramCache::PairSlot ProgramCache::build_pair(const DrawKeys& keys, const Vert
     return slot;
 }
 
-const ProgramCache::PairSlot& ProgramCache::pair_for(const DrawKeys& keys, const VertexInputs& inputs,
-                                                     const BlendKey& blend) {
-    // Every part is self-delimiting or fixed-size, so the concatenation is unambiguous: the full key, never a hash alone.
-    std::string name;
-    append_bytes(name, encode_key(keys.vertex));
-    name.push_back(char(keys.strict_fallback.has_value()));
-    append_bytes(name, encode_key(keys.fragment));
-    append_blend(name, blend);
-    append_bytes(name, inputs.encode());
-    const auto found = pairs_.find(name);
-    if (found != pairs_.end()) return found->second;
-    if (pairs_.size() >= kMaxPairs) {
+const ProgramCache::PairSlot& ProgramCache::pair_for(const PairKey& key, const BlendKey& blend) {
+    // The ids are the full keys (an interned key has exactly one id), so the table compares them in full, never a hash
+    // alone.
+    if (pair_ids_.size() >= kMaxPairs) {
+        pair_ids_ = IdMap<PairKey>{};
         pairs_.clear();
-        recent_.valid = false;
+        recent_valid_ = false;
     }
-    return pairs_.emplace(std::move(name), build_pair(keys, inputs, blend)).first->second;
+    const KeyId id = pair_ids_.intern(key, key_hash(key));
+    if (id > pairs_.size()) pairs_.push_back(build_pair(key, blend));   // a new pair: the next id
+    return pairs_[id - 1];
 }
+
+KeyId ProgramCache::intern_inputs(const VertexInputs& inputs) { return inputs_.intern(inputs, key_hash(inputs)); }
 
 bool ProgramCache::resolve(const DrawKeys& keys, const VertexInputs& inputs, const BlendKey& blend, DrawPrograms& out,
                            std::string& err) {
-    const PairSlot* slot = nullptr;
+    return resolve(keys_.intern(keys), intern_inputs(inputs), blend, out, err);
+}
+
+bool ProgramCache::resolve(const DrawKeyIds& keys, KeyId inputs, const BlendKey& blend, DrawPrograms& out,
+                           std::string& err) {
+    PairKey key;
+    key.keys = keys;
+    key.inputs = inputs;
+    key.blend = blend_bits(blend);
     // Consecutive draws mostly repeat the previous draw's programs (a third of the heavy scene's draws change program,
-    // M17-D4), so compare against the last answer before building and hashing a key.
-    if (recent_.valid && keys.vertex == recent_.keys.vertex && keys.fragment == recent_.keys.fragment &&
-        keys.strict_fallback.has_value() == recent_.keys.strict_fallback.has_value() && blend == recent_.blend &&
-        inputs == recent_.inputs) {
-        slot = recent_.slot;
-    } else {
-        slot = &pair_for(keys, inputs, blend);
-        recent_.keys = keys;
-        recent_.inputs = inputs;
-        recent_.blend = blend;
-        recent_.slot = slot;
-        recent_.valid = true;
+    // M17-D4), so compare against the last answer before hashing.
+    if (!recent_valid_ || !(key == recent_key_)) {
+        recent_slot_ = &pair_for(key, blend);
+        recent_key_ = key;
+        recent_valid_ = true;
     }
+    const PairSlot* slot = recent_slot_;
     count_resolution(stats_, slot->programs.resolution);
     if (!slot->ok) {
         err = slot->error;
@@ -403,7 +389,7 @@ bool ProgramCache::initialize(std::string& err) {
 void ProgramCache::shutdown() {
     if (shut_down_) return;
     shut_down_ = true;
-    recent_.valid = false;
+    recent_valid_ = false;
     if (!device_.patcher) return;
     // SDK graphics guide 4.6 and 11.3: a program is released only when it is no longer set on the context ("set a
     // different program or NULL"; NULL is allowed to release all programs, 4.7). The GPU is idle already: the caller
@@ -422,6 +408,8 @@ void ProgramCache::shutdown() {
     fragment_store_.clear();
     vertices_.clear();
     fragments_.clear();
+    magentas_.clear();
+    pair_ids_ = IdMap<PairKey>{};
     pairs_.clear();
     present_ = clear_ = SyntheticPrograms{};
 }

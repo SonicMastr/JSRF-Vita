@@ -7,6 +7,9 @@
 #include <limits>
 #include <optional>
 
+#include <rhi/vertex_bounds.h>
+#include <rhi/vertex_payload.h>
+
 #include "gxm/m17/sampler_words.h"
 #include "gxm/m17/vita/texture_arena_vita.h"
 
@@ -192,12 +195,12 @@ bool emit_delta(SceGxmContext* context, const Delta& delta, const Bindings& bind
     return true;
 }
 
-bool opaque_certificate_held(const DrawCall& call, const DrawKeys& keys) {
+bool opaque_certificate_held(const DrawCall& call, const FragmentProgramKey& fragment) {
     // KeyDeriver::derive sets certified_alpha to Always exactly when the certificate passed, and otherwise leaves the
     // draw's compare. The certificate's material needs FixedFunction, no combiners and the compare Greater, so Greater
     // with a compiled compare of Always can only mean it held.
-    return call.program.vertex == VertexMode::FixedFunction && keys.fragment.family == Family::Stage &&
-           call.program.alpha_test == CompareFunc::Greater && keys.fragment.certified_alpha == CompareFunc::Always;
+    return call.program.vertex == VertexMode::FixedFunction && fragment.family == Family::Stage &&
+           call.program.alpha_test == CompareFunc::Greater && fragment.certified_alpha == CompareFunc::Always;
 }
 
 DrawEmitter::DrawEmitter(Device& device, ProgramCache& programs, TextureArena& textures, BackendStats& stats,
@@ -353,37 +356,75 @@ void DrawEmitter::note_external_programs(uint32_t vertex_id, uint32_t fragment_i
     uniforms_.default_needs_reserve(joint, DefaultValues{}, false, DefaultStage::Fragment);
 }
 
-bool DrawEmitter::inputs_for(const DrawCall& call, const DrawKeys& keys, const VertexInputs*& out, std::string& err) {
+bool DrawEmitter::inputs_for(const DrawCall& call, KeyId vertex_key, const KeyTable& keys, KeyId& out,
+                             std::string& err) {
     const bool nv2a = call.program.vertex == VertexMode::Nv2a;
     if (nv2a && !call.vertex_data) {
         err = "GXM draws: an NV2A draw has no vertex data";
         return false;
     }
-    const bool same = memo_.valid && memo_.mode == call.program.vertex && memo_.layout == call.layout &&
-                      (nv2a ? memo_.snapshot == call.vertex_data->shader_snapshot() : memo_.fixed == keys.vertex.fixed);
-    if (!same) {
-        VertexInputs inputs;
-        std::string reason;
-        const bool ok = nv2a ? nv2a_vertex_inputs(call.vertex_data->shader(), call.layout, inputs, reason)
-                             : fixed_vertex_inputs(keys.vertex.fixed, call.layout, inputs, reason);
-        if (!ok) {
-            err = reason;
-            return false;
+    const VertexProgramSnapshot* snapshot = nv2a ? call.vertex_data->shader_snapshot().get() : nullptr;
+    const KeyId fixed_key = nv2a ? 0 : vertex_key;
+    const auto matches = [&](const InputsMemo& memo) {
+        return memo.valid && memo.mode == call.program.vertex && memo.snapshot.get() == snapshot &&
+               memo.fixed_key == fixed_key && memo.layout == call.layout;
+    };
+    ++inputs_clock_;
+    size_t index = last_inputs_;
+    if (!matches(inputs_memo_[index])) {
+        index = kInputsMemoEntries;
+        for (size_t i = 0; i < kInputsMemoEntries; ++i)
+            if (matches(inputs_memo_[i])) {
+                index = i;
+                break;
+            }
+        if (index == kInputsMemoEntries) {
+            VertexInputs inputs;
+            std::string reason;
+            const bool ok = nv2a ? nv2a_vertex_inputs(call.vertex_data->shader(), call.layout, inputs, reason)
+                                 : fixed_vertex_inputs(keys.vertex(vertex_key).fixed, call.layout, inputs, reason);
+            if (!ok) {
+                err = reason;
+                return false;
+            }
+            index = 0;
+            for (size_t i = 1; i < kInputsMemoEntries; ++i)
+                if (inputs_memo_[i].last_use < inputs_memo_[index].last_use) index = i;
+            InputsMemo& memo = inputs_memo_[index];
+            memo.valid = true;
+            memo.mode = call.program.vertex;
+            memo.layout = call.layout;
+            memo.snapshot = nv2a ? call.vertex_data->shader_snapshot() : nullptr;
+            memo.fixed_key = fixed_key;
+            memo.inputs = programs_.intern_inputs(inputs);
         }
-        memo_.mode = call.program.vertex;
-        memo_.layout = call.layout;
-        memo_.snapshot = nv2a ? call.vertex_data->shader_snapshot() : nullptr;
-        memo_.fixed = keys.vertex.fixed;
-        memo_.inputs = std::move(inputs);
-        memo_.valid = true;
+        last_inputs_ = index;
     }
-    out = &memo_.inputs;
+    inputs_memo_[index].last_use = inputs_clock_;
+    out = inputs_memo_[index].inputs;
     return true;
 }
 
 bool DrawEmitter::copy_run(const FrameList& frame, ArenaRange run, size_t bytes, SlotBlock& out, std::string& err) {
     if (!reserve(bytes, kRunAlignment, out, err)) return false;
-    std::memcpy(out.data, frame.arena().data() + run.offset, bytes);
+    // 64-byte NEON steps: the slot is uncached memory (M17-D5).
+    rhi::copy_run(out.data, frame.arena().data() + run.offset, bytes);
+    return true;
+}
+
+bool DrawEmitter::copy_vertices(const FrameList& frame, const DrawCall& call, size_t bytes, SlotBlock& out,
+                                std::string& err) {
+    // An NV2A draw whose bounded-or-strict lowering is undecided is decided from the bytes it draws, the vertices
+    // [0, size / stride) of its run, exactly as KeyDeriver::derive would decide it (program_keys.cpp resolve_deferred:
+    // the same vertices, the same conditions). The proof rides on the copy, so the run is read once.
+    const bool pending = call.program.vertex == VertexMode::Nv2a && call.vertex_data &&
+                         call.vertex_data->lowering_pending() && call.layout.stride &&
+                         size_t(call.vertices.offset) + call.vertices.size <= frame.arena().size();
+    if (!pending) return copy_run(frame, call.vertices, bytes, out, err);
+    if (!reserve(bytes, kRunAlignment, out, err)) return false;
+    const bool bounded = VertexBoundsScan(call.layout).copy_bounded(
+        out.data, frame.arena().data() + call.vertices.offset, bytes, call.vertices.size / call.layout.stride);
+    call.vertex_data->resolve_lowering_proved(bounded);
     return true;
 }
 
@@ -396,7 +437,12 @@ bool DrawEmitter::write_block(const Block& block, BlockKind kind, const void*& a
     }
     SlotBlock slot;
     if (!reserve(block.bytes, block.align, slot, err)) return false;
-    copy_block(block, slot.data);
+    // copy_block's layout (uniform_plan.h: zero_before zero bytes, the payload, zero_after zero bytes) with the payload
+    // in copy_run's 64-byte steps, the cheap way to write the uncached slot. copy_block itself stays a memcpy: it is part
+    // of the bank's emitter digest (gxm_build_identity.cmake), and how the slot is written does not change the Cg.
+    std::memset(slot.data, 0, block.zero_before);
+    rhi::copy_run(slot.data + block.zero_before, block.data, block.data_bytes);
+    std::memset(slot.data + block.zero_before + block.data_bytes, 0, block.zero_after);
     last_block_[kind] = slot.data;
     address = slot.data;
     return true;
@@ -498,29 +544,17 @@ bool DrawEmitter::reserve_defaults(const PatchedVertex& vertex, const DrawCall& 
     return true;
 }
 
-bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, const DrawKeys& keys, bool depth_attachment,
+bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, KeyDeriver& deriver, bool depth_attachment,
                        std::string& err) {
     if (!frame_open_) {
         err = "GXM draws: a draw outside a frame";
         return false;
     }
-    // M17-D20: counted once per draw, before a program is chosen.
-    opaque_.note(opaque_certificate_held(call, keys));
-    stats_.opaque_alpha_draws = opaque_.certified();
-
-    const VertexInputs* inputs = nullptr;
-    if (!inputs_for(call, keys, inputs, err)) return false;
-    DrawPrograms programs;
-    if (!programs_.resolve(keys, *inputs, effective_blend(call.pipeline), programs, err)) return false;
-
     const GeometryPlan plan = plan_geometry(call);
-    if (plan.splits.empty()) return true;   // too few vertices for the primitive: nothing to draw
-    if (plan.was_split()) ++stats_.split_draws;
-
-    // ---- the data the draw reads, written before the draw (M17-D5) ----
     const bool indexed = call.indices.size != 0;
-    if (indexed) {
-        // libgxm: 16-bit index values must be lower than 64000 (VitaSDK psp2/gxm.h:931; geometry_plan.h).
+    if (!plan.splits.empty() && indexed) {
+        // libgxm: 16-bit index values must be lower than 64000 (VitaSDK psp2/gxm.h:931; geometry_plan.h). Checked
+        // before anything is written for the draw.
         uint32_t offending = 0;
         if (!indices_within_limit(frame, call, &offending)) {
             err = "GXM draws: an index of " + std::to_string(offending) + " is not below " +
@@ -528,13 +562,34 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, const DrawK
             return false;
         }
     }
-    size_t vertex_bytes = call.vertices.size;
-    // A non-indexed draw reads vertices [first, first + count) only; an indexed draw may name any vertex of its run.
-    if (!indexed)
-        vertex_bytes = std::min(vertex_bytes, (size_t(call.first) + call.count) * call.layout.stride);
-    SlotBlock vertices;
-    if (!copy_run(frame, call.vertices, vertex_bytes, vertices, err)) return false;
 
+    // ---- the vertex run first, so a deferred lowering is decided from the bytes as they are copied (K1) ----
+    SlotBlock vertices;
+    if (!plan.splits.empty()) {
+        size_t vertex_bytes = call.vertices.size;
+        // A non-indexed draw reads vertices [first, first + count) only; an indexed draw may name any vertex of its run.
+        if (!indexed)
+            vertex_bytes = std::min(vertex_bytes, (size_t(call.first) + call.count) * call.layout.stride);
+        if (!copy_vertices(frame, call, vertex_bytes, vertices, err)) return false;
+    }
+
+    // ---- keys and programs ----
+    const DrawKeyIds keys = deriver.derive_ids(frame, call, config_.compat);
+    const KeyTable& table = deriver.table();
+    const FragmentProgramKey& fragment_key = table.fragment(keys.fragment);
+    // M17-D20: counted once per draw, before a program is chosen.
+    opaque_.note(opaque_certificate_held(call, fragment_key));
+    stats_.opaque_alpha_draws = opaque_.certified();
+
+    KeyId inputs = 0;
+    if (!inputs_for(call, keys.vertex, table, inputs, err)) return false;
+    DrawPrograms programs;
+    if (!programs_.resolve(keys, inputs, effective_blend(call.pipeline), programs, err)) return false;
+
+    if (plan.splits.empty()) return true;   // too few vertices for the primitive: nothing to draw
+    if (plan.was_split()) ++stats_.split_draws;
+
+    // ---- the rest of the data the draw reads, written before the draw (M17-D5) ----
     SlotBlock index_run;
     const uint8_t* index_base = nullptr;
     switch (plan.source) {
@@ -572,7 +627,7 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, const DrawK
         if (!write_block(uniforms_.fixed_block(call.vertex_uniforms), kFixedBlock, vertex_buffer, err)) return false;
     }
     // The magenta miss program reads no uniform block and samples nothing.
-    if (!programs.magenta && !write_block(uniforms_.fragment_block(keys.fragment, call), kFragmentBlock, fragment_buffer, err))
+    if (!programs.magenta && !write_block(uniforms_.fragment_block(fragment_key, call), kFragmentBlock, fragment_buffer, err))
         return false;
 
     // ---- the state the draw wants ----

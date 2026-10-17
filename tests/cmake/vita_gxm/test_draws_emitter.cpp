@@ -95,6 +95,110 @@ GXM_TEST("data is written before the draw") {
     require_clean();
 }
 
+GXM_TEST("an FVL draw's run is in the slot before its draw, and its lowering is decided from the bytes copied there") {
+    // K1 (draw_vita.h): an NV2A draw whose bounded-or-strict lowering is undecided has its run copied into the frame
+    // slot first, proved in the same pass, and then keyed; the program it binds is the bank's program for the lowering
+    // those bytes prove. Two runs: one bounded, one with a value past 2^24, which must take the strict program.
+    const auto snapshot = nv2a_snapshot(true);
+    require(snapshot->bounded_lowering() != nullptr, "the snapshot has a bounded program");
+    const auto fill = [&](bool wild) {
+        return [=](FrameList& fr) {
+            DrawCall draw;
+            draw.program.vertex = VertexMode::Nv2a;
+            draw.layout.stride = 32;
+            draw.layout.count = 2;
+            draw.layout.attributes[0] = {AttribSlot::Position, AttribType::Float4, 0};
+            draw.layout.attributes[1] = {AttribSlot::Normal, AttribType::Float4, 16};
+            float vertices[4][8];
+            for (int v = 0; v < 4; ++v)
+                for (int lane = 0; lane < 8; ++lane) vertices[v][lane] = float(v * 8 + lane) * 0.5f - 7.0f;
+            if (wild) vertices[3][1] = 1.0e30f;   // the last vertex's position.y
+            draw.vertices = fr.append(vertices, sizeof vertices);
+            draw.count = 4;
+            draw.prim = Prim::TriangleStrip;
+            float constants[192][4] = {};
+            std::string reason;
+            draw.vertex_data = VertexDrawData::create_deferred(snapshot, constants, 640, 480, 1.0f, reason, 1);
+            require(bool(draw.vertex_data), reason);
+            fr.draw(draw);
+        };
+    };
+    for (const bool wild : {false, true}) {
+        shim_reset();
+        Rig rig;
+        // The bank comes from copies of the frames: collecting decides a deferred draw, and the run must find its
+        // draw undecided.
+        rig.expect(make_frame(fill(false)));
+        rig.expect(make_frame(fill(true)));
+        std::string err;
+        require(rig.start(err), err);
+        const FrameList frame = make_frame(fill(wild));
+        const DrawCall& draw = frame.draws()[0];
+        require(draw.vertex_data->lowering_pending(), "the draw arrives undecided");
+        // The draw call fails when it is made, so the frame stops there: anything not in memory by then was written
+        // too late.
+        shim_fail("sceGxmDraw", kInjectedFailure);
+        const size_t start = shim_calls().size();
+        require(!rig.run(frame, err), "the injected failure ends the frame");
+        require(count_calls("sceGxmDraw", start) == 1, "the draw was made");
+        require(!draw.vertex_data->lowering_pending(), "the draw decided its lowering");
+
+        // The run is in the slot at the stream base the draw read, byte for byte...
+        const uint8_t* stream = pointer_arg(calls_named("sceGxmSetVertexStream", start)[0], 2);
+        const uint8_t* run = frame.arena().data() + draw.vertices.offset;
+        require(std::memcmp(stream, run, draw.vertices.size) == 0, "the vertex run is in the slot");
+        // ...the lowering is what those slot bytes prove...
+        const bool slot_bounded = VertexBoundsScan(draw.layout).bounded(stream, draw.vertices.size / draw.layout.stride);
+        require(slot_bounded == !wild, "the slot bytes are bounded exactly when the run is");
+        const bool chose_bounded = &draw.vertex_data->lowering() == snapshot->bounded_lowering();
+        require(chose_bounded == slot_bounded, "the lowering follows the bytes in the slot");
+        // ...and the vertex program registered for the draw is the bank's program for that lowering, not the other.
+        VertexProgramKey chosen;
+        chosen.family = Family::Nv2aVertex;
+        chosen.xvs = snapshot->microcode();
+        chosen.lowering = chose_bounded ? Lowering::Bounded : Lowering::Strict;
+        VertexProgramKey other = chosen;
+        other.lowering = chose_bounded ? Lowering::Strict : Lowering::Bounded;
+        const uint8_t* chosen_gxp = rig.f.bank->lookup(chosen).gxp;
+        const uint8_t* other_gxp = rig.f.bank->lookup(other).gxp;
+        require(chosen_gxp && other_gxp, "the bank holds both lowerings");
+        bool registered_chosen = false, registered_other = false;
+        for (const GxmCall& call : calls_named("sceGxmShaderPatcherRegisterProgram", start)) {
+            registered_chosen = registered_chosen || pointer_arg(call, 1) == chosen_gxp;
+            registered_other = registered_other || pointer_arg(call, 1) == other_gxp;
+        }
+        require(registered_chosen && !registered_other, "the draw's vertex program is the chosen lowering's");
+        require(rig.f.stats.bank_misses == 0, "no miss");
+    }
+
+    // The decision comes from the copy: a run that cannot be copied (more than two slots) leaves the draw undecided.
+    shim_reset();
+    Rig rig;
+    rig.expect(make_frame(fill(false)));
+    std::string err;
+    require(rig.start(err), err);
+    const FrameList huge = make_frame([&](FrameList& fr) {
+        DrawCall draw;
+        draw.program.vertex = VertexMode::Nv2a;
+        draw.layout.stride = 32;
+        draw.layout.count = 2;
+        draw.layout.attributes[0] = {AttribSlot::Position, AttribType::Float4, 0};
+        draw.layout.attributes[1] = {AttribSlot::Normal, AttribType::Float4, 16};
+        const std::vector<uint8_t> vertices(size_t(70000) * 32, 0);
+        draw.vertices = fr.append(vertices.data(), vertices.size());
+        draw.count = 70000;
+        draw.prim = Prim::TriangleStrip;
+        float constants[192][4] = {};
+        std::string reason;
+        draw.vertex_data = VertexDrawData::create_deferred(snapshot, constants, 640, 480, 1.0f, reason, 1);
+        require(bool(draw.vertex_data), reason);
+        fr.draw(draw);
+    });
+    require(!rig.run(huge, err), "the run does not fit the slots");
+    require(contains(err, "frame slots"), "the error names the slots: " + err);
+    require(huge.draws()[0].vertex_data->lowering_pending(), "no copy, no decision");
+}
+
 GXM_TEST("a reservation comes before each draw that needs a default buffer, and only when the planner says so") {
     shim_reset();
     Rig rig;

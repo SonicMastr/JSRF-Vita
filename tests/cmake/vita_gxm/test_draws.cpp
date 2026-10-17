@@ -64,7 +64,7 @@ GXM_TEST("a bank program is checked, then registered, once, and patched once per
     TestBank bank;
     bank.add(d.keys, d.inputs);
     f.load_bank(bank);
-    ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+    ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
     std::string err;
     require(cache.initialize(err), err);
 
@@ -117,7 +117,7 @@ GXM_TEST("the vertex attributes take their registers from the compiled program, 
     TestBank bank;
     bank.add(d.keys, d.inputs);
     f.load_bank(bank);
-    ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+    ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
     std::string err;
     require(cache.initialize(err), err);
     const size_t start = shim_calls().size();
@@ -162,7 +162,7 @@ GXM_TEST("an attribute the compiler stripped is not bound") {
     thin.add_vertex(d.keys.vertex, kept);
     thin.add_fragment(d.keys.fragment);
     f.load_bank(thin);
-    ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+    ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
     std::string err;
     require(cache.initialize(err), err);
     const size_t start = shim_calls().size();
@@ -182,7 +182,7 @@ GXM_TEST("a missing fragment program draws magenta on the draw's own vertex prog
     TestBank bank;
     bank.add_vertex(d.keys.vertex, d.inputs);   // no fragment program
     f.load_bank(bank);
-    ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+    ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
     std::string err;
     require(cache.initialize(err), err);
     DrawPrograms programs;
@@ -209,7 +209,7 @@ GXM_TEST("a missing vertex program fails the draw naming the key, and a strict r
         TestBank bank;
         bank.add_fragment(d.keys.fragment);   // no vertex program
         f.load_bank(bank);
-        ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+        ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
         require(cache.initialize(err), err);
         require(!cache.resolve(d.keys, d.inputs, effective_blend(PipelineState{}), programs, err), "no vertex program");
         require(contains(err, "vertex ") && contains(err, "bank"), "the error names the missing vertex key: " + err);
@@ -225,7 +225,7 @@ GXM_TEST("a missing vertex program fails the draw naming the key, and a strict r
     g.load_bank(only_vertex);
     ProgramCacheConfig strict;
     strict.fail_on_miss = true;
-    ProgramCache strict_cache(g.device, *g.bank, strict, g.stats, g.misses);
+    ProgramCache strict_cache(g.device, *g.bank, g.keys, strict, g.stats, g.misses);
     require(strict_cache.initialize(err), err);
     require(!strict_cache.resolve(d.keys, d.inputs, effective_blend(PipelineState{}), programs, err), "strict miss");
     require(contains(err, "fragment "), "the error names the fragment key: " + err);
@@ -278,7 +278,7 @@ GXM_TEST("a bounded vertex program missing from the bank falls back to the stric
     bank.add_vertex(*keys.strict_fallback, inputs);   // only the strict program
     bank.add_fragment(keys.fragment);
     f.load_bank(bank);
-    ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+    ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
     std::string err;
     require(cache.initialize(err), err);
     DrawPrograms programs;
@@ -299,7 +299,7 @@ GXM_TEST("no repeated create after a failed create") {
     TestBank bank;
     bank.add(d.keys, d.inputs);
     f.load_bank(bank);
-    ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+    ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
     std::string err;
     require(cache.initialize(err), err);
 
@@ -331,7 +331,7 @@ GXM_TEST("a fragment patch failure names the fragment pool") {
         TestBank bank;
         bank.add(d.keys, d.inputs);
         f.load_bank(bank);
-        ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+        ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
         require(cache.initialize(err), err);
         shim_fail("sceGxmShaderPatcherCreateFragmentProgram", kShimErrorOutOfFragmentUsseMemory);
         require(!cache.resolve(d.keys, d.inputs, effective_blend(PipelineState{}), programs, err), "the create fails");
@@ -345,7 +345,7 @@ GXM_TEST("a fragment patch failure names the fragment pool") {
     TestBank other;
     other.add(d.keys, d.inputs);
     g.load_bank(other);
-    ProgramCache buffer_cache(g.device, *g.bank, {}, g.stats, g.misses);
+    ProgramCache buffer_cache(g.device, *g.bank, g.keys, {}, g.stats, g.misses);
     require(buffer_cache.initialize(err), err);
     shim_fail("sceGxmShaderPatcherRegisterProgram", kShimErrorOutOfBufferMemory);
     require(!buffer_cache.resolve(d.keys, d.inputs, effective_blend(PipelineState{}), programs, err), "register fails");
@@ -371,7 +371,7 @@ GXM_TEST("the caches are bounded, and a full cache fails the draw and logs once"
     f.load_bank(bank);
     ProgramCacheConfig tiny;
     tiny.max_vertex_programs = 1;
-    ProgramCache cache(f.device, *f.bank, tiny, f.stats, f.misses, [&](const std::string& line) { f.log_lines.push_back(line); });
+    ProgramCache cache(f.device, *f.bank, f.keys, tiny, f.stats, f.misses, [&](const std::string& line) { f.log_lines.push_back(line); });
     require(cache.initialize(err), err);
     DrawPrograms programs;
     require(cache.resolve(d.keys, d.inputs, effective_blend(PipelineState{}), programs, err), err);
@@ -394,7 +394,7 @@ GXM_TEST("the blend key reaches the patcher with GXM's mask order and the zero-m
     TestBank bank;
     bank.add(d.keys, d.inputs);
     f.load_bank(bank);
-    ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+    ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
     std::string err;
     require(cache.initialize(err), err);
 
@@ -438,7 +438,7 @@ GXM_TEST("the synthetic present and clear pairs are patched without a blend and 
     f.open();
     TestBank bank;
     f.load_bank(bank);
-    ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+    ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
     std::string err;
     const size_t start = shim_calls().size();
     require(cache.initialize(err), err);
@@ -473,7 +473,7 @@ GXM_TEST("a bank that is not resident in Device::bank is refused") {
     f.load_bank(bank);
     // The view points into the bank block; a Device whose bank block is somewhere else cannot keep the programs resident.
     f.device.bank.base = f.device.sequential_indices.base;
-    ProgramCache cache(f.device, *f.bank, {}, f.stats, f.misses);
+    ProgramCache cache(f.device, *f.bank, f.keys, {}, f.stats, f.misses);
     std::string err;
     require(!cache.initialize(err), "the synthetic programs are not inside Device::bank");
     require(contains(err, "resident"), "the error says why: " + err);

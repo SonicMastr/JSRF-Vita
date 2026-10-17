@@ -6,19 +6,28 @@
 // owns the memory they hand out.
 //
 // A draw, in this order (the data a draw reads is always written before the sceGxmDraw that reads it, libgxm requires it):
-//   1. the opaque-alpha certificate is counted (M17-D20);
-//   2. the programs: miss policy, bank lookup, patched programs (program_cache_vita.h);
-//   3. the vertex and index runs, and any generated indices, are copied into the current frame slot (M17-D5);
-//   4. the uniform blocks are planned and written (M17-D6): NV2A constants, the fixed-function block, the fragment block;
-//   5. the textures are prepared: arena revisions noted against the scene about to be submitted, control words made once per
+//   0. an indexed draw's indices are checked against the 16-bit limit (geometry_plan.h), before anything is written;
+//   1. the vertex run is copied into the current frame slot (M17-D5). For an NV2A draw whose lowering is still undecided
+//      (an FVL draw, VertexDrawData::create_deferred) the copy also proves the bytes (VertexBoundsScan::copy_bounded),
+//      and the bounded-or-strict decision is made from that verdict: the run is read once, not once to decide and once
+//      to copy (K1, spikes note "Render-thread cost per draw");
+//   2. the keys: KeyDeriver::derive_ids, which therefore sees the decided lowering (program_keys.h);
+//   3. the opaque-alpha certificate is counted (M17-D20);
+//   4. the programs: miss policy, bank lookup, patched programs, by key ids (program_cache_vita.h);
+//   5. the index run, or the generated indices, is copied into the slot;
+//   6. the uniform blocks are planned and written (M17-D6): NV2A constants, the fixed-function block, the fragment block;
+//   7. the textures are prepared: arena revisions noted against the scene about to be submitted, control words made once per
 //      (revision, sampler) and remembered (M17-D7);
-//   6. the state shadow is diffed against what the draw wants and only the changed calls are made (M17-D4);
-//   7. the default uniform buffers are reserved and written, when the planner says so (M17-D6);
-//   8. sceGxmDraw, once per piece of a split draw.
+//   8. the state shadow is diffed against what the draw wants and only the changed calls are made (M17-D4);
+//   9. the default uniform buffers are reserved and written, when the planner says so (M17-D6);
+//  10. sceGxmDraw, once per piece of a split draw.
+// A draw with too few vertices for its primitive draws nothing: it is keyed, counted and resolved (a strict-bank miss
+// still fails it) and copies nothing.
 //
 // Single-threaded: the render thread owns it (M17-D2). It allocates no GPU memory: it sub-allocates the Device's pools.
 #include <psp2/gxm.h>
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <string>
@@ -28,6 +37,7 @@
 #include <rhi/rhi.h>
 
 #include "gxm/m17/geometry_plan.h"
+#include "gxm/m17/program_keys.h"
 #include "gxm/m17/slot_ring.h"
 #include "gxm/m17/state_shadow.h"
 #include "gxm/m17/texture_arena.h"
@@ -75,10 +85,10 @@ struct SlotBlock {
     size_t offset = 0;
 };
 
-// Whether the opaque-alpha certificate (M17-D20) held for `call`, from what key derivation decided: the stage family with
-// the compare Greater whose compiled compare became Always. It is exactly the GLES2 backend's `opaque` for the draw (an
-// NV2A draw, a combiner draw and a point-size draw are never certified).
-bool opaque_certificate_held(const DrawCall& call, const DrawKeys& keys);
+// Whether the opaque-alpha certificate (M17-D20) held for `call`, from what key derivation decided (`fragment` is the
+// draw's fragment key): the stage family with the compare Greater whose compiled compare became Always. It is exactly the
+// GLES2 backend's `opaque` for the draw (an NV2A draw, a combiner draw and a point-size draw are never certified).
+bool opaque_certificate_held(const DrawCall& call, const FragmentProgramKey& fragment);
 
 struct DrawEmitterConfig {
     bool compat = false;   // --gxm-gles2-compat (M17-D1's table): the key derivation's flag
@@ -119,10 +129,11 @@ public:
     // reservations do (spec M17-D2).
     bool reserve(size_t bytes, size_t align, SlotBlock& out, std::string& err);
 
-    // One draw. `keys` are what KeyDeriver::derive made for it, in command order (the deriver has seen every texture
-    // command before it). `depth_attachment` is whether the scene has a depth surface (raster fields). False with `err`
-    // set on any failure; the render loop ends with it.
-    bool draw(const FrameList& frame, const DrawCall& call, const DrawKeys& keys, bool depth_attachment, std::string& err);
+    // One draw. The emitter derives its keys with `deriver` once the vertex run is in the slot (see the file comment);
+    // the deriver has seen every texture command the draw's keys depend on (KeyDeriver::apply_uploads), and its table()
+    // is the one the ProgramCache was made with. `depth_attachment` is whether the scene has a depth surface (raster
+    // fields). False with `err` set on any failure; the render loop ends with it.
+    bool draw(const FrameList& frame, const DrawCall& call, KeyDeriver& deriver, bool depth_attachment, std::string& err);
 
     StateShadow& shadow() { return shadow_; }
     UniformPlanner& uniforms() { return uniforms_; }
@@ -136,8 +147,9 @@ private:
     };
     enum BlockKind { kNv2aBlock, kFixedBlock, kFragmentBlock, kBlockKinds };
 
-    bool inputs_for(const DrawCall& call, const DrawKeys& keys, const VertexInputs*& out, std::string& err);
+    bool inputs_for(const DrawCall& call, KeyId vertex_key, const KeyTable& keys, KeyId& out, std::string& err);
     bool copy_run(const FrameList& frame, ArenaRange run, size_t bytes, SlotBlock& out, std::string& err);
+    bool copy_vertices(const FrameList& frame, const DrawCall& call, size_t bytes, SlotBlock& out, std::string& err);
     bool write_block(const Block& block, BlockKind kind, const void*& address, std::string& err);
     const PreparedTexture* prepare_texture(const DrawCall& call, int stage, std::string& err);
     bool wait_for_submitted(std::string& err);
@@ -164,15 +176,22 @@ private:
     bool scene_fresh_ = false;
     bool scene_state_set_ = false;
 
-    // The inputs of the previous draw, reused while its layout and program are the same (most draws repeat them).
+    // The inputs ids of recent (program, layout) pairs: an NV2A program is its snapshot (held, so its address cannot be
+    // reused while remembered), a fixed-function program its key id. A draw mostly repeats one of the last few; an entry
+    // not found is worked out (nv2a_vertex_inputs, fixed_vertex_inputs) and interned, replacing the least recently used.
     struct InputsMemo {
         bool valid = false;
         VertexMode mode = VertexMode::FixedFunction;
         VertexLayout layout;
-        std::shared_ptr<const VertexProgramSnapshot> snapshot;   // held so its address cannot be reused
-        FixedVertexKey fixed;
-        VertexInputs inputs;
-    } memo_;
+        std::shared_ptr<const VertexProgramSnapshot> snapshot;
+        KeyId fixed_key = 0;
+        KeyId inputs = 0;
+        uint64_t last_use = 0;
+    };
+    static constexpr size_t kInputsMemoEntries = 16;
+    std::array<InputsMemo, kInputsMemoEntries> inputs_memo_;
+    size_t last_inputs_ = 0;
+    uint64_t inputs_clock_ = 0;
 
     std::unordered_map<uint64_t, PreparedTexture> prepared_;
     uint64_t next_texture_id_ = 1;

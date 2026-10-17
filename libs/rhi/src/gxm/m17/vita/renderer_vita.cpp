@@ -14,7 +14,8 @@
 //     1  rhi::validate, the point-size check (M17-D1), the arena's frame-level texture checks;
 //     2  retirement: texture revisions, parked targets (slot retirement happens in DrawEmitter::begin_frame);
 //     3  the frame's resources, as the GLES2 backend orders them: every create, then every upload;
-//     4  keys: the KeyDeriver sees the uploads, then derives each draw's keys;
+//     4  the KeyDeriver sees the uploads (each draw's keys are derived in the draw, once its vertex run is in the frame
+//        slot, so a deferred FVL lowering is decided while the run is copied: draw_vita.h);
 //     5  plan_passes, and the frame's last scene serial, so the slot ring knows when the frame's slots are free;
 //     6  per pass: begin_scene, clears at their positions, draws, end_scene; each end_scene tells the arena what was
 //        submitted;
@@ -201,7 +202,7 @@ public:
         cache_config.fail_on_miss = options_.gxm_strict_bank || options_.gxm_deterministic;
         cache_config.max_vertex_programs = options_.gxm_patched_vertex_programs;
         cache_config.max_fragment_programs = options_.gxm_patched_fragment_programs;
-        cache_ = std::make_unique<ProgramCache>(device_, *bank_, cache_config, stats_, misses_,
+        cache_ = std::make_unique<ProgramCache>(device_, *bank_, deriver_.table(), cache_config, stats_, misses_,
                                                 [this](const std::string& line) { log(line); });
         if (!cache_->initialize(err)) return false;
         notifications_ = std::make_unique<GxmNotifications>(device_.serials.word);
@@ -298,12 +299,9 @@ private:
         for (const TextureUpdate& update : frame.texture_updates())
             if (!arena_->update(update.id, update.mip, frame.texture_bytes(update), update.data.size, err)) return false;
 
-        // 4-5. The keys of every draw, from the state the renderer will really have, and the passes.
+        // 4-5. The texture state the draws' keys read (the state the renderer will really have), and the passes.
         t = Clock::now();
         deriver_.apply_uploads(frame);
-        std::vector<DrawKeys> keys;
-        keys.reserve(frame.draws().size());
-        for (const DrawCall& draw : frame.draws()) keys.push_back(deriver_.derive(frame, draw, options_.gxm_gles2_compat));
         const std::vector<PassPlan> plans = plan_passes(frame, history_);
         bool presents = false;
         for (const Command command : frame.commands()) presents = presents || command == Command::Present;
@@ -318,7 +316,7 @@ private:
         scenes_->begin_frame();
         bool ok = true;
         for (const PassPlan& plan : plans) {
-            ok = run_pass(frame, plan, keys, err);
+            ok = run_pass(frame, plan, err);
             if (!ok) break;
         }
         add_time(kScopeScenes, t);
@@ -366,7 +364,7 @@ private:
 
     // One pass is one scene: begin, the clears and draws in command order, end. The scene is ended even when a draw failed,
     // because libgxm wants BeginScene and EndScene paired and the present follows.
-    bool run_pass(const FrameList& frame, const PassPlan& plan, const std::vector<DrawKeys>& keys, std::string& err) {
+    bool run_pass(const FrameList& frame, const PassPlan& plan, std::string& err) {
         if (!scenes_->begin_scene(plan, err)) return false;
         emitter_->scene_began();
         size_t next_clear = 0;
@@ -386,7 +384,7 @@ private:
         bool ok = true;
         for (uint32_t index = plan.first_draw; ok && index < end; ++index)
             // Every scene has a depth surface: the back buffer's, the target's own, or its size's scratch (M17-D4a).
-            ok = clears_up_to(index) && emitter_->draw(frame, frame.draws()[index], keys[index], true, err);
+            ok = clears_up_to(index) && emitter_->draw(frame, frame.draws()[index], deriver_, true, err);
         ok = ok && clears_up_to(end);
         std::string end_error;
         const bool ended = scenes_->end_scene(end_error);
@@ -545,6 +543,8 @@ private:
     bool ready_ = false;
     bool final_reported_ = false;
     uint32_t copy_serial_ = 0;
+    // Before the program cache, which holds a reference to its key table.
+    KeyDeriver deriver_;
 
     std::unique_ptr<BankView> bank_;
     std::unique_ptr<ProgramCache> cache_;
@@ -555,7 +555,6 @@ private:
     std::unique_ptr<DrawEmitter> emitter_;
     std::unique_ptr<SceneRunner> scenes_;
     std::unique_ptr<SlotVertices> clear_vertices_;
-    KeyDeriver deriver_;
     SurfaceHistory history_;
 };
 
