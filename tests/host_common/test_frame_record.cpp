@@ -3,12 +3,15 @@
 #include <doctest/doctest.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <rhi/vertex_payload.h>
@@ -996,6 +999,63 @@ TEST_CASE("the frame queue keeps every probed and recorded frame") {
     REQUIRE(record_range_of(options));
     CHECK(record_range_of(options)->first == 8);
     CHECK(record_range_of(options)->last == 12);
+}
+
+namespace {
+
+rhi::FrameList numbered_frame(uint64_t number) {
+    rhi::FrameList f;
+    f.begin_frame(number);
+    f.present();
+    return f;
+}
+
+// True when acquire_frame() stays blocked for a while (the queue makes the game thread wait for the renderer), then
+// gives the waiting thread a frame so it can end.
+bool acquire_blocks(rhi::FrameQueue& queue) {
+    std::promise<rhi::FrameList> result;
+    auto acquired = result.get_future();
+    std::thread producer([&] { result.set_value(queue.acquire_frame()); });
+    const bool blocked = acquired.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout;
+    queue.recycle_frame(numbered_frame(0));
+    producer.join();
+    return blocked;
+}
+
+}  // namespace
+
+TEST_CASE("a recording run makes the game thread wait for the renderer instead of queueing every kept frame") {
+    // Every frame of the range is kept, so push() never drops one; the desktop queue never waits by default. Without
+    // a bound the producer runs ahead of a slow recorder and the queue grows until memory runs out.
+    const std::optional<RecordRange> range = RecordRange{1, 100};
+    {
+        rhi::FrameQueue queue(2);
+        keep_frames_for_run(queue, {}, range, false);
+        // capacity + 1 recordings are in flight (two pending, one executing); the next acquisition waits.
+        std::vector<rhi::FrameList> owned;
+        for (uint64_t number = 1; number <= 3; ++number) {
+            owned.push_back(queue.acquire_frame());
+            owned.back().begin_frame(number);
+            owned.back().present();
+        }
+        CHECK(acquire_blocks(queue));
+        for (rhi::FrameList& f : owned) CHECK(queue.push(std::move(f)) == 0);
+        CHECK(queue.dropped() == 0);
+    }
+    {
+        // A queue that already waits (a fresh-recording budget) is left as it was set.
+        rhi::FrameQueue queue(2, 1);
+        keep_frames_for_run(queue, {}, range, true);
+        queue.acquire_frame();
+        CHECK(acquire_blocks(queue));
+    }
+    {
+        // No range, or probes only: the queue keeps its behaviour and never waits.
+        rhi::FrameQueue queue(2);
+        keep_frames_for_run(queue, {5}, std::nullopt, false);
+        for (int i = 0; i < 6; ++i) queue.acquire_frame();
+        CHECK_FALSE(acquire_blocks(queue));
+    }
 }
 
 TEST_CASE("the recording backend passes everything else through to the renderer") {

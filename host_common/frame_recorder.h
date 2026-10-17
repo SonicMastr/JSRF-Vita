@@ -55,6 +55,16 @@ std::optional<RecordRange> record_range_of(const Options& options);
 // dropped frame would be missing from the recording and break the chain of start states.
 std::vector<uint64_t> frames_to_keep(const std::vector<uint64_t>& probes, const std::optional<RecordRange>& range);
 
+// Sets the frame queue up for the run's probed and recorded frames, once, before the first frame: keeps them
+// (frames_to_keep) and, while recording, bounds how many recordings the queue lets go of. Kept frames are never
+// dropped, and a queue that never waits for the render thread (the desktop default) would then grow with every frame
+// the recorder is behind on, each holding its arena and draws, until memory ran out. FrameQueue::preserve_all() makes
+// the game thread wait for the renderer's returned storage instead (a recording needs --deterministic, so the wait
+// is not guest-visible). `producer_waits` is true when the queue already waits (a nonzero fresh-recording budget,
+// jsrf-native's Vita default and --recording-budget), which preserve_all() would override.
+void keep_frames_for_run(rhi::FrameQueue& queue, const std::vector<uint64_t>& probes,
+                         const std::optional<RecordRange>& range, bool producer_waits);
+
 // The state a recorder carries from frame to frame, and the capture of a frame's start state from it. Kept apart from
 // the backend so tests drive it with a function for the colour.
 class FrameRecorder {

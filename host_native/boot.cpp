@@ -520,7 +520,7 @@ int boot(const Options& o) {
     static rhi::FrameQueue frames(2, o.recording_budget.value_or(kDefaultRecordingBudget), recording_reservation);
     // A probed frame is never dropped, so it is the frame asked for (spec M5-D8); nor is a frame being recorded (M17-D18).
     const std::optional<RecordRange> record_range = record_range_of(o);
-    frames.keep(frames_to_keep(o.probe_frames, record_range));
+    keep_frames_for_run(frames, o.probe_frames, record_range, o.recording_budget.value_or(kDefaultRecordingBudget) != 0);
     if (!o.rhi_census.empty() || !o.gxm_identity_dir.empty()) frames.preserve_all();
     xd3d8::set_services(xd3d8::Services{&frames, xmem::host<uint8_t>(xd3d8::kD3DGlobalsBase),
                                         xmem::host<const uint8_t>(xd3d8::kD3DTablesBase),

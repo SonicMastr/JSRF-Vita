@@ -681,7 +681,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     apply_gxm_options(o, gpu_options);
     // A probed frame is never dropped, so it is the frame asked for (spec M5-D8); nor is a frame being recorded (M17-D18).
     const std::optional<RecordRange> record_range = record_range_of(o);
-    rt.frames().keep(frames_to_keep(o.probe_frames, record_range));
+    keep_frames_for_run(rt.frames(), o.probe_frames, record_range, false);   // this queue has no fresh-recording budget
     if (!o.rhi_census.empty() || !o.gxm_identity_dir.empty()) rt.frames().preserve_all();
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;

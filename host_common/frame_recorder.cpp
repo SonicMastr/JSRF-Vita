@@ -69,6 +69,12 @@ std::vector<uint64_t> frames_to_keep(const std::vector<uint64_t>& probes, const 
     return frames;
 }
 
+void keep_frames_for_run(rhi::FrameQueue& queue, const std::vector<uint64_t>& probes,
+                         const std::optional<RecordRange>& range, bool producer_waits) {
+    queue.keep(frames_to_keep(probes, range));
+    if (range && check_record_range(*range).empty() && !producer_waits) queue.preserve_all();
+}
+
 FrameRecord FrameRecorder::capture(const rhi::FrameList& frame, const ReadColour& read) const {
     FrameRecord record;
     record.recorder = rhi::gxm::m17::current_build_identity();
