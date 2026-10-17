@@ -114,6 +114,162 @@ std::vector<uint8_t> encode_key(const FragmentProgramKey& key) {
     return out;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Decoding. The reader is told how many bytes are left before each read and every enumerated byte is checked against
+// its range, so any byte string is either a key encode_key could have written or a refusal.
+
+namespace {
+
+class Reader {
+public:
+    explicit Reader(const std::vector<uint8_t>& bytes) : bytes_(bytes) {}
+    size_t remaining() const { return bytes_.size() - at_; }
+    bool at_end() const { return remaining() == 0; }
+    // The caller checked remaining() first.
+    uint8_t u8() { return bytes_[at_++]; }
+    uint32_t u32() {
+        uint32_t value = 0;
+        for (int shift = 0; shift < 32; shift += 8) value |= uint32_t(bytes_[at_++]) << shift;
+        return value;
+    }
+    // A byte that must be 0 or 1; any other value clears `ok`.
+    bool flag(bool& ok) {
+        const uint8_t value = u8();
+        if (value > 1) ok = false;
+        return value == 1;
+    }
+
+private:
+    const std::vector<uint8_t>& bytes_;
+    size_t at_ = 0;
+};
+
+bool decode_fixed(Reader& in, VertexProgramKey& key) {
+    // mode, lighting, tex_source[2], tex_matrix[2], diffuse_d3dcolor, specular_d3dcolor, point_size_input, points
+    if (in.remaining() != 10) return false;
+    bool ok = true;
+    FixedVertexKey& fixed = key.fixed;
+    const uint8_t mode = in.u8();
+    if (mode > uint8_t(VertexMode::PreTransformed)) return false;   // Nv2a is the other family
+    fixed.mode = VertexMode(mode);
+    fixed.lighting = in.flag(ok);
+    for (TexSource& source : fixed.tex_source) {
+        const uint8_t value = in.u8();
+        if (value > uint8_t(TexSource::CameraSpaceNormal)) return false;
+        source = TexSource(value);
+    }
+    for (bool& matrix : fixed.tex_matrix) matrix = in.flag(ok);
+    fixed.diffuse_d3dcolor = in.flag(ok);
+    fixed.specular_d3dcolor = in.flag(ok);
+    fixed.point_size_input = in.flag(ok);
+    fixed.points = in.flag(ok);
+    key.points = fixed.points;
+    return ok;
+}
+
+bool decode_nv2a(Reader& in, VertexProgramKey& key) {
+    if (in.remaining() < 6) return false;   // lowering, points, word count
+    bool ok = true;
+    const uint8_t lowering = in.u8();
+    if (lowering > uint8_t(Lowering::Bounded)) return false;
+    key.lowering = Lowering(lowering);
+    key.points = in.flag(ok);
+    if (!ok) return false;
+    const uint32_t count = in.u32();
+    // The count must account for exactly the rest of the bytes; checked before anything is allocated.
+    if (uint64_t(count) * 4 != in.remaining()) return false;
+    key.xvs.resize(count);
+    for (uint32_t& word : key.xvs) word = in.u32();
+    return true;
+}
+
+}  // namespace
+
+bool decode_key(const std::vector<uint8_t>& bytes, VertexProgramKey& key) {
+    Reader in(bytes);
+    if (in.remaining() < 1) return false;
+    VertexProgramKey decoded;
+    const uint8_t family = in.u8();
+    if (family == uint8_t(Family::FixedVertex)) {
+        decoded.family = Family::FixedVertex;
+        if (!decode_fixed(in, decoded)) return false;
+    } else if (family == uint8_t(Family::Nv2aVertex)) {
+        decoded.family = Family::Nv2aVertex;
+        if (!decode_nv2a(in, decoded)) return false;
+    } else {
+        return false;
+    }
+    if (!in.at_end()) return false;
+    key = std::move(decoded);
+    return true;
+}
+
+bool decode_key(const std::vector<uint8_t>& bytes, FragmentProgramKey& key) {
+    Reader in(bytes);
+    // family, certified_alpha, four times (bias, flags): ten bytes before the family's own part.
+    if (in.remaining() < 10) return false;
+    FragmentProgramKey decoded;
+    const uint8_t family = in.u8();
+    if (family != uint8_t(Family::Combiner) && family != uint8_t(Family::Stage)) return false;
+    decoded.family = Family(family);
+    const uint8_t alpha = in.u8();
+    if (alpha > uint8_t(CompareFunc::Always)) return false;
+    decoded.certified_alpha = CompareFunc(alpha);
+    for (StageReadBits& bits : decoded.reads) {
+        const uint8_t bias = in.u8();
+        const uint8_t flags = in.u8();
+        if (bias > uint8_t(BiasForm::ShaderBias) || flags > 7) return false;
+        bits.bias = BiasForm(bias);
+        bits.unit_q = (flags & 1) != 0;
+        bits.fold_u = (flags & 2) != 0;
+        bits.fold_v = (flags & 4) != 0;
+    }
+    if (decoded.family == Family::Stage) {
+        // lod_free, the 13 stage values
+        if (in.remaining() != 1 + decoded.stage.values.size()) return false;
+        decoded.stage.lod_free = in.u8();
+        for (uint8_t& value : decoded.stage.values) value = in.u8();
+    } else {
+        // lod_free, unit_q, the 42 words
+        if (in.remaining() != 2 + decoded.combiner.words.size() * 4) return false;
+        decoded.combiner.lod_free = in.u8();
+        decoded.combiner.unit_q = in.u8();
+        for (uint32_t& word : decoded.combiner.words) word = in.u32();
+    }
+    key = std::move(decoded);
+    return true;
+}
+
+std::string key_hex(const std::vector<uint8_t>& bytes) {
+    static const char digits[] = "0123456789abcdef";
+    std::string text;
+    text.reserve(bytes.size() * 2);
+    for (const uint8_t byte : bytes) {
+        text += digits[byte >> 4];
+        text += digits[byte & 15];
+    }
+    return text;
+}
+
+bool parse_key_hex(const std::string& hex, std::vector<uint8_t>& bytes) {
+    if (hex.size() % 2 != 0) return false;
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    std::vector<uint8_t> parsed;
+    parsed.reserve(hex.size() / 2);
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        const int high = nibble(hex[i]), low = nibble(hex[i + 1]);
+        if (high < 0 || low < 0) return false;
+        parsed.push_back(uint8_t(high << 4 | low));
+    }
+    bytes = std::move(parsed);
+    return true;
+}
+
 uint64_t hash_bytes(const uint8_t* bytes, size_t size) {
     uint64_t hash = 0xcbf29ce484222325ull;   // FNV-1a 64 offset basis
     for (size_t i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 0x100000001b3ull;

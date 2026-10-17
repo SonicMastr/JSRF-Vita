@@ -4,15 +4,9 @@ namespace rhi::gxm::m17 {
 
 namespace {
 
+// "<kind> <hex>", the hex being key_hex (program_keys.h), the spelling the identity files use too.
 std::string hex_text(const char* kind, const std::vector<uint8_t>& bytes) {
-    static const char digits[] = "0123456789abcdef";
-    std::string text = kind;
-    text += ' ';
-    for (const uint8_t byte : bytes) {
-        text += digits[byte >> 4];
-        text += digits[byte & 15];
-    }
-    return text;
+    return std::string(kind) + ' ' + key_hex(bytes);
 }
 
 bool is_bounded(const VertexProgramKey& key) {

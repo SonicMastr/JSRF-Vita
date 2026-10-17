@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -105,6 +106,22 @@ struct DrawKeys {
 //             Stage: u8 lod_free, the 13 stage values
 std::vector<uint8_t> encode_key(const VertexProgramKey&);
 std::vector<uint8_t> encode_key(const FragmentProgramKey&);
+
+// The exact inverse of encode_key (plan Task 22: the bank builder and the identity files read keys back from their
+// bytes). True and `key` set when `bytes` is a complete encoding of a key of the matching kind (a vertex family for the
+// VertexProgramKey overload, Combiner or Stage for the fragment one) with every enumerated byte in range and nothing
+// left over; otherwise false and `key` unchanged. A fixed-function key comes back with `points` equal to
+// `fixed.points`, as key derivation sets it. For every key k, decode_key(encode_key(k), out) gives out == k and
+// encode_key(out) == encode_key(k).
+bool decode_key(const std::vector<uint8_t>& bytes, VertexProgramKey& key);
+bool decode_key(const std::vector<uint8_t>& bytes, FragmentProgramKey& key);
+
+// The one spelling of a key's canonical bytes outside the bank: lower-case hex, two digits per byte. The miss file
+// ("vertex <hex>", miss_policy.h) and the identity files (host_common/gxm_identities.h) both use it, so a key is named
+// the same way in both and either can feed the bank builder. parse_key_hex reads it back (either case) and is false
+// for an odd length or a character that is not a hex digit; `bytes` is replaced only on success.
+std::string key_hex(const std::vector<uint8_t>& bytes);
+bool parse_key_hex(const std::string& hex, std::vector<uint8_t>& bytes);
 
 // FNV-1a 64 of a canonical byte string; the bank's table is sorted by it and tools/gxmbank computes the same.
 uint64_t hash_bytes(const uint8_t* bytes, size_t size);
