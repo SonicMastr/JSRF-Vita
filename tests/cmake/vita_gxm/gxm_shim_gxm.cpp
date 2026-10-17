@@ -56,11 +56,7 @@ void queue_notification(std::deque<PendingNotification>& queue, const SceGxmNoti
     queue.push_back(pending);
 }
 
-const ProgramModel* model_of(const SceGxmProgram* program) {
-    State& s = state();
-    auto it = s.programs.find(program);
-    return it == s.programs.end() ? nullptr : &it->second;
-}
+const ProgramModel* model_of(const SceGxmProgram* program) { return program_model(program); }
 
 const PatchedRec* patched_of(const void* handle) {
     State& s = state();

@@ -167,5 +167,9 @@ struct ShimProgramSpec {
 };
 // The program stays valid until shim_reset.
 const SceGxmProgram* shim_make_program(const ShimProgramSpec& spec);
+// Gives every program whose bytes are "GXP\0" followed by this id (a little-endian uint32) the model `spec`, wherever it
+// lives. For a bank that is copied into a memory block the test cannot see before the code under test creates the device
+// (the gxm renderer reads a bank file): the test writes the id into each fake GXP and defines the models up front.
+void shim_define_program_by_id(uint32_t id, const ShimProgramSpec& spec);
 // A "GXP\0" buffer of `size` bytes at a 16-byte aligned address, for a test that needs only sceGxmProgramCheck.
 const SceGxmProgram* shim_make_plain_program(size_t size);

@@ -18,11 +18,7 @@ bool has_magic(const SceGxmProgram* program) {
     return std::memcmp(program, magic, 4) == 0;
 }
 
-const ProgramModel* model_of(const SceGxmProgram* program) {
-    State& s = state();
-    auto it = s.programs.find(program);
-    return it == s.programs.end() ? nullptr : &it->second;
-}
+const ProgramModel* model_of(const SceGxmProgram* program) { return program_model(program); }
 
 const ShimParameter* parameter_of(const SceGxmProgramParameter* parameter) {
     return reinterpret_cast<const ShimParameter*>(parameter);
@@ -550,9 +546,32 @@ unsigned int sceGxmShaderPatcherGetFragmentUsseMemAllocated(const SceGxmShaderPa
 }
 
 }  // namespace behavior
+
+const ProgramModel* program_model(const SceGxmProgram* program) {
+    State& s = state();
+    auto it = s.programs.find(program);
+    if (it != s.programs.end()) return &it->second;
+    if (!program || !has_magic(program)) return nullptr;
+    uint32_t id = 0;
+    std::memcpy(&id, reinterpret_cast<const uint8_t*>(program) + 4, sizeof id);
+    const auto spec = s.content_models.find(id);
+    if (spec == s.content_models.end()) return nullptr;
+    ProgramModel& model = s.programs[program];
+    model.spec = spec->second;
+    model.spec.size_bytes = std::max(model.spec.size_bytes, 16u);
+    for (const ShimParameter& parameter : spec->second.parameters)
+        model.parameters.push_back(std::make_unique<ShimParameter>(parameter));
+    return &model;
+}
+
 }  // namespace shim
 
 using namespace shim;
+
+void shim_define_program_by_id(uint32_t id, const ShimProgramSpec& spec) {
+    std::lock_guard<std::recursive_mutex> lock(mutex());
+    state().content_models[id] = spec;
+}
 
 const SceGxmProgram* shim_make_program(const ShimProgramSpec& spec) {
     std::lock_guard<std::recursive_mutex> lock(mutex());

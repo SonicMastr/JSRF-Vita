@@ -182,6 +182,7 @@ struct State {
     std::vector<std::unique_ptr<PatchedRec>> patched_storage;
     std::unordered_map<const void*, std::unique_ptr<uint8_t[]>> object_storage;   // handle storage
     std::unordered_map<const void*, ProgramModel> programs;
+    std::unordered_map<uint32_t, ShimProgramSpec> content_models;   // by the id in bytes 4-7 of a "GXP\0" program
     std::vector<std::unique_ptr<uint8_t[]>> program_storage;
     ShimPatcherSizes patcher_sizes;
     std::unordered_map<const void*, size_t> uniform_buffers;    // reserved default uniform buffers and their bytes
@@ -211,6 +212,11 @@ State& state();
 void reset_state();   // shim_reset's body, with the lock held
 
 void violation(const std::string& text);
+
+// The model of a program: the one attached to its address, or, for a program whose bytes are "GXP\0" followed by an id
+// that shim_define_program_by_id knows, the model of that id (made on first lookup). Null for any other program.
+// The caller holds the lock.
+const ProgramModel* program_model(const SceGxmProgram* program);
 
 // Handles: opaque libgxm objects are small host allocations that the shim recognises by address.
 void* new_handle(size_t bytes = 16);

@@ -22,7 +22,7 @@ set(m17_core_sources
   libs/rhi/src/frame_list.cpp libs/rhi/src/texture_table.cpp libs/rhi/src/pass_clear.cpp libs/rhi/src/validate.cpp
   libs/rhi/src/vertex_payload.cpp libs/rhi/src/native_vertices.cpp libs/rhi/src/program_uniforms.cpp
   libs/rhi/src/gles2/combiner_source.cpp libs/rhi/src/gles2/stage_source.cpp
-  libs/rhi/src/gles2/texture_coordinate_w.cpp libs/rhi/src/opaque_alpha.cpp libs/rhi/src/gles2/program_inputs.cpp
+  libs/rhi/src/gles2/texture_coordinate_w.cpp libs/rhi/src/opaque_alpha.cpp libs/rhi/src/gles2/program_inputs.cpp libs/rhi/src/probe.cpp
   libs/rhi/src/draw_types.cpp libs/rhi/src/arena_runs.cpp
   # rhi_gxm: the shared raster and blend decisions
   libs/rhi/src/gxm/blend_keys.cpp libs/rhi/src/gxm/raster_state.cpp
@@ -39,7 +39,7 @@ set(m17_core_sources
   libs/rhi/src/gxm/m17/vita/razor_vita.cpp libs/rhi/src/gxm/m17/vita/target_sizes.cpp
   libs/rhi/src/gxm/m17/vita/render_targets_vita.cpp libs/rhi/src/gxm/m17/vita/scene_vita.cpp
   libs/rhi/src/gxm/m17/vita/texture_arena_vita.cpp libs/rhi/src/gxm/m17/vita/program_cache_vita.cpp
-  libs/rhi/src/gxm/m17/vita/draw_vita.cpp)
+  libs/rhi/src/gxm/m17/vita/draw_vita.cpp libs/rhi/src/gxm/m17/vita/renderer_vita.cpp)
 list(REMOVE_DUPLICATES m17_core_sources)   # a belt-and-braces guard: a duplicate would be a link error
 
 list(TRANSFORM m17_core_sources PREPEND "${repo}/")

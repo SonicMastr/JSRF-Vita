@@ -245,6 +245,15 @@ else()
   target_sources(rhi_gxm PRIVATE src/gxm/diagnostic_stub.cpp)
 endif()
 
+# The native GXM renderer that ties the rhi_gxm parts together (plan Task 31, spec M17-D0). It lives in `rhi`, not rhi_gxm,
+# because it uses the probe report (probe_report.cpp), which `rhi` owns. Every Vita build compiles it, whichever renderer the
+# host selects, so it cannot rot; off the Vita create_gxm_renderer is a stub that returns an error.
+if(VITA)
+  target_sources(rhi PRIVATE src/gxm/m17/vita/renderer_vita.cpp)
+else()
+  target_sources(rhi PRIVATE src/gxm/m17/renderer_stub.cpp)
+endif()
+
 # Where the GLES2 backend's context comes from (src/gles2/gl_context.h).
 if(VITA)
   # vitaGL and what it needs from VitaSDK: vitaShaRK and the SceShaccCg runtime compiler it drives, NEON math, and the
