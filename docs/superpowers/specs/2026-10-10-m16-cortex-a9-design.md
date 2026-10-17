@@ -461,6 +461,23 @@ cache identity; do not assume M15's fragment fast-math profile preserves
 NV2A exceptional results. Reject/fallback where actual SDK tests cannot meet
 the specified rendering checks.
 
+### M16-D3a: bounded NV2A vertex arithmetic (opt-in)
+
+The strict GLSL lowering keeps every NV2A product and sum rule in helpers
+whatever the data. `xshader::VertexArithmetic::Bounded` is a second lowering
+that is exact only for draws whose bound inputs and constants are finite with
+`|x| <= 2^24`: it tracks per register lane whether a value is provably finite
+(with an exponent bound), NaN-free or neither, uses native products (with the
+zero-result select that keeps them separately rounded) and native sums only
+where the operands make them equal to the strict helpers, and keeps the
+helpers elsewhere (RSQ/RCP/EXP/LOG/LIT results, bounds past 2^127). A draw
+selects it only after `rhi::vertex_attributes_bounded` and the constant copy
+prove its bindings; every other draw uses the strict program. The CMake option
+`JSRF_GLES2_FAST_VERTEX_LOWERING` defaults OFF, so production pair source and
+binary identities do not change until a device run qualifies it. The equivalence
+argument, compiler contraction facts, measurements and qualification plan are
+in the [GPU vertex-cost note](../notes/2026-10-16-m16-gpu-vertex-cost.md).
+
 ### M16-D4: CPU fallback and mixer
 
 Measure `run_batch` input gathering and workspace tiling before changing

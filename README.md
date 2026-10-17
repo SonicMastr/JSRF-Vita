@@ -172,6 +172,16 @@ ctest. Leaving the option unset tests the default; passing `=1` tests suppressio
 and `=0` tests the original emission. All three configurations pass the actual
 public backend's call-sequence and owner-reset fixtures.
 
+`JSRF_GLES2_FAST_VERTEX_LOWERING` also defaults to OFF everywhere. Set
+`-DJSRF_GLES2_FAST_VERTEX_LOWERING=ON` (or the environment variable of the same
+name for `scripts/vita_build.sh`, which accepts ON/OFF/1/0) for a qualification
+build: NV2A vertex programs then also get a bounded-arithmetic GPU program, about
+3.4x fewer GPU instructions at the current O1 profile in offline measurements,
+and draws whose vertex attributes and constants are all finite within 2^24 use
+it; other draws keep the strict program. It costs one scan of each such draw's
+float attribute lanes on the CPU. Device qualification is pending
+(docs/superpowers/notes/2026-10-16-m16-gpu-vertex-cost.md).
+
 The native Vita target reserves the full 161 MiB guest block and uses a 64 MiB newlib heap, a 512 KiB launcher stack and at least 256 KiB per guest host stack, based on the PC measurements in `docs/superpowers/notes/2026-10-09-m15-memory.md`. Its vertex pool has two workers. These budgets fit the tested full GLES2 route on the devkit in Console Size mode; other levels and a physical retail unit remain untested. Successful native exits log `arena budget` with peak reserved/committed bytes and the highest guest end address; Windows builds also log committed `host stack` backing, and debug builds log `host heap` allocation high water. Every native boot checks CPU thread-local isolation on two concurrent host threads. An allocation failure reports the guest block's full byte count and exits with code 1.
 
 The native Vita host logs FPS and game QPC drift every 30 presented frames; desktop hosts retain 600-frame windows. Use warm runs without hash calculation, protected probes or private observers for speed measurements. In unpaced deterministic mode, QPC drift reflects virtual time versus wall time.
