@@ -231,6 +231,7 @@ struct GpuOptions {
     // backends ignore them.
     bool gxm_strict_bank = false;          // any bank miss, patch failure or refused bank fails the run
     bool gxm_gles2_compat = false;         // developer comparison mode against GLES2 on vitaGL (M17-D1)
+    bool gxm_deterministic = false;        // --deterministic: like strict, any bank miss fails the run (M17-D11)
     std::string gxm_bank_path = "ux0:data/jsrf/gxm-bank.bin";      // the offline program bank
     std::string gxm_miss_path = "ux0:data/jsrf/gxm-misses.txt";    // where bank misses are recorded
     bool gxm_quantize_lod_bias = false;    // the M17-D12 GPU levers, each off until kept

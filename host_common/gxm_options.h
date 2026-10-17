@@ -9,6 +9,7 @@ namespace host {
 
 inline void apply_gxm_options(const Options& options, rhi::GpuOptions& gpu) {
     gpu.gxm_strict_bank = options.gxm_strict_bank;
+    gpu.gxm_deterministic = options.deterministic;   // M17-D11: any bank miss is fatal in a deterministic run
     gpu.gxm_gles2_compat = options.gxm_gles2_compat;
     gpu.gxm_bank_path = options.gxm_bank_path;
     gpu.gxm_miss_path = options.gxm_miss_path;

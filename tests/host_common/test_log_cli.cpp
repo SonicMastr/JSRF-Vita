@@ -780,6 +780,20 @@ TEST_CASE("M17-D22: --cache-opaque-scan=on|off works with both renderers that ru
     CHECK(err == "--cache-opaque-scan requires --renderer gles2 or gxm");
 }
 
+TEST_CASE("M17-D11: a deterministic run reaches the gxm renderer, where any bank miss is fatal") {
+    std::string err;
+    auto options = parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    rhi::GpuOptions gpu;
+    CHECK_FALSE(gpu.gxm_deterministic);
+    host::apply_gxm_options(*options, gpu);
+    CHECK(gpu.gxm_deterministic);
+    options = parse_args({"jsrf", "--xbe", "d.xbe"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    host::apply_gxm_options(*options, gpu);
+    CHECK_FALSE(gpu.gxm_deterministic);
+}
+
 TEST_CASE("M17-D22: the gxm options default to off and the device paths") {
     std::string err;
     const auto options = parse_args({"jsrf", "--xbe", "d.xbe"}, err);
