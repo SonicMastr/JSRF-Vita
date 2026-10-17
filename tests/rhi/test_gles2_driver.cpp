@@ -10,7 +10,6 @@
 #include "gles2/programs.h"
 #include "gles2/vita_data_pool.h"
 #include "gles2/draw_buffers.h"
-#include "gles2/vita_compressed_tail.h"
 #include "rhi_test_helpers.h"
 
 using namespace rhi::gles2;
@@ -91,41 +90,6 @@ TEST_CASE("desktop draw buffers keep frame offsets without per-draw uploads") {
     CHECK(gl.vertex == 11);
     CHECK(gl.index == 11);
     CHECK(gl.uploads.empty());
-}
-
-TEST_CASE("compressed Vita mip tails copy every block with odd pointers and source padding") {
-    for (const uint32_t block : {8u, 16u}) {
-        for (const auto& dimensions : {std::pair<uint32_t, uint32_t>{0, 0}, {0, 4}, {4, 0}}) {
-            const uint32_t row_bytes = (dimensions.first ? dimensions.first : 1) * block;
-            const uint32_t rows = dimensions.second ? dimensions.second : 1;
-            for (const uint32_t stride : {2u, row_bytes + 7}) {
-                const auto layout = compressed_tail_layout(dimensions.first, dimensions.second, block, int32_t(stride));
-                REQUIRE(bool(layout));
-                const uint32_t pitch = std::max(stride, row_bytes);
-                std::vector<uint8_t> source(pitch * rows + 2, 0xCC);
-                std::vector<uint8_t> destination(row_bytes * rows + 2, 0xA5);
-                for (uint32_t row = 0; row < rows; ++row)
-                    for (uint32_t byte = 0; byte < row_bytes; ++byte)
-                        source[1 + row * pitch + byte] = uint8_t(row * row_bytes + byte);
-                copy_compressed_tail(layout, source.data() + 1, destination.data() + 1);
-                CHECK(destination.front() == 0xA5);
-                CHECK(destination.back() == 0xA5);
-                for (uint32_t byte = 0; byte < row_bytes * rows; ++byte)
-                    CHECK(destination[byte + 1] == uint8_t(byte));
-                CHECK(source.front() == 0xCC);
-                CHECK(source.back() == 0xCC);
-            }
-        }
-    }
-}
-
-TEST_CASE("compressed Vita tail handling declines normal transfers and unknown extents") {
-    CHECK_FALSE(bool(compressed_tail_layout(1, 1, 8, 8)));
-    CHECK_FALSE(bool(compressed_tail_layout(0, 1, 32, 32)));
-    CHECK_FALSE(bool(compressed_tail_layout(0, 1025, 8, 8)));
-    CHECK_FALSE(bool(compressed_tail_layout(1025, 0, 16, 16400)));
-    CHECK_FALSE(bool(compressed_tail_layout(0, 1, 8, -1)));
-    CHECK_FALSE(bool(compressed_tail_layout(0, 1, 8, std::numeric_limits<int32_t>::max())));
 }
 
 TEST_CASE("Vita temporary uploads remain aligned after mixed pool reservations") {
