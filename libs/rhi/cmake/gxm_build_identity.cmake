@@ -25,6 +25,13 @@ set(JSRF_GXM_BANK_FORMAT 1)
 # wrapper or an include adds its file here in the same change; a file missing from the list lets a stale bank pass.
 # Headers are listed with their .cpp files because a template or declaration change shapes the output as well.
 set(JSRF_GXM_EMITTER_SOURCES
+  # The NV2A decoder. A bank key is a program's raw XVS words, and the Cg comes from xshader::decode, so a decoding rule
+  # (a swizzle, a write mask, the r1 destination) shapes every NV2A program. xshader.h holds Instruction and Program.
+  libs/xshader/include/xshader/xshader.h
+  libs/xshader/src/decode.cpp
+  # The enums the stage and fixed-function keys are made of (StageOp, StageArg, TexSource, CompareFunc ...): their
+  # numbering decides what the key bytes mean to the emitters, so a renumbering must refuse an older bank.
+  libs/rhi/include/rhi/draw_types.h
   # The NV2A vertex emitter and its lowering (shared with the GLSL dialect).
   libs/xshader/include/xshader/cg_vertex.h
   libs/xshader/include/xshader/gpu_vertex.h
