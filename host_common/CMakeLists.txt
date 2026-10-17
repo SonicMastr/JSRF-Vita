@@ -13,6 +13,10 @@ add_library(jsrf_host_common STATIC
   lockstep/regions.cpp lockstep/header.cpp lockstep/host_build.cpp lockstep/hash_log.cpp lockstep/poke.cpp
   lockstep/zcache.cpp lockstep/frame_dump.cpp lockstep/frame_lockstep.cpp lockstep/watchdog.cpp
   lockstep/cri_glue.cpp patch/xdk_policy.cpp patch/row_choice.cpp pacing/draw_tick.cpp pacing/catch_up.cpp)
+# The M17 bank collector (--gxm-identities, plan Task 22): it runs the gxm renderer's portable key derivation, whose
+# headers are in rhi's private source folder, so that folder is on the include path of this target and its users.
+target_sources(jsrf_host_common PRIVATE gxm_identities.cpp)
+target_include_directories(jsrf_host_common PUBLIC ${CMAKE_SOURCE_DIR}/libs/rhi/src)
 if(WIN32)
   target_sources(jsrf_host_common PRIVATE win32/platform.cpp)
 elseif(VITA)

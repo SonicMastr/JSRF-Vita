@@ -4,6 +4,7 @@
 #include <fstream>
 #include <string_view>
 
+#include "gxm_identities.h"
 #include "platform.h"
 
 namespace host {
@@ -371,6 +372,11 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                 err = "--gxm-identities: folder does not exist";
                 return std::nullopt;
             }
+            // The identity files hold programs derived from the game (AGENTS rule 3, M17-D10).
+            if (path_is_inside_repository(platform::file_path(argv[i + 1]))) {
+                err = "--gxm-identities: the folder is inside the repository (it holds data derived from the game)";
+                return std::nullopt;
+            }
             o.gxm_identity_dir = platform::file_path(argv[++i]);
             continue;
         }
@@ -610,6 +616,10 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     if (!o.gxm_identity_dir.empty() && o.renderer != Renderer::Null) {
         err = "--gxm-identities requires --renderer null";
+        return std::nullopt;
+    }
+    if (!o.gxm_identity_dir.empty() && !o.rhi_census.empty()) {
+        err = "--gxm-identities cannot be combined with --rhi-census (each is its own observer run)";
         return std::nullopt;
     }
     if (o.gpu_vertices && o.renderer == Renderer::Gxm) {

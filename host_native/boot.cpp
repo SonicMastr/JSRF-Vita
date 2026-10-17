@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "frame_stats.h"
+#include "gxm_identities.h"
 #include "gxm_options.h"
 #include "lockstep/cri_glue.h"
 #include "lockstep/frame_lockstep.h"
@@ -484,7 +485,7 @@ int boot(const Options& o) {
     static rhi::FrameQueue frames(2);
 #endif
     frames.keep(o.probe_frames);
-    if (!o.rhi_census.empty()) frames.preserve_all();
+    if (!o.rhi_census.empty() || !o.gxm_identity_dir.empty()) frames.preserve_all();
     xd3d8::set_services(xd3d8::Services{&frames, xmem::host<uint8_t>(xd3d8::kD3DGlobalsBase),
                                         xmem::host<const uint8_t>(xd3d8::kD3DTablesBase),
                                         g_frame_lockstep ? &on_frame_presented : nullptr});
@@ -606,7 +607,8 @@ int boot(const Options& o) {
         // rather than falling through to a renderer the user did not ask for.
         err = "the gxm renderer is not built into this host yet";
     } else if (null_renderer) {
-        backend = o.rhi_census.empty() ? std::unique_ptr<rhi::Backend>(rhi::create_null_backend())
+        backend = !o.gxm_identity_dir.empty() ? create_gxm_identity_backend(o.gxm_identity_dir, err) :   // M17 Task 22
+                  o.rhi_census.empty() ? std::unique_ptr<rhi::Backend>(rhi::create_null_backend())
                                        : rhi::create_census_backend(o.rhi_census, err, o.rhi_census_windows);
     } else if (gles2) {
         backend = rhi::create_gles2_backend(window, gpu_options, err);
@@ -624,7 +626,12 @@ int boot(const Options& o) {
     if (!o.stock_clocks) vita::raise_clocks();
     vita::log_free_memory("after renderer");
 #endif
-    xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices() || !o.rhi_census.empty());
+    // The collector reads the NV2A programs, so recording is on from the first frame (M17-D10).
+    xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices() || !o.rhi_census.empty() ||
+                                    !o.gxm_identity_dir.empty());
+    if (!o.gxm_identity_dir.empty()) log::write(log::Level::Info,
+        "gxm identities: raw snapshots, all frames retained; collecting program keys into %s",
+        o.gxm_identity_dir.string().c_str());
     if (!o.rhi_census.empty()) log::write(log::Level::Info,
         "RHI census: raw snapshots, all frames retained; observer run excluded from performance baselines");
     if (o.gpu_vertices)

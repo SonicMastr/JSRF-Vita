@@ -21,6 +21,7 @@
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
 #include "frame_stats.h"
+#include "gxm_identities.h"
 #include "gxm_options.h"
 #include "game/hybrid/kernel_services.h"
 #include "game/hybrid/recomp_rows.h"
@@ -675,20 +676,26 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     gpu_options.shader_identity_dir = o.shader_identity_dir;
     apply_gxm_options(o, gpu_options);
     rt.frames().keep(o.probe_frames);   // a probed frame is never dropped, so it is the frame asked for (spec M5-D8)
-    if (!o.rhi_census.empty()) rt.frames().preserve_all();
+    if (!o.rhi_census.empty() || !o.gxm_identity_dir.empty()) rt.frames().preserve_all();
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
     if (o.renderer == Renderer::Gxm)
         return fail("rhi: the gxm renderer is PS Vita only");   // unreachable: parse_cli refuses it off the Vita
     if (null_renderer)
-        backend = o.rhi_census.empty() ? std::unique_ptr<rhi::Backend>(rhi::create_null_backend())
+        backend = !o.gxm_identity_dir.empty() ? create_gxm_identity_backend(o.gxm_identity_dir, err) :   // M17 Task 22
+                  o.rhi_census.empty() ? std::unique_ptr<rhi::Backend>(rhi::create_null_backend())
                                        : rhi::create_census_backend(o.rhi_census, err, o.rhi_census_windows);
     else if (gles2)
         backend = rhi::create_gles2_backend(window, gpu_options, err);
     else
         backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
     if (!backend) return fail("rhi: " + err);
-    xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices() || !o.rhi_census.empty());
+    // The collector reads the NV2A programs, so recording is on from the first frame (M17-D10).
+    xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices() || !o.rhi_census.empty() ||
+                                    !o.gxm_identity_dir.empty());
+    if (!o.gxm_identity_dir.empty()) log::write(log::Level::Info,
+        "gxm identities: raw snapshots, all frames retained; collecting program keys into %s",
+        o.gxm_identity_dir.string().c_str());
     if (!o.rhi_census.empty()) log::write(log::Level::Info,
         "RHI census: raw snapshots, all frames retained; observer run excluded from performance baselines");
     if (o.gpu_vertices)

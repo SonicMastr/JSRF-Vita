@@ -827,6 +827,18 @@ TEST_CASE("M17-D22: --gxm-identities needs --renderer null and an existing folde
     CHECK(err == "--gxm-identities: folder does not exist");
 }
 
+TEST_CASE("M17 Task 22: --gxm-identities refuses a folder inside the repository and the census beside it") {
+    std::string err;
+    const std::string inside = std::filesystem::path(__FILE__).parent_path().string();   // this source file's folder
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "null", "--gxm-identities", inside}, err));
+    CHECK(err == "--gxm-identities: the folder is inside the repository (it holds data derived from the game)");
+    const std::string existing = std::filesystem::temp_directory_path().string();
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "null", "--gxm-identities", existing,
+                            "--rhi-census", "census.json"}, err));
+    CHECK(err == "--gxm-identities cannot be combined with --rhi-census (each is its own observer run)");
+    CHECK(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "null", "--gxm-identities", existing}, err));
+}
+
 TEST_CASE("M17-D22: option files take the gxm flags without a value and the paths with one") {
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "jsrf_gxm_options_test.cfg";
     {
