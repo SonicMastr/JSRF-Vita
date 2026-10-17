@@ -13,6 +13,9 @@ inline constexpr uint32_t kMainStackBytes = 512u << 10;
 // This is free RAM outside vitaGL, after the heap and guest block are backed (M15 memory note).
 inline constexpr uint32_t kRendererFreeRamBytes = 8u << 20;
 void log_free_memory(const char* phase);
+// Spec M17-D3, at render-loop exit: "memory: heap arena <n>, in use <n>, free user <n>, cdram <n>, contiguous <n>" (newlib's
+// mallinfo and the kernel's free bytes), so a route's heap peak with the bank loaded is read against the 64 MiB heap.
+void log_exit_memory();
 // Spec M16-D10: ARM 444, bus 222, GPU 222 and GPU crossbar 166 MHz, the highest standard Vita configuration (the
 // defaults are lower: the GPU runs at 111 MHz, M16 GPU dive). Logs a warning for a setting the system refuses.
 void raise_clocks();

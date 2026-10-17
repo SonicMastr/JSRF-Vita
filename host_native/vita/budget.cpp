@@ -55,6 +55,15 @@ void log_free_memory(const char* phase) {
                scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
 #endif
 }
+void log_exit_memory() {
+    const auto heap = mallinfo();
+    SceKernelFreeMemorySizeInfo info{};
+    info.size = sizeof info;
+    if (sceKernelGetFreeMemorySize(&info) < 0) info = SceKernelFreeMemorySizeInfo{};
+    log::write(log::Level::Info, "memory: heap arena %llu, in use %llu, free user %d, cdram %d, contiguous %d",
+               static_cast<unsigned long long>(heap.arena), static_cast<unsigned long long>(heap.uordblks),
+               info.size_user, info.size_cdram, info.size_phycont);
+}
 void raise_clocks() {
 #if defined(__vita__)
     // Installed psp2/power.h: each setter takes MHz and returns a negative error code when refused. The GPU and its

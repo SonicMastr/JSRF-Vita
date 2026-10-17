@@ -5,6 +5,7 @@
 
 #include <memory>
 
+#include <rhi/gxm_renderer.h>
 #include <xplat/xplat.h>
 
 #include "gxm/m17/bank_format.h"
@@ -284,8 +285,7 @@ int run_frame_replay(const host::Options& o) {
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
     if (o.renderer == host::Renderer::Gxm) {
-        // The backend arrives with M17 Task 30; boot() refuses the option the same way until then.
-        err = "the gxm renderer is not built into this host yet";
+        backend = rhi::create_gxm_renderer(window, gpu_options, err);   // the bank is checked before libgxm initializes
     } else if (null_renderer) {
         backend = rhi::create_null_backend();
     } else if (gles2) {

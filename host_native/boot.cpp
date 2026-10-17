@@ -14,6 +14,7 @@
 #include <overrides.h>
 #include <rhi/rhi.h>
 #include <rhi/frame_census.h>
+#include <rhi/gxm_renderer.h>
 #include <xapi/input.h>
 #include <xapi/time.h>
 #include <xapi/xpp.h>
@@ -30,6 +31,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
 #include <string>
 #include <vector>
@@ -114,6 +116,26 @@ std::atomic<xkrnl::Kernel*> g_kernel{nullptr};   // set after construction, live
     sceKernelExitProcess(int(code));   // VitaSDK processmgr.h; M15-D9: guest threads must not survive this run.
 #endif
     std::_Exit(int(code));
+}
+
+// M17-D3: the block --gxm-headroom-bytes holds for the whole run. Ordinary cached memory from the heap, every 4 KiB page
+// touched so the pages are really backed, held until the process ends: the threads the game creates later must fit beside it.
+// Gate D15.2 uses it to check that the GXM process leaves room for them; it is the host's own, whichever renderer runs.
+std::unique_ptr<uint8_t[]> g_headroom;
+
+void hold_headroom(uint64_t bytes) {
+    if (bytes == 0) return;
+    g_headroom.reset(new (std::nothrow) uint8_t[size_t(bytes)]);
+    if (!g_headroom) {
+        log::write(log::Level::Error, "headroom: cannot hold %llu bytes (--gxm-headroom-bytes)",
+                   static_cast<unsigned long long>(bytes));
+        end_process(1, "headroom: the block does not fit beside the GPU pools");
+    }
+    constexpr size_t kPage = 4096;
+    for (size_t offset = 0; offset < size_t(bytes); offset += kPage) g_headroom[offset] = uint8_t(offset >> 12);
+    g_headroom[size_t(bytes) - 1] = 1;
+    log::write(log::Level::Info, "headroom: holding %llu bytes, every page touched (--gxm-headroom-bytes)",
+               static_cast<unsigned long long>(bytes));
 }
 
 void kernel_log(xkrnl::LogLevel level, const char* message) {
@@ -598,8 +620,11 @@ int boot(const Options& o) {
     // render owner. Deterministic guest-token runs require startup-warmed pairs.
     gpu_options.defer_vertex_compilation = o.gpu_vertices && o.deterministic;
     vita::log_free_memory("before renderer");
-    log::write(log::Level::Info, "Vita renderer: leaving %u bytes free user RAM outside vitaGL pools",
-               unsigned(vita::kRendererFreeRamBytes));
+    // vitaGL's 8 MiB free-RAM floor is vitaGL's: a GXM process never initializes it, and its own "gxm memory:" lines
+    // report the pools and the free bytes instead (M17-D3).
+    if (gles2)
+        log::write(log::Level::Info, "Vita renderer: leaving %u bytes free user RAM outside vitaGL pools",
+                   unsigned(vita::kRendererFreeRamBytes));
 #endif
     gpu_options.probe_frames = o.probe_frames;
     gpu_options.experimental_gpu_vertices = o.gpu_vertices;
@@ -609,9 +634,9 @@ int boot(const Options& o) {
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
     if (o.renderer == Renderer::Gxm) {
-        // The backend arrives with M17 Task 30; until then the Vita build parses the option and refuses it here,
-        // rather than falling through to a renderer the user did not ask for.
-        err = "the gxm renderer is not built into this host yet";
+        // The bank is checked before libgxm initializes (M17-D11): a refused or absent bank is this error, never a
+        // fallback to a renderer the user did not ask for.
+        backend = rhi::create_gxm_renderer(window, gpu_options, err);
     } else if (null_renderer) {
         backend = !o.gxm_identity_dir.empty() ? create_gxm_identity_backend(o.gxm_identity_dir, err) :   // M17 Task 22
                   o.rhi_census.empty() ? std::unique_ptr<rhi::Backend>(rhi::create_null_backend())
@@ -641,6 +666,9 @@ int boot(const Options& o) {
     if (!o.stock_clocks) vita::raise_clocks();
     vita::log_free_memory("after renderer");
 #endif
+    // The GPU pools are held now (gxm: create_device's budget; gles2: vitaGL's): hold the headroom block next to them
+    // before the guest block's threads start (M17-D3).
+    hold_headroom(o.gxm_headroom_bytes);
     // The collector reads the NV2A programs, so recording is on from the first frame (M17-D10).
     xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices() || !o.rhi_census.empty() ||
                                     !o.gxm_identity_dir.empty());
@@ -694,6 +722,9 @@ int boot(const Options& o) {
     const uint64_t run_for_ns = uint64_t(o.run_for_seconds) * 1'000'000'000;
     const uint64_t deadline = !o.run_for_seconds ? 0 : o.deterministic ? run_for_ns : boot_start_ns + run_for_ns;
     const LoopResult result = run_render_loop(*backend, frames, hooks, deadline);
+#if defined(__vita__)
+    vita::log_exit_memory();   // M17-D3: the heap and the free bytes at the end of the run
+#endif
     switch (result.end) {
         case LoopEnd::GuestStopped: end_process(0, (std::string("guest stopped: ") + xkrnl::describe(result.reason)).c_str());
         case LoopEnd::WindowClosed:
