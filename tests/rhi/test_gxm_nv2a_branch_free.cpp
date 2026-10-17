@@ -591,6 +591,39 @@ TEST_CASE("branch-free helpers: the bounded Cg carries exactly the texts the C++
     }
 }
 
+TEST_CASE("bounded Cg: native MUL, MAD and DP products are one nv_mulf4, lane for lane nv_mulf") {
+    // glsl_vertex.cpp kBoundedVectorHelper: a native product of four lanes. Each lane is the scalar nv_mulf's product
+    // and zero select (the compare and the select are per component), so each lane is checked against nv_mulf's model
+    // bit for bit; the lanes' sums are the same scalar adds in the same order as before.
+    const auto mulf = [](float left, float right) {   // kBoundedHelper's nv_mulf
+        float product = left * right;
+        return product == 0.0f ? 0.0f : product;
+    };
+    const auto mulf4_lane = [](float left, float right) {   // one component of kBoundedVectorHelper's nv_mulf4
+        float product = left * right;
+        bool zero = product == 0.0f;
+        return zero ? 0.0f : product;
+    };
+    compare_two_arguments("nv_mulf4", mulf, mulf4_lane);
+    const char* const vector_text = "float4 nv_mulf4(float4 left, float4 right) {\n"
+                                    "    float4 product = left * right;\n"
+                                    "    return product == 0.0 ? float4(0.0) : product;\n"
+                                    "}\n";
+    // Fixtures 1, 3, 4 and 6: MUL, MAD, DP3 and DP4 of v0 and c0 (and r12, which starts at zero), all native.
+    const std::string mul = bounded_cg(1), mad = bounded_cg(3), dp3 = bounded_cg(4), dp4 = bounded_cg(6);
+    CHECK(function_text(mul, "float4 nv_mulf4(") == vector_text);
+    CHECK(mul.find("nv_mac.xyzw = nv_mulf4(nv_a, nv_b).xyzw;") != std::string::npos);
+    CHECK(mad.find("nv_mac.xyzw = (nv_mulf4(nv_a, nv_b) + nv_c).xyzw;") != std::string::npos);
+    for (const std::string* dot : {&dp3, &dp4}) {
+        CHECK(dot->find("float4 nv_prod = nv_mulf4(nv_a, nv_b);\nfloat nv_dot = nv_prod.x;\n"
+                        "nv_dot = nv_dot + nv_prod.y;\nnv_dot = nv_dot + nv_prod.z;\n") != std::string::npos);
+    }
+    CHECK(dp4.find("nv_dot = nv_dot + nv_prod.w;") != std::string::npos);
+    CHECK(dp3.find("nv_prod.w") == std::string::npos);   // a DP3 sums three products
+    // The strict programs and the GLSL keep their scalar text.
+    CHECK(strict_cg(1).find("nv_mulf4") == std::string::npos);
+}
+
 TEST_CASE("branch-free helpers: the strict programs keep the branching helpers") {
     // The strict helpers are what the production bank's strict programs compile from, and what the GLES2 path emits
     // as GLSL; only the bounded Cg changes. The strict text must hold the early returns and short-circuit tests.

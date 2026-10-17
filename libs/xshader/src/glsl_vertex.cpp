@@ -356,7 +356,18 @@ Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTr
         if (!needed) return result;
         // Facts section 4: left-to-right products and sums, never GLSL dot().
         const unsigned count = ins.mac == MacOp::Dp4 ? 4 : 3;
-        Term dot = product(operand("nv_a", ins.a, 0), operand("nv_b", ins.b, 0), counts);
+        // Native Cg: when every product is native, the products are one nv_mulf4 (the USSE multiplies four lanes in one
+        // instruction) and the sums stay scalar, in the same order. A DP3's or DPH's fourth product is unused.
+        bool vector_products = dialect == Dialect::Cg;
+        for (unsigned lane = 0; lane < count; ++lane)
+            vector_products = vector_products && finite(tracker.lane(ins.a, lane)) && finite(tracker.lane(ins.b, lane));
+        if (vector_products) code += "float4 nv_prod = nv_mulf4(nv_a, nv_b);\n";
+        const auto lane_product = [&](unsigned lane) {
+            Term term = product(operand("nv_a", ins.a, lane), operand("nv_b", ins.b, lane), counts);
+            if (vector_products) term.text = std::string("nv_prod.") + kComponents[lane];
+            return term;
+        };
+        Term dot = lane_product(0);
         // At most four addends of magnitude <= 2^largest sum to <= 2^(largest + 2),
         // tighter than chaining sum_bound's +1 per addition.
         bool all_finite = finite(dot.bound);
@@ -365,7 +376,7 @@ Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTr
         dot.text = "nv_dot";
         for (unsigned lane = 1; lane <= count; ++lane) {
             Term addend;
-            if (lane < count) addend = product(operand("nv_a", ins.a, lane), operand("nv_b", ins.b, lane), counts);
+            if (lane < count) addend = lane_product(lane);
             else if (ins.mac == MacOp::Dph) addend = operand("nv_b", ins.b, 3);
             else break;
             all_finite = all_finite && finite(addend.bound);
@@ -379,6 +390,31 @@ Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTr
         return result;
     }
     default: break;
+    }
+    // Native Cg: the MUL or MAD lanes whose product and sum are native are one vector expression, nv_mulf4 then the
+    // vector add, written to those lanes; each lane is the same product, select and sum as the scalar text. Lanes that
+    // keep a strict helper stay scalar (a vector nv_mul trips psp2cgc internal error D0409 on some game programs).
+    if (dialect == Dialect::Cg && (ins.mac == MacOp::Mul || ins.mac == MacOp::Mad)) {
+        std::string lanes;
+        for (unsigned lane = 0; lane < 4; ++lane) {
+            if (!(needed & (8 >> lane))) continue;
+            const Bound a = tracker.lane(ins.a, lane), b = tracker.lane(ins.b, lane), c = tracker.lane(ins.c, lane);
+            const bool native_product = finite(a) && finite(b);
+            const bool native_sum = ins.mac == MacOp::Mul || finite(product_bound(a, b)) || finite(c);
+            if (native_product && native_sum) lanes += kComponents[lane];
+        }
+        if (lanes.size() >= 2) {
+            code += "nv_mac." + lanes + " = " +
+                    (ins.mac == MacOp::Mul ? std::string("nv_mulf4(nv_a, nv_b).") : "(nv_mulf4(nv_a, nv_b) + nv_c).") +
+                    lanes + ";\n";
+            for (const char component : lanes) {
+                const unsigned lane = unsigned(std::string(kComponents).find(component));
+                const auto a = operand("nv_a", ins.a, lane), b = operand("nv_b", ins.b, lane), c = operand("nv_c", ins.c, lane);
+                result[lane] = ins.mac == MacOp::Mul ? product(a, b, counts).bound
+                                                     : sum(product(a, b, counts), c, counts).bound;
+                needed = uint8_t(needed & ~(8 >> lane));   // done: the loop below emits the other lanes
+            }
+        }
     }
     for (unsigned lane = 0; lane < 4; ++lane) {
         if (!(needed & (8 >> lane))) continue;
@@ -515,6 +551,14 @@ float nv_rsq(float value) {
 constexpr const char* kBoundedHelper = R"(float nv_mulf(float left, float right) {
     float product = left * right;
     return product == 0.0 ? 0.0 : product;
+}
+)";
+// Native Cg only: nv_mulf on four lanes at once, lane for lane the same product and zero select (the comparison and
+// the select are per component). The USSE multiplies a float4 in one instruction where four scalar calls issue one or
+// two lanes at a time (SDK USSE tutorial).
+constexpr const char* kBoundedVectorHelper = R"(float4 nv_mulf4(float4 left, float4 right) {
+    float4 product = left * right;
+    return product == 0.0 ? float4(0.0) : product;
 }
 )";
 // Bounded programs with relative constants: nv_constant_at without branches.
@@ -820,6 +864,7 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
     append_template(result.source,branch_free ? kBranchFreeArithmeticHelpers : kArithmeticHelpers,dialect);
     result.arithmetic = limits.arithmetic;
     if (bounded) append_template(result.source,kBoundedHelper,dialect);
+    if (branch_free) result.source += kBoundedVectorHelper;
     if (padded_constants(limits, result.relative_constants, dialect)) result.source += kPaddedConstantHelper;
     else if (bounded && result.relative_constants) append_template(result.source,kBoundedConstantHelper,dialect);
     if (used_ilu[unsigned(IluOp::Exp)]) append_template(result.source,branch_free ? kBranchFreeExpHelper : kExpHelper,dialect);
