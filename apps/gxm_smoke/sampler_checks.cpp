@@ -12,9 +12,19 @@ using namespace rhi;
 constexpr uint8_t colors[][4]={{255,0,0,255},{0,255,0,255},{0,0,255,255},{255,255,255,255}};
 constexpr uint16_t endpoints[]={0xF800,0x07E0,0x001F,0xFFFF};
 constexpr unsigned read_x[]={80,320,560};
-// The centre of a level-0 texel (M17-D15.3: sampler fixtures sample at texel centres): texel (5,3) of a 16x8 texture. The
-// coarser levels cannot all share a centre, so their references use the same coordinate through the oracle's own equations.
-constexpr float checker_u=5.5f/16,checker_v=3.5f/8;
+// Mip selection is the SGX's (M17-D1: texture filtering by the hardware, as production does; M17-D7: mip Point is
+// MIP_FILTER_DISABLED, mip Linear MIP_FILTER_ENABLED, the control words vitaGL's textures.c binds for GL_*_MIPMAP_NEAREST
+// and GL_*_MIPMAP_LINEAR). A sweep on the devkit (2026-10-17: a 16x8 RGBA8 chain of solid levels, lambda -1 to 2.94 in
+// sixteenths, both mip filters) measured how it differs from GL 2.0's equations 3.27-3.29: the nearest level switches
+// between lambda 0.5 and 0.5625, 1.5625 and 1.625, 2.5 and 2.5625 (GL: at 0.5, 1.5, 2.5, ties down), and the trilinear
+// fraction follows about 2^f - 1 for lambda = n + f (0.414 at f = 0.5, 0.189 at f = 0.25; GL: f). Even an integer
+// lambda is not exact: the combiner programs' projected (dependent) reads put the LOD a hair under 1, which blended 1.6%
+// of level 0 in (red 4 of 255, the same devkit session). So every reference case keeps its LOD (lambda plus bias) at
+// least 0.2 from a level boundary of either rule, and mip Linear only where one level remains (below level 0 or past the last
+// level); within those limits GL's equations and the hardware agree and the references stay GL's, independent of the
+// device. Cases on a boundary (the M16 diagnostic's 0.49/0.51 and half-level ties, which it met by selecting levels in
+// the shader) and trilinear fractions test the hardware's arithmetic, not the renderer, and are gone; what the renderer
+// decides for mip Linear (MIP_FILTER_ENABLED blends the two levels around the LOD) is checked by blended() below.
 // Pixel-aligned quarter/half/quarter regions have exactly representable clip
 // edges. Fractional thirds perturb derivatives at exact half-LOD boundaries.
 constexpr float left_edges[]={-1,-.5f,.5f}, right_edges[]={-.5f,.5f,1};
@@ -92,6 +102,20 @@ bool pixel(SmokeRenderer& backend,unsigned x,const uint8_t* expected,std::string
     }
     return true;
 }
+// The pixel blends level 1 (green) and level 2 (blue) of a solid chain and nothing else: no red (levels 0 and 3), both
+// colours present, their sum the full byte. A discrete check of the mip filter's enable bit, not of its fraction.
+bool blended(SmokeRenderer& backend,unsigned x,std::string& error) {
+    uint8_t actual[4]{};
+    if(!backend.read_pixel(x,240,actual,error)) return false;
+    if(!backend.compares()) return true;   // collecting: nothing was drawn (smoke_renderer.h)
+    const int sum=int(actual[1])+int(actual[2]);
+    if(actual[0]>2 || actual[1]<32 || actual[2]<32 || std::abs(sum-255)>3 || actual[3]<253) {
+        char message[160]; std::snprintf(message,sizeof(message),"GXM sampler pixel x %u is not a level 1/2 blend: %u %u %u %u",
+            x,unsigned(actual[0]),unsigned(actual[1]),unsigned(actual[2]),unsigned(actual[3]));
+        error=message; return false;
+    }
+    return true;
+}
 bool triplet(SmokeRenderer& backend,FrameList& frame,TextureId id,const Sampler& sampler,
              float u,float v,float slope,const uint8_t* expected,unsigned& frames,std::string& error,
              float projection_w=1) {
@@ -102,24 +126,19 @@ bool triplet(SmokeRenderer& backend,FrameList& frame,TextureId id,const Sampler&
     for(auto x:read_x) if(!pixel(backend,x,expected,error)) return false;
     return true;
 }
-struct LodCase { float lambda,bias; Filter min,mag,mip; bool mipmaps=true,zero_w=false; };
+struct LodCase { float lambda,bias; Filter min,mag,mip; bool mipmaps=true; };
 constexpr LodCase lod_cases[]={
     {-1,0,Filter::Point,Filter::Linear,Filter::Point},
     {-1,0,Filter::Linear,Filter::Point,Filter::Linear},
-    {.49f,0,Filter::Point,Filter::Linear,Filter::Point},
-    {.51f,0,Filter::Point,Filter::Linear,Filter::Point},
-    {1.25f,.03125f,Filter::Linear,Filter::Linear,Filter::Linear},
+    {.25f,0,Filter::Point,Filter::Linear,Filter::Point},      // level 0 (GL magnifies below 0.5, the SGX minifies at level 0)
+    {.75f,0,Filter::Point,Filter::Linear,Filter::Point},      // level 1
+    {.25f,.5f,Filter::Point,Filter::Point,Filter::Point},     // bias in the control word (an eighth, M17-D8 rule 2): level 1
+    {.25f,.53125f,Filter::Linear,Filter::Linear,Filter::Point},   // bias by tex2Dbias (not an eighth, rule 3): level 1
+    {1.25f,-1,Filter::Linear,Filter::Linear,Filter::Point},   // a negative control-word bias: level 0
     {1.25f,0,Filter::Point,Filter::Point,Filter::Point},
-    // Half-level ties use power-of-two derivatives plus exact float bias;
-    // irrational exp2(half) derivatives can land on either side after fetch.
-    {1,.5f,Filter::Linear,Filter::Point,Filter::Point,true,true},
-    {2,.5f,Filter::Point,Filter::Point,Filter::Point,true,true},
-    {5.75f,0,Filter::Linear,Filter::Linear,Filter::Linear},
-    {1,0,Filter::Linear,Filter::Linear,Filter::Linear,false},
-    {1.25f,0,Filter::Point,Filter::Point,Filter::Linear},
-    // Use an exactly representable derivative for this exact half-level tie.
-    // exp2(1.25) rounded in the vertex data can put lambda just above 0.5.
-    {1,-.5f,Filter::Linear,Filter::Linear,Filter::Point,true,true}};
+    {2.25f,0,Filter::Point,Filter::Point,Filter::Point},
+    {5.75f,0,Filter::Linear,Filter::Linear,Filter::Linear},   // past the last level: level 3 alone
+    {1,0,Filter::Linear,Filter::Linear,Filter::Linear,false}}; // mip count 1: level 0
 void lod_reference(const LodCase& test,uint8_t (&expected)[4]) {
     // Independent GL 2.0 equations 3.27-3.29: half ties round downward,
     // and the point-min/linear-mag mip boundary is lambda=0.5.
@@ -167,7 +186,26 @@ float checker_red(unsigned width,unsigned height,unsigned mip,bool linear,float 
     return (red(ix,iy)*(1-fx)+red(ix+1,iy)*fx)*(1-fy)+
            (red(ix,iy+1)*(1-fx)+red(ix+1,iy+1)*fx)*fy;
 }
-void checker_reference(const TextureDesc& desc,const LodCase& test,uint8_t (&expected)[4]) {
+// The level a checker case samples (its LOD is never between two levels of a mip Linear case, see lod_cases) and a point
+// just past the centre of one texel there: M17-D15.3 samples at texel centres, so the within-level filter is not under
+// test and the checkerboard checks each level's own texels. Just past it, because the SGX truncates the bilinear
+// fraction to 64ths (texture_checks.cpp) and its interpolated coordinate can land a hair under the exact centre: the
+// fraction 1 - e became 63/64 and drew 251 for an interior red texel between blue ones (the devkit, 2026-10-17). A 1/256
+// texel step past the centre truncates to the texel itself on the device, and GL's exact bilinear reference moves by at
+// most 1/256 of the step to a neighbour, under one byte.
+unsigned checker_level(const LodCase& test) {
+    const float lambda=test.lambda+test.bias;
+    const float boundary=test.min==Filter::Point && test.mag==Filter::Linear && test.mipmaps?.5f:0;
+    const float lod=lambda<=boundary || !test.mipmaps?0:std::clamp(lambda,0.0f,3.0f);
+    return unsigned(test.mip==Filter::Linear?std::floor(lod):std::max(std::ceil(lod+.5f)-1,0.0f));
+}
+void checker_coordinate(const TextureDesc& desc,unsigned level,float& u,float& v) {
+    const unsigned width=std::max(desc.width>>level,1u),height=std::max(desc.height>>level,1u);
+    // Texel (5,3) of the 16x8 level 0, scaled to the level: (2,1), (1,0), (0,0); for 8x16, (2,6), (1,3), (0,1), (0,0).
+    constexpr float past_centre=.5f+1.0f/256;
+    u=(float(width*5/16)+past_centre)/float(width); v=(float(height*3/8)+past_centre)/float(height);
+}
+void checker_reference(const TextureDesc& desc,const LodCase& test,float u,float v,uint8_t (&expected)[4]) {
     const float lambda=test.lambda+test.bias;
     const float boundary=test.min==Filter::Point && test.mag==Filter::Linear && test.mipmaps?.5f:0;
     const bool magnify=lambda<=boundary;
@@ -176,7 +214,7 @@ void checker_reference(const TextureDesc& desc,const LodCase& test,uint8_t (&exp
     const unsigned lower=unsigned(test.mip==Filter::Linear?std::floor(lod):std::max(std::ceil(lod+.5f)-1,0.0f));
     const unsigned upper=test.mip==Filter::Linear?std::min(lower+1,3u):lower;
     const float fraction=test.mip==Filter::Linear?lod-float(lower):0;
-    const auto sample=[&](unsigned level){return checker_red(std::max(desc.width>>level,1u),std::max(desc.height>>level,1u),level,linear,checker_u,checker_v);};
+    const auto sample=[&](unsigned level){return checker_red(std::max(desc.width>>level,1u),std::max(desc.height>>level,1u),level,linear,u,v);};
     const float red=sample(lower)*(1-fraction)+sample(upper)*fraction;
     expected[0]=uint8_t(std::lround(red));expected[1]=0;expected[2]=uint8_t(std::lround(255-red));expected[3]=255;
 }
@@ -198,12 +236,17 @@ bool sampler_checks(SmokeRenderer& backend,unsigned& frames,std::string& error) 
                 sampler.lod_bias=test.bias; sampler.mipmaps=test.mipmaps;
                 auto frame=begin(frames); uint8_t expected[4]{}; lod_reference(test,expected);
                 smoke_log("GXM sampler case format %u size %ux%u lambda %.5f bias %.5f\n",unsigned(format),size[0],size[1],double(test.lambda),double(test.bias));
-                // Private float-bit traces (sampler-trace-v1/v2) show the SGX
-                // interpolating constant w=1 as 0.999984741 at x560. The
-                // projected derivative then crosses an analytic exact tie.
-                // M5 PROJECT2D defines w=0 as identity; use that exact path for
-                // tie arithmetic and keep unit-w cases on both sides of it.
-                if(!triplet(backend,frame,id,sampler,.5f,.5f,std::exp2(test.lambda)/float(desc.width),expected,frames,error,test.zero_w?0.0f:1.0f)) return false;
+                if(!triplet(backend,frame,id,sampler,.5f,.5f,std::exp2(test.lambda)/float(desc.width),expected,frames,error)) return false;
+                references+=3;
+            }
+            {
+                // Trilinear between levels 1 and 2 (lambda 1.5) on all three fragment programs.
+                Sampler sampler; sampler.min=sampler.mag=sampler.mip=Filter::Linear;
+                auto frame=begin(frames);
+                for(unsigned path=0;path<3;++path)
+                    draw(frame,id,sampler,path,.5f,.5f,std::exp2(1.5f)/float(desc.width),left_edges[path],right_edges[path]);
+                if(!execute(backend,frame,frames,error)) return false;
+                for(auto x:read_x) if(!blended(backend,x,error)) return false;
                 references+=3;
             }
             auto retired=begin(frames); retired.destroy_texture(id++);
@@ -251,8 +294,8 @@ bool sampler_checks(SmokeRenderer& backend,unsigned& frames,std::string& error) 
         {.25f,0,Filter::Point,Filter::Linear,Filter::Point},
         {.75f,0,Filter::Point,Filter::Linear,Filter::Point},
         {1.25f,0,Filter::Linear,Filter::Point,Filter::Point},
-        {1.25f,0,Filter::Linear,Filter::Point,Filter::Linear},
-        {2.25f,0,Filter::Point,Filter::Linear,Filter::Linear},
+        {2.25f,0,Filter::Point,Filter::Point,Filter::Point},
+        {3.25f,0,Filter::Linear,Filter::Linear,Filter::Linear},
         {1.25f,.03125f,Filter::Linear,Filter::Point,Filter::Linear,false}};
     for(auto format:{TextureFormat::RGBA8,TextureFormat::BC1,TextureFormat::BC2})for(const auto& size:dimensions) {
         const TextureDesc desc{format,size[0],size[1],4};
@@ -262,9 +305,10 @@ bool sampler_checks(SmokeRenderer& backend,unsigned& frames,std::string& error) 
         for(const auto& test:checker_cases) {
             Sampler sampler;sampler.min=test.min;sampler.mag=test.mag;sampler.mip=test.mip;
             sampler.mipmaps=test.mipmaps;sampler.lod_bias=test.bias;sampler.u=sampler.v=AddressMode::Clamp;
-            uint8_t expected[4]{};checker_reference(desc,test,expected);auto frame=begin(frames);
+            float u=0,v=0;checker_coordinate(desc,checker_level(test),u,v);
+            uint8_t expected[4]{};checker_reference(desc,test,u,v,expected);auto frame=begin(frames);
             smoke_log("GXM checker case format %u size %ux%u lambda %.5f min %u mag %u mip %u enabled %u\n",unsigned(format),size[0],size[1],double(test.lambda),unsigned(test.min),unsigned(test.mag),unsigned(test.mip),unsigned(test.mipmaps));
-            if(!triplet(backend,frame,id,sampler,checker_u,checker_v,std::exp2(test.lambda)/float(desc.width),expected,frames,error))return false;
+            if(!triplet(backend,frame,id,sampler,u,v,std::exp2(test.lambda)/float(desc.width),expected,frames,error))return false;
             references+=3;
         }
         auto destroyed=begin(frames);destroyed.destroy_texture(id++);
