@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "draw_fixture.h"
+#include "gxm/m17/uniform_plan.h"
 #include "gxm/m17/vita/draw_vita.h"
 #include "gxm_shim.h"
 #include "gxm_test.h"
@@ -87,9 +88,10 @@ GXM_TEST("data is written before the draw") {
     std::memcpy(&first, pointer_arg(vertex_buffer, 2), sizeof first);
     require(first == 2.0f, "the fixed-function block holds the draw's matrix");
     const GxmCall fragment_buffer = calls_named("sceGxmSetFragmentUniformBuffer", start)[0];
-    float alpha[4];
-    std::memcpy(alpha, pointer_arg(fragment_buffer, 2), sizeof alpha);
-    require(alpha[0] == 0 && alpha[1] == 0.25f, "the fragment block holds the alpha reference");
+    float threshold;
+    std::memcpy(&threshold, pointer_arg(fragment_buffer, 2), sizeof threshold);
+    // Greater than ALPHAREF 0.25 (byte 64) keeps byte >= 65: the alpha threshold of 65 (uniform_plan.h).
+    require(threshold == rhi::gxm::m17::alpha_byte_threshold(65), "the fragment block holds the alpha threshold");
     require_clean();
 }
 
