@@ -79,15 +79,28 @@ public:
     static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
         const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason,
         bool attributes_bounded = false, uint64_t constant_generation = 0);
-    // The same, with the vertex bytes to prove instead of a verdict. The constants are checked first, and the bytes
-    // only when the snapshot has a bounded program and every bound constant passed: a draw that cannot take the bounded
-    // program never pays for the vertex pass. The verdict is the one vertex_attributes_bounded gives for these bytes.
-    static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
-        const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
-        const VertexBytesToProve& vertex_bytes, uint64_t constant_generation = 0);
-    static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
-        const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason,
-        const VertexBytesToProve& vertex_bytes, uint64_t constant_generation = 0);
+    // The two-step form, for a producer that proves the attributes on bytes it has not copied yet (xd3d8: the arena
+    // copy of the draw, scanned while it is still in the CPU cache). begin() does everything that can refuse the draw
+    // and the cheap constant check; the producer then copies its vertices, runs a VertexBoundsScan over the copy only
+    // when needs_attribute_proof() says the bounded program is still possible, and finishes with the verdict. A
+    // refused draw (an empty Pending) has copied nothing. finish() with a verdict of true selects the bounded program
+    // only if needs_attribute_proof() was true.
+    class Pending {
+    public:
+        explicit operator bool() const { return bool(data_); }
+        // True when the snapshot has a bounded program and every bound constant passed: only then does the attribute
+        // verdict matter.
+        bool needs_attribute_proof() const { return needs_proof_; }
+        std::shared_ptr<const VertexDrawData> finish(bool attributes_bounded) &&;
+    private:
+        friend class VertexDrawData;
+        std::shared_ptr<VertexDrawData> data_;
+        bool needs_proof_ = false;
+    };
+    static Pending begin(std::shared_ptr<const VertexProgramSnapshot>, const float (&constants)[192][4],
+        float width, float height, float depth_scale, std::string& reason, uint64_t constant_generation = 0);
+    static Pending begin(std::shared_ptr<const VertexProgramSnapshot>, const VertexConstantRegisters&,
+        float width, float height, float depth_scale, std::string& reason, uint64_t constant_generation = 0);
     const VertexProgramSnapshot& shader() const { return *shader_; }
     const std::shared_ptr<const VertexProgramSnapshot>& shader_snapshot() const { return shader_; }
     const std::vector<std::array<float, 4>>& constants() const { return constants_; }
@@ -108,7 +121,7 @@ private:
     static std::shared_ptr<const VertexDrawData> create_owned(std::shared_ptr<const VertexProgramSnapshot>,
         const float (&constants)[192][4],
         float width, float height, float depth_scale, std::string& reason, bool attributes_bounded,
-        const VertexBytesToProve* vertex_bytes, uint64_t constant_generation);
+        uint64_t constant_generation);
     std::shared_ptr<const VertexProgramSnapshot> shader_;
     const xshader::VertexGlsl* lowering_; // owned by shader_
     std::vector<std::array<float, 4>> constants_; // only the shader's static bindings, in their order

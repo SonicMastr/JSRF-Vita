@@ -8,12 +8,12 @@
 
 namespace rhi {
 bool vertex_attributes_bounded(const uint8_t* vertices, size_t count, const VertexLayout& layout) {
-    return VertexBytesToProve{vertices, nullptr, count, &layout}.bounded();
+    return VertexBoundsScan(layout).bounded(vertices, count);
 }
 
 bool vertex_attributes_bounded(const uint8_t* vertices, const uint16_t* order, size_t count,
                                const VertexLayout& layout) {
-    return VertexBytesToProve{vertices, order, count, &layout}.bounded();
+    return VertexBoundsScan(layout).bounded(vertices, order, count);
 }
 
 std::shared_ptr<const VertexProgramSnapshot> VertexProgramSnapshot::create_lowered(xshader::Program program,
@@ -91,31 +91,31 @@ bool VertexDrawData::constants_supported() const {
 std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<const VertexProgramSnapshot> shader,
     const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
     bool attributes_bounded, uint64_t constant_generation) {
-    return create_owned(std::move(shader),constants,width,height,depth_scale,reason,attributes_bounded,nullptr,
+    return create_owned(std::move(shader),constants,width,height,depth_scale,reason,attributes_bounded,
                         constant_generation);
 }
 std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<const VertexProgramSnapshot> shader,
     const VertexConstantRegisters& constants,float width,float height,float depth_scale,std::string& reason,
     bool attributes_bounded, uint64_t constant_generation) {
-    return create_owned(std::move(shader),constants.values(),width,height,depth_scale,reason,attributes_bounded,nullptr,
-                        constant_generation);
-}
-std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<const VertexProgramSnapshot> shader,
-    const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
-    const VertexBytesToProve& vertex_bytes, uint64_t constant_generation) {
-    return create_owned(std::move(shader),constants,width,height,depth_scale,reason,false,&vertex_bytes,
-                        constant_generation);
-}
-std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<const VertexProgramSnapshot> shader,
-    const VertexConstantRegisters& constants, float width, float height, float depth_scale, std::string& reason,
-    const VertexBytesToProve& vertex_bytes, uint64_t constant_generation) {
-    return create_owned(std::move(shader),constants.values(),width,height,depth_scale,reason,false,&vertex_bytes,
+    return create_owned(std::move(shader),constants.values(),width,height,depth_scale,reason,attributes_bounded,
                         constant_generation);
 }
 std::shared_ptr<const VertexDrawData> VertexDrawData::create_owned(std::shared_ptr<const VertexProgramSnapshot> shader,
     const float (&constants)[192][4],
     float width,float height,float depth_scale,std::string& reason,bool attributes_bounded,
-    const VertexBytesToProve* vertex_bytes,uint64_t constant_generation) {
+    uint64_t constant_generation) {
+    auto pending = begin(std::move(shader),constants,width,height,depth_scale,reason,constant_generation);
+    if (!pending) return {};
+    return std::move(pending).finish(attributes_bounded);
+}
+VertexDrawData::Pending VertexDrawData::begin(std::shared_ptr<const VertexProgramSnapshot> shader,
+    const VertexConstantRegisters& constants, float width, float height, float depth_scale, std::string& reason,
+    uint64_t constant_generation) {
+    return begin(std::move(shader),constants.values(),width,height,depth_scale,reason,constant_generation);
+}
+VertexDrawData::Pending VertexDrawData::begin(std::shared_ptr<const VertexProgramSnapshot> shader,
+    const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
+    uint64_t constant_generation) {
     reason.clear();
     if (!shader) { reason = "vertex snapshot has no program"; return {}; }
     if (!std::isfinite(width) || !std::isfinite(height) || !std::isfinite(depth_scale) ||
@@ -127,22 +127,19 @@ std::shared_ptr<const VertexDrawData> VertexDrawData::create_owned(std::shared_p
     // classification. Only explicit reference diagnostics inspect ranges.
     // Selecting the bounded program is the one exception: its exactness needs
     // every bound constant within xshader::vertex_value_bounded, and every
-    // attribute lane the draw reads.
+    // attribute lane the draw reads (the producer's proof, see Pending).
     //
-    // Cheapest checks first. A draw can take the bounded program only if the
-    // snapshot has one and the caller has (or can still produce) a bounded
-    // verdict for its attributes. The constants are checked in the copy loop
-    // itself: a value is bounded when its sign-cleared bits are at most
-    // xshader::kBoundedMagnitudeBits, so the running maximum of those bits
-    // decides all of them at once (the predicate vertex_value_bounded
-    // computes, without a call per row). The vertex bytes are scanned last, and
-    // only when everything before it passed.
+    // The constants are checked in the copy loop itself: a value is bounded
+    // when its sign-cleared bits are at most xshader::kBoundedMagnitudeBits,
+    // so the running maximum of those bits decides all of them at once (the
+    // predicate vertex_value_bounded computes, without a call per row). A
+    // snapshot with no bounded program checks nothing.
     std::vector<std::array<float, 4>> values(shader->lowered().constants.size());
-    const bool candidate = shader->bounded_lowering() && (vertex_bytes || attributes_bounded);
+    const bool candidate = shader->bounded_lowering() != nullptr;
     uint32_t largest_constant = 0;
     for (size_t i = 0; i < values.size(); ++i) {
         std::memcpy(values[i].data(), constants[shader->lowered().constants[i]], sizeof(float) * 4);
-        if (!candidate) continue;   // strict-only snapshots and unproven attributes check nothing
+        if (!candidate) continue;
         uint32_t bits[4];
         std::memcpy(bits, values[i].data(), sizeof bits);
         for (const uint32_t word : bits) {
@@ -150,10 +147,15 @@ std::shared_ptr<const VertexDrawData> VertexDrawData::create_owned(std::shared_p
             largest_constant = magnitude > largest_constant ? magnitude : largest_constant;
         }
     }
-    bool bounded = candidate && largest_constant <= xshader::kBoundedMagnitudeBits;
-    if (bounded && vertex_bytes) bounded = vertex_bytes->bounded();
-    const auto* lowering = bounded ? shader->bounded_lowering() : &shader->lowered();
-    return std::shared_ptr<const VertexDrawData>(new VertexDrawData(std::move(shader), std::move(values),
-        width,height,depth_scale,lowering,constant_generation));
+    Pending pending;
+    pending.needs_proof_ = candidate && largest_constant <= xshader::kBoundedMagnitudeBits;
+    pending.data_.reset(new VertexDrawData(std::move(shader), std::move(values), width, height, depth_scale,
+                                           nullptr, constant_generation));
+    return pending;
+}
+std::shared_ptr<const VertexDrawData> VertexDrawData::Pending::finish(bool attributes_bounded) && {
+    const auto& shader = *data_->shader_;
+    data_->lowering_ = needs_proof_ && attributes_bounded ? shader.bounded_lowering() : &shader.lowered();
+    return std::move(data_);
 }
 } // namespace rhi

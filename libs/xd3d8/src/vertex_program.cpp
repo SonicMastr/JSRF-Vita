@@ -236,23 +236,12 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
                 ++layout.count; break;
             }
         }
-        // Bounded vertex arithmetic (JSRF_FAST_VERTEX_LOWERING): the snapshot has
-        // a bounded program only when that option built it. Its exactness needs
-        // every float lane the GPU reads bounded, so VertexDrawData::create
-        // scans exactly the vertices copied below, after the cheaper checks
-        // (the constants, the program, the target) have passed. A compacted
-        // draw's GPU vertices are compacted->order() of `vertices`, not its
-        // first compacted->count() vertices: a used vertex past that prefix
-        // with a NaN, infinity or |x| > 2^24 lane must keep the strict
-        // program. The scan reads the same source bytes, in the same order, as
-        // the copy, and runs before it so that a draw the snapshot refuses
-        // leaves the arena untouched.
-        const rhi::VertexBytesToProve vertex_bytes{vertices, compacted ? compacted->order().data() : nullptr,
-                                                   compacted ? compacted->count() : count, &layout};
+        // Everything that can refuse the draw runs before the arena is touched: a draw the snapshot refuses leaves it
+        // as it was. begin() also checks the bound constants.
         std::string snapshot_reason;
-        auto data = rhi::VertexDrawData::create(shader.gpu_program,d.state.vs_constants,
-            space.width,space.height,space.zscale,snapshot_reason,vertex_bytes,d.state.vs_constant_generation);
-        if (!data) {
+        auto pending = rhi::VertexDrawData::begin(shader.gpu_program,d.state.vs_constants,
+            space.width,space.height,space.zscale,snapshot_reason,d.state.vs_constant_generation);
+        if (!pending) {
             const std::string what = snapshot_reason + "; draw skipped (range)";
             xkrnl::warn_once("GPU vertex recording", shader.handle, what.c_str());
             reason = SkipReason::Range;
@@ -267,6 +256,18 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
         } else {
             call.vertices = frame.append(vertices,size_t(count)*stride);
         }
+        // Bounded vertex arithmetic (JSRF_FAST_VERTEX_LOWERING): the snapshot has a bounded program only when that
+        // option built it. Its exactness needs every float lane the GPU reads bounded, so scan exactly the vertices
+        // just copied, only when the cheaper checks (the program, the constants) left the bounded program possible.
+        // The scan reads the arena copy rather than the guest's bytes: the copy has just been written, so the pass is
+        // CPU-cache-hot (reading the guest vertices cold cost the Vita about 9 ms per heavy-scene frame, M17 notes).
+        // A compacted draw's copy holds exactly its used vertices (compacted->order() of `vertices`, not the first
+        // compacted->count()), contiguously: a used vertex past that prefix with a NaN, infinity or |x| > 2^24 lane
+        // must keep the strict program, and the copy has it.
+        const size_t drawn_vertices = compacted ? compacted->count() : count;
+        const bool attributes_bounded = pending.needs_attribute_proof() &&
+            rhi::VertexBoundsScan(layout).bounded(frame.arena_bytes(call.vertices), drawn_vertices);
+        auto data = std::move(pending).finish(attributes_bounded);
         call.layout = layout; call.vertex_data = std::move(data);
         call.viewport = {0,0,width,height,0,1};
         call.program.vertex = rhi::VertexMode::Nv2a;

@@ -46,15 +46,4 @@ private:
     Run runs_[kMaxAttributes];        // run path: the float attributes in layout order
 };
 
-// The draw's vertex bytes, to be proved bounded when (and only if) a draw's other bindings make the bounded program
-// possible. VertexDrawData::create checks the constants first and runs this last. `order` is null for the contiguous
-// vertices [0, count). The pointed-to layout must outlive the call.
-struct VertexBytesToProve {
-    const uint8_t* vertices;
-    const uint16_t* order;
-    size_t count;
-    const VertexLayout* layout;
-    bool bounded() const;
-};
-
 } // namespace rhi

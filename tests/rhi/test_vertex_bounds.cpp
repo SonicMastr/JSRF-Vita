@@ -304,60 +304,61 @@ std::shared_ptr<const rhi::VertexProgramSnapshot> bounded_snapshot(bool with_bou
 }
 }
 
-TEST_CASE("a draw whose constants are unbounded never has its vertex bytes read") {
+TEST_CASE("a draw whose constants are unbounded asks for no attribute proof, whatever the attributes") {
     const auto both = bounded_snapshot(true);
     const auto strict = bounded_snapshot(false);
     REQUIRE(both->bounded_lowering() != nullptr);
-    rhi::VertexLayout layout;
-    layout.stride = 16; layout.count = 1;
-    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
-    // A pointer that cannot be read: the scan would crash on it, so reaching it is a failure.
-    const rhi::VertexBytesToProve unreadable{reinterpret_cast<const uint8_t*>(sizeof(void*)), nullptr, 1000, &layout};
     float constants[192][4]{};
     std::string reason;
     const size_t slot = both->lowered().constants.at(0);
     for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::nextafter(0x1p24f, 1.0e30f),
                       -std::numeric_limits<float>::infinity()}) {
         constants[slot][2] = bad;
-        auto data = rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, unreadable);
+        auto pending = rhi::VertexDrawData::begin(both, constants, 640, 480, 1, reason);
+        REQUIRE(bool(pending));
+        CHECK_FALSE(pending.needs_attribute_proof());
+        // A verdict of true cannot select the bounded program: the constants already ruled it out.
+        auto data = std::move(pending).finish(true);
         REQUIRE(bool(data));
         CHECK(&data->lowering() == &both->lowered());
         CHECK(std::memcmp(data->constants()[0].data(), constants[slot], 16) == 0);
     }
     constants[slot][2] = 0;
-    // No bounded program: the vertex bytes are not read either, and the strict program is used.
-    auto data = rhi::VertexDrawData::create(strict, constants, 640, 480, 1, reason, unreadable);
-    REQUIRE(bool(data));
+    // No bounded program: nothing to prove, and the strict program is used whatever the verdict.
+    auto no_program = rhi::VertexDrawData::begin(strict, constants, 640, 480, 1, reason);
+    REQUIRE(bool(no_program));
+    CHECK_FALSE(no_program.needs_attribute_proof());
+    auto data = std::move(no_program).finish(true);
     CHECK(&data->lowering() == &strict->lowered());
-    // An invalid target is refused before anything is read.
-    CHECK_FALSE(bool(rhi::VertexDrawData::create(both, constants, 0, 480, 1, reason, unreadable)));
+    // A refused draw is an empty Pending with the reason, before any vertex could have been copied.
+    CHECK_FALSE(bool(rhi::VertexDrawData::begin(both, constants, 0, 480, 1, reason)));
+    CHECK(reason == "vertex snapshot has invalid target dimensions");
+    CHECK_FALSE(bool(rhi::VertexDrawData::begin(nullptr, constants, 640, 480, 1, reason)));
+    CHECK(reason == "vertex snapshot has no program");
 }
 
-TEST_CASE("a draw with bounded constants takes the bounded program exactly when its vertex bytes are bounded") {
+TEST_CASE("a draw with bounded constants takes the bounded program exactly when its attribute proof holds") {
     const auto both = bounded_snapshot(true);
-    rhi::VertexLayout layout;
-    layout.stride = 16; layout.count = 1;
-    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
-    float vertices[3][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}};
-    const auto* bytes = reinterpret_cast<const uint8_t*>(vertices);
     float constants[192][4]{};
+    constants[both->lowered().constants.at(0)][0] = 0x1p24f;   // the limit itself is bounded
     std::string reason;
-    const auto select = [&](const rhi::VertexBytesToProve& prove) {
-        auto data = rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, prove);
-        REQUIRE(bool(data));
-        return &data->lowering() == both->bounded_lowering();
-    };
-    CHECK(select({bytes, nullptr, 3, &layout}));
-    const uint16_t order[] = {2, 0};
-    CHECK(select({bytes, order, 2, &layout}));
-    vertices[1][2] = std::numeric_limits<float>::infinity();
-    CHECK_FALSE(select({bytes, nullptr, 3, &layout}));
-    CHECK(select({bytes, order, 2, &layout}));      // vertex 1 is not drawn
-    CHECK(select({bytes, nullptr, 1, &layout}));
-    // The VertexConstantRegisters overload makes the same choice.
-    rhi::VertexConstantRegisters registers;
-    auto data = rhi::VertexDrawData::create(both, registers, 640, 480, 1, reason,
-                                            rhi::VertexBytesToProve{bytes, nullptr, 3, &layout});
+    auto pending = rhi::VertexDrawData::begin(both, constants, 640, 480, 1, reason, 7);
+    REQUIRE(bool(pending));
+    CHECK(pending.needs_attribute_proof());
+    auto data = std::move(pending).finish(true);
     REQUIRE(bool(data));
+    CHECK(&data->lowering() == both->bounded_lowering());
+    CHECK(data->constant_generation() == 7);
+    CHECK(data->width() == 640);
+    pending = rhi::VertexDrawData::begin(both, constants, 640, 480, 1, reason);
+    data = std::move(pending).finish(false);
     CHECK(&data->lowering() == &both->lowered());
+    // The VertexConstantRegisters overload makes the same choice, and create() with a verdict is the same two steps.
+    rhi::VertexConstantRegisters registers;
+    auto from_registers = rhi::VertexDrawData::begin(both, registers, 640, 480, 1, reason);
+    REQUIRE(bool(from_registers));
+    CHECK(from_registers.needs_attribute_proof());
+    CHECK(&rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, true)->lowering() ==
+          both->bounded_lowering());
+    CHECK(&rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, false)->lowering() == &both->lowered());
 }

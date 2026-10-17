@@ -107,9 +107,4 @@ bool VertexBoundsScan::bounded(const uint8_t* vertices, const uint16_t* order, s
     return scan(count, [=](size_t i) { return vertices + size_t(order[i]) * stride; });
 }
 
-bool VertexBytesToProve::bounded() const {
-    const VertexBoundsScan scan(*layout);
-    return order ? scan.bounded(vertices, order, count) : scan.bounded(vertices, count);
-}
-
 } // namespace rhi
