@@ -21,7 +21,8 @@
 //                          register_buffer declaration and the CPU writer cannot disagree. Reuse compares the new block
 //                          against a host copy of the last block written (never the uncached slot) with 32-bit word
 //                          loads (Vita newlib's memcmp is a byte loop), and needs the same layout.
-//   fixed vertex           The 352-byte VertexUniforms, rounded to 384, compared the same way.
+//   fixed vertex           The 352-byte VertexUniforms, rounded to 384, with world_view_proj's z column doubled
+//                          (fixed_vertex_cg.h: the program's clip z is then z - w), compared the same way.
 //
 // Blocks are never reused across frames, so slot retirement stays per frame (M17-D6): call restart_reuse() at the start
 // of every frame, and also when a frame continues into another slot, because a block written to one slot cannot be
@@ -173,7 +174,8 @@ public:
     // stage's sampler LOD bias.
     Block fragment_block(const FragmentProgramKey& key, const DrawCall& draw);
 
-    // The fixed-function vertex uniforms.
+    // The fixed-function vertex uniforms, as the GXM program reads them: world_view_proj's z column (elements 2, 6,
+    // 10 and 14) times 2, every other value as it is.
     Block fixed_block(const VertexUniforms& uniforms);
 
     // Whether the default uniform buffer of `stage` must be reserved and written again before this draw (spec M17-D6):
@@ -216,6 +218,7 @@ private:
 
     bool fixed_valid_ = false;
     std::array<uint32_t, sizeof(VertexUniforms) / 4> fixed_last_{};
+    std::array<uint32_t, sizeof(VertexUniforms) / 4> fixed_scratch_{};
 
     DefaultState defaults_[2];
     Stats stats_;

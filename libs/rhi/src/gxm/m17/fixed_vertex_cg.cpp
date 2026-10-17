@@ -264,9 +264,16 @@ std::string build_fixed_vertex_cg(const FixedVertexKey& key) {
                 "    out_uv3 = in_uv3;\n";
 
     // D3D's clip space to GXM's: depth goes from [0, w] to [-w, w] once; y keeps its sign because the viewport's y
-    // scale is negative (spec M17-D4), where the GLSL negates y for GL's bottom-up viewport.
-    text += "    out_clip = float4(d3d_position.x, d3d_position.y, 2.0 * d3d_position.z - d3d_position.w, "
-            "d3d_position.w);\n";
+    // scale is negative (spec M17-D4), where the GLSL negates y for GL's bottom-up viewport. A fixed-function program's
+    // z is already doubled: the CPU writes world_view_proj's z column times 2 (UniformPlanner::fixed_block), so the
+    // last row is one four-lane multiply-add and the tail one subtraction (psp2shaderperf: one cycle less). Scaling by
+    // 2 commutes with every rounding of the row's products and sums, so z' - w is the round(2z - w) the mad gave
+    // (barring a z term below 2^-125 or above 2^126, where flushing or overflow differs).
+    if (fixed)
+        text += "    out_clip = float4(d3d_position.x, d3d_position.y, d3d_position.z - d3d_position.w, d3d_position.w);\n";
+    else
+        text += "    out_clip = float4(d3d_position.x, d3d_position.y, 2.0 * d3d_position.z - d3d_position.w, "
+                "d3d_position.w);\n";
     if (key.points)
         text += reads_point_size(key) ? "    out_point_size = max(1.0, in_point_size);\n"
                                       : "    out_point_size = 1.0;\n";

@@ -1,7 +1,10 @@
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <fstream>
+#include <random>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -90,11 +93,39 @@ TEST_CASE("fixed vertex Cg: a pre-transformed position passes through with its o
 
 TEST_CASE("fixed vertex Cg: the clip tail converts depth once and does not negate y") {
     // GXM's negative-Y viewport handles the orientation (spec M17-D9a, orientation paragraph of M17-D4); the GLSL
-    // negates y because GL's viewport is bottom-up.
-    for (const FixedVertexKey& key : {fixed_function(), pre_transformed()}) {
-        const std::string source = build_fixed_vertex_cg(key);
-        CHECK(contains(source, "out_clip = float4(d3d_position.x, d3d_position.y, "
-                               "2.0 * d3d_position.z - d3d_position.w, d3d_position.w);"));
+    // negates y because GL's viewport is bottom-up. A fixed-function program's z is already doubled by the CPU
+    // (world_view_proj's z column, UniformPlanner::fixed_block), so its tail subtracts w; a pre-transformed one doubles.
+    CHECK(contains(build_fixed_vertex_cg(fixed_function()),
+                   "out_clip = float4(d3d_position.x, d3d_position.y, d3d_position.z - d3d_position.w, d3d_position.w);"));
+    CHECK(contains(build_fixed_vertex_cg(pre_transformed()), "out_clip = float4(d3d_position.x, d3d_position.y, "
+                                                             "2.0 * d3d_position.z - d3d_position.w, d3d_position.w);"));
+}
+
+TEST_CASE("fixed vertex Cg: the doubled z column gives the clip z the 2z - w tail gave") {
+    // transform_rows is x*row0 + y*row1 + z*row2 + w*row3, left to right. With every row's z doubled, each product and
+    // each sum of the z lane is exactly twice the original (scaling by 2 commutes with rounding), so z' - w rounds the
+    // same 2z - w the old tail's multiply-add rounded, fused or not. Random projections and positions of the size the
+    // game uses, compared bit for bit.
+    std::mt19937 engine(0x2D);
+    std::uniform_real_distribution<float> entry(-4.0f, 4.0f), coordinate(-2000.0f, 2000.0f);
+    const auto bits = [](float value) { uint32_t out; std::memcpy(&out, &value, 4); return out; };
+    for (int sample = 0; sample < 200000; ++sample) {
+        float rows[4][4];
+        for (auto& row : rows) for (float& value : row) value = entry(engine);
+        const float position[4] = {coordinate(engine), coordinate(engine), coordinate(engine), 1.0f};
+        const auto lane = [&](int column, float scale) {
+            float sum = position[0] * (rows[0][column] * scale);
+            for (int row = 1; row < 4; ++row) sum = sum + position[row] * (rows[row][column] * scale);
+            return sum;
+        };
+        const float z = lane(2, 1.0f), w = lane(3, 1.0f), doubled = lane(2, 2.0f);
+        const float separate = 2.0f * z - w;
+        const float fused = float(2.0 * double(z) - double(w));
+        const float now = doubled - w;
+        if (bits(doubled) != bits(2.0f * z) || bits(now) != bits(separate) || bits(now) != bits(fused)) {
+            FAIL_CHECK("sample " << sample << ": z " << z << " w " << w);
+            break;
+        }
     }
 }
 

@@ -535,7 +535,11 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   stages 0 and 1 take UV0, UV1 or CameraSpaceNormal `(n,1)`, and with a texture matrix a UV becomes
   `(u,v,1,0) × tex_matrix[n]`; stages 2 and 3 pass UV2 and UV3 through (M5-D5); lit diffuse is
   `saturate(emissive + ambient + light_ambient + max(0, N·-L) × light_diffuse × material_diffuse)` with alpha
-  `saturate(material_diffuse.a)`, lit specular 0.
+  `saturate(material_diffuse.a)`, lit specular 0. The GXM block holds world_view_proj with its z column doubled
+  (amended 2026-10-17, cycle tuning: `UniformPlanner::fixed_block`), so the clip tail is `z - w` where it was
+  `2z - w`: scaling by 2 commutes with every rounding of the row's products and sums, so the result is the same
+  round(2z - w), barring a z term below 2^-125 or above 2^126; the last row is one four-lane multiply-add
+  (psp2shaderperf: one cycle less in every fixed-function program). Pre-transformed programs keep `2z - w`.
 - **PreTransformed**: clip-space position, colours, UV2 and UV3 pass through; stages 0 and 1 select UV1 when the source
   is UV1 and UV0 otherwise (plan ruling R8); no lighting, no matrices, no vertex uniforms.
 

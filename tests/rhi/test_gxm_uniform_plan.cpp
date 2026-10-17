@@ -306,24 +306,52 @@ TEST_CASE("uniform plan: a program with no constants plans no NV2A block and cou
     CHECK(planner.stats().nv2a.total() == 0);
 }
 
+TEST_CASE("uniform plan: the fixed block is VertexUniforms with world_view_proj's z column doubled") {
+    // fixed_vertex_cg.h: the program's clip z is z - w because the CPU writes the z column times 2.
+    UniformPlanner planner;
+    VertexUniforms uniforms{};
+    for (int i = 0; i < 16; ++i) uniforms.world_view_proj[i] = float(i) + 0.25f;
+    for (int i = 0; i < 16; ++i) uniforms.world_view[i] = float(100 + i);
+    uniforms.ambient[3] = 7.0f;
+    const Block block = planner.fixed_block(uniforms);
+    REQUIRE(block.data_bytes == sizeof(VertexUniforms));
+    VertexUniforms written;
+    std::memcpy(&written, block.data, sizeof written);
+    for (int i = 0; i < 16; ++i)
+        CHECK(written.world_view_proj[i] == (i % 4 == 2 ? 2.0f : 1.0f) * uniforms.world_view_proj[i]);
+    CHECK(std::memcmp(written.world_view, uniforms.world_view, sizeof uniforms.world_view) == 0);
+    CHECK(written.ambient[3] == 7.0f);
+    // The same uniforms reuse the block; a changed z entry does not.
+    CHECK(planner.fixed_block(uniforms).reuse);
+    uniforms.world_view_proj[6] = -1.0f;
+    CHECK_FALSE(planner.fixed_block(uniforms).reuse);
+}
+
 TEST_CASE("uniform plan: fixed reuse compares against the host copy") {
     UniformPlanner planner;
     VertexUniforms uniforms{};
     for (int i = 0; i < 16; ++i) uniforms.world_view_proj[i] = float(i);
     uniforms.light_direction[1] = 0.5f;
 
+    // The block is the struct with world_view_proj's z column doubled (fixed_vertex_cg.h).
+    const auto as_written = [](VertexUniforms values) {
+        for (int row = 0; row < 4; ++row) values.world_view_proj[4 * row + 2] *= 2.0f;
+        return values;
+    };
     const Block first = planner.fixed_block(uniforms);
     CHECK_FALSE(first.reuse);
     CHECK(first.bytes == 384);
     CHECK(first.data_bytes == sizeof(VertexUniforms));
-    CHECK(std::memcmp(first.data, &uniforms, sizeof uniforms) == 0);
+    VertexUniforms expected = as_written(uniforms);
+    CHECK(std::memcmp(first.data, &expected, sizeof expected) == 0);
 
     CHECK(planner.fixed_block(uniforms).reuse);
 
     uniforms.ambient[3] = 1.0f;   // the very last float
     const Block changed = planner.fixed_block(uniforms);
     CHECK_FALSE(changed.reuse);
-    CHECK(std::memcmp(changed.data, &uniforms, sizeof uniforms) == 0);
+    expected = as_written(uniforms);
+    CHECK(std::memcmp(changed.data, &expected, sizeof expected) == 0);
     CHECK(planner.fixed_block(uniforms).reuse);
 
     // Bit patterns, not float equality: -0 is a different block from +0.

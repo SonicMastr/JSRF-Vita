@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 #include "gles2/combiner_source.h"
@@ -360,9 +361,15 @@ Block UniformPlanner::fragment_block(const FragmentProgramKey& key, const DrawCa
 
 Block UniformPlanner::fixed_block(const VertexUniforms& uniforms) {
     static_assert(sizeof(VertexUniforms) % 4 == 0, "VertexUniforms is compared in 32-bit words");
-    const bool reuse = fixed_valid_ && equal_words(fixed_last_.data(), &uniforms, sizeof uniforms);
+    static_assert(offsetof(VertexUniforms, world_view_proj) == 0, "world_view_proj is the block's first 16 floats");
+    // The block the program reads: the struct, with world_view_proj's z column doubled (fixed_vertex_cg.h). x2 is
+    // exact for every float but one whose double overflows (|x| >= 2^127), far beyond any projection.
+    VertexUniforms doubled = uniforms;
+    for (int row = 0; row < 4; ++row) doubled.world_view_proj[4 * row + 2] *= 2.0f;
+    std::memcpy(fixed_scratch_.data(), &doubled, sizeof doubled);
+    const bool reuse = fixed_valid_ && equal_words(fixed_last_.data(), fixed_scratch_.data(), sizeof doubled);
     if (!reuse) {
-        std::memcpy(fixed_last_.data(), &uniforms, sizeof uniforms);
+        fixed_last_ = fixed_scratch_;
         fixed_valid_ = true;
     }
 

@@ -21,8 +21,10 @@
 //                stage_fragment (the draw's fragment program is a stage one) only what a stage program reads:
 //                POSITION, COLOR0, and the .xy of stages 0 and 1 as float2 TEXCOORD0 and TEXCOORD1 (still one range
 //                from 0), plus PSIZE for points; the specular colour and UV2-3 are then not read either.
-//   uniforms     rhi::VertexUniforms in one `#pragma register_buffer BUFFER[0]` block (spec M17-D6), declared field by
-//                field in struct order, so each field sits at the offset it has in the C++ struct
+//   uniforms     rhi::VertexUniforms in one `#pragma register_buffer BUFFER[0]` block (spec M17-D6), with
+//                world_view_proj's z column (elements 2, 6, 10, 14) doubled by the CPU (UniformPlanner::fixed_block;
+//                the clip tail then subtracts w once), declared field by field in struct order, so each field sits at
+//                the offset it has in the C++ struct
 //                (vertex_uniform_fields()). A program declares the prefix of the struct it reads: the fields
 //                before a used field are declared as padding, the fields after the last used one are not, so a draw
 //                with no lighting needs only the first rows of secondary-attribute space. The CPU writes all 352
