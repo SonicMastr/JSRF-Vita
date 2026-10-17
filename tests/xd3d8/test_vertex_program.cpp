@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <cstring>
+#include <limits>
 #include <algorithm>
 #include <vector>
 #include <rhi/native_vertices.h>
@@ -704,4 +705,36 @@ TEST_CASE("GPU vertex recording compacts loops quad strips and polygons without 
         std::string reason;
         CHECK_MESSAGE(rhi::lower_native_vertex_draw(frame, draw, fallback, reason), reason);
     }
+}
+
+TEST_CASE("GPU vertex recording selects the bounded program only when the option and the bindings allow it") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    const auto handle = create_vs144_like_shader();
+    auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr); REQUIRE(bool(shader->gpu_program));
+    // JSRF_GLES2_FAST_VERTEX_LOWERING decides whether a bounded program exists.
+    const bool option = JSRF_GLES2_FAST_VERTEX_LOWERING != 0;
+    CHECK((shader->gpu_program->bounded_lowering() != nullptr) == option);
+    const auto record = [&](const Vertex& vertex) {
+        rhi::FrameList frame;
+        rhi::DrawCall call; detail::SkipReason reason = detail::SkipReason::State;
+        REQUIRE(detail::record_program_vertices(detail::device(),*shader,bytes(&vertex),sizeof(Vertex),1,frame,call,reason));
+        REQUIRE(bool(call.vertex_data));
+        return call.vertex_data->lowering().arithmetic;
+    };
+    const auto bounded = option ? xshader::VertexArithmetic::Bounded : xshader::VertexArithmetic::Strict;
+    const float finite[] = {1, -2, 0.5f, 1};
+    D3DDevice_SetVertexShaderConstant(11,g_as<float>(finite),1);
+    CHECK(record(kVertices[0]) == bounded);
+    Vertex nan_vertex = kVertices[0];
+    nan_vertex.position[1] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(record(nan_vertex) == xshader::VertexArithmetic::Strict);
+    const float infinite[] = {1, -2, std::numeric_limits<float>::infinity(), 1};
+    D3DDevice_SetVertexShaderConstant(11,g_as<float>(infinite),1);
+    CHECK(record(kVertices[0]) == xshader::VertexArithmetic::Strict);
+    detail::device().state.vs_constants.clear();
+    D3DDevice_DeleteVertexShader(handle);
 }
