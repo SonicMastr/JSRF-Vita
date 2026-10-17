@@ -446,8 +446,11 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   for a gap or a range not starting at 0, `shader_patcher.h:470-476`); the bank build checks it by reflection.
 - **Compile**: `psp2cgc` (profiles `sce_vp_psp2`, `sce_fp_psp2`), registered directly after `sceGxmProgramCheck`.
   Fragment programs at `-O3` with fast math as production uses it and fast precision off; strict NV2A vertex programs
-  with fast math off at the highest level whose device fixtures stay exact; bounded vertex programs at `-O3`. A program
-  that fails at a level is built at the next lower one, recorded in the bank manifest.
+  with fast math off at the highest level whose device fixtures stay exact; bounded vertex programs at `-O3` with fast
+  math off as well (amended 2026-10-17: psp2cgc's default fast math reassociates the NV2A's left-to-right sums, a DP4's
+  p0+p1+p2+p3 compiled to p0+(p1+(p3+p2)), which M16-D3a's bounded exactness does not allow; the GLES2 path has always
+  compiled bounded pairs with fast math off). A program that fails at a level is built at the next lower one, recorded
+  in the bank manifest.
 - **Parallel mode**: bounded vertex programs and all fragment programs contain no data-dependent branches, checked
   with `psp2shaderperf` at bank build time. Strict programs keep their data-dependent helpers (`nv_add`,
   `nv_colour4`); `psp2shaderperf` does not finish on them, so the build records a count of the branching constructs in

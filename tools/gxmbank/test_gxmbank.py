@@ -468,7 +468,7 @@ class CompileTests(BankTestCase):
         self.assertEqual(by_family[('stage', None)]['options'], ['-O3'])
         self.assertEqual(by_family[('fixed-vertex', None)]['options'], ['-O3'])
         self.assertEqual(by_family[('nv2a-vertex', 'strict')]['options'], ['-O3', '-nofastmath'])
-        self.assertEqual(by_family[('nv2a-vertex', 'bounded')]['options'], ['-O3'])
+        self.assertEqual(by_family[('nv2a-vertex', 'bounded')]['options'], ['-O3', '-nofastmath'])
         for compile_info in by_family.values():
             self.assertEqual(compile_info['level'], 3)
             self.assertIsNone(compile_info['fallback'])
@@ -514,6 +514,22 @@ class CompileTests(BankTestCase):
         calls = len(self.tools.compile_calls)
         b.compile()
         self.assertEqual(len(self.tools.compile_calls), calls)
+
+    def test_a_gxp_built_with_other_options_is_compiled_again(self):
+        # A work folder from a builder that compiled bounded NV2A programs with fast math on: the same Cg and level,
+        # other options. The GXP is rebuilt with the options this builder gives.
+        b = self.through_emit([nv2a_key(5, lowering=1)])
+        b.compile()
+        manifest = self.manifest()
+        entry = [e for e in manifest['entries'] if e.get('lowering') == 'bounded'][0]
+        entry['compile']['options'] = ['-O3']
+        b.save(manifest)
+        calls = len(self.tools.compile_calls)
+        b.compile()
+        self.assertEqual(len(self.tools.compile_calls), calls + 1)
+        self.assertEqual(self.tools.compile_calls[-1][2], ('-O3', '-nofastmath'))
+        rebuilt = [e for e in self.manifest()['entries'] if e.get('lowering') == 'bounded'][0]
+        self.assertEqual(rebuilt['compile']['options'], ['-O3', '-nofastmath'])
 
 
 class IncrementalTests(BankTestCase):

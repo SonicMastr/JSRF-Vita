@@ -309,10 +309,11 @@ TEST_CASE("NV2A Cg: the strict program holds no bounded product and the bounded 
 
 namespace {
 // Strict programs: fast math off (the bank builder compiles them with -nofastmath), once at the highest level and once
-// at the M16 bank's setting. Bounded programs: -O3 with the compiler's default math (M17-D9 "Compile").
+// at the M16 bank's setting. Bounded programs: -O3 with fast math off too (M17-D9 "Compile"): fast math reassociates the
+// NV2A's left-to-right sums.
 const std::vector<std::string> kStrictOptionsO3 = {"-O3", "-nofastmath"};
 const std::vector<std::string> kStrictOptionsM16 = {"-O1", "-nofastmath", "-bestprecision", "-nofastint", "-Werror"};
-const std::vector<std::string> kBoundedOptions = {"-O3"};
+const std::vector<std::string> kBoundedOptions = {"-O3", "-nofastmath"};
 
 bool compile_all(const char* what, const std::string& source, const std::vector<std::string>& options) {
     const auto result = test_support::compile_cg(source, "sce_vp_psp2", options);
@@ -343,7 +344,7 @@ TEST_CASE("NV2A Cg: psp2cgc compiles the fixture programs in both lowerings") {
         REQUIRE_MESSAGE(!bounded.empty(), label);
         compile_all((label + " strict -O3 -nofastmath").c_str(), strict, kStrictOptionsO3);
         compile_all((label + " strict M16 options").c_str(), strict, kStrictOptionsM16);
-        compile_all((label + " bounded -O3").c_str(), bounded, kBoundedOptions);
+        compile_all((label + " bounded -O3 -nofastmath").c_str(), bounded, kBoundedOptions);
         ++index;
     }
     CHECK(index > 20);
@@ -364,7 +365,7 @@ TEST_CASE("NV2A Cg: psp2cgc compiles a relative-addressed program and a point va
                                                   : (points ? "static points" : "static");
             compile_all((std::string(kind) + " strict -O3 -nofastmath").c_str(), strict, kStrictOptionsO3);
             compile_all((std::string(kind) + " strict M16 options").c_str(), strict, kStrictOptionsM16);
-            compile_all((std::string(kind) + " bounded -O3").c_str(), bounded, kBoundedOptions);
+            compile_all((std::string(kind) + " bounded -O3 -nofastmath").c_str(), bounded, kBoundedOptions);
         }
     }
 }

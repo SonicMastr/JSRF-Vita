@@ -906,7 +906,11 @@ class Builder:
     # -- compile --
     @staticmethod
     def options_for(entry, level):
-        if entry['family'] == 'nv2a-vertex' and entry['lowering'] == 'strict':
+        # Every NV2A vertex program, strict and bounded, is compiled with fast math off (spec M17-D9 "Compile"). psp2cgc's
+        # default fast math reassociates sums (a DP4's left-to-right p0+p1+p2+p3 compiled to p0+(p1+(p3+p2))), and the
+        # NV2A order is part of what both lowerings reproduce (spec M16-D3a; the GLES2 path compiles every NV2A pair,
+        # bounded ones included, with fast math off).
+        if entry['family'] == 'nv2a-vertex':
             return ['-O%d' % level, '-nofastmath']
         return ['-O%d' % level]
 
@@ -929,8 +933,11 @@ class Builder:
             requested = self.requested_level(entry, strict_level)
             previous = entry.get('compile')
             gxp_path = self.entry_dir(entry) / 'program.gxp'
+            # A GXP is reused only when it was built from the same Cg, at the same requested level and with the
+            # options this builder now gives that level: a change of options (fast math) rebuilds it.
             if (previous and previous.get('ok') and previous.get('cg_sha256') == entry['cg_sha256'] and
                     previous.get('requested_level') == requested and gxp_path.is_file() and
+                    previous.get('options') == self.options_for(entry, previous.get('level', requested)) and
                     previous.get('compiler_sha256') == manifest['compiler']['sha256']):
                 return entry, previous
             attempts = []
