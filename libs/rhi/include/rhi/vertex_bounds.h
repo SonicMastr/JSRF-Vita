@@ -7,6 +7,11 @@
 #include "rhi/draw_types.h"
 
 namespace rhi {
+namespace detail {
+// Four consecutive words of a vertex starting at byte_offset, with the lane masks applied to them: 0x7FFFFFFF on a
+// float lane (clears the sign), 0 on any other word (never reads as large).
+struct LaneGroup { uint32_t mask[4]; uint16_t byte_offset; };
+} // namespace detail
 
 // The prepared scan of one vertex layout. Bounded means the same as xshader::vertex_values_bounded on every float lane
 // (Float1..Float4) of every attribute of every vertex read; UByte4Norm lanes are bytes / 255 and are not read.
@@ -33,15 +38,13 @@ public:
 private:
     static constexpr size_t kMaxAttributes = 8;
     static constexpr size_t kMaxWords = 32;           // the word path's stride limit, 128 bytes
-    // Four consecutive words of the vertex, starting at word index `word`, with their lane masks.
-    struct Group { uint32_t mask[4]; uint16_t byte_offset; };
     struct Run { uint16_t byte_offset; uint8_t lanes; };
     template <typename Visit> bool scan(size_t count, Visit vertex_at) const;
 
     uint16_t stride_ = 0;
     bool word_masked_ = false;
     uint8_t group_count_ = 0, tail_count_ = 0, run_count_ = 0;
-    Group groups_[kMaxWords / 4];
+    detail::LaneGroup groups_[kMaxWords / 4];
     uint16_t tail_offsets_[3] = {};   // float words after the last whole group of four (word path)
     Run runs_[kMaxAttributes];        // run path: the float attributes in layout order
 };

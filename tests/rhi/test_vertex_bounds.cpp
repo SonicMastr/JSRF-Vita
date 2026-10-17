@@ -362,3 +362,42 @@ TEST_CASE("a draw with bounded constants takes the bounded program exactly when 
           both->bounded_lowering());
     CHECK(&rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, false)->lowering() == &both->lowered());
 }
+
+TEST_CASE("the constants check decides exactly what vertex_values_bounded decides on the bound rows") {
+    const auto both = bounded_snapshot(true);
+    const auto& bound = both->lowered().constants;
+    REQUIRE_FALSE(bound.empty());
+    Random rng{0xFEED5};
+    size_t passed = 0, failed = 0;
+    for (int round = 0; round < 2000; ++round) {
+        float constants[192][4];
+        // Everything is bounded and random, except what a round injects: into a bound row (must decide) or into a row
+        // the program does not bind (must not matter).
+        for (auto& row : constants)
+            for (float& lane : row) lane = float(int(rng.below(4001)) - 2000) * 1.7f;
+        const uint32_t pick = rng.below(4);
+        if (pick != 0) {
+            const bool into_bound = pick != 3;
+            size_t row = into_bound ? bound[rng.below(uint32_t(bound.size()))] : rng.below(192);
+            if (!into_bound)
+                while (std::find(bound.begin(), bound.end(), row) != bound.end()) row = rng.below(192);
+            const float value = from_bits(kInteresting[rng.below(uint32_t(std::size(kInteresting)))]);
+            constants[row][rng.below(4)] = value;
+        }
+        bool expected = true;
+        for (const auto slot : bound) expected &= xshader::vertex_values_bounded(constants[slot], 4);
+        std::string reason;
+        auto pending = rhi::VertexDrawData::begin(both, constants, 640, 480, 1, reason);
+        REQUIRE(bool(pending));
+        CAPTURE(round);
+        CHECK(pending.needs_attribute_proof() == expected);
+        auto data = std::move(pending).finish(true);
+        CHECK((&data->lowering() == both->bounded_lowering()) == expected);
+        // The rows are owned bit for bit whatever their value, NaN payloads included.
+        for (size_t i = 0; i < bound.size(); ++i)
+            CHECK(std::memcmp(data->constants()[i].data(), constants[bound[i]], 16) == 0);
+        (expected ? passed : failed) += 1;
+    }
+    CHECK(passed > 300);
+    CHECK(failed > 300);
+}

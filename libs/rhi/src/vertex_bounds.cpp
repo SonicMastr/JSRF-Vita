@@ -48,7 +48,7 @@ VertexBoundsScan::VertexBoundsScan(const VertexLayout& layout) : stride_(layout.
         bool any = false;
         for (size_t k = 0; k < 4; ++k) any |= word_is_float[group * 4 + k];
         if (!any) continue;                                // a group with no float lane is not loaded at all
-        Group& entry = groups_[group_count_++];
+        detail::LaneGroup& entry = groups_[group_count_++];
         entry.byte_offset = uint16_t(group * 16);
         for (size_t k = 0; k < 4; ++k) entry.mask[k] = word_is_float[group * 4 + k] ? kMagnitudeMask : 0u;
     }
@@ -58,28 +58,77 @@ VertexBoundsScan::VertexBoundsScan(const VertexLayout& layout) : stride_(layout.
         if (word_is_float[word]) tail_offsets_[tail_count_++] = uint16_t(word * 4);
 }
 
+namespace {
+using detail::LaneGroup;
+
+#if JSRF_VERTEX_BOUNDS_NEON
+// The largest sign-cleared float lane word of `count` vertices, for a word-path layout with exactly N groups. N is a
+// constant, so the group loop unrolls: every mask and accumulator lives in a register for the whole draw, and each
+// vertex costs N loads, N ANDs and N maxes (one accumulator per group, so no dependency chain between groups).
+template <size_t N, typename VertexAt>
+inline uint32_t largest_in_groups(const LaneGroup* groups, size_t count, VertexAt vertex_at) {
+    uint32x4_t masks[N], largest[N];
+    uint16_t offsets[N];
+    for (size_t g = 0; g < N; ++g) {
+        masks[g] = vld1q_u32(groups[g].mask);
+        largest[g] = vdupq_n_u32(0);
+        offsets[g] = groups[g].byte_offset;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t* vertex = vertex_at(i);
+        for (size_t g = 0; g < N; ++g) {
+            // Byte loads: a vertex's address has no alignment promise (the arena, or guest memory).
+            const uint32x4_t words = vreinterpretq_u32_u8(vld1q_u8(vertex + offsets[g]));
+            largest[g] = vmaxq_u32(largest[g], vandq_u32(words, masks[g]));
+        }
+    }
+    uint32x4_t all = largest[0];
+    for (size_t g = 1; g < N; ++g) all = vmaxq_u32(all, largest[g]);
+    uint32x2_t reduced = vmax_u32(vget_low_u32(all), vget_high_u32(all));
+    reduced = vpmax_u32(reduced, reduced);
+    return vget_lane_u32(reduced, 0);
+}
+template <typename VertexAt>
+inline uint32_t largest_in_all_groups(const LaneGroup* groups, size_t group_count, size_t count, VertexAt vertex_at) {
+    switch (group_count) {
+        case 0: return 0;
+        case 1: return largest_in_groups<1>(groups, count, vertex_at);
+        case 2: return largest_in_groups<2>(groups, count, vertex_at);
+        case 3: return largest_in_groups<3>(groups, count, vertex_at);
+        case 4: return largest_in_groups<4>(groups, count, vertex_at);
+        case 5: return largest_in_groups<5>(groups, count, vertex_at);
+        case 6: return largest_in_groups<6>(groups, count, vertex_at);
+        case 7: return largest_in_groups<7>(groups, count, vertex_at);
+        default: return largest_in_groups<8>(groups, count, vertex_at);
+    }
+}
+#else
+template <typename VertexAt>
+inline uint32_t largest_in_all_groups(const LaneGroup* groups, size_t group_count, size_t count, VertexAt vertex_at) {
+    uint32_t largest = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t* vertex = vertex_at(i);
+        for (size_t g = 0; g < group_count; ++g)
+            for (size_t k = 0; k < 4; ++k)
+                largest = larger(largest, load_word(vertex + groups[g].byte_offset + k * 4) & groups[g].mask[k]);
+    }
+    return largest;
+}
+#endif
+} // namespace
+
 template <typename VertexAt>
 bool VertexBoundsScan::scan(size_t count, VertexAt vertex_at) const {
     uint32_t largest = 0;
-#if JSRF_VERTEX_BOUNDS_NEON
-    uint32x4_t largest_lanes = vdupq_n_u32(0);
-#endif
     if (word_masked_) {
-        for (size_t i = 0; i < count; ++i) {
-            const uint8_t* vertex = vertex_at(i);
-            for (size_t g = 0; g < group_count_; ++g) {
-                const Group& group = groups_[g];
-#if JSRF_VERTEX_BOUNDS_NEON
-                // Byte loads: a vertex's address has no alignment promise (the arena, or guest memory).
-                const uint32x4_t words = vreinterpretq_u32_u8(vld1q_u8(vertex + group.byte_offset));
-                largest_lanes = vmaxq_u32(largest_lanes, vandq_u32(words, vld1q_u32(group.mask)));
-#else
-                for (size_t k = 0; k < 4; ++k)
-                    largest = larger(largest, load_word(vertex + group.byte_offset + k * 4) & group.mask[k]);
-#endif
+        largest = largest_in_all_groups(groups_, group_count_, count, vertex_at);
+        // Words after the last whole group of four (a stride that is not a multiple of 16 bytes) are loaded one by one.
+        if (tail_count_) {
+            for (size_t i = 0; i < count; ++i) {
+                const uint8_t* vertex = vertex_at(i);
+                for (size_t t = 0; t < tail_count_; ++t)
+                    largest = larger(largest, load_word(vertex + tail_offsets_[t]) & kMagnitudeMask);
             }
-            for (size_t t = 0; t < tail_count_; ++t)
-                largest = larger(largest, load_word(vertex + tail_offsets_[t]) & kMagnitudeMask);
         }
     } else {
         for (size_t i = 0; i < count; ++i) {
@@ -89,11 +138,6 @@ bool VertexBoundsScan::scan(size_t count, VertexAt vertex_at) const {
                     largest = larger(largest, load_word(vertex + runs_[r].byte_offset + lane * 4) & kMagnitudeMask);
         }
     }
-#if JSRF_VERTEX_BOUNDS_NEON
-    uint32x2_t reduced = vmax_u32(vget_low_u32(largest_lanes), vget_high_u32(largest_lanes));
-    reduced = vpmax_u32(reduced, reduced);
-    largest = larger(largest, vget_lane_u32(reduced, 0));
-#endif
     return largest <= xshader::kBoundedMagnitudeBits;
 }
 
