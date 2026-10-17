@@ -196,7 +196,7 @@ margin. Until measured, figures are provisional.
 | colour and depth surfaces of RHI targets (M8-D3), scratch depth per size (M17-D4a) | CDRAM pool | READ\|WRITE | census of target sizes |
 | texture arena (best fit, 64-byte granules) | CDRAM | READ | census (swizzled layout, M17-D7) |
 | frame-slot rings (M17-D5) | uncached contiguous main (`USER_MAIN_PHYCONT_NC_RW`) | READ | 3 slots; census bytes (vertex and index runs, generated indices, uniform blocks, overfetch guard), whole MiB |
-| constant default-attribute stream (M17-D9a) | CDRAM | READ | under 1 KiB, in the texture arena's first block |
+| constant block (M17-D9a, D13): the zero input (offset 0), the fixed-function defaults (64), the white texel (256), the present quad (512) and its indices (768) | CDRAM | READ | 1 KiB, the texture arena's first block, written by `create_device` alone (`static_data.h`) |
 | static sequential `uint16_t` index buffer (M17-D5) | CDRAM | READ | 65,536 × 2 = 128 KiB |
 | probe buffer (`--probe-frames` only) | CDRAM | READ\|WRITE | 1,228,800 B |
 | render-target driver memory | `USER_MAIN_PHYCONT_NC_RW`, one memblock per target | **unmapped** (libgxm refuses a mapped one) | `sceGxmGetRenderTargetMemSize`, rounded to 1 MiB |
@@ -234,7 +234,10 @@ exit as `gxm patcher: buffer <a>/<size>, vertex usse <a>/<size>, fragment usse <
 ### M17-D4: frame walk, shadow state and the render-thread budget
 
 `execute(frame)` keeps the RHI's order: `rhi::validate`, the point-size check (M17-D1), `detail::apply_texture_commands`,
-then `commands()` in order with one counter per kind. Each draw compares its state with a shadow of what is bound and
+then `commands()` in order with one counter per kind. A frame's texture creates and uploads run before its first draw and
+its destroys after its last, as in the GLES2 backend, and every draw's keys are derived from that state
+(`KeyDeriver::apply_uploads` and `apply_destroys`; `KeyDeriver::walk`, which keys a draw by its command position, differs
+only for a frame that updates a texture after a draw that samples it). Each draw compares its state with a shadow of what is bound and
 emits only the changed calls: vertex and fragment program, vertex stream bases, textures per unit, user uniform buffer
 bases, depth func and write, stencil, cull, polygon mode (from the primitive: LINE for line lists and strips, POINT for
 point lists, FILL otherwise), fragment-program enable, viewport. libgxm state is sticky across draws and scenes except
@@ -255,7 +258,8 @@ The **GXM traps** found on the device are part of the shadow's tests: polygon mo
 points need PSIZE (`2026-10-11-m16-gxm-points.md`); scalar and float2 attributes reflect as four components; a zero
 colour mask disables the fragment program, which loses the alpha discard and the depth/stencil effects of a program
 that discards or replaces depth, so a draw with a zero mask keeps its program and is drawn with ZERO/ONE ADD blending
-(`2026-10-10-m16-gxm-raster.md`; a program without discard, such as the clear program of M17-D4a, loses nothing); the default 1e-5 W clamp is disabled once at start, and
+(`2026-10-10-m16-gxm-raster.md`; a program without discard, such as the clear program of M17-D4a, loses nothing); the default 1e-5 W clamp is disabled (with the two-sided state) after every `sceGxmBeginScene`, the form the M16 code validated on the device, by
+`DrawEmitter::scene_began` alone (two void calls a scene; it drops to once if the devkit shows BeginScene keeps it), and
 `sceGxmProgramGetSize` excludes 4-byte padding (`2026-10-10-m16-gxm-vertices.md`); viewport admission is not tied to
 attachment size (`2026-10-11-m16-gxm-viewport.md`).
 
@@ -615,8 +619,11 @@ pinned it goes on a core other than the display queue's.
    headroom block of M17-D3 is held from frame 1681 to the end of fast_route213 and attract, which complete with
    matching hashes; the boot and end-of-route lines report every pool, the patcher pools against their sizes, the
    free bytes and the heap's `mallinfo`.
-3. Device fixtures, in `apps/gxm_smoke` retargeted to `rhi::gxm::Renderer` through a test-only readback (its checks
-   that exist only for the diagnostic's contract are dropped; sampler checks sample at texel centres):
+3. Device fixtures, in `apps/gxm_smoke` retargeted to the renderer (`rhi::create_gxm_renderer`) through a test-only readback
+   (`Backend::read_color_image`, a 2D-engine copy into the probe buffer; its checks that exist only for the diagnostic's
+   contract are dropped; sampler checks sample at texel centres; the targets are 640x480 and the textures powers of two,
+   because the render-target budget holds no third size and the texture arena refuses the others; the fixtures need a bank of
+   their own, `gxm-smoke-bank.bin`, and a collector for their keys):
    - every stage and combiner family within 2/255 at texel centres, with M17-D1's exact discrete checks;
    - NV2A vertex programs, strict and bounded, exact against `xshader::run` through readback, including the RCC
      signed-zero, `0 × anything` and relative-address cases;
