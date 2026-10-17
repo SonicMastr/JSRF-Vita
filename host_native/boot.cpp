@@ -8,7 +8,9 @@
 #include <guest_memory.h>
 #include <kernel_imports.h>
 #include <model_walker_install.h>
+#include <collision_gather_install.h>
 #include <material_record_install.h>
+#include <attachment_install.h>
 #include <overrides.h>
 #include <rhi/rhi.h>
 #include <rhi/frame_census.h>
@@ -514,22 +516,42 @@ int boot(const Options& o) {
     bool model_walker_on = false;
     if (!native::install_model_walker(model_walker_on, err)) return fail(err + " (" + cert + ")");
     if (model_walker_on) {
-        // Read-only XBE/Ghidra5E9B0: SUB ESP,24; PUSH EBP; MOV EBP,[ESP+30].
+        // Read-only XBE/Ghidra 0x0005E9B0: SUB ESP,24; PUSH EBP; MOV EBP,[ESP+30].
         // This raw Cpu entry owns its original cdecl residue, unlike a game row.
         constexpr uint8_t expected[] = {0x83, 0xEC, 0x24, 0x55, 0x8B, 0x6C, 0x24, 0x30};
         if (std::memcmp(xmem::host<const uint8_t>(0x5E9B0), expected, sizeof expected) != 0)
             return fail("native model walker: original entry bytes differ (" + cert + ")");
         log::write(log::Level::Info, "native model walker: 0x0005E9B0 with eight selected typed helpers");
     }
+    bool collision_gather_on = false;
+    if (!native::install_collision_gather(collision_gather_on, err)) return fail(err + " (" + cert + ")");
+    if (collision_gather_on) {
+        // Read-only XBE/Ghidra 0x000163D0: PUSH EBP; MOV EBP,ESP; AND ESP,-8; SUB ESP,50h. The native body rebuilds
+        // this aligned frame and ends with the original's bare RET (0x000169C2).
+        constexpr uint8_t expected[] = {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8, 0x83, 0xEC, 0x50};
+        if (std::memcmp(xmem::host<const uint8_t>(0x163D0), expected, sizeof expected) != 0)
+            return fail("native collision gather: original entry bytes differ (" + cert + ")");
+        log::write(log::Level::Info, "native collision gather: 0x000163D0 with six retained helpers");
+    }
     bool material_record_on = false;
     if (!native::install_material_record(material_record_on, err)) return fail(err + " (" + cert + ")");
     if (material_record_on) {
-        // Read-only XBE5C840: SUB ESP,20; PUSH EDI; MOV EDI,[ESP+2C].
+        // Read-only XBE/Ghidra 0x0005C840: SUB ESP,20; PUSH EDI; MOV EDI,[ESP+2C].
         // This entry retains the original cdecl stack residue and tail pop.
         constexpr uint8_t expected[] = {0x83, 0xEC, 0x20, 0x57, 0x8B, 0x7C, 0x24, 0x2C};
         if (std::memcmp(xmem::host<const uint8_t>(0x5C840), expected, sizeof expected) != 0)
             return fail("native material record: original entry bytes differ (" + cert + ")");
         log::write(log::Level::Info, "native material record: 0x0005C840 with four selected typed helpers");
+    }
+    bool attachment_on = false;
+    if (!native::install_attachment(attachment_on, err)) return fail(err + " (" + cert + ")");
+    if (attachment_on) {
+        // Read-only XBE/Ghidra 0x00015520: PUSH EBP; MOV EBP,ESP; AND ESP,-32; SUB ESP,94h. The native body rebuilds
+        // this 32-byte aligned frame and ends with the original's bare RET (0x00015B9A).
+        constexpr uint8_t expected[] = {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xE0, 0x81, 0xEC, 0x94, 0x00, 0x00, 0x00};
+        if (std::memcmp(xmem::host<const uint8_t>(0x15520), expected, sizeof expected) != 0)
+            return fail("native attachment: original entry bytes differ (" + cert + ")");
+        log::write(log::Level::Info, "native attachment: 0x00015520 with nineteen selected typed helpers");
     }
     // Installed newlib omits %zu and would leave its argument unconsumed, also
     // corrupting later fields. Explicit supported widths keep the log portable.
