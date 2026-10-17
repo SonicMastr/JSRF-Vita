@@ -63,6 +63,11 @@ public:
     VertexIn inputs;
     VertexGlslLimits limits;
     float encode_scale = 0.125f;
+    // Exact mode (bounded vertex arithmetic, M16 GPU vertex-cost note): the
+    // shader compares the selected output with the CPU reference uploaded as a
+    // uniform, so a pixel lane is 255 only when the GPU float equals run()'s
+    // bit for bit (an equality, so -0 equals +0). NaN references are refused.
+    bool exact = false;
 
     void check(const Program& program, Output selected, bool classify_nan = false) {
         // Reserve location zero for synthetic corners in this test only.
@@ -77,7 +82,8 @@ public:
             ~PairScope() { context.end_shader_pair(); }
         } pair(*context_);
         std::string vertex = "#version 100\n" + lowered_.source;
-        vertex += "attribute vec2 probe_corner;\nuniform vec4 probe_encoding;\nvarying vec4 probe_result;\n"
+        vertex += "attribute vec2 probe_corner;\nuniform vec4 probe_encoding;\nuniform vec4 probe_expected;\n"
+                  "varying vec4 probe_result;\n"
                   "void main() {\nvec4 result_pos, result_d0, result_d1;\n"
                   "vec4 result_uv0, result_uv1, result_uv2, result_uv3;\nfloat result_fog;\n";
         if (lowered_.auxiliary_outputs) vertex += "vec4 result_pts, result_b0, result_b1;\n";
@@ -100,7 +106,9 @@ public:
         default: FAIL("output is not observable"); return;
         }
         vertex += std::string(value) + ";\n";
-        if (classify_nan)
+        if (exact)
+            vertex += "probe_result = vec4(equal(selected, probe_expected));\n}\n";
+        else if (classify_nan)
             vertex += "probe_result = vec4(selected.x != selected.x ? 1.0 : 0.0, selected.y != selected.y ? 1.0 : 0.0,"
                       " selected.z != selected.z ? 1.0 : 0.0, selected.w != selected.w ? 1.0 : 0.0);\n}\n";
         else vertex += "probe_result = clamp(selected * probe_encoding.x + 0.5, 0.0, 1.0);\n}\n";
@@ -141,11 +149,6 @@ public:
             const auto location = gl_.GetUniformLocation(program_, ("nv_constant_" + std::to_string(slot)).c_str());
             if (location != -1) gl_.Uniform4fv(location, 1, constants[slot]);
         }
-        gl_.ClearColor(0, 0, 0, 0); gl_.Clear(gl::COLOR_BUFFER_BIT);
-        gl_.DrawArrays(gl::TRIANGLES, 0, 6);
-        std::array<uint8_t, 4> pixel{};
-        gl_.ReadPixels(4, 4, 1, 1, gl::RGBA, gl::UNSIGNED_BYTE, pixel.data());
-        REQUIRE(gl_.GetError() == 0);
         // CPU sees the same declaration contract as the GPU: missing inputs
         // are all zero, not the FLOATn padded (0,0,0,1) of a declared stream.
         auto in = inputs;
@@ -173,8 +176,28 @@ public:
         if (reference_selected == Output::D1) expected = reference.d1;
         if (reference_selected >= Output::T0 && reference_selected <= Output::T3)
             expected = reference.t[size_t(reference_selected) - size_t(Output::T0)];
+        if (exact) {
+            float expected_values[4];
+            for (size_t lane = 0; lane < 4; ++lane) {
+                expected_values[lane] = selected == Output::Fog ? reference.fog : expected[lane];
+                REQUIRE_FALSE(std::isnan(expected_values[lane]));
+            }
+            const auto location = gl_.GetUniformLocation(program_, "probe_expected");
+            REQUIRE(location != -1);
+            gl_.Uniform4fv(location, 1, expected_values);
+        }
+        gl_.ClearColor(0, 0, 0, 0); gl_.Clear(gl::COLOR_BUFFER_BIT);
+        gl_.DrawArrays(gl::TRIANGLES, 0, 6);
+        std::array<uint8_t, 4> pixel{};
+        gl_.ReadPixels(4, 4, 1, 1, gl::RGBA, gl::UNSIGNED_BYTE, pixel.data());
+        REQUIRE(gl_.GetError() == 0);
         for (size_t lane = 0; lane < 4; ++lane) {
             const float value = selected == Output::Fog ? reference.fog : expected[lane];
+            if (exact) {
+                CAPTURE(lane); CAPTURE(value); CAPTURE(pixel[lane]);
+                CHECK(pixel[lane] == 255);
+                continue;
+            }
             REQUIRE((classify_nan || !std::isnan(value)));
             const float encoded = classify_nan ? (std::isnan(value) ? 1.0f : 0.0f)
                                                : std::min(1.0f, std::max(0.0f, value * encode_scale + 0.5f));

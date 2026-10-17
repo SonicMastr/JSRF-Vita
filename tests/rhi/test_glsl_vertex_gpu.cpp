@@ -1,5 +1,7 @@
 #include "vertex_gpu_fixture.h"
 #include <xshader/vertex_domain.h>
+#include <rhi/vertex_payload.h>
+#include <cmath>
 #include <limits>
 #include <cstring>
 
@@ -315,4 +317,134 @@ TEST_CASE("GLSL vertex GPU: overflowing input magnitudes use the exact CPU fallb
     CHECK_FALSE(glsl_vertex_data_supported(lowered, constants, inputs, reason));
     REQUIRE(run(program, constants, inputs, out, nullptr));
     for (float value : out.d0) CHECK(value == 1.0f);
+}
+
+namespace {
+// Deterministic float32 test data (xorshift32): random 24-bit mantissas over
+// 2^-8..2^8 with both signs, and an exact +0 or -0 one time in eight. Random
+// mantissas make a fused or regrouped multiply-add differ from the reference.
+struct FiniteValues {
+    uint32_t state = 0x9E3779B9u;
+    uint32_t next() { state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state; }
+    float value() {
+        const uint32_t bits = next();
+        if ((bits & 7) == 0) return (bits & 8) ? -0.0f : 0.0f;
+        const float mantissa = 1.0f + float((bits >> 8) & 0x7FFFFF) * 0x1p-23f;
+        const float magnitude = std::ldexp(mantissa, int((bits >> 4) % 17) - 8);
+        return (bits & 8) ? -magnitude : magnitude;
+    }
+    void fill(vertex_test::GpuFixture& gpu) {
+        for (auto& input : gpu.inputs.v) for (float& lane : input) lane = value();
+        for (auto& constant : gpu.constants) for (float& lane : constant) lane = value();
+    }
+};
+// Strict and bounded programs over many finite data sets, each compared with
+// run() bit for bit (exact mode). One compilation per program and arithmetic.
+void check_both_arithmetics(vertex_test::GpuFixture& gpu, const Program& program, Output output, int sets) {
+    for (auto arithmetic : {VertexArithmetic::Strict, VertexArithmetic::Bounded}) {
+        CAPTURE(int(arithmetic));
+        gpu.limits.arithmetic = arithmetic;
+        FiniteValues values;
+        values.fill(gpu);
+        gpu.check(program, output);
+        for (int set = 1; set < sets; ++set) { CAPTURE(set); values.fill(gpu); gpu.check_current(program, output); }
+    }
+    gpu.limits.arithmetic = VertexArithmetic::Strict;
+}
+}
+
+TEST_CASE("GLSL vertex GPU: bounded arithmetic matches run bit for bit on finite bindings") {
+    vertex_test::GpuFixture gpu;
+    if (!gpu.available) return;
+    gpu.exact = true;
+    constexpr int kSets = 24;
+    for (auto op : {MacOp::Mul, MacOp::Add, MacOp::Mad, MacOp::Dp3, MacOp::Dph, MacOp::Dp4, MacOp::Dst}) {
+        CAPTURE(op);
+        auto ins = instruction(op, Output::T0);
+        ins.b.negate = op == MacOp::Mad; // negated sources produce -0 operands
+        ins.c.swizzle[0] = 3; ins.c.swizzle[3] = 0;
+        check_both_arithmetics(gpu, Program{{ins}}, Output::T0, kSets);
+    }
+    // A transform chain like the game's: r0 = v0 * c[0..3] rows, r1 = MAD(r0,
+    // v1, r0.wzyx), oT0 = DP4(r1, c[4]), with ordering and masks preserved.
+    Program chain;
+    for (int row = 0; row < 4; ++row) {
+        auto dot = instruction(MacOp::Dp4, Output::None);
+        dot.constant_index = row; dot.mac_temp = 0; dot.mac_temp_mask = uint8_t(8 >> row); dot.final = false;
+        chain.code.push_back(dot);
+    }
+    auto mad = instruction(MacOp::Mad, Output::None);
+    mad.a.type = RegType::Temp; mad.b.type = RegType::Input; mad.input_index = 1;
+    mad.c.type = RegType::Temp; mad.c.swizzle[0] = 3; mad.c.swizzle[1] = 2; mad.c.swizzle[2] = 1; mad.c.swizzle[3] = 0;
+    mad.mac_temp = 1; mad.mac_temp_mask = 15; mad.final = false;
+    chain.code.push_back(mad);
+    auto last = instruction(MacOp::Dp4, Output::T0);
+    last.a.type = RegType::Temp; last.a.index = 1; last.constant_index = 4;
+    chain.code.push_back(last);
+    check_both_arithmetics(gpu, chain, Output::T0, kSets);
+}
+
+TEST_CASE("GLSL vertex GPU: bounded programs keep the zero rule for RSQ results") {
+    vertex_test::GpuFixture gpu;
+    if (!gpu.available) return;
+    gpu.exact = true;
+    // Normalizing a zero vector: rsq(0) = inf, and NV2A 0 * inf = 0 (facts
+    // section 4). The bounded lowering keeps nv_mul for the product.
+    auto square = instruction(MacOp::Dp3, Output::None);
+    square.b.type = RegType::Input; square.mac_temp = 0; square.mac_temp_mask = 8; square.final = false;
+    Instruction root;
+    root.ilu = IluOp::Rsq; root.c.type = RegType::Temp; root.mac_temp = 1; root.ilu_temp_mask = 8;
+    auto scale = instruction(MacOp::Mul, Output::T0);
+    scale.b.type = RegType::Temp; scale.b.index = 1;
+    for (auto& lane : scale.b.swizzle) lane = 0;
+    for (auto arithmetic : {VertexArithmetic::Strict, VertexArithmetic::Bounded}) {
+        CAPTURE(int(arithmetic));
+        gpu.limits.arithmetic = arithmetic;
+        for (float& lane : gpu.inputs.v[0]) lane = 0;
+        gpu.check(Program{{square, root, scale}}, Output::T0);
+        gpu.inputs.v[0][1] = -0.0f; gpu.inputs.v[0][3] = 7; // w is not part of DP3
+        gpu.check_current(Program{{square, root, scale}}, Output::T0);
+    }
+}
+
+TEST_CASE("GLSL vertex GPU: nonfinite bindings select the strict program and keep the zero rule") {
+    vertex_test::GpuFixture gpu;
+    if (!gpu.available) return;
+    gpu.exact = true;
+    const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+    xshader::VertexGlslLimits bounded;
+    bounded.arithmetic = VertexArithmetic::Bounded;
+    for (auto op : {MacOp::Mul, MacOp::Dp4}) {
+        CAPTURE(op);
+        const Program program{{instruction(op, Output::T0)}};
+        std::string reason;
+        auto snapshot = rhi::VertexProgramSnapshot::create(program, bounded, reason);
+        REQUIRE_MESSAGE(bool(snapshot), reason);
+        // Injected infinity and NaN, each multiplied by zero: NV2A gives 0
+        // (facts section 4) where IEEE multiplication gives NaN.
+        const float vertex[4] = {inf, nan, -inf, 5};
+        const float constant[4] = {0, -0.0f, 0, 2};
+        rhi::VertexLayout layout;
+        layout.stride = 16; layout.count = 1;
+        layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
+        uint8_t bytes[16];
+        std::memcpy(bytes, vertex, sizeof bytes);
+        const bool attributes_bounded = rhi::vertex_attributes_bounded(bytes, 1, layout);
+        CHECK_FALSE(attributes_bounded);
+        float constants[192][4]{};
+        std::memcpy(constants[96], constant, sizeof constant);
+        auto data = rhi::VertexDrawData::create(snapshot, constants, 640, 480, 1, reason, attributes_bounded);
+        REQUIRE(bool(data));
+        REQUIRE(data->lowering().arithmetic == VertexArithmetic::Strict);
+        // The selected lowering, run on the GPU, equals the reference.
+        gpu.limits.arithmetic = data->lowering().arithmetic;
+        std::memcpy(gpu.inputs.v[0], vertex, sizeof vertex);
+        std::memcpy(gpu.constants[96], constant, sizeof constant);
+        gpu.check(program, Output::T0);
+        // A bounded constant set with the same nonfinite attributes still
+        // selects strict, and infinite constants select strict on their own.
+        constants[96][3] = inf;
+        data = rhi::VertexDrawData::create(snapshot, constants, 640, 480, 1, reason, true);
+        CHECK(data->lowering().arithmetic == VertexArithmetic::Strict);
+    }
 }
