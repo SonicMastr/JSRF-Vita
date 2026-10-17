@@ -38,6 +38,7 @@
 #include "gles2/pipeline_cache.h"
 #include <rhi/vertex_payload.h>
 #include "gles2/texture_store.h"
+#include "opaque_alpha.h"
 #include "pass_clear.h"
 #include "probe_report.h"
 #include "program_uniforms.h"
@@ -378,9 +379,9 @@ private:
         const FixedProgram* point_program = point_attribute ? programs_.points(d.program.combiners, err) : nullptr;
         if (point_attribute && !point_program) return false;
         std::string fallback;
-        const bool opaque = !native_program && !point_program && opaque_stage_material(d) &&
+        const bool opaque = !native_program && !point_program && detail::opaque_stage_material(d) &&
             textures_.opaque_alpha(d.textures[0].texture) && textures_.opaque_alpha(d.textures[1].texture) &&
-            profile_step("GLES2 opaque vertex scan", [&] { return opaque_stage_vertices(frame.arena(),d); });
+            profile_step("GLES2 opaque vertex scan", [&] { return detail::opaque_stage_vertices(frame.arena(),d); });
         const FixedProgram& program = native_program ? native_program->pixel :
             point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback, lod_free) :
                 programs_.stages(d,opaque ? CompareFunc::Always : d.program.alpha_test,fallback,lod_free));

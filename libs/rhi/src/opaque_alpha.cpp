@@ -1,11 +1,11 @@
-#include "gles2/opaque_alpha.h"
+#include "opaque_alpha.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #if defined(__ARM_NEON) && defined(__arm__)
 #include <arm_neon.h>
 #endif
-namespace rhi::gles2 {
+namespace rhi::detail {
 bool opaque_texture_level(TextureFormat format, uint32_t width, uint32_t height,
                           const uint8_t* bytes, size_t size) {
     if (!bytes || !width || !height) return false;

@@ -12,7 +12,7 @@ add_executable(vita_upload_completion_regression test_completion.cpp fake_vitagl
   "${rhi_source}/gles2/vita_compressed_uploader.cpp"
   "${rhi_source}/gles2/texture_store.cpp"
   "${rhi_source}/gles2/gl_formats.cpp"
-  "${rhi_source}/gles2/opaque_alpha.cpp"
+  "${rhi_source}/opaque_alpha.cpp"
   "${rhi_source}/draw_types.cpp")
 target_compile_features(vita_upload_completion_regression PRIVATE cxx_std_17)
 # Only vita_upload_completion.cpp and fake_vitagl.cpp include <vitaGL.h>, which the shim provides.

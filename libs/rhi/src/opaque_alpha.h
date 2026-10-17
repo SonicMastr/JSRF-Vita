@@ -3,7 +3,7 @@
 #include <vector>
 #include "rhi/draw_types.h"
 
-namespace rhi::gles2 {
+namespace rhi::detail {
 bool opaque_texture_level(TextureFormat format, uint32_t width, uint32_t height,
                           const uint8_t* bytes, size_t size);
 struct TextureAlphaLevels {
@@ -13,4 +13,4 @@ struct TextureAlphaLevels {
 };
 bool opaque_stage_material(const DrawCall& draw);
 bool opaque_stage_vertices(const std::vector<uint8_t>& arena, const DrawCall& draw);
-} // namespace rhi::gles2
+} // namespace rhi::detail

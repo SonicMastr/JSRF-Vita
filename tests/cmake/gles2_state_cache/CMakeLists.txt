@@ -14,11 +14,11 @@ set(sources
   test_renderer.cpp
   "${rhi_source}/gles2/gles2_backend.cpp" "${rhi_source}/gles2/programs.cpp")
 foreach(source IN ITEMS frame_list texture_table pass_clear validate vertex_payload native_vertices
-    program_uniforms draw_types arena_runs probe)
+    program_uniforms draw_types arena_runs probe opaque_alpha)
   list(APPEND sources "${reference}/libs/rhi/src/${source}.cpp")
 endforeach()
 foreach(source IN ITEMS gl_api gl_driver gl_formats draw_uniforms shader_plan program_cache combiner_source
-    stage_source opaque_alpha program_inputs texture_store vita_compressed_uploader direct_reads)
+    stage_source program_inputs texture_store vita_compressed_uploader direct_reads)
   list(APPEND sources "${reference}/libs/rhi/src/gles2/${source}.cpp")
 endforeach()
 foreach(source IN ITEMS decode interpreter batch native_vertex glsl_vertex vertex_domain combiner native_vertex_empty)

@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "gles2/gl_api.h"
-#include "gles2/opaque_alpha.h"
+#include "opaque_alpha.h"
 #include "gles2/vita_compressed_uploader.h"
 #include "rhi/rhi.h"
 
@@ -69,7 +69,7 @@ public:
 private:
     struct Entry {
         TextureDesc desc;
-        TextureAlphaLevels alpha;
+        rhi::detail::TextureAlphaLevels alpha;
         gl::GLuint texture = 0;        // sampled textures and color targets
         gl::GLuint renderbuffer = 0;   // depth targets
         gl::GLuint framebuffer = 0;    // color targets

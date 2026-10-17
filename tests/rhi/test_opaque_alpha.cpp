@@ -1,12 +1,12 @@
 #include <doctest/doctest.h>
-#include "gles2/opaque_alpha.h"
+#include "opaque_alpha.h"
 #include <array>
 #include <cstring>
 #include <limits>
 
 namespace {
 using namespace rhi;
-using namespace rhi::gles2;
+using namespace rhi::detail;
 struct Vertex { float xyz[3]; uint8_t color[4]; float uv[2][2]; };
 struct Scene {
     DrawCall draw;
