@@ -1,7 +1,7 @@
 #pragma once
 // Bounded vertex arithmetic (xshader/gpu_vertex.h VertexArithmetic): proving that every float lane a draw's vertex
-// program reads is within xshader::vertex_value_bounded. The proof runs once per draw on the game thread, so it is one
-// inline pass over the bytes: no call per attribute, no copy, no branch per value.
+// program reads is within xshader::vertex_value_bounded. The proof runs once per draw (VertexDrawData::resolve_lowering,
+// on the render thread), so it is one inline pass over the bytes: no call per attribute, no copy, no branch per value.
 #include <cstddef>
 #include <cstdint>
 #include "rhi/draw_types.h"
@@ -19,7 +19,8 @@ struct LaneGroup { uint32_t mask[4]; uint16_t byte_offset; };
 // vertex_value_bounded(x) is `(bits(x) & 0x7FFFFFFF) <= 0x4B800000` (2^24 as float32 bits; NaN and infinity exceed it
 // once the sign is cleared). So "every lane bounded" is "the largest sign-cleared lane word is at most the limit": the
 // scan keeps a running maximum over the float lane words and compares once at the end. This is the same decision for
-// every one of the 2^32 float bit patterns (tests/rhi/test_vertex_bounds.cpp checks all of them).
+// every one of the 2^32 float bit patterns (tests/rhi/test_vertex_bounds.cpp: a dense sweep in every run, all 2^32 on
+// demand with --no-skip).
 //
 // Two paths, one verdict:
 //   word path    stride and every float offset are multiples of 4, the float lanes lie inside the stride and the stride

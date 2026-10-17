@@ -471,8 +471,11 @@ that is exact only for draws whose bound inputs and constants are finite with
 zero-result select that keeps them separately rounded) and native sums only
 where the operands make them equal to the strict helpers, and keeps the
 helpers elsewhere (RSQ/RCP/EXP/LOG/LIT results, bounds past 2^127). A draw
-selects it only after `rhi::vertex_attributes_bounded` and the constant copy
-prove its bindings; every other draw uses the strict program. Bounded pairs
+selects it only after `rhi::VertexDrawData::resolve_lowering` proves its
+bindings (every bound constant, and every float lane of the draw's own arena
+bytes, through one inline `rhi::VertexBoundsScan` pass; the GLES2 backend calls
+it on the render thread, because the game thread is what the heavy scene is
+bound by); every other draw uses the strict program. Bounded pairs
 have their own bound of 32 (`kMaxBoundedVertexVariants`) beside the strict 32,
 so a bounded pair never takes a slot a strict pair needs: with one shared
 bound the attract demo filled it (28 bounded and 4 strict pairs) and failed
