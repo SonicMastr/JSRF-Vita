@@ -168,7 +168,8 @@ void write_viewport_constants(Device& d) {
 }
 
 bool record_program_vertices(Device& d, const VertexShaderState& shader, const uint8_t* vertices, uint32_t stride,
-                             uint32_t count, rhi::FrameList& frame, rhi::DrawCall& call, SkipReason& reason) {
+                             uint32_t count, rhi::FrameList& frame, rhi::DrawCall& call, SkipReason& reason,
+                             const IndexedVertices* compacted) {
     const xplat::ProfileScope profile("NV2A vertex preparation and waits");
     if (!shader.decoded) {   // CreateVertexShader warned once with the decoder's reason
         reason = SkipReason::Vsh;
@@ -248,7 +249,15 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
             reason = SkipReason::Range;
             return false;
         }
-        call.vertices = frame.append(vertices,size_t(count)*stride);
+        if (compacted) {
+            // The used vertices, gathered once, in place (survey item 8: there is no second copy).
+            // Sized from the compaction itself (its count and stride are the caller's), so the gather can never
+            // write past the range.
+            call.vertices = frame.allocate(size_t(compacted->count()) * compacted->stride());
+            compacted->gather(frame.arena_bytes(call.vertices));
+        } else {
+            call.vertices = frame.append(vertices,size_t(count)*stride);
+        }
         call.layout = layout; call.vertex_data = std::move(data);
         call.viewport = {0,0,width,height,0,1};
         call.program.vertex = rhi::VertexMode::Nv2a;
@@ -259,6 +268,13 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
         return true; // no input expansion, CPU program, workers or wait
     }
     // Explicit CPU reference mode for diagnostics and other backends.
+    if (compacted) {
+        // The interpreter reads one contiguous run of vertices; the recorder compacts only for GPU recording.
+        xkrnl::warn_once("record_program_vertices", shader.handle,
+                         "compacted vertices on the CPU vertex-program route; draw skipped (vsh)");
+        reason = SkipReason::Vsh;
+        return false;
+    }
     call.vertex_data.reset();
 
     // The results go straight into the frame's arena (spec M3b §4.5 "Cost"): no per-draw buffer, no second copy.

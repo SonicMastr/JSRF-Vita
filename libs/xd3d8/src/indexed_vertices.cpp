@@ -5,10 +5,19 @@
 namespace xd3d8::detail {
 bool IndexedVertices::compact(const uint8_t* source, uint32_t stride, uint32_t vertex_count,
                              const uint16_t* indices, uint32_t index_count, uint16_t base) {
-    source_indices_.clear(); vertices_.clear(); indices_.clear();
+    source_ = source; stride_ = stride;
+    if (try_compact(vertex_count, indices, index_count, base)) return true;
+    // Nothing of a refused compaction may survive: count() is 0 and gather() copies nothing.
+    source_indices_.clear(); indices_.clear();
+    return false;
+}
+
+bool IndexedVertices::try_compact(uint32_t vertex_count, const uint16_t* indices, uint32_t index_count,
+                                  uint16_t base) {
+    source_indices_.clear(); indices_.clear();
     // The recorder already bounds guest reads. Keep the remap bounded by the
     // RHI's U16 index domain, including index 65535 (M3b primitive contract).
-    if (!source || !indices || !stride || !vertex_count || vertex_count > 65536 || !index_count)
+    if (!source_ || !indices || !stride_ || !vertex_count || vertex_count > 65536 || !index_count)
         return false;
     // M16 native-hierarchy: avoid remapping when occurrences cover the span
     // by count. Duplicates can hide profitable compaction; retaining the raw
@@ -29,11 +38,13 @@ bool IndexedVertices::compact(const uint8_t* source, uint32_t stride, uint32_t v
     }
     // Dense draws retain their original vertex order and bulk-copy path.
     if (source_indices_.size() == vertex_count) return false;
-    const uint64_t bytes = uint64_t(source_indices_.size()) * stride;
+    const uint64_t bytes = uint64_t(source_indices_.size()) * stride_;
     if (bytes > std::numeric_limits<size_t>::max()) return false;
-    vertices_.resize(size_t(bytes));
-    for (size_t i = 0; i < source_indices_.size(); ++i)
-        std::memcpy(vertices_.data() + i * stride, source + size_t(source_indices_[i]) * stride, stride);
     return true;
+}
+
+void IndexedVertices::gather(uint8_t* out) const {
+    for (size_t i = 0; i < source_indices_.size(); ++i)
+        std::memcpy(out + i * stride_, source_ + size_t(source_indices_[i]) * stride_, stride_);
 }
 }

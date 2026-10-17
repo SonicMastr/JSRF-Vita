@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <algorithm>
+#include <iterator>
 #include <vector>
 #include <rhi/native_vertices.h>
 #include <rhi/vertex_payload.h>
@@ -609,31 +610,86 @@ TEST_CASE("GPU vertex recording compacts sparse indices in primitive order") {
     REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(frame,saved_draw,delayed,reason),reason);
 }
 
+namespace {
+// The compacted vertices, gathered into a buffer of their own (the recorder gathers them straight into the arena).
+std::vector<uint32_t> gathered_words(const detail::IndexedVertices& compact) {
+    std::vector<uint32_t> out(compact.count());
+    compact.gather(reinterpret_cast<uint8_t*>(out.data()));
+    return out;
+}
+}  // namespace
+
 TEST_CASE("indexed vertex compaction retains dense draws and supports the full U16 domain") {
     detail::IndexedVertices compact;
     const auto raw = [](const uint32_t* values) { return reinterpret_cast<const uint8_t*>(values); };
     const uint32_t values[] = {10,20,30,40};
     const uint16_t dense[] = {6,3,5,4,6};
     CHECK_FALSE(compact.compact(raw(values),sizeof(uint32_t),4,dense,5,3));
-    CHECK(compact.vertices().empty());
+    CHECK(compact.count() == 0);
     const uint16_t sparse[] = {6,4,6};
     REQUIRE(compact.compact(raw(values),sizeof(uint32_t),4,sparse,3,3));
     const uint32_t expected_values[] = {40,20};
     const uint16_t expected_indices[] = {0,1,0};
     CHECK(compact.count() == 2);
-    CHECK(std::memcmp(compact.vertices().data(),expected_values,sizeof expected_values) == 0);
+    CHECK(compact.order() == std::vector<uint16_t>{3, 1});   // source vertices 6 - 3 and 4 - 3, in first-use order
+    CHECK(gathered_words(compact) == std::vector<uint32_t>(std::begin(expected_values), std::end(expected_values)));
     CHECK(std::memcmp(compact.indices().data(),expected_indices,sizeof expected_indices) == 0);
     std::vector<uint32_t> large(65536);
     large[65535] = 77; large[0] = 88;
     const uint16_t edge[] = {65535,0,65535};
     REQUIRE(compact.compact(raw(large.data()),4,65536,edge,3,0));
-    const uint32_t expected_edge[] = {77,88};
-    CHECK(std::memcmp(compact.vertices().data(),expected_edge,sizeof expected_edge) == 0);
+    CHECK(gathered_words(compact) == std::vector<uint32_t>{77, 88});
     const uint16_t too_low[] = {2},too_high[] = {7};
     CHECK_FALSE(compact.compact(raw(values),4,4,too_low,1,3));
     CHECK_FALSE(compact.compact(raw(values),4,4,too_high,1,3));
     CHECK_FALSE(compact.compact(raw(values),0,4,sparse,3,3));
     CHECK_FALSE(compact.compact(raw(values),4,4,sparse,0,3));
+}
+
+TEST_CASE("GPU vertex recording gathers compacted vertices straight into the arena, with no second copy") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    const auto handle = create_vs144_like_shader();
+    const auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr); REQUIRE(bool(shader->gpu_program));
+    Vertex vertices[9];
+    for (size_t i = 0; i < 9; ++i) { vertices[i] = kVertices[i % 3]; vertices[i].uv[0] = float(i); }
+    detail::IndexedVertices compact;
+    const uint16_t indices[] = {8, 1, 3, 3, 1, 8};
+    REQUIRE(compact.compact(bytes(vertices), sizeof(Vertex), 9, indices, 6, 0));
+    rhi::FrameList frame; rhi::DrawCall call;
+    detail::SkipReason reason = detail::SkipReason::State;
+    REQUIRE(detail::record_program_vertices(detail::device(), *shader, bytes(vertices), sizeof(Vertex), compact.count(),
+                                            frame, call, reason, &compact));
+    CHECK(call.program.vertex == rhi::VertexMode::Nv2a);
+    // The arena holds the three used vertices once, in first-use order, and nothing else.
+    REQUIRE(call.vertices.size == 3 * sizeof(Vertex));
+    CHECK(frame.arena().size() == 3 * sizeof(Vertex));
+    const unsigned source_index[] = {8, 1, 3};
+    for (size_t i = 0; i < 3; ++i)
+        CHECK(std::memcmp(frame.arena().data() + call.vertices.offset + i * sizeof(Vertex), &vertices[source_index[i]],
+                          sizeof(Vertex)) == 0);
+    // A skipped draw gathers nothing: the arena is left as it was.
+    auto& d = detail::device();
+    const auto saved_width = d.params.BackBufferWidth;
+    auto* saved_target = d.render_target;
+    d.render_target = nullptr; d.params.BackBufferWidth = 0;   // an invalid target: the vertex snapshot refuses it
+    rhi::FrameList skipped; rhi::DrawCall skipped_call;
+    CHECK_FALSE(detail::record_program_vertices(d, *shader, bytes(vertices), sizeof(Vertex), compact.count(), skipped,
+                                                skipped_call, reason, &compact));
+    d.render_target = saved_target; d.params.BackBufferWidth = saved_width;
+    CHECK(skipped.arena().empty());
+    // The CPU route interprets one contiguous run of vertices, so it refuses a compacted draw.
+    set_gpu_vertex_recording(false);
+    rhi::FrameList cpu; rhi::DrawCall cpu_call;
+    reason = detail::SkipReason::State;
+    CHECK_FALSE(detail::record_program_vertices(d, *shader, bytes(vertices), sizeof(Vertex), compact.count(), cpu,
+                                                cpu_call, reason, &compact));
+    CHECK(reason == detail::SkipReason::Vsh);
+    CHECK(cpu.arena().empty());
+    D3DDevice_DeleteVertexShader(handle);
 }
 
 TEST_CASE("indexed recording retains count-dense raw inputs even with repeated indices") {
@@ -648,7 +704,7 @@ TEST_CASE("indexed recording retains count-dense raw inputs even with repeated i
     const uint16_t repeated[] = {6,3,6,3,6,3};
     CHECK_FALSE(compact.compact(raw,4,4,repeated,6,3));
     CHECK(compact.count() == 0);
-    CHECK(compact.vertices().empty());
+    CHECK(compact.order().empty());
     CHECK(compact.indices().empty());
     CHECK(vertices[0] == 10);
     CHECK(vertices[3] == 40);

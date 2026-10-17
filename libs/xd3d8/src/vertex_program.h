@@ -7,6 +7,7 @@
 
 #include "device.h"
 #include "draw_stats.h"
+#include "indexed_vertices.h"
 #include "shaders.h"
 #include "vertex_path.h"
 
@@ -28,7 +29,12 @@ void write_viewport_constants(Device& d);
 // full surface, ruling R7) and the vertex fields of call.program (PreTransformed; stage n samples oTn). Nothing else of
 // `call` is touched. False with `reason` set when the draw must be skipped: Vsh (program not decoded, or an opcode the
 // interpreter lacks) or Decl (declaration not readable, or longer than the stride); each cause is warned once.
+//
+// `compacted` (GPU vertex recording only, the one route the recorder compacts for): the draw's `count` vertices are
+// compacted->count() vertices from `vertices`, in compacted->order(), and they are gathered straight into the arena
+// (M16 plan, survey item 8: no intermediate copy). A compacted draw on the CPU route is refused (Vsh).
 bool record_program_vertices(Device& d, const VertexShaderState& shader, const uint8_t* vertices, uint32_t stride,
-                             uint32_t count, rhi::FrameList& frame, rhi::DrawCall& call, SkipReason& reason);
+                             uint32_t count, rhi::FrameList& frame, rhi::DrawCall& call, SkipReason& reason,
+                             const IndexedVertices* compacted = nullptr);
 
 }  // namespace xd3d8::detail
