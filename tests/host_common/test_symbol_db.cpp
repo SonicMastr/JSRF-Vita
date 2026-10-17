@@ -112,10 +112,16 @@ TEST_CASE("the symbols folder's game_patches.csv rows load with their bytes (spe
     host::symbols::SymbolDb db;
     std::string err;
     REQUIRE_MESSAGE(db.load(std::filesystem::path(JSRF_SOURCE_DIR) / "symbols", err), err);
-    REQUIRE(db.game_patches().size() == 4);
+    REQUIRE(db.game_patches().size() == 5);
     const host::symbols::GamePatchSym& lock = db.game_patches()[0];
     CHECK(lock.address == 0x0013B0A0);
     CHECK(lock.name == "cri_lock");
     CHECK(lock.bytes == std::vector<uint8_t>{0xA1, 0xA0, 0xEF, 0x25, 0x00, 0x85, 0xC0, 0x75, 0x2A, 0x56, 0x6A, 0xFE});
     CHECK(db.game_patches()[3].name == "vblank_counter_read");
+    // Spec M16-D12: the game's RDTSC, then its alignment padding up to 0x0015FA30.
+    const host::symbols::GamePatchSym& draw_tick = db.game_patches()[4];
+    CHECK(draw_tick.address == 0x0015FA20);
+    CHECK(draw_tick.name == "draw_tick");
+    CHECK(draw_tick.bytes == std::vector<uint8_t>{0x0F, 0x31, 0xC3, 0xEB, 0x0B, 0x8D, 0xA4, 0x24, 0x00, 0x00, 0x00, 0x00,
+                                                  0x8D, 0x64, 0x24, 0x00});
 }

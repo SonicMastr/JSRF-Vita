@@ -290,6 +290,7 @@ def check_game_patches(d):
     expect(by_addr, "game_patches.csv", "0x0013B0E0", name="cri_unlock", bytes="FF0DA0EF25007519A1E0D02700")
     expect(by_addr, "game_patches.csv", "0x0013B110", name="cri_server_handshake", bytes="56C705A4EF25000100000033F6")
     expect(by_addr, "game_patches.csv", "0x0015FA10", name="vblank_counter_read", bytes="A174512600C3")
+    expect(by_addr, "game_patches.csv", "0x0015FA20", name="draw_tick", bytes="0F31C3EB0B8DA424000000008D642400")
     # No fs: site may sit under a patch: the fs: pass would rewrite bytes the JMP then overwrites.
     fs_header = ["address", "length", "bytes", "disasm", "fs_offset", "function_address", "function", "class"]
     fs_sites = [int(s["address"], 16) for s in load(d, "fs_accesses.csv", fs_header)]

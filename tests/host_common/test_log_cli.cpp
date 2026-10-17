@@ -323,7 +323,7 @@ TEST_CASE("parse_cli reads the lockstep options and their rules (spec M4b-D11, a
         CHECK(err == message);
     };
     refused({"jsrf", "--xbe", "d.xbe", "--poke", "0x0022E58C=0x1@5"}, "--poke needs --deterministic");
-    refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--dump-frame", "5"}, "--dump-frame and --dump-dir go together");
+    refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--dump-frame", "5"}, "--dump-frame or --tick-dump and --dump-dir go together");
     refused({"jsrf", "--xbe", "d.xbe", "--dump-frame", "5", "--dump-dir", folder}, "--dump-frame needs --deterministic");
     refused({"jsrf", "--xbe", "d.xbe", "--deterministic", "--hash-compare", (dir / "missing.txt").string()},
             "--hash-compare: file does not exist");
@@ -538,4 +538,35 @@ TEST_CASE("parse_cli names the hybrid-only options a command line uses, once eac
     o = parse({"jsrf", "--check-layout"});
     REQUIRE_MESSAGE(o, err);
     CHECK(o->hybrid_only_options == std::vector<std::string>{"--check-layout"});
+}
+
+TEST_CASE("parse_cli reads the draw-tick developer options, which need --deterministic (spec M16-D12)") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path();
+    std::string err;
+    const auto parse = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        return host::parse_cli(int(argv.size()), argv.data(), "C:/jsrf/bin", err);
+    };
+    const std::string log = (dir / "ticks.txt").string();
+    std::optional<host::Options> o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--skip-draw-every", "2",
+                                            "--tick-hash-log", log, "--tick-dump", "4000", "--dump-dir", dir.string()});
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->skip_draw_every == 2u);
+    CHECK(o->tick_hash_log == log);
+    CHECK(o->tick_dump == 4000u);
+    CHECK(o->hybrid_only_options == std::vector<std::string>{"--skip-draw-every", "--tick-hash-log", "--tick-dump"});
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--skip-draw-every", "2"}));
+    CHECK(err == "--skip-draw-every needs --deterministic");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--skip-draw-every", "1"}));
+    CHECK(err == "--skip-draw-every needs a whole number from 2 to 1000");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--tick-hash-log", log}));
+    CHECK(err == "--tick-hash-log needs --deterministic");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--tick-hash-log", log, "--hash-log", log}));
+    CHECK(err == "--tick-hash-log must name a different file than --hash-log");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--tick-dump", "10"}));
+    CHECK(err == "--dump-frame or --tick-dump and --dump-dir go together");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--tick-dump", "10", "--dump-frame", "3",
+                       "--dump-dir", dir.string()}));
+    CHECK(err == "--tick-dump and --dump-frame write to the same folder; give one");
 }

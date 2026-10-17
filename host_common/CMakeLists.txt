@@ -1,8 +1,9 @@
 # The host code both hosts share (spec M14-D9): jsrf.exe (host/, the hybrid host) and jsrf-native (host_native/) link
 # it. It holds the command line, the log, the render loop and its frame stats, the input sources, the lockstep hashing,
-# hash log, pokes and frame dumps, the XBE parser, the symbol tables, and the boot steps both hosts take alike
-# (run_setup.h). Nothing in it patches or runs x86 code, so it builds on every desktop preset and on Vita. The few OS
-# services it needs are behind platform.h, one source file per OS.
+# hash log, pokes and frame dumps, the XBE parser, the symbol tables, the boot steps both hosts take alike
+# (run_setup.h), and the draw-tick hook's measurement options (pacing/, spec M16-D12). Nothing in it patches or
+# runs x86 code, so it builds on every desktop preset and on Vita. The few OS services it needs are behind platform.h,
+# one source file per OS.
 add_subdirectory(lockstep/hasher)   # jsrf_hasher: optimised in every configuration (spec M4b-D8, ruling R7)
 
 add_library(jsrf_host_common STATIC
@@ -11,7 +12,7 @@ add_library(jsrf_host_common STATIC
   input/script.cpp input/script_input.cpp input/recording_input.cpp input/live_input.cpp
   lockstep/regions.cpp lockstep/header.cpp lockstep/host_build.cpp lockstep/hash_log.cpp lockstep/poke.cpp
   lockstep/zcache.cpp lockstep/frame_dump.cpp lockstep/frame_lockstep.cpp lockstep/watchdog.cpp
-  lockstep/cri_glue.cpp patch/xdk_policy.cpp patch/row_choice.cpp)
+  lockstep/cri_glue.cpp patch/xdk_policy.cpp patch/row_choice.cpp pacing/draw_tick.cpp)
 if(WIN32)
   target_sources(jsrf_host_common PRIVATE win32/platform.cpp)
 elseif(VITA)

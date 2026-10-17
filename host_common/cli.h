@@ -43,9 +43,14 @@ struct Options {
     bool stock_clocks = false;           // --stock-clocks: keep the Vita's clocks; else 444/222/222/166 MHz (M16-D10)
     std::filesystem::path rhi_census;     // --rhi-census <file>: separate null-renderer observer run
     std::string recompiled;               // --recompiled all|<f_XXXXXXXX>[,...]: run these translations (spec M13-D11)
-    // The options given that only the hybrid host has, because they patch or run the original x86 code (spec M14-D9):
-    // --check-layout, --ab, --ab-every, --stack-scrub and --recompiled, each once, in the order first given. Both
-    // hosts parse and check every option the same way; jsrf-native refuses a command line naming any.
+    // Developer options for the draw-tick hook (spec M16-D12), deterministic mode:
+    uint32_t skip_draw_every = 0;           // --skip-draw-every <n>: skip the draw and Present of every n-th tick
+    std::filesystem::path tick_hash_log;    // --tick-hash-log <file>: one hash line per mode-0 tick, before its draw
+    std::optional<uint32_t> tick_dump;      // --tick-dump <tick>: that tick's hashed regions into --dump-dir
+    // The options given that only the hybrid host has, because they patch or run the original x86 code (spec M14-D9),
+    // or only its boot wires them (the draw-tick developer options, spec M16-D12): --check-layout, --ab, --ab-every,
+    // --stack-scrub, --recompiled, --skip-draw-every, --tick-hash-log and --tick-dump, each once, in the order first
+    // given. Both hosts parse and check every option the same way; jsrf-native refuses a command line naming any.
     std::vector<std::string> hybrid_only_options;
 };
 

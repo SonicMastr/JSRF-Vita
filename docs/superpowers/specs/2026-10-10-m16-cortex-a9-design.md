@@ -1136,6 +1136,50 @@ IMMEDIATE still never waits, and `BlockUntilVerticalBlank` still waits for
 the next field. This amends the architecture spec's Present and timing
 amendment and M3a §4.6 (Waiting).
 
+### M16-D12: logic catch-up is not logic-neutral; the draw-tick measurement hook
+
+JSRF runs one fixed 60 Hz logic tick per main-loop turn (0x00013A80; the
+full-speed facts note), so a Vita that shows a frame every two fields plays
+at half speed. Logic catch-up would run some ticks without their draw and
+Present, through the game's own flag game+0x74 (cleared at 0x00013B1C before
+every update; with it set 0x00013930 skips the scene draw 0x000131F0 at
+0x00013A24 and 0x00013A80 skips Present at 0x00013F1C), to keep 60 ticks a
+second at a lower shown rate.
+
+Measured on the hybrid host (deterministic, `new_game.txt`, 120 virtual
+seconds; the facts note's "Logic catch-up" section has the evidence), the draw
+writes state that later updates read, so skipping it changes the game:
+
+- RNG2 (0x00251F28, the seeded generator of `game/src/random/`, read by the
+  BGM variant choice 0x00117350, the particle spawner 0x00062520 and other
+  gameplay code) is stepped in the draw by 0x0003E3C0, the draw slot of the
+  phased drawing object (vtable 0x001CA490): every third call per object,
+  `MOV ECX,0x251F28; CALL 0x66950` at 0x0003E3DE. It is the only RNG2 step in
+  the draw (203 steps in the route, all other 13 call sites in the update).
+- The particle emitters (vtable 0x001CB000) spawn only when drawn since their
+  last update: the draw method 0x00064E30 (slot +0x4C) increments +0x15C after
+  the device wrapper's sphere-in-view test (wrapper slot +0x9C, 0x00153C50, CPU
+  code) and the range test 0x0005FE80; the update 0x00062F50 (slot +0x44)
+  returns without spawning while +0x15C is 0 (0x00062FE3) and clears it at
+  0x00063746. Undrawn ticks therefore spawn fewer particles, which changes
+  RNG2 again and the heap (0x88 bytes and a trail array per particle).
+
+So the same input gives different particles and a different RNG2 sequence
+from the title's attract demo on; the tick structure (loading lengths, menu
+timing) and the global generator 0x0022E58C stayed equal over 7,459 ticks.
+Logic catch-up is not added to the hosts: a gameplay-changing pacing policy
+needs the user's ruling. A logic-preserving alternative runs the game's draw
+code on undrawn ticks and discards only the Direct3D work; it saves the draw
+entries (16.6 of about 49 ms instrumented per Vita frame in the repeat398
+partition), not the 18.1 ms of object callbacks around them.
+
+The measurement stays: `--tick-hash-log`, `--tick-dump` and
+`--skip-draw-every` (deterministic, hybrid host) install the draw-tick hook,
+a byte-checked game patch (M4b-D6) of the game's only RDTSC, 0x0015FA20,
+whose only caller is 0x00013B33, right after the update in pacing mode 0,
+and which discards the result. Runs without these options do not install
+it and stay byte-identical (`host_common/pacing/draw_tick.h`).
+
 ## Verification and exit
 
 - Synthetic CPU/GPU combiner scenes cover mappings, repeated destinations,

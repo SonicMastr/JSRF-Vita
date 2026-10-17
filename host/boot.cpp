@@ -31,6 +31,7 @@
 #include "lockstep/watchdog.h"
 #include "lockstep/zcache.h"
 #include "log.h"
+#include "pacing/draw_tick.h"
 #include "patch/ab_harness.h"
 #include "patch/fs_rewrite.h"
 #include "patch/game_replacements.h"
@@ -119,6 +120,24 @@ uint64_t recompiled_timestamp() {
 lockstep::FrameLockstep* g_frame_lockstep = nullptr;
 void on_frame_presented(uint64_t frame) {
     g_frame_lockstep->on_frame(frame);
+}
+
+// The draw-tick hook's per-tick hashes and dump (--tick-hash-log, --tick-dump; spec M16-D12): the frame hook's regions,
+// taken at every pacing-mode-0 tick after the update and before the draw, the "frame" number being the game tick.
+lockstep::FrameLockstep* g_tick_lockstep = nullptr;
+void on_draw_tick(uint32_t tick) {
+    g_tick_lockstep->on_frame(tick);
+}
+
+// The game_patches.csv rows the boot's replacements use: the draw_tick row is used only when the hook is installed.
+std::vector<symbols::GamePatchSym> rows_used_by(const symbols::SymbolDb& syms,
+                                                const std::vector<lockstep::GameReplacement>& replacements) {
+    std::vector<symbols::GamePatchSym> rows;
+    for (const symbols::GamePatchSym& row : syms.game_patches()) {
+        for (const lockstep::GameReplacement& r : replacements)
+            if (row.name == r.name) rows.push_back(row);
+    }
+    return rows;
 }
 
 // The kernel takes UTF-8 paths (xplat's convention).
@@ -312,7 +331,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     lockstep_options.pokes = o.pokes;
     lockstep_options.dump_frame = o.dump_frame;
     lockstep_options.dump_dir = o.dump_dir;
-    if (lockstep_options.any()) {
+    const auto lockstep_env = [&rt] {
         lockstep::LockstepEnv env;
         // The XBE and the arena are mapped at their guest addresses (spec §6.1, M4b-D2): guest address = host pointer.
         env.bytes = [](uint32_t address, uint32_t) { return reinterpret_cast<const uint8_t*>(uintptr_t(address)); };
@@ -321,9 +340,24 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         env.stack_ranges = [&rt] { return rt.kernel().guest_stack_ranges(); };   // spec M4b-D12
         env.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
         env.stop = [](unsigned code, const std::string& line) { runtime::end_process(code, line.c_str()); };
+        return env;
+    };
+    if (lockstep_options.any()) {
         // Never freed: Swap calls it until the process ends.
-        g_frame_lockstep = lockstep::FrameLockstep::create(lockstep_options, lockstep_header, env, err).release();
+        g_frame_lockstep =
+            lockstep::FrameLockstep::create(lockstep_options, lockstep_header, lockstep_env(), err).release();
         if (!g_frame_lockstep) return fail(err);
+    }
+    lockstep::LockstepOptions tick_options;
+    tick_options.hash_log = o.tick_hash_log;
+    if (o.tick_dump) {
+        tick_options.dump_frame = *o.tick_dump;
+        tick_options.dump_dir = o.dump_dir;
+    }
+    if (tick_options.any()) {
+        // Never freed: the draw-tick hook calls it until the process ends.
+        g_tick_lockstep = lockstep::FrameLockstep::create(tick_options, lockstep_header, lockstep_env(), err).release();
+        if (!g_tick_lockstep) return fail(err);
     }
 
     // Direct3D (spec M3a §4.3). Swap hands frames to the main thread's render loop through the runtime's queue.
@@ -394,13 +428,17 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         if (!glue) return fail("lockstep: " + err);
         lockstep::set_cri_glue_services(*glue);
         std::vector<lockstep::GameReplacement> game_replacements = lockstep::deterministic_game_replacements();
+        // Spec M16-D12: the draw-tick hook only for its developer options, so other deterministic runs stay unchanged.
+        pacing::install_draw_tick(pacing::draw_tick_config(o, g_tick_lockstep ? &on_draw_tick : nullptr),
+                                  game_replacements);
         if (switch_stacks) {
             for (lockstep::GameReplacement& r : game_replacements) {
                 const uint32_t stub = guest_entry_stub(uint32_t(uintptr_t(r.function)));
                 r.function = reinterpret_cast<const void*>(uintptr_t(stub));
             }
         }
-        if (!lockstep::apply_game_patches(syms.game_patches(), game_replacements, mem, err, &rt.patch_log()))
+        if (!lockstep::apply_game_patches(rows_used_by(syms, game_replacements), game_replacements, mem, err,
+                                          &rt.patch_log()))
             return fail("lockstep: " + err + " (" + cert + ")");
         log::write(log::Level::Info, "lockstep: deterministic mode, %s", o.unpaced ? "unpaced" : "paced");
     } else {
@@ -410,12 +448,8 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         if (!glue) return fail(err);
         lockstep::set_cri_glue_services(*glue);
         const std::vector<lockstep::GameReplacement>& hooks = lockstep::normal_game_replacements();
-        std::vector<symbols::GamePatchSym> rows;
-        for (const symbols::GamePatchSym& row : syms.game_patches()) {
-            for (const lockstep::GameReplacement& r : hooks)
-                if (row.name == r.name) rows.push_back(row);
-        }
-        if (!lockstep::apply_game_patches(rows, hooks, mem, err, &rt.patch_log())) return fail(err + " (" + cert + ")");
+        if (!lockstep::apply_game_patches(rows_used_by(syms, hooks), hooks, mem, err, &rt.patch_log()))
+            return fail(err + " (" + cert + ")");
     }
     // Game-function replacements (spec M7-D2, D6): the decompiled functions that stand in for their originals, each
     // behind a byte-checked JMP. Guest memory (spec M9-D2): the loader maps the XBE at its own addresses and the kernel

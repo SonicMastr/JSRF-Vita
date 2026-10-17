@@ -38,9 +38,11 @@ bool parse_name_list(const std::string& text, std::vector<std::string>& names) {
     }
 }
 
-// The options only the hybrid host has: they patch or run the original x86 code (spec M14-D9, Options).
-constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout", "--ab", "--ab-every", "--stack-scrub",
-                                                   "--recompiled"};
+// The options only the hybrid host has: they patch or run the original x86 code (spec M14-D9, Options), or only its
+// boot wires them (the draw-tick developer options, spec M16-D12).
+constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout",  "--ab",          "--ab-every",
+                                                   "--stack-scrub",   "--recompiled",  "--skip-draw-every",
+                                                   "--tick-hash-log", "--tick-dump"};
 
 // The shared parser's options with no value. File lines and argv expansion must agree on their shape (M15-D2).
 bool flag_option(std::string_view option) {
@@ -49,6 +51,15 @@ bool flag_option(std::string_view option) {
     for (std::string_view flag : flags)
         if (option == flag) return true;
     return false;
+}
+
+// A whole decimal number from `low` to `high`, nothing else.
+bool parse_bounded(const std::string& text, uint32_t low, uint32_t high, uint32_t& value) {
+    if (text.empty() || text.size() > 10 || text.find_first_not_of("0123456789") != std::string::npos) return false;
+    const unsigned long long number = std::strtoull(text.c_str(), nullptr, 10);
+    if (number < low || number > high) return false;
+    value = uint32_t(number);
+    return true;
 }
 
 // Adds `option` to `named` if it is hybrid-only and not named yet.
@@ -72,6 +83,7 @@ const char* const kUsage =
     "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
     "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2|null] [--gpu-vertices]\n"
     "            [--rhi-census <private-report.json> (requires --renderer null)] [--stock-clocks]\n"
+    "            [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -150,6 +162,22 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             o.pokes.push_back(*poke);
             continue;
         }
+        if (a == "--skip-draw-every") {
+            if (i + 1 >= argc || !parse_bounded(argv[++i], 2, 1000, o.skip_draw_every)) {
+                err = "--skip-draw-every needs a whole number from 2 to 1000";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (a == "--tick-dump") {
+            uint32_t tick = 0;
+            if (i + 1 >= argc || !parse_bounded(argv[++i], 0, 0xFFFFFFFFu, tick)) {
+                err = "--tick-dump needs one tick number";
+                return std::nullopt;
+            }
+            o.tick_dump = tick;
+            continue;
+        }
         if (a == "--gpu-vertices") { o.gpu_vertices = true; continue; }
         if (a == "--stock-clocks") { o.stock_clocks = true; continue; }
         if (a == "--renderer") {
@@ -215,6 +243,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         else if (a == "--record") target = &o.record;
         else if (a == "--hash-log") target = &o.hash_log;
         else if (a == "--hash-compare") target = &o.hash_compare;
+        else if (a == "--tick-hash-log") target = &o.tick_hash_log;
         else if (a == "--dump-dir") target = &o.dump_dir;
         else if (a == "--audio-dump") target = &o.audio_dump;
         else if (a == "--rhi-census") target = &o.rhi_census;
@@ -288,8 +317,25 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         err = "--poke needs --deterministic";
         return std::nullopt;
     }
-    if (o.dump_frame.has_value() != !o.dump_dir.empty()) {
-        err = "--dump-frame and --dump-dir go together";
+    if ((o.dump_frame.has_value() || o.tick_dump.has_value()) != !o.dump_dir.empty()) {
+        err = "--dump-frame or --tick-dump and --dump-dir go together";
+        return std::nullopt;
+    }
+    if (o.dump_frame && o.tick_dump) {
+        err = "--tick-dump and --dump-frame write to the same folder; give one";
+        return std::nullopt;
+    }
+    // Spec M16-D12: the draw-tick developer options compare ticks, which only deterministic runs make comparable.
+    if (o.skip_draw_every != 0 && !o.deterministic) {
+        err = "--skip-draw-every needs --deterministic";
+        return std::nullopt;
+    }
+    if (!o.tick_hash_log.empty() && !o.deterministic) {
+        err = "--tick-hash-log needs --deterministic";
+        return std::nullopt;
+    }
+    if (o.tick_dump && !o.deterministic) {
+        err = "--tick-dump needs --deterministic";
         return std::nullopt;
     }
     if (o.dump_frame && !o.deterministic) {
@@ -325,6 +371,18 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         const std::filesystem::path folder = o.audio_dump.parent_path();
         if (!folder.empty() && !std::filesystem::is_directory(folder, ec)) {
             err = "--audio-dump: folder does not exist";
+            return std::nullopt;
+        }
+    }
+    if (!o.tick_hash_log.empty()) {
+        const std::filesystem::path folder = o.tick_hash_log.parent_path();
+        if (!folder.empty() && !std::filesystem::is_directory(folder, ec)) {
+            err = "--tick-hash-log: folder does not exist";
+            return std::nullopt;
+        }
+        if (!o.hash_log.empty() &&
+            platform::comparison_path(o.hash_log) == platform::comparison_path(o.tick_hash_log)) {
+            err = "--tick-hash-log must name a different file than --hash-log";
             return std::nullopt;
         }
     }
