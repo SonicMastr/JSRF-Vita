@@ -518,7 +518,14 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   §4.4) line for line; the GLSL is the oracle.
 - **Key**: vertex mode (FixedFunction or PreTransformed), `lighting`, `tex_source[0..1]` (UV0, UV1,
   CameraSpaceNormal), `tex_matrix[0..1]`, diffuse and specular as D3DCOLOR (UByte4Norm), point-size input present,
-  primitive class (point or not). Each is a compile-time branch, not a uniform.
+  primitive class (point or not), and (amended 2026-10-17, cycle tuning; bank format 2) whether the draw's fragment
+  program is a stage one. Each is a compile-time branch, not a uniform.
+- **Outputs for a stage fragment program**: a stage program reads COLOR0 and the .xy of TEXCOORD0 and TEXCOORD1 only,
+  so with that key bit the program writes POSITION, COLOR0 and float2 TEXCOORD0/1 (still one range from 0, M17-D9
+  "Interpolants"), each the value the full program writes, and reads no specular, UV2 or UV3 attribute
+  (psp2shaderperf: 5d1ee66e34429d67 20 -> 12 cycles; the census routes pair every fixed-function draw with a stage
+  program). A device fixture (M17-D15 item 3, fixed-function semantics) checks a stage program patched without a
+  vertex program against such a vertex program.
 - **Attributes**: one slot per `AttribSlot`; a present attribute is fetched from the frame slot (Float1-4 as F32 with
   1-4 components, UByte4Norm as U8N with 4); a missing attribute reads one read-only constant stream (stride 0) holding
   D3D's defaults: position (0,0,0,1), normal 0, diffuse (1,1,1,1), specular 0, UV0-3 (0,0,0,1), point size 1. Narrow
@@ -700,7 +707,9 @@ pinned it goes on a core other than the display queue's.
    - every stage and combiner family within 2/255 at texel centres, with M17-D1's exact discrete checks;
    - NV2A vertex programs, strict and bounded, exact against `xshader::run` through readback, including the RCC
      signed-zero, `0 × anything` and relative-address cases;
-   - fixed-function semantics, missing-attribute defaults, winding, depth range and orientation;
+   - fixed-function semantics, missing-attribute defaults, winding, depth range and orientation, including a stage
+     fragment program, patched without a vertex program, drawing from a vertex program that writes only POSITION,
+     COLOR0 and float2 TEXCOORD0/1 (M17-D9a);
    - points (GLES2's 3×3 and 7×7 coverage fixtures for fixed and NV2A points), lines (indexed and non-indexed strips
      with nonzero `first`, a loop, degenerate segments, a strip that spans two slots);
    - the clear scenes of `tests/rhi/test_sdlgpu.cpp` (in-pass colour clear, depth+stencil clear keeping colour, masked

@@ -23,7 +23,7 @@ identity_case(stable "stable digest=[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9
 # Touching any one listed emitter file changes the digest, and restoring it brings the digest back.
 identity_case(touch "touch ok files=[1-9][0-9]*" "CMake Error")
 # The header holds the bank format, the fast-vertex-lowering value and the Cg options mask.
-identity_case(header "header ok bank=1 lowering=0/1 mask=0/6" "CMake Error")
+identity_case(header "header ok bank=2 lowering=0/1 mask=0/6" "CMake Error")
 # The NV2A decoder and the draw types' numbering shape every NV2A program's Cg and every key's meaning, so they are listed.
 identity_case(decoder "decoder ok" "CMake Error")
 # A listed source that does not exist stops the configure, naming the file.

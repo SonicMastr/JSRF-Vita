@@ -216,6 +216,7 @@ std::string describe_key(const rhi::gxm::m17::VertexProgramKey& key) {
     if (fixed.specular_d3dcolor) text += ", specular D3DCOLOR";
     if (fixed.point_size_input) text += ", point size input";
     if (fixed.points) text += ", point list";
+    if (fixed.stage_fragment) text += ", outputs for a stage fragment program";
     return text;
 }
 

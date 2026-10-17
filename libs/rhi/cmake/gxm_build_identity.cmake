@@ -18,8 +18,9 @@
 #                                 [DIGEST_VAR <variable>])
 # Tests: tests/cmake/gxm_build_identity.
 
-# The bank file layout version (plan Task 14 raises it when the layout changes).
-set(JSRF_GXM_BANK_FORMAT 1)
+# The bank file layout version (plan Task 14 raises it when the layout changes). 2: the fixed-function vertex key gained
+# its stage_fragment byte (program_keys.h).
+set(JSRF_GXM_BANK_FORMAT 2)
 
 # Every source that shapes emitted Cg, relative to the repository root. A task that adds an emitter, a dialect, a
 # wrapper or an include adds its file here in the same change; a file missing from the list lets a stale bank pass.

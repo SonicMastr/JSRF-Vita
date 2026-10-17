@@ -227,6 +227,9 @@ std::vector<SceGxmVertexStream> streams_of(const GxmCall& create) { return blob_
 DrawCall fixed_draw(FrameList& frame, uint32_t vertex_count) {
     DrawCall draw;
     draw.program.vertex = VertexMode::FixedFunction;
+    // Stage 1 reads UV1, which the layout lacks, so the program reads the constant block (stream 1) as well: a stage
+    // fragment program's vertex program reads no specular, UV2 or UV3 (fixed_vertex_cg.h), the attributes it fed before.
+    draw.program.tex_source[1] = TexSource::UV1;
     draw.layout.stride = 24;
     draw.layout.count = 3;
     draw.layout.attributes[0] = {AttribSlot::Position, AttribType::Float3, 0};

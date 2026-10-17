@@ -73,6 +73,11 @@ int stage_uv_set(const FixedVertexKey& key, int stage) {
 // The point size is written only by a point program, and read only if the layout has the attribute.
 bool reads_point_size(const FixedVertexKey& key) { return key.points && key.point_size_input; }
 
+// The outputs a stage fragment program reads (FixedVertexKey::stage_fragment): COLOR0 and TEXCOORD0/1.xy. Every value
+// written is the one the full program writes, computed the same way; the outputs no stage program reads are not
+// written at all, which leaves out their moves (a float4 output is two 64-bit writes) and their attribute fetches.
+bool stage_outputs(const FixedVertexKey& key) { return key.stage_fragment; }
+
 // How many of the VertexUniforms fields (a prefix of the table) the program declares. A pre-transformed program has no
 // vertex uniforms. A fixed-function one always reads WORLD*VIEW*PROJECTION, and then the last field it needs in
 // struct order decides the rest: fields before a used field are padding that keeps the used field at its offset.
@@ -135,7 +140,7 @@ std::string fixed_function_stage(const FixedVertexKey& key, int stage) {
     }
     if (key.tex_matrix[stage])
         text += "        coordinates = transform_rows(coordinates, " + rows_of("tex_matrix" + number) + ");\n";
-    text += "        out_uv" + number + " = coordinates;\n    }\n";
+    text += "        out_uv" + number + (stage_outputs(key) ? " = coordinates.xy;\n    }\n" : " = coordinates;\n    }\n");
     return text;
 }
 
@@ -146,7 +151,8 @@ const char* const kLitDiffuse =
     "    float n_dot_l = max(0.0, dot(camera_normal, -light_direction.xyz));\n"
     "    out_diffuse = float4(saturate(material_emissive.rgb + ambient.rgb + light_ambient.rgb +\n"
     "                                  n_dot_l * light_diffuse.rgb * material_diffuse.rgb),\n"
-    "                         saturate(material_diffuse.a));\n"
+    "                         saturate(material_diffuse.a));\n";
+const char* const kLitSpecular =
     "    // SPECULARENABLE is 0 on every lit draw (M3b facts section 8).\n"
     "    out_specular = float4(0.0, 0.0, 0.0, 0.0);\n";
 
@@ -171,9 +177,12 @@ const std::array<VertexUniformField, kVertexUniformFieldCount>& vertex_uniform_f
 uint32_t fixed_vertex_attributes_read(const FixedVertexKey& key) {
     if (key.mode == VertexMode::Nv2a) return 0;
     auto bit = [](AttribSlot slot) { return uint32_t(1) << unsigned(slot); };
-    uint32_t mask = bit(AttribSlot::Position) | bit(AttribSlot::Tex2) | bit(AttribSlot::Tex3);
+    uint32_t mask = bit(AttribSlot::Position);
+    // UV2, UV3 and the specular colour pass through to outputs a stage fragment program does not read.
+    if (!stage_outputs(key)) mask |= bit(AttribSlot::Tex2) | bit(AttribSlot::Tex3);
     if (needs_camera_normal(key)) mask |= bit(AttribSlot::Normal);
-    if (!is_lit(key)) mask |= bit(AttribSlot::Diffuse) | bit(AttribSlot::Specular);
+    if (!is_lit(key)) mask |= bit(AttribSlot::Diffuse);
+    if (!is_lit(key) && !stage_outputs(key)) mask |= bit(AttribSlot::Specular);
     for (int stage = 0; stage < 2; ++stage) {
         const int set = stage_uv_set(key, stage);
         if (set == 0) mask |= bit(AttribSlot::Tex0);
@@ -208,10 +217,14 @@ std::string build_fixed_vertex_cg(const FixedVertexKey& key) {
             "          float4 in_specular : ATTR3, float4 in_uv0 : ATTR4, float4 in_uv1 : ATTR5,\n"
             "          float4 in_uv2 : ATTR6, float4 in_uv3 : ATTR7,\n";
     if (reads_point_size(key)) text += "          float in_point_size : ATTR8,\n";
-    text += "          out float4 out_clip : POSITION, out float4 out_diffuse : COLOR0,\n"
-            "          out float4 out_specular : COLOR1,\n"
-            "          out float4 out_uv0 : TEXCOORD0, out float4 out_uv1 : TEXCOORD1,\n"
-            "          out float4 out_uv2 : TEXCOORD2, out float4 out_uv3 : TEXCOORD3";
+    if (stage_outputs(key))
+        text += "          out float4 out_clip : POSITION, out float4 out_diffuse : COLOR0,\n"
+                "          out float2 out_uv0 : TEXCOORD0, out float2 out_uv1 : TEXCOORD1";
+    else
+        text += "          out float4 out_clip : POSITION, out float4 out_diffuse : COLOR0,\n"
+                "          out float4 out_specular : COLOR1,\n"
+                "          out float4 out_uv0 : TEXCOORD0, out float4 out_uv1 : TEXCOORD1,\n"
+                "          out float4 out_uv2 : TEXCOORD2, out float4 out_uv3 : TEXCOORD3";
     if (key.points) text += ",\n          out float out_point_size : PSIZE";
     text += ") {\n";
 
@@ -230,9 +243,11 @@ std::string build_fixed_vertex_cg(const FixedVertexKey& key) {
 
     if (is_lit(key)) {
         text += kLitDiffuse;
+        if (!stage_outputs(key)) text += kLitSpecular;
     } else {
         text += "    out_diffuse = " + colour_expression("in_diffuse", key.diffuse_d3dcolor) + ";\n";
-        text += "    out_specular = " + colour_expression("in_specular", key.specular_d3dcolor) + ";\n";
+        if (!stage_outputs(key))
+            text += "    out_specular = " + colour_expression("in_specular", key.specular_d3dcolor) + ";\n";
     }
 
     if (fixed) {
@@ -240,11 +255,13 @@ std::string build_fixed_vertex_cg(const FixedVertexKey& key) {
         text += fixed_function_stage(key, 1);
     } else {
         // A pre-transformed stage reads the UV set its key names (plan ruling R8): UV1 for UV1, UV0 otherwise.
-        text += "    out_uv0 = in_uv" + std::to_string(stage_uv_set(key, 0)) + ";\n";
-        text += "    out_uv1 = in_uv" + std::to_string(stage_uv_set(key, 1)) + ";\n";
+        const char* const lanes = stage_outputs(key) ? ".xy" : "";
+        text += "    out_uv0 = in_uv" + std::to_string(stage_uv_set(key, 0)) + lanes + ";\n";
+        text += "    out_uv1 = in_uv" + std::to_string(stage_uv_set(key, 1)) + lanes + ";\n";
     }
-    text += "    out_uv2 = in_uv2;   // stages 2 and 3 always use their own set (spec M5-D5)\n"
-            "    out_uv3 = in_uv3;\n";
+    if (!stage_outputs(key))
+        text += "    out_uv2 = in_uv2;   // stages 2 and 3 always use their own set (spec M5-D5)\n"
+                "    out_uv3 = in_uv3;\n";
 
     // D3D's clip space to GXM's: depth goes from [0, w] to [-w, w] once; y keeps its sign because the viewport's y
     // scale is negative (spec M17-D4), where the GLSL negates y for GL's bottom-up viewport.

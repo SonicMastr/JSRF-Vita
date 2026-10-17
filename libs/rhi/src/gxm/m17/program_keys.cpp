@@ -32,6 +32,8 @@ FixedVertexKey make_fixed_vertex_key(const DrawCall& draw) {
     const ProgramKey& program = draw.program;
     key.mode = program.vertex;
     key.points = draw.prim == Prim::PointList;
+    // The fragment family fragment_key derives: a stage program unless the draw runs the combiners.
+    key.stage_fragment = !program.combiners;
     if (program.vertex == VertexMode::FixedFunction) {
         key.lighting = program.lighting;
         key.tex_source[0] = program.tex_source[0];
@@ -86,6 +88,7 @@ std::vector<uint8_t> encode_key(const VertexProgramKey& key) {
         put_u8(out, fixed.specular_d3dcolor);
         put_u8(out, fixed.point_size_input);
         put_u8(out, fixed.points);
+        put_u8(out, fixed.stage_fragment);
         return out;
     }
     put_u8(out, uint32_t(key.lowering));
@@ -145,8 +148,9 @@ private:
 };
 
 bool decode_fixed(Reader& in, VertexProgramKey& key) {
-    // mode, lighting, tex_source[2], tex_matrix[2], diffuse_d3dcolor, specular_d3dcolor, point_size_input, points
-    if (in.remaining() != 10) return false;
+    // mode, lighting, tex_source[2], tex_matrix[2], diffuse_d3dcolor, specular_d3dcolor, point_size_input, points,
+    // stage_fragment
+    if (in.remaining() != 11) return false;
     bool ok = true;
     FixedVertexKey& fixed = key.fixed;
     const uint8_t mode = in.u8();
@@ -163,6 +167,7 @@ bool decode_fixed(Reader& in, VertexProgramKey& key) {
     fixed.specular_d3dcolor = in.flag(ok);
     fixed.point_size_input = in.flag(ok);
     fixed.points = in.flag(ok);
+    fixed.stage_fragment = in.flag(ok);
     key.points = fixed.points;
     return ok;
 }

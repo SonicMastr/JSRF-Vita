@@ -100,7 +100,7 @@ struct DrawKeys {
 //   vertex    u8 family
 //             Nv2aVertex: u8 lowering, u8 points, u32 word count, the words as u32
 //             FixedVertex: u8 mode, u8 lighting, u8 tex_source[2], u8 tex_matrix[2], u8 diffuse_d3dcolor,
-//                          u8 specular_d3dcolor, u8 point_size_input, u8 points
+//                          u8 specular_d3dcolor, u8 point_size_input, u8 points, u8 stage_fragment
 //   fragment  u8 family, u8 certified_alpha, four times (u8 bias, u8 flags: bit 0 unit_q, 1 fold_u, 2 fold_v)
 //             Combiner: u8 lod_free, u8 unit_q (CombinerKey's own fields), the 42 words as u32
 //             Stage: u8 lod_free, the 13 stage values

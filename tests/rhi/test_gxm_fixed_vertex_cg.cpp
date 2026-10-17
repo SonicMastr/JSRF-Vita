@@ -267,6 +267,55 @@ TEST_CASE("fixed vertex Cg: TEXCOORD outputs are contiguous from TEXCOORD0 in ev
                  ++it)
                 indices.insert(std::stoi((*it)[1].str()));
             CHECK(indices == std::set<int>{0, 1, 2, 3});
+            // For a stage fragment program: TEXCOORD0 and TEXCOORD1, float2, still one range from 0.
+            key.stage_fragment = true;
+            const std::string stage = build_fixed_vertex_cg(key);
+            std::set<int> stage_indices;
+            const std::regex any(R"(out float\d? \w+ : TEXCOORD(\d+))");
+            for (auto it = std::sregex_iterator(stage.begin(), stage.end(), any); it != std::sregex_iterator(); ++it)
+                stage_indices.insert(std::stoi((*it)[1].str()));
+            CHECK(stage_indices == std::set<int>{0, 1});
+        }
+    }
+}
+
+TEST_CASE("fixed vertex Cg: for a stage fragment program only COLOR0 and TEXCOORD0/1.xy are written, with the same values") {
+    // A stage program reads COLOR0 and the .xy of TEXCOORD0 and TEXCOORD1 (gles2/stage_source.cpp NativeCg). Every value
+    // the stage-output program writes is the full program's, computed by the same text; the rest are not written.
+    for (const FixedVertexKey& base : {fixed_function(), pre_transformed()}) {
+        for (const bool lit : {false, true}) {
+            for (const bool matrix : {false, true}) {
+                FixedVertexKey full = base;
+                full.lighting = lit;
+                full.tex_matrix[0] = matrix;
+                full.tex_source[1] = TexSource::UV1;
+                FixedVertexKey staged = full;
+                staged.stage_fragment = true;
+                const std::string all = build_fixed_vertex_cg(full), stage = build_fixed_vertex_cg(staged);
+                CHECK(contains(stage, "out float4 out_clip : POSITION, out float4 out_diffuse : COLOR0,"));
+                CHECK(contains(stage, "out float2 out_uv0 : TEXCOORD0, out float2 out_uv1 : TEXCOORD1"));
+                for (const char* gone : {"COLOR1", "TEXCOORD2", "TEXCOORD3", "out_specular", "out_uv2", "out_uv3"})
+                    CHECK_MESSAGE(!contains(stage, gone), gone);
+                // The same position and colour lines, and each UV is the full program's coordinates' .xy.
+                const auto lines_with = [](const std::string& source, const std::string& part) {
+                    std::vector<std::string> found;
+                    std::istringstream in(source);
+                    for (std::string line; std::getline(in, line);)
+                        if (line.find(part) != std::string::npos) found.push_back(line);
+                    return found;
+                };
+                CHECK(lines_with(stage, "out_clip =") == lines_with(all, "out_clip ="));
+                CHECK(lines_with(stage, "d3d_position =") == lines_with(all, "d3d_position ="));
+                CHECK(lines_with(stage, "out_diffuse") .size() == lines_with(all, "out_diffuse").size());
+                for (const std::string& line : lines_with(all, "out_uv0 =")) {
+                    const std::string staged_line = line.substr(0, line.size() - 1) + ".xy;";
+                    CHECK_MESSAGE(contains(stage, staged_line), staged_line);
+                }
+                for (const std::string& line : lines_with(all, "out_uv1 =")) {
+                    const std::string staged_line = line.substr(0, line.size() - 1) + ".xy;";
+                    CHECK_MESSAGE(contains(stage, staged_line), staged_line);
+                }
+            }
         }
     }
 }
@@ -350,7 +399,7 @@ TEST_CASE("fixed vertex Cg: the source is deterministic and distinct per program
 
 namespace {
 
-// Every key the struct can express: both modes, and every combination of the other fields (2304 keys). The emitter
+// Every key the struct can express: both modes, and every combination of the other fields (4608 keys). The emitter
 // ignores fields a mode does not read, so many keys share a source; each distinct source is compiled once.
 std::vector<FixedVertexKey> every_key() {
     std::vector<FixedVertexKey> keys;
@@ -370,6 +419,8 @@ std::vector<FixedVertexKey> every_key() {
                     key.points = bits & 64;
                     key.tex_source[0] = sources[s0];
                     key.tex_source[1] = sources[s1];
+                    keys.push_back(key);
+                    key.stage_fragment = true;   // the outputs of a stage fragment program
                     keys.push_back(key);
                 }
     return keys;
@@ -405,8 +456,9 @@ TEST_CASE("fixed vertex Cg: psp2cgc -O3 compiles the program of every key") {
     for (const FixedVertexKey& key : every_key()) sources.insert(build_fixed_vertex_cg(key));
     // 1152 fixed-function keys collapse to 540 programs (432 unlit + 108 lit: a lit program ignores the colour
     // formats, and a program that is not for points ignores the PointSize attribute), and 1152 pre-transformed
-    // keys to 48 (their texture matrices, lighting and CameraSpaceNormal sources are not in the program).
-    CHECK(sources.size() == 588);
+    // keys to 48 (their texture matrices, lighting and CameraSpaceNormal sources are not in the program). With
+    // stage_fragment the specular format is not read either: 216 unlit + 108 lit fixed-function and 24 pre-transformed.
+    CHECK(sources.size() == 588 + 348);
 
     // One compile at a time: with several in parallel psp2cgc intermittently fails to open its input file on Windows
     // ("permission denied", seen with 8 workers), and 588 serial compiles take under a minute.

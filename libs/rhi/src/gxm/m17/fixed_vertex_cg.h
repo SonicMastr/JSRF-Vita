@@ -17,7 +17,10 @@
 //                B, G, R, A and is swizzled .zyxw when its key bit is set. A program declares the attributes it does
 //                not read too, and the compiler strips them; fixed_vertex_attributes_read() names the ones left.
 //   outputs      POSITION, COLOR0 (diffuse), COLOR1 (specular), TEXCOORD0-3 (contiguous from 0, so the fragment
-//                program is patched without the vertex program, spec M17-D9), and PSIZE for points.
+//                program is patched without the vertex program, spec M17-D9), and PSIZE for points. With the key's
+//                stage_fragment (the draw's fragment program is a stage one) only what a stage program reads:
+//                POSITION, COLOR0, and the .xy of stages 0 and 1 as float2 TEXCOORD0 and TEXCOORD1 (still one range
+//                from 0), plus PSIZE for points; the specular colour and UV2-3 are then not read either.
 //   uniforms     rhi::VertexUniforms in one `#pragma register_buffer BUFFER[0]` block (spec M17-D6), declared field by
 //                field in struct order, so each field sits at the offset it has in the C++ struct
 //                (vertex_uniform_fields()). A program declares the prefix of the struct it reads: the fields

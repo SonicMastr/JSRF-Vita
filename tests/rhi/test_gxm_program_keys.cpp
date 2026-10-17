@@ -575,6 +575,29 @@ TEST_CASE("GXM program keys: equality, encoding and hashing use every field") {
     std::unordered_set<VertexProgramKey> vertices;
     vertices.insert(vertex); vertices.insert(vertex);
     CHECK(vertices.size() == 1);
+
+    // The fixed-function key's stage_fragment byte is part of the key.
+    VertexProgramKey fixed;
+    fixed.family = Family::FixedVertex;
+    auto staged = fixed;
+    staged.fixed.stage_fragment = true;
+    CHECK_FALSE(staged == fixed);
+    CHECK(encode_key(staged) != encode_key(fixed));
+}
+
+TEST_CASE("GXM program keys: a fixed-function key says whether the fragment program is a stage one") {
+    // A stage program reads COLOR0 and TEXCOORD0/1.xy only, so the vertex program writes only those
+    // (fixed_vertex_cg.h); a combiner program reads every output.
+    for (const VertexMode mode : {VertexMode::FixedFunction, VertexMode::PreTransformed}) {
+        DrawCall draw;
+        draw.program.vertex = mode;
+        draw.program.combiners = false;
+        KeyDeriver deriver;
+        FrameList frame;
+        CHECK(deriver.derive(frame, draw, false).vertex.fixed.stage_fragment);
+        draw.program.combiners = true;
+        CHECK_FALSE(deriver.derive(frame, draw, false).vertex.fixed.stage_fragment);
+    }
 }
 
 TEST_CASE("GXM program keys: whole_chain agrees with the GLES2 rule it restates") {

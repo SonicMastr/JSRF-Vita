@@ -18,13 +18,17 @@ struct FixedVertexKey {
     bool specular_d3dcolor = false;
     bool point_size_input = false;     // the layout has a PointSize attribute
     bool points = false;               // the primitive class is a point list
+    // The draw's fragment program is a stage-family one (no combiners). A stage program reads COLOR0 and the .xy of
+    // TEXCOORD0 and TEXCOORD1 only (gles2/stage_source.cpp, NativeCg), so the vertex program writes nothing else
+    // (fixed_vertex_cg.h). A combiner program reads every output.
+    bool stage_fragment = false;
 
     friend bool operator==(const FixedVertexKey& a, const FixedVertexKey& b) {
         return a.mode == b.mode && a.lighting == b.lighting && a.tex_source[0] == b.tex_source[0] &&
                a.tex_source[1] == b.tex_source[1] && a.tex_matrix[0] == b.tex_matrix[0] &&
                a.tex_matrix[1] == b.tex_matrix[1] && a.diffuse_d3dcolor == b.diffuse_d3dcolor &&
                a.specular_d3dcolor == b.specular_d3dcolor && a.point_size_input == b.point_size_input &&
-               a.points == b.points;
+               a.points == b.points && a.stage_fragment == b.stage_fragment;
     }
     friend bool operator!=(const FixedVertexKey& a, const FixedVertexKey& b) { return !(a == b); }
 };
