@@ -149,6 +149,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_index_bounds.cpp rhi/test_frame_list.
   rhi/test_shader_plan.cpp
   rhi/test_cached_programs.cpp
   rhi/test_combiner_source.cpp
+  rhi/test_direct_reads.cpp
   rhi/test_combiner_source_gpu.cpp
   rhi/test_stage_source.cpp
   rhi/test_opaque_alpha.cpp

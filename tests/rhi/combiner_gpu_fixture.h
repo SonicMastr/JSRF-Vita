@@ -122,16 +122,28 @@ public:
     }
     bool available = false;
 
-    void compile(const DrawCall& draw, bool stage_program = false) {
+    // `direct_reads` builds the source with non-dependent reads (spec M16-D2b): every LOD-free bit, since the fixture's
+    // lod_bias is 0, and the unit-q bit of each stage whose coordinates have w = 1 in `inputs`, which is when the
+    // backend's producer (unwritten_texture_w) would set it.
+    void compile(const DrawCall& draw, bool stage_program = false, bool direct_reads = false,
+                 const PixelInputs& inputs = {}) {
         struct PairScope {
             gles2::GlContext& context;
             explicit PairScope(gles2::GlContext& value) : context(value) { context.begin_shader_pair(); }
             ~PairScope() { context.end_shader_pair(); }
         } pair(*context_);
         std::string fragment, reason;
-        const bool built = stage_program ?
-            gles2::build_stage_source(gles2::make_stage_key(draw.program), fragment, reason) :
-            gles2::build_combiner_source(gles2::make_combiner_key(draw), fragment, reason);
+        auto stage_key = gles2::make_stage_key(draw.program);
+        auto combiner_key = gles2::make_combiner_key(draw);
+        if (direct_reads) {
+            uint8_t unit_q = 0;
+            for (unsigned stage = 0; stage < 4; ++stage)
+                if (inputs.uv[stage][3] == 1.0f) unit_q = uint8_t(unit_q | (1u << stage));
+            gles2::set_direct_reads(stage_key, 15);
+            gles2::set_direct_reads(combiner_key, 15, unit_q);
+        }
+        const bool built = stage_program ? gles2::build_stage_source(stage_key, fragment, reason) :
+                                           gles2::build_combiner_source(combiner_key, fragment, reason);
         REQUIRE_MESSAGE(built, reason);
         const char* vertex_source = R"GLSL(#version 100
 #ifdef GL_ES
@@ -201,9 +213,13 @@ void main() {
         REQUIRE(gl_.GetError() == 0); // GL_NO_ERROR
         return pixel;
     }
+    // Both settings of JSRF_GLES2_NONDEPENDENT_READS must draw what the CPU reference computes.
     void check(const DrawCall& draw, const PixelInputs& inputs = {}) {
-        compile(draw);
-        check_current(draw, inputs);
+        for (const bool direct_reads : {false, true}) {
+            CAPTURE(direct_reads);
+            compile(draw, false, direct_reads, inputs);
+            check_current(draw, inputs);
+        }
     }
     void check_current(const DrawCall& draw, const PixelInputs& inputs) {
         const auto expected = reference(draw, inputs);

@@ -52,14 +52,23 @@ Color stage_reference(const DrawCall& draw, const combiner_test::PixelInputs& in
     }
     return pass ? current : Color{};
 }
-void check_stage(combiner_test::GpuFixture& gpu, const DrawCall& draw,
-                 const combiner_test::PixelInputs& inputs, bool compile = true) {
-    if (compile) gpu.compile(draw, true);
+void check_rendered(combiner_test::GpuFixture& gpu, const DrawCall& draw, const combiner_test::PixelInputs& inputs) {
     const auto actual = gpu.render(draw, inputs);
     const auto expected = stage_reference(draw, inputs);
     for (size_t channel = 0; channel < 4; ++channel) {
         CAPTURE(channel); CAPTURE(draw.program.alpha_test);
         CHECK(std::abs(int(actual[channel]) - int(std::lround(expected[channel] * 255))) <= 2);
+    }
+}
+// A fresh compile checks both settings of JSRF_GLES2_NONDEPENDENT_READS (spec M16-D2b); `compile` false reuses the
+// program the caller compiled last.
+void check_stage(combiner_test::GpuFixture& gpu, const DrawCall& draw,
+                 const combiner_test::PixelInputs& inputs, bool compile = true) {
+    if (!compile) { check_rendered(gpu, draw, inputs); return; }
+    for (const bool direct_reads : {false, true}) {
+        CAPTURE(direct_reads);
+        gpu.compile(draw, true, direct_reads, inputs);
+        check_rendered(gpu, draw, inputs);
     }
 }
 }

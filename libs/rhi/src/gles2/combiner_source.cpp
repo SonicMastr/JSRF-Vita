@@ -188,7 +188,13 @@ vec2 bump_offset(vec4 previous, vec4 coefficients) {
         } else if ((key.words[kTextures] & (1u << i)) == 0) {
             out += "  vec4 " + tex + " = vec4(1.0);\n"; // Generic backend binds its opaque-white fallback texture.
         } else {
-            std::string coords = uv + ".xy / (" + uv + ".w == 0.0 ? 1.0 : " + uv + ".w)";
+            // set_direct_reads leaves these bits zero for NativeCg's keys (the GXM bank); ignore them there anyway.
+            const uint32_t bit = 1u << i;
+            const bool unit_q = dialect == CombinerDialect::GlslEs && (key.unit_q & bit) != 0;
+            const bool lod_free = dialect == CombinerDialect::GlslEs && (key.lod_free & bit) != 0;
+            // PROJECT2D divides by w, w = 0 counting as 1 (M5 §2.1). With unit_q, w is 1 at every vertex
+            // (direct_reads.h), and the varying is read as it arrives so the read can be non-dependent.
+            std::string coords = unit_q ? uv + ".xy" : uv + ".xy / (" + uv + ".w == 0.0 ? 1.0 : " + uv + ".w)";
             if (mode == 6 && i != 0) {
                 uint32_t previous = 0;
                 if (i == 2) previous = ((key.words[kFlags] >> 16) & 15) == 1 ? 1 : 0;
@@ -200,10 +206,13 @@ vec2 bump_offset(vec4 previous, vec4 coefficients) {
             }
             // Stage zero's generic BUMPENVMAP path retains projected coords;
             // only later stages receive offsets (combiners.frag.glsl main).
+            // An LOD-free stage omits the bias argument: GLSL ES's texture2D without a bias is the same lookup as
+            // with a bias of 0, and lod_free promises the bias cannot change the result (direct_reads.h).
+            const std::string bias = lod_free ? "" : std::string(", lod_bias.") + components[i];
             if (dialect == CombinerDialect::NativeCg)
                 out += "  vec4 "+tex+" = native_sample_"+index+"("+coords+");\n";
             else
-            out += "  vec4 " + tex + " = texture2D(stage_texture" + index + ", " + coords + ", lod_bias." + components[i] + ");\n";
+            out += "  vec4 " + tex + " = texture2D(stage_texture" + index + ", " + coords + bias + ");\n";
         }
     }
 }
@@ -281,6 +290,20 @@ CombinerKey make_combiner_key(const DrawCall& draw) {
     key.words[kTextures] = draw.program.combiner_textures;
     key.words[kAlpha] = uint32_t(draw.program.alpha_test);
     return key;
+}
+
+void set_direct_reads(CombinerKey& key, uint8_t lod_free, uint8_t unit_q) {
+    uint8_t sampled = 0, projected = 0;
+    for (uint32_t i = 0; i < 4; ++i) {
+        // textures_source samples modes PROJECT2D (1), PROJECT3D (2) and BUMPENVMAP (6) when the stage has a texture.
+        const uint32_t mode = key.words[kTextureModes + i];
+        if ((mode != 1 && mode != 2 && mode != 6) || (key.words[kTextures] & (1u << i)) == 0) continue;
+        sampled = uint8_t(sampled | (1u << i));
+        // BUMPENVMAP after stage 0 offsets its coordinates without the divide; stage 0's samples as PROJECT2D.
+        if (mode != 6 || i == 0) projected = uint8_t(projected | (1u << i));
+    }
+    key.lod_free = uint8_t(lod_free & sampled);
+    key.unit_q = uint8_t(unit_q & projected);
 }
 
 bool build_combiner_source(const CombinerKey& key, std::string& source, std::string& reason, CombinerDialect dialect) {

@@ -54,6 +54,7 @@ add_library(rhi STATIC
   src/gles2/gl_formats.cpp
   src/gles2/draw_uniforms.cpp
   src/gles2/programs.cpp
+  src/gles2/direct_reads.cpp
   src/gles2/program_cache.cpp
   src/gles2/shader_plan.cpp
   src/gles2/texture_store.cpp
@@ -64,6 +65,11 @@ target_compile_features(rhi PUBLIC cxx_std_17)
 # reconciled public renderer. OFF preserves the original calls on all platforms.
 option(JSRF_GLES2_STATE_CACHE "Suppress identical GLES2 program and pipeline calls" OFF)
 target_compile_definitions(rhi PUBLIC JSRF_GLES2_STATE_CACHE=$<BOOL:${JSRF_GLES2_STATE_CACHE}>)
+# Non-dependent texture reads in the direct GLES2 fragment programs (spec M16-D2b, gles2/direct_reads.h). OFF keeps
+# every program source, and so every persistent pair identity and seeded Vita cache, unchanged until a device run
+# qualifies the new sources. ON changes the identities of the pairs it affects: they compile cold once.
+option(JSRF_GLES2_NONDEPENDENT_READS "Direct GLES2 fragment programs read their texture varyings directly" OFF)
+target_compile_definitions(rhi PUBLIC JSRF_GLES2_NONDEPENDENT_READS=$<BOOL:${JSRF_GLES2_NONDEPENDENT_READS}>)
 target_link_libraries(rhi PUBLIC xplat xshader rhi_commands rhi_gxm)
 target_link_libraries(rhi PRIVATE SDL3::SDL3-static)
 

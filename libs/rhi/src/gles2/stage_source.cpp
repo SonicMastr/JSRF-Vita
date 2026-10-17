@@ -39,6 +39,17 @@ StageProgramKey make_stage_key(const ProgramKey& program) {
     return key;
 }
 
+void set_direct_reads(StageProgramKey& key, uint8_t lod_free) {
+    // The stages build_stage_source samples: the active chain up to the first Disable, where an operation reads TEXTURE.
+    uint8_t sampled = 0;
+    for (size_t i = 0; i < 2 && key.values[6 * i] != uint8_t(StageOp::Disable); ++i) {
+        const auto* stage = key.values.data() + 6 * i;
+        if (reads_texture(stage[0], stage[1], stage[2]) || reads_texture(stage[3], stage[4], stage[5]))
+            sampled = uint8_t(sampled | (1u << i));
+    }
+    key.lod_free = uint8_t(lod_free & sampled);
+}
+
 bool build_stage_source(const StageProgramKey& key, std::string& source, std::string& reason) {
     source.clear(); reason.clear();
     for (size_t i = 0; i < 12; ++i) {
@@ -67,14 +78,18 @@ varying vec4 frag_uv3;
         textures[active] = reads_texture(stage[0], stage[1], stage[2]) || reads_texture(stage[3], stage[4], stage[5]);
         if (textures[active]) source += "uniform sampler2D stage_texture" + std::to_string(active) + ";\n";
     }
-    if (textures[0] || textures[1]) source += "uniform vec4 lod_bias;\n";
+    // An LOD-free stage (direct_reads.h) samples without the bias; declare it only for a stage that still reads it.
+    const bool biased[2] = {textures[0] && (key.lod_free & 1u) == 0, textures[1] && (key.lod_free & 2u) == 0};
+    if (biased[0] || biased[1]) source += "uniform vec4 lod_bias;\n";
     if (alpha != uint8_t(CompareFunc::Always)) source += "uniform vec4 alpha_test;\n";
     source += "void main() {\n  vec4 current = frag_diffuse;\n";
     for (size_t i = 0; i < active; ++i) {
         const auto* stage = key.values.data() + 6 * i;
         const auto texel = "texel" + std::to_string(i);
+        // Without the bias argument the read is the varying as it arrives, which the SGX can prefetch (M16-D2b).
+        const std::string bias = biased[i] ? std::string(", lod_bias.") + (i == 0 ? "x" : "y") : "";
         if (textures[i]) source += "  vec4 " + texel + " = texture2D(stage_texture" + std::to_string(i) +
-            ", frag_uv" + std::to_string(i) + ".xy, lod_bias." + (i == 0 ? "x" : "y") + ");\n";
+            ", frag_uv" + std::to_string(i) + ".xy" + bias + ");\n";
         // Both halves read the old CURRENT; assigning RGB first would corrupt
         // the alpha operation's CURRENT input (stages.frag.glsl run_stage).
         source += "  {\n    vec3 stage_rgb = " + operation(stage[0], stage[1], stage[2], texel) + ".rgb;\n";
