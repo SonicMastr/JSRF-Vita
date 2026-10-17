@@ -275,7 +275,7 @@ bool DrawEmitter::reserve(size_t bytes, size_t align, SlotBlock& out, std::strin
         return false;
     }
     std::optional<m17::Span> span = slots_->reserve(bytes, align);
-    if (!span && slots_->wait_target()) {
+    if (!span && slots_->waiting_can_help()) {
         // The next slot still holds a frame the GPU may be reading: wait once for the newest submitted scene, free what
         // the word has reached, and try again (spec M17-D2).
         if (!wait_for_submitted(err)) return false;
@@ -285,7 +285,7 @@ bool DrawEmitter::reserve(size_t bytes, size_t align, SlotBlock& out, std::strin
     if (!span) {
         const SlotStats stats = slots_->stats();
         char message[200];
-        if (slots_->wait_target()) {
+        if (slots_->waiting_can_help()) {
             std::snprintf(message, sizeof message,
                           "GXM frame slots: %zu bytes do not fit, and the next slot is still pending after waiting for "
                           "serial %u", bytes, device_.serials.submitted);

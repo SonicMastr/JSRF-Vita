@@ -18,11 +18,12 @@
 // end_frame() tags every slot the frame touched with that serial, so both retire together when its last scene is done.
 // There is no mid-scene flush: it would retire only the vertex data while the slot also holds the fragment uniforms.
 //
-// Waiting. reserve() never blocks. When it needs a slot that is still pending it returns nullopt and wait_target()
-// names the serial to wait for (sceGxmNotificationWait); the caller waits, calls retired() with the notification word
-// it read, and reserves again. When the frame can never fit (a request over one slot, a frame over two slots), it
-// returns nullopt with no wait target, and stats() names the bytes (spec M17-D5: "fails execute() with the bytes
-// named").
+// Waiting. reserve() never blocks. When it needs a slot that is still pending it returns nullopt and
+// waiting_can_help() is true; the caller waits for the NEWEST submitted serial (sceGxmNotificationWait completes only
+// when the word equals the value, so a wait on an older serial the GPU has passed never returns, spec M17-D2), calls
+// retired() with the notification word it read, and reserves again. This class names no serial to wait on, on purpose.
+// When the frame can never fit (a request over one slot, a frame over two slots), it returns nullopt with
+// waiting_can_help() false, and stats() names the bytes (spec M17-D5: "fails execute() with the bytes named").
 //
 // Every slot ends in a guard of `guard_bytes` (16, spec M17-D5): the SGX may read up to 3 bytes past an attribute, so
 // no reservation may reach into it. The caller zeroes the guard once; guard_offset() says where it starts.
@@ -77,14 +78,15 @@ public:
     // Starts a frame whose last scene carries `last_scene_serial`. A frame that was never ended is ended first.
     void begin_frame(uint32_t last_scene_serial);
     // Reserves `bytes` aligned to `align` (a power of two) in the current slot, or in the next one when it does not
-    // fit. Returns nullopt when it cannot: see wait_target() and stats(). A refused call changes nothing else.
+    // fit. Returns nullopt when it cannot: see waiting_can_help() and stats(). A refused call changes nothing else.
     std::optional<Span> reserve(size_t bytes, size_t align);
     // Tags the slots the frame used with its serial. A frame that reserved nothing uses no slot.
     void end_frame();
 
-    // After a reserve() that returned nullopt: the serial of the oldest pending slot, when waiting for it can help.
-    // Empty after a success and after a failure that no wait can cure.
-    std::optional<uint32_t> wait_target() const { return wait_target_; }
+    // After a reserve() that returned nullopt: true when a slot it needs is pending, so waiting for the GPU (on the
+    // newest submitted serial, see above) and calling retired() can help. False after a success and after a failure
+    // that no wait can cure.
+    bool waiting_can_help() const { return waiting_can_help_; }
     // Frees every pending slot whose serial `notified` has reached. Never frees a slot of the open frame.
     void retired(uint32_t notified);
 
@@ -101,8 +103,6 @@ private:
         uint32_t serial = 0;
     };
 
-    // The oldest pending serial among the slots, wrap-safe, or empty when none is pending.
-    std::optional<uint32_t> oldest_pending() const;
     bool fail(size_t bytes);
 
     std::array<Region, kSlots> regions_;
@@ -115,7 +115,7 @@ private:
     size_t frame_slot_count_ = 0;
     size_t offset_ = 0;              // next free byte of the frame's last slot
     size_t frame_bytes_ = 0;
-    std::optional<uint32_t> wait_target_;
+    bool waiting_can_help_ = false;
     SlotStats stats_;
 };
 

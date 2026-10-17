@@ -105,7 +105,7 @@ TEST_CASE("a frame needing more than two slots fails and names its bytes") {
     CHECK_FALSE(third);
     CHECK(ring.stats().failures == 1);
     CHECK(ring.stats().failed_bytes == 2500);        // the frame's bytes so far plus the request
-    CHECK_FALSE(ring.wait_target());                  // nothing to wait for: this is a hard failure
+    CHECK_FALSE(ring.waiting_can_help());             // nothing to wait for: this is a hard failure
     ring.end_frame();
 }
 
@@ -115,7 +115,7 @@ TEST_CASE("a single reservation larger than a slot fails") {
     CHECK_FALSE(ring.reserve(kSlotBytes - kGuard + 1, 1));
     CHECK(ring.stats().failures == 1);
     CHECK(ring.stats().failed_bytes == kSlotBytes - kGuard + 1);
-    CHECK_FALSE(ring.wait_target());
+    CHECK_FALSE(ring.waiting_can_help());
     // A reservation of exactly the usable size fits.
     CHECK(ring.reserve(kSlotBytes - kGuard, 1));
     ring.end_frame();
@@ -133,8 +133,7 @@ TEST_CASE("a slot is reused only after retired() passes its serial") {
     // All three slots are pending: the fourth frame must wait for the oldest.
     ring.begin_frame(13);
     CHECK_FALSE(ring.reserve(100, 1));
-    REQUIRE(ring.wait_target());
-    CHECK(*ring.wait_target() == 10);
+    CHECK(ring.waiting_can_help());           // the caller waits for the newest submitted serial (M17-D2), not for 10
     CHECK(ring.stats().failures == 0);        // blocked on a pending slot is not a failure
     CHECK(ring.stats().blocked == 1);
 
@@ -143,13 +142,13 @@ TEST_CASE("a slot is reused only after retired() passes its serial") {
     auto retry = ring.reserve(100, 1);
     REQUIRE(retry);
     CHECK(retry->slot == 0);
-    CHECK_FALSE(ring.wait_target());
+    CHECK_FALSE(ring.waiting_can_help());
     ring.end_frame();
     CHECK(ring.slot_serial(0) == 13);
     CHECK(ring.slot_state(1) == m17::SlotState::Pending);
 }
 
-TEST_CASE("wait_target names the oldest pending serial, wrap-safe") {
+TEST_CASE("retired() frees the oldest serial first, wrap-safe") {
     m17::SlotRing ring = make_ring();
     // Serials straddle the 2^32 wrap: 0xFFFFFFFE is older than 1.
     const uint32_t serials[3] = {0xFFFFFFFEu, 0xFFFFFFFFu, 1u};
@@ -160,8 +159,7 @@ TEST_CASE("wait_target names the oldest pending serial, wrap-safe") {
     }
     ring.begin_frame(2);
     CHECK_FALSE(ring.reserve(10, 1));
-    REQUIRE(ring.wait_target());
-    CHECK(*ring.wait_target() == 0xFFFFFFFEu);
+    CHECK(ring.waiting_can_help());
     ring.retired(0xFFFFFFFEu);                // frees the oldest only
     CHECK(ring.slot_state(0) == m17::SlotState::Free);
     CHECK(ring.slot_state(1) == m17::SlotState::Pending);
@@ -183,8 +181,7 @@ TEST_CASE("a continuation waits for the next slot to retire") {
     REQUIRE(ring.reserve(900, 1));            // slot 2
     // The frame needs more: the next slot is slot 0, still pending with serial 1.
     CHECK_FALSE(ring.reserve(300, 1));
-    REQUIRE(ring.wait_target());
-    CHECK(*ring.wait_target() == 1);
+    CHECK(ring.waiting_can_help());
     CHECK(ring.stats().failures == 0);
     ring.retired(1);
     auto retry = ring.reserve(300, 1);

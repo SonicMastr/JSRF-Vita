@@ -21,31 +21,19 @@ void SlotRing::begin_frame(uint32_t last_scene_serial) {
     frame_slot_count_ = 0;
     offset_ = 0;
     frame_bytes_ = 0;
-    wait_target_.reset();
+    waiting_can_help_ = false;
     ++stats_.frames;
-}
-
-std::optional<uint32_t> SlotRing::oldest_pending() const {
-    std::optional<uint32_t> oldest;
-    // Walk in ring order from the slot the next frame would take, so equal serials keep ring order.
-    for (size_t step = 0; step < kSlots; ++step) {
-        const Slot& slot = slots_[(next_slot_ + step) % kSlots];
-        if (slot.state != SlotState::Pending) continue;
-        // `slot` is older than `oldest` when the notification at `slot.serial` has not reached `*oldest` yet.
-        if (!oldest || serial_pending(slot.serial, *oldest)) oldest = slot.serial;
-    }
-    return oldest;
 }
 
 bool SlotRing::fail(size_t bytes) {
     ++stats_.failures;
     stats_.failed_bytes = frame_bytes_ + bytes;
-    wait_target_.reset();
+    waiting_can_help_ = false;
     return false;
 }
 
 std::optional<Span> SlotRing::reserve(size_t bytes, size_t align) {
-    wait_target_.reset();
+    waiting_can_help_ = false;
     if (!in_frame_) {
         // A reservation outside begin_frame/end_frame is a caller bug: refuse it rather than hand out a slot that no
         // frame would ever tag for retirement.
@@ -79,9 +67,9 @@ std::optional<Span> SlotRing::reserve(size_t bytes, size_t align) {
         return std::nullopt;
     }
     if (slots_[fresh].state != SlotState::Free) {
-        // Still read by an earlier frame's scenes: the caller waits for the oldest and retries.
+        // Still read by an earlier frame's scenes: the caller waits for the GPU and retries.
         ++stats_.blocked;
-        wait_target_ = oldest_pending();
+        waiting_can_help_ = true;
         return std::nullopt;
     }
 
@@ -104,7 +92,7 @@ void SlotRing::end_frame() {
     }
     frame_slot_count_ = 0;
     in_frame_ = false;
-    wait_target_.reset();
+    waiting_can_help_ = false;
 }
 
 void SlotRing::retired(uint32_t notified) {

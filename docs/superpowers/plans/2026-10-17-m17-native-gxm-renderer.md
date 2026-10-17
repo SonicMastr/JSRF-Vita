@@ -247,7 +247,7 @@ All files are C++17 with no libgxm include. Types that mirror libgxm enums are p
 **Interfaces:**
 - Produces:
   - `bool serial_pending(uint32_t notified, uint32_t submitted)`;
-  - `class SlotRing { SlotRing(std::array<Region,3>, size_t guard_bytes=16); std::optional<Span> reserve(size_t bytes, size_t align); void begin_frame(uint32_t serial); void end_frame(); std::optional<uint32_t> wait_target() const; void retired(uint32_t notified); Stats stats() const; }`;
+  - `class SlotRing { SlotRing(std::array<Region,3>, size_t guard_bytes=16); std::optional<Span> reserve(size_t bytes, size_t align); void begin_frame(uint32_t serial); void end_frame(); bool waiting_can_help() const; void retired(uint32_t notified); Stats stats() const; }`;
   - `Span{size_t slot; size_t offset; size_t size;}`.
 
 - [ ] **Step 1:** Write the tests:
@@ -256,7 +256,7 @@ All files are C++17 with no libgxm include. Types that mirror libgxm enums are p
   - "a frame spanning two slots retires both with its last scene";
   - a frame needing more than two slots returns `nullopt` with the byte count in `Stats`;
   - reuse only after `retired()` passes the slot's serial;
-  - `wait_target()` names the oldest pending serial.
+  - `waiting_can_help()` is true while a pending slot blocks a request (the caller then waits for the newest submitted serial, M17-D2, never an older one) and false after a failure no wait can cure.
 - [ ] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS. Commit.
 
 ### Task 8: geometry plan (indices, strips, splits)
