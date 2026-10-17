@@ -1,4 +1,4 @@
-// rhi on OpenGL ES 2.0 (spec M13 Â§3, M15): the SDL GPU backend's work (sdlgpu/sdlgpu_backend.cpp) on any GLES2-class
+// rhi on OpenGL ES 2.0 (spec M13 §3, M15): the SDL GPU backend's work (sdlgpu/sdlgpu_backend.cpp) on any GLES2-class
 // GPU, a desktop's through SDL3 or the Vita's through vitaGL (gl_context.h). Each frame:
 //   1. the frame is validated, and its texture commands checked against the textures earlier frames left
 //      (texture_table.h); the textures it creates are created and the levels it updates are uploaded;
@@ -6,7 +6,7 @@
 //      vitaGL, whose vertex patcher otherwise retains a program per changing VBO offset (M15 Vita notes);
 //   3. the passes run on the offscreen 640x480 back buffer or on target textures (spec M8-D3), a Clear inside a pass
 //      clearing in place, and each draw setting its own program, state, textures, attributes and uniforms;
-//   4. at a probe frame the back buffer is read back (spec M3b Â§4.7);
+//   4. at a probe frame the back buffer is read back (spec M3b §4.7);
 //   5. the back buffer is drawn to the display, 4:3 and centred, and the context swaps;
 //   6. the textures the frame destroys are deleted.
 //

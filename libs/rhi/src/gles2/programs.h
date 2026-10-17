@@ -1,5 +1,5 @@
 #pragma once
-// The GLES2 backend's GPU programs (spec M13 Â§3, M15): the fixed vertex program linked with each pixel program (the
+// The GLES2 backend's GPU programs (spec M13 §3, M15): the fixed vertex program linked with each pixel program (the
 // stage program and the combiner program), and the present program that shows the back buffer. The GLSL ES 1.00
 // sources are shaders/*.glsl, embedded at build time (libs/rhi/cmake/embed_glsl.cmake) and compiled when the backend
 // starts. On the Vita, vitaGL compiles them through its GLSL-to-Cg translator and vitaShaRK (gles2/context_vita.cpp).
@@ -68,7 +68,7 @@ struct UniformSlot {
     gl::GLint* location;
 };
 // Every uniform a program of `kind` reads, pointing into `program`. An array is named bare ("rgb_inputs", never
-// "rgb_inputs[0]"): GLES 2.0 Â§2.10.4 accepts both for its first element, but vitaGL's glGetUniformLocation hands the
+// "rgb_inputs[0]"): GLES 2.0 §2.10.4 accepts both for its first element, but vitaGL's glGetUniformLocation hands the
 // name to sceGxmProgramFindParameterByName, which knows an array only by its bare name (custom_shaders.o).
 std::vector<UniformSlot> uniform_slots(FixedProgram& program, ProgramKind kind);
 // The name of the first uniform a program of `kind` reads whose location is -1, or "" when it has them all.
