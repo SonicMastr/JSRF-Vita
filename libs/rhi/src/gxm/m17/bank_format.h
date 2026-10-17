@@ -24,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -124,6 +125,11 @@ public:
     const uint8_t* find(const FragmentProgramKey& key) const { return lookup(key).gxp; }
 
     BankProgram synthetic_program(SyntheticProgram program) const;
+
+    // Calls `visit(what, program)` for every program in the file: the table's entries (what = "entry <index>"), then the
+    // synthetic programs in enum order (what = "synthetic <name>"). The renderer runs sceGxmProgramCheck over each before
+    // sceGxmInitialize (M17-D11).
+    void for_each_program(const std::function<void(const std::string& what, const BankProgram& program)>& visit) const;
     const uint8_t* synthetic(SyntheticProgram program) const { return synthetic_program(program).gxp; }
 
 private:

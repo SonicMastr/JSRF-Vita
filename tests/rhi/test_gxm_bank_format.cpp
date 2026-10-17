@@ -396,3 +396,31 @@ TEST_CASE("GXM bank format: the writer is deterministic whatever order entries a
     for (uint32_t i = 40; i-- > 0;) backward.add(vertex_key(i), gxp(uint8_t(i)));
     CHECK(forward.finish() == backward.finish());
 }
+
+TEST_CASE("GXM bank format: for_each_program visits every table entry and every synthetic program once") {
+    // The renderer checks each GXP with sceGxmProgramCheck before sceGxmInitialize (M17-D11); this is the walk it uses.
+    auto writer = writer_with_synthetics();
+    writer.add(vertex_key(1), gxp(0x11, 33));
+    writer.add(fragment_key(2), gxp(0x22, 47));
+    const std::vector<uint8_t> bytes = writer.finish();
+    std::string why;
+    const auto bank = BankView::open(view(bytes), test_identity(), why);
+    REQUIRE_MESSAGE(bank.has_value(), why);
+
+    std::vector<std::string> visited;
+    std::vector<uint32_t> sizes;
+    bank->for_each_program([&](const std::string& what, const BankProgram& program) {
+        visited.push_back(what);
+        sizes.push_back(program.size);
+        CHECK(program.gxp != nullptr);
+        CHECK(size_t(program.gxp - bytes.data()) % kBankAlignment == 0);   // 16-byte aligned within the file
+    });
+    REQUIRE(visited.size() == 2 + kSyntheticProgramCount);
+    // The table's two entries (each named by kind and table index), then the synthetic programs in enum order.
+    CHECK(contains(visited[0], "entry"));
+    CHECK(contains(visited[1], "entry"));
+    CHECK(visited[0] != visited[1]);
+    for (size_t i = 0; i < kSyntheticProgramCount; ++i)
+        CHECK(visited[2 + i] == std::string("synthetic ") + synthetic_name(kAllSynthetic[i]));
+    CHECK(sizes[2] == 24);   // PresentVertex's GXP is 24 bytes in writer_with_synthetics
+}

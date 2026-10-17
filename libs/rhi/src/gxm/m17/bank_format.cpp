@@ -208,6 +208,15 @@ BankProgram BankView::lookup(const FragmentProgramKey& key) const { return looku
 
 BankProgram BankView::synthetic_program(SyntheticProgram program) const { return synthetic_[size_t(program)]; }
 
+void BankView::for_each_program(const std::function<void(const std::string&, const BankProgram&)>& visit) const {
+    for (size_t i = 0; i < entry_count_; ++i) {
+        const BankEntry e = entry(i);
+        visit("entry " + std::to_string(i), BankProgram{bytes_.data + e.gxp_offset, e.gxp_size});
+    }
+    for (size_t i = 0; i < kSyntheticProgramCount; ++i)
+        visit(std::string("synthetic ") + synthetic_name(SyntheticProgram(i)), synthetic_[i]);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Writing.
 
