@@ -47,7 +47,7 @@ DrawCall points(FrameList& frame, unsigned family, bool explicit_size, bool inde
     }
     return draw;
 }
-bool pixel(GxmDiagnosticBackend& backend,unsigned x,unsigned y,unsigned green,unsigned alpha,std::string& err) {
+bool pixel(SmokeRenderer& backend,unsigned x,unsigned y,unsigned green,unsigned alpha,std::string& err) {
     uint8_t value[4]{};
     if (!backend.read_pixel(x,y,value,err)) return false;
     if (value[0] || std::abs(int(value[1])-int(green))>2 || value[2] || std::abs(int(value[3])-int(alpha))>2) {
@@ -60,7 +60,7 @@ bool pixel(GxmDiagnosticBackend& backend,unsigned x,unsigned y,unsigned green,un
     return true;
 }
 }
-bool point_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::string& err) {
+bool point_checks(SmokeRenderer& backend,unsigned& frames,std::string& err) {
     using namespace rhi;
     frames=0;
     for (unsigned family=0;family<4;++family)
@@ -103,7 +103,6 @@ bool point_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::strin
         if (!backend.execute(frame,err)) return false;
         std::memset(frame.arena_bytes({0,uint32_t(frame.arena().size())}),0xA5,frame.arena().size());
         frame.reset(); ++frames;
-        if (!backend.poison_completed_geometry(err)) return false;
         for (unsigned i=0;i<3;++i) {
             const unsigned x=300+20*i,radius=explicit_size ? (i==2 ? 3 : i) : 0;
             if (!pixel(backend,x,240,expected,alpha,err) ||
@@ -133,8 +132,7 @@ bool point_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::strin
     stress.clear(clear);
     auto final=points(stress,0,true,true); stress.draw(final);
     stress.end_pass(); stress.present();
-    if (!backend.execute(stress,err) || !backend.poison_completed_geometry(err) ||
-        !pixel(backend,320,240,255,255,err) || !pixel(backend,310,240,0,255,err)) return false;
+    if (!backend.execute(stress,err) || !pixel(backend,320,240,255,255,err) || !pixel(backend,310,240,0,255,err)) return false;
     FrameList cleanup; cleanup.begin_frame(++frames); cleanup.destroy_texture(kTexture);
     cleanup.begin_pass({},{}); cleanup.end_pass(); cleanup.present();
     if (!backend.execute(cleanup,err)) return false;

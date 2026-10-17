@@ -22,12 +22,11 @@ DrawCall draw(FrameList& frame, float z, const PipelineState& state = {},
     // Pixel (316,244) lies strictly inside this small central triangle.
     frame.draw(call); return call;
 }
-bool finish(GxmDiagnosticBackend& backend, FrameList& frame, unsigned& frames,
+bool finish(SmokeRenderer& backend, FrameList& frame, unsigned& frames,
             bool green, std::string& err, unsigned x = 316, unsigned y = 244) {
     frame.end_pass(); frame.present();
     if (!backend.execute(frame, err)) return false;
     frame.reset(); ++frames;
-    if (!backend.poison_completed_geometry(err)) return false;
     uint8_t pixel[4]{};
     if (!backend.read_pixel(x, y, pixel, err)) return false;
     if (pixel[0] != 0 || pixel[1] != (green ? 255 : 0) || pixel[2] != 0 || pixel[3] != 255) {
@@ -76,7 +75,7 @@ void alpha_draw(FrameList& frame, const PipelineState& state, float alpha) {
 }
 } // namespace
 
-bool state_checks(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::string& err) {
+bool state_checks(SmokeRenderer& backend, unsigned& frames, std::string& err) {
     using namespace rhi;
     for (unsigned function = 0; function < 8; ++function)
         for (unsigned value : {1u, 2u, 3u}) {

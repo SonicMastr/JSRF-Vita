@@ -56,7 +56,7 @@ void reference(const rhi::PipelineState& state, uint8_t (&rgba)[4]) {
         rgba[c] = static_cast<uint8_t>(std::lround(std::clamp(result, 0.0f, 1.0f) * 255));
     }
 }
-bool check(rhi::GxmDiagnosticBackend& backend, const rhi::PipelineState& state, unsigned& frames, std::string& err) {
+bool check(SmokeRenderer& backend, const rhi::PipelineState& state, unsigned& frames, std::string& err) {
     rhi::FrameList frame;
     frame.begin_frame(123 + frames); frame.begin_pass({}, {});
     draw(frame, kDestination, {}); draw(frame, kSource, state);
@@ -64,7 +64,6 @@ bool check(rhi::GxmDiagnosticBackend& backend, const rhi::PipelineState& state, 
     if (!backend.execute(frame, err)) return false;
     std::memset(frame.arena_bytes({0, static_cast<uint32_t>(frame.arena().size())}), 0xA5, frame.arena().size());
     frame.reset();
-    if (!backend.poison_completed_geometry(err)) return false;
     uint8_t expected[4]{}, actual[4]{};
     reference(state, expected);
     if (!backend.read_pixel(320, 240, actual, err)) return false;
@@ -80,16 +79,12 @@ bool check(rhi::GxmDiagnosticBackend& backend, const rhi::PipelineState& state, 
             err = message; return false;
         }
     }
-    if (!backend.read_display_pixel(480, 272, actual, err)) return false;
-    for (unsigned c = 0; c < 4; ++c) if (std::abs(int(actual[c]) - int(expected[c])) > 2) {
-        err = "GXM displayed blend differs from reference"; return false;
-    }
     ++frames;
     return true;
 }
 }
 
-bool check_blends(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::string& err) {
+bool check_blends(SmokeRenderer& backend, unsigned& frames, std::string& err) {
     rhi::PipelineState state;
     state.blend_enable = true;
     for (unsigned f = 0; f <= unsigned(rhi::BlendFactor::SrcAlphaSaturate); ++f) {
@@ -106,28 +101,8 @@ bool check_blends(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::str
         state.color_write_mask = static_cast<uint8_t>(mask);
         if (!check(backend, state, frames, err)) return false;
     }
-    // The checks above retain 31 distinct patched programs. Fill the final
-    // slot, reject a new key atomically, then reuse a live key without reset.
-    state = {};
-    state.blend_enable = true; state.blend_op = rhi::BlendOp::Subtract;
-    state.src = rhi::BlendFactor::SrcAlpha; state.dst = rhi::BlendFactor::One;
-    if (!check(backend, state, frames, err)) return false;
-    uint8_t before[4]{}, after[4]{};
-    if (!backend.read_pixel(320, 240, before, err)) return false;
-    rhi::FrameList rejected;
-    rejected.begin_frame(123 + frames); rejected.begin_pass({}, {});
-    draw(rejected, kDestination, {});
-    auto overflow = state; overflow.blend_op = rhi::BlendOp::ReverseSubtract;
-    draw(rejected, kSource, overflow);
-    rejected.end_pass(); rejected.present();
-    if (backend.execute(rejected, err) || err != "GXM diagnostic fragment program budget exhausted") {
-        err = "GXM fragment budget did not reject before submission"; return false;
-    }
-    if (!backend.read_pixel(320, 240, after, err)) return false;
-    if (std::memcmp(before, after, 4) != 0) {
-        err = "GXM fragment budget rejection changed the target"; return false;
-    }
-    if (!check(backend, state, frames, err)) return false;
-    sceClibPrintf("GXM blends PASS: all 11 factors, 5 operations, 16 channel masks and 32-program bound/recovery; %u reference frames\n", frames);
+    // The diagnostic's 32-program bound is gone: a blend is part of a fragment program's patch key (M17-D10), the patcher
+    // pools are census-sized, and the desktop shim tests cover the failure of a full pool.
+    sceClibPrintf("GXM blends PASS: all 11 factors, 5 operations and 16 channel masks; %u reference frames\n", frames);
     return true;
 }

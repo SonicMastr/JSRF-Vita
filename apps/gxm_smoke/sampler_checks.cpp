@@ -12,9 +12,9 @@ using namespace rhi;
 constexpr uint8_t colors[][4]={{255,0,0,255},{0,255,0,255},{0,0,255,255},{255,255,255,255}};
 constexpr uint16_t endpoints[]={0xF800,0x07E0,0x001F,0xFFFF};
 constexpr unsigned read_x[]={80,320,560};
-// Stay away from nearest-texel boundaries at every tested mip dimension;
-// native interpolation may perturb an analytically integral texel position.
-constexpr float checker_u=.328125f,checker_v=.40625f;
+// The centre of a level-0 texel (M17-D15.3: sampler fixtures sample at texel centres): texel (5,3) of a 16x8 texture. The
+// coarser levels cannot all share a centre, so their references use the same coordinate through the oracle's own equations.
+constexpr float checker_u=5.5f/16,checker_v=3.5f/8;
 // Pixel-aligned quarter/half/quarter regions have exactly representable clip
 // edges. Fractional thirds perturb derivatives at exact half-LOD boundaries.
 constexpr float left_edges[]={-1,-.5f,.5f}, right_edges[]={-.5f,.5f,1};
@@ -50,7 +50,7 @@ DrawCall definition(unsigned path) {
         cfg.input_texture=(1u<<16)|(2u<<20);
         cfg.final_c0={1,1,1,1}; cfg.final_c1={0,0,0,0};
         // Stage zero has no mux/per-stage constant dependence. These structural
-        // flags force a generic-bank miss without changing the reference value.
+        // flags make a second combiner program without changing the reference value.
         if(path==1) cfg.mux_msb=cfg.unique_c0=cfg.unique_c1=true;
         draw=gxm_smoke::combiner_draw(test); draw.layout=gxm::diagnostic_combiner_layout();
     }
@@ -77,12 +77,12 @@ void draw(FrameList& frame,TextureId texture,const Sampler& sampler,unsigned pat
     }
     call.vertices=frame.append(vertices.data(),vertices.size()*sizeof(float)); frame.draw(call);
 }
-bool execute(GxmDiagnosticBackend& backend,FrameList& frame,unsigned& frames,std::string& error) {
+bool execute(SmokeRenderer& backend,FrameList& frame,unsigned& frames,std::string& error) {
     frame.end_pass(); frame.present();
     if(!backend.execute(frame,error)) return false;
     frame.reset(); ++frames; return true;
 }
-bool pixel(GxmDiagnosticBackend& backend,unsigned x,const uint8_t* expected,std::string& error) {
+bool pixel(SmokeRenderer& backend,unsigned x,const uint8_t* expected,std::string& error) {
     uint8_t actual[4]{};
     if(!backend.read_pixel(x,240,actual,error)) return false;
     for(unsigned lane=0;lane<4;++lane) if(std::abs(int(actual[lane])-int(expected[lane]))>2) {
@@ -91,16 +91,13 @@ bool pixel(GxmDiagnosticBackend& backend,unsigned x,const uint8_t* expected,std:
     }
     return true;
 }
-bool triplet(GxmDiagnosticBackend& backend,FrameList& frame,TextureId id,const Sampler& sampler,
+bool triplet(SmokeRenderer& backend,FrameList& frame,TextureId id,const Sampler& sampler,
              float u,float v,float slope,const uint8_t* expected,unsigned& frames,std::string& error,
              float projection_w=1) {
-    const auto before=backend.combiner_statistics();
+    // Three fragment programs read the same texel: the stage program and two combiner programs with different structural
+    // flags (each is its own bank key now; the diagnostic's generic/specialized split is gone).
     for(unsigned path=0;path<3;++path) draw(frame,id,sampler,path,u,v,slope,left_edges[path],right_edges[path],projection_w);
     if(!execute(backend,frame,frames,error)) return false;
-    const auto after=backend.combiner_statistics();
-    if(after.specialized_draws!=before.specialized_draws+1 || after.generic_draws!=before.generic_draws+1) {
-        error="GXM sampler did not exercise both generic and specialized fragments"; return false;
-    }
     for(auto x:read_x) if(!pixel(backend,x,expected,error)) return false;
     return true;
 }
@@ -184,23 +181,18 @@ void checker_reference(const TextureDesc& desc,const LodCase& test,uint8_t (&exp
 }
 }
 
-bool sampler_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::string& error) {
+bool sampler_checks(SmokeRenderer& backend,unsigned& frames,std::string& error) {
     using namespace rhi;
     unsigned references=0; TextureId id=910000;
-    constexpr unsigned dimensions[][2]={{16,8},{9,5},{5,9}};
+    // Power-of-two sizes only: the texture arena refuses the others (M17-D7, xd3d8 creates none).
+    constexpr unsigned dimensions[][2]={{16,8},{8,16}};
     for(auto format:{TextureFormat::RGBA8,TextureFormat::BC1,TextureFormat::BC2}) {
         for(const auto& size:dimensions) {
             const TextureDesc desc{format,size[0],size[1],4};
             auto initial=begin(frames); initial.create_texture(id,desc);
             for(unsigned mip=0;mip<4;++mip) { const auto data=solid(desc,mip,mip); initial.update_texture(id,mip,data.data(),data.size()); }
             if(!execute(backend,initial,frames,error)) return false;
-            const auto uploaded=backend.texture_statistics().uploaded_bytes;
             for(auto test:lod_cases) {
-                // A 2/9 or 2/5 UV derivative cannot be represented exactly in
-                // float. NPOT cases straddle the tie instead; exact ties use
-                // the POT fixture's binary-exact footprint and zero-w path.
-                if(test.zero_w && (desc.width & (desc.width-1)))
-                    test.bias += test.lambda==2?.03125f:-.03125f;
                 Sampler sampler; sampler.min=test.min; sampler.mag=test.mag; sampler.mip=test.mip;
                 sampler.lod_bias=test.bias; sampler.mipmaps=test.mipmaps;
                 auto frame=begin(frames); uint8_t expected[4]{}; lod_reference(test,expected);
@@ -213,7 +205,6 @@ bool sampler_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::str
                 if(!triplet(backend,frame,id,sampler,.5f,.5f,std::exp2(test.lambda)/float(desc.width),expected,frames,error,test.zero_w?0.0f:1.0f)) return false;
                 references+=3;
             }
-            if(backend.texture_statistics().uploaded_bytes!=uploaded) { error="GXM sampler static mip reuse uploaded bytes"; return false; }
             auto retired=begin(frames); retired.destroy_texture(id++);
             if(!execute(backend,retired,frames,error)) return false;
         }
@@ -237,19 +228,17 @@ bool sampler_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::str
         }
         auto retire=begin(frames); retire.destroy_texture(id++);
         if(!execute(backend,retire,frames,error)) return false;
-        // An in-flight whole mip update must preserve the predecessor draw and
-        // every unchanged level; the partial-mip CDRAM preservation is counted.
-        const TextureDesc chain{format,9,5,4}; auto update=begin(frames); update.create_texture(id,chain);
+        // An in-flight whole mip update must preserve the predecessor draw and every unchanged level (copy on write,
+        // M17-D7).
+        const TextureDesc chain{format,16,8,4}; auto update=begin(frames); update.create_texture(id,chain);
         for(unsigned mip=0;mip<4;++mip) { const auto data=solid(chain,mip,mip); update.update_texture(id,mip,data.data(),data.size()); }
         Sampler sampler; sampler.min=sampler.mag=Filter::Linear; sampler.mip=Filter::Point;
-        draw(update,id,sampler,0,.5f,.5f,2.0f/9,left_edges[0],right_edges[0]);
+        draw(update,id,sampler,0,.5f,.5f,2.0f/16,left_edges[0],right_edges[0]);
         const auto changed=solid(chain,1,3); update.update_texture(id,1,changed.data(),changed.size());
-        draw(update,id,sampler,0,.5f,.5f,2.0f/9,left_edges[1],right_edges[1]);
+        draw(update,id,sampler,0,.5f,.5f,2.0f/16,left_edges[1],right_edges[1]);
         draw(update,id,sampler,0,.5f,.5f,0,left_edges[2],right_edges[2]); update.destroy_texture(id++);
-        const auto before=backend.texture_statistics();
         if(!execute(backend,update,frames,error) || !pixel(backend,read_x[0],colors[1],error) ||
             !pixel(backend,read_x[1],colors[3],error) || !pixel(backend,read_x[2],colors[0],error)) return false;
-        if(backend.texture_statistics().preserved_bytes<=before.preserved_bytes) { error="GXM partial mip preservation was not counted"; return false; }
         references+=3;
     }
     // Nonconstant mip levels expose within-level min/mag choice, logical NPOT
@@ -268,7 +257,6 @@ bool sampler_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::str
         auto initial=begin(frames);initial.create_texture(id,desc);
         for(unsigned mip=0;mip<4;++mip){const auto data=checker(desc,mip);initial.update_texture(id,mip,data.data(),data.size());}
         if(!execute(backend,initial,frames,error))return false;
-        const auto uploaded=backend.texture_statistics().uploaded_bytes;
         for(const auto& test:checker_cases) {
             Sampler sampler;sampler.min=test.min;sampler.mag=test.mag;sampler.mip=test.mip;
             sampler.mipmaps=test.mipmaps;sampler.lod_bias=test.bias;sampler.u=sampler.v=AddressMode::Clamp;
@@ -277,12 +265,11 @@ bool sampler_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::str
             if(!triplet(backend,frame,id,sampler,checker_u,checker_v,std::exp2(test.lambda)/float(desc.width),expected,frames,error))return false;
             references+=3;
         }
-        if(backend.texture_statistics().uploaded_bytes!=uploaded){error="GXM checker static reuse uploaded bytes";return false;}
         auto destroyed=begin(frames);destroyed.destroy_texture(id++);
         if(!execute(backend,destroyed,frames,error))return false;
     }
     auto retired=begin(frames);
-    if(!execute(backend,retired,frames,error) || backend.texture_statistics().resident_images!=0) { error="GXM sampler revisions did not retire"; return false; }
-    sceClibPrintf("GXM sampler PASS: %u independent fixed/generic/specialized references; mips, NPOT, min/mag, bias, mirror and partial revisions; %u frames\n",references,frames);
+    if(!execute(backend,retired,frames,error)) return false;
+    sceClibPrintf("GXM sampler PASS: %u independent stage/combiner references at texel centres; mips, min/mag, bias, mirror and copy-on-write revisions; %u frames\n",references,frames);
     return true;
 }

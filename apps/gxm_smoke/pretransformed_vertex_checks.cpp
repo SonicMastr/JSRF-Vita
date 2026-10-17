@@ -12,7 +12,7 @@ using namespace rhi;
 using Color=std::array<uint8_t,4>;
 constexpr TextureId kTexture=950000;
 constexpr Color kPixels[]={{255,0,0,255},{0,255,0,255},{0,0,255,255},{255,255,0,255}};
-bool pixel(GxmDiagnosticBackend& backend,unsigned x,unsigned y,const Color& expected,std::string& err) {
+bool pixel(SmokeRenderer& backend,unsigned x,unsigned y,const Color& expected,std::string& err) {
     uint8_t actual[4]{};
     if (!backend.read_pixel(x,y,actual,err)) return false;
     for (unsigned i=0;i<4;++i) if (std::abs(int(actual[i])-int(expected[i]))>2) {
@@ -49,10 +49,9 @@ DrawCall vertices(FrameList& frame,bool full,bool points) {
 }
 }
 
-bool pretransformed_vertex_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::string& err) {
+bool pretransformed_vertex_checks(SmokeRenderer& backend,unsigned& frames,std::string& err) {
     using namespace rhi;
     frames=0;
-    auto initial=backend.texture_statistics();
     FrameList resources; resources.begin_frame(30000);
     resources.create_texture(kTexture,{TextureFormat::RGBA8,2,2,1});
     resources.update_texture(kTexture,0,kPixels,sizeof kPixels);
@@ -94,17 +93,13 @@ bool pretransformed_vertex_checks(rhi::GxmDiagnosticBackend& backend,unsigned& f
                     if (!backend.execute(frame,err)) return false;
                     std::memset(frame.arena_bytes({0,uint32_t(frame.arena().size())}),0xA5,frame.arena().size());
                     frame.reset(); ++frames;
-                    if (!backend.poison_completed_geometry(err) || !pixel(backend,320,240,expected,err) ||
+                    if (!pixel(backend,320,240,expected,err) ||
                         (points && !pixel(backend,330,240,{0,0,0,255},err))) return false;
                 }
     FrameList release; release.begin_frame(30000+frames); release.destroy_texture(kTexture);
     release.present();
     if (!backend.execute(release,err)) return false;
     ++frames;
-    auto final=backend.texture_statistics();
-    if (final.resident_images!=initial.resident_images || final.uploaded_bytes-initial.uploaded_bytes!=sizeof kPixels) {
-        err="GXM pretransformed UV checks changed texture residency or repeated uploads"; return false;
-    }
     sceClibPrintf("GXM pretransformed vertices PASS: %u submissions, 60 UV0/UV1/normal-selector pixels, compact missing UV1, four full stages, points, poisoned fixed uniforms\n",frames);
     return true;
 }

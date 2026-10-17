@@ -1,3 +1,3 @@
 #pragma once
-#include <rhi/gxm_diagnostic.h>
-bool line_checks(rhi::GxmDiagnosticBackend&, unsigned& frames, std::string& err);
+#include "smoke_renderer.h"
+bool line_checks(SmokeRenderer&, unsigned& frames, std::string& err);

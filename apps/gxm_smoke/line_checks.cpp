@@ -54,7 +54,7 @@ DrawCall lines(FrameList& frame, unsigned family, Prim primitive, bool indexed) 
     return draw;
 }
 
-bool pixel(GxmDiagnosticBackend& backend, unsigned x, unsigned y, unsigned green, std::string& err, unsigned alpha = 255) {
+bool pixel(SmokeRenderer& backend, unsigned x, unsigned y, unsigned green, std::string& err, unsigned alpha = 255) {
     uint8_t rgba[4]{};
     if (!backend.read_pixel(x,y,rgba,err)) return false;
     if (rgba[0] || std::abs(int(rgba[1])-int(green)) > 2 || rgba[2] || std::abs(int(rgba[3])-int(alpha)) > 2) {
@@ -67,7 +67,7 @@ bool pixel(GxmDiagnosticBackend& backend, unsigned x, unsigned y, unsigned green
 }
 }
 
-bool line_checks(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::string& err) {
+bool line_checks(SmokeRenderer& backend, unsigned& frames, std::string& err) {
     using namespace rhi;
     frames = 0;
     for (unsigned family = 0; family < 3; ++family)
@@ -109,7 +109,7 @@ bool line_checks(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::stri
         if (!backend.execute(frame,err)) return false;
         std::memset(frame.arena_bytes({0,uint32_t(frame.arena().size())}),0xA5,frame.arena().size());
         frame.reset(); ++frames;
-        if (!backend.poison_completed_geometry(err) || !pixel(backend,320,240,expected,err,alpha) ||
+        if (!pixel(backend,320,240,expected,err,alpha) ||
             !pixel(backend,340,250,expected,err,alpha) || !pixel(backend,320,242,0,err)) {
             err += " case " + std::to_string(frames); return false;
         }
@@ -137,7 +137,7 @@ bool line_checks(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::stri
     stress.end_pass(); stress.present();
     if (!backend.execute(stress,err)) return false;
     stress.reset();
-    if (!backend.poison_completed_geometry(err) || !pixel(backend,320,240,0,err) || !pixel(backend,320,250,255,err)) return false;
+    if (!pixel(backend,320,240,0,err) || !pixel(backend,320,250,255,err)) return false;
     FrameList cleanup; cleanup.begin_frame(++frames); cleanup.destroy_texture(kTexture);
     cleanup.begin_pass({},{}); cleanup.end_pass(); cleanup.present();
     if (!backend.execute(cleanup,err)) return false;

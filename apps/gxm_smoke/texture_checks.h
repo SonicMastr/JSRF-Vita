@@ -1,3 +1,3 @@
 #pragma once
-#include <rhi/gxm_diagnostic.h>
-bool check_textures(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::string& err);
+#include "smoke_renderer.h"
+bool check_textures(SmokeRenderer& backend, unsigned& frames, std::string& err);

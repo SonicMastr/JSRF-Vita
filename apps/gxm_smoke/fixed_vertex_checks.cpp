@@ -32,7 +32,7 @@ DrawCall quad(FrameList& frame,bool lit=false) {
     identity(draw.vertex_uniforms.tex_matrix[0]); identity(draw.vertex_uniforms.tex_matrix[1]);
     return draw;
 }
-bool pixel(GxmDiagnosticBackend& backend,unsigned x,unsigned y,const Color& expected,std::string& err) {
+bool pixel(SmokeRenderer& backend,unsigned x,unsigned y,const Color& expected,std::string& err) {
     uint8_t actual[4]{}; if (!backend.read_pixel(x,y,actual,err)) return false;
     for (unsigned i=0;i<4;++i) if (std::abs(int(actual[i])-int(expected[i]))>2) {
         err="GXM fixed vertex pixel "+std::to_string(x)+","+std::to_string(y)+" expected "+
@@ -42,13 +42,13 @@ bool pixel(GxmDiagnosticBackend& backend,unsigned x,unsigned y,const Color& expe
     }
     return true;
 }
-bool submit(GxmDiagnosticBackend& backend,FrameList& frame,DrawCall draw,unsigned& frames,const Color& expected,
+bool submit(SmokeRenderer& backend,FrameList& frame,DrawCall draw,unsigned& frames,const Color& expected,
             std::string& err,unsigned x=320,unsigned y=240,bool outside=false) {
     frame.draw(draw); frame.end_pass(); frame.present();
     if (!backend.execute(frame,err)) return false;
     std::memset(frame.arena_bytes({0,uint32_t(frame.arena().size())}),0xA5,frame.arena().size());
     frame.reset(); ++frames;
-    return backend.poison_completed_geometry(err) && pixel(backend,x,y,expected,err) &&
+    return pixel(backend,x,y,expected,err) &&
         (!outside || pixel(backend,320,240,{0,0,0,255},err));
 }
 void texture(DrawCall& draw) {
@@ -56,10 +56,9 @@ void texture(DrawCall& draw) {
     draw.program.stages[0].color_op=draw.program.stages[0].alpha_op=StageOp::SelectArg1;
 }
 }
-bool fixed_vertex_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std::string& err) {
+bool fixed_vertex_checks(SmokeRenderer& backend,unsigned& frames,std::string& err) {
     using namespace rhi;
-    frames=0; const auto initial=backend.texture_statistics();
-    const auto initial_vertices=backend.vertex_statistics();
+    frames=0;
     // Deliberately nonsymmetric rows and W=2. Object W=7 must be ignored:
     // the small transformed quad centers at NDC(.25,.25), pixel(400,180).
     {
@@ -197,14 +196,7 @@ bool fixed_vertex_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std
         }
         if (!submit(backend,frame,draw,frames,{0,255,0,255},err)) return false;
         if (primitive<2 && !pixel(backend,primitive ? 324 : 321,240,{0,0,0,255},err)) return false;
-        if (primitive==1) {
-            if (!pixel(backend,322,240,{0,255,0,255},err)) return false;
-            uint8_t displayed[4]{};
-            if (!backend.read_display_pixel(480,272,displayed,err)) return false;
-            if (displayed[0] || displayed[1]!=255 || displayed[2] || displayed[3]!=255) {
-                err="GXM fixed point scan-out differs"; return false;
-            }
-        }
+        if (primitive==1 && !pixel(backend,322,240,{0,255,0,255},err)) return false;
     }
     for (bool indexed : {false,true}) {
         auto frame=begin(frames); auto draw=quad(frame);
@@ -221,44 +213,9 @@ bool fixed_vertex_checks(rhi::GxmDiagnosticBackend& backend,unsigned& frames,std
         }
         if (!submit(backend,frame,draw,frames,{0,255,0,255},err,500,100)) return false;
     }
-    // Fill the shared 32-pair cache with distinct padded raw layouts. Existing
-    // keys remain usable after an overflow frame that also creates a texture.
-    unsigned padding=0;
-    while (backend.vertex_statistics().programs<32) {
-        auto frame=begin(frames); auto draw=quad(frame);
-        const auto source=draw.vertices; draw.layout.stride=uint16_t(1024+16*padding++);
-        draw.vertices=frame.allocate(4*draw.layout.stride);
-        for (unsigned i=0;i<4;++i)
-            std::memcpy(frame.arena_bytes(draw.vertices)+i*draw.layout.stride,frame.arena().data()+source.offset+128*i,128);
-        if (!submit(backend,frame,draw,frames,{0,255,0,255},err)) return false;
-    }
-    {
-        auto frame=begin(frames); auto draw=quad(frame); draw.layout.stride=512;
-        draw.vertices=frame.allocate(4*512);
-        frame.create_texture(kTexture+1,{TextureFormat::RGBA8,1,1,1});
-        frame.draw(draw); frame.end_pass(); frame.present();
-        const auto before=backend.texture_statistics(); const auto programs=backend.vertex_statistics().programs;
-        const auto sources=backend.vertex_statistics().registered_sources;
-        if (backend.execute(frame,err) || err.find("pair budget")==std::string::npos ||
-            backend.vertex_statistics().programs!=programs || backend.vertex_statistics().registered_sources!=sources ||
-            backend.texture_statistics().resident_images!=before.resident_images) {
-            err="GXM fixed pair overflow mutated cache/resources or was accepted"; return false;
-        }
-        err.clear();
-        auto recovery=begin(frames); auto valid=quad(recovery);
-        recovery.create_texture(kTexture+1,{TextureFormat::RGBA8,1,1,1}); recovery.destroy_texture(kTexture+1);
-        if (!submit(backend,recovery,valid,frames,{0,255,0,255},err)) return false;
-    }
     FrameList cleanup; cleanup.begin_frame(20000+frames); cleanup.destroy_texture(kTexture); cleanup.present();
     if (!backend.execute(cleanup,err)) return false;
     ++frames;
-    if (backend.texture_statistics().resident_images!=initial.resident_images) { err="GXM fixed texture cleanup differs"; return false; }
-    const unsigned expected_sources=initial_vertices.registered_sources+(initial_vertices.fixed_gpu_draws ? 0 : 1);
-    if (backend.vertex_statistics().registered_sources!=expected_sources) {
-        err="GXM fixed pairs duplicate the same offline vertex registration: expected "+
-            std::to_string(expected_sources)+" got "+std::to_string(backend.vertex_statistics().registered_sources);
-        return false;
-    }
-    sceClibPrintf("GXM fixed vertices PASS: %u submissions, matrix/W, unnormalized lighting/clamps, typed/default colors, texgen/matrices, four UVs/full linkage, points/lines/indexing, 32-pair rejection/recovery\n",frames);
+    sceClibPrintf("GXM fixed vertices PASS: %u submissions, matrix/W, unnormalized lighting/clamps, typed/default colors, texgen/matrices, four UVs/full linkage, points/lines/indexing\n",frames);
     return true;
 }

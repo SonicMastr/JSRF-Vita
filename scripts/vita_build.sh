@@ -4,7 +4,8 @@
 #   bash scripts/vita_build.sh [Release|Debug]
 #
 # It configures build/vita with cmake/toolchains/vita.cmake, builds the platform libraries (xmem, xplat, rhi with the
-# GLES2 backend on vitaGL, xshader, xgraphics), jsrf-native's core (xkrnl, game, the native runtime) and the smoke app,
+# GLES2 backend on vitaGL and the native GXM renderer on libgxm, xshader, xgraphics), jsrf-native's core (xkrnl, game, the
+# native runtime) and the smoke app,
 # and packs build/vita/jsrf_smoke.vpk (title ID
 # JSRF00001). Needs VitaSDK (default /usr/local/vitasdk, or $VITASDK) with its static SDL3 and vitaGL, CMake 3.28,
 # Ninja and Python 3. The VPK holds no game data; never commit it (it is under build/).
@@ -19,10 +20,7 @@ case "$build_target" in
         if [ -z "${JSRF_RECOMP_DIR:-}" ]; then
             echo "vita build: native-self needs JSRF_RECOMP_DIR" >&2; exit 1
         fi ;;
-    gxm-smoke)
-        if [ -z "${JSRF_GXM_SHADER_DIR:-}" ]; then
-            echo "vita build: gxm-smoke needs JSRF_GXM_SHADER_DIR (scripts/gxm_shaders.ps1)" >&2; exit 1
-        fi ;;
+    gxm-smoke) ;;   # the device fixtures of the native GXM renderer: a bank at run time, nothing at build time
     *) echo "vita build: JSRF_VITA_BUILD_TARGET must be all, native-self or gxm-smoke" >&2; exit 1 ;;
 esac
 seed_dir="${JSRF_VITA_SHADER_SEED_DIR:-}"
@@ -151,11 +149,11 @@ if [ "$build_target" = gxm-smoke ]; then
     if [ "$razor" = ON ] || [ "$razor" = 1 ]; then
         cmake --build "$out" --target jsrf_gxm_razor_self \
           apps/gxm_smoke/jsrf_gxm_smoke.vpk_param.sfo apps/gxm_smoke/livearea/icon0.png
-        echo "vita build: $out/apps/gxm_smoke/jsrf_gxm_razor.self (synthetic native GXM RHI; keep matching ELF/SDB)"
+        echo "vita build: $out/apps/gxm_smoke/jsrf_gxm_razor.self (the native GXM renderer's device fixtures; keep matching ELF/SDB)"
     else
         cmake --build "$out" --target jsrf_gxm_smoke.self-self \
           apps/gxm_smoke/jsrf_gxm_smoke.vpk_param.sfo apps/gxm_smoke/livearea/icon0.png
-        echo "vita build: $out/apps/gxm_smoke/jsrf_gxm_smoke.self (synthetic native GXM RHI; not the game renderer)"
+        echo "vita build: $out/apps/gxm_smoke/jsrf_gxm_smoke.self (the native GXM renderer's device fixtures; needs a bank)"
     fi
     mkdir -p "$out/apps/gxm_smoke/sce_sys/livearea/contents"
     cp "$out/apps/gxm_smoke/jsrf_gxm_smoke.vpk_param.sfo" "$out/apps/gxm_smoke/sce_sys/param.sfo"

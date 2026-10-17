@@ -1,6 +1,5 @@
 #include "combiner_checks.h"
 #include "combiner_cases.h"
-#include "gxm/combiner_bank.h"
 #include <xshader/combiner.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
@@ -46,7 +45,7 @@ cb::Vec4 sample(unsigned stage, float u, float v, bool linear) {
     result = {values[0], values[1], values[2], values[3]};
     return result;
 }
-bool run(rhi::GxmDiagnosticBackend& backend, const Case& test, unsigned index, unsigned& frames,
+bool run(SmokeRenderer& backend, const Case& test, unsigned index, unsigned& frames,
          std::string& err, bool fullscreen = false) {
     rhi::FrameList frame;
     frame.begin_frame(2000 + frames);
@@ -207,8 +206,6 @@ bool run(rhi::GxmDiagnosticBackend& backend, const Case& test, unsigned index, u
     sceClibPrintf("GXM combiner case %u submitted\n", index);
     frame.reset();
     ++frames;
-    if (!backend.poison_completed_geometry(err))
-        return false;
     uint8_t actual[4]{};
     if (!backend.read_pixel(320, 240, actual, err))
         return false;
@@ -227,7 +224,7 @@ bool run(rhi::GxmDiagnosticBackend& backend, const Case& test, unsigned index, u
     return true;
 }
 } // namespace
-bool combiner_checks(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::string& err) {
+bool combiner_checks(SmokeRenderer& backend, unsigned& frames, std::string& err) {
     // Two full-screen checks expose the generic shader's raster cost without
     // repeating every arithmetic case over 307,200 pixels. Timing includes
     // submission, display/retirement and readback; Razor separates GPU costs.
@@ -248,43 +245,5 @@ bool combiner_checks(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::
         if (!run(backend, cases[i], i, frames, err))
             return false;
     sceClibPrintf("GXM full combiner reference: %u cases within 2/255\n", unsigned(cases.size() + 3));
-    return true;
-}
-bool specialized_combiner_checks(rhi::GxmStreamPool pool, std::string& err) {
-    const auto bank = rhi::compiled_gxm_combiner_bank();
-    if (!bank.count) return true;
-    const auto cases = gxm_smoke::combiner_cases();
-    SceKernelFreeMemorySizeInfo before{};
-    before.size = sizeof before;
-    if (sceKernelGetFreeMemorySize(&before) < 0) return false;
-    unsigned tested = 0;
-    // New bounded contexts prevent the 32-material cache from hiding coverage
-    // behind generic fallback. Partial banks remain useful for bring-up.
-    for (size_t begin = 0; begin < cases.size(); begin += 24) {
-        auto backend = rhi::create_gxm_diagnostic_backend(pool, {}, err, {}, bank);
-        if (!backend) return false;
-        unsigned frames = 0;
-        for (size_t i = begin; i < std::min(begin + 24, cases.size()); ++i) {
-            const auto draw = gxm_smoke::combiner_draw(cases[i]);
-            if (!rhi::gxm::match_combiner_bank(bank, draw)) continue;
-            // Key selection is done by the public backend; count each actual
-            // specialized draw instead of inferring coverage from compilation.
-            const auto before = backend->combiner_statistics().specialized_draws;
-            if (!run(*backend, cases[i], unsigned(i), frames, err)) return false;
-            if (backend->combiner_statistics().specialized_draws != before + 1) {
-                err = "GXM fixture bank draw fell back instead of specializing";
-                return false;
-            }
-            ++tested;
-        }
-    }
-    SceKernelFreeMemorySizeInfo after{};
-    after.size = sizeof after;
-    if (sceKernelGetFreeMemorySize(&after) < 0 || before.size_user != after.size_user ||
-        before.size_cdram != after.size_cdram || before.size_phycont != after.size_phycont) {
-        err = "GXM specialized fixture contexts did not restore memory";
-        return false;
-    }
-    sceClibPrintf("GXM specialized combiner reference: %u actual bank draws within 2/255\n", tested);
     return true;
 }

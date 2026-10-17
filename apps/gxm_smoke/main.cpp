@@ -1,5 +1,11 @@
-// Synthetic RHI geometry ownership checks; no game data or vitaGL calls.
-#include <rhi/gxm_diagnostic.h>
+// The GXM device fixtures (spec M17-D15.3; plan Task 31): synthetic FrameLists through the product's gxm renderer
+// (rhi::create_gxm_renderer) on the device, read back through the renderer's test-only read-back (smoke_renderer.h). No
+// game data and no vitaGL.
+//
+// The renderer needs a program bank holding every program these frames use, at ux0:data/jsrf/gxm-smoke-bank.bin (a bank of
+// its own, so the game's is untouched). The bank is read in strict mode: the first missing key fails the fixture, and the
+// keys that are missing are in ux0:data/jsrf/gxm-smoke-misses.txt. README, "The GXM device fixtures", says what is still
+// to be done to make that bank.
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
@@ -18,6 +24,7 @@
 #include "resource_checks.h"
 #include "fixed_vertex_checks.h"
 #include "pretransformed_vertex_checks.h"
+#include "smoke_renderer.h"
 
 unsigned int _newlib_heap_size_user = 8u << 20;
 // VitaSDK's main-thread startup override, as used by host_native/vita/budget.cpp.
@@ -64,61 +71,53 @@ rhi::FrameList frame(unsigned number) {
     return f;
 }
 
-bool run(rhi::GxmStreamPool pool, std::string& err) {
-    SceKernelFreeMemorySizeInfo before{}, after{};
-    if (!memory("before context", err, &before)) return false;
+// The frame's bytes are the renderer's to copy: erase them as soon as execute returns, as a queue that recycles the frame
+// would (spec M17-D5: the frame slots hold the copies).
+void erase(rhi::FrameList& f) {
+    if (!f.arena().empty())
+        std::memset(f.arena_bytes({0, static_cast<uint32_t>(f.arena().size())}), 0xA5, f.arena().size());
+    f.reset();
+}
+
+bool run(std::string& err) {
     sceClibPrintf("GXM clocks: CPU %d, bus %d, GPU %d MHz\n", scePowerGetArmClockFrequency(),
         scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency());
     rhi::GpuOptions options;
     options.log = [](const std::string& line) { sceClibPrintf("%s\n", line.c_str()); };
-    auto backend = rhi::create_gxm_diagnostic_backend(pool, options, err);
-    if (!backend) return false;
-    SceKernelFreeMemorySizeInfo active{};
-    if (!memory("after context", err, &active)) return false;
-    const auto contiguous_bytes = before.size_phycont - active.size_phycont;
-    // Contiguous main backs 3 MiB fragment code, the existing 2 MiB vertex
-    // ring, and DF32/S8 rounded to a kernel-accepted 2 MiB block.
-    if (contiguous_bytes != 7 << 20) {
-        err = "GXM shader/depth/vertex-ring contiguous-main reservation differs";
-        return false;
-    }
+    options.gxm_bank_path = "ux0:data/jsrf/gxm-smoke-bank.bin";
+    options.gxm_miss_path = "ux0:data/jsrf/gxm-smoke-misses.txt";
+    options.gxm_strict_bank = true;
+    // The read-back needs the probe buffer; listing a frame that is never reached creates it without probing anything.
+    options.probe_frames = {~uint64_t(0)};
+    auto created = rhi::create_gxm_renderer(nullptr, options, err);
+    if (!created) return false;
+    SmokeRenderer backend(std::move(created));
+    if (!memory("after renderer", err)) return false;
     sceClibPrintf("GXM active clocks: CPU %d, bus %d, GPU %d MHz\n", scePowerGetArmClockFrequency(),
         scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency());
+
+    // First use: a pass that clears nothing shows opaque black (M17-D4a), never the CDRAM's old contents.
     rhi::FrameList initial;
     initial.begin_frame(0); initial.begin_pass({}, {}); initial.end_pass(); initial.present();
-    if (!backend->execute(initial, err)) return false;
+    if (!backend.execute(initial, err)) return false;
     uint8_t black[4]{};
-    if (!backend->read_pixel(0, 0, black, err) || !backend->read_display_pixel(480, 272, black, err)) return false;
+    if (!backend.read_pixel(0, 0, black, err)) return false;
     if (black[0] || black[1] || black[2] || black[3] != 255) {
         err = "GXM initial back buffer is not opaque black"; return false;
     }
     const auto start = sceKernelGetProcessTimeWide();
     for (unsigned i = 1; i <= 120; ++i) {
         auto f = frame(i);
-        if (!backend->execute(f, err)) return false;
-        // The queue may immediately recycle the frame after execute returns.
-        // Only the backend's mapped geometry can still be a GPU input.
-        auto bytes = f.arena_bytes({0, static_cast<uint32_t>(f.arena().size())});
-        std::memset(bytes, 0xA5, f.arena().size());
-        f.reset();
+        if (!backend.execute(f, err)) return false;
+        erase(f);
         if (i % 3 != 0) continue;
-        if (!backend->poison_completed_geometry(err)) return false;
         uint8_t rgba[4]{};
-        if (!backend->read_pixel(320, 240, rgba, err)) return false;
+        if (!backend.read_pixel(320, 240, rgba, err)) return false;
         if (rgba[0] != ((i & 1) ? 255 : 0) || rgba[1] != ((i & 1) ? 0 : 255) || rgba[2] != 0 || rgba[3] != 255) {
-            err = "GXM RHI pixel differs after frame and geometry recycling"; return false;
-        }
-        uint8_t display[4]{};
-        if (!backend->read_display_pixel(480, 272, display, err)) return false;
-        if (std::memcmp(rgba, display, 4) != 0) {
-            err = "GXM display center differs from its source target"; return false;
-        }
-        if (!backend->read_display_pixel(0, 272, display, err)) return false;
-        if (display[0] || display[1] || display[2] || display[3] != 255) {
-            err = "GXM display pillarbox is not opaque black"; return false;
+            err = "GXM pixel differs after frame and geometry recycling"; return false;
         }
     }
-    // Asymmetric colors expose a vertically flipped render-to-texture pass.
+    // Asymmetric colors expose a vertically flipped pass.
     rhi::FrameList quadrants;
     quadrants.begin_frame(121);
     quadrants.begin_pass({}, {});
@@ -134,18 +133,15 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
         quadrants.draw(draw);
     }
     quadrants.end_pass(); quadrants.present();
-    if (!backend->execute(quadrants, err)) return false;
-    quadrants.reset();
+    if (!backend.execute(quadrants, err)) return false;
+    erase(quadrants);
     for (unsigned q = 0; q < 4; ++q) {
         uint8_t rgba[4]{};
-        if (!backend->read_pixel((q & 1) ? 480 : 160, (q & 2) ? 360 : 120, rgba, err)) return false;
-        if (std::memcmp(rgba, colors[q], 4) != 0) { err = "GXM target quadrant differs"; return false; }
-        if (!backend->read_display_pixel((q & 1) ? 661 : 298, (q & 2) ? 408 : 136, rgba, err)) return false;
-        if (std::memcmp(rgba, colors[q], 4) != 0) { err = "GXM displayed quadrant differs"; return false; }
+        if (!backend.read_pixel((q & 1) ? 480 : 160, (q & 2) ? 360 : 120, rgba, err)) return false;
+        if (std::memcmp(rgba, colors[q], 4) != 0) { err = "GXM quadrant differs"; return false; }
     }
     // About the measured title's geometry-upload volume, with every supplied
-    // vertex referenced. This checks streaming lifetimes, not game FPS or a
-    // representative NV2A shader workload. One RHI pass remains one scene.
+    // vertex referenced: 6 MiB of vertex runs in one pass, which has to fit a frame slot.
     {
         constexpr unsigned vertex_count = 7680, draw_count = 24;
         std::vector<float> vertices(vertex_count * 8);
@@ -169,62 +165,64 @@ bool run(rhi::GxmStreamPool pool, std::string& err) {
             stress.draw(draw);
         }
         stress.end_pass(); stress.present();
-        if (!backend->execute(stress, err)) return false;
-        std::memset(stress.arena_bytes({0, static_cast<uint32_t>(stress.arena().size())}), 0xA5, stress.arena().size());
-        stress.reset();
-        if (!backend->poison_completed_geometry(err)) return false;
+        if (!backend.execute(stress, err)) return false;
+        erase(stress);
         uint8_t rgba[4]{};
-        if (!backend->read_pixel(320, 240, rgba, err) || !backend->read_display_pixel(480, 272, rgba, err)) return false;
+        if (!backend.read_pixel(320, 240, rgba, err)) return false;
         if (rgba[0] || rgba[1] != 255 || rgba[2] || rgba[3] != 255) {
-            err = "GXM mid-scene stream recycling changed the final pixel"; return false;
+            err = "GXM streaming changed the final pixel"; return false;
         }
         sceClibPrintf("GXM streaming PASS: 6266880 vertex/index bytes, 184320 referenced vertices in one pass\n");
     }
-    sceClibPrintf("GXM RHI %s PASS: 120 frames, indexed/non-indexed, 40 exact readbacks; %llu us (ownership check)\n",
-        pool == rhi::GxmStreamPool::UncachedMain ? "UNCACHED_MAIN" : "CDRAM",
+    sceClibPrintf("GXM RHI PASS: 120 frames, indexed/non-indexed, 40 exact readbacks; %llu us (ownership check)\n",
         static_cast<unsigned long long>(sceKernelGetProcessTimeWide() - start));
-    sceClibPrintf("GXM display PASS: source/scan-out owners, black bars and four exact asymmetric quadrants\n");
     unsigned blend_frames = 0;
-    if (!check_blends(*backend, blend_frames, err)) return false;
+    if (!check_blends(backend, blend_frames, err)) return false;
     unsigned texture_frames = 0;
-    if (!check_textures(*backend, texture_frames, err)) return false;
-    unsigned sampler_frames=0;
-    if (!sampler_checks(*backend,sampler_frames,err)) return false;
+    if (!check_textures(backend, texture_frames, err)) return false;
+    unsigned sampler_frames = 0;
+    if (!sampler_checks(backend, sampler_frames, err)) return false;
     unsigned combiner_frames = 0;
-    if (!combiner_checks(*backend, combiner_frames, err)) return false;
+    if (!combiner_checks(backend, combiner_frames, err)) return false;
     unsigned state_frames = 0;
-    if (!state_checks(*backend, state_frames, err)) return false;
+    if (!state_checks(backend, state_frames, err)) return false;
     unsigned target_frames = 0;
-    if (!target_checks(*backend, target_frames, err)) return false;
+    if (!target_checks(backend, target_frames, err)) return false;
     unsigned line_frames = 0;
-    if (!line_checks(*backend, line_frames, err)) return false;
+    if (!line_checks(backend, line_frames, err)) return false;
     unsigned point_frames = 0;
-    if (!point_checks(*backend, point_frames, err)) return false;
+    if (!point_checks(backend, point_frames, err)) return false;
     unsigned resource_frames = 0;
-    if (!resource_checks(*backend, resource_frames, err)) return false;
+    if (!resource_checks(backend, resource_frames, err)) return false;
     unsigned fixed_frames = 0;
-    if (!fixed_vertex_checks(*backend, fixed_frames, err)) return false;
-    unsigned pretransformed_frames=0;
-    if (!pretransformed_vertex_checks(*backend,pretransformed_frames,err)) return false;
-    if (!memory("after textures", err)) return false;
-    backend->report_statistics();
-    backend.reset(); // Exercises context/program/memory/driver teardown twice.
-    if (!memory("after teardown", err, &after)) return false;
-    if (before.size_user != after.size_user || before.size_cdram != after.size_cdram ||
-        before.size_phycont != after.size_phycont) {
-        err = "GXM teardown did not restore the initial memory budget"; return false;
-    }
+    if (!fixed_vertex_checks(backend, fixed_frames, err)) return false;
+    unsigned pretransformed_frames = 0;
+    if (!pretransformed_vertex_checks(backend, pretransformed_frames, err)) return false;
+    if (!memory("after checks", err)) return false;
+    backend.report_statistics();
     return true;
 }
 }
 
 int main() {
     std::string err;
-    const bool passed = run(rhi::GxmStreamPool::UncachedMain, err) && run(rhi::GxmStreamPool::Cdram, err) &&
-        specialized_combiner_checks(rhi::GxmStreamPool::UncachedMain, err) &&
-        specialized_combiner_checks(rhi::GxmStreamPool::Cdram, err);
-    if (passed) sceClibPrintf("GXM RHI checks PASS: both pools, presentation, streaming, blend, texture and combiner references\n");
-    if (!passed) sceClibPrintf("GXM RHI FAIL: %s\n", err.c_str());
-    sceKernelExitProcess(passed ? 0 : 2);
-    return passed ? 0 : 2;
+    SceKernelFreeMemorySizeInfo before{}, after{};
+    const bool measured = memory("start", err, &before);
+    const bool passed = measured && run(err);   // the renderer is gone when run() returns
+    if (passed) {
+        // Teardown has to give back every byte the renderer took.
+        if (!memory("after teardown", err, &after) || before.size_user != after.size_user ||
+            before.size_cdram != after.size_cdram || before.size_phycont != after.size_phycont) {
+            sceClibPrintf("GXM RHI FAIL: %s\n", err.empty() ? "teardown did not restore the initial memory budget" : err.c_str());
+            sceKernelExitProcess(2);
+            return 2;
+        }
+        sceClibPrintf("GXM RHI checks PASS: presentation, streaming, blend, texture, sampler, state, target, line, point, "
+                      "resource, vertex and combiner references through the product renderer\n");
+        sceKernelExitProcess(0);
+        return 0;
+    }
+    sceClibPrintf("GXM RHI FAIL: %s\n", err.c_str());
+    sceKernelExitProcess(2);
+    return 2;
 }

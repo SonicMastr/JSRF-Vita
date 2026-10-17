@@ -1,4 +1,4 @@
 #pragma once
-#include <rhi/gxm_diagnostic.h>
+#include "smoke_renderer.h"
 
-bool check_blends(rhi::GxmDiagnosticBackend& backend, unsigned& frames, std::string& err);
+bool check_blends(SmokeRenderer& backend, unsigned& frames, std::string& err);

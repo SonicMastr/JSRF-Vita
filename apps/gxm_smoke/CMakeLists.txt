@@ -1,8 +1,10 @@
-if(NOT VITA OR NOT JSRF_GXM_SHADER_DIR)
+# The device fixtures of the native GXM renderer (spec M17-D15.3): the product's renderer, a program bank at run time. They
+# need no compile-time shader directory (the diagnostic's JSRF_GXM_SHADER_DIR is not used here).
+if(NOT VITA)
   return()
 endif()
 add_executable(jsrf_gxm_smoke main.cpp blend_checks.cpp texture_checks.cpp sampler_checks.cpp combiner_checks.cpp combiner_cases.cpp state_checks.cpp target_checks.cpp line_checks.cpp point_checks.cpp resource_checks.cpp fixed_vertex_checks.cpp pretransformed_vertex_checks.cpp)
-target_link_libraries(jsrf_gxm_smoke PRIVATE rhi_gxm SceLibKernel_stub ScePower_stub)
+target_link_libraries(jsrf_gxm_smoke PRIVATE rhi SceLibKernel_stub ScePower_stub)
 target_include_directories(jsrf_gxm_smoke PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
 vita_create_self(jsrf_gxm_smoke.self jsrf_gxm_smoke UNSAFE)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
