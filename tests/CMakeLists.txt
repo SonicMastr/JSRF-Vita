@@ -193,6 +193,11 @@ target_sources(jsrf_tests PRIVATE rhi/test_gxm_nv2a_vertex_cg.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_synthetic_programs.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_key_decode.cpp)
 target_sources(jsrf_tests PRIVATE host_common/test_gxm_identities.cpp)
+# The M17 bank builder (tools/gxmbank, plan Task 24): its unit tests and, with JSRF_PSP2CGC set, the real compiler.
+if(TARGET gxm_emit_tool)
+  add_test(NAME gxmbank COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxmbank/test_gxmbank.py
+    --emit-tool $<TARGET_FILE:gxm_emit_tool>)
+endif()
 target_link_libraries(jsrf_tests PRIVATE rhi jsrf_smoke_scene)
 # The SDL GPU backend (Direct3D 12, DXBC programs) exists on Windows only (libs/rhi/CMakeLists.txt).
 if(WIN32)
