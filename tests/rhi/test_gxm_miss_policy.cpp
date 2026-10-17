@@ -1,0 +1,277 @@
+#include <doctest/doctest.h>
+#include "gxm/m17/bank_format.h"
+#include "gxm/m17/miss_policy.h"
+#include "gxm/m17/statistics.h"
+#include <string>
+#include <vector>
+
+// M17-D11 (what a bank miss does) and M17-D22 (the statistic lines), plan Task 15.
+using namespace rhi;
+using namespace rhi::gxm::m17;
+
+namespace {
+
+BuildIdentity test_identity() {
+    BuildIdentity id;
+    for (size_t i = 0; i < id.emitter_sha256.size(); ++i) id.emitter_sha256[i] = uint8_t(0x30 + i);
+    id.format = 1;
+    return id;
+}
+
+std::vector<uint8_t> gxp(uint8_t tag) { return std::vector<uint8_t>(32, tag); }
+
+VertexProgramKey nv2a_key(uint32_t tag, Lowering lowering) {
+    VertexProgramKey key;
+    key.family = Family::Nv2aVertex;
+    key.xvs = {0x2078u | (1u << 16), tag, 2, 3};
+    key.lowering = lowering;
+    return key;
+}
+
+FragmentProgramKey combiner_key(uint32_t tag) {
+    FragmentProgramKey key;
+    key.family = Family::Combiner;
+    key.combiner.words[0] = tag;
+    return key;
+}
+
+// A draw naming a bounded vertex program (tag 1), its strict twin (tag 1, strict) and a combiner (tag 7).
+DrawKeys bounded_draw() {
+    DrawKeys keys;
+    keys.vertex = nv2a_key(1, Lowering::Bounded);
+    keys.strict_fallback = nv2a_key(1, Lowering::Strict);
+    keys.fragment = combiner_key(7);
+    return keys;
+}
+
+DrawKeys strict_draw() {
+    DrawKeys keys;
+    keys.vertex = nv2a_key(2, Lowering::Strict);
+    keys.fragment = combiner_key(7);
+    return keys;
+}
+
+// Which programs the test bank holds.
+struct Contents {
+    bool bounded = false, strict = false, strict_two = false, fragment = false;
+};
+
+// The bank file's bytes and the view onto them; keep both alive together.
+struct TestBank {
+    std::vector<uint8_t> bytes;
+    BankView view;
+    TestBank(std::vector<uint8_t> file, BankView v) : bytes(std::move(file)), view(v) {}
+};
+
+TestBank make_bank(const Contents& contents) {
+    BankWriter writer(test_identity());
+    size_t index = 0;
+    for (const SyntheticProgram program :
+         {SyntheticProgram::PresentVertex, SyntheticProgram::PresentFragment, SyntheticProgram::ClearVertex,
+          SyntheticProgram::ClearFragment, SyntheticProgram::MagentaFragment}) {
+        writer.set_synthetic(program, gxp(uint8_t(0xE0 + index++)));
+    }
+    if (contents.bounded) writer.add(nv2a_key(1, Lowering::Bounded), gxp(0x11));
+    if (contents.strict) writer.add(nv2a_key(1, Lowering::Strict), gxp(0x12));
+    if (contents.strict_two) writer.add(nv2a_key(2, Lowering::Strict), gxp(0x13));
+    if (contents.fragment) writer.add(combiner_key(7), gxp(0x21));
+    std::vector<uint8_t> file = writer.finish();
+    std::string why;
+    // The vector's buffer does not move when the TestBank is moved, so the view stays valid.
+    auto opened = BankView::open({file.data(), file.size()}, test_identity(), why);
+    REQUIRE_MESSAGE(opened.has_value(), why);
+    BankView view = *opened;
+    return TestBank(std::move(file), view);
+}
+
+}  // namespace
+
+TEST_CASE("miss policy: both programs present is exact and logs nothing") {
+    TestBank bank = make_bank({true, true, true, true});
+    MissLog log;
+    CHECK(resolve(bounded_draw(), bank.view, false, log) == Resolution::Exact);
+    CHECK(resolve(strict_draw(), bank.view, false, log) == Resolution::Exact);
+    CHECK(resolve(bounded_draw(), bank.view, true, log) == Resolution::Exact);
+    CHECK(log.pending().empty());
+}
+
+TEST_CASE("miss policy: a bounded miss with the strict program present falls back to strict") {
+    TestBank bank = make_bank({false, true, false, true});
+    MissLog log;
+    const Resolved resolved = resolve_draw(bounded_draw(), bank.view, false, log);
+    CHECK(resolved.resolution == Resolution::StrictFallback);
+    CHECK(resolved.strict_vertex);
+    // Only the bounded key is missing, so only it is logged.
+    REQUIRE(log.pending().size() == 1);
+    CHECK(log.pending()[0] == key_text(nv2a_key(1, Lowering::Bounded)));
+}
+
+TEST_CASE("miss policy: a bounded miss with no strict program in the bank fails and logs both keys") {
+    TestBank bank = make_bank({false, false, false, true});
+    MissLog log;
+    CHECK(resolve(bounded_draw(), bank.view, false, log) == Resolution::Fail);
+    REQUIRE(log.pending().size() == 2);
+    CHECK(log.pending()[0] == key_text(nv2a_key(1, Lowering::Bounded)));
+    CHECK(log.pending()[1] == key_text(nv2a_key(1, Lowering::Strict)));
+}
+
+TEST_CASE("miss policy: a bounded miss without a recorded strict fallback fails") {
+    TestBank bank = make_bank({false, true, false, true});
+    DrawKeys keys = bounded_draw();
+    keys.strict_fallback.reset();
+    MissLog log;
+    CHECK(resolve(keys, bank.view, false, log) == Resolution::Fail);
+}
+
+TEST_CASE("miss policy: a fragment miss draws magenta") {
+    TestBank bank = make_bank({true, true, true, false});
+    MissLog log;
+    const Resolved resolved = resolve_draw(bounded_draw(), bank.view, false, log);
+    CHECK(resolved.resolution == Resolution::Magenta);
+    CHECK_FALSE(resolved.strict_vertex);
+    REQUIRE(log.pending().size() == 1);
+    CHECK(log.pending()[0] == key_text(combiner_key(7)));
+}
+
+TEST_CASE("miss policy: a stage-family fragment miss draws magenta too") {
+    TestBank bank = make_bank({true, true, true, true});
+    DrawKeys keys = strict_draw();
+    keys.fragment.family = Family::Stage;
+    keys.fragment.combiner = {};
+    MissLog log;
+    CHECK(resolve(keys, bank.view, false, log) == Resolution::Magenta);
+}
+
+TEST_CASE("miss policy: a bounded vertex miss and a fragment miss draw magenta on the strict program") {
+    TestBank bank = make_bank({false, true, false, false});
+    MissLog log;
+    const Resolved resolved = resolve_draw(bounded_draw(), bank.view, false, log);
+    CHECK(resolved.resolution == Resolution::Magenta);
+    CHECK(resolved.strict_vertex);
+    CHECK(log.pending().size() == 2);
+}
+
+TEST_CASE("miss policy: a vertex miss fails") {
+    TestBank bank = make_bank({true, true, false, true});
+    MissLog log;
+    CHECK(resolve(strict_draw(), bank.view, false, log) == Resolution::Fail);
+    REQUIRE(log.pending().size() == 1);
+    CHECK(log.pending()[0] == key_text(nv2a_key(2, Lowering::Strict)));
+}
+
+TEST_CASE("miss policy: a fixed-function vertex miss fails") {
+    TestBank bank = make_bank({true, true, true, true});
+    DrawKeys keys = strict_draw();
+    keys.vertex = VertexProgramKey{};
+    keys.vertex.family = Family::FixedVertex;
+    MissLog log;
+    CHECK(resolve(keys, bank.view, false, log) == Resolution::Fail);
+}
+
+TEST_CASE("miss policy: any miss under strict or deterministic fails, and is still logged") {
+    {
+        TestBank bank = make_bank({false, true, true, true});
+        MissLog log;
+        CHECK(resolve(bounded_draw(), bank.view, true, log) == Resolution::Fail);
+        CHECK(log.pending().size() == 1);
+    }
+    {
+        TestBank bank = make_bank({true, true, true, false});
+        MissLog log;
+        CHECK(resolve(bounded_draw(), bank.view, true, log) == Resolution::Fail);
+        CHECK(log.pending().size() == 1);
+    }
+}
+
+TEST_CASE("miss policy: each missed key is logged once per run") {
+    TestBank bank = make_bank({false, true, true, false});
+    MissLog log;
+    for (int i = 0; i < 5; ++i) resolve(bounded_draw(), bank.view, false, log);
+    CHECK(log.pending().size() == 2);        // the bounded vertex key and the combiner key
+    resolve(strict_draw(), bank.view, false, log);
+    CHECK(log.pending().size() == 2);        // the combiner key is known already
+    // Forgetting what was written out does not make the keys new again.
+    log.clear_pending();
+    resolve(bounded_draw(), bank.view, false, log);
+    CHECK(log.pending().empty());
+    CHECK(log.known_count() == 2);
+}
+
+TEST_CASE("miss policy: key text is the lower-case hex of the canonical encoding") {
+    const VertexProgramKey vertex = nv2a_key(1, Lowering::Bounded);
+    const std::vector<uint8_t> bytes = encode_key(vertex);
+    std::string expected = "vertex ";
+    for (const uint8_t byte : bytes) {
+        expected += "0123456789abcdef"[byte >> 4];
+        expected += "0123456789abcdef"[byte & 15];
+    }
+    CHECK(key_text(vertex) == expected);
+    CHECK(key_text(nv2a_key(1, Lowering::Strict)) != key_text(vertex));
+    CHECK(key_text(combiner_key(7)).rfind("fragment ", 0) == 0);
+    CHECK(key_text(combiner_key(7)) != key_text(combiner_key(8)));
+}
+
+TEST_CASE("miss policy: MissLog dedupes by text") {
+    MissLog log;
+    CHECK(log.append("vertex 00"));
+    CHECK_FALSE(log.append("vertex 00"));
+    CHECK(log.append("fragment 00"));
+    REQUIRE(log.pending().size() == 2);
+    CHECK(log.pending()[0] == "vertex 00");
+}
+
+TEST_CASE("miss policy: count_resolution counts misses by kind") {
+    BackendStats stats;
+    count_resolution(stats, Resolution::Exact);
+    count_resolution(stats, Resolution::StrictFallback);
+    count_resolution(stats, Resolution::StrictFallback);
+    count_resolution(stats, Resolution::Magenta);
+    count_resolution(stats, Resolution::Fail);
+    CHECK(stats.bank_misses == 4);
+    CHECK(stats.strict_fallbacks == 2);
+    CHECK(stats.magenta_draws == 1);
+}
+
+TEST_CASE("backend statistics: lines equal the M17-D22 strings exactly") {
+    BackendStats stats;
+    stats.bank_misses = 7;
+    stats.strict_fallbacks = 3;
+    stats.magenta_draws = 4;
+    stats.slot_overflows = 1;
+    stats.split_draws = 2;
+    stats.slot_peak_bytes = 1048576;
+    stats.scenes_per_frame_overflows = 5;
+    stats.patcher_failures = 0;
+    stats.vertex_programs_patched = 12;
+    stats.fragment_programs_patched = 34;
+    stats.uniforms_reused = 900;
+    stats.uniforms_total = 1000;
+    stats.opaque_alpha_draws = 321;
+    const std::vector<std::string> lines = stats.statistic_lines();
+    REQUIRE(lines.size() == 6);
+    CHECK(lines[0] == "GXM bank: misses 7 (strict fallback 3, magenta 4)");
+    CHECK(lines[1] == "GXM slots: overflows 1, split draws 2, peak bytes 1048576");
+    CHECK(lines[2] == "GXM targets: scenes-per-frame overflows 5");
+    CHECK(lines[3] == "GXM patcher: failures 0, vertex programs 12, fragment programs 34");
+    CHECK(lines[4] == "GXM uniforms: reused 900 of 1000");
+    CHECK(lines[5] == "GXM opaque alpha: 321 draws without fragment discard");
+}
+
+TEST_CASE("backend statistics: a fresh run reports zeros") {
+    const std::vector<std::string> lines = BackendStats{}.statistic_lines();
+    REQUIRE(lines.size() == 6);
+    CHECK(lines[0] == "GXM bank: misses 0 (strict fallback 0, magenta 0)");
+    CHECK(lines[1] == "GXM slots: overflows 0, split draws 0, peak bytes 0");
+    CHECK(lines[2] == "GXM targets: scenes-per-frame overflows 0");
+    CHECK(lines[3] == "GXM patcher: failures 0, vertex programs 0, fragment programs 0");
+    CHECK(lines[4] == "GXM uniforms: reused 0 of 0");
+    CHECK(lines[5] == "GXM opaque alpha: 0 draws without fragment discard");
+}
+
+TEST_CASE("backend statistics: time scopes follow the six lines") {
+    BackendStats stats;
+    stats.time_scopes.push_back({"execute", 1500, 3});
+    const std::vector<std::string> lines = stats.statistic_lines();
+    REQUIRE(lines.size() == 7);
+    CHECK(lines[6] == "GXM time execute: 1500 us over 3");
+}
