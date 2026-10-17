@@ -1,6 +1,7 @@
 #pragma once
-// Maps the host's --gxm-* options onto rhi::GpuOptions (spec M17-D22). Both hosts call it before creating a backend;
-// every backend but gxm ignores the fields, so it is safe to call unconditionally.
+// Maps the host's --gxm-* options, and --cache-opaque-scan, onto rhi::GpuOptions (spec M17-D22). Both hosts call it
+// before creating a backend; a backend ignores the fields it has no use for (--gxm-headroom-bytes is not one: it is
+// the host's own, read from Options), so it is safe to call unconditionally.
 #include "cli.h"
 #include "rhi/rhi.h"
 
@@ -15,6 +16,8 @@ inline void apply_gxm_options(const Options& options, rhi::GpuOptions& gpu) {
     gpu.gxm_half_chains = options.gxm_half_chains;
     gpu.gxm_drop_depth_store = options.gxm_drop_depth_store;
     gpu.gxm_alpha_one_targets = options.gxm_alpha_one_targets;
+    gpu.gxm_display_queue = options.gxm_display_queue;
+    gpu.cache_opaque_scan = options.cache_opaque_scan;
 }
 
 }  // namespace host

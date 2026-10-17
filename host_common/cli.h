@@ -60,16 +60,24 @@ struct Options {
     // --rhi-census-windows <first>-<last>[,...]: inclusive frame ranges the census reports on their own (M17 S9)
     std::vector<std::pair<uint64_t, uint64_t>> rhi_census_windows;
     std::string shader_identity_dir;      // --shader-identities <folder>: GLES2 program identities for tools/shaderseed
-    // The gxm renderer's options (spec M17-D22). All but gxm_identity_dir need --renderer gxm, and
+    // The gxm renderer's options (spec M17-D22). All but gxm_identity_dir and gxm_headroom_bytes need --renderer gxm, and
     // host::apply_gxm_options (gxm_options.h) copies them into rhi::GpuOptions.
     bool gxm_strict_bank = false;         // --gxm-strict-bank: any bank miss, patch failure or refused bank fails the run
     bool gxm_gles2_compat = false;        // --gxm-gles2-compat: developer comparison mode (M17-D1)
     std::string gxm_bank_path = kDefaultGxmBankPath;   // --gxm-bank <path>: a device path, kept as given
     std::string gxm_miss_path = kDefaultGxmMissPath;   // --gxm-miss-file <path>: a device path, kept as given
-    bool gxm_quantize_lod_bias = false;   // --gxm-quantize-lod-bias, --gxm-half-chains, --gxm-drop-depth-store and
-    bool gxm_half_chains = false;         // --gxm-alpha-one-targets: the M17-D12 levers, off until kept
+    bool gxm_quantize_lod_bias = false;   // --gxm-quantize-lod-bias=on|off, --gxm-half-chains=on|off,
+    bool gxm_half_chains = false;         // --gxm-drop-depth-store=on|off and --gxm-alpha-one-targets=on|off: the
+                                          // M17-D12 levers 1-4, off until kept
     bool gxm_drop_depth_store = false;
     bool gxm_alpha_one_targets = false;
+    uint32_t gxm_display_queue = 3;       // --gxm-display-queue <3|4>: display images queued ahead (M17-D13's trial)
+    // --gxm-headroom-bytes <n>: the Vita native host holds an ordinary cached block of n bytes after its guest block,
+    // whatever renderer draws (M17-D3). The only --gxm-* option that does not need --renderer gxm.
+    uint64_t gxm_headroom_bytes = 0;
+    // --cache-opaque-scan=on|off: cache the opaque-alpha vertex scan by vertex-buffer identity (M17-D12 lever 5).
+    // Needs --renderer gles2 or gxm, the two renderers that run the certificate (M17-D20).
+    bool cache_opaque_scan = false;
     // --gxm-identities <folder>: an existing folder for the bank collector's program identities, with --renderer null
     // only. They are derived from the game, so the folder stays outside the repository (AGENTS rule 3).
     std::filesystem::path gxm_identity_dir;

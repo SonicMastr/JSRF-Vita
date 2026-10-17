@@ -221,6 +221,10 @@ struct GpuOptions {
     bool gxm_half_chains = false;
     bool gxm_drop_depth_store = false;
     bool gxm_alpha_one_targets = false;
+    uint32_t gxm_display_queue = 3;        // display images queued ahead (3 or 4): M17-D13's trial
+    // Both the GLES2 and the gxm renderers (M17-D12 lever 5): cache the opaque-alpha vertex scan by vertex-buffer
+    // identity. Off until the lever is measured and kept.
+    bool cache_opaque_scan = false;
 };
 using SdlGpuOptions = GpuOptions;   // the SDL GPU backend's name for them, from before the GLES2 backend
 

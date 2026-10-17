@@ -31,8 +31,9 @@ TEST_CASE("M17-D22 (Vita build): --renderer gxm parses and the options reach Gpu
 
     options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-strict-bank", "--gxm-gles2-compat",
                              "--gxm-bank", "ux0:data/b.bin", "--gxm-miss-file", "ux0:data/m.txt",
-                             "--gxm-quantize-lod-bias", "--gxm-half-chains", "--gxm-drop-depth-store",
-                             "--gxm-alpha-one-targets"}, err);
+                             "--gxm-quantize-lod-bias=on", "--gxm-half-chains=on", "--gxm-drop-depth-store=on",
+                             "--gxm-alpha-one-targets=on", "--cache-opaque-scan=on", "--gxm-display-queue", "4",
+                             "--gxm-headroom-bytes", "8388608"}, err);
     REQUIRE_MESSAGE(bool(options), err);
     rhi::GpuOptions gpu;
     host::apply_gxm_options(*options, gpu);
@@ -44,11 +45,46 @@ TEST_CASE("M17-D22 (Vita build): --renderer gxm parses and the options reach Gpu
     CHECK(gpu.gxm_half_chains);
     CHECK(gpu.gxm_drop_depth_store);
     CHECK(gpu.gxm_alpha_one_targets);
+    CHECK(gpu.cache_opaque_scan);
+    CHECK(gpu.gxm_display_queue == 4u);
+    CHECK(options->gxm_headroom_bytes == 8388608u);
 
-    // The flags may come before the renderer (an option file lists them in any order).
-    options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--gxm-half-chains", "--renderer", "gxm"}, err);
+    // The lever =off form clears a lever an earlier option turned on (the last one given wins).
+    options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-half-chains=on",
+                             "--gxm-half-chains=off", "--cache-opaque-scan=off"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK_FALSE(options->gxm_half_chains);
+    CHECK_FALSE(options->cache_opaque_scan);
+
+    // The options may come before the renderer (an option file lists them in any order), and a lever never takes
+    // the next argument for a value.
+    options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--gxm-half-chains=on", "--gxm-display-queue", "3",
+                             "--renderer", "gxm"}, err);
     REQUIRE_MESSAGE(bool(options), err);
     CHECK(options->gxm_half_chains);
+    CHECK(options->gxm_display_queue == 3u);
+    CHECK(options->renderer == host::Renderer::Gxm);
+}
+
+TEST_CASE("M17-D22 (Vita build): --gxm-display-queue is 3 or 4 and the rest of the gxm options stay gxm-only") {
+    std::string err;
+    for (const char* bad : {"2", "5", "x"}) {
+        CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-display-queue", bad}, err));
+        CHECK(err == "--gxm-display-queue needs 3 or 4");
+    }
+    auto options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->gxm_display_queue == 3u);
+    CHECK_FALSE(options->cache_opaque_scan);
+    CHECK(options->gxm_headroom_bytes == 0u);
+    // The held block does not depend on the renderer; the certificate cache works with gles2 and gxm.
+    options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-headroom-bytes", "1024",
+                             "--cache-opaque-scan=on"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->gxm_headroom_bytes == 1024u);
+    CHECK(options->cache_opaque_scan);
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-display-queue", "4"}, err));
+    CHECK(err == "--gxm-display-queue requires --renderer gxm");
 }
 
 TEST_CASE("M17-D22 (Vita build): gxm refuses --gpu-vertices and a value-less bank path") {
@@ -61,6 +97,10 @@ TEST_CASE("M17-D22 (Vita build): gxm refuses --gpu-vertices and a value-less ban
     CHECK(err == "--renderer needs sdlgpu, gles2, null or gxm");
     CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-strict-bank"}, err));
     CHECK(err == "--gxm-strict-bank requires --renderer gxm");
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-half-chains"}, err));
+    CHECK(err == "--gxm-half-chains needs =on or =off");
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--cache-opaque-scan"}, err));
+    CHECK(err == "--cache-opaque-scan needs =on or =off");
 }
 
 TEST_CASE("M17-D22: the same command line on a PC build is refused through the parser's entry point") {

@@ -681,20 +681,103 @@ TEST_CASE("M17-D22: --renderer gxm is a bad command line on a PC build") {
 }
 
 TEST_CASE("M17-D22: every --gxm-* option needs --renderer gxm") {
-    const char* const flags[] = {"--gxm-strict-bank", "--gxm-gles2-compat", "--gxm-quantize-lod-bias",
-                                 "--gxm-half-chains", "--gxm-drop-depth-store", "--gxm-alpha-one-targets"};
+    // The switches take no value, the levers take =on or =off (M17-D12 levers 1-4), --gxm-display-queue takes 3 or 4.
+    const char* const flags[] = {"--gxm-strict-bank", "--gxm-gles2-compat", "--gxm-quantize-lod-bias=on",
+                                 "--gxm-half-chains=off", "--gxm-drop-depth-store=on", "--gxm-alpha-one-targets=off"};
     for (const char* flag : flags) {
+        const std::string name = std::string(flag).substr(0, std::string(flag).find('='));
         std::string err;
         CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", flag}, err));
-        CHECK(err == std::string(flag) + " requires --renderer gxm");
+        CHECK(err == name + " requires --renderer gxm");
         CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", flag}, err));
-        CHECK(err == std::string(flag) + " requires --renderer gxm");
+        CHECK(err == name + " requires --renderer gxm");
     }
     for (const char* option : {"--gxm-bank", "--gxm-miss-file"}) {
         std::string err;
         CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "null", option, "ux0:data/x"}, err));
         CHECK(err == std::string(option) + " requires --renderer gxm");
     }
+    std::string err;
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-display-queue", "3"}, err));
+    CHECK(err == "--gxm-display-queue requires --renderer gxm");
+}
+
+TEST_CASE("M17-D22: the four levers take =on or =off and nothing else") {
+    for (const char* lever : {"--gxm-quantize-lod-bias", "--gxm-half-chains", "--gxm-drop-depth-store",
+                              "--gxm-alpha-one-targets"}) {
+        const std::string expected = std::string(lever) + " needs =on or =off";
+        std::string err;
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", lever}, err));
+        CHECK(err == expected);
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", std::string(lever) + "=maybe"}, err));
+        CHECK(err == expected);
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", std::string(lever) + "="}, err));
+        CHECK(err == expected);
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", std::string(lever) + "=ON"}, err));
+        CHECK(err == expected);
+        // A bare lever followed by the renderer must not take "--renderer" for a value.
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", lever, "--renderer", "gles2"}, err));
+        CHECK(err == expected);
+    }
+    std::string err;
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--gxm-strict-bank=on"}, err));
+    CHECK(err == "unknown option: --gxm-strict-bank=on");
+}
+
+TEST_CASE("M17-D22: --gxm-display-queue is 3 or 4 and --gxm-headroom-bytes a whole number, with any renderer") {
+    std::string err;
+    for (const char* bad : {"2", "5", "0", "three", "", "-3", "33"}) {
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--gxm-display-queue", bad}, err));
+        CHECK(err == "--gxm-display-queue needs 3 or 4");
+    }
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--gxm-display-queue"}, err));
+    CHECK(err == "--gxm-display-queue needs 3 or 4");
+
+    // Headroom is the only gxm option that needs no renderer (the Vita native host holds the block whatever draws).
+    auto options = parse_args({"jsrf", "--xbe", "d.xbe", "--gxm-headroom-bytes", "16777216"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->gxm_headroom_bytes == 16777216u);
+    options = parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-headroom-bytes", "0"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->gxm_headroom_bytes == 0u);
+    options = parse_args({"jsrf", "--xbe", "d.xbe", "--gxm-headroom-bytes", "4294967296"}, err);   // over 32 bits
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->gxm_headroom_bytes == 4294967296ull);
+    for (const char* bad : {"", "abc", "-1", "1.5", "0x10", "12 ", "18446744073709551616"}) {
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--gxm-headroom-bytes", bad}, err));
+        CHECK(err == "--gxm-headroom-bytes needs a whole number of bytes");
+    }
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--gxm-headroom-bytes"}, err));
+    CHECK(err == "--gxm-headroom-bytes needs a whole number of bytes");
+}
+
+TEST_CASE("M17-D22: --cache-opaque-scan=on|off works with both renderers that run the certificate") {
+    std::string err;
+    auto options = parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--cache-opaque-scan=on"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->cache_opaque_scan);
+    rhi::GpuOptions gpu;
+    host::apply_gxm_options(*options, gpu);
+    CHECK(gpu.cache_opaque_scan);
+    options = parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--cache-opaque-scan=off"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK_FALSE(options->cache_opaque_scan);
+    // The option may precede the renderer (an option file lists them in any order).
+    options = parse_args({"jsrf", "--xbe", "d.xbe", "--cache-opaque-scan=on", "--renderer", "gles2"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->cache_opaque_scan);
+
+    for (const char* bad : {"--cache-opaque-scan", "--cache-opaque-scan=1", "--cache-opaque-scan=", "--cache-opaque-scan=On"}) {
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", bad}, err));
+        CHECK(err == "--cache-opaque-scan needs =on or =off");
+    }
+    // The SDL GPU and null renderers have no certificate to cache.
+    for (const char* renderer : {"sdlgpu", "null"}) {
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", renderer, "--cache-opaque-scan=on"}, err));
+        CHECK(err == "--cache-opaque-scan requires --renderer gles2 or gxm");
+    }
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--cache-opaque-scan=on"}, err));   // the default is sdlgpu
+    CHECK(err == "--cache-opaque-scan requires --renderer gles2 or gxm");
 }
 
 TEST_CASE("M17-D22: the gxm options default to off and the device paths") {
@@ -710,6 +793,8 @@ TEST_CASE("M17-D22: the gxm options default to off and the device paths") {
     CHECK(options->gxm_bank_path == "ux0:data/jsrf/gxm-bank.bin");
     CHECK(options->gxm_miss_path == "ux0:data/jsrf/gxm-misses.txt");
     CHECK(options->gxm_identity_dir.empty());
+    CHECK(options->gxm_headroom_bytes == 0u);
+    CHECK_FALSE(options->cache_opaque_scan);
     CHECK(options->renderer == host::Renderer::SdlGpu);   // gles2 stays the default until M17-D17 passes
     // The GpuOptions defaults are the same strings, so a host that maps nothing still gets the documented paths.
     const rhi::GpuOptions gpu;
@@ -721,6 +806,9 @@ TEST_CASE("M17-D22: the gxm options default to off and the device paths") {
     CHECK_FALSE(gpu.gxm_half_chains);
     CHECK_FALSE(gpu.gxm_drop_depth_store);
     CHECK_FALSE(gpu.gxm_alpha_one_targets);
+    CHECK_FALSE(gpu.cache_opaque_scan);
+    CHECK(gpu.gxm_display_queue == 3u);
+    CHECK(options->gxm_display_queue == 3u);
 }
 
 TEST_CASE("M17-D22: --gxm-identities needs --renderer null and an existing folder") {

@@ -68,15 +68,38 @@ constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout",  "--ab",   
                                                    "--stack-scrub",   "--recompiled",  "--skip-draw-every",
                                                    "--tick-hash-log", "--tick-dump"};
 
-// The shared parser's options with no value. File lines and argv expansion must agree on their shape (M15-D2).
+// The options that take =on or =off in their own token (spec M17-D22): the four gxm levers (M17-D12 levers 1-4) and
+// --cache-opaque-scan (lever 5). The value is part of the token, so none of them has a separate value argument.
+constexpr std::string_view kOnOffOptions[] = {"--gxm-quantize-lod-bias", "--gxm-half-chains", "--gxm-drop-depth-store",
+                                              "--gxm-alpha-one-targets", "--cache-opaque-scan"};
+
+// "--gxm-half-chains=on" -> "--gxm-half-chains": the option's name, without a =value.
+std::string_view option_name(std::string_view option) { return option.substr(0, option.find('=')); }
+
+bool on_off_option(std::string_view name) {
+    for (std::string_view on_off : kOnOffOptions)
+        if (name == on_off) return true;
+    return false;
+}
+
+// The shared parser's options with no value. File lines and argv expansion must agree on their shape (M15-D2). An
+// on/off option counts, with or without its =value, so that a bare lever never takes the next argument for a value
+// and is reported as "needs =on or =off" instead.
 bool flag_option(std::string_view option) {
     constexpr std::string_view flags[] = {"--check-layout", "--hidden-window", "--deterministic", "--unpaced",
                                           "--mute", "--stack-scrub", "--gpu-vertices", "--stock-clocks",
-                                          "--gxm-strict-bank", "--gxm-gles2-compat", "--gxm-quantize-lod-bias",
-                                          "--gxm-half-chains", "--gxm-drop-depth-store",
-                                          "--gxm-alpha-one-targets"};
+                                          "--gxm-strict-bank", "--gxm-gles2-compat"};
     for (std::string_view flag : flags)
         if (option == flag) return true;
+    return on_off_option(option_name(option));
+}
+
+// `token` is `name` followed by exactly "=on" or "=off". Anything else (no value, an empty or other value, upper
+// case) leaves `value` unchanged and returns false.
+bool parse_on_off(std::string_view token, std::string_view name, bool& value) {
+    const std::string_view suffix = token.substr(name.size());
+    if (suffix == "=on") { value = true; return true; }
+    if (suffix == "=off") { value = false; return true; }
     return false;
 }
 
@@ -86,6 +109,20 @@ bool parse_bounded(const std::string& text, uint32_t low, uint32_t high, uint32_
     const unsigned long long number = std::strtoull(text.c_str(), nullptr, 10);
     if (number < low || number > high) return false;
     value = uint32_t(number);
+    return true;
+}
+
+// A whole decimal number that fits 64 bits, nothing else: no sign, no space, no hex, no fraction.
+bool parse_u64(const std::string& text, uint64_t& value) {
+    if (text.empty()) return false;
+    uint64_t result = 0;
+    for (const char c : text) {
+        if (c < '0' || c > '9') return false;
+        const uint64_t digit = uint64_t(c - '0');
+        if (result > (UINT64_MAX - digit) / 10) return false;   // would not fit in 64 bits
+        result = result * 10 + digit;
+    }
+    value = result;
     return true;
 }
 
@@ -113,7 +150,9 @@ const char* const kUsage =
     "            [--rhi-census-windows <first>-<last>[,<first>-<last>...] (requires --rhi-census)] [--stock-clocks]\n"
     "            [--shader-identities <folder> (requires --renderer gles2)]\n"
     "            [--renderer gxm (PS Vita only) [--gxm-strict-bank] [--gxm-gles2-compat] [--gxm-bank <path>] [--gxm-miss-file <path>]\n"
-    "             [--gxm-quantize-lod-bias] [--gxm-half-chains] [--gxm-drop-depth-store] [--gxm-alpha-one-targets]]\n"
+    "             [--gxm-quantize-lod-bias=on|off] [--gxm-half-chains=on|off] [--gxm-drop-depth-store=on|off]\n"
+    "             [--gxm-alpha-one-targets=on|off] [--gxm-display-queue <3|4>]]\n"
+    "            [--gxm-headroom-bytes <n> (Vita native host, any renderer)] [--cache-opaque-scan=on|off (--renderer gles2 or gxm)]\n"
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "       jsrf --check-layout\n";
@@ -126,6 +165,8 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     Options o;
     // The first --gxm-* option named other than --gxm-identities, "" if none: they all need --renderer gxm (M17-D22).
     std::string first_gxm_option;
+    // Whether --cache-opaque-scan was named, even as =off: the renderer check does not depend on the value.
+    bool cache_opaque_scan_given = false;
     bool have_data = false;
     bool have_catch_up = false;
     bool have_ab_every = false;
@@ -266,16 +307,51 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             }
             continue;
         }
+        if (option_name(a) == "--cache-opaque-scan") {
+            // Lever 5 (M17-D12): both renderers that run the opaque-alpha certificate. The renderer is checked after
+            // the loop, because an option file may name it later.
+            cache_opaque_scan_given = true;
+            if (!parse_on_off(a, "--cache-opaque-scan", o.cache_opaque_scan)) {
+                err = "--cache-opaque-scan needs =on or =off";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (a == "--gxm-headroom-bytes") {
+            // M17-D3's held block: the native host's own option, so it needs no renderer.
+            if (i + 1 >= argc || !parse_u64(argv[++i], o.gxm_headroom_bytes)) {
+                err = "--gxm-headroom-bytes needs a whole number of bytes";
+                return std::nullopt;
+            }
+            continue;
+        }
         if (a.substr(0, 6) == "--gxm-" && a != "--gxm-identities") {
             // The renderer's own options (M17-D22). Each is checked against --renderer gxm after the loop, because
             // an option file may name them before the renderer.
-            if (first_gxm_option.empty()) first_gxm_option = std::string(a);
+            if (first_gxm_option.empty()) first_gxm_option = std::string(option_name(a));
             if (a == "--gxm-strict-bank") { o.gxm_strict_bank = true; continue; }
             if (a == "--gxm-gles2-compat") { o.gxm_gles2_compat = true; continue; }
-            if (a == "--gxm-quantize-lod-bias") { o.gxm_quantize_lod_bias = true; continue; }
-            if (a == "--gxm-half-chains") { o.gxm_half_chains = true; continue; }
-            if (a == "--gxm-drop-depth-store") { o.gxm_drop_depth_store = true; continue; }
-            if (a == "--gxm-alpha-one-targets") { o.gxm_alpha_one_targets = true; continue; }
+            // The M17-D12 levers 1-4 take =on or =off, so that a later option or an option file can switch one back.
+            const std::string_view name = option_name(a);
+            bool* const lever = name == "--gxm-quantize-lod-bias" ? &o.gxm_quantize_lod_bias :
+                                name == "--gxm-half-chains"       ? &o.gxm_half_chains :
+                                name == "--gxm-drop-depth-store"  ? &o.gxm_drop_depth_store :
+                                name == "--gxm-alpha-one-targets" ? &o.gxm_alpha_one_targets : nullptr;
+            if (lever) {
+                if (!parse_on_off(a, name, *lever)) {
+                    err = std::string(name) + " needs =on or =off";
+                    return std::nullopt;
+                }
+                continue;
+            }
+            if (a == "--gxm-display-queue") {
+                // M17-D13's trial: three or four display images queued ahead.
+                if (i + 1 >= argc || !parse_bounded(argv[++i], 3, 4, o.gxm_display_queue)) {
+                    err = "--gxm-display-queue needs 3 or 4";
+                    return std::nullopt;
+                }
+                continue;
+            }
             if (a == "--gxm-bank" || a == "--gxm-miss-file") {
                 // Device paths such as ux0:data/jsrf/gxm-bank.bin: kept as given, not resolved on the host.
                 if (i + 1 >= argc || std::string_view(argv[i + 1]).empty()) {
@@ -526,6 +602,10 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     if (!first_gxm_option.empty() && o.renderer != Renderer::Gxm) {
         err = first_gxm_option + " requires --renderer gxm";
+        return std::nullopt;
+    }
+    if (cache_opaque_scan_given && o.renderer != Renderer::Gles2 && o.renderer != Renderer::Gxm) {
+        err = "--cache-opaque-scan requires --renderer gles2 or gxm";
         return std::nullopt;
     }
     if (!o.gxm_identity_dir.empty() && o.renderer != Renderer::Null) {
