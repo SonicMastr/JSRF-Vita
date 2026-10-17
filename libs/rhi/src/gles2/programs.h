@@ -164,6 +164,9 @@ private:
                               gl::GLuint attribute_count, std::string& err, bool strict_vertex = false,
                               bool defer_stage = false);
     gl::GLuint compile_plan(const ShaderPlan& plan, const char* name, std::string& err);
+    void log_identity(const std::string& identity);
+    void log_strict_twin_identity(const DrawCall& draw, const CombinerKey& fragment_key,
+                                  const StageProgramKey& stage_key);
     const NativeVertexProgram* vertex_pair(const DrawCall& draw, const xshader::VertexGlsl& original,
                                            const CombinerKey& fragment_key, const StageProgramKey& stage_key,
                                            std::string& reason);

@@ -360,6 +360,180 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
     return vertex_pair(draw, draw.vertex_data->shader().lowered(), fragment_key, stage_key, reason);
 }
 
+namespace {
+
+// Everything one NV2A vertex pair is compiled from, besides the program's own bindings: the vertex source and its
+// tail, the layout comment, the fragment source and the attribute names. It owns every string, so the parts handed to
+// create_program (or to make_shader_plan) stay valid for as long as it lives. `lowered` points into the caller's
+// lowering or into `point_lowering`, which is why it is not copyable.
+struct VertexPairSource {
+    VertexPairSource() = default;
+    VertexPairSource(const VertexPairSource&) = delete;
+    VertexPairSource& operator=(const VertexPairSource&) = delete;
+
+    xshader::VertexGlsl point_lowering;
+    const xshader::VertexGlsl* lowered = nullptr;
+    std::string vertex_tail;
+    std::string layout_identity;
+    std::string direct_fragment;
+    std::string direct_reason;      // why the pair links the generic interpreter ("" when it is direct)
+    std::vector<std::string> attribute_names;
+    bool combiners = false;
+    bool direct = false;
+    bool direct_stage = false;
+
+    std::vector<const char*> vertex_parts() const {
+        using namespace generated;
+        return {kVersion, kCommon, lowered->source.c_str(), layout_identity.c_str(), vertex_tail.c_str()};
+    }
+    std::vector<const char*> fragment_parts() const {
+        using namespace generated;
+        if (direct || direct_stage) return {direct_fragment.c_str()};
+        return {kVersion, kCommon, kAlphaTest, combiners ? kCombinersFrag : kStagesFrag};
+    }
+    std::vector<const char*> attribute_pointers() const {
+        std::vector<const char*> pointers;
+        for (const auto& name : attribute_names) pointers.push_back(name.c_str());
+        return pointers;
+    }
+};
+
+// Builds the sources of the pair that `original` (the lowering to compile: the draw's bounded or its strict one) makes
+// for `draw`. False with `failure` set when a point draw's second lowering cannot be built. This is the whole assembly
+// of a pair, shared by the pair's compile (Programs::vertex_pair) and by the identity log's strict twin
+// (Programs::log_strict_twin_identity), which must name exactly the pair the fallback would compile.
+bool build_vertex_pair_source(const DrawCall& draw, const xshader::VertexGlsl& original,
+                              const CombinerKey& fragment_key, const StageProgramKey& stage_key,
+                              VertexPairSource& out, std::string& failure) {
+    const bool points = draw.prim == Prim::PointList;
+    if (points) {
+        // Lower only on the first pair admission. Subsequent point draws use
+        // the same bounded cache as triangles; no per-draw source generation.
+        xshader::VertexGlslLimits limits;
+        // glsl_vertex.cpp emits undeclared inputs as zero. Preserve the
+        // original bindings so point lowering cannot shift physical locations.
+        limits.declared_inputs = 0;
+        for (const auto input : original.inputs)
+            limits.declared_inputs |= uint16_t(1u << input);
+        limits.relative_constants = original.relative_constants;
+        limits.constants = original.relative_constants ? 192 : original.constants.size();
+        limits.auxiliary_outputs = true;
+        limits.arithmetic = original.arithmetic;
+        if (!xshader::build_glsl_vertex(draw.vertex_data->shader().program(), limits, out.point_lowering, failure))
+            return false;
+        if (out.point_lowering.inputs != original.inputs || out.point_lowering.constants != original.constants ||
+            out.point_lowering.relative_constants != original.relative_constants) {
+            failure = "point vertex bindings differ from original lowering";
+            return false;
+        }
+    }
+    out.lowered = points ? &out.point_lowering : &original;
+    // The NV2A tail produces window coordinates. Convert them once to the
+    // bound target's D3D clip space, then to GL's top-row-first convention
+    // (M3b facts sections 2/4; fixed.vert.glsl).
+    const char* tail = R"(
+uniform vec4 nv_target;
+uniform vec4 nv_texture_scale01;
+uniform vec4 nv_texture_scale23;
+float nv_window_w(float value) {
+    if (value != value) return value;
+    bool positive = value > 0.0 || (value == 0.0 && 1.0 / value > 0.0);
+    return positive ? min(max(value, 5.42101086242752217e-20), 18446744073709551616.0)
+                    : min(max(value, -18446744073709551616.0), -5.42101086242752217e-20);
+}
+void main() {
+    vec4 result_pos, result_d0, result_d1, result_uv0, result_uv1, result_uv2, result_uv3;
+    float result_fog;
+    nv2a_vertex(result_pos, result_d0, result_d1, result_uv0, result_uv1, result_uv2, result_uv3, result_fog);
+    float window_w = nv_window_w(result_pos.w);
+    vec2 snapped = sign(result_pos.xy) * floor(abs(result_pos.xy * 16.0)) / 16.0;
+    float clip_x = (2.0 * snapped.x / nv_target.x - 1.0) * window_w;
+    float clip_y = (1.0 - 2.0 * snapped.y / nv_target.y) * window_w;
+    float clip_z = (result_pos.z / nv_target.z) * window_w;
+    gl_Position = vec4(clip_x, -clip_y, 2.0 * clip_z - window_w, window_w);
+    gl_PointSize = 1.0;
+    frag_diffuse = result_d0; frag_specular = result_d1;
+    frag_uv0 = result_uv0; frag_uv1 = result_uv1; frag_uv2 = result_uv2; frag_uv3 = result_uv3;
+    frag_uv0.xy *= nv_texture_scale01.xy; frag_uv1.xy *= nv_texture_scale01.zw;
+    frag_uv2.xy *= nv_texture_scale23.xy; frag_uv3.xy *= nv_texture_scale23.zw;
+}
+)";
+    out.vertex_tail = tail;
+    if (points) {
+        // Keep the qualified window/clip conversion byte-for-byte. Extend
+        // only the call signature and PSIZE output of this point entry.
+        const std::string declaration = "float result_fog;";
+        out.vertex_tail.replace(out.vertex_tail.find(declaration), declaration.size(),
+            declaration + "\n    vec4 result_pts, result_b0, result_b1;");
+        const std::string end = "result_uv3, result_fog);";
+        out.vertex_tail.replace(out.vertex_tail.find(end), end.size(),
+            "result_uv3, result_fog, result_pts, result_b0, result_b1);");
+        const std::string size = "gl_PointSize = 1.0;";
+        out.vertex_tail.replace(out.vertex_tail.find(size), size.size(), "gl_PointSize = max(1.0, result_pts.x);");
+    }
+    for (const auto input : out.lowered->inputs) out.attribute_names.push_back("nv_input_" + std::to_string(input));
+    // vitaGL retains patched programs for each physical layout. Keep a
+    // single immutable layout per pair so the 32-pair bound also limits
+    // these patches (M15 driver notes, custom_shaders.o). This source comment
+    // includes the layout in persistent binary identity without a uniform.
+    out.layout_identity = "// NV2A layout stride " + std::to_string(draw.layout.stride) + "\n";
+    for (size_t i = 0; i < draw.layout.count; ++i) {
+        const auto& attribute = draw.layout.attributes[i];
+        out.layout_identity += "// attribute " + std::to_string(unsigned(attribute.slot)) + " type " +
+            std::to_string(unsigned(attribute.type)) + " offset " + std::to_string(attribute.offset) + "\n";
+    }
+    out.combiners = draw.program.combiners;
+    out.direct = draw.program.combiners && build_combiner_source(fragment_key, out.direct_fragment, out.direct_reason);
+    out.direct_stage = !draw.program.combiners &&
+        build_stage_source(stage_key, out.direct_fragment, out.direct_reason);
+    return true;
+}
+
+// The record create_program hands the program cache, the identity log and the deferred-compile queue: the exact
+// concatenated sources and the attribute bindings.
+ShaderPlan make_shader_plan(const std::vector<const char*>& vertex_parts, const std::vector<const char*>& fragment_parts,
+                            const char* const* attributes, gl::GLuint attribute_count, bool strict_vertex) {
+    ShaderPlan plan;
+    plan.strict_vertex = strict_vertex;
+    for (gl::GLuint i = 0; i < attribute_count; ++i)
+        plan.attributes.emplace_back(attributes[i]);
+    for (const char* part : vertex_parts) plan.vertex += part;
+    for (const char* part : fragment_parts) plan.fragment += part;
+    return plan;
+}
+
+}  // namespace
+
+// Writes `identity` to the identity log, if it is on. The first failure is reported once, then the log stays quiet.
+void Programs::log_identity(const std::string& identity) {
+    if (identity_dir_.empty() || identity_log_failed_) return;
+    std::string log_err;
+    if (!record_shader_identity(identity_dir_, identity, log_err)) {
+        identity_log_failed_ = true;
+        if (identity_log_) identity_log_("shader identities: " + log_err + "; no more are written");
+    }
+}
+
+// A pair built from a bounded lowering is chosen by the draw's data, so the same program can need its strict pair
+// (another constant row, a NaN or large vertex lane: Programs::vertex falls back to it, and so does any later draw of
+// the program that does not qualify). The offline seed is built from the identity log, and a strict NV2A compile takes
+// minutes on the device (README), so the log gets the strict pair as soon as the bounded one is admitted, without
+// compiling it. It is built from the same draw and keys, as the fallback builds it.
+void Programs::log_strict_twin_identity(const DrawCall& draw, const CombinerKey& fragment_key,
+                                        const StageProgramKey& stage_key) {
+    if (identity_dir_.empty() || identity_log_failed_) return;
+    VertexPairSource source;
+    std::string failure;
+    if (!build_vertex_pair_source(draw, draw.vertex_data->shader().lowered(), fragment_key, stage_key, source,
+                                  failure))
+        return;   // the fallback cannot build this pair either, so the device never compiles it
+    const std::vector<const char*> attributes = source.attribute_pointers();
+    const ShaderPlan plan = make_shader_plan(source.vertex_parts(), source.fragment_parts(), attributes.data(),
+                                             gl::GLuint(attributes.size()), true);
+    const auto identity = shader_plan_identity(plan);
+    if (!identity.empty()) log_identity(identity);
+}
+
 const NativeVertexProgram* Programs::vertex_pair(const DrawCall& draw, const xshader::VertexGlsl& original,
                                                  const CombinerKey& fragment_key, const StageProgramKey& stage_key,
                                                  std::string& reason) {
@@ -395,7 +569,10 @@ const NativeVertexProgram* Programs::vertex_pair(const DrawCall& draw, const xsh
                   vertex_variant_count_ - bounded_variant_count_ == kMaxVertexVariants) {
         reason = bounded ? "bounded vertex pair budget reached" : "vertex pair budget reached"; return nullptr;
     }
-    if (bounded) ++bounded_variant_count_;
+    if (bounded) {
+        ++bounded_variant_count_;
+        log_strict_twin_identity(draw, fragment_key, stage_key);
+    }
     auto& variant = vertex_variants_[vertex_variant_count_++];
     variant.snapshot = snapshot;
     variant.source = original.source; variant.combiners = draw.program.combiners;
@@ -404,96 +581,15 @@ const NativeVertexProgram* Programs::vertex_pair(const DrawCall& draw, const xsh
     variant.layout = draw.layout;
     variant.fragment_key = fragment_key;
     variant.stage_key = stage_key;
-    xshader::VertexGlsl point_lowering;
-    if (points) {
-        // Lower only on the first pair admission. Subsequent point draws use
-        // the same bounded cache as triangles; no per-draw source generation.
-        xshader::VertexGlslLimits limits;
-        // glsl_vertex.cpp emits undeclared inputs as zero. Preserve the
-        // original bindings so point lowering cannot shift physical locations.
-        limits.declared_inputs = 0;
-        for (const auto input : original.inputs)
-            limits.declared_inputs |= uint16_t(1u << input);
-        limits.relative_constants = original.relative_constants;
-        limits.constants = original.relative_constants ? 192 : original.constants.size();
-        limits.auxiliary_outputs = true;
-        limits.arithmetic = original.arithmetic;
-        if (!xshader::build_glsl_vertex(draw.vertex_data->shader().program(), limits, point_lowering, variant.reason)) {
-            reason = variant.reason; return nullptr;
-        }
-        if (point_lowering.inputs != original.inputs || point_lowering.constants != original.constants ||
-            point_lowering.relative_constants != original.relative_constants) {
-            reason = variant.reason = "point vertex bindings differ from original lowering";
-            return nullptr;
-        }
+    VertexPairSource source;
+    if (!build_vertex_pair_source(draw, original, fragment_key, stage_key, source, variant.reason)) {
+        reason = variant.reason; return nullptr;
     }
-    const auto& lowered = points ? point_lowering : original;
-    // The NV2A tail produces window coordinates. Convert them once to the
-    // bound target's D3D clip space, then to GL's top-row-first convention
-    // (M3b facts sections 2/4; fixed.vert.glsl).
-    const char* tail = R"(
-uniform vec4 nv_target;
-uniform vec4 nv_texture_scale01;
-uniform vec4 nv_texture_scale23;
-float nv_window_w(float value) {
-    if (value != value) return value;
-    bool positive = value > 0.0 || (value == 0.0 && 1.0 / value > 0.0);
-    return positive ? min(max(value, 5.42101086242752217e-20), 18446744073709551616.0)
-                    : min(max(value, -18446744073709551616.0), -5.42101086242752217e-20);
-}
-void main() {
-    vec4 result_pos, result_d0, result_d1, result_uv0, result_uv1, result_uv2, result_uv3;
-    float result_fog;
-    nv2a_vertex(result_pos, result_d0, result_d1, result_uv0, result_uv1, result_uv2, result_uv3, result_fog);
-    float window_w = nv_window_w(result_pos.w);
-    vec2 snapped = sign(result_pos.xy) * floor(abs(result_pos.xy * 16.0)) / 16.0;
-    float clip_x = (2.0 * snapped.x / nv_target.x - 1.0) * window_w;
-    float clip_y = (1.0 - 2.0 * snapped.y / nv_target.y) * window_w;
-    float clip_z = (result_pos.z / nv_target.z) * window_w;
-    gl_Position = vec4(clip_x, -clip_y, 2.0 * clip_z - window_w, window_w);
-    gl_PointSize = 1.0;
-    frag_diffuse = result_d0; frag_specular = result_d1;
-    frag_uv0 = result_uv0; frag_uv1 = result_uv1; frag_uv2 = result_uv2; frag_uv3 = result_uv3;
-    frag_uv0.xy *= nv_texture_scale01.xy; frag_uv1.xy *= nv_texture_scale01.zw;
-    frag_uv2.xy *= nv_texture_scale23.xy; frag_uv3.xy *= nv_texture_scale23.zw;
-}
-)";
-    std::string vertex_tail = tail;
-    if (points) {
-        // Keep the qualified window/clip conversion byte-for-byte. Extend
-        // only the call signature and PSIZE output of this point entry.
-        const std::string declaration = "float result_fog;";
-        vertex_tail.replace(vertex_tail.find(declaration), declaration.size(),
-            declaration + "\n    vec4 result_pts, result_b0, result_b1;");
-        const std::string end = "result_uv3, result_fog);";
-        vertex_tail.replace(vertex_tail.find(end), end.size(),
-            "result_uv3, result_fog, result_pts, result_b0, result_b1);");
-        const std::string size = "gl_PointSize = 1.0;";
-        vertex_tail.replace(vertex_tail.find(size), size.size(), "gl_PointSize = max(1.0, result_pts.x);");
-    }
-    std::vector<std::string> names;
-    for (const auto input : lowered.inputs) names.push_back("nv_input_" + std::to_string(input));
-    std::vector<const char*> attributes;
-    for (const auto& name : names) attributes.push_back(name.c_str());
-    // vitaGL retains patched programs for each physical layout. Keep a
-    // single immutable layout per pair so the 32-pair bound also limits
-    // these patches (M15 driver notes, custom_shaders.o). This source comment
-    // includes the layout in persistent binary identity without a uniform.
-    std::string layout_identity = "// NV2A layout stride " + std::to_string(draw.layout.stride) + "\n";
-    for (size_t i = 0; i < draw.layout.count; ++i) {
-        const auto& attribute = draw.layout.attributes[i];
-        layout_identity += "// attribute " + std::to_string(unsigned(attribute.slot)) + " type " +
-            std::to_string(unsigned(attribute.type)) + " offset " + std::to_string(attribute.offset) + "\n";
-    }
-    using namespace generated;
-    std::string direct_fragment;
-    std::string direct_reason;
-    const bool direct = draw.program.combiners &&
-        build_combiner_source(fragment_key, direct_fragment, direct_reason);
-    const bool direct_stage = !draw.program.combiners &&
-        build_stage_source(stage_key, direct_fragment, direct_reason);
-    const std::vector<const char*> fragment_parts = (direct || direct_stage) ? std::vector<const char*>{direct_fragment.c_str()} :
-        std::vector<const char*>{kVersion, kCommon, kAlphaTest, draw.program.combiners ? kCombinersFrag : kStagesFrag};
+    const bool direct = source.direct;
+    const bool direct_stage = source.direct_stage;
+    const auto& lowered = *source.lowered;
+    const std::string& direct_reason = source.direct_reason;
+    std::vector<const char*> attributes = source.attribute_pointers();
     if (gl_.GetError) {
         const auto prior = gl_.GetError();
         if (prior) { record_admission_error(prior); variant.reason = "GL error before vertex admission"; }
@@ -501,8 +597,8 @@ void main() {
     auto& program = variant.program;
     auto& pixel = program.pixel;
     if (variant.reason.empty())
-        pixel.id = create_program("the NV2A vertex pair", {kVersion, kCommon, lowered.source.c_str(),layout_identity.c_str(), vertex_tail.c_str()},
-            fragment_parts, attributes.data(), gl::GLuint(attributes.size()), variant.reason, true);
+        pixel.id = create_program("the NV2A vertex pair", source.vertex_parts(), source.fragment_parts(),
+            attributes.data(), gl::GLuint(attributes.size()), variant.reason, true);
     if (gl_.GetError) {
         for (int i = 0; i < 16; ++i) {
             const auto error = gl_.GetError();
@@ -588,25 +684,14 @@ gl::GLuint Programs::create_program(const char* name, std::vector<const char*> v
                                     gl::GLuint attribute_count, std::string& err, bool strict_vertex, bool defer_stage) {
     // Source identity includes the exact concatenated text and attribute bindings, separated by explicit lengths.
     // The device cache additionally keys its verified driver build (M15-D6).
-    ShaderPlan plan;
     // Binary-load/compiler hooks may use public GL outside this owner.
     // This also leaves the shadow invalid on a rejected cold admission.
     invalidate_program_binding();
-    plan.strict_vertex = strict_vertex;
-    for (gl::GLuint i = 0; i < attribute_count; ++i)
-        plan.attributes.emplace_back(attributes[i]);
-    for (const char* part : vertex_parts) plan.vertex += part;
-    for (const char* part : fragment_parts) plan.fragment += part;
+    const ShaderPlan plan = make_shader_plan(vertex_parts, fragment_parts, attributes, attribute_count, strict_vertex);
     const auto identity = shader_plan_identity(plan);
     if (identity.empty()) { err = "shader pair exceeds source/binding limits"; return 0; }
     // Before the cache: a hit, a deferred pair and a compiled one are all pairs the offline seed must hold.
-    if (!identity_dir_.empty() && !identity_log_failed_) {
-        std::string log_err;
-        if (!record_shader_identity(identity_dir_, identity, log_err)) {
-            identity_log_failed_ = true;
-            if (identity_log_) identity_log_("shader identities: " + log_err + "; no more are written");
-        }
-    }
+    log_identity(identity);
     if (context_) {
         if (const gl::GLuint cached = context_->load_cached_program(identity)) return cached;
         if ((strict_vertex || defer_stage) && context_->defer_vertex_compilation()) {

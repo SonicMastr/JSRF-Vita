@@ -3,7 +3,11 @@
 #include "gles2/programs.h"
 #include <rhi/draw_types.h>
 #include <rhi/vertex_payload.h>
+#include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <vector>
 
@@ -523,6 +527,86 @@ TEST_CASE("Programs vertex pairs: bounded pairs have their own budget and fall b
     // An admitted bounded pair stays usable after both budgets fill.
     REQUIRE(admit(0,true)); CHECK(programs.bounded_fallbacks() == 1);
     CHECK(context.identities.size() == startup + gles2::kMaxBoundedVertexVariants + gles2::kMaxVertexVariants);
+}
+
+TEST_CASE("Programs vertex pairs: the identity log holds the strict pair of every bounded pair") {
+    // Which lowering a draw takes depends on its data (any bound constant, any float lane it reads), so a program that
+    // always qualified in the PC run can need its strict pair on the device. The offline seed is built from this log,
+    // so a bounded pair's entry comes with its strict twin (README, "Preparing the Vita's shader cache offline").
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler; gl.Finish = &finish_commands;
+    std::string reason;
+    float constants[192][4]{};
+    xshader::Instruction mul;
+    mul.mac = xshader::MacOp::Mul; mul.a.type = xshader::RegType::Input; mul.input_index = 0;
+    mul.b.type = xshader::RegType::Constant; mul.constant_index = 0;
+    mul.output = xshader::Output::Pos; mul.output_mask = 15; mul.final = true;
+    xshader::VertexGlslLimits limits; limits.arithmetic = xshader::VertexArithmetic::Bounded;
+    auto shader = VertexProgramSnapshot::create(xshader::Program{{mul}},limits,reason);
+    REQUIRE_MESSAGE(bool(shader),reason);
+
+    // The NV2A pair identity a run admits for one draw (the last one its cache context was asked about).
+    const auto identity_of = [&](bool bounded_bindings, bool points, bool combiners, const std::string& log_folder) {
+        CacheContext context;
+        gles2::Programs programs(gl,&context);
+        if (!log_folder.empty()) programs.log_identities_to(log_folder,[](const std::string&) {});
+        std::string why; REQUIRE(programs.create(why));
+        DrawCall draw; draw.program.vertex = VertexMode::Nv2a;
+        draw.program.combiners = combiners;
+        draw.prim = points ? Prim::PointList : Prim::TriangleList;
+        draw.layout.stride = 16; draw.layout.count = 1;
+        draw.layout.attributes[0] = {AttribSlot::Position,AttribType::Float4,0};
+        draw.vertex_data = VertexDrawData::create(shader,constants,640,480,1,why,bounded_bindings);
+        REQUIRE(bool(draw.vertex_data));
+        CHECK((draw.vertex_data->lowering().arithmetic == xshader::VertexArithmetic::Bounded) == bounded_bindings);
+        REQUIRE_MESSAGE(programs.vertex(draw,why),why);
+        return context.identities.back();
+    };
+    const auto logged = [](const std::filesystem::path& folder) {
+        std::vector<std::string> identities;
+        for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+            std::ifstream file(entry.path(),std::ios::binary);
+            identities.emplace_back(std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>());
+        }
+        return identities;
+    };
+    const auto has = [](const std::vector<std::string>& identities, const std::string& identity) {
+        return std::find(identities.begin(),identities.end(),identity) != identities.end();
+    };
+
+    for (const bool points : {false,true}) {
+        for (const bool combiners : {false,true}) {
+            CAPTURE(points); CAPTURE(combiners);
+            const auto folder = std::filesystem::temp_directory_path() / "jsrf_gles2_bounded_identity_log_test";
+            std::filesystem::remove_all(folder);
+            std::filesystem::create_directories(folder);
+            const std::string bounded = identity_of(true,points,combiners,folder.string());
+            // What an ordinary run, with no bounded pair, admits for the same draw: the pair the log must also hold.
+            const std::string strict = identity_of(false,points,combiners,"");
+            REQUIRE(bounded != strict);
+            CHECK(bounded.find("nv_mulf") != std::string::npos);
+            CHECK(strict.find("nv_mulf") == std::string::npos);
+            const auto identities = logged(folder);
+            CHECK(has(identities,bounded));
+            CHECK(has(identities,strict));
+            std::filesystem::remove_all(folder);
+        }
+    }
+
+    // A strict draw logs its own pair only: there is no twin of a pair that is already the strict one.
+    const auto folder = std::filesystem::temp_directory_path() / "jsrf_gles2_strict_identity_log_test";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    const size_t startup = [&] {
+        CacheContext context; gles2::Programs programs(gl,&context);
+        std::string why; REQUIRE(programs.create(why));
+        return context.identities.size();
+    }();
+    const std::string strict = identity_of(false,false,false,folder.string());
+    CHECK(logged(folder).size() == startup + 1);
+    CHECK(has(logged(folder),strict));
+    std::filesystem::remove_all(folder);
 }
 
 TEST_CASE("Programs vertex pairs: a deferred draw gets its pair from its own arena bytes") {
