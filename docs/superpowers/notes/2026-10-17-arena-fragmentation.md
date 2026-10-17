@@ -128,6 +128,31 @@ cap alone is the safest variant and is what is implemented.
 
 ## Verification
 
-See the report for the device numbers; the PC tests are `tests/rhi/test_arena_bounds.cpp` (absorption limits,
-reservation, spare retention, the 200-frame stall in both modes), `tests/host_common/test_render_stall.cpp` (the
-options, the hook, the counters' line) and `tests/rhi/test_frame_list.cpp` (the counters).
+PC: both presets' `jsrf_tests` pass in full (x64 1,827 cases, x86 1,966), builds warning-free. `fast_route213`, normal mode,
+300 s, `--catch-up 1`: `jsrf.exe`, `jsrf-native` and `jsrf-native --recording-budget 3 --recording-arena 8` all end with
+`run-for elapsed`, no `ERROR` or `TRAP` lines, 60 fps in the intro and gameplay windows (the PC is vsync-bound).
+
+Devkit (Console Size, rebooted first; production configuration: GLES2, `--gpu-vertices`, `shaders-o3f` cache with zero
+misses), the fix against the frame-1329 probe written to `ux0:` (a 8.7 to 9.4 s `execute`), the route that killed three
+diagnostic builds:
+
+| run | result | newlib obtained / in use / free after the 1329 stall | arena allocations |
+|---|---|---|---|
+| fix, probe 1, 2, 3 | all three reach `run-for elapsed` | 54.6 MB / 40.1 MB / 14.5 MB (probe 2's stall line carries the same 54.6 MB peak) | 3, ever; largest frame 5,252 KiB, 585 draws; 0 over their reservation |
+| scan-only diagnostic on the fix, 1 and 2 | both reach `run-for elapsed` | 57.2 MB / 42.7 MB / 14.5 MB | 3, ever |
+
+The failed diagnostic builds had 62 MB obtained and 27 MB free at death. The heap's highest in-use value in the fix runs
+is 54.4 MB of 54.6 MB obtained, at frame about 1,050 (a 2 s `execute`: shader work on the render thread, before the
+probe), and it settled back to 40 MB; the 64 MiB budget leaves 12 MiB above that peak.
+
+Frame rates (A-B-A-B-A-B, `--catch-up 1`, no probe, 180 s, rebooted first, control = the base commit built the same
+way): median over the route's windows, control then fix, three runs each:
+
+| window | control | fix |
+|---|---|---|
+| intro 121-1111 | 59.56, 59.63, 59.78 | 59.52, 59.88, 59.70 |
+| heavy 1171-1441 | 9.93, 9.89, 9.88 | 9.94, 9.93, 9.94 |
+| garage 1531-1621 | 25.50, 25.66, 25.46 | 25.50, 25.73, 25.65 |
+| gameplay 1681-2941 | 34.96, 34.97, 34.97 | 34.98, 34.99, 34.99 |
+
+So the fix costs nothing measurable.
