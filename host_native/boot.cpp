@@ -590,6 +590,7 @@ int boot(const Options& o) {
     gpu_options.probe_frames = o.probe_frames;
     gpu_options.experimental_gpu_vertices = o.gpu_vertices;
     gpu_options.probe_dir = o.probe_dir;
+    gpu_options.shader_identity_dir = o.shader_identity_dir;
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
     if (null_renderer) {

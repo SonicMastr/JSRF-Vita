@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <array>
+#include <functional>
 #include <memory>
 #include <rhi/vertex_payload.h>
 
@@ -102,6 +103,12 @@ public:
                       bool nondependent_reads = kNondependentReadsDefault)
         : gl_(gl), context_(context), nondependent_reads_(nondependent_reads) {}
     bool nondependent_reads() const { return nondependent_reads_; }
+    // GpuOptions::shader_identity_dir: write each pair's cache identity there (shader_identity_log.h); "" = off.
+    // `log` receives the one line written when a file cannot be written; no identity is written after that.
+    void log_identities_to(std::string folder, std::function<void(const std::string&)> log) {
+        identity_dir_ = std::move(folder);
+        identity_log_ = std::move(log);
+    }
     ~Programs();
     // Renderer and admission code share one current-program owner. Uniform
     // caches remain attached to each linked program and are not changed here.
@@ -158,6 +165,9 @@ private:
     const gl::Functions& gl_;
     GlContext* context_ = nullptr;
     bool nondependent_reads_ = kNondependentReadsDefault;
+    std::string identity_dir_;
+    std::function<void(const std::string&)> identity_log_;
+    bool identity_log_failed_ = false;   // the first failure is reported once, then the log stays quiet
     FixedProgram stages_;
     FixedProgram combiners_;
     std::array<FixedProgram, 2> point_programs_;

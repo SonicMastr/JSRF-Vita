@@ -57,6 +57,7 @@ add_library(rhi STATIC
   src/gles2/direct_reads.cpp
   src/gles2/program_cache.cpp
   src/gles2/shader_plan.cpp
+  src/gles2/shader_identity_log.cpp
   src/gles2/texture_store.cpp
   src/gles2/vita_compressed_uploader.cpp
   src/gles2/gles2_backend.cpp)

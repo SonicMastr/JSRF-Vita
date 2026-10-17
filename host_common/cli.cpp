@@ -83,6 +83,7 @@ const char* const kUsage =
     "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
     "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2|null] [--gpu-vertices]\n"
     "            [--rhi-census <private-report.json> (requires --renderer null)] [--stock-clocks]\n"
+    "            [--shader-identities <folder> (requires --renderer gles2)]\n"
     "            [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "       jsrf --check-layout\n";
 
@@ -150,6 +151,16 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                 return std::nullopt;
             }
             o.probe_dir = platform::file_path(argv[++i]).string();
+            continue;
+        }
+        if (a == "--shader-identities") {
+            // Like --probe-dir: the backend writes into the folder during the run, so it must exist at startup.
+            std::error_code ec;
+            if (i + 1 >= argc || !std::filesystem::is_directory(platform::file_path(argv[i + 1]), ec)) {
+                err = "--shader-identities: folder does not exist";
+                return std::nullopt;
+            }
+            o.shader_identity_dir = platform::file_path(argv[++i]).string();
             continue;
         }
         if (a == "--poke") {
@@ -415,6 +426,10 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     if (o.gpu_vertices && o.renderer != Renderer::Gles2) {
         err = "--gpu-vertices currently requires --renderer gles2";
+        return std::nullopt;
+    }
+    if (!o.shader_identity_dir.empty() && o.renderer != Renderer::Gles2) {
+        err = "--shader-identities requires --renderer gles2";
         return std::nullopt;
     }
     if (!o.rhi_census.empty()) {

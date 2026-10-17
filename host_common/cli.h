@@ -42,6 +42,7 @@ struct Options {
     bool gpu_vertices = false;           // --gpu-vertices: experimental GLES2 NV2A execution
     bool stock_clocks = false;           // --stock-clocks: keep the Vita's clocks; else 444/222/222/166 MHz (M16-D10)
     std::filesystem::path rhi_census;     // --rhi-census <file>: separate null-renderer observer run
+    std::string shader_identity_dir;      // --shader-identities <folder>: GLES2 program identities for tools/shaderseed
     std::string recompiled;               // --recompiled all|<f_XXXXXXXX>[,...]: run these translations (spec M13-D11)
     // Developer options for the draw-tick hook (spec M16-D12), deterministic mode:
     uint32_t skip_draw_every = 0;           // --skip-draw-every <n>: skip the draw and Present of every n-th tick

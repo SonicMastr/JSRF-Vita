@@ -480,6 +480,28 @@ TEST_CASE("parse_cli enables experimental GPU vertices only with a supported ren
     CHECK(err == "--gpu-vertices currently requires --renderer gles2");
 }
 
+TEST_CASE("parse_cli reads --shader-identities: an existing folder, with the GLES2 renderer only") {
+    std::string err;
+    const auto parse = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (auto& arg : args) argv.push_back(arg.data());
+        return host::parse_cli(int(argv.size()), argv.data(), "C:/jsrf/bin", err);
+    };
+    const std::string existing = std::filesystem::temp_directory_path().string();
+    auto options = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2"});
+    REQUIRE(bool(options));
+    CHECK(options->shader_identity_dir.empty());   // off by default
+    options = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--shader-identities", existing});
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->shader_identity_dir == existing);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--shader-identities", "Z:/jsrf/no/such"}));
+    CHECK(err == "--shader-identities: folder does not exist");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--shader-identities"}));
+    CHECK(err == "--shader-identities: folder does not exist");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--shader-identities", existing}));
+    CHECK(err == "--shader-identities requires --renderer gles2");
+}
+
 TEST_CASE("parse_cli keeps the device's clocks only with --stock-clocks (spec M16-D10)") {
     std::string err;
     const auto parse = [&](std::vector<std::string> args) {

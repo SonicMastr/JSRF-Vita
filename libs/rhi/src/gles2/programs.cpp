@@ -1,5 +1,6 @@
 #include "gles2/programs.h"
 #include "gles2/gl_context.h"
+#include "gles2/shader_identity_log.h"
 
 #include <vector>
 #include <rhi/vertex_payload.h>
@@ -577,6 +578,14 @@ gl::GLuint Programs::create_program(const char* name, std::vector<const char*> v
     for (const char* part : fragment_parts) plan.fragment += part;
     const auto identity = shader_plan_identity(plan);
     if (identity.empty()) { err = "shader pair exceeds source/binding limits"; return 0; }
+    // Before the cache: a hit, a deferred pair and a compiled one are all pairs the offline seed must hold.
+    if (!identity_dir_.empty() && !identity_log_failed_) {
+        std::string log_err;
+        if (!record_shader_identity(identity_dir_, identity, log_err)) {
+            identity_log_failed_ = true;
+            if (identity_log_) identity_log_("shader identities: " + log_err + "; no more are written");
+        }
+    }
     if (context_) {
         if (const gl::GLuint cached = context_->load_cached_program(identity)) return cached;
         if ((strict_vertex || defer_stage) && context_->defer_vertex_compilation()) {

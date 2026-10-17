@@ -99,6 +99,7 @@ public:
           pending_probes_(options.probe_frames),
           probe_dir_(options.probe_dir), log_(options.log), gpu_vertices_(options.experimental_gpu_vertices) {
         std::sort(pending_probes_.begin(), pending_probes_.end());
+        if (!options.shader_identity_dir.empty()) programs_.log_identities_to(options.shader_identity_dir, options.log);
     }
 
     ~Gles2Backend() override {

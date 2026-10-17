@@ -663,6 +663,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     gpu_options.probe_frames = o.probe_frames;
     gpu_options.experimental_gpu_vertices = o.gpu_vertices;
     gpu_options.probe_dir = o.probe_dir;
+    gpu_options.shader_identity_dir = o.shader_identity_dir;
     rt.frames().keep(o.probe_frames);   // a probed frame is never dropped, so it is the frame asked for (spec M5-D8)
     if (!o.rhi_census.empty()) rt.frames().preserve_all();
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };

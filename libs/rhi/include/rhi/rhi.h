@@ -208,6 +208,9 @@ struct GpuOptions {
     // GLES2 only: the direct fragment programs' non-dependent texture reads (spec M16-D2b). Unset takes the build's
     // JSRF_GLES2_NONDEPENDENT_READS (OFF by default); hosts leave it unset, and tests set it to check both settings.
     std::optional<bool> gles2_nondependent_reads;
+    // GLES2 only (--shader-identities): an existing folder that receives every program pair's cache identity, one file
+    // each (gles2/shader_identity_log.h), for preparing the Vita's shader cache offline (tools/shaderseed/). "" = off.
+    std::string shader_identity_dir;
 };
 using SdlGpuOptions = GpuOptions;   // the SDL GPU backend's name for them, from before the GLES2 backend
 

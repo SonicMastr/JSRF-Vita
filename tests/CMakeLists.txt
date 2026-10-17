@@ -154,6 +154,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.c
   rhi/test_compressed_uploads.cpp
   rhi/test_program_cache.cpp
   rhi/test_host0_cache_seed.cpp
+  rhi/test_shader_identity_log.cpp
   rhi/test_shader_plan.cpp
   rhi/test_cached_programs.cpp
   rhi/test_combiner_source.cpp
