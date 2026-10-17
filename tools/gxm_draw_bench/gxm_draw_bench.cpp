@@ -3,11 +3,17 @@
 // nothing. Built only on request: `cmake --build --preset <preset> --target gxm_draw_bench`.
 //
 // It runs a synthetic heavy-scene frame through the portable parts the Vita DrawEmitter calls for each draw, in the
-// emitter's order, and times each step:
-//   lowering   VertexDrawData::resolve_lowering over the frame arena (the FVL proof of a deferred NV2A draw)
-//   keys       KeyDeriver::derive (the opaque-alpha certificate included; "certificate" times it on its own as well)
-//   resolve    the program cache's lookup: ProgramCache::resolve's last-answer check and its string-keyed pair table,
-//              replicated here because the cache itself calls libgxm
+// emitter's order, two ways, and times each step:
+//   legacy     the bring-up's order (before K1): every draw's keys first (KeyDeriver::derive, its FVL scan of the arena
+//              and the certificate), then per draw the program cache's string-keyed lookup (ProgramCache::resolve as it
+//              was, replicated here because the cache itself calls libgxm), memcpy into the slot, the uniform blocks;
+//   current    the emitter's order now (draw_vita.h): the vertex run copied with the FVL proof in the same pass
+//              (VertexBoundsScan::copy_bounded, resolve_lowering_proved), KeyDeriver::derive_ids, the inputs and pair
+//              ids (IdMap, as ProgramCache does), copy_run, the uniform blocks.
+// Steps:
+//   lowering   VertexDrawData::resolve_lowering over the frame arena (legacy only: current proves inside "copies")
+//   keys       derive / derive_ids, the opaque-alpha certificate included ("certificate" times it on its own as well)
+//   resolve    the vertex inputs and the program pair
 //   copies     the vertex and index runs copied into a frame slot (a host buffer here, uncached memory on the Vita)
 //   uniforms   UniformPlanner's blocks, copied into the slot when not reused, and the default-buffer decision
 //   rest       plan_geometry, the 64,000-index check and the state shadow's diff and apply
@@ -31,7 +37,10 @@
 #include <rhi/rhi.h>
 #include <rhi/vertex_payload.h>
 
+#include <rhi/vertex_bounds.h>
+
 #include "gxm/m17/geometry_plan.h"
+#include "gxm/m17/key_table.h"
 #include "gxm/m17/program_keys.h"
 #include "gxm/m17/state_shadow.h"
 #include "gxm/m17/uniform_plan.h"
@@ -354,9 +363,9 @@ struct StepTimes {
     double lowering = 0, keys = 0, certificate = 0, resolve = 0, copies = 0, uniforms = 0, rest = 0;
 };
 
-class Pipeline {
+class LegacyPipeline {
 public:
-    explicit Pipeline(std::vector<uint8_t>& slot) : slot_(slot) {}
+    explicit LegacyPipeline(std::vector<uint8_t>& slot) : slot_(slot) {}
 
     void run(const FrameList& frame, StepTimes& t) {
         slot_used_ = 0;
@@ -484,6 +493,145 @@ private:
     uint64_t sink_ = 0, certified_ = 0;
 };
 
+// The emitter's order since K1 (draw_vita.cpp DrawEmitter::draw), with libgxm calls left out.
+class CurrentPipeline {
+public:
+    explicit CurrentPipeline(std::vector<uint8_t>& slot) : slot_(slot) {}
+
+    void run(const FrameList& frame, StepTimes& t) {
+        slot_used_ = 0;
+        uniforms_.restart_reuse();
+        Clock::time_point at = Clock::now();
+        const auto lap = [&](double& step) {
+            const Clock::time_point now = Clock::now();
+            step += std::chrono::duration<double, std::nano>(now - at).count();
+            at = now;
+        };
+        deriver_.apply_uploads(frame);
+        lap(t.keys);
+        for (size_t i = 0; i < frame.draws().size(); ++i) {
+            const DrawCall& call = frame.draws()[i];
+            const GeometryPlan plan = plan_geometry(call);
+            const bool indexed = call.indices.size != 0;
+            uint32_t offending = 0;
+            const bool within = !indexed || indices_within_limit(frame, call, &offending);
+            lap(t.rest);
+
+            size_t vertex_bytes = call.vertices.size;
+            if (!indexed) vertex_bytes = std::min(vertex_bytes, (size_t(call.first) + call.count) * call.layout.stride);
+            uint8_t* vertices = reserve(vertex_bytes);
+            const uint8_t* run = frame.arena().data() + call.vertices.offset;
+            if (call.vertex_data && call.vertex_data->lowering_pending() && call.layout.stride) {
+                const bool bounded = VertexBoundsScan(call.layout).copy_bounded(vertices, run, vertex_bytes,
+                                                                                call.vertices.size / call.layout.stride);
+                call.vertex_data->resolve_lowering_proved(bounded);
+            } else {
+                copy_run(vertices, run, vertex_bytes);
+            }
+            lap(t.copies);
+
+            const DrawKeyIds keys = deriver_.derive_ids(frame, call, false);
+            lap(t.keys);
+            const KeyId inputs = inputs_for(call, keys.vertex);
+            PairKey pair;
+            pair.keys = keys;
+            pair.inputs = inputs;
+            pair.blend = blend_bits(effective_blend(call.pipeline));
+            if (!recent_valid_ || !(pair == recent_)) {
+                recent_answer_ = pairs_.intern(pair, key_hash(pair));
+                recent_ = pair;
+                recent_valid_ = true;
+            }
+            lap(t.resolve);
+
+            if (plan.source == IndexSource::ArenaIndices) {
+                uint8_t* indices = reserve(plan.arena_index_bytes);
+                copy_run(indices, frame.arena().data() + call.indices.offset + call.first * 2u, plan.arena_index_bytes);
+            }
+            lap(t.copies);
+
+            const void* vertex_buffer = nullptr;
+            if (call.program.vertex == VertexMode::Nv2a) vertex_buffer = block(uniforms_.nv2a_constants(*call.vertex_data), 0);
+            else if (call.program.vertex == VertexMode::FixedFunction) vertex_buffer = block(uniforms_.fixed_block(call.vertex_uniforms), 1);
+            const void* fragment_buffer = block(uniforms_.fragment_block(deriver_.table().fragment(keys.fragment), call), 2);
+            float target[4] = {640, 480, 16777215.0f, 0};
+            const bool default_reserve = uniforms_.default_needs_reserve(recent_answer_, DefaultValues::from_floats(target, 4),
+                                                                         i == 0, DefaultStage::Vertex);
+            lap(t.uniforms);
+
+            BoundState wanted;
+            wanted.vertex_program = keys.vertex;
+            wanted.fragment_program = keys.fragment;
+            wanted.stream_base[0] = uint64_t(reinterpret_cast<uintptr_t>(vertices));
+            wanted.vertex_buffer[0] = uint64_t(reinterpret_cast<uintptr_t>(vertex_buffer));
+            wanted.fragment_buffer[0] = uint64_t(reinterpret_cast<uintptr_t>(fragment_buffer));
+            for (int stage = 0; stage < 4; ++stage) wanted.texture[stage] = call.textures[stage].texture;
+            set_raster_fields(wanted, call, call.viewport, true);
+            const Delta delta = shadow_.diff(wanted);
+            if (!delta.empty()) shadow_.apply(delta);
+            sink_ += uint64_t(within) + uint64_t(default_reserve) + plan.splits.size();
+            lap(t.rest);
+        }
+        deriver_.apply_destroys(frame);
+    }
+
+    uint64_t sink() const { return sink_; }
+
+private:
+    // DrawEmitter::inputs_for's memo, reduced to the last entry and a map (the emitter keeps the last 16).
+    KeyId inputs_for(const DrawCall& call, KeyId vertex_key) {
+        const bool nv2a = call.program.vertex == VertexMode::Nv2a;
+        const VertexProgramSnapshot* snapshot = nv2a ? call.vertex_data->shader_snapshot().get() : nullptr;
+        if (memo_valid_ && memo_snapshot_ == snapshot && memo_vertex_ == (nv2a ? 0 : vertex_key) &&
+            memo_layout_ == call.layout)
+            return memo_inputs_;
+        VertexInputs inputs;
+        std::string reason;
+        if (nv2a) nv2a_vertex_inputs(call.vertex_data->shader(), call.layout, inputs, reason);
+        else fixed_vertex_inputs(deriver_.table().vertex(vertex_key).fixed, call.layout, inputs, reason);
+        memo_valid_ = true;
+        memo_snapshot_ = snapshot;
+        memo_vertex_ = nv2a ? 0 : vertex_key;
+        memo_layout_ = call.layout;
+        memo_inputs_ = inputs_.intern(inputs, key_hash(inputs));
+        return memo_inputs_;
+    }
+
+    uint8_t* reserve(size_t bytes) {
+        slot_used_ = (slot_used_ + 63) / 64 * 64;
+        uint8_t* at = slot_.data() + slot_used_;
+        slot_used_ += bytes;
+        return at;
+    }
+
+    const void* block(const Block& planned, int kind) {
+        if (planned.bytes == 0) return nullptr;
+        if (planned.reuse && last_block_[kind]) return last_block_[kind];
+        uint8_t* at = reserve(planned.bytes);
+        copy_run(at, planned.data, planned.data_bytes);
+        last_block_[kind] = at;
+        return at;
+    }
+
+    std::vector<uint8_t>& slot_;
+    size_t slot_used_ = 0;
+    KeyDeriver deriver_;
+    IdMap<VertexInputs> inputs_;
+    IdMap<PairKey> pairs_;
+    bool recent_valid_ = false;
+    PairKey recent_;
+    KeyId recent_answer_ = 0;
+    UniformPlanner uniforms_;
+    StateShadow shadow_;
+    const void* last_block_[3] = {};
+    bool memo_valid_ = false;
+    const VertexProgramSnapshot* memo_snapshot_ = nullptr;   // the frame holds the snapshot while it is drawn
+    KeyId memo_vertex_ = 0;
+    VertexLayout memo_layout_;
+    KeyId memo_inputs_ = 0;
+    uint64_t sink_ = 0;
+};
+
 void report(const char* name, const StepTimes& t, double frames) {
     const double per = frames * kDraws;
     const double total = t.lowering + t.keys + t.resolve + t.copies + t.uniforms + t.rest;
@@ -498,22 +646,38 @@ void report(const char* name, const StepTimes& t, double frames) {
 int main() {
     const Scene scene = make_scene();
     std::vector<uint8_t> slot(16u << 20);
-    std::mt19937 random(1234);
-    Pipeline legacy(slot);
-    StepTimes warm, timed;
+    // Each pipeline gets its own copy of every frame (the same random stream): a deferred draw's lowering is decided
+    // once, so a frame cannot be drawn twice. The pipelines alternate frame by frame, so drift affects both alike.
+    std::mt19937 legacy_random(1234), current_random(1234);
+    LegacyPipeline legacy(slot);
+    CurrentPipeline current(slot);
+    StepTimes legacy_warm, legacy_timed, current_warm, current_timed;
     size_t run_bytes = 0;
     for (int f = 0; f < kWarmupFrames + kTimedFrames; ++f) {
-        // A new frame every time: a deferred draw's lowering is decided once, and the producer records fresh draws.
-        const FrameList frame = make_frame(scene, uint64_t(f), random);
+        const FrameList legacy_frame = make_frame(scene, uint64_t(f), legacy_random);
+        const FrameList current_frame = make_frame(scene, uint64_t(f), current_random);
         if (f == kWarmupFrames) {
-            for (const DrawCall& draw : frame.draws()) run_bytes += draw.vertices.size + draw.indices.size;
+            for (const DrawCall& draw : legacy_frame.draws()) run_bytes += draw.vertices.size + draw.indices.size;
         }
-        legacy.run(frame, f < kWarmupFrames ? warm : timed);
+        const bool warm = f < kWarmupFrames;
+        legacy.run(legacy_frame, warm ? legacy_warm : legacy_timed);
+        current.run(current_frame, warm ? current_warm : current_timed);
+        // The certificate on its own, for the current pipeline's report (it is inside derive_ids).
+        if (!warm) {
+            const Clock::time_point start = Clock::now();
+            size_t certified = 0;
+            for (const DrawCall& draw : current_frame.draws())
+                if (detail::opaque_stage_material(draw)) certified += detail::opaque_stage_vertices(current_frame.arena(), draw);
+            current_timed.certificate += std::chrono::duration<double, std::nano>(Clock::now() - start).count();
+            run_bytes += certified * 0;
+        }
     }
     std::printf("synthetic heavy frame: %d draws (%d NV2A, %d pre-transformed), %.2f MiB of vertex and index runs; "
                 "%d timed frames\n",
                 kDraws, kNv2aDraws, kPreTransformedDraws, double(run_bytes) / (1 << 20), kTimedFrames);
-    report("legacy", timed, kTimedFrames);
-    std::printf("(checksum %llu)\n", static_cast<unsigned long long>(legacy.sink()));
+    report("legacy", legacy_timed, kTimedFrames);
+    report("current", current_timed, kTimedFrames);
+    std::printf("(checksums %llu %llu)\n", static_cast<unsigned long long>(legacy.sink()),
+                static_cast<unsigned long long>(current.sink()));
     return 0;
 }
