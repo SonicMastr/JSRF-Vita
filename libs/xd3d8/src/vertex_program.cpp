@@ -236,7 +236,7 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
                 ++layout.count; break;
             }
         }
-        // Bounded vertex arithmetic (JSRF_GLES2_FAST_VERTEX_LOWERING): the
+        // Bounded vertex arithmetic (JSRF_FAST_VERTEX_LOWERING): the
         // snapshot has a bounded program only when that option built it. Its
         // exactness needs every float lane the GPU reads bounded, so scan
         // exactly the vertices copied below; constants are checked by

@@ -196,8 +196,12 @@ ctest. Leaving the option unset tests the default; passing `=1` tests suppressio
 and `=0` tests the original emission. All three configurations pass the actual
 public backend's call-sequence and owner-reset fixtures.
 
-`JSRF_GLES2_FAST_VERTEX_LOWERING` also defaults to OFF everywhere. Set
-`-DJSRF_GLES2_FAST_VERTEX_LOWERING=ON` (or the environment variable of the same
+`JSRF_FAST_VERTEX_LOWERING` also defaults to OFF everywhere. It is not tied to one
+renderer: the GLES2 backend and the native gxm renderer read the same compile
+definition. (Its first name, `JSRF_GLES2_FAST_VERTEX_LOWERING`, still works as a
+deprecated alias that sets the new option; CMake and `scripts/vita_build.sh` warn
+when it is used, and the new name wins in the script when both are set.) Set
+`-DJSRF_FAST_VERTEX_LOWERING=ON` (or the environment variable of the same
 name for `scripts/vita_build.sh`, which accepts ON/OFF/1/0) for a qualification
 build: NV2A vertex programs then also get a bounded-arithmetic GPU program, about
 3.4x fewer GPU instructions at the current O1 profile in offline measurements,

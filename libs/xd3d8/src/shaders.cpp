@@ -230,7 +230,7 @@ HRESULT XBOXAPI D3DDevice_CreateVertexShader(GuestPtr<const DWORD> declaration, 
                 // constant file remains the complete 192-row relative array.
                 limits.constants = 192;
                 limits.relative_constants = true;
-#if JSRF_GLES2_FAST_VERTEX_LOWERING
+#if JSRF_FAST_VERTEX_LOWERING
                 // Also build the bounded program; draws whose bindings qualify
                 // select it (rhi::VertexDrawData::lowering, M16 GPU vertex-cost note).
                 limits.arithmetic = xshader::VertexArithmetic::Bounded;

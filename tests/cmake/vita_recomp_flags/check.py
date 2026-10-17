@@ -2,7 +2,10 @@
 
   - every object of game_recomp (the translation) is compiled with -Os, after the Release type's -O3, so -Os wins;
   - the decompiled game code (`game`) keeps -O3: -Os is the translation's alone;
-  - rhi is compiled with JSRF_GLES2_STATE_CACHE=1, the Vita's default, since the configure does not set it.
+  - rhi is compiled with JSRF_GLES2_STATE_CACHE=1, the Vita's default, since the configure does not set it;
+  - rhi is compiled with JSRF_FAST_VERTEX_LOWERING=0 by default, =1 with -DJSRF_FAST_VERTEX_LOWERING=ON, and =1 with the
+    deprecated alias -DJSRF_GLES2_FAST_VERTEX_LOWERING=ON (which also makes CMake warn that the name is deprecated).
+    The option is renderer-neutral (spec M17): the GLES2 and gxm code read only the new define.
 
 The translation is the committed fixture translation (tests/recomp/generated), so no game code is needed. Every check
 runs and each failure is printed; the exit status is 1 when any failed. Run by this folder's CMakeLists.txt.
@@ -15,18 +18,19 @@ import sys
 from pathlib import Path
 
 
-def configure(args):
-    """A fresh configure of the repository with the Vita toolchain; returns build.ninja's text."""
+def configure(args, extra=()):
+    """A fresh configure of the repository with the Vita toolchain; `extra` are further -D options. Returns
+    (build.ninja's text, CMake's output)."""
     env = dict(os.environ, VITASDK=args.vitasdk)
     command = [args.cmake, "--fresh", "-S", args.repo, "-B", args.tree, "-G", "Ninja",
                f"-DCMAKE_MAKE_PROGRAM={args.ninja}", "-DCMAKE_BUILD_TYPE=Release",
                "--toolchain", str(Path(args.repo) / "cmake" / "toolchains" / "vita.cmake"),
-               f"-DJSRF_RECOMP_DIR={Path(args.repo) / 'tests' / 'recomp' / 'generated'}"]
+               f"-DJSRF_RECOMP_DIR={Path(args.repo) / 'tests' / 'recomp' / 'generated'}", *extra]
     result = subprocess.run(command, env=env, capture_output=True, text=True)
     if result.returncode != 0:
         print(result.stdout + result.stderr)
         sys.exit(f"vita_recomp_flags: configuring the repository for the Vita failed ({' '.join(command)})")
-    return (Path(args.tree) / "build.ninja").read_text(encoding="utf-8")
+    return (Path(args.tree) / "build.ninja").read_text(encoding="utf-8"), result.stdout + result.stderr
 
 
 def compile_statements(ninja):
@@ -58,13 +62,56 @@ def optimisation_flags(flags):
     return [f for f in flags.split() if re.fullmatch(r"-O[0-9sgz]?|-Ofast", f)]
 
 
+def fast_vertex_define(statements):
+    """The value rhi is compiled with for JSRF_FAST_VERTEX_LOWERING ("1", "0") or None; also fails on the old name,
+    which no object may define any more."""
+    values = set()
+    for variables in of_target(statements, "rhi").values():
+        for define in variables.get("DEFINES", "").split():
+            if define.startswith("-DJSRF_FAST_VERTEX_LOWERING="):
+                values.add(define.split("=", 1)[1])
+            elif define.startswith("-DJSRF_GLES2_FAST_VERTEX_LOWERING"):
+                values.add("old:" + define)
+    return values
+
+
+def check_fast_vertex_lowering(args, default_rhi):
+    """Task 3 of the M17 plan: the option's new name, its deprecated alias and the default."""
+    failures = []
+    default = set()
+    for variables in default_rhi.values():
+        for define in variables.get("DEFINES", "").split():
+            if define.startswith("-DJSRF_FAST_VERTEX_LOWERING=") or define.startswith("-DJSRF_GLES2_FAST_VERTEX_LOWERING"):
+                default.add(define)
+    if default != {"-DJSRF_FAST_VERTEX_LOWERING=0"}:
+        failures.append(f"by default rhi is compiled with {sorted(default)}; expected only -DJSRF_FAST_VERTEX_LOWERING=0")
+
+    ninja, output = configure(args, ["-DJSRF_FAST_VERTEX_LOWERING=ON"])
+    on = fast_vertex_define(compile_statements(ninja))
+    if on != {"1"}:
+        failures.append(f"-DJSRF_FAST_VERTEX_LOWERING=ON compiles rhi with {sorted(on)}; expected only "
+                        "-DJSRF_FAST_VERTEX_LOWERING=1")
+    if "deprecated" in output.lower():
+        failures.append("-DJSRF_FAST_VERTEX_LOWERING=ON must not warn about a deprecated option")
+
+    ninja, output = configure(args, ["-DJSRF_GLES2_FAST_VERTEX_LOWERING=ON"])
+    alias = fast_vertex_define(compile_statements(ninja))
+    if alias != {"1"}:
+        failures.append(f"the deprecated -DJSRF_GLES2_FAST_VERTEX_LOWERING=ON compiles rhi with {sorted(alias)}; "
+                        "expected only -DJSRF_FAST_VERTEX_LOWERING=1 (the alias sets the new option)")
+    if "JSRF_GLES2_FAST_VERTEX_LOWERING is deprecated" not in output:
+        failures.append("the deprecated alias must make CMake warn 'JSRF_GLES2_FAST_VERTEX_LOWERING is deprecated'")
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser()
     for name in ("--cmake", "--ninja", "--repo", "--vitasdk", "--tree"):
         parser.add_argument(name, required=True)
     args = parser.parse_args()
 
-    statements = compile_statements(configure(args))
+    ninja, _ = configure(args)
+    statements = compile_statements(ninja)
     failures = []
 
     translation = of_target(statements, "game_recomp")
@@ -94,12 +141,14 @@ def main():
             failures.append(f"{path}: rhi is not compiled with JSRF_GLES2_STATE_CACHE=1, the Vita's default")
             break   # one object says it for the library
 
+    failures += check_fast_vertex_lowering(args, rhi)
+
     for failure in failures:
         print(f"vita_recomp_flags: {failure}")
     if failures:
         return 1
     print(f"vita_recomp_flags: {len(translation)} translation objects at -O3 then -Os, {len(game)} game objects at "
-          f"-O3, rhi with the state cache on")
+          f"-O3, rhi with the state cache on, fast vertex lowering default off / new name / deprecated alias")
     return 0
 
 

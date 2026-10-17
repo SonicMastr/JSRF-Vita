@@ -49,10 +49,15 @@ case "$nondependent_reads" in
     1|0|ON|OFF) ;;
     *) echo "vita build: JSRF_GLES2_NONDEPENDENT_READS must be ON/OFF or 1/0" >&2; exit 1 ;;
 esac
-fast_vertex="${JSRF_GLES2_FAST_VERTEX_LOWERING:-OFF}"
+# JSRF_GLES2_FAST_VERTEX_LOWERING is the option's deprecated first name (renamed for M17); the new name wins when both
+# are set.
+if [ -n "${JSRF_GLES2_FAST_VERTEX_LOWERING:-}" ]; then
+    echo "vita build: warning: JSRF_GLES2_FAST_VERTEX_LOWERING is deprecated; use JSRF_FAST_VERTEX_LOWERING" >&2
+fi
+fast_vertex="${JSRF_FAST_VERTEX_LOWERING:-${JSRF_GLES2_FAST_VERTEX_LOWERING:-OFF}}"
 case "$fast_vertex" in
     1|0|ON|OFF) ;;
-    *) echo "vita build: JSRF_GLES2_FAST_VERTEX_LOWERING must be ON/OFF or 1/0" >&2; exit 1 ;;
+    *) echo "vita build: JSRF_FAST_VERTEX_LOWERING must be ON/OFF or 1/0" >&2; exit 1 ;;
 esac
 out="${JSRF_VITA_BUILD_DIR:-$default_out}"
 # The native NV2A vertex kernels (M16-D6; README, "native vertex path") are generated from the user's XBE into a private
@@ -137,7 +142,7 @@ cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$r
     -DJSRF_VITA_SHADER_CACHE_TAG="${JSRF_VITA_SHADER_CACHE_TAG:-}" \
     -DJSRF_GLES2_STATE_CACHE="$state_cache" \
     -DJSRF_GLES2_NONDEPENDENT_READS="$nondependent_reads" \
-    -DJSRF_GLES2_FAST_VERTEX_LOWERING="$fast_vertex" \
+    -DJSRF_FAST_VERTEX_LOWERING="$fast_vertex" \
     -DJSRF_NATIVE_VERTEX_SOURCE="$native_vertex_source" \
     -DJSRF_GXM_SHADER_DIR="${JSRF_GXM_SHADER_DIR:-}" \
     -DJSRF_GXM_VERTEX_DIR="${JSRF_GXM_VERTEX_DIR:-}" -DJSRF_GXM_VERTEX_TOOL="$vertex_tool" \

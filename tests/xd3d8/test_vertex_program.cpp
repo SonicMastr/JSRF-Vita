@@ -819,8 +819,8 @@ TEST_CASE("GPU vertex recording selects the bounded program only when the option
     const auto handle = create_vs144_like_shader();
     auto* shader = detail::vertex_shader(handle);
     REQUIRE(shader != nullptr); REQUIRE(bool(shader->gpu_program));
-    // JSRF_GLES2_FAST_VERTEX_LOWERING decides whether a bounded program exists.
-    const bool option = JSRF_GLES2_FAST_VERTEX_LOWERING != 0;
+    // JSRF_FAST_VERTEX_LOWERING decides whether a bounded program exists.
+    const bool option = JSRF_FAST_VERTEX_LOWERING != 0;
     CHECK((shader->gpu_program->bounded_lowering() != nullptr) == option);
     const auto record = [&](const Vertex& vertex) {
         rhi::FrameList frame;
@@ -851,7 +851,7 @@ TEST_CASE("GPU vertex recording proves bounded attributes over exactly the compa
     const auto handle = create_vs144_like_shader();
     const auto* shader = detail::vertex_shader(handle);
     REQUIRE(shader != nullptr); REQUIRE(bool(shader->gpu_program));
-    // A bounded snapshot whatever JSRF_GLES2_FAST_VERTEX_LOWERING says: the
+    // A bounded snapshot whatever JSRF_FAST_VERTEX_LOWERING says: the
     // same limits CreateVertexShader passes with the option on (shaders.cpp).
     xshader::VertexGlslLimits limits;
     limits.constants = 192; limits.relative_constants = true;

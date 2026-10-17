@@ -82,10 +82,19 @@ target_compile_definitions(rhi PUBLIC JSRF_GLES2_NONDEPENDENT_READS=$<BOOL:${JSR
 # Bounded NV2A vertex arithmetic (xshader/gpu_vertex.h, M16 GPU vertex-cost
 # note): xd3d8 also builds the bounded program, and draws whose bound inputs and
 # constants are finite within 2^24 select it. OFF keeps every production pair's
-# source and binary identity until a device run qualifies it.
-option(JSRF_GLES2_FAST_VERTEX_LOWERING "Select bounded GPU vertex arithmetic for qualifying draws" OFF)
+# source and binary identity until a device run qualifies it. The option is
+# renderer-neutral (spec M17): the GLES2 and gxm code read only the define
+# JSRF_FAST_VERTEX_LOWERING. Its first name, JSRF_GLES2_FAST_VERTEX_LOWERING, is a
+# deprecated alias that sets this option.
+option(JSRF_FAST_VERTEX_LOWERING "Select bounded GPU vertex arithmetic for qualifying draws" OFF)
+# Only an ON alias warns and acts: an OFF one is what a build tree configured before the rename holds in its cache
+# (the old option's default), and must neither warn nor change the new option.
+if(JSRF_GLES2_FAST_VERTEX_LOWERING)
+  message(WARNING "JSRF_GLES2_FAST_VERTEX_LOWERING is deprecated; use JSRF_FAST_VERTEX_LOWERING")
+  set(JSRF_FAST_VERTEX_LOWERING ON CACHE BOOL "Select bounded GPU vertex arithmetic for qualifying draws" FORCE)
+endif()
 target_compile_definitions(rhi PUBLIC
-  JSRF_GLES2_FAST_VERTEX_LOWERING=$<BOOL:${JSRF_GLES2_FAST_VERTEX_LOWERING}>)
+  JSRF_FAST_VERTEX_LOWERING=$<BOOL:${JSRF_FAST_VERTEX_LOWERING}>)
 target_link_libraries(rhi PUBLIC xplat xshader rhi_commands rhi_gxm)
 target_link_libraries(rhi PRIVATE SDL3::SDL3-static)
 
