@@ -34,14 +34,14 @@ int __fastcall fast_wide(uint64_t, int) { return 0; }
 
 // The rows of each area (spec M12-D9), planted ones included, in table order:
 // - rng: the RNG's 3 (spec M7) and the planted rng_next_unit;
-// - matrix: MMATRIX's 41 (spec M9 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€š§4, M10 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€š§4, M11 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€š§4): the stack (13), translations, scales and transforms (15),
+// - matrix: MMATRIX's 41 (spec M9 §4, M10 §4, M11 §4): the stack (13), translations, scales and transforms (15),
 //   rotations and products (8), look-at, inverse and angles (3), create and destroy (2);
-// - math: the math library's vectors (20), scalars (14), angles (8) and geometry (15, spec M10 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€š§4), and the angle
-//   table (3, spec M11 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€š§4);
+// - math: the math library's vectors (20), scalars (14), angles (8) and geometry (15, spec M10 §4), and the angle
+//   table (3, spec M11 §4);
 // - xapi: XAPILIB's heap (blocks, ranges and GetProcessHeap 7; ranges, commits, coalescing, segments, decommits and
-//   growth 6; the entry points 6; XAPI's wrappers 4) and XAPI's virtual memory (2, spec M11 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€š§4);
-// - crt: the CRT's heap front end (7, spec M11 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€š§4), and _atol with its isspace (2, spec M12-D11);
-// - progress: the game-progress object at 0x001EFFB0 (66, spec M12 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€š§3) and its default records, 0x00077400 (1);
+//   growth 6; the entry points 6; XAPI's wrappers 4) and XAPI's virtual memory (2, spec M11 §4);
+// - crt: the CRT's heap front end (7, spec M11 §4), and _atol with its isspace (2, spec M12-D11);
+// - progress: the game-progress object at 0x001EFFB0 (66, spec M12 §3) and its default records, 0x00077400 (1);
 // - media: the media loader's handlers, the zone list and a folded list helper (22), and the three functions outside
 //   S1 they call (3), and the stereo nibble decoder (1);
 // - graffiti: the graffiti-spot registry at 0x002314B0 (21), the spot task (3) and the spot group (4);
