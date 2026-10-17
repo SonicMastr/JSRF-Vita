@@ -33,7 +33,10 @@ TEST_CASE("GPU vertex: native Cg shares bindings instructions and explicit input
     CHECK(cg.source.find("precision highp") == std::string::npos);
     CHECK(cg.source.find("attribute ") == std::string::npos);
     CHECK(cg.source.find("vec4") == std::string::npos);
-    CHECK(cg.source.find("uniform float4 nv_constant_59;") != std::string::npos);
+    // M17-D6: static bindings are one register buffer, in slot order.
+    CHECK(cg.source.find("#pragma register_buffer BUFFER[0]\n") != std::string::npos);
+    CHECK(cg.source.find("uniform float4 nv_constant_59 : BUFFER[0];") != std::string::npos);
+    CHECK(cg.source.find("memory_buffer") == std::string::npos);
     CHECK(cg.source.find("out float nv_fog, float4 nv_input_7)") != std::string::npos);
     CHECK(cg.source.find("nv_mac.x = nv_add(nv_mul(nv_a.x, nv_b.x), nv_c.x);") != std::string::npos);
     VertexCgLimits limits;
@@ -50,7 +53,10 @@ TEST_CASE("GPU vertex: native Cg shares bindings instructions and explicit input
     limits.relative_constants = true; limits.constants = 192;
     REQUIRE(build_cg_vertex(program,limits,cg,reason));
     CHECK(cg.relative_constants); CHECK(cg.constants.size() == 192);
-    CHECK(cg.source.find("uniform float4 nv_constants[192]") != std::string::npos);
+    CHECK(cg.source.find("#pragma memory_buffer BUFFER[0]\n") != std::string::npos);
+    CHECK(cg.source.find("uniform float4 nv_constants[192] : BUFFER[0];") != std::string::npos);
+    CHECK(cg.source.find("register_buffer") == std::string::npos);
+    CHECK(cg.source.find("nv_constant_59") == std::string::npos);
     CHECK(cg.source.find("float4 nv_constant_at(int nv_index)") != std::string::npos);
     program.code[0].final = false;
     CHECK_FALSE(build_cg_vertex(program,limits,cg,reason));
@@ -717,4 +723,68 @@ TEST_CASE("GLSL vertex: bounded programs address relative constants without bran
     REQUIRE(build_glsl_vertex(Program{{arl, read}}, limits, strict, reason));
     CHECK_FALSE(contains(strict.source, "nv_a0f"));
     CHECK(contains(strict.source, "nv_constant_at(nv_a0 + 107)"));
+}
+
+TEST_CASE("Cg vertex: static constants are BUFFER[0] uniforms in ascending slot order under register_buffer") {
+    // Three constants named out of order; the declaration order must be the binding order (VertexDrawData::constants()).
+    auto first = move_input(0,Output::Pos);
+    first.mac = MacOp::Add; first.c.type = RegType::Constant; first.constant_index = 20; // slot 116
+    first.final = false;
+    auto second = move_input(1,Output::D0);
+    second.mac = MacOp::Add; second.c.type = RegType::Constant; second.constant_index = -90; // slot 6
+    second.final = false;
+    auto third = move_input(2,Output::T0);
+    third.mac = MacOp::Add; third.c.type = RegType::Constant; third.constant_index = -37; // slot 59
+    VertexCg cg;
+    std::string reason;
+    REQUIRE(build_cg_vertex(Program{{first,second,third}},{},cg,reason));
+    REQUIRE(cg.constants == std::vector<uint8_t>{6,59,116});
+    const auto at6 = cg.source.find("uniform float4 nv_constant_6 : BUFFER[0];");
+    const auto at59 = cg.source.find("uniform float4 nv_constant_59 : BUFFER[0];");
+    const auto at116 = cg.source.find("uniform float4 nv_constant_116 : BUFFER[0];");
+    REQUIRE(at6 != std::string::npos); REQUIRE(at59 != std::string::npos); REQUIRE(at116 != std::string::npos);
+    CHECK(at6 < at59); CHECK(at59 < at116);
+    // One pragma, before the first declaration; psp2cgc reads it when it meets BUFFER[0].
+    const auto pragma = cg.source.find("#pragma register_buffer BUFFER[0]\n");
+    REQUIRE(pragma != std::string::npos);
+    CHECK(pragma < at6);
+    CHECK(cg.source.find("#pragma register_buffer", pragma + 1) == std::string::npos);
+    // No static default-buffer uniform is left over.
+    CHECK(cg.source.find("uniform float4 nv_constant_6;") == std::string::npos);
+}
+
+TEST_CASE("Cg vertex: a program with no constants declares no buffer, and the GLSL keeps its plain uniforms") {
+    VertexCg cg;
+    VertexGlsl glsl;
+    std::string reason;
+    const Program program{{move_input(3,Output::Pos)}};
+    REQUIRE(build_cg_vertex(program,{},cg,reason));
+    REQUIRE(build_glsl_vertex(program,{},glsl,reason));
+    CHECK(cg.constants.empty());
+    CHECK(cg.source.find("BUFFER") == std::string::npos);
+    CHECK(cg.source.find("#pragma") == std::string::npos);
+
+    auto with_constant = move_input(3,Output::Pos);
+    with_constant.mac = MacOp::Add; with_constant.c.type = RegType::Constant; with_constant.constant_index = -37;
+    REQUIRE(build_glsl_vertex(Program{{with_constant}},{},glsl,reason));
+    CHECK(glsl.source.find("uniform vec4 nv_constant_59;") != std::string::npos);
+    CHECK(glsl.source.find("BUFFER") == std::string::npos);
+    CHECK(glsl.source.find("#pragma") == std::string::npos);
+}
+
+TEST_CASE("Cg vertex: relative bounded and strict programs both read the memory-buffer array") {
+    auto ins = move_input(7,Output::Pos);
+    ins.mac = MacOp::Mov; ins.a.type = RegType::Constant; ins.constant_index = 4; ins.relative = true;
+    VertexCgLimits limits;
+    limits.relative_constants = true; limits.constants = 192;
+    for (auto arithmetic : {VertexArithmetic::Strict, VertexArithmetic::Bounded}) {
+        limits.arithmetic = arithmetic;
+        VertexCg cg;
+        std::string reason;
+        REQUIRE(build_cg_vertex(Program{{ins}},limits,cg,reason));
+        CHECK(cg.source.find("#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[192] : BUFFER[0];") !=
+              std::string::npos);
+        CHECK(cg.source.find(arithmetic == VertexArithmetic::Strict ? "nv_constants[safe_index]" :
+                             "nv_constants[int(clamp(nv_index, 0.0, 191.0))]") != std::string::npos);
+    }
 }
