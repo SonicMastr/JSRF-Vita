@@ -8,7 +8,7 @@
 
 namespace xd3d8::detail {
 
-rhi::FrameList& frame() {
+rhi::FrameList& open_frame() {
     Device& d = device();
     if (!d.recording_open) {
         d.recording = acquire_recording_frame();

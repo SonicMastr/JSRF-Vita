@@ -32,10 +32,6 @@ constexpr uint32_t kOutOfMemory = 0x8007000E;   // E_OUTOFMEMORY
 
 }  // namespace
 
-Matrix& current() {
-    return *current_cell();
-}
-
 void load_identity() {
     current() = kIdentity;
 }

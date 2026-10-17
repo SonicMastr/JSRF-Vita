@@ -3,11 +3,20 @@
 // Device::frame_clear: clears and draws are commands inside the frame's one back-buffer pass, in the game's order.
 #include <rhi/rhi.h>
 
+#include "device.h"
+
 namespace xd3d8::detail {
 
+// Begins the frame frame() returns: BeginFrame and its first pass (frame_builder.cpp).
+rhi::FrameList& open_frame();
+
 // The frame being recorded. The first call after a Swap begins it: BeginFrame (numbered as the frame the next Swap
-// presents) and one BeginPass, on the bound render target, that clears nothing.
-rhi::FrameList& frame();
+// presents) and one BeginPass, on the bound render target, that clears nothing. Inline, because a draw asks for it
+// several times (M16 plan, survey item 8); only the first call of a frame leaves the header.
+inline rhi::FrameList& frame() {
+    Device& d = device();
+    return d.recording_open ? d.recording : open_frame();
+}
 
 // Cleared storage from the render queue, acquired when recording starts rather
 // than at Swap so buffers completed during intervening guest work can be reused.

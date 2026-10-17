@@ -342,4 +342,11 @@ TEST_CASE("a shadow write outside 0x19DCE0-0x19E340 is refused (Shadows guards t
     CHECK(detail::Shadows::in_region(0x0019DCE0));
     CHECK_FALSE(detail::Shadows::in_region(0x0019E340));
     CHECK_FALSE(detail::Shadows::in_region(0x0019DCDC));
+    CHECK(detail::Shadows::in_region(0x0019E33C));                 // the last dword
+    CHECK_FALSE(detail::Shadows::in_region(0x0019E33D));           // straddles the end
+    CHECK_FALSE(detail::Shadows::in_region(0xFFFFFFFE));           // address + 4 wraps past 2^32 to 2
+    CHECK(detail::Shadows::in_region(0x0019DEE0, 0x448));          // the draw-state cache's bytes
+    CHECK_FALSE(detail::Shadows::in_region(0x0019DCE0, 0x661));    // one byte more than the region
+    CHECK_FALSE(detail::Shadows::in_region(0x0019E33C, 0xFFFFFFF0)); // a size that wraps the sum
+    CHECK(s.bytes(0x0019E2B4, 4) == region.data() + (0x0019E2B4 - kD3DGlobalsBase));
 }

@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "game/global.h"
 #include "vector3.h"
 
 namespace game::matrix {
@@ -49,8 +50,11 @@ constexpr xmem::GuestAddr kCurrentCell = 0x00264C10;
 constexpr xmem::GuestAddr kAngleTable = 0x00264BA4;
 constexpr xmem::GuestAddr kSavedStack = 0x00264BF8;
 
-// The current matrix: *(*0x00264C04).
-Matrix& current();
+// The current matrix: *(*0x00264C04). Defined here so it inlines: decompiled code reaches the current matrix through it
+// at nearly every matrix call (M16 plan, survey item 8).
+inline Matrix& current() {
+    return **game::global<xmem::GuestPtr<xmem::GuestPtr<Matrix>>>(kCurrentCellPointer);
+}
 
 // --- The stack (Task 7) ---
 void load_identity();                              // 0x001BA8A0, cdecl: current = identity

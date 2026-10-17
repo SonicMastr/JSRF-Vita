@@ -66,10 +66,20 @@ struct Device {
     VblankSource vblank;
 };
 
-Device* current_device();   // nullptr before Direct3D_CreateDevice
+// The one device and whether Direct3D_CreateDevice has made it (device.cpp). Reach them through the functions below,
+// which are defined here so they inline: every setter and draw asks for the device (M16 plan, survey item 8).
+extern Device g_device;
+extern bool g_device_created;
+// Logs a D3D call made before CreateDevice and aborts (device.cpp).
+[[noreturn]] void device_missing();
+
+inline Device* current_device() { return g_device_created ? &g_device : nullptr; }   // nullptr before CreateDevice
 // The device for a function that needs one. A D3D call before CreateDevice is a guest bug the Xbox would crash on;
 // this logs it and aborts.
-Device& device();
+inline Device& device() {
+    if (!g_device_created) device_missing();
+    return g_device;
+}
 // Stops the vblank source and frees everything the device owns (tests; the game never destroys its device).
 void destroy_device();
 // For Direct3D_CreateDevice only, which fills the device in before it counts as created.

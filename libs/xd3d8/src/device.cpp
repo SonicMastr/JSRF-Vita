@@ -15,10 +15,11 @@
 
 namespace xd3d8 {
 namespace detail {
-namespace {
 
 Device g_device;
-bool g_created = false;
+bool g_device_created = false;
+
+namespace {
 
 // Drops the references D3D holds on bound textures, streams and indices (SetTexture, SetStreamSource, SetIndices), so
 // a resource the game already released is freed with the device. Touches no shadow: this is teardown, not a setter.
@@ -37,21 +38,14 @@ void release_bound_resources(Device& d) {
 
 }  // namespace
 
-Device* current_device() {
-    return g_created ? &g_device : nullptr;
-}
-
-Device& device() {
-    if (!g_created) {
-        std::fprintf(stderr, "xd3d8: a D3D device function was called before Direct3D_CreateDevice\n");
-        std::abort();
-    }
-    return g_device;
+void device_missing() {
+    std::fprintf(stderr, "xd3d8: a D3D device function was called before Direct3D_CreateDevice\n");
+    std::abort();
 }
 
 void destroy_device() {
     forget_shaders();   // shader records live in the kernel pool, which the next test's kernel replaces
-    if (!g_created) return;
+    if (!g_device_created) return;
     g_device.vblank.stop();
     release_bound_resources(g_device);
     for (D3DSurface* s : {g_device.front, g_device.back[0], g_device.back[1], g_device.depth}) {
@@ -62,7 +56,7 @@ void destroy_device() {
     // assigned.
     g_device.~Device();
     new (&g_device) Device();
-    g_created = false;
+    g_device_created = false;
 }
 
 // CreateDevice needs the global before it is "created"; this is the one place that touches it directly.
@@ -70,7 +64,7 @@ Device& device_storage() {
     return g_device;
 }
 void mark_device_created() {
-    g_created = true;
+    g_device_created = true;
 }
 
 }  // namespace detail
