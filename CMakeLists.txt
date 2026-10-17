@@ -125,3 +125,7 @@ add_test(NAME decomp_frontier COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/t
 # tools/recomp (spec M13): the static recompiler's unit tests, including that tests/recomp/generated/ is what the
 # translator writes now. They need Python's capstone module (README, Prerequisites).
 add_test(NAME recomp COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/recomp/test_recomp.py)
+# The stale-translation guard (tools/recomp/format.cmake): a JSRF_RECOMP_DIR translation whose recomp_generated.h lacks
+# the recompiler's format stamp, or carries another one, stops the configure.
+add_test(NAME recomp_format_guard COMMAND ${CMAKE_COMMAND} -DREPO=${CMAKE_SOURCE_DIR}
+  -DWORK=${CMAKE_BINARY_DIR}/recomp_format_guard -P ${CMAKE_SOURCE_DIR}/tests/recomp/format_guard.cmake)

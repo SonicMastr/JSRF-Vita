@@ -7,7 +7,7 @@ usage: recomp.py --xbe <default.xbe> [--symbols <dir>] --out <dir> [--shards N] 
        recomp.py --fixtures <fixtures.py> --out <dir>
 
 Writes into <out> (never into the repository: the output is a translation of the game's code, AGENTS rule 3):
-  recomp_generated.h       declarations, the JSRF_RC_* call macros
+  recomp_generated.h       declarations, the JSRF_RC_* call macros, the format stamp (TRANSLATION_FORMAT below)
   recomp_NN.cpp            the functions, in N shards by address
   recomp_dispatch.cpp      every entry point and its function, sorted by address, for indirect calls
   recomp_manifest.txt      what was translated, what fell back to a dynamic x87 stack, what could not be translated
@@ -25,8 +25,17 @@ import flow as fl            # noqa: E402
 import gaps                  # noqa: E402
 from image import Function, Image, Program   # noqa: E402
 
+# The format of what this recompiler writes, stamped into recomp_generated.h as JSRF_RECOMP_FORMAT. A build of a
+# translation written earlier (JSRF_RECOMP_DIR: the WSL and Vita builds) refuses one whose stamp is missing or differs
+# (tools/recomp/format.cmake, from game/CMakeLists.txt): an older translation still compiles, but can lack what the
+# runtime now relies on, such as the loop barriers of spec M16-D9, without which a call-free spin never ends. Raise
+# it with any change to what the translator writes for the XBE. format.cmake reads this line, so keep its shape.
+TRANSLATION_FORMAT = 1
+
 HEADER = """{banner}
 #pragma once
+// The recompiler's output format (tools/recomp/recomp.py TRANSLATION_FORMAT), which tools/recomp/format.cmake checks.
+#define JSRF_RECOMP_FORMAT {format}
 #include <cmath>
 #include <cstdint>
 
@@ -274,7 +283,8 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
     out_dir.mkdir(parents=True, exist_ok=True)
     names = sorted(bodies)
     decls = "\n".join(f"void f_{a:08X}(Cpu& c);\nextern Function f_{a:08X}_slot;" for a in names)
-    (out_dir / "recomp_generated.h").write_text(HEADER.format(banner=banner, space=space, declarations=decls), encoding="utf-8", newline="\n")
+    (out_dir / "recomp_generated.h").write_text(HEADER.format(banner=banner, format=TRANSLATION_FORMAT, space=space,
+                                                                    declarations=decls), encoding="utf-8", newline="\n")
     buckets = [[] for _ in range(shards)]
     for i, a in enumerate(names):
         buckets[i * shards // max(1, len(names))].append(bodies[a])

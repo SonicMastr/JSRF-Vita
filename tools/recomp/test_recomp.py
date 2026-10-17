@@ -56,7 +56,24 @@ class CommittedTranslation(unittest.TestCase):
                 with self.subTest(file=name):
                     self.assertEqual((Path(out) / name).read_bytes(), (GENERATED / name).read_bytes(),
                                      "regenerate: python tools/recomp/recomp.py --fixtures tests/recomp/fixtures.py "
-                                     "--out tests/recomp/generated --shards 1")
+                                     "--out tests/recomp/generated --shards 1 (and when the translation of the XBE "
+                                     "changes too, raise recomp.TRANSLATION_FORMAT)")
+
+    def test_the_header_is_stamped_with_the_format_the_build_checks(self):
+        # A translation built from JSRF_RECOMP_DIR was written earlier, perhaps by an older recompiler, and would
+        # still compile; tools/recomp/format.cmake (game/CMakeLists.txt) refuses one whose stamp is missing or is
+        # not recomp.py's TRANSLATION_FORMAT. It reads that number from recomp.py's own line, so the line keeps
+        # the shape its regular expression matches.
+        self.assertGreaterEqual(recomp.TRANSLATION_FORMAT, 1)
+        source = (HERE / "recomp.py").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"^TRANSLATION_FORMAT = ([0-9]+)$", source, re.M),
+                         [str(recomp.TRANSLATION_FORMAT)])
+        stamp = f"\n#define JSRF_RECOMP_FORMAT {recomp.TRANSLATION_FORMAT}\n"
+        self.assertIn(stamp, (GENERATED / "recomp_generated.h").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as out:
+            t, bodies = translate(FIXTURES)
+            recomp.write_outputs(out, t, bodies, 1)   # the XBE's banner and namespace: the same stamp
+            self.assertIn(stamp, (Path(out) / "recomp_generated.h").read_text(encoding="utf-8"))
 
     def test_a_native_build_calls_each_function_through_its_slot_which_the_dispatch_table_holds(self):
         # Spec M14-D11: a direct call by name would skip an override (an XDK replacement, a decompiled row).

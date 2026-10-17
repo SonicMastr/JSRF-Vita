@@ -114,6 +114,10 @@ if(JSRF_RECOMP_DIR)
   if(NOT EXISTS "${recomp_dir}/recomp_generated.h" OR NOT recomp_sources)
     message(FATAL_ERROR "JSRF_RECOMP_DIR ${recomp_dir} holds no translation (recomp_generated.h, recomp_*.cpp)")
   endif()
+  # A translation written before the recompiler last changed its output would still compile, so its format stamp
+  # must be the one this checkout's recompiler writes (tools/recomp/format.cmake).
+  include("${CMAKE_SOURCE_DIR}/tools/recomp/format.cmake")
+  jsrf_check_recomp_format("${recomp_dir}")
 elseif(JSRF_XBE AND EXISTS "${JSRF_XBE}")
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   set(recomp_dir "${CMAKE_BINARY_DIR}/recomp")
