@@ -39,6 +39,7 @@ target_sources(rhi_gxm PRIVATE src/gxm/m17/miss_policy.cpp src/gxm/m17/statistic
 target_sources(rhi_gxm PRIVATE src/gxm/m17/native_cg_fragment.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/stage_cg.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/fixed_vertex_cg.cpp)
+target_sources(rhi_gxm PRIVATE src/gxm/m17/nv2a_vertex_cg.cpp)
 target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
 target_compile_features(rhi_gxm PUBLIC cxx_std_17)
 target_link_libraries(rhi_gxm PUBLIC rhi_commands)

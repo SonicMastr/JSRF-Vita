@@ -35,6 +35,9 @@ set(JSRF_GXM_EMITTER_SOURCES
   libs/xshader/src/glsl_vertex.cpp
   libs/xshader/src/nv2a_ops.h
   libs/xshader/src/vertex_domain.cpp
+  # The wrapper around the NV2A body: inputs, window-to-clip tail, varyings.
+  libs/rhi/src/gxm/m17/nv2a_vertex_cg.h
+  libs/rhi/src/gxm/m17/nv2a_vertex_cg.cpp
   # The combiner and stage emitters (the NativeCg and Cg stage dialects live beside the GLSL ones) and the rule for
   # which stage reads are direct.
   libs/rhi/src/gles2/combiner_source.h
