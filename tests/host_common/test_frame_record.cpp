@@ -404,6 +404,50 @@ TEST_CASE("a frame with every command and field round-trips command for command 
     CHECK(serialized(back) == bytes);
 }
 
+// A draw xd3d8 makes is deferred (rhi::VertexDrawData::create_deferred): its lowering stays undecided until the renderer
+// decides it from the draw's own vertex bytes. The recorder runs before the renderer, so it has to make that decision
+// itself, or every draw is written as strict and a replay never uses the bounded program the game drew with.
+TEST_CASE("a deferred draw is recorded with the lowering its vertex bytes select") {
+    const auto program = nv2a_program(xt::vs144_like_program(), true);
+    REQUIRE(program->bounded_lowering() != nullptr);
+    float constants[192][4]{};
+    for (const xt::ConstantValue& c : xt::vs144_like_constants()) {
+        float* row = constants[c.reg + 96];
+        row[0] = c.x; row[1] = c.y; row[2] = c.z; row[3] = c.w;
+    }
+    for (const bool nan_lane : {false, true}) {
+        CAPTURE(nan_lane);
+        std::string reason;
+        const auto data = rhi::VertexDrawData::create_deferred(program, constants, 640, 480, 16777215.0f, reason, 77);
+        REQUIRE_MESSAGE(bool(data), reason);
+        REQUIRE(&data->lowering() == &program->lowered());   // undecided: the strict lowering, as before any consumer
+
+        FrameRecord record;
+        record.recorder = rhi::gxm::m17::current_build_identity();
+        record.frame.begin_frame(5);
+        record.frame.begin_pass(rhi::Target::Backbuffer, clear_op(true, false, false, 0.5f));
+        const rhi::DrawCall draw = nv2a_draw(record.frame, data);
+        std::memset(record.frame.arena_bytes(draw.vertices), 0, draw.vertices.size);   // 0.0f lanes: inside the bound
+        if (nan_lane) {
+            const uint8_t quiet_nan[4] = {0x00, 0x00, 0xC0, 0x7F};
+            std::memcpy(record.frame.arena_bytes(draw.vertices), quiet_nan, sizeof quiet_nan);
+        }
+        record.frame.draw(draw);
+        record.frame.end_pass();
+        record.frame.present();
+        REQUIRE(rhi::validate(record.frame) == "");
+
+        const std::vector<uint8_t> bytes = serialized(record);
+        FrameRecord back;
+        std::string err;
+        REQUIRE_MESSAGE(parse_frame_record(bytes.data(), bytes.size(), back, err), err);
+        REQUIRE(back.frame.draws().size() == 1);
+        const rhi::VertexDrawData& replayed = *back.frame.draws()[0].vertex_data;
+        const xshader::VertexGlsl& expected = nan_lane ? replayed.shader().lowered() : *replayed.shader().bounded_lowering();
+        CHECK(&replayed.lowering() == &expected);
+    }
+}
+
 TEST_CASE("compare_frames names the first difference, and sees one in every part of a frame") {
     const rhi::FrameList base = every_command_frame(7);
     CHECK(compare_frames(base, base) == "");

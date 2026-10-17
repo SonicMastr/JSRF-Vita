@@ -359,9 +359,10 @@ std::shared_ptr<const rhi::VertexProgramSnapshot> rebuild(const ProgramEntry& en
     return snapshot;
 }
 
-// A draw's vertex data: which program, and the values this draw bound. Reading rebuilds the VertexDrawData with the
-// same call the recorder made (rhi::VertexDrawData::create), so the constants a draw binds are exactly the slots the
-// program's lowering names.
+// A draw's vertex data: which program, and the values this draw bound. Reading rebuilds the VertexDrawData with
+// rhi::VertexDrawData::create, passing the lowering the recorded draw had selected (resolved before it is written,
+// see decide_lowering), so the constants a draw binds are exactly the slots the program's lowering names and the
+// replayed draw selects the same program the recorded one did.
 void code_vertex_data(Codec& c, ProgramTable& table, std::shared_ptr<const rhi::VertexDrawData>& data) {
     uint32_t program = kNoProgram;
     uint8_t selected_bounded = 0;
@@ -424,6 +425,18 @@ void code_vertex_data(Codec& c, ProgramTable& table, std::shared_ptr<const rhi::
         return;
     }
     data = std::move(rebuilt);
+}
+
+// A draw xd3d8 makes is deferred (rhi::VertexDrawData::create_deferred): which lowering it uses is decided by whoever
+// consumes it first, from the draw's own vertex bytes, and until then lowering() reports the strict one. The recorder
+// runs before the renderer (RecordingBackend::execute), so without this every draw would be written as strict. The
+// decision is the one the renderer takes next, from the same bytes, with the same call (gles2/programs.cpp Programs::
+// vertex, gxm/m17/program_keys.cpp KeyDeriver::derive), and it is stored in the draw, so the renderer finds it made.
+void decide_lowering(const rhi::FrameList& frame, const rhi::DrawCall& d) {
+    if (d.program.vertex != rhi::VertexMode::Nv2a || !d.vertex_data || !d.layout.stride) return;
+    if (size_t(d.vertices.offset) + d.vertices.size > frame.arena().size()) return;   // rhi::validate reports it
+    d.vertex_data->resolve_lowering(frame.arena().data() + d.vertices.offset, d.vertices.size / d.layout.stride,
+                                    d.layout);
 }
 
 void code(Codec& c, rhi::DrawCall& d, ProgramTable& programs) {
@@ -559,6 +572,7 @@ bool write_frame(Codec& c, const rhi::FrameList& frame, std::string& err) {
             }
             case rhi::Command::Draw: {
                 rhi::DrawCall draw = frame.draws()[draws++];
+                decide_lowering(frame, draw);
                 code(c, draw, table);
                 break;
             }
