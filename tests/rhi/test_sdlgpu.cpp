@@ -146,11 +146,12 @@ TEST_CASE("GLES2 queued NV2A draws preserve subsequent frame arena bindings") {
     TempDir dir("jsrf_native_vertex_backend");
     rhi::GpuOptions options;
     options.probe_frames = {1}; options.probe_dir = dir.path.string();
-    bool gpu_vertices = false, combiners = false;
-    SUBCASE("owned CPU fallback") {}
-    SUBCASE("linked GPU vertex pair") { gpu_vertices = true; }
-    SUBCASE("linked GPU vertex and direct combiner pair") { gpu_vertices = combiners = true; }
-    options.experimental_gpu_vertices = gpu_vertices;
+    // GLES2 NV2A draws run on the GPU only (2026-10-14 GPU-only design, README --gpu-vertices); the backend without GPU
+    // vertex execution rejects them (next test), so there is no owned CPU fallback subcase.
+    bool combiners = false;
+    SUBCASE("linked GPU vertex pair") {}
+    SUBCASE("linked GPU vertex and direct combiner pair") { combiners = true; }
+    options.experimental_gpu_vertices = true;
     GpuFixture gpu(BackendKind::Gles2, options);
     if (!gpu.backend) return;
     xshader::Program program;
@@ -200,7 +201,41 @@ TEST_CASE("GLES2 queued NV2A draws preserve subsequent frame arena bindings") {
     CHECK(left.r == 255); CHECK(left.g == 0);
     const auto right = bmp_pixel(dir.path / "frame_1.bmp",480,240);
     CHECK(right.r == 0); CHECK(right.g == 255);
-    if (gpu_vertices) CHECK(std::find(gpu.lines.begin(),gpu.lines.end(),"GLES2 NV2A GPU draw admitted") != gpu.lines.end());
+    CHECK(std::find(gpu.lines.begin(),gpu.lines.end(),"GLES2 NV2A GPU draw admitted") != gpu.lines.end());
+}
+
+// The GPU-only design (docs/superpowers/notes/2026-10-14-m16-gpu-only-result.md) removed the automatic CPU vertex
+// fallback: a GLES2 backend made without GPU vertex execution reports an NV2A draw as an error instead of running its
+// program on the CPU. The backend stays usable for the next frame.
+TEST_CASE("GLES2 without GPU vertex execution rejects NV2A draws instead of running them on the CPU") {
+    GpuFixture gpu(BackendKind::Gles2);
+    if (!gpu.backend) return;
+    CHECK_FALSE(gpu.backend->supports_nv2a_vertices());
+    xshader::Program program;
+    xshader::Instruction position;
+    position.mac = xshader::MacOp::Mov; position.a.type = xshader::RegType::Input;
+    position.input_index = 0; position.output = xshader::Output::Pos; position.output_mask = 15;
+    position.final = true;
+    program.code = {position};
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(program, {}, reason);
+    REQUIRE_MESSAGE(shader, reason);
+    float constants[192][4]{};
+    auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+    REQUIRE_MESSAGE(data, reason);
+    const float raw[3][4] = {{0, 480, 0.5f, 1}, {0, 0, 0.5f, 1}, {640, 480, 0.5f, 1}};
+    const rhi::FrameList nv2a = frame(1, color_clear(0, 0, 0), nothing, [&](rhi::FrameList& f) {
+        rhi::DrawCall draw;
+        draw.program.vertex = rhi::VertexMode::Nv2a; draw.vertex_data = data;
+        draw.layout.stride = sizeof raw[0]; draw.layout.count = 1;
+        draw.layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
+        draw.vertices = f.append(raw, sizeof raw); draw.count = 3;
+        f.draw(draw);
+    });
+    std::string err;
+    CHECK_FALSE(gpu.backend->execute(nv2a, err));
+    CHECK(err == "NV2A draw requires GPU vertex execution");
+    gpu.run(frame(2, color_clear(0, 0, 0), nothing, nothing));
 }
 
 // An NV2A pair whose combiner the direct emitter refuses links the generic interpreter (~260 USSE cycles a pixel on
