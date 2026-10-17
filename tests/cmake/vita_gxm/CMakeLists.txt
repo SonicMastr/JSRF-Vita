@@ -25,6 +25,8 @@ set(renderer_sources "${CMAKE_CURRENT_LIST_DIR}/empty_renderer.cpp")
 set(renderer_include_dirs "${CMAKE_CURRENT_LIST_DIR}")
 set(extra_test_sources)
 include("${CMAKE_CURRENT_LIST_DIR}/m17_device.cmake")   # plan Tasks 26 and 27
+include("${CMAKE_CURRENT_LIST_DIR}/scene_tests.cmake")   # plan Task 29
+list(REMOVE_DUPLICATES renderer_sources)   # tasks that share portable sources each list them
 
 # ---- the shim ---------------------------------------------------------------------------------------------------------
 set(shim_sources
