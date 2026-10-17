@@ -147,6 +147,22 @@ class Serializer(unittest.TestCase):
         self.assertEqual(seedlib.without_compiler_stamp(device), seedlib.without_compiler_stamp(pc))
 
 
+class Optimization(unittest.TestCase):
+    def test_same_interface_passes(self):
+        o1 = gxp([(b"lod_bias", 1, 4, 1, 0), (b"stage_texture0", 2, 0, 1, 0)])
+        o3 = o1[:156] + o1[156:]   # an equal program: only the interface is compared
+        self.assertEqual(seedlib.interface_differences(o1, o3), [])
+
+    def test_changed_parameters_flags_or_varyings_are_reported(self):
+        o1 = gxp([(b"lod_bias", 1, 4, 1, 0), (b"stage_texture0", 2, 0, 1, 0)])
+        self.assertIn("parameter", " ".join(seedlib.interface_differences(
+            o1, gxp([(b"lod_bias", 1, 4, 1, 4), (b"stage_texture0", 2, 0, 1, 0)]))))
+        self.assertIn("parameter", " ".join(seedlib.interface_differences(o1, gxp([(b"lod_bias", 1, 4, 1, 0)]))))
+        flags = bytearray(o1)
+        flags[20] ^= 2
+        self.assertIn("program flags", " ".join(seedlib.interface_differences(o1, bytes(flags))))
+
+
 class Reuse(unittest.TestCase):
     def setUp(self):
         sys.path.insert(0, str(HERE))
@@ -174,6 +190,10 @@ class Reuse(unittest.TestCase):
             self.assertEqual(runtime.binary_for(pair().identity(), pair()), (binary, ["11111111"]))
             runtime = self.shaderseed.Runtime([root], {other}, seedlib.compiler_identity(), set())
             self.assertEqual(runtime.binary_for(pair().identity(), pair()), (None, "device records disagree"))
+            # A folder prepare wrote (its marker) never vouches for a record, in this run or a later one.
+            (root / "own" / self.shaderseed.SEED_MARKER).write_text("")
+            runtime = self.shaderseed.Runtime([root], {other}, seedlib.compiler_identity(), set())
+            self.assertEqual(runtime.binary_for(pair().identity(), pair()), (binary, ["11111111"]))
             # Archives not named, and programs the device's compiler did not write, are not reused.
             runtime = self.shaderseed.Runtime([root / "device"], {"2" * 64}, seedlib.compiler_identity(), set())
             self.assertEqual(runtime.binary_for(pair().identity(), pair()), (None, "no device record"))
@@ -232,6 +252,18 @@ class Tool(unittest.TestCase):
             result = self.run_tool("compare", "--seed", str(seed), "--fetched", str(fetched))
             self.assertEqual(result.returncode, 1)
             self.assertIn('"gxp": false, "gxp_without_stamps": true', result.stdout)
+
+    def test_optimized_fragments_need_a_tag(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "ids").mkdir()
+            common = ["prepare", "--identities", str(root / "ids"), "--archive-sha256", ARCHIVE, "--out",
+                      str(root / "seed"), "--work", str(root / "work"), "--translator", sys.executable,
+                      "--psp2cgc", sys.executable, "--fragment-optimization", "3"]
+            result = self.run_tool(*common)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("needs a --tag", result.stderr)
+            self.assertEqual(self.run_tool(*common, "--tag", "offlineFragment=qualifiedO3-runtimeO1").returncode, 0)
 
     def test_outputs_inside_the_repository_are_refused(self):
         result = self.run_tool("collect", "--out", str(HERE / "never"), str(HERE))

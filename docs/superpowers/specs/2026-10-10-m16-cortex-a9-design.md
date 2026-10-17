@@ -1335,6 +1335,15 @@ records (another driver build, a capture configuration) keep apart. With no
 tag the string is exactly what every earlier build wrote. Do not share one
 directory between driver identities: warm-up plan files are keyed by slot,
 not by driver. Both values pass through `scripts/vita_build.sh`.
+A record under the plain driver string (no tag) holds what that build's own
+runtime compiler would write: O1 at `vita_compiler.h`'s settings. Records
+prepared offline with programs the runtime would not produce (an O3 fragment
+program from `tools/shaderseed/` with `--fragment-optimization 3`) live only
+under a tag that says so, such as `offlineFragment=qualifiedO3-runtimeO1`
+(offline fragments at O3, anything the device compiles itself at O1), and in
+their own directory. Such a program is used only when it binds exactly as the
+O1 program of the same Cg does (`seedlib.interface_differences`); its
+arithmetic is not proven equal to O1's by that check.
 
 `JSRF_GLES2_STATE_CACHE` defaults ON on the Vita (`libs/rhi/CMakeLists.txt`;
 `vita_build.sh` passes ON when the variable is unset) and OFF elsewhere. The

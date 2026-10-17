@@ -94,10 +94,49 @@ takes 24 s on the PC. The generic combiner pair is re-keyed from the device (rec
 Coverage is what was collected: the early game and the scripted route. A pair no run reached still compiles on the
 device when first drawn.
 
-## Device steps (pending)
+## On the device (2026-10-17)
 
-Stage with `scripts/vita_shader_seed.ps1 -Seed <seed>`, run the production build on `fast-route213.txt`, and expect
-`shader cache: hit` for every pair and no `miss`. Stage B already stored eight records in `ux0:data/jsrf/shaders`;
-`-Fetch` them and run `shaderseed.py compare`: the seven re-keyed keys are predicted byte-identical
-(`9b9fcb75f02d214d`, `d106fd8a897bca07`, `45230b1270ae7912`, `4e5d01231eb95e40`, `9a7d60ceb49d61e0`,
-`6199fdb965ffab29`, `11981fd4be4bf20d`), and `e08c02ede29b27a1` (PC-compiled) to differ only in its programs.
+The fetched stage-B records compared as predicted: the seven re-keyed records byte-identical, `e08c02ede29b27a1`
+different only in its programs. With the seed staged (133 copied, 8 kept), the production stage-B build logged 35
+`shader cache: hit` lines on `fast-route213.txt`, no miss and no compile; the renderer started in 11 s instead of
+315 s and no fatal error followed (`Desktop/jsrf-razor/JSRF-stageb-seeded-20261017/game-final.log`). The fetched
+production record of `e08c02ede29b27a1` is now itself reused, so the plain seed holds 107 device records.
+
+The seeded run was slower on the GPU than Stage A (`JSRF-bisect-stagea-reboot-20261017`): warmed gameplay median
+27.71 against 34.22 fps, intro 51.2 against 59.4. Stage A's other differences are the Razor archive `2cfcb43d` and
+the legacy namespace `ux0:data/jsrf/shaders-assoc-df24065` (tag `offlineNv=qualifiedO3-runtimeO1
+offlineFragment=qualifiedO3-runtimeO1 vitaShaRK=df24065… archive=61744515… shader-association=ON`). Its 35 hits are
+the same 35 identities. Comparing their retained legacy records with the seed's, apart from compiler stamps:
+every vertex program and attribute prefix is the same O1 code, the strict NV2A pairs included (the tag's
+`offlineNv=qualifiedO3` describes no route program); the fragment programs of the eight direct stage pairs
+(`9b9fcb75f02d214d`, the generic stage program, and seven specialized ones) are Codex's O3 programs, against the
+seed's device O1; every other fragment is O1 in both. The generic combiner fragment is O1 in both.
+
+## O3 fragment programs
+
+How Codex qualified them (`2026-10-14-m16-offline-fragments.md`, `shader-audit385-v1`): the same Cg the device's
+translator writes, compiled by the same `psp2cgc` with options that differ only in the optimization level, no
+diagnostic, and a program whose parameter dictionary (names, order, the 12 metadata bytes of each record) and fragment
+inputs equal the O1 program's, with no matrix uniform. Pixel equality and per-draw timing were never qualified; the
+programs ran on the device in GPU184, CPU185 and the Stage A runs. `seedlib.interface_differences` is that check made
+mechanical: the parameter dictionary, the program, buffer and texture-unit flags (header words 20 to 35) and the
+varyings block. It passes exactly Codex's 14 qualified fragments and refuses the generic combiner (flags and dictionary
+differ), as Codex did.
+
+It transfers to the production driver: the production translator's fragment Cg for 34 of the 35 route pairs (all
+but `b56b66a6657dd07c`) is byte-identical to an input Codex compiled at O3, the compiler is the same file
+(`dae6c92b…4e27`), and the O3 programs are Codex's apart from GUID bytes. One of those 34 is the generic combiner,
+refused as before; `b56b66a6657dd07c`'s fragment is the one qualified O3 program with no Codex precedent (28 to 20
+estimated cycles). Static `psp2shaderperf` estimates for the route (cycles, O1 to O3): generic stage program
+260.5 to 139.5; the two costly projected combiners 79 to 55 and 71 to 50; the other direct and NV2A fragments 19-28
+to 13-20; the present pair 0 to 0. These are static estimates, not measured GPU time.
+
+`shaderseed.py prepare --fragment-optimization 3 --tag offlineFragment=qualifiedO3-runtimeO1` writes such a seed
+under the tagged driver (spec M16-D15): 141 records, 139 with an O3 fragment (105 on re-keyed device records, 34 on PC
+records), 3.8 MB, in `<profile>/shaderseed/seed-e0b9f4a5-o3f`. It goes further than Stage A: Stage A had O3 fragments
+for the eight direct pairs only, this seed for every qualified fragment, the 26 NV2A pairs' included. Output
+equivalence is not established by any of this. The device check that would establish it: two `--deterministic` runs
+of the same input with `--probe-frames` and `--probe-dir`, one per seed, whose probe images must be byte-identical.
+
+Both seeds are reproducible: psp2cgc derives the source GUID from the source file name as given, so the tool
+compiles bare names inside a work folder named by the identity, and a fresh work folder gives byte-identical records.

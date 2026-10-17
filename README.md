@@ -288,7 +288,9 @@ On the device, vitaGL compiles a GLES2 program pair the first time the game draw
    - **reused**: a record the device compiled itself for the same identity, under a build whose vitaGL archive is named by `--reuse-archive` (same vitaGL revision, VitaSDK vitaShaRK and compiler settings), re-keyed to the target driver. Its program is byte for byte what the device's compiler and vitaGL's serializer write; the tool accepts it only when every such record agrees and its bytes are exactly vitaGL's serialization of its own two programs;
    - **compiled**: translated, compiled with the PSP2 SDK's `psp2cgc` at the device's options (O1, CgFX, warning level 0, fast math off for a strict NV2A vertex stage) and serialized as vitaGL does. The SDK's compiler (3.5 build 13276) is not the device's (build 13225): its programs are equivalent, but their headers carry its own version stamp and GUIDs, so these records are valid rather than byte-identical. `--compile-all` also compiles the reused pairs and records how the two compare.
 
-   Large strict NV2A vertex programs take up to a few minutes each in `psp2cgc`; `<work>` keeps every compile, so a rerun only compiles new pairs.
+   Large strict NV2A vertex programs take up to a few minutes each in `psp2cgc`; `<work>` keeps every compile (by identity, with bare file names, so the same inputs give the same records from any folder), and a rerun only compiles new pairs.
+
+   **Faster fragment programs (O3).** The device compiles at O1. `--fragment-optimization 3 --tag offlineFragment=qualifiedO3-runtimeO1` also compiles each fragment program at O3 and uses it where it binds exactly as the O1 program of the same Cg does (the same parameter dictionary, program and texture-unit flags and varyings; spec M16-D15, `seedlib.interface_differences`), replacing only the fragment stage of the reused or compiled record; the generic combiner interpreter does not qualify and stays O1. Such records are not what the device's compiler would write, so the tool refuses them without a tag: build the device with `JSRF_VITA_SHADER_CACHE_TAG="offlineFragment=qualifiedO3-runtimeO1"` and its own `JSRF_VITA_SHADER_CACHE_DIR` (for example `ux0:data/jsrf/shaders-o3f`), prepare for that tag, and stage into that folder. The check is structural, as for Codex's earlier O3 fragments: it does not prove the O3 arithmetic gives the O1 pixels. `--shaderperf <PSP2 SDK>/host_tools/bin/psp2shaderperf.exe` records both programs' static cycle estimates in the manifest.
 
 4. **Check** the seed against the target driver, and with the device's own decoder built for the PC:
 
@@ -304,7 +306,7 @@ On the device, vitaGL compiles a GLES2 program pair the first time the game draw
    ./scripts/vita_shader_seed.ps1 -Seed <seed> [-Directory ux0:data/jsrf/shaders]
    ```
 
-   A devkit build configured with `JSRF_VITA_SHADER_SEED_DIR="host0:<dir>"` can read the same files from `<dir>` under the host0 root instead, without copying.
+   For a tagged build, give its folder: `-Directory ux0:data/jsrf/shaders-o3f`. A devkit build configured with `JSRF_VITA_SHADER_SEED_DIR="host0:<dir>"` can read the same files from `<dir>` under the host0 root instead, without copying.
 
 6. **Verify** on the device: the log shows `shader cache: hit ux0:data/jsrf/shaders/<key>.bin` for each pair and no `shader cache: miss`. `./scripts/vita_shader_seed.ps1 -Fetch <folder> -Keys <key>,...` copies records the device wrote back to the PC, and `python tools/shaderseed/shaderseed.py compare --seed <seed> --fetched <folder>` reports whether they equal the seed's byte for byte.
 

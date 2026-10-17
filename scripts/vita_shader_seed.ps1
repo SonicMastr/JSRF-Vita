@@ -3,6 +3,7 @@
 # offline" describes the whole procedure.
 #
 #   ./scripts/vita_shader_seed.ps1 -Seed <seed folder> [-Directory ux0:data/jsrf/shaders] [-Replace]
+#     (-Directory: the build's JSRF_VITA_SHADER_CACHE_DIR; a seed prepared with --tag goes to that build's folder)
 #   ./scripts/vita_shader_seed.ps1 -Fetch <empty PC folder> -Keys <key>[,<key>...] [-Directory ux0:data/jsrf/shaders]
 #
 # Staging copies each <key>.bin of the seed into -Directory through TMServer's psp2ctrl, reads it back and compares
@@ -58,6 +59,9 @@ if ($Fetch) {
 
 $records = Get-ChildItem -Path $Seed -Filter "*.bin" | Where-Object { $_.BaseName -match '^[0-9a-f]{16}$' } | Sort-Object Name
 if (-not $records) { throw "no <key>.bin records in $Seed" }
+# A tagged namespace has its own folder (JSRF_VITA_SHADER_CACHE_DIR), which the game creates only when it first
+# writes a record. mkdir fails harmlessly when the folder exists; the listing below fails when it still does not.
+& $Psp2ctrl mkdir $Directory 2>&1 | Out-Null
 $present = Get-DeviceRecords
 $readback = Join-Path ([System.IO.Path]::GetTempPath()) ("jsrf-seed-readback-" + [guid]::NewGuid())
 New-Item -ItemType Directory $readback | Out-Null

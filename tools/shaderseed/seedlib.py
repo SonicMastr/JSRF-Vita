@@ -291,6 +291,34 @@ def matrix_indices(gxp, matrix_names):
     return found
 
 
+def interface_differences(reference, candidate):
+    """How a program compiled at another optimization level differs from the reference in what the rest of the
+    pipeline binds to it; [] when it binds the same way. This is the structural check Codex's O3 fragments passed
+    (notes 2026-10-14-m16-offline-fragments.md, shader-audit385): the parameter dictionary (each record's name and its
+    12 metadata bytes: category, type, component count, container, semantics, array size, resource index) in the same
+    order, plus the program flags, buffer flags and texture-unit flags (header words at 20, 24, 28 and 32) and the
+    32-byte varyings block (at 44 + the word at 44), which carries the inputs a fragment program iterates. It says
+    nothing about the arithmetic: that the optimized code computes the same values is a separate, device-side check."""
+    out = []
+    if reference[20:36] != candidate[20:36]:
+        out.append("program flags, buffer flags or texture-unit flags differ")
+    def varyings(program):
+        start = 44 + struct.unpack_from("<I", program, 44)[0]
+        return program[start:start + 32]
+    if varyings(reference) != varyings(candidate):
+        out.append("varyings block differs")
+    def dictionary(program):
+        count, relative = struct.unpack_from("<II", program, 36)
+        records = []
+        for parameter in gxp_parameters(program):
+            at = 40 + relative + parameter.index * PARAMETER_BYTES
+            records.append((parameter.name, program[at + 4:at + PARAMETER_BYTES]))
+        return records
+    if dictionary(reference) != dictionary(candidate):
+        out.append("parameter dictionary differs")
+    return out
+
+
 # The GXP header bytes in which a PC psp2cgc build and the device's SceShaccCg differ for the same Cg and options
 # (checked on every offline fragment of GPU184, notes 2026-10-16-m16-offline-shader-seed.md): the compiler version
 # (byte 6), an 8-byte program hash (bytes 12-19) and a compiler build stamp (bytes 108-109).
