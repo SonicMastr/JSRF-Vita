@@ -201,14 +201,14 @@ GXM_TEST("the stream base is the slot plus first times the stride, and a non-ind
     require(!streams.empty() && streams[0].args[1] == 0, "stream 0 is set");
     require(pointer_arg(streams[0], 2) == slot + 5 * 24, "stream base = slot + first x stride");
     require(streams.size() == 2 && streams[1].args[1] == 1 &&
-            pointer_arg(streams[1], 2) == rig.f.device.default_attributes, "stream 1 is the constant block");
+            pointer_arg(streams[1], 2) == rig.f.device.constant_block, "stream 1 is the constant block");
     const GxmCall draw = calls_named("sceGxmDraw", start)[0];
     require(pointer_arg(draw, 3) == rig.f.device.sequential_indices.base, "indices come from the static sequential buffer");
     require(draw.args[4] == 6, "six indices");
     // Vertices [0, first + count) were copied: the draw reads from `first` on.
     for (size_t i = 0; i < 11 * 24; ++i) require(slot[i] == uint8_t(i * 7 + 1), "vertex byte " + std::to_string(i));
     const uint16_t* sequential = static_cast<const uint16_t*>(rig.f.device.sequential_indices.base);
-    require(sequential[0] == 0 && sequential[1] == 1 && sequential[65535] == 65535, "the buffer counts 0..65535");
+    require(sequential[0] == 0 && sequential[1] == 1 && sequential[63999] == 63999, "the buffer counts 0..63,999");
     require_clean();
 }
 
@@ -379,4 +379,52 @@ GXM_TEST("an indexed draw naming an index of 64,000 or more fails before any dat
     require(err.find("64000") != std::string::npos, "the message names the limit: " + err);
     require(count_calls("sceGxmDraw", start) == 0, "nothing is drawn");
     require(count_calls("sceGxmSetVertexStream", start) == 0, "no state was set for it");
+}
+
+// ---- one owner of the static memory (M17 integration): create_device writes it, the emitter only checks it ----------------
+
+namespace {
+// A rig that has derived its bank and not yet started the emitter, so a test can damage the static memory first.
+void prepare_rig(Rig& rig) {
+    const FrameList frame = make_frame([](FrameList& fr) { fr.draw(fixed_draw(fr)); });
+    rig.expect(frame);
+}
+}  // namespace
+
+GXM_TEST("the emitter's initialize writes none of the static memory") {
+    shim_reset();
+    Rig rig;
+    prepare_rig(rig);
+    // Poison nothing: take a copy of every byte create_device wrote, start the emitter, compare.
+    const vita::Device& device = rig.f.device;
+    const uint8_t* prefix = static_cast<const uint8_t*>(device.constant_block);
+    const std::vector<uint8_t> prefix_before(prefix, prefix + kArenaPrefixBytes);
+    const uint8_t* indices = static_cast<const uint8_t*>(device.sequential_indices.base);
+    const std::vector<uint8_t> indices_before(indices, indices + 2 * kMaxIndexedVertices);
+    std::string err;
+    require(rig.start(err), err);
+    require(std::equal(prefix_before.begin(), prefix_before.end(), prefix), "the constant prefix is untouched");
+    require(std::equal(indices_before.begin(), indices_before.end(), indices), "the index buffer is untouched");
+    require_clean();
+}
+
+GXM_TEST("the emitter refuses a device whose static memory was not written by create_device") {
+    for (int damage = 0; damage < 3; ++damage) {
+        shim_reset();
+        Rig rig;
+        prepare_rig(rig);
+        vita::Device& device = rig.f.device;
+        if (damage == 0) {
+            // The old second writer zeroed the whole block and erased the present quad.
+            std::memset(device.constant_block, 0, 1024);
+        } else if (damage == 1) {
+            static_cast<uint16_t*>(device.sequential_indices.base)[12345] = 7;
+        } else {
+            static_cast<uint8_t*>(device.frame_slots[1].base)[device.frame_slots[1].bytes - 1] = 1;
+        }
+        std::string err;
+        require(!rig.start(err), "initialize must fail when the static memory is damaged");
+        const char* wanted[] = {"constant block", "entry 12345", "guard that ends frame slot 1"};
+        require(err.find(wanted[damage]) != std::string::npos, "the message names what is wrong: " + err);
+    }
 }

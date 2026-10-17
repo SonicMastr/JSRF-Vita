@@ -33,6 +33,10 @@
 
 namespace rhi::gxm::m17 {
 
+// The zero guard that ends every frame slot (spec M17-D5): the SGX may read up to 3 bytes past an attribute (gxm/defs.h),
+// so these bytes must exist and be defined. vita::write_static_memory zeroes them once; nothing else writes them.
+constexpr size_t kSlotGuardBytes = 16;
+
 // True while the scene with serial `submitted` has not finished, given the notification word `notified`.
 inline bool serial_pending(uint32_t notified, uint32_t submitted) {
     return uint32_t(notified - submitted) >= 0x80000000u;
@@ -68,7 +72,7 @@ class SlotRing {
 public:
     static constexpr size_t kSlots = 3;
 
-    explicit SlotRing(std::array<Region, kSlots> regions, size_t guard_bytes = 16);
+    explicit SlotRing(std::array<Region, kSlots> regions, size_t guard_bytes = kSlotGuardBytes);
 
     // Starts a frame whose last scene carries `last_scene_serial`. A frame that was never ended is ended first.
     void begin_frame(uint32_t last_scene_serial);

@@ -184,7 +184,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_gxm_state_shadow.cpp rhi/test_gxm_pas
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_texture_layout.cpp rhi/test_gxm_sampler_words.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_texture_arena.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_budget.cpp)
-target_sources(jsrf_tests PRIVATE rhi/test_gxm_present_plan.cpp)
+target_sources(jsrf_tests PRIVATE rhi/test_gxm_present_plan.cpp rhi/test_gxm_static_data.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_build_identity.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_program_keys.cpp rhi/test_gxm_bank_format.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_uniform_plan.cpp)

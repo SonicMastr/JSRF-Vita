@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "gxm/m17/geometry_plan.h"
+#include "gxm/m17/slot_ring.h"
 #include "gxm/m17/vita/display_vita.h"
 
 #if defined(JSRF_ENABLE_RAZOR)
@@ -21,8 +23,6 @@ namespace {
 static_assert(SCE_GXM_INITIALIZE_FLAG_DISPLAY_QUEUE_THREAD_AFFINITY_CPU_2 == 0x00020000u, "spec M17-D14");
 static_assert(SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW == 0x09408060, "CDRAM memblock type");
 static_assert(SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW == 0x0D808060, "uncached contiguous memblock type");
-
-constexpr unsigned kOverfetchGuardBytes = 16;   // each frame slot ends in one (spec M17-D5; slot_ring.h's guard)
 
 bool gxm_ok(int status, const char* operation, std::string& err) {
     if (status >= 0) return true;
@@ -253,17 +253,13 @@ bool create_display_buffers(Build& build) {
 
 bool create_static_pools(Build& build) {
     Device& device = build.device;
-    // The sequential index buffer 0..65535: a non-indexed draw reads it from index 0 (spec M17-D5).
     if (!allocate(build, "index-buffer", device.sequential_indices)) return false;
-    uint16_t* indices = static_cast<uint16_t*>(device.sequential_indices.base);
-    for (uint32_t i = 0; i < 65536; ++i) indices[i] = uint16_t(i);
 
-    // The texture arena: one block, READ only. Its first kArenaPrefixBytes hold the default-attribute stream and the
-    // present quad (static_data.h); TextureArena starts after them.
+    // The texture arena: one block, READ only. Its first kArenaPrefixBytes hold the constant block (static_data.h);
+    // TextureArena starts after them (Device::texture_arena_base).
     if (!allocate(build, "texture-arena", device.texture_arena)) return false;
     uint8_t* arena = static_cast<uint8_t*>(device.texture_arena.base);
-    fill_arena_prefix(arena);
-    device.default_attributes = arena + kDefaultAttributeOffset;
+    device.constant_block = arena + kZeroInputOffset;
     device.present_vertices = arena + kPresentVertexOffset;
     device.present_indices = arena + kPresentIndexOffset;
 
@@ -271,13 +267,9 @@ bool create_static_pools(Build& build) {
     if (build.device.budget.find("bank") && !allocate(build, "bank", device.bank)) return false;
     if (build.device.budget.find("probe") && !allocate(build, "probe", device.probe)) return false;
 
-    for (uint32_t i = 0; i < kFrameSlots; ++i) {
-        Span& slot = device.frame_slots[i];
-        if (!allocate(build, "frame-slot-" + std::to_string(i), slot)) return false;
-        // The slot's last 16 bytes are the overfetch guard (spec M17-D5): the SGX may read up to 3 bytes past an
-        // attribute (gxm/defs.h), so they are defined, zero bytes.
-        std::memset(static_cast<uint8_t*>(slot.base) + slot.bytes - kOverfetchGuardBytes, 0, kOverfetchGuardBytes);
-    }
+    for (uint32_t i = 0; i < kFrameSlots; ++i)
+        if (!allocate(build, "frame-slot-" + std::to_string(i), device.frame_slots[i])) return false;
+    write_static_memory(device);
     return true;
 }
 
@@ -324,6 +316,20 @@ bool fail(Device& device) {
 }
 
 }  // namespace
+
+void write_static_memory(Device& device) {
+    // The sequential index buffer (spec M17-D5): every non-indexed draw reads 0, 1, 2, ... from it. Only values below
+    // kMaxIndexedVertices (64,000) are ever read, and only those are written (VitaSDK gxm.h:931).
+    uint16_t* sequential = static_cast<uint16_t*>(device.sequential_indices.base);
+    for (uint32_t i = 0; i < kMaxIndexedVertices; ++i) sequential[i] = uint16_t(i);
+
+    // The arena's first block: zero input, fixed-function defaults, white texel, present quad (static_data.h).
+    fill_arena_prefix(static_cast<uint8_t*>(device.texture_arena.base));
+
+    // Each frame slot ends in a zero guard (spec M17-D5).
+    for (Span& slot : device.frame_slots)
+        std::memset(static_cast<uint8_t*>(slot.base) + slot.bytes - kSlotGuardBytes, 0, kSlotGuardBytes);
+}
 
 bool create_device(Device& device, const DeviceOptions& options, std::string& err) {
     if (device.initialized || device.context) {

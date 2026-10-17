@@ -87,12 +87,13 @@ struct Device {
     uint32_t patcher_vertex_usse_offset = 0, patcher_fragment_usse_offset = 0;
 
     // Pools the renderer sub-allocates. The texture arena span is handed to TextureArena (texture_arena.h) from
-    // texture_arena_base(): its first block, kArenaPrefixBytes (static_data.h), holds the constant default-attribute
-    // stream (M17-D9a), `default_attributes` points into it, and the present quad (Task 27).
+    // texture_arena_base(): its first block, kArenaPrefixBytes (static_data.h), holds the constant block (zero input,
+    // fixed-function defaults, white texel, present quad). `constant_block` is the start of that block: stream 1 of the
+    // programs that read it, and the offsets of static_data.h are from it.
     Span texture_arena;
-    void* default_attributes = nullptr;
-    std::array<Span, kFrameSlots> frame_slots;   // USER_MAIN_PHYCONT_NC_RW, each ending in a 16-byte overfetch guard
-    Span sequential_indices;                     // 65,536 uint16_t 0..65535 (M17-D5)
+    void* constant_block = nullptr;
+    std::array<Span, kFrameSlots> frame_slots;   // USER_MAIN_PHYCONT_NC_RW, each ending in a kSlotGuardBytes overfetch guard
+    Span sequential_indices;                     // 0, 1, 2 ... 63,999 as uint16_t (M17-D5; psp2/gxm.h:931)
     Span target_pool;                            // colour and depth surfaces of RHI targets (M8-D3), scratch depth
     Span probe;                                  // --probe-frames only
     Span bank;                                   // the shader bank's GXPs, resident until unregistered (M17-D10)

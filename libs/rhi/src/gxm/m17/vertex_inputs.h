@@ -6,7 +6,7 @@
 //
 // Two streams exist (M17-D9a):
 //   stream 0  the draw's vertex bytes, stride = the layout's stride, copied into the frame slot;
-//   stream 1  the constant block (stride 0: every vertex reads the same bytes, SDK graphics guide, SceGxmVertexStream).
+//   stream 1  the arena's constant block (static_data.h; stride 0: every vertex reads the same bytes, SDK graphics guide, SceGxmVertexStream).
 // An input the draw's layout does not supply reads the constant block, so one patched program serves every layout that
 // binds the same inputs the same way.
 //
@@ -25,24 +25,9 @@
 
 #include "fixed_vertex_key.h"
 #include "gxm/m17/present_plan.h"
+#include "gxm/m17/static_data.h"
 
 namespace rhi::gxm::m17 {
-
-// ---- the constant block (M17-D9a) ----
-//
-// Lives in the first block of the texture arena (Device::default_attributes), read by the GPU: vertex defaults and the
-// 1x1 white texel. kConstantBlockBytes is what the owner of the arena must set aside there ("under 1 KiB", M17-D3).
-constexpr uint32_t kConstantBlockBytes = 1024;
-// A float4 of zeros: the input an NV2A register reads when the vertex declaration lacks it (VertexInput::stream 1).
-constexpr uint32_t kZeroInputOffset = 0;
-// Nine float4 records, one per AttribSlot, holding D3D's defaults for an absent fixed-function attribute (M17-D9a): position
-// (0,0,0,1), normal 0, diffuse (1,1,1,1), specular 0, UV0-3 (0,0,0,1), point size 1. Slot s is at kFixedDefaultsOffset + 16 s.
-constexpr uint32_t kFixedDefaultsOffset = 64;
-// The white texel the unbound stages sample (M17-D7): four bytes 0xFF, 16-aligned as SCE_GXM_TEXTURE_ALIGNMENT asks.
-constexpr uint32_t kWhiteTexelOffset = 256;
-
-// Fills `block` (kConstantBlockBytes bytes) with the zeros, the fixed-function defaults and the white texel.
-void write_constant_block(uint8_t* block);
 
 // ---- inputs ----
 

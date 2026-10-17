@@ -37,25 +37,7 @@ VertexInput from_layout(uint8_t id, const VertexAttribute& attribute) {
     return input;
 }
 
-void put_float4(uint8_t* block, uint32_t offset, float x, float y, float z, float w) {
-    const float value[4] = {x, y, z, w};
-    std::memcpy(block + offset, value, sizeof value);
-}
-
 }  // namespace
-
-void write_constant_block(uint8_t* block) {
-    std::memset(block, 0, kConstantBlockBytes);
-    // The zero float4 at kZeroInputOffset is already there. The fixed-function defaults follow M17-D9a: position
-    // (0,0,0,1), normal 0, diffuse (1,1,1,1), specular 0, UV0-3 (0,0,0,1), point size 1.
-    const auto slot_offset = [](AttribSlot slot) { return kFixedDefaultsOffset + 16 * uint32_t(slot); };
-    put_float4(block, slot_offset(AttribSlot::Position), 0, 0, 0, 1);
-    put_float4(block, slot_offset(AttribSlot::Diffuse), 1, 1, 1, 1);
-    for (AttribSlot uv : {AttribSlot::Tex0, AttribSlot::Tex1, AttribSlot::Tex2, AttribSlot::Tex3})
-        put_float4(block, slot_offset(uv), 0, 0, 0, 1);
-    put_float4(block, slot_offset(AttribSlot::PointSize), 1, 0, 0, 0);
-    std::memset(block + kWhiteTexelOffset, 0xFF, 4);
-}
 
 unsigned VertexInputs::stream_count() const {
     for (const VertexInput& input : inputs)
@@ -152,7 +134,7 @@ bool fixed_vertex_inputs(const FixedVertexKey& key, const VertexLayout& layout, 
             input.id = uint8_t(slot);
             input.stream = 1;
             input.components = slot == unsigned(AttribSlot::PointSize) ? 1 : 4;
-            input.offset = uint16_t(kFixedDefaultsOffset + 16 * slot);
+            input.offset = uint16_t(kFixedDefaultsOffset + kFixedDefaultsStride * slot);
             inputs.inputs.push_back(input);
         }
     }

@@ -51,6 +51,13 @@ struct DeviceOptions {
 // No sceGxmFinish runs here: nothing has been submitted.
 bool create_device(Device& device, const DeviceOptions& options, std::string& err);
 
+// The memory create_device fills once, before the first frame, and nothing else writes (the single owner of these bytes):
+// the sequential index buffer 0..63,999 (spec M17-D5; a 16-bit GXM index must be below 64,000, see geometry_plan.h), the whole
+// constant prefix of the texture arena (static_data.h: fill_arena_prefix) and the zero guard that ends each frame slot
+// (slot_ring.h: kSlotGuardBytes). create_device calls it after allocating the pools; it is public so a test fixture that
+// builds a Device by hand can do exactly the same. DrawEmitter::initialize only checks the result.
+void write_static_memory(Device& device);
+
 // Tears the device down in the SDK's order: sceGxmFinish (the only one, spec M17-D2), the display queue drained, scan-out
 // stopped, sync objects destroyed, the shader patcher destroyed, the render targets destroyed and their driver memory
 // freed, the context destroyed, every pool unmapped and freed, sceGxmTerminate, then the Razor modules unloaded. The

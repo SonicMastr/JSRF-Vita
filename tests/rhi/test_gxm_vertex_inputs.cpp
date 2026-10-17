@@ -131,9 +131,9 @@ TEST_CASE("fixed-function inputs are exactly fixed_vertex_attributes_read in asc
     CHECK(find(AttribSlot::Tex0) == VertexInput{uint8_t(AttribSlot::Tex0), 0, InputFormat::F32, 2, 16});
     // Absent slots the program reads come from the defaults, one float4 record per slot.
     CHECK(find(AttribSlot::Specular) ==
-          VertexInput{uint8_t(AttribSlot::Specular), 1, InputFormat::F32, 4, kFixedDefaultsOffset + 16 * 3});
+          VertexInput{uint8_t(AttribSlot::Specular), 1, InputFormat::F32, 4, kFixedDefaultsOffset + kFixedDefaultsStride * 3});
     CHECK(find(AttribSlot::Tex2) ==
-          VertexInput{uint8_t(AttribSlot::Tex2), 1, InputFormat::F32, 4, kFixedDefaultsOffset + 16 * 6});
+          VertexInput{uint8_t(AttribSlot::Tex2), 1, InputFormat::F32, 4, kFixedDefaultsOffset + kFixedDefaultsStride * 6});
     CHECK(find(AttribSlot::Tex3).stream == 1);
     CHECK(inputs.stream_count() == 2);
 }
@@ -184,31 +184,6 @@ TEST_CASE("fixed-function layouts that cannot be bound are refused") {
                                     inputs, reason));
     CHECK_FALSE(fixed_vertex_inputs(key, layout_of({{AttribSlot::Position, AttribType::Float3, 0}}, 0),
                                     inputs, reason));
-}
-
-TEST_CASE("the constant block holds the defaults of spec M17-D9a and the white texel") {
-    std::vector<uint8_t> block(kConstantBlockBytes, 0xCD);
-    write_constant_block(block.data());
-    const auto float4_at = [&](uint32_t offset) {
-        std::array<float, 4> value{};
-        std::memcpy(value.data(), block.data() + offset, sizeof value);
-        return value;
-    };
-    CHECK(float4_at(kZeroInputOffset) == std::array<float, 4>{0, 0, 0, 0});
-    const auto slot = [&](AttribSlot s) { return float4_at(kFixedDefaultsOffset + 16 * uint32_t(s)); };
-    CHECK(slot(AttribSlot::Position) == std::array<float, 4>{0, 0, 0, 1});
-    CHECK(slot(AttribSlot::Normal) == std::array<float, 4>{0, 0, 0, 0});
-    CHECK(slot(AttribSlot::Diffuse) == std::array<float, 4>{1, 1, 1, 1});
-    CHECK(slot(AttribSlot::Specular) == std::array<float, 4>{0, 0, 0, 0});
-    for (AttribSlot uv : {AttribSlot::Tex0, AttribSlot::Tex1, AttribSlot::Tex2, AttribSlot::Tex3})
-        CHECK(slot(uv) == std::array<float, 4>{0, 0, 0, 1});
-    CHECK(slot(AttribSlot::PointSize)[0] == 1.0f);
-    for (unsigned i = 0; i < 4; ++i) CHECK(block[kWhiteTexelOffset + i] == 0xFF);
-    // The regions do not overlap and the whole layout fits.
-    CHECK(kFixedDefaultsOffset >= kZeroInputOffset + 16);
-    CHECK(kWhiteTexelOffset >= kFixedDefaultsOffset + 9 * 16);
-    CHECK(kWhiteTexelOffset % 16 == 0);
-    CHECK(kWhiteTexelOffset + 16 <= kConstantBlockBytes);
 }
 
 TEST_CASE("the synthetic programs' layouts are the structs the present and the clears write") {

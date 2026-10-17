@@ -288,23 +288,30 @@ GXM_TEST("the back buffer surfaces are 640x480 A8B8G8R8 and DF32_S8 with a separ
     require_clean();
 }
 
-GXM_TEST("the index buffer holds 0..65535, the frame slots end in a zero guard, the arena starts with the constant prefix") {
+GXM_TEST("create_device writes the static memory: sequential indices, slot guards and the whole constant prefix") {
     DeviceFixture fixture;
     fixture.create_ok();
     const vita::Device& device = fixture.device;
+    // 0..63,999: a 16-bit GXM index must be lower than 64000 (VitaSDK gxm.h:931), and nothing past it is ever read.
     const uint16_t* indices = static_cast<const uint16_t*>(device.sequential_indices.base);
-    for (uint32_t i = 0; i < 65536; ++i) require(indices[i] == i, "index " + std::to_string(i));
+    for (uint32_t i = 0; i < m17::kMaxIndexedVertices; ++i) require(indices[i] == i, "index " + std::to_string(i));
     for (const vita::Span& slot : device.frame_slots) {
-        const uint8_t* guard = static_cast<const uint8_t*>(slot.base) + slot.bytes - 16;
-        require(std::all_of(guard, guard + 16, [](uint8_t b) { return b == 0; }), "16-byte overfetch guard (M17-D5)");
+        const uint8_t* guard = static_cast<const uint8_t*>(slot.base) + slot.bytes - m17::kSlotGuardBytes;
+        require(std::all_of(guard, guard + m17::kSlotGuardBytes, [](uint8_t b) { return b == 0; }),
+                "16-byte overfetch guard (M17-D5)");
     }
     std::vector<uint8_t> prefix(m17::kArenaPrefixBytes);
     m17::fill_arena_prefix(prefix.data());
-    require(std::memcmp(device.texture_arena.base, prefix.data(), prefix.size()) == 0, "the constant prefix");
-    require(device.default_attributes == static_cast<uint8_t*>(device.texture_arena.base) + m17::kDefaultAttributeOffset, "default attributes");
+    require(std::memcmp(device.texture_arena.base, prefix.data(), prefix.size()) == 0, "the whole constant prefix");
+    std::string why;
+    require(m17::arena_prefix_intact(static_cast<const uint8_t*>(device.texture_arena.base), why), why);
+    require(device.constant_block == device.texture_arena.base, "the constant block starts the arena's memblock");
     require(device.present_vertices == static_cast<uint8_t*>(device.texture_arena.base) + m17::kPresentVertexOffset &&
                 device.present_indices == static_cast<uint8_t*>(device.texture_arena.base) + m17::kPresentIndexOffset,
             "present quad");
+    // The present quad is still there after the fixed-function defaults and the white texel were written beside it.
+    require(std::memcmp(device.present_vertices, m17::present_quad().vertices, sizeof m17::present_quad().vertices) == 0,
+            "the present quad survives");
 }
 
 GXM_TEST("optional pools: the probe buffer only with probes, the bank only with a bank") {

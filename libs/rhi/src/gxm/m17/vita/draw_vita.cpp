@@ -205,20 +205,30 @@ DrawEmitter::DrawEmitter(Device& device, ProgramCache& programs, TextureArena& t
     : device_(device), programs_(programs), textures_(textures), stats_(stats), config_(config), log_(std::move(log)) {}
 
 bool DrawEmitter::initialize(std::string& err) {
-    if (!device_.default_attributes) {
-        err = "GXM draws: Device::default_attributes is not allocated";
+    if (!device_.constant_block) {
+        err = "GXM draws: Device::constant_block is not allocated";
         return false;
     }
-    write_constant_block(static_cast<uint8_t*>(device_.default_attributes));
+    // create_device (write_static_memory) is the only writer of the static memory; this only checks that it was written and
+    // is still intact, so a second, different writer cannot creep back in.
+    std::string why;
+    if (!arena_prefix_intact(static_cast<const uint8_t*>(device_.constant_block), why)) {
+        err = why;
+        return false;
+    }
 
     // The static sequential index buffer (M17-D5): every non-indexed draw reads 0, 1, 2, ... from it.
-    constexpr uint32_t kSequentialIndices = 65536;
-    if (!device_.sequential_indices.base || device_.sequential_indices.bytes < kSequentialIndices * sizeof(uint16_t)) {
-        err = "GXM draws: Device::sequential_indices is not allocated or smaller than 128 KiB";
+    if (!device_.sequential_indices.base || device_.sequential_indices.bytes < kMaxIndexedVertices * sizeof(uint16_t)) {
+        err = "GXM draws: Device::sequential_indices is not allocated or too small";
         return false;
     }
-    uint16_t* sequential = static_cast<uint16_t*>(device_.sequential_indices.base);
-    for (uint32_t i = 0; i < kSequentialIndices; ++i) sequential[i] = uint16_t(i);
+    const uint16_t* sequential = static_cast<const uint16_t*>(device_.sequential_indices.base);
+    for (uint32_t i = 0; i < kMaxIndexedVertices; ++i) {
+        if (sequential[i] != i) {
+            err = "GXM draws: the sequential index buffer is not 0, 1, 2, ... at entry " + std::to_string(i);
+            return false;
+        }
+    }
 
     std::array<Region, SlotRing::kSlots> regions;
     for (size_t i = 0; i < SlotRing::kSlots; ++i) {
@@ -229,10 +239,17 @@ bool DrawEmitter::initialize(std::string& err) {
         regions[i].size = device_.frame_slots[i].bytes;
     }
     slots_ = std::make_unique<SlotRing>(regions);
-    // Every slot ends in a 16-byte guard: the SGX may read up to 3 bytes past an attribute (M17-D5). Zeroed once, here.
-    for (size_t i = 0; i < SlotRing::kSlots; ++i)
-        std::memset(static_cast<uint8_t*>(device_.frame_slots[i].base) + slots_->guard_offset(i), 0,
-                    regions[i].size - slots_->guard_offset(i));
+    // Every slot ends in a zero guard (M17-D5), written once by create_device.
+    for (size_t i = 0; i < SlotRing::kSlots; ++i) {
+        const uint8_t* guard = static_cast<const uint8_t*>(device_.frame_slots[i].base) + slots_->guard_offset(i);
+        for (size_t byte = 0; byte < regions[i].size - slots_->guard_offset(i); ++byte) {
+            if (guard[byte] != 0) {
+                err = "GXM draws: the guard that ends frame slot " + std::to_string(i) + " is not zero";
+                slots_.reset();
+                return false;
+            }
+        }
+    }
     return true;
 }
 
@@ -398,7 +415,7 @@ const DrawEmitter::PreparedTexture* DrawEmitter::prepare_texture(const DrawCall&
     if (binding.texture == 0) {
         // The stage samples the 1x1 opaque white texel of the constant block (M17-D7).
         scratch = TextureDesc{TextureFormat::RGBA8, 1, 1, 1, TextureUsage::Sampled};
-        texels = static_cast<const uint8_t*>(device_.default_attributes) + kWhiteTexelOffset;
+        texels = static_cast<const uint8_t*>(device_.constant_block) + kWhiteTexelOffset;
     } else if (const std::optional<TextureRevision> revision = textures_.note_use(binding.texture, device_.serials.next)) {
         // The scene about to be submitted carries serial `next`: the arena keeps this revision from being written until
         // the notification word reaches it (copy on write, M17-D7).
@@ -564,8 +581,8 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, const DrawK
     bindings.fragment_program = programs.fragment->program;
     if (programs.vertex->stream_count > 1) {
         // The constant block is stream 1, set once and left alone (stream state is sticky).
-        wanted.stream_base[1] = address_of(device_.default_attributes);
-        bindings.streams[1] = device_.default_attributes;
+        wanted.stream_base[1] = address_of(device_.constant_block);
+        bindings.streams[1] = device_.constant_block;
     }
     if (vertex_buffer) {
         wanted.vertex_buffer[0] = address_of(vertex_buffer);

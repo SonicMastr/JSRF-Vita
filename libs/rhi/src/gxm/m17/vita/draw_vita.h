@@ -96,8 +96,9 @@ public:
     // Colour targets the draws may sample. Optional: a draw that samples an unknown texture fails.
     void set_color_targets(const ColorTargetSource* targets) { targets_ = targets; }
 
-    // Once, before the first frame: writes the constant block (vertex_inputs.h) into Device::default_attributes and the
-    // sequential indices into Device::sequential_indices, zeroes every frame slot's guard (M17-D5) and makes the slot ring.
+    // Once, before the first frame: CHECKS the static memory create_device wrote (write_static_memory in device_vita.h): the
+    // arena's constant block (static_data.h), the sequential indices and the frame slots' zero guards. It writes none of
+    // it. Then makes the slot ring over Device::frame_slots.
     bool initialize(std::string& err);
 
     // A frame of draws. `last_scene_serial` is the serial of the frame's LAST scene (the backend plans every scene before

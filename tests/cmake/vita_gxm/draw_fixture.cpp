@@ -6,6 +6,7 @@
 #include "../../xshader/microcode_builder.h"
 #include "gxm/m17/frame_walk.h"
 #include "gxm/m17/state_shadow.h"
+#include "gxm/m17/vita/device_vita.h"
 #include "gxm_shim_internal.h"
 
 using namespace rhi;
@@ -135,11 +136,13 @@ void Fixture::open() {
 
     // The texture arena's first block holds the constant block (spec M17-D9a); the arena itself starts after it.
     device.texture_arena = allocate("t30 arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, kMiB, true);
-    device.default_attributes = device.texture_arena.base;
+    device.constant_block = device.texture_arena.base;
     for (vita::Span& slot : device.frame_slots)
         slot = allocate("t30 slot", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, kMiB, true);
     device.sequential_indices = allocate("t30 indices", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 256u << 10, true);
     device.back_color = allocate("t30 colour", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 5u * (256u << 10), true);
+    // What create_device does once the pools exist: the index buffer, the constant block and the slot guards.
+    vita::write_static_memory(device);
     require(sceGxmColorSurfaceInit(&color_surface, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
                                    SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, 640, 480, 640,
                                    device.back_color.base) == SCE_OK, "colour surface");
@@ -318,9 +321,8 @@ bool Rig::start(std::string& err) {
                                                  [this](const std::string& line) { f.log_lines.push_back(line); });
     if (!cache->initialize(err)) return false;
     notifications = std::make_unique<vita::GxmNotifications>(f.device.serials.word);
-    // The arena starts after the constant block (vertex_inputs.h), which the emitter writes at the block's start.
-    arena = std::make_unique<TextureArena>(static_cast<uint8_t*>(f.device.texture_arena.base) + kConstantBlockBytes,
-                                           f.device.texture_arena.bytes - kConstantBlockBytes, *notifications);
+    // The arena starts after the constant block (static_data.h), which create_device wrote.
+    arena = std::make_unique<TextureArena>(f.device.texture_arena_base(), f.device.texture_arena_bytes(), *notifications);
     emitter = std::make_unique<vita::DrawEmitter>(f.device, *cache, *arena, f.stats, emitter_config);
     return emitter->initialize(err);
 }

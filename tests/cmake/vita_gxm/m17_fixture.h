@@ -2,10 +2,13 @@
 // create_device() against the recording shim, and the helpers that read what the shim recorded.
 #pragma once
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
 
+#include "gxm/m17/geometry_plan.h"
+#include "gxm/m17/slot_ring.h"
 #include "gxm/m17/vita/device_vita.h"
 #include "gxm/m17/vita/display_vita.h"
 #include "gxm_shim.h"
