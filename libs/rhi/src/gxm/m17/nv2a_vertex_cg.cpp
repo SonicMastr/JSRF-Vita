@@ -14,10 +14,11 @@ namespace {
 // uses a viewport with a negative y scale so that D3D pixel row r is surface row r (spec M17, "Viewport and
 // orientation"), which takes D3D's clip y unnegated. The M16 wrapper (gxm/vertex_bank.cpp) did the same.
 //
-// Exactness: the tail has no data-dependent branch. nv_window_w's `1.0 / value` is the NV2A's signed-zero test and is
-// evaluated on the actual value; a compiler that folds it with fast math could change the sign of a zero w, which is
-// why the strict program is compiled with -nofastmath (M17-D9 "Compile").
-constexpr const char* kTailDeclarations = R"(
+// Exactness: the strict tail's nv_window_w holds the NV2A's signed-zero test, `1.0 / value`, evaluated on the actual
+// value; a compiler that folds it with fast math could change the sign of a zero w, which is why the strict program is
+// compiled with -nofastmath (M17-D9 "Compile"). The strict text is the production GLSL's, term for term, and stays as
+// it is.
+constexpr const char* kStrictTailDeclarations = R"(
 uniform float4 nv_target;
 uniform float4 nv_texture_scale01;
 uniform float4 nv_texture_scale23;
@@ -26,6 +27,35 @@ float nv_window_w(float value) {
     bool positive = value > 0.0 || (value == 0.0 && 1.0 / value > 0.0);
     return positive ? min(max(value, 5.42101086242752217e-20), 18446744073709551616.0)
                     : min(max(value, -18446744073709551616.0), -5.42101086242752217e-20);
+}
+)";
+
+// The bounded lowering's tail (spec M17-D9 "Parallel mode"): the same function with no branch. psp2cgc turns the strict
+// text's early return and its `positive ? min(max(...)) : min(max(...))` (a select whose arms are expressions) into
+// three `br` instructions, which put the program in per-instance mode (tools/gxmbank verify refuses it). Every step
+// here is a select between plain values or a min/max, which compile to predicated moves.
+//
+// The result equals the strict nv_window_w for every float, not only for the values a bounded program produces: w
+// can be NaN or infinite when an RCP, RSQ, EXP, LOG or LIT result reaches it (the bounded lowering keeps those
+// helpers), and the bounded program's NaN and infinity handling must not differ from the strict one's.
+//   - probe is `value` except at a zero, where 1.0 / value is the signed infinity that tells -0 from +0 (the same
+//     test as the strict text; the division is evaluated for every value, and for a non-zero value its result is not
+//     used). value > 0 and value == 0 && 1 / value > 0 together are probe > 0.
+//   - A positive w is clamped to [lo, hi] and a negative one to [-hi, -lo]. min(max(|v|, lo), hi) negated for a
+//     negative w is min(max(v, -hi), -lo): lo < hi, so the clamp is odd-symmetric. An infinity clamps to the edge.
+//   - A NaN fails probe > 0, takes the negative arm, and is replaced by the NaN itself in the last select. The test is
+//     !(value == value), not value != value: psp2cgc compiles `x != x` used as a select condition to `x - x != 0`,
+//     which is true for an infinity too, and an infinite w must clamp, not pass through (glsl_vertex.cpp, the
+//     branch-free helpers).
+constexpr const char* kBoundedTailDeclarations = R"(
+uniform float4 nv_target;
+uniform float4 nv_texture_scale01;
+uniform float4 nv_texture_scale23;
+float nv_window_w(float value) {
+    float probe = value == 0.0 ? 1.0 / value : value;
+    float magnitude = min(max(abs(value), 5.42101086242752217e-20), 18446744073709551616.0);
+    float window = probe > 0.0 ? magnitude : -magnitude;
+    return !(value == value) ? value : window;
 }
 )";
 
@@ -91,7 +121,7 @@ std::string build_nv2a_vertex_cg(const VertexProgramSnapshot& snapshot, xshader:
     if (!xshader::build_cg_vertex(snapshot.program(), limits, body, reason)) return {};
 
     std::string source = std::move(body.source);
-    source += kTailDeclarations;
+    source += arithmetic == xshader::VertexArithmetic::Bounded ? kBoundedTailDeclarations : kStrictTailDeclarations;
     source += main_signature(body, points);
     source += main_body(body, points);
     return source;

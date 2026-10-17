@@ -440,6 +440,18 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   with `psp2shaderperf` at bank build time. Strict programs keep their data-dependent helpers (`nv_add`,
   `nv_colour4`); `psp2shaderperf` hangs on them, so the build records their mode from a disassembly branch scan with a
   timeout. A branch-free strict helper set is a separate, fixture-qualified change.
+  The bounded Cg (`VertexArithmetic::Bounded` in the Cg dialect only) is branch-free for every input, not only for the
+  values a bounded program usually produces: its window tail's `nv_window_w` (`nv2a_vertex_cg.cpp`), the helpers
+  `nv_add`, `nv_mul`, `nv_rcp`, `nv_rcc`, `nv_rsq`, `nv_colour` and the EXP, LOG and LIT helpers (`glsl_vertex.cpp`,
+  `kBranchFree*`), and the ARL clamp are written with selects over locals, in the order the strict function tests its
+  cases, and return what the strict function returns for every float (signed zeros, denormals, the clamp edges,
+  infinities, NaNs), checked bit for bit in `tests/rhi/test_gxm_nv2a_branch_free.cpp`. psp2cgc turns an early return,
+  a select whose arm is an expression and a nested select into `br`; each arm is a local first. A NaN test is
+  `!(x == x)`, never `x != x`: as a select condition psp2cgc compiles `x != x` (and `isnan`) to `x - x != 0`, which is
+  also true for an infinity. The strict Cg and every GLSL dialect keep their text byte for byte
+  (`tests/rhi/test_gxm_nv2a_vertex_cg.cpp` pins the strict Cg of the fixture programs; `test_glsl_digests.cpp` the GLSL).
+  `tests/rhi/test_gxm_nv2a_vertex_cg.cpp` compiles the bounded fixture programs and requires parallel mode and no `br`
+  in the `psp2shaderperf` listing.
 - **Rules**: AGENTS.md's shader rules gain the gxm route in the change that lands it: the specialized emitters'
   GLSL ES and Cg dialects share arithmetic; the GLSL dialect is checked by the desktop GPU test, the Cg dialect by
   emission tests on the PC, the recording shim and the device fixtures. Spec M5 lines 65-69 point to M17-D9/D11.

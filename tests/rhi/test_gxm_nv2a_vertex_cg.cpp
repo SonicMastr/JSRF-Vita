@@ -1,11 +1,15 @@
 #include <doctest/doctest.h>
 #include "gxm/m17/nv2a_vertex_cg.h"
 #include "gxm/m17/uniform_plan.h"
+#include "../support/glsl_digest_inputs.h"
 #include "../support/psp2cgc.h"
 #include "../xshader/microcode_builder.h"
 #include "../xshader/native_fixtures.h"
 
+#include <cstdio>
 #include <cstring>
+#include <map>
+#include <memory>
 #include <fstream>
 #include <regex>
 #include <set>
@@ -363,4 +367,176 @@ TEST_CASE("NV2A Cg: psp2cgc compiles a relative-addressed program and a point va
             compile_all((std::string(kind) + " bounded -O3").c_str(), bounded, kBoundedOptions);
         }
     }
+}
+
+// ---- The strict programs are unchanged, and the bounded ones are branch-free (spec M17-D9) ----
+
+namespace {
+std::string hex64(uint64_t value) {
+    char text[32];
+    std::snprintf(text, sizeof text, "0x%016llxull", static_cast<unsigned long long>(value));
+    return text;
+}
+
+struct FixtureProgram {
+    std::string label;
+    std::shared_ptr<const VertexProgramSnapshot> snapshot;
+};
+
+// The hand-assembled fixture programs (every MAC and ILU operation, paired issue, relative addressing, the logo-like
+// program) and the relative-addressed program of the tests above. Synthetic, never game microcode.
+std::vector<FixtureProgram> fixture_programs() {
+    std::vector<FixtureProgram> programs;
+    size_t index = 0;
+    for (xshader::Program program : xt::native_fixtures()) {
+        program.code.back().final = true;   // the hand-assembled fixtures leave END to the caller
+        xshader::VertexGlslLimits limits;
+        limits.constants = 192; limits.relative_constants = true;
+        std::string reason;
+        auto shader = VertexProgramSnapshot::create(program, limits, reason);
+        REQUIRE_MESSAGE(bool(shader), "fixture " << index << ": " << reason);
+        programs.push_back({"fixture " + std::to_string(index), std::move(shader)});
+        ++index;
+    }
+    programs.push_back({"relative", snapshot_of(relative_words(), true)});
+    {
+        // LOG leaves a lane that may be NaN, ARL of it takes the bounded lowering's NaN-aware clamp (glsl_vertex.cpp
+        // emit_mac_bounded), and the relative read uses the new a0.
+        using namespace xshader;
+        using namespace xshader_test::ops;
+        Program program{{ilu(IluOp::Log, 1, kXYZW, v(0)), arl(r(1, "xxxx")),
+                         relative(mac_out(MacOp::Mov, Output::Pos, kXYZW, c(0)))}};
+        program.code.back().final = true;
+        xshader::VertexGlslLimits limits;
+        limits.constants = 192; limits.relative_constants = true;
+        std::string reason;
+        auto shader = VertexProgramSnapshot::create(program, limits, reason);
+        REQUIRE_MESSAGE(bool(shader), "arl after a log: " << reason);
+        programs.push_back({"arl after a log", std::move(shader)});
+    }
+    return programs;
+}
+}  // namespace
+
+TEST_CASE("NV2A Cg: the strict programs are byte-identical to the pre-bounded-tail emitter") {
+    // FNV-1a 64 of the strict Cg of every fixture program, triangles and points, written before the bounded lowering
+    // got its branch-free tail and helpers. The strict text is what the strict programs of the production bank compile
+    // from (compiled with -nofastmath, qualified on the device), so a change to it is a re-qualification, not a
+    // refactor: re-baseline a row only on purpose and say so in the commit.
+    const std::map<std::string, uint64_t> pinned = {
+        {"fixture 0", 0x19bd3c0398e19577ull},
+        {"fixture 0 points", 0x0309ef612add18e9ull},
+        {"fixture 1", 0x06ef75f26991a274ull},
+        {"fixture 1 points", 0xe3dc27b5c664affaull},
+        {"fixture 2", 0xabe35654d9603034ull},
+        {"fixture 2 points", 0x3186fbee61bc82d6ull},
+        {"fixture 3", 0x1f42b7d2fe0fd6d5ull},
+        {"fixture 3 points", 0x8e384409f5f84bb9ull},
+        {"fixture 4", 0x156c1877c8094e68ull},
+        {"fixture 4 points", 0xfd421d3e0edb45baull},
+        {"fixture 5", 0x2476259bb76f781full},
+        {"fixture 5 points", 0xcdb228b033655de7ull},
+        {"fixture 6", 0x1bd85d6c9893e10cull},
+        {"fixture 6 points", 0x6dcbd689aadf83a0ull},
+        {"fixture 7", 0x1f6658883b254f5dull},
+        {"fixture 7 points", 0x49ce248e6741b937ull},
+        {"fixture 8", 0x1bc50560ee665e34ull},
+        {"fixture 8 points", 0x4abf031b8a153eb6ull},
+        {"fixture 9", 0x46f2fa272b07bec0ull},
+        {"fixture 9 points", 0x90fab8fc603193c2ull},
+        {"fixture 10", 0x951c9316c7a03230ull},
+        {"fixture 10 points", 0x77d8041e7a532ce2ull},
+        {"fixture 11", 0xdb0d3a10e0e73514ull},
+        {"fixture 11 points", 0xcbf93543216526baull},
+        {"fixture 12", 0x9a400676fb3bc896ull},
+        {"fixture 12 points", 0x56bc38a4d8b0a5aaull},
+        {"fixture 13", 0xe5421cd75ac4c132ull},
+        {"fixture 13 points", 0x8ec46d59fac41b42ull},
+        {"fixture 14", 0xe57a6f64ac495c5dull},
+        {"fixture 14 points", 0x4572c97daea4c23dull},
+        {"fixture 15", 0x3fd8153533a46c4bull},
+        {"fixture 15 points", 0x4dddc6cfbe2df5f7ull},
+        {"fixture 16", 0xc08d7dfad4355f9cull},
+        {"fixture 16 points", 0x4388adacdcca10c8ull},
+        {"fixture 17", 0xb2c1378dd1ae9d38ull},
+        {"fixture 17 points", 0xf0e6c193156c9438ull},
+        {"fixture 18", 0x55cf3c519d795285ull},
+        {"fixture 18 points", 0x4f8a1c658acbf0a5ull},
+        {"fixture 19", 0xf0d7e23a173cf57full},
+        {"fixture 19 points", 0xe4091b8146733d6full},
+        {"fixture 20", 0xf6a42d2c8fe7c09bull},
+        {"fixture 20 points", 0xd8604d6666afade3ull},
+        {"fixture 21", 0x79bdd9d54a105845ull},
+        {"fixture 21 points", 0xbd30c828ea722c41ull},
+        {"fixture 22", 0x04606c70e1d879b9ull},
+        {"fixture 22 points", 0xd29c39c855635b17ull},
+        {"relative", 0x4e4df594c7653469ull},
+        {"relative points", 0xce2390adfa2321f3ull},
+        {"arl after a log", 0x447606d19751b633ull},
+        {"arl after a log points", 0xf2c2ea96e169e9ffull},
+    };
+    std::set<std::string> seen;
+    for (const FixtureProgram& program : fixture_programs()) {
+        for (bool points : {false, true}) {
+            const std::string name = program.label + (points ? " points" : "");
+            const std::string cg = build_nv2a_vertex_cg(*program.snapshot, xshader::VertexArithmetic::Strict, points);
+            REQUIRE_FALSE(cg.empty());
+            seen.insert(name);
+            const uint64_t digest = test_support::fnv1a64(cg);
+            const auto row = pinned.find(name);
+            if (row == pinned.end()) {
+                FAIL_CHECK("no pinned digest; baseline row:  {\"" << name << "\", " << hex64(digest) << "},");
+            } else {
+                CHECK_MESSAGE(row->second == digest, "strict Cg changed; actual row:  {\"" << name << "\", "
+                                                       << hex64(digest) << "},");
+            }
+        }
+    }
+    for (const auto& row : pinned) CHECK_MESSAGE(seen.count(row.first) == 1, "pinned digest without a program: " << row.first);
+}
+
+TEST_CASE("NV2A Cg: the bounded programs hold no branching statement") {
+    // The source-level half of the branch-free rule (the compiled half is the psp2shaderperf test below, which needs
+    // the SDK): no if, else, loop or switch in any bounded program, helpers and wrapper included.
+    const std::regex control(R"(\b(if|else|for|while|do|switch)\b)");
+    for (const FixtureProgram& program : fixture_programs()) {
+        for (bool points : {false, true}) {
+            const std::string cg = build_nv2a_vertex_cg(*program.snapshot, xshader::VertexArithmetic::Bounded, points);
+            REQUIRE_FALSE(cg.empty());
+            std::smatch found;
+            CHECK_MESSAGE(!std::regex_search(cg, found, control),
+                          program.label << (points ? " points" : "") << " has a '" << found.str() << "' statement");
+        }
+    }
+}
+
+TEST_CASE("NV2A Cg: psp2shaderperf finds no branch and parallel mode in the bounded fixture programs") {
+    if (test_support::psp2cgc_path().empty()) {
+        MESSAGE("JSRF_PSP2CGC is not set: psp2shaderperf branch checks skipped");
+        return;
+    }
+    double total_cycles = 0.0;
+    size_t analysed = 0;
+    for (const FixtureProgram& program : fixture_programs()) {
+        for (bool points : {false, true}) {
+            const std::string label = program.label + (points ? " points" : "");
+            const std::string cg = build_nv2a_vertex_cg(*program.snapshot, xshader::VertexArithmetic::Bounded, points);
+            REQUIRE_FALSE(cg.empty());
+            const auto compiled = test_support::compile_cg(cg, "sce_vp_psp2", kBoundedOptions, true);
+            INFO(label << "\n" << compiled.output << "\n" << compiled.perf << "\n" << cg);
+            REQUIRE(compiled.ok);
+            if (compiled.perf.empty()) {
+                MESSAGE("psp2shaderperf.exe is not beside psp2cgc.exe: branch checks skipped");
+                return;
+            }
+            const auto perf = test_support::parse_perf(compiled.perf);
+            REQUIRE(perf.parsed);
+            CHECK_MESSAGE(perf.branches == 0, label << ": " << perf.branches << " br instruction(s)");
+            CHECK_MESSAGE(perf.mode == "parallel", label << ": " << perf.mode << " mode");
+            MESSAGE(label << ": " << perf.cycles << " cycles, " << perf.mode << " mode, " << perf.branches << " br");
+            total_cycles += perf.cycles;
+            ++analysed;
+        }
+    }
+    MESSAGE(analysed << " bounded fixture programs, " << total_cycles << " cycles in all");
 }

@@ -319,7 +319,12 @@ Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTr
         // Facts section 4: floor, NaN -> -1000, clamp to +/-1000, into the
         // float a0 of bounded programs. Without NaN the clamp alone is exact
         // (floor of an infinity clamps to +/-1000) and compiles without a branch.
-        if (tracker.lane(ins.a, 0).kind == Bound::Any)
+        if (tracker.lane(ins.a, 0).kind == Bound::Any && dialect == Dialect::Cg)
+            // Native Cg is branch-free (M17-D9): psp2cgc branches around the select's min() arm, so it is computed first.
+            code += "float nv_floor = floor(nv_a.x);\n"
+                    "float nv_floor_clamped = min(nv_floor, 1000.0);\n"
+                    "nv_a0f = !(nv_floor >= -1000.0) ? -1000.0 : nv_floor_clamped;\n";
+        else if (tracker.lane(ins.a, 0).kind == Bound::Any)
             code += "float nv_floor = floor(nv_a.x);\n"
                     "nv_a0f = !(nv_floor >= -1000.0) ? -1000.0 : min(nv_floor, 1000.0);\n";
         else code += "nv_a0f = clamp(floor(nv_a.x), -1000.0, 1000.0);\n";
@@ -555,14 +560,116 @@ vec4 nv_colour4(vec4 value) {
     return vec4(nv_colour(value.x), nv_colour(value.y), nv_colour(value.z), nv_colour(value.w));
 }
 )";
+
+// Native Cg, bounded lowering only (spec M17-D9 "Parallel mode"): the same functions as the helpers above with no
+// branch, for every input. A program with a data-dependent branch runs in psp2cgc's per-instance mode, which the bank
+// builder refuses for a bounded program (tools/gxmbank verify). Two rules keep psp2cgc from branching:
+//   - No `if`, early `return` or loop. Each case is a value, and the cases are chosen by selects, in the order the
+//     strict function tests them (the last select is the first test).
+//   - A select between two plain values, never one whose arm is an expression: psp2cgc compiles `c ? min(max(x, a), b) :
+//     ...` to a `br` around the arm, and `c ? x : y` to a predicated move. Each arm is computed into a local first.
+//   - NaN is tested as !(x == x), never x != x: as a select condition psp2cgc compiles `x != x` (and isnan) to
+//     `x - x != 0` (cmov.nezero), which is true for an infinity as well, so an infinite value would take the NaN arm.
+//     `x == x` compiles to cmp.eq.f32, which is false for a NaN and true for an infinity, as IEEE says.
+// Every arm is evaluated whatever the data. GPU arithmetic does not trap, so a division by zero, a log2 of zero or
+// a NaN in an unused arm is not observable; the selects discard it. The GLSL dialect and the strict Cg keep the
+// helpers above, byte for byte. Unit tests: tests/rhi/test_gxm_nv2a_vertex_cg.cpp evaluates each of these against the
+// strict form over the whole float domain.
+constexpr const char* kBranchFreeArithmeticHelpers = R"(
+uniform vec4 nv_special;
+float nv_add(float left, float right) {
+    bool opposite = (left > nv_special.w && right < -nv_special.w) || (right > nv_special.w && left < -nv_special.w);
+    float sum = opposite ? nv_special.x : left + right;
+    float checked_right = !(right == right) ? right : sum;
+    return !(left == left) ? left : checked_right;
+}
+float nv_mul(float left, float right) {
+    float product = left * right;
+    return left == 0.0 || right == 0.0 ? 0.0 : product;
+}
+float nv_rcp(float value) {
+    float reciprocal = 1.0 / value;
+    float at_zero = reciprocal < 0.0 ? nv_special.z : nv_special.y;
+    return value == 0.0 ? at_zero : reciprocal;
+}
+float nv_rcc(float value) {
+    float reciprocal = nv_rcp(value);
+    float sign_probe = reciprocal == 0.0 ? 1.0 / reciprocal : reciprocal;
+    float magnitude = min(max(abs(reciprocal), 5.42101086242752217e-20), 18446744073709551616.0);
+    float clamped = sign_probe > 0.0 ? magnitude : -magnitude;
+    return !(reciprocal == reciprocal) ? reciprocal : clamped;
+}
+float nv_rsq(float value) {
+    float root = sqrt(abs(value));
+    return nv_rcp(root);
+}
+)";
+constexpr const char* kBranchFreeExpHelper = R"(vec4 nv_exp(float value) {
+    float exponential = exp2(value);
+    float integer = floor(value);
+    float whole = exp2(integer);
+    float fraction = value - integer;
+    bool saturated = exponential == 0.0 || exponential > 3.4028234663852886e38;
+    float x = saturated ? exponential : whole;
+    float y = saturated ? 0.0 : fraction;
+    return vec4(x, y, exponential, 1.0);
+}
+)";
+constexpr const char* kBranchFreeLogHelper = R"(vec4 nv_log(float value) {
+    float magnitude = abs(value);
+    float negative_inf = -1.0 / magnitude;
+    float logarithm = log2(magnitude);
+    float exponent = floor(logarithm);
+    float mantissa = magnitude / exp2(exponent);
+    bool low = mantissa < 1.0;
+    bool high = mantissa >= 2.0;
+    float exponent_up = exponent + 1.0;
+    float exponent_down = exponent - 1.0;
+    float exponent_high = high ? exponent_up : exponent;
+    float exponent_fixed = low ? exponent_down : exponent_high;
+    float mantissa_halved = mantissa * 0.5;
+    float mantissa_doubled = mantissa * 2.0;
+    float mantissa_high = high ? mantissa_halved : mantissa;
+    float mantissa_fixed = low ? mantissa_doubled : mantissa_high;
+    vec4 result = vec4(exponent_fixed, mantissa_fixed, logarithm, 1.0);
+    vec4 not_a_number = vec4(magnitude, magnitude, magnitude, 1.0);
+    vec4 infinite = vec4(magnitude, 1.0, magnitude, 1.0);
+    vec4 zero = vec4(negative_inf, 1.0, negative_inf, 1.0);
+    result = !(magnitude == magnitude) ? not_a_number : result;
+    result = magnitude > 3.4028234663852886e38 ? infinite : result;
+    return magnitude == 0.0 ? zero : result;
+}
+)";
+constexpr const char* kBranchFreeLitHelper = R"(vec4 nv_lit(vec4 value) {
+    float diffuse = value.x < 0.0 ? 0.0 : value.x;
+    float base = value.y < 0.0 ? 0.0 : value.y;
+    float power_low = value.w < -127.99609375 ? -127.99609375 : value.w;
+    float power = power_low > 127.99609375 ? 127.99609375 : power_low;
+    float general = exp2(nv_mul(power, log2(base)));
+    float inverse_base = 1.0 / base;
+    float at_zero_base = power > 0.0 ? 0.0 : inverse_base;
+    float nonzero_base = base == 0.0 ? at_zero_base : general;
+    float lit = power == 0.0 ? 1.0 : nonzero_base;
+    float specular = diffuse > 0.0 ? lit : 0.0;
+    return vec4(1.0, diffuse, specular, 1.0);
+}
+)";
+constexpr const char* kBranchFreeColourHelpers = R"(float nv_colour(float value) {
+    float clamped = min(max(value, 0.0), 1.0);
+    return !(value == value) ? 1.0 : clamped;
+}
+vec4 nv_colour4(vec4 value) {
+    return vec4(nv_colour(value.x), nv_colour(value.y), nv_colour(value.z), nv_colour(value.w));
+}
+)";
 constexpr const char* kEntryInitialization = R"(
 nv_pos = vec4(0.0, 0.0, 0.0, 1.0);
 nv_d0 = nv_pos; nv_d1 = nv_pos;
 nv_uv0 = nv_pos; nv_uv1 = nv_pos; nv_uv2 = nv_pos; nv_uv3 = nv_pos;
 nv_fog = 0.0;
 )";
-void append_entry(std::string& code, const VertexGpuSource& result, Dialect dialect) {
-    append_template(code,kColourHelpers,dialect);
+void append_entry(std::string& code, const VertexGpuSource& result, Dialect dialect, bool branch_free) {
+    append_template(code,branch_free ? kBranchFreeColourHelpers : kColourHelpers,dialect);
     std::string signature = "void nv2a_vertex(out vec4 nv_pos, out vec4 nv_d0, out vec4 nv_d1,\n"
             "                 out vec4 nv_uv0, out vec4 nv_uv1, out vec4 nv_uv2, out vec4 nv_uv3, out float nv_fog";
     if (result.auxiliary_outputs) signature += ", out vec4 nv_pts, out vec4 nv_b0, out vec4 nv_b1";
@@ -655,15 +762,18 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
             result.source += std::string("uniform ")+vector_type(dialect)+" nv_constant_" + std::to_string(slot) +
                              (constant_buffer ? " : BUFFER[0];\n" : ";\n");
     }
-    append_template(result.source,kArithmeticHelpers,dialect);
     const bool bounded = limits.arithmetic == VertexArithmetic::Bounded;
+    // Bounded native Cg is held to M17-D9's "no data-dependent branch" (kBranchFreeArithmeticHelpers). The GLSL
+    // dialects and the strict Cg keep their helpers, byte for byte.
+    const bool branch_free = bounded && dialect == Dialect::Cg;
+    append_template(result.source,branch_free ? kBranchFreeArithmeticHelpers : kArithmeticHelpers,dialect);
     result.arithmetic = limits.arithmetic;
     if (bounded) append_template(result.source,kBoundedHelper,dialect);
     if (bounded && result.relative_constants) append_template(result.source,kBoundedConstantHelper,dialect);
-    if (used_ilu[unsigned(IluOp::Exp)]) append_template(result.source,kExpHelper,dialect);
-    if (used_ilu[unsigned(IluOp::Log)]) append_template(result.source,kLogHelper,dialect);
-    if (used_ilu[unsigned(IluOp::Lit)]) append_template(result.source,kLitHelper,dialect);
-    append_entry(result.source, result,dialect);
+    if (used_ilu[unsigned(IluOp::Exp)]) append_template(result.source,branch_free ? kBranchFreeExpHelper : kExpHelper,dialect);
+    if (used_ilu[unsigned(IluOp::Log)]) append_template(result.source,branch_free ? kBranchFreeLogHelper : kLogHelper,dialect);
+    if (used_ilu[unsigned(IluOp::Lit)]) append_template(result.source,branch_free ? kBranchFreeLitHelper : kLitHelper,dialect);
+    append_entry(result.source, result,dialect,branch_free);
     // Bounded programs keep a0.x as an integer-valued float (|a0| <= 1000 is
     // exact), avoiding int arithmetic and conversions per relative read.
     if (bounded) result.source += "float nv_a0f = 0.0;\n";
