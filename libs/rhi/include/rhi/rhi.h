@@ -211,6 +211,16 @@ struct GpuOptions {
     // GLES2 only (--shader-identities): an existing folder that receives every program pair's cache identity, one file
     // each (gles2/shader_identity_log.h), for preparing the Vita's shader cache offline (tools/shaderseed/). "" = off.
     std::string shader_identity_dir;
+    // The gxm backend only (spec M17-D22; the host's --gxm-* options, mapped by host::apply_gxm_options). Other
+    // backends ignore them.
+    bool gxm_strict_bank = false;          // any bank miss, patch failure or refused bank fails the run
+    bool gxm_gles2_compat = false;         // developer comparison mode against GLES2 on vitaGL (M17-D1)
+    std::string gxm_bank_path = "ux0:data/jsrf/gxm-bank.bin";      // the offline program bank
+    std::string gxm_miss_path = "ux0:data/jsrf/gxm-misses.txt";    // where bank misses are recorded
+    bool gxm_quantize_lod_bias = false;    // the M17-D12 GPU levers, each off until kept
+    bool gxm_half_chains = false;
+    bool gxm_drop_depth_store = false;
+    bool gxm_alpha_one_targets = false;
 };
 using SdlGpuOptions = GpuOptions;   // the SDL GPU backend's name for them, from before the GLES2 backend
 

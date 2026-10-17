@@ -21,6 +21,7 @@
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
 #include "frame_stats.h"
+#include "gxm_options.h"
 #include "game/hybrid/kernel_services.h"
 #include "game/hybrid/recomp_rows.h"
 #include "game/hybrid/x87_exact.h"
@@ -672,10 +673,13 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     gpu_options.experimental_gpu_vertices = o.gpu_vertices;
     gpu_options.probe_dir = o.probe_dir;
     gpu_options.shader_identity_dir = o.shader_identity_dir;
+    apply_gxm_options(o, gpu_options);
     rt.frames().keep(o.probe_frames);   // a probed frame is never dropped, so it is the frame asked for (spec M5-D8)
     if (!o.rhi_census.empty()) rt.frames().preserve_all();
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
+    if (o.renderer == Renderer::Gxm)
+        return fail("rhi: the gxm renderer is PS Vita only");   // unreachable: parse_cli refuses it off the Vita
     if (null_renderer)
         backend = o.rhi_census.empty() ? std::unique_ptr<rhi::Backend>(rhi::create_null_backend())
                                        : rhi::create_census_backend(o.rhi_census, err);

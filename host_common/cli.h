@@ -7,6 +7,15 @@
 
 #include "lockstep/poke.h"
 
+// M17-D22: --renderer gxm exists only where libgxm does. The PS Vita build defines JSRF_RHI_GXM_AVAILABLE for
+// host_common (host_common/CMakeLists.txt); on a desktop build the option is a bad command line. Written as a macro,
+// not a variable, so a test-only translation unit can define JSRF_RHI_GXM_AVAILABLE first and reach the Vita's path.
+#ifdef JSRF_RHI_GXM_AVAILABLE
+#define JSRF_CLI_GXM_AVAILABLE true
+#else
+#define JSRF_CLI_GXM_AVAILABLE false
+#endif
+
 namespace host {
 
 // The rhi backend that draws the game (--renderer).
@@ -14,7 +23,12 @@ enum class Renderer {
     SdlGpu,   // SDL GPU on Direct3D 12 (spec M3a-D3), the default
     Gles2,    // OpenGL ES 2.0 through SDL3: the PS Vita's renderer, run on the PC (spec M13 §3)
     Null,     // no window and no GPU: frames are taken and dropped (headless runs, a machine with no display)
+    Gxm,      // libgxm directly: the PS Vita's native renderer (spec M17); accepted only where JSRF_RHI_GXM_AVAILABLE
 };
+
+// The defaults of --gxm-bank and --gxm-miss-file (spec M17-D22); rhi::GpuOptions holds the same strings.
+inline constexpr const char* kDefaultGxmBankPath = "ux0:data/jsrf/gxm-bank.bin";
+inline constexpr const char* kDefaultGxmMissPath = "ux0:data/jsrf/gxm-misses.txt";
 
 struct Options {
     std::filesystem::path xbe, data, userdata, log_file, symbols;
@@ -38,11 +52,24 @@ struct Options {
     std::vector<std::string> ab;          // --ab <name>[,<name>...]: A/B these replacements (spec M7 criterion 3)
     uint32_t ab_every = 64;               // --ab-every <n>: compare every nth call of each (n from 1)
     bool stack_scrub = false;             // --stack-scrub: zero the guest stack below every row's call (spec M11-D8)
-    Renderer renderer = Renderer::SdlGpu; // --renderer <sdlgpu|gles2|null>
+    Renderer renderer = Renderer::SdlGpu; // --renderer <sdlgpu|gles2|null|gxm>
     bool gpu_vertices = false;           // --gpu-vertices: experimental GLES2 NV2A execution
     bool stock_clocks = false;           // --stock-clocks: keep the Vita's clocks; else 444/222/222/166 MHz (M16-D10)
     std::filesystem::path rhi_census;     // --rhi-census <file>: separate null-renderer observer run
     std::string shader_identity_dir;      // --shader-identities <folder>: GLES2 program identities for tools/shaderseed
+    // The gxm renderer's options (spec M17-D22). All but gxm_identity_dir need --renderer gxm, and
+    // host::apply_gxm_options (gxm_options.h) copies them into rhi::GpuOptions.
+    bool gxm_strict_bank = false;         // --gxm-strict-bank: any bank miss, patch failure or refused bank fails the run
+    bool gxm_gles2_compat = false;        // --gxm-gles2-compat: developer comparison mode (M17-D1)
+    std::string gxm_bank_path = kDefaultGxmBankPath;   // --gxm-bank <path>: a device path, kept as given
+    std::string gxm_miss_path = kDefaultGxmMissPath;   // --gxm-miss-file <path>: a device path, kept as given
+    bool gxm_quantize_lod_bias = false;   // --gxm-quantize-lod-bias, --gxm-half-chains, --gxm-drop-depth-store and
+    bool gxm_half_chains = false;         // --gxm-alpha-one-targets: the M17-D12 levers, off until kept
+    bool gxm_drop_depth_store = false;
+    bool gxm_alpha_one_targets = false;
+    // --gxm-identities <folder>: an existing folder for the bank collector's program identities, with --renderer null
+    // only. They are derived from the game, so the folder stays outside the repository (AGENTS rule 3).
+    std::filesystem::path gxm_identity_dir;
     std::string recompiled;               // --recompiled all|<f_XXXXXXXX>[,...]: run these translations (spec M13-D11)
     // Developer options for the draw-tick hook (spec M16-D12), deterministic mode:
     uint32_t skip_draw_every = 0;           // --skip-draw-every <n>: skip the draw and Present of every n-th tick
@@ -67,6 +94,11 @@ bool read_option_file(const std::filesystem::path& path, std::vector<std::string
 
 // Parses jsrf.exe's command line (spec §12.2 item 8). On error returns nullopt and sets err.
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err);
+
+// parse_cli with the availability of --renderer gxm given instead of taken from the build (parse_cli passes
+// JSRF_CLI_GXM_AVAILABLE). Tests use it to check the Vita's acceptance path and the PC's refusal on one machine.
+std::optional<Options> parse_cli_with_gxm(int argc, char** argv, const std::filesystem::path& exe_dir,
+                                          bool gxm_available, std::string& err);
 
 // M15-D2: Vita defaults, the optional implicit config, then --options files and explicit arguments, in that order.
 // Built on the desktop too so tests exercise the exact entry's defaults and precedence. Logic catch-up defaults to 3

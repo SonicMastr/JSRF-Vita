@@ -47,7 +47,10 @@ constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout",  "--ab",   
 // The shared parser's options with no value. File lines and argv expansion must agree on their shape (M15-D2).
 bool flag_option(std::string_view option) {
     constexpr std::string_view flags[] = {"--check-layout", "--hidden-window", "--deterministic", "--unpaced",
-                                          "--mute", "--stack-scrub", "--gpu-vertices", "--stock-clocks"};
+                                          "--mute", "--stack-scrub", "--gpu-vertices", "--stock-clocks",
+                                          "--gxm-strict-bank", "--gxm-gles2-compat", "--gxm-quantize-lod-bias",
+                                          "--gxm-half-chains", "--gxm-drop-depth-store",
+                                          "--gxm-alpha-one-targets"};
     for (std::string_view flag : flags)
         if (option == flag) return true;
     return false;
@@ -84,6 +87,9 @@ const char* const kUsage =
     "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2|null] [--gpu-vertices]\n"
     "            [--rhi-census <private-report.json> (requires --renderer null)] [--stock-clocks]\n"
     "            [--shader-identities <folder> (requires --renderer gles2)]\n"
+    "            [--renderer gxm (PS Vita only) [--gxm-strict-bank] [--gxm-gles2-compat] [--gxm-bank <path>] [--gxm-miss-file <path>]\n"
+    "             [--gxm-quantize-lod-bias] [--gxm-half-chains] [--gxm-drop-depth-store] [--gxm-alpha-one-targets]]\n"
+    "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "       jsrf --check-layout\n";
 
@@ -91,8 +97,10 @@ const char* const kUsage =
 // `default_catch_up` is the platform's --catch-up default (spec M16-D12), applied after the loop so that a deterministic
 // run can drop it and an explicit value is checked against --deterministic.
 static std::optional<Options> parse_arguments(int argc, char** argv, const std::filesystem::path& exe_dir,
-                                              uint32_t default_catch_up, std::string& err) {
+                                              uint32_t default_catch_up, bool gxm_available, std::string& err) {
     Options o;
+    // The first --gxm-* option named other than --gxm-identities, "" if none: they all need --renderer gxm (M17-D22).
+    std::string first_gxm_option;
     bool have_data = false;
     bool have_catch_up = false;
     bool have_ab_every = false;
@@ -211,10 +219,50 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                 o.renderer = Renderer::Gles2;
             } else if (value == "null") {
                 o.renderer = Renderer::Null;
+            } else if (value == "gxm" && !gxm_available) {
+                // M17-D22: libgxm exists only on the PS Vita, so the choice is a bad command line elsewhere rather
+                // than a renderer that fails later.
+                err = "--renderer gxm is PS Vita only";
+                return std::nullopt;
+            } else if (value == "gxm") {
+                o.renderer = Renderer::Gxm;
             } else {
-                err = "--renderer needs sdlgpu, gles2 or null";
+                err = gxm_available ? "--renderer needs sdlgpu, gles2, null or gxm"
+                                    : "--renderer needs sdlgpu, gles2 or null";
                 return std::nullopt;
             }
+            continue;
+        }
+        if (a.substr(0, 6) == "--gxm-" && a != "--gxm-identities") {
+            // The renderer's own options (M17-D22). Each is checked against --renderer gxm after the loop, because
+            // an option file may name them before the renderer.
+            if (first_gxm_option.empty()) first_gxm_option = std::string(a);
+            if (a == "--gxm-strict-bank") { o.gxm_strict_bank = true; continue; }
+            if (a == "--gxm-gles2-compat") { o.gxm_gles2_compat = true; continue; }
+            if (a == "--gxm-quantize-lod-bias") { o.gxm_quantize_lod_bias = true; continue; }
+            if (a == "--gxm-half-chains") { o.gxm_half_chains = true; continue; }
+            if (a == "--gxm-drop-depth-store") { o.gxm_drop_depth_store = true; continue; }
+            if (a == "--gxm-alpha-one-targets") { o.gxm_alpha_one_targets = true; continue; }
+            if (a == "--gxm-bank" || a == "--gxm-miss-file") {
+                // Device paths such as ux0:data/jsrf/gxm-bank.bin: kept as given, not resolved on the host.
+                if (i + 1 >= argc || std::string_view(argv[i + 1]).empty()) {
+                    err = std::string(a) + " needs a path";
+                    return std::nullopt;
+                }
+                (a == "--gxm-bank" ? o.gxm_bank_path : o.gxm_miss_path) = argv[++i];
+                continue;
+            }
+            err = "unknown option: " + std::string(a);
+            return std::nullopt;
+        }
+        if (a == "--gxm-identities") {
+            // Like --shader-identities: the collector writes into the folder during the run, so it must exist.
+            std::error_code ec;
+            if (i + 1 >= argc || !std::filesystem::is_directory(platform::file_path(argv[i + 1]), ec)) {
+                err = "--gxm-identities: folder does not exist";
+                return std::nullopt;
+            }
+            o.gxm_identity_dir = platform::file_path(argv[++i]);
             continue;
         }
         if (a == "--stack-scrub") {
@@ -443,6 +491,18 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         o.data = o.xbe.parent_path();
         if (o.data.empty()) o.data = ".";
     }
+    if (!first_gxm_option.empty() && o.renderer != Renderer::Gxm) {
+        err = first_gxm_option + " requires --renderer gxm";
+        return std::nullopt;
+    }
+    if (!o.gxm_identity_dir.empty() && o.renderer != Renderer::Null) {
+        err = "--gxm-identities requires --renderer null";
+        return std::nullopt;
+    }
+    if (o.gpu_vertices && o.renderer == Renderer::Gxm) {
+        err = "--gpu-vertices requires --renderer gles2 (gxm always runs NV2A vertices on the GPU)";
+        return std::nullopt;
+    }
     if (o.gpu_vertices && o.renderer != Renderer::Gles2) {
         err = "--gpu-vertices currently requires --renderer gles2";
         return std::nullopt;
@@ -527,7 +587,7 @@ bool read_option_file(const std::filesystem::path& path, std::vector<std::string
 
 static std::optional<Options> parse_options(int argc, char** argv, const std::filesystem::path& exe_dir,
                                             std::vector<std::string> files, uint32_t default_catch_up,
-                                            std::string& err) {
+                                            bool gxm_available, std::string& err) {
     std::vector<std::string> explicit_args;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
@@ -549,11 +609,16 @@ static std::optional<Options> parse_options(int argc, char** argv, const std::fi
     arguments.insert(arguments.end(), explicit_args.begin(), explicit_args.end());
     std::vector<char*> pointers;
     for (std::string& argument : arguments) pointers.push_back(argument.data());
-    return parse_arguments(int(pointers.size()), pointers.data(), exe_dir, default_catch_up, err);
+    return parse_arguments(int(pointers.size()), pointers.data(), exe_dir, default_catch_up, gxm_available, err);
 }
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
-    return parse_options(argc, argv, exe_dir, {}, 1, err);
+    return parse_options(argc, argv, exe_dir, {}, 1, JSRF_CLI_GXM_AVAILABLE, err);
+}
+
+std::optional<Options> parse_cli_with_gxm(int argc, char** argv, const std::filesystem::path& exe_dir,
+                                          bool gxm_available, std::string& err) {
+    return parse_options(argc, argv, exe_dir, {}, 1, gxm_available, err);
 }
 
 std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesystem::path& config, std::string& err) {
@@ -576,7 +641,7 @@ std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesyst
     // Spec M16-D12: 3 game ticks per shown frame on the Vita. Not a "--catch-up 3" among the defaults: that would
     // conflict with --deterministic, so parse_arguments resolves it once the whole command line is known.
     constexpr uint32_t kVitaCatchUp = 3;
-    return parse_options(argc, argv, "app0:", std::move(defaults), kVitaCatchUp, err);
+    return parse_options(argc, argv, "app0:", std::move(defaults), kVitaCatchUp, JSRF_CLI_GXM_AVAILABLE, err);
 }
 
 std::filesystem::path exe_dir() {

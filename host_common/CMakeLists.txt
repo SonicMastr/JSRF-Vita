@@ -19,6 +19,9 @@ elseif(VITA)
   target_sources(jsrf_host_common PRIVATE vita/platform.cpp)
   target_include_directories(jsrf_host_common PRIVATE ${CMAKE_SOURCE_DIR}/libs/xplat/src)
   target_link_libraries(jsrf_host_common PRIVATE SceLibKernel_stub SceIofilemgr_stub)
+  # M17-D22: --renderer gxm parses only where libgxm exists. Desktop builds leave it undefined, and the parser refuses
+  # the option there ("--renderer gxm is PS Vita only").
+  target_compile_definitions(jsrf_host_common PRIVATE JSRF_RHI_GXM_AVAILABLE)
 else()
   target_sources(jsrf_host_common PRIVATE posix/platform.cpp)
 endif()

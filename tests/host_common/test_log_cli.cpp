@@ -2,10 +2,13 @@
 
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
+#include <vector>
 #include <string>
 
 #include "cli.h"
+#include "gxm_options.h"
 #include "log.h"
 
 TEST_CASE("log lines carry time, thread and level") {
@@ -654,4 +657,111 @@ TEST_CASE("parse_cli: --catch-up above 1 with --deterministic is a bad command l
 
 TEST_CASE("kUsage names --catch-up") {
     CHECK(std::string(host::kUsage).find("[--catch-up <1-4>]") != std::string::npos);
+}
+
+// ---- M17-D22: the gxm renderer's options (a PC build has no libgxm; the Vita's acceptance path is in
+// test_cli_gxm_forced.cpp, which compiles with JSRF_RHI_GXM_AVAILABLE defined) ----
+
+namespace {
+std::optional<host::Options> parse_args(std::vector<std::string> args, std::string& err) {
+    std::vector<char*> argv;
+    for (std::string& a : args) argv.push_back(a.data());
+    return host::parse_cli(int(argv.size()), argv.data(), "C:/jsrf/bin", err);
+}
+}  // namespace
+
+TEST_CASE("M17-D22: --renderer gxm is a bad command line on a PC build") {
+#ifndef JSRF_RHI_GXM_AVAILABLE
+    std::string err;
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm"}, err));
+    CHECK(err == "--renderer gxm is PS Vita only");
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "vulkan"}, err));
+    CHECK(err == "--renderer needs sdlgpu, gles2 or null");
+#endif
+}
+
+TEST_CASE("M17-D22: every --gxm-* option needs --renderer gxm") {
+    const char* const flags[] = {"--gxm-strict-bank", "--gxm-gles2-compat", "--gxm-quantize-lod-bias",
+                                 "--gxm-half-chains", "--gxm-drop-depth-store", "--gxm-alpha-one-targets"};
+    for (const char* flag : flags) {
+        std::string err;
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", flag}, err));
+        CHECK(err == std::string(flag) + " requires --renderer gxm");
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", flag}, err));
+        CHECK(err == std::string(flag) + " requires --renderer gxm");
+    }
+    for (const char* option : {"--gxm-bank", "--gxm-miss-file"}) {
+        std::string err;
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "null", option, "ux0:data/x"}, err));
+        CHECK(err == std::string(option) + " requires --renderer gxm");
+    }
+}
+
+TEST_CASE("M17-D22: the gxm options default to off and the device paths") {
+    std::string err;
+    const auto options = parse_args({"jsrf", "--xbe", "d.xbe"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK_FALSE(options->gxm_strict_bank);
+    CHECK_FALSE(options->gxm_gles2_compat);
+    CHECK_FALSE(options->gxm_quantize_lod_bias);
+    CHECK_FALSE(options->gxm_half_chains);
+    CHECK_FALSE(options->gxm_drop_depth_store);
+    CHECK_FALSE(options->gxm_alpha_one_targets);
+    CHECK(options->gxm_bank_path == "ux0:data/jsrf/gxm-bank.bin");
+    CHECK(options->gxm_miss_path == "ux0:data/jsrf/gxm-misses.txt");
+    CHECK(options->gxm_identity_dir.empty());
+    CHECK(options->renderer == host::Renderer::SdlGpu);   // gles2 stays the default until M17-D17 passes
+    // The GpuOptions defaults are the same strings, so a host that maps nothing still gets the documented paths.
+    const rhi::GpuOptions gpu;
+    CHECK(gpu.gxm_bank_path == options->gxm_bank_path);
+    CHECK(gpu.gxm_miss_path == options->gxm_miss_path);
+    CHECK_FALSE(gpu.gxm_strict_bank);
+    CHECK_FALSE(gpu.gxm_gles2_compat);
+    CHECK_FALSE(gpu.gxm_quantize_lod_bias);
+    CHECK_FALSE(gpu.gxm_half_chains);
+    CHECK_FALSE(gpu.gxm_drop_depth_store);
+    CHECK_FALSE(gpu.gxm_alpha_one_targets);
+}
+
+TEST_CASE("M17-D22: --gxm-identities needs --renderer null and an existing folder") {
+    std::string err;
+    const std::string existing = std::filesystem::temp_directory_path().string();
+    auto options = parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "null", "--gxm-identities", existing}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->gxm_identity_dir == std::filesystem::path(existing));
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--gxm-identities", existing}, err));
+    CHECK(err == "--gxm-identities requires --renderer null");
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-identities", existing}, err));
+    CHECK(err == "--gxm-identities requires --renderer null");
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "null", "--gxm-identities", "Z:/jsrf/no/such"}, err));
+    CHECK(err == "--gxm-identities: folder does not exist");
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "null", "--gxm-identities"}, err));
+    CHECK(err == "--gxm-identities: folder does not exist");
+}
+
+TEST_CASE("M17-D22: option files take the gxm flags without a value and the paths with one") {
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "jsrf_gxm_options_test.cfg";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << "--gxm-strict-bank\n--gxm-bank ux0:data/other/bank.bin\n";
+    }
+    std::vector<std::string> args;
+    std::string err;
+    CHECK(host::read_option_file(file, args, err));
+    CHECK(args == std::vector<std::string>{"--gxm-strict-bank", "--gxm-bank", "ux0:data/other/bank.bin"});
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << "--gxm-half-chains yes\n";
+    }
+    args.clear();
+    CHECK_FALSE(host::read_option_file(file, args, err));
+    CHECK(err.find("--gxm-half-chains takes no value") != std::string::npos);
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+}
+
+TEST_CASE("kUsage names the gxm options") {
+    const std::string usage = host::kUsage;
+    CHECK(usage.find("--renderer gxm (PS Vita only)") != std::string::npos);
+    CHECK(usage.find("--gxm-identities <folder> (requires --renderer null") != std::string::npos);
 }

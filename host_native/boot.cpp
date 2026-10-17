@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "frame_stats.h"
+#include "gxm_options.h"
 #include "lockstep/cri_glue.h"
 #include "lockstep/frame_lockstep.h"
 #include "lockstep/header.h"
@@ -597,9 +598,14 @@ int boot(const Options& o) {
     gpu_options.experimental_gpu_vertices = o.gpu_vertices;
     gpu_options.probe_dir = o.probe_dir;
     gpu_options.shader_identity_dir = o.shader_identity_dir;
+    apply_gxm_options(o, gpu_options);
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
-    if (null_renderer) {
+    if (o.renderer == Renderer::Gxm) {
+        // The backend arrives with M17 Task 30; until then the Vita build parses the option and refuses it here,
+        // rather than falling through to a renderer the user did not ask for.
+        err = "the gxm renderer is not built into this host yet";
+    } else if (null_renderer) {
         backend = o.rhi_census.empty() ? std::unique_ptr<rhi::Backend>(rhi::create_null_backend())
                                        : rhi::create_census_backend(o.rhi_census, err);
     } else if (gles2) {
