@@ -319,11 +319,16 @@ void KeyDeriver::apply_texture_commands(const FrameList& frame) {
 SamplerWords draw_sampler_words(const DrawCall& draw, int stage, bool compat, const TextureDesc* desc) {
     const TextureBinding& binding = draw.textures[stage];
     Sampler sampler = binding.sampler;
-    // GLES2 keeps filters in the texture, so a texture bound at two stages samples with the last of their samplers
-    // (the order the backend binds in; direct_reads.cpp lod_free_stages does the same). GXM takes each binding's own.
+    // GLES2 keeps filters and addressing in the texture, so a texture bound at two stages samples with the last of their
+    // samplers (the order the backend binds in; direct_reads.cpp lod_free_stages does the same). GXM takes each
+    // binding's own. The LOD bias is not texture state on GLES2: each stage has its own shader uniform
+    // (program_inputs.cpp lod_bias_inputs), so the stage keeps its own bias in both modes.
     if (compat && binding.texture != 0)
         for (int later = stage + 1; later < 4; ++later)
-            if (draw.textures[later].texture == binding.texture) sampler = draw.textures[later].sampler;
+            if (draw.textures[later].texture == binding.texture) {
+                sampler = draw.textures[later].sampler;
+                sampler.lod_bias = binding.sampler.lod_bias;
+            }
     const bool white = binding.texture == 0;
     if (!desc || white) return make_sampler_words(sampler, 1, false, false, white);
     const bool target = desc->usage == TextureUsage::ColorTarget;

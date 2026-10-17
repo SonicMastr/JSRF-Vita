@@ -405,7 +405,7 @@ TEST_CASE("GXM program keys: compat changes the read bits of a partial-chain tex
     CHECK(deriver.derive(frame, draw, false).fragment == deriver.derive(frame, draw, true).fragment);
 }
 
-TEST_CASE("GXM program keys: compat gives both bindings of a shared texture the later stage's sampler") {
+TEST_CASE("GXM program keys: compat gives both bindings of a shared texture the later stage's filters, each its own bias") {
     auto compiled = snapshot(program_words(true), false);
     FrameList frame;
     KeyDeriver deriver;
@@ -416,8 +416,21 @@ TEST_CASE("GXM program keys: compat gives both bindings of a shared texture the 
     draw.textures[1].texture = 1;
     draw.textures[0].sampler.lod_bias = -0.8f;
     draw.textures[1].sampler.lod_bias = -0.75f;
+    // The LOD bias is each stage's own shader uniform on GLES2 (program_inputs.cpp lod_bias_inputs), only the texture's
+    // filters and addressing are shared (direct_reads.cpp lod_free_stages): stage 0 keeps -0.8, which is no exact
+    // eighth, so it stays a shader bias in compat too instead of taking stage 1's -0.75 as a control-word bias.
     CHECK(deriver.derive(frame, draw, false).fragment.reads[0].bias == BiasForm::ShaderBias);
-    CHECK(deriver.derive(frame, draw, true).fragment.reads[0].bias == BiasForm::ControlWord);
+    const DrawKeys compat = deriver.derive(frame, draw, true);
+    CHECK(compat.fragment.reads[0].bias == BiasForm::ShaderBias);
+    CHECK(compat.fragment.reads[1].bias == BiasForm::ControlWord);   // stage 1's own -0.75
+    // A later stage with no bias does not drop stage 0's bias.
+    draw.textures[1].sampler.lod_bias = 0.0f;
+    CHECK(deriver.derive(frame, draw, true).fragment.reads[0].bias == BiasForm::ShaderBias);
+    CHECK(deriver.derive(frame, draw, true).fragment.reads[1].bias == BiasForm::Dropped);
+    // The filters are the later stage's: with mipmaps off there it is one level with min == mag, where no bias reads.
+    draw.textures[1].sampler.mipmaps = false;
+    CHECK(deriver.derive(frame, draw, false).fragment.reads[0].bias == BiasForm::ShaderBias);
+    CHECK(deriver.derive(frame, draw, true).fragment.reads[0].bias == BiasForm::Dropped);
 }
 
 TEST_CASE("GXM program keys: the stage family keys its sampled stages and the combiner family does not") {

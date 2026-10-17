@@ -148,7 +148,7 @@ SamplerWords draw_sampler_words(const DrawCall& draw, int stage, bool compat, co
 class KeyDeriver {
 public:
     // `compat` is --gxm-gles2-compat (M17-D1's table): partial chains sample level 0 only and a texture bound at two
-    // stages takes the later stage's sampler at both. The collector derives both states of every draw.
+    // stages takes the later stage's filters and addressing at both (each stage keeps its own LOD bias). The collector derives both states of every draw.
     // `frame` supplies the vertex bytes of the opaque-alpha scan.
     DrawKeys derive(const FrameList& frame, const DrawCall& draw, bool compat) const;
 

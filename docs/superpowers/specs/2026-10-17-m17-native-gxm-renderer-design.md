@@ -153,7 +153,7 @@ fixtures against the reference instead, and a kept D12 lever that changes pixels
 | Difference | GXM | GLES2 on vitaGL | Switch |
 |---|---|---|---|
 | partial mip chains (common: 512² with 8 levels) | samples the supplied levels, as the NV2A does | level 0 only for an incomplete chain (`gl_formats.h:32-34`, `gl_formats.cpp:93-95`) | GXM samples level 0 only |
-| samplers | per binding (control words are copied by value at `sceGxmSetFragmentTexture`) | one per texture (`texture_store.h:10-12`) | the later stage's sampler on both bindings |
+| samplers | per binding (control words are copied by value at `sceGxmSetFragmentTexture`) | one per texture (`texture_store.h:10-12`) | the later stage's filters and addressing on both bindings; each stage keeps its own LOD bias (a per-stage uniform on GLES2) |
 | depth across passes | kept where a later pass reads it (M17-D4a) | lost: vitaGL never stores depth and drops a re-attached depth buffer; moved depth counts as unwritten (`texture_store.cpp:212-219`) | every scene starts at background depth with no load |
 | mirror on a sampled colour target | folded in the shader (M17-D7) | vitaGL's sampler on the linear target | none: fixtures check it against the reference |
 | LOD bias not an exact eighth | quantized only if D12 lever 1 is kept (`--gxm-quantize-lod-bias`) | exact `tex2Dbias` | the lever is off |
