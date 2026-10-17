@@ -363,27 +363,63 @@ TEST_CASE("GLES2 NV2A combiner pairs sample the same texels in both read setting
     }
 }
 
-TEST_CASE_TEMPLATE("unqualified fixed point-size layouts reject before desktop resource changes", Api, SdlGpuApi, Gles2Api) {
-    GpuFixture gpu(Api::kind);
-    if (!gpu.backend) return;
-    rhi::FrameList rejected; rejected.begin_frame(1);
-    rejected.create_texture(842351,{rhi::TextureFormat::RGBA8,1,1,1});
-    rejected.begin_pass({},{});
-    const float vertex[]={0,0,.5f,1,0,1,0,1,7};
+// A frame that creates texture `texture` and draws one pre-transformed green point at the centre whose explicit
+// PointSize is `size` pixels.
+rhi::FrameList point_size_frame(uint64_t n, rhi::TextureId texture, float size) {
+    rhi::FrameList f; f.begin_frame(n);
+    f.create_texture(texture,{rhi::TextureFormat::RGBA8,1,1,1});
+    f.begin_pass(rhi::Target::Backbuffer,color_clear(0,0,0));
+    const float vertex[]={0,0,.5f,1,0,1,0,1,size};
     rhi::DrawCall draw; draw.prim=rhi::Prim::PointList; draw.count=1;
+    draw.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Diffuse, rhi::StageArg::Current,
+                              rhi::StageOp::SelectArg1, rhi::StageArg::Diffuse, rhi::StageArg::Current};
     draw.layout.stride=36; draw.layout.count=3;
     draw.layout.attributes[0]={rhi::AttribSlot::Position,rhi::AttribType::Float4,0};
     draw.layout.attributes[1]={rhi::AttribSlot::Diffuse,rhi::AttribType::Float4,16};
     draw.layout.attributes[2]={rhi::AttribSlot::PointSize,rhi::AttribType::Float1,32};
-    draw.vertices=rejected.append(vertex,sizeof vertex); rejected.draw(draw);
-    rejected.end_pass(); rejected.present();
+    draw.vertices=f.append(vertex,sizeof vertex); f.draw(draw);
+    f.end_pass(); f.present();
+    return f;
+}
+
+// A point-size frame a backend refuses must fail before it changes any resource: the next frame may create the same
+// texture. SDL GPU has no fixed point-size entry and refuses every such layout. GLES2 draws explicit fixed sizes since
+// the M16 point work (docs/superpowers/notes/2026-10-11-m16-gles2-points.md: "negative/nonfinite sizes fail before
+// resource commands"), so it refuses only an invalid size, and draws a valid one at that size.
+TEST_CASE_TEMPLATE("unqualified fixed point-size layouts reject before desktop resource changes", Api, SdlGpuApi, Gles2Api) {
+    TempDir dir("jsrf_point_size_test");
+    rhi::SdlGpuOptions options;
+    options.probe_frames = {3};
+    options.probe_dir = dir.path.string();
+    GpuFixture gpu(Api::kind, options);
+    if (!gpu.backend) return;
+    const bool draws_point_sizes = Api::kind == BackendKind::Gles2;
     std::string err;
-    CHECK_FALSE(gpu.backend->execute(rejected,err));
-    CHECK(err=="per-vertex fixed point sizes are unavailable on this backend");
+    CHECK_FALSE(gpu.backend->execute(point_size_frame(1, 842351, draws_point_sizes ? -1.0f : 7.0f),err));
+    CHECK(err==(draws_point_sizes ? "point size must be finite and nonnegative" :
+                                    "per-vertex fixed point sizes are unavailable on this backend"));
     rhi::FrameList valid; valid.begin_frame(2);
     valid.create_texture(842351,{rhi::TextureFormat::RGBA8,1,1,1});
     valid.begin_pass({},{}); valid.end_pass(); valid.present();
     CHECK_MESSAGE(gpu.backend->execute(valid,err),err);
+    if (!draws_point_sizes) return;
+    // GL rasterizes a 7-pixel point as the 7x7 square around its window position (320, 240), x and y in 316.5..323.5.
+    // Pixels well inside that square on both axes are green; pixels a few beyond its edges keep the black clear. The
+    // pixels on the square's edges are left out: which of them a driver covers is not part of this test.
+    CHECK_MESSAGE(gpu.backend->execute(point_size_frame(3, 842352, 7.0f),err),err);
+    const std::filesystem::path bmp = dir.path / "frame_3.bmp";
+    REQUIRE(std::filesystem::exists(bmp));
+    for (const int at : {318, 320, 322}) {
+        CAPTURE(at);
+        const Rgb across = bmp_pixel(bmp, at, 240), down = bmp_pixel(bmp, 320, at - 80);
+        CHECK(across.r == 0); CHECK(across.g == 255); CHECK(across.b == 0);
+        CHECK(down.r == 0); CHECK(down.g == 255); CHECK(down.b == 0);
+    }
+    for (const int at : {313, 327}) {
+        CAPTURE(at);
+        CHECK(bmp_pixel(bmp, at, 240).g == 0);
+        CHECK(bmp_pixel(bmp, 320, at - 80).g == 0);
+    }
 }
 
 TEST_CASE("the SDL GPU backend clears and presents frames to a window, on Direct3D 12") {
