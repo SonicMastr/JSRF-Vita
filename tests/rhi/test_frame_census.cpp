@@ -720,17 +720,18 @@ TEST_CASE("RHI census full model counts the bank's programs and the patched fami
     CHECK(patched.vertex_keys == patched.nv2a_strict_keys + patched.nv2a_bounded_keys + patched.fixed_keys);
     CHECK(patched.fragment_keys == patched.stage_keys + patched.combiner_keys);
     CHECK(patched.fixed_keys >= 1);
-    // Vertex: (fixed key, layout a), (fixed key, layout wide) and the NV2A program at its layout; the combiner draw
-    // is at layout a again and adds none.
-    CHECK(patched.patched_vertex == 3);
+    // Vertex: (fixed key, layout a), (fixed key, layout wide), the NV2A program at its layout, and the combiner draw's
+    // own fixed key at layout a (a combiner reads every output, so its vertex program is not the stage one,
+    // FixedVertexKey::stage_fragment).
+    CHECK(patched.patched_vertex == 4);
     // Fragment: (stage, opaque), (stage, blend), (combiner, opaque); the NV2A draw adds (stage, opaque) again.
     CHECK(patched.patched_fragment == 3);
-    CHECK(patched.peak_frame_patched_vertex == 3);
+    CHECK(patched.peak_frame_patched_vertex == 4);
     CHECK(patched.peak_frame_patched_fragment == 3);
     CHECK(patched.compat_added_fragment_keys == 0);
     std::ostringstream report; census.write_json(report);
     CHECK(report.str().find("\"patched_families\":{") != std::string::npos);
-    CHECK(report.str().find("\"patched_vertex\":3") != std::string::npos);
+    CHECK(report.str().find("\"patched_vertex\":4") != std::string::npos);
 }
 
 TEST_CASE("RHI census full model counts the fragment keys only --gxm-gles2-compat adds (M17-D10)") {
