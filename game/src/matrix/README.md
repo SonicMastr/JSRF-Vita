@@ -20,7 +20,10 @@ payload priority and invalid-result bits are preserved (M15-D13). Matrix rows
 remain live between points, and descriptor fields are captured before the loop
 so overlapping output keeps the original order. The SSE and NEON paths retain
 their existing vector implementation. Permanent batch regressions live in
-`tests/game/test_matrix_batch.cpp`; actual ARM qualification and repeated JSRF
+`tests/game/test_matrix_batch.cpp`. Only the scalar `Float4` takes this branch (SSE
+and NEON take the vector one), so `scripts/portable_check.sh` also builds and runs
+the game tests with `-DJSRF_FLOAT4_SCALAR` (its `linux-gcc-scalar` pass); that pass
+is what runs the file against the scalar tree. Actual ARM qualification and repeated JSRF
 CPU measurements are recorded in the
 [promotion note](../../../docs/superpowers/notes/2026-10-15-m16-matrix-batch-promotion.md)
 and [optimization guide](../../../docs/optimizations.md).

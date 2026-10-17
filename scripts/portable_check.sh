@@ -10,6 +10,9 @@
 #   2. Clang, Linux x86-64: the same.
 #   2b. GCC for x86-64-v3, when the CPU has FMA: the compiler could then contract a * b + c into one fused
 #      multiply-add, so the tests show that the build forbids it (spec M9-D6 a).
+#   2c. GCC with JSRF_FLOAT4_SCALAR: the Vita builds the game with the scalar Float4 (ARMv7 without
+#      JSRF_FLOAT4_ARMV7_NEON, spec M9-D5), and game/src/matrix/transform.cpp's transform_points has a scalar branch
+#      only that build takes, so this pass runs the game tests on the scalar backend.
 #   3. ARMv7: compile the libraries with VitaSDK's GCC (cmake/toolchains/armv7-gcc.cmake), when it is installed.
 #   4. AArch64: build and run under qemu-aarch64 when the cross compiler and the emulator are installed; compile only
 #      when just the compiler is; otherwise say how to install them.
@@ -68,6 +71,9 @@ if grep -qw fma /proc/cpuinfo 2> /dev/null; then
 else
     step "linux-gcc-fma skipped: this CPU has no FMA"
 fi
+
+build_and_test linux-gcc-scalar -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+    "-DCMAKE_CXX_FLAGS=-DJSRF_FLOAT4_SCALAR"
 
 vitasdk="${VITASDK:-/usr/local/vitasdk}"
 if [ -x "$vitasdk/bin/arm-vita-eabi-g++" ]; then
