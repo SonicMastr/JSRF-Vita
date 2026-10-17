@@ -15,6 +15,6 @@ const GxmCombinerBankEntry* match_combiner_bank(GxmCombinerBank bank, const Draw
     return nullptr;
 }
 bool build_combiner_cg(const GxmCombinerKey& key, std::string& source, std::string& reason) {
-    return gles2::build_combiner_source({key}, source, reason, gles2::CombinerDialect::NativeCg);
+    return gles2::build_combiner_source({key}, source, reason, gles2::CombinerDialect::LegacyCg);
 }
 } // namespace rhi::gxm

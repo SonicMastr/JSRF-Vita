@@ -158,11 +158,179 @@ TEST_CASE("combiner source: direct-read bits are structural and kept only for st
     CHECK(bump0.unit_q == 1);
 }
 
-TEST_CASE("combiner source: the native Cg dialect ignores direct-read bits and the GXM words are unchanged") {
-    const auto plain = rhi::gles2::make_combiner_key(textured_combiner());
-    auto direct = plain;
-    rhi::gles2::set_direct_reads(direct, 15, 15);
-    CHECK(direct.words == plain.words);
-    CHECK(combiner_source(direct, rhi::gles2::CombinerDialect::NativeCg) ==
-          combiner_source(plain, rhi::gles2::CombinerDialect::NativeCg));
+
+// ---- The native Cg dialect (spec M17-D6, D8, D9; plan Task 16) ----
+
+namespace {
+using rhi::gles2::NativeCgField;
+using rhi::gles2::NativeCgInterface;
+
+NativeCgField float4_field(const char* name, uint16_t offset) { return {name, offset, 16}; }
+NativeCgField float_field(const char* name, uint16_t offset) { return {name, offset, 4}; }
+
+// A textured stage whose output is the texture times the stage constant c0: it reads stage_c0_0 and the texture.
+rhi::DrawCall tinted_texture(uint32_t mode = 1) {
+    auto draw = textured_combiner(mode);
+    draw.combiner.rgb_inputs[0] = 0x08010000;   // r0.rgb = tex0 * c0
+    return draw;
+}
+
+std::string native_cg(const rhi::gles2::CombinerKey& key, const NativeCgInterface& block) {
+    std::string source, reason;
+    REQUIRE_MESSAGE(rhi::gles2::build_native_cg_combiner(key, block, source, reason), reason);
+    return source;
+}
+}  // namespace
+
+TEST_CASE("NativeCg emits direct tex2D for unit_q and control-word-bias stages") {
+    const auto key = rhi::gles2::make_combiner_key(tinted_texture());
+    NativeCgInterface block;
+    block.fields = {float4_field("stage_c0_0", 0)};
+    block.reads[0].unit_q = true;   // shader_bias stays false: the bias is dropped or in the control word
+    const auto source = native_cg(key, block);
+    CHECK(source.find("tex2D(stage_texture0, frag_uv0.xy)") != std::string::npos);
+    CHECK(source.find("gxm_sample") == std::string::npos);
+    CHECK(source.find("native_sampling") == std::string::npos);
+    CHECK(source.find("tex2Dbias") == std::string::npos);
+    CHECK(source.find("tex2Dproj") == std::string::npos);
+    CHECK(source.find("lod_bias") == std::string::npos);
+}
+
+TEST_CASE("NativeCg divides by w itself unless the stage is unit_q, because tex2Dproj does not map w = 0 to 1") {
+    const auto key = rhi::gles2::make_combiner_key(tinted_texture());
+    NativeCgInterface block;
+    block.fields = {float4_field("stage_c0_0", 0)};
+    const auto source = native_cg(key, block);
+    CHECK(source.find("tex2D(stage_texture0, frag_uv0.xy / (frag_uv0.w == 0.0 ? 1.0 : frag_uv0.w))") !=
+          std::string::npos);
+    CHECK(source.find("tex2Dproj") == std::string::npos);
+}
+
+TEST_CASE("NativeCg keeps tex2Dbias for a shader-bias stage") {
+    const auto key = rhi::gles2::make_combiner_key(tinted_texture());
+    NativeCgInterface block;
+    block.fields = {float4_field("stage_c0_0", 0), float_field("lod_bias_0", 16)};
+    block.reads[0].unit_q = true;
+    block.reads[0].shader_bias = true;
+    const auto source = native_cg(key, block);
+    CHECK(source.find("tex2Dbias(stage_texture0, float4(frag_uv0.xy, 0.0, lod_bias_0))") != std::string::npos);
+    CHECK(source.find("uniform float lod_bias_0 : BUFFER[0];") != std::string::npos);
+}
+
+TEST_CASE("NativeCg declares only the layout's fields in a register_buffer block, in order and at their offsets") {
+    // A shader-bias read of stage 2 only: lanes 0 and 1 of the shared bias register are gaps the block must pad, so
+    // lod_bias_2 lands at register + 8 where the CPU writes it (uniform_plan.cpp).
+    auto draw = tinted_texture();
+    draw.program.combiner_textures = 4;
+    draw.combiner.texture_modes[0] = 0;
+    draw.combiner.texture_modes[2] = 1;
+    draw.combiner.rgb_inputs[0] = 0x0A010000;   // tex2 * c0
+    draw.program.alpha_test = rhi::CompareFunc::Greater;
+    const auto key = rhi::gles2::make_combiner_key(draw);
+    NativeCgInterface block;
+    block.fields = {float4_field("stage_c0_0", 0), float4_field("alpha_test", 16), float_field("lod_bias_2", 40)};
+    block.reads[2].shader_bias = true;
+    const auto source = native_cg(key, block);
+    const auto pragma = source.find("#pragma register_buffer BUFFER[0]");
+    const auto c0 = source.find("uniform float4 stage_c0_0 : BUFFER[0];");
+    const auto alpha = source.find("uniform float4 alpha_test : BUFFER[0];");
+    const auto pad0 = source.find("uniform float lod_pad_0 : BUFFER[0];");
+    const auto pad1 = source.find("uniform float lod_pad_1 : BUFFER[0];");
+    const auto bias = source.find("uniform float lod_bias_2 : BUFFER[0];");
+    REQUIRE(pragma != std::string::npos);
+    CHECK(pragma < c0);
+    CHECK(c0 < alpha);
+    CHECK(alpha < pad0);
+    CHECK(pad0 < pad1);
+    CHECK(pad1 < bias);
+    CHECK(source.find("lod_pad_2") == std::string::npos);
+    // No other numeric uniform.
+    CHECK(source.find("final_c0") == std::string::npos);
+    CHECK(source.find("fog_color") == std::string::npos);
+    // The four samplers keep their explicit units.
+    for (int unit = 0; unit < 4; ++unit)
+        CHECK(source.find("uniform sampler2D stage_texture" + std::to_string(unit) + " : TEXUNIT" +
+                          std::to_string(unit) + ";") != std::string::npos);
+}
+
+TEST_CASE("NativeCg refuses a block that differs from what the program reads") {
+    const auto key = rhi::gles2::make_combiner_key(tinted_texture());
+    std::string source, reason;
+    NativeCgInterface missing;   // the program reads stage_c0_0
+    CHECK_FALSE(rhi::gles2::build_native_cg_combiner(key, missing, source, reason));
+    CHECK(source.empty());
+    CHECK(reason.find("stage_c0_0") != std::string::npos);
+    NativeCgInterface extra;
+    extra.fields = {float4_field("stage_c0_0", 0), float4_field("fog_color", 16)};
+    CHECK_FALSE(rhi::gles2::build_native_cg_combiner(key, extra, source, reason));
+    CHECK(reason.find("fog_color") != std::string::npos);
+    NativeCgInterface unplaceable;   // a float4 must start on a 64-bit boundary
+    unplaceable.fields = {float_field("lod_bias_0", 0), float4_field("stage_c0_0", 4)};
+    CHECK_FALSE(rhi::gles2::build_native_cg_combiner(key, unplaceable, source, reason));
+    CHECK(reason.find("stage_c0_0") != std::string::npos);
+}
+
+TEST_CASE("NativeCg folds Mirror for target stages") {
+    const auto key = rhi::gles2::make_combiner_key(tinted_texture());
+    NativeCgInterface block;
+    block.fields = {float4_field("stage_c0_0", 0)};
+    block.reads[0].fold_u = true;
+    auto source = native_cg(key, block);
+    CHECK(source.find("float mirror_fold(float coordinate)") != std::string::npos);
+    CHECK(source.find("1.0 - abs(frac(coordinate * 0.5) * 2.0 - 1.0)") != std::string::npos);
+    CHECK(source.find("sample_uv0.x = mirror_fold(sample_uv0.x);") != std::string::npos);
+    CHECK(source.find("sample_uv0.y = mirror_fold") == std::string::npos);
+    CHECK(source.find("tex2D(stage_texture0, sample_uv0)") != std::string::npos);
+    block.reads[0].fold_v = true;
+    source = native_cg(key, block);
+    CHECK(source.find("sample_uv0.y = mirror_fold(sample_uv0.y);") != std::string::npos);
+    // A stage that does not fold carries neither the helper nor the statements.
+    block.reads[0] = {};
+    source = native_cg(key, block);
+    CHECK(source.find("mirror_fold") == std::string::npos);
+}
+
+TEST_CASE("NativeCg folds the coordinates a bump stage computed") {
+    auto draw = textured_combiner(1);
+    draw.program.combiner_textures = 3;
+    draw.combiner.texture_modes[1] = 6;
+    draw.combiner.rgb_inputs[0] = 0x09010000;   // tex1 * c0
+    const auto key = rhi::gles2::make_combiner_key(draw);
+    NativeCgInterface block;
+    block.fields = {float4_field("stage_c0_0", 0), float4_field("bump_1", 16)};
+    block.reads[1].fold_v = true;
+    const auto source = native_cg(key, block);
+    CHECK(source.find("sample_uv1 = frag_uv1.xy + bump_offset(value_tex0, bump_1);") != std::string::npos);
+    CHECK(source.find("sample_uv1.y = mirror_fold(sample_uv1.y);") != std::string::npos);
+}
+
+TEST_CASE("NativeCg: a stage without a bound texture costs no read and no block") {
+    auto draw = textured_combiner();
+    draw.program.combiner_textures = 0;   // the stage has a mode but no texture: the generic backend's white
+    NativeCgInterface block;
+    const auto source = native_cg(rhi::gles2::make_combiner_key(draw), block);
+    CHECK(source.find("tex2D") == std::string::npos);
+    CHECK(source.find("#pragma") == std::string::npos);
+}
+
+TEST_CASE("the legacy diagnostic Cg keeps its software sampler and the plain entry refuses NativeCg") {
+    const auto key = rhi::gles2::make_combiner_key(textured_combiner());
+    const auto legacy = combiner_source(key, rhi::gles2::CombinerDialect::LegacyCg);
+    CHECK(legacy.find("gxm_sample(") != std::string::npos);
+    std::string source, reason;
+    CHECK_FALSE(rhi::gles2::build_combiner_source(key, source, reason, rhi::gles2::CombinerDialect::NativeCg));
+    CHECK(source.empty());
+    CHECK(reason.find("build_native_cg_combiner") != std::string::npos);
+}
+
+TEST_CASE("NativeCg: read bits of a stage the program does not sample change nothing") {
+    // Stage 0 is a mode-0 stage with no read: its fold and bias bits cannot reach the source, so the helper is absent.
+    const auto key = rhi::gles2::make_combiner_key(tinted_texture(0));
+    NativeCgInterface block;
+    block.fields = {float4_field("stage_c0_0", 0)};
+    const auto plain = native_cg(key, block);
+    block.reads[0].fold_u = true;
+    block.reads[0].unit_q = true;
+    CHECK(native_cg(key, block) == plain);
+    CHECK(plain.find("mirror_fold") == std::string::npos);
 }

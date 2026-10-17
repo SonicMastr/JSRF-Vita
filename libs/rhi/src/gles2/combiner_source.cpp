@@ -1,5 +1,6 @@
 #include "gles2/combiner_source.h"
 #include <cctype>
+#include <set>
 #include "gxm_sampling_source.h"
 
 namespace rhi::gles2 {
@@ -144,7 +145,16 @@ uniform vec4 fog_color;
 uniform vec4 bump_0, bump_1, bump_2, bump_3;
 )GLSL";
 
-void textures_source(std::string& out, const CombinerKey& key, CombinerDialect dialect) {
+bool is_cg(CombinerDialect dialect) { return dialect != CombinerDialect::GlslEs; }
+
+// Mirror addressing of a LINEAR colour target, folded in the shader (spec M17-D7): u' = 1 - |2 * frac(u / 2) - 1|. The
+// samples then use CLAMP and the hardware filter, which for a one-level image takes the taps and weights MIRROR would.
+const char kMirrorFoldCg[] = R"CG(float mirror_fold(float coordinate) {
+  return 1.0 - abs(frac(coordinate * 0.5) * 2.0 - 1.0);
+}
+)CG";
+
+void textures_source(std::string& out, const CombinerKey& key, CombinerDialect dialect, const NativeCgInterface* cg) {
     bool has_bump = false;
     for (size_t i = 0; i < 4; ++i) has_bump |= key.words[kTextureModes + i] == 6;
     if (has_bump) {
@@ -162,6 +172,16 @@ vec2 bump_offset(vec4 previous, vec4 coefficients) {
 )GLSL";
     }
     if (dialect == CombinerDialect::NativeCg) {
+        for (unsigned i = 0; i < 4; ++i) {
+            const uint32_t mode = key.words[kTextureModes + i];
+            const bool sampled = (mode == 1 || mode == 2 || mode == 6) && (key.words[kTextures] & (1u << i)) != 0;
+            if (sampled && (cg->reads[i].fold_u || cg->reads[i].fold_v)) { out += kMirrorFoldCg; break; }
+        }
+        // Every read is unconditional: an unbound stage binds the 1x1 white texture (M17-D9).
+        out += "float4 main(float4 frag_diffuse : COLOR0, float4 frag_specular : COLOR1,\n"
+               "  float4 frag_uv0 : TEXCOORD0, float4 frag_uv1 : TEXCOORD1,\n"
+               "  float4 frag_uv2 : TEXCOORD2, float4 frag_uv3 : TEXCOORD3) : COLOR0 {\n";
+    } else if (dialect == CombinerDialect::LegacyCg) {
         out += gxm::kSamplingCg;
         for (unsigned i=0;i<4;++i) {
             const auto mode=key.words[kTextureModes+i];
@@ -188,9 +208,11 @@ vec2 bump_offset(vec4 previous, vec4 coefficients) {
         } else if ((key.words[kTextures] & (1u << i)) == 0) {
             out += "  vec4 " + tex + " = vec4(1.0);\n"; // Generic backend binds its opaque-white fallback texture.
         } else {
-            // set_direct_reads leaves these bits zero for NativeCg's keys (the GXM bank); ignore them there anyway.
+            // The Cg dialects ignore these two bits: NativeCg takes its own from the program key (below), LegacyCg has none.
             const uint32_t bit = 1u << i;
-            const bool unit_q = dialect == CombinerDialect::GlslEs && (key.unit_q & bit) != 0;
+            const bool native = dialect == CombinerDialect::NativeCg;
+            // NativeCg takes its bits from the program key's reads (M17-D10); the CombinerKey's own stay unused there.
+            const bool unit_q = native ? cg->reads[i].unit_q : dialect == CombinerDialect::GlslEs && (key.unit_q & bit) != 0;
             const bool lod_free = dialect == CombinerDialect::GlslEs && (key.lod_free & bit) != 0;
             // PROJECT2D divides by w, w = 0 counting as 1 (M5 §2.1). With unit_q, w is 1 at every vertex
             // (direct_reads.h), and the varying is read as it arrives so the read can be non-dependent.
@@ -209,7 +231,23 @@ vec2 bump_offset(vec4 previous, vec4 coefficients) {
             // An LOD-free stage omits the bias argument: GLSL ES's texture2D without a bias is the same lookup as
             // with a bias of 0, and lod_free promises the bias cannot change the result (direct_reads.h).
             const std::string bias = lod_free ? "" : std::string(", lod_bias.") + components[i];
-            if (dialect == CombinerDialect::NativeCg)
+            if (dialect == CombinerDialect::NativeCg) {
+                const NativeCgStageRead& read = cg->reads[i];
+                // A folded coordinate is computed, so the read is a dependent one (M17-D8); name the coordinates.
+                const bool fold = read.fold_u || read.fold_v;
+                std::string uv_name = coords;
+                if (fold) {
+                    uv_name = "sample_uv" + index;
+                    out += "  vec2 " + uv_name + " = " + coords + ";\n";
+                    if (read.fold_u) out += "  " + uv_name + ".x = mirror_fold(" + uv_name + ".x);\n";
+                    if (read.fold_v) out += "  " + uv_name + ".y = mirror_fold(" + uv_name + ".y);\n";
+                }
+                // tex2Dbias takes the bias in the fourth coordinate; the bias is the stage's uniform lane (M17-D6).
+                // Every other bias form is a plain tex2D: the bias is 0, or it is in the control word.
+                out += "  vec4 " + tex + " = " + (read.shader_bias
+                    ? "tex2Dbias(stage_texture" + index + ", vec4(" + uv_name + ", 0.0, lod_bias_" + index + "));\n"
+                    : "tex2D(stage_texture" + index + ", " + uv_name + ");\n");
+            } else if (dialect == CombinerDialect::LegacyCg)
                 out += "  vec4 "+tex+" = native_sample_"+index+"("+coords+");\n";
             else
             out += "  vec4 " + tex + " = texture2D(stage_texture" + index + ", " + coords + bias + ");\n";
@@ -242,15 +280,15 @@ void final_source(std::string& out, const CombinerKey& key, CombinerDialect dial
         // Strict psp2cgc rejects a statically unconditional discard (D8210)
         // and any required return after it (D6203). The native binding always
         // writes zero to alpha_test.x; retain that uniform-controlled kill.
-        out += dialect == CombinerDialect::NativeCg ? "  if (alpha_test.x == 0.0) discard;\n"
-                                                     : "  discard;\n";
+        out += is_cg(dialect) ? "  if (alpha_test.x == 0.0) discard;\n"
+                              : "  discard;\n";
     } else if (alpha != uint32_t(CompareFunc::Always)) {
         const char* const comparisons[] = {"", "<", "==", "<=", ">", "!=", ">=", ""};
         out += "  float alpha_value = floor(color.a * 255.0 + 0.5);\n";
         out += "  float alpha_reference = floor(alpha_test.y * 255.0 + 0.5);\n";
         out += "  if (!(alpha_value " + std::string(comparisons[alpha]) + " alpha_reference)) discard;\n";
     }
-    out += dialect == CombinerDialect::NativeCg ? "  return color;\n}\n" : "  gl_FragColor = color;\n}\n";
+    out += is_cg(dialect) ? "  return color;\n}\n" : "  gl_FragColor = color;\n}\n";
 }
 std::string native_vocabulary(const std::string& source) {
     std::string out;
@@ -271,6 +309,27 @@ std::string native_vocabulary(const std::string& source) {
         out+=token;
     }
     return out;
+}
+bool validate_key(const CombinerKey& key, std::string& reason) {
+    if (key.words[kStageCount] > 8) { reason = "more than eight combiner stages"; return false; }
+    if (key.words[kAlpha] > uint32_t(CompareFunc::Always)) { reason = "unknown alpha comparison"; return false; }
+    for (size_t i = 0; i < 4; ++i) {
+        const uint32_t mode = key.words[kTextureModes + i];
+        if (mode != 0 && mode != 1 && mode != 2 && mode != 4 && mode != 6) {
+            reason = "unsupported texture mode " + number(mode); return false;
+        }
+    }
+    return true;
+}
+
+// Everything after the texture reads: the input registers, the general stages and the final combiner.
+void emit_registers_and_stages(std::string& out, const CombinerKey& key, CombinerDialect dialect) {
+    out += "  vec4 value_v0 = frag_diffuse;\n  vec4 value_v1 = frag_specular;\n";
+    out += "  vec4 value_r0 = vec4(0.0, 0.0, 0.0, ";
+    out += key.words[kTextureModes] == 0 ? "1.0);\n" : "value_tex0.a);\n";
+    out += "  vec4 value_r1 = vec4(0.0);\n  vec3 value_ef = vec3(0.0);\n  vec3 value_v1r0 = vec3(0.0);\n";
+    for (uint32_t i = 0; i < key.words[kStageCount]; ++i) stage_source(out, key, i);
+    final_source(out, key, dialect);
 }
 } // namespace
 
@@ -306,18 +365,95 @@ void set_direct_reads(CombinerKey& key, uint8_t lod_free, uint8_t unit_q) {
     key.unit_q = uint8_t(unit_q & projected);
 }
 
+namespace {
+// ---- the native Cg program's uniform block (spec M17-D6) ----
+
+// The name of a numeric uniform some combiner source can read, or false for any other token. The set is closed: these
+// are the names read_register, textures_source and final_source write.
+bool is_combiner_uniform_name(const std::string& token) {
+    if (token == "final_c0" || token == "final_c1" || token == "fog_color" || token == "alpha_test") return true;
+    for (const char* prefix : {"stage_c0_", "stage_c1_", "bump_", "lod_bias_"}) {
+        const std::string head(prefix);
+        if (token.size() <= head.size() || token.compare(0, head.size(), head) != 0) continue;
+        bool digits = true;
+        for (size_t at = head.size(); at < token.size(); ++at) digits = digits && std::isdigit(static_cast<unsigned char>(token[at]));
+        if (digits) return true;
+    }
+    return false;
+}
+
+std::set<std::string> uniforms_read(const std::string& body) {
+    std::set<std::string> names;
+    for (size_t at = 0; at < body.size();) {
+        if (!std::isalpha(static_cast<unsigned char>(body[at])) && body[at] != '_') { ++at; continue; }
+        const size_t start = at++;
+        while (at < body.size() && (std::isalnum(static_cast<unsigned char>(body[at])) || body[at] == '_')) ++at;
+        const std::string token = body.substr(start, at - start);
+        if (is_combiner_uniform_name(token)) names.insert(token);
+    }
+    return names;
+}
+
+// One register_buffer block, BUFFER[0], declared in layout order. psp2cgc allocates a user buffer's uniforms in
+// declaration order, never strips them, and starts a float vector on a 64-bit boundary and a float on a 32-bit one (SDK
+// libgxm programming guide, "Uniforms"); psp2shaderperf shows the offsets of a compiled block in words. The LOD-bias
+// lanes sit at register + 4 * stage, so a stage that does not bias leaves a one-word gap, which a placeholder float
+// fills: the next lane then lands where the CPU writes it.
+bool uniform_block(const NativeCgInterface& interface_, std::string& out, std::string& reason) {
+    if (interface_.fields.empty()) return true;
+    out += "#pragma register_buffer BUFFER[0]\n";
+    size_t cursor = 0, pads = 0;
+    for (const NativeCgField& field : interface_.fields) {
+        if (field.size != 16 && field.size != 4) { reason = "field " + field.name + " has size " + number(field.size); return false; }
+        if (field.offset < cursor || field.offset % 4 != 0 || (field.size == 16 && field.offset % 8 != 0)) {
+            reason = "field " + field.name + " at offset " + number(field.offset) + " is not placeable after offset " + number(uint32_t(cursor));
+            return false;
+        }
+        for (; cursor < field.offset; cursor += 4) out += "uniform float lod_pad_" + number(uint32_t(pads++)) + " : BUFFER[0];\n";
+        out += std::string("uniform ") + (field.size == 16 ? "float4 " : "float ") + field.name + " : BUFFER[0];\n";
+        cursor += field.size;
+    }
+    return true;
+}
+} // namespace
+
+bool build_native_cg_combiner(const CombinerKey& key, const NativeCgInterface& interface_, std::string& source,
+                              std::string& reason) {
+    source.clear(); reason.clear();
+    if (!validate_key(key, reason)) return false;
+    std::string declarations;
+    if (!uniform_block(interface_, declarations, reason)) return false;
+    // Sampler slots are explicit even after dead-code removal.
+    for (unsigned i = 0; i < 4; ++i)
+        declarations += "uniform sampler2D stage_texture" + number(i) + " : TEXUNIT" + number(i) + ";\n";
+
+    std::string body;
+    textures_source(body, key, CombinerDialect::NativeCg, &interface_);
+    emit_registers_and_stages(body, key, CombinerDialect::NativeCg);
+    body = native_vocabulary(body);
+
+    // The block and the program must agree exactly (see the header).
+    const std::set<std::string> read = uniforms_read(body);
+    std::set<std::string> declared;
+    for (const NativeCgField& field : interface_.fields) declared.insert(field.name);
+    for (const std::string& name : read)
+        if (declared.count(name) == 0) { reason = "the program reads " + name + ", which the uniform block lacks"; return false; }
+    for (const std::string& name : declared)
+        if (read.count(name) == 0) { reason = "the uniform block declares " + name + ", which the program never reads"; return false; }
+
+    source = declarations + body;
+    return true;
+}
+
 bool build_combiner_source(const CombinerKey& key, std::string& source, std::string& reason, CombinerDialect dialect) {
     source.clear(); reason.clear();
-    if (key.words[kStageCount] > 8) { reason = "more than eight combiner stages"; return false; }
-    if (key.words[kAlpha] > uint32_t(CompareFunc::Always)) { reason = "unknown alpha comparison"; return false; }
-    for (size_t i = 0; i < 4; ++i) {
-        const uint32_t mode = key.words[kTextureModes + i];
-        if (mode != 0 && mode != 1 && mode != 2 && mode != 4 && mode != 6) {
-            reason = "unsupported texture mode " + number(mode); return false;
-        }
-    }
-    source = kHeader;
     if (dialect == CombinerDialect::NativeCg) {
+        reason = "the native Cg dialect needs the program key's read bits and uniform layout: use build_native_cg_combiner";
+        return false;
+    }
+    if (!validate_key(key, reason)) return false;
+    source = kHeader;
+    if (dialect == CombinerDialect::LegacyCg) {
         // Omit GL precision/varying declarations; native entry semantics carry
         // the inputs. Sampler slots are explicit even after dead-code removal.
         source=source.substr(source.find("uniform sampler2D"));
@@ -327,14 +463,9 @@ bool build_combiner_source(const CombinerKey& key, std::string& source, std::str
         }
     }
     if (key.words[kAlpha] != uint32_t(CompareFunc::Always)) source += "uniform vec4 alpha_test;\n";
-    textures_source(source, key, dialect);
-    source += "  vec4 value_v0 = frag_diffuse;\n  vec4 value_v1 = frag_specular;\n";
-    source += "  vec4 value_r0 = vec4(0.0, 0.0, 0.0, ";
-    source += key.words[kTextureModes] == 0 ? "1.0);\n" : "value_tex0.a);\n";
-    source += "  vec4 value_r1 = vec4(0.0);\n  vec3 value_ef = vec3(0.0);\n  vec3 value_v1r0 = vec3(0.0);\n";
-    for (uint32_t i = 0; i < key.words[kStageCount]; ++i) stage_source(source, key, i);
-    final_source(source, key, dialect);
-    if (dialect == CombinerDialect::NativeCg) source=native_vocabulary(source);
+    textures_source(source, key, dialect, nullptr);
+    emit_registers_and_stages(source, key, dialect);
+    if (dialect == CombinerDialect::LegacyCg) source=native_vocabulary(source);
     return true;
 }
 } // namespace rhi::gles2
