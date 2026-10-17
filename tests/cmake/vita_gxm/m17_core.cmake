@@ -20,7 +20,7 @@ set(m17_core_sources
   libs/xshader/src/vertex_domain.cpp libs/xshader/src/combiner.cpp
   # rhi_commands: the frame list and what the key derivation reads
   libs/rhi/src/frame_list.cpp libs/rhi/src/arena_stats.cpp libs/rhi/src/texture_table.cpp libs/rhi/src/pass_clear.cpp libs/rhi/src/validate.cpp
-  libs/rhi/src/vertex_payload.cpp libs/rhi/src/native_vertices.cpp libs/rhi/src/program_uniforms.cpp
+  libs/rhi/src/vertex_payload.cpp libs/rhi/src/vertex_bounds.cpp libs/rhi/src/native_vertices.cpp libs/rhi/src/program_uniforms.cpp
   libs/rhi/src/gles2/combiner_source.cpp libs/rhi/src/gles2/stage_source.cpp
   libs/rhi/src/gles2/texture_coordinate_w.cpp libs/rhi/src/opaque_alpha.cpp libs/rhi/src/gles2/program_inputs.cpp libs/rhi/src/probe.cpp
   libs/rhi/src/draw_types.cpp libs/rhi/src/arena_runs.cpp

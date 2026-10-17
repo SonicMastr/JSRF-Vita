@@ -120,9 +120,19 @@ inline CgCompile compile_cg(const std::string& source, const std::string& profil
     namespace fs = std::filesystem;
     static std::atomic<unsigned> counter{0};
     std::error_code error;
-    const fs::path folder = fs::temp_directory_path(error) /
-        ("jsrf-cgc-" + std::to_string(std::hash<std::string>{}(source)) + "-" + std::to_string(counter++));
-    fs::create_directories(folder, error);
+    // The folder is claimed with create_directory, which fails when the name exists: two test processes (two presets,
+    // or two worktrees) compiling the same source would otherwise pick the same name and overwrite each other's files.
+    const fs::path temp = fs::temp_directory_path(error);
+    const std::string stem = "jsrf-cgc-" + std::to_string(std::hash<std::string>{}(source)) + "-";
+    fs::path folder;
+    for (;;) {
+        folder = temp / (stem + std::to_string(counter++));
+        if (fs::create_directory(folder, error)) break;
+        if (error) {
+            result.output = "cannot create a folder under " + temp.string() + ": " + error.message();
+            return result;
+        }
+    }
     const fs::path input = folder / "program.cg";
     const fs::path binary = folder / "program.gxp";
     const fs::path log = folder / "compile.log";
