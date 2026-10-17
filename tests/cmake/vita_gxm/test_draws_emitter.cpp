@@ -356,3 +356,27 @@ GXM_TEST("raster state is emitted when it changes, the viewport follows the draw
             "the per-scene state is set once per scene");
     require_clean();
 }
+
+GXM_TEST("an indexed draw naming an index of 64,000 or more fails before any data is written") {
+    shim_reset();
+    Rig rig;
+    const FrameList good = make_frame([](FrameList& fr) { fr.draw(fixed_draw(fr)); });
+    start_rig(rig, good);
+
+    FrameList bad = make_frame([](FrameList& fr) {
+        DrawCall draw = fixed_draw(fr, 3);
+        // 70,000 vertices of the layout's stride, so index 64000 is still inside the run (rhi::validate accepts it).
+        std::vector<uint8_t> bytes(size_t(70000) * draw.layout.stride, 0x11);
+        draw.vertices = fr.append(bytes.data(), bytes.size());
+        const uint16_t indices[3] = {0, 64000, 1};
+        draw.indices = fr.append(indices, sizeof indices);
+        draw.count = 3;
+        fr.draw(draw);
+    });
+    std::string err;
+    const size_t start = shim_calls().size();
+    require(!rig.run(bad, err), "the draw is refused");
+    require(err.find("64000") != std::string::npos, "the message names the limit: " + err);
+    require(count_calls("sceGxmDraw", start) == 0, "nothing is drawn");
+    require(count_calls("sceGxmSetVertexStream", start) == 0, "no state was set for it");
+}

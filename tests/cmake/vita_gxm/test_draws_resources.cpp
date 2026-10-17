@@ -101,7 +101,7 @@ GXM_TEST("textures bind the arena revision with control words from the sampler, 
             sceGxmTextureGetMinFilter(&second) == SCE_GXM_TEXTURE_FILTER_POINT, "the clamp-point sampler");
     const SceGxmTexture white = texture_of(binds[2]);
     require(sceGxmTextureGetData(&white) ==
-            static_cast<const uint8_t*>(rig.f.device.default_attributes) + kWhiteTexelOffset, "the white texel");
+            static_cast<const uint8_t*>(rig.f.device.constant_block) + kWhiteTexelOffset, "the white texel");
     require(sceGxmTextureGetWidth(&white) == 1 && sceGxmTextureGetHeight(&white) == 1, "1x1");
     // The white texel is four 0xFF bytes in the constant block.
     const uint8_t* texel = static_cast<const uint8_t*>(sceGxmTextureGetData(&white));
@@ -318,7 +318,7 @@ GXM_TEST("calls per draw in a frame with the heavy scene's state-change mix") {
     require_clean();
 }
 
-GXM_TEST("a non-indexed draw over 65,536 vertices is split at a primitive boundary, each piece with its own stream base") {
+GXM_TEST("a non-indexed draw over 64,000 vertices is split at a primitive boundary, each piece with its own stream base") {
     shim_reset();
     Rig rig;
     const auto position_only = [](FrameList& fr, Prim prim, uint32_t vertices) {
@@ -333,7 +333,7 @@ GXM_TEST("a non-indexed draw over 65,536 vertices is split at a primitive bounda
         return draw;
     };
     FrameList frame = make_frame([&](FrameList& fr) {
-        fr.draw(position_only(fr, Prim::TriangleList, 70002));    // pieces of 65,535 and 4,467 vertices
+        fr.draw(position_only(fr, Prim::TriangleList, 70002));    // pieces of 63,999 and 6,003 vertices
         fr.draw(position_only(fr, Prim::TriangleStrip, 70000));   // pieces restart at an even vertex and overlap by 2
     });
     start_rig(rig, frame);
@@ -342,14 +342,14 @@ GXM_TEST("a non-indexed draw over 65,536 vertices is split at a primitive bounda
 
     const std::vector<GxmCall> draws = calls_named("sceGxmDraw", start);
     require(draws.size() == 4, "two pieces for each draw");
-    require(draws[0].args[4] == 65535 && draws[1].args[4] == 70002 - 65535, "triangle list pieces");
-    require(draws[2].args[4] == 65536 && draws[3].args[4] == 70000 - 65534, "strip pieces overlap by two vertices");
+    require(draws[0].args[4] == 63999 && draws[1].args[4] == 70002 - 63999, "triangle list pieces");
+    require(draws[2].args[4] == 64000 && draws[3].args[4] == 70000 - 63998, "strip pieces overlap by two vertices");
     std::vector<const uint8_t*> bases;
     for (const GxmCall& call : calls_named("sceGxmSetVertexStream", start))
         if (call.args[1] == 0) bases.push_back(pointer_arg(call, 2));
     require(bases.size() == 4, "every piece sets its stream base");
-    require(bases[1] - bases[0] == 65535 * 12, "the second piece starts at its first vertex");
-    require(bases[3] - bases[2] == 65534 * 12, "a strip's second piece starts at an even vertex");
+    require(bases[1] - bases[0] == 63999 * 12, "the second piece starts at its first vertex");
+    require(bases[3] - bases[2] == 63998 * 12, "a strip's second piece starts at an even vertex");
     require(rig.f.stats.split_draws == 2, "both splits are counted");
     require_clean();
 }

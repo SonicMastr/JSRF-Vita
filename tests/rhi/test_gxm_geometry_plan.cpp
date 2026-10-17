@@ -1,5 +1,5 @@
 // M17 Task 8: the native GXM backend's geometry plan: index sources, line-strip expansion and splits of draws that
-// need more than 65,536 vertices (spec M17-D5). Portable code: no libgxm.
+// need more than 64,000 vertices (spec M17-D5). Portable code: no libgxm.
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
 
@@ -177,21 +177,24 @@ TEST_CASE("a non-indexed strip of 70,000 vertices splits at an even vertex, over
     CHECK(plan.source == m17::IndexSource::StaticSequential);
     REQUIRE(plan.splits.size() == 2);
     CHECK(plan.was_split());
-    // 65,536 vertices fit one piece. The next starts two vertices before its end, at an even vertex (65,534), so the
-    // strip's alternating winding continues unchanged, and its first triangle is the one that straddles the cut.
+    // 64,000 vertices fit one piece (VitaSDK gxm.h: 16-bit index values "must be lower than 64000"). The next starts two
+    // vertices before its end, at an even vertex (63,998), so the strip's alternating winding continues unchanged, and
+    // its first triangle is the one that straddles the cut.
+    static_assert(m17::kMaxIndexedVertices == 64000, "spec M17-D5");
     CHECK(plan.splits[0].first_vertex == 0);
-    CHECK(plan.splits[0].vertex_count == 65536);
+    CHECK(plan.splits[0].vertex_count == 64000);
     CHECK(plan.splits[0].stream_offset == 4u * kStride);
-    CHECK(plan.splits[1].first_vertex == 65534);
-    CHECK(plan.splits[1].vertex_count == 70000 - 65534);
-    CHECK(plan.splits[1].stream_offset == size_t(4 + 65534) * kStride);
+    CHECK(plan.splits[1].first_vertex == 63998);
+    CHECK(plan.splits[1].vertex_count == 70000 - 63998);
+    CHECK(plan.splits[1].stream_offset == size_t(4 + 63998) * kStride);
     CHECK(plan.splits[1].first_index == 0);          // every piece reads the sequential buffer from 0
-    CHECK(plan.index_count == 65536 + (70000 - 65534));
+    CHECK(plan.index_count == 64000 + (70000 - 63998));
     CHECK(plan.stream_offset == 4u * kStride);
 }
 
 TEST_CASE("every split strip piece starts even and the pieces cover the strip") {
-    for (uint32_t count : {65537u, 65538u, 131069u, 131070u, 131071u, 131072u, 200000u, 300001u}) {
+    constexpr uint32_t kMax = m17::kMaxIndexedVertices;
+    for (uint32_t count : {kMax + 1, kMax + 2, 2 * kMax - 3, 2 * kMax - 2, 2 * kMax - 1, 2 * kMax, 200000u, 300001u}) {
         FrameList frame;
         DrawCall draw;
         draw.prim = Prim::TriangleStrip;
@@ -202,7 +205,7 @@ TEST_CASE("every split strip piece starts even and the pieces cover the strip") 
         uint32_t covered_to = 0;
         for (size_t i = 0; i < plan.splits.size(); ++i) {
             const m17::Split& piece = plan.splits[i];
-            CHECK(piece.vertex_count <= 65536);
+            CHECK(piece.vertex_count <= kMax);
             CHECK(piece.vertex_count >= 3);
             CHECK(piece.first_vertex % 2 == 0);
             if (i) CHECK(piece.first_vertex == covered_to - 2);   // overlap by 2
@@ -212,9 +215,9 @@ TEST_CASE("every split strip piece starts even and the pieces cover the strip") 
     }
 }
 
-TEST_CASE("a strip of exactly 65,536 vertices is not split") {
+TEST_CASE("a strip of exactly 64,000 vertices is not split") {
     FrameList frame;
-    const DrawCall draw = make_draw(frame, Prim::TriangleStrip, 0, 65536, 65536);
+    const DrawCall draw = make_draw(frame, Prim::TriangleStrip, 0, 64000, 64000);
     const m17::GeometryPlan plan = m17::plan_geometry(draw);
     CHECK(plan.splits.size() == 1);
     CHECK_FALSE(plan.was_split());
@@ -223,9 +226,9 @@ TEST_CASE("a strip of exactly 65,536 vertices is not split") {
 TEST_CASE("lists split at a primitive boundary and do not overlap") {
     struct Row { Prim prim; uint32_t count; uint32_t first_piece; uint32_t second_piece; };
     const Row rows[] = {
-        {Prim::TriangleList, 70002, 65535, 4467},    // a multiple of 3
-        {Prim::LineList, 70000, 65536, 4464},        // a multiple of 2
-        {Prim::PointList, 70000, 65536, 4464},
+        {Prim::TriangleList, 70002, 63999, 6003},    // a multiple of 3
+        {Prim::LineList, 70000, 64000, 6000},        // a multiple of 2
+        {Prim::PointList, 70000, 64000, 6000},
     };
     for (const Row& row : rows) {
         FrameList frame;
@@ -246,7 +249,7 @@ TEST_CASE("lists split at a primitive boundary and do not overlap") {
 }
 
 TEST_CASE("a non-indexed draw far from the start needs no split: the stream base moves, not the indices") {
-    // The old diagnostic backend refused first + count > 65,536; the stream offset removes that limit.
+    // The old diagnostic backend refused first + count > 65,536 (and the SDK's index limit is 64,000); the stream offset removes that limit.
     FrameList frame;
     DrawCall draw;
     draw.prim = Prim::TriangleList;
@@ -258,32 +261,34 @@ TEST_CASE("a non-indexed draw far from the start needs no split: the stream base
     CHECK(plan.stream_offset == size_t(100000) * kStride);
 }
 
-TEST_CASE("a non-indexed line strip over 65,536 vertices splits with one vertex of overlap") {
+TEST_CASE("a non-indexed line strip over 64,000 vertices splits with one vertex of overlap") {
     FrameList frame;
     const DrawCall draw = make_draw(frame, Prim::LineStrip, 0, 70000, 70000);
     const m17::GeometryPlan plan = m17::plan_geometry(draw);
     REQUIRE(plan.splits.size() == 2);
     CHECK(plan.splits[0].first_vertex == 0);
-    CHECK(plan.splits[0].vertex_count == 65536);
+    CHECK(plan.splits[0].vertex_count == 64000);
     CHECK(plan.splits[0].first_index == 0);
-    CHECK(plan.splits[0].index_count == 2u * 65535);
-    // The next piece starts at the last vertex of the first: segment (65535, 65536) is its first.
-    CHECK(plan.splits[1].first_vertex == 65535);
-    CHECK(plan.splits[1].vertex_count == 70000 - 65535);
-    CHECK(plan.splits[1].first_index == 2u * 65535);
-    CHECK(plan.splits[1].index_count == 2u * (70000 - 65535 - 1));
-    CHECK(plan.splits[1].stream_offset == size_t(65535) * kStride);
+    CHECK(plan.splits[0].index_count == 2u * 63999);
+    // The next piece starts at the last vertex of the first: segment (63999, 64000) is its first.
+    CHECK(plan.splits[1].first_vertex == 63999);
+    CHECK(plan.splits[1].vertex_count == 70000 - 63999);
+    CHECK(plan.splits[1].first_index == 2u * 63999);
+    CHECK(plan.splits[1].index_count == 2u * (70000 - 63999 - 1));
+    CHECK(plan.splits[1].stream_offset == size_t(63999) * kStride);
     CHECK(plan.index_count == plan.splits[0].index_count + plan.splits[1].index_count);
     CHECK(plan.generated_index_bytes == size_t(plan.index_count) * 2);
     const std::vector<uint16_t> indices = generated(frame, draw, plan);
     // Piece-relative: each piece's indices start again from its own first vertex.
     CHECK(indices[0] == 0);
     CHECK(indices[1] == 1);
-    CHECK(indices[2u * 65535 - 2] == 65534);
-    CHECK(indices[2u * 65535 - 1] == 65535);
-    CHECK(indices[2u * 65535] == 0);
-    CHECK(indices[2u * 65535 + 1] == 1);
-    CHECK(indices.back() == 70000 - 65535 - 1);
+    CHECK(indices[2u * 63999 - 2] == 63998);
+    CHECK(indices[2u * 63999 - 1] == 63999);
+    CHECK(indices[2u * 63999] == 0);
+    CHECK(indices[2u * 63999 + 1] == 1);
+    CHECK(indices.back() == 70000 - 63999 - 1);
+    // No piece names an index of 64,000 or more.
+    for (uint16_t index : indices) CHECK(index < m17::kMaxIndexedVertices);
 }
 
 TEST_CASE("write_generated_indices writes nothing for a source that needs no generation") {
@@ -294,4 +299,40 @@ TEST_CASE("write_generated_indices writes nothing for a source that needs no gen
     std::memset(bytes, 0xAB, sizeof bytes);
     m17::write_generated_indices(frame, draw, plan, bytes);
     for (uint8_t b : bytes) CHECK(b == 0xAB);
+}
+
+TEST_CASE("an indexed draw may not name an index of 64,000 or more (VitaSDK gxm.h: values must be lower than 64000)") {
+    // Every index is already below the draw's vertex count (rhi::validate), so a vertex run of at most 64,000 vertices
+    // needs no scan; a longer run is scanned, and only an index past 63,999 is refused.
+    {
+        FrameList frame;
+        const DrawCall draw = make_indexed_draw(frame, Prim::TriangleList, 0, 3, {0, 1, 63999}, 64000);
+        uint32_t offending = 7;
+        CHECK(m17::indices_within_limit(frame, draw, &offending));
+    }
+    {
+        FrameList frame;
+        const DrawCall draw = make_indexed_draw(frame, Prim::TriangleList, 0, 3, {0, 65535, 2}, 70000);
+        uint32_t offending = 0;
+        CHECK_FALSE(m17::indices_within_limit(frame, draw, &offending));
+        CHECK(offending == 65535);
+    }
+    {
+        FrameList frame;
+        const DrawCall draw = make_indexed_draw(frame, Prim::TriangleList, 0, 3, {0, 64000, 2}, 70000);
+        uint32_t offending = 0;
+        CHECK_FALSE(m17::indices_within_limit(frame, draw, &offending));
+        CHECK(offending == 64000);
+    }
+    {
+        // A long vertex run whose indices all stay low is fine, and only the draw's own index range (first, count) counts.
+        FrameList frame;
+        const DrawCall draw = make_indexed_draw(frame, Prim::TriangleList, 1, 3, {65000, 5, 6, 63999}, 70000);
+        CHECK(m17::indices_within_limit(frame, draw, nullptr));
+    }
+    {
+        FrameList frame;
+        const DrawCall draw = make_draw(frame, Prim::TriangleList, 0, 3, 70000);   // non-indexed: nothing to check
+        CHECK(m17::indices_within_limit(frame, draw, nullptr));
+    }
 }

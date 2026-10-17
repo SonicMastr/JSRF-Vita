@@ -502,6 +502,15 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, const DrawK
 
     // ---- the data the draw reads, written before the draw (M17-D5) ----
     const bool indexed = call.indices.size != 0;
+    if (indexed) {
+        // libgxm: 16-bit index values must be lower than 64000 (VitaSDK psp2/gxm.h:931; geometry_plan.h).
+        uint32_t offending = 0;
+        if (!indices_within_limit(frame, call, &offending)) {
+            err = "GXM draws: an index of " + std::to_string(offending) + " is not below " +
+                  std::to_string(kMaxIndexedVertices) + ", the most a 16-bit GXM index may name";
+            return false;
+        }
+    }
     size_t vertex_bytes = call.vertices.size;
     // A non-indexed draw reads vertices [first, first + count) only; an indexed draw may name any vertex of its run.
     if (!indexed)
