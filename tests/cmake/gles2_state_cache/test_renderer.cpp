@@ -287,11 +287,8 @@ std::unique_ptr<GlContext> create_context(xplat_window*, const GpuOptions&, std:
 }
 }
 namespace rhi::detail {
-// Keep artifact I/O outside this call-sequence fixture. ReadPixels still runs above.
-bool take_due_probes(std::vector<uint64_t>& pending, uint64_t frame) {
-    const auto end = std::upper_bound(pending.begin(), pending.end(), frame);
-    const bool due = end != pending.begin(); pending.erase(pending.begin(), end); return due;
-}
+// Keep artifact I/O outside this call-sequence fixture. ReadPixels still runs above. take_due_probes is the real one
+// (probe.cpp, in the source list since the gxm renderer moved it there).
 void report_probe(uint64_t, const uint8_t*, uint32_t, uint32_t, const float[4],
     const std::string&, const std::function<void(const std::string&)>&) {}
 }

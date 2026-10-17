@@ -13,12 +13,13 @@ set(JSRF_GLES2_STATE_CACHE "" CACHE STRING "Empty tests platform default; otherw
 set(sources
   test_renderer.cpp
   "${rhi_source}/gles2/gles2_backend.cpp" "${rhi_source}/gles2/programs.cpp")
-foreach(source IN ITEMS frame_list texture_table pass_clear validate vertex_payload native_vertices
-    program_uniforms draw_types arena_runs probe opaque_alpha)
+foreach(source IN ITEMS frame_list arena_stats texture_table pass_clear validate vertex_payload vertex_bounds
+    native_vertices program_uniforms draw_types arena_runs probe opaque_alpha)
   list(APPEND sources "${reference}/libs/rhi/src/${source}.cpp")
 endforeach()
 foreach(source IN ITEMS gl_api gl_driver gl_formats draw_uniforms shader_plan program_cache combiner_source
-    stage_source program_inputs texture_store vita_compressed_uploader direct_reads)
+    stage_source program_inputs texture_store vita_compressed_uploader direct_reads texture_coordinate_w
+    shader_identity_log)
   list(APPEND sources "${reference}/libs/rhi/src/gles2/${source}.cpp")
 endforeach()
 foreach(source IN ITEMS decode interpreter batch native_vertex glsl_vertex vertex_domain combiner native_vertex_empty)
