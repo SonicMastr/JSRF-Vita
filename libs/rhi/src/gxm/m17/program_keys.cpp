@@ -307,7 +307,7 @@ void KeyDeriver::apply_texture_commands(const FrameList& frame) {
 // ---------------------------------------------------------------------------------------------------------------
 // Derivation.
 
-SamplerWords KeyDeriver::sampler_words(const DrawCall& draw, int stage, bool compat) const {
+SamplerWords draw_sampler_words(const DrawCall& draw, int stage, bool compat, const TextureDesc* desc) {
     const TextureBinding& binding = draw.textures[stage];
     Sampler sampler = binding.sampler;
     // GLES2 keeps filters in the texture, so a texture bound at two stages samples with the last of their samplers
@@ -316,13 +316,16 @@ SamplerWords KeyDeriver::sampler_words(const DrawCall& draw, int stage, bool com
         for (int later = stage + 1; later < 4; ++later)
             if (draw.textures[later].texture == binding.texture) sampler = draw.textures[later].sampler;
     const bool white = binding.texture == 0;
-    const Texture* texture = white ? nullptr : find(binding.texture);
-    if (!texture) return make_sampler_words(sampler, 1, false, false, white);
-    const TextureDesc& desc = texture->desc;
-    const bool target = desc.usage == TextureUsage::ColorTarget;
-    // GLES2 samples level 0 only of a chain that does not reach 1x1 (gl_formats.cpp gl_min_filter).
-    const bool level0 = compat && !target && !has_whole_mip_chain(desc);
-    return make_sampler_words(sampler, desc.mip_levels, level0, target, false);
+    if (!desc || white) return make_sampler_words(sampler, 1, false, false, white);
+    const bool target = desc->usage == TextureUsage::ColorTarget;
+    // GLES2 samples level 0 only of a chain that does not reach 1x1 (gles2/gl_formats.cpp gl_min_filter).
+    const bool level0 = compat && !target && !has_whole_mip_chain(*desc);
+    return make_sampler_words(sampler, desc->mip_levels, level0, target, false);
+}
+
+SamplerWords KeyDeriver::sampler_words(const DrawCall& draw, int stage, bool compat) const {
+    const Texture* texture = draw.textures[stage].texture == 0 ? nullptr : find(draw.textures[stage].texture);
+    return draw_sampler_words(draw, stage, compat, texture ? &texture->desc : nullptr);
 }
 
 bool KeyDeriver::alpha_certified(const FrameList& frame, const DrawCall& draw) const {

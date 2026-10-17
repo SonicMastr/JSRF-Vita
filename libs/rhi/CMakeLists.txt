@@ -43,6 +43,7 @@ target_sources(rhi_gxm PRIVATE src/gxm/m17/nv2a_vertex_cg.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/texture_arena.cpp)
 # The device budget (plan Task 26), the present scene's plan and the constant data of the arena's first block (Task 27).
 target_sources(rhi_gxm PRIVATE src/gxm/m17/budget.cpp src/gxm/m17/present_plan.cpp src/gxm/m17/static_data.cpp)
+target_sources(rhi_gxm PRIVATE src/gxm/m17/vertex_inputs.cpp)
 if(VITA)
   # The M17 Vita core (libgxm, SceDisplay, sysmem, sysmodule); it needs no shader bank, so every Vita build compiles it.
   # device_vita and display_vita are plan Tasks 26 and 27; the texture arena's glue is Task 28's.
@@ -51,6 +52,10 @@ if(VITA)
   # Scenes, RHI target surfaces, render target sizes and clears (plan Task 29).
   target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/target_sizes.cpp src/gxm/m17/vita/render_targets_vita.cpp
     src/gxm/m17/vita/scene_vita.cpp)
+  # The patched-program cache (plan Task 30); it needs the bank only at run time.
+  target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/program_cache_vita.cpp)
+  # Draws on the device (plan Task 30): slots, uniforms, streams, textures and primitives.
+  target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/draw_vita.cpp)
   # xplat supplies JSRF_ENABLE_RAZOR and the libperf start/stop that the Razor contract (spec M17-D2) calls.
   target_link_libraries(rhi_gxm PRIVATE xplat SceGxm_stub SceLibKernel_stub SceDisplay_stub SceSysmodule_stub)
 endif()

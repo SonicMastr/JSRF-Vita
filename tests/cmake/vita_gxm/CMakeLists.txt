@@ -26,6 +26,7 @@ set(renderer_include_dirs "${CMAKE_CURRENT_LIST_DIR}")
 set(extra_test_sources)
 include("${CMAKE_CURRENT_LIST_DIR}/m17_device.cmake")   # plan Tasks 26 and 27
 include("${CMAKE_CURRENT_LIST_DIR}/scene_tests.cmake")   # plan Task 29
+include("${CMAKE_CURRENT_LIST_DIR}/t30_draws.cmake")   # plan Task 30: the program cache and the draw emitter
 list(REMOVE_DUPLICATES renderer_sources)   # tasks that share portable sources each list them
 
 # ---- the shim ---------------------------------------------------------------------------------------------------------

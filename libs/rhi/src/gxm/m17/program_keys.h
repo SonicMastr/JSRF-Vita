@@ -133,6 +133,13 @@ inline uint64_t hash_key(const FragmentProgramKey& key) { return hash_bytes(enco
 // which rhi_gxm cannot link; tests/rhi/test_gxm_program_keys.cpp checks the two agree).
 bool has_whole_mip_chain(const TextureDesc& desc);
 
+// The control words stage `stage` of `draw` asks for (M17-D7, D8): the one decision both the key derivation and the
+// device's texture binding make, so the bits a bank program was built for are the bits the device acts on.
+// `desc` is the description of the texture bound at the stage, or null for the 1x1 white texture (texture id 0) and for
+// an id the caller does not know (a draw on a texture that does not exist, which rhi::validate refuses). `compat` is
+// --gxm-gles2-compat (see KeyDeriver::derive).
+SamplerWords draw_sampler_words(const DrawCall& draw, int stage, bool compat, const TextureDesc* desc);
+
 // Derives the keys of a recorded draw. It keeps the persistent state the keys read, from the first frame on: each
 // live texture's description (its bound mip count) and its opaque-alpha levels (M17-D20).
 //

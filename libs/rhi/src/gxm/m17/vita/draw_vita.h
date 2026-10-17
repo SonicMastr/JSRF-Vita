@@ -1,0 +1,181 @@
+#pragma once
+// Draws on the device (spec M17-D4, D5, D6, D9a, D20; plan Task 30). Vita only.
+//
+// DrawEmitter turns one recorded draw into libgxm calls. Every decision is a portable planner's (frame_walk, state_shadow,
+// geometry_plan, slot_ring, uniform_plan, sampler_words, program_keys, miss_policy): this class applies them in order and
+// owns the memory they hand out.
+//
+// A draw, in this order (the data a draw reads is always written before the sceGxmDraw that reads it, libgxm requires it):
+//   1. the opaque-alpha certificate is counted (M17-D20);
+//   2. the programs: miss policy, bank lookup, patched programs (program_cache_vita.h);
+//   3. the vertex and index runs, and any generated indices, are copied into the current frame slot (M17-D5);
+//   4. the uniform blocks are planned and written (M17-D6): NV2A constants, the fixed-function block, the fragment block;
+//   5. the textures are prepared: arena revisions noted against the scene about to be submitted, control words made once per
+//      (revision, sampler) and remembered (M17-D7);
+//   6. the state shadow is diffed against what the draw wants and only the changed calls are made (M17-D4);
+//   7. the default uniform buffers are reserved and written, when the planner says so (M17-D6);
+//   8. sceGxmDraw, once per piece of a split draw.
+//
+// Single-threaded: the render thread owns it (M17-D2). It allocates no GPU memory: it sub-allocates the Device's pools.
+#include <psp2/gxm.h>
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <rhi/rhi.h>
+
+#include "gxm/m17/geometry_plan.h"
+#include "gxm/m17/slot_ring.h"
+#include "gxm/m17/state_shadow.h"
+#include "gxm/m17/texture_arena.h"
+#include "gxm/m17/uniform_plan.h"
+#include "gxm/m17/vita/device.h"
+#include "gxm/m17/vita/program_cache_vita.h"
+#include "opaque_alpha.h"
+
+namespace rhi::gxm::m17::vita {
+
+// A colour render target the draws sample (spec M17-D7): a LINEAR RGBA8 surface in the target pool, sampled in place. The
+// owner of the targets (plan Tasks 26 and 29) answers; the texture arena knows only Sampled textures.
+struct ColorTargetView {
+    const void* pixels = nullptr;   // the surface's memory
+    uint32_t width = 0, height = 0;
+    uint64_t generation = 0;        // unique per surface memory: a control word made for one is never reused for another
+};
+class ColorTargetSource {
+public:
+    virtual ~ColorTargetSource() = default;
+    // True and `view` filled when `id` is a colour target.
+    virtual bool color_target(TextureId id, ColorTargetView& view) const = 0;
+};
+
+// The objects behind the identities of a BoundState, for the calls of one Delta.
+struct Bindings {
+    const SceGxmVertexProgram* vertex_program = nullptr;
+    const SceGxmFragmentProgram* fragment_program = nullptr;
+    const void* streams[kStreamCount] = {};
+    const void* vertex_buffer[kUniformBufferSlots] = {};
+    const void* fragment_buffer[kUniformBufferSlots] = {};
+    const SceGxmTexture* textures[kTextureUnits] = {};
+};
+
+// Makes the libgxm calls `delta` stands for, in the order state_shadow.h fixes: programs, stream bases, textures, user
+// buffer bases, depth, stencil, cull, polygon mode, fragment enable, viewport, region clip. The default uniform buffers
+// are not part of it (they follow UniformPlanner::default_needs_reserve). Also used by the clear and present code, which
+// rebind behind the draws' shadow.
+bool emit_delta(SceGxmContext* context, const Delta& delta, const Bindings& bindings, std::string& err);
+
+// A block reserved in the frame slots.
+struct SlotBlock {
+    uint8_t* data = nullptr;
+    size_t slot = 0;
+    size_t offset = 0;
+};
+
+// Whether the opaque-alpha certificate (M17-D20) held for `call`, from what key derivation decided: the stage family with
+// the compare Greater whose compiled compare became Always. It is exactly the GLES2 backend's `opaque` for the draw (an
+// NV2A draw, a combiner draw and a point-size draw are never certified).
+bool opaque_certificate_held(const DrawCall& call, const DrawKeys& keys);
+
+struct DrawEmitterConfig {
+    bool compat = false;   // --gxm-gles2-compat (M17-D1's table): the key derivation's flag
+};
+
+class DrawEmitter {
+public:
+    using Log = std::function<void(const std::string&)>;
+
+    DrawEmitter(Device& device, ProgramCache& programs, TextureArena& textures, BackendStats& stats,
+                const DrawEmitterConfig& config = {}, Log log = {});
+    DrawEmitter(const DrawEmitter&) = delete;
+    DrawEmitter& operator=(const DrawEmitter&) = delete;
+
+    // Colour targets the draws may sample. Optional: a draw that samples an unknown texture fails.
+    void set_color_targets(const ColorTargetSource* targets) { targets_ = targets; }
+
+    // Once, before the first frame: writes the constant block (vertex_inputs.h) into Device::default_attributes and the
+    // sequential indices into Device::sequential_indices, zeroes every frame slot's guard (M17-D5) and makes the slot ring.
+    bool initialize(std::string& err);
+
+    // A frame of draws. `last_scene_serial` is the serial of the frame's LAST scene (the backend plans every scene before
+    // executing any, slot_ring.h). Slots whose scenes have finished are freed first.
+    bool begin_frame(uint32_t last_scene_serial, std::string& err);
+    // After the frame's last draw (also after a failed one): tags the slots with the frame's serial and reports
+    // statistics.
+    void end_frame();
+
+    // Call right after sceGxmBeginScene: viewport, region clip and the default uniform reservations are gone, and the
+    // per-scene state is set (two-sided off, the 1e-5 W clamp off: NV2A already clamps w, SDK context.h).
+    void scene_began();
+    // The clear and present code set programs behind the shadow's back: tell the default-uniform planner (a program change
+    // drops a reservation) and invalidate whatever else they touched with shadow().invalidate().
+    void note_external_programs(uint32_t vertex_id, uint32_t fragment_id);
+
+    // Space in the frame slots for geometry the clear and present code write themselves. Waits like a draw's own
+    // reservations do (spec M17-D2).
+    bool reserve(size_t bytes, size_t align, SlotBlock& out, std::string& err);
+
+    // One draw. `keys` are what KeyDeriver::derive made for it, in command order (the deriver has seen every texture
+    // command before it). `depth_attachment` is whether the scene has a depth surface (raster fields). False with `err`
+    // set on any failure; the render loop ends with it.
+    bool draw(const FrameList& frame, const DrawCall& call, const DrawKeys& keys, bool depth_attachment, std::string& err);
+
+    StateShadow& shadow() { return shadow_; }
+    UniformPlanner& uniforms() { return uniforms_; }
+    const SlotRing& slots() const { return *slots_; }
+    const detail::OpaqueCounter& opaque_counter() const { return opaque_; }
+
+private:
+    struct PreparedTexture {
+        SceGxmTexture texture;
+        uint64_t id = 0;   // the identity the shadow compares
+    };
+    enum BlockKind { kNv2aBlock, kFixedBlock, kFragmentBlock, kBlockKinds };
+
+    bool inputs_for(const DrawCall& call, const DrawKeys& keys, const VertexInputs*& out, std::string& err);
+    bool copy_run(const FrameList& frame, ArenaRange run, size_t bytes, SlotBlock& out, std::string& err);
+    bool write_block(const Block& block, BlockKind kind, const void*& address, std::string& err);
+    const PreparedTexture* prepare_texture(const DrawCall& call, int stage, std::string& err);
+    bool wait_for_submitted(std::string& err);
+    bool reserve_defaults(const PatchedVertex& vertex, const DrawCall& call, uint32_t joint_id, std::string& err);
+    void note_slot(size_t slot);
+
+    Device& device_;
+    ProgramCache& programs_;
+    TextureArena& textures_;
+    BackendStats& stats_;
+    DrawEmitterConfig config_;
+    Log log_;
+    const ColorTargetSource* targets_ = nullptr;
+
+    std::unique_ptr<SlotRing> slots_;
+    StateShadow shadow_;
+    UniformPlanner uniforms_;
+    detail::OpaqueCounter opaque_;
+
+    bool frame_open_ = false;
+    size_t current_slot_ = SIZE_MAX;
+    bool slot_changed_ = false;
+    const void* last_block_[kBlockKinds] = {};
+    bool scene_fresh_ = false;
+    bool scene_state_set_ = false;
+
+    // The inputs of the previous draw, reused while its layout and program are the same (most draws repeat them).
+    struct InputsMemo {
+        bool valid = false;
+        VertexMode mode = VertexMode::FixedFunction;
+        VertexLayout layout;
+        std::shared_ptr<const VertexProgramSnapshot> snapshot;   // held so its address cannot be reused
+        FixedVertexKey fixed;
+        VertexInputs inputs;
+    } memo_;
+
+    std::unordered_map<uint64_t, PreparedTexture> prepared_;
+    uint64_t next_texture_id_ = 1;
+    uint64_t peak_frame_bytes_ = 0;
+};
+
+}  // namespace rhi::gxm::m17::vita
