@@ -7,12 +7,13 @@ std::string argument(uint8_t value, const std::string& texel) {
     if (value == uint8_t(StageArg::Current)) return "current";
     return "frag_diffuse";
 }
-std::string operation(uint8_t op, uint8_t arg1, uint8_t arg2, const std::string& texel) {
+// `blend` is the dialect's linear interpolation: GLSL's mix, Cg's lerp (the same arithmetic, spec M17-D9 "Stages").
+std::string operation(uint8_t op, uint8_t arg1, uint8_t arg2, const std::string& texel, const char* blend) {
     const auto first = argument(arg1, texel), second = argument(arg2, texel);
     if (op == uint8_t(StageOp::SelectArg1)) return first;
     if (op == uint8_t(StageOp::SelectArg2)) return second;
     if (op == uint8_t(StageOp::Modulate)) return "(" + first + " * " + second + ")";
-    return "mix(" + second + ", " + first + ", " + texel + ".a)";
+    return std::string(blend) + "(" + second + ", " + first + ", " + texel + ".a)";
 }
 bool reads_texture(uint8_t op, uint8_t arg1, uint8_t arg2) {
     if (op == uint8_t(StageOp::Disable)) return false;
@@ -20,6 +21,65 @@ bool reads_texture(uint8_t op, uint8_t arg1, uint8_t arg2) {
     if (op == uint8_t(StageOp::SelectArg1)) return arg1 == uint8_t(StageArg::Texture);
     if (op == uint8_t(StageOp::SelectArg2)) return arg2 == uint8_t(StageArg::Texture);
     return arg1 == uint8_t(StageArg::Texture) || arg2 == uint8_t(StageArg::Texture);
+}
+
+// ---- NativeCg (spec M17-D6, D8, D9) ----
+
+// Mirror folding of a LINEAR colour target's coordinate (M17-D7): u' = 1 - |2 * frac(u / 2) - 1|, which for a
+// one-level image gives the taps and weights of hardware MIRROR. The Cg `frac` is x - floor(x), so it also holds
+// for negative coordinates.
+constexpr const char* kFoldMirrorCg =
+    "float fold_mirror(float coordinate) {\n"
+    "  return 1.0 - abs(2.0 * frac(coordinate * 0.5) - 1.0);\n"
+    "}\n";
+
+// The register-buffer block the program reads, checked against the fields the caller's layout supplies: the CPU writes
+// the block from the same layout (uniform_plan.h), so a field the source does not read, or one it reads that is
+// missing, would make the shader and the writer disagree about the bytes.
+bool declare_register_buffer(std::string& source, const StageCgInputs& cg, bool alpha_test, const bool sampled[2],
+                             std::string& reason) {
+    const char* const lod_bias_names[2] = {"lod_bias_0", "lod_bias_1"};
+    bool seen_alpha = false, seen_lod[2] = {false, false};
+    size_t cursor = 0;
+    for (const StageCgField& field : cg.fields) {
+        const bool alpha_field = field.name == "alpha_test";
+        const int stage = field.name == lod_bias_names[0] ? 0 : field.name == lod_bias_names[1] ? 1 : -1;
+        if (alpha_field) {
+            if (!alpha_test || seen_alpha || field.size != 16 || field.offset % 16 != 0) {
+                reason = "stage register buffer: unexpected alpha_test field"; return false;
+            }
+            seen_alpha = true;
+        } else if (stage >= 0) {
+            if (!sampled[stage] || !cg.reads[size_t(stage)].shader_bias || seen_lod[stage] || field.size != 4 ||
+                field.offset % 4 != 0) {
+                reason = "stage register buffer: unexpected " + field.name + " field"; return false;
+            }
+            seen_lod[stage] = true;
+        } else {
+            reason = "stage register buffer: unknown field " + field.name; return false;
+        }
+        if (field.offset < cursor) { reason = "stage register buffer: fields overlap or are out of order"; return false; }
+        cursor = size_t(field.offset) + field.size;
+    }
+    if (alpha_test && !seen_alpha) { reason = "stage register buffer: alpha_test field missing"; return false; }
+    for (size_t i = 0; i < 2; ++i)
+        if (sampled[i] && cg.reads[i].shader_bias && !seen_lod[i]) {
+            reason = std::string("stage register buffer: ") + lod_bias_names[i] + " field missing"; return false;
+        }
+    if (cg.fields.empty()) return true;
+
+    // Uniforms of a user buffer are allocated in declaration order and never dead-stripped; float vectors start on a
+    // 64-bit boundary (SDK Shader Compiler User's Guide, "User-declared uniform buffers"). A gap in the layout, the
+    // lanes the stages' LOD biases do not use, is filled with a scalar so every field keeps its offset.
+    source += "#pragma register_buffer BUFFER[0]\n";
+    cursor = 0;
+    for (const StageCgField& field : cg.fields) {
+        for (; cursor < field.offset; cursor += 4)
+            source += "uniform float stage_pad_" + std::to_string(cursor) + " : BUFFER[0];\n";
+        source += std::string(field.size == 16 ? "uniform float4 " : "uniform float ") + field.name + " : BUFFER[0];\n";
+        cursor = size_t(field.offset) + field.size;
+    }
+    return true;
 }
 } // namespace
 
@@ -50,17 +110,47 @@ void set_direct_reads(StageProgramKey& key, uint8_t lod_free) {
     key.lod_free = uint8_t(lod_free & sampled);
 }
 
-bool build_stage_source(const StageProgramKey& key, std::string& source, std::string& reason) {
+bool build_stage_source(const StageProgramKey& key, std::string& source, std::string& reason, StageDialect dialect,
+                        const StageCgInputs* cg) {
     source.clear(); reason.clear();
+    const bool native = dialect == StageDialect::NativeCg;
+    // The GLSL words and their Cg spelling; everything else in the arithmetic is the same text.
+    const char* const vec3 = native ? "float3" : "vec3", *const vec4 = native ? "float4" : "vec4";
+    const char* const blend = native ? "lerp" : "mix";
     for (size_t i = 0; i < 12; ++i) {
         const uint8_t maximum = i % 3 == 0 ? uint8_t(StageOp::BlendTextureAlpha) : uint8_t(StageArg::Diffuse);
         if (key.values[i] > maximum) { reason = "unsupported stage operation or argument"; return false; }
     }
     const uint8_t alpha = key.values[12];
     if (alpha > uint8_t(CompareFunc::Always)) { reason = "unsupported stage alpha comparison"; return false; }
-    // Keep every declaration and its order: vitaGL assigns translated Cg
-    // semantics from these declarations (M16-D2a / GLES2 driver notes).
-    source = R"GLSL(#version 100
+    if (native && !cg) { reason = "the Cg stage dialect needs its inputs"; return false; }
+    bool textures[2]{};
+    size_t active = 0;
+    for (; active < 2 && key.values[6 * active] != uint8_t(StageOp::Disable); ++active) {
+        const auto* stage = key.values.data() + 6 * active;
+        textures[active] = reads_texture(stage[0], stage[1], stage[2]) || reads_texture(stage[3], stage[4], stage[5]);
+    }
+    if (native) {
+        // Cg: the register buffer first (its pragma precedes the declarations it places), then the sampler units,
+        // which are explicit so a stage keeps its unit after the compiler removes an earlier sampler.
+        std::string declarations;
+        if (!declare_register_buffer(declarations, *cg, alpha != uint8_t(CompareFunc::Always), textures, reason)) {
+            source.clear(); return false;
+        }
+        source = declarations;
+        for (size_t i = 0; i < active; ++i)
+            if (textures[i])
+                source += "uniform sampler2D stage_texture" + std::to_string(i) + " : TEXUNIT" + std::to_string(i) + ";\n";
+        for (size_t i = 0; i < active; ++i)
+            if (textures[i] && (cg->reads[i].fold_u || cg->reads[i].fold_v)) { source += kFoldMirrorCg; break; }
+        // The fragment inputs are the NativeCg combiner's (combiner_source.cpp); the compiler drops what is unread.
+        source += "float4 main(float4 frag_diffuse : COLOR0, float4 frag_specular : COLOR1,\n"
+                  "  float4 frag_uv0 : TEXCOORD0, float4 frag_uv1 : TEXCOORD1,\n"
+                  "  float4 frag_uv2 : TEXCOORD2, float4 frag_uv3 : TEXCOORD3) : COLOR0 {\n";
+    } else {
+        // Keep every declaration and its order: vitaGL assigns translated Cg
+        // semantics from these declarations (M16-D2a / GLES2 driver notes).
+        source = R"GLSL(#version 100
 #ifdef GL_ES
 precision highp float;
 #endif
@@ -71,33 +161,52 @@ varying vec4 frag_uv1;
 varying vec4 frag_uv2;
 varying vec4 frag_uv3;
 )GLSL";
-    bool textures[2]{};
-    size_t active = 0;
-    for (; active < 2 && key.values[6 * active] != uint8_t(StageOp::Disable); ++active) {
-        const auto* stage = key.values.data() + 6 * active;
-        textures[active] = reads_texture(stage[0], stage[1], stage[2]) || reads_texture(stage[3], stage[4], stage[5]);
-        if (textures[active]) source += "uniform sampler2D stage_texture" + std::to_string(active) + ";\n";
+        for (size_t i = 0; i < active; ++i)
+            if (textures[i]) source += "uniform sampler2D stage_texture" + std::to_string(i) + ";\n";
     }
     // An LOD-free stage (direct_reads.h) samples without the bias; declare it only for a stage that still reads it.
     const bool biased[2] = {textures[0] && (key.lod_free & 1u) == 0, textures[1] && (key.lod_free & 2u) == 0};
-    if (biased[0] || biased[1]) source += "uniform vec4 lod_bias;\n";
-    if (alpha != uint8_t(CompareFunc::Always)) source += "uniform vec4 alpha_test;\n";
-    source += "void main() {\n  vec4 current = frag_diffuse;\n";
+    if (!native) {
+        if (biased[0] || biased[1]) source += "uniform vec4 lod_bias;\n";
+        if (alpha != uint8_t(CompareFunc::Always)) source += "uniform vec4 alpha_test;\n";
+        source += "void main() {\n";
+    }
+    source += std::string("  ") + vec4 + " current = frag_diffuse;\n";
     for (size_t i = 0; i < active; ++i) {
         const auto* stage = key.values.data() + 6 * i;
-        const auto texel = "texel" + std::to_string(i);
-        // Without the bias argument the read is the varying as it arrives, which the SGX can prefetch (M16-D2b).
-        const std::string bias = biased[i] ? std::string(", lod_bias.") + (i == 0 ? "x" : "y") : "";
-        if (textures[i]) source += "  vec4 " + texel + " = texture2D(stage_texture" + std::to_string(i) +
-            ", frag_uv" + std::to_string(i) + ".xy" + bias + ");\n";
+        const auto index = std::to_string(i);
+        const auto texel = "texel" + index;
+        if (textures[i]) {
+            if (native) {
+                // The read follows the key's bits (M17-D8): a direct tex2D unless the bias is not in the control word.
+                // Stage coordinates are the fixed-function ones, read as .xy with no divide, as in the GLSL. A
+                // Mirror target folds the coordinate in the shader and samples with CLAMP (M17-D7).
+                const StageCgRead& stage_read = cg->reads[i];
+                const auto uv = "frag_uv" + index;
+                const auto u = stage_read.fold_u ? "fold_mirror(" + uv + ".x)" : uv + ".x";
+                const auto v = stage_read.fold_v ? "fold_mirror(" + uv + ".y)" : uv + ".y";
+                const bool folded = stage_read.fold_u || stage_read.fold_v;
+                const auto coordinates = folded ? u + ", " + v : uv + ".xy";
+                source += "  float4 " + texel + " = ";
+                if (stage_read.shader_bias)
+                    source += "tex2Dbias(stage_texture" + index + ", float4(" + coordinates + ", 0.0, lod_bias_" + index + "));\n";
+                else
+                    source += "tex2D<float4>(stage_texture" + index + ", " +
+                              (folded ? "float2(" + coordinates + ")" : coordinates) + ");\n";
+            } else {
+                // Without the bias argument the read is the varying as it arrives, which the SGX can prefetch (M16-D2b).
+                const std::string bias = biased[i] ? std::string(", lod_bias.") + (i == 0 ? "x" : "y") : "";
+                source += "  vec4 " + texel + " = texture2D(stage_texture" + index + ", frag_uv" + index + ".xy" + bias + ");\n";
+            }
+        }
         // Both halves read the old CURRENT; assigning RGB first would corrupt
         // the alpha operation's CURRENT input (stages.frag.glsl run_stage).
-        source += "  {\n    vec3 stage_rgb = " + operation(stage[0], stage[1], stage[2], texel) + ".rgb;\n";
+        source += "  {\n    " + std::string(vec3) + " stage_rgb = " + operation(stage[0], stage[1], stage[2], texel, blend) + ".rgb;\n";
         const auto alpha_value = stage[3] == uint8_t(StageOp::Disable) ? "current.a" :
-            operation(stage[3], stage[4], stage[5], texel) + ".a";
-        source += "    float stage_a = " + alpha_value + ";\n    current = vec4(stage_rgb, stage_a);\n  }\n";
+            operation(stage[3], stage[4], stage[5], texel, blend) + ".a";
+        source += "    float stage_a = " + alpha_value + ";\n    current = " + vec4 + "(stage_rgb, stage_a);\n  }\n";
     }
-    source += "  vec4 color = clamp(current, 0.0, 1.0);\n";
+    source += std::string("  ") + vec4 + " color = clamp(current, 0.0, 1.0);\n";
     if (alpha == uint8_t(CompareFunc::Never)) {
         // A static unconditional discard is rejected by psp2cgc (D8210).
         // The current-draw upload writes the Never selector (zero), preserving
@@ -109,7 +218,7 @@ varying vec4 frag_uv3;
         source += "  float alpha_reference = floor(alpha_test.y * 255.0 + 0.5);\n";
         source += "  if (!(alpha_value " + std::string(comparisons[alpha]) + " alpha_reference)) discard;\n";
     }
-    source += "  gl_FragColor = color;\n}\n";
+    source += native ? "  return color;\n}\n" : "  gl_FragColor = color;\n}\n";
     return true;
 }
 } // namespace rhi::gles2

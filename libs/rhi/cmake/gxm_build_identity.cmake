@@ -56,7 +56,10 @@ set(JSRF_GXM_EMITTER_SOURCES
   # The Cg of a combiner key: joins the read bits and the uniform layout to the combiner emitter.
   libs/rhi/src/gxm/m17/native_cg_fragment.h
   libs/rhi/src/gxm/m17/native_cg_fragment.cpp
-  # The uniform layout the combiner Cg declares in its register_buffer block, field for field.
+  # The Stage-family entry point of the Cg stage dialect.
+  libs/rhi/src/gxm/m17/stage_cg.h
+  libs/rhi/src/gxm/m17/stage_cg.cpp
+  # The uniform layout the combiner and stage Cg declare in their register_buffer blocks, field for field.
   libs/rhi/src/gxm/m17/uniform_plan.h
   libs/rhi/src/gxm/m17/uniform_plan.cpp)
 
