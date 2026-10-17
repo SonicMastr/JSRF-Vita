@@ -472,7 +472,15 @@ zero-result select that keeps them separately rounded) and native sums only
 where the operands make them equal to the strict helpers, and keeps the
 helpers elsewhere (RSQ/RCP/EXP/LOG/LIT results, bounds past 2^127). A draw
 selects it only after `rhi::vertex_attributes_bounded` and the constant copy
-prove its bindings; every other draw uses the strict program. The CMake option
+prove its bindings; every other draw uses the strict program. Bounded pairs
+have their own bound of 32 (`kMaxBoundedVertexVariants`) beside the strict 32,
+so a bounded pair never takes a slot a strict pair needs: with one shared
+bound the attract demo filled it (28 bounded and 4 strict pairs) and failed
+its next strict admission, on the PC at 70 s and on the devkit at 239 s. A
+bounded draw whose bounded pair cannot be admitted (its bound, a compile
+failure, a pair deferred to the next start) draws with its strict pair, which
+is exact for the same bindings, and the backend logs the first such reason once.
+The CMake option
 `JSRF_GLES2_FAST_VERTEX_LOWERING` defaults OFF, so production pair source and
 binary identities do not change until a device run qualifies it. The equivalence
 argument, compiler contraction facts, measurements and qualification plan are
@@ -1343,7 +1351,13 @@ under a tag that says so, such as `offlineFragment=qualifiedO3-runtimeO1`
 (offline fragments at O3, anything the device compiles itself at O1), and in
 their own directory. Such a program is used only when it binds exactly as the
 O1 program of the same Cg does (`seedlib.interface_differences`); its
-arithmetic is not proven equal to O1's by that check.
+arithmetic is not proven equal to O1's by that check. The device proved it for
+the seed of 2026-10-17: deterministic probe runs of the O1 and the O3 seed drew
+byte-identical frames (280 of 280, the logos to 100 virtual seconds of garage
+gameplay), and the O3 seed is the production choice (warmed gameplay 34.96 fps
+against 27.71, the intro 59.95; note
+`2026-10-16-m16-offline-shader-seed.md`). A new O3 program enters a seed only
+after the same probe comparison covers its draws.
 
 `JSRF_GLES2_STATE_CACHE` defaults ON on the Vita (`libs/rhi/CMakeLists.txt`;
 `vita_build.sh` passes ON when the variable is unset) and OFF elsewhere. The
@@ -1356,8 +1370,10 @@ production build (below, M16-D16) on an empty cache compiled the generic
 combiner interpreter pair for about 300 s at renderer start, and a gameplay
 pair later stalled the render thread for 35 s, long enough to trip the game's
 own fatal-error path (`JSRF_FATAL.ERR`, its I/O timeouts). A production
-install ships or seeds its cache (`JSRF_VITA_SHADER_SEED_DIR`) or makes one
-warm-up run before play.
+install ships or seeds its cache (`JSRF_VITA_SHADER_SEED_DIR`, or
+`scripts/vita_shader_seed.ps1` with a seed from `tools/shaderseed/`) or makes
+one warm-up run before play. With the seed staged, the production build hit
+35 of 35 records on fast-route213 and created its renderer in about 11 s.
 
 ### M16-D16: native hot paths adopted in the repository
 

@@ -336,11 +336,7 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
     if (draw.program.vertex != VertexMode::Nv2a || !draw.vertex_data || draw.layout.count > 8) {
         reason = "GPU vertex pair requires an owned NV2A draw"; return nullptr;
     }
-    const bool points = draw.prim == Prim::PointList;
     const auto& snapshot = draw.vertex_data->shader_snapshot();
-    // The draw's bounded lowering when its bindings qualified, else the strict
-    // one (VertexDrawData::lowering); both have the same bindings.
-    const auto& original = draw.vertex_data->lowering();
     CombinerKey fragment_key = draw.program.combiners ? make_combiner_key(draw) : CombinerKey{};
     StageProgramKey stage_key = draw.program.combiners ? StageProgramKey{} : make_stage_key(draw.program);
     if (nondependent_reads_) {
@@ -348,6 +344,23 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
         if (draw.program.combiners) set_direct_reads(fragment_key, lod_free, unwritten_texture_w(snapshot->program()));
         else set_direct_reads(stage_key, lod_free);
     }
+    // The draw's bounded lowering when its bindings qualified, else the strict
+    // one (VertexDrawData::lowering); both have the same bindings, so the strict
+    // pair renders a bounded draw exactly (M16-D3a) when the bounded pair is unavailable.
+    const auto& selected = draw.vertex_data->lowering();
+    if (selected.arithmetic == xshader::VertexArithmetic::Bounded) {
+        if (const auto* program = vertex_pair(draw, selected, fragment_key, stage_key, reason)) return program;
+        if (bounded_fallbacks_++ == 0) bounded_fallback_reason_ = reason;
+    }
+    return vertex_pair(draw, draw.vertex_data->shader().lowered(), fragment_key, stage_key, reason);
+}
+
+const NativeVertexProgram* Programs::vertex_pair(const DrawCall& draw, const xshader::VertexGlsl& original,
+                                                 const CombinerKey& fragment_key, const StageProgramKey& stage_key,
+                                                 std::string& reason) {
+    reason.clear();
+    const bool points = draw.prim == Prim::PointList;
+    const auto& snapshot = draw.vertex_data->shader_snapshot();
     const auto matches_draw = [&](const VertexVariant& variant) {
         return same_layout(variant.layout,draw.layout) && variant.combiners == draw.program.combiners &&
             variant.points == points && variant.fragment_key == fragment_key && variant.stage_key == stage_key &&
@@ -372,9 +385,12 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
             return variant.program.pixel.id ? &variant.program : nullptr;
         }
     }
-    if (vertex_variant_count_ == vertex_variants_.size()) {
-        reason = "vertex pair budget reached"; return nullptr;
+    const bool bounded = original.arithmetic == xshader::VertexArithmetic::Bounded;
+    if (bounded ? bounded_variant_count_ == kMaxBoundedVertexVariants :
+                  vertex_variant_count_ - bounded_variant_count_ == kMaxVertexVariants) {
+        reason = bounded ? "bounded vertex pair budget reached" : "vertex pair budget reached"; return nullptr;
     }
+    if (bounded) ++bounded_variant_count_;
     auto& variant = vertex_variants_[vertex_variant_count_++];
     variant.snapshot = snapshot;
     variant.source = original.source; variant.combiners = draw.program.combiners;

@@ -140,3 +140,26 @@ of the same input with `--probe-frames` and `--probe-dir`, one per seed, whose p
 
 Both seeds are reproducible: psp2cgc derives the source GUID from the source file name as given, so the tool
 compiles bare names inside a work folder named by the identity, and a fresh work folder gives byte-identical records.
+
+## The O3 seed on the device (2026-10-17)
+
+Two production Stage B builds (archive `e0b9f4a5`, Razor off) that differ only in the cache strings: the plain seed
+(empty tag, `ux0:data/jsrf/shaders`) and the O3 seed (`JSRF_VITA_SHADER_CACHE_TAG="offlineFragment=qualifiedO3-runtimeO1"`,
+`JSRF_VITA_SHADER_CACHE_DIR="ux0:data/jsrf/shaders-o3f"`). Every run logged 35 of 35 hits in its own folder, no miss
+and no compile; 34 of the 35 records carry an O3 fragment (the generic combiner `d106fd8a897bca07` stays O1).
+
+Speed on fast-route213 after a devkit reboot (median fps, frames 1681-2941 / 121-1111): plain seed 27.71 / 51.2;
+O3 seed 34.96 / 59.95. Stage A (the repository with the Codex Razor archive and the legacy namespace, whose eight
+direct pairs had O3 fragments) measured 34.22 / 59.4.
+
+Output equivalence, on the device: deterministic runs (`--deterministic --unpaced --run-for 100`, the same snapshot
+and input, `--renderer gles2 --gpu-vertices`) with `--probe-frames` and `--probe-dir host0:...`, compared as whole BMP
+files and decoded pixels. Two runs of the same build are byte-identical (119 of 119 frames), so the method resolves a
+single pixel. O1 against O3: 119 of 119 frames (every 50th, 50-5950) and 161 of 161 frames (denser over the title
+and the garage load, 25-5975) byte-identical, 0 differing pixels, over the logos, the warning, the title and attract
+demo and 100 virtual seconds of garage gameplay. The qualified O3 fragments draw what the O1 programs draw on this
+route.
+
+Probe images written to `ux0:` take about 9 s each on the Vita (`SDL_SaveBMP`); in deterministic mode that trips
+the 10 s token watchdog (exit 4, "token held by thread 8 for 10 s"), and in normal runs it shows as "render: execute
+took ~9000 ms" at the probe frame. Write deterministic probes to `host0:` (about 1.6 s each).

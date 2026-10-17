@@ -29,6 +29,11 @@ constexpr size_t kMaxCombinerVariants = 8;
 // Generated vertex/fragment pairs are retained until shutdown, including
 // failed admissions. A fixed bound prevents unbounded Vita USSE allocation.
 constexpr size_t kMaxVertexVariants = 32;
+// Pairs of bounded lowerings (M16-D3a) have their own bound beside the strict
+// 32 (fast-route213 admits 24 on the PC, the attract demo 28), so they never take
+// a slot a strict pair would need. A bounded draw that finds no admitted bounded
+// pair uses its strict pair, which is exact for the same bindings.
+constexpr size_t kMaxBoundedVertexVariants = 32;
 
 // A linked fixed program and its uniform locations. A location is -1 when the program has no such uniform: the stage
 // program reads no combiner uniform. -1 is the only "none": vitaGL's locations are negated pointers (glGetUniformLocation
@@ -138,7 +143,12 @@ public:
     // nullptr supplies a remembered failure reason; the GPU-only caller fails
     // the frame. Numeric constants are uniforms, never per-draw admission input.
     // With nondependent_reads the pair's combiner key also takes unwritten_texture_w() of the draw's vertex program.
+    // A draw whose lowering() is bounded falls back to the strict pair when its
+    // bounded pair cannot be admitted (budget, compile); bounded_fallbacks() counts those draws.
     const NativeVertexProgram* vertex(const DrawCall& draw, std::string& reason, uint8_t lod_free = 0);
+    uint64_t bounded_fallbacks() const { return bounded_fallbacks_; }
+    // The first bounded admission failure, for one log line.
+    const std::string& bounded_fallback_reason() const { return bounded_fallback_reason_; }
     // A pre-existing error, or an unexpected admission error, must still fail
     // the frame. Handled allocation rejection alone allows generic fallback.
     gl::GLenum admission_error() const { return admission_error_; }
@@ -150,6 +160,9 @@ private:
                               gl::GLuint attribute_count, std::string& err, bool strict_vertex = false,
                               bool defer_stage = false);
     gl::GLuint compile_plan(const ShaderPlan& plan, const char* name, std::string& err);
+    const NativeVertexProgram* vertex_pair(const DrawCall& draw, const xshader::VertexGlsl& original,
+                                           const CombinerKey& fragment_key, const StageProgramKey& stage_key,
+                                           std::string& reason);
     bool link_fixed(const char* fragment_name, const char* fragment_source, ProgramKind kind, FixedProgram& out,
                     std::string& err);
 
@@ -193,8 +206,11 @@ private:
         NativeVertexProgram program;
         std::string reason;
     };
-    std::array<VertexVariant, kMaxVertexVariants> vertex_variants_;
-    size_t vertex_variant_count_ = 0;
+    std::array<VertexVariant, kMaxVertexVariants + kMaxBoundedVertexVariants> vertex_variants_;
+    size_t vertex_variant_count_ = 0;   // strict and bounded pairs together
+    size_t bounded_variant_count_ = 0;
+    uint64_t bounded_fallbacks_ = 0;
+    std::string bounded_fallback_reason_;
     gl::GLenum admission_error_ = 0;
 };
 

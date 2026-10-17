@@ -474,6 +474,54 @@ TEST_CASE("Programs vertex pairs: bounded ownership keeps admitted handles alive
     CHECK(deleted_programs == 3 + gles2::kMaxVertexVariants); CHECK(finished == 1);
 }
 
+TEST_CASE("Programs vertex pairs: bounded pairs have their own budget and fall back to the strict pair") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler; gl.Finish = &finish_commands;
+    CacheContext context;
+    gles2::Programs programs(gl,&context);
+    std::string reason; REQUIRE(programs.create(reason));
+    const size_t startup = context.identities.size();
+    float constants[192][4]{};
+    DrawCall draw; draw.program.vertex = VertexMode::Nv2a;
+    // Shader i: oPos = v[i % 16] * c[i / 16], a product, so the bounded source differs from the strict one.
+    const auto make_shader = [&](size_t i) {
+        xshader::Instruction mul;
+        mul.mac = xshader::MacOp::Mul; mul.a.type = xshader::RegType::Input; mul.input_index = uint8_t(i % 16);
+        mul.b.type = xshader::RegType::Constant; mul.constant_index = int(i / 16);
+        mul.output = xshader::Output::Pos; mul.output_mask = 15; mul.final = true;
+        xshader::VertexGlslLimits limits; limits.arithmetic = xshader::VertexArithmetic::Bounded;
+        auto shader = VertexProgramSnapshot::create(xshader::Program{{mul}},limits,reason);
+        REQUIRE_MESSAGE(bool(shader),reason);
+        return shader;
+    };
+    const auto admit = [&](size_t i, bool bounded_bindings) {
+        draw.vertex_data = VertexDrawData::create(make_shader(i),constants,640,480,1,reason,bounded_bindings);
+        REQUIRE(bool(draw.vertex_data));
+        CHECK((draw.vertex_data->lowering().arithmetic == xshader::VertexArithmetic::Bounded) == bounded_bindings);
+        return programs.vertex(draw,reason);
+    };
+    const auto last_is_bounded = [&] { return context.identities.back().find("nv_mulf") != std::string::npos; };
+    size_t shader = 0;
+    for (; shader < gles2::kMaxBoundedVertexVariants; ++shader) {
+        REQUIRE_MESSAGE(admit(shader,true),reason);
+        CHECK(last_is_bounded());
+    }
+    CHECK(programs.bounded_fallbacks() == 0);
+    // The bounded budget is full: the next bounded draw gets its strict pair, exact for the same bindings.
+    REQUIRE_MESSAGE(admit(shader++,true),reason);
+    CHECK_FALSE(last_is_bounded());
+    CHECK(programs.bounded_fallbacks() == 1);
+    CHECK(programs.bounded_fallback_reason() == "bounded vertex pair budget reached");
+    // The strict budget is still the whole 32: one strict pair is used, 31 more fit, then it saturates as before.
+    for (size_t strict = 1; strict < gles2::kMaxVertexVariants; ++strict)
+        REQUIRE_MESSAGE(admit(shader++,false),reason);
+    CHECK(admit(shader++,false) == nullptr); CHECK(reason == "vertex pair budget reached");
+    // An admitted bounded pair stays usable after both budgets fill.
+    REQUIRE(admit(0,true)); CHECK(programs.bounded_fallbacks() == 1);
+    CHECK(context.identities.size() == startup + gles2::kMaxBoundedVertexVariants + gles2::kMaxVertexVariants);
+}
+
 TEST_CASE("Programs vertex pairs: point outputs have separate identities and retained cache hits") {
     gl::Functions gl{};
     gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;

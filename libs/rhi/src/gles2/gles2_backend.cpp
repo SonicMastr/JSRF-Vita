@@ -366,6 +366,10 @@ private:
                 return false;
             }
             if (++gpu_vertex_draws_ == 1 && log_) log_("GLES2 NV2A GPU draw admitted");
+            if (!bounded_fallback_logged_ && programs_.bounded_fallbacks() && log_) {
+                bounded_fallback_logged_ = true;
+                log_("GLES2 bounded vertex fallback to the strict pair: " + programs_.bounded_fallback_reason());
+            }
         }
         const DrawCall& d = source;
         bool point_attribute = false;
@@ -607,6 +611,7 @@ private:
     Programs programs_;
     PipelineCache pipeline_cache_;
     uint64_t combiner_fallbacks_ = 0;
+    bool bounded_fallback_logged_ = false;   // M16-D3a: the first bounded draw drawn with its strict pair
     std::array<std::string, kMaxCombinerVariants + 3> fallback_reasons_;
     size_t fallback_reason_count_ = 0;
     BackBuffer back_;

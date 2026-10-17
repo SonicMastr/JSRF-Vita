@@ -30,6 +30,9 @@ if ([bool]$Seed -eq [bool]$Fetch) { throw "give -Seed <folder> to stage, or -Fet
 
 # psp2ctrl writes UTF-16 or UTF-8 depending on the command; a failed copy prints no "Success".
 function Invoke-Psp2ctrl([string[]]$Arguments) {
+    # Windows PowerShell 5.1 turns a native command's redirected stderr into a terminating error under "Stop";
+    # the exit code decides here, so this scope continues.
+    $ErrorActionPreference = "Continue"
     $output = (& $Psp2ctrl @Arguments 2>&1 | Out-String) -replace "`0", ""
     if ($LASTEXITCODE -ne 0) { throw "psp2ctrl $($Arguments -join ' ') failed ($LASTEXITCODE): $output" }
     return $output
@@ -61,7 +64,7 @@ $records = Get-ChildItem -Path $Seed -Filter "*.bin" | Where-Object { $_.BaseNam
 if (-not $records) { throw "no <key>.bin records in $Seed" }
 # A tagged namespace has its own folder (JSRF_VITA_SHADER_CACHE_DIR), which the game creates only when it first
 # writes a record. mkdir fails harmlessly when the folder exists; the listing below fails when it still does not.
-& $Psp2ctrl mkdir $Directory 2>&1 | Out-Null
+& { $ErrorActionPreference = "Continue"; & $Psp2ctrl mkdir $Directory 2>&1 | Out-Null }
 $present = Get-DeviceRecords
 $readback = Join-Path ([System.IO.Path]::GetTempPath()) ("jsrf-seed-readback-" + [guid]::NewGuid())
 New-Item -ItemType Directory $readback | Out-Null

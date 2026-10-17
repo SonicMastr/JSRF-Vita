@@ -1,7 +1,8 @@
 # The Vita build's configuration (spec M16): the translation compiles at -Os after the build type's -O3, and the GLES2
-# state cache is on by default. The test configures the repository with cmake/toolchains/vita.cmake and the committed
-# fixture translation (tests/recomp/generated) as JSRF_RECOMP_DIR, in a fresh spaced folder of this build tree, and
-# reads the generated build.ninja; nothing is compiled. Run it in WSL (or any Linux) with VitaSDK installed:
+# state cache and the bounded NV2A vertex lowering are on by default. The test configures the repository with
+# cmake/toolchains/vita.cmake and the committed fixture translation (tests/recomp/generated) as JSRF_RECOMP_DIR, in a
+# fresh spaced folder of this build tree, and reads the generated build.ninja; nothing is compiled. Run it in WSL (or
+# any Linux) with VitaSDK installed:
 #
 #   cmake -S tests/cmake/vita_recomp_flags -B <build> -G Ninja [-DVITASDK=/usr/local/vitasdk]
 #   ctest --test-dir <build> --output-on-failure
