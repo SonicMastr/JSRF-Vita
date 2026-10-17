@@ -443,6 +443,46 @@ TEST_CASE("GXM program keys: walk applies a frame's texture commands at their po
     CHECK(compares[1] == CompareFunc::Always);
 }
 
+TEST_CASE("GXM program keys: apply_uploads gives every draw of the frame the textures the renderer will have") {
+    // The renderer (like GLES2) creates and uploads every texture of a frame before its first draw and destroys after its
+    // last, so keys derived for the frame must see the uploaded state, not the state at the draw's command position.
+    // The texture is transparent when the first pass draws and opaque after an update that follows it in command order.
+    FrameList frame;
+    frame.begin_frame(1);
+    frame.create_texture(1, TextureDesc{TextureFormat::RGBA8, 2, 2, 1, TextureUsage::Sampled});
+    frame.create_texture(2, TextureDesc{TextureFormat::RGBA8, 2, 2, 1, TextureUsage::Sampled});
+    uint8_t transparent[16], opaque[16];
+    std::memset(transparent, 0, sizeof transparent);
+    std::memset(opaque, 255, sizeof opaque);
+    frame.update_texture(1, 0, opaque, sizeof opaque);
+    frame.update_texture(2, 0, transparent, sizeof transparent);
+    frame.begin_pass({}, {});
+    const DrawCall draw = opaque_stage_draw(frame);
+    frame.draw(draw);
+    frame.end_pass();
+    frame.update_texture(2, 0, opaque, sizeof opaque);   // after the draw in command order
+    frame.destroy_texture(2);                            // and gone by the end of the frame
+    frame.present();
+
+    KeyDeriver in_order;
+    std::vector<CompareFunc> walked;
+    in_order.walk(frame, [&](const DrawCall& d) { walked.push_back(in_order.derive(frame, d, false).fragment.certified_alpha); });
+    REQUIRE(walked.size() == 1);
+    CHECK(walked[0] == CompareFunc::Greater);            // command order: texture 2 was still transparent here
+
+    KeyDeriver up_front;
+    up_front.apply_uploads(frame);
+    CHECK(up_front.derive(frame, draw, false).fragment.certified_alpha == CompareFunc::Always);   // the final upload
+    // A destroy comes after the draws: texture 2 is known until apply_destroys.
+    up_front.apply_destroys(frame);
+    CHECK(up_front.derive(frame, draw, false).fragment.certified_alpha == CompareFunc::Greater);   // unknown: not opaque
+    // The two halves together are apply_texture_commands' result for a frame without a draw before its textures.
+    KeyDeriver both;
+    both.apply_uploads(frame);
+    both.apply_destroys(frame);
+    CHECK(both.derive(frame, draw, false).fragment.certified_alpha == CompareFunc::Greater);
+}
+
 TEST_CASE("GXM program keys: equality, encoding and hashing use every field") {
     VertexProgramKey vertex;
     vertex.family = Family::Nv2aVertex;

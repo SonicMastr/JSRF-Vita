@@ -300,6 +300,15 @@ const KeyDeriver::Texture* KeyDeriver::find(TextureId id) const {
     return found == textures_.end() ? nullptr : &found->second;
 }
 
+void KeyDeriver::apply_uploads(const FrameList& frame) {
+    for (const TextureCreate& created : frame.texture_creates()) create(created);
+    for (const TextureUpdate& updated : frame.texture_updates()) update(frame, updated);
+}
+
+void KeyDeriver::apply_destroys(const FrameList& frame) {
+    for (const TextureId id : frame.texture_destroys()) destroy(id);
+}
+
 void KeyDeriver::apply_texture_commands(const FrameList& frame) {
     walk(frame, [](const DrawCall&) {});
 }

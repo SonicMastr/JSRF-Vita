@@ -155,6 +155,13 @@ public:
     // Applies the frame's texture commands (create, update, destroy) in command order.
     void apply_texture_commands(const FrameList& frame);
 
+    // The renderer's order for a frame's textures (the GLES2 backend's too): every create and then every update, in
+    // command order, before the frame's first draw; the destroys after its last. A renderer derives its keys with
+    // apply_uploads before it derives any, and calls apply_destroys when the frame has been drawn, so a draw is keyed
+    // by the texels it will really sample. walk() instead keys a draw by the state at its command position.
+    void apply_uploads(const FrameList& frame);
+    void apply_destroys(const FrameList& frame);
+
     // Walks `frame` in command order: texture commands update the state where they sit, and `on_draw` is called at
     // each draw, where derive() sees the textures a renderer would have at that point. Use this, not
     // apply_texture_commands, when a frame updates a texture between draws.
