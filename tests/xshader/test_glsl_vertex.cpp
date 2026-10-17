@@ -659,3 +659,31 @@ TEST_CASE("GLSL vertex: bounded bindings are finite with magnitude at most 2^24"
     CHECK_FALSE(vertex_values_bounded(bad, 4));
     CHECK(vertex_values_bounded(bad, 2));
 }
+
+TEST_CASE("GLSL vertex: bounded programs clamp NaN-free colours without the NaN test") {
+    // oD0 = c0 * v0 (finite), oD1 = rsq(c0.x) (may be infinite, never NaN),
+    // oB0 = c0 + rsq(c0.x) - rsq(c0.x) may be NaN (opposite infinities).
+    auto d0 = bounded_mac(MacOp::Mul, Output::D0);
+    d0.final = false;
+    Instruction root;
+    root.ilu = IluOp::Rsq; root.c.type = RegType::Constant; root.mac_temp = 1; root.ilu_temp_mask = 8;
+    root.output = Output::D1; root.output_mask = 15; root.output_from_ilu = true;
+    auto plus = bounded_mac(MacOp::Add, Output::None);
+    plus.a.type = RegType::Temp; plus.a.index = 1; plus.c.type = RegType::Temp; plus.c.index = 1;
+    plus.c.negate = true; plus.mac_temp = 2; plus.mac_temp_mask = 15; plus.final = false;
+    auto back = bounded_mac(MacOp::Mov, Output::B0);
+    back.a.type = RegType::Temp; back.a.index = 2;
+    VertexGlslLimits limits = bounded_limits();
+    limits.auxiliary_outputs = true;
+    VertexGlsl out;
+    std::string reason;
+    REQUIRE(build_glsl_vertex(Program{{d0, root, plus, back}}, limits, out, reason));
+    // Facts section 4: NaN becomes one, then [0, 1]. Without NaN, only the clamp.
+    CHECK(contains(out.source, "nv_d0 = clamp(nv_d0, 0.0, 1.0);\n"));
+    CHECK(contains(out.source, "nv_d1 = clamp(nv_d1, 0.0, 1.0);\n"));
+    CHECK(contains(out.source, "nv_b0 = nv_colour4(nv_b0);\n"));
+    CHECK(contains(out.source, "nv_b1 = clamp(nv_b1, 0.0, 1.0);\n")); // never written: (0, 0, 0, 1)
+    REQUIRE(build_glsl_vertex(Program{{d0, root, plus, back}}, {}, out, reason));
+    CHECK(contains(out.source, "nv_d0 = nv_colour4(nv_d0);\n"));
+    CHECK_FALSE(contains(out.source, "clamp("));
+}

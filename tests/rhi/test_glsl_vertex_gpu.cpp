@@ -365,6 +365,9 @@ TEST_CASE("GLSL vertex GPU: bounded arithmetic matches run bit for bit on finite
         ins.c.swizzle[0] = 3; ins.c.swizzle[3] = 0;
         check_both_arithmetics(gpu, Program{{ins}}, Output::T0, kSets);
     }
+    // Colours: bounded programs clamp NaN-free values without nv_colour's NaN test.
+    for (auto output : {Output::D0, Output::D1})
+        check_both_arithmetics(gpu, Program{{instruction(MacOp::Mad, output)}}, output, kSets);
     // A transform chain like the game's: r0 = v0 * c[0..3] rows, r1 = MAD(r0,
     // v1, r0.wzyx), oT0 = DP4(r1, c[4]), with ordering and masks preserved.
     Program chain;

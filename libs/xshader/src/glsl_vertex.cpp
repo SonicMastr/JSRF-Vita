@@ -253,6 +253,21 @@ using Bound4 = std::array<Bound, 4>;
 
 struct BoundTracker {
     std::array<Bound4, 13> temps{};   // r0-r12; r12 aliases oPos (facts section 4)
+    std::array<Bound4, 4> colours{};  // oD0, oD1, oB0, oB1, which start (0, 0, 0, 1)
+    static int colour_index(Output output) {
+        switch (output) {
+        case Output::D0: return 0;
+        case Output::D1: return 1;
+        case Output::B0: return 2;
+        case Output::B1: return 3;
+        default: return -1;
+        }
+    }
+    bool colour_may_be_nan(Output output) const {
+        for (const auto& lane : colours[size_t(colour_index(output))])
+            if (lane.kind == Bound::Any) return true;
+        return false;
+    }
     Bound lane(const Source& source, unsigned lane) const {
         if (source.type == RegType::Temp) return temps[source.index][source.swizzle[lane]];
         return {Bound::Finite, kBoundedBindingExponent}; // negation keeps the magnitude
@@ -411,8 +426,11 @@ void emit_instruction(std::string& code, const Instruction& ins, const VertexGpu
         // Same order as the writes above; an oPos write is also r12.
         if (ilu) tracker->write(mac ? 1 : ins.mac_temp, ilu_values, ins.ilu_temp_mask);
         if (mac_written) tracker->write(ins.mac_temp, mac_bounds, ins.mac_temp_mask);
-        if (ins.output == Output::Pos)
-            tracker->write(12, ins.output_from_ilu ? ilu_values : mac_bounds, ins.output_mask);
+        const auto& output_bounds = ins.output_from_ilu ? ilu_values : mac_bounds;
+        if (ins.output == Output::Pos) tracker->write(12, output_bounds, ins.output_mask);
+        if (const int colour = BoundTracker::colour_index(ins.output); colour >= 0)
+            for (unsigned lane = 0; lane < 4; ++lane)
+                if (ins.output_mask & (8 >> lane)) tracker->colours[size_t(colour)][lane] = output_bounds[lane];
     }
     if (ins.output != Output::None) {
         const std::string value = ins.output_from_ilu ? "nv_ilu" : "nv_mac";
@@ -621,10 +639,16 @@ vec4 nv_constant_at(int nv_index) {
                          bounded ? &tracker : nullptr);
     result.bounded_operations = counts.bounded;
     result.strict_operations = counts.strict;
-    result.source += "nv_d0 = nv_colour4(nv_d0);\nnv_d1 = nv_colour4(nv_d1);\n";
-    if (result.auxiliary_outputs)
-        // Facts 4: back colors have the same NaN-to-one/clamp rule as D0/D1.
-        result.source += "nv_b0 = nv_colour4(nv_b0);\nnv_b1 = nv_colour4(nv_b1);\n";
+    // Facts 4: colours map NaN to one, then clamp to [0, 1]; back colors too.
+    // A bounded colour that cannot be NaN needs only the clamp, whose
+    // min/max form equals nv_colour's without the NaN test (and its branch).
+    const auto colour = [&](const char* name, Output output) {
+        if (bounded && !tracker.colour_may_be_nan(output))
+            result.source += std::string(name) + " = clamp(" + name + ", 0.0, 1.0);\n";
+        else result.source += std::string(name) + " = nv_colour4(" + name + ");\n";
+    };
+    colour("nv_d0", Output::D0); colour("nv_d1", Output::D1);
+    if (result.auxiliary_outputs) { colour("nv_b0", Output::B0); colour("nv_b1", Output::B1); }
     result.source += "}\n";
     out = std::move(result);
     return true;
