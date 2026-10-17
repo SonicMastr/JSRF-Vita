@@ -1,5 +1,6 @@
 // rhi::FrameList recording and validation (spec M3a §4.2).
 #include <doctest/doctest.h>
+#include <rhi/arena_stats.h>
 #include <rhi/rhi.h>
 #include <algorithm>
 #include <stdexcept>
@@ -209,4 +210,26 @@ TEST_CASE("validate names the first broken rule") {
         f.begin_frame(2);
         CHECK(rhi::validate(f) == "BeginFrame after the start");
     }
+}
+
+TEST_CASE("frame arena reservations are counted: fresh allocations, and regrowths where old and new storage coexist") {
+    rhi::reset_arena_stats();
+    std::vector<uint8_t> arena;
+    rhi::detail::reserve_frame_arena(arena, 3u << 20);   // an empty arena: nothing to copy
+    rhi::detail::reserve_frame_arena(arena, 2u << 20);   // already fits: no allocation
+    auto stats = rhi::arena_stats();
+    CHECK(stats.allocations == 1);
+    CHECK(stats.fresh_allocations == 1);
+    CHECK(stats.populated_regrowths == 0);
+    CHECK(stats.largest_allocation == (3u << 20));
+
+    arena.resize(100);
+    rhi::detail::reserve_frame_arena(arena, 5u << 20);   // holds bytes: the 3 MiB buffer lives until they are copied
+    stats = rhi::arena_stats();
+    CHECK(stats.allocations == 2);
+    CHECK(stats.populated_regrowths == 1);
+    CHECK(stats.largest_allocation == (5u << 20));
+    CHECK(stats.largest_coexisting == (8u << 20));
+    rhi::reset_arena_stats();
+    CHECK(rhi::arena_stats().allocations == 0);
 }

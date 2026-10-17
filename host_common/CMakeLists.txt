@@ -7,7 +7,7 @@
 add_subdirectory(lockstep/hasher)   # jsrf_hasher: optimised in every configuration (spec M4b-D8, ruling R7)
 
 add_library(jsrf_host_common STATIC
-  cli.cpp log.cpp frame_stats.cpp render_loop.cpp run_setup.cpp
+  cli.cpp log.cpp frame_stats.cpp render_loop.cpp render_stall.cpp run_setup.cpp
   util/file.cpp xbe/xbe.cpp symbols/csv.cpp symbols/symbol_db.cpp
   input/script.cpp input/script_input.cpp input/recording_input.cpp input/live_input.cpp
   lockstep/regions.cpp lockstep/header.cpp lockstep/host_build.cpp lockstep/hash_log.cpp lockstep/poke.cpp

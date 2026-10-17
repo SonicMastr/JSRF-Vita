@@ -13,6 +13,10 @@ inline constexpr uint32_t kMainStackBytes = 512u << 10;
 // This is free RAM outside vitaGL, after the heap and guest block are backed (M15 memory note).
 inline constexpr uint32_t kRendererFreeRamBytes = 8u << 20;
 void log_free_memory(const char* phase);
+// One log line with newlib's heap state: bytes obtained from the system, in use, free (and the largest single free
+// block, which mallinfo does not report, is bounded by the free total). Fragmentation shows as a large free total
+// with allocation failures (docs/superpowers/notes/2026-10-17-arena-fragmentation.md).
+void log_heap(const char* phase);
 // Spec M17-D3, at render-loop exit: "memory: heap arena <n>, in use <n>, free user <n>, cdram <n>, contiguous <n>" (newlib's
 // mallinfo and the kernel's free bytes), so a route's heap peak with the bank loaded is read against the 64 MiB heap.
 void log_exit_memory();

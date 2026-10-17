@@ -27,6 +27,10 @@ struct RenderLoopHooks {
     std::function<uint64_t()> now_ns;                                 // monotonic host time
     std::function<void(uint64_t frames, uint64_t now_ns)> frame_presented;   // may be empty
     std::function<void(const std::string& line)> warn;                       // slow-step lines; may be empty
+    // After a frame executed, before its storage is recycled: the frame's number and how long execute took. The frame
+    // is still held, as it is while a probe is written; the --render-stall developer option sleeps here, and the
+    // hosts log the arena counters after a slow execute. May be empty.
+    std::function<void(uint64_t frame_number, uint64_t execute_ns)> frame_executed;
     // The clock --run-for's deadline is counted on; empty: now_ns. Deterministic mode passes the kernel's virtual
     // time (plan ruling R10).
     std::function<uint64_t()> deadline_now_ns;

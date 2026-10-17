@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <new>
@@ -52,6 +53,7 @@
 #include "patch/xdk_policy.h"
 #include "platform.h"
 #include "render_loop.h"
+#include "render_stall.h"
 #include "vita_capture_control.h"
 #include "run_setup.h"
 #if defined(__vita__)
@@ -718,6 +720,15 @@ int boot(const Options& o) {
         }
     };
     hooks.warn = [](const std::string& line) { log::write(log::Level::Warn, "%s", line.c_str()); };
+    std::function<void(const char*)> heap_logger;   // the Vita logs newlib's heap around a stall
+#if defined(__vita__)
+    heap_logger = [](const char* phase) { vita::log_heap(phase); };
+#endif
+    hooks.frame_executed = make_frame_executed_hook(
+        o.render_stall,
+        RenderStallHooks{[](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); },
+                         [](uint32_t milliseconds) { xplat_sleep_ns(uint64_t(milliseconds) * 1'000'000); },
+                         heap_logger});
     if (o.deterministic) hooks.deadline_now_ns = [] { return kernel.virtual_time_ns().value_or(0); };
     const uint64_t run_for_ns = uint64_t(o.run_for_seconds) * 1'000'000'000;
     const uint64_t deadline = !o.run_for_seconds ? 0 : o.deterministic ? run_for_ns : boot_start_ns + run_for_ns;

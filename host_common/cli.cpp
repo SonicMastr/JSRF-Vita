@@ -156,6 +156,7 @@ const char* const kUsage =
     "             [--gxm-alpha-one-targets=on|off] [--gxm-display-queue <3|4>]]\n"
     "            [--gxm-headroom-bytes <n> (Vita native host, any renderer)] [--cache-opaque-scan=on|off (--renderer gles2 or gxm)]\n"
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
+    "            [--render-stall <frame>:<milliseconds>]\n"
     "            [--record-frames <first>-<last> --record-dir <folder> (needs --deterministic; writes game data, keep it outside the repository)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
@@ -231,6 +232,21 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                       "such as 121-1111,1171-1441 (at most 64)";
                 return std::nullopt;
             }
+            continue;
+        }
+        if (a == "--render-stall") {
+            // "1329:9000": the frame, then 1 ms to 10 minutes.
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            const size_t colon = value.find(':');
+            RenderStall stall;
+            uint32_t frame = 0;
+            if (colon == std::string::npos || !parse_bounded(value.substr(0, colon), 0, 0xFFFFFFFFu, frame) ||
+                !parse_bounded(value.substr(colon + 1), 1, 600000, stall.milliseconds)) {
+                err = "--render-stall needs <frame>:<milliseconds>, the delay from 1 to 600000";
+                return std::nullopt;
+            }
+            stall.frame = frame;
+            o.render_stall = stall;
             continue;
         }
         if (a == "--probe-dir") {

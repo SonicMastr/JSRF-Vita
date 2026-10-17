@@ -3,6 +3,7 @@
 # §3, M15), on a desktop through SDL3 and on the PS Vita through vitaGL.
 add_library(rhi_commands STATIC
   src/frame_list.cpp
+  src/arena_stats.cpp
   src/texture_table.cpp
   src/pass_clear.cpp
   src/validate.cpp

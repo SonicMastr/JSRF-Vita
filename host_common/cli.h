@@ -31,6 +31,14 @@ enum class Renderer {
 inline constexpr const char* kDefaultGxmBankPath = "ux0:data/jsrf/gxm-bank.bin";
 inline constexpr const char* kDefaultGxmMissPath = "ux0:data/jsrf/gxm-misses.txt";
 
+// --render-stall <frame>:<milliseconds> (developer option): the render thread keeps executed frame <frame> for that long
+// before taking the next one, as writing a probe image to the Vita's memory card does for about 9 s. The game goes on
+// recording, the queue drops and absorbs frames, and the arena counters show what that costs.
+struct RenderStall {
+    uint64_t frame = 0;
+    uint32_t milliseconds = 0;
+};
+
 struct Options {
     std::filesystem::path xbe, data, userdata, log_file, symbols;
     bool check_layout = false;
@@ -38,6 +46,7 @@ struct Options {
     uint32_t run_for_seconds = 0;   // --run-for <s>: end the process s seconds after the game starts, counted from the entry thread (spec M3a §5.2); 0 = off
     std::vector<uint64_t> probe_frames;   // --probe-frames <n>[,<n>...]: frames whose image is checked (spec M3b §4.7)
     std::string probe_dir;                // --probe-dir <folder>: an existing folder for frame_<n>.bmp; "" = none
+    std::optional<RenderStall> render_stall;   // --render-stall <frame>:<milliseconds>
     std::filesystem::path input_script;   // --input-script <file>: controllers from a script (spec M4a §4.2); "" = live
     std::filesystem::path record;         // --record <file>: write what the game reads as a script; "" = none
     bool deterministic = false;   // --deterministic: virtual clock, run token, CRI glue (spec M4b-D3)

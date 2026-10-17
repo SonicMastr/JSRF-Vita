@@ -232,7 +232,7 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/s
 # The host code both hosts share (host_common/, spec M14-D9), on x86 and x64. tests/host_common also holds
 # xbe_builder.h, which the hybrid host's loader tests use too.
 target_sources(jsrf_tests PRIVATE host_common/test_xbe.cpp host_common/test_csv.cpp host_common/test_symbol_db.cpp
-  host_common/test_log_cli.cpp host_common/test_cli_gxm_forced.cpp host_common/test_option_file.cpp host_common/test_render_loop.cpp host_common/test_frame_stats.cpp
+  host_common/test_log_cli.cpp host_common/test_cli_gxm_forced.cpp host_common/test_option_file.cpp host_common/test_render_loop.cpp host_common/test_render_stall.cpp host_common/test_frame_stats.cpp
   host_common/test_input_script.cpp host_common/test_input_sources.cpp
   host_common/test_lockstep_watchdog.cpp host_common/test_lockstep_hash.cpp host_common/test_lockstep_log.cpp
   host_common/test_frame_lockstep.cpp host_common/test_cri_glue.cpp host_common/test_draw_tick.cpp host_common/test_catch_up.cpp

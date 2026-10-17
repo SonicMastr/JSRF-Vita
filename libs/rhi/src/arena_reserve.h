@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "rhi/arena_stats.h"
+
 namespace rhi::detail {
 
 template <typename Allocator>
@@ -26,7 +28,10 @@ void reserve_frame_arena(std::vector<uint8_t, Allocator>& arena, size_t bytes) {
         std::vector<uint8_t, Allocator> empty(arena.get_allocator());
         empty.swap(arena);
     }
+    const size_t capacity_before = arena.capacity();
+    const bool populated = !arena.empty();
     arena.reserve(bytes);
+    if (arena.capacity() != capacity_before) detail::note_arena_allocation(capacity_before, arena.capacity(), populated);
 }
 
 }  // namespace rhi::detail

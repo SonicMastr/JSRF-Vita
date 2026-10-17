@@ -54,7 +54,9 @@ LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const 
             return result;
         }
         last_frame_number = frame.frame_number();
-        report_if_slow(hooks, "execute", execute_start, hooks.now_ns(), last_frame_number);
+        const uint64_t execute_end = hooks.now_ns();
+        report_if_slow(hooks, "execute", execute_start, execute_end, last_frame_number);
+        if (hooks.frame_executed) hooks.frame_executed(last_frame_number, execute_end - execute_start);
         queue.recycle_frame(std::move(frame));
         ++result.frames;
         if (hooks.frame_presented) hooks.frame_presented(result.frames, hooks.now_ns());

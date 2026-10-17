@@ -45,6 +45,7 @@
 #include "patch/registry.h"
 #include "patch/trap.h"
 #include "render_loop.h"
+#include "render_stall.h"
 #include "run_setup.h"
 #include "runtime/crash.h"
 #include "runtime/fs_tls.h"
@@ -771,6 +772,11 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         }
     };
     hooks.warn = [](const std::string& line) { log::write(log::Level::Warn, "%s", line.c_str()); };
+    hooks.frame_executed = make_frame_executed_hook(
+        o.render_stall,
+        RenderStallHooks{[](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); },
+                         [](uint32_t milliseconds) { xplat_sleep_ns(uint64_t(milliseconds) * 1'000'000); },
+                         nullptr});
     // Plan ruling R10: deterministic --run-for counts virtual seconds since the kernel started.
     if (o.deterministic) hooks.deadline_now_ns = [&rt] { return rt.kernel().virtual_time_ns().value_or(0); };
     const uint64_t run_for_ns = uint64_t(o.run_for_seconds) * 1'000'000'000;

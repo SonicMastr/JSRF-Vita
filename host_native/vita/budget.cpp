@@ -36,6 +36,12 @@ void allocation_failed() {
 }
 }
 void install_allocation_failure_handler() { std::set_new_handler(&allocation_failed); }
+void log_heap(const char* phase) {
+    const auto heap = mallinfo();
+    log::write(log::Level::Info, "Vita heap %s: newlib %llu bytes obtained, %llu in use, %llu free; budget %u", phase,
+               static_cast<unsigned long long>(heap.arena), static_cast<unsigned long long>(heap.uordblks),
+               static_cast<unsigned long long>(heap.fordblks), unsigned(kHeapBytes));
+}
 void log_free_memory(const char* phase) {
     SceKernelFreeMemorySizeInfo info{};
     info.size = sizeof info;
