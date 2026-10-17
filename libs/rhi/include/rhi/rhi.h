@@ -60,6 +60,20 @@ struct TextureUpdate {
     std::shared_ptr<const std::vector<uint8_t>> pixels{};
 };
 
+// How much a frame that absorbs a dropped frame may grow (FrameList::absorb_resources). The limits are totals the
+// receiving frame may reach, so a frame that is already full absorbs only what needs no room.
+struct AbsorbLimits {
+    size_t arena_bytes = SIZE_MAX;   // arena bytes (the FrameQueue passes the arena's capacity, so it never regrows)
+    size_t draws = SIZE_MAX;         // draw records (likewise the draw vector's capacity)
+};
+// What absorb_resources did with the dropped frame's passes on target textures.
+struct AbsorbResult {
+    uint32_t passes_moved = 0;
+    uint32_t passes_discarded = 0;   // not moved, for want of room under the limits
+    uint64_t bytes_moved = 0;        // arena bytes of the moved passes' draws
+    uint64_t bytes_discarded = 0;
+};
+
 // One frame's commands, in order. Arguments live in side vectors so the command list itself stays a flat sequence:
 // the i-th command of a kind uses the i-th record of that kind (the i-th BeginPass the i-th pass, the i-th Draw
 // draws()[i], and so on).
@@ -95,7 +109,14 @@ public:
     // Plan ruling R4: the texture commands of a frame the FrameQueue dropped, with the arena bytes their updates use,
     // move to the front of this frame (right after its BeginFrame), in their order; so do its passes on target
     // textures, with their clears, draws and the draws' bytes (spec M8-D3). Its other commands are discarded.
-    void absorb_resources(FrameList&& dropped);
+    //
+    // The texture commands (create, update, destroy) are always moved: dropping one would leave a later frame using a
+    // texture the backend never saw (R4). The passes on target textures are moved only while the receiving frame stays
+    // within `limits`: a frame that absorbs without end (the render thread held one frame for seconds while the game
+    // went on) would otherwise regrow its arena and draw vector again and again. When the passes do not all fit, the
+    // newest are kept, because they overwrite what the older ones drew, and every older pass is discarded and counted
+    // (AbsorbResult, rhi::arena_stats).
+    AbsorbResult absorb_resources(FrameList&& dropped, const AbsorbLimits& limits = {});
 
     const std::vector<Command>& commands() const { return commands_; }
     size_t pass_count() const { return passes_.size(); }
@@ -290,13 +311,25 @@ void last_color_clear(const FrameList& frame, float rgba[4]);
 // R4). Frames listed with keep() are never dropped (spec M5-D8): the oldest frame not listed goes instead, so the
 // queue may exceed its capacity by the number of listed frames pending. The separate M16 census uses preserve_all()
 // and recycled-storage backpressure instead. Thread-safe after startup configuration.
+// The storage each recording of a FrameQueue is given when it is first acquired (FrameList::reserve).
+struct FrameReservation {
+    size_t arena_bytes = 0;   // 0: no fixed reservation; recordings grow as they need
+    size_t draws = 0;
+};
+
 class FrameQueue {
 public:
     // A nonzero fresh_recordings budget limits recording owners (M15 memory
     // note). A discarded spare returns its allowance for a fresh acquisition;
     // otherwise acquisitions wait for recycled storage. The producer must
     // acquire each recording here; zero retains desktop nonblocking behavior.
-    explicit FrameQueue(size_t capacity = 2, size_t fresh_recordings = 0);
+    //
+    // A non-zero `reservation` fixes the size of every recording: each fresh one reserves that arena and draw
+    // storage when it is acquired, and the queue lets a dropped frame's passes move only into room the receiver
+    // already has. The recordings then never allocate again as they circulate (docs/superpowers/notes/
+    // 2026-10-17-arena-fragmentation.md). A frame that outgrows its reservation still records, and is counted in
+    // rhi::arena_stats().
+    explicit FrameQueue(size_t capacity = 2, size_t fresh_recordings = 0, FrameReservation reservation = {});
     ~FrameQueue();
     FrameQueue(const FrameQueue&) = delete;
     FrameQueue& operator=(const FrameQueue&) = delete;
@@ -320,6 +353,7 @@ public:
 private:
     void recycle_locked(FrameList&& frame); // Caller holds lock_; frame has already been reset.
     size_t capacity_;
+    FrameReservation reservation_;
     size_t fresh_recordings_left_;
     bool wait_for_recycled_;
     bool preserve_all_ = false;

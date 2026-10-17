@@ -56,9 +56,7 @@
 #include "render_stall.h"
 #include "vita_capture_control.h"
 #include "run_setup.h"
-#if defined(__vita__)
-#include "vita/budget.h"
-#endif
+#include "vita/budget.h"   // constants only, unless on the Vita
 #include "symbols/csv.h"
 #include "symbols/symbol_db.h"
 #include "util/file.h"
@@ -505,13 +503,21 @@ int boot(const Options& o) {
     }
 
     // Direct3D: the shadow globals and the default-state tables are the mapped XBE's (spec M3a-D5, M3b-D7).
+    // M15 memory note: rotating fresh arenas fragments the fixed newlib heap. The Vita warms three recordings, then
+    // waits for the renderer's cleared storage; a desktop never waits unless --recording-budget asks for the Vita's
+    // queue.
 #if defined(__vita__)
-    // M15 memory note: rotating fresh arenas fragments the fixed newlib heap.
-    // Warm three recordings, then wait for the renderer's cleared storage.
-    static rhi::FrameQueue frames(2, 3);
+    constexpr uint32_t kDefaultRecordingBudget = 3;
+    constexpr uint32_t kDefaultRecordingArenaMib = vita::kRecordingArenaMib;
 #else
-    static rhi::FrameQueue frames(2);
+    constexpr uint32_t kDefaultRecordingBudget = 0;
+    constexpr uint32_t kDefaultRecordingArenaMib = 0;
 #endif
+    // Fixed recordings (rhi::FrameReservation): see vita/budget.h for the sizes and the reason.
+    const uint32_t recording_arena_mib = o.recording_arena_mib.value_or(kDefaultRecordingArenaMib);
+    rhi::FrameReservation recording_reservation;
+    if (recording_arena_mib != 0) recording_reservation = {size_t(recording_arena_mib) << 20, vita::kRecordingDraws};
+    static rhi::FrameQueue frames(2, o.recording_budget.value_or(kDefaultRecordingBudget), recording_reservation);
     // A probed frame is never dropped, so it is the frame asked for (spec M5-D8); nor is a frame being recorded (M17-D18).
     const std::optional<RecordRange> record_range = record_range_of(o);
     frames.keep(frames_to_keep(o.probe_frames, record_range));

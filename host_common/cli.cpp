@@ -156,7 +156,7 @@ const char* const kUsage =
     "             [--gxm-alpha-one-targets=on|off] [--gxm-display-queue <3|4>]]\n"
     "            [--gxm-headroom-bytes <n> (Vita native host, any renderer)] [--cache-opaque-scan=on|off (--renderer gles2 or gxm)]\n"
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
-    "            [--render-stall <frame>:<milliseconds>]\n"
+    "            [--render-stall <frame>:<milliseconds>] [--recording-budget <0-8>] [--recording-arena <MiB>] (jsrf-native only)\n"
     "            [--record-frames <first>-<last> --record-dir <folder> (needs --deterministic; writes game data, keep it outside the repository)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
@@ -247,6 +247,24 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             }
             stall.frame = frame;
             o.render_stall = stall;
+            continue;
+        }
+        if (a == "--recording-budget") {
+            uint32_t budget = 0;
+            if (i + 1 >= argc || !parse_bounded(argv[++i], 0, 8, budget)) {
+                err = "--recording-budget needs a whole number from 0 to 8";
+                return std::nullopt;
+            }
+            o.recording_budget = budget;
+            continue;
+        }
+        if (a == "--recording-arena") {
+            uint32_t mib = 0;
+            if (i + 1 >= argc || !parse_bounded(argv[++i], 0, 64, mib)) {
+                err = "--recording-arena needs a whole number of MiB from 0 to 64";
+                return std::nullopt;
+            }
+            o.recording_arena_mib = mib;
             continue;
         }
         if (a == "--probe-dir") {

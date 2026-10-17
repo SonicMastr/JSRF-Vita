@@ -5,22 +5,28 @@
 #include <cstdlib>
 #include <utility>
 
+#include "rhi/arena_stats.h"
 #include "rhi/rhi.h"
 
 namespace rhi {
 
 FrameList FrameQueue::acquire_frame() {
     FrameList frame;
+    bool fresh = true;
     xplat_mutex_lock(lock_);
     while (wait_for_recycled_ && !reusable_ready_ && fresh_recordings_left_ == 0)
         xplat_cond_wait(recycled_, lock_);
     if (reusable_ready_) {
         std::swap(frame, reusable_);
         reusable_ready_ = false;
+        fresh = false;
     } else if (wait_for_recycled_) {
         --fresh_recordings_left_;
     }
     xplat_mutex_unlock(lock_);
+    // A fresh recording is given its whole reserved storage now, outside the lock. It is then the same size as every
+    // other recording and never needs to allocate again (FrameReservation).
+    if (fresh && reservation_.arena_bytes != 0) frame.reserve(reservation_.arena_bytes, reservation_.draws);
     return frame;
 }
 
@@ -43,8 +49,8 @@ void FrameQueue::recycle_frame(FrameList&& frame) {
     xplat_mutex_unlock(lock_);
 }
 
-FrameQueue::FrameQueue(size_t capacity, size_t fresh_recordings)
-    : capacity_(capacity == 0 ? 1 : capacity), fresh_recordings_left_(fresh_recordings),
+FrameQueue::FrameQueue(size_t capacity, size_t fresh_recordings, FrameReservation reservation)
+    : capacity_(capacity == 0 ? 1 : capacity), reservation_(reservation), fresh_recordings_left_(fresh_recordings),
       wait_for_recycled_(fresh_recordings != 0), lock_(xplat_mutex_create()), arrived_(xplat_cond_create()),
       recycled_(wait_for_recycled_ ? xplat_cond_create() : nullptr) {
     // Nothing can hand frames over without them; stop loudly, like xkrnl's ExitSignal does.
@@ -81,6 +87,10 @@ void FrameQueue::preserve_all() {
 }
 
 size_t FrameQueue::push(FrameList&& frame) {
+    detail::note_frame_pushed(frame.arena().size(), frame.draws().size(), frame.draws().capacity() * sizeof(DrawCall));
+    if (reservation_.arena_bytes != 0 &&
+        (frame.arena().size() > reservation_.arena_bytes || frame.draws().size() > reservation_.draws))
+        detail::note_frame_over_reservation();
     xplat_mutex_lock(lock_);
     size_t dropped_now = 0;
     // The oldest pending frame that keep() did not list, if the queue is full and there is one.
@@ -96,7 +106,14 @@ size_t FrameQueue::push(FrameList&& frame) {
         FrameList dropped = std::move(*victim);
         const auto after = frames_.erase(victim);
         FrameList& next = after == frames_.end() ? frame : *after;
-        next.absorb_resources(std::move(dropped));
+        // With a reservation the receiving frame takes only what its storage already holds, so absorbing never
+        // regrows it; without one, as many frames as are dropped in a row pile up in it.
+        AbsorbLimits limits;
+        if (reservation_.arena_bytes != 0) {
+            limits.arena_bytes = next.arena().capacity();
+            limits.draws = next.draws().capacity();
+        }
+        next.absorb_resources(std::move(dropped), limits);
         // Its resources now belong to next. Reuse the obsolete draw storage instead of fragmenting the host heap.
         dropped.reset();
         recycle_locked(std::move(dropped));

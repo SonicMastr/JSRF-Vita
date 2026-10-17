@@ -47,6 +47,15 @@ struct Options {
     std::vector<uint64_t> probe_frames;   // --probe-frames <n>[,<n>...]: frames whose image is checked (spec M3b §4.7)
     std::string probe_dir;                // --probe-dir <folder>: an existing folder for frame_<n>.bmp; "" = none
     std::optional<RenderStall> render_stall;   // --render-stall <frame>:<milliseconds>
+    // --recording-budget <0-8> (jsrf-native, developer option): how many frame recordings the queue allocates fresh
+    // before it waits for the render thread's storage (rhi::FrameQueue's fresh_recordings). Unset: 3 on the PS Vita
+    // (M15 memory note), 0 (never wait) on a desktop. A desktop run with 3 reproduces the Vita's queue.
+    std::optional<uint32_t> recording_budget;
+    // --recording-arena <MiB, 0-64> (jsrf-native, developer option): the fixed arena every frame recording is given
+    // when it is first acquired, so that the recordings never allocate again as they circulate and absorbing a dropped
+    // frame never regrows one (rhi::FrameReservation). 0: recordings grow as they need. Unset: the host's default,
+    // which is on for the PS Vita and off for a desktop.
+    std::optional<uint32_t> recording_arena_mib;
     std::filesystem::path input_script;   // --input-script <file>: controllers from a script (spec M4a §4.2); "" = live
     std::filesystem::path record;         // --record <file>: write what the game reads as a script; "" = none
     bool deterministic = false;   // --deterministic: virtual clock, run token, CRI glue (spec M4b-D3)

@@ -169,6 +169,8 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         log::flush();
         return 1;
     };
+    if (o.recording_budget || o.recording_arena_mib)
+        return fail("--recording-budget and --recording-arena are jsrf-native's options; this host's queue never waits");
 
     // The guest arena (spec M4b-D2, M14-D1): jsrf.exe's image block, or a reservation anywhere when it is missing.
     if (!arena.base) return fail("arena: cannot reserve 128 MB below 2 GB for the guest");

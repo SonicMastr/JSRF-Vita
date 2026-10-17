@@ -12,6 +12,16 @@ inline constexpr uint32_t kMainStackBytes = 512u << 10;
 // Future guest/worker/service stacks use at most 2.5 MiB in the observed route; retain 5.5 MiB extra headroom.
 // This is free RAM outside vitaGL, after the heap and guest block are backed (M15 memory note).
 inline constexpr uint32_t kRendererFreeRamBytes = 8u << 20;
+// Each of the three frame recordings (rhi::FrameQueue's fresh_recordings on the Vita) is given this arena and this many
+// draw records when it is first acquired, in the first frames of the run while the heap is still whole, and never
+// allocates again (rhi::FrameReservation; docs/superpowers/notes/2026-10-17-arena-fragmentation.md). Allocating and
+// freeing arenas of 5, 6, 8 and 11 MiB between the game's other allocations left no 8 MiB hole in the 64 MiB heap by
+// frame 1,329 of fast_route213, with 27 MB free. 8 MiB holds the largest frame measured (7.9 MiB of draw bytes in
+// the new_game route, 5.3 MiB in fast_route213 with GPU vertices); 1,024 draws hold the 605 of fast_route213's
+// largest. A frame beyond either still records, by growing as before, and is counted ("over their reservation" in
+// the log). Three recordings of this size are 24 MiB of arena and about 4 MiB of draw records.
+inline constexpr uint32_t kRecordingArenaMib = 8;
+inline constexpr uint32_t kRecordingDraws = 1024;
 void log_free_memory(const char* phase);
 // One log line with newlib's heap state: bytes obtained from the system, in use, free (and the largest single free
 // block, which mallinfo does not report, is bounded by the free total). Fragmentation shows as a large free total

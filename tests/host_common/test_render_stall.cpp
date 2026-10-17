@@ -111,13 +111,49 @@ TEST_CASE("the arena counters format as one log line") {
     s.populated_regrowths = 2;
     s.largest_allocation = 12u << 20;
     s.largest_coexisting = 20u << 20;
+    s.frames_pushed = 100;
+    s.largest_frame_bytes = 8u << 20;
+    s.largest_frame_draws = 1500;
+    s.largest_draw_storage = 2u << 20;
     s.absorbed_frames = 9;
     s.absorbed_passes = 4;
-    s.superseded_passes = 8;
+    s.frames_over_reservation = 3;
     s.discarded_passes = 1;
     s.absorbed_bytes = 2048;
     s.discarded_bytes = 4096;
     CHECK(rhi::format_arena_stats(s) ==
           "rhi arena: 5 allocations (3 fresh, 2 regrowths of a populated arena), largest 12288 KiB, largest old+new "
-          "20480 KiB; absorbed 9 frames: 4 target passes moved (2 KiB), 8 superseded, 1 discarded for want of room (4 KiB)");
+          "20480 KiB; 100 frames, largest 8192 KiB of arena and 1500 draws (draw vector up to 2048 KiB), 3 over their reservation; absorbed 9 frames: 4 target passes moved (2 KiB), 1 discarded for want of room (4 KiB)");
+}
+
+TEST_CASE("--recording-budget sets how many recordings the frame queue may allocate fresh") {
+    std::string err;
+    CHECK_FALSE(parse({"jsrf", "--xbe", "x.xbe"}, err)->recording_budget);   // the host's default applies
+    auto three = parse({"jsrf", "--xbe", "x.xbe", "--recording-budget", "3"}, err);
+    REQUIRE(three);
+    REQUIRE(three->recording_budget);
+    CHECK(*three->recording_budget == 3);
+    auto none = parse({"jsrf", "--xbe", "x.xbe", "--recording-budget", "0"}, err);
+    REQUIRE(none);
+    CHECK(*none->recording_budget == 0);
+    for (const char* bad : {"9", "-1", "x", ""}) {
+        CHECK_FALSE(parse({"jsrf", "--xbe", "x.xbe", "--recording-budget", bad}, err));
+        CHECK(err.find("--recording-budget") != std::string::npos);
+    }
+}
+
+TEST_CASE("--recording-arena sets the fixed size of every recording's arena in MiB") {
+    std::string err;
+    CHECK_FALSE(parse({"jsrf", "--xbe", "x.xbe"}, err)->recording_arena_mib);   // the host's default applies
+    auto eight = parse({"jsrf", "--xbe", "x.xbe", "--recording-arena", "8"}, err);
+    REQUIRE(eight);
+    REQUIRE(eight->recording_arena_mib);
+    CHECK(*eight->recording_arena_mib == 8);
+    auto off = parse({"jsrf", "--xbe", "x.xbe", "--recording-arena", "0"}, err);   // 0: recordings grow as they need
+    REQUIRE(off);
+    CHECK(*off->recording_arena_mib == 0);
+    for (const char* bad : {"65", "-1", "x", "", "1.5"}) {
+        CHECK_FALSE(parse({"jsrf", "--xbe", "x.xbe", "--recording-arena", bad}, err));
+        CHECK(err.find("--recording-arena") != std::string::npos);
+    }
 }

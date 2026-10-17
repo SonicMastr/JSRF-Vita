@@ -136,17 +136,86 @@ void FrameList::draw(const DrawCall& call) {
     commands_.push_back(Command::Draw);
 }
 
-void FrameList::absorb_resources(FrameList&& dropped) {
+namespace {
+
+// What moving one of a dropped frame's passes on a target texture into another frame costs there.
+struct PassCost {
+    bool target = false;   // a pass on a target texture; the back-buffer passes are never moved
+    size_t arena_bytes = 0;   // the draws' vertices and indices, each range rounded up to FrameList::append's alignment
+    size_t draws = 0;
+};
+
+size_t aligned4(size_t bytes) { return (bytes + 3) & ~size_t(3); }
+
+// The cost of each pass of `frame`, in pass order.
+std::vector<PassCost> pass_costs(const FrameList& frame) {
+    std::vector<PassCost> costs;
+    size_t draw = 0;
+    for (const Command c : frame.commands()) {
+        switch (c) {
+            case Command::BeginPass:
+                costs.emplace_back();
+                costs.back().target = frame.pass_target(costs.size() - 1).color != 0;
+                break;
+            case Command::Draw: {
+                const DrawCall& call = frame.draws()[draw++];
+                costs.back().arena_bytes += aligned4(call.vertices.size) + aligned4(call.indices.size);
+                ++costs.back().draws;
+                break;
+            }
+            default:
+                break;
+        }
+    }
+    return costs;
+}
+
+}  // namespace
+
+AbsorbResult FrameList::absorb_resources(FrameList&& dropped, const AbsorbLimits& limits) {
     // Plan ruling R4: a dropped frame's texture commands must still reach the backend. Spec M8-D3 adds its passes that
     // draw to target textures, with their clears and draws: a target drawn only in that frame would otherwise be
     // sampled later without ever being drawn. Its back-buffer passes are dropped. Everything moved keeps its order.
+    //
+    // The texture commands cost the receiving frame nothing it must refuse: updates own their pixels. A legacy update
+    // whose bytes lie in the dropped arena is copied into this one, and that copy is never skipped. The passes on
+    // target textures are the part that can grow without end, so they are moved only while they fit `limits`.
+    AbsorbResult result;
+    const std::vector<PassCost> costs = pass_costs(dropped);
+    std::vector<bool> keep_pass(costs.size(), false);
+    {
+        size_t legacy_bytes = 0;
+        for (const TextureUpdate& u : dropped.texture_updates_)
+            if (!u.pixels) legacy_bytes += aligned4(u.data.size);
+        const size_t used = aligned4(arena_.size()) + legacy_bytes;
+        size_t arena_room = limits.arena_bytes > used ? limits.arena_bytes - used : 0;
+        size_t draw_room = limits.draws > draws_.size() ? limits.draws - draws_.size() : 0;
+        // From the newest pass back: a newer pass overwrites what an older one drew into the same target, so when
+        // not every pass fits it is the older ones that go, and every pass older than the first to be refused goes
+        // with it, never leaving a gap.
+        bool refused = false;
+        for (size_t pass = costs.size(); pass-- > 0;) {
+            if (!costs[pass].target) continue;
+            if (!refused && costs[pass].arena_bytes <= arena_room && costs[pass].draws <= draw_room) {
+                keep_pass[pass] = true;
+                arena_room -= costs[pass].arena_bytes;
+                draw_room -= costs[pass].draws;
+                ++result.passes_moved;
+                result.bytes_moved += costs[pass].arena_bytes;
+            } else {
+                refused = true;
+                ++result.passes_discarded;
+                result.bytes_discarded += costs[pass].arena_bytes;
+            }
+        }
+    }
     std::vector<Command> moved;
     std::vector<TextureUpdate> updates;
     std::vector<Pass> passes;
     std::vector<ClearOp> clears;
     std::vector<DrawCall> draws;
     size_t pass = 0, clear = 0, draw = 0, update = 0;
-    bool moving_pass = false;   // inside a pass on a target texture
+    bool moving_pass = false;   // inside a pass on a target texture that is moved
     for (const Command c : dropped.commands_) {
         switch (c) {
             case Command::CreateTexture:
@@ -166,7 +235,7 @@ void FrameList::absorb_resources(FrameList&& dropped) {
                 break;
             }
             case Command::BeginPass:
-                moving_pass = dropped.passes_[pass].target.color != 0;
+                moving_pass = keep_pass[pass];
                 if (moving_pass) {
                     passes.push_back(dropped.passes_[pass]);
                     moved.push_back(c);
@@ -199,7 +268,9 @@ void FrameList::absorb_resources(FrameList&& dropped) {
                 break;   // BeginFrame and Present stay with their frame
         }
     }
-    if (moved.empty()) return;
+    detail::note_absorption(result.passes_moved, result.passes_discarded, result.bytes_moved,
+                            result.bytes_discarded);
+    if (moved.empty()) return result;
     // The moved commands come before this frame's own commands of each kind, so their records go first too.
     texture_creates_.insert(texture_creates_.begin(), dropped.texture_creates_.begin(), dropped.texture_creates_.end());
     texture_updates_.insert(texture_updates_.begin(), updates.begin(), updates.end());
@@ -210,6 +281,7 @@ void FrameList::absorb_resources(FrameList&& dropped) {
     draws_.insert(draws_.begin(), draws.begin(), draws.end());
     const bool begins_frame = !commands_.empty() && commands_.front() == Command::BeginFrame;
     commands_.insert(commands_.begin() + (begins_frame ? 1 : 0), moved.begin(), moved.end());
+    return result;
 }
 
 }  // namespace rhi
