@@ -54,17 +54,17 @@ GXM_TEST("create_device logs the budget's pool lines in allocation order, then t
     require_clean();
 }
 
-GXM_TEST("the pools are the budget's: contiguous exactly 26 MiB, one memblock per pool, spec M17-D3 mapping attributes") {
+GXM_TEST("the pools are the budget's: contiguous 23 of 26 MiB, one memblock per pool, spec M17-D3 mapping attributes") {
     DeviceFixture fixture;
     fixture.create_ok();
     const vita::Device& device = fixture.device;
-    require(shim_memory_in_use(ShimMemory::PhysicallyContiguous) == 26 * kMiB, "3 frame slots of 8 MiB and two 1 MiB driver blocks");
-    require(device.budget.contiguous_bytes == 26 * kMiB, "and the budget said so");
+    require(shim_memory_in_use(ShimMemory::PhysicallyContiguous) == 23 * kMiB, "3 frame slots of 7 MiB and two 1 MiB driver blocks");
+    require(device.budget.contiguous_bytes == 23 * kMiB, "and the budget said so");
     require(shim_memory_in_use(ShimMemory::Cdram) == device.budget.cdram_bytes - 16 * kMiB, "CDRAM: every pool but libgxm's parameter buffer");
     require(shim_memblock_count() == device.budget.memblocks, "memblocks == the budget's count");
     require(shim_count("sceKernelAllocMemBlock") == device.budget.memblocks, "and one alloc call each");
     // Frame slots are uncached contiguous memory, the texture arena is CDRAM.
-    for (const vita::Span& slot : device.frame_slots) require(slot.bytes == 8 * kMiB && slot.base != nullptr, "frame slot");
+    for (const vita::Span& slot : device.frame_slots) require(slot.bytes == 7 * kMiB && slot.base != nullptr, "frame slot");
     require(device.texture_arena.bytes == 24 * kMiB, "texture arena 24 MiB");
     require(device.texture_arena_bytes() == 24 * kMiB - m17::kArenaPrefixBytes, "less the constant prefix");
     require(reinterpret_cast<uintptr_t>(device.texture_arena_base()) % 64 == 0, "the arena starts on a granule");
@@ -244,9 +244,10 @@ GXM_TEST("a budget that does not fit fails with a clear error before anything is
     }
     {
         DeviceFixture fixture;
-        fixture.options.budget.extra_sizes.push_back({512, 512, 1});   // the third size does not fit 26 MiB (spikes note)
+        // 7 MiB slots leave room for three sizes beyond 640x480 and 960x544 (spikes note, S1); a sixth does not fit.
+        for (const uint32_t side : {512u, 256u, 128u, 64u}) fixture.options.budget.extra_sizes.push_back({side, side, 1});
         require(!fixture.create(), "contiguous over 26 MiB");
-        require(fixture.err.find("contiguous") != std::string::npos && fixture.err.find("render-target-512x512") != std::string::npos,
+        require(fixture.err.find("contiguous") != std::string::npos && fixture.err.find("render-target-64x64") != std::string::npos,
                 "names the pool: " + fixture.err);
         require(shim_memblock_count() == 0, "nothing allocated");
         require_clean();

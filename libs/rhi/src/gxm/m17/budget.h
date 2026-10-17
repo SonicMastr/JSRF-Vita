@@ -77,9 +77,10 @@ struct BudgetOptions {
     // Colour and depth surfaces of RHI targets and the scratch depth per size (M8-D3, M17-D4a). No census route
     // creates one; 8 MiB holds three 512x512 colour + DF32_S8 pairs (the character select's), provisional.
     uint32_t target_pool_bytes = 8u << 20;
-    // Census: the largest frame is 6,253,840 bytes x 1.25 -> 8 MiB, three slots (M17-D5). Each slot ends in the 16-byte
-    // overfetch guard, inside its size.
-    uint32_t frame_slot_bytes = 8u << 20;
+    // Three slots of 7 MiB (M17-D3, D5). The census's largest frame is 6,253,840 bytes and a larger frame continues into
+    // the next slot. S1 found 8 MiB slots fill the 26 MiB contiguous pool with only two render-target driver blocks
+    // (1 MiB each); 7 MiB slots leave five. Each slot ends in the 16-byte overfetch guard, inside its size.
+    uint32_t frame_slot_bytes = 7u << 20;
     uint32_t bank_bytes = 0;   // the shader bank file's size; 0 = no bank pool
     bool probe = false;        // --probe-frames: the probe buffer exists
     std::vector<SizeCensus> extra_sizes;   // beyond 640x480 and 960x544

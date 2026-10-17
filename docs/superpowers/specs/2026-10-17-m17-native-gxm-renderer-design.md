@@ -195,7 +195,7 @@ margin. Until measured, figures are provisional.
 | back buffer colour + DF32_S8 depth/stencil | CDRAM | READ\|WRITE | 1,228,800 + 1,536,000 B, rounded to 256 KiB |
 | colour and depth surfaces of RHI targets (M8-D3), scratch depth per size (M17-D4a) | CDRAM pool | READ\|WRITE | census of target sizes |
 | texture arena (best fit, 64-byte granules) | CDRAM | READ | census (swizzled layout, M17-D7) |
-| frame-slot rings (M17-D5) | uncached contiguous main (`USER_MAIN_PHYCONT_NC_RW`) | READ | 3 slots; census bytes (vertex and index runs, generated indices, uniform blocks, overfetch guard), whole MiB |
+| frame-slot rings (M17-D5) | uncached contiguous main (`USER_MAIN_PHYCONT_NC_RW`) | READ | 3 slots of 7 MiB: the census peak frame is 5.96 MiB (vertex and index runs, generated indices, uniform blocks, overfetch guard) and a larger frame continues into the next slot; S1 found three 8 MiB slots leave room for only two 1 MiB render-target driver blocks, 7 MiB slots leave five |
 | constant block (M17-D9a, D13): the zero input (offset 0), the fixed-function defaults (64), the white texel (256), the present quad (512) and its indices (768) | CDRAM | READ | 1 KiB, the texture arena's first block, written by `create_device` alone (`static_data.h`) |
 | static sequential `uint16_t` index buffer (M17-D5) | CDRAM | READ | 65,536 × 2 = 128 KiB |
 | probe buffer (`--probe-frames` only) | CDRAM | READ\|WRITE | 1,228,800 B |
@@ -634,7 +634,7 @@ pinned it goes on a core other than the display queue's.
 3. Device fixtures, in `apps/gxm_smoke` retargeted to the renderer (`rhi::create_gxm_renderer`) through a test-only readback
    (`Backend::read_color_image`, a 2D-engine copy into the probe buffer; its checks that exist only for the diagnostic's
    contract are dropped; sampler checks sample at texel centres; the targets are 640x480 and the textures powers of two,
-   because the render-target budget holds no third size and the texture arena refuses the others; the fixtures need a bank of
+   because the render-target budget holds only three sizes beyond those two and the texture arena refuses the others; the fixtures need a bank of
    their own, `gxm-smoke-bank.bin`, and a collector for their keys):
    - every stage and combiner family within 2/255 at texel centres, with M17-D1's exact discrete checks;
    - NV2A vertex programs, strict and bounded, exact against `xshader::run` through readback, including the RCC

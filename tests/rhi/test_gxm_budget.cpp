@@ -48,9 +48,10 @@ TEST_CASE("granules: CDRAM rounds to 256 KiB, contiguous memory to 1 MiB") {
 
 TEST_CASE("the default pool table is the spec's M17-D3 table and the spikes note's sizes") {
     const m17::Budget budget = default_budget();
-    // Frame slots: three of 8 MiB in uncached contiguous memory (spikes note: 6,253,840 x 1.25).
+    // Frame slots: three of 7 MiB in uncached contiguous memory (spikes note, S1: 8 MiB slots left room for only two
+    // render-target driver blocks; the census peak frame is 6,253,840 bytes and a larger frame spills into the next slot).
     for (const char* name : {"frame-slot-0", "frame-slot-1", "frame-slot-2"}) {
-        CHECK(pool(budget, name).bytes == 8 * kMiB);
+        CHECK(pool(budget, name).bytes == 7 * kMiB);
         CHECK(pool(budget, name).memory == m17::PoolMemory::Contiguous);
         CHECK(pool(budget, name).mapping == m17::PoolMapping::Read);
     }
@@ -180,10 +181,10 @@ TEST_CASE("the budget refuses a bad size list") {
     CHECK(err.find("48") != std::string::npos);
 }
 
-TEST_CASE("the default budget fits: 26 MiB of contiguous memory exactly, CDRAM with room") {
+TEST_CASE("the default budget fits: 23 of 26 MiB of contiguous memory, CDRAM with room") {
     const m17::Budget budget = default_budget();
-    // 3 frame slots of 8 MiB, plus one 1 MiB driver block for each of the two sizes.
-    CHECK(budget.contiguous_bytes == 26 * kMiB);
+    // 3 frame slots of 7 MiB, plus one 1 MiB driver block for each of the two sizes: three more sizes fit.
+    CHECK(budget.contiguous_bytes == 23 * kMiB);
     CHECK(budget.contiguous_bytes <= m17::kContiguousBudgetBytes);
     CHECK(budget.cdram_bytes <= m17::kCdramBudgetBytes);
     CHECK(budget.cdram_bytes > 24 * kMiB);
@@ -193,17 +194,22 @@ TEST_CASE("the default budget fits: 26 MiB of contiguous memory exactly, CDRAM w
     CHECK(err.empty());
 }
 
-TEST_CASE("a third target size does not fit the contiguous budget, with a clear error") {
+TEST_CASE("three more target sizes fit the contiguous budget, a sixth size does not, with a clear error") {
     m17::BudgetOptions options;
     options.extra_sizes.push_back({512, 512, 1});   // the character select's target (M8 survey)
+    options.extra_sizes.push_back({256, 256, 1});
+    options.extra_sizes.push_back({128, 128, 1});
+    std::string err;
+    CHECK(m17::check_budget(default_budget(options), err));
+    CHECK(default_budget(options).contiguous_bytes == 26 * kMiB);
+    options.extra_sizes.push_back({64, 64, 1});
     const m17::Budget budget = default_budget(options);
     CHECK(budget.contiguous_bytes == 27 * kMiB);
-    std::string err;
     CHECK_FALSE(m17::check_budget(budget, err));
     CHECK(err.find("contiguous") != std::string::npos);
     CHECK(err.find(std::to_string(27 * kMiB)) != std::string::npos);
     CHECK(err.find(std::to_string(m17::kContiguousBudgetBytes)) != std::string::npos);
-    CHECK(err.find("render-target-512x512") != std::string::npos);   // the pool that does not fit
+    CHECK(err.find("render-target-64x64") != std::string::npos);   // the pool that does not fit
 }
 
 TEST_CASE("CDRAM over 112 MiB is refused and names the biggest pool") {
@@ -233,7 +239,7 @@ TEST_CASE("the boot log lines are 'gxm memory: <pool> <kind> <mapping> <bytes>'"
     CHECK(lines.front() == "gxm memory: parameter-buffer cdram libgxm 16777216");
     bool found_slot = false, found_target = false, found_ring_usse = false;
     for (const std::string& line : lines) {
-        if (line == "gxm memory: frame-slot-0 contiguous read 8388608") found_slot = true;
+        if (line == "gxm memory: frame-slot-0 contiguous read 7340032") found_slot = true;
         if (line == "gxm memory: render-target-640x480 contiguous unmapped 1048576") found_target = true;
         if (line == "gxm memory: fragment-usse-ring cdram fragment-usse 262144") found_ring_usse = true;
         CHECK(line.rfind("gxm memory: ", 0) == 0);
