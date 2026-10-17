@@ -177,6 +177,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_gxm_vertex_bank.cpp rhi/test_gxm_comb
 target_sources(jsrf_tests PRIVATE rhi/test_glsl_digests.cpp)
 # M17 native GXM renderer, portable core (libs/rhi/src/gxm/m17/)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_frame_walk.cpp)
+target_sources(jsrf_tests PRIVATE rhi/test_gxm_slot_ring.cpp)
 target_link_libraries(jsrf_tests PRIVATE rhi jsrf_smoke_scene)
 # The SDL GPU backend (Direct3D 12, DXBC programs) exists on Windows only (libs/rhi/CMakeLists.txt).
 if(WIN32)
