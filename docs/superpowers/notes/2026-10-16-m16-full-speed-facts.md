@@ -44,13 +44,27 @@ Matched first runs, game-thread scheduled ms/frame (instrumented):
 | control (Codex chain through actual369) | 48.895 | |
 | M16-D9 DirectMemory | 45.230 | -7.50% |
 | M16-D9 DirectMemory + restrict | 44.836 / 45.520 (repeat) | -8.30% / -6.90% |
-| + translation -O2 instead of -Os | 47.269 | worse (text +27%): rejected |
+| + translation -O2 instead of -Os | 47.269 | +5.4%, text +27%: rejected |
 
-FPS stays at ~17.4 (warmed median) in all of them: the GPU paces the frame.
+FPS stays at ~17.4 (warmed median) in all of them: the GPU paces the frame. The
+translation's text is about 9.8 MB at -Os and about 12.5 MB at -O2, so the Vita
+builds it at -Os (spec M16-D13).
 
 Correctness: integration_native (x64 MSVC DirectMemory) and Linux GCC/Clang
 jsrf-native with DirectMemory + restrict match the hybrid's `--recompiled all` hash
 log on all frames, both pairings.
+
+Later changes, each measured against the build before it in the same window:
+
+| Change | Measurement |
+|---|---|
+| Clocks after the renderer, 444/222/222/166 MHz (M16-D10) | warmed fps 17.45 -> 29.49 (+69%); game thread -20.7%; render-thread wall 78.5 -> 20.9 ms a frame |
+| Dispatch page index (`game/src/recomp/runtime.cpp`) | game thread -3.8% and -6.1% (two pairs); `call_indirect` 2.52% -> 1.10% of CPU samples; 3.8-4.0x faster lookups on the desktop (`tools/dispatch_bench`) |
+| Swap waits for flip n-2 (M16-D11), production build | warmed gameplay 29.97 fps (the old two-field cap) -> 34.23 fps; intro and menus 44.8 -> 59.92 fps |
+
+With the clocks raised the frame is no longer simply GPU-bound: game-thread
+savings now show in the frame rate, and the intro and menus reach full speed.
+Gameplay at 34 fps still plays at about 57% speed (one tick per frame, above).
 
 ## Traps found
 
@@ -58,12 +72,31 @@ log on all frames, both pairings.
   the polled dword in a register: CRI's idle-counter thread `0x0013B180` became
   `b .`. Every backward jump now passes `JSRF_RC_LOOP_BARRIER()` (a compiler-only
   signal fence; 4,888 back-edges), which restores the per-iteration reads.
-- The production Vita build is the repository plus private overlays; the actual369
-  overlay replaces `host_native/boot.cpp` with its own startup source, so boot changes
-  in the repository do not reach those builds until an overlay carries them.
+- The measured private builds were the repository plus about 18 hash-pinned CMake
+  overlays; the actual369 overlay replaced `host_native/boot.cpp` with its own startup
+  source, so boot changes in the repository did not reach them. That chain is now
+  folded into the repository (spec M16-D16): the production Vita build is the
+  repository, built with `scripts/build_vitagl.sh production`.
 - `scePowerSetArmClockFrequency(444)` etc. returned success before the renderer and
-  left the clocks unchanged; the clock step now runs after the renderer and falls
-  back to the power configuration modes (spec M16-D10).
+  left the clocks unchanged (the GPU clock reads 0 until vitaGL powers the GPU); the
+  clock step now runs after the renderer and falls back to the power configuration
+  modes C 0x00010880 and B 0x00000800 when the GPU still reads below 222 MHz
+  (spec M16-D10).
+
+## The plain repository build on the device (Stage B, spec M16-D16)
+
+`build_vitagl.sh production`, `JSRF_VITA_RAZOR=OFF`, the default shader-cache
+directory and tag:
+
+- all four native installs log (model walker, collision gather, material record,
+  attachment), and the clocks read 444/222/222/166 MHz;
+- the boot reaches the native installs in about 3.9 s; the private build's 25.5 s
+  preboot collision probe is gone;
+- the first run on an empty shader cache compiled the generic combiner interpreter
+  pair for about 300 s at renderer start, and a gameplay pair later stalled the
+  render thread for 35 s, which tripped the game's own fatal-error path
+  (`JSRF_FATAL.ERR`). A production install must ship or seed its shader cache
+  (`JSRF_VITA_SHADER_SEED_DIR`) or make one warm-up run before play (spec M16-D15).
 
 ## Logic catch-up: what skipping the draw changes (spec M16-D12)
 

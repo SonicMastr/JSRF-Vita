@@ -1069,24 +1069,71 @@ outside guest memory. So a guest store cannot change `c`, and GCC may keep
 receive and change `c`. The runtime helpers the translation calls without `c`
 (`stop`, `atomic_begin`/`atomic_end`, `read_timestamp`, `div32`) touch no Cpu.
 
+Every backward jump passes `JSRF_RC_LOOP_BARRIER()` before its `goto`: a
+compiler-only signal fence (no instruction is emitted), 4,888 of them in the
+game's translation. With the base in a local and `c` restrict, a loop whose
+body makes no call gave GCC no reason to read the polled dword again: CRI's
+idle-counter thread 0x0013B180, which spins on a guest flag another thread
+sets, compiled to `b .` on the Vita. The barrier restores one read per
+iteration and costs nothing else. The fixture `spin_on_flag` (0x00012C00,
+`tests/recomp/fixtures.py`) is a call-free spin on a guest flag and fails
+without the barrier. Private build scripts called this decision (DirectMemory,
+restrict and the barrier) "M16-D16"; it is M16-D9, and M16-D16 below is
+another decision.
+
 Correctness: the committed fixtures pass through both classes on GCC, Clang
 and the FMA profile, and compile for ARMv7. `integration_native` passes with
 a `DirectMemory` jsrf-native against the hybrid's `--recompiled all`
-(3,500 frames, both pairings).
+(3,500 frames, both pairings), and Linux GCC and Clang jsrf-native with
+`DirectMemory` and restrict match the same hash log on every frame.
+
+Measured on the devkit (matched first runs, warm fast-route213 window,
+instrumented game-thread scheduled time per frame; full-speed facts note,
+"Measured changes"): the control 48.895 ms, `DirectMemory` 45.230 ms (-7.5%),
+`DirectMemory` with restrict 44.836 ms and 45.520 ms in a repeat (-8.3% and
+-6.9%). The frame rate stayed at about 17.4 fps at the device's default
+clocks, because the GPU paced the frame then (M16-D10). Building the
+translation at -O2 instead of -Os measured 47.269 ms (+5.4%) and was rejected
+(M16-D13).
+
+The translation's indirect calls find their dispatch entry through a page
+index (`game/src/recomp/runtime.cpp`): the table's span is cut into 256-byte
+pages, each recording its first entry, so a lookup is one index load and a
+scan of at most 21 entries, in place of a binary search over all 8,942. The
+index is 27,840 bytes on the game's table. `tools/dispatch_bench` measures it
+over the real table: 3.8-4.0x faster lookups on the desktop. On the devkit
+the game thread fell 3.8% and 6.1% in two matched pairs, and `call_indirect`
+went from 2.52% to 1.10% of the CPU samples.
 
 ### M16-D10: production clocks
 
 jsrf-native on the Vita sets ARM 444, bus 222, GPU 222 and GPU crossbar 166 MHz
-at start (`host_native/vita/budget.cpp raise_clocks`, before the first memory
-and clock log line), the configuration the mh3-wii Vita port ships. The
-default GPU clock is 111 MHz. The GPU bounds the frame: the GPU295 PMON trace
-shows ~49 ms vertex and ~55 ms fragment work per frame on the main 640x480
-scene, overlapped across frames, with the fragment pipe ~97% busy, and
-`vglSwapBuffers` waits 37-41 ms per frame for it. `--stock-clocks` keeps the
-device's clocks so that a run can be compared with measurements made before
-this decision. The "no clock relaxation" rule of Verification and exit still
-holds: every measurement records the clocks it ran at (the `Vita clocks` log
-lines), and comparisons are made only between runs at the same clocks.
+(`host_native/vita/budget.cpp raise_clocks`), the configuration the mh3-wii
+Vita port ships. The default GPU clock is 111 MHz. The GPU bounds the frame:
+the GPU295 PMON trace shows ~49 ms vertex and ~55 ms fragment work per frame
+on the main 640x480 scene, overlapped across frames, with the fragment pipe
+~97% busy, and `vglSwapBuffers` waits 37-41 ms per frame for it.
+
+The clocks are set after the renderer is created (`host_native/boot.cpp`,
+before the `after renderer` memory and clock log line), because the GPU clock
+reads 0 until vitaGL has powered the GPU. Set before the renderer, every
+setter returned success and changed nothing (devkit, 2026-10-16). Each setter
+is still checked, and the GPU clock is read back: if it is below 222 MHz, the
+host tries the power configuration modes C (0x00010880) and then B
+(0x00000800), stopping once the GPU reads 222. The SDK headers available here
+carry no values for these modes; both are the community's values, so each
+attempt and its readback are logged (`Vita clocks: configuration mode ...`),
+and an invalid value only returns an error. Mode B turns WLAN off.
+
+`--stock-clocks` keeps the device's clocks so that a run can be compared with
+measurements made before this decision. The "no clock relaxation" rule of
+Verification and exit still holds: every measurement records the clocks it
+ran at (the `Vita clocks` log lines), and comparisons are made only between
+runs at the same clocks.
+
+Measured on the devkit (warm fast-route213 window): the warmed frame rate went
+from 17.45 to 29.49 fps (+69%), the game thread's time per frame fell 20.7%,
+and the render thread's wall time per frame from 78.5 to 20.9 ms.
 
 ### M16-D11: Swap waits for the flip two frames back (normal mode)
 
@@ -1136,6 +1183,10 @@ IMMEDIATE still never waits, and `BlockUntilVerticalBlank` still waits for
 the next field. This amends the architecture spec's Present and timing
 amendment and M3a §4.6 (Waiting).
 
+Measured on the devkit's production build at the M16-D10 clocks: warmed
+gameplay went from 29.97 fps, the old wait's cap of two fields a frame, to
+34.23 fps; the intro and menus from 44.8 to 59.92 fps, which is full speed.
+
 ### M16-D12: logic catch-up is not logic-neutral; the draw-tick measurement hook
 
 JSRF runs one fixed 60 Hz logic tick per main-loop turn (0x00013A80; the
@@ -1179,6 +1230,159 @@ a byte-checked game patch (M4b-D6) of the game's only RDTSC, 0x0015FA20,
 whose only caller is 0x00013B33, right after the update in pacing mode 0,
 and which discards the result. Runs without these options do not install
 it and stay byte-identical (`host_common/pacing/draw_tick.h`).
+
+### M16-D13: the Vita compiles the translation for size; stale translations are refused
+
+The Vita builds `game_recomp` with `-Os` (`game/CMakeLists.txt`, under
+`JSRF_VITA`). The flag comes after the build type's `-O3`, and GCC takes the
+last `-O`. The Cortex-A9's instruction cache and the Vita's code memory favour
+the smaller code: the translation's text is about 9.8 MB at `-Os` against
+about 12.5 MB at `-O2`, and the measured game thread ran 44.836 ms a frame at
+`-Os` against 47.269 ms at `-O2` (full-speed facts note). Desktop builds and
+the portable check keep their flags. `tests/cmake/vita_recomp_flags/`
+configures the repository with the Vita toolchain and the committed fixture
+translation and checks, from `build.ninja`, that every translation object has
+`-Os` after `-O3` and that the GLES2 state cache is on (M16-D15). This amends
+M13-D10, and M13's R3 (which anticipated `-Os` only for cold code).
+
+A translation written by an older recompiler still compiles, but can lack
+what the runtime now relies on: without M16-D9's loop barriers a call-free
+spin on a guest flag never ends. So `tools/recomp/recomp.py` stamps
+`#define JSRF_RECOMP_FORMAT <n>` (its `TRANSLATION_FORMAT`, now 1) into
+`recomp_generated.h`, and a build from `JSRF_RECOMP_DIR` (WSL, the Vita)
+checks it through `tools/recomp/format.cmake`. A missing or older stamp stops
+the configure with "the translation predates the current recompiler; re-run
+tools/recomp"; a newer one names the newer recompiler. The `recomp_format_guard`
+ctest feeds the guard headers without a stamp and with other formats. Any
+change to what the translator writes raises `TRANSLATION_FORMAT` in the same
+change (AGENTS, "Recompiling game code").
+
+### M16-D14: direct compressed uploads and the vitaGL archive
+
+The production vitaGL archive is built with `TEXTURE_UPLOADS_SPEEDHACK=1`.
+With it, `glCompressedTexImage2D` of a power-of-two BC1/BC2 level queues a GPU
+transfer that reads the caller's bytes after the call returns, and `glFinish`
+does not wait for it (ed51b21 `source/utils/gpu_utils.c`,
+`gpu_alloc_compressed_texture`). Frame and arena bytes are reused as soon as
+the backend returns, so the renderer owns the source bytes until the transfer
+is done (`libs/rhi/src/gles2/vita_compressed_uploader.{h,cpp}`, portable):
+
+- a barrier (GL error check, `glFinish`, error check, the completion's
+  `wait`, error check) before the call, so no draw or earlier transfer still
+  uses the texture when the driver reallocates its storage;
+- the level copied into a 16-byte aligned, zero-padded source of at most
+  1 MiB in GPU-readable memory, then `glCompressedTexImage2D` from it;
+- a barrier without `glFinish` (the upload submitted no draw), then the
+  source is freed.
+
+When a step after the copy fails, the source stays allocated (quarantined)
+until a later barrier succeeds, because the GPU may still read it. Textures
+the transfer cannot take are refused when they are created: not Sampled, a
+zero side or one over 4096, 0 or more than 13 levels, more levels than the
+sides allow, or a last level under 4 pixels on a side (a transfer of zero
+blocks). The old RGBA fallback for small tails is dropped (fold ruling R1):
+its budget was 0 in production, so it could never run. The texture store
+keeps the first failure as a sticky `upload_error_` (`texture <id> mip <n>:
+<reason>`), and the backend's `execute()` fails with it. The completion is
+Vita-only (`vita_upload_completion.{h,cpp}`): a one-pixel `vglReadPixels`
+that waits for the driver's transfers, saving and restoring
+`READ_FRAMEBUFFER_BINDING` (ed51b21 `framebuffers.c`). It replaces
+`vita_compressed_tail.h` and its test project.
+
+`scripts/build_vitagl.sh <out-dir> production|razor-cpu|razor-gpu` builds
+the archive from vitaGL ed51b21 with the two committed patches
+(`tools/vitagl/ed51b21-gpu_utils-const.patch`, six locals made `const void*`
+for `-Werror`; `ed51b21-makefile-strict.patch`, warnings as errors and the
+revision written without git), in a clean environment with deterministic
+`ar`, and writes the sidecar `libvitaGL.a.jsrf` (revision, patch SHA-256s,
+profile, flags, archive SHA-256). `production` is `NO_DEBUG=1
+USE_SCRATCH_MEMORY=1 TEXTURE_UPLOADS_SPEEDHACK=1` and imports no Razor;
+`razor-cpu` adds `HAVE_DEVKIT=1 HAVE_RAZOR=1 HAVE_CPU_TRACER=1` and
+`razor-gpu` adds `HAVE_DEVKIT=1 HAVE_RAZOR=1`. The two Razor profiles
+reproduce the devkit's archives 2cfcb43d and 7f118305 member for member.
+vitaGL is LGPL driver source, not game data; the archive stays outside the
+repository all the same.
+
+The identity rule (`libs/rhi/cmake/vitagl_identity.cmake`, called from
+`libs/rhi/CMakeLists.txt`) decides from the archive's SHA-256, its sidecar
+and its imports:
+
+- direct uploads (`JSRF_VITAGL_DIRECT_SOURCE_VERIFIED`) for an archive listed
+  by SHA-256 (7f118305, 2cfcb43d) or whose sidecar describes it and records
+  `TEXTURE_UPLOADS_SPEEDHACK=1`; otherwise the stock upload path;
+- a verified shader cache (`JSRF_VITAGL_CACHE_VERIFIED`) for a listed archive
+  or one whose sidecar names the pinned revision and exactly the committed
+  patches (fold ruling R3: the serializer at that revision is byte-identical
+  across the build flags, and each record's driver string holds the archive's
+  SHA-256);
+- a FATAL_ERROR when the archive imports Razor symbols and
+  `JSRF_VITA_RAZOR` is OFF (it would not link), and a warning for an unknown
+  archive with no sidecar.
+
+`tests/cmake/vitagl_identity/` checks the rule on host-built stand-in
+archives, and `tests/cmake/vita_upload_completion/` builds the completion
+with the real uploader and texture store against a `vitaGL.h` shim.
+
+### M16-D15: the shader cache's namespace; the state cache on the Vita
+
+The Vita's program cache lives in `JSRF_VITA_SHADER_CACHE_DIR` (default
+`ux0:data/jsrf/shaders`; `ux0:data/jsrf/<name>` only), and its records are
+keyed by a driver string that holds the archive's SHA-256 and the compiler
+identity (`program_cache.h`, `vita_program_cache_driver`). A nonempty
+`JSRF_VITA_SHADER_CACHE_TAG` (words of letters, digits and `_.:=-`, at most
+512 characters) is appended to that string, so builds that must not share
+records (another driver build, a capture configuration) keep apart. With no
+tag the string is exactly what every earlier build wrote. Do not share one
+directory between driver identities: warm-up plan files are keyed by slot,
+not by driver. Both values pass through `scripts/vita_build.sh`.
+
+`JSRF_GLES2_STATE_CACHE` defaults ON on the Vita (`libs/rhi/CMakeLists.txt`;
+`vita_build.sh` passes ON when the variable is unset) and OFF elsewhere. The
+M16 build measured at about 29.5 fps ran with it, as did the Actual152 route.
+OFF restores every original GL call. This supersedes the OFF default in
+Risks, "VitaGL state caches and read-only shader seeds".
+
+A cold shader cache is expensive on the device. The first run of the Stage B
+production build (below, M16-D16) on an empty cache compiled the generic
+combiner interpreter pair for about 300 s at renderer start, and a gameplay
+pair later stalled the render thread for 35 s, long enough to trip the game's
+own fatal-error path (`JSRF_FATAL.ERR`, its I/O timeouts). A production
+install ships or seeds its cache (`JSRF_VITA_SHADER_SEED_DIR`) or makes one
+warm-up run before play.
+
+### M16-D16: native hot paths adopted in the repository
+
+The production Vita build is the repository: the private build417 chain (the
+repository plus about 18 hash-pinned CMake overlays) is folded into readable
+source, and its pins, probes, counters and private markers are dropped (fold
+rulings R1-R4). The four native entries of the
+[native-hierarchy spec](2026-10-15-m16-native-hierarchy.md#adoption-in-the-repository-fold-of-the-build417-chain)
+are installed by `host_native/boot.cpp` after the decompiled game rows, in
+this order: model walker 0x0005E9B0, collision gather 0x000163D0, material
+record 0x0005C840, attachment simulation 0x00015520. Each resolves its
+helpers through `dispatch_entries()`, requires the translation's RET n,
+installs through `override_with_function`, checks its original's entry bytes
+and logs one line (`native collision gather: 0x000163D0 with six retained
+helpers`, `native attachment: 0x00015520 with nineteen selected typed
+helpers`). Each is skipped when the game rows it calls are not selected, so
+`--replacements none` keeps every translation. The collision gather installs
+whatever the write hook, because its body tracks every write (ruling R2);
+the attachment simulation requires a null hook. Both units keep the `-Os`
+they were measured with (GCC and Clang).
+
+The radix pass 0x00012A20 (the task manager's descending byte partition of
+its sort list) is decompiled game code, not a native override:
+`task::radix_pass_descending` (`game/src/task/radix_pass.cpp`), a THISCALL
+row in `game/overrides/task.inc` with the footprint `radix_pass_sorted`
+(the manager's sort fields at ECX+0x7FAC..+0x87B4, and each node's link
+through `each_or_clusters`). The real rows go from 317 to 318.
+
+Stage B, the plain repository production build (`build_vitagl.sh
+production`, `JSRF_VITA_RAZOR=OFF`, default cache directory and tag), on the
+devkit: all four native installs log, the clocks read 444/222/222/166, and
+the boot reaches the native installs in about 3.9 s (the private build's
+25.5 s preboot collision probe is gone). Its first run on an empty cache is
+the cold-compile case of M16-D15.
 
 ## Verification and exit
 
@@ -1470,10 +1674,10 @@ not evidence that an actual merged draw preserves pixels or improves FPS.
 
 ### VitaGL state caches and read-only shader seeds
 
-The public `JSRF_GLES2_STATE_CACHE` option defaults OFF on every platform
-until the reconciled renderer passes actual JSRF pixel/error checks. A private
-qualification build may enable exact program-binding and complete-pipeline
-reuse. All program changes must pass through the owned binding cache. Clear,
+The public `JSRF_GLES2_STATE_CACHE` option defaults ON on the Vita and OFF
+elsewhere (M16-D15, which superseded the earlier OFF default on every
+platform). It enables exact program-binding and complete-pipeline reuse.
+All program changes must pass through the owned binding cache. Clear,
 pass/frame, probe, present/swap, cold compilation/import, program deletion,
 observable errors and renderer/context reset invalidate relevant state.
 Unknown GL mutations retain original emission. Do not suppress uniforms or
@@ -1481,7 +1685,7 @@ sampler changes by inference from the pipeline key. Call-count reduction alone
 does not qualify a speedup or default adoption.
 
 `JSRF_VITA_SHADER_SEED_DIR` defaults empty. A nonempty value requires Vita and
-a bounded host0 root of at most128 characters, composed only of nonempty
+a bounded host0 root of at most 128 characters, composed only of nonempty
 letters/digits/underscore/hyphen path components. Read UX0 first; only its
 bounded read failure permits an exact computed seed filename. Readable corrupt
 UX0 records cannot be replaced with seeds. Preserve complete source/driver,
@@ -1502,7 +1706,7 @@ reboot before launch; it changes no renderer, clock, memory setting or queue
 budget. Preserve the previous HUD file, disable CPU HUD/other output modes and
 select TRACE last. Group45 provides fragment draw correlation; group43 provides
 vertex draw correlation. Rate and trace-storage size must be explicit in the
-run identity. Low sampling with the existing32MiB ring can cover slow frames,
+run identity. Low sampling with the existing 32 MiB ring can cover slow frames,
 with missed-short-draw and sampling-granularity limits retained.
 
 Qualify required vertex/fragment metrics and the populated native frame model

@@ -100,7 +100,7 @@ completes with88,822GPUdraws/zeroCPUfallbacks. Repeat371 uses the identical
 SELF/ELF and completes with88,192GPUdraws/zeroCPUfallbacks. Its14 complete updates
 measure simulation0.639ms/update (29.08% below control) and whole update9.569ms
 (2.75% lower). Across the two candidate windows the local simulation reduction
-is29.08–31.74%, and whole-update reduction1.96–2.75%. The control still has one
+is29.08â€“31.74%, and whole-update reduction1.96â€“2.75%. The control still has one
 capture window; these inclusive CPU savings are not cumulative device usage or
 FPS gains. Raw captures, matching symbols and comparisons remain available.
 
