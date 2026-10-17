@@ -10,12 +10,17 @@
 // GLES2 keeps sampling state in the texture, not in a sampler object, so the store sets a texture's parameters when a
 // draw binds it with a sampler other than the last one. A texture two stages of one draw bind with different samplers
 // therefore samples with the later stage's in both; the SDL GPU backend has a sampler per stage.
+// With direct uploads enabled (enable_direct_uploads; vita_compressed_uploader.h), BC1 and BC2 levels go through the
+// uploader, which owns their source bytes until vitaGL's transfers finish; otherwise the frame's bytes go straight to
+// glCompressedTexImage2D, which has finished with them when it returns.
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "gles2/gl_api.h"
 #include "gles2/opaque_alpha.h"
+#include "gles2/vita_compressed_uploader.h"
 #include "rhi/rhi.h"
 
 namespace rhi::gles2 {
@@ -29,9 +34,20 @@ public:
     TextureStore(const TextureStore&) = delete;
     TextureStore& operator=(const TextureStore&) = delete;
 
+    // Sends every later BC1 and BC2 level through a direct uploader (vita_compressed_uploader.h). Only before the first
+    // texture is created, once, and with a completion and a read framebuffer; false with `err` set otherwise.
+    bool enable_direct_uploads(const DirectUploadOptions& options, std::string& err);
+    // Frees a source a failed direct upload kept, after a barrier shows the driver is done with it. Call it while the
+    // completion's read framebuffer still exists (the backend's destructor does, after glFinish).
+    bool retire_direct_uploads(std::string& err);
+
+    // False with `err` set when the texture cannot be created; with direct uploads, a compressed texture they cannot
+    // define (check_direct_upload_texture) is refused before any GL object exists.
     bool create(const TextureCreate& create, std::string& err);
-    // Defines one level from the frame's arena bytes. The texture is bound to texture unit 0 afterwards.
-    void upload(const TextureUpdate& update, const std::vector<uint8_t>& arena);
+    // Defines one level from the frame's arena bytes (or the update's own pixels). The texture is bound to texture
+    // unit 0 afterwards. The first failure is kept: it and every later call return false with
+    // "texture <id> mip <n>: <reason>", and no later call touches GL.
+    bool upload(const TextureUpdate& update, const std::vector<uint8_t>& arena, std::string& err);
     void destroy(TextureId id);
     // Binds texture `id` (0: the 1x1 opaque white texture) to texture unit `unit` with `sampler`'s parameters.
     void bind(int unit, TextureId id, const Sampler& sampler);
@@ -72,6 +88,8 @@ private:
 
     const gl::Functions& gl_;
     bool keeps_depth_across_attach_;
+    std::unique_ptr<VitaCompressedUploader> direct_uploads_;   // null: the stock path
+    std::string upload_error_;                                 // the first failed upload's message, kept
     std::unordered_map<TextureId, Entry> textures_;
     std::vector<Scratch> scratch_depths_;   // one per target size that drew without a depth target
     gl::GLuint white_ = 0;

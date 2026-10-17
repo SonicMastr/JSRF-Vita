@@ -149,6 +149,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.c
   rhi/test_frame_commands.cpp rhi/test_validate_draws.cpp rhi/test_null_backend_textures.cpp rhi/test_probe.cpp
   rhi/test_render_targets.cpp
   rhi/test_draw_types.cpp
+  rhi/test_compressed_uploads.cpp
   rhi/test_program_cache.cpp
   rhi/test_host0_cache_seed.cpp
   rhi/test_shader_plan.cpp

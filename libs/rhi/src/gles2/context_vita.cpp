@@ -12,6 +12,14 @@
 #include "gles2/gl_context.h"
 #include "gles2/program_cache_vita.h"
 #include "gles2/vita_compiler.h"
+#include "gles2/vita_upload_completion.h"
+
+// 1 when the linked vitaGL archive is one whose compressed uploads read the caller's bytes after the call
+// (TEXTURE_UPLOADS_SPEEDHACK=1), recognised by libs/rhi/cmake/vitagl_identity.cmake: such an archive needs the
+// direct uploader and its completion (vita_compressed_uploader.h). 0 keeps the stock upload path.
+#ifndef JSRF_VITAGL_DIRECT_SOURCE_VERIFIED
+#define JSRF_VITAGL_DIRECT_SOURCE_VERIFIED 0
+#endif
 
 namespace rhi::gles2 {
 namespace {
@@ -61,6 +69,13 @@ public:
     VitaGlContext(CpuProfileLifetime profile, ProgramCacheLog log, bool defer)
         : profile_(std::move(profile)), log_(std::move(log)), defer_(defer) {
         load_vita_shader_index(plan_index_);
+    }
+    // vitaGL must be initialized first: the completion allocates from its pools.
+    bool initialize_uploads(std::string& err) {
+        return !JSRF_VITAGL_DIRECT_SOURCE_VERIFIED || upload_completion_.initialize(err);
+    }
+    const UploadCompletion* upload_completion() override {
+        return JSRF_VITAGL_DIRECT_SOURCE_VERIFIED ? &upload_completion_ : nullptr;
     }
     void* proc_address(const char* name) override { return vglGetProcAddress(name); }
     void swap() override {
@@ -113,6 +128,8 @@ private:
     ProgramCacheLog log_;
     bool defer_ = false;
     ShaderPlanIndex plan_index_;
+    // Outlives the backend's texture store, which holds a pointer to it (gles2_backend.cpp declares the context first).
+    VitaUploadCompletion upload_completion_;
 };
 
 }  // namespace
@@ -136,7 +153,9 @@ std::unique_ptr<GlContext> create_context(xplat_window*, const GpuOptions& optio
     // Disable the driver's additional display wait (Vita notes section 3.5);
     // GPU completion and display-queue synchronization still belong to vitaGL.
     vglWaitVblankStart(GL_FALSE);
-    return std::make_unique<VitaGlContext>(std::move(profile), options.log, options.defer_vertex_compilation);
+    auto context = std::make_unique<VitaGlContext>(std::move(profile), options.log, options.defer_vertex_compilation);
+    if (!context->initialize_uploads(err)) return nullptr;
+    return context;
 }
 
 }  // namespace rhi::gles2

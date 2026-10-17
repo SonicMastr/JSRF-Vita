@@ -106,10 +106,14 @@ gl::Functions functions() {
     };
     return f;
 }
+// The upload completion the next backend's context offers (gl_context.h); none by default, as on a desktop.
+const UploadCompletion* next_completion = nullptr;
 class RecordingContext : public GlContext {
 public:
     gl::Functions api = functions();
     bool mutate_on_load = false;
+    const UploadCompletion* completion = next_completion;
+    const UploadCompletion* upload_completion() override { return completion; }
     void* proc_address(const char* name) override {
 #include "lookup_entries.h"
         return nullptr;
@@ -190,6 +194,41 @@ void renderer_sequence() {
     require(backend->execute(frame, error), "error recovery frame: " + error);
     tail_is_pipeline(draw_setters[0]); require(binds.size() == 2, "error recovery suppressed first bind");
 }
+// A completion whose wait always fails, as a vitaGL readback that reports a GL error would.
+struct RefusingCompletion : UploadCompletion {
+    bool wait(uint32_t, std::string& err) const override {
+        events.push_back("upload wait");
+        err = "readback refused";
+        return false;
+    }
+    void* allocate_source(size_t) const override { return nullptr; }
+    void free_source(void*) const override {}
+};
+void upload_failure_fails_frame() {
+    std::string error;
+    RefusingCompletion completion;
+    next_completion = &completion;
+    auto backend = create_gles2_backend(nullptr, GpuOptions{}, error);
+    next_completion = nullptr;
+    require(bool(backend), "backend with direct uploads: " + error);
+    reset_log();
+    FrameList frame;
+    frame.begin_frame(1);
+    frame.create_texture(5, TextureDesc{TextureFormat::BC1, 4, 4, 1});
+    const uint8_t block[8] = {};
+    frame.update_texture(5, 0, block, sizeof block);
+    frame.begin_pass(Target::Backbuffer, {}); frame.end_pass(); frame.present();
+    require(!backend->execute(frame, error) && error == "texture 5 mip 0: readback refused",
+        "a failed direct upload did not fail its frame with its message: " + error);
+    require(std::count(events.begin(), events.end(), "upload wait") == 1, "the failed upload was not waited for once");
+    // The first failure stays: a later frame's upload reports it again without touching GL.
+    reset_log();
+    frame.reset(); frame.begin_frame(2);
+    frame.update_texture(5, 0, block, sizeof block);
+    frame.begin_pass(Target::Backbuffer, {}); frame.end_pass(); frame.present();
+    require(!backend->execute(frame, error) && error == "texture 5 mip 0: readback refused", "upload error not kept");
+    require(std::count(events.begin(), events.end(), "upload wait") == 0, "a kept upload error waited again");
+}
 void program_lifecycle() {
     RecordingContext context;
     std::string error;
@@ -257,7 +296,7 @@ void report_probe(uint64_t, const uint8_t*, uint32_t, uint32_t, const float[4],
     const std::string&, const std::function<void(const std::string&)>&) {}
 }
 int main() {
-    try { renderer_sequence(); program_lifecycle(); }
+    try { renderer_sequence(); upload_failure_fails_frame(); program_lifecycle(); }
     catch (const std::exception& error) { std::cerr << "FAIL " << error.what() << '\n'; return 1; }
-    std::cout << "PASS actual renderer and Programs GL sequences, clears/pass/probe/present/error/compiler/delete/owners; cache=" << JSRF_GLES2_STATE_CACHE << '\n';
+    std::cout << "PASS actual renderer and Programs GL sequences, clears/pass/probe/present/error/upload/compiler/delete/owners; cache=" << JSRF_GLES2_STATE_CACHE << '\n';
 }

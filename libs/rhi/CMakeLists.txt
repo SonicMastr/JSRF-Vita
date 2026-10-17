@@ -58,6 +58,7 @@ add_library(rhi STATIC
   src/gles2/program_cache.cpp
   src/gles2/shader_plan.cpp
   src/gles2/texture_store.cpp
+  src/gles2/vita_compressed_uploader.cpp
   src/gles2/gles2_backend.cpp)
 target_include_directories(rhi PUBLIC include PRIVATE src)
 target_compile_features(rhi PUBLIC cxx_std_17)
@@ -187,7 +188,8 @@ endif()
 if(VITA)
   # vitaGL and what it needs from VitaSDK: vitaShaRK and the SceShaccCg runtime compiler it drives, NEON math, and the
   # system modules it calls.
-  target_sources(rhi PRIVATE src/gles2/context_vita.cpp src/gles2/program_cache_vita.cpp)
+  target_sources(rhi PRIVATE src/gles2/context_vita.cpp src/gles2/program_cache_vita.cpp
+    src/gles2/vita_upload_completion.cpp)
   # Set on the owning target before generation; no late source replacement.
   target_compile_definitions(rhi PRIVATE JSRF_VITA_SHADER_SEED_DIR="${JSRF_VITA_SHADER_SEED_DIR}")
   # The program cache's directory and namespace tag (program_cache.h, vita_program_cache_driver). Both become C string
@@ -259,21 +261,14 @@ if(VITA)
     # Static archives resolve left to right: vitaGL introduces these imports.
     target_link_libraries(rhi PRIVATE SceRazorCapture_stub SceRazorHud_stub)
   endif()
+  # Archives built with TEXTURE_UPLOADS_SPEEDHACK=1 read a compressed level's source bytes after the call returns, so
+  # they take the direct uploader and its completion (gles2/vita_compressed_uploader.h, vita_upload_completion.h).
+  set(rhi_vitagl_direct_source 0)
   if(rhi_vitagl_sha256 STREQUAL "7f118305a3c538ae711e7961839168519b6e6ff9a51d0898d0468e4ca3dc7a4b" OR
      rhi_vitagl_sha256 STREQUAL "2cfcb43d4e8625bd4bdfe84a2d28eab0b0c25120cf9e39b865c684be813fdcb5")
-    # This flag makes caller-owned compressed bytes a GPU input. Check after
-    # optional top-level overlays; ordinary frame/guest bytes are unsuitable.
-    function(jsrf_check_public_upload_ownership)
-      get_target_property(upload_definitions rhi COMPILE_DEFINITIONS)
-      get_target_property(upload_sources rhi SOURCES)
-      if(NOT upload_definitions MATCHES "(^|;)JSRF_VITAGL_DIRECT_SOURCE_VERIFIED=1(;|$)" OR
-         NOT upload_sources MATCHES "plain_vitagl_upload\\.cpp" OR
-         NOT upload_sources MATCHES "plain_vitagl_integration\\.cpp")
-        message(FATAL_ERROR "This TEXTURE_UPLOADS_SPEEDHACK archive requires the public-vgl upload owner and completion adapter")
-      endif()
-    endfunction()
-    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL jsrf_check_public_upload_ownership)
+    set(rhi_vitagl_direct_source 1)
   endif()
+  target_compile_definitions(rhi PRIVATE JSRF_VITAGL_DIRECT_SOURCE_VERIFIED=${rhi_vitagl_direct_source})
 else()
   target_sources(rhi PRIVATE src/gles2/context_sdl.cpp)
 endif()

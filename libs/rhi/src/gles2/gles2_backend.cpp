@@ -105,6 +105,10 @@ public:
         // Complete commands before releasing any buffers/textures as well
         // as the retained program variants (M16-D2). Never wait per draw.
         if (gl_.Finish) gl_.Finish();
+        // A direct upload's source kept after a failure is freed only once the driver is done with it, which needs the
+        // back buffer for the completion's readback (vita_compressed_uploader.h); a failure leaves it allocated.
+        std::string retire_error;
+        if (!textures_.retire_direct_uploads(retire_error) && log_) log_("GLES2 texture uploads: " + retire_error);
         report_statistics();
         if (back_.framebuffer) gl_.DeleteFramebuffers(1, &back_.framebuffer);
         if (back_.texture) gl_.DeleteTextures(1, &back_.texture);
@@ -135,6 +139,14 @@ public:
         if (traits_.accepts_dither) gl_.Disable(gl::DITHER);
         drain_errors();
         if (!programs_.create(err) || !textures_.initialize(err) || !create_back_buffer(err)) return false;
+        // Direct compressed uploads (vita_compressed_uploader.h) wait for the driver through a readback of the back
+        // buffer, so they start once it exists and before the first texture.
+        if (const UploadCompletion* completion = context_->upload_completion()) {
+            DirectUploadOptions direct;
+            direct.completion = completion;
+            direct.read_framebuffer = back_.framebuffer;
+            if (!textures_.enable_direct_uploads(direct, err)) return false;
+        }
         gl_.GenBuffers(1, &arena_buffer_);
         if (traits_.patches_vertex_offsets) gl_.GenBuffers(1, &draw_index_buffer_);
         gl_.GenBuffers(1, &present_buffer_);
@@ -183,12 +195,8 @@ public:
             if (!profile_step("GLES2 texture creation", [&] { return textures_.create(create, err); })) return false;
         }
         for (const TextureUpdate& update : frame.texture_updates()) {
-            profile_step("GLES2 texture upload", [&] { textures_.upload(update, frame.arena()); });
-            const int status = context_->texture_upload_status();
-            if (status) {
-                err = "compressed texture transfer wait failed: " + hex(uint32_t(status));
+            if (!profile_step("GLES2 texture upload", [&] { return textures_.upload(update, frame.arena(), err); }))
                 return false;
-            }
         }
         profile_step("GLES2 frame vertex upload", [&] { upload_vertices(frame); });
         if (!profile_step("GLES2 passes", [&] { return run_passes(frame, err); })) {

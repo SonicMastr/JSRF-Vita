@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 // Where the GLES2 backend's OpenGL ES 2.0 context comes from (spec M13 §3, M15). One implementation per platform, each in
 // its own file:
@@ -15,6 +16,28 @@ namespace rhi { struct GpuOptions; }
 
 namespace rhi::gles2 {
 
+// The completion of a driver's deferred texture uploads, for direct compressed uploads (vita_compressed_uploader.h).
+// A vitaGL archive built with TEXTURE_UPLOADS_SPEEDHACK=1 has the GPU copy a compressed level from the caller's bytes
+// after glCompressedTexImage2D returns, and glFinish does not wait for that copy (ed51b21 gpu_utils.c,
+// gpu_alloc_compressed_texture). The uploader therefore hands the driver bytes this owner allocated, and frees them
+// only after wait() returns. The Vita implements it (vita_upload_completion.h); it names no GL type, because
+// vitaGL.h defines the GL types as macros (gl_api.h).
+// The largest GPU-readable source copy of one level: 1 MiB, the cap the device runs used, inside vitaGL's existing
+// heap (2026-10-13-m16-vitagl-only.md). A 512x512 BC2 level (256 KiB) fits; a larger level fails visibly.
+constexpr size_t kDirectUploadSourceLimit = size_t(1) << 20;
+
+class UploadCompletion {
+public:
+    virtual ~UploadCompletion() = default;
+    // Returns once every upload the driver has queued has finished writing, through a public call that waits for the
+    // driver's transfers: a one-pixel read of framebuffer `read_framebuffer`. Leaves every GL binding as it found it.
+    // False with `err` set when a GL call reports an error.
+    virtual bool wait(uint32_t read_framebuffer, std::string& err) const = 0;
+    // `bytes` (a multiple of 16) of memory the GPU can read, 16-byte aligned; nullptr when none is left.
+    virtual void* allocate_source(size_t bytes) const = 0;
+    virtual void free_source(void* source) const = 0;
+};
+
 class GlContext {
 public:
     virtual ~GlContext() = default;
@@ -28,8 +51,10 @@ public:
     virtual const char* name() const = 0;
     // What the backend must know about the driver behind the context (gl_driver.h).
     virtual DriverTraits traits() const = 0;
-    // Native upload errors that a compatibility wrapper cannot report as GL errors.
-    virtual int texture_upload_status() const { return 0; }
+    // The driver's upload completion when its archive is verified for direct compressed uploads
+    // (JSRF_VITAGL_DIRECT_SOURCE_VERIFIED, libs/rhi/CMakeLists.txt); nullptr otherwise, and on every desktop, where
+    // glCompressedTexImage2D has finished with the caller's bytes when it returns. Lives as long as the context.
+    virtual const UploadCompletion* upload_completion() { return nullptr; }
     // Optional platform cache. A miss returns zero and Programs compiles from its source; desktops default to misses.
     virtual uint32_t load_cached_program(const std::string&) { return 0; }
     virtual void save_cached_program(uint32_t, const std::string&) {}

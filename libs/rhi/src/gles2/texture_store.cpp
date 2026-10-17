@@ -16,6 +16,20 @@ std::string status_text(gl::GLenum status) {
 
 }  // namespace
 
+bool TextureStore::enable_direct_uploads(const DirectUploadOptions& options, std::string& err) {
+    if (direct_uploads_ || !textures_.empty() || !options.completion || options.read_framebuffer == 0 ||
+        options.source_limit == 0) {
+        err = "direct compressed uploads need a completion and a read framebuffer, before any texture exists";
+        return false;
+    }
+    direct_uploads_ = std::make_unique<VitaCompressedUploader>(gl_, options);
+    return true;
+}
+
+bool TextureStore::retire_direct_uploads(std::string& err) {
+    return !direct_uploads_ || direct_uploads_->retire(err);
+}
+
 TextureStore::~TextureStore() {
     for (const auto& entry : textures_) {
         const Entry& e = entry.second;
@@ -50,6 +64,10 @@ bool TextureStore::create(const TextureCreate& create, std::string& err) {
     Entry entry;
     entry.desc = create.desc;
     const TextureDesc& d = create.desc;
+    if (direct_uploads_ && !check_direct_upload_texture(d, err)) {
+        err = "texture " + std::to_string(create.id) + ": " + err;
+        return false;
+    }
     switch (d.usage) {
         case TextureUsage::Sampled:
             // Its levels are defined by the uploads (upload()).
@@ -80,16 +98,32 @@ bool TextureStore::create(const TextureCreate& create, std::string& err) {
     return true;
 }
 
-void TextureStore::upload(const TextureUpdate& update, const std::vector<uint8_t>& arena) {
+bool TextureStore::upload(const TextureUpdate& update, const std::vector<uint8_t>& arena, std::string& err) {
+    if (!upload_error_.empty()) {
+        err = upload_error_;
+        return false;
+    }
     Entry& entry = textures_.at(update.id);
     const TextureDesc& d = entry.desc;
     const gl::GLsizei width = gl::GLsizei(std::max<uint32_t>(1, d.width >> update.mip));
     const gl::GLsizei height = gl::GLsizei(std::max<uint32_t>(1, d.height >> update.mip));
     const uint8_t* bytes = update.pixels ? update.pixels->data() + update.data.offset : arena.data() + update.data.offset;
-    entry.alpha.update(d,update.mip,bytes,update.data.size);
     gl_.ActiveTexture(gl::TEXTURE0);
     gl_.BindTexture(gl::TEXTURE_2D, entry.texture);
     const gl::GLenum compressed = gl_compressed_format(d.format);
+    if (direct_uploads_ && compressed != 0) {
+        std::string reason;
+        if (!direct_uploads_->upload(d, update.mip, bytes, update.data.size, reason)) {
+            upload_error_ = "texture " + std::to_string(update.id) + " mip " + std::to_string(update.mip) + ": " +
+                            reason;
+            err = upload_error_;
+            return false;
+        }
+        // Only a level the driver accepted counts towards the texture's alpha (opaque_alpha.h).
+        entry.alpha.update(d, update.mip, bytes, update.data.size);
+        return true;
+    }
+    entry.alpha.update(d,update.mip,bytes,update.data.size);
     if (compressed != 0) {
         gl_.CompressedTexImage2D(gl::TEXTURE_2D, gl::GLint(update.mip), compressed, width, height, 0,
                                  gl::GLsizei(update.data.size), bytes);
@@ -97,6 +131,7 @@ void TextureStore::upload(const TextureUpdate& update, const std::vector<uint8_t
         gl_.TexImage2D(gl::TEXTURE_2D, gl::GLint(update.mip), gl::GLint(gl::RGBA), width, height, 0, gl::RGBA,
                        gl::UNSIGNED_BYTE, bytes);
     }
+    return true;
 }
 
 void TextureStore::destroy(TextureId id) {
