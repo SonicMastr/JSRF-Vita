@@ -103,6 +103,24 @@ endif()
 target_compile_definitions(rhi PUBLIC
   JSRF_FAST_VERTEX_LOWERING=$<BOOL:${JSRF_FAST_VERTEX_LOWERING}>)
 target_link_libraries(rhi PUBLIC xplat xshader rhi_commands rhi_gxm)
+
+# The M17 build identity (spec M17-D10): a digest of the Cg emitter sources and the settings that shape emitted Cg,
+# stamped into the binary and compared with a bank's header. Tests: tests/cmake/gxm_build_identity.
+include(cmake/gxm_build_identity.cmake)
+if(DEFINED JSRF_FAST_VERTEX_LOWERING)          # the renderer-neutral name (plan Task 3)
+  set(gxm_fast_vertex_lowering ${JSRF_FAST_VERTEX_LOWERING})
+else()
+  set(gxm_fast_vertex_lowering ${JSRF_GLES2_FAST_VERTEX_LOWERING})
+endif()
+if(gxm_fast_vertex_lowering)
+  set(gxm_fast_vertex_lowering 1)
+else()
+  set(gxm_fast_vertex_lowering 0)
+endif()
+set(gxm_identity_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/gxm_identity)
+jsrf_gxm_build_identity(REPO "${CMAKE_SOURCE_DIR}" OUTPUT "${gxm_identity_dir}/gxm_build_identity.h"
+  FAST_VERTEX_LOWERING ${gxm_fast_vertex_lowering})
+target_include_directories(rhi_gxm PUBLIC "$<BUILD_INTERFACE:${gxm_identity_dir}>")
 target_link_libraries(rhi PRIVATE SDL3::SDL3-static)
 
 # Native GXM geometry bring-up is opt-in, using offline GXP binaries generated
