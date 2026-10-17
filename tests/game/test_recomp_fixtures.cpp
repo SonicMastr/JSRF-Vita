@@ -5,8 +5,13 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <thread>
 
 #include "guest_memory.h"
 #include "recomp_generated.h"
@@ -676,6 +681,44 @@ TEST_CASE("recomp: STMXCSR reports the precision flag set, as the original's fir
         CHECK(call.memory.at<uint32_t>(kData) == stored);
         CHECK(call.c.mxcsr == mxcsr);   // the register itself is unchanged
     }
+}
+
+TEST_CASE("recomp: a call-free spin on a guest flag that is already set runs its body once") {
+    Call call({kData});
+    call.memory.at<uint32_t>(kData) = 1;
+    gen::f_00012C00(call.c);
+    CHECK(call.c.eax == 1u);
+    CHECK(call.popped(1) == 0);   // cdecl: RET popped only the return address
+}
+
+TEST_CASE("recomp: a call-free spin rereads the guest flag another thread sets (the loop barrier)") {
+    // spin_on_flag counts until the dword at its argument is not 0, as CRI's idle-counter thread 0x0013B180 does. The
+    // loop holds no call, so only JSRF_RC_LOOP_BARRIER on its back edge makes the compiler read the flag again: without
+    // it GCC kept the flag in a register over DirectMemory and the loop never ended (spec M16-D9). This file also
+    // builds as jsrf_recomp_direct_tests, over the DirectMemory translation. Guest memory is plain bytes the guest's
+    // threads share, as on the Xbox, so the flag is written with a plain store.
+    Call call({kData});
+    std::atomic<bool> started{false}, finished{false};
+    std::thread spinner([&] {
+        started = true;
+        gen::f_00012C00(call.c);
+        finished = true;
+    });
+    while (!started) std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));   // let it go round the loop
+    call.memory.at<uint32_t>(kData) = 1;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!finished && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (!finished) {
+        // The spinner cannot be stopped or joined, and it reads `call`, so the process ends here rather than hang.
+        std::fprintf(stderr, "recomp: spin_on_flag (0x00012C00) never saw the flag set; is the loop barrier gone?\n");
+        std::fflush(stderr);
+        std::_Exit(EXIT_FAILURE);
+    }
+    spinner.join();
+    CHECK(call.c.eax >= 1u);
+    CHECK(call.popped(1) == 0);
 }
 
 TEST_CASE("recomp: the dispatch table finds every entry point for indirect calls") {

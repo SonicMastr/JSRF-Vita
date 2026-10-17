@@ -165,4 +165,10 @@ FIXTURES = [
     {"name": "interlocked_increment", "address": 0x00012000,   # cdecl int(int* p): ++*p atomically (LOCK XADD)
      "code": "8B4C2404 B801000000 F00FC101 40 C3",
      "asm": ["mov ecx, dword ptr [esp + 4]", "mov eax, 1", "lock xadd dword ptr [ecx], eax", "inc eax", "ret"]},
+    # cdecl int(int* flag): counts until another thread makes *flag non-zero, and returns the count. A loop with no
+    # call, as CRI's idle-counter thread 0x0013B180 runs: its only read of guest memory is the flag (spec M16-D9).
+    {"name": "spin_on_flag", "address": 0x00012C00,
+     "code": "8B542404 33C0 40 833A00 74FA C3",
+     "asm": ["mov edx, dword ptr [esp + 4]", "xor eax, eax", "inc eax", "cmp dword ptr [edx], 0", "je 0x12c06",
+             "ret"]},
 ]

@@ -118,9 +118,19 @@ class Translation(unittest.TestCase):
         self.assertIn("if (!zf) { JSRF_RC_LOOP_BARRIER(); goto L_0001120E; }", text)
         self.assertIn("if (zf) goto L_00011216;", text)
 
+    def test_a_call_free_spin_on_a_guest_flag_passes_the_barrier_on_every_iteration(self):
+        # spin_on_flag: CMP of the guest flag, then a backward JE. Nothing else in the loop makes the compiler read
+        # memory again, so the barrier is all that keeps the load inside it (tests/game/test_recomp_fixtures.cpp sets
+        # the flag from another thread).
+        text = body(self.bodies, 0x00012C00)
+        self.assertIn("if (zf) { JSRF_RC_LOOP_BARRIER(); goto L_00012C06; }", text)
+        self.assertEqual(text.count("JSRF_RC_LOOP_BARRIER()"), 1)
+        loop = text[text.index("L_00012C06:"):text.index("JSRF_RC_LOOP_BARRIER()")]
+        self.assertIn("mem.load32(", loop)
+
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        self.assertEqual(len(self.bodies), 38)
+        self.assertEqual(len(self.bodies), 39)
 
     def test_only_the_flags_a_later_instruction_reads_are_computed(self):
         # compare_both: CMP, then SETL (SF, OF) and SETB (CF). ZF and PF are never read.

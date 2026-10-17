@@ -1663,4 +1663,49 @@ void f_00012B80(Cpu& JSRF_RC_RESTRICT c) {
         }
 }
 
+void f_00012C00(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    bool zf = false;
+    uint16_t fsw = c.x87_status;
+    L_00012C00:
+        // 00012C00: mov edx, dword ptr [esp + 4]
+        {
+            edx = mem.load32(uint32_t(esp + 0x00000004u));
+        }
+        // 00012C04: xor eax, eax
+        {
+            const uint32_t a1 = eax;
+            const uint32_t b2 = eax;
+            const uint32_t r3 = a1 ^ b2;
+            eax = r3;
+        }
+    L_00012C06:
+        // 00012C06: inc eax
+        {
+            const uint32_t a4 = eax;
+            const uint32_t r5 = a4 + 1u;
+            eax = r5;
+        }
+        // 00012C07: cmp dword ptr [edx], 0
+        {
+            const uint32_t ma6 = edx;
+            const uint32_t a7 = mem.load32(ma6);
+            const uint32_t b8 = 0x00000000u;
+            const uint32_t r9 = a7 - b8;
+            zf = r9 == 0;
+        }
+        // 00012C0A: je 0x12c06
+        {
+            if (zf) { JSRF_RC_LOOP_BARRIER(); goto L_00012C06; }
+        }
+        // 00012C0C: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
 }  // namespace game::recomp::fixtures
