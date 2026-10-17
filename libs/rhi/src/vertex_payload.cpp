@@ -178,13 +178,20 @@ std::shared_ptr<const VertexDrawData> VertexDrawData::create_owned(std::shared_p
     return std::shared_ptr<const VertexDrawData>(new VertexDrawData(std::move(shader), std::move(values),
         width,height,depth_scale,lowering,constant_generation));
 }
+const xshader::VertexGlsl& VertexDrawData::decide_lowering(bool bounded) const {
+    const xshader::VertexGlsl* decided = bounded ? shader_->bounded_lowering() : &shader_->lowered();
+    lowering_.store(decided, std::memory_order_release);
+    return *decided;
+}
 const xshader::VertexGlsl& VertexDrawData::resolve_lowering(const uint8_t* vertices, size_t vertex_count,
                                                             const VertexLayout& layout) const {
     if (const auto* decided = lowering_.load(std::memory_order_acquire)) return *decided;
     // Cheapest first: the constants are already owned and few; the vertex bytes are scanned only if they pass.
-    const bool bounded = rows_bounded(constants_) && VertexBoundsScan(layout).bounded(vertices, vertex_count);
-    const xshader::VertexGlsl* decided = bounded ? shader_->bounded_lowering() : &shader_->lowered();
-    lowering_.store(decided, std::memory_order_release);
-    return *decided;
+    return decide_lowering(rows_bounded(constants_) && VertexBoundsScan(layout).bounded(vertices, vertex_count));
+}
+const xshader::VertexGlsl& VertexDrawData::resolve_lowering_proved(bool vertices_bounded) const {
+    if (const auto* decided = lowering_.load(std::memory_order_acquire)) return *decided;
+    // The caller's verdict covers the vertex bytes; the constants are this draw's own and are checked here.
+    return decide_lowering(vertices_bounded && rows_bounded(constants_));
 }
 } // namespace rhi

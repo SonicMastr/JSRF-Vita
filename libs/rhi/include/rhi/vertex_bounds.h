@@ -35,6 +35,13 @@ public:
     bool bounded(const uint8_t* vertices, size_t count) const;
     // The vertices vertices[order[i]], i in [0, count): a compacted indexed draw (xd3d8 IndexedVertices).
     bool bounded(const uint8_t* vertices, const uint16_t* order, size_t count) const;
+    // Copies bytes [0, bytes) of `source` to `destination` and returns bounded(source, count), loading the bytes the
+    // two share once (the gxm renderer copies a deferred NV2A draw's vertex run into its frame slot and proves it in
+    // the same pass; spikes note, "Render-thread cost per draw"). The verdict is exactly bounded(source, count) whatever
+    // `bytes` is: vertices past the copied bytes are scanned where they are, and copied bytes past the last vertex are
+    // not scanned. On the word path the run is one sequence of words whose lane masks repeat every stride, so the
+    // copy's loads are masked as they pass; the run path copies, then scans. The ranges must not overlap.
+    bool copy_bounded(uint8_t* destination, const uint8_t* source, size_t bytes, size_t count) const;
     bool word_masked() const { return word_masked_; } // for tests: which path this layout takes
 private:
     static constexpr size_t kMaxAttributes = 8;
@@ -45,9 +52,15 @@ private:
     uint16_t stride_ = 0;
     bool word_masked_ = false;
     uint8_t group_count_ = 0, tail_count_ = 0, run_count_ = 0;
+    uint32_t float_words_ = 0;        // word path: bit w set when word w of a vertex is a float lane
     detail::LaneGroup groups_[kMaxWords / 4];
     uint16_t tail_offsets_[3] = {};   // float words after the last whole group of four (word path)
     Run runs_[kMaxAttributes];        // run path: the float attributes in layout order
 };
+
+// Copies bytes [0, bytes) of `source` to `destination` (no overlap, no alignment needed) in 64-byte steps of 16-byte
+// loads and stores, NEON on ARM, memcpy elsewhere. The gxm renderer's frame slots are uncached memory on the Vita
+// (spec M17-D5), where sequential wide stores are the cheap way to write; copy_bounded uses the same steps.
+void copy_run(uint8_t* destination, const uint8_t* source, size_t bytes);
 
 } // namespace rhi

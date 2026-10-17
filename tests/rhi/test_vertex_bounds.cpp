@@ -367,6 +367,19 @@ TEST_CASE("a deferred draw resolves to the bounded program exactly when its cons
     vertices[1][2] = 2;
     CHECK(&data->resolve_lowering(bytes, 3, layout) == &both->lowered());
     CHECK(&data->lowering() == &both->lowered());
+    CHECK(&data->resolve_lowering_proved(true) == &both->lowered());   // a verdict cannot change a decision either
+    // A verdict from the caller decides with the constants: a bounded verdict needs bounded constants too.
+    auto proved = rhi::VertexDrawData::create_deferred(both, constants, 640, 480, 1, reason);
+    CHECK(proved->lowering_pending());
+    CHECK(&proved->resolve_lowering_proved(true) == both->bounded_lowering());
+    CHECK_FALSE(proved->lowering_pending());
+    CHECK(&proved->resolve_lowering(bytes, 3, layout) == both->bounded_lowering());
+    CHECK(&rhi::VertexDrawData::create_deferred(both, constants, 640, 480, 1, reason)->resolve_lowering_proved(false) ==
+          &both->lowered());
+    float unbounded_constants[192][4]{};
+    unbounded_constants[both->lowered().constants.at(0)][1] = std::numeric_limits<float>::infinity();
+    CHECK(&rhi::VertexDrawData::create_deferred(both, unbounded_constants, 640, 480, 1, reason)
+               ->resolve_lowering_proved(true) == &both->lowered());
     // The VertexConstantRegisters overload decides the same, and create() with a verdict is the eager form.
     rhi::VertexConstantRegisters registers;
     auto from_registers = rhi::VertexDrawData::create_deferred(both, registers, 640, 480, 1, reason);
@@ -441,6 +454,18 @@ TEST_CASE("deferred and eager draws select the same program on random constants,
         CHECK((&eager->lowering() == both->bounded_lowering()) == expect_bounded);
         CHECK((&deferred->resolve_lowering(bytes.data(), vertex_count, layout) == both->bounded_lowering()) ==
               expect_bounded);
+        // The gxm renderer's order: the run copied into a slot with the proof in the same pass, then the decision from
+        // that verdict (VertexDrawData::resolve_lowering_proved), which still checks the constants itself.
+        auto proved = rhi::VertexDrawData::create_deferred(both, constants, 640, 480, 1, reason);
+        REQUIRE(bool(proved));
+        CHECK(proved->lowering_pending());
+        std::vector<uint8_t> slot(bytes.size());
+        const bool verdict = rhi::VertexBoundsScan(layout).copy_bounded(slot.data(), bytes.data(), bytes.size(),
+                                                                       vertex_count);
+        CHECK(verdict == attributes_ok);
+        CHECK((&proved->resolve_lowering_proved(verdict) == both->bounded_lowering()) == expect_bounded);
+        CHECK_FALSE(proved->lowering_pending());
+        CHECK(slot == bytes);
         // The rows are owned bit for bit whatever their value, NaN payloads included.
         for (size_t i = 0; i < bound.size(); ++i)
             CHECK(std::memcmp(deferred->constants()[i].data(), constants[bound[i]], 16) == 0);
@@ -450,4 +475,147 @@ TEST_CASE("deferred and eager draws select the same program on random constants,
     CHECK(bounded_draws > 500);
     CHECK(strict_draws > 500);
     CHECK(constant_rejections > 300);
+}
+
+// ---- copy_bounded: the gxm renderer's copy of a deferred draw's vertex run, with the proof in the same pass ----
+
+namespace {
+// A random layout like the scan tests': mostly 4-byte aligned, some odd strides and offsets (the run path), every
+// attribute type. A layout with no attribute left is returned with count 0.
+rhi::VertexLayout random_layout(Random& rng) {
+    const rhi::AttribType types[] = {rhi::AttribType::Float1, rhi::AttribType::Float2, rhi::AttribType::Float3,
+                                     rhi::AttribType::Float4, rhi::AttribType::UByte4Norm};
+    rhi::VertexLayout layout;
+    const bool aligned = rng.below(4) != 0;
+    layout.stride = uint16_t(aligned ? 4 * (1 + rng.below(36)) : 3 + rng.below(150));
+    layout.count = uint8_t(1 + rng.below(8));
+    for (size_t i = 0; i < layout.count; ++i) {
+        auto type = types[rng.below(5)];
+        const size_t size = type == rhi::AttribType::UByte4Norm ? 4 : (size_t(type) + 1) * 4;
+        if (size > layout.stride) { layout.count = uint8_t(i); break; }
+        size_t offset = rng.below(uint32_t(layout.stride - size + 1));
+        if (aligned) offset &= ~size_t(3);
+        layout.attributes[i] = {rhi::AttribSlot(i), type, uint16_t(offset)};
+    }
+    return layout;
+}
+} // namespace
+
+TEST_CASE("copy_bounded copies every byte and decides what bounded decides, over random layouts, runs and values") {
+    // Each round: a layout, `count` vertices to prove and `bytes` to copy (shorter than the vertices, equal, or longer
+    // and not a whole number of words), a source at any alignment and a destination between guard bytes. Float lanes
+    // hold bounded values; about two rounds in three put one of the deciding values (NaN, infinity, +-2^24 and their
+    // neighbours, -0, subnormals) at a random lane of a random vertex, or past the last vertex where it must not count.
+    Random rng{0xC0B1E5};
+    size_t bounded_cases = 0, unbounded_cases = 0, word_path = 0, short_copies = 0, long_copies = 0;
+    for (int round = 0; round < 6000; ++round) {
+        const rhi::VertexLayout layout = random_layout(rng);
+        const size_t count = rng.below(70);
+        const size_t proved = count * layout.stride;
+        size_t bytes = proved;
+        switch (rng.below(4)) {
+            case 0: bytes = proved > 0 ? rng.below(uint32_t(proved)) : 0; break;   // the proof reads past the copy
+            case 1: bytes = proved + 1 + rng.below(100); break;                   // the copy runs past the proof
+            default: break;
+        }
+        short_copies += bytes < proved;
+        long_copies += bytes > proved;
+        const size_t extent = std::max(bytes, proved);
+        const size_t misalign = rng.below(16);
+        std::vector<uint8_t> source(misalign + extent + 4);
+        for (auto& byte : source) byte = uint8_t(rng.next());
+        uint8_t* vertices = source.data() + misalign;
+        for (size_t v = 0; v < count; ++v)
+            for (size_t i = 0; i < layout.count; ++i) {
+                const auto& a = layout.attributes[i];
+                if (a.type == rhi::AttribType::UByte4Norm) continue;
+                for (size_t lane = 0; lane <= size_t(a.type); ++lane) {
+                    const size_t at = v * layout.stride + a.offset + lane * 4;
+                    const float value = float(int(rng.below(2001)) - 1000) * 0.37f;
+                    if (at + 4 <= extent) std::memcpy(vertices + at, &value, 4);
+                }
+            }
+        if (rng.below(3) != 0 && layout.count) {
+            const uint32_t bits = kInteresting[rng.below(uint32_t(std::size(kInteresting)))];
+            const auto& a = layout.attributes[rng.below(layout.count)];
+            const size_t v = rng.below(uint32_t(count + 2));   // count and count + 1 lie past the proof
+            const size_t at = v * layout.stride + a.offset +
+                              (a.type == rhi::AttribType::UByte4Norm ? 0 : rng.below(uint32_t(a.type) + 1) * 4);
+            if (at + 4 <= extent) std::memcpy(vertices + at, &bits, 4);
+        }
+        std::vector<uint8_t> destination(bytes + 64, 0xA5);
+        const rhi::VertexBoundsScan scan(layout);
+        word_path += scan.word_masked();
+        const bool expected = oracle_bounded(vertices, count, layout);
+        CAPTURE(round); CAPTURE(layout.stride); CAPTURE(int(layout.count)); CAPTURE(count); CAPTURE(bytes);
+        CHECK(scan.copy_bounded(destination.data() + 32, vertices, bytes, count) == expected);
+        CHECK(std::memcmp(destination.data() + 32, vertices, bytes) == 0);
+        bool guards_intact = true;
+        for (size_t i = 0; i < 32; ++i) guards_intact &= destination[i] == 0xA5 && destination[32 + bytes + i] == 0xA5;
+        CHECK(guards_intact);
+        (expected ? bounded_cases : unbounded_cases) += 1;
+    }
+    CHECK(bounded_cases > 500);
+    CHECK(unbounded_cases > 500);
+    CHECK(word_path > 2000);
+    CHECK(short_copies > 500);
+    CHECK(long_copies > 500);
+}
+
+TEST_CASE("copy_bounded finds one unbounded word at every position of a run, for every word-path stride") {
+    // Strides of 1 to 32 words, each with float lanes on a fixed random subset of its words, 9 vertices: one NaN at
+    // word w of the run must decide "not bounded" exactly when word w mod k is a float lane. Every position of the
+    // repeating lane pattern, every place in a 64-byte step and the words after the last whole 16 bytes are covered.
+    Random rng{0x5EED};
+    for (uint16_t k = 1; k <= 32; ++k) {
+        rhi::VertexLayout layout;
+        layout.stride = uint16_t(4 * k);
+        uint32_t float_words = 0;
+        for (uint16_t word = 0; word < k && layout.count < 8; ++word) {
+            if (rng.below(2) == 0) continue;
+            layout.attributes[layout.count] = {rhi::AttribSlot(layout.count), rhi::AttribType::Float1,
+                                               uint16_t(word * 4)};
+            ++layout.count;
+            float_words |= uint32_t(1) << word;
+        }
+        if (!layout.count) {   // at least one float lane
+            layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float1, 0};
+            layout.count = 1;
+            float_words = 1;
+        }
+        const rhi::VertexBoundsScan scan(layout);
+        REQUIRE(scan.word_masked());
+        const size_t count = 9, words = count * k;
+        std::vector<uint32_t> run(words, 0x3F800000u);   // 1.0 everywhere, padding words included
+        std::vector<uint8_t> destination(words * 4);
+        for (size_t w = 0; w < words; ++w) {
+            run[w] = 0x7FC00000u;   // a NaN
+            const bool expected = (float_words >> (w % k) & 1) == 0;
+            const auto* bytes = reinterpret_cast<const uint8_t*>(run.data());
+            CAPTURE(k); CAPTURE(w);
+            CHECK(scan.copy_bounded(destination.data(), bytes, words * 4, count) == expected);
+            CHECK(std::memcmp(destination.data(), bytes, words * 4) == 0);
+            // The same word with the copy cut short at a random point: still found where it lies.
+            const size_t cut = rng.below(uint32_t(words * 4 + 1));
+            CHECK(scan.copy_bounded(destination.data(), bytes, cut, count) == expected);
+            run[w] = 0x3F800000u;
+        }
+    }
+}
+
+TEST_CASE("copy_run copies exactly the bytes asked for, at any alignment and length") {
+    Random rng{0xC0DE};
+    for (size_t length = 0; length < 300; ++length)
+        for (size_t from = 0; from < 4; ++from) {
+            std::vector<uint8_t> source(length + 8), destination(length + 72, 0x5A);
+            for (auto& byte : source) byte = uint8_t(rng.next());
+            const size_t to = 32 + rng.below(16);
+            rhi::copy_run(destination.data() + to, source.data() + from, length);
+            CAPTURE(length); CAPTURE(from);
+            CHECK(std::memcmp(destination.data() + to, source.data() + from, length) == 0);
+            bool untouched = true;
+            for (size_t i = 0; i < to; ++i) untouched &= destination[i] == 0x5A;
+            for (size_t i = to + length; i < destination.size(); ++i) untouched &= destination[i] == 0x5A;
+            CHECK(untouched);
+        }
 }

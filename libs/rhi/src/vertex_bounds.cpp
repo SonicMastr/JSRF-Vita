@@ -43,6 +43,8 @@ VertexBoundsScan::VertexBoundsScan(const VertexLayout& layout) : stride_(layout.
     if (!eligible) return;
     word_masked_ = true;
     const size_t words = layout.stride / 4;
+    for (size_t word = 0; word < words; ++word)
+        if (word_is_float[word]) float_words_ |= uint32_t(1) << word;
     const size_t whole_groups = words / 4;
     for (size_t group = 0; group < whole_groups; ++group) {
         bool any = false;
@@ -149,6 +151,105 @@ bool VertexBoundsScan::bounded(const uint8_t* vertices, size_t count) const {
 bool VertexBoundsScan::bounded(const uint8_t* vertices, const uint16_t* order, size_t count) const {
     const size_t stride = stride_;
     return scan(count, [=](size_t i) { return vertices + size_t(order[i]) * stride; });
+}
+
+namespace {
+inline void store_word(uint8_t* at, uint32_t word) { std::memcpy(at, &word, sizeof word); }
+} // namespace
+
+void copy_run(uint8_t* destination, const uint8_t* source, size_t bytes) {
+    size_t at = 0;
+#if JSRF_VERTEX_BOUNDS_NEON
+    for (; at + 64 <= bytes; at += 64) {
+        const uint8x16_t a = vld1q_u8(source + at), b = vld1q_u8(source + at + 16);
+        const uint8x16_t c = vld1q_u8(source + at + 32), d = vld1q_u8(source + at + 48);
+        vst1q_u8(destination + at, a);
+        vst1q_u8(destination + at + 16, b);
+        vst1q_u8(destination + at + 32, c);
+        vst1q_u8(destination + at + 48, d);
+    }
+    for (; at + 16 <= bytes; at += 16) vst1q_u8(destination + at, vld1q_u8(source + at));
+#endif
+    if (at < bytes) std::memcpy(destination + at, source + at, bytes - at);
+}
+
+bool VertexBoundsScan::copy_bounded(uint8_t* destination, const uint8_t* source, size_t bytes, size_t count) const {
+    // The run path, and a layout that reads no float, copy and then scan: exact by construction.
+    if (!word_masked_ || float_words_ == 0) {
+        copy_run(destination, source, bytes);
+        return bounded(source, count);
+    }
+    // The word path. Word w of the run is word w mod k of vertex w / k, so its lane mask is bit (w mod k) of
+    // float_words_. Each word the copy and the proof share is loaded once, stored, masked and maxed. The verdict is the
+    // largest masked word of words [0, count * k): the words bounded() masks, vertex by vertex.
+    const size_t k = stride_ / 4;
+    const size_t scanned_words = count * k;
+    const size_t shared_words = scanned_words < bytes / 4 ? scanned_words : bytes / 4;
+    uint32_t largest = 0;
+    size_t lane = 0;   // (the next word) mod k
+#if JSRF_VERTEX_BOUNDS_NEON
+    // 16-byte chunk c holds words 4c..4c+3. Their lanes repeat every `period` chunks, the smallest p with 4p a multiple
+    // of k (k / gcd(k, 4)), at most 32. The table holds period + 3 chunks, so the four chunks of one 64-byte step never
+    // wrap inside it; `chunk` (the next chunk's place in the period) advances by 4 mod period a step and wraps once.
+    const size_t period = k % 4 == 0 ? k / 4 : k % 2 == 0 ? k / 2 : k;
+    uint32_t masks[(kMaxWords + 3) * 4];
+    for (size_t i = 0, l = 0; i < (period + 3) * 4; ++i) {
+        masks[i] = (float_words_ >> l & 1) ? kMagnitudeMask : 0u;
+        if (++l == k) l = 0;
+    }
+    const size_t step = 4 % period;
+    const size_t shared_chunks = shared_words / 4;
+    size_t chunk = 0, c = 0;
+    uint32x4_t most0 = vdupq_n_u32(0), most1 = most0, most2 = most0, most3 = most0;
+    for (; c + 4 <= shared_chunks; c += 4) {
+        const uint8_t* from = source + c * 16;
+        uint8_t* to = destination + c * 16;
+        const uint8x16_t a = vld1q_u8(from), b = vld1q_u8(from + 16), d = vld1q_u8(from + 32), e = vld1q_u8(from + 48);
+        vst1q_u8(to, a);
+        vst1q_u8(to + 16, b);
+        vst1q_u8(to + 32, d);
+        vst1q_u8(to + 48, e);
+        const uint32_t* m = masks + chunk * 4;
+        most0 = vmaxq_u32(most0, vandq_u32(vreinterpretq_u32_u8(a), vld1q_u32(m)));
+        most1 = vmaxq_u32(most1, vandq_u32(vreinterpretq_u32_u8(b), vld1q_u32(m + 4)));
+        most2 = vmaxq_u32(most2, vandq_u32(vreinterpretq_u32_u8(d), vld1q_u32(m + 8)));
+        most3 = vmaxq_u32(most3, vandq_u32(vreinterpretq_u32_u8(e), vld1q_u32(m + 12)));
+        chunk += step;
+        if (chunk >= period) chunk -= period;
+    }
+    for (; c < shared_chunks; ++c) {
+        const uint8x16_t a = vld1q_u8(source + c * 16);
+        vst1q_u8(destination + c * 16, a);
+        most0 = vmaxq_u32(most0, vandq_u32(vreinterpretq_u32_u8(a), vld1q_u32(masks + chunk * 4)));
+        if (++chunk == period) chunk = 0;
+    }
+    const uint32x4_t most = vmaxq_u32(vmaxq_u32(most0, most1), vmaxq_u32(most2, most3));
+    uint32x2_t reduced = vmax_u32(vget_low_u32(most), vget_high_u32(most));
+    reduced = vpmax_u32(reduced, reduced);
+    largest = vget_lane_u32(reduced, 0);
+    // The shared words after the last whole chunk: chunk `chunk` of the table holds their masks.
+    for (size_t w = shared_chunks * 4, j = 0; w < shared_words; ++w, ++j) {
+        const uint32_t word = load_word(source + w * 4);
+        store_word(destination + w * 4, word);
+        largest = larger(largest, word & masks[chunk * 4 + j]);
+    }
+    lane = shared_words % k;
+#else
+    for (size_t w = 0; w < shared_words; ++w) {
+        const uint32_t word = load_word(source + w * 4);
+        store_word(destination + w * 4, word);
+        largest = larger(largest, word & ((float_words_ >> lane & 1) ? kMagnitudeMask : 0u));
+        if (++lane == k) lane = 0;
+    }
+#endif
+    // Copied bytes the proof does not cover: past the last vertex, or the part of a word at the end.
+    copy_run(destination + shared_words * 4, source + shared_words * 4, bytes - shared_words * 4);
+    // Proved words the copy does not cover, scanned where they are.
+    for (size_t w = shared_words; w < scanned_words; ++w) {
+        largest = larger(largest, load_word(source + w * 4) & ((float_words_ >> lane & 1) ? kMagnitudeMask : 0u));
+        if (++lane == k) lane = 0;
+    }
+    return largest <= xshader::kBoundedMagnitudeBits;
 }
 
 } // namespace rhi

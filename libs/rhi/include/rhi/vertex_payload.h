@@ -101,6 +101,14 @@ public:
     // and store the same decision.
     const xshader::VertexGlsl& resolve_lowering(const uint8_t* vertices, size_t vertex_count,
                                                 const VertexLayout& layout) const;
+    // The same decision for a consumer that has proved the vertex bytes itself: `vertices_bounded` is
+    // VertexBoundsScan(layout).bounded over exactly the vertices resolve_lowering would scan (the gxm renderer takes it
+    // from VertexBoundsScan::copy_bounded while it copies the draw's run into its frame slot, so the bytes are read once).
+    // The bound constants are still checked here. Decides once: a draw already decided returns its decision and
+    // ignores the verdict, as resolve_lowering ignores the bytes.
+    const xshader::VertexGlsl& resolve_lowering_proved(bool vertices_bounded) const;
+    // True while a deferred draw's lowering is undecided, so its next resolve_lowering call decides it.
+    bool lowering_pending() const { return lowering_.load(std::memory_order_acquire) == nullptr; }
     const VertexProgramSnapshot& shader() const { return *shader_; }
     const std::shared_ptr<const VertexProgramSnapshot>& shader_snapshot() const { return shader_; }
     const std::vector<std::array<float, 4>>& constants() const { return constants_; }
@@ -122,6 +130,8 @@ private:
     VertexDrawData(std::shared_ptr<const VertexProgramSnapshot>, std::vector<std::array<float, 4>>,
                    float width, float height, float depth_scale, const xshader::VertexGlsl* lowering,
                    uint64_t constant_generation);
+    // Stores and returns the decision of a deferred draw: the bounded program when `bounded`, otherwise the strict one.
+    const xshader::VertexGlsl& decide_lowering(bool bounded) const;
     // attributes_bounded is ignored when `deferred`.
     static std::shared_ptr<const VertexDrawData> create_owned(std::shared_ptr<const VertexProgramSnapshot>,
         const float (&constants)[192][4],
