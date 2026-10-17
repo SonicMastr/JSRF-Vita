@@ -916,6 +916,10 @@ class Builder:
         # bounded ones included, with fast math off).
         if entry['family'] == 'nv2a-vertex':
             return ['-O%d' % level, '-nofastmath']
+        # A stage program compares its alpha with the alpha test's exact threshold, so the order of the alpha's
+        # multiplies must be the source's (fast math may reassociate texel1 * (texel0 * diffuse)); it costs no cycle.
+        if entry['family'] == 'stage':
+            return ['-O%d' % level, '-nofastmath']
         return ['-O%d' % level]
 
     @staticmethod

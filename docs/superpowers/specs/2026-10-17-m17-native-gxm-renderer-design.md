@@ -443,7 +443,14 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   selection and addressing come from the control words. Every read is unconditional (an unbound stage binds the white
   texture), in the form M17-D8 chooses. `lod_free`, `unit_q`, the control-word-bias bit and the mirror-fold bit (M17-D7) enter the key and the
   emitter (the test at `tests/rhi/test_combiner_source.cpp:161-168` that pins their absence is replaced).
-- **Stages**: a new Cg dialect of `stage_source`, with the same arithmetic and alpha test as the GLSL.
+- **Stages**: a new Cg dialect of `stage_source`, with the same arithmetic and alpha test as the GLSL. Amended
+  2026-10-17 (cycle tuning): lane for lane the same operations, but a stage whose colour and alpha halves are the same
+  operation is one float4 expression, MODULATE with CURRENT under a passed-through alpha is `current *
+  float4(x.rgb, 1.0)`, and the final clamp is left out: every input is in [0, 1] (unorm texels, a COLOR0 the parameter
+  buffer stores as unsigned char4) and MODULATE, SELECT and the BLENDTEXTUREALPHA lerp keep it there, so the clamp was
+  the identity; an alpha a few ulps outside [0, 1] is decided as the clamped one would be (the thresholds are -1, values
+  in (0, 1] and 2). A unit test evaluates both dialects' text for every stage configuration on random inputs in [0, 1]
+  and requires the same bits.
 - **Alpha test (combiner and stage Cg)** (amended 2026-10-17, cycle tuning): the program does not round its alpha to a
   byte. The CPU writes the exact float threshold the byte compare stands for (`uniform_plan.h`
   `alpha_byte_threshold`: t[k] is the smallest float whose byte `floor(f32(f32(a*255)+0.5))` is at least k, t[0] = -1,
@@ -461,7 +468,9 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   contiguous range from TEXCOORD0, so fragment programs are patched without a vertex program (the patcher needs it only
   for a gap or a range not starting at 0, `shader_patcher.h:470-476`); the bank build checks it by reflection.
 - **Compile**: `psp2cgc` (profiles `sce_vp_psp2`, `sce_fp_psp2`), registered directly after `sceGxmProgramCheck`.
-  Fragment programs at `-O3` with fast math as production uses it and fast precision off; strict NV2A vertex programs
+  Fragment programs at `-O3` with fast math as production uses it and fast precision off, except stage programs, which
+  turn fast math off (amended 2026-10-17: it pins the order of the multiplies their alpha test compares, at no cycle
+  cost); strict NV2A vertex programs
   with fast math off at the highest level whose device fixtures stay exact; bounded vertex programs at `-O3` with fast
   math off as well (amended 2026-10-17: psp2cgc's default fast math reassociates the NV2A's left-to-right sums, a DP4's
   p0+p1+p2+p3 compiled to p0+(p1+(p3+p2)), which M16-D3a's bounded exactness does not allow; the GLES2 path has always

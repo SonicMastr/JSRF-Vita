@@ -465,7 +465,7 @@ class CompileTests(BankTestCase):
         for entry in self.manifest()['entries']:
             by_family.setdefault((entry['family'], entry.get('lowering')), entry['compile'])
         self.assertEqual(by_family[('combiner', None)]['options'], ['-O3'])
-        self.assertEqual(by_family[('stage', None)]['options'], ['-O3'])
+        self.assertEqual(by_family[('stage', None)]['options'], ['-O3', '-nofastmath'])
         self.assertEqual(by_family[('fixed-vertex', None)]['options'], ['-O3'])
         self.assertEqual(by_family[('nv2a-vertex', 'strict')]['options'], ['-O3', '-nofastmath'])
         self.assertEqual(by_family[('nv2a-vertex', 'bounded')]['options'], ['-O3', '-nofastmath'])

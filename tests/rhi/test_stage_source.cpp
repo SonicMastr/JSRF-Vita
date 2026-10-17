@@ -1,5 +1,11 @@
 #include <doctest/doctest.h>
+#include <algorithm>
+#include <array>
 #include <cctype>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <random>
 #include <sstream>
 #include "gles2/stage_source.h"
 #include "gxm/m17/stage_cg.h"
@@ -127,37 +133,6 @@ std::vector<std::string> lines_of(const std::string& text) {
     return lines;
 }
 
-// The GLSL vocabulary in Cg's words: the only differences between the two dialects' arithmetic lines.
-std::string in_cg_words(const std::string& glsl) {
-    std::string out;
-    for (size_t at = 0; at < glsl.size();) {
-        if (!std::isalpha(static_cast<unsigned char>(glsl[at])) && glsl[at] != '_') { out += glsl[at++]; continue; }
-        const size_t start = at;
-        while (at < glsl.size() && (std::isalnum(static_cast<unsigned char>(glsl[at])) || glsl[at] == '_')) ++at;
-        std::string word = glsl.substr(start, at - start);
-        if (word == "vec2") word = "float2"; else if (word == "vec3") word = "float3";
-        else if (word == "vec4") word = "float4"; else if (word == "mix") word = "lerp";
-        out += word;
-    }
-    return out;
-}
-
-// The lines that carry the stage arithmetic and the alpha test, in order. The texture reads, the declarations and the
-// entry's frame are dialect text and are compared by their own tests.
-std::vector<std::string> arithmetic_lines(const std::string& source) {
-    std::vector<std::string> out;
-    for (const std::string& line : lines_of(source)) {
-        static const char* const markers[] = {"stage_rgb", "stage_a", "current", "color", "alpha_value",
-                                              "alpha_reference", "discard"};
-        if (line.find("texel") != std::string::npos && line.find("= tex") != std::string::npos) continue;
-        // The last line is the dialect's own: gl_FragColor in GLSL, the entry's return in Cg.
-        if (line.find("gl_FragColor") != std::string::npos || line.find("return ") != std::string::npos) continue;
-        for (const char* marker : markers)
-            if (line.find(marker) != std::string::npos) { out.push_back(line); break; }
-    }
-    return out;
-}
-
 rhi::ProgramKey two_stage_program(StageOp op = StageOp::Modulate) {
     rhi::ProgramKey program;
     program.stages[0] = {op, StageArg::Texture, StageArg::Diffuse, op, StageArg::Texture, StageArg::Diffuse};
@@ -166,7 +141,132 @@ rhi::ProgramKey two_stage_program(StageOp op = StageOp::Modulate) {
 }
 }  // namespace
 
-TEST_CASE("Cg stage source matches GLSL arithmetic op for op") {
+namespace {
+// A small evaluator of the stage arithmetic both dialects emit, so the Cg's vector form can be checked against the
+// GLSL's two lanes and clamp by what they compute rather than by their text. It knows exactly the grammar the stage
+// emitters write: statements `[type] name = expr;`, the names current, frag_diffuse, texel0, texel1, stage_rgb and
+// stage_a, `(a * b)`, `lerp(a, b, c)` and `mix(a, b, c)` (one function: Cg's lerp, a + c * (b - a)),
+// `float4(x, y)`/`vec4(x, y)`, `clamp(x, 0.0, 1.0)`, the literals 0.0 and 1.0, and the swizzles .rgb and .a.
+struct Value {
+    std::array<float, 4> lane{};
+    int size = 4;   // 4, 3 (rgb) or 1 (a scalar, which every lane of an operation reads)
+    float at(int i) const { return size == 1 ? lane[0] : lane[size_t(i)]; }
+};
+
+class StageEvaluator {
+public:
+    std::map<std::string, Value> names;
+
+    // Runs every arithmetic statement of `source`, skipping declarations, texture reads, the alpha test and the return.
+    void run(const std::string& source) {
+        std::istringstream lines(source);
+        for (std::string line; std::getline(lines, line);) {
+            const auto equals = line.find(" = ");
+            if (equals == std::string::npos || line.find("tex2D") != std::string::npos ||
+                line.find("texture2D") != std::string::npos || line.find("uniform") != std::string::npos)
+                continue;
+            std::string target = line.substr(0, equals);
+            target = target.substr(target.find_last_of(' ') + 1);
+            text_ = line.substr(equals + 3);
+            at_ = 0;
+            names[target] = expression();
+            REQUIRE_MESSAGE(text_.compare(at_, 1, ";") == 0, "unparsed: " << line);
+        }
+    }
+
+private:
+    std::string text_;
+    size_t at_ = 0;
+
+    bool take(const char* token) {
+        const size_t length = std::strlen(token);
+        if (text_.compare(at_, length, token) != 0) return false;
+        at_ += length;
+        return true;
+    }
+    Value expression() {
+        Value value = postfix();
+        while (take(" * ")) {
+            const Value right = postfix();
+            Value product;
+            product.size = std::max(value.size, right.size);
+            for (int i = 0; i < product.size; ++i) product.lane[size_t(i)] = value.at(i) * right.at(i);
+            value = product;
+        }
+        return value;
+    }
+    Value postfix() {
+        Value value = primary();
+        if (take(".rgb")) value.size = 3;
+        else if (take(".a")) value = Value{{value.lane[3], 0, 0, 0}, 1};
+        return value;
+    }
+    Value primary() {
+        if (take("(")) {
+            Value value = expression();
+            REQUIRE(take(")"));
+            return value;
+        }
+        if (take("lerp(") || take("mix(")) {
+            const Value a = expression();
+            REQUIRE(take(", "));
+            const Value b = expression();
+            REQUIRE(take(", "));
+            const Value t = expression();
+            REQUIRE(take(")"));
+            Value value;
+            for (int i = 0; i < 4; ++i) value.lane[size_t(i)] = a.at(i) + t.at(i) * (b.at(i) - a.at(i));
+            return value;
+        }
+        if (take("float4(") || take("vec4(")) {
+            const Value first = expression();
+            REQUIRE(take(", "));
+            const Value second = expression();
+            REQUIRE(take(")"));
+            REQUIRE(first.size == 3);
+            REQUIRE(second.size == 1);
+            return Value{{first.lane[0], first.lane[1], first.lane[2], second.lane[0]}, 4};
+        }
+        if (take("clamp(")) {
+            const Value x = expression();
+            REQUIRE(take(", 0.0, 1.0)"));
+            Value value = x;
+            for (auto& lane : value.lane) lane = std::min(std::max(lane, 0.0f), 1.0f);
+            return value;
+        }
+        if (take("1.0")) return Value{{1.0f, 0, 0, 0}, 1};
+        if (take("0.0")) return Value{{0.0f, 0, 0, 0}, 1};
+        size_t end = at_;
+        while (end < text_.size() && (std::isalnum(static_cast<unsigned char>(text_[end])) || text_[end] == '_')) ++end;
+        const std::string name = text_.substr(at_, end - at_);
+        at_ = end;
+        const auto found = names.find(name);
+        REQUIRE_MESSAGE(found != names.end(), "unknown name '" << name << "' in " << text_);
+        return found->second;
+    }
+};
+
+uint32_t float_bits(float value) {
+    uint32_t bits;
+    std::memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+}  // namespace
+
+TEST_CASE("Cg stage source computes what the GLSL computes, on every input a stage program receives") {
+    // The Cg writes a stage as one vector operation where it can and has no final clamp (stage_source.cpp,
+    // native_stage). Its inputs are in [0, 1]: unorm texels and a COLOR0 stored as unsigned char4. For every stage
+    // configuration, on random inputs in [0, 1] (with exact 0s and 1s and values next to 1), the Cg's CURRENT must equal
+    // the GLSL's clamped colour bit for bit in every lane: the vector form is each lane's same operation, and the clamp
+    // was the identity.
+    std::mt19937 engine(0x5A9E);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    const float edges[] = {0.0f, 1.0f, std::nextafter(1.0f, 0.0f), 0.5f, 1.0f / 255.0f, 254.0f / 255.0f};
+    const auto random_value = [&]() {
+        Value value;
+        for (auto& lane : value.lane) lane = engine() % 4 == 0 ? edges[engine() % 6] : unit(engine);
+        return value;
+    };
     size_t compared = 0;
     for (size_t stage = 0; stage < 2; ++stage)
         for (const StageOp color_op : kOps)
@@ -183,27 +283,78 @@ TEST_CASE("Cg stage source matches GLSL arithmetic op for op") {
                                 std::string glsl, reason;
                                 REQUIRE(rhi::gles2::build_stage_source(key.stage, glsl, reason));
                                 const auto cg = cg_source(key);
-                                const auto expected = arithmetic_lines(glsl), actual = arithmetic_lines(cg);
-                                REQUIRE_FALSE(expected.empty());
-                                REQUIRE(expected.size() == actual.size());
-                                for (size_t line = 0; line < expected.size(); ++line)
-                                    REQUIRE_MESSAGE(in_cg_words(expected[line]) == actual[line],
-                                                    "line " << line << " of stage " << stage);
-                                ++compared;
+                                CHECK(cg.find("clamp") == std::string::npos);
+                                for (int sample = 0; sample < 12; ++sample) {
+                                    StageEvaluator gl, native;
+                                    for (const char* name : {"frag_diffuse", "texel0", "texel1"}) {
+                                        const Value input = random_value();
+                                        gl.names[name] = native.names[name] = input;
+                                    }
+                                    gl.run(glsl);
+                                    native.run(cg);
+                                    const Value expected = gl.names.at("color"), actual = native.names.at("current");
+                                    for (size_t lane = 0; lane < 4; ++lane)
+                                        REQUIRE_MESSAGE(float_bits(expected.lane[lane]) == float_bits(actual.lane[lane]),
+                                                        "stage " << stage << " lane " << lane << "\n" << cg);
+                                    ++compared;
+                                }
                             }
-    CHECK(compared > 2000);
+    CHECK(compared > 20000);
+}
+
+TEST_CASE("Cg stage source: a stage is one vector operation where its halves are the same operation") {
+    // MODULATE(TEXTURE, DIFFUSE) and MODULATE(TEXTURE, CURRENT) on both halves; then the colour modulated with CURRENT
+    // under a passed-through alpha, and two different halves.
+    const auto both = cg_source(stage_family_key(two_stage_program()));
+    CHECK(contains(both, "  current = (texel0 * frag_diffuse);\n"));
+    CHECK(contains(both, "  current = (texel1 * current);\n"));
+    CHECK(contains(both, "  if (current.a >= alpha_threshold) {} else discard;\n") == false);   // Always: no test
+    CHECK(contains(both, "  return current;\n}\n"));
+    rhi::ProgramKey program = two_stage_program();
+    program.stages[1] = {StageOp::Modulate, StageArg::Texture, StageArg::Current, StageOp::Disable, StageArg::Texture,
+                         StageArg::Current};
+    CHECK(contains(cg_source(stage_family_key(program)), "  current = current * float4(texel1.rgb, 1.0);\n"));
+    program.stages[1] = {StageOp::Modulate, StageArg::Texture, StageArg::Current, StageOp::SelectArg2,
+                         StageArg::Texture, StageArg::Current};
+    CHECK(contains(cg_source(stage_family_key(program)), "  current = current * float4(texel1.rgb, 1.0);\n"));
+    program.stages[1] = {StageOp::Modulate, StageArg::Texture, StageArg::Current, StageOp::SelectArg1,
+                         StageArg::Texture, StageArg::Current};
+    CHECK(contains(cg_source(stage_family_key(program)), "  current = float4((texel1 * current).rgb, texel1.a);\n"));
+    // With an alpha test the compare reads CURRENT's alpha.
+    CHECK(contains(cg_source(stage_family_key(two_stage_program(), CompareFunc::Greater)),
+                   "  if (current.a >= alpha_threshold) {} else discard;\n  return current;\n"));
+}
+
+TEST_CASE("Cg stage source: lerp of values in [0, 1] stays in [0, 1], so the clamp the Cg leaves out was the identity") {
+    // BLENDTEXTUREALPHA is the one stage operation whose result is not one of its operands or a product of two values
+    // in [0, 1]: lerp(a, b, t) = a + t * (b - a), computed with separate roundings or with a fused multiply-add.
+    std::mt19937 engine(0x1E4);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    const float edges[] = {0.0f, 1.0f, std::nextafter(1.0f, 0.0f), std::nextafter(0.0f, 1.0f), 0.5f};
+    for (int sample = 0; sample < 2000000; ++sample) {
+        const float a = sample % 7 == 0 ? edges[engine() % 5] : unit(engine);
+        const float b = sample % 5 == 0 ? edges[engine() % 5] : unit(engine);
+        const float t = sample % 3 == 0 ? edges[engine() % 5] : unit(engine);
+        const float difference = b - a;
+        const float separate = a + t * difference;
+        const float fused = float(double(a) + double(t) * double(difference));   // one rounding of an exact product
+        if (!(separate >= 0.0f && separate <= 1.0f && fused >= 0.0f && fused <= 1.0f)) {
+            FAIL_CHECK("lerp(" << a << ", " << b << ", " << t << ") = " << separate << " / " << fused);
+            break;
+        }
+    }
 }
 
 TEST_CASE("Cg stage source: the alpha test is one compare against the CPU's exact threshold") {
     // gles2::native_cg_alpha_test; the thresholds and their proof are uniform_plan's (tests/rhi/test_gxm_uniform_plan.cpp).
     const struct { CompareFunc func; const char* keep; const char* field; } comparisons[] = {
-        {CompareFunc::Never, "color.a >= alpha_threshold", "uniform float alpha_threshold"},
-        {CompareFunc::Less, "color.a < alpha_threshold", "uniform float alpha_threshold"},
-        {CompareFunc::Equal, "color.a >= alpha_threshold.x && color.a < alpha_threshold.y", "uniform float2 alpha_threshold"},
-        {CompareFunc::LessEqual, "color.a < alpha_threshold", "uniform float alpha_threshold"},
-        {CompareFunc::Greater, "color.a >= alpha_threshold", "uniform float alpha_threshold"},
-        {CompareFunc::NotEqual, "color.a < alpha_threshold.x || color.a >= alpha_threshold.y", "uniform float2 alpha_threshold"},
-        {CompareFunc::GreaterEqual, "color.a >= alpha_threshold", "uniform float alpha_threshold"}};
+        {CompareFunc::Never, "current.a >= alpha_threshold", "uniform float alpha_threshold"},
+        {CompareFunc::Less, "current.a < alpha_threshold", "uniform float alpha_threshold"},
+        {CompareFunc::Equal, "current.a >= alpha_threshold.x && current.a < alpha_threshold.y", "uniform float2 alpha_threshold"},
+        {CompareFunc::LessEqual, "current.a < alpha_threshold", "uniform float alpha_threshold"},
+        {CompareFunc::Greater, "current.a >= alpha_threshold", "uniform float alpha_threshold"},
+        {CompareFunc::NotEqual, "current.a < alpha_threshold.x || current.a >= alpha_threshold.y", "uniform float2 alpha_threshold"},
+        {CompareFunc::GreaterEqual, "current.a >= alpha_threshold", "uniform float alpha_threshold"}};
     for (const auto& comparison : comparisons) {
         CAPTURE(int(comparison.func));
         const auto source = cg_source(stage_family_key(two_stage_program(), comparison.func));
@@ -211,7 +362,7 @@ TEST_CASE("Cg stage source: the alpha test is one compare against the CPU's exac
         CHECK(contains(source, std::string(comparison.field) + " : BUFFER[0];"));
         CHECK_FALSE(contains(source, "alpha_value"));
         CHECK_FALSE(contains(source, "alpha_test"));
-        CHECK(contains(source, "return color;"));
+        CHECK(contains(source, "return current;"));
     }
 }
 
@@ -426,11 +577,17 @@ TEST_CASE("Cg stage source compiles with psp2cgc -O3") {
 
     for (const auto& key : keys) {
         const auto source = cg_source(key);
-        const auto result = test_support::compile_cg(source, "sce_fp_psp2", {"-O3"});
+        // The bank's options for a stage program (tools/gxmbank options_for): fast math off pins the alpha's order of
+        // multiplication, which the alpha test compares.
+        const auto result = test_support::compile_cg(source, "sce_fp_psp2", {"-O3", "-nofastmath"}, true);
         if (!result.ran) {
             MESSAGE("JSRF_PSP2CGC is not set: psp2cgc compile checks skipped");
             return;
         }
         CHECK_MESSAGE(result.ok, result.output << "\n" << source);
+        if (result.perf.empty()) continue;   // psp2shaderperf.exe not beside psp2cgc.exe
+        const auto perf = test_support::parse_perf(result.perf);
+        CHECK_MESSAGE(perf.mode == "parallel", source);
+        CHECK_MESSAGE(perf.branches == 0, source);
     }
 }

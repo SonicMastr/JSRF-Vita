@@ -16,6 +16,31 @@ std::string operation(uint8_t op, uint8_t arg1, uint8_t arg2, const std::string&
     if (op == uint8_t(StageOp::Modulate)) return "(" + first + " * " + second + ")";
     return std::string(blend) + "(" + second + ", " + first + ", " + texel + ".a)";
 }
+// The NativeCg form of one stage (spec M17-D9 "Stages"; cycle tuning). The GLSL computes the colour and the alpha
+// halves as two lanes, `stage_rgb` and `stage_a`, from the old CURRENT. On the USSE the four lanes are one vector
+// operation when the halves are the same operation, so the Cg writes:
+//   - the same operation and arguments on both halves: `current = <op>;`, one float4 expression;
+//   - MODULATE of the colour with CURRENT, the alpha passed through (alpha op Disable, or a SELECT of CURRENT):
+//     `current = current * float4(<other>.rgb, 1.0);` (the alpha times 1.0 is the alpha; a product's operands
+//     commute exactly);
+//   - anything else: `current = float4(<colour op>.rgb, <alpha op>.a);`, both halves read from the old CURRENT.
+// Every lane is the same IEEE operation on the same operands as the GLSL's.
+std::string native_stage(const uint8_t* stage, const std::string& texel) {
+    const std::string colour = operation(stage[0], stage[1], stage[2], texel, "lerp");
+    const uint8_t current = uint8_t(StageArg::Current);
+    const bool alpha_disabled = stage[3] == uint8_t(StageOp::Disable);
+    if (!alpha_disabled && stage[0] == stage[3] && stage[1] == stage[4] && stage[2] == stage[5])
+        return "  current = " + colour + ";\n";
+    const bool alpha_passed = alpha_disabled || (stage[3] == uint8_t(StageOp::SelectArg1) && stage[4] == current) ||
+                              (stage[3] == uint8_t(StageOp::SelectArg2) && stage[5] == current);
+    if (alpha_passed && stage[0] == uint8_t(StageOp::Modulate) && (stage[1] == current || stage[2] == current)) {
+        const std::string other = argument(stage[1] == current ? stage[2] : stage[1], texel);
+        return "  current = current * float4(" + other + ".rgb, 1.0);\n";
+    }
+    const std::string alpha = alpha_disabled ? "current.a" : operation(stage[3], stage[4], stage[5], texel, "lerp") + ".a";
+    return "  current = float4(" + colour + ".rgb, " + alpha + ");\n";
+}
+
 bool reads_texture(uint8_t op, uint8_t arg1, uint8_t arg2) {
     if (op == uint8_t(StageOp::Disable)) return false;
     if (op == uint8_t(StageOp::BlendTextureAlpha)) return true;
@@ -203,6 +228,7 @@ varying vec4 frag_uv3;
                 source += "  vec4 " + texel + " = texture2D(stage_texture" + index + ", frag_uv" + index + ".xy" + bias + ");\n";
             }
         }
+        if (native) { source += native_stage(stage, texel); continue; }
         // Both halves read the old CURRENT; assigning RGB first would corrupt
         // the alpha operation's CURRENT input (stages.frag.glsl run_stage).
         source += "  {\n    " + std::string(vec3) + " stage_rgb = " + operation(stage[0], stage[1], stage[2], texel, blend) + ".rgb;\n";
@@ -210,11 +236,20 @@ varying vec4 frag_uv3;
             operation(stage[3], stage[4], stage[5], texel, blend) + ".a";
         source += "    float stage_a = " + alpha_value + ";\n    current = " + vec4 + "(stage_rgb, stage_a);\n  }\n";
     }
-    source += std::string("  ") + vec4 + " color = clamp(current, 0.0, 1.0);\n";
     if (native) {
-        // One compare against the CPU's exact threshold (combiner_source.h, native_cg_alpha_test).
-        source += native_cg_alpha_test(CompareFunc(alpha), "color.a");
-    } else if (alpha == uint8_t(CompareFunc::Never)) {
+        // No clamp: it is the identity on every value a stage program computes. Its inputs lie in [0, 1]: unorm texels
+        // (RGBA8, BC1, BC2 and colour targets, M17-D7) and a COLOR0 the parameter buffer stores as unsigned char4 (SDK
+        // graphics guide section 5.5), and MODULATE (fl(x*y) <= fl(1*1)), SELECT and BLENDTEXTUREALPHA's lerp (at most
+        // 1 + 2^-25 before rounding) keep a value in [0, 1]. An interpolated COLOR0 a few ulps outside [0, 1] changes no
+        // colour byte, and no alpha-test decision: the thresholds are -1, values in (0, 1] and 2, so an alpha in
+        // (-1, 0) or (1, 2) is decided as the clamped 0 or 1 would be. One compare against the CPU's exact threshold
+        // (combiner_source.h, native_cg_alpha_test).
+        source += native_cg_alpha_test(CompareFunc(alpha), "current.a");
+        source += "  return current;\n}\n";
+        return true;
+    }
+    source += std::string("  ") + vec4 + " color = clamp(current, 0.0, 1.0);\n";
+    if (alpha == uint8_t(CompareFunc::Never)) {
         // A static unconditional discard is rejected by psp2cgc (D8210).
         // The current-draw upload writes the Never selector (zero), preserving
         // the kill while retaining a valid Cg return through vitaGL.
@@ -225,7 +260,7 @@ varying vec4 frag_uv3;
         source += "  float alpha_reference = floor(alpha_test.y * 255.0 + 0.5);\n";
         source += "  if (!(alpha_value " + std::string(comparisons[alpha]) + " alpha_reference)) discard;\n";
     }
-    source += native ? "  return color;\n}\n" : "  gl_FragColor = color;\n}\n";
+    source += "  gl_FragColor = color;\n}\n";
     return true;
 }
 } // namespace rhi::gles2
