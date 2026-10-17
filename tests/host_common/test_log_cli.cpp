@@ -592,3 +592,66 @@ TEST_CASE("parse_cli reads the draw-tick developer options, which need --determi
                        "--dump-dir", dir.string()}));
     CHECK(err == "--tick-dump and --dump-frame write to the same folder; give one");
 }
+
+// Spec M16-D12 (user ruling of 2026-10-17): --catch-up <n> is the most game ticks per shown frame, 1 (off) to 4. The
+// platform default is 1 on a desktop host and 3 on the PS Vita; a deterministic run is always 1.
+TEST_CASE("parse_cli: --catch-up takes 1 to 4 and defaults to off on a desktop") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe";
+        char* argv[] = {a0, a1, a2};
+        auto o = host::parse_cli(3, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->catch_up_ticks == 1u);
+    }
+    for (const char* value : {"1", "2", "3", "4"}) {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--catch-up";
+        std::string v = value;
+        char* argv[] = {a0, a1, a2, a3, v.data()};
+        auto o = host::parse_cli(5, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->catch_up_ticks == uint32_t(value[0] - '0'));
+        CHECK(o->hybrid_only_options.empty());   // both hosts take it
+    }
+    for (const char* value : {"0", "5", "-1", "2.5", "", "three", "03x"}) {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--catch-up";
+        std::string v = value;
+        char* argv[] = {a0, a1, a2, a3, v.data()};
+        CHECK_FALSE(host::parse_cli(5, argv, exe, err));
+        CHECK(err.find("--catch-up needs a whole number from 1 to 4") != std::string::npos);
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--catch-up";
+        char* argv[] = {a0, a1, a2, a3};
+        CHECK_FALSE(host::parse_cli(4, argv, exe, err));   // missing value
+        CHECK(err.find("--catch-up needs a whole number from 1 to 4") != std::string::npos);
+    }
+}
+
+TEST_CASE("parse_cli: --catch-up above 1 with --deterministic is a bad command line, 1 is not") {
+    const std::filesystem::path exe = "C:/jsrf/bin";
+    std::string err;
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--deterministic", a4[] = "--catch-up", a5[] = "2";
+        char* argv[] = {a0, a1, a2, a3, a4, a5};
+        CHECK_FALSE(host::parse_cli(6, argv, exe, err));
+        CHECK(err.find("--catch-up above 1 needs normal mode") != std::string::npos);
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--catch-up", a4[] = "4", a5[] = "--deterministic";
+        char* argv[] = {a0, a1, a2, a3, a4, a5};
+        CHECK_FALSE(host::parse_cli(6, argv, exe, err));   // in either order
+    }
+    {
+        char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--deterministic", a4[] = "--catch-up", a5[] = "1";
+        char* argv[] = {a0, a1, a2, a3, a4, a5};
+        auto o = host::parse_cli(6, argv, exe, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->catch_up_ticks == 1u);
+    }
+}
+
+TEST_CASE("kUsage names --catch-up") {
+    CHECK(std::string(host::kUsage).find("[--catch-up <1-4>]") != std::string::npos);
+}

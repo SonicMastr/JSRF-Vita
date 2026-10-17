@@ -198,3 +198,62 @@ TEST_CASE("option file: the reader appends complete files and leaves arguments i
     REQUIRE(host::read_option_file(file.path.string() + ".missing", arguments, err));
     CHECK(arguments.size() == 5);
 }
+
+// Spec M16-D12: the Vita's default is 3 game ticks per shown frame, resolved after parsing so that jsrf.cfg and the
+// command line may still give --catch-up (the last one wins, as for every option) and --deterministic keeps its 1.
+TEST_CASE("Vita entry: catch-up defaults to 3 and is off under --deterministic") {
+    const OptionFile none("");
+    std::string err;
+    auto options = host::parse_vita_cli(0, nullptr, none.path.string() + ".missing", err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->catch_up_ticks == 3u);
+
+    const OptionFile deterministic("--deterministic\n--unpaced\n");
+    options = host::parse_vita_cli(0, nullptr, deterministic.path, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->deterministic);
+    CHECK(options->catch_up_ticks == 1u);
+
+    // On the command line, too.
+    std::vector<std::string> args{"jsrf", "--deterministic"};
+    std::vector<char*> argv;
+    for (auto& arg : args) argv.push_back(arg.data());
+    options = host::parse_vita_cli(int(argv.size()), argv.data(), none.path.string() + ".missing", err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->catch_up_ticks == 1u);
+}
+
+TEST_CASE("Vita entry: --catch-up in jsrf.cfg or on the command line wins over the default, once, without a conflict") {
+    const OptionFile config("--catch-up 2\n");
+    std::string err;
+    auto options = host::parse_vita_cli(0, nullptr, config.path, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->catch_up_ticks == 2u);
+
+    std::vector<std::string> args{"jsrf", "--catch-up", "4"};
+    std::vector<char*> argv;
+    for (auto& arg : args) argv.push_back(arg.data());
+    options = host::parse_vita_cli(int(argv.size()), argv.data(), config.path, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->catch_up_ticks == 4u);
+
+    const OptionFile off("--catch-up 1\n");
+    options = host::parse_vita_cli(0, nullptr, off.path, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->catch_up_ticks == 1u);
+
+    // An explicit value above 1 with --deterministic is refused on the Vita as everywhere else.
+    const OptionFile conflict("--catch-up 3\n--deterministic\n");
+    CHECK_FALSE(host::parse_vita_cli(0, nullptr, conflict.path, err));
+    CHECK(err.find("--catch-up above 1 needs normal mode") != std::string::npos);
+}
+
+TEST_CASE("option file: --catch-up is a valued option in the configuration") {
+    const OptionFile file("--xbe d.xbe\n--catch-up 2\n");
+    std::string err;
+    auto options = parse({"jsrf", "--options", file.path.string()}, err);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->catch_up_ticks == 2u);
+    const OptionFile missing("--xbe d.xbe\n--catch-up\n");
+    CHECK_FALSE(parse({"jsrf", "--options", missing.path.string()}, err));
+}

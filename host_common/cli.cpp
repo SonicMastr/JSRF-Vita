@@ -84,13 +84,17 @@ const char* const kUsage =
     "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2|null] [--gpu-vertices]\n"
     "            [--rhi-census <private-report.json> (requires --renderer null)] [--stock-clocks]\n"
     "            [--shader-identities <folder> (requires --renderer gles2)]\n"
-    "            [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
+    "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
-static std::optional<Options> parse_arguments(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
+// `default_catch_up` is the platform's --catch-up default (spec M16-D12), applied after the loop so that a deterministic
+// run can drop it and an explicit value is checked against --deterministic.
+static std::optional<Options> parse_arguments(int argc, char** argv, const std::filesystem::path& exe_dir,
+                                              uint32_t default_catch_up, std::string& err) {
     Options o;
     bool have_data = false;
+    bool have_catch_up = false;
     bool have_ab_every = false;
     // Defaults that live next to the executable.
     o.userdata = exe_dir / "userdata";
@@ -178,6 +182,14 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                 err = "--skip-draw-every needs a whole number from 2 to 1000";
                 return std::nullopt;
             }
+            continue;
+        }
+        if (a == "--catch-up") {
+            if (i + 1 >= argc || !parse_bounded(argv[++i], 1, 4, o.catch_up_ticks)) {
+                err = "--catch-up needs a whole number from 1 to 4";
+                return std::nullopt;
+            }
+            have_catch_up = true;
             continue;
         }
         if (a == "--tick-dump") {
@@ -349,6 +361,13 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         err = "--tick-dump needs --deterministic";
         return std::nullopt;
     }
+    // Spec M16-D12: catch-up changes what the game does per shown frame, and a deterministic run must stay a function of
+    // the input (AGENTS lockstep rules). Only an explicit value conflicts; the platform default yields to the mode.
+    if (have_catch_up && o.catch_up_ticks > 1 && o.deterministic) {
+        err = "--catch-up above 1 needs normal mode (it cannot be combined with --deterministic)";
+        return std::nullopt;
+    }
+    if (!have_catch_up) o.catch_up_ticks = o.deterministic ? 1 : default_catch_up;
     if (o.dump_frame && !o.deterministic) {
         err = "--dump-frame needs --deterministic";
         return std::nullopt;
@@ -507,7 +526,8 @@ bool read_option_file(const std::filesystem::path& path, std::vector<std::string
 }
 
 static std::optional<Options> parse_options(int argc, char** argv, const std::filesystem::path& exe_dir,
-                                          std::vector<std::string> files, std::string& err) {
+                                            std::vector<std::string> files, uint32_t default_catch_up,
+                                            std::string& err) {
     std::vector<std::string> explicit_args;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
@@ -529,11 +549,11 @@ static std::optional<Options> parse_options(int argc, char** argv, const std::fi
     arguments.insert(arguments.end(), explicit_args.begin(), explicit_args.end());
     std::vector<char*> pointers;
     for (std::string& argument : arguments) pointers.push_back(argument.data());
-    return parse_arguments(int(pointers.size()), pointers.data(), exe_dir, err);
+    return parse_arguments(int(pointers.size()), pointers.data(), exe_dir, default_catch_up, err);
 }
 
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err) {
-    return parse_options(argc, argv, exe_dir, {}, err);
+    return parse_options(argc, argv, exe_dir, {}, 1, err);
 }
 
 std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesystem::path& config, std::string& err) {
@@ -553,7 +573,10 @@ std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesyst
             ++argv;
         }
     }
-    return parse_options(argc, argv, "app0:", std::move(defaults), err);
+    // Spec M16-D12: 3 game ticks per shown frame on the Vita. Not a "--catch-up 3" among the defaults: that would
+    // conflict with --deterministic, so parse_arguments resolves it once the whole command line is known.
+    constexpr uint32_t kVitaCatchUp = 3;
+    return parse_options(argc, argv, "app0:", std::move(defaults), kVitaCatchUp, err);
 }
 
 std::filesystem::path exe_dir() {

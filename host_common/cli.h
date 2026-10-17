@@ -48,6 +48,10 @@ struct Options {
     uint32_t skip_draw_every = 0;           // --skip-draw-every <n>: skip the draw and Present of every n-th tick
     std::filesystem::path tick_hash_log;    // --tick-hash-log <file>: one hash line per mode-0 tick, before its draw
     std::optional<uint32_t> tick_dump;      // --tick-dump <tick>: that tick's hashed regions into --dump-dir
+    // Logic catch-up (spec M16-D12, normal mode only): the most game ticks per shown frame, 1 (off) to 4. --catch-up sets
+    // it; without the option the platform's default applies (1 on a desktop host, 3 on the PS Vita), and a
+    // deterministic run is always 1. Both hosts take the option and the hook runs in normal mode.
+    uint32_t catch_up_ticks = 1;
     // The options given that only the hybrid host has, because they patch or run the original x86 code (spec M14-D9),
     // or only its boot wires them (the draw-tick developer options, spec M16-D12): --check-layout, --ab, --ab-every,
     // --stack-scrub, --recompiled, --skip-draw-every, --tick-hash-log and --tick-dump, each once, in the order first
@@ -65,7 +69,9 @@ bool read_option_file(const std::filesystem::path& path, std::vector<std::string
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err);
 
 // M15-D2: Vita defaults, the optional implicit config, then --options files and explicit arguments, in that order.
-// Built on the desktop too so tests exercise the exact entry's defaults and precedence.
+// Built on the desktop too so tests exercise the exact entry's defaults and precedence. Logic catch-up defaults to 3
+// ticks per shown frame here (spec M16-D12), resolved after parsing: 1 when --deterministic, and the value of
+// --catch-up when one was given in jsrf.cfg or on the command line.
 std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesystem::path& config, std::string& err);
 
 // Directory containing the running executable.
