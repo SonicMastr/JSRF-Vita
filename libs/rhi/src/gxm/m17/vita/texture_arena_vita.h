@@ -1,12 +1,12 @@
 #pragma once
-// The texture arena on the device (spec M17-D7, D3; plan Task 28): the only libgxm and sysmem calls the arena needs.
+// The texture arena on the device (spec M17-D7, D3; plan Task 28): the only libgxm calls the arena needs.
 // Everything that decides anything lives in gxm/m17/texture_arena.h; this file only
-//  - allocates the arena's CDRAM block and maps it once for the GPU to read (TextureArenaBlock),
 //  - turns the GPU's fragment notification word into the arena's NotificationSource (GxmNotifications),
 //  - builds the SceGxmTexture control words over a revision (init_sampled_texture, init_linear_target_texture).
-// The upload copy itself (Morton and block reorder) is TextureArena::update(), which writes through the block's base.
+// The arena's memory is not allocated here: device_vita.cpp holds the one CDRAM block, maps it once READ, and writes its
+// constant prefix (static_data.h); the TextureArena is built over Device::texture_arena_base() and texture_arena_bytes().
+// The upload copy itself (Morton and block reorder) is TextureArena::update(), which writes through that base.
 #include <psp2/gxm.h>
-#include <psp2/kernel/sysmem.h>
 
 #include <cstdint>
 #include <string>
@@ -14,29 +14,6 @@
 #include "gxm/m17/texture_arena.h"
 
 namespace rhi::gxm::m17::vita {
-
-// The arena's memory: one CDRAM memblock (spec M17-D3), mapped READ for the GPU. CDRAM memblocks come in 256 KiB units
-// (SDK sysmem), so the size is rounded up to that; the 24 MiB default is already a multiple.
-class TextureArenaBlock {
-public:
-    TextureArenaBlock() = default;
-    ~TextureArenaBlock() { release(); }
-    TextureArenaBlock(const TextureArenaBlock&) = delete;
-    TextureArenaBlock& operator=(const TextureArenaBlock&) = delete;
-
-    bool allocate(uint32_t bytes, std::string& err);
-    // Unmaps and frees. The owner has drained the GPU first (sceGxmFinish at teardown, spec M17-D2).
-    void release();
-
-    uint8_t* data() const { return static_cast<uint8_t*>(base_); }
-    uint32_t size() const { return size_; }
-
-private:
-    SceUID uid_ = -1;
-    void* base_ = nullptr;
-    uint32_t size_ = 0;
-    bool mapped_ = false;
-};
 
 // The fragment notification word the scenes signal (spec M17-D5). `word` is the address the renderer passed to
 // sceGxmEndScene as the fragment notification; the same word serves every scene, each storing its own serial.

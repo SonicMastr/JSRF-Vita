@@ -24,6 +24,7 @@ get_filename_component(repo "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 set(renderer_sources "${CMAKE_CURRENT_LIST_DIR}/empty_renderer.cpp")
 set(renderer_include_dirs "${CMAKE_CURRENT_LIST_DIR}")
 set(extra_test_sources)
+include("${CMAKE_CURRENT_LIST_DIR}/m17_device.cmake")   # plan Tasks 26 and 27
 
 # ---- the shim ---------------------------------------------------------------------------------------------------------
 set(shim_sources

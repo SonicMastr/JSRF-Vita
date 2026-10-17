@@ -41,10 +41,15 @@ target_sources(rhi_gxm PRIVATE src/gxm/m17/stage_cg.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/fixed_vertex_cg.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/nv2a_vertex_cg.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/texture_arena.cpp)
+# The device budget (plan Task 26), the present scene's plan and the constant data of the arena's first block (Task 27).
+target_sources(rhi_gxm PRIVATE src/gxm/m17/budget.cpp src/gxm/m17/present_plan.cpp src/gxm/m17/static_data.cpp)
 if(VITA)
-  # The texture arena's device glue (libgxm, sysmem); it needs no shader bank, so every Vita build compiles it.
-  target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/texture_arena_vita.cpp)
-  target_link_libraries(rhi_gxm PRIVATE SceGxm_stub SceLibKernel_stub)
+  # The M17 Vita core (libgxm, SceDisplay, sysmem, sysmodule); it needs no shader bank, so every Vita build compiles it.
+  # device_vita and display_vita are plan Tasks 26 and 27; the texture arena's glue is Task 28's.
+  target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/texture_arena_vita.cpp src/gxm/m17/vita/device_vita.cpp
+    src/gxm/m17/vita/display_vita.cpp src/gxm/m17/vita/razor_vita.cpp)
+  # xplat supplies JSRF_ENABLE_RAZOR and the libperf start/stop that the Razor contract (spec M17-D2) calls.
+  target_link_libraries(rhi_gxm PRIVATE xplat SceGxm_stub SceLibKernel_stub SceDisplay_stub SceSysmodule_stub)
 endif()
 target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
 target_compile_features(rhi_gxm PUBLIC cxx_std_17)

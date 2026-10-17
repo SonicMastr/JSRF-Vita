@@ -11,17 +11,29 @@
 #include <psp2/kernel/sysmem.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <vector>
+
+#include "gxm/m17/budget.h"
+#include "gxm/m17/static_data.h"
+#include "gxm/m17/vita/razor_vita.h"
 
 namespace rhi::gxm::m17::vita {
 
-// One memblock mapped once for the GPU (M17-D3), or, for render-target driver memory, left unmapped.
+// How a memblock was made visible to the GPU, so that teardown unmaps it the same way.
+enum class MapKind : uint8_t { None, Gpu, VertexUsse, FragmentUsse };
+
+// One memblock mapped once for the GPU (M17-D3), or, for render-target driver memory, left unmapped. device_vita owns
+// every Span below that has a memblock (uid >= 0) and frees it at teardown. A range a task carves out of a pool (a
+// surface of `target_pool`, a scratch depth surface) is a Span with uid -1 and mapped false: teardown ignores it.
 struct Span {
     SceUID uid = -1;         // the memblock; -1 when not allocated
     void* base = nullptr;    // sceKernelGetMemBlockBase
     uint32_t bytes = 0;      // the memblock's size (a granule multiple: CDRAM 256 KiB, contiguous 1 MiB)
     bool mapped = false;     // sceGxmMapMemory (or the USSE variants) succeeded on it
+    MapKind map_kind = MapKind::None;   // which of them (device_vita unmaps accordingly)
 };
 
 // The fragment notification word the scenes signal, and the serials (M17-D2, D5).
@@ -74,8 +86,9 @@ struct Device {
     Span patcher_buffer, patcher_vertex_usse, patcher_fragment_usse;
     uint32_t patcher_vertex_usse_offset = 0, patcher_fragment_usse_offset = 0;
 
-    // Pools the renderer sub-allocates. The texture arena span is handed to TextureArena (texture_arena.h); its first
-    // block also holds the constant default-attribute stream (M17-D9a), `default_attributes` points into it.
+    // Pools the renderer sub-allocates. The texture arena span is handed to TextureArena (texture_arena.h) from
+    // texture_arena_base(): its first block, kArenaPrefixBytes (static_data.h), holds the constant default-attribute
+    // stream (M17-D9a), `default_attributes` points into it, and the present quad (Task 27).
     Span texture_arena;
     void* default_attributes = nullptr;
     std::array<Span, kFrameSlots> frame_slots;   // USER_MAIN_PHYCONT_NC_RW, each ending in a 16-byte overfetch guard
@@ -96,6 +109,45 @@ struct Device {
     // The display queue (Task 27).
     std::array<DisplayBuffer, kDisplayBuffers> display;
     uint32_t display_back = 0;   // the buffer the next present draws into
+
+    // ---- Added by Task 26 (device_vita.cpp owns them)
+    bool initialized = false;                  // sceGxmInitialize succeeded (sceGxmTerminate is owed)
+    uint64_t scenes_per_frame_overflows = 0;   // scenes begun past a size's scenesPerFrame (the CPU waits in BeginScene)
+    uint32_t display_queue_depth = 3;          // displayQueueMaxPendingCount: 3 or 4 (M17-D13)
+    void* context_host_memory = nullptr;       // SceGxmContextParams::hostMem, freed after the context
+    RazorModules razor;                        // the Razor contract (M17-D2); razor.active() = under Razor
+    void (*profile_stop)() = nullptr;          // libperf's stop, run after sceGxmTerminate (null: none was started)
+    Budget budget;                             // the pool table this device was built from (budget.h)
+    // The arena's first kArenaPrefixBytes hold constant data; the TextureArena starts after them.
+    uint8_t* texture_arena_base() const;
+    uint32_t texture_arena_bytes() const;
+    // The 960x544 size is `sizes[1]`; this finds any size.
+    TargetSize* find_size(uint32_t width, uint32_t height);
+    const TargetSize* find_size(uint32_t width, uint32_t height) const;
+
+    // ---- Added by Task 27 (display_vita.cpp owns them)
+    void* present_vertices = nullptr;          // 4 PresentVertex in the arena's first block (present_plan.h)
+    void* present_indices = nullptr;           // 6 uint16_t, likewise
+    SceGxmTexture present_source{};            // the 640x480 back buffer as a bilinear, clamped linear texture
+    SceGxmDepthStencilSurface present_depth{}; // disabled: the present scene has no depth surface
+    uint32_t display_front = 0;                // the buffer on screen (or queued to be)
+    bool display_started = false;              // start_display ran: scan-out is ours
+    // The display queue callback cannot call libgxm, so it leaves a failure here for the next present to report. A
+    // heap cell: the callback's payload carries its address, which must not change when a Device is moved.
+    std::unique_ptr<std::atomic<int>> display_error = std::make_unique<std::atomic<int>>(0);
 };
+
+inline uint8_t* Device::texture_arena_base() const {
+    return static_cast<uint8_t*>(texture_arena.base) + kArenaPrefixBytes;
+}
+inline uint32_t Device::texture_arena_bytes() const { return texture_arena.bytes - kArenaPrefixBytes; }
+inline TargetSize* Device::find_size(uint32_t width, uint32_t height) {
+    return const_cast<TargetSize*>(static_cast<const Device*>(this)->find_size(width, height));
+}
+inline const TargetSize* Device::find_size(uint32_t width, uint32_t height) const {
+    for (const TargetSize& size : sizes)
+        if (size.width == width && size.height == height) return &size;
+    return nullptr;
+}
 
 }  // namespace rhi::gxm::m17::vita
