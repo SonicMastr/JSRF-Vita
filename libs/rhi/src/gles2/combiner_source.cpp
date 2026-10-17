@@ -1,5 +1,8 @@
 #include "gles2/combiner_source.h"
+#include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <limits>
 #include <set>
 #include "gxm_sampling_source.h"
 
@@ -57,6 +60,174 @@ std::string input(uint32_t byte, bool alpha, uint32_t stage, uint32_t flags) {
     return mapped_input(reg + component, (byte >> 5) & 7);
 }
 
+// ---- NativeCg: the ranges that make a clamp the identity (spec M17-D9 "Combiners"; cycle tuning) ----
+//
+// The combiner text applies every NV2A clamp: max(x, 0) of an unsigned input mapping, clamp(x, 0, 1) of the inverted
+// one, clamp(x, -1, 1) of every stage output and clamp(x, 0, 1) of the final colour. psp2cgc cannot know that most of
+// them clamp nothing, because the bounds of the inputs are facts of the key and the draw: every register a combiner
+// starts from is in [0, 1] (unorm texels, COLOR0 and COLOR1 stored as unsigned char4, SDK graphics guide section 5.5,
+// and constants made by from_d3dcolor, xshader/src/combiner.cpp), except a texture coordinate passed through by mode
+// 4, whose clamp may pass a NaN on. The NativeCg dialect follows each value's range through the stage and leaves out a
+// clamp or a max whose input range already lies inside its bounds: the same bits for every input (a dropped max(x, 0)
+// may leave a -0 where +0 was, which compares, scales and converts to a byte the same). The GLSL and the LegacyCg keep
+// every clamp.
+//
+// A range is an interval of floats, its ends rounded outward to float after each operation, so every value the GPU
+// computes lies inside it whatever the rounding (each IEEE operation is monotone). `number` is false for a value that
+// may be a NaN; its range decides nothing.
+struct Range {
+    double lo = 0.0, hi = 0.0;
+    bool number = true;
+    bool within(double low, double high) const { return number && lo >= low && hi <= high; }
+};
+
+double float_below(double value) {
+    if (!std::isfinite(value)) return value;
+    float rounded = float(value);
+    if (double(rounded) > value) rounded = std::nextafter(rounded, -std::numeric_limits<float>::infinity());
+    return double(rounded);
+}
+double float_above(double value) {
+    if (!std::isfinite(value)) return value;
+    float rounded = float(value);
+    if (double(rounded) < value) rounded = std::nextafter(rounded, std::numeric_limits<float>::infinity());
+    return double(rounded);
+}
+Range span(double lo, double hi, bool number = true) { return Range{float_below(lo), float_above(hi), number}; }
+Range unknown_range() {
+    return Range{-std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), false};
+}
+Range union_of(const Range& a, const Range& b) { return span(std::min(a.lo, b.lo), std::max(a.hi, b.hi), a.number && b.number); }
+Range sum_of(const Range& a, const Range& b) {
+    if (!a.number || !b.number) return unknown_range();
+    return span(a.lo + b.lo, a.hi + b.hi);
+}
+Range product_of(const Range& a, const Range& b) {
+    if (!a.number || !b.number || !std::isfinite(a.lo) || !std::isfinite(a.hi) || !std::isfinite(b.lo) ||
+        !std::isfinite(b.hi))
+        return unknown_range();
+    const double corners[] = {a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi};
+    return span(*std::min_element(std::begin(corners), std::end(corners)),
+                *std::max_element(std::begin(corners), std::end(corners)));
+}
+// k * x + c for a constant k and c, the shape of every mapping.
+Range affine(const Range& x, double k, double c) {
+    if (!x.number) return unknown_range();
+    return k >= 0.0 ? span(k * x.lo + c, k * x.hi + c) : span(k * x.hi + c, k * x.lo + c);
+}
+Range clamped(const Range& x, double low, double high) {
+    return Range{std::min(std::max(x.lo, low), high), std::min(std::max(x.hi, low), high), x.number};
+}
+
+// The ranges of the registers a stage reads, by PS_REGISTER number (read_register): 0 zero, 1 and 2 the stage
+// constants, 3 the fog colour, 4 and 5 v0 and v1, 8-11 the textures, 12 and 13 r0 and r1, 14 and 15 the final
+// combiner's v1r0 and ef (zero in a general stage); 6 and 7 read zero.
+struct RegisterRange {
+    Range rgb, alpha;
+};
+using ValueRanges = std::array<RegisterRange, 16>;
+
+ValueRanges initial_ranges(const CombinerKey& key) {
+    ValueRanges registers{};   // [0, 0]: zero, the reserved registers, r1, v1r0 and ef
+    const Range unit = span(0.0, 1.0), one = span(1.0, 1.0), zero = span(0.0, 0.0);
+    registers[1] = registers[2] = {unit, unit};   // c0, c1: from_d3dcolor
+    registers[3] = {unit, one};                   // vec4(fog_color.rgb, 1.0)
+    registers[4] = registers[5] = {unit, unit};   // COLOR0, COLOR1
+    for (uint32_t i = 0; i < 4; ++i) {            // textures_source
+        const uint32_t mode = key.words[kTextureModes + i];
+        RegisterRange& texture = registers[8 + i];
+        if (mode == 4) texture = {span(0.0, 1.0, false), span(0.0, 1.0, false)};   // clamp(uv), a NaN passes
+        else if (mode == 0) texture = {zero, one};
+        else if ((key.words[kTextures] & (1u << i)) == 0) texture = {one, one};
+        else texture = {unit, unit};
+    }
+    registers[12] = {zero, key.words[kTextureModes] == 0 ? one : registers[8].alpha};   // r0 = (0, 0, 0, tex0.a)
+    return registers;
+}
+
+// mapped_input with the range of its input, and the range of its output in `out`: the max or the clamp is left out
+// where the range makes it the identity.
+std::string mapped_input_in_range(const std::string& value, uint32_t mapping, const Range& x, Range& out) {
+    const bool non_negative = x.within(0.0, std::numeric_limits<double>::infinity());
+    const Range positive = Range{std::max(x.lo, 0.0), std::max(x.hi, 0.0), x.number};
+    const std::string kept = non_negative ? value : "max(" + value + ", 0.0)";
+    switch (mapping) {
+        case 0: out = positive; return kept;
+        case 1: {
+            out = affine(clamped(x, 0.0, 1.0), -1.0, 1.0);
+            out.number = x.number;
+            return x.within(0.0, 1.0) ? "(1.0 - " + value + ")" : "(1.0 - clamp(" + value + ", 0.0, 1.0))";
+        }
+        case 2: out = affine(positive, 2.0, -1.0); return "(2.0 * " + kept + " - 1.0)";
+        case 3: out = affine(positive, -2.0, 1.0); return "(-2.0 * " + kept + " + 1.0)";
+        case 4: out = affine(positive, 1.0, -0.5); return "(" + kept + " - 0.5)";
+        case 5: out = affine(positive, -1.0, 0.5); return "(-" + kept + " + 0.5)";
+        case 6: out = x; return value;
+        default: out = affine(x, -1.0, 0.0); return "(-" + value + ")";
+    }
+}
+
+// One input of a stage: its text, and with `ranges` (NativeCg) its range in `range`.
+std::string input_in_range(uint32_t byte, bool alpha, uint32_t stage, uint32_t flags, const ValueRanges& ranges,
+                           Range& range) {
+    const std::string reg = "(" + read_register(byte & 15, stage, flags) + ")";
+    const bool alpha_component = (byte & 16) != 0;
+    const std::string component = alpha ? (alpha_component ? ".a" : ".b") : (alpha_component ? ".aaa" : ".rgb");
+    const RegisterRange& source = ranges[byte & 15];
+    return mapped_input_in_range(reg + component, (byte >> 5) & 7, alpha_component ? source.alpha : source.rgb, range);
+}
+
+// mapped_output with the range of its input: the output mapping, then clamp(x, -1, 1), or only its bound the range can
+// reach, or nothing.
+std::string mapped_output_in_range(std::string value, uint32_t mapping, const Range& x, Range& out) {
+    switch (mapping) {
+        case 1: value = "(" + value + " - 0.5)"; out = affine(x, 1.0, -0.5); break;
+        case 2: value = "(" + value + " * 2.0)"; out = affine(x, 2.0, 0.0); break;
+        case 3: value = "((" + value + " - 0.5) * 2.0)"; out = affine(affine(x, 1.0, -0.5), 2.0, 0.0); break;
+        case 4: value = "(" + value + " * 4.0)"; out = affine(x, 4.0, 0.0); break;
+        case 6: value = "(" + value + " / 2.0)"; out = affine(x, 0.5, 0.0); break;
+        default: out = x; break;
+    }
+    const bool above = out.within(-1.0, std::numeric_limits<double>::infinity());
+    const bool below = out.within(-std::numeric_limits<double>::infinity(), 1.0);
+    const Range result = Range{clamped(out, -1.0, 1.0).lo, clamped(out, -1.0, 1.0).hi, out.number};
+    std::string text;
+    if (above && below) text = value;
+    else if (above) text = "min(" + value + ", 1.0)";
+    else if (below) text = "max(" + value + ", -1.0)";
+    else text = "clamp(" + value + ", -1.0, 1.0)";
+    out = result;
+    return text;
+}
+
+// A + B where A = X * Y and B = Z * (1 - X): the lerp of the combiner's LERP idiom, X, Y and Z in [0, 1], X itself in
+// one product (identity mapping) and 1 - X in the other (the inverting mapping) of the same register and component. Its
+// sum is in [0, 1]: with x = X, fl(x * y) <= x and fl(fl(1 - x) * z) <= fl(1 - x) <= 1 - x + 2^-25 (1 - x is exact for
+// x >= 0.5 and rounds by half an ulp of [0.5, 1) below), so the exact sum is at most 1 + 2^-25, which rounds to 1, with
+// separate roundings or a fused multiply-add. `bytes` are a, b, c, d; `mapped` their ranges after the mappings.
+bool lerp_in_unit_range(const uint32_t bytes[4], const Range mapped[4], const ValueRanges& ranges) {
+    const auto source_range = [&](uint32_t byte) {
+        const RegisterRange& source = ranges[byte & 15];
+        return (byte & 16) ? source.alpha : source.rgb;
+    };
+    const auto identity = [](uint32_t byte) { const uint32_t mapping = (byte >> 5) & 7; return mapping == 0 || mapping == 6; };
+    const auto inverted = [](uint32_t byte) { return ((byte >> 5) & 7) == 1; };
+    for (int first = 0; first < 2; ++first) {           // X in the AB product (index first), or in CD (first + 2)
+        for (int swap = 0; swap < 2; ++swap) {
+            const int x = swap ? 2 + first : first;      // X's index
+            const int x_other = swap ? 2 + (1 - first) : 1 - first;
+            for (int second = 0; second < 2; ++second) {
+                const int y = swap ? second : 2 + second;  // 1 - X's index, in the other product
+                const int y_other = swap ? 1 - second : 2 + (1 - second);
+                if (!identity(bytes[x]) || !inverted(bytes[y]) || (bytes[x] & 31) != (bytes[y] & 31)) continue;
+                if (!source_range(bytes[x]).within(0.0, 1.0)) continue;
+                if (mapped[x_other].within(0.0, 1.0) && mapped[y_other].within(0.0, 1.0)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 std::string mapped_output(std::string value, uint32_t mapping) {
     switch (mapping) {
         case 1: value = "(" + value + " - 0.5)"; break;
@@ -80,7 +251,9 @@ void write_alpha(std::string& out, uint32_t dest, const std::string& value) {
     if (!reg.empty()) out += "    " + reg + ".a = " + value + ";\n";
 }
 
-void stage_source(std::string& out, const CombinerKey& key, uint32_t stage) {
+// `ranges` is null for the GLSL and LegacyCg text, which keep every clamp; the NativeCg passes the registers' ranges,
+// which the stage's writes update.
+void stage_source(std::string& out, const CombinerKey& key, uint32_t stage, ValueRanges* ranges = nullptr) {
     const uint32_t flags = key.words[kFlags];
     const uint32_t rgb_in = key.words[stage * 4], rgb_out = key.words[stage * 4 + 1];
     const uint32_t alpha_in = key.words[stage * 4 + 2], alpha_out = key.words[stage * 4 + 3];
@@ -92,20 +265,49 @@ void stage_source(std::string& out, const CombinerKey& key, uint32_t stage) {
             : "mod(floor(clamp(value_r0.a, 0.0, 1.0) * 255.0 + 0.5), 2.0) != 0.0;\n";
     }
     const char* const components[] = {"a", "b", "c", "d"};
+    uint32_t rgb_bytes[4], alpha_bytes[4];
+    Range rgb_ranges[4], alpha_ranges[4];
     for (uint32_t i = 0; i < 4; ++i) {
         const uint32_t shift = 24 - i * 8;
-        out += "    vec3 rgb_" + std::string(components[i]) + " = " + input((rgb_in >> shift) & 255, false, stage, flags) + ";\n";
-        out += "    float alpha_" + std::string(components[i]) + " = " + input((alpha_in >> shift) & 255, true, stage, flags) + ";\n";
+        rgb_bytes[i] = (rgb_in >> shift) & 255;
+        alpha_bytes[i] = (alpha_in >> shift) & 255;
+        const std::string rgb = ranges ? input_in_range(rgb_bytes[i], false, stage, flags, *ranges, rgb_ranges[i])
+                                       : input(rgb_bytes[i], false, stage, flags);
+        const std::string alpha = ranges ? input_in_range(alpha_bytes[i], true, stage, flags, *ranges, alpha_ranges[i])
+                                         : input(alpha_bytes[i], true, stage, flags);
+        out += "    vec3 rgb_" + std::string(components[i]) + " = " + rgb + ";\n";
+        out += "    float alpha_" + std::string(components[i]) + " = " + alpha + ";\n";
     }
     out += (rgb_flags & 2) ? "    vec3 rgb_ab = vec3(dot(rgb_a, rgb_b));\n" : "    vec3 rgb_ab = rgb_a * rgb_b;\n";
     out += (rgb_flags & 1) ? "    vec3 rgb_cd = vec3(dot(rgb_c, rgb_d));\n" : "    vec3 rgb_cd = rgb_c * rgb_d;\n";
     out += (rgb_flags & 4) ? "    vec3 rgb_sum = selected_cd ? rgb_cd : rgb_ab;\n" : "    vec3 rgb_sum = rgb_ab + rgb_cd;\n";
     out += "    float alpha_ab = alpha_a * alpha_b;\n    float alpha_cd = alpha_c * alpha_d;\n";
     out += (alpha_flags & 4) ? "    float alpha_sum = selected_cd ? alpha_cd : alpha_ab;\n" : "    float alpha_sum = alpha_ab + alpha_cd;\n";
-    for (const char* name : {"ab", "cd", "sum"}) {
-        const std::string suffix(name);
-        out += "    vec3 rgb_" + suffix + "_out = " + mapped_output("rgb_" + suffix, (rgb_flags >> 3) & 7) + ";\n";
-        out += "    float alpha_" + suffix + "_out = " + mapped_output("alpha_" + suffix, (alpha_flags >> 3) & 7) + ";\n";
+    // The ranges of the products and sums (NativeCg): a DOT is three products added.
+    Range rgb_results[3], alpha_results[3];   // ab, cd, sum
+    if (ranges) {
+        const Range rgb_ab = product_of(rgb_ranges[0], rgb_ranges[1]), rgb_cd = product_of(rgb_ranges[2], rgb_ranges[3]);
+        rgb_results[0] = (rgb_flags & 2) ? sum_of(sum_of(rgb_ab, rgb_ab), rgb_ab) : rgb_ab;
+        rgb_results[1] = (rgb_flags & 1) ? sum_of(sum_of(rgb_cd, rgb_cd), rgb_cd) : rgb_cd;
+        if (rgb_flags & 4) rgb_results[2] = union_of(rgb_results[0], rgb_results[1]);
+        else if ((rgb_flags & 3) == 0 && lerp_in_unit_range(rgb_bytes, rgb_ranges, *ranges)) rgb_results[2] = span(0.0, 1.0);
+        else rgb_results[2] = sum_of(rgb_results[0], rgb_results[1]);
+        alpha_results[0] = product_of(alpha_ranges[0], alpha_ranges[1]);
+        alpha_results[1] = product_of(alpha_ranges[2], alpha_ranges[3]);
+        if (alpha_flags & 4) alpha_results[2] = union_of(alpha_results[0], alpha_results[1]);
+        else if (lerp_in_unit_range(alpha_bytes, alpha_ranges, *ranges)) alpha_results[2] = span(0.0, 1.0);
+        else alpha_results[2] = sum_of(alpha_results[0], alpha_results[1]);
+    }
+    Range rgb_outputs[3], alpha_outputs[3];
+    const char* const names[] = {"ab", "cd", "sum"};
+    for (int i = 0; i < 3; ++i) {
+        const std::string suffix(names[i]);
+        const std::string rgb = ranges ? mapped_output_in_range("rgb_" + suffix, (rgb_flags >> 3) & 7, rgb_results[i], rgb_outputs[i])
+                                       : mapped_output("rgb_" + suffix, (rgb_flags >> 3) & 7);
+        const std::string alpha = ranges ? mapped_output_in_range("alpha_" + suffix, (alpha_flags >> 3) & 7, alpha_results[i], alpha_outputs[i])
+                                         : mapped_output("alpha_" + suffix, (alpha_flags >> 3) & 7);
+        out += "    vec3 rgb_" + suffix + "_out = " + rgb + ";\n";
+        out += "    float alpha_" + suffix + "_out = " + alpha + ";\n";
     }
     // Both halves above read pre-stage state. Apply AB, CD, sum RGB writes,
     // then alpha writes; alpha wins over blue-to-alpha (M5 §2.1, CPU run_stage).
@@ -116,6 +318,20 @@ void stage_source(std::string& out, const CombinerKey& key, uint32_t stage) {
     write_alpha(out, alpha_out & 15, "alpha_cd_out");
     write_alpha(out, (alpha_out >> 8) & 15, "alpha_sum_out");
     out += "  }\n";
+    if (ranges) {
+        // The same writes, in the same order, on the ranges: a register write_rgb or write_alpha names (reg_name).
+        const auto write = [&](uint32_t dest, bool alpha, const Range& range) {
+            if (!reg_name(dest).empty()) (alpha ? (*ranges)[dest].alpha : (*ranges)[dest].rgb) = range;
+        };
+        write((rgb_out >> 4) & 15, false, rgb_outputs[0]);
+        if (rgb_flags & 128) write((rgb_out >> 4) & 15, true, rgb_outputs[0]);
+        write(rgb_out & 15, false, rgb_outputs[1]);
+        if (rgb_flags & 64) write(rgb_out & 15, true, rgb_outputs[1]);
+        write((rgb_out >> 8) & 15, false, rgb_outputs[2]);
+        write((alpha_out >> 4) & 15, true, alpha_outputs[0]);
+        write(alpha_out & 15, true, alpha_outputs[1]);
+        write((alpha_out >> 8) & 15, true, alpha_outputs[2]);
+    }
 }
 
 // Individual numeric uniforms avoid optimized array lengths on ES drivers
@@ -278,8 +494,14 @@ uint16_t native_cg_alpha_threshold_bytes(CompareFunc compare) {
 }
 
 namespace {
-void final_source(std::string& out, const CombinerKey& key, CombinerDialect dialect) {
+void final_source(std::string& out, const CombinerKey& key, CombinerDialect dialect, const ValueRanges* ranges = nullptr) {
     const uint32_t abcd = key.words[kFinalAbcd], efg = key.words[kFinalEfg], flags = key.words[kFlags];
+    // NativeCg: the final colour's range when there is no final combiner (r0, or r0 plus v1's colour).
+    Range final_range = unknown_range();
+    if (ranges && abcd == 0 && efg == 0) {
+        const RegisterRange& r0 = (*ranges)[12];
+        final_range = union_of(flags & kCombinerSpecular ? sum_of(r0.rgb, (*ranges)[5].rgb) : r0.rgb, r0.alpha);
+    }
     if (abcd == 0 && efg == 0) {
         out += flags & kCombinerSpecular ? "  vec4 final_value = vec4(value_r0.rgb + value_v1.rgb, value_r0.a);\n"
                                         : "  vec4 final_value = value_r0;\n";
@@ -297,7 +519,10 @@ void final_source(std::string& out, const CombinerKey& key, CombinerDialect dial
         out += "  float final_g = " + input((efg >> 8) & 255, true, 8, flags) + ";\n";
         out += "  vec4 final_value = vec4(final_d + mix(final_c, final_b, final_a), final_g);\n";
     }
-    out += "  vec4 color = clamp(final_value, 0.0, 1.0);\n";
+    // The final clamp to [0, 1], or the half of it the range can reach, or nothing (NativeCg).
+    if (final_range.within(0.0, 1.0)) out += "  vec4 color = final_value;\n";
+    else if (final_range.within(0.0, std::numeric_limits<double>::infinity())) out += "  vec4 color = min(final_value, 1.0);\n";
+    else out += "  vec4 color = clamp(final_value, 0.0, 1.0);\n";
     const uint32_t alpha = key.words[kAlpha];
     if (dialect == CombinerDialect::NativeCg) {
         // One compare against the CPU's exact threshold (native_cg_alpha_test); validate_key bounded the compare.
@@ -350,12 +575,16 @@ bool validate_key(const CombinerKey& key, std::string& reason) {
 
 // Everything after the texture reads: the input registers, the general stages and the final combiner.
 void emit_registers_and_stages(std::string& out, const CombinerKey& key, CombinerDialect dialect) {
+    // NativeCg follows the registers' ranges to leave out the clamps they make identities; the other dialects keep
+    // every clamp, byte for byte.
+    ValueRanges ranges = initial_ranges(key);
+    ValueRanges* const tracked = dialect == CombinerDialect::NativeCg ? &ranges : nullptr;
     out += "  vec4 value_v0 = frag_diffuse;\n  vec4 value_v1 = frag_specular;\n";
     out += "  vec4 value_r0 = vec4(0.0, 0.0, 0.0, ";
     out += key.words[kTextureModes] == 0 ? "1.0);\n" : "value_tex0.a);\n";
     out += "  vec4 value_r1 = vec4(0.0);\n  vec3 value_ef = vec3(0.0);\n  vec3 value_v1r0 = vec3(0.0);\n";
-    for (uint32_t i = 0; i < key.words[kStageCount]; ++i) stage_source(out, key, i);
-    final_source(out, key, dialect);
+    for (uint32_t i = 0; i < key.words[kStageCount]; ++i) stage_source(out, key, i, tracked);
+    final_source(out, key, dialect, tracked);
 }
 } // namespace
 

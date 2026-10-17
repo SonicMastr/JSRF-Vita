@@ -443,6 +443,13 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   selection and addressing come from the control words. Every read is unconditional (an unbound stage binds the white
   texture), in the form M17-D8 chooses. `lod_free`, `unit_q`, the control-word-bias bit and the mirror-fold bit (M17-D7) enter the key and the
   emitter (the test at `tests/rhi/test_combiner_source.cpp:161-168` that pins their absence is replaced).
+  Amended 2026-10-17 (cycle tuning): NativeCg follows each register's value range through the stages and leaves out
+  a clamp or max that its input range makes the identity (the GLSL keeps every one). Every starting register is in
+  [0, 1] (unorm texels, COLOR0/COLOR1 stored as unsigned char4, constants from `from_d3dcolor`) except a texture
+  coordinate of mode 4, which may carry a NaN past its clamp and so keeps every clamp downstream; ranges are rounded
+  outward to float after each operation, and the sum of the lerp idiom X*Y + Z*(1-X) (X, Y, Z in [0, 1]) is in [0, 1]
+  (the exact sum is at most 1 + 2^-25, separately rounded or fused). A unit test runs both dialects' text on random
+  keys and inputs and requires the same colour bits (a +0 where a dropped max left -0 counts as equal).
 - **Stages**: a new Cg dialect of `stage_source`, with the same arithmetic and alpha test as the GLSL. Amended
   2026-10-17 (cycle tuning): lane for lane the same operations, but a stage whose colour and alpha halves are the same
   operation is one float4 expression, MODULATE with CURRENT under a passed-through alpha is `current *
@@ -468,9 +475,9 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   contiguous range from TEXCOORD0, so fragment programs are patched without a vertex program (the patcher needs it only
   for a gap or a range not starting at 0, `shader_patcher.h:470-476`); the bank build checks it by reflection.
 - **Compile**: `psp2cgc` (profiles `sce_vp_psp2`, `sce_fp_psp2`), registered directly after `sceGxmProgramCheck`.
-  Fragment programs at `-O3` with fast math as production uses it and fast precision off, except stage programs, which
-  turn fast math off (amended 2026-10-17: it pins the order of the multiplies their alpha test compares, at no cycle
-  cost); strict NV2A vertex programs
+  Fragment programs at `-O3` with fast math off and fast precision off (amended 2026-10-17: it pins the order of the
+  multiplies their alpha test compares; it costs a stage program nothing and saves a combiner a cycle once its
+  range-proven clamps are gone); strict NV2A vertex programs
   with fast math off at the highest level whose device fixtures stay exact; bounded vertex programs at `-O3` with fast
   math off as well (amended 2026-10-17: psp2cgc's default fast math reassociates the NV2A's left-to-right sums, a DP4's
   p0+p1+p2+p3 compiled to p0+(p1+(p3+p2)), which M16-D3a's bounded exactness does not allow; the GLES2 path has always

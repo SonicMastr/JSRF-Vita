@@ -464,7 +464,7 @@ class CompileTests(BankTestCase):
         by_family = {}
         for entry in self.manifest()['entries']:
             by_family.setdefault((entry['family'], entry.get('lowering')), entry['compile'])
-        self.assertEqual(by_family[('combiner', None)]['options'], ['-O3'])
+        self.assertEqual(by_family[('combiner', None)]['options'], ['-O3', '-nofastmath'])
         self.assertEqual(by_family[('stage', None)]['options'], ['-O3', '-nofastmath'])
         self.assertEqual(by_family[('fixed-vertex', None)]['options'], ['-O3'])
         self.assertEqual(by_family[('nv2a-vertex', 'strict')]['options'], ['-O3', '-nofastmath'])
@@ -483,7 +483,7 @@ class CompileTests(BankTestCase):
         self.assertEqual(entries['nv2a-vertex']['compile']['options'], ['-O1', '-nofastmath'])
         self.assertEqual(entries['nv2a-vertex']['compile']['level'], 1)
         # Fragment and bounded programs stay at -O3.
-        self.assertEqual(entries['combiner']['compile']['options'], ['-O3'])
+        self.assertEqual(entries['combiner']['compile']['options'], ['-O3', '-nofastmath'])
 
     def test_o3_failure_falls_back_to_o2_and_is_recorded(self):
         key = combiner_key(1)
@@ -493,7 +493,7 @@ class CompileTests(BankTestCase):
         b.compile()
         entry = [e for e in self.manifest()['entries'] if e['family'] == 'combiner'][0]
         self.assertEqual(entry['compile']['level'], 2)
-        self.assertEqual(entry['compile']['options'], ['-O2'])
+        self.assertEqual(entry['compile']['options'], ['-O2', '-nofastmath'])
         self.assertEqual(entry['compile']['fallback']['from'], 3)
         self.assertIn('out of registers', entry['compile']['fallback']['reason'])
         self.assertEqual([c[1] for c in self.tools.compile_calls if c[0] == key.hex()], [3, 2])
