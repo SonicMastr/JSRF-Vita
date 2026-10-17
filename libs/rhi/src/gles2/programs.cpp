@@ -331,7 +331,8 @@ bool Programs::create(std::string& err) {
     return true;
 }
 
-const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& reason, uint8_t lod_free) {
+const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& reason, uint8_t lod_free,
+                                           const uint8_t* frame_arena) {
     reason.clear();
     if (draw.program.vertex != VertexMode::Nv2a || !draw.vertex_data || draw.layout.count > 8) {
         reason = "GPU vertex pair requires an owned NV2A draw"; return nullptr;
@@ -347,7 +348,11 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
     // The draw's bounded lowering when its bindings qualified, else the strict
     // one (VertexDrawData::lowering); both have the same bindings, so the strict
     // pair renders a bounded draw exactly (M16-D3a) when the bounded pair is unavailable.
-    const auto& selected = draw.vertex_data->lowering();
+    // A deferred draw is decided here, from the bytes it draws: the arena range holds exactly its vertices.
+    const auto& selected = frame_arena && draw.layout.stride ?
+        draw.vertex_data->resolve_lowering(frame_arena + draw.vertices.offset,
+                                           draw.vertices.size / draw.layout.stride, draw.layout) :
+        draw.vertex_data->lowering();
     if (selected.arithmetic == xshader::VertexArithmetic::Bounded) {
         if (const auto* program = vertex_pair(draw, selected, fragment_key, stage_key, reason)) return program;
         if (bounded_fallbacks_++ == 0) bounded_fallback_reason_ = reason;

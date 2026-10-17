@@ -382,7 +382,7 @@ private:
                 return false;
             }
             std::string reason;
-            native_program = profile_step("GLES2 native program lookup", [&] { return programs_.vertex(source, reason, lod_free); });
+            native_program = profile_step("GLES2 native program lookup", [&] { return programs_.vertex(source, reason, lod_free, frame.arena().data()); });
             if (!native_program) {
                 err = "GLES2 GPU vertex program unavailable: " + reason;
                 return false;

@@ -2,6 +2,7 @@
 // M16-D3: immutable host-owned program/constant snapshots. Vertex bytes stay
 // in DrawCall::vertices, copied into the owning frame arena before enqueue.
 #include <array>
+#include <atomic>
 #include <memory>
 #include <xshader/glsl_vertex.h>
 #include <xshader/batch.h>
@@ -79,34 +80,37 @@ public:
     static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
         const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason,
         bool attributes_bounded = false, uint64_t constant_generation = 0);
-    // The two-step form, for a producer that proves the attributes on bytes it has not copied yet (xd3d8: the arena
-    // copy of the draw, scanned while it is still in the CPU cache). begin() does everything that can refuse the draw
-    // and the cheap constant check; the producer then copies its vertices, runs a VertexBoundsScan over the copy only
-    // when needs_attribute_proof() says the bounded program is still possible, and finishes with the verdict. A
-    // refused draw (an empty Pending) has copied nothing. finish() with a verdict of true selects the bounded program
-    // only if needs_attribute_proof() was true.
-    class Pending {
-    public:
-        explicit operator bool() const { return bool(data_); }
-        // True when the snapshot has a bounded program and every bound constant passed: only then does the attribute
-        // verdict matter.
-        bool needs_attribute_proof() const { return needs_proof_; }
-        std::shared_ptr<const VertexDrawData> finish(bool attributes_bounded) &&;
-    private:
-        friend class VertexDrawData;
-        std::shared_ptr<VertexDrawData> data_;
-        bool needs_proof_ = false;
-    };
-    static Pending begin(std::shared_ptr<const VertexProgramSnapshot>, const float (&constants)[192][4],
-        float width, float height, float depth_scale, std::string& reason, uint64_t constant_generation = 0);
-    static Pending begin(std::shared_ptr<const VertexProgramSnapshot>, const VertexConstantRegisters&,
-        float width, float height, float depth_scale, std::string& reason, uint64_t constant_generation = 0);
+    // The bounded-program decision made by the consumer instead of the producer (M17 notes, "Fast attribute scan"). The
+    // proof that selects the bounded program reads every bound constant row and every float lane of the draw's vertex
+    // bytes. Done by the producer (the game's thread) it cost the Vita 2 to 6 ms per heavy-scene frame, which the
+    // heavy scene (bound by that thread) lost; the consumer (the render thread) has the time. A deferred draw
+    // is created with its constants owned and its lowering undecided; the consumer calls resolve_lowering() with the
+    // draw's own vertex bytes (the frame arena range DrawCall::vertices, which holds exactly the vertices it draws,
+    // `layout.stride` bytes apart) before it asks for a program. The decision is the one create(..., true) makes for
+    // those bytes: bounded exactly when every bound constant and every float lane passes xshader::vertex_value_bounded.
+    // A snapshot with no bounded program is decided at once (strict), so a build without the option never defers.
+    // lowering() on a deferred draw nobody has resolved is the strict lowering, which is exact for every binding.
+    static std::shared_ptr<const VertexDrawData> create_deferred(std::shared_ptr<const VertexProgramSnapshot>,
+        const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
+        uint64_t constant_generation = 0);
+    static std::shared_ptr<const VertexDrawData> create_deferred(std::shared_ptr<const VertexProgramSnapshot>,
+        const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason,
+        uint64_t constant_generation = 0);
+    // Decides (once; later calls return the decision) and returns the lowering for the draw whose vertices are
+    // vertices[0, vertex_count). Safe to call from any one consumer thread at a time; racing consumers would compute
+    // and store the same decision.
+    const xshader::VertexGlsl& resolve_lowering(const uint8_t* vertices, size_t vertex_count,
+                                                const VertexLayout& layout) const;
     const VertexProgramSnapshot& shader() const { return *shader_; }
     const std::shared_ptr<const VertexProgramSnapshot>& shader_snapshot() const { return shader_; }
     const std::vector<std::array<float, 4>>& constants() const { return constants_; }
     // The lowering this draw's GPU program uses: the snapshot's bounded one
-    // when the bindings qualified at creation, otherwise lowered().
-    const xshader::VertexGlsl& lowering() const { return *lowering_; }
+    // when the bindings qualified (at creation, or at resolve_lowering() for a
+    // deferred draw), otherwise lowered().
+    const xshader::VertexGlsl& lowering() const {
+        const auto* decided = lowering_.load(std::memory_order_acquire);
+        return decided ? *decided : shader_->lowered();
+    }
     // Explicit CPU-reference diagnostic. GPU recording and execution never
     // classify constant values; snapshots retain their exact bound bits.
     bool constants_supported() const;
@@ -118,12 +122,14 @@ private:
     VertexDrawData(std::shared_ptr<const VertexProgramSnapshot>, std::vector<std::array<float, 4>>,
                    float width, float height, float depth_scale, const xshader::VertexGlsl* lowering,
                    uint64_t constant_generation);
+    // attributes_bounded is ignored when `deferred`.
     static std::shared_ptr<const VertexDrawData> create_owned(std::shared_ptr<const VertexProgramSnapshot>,
         const float (&constants)[192][4],
-        float width, float height, float depth_scale, std::string& reason, bool attributes_bounded,
+        float width, float height, float depth_scale, std::string& reason, bool attributes_bounded, bool deferred,
         uint64_t constant_generation);
     std::shared_ptr<const VertexProgramSnapshot> shader_;
-    const xshader::VertexGlsl* lowering_; // owned by shader_
+    // Owned by shader_. Null only for a deferred draw that resolve_lowering() has not decided yet.
+    mutable std::atomic<const xshader::VertexGlsl*> lowering_;
     std::vector<std::array<float, 4>> constants_; // only the shader's static bindings, in their order
     float width_, height_, depth_scale_;
     uint64_t constant_generation_;

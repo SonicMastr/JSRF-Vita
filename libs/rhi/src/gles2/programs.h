@@ -145,7 +145,11 @@ public:
     // With nondependent_reads the pair's combiner key also takes unwritten_texture_w() of the draw's vertex program.
     // A draw whose lowering() is bounded falls back to the strict pair when its
     // bounded pair cannot be admitted (budget, compile); bounded_fallbacks() counts those draws.
-    const NativeVertexProgram* vertex(const DrawCall& draw, std::string& reason, uint8_t lod_free = 0);
+    // `frame_arena`: the arena that holds draw.vertices. A draw made with VertexDrawData::create_deferred has its
+    // bounded-or-strict decision made here, from its own vertex bytes in that arena (resolve_lowering); without an
+    // arena such a draw takes the strict pair. Draws created with a verdict ignore it.
+    const NativeVertexProgram* vertex(const DrawCall& draw, std::string& reason, uint8_t lod_free = 0,
+                                      const uint8_t* frame_arena = nullptr);
     uint64_t bounded_fallbacks() const { return bounded_fallbacks_; }
     // The first bounded admission failure, for one log line.
     const std::string& bounded_fallback_reason() const { return bounded_fallback_reason_; }

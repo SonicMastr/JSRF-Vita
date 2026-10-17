@@ -16,30 +16,23 @@
 
 namespace rhi {
 namespace {
-// Copies the bound constant rows into `values` and returns the largest sign-cleared lane word among them. A value is
-// bounded (xshader::vertex_value_bounded) exactly when that word is at most xshader::kBoundedMagnitudeBits, so one
-// maximum decides every row. The copy and the check share the loads: the Vita pays about 3.5 ms per heavy-scene frame
-// for this loop written as 16 scalar operations a row (a draw binds about 150 rows; M17 notes).
-uint32_t copy_rows_largest_magnitude(const float (&constants)[192][4], const std::vector<uint8_t>& slots,
-                                     std::vector<std::array<float, 4>>& values) {
+// The largest sign-cleared lane word of `count` constant rows. A value is bounded (xshader::vertex_value_bounded)
+// exactly when that word is at most xshader::kBoundedMagnitudeBits, so one maximum decides every row.
+uint32_t largest_magnitude(const std::array<float, 4>* rows, size_t count) {
     uint32_t largest = 0;
 #if JSRF_VERTEX_PAYLOAD_NEON
-    // Pure loads, stores and integer operations: a signalling NaN in a row is neither quieted nor flagged.
+    // Pure loads and integer operations: a signalling NaN in a row is neither quieted nor flagged.
     const uint32x4_t magnitude = vdupq_n_u32(0x7FFFFFFFu);
     uint32x4_t largest_rows = vdupq_n_u32(0);
-    for (size_t i = 0; i < values.size(); ++i) {
-        const float32x4_t row = vld1q_f32(constants[slots[i]]);
-        vst1q_f32(values[i].data(), row);
-        largest_rows = vmaxq_u32(largest_rows, vandq_u32(vreinterpretq_u32_f32(row), magnitude));
-    }
+    for (size_t i = 0; i < count; ++i)
+        largest_rows = vmaxq_u32(largest_rows, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(rows[i].data())), magnitude));
     uint32x2_t reduced = vmax_u32(vget_low_u32(largest_rows), vget_high_u32(largest_rows));
     reduced = vpmax_u32(reduced, reduced);
     largest = vget_lane_u32(reduced, 0);
 #else
-    for (size_t i = 0; i < values.size(); ++i) {
-        std::memcpy(values[i].data(), constants[slots[i]], sizeof(float) * 4);
+    for (size_t i = 0; i < count; ++i) {
         uint32_t bits[4];
-        std::memcpy(bits, values[i].data(), sizeof bits);
+        std::memcpy(bits, rows[i].data(), sizeof bits);
         for (const uint32_t word : bits) {
             const uint32_t cleared = word & 0x7FFFFFFFu;
             largest = cleared > largest ? cleared : largest;
@@ -47,6 +40,9 @@ uint32_t copy_rows_largest_magnitude(const float (&constants)[192][4], const std
     }
 #endif
     return largest;
+}
+bool rows_bounded(const std::vector<std::array<float, 4>>& rows) {
+    return largest_magnitude(rows.data(), rows.size()) <= xshader::kBoundedMagnitudeBits;
 }
 } // namespace
 
@@ -134,30 +130,29 @@ bool VertexDrawData::constants_supported() const {
 std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<const VertexProgramSnapshot> shader,
     const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
     bool attributes_bounded, uint64_t constant_generation) {
-    return create_owned(std::move(shader),constants,width,height,depth_scale,reason,attributes_bounded,
+    return create_owned(std::move(shader),constants,width,height,depth_scale,reason,attributes_bounded,false,
                         constant_generation);
 }
 std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<const VertexProgramSnapshot> shader,
     const VertexConstantRegisters& constants,float width,float height,float depth_scale,std::string& reason,
     bool attributes_bounded, uint64_t constant_generation) {
-    return create_owned(std::move(shader),constants.values(),width,height,depth_scale,reason,attributes_bounded,
+    return create_owned(std::move(shader),constants.values(),width,height,depth_scale,reason,attributes_bounded,false,
+                        constant_generation);
+}
+std::shared_ptr<const VertexDrawData> VertexDrawData::create_deferred(
+    std::shared_ptr<const VertexProgramSnapshot> shader, const float (&constants)[192][4], float width, float height,
+    float depth_scale, std::string& reason, uint64_t constant_generation) {
+    return create_owned(std::move(shader),constants,width,height,depth_scale,reason,false,true,constant_generation);
+}
+std::shared_ptr<const VertexDrawData> VertexDrawData::create_deferred(
+    std::shared_ptr<const VertexProgramSnapshot> shader, const VertexConstantRegisters& constants, float width,
+    float height, float depth_scale, std::string& reason, uint64_t constant_generation) {
+    return create_owned(std::move(shader),constants.values(),width,height,depth_scale,reason,false,true,
                         constant_generation);
 }
 std::shared_ptr<const VertexDrawData> VertexDrawData::create_owned(std::shared_ptr<const VertexProgramSnapshot> shader,
     const float (&constants)[192][4],
-    float width,float height,float depth_scale,std::string& reason,bool attributes_bounded,
-    uint64_t constant_generation) {
-    auto pending = begin(std::move(shader),constants,width,height,depth_scale,reason,constant_generation);
-    if (!pending) return {};
-    return std::move(pending).finish(attributes_bounded);
-}
-VertexDrawData::Pending VertexDrawData::begin(std::shared_ptr<const VertexProgramSnapshot> shader,
-    const VertexConstantRegisters& constants, float width, float height, float depth_scale, std::string& reason,
-    uint64_t constant_generation) {
-    return begin(std::move(shader),constants.values(),width,height,depth_scale,reason,constant_generation);
-}
-VertexDrawData::Pending VertexDrawData::begin(std::shared_ptr<const VertexProgramSnapshot> shader,
-    const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
+    float width,float height,float depth_scale,std::string& reason,bool attributes_bounded,bool deferred,
     uint64_t constant_generation) {
     reason.clear();
     if (!shader) { reason = "vertex snapshot has no program"; return {}; }
@@ -170,28 +165,26 @@ VertexDrawData::Pending VertexDrawData::begin(std::shared_ptr<const VertexProgra
     // classification. Only explicit reference diagnostics inspect ranges.
     // Selecting the bounded program is the one exception: its exactness needs
     // every bound constant within xshader::vertex_value_bounded, and every
-    // attribute lane the draw reads (the producer's proof, see Pending).
-    //
-    // The constants are checked in the copy loop itself (copy_rows_largest_magnitude), without a call per row. A
-    // snapshot with no bounded program checks nothing.
+    // attribute lane the draw reads (the caller's verdict, or resolve_lowering).
     std::vector<std::array<float, 4>> values(shader->lowered().constants.size());
-    const bool candidate = shader->bounded_lowering() != nullptr;
-    uint32_t largest_constant = 0;
-    if (candidate) {
-        largest_constant = copy_rows_largest_magnitude(constants, shader->lowered().constants, values);
-    } else {
-        for (size_t i = 0; i < values.size(); ++i)
-            std::memcpy(values[i].data(), constants[shader->lowered().constants[i]], sizeof(float) * 4);
+    for (size_t i = 0; i < values.size(); ++i)
+        std::memcpy(values[i].data(), constants[shader->lowered().constants[i]], sizeof(float) * 4);
+    const xshader::VertexGlsl* lowering = &shader->lowered();
+    if (deferred) {
+        if (shader->bounded_lowering()) lowering = nullptr;   // the consumer decides
+    } else if (attributes_bounded && shader->bounded_lowering() && rows_bounded(values)) {
+        lowering = shader->bounded_lowering();
     }
-    Pending pending;
-    pending.needs_proof_ = candidate && largest_constant <= xshader::kBoundedMagnitudeBits;
-    pending.data_.reset(new VertexDrawData(std::move(shader), std::move(values), width, height, depth_scale,
-                                           nullptr, constant_generation));
-    return pending;
+    return std::shared_ptr<const VertexDrawData>(new VertexDrawData(std::move(shader), std::move(values),
+        width,height,depth_scale,lowering,constant_generation));
 }
-std::shared_ptr<const VertexDrawData> VertexDrawData::Pending::finish(bool attributes_bounded) && {
-    const auto& shader = *data_->shader_;
-    data_->lowering_ = needs_proof_ && attributes_bounded ? shader.bounded_lowering() : &shader.lowered();
-    return std::move(data_);
+const xshader::VertexGlsl& VertexDrawData::resolve_lowering(const uint8_t* vertices, size_t vertex_count,
+                                                            const VertexLayout& layout) const {
+    if (const auto* decided = lowering_.load(std::memory_order_acquire)) return *decided;
+    // Cheapest first: the constants are already owned and few; the vertex bytes are scanned only if they pass.
+    const bool bounded = rows_bounded(constants_) && VertexBoundsScan(layout).bounded(vertices, vertex_count);
+    const xshader::VertexGlsl* decided = bounded ? shader_->bounded_lowering() : &shader_->lowered();
+    lowering_.store(decided, std::memory_order_release);
+    return *decided;
 }
 } // namespace rhi

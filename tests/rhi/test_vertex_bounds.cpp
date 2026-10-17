@@ -304,100 +304,150 @@ std::shared_ptr<const rhi::VertexProgramSnapshot> bounded_snapshot(bool with_bou
 }
 }
 
-TEST_CASE("a draw whose constants are unbounded asks for no attribute proof, whatever the attributes") {
+TEST_CASE("a deferred draw owns its constants, decides nothing until resolved, and never reads vertices it need not") {
     const auto both = bounded_snapshot(true);
     const auto strict = bounded_snapshot(false);
     REQUIRE(both->bounded_lowering() != nullptr);
+    rhi::VertexLayout layout;
+    layout.stride = 16; layout.count = 1;
+    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
+    // A pointer that cannot be read: a resolve that scanned it would crash, so reaching it is a failure.
+    const auto* unreadable = reinterpret_cast<const uint8_t*>(sizeof(void*));
     float constants[192][4]{};
     std::string reason;
     const size_t slot = both->lowered().constants.at(0);
     for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::nextafter(0x1p24f, 1.0e30f),
                       -std::numeric_limits<float>::infinity()}) {
         constants[slot][2] = bad;
-        auto pending = rhi::VertexDrawData::begin(both, constants, 640, 480, 1, reason);
-        REQUIRE(bool(pending));
-        CHECK_FALSE(pending.needs_attribute_proof());
-        // A verdict of true cannot select the bounded program: the constants already ruled it out.
-        auto data = std::move(pending).finish(true);
+        auto data = rhi::VertexDrawData::create_deferred(both, constants, 640, 480, 1, reason, 9);
         REQUIRE(bool(data));
-        CHECK(&data->lowering() == &both->lowered());
+        CHECK(&data->lowering() == &both->lowered());                   // unresolved: strict
         CHECK(std::memcmp(data->constants()[0].data(), constants[slot], 16) == 0);
+        CHECK(data->constant_generation() == 9);
+        // Unbounded constants decide it without touching the vertices, and the decision sticks.
+        CHECK(&data->resolve_lowering(unreadable, 1000, layout) == &both->lowered());
+        CHECK(&data->lowering() == &both->lowered());
     }
     constants[slot][2] = 0;
-    // No bounded program: nothing to prove, and the strict program is used whatever the verdict.
-    auto no_program = rhi::VertexDrawData::begin(strict, constants, 640, 480, 1, reason);
+    // No bounded program: decided strict at creation (a build without the option never defers anything).
+    auto no_program = rhi::VertexDrawData::create_deferred(strict, constants, 640, 480, 1, reason);
     REQUIRE(bool(no_program));
-    CHECK_FALSE(no_program.needs_attribute_proof());
-    auto data = std::move(no_program).finish(true);
-    CHECK(&data->lowering() == &strict->lowered());
-    // A refused draw is an empty Pending with the reason, before any vertex could have been copied.
-    CHECK_FALSE(bool(rhi::VertexDrawData::begin(both, constants, 0, 480, 1, reason)));
+    CHECK(&no_program->lowering() == &strict->lowered());
+    CHECK(&no_program->resolve_lowering(unreadable, 1000, layout) == &strict->lowered());
+    // A refused draw is refused with the reason, before any vertex could have been copied.
+    CHECK_FALSE(bool(rhi::VertexDrawData::create_deferred(both, constants, 0, 480, 1, reason)));
     CHECK(reason == "vertex snapshot has invalid target dimensions");
-    CHECK_FALSE(bool(rhi::VertexDrawData::begin(nullptr, constants, 640, 480, 1, reason)));
+    CHECK_FALSE(bool(rhi::VertexDrawData::create_deferred(nullptr, constants, 640, 480, 1, reason)));
     CHECK(reason == "vertex snapshot has no program");
 }
 
-TEST_CASE("a draw with bounded constants takes the bounded program exactly when its attribute proof holds") {
+TEST_CASE("a deferred draw resolves to the bounded program exactly when its constants and vertex bytes are bounded") {
     const auto both = bounded_snapshot(true);
+    rhi::VertexLayout layout;
+    layout.stride = 16; layout.count = 1;
+    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
+    float vertices[3][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}};
+    const auto* bytes = reinterpret_cast<const uint8_t*>(vertices);
     float constants[192][4]{};
     constants[both->lowered().constants.at(0)][0] = 0x1p24f;   // the limit itself is bounded
     std::string reason;
-    auto pending = rhi::VertexDrawData::begin(both, constants, 640, 480, 1, reason, 7);
-    REQUIRE(bool(pending));
-    CHECK(pending.needs_attribute_proof());
-    auto data = std::move(pending).finish(true);
-    REQUIRE(bool(data));
-    CHECK(&data->lowering() == both->bounded_lowering());
-    CHECK(data->constant_generation() == 7);
-    CHECK(data->width() == 640);
-    pending = rhi::VertexDrawData::begin(both, constants, 640, 480, 1, reason);
-    data = std::move(pending).finish(false);
+    const auto resolves_bounded = [&](size_t count) {
+        auto data = rhi::VertexDrawData::create_deferred(both, constants, 640, 480, 1, reason);
+        REQUIRE(bool(data));
+        return &data->resolve_lowering(bytes, count, layout) == both->bounded_lowering();
+    };
+    CHECK(resolves_bounded(3));
+    vertices[1][2] = std::numeric_limits<float>::infinity();
+    CHECK_FALSE(resolves_bounded(3));
+    CHECK(resolves_bounded(1));                          // vertex 1 is not drawn
+    CHECK(resolves_bounded(0));
+    // The decision is made once: later calls with other bytes return it.
+    auto data = rhi::VertexDrawData::create_deferred(both, constants, 640, 480, 1, reason);
+    CHECK(&data->resolve_lowering(bytes, 3, layout) == &both->lowered());
+    vertices[1][2] = 2;
+    CHECK(&data->resolve_lowering(bytes, 3, layout) == &both->lowered());
     CHECK(&data->lowering() == &both->lowered());
-    // The VertexConstantRegisters overload makes the same choice, and create() with a verdict is the same two steps.
+    // The VertexConstantRegisters overload decides the same, and create() with a verdict is the eager form.
     rhi::VertexConstantRegisters registers;
-    auto from_registers = rhi::VertexDrawData::begin(both, registers, 640, 480, 1, reason);
+    auto from_registers = rhi::VertexDrawData::create_deferred(both, registers, 640, 480, 1, reason);
     REQUIRE(bool(from_registers));
-    CHECK(from_registers.needs_attribute_proof());
+    CHECK(&from_registers->resolve_lowering(bytes, 3, layout) == both->bounded_lowering());
     CHECK(&rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, true)->lowering() ==
           both->bounded_lowering());
     CHECK(&rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, false)->lowering() == &both->lowered());
 }
 
-TEST_CASE("the constants check decides exactly what vertex_values_bounded decides on the bound rows") {
+TEST_CASE("deferred and eager draws select the same program on random constants, layouts and vertex bytes") {
     const auto both = bounded_snapshot(true);
     const auto& bound = both->lowered().constants;
-    REQUIRE_FALSE(bound.empty());
     Random rng{0xFEED5};
-    size_t passed = 0, failed = 0;
-    for (int round = 0; round < 2000; ++round) {
+    const rhi::AttribType types[] = {rhi::AttribType::Float1, rhi::AttribType::Float2, rhi::AttribType::Float3,
+                                     rhi::AttribType::Float4, rhi::AttribType::UByte4Norm};
+    size_t bounded_draws = 0, strict_draws = 0, constant_rejections = 0;
+    for (int round = 0; round < 3000; ++round) {
         float constants[192][4];
-        // Everything is bounded and random, except what a round injects: into a bound row (must decide) or into a row
+        // Everything bounded and random, except what a round injects: into a bound row (must decide) or into a row
         // the program does not bind (must not matter).
         for (auto& row : constants)
             for (float& lane : row) lane = float(int(rng.below(4001)) - 2000) * 1.7f;
-        const uint32_t pick = rng.below(4);
-        if (pick != 0) {
-            const bool into_bound = pick != 3;
-            size_t row = into_bound ? bound[rng.below(uint32_t(bound.size()))] : rng.below(192);
-            if (!into_bound)
-                while (std::find(bound.begin(), bound.end(), row) != bound.end()) row = rng.below(192);
-            const float value = from_bits(kInteresting[rng.below(uint32_t(std::size(kInteresting)))]);
-            constants[row][rng.below(4)] = value;
+        const uint32_t pick = rng.below(5);
+        if (pick == 1 || pick == 2) {
+            constants[bound[rng.below(uint32_t(bound.size()))]][rng.below(4)] =
+                from_bits(kInteresting[rng.below(uint32_t(std::size(kInteresting)))]);
+        } else if (pick == 3) {
+            size_t row = rng.below(192);
+            while (std::find(bound.begin(), bound.end(), row) != bound.end()) row = rng.below(192);
+            constants[row][rng.below(4)] = from_bits(kInteresting[rng.below(uint32_t(std::size(kInteresting)))]);
         }
-        bool expected = true;
-        for (const auto slot : bound) expected &= xshader::vertex_values_bounded(constants[slot], 4);
+        bool constants_ok = true;
+        for (const auto slot : bound) constants_ok &= xshader::vertex_values_bounded(constants[slot], 4);
+        // A layout and vertices, with an exceptional value in a float lane about a third of the time.
+        rhi::VertexLayout layout;
+        layout.stride = uint16_t(4 * (1 + rng.below(12)));
+        layout.count = uint8_t(1 + rng.below(3));
+        for (size_t i = 0; i < layout.count; ++i) {
+            auto type = types[rng.below(5)];
+            size_t size = type == rhi::AttribType::UByte4Norm ? 4 : (size_t(type) + 1) * 4;
+            if (size > layout.stride) { type = rhi::AttribType::UByte4Norm; size = 4; }
+            layout.attributes[i] = {rhi::AttribSlot(i), type,
+                                    uint16_t(4 * rng.below(uint32_t((layout.stride - size) / 4 + 1)))};
+        }
+        const size_t vertex_count = rng.below(30);
+        std::vector<uint8_t> bytes(vertex_count * layout.stride + 16, 0xFF);
+        for (size_t v = 0; v < vertex_count; ++v)
+            for (size_t i = 0; i < layout.count; ++i) {
+                const auto& a = layout.attributes[i];
+                if (a.type == rhi::AttribType::UByte4Norm) continue;
+                for (size_t lane = 0; lane <= size_t(a.type); ++lane) {
+                    const float value = float(int(rng.below(2001)) - 1000) * 0.37f;
+                    std::memcpy(&bytes[v * layout.stride + a.offset + lane * 4], &value, 4);
+                }
+            }
+        if (vertex_count && rng.below(3) == 0) {
+            const auto& a = layout.attributes[rng.below(layout.count)];
+            if (a.type != rhi::AttribType::UByte4Norm) {
+                const uint32_t bits = kInteresting[rng.below(uint32_t(std::size(kInteresting)))];
+                std::memcpy(&bytes[rng.below(uint32_t(vertex_count)) * layout.stride + a.offset +
+                                   rng.below(uint32_t(a.type) + 1) * 4], &bits, 4);
+            }
+        }
+        const bool attributes_ok = oracle_bounded(bytes.data(), vertex_count, layout);
         std::string reason;
-        auto pending = rhi::VertexDrawData::begin(both, constants, 640, 480, 1, reason);
-        REQUIRE(bool(pending));
+        const auto eager = rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, attributes_ok);
+        auto deferred = rhi::VertexDrawData::create_deferred(both, constants, 640, 480, 1, reason);
+        REQUIRE(bool(eager)); REQUIRE(bool(deferred));
+        const bool expect_bounded = constants_ok && attributes_ok;
         CAPTURE(round);
-        CHECK(pending.needs_attribute_proof() == expected);
-        auto data = std::move(pending).finish(true);
-        CHECK((&data->lowering() == both->bounded_lowering()) == expected);
+        CHECK((&eager->lowering() == both->bounded_lowering()) == expect_bounded);
+        CHECK((&deferred->resolve_lowering(bytes.data(), vertex_count, layout) == both->bounded_lowering()) ==
+              expect_bounded);
         // The rows are owned bit for bit whatever their value, NaN payloads included.
         for (size_t i = 0; i < bound.size(); ++i)
-            CHECK(std::memcmp(data->constants()[i].data(), constants[bound[i]], 16) == 0);
-        (expected ? passed : failed) += 1;
+            CHECK(std::memcmp(deferred->constants()[i].data(), constants[bound[i]], 16) == 0);
+        (expect_bounded ? bounded_draws : strict_draws) += 1;
+        constant_rejections += !constants_ok;
     }
-    CHECK(passed > 300);
-    CHECK(failed > 300);
+    CHECK(bounded_draws > 500);
+    CHECK(strict_draws > 500);
+    CHECK(constant_rejections > 300);
 }

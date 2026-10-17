@@ -827,7 +827,9 @@ TEST_CASE("GPU vertex recording selects the bounded program only when the option
         rhi::DrawCall call; detail::SkipReason reason = detail::SkipReason::State;
         REQUIRE(detail::record_program_vertices(detail::device(),*shader,bytes(&vertex),sizeof(Vertex),1,frame,call,reason));
         REQUIRE(bool(call.vertex_data));
-        return call.vertex_data->lowering().arithmetic;
+        // The backend decides from the draw's own arena bytes (create_deferred).
+        return call.vertex_data->resolve_lowering(frame.arena().data() + call.vertices.offset,
+                                                  call.vertices.size / call.layout.stride, call.layout).arithmetic;
     };
     const auto bounded = option ? xshader::VertexArithmetic::Bounded : xshader::VertexArithmetic::Strict;
     const float finite[] = {1, -2, 0.5f, 1};
@@ -879,7 +881,9 @@ TEST_CASE("GPU vertex recording proves bounded attributes over exactly the compa
         REQUIRE(detail::record_program_vertices(detail::device(), bounded_shader, bytes(vertices), sizeof(Vertex),
                                                 compact.count(), frame, call, skip, &compact));
         REQUIRE(bool(call.vertex_data));
-        return call.vertex_data->lowering().arithmetic;
+        CHECK(&call.vertex_data->lowering() == &call.vertex_data->shader().lowered());   // nothing decided yet
+        return call.vertex_data->resolve_lowering(frame.arena().data() + call.vertices.offset,
+                                                  call.vertices.size / call.layout.stride, call.layout).arithmetic;
     };
     CHECK(record() == xshader::VertexArithmetic::Bounded);
     // A NaN in a used vertex the first three source vertices do not include:

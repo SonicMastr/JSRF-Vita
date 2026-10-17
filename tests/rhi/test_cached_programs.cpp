@@ -3,6 +3,9 @@
 #include "gles2/programs.h"
 #include <rhi/draw_types.h>
 #include <rhi/vertex_payload.h>
+#include <cstring>
+#include <limits>
+#include <vector>
 
 namespace {
 using namespace rhi;
@@ -520,6 +523,54 @@ TEST_CASE("Programs vertex pairs: bounded pairs have their own budget and fall b
     // An admitted bounded pair stays usable after both budgets fill.
     REQUIRE(admit(0,true)); CHECK(programs.bounded_fallbacks() == 1);
     CHECK(context.identities.size() == startup + gles2::kMaxBoundedVertexVariants + gles2::kMaxVertexVariants);
+}
+
+TEST_CASE("Programs vertex pairs: a deferred draw gets its pair from its own arena bytes") {
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler; gl.Finish = &finish_commands;
+    CacheContext context;
+    gles2::Programs programs(gl,&context);
+    std::string reason; REQUIRE(programs.create(reason));
+    float constants[192][4]{};
+    xshader::Instruction mul;
+    mul.mac = xshader::MacOp::Mul; mul.a.type = xshader::RegType::Input; mul.input_index = 0;
+    mul.b.type = xshader::RegType::Constant; mul.constant_index = 0;
+    mul.output = xshader::Output::Pos; mul.output_mask = 15; mul.final = true;
+    xshader::VertexGlslLimits limits; limits.arithmetic = xshader::VertexArithmetic::Bounded;
+    auto shader = VertexProgramSnapshot::create(xshader::Program{{mul}},limits,reason);
+    REQUIRE_MESSAGE(bool(shader),reason);
+    DrawCall draw; draw.program.vertex = VertexMode::Nv2a;
+    draw.layout.stride = 16; draw.layout.count = 1;
+    draw.layout.attributes[0] = {AttribSlot::Position,AttribType::Float4,0};
+    draw.vertex_data = VertexDrawData::create_deferred(shader,constants,640,480,1,reason);
+    REQUIRE(bool(draw.vertex_data));
+    // A frame arena with 16 bytes of padding in front of the draw's three vertices.
+    std::vector<uint8_t> arena(16 + 3 * 16, 0xFF);
+    float vertices[3][4] = {{1,2,3,4},{5,6,7,8},{9,10,11,12}};
+    std::memcpy(arena.data() + 16, vertices, sizeof vertices);
+    draw.vertices = {16, 3 * 16};
+    const auto last_is_bounded = [&] { return context.identities.back().find("nv_mulf") != std::string::npos; };
+    // No arena given: the strict pair, which renders any draw exactly.
+    REQUIRE_MESSAGE(programs.vertex(draw,reason),reason);
+    CHECK_FALSE(last_is_bounded());
+    CHECK(&draw.vertex_data->lowering() == &draw.vertex_data->shader().lowered());
+    // With its arena: the bytes are bounded, so the bounded pair.
+    draw.vertex_data = VertexDrawData::create_deferred(shader,constants,640,480,1,reason);
+    REQUIRE_MESSAGE(programs.vertex(draw,reason,0,arena.data()),reason);
+    CHECK(last_is_bounded());
+    CHECK(&draw.vertex_data->lowering() == draw.vertex_data->shader().bounded_lowering());
+    // A NaN in a vertex the draw uses (the arena range ends at the third vertex; the byte after it is not read).
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::memcpy(arena.data() + 16 + 2 * 16 + 4, &nan, 4);
+    draw.vertex_data = VertexDrawData::create_deferred(shader,constants,640,480,1,reason);
+    REQUIRE_MESSAGE(programs.vertex(draw,reason,0,arena.data()),reason);
+    CHECK(&draw.vertex_data->lowering() == &draw.vertex_data->shader().lowered());
+    // The draw's range is what is read: shorten it to two vertices and the NaN is outside it.
+    draw.vertices = {16, 2 * 16};
+    draw.vertex_data = VertexDrawData::create_deferred(shader,constants,640,480,1,reason);
+    REQUIRE_MESSAGE(programs.vertex(draw,reason,0,arena.data()),reason);
+    CHECK(&draw.vertex_data->lowering() == draw.vertex_data->shader().bounded_lowering());
 }
 
 TEST_CASE("Programs vertex pairs: point outputs have separate identities and retained cache hits") {
