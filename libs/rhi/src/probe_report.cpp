@@ -2,18 +2,9 @@
 
 #include <SDL3/SDL.h>
 
-#include <algorithm>
-
 #include "rhi/rhi.h"
 
 namespace rhi::detail {
-
-bool take_due_probes(std::vector<uint64_t>& pending, uint64_t frame) {
-    const auto end = std::upper_bound(pending.begin(), pending.end(), frame);
-    const bool due = end != pending.begin();
-    pending.erase(pending.begin(), end);
-    return due;
-}
 
 void report_probe(uint64_t frame, const uint8_t* rgba, uint32_t width, uint32_t height, const float clear_rgba[4],
                   const std::string& dir, const std::function<void(const std::string&)>& log) {

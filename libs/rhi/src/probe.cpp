@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "probe_report.h"
 #include "rhi/rhi.h"
 
 namespace rhi {
@@ -100,5 +101,18 @@ void last_color_clear(const FrameList& frame, float rgba[4]) {
         if (op && op->color) std::copy(op->rgba, op->rgba + 4, rgba);
     }
 }
+
+namespace detail {
+
+// Declared in probe_report.h with report_probe, which needs SDL to save the image; this half is pure C++, so it lives with
+// the probe statistics and the gxm renderer's shim tests can link it.
+bool take_due_probes(std::vector<uint64_t>& pending, uint64_t frame) {
+    const auto end = std::upper_bound(pending.begin(), pending.end(), frame);
+    const bool due = end != pending.begin();
+    pending.erase(pending.begin(), end);
+    return due;
+}
+
+}  // namespace detail
 
 }  // namespace rhi
