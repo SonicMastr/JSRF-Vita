@@ -204,3 +204,31 @@ tail) pass `glslangValidator` as GLSL ES 1.00 vertex shaders.
    separately rounded products and sums (random mantissas, cancellation). If
    the hardware rounds them as the reference does, the product select could
    go, for a further 1.4x to 1.9x.
+
+## Device runs of 2026-10-17
+
+Production O3 seed build against the same build with `JSRF_GLES2_FAST_VERTEX_LOWERING=ON` (FVL), fast_route213
+(`tests/integration/inputs/fast_route213.txt`), DevKit Size, medians of the 30-frame FPS lines:
+
+| Window (frames) | control (3 runs) | FVL (2 runs) |
+|---|---:|---:|
+| intro 121-1111 | 59.4-59.9 | 59.7 |
+| heavy scene 1171-1441 | 9.82-9.85 | 7.93-7.94 |
+| garage 1531-1621 | 25.7-25.8 | 28.1-28.5 |
+| gameplay 1681-2941 | 34.98-35.00 | 38.23-38.32 |
+
+- **Pair budget.** With FVL the attract demo (`none.txt`) filled the shared 32-pair table (28 bounded, 4 strict) and
+  failed at 239 s ("vertex pair budget reached"; on the PC at 70 s). Bounded pairs now have their own bound of 32
+  (`kMaxBoundedVertexVariants`, spec M16-D3a), and a bounded draw whose pair cannot be admitted draws with its strict
+  pair. After the fix the attract demo ran 600 s with no error and no shader-cache miss.
+- **Pixels.** Deterministic `host0:` probes of the O3 control and FVL builds were byte-identical on fast_route213 (119
+  of 119 frames every 50, 161 of 161 dense). On the attract demo 119 of 120 frames were identical; in one run frame
+  8500 lost a fixed-function draw (an alpha-tested DXT1 building, draw 26 of 180) under FVL. Repeat runs of both
+  builds were byte-identical to control at frames 8400-8600, the PC never reproduces it (123 of 123 frames identical,
+  OFF against FVL), and FVL's arithmetic cannot touch a fixed-function draw: it is an open one-off of the device path
+  (that run followed long runs without a reboot), not an FVL property.
+- **Compacted draws.** For a compacted indexed draw the bounded gate scanned the first `compact.count()` vertices of
+  the index range rather than the vertices `gather` copies; it now scans through `order()`. It never changed a
+  selection on the measured routes.
+- **Open.** FVL is slower in the heavy scene; the leading hypothesis is the per-draw attribute scan on the game thread.
+  FVL stays off by default until that is measured and resolved.

@@ -3,29 +3,15 @@
 // scenes, so a draw emits only the calls whose value differs from the shadow. This file is portable (no libgxm include):
 // the Vita execution core turns a Delta into sceGxmSet* calls, and the desktop tests check the decisions.
 //
-// The enums below mirror the libgxm ones by meaning. Their numbers are dense (0, 1, 2, ...); the SDK's are bit patterns
-// (SCE_GXM_DEPTH_FUNC_LESS is 0x00400000, SCE_GXM_POLYGON_MODE_LINE is 0x00008000), so the Vita-only translation unit
-// maps them through tables. The depth and stencil enums keep the order of rhi::CompareFunc and rhi::StencilOp, which is
-// the SDK's order too.
-//
-// Plan task 9 names plan_types.h (task 6) as the home of these enums. That file was not available when this one was
-// written, so they are defined here, in the same namespace and with the names task 6 lists; when plan_types.h lands the
-// block between "BEGIN plan_types.h overlap" and "END" is deleted and replaced by an include.
+// The raster enums (PolygonMode, CullMode, DepthFunc, StencilOp) are plan_types.h's, which carry the SDK's values.
 #include <cstdint>
 
 #include <rhi/rhi.h>
 
 #include "gxm/blend_keys.h"
+#include "gxm/m17/plan_types.h"
 
 namespace rhi::gxm::m17 {
-
-// ---- BEGIN plan_types.h overlap (see above) ---------------------------------------------------------------------
-enum class PolygonMode : uint8_t { Fill, Line, Point };
-// Hardware culling by screen-space winding of the culled faces (SCE_GXM_CULL_NONE / CW / CCW).
-enum class CullMode : uint8_t { None, Clockwise, CounterClockwise };
-enum class DepthFunc : uint8_t { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
-enum class StencilOp : uint8_t { Keep, Zero, Replace, Increment, Decrement, Invert, IncrementWrap, DecrementWrap };
-// ---- END plan_types.h overlap ------------------------------------------------------------------------------------
 
 constexpr unsigned kTextureUnits = 16;        // SCE_GXM_MAX_TEXTURE_UNITS
 constexpr unsigned kStreamCount = 2;          // SCE_GXM_MAX_VERTEX_STREAMS
@@ -104,7 +90,7 @@ struct BoundState {
     DepthBound depth;
     StencilBound stencil;
     CullMode cull = CullMode::None;
-    PolygonMode polygon = PolygonMode::Fill;
+    PolygonMode polygon = PolygonMode::TriangleFill;
     bool fragment_enabled = true;
     rhi::Viewport viewport;
     RegionClip region_clip;

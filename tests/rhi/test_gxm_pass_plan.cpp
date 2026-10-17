@@ -393,7 +393,7 @@ TEST_CASE("gxm pass plan: a clear draw's raster state") {
     CHECK(color_clear.stencil.ref == 5);
     CHECK(color_clear.stencil.write_mask == 0xFF);
     CHECK(color_clear.cull == m17::CullMode::None);
-    CHECK(color_clear.polygon == m17::PolygonMode::Fill);
+    CHECK(color_clear.polygon == m17::PolygonMode::TriangleFill);
     CHECK(color_clear.fragment_enabled);
     CHECK_FALSE(color_clear.blend.enabled);
     CHECK(color_clear.blend.mask == 0xF);

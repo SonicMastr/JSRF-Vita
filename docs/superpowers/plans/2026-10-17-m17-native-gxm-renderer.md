@@ -59,8 +59,8 @@ These tasks produce measurements, not product code. Private spike code lives in 
 **Files:**
 - Private scratch worktree only: a `--gxm-budget-probe` path in `host_native/boot.cpp`.
 
-- [ ] **Step 1:** In the native host with vitaGL linked but not initialized, call `sceGxmInitialize` with `SCE_GXM_INITIALIZE_FLAG_DISPLAY_QUEUE_THREAD_AFFINITY_CPU_2`. Log the result. Also check that `sceGxmProgramCheck` on a committed synthetic GXP works before init.
-- [ ] **Step 2:** Allocate, map and hold every provisional M17-D3 pool before the guest threads start, and log each pool. Then run fast_route213 in Console Size with the headroom block (2.5 MiB + 1 MiB, cached, every page touched) held from frame 1681 to the end. Log `mallinfo` and the free bytes at the end.
+- [ ] **Step 1:** In the native host, in a scratch build with vitaGL linked but not initialized, first call `sceGxmProgramCheck` on a committed synthetic GXP, then `sceGxmInitialize` with `SCE_GXM_INITIALIZE_FLAG_DISPLAY_QUEUE_THREAD_AFFINITY_CPU_2`. Log both results.
+- [ ] **Step 2:** Before the guest starts, allocate, map and hold every provisional M17-D3 pool (sizes from S9) and the headroom block: `--gxm-headroom-bytes 3670016`, which is 2.5 MiB + 1 MiB, cached, every page touched. Run the game under `--renderer null` to the end of fast_route213 in Console Size; no second renderer initializes. Log `mallinfo`, the free bytes, and the committed stack bytes of every thread the host created.
 - [ ] **Step 3:** Attach Razor (HUD and capture modules loaded before `sceGxmInitialize`), take one PMON, and record whether it correlates job metrics and flips (S13).
 - [ ] **Step 4:** Measure thread-stack use, to revise N. Record everything in the note. If a pool cannot be held, the note gives the numbers, and D3 is revised before Phase 3 sizes depend on it.
 
@@ -89,14 +89,22 @@ These tasks produce measurements, not product code. Private spike code lives in 
 - [ ] **Step 2 (S7):** Build one static-binding NV2A vertex program and one combiner program three ways: `#pragma register_buffer`, `#pragma memory_buffer`, and default uniforms. Compare PMON vertex and fragment job time, and psp2shaderperf SA and `lda` counts.
 - [ ] **Step 3:** Record both in the note. M17-D5 and D6 are revised if the numbers say so.
 
-### Task S9: first PC census
+### Task S9: census extension and first PC census
 
-- [ ] **Step 1:** Run `--rhi-census` with `--renderer null` on fast_route213 (through frame 2941), none.txt, new_game.txt and save_game.txt. Record per route:
-  - peak vertex+index bytes per frame;
-  - constant bytes per frame (3,072 per relative-addressed NV2A draw, 16 per static binding, each rounded to 64);
-  - scenes per target size per frame;
-  - target sizes;
-  - texture bytes and image counts.
+**Files:**
+- Modify: `libs/rhi/src/frame_census.cpp`, `libs/rhi/include/rhi/frame_census.h`
+- Test: `tests/rhi/test_frame_census.cpp`
+
+- [ ] **Step 0:** Write tests on synthetic frames for the new per-frame fields:
+  - `vertex_index_run_bytes`;
+  - `nv2a_constant_bytes`: 3,072 per relative-addressed draw, 16 × bindings otherwise, each rounded up to 64;
+  - `generated_line_index_bytes`: 2·(count−1)·2 per LineStrip;
+  - `scenes_per_target_size` (size → passes);
+  - `target_sizes`;
+  - per-window counts of changes between consecutive draws: `program_changes`, `texture_changes`, `blend_changes`, `depth_changes`, `uniform_buffer_changes`. Windows come from a new `--rhi-census-windows 121-1111,1171-1441,1531-1621,1681-2941`.
+
+  Run; expect FAIL. Implement. Run both presets; expect PASS. Commit.
+- [ ] **Step 1:** Run `--rhi-census` with `--renderer null` on fast_route213 (through frame 2941), none.txt, new_game.txt and save_game.txt. Record per route the new fields, plus the existing texture bytes and image counts.
 - [ ] **Step 2:** Set provisional D3 sizes in the note: slot size = maximum route peak × 1.25, rounded up to a whole MiB, and checked that 3 slots fit in 26 MiB of contiguous memory. Texture arena = peak × 1.25.
 
 ### Task S10: thread pinning on GLES2 (M17-D14)
@@ -142,7 +150,7 @@ Each task here is independent; run them in parallel scratch worktrees.
   - `rhi::detail::TextureAlphaLevels`;
   - `bool rhi::detail::opaque_texture_level(...)`, `opaque_stage_material(const DrawCall&)` and `opaque_stage_vertices(const std::vector<uint8_t>& arena, const DrawCall&)`, with signatures unchanged from today.
 
-- [ ] **Step 1:** Change `tests/rhi/test_opaque_alpha.cpp` to include `opaque_alpha.h` from the new path and use `rhi::detail`. Build; expect a compile failure.
+- [ ] **Step 1:** Change `tests/rhi/test_opaque_alpha.cpp` to include `opaque_alpha.h` from the new path and use `rhi::detail`. Add `TEST_CASE("certificate decisions are counted before program selection")` for a new `rhi::detail::OpaqueCounter` with `uint64_t certified() const`. Both renderers increment it whenever the certificate holds, whatever program they then choose, and GLES2 reports the count. Build; expect a compile failure.
 - [ ] **Step 2:** Move the files and update the includes and namespace. Behaviour does not change.
 - [ ] **Step 3:** Run the full `jsrf_tests.exe` on both presets. Expect all PASS, including Task 1's digests.
 - [ ] **Step 4:** Commit.
@@ -190,15 +198,20 @@ Each task here is independent; run them in parallel scratch worktrees.
   - `bool gxm_gles2_compat`;
   - `std::string gxm_bank_path` (default `ux0:data/jsrf/gxm-bank.bin`);
   - `std::string gxm_miss_path` (default `ux0:data/jsrf/gxm-misses.txt`);
-  - `bool gxm_quantize_lod_bias, gxm_half_chains, gxm_drop_depth_store, gxm_alpha_one_targets`.
-- Produces `Options` fields: `std::filesystem::path gxm_identity_dir` and `Renderer::Gxm`.
+  - `bool gxm_quantize_lod_bias, gxm_half_chains, gxm_drop_depth_store, gxm_alpha_one_targets, cache_opaque_scan`;
+  - `uint32_t gxm_display_queue` (default 3).
+- Produces `Options` fields: `std::filesystem::path gxm_identity_dir`, `uint64_t gxm_headroom_bytes` and `Renderer::Gxm`.
 
 - [ ] **Step 1:** Write the CLI tests:
   - `--renderer gxm` parses on a build where `JSRF_RHI_GXM_AVAILABLE` is defined;
   - on a PC build it is a bad command line with the message "--renderer gxm is PS Vita only";
-  - each `--gxm-*` option without `--renderer gxm` is refused;
+  - each `--gxm-*` option without `--renderer gxm` is refused (except `--gxm-identities` and `--gxm-headroom-bytes`);
   - `--gpu-vertices --renderer gxm` is refused with "--gpu-vertices requires --renderer gles2 (gxm always runs NV2A vertices on the GPU)";
   - `--gxm-identities` requires `--renderer null` and an existing folder;
+  - lever options take `=on` or `=off`;
+  - `--gxm-display-queue` accepts only 3 or 4;
+  - `--gxm-headroom-bytes` takes a whole number;
+  - `--cache-opaque-scan=on|off` works with both renderers;
   - the defaults are those of M17-D22.
 - [ ] **Step 2:** Run; expect FAIL.
 - [ ] **Step 3:** Implement the parsing and validation, and map the options to the GpuOptions fields.
@@ -305,7 +318,8 @@ All files are C++17 with no libgxm include. Types that mirror libgxm enums are p
   - "stencil-only leading clear with stored depth must load";
   - "leading clear of both planes becomes background, no load";
   - "pass with no clear whose draws use only stencil loads and the earlier scene stores";
-  - "last scene of each written surface stores";
+  - "only scenes with depth or stencil work store, and the last such scene of the frame always stores";
+  - "a scene with a depth attachment and no depth work neither loads nor stores";
   - "depth-less target uses per-size scratch with its own first-use flag";
   - "first-use colour clears to opaque black, depth 1, stencil 0";
   - "non-leading clear becomes geometry in command order with full-target viewport";
@@ -561,10 +575,9 @@ All files are C++17 with no libgxm include. Types that mirror libgxm enums are p
 - Modify: `libs/rhi/src/frame_census.cpp`, `libs/rhi/include/rhi/frame_census.h`
 - Test: `tests/rhi/test_frame_census.cpp`
 
-- [ ] **Step 1:** Write tests for the new fields on a synthetic frame:
-  - slot bytes (runs aligned to 64, generated line indices, constant blocks as if every draw missed, fragment blocks, guard);
-  - uniform reuse hits;
-  - scenes per target size per frame;
+- [ ] **Step 1:** Write tests on a synthetic frame for the full-model fields, built on Task S9's:
+  - slot bytes (runs aligned to 64, generated line indices, every NV2A constant block as if it missed, fragment blocks, the 16-byte guard);
+  - uniform reuse hits, reported separately;
   - swizzled texture bytes;
   - patched-family counts.
 - [ ] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS.
@@ -740,7 +753,7 @@ For each lever:
   - for lever 2, the rule that no half value feeds R0.a under a mux or the tested alpha.
 - [ ] **Step 2:** Implement behind its M17-D22 option, default off. Rebuild the bank with keys for on and off.
 - [ ] **Step 3:** On the device, run the fixtures, a PMON or HUD job-sum comparison, and A-B-A-B FPS against the previous build.
-- [ ] **Step 4:** Keep the lever only if all three conditions of M17-D12 hold. Rerun the D16 probe comparison. Make it default on, record the result, and commit.
+- [ ] **Step 4:** Keep the lever only if all three conditions of M17-D12 hold. Then run M17-D12's game-level comparison: deterministic probes every 100 frames of the four routes, lever on against off, with the expected differences recorded. Rerun the compat comparison against GLES2. Make it default on, record the result, and commit.
 
 ## Phase 7: acceptance
 

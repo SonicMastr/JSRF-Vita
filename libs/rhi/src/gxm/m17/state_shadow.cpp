@@ -5,28 +5,9 @@
 namespace rhi::gxm::m17 {
 namespace {
 
-// The m17 enums keep rhi's order, so a cast converts them. Pin the order so a change to either side fails to build.
-static_assert(unsigned(CompareFunc::Never) == unsigned(DepthFunc::Never) &&
-              unsigned(CompareFunc::Less) == unsigned(DepthFunc::Less) &&
-              unsigned(CompareFunc::Equal) == unsigned(DepthFunc::Equal) &&
-              unsigned(CompareFunc::LessEqual) == unsigned(DepthFunc::LessEqual) &&
-              unsigned(CompareFunc::Greater) == unsigned(DepthFunc::Greater) &&
-              unsigned(CompareFunc::NotEqual) == unsigned(DepthFunc::NotEqual) &&
-              unsigned(CompareFunc::GreaterEqual) == unsigned(DepthFunc::GreaterEqual) &&
-              unsigned(CompareFunc::Always) == unsigned(DepthFunc::Always),
-              "DepthFunc follows rhi::CompareFunc");
-static_assert(unsigned(rhi::StencilOp::Keep) == unsigned(StencilOp::Keep) &&
-              unsigned(rhi::StencilOp::Zero) == unsigned(StencilOp::Zero) &&
-              unsigned(rhi::StencilOp::Replace) == unsigned(StencilOp::Replace) &&
-              unsigned(rhi::StencilOp::IncrementClamp) == unsigned(StencilOp::Increment) &&
-              unsigned(rhi::StencilOp::DecrementClamp) == unsigned(StencilOp::Decrement) &&
-              unsigned(rhi::StencilOp::Invert) == unsigned(StencilOp::Invert) &&
-              unsigned(rhi::StencilOp::IncrementWrap) == unsigned(StencilOp::IncrementWrap) &&
-              unsigned(rhi::StencilOp::DecrementWrap) == unsigned(StencilOp::DecrementWrap),
-              "StencilOp follows rhi::StencilOp");
-
-DepthFunc to_depth_func(CompareFunc func) { return static_cast<DepthFunc>(func); }
-StencilOp to_stencil_op(rhi::StencilOp op) { return static_cast<StencilOp>(op); }
+// plan_types.h's mappings carry the SDK values.
+DepthFunc to_depth_func(CompareFunc func) { return to_gxm(func); }
+StencilOp to_stencil_op(rhi::StencilOp op) { return to_gxm(op); }
 
 bool same_viewport(const Viewport& a, const Viewport& b) {
     return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && a.min_z == b.min_z &&
@@ -139,7 +120,7 @@ PolygonMode polygon_mode_for(rhi::Prim prim) {
     case rhi::Prim::TriangleList:
     case rhi::Prim::TriangleStrip: break;
     }
-    return PolygonMode::Fill;
+    return PolygonMode::TriangleFill;
 }
 
 BlendKey effective_blend(const PipelineState& pipeline) {

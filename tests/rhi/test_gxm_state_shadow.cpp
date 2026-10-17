@@ -74,8 +74,8 @@ TEST_CASE("gxm state shadow: only the changed fields are emitted") {
 }
 
 TEST_CASE("gxm state shadow: a primitive change sets polygon mode LINE, POINT or FILL") {
-    CHECK(m17::polygon_mode_for(rhi::Prim::TriangleList) == m17::PolygonMode::Fill);
-    CHECK(m17::polygon_mode_for(rhi::Prim::TriangleStrip) == m17::PolygonMode::Fill);
+    CHECK(m17::polygon_mode_for(rhi::Prim::TriangleList) == m17::PolygonMode::TriangleFill);
+    CHECK(m17::polygon_mode_for(rhi::Prim::TriangleStrip) == m17::PolygonMode::TriangleFill);
     CHECK(m17::polygon_mode_for(rhi::Prim::LineList) == m17::PolygonMode::Line);
     CHECK(m17::polygon_mode_for(rhi::Prim::LineStrip) == m17::PolygonMode::Line);
     CHECK(m17::polygon_mode_for(rhi::Prim::PointList) == m17::PolygonMode::Point);
@@ -100,7 +100,7 @@ TEST_CASE("gxm state shadow: a primitive change sets polygon mode LINE, POINT or
     CHECK(to_point.to.polygon == m17::PolygonMode::Point);
     const m17::Delta to_fill = run(rhi::Prim::TriangleList);
     CHECK(to_fill.changed == Field::PolygonMode);
-    CHECK(to_fill.to.polygon == m17::PolygonMode::Fill);
+    CHECK(to_fill.to.polygon == m17::PolygonMode::TriangleFill);
 }
 
 TEST_CASE("gxm state shadow: a scene begin forgets viewport, region clip and default reservation, not programs or textures") {

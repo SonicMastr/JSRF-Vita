@@ -263,7 +263,7 @@ BoundState clear_raster_state(const ClearDraw& clear) {
         state.stencil.pass = StencilOp::Replace;
     }
     state.cull = CullMode::None;
-    state.polygon = PolygonMode::Fill;
+    state.polygon = PolygonMode::TriangleFill;
     state.fragment_enabled = clear.color;
     state.viewport = clear.viewport;
     state.region_clip = clear.region_clip;
