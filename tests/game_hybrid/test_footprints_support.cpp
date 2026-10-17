@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <initializer_list>
+#include <vector>
 
 #include "../game/task_fixture.h"
 #include "collision/collision.h"
@@ -145,6 +146,38 @@ TEST_CASE("support footprints: clear_chain names each chained child's state, and
     CHECK(footprint_of("task::clear_chain", TaskFixture::address(0), {7}).count == 0);
     y->next_chain_id = 1;   // a loop: the original would never return
     CHECK(footprint_of("task::clear_chain", TaskFixture::address(0), {1}).overflowed);
+}
+
+TEST_CASE("support footprints: the radix pass names the buckets and each node's link, or one span past 7 nodes") {
+    TaskFixture f;
+    constexpr uint32_t kSortFields = TaskFixture::kManager + 0x7FAC;
+    constexpr uint32_t kSortBytes = 0x87B4 - 0x7FAC;   // sort_first, sort_last_link and both bucket arrays
+
+    f.make_sort_list({});
+    const game::Footprint empty = footprint_of("task::radix_pass_descending", TaskFixture::kManager, {0});
+    CHECK(empty.count == 1);
+    check_region(empty, 0, kSortFields, kSortBytes);
+    CHECK(footprint_of("task::radix_pass_descending", 0, {0}).count == 0);
+
+    // Seven nodes (one at an odd address) fit in the regions left: one each, in list order.
+    std::vector<xmem::GuestAddr> nodes = {TaskFixture::node(3), TaskFixture::node(1, 1), TaskFixture::node(2),
+                                          TaskFixture::node(7), TaskFixture::node(5), TaskFixture::node(4),
+                                          TaskFixture::node(6)};
+    f.make_sort_list(nodes);
+    const game::Footprint seven = footprint_of("task::radix_pass_descending", TaskFixture::kManager, {8});
+    CHECK(seven.count == 8);
+    CHECK(!seven.overflowed);
+    check_region(seven, 0, kSortFields, kSortBytes);
+    for (uint32_t i = 0; i < 7; ++i) check_region(seven, i + 1, nodes[i] + 0x40, 4);
+
+    // An eighth: one span from the lowest node's link to the end of the highest's.
+    nodes.push_back(TaskFixture::node(8));
+    f.make_sort_list(nodes);
+    const game::Footprint eight = footprint_of("task::radix_pass_descending", TaskFixture::kManager, {8});
+    CHECK(eight.count == 2);
+    CHECK(!eight.overflowed);
+    check_region(eight, 0, kSortFields, kSortBytes);
+    check_region(eight, 1, TaskFixture::node(1, 1) + 0x40, TaskFixture::node(8) - TaskFixture::node(1, 1) + 4);
 }
 
 TEST_CASE("support footprints: the task manager's table and values, by template") {

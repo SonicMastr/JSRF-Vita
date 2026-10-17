@@ -24,5 +24,7 @@ JSRF_ROW(THISCALL, 0x00012890, task::unregister_task,
          "8B44240485C07C16",
          footprints::object_at_ecx<sizeof(task::TaskManager)>, nullptr)
 JSRF_ROW(THISCALL, 0x000128C0, task::find_task, "8B44240485C07C0A", footprints::nothing, nullptr)
+// The sort list (radix_pass.cpp): PUSH EBX; PUSH ESI; PUSH EDI; MOV EDI,ECX; LEA EAX,[EDI+0x7FB4].
+JSRF_ROW(THISCALL, 0x00012A20, task::radix_pass_descending, "5356578BF98D", footprints::radix_pass_sorted, nullptr)
 // Chains of children (chain.cpp).
 JSRF_ROW(THISCALL, 0x000607B0, task::clear_chain, "8B5424048B41", footprints::chain_cleared, nullptr)

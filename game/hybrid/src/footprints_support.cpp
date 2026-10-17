@@ -1,6 +1,10 @@
 #include "footprints_support.h"
 
+#include <cstddef>
+#include <cstring>
+
 #include "collision/collision.h"
+#include "footprints.h"
 #include "game/global.h"
 #include "task/task.h"
 
@@ -121,6 +125,35 @@ void chain_cleared(const FootprintCall& call, Footprint& out) {
         id = xmem::host<task::ChainedTask>(child)->next_chain_id;
         if (id == 0 || find(id) == 0) return;
     }
+}
+
+void radix_pass_sorted(const FootprintCall& call, Footprint& out) {
+    if (call.ecx == 0) return;
+    // sort_first through bucket_last_link[255]: every manager dword the pass writes, and the dwords the links in it name
+    // when they point back into the manager (&sort_first, &bucket_first[b]).
+    constexpr uint32_t kFirst = uint32_t(offsetof(TaskManager, sort_first));
+    constexpr uint32_t kEnd = uint32_t(offsetof(TaskManager, unknown_0x87B4));
+    out.add(call.ecx + kFirst, kEnd - kFirst);
+    // Every other dword it writes is a node's sort_next: each node's own (cleared), and the ones the bucket and sort-list
+    // last links name, which are nodes' too. A list longer than kMaxNodes (or one that loops, which the original
+    // survives by clearing each link as it goes) overflows the footprint, which stops an A/B run.
+    constexpr uint32_t kMaxNodes = 0x10000;
+    constexpr uint32_t kNext = uint32_t(offsetof(task::SortNode, sort_next));
+    const xmem::GuestAddr first = xmem::host<TaskManager>(call.ecx)->sort_first;
+    bool truncated = false;
+    const auto each = [&](auto visit) {
+        uint32_t steps = 0;
+        for (xmem::GuestAddr n = first; n != 0;) {
+            if (++steps > kMaxNodes) {
+                truncated = true;
+                return;
+            }
+            visit(n + kNext);
+            std::memcpy(&n, xmem::host<uint8_t>(n + kNext), 4);   // a node may be at any address
+        }
+    };
+    each_or_span(each, 4, out);
+    if (truncated) out.overflowed = true;
 }
 
 void collision_entry_added(const FootprintCall& call, Footprint& out) {

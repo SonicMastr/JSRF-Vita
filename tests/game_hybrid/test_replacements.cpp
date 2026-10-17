@@ -45,7 +45,7 @@ int __fastcall fast_wide(uint64_t, int) { return 0; }
 // - media: the media loader's handlers, the zone list and a folded list helper (22), and the three functions outside
 //   S1 they call (3), and the stereo nibble decoder (1);
 // - graffiti: the graffiti-spot registry at 0x002314B0 (21), the spot task (3) and the spot group (4);
-// - task: the root task class (4) and its killing (2), the task manager (6), and chains of children (1);
+// - task: the root task class (4) and its killing (2), the task manager (7), and chains of children (1);
 // - text: the text printer, the checkpoint list and the light (22), two folded setters (2), and the second batch:
 //   printing (4), the checkpoints' and the light's task methods (5 and 3), and a drawing object's constructor (1);
 // - collision: the collision world's entry list and block release (2);
@@ -57,9 +57,9 @@ struct AreaCount {
     size_t rows;
 };
 constexpr AreaCount kAreaRows[] = {{"rng", 4},      {"matrix", 41},  {"math", 60},     {"xapi", 25},   {"crt", 9},
-                                    {"progress", 67}, {"media", 26},  {"graffiti", 28}, {"task", 13},   {"text", 37},
+                                    {"progress", 67}, {"media", 26},  {"graffiti", 28}, {"task", 14},   {"text", 37},
                                     {"collision", 2}, {"draw", 2},    {"motion", 2},    {"random", 1},  {"digits", 1}};
-constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 67 + 26 + 28 + 13 + 37 + 2 + 2 + 2 + 1 + 1;
+constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 67 + 26 + 28 + 14 + 37 + 2 + 2 + 2 + 1 + 1;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {
