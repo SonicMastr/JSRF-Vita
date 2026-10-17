@@ -1,7 +1,7 @@
 #pragma once
 #include <game/recomp/cpu.h>
 namespace native::material_record {
-// Whole323-byte5C840. Fixed owned push/translate/point/pop mappings, normal
+// The whole 323-byte 0x0005C840. Fixed owned push/translate/point/pop mappings, normal
 // native execution without a Cpu-observing hook. All other calls stay dynamic.
 // Calls pushes returns for direct/dynamic calls; indirect_entry receives one
 // already pushed. tail uses the caller's existing return, never another CALL.

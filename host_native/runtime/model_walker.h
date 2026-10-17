@@ -1,7 +1,9 @@
 #pragma once
-// Native model animation traversal at0x0005E9B0 (308original bytes).
-// Authority: M16 native-hierarchy spec and original5E9B0..5EAE3; the exact
-// generated oracle and full-state differential proof remain outside Git.
+// The native model animation traversal at 0x0005E9B0 (308 original bytes).
+// Authority: the M16 native-hierarchy spec and the original 0x0005E9B0..0x0005EAE3.
+// The generated oracle and the full-state differential proof stay outside Git
+// (they are game code); tests/native/test_model_walker.cpp runs this body with
+// a fake call policy over hand-built graphs.
 #include <game/recomp/cpu.h>
 
 namespace native::model_walker {

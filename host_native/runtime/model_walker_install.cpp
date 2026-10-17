@@ -10,7 +10,7 @@ namespace {
 using game::recomp::Cpu;
 using xkrnl::CallConv;
 
-// Verified game/overrides/{matrix,math}.inc mappings, qualified by301's
+// Verified game/overrides/{matrix,math}.inc mappings, qualified by private run 301's
 // real-helper oracle. No arithmetic, guest residue or callback floor changes.
 template<uint32_t Address> struct Helper;
 #define MODEL_HELPER(address, function, convention) \
