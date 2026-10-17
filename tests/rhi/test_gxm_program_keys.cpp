@@ -5,6 +5,7 @@
 #include "gles2/gl_formats.h"
 #include "../xshader/microcode_builder.h"
 #include <cstring>
+#include <limits>
 #include <unordered_set>
 
 // M17-D10 program keys and the collector's derivation of them (plan Task 12).
@@ -167,6 +168,40 @@ TEST_CASE("GXM program keys: a bounded draw also yields the strict fallback key"
     const DrawKeys points = deriver.derive(frame, bounded, false);
     REQUIRE(points.strict_fallback.has_value());
     CHECK(points.strict_fallback->points);
+}
+
+TEST_CASE("GXM program keys: a deferred draw is decided from its own arena bytes, as GLES2 decides it") {
+    // VertexDrawData::create_deferred leaves the bounded/strict choice to the consumer (the FVL render-thread proof);
+    // GLES2 resolves it from the draw's arena range before choosing its pair (gles2/programs.cpp). The GXM keys must
+    // resolve it the same way, or every deferred draw would key the strict program.
+    const auto both = snapshot(program_words(false), true);
+    float constants[192][4]{};
+    std::string reason;
+    const auto deferred = [&] {
+        auto data = VertexDrawData::create_deferred(both, constants, 640, 480, 1, reason);
+        REQUIRE_MESSAGE(bool(data), reason);
+        return data;
+    };
+    FrameList frame;
+    const float vertices[3][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}};
+    DrawCall draw = nv2a_combiner_draw(deferred());
+    draw.vertices = frame.append(vertices, sizeof vertices);
+    KeyDeriver deriver;
+    const DrawKeys keys = deriver.derive(frame, draw, false);
+    CHECK(keys.vertex.lowering == Lowering::Bounded);
+    REQUIRE(keys.strict_fallback.has_value());
+    CHECK(keys.strict_fallback->lowering == Lowering::Strict);
+    CHECK(&draw.vertex_data->lowering() == draw.vertex_data->shader().bounded_lowering());
+
+    // A NaN in a vertex the draw uses keys the strict program and needs no fallback.
+    FrameList nan_frame;
+    float with_nan[3][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}};
+    with_nan[2][1] = std::numeric_limits<float>::quiet_NaN();
+    DrawCall strict = nv2a_combiner_draw(deferred());
+    strict.vertices = nan_frame.append(with_nan, sizeof with_nan);
+    const DrawKeys strict_keys = deriver.derive(nan_frame, strict, false);
+    CHECK(strict_keys.vertex.lowering == Lowering::Strict);
+    CHECK_FALSE(strict_keys.strict_fallback.has_value());
 }
 
 TEST_CASE("GXM program keys: fixed-function and pre-transformed vertex keys") {
