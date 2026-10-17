@@ -236,9 +236,14 @@ bool check_textures(SmokeRenderer& backend, unsigned& frames, std::string& err) 
         if (!execute(backend, frame, frames, err) || !pixel(backend, 320, expected, err)) return false;
     }
     {
-        // A quarter of the way from texel 0's centre to texel 1's.
+        // A quarter of the way from texel 0's centre to texel 1's. The SGX's bilinear filter weights the texels by the
+        // fraction truncated to 1/64: a sweep on the devkit (2026-10-17, this 2x2 texture, fractions k/64 and (k+.5)/64
+        // for every k) read weight k/64 for every fraction in [k/64, (k+1)/64), and k-1 at the exact k/64 itself (the
+        // interpolated coordinate lands a hair below it). So u = .375 exactly (fraction 16/64) drew 175, the 15/64 weight.
+        // Sampling mid-bin, fraction 16.5/64, makes the hardware's weight 16/64 = 1/4 whatever that last bit does; the
+        // reference is the 1/4 weight: 224 * 3/4 + 16 / 4 = 172 and so on.
         auto sampler = point; sampler.min = sampler.mag = rhi::Filter::Linear;
-        auto frame = begin(frames); draw(frame, select_texture(), .375f, .25f, sampler);
+        auto frame = begin(frames); draw(frame, select_texture(), (.5f + 16.5f / 64) / 2, .25f, sampler);
         const uint8_t expected[4] = {172,72,72,152};
         if (!execute(backend, frame, frames, err) || !pixel(backend, 320, expected, err)) return false;
     }
