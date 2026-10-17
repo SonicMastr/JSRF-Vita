@@ -7,6 +7,8 @@
 #include <xmem/guest.h>
 #include <xplat/xplat.h>
 
+#include <atomic>
+
 #include "log.h"
 
 namespace host::pacing {
@@ -14,6 +16,10 @@ namespace {
 
 DrawTickServices g_services;
 DrawTickConfig g_config;
+// Catch-up's state. Trivially destructible, like everything this hook touches: it runs inside guest code, where MSVC
+// must not put an exception record on the game's fs:[0] list (AGENTS "No exception records near guest code").
+CatchUpPolicy g_catch_up{1};
+std::atomic<uint64_t> g_tick_count{0};
 
 uint32_t& dword(uint32_t address) {
     return *g_services.dword_at(address);
@@ -24,6 +30,12 @@ uint32_t& dword(uint32_t address) {
 void set_draw_tick(const DrawTickServices& services, const DrawTickConfig& config) {
     g_services = services;
     g_config = config;
+    g_catch_up = CatchUpPolicy(config.catch_up_ticks);
+    g_tick_count.store(0, std::memory_order_relaxed);
+}
+
+uint64_t draw_tick_count() {
+    return g_tick_count.load(std::memory_order_relaxed);
 }
 
 uint64_t XCDECL draw_tick_point() {
@@ -32,6 +44,7 @@ uint64_t XCDECL draw_tick_point() {
     // 0x00013A80 runs with the object (0x00013F80 passes *(0x0022FCE0)), so this is only a guard.
     if (game == 0) return stamp;
     const uint32_t tick = dword(game + kGameTickOffset);
+    g_tick_count.fetch_add(1, std::memory_order_relaxed);
     if (g_config.on_tick) g_config.on_tick(tick);
     uint32_t& skip_present = dword(game + kSkipPresentOffset);
     // A tick the game leaves unpresented itself (an event transition) has no Present to stand in for.
@@ -40,6 +53,11 @@ uint64_t XCDECL draw_tick_point() {
         // The Present this tick no longer makes would have waited for the next field (PresentationInterval ONE).
         g_services.wait_for_next_field();
     }
+    // Logic catch-up (spec M16-D12): the policy sees every tick, the game's own unpresented ones included, and may set
+    // the same flag. No wait for a field: the next update should run at once.
+    if (g_config.catch_up_ticks > 1 && g_services.monotonic_ns != nullptr &&
+        g_catch_up.should_skip_present(g_services.monotonic_ns(), skip_present != 0))
+        skip_present = 1;
     return stamp;
 }
 
@@ -52,6 +70,7 @@ DrawTickServices jsrf_draw_tick_services() {
         return xapi::performance_ticks_from_ns(xkrnl::virtual_clock_now_ns().value_or(xplat_monotonic_ns()));
     };
     s.wait_for_next_field = &xd3d8::D3DDevice_BlockUntilVerticalBlank;
+    s.monotonic_ns = &xplat_monotonic_ns;
     return s;
 }
 
@@ -59,6 +78,9 @@ DrawTickConfig draw_tick_config(const Options& o, std::function<void(uint32_t ti
     DrawTickConfig config;
     config.skip_every = o.skip_draw_every;
     config.on_tick = std::move(on_tick);
+    // Deterministic mode must stay a function of the input: the command line refuses --catch-up above 1 there, and the
+    // Vita's default resolves to 1, so this is only a guard.
+    config.catch_up_ticks = o.deterministic ? 1 : o.catch_up_ticks;
     return config;
 }
 
@@ -72,6 +94,9 @@ void install_draw_tick(const DrawTickConfig& config, std::vector<lockstep::GameR
     if (config.skip_every != 0)
         log::write(log::Level::Info, "draw tick: the draw and Present of every tick with tick %% %u == %u skipped",
                    unsigned(config.skip_every), unsigned(config.skip_every - 1));
+    if (config.catch_up_ticks > 1)
+        log::write(log::Level::Info, "catch-up: up to %u game ticks per shown frame (spec M16-D12)",
+                   unsigned(config.catch_up_ticks));
 }
 
 }  // namespace host::pacing

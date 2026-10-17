@@ -1,10 +1,11 @@
 // The draw-tick hook at 0x0015FA20 (spec M16-D12): the game's RDTSC, called once per pacing-mode-0 tick right after
-// the update (0x00013B33). It hands the tick to an observer and, with --skip-draw-every, leaves chosen ticks
-// unpresented through game+0x74. The game object and the pointer to it are a buffer here.
+// the update (0x00013B33). It hands the tick to an observer, with --skip-draw-every leaves chosen ticks unpresented
+// through game+0x74, and with --catch-up leaves the ticks unpresented that the catch-up policy asks for. The game object and the pointer to it are a buffer here.
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "pacing/draw_tick.h"
@@ -20,6 +21,7 @@ constexpr uint32_t kObjectOffset = 0x100;
 std::vector<uint8_t> g_memory(kObjectOffset + 0x8840);
 int g_waits = 0;
 std::vector<uint32_t> g_observed;
+uint64_t g_clock_ns = 0;   // what the hook's injected monotonic clock reads (the catch-up policy's time)
 
 uint32_t* dword_at(uint32_t address) {
     if (address == host::pacing::kGameObjectPointer) return reinterpret_cast<uint32_t*>(&g_memory[0]);
@@ -30,6 +32,9 @@ uint32_t* dword_at(uint32_t address) {
 uint64_t fake_timestamp() {
     return 0x0123456789ABCDEFull;
 }
+uint64_t fake_monotonic_ns() {
+    return g_clock_ns;
+}
 void XBOXAPI fake_wait() {
     ++g_waits;
 }
@@ -38,6 +43,7 @@ DrawTickServices fake_services() {
     DrawTickServices s;
     s.dword_at = &dword_at;
     s.timestamp = &fake_timestamp;
+    s.monotonic_ns = &fake_monotonic_ns;
     s.wait_for_next_field = &fake_wait;
     return s;
 }
@@ -53,6 +59,7 @@ void reset_game(uint32_t tick, uint32_t skip_present) {
     game_dword(host::pacing::kSkipPresentOffset) = skip_present;
     g_waits = 0;
     g_observed.clear();
+    g_clock_ns = 0;
 }
 
 }  // namespace
@@ -113,4 +120,87 @@ TEST_CASE("draw tick hook: draw_tick_config takes --skip-draw-every and is inact
     CHECK(host::pacing::draw_tick_config(o).skip_every == 2u);
     const host::Options observed;
     CHECK(host::pacing::draw_tick_config(observed, [](uint32_t) {}).active());
+}
+
+namespace {
+constexpr uint64_t kMs = 1'000'000;
+}
+
+TEST_CASE("draw tick hook: catch-up sets game+0x74 for a lagging tick and never waits for a field") {
+    DrawTickConfig config;
+    config.catch_up_ticks = 3;
+    CHECK(config.active());
+    host::pacing::set_draw_tick(fake_services(), config);
+    reset_game(10, 0);
+    g_clock_ns = 5'000 * kMs;
+    host::pacing::draw_tick_point();   // the first tick anchors the policy: shown
+    CHECK(game_dword(host::pacing::kSkipPresentOffset) == 0);
+    g_clock_ns += 40 * kMs;            // 40 ms later: 23 ms behind the fixed 59.94 Hz tick rate
+    game_dword(host::pacing::kGameTickOffset) = 11;
+    host::pacing::draw_tick_point();
+    CHECK(game_dword(host::pacing::kSkipPresentOffset) == 1);
+    CHECK(g_waits == 0);   // unlike --skip-draw-every: catch-up exists to run the next update at once
+}
+
+TEST_CASE("draw tick hook: catch-up leaves the game's own unpresented flag alone and a tick on time presented") {
+    DrawTickConfig config;
+    config.catch_up_ticks = 2;
+    host::pacing::set_draw_tick(fake_services(), config);
+    reset_game(0, 0);
+    g_clock_ns = 1'000 * kMs;
+    host::pacing::draw_tick_point();
+    g_clock_ns += 17 * kMs;   // on time: 0.3 ms over one period is not a period behind
+    host::pacing::draw_tick_point();
+    CHECK(game_dword(host::pacing::kSkipPresentOffset) == 0);
+    game_dword(host::pacing::kSkipPresentOffset) = 2;   // the game's own (any non-zero value)
+    g_clock_ns += 60 * kMs;
+    host::pacing::draw_tick_point();
+    CHECK(game_dword(host::pacing::kSkipPresentOffset) == 2);
+    CHECK(g_waits == 0);
+}
+
+TEST_CASE("draw tick hook: with catch-up 1 the clock is never needed and nothing is skipped") {
+    DrawTickConfig config;
+    config.on_tick = [](uint32_t) {};
+    DrawTickServices services = fake_services();
+    services.monotonic_ns = nullptr;
+    host::pacing::set_draw_tick(services, config);
+    reset_game(0, 0);
+    host::pacing::draw_tick_point();
+    CHECK(game_dword(host::pacing::kSkipPresentOffset) == 0);
+}
+
+TEST_CASE("draw tick hook: counts the mode 0 ticks it sees") {
+    host::pacing::set_draw_tick(fake_services(), DrawTickConfig{});
+    CHECK(host::pacing::draw_tick_count() == 0);
+    reset_game(0, 0);
+    host::pacing::draw_tick_point();
+    host::pacing::draw_tick_point();
+    host::pacing::draw_tick_point();
+    CHECK(host::pacing::draw_tick_count() == 3);
+    host::pacing::set_draw_tick(fake_services(), DrawTickConfig{});
+    CHECK(host::pacing::draw_tick_count() == 0);
+}
+
+TEST_CASE("draw tick hook: draw_tick_config takes --catch-up, but never in a deterministic run") {
+    host::Options o;
+    CHECK(o.catch_up_ticks == 1u);
+    CHECK_FALSE(host::pacing::draw_tick_config(o).active());
+    o.catch_up_ticks = 3;
+    CHECK(host::pacing::draw_tick_config(o).active());
+    CHECK(host::pacing::draw_tick_config(o).catch_up_ticks == 3u);
+    o.deterministic = true;   // the command line refuses this pair; the hook refuses it too
+    CHECK_FALSE(host::pacing::draw_tick_config(o).active());
+}
+
+TEST_CASE("draw tick hook: install_draw_tick adds the game patch for catch-up and for nothing else") {
+    std::vector<host::lockstep::GameReplacement> replacements;
+    host::pacing::install_draw_tick(DrawTickConfig{}, replacements);
+    CHECK(replacements.empty());
+    DrawTickConfig config;
+    config.catch_up_ticks = 3;
+    host::pacing::install_draw_tick(config, replacements);
+    REQUIRE(replacements.size() == 1);
+    CHECK(std::string(replacements[0].name) == "draw_tick");
+    host::pacing::set_draw_tick(fake_services(), DrawTickConfig{});
 }
