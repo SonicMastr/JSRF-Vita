@@ -210,7 +210,7 @@ if(VITA)
   endif()
   target_compile_definitions(rhi PRIVATE JSRF_VITA_SHADER_CACHE_DIR="${JSRF_VITA_SHADER_CACHE_DIR}"
     JSRF_VITA_SHADER_CACHE_TAG="${JSRF_VITA_SHADER_CACHE_TAG}")
-  set(JSRF_VITAGL_LIBRARY "" CACHE FILEPATH "User-built vitaGL archive; profiling flags belong to this driver")
+  set(JSRF_VITAGL_LIBRARY "" CACHE FILEPATH "vitaGL archive (scripts/build_vitagl.sh); empty: VitaSDK's installed one")
   if(JSRF_VITAGL_LIBRARY)
     if(NOT EXISTS "${JSRF_VITAGL_LIBRARY}")
       message(FATAL_ERROR "JSRF_VITAGL_LIBRARY does not exist: ${JSRF_VITAGL_LIBRARY}")
@@ -219,38 +219,32 @@ if(VITA)
   else()
     find_library(rhi_vitagl_archive vitaGL REQUIRED)
   endif()
-  if(JSRF_VITA_RAZOR)
-    # Profiling and display heartbeats are vitaGL's HAVE_DEVKIT/HAVE_RAZOR
-    # implementation. Never interpose on GXM initialization or submission.
-    execute_process(COMMAND "${CMAKE_NM}" -u "${rhi_vitagl_archive}"
-      RESULT_VARIABLE rhi_vitagl_nm_result OUTPUT_VARIABLE rhi_vitagl_imports
-      ERROR_VARIABLE rhi_vitagl_nm_error)
-    if(NOT rhi_vitagl_nm_result EQUAL 0 OR
-       NOT rhi_vitagl_imports MATCHES "sceRazorGpuCaptureEnableSalvage" OR
-       NOT rhi_vitagl_imports MATCHES "sceGxmPadHeartbeat")
-      message(FATAL_ERROR "Razor requires vitaGL built with HAVE_DEVKIT=1 (includes HAVE_RAZOR); set JSRF_VITAGL_LIBRARY to that archive")
-    endif()
-    if(NOT JSRF_VITA_RAZOR_GPU_TRACE AND NOT rhi_vitagl_imports MATCHES "sceRazorCpuSync")
-      message(FATAL_ERROR "CPU capture requires vitaGL HAVE_CPU_TRACER=1; GPU timing builds should omit that flag")
-    endif()
-    if(JSRF_VITA_RAZOR_GPU_TRACE AND rhi_vitagl_imports MATCHES "sceRazorCpuSync")
-      message(FATAL_ERROR "Use a separate vitaGL GPU profiling archive without HAVE_CPU_TRACER=1")
-    endif()
-  endif()
-  file(SHA256 "${rhi_vitagl_archive}" rhi_vitagl_sha256)
-  set(rhi_vitagl_cache_verified 0)
-  # Exact ARM serializer bytes and relocations match the trusted archive.
-  # Profiling variants retain separate full driver identities in each record
-  # (2026-10-13-m16-vitagl-only.md); arbitrary user archives stay unverified.
-  if(rhi_vitagl_sha256 STREQUAL "11e733b57b5cb486ea77d7d9e180ec6ab0fcf976f3e549059e0f5404d227c2a1" OR
-     rhi_vitagl_sha256 STREQUAL "adba70e4d7f3d4ef8aac4be49772366a4b2c8bf1bbe113b08d594c834b464597" OR
-     rhi_vitagl_sha256 STREQUAL "3ecb04aba6e94b054de74f5f7917300b72991209796b0fda4938920586bcbc88" OR
-     rhi_vitagl_sha256 STREQUAL "7f118305a3c538ae711e7961839168519b6e6ff9a51d0898d0468e4ca3dc7a4b" OR
-     rhi_vitagl_sha256 STREQUAL "2cfcb43d4e8625bd4bdfe84a2d28eab0b0c25120cf9e39b865c684be813fdcb5")
-    set(rhi_vitagl_cache_verified 1)
-  else()
+  # What the archive is (cmake/vitagl_identity.cmake): its SHA-256, whether its compressed uploads read the caller's
+  # bytes after the call (TEXTURE_UPLOADS_SPEEDHACK=1: the direct uploader, gles2/vita_compressed_uploader.h), and
+  # whether the shader cache may parse its program serialization (program_cache.h). Known archives are listed below;
+  # scripts/build_vitagl.sh's archives describe themselves in a sidecar.
+  include(cmake/vitagl_identity.cmake)
+  jsrf_vitagl_identity(ARCHIVE "${rhi_vitagl_archive}" NM "${CMAKE_NM}"
+    RAZOR "${JSRF_VITA_RAZOR}" GPU_TRACE "${JSRF_VITA_RAZOR_GPU_TRACE}"
+    PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/vitagl/ed51b21-makefile-strict.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/vitagl/ed51b21-gpu_utils-const.patch"
+    # The M16 devkit's speedhack archives, scripts/build_vitagl.sh's razor-gpu (7f118305) and razor-cpu (2cfcb43d)
+    # profiles as first built (2026-10-13-m16-vitagl-only.md): the same objects, with time stamps in their headers.
+    DIRECT_SHAS 7f118305a3c538ae711e7961839168519b6e6ff9a51d0898d0468e4ca3dc7a4b
+                2cfcb43d4e8625bd4bdfe84a2d28eab0b0c25120cf9e39b865c684be813fdcb5
+    # Archives whose serializer bytes and relocations match the trusted one: VitaSDK's installed vitaGL (11e733b5)
+    # and the M16 profiling and speedhack builds. Each record's driver string holds the archive's own SHA-256.
+    CACHE_SHAS 11e733b57b5cb486ea77d7d9e180ec6ab0fcf976f3e549059e0f5404d227c2a1
+               adba70e4d7f3d4ef8aac4be49772366a4b2c8bf1bbe113b08d594c834b464597
+               3ecb04aba6e94b054de74f5f7917300b72991209796b0fda4938920586bcbc88
+               7f118305a3c538ae711e7961839168519b6e6ff9a51d0898d0468e4ca3dc7a4b
+               2cfcb43d4e8625bd4bdfe84a2d28eab0b0c25120cf9e39b865c684be813fdcb5
+    OUT_SHA rhi_vitagl_sha256 OUT_DIRECT rhi_vitagl_direct_source OUT_CACHE rhi_vitagl_cache_verified)
+  if(NOT rhi_vitagl_cache_verified)
     message(STATUS "vitaGL archive has unverified program serialization; shader cache disabled")
   endif()
+  message(STATUS "vitaGL archive ${rhi_vitagl_sha256}: direct compressed uploads ${rhi_vitagl_direct_source}, "
+    "verified shader cache ${rhi_vitagl_cache_verified}")
   target_compile_definitions(rhi PRIVATE JSRF_VITAGL_SHA256="${rhi_vitagl_sha256}"
     JSRF_VITAGL_CACHE_VERIFIED=${rhi_vitagl_cache_verified})
   # Link the same archive whose checksum identifies shader-cache serialization.
@@ -260,13 +254,6 @@ if(VITA)
   if(JSRF_VITA_RAZOR)
     # Static archives resolve left to right: vitaGL introduces these imports.
     target_link_libraries(rhi PRIVATE SceRazorCapture_stub SceRazorHud_stub)
-  endif()
-  # Archives built with TEXTURE_UPLOADS_SPEEDHACK=1 read a compressed level's source bytes after the call returns, so
-  # they take the direct uploader and its completion (gles2/vita_compressed_uploader.h, vita_upload_completion.h).
-  set(rhi_vitagl_direct_source 0)
-  if(rhi_vitagl_sha256 STREQUAL "7f118305a3c538ae711e7961839168519b6e6ff9a51d0898d0468e4ca3dc7a4b" OR
-     rhi_vitagl_sha256 STREQUAL "2cfcb43d4e8625bd4bdfe84a2d28eab0b0c25120cf9e39b865c684be813fdcb5")
-    set(rhi_vitagl_direct_source 1)
   endif()
   target_compile_definitions(rhi PRIVATE JSRF_VITAGL_DIRECT_SOURCE_VERIFIED=${rhi_vitagl_direct_source})
 else()
