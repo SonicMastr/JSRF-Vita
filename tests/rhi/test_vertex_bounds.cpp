@@ -1,0 +1,363 @@
+// The bounded-attribute scan (rhi/vertex_bounds.h): one inline pass over the vertex bytes that must select exactly what
+// the per-attribute xshader::vertex_values_bounded scan selected. The old scan is kept below as the oracle.
+#include <doctest/doctest.h>
+#include <rhi/vertex_bounds.h>
+#include <rhi/vertex_payload.h>
+#include <xshader/gpu_vertex.h>
+#include "../xshader/microcode_builder.h"
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <thread>
+#include <vector>
+
+namespace {
+
+// The pre-change implementation of rhi::vertex_attributes_bounded (libs/rhi/src/vertex_payload.cpp): one memcpy and one
+// out-of-line xshader call per attribute of every vertex. Test oracle only.
+bool oracle_vertex_bounded(const uint8_t* bytes, const rhi::VertexLayout& layout) {
+    bool bounded = true;
+    for (size_t i = 0; i < layout.count && i < 8; ++i) {
+        const auto& attribute = layout.attributes[i];
+        if (attribute.type == rhi::AttribType::UByte4Norm) continue;
+        const size_t lanes = size_t(attribute.type) + 1;
+        float values[4];
+        std::memcpy(values, bytes + attribute.offset, lanes * sizeof(float));
+        bounded &= xshader::vertex_values_bounded(values, lanes);
+    }
+    return bounded;
+}
+bool oracle_bounded(const uint8_t* vertices, size_t count, const rhi::VertexLayout& layout) {
+    bool bounded = true;
+    for (size_t vertex = 0; vertex < count; ++vertex)
+        bounded &= oracle_vertex_bounded(vertices + vertex * layout.stride, layout);
+    return bounded;
+}
+bool oracle_bounded(const uint8_t* vertices, const uint16_t* order, size_t count, const rhi::VertexLayout& layout) {
+    bool bounded = true;
+    for (size_t i = 0; i < count; ++i)
+        bounded &= oracle_vertex_bounded(vertices + size_t(order[i]) * layout.stride, layout);
+    return bounded;
+}
+
+float from_bits(uint32_t bits) { float value; std::memcpy(&value, &bits, 4); return value; }
+
+struct Random {
+    uint64_t state;
+    uint32_t next() { // xorshift64*: fixed seeds keep a failure reproducible
+        state ^= state >> 12; state ^= state << 25; state ^= state >> 27;
+        return uint32_t((state * 0x2545F4914F6CDD1DULL) >> 32);
+    }
+    uint32_t below(uint32_t limit) { return next() % limit; }
+};
+
+// The values that decide the predicate: either side of the 2^24 limit, NaNs of both kinds, infinities, zeros, subnormals.
+const uint32_t kInteresting[] = {
+    0x00000000u, 0x80000000u, 0x00000001u, 0x007FFFFFu, 0x00800000u, 0x3F800000u, 0xBF800000u,
+    0x4B7FFFFFu, 0x4B800000u, 0x4B800001u, 0xCB7FFFFFu, 0xCB800000u, 0xCB800001u, // 2^24 and its neighbours, both signs
+    0x7F7FFFFFu, 0x7F800000u, 0xFF800000u, 0x7F800001u, 0x7FC00000u, 0xFFC00000u, 0x7FFFFFFFu, 0xFFFFFFFFu,
+};
+}
+
+// The scan's predicate on one lane word: the sign-cleared bits against the limit (rhi/vertex_bounds.cpp keeps the maximum of
+// these over all lanes, which is the same decision as the AND of the per-lane verdicts because the predicate is a threshold).
+bool scan_predicate(uint32_t bits) { return (bits & 0x7FFFFFFFu) <= xshader::kBoundedMagnitudeBits; }
+
+TEST_CASE("the bounded predicate on float bits matches xshader::vertex_value_bounded on a dense sweep of float32") {
+    static_assert(xshader::kBoundedMagnitudeBits == 0x4B800000u, "2^24 as float32 bits");
+    // Not all 2^32 patterns (that test is the next one, skipped by default: tens of seconds in a debug build, since
+    // the oracle is an out-of-line call). The oracle is a pure function of the bits, so the sweep takes: every sign and
+    // exponent with the mantissas that matter (zero, one, every single bit, every run of low ones, all-ones, and
+    // their neighbours), +-70000 patterns around each boundary (the limit, 0, infinity/NaN), and 2M random patterns.
+    std::vector<uint32_t> patterns;
+    Random rng{0xB0B0B0B};
+    std::vector<uint32_t> mantissas = {0, 1, 2, 3, 0x7FFFFF, 0x7FFFFE, 0x7FFFFD, 0x400000, 0x400001, 0x3FFFFF};
+    for (uint32_t k = 0; k < 23; ++k)
+        for (int delta = -1; delta <= 1; ++delta) {
+            mantissas.push_back(((1u << k) + uint32_t(delta)) & 0x7FFFFF);
+            mantissas.push_back(((1u << k) - 1u + uint32_t(delta)) & 0x7FFFFF);
+        }
+    for (uint32_t sign = 0; sign < 2; ++sign)
+        for (uint32_t exponent = 0; exponent < 256; ++exponent) {
+            for (uint32_t mantissa : mantissas) patterns.push_back((sign << 31) | (exponent << 23) | mantissa);
+            for (int i = 0; i < 64; ++i) patterns.push_back((sign << 31) | (exponent << 23) | (rng.next() & 0x7FFFFF));
+        }
+    for (uint32_t center : {0x4B800000u, 0xCB800000u, 0x00000000u, 0x80000000u, 0x7F800000u, 0xFF800000u, 0x00800000u})
+        for (int delta = -70000; delta <= 70000; ++delta) patterns.push_back(center + uint32_t(delta));
+    for (int i = 0; i < 2000000; ++i) patterns.push_back(rng.next());
+    uint64_t mismatches = 0;
+    for (uint32_t bits : patterns) mismatches += xshader::vertex_value_bounded(from_bits(bits)) != scan_predicate(bits);
+    CHECK(mismatches == 0);
+}
+
+TEST_CASE("the bounded predicate on float bits matches xshader::vertex_value_bounded for every one of 2^32 float32 patterns"
+          * doctest::skip()) {
+    // Run on demand: jsrf_tests --no-skip -tc="*every one of 2^32*". Measured 6 to 25 s on 16 threads in a debug build.
+    const unsigned threads = std::max(1u, std::min(16u, std::thread::hardware_concurrency()));
+    std::atomic<uint64_t> mismatches{0};
+    std::vector<std::thread> pool;
+    for (unsigned t = 0; t < threads; ++t)
+        pool.emplace_back([&, t] {
+            uint64_t local = 0;
+            // Interleaved 64K-pattern blocks: every thread covers the whole range (all exponents, signs, mantissas).
+            for (uint64_t block = t; block < (uint64_t(1) << 32) / 65536; block += threads)
+                for (uint32_t i = 0; i < 65536; ++i) {
+                    const uint32_t bits = uint32_t(block * 65536 + i);
+                    local += xshader::vertex_value_bounded(from_bits(bits)) != scan_predicate(bits);
+                }
+            mismatches += local;
+        });
+    for (auto& thread : pool) thread.join();
+    CHECK(mismatches.load() == 0);
+}
+
+TEST_CASE("the scan decides one lane like xshader::vertex_value_bounded, in every lane of every vector path") {
+    // Four 4-float layouts: aligned stride 16 (word path), padded stride 36, unaligned offset (generic path), Float1 tail.
+    struct Shape { uint16_t stride; uint16_t offset; rhi::AttribType type; };
+    const Shape shapes[] = {
+        {16, 0, rhi::AttribType::Float4}, {36, 8, rhi::AttribType::Float4}, {21, 5, rhi::AttribType::Float4},
+        {20, 16, rhi::AttribType::Float1}, {12, 4, rhi::AttribType::Float2}, {132, 128, rhi::AttribType::Float1},
+        {128, 124, rhi::AttribType::Float1}, {7, 3, rhi::AttribType::Float1},
+    };
+    Random rng{0x1234567};
+    std::vector<uint32_t> patterns(std::begin(kInteresting), std::end(kInteresting));
+    for (uint32_t exponent = 0; exponent < 256; ++exponent)       // every exponent, both signs, edge mantissas
+        for (uint32_t mantissa : {0u, 1u, 0x400000u, 0x7FFFFFu})
+            for (uint32_t sign : {0u, 1u})
+                patterns.push_back((sign << 31) | (exponent << 23) | mantissa);
+    for (int i = 0; i < 20000; ++i) patterns.push_back(rng.next());
+    for (const auto& shape : shapes) {
+        rhi::VertexLayout layout;
+        layout.stride = shape.stride; layout.count = 1;
+        layout.attributes[0] = {rhi::AttribSlot(0), shape.type, shape.offset};
+        const size_t lanes = size_t(shape.type) + 1;
+        const rhi::VertexBoundsScan scan(layout);
+        std::vector<uint8_t> bytes(shape.stride + 4, 0xFF); // bytes outside the attribute are NaN as floats
+        for (size_t lane = 0; lane < lanes; ++lane)
+            for (uint32_t bits : patterns) {
+                std::fill(bytes.begin(), bytes.end(), uint8_t(0xFF));
+                for (size_t other = 0; other < lanes; ++other) std::memcpy(&bytes[shape.offset + other * 4], "\0\0\0\0", 4);
+                std::memcpy(&bytes[shape.offset + lane * 4], &bits, 4);
+                const bool expected = xshader::vertex_value_bounded(from_bits(bits));
+                if (scan.bounded(bytes.data(), 1) != expected) {
+                    CAPTURE(shape.stride); CAPTURE(shape.offset); CAPTURE(lane); CAPTURE(bits);
+                    FAIL_CHECK("scan disagrees with vertex_value_bounded");
+                    return;
+                }
+            }
+    }
+}
+
+TEST_CASE("the scan agrees with the oracle on whole runs of consecutive float patterns") {
+    // Float4 at stride 16 over 2^32 patterns, 4096 per call: the scan's verdict on a block is the AND of its values.
+    rhi::VertexLayout layout;
+    layout.stride = 16; layout.count = 1;
+    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
+    const rhi::VertexBoundsScan scan(layout);
+    const unsigned threads = std::max(1u, std::min(16u, std::thread::hardware_concurrency()));
+    std::atomic<uint64_t> mismatches{0};
+    std::vector<std::thread> pool;
+    for (unsigned t = 0; t < threads; ++t)
+        pool.emplace_back([&, t] {
+            std::vector<uint32_t> words(16384);
+            uint64_t local = 0;
+            const uint64_t blocks = (uint64_t(1) << 32) / words.size();
+            // Sparse: every 257th block (about two blocks per sign and exponent) keeps the test under a second. Four more
+            // blocks end exactly on, or run one past, 2^24 and -2^24: the first of each pair is entirely bounded
+            // (its last word is the limit itself), the second has one unbounded word at its end.
+            const uint64_t limit = xshader::kBoundedMagnitudeBits;
+            const uint64_t special[] = {limit - words.size() + 1, limit - words.size() + 2,
+                                        (limit | 0x80000000ull) - words.size() + 1,
+                                        (limit | 0x80000000ull) - words.size() + 2};
+            const uint64_t sparse = blocks / 257 + 1;
+            for (uint64_t index = t; index < sparse + 4; index += threads) {
+                const uint64_t first = index < sparse ? index * 257 * words.size() : special[index - sparse];
+                for (uint32_t i = 0; i < words.size(); ++i) words[i] = uint32_t(first + i);
+                const auto* bytes = reinterpret_cast<const uint8_t*>(words.data());
+                bool expected = true;
+                for (uint32_t word : words) expected &= xshader::vertex_value_bounded(from_bits(word));
+                local += scan.bounded(bytes, words.size() / 4) != expected;
+            }
+            mismatches += local;
+        });
+    for (auto& thread : pool) thread.join();
+    CHECK(mismatches.load() == 0);
+}
+
+TEST_CASE("random layouts and vertex data select exactly what the per-attribute scan selected") {
+    Random rng{0xC0FFEE};
+    const rhi::AttribType types[] = {rhi::AttribType::Float1, rhi::AttribType::Float2, rhi::AttribType::Float3,
+                                     rhi::AttribType::Float4, rhi::AttribType::UByte4Norm};
+    size_t bounded_cases = 0, unbounded_cases = 0, word_path = 0;
+    for (int round = 0; round < 4000; ++round) {
+        rhi::VertexLayout layout;
+        const bool aligned = rng.below(4) != 0;                       // mostly 4-byte layouts, some odd ones
+        layout.stride = uint16_t(aligned ? 4 * (1 + rng.below(40)) : 3 + rng.below(150));
+        layout.count = uint8_t(1 + rng.below(8));
+        for (size_t i = 0; i < layout.count; ++i) {
+            auto type = types[rng.below(5)];
+            const size_t size = type == rhi::AttribType::UByte4Norm ? 4 : (size_t(type) + 1) * 4;
+            if (size > layout.stride) type = rhi::AttribType::UByte4Norm;
+            const size_t bytes = type == rhi::AttribType::UByte4Norm ? 4 : (size_t(type) + 1) * 4;
+            if (bytes > layout.stride) { layout.count = uint8_t(i); break; }
+            size_t offset = rng.below(uint32_t(layout.stride - bytes + 1));
+            if (aligned) offset &= ~size_t(3);
+            layout.attributes[i] = {rhi::AttribSlot(i), type, uint16_t(offset)};
+        }
+        if (!layout.count) continue;
+        const size_t vertices = 1 + rng.below(40);
+        std::vector<uint8_t> bytes(vertices * layout.stride);
+        for (auto& byte : bytes) byte = uint8_t(rng.next());
+        // Mostly bounded floats; padding and UByte4 bytes stay random (NaN-looking), which no attribute reads.
+        for (size_t v = 0; v < vertices; ++v)
+            for (size_t i = 0; i < layout.count; ++i) {
+                const auto& a = layout.attributes[i];
+                if (a.type == rhi::AttribType::UByte4Norm) continue;
+                for (size_t lane = 0; lane <= size_t(a.type); ++lane) {
+                    uint32_t bits;
+                    const float value = float(int(rng.below(2001)) - 1000) * 0.37f;
+                    std::memcpy(&bits, &value, 4);
+                    std::memcpy(&bytes[v * layout.stride + a.offset + lane * 4], &bits, 4);
+                }
+            }
+        // Sometimes inject one exceptional value into a float lane (at any vertex, including the first and last).
+        if (rng.below(3) != 0) {
+            const size_t v = rng.below(uint32_t(vertices));
+            const auto& a = layout.attributes[rng.below(layout.count)];
+            if (a.type != rhi::AttribType::UByte4Norm) {
+                const uint32_t bits = kInteresting[rng.below(uint32_t(std::size(kInteresting)))];
+                std::memcpy(&bytes[v * layout.stride + a.offset + rng.below(uint32_t(a.type) + 1) * 4], &bits, 4);
+            }
+        }
+        const rhi::VertexBoundsScan scan(layout);
+        word_path += scan.word_masked();
+        const bool expected = oracle_bounded(bytes.data(), vertices, layout);
+        CAPTURE(round); CAPTURE(layout.stride); CAPTURE(int(layout.count));
+        CHECK(scan.bounded(bytes.data(), vertices) == expected);
+        CHECK(rhi::vertex_attributes_bounded(bytes.data(), vertices, layout) == expected);
+        CHECK(rhi::vertex_attributes_bounded(bytes.data(), 0, layout));
+        // Indexed (compacted) draws: any order, repeats allowed, a subset of the vertices.
+        std::vector<uint16_t> order(1 + rng.below(30));
+        for (auto& index : order) index = uint16_t(rng.below(uint32_t(vertices)));
+        const bool expected_indexed = oracle_bounded(bytes.data(), order.data(), order.size(), layout);
+        CHECK(scan.bounded(bytes.data(), order.data(), order.size()) == expected_indexed);
+        CHECK(rhi::vertex_attributes_bounded(bytes.data(), order.data(), order.size(), layout) == expected_indexed);
+        (expected ? bounded_cases : unbounded_cases) += 1;
+    }
+    // The cases must exercise both verdicts and the word-mask path, or the test proves little.
+    CHECK(bounded_cases > 200);
+    CHECK(unbounded_cases > 200);
+    CHECK(word_path > 500);
+}
+
+TEST_CASE("the scan reads nothing outside the vertices it is given") {
+    // FLOAT3 at 0 and a FLOAT2 at 20 of a 32-byte vertex: the last vertex ends exactly at the buffer's end, with a
+    // guard of NaN bytes on both sides that a scan reading past a vertex would find.
+    rhi::VertexLayout layout;
+    layout.stride = 32; layout.count = 2;
+    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float3, 0};
+    layout.attributes[1] = {rhi::AttribSlot(1), rhi::AttribType::Float2, 20};
+    std::vector<uint8_t> buffer(64 + 3 * 32, 0xFF);
+    uint8_t* vertices = buffer.data() + 32;
+    for (size_t v = 0; v < 3; ++v) {
+        std::memset(vertices + v * 32, 0, 32);
+        std::memset(vertices + v * 32 + 12, 0xFF, 8); // bytes 12..19: padding no attribute reads
+        std::memset(vertices + v * 32 + 28, 0xFF, 4);
+    }
+    const rhi::VertexBoundsScan scan(layout);
+    CHECK(scan.bounded(vertices, 3));
+    CHECK(scan.bounded(vertices, 0));
+}
+
+TEST_CASE("the scan is exact when an attribute reads past the stride") {
+    // A malformed layout: the old scan read through to the next vertex, so the new one must too.
+    rhi::VertexLayout layout;
+    layout.stride = 8; layout.count = 1;
+    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
+    std::vector<uint8_t> bytes(3 * 8 + 8, 0);
+    const rhi::VertexBoundsScan scan(layout);
+    CHECK(scan.bounded(bytes.data(), 2) == oracle_bounded(bytes.data(), 2, layout));
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::memcpy(bytes.data() + 8 + 4, &nan, 4); // lane 3 of vertex 0 is lane 1 of vertex 1
+    CHECK(scan.bounded(bytes.data(), 2) == oracle_bounded(bytes.data(), 2, layout));
+    CHECK_FALSE(scan.bounded(bytes.data(), 2));
+    CHECK(scan.bounded(bytes.data(), 1) == oracle_bounded(bytes.data(), 1, layout));
+}
+
+namespace {
+// A snapshot that has a bounded program: out = c59 * v3 + c59, one constant slot bound.
+std::shared_ptr<const rhi::VertexProgramSnapshot> bounded_snapshot(bool with_bounded_program) {
+    xshader::Instruction ins;
+    ins.mac = xshader::MacOp::Mad; ins.a.type = xshader::RegType::Input;
+    ins.b.type = ins.c.type = xshader::RegType::Constant;
+    ins.input_index = 3; ins.constant_index = -37;
+    ins.output = xshader::Output::Pos; ins.output_mask = 15; ins.final = true;
+    xshader::VertexGlslLimits limits;
+    if (with_bounded_program) limits.arithmetic = xshader::VertexArithmetic::Bounded;
+    std::string reason;
+    auto snapshot = rhi::VertexProgramSnapshot::create(xshader::Program{{ins}}, limits, reason);
+    REQUIRE_MESSAGE(bool(snapshot), reason);
+    return snapshot;
+}
+}
+
+TEST_CASE("a draw whose constants are unbounded never has its vertex bytes read") {
+    const auto both = bounded_snapshot(true);
+    const auto strict = bounded_snapshot(false);
+    REQUIRE(both->bounded_lowering() != nullptr);
+    rhi::VertexLayout layout;
+    layout.stride = 16; layout.count = 1;
+    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
+    // A pointer that cannot be read: the scan would crash on it, so reaching it is a failure.
+    const rhi::VertexBytesToProve unreadable{reinterpret_cast<const uint8_t*>(sizeof(void*)), nullptr, 1000, &layout};
+    float constants[192][4]{};
+    std::string reason;
+    const size_t slot = both->lowered().constants.at(0);
+    for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::nextafter(0x1p24f, 1.0e30f),
+                      -std::numeric_limits<float>::infinity()}) {
+        constants[slot][2] = bad;
+        auto data = rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, unreadable);
+        REQUIRE(bool(data));
+        CHECK(&data->lowering() == &both->lowered());
+        CHECK(std::memcmp(data->constants()[0].data(), constants[slot], 16) == 0);
+    }
+    constants[slot][2] = 0;
+    // No bounded program: the vertex bytes are not read either, and the strict program is used.
+    auto data = rhi::VertexDrawData::create(strict, constants, 640, 480, 1, reason, unreadable);
+    REQUIRE(bool(data));
+    CHECK(&data->lowering() == &strict->lowered());
+    // An invalid target is refused before anything is read.
+    CHECK_FALSE(bool(rhi::VertexDrawData::create(both, constants, 0, 480, 1, reason, unreadable)));
+}
+
+TEST_CASE("a draw with bounded constants takes the bounded program exactly when its vertex bytes are bounded") {
+    const auto both = bounded_snapshot(true);
+    rhi::VertexLayout layout;
+    layout.stride = 16; layout.count = 1;
+    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float4, 0};
+    float vertices[3][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}};
+    const auto* bytes = reinterpret_cast<const uint8_t*>(vertices);
+    float constants[192][4]{};
+    std::string reason;
+    const auto select = [&](const rhi::VertexBytesToProve& prove) {
+        auto data = rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, prove);
+        REQUIRE(bool(data));
+        return &data->lowering() == both->bounded_lowering();
+    };
+    CHECK(select({bytes, nullptr, 3, &layout}));
+    const uint16_t order[] = {2, 0};
+    CHECK(select({bytes, order, 2, &layout}));
+    vertices[1][2] = std::numeric_limits<float>::infinity();
+    CHECK_FALSE(select({bytes, nullptr, 3, &layout}));
+    CHECK(select({bytes, order, 2, &layout}));      // vertex 1 is not drawn
+    CHECK(select({bytes, nullptr, 1, &layout}));
+    // The VertexConstantRegisters overload makes the same choice.
+    rhi::VertexConstantRegisters registers;
+    auto data = rhi::VertexDrawData::create(both, registers, 640, 480, 1, reason,
+                                            rhi::VertexBytesToProve{bytes, nullptr, 3, &layout});
+    REQUIRE(bool(data));
+    CHECK(&data->lowering() == &both->lowered());
+}

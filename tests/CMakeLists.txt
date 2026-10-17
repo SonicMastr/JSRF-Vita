@@ -165,6 +165,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.c
   rhi/test_stage_source_gpu.cpp
   rhi/test_glsl_vertex_gpu.cpp
   rhi/test_vertex_payload.cpp
+  rhi/test_vertex_bounds.cpp
   rhi/test_native_vertex_backend.cpp
   rhi/test_gles2_inputs.cpp rhi/test_gles2_mapping.cpp rhi/test_gles2_driver.cpp rhi/test_smoke_scene.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_draw_uniforms.cpp)

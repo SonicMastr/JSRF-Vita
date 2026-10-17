@@ -8,12 +8,14 @@
 #include <xshader/native_vertex.h>
 #include "rhi/draw_types.h"
 #include "rhi/vertex_constants.h"
+#include "rhi/vertex_bounds.h"
 
 namespace rhi {
 // Bounded vertex arithmetic (xshader/gpu_vertex.h VertexArithmetic): true when
 // every float lane the layout reads, in vertices [0, count), passes
 // xshader::vertex_value_bounded. Normalized-byte attributes are within [0, 1]
-// and are not read. One pass over the bytes, without branching per value.
+// and are not read. One pass over the bytes, without branching per value
+// (VertexBoundsScan, rhi/vertex_bounds.h).
 bool vertex_attributes_bounded(const uint8_t* vertices, size_t count, const VertexLayout& layout);
 // The same proof for a compacted indexed draw (xd3d8 IndexedVertices), whose
 // GPU vertices are vertices order[0], ..., order[count - 1] of `vertices`
@@ -77,6 +79,15 @@ public:
     static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
         const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason,
         bool attributes_bounded = false, uint64_t constant_generation = 0);
+    // The same, with the vertex bytes to prove instead of a verdict. The constants are checked first, and the bytes
+    // only when the snapshot has a bounded program and every bound constant passed: a draw that cannot take the bounded
+    // program never pays for the vertex pass. The verdict is the one vertex_attributes_bounded gives for these bytes.
+    static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
+        const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
+        const VertexBytesToProve& vertex_bytes, uint64_t constant_generation = 0);
+    static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
+        const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason,
+        const VertexBytesToProve& vertex_bytes, uint64_t constant_generation = 0);
     const VertexProgramSnapshot& shader() const { return *shader_; }
     const std::shared_ptr<const VertexProgramSnapshot>& shader_snapshot() const { return shader_; }
     const std::vector<std::array<float, 4>>& constants() const { return constants_; }
@@ -97,7 +108,7 @@ private:
     static std::shared_ptr<const VertexDrawData> create_owned(std::shared_ptr<const VertexProgramSnapshot>,
         const float (&constants)[192][4],
         float width, float height, float depth_scale, std::string& reason, bool attributes_bounded,
-        uint64_t constant_generation);
+        const VertexBytesToProve* vertex_bytes, uint64_t constant_generation);
     std::shared_ptr<const VertexProgramSnapshot> shader_;
     const xshader::VertexGlsl* lowering_; // owned by shader_
     std::vector<std::array<float, 4>> constants_; // only the shader's static bindings, in their order

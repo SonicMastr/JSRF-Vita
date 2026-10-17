@@ -236,21 +236,22 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
                 ++layout.count; break;
             }
         }
-        // Bounded vertex arithmetic (JSRF_FAST_VERTEX_LOWERING): the
-        // snapshot has a bounded program only when that option built it. Its
-        // exactness needs every float lane the GPU reads bounded, so scan
-        // exactly the vertices copied below; constants are checked by
-        // VertexDrawData. A compacted draw's GPU vertices are compacted->order()
-        // of `vertices`, not its first compacted->count() vertices: a used
-        // vertex past that prefix with a NaN, infinity or |x| > 2^24 lane must
-        // keep the strict program. Scanning before the copy keeps a skipped
-        // draw from touching the arena (the snapshot below can still refuse).
-        const bool attributes_bounded = shader.gpu_program->bounded_lowering() &&
-            (compacted ? rhi::vertex_attributes_bounded(vertices, compacted->order().data(), compacted->count(), layout)
-                       : rhi::vertex_attributes_bounded(vertices, count, layout));
+        // Bounded vertex arithmetic (JSRF_FAST_VERTEX_LOWERING): the snapshot has
+        // a bounded program only when that option built it. Its exactness needs
+        // every float lane the GPU reads bounded, so VertexDrawData::create
+        // scans exactly the vertices copied below, after the cheaper checks
+        // (the constants, the program, the target) have passed. A compacted
+        // draw's GPU vertices are compacted->order() of `vertices`, not its
+        // first compacted->count() vertices: a used vertex past that prefix
+        // with a NaN, infinity or |x| > 2^24 lane must keep the strict
+        // program. The scan reads the same source bytes, in the same order, as
+        // the copy, and runs before it so that a draw the snapshot refuses
+        // leaves the arena untouched.
+        const rhi::VertexBytesToProve vertex_bytes{vertices, compacted ? compacted->order().data() : nullptr,
+                                                   compacted ? compacted->count() : count, &layout};
         std::string snapshot_reason;
         auto data = rhi::VertexDrawData::create(shader.gpu_program,d.state.vs_constants,
-            space.width,space.height,space.zscale,snapshot_reason,attributes_bounded,d.state.vs_constant_generation);
+            space.width,space.height,space.zscale,snapshot_reason,vertex_bytes,d.state.vs_constant_generation);
         if (!data) {
             const std::string what = snapshot_reason + "; draw skipped (range)";
             xkrnl::warn_once("GPU vertex recording", shader.handle, what.c_str());

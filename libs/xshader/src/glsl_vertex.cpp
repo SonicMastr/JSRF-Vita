@@ -16,6 +16,7 @@ bool vertex_value_bounded(float value) {
     // it as an unsigned integer once the sign bit is cleared.
     constexpr uint32_t kLimitBits = uint32_t(127 + kBoundedBindingExponent) << 23;
     static_assert(kLimitBits == 0x4B800000u, "2^24 is 0x4B800000");
+    static_assert(kLimitBits == kBoundedMagnitudeBits, "the header's limit is this function's");
     uint32_t bits = 0;
     static_assert(sizeof value == sizeof bits, "NV2A uses float32");
     std::memcpy(&bits, &value, sizeof bits);

@@ -20,6 +20,10 @@ enum class VertexArithmetic : uint8_t { Strict, Bounded };
 // peak below 2^24 for constants (the D24 depth scale 16777215) and below 2^6
 // for attributes (M16 GPU vertex-cost note, binding census).
 constexpr int kBoundedBindingExponent = 24;
+// float32 bits of 2^kBoundedBindingExponent. A value is bounded exactly when its bits with the sign cleared
+// (bits & 0x7FFFFFFF) are at most this: larger finite magnitudes, infinity and NaN all compare above it as unsigned
+// integers. Callers that scan many lanes keep the maximum of the sign-cleared bits and compare once.
+constexpr uint32_t kBoundedMagnitudeBits = uint32_t(127 + kBoundedBindingExponent) << 23;
 // Tests the float32 bits: NaN and infinity fail, -0 and subnormals pass.
 bool vertex_value_bounded(float value);
 bool vertex_values_bounded(const float* values, size_t count);
