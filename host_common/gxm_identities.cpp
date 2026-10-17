@@ -263,8 +263,8 @@ bool path_is_inside_repository(const fs::path& path) {
 // ---------------------------------------------------------------------------------------------------------------
 // The collector.
 
-GxmIdentityCollector::GxmIdentityCollector(fs::path folder, uint32_t fast_vertex_lowering)
-    : folder_(std::move(folder)), fast_vertex_lowering_(fast_vertex_lowering) {}
+GxmIdentityCollector::GxmIdentityCollector(fs::path folder, uint32_t fast_vertex_lowering, CompatStates compat_states)
+    : folder_(std::move(folder)), fast_vertex_lowering_(fast_vertex_lowering), compat_states_(compat_states) {}
 
 bool GxmIdentityCollector::write_file(const std::vector<uint8_t>& bytes, const IdentityFile& file, std::string& err) {
     const fs::path path = folder_ / identity_file_name(bytes);
@@ -331,21 +331,30 @@ bool GxmIdentityCollector::observe(const rhi::FrameList& frame, std::string& err
     }
     ++counts_.frames;
     std::string error;
-    deriver_.walk(frame, [&](const rhi::DrawCall& draw) {
-        if (!error.empty()) return;
+    // The renderer's order (renderer_vita.cpp execute()): every create and update of the frame before its first draw, so a
+    // draw is keyed by the texels it will really sample, and the destroys after its last. KeyDeriver::walk keys a draw by
+    // the texture state at its command position instead, which differs for a frame that updates a texture after a draw.
+    deriver_.apply_uploads(frame);
+    for (const rhi::DrawCall& draw : frame.draws()) {
         ++counts_.draws;
-        // Both states of every draw (M17-D10): --gxm-gles2-compat changes the texture reads and so the fragment key.
         const DrawKeys normal = deriver_.derive(frame, draw, false);
-        const DrawKeys compat = deriver_.derive(frame, draw, true);
         // The vertex key does not read the compat state, so it is the same in both.
-        if (!record(normal.vertex, IdentityState::Both, error)) return;
-        if (normal.strict_fallback && !record(*normal.strict_fallback, IdentityState::Both, error)) return;
-        if (normal.fragment == compat.fragment) {
-            record(normal.fragment, IdentityState::Both, error);
-        } else if (record(normal.fragment, IdentityState::Normal, error)) {
-            record(compat.fragment, IdentityState::Compat, error);
+        if (!record(normal.vertex, IdentityState::Both, error)) break;
+        if (normal.strict_fallback && !record(*normal.strict_fallback, IdentityState::Both, error)) break;
+        if (compat_states_ == CompatStates::NormalOnly) {
+            if (!record(normal.fragment, IdentityState::Normal, error)) break;
+            continue;
         }
-    });
+        // Both states of every draw (M17-D10): --gxm-gles2-compat changes the texture reads and so the fragment key.
+        const DrawKeys compat = deriver_.derive(frame, draw, true);
+        if (normal.fragment == compat.fragment) {
+            if (!record(normal.fragment, IdentityState::Both, error)) break;
+        } else if (!record(normal.fragment, IdentityState::Normal, error) ||
+                   !record(compat.fragment, IdentityState::Compat, error)) {
+            break;
+        }
+    }
+    deriver_.apply_destroys(frame);
     if (!error.empty()) {
         failed_ = true;
         err = error;

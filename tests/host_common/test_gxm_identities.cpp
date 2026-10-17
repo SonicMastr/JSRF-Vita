@@ -482,3 +482,151 @@ TEST_CASE("GXM identities: the backend validates a frame, observes it and report
     CHECK_FALSE(err.empty());
     backend->report_statistics();   // logs one line; must not crash
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// The renderer's texture order (renderer_vita.cpp execute(), steps 2-5 and 9; KeyDeriver::apply_uploads).
+
+namespace {
+
+// The M16 opaque two-texture material (opaque_stage_material): modulate-by-diffuse stage 0, modulate-by-current stage 1,
+// UV0/UV1, ALPHA Greater with a reference of at most 0.5, no lighting, an identity transform and opaque vertex alpha.
+// With both textures opaque the certificate holds and the stage key's alpha compare is Always.
+DrawCall opaque_stage_draw(FrameList& frame) {
+    struct Vertex { float xyz[3]; uint8_t color[4]; float uv[2][2]; };
+    DrawCall draw;
+    draw.program.vertex = VertexMode::FixedFunction;
+    draw.program.alpha_test = CompareFunc::Greater;
+    draw.program.tex_source[1] = TexSource::UV1;
+    for (int i = 0; i < 2; ++i) {
+        auto& stage = draw.program.stages[i];
+        stage.color_op = stage.alpha_op = StageOp::Modulate;
+        stage.color_arg1 = stage.alpha_arg1 = StageArg::Texture;
+        stage.color_arg2 = stage.alpha_arg2 = i ? StageArg::Current : StageArg::Diffuse;
+    }
+    draw.pixel_uniforms.alpha_ref = 0.25f;
+    for (int i = 0; i < 4; ++i) draw.vertex_uniforms.world_view_proj[i * 5] = 1.0f;
+    draw.layout.stride = sizeof(Vertex); draw.layout.count = 4;
+    draw.layout.attributes[0] = {AttribSlot::Position, AttribType::Float3, 0};
+    draw.layout.attributes[1] = {AttribSlot::Diffuse, AttribType::UByte4Norm, 12};
+    draw.layout.attributes[2] = {AttribSlot::Tex0, AttribType::Float2, 16};
+    draw.layout.attributes[3] = {AttribSlot::Tex1, AttribType::Float2, 24};
+    const Vertex vertices[3] = {{{-1, -1, 0}, {20, 40, 60, 255}, {{0, 0}, {0, 0}}},
+                                {{1, -1, 0}, {60, 40, 20, 255}, {{1, 0}, {1, 0}}},
+                                {{0, 1, 0}, {40, 20, 60, 255}, {{0.5f, 1}, {0.5f, 1}}}};
+    draw.vertices = frame.append(vertices, sizeof vertices);
+    draw.count = 3;
+    draw.textures[0].texture = 1;
+    draw.textures[1].texture = 2;
+    return draw;
+}
+
+// Two 2x2 RGBA8 textures, every texel's alpha `alpha`.
+void create_flat_textures(FrameList& frame, uint8_t alpha) {
+    const uint8_t texels[4][4] = {{10, 20, 30, alpha}, {40, 50, 60, alpha}, {70, 80, 90, alpha}, {100, 110, 120, alpha}};
+    for (TextureId id : {TextureId(1), TextureId(2)}) {
+        frame.create_texture(id, TextureDesc{TextureFormat::RGBA8, 2, 2, 1, TextureUsage::Sampled});
+        frame.update_texture(id, 0, texels, sizeof texels);
+    }
+}
+
+// The stage keys of `folder`, by certified alpha compare.
+std::set<CompareFunc> certified_alphas(const fs::path& folder) {
+    std::set<CompareFunc> alphas;
+    for (const auto& [name, file] : read_folder(folder)) {
+        if (file.family != Family::Stage) continue;
+        FragmentProgramKey key;
+        REQUIRE(decode_key(file.key_bytes, key));
+        alphas.insert(key.certified_alpha);
+    }
+    return alphas;
+}
+
+}  // namespace
+
+TEST_CASE("GXM identities: keys follow the renderer's texture order, not the command order") {
+    // Frame 1 makes both textures opaque. Frame 2 draws with them and, AFTER the draw, replaces texture 2 with a
+    // translucent one. The renderer applies every upload of a frame before its first draw (apply_uploads), so it keys
+    // the draw by the translucent texture: no certificate, the program keeps the alpha compare Greater. A walk in
+    // command order would key the draw by the opaque texture and write Always, a key the device never looks up.
+    TempFolder folder;
+    std::string err;
+    GxmIdentityCollector collector(folder.path(), 0);
+    FrameList first;
+    first.begin_frame(1);
+    create_flat_textures(first, 255);
+    first.begin_pass(Target::Backbuffer, ClearOp{});
+    first.draw(opaque_stage_draw(first));
+    first.end_pass();
+    first.present();
+    REQUIRE(validate(first).empty());
+    REQUIRE_MESSAGE(collector.observe(first, err), err);
+    // The control: with both textures opaque the certificate holds.
+    REQUIRE(certified_alphas(folder.path()) == std::set<CompareFunc>{CompareFunc::Always});
+
+    FrameList second;
+    second.begin_frame(2);
+    second.begin_pass(Target::Backbuffer, ClearOp{});
+    second.draw(opaque_stage_draw(second));
+    const uint8_t translucent[4][4] = {{10, 20, 30, 128}, {40, 50, 60, 128}, {70, 80, 90, 128}, {100, 110, 120, 128}};
+    second.update_texture(2, 0, translucent, sizeof translucent);
+    second.end_pass();
+    second.present();
+    REQUIRE(validate(second).empty());
+    REQUIRE_MESSAGE(collector.observe(second, err), err);
+    CHECK(certified_alphas(folder.path()) == std::set<CompareFunc>{CompareFunc::Always, CompareFunc::Greater});
+}
+
+TEST_CASE("GXM identities: a destroy takes effect after the frame's draws, as in the renderer") {
+    // A texture destroyed in the frame that last draws with it is still keyed by its texels for that draw. Its id may be
+    // created again by a later frame; the deriver must not carry the old texels over.
+    TempFolder folder;
+    std::string err;
+    GxmIdentityCollector collector(folder.path(), 0);
+    FrameList first;
+    first.begin_frame(1);
+    create_flat_textures(first, 255);
+    first.begin_pass(Target::Backbuffer, ClearOp{});
+    first.draw(opaque_stage_draw(first));
+    first.destroy_texture(1);
+    first.destroy_texture(2);
+    first.end_pass();
+    first.present();
+    REQUIRE(validate(first).empty());
+    REQUIRE_MESSAGE(collector.observe(first, err), err);
+    CHECK(certified_alphas(folder.path()) == std::set<CompareFunc>{CompareFunc::Always});
+    FrameList second;
+    second.begin_frame(2);
+    create_flat_textures(second, 128);
+    second.begin_pass(Target::Backbuffer, ClearOp{});
+    second.draw(opaque_stage_draw(second));
+    second.end_pass();
+    second.present();
+    REQUIRE(validate(second).empty());
+    REQUIRE_MESSAGE(collector.observe(second, err), err);
+    CHECK(certified_alphas(folder.path()) == std::set<CompareFunc>{CompareFunc::Always, CompareFunc::Greater});
+}
+
+TEST_CASE("GXM identities: a collector told to derive only the normal state writes no compat-only key") {
+    // The smoke fixtures run the renderer without --gxm-gles2-compat (apps/gxm_smoke/main.cpp), so their bank holds the
+    // normal keys. make_frame's texture 1 is the game's partial chain (512 squared, 8 of 10 levels) and nv2a_draw biases it
+    // by -0.8: compat samples level 0 only, which changes the sampler words and so the combiner fragment key (the NV2A
+    // test above asserts the two keys differ).
+    TempFolder both_folder, normal_folder;
+    std::string err;
+    GxmIdentityCollector both(both_folder.path(), 0);
+    GxmIdentityCollector normal(normal_folder.path(), 0, CompatStates::NormalOnly);
+    const auto make = [] {
+        return make_frame(1, true, [](FrameList& f) { f.draw(nv2a_draw(f, true)); });
+    };
+    REQUIRE_MESSAGE(both.observe(make(), err), err);
+    REQUIRE_MESSAGE(normal.observe(make(), err), err);
+    const auto both_files = read_folder(both_folder.path());
+    const auto normal_files = read_folder(normal_folder.path());
+    bool both_has_compat = false;
+    for (const auto& [name, file] : both_files) both_has_compat = both_has_compat || file.state == IdentityState::Compat;
+    REQUIRE_MESSAGE(both_has_compat, "the partial chain should give a compat-only fragment key");
+    CHECK(both_files.size() == 4);      // bounded vertex, strict vertex, normal fragment, compat fragment
+    CHECK(normal_files.size() == 3);    // the same without the compat fragment
+    for (const auto& [name, file] : normal_files) CHECK(file.state != IdentityState::Compat);
+    for (const auto& [name, file] : normal_files) CHECK(both_files.count(name) == 1);
+}

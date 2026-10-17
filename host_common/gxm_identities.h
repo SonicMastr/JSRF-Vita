@@ -24,7 +24,9 @@
 //                                            feeds the bank builder like an identity folder does.
 //   state: normal|compat|both                the derivation state of the first draw that produced the key: "both" when its
 //                                            normal and compat keys are the same (every vertex key; a fragment key of a
-//                                            draw whose texture reads do not depend on --gxm-gles2-compat). Informational:
+//                                            draw whose texture reads do not depend on --gxm-gles2-compat). A collector
+//                                            told CompatStates::NormalOnly writes "normal" for every fragment key.
+//                                            Informational:
 //                                            the bank holds every key either way, and a key first seen as "normal" that a
 //                                            later draw also produced as "compat" is not rewritten.
 //   fast-vertex-lowering: 0|1                kFastVertexLowering of the collecting build (gxm_build_identity.h). A bank
@@ -82,6 +84,11 @@ std::string describe_key(const rhi::gxm::m17::FragmentProgramKey& key);
 // "..", and a path that does not exist yet, are resolved first (the part that exists is canonicalised).
 bool path_is_inside_repository(const std::filesystem::path& path);
 
+// Which --gxm-gles2-compat states a collector derives for every draw. A game route is collected in both, so a compat
+// comparison run needs no second collection (M17-D10). A run that never sets the option (the device fixtures,
+// apps/gxm_smoke) needs the normal keys only, and a bank with the compat-only keys would carry programs nothing looks up.
+enum class CompatStates { Both, NormalOnly };
+
 // What a collector has seen.
 struct GxmIdentityCounts {
     std::array<uint64_t, 4> keys{};       // distinct keys of the run, by Family (the enum's numbers)
@@ -95,10 +102,14 @@ struct GxmIdentityCounts {
 class GxmIdentityCollector {
 public:
     // `folder` must exist (the command line checks that); `fast_vertex_lowering` is recorded in every file written.
-    GxmIdentityCollector(std::filesystem::path folder, uint32_t fast_vertex_lowering);
+    GxmIdentityCollector(std::filesystem::path folder, uint32_t fast_vertex_lowering,
+                         CompatStates compat_states = CompatStates::Both);
 
-    // Derives and records the keys of every draw of `frame`, in command order. False with `err` set when a file cannot
-    // be written or two keys collide; the collector is unusable afterwards.
+    // Derives and records the keys of every draw of `frame`, in the order the renderer derives them (renderer_vita.cpp
+    // execute(), steps 2-5 and 9): every texture create and update of the frame first (KeyDeriver::apply_uploads), then
+    // each draw, then the frame's destroys (apply_destroys). A frame that updates a texture after a draw that samples it
+    // is therefore keyed by the new texels, as the device keys it. False with `err` set when a file cannot be written or
+    // two keys collide; the collector is unusable afterwards.
     bool observe(const rhi::FrameList& frame, std::string& err);
 
     const GxmIdentityCounts& counts() const { return counts_; }
@@ -112,6 +123,7 @@ private:
 
     std::filesystem::path folder_;
     uint32_t fast_vertex_lowering_;
+    CompatStates compat_states_;
     rhi::gxm::m17::KeyDeriver deriver_;
     std::unordered_set<std::string> seen_;   // the encoded bytes of every key recorded in this run
     GxmIdentityCounts counts_;
