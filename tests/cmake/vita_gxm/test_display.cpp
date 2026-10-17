@@ -15,13 +15,15 @@ void fake_profile_stop() {}
 // The two present programs as Task 30's program cache makes them: registered, then patched by the device's shader
 // patcher (the present vertex program reads position float4 at 0 and uv float2 at 16 of a 32-byte vertex).
 struct PresentPrograms {
+    vita::Device* device = nullptr;
     SceGxmShaderPatcher* patcher = nullptr;
     SceGxmShaderPatcherId vertex_id = nullptr, fragment_id = nullptr;
     SceGxmVertexProgram* vertex = nullptr;
     SceGxmFragmentProgram* fragment = nullptr;
 
-    void make(vita::Device& device) {
-        patcher = device.patcher;
+    void make(vita::Device& device_in) {
+        device = &device_in;
+        patcher = device_in.patcher;
         ShimProgramSpec vertex_spec;
         vertex_spec.type = SCE_GXM_VERTEX_PROGRAM;
         vertex_spec.size_bytes = 64;
@@ -68,6 +70,7 @@ struct PresentPrograms {
     vita::PresentPrograms programs() const { return {vertex, fragment}; }
     void release() {
         if (!patcher) return;
+        retire_programs(*device);
         sceGxmShaderPatcherReleaseVertexProgram(patcher, vertex);
         sceGxmShaderPatcherReleaseFragmentProgram(patcher, fragment);
         sceGxmShaderPatcherUnregisterProgram(patcher, vertex_id);

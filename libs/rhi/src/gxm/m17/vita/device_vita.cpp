@@ -372,7 +372,9 @@ bool create_device(Device& device, const DeviceOptions& options, std::string& er
     return true;
 }
 
-void destroy_device(Device& device) {
+void finish_device(Device& device) {
+    if (device.gpu_idle) return;
+    device.gpu_idle = true;
     // The GPU is idle first: this is the only sceGxmFinish (spec M17-D2), and the caller has no scene open.
     if (device.context) sceGxmFinish(device.context);
     // The display queue drains, then scan-out stops before the display buffers' memory is freed (SDK guide 7.3).
@@ -381,6 +383,10 @@ void destroy_device(Device& device) {
         (void)sceDisplaySetFrameBuf(nullptr, SCE_DISPLAY_SETBUF_NEXTFRAME);
         (void)sceDisplayWaitSetFrameBuf();
     }
+}
+
+void destroy_device(Device& device) {
+    finish_device(device);   // a no-op when the renderer already did it, before releasing its programs
     // SDK guide 3.1: sync objects, shader patcher, render targets, context; then memory; then sceGxmTerminate.
     for (DisplayBuffer& buffer : device.display)
         if (buffer.sync) (void)sceGxmSyncObjectDestroy(buffer.sync);

@@ -236,7 +236,7 @@ GXM_TEST("the scene state shadow forgets the viewport, region clip and reservati
 GXM_TEST("clear draws happen in command order with the full-target viewport") {
     shim_reset();
     SceneWorld world;
-    ClearProgramSet programs(world.device.patcher);
+    ClearProgramSet programs(world.device);
     TestSlot slot;
     std::string err;
     require(world.scenes->begin_scene(first_use_plan(), err), err);
@@ -337,7 +337,7 @@ GXM_TEST("clear draws happen in command order with the full-target viewport") {
 GXM_TEST("every binding a clear touched is unknown in the shadow afterwards, and the others are not") {
     shim_reset();
     SceneWorld world;
-    ClearProgramSet programs(world.device.patcher);
+    ClearProgramSet programs(world.device);
     TestSlot slot;
     std::string err;
     BoundState state;
@@ -379,7 +379,7 @@ GXM_TEST("every binding a clear touched is unknown in the shadow afterwards, and
 GXM_TEST("a clear fails cleanly outside a scene, without programs and when the slot is full") {
     shim_reset();
     SceneWorld world;
-    ClearProgramSet programs(world.device.patcher);
+    ClearProgramSet programs(world.device);
     TestSlot slot;
     std::string err;
     const ClearDraw clear = clear_draw(640, 480, true, false, false);
@@ -541,7 +541,7 @@ GXM_TEST("the per-size scenesPerFrame limit is respected: counted, logged once p
 GXM_TEST("the clear scenes of the SDL GPU test: in-pass colour clear, depth+stencil clear keeping colour, first-use black") {
     shim_reset();
     SceneWorld world;
-    ClearProgramSet programs(world.device.patcher);
+    ClearProgramSet programs(world.device);
     TestSlot slot;
     std::string err;
     // The planner's output for a first frame whose begin clear is nothing and which then clears colour mid-pass (the plan's

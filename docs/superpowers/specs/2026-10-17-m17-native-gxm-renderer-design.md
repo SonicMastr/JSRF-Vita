@@ -165,7 +165,9 @@ The render (main) thread owns libgxm: one immediate context (one per process; a 
 threads, libgxm Overview), created at renderer start and used only inside `execute()`. No deferred contexts and no
 precomputed draws in this milestone: they only parallelize or cache command building (MH3 measured 15.30 to 14.51 ms
 a packet with an unchanged displayed rate; `notes/2026-10-14-m16-gxm-threading-reference.md`). `sceGxmFinish` is for
-teardown only, never inside `execute()`. An allocation that fails inside `execute()` (texture arena, a late render
+teardown only, never inside `execute()`: `finish_device` runs it (with the display queue drained and scan-out stopped)
+before the program cache unbinds, releases and unregisters the patched programs, and `destroy_device` then skips it
+(SDK graphics guide §4.6, §11.3). An allocation that fails inside `execute()` (texture arena, a late render
 target, frame slots) first waits for pending retirements with `sceGxmNotificationWait` and retries once; if it still
 fails, `execute()` fails with an error naming the pool and the bytes. `sceGxmNotificationWait` completes only when
 `*address == value` (`gxm/init.h`), so a wait on a serial the GPU has already passed never returns: every wait names

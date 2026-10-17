@@ -167,6 +167,27 @@ bool blend_is_active(const SceGxmBlendInfo* blend) {
     return blend && (blend->colorMask != SCE_GXM_COLOR_MASK_ALL || blend->colorFunc != SCE_GXM_BLEND_FUNC_NONE ||
                      blend->alphaFunc != SCE_GXM_BLEND_FUNC_NONE);
 }
+
+// SDK graphics guide 4.6 and 11.3: "Before releasing, ensure the program is idle on both fronts: the GPU has finished
+// using it (via notifications or sceGxmFinish) and it is no longer set on the context." The shim cannot tell which
+// pending work uses which program, so any scene still in flight counts; sceGxmFinish (or the notifications completing)
+// clears it.
+void check_gpu_idle(const char* function) {
+    State& s = state();
+    if (!s.vertex_pending.empty() || !s.fragment_pending.empty())
+        violation(std::string(function) + ": the GPU still has " + std::to_string(s.vertex_pending.size()) +
+                  " vertex and " + std::to_string(s.fragment_pending.size()) + " fragment notification(s) pending");
+}
+
+void check_unbound(const char* function, const PatchedRec& patched, const void* program) {
+    for (const auto& entry : state().contexts) {
+        const ContextRec& context = entry.second;
+        const void* bound = patched.fragment ? static_cast<const void*>(context.fragment_program)
+                                             : static_cast<const void*>(context.vertex_program);
+        if (bound == program) violation(std::string(function) + ": still set on a context");
+    }
+}
+
 }  // namespace
 
 namespace behavior {
@@ -384,6 +405,7 @@ int sceGxmShaderPatcherUnregisterProgram(SceGxmShaderPatcher* patcher, SceGxmSha
     RegisteredRec* registered = find_registered(id);
     if (!record || !registered || registered->patcher != record) return SCE_GXM_ERROR_INVALID_POINTER;
     if (registered->programs != 0) return SCE_GXM_ERROR_PROGRAM_IN_USE;
+    check_gpu_idle("sceGxmShaderPatcherUnregisterProgram");   // the GPU may still read the GXP's constants and code
     unregister(*record, registered);
     return SCE_OK;
 }
@@ -397,6 +419,7 @@ int sceGxmShaderPatcherForceUnregisterProgram(SceGxmShaderPatcher* patcher, SceG
     std::vector<PatchedRec*> doomed;
     for (const auto& entry : s.patched)
         if (entry.second->registered == registered) doomed.push_back(entry.second);
+    check_gpu_idle("sceGxmShaderPatcherForceUnregisterProgram");
     for (PatchedRec* patched : doomed) destroy_patched(patched);
     unregister(*record, registered);
     return SCE_OK;
@@ -485,6 +508,12 @@ int release(SceGxmShaderPatcher* patcher, const void* program, bool fragment) {
     if (!record || !program) return SCE_GXM_ERROR_INVALID_POINTER;
     PatchedRec* patched = find_patched(program, fragment);
     if (!patched || patched->patcher != record) return SCE_GXM_ERROR_INVALID_VALUE;
+    // Only the release that frees the program is checked: a count above one leaves it alive for its other owners.
+    if (patched->refs == 1) {
+        const char* function = fragment ? "sceGxmShaderPatcherReleaseFragmentProgram" : "sceGxmShaderPatcherReleaseVertexProgram";
+        check_gpu_idle(function);
+        check_unbound(function, *patched, program);
+    }
     if (--patched->refs == 0) destroy_patched(patched);
     return SCE_OK;
 }

@@ -21,6 +21,15 @@ namespace m17test {
 namespace m17 = rhi::gxm::m17;
 namespace vita = rhi::gxm::m17::vita;
 
+// What the SDK asks before a patched program is released (graphics guide 4.6 and 11.3): the GPU is done with it
+// (finish_device, the renderer's own call) and it is no longer set on the context (NULL programs).
+inline void retire_programs(vita::Device& device) {
+    if (!device.context) return;
+    vita::finish_device(device);
+    sceGxmSetVertexProgram(device.context, nullptr);
+    sceGxmSetFragmentProgram(device.context, nullptr);
+}
+
 // A device under test. The destructor destroys it (safe after destroy_device or a failed create), so a test that fails
 // a require() does not leak shim state into the next test (every test starts with shim_reset anyway).
 struct DeviceFixture {

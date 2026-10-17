@@ -128,6 +128,20 @@ GXM_TEST("a frame runs end to end: scenes paired, serials in order, the present 
     const size_t finish = shim_find("sceGxmFinish");
     require(shim_count("sceGxmFinish") == 1 && finish > last_end, "sceGxmFinish once, at teardown");
     require(shim_find("sceGxmTerminate", finish) != SIZE_MAX, "then sceGxmTerminate");
+    // The SDK's order (graphics guide 4.6, 11.3; spec M17-D2): the GPU is idle and the programs are unbound before the first
+    // program is released, and the patcher goes after the last release. The shim also reports a release that breaks the rule.
+    const size_t first_release = std::min(shim_find("sceGxmShaderPatcherReleaseVertexProgram", finish),
+                                          shim_find("sceGxmShaderPatcherReleaseFragmentProgram", finish));
+    require(first_release != SIZE_MAX, "the cache released its programs after the finish");
+    require(shim_find("sceGxmShaderPatcherReleaseVertexProgram", start) >= finish &&
+                shim_find("sceGxmShaderPatcherReleaseFragmentProgram", start) >= finish,
+            "no program was released before sceGxmFinish");
+    const size_t unbind_vertex = shim_find("sceGxmSetVertexProgram", finish);
+    const size_t unbind_fragment = shim_find("sceGxmSetFragmentProgram", finish);
+    require(unbind_vertex < first_release && unbind_fragment < first_release, "both programs were unbound before the first release");
+    require(shim_calls()[unbind_vertex].args[1] == 0 && shim_calls()[unbind_fragment].args[1] == 0, "unbound means set to NULL");
+    require(shim_find("sceGxmShaderPatcherUnregisterProgram", first_release) != SIZE_MAX, "then the programs were unregistered");
+    require(shim_find("sceGxmShaderPatcherDestroy", first_release) != SIZE_MAX, "and the patcher destroyed");
     require_clean();
 }
 

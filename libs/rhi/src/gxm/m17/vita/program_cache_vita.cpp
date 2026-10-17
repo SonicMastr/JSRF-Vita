@@ -402,6 +402,13 @@ void ProgramCache::shutdown() {
     shut_down_ = true;
     recent_.valid = false;
     if (!device_.patcher) return;
+    // SDK graphics guide 4.6 and 11.3: a program is released only when it is no longer set on the context ("set a
+    // different program or NULL"; NULL is allowed to release all programs, 4.7). The GPU is idle already: the caller
+    // ran finish_device first.
+    if (device_.context) {
+        sceGxmSetVertexProgram(device_.context, nullptr);
+        sceGxmSetFragmentProgram(device_.context, nullptr);
+    }
     for (PatchedVertex& vertex : vertex_store_)
         if (vertex.program) (void)sceGxmShaderPatcherReleaseVertexProgram(device_.patcher, vertex.program);
     for (PatchedFragment& fragment : fragment_store_)

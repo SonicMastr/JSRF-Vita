@@ -23,7 +23,7 @@
 //     8  the present, the frame's last scene (M17-D13);
 //     9  the destroys, the miss file, statistics.
 //
-// sceGxmFinish runs only in destroy_device (M17-D2). Every wait names the newest submitted serial.
+// sceGxmFinish runs only in finish_device, at teardown (M17-D2). Every wait names the newest submitted serial.
 #include <rhi/gxm_renderer.h>
 
 #include <psp2/gxm.h>
@@ -512,11 +512,14 @@ private:
         misses_.clear_pending();
     }
 
-    // Teardown in the SDK's reverse order: whatever holds a patched program goes first, then the device, whose
-    // destroy_device is the only sceGxmFinish (M17-D2). Safe on a renderer that never became ready.
+    // Teardown in the SDK's reverse order (graphics guide 4.6 and 11.3): the GPU is made idle first (finish_device, the
+    // only sceGxmFinish, M17-D2), because the display queue may still hold the last frames that use the patched programs;
+    // then whatever holds a patched program goes (the cache unbinds, releases and unregisters them), then the device.
+    // Safe on a renderer that never became ready.
     void shutdown() {
         if (ready_) report_statistics();   // a renderer that failed to start has nothing to report
         ready_ = false;
+        if (device_created_) finish_device(device_);   // the caller has no scene open
         scenes_.reset();
         clear_vertices_.reset();
         emitter_.reset();

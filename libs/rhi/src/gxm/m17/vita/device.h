@@ -112,6 +112,7 @@ struct Device {
 
     // ---- Added by Task 26 (device_vita.cpp owns them)
     bool initialized = false;                  // sceGxmInitialize succeeded (sceGxmTerminate is owed)
+    bool gpu_idle = false;                     // finish_device ran: the one sceGxmFinish is spent (M17-D2)
     uint32_t display_queue_depth = 3;          // displayQueueMaxPendingCount: 3 or 4 (M17-D13)
     void* context_host_memory = nullptr;       // SceGxmContextParams::hostMem, freed after the context
     RazorModules razor;                        // the Razor contract (M17-D2); razor.active() = under Razor

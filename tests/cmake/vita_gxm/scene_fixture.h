@@ -3,6 +3,7 @@
 #pragma once
 
 #include "gxm/m17/vita/scene_vita.h"
+#include "gxm/m17/vita/device_vita.h"
 #include "target_fixture.h"
 
 namespace scene_test {
@@ -80,12 +81,13 @@ inline PassPlan first_use_plan(size_t pass_index = 0) {
 // The clear programs, made through the shader patcher the way Task 30's program cache will make them: a vertex program
 // with the two float4 attributes of shaders/clear.vert.cg in one 32-byte stream, and a fragment program without blending.
 struct ClearProgramSet {
+    rhi::gxm::m17::vita::Device* device = nullptr;
     SceGxmShaderPatcher* patcher = nullptr;
     SceGxmShaderPatcherId vertex_id = nullptr, fragment_id = nullptr;
     SceGxmVertexProgram* vertex = nullptr;
     SceGxmFragmentProgram* fragment = nullptr;
 
-    explicit ClearProgramSet(SceGxmShaderPatcher* patcher_in) : patcher(patcher_in) {
+    explicit ClearProgramSet(rhi::gxm::m17::vita::Device& device_in) : device(&device_in), patcher(device_in.patcher) {
         ShimProgramSpec vertex_spec;
         vertex_spec.type = SCE_GXM_VERTEX_PROGRAM;
         vertex_spec.size_bytes = 64;
@@ -116,6 +118,10 @@ struct ClearProgramSet {
     ClearPrograms programs() const { return ClearPrograms{vertex, fragment}; }
 
     void release() {
+        // The SDK's rule (graphics guide 4.6): the GPU is done with the programs and they are unbound before the release.
+        rhi::gxm::m17::vita::finish_device(*device);
+        sceGxmSetVertexProgram(device->context, nullptr);
+        sceGxmSetFragmentProgram(device->context, nullptr);
         require(sceGxmShaderPatcherReleaseVertexProgram(patcher, vertex) == SCE_OK, "release vertex");
         require(sceGxmShaderPatcherReleaseFragmentProgram(patcher, fragment) == SCE_OK, "release fragment");
         require(sceGxmShaderPatcherUnregisterProgram(patcher, vertex_id) == SCE_OK, "unregister vertex");

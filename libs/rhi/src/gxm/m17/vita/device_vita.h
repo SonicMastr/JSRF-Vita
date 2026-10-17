@@ -58,8 +58,14 @@ bool create_device(Device& device, const DeviceOptions& options, std::string& er
 // builds a Device by hand can do exactly the same. DrawEmitter::initialize only checks the result.
 void write_static_memory(Device& device);
 
-// Tears the device down in the SDK's order: sceGxmFinish (the only one, spec M17-D2), the display queue drained, scan-out
-// stopped, sync objects destroyed, the shader patcher destroyed, the render targets destroyed and their driver memory
+// Makes the GPU idle: sceGxmFinish (the only one, spec M17-D2), the display queue drained, scan-out stopped. A program
+// the shader patcher made may be released only after this and once it is unbound (SDK graphics guide 4.6 and 11.3), so
+// the renderer calls it before it releases its programs; destroy_device calls it too and it then does nothing a second
+// time. The caller has no scene open. Safe on a partly built or empty device.
+void finish_device(Device& device);
+
+// Tears the device down in the SDK's order: finish_device (sceGxmFinish, the display queue drained, scan-out
+// stopped), sync objects destroyed, the shader patcher destroyed, the render targets destroyed and their driver memory
 // freed, the context destroyed, every pool unmapped and freed, sceGxmTerminate, then the Razor modules unloaded. The
 // caller has released every program it made with the patcher and has no scene open. Safe on a partly built or empty
 // device, and on a device already destroyed.

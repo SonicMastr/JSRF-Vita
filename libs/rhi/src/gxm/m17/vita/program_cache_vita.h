@@ -124,8 +124,9 @@ public:
     size_t vertex_program_count() const { return vertex_live_; }
     size_t fragment_program_count() const { return fragment_live_; }
 
-    // Releases every patched program and unregisters every program. The GPU must be done with them and they must be
-    // unbound (teardown, spec M17-D2). Also run by the destructor.
+    // Releases every patched program and unregisters every program. The GPU must be done with them (the caller ran
+    // finish_device, spec M17-D2); this unbinds them from the context first (SDK graphics guide 4.6). Also run by the
+    // destructor.
     void shutdown();
 
 private:

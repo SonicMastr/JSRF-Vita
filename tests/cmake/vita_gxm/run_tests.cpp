@@ -379,7 +379,11 @@ Programs make_programs(Session& session) {
     return programs;
 }
 
+// The SDK's rule (graphics guide 4.6, 11.3): a program is released only when the GPU is done with it and it is no longer
+// set on the context, so this unbinds first. The caller has retired the GPU work.
 void release_programs(Session& session, Programs& programs) {
+    sceGxmSetVertexProgram(session.context, nullptr);
+    sceGxmSetFragmentProgram(session.context, nullptr);
     require(sceGxmShaderPatcherReleaseVertexProgram(session.patcher, programs.vertex) == SCE_OK, "release vertex");
     require(sceGxmShaderPatcherReleaseFragmentProgram(session.patcher, programs.fragment) == SCE_OK, "release fragment");
     require(sceGxmShaderPatcherUnregisterProgram(session.patcher, programs.vertex_id) == SCE_OK, "unregister vertex");
@@ -483,6 +487,69 @@ GXM_TEST("a draw is refused outside a scene, without a program, a reserved buffe
     require(sceGxmEndScene(session.context, nullptr, nullptr) == SCE_OK, "end");
     release_programs(session, programs);
     session.close();
+}
+
+GXM_TEST("a program released while still set on the context is a violation") {
+    shim_reset();
+    Session session;
+    session.open();
+    Programs programs = make_programs(session);
+    sceGxmSetVertexProgram(session.context, programs.vertex);
+    sceGxmSetFragmentProgram(session.context, programs.fragment);
+    require(sceGxmShaderPatcherReleaseVertexProgram(session.patcher, programs.vertex) == SCE_OK, "the release itself goes through");
+    require(contains(shim_violations(), "sceGxmShaderPatcherReleaseVertexProgram: still set on a context"), "the vertex program was bound");
+    require(sceGxmShaderPatcherReleaseFragmentProgram(session.patcher, programs.fragment) == SCE_OK, "release fragment");
+    require(contains(shim_violations(), "sceGxmShaderPatcherReleaseFragmentProgram: still set on a context"), "the fragment program was bound");
+    require(sceGxmShaderPatcherUnregisterProgram(session.patcher, programs.vertex_id) == SCE_OK &&
+                sceGxmShaderPatcherUnregisterProgram(session.patcher, programs.fragment_id) == SCE_OK,
+            "unregister");
+    session.close();
+}
+
+GXM_TEST("a program released while the GPU may still run work that uses it is a violation") {
+    shim_reset();
+    Session session;
+    session.open();
+    Programs programs = make_programs(session);
+    SceGxmColorSurface color;
+    SceGxmDepthStencilSurface depth;
+    make_surfaces(session, &color, &depth);
+    require(sceGxmBeginScene(session.context, 0, session.target, nullptr, nullptr, session.sync[0], &color, &depth) == SCE_OK, "begin");
+    volatile unsigned int* region = sceGxmGetNotificationRegion();
+    SceGxmNotification fragment{region, 1};
+    require(sceGxmEndScene(session.context, nullptr, &fragment) == SCE_OK, "end: the fragment work is in flight");
+    sceGxmSetVertexProgram(session.context, nullptr);
+    sceGxmSetFragmentProgram(session.context, nullptr);
+
+    require(sceGxmShaderPatcherReleaseVertexProgram(session.patcher, programs.vertex) == SCE_OK, "release vertex");
+    require(contains(shim_violations(), "sceGxmShaderPatcherReleaseVertexProgram: the GPU still has 0 vertex and 1 fragment notification(s) pending"),
+            "a release with work in flight: " + describe(shim_violations()));
+    require(sceGxmShaderPatcherReleaseFragmentProgram(session.patcher, programs.fragment) == SCE_OK, "release fragment");
+    require(sceGxmShaderPatcherUnregisterProgram(session.patcher, programs.vertex_id) == SCE_OK, "unregister vertex");
+    require(contains(shim_violations(), "sceGxmShaderPatcherUnregisterProgram: the GPU still has 0 vertex and 1 fragment notification(s) pending"),
+            "an unregister with work in flight");
+
+    sceGxmFinish(session.context);   // keep the session's teardown tidy
+    session.close();
+}
+
+GXM_TEST("after sceGxmFinish and an unbind, releasing and unregistering the programs is clean") {
+    shim_reset();
+    Session session;
+    session.open();
+    Programs programs = make_programs(session);
+    SceGxmColorSurface color;
+    SceGxmDepthStencilSurface depth;
+    make_surfaces(session, &color, &depth);
+    require(sceGxmBeginScene(session.context, 0, session.target, nullptr, nullptr, session.sync[0], &color, &depth) == SCE_OK, "begin");
+    sceGxmSetVertexProgram(session.context, programs.vertex);
+    sceGxmSetFragmentProgram(session.context, programs.fragment);
+    SceGxmNotification fragment{sceGxmGetNotificationRegion(), 1};
+    require(sceGxmEndScene(session.context, nullptr, &fragment) == SCE_OK, "end");
+    sceGxmFinish(session.context);
+    release_programs(session, programs);   // unbinds, then releases and unregisters
+    session.close();
+    require_clean();
 }
 
 GXM_TEST("a context used by two threads is a violation") {
