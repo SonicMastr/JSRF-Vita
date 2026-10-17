@@ -682,7 +682,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         return fail("rhi: the gxm renderer is PS Vita only");   // unreachable: parse_cli refuses it off the Vita
     if (null_renderer)
         backend = o.rhi_census.empty() ? std::unique_ptr<rhi::Backend>(rhi::create_null_backend())
-                                       : rhi::create_census_backend(o.rhi_census, err);
+                                       : rhi::create_census_backend(o.rhi_census, err, o.rhi_census_windows);
     else if (gles2)
         backend = rhi::create_gles2_backend(window, gpu_options, err);
     else

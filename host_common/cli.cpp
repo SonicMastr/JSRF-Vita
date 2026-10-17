@@ -24,6 +24,30 @@ bool parse_frame_list(const std::string& text, std::vector<uint64_t>& frames) {
     }
 }
 
+// "121-1111,1171-1441" -> {{121, 1111}, {1171, 1441}}: inclusive frame ranges, each two decimal numbers joined by one
+// dash, the first from frame 1 and no later than the second; separated by single commas, at most 64 (--rhi-census-windows).
+bool parse_frame_ranges(const std::string& text, std::vector<std::pair<uint64_t, uint64_t>>& ranges) {
+    ranges.clear();
+    size_t start = 0;
+    for (;;) {
+        const size_t comma = text.find(',', start);
+        const std::string item = text.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        const size_t dash = item.find('-');
+        if (dash == std::string::npos) return false;
+        const std::string first_text = item.substr(0, dash), last_text = item.substr(dash + 1);
+        const auto whole = [](const std::string& number) {
+            return !number.empty() && number.size() <= 18 && number.find_first_not_of("0123456789") == std::string::npos;
+        };
+        if (!whole(first_text) || !whole(last_text)) return false;
+        const uint64_t first = std::strtoull(first_text.c_str(), nullptr, 10);
+        const uint64_t last = std::strtoull(last_text.c_str(), nullptr, 10);
+        if (first < 1 || last < first || ranges.size() == 64) return false;
+        ranges.emplace_back(first, last);
+        if (comma == std::string::npos) return true;
+        start = comma + 1;
+    }
+}
+
 // "rng_seed,rng_next_unit" -> {"rng_seed", "rng_next_unit"}: names separated by single commas, none empty.
 bool parse_name_list(const std::string& text, std::vector<std::string>& names) {
     names.clear();
@@ -85,7 +109,8 @@ const char* const kUsage =
     "            [--poke <addr>=<dword>@<frame> | *<pointer>+<offset>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
     "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
     "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2|null] [--gpu-vertices]\n"
-    "            [--rhi-census <private-report.json> (requires --renderer null)] [--stock-clocks]\n"
+    "            [--rhi-census <private-report.json> (requires --renderer null)]\n"
+    "            [--rhi-census-windows <first>-<last>[,<first>-<last>...] (requires --rhi-census)] [--stock-clocks]\n"
     "            [--shader-identities <folder> (requires --renderer gles2)]\n"
     "            [--renderer gxm (PS Vita only) [--gxm-strict-bank] [--gxm-gles2-compat] [--gxm-bank <path>] [--gxm-miss-file <path>]\n"
     "             [--gxm-quantize-lod-bias] [--gxm-half-chains] [--gxm-drop-depth-store] [--gxm-alpha-one-targets]]\n"
@@ -151,6 +176,14 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         if (a == "--probe-frames") {
             if (i + 1 >= argc || !parse_frame_list(argv[++i], o.probe_frames)) {
                 err = "--probe-frames needs a comma-separated list of frame numbers";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (a == "--rhi-census-windows") {
+            if (i + 1 >= argc || !parse_frame_ranges(argv[++i], o.rhi_census_windows)) {
+                err = "--rhi-census-windows needs comma-separated inclusive frame ranges from frame 1, "
+                      "such as 121-1111,1171-1441 (at most 64)";
                 return std::nullopt;
             }
             continue;
@@ -509,6 +542,10 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     if (!o.shader_identity_dir.empty() && o.renderer != Renderer::Gles2) {
         err = "--shader-identities requires --renderer gles2";
+        return std::nullopt;
+    }
+    if (!o.rhi_census_windows.empty() && o.rhi_census.empty()) {
+        err = "--rhi-census-windows requires --rhi-census";
         return std::nullopt;
     }
     if (!o.rhi_census.empty()) {

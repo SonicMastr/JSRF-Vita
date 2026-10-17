@@ -4,12 +4,57 @@
 #include <array>
 #include <iosfwd>
 #include <filesystem>
+#include <map>
+#include <memory>
+#include <utility>
+#include <vector>
 
 namespace rhi {
 struct FrameCensusPairStats {
     // Potential GXM fixed/native pairs with complete offline banks assumed.
     // Three-frame demand is a model, not measured GPU handle retirement.
     size_t unique_pairs = 0, peak_frame_pairs = 0, peak_three_frame_pairs = 0;
+};
+// --rhi-census-windows: inclusive frame-number ranges {first, last} whose state-change mix and slot peaks the report
+// lists on their own (the plan's M17 S9 census; the routes' gameplay windows).
+using FrameCensusWindows = std::vector<std::pair<uint64_t, uint64_t>>;
+
+// What one frame would put in a native GXM frame slot (spec M17-D5), every figure as if no block were ever reused.
+// Runs and blocks are rounded up to 64 bytes each; the generated line indices alone are the exact 2*(count-1)*2 bytes
+// of each LineStrip, and slot_bytes rounds them up like the rest.
+struct FrameCensusSlotBytes {
+    uint64_t vertex_index_run_bytes = 0;      // each draw's vertex run, plus its arena index run when it has one
+    uint64_t nv2a_constant_bytes = 0;         // 3,072 for a relative-addressed program, else 16 per static binding
+    uint64_t generated_line_index_bytes = 0;  // exact bytes, before rounding
+    uint64_t fixed_vertex_uniform_bytes = 0;  // FixedFunction draws: VertexUniforms (352) rounded to 384
+    uint64_t fragment_uniform_bytes = 0;      // upper bound: 576 for a combiner draw, 64 for any other
+    uint64_t slot_bytes = 0;                  // all of the above (generated rounded per draw) plus the 16-byte guard
+};
+// How many times the state changes from one draw to the next (spec M17-D4's shadow would emit a call for each). The
+// first draw of a frame always counts as a uniform buffer change: every frame writes new blocks.
+struct FrameCensusChangeMix {
+    uint64_t transitions = 0;           // draw pairs compared (a draw with a predecessor)
+    uint64_t program_changes = 0;       // vertex mode, layout, vertex program, lowering or pixel material
+    uint64_t texture_changes = 0;       // a texture or sampler the program reads
+    uint64_t blend_changes = 0;         // gxm::BlendKey
+    uint64_t depth_changes = 0;         // depth enable, function or write
+    uint64_t uniform_buffer_changes = 0;  // vertex or fragment block differs (either one)
+    uint64_t vertex_uniform_changes = 0, fragment_uniform_changes = 0;
+};
+struct FrameCensusWindowStats {
+    uint64_t first = 0, last = 0;       // the window as given
+    uint64_t frames = 0, draws = 0;
+    FrameCensusChangeMix mix;
+    FrameCensusSlotBytes peak;          // per-field maximum over the window's frames
+    uint64_t peak_slot_bytes = 0;
+    uint64_t peak_frame_draws = 0;
+};
+struct FrameCensusSceneStats {
+    uint64_t total_passes = 0;
+    uint64_t peak_passes_per_frame = 0;
+};
+struct FrameCensusTargetSize {
+    uint32_t peak_live_color = 0, peak_live_depth = 0;   // RHI target textures alive at once, of this size
 };
 struct FrameCensusStats {
     // Vertex totals count submitted elements (including repeated indices).
@@ -26,13 +71,27 @@ struct FrameCensusStats {
     bool texture_model_complete = true;
     FrameCensusPairStats generic_vertex_pairs, specialized_vertex_pairs;
     bool vertex_pair_model_complete = true;
+    // M17 S9. Per-field maxima over all frames; peak_slot_bytes is the largest single frame's slot_bytes, which the
+    // per-field maxima may exceed (they can come from different frames).
+    FrameCensusSlotBytes peak_frame_slot;
+    uint64_t peak_slot_bytes = 0;
+    FrameCensusSlotBytes total_slot;        // sums over all frames, for averages
+    FrameCensusChangeMix overall_mix;
+    uint64_t nv2a_draws = 0, nv2a_constant_block_reuses = 0;
+    uint64_t split_draws = 0;               // draws over 65,536 vertices that GXM would draw in pieces
+    // Passes per target size, the back buffer (640x480) included: one SceGxmRenderTarget serves a size (M17-D3).
+    std::map<std::pair<uint32_t, uint32_t>, FrameCensusSceneStats> scenes_per_target_size;
+    // The RHI target textures only (width, height), with the most alive at once, and the largest bytes they held.
+    std::map<std::pair<uint32_t, uint32_t>, FrameCensusTargetSize> target_sizes;
+    uint64_t peak_target_surface_bytes = 0;
 };
 class FrameCensus {
 public:
-    explicit FrameCensus(size_t unique_limit = 4096);
+    explicit FrameCensus(size_t unique_limit = 4096, FrameCensusWindows windows = {});
     ~FrameCensus();
     bool observe(const FrameList&, std::string& err);
     const FrameCensusStats& stats() const;
+    const std::vector<FrameCensusWindowStats>& windows() const;
     void write_json(std::ostream&) const;
 private:
     struct State;
@@ -40,5 +99,6 @@ private:
 };
 // Opens the private report before guest execution. This backend records raw
 // NV2A metadata but does not claim supports_nv2a_vertices() qualification.
-std::unique_ptr<Backend> create_census_backend(const std::filesystem::path& path, std::string& err);
+std::unique_ptr<Backend> create_census_backend(const std::filesystem::path& path, std::string& err,
+                                               FrameCensusWindows windows = {});
 } // namespace rhi

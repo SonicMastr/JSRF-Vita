@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "lockstep/poke.h"
@@ -56,6 +57,8 @@ struct Options {
     bool gpu_vertices = false;           // --gpu-vertices: experimental GLES2 NV2A execution
     bool stock_clocks = false;           // --stock-clocks: keep the Vita's clocks; else 444/222/222/166 MHz (M16-D10)
     std::filesystem::path rhi_census;     // --rhi-census <file>: separate null-renderer observer run
+    // --rhi-census-windows <first>-<last>[,...]: inclusive frame ranges the census reports on their own (M17 S9)
+    std::vector<std::pair<uint64_t, uint64_t>> rhi_census_windows;
     std::string shader_identity_dir;      // --shader-identities <folder>: GLES2 program identities for tools/shaderseed
     // The gxm renderer's options (spec M17-D22). All but gxm_identity_dir need --renderer gxm, and
     // host::apply_gxm_options (gxm_options.h) copies them into rhi::GpuOptions.

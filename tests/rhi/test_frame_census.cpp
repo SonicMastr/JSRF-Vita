@@ -7,6 +7,8 @@
 #include <limits>
 #include <chrono>
 #include <fstream>
+#include <map>
+#include <utility>
 
 namespace {
 rhi::FrameList census_frame(uint64_t number, bool create, bool update) {
@@ -252,4 +254,254 @@ TEST_CASE("RHI census backend writes a private report once without advertising G
     CHECK(text.find("\"schema\"", text.find("\"schema\"") + 1) == std::string::npos);
     CHECK_FALSE(rhi::create_census_backend(report / "missing.json", err));
     CHECK(err.find("cannot open") != std::string::npos);
+}
+
+// ---- M17 S9: slot bytes, target sizes and the state-change mix ----
+namespace {
+constexpr uint64_t round_up_64(uint64_t bytes) { return (bytes + 63) / 64 * 64; }
+
+rhi::DrawCall position_draw(rhi::FrameList& frame, rhi::VertexMode mode, rhi::Prim prim, uint32_t vertices) {
+    rhi::DrawCall draw;
+    draw.program.vertex = mode;
+    draw.prim = prim;
+    draw.layout.stride = 16; draw.layout.count = 1;
+    draw.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+    draw.vertices = frame.allocate(size_t(vertices) * 16);
+    draw.count = vertices;
+    return draw;
+}
+std::shared_ptr<const rhi::VertexProgramSnapshot> static_program() {
+    std::string reason;
+    auto words = xshader_test::vs144_like_program();
+    auto shader = rhi::VertexProgramSnapshot::create_microcode(words.data(), words.size(), {}, reason);
+    REQUIRE_MESSAGE(shader, reason);
+    return shader;
+}
+std::shared_ptr<const rhi::VertexProgramSnapshot> relative_program() {
+    // arl a0, v15 ; mov oD0, c[a0 + 0] ; mov oPos, v0 (END)
+    xshader_test::Fields arl;
+    arl.mac = xshader_test::kMacArl; arl.a_mux = xshader_test::kMuxInput; arl.input = 15;
+    xshader_test::Fields read;
+    read.mac = xshader_test::kMacMov; read.a_mux = xshader_test::kMuxConstant; read.relative = 1;
+    read.constant = 96; read.out_mask = 15; read.out_address = xshader_test::output_address(3);   // oD0
+    xshader_test::Fields position;
+    position.mac = xshader_test::kMacMov; position.a_mux = xshader_test::kMuxInput;
+    position.out_mask = 15; position.out_address = 0; position.final = 1;
+    auto words = xshader_test::program({xshader_test::encode(arl), xshader_test::encode(read),
+                                        xshader_test::encode(position)});
+    xshader::VertexGlslLimits limits; limits.constants = 192; limits.relative_constants = true;
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create_microcode(words.data(), words.size(), limits, reason);
+    REQUIRE_MESSAGE(shader, reason);
+    REQUIRE(shader->lowered().relative_constants);
+    return shader;
+}
+// An NV2A draw whose layout has one Float4 attribute per input the program reads (the compacted locations, M16-D3).
+rhi::DrawCall nv2a_draw(rhi::FrameList& frame, std::shared_ptr<const rhi::VertexProgramSnapshot> shader,
+                        uint64_t generation, uint32_t vertices = 3) {
+    float constants[192][4]{};
+    std::string reason;
+    auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason, false, generation);
+    REQUIRE_MESSAGE(data, reason);
+    const unsigned inputs = unsigned(shader->lowered().inputs.size());
+    rhi::DrawCall draw;
+    draw.program.vertex = rhi::VertexMode::Nv2a;
+    draw.vertex_data = data;
+    draw.layout.stride = uint16_t(16 * inputs); draw.layout.count = uint8_t(inputs);
+    for (unsigned i = 0; i < inputs; ++i)
+        draw.layout.attributes[i] = {rhi::AttribSlot(i), rhi::AttribType::Float4, uint16_t(16 * i)};
+    draw.vertices = frame.allocate(size_t(vertices) * draw.layout.stride);
+    draw.count = vertices;
+    return draw;
+}
+}
+
+TEST_CASE("RHI census sizes a frame slot from runs, constants, generated indices and uniform blocks (M17-D5)") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    FrameList frame; frame.begin_frame(1); frame.begin_pass({}, {});
+    // A: fixed-function indexed triangle: an 80-byte vertex run and 3 arena indices (6 bytes).
+    auto a = position_draw(frame, VertexMode::FixedFunction, Prim::TriangleList, 5);
+    const uint16_t indices[3] = {0, 2, 4};
+    a.indices = frame.append(indices, sizeof indices); a.count = 3;
+    frame.draw(a);
+    // B: pre-transformed non-indexed line strip of 4 vertices: 2*(4-1)*2 = 12 generated index bytes.
+    auto b = position_draw(frame, VertexMode::PreTransformed, Prim::LineStrip, 4);
+    frame.draw(b);
+    // C: NV2A with static constant bindings. D: NV2A with a relative-addressed program (3,072 bytes).
+    const auto statics = static_program();
+    auto c = nv2a_draw(frame, statics, 7);
+    frame.draw(c);
+    const auto relative = relative_program();
+    auto d = nv2a_draw(frame, relative, 8);
+    frame.draw(d);
+    frame.end_pass(); frame.present();
+    REQUIRE_MESSAGE(census.observe(frame, err), err);
+
+    const size_t static_count = c.vertex_data->lowering().constants.size();
+    REQUIRE(static_count > 0);
+    REQUIRE(static_count < 192);
+    const auto& slot = census.stats().peak_frame_slot;
+    CHECK(slot.vertex_index_run_bytes == round_up_64(80) + round_up_64(6) + 64 +
+          round_up_64(c.vertices.size) + round_up_64(d.vertices.size));
+    CHECK(slot.nv2a_constant_bytes == round_up_64(16 * static_count) + 3072);
+    CHECK(slot.generated_line_index_bytes == 12);
+    CHECK(slot.fixed_vertex_uniform_bytes == 384);
+    CHECK(slot.fragment_uniform_bytes == 4 * 64);
+    CHECK(slot.slot_bytes == slot.vertex_index_run_bytes + slot.nv2a_constant_bytes + 64 + 384 + 256 + 16);
+    CHECK(census.stats().peak_slot_bytes == slot.slot_bytes);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"nv2a_constant_bytes\":") != std::string::npos);
+    CHECK(report.str().find("\"slot_bytes\":" + std::to_string(slot.slot_bytes)) != std::string::npos);
+}
+
+TEST_CASE("RHI census counts a line strip's generated indices and a split draw") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    FrameList frame; frame.begin_frame(1); frame.begin_pass({}, {});
+    // 70,000 non-indexed line-strip vertices: 2*(70000-1)*2 bytes, and two pieces (spec M17-D5).
+    auto strip = position_draw(frame, VertexMode::PreTransformed, Prim::LineStrip, 70000);
+    frame.draw(strip);
+    frame.end_pass(); frame.present();
+    REQUIRE_MESSAGE(census.observe(frame, err), err);
+    CHECK(census.stats().peak_frame_slot.generated_line_index_bytes == uint64_t(2) * (70000 - 1) * 2);
+    CHECK(census.stats().split_draws == 1);
+}
+
+TEST_CASE("RHI census reuses an NV2A constant block only for the same program, lowering and non-zero generation") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    const auto statics = static_program();
+    FrameList frame; frame.begin_frame(1); frame.begin_pass({}, {});
+    for (const uint64_t generation : {5u, 5u, 5u, 0u, 0u, 6u}) {
+        frame.draw(nv2a_draw(frame, statics, generation));
+    }
+    frame.end_pass(); frame.present();
+    REQUIRE_MESSAGE(census.observe(frame, err), err);
+    // Draws 2 and 3 repeat generation 5; generation 0 proves nothing; 6 differs from 0.
+    CHECK(census.stats().nv2a_draws == 6);
+    CHECK(census.stats().nv2a_constant_block_reuses == 2);
+    // The next frame never reuses the previous frame's block.
+    FrameList next; next.begin_frame(2); next.begin_pass({}, {});
+    next.draw(nv2a_draw(next, statics, 6)); next.end_pass(); next.present();
+    REQUIRE_MESSAGE(census.observe(next, err), err);
+    CHECK(census.stats().nv2a_constant_block_reuses == 2);
+}
+
+TEST_CASE("RHI census records scenes per target size and the live target surfaces (M17-D3)") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    FrameList frame; frame.begin_frame(1);
+    frame.create_texture(10, {TextureFormat::RGBA8, 320, 240, 1, TextureUsage::ColorTarget});
+    frame.create_texture(11, {TextureFormat::D24S8, 320, 240, 1, TextureUsage::DepthTarget});
+    frame.create_texture(12, {TextureFormat::RGBA8, 128, 128, 1, TextureUsage::ColorTarget});
+    frame.begin_pass({}, {}); frame.end_pass();
+    frame.begin_pass(Target{10, 11}, {}); frame.end_pass();
+    frame.begin_pass(Target{10, 11}, {}); frame.end_pass();
+    frame.begin_pass(Target{12, 0}, {}); frame.end_pass();
+    frame.begin_pass({}, {}); frame.end_pass();
+    frame.present();
+    REQUIRE_MESSAGE(census.observe(frame, err), err);
+    FrameList next; next.begin_frame(2);
+    next.destroy_texture(10); next.destroy_texture(11);
+    next.begin_pass({}, {}); next.end_pass(); next.present();
+    REQUIRE_MESSAGE(census.observe(next, err), err);
+
+    const auto& scenes = census.stats().scenes_per_target_size;
+    using Size = std::pair<uint32_t, uint32_t>;
+    REQUIRE(scenes.size() == 3);
+    CHECK(scenes.at(Size{640, 480}).total_passes == 3);
+    CHECK(scenes.at(Size{640, 480}).peak_passes_per_frame == 2);
+    CHECK(scenes.at(Size{320, 240}).total_passes == 2);
+    CHECK(scenes.at(Size{320, 240}).peak_passes_per_frame == 2);
+    CHECK(scenes.at(Size{128, 128}).total_passes == 1);
+    const auto& sizes = census.stats().target_sizes;
+    REQUIRE(sizes.size() == 2);
+    CHECK(sizes.at(Size{320, 240}).peak_live_color == 1);
+    CHECK(sizes.at(Size{320, 240}).peak_live_depth == 1);
+    CHECK(sizes.at(Size{128, 128}).peak_live_color == 1);
+    CHECK(sizes.at(Size{128, 128}).peak_live_depth == 0);
+    // 4 bytes a pixel for RGBA8 and D24S8 alike.
+    CHECK(census.stats().peak_target_surface_bytes == uint64_t(320) * 240 * 4 * 2 + uint64_t(128) * 128 * 4);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"scenes_per_target_size\":[") != std::string::npos);
+    CHECK(report.str().find("\"width\":320,\"height\":240") != std::string::npos);
+}
+
+namespace {
+rhi::DrawCall mix_draw(rhi::FrameList& frame) {
+    auto draw = position_draw(frame, rhi::VertexMode::FixedFunction, rhi::Prim::TriangleList, 3);
+    draw.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current,
+                              rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current};
+    draw.textures[0].texture = 1;
+    return draw;
+}
+}
+
+TEST_CASE("RHI census windows count state changes between consecutive draws (S9)") {
+    using namespace rhi;
+    FrameCensus census(4096, {{1, 1}, {2, 2}, {5, 9}});
+    std::string err;
+    FrameList first; first.begin_frame(1);
+    first.create_texture(1, {TextureFormat::RGBA8, 4, 4, 1});
+    first.create_texture(2, {TextureFormat::RGBA8, 4, 4, 1});
+    first.begin_pass({}, {});
+    auto base = mix_draw(first);
+    first.draw(base);                                   // no predecessor: counts as nothing but a new slot's block
+    auto texture = mix_draw(first); texture.textures[0].texture = 2;
+    first.draw(texture);                                // texture change only
+    auto blend = mix_draw(first); blend.textures[0].texture = 2; blend.pipeline.blend_enable = true;
+    first.draw(blend);                                  // blend change only
+    auto depth = blend; depth.vertices = first.allocate(48); depth.pipeline.depth_enable = true;
+    first.draw(depth);                                  // depth change only
+    auto program = depth; program.vertices = first.allocate(48); program.program.lighting = true;
+    first.draw(program);                                // program change only (the vertex uniforms are equal)
+    auto uniforms = program; uniforms.vertices = first.allocate(48); uniforms.vertex_uniforms.material_diffuse[0] = 1;
+    first.draw(uniforms);                               // uniform buffer change only
+    first.end_pass(); first.present();
+    REQUIRE_MESSAGE(census.observe(first, err), err);
+
+    FrameList second; second.begin_frame(2); second.begin_pass({}, {});
+    auto again = uniforms; again.vertices = second.allocate(48);
+    second.draw(again);                                 // identical state, but a new frame writes a new block
+    second.end_pass(); second.present();
+    REQUIRE_MESSAGE(census.observe(second, err), err);
+
+    const auto& windows = census.windows();
+    REQUIRE(windows.size() == 3);
+    CHECK(windows[0].first == 1); CHECK(windows[0].last == 1);
+    CHECK(windows[0].frames == 1); CHECK(windows[0].draws == 6);
+    CHECK(windows[0].mix.transitions == 5);
+    CHECK(windows[0].mix.texture_changes == 1);
+    CHECK(windows[0].mix.blend_changes == 1);
+    CHECK(windows[0].mix.depth_changes == 1);
+    CHECK(windows[0].mix.program_changes == 1);
+    CHECK(windows[0].mix.uniform_buffer_changes == 2);  // the frame's first draw, and the material change
+    CHECK(windows[1].frames == 1); CHECK(windows[1].draws == 1);
+    CHECK(windows[1].mix.transitions == 1);             // across the frame boundary
+    CHECK(windows[1].mix.texture_changes == 0);
+    CHECK(windows[1].mix.program_changes == 0);
+    CHECK(windows[1].mix.uniform_buffer_changes == 1);
+    CHECK(windows[2].frames == 0); CHECK(windows[2].draws == 0);
+    CHECK(census.stats().overall_mix.transitions == 6);
+    CHECK(census.stats().overall_mix.uniform_buffer_changes == 3);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"windows\":[{\"first\":1,\"last\":1,\"frames\":1,\"draws\":6") != std::string::npos);
+}
+
+TEST_CASE("RHI census backend reports its windows") {
+    const auto report = std::filesystem::temp_directory_path() /
+        ("jsrf-rhi-census-windows-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    std::string err;
+    auto backend = rhi::create_census_backend(report, err, {{1, 1}, {2, 9}});
+    REQUIRE_MESSAGE(backend, err);
+    REQUIRE(backend->execute(census_frame(1, true, true), err));
+    backend->report_statistics();
+    backend.reset();
+    std::ifstream input(report);
+    const std::string text{std::istreambuf_iterator<char>(input), {}};
+    input.close();
+    std::filesystem::remove(report);
+    CHECK(text.find("\"windows\":[{\"first\":1,\"last\":1,\"frames\":1,\"draws\":1") != std::string::npos);
+    CHECK(text.find("{\"first\":2,\"last\":9,\"frames\":0,\"draws\":0") != std::string::npos);
 }

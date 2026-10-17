@@ -765,3 +765,36 @@ TEST_CASE("kUsage names the gxm options") {
     CHECK(usage.find("--renderer gxm (PS Vita only)") != std::string::npos);
     CHECK(usage.find("--gxm-identities <folder> (requires --renderer null") != std::string::npos);
 }
+
+TEST_CASE("parse_cli: --rhi-census-windows lists inclusive frame ranges for the census (M17 S9)") {
+    std::string err;
+    const auto parse = [&](const char* windows, bool census = true) {
+        std::vector<std::string> storage = {"jsrf", "--xbe", "default.xbe", "--renderer", "null"};
+        if (census) { storage.push_back("--rhi-census"); storage.push_back("census.json"); }
+        if (windows) { storage.push_back("--rhi-census-windows"); storage.push_back(windows); }
+        std::vector<char*> args;
+        for (auto& word : storage) args.push_back(word.data());
+        return host::parse_cli(int(args.size()), args.data(), ".", err);
+    };
+    auto options = parse("121-1111,1171-1441,1531-1621,1681-2941");
+    REQUIRE_MESSAGE(options, err);
+    REQUIRE(options->rhi_census_windows.size() == 4);
+    CHECK(options->rhi_census_windows[0] == std::make_pair(uint64_t(121), uint64_t(1111)));
+    CHECK(options->rhi_census_windows[3] == std::make_pair(uint64_t(1681), uint64_t(2941)));
+    options = parse("7-7");
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->rhi_census_windows.size() == 1);
+    options = parse(nullptr);
+    REQUIRE_MESSAGE(options, err);
+    CHECK(options->rhi_census_windows.empty());
+    // The windows describe a census, so they need one.
+    CHECK_FALSE(parse("1-2", false));
+    CHECK(err.find("requires --rhi-census") != std::string::npos);
+    // A range runs forward from frame 1, and every item is whole numbers joined by one dash.
+    for (const char* bad : {"5-3", "0-4", "a-b", "", "1-2,", ",1-2", "1-2-3", "12", "1-", "-2", "1 - 2", "1-+2"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(parse(bad));
+        CHECK(err.find("--rhi-census-windows") != std::string::npos);
+    }
+    CHECK_FALSE(parse(nullptr, true) == std::nullopt);   // the census alone stays valid
+}

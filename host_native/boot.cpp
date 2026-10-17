@@ -607,7 +607,7 @@ int boot(const Options& o) {
         err = "the gxm renderer is not built into this host yet";
     } else if (null_renderer) {
         backend = o.rhi_census.empty() ? std::unique_ptr<rhi::Backend>(rhi::create_null_backend())
-                                       : rhi::create_census_backend(o.rhi_census, err);
+                                       : rhi::create_census_backend(o.rhi_census, err, o.rhi_census_windows);
     } else if (gles2) {
         backend = rhi::create_gles2_backend(window, gpu_options, err);
     } else {
