@@ -122,3 +122,40 @@ frame, the matrix or the vertex buffer. The result is still exact (the fallback
 runs the original), and `integration_native` and the Linux GCC run match the
 hybrid host frame for frame. A tighter output bound would widen native coverage
 but needs its own qualification.
+
+## Stage A versus prod417 (2026-10-16)
+
+The Stage A capture (the fold, 32.3 fps) gave the native collision 5.80% of its
+samples (`run` 4.22%, `overlap` 1.57%) against 3.46% in prod417 (the overlay
+chain with `collision-stores342-v1/candidate.cpp`, 34.2 fps; `run` 2.62%,
+`overlap` 0.81%). Most of that gap is the measurement: each capture is one
+1000 ms window started once the console shows frame 1501..1621, at garage
+entry, where the frame rate climbs from 3 to 35 fps. Prod417's window held 26
+frames of about 40 ms, and Stage A's held 34 of about 31 ms. Per frame, the
+collision family is 952 samples in prod417 against 1,174 in Stage A. Neither
+window has a sample in the translated original, so no call fell back. The
+calls per frame match too: floor and ceil (four per query) are 810 against 806
+samples, and matrix push/load/pop (one each per overlapping leaf) are flat.
+
+Both builds compile `run` from the same source with the same flags (`-Os
+-ffp-contract=off`), and they give the same instructions: 0x12CC bytes in
+prod417 against 0x12CA, with one alignment NOP between them. The one code
+difference is `operand()`. The 342 body wrote x87_f32's denormal check inline,
+and the fold called `game::recomp::x87_f32`, which is only `inline`. At -Os GCC
+kept the call out of line twice per axis, twelve calls per `overlap()` with
+double-precision compares, against single-precision compares and no calls in
+342. Per frame, `overlap()` rose 1.42x against 1.18x for `run`, and
+`x87_f32` rose 1.58x. The fix writes x87_f32's body into `operand()` again.
+Scaled to the Stage A window it saves about 3,000 of the 39,900 collision
+samples (0.43% of all samples).
+
+Both captures also share a hot spot that the fold did not cause. In
+`packed_triangles`, the constexpr locals `shifts[6]` and `coordinates[6]` were
+copied from .rodata to the stack (four LDM/STM pairs, 48 bytes) for every
+triangle that passed the mask. The load that reads them back was the hottest
+PC in `run` in both captures (6,210 and 9,862 samples). As namespace-scope
+tables (`kBoxSelectorShifts`, `kBoxVertexCoordinates`) they are indexed in
+.rodata directly, and `run` shrinks from 0x12CC to 0x1278 bytes on the Vita
+compiler. No guest-visible value changes. The device saving is not measured
+yet: compare two captures with the same frame count and frame time in their
+windows (or a longer capture), not the percentages of two different windows.

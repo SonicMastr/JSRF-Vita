@@ -30,6 +30,14 @@ constexpr uint32_t kFrameReach = 0x200;
 constexpr unsigned kBoxOffsets[6] = {0, 12, 8, 20, 4, 16};
 constexpr unsigned kQueryOffsets[6] = {20, 8, 28, 16, 24, 12};
 
+// A packed triangle's bounding box (0x000165EF..0x00016681): for each of the box's six floats, in the record's order
+// (min x, min y, min z, max x, max y, max z), where its two-bit vertex selector sits in the triangle's flags and which
+// coordinate of the selected vertex it copies. At namespace scope on purpose: as constexpr locals of packed_triangles,
+// GCC at -Os copied both tables (48 bytes) from .rodata to the stack for every triangle that passed the mask and read
+// them straight back, the hottest instruction of the whole body in both Vita captures (M16 native-collision note).
+constexpr unsigned kBoxSelectorShifts[6] = {16, 20, 24, 18, 22, 26};
+constexpr unsigned kBoxVertexCoordinates[6] = {0, 4, 8, 0, 4, 8};
+
 #if defined(_MSC_VER)
 #define COLLISION_INLINE __forceinline
 #else
@@ -234,16 +242,15 @@ void packed_triangles(Cpu& c) {
             // The triangle's bounding box from the selected vertices. Five coordinates are copied as bits; the sixth
             // makes a real FLD/FSTP round trip through the frame (0x00016673..0x00016681), with its x87 flags. The
             // vertex buffer's address (+0x10A8) is reloaded for every coordinate, as the original does.
-            constexpr unsigned shifts[6] = {16, 20, 24, 18, 22, 26};
-            constexpr unsigned coordinates[6] = {0, 4, 8, 0, 4, 8};
             for (unsigned i = 0; i < 5; ++i) {
-                const uint32_t vertex = indices[(flags >> shifts[i]) & 3];
-                write_word<TrackWrites>(box + i * 4,
-                                        load32(load32(object + 0x10A8) + vertex * kVertexBytes + coordinates[i]));
+                const uint32_t vertex = indices[(flags >> kBoxSelectorShifts[i]) & 3];
+                write_word<TrackWrites>(
+                    box + i * 4,
+                    load32(load32(object + 0x10A8) + vertex * kVertexBytes + kBoxVertexCoordinates[i]));
             }
-            const uint32_t last_vertex = indices[(flags >> 26) & 3];
-            const double last =
-                game::recomp::x87_f32(c, load32(load32(object + 0x10A8) + last_vertex * kVertexBytes + 8));
+            const uint32_t last_vertex = indices[(flags >> kBoxSelectorShifts[5]) & 3];
+            const double last = game::recomp::x87_f32(
+                c, load32(load32(object + 0x10A8) + last_vertex * kVertexBytes + kBoxVertexCoordinates[5]));
             game::recomp::x87_store_f32(c, frame + 0x20, last);
             write_word<TrackWrites>(box + 20, load32(frame + 0x20));
             if (overlap(c, box, query, false)) {
