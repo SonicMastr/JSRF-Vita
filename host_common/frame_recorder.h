@@ -23,12 +23,14 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 #include <rhi/rhi.h>
 
+#include "cli.h"
 #include "frame_record.h"
 
 namespace host {
@@ -46,9 +48,12 @@ inline constexpr uint64_t kMaxRecordedFrames = 10000;
 // "" for a usable range, otherwise why not.
 std::string check_record_range(const RecordRange& range);
 
+// The range --record-frames named, if any.
+std::optional<RecordRange> record_range_of(const Options& options);
+
 // The frame numbers the FrameQueue must never drop (FrameQueue::keep): `probes` and every frame of `range`, sorted. A
 // dropped frame would be missing from the recording and break the chain of start states.
-std::vector<uint64_t> frames_to_keep(const std::vector<uint64_t>& probes, const RecordRange* range);
+std::vector<uint64_t> frames_to_keep(const std::vector<uint64_t>& probes, const std::optional<RecordRange>& range);
 
 // The state a recorder carries from frame to frame, and the capture of a frame's start state from it. Kept apart from
 // the backend so tests drive it with a function for the colour.

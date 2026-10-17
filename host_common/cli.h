@@ -81,6 +81,13 @@ struct Options {
     // --gxm-identities <folder>: an existing folder for the bank collector's program identities, with --renderer null
     // only. They are derived from the game, so the folder stays outside the repository (AGENTS rule 3).
     std::filesystem::path gxm_identity_dir;
+    // FrameList record and replay (M17-D18, D22), both hosts. --record-frames <first>-<last> with --record-dir <folder>
+    // writes one file per executed frame in the range (host_common/frame_record.h), in a deterministic run on any
+    // renderer; --replay-dir <folder> (jsrf-native only) replays a folder of them under --renderer and needs no XBE. The
+    // files hold game data, so both folders must exist and lie outside the repository (AGENTS rule 3).
+    std::optional<std::pair<uint64_t, uint64_t>> record_frames;
+    std::filesystem::path record_dir;
+    std::filesystem::path replay_dir;
     std::string recompiled;               // --recompiled all|<f_XXXXXXXX>[,...]: run these translations (spec M13-D11)
     // Developer options for the draw-tick hook (spec M16-D12), deterministic mode:
     uint32_t skip_draw_every = 0;           // --skip-draw-every <n>: skip the draw and Present of every n-th tick

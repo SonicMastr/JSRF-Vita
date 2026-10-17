@@ -3,7 +3,16 @@
 #include <algorithm>
 #include <cstring>
 
+#include <memory>
+
+#include <xplat/xplat.h>
+
 #include "gxm/m17/bank_format.h"
+#include "gxm_options.h"
+#include "log.h"
+#if defined(__vita__)
+#include "vita/budget.h"
+#endif
 
 namespace host::native_host {
 
@@ -237,6 +246,73 @@ bool replay_frames(rhi::Backend& backend, const std::vector<fs::path>& files, co
                 " surfaces) and run");
     }
     return true;
+}
+
+int run_frame_replay(const host::Options& o) {
+    const auto fail = [](const std::string& message) {
+        log::write(log::Level::Error, "%s", message.c_str());
+        log::flush();
+        return 1;
+    };
+    std::vector<fs::path> files;
+    std::string err;
+    if (!host::list_frame_records(o.replay_dir, files, err)) return fail("--replay-dir: " + err);
+    if (files.empty()) return fail("--replay-dir: " + o.replay_dir.string() + " holds no frame recordings");
+    log::write(log::Level::Info, "replay: %llu recordings from %s",
+               static_cast<unsigned long long>(files.size()), o.replay_dir.string().c_str());
+
+    // The window and the renderer, as the game's run makes them (boot.cpp), with the probes the recordings name.
+    const bool null_renderer = o.renderer == host::Renderer::Null;
+    const bool gles2 = o.renderer == host::Renderer::Gles2;
+    uint32_t window_flags = o.hidden_window ? uint32_t(XPLAT_WINDOW_HIDDEN) : 0u;
+    if (gles2) window_flags |= XPLAT_WINDOW_OPENGL_ES;
+#if defined(__vita__)
+    const bool needs_window = true;   // the Vita's window is only the event pump's record (xplat/src/vita/window.cpp)
+#else
+    const bool needs_window = !null_renderer;
+#endif
+    xplat_window* window = needs_window ? xplat_window_create_ex("JSRF replay", 640, 480, window_flags) : nullptr;
+    if (!window && needs_window) return fail(std::string("window: ") + xplat_last_error());
+    rhi::GpuOptions gpu_options;
+#if defined(__vita__)
+    gpu_options.vita_free_ram_bytes = vita::kRendererFreeRamBytes;
+#endif
+    gpu_options.probe_frames = replay_probe_frames(files);   // every recorded frame is probed (M17-D18)
+    gpu_options.probe_dir = o.probe_dir;
+    gpu_options.shader_identity_dir = o.shader_identity_dir;
+    host::apply_gxm_options(o, gpu_options);
+    gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
+    std::unique_ptr<rhi::Backend> backend;
+    if (o.renderer == host::Renderer::Gxm) {
+        // The backend arrives with M17 Task 30; boot() refuses the option the same way until then.
+        err = "the gxm renderer is not built into this host yet";
+    } else if (null_renderer) {
+        backend = rhi::create_null_backend();
+    } else if (gles2) {
+        backend = rhi::create_gles2_backend(window, gpu_options, err);
+    } else {
+#if defined(_WIN32)
+        backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
+#else
+        err = "the SDL GPU renderer needs Windows; use --renderer gles2 or null";
+#endif
+    }
+    if (!backend) return fail("rhi: " + err);
+    log::write(log::Level::Info, "rhi: %s renderer", backend->name());
+
+    uint64_t replayed = 0;
+    const bool ok = replay_frames(*backend, files,
+                                  [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); },
+                                  replayed, err);
+    backend->report_statistics();
+    // The backend before the window: its GL objects live in the window's context.
+    backend.reset();
+    if (window) xplat_window_destroy(window);
+    if (!ok) return fail("replay: " + err);
+    log::write(log::Level::Info, "replay: %llu of %llu frames replayed", static_cast<unsigned long long>(replayed),
+               static_cast<unsigned long long>(files.size()));
+    log::flush();
+    return 0;
 }
 
 }  // namespace host::native_host

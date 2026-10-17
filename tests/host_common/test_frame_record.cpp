@@ -915,12 +915,19 @@ TEST_CASE("a recording backend refuses what it cannot record into") {
 }
 
 TEST_CASE("the frame queue keeps every probed and recorded frame") {
-    const RecordRange range{3, 5};
-    CHECK(frames_to_keep({}, nullptr).empty());
-    CHECK(frames_to_keep({9, 4, 1}, nullptr) == std::vector<uint64_t>{1, 4, 9});
-    CHECK(frames_to_keep({9, 4, 1}, &range) == std::vector<uint64_t>{1, 3, 4, 5, 9});
-    const RecordRange bad{0, 2};
-    CHECK(frames_to_keep({7}, &bad) == std::vector<uint64_t>{7});   // an unusable range keeps nothing (the host refuses it)
+    const std::optional<RecordRange> range = RecordRange{3, 5};
+    CHECK(frames_to_keep({}, std::nullopt).empty());
+    CHECK(frames_to_keep({9, 4, 1}, std::nullopt) == std::vector<uint64_t>{1, 4, 9});
+    CHECK(frames_to_keep({9, 4, 1}, range) == std::vector<uint64_t>{1, 3, 4, 5, 9});
+    const std::optional<RecordRange> bad = RecordRange{0, 2};
+    CHECK(frames_to_keep({7}, bad) == std::vector<uint64_t>{7});   // an unusable range keeps nothing (the host refuses it)
+
+    host::Options options;
+    CHECK_FALSE(record_range_of(options));
+    options.record_frames = std::make_pair(uint64_t(8), uint64_t(12));
+    REQUIRE(record_range_of(options));
+    CHECK(record_range_of(options)->first == 8);
+    CHECK(record_range_of(options)->last == 12);
 }
 
 TEST_CASE("the recording backend passes everything else through to the renderer") {
@@ -1312,4 +1319,32 @@ TEST_CASE("a replay on the GLES2 backend draws the recorded frame to the pixels 
     // Byte for byte: frame 2's draws over the restored picture, and the restored target they sampled.
     CHECK(replayed_screen.rgba == drawn_screen.rgba);
     CHECK(replayed_target.rgba == drawn_target.rgba);
+}
+
+TEST_CASE("--replay-dir replays a folder on the selected renderer and ends with the exit code the log explains") {
+    TempFolder folder;
+    record_scenario(folder.path());
+    host::Options options;
+    options.renderer = host::Renderer::Null;
+    options.replay_dir = folder.path();
+    CHECK(host::native_host::run_frame_replay(options) == 0);
+
+    TempFolder empty;
+    options.replay_dir = empty.path();
+    CHECK(host::native_host::run_frame_replay(options) == 1);   // nothing to replay
+
+    options.replay_dir = folder.path();
+    options.renderer = host::Renderer::Gxm;
+    CHECK(host::native_host::run_frame_replay(options) == 1);   // the gxm renderer is not built into a PC host
+
+    // A folder whose frame needs colour its recorder could not read back.
+    TempFolder unreadable;
+    std::string err;
+    auto recorder = create_recording_backend(rhi::create_null_backend(), unreadable.path(), RecordRange{2, 2}, {}, err);
+    REQUIRE_MESSAGE(recorder, err);
+    REQUIRE_MESSAGE(recorder->execute(first_frame(), err), err);
+    REQUIRE_MESSAGE(recorder->execute(second_frame(), err), err);
+    options.renderer = host::Renderer::Null;
+    options.replay_dir = unreadable.path();
+    CHECK(host::native_host::run_frame_replay(options) == 1);
 }

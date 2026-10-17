@@ -34,6 +34,8 @@
 #include <string>
 #include <vector>
 
+#include "frame_recorder.h"
+#include "frame_replay.h"
 #include "frame_stats.h"
 #include "gxm_identities.h"
 #include "gxm_options.h"
@@ -349,6 +351,8 @@ int boot(const Options& o) {
         log::flush();
         return 2;
     }
+    // M17-D18: replaying recorded frames loads no game, so it comes before the XBE, the translation and the kernel.
+    if (!o.replay_dir.empty()) return native_host::run_frame_replay(o);
     std::error_code data_error;
     if (!std::filesystem::is_directory(o.data, data_error))
         return fail("--data folder " + o.data.string() + " does not exist or is not a folder");
@@ -484,7 +488,9 @@ int boot(const Options& o) {
 #else
     static rhi::FrameQueue frames(2);
 #endif
-    frames.keep(o.probe_frames);
+    // A probed frame is never dropped, so it is the frame asked for (spec M5-D8); nor is a frame being recorded (M17-D18).
+    const std::optional<RecordRange> record_range = record_range_of(o);
+    frames.keep(frames_to_keep(o.probe_frames, record_range));
     if (!o.rhi_census.empty() || !o.gxm_identity_dir.empty()) frames.preserve_all();
     xd3d8::set_services(xd3d8::Services{&frames, xmem::host<uint8_t>(xd3d8::kD3DGlobalsBase),
                                         xmem::host<const uint8_t>(xd3d8::kD3DTablesBase),
@@ -620,6 +626,15 @@ int boot(const Options& o) {
 #endif
     }
     if (!backend) return fail("rhi: " + err);
+    if (record_range) {
+        backend = create_recording_backend(std::move(backend), o.record_dir, *record_range,
+                                           [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); },
+                                           err);
+        if (!backend) return fail(err);
+        log::write(log::Level::Info, "frame record: frames %llu-%llu go to %s",
+                   static_cast<unsigned long long>(record_range->first), static_cast<unsigned long long>(record_range->last),
+                   o.record_dir.string().c_str());
+    }
 #if defined(__vita__)
     // Spec M16-D10: the Vita's highest standard clocks, unless asked to keep the device's. After the renderer, because
     // the GPU clock reads 0 until vitaGL has powered the GPU. The log line records the clocks in effect either way.

@@ -28,6 +28,7 @@
 
 #include <rhi/rhi.h>
 
+#include "cli.h"
 #include "frame_record.h"
 
 namespace host::native_host {
@@ -64,5 +65,9 @@ std::vector<uint64_t> replay_probe_frames(const std::vector<std::filesystem::pat
 // or replayed, or the first frame the renderer refuses; the frames before it stay executed.
 bool replay_frames(rhi::Backend& backend, const std::vector<std::filesystem::path>& files, const ReplayLog& log,
                    uint64_t& replayed, std::string& err);
+
+// The native host's --replay-dir: creates the renderer the options select, replays the folder and ends. Returns the
+// process exit code: 0 when every frame ran, 1 otherwise (the log says why). The log must be open (host::log::init).
+int run_frame_replay(const host::Options& options);
 
 }  // namespace host::native_host

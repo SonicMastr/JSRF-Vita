@@ -57,7 +57,12 @@ std::string check_record_range(const RecordRange& range) {
     return {};
 }
 
-std::vector<uint64_t> frames_to_keep(const std::vector<uint64_t>& probes, const RecordRange* range) {
+std::optional<RecordRange> record_range_of(const Options& options) {
+    if (!options.record_frames) return std::nullopt;
+    return RecordRange{options.record_frames->first, options.record_frames->second};
+}
+
+std::vector<uint64_t> frames_to_keep(const std::vector<uint64_t>& probes, const std::optional<RecordRange>& range) {
     std::vector<uint64_t> frames = probes;
     if (range && check_record_range(*range).empty())
         for (uint64_t frame = range->first; frame <= range->last; ++frame) frames.push_back(frame);

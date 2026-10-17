@@ -20,6 +20,7 @@
 #include "loader/address_space.h"
 #include "loader/kernel_thunks.h"
 #include "loader/loader.h"
+#include "frame_recorder.h"
 #include "frame_stats.h"
 #include "gxm_identities.h"
 #include "gxm_options.h"
@@ -675,7 +676,9 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     gpu_options.probe_dir = o.probe_dir;
     gpu_options.shader_identity_dir = o.shader_identity_dir;
     apply_gxm_options(o, gpu_options);
-    rt.frames().keep(o.probe_frames);   // a probed frame is never dropped, so it is the frame asked for (spec M5-D8)
+    // A probed frame is never dropped, so it is the frame asked for (spec M5-D8); nor is a frame being recorded (M17-D18).
+    const std::optional<RecordRange> record_range = record_range_of(o);
+    rt.frames().keep(frames_to_keep(o.probe_frames, record_range));
     if (!o.rhi_census.empty() || !o.gxm_identity_dir.empty()) rt.frames().preserve_all();
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
@@ -690,6 +693,15 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     else
         backend = rhi::create_sdlgpu_backend(window, gpu_options, err);
     if (!backend) return fail("rhi: " + err);
+    if (record_range) {
+        backend = create_recording_backend(std::move(backend), o.record_dir, *record_range,
+                                           [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); },
+                                           err);
+        if (!backend) return fail(err);
+        log::write(log::Level::Info, "frame record: frames %llu-%llu go to %s",
+                   static_cast<unsigned long long>(record_range->first), static_cast<unsigned long long>(record_range->last),
+                   o.record_dir.string().c_str());
+    }
     // The collector reads the NV2A programs, so recording is on from the first frame (M17-D10).
     xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices() || !o.rhi_census.empty() ||
                                     !o.gxm_identity_dir.empty());

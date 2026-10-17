@@ -4,6 +4,7 @@
 #include <fstream>
 #include <string_view>
 
+#include "frame_recorder.h"
 #include "gxm_identities.h"
 #include "platform.h"
 
@@ -155,6 +156,8 @@ const char* const kUsage =
     "             [--gxm-alpha-one-targets=on|off] [--gxm-display-queue <3|4>]]\n"
     "            [--gxm-headroom-bytes <n> (Vita native host, any renderer)] [--cache-opaque-scan=on|off (--renderer gles2 or gxm)]\n"
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
+    "            [--record-frames <first>-<last> --record-dir <folder> (needs --deterministic; writes game data, keep it outside the repository)]\n"
+    "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "       jsrf --check-layout\n";
 
@@ -380,6 +383,36 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             o.gxm_identity_dir = platform::file_path(argv[++i]);
             continue;
         }
+        if (a == "--record-frames") {
+            // One inclusive range of executed frames, from frame 1, of at most kMaxRecordedFrames (M17-D18).
+            std::vector<std::pair<uint64_t, uint64_t>> ranges;
+            if (i + 1 >= argc || !parse_frame_ranges(argv[++i], ranges) || ranges.size() != 1) {
+                err = "--record-frames needs one range <first>-<last> of frames from 1";
+                return std::nullopt;
+            }
+            const std::string why = check_record_range(RecordRange{ranges[0].first, ranges[0].second});
+            if (!why.empty()) {
+                err = "--record-frames: " + why;
+                return std::nullopt;
+            }
+            o.record_frames = ranges[0];
+            continue;
+        }
+        if (a == "--record-dir" || a == "--replay-dir") {
+            // Like --probe-dir: the folder is written (or read) during the run, so it must exist at startup. The files
+            // hold the game's textures, vertices and colour, so a folder inside the repository is refused (rule 3).
+            std::error_code ec;
+            if (i + 1 >= argc || !std::filesystem::is_directory(platform::file_path(argv[i + 1]), ec)) {
+                err = std::string(a) + ": folder does not exist";
+                return std::nullopt;
+            }
+            if (path_is_inside_repository(platform::file_path(argv[i + 1]))) {
+                err = std::string(a) + ": the folder is inside the repository (frame recordings hold data from the game)";
+                return std::nullopt;
+            }
+            (a == "--record-dir" ? o.record_dir : o.replay_dir) = platform::file_path(argv[++i]);
+            continue;
+        }
         if (a == "--stack-scrub") {
             o.stack_scrub = true;
             continue;
@@ -464,7 +497,8 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         err = "--unpaced needs --deterministic";
         return std::nullopt;
     }
-    if (!o.check_layout && o.xbe.empty()) {
+    // A replay runs recorded frames and loads no game, so it is the one run that needs no XBE.
+    if (!o.check_layout && o.replay_dir.empty() && o.xbe.empty()) {
         err = "--xbe is required";
         return std::nullopt;
     }
@@ -487,6 +521,19 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             err = "--record must name a different file than --input-script";
             return std::nullopt;
         }
+    }
+    if (o.record_frames.has_value() != !o.record_dir.empty()) {
+        err = "--record-frames and --record-dir go together";
+        return std::nullopt;
+    }
+    // The recorded frame numbers name the same frames only in a deterministic run (M17-D18), as with the hash log.
+    if (o.record_frames && !o.deterministic) {
+        err = "--record-frames needs --deterministic";
+        return std::nullopt;
+    }
+    if (!o.replay_dir.empty() && o.record_frames) {
+        err = "--replay-dir cannot be combined with --record-frames";
+        return std::nullopt;
     }
     // Amendment A8 (as ruled in Task 7 fix round 1): every lockstep option needs --deterministic. In normal mode the
     // per-frame hash would read heap pages after the arena's lock is released, while other guest threads may free or

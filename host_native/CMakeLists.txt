@@ -29,7 +29,7 @@ target_link_libraries(native_runtime PRIVATE xplat)
 # jsrf-native, the executable (spec M14-D9): on every desktop host but 32-bit Windows, where jsrf.exe runs the game
 # and the translation is built for the hybrid host's calls (game/CMakeLists.txt, JSRF_RECOMP_HYBRID).
 if(NOT JSRF_BUILD_HOST AND (NOT JSRF_VITA OR TARGET game_recomp))
-  add_executable(jsrf-native main.cpp boot.cpp vita_capture_control.cpp)
+  add_executable(jsrf-native main.cpp boot.cpp vita_capture_control.cpp frame_replay.cpp)
   target_link_libraries(jsrf-native PRIVATE native_runtime jsrf_host_common xd3d8 xdsound xapi rhi xplat)
   if(TARGET game_recomp)
     target_link_libraries(jsrf-native PRIVATE game_recomp)

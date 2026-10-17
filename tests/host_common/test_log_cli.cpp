@@ -898,3 +898,107 @@ TEST_CASE("parse_cli: --rhi-census-windows lists inclusive frame ranges for the 
     }
     CHECK_FALSE(parse(nullptr, true) == std::nullopt);   // the census alone stays valid
 }
+
+// ---- M17-D18, D22: the FrameList recording options ----
+
+TEST_CASE("M17-D18: the frame recording options default to off") {
+    std::string err;
+    const auto options = parse_args({"jsrf", "--xbe", "d.xbe"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK_FALSE(options->record_frames.has_value());
+    CHECK(options->record_dir.empty());
+    CHECK(options->replay_dir.empty());
+}
+
+TEST_CASE("M17-D18: --record-frames and --record-dir go together, in a deterministic run, outside the repository") {
+    std::string err;
+    const std::string existing = std::filesystem::temp_directory_path().string();
+    auto options = parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-frames", "5-9", "--record-dir", existing},
+                              err);
+    REQUIRE_MESSAGE(bool(options), err);
+    REQUIRE(options->record_frames.has_value());
+    CHECK(options->record_frames->first == 5);
+    CHECK(options->record_frames->second == 9);
+    CHECK(options->record_dir == std::filesystem::path(existing));
+    // A single frame is a range of one; the order of the two options does not matter; any renderer takes them.
+    options = parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "null", "--record-dir", existing, "--deterministic",
+                          "--record-frames", "7-7"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->record_frames->first == 7);
+    CHECK(options->record_frames->second == 7);
+    CHECK(parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--deterministic", "--record-frames", "1-10000",
+                      "--record-dir", existing}, err));
+
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--record-frames", "5-9", "--record-dir", existing}, err));
+    CHECK(err == "--record-frames needs --deterministic");
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-frames", "5-9"}, err));
+    CHECK(err == "--record-frames and --record-dir go together");
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-dir", existing}, err));
+    CHECK(err == "--record-frames and --record-dir go together");
+
+    for (const char* bad : {"0-3", "9-5", "5", "5-", "-5", "a-b", "1-2,4-5", "", "5-9x"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-frames", bad, "--record-dir", existing},
+                               err));
+        CHECK(err == "--record-frames needs one range <first>-<last> of frames from 1");
+    }
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-frames", "1-10001", "--record-dir", existing},
+                           err));
+    CHECK(err == "--record-frames: at most 10000 frames can be recorded at once");
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-frames"}, err));
+    CHECK(err == "--record-frames needs one range <first>-<last> of frames from 1");
+
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-frames", "5-9", "--record-dir",
+                            "Z:/jsrf/no/such"}, err));
+    CHECK(err == "--record-dir: folder does not exist");
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-frames", "5-9", "--record-dir"}, err));
+    CHECK(err == "--record-dir: folder does not exist");
+    const std::string inside = std::filesystem::path(__FILE__).parent_path().string();   // this source file's folder
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-frames", "5-9", "--record-dir", inside},
+                           err));
+    CHECK(err == "--record-dir: the folder is inside the repository (frame recordings hold data from the game)");
+}
+
+TEST_CASE("M17-D18: --replay-dir needs no XBE, an existing folder outside the repository, and no recording beside it") {
+    std::string err;
+    const std::string existing = std::filesystem::temp_directory_path().string();
+    auto options = parse_args({"jsrf", "--replay-dir", existing}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->replay_dir == std::filesystem::path(existing));
+    CHECK(options->xbe.empty());
+    // It takes the renderer, the probes and the probe folder like a game run does.
+    options = parse_args({"jsrf", "--renderer", "gles2", "--probe-dir", existing, "--replay-dir", existing}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->renderer == host::Renderer::Gles2);
+
+    CHECK_FALSE(parse_args({"jsrf", "--renderer", "null"}, err));   // without it, the XBE is still required
+    CHECK(err == "--xbe is required");
+    CHECK_FALSE(parse_args({"jsrf", "--replay-dir", "Z:/jsrf/no/such"}, err));
+    CHECK(err == "--replay-dir: folder does not exist");
+    CHECK_FALSE(parse_args({"jsrf", "--replay-dir"}, err));
+    CHECK(err == "--replay-dir: folder does not exist");
+    const std::string inside = std::filesystem::path(__FILE__).parent_path().string();
+    CHECK_FALSE(parse_args({"jsrf", "--replay-dir", inside}, err));
+    CHECK(err == "--replay-dir: the folder is inside the repository (frame recordings hold data from the game)");
+    CHECK_FALSE(parse_args({"jsrf", "--deterministic", "--record-frames", "1-2", "--record-dir", existing, "--replay-dir",
+                            existing}, err));
+    CHECK(err == "--replay-dir cannot be combined with --record-frames");
+}
+
+TEST_CASE("M17-D18: the recording options are not hybrid-only: both hosts parse them") {
+    std::string err;
+    const std::string existing = std::filesystem::temp_directory_path().string();
+    const auto options = parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-frames", "1-2", "--record-dir",
+                                     existing, "--replay-dir", existing}, err);
+    CHECK_FALSE(options);   // the pair is refused for being together, not for being the hybrid host's
+    CHECK(err == "--replay-dir cannot be combined with --record-frames");
+    const auto replay = parse_args({"jsrf", "--replay-dir", existing}, err);
+    REQUIRE_MESSAGE(bool(replay), err);
+    CHECK(replay->hybrid_only_options.empty());
+}
+
+TEST_CASE("M17-D18: the usage line names the recording options") {
+    const std::string usage = host::kUsage;
+    CHECK(usage.find("--record-frames <first>-<last> --record-dir <folder>") != std::string::npos);
+    CHECK(usage.find("--replay-dir <folder>") != std::string::npos);
+}

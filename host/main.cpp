@@ -34,6 +34,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "jsrf: %s\n%s", err.c_str(), host::kUsage);
         return 2;
     }
+    if (!opts->replay_dir.empty()) {
+        std::fprintf(stderr, "jsrf: --replay-dir is jsrf-native's (it replays recorded frames without loading the game)\n");
+        return 2;
+    }
     if (opts->check_layout) {
         // Spec M14-D1: the .arena section must hold the guest arena and the kernel-state slot after it (the
         // layout_check ctest). kImageBlockBytes is written in reserve.asm and guest_arena.h independently.
