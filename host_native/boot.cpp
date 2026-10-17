@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -125,15 +126,23 @@ std::unique_ptr<uint8_t[]> g_headroom;
 
 void hold_headroom(uint64_t bytes) {
     if (bytes == 0) return;
-    g_headroom.reset(new (std::nothrow) uint8_t[size_t(bytes)]);
+    // The option is a 64-bit number and the Vita's size_t 32 bits: a larger block cannot be held, and casting it would
+    // allocate less (or nothing) while the log claimed the whole size.
+    size_t size = 0;
+    if (!headroom_block_size(bytes, SIZE_MAX, size)) {
+        log::write(log::Level::Error, "headroom: %llu bytes do not fit this build's address space (--gxm-headroom-bytes)",
+                   static_cast<unsigned long long>(bytes));
+        end_process(1, "headroom: the block does not fit this build's address space");
+    }
+    g_headroom.reset(new (std::nothrow) uint8_t[size]);
     if (!g_headroom) {
         log::write(log::Level::Error, "headroom: cannot hold %llu bytes (--gxm-headroom-bytes)",
                    static_cast<unsigned long long>(bytes));
         end_process(1, "headroom: the block does not fit beside the GPU pools");
     }
     constexpr size_t kPage = 4096;
-    for (size_t offset = 0; offset < size_t(bytes); offset += kPage) g_headroom[offset] = uint8_t(offset >> 12);
-    g_headroom[size_t(bytes) - 1] = 1;
+    for (size_t offset = 0; offset < size; offset += kPage) g_headroom[offset] = uint8_t(offset >> 12);
+    g_headroom[size - 1] = 1;
     log::write(log::Level::Info, "headroom: holding %llu bytes, every page touched (--gxm-headroom-bytes)",
                static_cast<unsigned long long>(bytes));
 }

@@ -751,6 +751,24 @@ TEST_CASE("M17-D22: --gxm-display-queue is 3 or 4 and --gxm-headroom-bytes a who
     CHECK(err == "--gxm-headroom-bytes needs a whole number of bytes");
 }
 
+TEST_CASE("M17-D3: a headroom block larger than the build's biggest allocation is refused, not cut to its low bits") {
+    // The Vita's size_t is 32 bits; the option is a 64-bit number. 4 GiB would have become a zero-byte block, and
+    // 4 GiB + 4 KiB a 4 KiB one, while the log claimed the full size.
+    constexpr uint64_t kVitaLargest = 0xFFFFFFFFull;
+    size_t size = 12345;
+    CHECK(host::headroom_block_size(8388608, kVitaLargest, size));
+    CHECK(size == 8388608);
+    CHECK(host::headroom_block_size(kVitaLargest, kVitaLargest, size));
+    CHECK(size == size_t(kVitaLargest));
+    size = 7;
+    CHECK_FALSE(host::headroom_block_size(4294967296ull, kVitaLargest, size));
+    CHECK_FALSE(host::headroom_block_size(4294971392ull, kVitaLargest, size));
+    CHECK_FALSE(host::headroom_block_size(UINT64_MAX, kVitaLargest, size));
+    CHECK(size == 7);   // untouched on a refusal
+    // A 64-bit build takes whatever fits its size_t.
+    CHECK(host::headroom_block_size(4294967296ull, SIZE_MAX, size) == (sizeof(size_t) == 8));
+}
+
 TEST_CASE("M17-D22: --cache-opaque-scan=on|off works with both renderers that run the certificate") {
     std::string err;
     auto options = parse_args({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--cache-opaque-scan=on"}, err);

@@ -142,6 +142,11 @@ std::optional<Options> parse_cli_with_gxm(int argc, char** argv, const std::file
 // --catch-up when one was given in jsrf.cfg or on the command line.
 std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesystem::path& config, std::string& err);
 
+// M17-D3: the --gxm-headroom-bytes block as a size_t. False when `bytes` is larger than `largest_size`, the biggest block
+// this build can allocate (SIZE_MAX; 32 bits on the PS Vita, where the option's 64-bit number would otherwise be cut,
+// holding less than the log claims or none at all). The parameter is the build's limit so a test can stand in for it.
+bool headroom_block_size(uint64_t bytes, uint64_t largest_size, size_t& size);
+
 // Directory containing the running executable.
 std::filesystem::path exe_dir();
 

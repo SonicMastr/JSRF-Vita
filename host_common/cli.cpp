@@ -141,6 +141,12 @@ void note_hybrid_only(std::string_view option, std::vector<std::string>& named) 
 
 }  // namespace
 
+bool headroom_block_size(uint64_t bytes, uint64_t largest_size, size_t& size) {
+    if (bytes > largest_size) return false;
+    size = size_t(bytes);
+    return true;
+}
+
 const char* const kUsage =
     "usage: jsrf [--options <file>] --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--hidden-window] [--run-for <seconds>]\n"
     "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>] [--input-script <file>] [--record <file>]\n"
