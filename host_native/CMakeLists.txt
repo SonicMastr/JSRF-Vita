@@ -5,6 +5,12 @@ add_library(native_runtime STATIC runtime/guest_calls.cpp runtime/guest_memory.c
   runtime/overrides.cpp runtime/game_overrides.cpp runtime/game_services.cpp runtime/x87_profile.cpp)
 target_sources(native_runtime PRIVATE runtime/model_walker_install.cpp)
 target_sources(native_runtime PRIVATE runtime/material_record_install.cpp)
+target_sources(native_runtime PRIVATE runtime/collision_gather.cpp runtime/collision_gather_install.cpp)
+# M16's native collision gather was qualified and measured on the Vita compiled at -Os (private runs 283 and 342,
+# docs/superpowers/notes/2026-10-15-m16-native-collision-cost.md), so it keeps that code generation. GCC and Clang
+# only; MSVC keeps the configuration's flags.
+set_source_files_properties(runtime/collision_gather.cpp PROPERTIES
+  COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Os>")
 target_include_directories(native_runtime PUBLIC runtime)
 # The decompiled functions' overrides (runtime/game_overrides.cpp, spec M14-D11) name the core's functions, whose
 # headers are private to it (game/src), from the override lists the hybrid host shares (game/overrides/).
