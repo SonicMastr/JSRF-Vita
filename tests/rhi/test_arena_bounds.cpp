@@ -277,3 +277,65 @@ TEST_CASE("frames that outgrow the reservation are counted") {
     queue.push(std::move(g));
     CHECK(rhi::arena_stats().frames_over_reservation == 1);   // an empty frame is within the reservation
 }
+
+TEST_CASE("a reserved FrameQueue keeps every returned recording and never allocates a replacement") {
+    rhi::FrameQueue queue(2, 3, rhi::FrameReservation{1u << 20, 16});
+    rhi::reset_arena_stats();
+    rhi::FrameList first = queue.acquire_frame();
+    rhi::FrameList second = queue.acquire_frame();
+    rhi::FrameList executing = queue.acquire_frame();
+    const uint8_t* first_storage = first.arena().data();
+    const uint8_t* second_storage = second.arena().data();
+    const uint64_t allocations = rhi::arena_stats().allocations;
+    REQUIRE(allocations == 3);
+    // Two recordings come back before either is acquired again, as when the render thread finishes two frames in a
+    // row (or the queue drops one): without a reservation the smaller is freed and its allowance goes to a fresh
+    // recording, which allocates.
+    first.allocate(100);
+    queue.recycle_frame(std::move(first));
+    queue.recycle_frame(std::move(second));
+    rhi::FrameList a = queue.acquire_frame();
+    rhi::FrameList b = queue.acquire_frame();
+    const bool both_returned = (a.arena().data() == first_storage && b.arena().data() == second_storage) ||
+                               (a.arena().data() == second_storage && b.arena().data() == first_storage);
+    CHECK(both_returned);
+    CHECK(a.arena().capacity() == (1u << 20));
+    CHECK(b.arena().capacity() == (1u << 20));
+    CHECK(rhi::arena_stats().allocations == allocations);
+    // With all three out the next acquisition waits for the executing frame, as before.
+    queue.recycle_frame(std::move(executing));
+    rhi::FrameList c = queue.acquire_frame();
+    CHECK(c.arena().capacity() == (1u << 20));
+    CHECK(rhi::arena_stats().allocations == allocations);
+}
+
+TEST_CASE("a reserved FrameQueue's dropped frames return to the same recordings") {
+    rhi::FrameQueue queue(1, 3, rhi::FrameReservation{1u << 20, 16});
+    rhi::reset_arena_stats();
+    std::vector<const uint8_t*> storage;
+    rhi::FrameList frames[3];
+    for (auto& f : frames) {
+        f = queue.acquire_frame();
+        storage.push_back(f.arena().data());
+    }
+    const uint64_t allocations = rhi::arena_stats().allocations;
+    // Pushing the second frame drops the first (the queue holds one), and the third drops the second: each dropped
+    // recording comes back for the next acquisition and nothing is allocated.
+    frames[0].begin_frame(1);
+    frames[0].present();
+    frames[1].begin_frame(2);
+    frames[1].present();
+    frames[2].begin_frame(3);
+    frames[2].present();
+    CHECK(queue.push(std::move(frames[0])) == 0);
+    CHECK(queue.push(std::move(frames[1])) == 1);
+    CHECK(queue.push(std::move(frames[2])) == 1);
+    for (int i = 0; i < 2; ++i) {
+        rhi::FrameList again = queue.acquire_frame();
+        bool known = false;
+        for (const uint8_t* s : storage) known = known || s == again.arena().data();
+        CHECK(known);
+        frames[i] = std::move(again);   // keep it out, as a recording being filled
+    }
+    CHECK(rhi::arena_stats().allocations == allocations);
+}

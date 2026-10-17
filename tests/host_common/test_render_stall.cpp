@@ -109,6 +109,7 @@ TEST_CASE("the arena counters format as one log line") {
     s.allocations = 5;
     s.fresh_allocations = 3;
     s.populated_regrowths = 2;
+    s.large_allocations = 4;
     s.largest_allocation = 12u << 20;
     s.largest_coexisting = 20u << 20;
     s.frames_pushed = 100;
@@ -122,7 +123,7 @@ TEST_CASE("the arena counters format as one log line") {
     s.absorbed_bytes = 2048;
     s.discarded_bytes = 4096;
     CHECK(rhi::format_arena_stats(s) ==
-          "rhi arena: 5 allocations (3 fresh, 2 regrowths of a populated arena), largest 12288 KiB, largest old+new "
+          "rhi arena: 5 allocations (3 fresh, 2 regrowths of a populated arena, 4 of 1 MiB or more), largest 12288 KiB, largest old+new "
           "20480 KiB; 100 frames, largest 8192 KiB of arena and 1500 draws (draw vector up to 2048 KiB), 3 over their reservation; absorbed 9 frames: 4 target passes moved (2 KiB), 1 discarded for want of room (4 KiB)");
 }
 

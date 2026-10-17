@@ -18,6 +18,7 @@ struct ArenaStats {
     uint64_t allocations = 0;           // arena allocations (a reserve that changed the capacity)
     uint64_t fresh_allocations = 0;     // of those, into an arena with no bytes: nothing was copied
     uint64_t populated_regrowths = 0;   // of those, into an arena holding bytes: old and new storage coexisted
+    uint64_t large_allocations = 0;     // of all, of 1 MiB or more: the ones that need a big hole in the heap
     uint64_t largest_allocation = 0;    // the biggest capacity allocated, in bytes
     uint64_t largest_coexisting = 0;    // the biggest old + new capacity of a populated regrowth, in bytes
     uint64_t frames_pushed = 0;         // frames the game handed to the queue

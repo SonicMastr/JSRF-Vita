@@ -14,9 +14,13 @@ FrameList FrameQueue::acquire_frame() {
     FrameList frame;
     bool fresh = true;
     xplat_mutex_lock(lock_);
-    while (wait_for_recycled_ && !reusable_ready_ && fresh_recordings_left_ == 0)
+    while (wait_for_recycled_ && !reusable_ready_ && spares_.empty() && fresh_recordings_left_ == 0)
         xplat_cond_wait(recycled_, lock_);
-    if (reusable_ready_) {
+    if (!spares_.empty()) {
+        frame = std::move(spares_.back());
+        spares_.pop_back();
+        fresh = false;
+    } else if (reusable_ready_) {
         std::swap(frame, reusable_);
         reusable_ready_ = false;
         fresh = false;
@@ -31,6 +35,14 @@ FrameList FrameQueue::acquire_frame() {
 }
 
 void FrameQueue::recycle_locked(FrameList&& frame) {
+    if (wait_for_recycled_ && reservation_.arena_bytes != 0) {
+        // Fixed recordings are the only storage there is: keep each one that comes back, so that no recording is ever
+        // freed and replaced by a fresh allocation (an 8 MiB block freed between the game's own allocations may be
+        // gone by the time the replacement is asked for). The owners stay as many as the fresh budget allowed.
+        spares_.push_back(std::move(frame));
+        xplat_cond_signal(recycled_);
+        return;
+    }
     // Only one spare arena is retained. When two owners finish before an
     // acquire, discarding either arena must return its recording allowance;
     // otherwise the bounded pipeline gradually collapses to a single owner

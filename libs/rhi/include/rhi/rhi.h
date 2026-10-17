@@ -359,6 +359,7 @@ private:
     bool preserve_all_ = false;
     bool reusable_ready_ = false; // A clear-only frame is ready even with no vertex bytes.
     FrameList reusable_;
+    std::vector<FrameList> spares_;   // reserved recordings that came back, ready to be acquired (see recycle_locked)
     std::vector<uint64_t> kept_;   // sorted
     std::deque<FrameList> frames_;
     uint64_t dropped_ = 0;

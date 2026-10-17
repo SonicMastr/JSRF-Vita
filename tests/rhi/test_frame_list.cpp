@@ -222,6 +222,7 @@ TEST_CASE("frame arena reservations are counted: fresh allocations, and regrowth
     CHECK(stats.fresh_allocations == 1);
     CHECK(stats.populated_regrowths == 0);
     CHECK(stats.largest_allocation == (3u << 20));
+    CHECK(stats.large_allocations == 1);
 
     arena.resize(100);
     rhi::detail::reserve_frame_arena(arena, 5u << 20);   // holds bytes: the 3 MiB buffer lives until they are copied
@@ -230,6 +231,7 @@ TEST_CASE("frame arena reservations are counted: fresh allocations, and regrowth
     CHECK(stats.populated_regrowths == 1);
     CHECK(stats.largest_allocation == (5u << 20));
     CHECK(stats.largest_coexisting == (8u << 20));
+    CHECK(stats.large_allocations == 2);
     rhi::reset_arena_stats();
     CHECK(rhi::arena_stats().allocations == 0);
 }
