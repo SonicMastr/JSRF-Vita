@@ -16,7 +16,15 @@ bool CatchUpPolicy::should_skip_present(uint64_t now_ns, bool game_leaves_unpres
 
     ++ticks_since_anchor_;
     // Tick k is due at anchor + (k - 1) * period. Signed: running ahead of the rate (a vblank-locked 60 Hz) is negative.
-    const int64_t lag_ns = int64_t(now_ns - anchor_ns_) - int64_t((ticks_since_anchor_ - 1) * kTickPeriodNs);
+    int64_t lag_ns = int64_t(now_ns - anchor_ns_) - int64_t((ticks_since_anchor_ - 1) * kTickPeriodNs);
+    // Credit is kept to one period. Ticks the game leaves unpresented itself (event transitions) cost only their update
+    // and run ahead of the rate; without a floor that credit would hold catch-up off for many slow frames afterwards.
+    // Shown frames wait on the vblank grid, so in steady state the lag only moves with the update's jitter, and the
+    // floor never brings it within reach of a skip.
+    if (lag_ns < -int64_t(kTickPeriodNs)) {
+        anchor_ns_ -= uint64_t(-int64_t(kTickPeriodNs) - lag_ns);
+        lag_ns = -int64_t(kTickPeriodNs);
+    }
 
     const bool behind = lag_ns >= int64_t(kTickPeriodNs);
     const bool run_has_room = unpresented_run_ + 1 < max_ticks_per_frame_;   // run < n - 1

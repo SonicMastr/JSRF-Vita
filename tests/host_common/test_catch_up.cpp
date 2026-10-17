@@ -193,6 +193,27 @@ TEST_CASE("catch-up: the game's own unpresented ticks are respected and counted 
     CHECK(policy.should_skip_present(now, false));
 }
 
+TEST_CASE("catch-up: fast unpresented ticks bank at most one period of credit") {
+    CatchUpPolicy policy(3);
+    uint64_t now = 0;
+    CHECK_FALSE(policy.should_skip_present(now, false));
+    // An event transition: the game leaves 30 ticks unpresented itself, each costing only its update (5 ms), so the game
+    // runs ahead of the tick rate by 30 x 11.7 ms. Without a floor that credit would hold catch-up off for about a
+    // second of slow frames afterwards.
+    for (int i = 0; i < 30; ++i) {
+        now += 5 * kMs;
+        CHECK_FALSE(policy.should_skip_present(now, true));
+    }
+    // Then GPU-bound shown frames of 26 ms: the lag passes one period after at most two of them (one period of credit,
+    // then 9.3 ms of debt a frame), so the policy asks for a skip within the first four ticks.
+    bool skipped = false;
+    for (int i = 0; i < 4 && !skipped; ++i) {
+        now += 26 * kMs;
+        skipped = policy.should_skip_present(now, false);
+    }
+    CHECK(skipped);
+}
+
 TEST_CASE("catch-up: a game's unpresented tick that the policy did not ask for is never answered with a skip") {
     CatchUpPolicy policy(4);
     CHECK_FALSE(policy.should_skip_present(0, false));
