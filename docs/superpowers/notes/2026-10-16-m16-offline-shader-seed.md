@@ -21,7 +21,7 @@ The identity (`shader_plan_identity`) is the header `JSRF GLES2 program v2 pair 
 `strict NV2A vertex fastmath=0 fastprecision=0` for a strict NV2A pair, one `<index> <name>` line per attribute
 binding in order, then `vertex <length>\n<source>fragment <length>\n<source>`: the exact GLSL text. Nothing in it
 depends on the driver or the platform: `DriverTraits` changes no source text, and the build options that do
-(`JSRF_GLES2_NONDEPENDENT_READS`, `JSRF_GLES2_FAST_VERTEX_LOWERING`) are OFF on the PC and in stage B alike.
+(`JSRF_GLES2_NONDEPENDENT_READS`, `JSRF_GLES2_FAST_VERTEX_LOWERING`) were OFF on the PC and in stage B alike. Since 2026-10-17 the Vita build has `JSRF_FAST_VERTEX_LOWERING` ON, which adds a bounded twin for NV2A vertex programs: a production seed is collected from a PC host built with it ON and staged into `ux0:data/jsrf/shaders-fvl` (see [the default switch](2026-10-17-fvl-default.md)).
 
 Checked two ways. Codex's retained records and warm-up plans (31,701 files under the profile folder and
 `Desktop/jsrf-razor`) carry 141 distinct identities in the current format; under the production driver nine of

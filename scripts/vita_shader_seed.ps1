@@ -2,9 +2,9 @@
 # the device's cache records back to the PC to compare them with the seed. README "Preparing the Vita's shader cache
 # offline" describes the whole procedure.
 #
-#   ./scripts/vita_shader_seed.ps1 -Seed <seed folder> [-Directory ux0:data/jsrf/shaders] [-Replace]
+#   ./scripts/vita_shader_seed.ps1 -Seed <seed folder> [-Directory ux0:data/jsrf/shaders-fvl] [-Replace]
 #     (-Directory: the build's JSRF_VITA_SHADER_CACHE_DIR; a seed prepared with --tag goes to that build's folder)
-#   ./scripts/vita_shader_seed.ps1 -Fetch <empty PC folder> -Keys <key>[,<key>...] [-Directory ux0:data/jsrf/shaders]
+#   ./scripts/vita_shader_seed.ps1 -Fetch <empty PC folder> -Keys <key>[,<key>...] [-Directory ux0:data/jsrf/shaders-fvl]
 #
 # Staging copies each <key>.bin of the seed into -Directory through TMServer's psp2ctrl, reads it back and compares
 # SHA-256. A record already on the device is kept unless -Replace is given: a record the device wrote itself for the
@@ -16,7 +16,7 @@ param(
     [string]$Seed,
     [string]$Fetch,
     [string[]]$Keys,
-    [string]$Directory = "ux0:data/jsrf/shaders",
+    [string]$Directory = "ux0:data/jsrf/shaders-fvl",
     [switch]$Replace,
     [string]$Psp2ctrl = "C:\Program Files (x86)\SCE\PSP2\Tools\Target Manager Server\bin\psp2ctrl.exe"
 )

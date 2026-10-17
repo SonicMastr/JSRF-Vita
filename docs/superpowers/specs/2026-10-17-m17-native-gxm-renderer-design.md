@@ -115,9 +115,12 @@ M17-D10). Its device findings are binding (the "GXM traps" list in M17-D4).
   tools, the emitters and the census stay in every build until M17-D21's split replaces them.
 - The bounded NV2A lowering is today `JSRF_GLES2_FAST_VERTEX_LOWERING`. It becomes renderer-neutral as
   `JSRF_FAST_VERTEX_LOWERING` (the old name stays an alias for one milestone). GXM builds and the PC key collector use
-  the same value, recorded in the bank header (M17-D10). Until FVL's heavy-scene loss is understood and removed
-  (spike S2's profile; the GLES2 FVL build must not lose in any D17 window against GLES2 without it), GXM builds are
-  strict-only (OFF), the same as the GLES2 baseline.
+  the same value, recorded in the bank header (M17-D10). FVL no longer loses (spec M16-D3a, 2026-10-17: with the proof on
+  the render thread and the recordings reserved once it is at or above the strict build in the heavy scene, the garage
+  and gameplay on the devkit, and has no heap failure), so it is the Vita's default (ON) and GXM builds follow the same
+  default as the GLES2 build: a GXM build has the lowering unless `-DJSRF_FAST_VERTEX_LOWERING=OFF`, and its bank must
+  be built with it (the bank header's value and the build's must agree, M17-D10). The desktop presets and the PC key
+  collector default to OFF; collecting keys for a production bank or shader seed takes `-DJSRF_FAST_VERTEX_LOWERING=ON`.
 
 ### M17-D1: correctness contract
 

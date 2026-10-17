@@ -121,12 +121,19 @@ option(JSRF_GLES2_NONDEPENDENT_READS "Direct GLES2 fragment programs read their 
 target_compile_definitions(rhi PUBLIC JSRF_GLES2_NONDEPENDENT_READS=$<BOOL:${JSRF_GLES2_NONDEPENDENT_READS}>)
 # Bounded NV2A vertex arithmetic (xshader/gpu_vertex.h, M16 GPU vertex-cost
 # note): xd3d8 also builds the bounded program, and draws whose bound inputs and
-# constants are finite within 2^24 select it. OFF keeps every production pair's
-# source and binary identity until a device run qualifies it. The option is
+# constants are finite within 2^24 select it. Spec M16-D3a: the Vita defaults to ON
+# (the devkit qualification found no heavy-scene loss and no heap failure with the
+# proof on the render thread and the recordings reserved once); every other target
+# defaults to OFF, where nobody measured it. The option is
 # renderer-neutral (spec M17): the GLES2 and gxm code read only the define
 # JSRF_FAST_VERTEX_LOWERING. Its first name, JSRF_GLES2_FAST_VERTEX_LOWERING, is a
 # deprecated alias that sets this option.
-option(JSRF_FAST_VERTEX_LOWERING "Select bounded GPU vertex arithmetic for qualifying draws" OFF)
+if(VITA)
+  set(rhi_fast_vertex_default ON)
+else()
+  set(rhi_fast_vertex_default OFF)
+endif()
+option(JSRF_FAST_VERTEX_LOWERING "Select bounded GPU vertex arithmetic for qualifying draws" ${rhi_fast_vertex_default})
 # Only an ON alias warns and acts: an OFF one is what a build tree configured before the rename holds in its cache
 # (the old option's default), and must neither warn nor change the new option.
 if(JSRF_GLES2_FAST_VERTEX_LOWERING)
@@ -268,9 +275,23 @@ if(VITA)
   # literals, hence the bounded character sets. The directory is a child of ux0:data/jsrf, which the cache creates
   # before it (program_cache_vita.cpp). An empty tag keeps the driver string, and so the warm cache, of every earlier
   # build. Give each driver string its own directory: the warm-up plan files are named by slot, not by driver.
-  set(JSRF_VITA_SHADER_CACHE_DIR "ux0:data/jsrf/shaders" CACHE STRING "Vita program cache directory")
+  #
+  # The default folder follows the bounded vertex lowering (spec M16-D3a): its bounded programs are extra program pairs,
+  # so a folder seeded without them would compile those cold on the device, minutes on the render thread. A build with
+  # the lowering has its own default folder, shaders-fvl, which README "Preparing the Vita's shader cache offline"
+  # seeds with them; without the lowering the default stays shaders. The cache variable is empty unless the user sets
+  # it, so switching the lowering in an existing build tree moves the default with it, and an explicit value wins.
+  set(JSRF_VITA_SHADER_CACHE_DIR "" CACHE STRING
+    "Vita program cache directory (empty: ux0:data/jsrf/shaders-fvl with the bounded vertex lowering, else ux0:data/jsrf/shaders)")
   set(JSRF_VITA_SHADER_CACHE_TAG "" CACHE STRING "Vita program cache namespace tag (empty: the default namespace)")
-  if(NOT JSRF_VITA_SHADER_CACHE_DIR MATCHES "^ux0:data/jsrf/[A-Za-z0-9][A-Za-z0-9_.-]*$")
+  if(JSRF_VITA_SHADER_CACHE_DIR)
+    set(rhi_shader_cache_dir "${JSRF_VITA_SHADER_CACHE_DIR}")
+  elseif(JSRF_FAST_VERTEX_LOWERING)
+    set(rhi_shader_cache_dir "ux0:data/jsrf/shaders-fvl")
+  else()
+    set(rhi_shader_cache_dir "ux0:data/jsrf/shaders")
+  endif()
+  if(NOT rhi_shader_cache_dir MATCHES "^ux0:data/jsrf/[A-Za-z0-9][A-Za-z0-9_.-]*$")
     message(FATAL_ERROR "JSRF_VITA_SHADER_CACHE_DIR must be ux0:data/jsrf/<name>: a letter or digit, then letters, "
       "digits, _ . -")
   endif()
@@ -280,7 +301,7 @@ if(VITA)
     message(FATAL_ERROR "JSRF_VITA_SHADER_CACHE_TAG must be at most 512 characters: words of letters, digits and "
       "_ . : = - separated by single spaces")
   endif()
-  target_compile_definitions(rhi PRIVATE JSRF_VITA_SHADER_CACHE_DIR="${JSRF_VITA_SHADER_CACHE_DIR}"
+  target_compile_definitions(rhi PRIVATE JSRF_VITA_SHADER_CACHE_DIR="${rhi_shader_cache_dir}"
     JSRF_VITA_SHADER_CACHE_TAG="${JSRF_VITA_SHADER_CACHE_TAG}")
   set(JSRF_VITAGL_LIBRARY "" CACHE FILEPATH "vitaGL archive (scripts/build_vitagl.sh); empty: VitaSDK's installed one")
   if(JSRF_VITAGL_LIBRARY)

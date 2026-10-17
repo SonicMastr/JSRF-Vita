@@ -125,7 +125,7 @@ JSRF_VITAGL_LIBRARY=~/vitagl-production/libvitaGL.a JSRF_RECOMP_DIR="/mnt/c/<rep
 - The translation compiles at `-Os` on the Vita (after the build type's `-O3`): about 9.8 MB of text against 12.5 MB at `-O2`, and a faster game thread. Desktop builds keep their flags.
 - `JSRF_RECOMP_DIR` must hold a translation written by this checkout's recompiler. An older one stops the configure with `the translation predates the current recompiler; re-run tools/recomp`: rebuild `win-x64-debug` with `-Xbe` (or run `tools/recomp/recomp.py`) to write it again.
 - The GLES2 state cache is on by default on the Vita (below). The native vertex kernels are used by default when `native_vertex_kernels.cpp` (written by `native_vertex_generator`, see the native vertex path below) sits beside the translation's folder, as `$JSRF_RECOMP_DIR/../native_vertex_kernels.cpp` (for example `build/win-x64-debug/native_vertex_kernels.cpp`); the script logs `vita build: native vertex kernels from <file>`. An explicit `JSRF_NATIVE_VERTEX_SOURCE`, even empty, wins.
-- The shader cache lives in `JSRF_VITA_SHADER_CACHE_DIR` (default `ux0:data/jsrf/shaders`; it must be `ux0:data/jsrf/<name>`). `JSRF_VITA_SHADER_CACHE_TAG` (default empty: the namespace every earlier build used) adds words to each record's driver identity, so builds that must not share records keep apart. Give each driver identity its own directory.
+- The shader cache lives in `JSRF_VITA_SHADER_CACHE_DIR` (default `ux0:data/jsrf/shaders-fvl`, or `ux0:data/jsrf/shaders` when the build sets `JSRF_FAST_VERTEX_LOWERING=OFF`, because the bounded vertex lowering adds program pairs that only a folder seeded with them holds; it must be `ux0:data/jsrf/<name>`). `JSRF_VITA_SHADER_CACHE_TAG` (default empty: the namespace every earlier build used) adds words to each record's driver identity, so builds that must not share records keep apart. Give each driver identity its own directory.
 - **Ship or warm the shader cache.** On an empty cache the first run compiles the generic combiner interpreter for about 300 s at renderer start, and a new gameplay pair can stall the render thread for over 30 s, long enough to trip the game's own I/O timeouts: the game then stops on its fatal-error path and writes `JSRF_FATAL.ERR`. A production install must ship or seed its cache (`JSRF_VITA_SHADER_SEED_DIR`, below) or make one warm-up run through the game before play.
 
 At boot the production host logs its native hot paths after the decompiled functions (spec M16-D16), each after checking its original's entry bytes, and only when the game rows it calls are selected (none of them with `--replacements none`):
@@ -151,7 +151,7 @@ Install the VPK with VitaShell, or launch an extracted package's full host `eboo
 
 The native host reads `ux0:data/jsrf/game/default.xbe` and the extracted game files in the same folder. It stores saves under `ux0:data/jsrf/userdata/`, writes `ux0:data/jsrf/jsrf.log`, reads optional settings from `ux0:data/jsrf/jsrf.cfg`, and defaults to GLES2 and to logic catch-up of up to 3 game ticks per shown frame (`--catch-up 1` in `jsrf.cfg` or on the command line turns it off; `--deterministic` runs without it). Settings use the same one-option-per-line syntax as `--options`; malformed config is reported in the default log. Holding Start and Select for two seconds exits with `user quit` (code 0). Through TMServer, the devkit has completed the full 3,597-frame null run with PC-identical hashes and the default-override GLES2 route in Console Size mode. The combined renderer fixes eliminate the observed GXM transfer and vertex-program allocation errors; a garage screenshot shows textured scenery, characters and dialogue. A separate compressed-mip probe passes with matching uploaded bytes. The corrected default-override GLES2 run matches all 3,597 PC reference frames and exits 0 with no skipped draws. Its frame-2,161 dump matches the PC byte for byte; protected probes show the logos, warning, garage dialogue and playable scene.
 
-The Vita renderer caches its three common linked programs, admitted direct combiner programs and experimental NV2A vertex/fragment pairs under `ux0:data/jsrf/shaders/` (or `JSRF_VITA_SHADER_CACHE_DIR`). It logs misses, writes and hits; source, layout, driver or compiler-profile changes, incomplete files and rejected binaries cause source compilation. Caching is enabled for a verified vitaGL archive: VitaSDK's installed one, the listed devkit archives, and any `build_vitagl.sh` archive of the pinned revision and committed patches; another archive compiles at each start until its format is verified. Deleting that cache folder forces a cold compile. Cold compilation and three warm hits rendered the smoke scene on the devkit. Native cold compilation also completes in Console Size mode on its 512 KiB launcher stack; the generic combiner compile takes about 290 seconds.
+The Vita renderer caches its three common linked programs, admitted direct combiner programs and experimental NV2A vertex/fragment pairs under `ux0:data/jsrf/shaders-fvl/` (`ux0:data/jsrf/shaders/` without the bounded vertex lowering, or `JSRF_VITA_SHADER_CACHE_DIR`). It logs misses, writes and hits; source, layout, driver or compiler-profile changes, incomplete files and rejected binaries cause source compilation. Caching is enabled for a verified vitaGL archive: VitaSDK's installed one, the listed devkit archives, and any `build_vitagl.sh` archive of the pinned revision and committed patches; another archive compiles at each start until its format is verified. Deleting that cache folder forces a cold compile. Cold compilation and three warm hits rendered the smoke scene on the devkit. Native cold compilation also completes in Console Size mode on its 512 KiB launcher stack; the generic combiner compile takes about 290 seconds.
 
 GLES2 stage and combiner specializations share up to eight configurations per renderer, including rejected compile attempts. Keys include the complete fragment structure; numeric alpha reference, LOD bias and colors remain current-draw uniforms. Stage programs preserve the two-stage equations and byte alpha test while removing unused operations and texture reads. Only fixed-function draws initiate stage admissions; transformed draws and native CPU fallbacks can reuse an existing stage entry, while new keys retain the generic shader to avoid crowding out fixed materials and combiners. Programs stay alive until GPU completion at shutdown. Unsupported state, compiler/allocation failure, the admission policy or a full cache uses the generic interpreter and reports `GLES2 stage fallback: <cause> (total <count>)` or `GLES2 combiner fallback: <cause> (total <count>)` once per distinct cause. The total counts both fragment fallback kinds. Known configurations continue using their direct programs after the cache fills. With Vita GPU qualification enabled, cold specialized stage pairs queue for the next startup alongside native vertex pairs, preserving each vertex compiler profile. SDL GPU retains the uniform-driven interpreter. Actual-game stage performance qualification remains pending.
 
@@ -196,19 +196,27 @@ ctest. Leaving the option unset tests the default; passing `=1` tests suppressio
 and `=0` tests the original emission. All three configurations pass the actual
 public backend's call-sequence and owner-reset fixtures.
 
-`JSRF_FAST_VERTEX_LOWERING` also defaults to OFF everywhere. It is not tied to one
+`JSRF_FAST_VERTEX_LOWERING` defaults to ON for the Vita build and OFF on every
+desktop preset (spec M16-D3a). It is not tied to one
 renderer: the GLES2 backend and the native gxm renderer read the same compile
 definition. (Its first name, `JSRF_GLES2_FAST_VERTEX_LOWERING`, still works as a
 deprecated alias that sets the new option; CMake and `scripts/vita_build.sh` warn
 when it is used, and the new name wins in the script when both are set.) Set
 `-DJSRF_FAST_VERTEX_LOWERING=ON` (or the environment variable of the same
-name for `scripts/vita_build.sh`, which accepts ON/OFF/1/0) for a qualification
-build: NV2A vertex programs then also get a bounded-arithmetic GPU program, about
-3.4x fewer GPU instructions at the current O1 profile in offline measurements,
+name for `scripts/vita_build.sh`, which accepts ON/OFF/1/0) to turn it on for a
+desktop build or, with `OFF`, off for a Vita build. NV2A vertex programs then also get a bounded-arithmetic GPU program,
+about 3.4x fewer GPU instructions at the current O1 profile in offline measurements,
 and draws whose vertex attributes and constants are all finite within 2^24 use
-it; other draws keep the strict program. It costs one scan of each such draw's
-float attribute lanes on the CPU. Device qualification is pending
-(docs/superpowers/notes/2026-10-16-m16-gpu-vertex-cost.md).
+it; other draws keep the strict program. The proof runs once per draw on the
+render thread, over the draw's bytes in the frame arena (about 2.7 ms per heavy
+frame of a Cortex-A9 core that is not the game thread). Device qualification
+(docs/superpowers/notes/2026-10-17-fvl-default.md): on the devkit, with
+the frame recordings reserved once, FVL ON beats the strict build in the heavy
+scene (+0.1 to +0.25 fps), the garage (+5.9 to +7.0) and gameplay (+4.3 to
++5.0), ties it in the 60 fps intro, and had no allocation failure in 10 runs. The production shader cache folder therefore
+defaults to `ux0:data/jsrf/shaders-fvl`, and a production seed must be collected
+with the lowering on (below): a pair missing from it compiles on the device,
+minutes on the render thread.
 
 The native Vita target reserves the full 161 MiB guest block and uses a 64 MiB newlib heap, a 512 KiB launcher stack and at least 256 KiB per guest host stack, based on the PC measurements in `docs/superpowers/notes/2026-10-09-m15-memory.md`. Its vertex pool has two workers. These budgets fit the tested full GLES2 route on the devkit in Console Size mode; other levels and a physical retail unit remain untested. Successful native exits log `arena budget` with peak reserved/committed bytes and the highest guest end address; Windows builds also log committed `host stack` backing, and debug builds log `host heap` allocation high water. Every native boot checks CPU thread-local isolation on two concurrent host threads. An allocation failure reports the guest block's full byte count and exits with code 1.
 
@@ -268,7 +276,7 @@ On the device, vitaGL compiles a GLES2 program pair the first time the game draw
    build\win-x86-release\host\jsrf.exe --xbe <default.xbe> --userdata <a copy of the warm userdata> --renderer gles2 --gpu-vertices --shader-identities <ids-run> --input-script <script> --run-for 900
    ```
 
-   The identities do not depend on the PC's driver: a PC run of the device's input route gives exactly the keys the devkit logged. Records and warm-up plans from earlier device caches carry their identities too. Gather everything into one folder (older identity formats, which no current build asks for, are skipped):
+   The identities do not depend on the PC's driver: a PC run of the device's input route gives exactly the keys the devkit logged. They do depend on the bounded vertex lowering, which adds a bounded twin of the strict pair for every NV2A vertex program a draw can prove bounded: build the PC host with `-DJSRF_FAST_VERTEX_LOWERING=ON` (a production Vita build has it on by default) and run it deterministically (`--deterministic`; a free-running run admits a pair or two differently), or the seed lacks the bounded pairs and the device compiles them cold. Records and warm-up plans from earlier device caches carry their identities too. Gather everything into one folder (older identity formats, which no current build asks for, are skipped):
 
    ```powershell
    python tools/shaderseed/shaderseed.py collect --out <ids> <ids-run>... <copies of device caches>...
@@ -307,12 +315,12 @@ On the device, vitaGL compiles a GLES2 program pair the first time the game draw
 5. **Stage** the records into the device's cache folder through TMServer (the game not running). A record the device already wrote for the same key is kept unless `-Replace`:
 
    ```powershell
-   ./scripts/vita_shader_seed.ps1 -Seed <seed> [-Directory ux0:data/jsrf/shaders]
+   ./scripts/vita_shader_seed.ps1 -Seed <seed> [-Directory ux0:data/jsrf/shaders-fvl]
    ```
 
-   For a tagged build, give its folder: `-Directory ux0:data/jsrf/shaders-o3f`. A devkit build configured with `JSRF_VITA_SHADER_SEED_DIR="host0:<dir>"` can read the same files from `<dir>` under the host0 root instead, without copying.
+   The default folder is the production build's (`shaders-fvl`; a build with `JSRF_FAST_VERTEX_LOWERING=OFF` uses `ux0:data/jsrf/shaders`). For a tagged build, give its folder, which must hold its bounded pairs as well: `-Directory ux0:data/jsrf/shaders-o3f-fvl` (the folder the devkit qualification of the bounded lowering used, built with `JSRF_VITA_SHADER_CACHE_DIR=ux0:data/jsrf/shaders-o3f-fvl` and the tag above). A devkit build configured with `JSRF_VITA_SHADER_SEED_DIR="host0:<dir>"` can read the same files from `<dir>` under the host0 root instead, without copying.
 
-6. **Verify** on the device: the log shows `shader cache: hit ux0:data/jsrf/shaders/<key>.bin` for each pair and no `shader cache: miss`. `./scripts/vita_shader_seed.ps1 -Fetch <folder> -Keys <key>,...` copies records the device wrote back to the PC, and `python tools/shaderseed/shaderseed.py compare --seed <seed> --fetched <folder>` reports whether they equal the seed's byte for byte.
+6. **Verify** on the device: the log shows `shader cache: hit ux0:data/jsrf/shaders-fvl/<key>.bin` (your build's folder) for each pair and no `shader cache: miss`. `./scripts/vita_shader_seed.ps1 -Fetch <folder> -Keys <key>,...` copies records the device wrote back to the PC, and `python tools/shaderseed/shaderseed.py compare --seed <seed> --fetched <folder>` reports whether they equal the seed's byte for byte.
 
 A pair no collected run reached is still compiled on the device when the game first draws it; collect from more of the game and repeat steps 3 to 5.
 

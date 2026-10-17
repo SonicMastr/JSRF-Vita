@@ -68,10 +68,12 @@ Also in the tree, not yet measured on the device:
   psp2shaderperf counts the two retained direct combiners at 53 and 44 cycles
   instead of 79 and 71; `GLES2 generic fragment draws: <n> of <total>` counts
   the draws still on the interpreter.
-- `JSRF_GLES2_FAST_VERTEX_LOWERING` (spec M16-D3a, default OFF): bounded NV2A
-  arithmetic behind a per-draw finiteness gate, 3.4x fewer compiled vertex
-  instructions at O1 and 6.1x with O3
-  ([vertex cost note](superpowers/notes/2026-10-16-m16-gpu-vertex-cost.md)).
+- `JSRF_FAST_VERTEX_LOWERING` (spec M16-D3a; default ON for the Vita, OFF on
+  the desktop presets): bounded NV2A arithmetic behind a per-draw finiteness
+  proof on the render thread, 3.4x fewer compiled vertex instructions at O1 and
+  6.1x with O3
+  ([vertex cost note](superpowers/notes/2026-10-16-m16-gpu-vertex-cost.md),
+  [default switch](superpowers/notes/2026-10-17-fvl-default.md)).
 
 Adopted in the fold, from the private trials below: index validation 288
 (`libs/rhi/src/index_bounds.h`), zero-base index recording 333, the collision

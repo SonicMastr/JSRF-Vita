@@ -141,8 +141,10 @@ oPos * RCC or a long two-bone blend).
 
 ## Selecting the program
 
-`JSRF_GLES2_FAST_VERTEX_LOWERING` (CMake, default OFF; `scripts/vita_build.sh`
-reads the same environment variable) makes xd3d8 build the bounded lowering
+`JSRF_FAST_VERTEX_LOWERING` (CMake, first named `JSRF_GLES2_FAST_VERTEX_LOWERING`;
+ON by default for the Vita build and OFF on the desktop presets since
+2026-10-17, see [the default switch](2026-10-17-fvl-default.md);
+`scripts/vita_build.sh` reads the same environment variable) makes xd3d8 build the bounded lowering
 next to the strict one. A draw selects it only when:
 
 - every float attribute lane the layout reads passes

@@ -52,7 +52,8 @@ esac
 if [ -n "${JSRF_GLES2_FAST_VERTEX_LOWERING:-}" ]; then
     echo "vita build: warning: JSRF_GLES2_FAST_VERTEX_LOWERING is deprecated; use JSRF_FAST_VERTEX_LOWERING" >&2
 fi
-fast_vertex="${JSRF_FAST_VERTEX_LOWERING:-${JSRF_GLES2_FAST_VERTEX_LOWERING:-OFF}}"
+# The bounded lowering is ON by default on the Vita (spec M16-D3a); OFF builds the strict-only program set.
+fast_vertex="${JSRF_FAST_VERTEX_LOWERING:-${JSRF_GLES2_FAST_VERTEX_LOWERING:-ON}}"
 case "$fast_vertex" in
     1|0|ON|OFF) ;;
     *) echo "vita build: JSRF_FAST_VERTEX_LOWERING must be ON/OFF or 1/0" >&2; exit 1 ;;
@@ -136,7 +137,7 @@ cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$r
     -DJSRF_RAZOR_GPU_CAPTURE_FRAME="${JSRF_RAZOR_GPU_CAPTURE_FRAME:-0}" \
     -DJSRF_VITAGL_LIBRARY="${JSRF_VITAGL_LIBRARY:-}" \
     -DJSRF_VITA_SHADER_SEED_DIR="$seed_dir" \
-    -DJSRF_VITA_SHADER_CACHE_DIR="${JSRF_VITA_SHADER_CACHE_DIR:-ux0:data/jsrf/shaders}" \
+    -DJSRF_VITA_SHADER_CACHE_DIR="${JSRF_VITA_SHADER_CACHE_DIR:-}" \
     -DJSRF_VITA_SHADER_CACHE_TAG="${JSRF_VITA_SHADER_CACHE_TAG:-}" \
     -DJSRF_GLES2_STATE_CACHE="$state_cache" \
     -DJSRF_GLES2_NONDEPENDENT_READS="$nondependent_reads" \

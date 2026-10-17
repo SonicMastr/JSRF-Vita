@@ -484,10 +484,36 @@ bounded draw whose bounded pair cannot be admitted (its bound, a compile
 failure, a pair deferred to the next start) draws with its strict pair, which
 is exact for the same bindings, and the backend logs the first such reason once.
 The CMake option
-`JSRF_GLES2_FAST_VERTEX_LOWERING` defaults OFF, so production pair source and
-binary identities do not change until a device run qualifies it. The equivalence
-argument, compiler contraction facts, measurements and qualification plan are
-in the [GPU vertex-cost note](../notes/2026-10-16-m16-gpu-vertex-cost.md).
+`JSRF_FAST_VERTEX_LOWERING` (first named `JSRF_GLES2_FAST_VERTEX_LOWERING`)
+**defaults ON for the Vita build and OFF on every desktop preset** (decided
+2026-10-17 on the devkit qualification below). The equivalence argument,
+compiler contraction facts, measurements and qualification plan are in the
+[GPU vertex-cost note](../notes/2026-10-16-m16-gpu-vertex-cost.md).
+
+Qualification (DevKit Size, `--catch-up 1`, `fast_route213`, 180 s, zero shader
+cache misses, the frame-1329 `ux0:` probe in every run;
+[note](../notes/2026-10-17-fvl-default.md)): two causes had kept it opt-in, a
+3 to 20% loss in the heavy scene (the proof ran on the game thread) and 3 of 12
+heavy-scene deaths from newlib heap fragmentation. The proof now runs on the
+render thread, and the three frame recordings are reserved once and never
+reallocated (`rhi::FrameReservation`). On that tree 16 interleaved runs (6
+strict, 10 FVL) gave, within the same device state (the devkit alternates
+between a fast state and one about 6% slower), heavy +0.11 to +0.25 fps, garage
++5.9 to +7.0 and gameplay +4.3 to +5.0 for FVL, the 60 fps intro within noise
+(59.70 against 59.75; 59.04 against 58.91), and no death in the 10 FVL runs. FVL
+costs 2.2 MiB more newlib heap in use (54.3 MiB peak against 52.1 MiB of the 64 MiB
+budget; 12.5 MiB free after the stall in both). Two consequences stay in force:
+
+- **The shader cache.** Bounded pairs are extra program pairs, so a production
+  build's cache folder must hold them or the device compiles them cold. The Vita's
+  default folder follows the option: `ux0:data/jsrf/shaders-fvl` with the lowering,
+  `ux0:data/jsrf/shaders` without it, an explicit `JSRF_VITA_SHADER_CACHE_DIR`
+  always winning. A production seed is collected from a PC host built with
+  `-DJSRF_FAST_VERTEX_LOWERING=ON` (README, "Preparing the Vita's shader cache
+  offline"); the measured seed is the O3-fragment one in `shaders-o3f-fvl`.
+- **The bound.** A level that needs more bounded pairs than
+  `kMaxBoundedVertexVariants` draws with the strict pair; any later heap work must
+  count the extra 2.2 MiB of FVL's pairs against the 64 MiB budget.
 
 ### M16-D4: CPU fallback and mixer
 
