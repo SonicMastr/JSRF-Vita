@@ -254,6 +254,62 @@ in progress. See [operation contracts and evidence](docs/superpowers/notes/2026-
 
 For a devkit with host0 serving, the Vita GLES2 build can optionally read shader seeds by setting `JSRF_VITA_SHADER_SEED_DIR="host0:jsrf-shader-seeds/2cf"` when running `scripts/vita_build.sh` (or passing the same CMake option). The default is empty/disabled, and nonempty values require a Vita build. Roots are at most 128 characters and use nonempty letters/digits/underscore/hyphen components; dots, empty components, quotes and backslashes are rejected. The normal ux0 cache is tried first. Only a bounded read failure can try the exact computed seed filename; readable corrupt records, identity/SDK validation failures and import errors retain the existing source fallback. Seed records still pass full current driver/source/bindings/profile and binary validation. Seeds remain read-only, without promotion to ux0, scanning or a larger memory budget. This option does not verify an arbitrary vitaGL archive or change compiler settings. Keep private shader records outside the repository.
 
+#### Preparing the Vita's shader cache offline
+
+On the device, vitaGL compiles a GLES2 program pair the first time the game draws with it, on the render thread, and some pairs are very expensive there: on an empty cache the production build spent 300 seconds on the generic combiner pair at renderer start, stalled the renderer 35 seconds on a gameplay NV2A pair (which tripped the game's own fatal path), and on the next run compiled another NV2A pair for 200 seconds until the 64 MiB newlib heap ran out. The cache in `ux0:data/jsrf/shaders/` only helps after a compile succeeded on the device. `tools/shaderseed/` prepares the cache's records on the PC instead, so the build finds each pair it needs (`shader cache: hit ...`) and compiles nothing during play. Every folder below holds data derived from the game's shaders: keep them all outside the repository. The formats and the evidence for each step are in [the offline shader seed note](docs/superpowers/notes/2026-10-16-m16-offline-shader-seed.md).
+
+1. **Collect the pairs.** A record is named by the FNV-1a 64 key of the build's driver string and the pair's identity (its exact GLSL sources, ordered attribute bindings and strict NV2A profile), so the identity is what has to be known. The PC host writes the identity of every pair it builds with `--shader-identities` (above); play or script as much of the game as possible with the device's renderer settings:
+
+   ```powershell
+   build\win-x86-release\host\jsrf.exe --xbe <default.xbe> --userdata <a copy of the warm userdata> --renderer gles2 --gpu-vertices --shader-identities <ids-run> --input-script <script> --run-for 900
+   ```
+
+   The identities do not depend on the PC's driver: a PC run of the device's input route gives exactly the keys the devkit logged. Records and warm-up plans from earlier device caches carry their identities too. Gather everything into one folder (older identity formats, which no current build asks for, are skipped):
+
+   ```powershell
+   python tools/shaderseed/shaderseed.py collect --out <ids> <ids-run>... <copies of device caches>...
+   ```
+
+2. **Build vitaGL's translator for the PC.** The device translates GLSL to Cg with vitaGL's own translator before compiling; the PC uses the same code. With the production archive's checkout from `bash scripts/build_vitagl.sh <vitagl-out> production` and MinGW `gcc`/`g++` on `PATH` (Strawberry Perl's works):
+
+   ```powershell
+   python tools/shaderseed/build_translator.py --vitagl <vitagl-out>/source --out <translator>
+   ```
+
+   It checks every translator file against vitaGL ed51b21's bytes first.
+
+3. **Prepare the records** for the target build's driver string: its vitaGL archive's SHA-256 (the `archive_sha256` line of `libvitaGL.a.jsrf`), the compiler settings in `libs/rhi/src/gles2/vita_compiler.h`, and its `JSRF_VITA_SHADER_CACHE_TAG` (`--tag`, empty by default):
+
+   ```powershell
+   python tools/shaderseed/shaderseed.py prepare --identities <ids> --archive-sha256 <sha256> --out <seed> --work <work> --translator <translator>/translate.exe --psp2cgc <PSP2 SDK>/host_tools/bin/psp2cgc.exe [--reuse-from <device cache copies>... --reuse-archive <sha256>...]
+   ```
+
+   Each identity becomes `<seed>/<key>.bin`, from one of two sources, listed in `<seed>.manifest.json`:
+   - **reused**: a record the device compiled itself for the same identity, under a build whose vitaGL archive is named by `--reuse-archive` (same vitaGL revision, VitaSDK vitaShaRK and compiler settings), re-keyed to the target driver. Its program is byte for byte what the device's compiler and vitaGL's serializer write; the tool accepts it only when every such record agrees and its bytes are exactly vitaGL's serialization of its own two programs;
+   - **compiled**: translated, compiled with the PSP2 SDK's `psp2cgc` at the device's options (O1, CgFX, warning level 0, fast math off for a strict NV2A vertex stage) and serialized as vitaGL does. The SDK's compiler (3.5 build 13276) is not the device's (build 13225): its programs are equivalent, but their headers carry its own version stamp and GUIDs, so these records are valid rather than byte-identical. `--compile-all` also compiles the reused pairs and records how the two compare.
+
+   Large strict NV2A vertex programs take up to a few minutes each in `psp2cgc`; `<work>` keeps every compile, so a rerun only compiles new pairs.
+
+4. **Check** the seed against the target driver, and with the device's own decoder built for the PC:
+
+   ```powershell
+   python tools/shaderseed/shaderseed.py check --seed <seed> --archive-sha256 <sha256>
+   g++ -std=c++17 -O1 -static -I libs/rhi/src tools/shaderseed/check_records.cpp libs/rhi/src/gles2/program_cache.cpp -o <check_records>.exe
+   <check_records>.exe "<driver string from the manifest>" <seed>/*.bin
+   ```
+
+5. **Stage** the records into the device's cache folder through TMServer (the game not running). A record the device already wrote for the same key is kept unless `-Replace`:
+
+   ```powershell
+   ./scripts/vita_shader_seed.ps1 -Seed <seed> [-Directory ux0:data/jsrf/shaders]
+   ```
+
+   A devkit build configured with `JSRF_VITA_SHADER_SEED_DIR="host0:<dir>"` can read the same files from `<dir>` under the host0 root instead, without copying.
+
+6. **Verify** on the device: the log shows `shader cache: hit ux0:data/jsrf/shaders/<key>.bin` for each pair and no `shader cache: miss`. `./scripts/vita_shader_seed.ps1 -Fetch <folder> -Keys <key>,...` copies records the device wrote back to the PC, and `python tools/shaderseed/shaderseed.py compare --seed <seed> --fetched <folder>` reports whether they equal the seed's byte for byte.
+
+A pair no collected run reached is still compiled on the device when the game first draws it; collect from more of the game and repeat steps 3 to 5.
+
 An opt-in native GXM RHI bring-up app uses an installed offline SDK compiler:
 
 ```powershell
@@ -707,7 +763,7 @@ On the Vita, `xplat` maps every path without a device (`ux0:`, `app0:`, ...) und
 | `--ab <name>[,<name>...]` | A/B mode for these replacements (spec M7 criterion 3, M9-D7): on the first call and every nth after it, the original runs first on the same state, and a difference in the result, in the game's globals or in the memory the replacement declares it writes (its footprint) ends the run with exit code 5. Each name must be a replacement that is on, not a method or a function with a pointer or reference parameter unless it declares a footprint, because A/B would not compare its writes, and not a row marked lockstep-only (spec M11-D3: the allocator's, whose kernel reservations a snapshot cannot roll back; the hash compare checks those) (exit code 1 otherwise, naming the reason). Needs `--deterministic` (exit code 2 otherwise). With `--recompiled`, the names may also be recompiled rows (`f_0003CA20`, `recompiled` for all of them, or `recompiled:<lo>-<hi>` for those at hex addresses in [lo, hi), for bisecting; spec M13-D11): a compared call runs the translation with its writes logged, undoes them, runs the original from the same registers, and compares the registers, XMM0-7, ST0, the x87 stack, every byte the translation wrote, and the game globals on a function's first comparison and every 64th (`A/B: f_<address> differs from the original at call <n> (ESP 0x<esp>): <what>`). A call whose translation called x86 code (a kernel or library function) or read the time stamp counter is not compared, since that cannot be undone, nor one whose write log outgrew 1M writes or 16 MB, nor one whose call inside it was not compared for any of these reasons; as the process ends the log says `A/B recompiled: <n> comparisons of <m> functions, <k> calls not compared (they called out)`, and as it starts `recomp: A/B on <n> rows, every <n> calls`. | off |
 | `--ab-every <n>` | Compare the first call of each `--ab` function and then every nth (n from 1). Needs `--ab` | 64 |
 | `--renderer sdlgpu\|gles2\|null` | Which renderer draws the game. `sdlgpu` is SDL GPU on Direct3D 12. `gles2` is the PS Vita's renderer (spec M13 §3, M15), OpenGL ES 2.0 with the same programs in GLSL ES, here on an OpenGL ES 2.0 context the desktop driver makes (Windows drivers make one through `WGL_EXT_create_context_es2_profile`); it needs the driver's `GL_EXT_texture_compression_s3tc`, `GL_OES_packed_depth_stencil` and `GL_EXT_blend_minmax` (vitaGL, which implements min/max blending without listing it, is exempt) and 62 fragment uniform vectors for the combiner program, and otherwise refuses with `rhi: the OpenGL ES 2.0 driver lacks ...`. `null` makes no window and no GPU device: each frame is taken and dropped, for headless runs (a CI machine, Linux with no display) and timing that does not depend on a GPU; `--probe-frames` then finds no image. Any other value is a bad command line (exit code 2) | `sdlgpu` |
-| `--shader-identities <folder>` | With `--renderer gles2`: write every GLES2 program pair the renderer builds to this folder, once, as the exact identity the Vita's shader cache keys (one `<16 hex digits>.identity` file per pair; a pair seen again is not rewritten). The folder must exist. `tools/shaderseed/` prepares the device's cache records from these files. The files hold generated source for the game's shaders: keep the folder outside the repository. Without `--renderer gles2`, or with a folder that does not exist, it is a bad command line (exit code 2) | not written |
+| `--shader-identities <folder>` | With `--renderer gles2`: write every GLES2 program pair the renderer builds to this folder, once, as the exact identity the Vita's shader cache keys (one `<16 hex digits>.identity` file per pair; a pair seen again is not rewritten). The folder must exist. `tools/shaderseed/` prepares the device's cache records from these files (see Preparing the Vita's shader cache offline). The files hold generated source for the game's shaders: keep the folder outside the repository. Without `--renderer gles2`, or with a folder that does not exist, it is a bad command line (exit code 2) | not written |
 | `--check-layout` | Only verify that the XBE address range is reserved correctly and that the guest arena and the kernel state slot lie in `jsrf.exe`'s `.arena` image section at their fixed bases `0x02000000` and `0x0A000000` (exit code 1 with `layout check failed: ...` otherwise), then exit | none |
 
 Exit codes:
@@ -899,7 +955,7 @@ At the title, START opens the menu (New Game / Load Game / VS Mode) and START or
 | `host_native/` | `jsrf-native` (spec M14-D9): its boot (`boot.cpp`) and its runtime (`runtime/`, built for every target, the Vita's included): the guest block, the guest-call hook and each thread's `Cpu`, the kernel thunk table's import ids, the overrides and their bridges, the decompiled functions' overrides and `game::kernel`'s services |
 | `libs/` | Platform-agnostic libraries: `xmem` (guest memory: the Xbox's 32-bit addresses through one base), `xplat` (platform layer over SDL3, including gamepad and keyboard input, with per-OS files for Windows, POSIX and the PS Vita), `xkrnl` (the Xbox kernel), `xapi` (XAPI replacements: the XPP input functions over an input source the host chooses, memory-unit stubs, and `QueryPerformanceCounter`, which reports host time in the Xbox's 733.33 MHz units), `rhi` (the render interface: frame lists with textures, clears and self-contained draw records, the frame queue, the null backend, the SDL GPU backend with its fixed HLSL programs, including the register-combiner path, the OpenGL ES 2.0 backend with the same programs in GLSL ES (the PS Vita's renderer, also run on the PC with `--renderer gles2`), and the frame probe), `xgraphics` (texture swizzling and pixel formats), `xshader` (NV2A shaders: the vertex-program decoder and CPU interpreter, and the register-combiner CPU reference), `xd3d8` (Xbox Direct3D 8 replacements: the device, default state, draw state, textures, the vertex path, Clear/Swap into rhi frames, the 59.94 Hz vblank source), `xdsound` (DirectSound: buffers, play cursors, the effects image, and the mixer: Xbox ADPCM and PCM decoding, resampling, volume, 3D, the 10 ms mix clock and the device and WAV outputs) |
 | `game/` | The decompiled game code: portable C++ in `game/src/` and `game/include/` (built for every target), the override lists in `game/overrides/` (one per area, spec M14-D11), and in `game/hybrid/` the x86-only table (`game::replacements()`, one table per area in `game/hybrid/src/rows/` that includes its list), convention bindings, A/B entries and footprints, and `game::orig` |
-| `tools/` | The Ghidra export script, the symbol validator, `lockstep_diff.py`, `bisect_replacements.py`, `decomp_progress.py`, `decomp_frontier.py`, the static recompiler `recomp/` (with its format guard `format.cmake`), `dispatch_bench/` (a timing of the translation's dispatch lookup) and `vitagl/` (the two patches `build_vitagl.sh` applies to vitaGL) |
+| `tools/` | The Ghidra export script, the symbol validator, `lockstep_diff.py`, `bisect_replacements.py`, `decomp_progress.py`, `decomp_frontier.py`, the static recompiler `recomp/` (with its format guard `format.cmake`), `shaderseed/` (prepares the Vita's shader cache on the PC), `dispatch_bench/` (a timing of the translation's dispatch lookup) and `vitagl/` (the two patches `build_vitagl.sh` applies to vitaGL) |
 | `apps/` | `vita_smoke`, the PS Vita smoke app (xplat and the GLES2 backend with no game code), which also builds for the desktop |
 | `cmake/`, `scripts/` | The portable-only build and its cross toolchains, the PS Vita build (`cmake/vita_build.cmake`, `cmake/toolchains/vita.cmake`); `build.ps1`, `portable_check.sh`, `vita_build.sh` and `build_vitagl.sh` (the vitaGL archive the Vita build links) |
 | `symbols/` | Committed symbol exports from Ghidra, plus hand-written overrides and notes |

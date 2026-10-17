@@ -109,6 +109,8 @@ add_test(NAME validate_symbols
 # tools/lockstep_diff.py (spec M4b §4.3): its unit tests, like the symbols validator a Python ctest.
 add_test(NAME lockstep_diff COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_lockstep_diff.py)
 add_test(NAME frame_windows COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/test_frame_windows.py)
+# tools/shaderseed (the Vita's shader cache, prepared on the PC): its unit tests, on synthetic programs.
+add_test(NAME shaderseed COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/shaderseed/test_shaderseed.py)
 add_test(NAME gxm_shader_bank COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxm/test_shader_bank.py)
 add_test(NAME gxm_vertex_bank COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxm/test_vertex_bank.py
   --tool $<TARGET_FILE:gxm_vertex_generator>)
