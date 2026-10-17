@@ -60,6 +60,10 @@ add_library(rhi STATIC
   src/gles2/gles2_backend.cpp)
 target_include_directories(rhi PUBLIC include PRIVATE src)
 target_compile_features(rhi PUBLIC cxx_std_17)
+# Suppression is opt-in until actual JSRF pixel/error qualification of the
+# reconciled public renderer. OFF preserves the original calls on all platforms.
+option(JSRF_GLES2_STATE_CACHE "Suppress identical GLES2 program and pipeline calls" OFF)
+target_compile_definitions(rhi PUBLIC JSRF_GLES2_STATE_CACHE=$<BOOL:${JSRF_GLES2_STATE_CACHE}>)
 target_link_libraries(rhi PUBLIC xplat xshader rhi_commands rhi_gxm)
 target_link_libraries(rhi PRIVATE SDL3::SDL3-static)
 
@@ -161,43 +165,77 @@ endif()
 
 # Where the GLES2 backend's context comes from (src/gles2/gl_context.h).
 if(VITA)
-  if(JSRF_VITA_RAZOR)
-    # Both native GXM and vitaGL use the same driver capture/heartbeat hooks.
-    target_sources(rhi_gxm PRIVATE src/gles2/razor_vita.cpp)
-    target_compile_definitions(rhi_gxm PRIVATE JSRF_RAZOR_GPU_FRAME=${JSRF_RAZOR_GPU_FRAME})
-    target_link_libraries(rhi_gxm PRIVATE xplat SceRazorCapture_stub SceSysmodule_stub SceGxm_stub)
-    target_link_options(rhi_gxm INTERFACE
-      "-Wl,--wrap=sceGxmInitialize" "-Wl,--wrap=sceGxmVshInitialize" "-Wl,--wrap=sceGxmTerminate"
-      "-Wl,--wrap=sceGxmBeginScene" "-Wl,--wrap=sceGxmDisplayQueueAddEntry"
-      "-Wl,--undefined=__wrap_sceGxmInitialize")
-  endif()
   # vitaGL and what it needs from VitaSDK: vitaShaRK and the SceShaccCg runtime compiler it drives, NEON math, and the
   # system modules it calls.
-  target_sources(rhi PRIVATE src/gles2/context_vita.cpp src/gles2/program_cache_vita.cpp
-    src/gles2/vita_compressed_tail.cpp src/gles2/vita_compressed_upload.cpp
-    src/gles2/vita_compressed_upload_status.cpp)
-  find_library(rhi_vitagl_archive vitaGL REQUIRED)
+  target_sources(rhi PRIVATE src/gles2/context_vita.cpp src/gles2/program_cache_vita.cpp)
+  # Set on the owning target before generation; no late source replacement.
+  target_compile_definitions(rhi PRIVATE JSRF_VITA_SHADER_SEED_DIR="${JSRF_VITA_SHADER_SEED_DIR}")
+  set(JSRF_VITAGL_LIBRARY "" CACHE FILEPATH "User-built vitaGL archive; profiling flags belong to this driver")
+  if(JSRF_VITAGL_LIBRARY)
+    if(NOT EXISTS "${JSRF_VITAGL_LIBRARY}")
+      message(FATAL_ERROR "JSRF_VITAGL_LIBRARY does not exist: ${JSRF_VITAGL_LIBRARY}")
+    endif()
+    set(rhi_vitagl_archive "${JSRF_VITAGL_LIBRARY}")
+  else()
+    find_library(rhi_vitagl_archive vitaGL REQUIRED)
+  endif()
+  if(JSRF_VITA_RAZOR)
+    # Profiling and display heartbeats are vitaGL's HAVE_DEVKIT/HAVE_RAZOR
+    # implementation. Never interpose on GXM initialization or submission.
+    execute_process(COMMAND "${CMAKE_NM}" -u "${rhi_vitagl_archive}"
+      RESULT_VARIABLE rhi_vitagl_nm_result OUTPUT_VARIABLE rhi_vitagl_imports
+      ERROR_VARIABLE rhi_vitagl_nm_error)
+    if(NOT rhi_vitagl_nm_result EQUAL 0 OR
+       NOT rhi_vitagl_imports MATCHES "sceRazorGpuCaptureEnableSalvage" OR
+       NOT rhi_vitagl_imports MATCHES "sceGxmPadHeartbeat")
+      message(FATAL_ERROR "Razor requires vitaGL built with HAVE_DEVKIT=1 (includes HAVE_RAZOR); set JSRF_VITAGL_LIBRARY to that archive")
+    endif()
+    if(NOT JSRF_VITA_RAZOR_GPU_TRACE AND NOT rhi_vitagl_imports MATCHES "sceRazorCpuSync")
+      message(FATAL_ERROR "CPU capture requires vitaGL HAVE_CPU_TRACER=1; GPU timing builds should omit that flag")
+    endif()
+    if(JSRF_VITA_RAZOR_GPU_TRACE AND rhi_vitagl_imports MATCHES "sceRazorCpuSync")
+      message(FATAL_ERROR "Use a separate vitaGL GPU profiling archive without HAVE_CPU_TRACER=1")
+    endif()
+  endif()
   file(SHA256 "${rhi_vitagl_archive}" rhi_vitagl_sha256)
   set(rhi_vitagl_cache_verified 0)
-  if(rhi_vitagl_sha256 STREQUAL "11e733b57b5cb486ea77d7d9e180ec6ab0fcf976f3e549059e0f5404d227c2a1")
+  # Exact ARM serializer bytes and relocations match the trusted archive.
+  # Profiling variants retain separate full driver identities in each record
+  # (2026-10-13-m16-vitagl-only.md); arbitrary user archives stay unverified.
+  if(rhi_vitagl_sha256 STREQUAL "11e733b57b5cb486ea77d7d9e180ec6ab0fcf976f3e549059e0f5404d227c2a1" OR
+     rhi_vitagl_sha256 STREQUAL "adba70e4d7f3d4ef8aac4be49772366a4b2c8bf1bbe113b08d594c834b464597" OR
+     rhi_vitagl_sha256 STREQUAL "3ecb04aba6e94b054de74f5f7917300b72991209796b0fda4938920586bcbc88" OR
+     rhi_vitagl_sha256 STREQUAL "7f118305a3c538ae711e7961839168519b6e6ff9a51d0898d0468e4ca3dc7a4b" OR
+     rhi_vitagl_sha256 STREQUAL "2cfcb43d4e8625bd4bdfe84a2d28eab0b0c25120cf9e39b865c684be813fdcb5")
     set(rhi_vitagl_cache_verified 1)
-    # vgl.o's temporary pool ignores alignment; gpu_utils.o's transfer calls
-    # require 16-byte payloads. Wrap only this archive's verified pool ABI.
-    target_link_options(rhi INTERFACE "-Wl,--wrap=vgl_reserve_data_pool" "-Wl,--wrap=sceGxmTransferCopy"
-      "-Wl,--wrap=glCompressedTexImage2D"
-      # The wrapped references arise in vitaGL, after rhi's static archive.
-      # Pull the compatibility object before scanning that later library.
-      "-Wl,--undefined=__wrap_sceGxmTransferCopy" "-Wl,--undefined=__wrap_glCompressedTexImage2D")
   else()
     message(STATUS "vitaGL archive has unverified program serialization; shader cache disabled")
   endif()
   target_compile_definitions(rhi PRIVATE JSRF_VITAGL_SHA256="${rhi_vitagl_sha256}"
-    JSRF_VITAGL_CACHE_VERIFIED=${rhi_vitagl_cache_verified}
-    JSRF_VITAGL_POOL_VERIFIED=${rhi_vitagl_cache_verified})
-  # Link the same archive whose checksum selects the internal compatibility hooks.
+    JSRF_VITAGL_CACHE_VERIFIED=${rhi_vitagl_cache_verified})
+  # Link the same archive whose checksum identifies shader-cache serialization.
   target_link_libraries(rhi PRIVATE "${rhi_vitagl_archive}" vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub
     SceKernelDmacMgr_stub SceGxm_stub SceDisplay_stub SceAppMgr_stub SceCommonDialog_stub SceIme_stub
     SceSysmodule_stub)
+  if(JSRF_VITA_RAZOR)
+    # Static archives resolve left to right: vitaGL introduces these imports.
+    target_link_libraries(rhi PRIVATE SceRazorCapture_stub SceRazorHud_stub)
+  endif()
+  if(rhi_vitagl_sha256 STREQUAL "7f118305a3c538ae711e7961839168519b6e6ff9a51d0898d0468e4ca3dc7a4b" OR
+     rhi_vitagl_sha256 STREQUAL "2cfcb43d4e8625bd4bdfe84a2d28eab0b0c25120cf9e39b865c684be813fdcb5")
+    # This flag makes caller-owned compressed bytes a GPU input. Check after
+    # optional top-level overlays; ordinary frame/guest bytes are unsuitable.
+    function(jsrf_check_public_upload_ownership)
+      get_target_property(upload_definitions rhi COMPILE_DEFINITIONS)
+      get_target_property(upload_sources rhi SOURCES)
+      if(NOT upload_definitions MATCHES "(^|;)JSRF_VITAGL_DIRECT_SOURCE_VERIFIED=1(;|$)" OR
+         NOT upload_sources MATCHES "plain_vitagl_upload\\.cpp" OR
+         NOT upload_sources MATCHES "plain_vitagl_integration\\.cpp")
+        message(FATAL_ERROR "This TEXTURE_UPLOADS_SPEEDHACK archive requires the public-vgl upload owner and completion adapter")
+      endif()
+    endfunction()
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL jsrf_check_public_upload_ownership)
+  endif()
 else()
   target_sources(rhi PRIVATE src/gles2/context_sdl.cpp)
 endif()

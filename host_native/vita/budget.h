@@ -13,5 +13,8 @@ inline constexpr uint32_t kMainStackBytes = 512u << 10;
 // This is free RAM outside vitaGL, after the heap and guest block are backed (M15 memory note).
 inline constexpr uint32_t kRendererFreeRamBytes = 8u << 20;
 void log_free_memory(const char* phase);
+// Spec M16-D10: ARM 444, bus 222, GPU 222 and GPU crossbar 166 MHz, the highest standard Vita configuration (the
+// defaults are lower: the GPU runs at 111 MHz, M16 GPU dive). Logs a warning for a setting the system refuses.
+void raise_clocks();
 void install_allocation_failure_handler();
 }  // namespace host::native_host::vita

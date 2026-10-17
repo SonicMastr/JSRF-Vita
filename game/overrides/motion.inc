@@ -4,3 +4,7 @@
 // native host into adapters over the translation (host_native/runtime/game_overrides.cpp).
 // It writes only the frame, its second stack argument.
 JSRF_ROW(CDECL, 0x0005E030, motion::advance_frame, "D944240C8B4C", (footprints::object_at_argument<1, 4>), nullptr)
+// Read-only interval lookup used by the interpolation caller at 0x000B45F5.
+// ECX is only forwarded to recursion; four stack arguments and RET 16 match
+// STDCALL without an object argument (0x000B3E10..0x000B3F3A, M16-D5).
+JSRF_ROW(STDCALL, 0x000B3E10, find_key_interval, "538B5C2408", footprints::nothing, nullptr)

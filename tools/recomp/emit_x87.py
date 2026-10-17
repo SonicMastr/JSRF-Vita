@@ -124,10 +124,10 @@ def attach(e):
 def mem_value(e, insn, op, integer=False):
     addr = e.address(insn, op)
     if integer:
-        return {2: f"double(int16_t(load16({addr})))", 4: f"double(int32_t(load32({addr})))",
-                8: f"double(int64_t(load64({addr})))"}[op.size]
+        return {2: f"double(int16_t(mem.load16({addr})))", 4: f"double(int32_t(mem.load32({addr})))",
+                8: f"double(int64_t(mem.load64({addr})))"}[op.size]
     # A denormal single or double sets the status word's DE (game/recomp/ops.h x87_f32).
-    return {4: f"x87_f32(c, load32({addr}))", 8: f"x87_f64(c, load64({addr}))", 10: f"load_f80({addr})"}[op.size]
+    return {4: f"x87_f32(c, mem.load32({addr}))", 8: f"x87_f64(c, mem.load64({addr}))", 10: f"load_f80({addr})"}[op.size]
 
 
 def emit(e, insn):
@@ -170,8 +170,8 @@ def emit(e, insn):
         addr = e.address(insn, op)
         control = "0x0C00u" if m == "fisttp" else "c.x87_control"   # FISTTP always truncates
         value = f"x87_to_int<{bits}>({st(0)}, uint16_t({control}))"
-        e.line({16: f"store16({addr}, uint16_t({value}));", 32: f"store32({addr}, uint32_t({value}));",
-                64: f"store64({addr}, uint64_t({value}));"}[bits])
+        e.line({16: f"mem.store16({addr}, uint16_t({value}));", 32: f"mem.store32({addr}, uint32_t({value}));",
+                64: f"mem.store64({addr}, uint64_t({value}));"}[bits])
         if m != "fist":
             e.line(x.pop(a, 1))
         return
@@ -247,15 +247,15 @@ def emit(e, insn):
         if op.type == OP_REG:
             e.line(f"eax = (eax & 0xFFFF0000u) | {word};")
         else:
-            e.line(f"store16({e.address(insn, op)}, uint16_t({word}));")
+            e.line(f"mem.store16({e.address(insn, op)}, uint16_t({word}));")
         return
     if m in ("fnstcw", "fstcw"):
-        e.line(f"store16({e.address(insn, ops[0])}, c.x87_control);")
+        e.line(f"mem.store16({e.address(insn, ops[0])}, c.x87_control);")
         return
     if m == "fldcw":
         # The control word as FNSTCW reads it back: reserved bit 6 is always 1 and bits 7 and 13-15 always 0 (the
         # defaults 0x027F and 0x037F show it; the CRT's __ctrlfp at 0x0017F03A returns it).
-        e.line(f"c.x87_control = uint16_t((load16({e.address(insn, ops[0])}) & 0x1F3Fu) | 0x0040u);")
+        e.line(f"c.x87_control = uint16_t((mem.load16({e.address(insn, ops[0])}) & 0x1F3Fu) | 0x0040u);")
         # The translation computes at 53 bits (doubles). A lower precision (24 bits, or the reserved encoding) would be
         # computed wrongly, so it stops. 64 bits is computed at 53: the CRT's floor and ceil (0x0017C61D, 0x0017C54F)
         # set it with a directed rounding around FRNDINT, whose integer result is the same at either precision.

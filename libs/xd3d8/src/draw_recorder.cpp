@@ -119,9 +119,12 @@ DrawIndices draw_indices(PrimConversion conversion, const uint16_t* source, uint
     return out;
 }
 
-// Writes the draw's indices into the arena. Direct indexed draws are rebased a chunk at a time through a small buffer
-// and copied in, so the arena is written with memcpy only.
+// Writes owned indices into the arena (spec M16 native-hierarchy, zero-base recording333). A zero base needs no
+// rebase or temporary buffer. Keep source_count: primitive consumption can trim the draw without trimming its input.
+// Other direct indexed draws rebase in chunks; converted topology already owns its rebased indices.
 rhi::ArenaRange write_indices(const DrawIndices& indices, rhi::FrameList& f) {
+    if (indices.source && indices.base == 0)
+        return f.append(indices.source, size_t(indices.source_count) * sizeof(uint16_t));
     if (!indices.source) return f.append(indices.converted.data(), indices.converted.size() * sizeof(uint16_t));
     const rhi::ArenaRange range = f.allocate(size_t(indices.source_count) * sizeof(uint16_t));
     uint8_t* out = f.arena_bytes(range);

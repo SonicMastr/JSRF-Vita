@@ -90,10 +90,33 @@ bool positive_w(float x, float y, float z, const float* transform) {
     }
     return w > (magnitude + 1.0f) / 256.0f;
 }
-bool packed_vertices(const uint8_t* begin, size_t size, const float* transform) {
-    for (size_t offset = 0; offset < size; offset += 28) {
-        const uint8_t* vertex = begin + offset;
-        float x, y, z;
+bool cached_positive_w(float x, float y, float z, const float* transform) {
+    const float xyz[3] = {x,y,z};
+    float w = transform[15], magnitude = std::fabs(w);
+    for (size_t i = 0; i < 3; ++i) {
+        const float term = xyz[i] * transform[i*4+3];
+        w += term; magnitude += std::fabs(term);
+    }
+    const float threshold = (magnitude + 1.0f) / 256.0f;
+#if defined(__arm__)
+    // Exact369 baseline opaque_alpha at 0xe78: VCMPE w,threshold leaves C=1
+    // on acceptance. GCC may reverse a C++ > comparison and leave N=1.
+    // Execute the same signaling comparison; never mask or restore FPSCR.
+    uint32_t accepted;
+    asm volatile("mov %[accepted], #0\n\t"
+                 "vcmpe.f32 %[value], %[threshold]\n\t"
+                 "vmrs APSR_nzcv, fpscr\n\t"
+                 "it gt\n\t"
+                 "movgt %[accepted], #1"
+                 : [accepted] "=&r"(accepted)
+                 : [value] "t"(w), [threshold] "t"(threshold)
+                 : "cc");
+    return accepted != 0;
+#else
+    return w > threshold;
+#endif
+}
+inline bool packed_bounds(const uint8_t* vertex,float& x,float& y,float& z) {
 #if defined(__ARM_NEON) && defined(__arm__)
         // The census's Float3/Float2/Float2 record is exactly 28 bytes
         // (2026-10-12-m16-opaque-scan.md).
@@ -114,7 +137,58 @@ bool packed_vertices(const uint8_t* begin, size_t size, const float* transform) 
         if (!bounded(x,1000000) || !bounded(y,1000000) || !bounded(z,1000000)) return false;
         for (size_t i = 0; i < 4; ++i) if (!bounded(read_float(vertex+12+i*4),4096)) return false;
 #endif
-        if (!positive_w(x,y,z,transform)) return false;
+    return true;
+}
+#if defined(__ARM_NEON) && defined(__arm__)
+inline bool packed_uv_bounds(const uint8_t* vertex) {
+    // An accepted raw xyz key proves only its position bounds. UV bytes may
+    // differ on every hit (actual397:17882 distinct full records/17944 visits).
+    const auto uv=vreinterpretq_u32_u8(vld1q_u8(vertex+12));
+    const auto bad=vcgtq_u32(vandq_u32(uv,vdupq_n_u32(0x7FFFFFFFu)),vdupq_n_u32(0x45800000u));
+    const auto halves=vorr_u32(vget_low_u32(bad),vget_high_u32(bad));
+    return vget_lane_u32(vpmax_u32(halves,halves),0)==0;
+}
+#endif
+bool packed_vertices(const uint8_t* begin, size_t size, const float* transform) {
+    // Validate/evaluate the first vertex before allocating/initializing the
+    // memo: actual397 has eight one-vertex rejections among43 packed calls.
+    // All omitted setup is integer-only; preserve the original w evaluation.
+    float x,y,z;
+    if (!packed_bounds(begin,x,y,z) || !cached_positive_w(x,y,z,transform)) return false;
+    if (size==28) return true;
+    struct PositionBits { uint32_t x,y,z; };
+    static_assert(sizeof(PositionBits)==12);
+    const auto hash=[](const PositionBits& key) {
+        const uint32_t mixed=key.x^((key.y<<11)|(key.y>>21))^((key.z<<22)|(key.z>>10));
+        return (mixed*0x9E3779B1u)>>25;
+    };
+    PositionBits accepted[128];
+    for (auto& entry:accepted) entry.x=0x7F800000u;
+    PositionBits first;std::memcpy(&first,begin,sizeof first);
+    accepted[hash(first)]=first;
+    for (size_t offset=28;offset<size;offset+=28) {
+        const uint8_t* vertex=begin+offset;
+        PositionBits key;std::memcpy(&key,vertex,sizeof key);
+#if defined(__ARM_NEON) && defined(__arm__)
+        // Empty slots have only x initialized. Reject the +Inf sentinel before
+        // any equality can read empty y/z. Other invalid keys cannot match an
+        // accepted finite/bounded xyz; an unequal x short-circuits y/z loads.
+        if (key.x==0x7F800000u) return false;
+        const uint32_t slot=hash(key);
+        if (accepted[slot].x==key.x && accepted[slot].y==key.y && accepted[slot].z==key.z) {
+            if (!packed_uv_bounds(vertex)) return false;
+            continue;
+        }
+        if (!packed_bounds(vertex,x,y,z)) return false;
+#else
+        // Host bounded() comparisons can affect host FP status. Preserve that
+        // order; the skipped position proof applies to ARM integer NEON only.
+        if (!packed_bounds(vertex,x,y,z)) return false;
+        const uint32_t slot=hash(key);
+        if (accepted[slot].x==key.x && accepted[slot].y==key.y && accepted[slot].z==key.z) continue;
+#endif
+        if (!cached_positive_w(x,y,z,transform)) return false;
+        accepted[slot]=key;
     }
     return true;
 }

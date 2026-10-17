@@ -36,7 +36,27 @@ to finish each milestone inline and PR/merge it.
 
 ## Decisions
 
+### Current GPU-only direction (2026-10-14)
+
+The user explicitly requests removal of the proof check AND CPU fallbacks.
+For GLES2 NV2A execution this supersedes the older guarded admission/fallback
+requirements below, including outgoing host status effects of the removed
+proof. The [GPU-only design](2026-10-14-m16-gpu-only-vertices.md) defines the
+replacement and its validation. Guest arithmetic, frame validation, resource
+ownership, budgets and rendering correctness remain binding. CPU references
+remain explicit test/diagnostic tools. Prior numeric rejections stay recorded;
+they are not retroactively accepted under this new execution policy.
+
 ### M16-D1: measurement before selection
+
+Current user ruling2026-10-14 supersedes the5% local optimization acceptance
+threshold wherever referenced below: retain smaller verified CPU-work savings
+when correctness and real-game behavior hold, and report benchmark noise.
+Existing pacing, numeric, ownership and memory tests are unchanged. Historical
+results retain their recorded gates. New CPU traces use maximum supported buffers;
+Occam3.60 provides no CPU sampling-rate option. New GPU traces use high rate/high
+size (1M samples/second,96MB), preserving required correlation metrics and native
+stall/dropped-data diagnostics. Do not silently reduce requested settings.
 
 The user's 2026-10-10 steering prioritizes TMServer host0 deployment and
 opt-in optimized Razor CPU/GPU captures, with automated CPU analysis first.
@@ -462,6 +482,96 @@ Use VitaSDK's __vita__ compiler guard; other hosts retain their existing
 default policy. Reclaimed scheduling capacity does not establish FPS gain.
 See [counter evidence](../notes/2026-10-12-m16-cri-idle-counter.md).
 
+The profile-selected native decoder candidate is 0x00144F60: an integer-only
+two-channel nibble predictor with no callees. Its eight stack arguments and
+plain RET use cdecl; the result is the original EAX block-count bits. Retain
+signed-low-word coefficients, low-dword arithmetic wrapping, arithmetic shifts,
+sample saturation, unaligned accesses and original read/write ordering under
+buffer aliases. Header-marker exits retain earlier PCM writes and do not flush
+histories. The alternate decoder at 0x00145210 is outside this replacement.
+Use a normal shared override row with both PCM outputs and both histories in
+its A/B footprint. Validate against the original and in actual JSRF; direct PC
+sample shares do not attribute shared stores or establish a game gain.
+
+The next native helper, 0x000B3E10, searches first-dword keys in 16-byte records.
+Its unused ECX value is only forwarded to recursion. A four-stack-word STDCALL
+row preserves the original RET 16 and EAX result, with an explicit read-only
+footprint. Retain the live unsigned correction at 0x001C4558, exact double lower
+key, float-stored upper key, ordered bounds, following-record read before the
+endpoint return and left-before-right recursion. Midpoints use wrapped dword
+arithmetic, separate double multiply/add with 0x001C4550, one float store and
+the existing round_float helper. Unaligned/table-constant aliases remain valid;
+readable addresses and terminating calls remain required. Original callee-stack
+aliases and unmasked traps are outside the established portable contract.
+Apply independent original tests, every-call actual-game A/B/hash, the unchanged
+Vita local gate and actual-game profiling before performance/adoption claims.
+See [key-search evidence](../notes/2026-10-13-m16-native-key-search.md).
+
+A structural admission candidate may use one conservative declaration-envelope
+proof over the draw's exact copied constants, followed by fresh input-bit and
+envelope checks, instead of collecting ranges and proving every vertex group.
+Keep all current constant/input, metadata, relative-address, point-output and
+backend guards. Successful certification must cover every actual input and
+preserve the established FP/errno contract. An exceptional constant cannot be
+admitted merely because the broad proof succeeds. Uncertified/out-of-envelope
+draws use the original algorithm without narrowing the supported domain or
+altering its first failure. Speculative failed work must leave original-call
+context unchanged. No persistent result reuse, weakened limits or broad-constant
+assumption is authorized. The 2^8 exact-constant observer is opportunity evidence,
+not a qualification. Prioritize actual whole-frame cost and behavior when
+choosing this path over smaller helper changes.
+
+For the renderer-thread grouped proof boundary, final FPSCR.NZCV comparison
+flags need not match the generic implementation. AAPCS32 section 6.1.2.1
+permits these bits to change across calls, and the audited renderer consumes
+the proof's result and reason, with no reader of the preceding comparison
+flags. Keep every non-NZCV bit, errno, numeric operations, decisions, rejection
+order and output exact. This clarification does not apply to the guest-side
+snapshot constructor, guest arithmetic or an integer selector's no-effect
+check. It does not remove existing worker environment transport/restore rules.
+Log raw flags in qualification tests and require
+((reference_fpscr ^ candidate_fpscr) & 0x0FFFFFFF) == 0 after the grouped proof.
+Do not mask or rewrite FPSCR in production. A new explicit environment reader
+requires a fresh audit. Earlier stopped probes must rerun their entire corpus
+and the unchanged combined-cost gate before any actual-game promotion.
+See [the renderer environment audit](../notes/2026-10-13-m16-rhi-fpscr-contract.md).
+
+A separate private GLES2 renderer-only certificate experiment may discard final
+cumulative exception status bits0–4/7 and renderer-thread errno, in addition to
+NZCV, at the combined certificate/original-fallback boundary. This exception
+does not change the default contract above. It is grounded in the bounded
+caller, downstream driver and thread-local errno audit216, not ABI wording alone.
+Preserve every other FPSCR bit, guest semantics, result/first reason, fallback,
+vertex/output bytes and all ownership, lifetime and memory limits. Bypass
+speculation before arithmetic if exception-enable or unsupported vector controls
+are present; never mask traps, install production state or synthesize effects.
+The certificate must establish acceptance of every actual grouped proof,
+including RCC's nonmonotonic zero/headroom case. Keep guest constructors, other
+backends and worker transport unchanged. A successful host/preboot probe cannot
+qualify production rendering: require prewarmed-path integration, original cold
+handling, subsequent output checks and actual JSRF CPU/GPU evidence before adoption.
+See [the private certificate boundary and tests](../notes/2026-10-14-m16-renderer-certificate-trial.md).
+
+A second structural investigation may make owned frame geometry directly GPU
+visible and remove its driver upload copy. Verify the exact vitaGL mapped-input
+API, memory/cache requirements and real GPU fence retirement before implementing
+it. Retain frame ownership until consumption is finished, and preserve bounded
+memory, target/state ordering and fallback. Borrowed guest bytes and a producer
+reallocation while the GPU reads are forbidden. Existing mapped fallback trials
+do not establish this different ownership path's safety or performance.
+
+A separate private renderer candidate writes complete nonpoint native fallback
+packets into a bounded mapped destination, preserving the 116-byte VertexOut
+layout. Preflight before allocation; obtain fresh driver storage before mapping.
+Represent external output explicitly, never as a FrameList arena range. Keep
+the existing index path, scratch budget/rotation/retirement, numerical operations,
+worker partition and FP/errno behavior. Join workers before unmapping, submitting,
+reallocating or unwinding. Points and other fallback routes keep their current
+path. Qualify map/unmap/allocation failures and previous-submission retention,
+then combined fallback/upload cost on the actual destination pool and actual
+JSRF CPU/GPU traces. No extra driver speedhack or buffer lifetime shortcut is
+authorized by this experiment.
+
 ### M16-D6: shared NV2A representation and native execution
 
 The decoded `xshader::Program` is the vertex semantic representation shared
@@ -873,6 +983,56 @@ Qualify both memory pools on normal/Razor device builds and keep the existing
 image/program limits. Presentation is still GPU work; do not call these frames
 zero GPU cost or infer a bandwidth/FPS gain from readback checks.
 
+### M16-D9: the translation reaches guest memory directly in native builds
+
+Every translated function declares `const Memory mem;` after its register
+prologue and reaches guest memory only through it (`mem.load32(a)`,
+`mem.store32(a, v)`; `game/include/game/recomp/cpu.h`). The generated header
+makes `Memory` one of two classes:
+
+- `TrackedMemory` on the hybrid host and in the tests: each access is the
+  existing free function, which reads the guest base and `g_write_hook` at
+  that moment, so A/B's write log (M13-D11) sees every write;
+- `DirectMemory` in a native build (`JSRF_RECOMP_DIRECT_MEMORY`, set on
+  `game_recomp` unless it is the hybrid's or `JSRF_RECOMP_TRACK_WRITES` is
+  on): the base is read once into a local and each access is one load or
+  store, always inlined. A native build never installs a write hook; a
+  qualification build that does sets `JSRF_RECOMP_TRACK_WRITES`.
+
+The bytes read and written are unchanged (unaligned little-endian memcpy).
+Before this, a store through the global base could alias the base and the hook,
+so GCC reloaded both after every guest store and kept the hook-checking
+`store32` out of line: 152,853 calls in the Vita build and 9-10% of its CPU
+samples (2026-10-12-m16-outlined-stores.md). The free functions keep one
+definition in every build (no ODR difference); the fixtures build twice
+(`jsrf_tests` tracked, `jsrf_recomp_direct_tests` direct) with the same cases.
+
+A translated function's parameter is `Cpu& JSRF_RC_RESTRICT c` (`__restrict__`
+on GCC and Clang). Guest code never holds a Cpu's address: it is host memory
+outside guest memory. So a guest store cannot change `c`, and GCC may keep
+`c.esp`, `c.xmm` and the x87 fields in registers between calls; callees still
+receive and change `c`. The runtime helpers the translation calls without `c`
+(`stop`, `atomic_begin`/`atomic_end`, `read_timestamp`, `div32`) touch no Cpu.
+
+Correctness: the committed fixtures pass through both classes on GCC, Clang
+and the FMA profile, and compile for ARMv7. `integration_native` passes with
+a `DirectMemory` jsrf-native against the hybrid's `--recompiled all`
+(3,500 frames, both pairings).
+
+### M16-D10: production clocks
+
+jsrf-native on the Vita sets ARM 444, bus 222, GPU 222 and GPU crossbar 166 MHz
+at start (`host_native/vita/budget.cpp raise_clocks`, before the first memory
+and clock log line), the configuration the mh3-wii Vita port ships. The
+default GPU clock is 111 MHz. The GPU bounds the frame: the GPU295 PMON trace
+shows ~49 ms vertex and ~55 ms fragment work per frame on the main 640x480
+scene, overlapped across frames, with the fragment pipe ~97% busy, and
+`vglSwapBuffers` waits 37-41 ms per frame for it. `--stock-clocks` keeps the
+device's clocks so that a run can be compared with measurements made before
+this decision. The "no clock relaxation" rule of Verification and exit still
+holds: every measurement records the clocks it ran at (the `Vita clocks` log
+lines), and comparisons are made only between runs at the same clocks.
+
 ## Verification and exit
 
 - Synthetic CPU/GPU combiner scenes cover mappings, repeated destinations,
@@ -1105,3 +1265,104 @@ cache imports and measure cold as well as warm starts. GPU precision or
 uniform limits may exclude programs; fallback is required. The current gap
 to real time is large; keep working from measurements without lowering the
 exit criterion or claiming that one optimization will close it.
+
+### Streamed admission and consecutive draw trials
+
+A private renderer trial may submit each draw after that draw's unchanged
+admission result is ready, while cores 0/2 continue later immutable draws.
+Core 1 owns every GL call and preserves the original command/draw order.
+Workers and renderer claim each draw exactly once; completed verdicts and
+failure reasons require release/acquire publication. The renderer may claim
+an unstarted required draw instead of waiting for global admission completion.
+Waits block rather than spin. Every exceptional/setup/fallback/return path
+joins outstanding work before frame storage, results or closure state can be
+reused or destroyed. Preserve the original proof, numeric controls, fallbacks,
+current two-worker count, stack margins and frame/queue budgets. Scheduling
+changes require concurrency checks and actual JSRF CPU/GPU qualification.
+
+Consecutive draw reuse requires exact selected program, constants, uniform
+bits, textures/samplers, pipeline, viewport, layout and pass/command identity.
+An aggregate census cannot establish adjacency. A bounded actual-JSRF
+observer may measure opportunities without merging or suppressing calls;
+its diagnostic allocation/file overhead excludes it as a timing baseline.
+Any later batching must preserve selected index order, existing staging
+capacity, immutable ownership through GPU retirement and all command barriers.
+
+### GPU timing and effective draw state
+
+The user's 2026-10-13 renderer ruling supersedes earlier GXM interposition
+and manual transfer/pool compatibility work: the active RHI uses vitaGL's
+public GL/vgl APIs, supported flags and driver-owned profiling hooks. Do not
+wrap GXM functions or add manual GXM intervention while excessive draws and
+OpenGL usage remain the priority. Native GXM development is deferred.
+
+Build GPU profiling vitaGL with HAVE_DEVKIT/HAVE_RAZOR and CPU profiling
+vitaGL separately with HAVE_CPU_TRACER. The driver owns HUD/capture loading,
+heartbeat and swap synchronization. GPU timing builds omit CPU PERF
+initialization and automatic CPU scopes. Archive import checks reject a
+missing profiling driver or mixed CPU/GPU mode. This separates the workflows;
+it does not by itself qualify trace correlation or SGX replay. Existing raw
+captures and their errors remain evidence, not accepted profiling output.
+
+SGX frame captures and PMON hardware performance traces are separate evidence.
+For draw-cost decisions collect actual JSRF draw-correlated PMON traces, with
+high-rate sampling and enough history for complete frames. Razor v3.600 groups
+43/45 correlate vertex/fragment work respectively; overview group0 does not.
+Verify event/frame/job/draw correlation rather than treating file creation or
+successful model loading as proof of usable timings. Hardware-block durations
+may overlap and must not be summed as exclusive whole-frame costs. Replay
+measurements require their own qualification because memory placement and job
+submission can differ from the live game. Keep raw timing files and matching
+symbols/settings available alongside SGX captures.
+
+Exact effective state may omit fields proven unused by the active shader.
+Unknown dependencies remain conservatively distinct. Batching still preserves
+primitive/index order, blending/depth effects, pass/clear/resource barriers,
+geometry ownership and existing staging capacity. A reduced-state census is
+not evidence that an actual merged draw preserves pixels or improves FPS.
+
+### VitaGL state caches and read-only shader seeds
+
+The public `JSRF_GLES2_STATE_CACHE` option defaults OFF on every platform
+until the reconciled renderer passes actual JSRF pixel/error checks. A private
+qualification build may enable exact program-binding and complete-pipeline
+reuse. All program changes must pass through the owned binding cache. Clear,
+pass/frame, probe, present/swap, cold compilation/import, program deletion,
+observable errors and renderer/context reset invalidate relevant state.
+Unknown GL mutations retain original emission. Do not suppress uniforms or
+sampler changes by inference from the pipeline key. Call-count reduction alone
+does not qualify a speedup or default adoption.
+
+`JSRF_VITA_SHADER_SEED_DIR` defaults empty. A nonempty value requires Vita and
+a bounded host0 root of at most128 characters, composed only of nonempty
+letters/digits/underscore/hyphen path components. Read UX0 first; only its
+bounded read failure permits an exact computed seed filename. Readable corrupt
+UX0 records cannot be replaced with seeds. Preserve complete source/driver,
+bindings, profile, checksum and SDK binary validation. The seed path cannot
+write/promote records, scan directories, override source or enlarge budgets.
+
+CPU capture metadata may add ordered `runtime_modules` from the selected
+process's installed module API after checking its PID and admitted loaded
+path. Keep `runtime_module` as the exact executable identity; reject missing
+or ambiguous executable records. Extra metadata must not change PC resolution,
+sample counts or introduce guessed address rebasing/function ownership.
+
+### VitaGL GPU trace acquisition
+
+Collect GPU traces in actual JSRF using VitaGL's devkit profiling support,
+separately from CPU profiling. The recorded176/177 recovery uses an idle-devkit
+reboot before launch; it changes no renderer, clock, memory setting or queue
+budget. Preserve the previous HUD file, disable CPU HUD/other output modes and
+select TRACE last. Group45 provides fragment draw correlation; group43 provides
+vertex draw correlation. Rate and trace-storage size must be explicit in the
+run identity. Low sampling with the existing32MiB ring can cover slow frames,
+with missed-short-draw and sampling-granularity limits retained.
+
+Qualify required vertex/fragment metrics and the populated native frame model
+before presenting a PMON as correlated. Native correlation success does not
+verify GUI replay, precise draw durations or an FPS gain. Preserve each run's
+raw files, matching SELF/ELF, settings and qualification under Desktop/jsrf-razor.
+SGX and PMON taken at different work checkpoints remain distinct captures.
+Do not derive milliseconds from unbound raw clock words or substitute an
+unsupported SQLite/XML export exit code for native correlation qualification.
+See the [recovery evidence](../notes/2026-10-13-m16-vitagl-only.md#gpu-timing-correlation-diagnostics).

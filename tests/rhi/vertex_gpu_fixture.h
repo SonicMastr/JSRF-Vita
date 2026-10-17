@@ -4,6 +4,7 @@
 #include <xplat/xplat.h>
 #include <array>
 #include <cmath>
+#include <limits>
 #include "gles2/gl_context.h"
 #include "gles2/gl_api.h"
 #include "rhi_test_helpers.h"
@@ -124,6 +125,11 @@ public:
 
     void check_current(const Program& program, Output selected, bool classify_nan = false) {
         gl_.UseProgram(program_);
+        const auto special_location = gl_.GetUniformLocation(program_, "nv_special");
+        const float special[] = {std::numeric_limits<float>::quiet_NaN(),
+            std::numeric_limits<float>::infinity(),-std::numeric_limits<float>::infinity(),
+            std::numeric_limits<float>::max()};
+        if (special_location != -1) gl_.Uniform4fv(special_location,1,special);
         const auto encoding = gl_.GetUniformLocation(program_, "probe_encoding");
         const float scale[] = {encode_scale, 0, 0, 0};
         if (encoding != -1) gl_.Uniform4fv(encoding, 1, scale);

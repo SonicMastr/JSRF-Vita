@@ -7,6 +7,11 @@
 #include "gles2/program_cache.h"
 #include "gles2/program_cache_vita.h"
 #include "gles2/vita_compiler.h"
+#include "gles2/host0_cache_seed.h"
+
+#ifndef JSRF_VITA_SHADER_SEED_DIR
+#define JSRF_VITA_SHADER_SEED_DIR ""
+#endif
 
 namespace rhi::gles2 {
 namespace {
@@ -145,9 +150,11 @@ uint32_t load_vita_program(const std::string& identity, const ProgramCacheLog& l
         cache_log(log, "unverified driver serialization; compiling source");
         return 0;
     }
-    const std::string path = cache_path(identity);
+    const std::string primary_path = cache_path(identity);
+    std::string path;
     std::vector<uint8_t> record, binary;
-    if (!read_cache(path, record)) {
+    if (!read_cache_with_host0_seed(primary_path, program_cache_key(kDriver, identity),
+                                   JSRF_VITA_SHADER_SEED_DIR, read_cache, record, path)) {
         cache_log(log, "miss " + path + "; compiling source");
         return 0;
     }

@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 #include <rhi/native_vertices.h>
 #include <rhi/vertex_payload.h>
+#include "native_vertex_packing.h"
 #include <xplat/xplat.h>
 #include <algorithm>
 #include <cmath>
@@ -177,7 +178,7 @@ TEST_CASE("NV2A backend GPU vertices match owned CPU pixels across declaration f
     CHECK(std::count(gpu.lines.begin(),gpu.lines.end(),totals) == 1);
 }
 
-TEST_CASE("NV2A backend point sizes reach GPU and owned CPU fallback with indexed ranges") {
+TEST_CASE("NV2A backend point sizes and exceptional colors stay on GPU with indexed ranges") {
     xshader::Instruction position;
     position.mac = xshader::MacOp::Mov; position.a.type = xshader::RegType::Input;
     position.input_index = 3; position.output = xshader::Output::Pos; position.output_mask = 15;
@@ -212,7 +213,10 @@ TEST_CASE("NV2A backend point sizes reach GPU and owned CPU fallback with indexe
     {
         VertexBackendFixture cpu(false);
         if (!cpu.backend) return;
-        cpu.run(frame); expected = cpu.rgb(1);
+        rhi::NativeVertexFallback reference;
+        REQUIRE_MESSAGE(rhi::lower_native_vertex_draw_packed(bytes,draw,reference,reference.storage,
+            reference.draw,rhi::NativeVertexPacking::Complete,reason),reason);
+        cpu.run(frame_from_draw(1,reference.storage,reference.draw)); expected = cpu.rgb(1);
     }
     VertexBackendFixture gpu;
     if (!gpu.backend) return;
@@ -232,25 +236,23 @@ TEST_CASE("NV2A backend point sizes reach GPU and owned CPU fallback with indexe
     CHECK(std::none_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
         return line.find("GLES2 vertex fallback:") != std::string::npos;
     }));
-    // Exceptional color forces admission rejection while finite point sizes
-    // remain valid. CPU color clamps +infinity to one, preserving these pixels.
+    // NV2A color clamping belongs to the GPU shader, including infinity.
     for (size_t vertex = 0; vertex < 3; ++vertex) {
         const float infinity = std::numeric_limits<float>::infinity();
         std::memcpy(bytes.arena_bytes(draw.vertices) + vertex*sizeof(Raw) + offsetof(Raw,color), &infinity, 4);
     }
     gpu.run(frame_from_draw(2,bytes,draw));
     CHECK(gpu.rgb(2) == expected);
-    CHECK(std::any_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
+    CHECK(std::none_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
         return line.find("GLES2 vertex fallback:") != std::string::npos;
     }));
-    // Return to the retained GPU pair after CPU fallback. This exercises the
-    // owned snapshot hit and retires the fallback's ninth attribute correctly.
+    // Both exceptional and ordinary inputs reuse the same retained GPU pair.
     std::memcpy(bytes.arena_bytes(draw.vertices),raw,sizeof raw);
     gpu.run(frame_from_draw(3,bytes,draw));
     CHECK(gpu.rgb(3) == expected);
     gpu.backend.reset();
     CHECK(std::count(gpu.lines.begin(),gpu.lines.end(),
-        "GLES2 vertices: GPU draws 2, CPU fallbacks 1") == 1);
+        "GLES2 vertices: GPU draws 3, CPU fallbacks 0") == 1);
 }
 
 TEST_CASE("NV2A backend fixed point packets reject invalid sizes before rendering") {
@@ -274,7 +276,7 @@ TEST_CASE("NV2A backend fixed point packets reject invalid sizes before renderin
     }
 }
 
-TEST_CASE("NV2A backend GPU admission preserves exceptional constant bits in its CPU fallback") {
+TEST_CASE("NV2A backend executes exceptional constant bits on GPU against explicit CPU reference") {
     VertexBackendFixture gpu;
     if (!gpu.backend) return;
     xshader::Instruction position;
@@ -314,14 +316,15 @@ TEST_CASE("NV2A backend GPU admission preserves exceptional constant bits in its
         CHECK(gpu.rgb(number) == gpu.rgb(number+1));
         number += 2;
     }
-    CHECK(std::none_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
+    CHECK(std::any_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
         return line == "GLES2 NV2A GPU draw admitted";
     }));
-    CHECK(std::count(gpu.lines.begin(),gpu.lines.end(),
-        "GLES2 vertex fallback: exceptional vertex constant requires CPU fallback") == 1);
+    CHECK(std::none_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
+        return line.find("GLES2 vertex fallback:") != std::string::npos;
+    }));
 }
 
-TEST_CASE("NV2A backend finite-binding exceptional intermediates use counted CPU fallback pixels") {
+TEST_CASE("NV2A backend exceptional intermediates execute GPU and match explicit CPU pixels") {
     VertexBackendFixture gpu;
     if (!gpu.backend) return;
     xshader::Instruction position;
@@ -355,13 +358,14 @@ TEST_CASE("NV2A backend finite-binding exceptional intermediates use counted CPU
     CHECK(actual == gpu.rgb(2));
     REQUIRE(actual.size() >= 3);
     CHECK(actual[0] == 255); CHECK(actual[1] == 255); CHECK(actual[2] == 255);
-    CHECK(std::none_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
+    CHECK(std::any_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
         return line == "GLES2 NV2A GPU draw admitted";
     }));
-    CHECK(std::count(gpu.lines.begin(),gpu.lines.end(),
-        "GLES2 vertex fallback: vertex intermediate range requires CPU fallback at instruction 1") == 1);
+    CHECK(std::none_of(gpu.lines.begin(),gpu.lines.end(),[](const std::string& line) {
+        return line.find("GLES2 vertex fallback:") != std::string::npos;
+    }));
     gpu.backend->report_statistics();
-    CHECK(std::count(gpu.lines.begin(),gpu.lines.end(),"GLES2 vertices: GPU draws 0, CPU fallbacks 1") == 1);
+    CHECK(std::count(gpu.lines.begin(),gpu.lines.end(),"GLES2 vertices: GPU draws 1, CPU fallbacks 0") == 1);
 }
 
 TEST_CASE("NV2A backend GPU target conversion uses the offscreen target size exactly once") {

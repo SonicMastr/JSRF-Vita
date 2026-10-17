@@ -67,6 +67,9 @@ void probes_of_zone_list_at_ecx(const FootprintCall& call, Footprint& out);
 // relocate_parts (0x0006EA40): the header's parts offset and the parts it names (the header is the first stack
 // argument; its count byte at +1 and offset at +4 are read before the call relocates them).
 void part_table_at_first_argument(const FootprintCall& call, Footprint& out);
+// 0x00144F60: up to 32 PCM words per channel per positive block pair,
+// and each channel's two history words. Marker stops may leave these unchanged.
+void nibble_decoder_outputs(const FootprintCall& call, Footprint& out);
 
 // The text area (game/src/text/, spec M12): the printer's current layer (read from ECX + 0x4B130 before the call), the
 // checkpoints' cursor, and the light's matrix slot and scene vectors.

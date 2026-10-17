@@ -146,14 +146,14 @@ Programs::~Programs() {
     if ((variant_count_ || vertex_variant_count_ || point_programs_[0].id || point_programs_[1].id) && gl_.Finish)
         gl_.Finish();
     for (size_t i = 0; i < vertex_variant_count_; ++i)
-        if (vertex_variants_[i].program.pixel.id) gl_.DeleteProgram(vertex_variants_[i].program.pixel.id);
+        if (vertex_variants_[i].program.pixel.id) delete_program(vertex_variants_[i].program.pixel.id);
     for (size_t i = 0; i < variant_count_; ++i)
-        if (variants_[i].program.id) gl_.DeleteProgram(variants_[i].program.id);
+        if (variants_[i].program.id) delete_program(variants_[i].program.id);
     for (auto& program : point_programs_)
-        if (program.id) gl_.DeleteProgram(program.id);
-    if (stages_.id) gl_.DeleteProgram(stages_.id);
-    if (combiners_.id) gl_.DeleteProgram(combiners_.id);
-    if (present_.id) gl_.DeleteProgram(present_.id);
+        if (program.id) delete_program(program.id);
+    if (stages_.id) delete_program(stages_.id);
+    if (combiners_.id) delete_program(combiners_.id);
+    if (present_.id) delete_program(present_.id);
 }
 
 const FixedProgram& Programs::combiner(const DrawCall& draw, std::string& reason) {
@@ -180,7 +180,7 @@ const FixedProgram& Programs::combiner(const DrawCall& draw, std::string& reason
         if (gl_.GetError) {
             const auto prior = gl_.GetError();
             if (prior) {
-                admission_error_ = prior;
+                record_admission_error(prior);
                 variant.reason = "GL error before combiner admission";
                 reason = variant.reason;
                 return combiners_;
@@ -195,7 +195,7 @@ const FixedProgram& Programs::combiner(const DrawCall& draw, std::string& reason
             for (int i = 0; i < 16; ++i) {
                 const auto error = gl_.GetError();
                 if (!error) break;
-                if ((program.id || error != gl::OUT_OF_MEMORY) && !admission_error_) admission_error_ = error;
+                if ((program.id || error != gl::OUT_OF_MEMORY) && !admission_error_) record_admission_error(error);
             }
         }
         if (program.id) {
@@ -209,7 +209,7 @@ const FixedProgram& Programs::combiner(const DrawCall& draw, std::string& reason
             }
             for (size_t i = 0; i < 4; ++i)
                 program.direct_bump[i] = gl_.GetUniformLocation(program.id, ("bump_" + std::to_string(i)).c_str());
-            gl_.UseProgram(program.id);
+            use_program(program.id);
             for (int i = 0; i < 4; ++i)
                 if (program.stage_texture[i] != -1) gl_.Uniform1i(program.stage_texture[i], i);
         }
@@ -250,7 +250,7 @@ const FixedProgram& Programs::stages(const DrawCall& draw, CompareFunc compariso
         if (gl_.GetError) {
             const auto prior = gl_.GetError();
             if (prior) {
-                admission_error_ = prior;
+                record_admission_error(prior);
                 variant.reason = "GL error before stage admission";
                 reason = variant.reason; return stages_;
             }
@@ -264,14 +264,14 @@ const FixedProgram& Programs::stages(const DrawCall& draw, CompareFunc compariso
             for (int i = 0; i < 16; ++i) {
                 const auto error = gl_.GetError();
                 if (!error) break;
-                if ((program.id || error != gl::OUT_OF_MEMORY) && !admission_error_) admission_error_ = error;
+                if ((program.id || error != gl::OUT_OF_MEMORY) && !admission_error_) record_admission_error(error);
             }
         }
         if (program.id) {
             // Optimized-away selectors/textures are expected; only -1 is
             // absent on vitaGL. specialized remains the combiner-only flag.
             find_uniforms(gl_, program, ProgramKind::Stages);
-            gl_.UseProgram(program.id);
+            use_program(program.id);
             for (int i = 0; i < 2; ++i)
                 if (program.stage_texture[i] != -1) gl_.Uniform1i(program.stage_texture[i], i);
         }
@@ -281,6 +281,7 @@ const FixedProgram& Programs::stages(const DrawCall& draw, CompareFunc compariso
 }
 
 bool Programs::create(std::string& err) {
+    invalidate_program_binding();
     using namespace generated;
     if (context_) {
         // The native host creates the renderer before guest threads/watchdog.
@@ -291,7 +292,7 @@ bool Programs::create(std::string& err) {
             if (!context_->next_shader_plan(plan)) break;
             std::string failure;
             const auto program = compile_plan(plan, "the startup shader pair", failure);
-            if (program) gl_.DeleteProgram(program);
+            if (program) delete_program(program);
             if (gl_.GetError) {
                 for (int i = 0; i < 16; ++i) {
                     const auto error = gl_.GetError();
@@ -372,11 +373,21 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
         // Lower only on the first pair admission. Subsequent point draws use
         // the same bounded cache as triangles; no per-draw source generation.
         xshader::VertexGlslLimits limits;
+        // glsl_vertex.cpp emits undeclared inputs as zero. Preserve the
+        // original bindings so point lowering cannot shift physical locations.
+        limits.declared_inputs = 0;
+        for (const auto input : original.inputs)
+            limits.declared_inputs |= uint16_t(1u << input);
         limits.relative_constants = original.relative_constants;
         limits.constants = original.relative_constants ? 192 : original.constants.size();
         limits.auxiliary_outputs = true;
         if (!xshader::build_glsl_vertex(draw.vertex_data->shader().program(), limits, point_lowering, variant.reason)) {
             reason = variant.reason; return nullptr;
+        }
+        if (point_lowering.inputs != original.inputs || point_lowering.constants != original.constants ||
+            point_lowering.relative_constants != original.relative_constants) {
+            reason = variant.reason = "point vertex bindings differ from original lowering";
+            return nullptr;
         }
     }
     const auto& lowered = points ? point_lowering : original;
@@ -448,7 +459,7 @@ void main() {
         std::vector<const char*>{kVersion, kCommon, kAlphaTest, draw.program.combiners ? kCombinersFrag : kStagesFrag};
     if (gl_.GetError) {
         const auto prior = gl_.GetError();
-        if (prior) { admission_error_ = prior; variant.reason = "GL error before vertex admission"; }
+        if (prior) { record_admission_error(prior); variant.reason = "GL error before vertex admission"; }
     }
     auto& program = variant.program;
     auto& pixel = program.pixel;
@@ -459,7 +470,7 @@ void main() {
         for (int i = 0; i < 16; ++i) {
             const auto error = gl_.GetError();
             if (!error) break;
-            if ((pixel.id || error != gl::OUT_OF_MEMORY) && !admission_error_) admission_error_ = error;
+            if ((pixel.id || error != gl::OUT_OF_MEMORY) && !admission_error_) record_admission_error(error);
         }
     }
     if (!pixel.id) { reason = variant.reason; return nullptr; }
@@ -475,6 +486,7 @@ void main() {
             pixel.direct_bump[i] = gl_.GetUniformLocation(pixel.id, ("bump_" + std::to_string(i)).c_str());
     }
     program.target = gl_.GetUniformLocation(pixel.id, "nv_target");
+    program.arithmetic_special = gl_.GetUniformLocation(pixel.id, "nv_special");
     program.texture_scale[0] = gl_.GetUniformLocation(pixel.id,"nv_texture_scale01");
     program.texture_scale[1] = gl_.GetUniformLocation(pixel.id,"nv_texture_scale23");
     if (lowered.relative_constants)
@@ -484,10 +496,10 @@ void main() {
     if (program.target == -1) {
         // This tail always uses target dimensions. Missing constants may
         // legitimately be optimized away; the target may not.
-        gl_.DeleteProgram(pixel.id); pixel.id = 0;
+        delete_program(pixel.id); pixel.id = 0;
         reason = variant.reason = "NV2A target uniform is missing"; return nullptr;
     }
-    gl_.UseProgram(pixel.id);
+    use_program(pixel.id);
     for (int i = 0; i < 4; ++i)
         if (pixel.stage_texture[i] != -1) gl_.Uniform1i(pixel.stage_texture[i], i);
     return &program;
@@ -521,11 +533,11 @@ const FixedProgram* Programs::points(bool combiners, std::string& reason) {
     const auto missing = missing_uniform(program, kind);
     if (!missing.empty()) {
         reason = "uniform " + missing + " of the point vertex pair is not found (location -1)";
-        gl_.DeleteProgram(program.id);
+        delete_program(program.id);
         program = {};
         return nullptr;
     }
-    gl_.UseProgram(program.id);
+    use_program(program.id);
     for (int i = 0; i < 4; ++i)
         if (program.stage_texture[i] != -1) gl_.Uniform1i(program.stage_texture[i], i);
     return &program;
@@ -537,6 +549,9 @@ gl::GLuint Programs::create_program(const char* name, std::vector<const char*> v
     // Source identity includes the exact concatenated text and attribute bindings, separated by explicit lengths.
     // The device cache additionally keys its verified driver build (M15-D6).
     ShaderPlan plan;
+    // Binary-load/compiler hooks may use public GL outside this owner.
+    // This also leaves the shadow invalid on a rejected cold admission.
+    invalidate_program_binding();
     plan.strict_vertex = strict_vertex;
     for (gl::GLuint i = 0; i < attribute_count; ++i)
         plan.attributes.emplace_back(attributes[i]);
@@ -596,11 +611,11 @@ bool Programs::link_fixed(const char* fragment_name, const char* fragment_source
         return false;
     }
     // Stage n's sampler reads texture unit n, for good: set once here.
-    gl_.UseProgram(out.id);
+    use_program(out.id);
     for (int stage = 0; stage < 4; ++stage) {
         if (out.stage_texture[stage] != -1) gl_.Uniform1i(out.stage_texture[stage], stage);
     }
-    gl_.UseProgram(0);
+    use_program(0);
     return true;
 }
 

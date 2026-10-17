@@ -121,14 +121,14 @@ def push(e, insn):
     e.line(f"const uint32_t {t} = {value};")   # PUSH ESP pushes the value before the decrement
     size = op.size if op.size in (2, 4) else 4   # PUSH imm16 (66 6A, 66 68) pushes 2 bytes
     e.line(f"esp -= {size}u;")
-    e.line(f"store{32 if size == 4 else 16}(esp, uint{32 if size == 4 else 16}_t({t}));")
+    e.line(f"mem.store{32 if size == 4 else 16}(esp, uint{32 if size == 4 else 16}_t({t}));")
 
 
 @handles("pop")
 def pop(e, insn):
     op = insn.operands[0]
     t = e.tmp()
-    e.line(f"const uint32_t {t} = load32(esp);")
+    e.line(f"const uint32_t {t} = mem.load32(esp);")
     e.line("esp += 4u;")
     # POP [ESP+n] computes the address after the increment, as the original does.
     e.line(e.write(insn, op, t))
@@ -138,7 +138,7 @@ def pop(e, insn):
 def pushad(e, insn):
     e.line("{ const uint32_t old_esp = esp;")
     for r in ("eax", "ecx", "edx", "ebx", "old_esp", "ebp", "esi", "edi"):
-        e.line(f"  esp -= 4u; store32(esp, {r});")
+        e.line(f"  esp -= 4u; mem.store32(esp, {r});")
     e.line("}")
 
 
@@ -146,7 +146,7 @@ def pushad(e, insn):
 def popad(e, insn):
     for r in ("edi", "esi", "ebp", None, "ebx", "edx", "ecx", "eax"):
         if r:
-            e.line(f"{r} = load32(esp);")
+            e.line(f"{r} = mem.load32(esp);")
         e.line("esp += 4u;")
 
 
@@ -154,14 +154,14 @@ def popad(e, insn):
 def pushfd(e, insn):
     e.flags_used.update(sem.ALL)
     e.line("esp -= 4u;")
-    e.line("store32(esp, 0x2u | (cf ? 1u : 0u) | (pf ? 4u : 0u) | (zf ? 0x40u : 0u) | (sf ? 0x80u : 0u) | "
+    e.line("mem.store32(esp, 0x2u | (cf ? 1u : 0u) | (pf ? 4u : 0u) | (zf ? 0x40u : 0u) | (sf ? 0x80u : 0u) | "
            "(c.direction ? 0x400u : 0u) | (of ? 0x800u : 0u) | 0x200u);")
 
 
 @handles("popfd", "popf")
 def popfd(e, insn):
     t = e.tmp()
-    e.line(f"const uint32_t {t} = load32(esp);")
+    e.line(f"const uint32_t {t} = mem.load32(esp);")
     e.line("esp += 4u;")
     for flag, bit in ((sem.CF, 0x1), (sem.PF, 0x4), (sem.ZF, 0x40), (sem.SF, 0x80), (sem.OF, 0x800)):
         e.set_flag(insn, flag, f"({t} & {bit:#x}u) != 0")
@@ -172,13 +172,13 @@ def popfd(e, insn):
 def load_far_pointer(e, insn):
     # LES r32, m16:32: the offset into the register; the selector is flat memory's, so it is dropped.
     dst, src = insn.operands
-    e.line(e.write(insn, dst, f"load32({e.address(insn, src)})"))
+    e.line(e.write(insn, dst, f"mem.load32({e.address(insn, src)})"))
 
 
 @handles("leave")
 def leave(e, insn):
     e.line("esp = ebp;")
-    e.line("ebp = load32(esp);")
+    e.line("ebp = mem.load32(esp);")
     e.line("esp += 4u;")
 
 
@@ -187,7 +187,7 @@ def enter(e, insn):
     size, level = insn.operands[0].imm, insn.operands[1].imm
     if level != 0:
         raise Untranslatable("ENTER with a nesting level")
-    e.line("esp -= 4u; store32(esp, ebp); ebp = esp;")
+    e.line("esp -= 4u; mem.store32(esp, ebp); ebp = esp;")
     e.line(f"esp -= {size}u;")
 
 
@@ -498,8 +498,8 @@ def bit_test(e, insn):
         ma = e.tmp("ma")
         e.line(f"const uint32_t {ma} = {e.address(insn, dst)} + uint32_t(({off} >> 5) * 4);")
         bit = f"uint32_t({off} & 31)"
-        value = f"load32({ma})"
-        size_store = lambda expr: f"store32({ma}, {expr});"
+        value = f"mem.load32({ma})"
+        size_store = lambda expr: f"mem.store32({ma}, {expr});"
     else:
         ma = e.mem_addr(insn, dst)
         bits = bits_of(dst)
@@ -640,15 +640,15 @@ def string_move(e, insn):
         if rep:
             e.line(f"rep_movs<{size}>(esi, edi, ecx, c.direction);")
         else:
-            e.line(f"store{size * 8}(edi, load{size * 8}(esi)); esi += {step}; edi += {step};")
+            e.line(f"mem.store{size * 8}(edi, mem.load{size * 8}(esi)); esi += {step}; edi += {step};")
     elif base.startswith("stos"):
         if rep:
             e.line(f"rep_stos<{size}>(eax, edi, ecx, c.direction);")
         else:
-            e.line(f"store{size * 8}(edi, uint{size * 8}_t(eax)); edi += {step};")
+            e.line(f"mem.store{size * 8}(edi, uint{size * 8}_t(eax)); edi += {step};")
     else:
-        write = {1: "eax = (eax & 0xFFFFFF00u) | load8(esi);", 2: "eax = (eax & 0xFFFF0000u) | load16(esi);",
-                 4: "eax = load32(esi);"}[size]
+        write = {1: "eax = (eax & 0xFFFFFF00u) | mem.load8(esi);", 2: "eax = (eax & 0xFFFF0000u) | mem.load16(esi);",
+                 4: "eax = mem.load32(esi);"}[size]
         if rep:
             raise Untranslatable("REP LODS")
         e.line(f"{write} esi += {step};")
@@ -663,8 +663,8 @@ def string_compare(e, insn):
     bits = size * 8
     step = f"(c.direction ? uint32_t(-{size}) : {size}u)"
     scas = base.startswith("scas")
-    a = f"uint32_t(uint{bits}_t(eax))" if scas else f"uint32_t(load{bits}(esi))"
-    b = f"uint32_t(load{bits}(edi))"
+    a = f"uint32_t(uint{bits}_t(eax))" if scas else f"uint32_t(mem.load{bits}(esi))"
+    b = f"uint32_t(mem.load{bits}(edi))"
     e.flags_used.update(sem.ALL)
     body = (f"const uint32_t a = {a}; const uint32_t b = {b}; const uint32_t r = {mask(bits, 'a - b')}; "
             f"cf = a < b; of = (((a ^ b) & (a ^ r)) >> {bits - 1} & 1) != 0; zf = r == 0; "

@@ -12,18 +12,6 @@
 #include "gles2/gl_context.h"
 #include "gles2/program_cache_vita.h"
 #include "gles2/vita_compiler.h"
-#include "gles2/vita_data_pool.h"
-#include "gles2/vita_compressed_upload.h"
-
-#if JSRF_VITAGL_POOL_VERIFIED
-// Linker wrapping applies to the verified archive's external pool references.
-// vgl.o retains the original allocation in its purge list, so an aligned
-// interior payload does not change ownership or reclamation (Vita notes).
-extern "C" void* __real_vgl_reserve_data_pool(uint32_t size);
-extern "C" void* __wrap_vgl_reserve_data_pool(uint32_t size) {
-    return rhi::gles2::reserve_aligned_vita_data(__real_vgl_reserve_data_pool, size);
-}
-#endif
 
 namespace rhi::gles2 {
 namespace {
@@ -32,11 +20,47 @@ namespace {
 constexpr int kWidth = 960;
 constexpr int kHeight = 544;
 
+// xplat/profile.h requires renderer ownership before worker startup and after
+// worker joins. Keep PERF alive through context teardown and unwind failures;
+// VitaGL's HAVE_CPU_TRACER owns frame synchronization in its swap path.
+class CpuProfileLifetime {
+public:
+    CpuProfileLifetime() = default;
+    CpuProfileLifetime(const CpuProfileLifetime&) = delete;
+    CpuProfileLifetime& operator=(const CpuProfileLifetime&) = delete;
+    CpuProfileLifetime(CpuProfileLifetime&& other) noexcept
+        : active_(std::exchange(other.active_, false)) {}
+    ~CpuProfileLifetime() {
+#if defined(JSRF_ENABLE_RAZOR) && !defined(JSRF_RAZOR_GPU_TRACE)
+        if (active_) xplat::profile_shutdown();
+#endif
+    }
+    bool initialize(std::string& err) {
+#if defined(JSRF_ENABLE_RAZOR) && !defined(JSRF_RAZOR_GPU_TRACE)
+        const int result = xplat::profile_initialize();
+        if (result < 0) {
+            char message[80];
+            std::snprintf(message, sizeof(message), "CPU PERF initialization failed (0x%08x)",
+                          static_cast<unsigned int>(result));
+            err = message;
+            return false;
+        }
+        active_ = true;
+#else
+        (void)err;
+#endif
+        return true;
+    }
+private:
+    bool active_ = false;
+};
+
 // vitaGL has no call that ends it (vitaGL.h): the display stays vitaGL's until the application exits.
 class VitaGlContext : public GlContext {
 public:
-    VitaGlContext(ProgramCacheLog log, bool defer) : log_(std::move(log)), defer_(defer) {
-        if (defer_) load_vita_shader_index(plan_index_);
+    VitaGlContext(CpuProfileLifetime profile, ProgramCacheLog log, bool defer)
+        : profile_(std::move(profile)), log_(std::move(log)), defer_(defer) {
+        load_vita_shader_index(plan_index_);
     }
     void* proc_address(const char* name) override { return vglGetProcAddress(name); }
     void swap() override {
@@ -49,13 +73,6 @@ public:
     }
     const char* name() const override { return "vitagl"; }
     DriverTraits traits() const override { return kVitaGlDriver; }
-    int texture_upload_status() const override {
-#if JSRF_VITAGL_POOL_VERIFIED
-        return compressed_upload_status();
-#else
-        return 0;
-#endif
-    }
     uint32_t load_cached_program(const std::string& identity) override { return load_vita_program(identity, log_); }
     void save_cached_program(uint32_t program, const std::string& identity) override {
         save_vita_program(program, identity, log_);
@@ -63,14 +80,14 @@ public:
     bool defer_vertex_compilation() const override { return defer_; }
     bool queue_shader_plan(const ShaderPlan& plan) override { return queue_vita_shader_plan(plan, plan_index_, log_); }
     bool next_shader_plan(ShaderPlan& plan) override {
-        return defer_ && next_vita_shader_plan(plan, plan_index_, log_);
+        return next_vita_shader_plan(plan, plan_index_, log_);
     }
     void shader_warmup_complete() override {
-        if (defer_) load_vita_shader_index(plan_index_);
+        load_vita_shader_index(plan_index_);
     }
     void shader_plan_result(bool success, const std::string& reason) override {
         const std::string text = success ? "shader warmup: pair compiled and export attempted" :
-                                          "shader warmup: CPU fallback retained: " + reason;
+                                          "shader warmup: pair unavailable: " + reason;
         if (log_) log_(text); else std::fprintf(stderr, "%s\n", text.c_str());
     }
     void begin_shader_pair() override {
@@ -90,6 +107,9 @@ public:
         vglSetSemanticBindingMode(VGL_MODE_POSTPONED);
     }
 private:
+    // First member is destroyed last. The renderer owner joins workers before
+    // destroying this context (xplat/profile.h's shutdown contract).
+    CpuProfileLifetime profile_;
     ProgramCacheLog log_;
     bool defer_ = false;
     ShaderPlanIndex plan_index_;
@@ -102,6 +122,8 @@ std::unique_ptr<GlContext> create_context(xplat_window*, const GpuOptions& optio
         err = "vitaGL remaining-RAM budget exceeds its signed threshold";
         return nullptr;
     }
+    CpuProfileLifetime profile;
+    if (!profile.initialize(err)) return nullptr;
     // legacy_pool_size 0: the backend never uses vitaGL's immediate-mode emulation. No multisampling: the Xbox frame is
     // 640x480 without it.
     // Installed vitaGL returns whether it clamped the resolution, not whether
@@ -114,7 +136,7 @@ std::unique_ptr<GlContext> create_context(xplat_window*, const GpuOptions& optio
     // Disable the driver's additional display wait (Vita notes section 3.5);
     // GPU completion and display-queue synchronization still belong to vitaGL.
     vglWaitVblankStart(GL_FALSE);
-    return std::make_unique<VitaGlContext>(options.log, options.defer_vertex_compilation);
+    return std::make_unique<VitaGlContext>(std::move(profile), options.log, options.defer_vertex_compilation);
 }
 
 }  // namespace rhi::gles2

@@ -49,3 +49,6 @@ JSRF_ROW(STDCALL, 0x0006EA40, media::relocate_parts,
 // (spec M12-D5).
 JSRF_ROW(FASTCALL, 0x00043700, common::read_dword_at_0, "8B01C3909090", nothing, nullptr)
 JSRF_ROW(THISCALL, 0x00039A40, common::remove_node_of_list_at_0c, "8B4424048B5044", nullptr, kKernelCalls)
+// Integer stereo decoder (M16-D5): prefix checked against all existing rows;
+// original 0x00144F60 has eight cdecl dwords and plain RET on both exits.
+JSRF_ROW(CDECL, 0x00144F60, media::decode_stereo_nibbles, "83EC248B4C", footprints::nibble_decoder_outputs, nullptr)

@@ -17,16 +17,16 @@ param(
 $ErrorActionPreference='Stop'
 $Mode=$Mode.ToLowerInvariant()
 if($BufferSize){$BufferSize=$BufferSize.ToLowerInvariant()}
-# M16 Razor evidence: a 496 MiB max-buffer transfer stalled actual JSRF
-# beyond its watchdog; a 64 MiB min-buffer PFT retained native timed names.
-# Start short with min. Explicit larger requests/buffers remain available.
+# User steering2026-10-14: use the maximum supported CPU capture buffer.
+# Keep transfer/stall and dropped-graph diagnostics in each package. The
+# installed Occam3.60 CPU CLI has no configurable sampling-rate option.
 if($PSBoundParameters.ContainsKey('Milliseconds') -and $PSBoundParameters.ContainsKey('Seconds')){
     throw 'Use either -Seconds or -Milliseconds, not both'
 }
 $lengthMs=$Seconds*1000
 if($PSBoundParameters.ContainsKey('Milliseconds')){$lengthMs=$Milliseconds}
 elseif($Mode -eq 'pft' -and !$PSBoundParameters.ContainsKey('Seconds')){$lengthMs=50}
-if(!$BufferSize){$BufferSize='min'}
+if(!$BufferSize){$BufferSize='max'}
 $self=(Resolve-Path -LiteralPath $RazorSelf).Path
 if(!$OutputDirectory){
     $captureRoot=Join-Path ([Environment]::GetFolderPath('Desktop')) 'jsrf-razor'
@@ -60,6 +60,10 @@ public class RazorModule {
     public uint fingerprint {get;set;}
     public List<RazorSegment> segments {get;set;}
 }
+public class RazorRuntimeIdentity {
+    public RazorModule runtime_module {get;set;}
+    public List<RazorModule> runtime_modules {get;set;}
+}
 public static class RazorProcessIdentity {
     public static string PathOf(uint pid) {
         PSP2TMAPI tm=new PSP2TMAPI();
@@ -70,21 +74,49 @@ public static class RazorProcessIdentity {
             throw new Exception("Capture process no longer exists");
         } finally {tm.Dispose();}
     }
-    public static RazorModule RuntimeOf(uint pid) {
+    public static bool SameLoadedProcess(uint pid, string loadedPath,
+                                         uint actualPid, string actualPath) {
+        return pid==actualPid && !String.IsNullOrEmpty(loadedPath)
+            && String.Equals(loadedPath,actualPath,StringComparison.OrdinalIgnoreCase);
+    }
+    // Keep COM objects and paths out of metadata. Preserve enumeration order;
+    // ambiguous executable identity must fail rather than choose a module.
+    public static RazorRuntimeIdentity SelectModules(IEnumerable<RazorModule> modules) {
+        var result=new RazorRuntimeIdentity {runtime_modules=new List<RazorModule>()};
+        if(modules!=null) {
+            foreach(RazorModule module in modules) {
+                if(module==null)throw new Exception("Invalid runtime module record");
+                if(module.name=="jsrf-native") {
+                    if(result.runtime_module!=null)
+                        throw new Exception("Duplicate JSRF profiling modules");
+                    result.runtime_module=module;
+                }
+                result.runtime_modules.Add(module);
+            }
+        }
+        if(result.runtime_module==null)
+            throw new Exception("JSRF profiling module no longer exists");
+        return result;
+    }
+    public static RazorRuntimeIdentity RuntimeOf(uint pid, string loadedPath) {
         PSP2TMAPI tm=new PSP2TMAPI();
         try {
             tm.CheckCompatibility((uint)eCompatibleVersion.BuildVersion);
             foreach(IProcessInfo process in tm.Targets.DefaultTarget.ProcessInfoSnapshot) {
                 if(process.Id!=pid)continue;
+                // Recheck the path already admitted by the SELF hash gate.
+                if(!SameLoadedProcess(pid,loadedPath,process.Id,process.Path))
+                    throw new Exception("Capture process executable changed");
+                var modules=new List<RazorModule>();
                 foreach(IModule module in process.ProcessInterface.Modules) {
-                    if(module.Name!="jsrf-native")continue;
-                    var result=new RazorModule {name=module.Name, fingerprint=module.Fingerprint,
+                    var record=new RazorModule {name=module.Name, fingerprint=module.Fingerprint,
                                                 segments=new List<RazorSegment>()};
                     foreach(ISegmentInfo segment in module.ModuleSegments)
-                        result.segments.Add(new RazorSegment { @base=segment.BaseAddress,
+                        record.segments.Add(new RazorSegment { @base=segment.BaseAddress,
                             size=segment.Size,attributes=segment.Attributes});
-                    return result;
+                    modules.Add(record);
                 }
+                return SelectModules(modules);
             }
             throw new Exception("JSRF profiling module no longer exists");
         } finally {tm.Dispose();}
@@ -100,6 +132,7 @@ $selfHash=(Get-FileHash -LiteralPath $self -Algorithm SHA256).Hash
 if((Get-FileHash -LiteralPath $loadedFile -Algorithm SHA256).Hash -ne $selfHash){
     throw 'Razor SELF differs from the executable loaded by the selected PID'
 }
+$runtime=[RazorProcessIdentity]::RuntimeOf($ProcessId,$loaded)
 New-Item -ItemType Directory -Path $output | Out-Null
 $capture=Join-Path $output 'cpu.rzr'
 $database=Join-Path $output 'cpu.db'
@@ -109,9 +142,11 @@ $metadata=[ordered]@{
     requested_milliseconds=$lengthMs; mode=$Mode; buffer_size=$BufferSize;
     screenshots=$false; wrap_buffer=$false;
     capture_started_utc=[DateTime]::UtcNow.ToString('o');
-    runtime_module=[RazorProcessIdentity]::RuntimeOf($ProcessId);
+    runtime_module=$runtime.runtime_module;
     note='Capture overhead is excluded from production FPS.'
 }
+# Optional additive metadata; existing runtime_module remains the executable identity.
+if($null -ne $runtime.runtime_modules){$metadata['runtime_modules']=$runtime.runtime_modules}
 $metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'capture.json') -Encoding UTF8
 $tmCtrl=Join-Path $TargetManagerDirectory 'psp2ctrl.exe'
 $memoryMode=& $tmCtrl get-setting bootparam:/memory_size_switch

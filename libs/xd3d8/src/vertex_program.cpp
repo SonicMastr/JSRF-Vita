@@ -153,16 +153,18 @@ void write_viewport_constants(Device& d) {
     const float sy = float(vp.Height) * -0.5f;
     const float ox = float(vp.X) + kScreenSpaceOffset;
     const float oy = float(vp.Y) + kScreenSpaceOffset;
-    float* scale = d.state.vs_constants[kViewportScaleSlot];
+    float scale[4];
     scale[0] = sx;
     scale[1] = sy;
     scale[2] = (vp.MaxZ - vp.MinZ) * zscale;
     scale[3] = 0.0f;
-    float* offset = d.state.vs_constants[kViewportOffsetSlot];
+    float offset[4];
     offset[0] = sx + ox;
     offset[1] = -sy + oy;
     offset[2] = vp.MinZ * zscale;
     offset[3] = 0.0f;
+    d.state.vs_constants.write(kViewportScaleSlot,scale,1);
+    d.state.vs_constants.write(kViewportOffsetSlot,offset,1);
 }
 
 bool record_program_vertices(Device& d, const VertexShaderState& shader, const uint8_t* vertices, uint32_t stride,
@@ -182,7 +184,9 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
         reason = SkipReason::Decl;
         return false;
     }
-    if (shader.prepared.unsupported) {
+    const bool record_gpu = gpu_vertex_recording_enabled();
+    // GPU-only270: reference-interpreter coverage cannot veto GPU lowering.
+    if (!record_gpu && shader.prepared.unsupported) {
         const std::string what = std::string("the vertex program uses ") + shader.prepared.unsupported +
                                  ", which the interpreter does not implement; draws with it are skipped (vsh)";
         xkrnl::warn_once("xshader::run", shader.handle, what.c_str());
@@ -194,48 +198,61 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
     target_size(d, width, height);   // the bound render target's (spec M8-D3)
     const ClipSpace space{width, height, depth_scale(d)};
 
-    const bool raw_gpu_layout = stride <= std::numeric_limits<uint16_t>::max();
-    if (gpu_vertex_recording_enabled() && shader.gpu_program && !raw_gpu_layout)
-        xkrnl::warn_once("GPU vertex recording", shader.handle,
-            "guest stride exceeds the RHI GPU layout; using CPU vertices");
-    if (gpu_vertex_recording_enabled() && shader.gpu_program && raw_gpu_layout) {
-        std::string fallback;
-        auto data = rhi::VertexDrawData::create(shader.gpu_program,d.state.vs_constants,
-            space.width,space.height,space.zscale,fallback);
-        if (data) {
-            rhi::VertexLayout layout;
-            // The guest stride is 32-bit; the raw GPU layout above proves
-            // that narrowing to RHI's 16-bit stride preserves it exactly.
-            layout.stride = uint16_t(stride);
-            for (const auto reg : shader.gpu_program->lowered().inputs) {
-                for (uint8_t i = 0; i < shader.inputs.count; ++i) {
-                    const auto& input = shader.inputs.registers[i];
-                    if (input.reg != reg) continue;
-                    rhi::AttribType type = rhi::AttribType::Float1;
-                    switch (input.type) {
-                        case 0x12: type = rhi::AttribType::Float1; break;
-                        case 0x22: type = rhi::AttribType::Float2; break;
-                        case 0x32: type = rhi::AttribType::Float3; break;
-                        case 0x42: type = rhi::AttribType::Float4; break;
-                        case 0x44: type = rhi::AttribType::UByte4Norm; break;
-                    }
-                    // Bind compact physical locations to sparse NV2A input
-                    // registers. The parsed declaration proves format/offset.
-                    layout.attributes[layout.count] = {rhi::AttribSlot(layout.count),type,input.offset};
-                    ++layout.count; break;
-                }
-            }
-            call.vertices = frame.append(vertices,size_t(count)*stride);
-            call.layout = layout; call.vertex_data = std::move(data);
-            call.viewport = {0,0,width,height,0,1};
-            call.program.vertex = rhi::VertexMode::Nv2a;
-            call.program.lighting = false;
-            call.program.tex_source[0] = rhi::TexSource::UV0;
-            call.program.tex_source[1] = rhi::TexSource::UV1;
-            call.program.tex_matrix[0] = call.program.tex_matrix[1] = false;
-            return true; // no input expansion, CPU program, workers or wait
+    if (record_gpu) {
+        if (!shader.gpu_program) {
+            const std::string what = std::string(gpu_vertex_program_failure(shader.handle)) + "; draw skipped (vsh)";
+            xkrnl::warn_once("GPU vertex recording", shader.handle, what.c_str());
+            reason = SkipReason::Vsh;
+            return false;
         }
+        if (stride > std::numeric_limits<uint16_t>::max()) {
+            xkrnl::warn_once("GPU vertex recording", shader.handle,
+                "guest stride exceeds the RHI GPU layout; draw skipped (decl)");
+            reason = SkipReason::Decl;
+            return false;
+        }
+        std::string snapshot_reason;
+        auto data = rhi::VertexDrawData::create(shader.gpu_program,d.state.vs_constants,
+            space.width,space.height,space.zscale,snapshot_reason);
+        if (!data) {
+            const std::string what = snapshot_reason + "; draw skipped (range)";
+            xkrnl::warn_once("GPU vertex recording", shader.handle, what.c_str());
+            reason = SkipReason::Range;
+            return false;
+        }
+        rhi::VertexLayout layout;
+        // The guest stride is 32-bit; the representability check above proves
+        // that narrowing to RHI's 16-bit stride preserves it exactly.
+        layout.stride = uint16_t(stride);
+        for (const auto reg : shader.gpu_program->lowered().inputs) {
+            for (uint8_t i = 0; i < shader.inputs.count; ++i) {
+                const auto& input = shader.inputs.registers[i];
+                if (input.reg != reg) continue;
+                rhi::AttribType type = rhi::AttribType::Float1;
+                switch (input.type) {
+                    case 0x12: type = rhi::AttribType::Float1; break;
+                    case 0x22: type = rhi::AttribType::Float2; break;
+                    case 0x32: type = rhi::AttribType::Float3; break;
+                    case 0x42: type = rhi::AttribType::Float4; break;
+                    case 0x44: type = rhi::AttribType::UByte4Norm; break;
+                }
+                // Bind compact physical locations to sparse NV2A input
+                // registers. The parsed declaration proves format/offset.
+                layout.attributes[layout.count] = {rhi::AttribSlot(layout.count),type,input.offset};
+                ++layout.count; break;
+            }
+        }
+        call.vertices = frame.append(vertices,size_t(count)*stride);
+        call.layout = layout; call.vertex_data = std::move(data);
+        call.viewport = {0,0,width,height,0,1};
+        call.program.vertex = rhi::VertexMode::Nv2a;
+        call.program.lighting = false;
+        call.program.tex_source[0] = rhi::TexSource::UV0;
+        call.program.tex_source[1] = rhi::TexSource::UV1;
+        call.program.tex_matrix[0] = call.program.tex_matrix[1] = false;
+        return true; // no input expansion, CPU program, workers or wait
     }
+    // Explicit CPU reference mode for diagnostics and other backends.
     call.vertex_data.reset();
 
     // The results go straight into the frame's arena (spec M3b §4.5 "Cost"): no per-draw buffer, no second copy.
@@ -243,7 +260,7 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
     // Spec M3b §4.5 "Cost": the draw's vertices are shared among the worker pool and the game thread, which waits for
     // all of them before it records anything else.
     ProgramThreads& threads = program_threads();
-    ProgramDraw draw{&shader, &d.state.vs_constants, vertices, stride, space, frame.arena_bytes(call.vertices), &threads};
+    ProgramDraw draw{&shader, &d.state.vs_constants.values(), vertices, stride, space, frame.arena_bytes(call.vertices), &threads};
     threads.workers.run(&interpret_part, &draw, count, part_size(count, threads.workspaces.size()));
     call.layout = clip_vertex_layout();
     call.viewport = rhi::Viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};

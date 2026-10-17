@@ -57,6 +57,16 @@ TEST_CASE("option file: experimental GPU vertices is a flag in the Vita configur
     CHECK_FALSE(parse({"jsrf","--options",invalid.path.string()},err));
 }
 
+TEST_CASE("option file: --stock-clocks is a flag in the Vita configuration (spec M16-D10)") {
+    const OptionFile file("--xbe d.xbe\n--stock-clocks\n");
+    std::string err;
+    const auto options = parse({"jsrf","--options",file.path.string()},err);
+    REQUIRE_MESSAGE(bool(options),err);
+    CHECK(options->stock_clocks);
+    const OptionFile invalid("--xbe d.xbe\n--stock-clocks yes\n");
+    CHECK_FALSE(parse({"jsrf","--options",invalid.path.string()},err));
+}
+
 TEST_CASE("Vita entry: a missing config uses device paths and GLES2") {
     const OptionFile file("");
     std::string err;

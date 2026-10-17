@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 project(jsrf LANGUAGES C CXX)
+include(cmake/vita_shader_seed.cmake)
 
 # The portable-only build (spec M9-D8, cmake/portable.cmake): the libraries that must build for any ISA with any
 # compiler (xmem, game, xshader, xgraphics) and their tests, for scripts/portable_check.sh. Everything below is the

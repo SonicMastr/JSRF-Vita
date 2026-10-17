@@ -35,7 +35,7 @@ TEST_CASE("GPU vertex: native Cg shares bindings instructions and explicit input
     CHECK(cg.source.find("vec4") == std::string::npos);
     CHECK(cg.source.find("uniform float4 nv_constant_59;") != std::string::npos);
     CHECK(cg.source.find("out float nv_fog, float4 nv_input_7)") != std::string::npos);
-    CHECK(cg.source.find("nv_mac.x = nv_mul(nv_a.x, nv_b.x) + nv_c.x;") != std::string::npos);
+    CHECK(cg.source.find("nv_mac.x = nv_add(nv_mul(nv_a.x, nv_b.x), nv_c.x);") != std::string::npos);
     VertexCgLimits limits;
     limits.declared_inputs = 0;
     REQUIRE(build_cg_vertex(program,limits,cg,reason));

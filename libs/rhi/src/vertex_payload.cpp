@@ -38,13 +38,15 @@ VertexProgramSnapshot::VertexProgramSnapshot(xshader::Program program, xshader::
     std::string metadata_reason;
     if (xshader::build_cg_vertex(program_, limits, source, metadata_reason))
         used_inputs_ = std::move(source.inputs);
+}
+bool VertexProgramSnapshot::binding_bounds_sufficient() const {
     xshader::VertexInputRanges inputs{};
     xshader::VertexConstantRanges constants{};
     constexpr float bound = 0x1p62f; // preliminary binding envelope, M16-D3
     for (auto input : lowered_.inputs) for (auto& lane : inputs[input]) lane = {-bound,bound};
     for (auto slot : lowered_.constants) for (auto& lane : constants[slot]) lane = {-bound,bound};
     std::string reason;
-    binding_bounds_sufficient_ = xshader::vertex_intermediates_supported(program_,inputs,constants,reason);
+    return xshader::vertex_intermediates_supported(program_,inputs,constants,reason);
 }
 std::shared_ptr<const VertexProgramSnapshot> VertexProgramSnapshot::create(const xshader::Program& program,
     const xshader::VertexGlslLimits& limits, std::string& reason, xshader::NativeVertexKernel kernel) {
@@ -59,8 +61,22 @@ std::shared_ptr<const VertexProgramSnapshot> VertexProgramSnapshot::create(const
 VertexDrawData::VertexDrawData(std::shared_ptr<const VertexProgramSnapshot> shader,
     std::vector<std::array<float, 4>> constants, float width, float height, float depth_scale)
     : shader_(std::move(shader)), constants_(std::move(constants)), width_(width), height_(height), depth_scale_(depth_scale) {}
+bool VertexDrawData::constants_supported() const {
+    for (const auto& constant : constants_)
+        if (!VertexConstantRegisters::row_supported(constant.data())) return false;
+    return true;
+}
 std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<const VertexProgramSnapshot> shader,
     const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason) {
+    return create_owned(std::move(shader),constants,width,height,depth_scale,reason);
+}
+std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<const VertexProgramSnapshot> shader,
+    const VertexConstantRegisters& constants,float width,float height,float depth_scale,std::string& reason) {
+    return create_owned(std::move(shader),constants.values(),width,height,depth_scale,reason);
+}
+std::shared_ptr<const VertexDrawData> VertexDrawData::create_owned(std::shared_ptr<const VertexProgramSnapshot> shader,
+    const float (&constants)[192][4],
+    float width,float height,float depth_scale,std::string& reason) {
     reason.clear();
     if (!shader) { reason = "vertex snapshot has no program"; return {}; }
     if (!std::isfinite(width) || !std::isfinite(height) || !std::isfinite(depth_scale) ||
@@ -68,11 +84,13 @@ std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<con
         reason = "vertex snapshot has invalid target dimensions";
         return {};
     }
-    // Keep every bound bit even if GPU admission rejects it: the renderer
-    // needs the original values for its exact CPU fallback.
+    // GPU-only design (2026-10-14): own every bound bit without numeric
+    // classification. Only explicit reference diagnostics inspect ranges.
     std::vector<std::array<float, 4>> values(shader->lowered().constants.size());
-    for (size_t i = 0; i < values.size(); ++i)
+    for (size_t i = 0; i < values.size(); ++i) {
         std::memcpy(values[i].data(), constants[shader->lowered().constants[i]], sizeof(float) * 4);
-    return std::shared_ptr<const VertexDrawData>(new VertexDrawData(std::move(shader), std::move(values), width, height, depth_scale));
+    }
+    return std::shared_ptr<const VertexDrawData>(new VertexDrawData(std::move(shader), std::move(values),
+        width,height,depth_scale));
 }
 } // namespace rhi

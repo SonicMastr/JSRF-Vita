@@ -7,6 +7,7 @@
 // over a GuestFrame), so each override gets a bridge: one of a fixed set of functions, bridge<I>, that runs the
 // adapter stored at index I.
 #include <game/recomp/cpu.h>
+#include <game/recomp/runtime.h>
 #include <xkrnl/adapter.h>
 
 #include <cstddef>
@@ -25,6 +26,12 @@ bool override_with_adapter(uint32_t address, xkrnl::NativeEntry entry);
 // The same for a decompiled game function (spec M14-D11), whose call leaves the guest stack and the registers as the
 // hybrid host's register-keeping entry for it does (run_game_row): `shape` is what that entry copies and keeps.
 bool override_with_game_row(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape);
+// Whole native Cpu functions already implement the guest return/register contract.
+// Track their slots for clear_overrides without inserting a second adapter bridge.
+bool override_with_function(uint32_t address, game::recomp::Function entry);
+// Startup ownership check for a fused caller: both the actual slot and its
+// adapter/shape must still be the selected game row (M16 native-hierarchy).
+bool game_row_matches(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape);
 // Makes every translated call of the function at `address` stop the run, naming `name`: an XDK function the hybrid
 // host traps (redirect=yes with no replacement, AGENTS "Working with Ghidra"), whose translation would drive hardware
 // that is not there. False when the translation has no entry there.

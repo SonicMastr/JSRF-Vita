@@ -9,6 +9,15 @@ void profile_shutdown();
 bool profile_push(const char* label);
 void profile_pop();
 void profile_frame();
+#if defined(JSRF_RAZOR_GPU_TRACE) || (defined(JSRF_RAZOR_SCOPES) && !JSRF_RAZOR_SCOPES)
+// Razor User's Guide v3.600 pp.193-194: CPU and GPU traces share PA hardware.
+// GPU-only builds and explicit marker-free CPU controls retain the CPU API
+// and driver frame synchronization, but do not emit automatic CPU scopes.
+class ProfileScope {
+public:
+    explicit ProfileScope(const char*) {}
+};
+#else
 // Push/pop are per-thread; a failed push must not pop someone else's marker.
 class ProfileScope {
 public:
@@ -19,6 +28,7 @@ public:
 private:
     bool active_;
 };
+#endif
 #else
 class ProfileScope {
 public:

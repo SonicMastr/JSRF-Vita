@@ -99,11 +99,11 @@ class FunctionEmitter:
         return f"uint32_t({' + '.join(parts)})"
 
     def load(self, size, addr):
-        return {1: f"uint32_t(load8({addr}))", 2: f"uint32_t(load16({addr}))", 4: f"load32({addr})"}[size]
+        return {1: f"uint32_t(mem.load8({addr}))", 2: f"uint32_t(mem.load16({addr}))", 4: f"mem.load32({addr})"}[size]
 
     def store(self, size, addr, expr):
-        return {1: f"store8({addr}, uint8_t({expr}));", 2: f"store16({addr}, uint16_t({expr}));",
-                4: f"store32({addr}, {expr});"}[size]
+        return {1: f"mem.store8({addr}, uint8_t({expr}));", 2: f"mem.store16({addr}, uint16_t({expr}));",
+                4: f"mem.store32({addr}, {expr});"}[size]
 
     def imm(self, op, bits):
         return hexu(op.imm & ((1 << bits) - 1))
@@ -285,9 +285,10 @@ class FunctionEmitter:
                 self.out[j] = "    " + self.out[j]
             self.out.append("        }")
         body = self.out[body_start:]
-        head = [f"void {name}(Cpu& c) {{",
+        head = [f"void {name}(Cpu& JSRF_RC_RESTRICT c) {{",
                 "    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, "
-                "esi = c.esi, edi = c.edi;"]
+                "esi = c.esi, edi = c.edi;",
+                "    const Memory mem;"]   # guest memory, as the build reaches it (game/recomp/cpu.h, spec M16-D9)
         flags = [f for f in (sem.CF, sem.PF, sem.ZF, sem.SF, sem.OF) if f in self.flags_used | self.flow.flags_in]
         if flags:
             head.append("    bool " + ", ".join(f"{f} = false" for f in flags) + ";")

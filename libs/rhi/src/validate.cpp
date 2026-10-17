@@ -2,6 +2,7 @@
 
 #include "rhi/rhi.h"
 #include "rhi/vertex_payload.h"
+#include "index_bounds.h"
 
 namespace rhi {
 namespace {
@@ -52,12 +53,7 @@ std::string check_layout(const VertexLayout& layout) {
 bool indices_inside_vertices(const FrameList& frame, const DrawCall& d) {
     const uint32_t vertex_count = d.vertices.size / d.layout.stride;
     const uint8_t* first_index = frame.arena().data() + d.indices.offset + size_t(d.first) * 2;
-    for (uint32_t i = 0; i < d.count; ++i) {
-        uint16_t index;
-        std::memcpy(&index, first_index + size_t(i) * 2, 2);
-        if (index >= vertex_count) return false;
-    }
-    return true;
+    return detail::indices_fit_vertices(first_index, d.count, vertex_count);
 }
 
 std::string check_draw(const FrameList& frame, const DrawCall& d) {

@@ -50,6 +50,17 @@ struct Cpu {
     // the x87 registers, which no code here relies on.
     uint64_t mm[8] = {};
 };
+// A translated function's Cpu parameter is `Cpu& JSRF_RC_RESTRICT c` (spec M16-D9). Guest code never holds the address
+// of a Cpu: it is host memory (a thread's runtime state), never inside guest memory, so no guest load or store reaches
+// it. Without this a store through a byte pointer into guest memory may alias c, and GCC reloads c.esp, the SSE
+// registers (c.xmm) and the x87 state after every guest store. Callees still see and change c: it is passed to them.
+// A top-level qualifier on a parameter, so the function's type stays void(Cpu&). MSVC: no qualifier (the hybrid host).
+#if defined(__GNUC__)
+#define JSRF_RC_RESTRICT __restrict__
+#else
+#define JSRF_RC_RESTRICT
+#endif
+
 static_assert(offsetof(Cpu, eax) == 0x00 && offsetof(Cpu, esp) == 0x10 && offsetof(Cpu, edi) == 0x1C,
               "the general registers, in x86 encoding order, at the offsets the entry stubs use");
 static_assert(offsetof(Cpu, direction) == 0x20 && offsetof(Cpu, fs_base) == 0x24 &&
@@ -155,6 +166,82 @@ inline void store128(uint32_t a, const Xmm& v) {
     note_write(a, 16);
     std::memcpy(host(a), v.lane, 16);
 }
+
+// --- The translation's view of guest memory (spec M16-D9) ------------------------------------------------------
+// Every translated function creates one `const Memory mem;` on entry and reaches guest memory only through it
+// (`mem.load32(a)`, `mem.store32(a, v)`). The generated header (tools/recomp/recomp.py) makes Memory one of these two:
+//
+// TrackedMemory, the hybrid host and the tests: every access is the free function above, which reads the guest base
+// and the write hook at that moment, so A/B's write log (M13-D11) and a hook that moves the base see every write.
+//
+// DirectMemory, a native build (jsrf-native on the PC and the Vita), where nothing ever installs a write hook: the
+// base is read once, into this local, and every access is one load or store from it. A store through the global base
+// could alias the global itself, so GCC reloaded the base (and the hook) after every guest store, and kept the
+// hook-checking store32 out of line: 152,853 calls in the Vita build, 9-10% of its CPU samples
+// (docs/superpowers/notes/2026-10-12-m16-outlined-stores.md). A local's value cannot change under a store, so the
+// base stays in one register. The bytes written and read are the same: an unaligned little-endian memcpy either way.
+// A build with DirectMemory must never install g_write_hook: its translated code would not call it.
+class TrackedMemory {
+  public:
+    uint8_t load8(uint32_t a) const { return ::game::recomp::load8(a); }
+    uint16_t load16(uint32_t a) const { return ::game::recomp::load16(a); }
+    uint32_t load32(uint32_t a) const { return ::game::recomp::load32(a); }
+    uint64_t load64(uint32_t a) const { return ::game::recomp::load64(a); }
+    float load_f32(uint32_t a) const { return ::game::recomp::load_f32(a); }
+    double load_f64(uint32_t a) const { return ::game::recomp::load_f64(a); }
+    Xmm load128(uint32_t a) const { return ::game::recomp::load128(a); }
+    void store8(uint32_t a, uint8_t v) const { ::game::recomp::store8(a, v); }
+    void store16(uint32_t a, uint16_t v) const { ::game::recomp::store16(a, v); }
+    void store32(uint32_t a, uint32_t v) const { ::game::recomp::store32(a, v); }
+    void store64(uint32_t a, uint64_t v) const { ::game::recomp::store64(a, v); }
+    void store_f32(uint32_t a, float v) const { ::game::recomp::store_f32(a, v); }
+    void store_f64(uint32_t a, double v) const { ::game::recomp::store_f64(a, v); }
+    void store128(uint32_t a, const Xmm& v) const { ::game::recomp::store128(a, v); }
+};
+
+// GCC stops inlining once a translation unit has grown by its limit (inline-unit-growth), and a shard holds thousands
+// of accesses; each of these is one instruction, smaller than the call, so they are always inlined.
+#if defined(__GNUC__)
+#define JSRF_RC_ACCESS __attribute__((always_inline)) inline
+#else
+#define JSRF_RC_ACCESS inline
+#endif
+
+class DirectMemory {
+  public:
+    DirectMemory() : base_(host(0)) {}
+    JSRF_RC_ACCESS uint8_t load8(uint32_t a) const { return base_[a]; }
+    JSRF_RC_ACCESS uint16_t load16(uint32_t a) const { return read<uint16_t>(a); }
+    JSRF_RC_ACCESS uint32_t load32(uint32_t a) const { return read<uint32_t>(a); }
+    JSRF_RC_ACCESS uint64_t load64(uint32_t a) const { return read<uint64_t>(a); }
+    JSRF_RC_ACCESS float load_f32(uint32_t a) const { return read<float>(a); }
+    JSRF_RC_ACCESS double load_f64(uint32_t a) const { return read<double>(a); }
+    JSRF_RC_ACCESS Xmm load128(uint32_t a) const { return read<Xmm>(a); }
+    JSRF_RC_ACCESS void store8(uint32_t a, uint8_t v) const { base_[a] = v; }
+    JSRF_RC_ACCESS void store16(uint32_t a, uint16_t v) const { write(a, v); }
+    JSRF_RC_ACCESS void store32(uint32_t a, uint32_t v) const { write(a, v); }
+    JSRF_RC_ACCESS void store64(uint32_t a, uint64_t v) const { write(a, v); }
+    JSRF_RC_ACCESS void store_f32(uint32_t a, float v) const { write(a, v); }
+    JSRF_RC_ACCESS void store_f64(uint32_t a, double v) const { write(a, v); }
+    JSRF_RC_ACCESS void store128(uint32_t a, const Xmm& v) const { write(a, v); }
+
+  private:
+    // Guest address a is host address base_ + a, as host() computes it (unsigned arithmetic: wraps modulo 2^32 on
+    // a 32-bit host, as xmem::guest_fits explains).
+    template <typename T>
+    JSRF_RC_ACCESS T read(uint32_t a) const {
+        T v;
+        std::memcpy(&v, base_ + a, sizeof v);
+        return v;
+    }
+    template <typename T>
+    JSRF_RC_ACCESS void write(uint32_t a, const T& v) const {
+        std::memcpy(base_ + a, &v, sizeof v);
+    }
+
+    uint8_t* base_;
+};
+#undef JSRF_RC_ACCESS
 
 // --- Bit casts ---------------------------------------------------------------------------------------------------
 

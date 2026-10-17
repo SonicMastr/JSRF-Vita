@@ -203,6 +203,8 @@ def scheduler_report(db, pid, duration, rate):
         threads[key] = dict(row)
     game = defaultdict(list)
     nonidle = defaultdict(list)
+    idle = defaultdict(list)
+    recorded = defaultdict(list)
     per_thread = defaultdict(lambda: defaultdict(list))
     priorities = defaultdict(set)
     ignored = observed = 0
@@ -219,7 +221,9 @@ def scheduler_report(db, pid, duration, rate):
             continue
         observed += 1
         thread = threads[key]
+        recorded[core].append(clipped)
         if thread['IsKernelIdle']:
+            idle[core].append(clipped)
             continue
         nonidle[core].append(clipped)
         if integer(thread['ProcessId']) == pid:
@@ -240,13 +244,26 @@ def scheduler_report(db, pid, duration, rate):
                           'core_ms': {core: 1000 * value / rate for core, value in ticks.items()},
                           'scheduled_ms': 1000 * total / rate, 'wall_percent': 100 * total / duration,
                           'observed_priorities': sorted(priorities[key])})
+    cores = []
+    for core in range(3):
+        covered = union_ticks(recorded[core])
+        idle_ticks = union_ticks(idle[core])
+        busy_ticks = union_ticks(nonidle[core])
+        # Missing scheduler records are unknown, not idle. A conflicting idle
+        # and active interval is retained as a diagnostic, not counted twice.
+        overlap = idle_ticks + busy_ticks - covered
+        cores.append({'core': core, 'game_scheduled_ms': 1000 * union_ticks(game[core]) / rate,
+                      'game_occupancy_percent': 100 * union_ticks(game[core]) / duration,
+                      'recorded_nonidle_occupancy_percent': 100 * busy_ticks / duration,
+                      'recorded_idle_occupancy_percent': 100 * idle_ticks / duration,
+                      'recorded_coverage_percent': 100 * covered / duration,
+                      'unrecorded_percent': 100 * (duration-covered) / duration,
+                      'idle_nonidle_overlap_percent': 100 * overlap / duration})
     return {'available': True, 'ignored_core_bars': ignored, 'observed_application_bars': observed,
-            'cores': [{'core': core, 'game_scheduled_ms': 1000 * union_ticks(game[core]) / rate,
-                       'game_occupancy_percent': 100 * union_ticks(game[core]) / duration,
-                       'recorded_nonidle_occupancy_percent': 100 * union_ticks(nonidle[core]) / duration}
-                      for core in range(3)],
+            'cores': cores,
             'threads': sorted(scheduled, key=lambda row: (-row['scheduled_ms'], row['thread_id'])),
             'limits': ['Scheduler occupancy describes recorded intervals; missing events can undercount it.',
+                       'Recorded idle is distinct from unrecorded time; idle/non-idle overlaps flag conflicting data.',
                        'Capture overhead affects scheduling; this is not production utilization.',
                        'Core residence does not establish affinity masks or explicit thread pinning.']}
 
@@ -254,15 +271,19 @@ def scheduler_report(db, pid, duration, rate):
 def scheduler_markdown(scheduler):
     if not scheduler['available']:
         return ['', 'Application-core scheduler data unavailable: ' + scheduler['reason'] + '.']
-    lines = ['', '| Application core | Game occupancy | Recorded non-idle occupancy, all processes |',
-             '|---|---:|---:|']
+    lines = ['', '| Application core | Game occupancy | Recorded non-idle, all processes | Recorded idle | Unrecorded | Idle/non-idle overlap |',
+             '|---|---:|---:|---:|---:|---:|']
     for core in scheduler['cores']:
         lines.append(f"| {core['core']} | {core['game_occupancy_percent']:.2f}% | "
-                     f"{core['recorded_nonidle_occupancy_percent']:.2f}% |")
-    lines += ['', '| Game thread | Core 0 ms | Core 1 ms | Core 2 ms | Observed priorities |',
+                     f"{core['recorded_nonidle_occupancy_percent']:.2f}% | "
+                     f"{core['recorded_idle_occupancy_percent']:.2f}% | "
+                     f"{core['unrecorded_percent']:.2f}% | "
+                     f"{core['idle_nonidle_overlap_percent']:.2f}% |")
+    lines += ['', '| Application thread (ID) | Core 0 ms | Core 1 ms | Core 2 ms | Observed priorities |',
               '|---|---:|---:|---:|---|']
     for thread in scheduler['threads'][:15]:
         name = thread['name'].replace('|', '\\|').replace('\n', ' ')
+        name += f" ({thread['thread_id']})"
         times = thread['core_ms']
         priorities = ', '.join(map(str, thread['observed_priorities'])) or 'unavailable'
         lines.append(f"| {name} | {times['0']:.3f} | {times['1']:.3f} | {times['2']:.3f} | {priorities} |")

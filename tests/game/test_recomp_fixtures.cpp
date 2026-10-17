@@ -219,6 +219,29 @@ TEST_CASE("recomp: a call to another translated function, with the arguments it 
     CHECK(call.memory.dword(kStackTop - 4 * 2 - 4 - 12) == 0x0001130Du);
 }
 
+// Spec M16-D9. This file builds twice: in jsrf_tests over TrackedMemory, as the hybrid host's translation is built,
+// and in jsrf_recomp_direct_tests over DirectMemory, as a native build's is. Every other case here must pass in both;
+// only who sees the translation's own stores differs.
+TEST_CASE("recomp: a translation's stores reach the write hook only through TrackedMemory") {
+    Call call({20, 1});
+    struct RestoreHook {
+        rc::WriteHook saved = rc::g_write_hook;
+        ~RestoreHook() { rc::g_write_hook = saved; }
+    } restore;
+    static unsigned stores;
+    stores = 0;
+    rc::g_write_hook = +[](uint32_t, uint32_t) { ++stores; };
+    gen::f_00011300(call.c);   // pushes two arguments and a return address, then the callee runs
+    rc::g_write_hook = nullptr;
+    CHECK(call.c.eax == 42u);
+    CHECK(call.memory.dword(kStackTop - 4 * 2 - 4 - 12) == 0x0001130Du);   // the same bytes either way
+#if defined(JSRF_RECOMP_DIRECT_MEMORY)
+    CHECK(stores == 0);
+#else
+    CHECK(stores == 3);
+#endif
+}
+
 namespace {
 // Stands in for add_args (cdecl int(int a, int b)) as an override: a * b, popping only the return address.
 void multiply_args(rc::Cpu& c) {

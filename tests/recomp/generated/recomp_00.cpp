@@ -3,18 +3,19 @@
 
 namespace game::recomp::fixtures {
 
-void f_00011000(Cpu& c) {
+void f_00011000(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00011000:
         // 00011000: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00011004: add eax, dword ptr [esp + 8]
         {
             const uint32_t a1 = eax;
-            const uint32_t b2 = load32(uint32_t(esp + 0x00000008u));
+            const uint32_t b2 = mem.load32(uint32_t(esp + 0x00000008u));
             const uint64_t w4 = uint64_t(a1) + b2;
             const uint32_t r3 = uint32_t(w4);
             eax = r3;
@@ -28,18 +29,19 @@ void f_00011000(Cpu& c) {
         }
 }
 
-void f_00011100(Cpu& c) {
+void f_00011100(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool cf = false, sf = false, of = false;
     uint16_t fsw = c.x87_status;
     L_00011100:
         // 00011100: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00011104: mov ecx, dword ptr [esp + 8]
         {
-            ecx = load32(uint32_t(esp + 0x00000008u));
+            ecx = mem.load32(uint32_t(esp + 0x00000008u));
         }
         // 00011108: cmp eax, ecx
         {
@@ -75,18 +77,19 @@ void f_00011100(Cpu& c) {
         }
 }
 
-void f_00011200(Cpu& c) {
+void f_00011200(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool zf = false;
     uint16_t fsw = c.x87_status;
     L_00011200:
         // 00011200: mov ecx, dword ptr [esp + 8]
         {
-            ecx = load32(uint32_t(esp + 0x00000008u));
+            ecx = mem.load32(uint32_t(esp + 0x00000008u));
         }
         // 00011204: mov edx, dword ptr [esp + 4]
         {
-            edx = load32(uint32_t(esp + 0x00000004u));
+            edx = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00011208: xor eax, eax
         {
@@ -110,7 +113,7 @@ void f_00011200(Cpu& c) {
         // 0001120E: add eax, dword ptr [edx]
         {
             const uint32_t a7 = eax;
-            const uint32_t b8 = load32(edx);
+            const uint32_t b8 = mem.load32(edx);
             const uint64_t w10 = uint64_t(a7) + b8;
             const uint32_t r9 = uint32_t(w10);
             eax = r9;
@@ -144,21 +147,22 @@ void f_00011200(Cpu& c) {
         }
 }
 
-void f_00011300(Cpu& c) {
+void f_00011300(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00011300:
         // 00011300: push dword ptr [esp + 8]
         {
-            const uint32_t t1 = load32(uint32_t(esp + 0x00000008u));
+            const uint32_t t1 = mem.load32(uint32_t(esp + 0x00000008u));
             esp -= 4u;
-            store32(esp, uint32_t(t1));
+            mem.store32(esp, uint32_t(t1));
         }
         // 00011304: push dword ptr [esp + 8]
         {
-            const uint32_t t2 = load32(uint32_t(esp + 0x00000008u));
+            const uint32_t t2 = mem.load32(uint32_t(esp + 0x00000008u));
             esp -= 4u;
-            store32(esp, uint32_t(t2));
+            mem.store32(esp, uint32_t(t2));
         }
         // 00011308: call 0x11000
         {
@@ -191,26 +195,27 @@ void f_00011300(Cpu& c) {
         }
 }
 
-void f_00011400(Cpu& c) {
+void f_00011400(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     double x0 = 0;
     L_00011400:
         // 00011400: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00011404: fld dword ptr [eax]
         {
-            x0 = x87_f32(c, load32(eax));
+            x0 = x87_f32(c, mem.load32(eax));
         }
         // 00011406: fmul dword ptr [eax + 4]
         {
-            x0 = x87_multiply(x0, x87_f32(c, load32(uint32_t(eax + 0x00000004u))));
+            x0 = x87_multiply(x0, x87_f32(c, mem.load32(uint32_t(eax + 0x00000004u))));
         }
         // 00011409: fadd dword ptr [eax + 8]
         {
-            x0 = x87_add(x0, x87_f32(c, load32(uint32_t(eax + 0x00000008u))));
+            x0 = x87_add(x0, x87_f32(c, mem.load32(uint32_t(eax + 0x00000008u))));
         }
         // 0001140C: ret
         {
@@ -221,16 +226,17 @@ void f_00011400(Cpu& c) {
         }
 }
 
-void f_00011500(Cpu& c) {
+void f_00011500(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     double x0 = 0;
     L_00011500:
         // 00011500: push dword ptr [esp + 4]
         {
-            const uint32_t t1 = load32(uint32_t(esp + 0x00000004u));
+            const uint32_t t1 = mem.load32(uint32_t(esp + 0x00000004u));
             esp -= 4u;
-            store32(esp, uint32_t(t1));
+            mem.store32(esp, uint32_t(t1));
         }
         // 00011504: call 0x11400
         {
@@ -249,7 +255,7 @@ void f_00011500(Cpu& c) {
         }
         // 0001150C: mov eax, dword ptr [esp + 8]
         {
-            eax = load32(uint32_t(esp + 0x00000008u));
+            eax = mem.load32(uint32_t(esp + 0x00000008u));
         }
         // 00011510: fstp dword ptr [eax]
         {
@@ -265,19 +271,20 @@ void f_00011500(Cpu& c) {
         }
 }
 
-void f_00011600(Cpu& c) {
+void f_00011600(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool zf = false;
     uint16_t fsw = c.x87_status;
     double x0 = 0;
     L_00011600:
         // 00011600: fld dword ptr [esp + 4]
         {
-            x0 = x87_f32(c, load32(uint32_t(esp + 0x00000004u)));
+            x0 = x87_f32(c, mem.load32(uint32_t(esp + 0x00000004u)));
         }
         // 00011604: fcomp dword ptr [esp + 8]
         {
-            fsw = x87_compare(x0, x87_f32(c, load32(uint32_t(esp + 0x00000008u))));
+            fsw = x87_compare(x0, x87_f32(c, mem.load32(uint32_t(esp + 0x00000008u))));
             
         }
         // 00011608: fnstsw ax
@@ -323,36 +330,37 @@ void f_00011600(Cpu& c) {
         }
 }
 
-void f_00011700(Cpu& c) {
+void f_00011700(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00011700:
         // 00011700: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00011704: mov ecx, dword ptr [esp + 8]
         {
-            ecx = load32(uint32_t(esp + 0x00000008u));
+            ecx = mem.load32(uint32_t(esp + 0x00000008u));
         }
         // 00011708: movss xmm0, dword ptr [eax]
         {
-            c.xmm[0].lane[0] = load32(eax); c.xmm[0].lane[1] = 0; c.xmm[0].lane[2] = 0; c.xmm[0].lane[3] = 0;
+            c.xmm[0].lane[0] = mem.load32(eax); c.xmm[0].lane[1] = 0; c.xmm[0].lane[2] = 0; c.xmm[0].lane[3] = 0;
         }
         // 0001170C: mulss xmm0, dword ptr [ecx]
         {
             const uint32_t l1 = c.xmm[0].lane[0];
-            const uint32_t l2 = load32(ecx);
+            const uint32_t l2 = mem.load32(ecx);
             c.xmm[0].lane[0] = bits_of(game::sse_multiply(as_f32(l1), as_f32(l2)));
         }
         // 00011710: movss xmm1, dword ptr [eax + 4]
         {
-            c.xmm[1].lane[0] = load32(uint32_t(eax + 0x00000004u)); c.xmm[1].lane[1] = 0; c.xmm[1].lane[2] = 0; c.xmm[1].lane[3] = 0;
+            c.xmm[1].lane[0] = mem.load32(uint32_t(eax + 0x00000004u)); c.xmm[1].lane[1] = 0; c.xmm[1].lane[2] = 0; c.xmm[1].lane[3] = 0;
         }
         // 00011715: mulss xmm1, dword ptr [ecx + 4]
         {
             const uint32_t l3 = c.xmm[1].lane[0];
-            const uint32_t l4 = load32(uint32_t(ecx + 0x00000004u));
+            const uint32_t l4 = mem.load32(uint32_t(ecx + 0x00000004u));
             c.xmm[1].lane[0] = bits_of(game::sse_multiply(as_f32(l3), as_f32(l4)));
         }
         // 0001171A: addss xmm0, xmm1
@@ -363,11 +371,11 @@ void f_00011700(Cpu& c) {
         }
         // 0001171E: mov edx, dword ptr [esp + 0xc]
         {
-            edx = load32(uint32_t(esp + 0x0000000Cu));
+            edx = mem.load32(uint32_t(esp + 0x0000000Cu));
         }
         // 00011722: movss dword ptr [edx], xmm0
         {
-            store32(edx, c.xmm[0].lane[0]);
+            mem.store32(edx, c.xmm[0].lane[0]);
         }
         // 00011726: ret
         {
@@ -378,14 +386,15 @@ void f_00011700(Cpu& c) {
         }
 }
 
-void f_00011800(Cpu& c) {
+void f_00011800(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool cf = false, zf = false;
     uint16_t fsw = c.x87_status;
     L_00011800:
         // 00011800: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00011804: cmp eax, 2
         {
@@ -401,7 +410,7 @@ void f_00011800(Cpu& c) {
         }
         // 00011809: jmp dword ptr [eax*4 + 0x20000]
         {
-            const uint32_t jt4 = load32(uint32_t(eax * 4u + 0x00020000u));
+            const uint32_t jt4 = mem.load32(uint32_t(eax * 4u + 0x00020000u));
             switch (jt4) {
             case 0x00011810u: goto L_00011810;
             case 0x00011816u: goto L_00011816;
@@ -462,33 +471,34 @@ void f_00011800(Cpu& c) {
         }
 }
 
-void f_00011900(Cpu& c) {
+void f_00011900(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00011900:
         // 00011900: push edi
         {
             const uint32_t t1 = edi;
             esp -= 4u;
-            store32(esp, uint32_t(t1));
+            mem.store32(esp, uint32_t(t1));
         }
         // 00011901: push esi
         {
             const uint32_t t2 = esi;
             esp -= 4u;
-            store32(esp, uint32_t(t2));
+            mem.store32(esp, uint32_t(t2));
         }
         // 00011902: mov edi, dword ptr [esp + 0xc]
         {
-            edi = load32(uint32_t(esp + 0x0000000Cu));
+            edi = mem.load32(uint32_t(esp + 0x0000000Cu));
         }
         // 00011906: mov esi, dword ptr [esp + 0x10]
         {
-            esi = load32(uint32_t(esp + 0x00000010u));
+            esi = mem.load32(uint32_t(esp + 0x00000010u));
         }
         // 0001190A: mov ecx, dword ptr [esp + 0x14]
         {
-            ecx = load32(uint32_t(esp + 0x00000014u));
+            ecx = mem.load32(uint32_t(esp + 0x00000014u));
         }
         // 0001190E: cld
         {
@@ -500,13 +510,13 @@ void f_00011900(Cpu& c) {
         }
         // 00011911: pop esi
         {
-            const uint32_t t3 = load32(esp);
+            const uint32_t t3 = mem.load32(esp);
             esp += 4u;
             esi = t3;
         }
         // 00011912: pop edi
         {
-            const uint32_t t4 = load32(esp);
+            const uint32_t t4 = mem.load32(esp);
             esp += 4u;
             edi = t4;
         }
@@ -519,18 +529,19 @@ void f_00011900(Cpu& c) {
         }
 }
 
-void f_00011A00(Cpu& c) {
+void f_00011A00(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool zf = false;
     uint16_t fsw = c.x87_status;
     L_00011A00:
         // 00011A00: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00011A04: mov ecx, dword ptr [esp + 8]
         {
-            ecx = load32(uint32_t(esp + 0x00000008u));
+            ecx = mem.load32(uint32_t(esp + 0x00000008u));
         }
         // 00011A08: cmp eax, eax
         {
@@ -563,14 +574,15 @@ void f_00011A00(Cpu& c) {
         }
 }
 
-void f_00011B00(Cpu& c) {
+void f_00011B00(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool of = false;
     uint16_t fsw = c.x87_status;
     L_00011B00:
         // 00011B00: imul eax, dword ptr [esp + 4], 0x3e8
         {
-            const int64_t p1 = int64_t(int32_t(load32(uint32_t(esp + 0x00000004u)))) * int64_t(int32_t(0x000003E8u));
+            const int64_t p1 = int64_t(int32_t(mem.load32(uint32_t(esp + 0x00000004u)))) * int64_t(int32_t(0x000003E8u));
             eax = uint32_t(uint64_t(p1));
             of = p1 != int64_t(int32_t(p1));
         }
@@ -602,13 +614,14 @@ void f_00011B00(Cpu& c) {
         }
 }
 
-void f_00011C00(Cpu& c) {
+void f_00011C00(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00011C00:
         // 00011C00: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00011C04: xor edx, edx
         {
@@ -619,7 +632,7 @@ void f_00011C00(Cpu& c) {
         }
         // 00011C06: div dword ptr [esp + 8]
         {
-            div32(eax, edx, load32(uint32_t(esp + 0x00000008u)), 0x00011C06u);
+            div32(eax, edx, mem.load32(uint32_t(esp + 0x00000008u)), 0x00011C06u);
         }
         // 00011C0A: ret
         {
@@ -630,18 +643,19 @@ void f_00011C00(Cpu& c) {
         }
 }
 
-void f_00011D00(Cpu& c) {
+void f_00011D00(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     double x0 = 0;
     L_00011D00:
         // 00011D00: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00011D04: fld dword ptr [eax]
         {
-            x0 = x87_f32(c, load32(eax));
+            x0 = x87_f32(c, mem.load32(eax));
         }
         // 00011D06: call 0x17c3e8
         {
@@ -656,15 +670,16 @@ void f_00011D00(Cpu& c) {
         }
 }
 
-void f_00011E00(Cpu& c) {
+void f_00011E00(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool sf = false, of = false;
     uint16_t fsw = c.x87_status;
     L_00011E00:
         // 00011E00: cmp dword ptr [esp + 4], 5
         {
             const uint32_t ma1 = uint32_t(esp + 0x00000004u);
-            const uint32_t a2 = load32(ma1);
+            const uint32_t a2 = mem.load32(ma1);
             const uint32_t b3 = 0x00000005u;
             const uint32_t r4 = a2 - b3;
             of = ((((a2 ^ b3) & (a2 ^ r4)) >> 31) & 1) != 0;
@@ -676,8 +691,9 @@ void f_00011E00(Cpu& c) {
         }
 }
 
-void f_00011E80(Cpu& c) {
+void f_00011E80(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool sf = false, of = false;
     uint16_t fsw = c.x87_status;
     of = (c.eflags & 0x800u) != 0;
@@ -700,13 +716,14 @@ void f_00011E80(Cpu& c) {
         }
 }
 
-void f_00011F00(Cpu& c) {
+void f_00011F00(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00011F00:
         // 00011F00: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00011F04: cdq
         {
@@ -735,13 +752,14 @@ void f_00011F00(Cpu& c) {
         }
 }
 
-void f_00012000(Cpu& c) {
+void f_00012000(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00012000:
         // 00012000: mov ecx, dword ptr [esp + 4]
         {
-            ecx = load32(uint32_t(esp + 0x00000004u));
+            ecx = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012004: mov eax, 1
         {
@@ -751,10 +769,10 @@ void f_00012000(Cpu& c) {
         {
             atomic_begin();
             const uint32_t ma1 = ecx;
-            const uint32_t a2 = load32(ma1); const uint32_t b3 = eax;
+            const uint32_t a2 = mem.load32(ma1); const uint32_t b3 = eax;
             const uint32_t r4 = a2 + b3;
             eax = a2;
-            store32(ma1, r4);
+            mem.store32(ma1, r4);
             atomic_end();
         }
         // 0001200D: inc eax
@@ -772,17 +790,18 @@ void f_00012000(Cpu& c) {
         }
 }
 
-void f_00012100(Cpu& c) {
+void f_00012100(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00012100:
         // 00012100: mov eax, dword ptr fs:[0]
         {
-            eax = load32(uint32_t(c.tib_base));
+            eax = mem.load32(uint32_t(c.tib_base));
         }
         // 00012106: mov ecx, dword ptr fs:[0x28]
         {
-            ecx = load32(uint32_t(c.fs_base + 0x00000028u));
+            ecx = mem.load32(uint32_t(c.fs_base + 0x00000028u));
         }
         // 0001210D: ret
         {
@@ -793,18 +812,19 @@ void f_00012100(Cpu& c) {
         }
 }
 
-void f_00012200(Cpu& c) {
+void f_00012200(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     double x0 = 0;
     L_00012200:
         // 00012200: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012204: fld dword ptr [eax]
         {
-            x0 = x87_f32(c, load32(eax));
+            x0 = x87_f32(c, mem.load32(eax));
         }
         // 00012206: fnstsw ax
         {
@@ -824,8 +844,9 @@ void f_00012200(Cpu& c) {
         }
 }
 
-void f_00012300(Cpu& c) {
+void f_00012300(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00012300:
         // 00012300: fadd st(0)
@@ -841,21 +862,22 @@ void f_00012300(Cpu& c) {
         }
 }
 
-void f_00012380(Cpu& c) {
+void f_00012380(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00012380:
         // 00012380: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012384: fld dword ptr [eax]
         {
-            c.st[c.st_top & 7] = x87_f32(c, load32(eax)); ++c.st_top;
+            c.st[c.st_top & 7] = x87_f32(c, mem.load32(eax)); ++c.st_top;
         }
         // 00012386: fld dword ptr [eax + 4]
         {
-            c.st[c.st_top & 7] = x87_f32(c, load32(uint32_t(eax + 0x00000004u))); ++c.st_top;
+            c.st[c.st_top & 7] = x87_f32(c, mem.load32(uint32_t(eax + 0x00000004u))); ++c.st_top;
         }
         // 00012389: call 0x12300
         {
@@ -883,13 +905,14 @@ void f_00012380(Cpu& c) {
         }
 }
 
-void f_00012400(Cpu& c) {
+void f_00012400(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00012400:
         // 00012400: fld dword ptr [esp + 4]
         {
-            c.st[c.st_top & 7] = x87_f32(c, load32(uint32_t(esp + 0x00000004u))); ++c.st_top;
+            c.st[c.st_top & 7] = x87_f32(c, mem.load32(uint32_t(esp + 0x00000004u))); ++c.st_top;
         }
         // 00012404: jmp 0x12300
         {
@@ -897,22 +920,23 @@ void f_00012400(Cpu& c) {
         }
 }
 
-void f_00012500(Cpu& c) {
+void f_00012500(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     double x0 = 0, x1 = 0;
     L_00012500:
         // 00012500: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012504: fld dword ptr [eax]
         {
-            x0 = x87_f32(c, load32(eax));
+            x0 = x87_f32(c, mem.load32(eax));
         }
         // 00012506: fld dword ptr [eax + 4]
         {
-            x1 = x87_f32(c, load32(uint32_t(eax + 0x00000004u)));
+            x1 = x87_f32(c, mem.load32(uint32_t(eax + 0x00000004u)));
         }
         // 00012509: fsubr st(1)
         {
@@ -937,23 +961,24 @@ void f_00012500(Cpu& c) {
         }
 }
 
-void f_00012580(Cpu& c) {
+void f_00012580(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool cf = false;
     uint16_t fsw = c.x87_status;
     double x0 = 0, x1 = 0;
     L_00012580:
         // 00012580: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012584: fld dword ptr [eax]
         {
-            x0 = x87_f32(c, load32(eax));
+            x0 = x87_f32(c, mem.load32(eax));
         }
         // 00012586: fld dword ptr [eax + 4]
         {
-            x1 = x87_f32(c, load32(uint32_t(eax + 0x00000004u)));
+            x1 = x87_f32(c, mem.load32(uint32_t(eax + 0x00000004u)));
         }
         // 00012589: fcomi st(1)
         {
@@ -988,18 +1013,19 @@ void f_00012580(Cpu& c) {
         }
 }
 
-void f_00012600(Cpu& c) {
+void f_00012600(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     double x0 = 0;
     L_00012600:
         // 00012600: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012604: fild qword ptr [eax]
         {
-            x0 = double(int64_t(load64(eax)));
+            x0 = double(int64_t(mem.load64(eax)));
         }
         // 00012606: fadd st(0)
         {
@@ -1007,7 +1033,7 @@ void f_00012600(Cpu& c) {
         }
         // 00012608: fistp qword ptr [eax + 8]
         {
-            store64(uint32_t(eax + 0x00000008u), uint64_t(x87_to_int<64>(x0, uint16_t(c.x87_control))));
+            mem.store64(uint32_t(eax + 0x00000008u), uint64_t(x87_to_int<64>(x0, uint16_t(c.x87_control))));
             
         }
         // 0001260B: ret
@@ -1019,27 +1045,28 @@ void f_00012600(Cpu& c) {
         }
 }
 
-void f_00012680(Cpu& c) {
+void f_00012680(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     double x0 = 0;
     L_00012680:
         // 00012680: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012684: fldcw word ptr [eax + 0x10]
         {
-            c.x87_control = uint16_t((load16(uint32_t(eax + 0x00000010u)) & 0x1F3Fu) | 0x0040u);
+            c.x87_control = uint16_t((mem.load16(uint32_t(eax + 0x00000010u)) & 0x1F3Fu) | 0x0040u);
             if ((c.x87_control & 0x0300u) < 0x0200u) stop(0x00012684u, "FLDCW sets a precision below 53 bits");
         }
         // 00012687: fld dword ptr [eax + 0x14]
         {
-            x0 = x87_f32(c, load32(uint32_t(eax + 0x00000014u)));
+            x0 = x87_f32(c, mem.load32(uint32_t(eax + 0x00000014u)));
         }
         // 0001268A: fistp dword ptr [eax + 0x18]
         {
-            store32(uint32_t(eax + 0x00000018u), uint32_t(x87_to_int<32>(x0, uint16_t(c.x87_control))));
+            mem.store32(uint32_t(eax + 0x00000018u), uint32_t(x87_to_int<32>(x0, uint16_t(c.x87_control))));
             
         }
         // 0001268D: ret
@@ -1051,27 +1078,28 @@ void f_00012680(Cpu& c) {
         }
 }
 
-void f_00012700(Cpu& c) {
+void f_00012700(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool cf = false;
     uint16_t fsw = c.x87_status;
     L_00012700:
         // 00012700: mov ecx, dword ptr [esp + 4]
         {
-            ecx = load32(uint32_t(esp + 0x00000004u));
+            ecx = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012704: mov eax, dword ptr [ecx]
         {
-            eax = load32(ecx);
+            eax = mem.load32(ecx);
         }
         // 00012706: mov edx, dword ptr [ecx + 4]
         {
-            edx = load32(uint32_t(ecx + 0x00000004u));
+            edx = mem.load32(uint32_t(ecx + 0x00000004u));
         }
         // 00012709: add eax, dword ptr [ecx + 8]
         {
             const uint32_t a1 = eax;
-            const uint32_t b2 = load32(uint32_t(ecx + 0x00000008u));
+            const uint32_t b2 = mem.load32(uint32_t(ecx + 0x00000008u));
             const uint64_t w4 = uint64_t(a1) + b2;
             const uint32_t r3 = uint32_t(w4);
             cf = ((w4 >> 32) & 1) != 0;
@@ -1080,18 +1108,18 @@ void f_00012700(Cpu& c) {
         // 0001270C: adc edx, dword ptr [ecx + 0xc]
         {
             const uint32_t a5 = edx;
-            const uint32_t b6 = load32(uint32_t(ecx + 0x0000000Cu));
+            const uint32_t b6 = mem.load32(uint32_t(ecx + 0x0000000Cu));
             const uint64_t w8 = uint64_t(a5) + b6 + (cf ? 1ull : 0ull);
             const uint32_t r7 = uint32_t(w8);
             edx = r7;
         }
         // 0001270F: mov dword ptr [ecx + 0x10], eax
         {
-            store32(uint32_t(ecx + 0x00000010u), eax);
+            mem.store32(uint32_t(ecx + 0x00000010u), eax);
         }
         // 00012712: mov dword ptr [ecx + 0x14], edx
         {
-            store32(uint32_t(ecx + 0x00000014u), edx);
+            mem.store32(uint32_t(ecx + 0x00000014u), edx);
         }
         // 00012715: neg eax
         {
@@ -1108,27 +1136,28 @@ void f_00012700(Cpu& c) {
         }
 }
 
-void f_00012740(Cpu& c) {
+void f_00012740(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool cf = false;
     uint16_t fsw = c.x87_status;
     L_00012740:
         // 00012740: mov ecx, dword ptr [esp + 4]
         {
-            ecx = load32(uint32_t(esp + 0x00000004u));
+            ecx = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012744: mov eax, dword ptr [ecx]
         {
-            eax = load32(ecx);
+            eax = mem.load32(ecx);
         }
         // 00012746: mov edx, dword ptr [ecx + 4]
         {
-            edx = load32(uint32_t(ecx + 0x00000004u));
+            edx = mem.load32(uint32_t(ecx + 0x00000004u));
         }
         // 00012749: sub eax, dword ptr [ecx + 8]
         {
             const uint32_t a1 = eax;
-            const uint32_t b2 = load32(uint32_t(ecx + 0x00000008u));
+            const uint32_t b2 = mem.load32(uint32_t(ecx + 0x00000008u));
             const uint32_t r3 = a1 - b2;
             cf = a1 < b2;
             eax = r3;
@@ -1136,18 +1165,18 @@ void f_00012740(Cpu& c) {
         // 0001274C: sbb edx, dword ptr [ecx + 0xc]
         {
             const uint32_t a4 = edx;
-            const uint32_t b5 = load32(uint32_t(ecx + 0x0000000Cu));
+            const uint32_t b5 = mem.load32(uint32_t(ecx + 0x0000000Cu));
             const uint64_t w7 = uint64_t(a4) - b5 - (cf ? 1ull : 0ull);
             const uint32_t r6 = uint32_t(w7);
             edx = r6;
         }
         // 0001274F: mov dword ptr [ecx + 0x10], eax
         {
-            store32(uint32_t(ecx + 0x00000010u), eax);
+            mem.store32(uint32_t(ecx + 0x00000010u), eax);
         }
         // 00012752: mov dword ptr [ecx + 0x14], edx
         {
-            store32(uint32_t(ecx + 0x00000014u), edx);
+            mem.store32(uint32_t(ecx + 0x00000014u), edx);
         }
         // 00012755: ret
         {
@@ -1158,18 +1187,19 @@ void f_00012740(Cpu& c) {
         }
 }
 
-void f_00012780(Cpu& c) {
+void f_00012780(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool cf = false;
     uint16_t fsw = c.x87_status;
     L_00012780:
         // 00012780: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012784: mov ecx, dword ptr [esp + 8]
         {
-            ecx = load32(uint32_t(esp + 0x00000008u));
+            ecx = mem.load32(uint32_t(esp + 0x00000008u));
         }
         // 00012788: bt eax, ecx
         {
@@ -1193,31 +1223,32 @@ void f_00012780(Cpu& c) {
         }
 }
 
-void f_00012800(Cpu& c) {
+void f_00012800(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool zf = false;
     uint16_t fsw = c.x87_status;
     L_00012800:
         // 00012800: mov ecx, dword ptr [esp + 4]
         {
-            ecx = load32(uint32_t(esp + 0x00000004u));
+            ecx = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012804: mov eax, dword ptr [esp + 8]
         {
-            eax = load32(uint32_t(esp + 0x00000008u));
+            eax = mem.load32(uint32_t(esp + 0x00000008u));
         }
         // 00012808: mov edx, dword ptr [esp + 0xc]
         {
-            edx = load32(uint32_t(esp + 0x0000000Cu));
+            edx = mem.load32(uint32_t(esp + 0x0000000Cu));
         }
         // 0001280C: lock cmpxchg dword ptr [ecx], edx
         {
             atomic_begin();
             const uint32_t ma1 = ecx;
-            const uint32_t a2 = load32(ma1); const uint32_t acc3 = eax;
+            const uint32_t a2 = mem.load32(ma1); const uint32_t acc3 = eax;
             const uint32_t r4 = acc3 - a2;
             zf = acc3 == a2;
-            if (zf) { store32(ma1, edx); } else { eax = a2; }
+            if (zf) { mem.store32(ma1, edx); } else { eax = a2; }
             atomic_end();
         }
         // 00012810: sete al
@@ -1237,27 +1268,28 @@ void f_00012800(Cpu& c) {
         }
 }
 
-void f_00012880(Cpu& c) {
+void f_00012880(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00012880:
         // 00012880: push edi
         {
             const uint32_t t1 = edi;
             esp -= 4u;
-            store32(esp, uint32_t(t1));
+            mem.store32(esp, uint32_t(t1));
         }
         // 00012881: mov edi, dword ptr [esp + 8]
         {
-            edi = load32(uint32_t(esp + 0x00000008u));
+            edi = mem.load32(uint32_t(esp + 0x00000008u));
         }
         // 00012885: mov eax, dword ptr [esp + 0xc]
         {
-            eax = load32(uint32_t(esp + 0x0000000Cu));
+            eax = mem.load32(uint32_t(esp + 0x0000000Cu));
         }
         // 00012889: mov ecx, dword ptr [esp + 0x10]
         {
-            ecx = load32(uint32_t(esp + 0x00000010u));
+            ecx = mem.load32(uint32_t(esp + 0x00000010u));
         }
         // 0001288D: cld
         {
@@ -1269,7 +1301,7 @@ void f_00012880(Cpu& c) {
         }
         // 00012890: pop edi
         {
-            const uint32_t t2 = load32(esp);
+            const uint32_t t2 = mem.load32(esp);
             esp += 4u;
             edi = t2;
         }
@@ -1282,33 +1314,34 @@ void f_00012880(Cpu& c) {
         }
 }
 
-void f_00012900(Cpu& c) {
+void f_00012900(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00012900:
         // 00012900: push esi
         {
             const uint32_t t1 = esi;
             esp -= 4u;
-            store32(esp, uint32_t(t1));
+            mem.store32(esp, uint32_t(t1));
         }
         // 00012901: push edi
         {
             const uint32_t t2 = edi;
             esp -= 4u;
-            store32(esp, uint32_t(t2));
+            mem.store32(esp, uint32_t(t2));
         }
         // 00012902: mov esi, dword ptr [esp + 0xc]
         {
-            esi = load32(uint32_t(esp + 0x0000000Cu));
+            esi = mem.load32(uint32_t(esp + 0x0000000Cu));
         }
         // 00012906: mov edi, dword ptr [esp + 0x10]
         {
-            edi = load32(uint32_t(esp + 0x00000010u));
+            edi = mem.load32(uint32_t(esp + 0x00000010u));
         }
         // 0001290A: mov ecx, dword ptr [esp + 0x14]
         {
-            ecx = load32(uint32_t(esp + 0x00000014u));
+            ecx = mem.load32(uint32_t(esp + 0x00000014u));
         }
         // 0001290E: std
         {
@@ -1324,13 +1357,13 @@ void f_00012900(Cpu& c) {
         }
         // 00012912: pop edi
         {
-            const uint32_t t3 = load32(esp);
+            const uint32_t t3 = mem.load32(esp);
             esp += 4u;
             edi = t3;
         }
         // 00012913: pop esi
         {
-            const uint32_t t4 = load32(esp);
+            const uint32_t t4 = mem.load32(esp);
             esp += 4u;
             esi = t4;
         }
@@ -1343,8 +1376,9 @@ void f_00012900(Cpu& c) {
         }
 }
 
-void f_00012980(Cpu& c) {
+void f_00012980(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool cf = false, pf = false, zf = false, sf = false, of = false;
     uint16_t fsw = c.x87_status;
     L_00012980:
@@ -1352,25 +1386,25 @@ void f_00012980(Cpu& c) {
         {
             const uint32_t t1 = esi;
             esp -= 4u;
-            store32(esp, uint32_t(t1));
+            mem.store32(esp, uint32_t(t1));
         }
         // 00012981: push edi
         {
             const uint32_t t2 = edi;
             esp -= 4u;
-            store32(esp, uint32_t(t2));
+            mem.store32(esp, uint32_t(t2));
         }
         // 00012982: mov esi, dword ptr [esp + 0xc]
         {
-            esi = load32(uint32_t(esp + 0x0000000Cu));
+            esi = mem.load32(uint32_t(esp + 0x0000000Cu));
         }
         // 00012986: mov edi, dword ptr [esp + 0x10]
         {
-            edi = load32(uint32_t(esp + 0x00000010u));
+            edi = mem.load32(uint32_t(esp + 0x00000010u));
         }
         // 0001298A: mov ecx, dword ptr [esp + 0x14]
         {
-            ecx = load32(uint32_t(esp + 0x00000014u));
+            ecx = mem.load32(uint32_t(esp + 0x00000014u));
         }
         // 0001298E: xor eax, eax
         {
@@ -1382,7 +1416,7 @@ void f_00012980(Cpu& c) {
         }
         // 00012990: repe cmpsb byte ptr [esi], byte ptr es:[edi]
         {
-            while (ecx != 0) { const uint32_t a = uint32_t(load8(esi)); const uint32_t b = uint32_t(load8(edi)); const uint32_t r = ((a - b) & 0xffu); cf = a < b; of = (((a ^ b) & (a ^ r)) >> 7 & 1) != 0; zf = r == 0; sf = ((r >> 7) & 1) != 0; pf = parity(r); esi += (c.direction ? uint32_t(-1) : 1u); edi += (c.direction ? uint32_t(-1) : 1u); --ecx; if (!zf) break; }
+            while (ecx != 0) { const uint32_t a = uint32_t(mem.load8(esi)); const uint32_t b = uint32_t(mem.load8(edi)); const uint32_t r = ((a - b) & 0xffu); cf = a < b; of = (((a ^ b) & (a ^ r)) >> 7 & 1) != 0; zf = r == 0; sf = ((r >> 7) & 1) != 0; pf = parity(r); esi += (c.direction ? uint32_t(-1) : 1u); edi += (c.direction ? uint32_t(-1) : 1u); --ecx; if (!zf) break; }
         }
         // 00012992: setne al
         {
@@ -1390,13 +1424,13 @@ void f_00012980(Cpu& c) {
         }
         // 00012995: pop edi
         {
-            const uint32_t t6 = load32(esp);
+            const uint32_t t6 = mem.load32(esp);
             esp += 4u;
             edi = t6;
         }
         // 00012996: pop esi
         {
-            const uint32_t t7 = load32(esp);
+            const uint32_t t7 = mem.load32(esp);
             esp += 4u;
             esi = t7;
         }
@@ -1409,14 +1443,15 @@ void f_00012980(Cpu& c) {
         }
 }
 
-void f_00012A00(Cpu& c) {
+void f_00012A00(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     bool cf = false, pf = false, zf = false, sf = false, of = false;
     uint16_t fsw = c.x87_status;
     L_00012A00:
         // 00012A00: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012A04: cmp eax, 5
         {
@@ -1432,11 +1467,11 @@ void f_00012A00(Cpu& c) {
         // 00012A07: pushfd
         {
             esp -= 4u;
-            store32(esp, 0x2u | (cf ? 1u : 0u) | (pf ? 4u : 0u) | (zf ? 0x40u : 0u) | (sf ? 0x80u : 0u) | (c.direction ? 0x400u : 0u) | (of ? 0x800u : 0u) | 0x200u);
+            mem.store32(esp, 0x2u | (cf ? 1u : 0u) | (pf ? 4u : 0u) | (zf ? 0x40u : 0u) | (sf ? 0x80u : 0u) | (c.direction ? 0x400u : 0u) | (of ? 0x800u : 0u) | 0x200u);
         }
         // 00012A08: pop ecx
         {
-            const uint32_t t4 = load32(esp);
+            const uint32_t t4 = mem.load32(esp);
             esp += 4u;
             ecx = t4;
         }
@@ -1460,23 +1495,24 @@ void f_00012A00(Cpu& c) {
         }
 }
 
-void f_00012A80(Cpu& c) {
+void f_00012A80(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00012A80:
         // 00012A80: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012A84: movups xmm0, xmmword ptr [eax]
         {
             const uint32_t ma1 = eax;
-            c.xmm[0] = load128(ma1);
+            c.xmm[0] = mem.load128(ma1);
         }
         // 00012A87: movups xmm1, xmmword ptr [eax + 0x10]
         {
             const uint32_t ma2 = uint32_t(eax + 0x00000010u);
-            c.xmm[1] = load128(ma2);
+            c.xmm[1] = mem.load128(ma2);
         }
         // 00012A8B: addps xmm0, xmm1
         {
@@ -1541,7 +1577,7 @@ void f_00012A80(Cpu& c) {
         // 00012A98: movups xmmword ptr [eax + 0x20], xmm0
         {
             const uint32_t ma35 = uint32_t(eax + 0x00000020u);
-            store128(ma35, c.xmm[0]);
+            mem.store128(ma35, c.xmm[0]);
         }
         // 00012A9C: ret
         {
@@ -1552,23 +1588,24 @@ void f_00012A80(Cpu& c) {
         }
 }
 
-void f_00012B00(Cpu& c) {
+void f_00012B00(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00012B00:
         // 00012B00: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012B04: movups xmm0, xmmword ptr [eax]
         {
             const uint32_t ma1 = eax;
-            c.xmm[0] = load128(ma1);
+            c.xmm[0] = mem.load128(ma1);
         }
         // 00012B07: movups xmm1, xmmword ptr [eax + 0x10]
         {
             const uint32_t ma2 = uint32_t(eax + 0x00000010u);
-            c.xmm[1] = load128(ma2);
+            c.xmm[1] = mem.load128(ma2);
         }
         // 00012B0B: cmpltps xmm0, xmm1
         {
@@ -1588,11 +1625,11 @@ void f_00012B00(Cpu& c) {
         // 00012B0F: movups xmmword ptr [eax + 0x20], xmm0
         {
             const uint32_t ma11 = uint32_t(eax + 0x00000020u);
-            store128(ma11, c.xmm[0]);
+            mem.store128(ma11, c.xmm[0]);
         }
         // 00012B13: cvttss2si eax, dword ptr [eax + 0x30]
         {
-            const uint32_t l12 = load32(uint32_t(eax + 0x00000030u));
+            const uint32_t l12 = mem.load32(uint32_t(eax + 0x00000030u));
             eax = uint32_t(game::truncate_to_int32(as_f32(l12)));
         }
         // 00012B18: ret
@@ -1604,17 +1641,18 @@ void f_00012B00(Cpu& c) {
         }
 }
 
-void f_00012B80(Cpu& c) {
+void f_00012B80(Cpu& JSRF_RC_RESTRICT c) {
     uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
     uint16_t fsw = c.x87_status;
     L_00012B80:
         // 00012B80: mov eax, dword ptr [esp + 4]
         {
-            eax = load32(uint32_t(esp + 0x00000004u));
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
         }
         // 00012B84: stmxcsr dword ptr [eax]
         {
-            store32(eax, c.mxcsr | kMxcsrPrecision);
+            mem.store32(eax, c.mxcsr | kMxcsrPrecision);
         }
         // 00012B87: ret
         {

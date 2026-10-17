@@ -60,7 +60,12 @@ elseif(VITA)
   target_link_libraries(xplat PRIVATE SceCtrl_stub SceTouch_stub)
   if(JSRF_VITA_RAZOR)
     target_sources(xplat PRIVATE src/vita/profile.cpp)
-    target_compile_definitions(xplat PUBLIC JSRF_ENABLE_RAZOR=1)
+    target_compile_definitions(xplat PUBLIC JSRF_ENABLE_RAZOR=1
+      JSRF_RAZOR_SCOPES=$<BOOL:${JSRF_VITA_RAZOR_SCOPES}>)
+    if(JSRF_VITA_RAZOR_GPU_TRACE)
+      # All callers must agree that GPU mode emits no automatic CPU scopes.
+      target_compile_definitions(xplat PUBLIC JSRF_RAZOR_GPU_TRACE=1)
+    endif()
     target_link_libraries(xplat PRIVATE ScePerf_stub SceSysmodule_stub)
   endif()
   # GCC's emulated TLS and libstdc++ locks reference pthread weakly. Without

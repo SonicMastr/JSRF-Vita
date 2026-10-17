@@ -10,7 +10,7 @@ set(JSRF_GAME_TESTS
   game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp game/test_crt_atol.cpp
   game/test_progress_flags.cpp game/test_progress_spots.cpp game/test_progress_values.cpp
   game/test_progress_records.cpp game/test_progress_save.cpp game/test_progress_lifecycle.cpp
-  game/test_media_talk.cpp game/test_media_types.cpp game/test_media_zones.cpp
+  game/test_media_talk.cpp game/test_media_types.cpp game/test_media_zones.cpp game/test_nibble_decoder.cpp
   game/test_graffiti_registry.cpp game/test_graffiti_counts.cpp game/test_graffiti_spot.cpp
   game/test_graffiti_queries.cpp game/test_graffiti_placement.cpp game/test_graffiti_lifecycle.cpp
   game/test_graffiti_tasks.cpp game/test_media_talk_loaded.cpp
@@ -18,11 +18,11 @@ set(JSRF_GAME_TESTS
   game/test_text_checkpoints.cpp game/test_common_dword_setters.cpp
   game/test_task_find.cpp game/test_text_in_game.cpp
   game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp
-  game/test_random_generator.cpp game/test_motion_frame.cpp game/test_digits_write.cpp game/test_draw_object.cpp
+  game/test_random_generator.cpp game/test_motion_frame.cpp game/test_key_search.cpp game/test_digits_write.cpp game/test_draw_object.cpp
   game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
   game/test_text_light_task.cpp game/test_recomp_fixtures.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
-# The recompiler's fixtures (spec M13 §2.1 criterion 4): tools/recomp's translation of the hand-assembled test programs
+# The recompiler's fixtures (spec M13 Â§2.1 criterion 4): tools/recomp's translation of the hand-assembled test programs
 # in tests/recomp/fixtures.py, committed in tests/recomp/generated/ (they are not game code). Like game_recomp, the
 # generated code compiles without warnings (M13-D10, game/CMakeLists.txt). It keeps this directory's optimization flags:
 # MSVC's Debug /RTC1 cannot be combined with /O2.
@@ -31,9 +31,28 @@ target_include_directories(recomp_fixtures PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/re
 target_link_libraries(recomp_fixtures PUBLIC game)
 target_compile_options(recomp_fixtures PRIVATE ${JSRF_GAME_FP_OPTIONS})
 jsrf_generated_code(recomp_fixtures)
+# The same translation built as a native build builds the game's, over DirectMemory (spec M16-D9), with the same
+# cases. A program of its own: both libraries define the same functions.
+add_library(recomp_fixtures_direct STATIC recomp/generated/recomp_00.cpp recomp/generated/recomp_dispatch.cpp)
+target_include_directories(recomp_fixtures_direct PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/recomp/generated)
+target_link_libraries(recomp_fixtures_direct PUBLIC game)
+target_compile_definitions(recomp_fixtures_direct PUBLIC JSRF_RECOMP_DIRECT_MEMORY)
+target_compile_options(recomp_fixtures_direct PRIVATE ${JSRF_GAME_FP_OPTIONS})
+jsrf_generated_code(recomp_fixtures_direct)
+function(jsrf_recomp_direct_tests kind)
+  if(kind STREQUAL "OBJECT")
+    add_library(jsrf_recomp_direct_tests OBJECT test_main.cpp game/test_recomp_fixtures.cpp)
+  else()
+    add_executable(jsrf_recomp_direct_tests test_main.cpp game/test_recomp_fixtures.cpp)
+    add_test(NAME recomp_direct COMMAND jsrf_recomp_direct_tests)
+  endif()
+  target_link_libraries(jsrf_recomp_direct_tests PRIVATE doctest xmem game recomp_fixtures_direct)
+  target_compile_features(jsrf_recomp_direct_tests PRIVATE cxx_std_20)
+  target_include_directories(jsrf_recomp_direct_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
+endfunction()
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
-# expansion (M3b §4.1) and xshader's NV2A vertex-program decoder, interpreter and combiner reference (M3b §4.5, M5).
+# expansion (M3b Â§4.1) and xshader's NV2A vertex-program decoder, interpreter and combiner reference (M3b Â§4.5, M5).
 # Every configuration builds and runs them: in jsrf_tests below, and alone in the portable-only build.
 set(JSRF_PORTABLE_TESTS
   xmem/test_guest.cpp
@@ -66,13 +85,16 @@ endfunction()
 if(JSRF_PORTABLE_ONLY)
   if(JSRF_PORTABLE_COMPILE_ONLY)
     add_library(jsrf_portable_tests OBJECT test_main.cpp test_smoke.cpp)
+    jsrf_recomp_direct_tests(OBJECT)
   else()
     add_executable(jsrf_portable_tests test_main.cpp test_smoke.cpp)
     add_test(NAME portable COMMAND jsrf_portable_tests)
+    jsrf_recomp_direct_tests(EXECUTABLE)
   endif()
   jsrf_test_program(jsrf_portable_tests)
   return()
 endif()
+jsrf_recomp_direct_tests(EXECUTABLE)
 
 add_executable(jsrf_tests test_main.cpp test_smoke.cpp)
 jsrf_test_program(jsrf_tests)
@@ -92,7 +114,7 @@ target_link_libraries(jsrf_tests PRIVATE xplat)
 target_sources(jsrf_tests PRIVATE xplat/test_window.cpp)
 target_link_libraries(jsrf_tests PRIVATE SDL3::SDL3-static)
 
-# xplat input (spec M4a §4.1): the pure pad and key map (libs/xplat/src/sdl/input_map.h, hence the include folder) and
+# xplat input (spec M4a Â§4.1): the pure pad and key map (libs/xplat/src/sdl/input_map.h, hence the include folder) and
 # the SDL path with a virtual gamepad and pushed key events. Every include from it is prefixed (sdl/...).
 target_sources(jsrf_tests PRIVATE xplat/test_pad_input.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xplat/src)
@@ -113,13 +135,17 @@ target_link_libraries(jsrf_tests PRIVATE xapi)
 
 # The native host's runtime (spec M14-D6, D8) over the recompiler's fixture translation.
 target_sources(jsrf_tests PRIVATE native/test_guest_calls.cpp native/test_adapter_tables.cpp native/test_kernel_imports.cpp native/test_guest_memory.cpp native/test_x87_profile.cpp native/test_stack_residue.cpp)
+target_sources(jsrf_tests PRIVATE native/test_typed_game_row.cpp)
+target_sources(jsrf_tests PRIVATE native/test_model_walker_install.cpp)
+target_sources(jsrf_tests PRIVATE native/test_material_record_install.cpp)
 target_link_libraries(jsrf_tests PRIVATE native_runtime recomp_fixtures)
 
-target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp
+target_sources(jsrf_tests PRIVATE rhi/test_index_bounds.cpp rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp
   rhi/test_frame_commands.cpp rhi/test_validate_draws.cpp rhi/test_null_backend_textures.cpp rhi/test_probe.cpp
   rhi/test_render_targets.cpp
   rhi/test_draw_types.cpp
   rhi/test_program_cache.cpp
+  rhi/test_host0_cache_seed.cpp
   rhi/test_shader_plan.cpp
   rhi/test_cached_programs.cpp
   rhi/test_combiner_source.cpp
@@ -177,7 +203,7 @@ target_include_directories(jsrf_tests PRIVATE host_common)
 if(JSRF_BUILD_HOST)
   # The hybrid layer (spec M7, M9-D3): the replacement table, the A/B entries and game::orig, x86 only.
   target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_ab.cpp
-    game_hybrid/test_bindings.cpp game_hybrid/test_footprints.cpp game_hybrid/test_x87_exact.cpp
+    game_hybrid/test_bindings.cpp game_hybrid/test_footprints.cpp game_hybrid/test_nibble_footprint.cpp game_hybrid/test_x87_exact.cpp
     game_hybrid/test_kernel_services.cpp game_hybrid/test_graffiti_footprints.cpp
     game_hybrid/test_graffiti_placement_footprints.cpp
     game_hybrid/test_footprints_text.cpp game_hybrid/test_footprints_support.cpp
@@ -206,13 +232,13 @@ if(JSRF_BUILD_HOST)
 endif()
 
 if(JSRF_BUILD_HOST)
-  # Spec M2 §7: a tiny program that crashes on a guest thread, run by the integration tests.
+  # Spec M2 Â§7: a tiny program that crashes on a guest thread, run by the integration tests.
   add_executable(jsrf_crash_probe probes/guest_thread_crash.cpp)
   target_link_libraries(jsrf_crash_probe PRIVATE jsrf_host_core)
   target_include_directories(jsrf_crash_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
   target_compile_features(jsrf_crash_probe PRIVATE cxx_std_20)
 
-  # Spec M2 §3.1: a guest-requested exit with another guest thread still logging.
+  # Spec M2 Â§3.1: a guest-requested exit with another guest thread still logging.
   add_executable(jsrf_exit_probe probes/guest_exit.cpp)
   target_link_libraries(jsrf_exit_probe PRIVATE jsrf_host_core)
   target_include_directories(jsrf_exit_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
@@ -245,23 +271,23 @@ if(JSRF_BUILD_HOST)
   # replay), each with up to 60 s of slack and run()'s extra wait of 5 s for a killed process to go away:
   # 7 * (75 + 60 + 5) = 980 s, rounded up to 1000.
   set_tests_properties(integration_input PROPERTIES TIMEOUT 1000 RESOURCE_LOCK jsrf_boot)
-  # Spec M4b §5: deterministic runs of the real game (criteria 1, 2, 3, 5). Its own test because of its length. TIMEOUT:
+  # Spec M4b Â§5: deterministic runs of the real game (criteria 1, 2, 3, 5). Its own test because of its length. TIMEOUT:
   # a warm-up boot (kWarmupSeconds 60 + 60 s slack), six deterministic unpaced boots (A, B, C, the recording run, the
   # replay and the poke run; kDeterministicBootSeconds 270 each, twice the slowest measured debug run of 125 s) and one
   # paced 60 s boot (+ 60 s slack), each with run()'s 5 s extra wait (integration/test_lockstep.cpp; plan Task 8 Step 1
   # has the arithmetic): (60 + 60 + 5) + 6 * (270 + 5) + (60 + 60 + 5) = 1900. The real total is about 15 minutes.
   add_test(NAME integration_lockstep COMMAND jsrf_integration_tests --test-case=lockstep:*)
   set_tests_properties(integration_lockstep PROPERTIES TIMEOUT 1900 RESOURCE_LOCK jsrf_boot)
-  # Spec M5 §1 criterion 5: golden frames of a deterministic run (integration/test_render.cpp). TIMEOUT: a warm-up boot
+  # Spec M5 Â§1 criterion 5: golden frames of a deterministic run (integration/test_render.cpp). TIMEOUT: a warm-up boot
   # (kWarmupSeconds 60 + 60 s slack + 5 s) and one deterministic unpaced boot (kDeterministicBootSeconds 270 + 5 s):
   # 125 + 275 = 400.
   add_test(NAME integration_render COMMAND jsrf_integration_tests --test-case=render:*)
   set_tests_properties(integration_render PROPERTIES TIMEOUT 400 RESOURCE_LOCK jsrf_boot)
-  # Spec M6 §1 criterion 4: golden audio (integration/test_audio.cpp). TIMEOUT as for integration_render: a warm-up boot
+  # Spec M6 Â§1 criterion 4: golden audio (integration/test_audio.cpp). TIMEOUT as for integration_render: a warm-up boot
   # (125 s with slack) and one deterministic unpaced boot (275 s).
   add_test(NAME integration_audio COMMAND jsrf_integration_tests --test-case=audio:*)
   set_tests_properties(integration_audio PROPERTIES TIMEOUT 400 RESOURCE_LOCK jsrf_boot)
-  # Spec M7 §1 criteria 2 and 5: the real replacements and the planted bad one under A/B and bisection
+  # Spec M7 Â§1 criteria 2 and 5: the real replacements and the planted bad one under A/B and bisection
   # (integration/test_diff.cpp). TIMEOUT: a warm-up boot (125 s with slack); three boots with --stack-scrub (pristine,
   # real, the real A/B; each held to kScrubbedBootSeconds, 575 s with run()'s extra wait); the planted A/B
   # (kDeterministicBootSeconds, 275 s); and the bisection's four scrubbed runs of 60 virtual seconds, which the tool
@@ -269,7 +295,7 @@ if(JSRF_BUILD_HOST)
   # 4 * 275 = 3225, rounded up to 3300. The real total was 17 minutes on the debug build (1021 s, 2026-10-06).
   add_test(NAME integration_diff COMMAND jsrf_integration_tests --test-case=diff:*)
   set_tests_properties(integration_diff PROPERTIES TIMEOUT 3300 RESOURCE_LOCK jsrf_boot)
-  # Spec M8 §1 criterion 1: a save written by one run loads in another (integration/test_save.cpp). TIMEOUT: a warm-up
+  # Spec M8 Â§1 criterion 1: a save written by one run loads in another (integration/test_save.cpp). TIMEOUT: a warm-up
   # boot (125 s with slack) and two deterministic unpaced boots (275 s each with run()'s extra wait): 675, rounded up
   # to 700.
   add_test(NAME integration_save COMMAND jsrf_integration_tests --test-case=save:*)
@@ -289,7 +315,7 @@ if(JSRF_BUILD_HOST)
 endif()
 
 if(JSRF_BUILD_HOST)
-  # Spec M2 §3.2 spike, kept as a permanent test: a process linked like jsrf.exe (same base and SEH flags)
+  # Spec M2 Â§3.2 spike, kept as a permanent test: a process linked like jsrf.exe (same base and SEH flags)
   # turns its own PE header page into the XBE/PE hybrid header, then checks SEH, minidumps, TLS and module queries.
   add_executable(jsrf_header_spike spike/header_overwrite.cpp)
   target_link_libraries(jsrf_header_spike PRIVATE jsrf_host_core)

@@ -480,6 +480,21 @@ TEST_CASE("parse_cli enables experimental GPU vertices only with a supported ren
     CHECK(err == "--gpu-vertices currently requires --renderer gles2");
 }
 
+TEST_CASE("parse_cli keeps the device's clocks only with --stock-clocks (spec M16-D10)") {
+    std::string err;
+    const auto parse = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (auto& arg : args) argv.push_back(arg.data());
+        return host::parse_cli(int(argv.size()), argv.data(), "C:/jsrf/bin", err);
+    };
+    auto options = parse({"jsrf", "--xbe", "d.xbe"});
+    REQUIRE(bool(options));
+    CHECK_FALSE(options->stock_clocks);
+    options = parse({"jsrf", "--xbe", "d.xbe", "--stock-clocks"});
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->stock_clocks);
+}
+
 TEST_CASE("parse_cli reads --recompiled, which needs --deterministic (spec M13-D11)") {
     const std::filesystem::path exe = "C:/jsrf/bin";
     std::string err;

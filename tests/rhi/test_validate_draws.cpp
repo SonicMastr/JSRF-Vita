@@ -151,6 +151,25 @@ TEST_CASE("validate checks indexed draws") {
           "Draw index past its vertices");
 }
 
+TEST_CASE("validate checks only the selected index subrange and preserves range error precedence") {
+    const uint16_t indices[12] = {65535, 0, 1, 2, 0, 1, 2, 0, 1, 2, 65535, 65535};
+    CHECK(draw_error([&](rhi::FrameList& f, rhi::DrawCall& d) {
+        d.indices = f.append(indices, sizeof indices);
+        d.first = 1;
+        d.count = 9; // Starts two bytes past the arena range; bad prefix/suffix are unused.
+    }).empty());
+    CHECK(draw_error([&](rhi::FrameList& f, rhi::DrawCall& d) {
+        d.indices = f.append(indices, sizeof indices);
+        d.first = 1;
+        d.count = 12;
+    }) == "Draw reads past its indices");
+    CHECK(draw_error([&](rhi::FrameList& f, rhi::DrawCall& d) {
+        d.indices = f.append(indices, sizeof indices);
+        d.indices.size = 23;
+        d.count = 12;
+    }) == "Draw indices are not whole 16-bit values");
+}
+
 TEST_CASE("validate wants a texture in every stage the program reads") {
     // color_draw's stage 0 selects DIFFUSE; make it MODULATE(TEXTURE, CURRENT).
     CHECK(draw_error([](rhi::FrameList&, rhi::DrawCall& d) {

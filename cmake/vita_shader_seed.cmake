@@ -1,0 +1,11 @@
+# The runtime directory is a device path, not a host filesystem path.
+set(JSRF_VITA_SHADER_SEED_DIR "" CACHE STRING "Optional read-only host0 shader seed directory; empty disables")
+if(NOT JSRF_VITA_SHADER_SEED_DIR STREQUAL "")
+  if(NOT JSRF_VITA)
+    message(FATAL_ERROR "JSRF_VITA_SHADER_SEED_DIR requires a Vita build")
+  endif()
+  string(LENGTH "${JSRF_VITA_SHADER_SEED_DIR}" jsrf_seed_root_length)
+  if(jsrf_seed_root_length GREATER 128 OR NOT JSRF_VITA_SHADER_SEED_DIR MATCHES "^host0:[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$")
+    message(FATAL_ERROR "JSRF_VITA_SHADER_SEED_DIR must be a bounded host0 directory without traversal or empty components")
+  endif()
+endif()

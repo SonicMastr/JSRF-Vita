@@ -9,9 +9,9 @@ add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/matrix/stack.
   src/xapi/heap_segments.cpp src/xapi/heap_core.cpp
   src/xapi/heap_realloc.cpp src/xapi/virtual_memory.cpp src/crt/malloc.cpp src/crt/atol.cpp
   src/progress/detail.cpp src/progress/flags.cpp src/progress/spots.cpp src/progress/values.cpp
-  src/progress/records.cpp src/progress/save.cpp src/progress/lifecycle.cpp src/common/read_dword_at_0c.cpp
+  src/progress/records.cpp src/progress/save.cpp src/progress/lifecycle.cpp src/common/read_dword_at_0c.cpp src/common/key_search.cpp
   src/media/talk_event.cpp src/media/title.cpp src/media/logo.cpp src/media/mark.cpp src/media/relocate.cpp
-  src/media/volume.cpp src/media/zones.cpp src/common/read_dword_at_0.cpp src/common/list_at_0c.cpp
+  src/media/volume.cpp src/media/zones.cpp src/media/nibble_decoder.cpp src/common/read_dword_at_0.cpp src/common/list_at_0c.cpp
   src/graffiti/registry.cpp src/graffiti/counts.cpp src/graffiti/definition.cpp src/graffiti/spot_task.cpp
   src/graffiti/marks.cpp src/graffiti/queries.cpp src/graffiti/placement.cpp src/graffiti/spots.cpp
   src/graffiti/spot_group.cpp src/graffiti/spot_task_lifecycle.cpp src/media/talk_loaded.cpp
@@ -96,6 +96,8 @@ endfunction()
 set(JSRF_XBE "$ENV{JSRF_XBE}" CACHE FILEPATH "the user's default.xbe, for the tests and the recompiler (spec M13)")
 set(JSRF_RECOMP_DIR "" CACHE PATH "an existing translation of the XBE to build instead of translating JSRF_XBE")
 set(JSRF_RECOMP_SHARDS 32)
+option(JSRF_RECOMP_TRACK_WRITES
+  "build a native translation over TrackedMemory, for a qualification build that installs game::recomp::g_write_hook" OFF)
 set(recomp_sources "")
 if(JSRF_RECOMP_DIR)
   set(recomp_dir "${JSRF_RECOMP_DIR}")
@@ -144,5 +146,9 @@ if(recomp_sources)
   if(JSRF_BUILD_HOST)
     # On the hybrid host every call goes to whatever is at the address (spec M13-D11).
     target_compile_definitions(game_recomp PRIVATE JSRF_RECOMP_HYBRID)
+  elseif(NOT JSRF_RECOMP_TRACK_WRITES)
+    # A native build never installs a write hook, so its translation holds the guest base in a register and reaches
+    # memory directly (game/recomp/cpu.h DirectMemory, spec M16-D9).
+    target_compile_definitions(game_recomp PRIVATE JSRF_RECOMP_DIRECT_MEMORY)
   endif()
 endif()

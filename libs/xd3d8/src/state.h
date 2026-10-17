@@ -4,8 +4,13 @@
 #include <map>
 
 #include "xd3d8/d3d_types.h"
+#include <rhi/vertex_constants.h>
 
 namespace xd3d8::detail {
+
+// Host-only shader diagnostic, owned until DeleteVertexShader/forget_shaders.
+// GPU-only270 records a missing lowering as a Vsh skip, never a CPU route.
+const char* gpu_vertex_program_failure(DWORD handle);
 
 struct LightSlot {
     D3DLIGHT8 light{};
@@ -38,7 +43,7 @@ struct StateBlock {
     // device+0x374 in the original: def[0x24] | def[0x20] of the last non-NULL pixel shader set. SetPixelShader(0) ORs
     // its 0x2000 dirty bit only while this is non-zero (0x00199C0E-0x00199C1F); the NULL path does not clear it.
     DWORD pixel_shader_flags = 0;
-    float vs_constants[192][4] = {};             // NV2A constants c[-96..95] at index Register + 96
+    rhi::VertexConstantRegisters vs_constants;  // c[-96..95] at Register+96; values and validity mutate together
     float ps_constants[16][4] = {};
 };
 

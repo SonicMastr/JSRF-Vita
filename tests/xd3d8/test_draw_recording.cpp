@@ -191,6 +191,35 @@ TEST_CASE("an indexed fixed-function draw copies only the vertices it reads and 
     CHECK(c.count == 3);
 }
 
+TEST_CASE("indexed recording owns the full input across chunk boundaries and incomplete triangles") {
+    D3dFixture f;
+    create_jsrf_device();
+    const ColorVertex vertices[4] = {};
+    bind_stream(vertices);
+    D3DDevice_SetVertexShader(0x042);
+    for (const uint16_t base : {uint16_t(0), uint16_t(1)}) {
+        for (const uint32_t count : {3u, 4u, 5u, 511u, 512u, 513u, 514u, 1023u, 1024u, 1025u}) {
+            CAPTURE(base);
+            CAPTURE(count);
+            auto* source = static_cast<uint16_t*>(f.block.bytes(count * sizeof(uint16_t)));
+            std::vector<uint16_t> expected(count);
+            for (uint32_t k = 0; k < count; ++k) {
+                expected[k] = uint16_t(k % 3);
+                source[k] = uint16_t(base + expected[k]);
+            }
+            D3DDevice_DrawIndexedVertices(5, count, gp(static_cast<const uint16_t*>(source)));
+            const rhi::DrawCall draw = detail::frame().draws().back();
+            // Spec M3b §4.3: primitive consumption trims the draw count, while the owned input keeps all elements.
+            CHECK(draw.count == count - count % 3);
+            CHECK(draw.indices.size == count * sizeof(uint16_t));
+            CHECK(draw.indices.offset % 4 == 0);
+            CHECK(indices_of(draw) == expected);
+            std::memset(source, 0xFF, count * sizeof(uint16_t));
+            CHECK(indices_of(draw) == expected);
+        }
+    }
+}
+
 TEST_CASE("a fixed-function draw carries WORLD x VIEW x PROJECTION and the D3D viewport") {
     D3dFixture f;
     create_jsrf_device();

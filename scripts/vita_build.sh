@@ -25,6 +25,11 @@ case "$build_target" in
         fi ;;
     *) echo "vita build: JSRF_VITA_BUILD_TARGET must be all, native-self or gxm-smoke" >&2; exit 1 ;;
 esac
+seed_dir="${JSRF_VITA_SHADER_SEED_DIR:-}"
+if [[ -n "$seed_dir" && ( ${#seed_dir} -gt 128 || ! "$seed_dir" =~ ^host0:[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$ ) ]]; then
+    echo "vita build: invalid JSRF_VITA_SHADER_SEED_DIR; use a bounded host0 directory without traversal" >&2
+    exit 1
+fi
 export VITASDK="${VITASDK:-/usr/local/vitasdk}"
 export PATH="$VITASDK/bin:$PATH"
 razor="${JSRF_VITA_RAZOR:-OFF}"
@@ -32,6 +37,11 @@ case "$razor" in
     1|ON) default_out="$repo/build/vita-razor" ;;
     0|OFF) default_out="$repo/build/vita" ;;
     *) echo "vita build: JSRF_VITA_RAZOR must be ON/OFF or 1/0" >&2; exit 1 ;;
+esac
+state_cache="${JSRF_GLES2_STATE_CACHE:-OFF}"
+case "$state_cache" in
+    1|0|ON|OFF) ;;
+    *) echo "vita build: JSRF_GLES2_STATE_CACHE must be ON/OFF or 1/0" >&2; exit 1 ;;
 esac
 out="${JSRF_VITA_BUILD_DIR:-$default_out}"
 
@@ -98,7 +108,12 @@ if [ -n "${JSRF_GXM_COMBINER_DIR:-}" ]; then
 fi
 cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$repo/cmake/toolchains/vita.cmake" \
     -DJSRF_RECOMP_DIR="${JSRF_RECOMP_DIR:-}" -DJSRF_SSE_ESTIMATE_PROFILE="$profile" \
-    -DJSRF_VITA_RAZOR="$razor" -DJSRF_RAZOR_GPU_FRAME="${JSRF_RAZOR_GPU_FRAME:-0}" \
+    -DJSRF_VITA_RAZOR="$razor" -DJSRF_VITA_RAZOR_GPU_TRACE="${JSRF_VITA_RAZOR_GPU_TRACE:-OFF}" \
+    -DJSRF_VITA_RAZOR_SCOPES="${JSRF_VITA_RAZOR_SCOPES:-ON}" \
+    -DJSRF_RAZOR_GPU_CAPTURE_FRAME="${JSRF_RAZOR_GPU_CAPTURE_FRAME:-0}" \
+    -DJSRF_VITAGL_LIBRARY="${JSRF_VITAGL_LIBRARY:-}" \
+    -DJSRF_VITA_SHADER_SEED_DIR="$seed_dir" \
+    -DJSRF_GLES2_STATE_CACHE="$state_cache" \
     -DJSRF_NATIVE_VERTEX_SOURCE="${JSRF_NATIVE_VERTEX_SOURCE:-}" \
     -DJSRF_GXM_SHADER_DIR="${JSRF_GXM_SHADER_DIR:-}" \
     -DJSRF_GXM_VERTEX_DIR="${JSRF_GXM_VERTEX_DIR:-}" -DJSRF_GXM_VERTEX_TOOL="$vertex_tool" \

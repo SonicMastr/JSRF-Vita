@@ -34,8 +34,8 @@ public:
     virtual uint32_t load_cached_program(const std::string&) { return 0; }
     virtual void save_cached_program(uint32_t, const std::string&) {}
     // Vita gameplay imports cached NV2A and specialized stage pairs. A miss
-    // queues its exact profile for startup; current draws use the existing
-    // CPU vertex / generic fragment fallback (M16-D3/D2a).
+    // queues its exact profile for startup. GPU-only NV2A draws fail explicitly
+    // until that pair is ready; generic fragment fallback is independent.
     virtual bool defer_vertex_compilation() const { return false; }
     virtual bool queue_shader_plan(const ShaderPlan&) { return false; }
     virtual bool next_shader_plan(ShaderPlan&) { return false; }

@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <cstring>
+#include <algorithm>
 #include <vector>
 #include <rhi/native_vertices.h>
 #include <rhi/vertex_payload.h>
@@ -123,16 +124,18 @@ TEST_CASE("compiled vertex draws keep identical input expansion and clip convers
     CHECK(second.program.vertex == rhi::VertexMode::PreTransformed);
 }
 
-TEST_CASE("GPU vertex recording keeps CPU output when a stride exceeds the RHI layout") {
-    D3dFixture f;
+TEST_CASE("GPU vertex recording rejects an unrepresentable stride without CPU expansion") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
     create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
     set_gpu_vertex_recording(true);
     const auto handle = create_vs144_like_shader();
     auto* shader = detail::vertex_shader(handle);
     REQUIRE(shader != nullptr);
     REQUIRE(bool(shader->gpu_program));
-    // The guest stream's stride is 32-bit; RHI's layout stride is 16-bit.
-    // Only one vertex is used, so this is valid source padding, not a range error.
+    // One vertex with padding is readable, but its 32-bit guest stride cannot
+    // be represented by RHI's 16-bit layout. GPU-only270 must reject it.
     std::vector<uint8_t> input(65536);
     std::memcpy(input.data(),kVertices,sizeof(Vertex));
     rhi::FrameList cpu, candidate;
@@ -140,15 +143,170 @@ TEST_CASE("GPU vertex recording keeps CPU output when a stride exceeds the RHI l
     detail::SkipReason reason = detail::SkipReason::State;
     set_gpu_vertex_recording(false);
     REQUIRE(detail::record_program_vertices(detail::device(),*shader,input.data(),65536,1,cpu,expected,reason));
+    CHECK(expected.program.vertex == rhi::VertexMode::PreTransformed);
     set_gpu_vertex_recording(true);
-    REQUIRE(detail::record_program_vertices(detail::device(),*shader,input.data(),65536,1,candidate,actual,reason));
-    set_gpu_vertex_recording(false);
-    CHECK(actual.program.vertex == rhi::VertexMode::PreTransformed);
+    CHECK_FALSE(detail::record_program_vertices(detail::device(),*shader,input.data(),65536,1,candidate,actual,reason));
+    CHECK(reason == detail::SkipReason::Decl);
+    CHECK(candidate.arena().empty());
     CHECK_FALSE(actual.vertex_data);
-    CHECK(actual.layout.stride == expected.layout.stride);
-    REQUIRE(actual.vertices.size == expected.vertices.size);
-    CHECK(std::memcmp(candidate.arena().data()+actual.vertices.offset,
-                      cpu.arena().data()+expected.vertices.offset,expected.vertices.size) == 0);
+    CHECK(count_log_lines_starting_with("GPU vertex recording: guest stride exceeds the RHI GPU layout; draw skipped (decl)") == 1);
+    rhi::FrameList representable; rhi::DrawCall edge;
+    REQUIRE(detail::record_program_vertices(detail::device(),*shader,input.data(),65535,1,representable,edge,reason));
+    CHECK(edge.program.vertex == rhi::VertexMode::Nv2a);
+    CHECK(edge.layout.stride == 65535);
+    CHECK(edge.vertices.size == 65535);
+    CHECK(std::memcmp(representable.arena().data()+edge.vertices.offset,input.data(),65535) == 0);
+}
+
+TEST_CASE("GPU vertex recording skips a missing GPU program instead of invoking CPU workers") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(false);
+    const auto handle = create_vs144_like_shader();
+    const auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr);
+    REQUIRE_FALSE(shader->gpu_program);
+    set_gpu_vertex_recording(true);
+    rhi::FrameList frame; rhi::DrawCall call;
+    detail::SkipReason reason = detail::SkipReason::State;
+    CHECK_FALSE(detail::record_program_vertices(detail::device(),*shader,bytes(kVertices),sizeof(Vertex),3,frame,call,reason));
+    CHECK(reason == detail::SkipReason::Vsh);
+    CHECK(frame.arena().empty());
+    CHECK_FALSE(call.vertex_data);
+    CHECK(count_log_lines_starting_with("GPU vertex recording: GPU recording was disabled at vertex shader creation; draw skipped (vsh)") == 1);
+    D3DDevice_SetVertexShader(handle);
+    D3DDevice_DrawVerticesUP(5,3,g_as<BYTE>(kVertices),sizeof(Vertex));
+    CHECK(detail::device().stats.executed == 0);
+    CHECK(detail::device().stats.skipped[size_t(detail::SkipReason::Vsh)] == 1);
+    CHECK(detail::frame().draws().empty());
+}
+
+TEST_CASE("GPU vertex recording retains the exact shader creation failure for a skipped draw") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    // Nine distinct declared inputs exceed the existing eight-slot RHI layout.
+    // This is a real lowerer rejection, with valid decoded CPU instructions.
+    const DWORD declaration[] = {0x20000000,0x40120000,0x40120001,0x40120002,0x40120003,
+        0x40120004,0x40120005,0x40120006,0x40120007,0x40120008,0xFFFFFFFF};
+    std::vector<uint32_t> program{(9u << 16) | 0x2078};
+    for (uint32_t reg = 0; reg < 9; ++reg) {
+        xshader_test::Fields fields;
+        fields.mac = xshader_test::kMacMov; fields.a_mux = xshader_test::kMuxInput; fields.input = reg;
+        fields.out_mask = 0xF; fields.out_address = xshader_test::output_address(0); fields.final = reg == 8;
+        const auto encoded = xshader_test::encode(fields);
+        program.insert(program.end(),encoded.begin(),encoded.end());
+    }
+    const auto handle = create_shader(declaration,program.data());
+    const auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr); REQUIRE(shader->decoded); REQUIRE(shader->inputs_ok);
+    REQUIRE_FALSE(shader->gpu_program);
+    const float inputs[9] = {};
+    rhi::FrameList frame; rhi::DrawCall call;
+    detail::SkipReason reason = detail::SkipReason::State;
+    for (unsigned repeat = 0; repeat < 2; ++repeat)
+        CHECK_FALSE(detail::record_program_vertices(detail::device(),*shader,reinterpret_cast<const uint8_t*>(inputs),
+            sizeof(inputs),1,frame,call,reason));
+    CHECK(reason == detail::SkipReason::Vsh);
+    CHECK(frame.arena().empty());
+    CHECK(count_log_lines_starting_with("GPU vertex recording: vertex attribute budget exceeded; draw skipped (vsh)") == 1);
+}
+
+TEST_CASE("GPU vertex recording rejects a draw snapshot failure without CPU expansion") {
+    g_log.clear();
+    D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    const auto handle = create_vs144_like_shader();
+    const auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr); REQUIRE(bool(shader->gpu_program));
+    auto& d = detail::device();
+    auto* saved_target = d.render_target;
+    const auto saved_width = d.params.BackBufferWidth;
+    d.render_target = nullptr; d.params.BackBufferWidth = 0;
+    rhi::FrameList frame; rhi::DrawCall call;
+    detail::SkipReason reason = detail::SkipReason::State;
+    const bool recorded = detail::record_program_vertices(d,*shader,bytes(kVertices),sizeof(Vertex),3,frame,call,reason);
+    d.render_target = saved_target; d.params.BackBufferWidth = saved_width;
+    CHECK_FALSE(recorded);
+    CHECK(reason == detail::SkipReason::Range);
+    CHECK(frame.arena().empty());
+    CHECK(count_log_lines_starting_with("GPU vertex recording: vertex snapshot has invalid target dimensions; draw skipped (range)") == 1);
+}
+
+TEST_CASE("GPU vertex recording does not consult CPU-only instruction support") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    const auto handle = create_vs144_like_shader();
+    auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr); REQUIRE(bool(shader->gpu_program));
+    // A valid, already lowered GPU program remains usable when CPU reference
+    // metadata reports no implementation. No shader arithmetic is substituted.
+    shader->prepared.unsupported = "test-only unavailable CPU instruction";
+    rhi::FrameList gpu, cpu; rhi::DrawCall gpu_call, cpu_call;
+    detail::SkipReason reason = detail::SkipReason::State;
+    REQUIRE(detail::record_program_vertices(detail::device(),*shader,bytes(kVertices),sizeof(Vertex),3,gpu,gpu_call,reason));
+    CHECK(gpu_call.program.vertex == rhi::VertexMode::Nv2a);
+    CHECK(gpu_call.vertices.size == sizeof kVertices);
+    set_gpu_vertex_recording(false);
+    CHECK_FALSE(detail::record_program_vertices(detail::device(),*shader,bytes(kVertices),sizeof(Vertex),3,cpu,cpu_call,reason));
+    CHECK(reason == detail::SkipReason::Vsh);
+    CHECK(cpu.arena().empty());
+}
+
+TEST_CASE("GPU vertex recording owns exceptional input and constant bits without CPU expansion") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    const auto handle = create_vs144_like_shader();
+    auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr); REQUIRE(bool(shader->gpu_program));
+    static bool ran_cpu_kernel = false;
+    ran_cpu_kernel = false;
+    shader->native_kernel = [](const float (&)[192][4],const xshader::VertexIn*,size_t count,xshader::VertexOut* output) {
+        ran_cpu_kernel = true;
+        for (size_t i = 0; i < count; ++i) output[i] = xshader::VertexOut{};
+    };
+    const uint32_t patterns[] = {0x7FC12345u,0x7F812345u,0x7F800000u,0xFF800000u,
+        0x00000001u,0x80000001u,0x7F7FFFFFu,0x80000000u};
+    rhi::FrameList frame;
+    std::vector<rhi::DrawCall> draws;
+    std::vector<Vertex> originals;
+    for (const auto pattern : patterns) {
+        Vertex input = kVertices[0];
+        std::memcpy(&input.position[0],&pattern,sizeof pattern);
+        originals.push_back(input);
+        const uint32_t constants[] = {pattern,0x80000000u,0x00000001u,0x3F800000u};
+        D3DDevice_SetVertexShaderConstant(11,g_as<float>(constants),1);
+        rhi::DrawCall call; detail::SkipReason reason = detail::SkipReason::State;
+        REQUIRE(detail::record_program_vertices(detail::device(),*shader,bytes(&input),sizeof(Vertex),1,frame,call,reason));
+        REQUIRE(call.program.vertex == rhi::VertexMode::Nv2a);
+        REQUIRE(bool(call.vertex_data));
+        CHECK(call.layout.stride == sizeof(Vertex)); CHECK(call.vertices.size == sizeof(Vertex));
+        CHECK(std::memcmp(frame.arena().data()+call.vertices.offset,&input,sizeof input) == 0);
+        draws.push_back(call);
+        std::memset(&input,0,sizeof input);
+    }
+    detail::device().state.vs_constants.clear();
+    D3DDevice_DeleteVertexShader(handle);
+    CHECK_FALSE(ran_cpu_kernel);
+    for (size_t i = 0; i < draws.size(); ++i) {
+        const auto& draw = draws[i];
+        CHECK(std::memcmp(frame.arena().data()+draw.vertices.offset,&originals[i],sizeof(Vertex)) == 0);
+        const auto& slots = draw.vertex_data->shader().lowered().constants;
+        const auto found = std::find(slots.begin(),slots.end(),uint16_t(11+96));
+        REQUIRE(found != slots.end());
+        const uint32_t expected[] = {patterns[i],0x80000000u,0x00000001u,0x3F800000u};
+        CHECK(std::memcmp(draw.vertex_data->constants()[size_t(found-slots.begin())].data(),expected,sizeof expected) == 0);
+    }
 }
 
 TEST_CASE("GPU vertex recording copies raw bytes and constants without running the CPU program") {
@@ -185,7 +343,7 @@ TEST_CASE("GPU vertex recording copies raw bytes and constants without running t
     REQUIRE(detail::record_program_vertices(detail::device(),*shader,bytes(input.data()),sizeof(Vertex),
         uint32_t(input.size()),cpu,cpu_draw,reason));
     std::memset(input.data(),0,input.size() * sizeof(Vertex));
-    std::memset(detail::device().state.vs_constants,0,sizeof detail::device().state.vs_constants);
+    detail::device().state.vs_constants.clear();
     D3DDevice_DeleteVertexShader(handle);
     rhi::NativeVertexFallback fallback;
     std::string why;
@@ -320,7 +478,7 @@ TEST_CASE("record_program_vertices gives every vertex of a long draw what run() 
         xshader::VertexIn in;
         detail::fetch_inputs(shader.inputs, reinterpret_cast<const uint8_t*>(&vertices[i]), in);
         xshader::VertexOut want;
-        REQUIRE(xshader::run(shader.program, d.state.vs_constants, in, want, nullptr));
+        REQUIRE(xshader::run(shader.program, d.state.vs_constants.values(), in, want, nullptr));
         float position[4];
         detail::hw_to_clip(want.pos, 640.0f, 480.0f, 16777215.0f, position);
         detail::ClipVertex got;
@@ -415,13 +573,13 @@ TEST_CASE("GPU vertex recording compacts sparse indices in primitive order") {
     set_gpu_vertex_recording(true);
     const auto handle = create_vs144_like_shader();
     D3DDevice_SetVertexShader(handle);
-    Vertex vertices[6];
-    for (size_t i = 0; i < 6; ++i) {
+    Vertex vertices[9];
+    for (size_t i = 0; i < 9; ++i) {
         vertices[i] = kVertices[i % 3];
         vertices[i].uv[0] = float(i);
     }
     const auto original = std::vector<uint8_t>(bytes(vertices), bytes(vertices) + sizeof vertices);
-    const uint16_t indices[] = {5,1,3,3,1,5};
+    const uint16_t indices[] = {8,1,3,3,1,8};
     D3DDevice_DrawIndexedVerticesUP(5,6,g_as<uint16_t>(indices),g_as<BYTE>(vertices),sizeof(Vertex));
     const auto& frame = detail::frame();
     REQUIRE(frame.draws().size() == 1);
@@ -432,7 +590,7 @@ TEST_CASE("GPU vertex recording compacts sparse indices in primitive order") {
     const uint16_t expected[] = {0,1,2,2,1,0};
     CHECK(draw.indices.size == sizeof expected);
     CHECK(std::memcmp(frame.arena().data()+draw.indices.offset,expected,sizeof expected) == 0);
-    const unsigned source_index[] = {5,1,3};
+    const unsigned source_index[] = {8,1,3};
     for (size_t i = 0; i < 3; ++i)
         CHECK(std::memcmp(frame.arena().data()+draw.vertices.offset+i*sizeof(Vertex),
                           &vertices[source_index[i]],sizeof(Vertex)) == 0);
@@ -475,6 +633,24 @@ TEST_CASE("indexed vertex compaction retains dense draws and supports the full U
     CHECK_FALSE(compact.compact(raw(values),4,4,too_high,1,3));
     CHECK_FALSE(compact.compact(raw(values),0,4,sparse,3,3));
     CHECK_FALSE(compact.compact(raw(values),4,4,sparse,0,3));
+}
+
+TEST_CASE("indexed recording retains count-dense raw inputs even with repeated indices") {
+    detail::IndexedVertices compact;
+    const uint32_t vertices[] = {10,20,30,40};
+    const auto* raw = reinterpret_cast<const uint8_t*>(vertices);
+    const uint16_t sparse[] = {6,4,6};
+    REQUIRE(compact.compact(raw,4,4,sparse,3,3));
+    // A draw may repeat two vertices enough to cover its whole span by count.
+    // Retaining the source avoids remap/allocation work; it must discard any
+    // previous compact output so the recorder retains both original inputs.
+    const uint16_t repeated[] = {6,3,6,3,6,3};
+    CHECK_FALSE(compact.compact(raw,4,4,repeated,6,3));
+    CHECK(compact.count() == 0);
+    CHECK(compact.vertices().empty());
+    CHECK(compact.indices().empty());
+    CHECK(vertices[0] == 10);
+    CHECK(vertices[3] == 40);
 }
 
 TEST_CASE("GPU vertex recording compacts converted fan and quad primitives") {

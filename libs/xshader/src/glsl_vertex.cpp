@@ -156,8 +156,8 @@ void emit_mac(std::string& code, MacOp op, Dialect dialect) {
         code += "float nv_dot = nv_mul(nv_a.x, nv_b.x);\n";
         const int count = op == MacOp::Dp4 ? 4 : 3;
         for (int lane = 1; lane < count; ++lane)
-            code += std::string("nv_dot = nv_dot + nv_mul(nv_a.") + kComponents[lane] + ", nv_b." + kComponents[lane] + ");\n";
-        if (op == MacOp::Dph) code += "nv_dot = nv_dot + nv_b.w;\n";
+            code += std::string("nv_dot = nv_add(nv_dot, nv_mul(nv_a.") + kComponents[lane] + ", nv_b." + kComponents[lane] + "));\n";
+        if (op == MacOp::Dph) code += "nv_dot = nv_add(nv_dot, nv_b.w);\n";
         code += std::string("nv_mac = ")+vector_type(dialect)+"(nv_dot);\n";
         return;
     }
@@ -167,8 +167,8 @@ void emit_mac(std::string& code, MacOp op, Dialect dialect) {
         std::string value;
         switch (op) {
         case MacOp::Mul: value = "nv_mul(" + a + ", " + b + ")"; break;
-        case MacOp::Add: value = a + " + " + c; break;
-        case MacOp::Mad: value = "nv_mul(" + a + ", " + b + ") + " + c; break;
+        case MacOp::Add: value = "nv_add(" + a + ", " + c + ")"; break;
+        case MacOp::Mad: value = "nv_add(nv_mul(" + a + ", " + b + "), " + c + ")"; break;
         case MacOp::Min: value = b + " < " + a + " ? " + b + " : " + a; break;
         case MacOp::Max: value = a + " < " + b + " ? " + b + " : " + a; break;
         case MacOp::Slt: value = a + " < " + b + " ? 1.0 : 0.0"; break;
@@ -190,7 +190,7 @@ void emit_instruction(std::string& code, const Instruction& ins, const VertexGpu
     if (mac) emit_mac(code, ins.mac,dialect);
     switch (ins.ilu) {
     case IluOp::Mov: code += "nv_ilu = nv_c;\n"; break;
-    case IluOp::Rcp: append_template(code,"nv_ilu = vec4(1.0 / nv_c.x);\n",dialect); break;
+    case IluOp::Rcp: append_template(code,"nv_ilu = vec4(nv_rcp(nv_c.x));\n",dialect); break;
     case IluOp::Rcc: append_template(code,"nv_ilu = vec4(nv_rcc(nv_c.x));\n",dialect); break;
     case IluOp::Rsq: append_template(code,"nv_ilu = vec4(nv_rsq(nv_c.x));\n",dialect); break;
     case IluOp::Exp: code += "nv_ilu = nv_exp(nv_c.x);\n"; break;
@@ -214,11 +214,27 @@ void emit_instruction(std::string& code, const Instruction& ins, const VertexGpu
 // rules (facts §4). Actual driver checks must validate the compiler profile;
 // this source alone does not promise exceptional arithmetic on a GPU.
 constexpr const char* kArithmeticHelpers = R"(
+uniform vec4 nv_special;
+float nv_add(float left, float right) {
+    if (left != left) return left;
+    if (right != right) return right;
+    // NV2A facts section 4: opposite infinities produce NaN. ES compilers
+    // can fold x + -x to zero; an uploaded NaN keeps this result explicit.
+    if ((left > nv_special.w && right < -nv_special.w) ||
+        (right > nv_special.w && left < -nv_special.w)) return nv_special.x;
+    return left + right;
+}
 float nv_mul(float left, float right) {
     return left == 0.0 || right == 0.0 ? 0.0 : left * right;
 }
-float nv_rcc(float value) {
+float nv_rcp(float value) {
     float reciprocal = 1.0 / value;
+    // ES division by zero need not yield infinity. Retain the reciprocal's
+    // sign (including -0 input) but supply explicit NV2A infinity values.
+    return value == 0.0 ? (reciprocal < 0.0 ? nv_special.z : nv_special.y) : reciprocal;
+}
+float nv_rcc(float value) {
+    float reciprocal = nv_rcp(value);
     if (reciprocal != reciprocal) return reciprocal;
     bool positive = reciprocal > 0.0 || (reciprocal == 0.0 && 1.0 / reciprocal > 0.0);
     return positive ? min(max(reciprocal, 5.42101086242752217e-20), 18446744073709551616.0)
@@ -226,7 +242,7 @@ float nv_rcc(float value) {
 }
 float nv_rsq(float value) {
     float root = sqrt(abs(value));
-    return 1.0 / root;
+    return nv_rcp(root);
 }
 )";
 // Keep these helpers out of programs that do not use their operations. Besides

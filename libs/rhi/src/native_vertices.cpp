@@ -344,17 +344,11 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
     // Finite MOV/MUL bindings alone do not prove a nonnegative final oPts.x.
     // Points use the same grouped range scan, without CPU vertex execution.
     const bool binding_only = shader.binding_bounds_sufficient() && !points;
-    for (size_t binding = 0; binding < draw.vertex_data->constants().size(); ++binding) {
-        const auto& constant = draw.vertex_data->constants()[binding];
-#if defined(__ARM_NEON)
-        uint32x4_t bits;std::memcpy(&bits,constant.data(),16);
-        if(!supported_vector(bits)) {reason="exceptional vertex constant requires CPU fallback";return false;}
-#else
-        for (size_t lane = 0; lane < 4; ++lane) {
-            const auto& value = constant[lane];
-            if (!supported(&value)) { reason = "exceptional vertex constant requires CPU fallback"; return false; }
-        }
-#endif
+    // M16 owned-constant-validity: this property belongs to the immutable
+    // copied values. The register writer classifies changed rows once; neither
+    // a later producer write nor a refinement retry can invalidate it.
+    if(!draw.vertex_data->constants_supported()) {
+        reason="exceptional vertex constant requires CPU fallback";return false;
     }
     for (size_t i = 0; i < draw.layout.count; ++i) {
         const auto& attribute = draw.layout.attributes[i];

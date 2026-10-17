@@ -132,15 +132,16 @@ TEST_CASE("GLSL vertex GPU: point size and back colors retain resets masks clamp
     gpu.check(Program{{instruction(MacOp::Mov, Output::T3)}}, Output::T3);
 }
 
-TEST_CASE("GLSL vertex GPU: finite-binding NaN intermediates require CPU admission fallback") {
+TEST_CASE("GLSL vertex GPU: finite-binding NaN intermediates execute on GPU") {
+    vertex_test::GpuFixture gpu;
+    if (!gpu.available) return;
     Instruction reciprocal;
     reciprocal.ilu = IluOp::Rcp; reciprocal.c.type = RegType::Constant;
     reciprocal.mac_temp = 0; reciprocal.ilu_temp_mask = 15;
     auto nan = instruction(MacOp::Add, Output::B0);
     nan.a.type = nan.c.type = RegType::Temp; nan.a.index = nan.c.index = 0; nan.c.negate = true;
-    // This exact direct-GPU probe failed on PC (12 pixel assertions), while
-    // passing Vita v4. Keep the counterexample as an admission regression:
-    // finite zero bindings cannot qualify portable exceptional arithmetic.
+    // Previously hidden by admission: verify the actual shader, including
+    // a raw NaN output before color clamping, against explicit CPU execution.
     VertexInputRanges inputs{};
     VertexConstantRanges ranges{};
     float constants[192][4]{};
@@ -150,6 +151,7 @@ TEST_CASE("GLSL vertex GPU: finite-binding NaN intermediates require CPU admissi
         CAPTURE(output);
         nan.output = output;
         Program program{{reciprocal,nan}};
+        gpu.check(program,output,output == Output::Pts);
         CHECK_FALSE(vertex_intermediates_supported(program,inputs,ranges,reason));
         CHECK(reason == "vertex intermediate range requires CPU fallback at instruction 0");
         // Output registers cannot be sources (facts section 3); alias the

@@ -7,6 +7,8 @@
 #include <guest_calls.h>
 #include <guest_memory.h>
 #include <kernel_imports.h>
+#include <model_walker_install.h>
+#include <material_record_install.h>
 #include <overrides.h>
 #include <rhi/rhi.h>
 #include <rhi/frame_census.h>
@@ -41,6 +43,7 @@
 #include "patch/xdk_policy.h"
 #include "platform.h"
 #include "render_loop.h"
+#include "vita_capture_control.h"
 #include "run_setup.h"
 #if defined(__vita__)
 #include "vita/budget.h"
@@ -348,6 +351,9 @@ int boot(const Options& o) {
     // The guest block (spec M14-D1): guest addresses 0 to 0x0A100000, anywhere in this process.
     static native::GuestMemory memory;   // lives until the process ends, like the guest threads that use it
 #if defined(__vita__)
+    // Spec M16-D10: run at the Vita's highest standard clocks unless asked to keep the device's (the log line below
+    // records the clocks in effect either way).
+    if (!o.stock_clocks) vita::raise_clocks();
     vita::log_free_memory("before guest block");
 #endif
     if (!memory.reserve(err)) return fail("guest memory: " + err);
@@ -508,6 +514,26 @@ int boot(const Options& o) {
     native::install_game_kernel_services(&on_game_fatal);
     size_t game_rows = 0;
     if (!override_game_functions(o.replacements, game_rows, err)) return fail(err + " (" + cert + ")");
+    bool model_walker_on = false;
+    if (!native::install_model_walker(model_walker_on, err)) return fail(err + " (" + cert + ")");
+    if (model_walker_on) {
+        // Read-only XBE/Ghidra5E9B0: SUB ESP,24; PUSH EBP; MOV EBP,[ESP+30].
+        // This raw Cpu entry owns its original cdecl residue, unlike a game row.
+        constexpr uint8_t expected[] = {0x83, 0xEC, 0x24, 0x55, 0x8B, 0x6C, 0x24, 0x30};
+        if (std::memcmp(xmem::host<const uint8_t>(0x5E9B0), expected, sizeof expected) != 0)
+            return fail("native model walker: original entry bytes differ (" + cert + ")");
+        log::write(log::Level::Info, "native model walker: 0x0005E9B0 with eight selected typed helpers");
+    }
+    bool material_record_on = false;
+    if (!native::install_material_record(material_record_on, err)) return fail(err + " (" + cert + ")");
+    if (material_record_on) {
+        // Read-only XBE5C840: SUB ESP,20; PUSH EDI; MOV EDI,[ESP+2C].
+        // This entry retains the original cdecl stack residue and tail pop.
+        constexpr uint8_t expected[] = {0x83, 0xEC, 0x20, 0x57, 0x8B, 0x7C, 0x24, 0x2C};
+        if (std::memcmp(xmem::host<const uint8_t>(0x5C840), expected, sizeof expected) != 0)
+            return fail("native material record: original entry bytes differ (" + cert + ")");
+        log::write(log::Level::Info, "native material record: 0x0005C840 with four selected typed helpers");
+    }
     // Installed newlib omits %zu and would leave its argument unconsumed, also
     // corrupting later fields. Explicit supported widths keep the log portable.
     log::write(log::Level::Info, "translation: %llu entries; XDK: %llu replaced, %llu trapped, %llu translated; kernel: "
@@ -535,7 +561,9 @@ int boot(const Options& o) {
     rhi::GpuOptions gpu_options;
 #if defined(__vita__)
     gpu_options.vita_free_ram_bytes = vita::kRendererFreeRamBytes;
-    gpu_options.defer_vertex_compilation = o.gpu_vertices;
+    // GPU-only vertices: ordinary gameplay compiles a cold pair once on the
+    // render owner. Deterministic guest-token runs require startup-warmed pairs.
+    gpu_options.defer_vertex_compilation = o.gpu_vertices && o.deterministic;
     vita::log_free_memory("before renderer");
     log::write(log::Level::Info, "Vita renderer: leaving %u bytes free user RAM outside vitaGL pools",
                unsigned(vita::kRendererFreeRamBytes));
@@ -582,11 +610,15 @@ int boot(const Options& o) {
 #else
     FrameStats stats([] { return game_ticks(); });
 #endif
+    VitaCaptureControl capture_control;
     RenderLoopHooks hooks;
     hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };
     hooks.poll_exit = [] { return kernel.wait_for_exit_for(0); };
     hooks.now_ns = [] { return xplat_monotonic_ns(); };
-    hooks.frame_presented = [window, &stats, &o](uint64_t frames_presented, uint64_t now_ns) {
+    hooks.frame_presented = [window, &stats, &o, &capture_control](uint64_t frames_presented, uint64_t now_ns) {
+        if (capture_control.frame_presented(frames_presented))
+            log::write(log::Level::Info, "Razor GPU capture requested after %llu successful frames for next actual frame: host0:jsrf-razor-gpu.sgx",
+                       static_cast<unsigned long long>(frames_presented));
         if (window && frames_presented % 60 == 0) {
             const std::string title = "JSRF - frame " + std::to_string(frames_presented);
             xplat_window_set_title(window, title.c_str());

@@ -8,6 +8,7 @@
 #include "common/read_dword_at_0.h"
 #include "footprints.h"
 #include "media/media.h"
+#include "media/nibble_decoder.h"
 
 namespace game::rows {
 

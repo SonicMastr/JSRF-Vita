@@ -32,6 +32,62 @@ def database(path):
 
 
 class PftTests(unittest.TestCase):
+    def test_native_callgraph_loss_is_attached_to_its_thread_without_duplicate_log_totals(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'capture.db'
+            database(path)
+            log = Path(folder) / 'export.log'
+            log.write_text(
+                '1 0.1 INFO Hierarchical Function view [tid=0x00000063]: '
+                'Dropped callgraph fragments=17 (Incl 242.607880ms, Excl 104.104709ms)\n'
+                '2 0.2 ERROR Hierarchical Function view [tid=0x00000063]: '
+                'Dropped callgraph fragments=17 (Incl 242.607880ms, Excl 104.104709ms)\n'
+                '3 0.3 ERROR Hierarchical Function view [tid=0x00000058]: '
+                'Dropped callgraph fragments=9 (Incl 9.0ms, Excl 1.0ms)\n')
+            result = analyze(path, native_log=log)
+            thread = result['thread_functions'][0]
+            self.assertEqual(thread['native_callgraph_drops'], [dict(
+                fragments=17, inclusive_ms=242.607880, exclusive_ms=104.104709)])
+            self.assertIn('17 fragments', markdown(result))
+            self.assertEqual(len(result['native_model_errors']), 2)
+
+    def test_same_name_game_threads_keep_separate_native_ids_and_function_times(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'capture.db'
+            database(path)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("UPDATE Thread SET ThreadName='xbox thread' WHERE ProcessThreadId=1")
+                db.execute("INSERT INTO Thread VALUES(3,7,100,'xbox thread',0)")
+                db.execute("INSERT INTO FunctionRecord VALUES(5,0,'inner()',6,4112,3,3,3330000,3330000,2,2)")
+                db.commit()
+            result = analyze(path)
+            first, second = result['thread_functions']
+            self.assertEqual((first['thread_id'],first['process_thread_id']), (99,1))
+            self.assertEqual((second['thread_id'],second['process_thread_id']), (100,3))
+            self.assertEqual(first['name'],second['name'])
+            self.assertEqual(first['timed_function_records'],3)
+            self.assertEqual(second['timed_function_records'],1)
+            self.assertAlmostEqual(first['functions'][0]['exclusive_ms'],60)
+            self.assertAlmostEqual(second['functions'][0]['exclusive_ms'],10)
+            self.assertEqual(second['functions'][0]['calls'],2)
+            self.assertNotIn(88,[row['thread_id'] for row in result['thread_functions']])
+            self.assertIn('xbox thread (99)',markdown(result))
+            self.assertIn('xbox thread (100)',markdown(result))
+
+    def test_thread_totals_preserve_unknown_records_without_assigning_them_to_named_functions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'capture.db'
+            database(path)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("UPDATE FunctionRecord SET ObjectId=8192,ObjectName='game!Unknown' WHERE FunctionRecordId=3")
+                db.commit()
+            thread = analyze(path)['thread_functions'][0]
+            self.assertEqual(thread['timed_function_records'],3)
+            self.assertEqual(thread['named_timed_function_records'],2)
+            self.assertEqual(thread['unresolved_timed_function_records'],1)
+            self.assertEqual(thread['exclusive_calls'],5)
+            self.assertEqual(sum(row['calls'] for row in thread['functions']),4)
+
     def test_native_export_errors_are_preserved_when_sqlite_warnings_are_empty(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'capture.db'

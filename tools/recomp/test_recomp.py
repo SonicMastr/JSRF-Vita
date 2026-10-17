@@ -4,6 +4,7 @@ They translate hand-assembled functions (tests/recomp/fixtures.py, and small one
 translator decided: which flags it computes, where the x87 stack lives, how calls and jumps are written, and what it
 refuses. What the translations compute is checked in C++, by tests/game/test_recomp_fixtures.cpp.
 """
+import re
 import sys
 import tempfile
 import unittest
@@ -61,7 +62,7 @@ class CommittedTranslation(unittest.TestCase):
         # Spec M14-D11: a direct call by name would skip an override (an XDK replacement, a decompiled row).
         header = (GENERATED / "recomp_generated.h").read_text(encoding="utf-8")
         self.assertIn("extern Function f_00011000_slot;", header)
-        self.assertIn("#define JSRF_RC_CALL(target, fn, ret) do { c.esp -= 4; store32(c.esp, ret); fn##_slot(c); } "
+        self.assertIn("#define JSRF_RC_CALL(target, fn, ret) do { c.esp -= 4; mem.store32(c.esp, ret); fn##_slot(c); } "
                       "while (0)", header)
         self.assertIn("#define JSRF_RC_TAIL(target, fn) fn##_slot(c)", header)
         dispatch = (GENERATED / "recomp_dispatch.cpp").read_text(encoding="utf-8")
@@ -70,6 +71,25 @@ class CommittedTranslation(unittest.TestCase):
         # sum_dwords's RET 8 eight. A host checks an override's pops against it (spec M14-D11).
         self.assertIn("{0x00011000u, f_00011000, 3u, &f_00011000_slot, 0u},", dispatch)
         self.assertIn("{0x00011200u, f_00011200, 3u, &f_00011200_slot, 8u},", dispatch)
+
+    def test_every_function_reaches_guest_memory_through_its_own_memory_value(self):
+        # Spec M16-D9: a native build holds the guest base in a local, so a guest store cannot make the compiler
+        # reload it; the hybrid host and the tests keep the tracked accessors, which A/B's write log needs.
+        header = (GENERATED / "recomp_generated.h").read_text(encoding="utf-8")
+        self.assertIn("#if defined(JSRF_RECOMP_DIRECT_MEMORY)\nusing Memory = ::game::recomp::DirectMemory;\n#else\n"
+                      "using Memory = ::game::recomp::TrackedMemory;\n#endif", header)
+        text = (GENERATED / "recomp_00.cpp").read_text(encoding="utf-8")
+        # The Cpu is host memory no guest address reaches, so a guest store cannot change it (JSRF_RC_RESTRICT,
+        # game/recomp/cpu.h): the compiler may keep its fields in registers between calls.
+        self.assertEqual(text.count("(Cpu& c) {"), 0)
+        functions = text.count("(Cpu& JSRF_RC_RESTRICT c) {")
+        self.assertGreater(functions, 0)
+        self.assertEqual(text.count("(Cpu& JSRF_RC_RESTRICT c) {\n    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, "
+                                    "esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;\n    const Memory mem;\n"),
+                         functions)
+        # No access bypasses it: every load and store of a width the emitter writes is a member call.
+        bare = re.findall(r"(?<![A-Za-z0-9_.])(?:load|store)(?:8|16|32|64|128|_f32|_f64)\(", text)
+        self.assertEqual(bare, [])
 
     def test_the_fixture_translation_is_marked_as_test_code_in_its_own_namespace(self):
         text = (GENERATED / "recomp_00.cpp").read_text(encoding="utf-8")

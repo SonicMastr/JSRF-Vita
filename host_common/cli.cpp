@@ -45,7 +45,7 @@ constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout", "--ab", "--
 // The shared parser's options with no value. File lines and argv expansion must agree on their shape (M15-D2).
 bool flag_option(std::string_view option) {
     constexpr std::string_view flags[] = {"--check-layout", "--hidden-window", "--deterministic", "--unpaced",
-                                          "--mute", "--stack-scrub", "--gpu-vertices"};
+                                          "--mute", "--stack-scrub", "--gpu-vertices", "--stock-clocks"};
     for (std::string_view flag : flags)
         if (option == flag) return true;
     return false;
@@ -71,7 +71,7 @@ const char* const kUsage =
     "            [--poke <addr>=<dword>@<frame> | *<pointer>+<offset>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
     "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
     "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2|null] [--gpu-vertices]\n"
-    "            [--rhi-census <private-report.json> (requires --renderer null)]\n"
+    "            [--rhi-census <private-report.json> (requires --renderer null)] [--stock-clocks]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -151,6 +151,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             continue;
         }
         if (a == "--gpu-vertices") { o.gpu_vertices = true; continue; }
+        if (a == "--stock-clocks") { o.stock_clocks = true; continue; }
         if (a == "--renderer") {
             const std::string value = i + 1 < argc ? argv[++i] : "";
             if (value == "sdlgpu") {

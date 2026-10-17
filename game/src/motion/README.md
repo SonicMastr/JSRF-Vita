@@ -12,3 +12,13 @@
 - A frame count of 0 or below would loop forever in the loop mode, as the original would.
 
 The row is in `game/hybrid/src/rows/motion.cpp`; the unit tests are `tests/game/test_motion_frame.cpp`. That +2 holds the frame count is inferred from this function's use of it.
+
+This row list also owns `game::find_key_interval` at 0x000B3E10, a read-only
+16-byte record helper implemented in `common/key_search.cpp`. Its interpolation
+caller is 0x000B45A0; no unverified class or record fields are named. ECX is
+unused except forwarding to recursion, so four stack arguments and RET 16 use
+a STDCALL row with an explicit empty footprint. Mixed double/float bounds,
+live constants, next-record reads, index/address wrapping and search order are
+retained. `tests/game/test_key_search.cpp` and the row-shape test cover behavior;
+the actual-game check reaches 72,785 original/native comparisons with matching
+hashes. [Qualification and remaining device gates](../../../docs/superpowers/notes/2026-10-13-m16-native-key-search.md).

@@ -43,6 +43,15 @@ using namespace ::game::recomp;
 
 void register_translation();
 
+// How each translated function reaches guest memory (game/recomp/cpu.h, spec M16-D9): through the global base and
+// the write hook on the hybrid host and in the tests, which observe writes; directly from one base held in a register
+// in a native build, which never installs a hook.
+#if defined(JSRF_RECOMP_DIRECT_MEMORY)
+using Memory = ::game::recomp::DirectMemory;
+#else
+using Memory = ::game::recomp::TrackedMemory;
+#endif
+
 #if defined(JSRF_RECOMP_HYBRID)
 // The hybrid host (spec M13-D11): every call goes to whatever is at the address now (the original, a decompiled row,
 // a library replacement, or another recompiled row), through a real x86 call.
@@ -56,9 +65,9 @@ void register_translation();
 // A native build (spec M13-D7): the return address goes on the guest stack as the original pushes it, and the callee
 // is a C++ function, reached through its slot so that an override the host installed runs in its place (spec
 // M14-D11); an external target or an indirect one goes through the runtime.
-#define JSRF_RC_CALL(target, fn, ret) do {{ c.esp -= 4; store32(c.esp, ret); fn##_slot(c); }} while (0)
-#define JSRF_RC_CALL_EXTERNAL(target, ret) do {{ c.esp -= 4; store32(c.esp, ret); call_external(c, target); }} while (0)
-#define JSRF_RC_CALL_INDIRECT(target, ret) do {{ c.esp -= 4; store32(c.esp, ret); call_indirect(c, target); }} while (0)
+#define JSRF_RC_CALL(target, fn, ret) do {{ c.esp -= 4; mem.store32(c.esp, ret); fn##_slot(c); }} while (0)
+#define JSRF_RC_CALL_EXTERNAL(target, ret) do {{ c.esp -= 4; mem.store32(c.esp, ret); call_external(c, target); }} while (0)
+#define JSRF_RC_CALL_INDIRECT(target, ret) do {{ c.esp -= 4; mem.store32(c.esp, ret); call_indirect(c, target); }} while (0)
 #define JSRF_RC_TAIL(target, fn) fn##_slot(c)
 #define JSRF_RC_TAIL_EXTERNAL(target) call_external(c, target)
 #define JSRF_RC_TAIL_INDIRECT(target) call_indirect(c, target)

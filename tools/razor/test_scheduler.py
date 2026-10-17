@@ -31,6 +31,7 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(thread['core_ms'], {'0': 40, '1': 10, '2': 0})
         self.assertEqual(thread['scheduled_ms'], 50)
         self.assertIn('Application core', markdown(report))
+        self.assertIn('render (99)', markdown(report))
 
     def test_duplicate_intervals_idle_threads_and_reserved_core_do_not_inflate_occupancy(self):
         report = self.report('''
@@ -51,6 +52,30 @@ class SchedulerTests(unittest.TestCase):
                 self.assertEqual(report['scheduler']['cores'], [])
                 self.assertIn('unavailable', markdown(report))
         self.assertFalse(self.report(pft=True)['scheduler']['available'])
+
+    def test_idle_coverage_distinguishes_recorded_spare_time_from_missing_events(self):
+        report = self.report('''
+            INSERT INTO Thread VALUES(3,8,89,'idle',1);
+            INSERT INTO ThreadBar VALUES(3,1,-10,50),(3,1,10,60),
+                (3,2,-10,110);
+        ''')
+        cores = report['scheduler']['cores']
+        self.assertEqual([c['recorded_idle_occupancy_percent'] for c in cores], [0,60,100])
+        self.assertEqual([c['recorded_coverage_percent'] for c in cores], [100,70,100])
+        self.assertEqual([c['unrecorded_percent'] for c in cores], [0,30,0])
+        self.assertEqual([c['idle_nonidle_overlap_percent'] for c in cores], [0,0,0])
+        self.assertIn('Recorded idle', markdown(report))
+
+    def test_conflicting_idle_and_active_bars_are_reported_without_inflating_coverage(self):
+        report = self.report('''
+            INSERT INTO Thread VALUES(3,8,89,'idle',1);
+            INSERT INTO ThreadBar VALUES(3,0,10,30),(3,0,10,30);
+        ''')
+        core = report['scheduler']['cores'][0]
+        self.assertEqual(core['recorded_coverage_percent'],100)
+        self.assertEqual(core['recorded_idle_occupancy_percent'],20)
+        self.assertEqual(core['idle_nonidle_overlap_percent'],20)
+        self.assertEqual(core['unrecorded_percent'],0)
 
     def test_rejects_malformed_scheduler_fields_and_orphan_intervals(self):
         for mutation in ('UPDATE ThreadBar SET Stop=Start-1',

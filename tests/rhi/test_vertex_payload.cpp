@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
 #include <rhi/vertex_payload.h>
+#include <rhi/vertex_constants.h>
 #include <rhi/native_vertices.h>
 #include <xshader/vertex_output.h>
 #include "gxm/vertex_fallback.h"
@@ -87,6 +88,77 @@ rhi::FrameList record_draw(std::shared_ptr<const rhi::VertexDrawData> data, rhi:
     std::memset(vertices, 0, sizeof vertices); // the caller's source dies on return
     return frame;
 }
+}
+
+TEST_CASE("owned constant registers store only values and diagnose boundary bits explicitly") {
+    // GPU-only recording has no numeric validity metadata to maintain on writes.
+    CHECK(sizeof(rhi::VertexConstantRegisters) == sizeof(rhi::VertexConstantRegisters::Values));
+    rhi::VertexConstantRegisters bank;
+    const uint32_t accepted[]={0,0x80000000u,0x00800000u,0x80800000u,0x5E800000u,0xDE800000u};
+    const uint32_t rejected[]={1,0x80000001u,0x007FFFFFu,0x5E800001u,0x7F800000u,0x7FC00000u,0x7F800001u};
+    for(size_t row:{size_t(0),size_t(64),size_t(191)}) for(size_t lane=0;lane<4;++lane) {
+        for(auto word:accepted) {
+            uint32_t value[4]{};value[lane]=word;
+            REQUIRE(bank.write(row,value,1));CHECK(bank.all_supported());
+            CHECK(std::memcmp(bank[row],value,16)==0);
+        }
+        for(auto word:rejected) {
+            uint32_t value[4]{};value[lane]=word;
+            REQUIRE(bank.write(row,value,1));CHECK_FALSE(bank.supported(row));
+            auto copy=bank;bank.clear();CHECK(bank.all_supported());
+            CHECK_FALSE(copy.all_supported());CHECK(std::memcmp(copy[row],value,16)==0);
+        }
+    }
+    CHECK_FALSE(bank.write(191,accepted,2));CHECK_FALSE(bank.write(193,nullptr,0));
+    CHECK_FALSE(bank.write(0,nullptr,1));CHECK(bank.all_supported());
+    CHECK(bank.write(192,nullptr,0));
+    const uint32_t values[8]={1,0,0,0,0,0,0,0};REQUIRE(bank.write(0,values,2));
+    REQUIRE(bank.write(1,bank[0],2)); // overlapping const view preserves copied bytes
+    CHECK_FALSE(bank.supported(0));CHECK_FALSE(bank.supported(1));CHECK(bank.supported(2));
+}
+
+TEST_CASE("constant validity follows selected immutable snapshot values") {
+    std::string reason;
+    auto shader=rhi::VertexProgramSnapshot::create(source_program(),{},reason);
+    REQUIRE_MESSAGE(bool(shader),reason);
+    REQUIRE(shader->lowered().constants == std::vector<uint8_t>{59});
+    rhi::VertexConstantRegisters bank;
+    uint32_t exceptional[4]={0x7F800001u,0,0,0};
+    REQUIRE(bank.write(97,exceptional,1)); // unbound signaling NaN must not reject
+    auto original=rhi::VertexDrawData::create(shader,bank,640,480,1,reason);
+    REQUIRE(bool(original));
+    CHECK(original->constants_supported());
+    REQUIRE(bank.write(59,exceptional,1));
+    auto rejected=rhi::VertexDrawData::create(shader,bank,640,480,1,reason);
+    REQUIRE(bool(rejected));
+    CHECK_FALSE(rejected->constants_supported());
+    CHECK(std::memcmp(rejected->constants()[0].data(),exceptional,16)==0);
+    const float repaired[4]={1,2,3,4};REQUIRE(bank.write(59,repaired,1));
+    auto current=rhi::VertexDrawData::create(shader,bank,640,480,1,reason);
+    REQUIRE(bool(current));
+    CHECK(current->constants_supported());
+    bank.clear();
+    CHECK(original->constants_supported());
+    CHECK_FALSE(rejected->constants_supported());
+    CHECK(std::memcmp(current->constants()[0].data(),repaired,16)==0);
+    // The raw-array API must derive exactly the same property without trusting
+    // an external boolean, and preserve exceptional bits for CPU fallback.
+    float raw[192][4]{};std::memcpy(raw[59],exceptional,16);
+    auto raw_data=rhi::VertexDrawData::create(shader,raw,640,480,1,reason);
+    REQUIRE(bool(raw_data));
+    CHECK_FALSE(raw_data->constants_supported());
+    auto frame=record_draw(raw_data);
+    const auto& draw=frame.draws()[0];
+    CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
+    CHECK(reason == "exceptional vertex constant requires CPU fallback");
+    auto program=source_program();program.code[0].relative=true;
+    xshader::VertexGlslLimits limits;limits.constants=192;limits.relative_constants=true;
+    auto relative=rhi::VertexProgramSnapshot::create(program,limits,reason);
+    REQUIRE_MESSAGE(bool(relative),reason);REQUIRE(relative->lowered().relative_constants);
+    REQUIRE(bank.write(97,exceptional,1));
+    auto full=rhi::VertexDrawData::create(relative,bank,640,480,1,reason);
+    REQUIRE(bool(full));CHECK_FALSE(full->constants_supported());
+    CHECK(full->constants().size()==192);
 }
 
 TEST_CASE("vertex payload owns exact microcode including words after END") {

@@ -41,6 +41,7 @@
 
 #include <cstring>
 #include <set>
+#include <map>
 #include <string>
 #include <type_traits>
 
@@ -67,6 +68,9 @@ std::set<DWORD> g_pixel_handles;
 
 // The vertex shaders' host state, keyed by their records' guest addresses (spec M14-D4).
 xkrnl::HostTable<VertexShaderState> g_vertex_states;
+// GPU-only270: retain the lowerer's exact rejection for draw-time diagnostics.
+// Like g_vertex_states, this is host state with the shader handle's lifetime.
+std::map<DWORD, std::string> g_gpu_vertex_program_failures;
 
 // A zeroed pool record of the fixed-size type T (nullptr when the pool is full).
 template <typename T>
@@ -85,6 +89,7 @@ DWORD vertex_record_address(DWORD handle) {
 void delete_vertex_shader(DWORD handle) {
     const DWORD record = vertex_record_address(handle);
     g_vertex_states.remove(record);
+    g_gpu_vertex_program_failures.erase(handle);
     detail::pool_free(guest_ptr<VertexShaderRecord>(record));
 }
 
@@ -163,6 +168,11 @@ VertexShaderState* vertex_shader(DWORD handle) {
     return g_vertex_states.find(vertex_record_address(handle));
 }
 
+const char* gpu_vertex_program_failure(DWORD handle) {
+    const auto found = g_gpu_vertex_program_failures.find(handle);
+    return found == g_gpu_vertex_program_failures.end() ? "GPU vertex program is unavailable" : found->second.c_str();
+}
+
 PixelShaderRecord* pixel_shader(DWORD handle) {
     if (handle == 0) return nullptr;
     if (!g_pixel_handles.count(handle)) {
@@ -178,6 +188,7 @@ void forget_shaders() {
     g_vertex_handles.clear();
     g_pixel_handles.clear();
     g_vertex_states.clear();
+    g_gpu_vertex_program_failures.clear();
 }
 
 }  // namespace detail
@@ -205,27 +216,32 @@ HRESULT XBOXAPI D3DDevice_CreateVertexShader(GuestPtr<const DWORD> declaration, 
     }
     if (pFunction) {
         rec->microcode.assign(pFunction, pFunction + detail::program_dwords(pFunction));
-        // M3b section 4.5 / M16-D6: decode and bind once; draws use the exact
-        // matched native kernel, or the existing prepared batch interpreter.
+        // M3b section 4.5 / M16-D6: decode and bind once. Prepared CPU state
+        // remains available when GPU recording is explicitly disabled.
         std::string err;
         rec->decoded = xshader::decode(rec->microcode.data(), rec->microcode.size(), rec->program, err);
         if (rec->decoded) {
             rec->prepared = xshader::prepare(rec->program);
             rec->native_kernel = xshader::find_native_vertex(rec->microcode.data(), rec->microcode.size());
-            if (detail::gpu_vertex_recording_enabled() && rec->inputs_ok && !rec->prepared.unsupported) {
+            if (detail::gpu_vertex_recording_enabled() && rec->inputs_ok) {
                 xshader::VertexGlslLimits limits;
-                // Experimental GLES2 admission: compile the complete bounded
-                // relative array; a smaller driver budget rejects to CPU.
+                // GPU-only270: the creation-time GPU lowerer decides support,
+                // independently of CPU reference opcode coverage. The NV2A
+                // constant file remains the complete 192-row relative array.
                 limits.constants = 192;
                 limits.relative_constants = true;
                 limits.declared_inputs = 0;
                 for (uint8_t i = 0; i < rec->inputs.count; ++i)
                     limits.declared_inputs |= uint16_t(1u << rec->inputs.registers[i].reg);
-                std::string fallback;
+                std::string creation_reason;
                 rec->gpu_program = rhi::VertexProgramSnapshot::create_microcode(
-                    rec->microcode.data(),rec->microcode.size(),limits,fallback,rec->native_kernel);
-                // Renderer capability is published separately before guest
-                // execution; an unavailable lowering retains the CPU path.
+                    rec->microcode.data(),rec->microcode.size(),limits,creation_reason,rec->native_kernel);
+                if (!rec->gpu_program)
+                    detail::g_gpu_vertex_program_failures[handle] = creation_reason.empty() ?
+                        "GPU vertex program creation failed without a diagnostic" : creation_reason;
+            } else if (rec->inputs_ok) {
+                detail::g_gpu_vertex_program_failures[handle] =
+                    "GPU recording was disabled at vertex shader creation";
             }
         }
         if (!rec->decoded) {
@@ -257,7 +273,7 @@ void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, GuestPtr<const floa
         xkrnl::warn_once("D3DDevice_SetVertexShaderConstant", DWORD(Register), "constants outside c[-96..95]; ignored");
         return;
     }
-    std::memcpy(s.vs_constants[first], pConstantData.get(), ConstantCount * 16);
+    s.vs_constants.write(size_t(first),pConstantData.get(),ConstantCount);
 }
 
 HRESULT XBOXAPI D3DDevice_CreatePixelShader(GuestPtr<const BYTE> pPSDef, GuestPtr<DWORD> pHandle) {

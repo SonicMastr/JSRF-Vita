@@ -41,8 +41,8 @@ def lanes(e, insn, op, count):
         if count > 1:
             base = e.tmp("ma")
             e.line(f"const uint32_t {base} = {addr};")
-            return [f"load32({base} + {4 * k}u)" for k in range(count)]
-        return [f"load32({addr})"]
+            return [f"mem.load32({base} + {4 * k}u)" for k in range(count)]
+        return [f"mem.load32({addr})"]
     raise Untranslatable("SSE operand")
 
 
@@ -104,10 +104,10 @@ def emit(e, insn):
         return
     if m == "movss":
         if dst.type == OP_MEM:
-            e.line(f"store32({e.address(insn, dst)}, {xmm(insn, src)}.lane[0]);")
+            e.line(f"mem.store32({e.address(insn, dst)}, {xmm(insn, src)}.lane[0]);")
         elif src.type == OP_MEM:
             r = xmm(insn, dst)
-            e.line(f"{r}.lane[0] = load32({e.address(insn, src)}); {r}.lane[1] = 0; {r}.lane[2] = 0; "
+            e.line(f"{r}.lane[0] = mem.load32({e.address(insn, src)}); {r}.lane[1] = 0; {r}.lane[2] = 0; "
                    f"{r}.lane[3] = 0;")
         else:
             e.line(f"{xmm(insn, dst)}.lane[0] = {xmm(insn, src)}.lane[0];")
@@ -118,13 +118,13 @@ def emit(e, insn):
             e.line(f"const uint32_t {addr} = {e.address(insn, dst)};")
             if m == "movaps":
                 e.line(f"if ({addr} & 15u) stop({hexu(insn.address)}, \"MOVAPS to a misaligned address\");")
-            e.line(f"store128({addr}, {xmm(insn, src)});")
+            e.line(f"mem.store128({addr}, {xmm(insn, src)});")
         elif src.type == OP_MEM:
             addr = e.tmp("ma")
             e.line(f"const uint32_t {addr} = {e.address(insn, src)};")
             if m == "movaps":
                 e.line(f"if ({addr} & 15u) stop({hexu(insn.address)}, \"MOVAPS from a misaligned address\");")
-            e.line(f"{xmm(insn, dst)} = load128({addr});")
+            e.line(f"{xmm(insn, dst)} = mem.load128({addr});")
         else:
             e.line(f"{xmm(insn, dst)} = {xmm(insn, src)};")
         return
@@ -134,12 +134,12 @@ def emit(e, insn):
             addr = e.tmp("ma")
             r = xmm(insn, src)
             e.line(f"const uint32_t {addr} = {e.address(insn, dst)};")
-            e.line(f"store32({addr}, {r}.lane[{k0}]); store32({addr} + 4u, {r}.lane[{k0 + 1}]);")
+            e.line(f"mem.store32({addr}, {r}.lane[{k0}]); mem.store32({addr} + 4u, {r}.lane[{k0 + 1}]);")
         else:
             addr = e.tmp("ma")
             r = xmm(insn, dst)
             e.line(f"const uint32_t {addr} = {e.address(insn, src)};")
-            e.line(f"{r}.lane[{k0}] = load32({addr}); {r}.lane[{k0 + 1}] = load32({addr} + 4u);")
+            e.line(f"{r}.lane[{k0}] = mem.load32({addr}); {r}.lane[{k0 + 1}] = mem.load32({addr} + 4u);")
         return
     if m in ("movhlps", "movlhps"):
         d, s = xmm(insn, dst), xmm(insn, src)
@@ -209,10 +209,10 @@ def emit(e, insn):
         return
     if m == "stmxcsr":
         # PE reported set (game/recomp/ops.h, kMxcsrPrecision): the translation does not collect its own SSE flags.
-        e.line(f"store32({e.address(insn, dst)}, c.mxcsr | kMxcsrPrecision);")
+        e.line(f"mem.store32({e.address(insn, dst)}, c.mxcsr | kMxcsrPrecision);")
         return
     if m == "ldmxcsr":
-        e.line(f"c.mxcsr = load32({e.address(insn, dst)});")
+        e.line(f"c.mxcsr = mem.load32({e.address(insn, dst)});")
         return
     if m == "movd":
         if dst.type == OP_REG and insn.reg_name(dst.reg).startswith("xmm"):
@@ -234,9 +234,9 @@ def emit(e, insn):
         if dst.type == OP_REG and src.type == OP_REG:
             e.line(f"{mm(dst)} = {mm(src)};")
         elif dst.type == OP_REG:
-            e.line(f"{mm(dst)} = load64({e.address(insn, src)});")
+            e.line(f"{mm(dst)} = mem.load64({e.address(insn, src)});")
         else:
-            e.line(f"store64({e.address(insn, dst)}, {mm(src)});")
+            e.line(f"mem.store64({e.address(insn, dst)}, {mm(src)});")
         return
     if m == "emms":
         return

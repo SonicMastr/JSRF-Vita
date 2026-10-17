@@ -55,6 +55,28 @@ void log_free_memory(const char* phase) {
                scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
 #endif
 }
+void raise_clocks() {
+#if defined(__vita__)
+    // Installed psp2/power.h: each setter takes MHz and returns a negative error code when refused. The GPU and its
+    // crossbar run the frame's vertex and fragment jobs, which bound the frame rate (M16 GPU dive: ~49 ms vertex and
+    // ~55 ms fragment per frame at the default 111 MHz); the ARM clock bounds the game thread.
+    struct Setting {
+        const char* name;
+        int (*set)(int);
+        int mhz;
+    };
+    const Setting settings[] = {{"ARM", scePowerSetArmClockFrequency, 444},
+                                {"bus", scePowerSetBusClockFrequency, 222},
+                                {"GPU", scePowerSetGpuClockFrequency, 222},
+                                {"crossbar", scePowerSetGpuXbarClockFrequency, 166}};
+    for (const Setting& s : settings) {
+        const int result = s.set(s.mhz);
+        if (result < 0)
+            log::write(log::Level::Warn, "Vita clocks: setting %s to %d MHz failed 0x%08X", s.name, s.mhz,
+                       unsigned(result));
+    }
+#endif
+}
 }  // namespace host::native_host::vita
 
 // Installed newlib libc.a, lib_a-sbrk.o, _init_vita_heap +0x22..0x30 reads this weak override before main (M15 note).

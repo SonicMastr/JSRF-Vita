@@ -3,6 +3,8 @@
 # portable C++ and builds on every target.
 add_library(native_runtime STATIC runtime/guest_calls.cpp runtime/guest_memory.cpp runtime/kernel_imports.cpp
   runtime/overrides.cpp runtime/game_overrides.cpp runtime/game_services.cpp runtime/x87_profile.cpp)
+target_sources(native_runtime PRIVATE runtime/model_walker_install.cpp)
+target_sources(native_runtime PRIVATE runtime/material_record_install.cpp)
 target_include_directories(native_runtime PUBLIC runtime)
 # The decompiled functions' overrides (runtime/game_overrides.cpp, spec M14-D11) name the core's functions, whose
 # headers are private to it (game/src), from the override lists the hybrid host shares (game/overrides/).
@@ -15,7 +17,7 @@ target_link_libraries(native_runtime PRIVATE xplat)
 # jsrf-native, the executable (spec M14-D9): on every desktop host but 32-bit Windows, where jsrf.exe runs the game
 # and the translation is built for the hybrid host's calls (game/CMakeLists.txt, JSRF_RECOMP_HYBRID).
 if(NOT JSRF_BUILD_HOST AND (NOT JSRF_VITA OR TARGET game_recomp))
-  add_executable(jsrf-native main.cpp boot.cpp)
+  add_executable(jsrf-native main.cpp boot.cpp vita_capture_control.cpp)
   target_link_libraries(jsrf-native PRIVATE native_runtime jsrf_host_common xd3d8 xdsound xapi rhi xplat)
   if(TARGET game_recomp)
     target_link_libraries(jsrf-native PRIVATE game_recomp)
@@ -27,6 +29,7 @@ if(NOT JSRF_BUILD_HOST AND (NOT JSRF_VITA OR TARGET game_recomp))
   add_dependencies(jsrf-native jsrf_native_symbols)
   if(VITA)
     target_sources(jsrf-native PRIVATE vita/budget.cpp)
+    target_compile_definitions(jsrf-native PRIVATE JSRF_RAZOR_GPU_CAPTURE_FRAME=${JSRF_RAZOR_GPU_CAPTURE_FRAME})
     target_link_libraries(jsrf-native PRIVATE SceProcessmgr_stub ScePower_stub)
     # UNSAFE for vitaGL's contiguous memory and DMA, as in the smoke app (M15-D1).
     vita_create_self(jsrf.self jsrf-native UNSAFE)

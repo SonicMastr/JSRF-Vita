@@ -503,6 +503,50 @@ TEST_CASE("Programs vertex pairs: point outputs have separate identities and ret
     CHECK(context.identities.size() == 5);
 }
 
+TEST_CASE("Programs vertex pairs: point lowering preserves declared inputs and undeclared zero") {
+    shader_calls = 0;
+    gl::Functions gl{};
+    gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;
+    gl.UseProgram = &object_action; gl.Uniform1i = &set_sampler;
+    CacheContext context;
+    gles2::Programs programs(gl,&context);
+    std::string reason;
+    REQUIRE(programs.create(reason));
+
+    xshader::Instruction color;
+    color.mac = xshader::MacOp::Mov; color.a.type = xshader::RegType::Input;
+    color.input_index = 0; color.output = xshader::Output::D0; color.output_mask = 15;
+    auto position = color;
+    position.input_index = 3; position.output = xshader::Output::Pos; position.final = true;
+    xshader::VertexGlslLimits limits;
+    limits.declared_inputs = uint16_t(1u << 3);
+    auto shader = VertexProgramSnapshot::create(xshader::Program{{color,position}},limits,reason);
+    REQUIRE_MESSAGE(bool(shader),reason);
+    REQUIRE(shader->lowered().inputs == std::vector<uint8_t>{3});
+
+    float constants[192][4]{};
+    DrawCall draw; draw.program.vertex = VertexMode::Nv2a; draw.prim = Prim::PointList;
+    draw.vertex_data = VertexDrawData::create(shader,constants,640,480,1,reason);
+    REQUIRE_MESSAGE(bool(draw.vertex_data),reason);
+    draw.layout.stride = 16; draw.layout.count = 1;
+    draw.layout.attributes[0] = {AttribSlot(0),AttribType::Float4,0};
+    context.hit = false; context.defer = true;
+    CHECK(programs.vertex(draw,reason) == nullptr);
+    CHECK(reason == "NV2A pair queued for next startup");
+    REQUIRE(context.queued.size() == 1);
+    const auto& plan = context.queued.front();
+    // glsl_vertex.cpp's undeclared-input rule must survive the point entry:
+    // introducing v0 would shift the physical position binding for v3.
+    CHECK(plan.attributes == std::vector<std::string>{"nv_input_3"});
+    CHECK(plan.vertex.find("nv_input_0") == std::string::npos);
+    CHECK(plan.vertex.find("vec4 nv_a = vec4(0.0).xyzw;") != std::string::npos);
+    CHECK(plan.strict_vertex);
+    CHECK(gles2::shader_plan_identity(plan) == context.identities.back());
+    CHECK(programs.vertex(draw,reason) == nullptr);
+    CHECK(context.queued.size() == 1);
+    CHECK(shader_calls == 0);
+}
+
 TEST_CASE("Programs vertex pairs: snapshot identity is owned and equal sources still share handles") {
     gl::Functions gl{};
     gl.DeleteProgram = &delete_program; gl.GetUniformLocation = &uniform_location;

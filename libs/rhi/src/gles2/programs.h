@@ -1,5 +1,5 @@
 #pragma once
-// The GLES2 backend's GPU programs (spec M13 §3, M15): the fixed vertex program linked with each pixel program (the
+// The GLES2 backend's GPU programs (spec M13 Â§3, M15): the fixed vertex program linked with each pixel program (the
 // stage program and the combiner program), and the present program that shows the back buffer. The GLSL ES 1.00
 // sources are shaders/*.glsl, embedded at build time (libs/rhi/cmake/embed_glsl.cmake) and compiled when the backend
 // starts. On the Vita, vitaGL compiles them through its GLSL-to-Cg translator and vitaShaRK (gles2/context_vita.cpp).
@@ -10,6 +10,7 @@
 #include <rhi/vertex_payload.h>
 
 #include "gles2/gl_api.h"
+#include "gles2/program_binding_cache.h"
 #include "gles2/draw_uniforms.h"
 #include "gles2/combiner_source.h"
 #include "gles2/stage_source.h"
@@ -63,7 +64,7 @@ struct UniformSlot {
     gl::GLint* location;
 };
 // Every uniform a program of `kind` reads, pointing into `program`. An array is named bare ("rgb_inputs", never
-// "rgb_inputs[0]"): GLES 2.0 §2.10.4 accepts both for its first element, but vitaGL's glGetUniformLocation hands the
+// "rgb_inputs[0]"): GLES 2.0 Â§2.10.4 accepts both for its first element, but vitaGL's glGetUniformLocation hands the
 // name to sceGxmProgramFindParameterByName, which knows an array only by its bare name (custom_shaders.o).
 std::vector<UniformSlot> uniform_slots(FixedProgram& program, ProgramKind kind);
 // The name of the first uniform a program of `kind` reads whose location is -1, or "" when it has them all.
@@ -77,15 +78,24 @@ struct PresentProgram {
 struct NativeVertexProgram {
     FixedProgram pixel;
     gl::GLint target = -1;
+    gl::GLint arithmetic_special = -1;
+    mutable bool arithmetic_initialized = false;
     gl::GLint texture_scale[2] = {-1,-1};
     gl::GLint relative_constants = -1;
     std::vector<gl::GLint> constants;
+
 };
 
 class Programs {
 public:
     explicit Programs(const gl::Functions& gl, GlContext* context = nullptr) : gl_(gl), context_(context) {}
     ~Programs();
+    // Renderer and admission code share one current-program owner. Uniform
+    // caches remain attached to each linked program and are not changed here.
+    void use_program(gl::GLuint program) {
+        program_binding_.bind(gl_, context_ ? static_cast<const void*>(context_) : this, program);
+    }
+    void invalidate_program_binding() { program_binding_.invalidate(); }
     Programs(const Programs&) = delete;
     Programs& operator=(const Programs&) = delete;
 
@@ -103,8 +113,8 @@ public:
     const FixedProgram& combiner(const DrawCall& draw, std::string& reason);
     // Two lazy point entries retain the ordinary vertex semantics plus PSIZE.
     const FixedProgram* points(bool combiners, std::string& reason);
-    // nullptr supplies a remembered rejection reason; caller renders the
-    // same owned draw through the CPU fallback. Numeric constants are uniforms.
+    // nullptr supplies a remembered failure reason; the GPU-only caller fails
+    // the frame. Numeric constants are uniforms, never per-draw admission input.
     const NativeVertexProgram* vertex(const DrawCall& draw, std::string& reason);
     // A pre-existing error, or an unexpected admission error, must still fail
     // the frame. Handled allocation rejection alone allows generic fallback.
@@ -120,6 +130,15 @@ private:
     bool link_fixed(const char* fragment_name, const char* fragment_source, ProgramKind kind, FixedProgram& out,
                     std::string& err);
 
+    void delete_program(gl::GLuint program) {
+        invalidate_program_binding();
+        gl_.DeleteProgram(program);
+    }
+    void record_admission_error(gl::GLenum error) {
+        invalidate_program_binding();
+        admission_error_ = error;
+    }
+    ProgramBindingCache program_binding_;
     const gl::Functions& gl_;
     GlContext* context_ = nullptr;
     FixedProgram stages_;

@@ -34,31 +34,32 @@ int __fastcall fast_wide(uint64_t, int) { return 0; }
 
 // The rows of each area (spec M12-D9), planted ones included, in table order:
 // - rng: the RNG's 3 (spec M7) and the planted rng_next_unit;
-// - matrix: MMATRIX's 41 (spec M9 §4, M10 §4, M11 §4): the stack (13), translations, scales and transforms (15),
+// - matrix: MMATRIX's 41 (spec M9 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§4, M10 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§4, M11 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§4): the stack (13), translations, scales and transforms (15),
 //   rotations and products (8), look-at, inverse and angles (3), create and destroy (2);
-// - math: the math library's vectors (20), scalars (14), angles (8) and geometry (15, spec M10 §4), and the angle
-//   table (3, spec M11 §4);
+// - math: the math library's vectors (20), scalars (14), angles (8) and geometry (15, spec M10 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§4), and the angle
+//   table (3, spec M11 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§4);
 // - xapi: XAPILIB's heap (blocks, ranges and GetProcessHeap 7; ranges, commits, coalescing, segments, decommits and
-//   growth 6; the entry points 6; XAPI's wrappers 4) and XAPI's virtual memory (2, spec M11 §4);
-// - crt: the CRT's heap front end (7, spec M11 §4), and _atol with its isspace (2, spec M12-D11);
-// - progress: the game-progress object at 0x001EFFB0 (66, spec M12 §3) and its default records, 0x00077400 (1);
+//   growth 6; the entry points 6; XAPI's wrappers 4) and XAPI's virtual memory (2, spec M11 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§4);
+// - crt: the CRT's heap front end (7, spec M11 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§4), and _atol with its isspace (2, spec M12-D11);
+// - progress: the game-progress object at 0x001EFFB0 (66, spec M12 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§3) and its default records, 0x00077400 (1);
 // - media: the media loader's handlers, the zone list and a folded list helper (22), and the three functions outside
-//   S1 they call (3);
+//   S1 they call (3), and the stereo nibble decoder (1);
 // - graffiti: the graffiti-spot registry at 0x002314B0 (21), the spot task (3) and the spot group (4);
 // - task: the root task class (4) and its killing (2), the task manager (6), and chains of children (1);
 // - text: the text printer, the checkpoint list and the light (22), two folded setters (2), and the second batch:
 //   printing (4), the checkpoints' and the light's task methods (5 and 3), and a drawing object's constructor (1);
 // - collision: the collision world's entry list and block release (2);
 // - draw: the drawing object's constructor and the volume transform (2);
-// - motion, random, digits: the animation frame step, the seeded generator, decimal digits (1 each).
+// - motion: the animation frame step and a read-only interval search (2);
+// - random, digits: the seeded generator and decimal digits (1 each).
 struct AreaCount {
     const char* name;
     size_t rows;
 };
 constexpr AreaCount kAreaRows[] = {{"rng", 4},      {"matrix", 41},  {"math", 60},     {"xapi", 25},   {"crt", 9},
-                                    {"progress", 67}, {"media", 25},  {"graffiti", 28}, {"task", 13},   {"text", 37},
-                                    {"collision", 2}, {"draw", 2},    {"motion", 1},    {"random", 1},  {"digits", 1}};
-constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 67 + 25 + 28 + 13 + 37 + 2 + 2 + 1 + 1 + 1;
+                                    {"progress", 67}, {"media", 26},  {"graffiti", 28}, {"task", 13},   {"text", 37},
+                                    {"collision", 2}, {"draw", 2},    {"motion", 2},    {"random", 1},  {"digits", 1}};
+constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 67 + 26 + 28 + 13 + 37 + 2 + 2 + 2 + 1 + 1;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {
@@ -258,4 +259,20 @@ TEST_CASE("both hosts expand the override lists alike: each row's convention, st
         ++compared;
     }
     CHECK(compared == native::game_overrides().size());
+}
+
+TEST_CASE("key search row keeps four stack words and RET 16 with a read-only footprint") {
+    const auto* row = game::find_replacement("find_key_interval");
+    REQUIRE(row);
+    CHECK(row->address == 0x000B3E10u);
+    CHECK(row->convention == game::Convention::Stdcall);
+    CHECK(row->stack_dwords == 4);
+    CHECK(row->returns == game::Returns::Eax);
+    CHECK(row->result_bytes == 4);
+    REQUIRE(row->footprint);
+    const uint32_t stack[] = {0x1000, 0x41200000, 0, 3};
+    game::Footprint result;
+    row->footprint({0xDEADBEEF, 0xFFFFFFFF, stack, 4}, result);
+    CHECK(result.count == 0);
+    CHECK_FALSE(result.overflowed);
 }

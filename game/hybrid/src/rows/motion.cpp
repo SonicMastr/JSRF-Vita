@@ -4,6 +4,7 @@
 
 #include "footprints.h"
 #include "motion/motion.h"
+#include "common/key_search.h"
 
 namespace game::rows {
 

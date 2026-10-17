@@ -9,6 +9,33 @@
 #include "xapi/heap.h"
 
 namespace game::footprints {
+void nibble_decoder_outputs(const FootprintCall& call, Footprint& out) {
+    if (!call.stack || call.stack_count < 8) {
+        out.overflowed = true;
+        return;
+    }
+    const auto add_span = [&](uint32_t address, uint64_t bytes) {
+        // A/B cannot snapshot a wrapped guest run. Stop instead of silently
+        // truncating the decoder's maximum output footprint (M9-D7).
+        if (bytes > UINT32_MAX || uint64_t(address) + bytes > (uint64_t(1) << 32))
+            out.overflowed = true;
+        else
+            out.add(address, uint32_t(bytes));
+    };
+    const uint32_t count = call.stack[1];
+    // 0x00144F91-0x00144FA7 tests the signed pair count. Each positive pair
+    // writes 32 signed words/channel; an odd trailing block is not decoded.
+    if (count >= 2 && count < 0x80000000u) {
+        const uint64_t pcm_bytes = uint64_t(count / 2) * 64;
+        add_span(call.stack[2], pcm_bytes);
+        add_span(call.stack[4], pcm_bytes);
+    }
+    // 0x001451DC-0x001451F7 flushes both two-word histories. Marker exits
+    // skip that flush; retaining unchanged regions is safe for ordinary calls.
+    add_span(call.stack[3], 4);
+    add_span(call.stack[5], 4);
+}
+
 namespace {
 
 // The current cell's guest address (the value of 0x00264C04) and the current matrix's (the cell's value).

@@ -6,6 +6,7 @@
 #include <xshader/glsl_vertex.h>
 #include <xshader/batch.h>
 #include <xshader/native_vertex.h>
+#include "rhi/vertex_constants.h"
 
 namespace rhi {
 class VertexProgramSnapshot {
@@ -22,9 +23,9 @@ public:
     const xshader::VertexGlsl& lowered() const { return lowered_; }
     const xshader::PreparedProgram& prepared() const { return prepared_; }
     xshader::NativeVertexKernel native_kernel() const { return native_kernel_; }
-    // Cached at shader creation: if the whole preliminary binding envelope
-    // is safe, draws need only the existing bit scan, without grouped bounds.
-    bool binding_bounds_sufficient() const { return binding_bounds_sufficient_; }
+    // Explicit reference diagnostic only. GPU execution never calls this
+    // interval proof, including while creating a shader snapshot.
+    bool binding_bounds_sufficient() const;
 private:
     VertexProgramSnapshot(xshader::Program program, xshader::VertexGlsl lowered, xshader::NativeVertexKernel kernel,
                           std::vector<uint32_t> microcode = {});
@@ -34,7 +35,6 @@ private:
     // Caller supplies only a static kernel verified by full microcode equality
     // (M16-D6); no guest pointer or shader-handle lifetime reaches the renderer.
     xshader::NativeVertexKernel native_kernel_ = nullptr;
-    bool binding_bounds_sufficient_ = false;
     std::vector<uint32_t> microcode_;
     std::vector<uint8_t> used_inputs_; // all referenced v registers, including undeclared zero inputs
 };
@@ -43,15 +43,23 @@ class VertexDrawData {
 public:
     static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
         const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason);
+    static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
+        const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason);
     const VertexProgramSnapshot& shader() const { return *shader_; }
     const std::shared_ptr<const VertexProgramSnapshot>& shader_snapshot() const { return shader_; }
     const std::vector<std::array<float, 4>>& constants() const { return constants_; }
+    // Explicit CPU-reference diagnostic. GPU recording and execution never
+    // classify constant values; snapshots retain their exact bound bits.
+    bool constants_supported() const;
     float width() const { return width_; }
     float height() const { return height_; }
     float depth_scale() const { return depth_scale_; }
 private:
     VertexDrawData(std::shared_ptr<const VertexProgramSnapshot>, std::vector<std::array<float, 4>>,
                    float width, float height, float depth_scale);
+    static std::shared_ptr<const VertexDrawData> create_owned(std::shared_ptr<const VertexProgramSnapshot>,
+        const float (&constants)[192][4],
+        float width, float height, float depth_scale, std::string& reason);
     std::shared_ptr<const VertexProgramSnapshot> shader_;
     std::vector<std::array<float, 4>> constants_; // only the shader's static bindings, in their order
     float width_, height_, depth_scale_;

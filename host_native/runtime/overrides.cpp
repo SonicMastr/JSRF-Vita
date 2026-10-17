@@ -199,6 +199,27 @@ bool override_with_trap(uint32_t address, const char* name) {
     return install(address, o);
 }
 
+bool override_with_function(uint32_t address, game::recomp::Function entry) {
+    if (!entry) return false;
+    std::lock_guard<std::mutex> guard(g_lock);
+    if (!game::recomp::set_override(address, entry)) return false;
+    g_overridden.push_back(address);
+    return true;
+}
+
+bool game_row_matches(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto current = game::recomp::find_function(address);
+    for (size_t i = 0; i < g_used; ++i) {
+        const Override& row = g_overrides[i];
+        if (row.address != address || current != kBridges[i]) continue;
+        return row.game_row && row.entry == entry && row.shape.stack_bytes == shape.stack_bytes &&
+               row.shape.callee_pops == shape.callee_pops && row.shape.result_in_eax == shape.result_in_eax &&
+               row.shape.result_in_edx == shape.result_in_edx;
+    }
+    return false;
+}
+
 void set_trap_handler(TrapHandler handler) {
     g_trap = handler ? handler : &default_trap;
 }

@@ -10,6 +10,10 @@ bool IndexedVertices::compact(const uint8_t* source, uint32_t stride, uint32_t v
     // RHI's U16 index domain, including index 65535 (M3b primitive contract).
     if (!source || !indices || !stride || !vertex_count || vertex_count > 65536 || !index_count)
         return false;
+    // M16 native-hierarchy: avoid remapping when occurrences cover the span
+    // by count. Duplicates can hide profitable compaction; retaining the raw
+    // GPU inputs still preserves every fetched vertex and primitive order.
+    if (index_count >= vertex_count) return false;
     remap_.assign(vertex_count, UINT32_MAX);
     indices_.resize(index_count);
     for (uint32_t i = 0; i < index_count; ++i) {
