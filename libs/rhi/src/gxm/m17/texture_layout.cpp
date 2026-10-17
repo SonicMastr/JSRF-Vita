@@ -73,6 +73,22 @@ void reorder_bc(TextureFormat format, const uint8_t* src, uint32_t width, uint32
     }
 }
 
+uint64_t swizzled_level_bytes(const TextureDesc& desc, uint32_t level) {
+    if (level >= desc.mip_levels || desc.format == TextureFormat::D24S8) return 0;
+    const uint32_t padded_width = padded_extent(desc.width), padded_height = padded_extent(desc.height);
+    if (desc.format == TextureFormat::RGBA8)
+        return uint64_t(std::max(padded_width >> level, 1u)) * std::max(padded_height >> level, 1u) * 4;
+    const uint32_t storage_width = std::max(padded_width >> level, 4u), storage_height = std::max(padded_height >> level, 4u);
+    const uint32_t block_bytes = desc.format == TextureFormat::BC1 ? 8 : 16;
+    return uint64_t(storage_width / 4) * (storage_height / 4) * block_bytes;
+}
+
+uint64_t swizzled_texture_bytes(const TextureDesc& desc) {
+    uint64_t total = 0;
+    for (uint32_t level = 0; level < desc.mip_levels; ++level) total += swizzled_level_bytes(desc, level);
+    return total;
+}
+
 uint32_t linear_target_stride(uint32_t width) { return (width + 7) & ~7u; }
 
 } // namespace rhi::gxm::m17

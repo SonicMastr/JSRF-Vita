@@ -41,4 +41,13 @@ void normalize_ubc2_block(const uint8_t* src, uint8_t* dst);
 // sceGxmTextureInitLinear's implicit stride). Four bytes per pixel for RGBA8.
 uint32_t linear_target_stride(uint32_t width);
 
+// The bytes a level of a swizzled Sampled texture takes in the texture arena, and the whole chain's (the levels are packed
+// one after another, SDK graphics guide 6.5). The storage extents are the base level's padded (power-of-two) extents
+// halved per level, as reorder_bc's long form takes them: RGBA8 stores max(padded >> level, 1) pixels a side, and a
+// block format at least one 4x4 block (8 bytes for BC1, 16 for BC2). A level past `mip_levels` and a target format
+// (D24S8) have no swizzled storage and give 0. A non-power-of-two Sampled texture is refused by the renderer (M17-D7);
+// this still sizes it from its padded extents, so a census can count it.
+uint64_t swizzled_level_bytes(const TextureDesc& desc, uint32_t level);
+uint64_t swizzled_texture_bytes(const TextureDesc& desc);
+
 } // namespace rhi::gxm::m17

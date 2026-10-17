@@ -118,3 +118,30 @@ TEST_CASE("GXM M17 linear target stride rounds the width up to eight pixels") {
     CHECK(linear_target_stride(640) == 640);
     CHECK(linear_target_stride(641) == 648);
 }
+
+// ---- the arena bytes of a swizzled texture (M17-D7, plan Task 23's census) ----
+TEST_CASE("GXM M17 swizzled RGBA8 bytes sum the chain down to one pixel") {
+    CHECK(swizzled_texture_bytes({TextureFormat::RGBA8, 8, 4, 1}) == 8 * 4 * 4);
+    // 8x4, 4x2, 2x1, 1x1 pixels.
+    CHECK(swizzled_texture_bytes({TextureFormat::RGBA8, 8, 4, 4}) == (32 + 8 + 2 + 1) * 4);
+    CHECK(swizzled_level_bytes({TextureFormat::RGBA8, 8, 4, 4}, 1) == 8 * 4);
+    CHECK(swizzled_level_bytes({TextureFormat::RGBA8, 8, 4, 4}, 3) == 4);
+}
+TEST_CASE("GXM M17 swizzled block formats bottom out at one 4x4 block per level") {
+    // BC1 8x8: 2x2 blocks, then the halved storage 4x4 (one block), then one block for the 2x2 level.
+    CHECK(swizzled_level_bytes({TextureFormat::BC1, 8, 8, 3}, 0) == 4 * 8);
+    CHECK(swizzled_level_bytes({TextureFormat::BC1, 8, 8, 3}, 1) == 8);
+    CHECK(swizzled_level_bytes({TextureFormat::BC1, 8, 8, 3}, 2) == 8);
+    CHECK(swizzled_texture_bytes({TextureFormat::BC1, 8, 8, 3}) == 4 * 8 + 8 + 8);
+    // BC2 16x4: 4x1 blocks of 16 bytes.
+    CHECK(swizzled_texture_bytes({TextureFormat::BC2, 16, 4, 1}) == 4 * 16);
+    // A 1x1 BC1 texture is one block.
+    CHECK(swizzled_texture_bytes({TextureFormat::BC1, 1, 1, 1}) == 8);
+}
+TEST_CASE("GXM M17 swizzled bytes pad a non-power-of-two extent and count no target format") {
+    CHECK(swizzled_texture_bytes({TextureFormat::RGBA8, 3, 2, 1}) == 4 * 2 * 4);
+    CHECK(swizzled_texture_bytes({TextureFormat::RGBA8, 5, 5, 1}) == 8 * 8 * 4);
+    CHECK(swizzled_texture_bytes({TextureFormat::D24S8, 64, 64, 1, TextureUsage::DepthTarget}) == 0);
+    // Levels past the chain's end have no storage.
+    CHECK(swizzled_level_bytes({TextureFormat::RGBA8, 8, 4, 2}, 2) == 0);
+}
