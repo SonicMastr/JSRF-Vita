@@ -28,15 +28,17 @@
 
 namespace rhi::gxm::m17 {
 
-constexpr uint16_t kBackBufferWidth = 640;
-constexpr uint16_t kBackBufferHeight = 480;
+// The Xbox frame (plan ruling R2): the ONE definition of the back buffer's size, used by the planner, the budget and the
+// device. (The display's size is kDisplayTargetWidth/Height in present_plan.h.)
+constexpr uint32_t kBackBufferWidth = 640;
+constexpr uint32_t kBackBufferHeight = 480;
 
 // The surface a pass draws on. The back buffer is {0, 0, 640, 480, false}. A target with a depth texture names both. A
 // target without one has depth 0 and scratch = true: its depth is the scratch surface of its size.
 struct SurfaceKey {
     TextureId color = 0;
     TextureId depth = 0;
-    uint16_t w = kBackBufferWidth, h = kBackBufferHeight;
+    uint16_t w = uint16_t(kBackBufferWidth), h = uint16_t(kBackBufferHeight);
     bool scratch = false;
 };
 bool operator==(const SurfaceKey& a, const SurfaceKey& b);

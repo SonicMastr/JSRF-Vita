@@ -16,6 +16,7 @@
 #include <functional>
 #include <string>
 
+#include "gxm/m17/statistics.h"
 #include "gxm/m17/vita/device.h"
 
 namespace rhi::gxm::m17::vita {
@@ -53,5 +54,15 @@ bool create_target_size(Device& device, uint32_t width, uint32_t height, uint32_
                         std::string& err);
 // The same with kLateSizeScenesPerFrame and the stderr log, for a size first seen after start.
 bool create_target_size(Device& device, uint32_t width, uint32_t height, std::string& err);
+
+// ---- scenesPerFrame (M17-D3): ONE counter per size, ONE reset, ONE overflow statistic ----
+//
+// A frame starts: every size's scenes_this_frame restarts at zero. SceneRunner::begin_frame calls this; nothing else resets
+// the counts (not the present), so a frame that has no present is counted correctly too.
+void reset_scene_counts(Device& device);
+// A scene is begun on `size` (a pass's, or the present's): it counts against the size's scenesPerFrame. Returns true when it
+// is beyond the limit, after adding it to BackendStats::scenes_per_frame_overflows, the one overflow statistic
+// ("GXM targets: scenes-per-frame overflows"). The scene is still begun: libgxm only makes the CPU wait in sceGxmBeginScene.
+bool count_scene(TargetSize& size, BackendStats& stats);
 
 }  // namespace rhi::gxm::m17::vita

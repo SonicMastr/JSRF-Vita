@@ -41,7 +41,7 @@ struct DeviceOptions {
 //      parameter buffer) and the notification word;
 //   3. the budget (render-target driver sizes are asked from libgxm), checked against 112 MiB of CDRAM and 26 MiB of
 //      contiguous memory, then each pool allocated and mapped once, logging "gxm memory: <pool> <kind> <mapping> <bytes>";
-//   4. the context with its rings, and the W clamp disabled once (the NV2A vertex tail clamps W already, spec M17-D4);
+//   4. the context with its rings (the W clamp and two-sided state are per scene: DrawEmitter::scene_began, spec M17-D4);
 //   5. the shader patcher over its three pools;
 //   6. the back buffer's colour and DF32_S8 surfaces, the display buffers (zeroed once) with their surfaces and sync
 //      objects, the sequential index buffer, the texture arena with its constant prefix, the frame slots, and one render

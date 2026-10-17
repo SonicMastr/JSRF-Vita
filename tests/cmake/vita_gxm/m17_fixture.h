@@ -9,8 +9,10 @@
 
 #include "gxm/m17/geometry_plan.h"
 #include "gxm/m17/slot_ring.h"
+#include "gxm/m17/statistics.h"
 #include "gxm/m17/vita/device_vita.h"
 #include "gxm/m17/vita/display_vita.h"
+#include "gxm/m17/vita/target_sizes.h"
 #include "gxm_shim.h"
 #include "gxm_test.h"
 
@@ -26,6 +28,7 @@ struct DeviceFixture {
     vita::DeviceOptions options;
     std::vector<std::string> log;
     std::string err;
+    rhi::gxm::m17::BackendStats stats;   // what the present reports into (the one scenes-per-frame overflow counter)
 
     DeviceFixture() {
         shim_reset();

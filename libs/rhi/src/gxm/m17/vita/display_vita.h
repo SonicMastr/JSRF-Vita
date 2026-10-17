@@ -14,6 +14,7 @@
 #include <atomic>
 #include <string>
 
+#include "gxm/m17/statistics.h"
 #include "gxm/m17/vita/device.h"
 
 namespace rhi::gxm::m17::vita {
@@ -45,8 +46,9 @@ bool start_display(Device& device, std::string& err);
 // Draws and queues one frame's present: a scene on the 960x544 target into the next display buffer (begin scene with
 // that buffer's sync object as the fragment sync, the quad, an end scene that signals the fragment notification
 // {serials.word, serials.next}, then serials.submitted = serials.next++ as every scene does), then sceGxmPadHeartbeat
-// under Razor, then sceGxmDisplayQueueAddEntry(front sync, back sync). It is the frame's last scene and ends the frame:
-// every size's scenes_this_frame is reset. The caller invalidates the shadow with present_touched_fields() afterwards.
-bool present(Device& device, const PresentPrograms& programs, std::string& err);
+// under Razor, then sceGxmDisplayQueueAddEntry(front sync, back sync). It is the frame's last scene; it counts itself on
+// the 960x544 size (count_scene, target_sizes.h) and resets nothing: the frame start resets the counts
+// (reset_scene_counts). The caller invalidates the shadow with present_touched_fields() afterwards.
+bool present(Device& device, const PresentPrograms& programs, BackendStats& stats, std::string& err);
 
 }  // namespace rhi::gxm::m17::vita

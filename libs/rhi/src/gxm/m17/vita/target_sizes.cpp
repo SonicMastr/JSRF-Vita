@@ -118,4 +118,15 @@ bool create_target_size(Device& device, uint32_t width, uint32_t height, std::st
     return create_target_size(device, width, height, kLateSizeScenesPerFrame, log_to_stderr, err);
 }
 
+void reset_scene_counts(Device& device) {
+    for (TargetSize& size : device.sizes) size.scenes_this_frame = 0;
+}
+
+bool count_scene(TargetSize& size, BackendStats& stats) {
+    ++size.scenes_this_frame;
+    if (size.scenes_this_frame <= size.scenes_per_frame) return false;
+    ++stats.scenes_per_frame_overflows;
+    return true;
+}
+
 }  // namespace rhi::gxm::m17::vita

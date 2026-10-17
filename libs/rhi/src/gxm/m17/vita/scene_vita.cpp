@@ -117,9 +117,7 @@ struct SceneRunner::Surfaces {
 SceneRunner::SceneRunner(Device& device, TargetSurfaces& targets, StateShadow& shadow, BackendStats& stats, LogFn log)
     : device_(device), targets_(targets), shadow_(shadow), stats_(stats), log_(std::move(log)) {}
 
-void SceneRunner::begin_frame() {
-    for (TargetSize& size : device_.sizes) size.scenes_this_frame = 0;
-}
+void SceneRunner::begin_frame() { reset_scene_counts(device_); }
 
 bool SceneRunner::resolve(const PassPlan& plan, Surfaces& out, std::string& err) {
     const std::string pass = "pass " + std::to_string(plan.pass_index);
@@ -226,9 +224,7 @@ bool SceneRunner::begin_scene(const PassPlan& plan, std::string& err) {
 
     // A frame with more scenes on one size than its render target was created for makes the CPU wait in sceGxmBeginScene
     // (spec M17-D3): counted, and logged once per size.
-    ++size.scenes_this_frame;
-    if (size.scenes_this_frame > size.scenes_per_frame) {
-        ++stats_.scenes_per_frame_overflows;
+    if (count_scene(size, stats_)) {
         if (overflow_logged_.size() <= surfaces.size_index) overflow_logged_.resize(device_.sizes.size(), false);
         if (!overflow_logged_[surfaces.size_index]) {
             overflow_logged_[surfaces.size_index] = true;

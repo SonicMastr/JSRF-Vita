@@ -3,19 +3,21 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "gxm/m17/pass_plan.h"
+#include "gxm/m17/present_plan.h"
+
 namespace rhi::gxm::m17 {
 
 namespace {
 
-// The geometry of the surfaces every renderer has (spec M17-D3, D4a, D13).
-constexpr uint32_t kBackWidth = 640, kBackHeight = 480;
-constexpr uint32_t kDisplayWidth = 960, kDisplayHeight = 544;
-constexpr uint32_t kBackColorBytes = kBackWidth * kBackHeight * 4;        // A8B8G8R8: 1,228,800
-constexpr uint32_t kBackDepthBytes = kBackWidth * kBackHeight * 5;        // DF32_S8, 4-byte depth + 1-byte stencil: 1,536,000
-constexpr uint32_t kDisplayBufferBytes = kDisplayWidth * kDisplayHeight * 4;   // pitch 960: 2,088,960
+// The geometry of the surfaces every renderer has (spec M17-D3, D4a, D13): kBackBufferWidth/Height (pass_plan.h) and
+// kDisplayTargetWidth/Height (present_plan.h), each defined once.
+constexpr uint32_t kBackColorBytes = kBackBufferWidth * kBackBufferHeight * 4;        // A8B8G8R8: 1,228,800
+constexpr uint32_t kBackDepthBytes = kBackBufferWidth * kBackBufferHeight * 5;        // DF32_S8, 4-byte depth + 1-byte stencil: 1,536,000
+constexpr uint32_t kDisplayBufferBytes = kDisplayTargetWidth * kDisplayTargetHeight * 4;   // pitch 960: 2,088,960
 constexpr uint32_t kDisplayBufferCount = 3;
 constexpr uint32_t kFrameSlotCount = 3;
-constexpr uint32_t kSequentialIndexBytes = 65536 * sizeof(uint16_t);      // spec M17-D5: 128 KiB
+constexpr uint32_t kSequentialIndexBytes = 65536 * sizeof(uint16_t);      // spec M17-D5: 128 KiB (entries 0..63,999 are filled)
 constexpr uint32_t kProbeBytes = kBackColorBytes;                         // spec M17-D3: 1,228,800
 
 std::string size_name(uint32_t width, uint32_t height) {
@@ -68,7 +70,7 @@ bool make_budget(const BudgetOptions& options, const DriverSizeFn& driver_size, 
 
     // The sizes first: the two that always exist, then the census's. One census scene each (the 640x480 back buffer's
     // single scene, the present) is the spikes note's figure for both.
-    std::vector<SizeCensus> sizes = {{kBackWidth, kBackHeight, 1}, {kDisplayWidth, kDisplayHeight, 1}};
+    std::vector<SizeCensus> sizes = {{kBackBufferWidth, kBackBufferHeight, 1}, {kDisplayTargetWidth, kDisplayTargetHeight, 1}};
     sizes.insert(sizes.end(), options.extra_sizes.begin(), options.extra_sizes.end());
     if (sizes.size() > kMaxRenderTargetObjects) {
         err = "gxm memory: " + std::to_string(sizes.size()) + " render target sizes, the SDK allows " +

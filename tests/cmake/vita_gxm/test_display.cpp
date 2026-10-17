@@ -86,7 +86,7 @@ struct DisplayFixture : DeviceFixture {
         present_programs.make(device);
     }
     ~DisplayFixture() { present_programs.release(); }
-    bool present() { return vita::present(device, present_programs.programs(), err); }
+    bool present() { return vita::present(device, present_programs.programs(), stats, err); }
 };
 
 // Calls recorded between the n-th sceGxmBeginScene and its sceGxmEndScene, as indices.
@@ -155,7 +155,7 @@ GXM_TEST("sceGxmPadHeartbeat comes after the last scene and before sceGxmDisplay
     programs.make(razor.device);
     for (int frame = 0; frame < 2; ++frame) {
         shim_pump_display_queue();
-        require(vita::present(razor.device, programs.programs(), razor.err), razor.err);
+        require(vita::present(razor.device, programs.programs(), razor.stats, razor.err), razor.err);
     }
     const std::vector<size_t> beats = find_all("sceGxmPadHeartbeat"), ends = find_all("sceGxmEndScene"),
                               adds = find_all("sceGxmDisplayQueueAddEntry");
@@ -304,17 +304,20 @@ GXM_TEST("presents rotate through the three display buffers, the entry names the
     require_clean();
 }
 
-GXM_TEST("the 960x544 scene counts against scenesPerFrame and every size's count resets after the present") {
+GXM_TEST("the 960x544 scene counts against scenesPerFrame, in the one overflow statistic, and the present resets nothing") {
     DisplayFixture fixture;
     vita::Device& device = fixture.device;
     device.sizes[0].scenes_this_frame = 3;   // as if the frame's passes had begun scenes on the back buffer's size
     require(fixture.present(), fixture.err);
-    require(device.scenes_per_frame_overflows == 0, "1 of 2 on the 960x544 object");
-    require(device.sizes[0].scenes_this_frame == 0 && device.sizes[1].scenes_this_frame == 0, "reset: the present ends the frame");
+    require(fixture.stats.scenes_per_frame_overflows == 0, "1 of 2 on the 960x544 object");
+    // The frame start (SceneRunner::begin_frame -> vita::reset_scene_counts) is the only reset: a present leaves the counts.
+    require(device.sizes[0].scenes_this_frame == 3 && device.sizes[1].scenes_this_frame == 1, "the present only counts itself");
     shim_pump_display_queue();
     device.sizes[1].scenes_this_frame = 2;   // two scenes already begun on 960x544: the present is the third of 2
     require(fixture.present(), fixture.err);
-    require(device.scenes_per_frame_overflows == 1, "counted, not refused");
+    require(fixture.stats.scenes_per_frame_overflows == 1, "counted, not refused");
+    vita::reset_scene_counts(device);
+    require(device.sizes[0].scenes_this_frame == 0 && device.sizes[1].scenes_this_frame == 0, "a new frame counts from zero");
 }
 
 GXM_TEST("a failed draw still ends the scene and the serial is consumed") {
@@ -334,10 +337,10 @@ GXM_TEST("present and start_display refuse bad calls without touching libgxm") {
     PresentPrograms programs;
     programs.make(fixture.device);
     const size_t calls_before = shim_calls().size();
-    require(!vita::present(fixture.device, programs.programs(), fixture.err) && fixture.err.find("start_display") != std::string::npos,
+    require(!vita::present(fixture.device, programs.programs(), fixture.stats, fixture.err) && fixture.err.find("start_display") != std::string::npos,
             "needs start_display: " + fixture.err);
     require(vita::start_display(fixture.device, fixture.err), fixture.err);
-    require(!vita::present(fixture.device, vita::PresentPrograms{}, fixture.err) && fixture.err.find("programs") != std::string::npos,
+    require(!vita::present(fixture.device, vita::PresentPrograms{}, fixture.stats, fixture.err) && fixture.err.find("programs") != std::string::npos,
             "needs programs: " + fixture.err);
     require(shim_count("sceGxmBeginScene") == 0, "no scene for a refused present");
     (void)calls_before;

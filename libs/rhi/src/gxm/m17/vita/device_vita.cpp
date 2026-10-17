@@ -187,10 +187,8 @@ bool create_context(Build& build) {
     params.fragmentUsseRingBufferMemSize = budget.find("fragment-usse-ring")->requested;
     params.fragmentUsseRingBufferOffset = device.fragment_usse_ring_offset;
     if (!gxm_ok(sceGxmCreateContext(&params, &device.context), "create context", build.err)) return false;
-    // Disable the 1e-5 W clamp libgxm enables at context creation (gxm/context.h, the default states): the NV2A vertex
-    // tail clamps W itself, and a second clamp would change small-W geometry (spec M17-D4 GXM traps, M16 vertices note).
-    // It is context state, not scene state, so it is set once here and survives scenes.
-    sceGxmSetWClampEnable(device.context, SCE_GXM_WCLAMP_MODE_DISABLED);
+    // The W clamp and the two-sided state are NOT set here: DrawEmitter::scene_began sets both after every sceGxmBeginScene
+    // (the form the M16 code validated on the device), so there is one place that decides them.
     return true;
 }
 
@@ -243,7 +241,7 @@ bool create_display_buffers(Build& build) {
         std::memset(buffer.memory.base, 0, buffer.memory.bytes);
         if (!gxm_ok(sceGxmColorSurfaceInit(&buffer.surface, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
                                            SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT,
-                                           kDisplayWidth, kDisplayHeight, kDisplayWidth, buffer.memory.base),
+                                           kDisplayTargetWidth, kDisplayTargetHeight, kDisplayTargetWidth, buffer.memory.base),
                     "initialize a display surface", build.err) ||
             !gxm_ok(sceGxmSyncObjectCreate(&buffer.sync), "create a display sync object", build.err))
             return false;

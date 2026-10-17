@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "gxm/m17/budget.h"
+#include "gxm/m17/pass_plan.h"
 #include "gxm/m17/static_data.h"
 #include "gxm/m17/vita/razor_vita.h"
 
@@ -72,8 +73,6 @@ struct DisplayBuffer {
 
 constexpr uint32_t kFrameSlots = 3;           // M17-D5
 constexpr uint32_t kDisplayBuffers = 3;       // M17-D13: displayQueueMaxPendingCount 3 until the depth trial
-constexpr uint32_t kBackBufferWidth = 640, kBackBufferHeight = 480;
-constexpr uint32_t kDisplayWidth = 960, kDisplayHeight = 544;
 
 struct Device {
     SceGxmContext* context = nullptr;
@@ -113,7 +112,6 @@ struct Device {
 
     // ---- Added by Task 26 (device_vita.cpp owns them)
     bool initialized = false;                  // sceGxmInitialize succeeded (sceGxmTerminate is owed)
-    uint64_t scenes_per_frame_overflows = 0;   // scenes begun past a size's scenesPerFrame (the CPU waits in BeginScene)
     uint32_t display_queue_depth = 3;          // displayQueueMaxPendingCount: 3 or 4 (M17-D13)
     void* context_host_memory = nullptr;       // SceGxmContextParams::hostMem, freed after the context
     RazorModules razor;                        // the Razor contract (M17-D2); razor.active() = under Razor

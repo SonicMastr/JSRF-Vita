@@ -1,4 +1,5 @@
 #include "gxm/m17/vita/display_vita.h"
+#include "gxm/m17/vita/target_sizes.h"
 
 #include <psp2/display.h>
 
@@ -33,10 +34,10 @@ SceDisplayFrameBuf frame_buffer(void* base) {
     SceDisplayFrameBuf frame{};
     frame.size = sizeof frame;
     frame.base = base;
-    frame.pitch = kDisplayWidth;   // pixels, A8B8G8R8 (spec M17-D13)
+    frame.pitch = kDisplayTargetWidth;   // pixels, A8B8G8R8 (spec M17-D13)
     frame.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
-    frame.width = kDisplayWidth;
-    frame.height = kDisplayHeight;
+    frame.width = kDisplayTargetWidth;
+    frame.height = kDisplayTargetHeight;
     return frame;
 }
 
@@ -107,7 +108,7 @@ bool start_display(Device& device, std::string& err) {
     return true;
 }
 
-bool present(Device& device, const PresentPrograms& programs, std::string& err) {
+bool present(Device& device, const PresentPrograms& programs, BackendStats& stats, std::string& err) {
     if (!device.display_started) {
         err = "GXM present: start_display has not run";
         return false;
@@ -127,8 +128,8 @@ bool present(Device& device, const PresentPrograms& programs, std::string& err) 
     }
 
     // The present is a scene on its size like any other: it counts against the object's scenesPerFrame, and a frame that
-    // needs more is counted (the CPU would wait in sceGxmBeginScene).
-    if (++target->scenes_this_frame > target->scenes_per_frame) ++device.scenes_per_frame_overflows;
+    // needs more is counted in the one overflow statistic (the CPU would wait in sceGxmBeginScene).
+    count_scene(*target, stats);
 
     const uint32_t back = device.display_back, front = device.display_front;
     DisplayBuffer& next = device.display[back];
@@ -181,9 +182,6 @@ bool present(Device& device, const PresentPrograms& programs, std::string& err) 
         return false;
     device.display_front = back;
     device.display_back = (back + 1) % kDisplayBuffers;
-
-    // The present is the frame's last scene: the next frame counts its scenes from zero.
-    for (TargetSize& size : device.sizes) size.scenes_this_frame = 0;
     return true;
 }
 

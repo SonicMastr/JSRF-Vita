@@ -178,13 +178,14 @@ GXM_TEST("the notification word is an entry of the region, and the first serial 
     require(*device.serials.word == 0 && device.serials.next == 1 && device.serials.submitted == 0, "nothing submitted yet");
 }
 
-GXM_TEST("the W clamp is disabled once, on the context, before any scene") {
+GXM_TEST("create_device leaves the W clamp and the two-sided state to the scenes") {
+    // DrawEmitter::scene_began sets both after every sceGxmBeginScene (the form the M16 code validated on the device); the
+    // device does not set them a second time, so there is one place that decides them (M17 integration, draw tests).
     DeviceFixture fixture;
     fixture.create_ok();
-    const std::vector<size_t> clamp = find_all("sceGxmSetWClampEnable");
-    require(clamp.size() == 1, "once");
-    require(shim_calls()[clamp[0]].args[1] == SCE_GXM_WCLAMP_MODE_DISABLED, "disabled");
-    require(clamp[0] > shim_find("sceGxmCreateContext") && shim_find("sceGxmBeginScene") == SIZE_MAX, "after the context, before scenes");
+    require(shim_find("sceGxmSetWClampEnable") == SIZE_MAX, "no W clamp call at creation");
+    require(shim_find("sceGxmSetTwoSidedEnable") == SIZE_MAX, "no two-sided call at creation");
+    require_clean();
 }
 
 GXM_TEST("render-target driver memory is unmapped, one memblock per target") {
