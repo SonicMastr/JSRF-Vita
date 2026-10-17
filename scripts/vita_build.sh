@@ -55,6 +55,15 @@ case "$fast_vertex" in
     *) echo "vita build: JSRF_GLES2_FAST_VERTEX_LOWERING must be ON/OFF or 1/0" >&2; exit 1 ;;
 esac
 out="${JSRF_VITA_BUILD_DIR:-$default_out}"
+# The native NV2A vertex kernels (M16-D6; README, "native vertex path") are generated from the user's XBE into a private
+# build folder. When JSRF_NATIVE_VERTEX_SOURCE is unset and the translation's build folder holds them (the parent of
+# JSRF_RECOMP_DIR, where a Windows build keeps its recomp/ folder), use them; an explicit value, even empty, wins.
+native_vertex_source="${JSRF_NATIVE_VERTEX_SOURCE-}"
+if [ -z "${JSRF_NATIVE_VERTEX_SOURCE+set}" ] && [ -n "${JSRF_RECOMP_DIR:-}" ] &&
+   [ -f "$JSRF_RECOMP_DIR/../native_vertex_kernels.cpp" ]; then
+    native_vertex_source="$(cd "$JSRF_RECOMP_DIR/.." && pwd)/native_vertex_kernels.cpp"
+    echo "vita build: native vertex kernels from $native_vertex_source"
+fi
 
 if [ ! -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
     echo "vita build: no VitaSDK at $VITASDK (set VITASDK)" >&2
@@ -129,7 +138,7 @@ cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$r
     -DJSRF_GLES2_STATE_CACHE="$state_cache" \
     -DJSRF_GLES2_NONDEPENDENT_READS="$nondependent_reads" \
     -DJSRF_GLES2_FAST_VERTEX_LOWERING="$fast_vertex" \
-    -DJSRF_NATIVE_VERTEX_SOURCE="${JSRF_NATIVE_VERTEX_SOURCE:-}" \
+    -DJSRF_NATIVE_VERTEX_SOURCE="$native_vertex_source" \
     -DJSRF_GXM_SHADER_DIR="${JSRF_GXM_SHADER_DIR:-}" \
     -DJSRF_GXM_VERTEX_DIR="${JSRF_GXM_VERTEX_DIR:-}" -DJSRF_GXM_VERTEX_TOOL="$vertex_tool" \
     -DJSRF_GXM_COMBINER_DIR="${JSRF_GXM_COMBINER_DIR:-}" -DJSRF_GXM_COMBINER_TOOL="$combiner_tool"
