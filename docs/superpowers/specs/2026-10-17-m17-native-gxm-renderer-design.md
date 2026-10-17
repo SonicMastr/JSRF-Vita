@@ -307,8 +307,14 @@ Step 1's spike S8 checks this budget before the large emitter and bank work begi
 - Every slot ends in a 16-byte overfetch guard (the SGX may read up to 3 bytes past an attribute,
   `include_common/gxm/defs.h:41-49`).
 - Non-indexed draws set the stream base to `vertices + first × stride` and read one static sequential `uint16_t`
-  index buffer from 0 (the GPU draws only indexed primitives). A non-indexed draw of more than 65,536 vertices is
-  split at a primitive boundary (strips restart at an even vertex, overlapping by 2) and counted. Indices stay 16-bit.
+  index buffer from 0 (the GPU draws only indexed primitives). A non-indexed draw of more than 64,000 vertices is
+  split at a primitive boundary (strips restart at an even vertex, overlapping by 2; a triangle list at 63,999) and
+  counted. Indices stay 16-bit and **must be lower than 64,000**: VitaSDK's `psp2/gxm.h:931` says so of
+  `SCE_GXM_INDEX_SOURCE_INDEX_16BIT` (Sony's headers state no limit, so the lower bound is taken), hence the 64,000
+  split and a check that no indexed draw names an index above 63,999 (a draw whose vertex run is at most 64,000
+  vertices cannot, because `rhi::validate` keeps every index below the vertex count; a longer run is scanned, and the
+  draw fails `execute()` naming the index). No measured route splits a draw (spikes note), so the lower limit costs
+  nothing.
 - Line strips become line lists: 2·(count−1) `uint16_t` indices written into the slot (from the draw's index run, read
   with `memcpy` because arena offsets may be unaligned, or 0,1,1,2,... for a non-indexed strip), keeping the source
   order, repeated vertices and the closing segment of a converted loop (`vertex_path.cpp:233-236`); the bytes are
