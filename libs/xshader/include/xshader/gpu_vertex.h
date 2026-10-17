@@ -32,6 +32,9 @@ struct VertexGpuLimits {
     // Export oPts/oB0/oB1 without widening the ordinary CPU VertexOut.
     bool auxiliary_outputs = false;
     VertexArithmetic arithmetic = VertexArithmetic::Strict;
+    // Cg only: declare the constants in the M17-D6 user buffer BUFFER[0] (cg_vertex.h). False keeps them as named
+    // default uniforms, which the M16 diagnostic GXM backend binds by name (libs/rhi/src/gxm/vertex_programs_vita.cpp).
+    bool cg_constant_buffer = true;
 };
 struct VertexGpuSource {
     // Helpers plus nv2a_vertex. The backend appends its native entry and

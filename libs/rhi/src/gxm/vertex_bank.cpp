@@ -74,6 +74,7 @@ bool build_vertex_cg(const xshader::Program& program, xshader::VertexCg& out, st
     xshader::VertexCgLimits limits;
     limits.attributes = 16; limits.constants = 192;
     limits.relative_constants = true; limits.auxiliary_outputs = true;
+    limits.cg_constant_buffer = false;   // vertex_programs_vita.cpp binds nv_constant_<slot> / nv_constants by name
     if (!xshader::build_cg_vertex(program, limits, out, reason)) return false;
     out.source += R"(
 uniform float4 rhi_target;

@@ -632,9 +632,10 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
         // exactly the bytes UniformPlanner::nv2a_constants copies. 3,072 bytes cannot fit the 128 secondary
         // attributes and a dynamic index is a memory load either way, so the buffer is declared in memory
         // (Shader Compiler User's Guide, "Uniform Buffer Locations"). The GLSL declaration is unchanged.
-        if (dialect == Dialect::Cg)
+        // limits.cg_constant_buffer false (the M16 diagnostic bank) keeps the named default uniform.
+        if (dialect == Dialect::Cg && limits.cg_constant_buffer)
             result.source += "\n#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[192] : BUFFER[0];\n";
-        else result.source += "\nuniform vec4 nv_constants[192];\n";
+        else result.source += std::string("\nuniform ")+vector_type(dialect)+" nv_constants[192];\n";
         append_template(result.source,R"(vec4 nv_constant_at(int nv_index) {
     int safe_index = nv_index < 0 ? 0 : (nv_index > 191 ? 191 : nv_index);
     vec4 value = nv_constants[safe_index];
@@ -647,11 +648,12 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
         // (result.constants, VertexDrawData::constants()); the PDS preloads it into secondary attributes and the
         // compiler demotes what exceeds the 128-register limit to memory. The pragma precedes the first use of
         // BUFFER[0]. The GLSL keeps its plain uniforms.
-        if (dialect == Dialect::Cg && !result.constants.empty())
+        const bool constant_buffer = dialect == Dialect::Cg && limits.cg_constant_buffer;
+        if (constant_buffer && !result.constants.empty())
             result.source += "#pragma register_buffer BUFFER[0]\n";
         for (const auto slot : result.constants)
             result.source += std::string("uniform ")+vector_type(dialect)+" nv_constant_" + std::to_string(slot) +
-                             (dialect == Dialect::Cg ? " : BUFFER[0];\n" : ";\n");
+                             (constant_buffer ? " : BUFFER[0];\n" : ";\n");
     }
     append_template(result.source,kArithmeticHelpers,dialect);
     const bool bounded = limits.arithmetic == VertexArithmetic::Bounded;

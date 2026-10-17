@@ -148,6 +148,24 @@ TEST_CASE("GXM vertex bank entry lowers target conversion and UV scaling in nati
     CHECK(cg.source.find("vec4") == std::string::npos);
     CHECK(cg.source.find(" : POSITION") != std::string::npos);
 }
+TEST_CASE("GXM vertex bank Cg keeps the M16 named constants its runtime binds by name") {
+    // vertex_programs_vita.cpp finds nv_constant_<slot> and nv_constants by name and writes them into the default
+    // uniform buffer, so this diagnostic bank keeps them out of M17's BUFFER[0] (M17-D6 is the M17 wrapper's layout).
+    xshader_test::Fields position;
+    position.mac = xshader_test::kMacMov; position.a_mux = xshader_test::kMuxInput;
+    position.input = 3; position.out_mask = 15; position.out_address = 0;
+    xshader_test::Fields color;
+    color.mac = xshader_test::kMacMov; color.a_mux = xshader_test::kMuxConstant; color.constant = 100;
+    color.out_mask = 15; color.out_address = xshader_test::output_address(3); color.final = 1;
+    const auto words = xshader_test::program({xshader_test::encode(position), xshader_test::encode(color)});
+    xshader::Program program; std::string reason;
+    REQUIRE(xshader::decode(words.data(),words.size(),program,reason));
+    xshader::VertexCg cg;
+    REQUIRE_MESSAGE(rhi::gxm::build_vertex_cg(program,cg,reason),reason);
+    CHECK(cg.source.find("uniform float4 nv_constant_100;") != std::string::npos);   // biased slot: c[4]
+    CHECK(cg.source.find("BUFFER[") == std::string::npos);
+    CHECK(cg.source.find("#pragma") == std::string::npos);
+}
 TEST_CASE("GXM vertex bank diagnostic admits owned compact NV2A draws while retaining pipeline rejection") {
     const auto words = vertex_words(); std::string reason;
     auto snapshot = rhi::VertexProgramSnapshot::create_microcode(words.data(),words.size(),{},reason);
