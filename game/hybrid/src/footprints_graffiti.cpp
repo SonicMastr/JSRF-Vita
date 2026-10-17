@@ -35,22 +35,6 @@ void placed(const graffiti::Spot& spot, const FootprintCall& call, Footprint& ou
     }
 }
 
-// Adds `size` bytes at each of `addresses`: one region each, or, past the regions a footprint holds, one region from the
-// lowest to the end of the highest, which only adds memory the call leaves alone.
-template <typename Each>
-void each_or_span(Each each, uint32_t size, Footprint& out) {
-    uint32_t count = 0;
-    xmem::GuestAddr low = 0xFFFFFFFF, high = 0;
-    each([&](xmem::GuestAddr a) {
-        ++count;
-        if (a < low) low = a;
-        if (a > high) high = a;
-    });
-    if (count == 0) return;
-    if (count <= Footprint::kMaxRegions) each([&](xmem::GuestAddr a) { out.add(a, size); });
-    else out.add(low, high - low + size);
-}
-
 // The group_value of each kind-0 member's task that the game's manager finds, as 0x0003EDA0 finds them.
 void group_values(xmem::GuestAddr group_address, Footprint& out) {
     const graffiti::SpotGroup& group = global<graffiti::SpotGroup>(group_address);

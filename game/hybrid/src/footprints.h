@@ -108,4 +108,21 @@ void bytes_at_argument(const FootprintCall& call, Footprint& out) {
     if (Index < call.stack_count && call.stack[Index] != 0) out.add(call.stack[Index] + Offset, Size);
 }
 
+// Adds `size` bytes at each address `each` names: one region each while they fit in the regions `out` has left, or
+// else one region from the lowest to the end of the highest, which only adds memory the call leaves alone. `each` is
+// called twice, as each(visit), and calls visit(address) for every address in the same order both times.
+template <typename Each>
+void each_or_span(Each each, uint32_t size, Footprint& out) {
+    uint32_t count = 0;
+    uint32_t low = 0xFFFFFFFF, high = 0;
+    each([&](uint32_t a) {
+        ++count;
+        if (a < low) low = a;
+        if (a > high) high = a;
+    });
+    if (count == 0) return;
+    if (count <= Footprint::kMaxRegions - out.count) each([&](uint32_t a) { out.add(a, size); });
+    else out.add(low, high - low + size);
+}
+
 }  // namespace game::footprints
