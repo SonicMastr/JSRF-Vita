@@ -29,6 +29,7 @@ add_library(rhi_gxm STATIC src/gxm/stream_slots.cpp src/gxm/diagnostic_support.c
 # M17 native GXM renderer, portable core: plans, walks and keys with no libgxm call (libs/rhi/src/gxm/m17/).
 target_sources(rhi_gxm PRIVATE src/gxm/m17/plan_types.cpp src/gxm/m17/frame_walk.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/slot_ring.cpp)
+target_sources(rhi_gxm PRIVATE src/gxm/m17/geometry_plan.cpp)
 target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
 target_compile_features(rhi_gxm PUBLIC cxx_std_17)
 target_link_libraries(rhi_gxm PUBLIC rhi_commands)
