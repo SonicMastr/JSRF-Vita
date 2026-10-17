@@ -58,6 +58,46 @@ struct Split {
     size_t stream_offset = 0;    // bytes to add to the draw's vertex run base: (first + first_vertex) * stride
 };
 
+// The pieces of one draw. The renderer plans every draw on its render thread, and almost every draw is one piece (no
+// measured route splits a draw, spikes note "Census"), so the first piece is held inline and only a split draw
+// allocates (K1: a heap allocation and release per draw is a measurable cost on the Vita's newlib).
+class SplitList {
+public:
+    void push_back(const Split& piece) {
+        if (count_ == 0) first_ = piece;
+        else more_.push_back(piece);
+        ++count_;
+    }
+    size_t size() const { return count_; }
+    bool empty() const { return count_ == 0; }
+    const Split& operator[](size_t index) const { return index == 0 ? first_ : more_[index - 1]; }
+    const Split& front() const { return first_; }
+
+    class const_iterator {
+    public:
+        const_iterator(const SplitList* list, size_t index) : list_(list), index_(index) {}
+        const Split& operator*() const { return (*list_)[index_]; }
+        const Split* operator->() const { return &(*list_)[index_]; }
+        const_iterator& operator++() {
+            ++index_;
+            return *this;
+        }
+        bool operator==(const const_iterator& other) const { return index_ == other.index_; }
+        bool operator!=(const const_iterator& other) const { return index_ != other.index_; }
+
+    private:
+        const SplitList* list_;
+        size_t index_;
+    };
+    const_iterator begin() const { return {this, 0}; }
+    const_iterator end() const { return {this, count_}; }
+
+private:
+    Split first_;
+    std::vector<Split> more_;   // pieces 1, 2, ... of a split draw
+    size_t count_ = 0;
+};
+
 struct GeometryPlan {
     GxmPrimitive prim = GxmPrimitive::Triangles;
     IndexSource source = IndexSource::StaticSequential;
@@ -65,12 +105,12 @@ struct GeometryPlan {
     size_t generated_index_bytes = 0;     // bytes write_generated_indices() writes; 0 unless Generated
     size_t arena_index_bytes = 0;         // bytes to copy from the arena index run; 0 unless ArenaIndices
     size_t stream_offset = 0;             // the first piece's stream_offset
-    std::vector<Split> splits;            // empty when the draw has too few vertices for its primitive
+    SplitList splits;                     // empty when the draw has too few vertices for its primitive
 
     bool was_split() const { return splits.size() > 1; }
 };
 
-// Plans one draw. Allocation-free except for `splits`; the draw must have passed rhi::validate.
+// Plans one draw. Allocation-free unless the draw is split; the draw must have passed rhi::validate.
 GeometryPlan plan_geometry(const DrawCall& draw);
 
 // True when every index of an indexed draw is below kMaxIndexedVertices, which libgxm requires of 16-bit index values.

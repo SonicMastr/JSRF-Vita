@@ -170,6 +170,29 @@ TEST_CASE("a draw with too few vertices for its primitive plans nothing") {
     CHECK(plan.generated_index_bytes == 0);
 }
 
+TEST_CASE("a draw's pieces: the first held inline, the rest after it, in order") {
+    m17::SplitList list;
+    CHECK(list.empty());
+    CHECK(list.begin() == list.end());
+    for (uint32_t i = 0; i < 5; ++i) {
+        m17::Split piece;
+        piece.first_vertex = i * 10;
+        list.push_back(piece);
+        CHECK(list.size() == i + 1);
+        CHECK(list.front().first_vertex == 0);
+    }
+    uint32_t expected = 0;
+    for (const m17::Split& piece : list) {
+        CHECK(piece.first_vertex == expected);
+        expected += 10;
+    }
+    CHECK(expected == 50);
+    for (size_t i = 0; i < list.size(); ++i) CHECK(list[i].first_vertex == i * 10);
+    const m17::SplitList copy = list;
+    CHECK(copy.size() == 5);
+    CHECK(copy[4].first_vertex == 40);
+}
+
 TEST_CASE("a non-indexed strip of 70,000 vertices splits at an even vertex, overlapping by 2") {
     FrameList frame;
     const DrawCall draw = make_draw(frame, Prim::TriangleStrip, 4, 70000, 70004);
