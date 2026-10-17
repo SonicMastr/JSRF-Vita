@@ -1,0 +1,56 @@
+# The M16/M17 device timing route (spec M17-D17; the 2026-10-17 measurements call it fast-route213). Button timings only.
+# Keyed by port 0's XInputGetState poll index (spec M4a-D4), which advances once per game tick. START every 100 polls
+# from 100 to 1600, each held 10 polls: it skips the boot logos and the title as early as they accept input (a press
+# that lands elsewhere is ignored and the next one retries), and picks New Game. Then A every 60 polls from 1700 to
+# 2180, held 10 polls: it advances the garage talk. Run from the warm userdata snapshot, it reaches the intro
+# (frames 121-1111), a heavy scene (1171-1441), the garage (1531-1621) and gameplay (1681-2941).
+100 0 START
+110 0 -
+200 0 START
+210 0 -
+300 0 START
+310 0 -
+400 0 START
+410 0 -
+500 0 START
+510 0 -
+600 0 START
+610 0 -
+700 0 START
+710 0 -
+800 0 START
+810 0 -
+900 0 START
+910 0 -
+1000 0 START
+1010 0 -
+1100 0 START
+1110 0 -
+1200 0 START
+1210 0 -
+1300 0 START
+1310 0 -
+1400 0 START
+1410 0 -
+1500 0 START
+1510 0 -
+1600 0 START
+1610 0 -
+1700 0 A
+1710 0 -
+1760 0 A
+1770 0 -
+1820 0 A
+1830 0 -
+1880 0 A
+1890 0 -
+1940 0 A
+1950 0 -
+2000 0 A
+2010 0 -
+2060 0 A
+2070 0 -
+2120 0 A
+2130 0 -
+2180 0 A
+2190 0 -

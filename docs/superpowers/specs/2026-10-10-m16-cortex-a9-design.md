@@ -1268,6 +1268,12 @@ measurements above stay the record of what it costs the game's state.
     a hitch (under 250 ms) the game drops the excess instead of fast-forwarding;
     a clamped debt of n periods is paid back by a few skipped ticks, never a
     burst longer than n - 1;
+  - floor: credit is kept to one period (lag below -period moves the anchor
+    back). Ticks the game leaves unpresented itself run ahead of the rate, and
+    unbounded credit would hold catch-up off for many slow frames after an
+    event transition; shown frames wait on the vblank grid, so in steady state
+    the lag moves only with the update's jitter and the floor never causes a
+    skip;
   - a skipped tick sets game+0x74 only. Unlike `--skip-draw-every` it does not
     wait for a field, because the next update should run at once.
   Steady state: at 60 shown fps it never skips; when each shown frame costs

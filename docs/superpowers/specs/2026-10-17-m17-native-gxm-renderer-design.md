@@ -1,364 +1,777 @@
 # M17: a native libgxm renderer that beats vitaGL
 
-Status: design, 2026-10-17. Builds on M16 (`2026-10-10-m16-cortex-a9-design.md`), whose GPU-only vertex
-contract, offline shader seed, clocks and pacing it keeps.
+Status: design, 2026-10-17, revised after a five-lens adversarial review. Builds on M16
+(`2026-10-10-m16-cortex-a9-design.md`): its GPU-only vertex contract (`2026-10-14-m16-gpu-only-vertices.md`),
+offline shader seed, clocks, pacing and logic catch-up stay.
 
 ## Mandate
 
-On 2026-10-17 the user lifted the 2026-10-13 deferral of native GXM work (spec M16, "GPU timing and effective
-draw state"; `notes/2026-10-13-m16-vitagl-only.md`): "Let's go ahead and try to do a hyper-optimized gxm backend
-again, but do it right, and with our sdk knowledge of gxm via our skills." Asked what went wrong before: "it was
-too slow and never beat vitaGL". The same day the user approved logic catch-up ticks and added "60fps is a
-priority even after" (spec M16-D12).
+On 2026-10-17 the user lifted the 2026-10-13 deferral of native GXM work (spec M16, "GPU timing and effective draw
+state"; `notes/2026-10-13-m16-vitagl-only.md`): "Let's go ahead and try to do a hyper-optimized gxm backend again,
+but do it right, and with our sdk knowledge of gxm via our skills." Asked what went wrong before: "it was too slow
+and never beat vitaGL". The same day the user approved logic catch-up and added "60fps is a priority even after"
+(spec M16-D12).
 
-So this milestone has one acceptance test, stated before any code: **the GXM renderer replaces vitaGL as the
-Vita's default only when it is at least as fast as the production GLES2 renderer on every measured scene, on the
-same devkit, in the same session (M17-D17).** Correctness gates come first (M17-D15, D16); a GXM build that is
-correct but slower stays behind its option, and its measurements say why.
+So this milestone has one acceptance test, fixed before any code: **the GXM renderer becomes the Vita's default only
+when it is at least as fast as the production GLES2 renderer, within the measured run-to-run spread, in every
+measured scene, and at least as fast in the GPU-sensitive scenes, on the same devkit in one session (M17-D17).**
+Correctness gates come first (M17-D15, D16). A GXM build that is correct but not faster stays behind
+`--renderer gxm`, and its measurements say why.
 
-## Where the frame goes today (the evidence this design answers)
+## What the evidence says (and what it does not)
 
-Production: `--renderer gles2` over vitaGL ed51b21 with the O3 fragment seed, clocks 444/222/222/166 MHz,
-swap waiting for flip n-2 (M16-D10, D11, D15). Device medians of fast-route213, 2026-10-17, three interleaved
-control runs and two fast-vertex-lowering (FVL) runs each:
+Production today: `--renderer gles2 --gpu-vertices` over vitaGL ed51b21 with the O3 fragment seed, clocks
+444/222/222/166 MHz, swap waiting for flip n-2 (M16-D10, D11, D15). Device medians of
+`tests/integration/inputs/fast_route213.txt`, 2026-10-17, DevKit Size, three interleaved control runs and two
+fast-vertex-lowering (FVL) runs; the runs also wrote a probe of frame 1329 to `ux0:` (about 9 s), so the heavy-scene
+window will be re-measured without it:
 
-| Window (frames) | GLES2 control | GLES2 + FVL | What it shows |
+| Window (frames) | GLES2 control | GLES2 + FVL | Reading |
 |---|---:|---:|---|
-| intro, 121-1111 | 59.4-59.9 | 59.7 | full speed already |
-| heavy scene, 1171-1441 (about 294 draws a frame) | 9.82-9.85 | 7.93-7.94 | FVL's per-draw CPU attribute scan costs more than its GPU saving: the scene is CPU-bound |
-| 1531-1621 | 25.7-25.8 | 28.1-28.5 | GPU-sensitive |
+| intro, 121-1111 | 59.4-59.9 | 59.7 | vblank-capped |
+| heavy scene, 1171-1441 (about 294 draws a frame) | 9.82-9.85 | 7.93-7.94 | FVL is slower here; the leading hypothesis is FVL's per-draw attribute scan on the game thread (`libs/xd3d8/src/vertex_program.cpp:241`). The limiter is unmeasured until step 1's profile |
+| garage, 1531-1621 | 25.7-25.8 | 28.1-28.5 | GPU-sensitive |
 | gameplay, 1681-2941 (about 72-103 draws a frame) | 34.98-35.00 | 38.23-38.32 | GPU-sensitive: a vertex-only change gains 9.2% |
 
-The memory mode of these runs is DevKit Size (449,839,104 free user bytes at boot,
-`Desktop/jsrf-razor/JSRF-gpuopt-control-a-20261017/game-final.log:3`); a retail Vita is Console Size.
+No GLES2 baseline exists in Console Size, the memory mode of a retail Vita; step 1 measures one. In one device
+probe run FVL lost a fixed-function draw at attract frame 8500; repeat runs of both builds were byte-identical to
+control there, the PC never reproduces it, and the draw is one FVL's arithmetic cannot touch, so it is recorded as an
+open one-off of the device path (`notes/2026-10-17-m17-gxm-spikes.md`), not an FVL property. FVL's compacted-draw scan
+read the wrong vertices; that was fixed (`notes/2026-10-16-m16-gpu-vertex-cost.md`).
 
-Instrumented costs (recon of 2026-10-17, from the M16 notes; markers inflate them by an estimated 2-4 ms):
+Instrumented costs (markers inflate them by an estimated 2-4 ms a frame; the M16 notes give the sources):
 
-- **Render thread** after the clock change: 20.9 ms a frame, of which vitaGL-facing work (two `glBufferData`
-  per draw because vitaGL patches a vertex program per buffer offset, the patcher lookup on every draw, uniforms
-  copied twice and the whole default buffer re-sent, 3 KiB of NV2A constants per NV2A draw) is about 8.3 ms, and
-  the RHI's opaque-alpha vertex scan 7.6 ms. In the marker-free capture the render thread is busy 55.4% of wall
-  time.
-- **Game thread**: 35.8 ms scheduled with markers (about 27 ms without them, by the marker estimate), busy 72.8%
-  of wall time in the marker-free capture. It is a co-limiter today.
-- **GPU**: no trace at the 222 MHz clock. At 111 MHz the vertex job was 48.6-49.8 ms and the fragment job
-  52.4-55.0 ms a frame, the fragment pipe 97% busy (`notes/2026-10-16-m16-gpu-vertex-cost.md`). FVL's gain says
-  the GPU still limits gameplay.
+- **Render thread**: 20.9 ms a frame after the clock change. vitaGL-facing work is about 8.3 ms: two `glBufferData`
+  per draw (vitaGL patches a vertex program per buffer offset), a patcher lookup per draw, uniforms copied twice and
+  the whole default buffer re-sent, and the NV2A constants of each draw (3,072 bytes for a relative-addressed program,
+  113 of the 124 programs in the XBE; one vec4 per binding otherwise). The opaque-alpha vertex scan is another 7.6 ms
+  and frame validation 1.1-1.8 ms (`notes/2026-10-16-m16-whole-frame-costs.md`: 1.768 ms). Marker-free, the render thread is busy 55.4% of wall time.
+- **Game thread**: 35.8 ms scheduled with Razor scopes, which cost about 9 ms a frame (full-speed facts note), so
+  about 27 ms without them; busy 72.8% of wall time marker-free. A co-limiter.
+- **GPU**: no trace at the 222 MHz clock. At 111 MHz the vertex job was 48.6-49.8 ms and the fragment job 52.4-55.0
+  ms a frame (`notes/2026-10-16-m16-gpu-vertex-cost.md`).
 
-Consequences for this design:
+What native GXM can and cannot win:
 
-1. Native GXM removes the vitaGL-facing render-thread work (3-6 ms a frame, estimate), runtime GLSL-to-Cg
-   compilation (the 300 s cold compile and 35 s gameplay stall of `notes/2026-10-16-m16-offline-shader-seed.md`),
-   and the upload barriers. That alone moves FPS little while the game thread and GPU limit the frame.
-2. It wins FPS only if it also takes the GPU levers that vitaGL hides (M17-D9 to D12) and keeps the render thread
-   cheap per draw, so that the heavy scene's 294 draws cost little.
-3. 60 fps also needs the game thread under 16.7 ms a frame. That is separate work (MH3's pipelined draw is the
-   model; M17-D19 records it) and is not this milestone's acceptance test.
+1. It removes the vitaGL-facing render-thread work (3-6 ms a frame, estimate), runtime GLSL-to-Cg compilation (a
+   300 s cold compile and 35 s gameplay stalls, `notes/2026-10-16-m16-offline-shader-seed.md`) and the upload
+   barriers. That moves FPS little while the game thread and GPU limit the frame, but it is required for 60 fps: the
+   render thread alone is close to the 16.7 ms budget.
+2. Several GPU levers usually credited to native GXM are already available or already taken under vitaGL: production
+   vitaGL never forces depth load or store (`scripts/build_vitagl.sh:49`; vitaGL `gxm.c:517-520`), the O3 fragment
+   seed ships, non-dependent reads were measured under GLES2 with no gain (34.68 against 35.00), and MH3's full-mask
+   `_a1` variants are driver-independent. **GXM-only levers** are: clears turned into background depth/stencil
+   (vitaGL draws a clear quad), half-precision colour chains (vitaGL's translator strips precision), LOD bias in the
+   texture control word where the shader would read dependently, per-binding samplers, partial mip chains, and
+   uniform placement in secondary-attribute registers chosen per program.
+3. 60 fps also needs the game thread under 16.7 ms a frame. That is separate work (MH3's pipelined draw is the model,
+   M17-D19), not this milestone's acceptance test.
 
 ## Why the 2026-10-10/11 diagnostic backend never beat vitaGL
 
 `libs/rhi/src/gxm/` (about 30 commits, last code commit `848be5e`) reached guest-hash parity over 2,998 frames
-and is otherwise a list of what not to repeat (`notes/2026-10-11-m16-gxm-game-parity.md`,
-`2026-10-11-m16-gxm-admission-performance.md`, `2026-10-10-m16-gxm.md`):
+(`notes/2026-10-11-m16-gxm-game-parity.md`) and is otherwise a list of what not to repeat
+(`notes/2026-10-11-m16-gxm-admission-performance.md`, `notes/2026-10-10-m16-gxm.md`):
 
-- it filtered textures in the shader (4-8 point taps) to reach 2/255 of the CPU reference, where production GLES2
-  uses the SGX's hardware filters on the same GPU;
+- it filtered textures in the shader (4-8 point taps, every one a dependent read) where production GLES2 uses the
+  SGX's hardware filters;
 - it ran host numeric admission per draw and sent about 42% of NV2A draws to a CPU fallback; its top CPU hot spots
   were admission functions;
-- fixed-stage draws ran the generic combiner interpreter (231,309 draws over the route; 1.4 s per full-screen
-  stage at 111 MHz in a fixture);
-- strict NV2A vertex programs at O1 only;
-- a 768 KiB geometry pool (14,069 mid-scene flushes over the route);
-- it never fit Console Size memory with the native host's 64 MiB heap, was never selectable, had no probes, and
-  was measured only at the stock 111 MHz GPU clock with hashing on, so it never had an FPS figure;
+- fixed-stage draws ran the generic combiner interpreter (231,309 draws over the route; 1.4 s per full-screen stage
+  at 111 MHz in a fixture);
+- strict NV2A vertex programs at O1 only, and a 768 KiB geometry pool (14,069 mid-scene flushes over the route);
+- it never fit Console Size memory with the native host's 64 MiB heap, was never selectable, had no probes, and was
+  measured only at the stock 111 MHz GPU clock with hashing on, so it never had an FPS figure;
 - every SGX capture of it failed to export.
 
-Reusable: the portable planners and their tests (`texture_heap`, `stream_slots`, `blend_keys`,
-`raster_state`), the offline bank tools (`tools/gxm/`), the Cg emitters (`xshader::build_cg_vertex`,
-`CombinerDialect::NativeCg`), `apps/gxm_smoke` and the census (`--rhi-census`). The Vita-only sources
-(`*_vita.cpp`) have not compiled since `848be5e`.
+What carries over (M17-D21 lists the split exactly): its BC1/BC2 block reorder and UBC2 endpoint normalization, UBC
+mip-layout math, copy-on-write revision and fragment-epoch retirement rules, line-strip expansion
+(`diagnostic_support`), blend-key canonicalization, the psp2cgc invocations and digest checks of `tools/gxm/`, the
+combiner *math* of `CombinerDialect::NativeCg` (its sampling is replaced, M17-D9), `xshader::build_cg_vertex`
+(changed, M17-D9), the fixed-function Cg (`libs/rhi/src/gxm/shaders/fixed_function.vert.cg`, `fixed_vertices.cpp`) as
+a starting point, `apps/gxm_smoke`'s check files (retargeted, M17-D15) and the census (`--rhi-census`, extended,
+M17-D10). Its device findings are binding (the "GXM traps" list in M17-D4).
 
 ## Decisions
 
-### M17-D0: scope and naming
+### M17-D0: scope, options and selection
 
-A new backend, `rhi::gxm::Renderer`, selected with `--renderer gxm` on the Vita (CLI, README, tests in the same
-change, AGENTS rule 6). Built when the CMake option `JSRF_RHI_GXM` is ON (default OFF until M17-D17 passes, then
-ON for the Vita). GLES2 stays linked and selectable; one process initializes only the renderer it selects (vitaGL
-touches libgxm only in `vglInit*`, so linking it costs nothing when unused; `notes` toolchain recon §7.3). The
-diagnostic's admission and CPU-fallback paths are not used by `gxm`; the diagnostic itself stays buildable until
-M17 ships, then its unused parts are removed.
+- A new backend, `rhi::gxm::Renderer`, selected with `--renderer gxm` on the Vita (CLI, README and CLI tests in the
+  same change; AGENTS rule 6). Its sources are compiled into every Vita build (`scripts/vita_build.sh` always builds
+  them), so they never rot; the CMake option `JSRF_RHI_GXM_DEFAULT` (OFF until M17-D17 passes) chooses only the Vita's
+  default renderer.
+- `supports_nv2a_vertices()` returns true unconditionally: GXM is GPU-only and has no CPU-vertex mode. `--renderer
+  gxm` takes no `--gpu-vertices`; the CLI keeps refusing `--gpu-vertices` without `--renderer gles2`, with the message
+  "--gpu-vertices requires --renderer gles2 (gxm always runs NV2A vertices on the GPU)". `defer_vertex_compilation`
+  does not apply: gxm compiles nothing at run time.
+- One process initializes only the renderer it selects. vitaGL touches libgxm only from `vglInit*` (vitaGL ed51b21
+  `gxm.c:370-387`, reached from `vgl.c:226` and `:549`), so linking it costs nothing when gxm runs; gate D15.1 checks
+  it on the device.
+- The diagnostic's Vita-only sources (`*_vita.cpp`, the `JSRF_GXM_SHADER_DIR` bank and its verifier, `sampling.cginc`)
+  are not maintained during M17 and are removed when gxm lands. The portable planners and their doctests, the bank
+  tools, the emitters and the census stay in every build until M17-D21's split replaces them.
+- The bounded NV2A lowering is today `JSRF_GLES2_FAST_VERTEX_LOWERING`. It becomes renderer-neutral as
+  `JSRF_FAST_VERTEX_LOWERING` (the old name stays an alias for one milestone). GXM builds and the PC key collector use
+  the same value, recorded in the bank header (M17-D10). Until FVL's exactness question and its heavy-scene cost are
+  resolved (step 1), GXM builds are strict-only (OFF), the same as the GLES2 baseline.
 
 ### M17-D1: correctness contract
 
 The GLES2 contract, not the diagnostic's:
 
-- combiner and stage math within 2/255 of `xshader::combiner` (spec M5 §2.1), checked on device fixtures sampled
-  at texel centres or with point filtering so filtering is not under test;
-- NV2A vertices GPU-only (spec M16-D3, the 2026-10-14 GPU-only ruling): strict lowering, or the bounded lowering
-  exactly where `VertexDrawData::lowering()` selects it; no host numeric admission, no CPU fallback;
+- combiner and stage colour math within 2/255 of `xshader::combiner` (spec M5 §2.1), checked by device fixtures that
+  sample at texel centres or with point filtering, so filtering is not under test;
+- **discrete decisions exact**: alpha-test kill/keep (byte-rounded `floor(x*255+0.5)` against ALPHAREF) and the
+  combiner LSB mux select the same pixels as the CPU reference, checked at ALPHAREF-1/ALPHAREF/ALPHAREF+1, the mux
+  thresholds 0, 1/255, 2/255, 0.499, 0.5, 0.501, 1, and byte products within 0.01 of a half-byte point
+  (`tests/rhi/test_combiner_source_gpu.cpp:111-171`);
+- NV2A vertices GPU-only: the strict lowering, or the bounded lowering exactly where `VertexDrawData::lowering()`
+  selects it; no host numeric admission and no CPU fallback;
 - texture filtering, rasterization and depth comparison by the SGX hardware, as production does;
-- game level: the same deterministic input gives byte-identical guest hash logs under `gxm` and `gles2`, and probe
-  frames within the tolerance of M17-D16;
-- every remaining difference from GLES2 is listed in the spec with its reason (M17-D7's partial mip chains, D8's
-  LOD bias).
+- game level: the same deterministic input gives byte-identical guest hash logs under gxm and gles2, and probe frames
+  within M17-D16's tolerance;
+- points: a `Prim::PointList` draw uses `SCE_GXM_PRIMITIVE_POINTS` with POINT polygon mode, and its vertex program
+  exports PSIZE (libgxm requires it). Fixed-function and pre-transformed points without a PointSize attribute have
+  size 1; with one (a ninth Float1 attribute, on PointList only) the size is `max(1, s)`. NV2A points use the
+  auxiliary-output lowering with the draw's bindings and size `max(1, oPts.x)` (`libs/rhi/src/gles2/programs.cpp:403-468,
+  542-559`). Before any resource changes, `execute()` rejects a PointSize attribute that is not Float1, not on a
+  PointList, or non-finite or negative (-0 allowed), as GLES2 does (`gles2_backend.cpp:172-192`);
+- lines: `Prim::LineList` and `Prim::LineStrip` draw as `SCE_GXM_PRIMITIVE_LINES` with LINE polygon mode (GXM has no
+  line strip; M17-D5 expands strips).
+
+**Documented differences from GLES2 on vitaGL**, and how the M17-D16 comparison removes each. `--gxm-gles2-compat`
+(a developer option, M17-D22) turns on every switch in the last column; a row with no switch is checked by device
+fixtures against the reference instead, and a kept D12 lever that changes pixels is turned off by compat:
+
+| Difference | GXM | GLES2 on vitaGL | Switch |
+|---|---|---|---|
+| partial mip chains (common: 512² with 8 levels) | samples the supplied levels, as the NV2A does | level 0 only for an incomplete chain (`gl_formats.h:32-34`, `gl_formats.cpp:93-95`) | GXM samples level 0 only |
+| samplers | per binding (control words are copied by value at `sceGxmSetFragmentTexture`) | one per texture (`texture_store.h:10-12`) | the later stage's sampler on both bindings |
+| depth across passes | kept where a later pass reads it (M17-D4a) | lost: vitaGL never stores depth and drops a re-attached depth buffer; moved depth counts as unwritten (`texture_store.cpp:212-219`) | every scene starts at background depth with no load |
+| mirror on a sampled colour target | folded in the shader (M17-D7) | vitaGL's sampler on the linear target | none: fixtures check it against the reference |
+| LOD bias not an exact eighth | quantized only if D12 lever 1 is kept (`--gxm-quantize-lod-bias`) | exact `tex2Dbias` | the lever is off |
+| depth store across frames | always stored at a frame's last scene (M17-D4a) | lost (row above) | covered by the depth row |
 
 ### M17-D2: one owner, one immediate context, a synchronous execute
 
-The render (main) thread owns libgxm: one immediate context (a process may have only one; a context cannot be
-used by several threads at once, libgxm Overview), created at renderer start and used only inside `execute()`.
-No deferred contexts and no precomputed draws in this milestone: they only parallelize or cache command building,
-which is not where the time goes (`notes/2026-10-14-m16-gxm-threading-reference.md`; MH3 measured 15.30 to 14.51
-ms a packet with an unchanged displayed rate). Nothing on the frame path calls `sceGxmFinish`; it is for
-teardown and allocation-failure recovery only (the SDK calls it "quite expensive").
+The render (main) thread owns libgxm: one immediate context (one per process; a context cannot be used by several
+threads, libgxm Overview), created at renderer start and used only inside `execute()`. No deferred contexts and no
+precomputed draws in this milestone: they only parallelize or cache command building (MH3 measured 15.30 to 14.51 ms
+a packet with an unchanged displayed rate; `notes/2026-10-14-m16-gxm-threading-reference.md`). `sceGxmFinish` is for
+teardown only, never inside `execute()`. An allocation that fails inside `execute()` (texture arena, a late render
+target, frame slots) first waits for pending retirements with `sceGxmNotificationWait` and retries once; if it still
+fails, `execute()` fails with an error naming the pool and the bytes.
 
-### M17-D3: memory placement for Console Size
+Under `JSRF_VITA_RAZOR` the renderer owns the Razor contract that vitaGL's HAVE_RAZOR path used to cover: load
+`SCE_SYSMODULE_RAZOR_HUD` and `SCE_SYSMODULE_RAZOR_CAPTURE` (keeping a module already loaded) and start libperf
+(`xplat::profile_initialize`) before `sceGxmInitialize`; call `sceGxmPadHeartbeat(&display[back], sync[back])` after
+the frame's last scene and before `sceGxmDisplayQueueAddEntry`; unload the modules this process loaded only after
+`sceGxmTerminate`, and on an init failure too (SDK tools guide §ST:183, :300-303, :364).
 
-Every GPU allocation lives in CDRAM (112 MiB) or physically contiguous main memory (26 MiB in Console Size), never
-in the user RAM the guest block and heap leave (about 6 MiB in Console Size,
-`notes/2026-10-09-m15-memory.md:249-256`):
+### M17-D3: memory placement and budgets
 
-| Allocation | Where | Size (initial; census-sized) |
-|---|---|---|
-| parameter buffer | CDRAM (required) | 16 MiB |
-| VDM / vertex / fragment rings, fragment USSE ring | CDRAM | libgxm defaults (128 KiB / 2 MiB / 512 KiB / 16 KiB) |
-| patcher buffer, vertex USSE, fragment USSE | CDRAM | 1 MiB, 2 MiB, 4 MiB (the diagnostic ran out at 64 KiB vertex and fragment USSE) |
-| display buffers | CDRAM | 3 × 960×544×4, 256-byte aligned |
-| 640×480 back buffer colour + depth/stencil | CDRAM | about 2.5 MiB |
-| texture arena (best fit, 64-byte granules) | CDRAM | at least 24 MiB (route peak 19,882,272 B / 230 images) |
-| frame-slot rings (M17-D5) | uncached contiguous main (`USER_MAIN_PHYCONT_NC_RW`, whole MiB) | 3 slots, census-sized (largest frame geometry 5,590,848 B) |
+Every GPU allocation lives in CDRAM (112 MiB) or physically contiguous main memory (26 MiB), never in the user RAM the
+guest block and heap leave. Allocations are a few large memblocks (CDRAM granularity 256 KiB, contiguous 1 MiB, at
+most 2,048 memblocks) sub-allocated by the renderer. A range is mapped once (`sceGxmMapMemory`, 4 KiB aligned). Sizes
+marked *census* come from M17-D10's census over fast_route213, attract (`none.txt`), `new_game.txt` and
+`save_game.txt` plus a stated headroom; sizes marked *measured* from the device at the end of the D15.4 routes plus a
+margin. Until measured, figures are provisional.
 
-Host bookkeeping stays in the heap. The whole budget is allocated before the guest block's threads start and is
-checked with every reserve *held* (never allocate-then-free), in Console Size, by a boot log line naming each
-pool and the free bytes left (M17-D15 gate). Memblock granularity (CDRAM 256 KiB, contiguous 1 MiB) and the
-2,048-memblock limit mean pools are a few large blocks sub-allocated by the renderer.
+| Allocation | Memory | Mapping | Size |
+|---|---|---|---|
+| parameter buffer | CDRAM (required) | by libgxm | 16 MiB |
+| VDM, vertex, fragment rings | CDRAM | READ (by libgxm) | census; the fragment ring "typically a few MB" (SDK), not the 512 KiB default |
+| fragment USSE ring | CDRAM | fragment USSE | libgxm default 16 KiB, measured |
+| patcher buffer | CDRAM | READ\|WRITE | measured (`sceGxmShaderPatcherGetBufferMemAllocated`), provisional 1 MiB |
+| vertex USSE / fragment USSE | CDRAM | vertex / fragment USSE | measured, provisional 2 / 4 MiB |
+| display buffers | CDRAM | READ\|WRITE | 3 × 960×544×4 (pitch 960, 256-byte aligned), zeroed once at allocation |
+| back buffer colour + DF32_S8 depth/stencil | CDRAM | READ\|WRITE | 1,228,800 + 1,536,000 B, rounded to 256 KiB |
+| colour and depth surfaces of RHI targets (M8-D3), scratch depth per size (M17-D4a) | CDRAM pool | READ\|WRITE | census of target sizes |
+| texture arena (best fit, 64-byte granules) | CDRAM | READ | census (swizzled layout, M17-D7) |
+| frame-slot rings (M17-D5) | uncached contiguous main (`USER_MAIN_PHYCONT_NC_RW`) | READ | 3 slots; census bytes (vertex and index runs, generated indices, uniform blocks, overfetch guard), whole MiB |
+| constant default-attribute stream (M17-D9a) | CDRAM | READ | under 1 KiB, in the texture arena's first block |
+| static sequential `uint16_t` index buffer (M17-D5) | CDRAM | READ | 65,536 × 2 = 128 KiB |
+| probe buffer (`--probe-frames` only) | CDRAM | READ\|WRITE | 1,228,800 B |
+| render-target driver memory | `USER_MAIN_PHYCONT_NC_RW`, one memblock per target | **unmapped** (libgxm refuses a mapped one) | `sceGxmGetRenderTargetMemSize`, rounded to 1 MiB |
+| shader bank (resident for the run: registered GXPs must persist until unregistered) | CDRAM | READ | bank file size |
+| patcher host memory, program caches | heap | — | `sceGxmShaderPatcherGetHostMemAllocated`, reported |
 
-### M17-D4: frame walk and state shadowing
+Render targets: one `SceGxmRenderTarget` per (width, height, no MSAA), shared by every RHI target, the back buffer
+and the present of that size. The 640×480 back buffer, the 960×544 present and every target size the census records
+are created before the guest block's threads start; a size first seen later is created once outside the per-draw
+path, after checking the memory budget and the 48-target limit, and logged; if it cannot fit, `execute()` fails with
+an error naming the size. `scenesPerFrame` is the census maximum of scenes per target per frame plus headroom, capped
+at 8. The count is per `SceGxmRenderTarget`, that is per size: every scene on any RHI target, the back buffer or the
+present of that size counts against the one object (the SDK bounds the scenes queued against the object). A frame that
+needs more is counted and logged once (the CPU would wait in `sceGxmBeginScene`).
 
-`execute(frame)` keeps the RHI's order (validate, apply texture commands, walk `commands()` with one counter per
-kind) and adds nothing per draw that GLES2 does not need. Each draw compares its state against a shadow of what is
-bound on the context and emits only the changed calls: vertex program, fragment program, vertex stream base,
-textures per unit, user uniform buffer bases, depth func/write, stencil, cull, polygon mode, fragment-program
-enable, viewport. libgxm state is sticky across draws and scenes except the default uniform buffer reservation
-(libgxm Overview; SDK guide §4.7-4.10), so the shadow survives scenes and is reset only where libgxm resets state
-(`sceGxmBeginScene` resets viewport and region clip). Polygon mode persisting across scenes, the W clamp default
-(1e-5, disabled once at start), POINT/LINE polygon modes and the zero-colour-mask trap are in the shadow's tests
-(the diagnostic's device findings, recon §3 item 22).
+User RAM: a GXM process never initializes vitaGL, so vitaGL's 8 MiB free-RAM floor (`host_native/vita/budget.h`,
+`kRendererFreeRamBytes`) does not apply to it. Holding a real 8 MiB block next to the 64 MiB heap has already made
+guest threads fail (`notes/2026-10-11-m16-gxm-game-parity.md:66-79`), so M17 holds no such reserve. Instead gate D15.2
+checks headroom: when the route reaches its first gameplay frame (fast_route213 frame 1681, the attract demo's frame
+1681; by then the game has created its threads), the host allocates an ordinary cached block of N bytes, touches every
+4 KiB page and holds it until the route's end. N is M15's initial thread-stack budget (2.5 MiB,
+`notes/2026-10-09-m15-memory.md:107-110`; a budget, not a measurement) plus 1 MiB; S1 measures the actual stack use
+and N is revised from it. The native host gains a line at the route's end reporting newlib's `mallinfo` (arena and
+in-use bytes) next to the free user, CDRAM and contiguous bytes; the in-use peak with the bank loaded stays within the
+64 MiB heap and its margin is reported against the 14,864,804-byte PC margin. `kHeapBytes` and the guest block do not
+change. The free user RAM in Console Size at HEAD (the `-Os` translation, M16-D13) is measured in step 1 (an `-Os`
+probe saw 11,534,336 bytes before context creation, `notes/2026-10-11-m16-gxm-depth-memory.md:50`).
 
-Budget: the render thread spends at most 1.5 ms per 100 draws in `execute()` on the devkit (release libgxm
-behaviour differs from the devkit's debug libgxm; both are reported). Measured by M17-D17's render-thread scope.
+The boot logs `gxm memory: <pool> <kind> <mapping> <bytes>` per pool, then `gxm memory: free user <n>, cdram <n>,
+contiguous <n>` after the budget is held; this replaces the GLES2 build's vitaGL free-RAM line. The patcher pools are
+reported as allocated against size (`sceGxmShaderPatcherGet{Buffer,VertexUsse,FragmentUsse,HostMem}MemAllocated`) at
+boot and at the route's end.
+
+### M17-D4: frame walk, shadow state and the render-thread budget
+
+`execute(frame)` keeps the RHI's order: `rhi::validate`, the point-size check (M17-D1), `detail::apply_texture_commands`,
+then `commands()` in order with one counter per kind. Each draw compares its state with a shadow of what is bound and
+emits only the changed calls: vertex and fragment program, vertex stream bases, textures per unit, user uniform buffer
+bases, depth func and write, stencil, cull, polygon mode (from the primitive: LINE for line lists and strips, POINT for
+point lists, FILL otherwise), fragment-program enable, viewport. libgxm state is sticky across draws and scenes except
+the default uniform buffer reservation (SDK guide §4.7-4.10), and `sceGxmBeginScene` resets viewport and region clip.
+
+Viewport and orientation: fixed-function and pre-transformed draws use `DrawCall::viewport` with its depth range;
+NV2A draws use the full target `(0, 0, w, h, 0, 1)` (`gles2_backend.cpp:446-447`). D3D pixel row r is surface memory
+row r for the back buffer and every target, so a texture coordinate v means the same row in an uploaded texture and a
+target; the viewport's y scale is negative, front faces follow D3D's clockwise rule under that y sign, and z follows
+D3D's [0, w] with a matching z scale and offset. Device fixtures check winding, depth range and orientation.
+
+The **GXM traps** found on the device are part of the shadow's tests: polygon mode survives scenes
+(`notes/2026-10-11-m16-gxm-resources.md`); lines without LINE mode draw black (`2026-10-11-m16-gxm-lines.md`);
+points need PSIZE (`2026-10-11-m16-gxm-points.md`); scalar and float2 attributes reflect as four components; a zero
+colour mask disables the fragment program, which loses the alpha discard and the depth/stencil effects of a program
+that discards or replaces depth, so a draw with a zero mask keeps its program and is drawn with ZERO/ONE ADD blending
+(`2026-10-10-m16-gxm-raster.md`; a program without discard, such as the clear program of M17-D4a, loses nothing); the default 1e-5 W clamp is disabled once at start, and
+`sceGxmProgramGetSize` excludes 4-byte padding (`2026-10-10-m16-gxm-vertices.md`); viewport admission is not tied to
+attachment size (`2026-10-11-m16-gxm-viewport.md`).
+
+**Render-thread budget**: the backend's own work in `execute()` (the walk, state deltas, slot copies, uniform blocks,
+libgxm calls) stays under 1.0 ms per 100 draws plus 2.0 ms per MiB copied into the frame slot, measured on the devkit
+with the release libgxm and reported with the debug one. It excludes `rhi::validate`, `apply_texture_commands`,
+texture uploads and the opaque-alpha certificate (M17-D20), which are reported on their own scopes for both renderers.
+Step 1's spike S8 checks this budget before the large emitter and bank work begins.
+
+### M17-D4a: passes, clears, depth and stencil
+
+- **First use.** Every pass begin applies `rhi::detail::first_use_clear` (`pass_clear.h`) with one written flag per
+  colour and depth attachment and one for the back buffer; CDRAM contents are never relied on.
+- **Depth/stencil format.** RHI D24S8 and the back buffer use `SCE_GXM_DEPTH_STENCIL_FORMAT_DF32_S8`. Depth tests run
+  at F32 inside a tile whatever the stored format (SDK guide §3.5), so a lossless F32 store makes a reloaded depth equal
+  the in-scene value. A colour target with no depth texture draws with a scratch DF32_S8 surface per size, shared by
+  the depth-less targets of that size, with its own written flag, as GLES2 does (`texture_store.h:59-62`,
+  `texture_store.cpp:187-209`); a store surface with depth and stencil is always passed to `sceGxmBeginScene`
+  (`context.h:1663-1675`).
+- **Load and store, per surface, both planes.** Force load and force store act on the whole surface. A pass needs
+  history when it has a depth attachment, it has depth or stencil work (a draw with depth test or write or stencil
+  enabled, or a Clear of either plane), and it does not begin by clearing both planes before any draw. It force-loads
+  exactly when it needs history and an earlier scene stored the surface. A leading clear of both planes becomes the
+  background (`SetBackgroundDepth(z)`, `SetBackgroundStencil(s)`, force-load off); a clear of one plane is drawn in
+  command order and never removes the load. A scene force-stores when a later scene of the frame on that surface needs
+  history, and the last scene of each surface written in a frame always stores, so the next frame can load it. No
+  frame ever loads depth that was not stored. Dropping that last store for surfaces whose next use always clears both
+  planes first is M17-D12 lever 3, measured on its own.
+- **Clears that are not leading** are geometry in the current scene, in RHI command order: one oversized triangle with
+  FILL mode, culling off, the full-target viewport and region clip; depth func ALWAYS with write equal to `op.depth`
+  and z equal to `op.z`; stencil ALWAYS/REPLACE with ref `op.s` and mask 0xFF only when `op.stencil`; a no-blend
+  fragment program writing all four channels when `op.color` (colour supplied as exact byte/255 values so the stored
+  bytes equal `to_byte(rgba)`), and the fragment program disabled when only depth or stencil is cleared. Every binding
+  the clear touched is marked unknown in the shadow. Colour has no background in libgxm, so colour clears are always
+  geometry.
 
 ### M17-D5: frame slots instead of per-draw buffers
 
-Three frame slots, each a contiguous region in uncached main memory holding that frame's vertex runs, index
-runs and uniform blocks, filled with sequential (NEON) copies of only the runs a draw references. A slot is reused
-after the fragment notification of the last scene that used it has passed: notifications are compared with
-wrap-safe serials (`uint32_t(*notification - submitted) >= 0x80000000u` means pending, MH3's rule). When a slot
-cannot hold a frame, the renderer flushes the scene mid-way (`sceGxmMidSceneFlush` with
-`PRESERVE_DEFAULT_UNIFORM_BUFFERS`) and waits for the oldest slot, and counts it; a frame that cannot fit at all
-fails with an explicit error naming the bytes. Non-indexed draws use one static sequential `uint16_t` index buffer
-(the GPU draws only indexed primitives). Data is written before the draw call that reads it (libgxm requires
-it). This replaces vitaGL's two `glBufferData` per draw.
+- Three frame slots in uncached contiguous main memory, each holding a frame's vertex runs, index runs, generated
+  indices and uniform blocks, filled with sequential NEON copies of only the runs a draw references. A slot is reused
+  after the fragment notification of the last scene that used it, compared with wrap-safe serials
+  (`uint32_t(*notification - submitted) >= 0x80000000u` means pending). A frame larger than one slot continues into
+  the next free slot after waiting for its notification (a frame may span two slots; both retire with its last scene),
+  and the overflow is counted; a frame larger than two slots fails `execute()` with the bytes named. There is no
+  mid-scene flush: it would retire only vertex data while the slot also holds fragment uniforms.
+- Every slot ends in a 16-byte overfetch guard (the SGX may read up to 3 bytes past an attribute,
+  `include_common/gxm/defs.h:41-49`).
+- Non-indexed draws set the stream base to `vertices + first × stride` and read one static sequential `uint16_t`
+  index buffer from 0 (the GPU draws only indexed primitives). A non-indexed draw of more than 65,536 vertices is
+  split at a primitive boundary (strips restart at an even vertex, overlapping by 2) and counted. Indices stay 16-bit.
+- Line strips become line lists: 2·(count−1) `uint16_t` indices written into the slot (from the draw's index run, read
+  with `memcpy` because arena offsets may be unaligned, or 0,1,1,2,... for a non-indexed strip), keeping the source
+  order, repeated vertices and the closing segment of a converted loop (`vertex_path.cpp:233-236`); the bytes are
+  reserved before the draw.
+- Data is written before the draw call that reads it (libgxm requires it).
 
-### M17-D6: uniforms by change frequency
+### M17-D6: uniforms by change frequency and placement
 
-- **NV2A constants**: a user uniform buffer (`BUFFER0`) holding exactly `VertexDrawData::constants()` (the static
-  bindings in order, or all 192 for relative addressing). It is written into the frame slot once per *distinct*
-  constant set: consecutive draws whose `VertexDrawData` shares the same constant storage (shared_ptr identity) or
-  equal bytes reuse the previous block and skip the `sceGxmSetVertexUniformBuffer` call. This removes the 3,072
-  bytes a draw GLES2 sends today.
-- **Combiner and stage numeric uniforms** (`CombinerUniforms`, stage colours, alpha reference): a fragment user
-  buffer per distinct value set, built on the stack and copied once (MH3: 13.3% to 11.0% of render time).
-- **Per-draw scalars** (`nv_target`, texture scales, viewport terms): the default uniform buffer, reserved per draw
-  only when the bound program has one (`sceGxmProgramGetDefaultUniformBufferSize` > 0).
-- Buffers are 64-byte aligned (SLC flush behaviour, SDK guide §4.10).
+Placement decides GPU cost: a user `BUFFER` lives in memory and is read with USSE loads unless the program declares
+`#pragma register_buffer`, in which case the PDS preloads it into secondary-attribute (SA) registers; explicit
+buffers are not dead-stripped; at most 128 SA registers (128 × 32-bit) exist, shared with texture control words,
+literals and default uniforms, and register buffers are placed first (SDK tutorials, USSE performance).
+
+- **NV2A static bindings**: `uniform float4 nv_constant_<slot> : BUFFER[0]` in `VertexDrawData::constants()` order
+  (ascending slot), declared `#pragma register_buffer`. The compiler demotes what exceeds the SA limit to memory.
+- **NV2A relative addressing**: `uniform float4 nv_constants[192] : BUFFER[0]`, `#pragma memory_buffer` (it cannot fit
+  in SA; vitaGL's default-buffer array is demoted to memory today as well).
+- **Combiner and stage values**: a key-specialized block holding only the numeric fields that program reads (its
+  c0/c1 entries, final c0/c1, bump, alpha reference, and the LOD bias of each stage that M17-D8 rule 3 reads in the
+  shader), `#pragma register_buffer`; the CPU writes it with a layout
+  derived from the same key.
+- **Fixed-function `VertexUniforms`** (352 bytes): a vertex user buffer, `#pragma register_buffer`.
+- **Per-draw scalars** (`nv_target`, texture scales): the default uniform buffer. A reservation lasts until the scene
+  ends or another program is set (`context.h`, the default-buffer rules), so it is made again after every
+  `sceGxmBeginScene` and every program change, and otherwise only when the values change (a shadow of the last values
+  written decides).
+- **Reuse**: xd3d8 keeps a constant generation that `SetVertexShaderConstant` (and `write_viewport_constants`,
+  `vertex_program.cpp:166-167`) bump only when the bytes written differ; `VertexDrawData` records it. A draw whose
+  generation, shader snapshot and selected lowering match the previous NV2A draw's reuses its block and skips
+  `sceGxmSetVertexUniformBuffer`. Fragment and fixed-function blocks are reused when byte-equal to the previous block
+  of the same layout, compared against a host-side copy of that block (never the uncached slot) with word loads (Vita
+  newlib's `memcmp` is a byte loop). A miss writes the block once, where vitaGL copies it twice and re-sends its default
+  buffer; the census sizes slots as if every draw missed (3,072 bytes for a relative-addressed program, 16 bytes per
+  static binding, each rounded up to 64) and reports the hit rate separately.
+- The bank build records each program's SA count and primary-program `lda` count, from `psp2shaderperf` for fragment
+  and bounded vertex programs and from a disassembly scan (with a timeout) for strict vertex programs, on which
+  `psp2shaderperf` hangs. A program whose register buffers fit in 128 SA must show no primary-program `lda`; one that
+  does not fit is reported with its demoted count (the compiler loads demoted data in the primary program). The bank
+  build also reflects each GXP (`gxm_tool.dll` or `psp2cgnm`) and checks that the BUFFER offsets equal the CPU's
+  layout (ascending slots for NV2A constants, the key's field order for combiner blocks). Spike S7 measures register,
+  memory and default placement of the same programs on the device and fixes this decision.
 
 ### M17-D7: textures
 
-- A CDRAM texture arena with copy-on-write for textures updated while the GPU may still read them, retired by
-  fragment notification (the diagnostic's `texture_heap` planner, kept with its tests).
-- BC1/BC2 as swizzled UBC1/UBC2 (block-compressed formats require a swizzled layout); BC2 colour endpoints
-  normalized to the order the SGX decodes as four colours (the diagnostic's device finding). RGBA8 swizzled, so
-  MIRROR (swizzled-only on the SGX) and cache-friendly minification work. Uploads write CDRAM directly or by
-  `sceGxmTransferCopy` with a notification; there is no `glFinish`/readback barrier.
-- Samplers are per binding: the texture control words are copied by value at `sceGxmSetFragmentTexture`, so each
-  binding gets the filter and address modes of its own stage, removing GLES2's one-sampler-per-texture deviation
-  (`libs/rhi/src/gles2/texture_store.h:10-12`). A memo maps (texture, sampler key) to prepared control words.
-- **Partial mip chains** (common in this game: 512² with 8 levels and similar): GXM samples the levels the game
-  supplied, as the NV2A does. GLES2 samples only level 0 of an incomplete chain (`gl_formats.h:159-161`), which is
-  GLES2's deviation, not the reference. For the GLES2 pixel comparison (M17-D16) a qualification switch makes GXM
-  sample level 0 only; production samples the chain (correct and cheaper to minify).
-- Unbound stages sample a 1×1 opaque white texture (the RHI rule).
+- **Sampled textures** are power-of-two (xd3d8 creates no other Sampled texture; `texture_cache.cpp:103-110`): RGBA8
+  as `SCE_GXM_TEXTURE_SWIZZLED`, BC1/BC2 as swizzled UBC1/UBC2 (block formats require a swizzled layout) with BC2
+  colour endpoints normalized to the SGX's four-colour order. A non-power-of-two Sampled texture is refused when
+  created, with an error naming its size. All three address modes are native on swizzled textures.
+- **Uploads** are CPU writes straight into the CDRAM arena (Morton order for RGBA8, block reorder for BC), with no
+  transfer and no `glFinish`/readback barrier; uploads total about 21.7 MB over the route. A texture updated while the
+  GPU may still read it gets a new revision (copy-on-write) and the old one retires by fragment notification. The
+  render-thread cost per uploaded byte is measured.
+- **Mip levels**: `Sampler::mipmaps == false` binds a control word with mip count 1 (`MIP_FILTER_DISABLED` still
+  selects levels); mip Point is `MIP_FILTER_DISABLED` with the supplied count; mip Linear is `MIP_FILTER_ENABLED`.
+  Partial chains are sampled as supplied (M17-D1's table).
+- **Colour targets** (RGBA8, one level, any size, M8-D3): the colour surface is also the sampling storage, a LINEAR
+  surface with a stride that is a multiple of 8 pixels, sampled through `sceGxmTextureInitLinear` over the same memory
+  with no copy. Clamp maps to CLAMP and Wrap to REPEAT; Mirror is a key bit that folds that coordinate in the shader
+  (`u' = 1 - |2·frac(u/2) - 1|`) and samples with CLAMP and the hardware filter, which for a one-level image gives the
+  same taps and weights as MIRROR. A device fixture covers each mode on a non-power-of-two target.
+- **Samplers** are per binding. A memo maps (texture revision, sampler key) to prepared control words.
+- Unbound stages sample a 1×1 opaque white texture. Each texture keeps a `TextureAlphaLevels` for the opaque-alpha
+  certificate (M17-D20), updated by every accepted level upload; targets and unknown ids are never opaque.
 
-### M17-D8: LOD bias
+### M17-D8: LOD bias and direct reads
 
-The SGX takes LOD bias in the texture control word in eighths (`sceGxmTextureSetLodBias(texture, (bias×8)+31)`,
-−3.875 to +4). A bias that is an exact eighth goes into the control word and the shader reads non-dependently. A
-bias that is not stays exact through `tex2Dbias` in the shader, as GLES2 does. Quantizing a non-eighth bias is a
-later, separately measured option (pixel difference against GPU time) and is off by default.
+Per sampled stage, in this order:
+
+1. **Bias dropped** when it is 0 (or -0), the stage samples the 1×1 white texture, or the bound control word has mip
+   count 1 and min filter equals mag filter (M16-D2b's `lod_free`, restated on the *bound* mip count because GXM
+   samples partial chains).
+2. **Bias in the control word** (`sceGxmTextureSetLodBias(bias × 8 + 31)`) when bias × 8 is an integer and the bias
+   lies in [-3.875, +4].
+3. Otherwise **exact `tex2Dbias`**, with the bias as a uniform, as GLES2 does.
+
+A read is non-dependent only when the bias is handled by 1 or 2 *and* the projection divide is removed: an NV2A
+combiner stage whose vertex program never writes `oTn.w` reads `.xy` directly (M16-D2b's `unit_q`); fixed-function
+coordinates keep the divide (a texture matrix can yield w = 0), and `tex2Dproj` is not used because it does not map
+w = 0 to 1 (spec M5 §2.1). BUMPENVMAP stages after stage 0 stay dependent. The choice per stage is a structural key
+bit (M17-D10). The game's stage 0 and 1 samplers use LODBIAS -0.8, which is not an eighth, so its mip-mapped stage
+reads stay dependent under rule 3; quantizing -0.8 to -0.75 or -0.875 is the first measured lever of M17-D12.
 
 ### M17-D9: shaders from our own emitters, compiled offline
 
-- Cg is generated by the repository's emitters, not by vitaGL's GLSL translator (which forces `tex2Dbias`
-  dependent reads and strips precision): `xshader::build_cg_vertex` (strict and bounded), `CombinerDialect::NativeCg`
-  for combiners, a new Cg dialect of `stage_source` for fixed stages (none exists today), and the fixed-function
-  vertex program. The GLSL path stays as a test oracle.
-- Every draw class has a specialized program: there is no generic interpreter on the frame path (the diagnostic's
-  fixed-stage draws ran one).
-- Programs are compiled offline by the PSP2 SDK's `psp2cgc` (profiles `sce_vp_psp2`, `sce_fp_psp2`), registered
-  directly with the shader patcher after `sceGxmProgramCheck`. Optimization level and precision per family are
-  the highest that pass the device fixtures: fragment at `-O3` (the O3 seed drew 280 of 280 frames identical to
-  O1), strict vertex programs at the highest level whose device fixtures stay exact, bounded vertex programs at
-  `-O3`, with fast math off for strict NV2A vertex stages. Vertex programs stay in parallel mode (selects, no
-  data-dependent branches; checked with `psp2shaderperf`).
-- Half-precision combiner chains are a measured option (M17-D12), not the default.
+M17 is an explicit exception to spec M5-D1 (and the architecture spec's §9.3 `xshader` text, amended by M5) for the gxm renderer: every program comes from the
+offline bank, and gxm has no generic combiner or stage interpreter and no CPU fallback. For `--renderer gxm` this
+supersedes M16-D2's GXM paragraph ("missing or saturated entries use the counted generic GPU combiner") and M16-D8's
+retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic fallback (M16-D2, D2a).
+
+- **GLSL stays byte-identical.** The GLSL path is production and the D17 fallback, and its sources are the identities
+  of the device's O3 seed. A GXM-motivated change to a shared emitter (`glsl_vertex.cpp` templates and declarations,
+  `combiner_source.cpp`, `stage_source.cpp`, the fixed programs) is confined to the Cg dialect. Before the first
+  emitter change, a committed test pins an FNV-1a 64 digest of the GLSL each emitter writes for synthetic inputs
+  covering every template (strict, bounded, relative, bounded relative, EXP/LOG/LIT, auxiliary outputs, bump and
+  alpha-compare combiners, direct-read bits on and off) and of the fixed GLSL programs; and a PC run of fast_route213
+  and attract with `--renderer gles2 --gpu-vertices --shader-identities` before and after each emitter change gives
+  equal identity sets. A change meant to alter GLSL re-baselines the digest on purpose and says so.
+- **Combiners**: `CombinerDialect::NativeCg` keeps its combiner math; its sampling is replaced. `gxm_sample`, the
+  `native_sampling_N`/`native_filters_N`/`native_addressing_N` uniforms and their branches go: filtering, mip
+  selection and addressing come from the control words. Every read is unconditional (an unbound stage binds the white
+  texture), in the form M17-D8 chooses. `lod_free`, `unit_q`, the control-word-bias bit and the mirror-fold bit (M17-D7) enter the key and the
+  emitter (the test at `tests/rhi/test_combiner_source.cpp:161-168` that pins their absence is replaced).
+- **Stages**: a new Cg dialect of `stage_source`, with the same arithmetic and alpha test as the GLSL.
+- **NV2A vertices**: `build_cg_vertex` declares constants per M17-D6, emits the lowering `VertexDrawData::lowering()`
+  selected, turns on auxiliary outputs (b0, b1, PSIZE) only for point draws, and is wrapped by a new
+  `rhi::gxm` vertex wrapper with the window-to-clip tail of `programs.cpp:429-468`.
+- **Fixed-function and pre-transformed vertices**: M17-D9a.
+- **Interpolants**: every vertex program (NV2A, fixed-function, synthetic) writes its TEXCOORD outputs as one
+  contiguous range from TEXCOORD0, so fragment programs are patched without a vertex program (the patcher needs it only
+  for a gap or a range not starting at 0, `shader_patcher.h:470-476`); the bank build checks it by reflection.
+- **Compile**: `psp2cgc` (profiles `sce_vp_psp2`, `sce_fp_psp2`), registered directly after `sceGxmProgramCheck`.
+  Fragment programs at `-O3` with fast math as production uses it and fast precision off; strict NV2A vertex programs
+  with fast math off at the highest level whose device fixtures stay exact; bounded vertex programs at `-O3`. A program
+  that fails at a level is built at the next lower one, recorded in the bank manifest.
+- **Parallel mode**: bounded vertex programs and all fragment programs contain no data-dependent branches, checked
+  with `psp2shaderperf` at bank build time. Strict programs keep their data-dependent helpers (`nv_add`,
+  `nv_colour4`); `psp2shaderperf` hangs on them, so the build records their mode from a disassembly branch scan with a
+  timeout. A branch-free strict helper set is a separate, fixture-qualified change.
+- **Rules**: AGENTS.md's shader rules gain the gxm route in the change that lands it: the specialized emitters'
+  GLSL ES and Cg dialects share arithmetic; the GLSL dialect is checked by the desktop GPU test, the Cg dialect by
+  emission tests on the PC, the recording shim and the device fixtures. Spec M5 lines 65-69 point to M17-D9/D11.
+
+### M17-D9a: fixed-function and pre-transformed vertex programs
+
+- **Source**: Cg emitted from one portable description that matches `fixed.vert.glsl` and `fixed.vs.hlsl` (spec M3b
+  §4.4) line for line; the GLSL is the oracle.
+- **Key**: vertex mode (FixedFunction or PreTransformed), `lighting`, `tex_source[0..1]` (UV0, UV1,
+  CameraSpaceNormal), `tex_matrix[0..1]`, diffuse and specular as D3DCOLOR (UByte4Norm), point-size input present,
+  primitive class (point or not). Each is a compile-time branch, not a uniform.
+- **Attributes**: one slot per `AttribSlot`; a present attribute is fetched from the frame slot (Float1-4 as F32 with
+  1-4 components, UByte4Norm as U8N with 4); a missing attribute reads one read-only constant stream (stride 0) holding
+  D3D's defaults: position (0,0,0,1), normal 0, diffuse (1,1,1,1), specular 0, UV0-3 (0,0,0,1), point size 1. Narrow
+  float formats arrive as (x,0,0,1), (x,y,0,1), (x,y,z,1) (a device fixture checks it). A D3DCOLOR is stored B,G,R,A
+  and swizzled `.zyxw` when its key bit is set.
+- **FixedFunction**: position `(xyz,1) × world_view_proj` even for Float4; camera-space normal `(n,0) × world_view`;
+  stages 0 and 1 take UV0, UV1 or CameraSpaceNormal `(n,1)`, and with a texture matrix a UV becomes
+  `(u,v,1,0) × tex_matrix[n]`; stages 2 and 3 pass UV2 and UV3 through (M5-D5); lit diffuse is
+  `saturate(emissive + ambient + light_ambient + max(0, N·-L) × light_diffuse × material_diffuse)` with alpha
+  `saturate(material_diffuse.a)`, lit specular 0.
+- **PreTransformed**: clip-space position, colours, UV2 and UV3 pass through; stages 0 and 1 select UV1 when the source
+  is UV1 and UV0 otherwise (plan ruling R8); no lighting, no matrices, no vertex uniforms.
 
 ### M17-D10: the offline bank
 
-- **Identity.** A program's key is its complete structural identity: the family, every input that changes its
-  source (all XVS words and the lowering mode for NV2A vertex programs; the 42-word combiner key; the stage key;
-  the fixed-function vertex key), the compile options and the bank format version. Lookup hashes the key; a match
-  is confirmed by full-key equality (spec M16's rule).
-- **Patched objects.** The patcher creates a vertex program per (bank program, vertex layout) and a fragment
-  program per (bank program, blend info, output format); both are cached for the run with full-key equality and
-  released only after the GPU is done and they are unbound.
-- **Collection on the PC.** The key derivation is portable code shared by the Vita renderer and a PC collector:
-  `--gxm-identities <folder>` with `--renderer null` (or any renderer) writes each key the GXM renderer would ask
-  for, so a PC run of an input route gives the device's keys, as `--shader-identities` does for GLES2 today.
-- **Build.** A tool compiles the collected keys with `psp2cgc`, verifies each GXP (`sceGxmProgramCheck`-equivalent
-  checks on the PC, sizes, SDB options) and packs one bank file: a sorted key table and 16-byte-aligned GXPs. The
-  bank holds programs derived from the game's shaders, so it is never committed and the tool refuses an output
-  folder inside the repository (AGENTS rule 3; the three existing PowerShell bank drivers get the same refusal).
-- **Delivery.** The bank is a file on `ux0:` (next to the shader cache), loaded once at renderer start and kept for
-  the run. Rebuilding it needs no relink.
+- **Key**: the family and every input that changes the program source:
+  - NV2A vertex: all XVS words, the lowering mode, the primitive class;
+  - combiner: the 42 words plus per-stage `unit_q`, `lod_free`, control-word-bias and mirror-fold bits, each masked
+    to the stages the key samples (as `set_direct_reads` does);
+  - stage: the stage key plus the same per-stage bits and the certified alpha compare (M17-D20);
+  - fixed-function vertex: M17-D9a's key;
+  - synthetic programs (present, clear, magenta miss fragment): a repository-source family.
 
-### M17-D11: misses never stall the frame
+  Lookup hashes the key; a match is confirmed by full-key equality (spec M16's rule).
+- **Identity of the build**: CMake computes a SHA-256 over every source that shapes emitted Cg (the vertex emitter
+  and lowering, NativeCg, the stage Cg dialect, the fixed-function emitter, the wrappers and includes) and stamps it
+  into the Vita binary with the bank format version, the fast-vertex-lowering value and every build-time option that
+  changes emitted Cg (the kept D12 levers that change sources, such as half-precision chains), as `JSRF_RECOMP_FORMAT`
+  is stamped (M16-D13). The bank header carries the same values; a mismatch refuses the bank with one log line naming
+  both. The compiler and its options are *not* stamped (the Vita build has no psp2cgc): the bank builder pins the
+  SDK compiler by a repository constant (`psp2cgc` 3.5.0 build 13276, its SHA-256), refuses another, and records each
+  program's optimization level and options in the bank manifest, so requalifying a level needs no relink.
+- **Synthetic programs** (present, clear, magenta miss fragment, the white-texture stage): renderer start refuses a
+  bank that lacks any of them, as for a header mismatch.
+- **Compat keys**: `--gxm-gles2-compat` changes bound mip counts and samplers and so the M17-D8 bits; the collector
+  always derives both the normal and the compat key of every draw, so compat runs need no extra collection.
+- **Patched objects**: a vertex program per (bank program, vertex layout) and a fragment program per (bank program,
+  canonical blend key, output format), cached with full-key equality, each cache bounded by a census count plus a
+  margin, never evicted while rendering, released only after the GPU is done and they are unbound. A create that
+  fails (out of vertex or fragment USSE `0x805B0023`/`0x805B0024`, patcher buffer or host memory) or a full cache is
+  remembered so it is not retried per draw, counted, and logged once with the pool and its allocated bytes, and
+  `execute()` fails naming the key and the pool, in every mode: pools and caches are census-sized, so a failure means
+  the budget is wrong, not a draw to drop.
+- **Collection on the PC**: `--gxm-identities <folder>` requires `--renderer null`, forces NV2A recording before any
+  guest thread starts (`xd3d8::set_gpu_vertex_recording(... || !o.gxm_identity_dir.empty())` in both boots), calls
+  `frames.preserve_all()` as the census does, and runs the gxm renderer's own portable key derivation over every
+  FrameList as an observer around the null backend, keeping from frame 1 every piece of persistent state it reads: a
+  texture table with alpha levels, the vertex scan, the per-binding sampler classes and the fragment bits derived from
+  vertex programs. It also writes each patched key. The collector build must match the Vita build's options; the
+  identity files record them. The NV2A vertex family is seeded from the static XBE scan (`tools/gxm/vertex_bank.py
+  --scan`: all programs, both lowerings and the point variant), so it is complete by construction; routes supply the
+  stage, combiner and fixed-function keys.
+- **Game data (AGENTS rule 3)**: identity folders, miss files (and any copy pulled from `ux0:`), banks, census output
+  of keys, FrameList recordings, probe images and PMON traces hold data derived from the game and stay outside the
+  repository. README's `--gxm-identities` row carries the same warning as `--shader-identities`; the bank builder, the
+  record/replay tool and any probe-comparison script refuse inputs and outputs inside the repository; PMON traces go
+  through the existing Razor scripts (`scripts/razor_cpu_capture.ps1`, `scripts/vita_trial.ps1`), which refuse them.
+- **Census** (extended `--rhi-census`): per-frame slot bytes (vertex and index runs as 64-byte-aligned copies,
+  generated line indices, one constant block per distinct generation, fragment blocks, the guard), uniform reuse hit
+  rate, scenes per target per frame, target sizes, swizzled texture bytes and image counts, and patched-family counts,
+  over the four routes of M17-D3.
+- **Build**: a new bank builder compiles the collected keys with `psp2cgc`, regenerates each program's Cg from its key
+  with the current emitter and refuses a byte mismatch, verifies each GXP (checks equivalent to `sceGxmProgramCheck`,
+  sizes, the SDB's options), and packs one file: a header, a sorted key table and 16-byte-aligned GXPs. It refuses
+  inputs (identities, miss files) and output inside the repository.
+- **Delivery**: a file on `ux0:` (`--gxm-bank <path>`, default `ux0:data/jsrf/gxm-bank.bin`), loaded once into the
+  CDRAM bank block at renderer start. Rebuilding it needs no relink.
 
-A key missing from the bank is never compiled on the render thread. The renderer counts it, logs it once with its
-key, appends the key to a miss file on `ux0:` for the next bank build, and skips the draw (counted, as the RHI's
-skip rule demands). `--gxm-strict-bank` (used by every qualification run) makes the first miss fatal. A complete
-bank for the routes the game ships with is part of M17-D15's gate.
+### M17-D11: misses
 
-### M17-D12: GPU levers vitaGL hides
+No program is compiled on the device.
 
-Each is a separate, measured change after the backend works (M17-D17's method), kept only if it gains GPU time
-and passes the device fixtures:
+- **Bounded NV2A key missing**: draw with the strict program for the same bindings (M16-D3a); the collector always
+  writes the strict key next to a bounded one. Counted; the first reason logged once.
+- **Fragment key missing** (combiner or stage) with the vertex program present: draw with the magenta miss fragment
+  program on the draw's own vertex program (umbrella spec §9). Counted; the key logged once.
+- **Vertex program missing** (strict NV2A or fixed-function): `execute()` fails naming the key, as GLES2 does for an
+  unavailable vertex program (`gles2_backend.cpp:363-366`); the GPU-only ruling allows neither a CPU route nor an
+  omitted draw.
+- Every miss is appended to the miss file (`--gxm-miss-file <path>`, default `ux0:data/jsrf/gxm-misses.txt`) for the
+  next bank build. Under `--gxm-strict-bank` (every
+  qualification run) and in every deterministic run any miss is fatal.
+- The bank file is read and its header, synthetic programs and GXPs (`sceGxmProgramCheck` inspects only the
+  program's bytes; S1 confirms it runs before `sceGxmInitialize`) are checked *before* `sceGxmInitialize`. A bank that is absent or refused there makes an explicit
+  `--renderer gxm` fail renderer creation with that error (the existing renderer-creation failure path); once gxm is the
+  default, the default instead falls back to gles2 with one log line naming the cause, and libgxm was never
+  initialized, so vitaGL starts normally. A failure after `sceGxmInitialize` is an error, never a fallback.
+- The backend reports `GXM bank: misses <n> (strict fallback <a>, magenta <b>)` from `report_statistics()`.
 
-1. **Depth/stencil load and store from the whole frame.** The FrameList is complete before `execute`, so the
-   renderer knows, per target, whether a pass's depth is read later in the frame. A pass loads depth only when an
-   earlier scene of the frame stored it and this pass does not clear it first; it stores depth only when a later
-   pass reads it. A leading depth clear becomes the background depth, not a drawn clear. Depth carried across
-   frames (a first pass with no depth clear) is detected, logged once and that target always stores from then on
-   (MH3's fallback; MH3 measured 19.7 to 17.5 ms of 3D work from load/store elimination). vitaGL purges depth on
-   every attach instead (`gl_driver.h:97-100`).
-2. **Non-dependent texture reads** (M17-D8) and specialized fixed-stage programs (M17-D9).
-3. **Higher optimization levels** per family (M17-D9).
-4. **Half-precision colour chains** where the combiner fixtures stay within 2/255 (MH3: 19.06 to 16.53 ms GPU), with
-   RGBA math split into two two-component chains (MH3's device bug with four-component half MODULATE).
-5. **Full-mask variants for opaque-alpha targets** (MH3's `_a1`: a draw that writes RGB only to a target whose
-   stored alpha is known to be 1 uses a full colour mask and A=1, keeping hidden-surface removal; MH3 20.89 to
-   18.53 ms GPU).
-6. **Draw order inside a scene is the game's.** The SGX flushes on a discard-to-opaque transition; reordering is
-   out of scope because the RHI's command order is binding.
+Amended in the same change: the GPU-only vertex spec gains a GXM paragraph (the bank replaces cold compiles; rules
+above), M16-D2's GXM paragraph and the umbrella's §9 miss rule cite M17-D11.
+
+### M17-D12: GPU levers, measured one at a time
+
+The base design already includes the specialized program for every draw class, the highest qualifying optimization
+level per family (M17-D9), non-dependent reads where M17-D8 allows them, register-buffer uniform placement (M17-D6)
+and leading clears as background depth/stencil (M17-D4a). After the parity measurement (order of work, step 5), each
+lever below is built on its own and kept only if all three hold: (a) it lowers GPU job time (correlated PMON, or HUD
+job sums and D17's FPS method if PMON does not correlate for a GXM process); (b) it passes the device fixtures,
+including M17-D1's exact discrete decisions; (c) no D17 window's median drops by more than the run-to-run spread.
+Every kept lever also re-runs the M17-D16 probe comparison.
+
+GXM-only:
+
+Each lever has a developer option, default off until the lever is kept, then default on: `--gxm-quantize-lod-bias`,
+`--gxm-half-chains`, `--gxm-drop-depth-store`, `--gxm-alpha-one-targets`. Levers that change emitted programs
+(quantized bias, half chains, alpha-one variants) also change keys, so the collector derives keys for each lever's
+on and off state while it is under measurement.
+
+1. **LOD bias quantized to an eighth** for stages whose bias is not one (the game's -0.8): pixel difference against
+   GPU time, measured first because it decides whether the game's main texture reads can be non-dependent.
+2. **Half-precision colour chains** where the fixtures stay within 2/255, with RGBA math split into two two-component
+   chains (MH3's device bug with four-component half MODULATE). A half chain never computes R0.a where a mux reads it,
+   the final alpha where the alpha test is on, or anything feeding either.
+3. **Depth store elimination across frames**: a surface whose first pass in each of 8 consecutive frames cleared both
+   planes before any draw stops storing at its frame's last scene; the first frame that breaks the pattern renders on
+   background depth and stencil for that surface (a documented deviation while the lever is on) and restores
+   always-store. Kept only if a census shows qualifying surfaces and the GPU gain is measured.
+
+Driver-independent (measured on both renderers; a lever ported to GLES2 raises the D17 bar):
+
+4. **Full-mask variants for opaque-alpha targets** (MH3's `_a1`): a per-surface certificate that every stored alpha
+   byte is 255. A first-use clear (opaque black) or a colour clear whose alpha byte is 255 covering the whole surface
+   grants it; any draw or clear whose colour mask includes alpha revokes it unless that write is itself proven to
+   produce 255 (a clear with alpha 255); a draw whose mask excludes alpha keeps it; the certificate carries across
+   frames and is lost when the surface is re-created. A draw that writes RGB only to a certified surface uses a full
+   colour mask with the fragment program writing A=1, so hidden-surface removal stays on. Doctests cover each rule.
+5. **Caching the opaque-alpha scan** by vertex-buffer identity (M17-D20).
+
+Draw order inside a scene is the game's; reordering is out of scope.
 
 ### M17-D13: display and present
 
-Three CDRAM display buffers (960×544, A8B8G8R8, 256-byte aligned), one sync object each. The present scene samples
-the 640×480 back buffer with the hardware bilinear filter into the centred 725×544 rectangle (the RHI's present
-rule; black bars). The display-queue callback calls only `sceDisplaySetFrameBuf(..., SCE_DISPLAY_SETBUF_NEXTFRAME)`
-and `sceDisplayWaitSetFrameBuf` (no libgxm call is allowed there: `SCE_GXM_ERROR_INVALID_THREAD`).
-`displayQueueMaxPendingCount` starts at 3 and a device run decides between 3 and 4 (MH3 uses buffers + 1 because
-the callback publishes completion just before libgxm retires its entry; 2 to 3 pending flips took MH3's displayed
-rate from 30.5 to 42.0 fps). The render thread adds no vblank wait; M16-D11's swap pacing in xd3d8 is unchanged.
-`sceGxmPadHeartbeat` runs once per frame for Razor.
+Three CDRAM display buffers (960×544, A8B8G8R8, pitch 960, 256-byte aligned), zeroed once at allocation, one sync
+object each. The present scene samples the 640×480 back buffer with the hardware bilinear filter into the centred
+725×544 rectangle and never writes outside it, so the bars stay black. The display-queue callback calls only
+`sceDisplaySetFrameBuf(..., SCE_DISPLAY_SETBUF_NEXTFRAME)` and `sceDisplayWaitSetFrameBuf` (a libgxm call there fails
+with `SCE_GXM_ERROR_INVALID_THREAD`). `displayQueueMaxPendingCount` starts at 3; after D15.4 passes, an interleaved
+device run on the game compares 3 with 4 (MH3 uses buffers + 1 because its callback publishes completion just before
+libgxm retires the entry) and the choice is recorded. The render thread adds no vblank wait; M16-D11's swap pacing in
+xd3d8 is unchanged.
 
 ### M17-D14: threads and cores
 
-The display-queue thread's core is chosen with the init affinity flag, away from the game thread. Pinning the
-game, render, audio and worker threads to the three application cores (created on their final core: MH3 found
-changing a started thread's affinity had no effect) is measured once on GLES2 first and kept only if it gains;
-today no thread is pinned (`libs/xplat`, `host_native`: no affinity call).
+`sceGxmInitialize` runs once, before the guest threads exist, so its flags are fixed then. Sony 3.570's init flags
+are display-queue affinities only (CPU_0 = 0, CPU_1 = 0x10000, CPU_2 = 0x20000, `init.h:44-46`); VitaSDK's
+`SCE_GXM_INITIALIZE_FLAG_DEFAULT` is the same 0, which already puts the display-queue thread and callback on user
+CPU 0. M17 passes `SCE_GXM_INITIALIZE_FLAG_DISPLAY_QUEUE_THREAD_AFFINITY_CPU_2` (0x00020000; VitaSDK may need it declared
+locally if its header lacks the name), and gate D15.1 checks the call accepts it. The
+display-queue thread mostly waits; its placement is measured with the thread-pinning decision. Pinning the game,
+render, audio and worker threads at creation (MH3 found changing a started thread's affinity had no effect) is
+measured on GLES2 first and kept only if it gains; today no application thread is pinned, and once the game thread is
+pinned it goes on a core other than the display queue's.
 
 ### M17-D15: correctness gates (in order, each on the devkit)
 
-1. The Vita GXM sources build at HEAD, `apps/gxm_smoke` passes, and `sceGxmInitialize` succeeds in a process that
-   links vitaGL without initializing it.
-2. The M17-D3 budget allocates and holds in Console Size with the guest block, 64 MiB heap and 8 MiB reserve held,
-   and the boot logs every pool.
-3. Device fixtures: every stage and combiner program family within 2/255 of the CPU reference at texel centres;
-   NV2A vertex programs (strict and bounded) exact against `xshader::run` through readback, including the RCC
-   signed-zero, `0 × anything` and relative-address cases (the gpu-vertex-cost note's step 1).
-4. The fast-route213 and attract (`none.txt`) routes run to the end under `--renderer gxm --gxm-strict-bank`
-   with zero misses, zero skipped draws other than the RHI's allowed `range` skips, and guest hash logs
-   byte-identical to `--renderer gles2` from the same deterministic input.
-5. Probes (M17-D16) within tolerance of GLES2.
+1. `sceGxmInitialize` succeeds in the native host linking vitaGL without initializing it, with the chosen flags, and
+   Razor attaches to that process.
+2. In Console Size: every M17-D3 pool is allocated, mapped and held before the guest block's threads start; the
+   headroom block of M17-D3 is held from frame 1681 to the end of fast_route213 and attract, which complete with
+   matching hashes; the boot and end-of-route lines report every pool, the patcher pools against their sizes, the
+   free bytes and the heap's `mallinfo`.
+3. Device fixtures, in `apps/gxm_smoke` retargeted to `rhi::gxm::Renderer` through a test-only readback (its checks
+   that exist only for the diagnostic's contract are dropped; sampler checks sample at texel centres):
+   - every stage and combiner family within 2/255 at texel centres, with M17-D1's exact discrete checks;
+   - NV2A vertex programs, strict and bounded, exact against `xshader::run` through readback, including the RCC
+     signed-zero, `0 × anything` and relative-address cases;
+   - fixed-function semantics, missing-attribute defaults, winding, depth range and orientation;
+   - points (GLES2's 3×3 and 7×7 coverage fixtures for fixed and NV2A points), lines (indexed and non-indexed strips
+     with nonzero `first`, a loop, degenerate segments, a strip that spans two slots);
+   - the clear scenes of `tests/rhi/test_sdlgpu.cpp` (in-pass colour clear, depth+stencil clear keeping colour, masked
+     stencil after a clear, first-use black/1/0), byte-exact against `to_byte()`;
+   - each address mode on a power-of-two texture and on a non-power-of-two target; mip count 1, partial chains, LOD
+     bias forms.
+4. fast_route213, attract, `new_game.txt` and `save_game.txt` run to the end under `--renderer gxm --gxm-strict-bank`
+   with zero bank misses, strict fallbacks and magenta draws, only xd3d8's allowed `range` skips in the `d3d: draws`
+   lines, zero libgxm scene splits and partial renders (debug libgxm warnings and the Razor PB metric), guest hash
+   logs byte-identical to `--renderer gles2 --gpu-vertices` from the same deterministic input, and equal counts of
+   opaque-certified draws on both renderers. The M17-D3 headroom block is held for the whole of each route.
+5. Probes within M17-D16's tolerance.
 
 ### M17-D16: probes and image comparison
 
-`take_due_probes` / `report_probe` are implemented (the diagnostic never had them): the back buffer is read with
-a `sceGxmTransferCopy` into a probe buffer after the frame's fragment notification, written top row first, on
-`host0:` only (a `ux0:` probe costs about 9 s and trips the 10 s token watchdog). GXM probes are compared with
-GLES2 probes of the same deterministic run (with M17-D7's level-0 switch on): the per-pixel maximum channel
-difference and the count of pixels beyond 2/255 are reported per frame. The tolerance for passing is set from a
-GLES2-against-GLES2 control (two runs of the same build) plus the documented deviations; a difference beyond it
-is investigated draw by draw with the FrameList record/replay tool (rebuilt in the repository: record on the PC,
-replay on the Vita, byte-identical frame lists).
+`take_due_probes`/`report_probe` are implemented: after the frame's fragment notification the back buffer is copied
+by `sceGxmTransferCopy` (submitted with a notification) into the probe buffer; the render thread waits for that
+notification before `report_probe` reads it and before `execute()` returns, so the next frame cannot write the back
+buffer under the copy (probes are off the timing path). Probes are written top row first to `--probe-dir`, as on GLES2; comparison runs
+use a `host0:` folder (`notes/2026-10-17-vita-devkit-measurement.md`, rule 4).
+
+GXM probes are compared with GLES2 probes of the same deterministic run with `--gxm-gles2-compat` on. A probe frame
+passes when (a) at most 0.1% of pixels (307 of 640×480) differ by more than 2/255 in any channel, (b) no pixel differs
+by more than 16/255 outside draws listed as known deviations (a table in `notes/2026-10-17-m17-gxm-spikes.md`: frame,
+draw index, reason, owner; a draw enters it only with a cause found by the record/replay investigation), and (c) the dHash Hamming distance is 6 or less (M5-D6).
+A GLES2-against-GLES2 control of the same frames must be byte-identical; if it is not, its maximum difference and
+pixel count are added to (a) and (b). A failure is investigated draw by draw with the FrameList record/replay tool
+(M17-D18).
 
 ### M17-D17: performance gate (the acceptance test)
 
-- Method: `notes/vita-devkit-measurement` hygiene. Reboot the devkit, then interleave GLES2 production and GXM
-  builds A-B-A-B in one session, catch-up off, no hashing, no probes, production clocks, the same memory mode
-  (Console Size for the decision runs; DevKit Size results are reported but do not decide).
-- Windows: intro (121-1111), heavy scene (1171-1441), 1531-1621 and gameplay (1681-2941) of fast-route213, plus the
-  attract demo. Medians of the 30-frame FPS lines.
-- Pass: GXM's median is at least GLES2's in every window, and no window is more than one run-to-run spread
-  below. Also reported: the render thread's `execute()` ms per frame and per draw, GPU job times from correlated
-  PMON traces (the method that works on this devkit; SGX capture export does not), slot flushes and misses.
-- Only then does `JSRF_RHI_GXM` default ON and `--renderer gxm` become the Vita's default. GLES2 stays as a
-  selectable fallback for at least one milestone.
+- **Arms**: GLES2 is `--renderer gles2 --gpu-vertices` with the O3 fragment seed and its cache tag, the state cache
+  on, fast vertex lowering OFF (an FVL pair of arms is optional and separate). GXM is the same `jsrf.cfg` with
+  `--renderer gles2 --gpu-vertices` replaced by `--renderer gxm --gxm-strict-bank`, built with the same
+  fast-vertex-lowering value. Both: `--catch-up 1`, no
+  `--probe-frames`, no hashing, production clocks, the release libgxm (each renderer logs `sceGxmIsDebugVersion()`;
+  debug figures are reported, never decide), Console Size. Every run logs zero `shader cache: miss` lines (GLES2) or
+  zero bank misses (GXM).
+- **Method** (`notes/2026-10-17-vita-devkit-measurement.md`): reboot, then at least three runs of each arm interleaved
+  A-B-A-B-A-B in one session. A run's value in a window is the median of its 30-frame FPS lines; an arm's value is the
+  median of its run values; the spread S of a window is the larger of the two arms' max-minus-min run values.
+- **Windows**: intro (121-1111), heavy scene (1171-1441), garage (1531-1621) and gameplay (1681-2941) of
+  fast_route213, and the attract demo.
+- **Pass**: in every window GXM ≥ GLES2 − S; in the GPU-sensitive windows (garage, gameplay) GXM ≥ GLES2; in a window
+  where GLES2 is within 0.5 fps of the display rate (the intro), GXM passes when it is too.
+- **Reported**: the render thread's backend time per frame, per draw and per MiB (M17-D4), validation, texture-command
+  and certificate scopes for both renderers, certified opaque draws per window (equality is checked in D15.4's deterministic runs, not here),
+  GPU job times, slot overflows, bank counters, the lowering setting of both builds.
+- The gate is evaluated on the build that would become the default, after the D12 levers. Only then does
+  `JSRF_RHI_GXM_DEFAULT` turn ON; GLES2 stays selectable for at least one milestone, and the README documents the bank
+  build. If the gate fails, gxm stays opt-in, and the numbers, the GPU split and the levers taken are recorded in
+  `notes/2026-10-17-m17-gxm-spikes.md`.
 
-### M17-D18: PC testability
+### M17-D18: testability and tools
 
-- Everything that decides (frame walk, shadow-state deltas, slot and serial accounting, retirement order, depth
-  load/store planning, blend and sampler key canonicalization, BC block reorder and UBC2 normalization, budgets,
-  bank keys and lookup) is portable code with doctests on both presets and the portable check.
-- The Vita execution core is compiled on the desktop against a narrow libgxm recording shim
-  (`tests/cmake/vita_gxm/`, like `tests/cmake/vita_*`), and its call sequences are asserted: scene pairing,
-  reservation before draw, data written before draw, nothing from the display callback, retirement only after
-  notification, no `sceGxmFinish` on the frame path.
+- Everything that decides is portable code with doctests on both presets: the frame walk, shadow-state deltas, slot
+  and serial accounting, retirement order, the load/store planner, the clear planner, line and index generation, blend
+  and sampler key canonicalization, BC block reorder and UBC2 normalization, Morton copy, budgets, bank keys, lookup,
+  header checks and miss policy.
+- The Vita execution core is compiled on the desktop against a libgxm recording shim (`tests/cmake/vita_gxm/`, like
+  `tests/cmake/vita_*`) that asserts: scene pairing and per-target `scenesPerFrame`; reservation before draw and data
+  written before draw; nothing from the display callback; retirement only after notification; no `sceGxmFinish` on the
+  frame path; the probe copy's notification waited before the next back-buffer scene; every transfer inside mapped
+  ranges; Razor module load before `sceGxmInitialize`, heartbeat before `AddEntry`, unload after `sceGxmTerminate`;
+  failed patcher creates not retried per draw and released programs unbound and retired.
 - Bank programs are reflected on Windows through the SDK's `gxm_tool.dll` (it implements the `sceGxmProgram*`
   functions) when the SDK is installed; the test skips without it.
+- **FrameList record/replay**: `--record-frames <first>-<last> --record-dir <folder>` (any renderer, deterministic
+  runs) writes each frame list in a versioned binary format with the texture table and every texture's level bytes
+  at frame start, and the colour and depth contents of every target the frame reads before writing, taken from the
+  recording renderer by readback (GLES2 on the PC); `--replay-dir <folder>` on the Vita replays them under either
+  renderer and probes each frame. Recordings refuse paths inside the repository; the tool's tests use synthetic frame
+  lists only. Its limit is stated: a frame that reads target history the recording renderer did not produce (for
+  example `--renderer null`) cannot be replayed.
 
 ### M17-D19: what this milestone does not do
 
-- The game thread (about 27 ms a frame uninstrumented) is the other 60 fps limiter. Overlapping the game's draw
-  with the next update on another core (MH3's pipelined draw: 36.2 to 42.9 fps) and further native hot paths are
-  a separate milestone; M17 only reports the game thread's time next to the renderer's.
-- The RHI's opaque-alpha vertex scan (7.6 ms a frame on the render thread) and frame validation (1.1 ms) are RHI
-  work, not backend work; caching the scan's result by vertex-buffer identity is a separate change measured on
-  both renderers.
+- The game thread (about 27 ms a frame without Razor scopes, see "What the evidence says") is the other 60 fps limiter.
+  Overlapping the game's draw with the next update on another core (MH3's pipelined draw: 36.2 to 42.9 fps) and further
+  native hot paths are a separate milestone; M17 reports the game thread's time next to the renderer's.
 - No precomputed draws, deferred contexts, MSAA, widescreen or upscaling.
+
+### M17-D20: the opaque-alpha certificate is shared
+
+The certificate (`opaque_stage_material`, both textures opaque at every declared level, `opaque_stage_vertices`) moves
+unchanged from `libs/rhi/src/gles2/opaque_alpha.{h,cpp}` to backend-neutral RHI code (`libs/rhi/src/opaque_alpha.*`,
+`rhi::detail`), with `tests/rhi/test_opaque_alpha.cpp`. Both renderers run it on the same draws; a certified draw uses
+the stage program whose alpha compare is Always instead of Greater (no discard), which is part of the stage key. Its
+cost (7.6 ms a frame instrumented on GLES2) counts toward each renderer's render thread and is reported on its own
+scope; caching it by vertex-buffer identity is M17-D12 lever 5, measured on both renderers.
+
+### M17-D21: what is reused, rewritten and new
+
+- **Kept with their tests**: BC1/BC2 block reorder (`block_address`, `copy_block`), UBC2 endpoint normalization, UBC
+  mip-layout math, the copy-on-write revision rule, fragment-epoch retirement, `diagnostic_support`'s line-strip index
+  expansion, `blend_keys` (capacity from the census, overflow an explicit counted error), `tools/gxm/`'s psp2cgc
+  invocations and digest checks (as the bank builder's base), the census (extended), and `apps/gxm_smoke`'s check
+  files (retargeted).
+- **Kept and changed**: NativeCg's combiner math (sampling replaced), `xshader::build_cg_vertex` (constant
+  declarations, outputs, wrapper), `libs/rhi/src/gxm/shaders/fixed_function.vert.cg` and `fixed_vertices.cpp` (as the
+  start of M17-D9a). The comment at `libs/rhi/src/gles2/combiner_source.h:13` saying the 42 words alone key the GXM
+  bank is corrected in the change that adds the read-form bits.
+- **Rewritten**: texture allocation is incremental per texture command in `execute()`'s order, on the one
+  `detail::TextureTable` that `apply_texture_commands` maintains, with an O(1) id-to-record map; no per-frame copy of a
+  heap or table; `manual_texture_filter`/`texture_sampling` are dropped. NativeCg's sampling, `build_cg_vertex`'s
+  constant declarations and wrapper, the bank builder.
+- **New**: the Cg stage dialect, RGBA8 Morton upload, the clear planner, the load/store planner, the GXM key
+  derivation and collector, the recording shim, the record/replay tool, the gxm renderer itself.
+
+### M17-D22: options, statistics and exit codes
+
+| Option | GpuOptions / host field | Rule | Default |
+|---|---|---|---|
+| `--renderer gxm` | renderer choice | Vita builds only; on a PC build it is a bad command line (exit code 2, "--renderer gxm is PS Vita only") | gles2 until M17-D17 passes |
+| `--gxm-strict-bank` | `gxm_strict_bank` | with `--renderer gxm`; any bank miss, patch failure or refused bank fails the run | off |
+| `--gxm-gles2-compat` | `gxm_gles2_compat` | with `--renderer gxm`; developer comparison mode (M17-D1) | off |
+| `--gxm-bank <path>` | `gxm_bank_path` | with `--renderer gxm` | `ux0:data/jsrf/gxm-bank.bin` |
+| `--gxm-miss-file <path>` | `gxm_miss_path` | with `--renderer gxm` | `ux0:data/jsrf/gxm-misses.txt` |
+| `--gxm-identities <folder>` | `gxm_identity_dir` | requires `--renderer null`; the folder must exist (exit code 2 otherwise); holds game data (rule 3) | not written |
+| `--gxm-quantize-lod-bias`, `--gxm-half-chains`, `--gxm-drop-depth-store`, `--gxm-alpha-one-targets` | one bool each | with `--renderer gxm`; M17-D12 levers | off until kept |
+| `--record-frames <a>-<b>`, `--record-dir`, `--replay-dir` | host fields | M17-D18 | off |
+
+`--gpu-vertices` with `--renderer gxm` is refused (M17-D0). A refused or absent bank fails renderer creation through the
+existing renderer-creation failure path; a strict-bank miss or any `execute()` failure ends the render loop with
+`LoopEnd::BackendFailed`, as GLES2's errors do. On the Vita the M16-D10 clock step runs after the gxm renderer has
+initialized libgxm (which powers the GPU), as it runs after vitaGL's initialization today.
+
+`report_statistics()` writes, at render-loop exit and every 600 frames: `GXM bank: misses <n> (strict fallback <a>,
+magenta <b>)`; `GXM slots: overflows <n>, split draws <n>, peak bytes <n>`; `GXM targets: scenes-per-frame overflows <n>`;
+`GXM patcher: failures <n>, vertex programs <n>, fragment programs <n>`; `GXM uniforms: reused <n> of <m>`;
+`GXM opaque alpha: <n> draws without fragment discard`; and the backend's time scopes (M17-D4). README documents each
+option, these lines, `psp2cgc` (PSP2 SDK) as a prerequisite for building a bank, and the bank build.
 
 ## Order of work
 
-1. Spikes on the devkit (each decides a design value; results go into `notes/2026-10-17-m17-gxm-spikes.md`):
-   build and run `gxm_smoke` at HEAD (D15.1); hold the D3 budget in Console Size (D15.2); one correlated PMON
-   trace of GLES2 gameplay and the heavy scene at 222 MHz (where the GPU time goes); a profile of the heavy scene
-   (why FVL loses 19% there); display queue depth 3 against 4 (D13).
-2. Portable core with tests (D4, D5, D6, D10 keys, D12.1 planning, D18).
-3. Emitters: the Cg stage dialect, the fixed-function vertex program in Cg, bank collection and build tool.
-4. The Vita execution core on the recording shim, then on the device: init and budget, display and present,
-   textures, scenes and targets, draws, probes.
-5. Correctness gates D15, then the performance gate D17, then the GPU levers of D12 one at a time, each measured.
-6. Default switch, README, spec status.
+1. **Spikes and baselines** (results in `notes/2026-10-17-m17-gxm-spikes.md`; all device runs in Console Size unless
+   stated, with DevKit Size kept for continuity):
+   - S0: GLES2 baseline in Console Size, three interleaved runs of the D17 GLES2 arm on fast_route213 and attract
+     (completion, window medians, free memory, vitaGL pool sizes). If GLES2 does not complete in Console Size, rule on
+     the decision mode before step 2.
+   - S1: the D15.1/D15.2 probe in the native host: `sceGxmInitialize` with vitaGL linked, every provisional D3 pool held,
+     headroom held, Razor attached.
+   - S2: one correlated PMON trace of GLES2 gameplay and the heavy scene at 222 MHz, and a CPU profile of the heavy
+     scene (why FVL loses there).
+   - S8 (go/no-go): a minimal native execute loop (one context, frame slots, the existing fixed-function Cg and a
+     hand-written Cg stage program standing in for the new dialect) timed on the render thread at 72, 300 and 600
+     synthetic draws a frame, generated on the device with the state-change mix the existing census reports for
+     gameplay and the heavy scene, release and debug libgxm, against the GLES2 backend's `execute()` on the same
+     synthetic frame lists in the same session. If native time per draw is not clearly under GLES2's and under
+     M17-D4's budget, stop and revise the design.
+   - S6: GPU vertex-fetch cost of about 5 MB a frame from uncached contiguous main memory against CDRAM, and a
+     GPU-mapped FrameList arena (the game thread writes geometry where the GPU reads it, no render-thread copy) as the
+     measured alternative to M17-D5's copy.
+   - S7: register, memory and default uniform placement of one static-binding NV2A program and one combiner program;
+     PMON job times.
+   - S13: PMON from a native GXM process: does Razor correlate job metrics and flips?
+   - A first PC census over the four routes with what the existing census can count (vertex and index run bytes,
+     constant bytes per draw, generated line indices, scenes per target size, target sizes, texture bytes and images);
+     provisional D3 sizes are set from it. The full M17 model (uniform reuse, swizzled sizes, patched families) runs in
+     step 4 once the key derivation exists, and the sizes are revised then.
+2. **Guards and shared moves**: the GLSL digest test and identity-set check (M17-D9); the opaque-alpha move (M17-D20);
+   `JSRF_FAST_VERTEX_LOWERING`; the xd3d8 constant generation (M17-D6).
+3. **Portable core with doctests**: frame walk, shadow state, slots, planners, keys, bank format and checks, miss policy.
+4. **Emitters and bank**: NativeCg sampling rewrite, Cg stage dialect, fixed-function Cg, vertex wrapper and constant
+   declarations, the collector, the bank builder.
+5. **The Vita execution core** on the recording shim, then on the device: init and budget, display and present,
+   textures, targets and scenes, clears, draws, probes; the record/replay tool; `gxm_smoke` retargeted. Correctness
+   gates D15.1-D15.5. Then a parity measurement with D17's method, recorded and blocking nothing; then display queue
+   depth 3 against 4.
+6. **GPU levers** of M17-D12, one at a time.
+7. **Acceptance**: D17 on the final build; default switch only if it passes; README, AGENTS.md shader rules, spec M5
+   lines 65-69, the architecture spec §9.3 (an "Amended by M16-D2 and M17-D9" note), the GPU-only spec and spec status amended in that change.
 
 ## Risks
 
-- **Not faster.** If the render thread is not on the critical path in a window, GXM cannot gain there; D12's GPU
-  levers are where the frame time is. The gate stops a slower default either way.
-- **Bank completeness.** A route the PC collector never ran has misses on the device; the strict-bank runs and
-  the miss file make them visible, and a miss skips a draw rather than stalling.
-- **Hardware filtering against the CPU reference.** The diagnostic saw 3/255 in one bilinear fixture; fixtures
-  therefore test at texel centres, and the game-level comparison is against GLES2 on the same GPU.
-- **Console Size memory.** The diagnostic failed it in user RAM; D3 keeps the renderer out of user RAM, and gate
-  D15.2 checks it before anything else is built on it.
+- **Not faster.** A lever-free GXM build may tie or lose in GPU-bound windows; only D17 on the final build decides,
+  and S8 stops the work early if the render-thread premise fails.
+- **Bank completeness.** Routes the collector never ran have misses; the strict-bank gate runs four routes, the XBE
+  scan completes the NV2A family, and a miss falls back exactly or visibly or fails explicitly, never silently.
+- **Hardware filtering against the CPU reference.** Fixtures test at texel centres; the game-level comparison is
+  against GLES2 on the same GPU with the documented differences switched off.
+- **Console Size memory.** S1 checks the whole budget, held, before anything is built on it.
+- **GPU timing for a GXM process** may not correlate in Razor (S13); the fallback is HUD job sums plus D17's FPS
+  method.
