@@ -1,0 +1,248 @@
+# The VitaSDK API the libgxm recording shim declares (plan Task 25). generate_shim.py reads this list and the installed
+# VitaSDK headers and writes shim/psp2/*.h (the declarations, types and constant values, copied from the SDK) and
+# gxm_shim_wrappers.inc (one recording wrapper per function). check_sdk_agreement.py then compares the written headers
+# with the SDK's. To let the M17 Vita core call one more function, add its line here, run generate_shim.py in WSL, and
+# give the function a behaviour in gxm_shim_*.cpp only if the default (record the call, return 0) is not plausible.
+#
+# Lines:
+#   [output <- input ...]   a shim header and the SDK headers (relative to the SDK's include directory) it copies from
+#   func NAME [custom]      a function; "custom" means gxm_shim_*.cpp implements shim::behavior::NAME
+#   type NAME               a type or macro the shim needs although no listed function names it
+#   types all               every type and macro of the section's input headers
+#   enumerators NAME A B... keep only these enumerators of the enum NAME (a long error list)
+#   extra DECLARATION       a prototype the SDK's headers lack but its stubs export (checked with nm, not with a header)
+# Every type, constant and macro a listed function names is copied too.
+
+[psp2/gxm.h <- psp2/gxm.h]
+# init and terminate, notifications, memory
+func sceGxmInitialize custom
+func sceGxmTerminate custom
+func sceGxmGetNotificationRegion custom
+func sceGxmNotificationWait custom
+func sceGxmMapMemory custom
+func sceGxmUnmapMemory custom
+func sceGxmMapVertexUsseMemory custom
+func sceGxmUnmapVertexUsseMemory custom
+func sceGxmMapFragmentUsseMemory custom
+func sceGxmUnmapFragmentUsseMemory custom
+# display queue and the pad heartbeat
+func sceGxmDisplayQueueAddEntry custom
+func sceGxmDisplayQueueFinish custom
+func sceGxmPadHeartbeat custom
+# sync objects, contexts
+func sceGxmSyncObjectCreate custom
+func sceGxmSyncObjectDestroy custom
+func sceGxmCreateContext custom
+func sceGxmDestroyContext custom
+func sceGxmSetValidationEnable
+# render targets
+func sceGxmGetRenderTargetMemSize custom
+func sceGxmCreateRenderTarget custom
+func sceGxmRenderTargetGetDriverMemBlock custom
+func sceGxmDestroyRenderTarget custom
+# scenes
+func sceGxmBeginScene custom
+func sceGxmMidSceneFlush custom
+func sceGxmEndScene custom
+func sceGxmFinish custom
+# programs, uniforms, streams, textures, draws
+func sceGxmSetVertexProgram custom
+func sceGxmSetFragmentProgram custom
+func sceGxmReserveVertexDefaultUniformBuffer custom
+func sceGxmReserveFragmentDefaultUniformBuffer custom
+func sceGxmSetVertexDefaultUniformBuffer custom
+func sceGxmSetFragmentDefaultUniformBuffer custom
+func sceGxmSetVertexUniformBuffer custom
+func sceGxmSetFragmentUniformBuffer custom
+func sceGxmSetUniformDataF custom
+func sceGxmSetVertexStream custom
+func sceGxmSetVertexTexture custom
+func sceGxmSetFragmentTexture custom
+func sceGxmDraw custom
+func sceGxmDrawInstanced custom
+# front and back state
+func sceGxmSetFrontDepthFunc
+func sceGxmSetBackDepthFunc
+func sceGxmSetFrontFragmentProgramEnable
+func sceGxmSetBackFragmentProgramEnable
+func sceGxmSetFrontDepthWriteEnable
+func sceGxmSetBackDepthWriteEnable
+func sceGxmSetFrontLineFillLastPixelEnable
+func sceGxmSetBackLineFillLastPixelEnable
+func sceGxmSetFrontStencilRef
+func sceGxmSetBackStencilRef
+func sceGxmSetFrontPointLineWidth
+func sceGxmSetBackPointLineWidth
+func sceGxmSetFrontPolygonMode
+func sceGxmSetBackPolygonMode
+func sceGxmSetFrontStencilFunc
+func sceGxmSetBackStencilFunc
+func sceGxmSetFrontDepthBias
+func sceGxmSetBackDepthBias
+func sceGxmSetTwoSidedEnable
+func sceGxmSetViewport
+func sceGxmSetWClampValue
+func sceGxmSetWClampEnable
+func sceGxmSetRegionClip
+func sceGxmSetDefaultRegionClipAndViewport
+func sceGxmSetCullMode
+func sceGxmSetViewportEnable
+func sceGxmSetWBufferEnable
+# color and depth/stencil surfaces
+func sceGxmColorSurfaceInit custom
+func sceGxmColorSurfaceInitDisabled custom
+func sceGxmColorSurfaceIsEnabled custom
+func sceGxmColorSurfaceGetClip custom
+func sceGxmColorSurfaceSetClip custom
+func sceGxmColorSurfaceGetScaleMode custom
+func sceGxmColorSurfaceSetScaleMode custom
+func sceGxmColorSurfaceGetData custom
+func sceGxmColorSurfaceSetData custom
+func sceGxmColorSurfaceGetFormat custom
+func sceGxmColorSurfaceSetFormat custom
+func sceGxmColorSurfaceGetType custom
+func sceGxmColorSurfaceGetStrideInPixels custom
+func sceGxmColorSurfaceGetGammaMode custom
+func sceGxmColorSurfaceSetGammaMode custom
+func sceGxmColorSurfaceGetDitherMode custom
+func sceGxmColorSurfaceSetDitherMode custom
+func sceGxmDepthStencilSurfaceInit custom
+func sceGxmDepthStencilSurfaceInitDisabled custom
+func sceGxmDepthStencilSurfaceGetBackgroundDepth custom
+func sceGxmDepthStencilSurfaceSetBackgroundDepth custom
+func sceGxmDepthStencilSurfaceGetBackgroundStencil custom
+func sceGxmDepthStencilSurfaceSetBackgroundStencil custom
+func sceGxmDepthStencilSurfaceIsEnabled custom
+func sceGxmDepthStencilSurfaceSetForceLoadMode custom
+func sceGxmDepthStencilSurfaceGetForceLoadMode custom
+func sceGxmDepthStencilSurfaceSetForceStoreMode custom
+func sceGxmDepthStencilSurfaceGetForceStoreMode custom
+func sceGxmDepthStencilSurfaceGetFormat custom
+func sceGxmDepthStencilSurfaceGetStrideInSamples custom
+# programs and their parameters
+func sceGxmProgramCheck custom
+func sceGxmProgramGetSize custom
+func sceGxmProgramGetType custom
+func sceGxmProgramIsDiscardUsed custom
+func sceGxmProgramIsDepthReplaceUsed custom
+func sceGxmProgramIsSpriteCoordUsed custom
+func sceGxmProgramGetDefaultUniformBufferSize custom
+func sceGxmProgramGetParameterCount custom
+func sceGxmProgramGetParameter custom
+func sceGxmProgramFindParameterByName custom
+func sceGxmProgramFindParameterBySemantic custom
+func sceGxmProgramParameterGetIndex custom
+func sceGxmProgramParameterGetCategory custom
+func sceGxmProgramParameterGetName custom
+func sceGxmProgramParameterGetSemantic custom
+func sceGxmProgramParameterGetSemanticIndex custom
+func sceGxmProgramParameterGetType custom
+func sceGxmProgramParameterGetComponentCount custom
+func sceGxmProgramParameterGetArraySize custom
+func sceGxmProgramParameterGetResourceIndex custom
+func sceGxmProgramParameterGetContainerIndex custom
+func sceGxmProgramParameterIsSamplerCube custom
+func sceGxmFragmentProgramGetProgram custom
+func sceGxmVertexProgramGetProgram custom
+# the shader patcher
+func sceGxmShaderPatcherCreate custom
+func sceGxmShaderPatcherSetUserData custom
+func sceGxmShaderPatcherGetUserData custom
+func sceGxmShaderPatcherDestroy custom
+func sceGxmShaderPatcherRegisterProgram custom
+func sceGxmShaderPatcherUnregisterProgram custom
+func sceGxmShaderPatcherForceUnregisterProgram custom
+func sceGxmShaderPatcherGetProgramFromId custom
+func sceGxmShaderPatcherCreateVertexProgram custom
+func sceGxmShaderPatcherCreateFragmentProgram custom
+func sceGxmShaderPatcherCreateMaskUpdateFragmentProgram custom
+func sceGxmShaderPatcherAddRefVertexProgram custom
+func sceGxmShaderPatcherAddRefFragmentProgram custom
+func sceGxmShaderPatcherGetVertexProgramRefCount custom
+func sceGxmShaderPatcherGetFragmentProgramRefCount custom
+func sceGxmShaderPatcherReleaseVertexProgram custom
+func sceGxmShaderPatcherReleaseFragmentProgram custom
+func sceGxmShaderPatcherGetHostMemAllocated custom
+func sceGxmShaderPatcherGetBufferMemAllocated custom
+func sceGxmShaderPatcherGetVertexUsseMemAllocated custom
+func sceGxmShaderPatcherGetFragmentUsseMemAllocated custom
+# textures
+func sceGxmTextureInitSwizzled custom
+func sceGxmTextureInitSwizzledArbitrary custom
+func sceGxmTextureInitLinear custom
+func sceGxmTextureInitLinearStrided custom
+func sceGxmTextureInitTiled custom
+func sceGxmTextureInitCube custom
+func sceGxmTextureGetType custom
+func sceGxmTextureValidate custom
+func sceGxmTextureSetMinFilter custom
+func sceGxmTextureGetMinFilter custom
+func sceGxmTextureSetMagFilter custom
+func sceGxmTextureGetMagFilter custom
+func sceGxmTextureSetMipFilter custom
+func sceGxmTextureGetMipFilter custom
+func sceGxmTextureSetUAddrMode custom
+func sceGxmTextureGetUAddrMode custom
+func sceGxmTextureSetVAddrMode custom
+func sceGxmTextureGetVAddrMode custom
+func sceGxmTextureSetFormat custom
+func sceGxmTextureGetFormat custom
+func sceGxmTextureSetLodBias custom
+func sceGxmTextureGetLodBias custom
+func sceGxmTextureSetStride custom
+func sceGxmTextureGetStride custom
+func sceGxmTextureSetWidth custom
+func sceGxmTextureGetWidth custom
+func sceGxmTextureSetHeight custom
+func sceGxmTextureGetHeight custom
+func sceGxmTextureSetData custom
+func sceGxmTextureGetData custom
+func sceGxmTextureSetMipmapCount custom
+func sceGxmTextureGetMipmapCount custom
+func sceGxmTextureSetPalette custom
+func sceGxmTextureGetPalette custom
+func sceGxmTextureGetGammaMode custom
+func sceGxmTextureSetGammaMode custom
+# probes copy the back buffer with the transfer unit (spec M17-D16)
+func sceGxmTransferCopy custom
+func sceGxmTransferFinish custom
+# sceGxmIsDebugVersion is exported by libSceGxm_stub but missing from VitaSDK's psp2/gxm.h; Sony's gxm/init.h declares it
+# as bool(void). The renderer logs it at start (spec M17-D18).
+extra bool sceGxmIsDebugVersion(void);
+# Every libgxm type and constant, so a later task never has to extend the list for a flag or an enumerator:
+types all
+
+[psp2/display.h <- psp2common/display.h psp2/display.h]
+func sceDisplaySetFrameBuf custom
+func sceDisplayWaitSetFrameBuf custom
+type SceDisplayErrorCode
+type SceDisplayPixelFormat
+
+[psp2/kernel/sysmem.h <- psp2common/kernel/sysmem.h psp2/kernel/sysmem.h]
+func sceKernelAllocMemBlock custom
+func sceKernelGetMemBlockBase custom
+func sceKernelFreeMemBlock custom
+func sceKernelGetFreeMemorySize custom
+# every memblock type macro, so a later task can name any of them
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_R
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_L1WBWA_RW
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_DEVICE_RW
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_R
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_RW
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_GAME_RW
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_RW
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_RW
+type SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE
+
+[psp2/kernel/error.h <- psp2/kernel/error.h]
+enumerators SceKernelErrorCode SCE_KERNEL_OK SCE_KERNEL_ERROR_ERROR SCE_KERNEL_ERROR_INVALID_ARGUMENT SCE_KERNEL_ERROR_ILLEGAL_ADDR SCE_KERNEL_ERROR_ILLEGAL_ALIGNMENT SCE_KERNEL_ERROR_ILLEGAL_SIZE SCE_KERNEL_ERROR_INVALID_UID SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCK_TYPE SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCK_SIZE SCE_KERNEL_ERROR_NO_MEMORY
+type SceKernelErrorCode
+
+[psp2/sysmodule.h <- psp2/sysmodule.h]
+func sceSysmoduleLoadModule custom
+func sceSysmoduleUnloadModule custom
+func sceSysmoduleIsLoaded custom
+type SceSysmoduleErrorCode
