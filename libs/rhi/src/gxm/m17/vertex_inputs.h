@@ -65,6 +65,9 @@ struct VertexInputs {
     friend bool operator!=(const VertexInputs& a, const VertexInputs& b) { return !(a == b); }
 };
 
+// A hash of every field VertexInputs compares, for the program cache's table of inputs (key_table.h IdMap).
+uint64_t key_hash(const VertexInputs& inputs);
+
 // The inputs of an NV2A program: every register it reads (VertexProgramSnapshot::used_inputs(), ascending), taken from
 // the draw's compact layout where it declares the register (attribute i is declared()[i], M16-D3) and from the zero
 // float4 otherwise. False with `reason` when the layout disagrees with the program.

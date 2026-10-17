@@ -379,11 +379,11 @@ VertexProgramKey KeyDeriver::vertex_key(const DrawCall& draw) const {
     return key;
 }
 
-FragmentProgramKey KeyDeriver::fragment_key(const FrameList& frame, const DrawCall& draw, bool compat) const {
+FragmentProgramKey KeyDeriver::fragment_key(const FrameList& frame, const DrawCall& draw, bool compat,
+                                             uint8_t unit_w) const {
     FragmentProgramKey key;
     uint8_t sampled = 0;     // stages whose texture the source reads
     uint8_t projected = 0;   // of those, the stages that divide by w (combiner PROJECT2D)
-    uint8_t unit_w = 0;      // stages whose vertex program never writes oTn.w
     if (draw.program.combiners) {
         key.family = Family::Combiner;
         key.combiner = gles2::make_combiner_key(draw);
@@ -394,10 +394,6 @@ FragmentProgramKey KeyDeriver::fragment_key(const FrameList& frame, const DrawCa
         gles2::set_direct_reads(probe, 0x0F, 0x0F);
         sampled = probe.lod_free;
         projected = probe.unit_q;
-        // Only an NV2A program's w is known. A fixed-function vertex program may emit any w (a texture matrix gives
-        // w = 0), so its divide stays (M17-D8).
-        if (draw.program.vertex == VertexMode::Nv2a && draw.vertex_data)
-            unit_w = gles2::unwritten_texture_w(draw.vertex_data->shader().program());
     } else {
         key.family = Family::Stage;
         key.stage = gles2::make_stage_key(draw.program);
@@ -419,22 +415,95 @@ FragmentProgramKey KeyDeriver::fragment_key(const FrameList& frame, const DrawCa
     return key;
 }
 
-DrawKeys KeyDeriver::derive(const FrameList& frame, const DrawCall& draw, bool compat) const {
+void KeyDeriver::resolve_deferred(const FrameList& frame, const DrawCall& draw) {
     // A deferred FVL draw (VertexDrawData::create_deferred) is decided here, from the bytes it draws, exactly as the
     // GLES2 backend decides it before choosing its pair (gles2/programs.cpp): the arena range holds exactly the draw's
-    // vertices. Undecided, lowering() is the strict one, so without this every deferred draw would key strict.
+    // vertices. Undecided, lowering() is the strict one, so without this every deferred draw would key strict. A draw
+    // already decided (the gxm renderer decides while copying the run, VertexBoundsScan::copy_bounded) is left alone.
     if (draw.program.vertex == VertexMode::Nv2a && draw.vertex_data && draw.layout.stride &&
         size_t(draw.vertices.offset) + draw.vertices.size <= frame.arena().size())
         draw.vertex_data->resolve_lowering(frame.arena().data() + draw.vertices.offset,
                                            draw.vertices.size / draw.layout.stride, draw.layout);
+}
+
+DrawKeys KeyDeriver::derive(const FrameList& frame, const DrawCall& draw, bool compat) const {
+    resolve_deferred(frame, draw);
     DrawKeys keys;
     keys.vertex = vertex_key(draw);
     if (keys.vertex.family == Family::Nv2aVertex && keys.vertex.lowering == Lowering::Bounded) {
         keys.strict_fallback = keys.vertex;
         keys.strict_fallback->lowering = Lowering::Strict;
     }
-    keys.fragment = fragment_key(frame, draw, compat);
+    // Only an NV2A program's w is known. A fixed-function vertex program may emit any w (a texture matrix gives w = 0),
+    // so its divide stays (M17-D8).
+    uint8_t unit_w = 0;
+    if (draw.program.combiners && draw.program.vertex == VertexMode::Nv2a && draw.vertex_data)
+        unit_w = gles2::unwritten_texture_w(draw.vertex_data->shader().program());
+    keys.fragment = fragment_key(frame, draw, compat, unit_w);
     return keys;
+}
+
+KeyDeriver::ProgramMemo& KeyDeriver::program_memo(const std::shared_ptr<const VertexProgramSnapshot>& snapshot) {
+    ++program_clock_;
+    const VertexProgramSnapshot* address = snapshot.get();
+    size_t index = last_program_;
+    if (program_addresses_[index] != address) {
+        index = kProgramMemoEntries;
+        for (size_t i = 0; i < kProgramMemoEntries; ++i)
+            if (program_addresses_[i] == address) {
+                index = i;
+                break;
+            }
+        if (index == kProgramMemoEntries) {
+            // A program not seen lately takes the least recently used entry (an empty one has last_use 0). Releasing
+            // the old snapshot there is what lets its address be reused, and only after it has left the memo.
+            index = 0;
+            for (size_t i = 1; i < kProgramMemoEntries; ++i)
+                if (programs_[i].last_use < programs_[index].last_use) index = i;
+            programs_[index] = ProgramMemo{snapshot};
+            program_addresses_[index] = address;
+        }
+        last_program_ = index;
+    }
+    programs_[index].last_use = program_clock_;
+    return programs_[index];
+}
+
+KeyId KeyDeriver::nv2a_key_id(ProgramMemo& memo, Lowering lowering, bool points) {
+    KeyId& id = memo.keys[size_t(lowering)][points ? 1 : 0];
+    if (id == 0) {
+        VertexProgramKey key;
+        key.family = Family::Nv2aVertex;
+        key.xvs = memo.snapshot->microcode();
+        key.lowering = lowering;
+        key.points = points;
+        id = table_.intern(key);
+    }
+    return id;
+}
+
+DrawKeyIds KeyDeriver::derive_ids(const FrameList& frame, const DrawCall& draw, bool compat) {
+    resolve_deferred(frame, draw);
+    DrawKeyIds ids;
+    uint8_t unit_w = 0;
+    if (draw.program.vertex == VertexMode::Nv2a && draw.vertex_data) {
+        // vertex_key()'s NV2A key and derive()'s strict fallback, by the snapshot instead of from its words.
+        ProgramMemo& memo = program_memo(draw.vertex_data->shader_snapshot());
+        const bool points = draw.prim == Prim::PointList;
+        const bool bounded = draw.vertex_data->lowering().arithmetic == xshader::VertexArithmetic::Bounded;
+        ids.vertex = nv2a_key_id(memo, bounded ? Lowering::Bounded : Lowering::Strict, points);
+        if (bounded) ids.strict_fallback = nv2a_key_id(memo, Lowering::Strict, points);
+        if (draw.program.combiners) {
+            if (memo.unit_w < 0) memo.unit_w = gles2::unwritten_texture_w(memo.snapshot->program());
+            unit_w = uint8_t(memo.unit_w);
+        }
+    } else {
+        // A fixed-function or pre-transformed key is a few bytes made from the draw; an NV2A draw without vertex data
+        // (which validation refuses) keys the empty program as derive() does.
+        ids.vertex = table_.intern(vertex_key(draw));
+    }
+    ids.fragment = table_.intern(fragment_key(frame, draw, compat, unit_w));
+    return ids;
 }
 
 }  // namespace rhi::gxm::m17

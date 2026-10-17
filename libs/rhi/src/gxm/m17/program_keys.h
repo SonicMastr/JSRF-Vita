@@ -22,76 +22,25 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include <rhi/rhi.h>
+#include <rhi/vertex_payload.h>
 
 #include "fixed_vertex_key.h"
 #include "frame_walk.h"
 #include "gles2/combiner_source.h"
 #include "gles2/stage_source.h"
+#include "gxm/m17/key_table.h"
+#include "gxm/m17/program_key_types.h"
 #include "opaque_alpha.h"
 #include "sampler_words.h"
 
 namespace rhi::gxm::m17 {
-
-// The numbers are part of the key encoding (encode_key) and so of the bank format.
-enum class Family : uint8_t { Nv2aVertex = 0, FixedVertex = 1, Combiner = 2, Stage = 3 };
-
-// The NV2A vertex arithmetic the program was lowered with (xshader::VertexArithmetic).
-enum class Lowering : uint8_t { Strict = 0, Bounded = 1 };
-
-struct VertexProgramKey {
-    Family family = Family::Nv2aVertex;     // Nv2aVertex or FixedVertex
-    std::vector<uint32_t> xvs;              // Nv2aVertex: the XVS words, header included (VertexProgramSnapshot::microcode)
-    Lowering lowering = Lowering::Strict;   // Nv2aVertex
-    bool points = false;                    // the primitive class: a point draw also exports PSIZE and the auxiliary outputs
-    FixedVertexKey fixed;                   // FixedVertex
-
-    // Equality looks only at the fields the family uses, exactly the fields encode_key writes.
-    friend bool operator==(const VertexProgramKey& a, const VertexProgramKey& b);
-    friend bool operator!=(const VertexProgramKey& a, const VertexProgramKey& b) { return !(a == b); }
-};
-
-// How one sampled stage reads its texture.
-struct StageReadBits {
-    BiasForm bias = BiasForm::Dropped;   // Dropped and ControlWord sample with tex2D, ShaderBias with tex2Dbias (M17-D8)
-    bool unit_q = false;                 // the stage's coordinates have w = 1: read .xy without the PROJECT2D divide
-    bool fold_u = false, fold_v = false; // Mirror on a LINEAR colour target: fold the coordinate in the shader (M17-D7)
-
-    friend bool operator==(const StageReadBits& a, const StageReadBits& b) {
-        return a.bias == b.bias && a.unit_q == b.unit_q && a.fold_u == b.fold_u && a.fold_v == b.fold_v;
-    }
-    friend bool operator!=(const StageReadBits& a, const StageReadBits& b) { return !(a == b); }
-};
-
-struct FragmentProgramKey {
-    Family family = Family::Combiner;       // Combiner or Stage
-    // Only the half the family names is filled; the other stays zero so equal draws compare equal. The two direct-read
-    // fields of CombinerKey and StageProgramKey stay zero as well: NativeCg ignores them, `reads` replaces them.
-    gles2::CombinerKey combiner;
-    gles2::StageProgramKey stage;
-    std::array<StageReadBits, 4> reads{};
-    // The alpha compare the program emits. For the stage family it is Always exactly when the opaque-alpha certificate
-    // passed (M17-D20), and it is also written to stage.values.back(), where build_stage_source reads it. For the
-    // combiner family it is the draw's compare (the certificate does not cover combiners).
-    CompareFunc certified_alpha = CompareFunc::Always;
-
-    friend bool operator==(const FragmentProgramKey& a, const FragmentProgramKey& b);
-    friend bool operator!=(const FragmentProgramKey& a, const FragmentProgramKey& b) { return !(a == b); }
-};
-
-// Everything one draw asks of the bank.
-struct DrawKeys {
-    VertexProgramKey vertex;
-    FragmentProgramKey fragment;
-    // A draw whose vertex program is the bounded lowering also names the strict one, drawn when the bank lacks the
-    // bounded program (M17-D11). The collector writes it next to the bounded key.
-    std::optional<VertexProgramKey> strict_fallback;
-};
 
 // The canonical byte string of a key: what the bank stores, and what a lookup compares in full after the hash picks
 // the candidates. Little-endian, fixed field order, self-delimiting (an NV2A key carries its word count). The layout
@@ -145,12 +94,21 @@ SamplerWords draw_sampler_words(const DrawCall& draw, int stage, bool compat, co
 //
 // A texture the deriver has not seen is treated as a one-level sampled texture that is not opaque; that is a draw on a
 // texture that does not exist, which rhi::validate refuses before a renderer runs it.
+//
+// Two ways to ask, with the same answer (tests/rhi/test_gxm_key_table.cpp checks it over random frames):
+//   derive      builds the DrawKeys from scratch: the collector's and the census's way, and the reference;
+//   derive_ids  the renderer's per-draw way (K1): the keys as ids of table(), with an NV2A draw's keys looked up by its
+//               program snapshot instead of copying the XVS words again (see ProgramMemo below).
 class KeyDeriver {
 public:
     // `compat` is --gxm-gles2-compat (M17-D1's table): partial chains sample level 0 only and a texture bound at two
     // stages takes the later stage's filters and addressing at both (each stage keeps its own LOD bias). The collector derives both states of every draw.
     // `frame` supplies the vertex bytes of the opaque-alpha scan.
     DrawKeys derive(const FrameList& frame, const DrawCall& draw, bool compat) const;
+    // derive()'s keys, interned in table(): table().keys(derive_ids(...)) equals derive(...) for every draw.
+    DrawKeyIds derive_ids(const FrameList& frame, const DrawCall& draw, bool compat);
+    const KeyTable& table() const { return table_; }
+    KeyTable& table() { return table_; }
 
     // Applies the frame's texture commands (create, update, destroy) in command order.
     void apply_texture_commands(const FrameList& frame);
@@ -161,6 +119,12 @@ public:
     // by the texels it will really sample. walk() instead keys a draw by the state at its command position.
     void apply_uploads(const FrameList& frame);
     void apply_destroys(const FrameList& frame);
+
+    // One texture command, for a caller that walks a frame itself (the shim tests' rig walks texture commands where they
+    // sit, as walk() does).
+    void apply_create(const TextureCreate& create) { this->create(create); }
+    void apply_update(const FrameList& frame, const TextureUpdate& update) { this->update(frame, update); }
+    void apply_destroy(TextureId id) { destroy(id); }
 
     // Walks `frame` in command order: texture commands update the state where they sit, and `on_draw` is called at
     // each draw, where derive() sees the textures a renderer would have at that point. Use this, not
@@ -190,16 +154,41 @@ private:
         TextureDesc desc;
         detail::TextureAlphaLevels alpha;
     };
+    // The NV2A programs drawn lately, one entry per program snapshot (K1). The entry holds the snapshot itself, so its
+    // address cannot be reused by another program while the entry exists, and remembers what derive() would otherwise
+    // compute from the program on every draw: the interned key of each lowering and primitive class (a key copies the
+    // program's XVS words) and the stages whose oTn.w the program never writes (gles2::unwritten_texture_w scans the
+    // program). A key is a function of the snapshot's words, the lowering and the class alone, and the bits of the
+    // snapshot's program, so a remembered answer is the answer. Bounded, least recently used out: the census found
+    // 18-19 NV2A programs a route (spikes note "Census, full model"), the XBE has 124.
+    struct ProgramMemo {
+        std::shared_ptr<const VertexProgramSnapshot> snapshot;
+        KeyId keys[2][2] = {};   // [Lowering][points], 0 until first asked
+        int unit_w = -1;         // unwritten_texture_w of the program, -1 until first asked
+        uint64_t last_use = 0;
+    };
+    static constexpr size_t kProgramMemoEntries = 64;
+
     void create(const TextureCreate& create);
     void update(const FrameList& frame, const TextureUpdate& update);
     void destroy(TextureId id);
     const Texture* find(TextureId id) const;
+    // A deferred FVL draw's lowering, decided from the bytes it draws (derive explains why).
+    static void resolve_deferred(const FrameList& frame, const DrawCall& draw);
     VertexProgramKey vertex_key(const DrawCall& draw) const;
-    FragmentProgramKey fragment_key(const FrameList& frame, const DrawCall& draw, bool compat) const;
+    // `unit_w` is unwritten_texture_w of an NV2A combiner draw's program (0 for any other draw).
+    FragmentProgramKey fragment_key(const FrameList& frame, const DrawCall& draw, bool compat, uint8_t unit_w) const;
     bool alpha_certified(const FrameList& frame, const DrawCall& draw) const;
     SamplerWords sampler_words(const DrawCall& draw, int stage, bool compat) const;
+    ProgramMemo& program_memo(const std::shared_ptr<const VertexProgramSnapshot>& snapshot);
+    KeyId nv2a_key_id(ProgramMemo& memo, Lowering lowering, bool points);
 
     std::unordered_map<TextureId, Texture> textures_;
+    KeyTable table_;
+    std::array<ProgramMemo, kProgramMemoEntries> programs_;
+    std::array<const VertexProgramSnapshot*, kProgramMemoEntries> program_addresses_{};   // programs_[i].snapshot.get()
+    size_t last_program_ = 0;
+    uint64_t program_clock_ = 0;
 };
 
 }  // namespace rhi::gxm::m17

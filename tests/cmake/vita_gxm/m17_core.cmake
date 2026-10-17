@@ -29,7 +29,8 @@ set(m17_core_sources
   # the portable M17 core
   libs/rhi/src/gxm/m17/plan_types.cpp libs/rhi/src/gxm/m17/frame_walk.cpp libs/rhi/src/gxm/m17/slot_ring.cpp
   libs/rhi/src/gxm/m17/geometry_plan.cpp libs/rhi/src/gxm/m17/state_shadow.cpp libs/rhi/src/gxm/m17/texture_layout.cpp
-  libs/rhi/src/gxm/m17/sampler_words.cpp libs/rhi/src/gxm/m17/program_keys.cpp libs/rhi/src/gxm/m17/bank_format.cpp
+  libs/rhi/src/gxm/m17/sampler_words.cpp libs/rhi/src/gxm/m17/program_keys.cpp libs/rhi/src/gxm/m17/key_table.cpp
+  libs/rhi/src/gxm/m17/bank_format.cpp
   libs/rhi/src/gxm/m17/uniform_plan.cpp libs/rhi/src/gxm/m17/miss_policy.cpp libs/rhi/src/gxm/m17/statistics.cpp
   libs/rhi/src/gxm/m17/texture_arena.cpp libs/rhi/src/gxm/m17/vertex_inputs.cpp libs/rhi/src/gxm/m17/fixed_vertex_cg.cpp
   libs/rhi/src/gxm/m17/pass_plan.cpp libs/rhi/src/gxm/m17/budget.cpp libs/rhi/src/gxm/m17/present_plan.cpp

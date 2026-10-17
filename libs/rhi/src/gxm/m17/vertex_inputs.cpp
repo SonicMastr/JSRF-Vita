@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "gxm/m17/fixed_vertex_cg.h"
+#include "gxm/m17/key_table.h"
 
 namespace rhi::gxm::m17 {
 namespace {
@@ -60,6 +61,15 @@ std::vector<uint8_t> VertexInputs::encode() const {
         bytes.push_back(uint8_t(input.offset >> 8));
     }
     return bytes;
+}
+
+uint64_t key_hash(const VertexInputs& inputs) {
+    KeyHasher h;
+    h.add(uint64_t(inputs.kind) | uint64_t(inputs.stride) << 8 | uint64_t(inputs.inputs.size()) << 24);
+    for (const VertexInput& input : inputs.inputs)
+        h.add(uint64_t(input.id) | uint64_t(input.stream) << 8 | uint64_t(input.format) << 16 |
+              uint64_t(input.components) << 24 | uint64_t(input.offset) << 32);
+    return h.finish();
 }
 
 bool nv2a_vertex_inputs(const VertexProgramSnapshot& snapshot, const VertexLayout& layout, VertexInputs& out,
