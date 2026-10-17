@@ -351,7 +351,7 @@ literals and default uniforms, and register buffers are placed first (SDK tutori
   which a bounded key's miss falls back to (M17-D11), keeps the 192-entry array, and the planner writes the layout of
   the program the draw binds.
 - **Combiner and stage values**: a key-specialized block holding only the numeric fields that program reads (its
-  c0/c1 entries, final c0/c1, bump, alpha reference, and the LOD bias of each stage that M17-D8 rule 3 reads in the
+  c0/c1 entries, final c0/c1, bump, alpha threshold, and the LOD bias of each stage that M17-D8 rule 3 reads in the
   shader), `#pragma register_buffer`; the CPU writes it with a layout
   derived from the same key.
 - **Fixed-function `VertexUniforms`** (352 bytes): a vertex user buffer, `#pragma register_buffer`.
@@ -444,6 +444,15 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   texture), in the form M17-D8 chooses. `lod_free`, `unit_q`, the control-word-bias bit and the mirror-fold bit (M17-D7) enter the key and the
   emitter (the test at `tests/rhi/test_combiner_source.cpp:161-168` that pins their absence is replaced).
 - **Stages**: a new Cg dialect of `stage_source`, with the same arithmetic and alpha test as the GLSL.
+- **Alpha test (combiner and stage Cg)** (amended 2026-10-17, cycle tuning): the program does not round its alpha to a
+  byte. The CPU writes the exact float threshold the byte compare stands for (`uniform_plan.h`
+  `alpha_byte_threshold`: t[k] is the smallest float whose byte `floor(f32(f32(a*255)+0.5))` is at least k, t[0] = -1,
+  t[256] = 2), a float, or a float2 (low, high) for Equal and NotEqual, and the program keeps a pixel when `a >= t`
+  (Never, Greater R with t[R+1], GreaterEqual R with t[R]), `a < t` (Less R with t[R], LessEqual R with t[R+1]),
+  `t[R] <= a < t[R+1]` (Equal) or its complement (NotEqual), written `if (keep) {} else discard;`, which compiles to
+  the compares and one predicated kill (psp2shaderperf: 5 cycles less in every alpha-tested program). The byte rises
+  with alpha, so `a >= t[k]` is `byte >= k` for every float; the unit tests check each threshold's edge and every
+  compare against the byte compare at every ALPHAREF. The GLSL keeps its byte compare.
 - **NV2A vertices**: `build_cg_vertex` declares constants per M17-D6, emits the lowering `VertexDrawData::lowering()`
   selected, turns on auxiliary outputs (b0, b1, PSIZE) only for point draws, and is wrapped by a new
   `rhi::gxm` vertex wrapper with the window-to-clip tail of `programs.cpp:429-468`.

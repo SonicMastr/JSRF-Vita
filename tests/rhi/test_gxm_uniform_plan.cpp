@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 #include "gxm/m17/uniform_plan.h"
 #include "../xshader/microcode_builder.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -374,26 +375,147 @@ TEST_CASE("uniform plan: fragment reuse needs the same layout, not only the same
     CHECK(planner.fragment_block(copy, draw).reuse);
 }
 
-TEST_CASE("uniform plan: the fragment block holds the alpha reference and the LOD bias of a ShaderBias stage") {
+TEST_CASE("uniform plan: the fragment block holds the alpha threshold and the LOD bias of a ShaderBias stage") {
     UniformPlanner planner;
     auto key = stage_key(CompareFunc::Greater);
     key.reads[0].bias = BiasForm::ShaderBias;
     DrawCall draw;
-    draw.pixel_uniforms.alpha_ref = 0.5f;
+    draw.pixel_uniforms.alpha_ref = 128.0f / 255.0f;
     draw.textures[0].sampler.lod_bias = -0.8f;
     draw.textures[1].sampler.lod_bias = 3.3f;   // stage 1 is not sampled: not written
 
     const auto layout = fragment_layout(key);
-    const FieldRef* alpha = find_field(layout, FieldId::AlphaTest, 0);
+    const FieldRef* alpha = find_field(layout, FieldId::AlphaThreshold, 0);
     const FieldRef* bias = find_field(layout, FieldId::LodBias, 0);
     REQUIRE(alpha != nullptr);
     REQUIRE(bias != nullptr);
+    CHECK(*alpha == FieldRef{FieldId::AlphaThreshold, 0, 0, 4});   // one float
+    CHECK(*bias == FieldRef{FieldId::LodBias, 0, 4, 4});            // right after it
 
     const Block block = planner.fragment_block(key, draw);
-    CHECK(float_at(block, alpha->offset + 0) == 0.0f);
-    CHECK(float_at(block, alpha->offset + 4) == 0.5f);
+    // Greater 128 keeps byte >= 129: the threshold of 129, the smallest alpha whose byte is 129.
+    CHECK(float_at(block, alpha->offset) == alpha_byte_threshold(129));
     CHECK(float_at(block, bias->offset) == -0.8f);
     CHECK(block.bytes == 64);
+}
+
+namespace {
+// The alpha test's byte as spec M17-D1 defines it, in float32 steps: floor(f32(f32(alpha * 255) + 0.5)).
+int reference_byte(float alpha) {
+    const float scaled = alpha * 255.0f;
+    const float shifted = scaled + 0.5f;
+    return int(std::floor(shifted));
+}
+float float_bits(uint32_t bits) {
+    float value;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+}  // namespace
+
+TEST_CASE("uniform plan: each alpha threshold is the first float whose byte reaches it") {
+    // reference_byte rises with alpha, so these two checks per k prove `alpha >= t[k]` is `byte >= k` for every float:
+    // t[k] has the byte and the float just below it does not.
+    float previous = -1.0f;
+    for (int k = 1; k <= 255; ++k) {
+        const float threshold = alpha_byte_threshold(k);
+        CAPTURE(k);
+        CHECK(threshold > previous);
+        CHECK(threshold > 0.0f);
+        CHECK(threshold <= 1.0f);
+        CHECK(reference_byte(threshold) >= k);
+        CHECK(reference_byte(std::nextafter(threshold, 0.0f)) < k);
+        previous = threshold;
+    }
+    // Below 1 and above 255 the thresholds sit outside the clamped alpha range [0, 1].
+    CHECK(alpha_byte_threshold(0) == -1.0f);
+    CHECK(alpha_byte_threshold(-5) == -1.0f);
+    CHECK(alpha_byte_threshold(256) == 2.0f);
+    CHECK(alpha_byte_threshold(1000) == 2.0f);
+    // The half-byte points and their neighbours, and a stride through every float in [0, 1].
+    std::vector<float> alphas;
+    for (int k = 0; k <= 255; ++k) {
+        for (const float centre : {float(k) / 255.0f, (float(k) - 0.5f) / 255.0f, (float(k) + 0.5f) / 255.0f}) {
+            if (centre < 0.0f || centre > 1.0f) continue;
+            float value = centre;
+            for (int step = 0; step < 4; ++step) value = std::nextafter(value, 0.0f);
+            for (int step = 0; step < 9; ++step, value = std::nextafter(value, 2.0f))
+                if (value >= 0.0f && value <= 1.0f) alphas.push_back(value);
+        }
+    }
+    for (uint32_t bits = 0; bits <= 0x3F800000u; bits += 1009) alphas.push_back(float_bits(bits));
+    std::vector<float> thresholds;
+    for (int k = 1; k <= 255; ++k) thresholds.push_back(alpha_byte_threshold(k));
+    size_t checked = 0;
+    for (const float alpha : alphas) {
+        const int byte = reference_byte(alpha);
+        // The thresholds alpha reaches (they ascend, so a search counts them): byte of them.
+        const auto above = int(std::upper_bound(thresholds.begin(), thresholds.end(), alpha) - thresholds.begin());
+        if (above != byte) {
+            FAIL_CHECK("alpha " << alpha << ": byte " << byte << ", thresholds reached " << above);
+            break;
+        }
+        ++checked;
+    }
+    CHECK(checked > 1000000);
+}
+
+TEST_CASE("uniform plan: the reference byte of every ALPHAREF is the byte xd3d8 wrote") {
+    for (int byte = 0; byte <= 255; ++byte) {
+        CAPTURE(byte);
+        CHECK(alpha_reference_byte(float(byte) / 255.0f) == byte);   // draw_state.cpp: (rs & 0xFF) / 255.0f
+    }
+}
+
+TEST_CASE("uniform plan: the alpha thresholds keep exactly the pixels the byte compare keeps") {
+    // Every compare, every ALPHAREF, and alphas at, between and around every byte: the decision the program makes from
+    // the block (gles2::native_cg_alpha_test's keep conditions) against the byte compare of spec M17-D1.
+    std::vector<float> alphas = {0.0f, 1.0f};
+    for (int k = 0; k <= 255; ++k)
+        for (const float centre : {float(k) / 255.0f, (float(k) + 0.5f) / 255.0f}) {
+            float value = centre;
+            for (int step = 0; step < 2; ++step) value = std::nextafter(value, 0.0f);
+            for (int step = 0; step < 5; ++step, value = std::nextafter(value, 2.0f))
+                if (value >= 0.0f && value <= 1.0f) alphas.push_back(value);
+        }
+    UniformPlanner planner;
+    size_t decisions = 0;
+    for (const CompareFunc compare : {CompareFunc::Never, CompareFunc::Less, CompareFunc::Equal, CompareFunc::LessEqual,
+                                      CompareFunc::Greater, CompareFunc::NotEqual, CompareFunc::GreaterEqual}) {
+        const auto key = stage_key(compare);
+        const auto layout = fragment_layout(key);
+        const FieldRef* field = find_field(layout, FieldId::AlphaThreshold, 0);
+        REQUIRE(field != nullptr);
+        const bool pair = compare == CompareFunc::Equal || compare == CompareFunc::NotEqual;
+        CHECK(field->size == (pair ? 8 : 4));
+        for (int reference = 0; reference <= 255; ++reference) {
+            DrawCall draw;
+            draw.pixel_uniforms.alpha_ref = float(reference) / 255.0f;
+            const Block block = planner.fragment_block(key, draw);
+            const float low = float_at(block, field->offset);
+            const float high = pair ? float_at(block, field->offset + 4) : 0.0f;
+            for (const float alpha : alphas) {
+                const int byte = reference_byte(alpha);
+                bool expected = false, kept = false;
+                switch (compare) {
+                    case CompareFunc::Never: expected = false; kept = alpha >= low; break;
+                    case CompareFunc::Less: expected = byte < reference; kept = alpha < low; break;
+                    case CompareFunc::Equal: expected = byte == reference; kept = alpha >= low && alpha < high; break;
+                    case CompareFunc::LessEqual: expected = byte <= reference; kept = alpha < low; break;
+                    case CompareFunc::Greater: expected = byte > reference; kept = alpha >= low; break;
+                    case CompareFunc::NotEqual: expected = byte != reference; kept = alpha < low || alpha >= high; break;
+                    case CompareFunc::GreaterEqual: expected = byte >= reference; kept = alpha >= low; break;
+                    case CompareFunc::Always: break;
+                }
+                if (kept != expected) {
+                    FAIL_CHECK("compare " << int(compare) << " ALPHAREF " << reference << " alpha " << alpha);
+                    return;
+                }
+                ++decisions;
+            }
+        }
+    }
+    CHECK(decisions > 7 * 256 * 1000);
 }
 
 TEST_CASE("uniform plan: fragment blocks are rounded up to 64 bytes") {
@@ -445,7 +567,7 @@ TEST_CASE("uniform plan: fragment_layout includes the LOD bias for ShaderBias st
 
     const auto layout = fragment_layout(key);
     CHECK(has_field(layout, FieldId::StageC0, 0));
-    CHECK(has_field(layout, FieldId::AlphaTest, 0));
+    CHECK(has_field(layout, FieldId::AlphaThreshold, 0));
     CHECK(has_field(layout, FieldId::LodBias, 0));
     CHECK_FALSE(has_field(layout, FieldId::LodBias, 1));
     CHECK_FALSE(has_field(layout, FieldId::LodBias, 2));
@@ -456,20 +578,28 @@ TEST_CASE("uniform plan: fragment_layout includes the LOD bias for ShaderBias st
     CHECK_FALSE(has_field(layout, FieldId::Bump, 1));
     CHECK(layout.size() == 3);
 
-    // Fixed order and offsets: c0, alpha test, then the LOD bias register; the field of stage n is lane n.
+    // Fixed order and offsets: c0, the alpha threshold (one float for Greater), then the run of LOD bias lanes; the
+    // field of stage n is lane n.
     CHECK(layout[0] == FieldRef{FieldId::StageC0, 0, 0, 16});
-    CHECK(layout[1] == FieldRef{FieldId::AlphaTest, 0, 16, 16});
-    CHECK(layout[2] == FieldRef{FieldId::LodBias, 0, 32, 4});
-    CHECK(fragment_layout_bytes(layout) == 48);
+    CHECK(layout[1] == FieldRef{FieldId::AlphaThreshold, 0, 16, 4});
+    CHECK(layout[2] == FieldRef{FieldId::LodBias, 0, 20, 4});
+    CHECK(fragment_layout_bytes(layout) == 32);
 
-    // Stage 2 on ShaderBias gets lane 2 of the same register.
+    // Stage 2 on ShaderBias gets lane 2 of the same run.
     key.reads[2].bias = BiasForm::ShaderBias;
     key.reads[0].bias = BiasForm::Dropped;
     const auto lanes = fragment_layout(key);
     const FieldRef* lane = find_field(lanes, FieldId::LodBias, 2);
     REQUIRE(lane != nullptr);
-    CHECK(lane->offset == 32 + 4 * 2);
+    CHECK(lane->offset == 20 + 4 * 2);
     CHECK(lane->size == 4);
+
+    // Equal and NotEqual compare against two thresholds: a float2, on a 64-bit boundary.
+    key.combiner.words[kAlpha] = uint32_t(CompareFunc::Equal);
+    key.certified_alpha = CompareFunc::Equal;
+    const auto pair = fragment_layout(key);
+    CHECK(pair[1] == FieldRef{FieldId::AlphaThreshold, 0, 16, 8});
+    CHECK(find_field(pair, FieldId::LodBias, 2)->offset == 24 + 4 * 2);
 }
 
 TEST_CASE("uniform plan: combiner registers are named by the stage only when the unique flags say so") {
@@ -541,17 +671,22 @@ TEST_CASE("uniform plan: bump coefficients are read by BUMPENVMAP stages after s
     CHECK(float_at(block, bump->offset + 8) == 0.125f);
 }
 
-TEST_CASE("uniform plan: the alpha test field exists for Never as well, and not for Always") {
+TEST_CASE("uniform plan: the alpha threshold field exists for Never as well, and not for Always") {
     for (CompareFunc alpha : {CompareFunc::Never, CompareFunc::Less, CompareFunc::GreaterEqual}) {
-        CHECK(has_field(fragment_layout(stage_key(alpha)), FieldId::AlphaTest, 0));
+        CHECK(has_field(fragment_layout(stage_key(alpha)), FieldId::AlphaThreshold, 0));
     }
+    // Never keeps nothing: its threshold is above every alpha.
+    UniformPlanner planner;
+    DrawCall draw;
+    draw.pixel_uniforms.alpha_ref = 1.0f;
+    CHECK(float_at(planner.fragment_block(stage_key(CompareFunc::Never), draw), 0) == 2.0f);
     CHECK(fragment_layout(stage_key(CompareFunc::Always)).empty());
 
     auto combiner = combiner_key(1);
     set_stage_inputs(combiner, 0, four_inputs(kR0, kR0, 0, 0), 0);
     CHECK(fragment_layout(combiner).empty());
     combiner.combiner.words[kAlpha] = uint32_t(CompareFunc::Never);
-    CHECK(has_field(fragment_layout(combiner), FieldId::AlphaTest, 0));
+    CHECK(has_field(fragment_layout(combiner), FieldId::AlphaThreshold, 0));
 }
 
 TEST_CASE("uniform plan: the combiner key's own alpha compare decides, not the certified one") {
@@ -570,7 +705,7 @@ TEST_CASE("uniform plan: the field names are the ones the sources declare") {
     CHECK(field_name({FieldId::FinalC1, 0, 0, 16}) == "final_c1");
     CHECK(field_name({FieldId::FogColor, 0, 0, 16}) == "fog_color");
     CHECK(field_name({FieldId::Bump, 2, 0, 16}) == "bump_2");
-    CHECK(field_name({FieldId::AlphaTest, 0, 0, 16}) == "alpha_test");
+    CHECK(field_name({FieldId::AlphaThreshold, 0, 0, 4}) == "alpha_threshold");
     CHECK(field_name({FieldId::LodBias, 1, 0, 4}) == "lod_bias_1");
 }
 

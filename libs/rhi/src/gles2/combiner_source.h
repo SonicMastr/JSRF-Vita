@@ -50,8 +50,29 @@ struct NativeCgStageRead {
     bool fold_v = false;
 };
 
+// The alpha test of a NativeCg program, combiner or stage (spec M17-D1: kill/keep exactly as the byte-rounded
+// floor(alpha * 255 + 0.5) against ALPHAREF). The CPU turns ALPHAREF and the compare into the float threshold(s) of the
+// field alpha_threshold (gxm/m17/uniform_plan.h, alpha_byte_threshold), so the program compares `alpha` once instead of
+// rounding it to a byte (a mad, a frc and a compare): `alpha >= t` is `byte >= k` for the k that t stands for. Each
+// line keeps exactly the alphas the byte compare kept. Empty for Always.
+//   Never, Greater, GreaterEqual   keep if alpha >= alpha_threshold                (Never's threshold is 2: keep none)
+//   Less, LessEqual                keep if alpha <  alpha_threshold
+//   Equal                          keep if alpha >= alpha_threshold.x && alpha < alpha_threshold.y
+//   NotEqual                       keep if alpha <  alpha_threshold.x || alpha >= alpha_threshold.y
+// Each is written `if (keep) {} else discard;`, which psp2cgc compiles to the compare(s) and a predicated kill, at any
+// math setting. `if (!keep) discard;` costs three more instructions (it materializes the boolean: add.fx8, or.u32,
+// cmp.ne.u8), and `if (alpha < t) discard;` compiles to the same kill-unless-(alpha >= t) as the first form, so the form
+// that says what the hardware does is the one written. A NaN alpha is killed by every compare. The byte compare also
+// killed it, except under NotEqual; a NaN cannot reach the test of a stage program (unorm texels, a COLOR0 stored as
+// unsigned char4, SDK graphics guide section 5.5), and in a combiner it needs a NaN texture coordinate in
+// texture mode 4 that the clamp to [0, 1] passes on.
+std::string native_cg_alpha_test(CompareFunc compare, const std::string& alpha);
+// The bytes of the alpha_threshold field the compare reads: 0 for Always, 8 (a float2, the low and high thresholds) for
+// Equal and NotEqual, 4 (a float) otherwise.
+uint16_t native_cg_alpha_threshold_bytes(CompareFunc compare);
+
 // One field of the program's single uniform block, in the layout the CPU writes (gxm/m17/uniform_plan.h,
-// fragment_layout and field_name). `size` is 16 for a float4 and 4 for a float.
+// fragment_layout and field_name). `size` is 16 for a float4, 8 for a float2 and 4 for a float.
 struct NativeCgField {
     std::string name;
     uint16_t offset = 0;

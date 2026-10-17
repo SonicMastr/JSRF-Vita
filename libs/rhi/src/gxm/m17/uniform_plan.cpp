@@ -1,7 +1,11 @@
 #include "gxm/m17/uniform_plan.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
+
+#include "gles2/combiner_source.h"
 
 namespace rhi::gxm::m17 {
 namespace {
@@ -83,6 +87,44 @@ uint32_t key_alpha_compare(const FragmentProgramKey& key) {
     return key.family == Family::Combiner ? key.combiner.words[kAlpha] : key.stage.values[12];
 }
 
+// ---- the alpha test's thresholds ----
+
+// The byte the alpha test compares: floor(f32(f32(alpha * 255) + 0.5)). Each step rounds to float, as the GLSL writes
+// it; a fused multiply-add gives the same byte for every float in [0, 1] (the cycle-tuning analysis checked all of them).
+int alpha_byte(float alpha) {
+    const float scaled = alpha * 255.0f;
+    const float shifted = scaled + 0.5f;
+    return int(std::floor(shifted));
+}
+
+float float_from_bits(uint32_t bits) {
+    float value;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+// t[k] for k = 0..256: t[0] = -1, t[256] = 2, t[k] the smallest float in [0, 1] whose byte is >= k. alpha_byte rises with
+// alpha (each rounding is monotone), so a bisection over the bit patterns of the non-negative floats finds it.
+const std::array<float, 257>& threshold_table() {
+    static const std::array<float, 257> table = [] {
+        std::array<float, 257> t{};
+        t[0] = -1.0f;
+        t[256] = 2.0f;
+        constexpr uint32_t kOneBits = 0x3F800000u;   // 1.0f; alpha_byte(1.0f) == 255
+        for (int k = 1; k < 256; ++k) {
+            uint32_t low = 0, high = kOneBits;
+            while (low < high) {
+                const uint32_t middle = low + (high - low) / 2;
+                if (alpha_byte(float_from_bits(middle)) >= k) high = middle;
+                else low = middle + 1;
+            }
+            t[size_t(k)] = float_from_bits(low);
+        }
+        return t;
+    }();
+    return table;
+}
+
 void add_register(std::vector<FieldRef>& out, size_t& offset, FieldId id, uint8_t index) {
     out.push_back(FieldRef{id, index, uint16_t(offset), uint16_t(kRegisterBytes)});
     offset += kRegisterBytes;
@@ -108,9 +150,15 @@ void collect_layout(const FragmentProgramKey& key, std::vector<FieldRef>& out) {
                 (key.combiner.words[kTextures] & (1u << n)) != 0)
                 add_register(out, offset, FieldId::Bump, n);
     }
-    if (key_alpha_compare(key) != uint32_t(CompareFunc::Always)) add_register(out, offset, FieldId::AlphaTest, 0);
+    // The alpha threshold, a float or a float2 (gles2::native_cg_alpha_threshold_bytes), after the float4 registers: a
+    // float2 starts on a 64-bit boundary, which every register end is.
+    const uint16_t alpha_bytes = gles2::native_cg_alpha_threshold_bytes(CompareFunc(key_alpha_compare(key)));
+    if (alpha_bytes != 0) {
+        out.push_back(FieldRef{FieldId::AlphaThreshold, 0, uint16_t(offset), alpha_bytes});
+        offset += alpha_bytes;
+    }
 
-    // The LOD bias lanes share one register at the end; the field of stage n is lane n (the GLSL's lod_bias.xyzw).
+    // The LOD bias lanes are a run of four floats at the end; the field of stage n is lane n (the GLSL's lod_bias.xyzw).
     const uint8_t sampled = sampled_stages(key);
     for (uint8_t n = 0; n < 4; ++n) {
         if ((sampled & (1u << n)) == 0 || key.reads[n].bias != BiasForm::ShaderBias) continue;
@@ -132,8 +180,9 @@ bool equal_words(const void* a, const void* b, size_t bytes) {
     return true;
 }
 
-// The bytes a field takes from the draw. The destination is zeroed already.
-void write_field(const DrawCall& draw, const FieldRef& field, uint8_t* block) {
+// The bytes a field takes from the draw; `compare` is the alpha compare the program emits. The destination is zeroed
+// already.
+void write_field(const DrawCall& draw, const FieldRef& field, CompareFunc compare, uint8_t* block) {
     uint8_t* at = block + field.offset;
     const float* source = nullptr;
     switch (field.id) {
@@ -143,10 +192,27 @@ void write_field(const DrawCall& draw, const FieldRef& field, uint8_t* block) {
         case FieldId::FinalC1: source = draw.combiner.final_c1; break;
         case FieldId::FogColor: source = draw.combiner.fog_color; break;
         case FieldId::Bump: source = draw.combiner.bump[field.index]; break;
-        case FieldId::AlphaTest: {
-            // (selector, reference, 0, 0): the x lane stays 0, which is what an alpha-test Never program tests.
-            const float alpha[4] = {0.0f, draw.pixel_uniforms.alpha_ref, 0.0f, 0.0f};
-            std::memcpy(at, alpha, sizeof alpha);
+        case FieldId::AlphaThreshold: {
+            // gles2::native_cg_alpha_test: keep where alpha >= low (or < low, or low <= alpha < high) means the byte
+            // compare holds. With R the reference byte: byte > R is byte >= R + 1, byte <= R is byte < R + 1, and
+            // Never keeps nothing (a threshold of 2).
+            const int reference = alpha_reference_byte(draw.pixel_uniforms.alpha_ref);
+            float low = 0.0f, high = 0.0f;
+            switch (compare) {
+                case CompareFunc::Never: low = alpha_byte_threshold(256); break;
+                case CompareFunc::Less:
+                case CompareFunc::GreaterEqual: low = alpha_byte_threshold(reference); break;
+                case CompareFunc::LessEqual:
+                case CompareFunc::Greater: low = alpha_byte_threshold(reference + 1); break;
+                case CompareFunc::Equal:
+                case CompareFunc::NotEqual:
+                    low = alpha_byte_threshold(reference);
+                    high = alpha_byte_threshold(reference + 1);
+                    break;
+                case CompareFunc::Always: break;   // no field
+            }
+            std::memcpy(at, &low, sizeof low);
+            if (field.size == 8) std::memcpy(at + 4, &high, sizeof high);
             return;
         }
         case FieldId::LodBias:
@@ -157,6 +223,20 @@ void write_field(const DrawCall& draw, const FieldRef& field, uint8_t* block) {
 }
 
 }  // namespace
+
+// ---- the alpha test ----
+
+float alpha_byte_threshold(int k) { return threshold_table()[size_t(std::clamp(k, 0, 256))]; }
+
+int alpha_reference_byte(float alpha_ref) {
+    const float scaled = alpha_ref * 255.0f;
+    const float shifted = scaled + 0.5f;
+    // Outside [0, 1] (never: xd3d8 writes byte / 255) the byte is still one the thresholds handle: below 0 every byte
+    // is greater, above 255 every byte is smaller. A NaN (never written either) is taken as -1.
+    if (!(shifted >= -1.0f)) return -1;
+    if (!(shifted < 257.0f)) return 256;
+    return int(std::floor(shifted));
+}
 
 // ---- the fragment layout ----
 
@@ -181,7 +261,7 @@ std::string field_name(const FieldRef& field) {
         case FieldId::FinalC1: return "final_c1";
         case FieldId::FogColor: return "fog_color";
         case FieldId::Bump: return "bump_" + index;
-        case FieldId::AlphaTest: return "alpha_test";
+        case FieldId::AlphaThreshold: return "alpha_threshold";
         case FieldId::LodBias: return "lod_bias_" + index;
     }
     return {};
@@ -253,7 +333,8 @@ Block UniformPlanner::fragment_block(const FragmentProgramKey& key, const DrawCa
     if (payload == 0) return Block{};
 
     fragment_scratch_.assign(payload, 0);
-    for (const FieldRef& field : fragment_scratch_fields_) write_field(draw, field, fragment_scratch_.data());
+    const CompareFunc compare = CompareFunc(key_alpha_compare(key));
+    for (const FieldRef& field : fragment_scratch_fields_) write_field(draw, field, compare, fragment_scratch_.data());
 
     // The previous block of the same layout, from the host copy (never the uncached slot).
     const bool reuse = fragment_valid_ && fragment_fields_ == fragment_scratch_fields_ &&

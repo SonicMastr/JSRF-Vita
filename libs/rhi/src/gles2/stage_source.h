@@ -35,9 +35,9 @@ struct StageCgRead {
     bool fold_u = false, fold_v = false; // Mirror on a LINEAR colour target: fold that coordinate in the shader (M17-D7)
 };
 struct StageCgField {
-    std::string name;      // lod_bias_<n> or alpha_test: the names the source reads
+    std::string name;      // lod_bias_<n> or alpha_threshold: the names the source reads
     uint16_t offset = 0;   // bytes from the start of the register buffer
-    uint16_t size = 16;    // 16 declares a float4, 4 a float
+    uint16_t size = 16;    // 16 declares a float4, 8 a float2, 4 a float
 };
 struct StageCgInputs {
     std::array<StageCgRead, 2> reads{};      // per stage, indexed like StageProgramKey's two stages

@@ -75,8 +75,9 @@ enum class FieldId : uint8_t {
     FinalC1,     //                                                                                          float4
     FogColor,    //                                                                                          float4
     Bump,        // index: the stage (1-3) whose BUMPENVMAP offset reads it; (00, 01, 10, 11) in x, y, z, w  float4
-    AlphaTest,   // (0, alpha_ref, 0, 0), as every alpha-testing program has read it since M16: x is the kill selector
-                 // of an alpha-test Never program (always 0), y the reference in [0, 1]                     float4
+    AlphaThreshold,   // the exact float threshold(s) of the alpha test (alpha_byte_threshold): a float, or for Equal
+                      // and NotEqual a float2 (low, high); gles2::native_cg_alpha_test says what the program does
+                      // with it                                                                 float or float2
     LodBias,     // index: the stage; one float. The stages share one register: the field of stage n sits at
                  // register_offset + 4 * n, the lane the GLSL's `lod_bias.xyzw` has always used (lane = stage)  float
 };
@@ -94,19 +95,29 @@ struct FieldRef {
 };
 
 // The fields `key`'s program reads, in a fixed order (c0 ascending, c1 ascending, final c0, final c1, fog colour, bump
-// ascending, alpha test, LOD bias), each at the next free offset. A field the key does not read is absent. The
-// family decides what can appear: a stage-family (non-combiner) program has only AlphaTest and LodBias.
+// ascending, alpha threshold, LOD bias), each at the next free offset. A field the key does not read is absent. The
+// family decides what can appear: a stage-family (non-combiner) program has only AlphaThreshold and LodBias.
 //
 // A LOD bias field exists for stage n exactly when the key samples stage n and reads[n].bias is ShaderBias, the only
 // bias form that needs a uniform (sampler_words.h: Dropped has no bias, ControlWord has it in the texture's control
-// word). All LodBias fields share the register that follows the float4 fields.
+// word). The LodBias fields share one run of four floats after the alpha threshold: stage n's is the run's lane n.
 std::vector<FieldRef> fragment_layout(const FragmentProgramKey& key);
+
+// The alpha test's thresholds (spec M17-D1). The test is on the byte floor(f32(f32(alpha * 255) + 0.5)), the rounding
+// the GLSL and the CPU reference use, which rises with alpha. alpha_byte_threshold(k) is the smallest float alpha whose
+// byte is at least k, for k in 1..255, so for every float alpha `alpha >= alpha_byte_threshold(k)` is `byte >= k`. Below
+// 1 it is -1 and above 255 it is 2, outside every alpha a program compares (the colour is clamped to [0, 1]), so the
+// compare is true or false for all of them. Computed once, by bisection over the float bit patterns of [0, 1].
+float alpha_byte_threshold(int k);
+// The reference byte of an ALPHAREF that xd3d8 passes as byte / 255 (draw_state.cpp): floor(f32(ref * 255) + 0.5), the
+// GLSL's rounding, which gives the byte back for all 256 of them.
+int alpha_reference_byte(float alpha_ref);
 
 // The payload size of a layout: the end of its last register, a multiple of 16. 0 for an empty layout.
 size_t fragment_layout_bytes(const std::vector<FieldRef>& layout);
 
-// The Cg and GLSL name of a field, as the source declares it: stage_c0_<n>, stage_c1_<n>, final_c0, final_c1,
-// fog_color, bump_<n>, alpha_test, lod_bias_<n>.
+// The Cg name of a field, as the source declares it: stage_c0_<n>, stage_c1_<n>, final_c0, final_c1, fog_color,
+// bump_<n>, alpha_threshold, lod_bias_<n>.
 std::string field_name(const FieldRef& field);
 
 // ---- the default uniform buffers ----
@@ -158,7 +169,8 @@ public:
     Block nv2a_constants(const VertexDrawData& data, bool bounded_program);
 
     // The block of a combiner or stage draw, for the layout fragment_layout(key) names. Fills the fields from the draw:
-    // the combiner uniforms, `pixel_uniforms.alpha_ref` and each stage's sampler LOD bias.
+    // the combiner uniforms, the alpha thresholds of `pixel_uniforms.alpha_ref` under the key's compare, and each
+    // stage's sampler LOD bias.
     Block fragment_block(const FragmentProgramKey& key, const DrawCall& draw);
 
     // The fixed-function vertex uniforms.

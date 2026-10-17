@@ -194,22 +194,25 @@ TEST_CASE("Cg stage source matches GLSL arithmetic op for op") {
     CHECK(compared > 2000);
 }
 
-TEST_CASE("Cg stage source: alpha test is byte-rounded floor(x*255+0.5) against alpha_ref") {
-    const struct { CompareFunc func; const char* text; } comparisons[] = {
-        {CompareFunc::Less, "<"},       {CompareFunc::Equal, "=="},    {CompareFunc::LessEqual, "<="},
-        {CompareFunc::Greater, ">"},    {CompareFunc::NotEqual, "!="}, {CompareFunc::GreaterEqual, ">="}};
+TEST_CASE("Cg stage source: the alpha test is one compare against the CPU's exact threshold") {
+    // gles2::native_cg_alpha_test; the thresholds and their proof are uniform_plan's (tests/rhi/test_gxm_uniform_plan.cpp).
+    const struct { CompareFunc func; const char* keep; const char* field; } comparisons[] = {
+        {CompareFunc::Never, "color.a >= alpha_threshold", "uniform float alpha_threshold"},
+        {CompareFunc::Less, "color.a < alpha_threshold", "uniform float alpha_threshold"},
+        {CompareFunc::Equal, "color.a >= alpha_threshold.x && color.a < alpha_threshold.y", "uniform float2 alpha_threshold"},
+        {CompareFunc::LessEqual, "color.a < alpha_threshold", "uniform float alpha_threshold"},
+        {CompareFunc::Greater, "color.a >= alpha_threshold", "uniform float alpha_threshold"},
+        {CompareFunc::NotEqual, "color.a < alpha_threshold.x || color.a >= alpha_threshold.y", "uniform float2 alpha_threshold"},
+        {CompareFunc::GreaterEqual, "color.a >= alpha_threshold", "uniform float alpha_threshold"}};
     for (const auto& comparison : comparisons) {
+        CAPTURE(int(comparison.func));
         const auto source = cg_source(stage_family_key(two_stage_program(), comparison.func));
-        CHECK(contains(source, "float alpha_value = floor(color.a * 255.0 + 0.5);"));
-        CHECK(contains(source, "float alpha_reference = floor(alpha_test.y * 255.0 + 0.5);"));
-        CHECK(contains(source, std::string("if (!(alpha_value ") + comparison.text + " alpha_reference)) discard;"));
-        CHECK(contains(source, "uniform float4 alpha_test : BUFFER[0];"));
+        CHECK(contains(source, std::string("  if (") + comparison.keep + ") {} else discard;\n"));
+        CHECK(contains(source, std::string(comparison.field) + " : BUFFER[0];"));
+        CHECK_FALSE(contains(source, "alpha_value"));
+        CHECK_FALSE(contains(source, "alpha_test"));
+        CHECK(contains(source, "return color;"));
     }
-    // Never keeps the uniform-controlled kill: psp2cgc rejects a statically unconditional discard (D8210).
-    const auto never = cg_source(stage_family_key(two_stage_program(), CompareFunc::Never));
-    CHECK(contains(never, "if (alpha_test.x == 0.0) discard;"));
-    CHECK_FALSE(contains(never, "alpha_value"));
-    CHECK(contains(never, "return color;"));
 }
 
 TEST_CASE("Cg stage source: a certified Always program has no discard and no alpha uniform") {

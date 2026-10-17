@@ -255,6 +255,29 @@ vec2 bump_offset(vec4 previous, vec4 coefficients) {
     }
 }
 
+} // namespace
+
+std::string native_cg_alpha_test(CompareFunc compare, const std::string& alpha) {
+    std::string keep;
+    switch (compare) {
+        case CompareFunc::Always: return {};
+        case CompareFunc::Never:
+        case CompareFunc::Greater:
+        case CompareFunc::GreaterEqual: keep = alpha + " >= alpha_threshold"; break;
+        case CompareFunc::Less:
+        case CompareFunc::LessEqual: keep = alpha + " < alpha_threshold"; break;
+        case CompareFunc::Equal: keep = alpha + " >= alpha_threshold.x && " + alpha + " < alpha_threshold.y"; break;
+        case CompareFunc::NotEqual: keep = alpha + " < alpha_threshold.x || " + alpha + " >= alpha_threshold.y"; break;
+    }
+    return "  if (" + keep + ") {} else discard;\n";
+}
+
+uint16_t native_cg_alpha_threshold_bytes(CompareFunc compare) {
+    if (compare == CompareFunc::Always) return 0;
+    return compare == CompareFunc::Equal || compare == CompareFunc::NotEqual ? 8 : 4;
+}
+
+namespace {
 void final_source(std::string& out, const CombinerKey& key, CombinerDialect dialect) {
     const uint32_t abcd = key.words[kFinalAbcd], efg = key.words[kFinalEfg], flags = key.words[kFlags];
     if (abcd == 0 && efg == 0) {
@@ -276,7 +299,10 @@ void final_source(std::string& out, const CombinerKey& key, CombinerDialect dial
     }
     out += "  vec4 color = clamp(final_value, 0.0, 1.0);\n";
     const uint32_t alpha = key.words[kAlpha];
-    if (alpha == uint32_t(CompareFunc::Never)) {
+    if (dialect == CombinerDialect::NativeCg) {
+        // One compare against the CPU's exact threshold (native_cg_alpha_test); validate_key bounded the compare.
+        out += native_cg_alpha_test(CompareFunc(alpha), "color.a");
+    } else if (alpha == uint32_t(CompareFunc::Never)) {
         // Strict psp2cgc rejects a statically unconditional discard (D8210)
         // and any required return after it (D6203). The native binding always
         // writes zero to alpha_test.x; retain that uniform-controlled kill.
@@ -371,7 +397,9 @@ namespace {
 // The name of a numeric uniform some combiner source can read, or false for any other token. The set is closed: these
 // are the names read_register, textures_source and final_source write.
 bool is_combiner_uniform_name(const std::string& token) {
-    if (token == "final_c0" || token == "final_c1" || token == "fog_color" || token == "alpha_test") return true;
+    if (token == "final_c0" || token == "final_c1" || token == "fog_color" || token == "alpha_test" ||
+        token == "alpha_threshold")
+        return true;
     for (const char* prefix : {"stage_c0_", "stage_c1_", "bump_", "lod_bias_"}) {
         const std::string head(prefix);
         if (token.size() <= head.size() || token.compare(0, head.size(), head) != 0) continue;
@@ -404,13 +432,17 @@ bool uniform_block(const NativeCgInterface& interface_, std::string& out, std::s
     out += "#pragma register_buffer BUFFER[0]\n";
     size_t cursor = 0, pads = 0;
     for (const NativeCgField& field : interface_.fields) {
-        if (field.size != 16 && field.size != 4) { reason = "field " + field.name + " has size " + number(field.size); return false; }
-        if (field.offset < cursor || field.offset % 4 != 0 || (field.size == 16 && field.offset % 8 != 0)) {
+        if (field.size != 16 && field.size != 8 && field.size != 4) {
+            reason = "field " + field.name + " has size " + number(field.size);
+            return false;
+        }
+        if (field.offset < cursor || field.offset % 4 != 0 || (field.size != 4 && field.offset % 8 != 0)) {
             reason = "field " + field.name + " at offset " + number(field.offset) + " is not placeable after offset " + number(uint32_t(cursor));
             return false;
         }
         for (; cursor < field.offset; cursor += 4) out += "uniform float lod_pad_" + number(uint32_t(pads++)) + " : BUFFER[0];\n";
-        out += std::string("uniform ") + (field.size == 16 ? "float4 " : "float ") + field.name + " : BUFFER[0];\n";
+        const char* const type = field.size == 16 ? "float4 " : field.size == 8 ? "float2 " : "float ";
+        out += std::string("uniform ") + type + field.name + " : BUFFER[0];\n";
         cursor += field.size;
     }
     return true;

@@ -106,11 +106,13 @@ std::vector<std::pair<std::string, size_t>> declared_block(const std::string& so
         const size_t line_end = source.find('\n', at);
         const std::string line = source.substr(at, line_end - at);
         if (line.find(": BUFFER[0];") == std::string::npos) continue;
-        const bool vector = line.rfind("uniform float4 ", 0) == 0;
+        // A float4 takes 16 bytes and a float2 8, each on a 64-bit boundary; a float takes 4.
+        const size_t size = line.rfind("uniform float4 ", 0) == 0 ? 16 : line.rfind("uniform float2 ", 0) == 0 ? 8 : 4;
+        if (size != 4) cursor = (cursor + 7) / 8 * 8;
         const size_t name_at = line.find(' ', 8) + 1;
         const std::string name = line.substr(name_at, line.find(' ', name_at) - name_at);
         if (name.rfind("lod_pad_", 0) != 0) fields.emplace_back(name, cursor);
-        cursor += vector ? 16 : 4;
+        cursor += size;
     }
     return fields;
 }

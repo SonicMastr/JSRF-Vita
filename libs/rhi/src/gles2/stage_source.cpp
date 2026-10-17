@@ -1,4 +1,5 @@
 #include "gles2/stage_source.h"
+#include "gles2/combiner_source.h"
 
 namespace rhi::gles2 {
 namespace {
@@ -36,17 +37,19 @@ constexpr const char* kFoldMirrorCg =
 // The register-buffer block the program reads, checked against the fields the caller's layout supplies: the CPU writes
 // the block from the same layout (uniform_plan.h), so a field the source does not read, or one it reads that is
 // missing, would make the shader and the writer disagree about the bytes.
-bool declare_register_buffer(std::string& source, const StageCgInputs& cg, bool alpha_test, const bool sampled[2],
-                             std::string& reason) {
+bool declare_register_buffer(std::string& source, const StageCgInputs& cg, CompareFunc alpha_compare,
+                             const bool sampled[2], std::string& reason) {
     const char* const lod_bias_names[2] = {"lod_bias_0", "lod_bias_1"};
+    const uint16_t alpha_bytes = native_cg_alpha_threshold_bytes(alpha_compare);
     bool seen_alpha = false, seen_lod[2] = {false, false};
     size_t cursor = 0;
     for (const StageCgField& field : cg.fields) {
-        const bool alpha_field = field.name == "alpha_test";
+        const bool alpha_field = field.name == "alpha_threshold";
         const int stage = field.name == lod_bias_names[0] ? 0 : field.name == lod_bias_names[1] ? 1 : -1;
         if (alpha_field) {
-            if (!alpha_test || seen_alpha || field.size != 16 || field.offset % 16 != 0) {
-                reason = "stage register buffer: unexpected alpha_test field"; return false;
+            // A float (or the float2 of Equal and NotEqual, on a 64-bit boundary) that the compare reads.
+            if (alpha_bytes == 0 || seen_alpha || field.size != alpha_bytes || field.offset % field.size != 0) {
+                reason = "stage register buffer: unexpected alpha_threshold field"; return false;
             }
             seen_alpha = true;
         } else if (stage >= 0) {
@@ -61,7 +64,7 @@ bool declare_register_buffer(std::string& source, const StageCgInputs& cg, bool 
         if (field.offset < cursor) { reason = "stage register buffer: fields overlap or are out of order"; return false; }
         cursor = size_t(field.offset) + field.size;
     }
-    if (alpha_test && !seen_alpha) { reason = "stage register buffer: alpha_test field missing"; return false; }
+    if (alpha_bytes != 0 && !seen_alpha) { reason = "stage register buffer: alpha_threshold field missing"; return false; }
     for (size_t i = 0; i < 2; ++i)
         if (sampled[i] && cg.reads[i].shader_bias && !seen_lod[i]) {
             reason = std::string("stage register buffer: ") + lod_bias_names[i] + " field missing"; return false;
@@ -76,7 +79,8 @@ bool declare_register_buffer(std::string& source, const StageCgInputs& cg, bool 
     for (const StageCgField& field : cg.fields) {
         for (; cursor < field.offset; cursor += 4)
             source += "uniform float stage_pad_" + std::to_string(cursor) + " : BUFFER[0];\n";
-        source += std::string(field.size == 16 ? "uniform float4 " : "uniform float ") + field.name + " : BUFFER[0];\n";
+        const char* const type = field.size == 16 ? "uniform float4 " : field.size == 8 ? "uniform float2 " : "uniform float ";
+        source += type + field.name + " : BUFFER[0];\n";
         cursor = size_t(field.offset) + field.size;
     }
     return true;
@@ -134,7 +138,7 @@ bool build_stage_source(const StageProgramKey& key, std::string& source, std::st
         // Cg: the register buffer first (its pragma precedes the declarations it places), then the sampler units,
         // which are explicit so a stage keeps its unit after the compiler removes an earlier sampler.
         std::string declarations;
-        if (!declare_register_buffer(declarations, *cg, alpha != uint8_t(CompareFunc::Always), textures, reason)) {
+        if (!declare_register_buffer(declarations, *cg, CompareFunc(alpha), textures, reason)) {
             source.clear(); return false;
         }
         source = declarations;
@@ -207,7 +211,10 @@ varying vec4 frag_uv3;
         source += "    float stage_a = " + alpha_value + ";\n    current = " + vec4 + "(stage_rgb, stage_a);\n  }\n";
     }
     source += std::string("  ") + vec4 + " color = clamp(current, 0.0, 1.0);\n";
-    if (alpha == uint8_t(CompareFunc::Never)) {
+    if (native) {
+        // One compare against the CPU's exact threshold (combiner_source.h, native_cg_alpha_test).
+        source += native_cg_alpha_test(CompareFunc(alpha), "color.a");
+    } else if (alpha == uint8_t(CompareFunc::Never)) {
         // A static unconditional discard is rejected by psp2cgc (D8210).
         // The current-draw upload writes the Never selector (zero), preserving
         // the kill while retaining a valid Cg return through vitaGL.

@@ -228,12 +228,12 @@ TEST_CASE("NativeCg declares only the layout's fields in a register_buffer block
     draw.program.alpha_test = rhi::CompareFunc::Greater;
     const auto key = rhi::gles2::make_combiner_key(draw);
     NativeCgInterface block;
-    block.fields = {float4_field("stage_c0_0", 0), float4_field("alpha_test", 16), float_field("lod_bias_2", 40)};
+    block.fields = {float4_field("stage_c0_0", 0), float_field("alpha_threshold", 16), float_field("lod_bias_2", 28)};
     block.reads[2].shader_bias = true;
     const auto source = native_cg(key, block);
     const auto pragma = source.find("#pragma register_buffer BUFFER[0]");
     const auto c0 = source.find("uniform float4 stage_c0_0 : BUFFER[0];");
-    const auto alpha = source.find("uniform float4 alpha_test : BUFFER[0];");
+    const auto alpha = source.find("uniform float alpha_threshold : BUFFER[0];");
     const auto pad0 = source.find("uniform float lod_pad_0 : BUFFER[0];");
     const auto pad1 = source.find("uniform float lod_pad_1 : BUFFER[0];");
     const auto bias = source.find("uniform float lod_bias_2 : BUFFER[0];");
