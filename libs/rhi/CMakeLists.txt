@@ -60,6 +60,11 @@ if(NOT CMAKE_CROSSCOMPILING)
   add_executable(gxm_vertex_generator ../../tools/gxm/vertex_bank_tool.cpp)
   target_include_directories(gxm_vertex_generator PRIVATE src)
   target_link_libraries(gxm_vertex_generator PRIVATE rhi_gxm)
+  # The bank builder's emitter (tools/gxmbank, plan Task 24): it links the generated build identity, so the identity it
+  # prints is the one the device build checks a bank against.
+  add_executable(gxm_emit_tool ../../tools/gxmbank/emit_tool.cpp)
+  target_include_directories(gxm_emit_tool PRIVATE src)
+  target_link_libraries(gxm_emit_tool PRIVATE rhi_gxm)
 endif()
 
 add_library(rhi STATIC
