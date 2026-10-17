@@ -477,6 +477,8 @@ void main() {
     const auto kind = draw.program.combiners ? ProgramKind::Combiners : ProgramKind::Stages;
     find_uniforms(gl_, pixel, kind);
     pixel.specialized = direct;
+    pixel.generic = !direct && !direct_stage;
+    if (pixel.generic) program.generic_fragment = direct_reason;
     if (direct) {
         for (size_t i = 0; i < 8; ++i) {
             pixel.direct_c0[i] = gl_.GetUniformLocation(pixel.id, ("stage_c0_" + std::to_string(i)).c_str());
@@ -528,6 +530,7 @@ const FixedProgram* Programs::points(bool combiners, std::string& reason) {
         {kVersion, kCommon, kAlphaTest, combiners ? kCombinersFrag : kStagesFrag},
         names.data(), gl::GLuint(names.size()), reason);
     if (!program.id) return nullptr;
+    program.generic = true;
     const auto kind = combiners ? ProgramKind::Combiners : ProgramKind::Stages;
     find_uniforms(gl_, program, kind);
     const auto missing = missing_uniform(program, kind);
@@ -603,6 +606,7 @@ bool Programs::link_fixed(const char* fragment_name, const char* fragment_source
     out.id = create_program(fragment_name, {kVersion, kCommon, kFixedVert},
                             {kVersion, kCommon, kAlphaTest, fragment_source}, kAttributeNames, kAttributeCount, err);
     if (!out.id) return false;
+    out.generic = true;
     find_uniforms(gl_, out, kind);
     // A uniform the driver cannot find would be set nowhere, silently (glUniform* ignores -1): fail here, naming it.
     const std::string missing = missing_uniform(out, kind);

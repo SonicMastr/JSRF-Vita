@@ -144,6 +144,13 @@ With `scripts/vita_build.sh`, use `JSRF_GLES2_STATE_CACHE=ON` in the environment
 The script accepts ON/OFF/1/0 and explicitly configures OFF when unset, including
 when reusing a build directory previously configured ON.
 
+Draws whose fragment is still a generic interpreter are counted. An NV2A pair whose
+direct source is refused reports `GLES2 generic combiner fallback: <reason>` (or
+`GLES2 generic stage fallback: <reason>`) once per pair, and every 600 frames and at
+render-loop exit `GLES2 generic fragment draws: <n> of <total> (NV2A pairs <p>),
+<v> vertices` counts all generic-interpreter draws (fixed-path fallbacks and point
+pairs included) and the vertices they submitted.
+
 For a quick check without a GL driver or game data, configure
 `tests/cmake/gles2_state_cache` into a fresh private directory, build, then run
 ctest. Leaving the option unset tests the default; passing `=1` tests suppression

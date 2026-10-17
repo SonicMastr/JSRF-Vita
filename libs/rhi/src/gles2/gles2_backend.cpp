@@ -367,6 +367,7 @@ private:
         const FixedProgram& program = native_program ? native_program->pixel :
             point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback) :
                 programs_.stages(d,opaque ? CompareFunc::Always : d.program.alpha_test,fallback));
+        count_generic_fragment(d, program, native_program);
         if (opaque && program.id != programs_.stages().id) ++opaque_alpha_draws_;
         if (!fallback.empty()) {
             ++combiner_fallbacks_;
@@ -515,9 +516,30 @@ private:
         if (log_ && gpu_vertex_draws_)
             log_("GLES2 vertices: GPU draws " + std::to_string(gpu_vertex_draws_) +
                  ", CPU fallbacks 0");
+        if (log_ && generic_draws_)
+            log_("GLES2 generic fragment draws: " + std::to_string(generic_draws_) + " of " +
+                 std::to_string(fragment_draws_) + " (NV2A pairs " + std::to_string(generic_pair_draws_) + "), " +
+                 std::to_string(generic_vertices_) + " vertices");
     }
 
     bool final_statistics_reported_ = false;
+
+    // The draws whose fragment is a generic interpreter rather than a direct program (FixedProgram::generic): the
+    // fixed path's admission fallbacks (logged above), point pairs, and NV2A pairs whose direct source was refused.
+    // An NV2A pair names its reason once. The counts show how much of a frame still runs the ~260-cycle interpreter
+    // on the Vita (M16-D2b); pixel counts would need GPU counters, so vertices stand in for the draw's size.
+    void count_generic_fragment(const DrawCall& d, const FixedProgram& program, const NativeVertexProgram* native) {
+        ++fragment_draws_;
+        if (!program.generic) return;
+        ++generic_draws_;
+        generic_vertices_ += d.count;
+        if (!native) return;
+        ++generic_pair_draws_;
+        if (native->generic_reported) return;
+        native->generic_reported = true;
+        if (log_) log_(std::string(d.program.combiners ? "GLES2 generic combiner fallback: " :
+                                                         "GLES2 generic stage fallback: ") + native->generic_fragment);
+    }
 
     void set_uniforms(const FixedProgram& p, const DrawCall& d) {
         upload_draw_uniforms(gl_, p, d);
@@ -584,6 +606,7 @@ private:
     bool gpu_vertices_ = false;
     uint64_t gpu_vertex_draws_ = 0;
     uint64_t opaque_alpha_draws_ = 0;
+    uint64_t fragment_draws_ = 0, generic_draws_ = 0, generic_pair_draws_ = 0, generic_vertices_ = 0;
     detail::TextureTable table_;
 };
 

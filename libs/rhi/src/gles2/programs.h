@@ -50,6 +50,9 @@ struct FixedProgram {
     gl::GLint stage_c0 = -1, stage_c1 = -1, final_c0 = -1, final_c1 = -1, fog_color = -1, bump = -1;
     gl::GLint final_abcd = -1, final_efg = -1, combiner_settings = -1, combiner_extras = -1, texture_modes = -1;
     bool specialized = false;
+    // The fragment is a generic interpreter (stages.frag.glsl or combiners.frag.glsl): about 260 USSE cycles a pixel
+    // for stages.frag on the Vita against 10-80 for a direct program (M16-D2b). The backend counts its draws.
+    bool generic = false;
     std::array<gl::GLint, 8> direct_c0{{-1,-1,-1,-1,-1,-1,-1,-1}};
     std::array<gl::GLint, 8> direct_c1{{-1,-1,-1,-1,-1,-1,-1,-1}};
     std::array<gl::GLint, 4> direct_bump{{-1,-1,-1,-1}};
@@ -83,6 +86,10 @@ struct NativeVertexProgram {
     gl::GLint texture_scale[2] = {-1,-1};
     gl::GLint relative_constants = -1;
     std::vector<gl::GLint> constants;
+    // Why the pair links the generic interpreter instead of a direct fragment ("" when it is direct). The backend
+    // logs it once per pair (generic_reported) and counts the pair's draws.
+    std::string generic_fragment;
+    mutable bool generic_reported = false;
 
 };
 

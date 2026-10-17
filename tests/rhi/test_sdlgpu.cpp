@@ -203,6 +203,55 @@ TEST_CASE("GLES2 queued NV2A draws preserve subsequent frame arena bindings") {
     if (gpu_vertices) CHECK(std::find(gpu.lines.begin(),gpu.lines.end(),"GLES2 NV2A GPU draw admitted") != gpu.lines.end());
 }
 
+// An NV2A pair whose combiner the direct emitter refuses links the generic interpreter (~260 USSE cycles a pixel on
+// the Vita, spec M16-D2b). The backend names the reason once per pair and counts every such draw.
+TEST_CASE("GLES2 NV2A pairs on the generic combiner interpreter are logged once and counted") {
+    rhi::GpuOptions options;
+    options.experimental_gpu_vertices = true;
+    GpuFixture gpu(BackendKind::Gles2, options);
+    if (!gpu.backend) return;
+    xshader::Program program;
+    xshader::Instruction position;
+    position.mac = xshader::MacOp::Mov; position.a.type = xshader::RegType::Input;
+    position.input_index = 0; position.output = xshader::Output::Pos; position.output_mask = 15;
+    auto color = position;
+    color.input_index = 1; color.output = xshader::Output::D0; color.final = true;
+    program.code = {position, color};
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(program, {}, reason);
+    REQUIRE_MESSAGE(shader, reason);
+    float constants[192][4]{};
+    auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+    REQUIRE_MESSAGE(data, reason);
+    struct RawVertex { float window[4], color[4]; };
+    const RawVertex raw[] = {
+        {{0,480,0.5f,1},{1,0,0,1}}, {{0,0,0.5f,1},{1,0,0,1}}, {{320,480,0.5f,1},{1,0,0,1}},
+        {{320,480,0.5f,1},{1,0,0,1}}, {{0,0,0.5f,1},{1,0,0,1}}, {{320,0,0.5f,1},{1,0,0,1}}
+    };
+    for (uint64_t n = 1; n <= 2; ++n) {
+        gpu.run(frame(n, color_clear(0,0,0), nothing, [&](rhi::FrameList& f) {
+            rhi::DrawCall draw;
+            draw.program.vertex = rhi::VertexMode::Nv2a; draw.vertex_data = data;
+            draw.program.combiners = true;
+            draw.combiner.stage_count = 1;
+            draw.combiner.rgb_inputs[0] = 0x04200000;
+            draw.combiner.rgb_outputs[0] = 0x00000C00;
+            // CUBEMAP (3): the direct emitter has no such mode, the generic interpreter reads it as (0,0,0,1).
+            draw.combiner.texture_modes[0] = 3;
+            draw.layout.stride = sizeof(RawVertex); draw.layout.count = 2;
+            draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float4,0};
+            draw.layout.attributes[1] = {rhi::AttribSlot(1),rhi::AttribType::Float4,16};
+            draw.vertices = f.append(raw, sizeof raw); draw.count = 6;
+            f.draw(draw);
+        }));
+    }
+    gpu.backend->report_statistics();
+    CHECK(std::count(gpu.lines.begin(), gpu.lines.end(),
+                     "GLES2 generic combiner fallback: unsupported texture mode 3") == 1);
+    CHECK(std::count(gpu.lines.begin(), gpu.lines.end(),
+                     "GLES2 generic fragment draws: 2 of 2 (NV2A pairs 2), 12 vertices") == 1);
+}
+
 TEST_CASE_TEMPLATE("unqualified fixed point-size layouts reject before desktop resource changes", Api, SdlGpuApi, Gles2Api) {
     GpuFixture gpu(Api::kind);
     if (!gpu.backend) return;
