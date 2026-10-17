@@ -59,6 +59,20 @@ float nv_window_w(float value) {
 }
 )";
 
+// The same tail for a bounded program whose bounds prove oPos.w is not a NaN (xshader VertexGpuSource::
+// position_w_may_be_nan false, 17 of the 20 programs fast_route213 draws): the last select's condition can never hold, so
+// it is left out (psp2shaderperf: cmp.eq, add.fx8, or.u32, cmp.eq.u8 and a predicated mov).
+constexpr const char* kBoundedTailDeclarationsNotNaN = R"(
+uniform float4 nv_target;
+uniform float4 nv_texture_scale01;
+uniform float4 nv_texture_scale23;
+float nv_window_w(float value) {
+    float probe = value == 0.0 ? 1.0 / value : value;
+    float magnitude = min(max(abs(value), 5.42101086242752217e-20), 18446744073709551616.0);
+    return probe > 0.0 ? magnitude : -magnitude;
+}
+)";
+
 std::string main_signature(const xshader::VertexCg& body, bool points) {
     std::string text = "void main(";
     // ATTR<n> carries NV2A register vn, so the binding plan (vertex_binding_plan) addresses attributes by NV2A register.
@@ -121,7 +135,8 @@ std::string build_nv2a_vertex_cg(const VertexProgramSnapshot& snapshot, xshader:
     if (!xshader::build_cg_vertex(snapshot.program(), limits, body, reason)) return {};
 
     std::string source = std::move(body.source);
-    source += arithmetic == xshader::VertexArithmetic::Bounded ? kBoundedTailDeclarations : kStrictTailDeclarations;
+    if (arithmetic != xshader::VertexArithmetic::Bounded) source += kStrictTailDeclarations;
+    else source += body.position_w_may_be_nan ? kBoundedTailDeclarations : kBoundedTailDeclarationsNotNaN;
     source += main_signature(body, points);
     source += main_body(body, points);
     return source;

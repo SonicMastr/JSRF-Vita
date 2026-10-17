@@ -475,7 +475,8 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   sums already have, checked by NaN class under every reading of `min()` with a NaN operand. Native products are
   vectors where the USSE can take them: two or more native lanes of a MUL or MAD, and the products of a DP3, DP4 or
   DPH whose products are all native, are one `nv_mulf4` (lane for lane `nv_mulf`), with the sums still scalar and
-  left to right. psp2cgc turns an early return,
+  left to right. Where the bounds prove an RCC operand or the final oPos.w is not a NaN, `nv_rcc_not_nan` and the
+  window tail leave out the NaN pass-through, whose condition cannot hold there. psp2cgc turns an early return,
   a select whose arm is an expression and a nested select into `br`; each arm is a local first. A NaN test is
   `!(x == x)`, never `x != x`: as a select condition psp2cgc compiles `x != x` (and `isnan`) to `x - x != 0`, which is
   also true for an infinity. The strict Cg and every GLSL dialect keep their text byte for byte

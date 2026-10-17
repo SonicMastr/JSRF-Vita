@@ -479,7 +479,13 @@ void emit_instruction(std::string& code, const Instruction& ins, const VertexGpu
     switch (ins.ilu) {
     case IluOp::Mov: code += "nv_ilu = nv_c;\n"; break;
     case IluOp::Rcp: append_template(code,"nv_ilu = vec4(nv_rcp(nv_c.x));\n",dialect); break;
-    case IluOp::Rcc: append_template(code,"nv_ilu = vec4(nv_rcc(nv_c.x));\n",dialect); break;
+    case IluOp::Rcc:
+        // Native Cg of the bounded lowering: an operand the bounds prove is not a NaN gives a reciprocal that is not a
+        // NaN, so nv_rcc's last select (NaN passes through) can never be taken; nv_rcc_not_nan leaves it out.
+        if (tracker && dialect == Dialect::Cg && tracker->lane(ins.c, 0).kind != Bound::Any)
+            code += "nv_ilu = float4(nv_rcc_not_nan(nv_c.x));\n";
+        else append_template(code,"nv_ilu = vec4(nv_rcc(nv_c.x));\n",dialect);
+        break;
     case IluOp::Rsq: append_template(code,"nv_ilu = vec4(nv_rsq(nv_c.x));\n",dialect); break;
     case IluOp::Exp: code += "nv_ilu = nv_exp(nv_c.x);\n"; break;
     case IluOp::Log: code += "nv_ilu = nv_log(nv_c.x);\n"; break;
@@ -687,6 +693,12 @@ float nv_rcc(float value) {
     float clamped = sign_probe > 0.0 ? magnitude : -magnitude;
     return !(reciprocal == reciprocal) ? reciprocal : clamped;
 }
+float nv_rcc_not_nan(float value) {
+    float reciprocal = nv_rcp(value);
+    float sign_probe = reciprocal == 0.0 ? 1.0 / reciprocal : reciprocal;
+    float magnitude = min(max(abs(reciprocal), 5.42101086242752217e-20), 18446744073709551616.0);
+    return sign_probe > 0.0 ? magnitude : -magnitude;
+}
 float nv_rsq(float value) {
     float root = sqrt(abs(value));
     return nv_rcp(root);
@@ -883,6 +895,8 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
                          bounded ? &tracker : nullptr);
     result.bounded_operations = counts.bounded;
     result.strict_operations = counts.strict;
+    // r12 is oPos (facts section 4): what the bounds say of the w the program leaves there.
+    if (bounded) result.position_w_may_be_nan = tracker.temps[12][3].kind == Bound::Any;
     // Facts 4: colours map NaN to one, then clamp to [0, 1]; back colors too.
     // A bounded colour that cannot be NaN needs only the clamp, whose
     // min/max form equals nv_colour's without the NaN test (and its branch).

@@ -55,5 +55,8 @@ struct VertexGpuSource {
     // operations (bounded programs only) and exceptional-value helper calls.
     size_t bounded_operations = 0;
     size_t strict_operations = 0;
+    // Bounded lowering only: false when the bounds prove the oPos.w the program leaves is not a NaN (finite or an
+    // infinity), so a window-to-clip tail can leave out its NaN test. True for a strict program (nothing is proven).
+    bool position_w_may_be_nan = true;
 };
 } // namespace xshader

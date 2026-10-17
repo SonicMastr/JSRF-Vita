@@ -156,6 +156,18 @@ float free_rsq(float value) {
     float root = std::sqrt(std::fabs(value));
     return free_rcp(root);
 }
+// nv_rcc and nv_window_w without the NaN pass-through, for operands the bounds prove are not NaNs.
+float free_rcc_not_nan(float value) {
+    float reciprocal = free_rcp(value);
+    float sign_probe = reciprocal == 0.0f ? 1.0f / reciprocal : reciprocal;
+    float magnitude = glsl_min(glsl_max(std::fabs(reciprocal), kLow), kHigh);
+    return sign_probe > 0.0f ? magnitude : -magnitude;
+}
+float free_window_w_not_nan(float value) {
+    float probe = value == 0.0f ? 1.0f / value : value;
+    float magnitude = glsl_min(glsl_max(std::fabs(value), kLow), kHigh);
+    return probe > 0.0f ? magnitude : -magnitude;
+}
 float free_window_w(float value) {
     float probe = value == 0.0f ? 1.0f / value : value;
     float magnitude = glsl_min(glsl_max(std::fabs(value), kLow), kHigh);
@@ -242,6 +254,19 @@ const char* const kBranchFreeRccText = R"(float nv_rcc(float value) {
     float magnitude = min(max(abs(reciprocal), 5.42101086242752217e-20), 18446744073709551616.0);
     float clamped = sign_probe > 0.0 ? magnitude : -magnitude;
     return !(reciprocal == reciprocal) ? reciprocal : clamped;
+}
+)";
+const char* const kBranchFreeRccNotNaNText = R"(float nv_rcc_not_nan(float value) {
+    float reciprocal = nv_rcp(value);
+    float sign_probe = reciprocal == 0.0 ? 1.0 / reciprocal : reciprocal;
+    float magnitude = min(max(abs(reciprocal), 5.42101086242752217e-20), 18446744073709551616.0);
+    return sign_probe > 0.0 ? magnitude : -magnitude;
+}
+)";
+const char* const kBranchFreeWindowNotNaNText = R"(float nv_window_w(float value) {
+    float probe = value == 0.0 ? 1.0 / value : value;
+    float magnitude = min(max(abs(value), 5.42101086242752217e-20), 18446744073709551616.0);
+    return probe > 0.0 ? magnitude : -magnitude;
 }
 )";
 const char* const kBranchFreeRsqText = R"(float nv_rsq(float value) {
@@ -578,7 +603,8 @@ TEST_CASE("branch-free helpers: the bounded Cg carries exactly the texts the C++
         {"nv_rcp", &common, "float nv_rcp(", kBranchFreeRcpText},
         {"nv_rcc", &common, "float nv_rcc(", kBranchFreeRccText},
         {"nv_rsq", &common, "float nv_rsq(", kBranchFreeRsqText},
-        {"nv_window_w", &common, "float nv_window_w(", kBranchFreeWindowText},
+        // Fixture 1 leaves a finite oPos.w, so its tail has no NaN test; the full tail is checked below.
+        {"nv_window_w", &common, "float nv_window_w(", kBranchFreeWindowNotNaNText},
         {"nv_colour", &common, "float nv_colour(", kBranchFreeColourText},
         {"nv_exp", &exp, "float4 nv_exp(", kBranchFreeExpText},
         {"nv_log", &log, "float4 nv_log(", kBranchFreeLogText},
@@ -622,6 +648,51 @@ TEST_CASE("bounded Cg: native MUL, MAD and DP products are one nv_mulf4, lane fo
     CHECK(dp3.find("nv_prod.w") == std::string::npos);   // a DP3 sums three products
     // The strict programs and the GLSL keep their scalar text.
     CHECK(strict_cg(1).find("nv_mulf4") == std::string::npos);
+}
+
+TEST_CASE("bounded Cg: RCC and the window tail drop their NaN test where the bounds prove the operand is a number") {
+    // Bit for bit the strict functions over every non-NaN float: the removed select's condition never holds there.
+    std::vector<float> numbers;
+    for (const float value : domain())
+        if (!std::isnan(value)) numbers.push_back(value);
+    REQUIRE(numbers.size() > 300000);
+    for (const float value : numbers) {
+        if (to_bits(strict_rcc(value)) != to_bits(free_rcc_not_nan(value))) {
+            FAIL_CHECK("nv_rcc_not_nan(" << bits_text(value) << ")");
+            break;
+        }
+    }
+    for (const float value : numbers) {
+        if (to_bits(strict_window_w(value)) != to_bits(free_window_w_not_nan(value))) {
+            FAIL_CHECK("nv_window_w not NaN(" << bits_text(value) << ")");
+            break;
+        }
+    }
+    // Fixture 14: RCC of -v0.w, a bound input (finite); fixture 1: MUL of bound bindings into oPos (finite).
+    const std::string rcc = bounded_cg(14), mul = bounded_cg(1);
+    CHECK(function_text(rcc, "float nv_rcc_not_nan(") == kBranchFreeRccNotNaNText);
+    CHECK(rcc.find("nv_ilu = float4(nv_rcc_not_nan(nv_c.x));") != std::string::npos);
+    CHECK(rcc.find("nv_rcc(nv_c.x)") == std::string::npos);
+    CHECK(function_text(mul, "float nv_window_w(") == kBranchFreeWindowNotNaNText);
+
+    // oPos.w from a LOG may be a NaN (log of a negative input is defined, but the bounds do not follow EXP, LOG or
+    // LIT), and RCC of it as well: both keep the NaN test.
+    using namespace xshader;
+    using namespace xshader_test::ops;
+    Program program{{ilu(IluOp::Log, 1, kXYZW, v(0)), ilu_out(IluOp::Rcc, Output::T0, kXYZW, r(1, "xxxx")),
+                     mac_out(MacOp::Mov, Output::Pos, kXYZW, r(1))}};
+    program.code.back().final = true;
+    xshader::VertexGlslLimits limits;
+    limits.constants = 192; limits.relative_constants = true;
+    std::string reason;
+    const auto shader = VertexProgramSnapshot::create(program, limits, reason);
+    REQUIRE_MESSAGE(bool(shader), reason);
+    const std::string may_be_nan = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Bounded, false);
+    CHECK(function_text(may_be_nan, "float nv_window_w(") == kBranchFreeWindowText);
+    CHECK(may_be_nan.find("nv_ilu = float4(nv_rcc(nv_c.x));") != std::string::npos);
+    // The strict tail and the strict RCC are unchanged.
+    CHECK(function_text(strict_cg(14), "float nv_window_w(").find("if (value != value) return value;") != std::string::npos);
+    CHECK(strict_cg(14).find("nv_rcc_not_nan") == std::string::npos);
 }
 
 TEST_CASE("branch-free helpers: the strict programs keep the branching helpers") {
