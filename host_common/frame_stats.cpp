@@ -13,6 +13,7 @@ std::optional<std::string> FrameStats::on_frame(uint64_t frames, uint64_t host_n
         last_frames_ = frames;
         last_ns_ = host_ns;
         last_game_ticks_ = game_ticks_();
+        if (tick_count_) last_tick_count_ = tick_count_();
         return std::nullopt;
     }
     if (frames - last_frames_ < frames_per_line_) return std::nullopt;
@@ -30,9 +31,16 @@ std::optional<std::string> FrameStats::on_frame(uint64_t frames, uint64_t host_n
     // The conversion rounds down to whole ticks, so the value can be a tiny negative number, which printf would show
     // as "-0.00". Anything below the printed precision is shown as 0.
     if (std::fabs(drift_percent) < 0.005) drift_percent = 0.0;
-    char line[96];
-    std::snprintf(line, sizeof line, "frame %llu: %.2f fps, game QPC drift %.2f%%",
-                  static_cast<unsigned long long>(frames), fps, drift_percent);
+    char line[160];
+    const int length = std::snprintf(line, sizeof line, "frame %llu: %.2f fps, game QPC drift %.2f%%",
+                                     static_cast<unsigned long long>(frames), fps, drift_percent);
+    // Logic catch-up (spec M16-D12): the hook's tick count over the same window.
+    if (tick_count_) {
+        const uint64_t now_tick_count = tick_count_();
+        const double ticks_per_second = double(now_tick_count - last_tick_count_) / host_s;
+        std::snprintf(line + length, sizeof line - size_t(length), ", game %.2f ticks/s", ticks_per_second);
+        last_tick_count_ = now_tick_count;
+    }
     last_frames_ = frames;
     last_ns_ = host_ns;
     last_game_ticks_ = now_game_ticks;

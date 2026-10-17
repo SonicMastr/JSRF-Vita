@@ -58,3 +58,33 @@ TEST_CASE("FrameStats supports short device windows and resets each interval") {
     REQUIRE(stats.on_frame(71, clock.host_ns) ==
             "frame 71: 2.00 fps, game QPC drift 0.00%");
 }
+
+// Spec M16-D12: with the draw-tick hook installed the line gets ", game <T> ticks/s": the mode 0 ticks per real second
+// over the same window, so a run with catch-up shows both the shown rate and the logic rate. The prefix is unchanged
+// (the device scripts parse "frame (\d+): ([\d.]+) fps"). Without the hook the suffix is omitted.
+TEST_CASE("FrameStats appends the game's ticks per second when a tick counter is set") {
+    FakeGameClock clock;
+    uint64_t game_ticks_seen = 0;
+    host::FrameStats stats([&clock] { return clock.ticks(); }, 300);
+    stats.set_tick_counter([&game_ticks_seen] { return game_ticks_seen; });
+    CHECK_FALSE(stats.on_frame(1, clock.host_ns).has_value());
+    // 10.01 s: 390 frames shown (38.96 fps) while the game ran 600 ticks (59.94 ticks/s).
+    clock.host_ns = 10'010'000'000;
+    game_ticks_seen = 600;
+    const auto line = stats.on_frame(391, clock.host_ns);
+    REQUIRE(line.has_value());
+    CHECK(*line == "frame 391: 38.96 fps, game QPC drift 0.00%, game 59.94 ticks/s");
+    // The unchanged prefix, as a device script's "frame (\d+): ([\d.]+) fps" reads it.
+    CHECK(line->rfind("frame 391: 38.96 fps, game QPC drift ", 0) == 0);
+    // The next window counts from the last line, not from the start.
+    clock.host_ns = 20'010'000'000;
+    game_ticks_seen = 600 + 300;
+    const auto second = stats.on_frame(781, clock.host_ns);
+    REQUIRE(second.has_value());
+    CHECK(*second == "frame 781: 39.00 fps, game QPC drift 0.00%, game 30.00 ticks/s");
+}
+
+TEST_CASE("FrameStats leaves the suffix out when no tick counter is set") {
+    FakeGameClock clock;
+    CHECK(line_after_ten_seconds(clock).find("ticks/s") == std::string::npos);
+}
