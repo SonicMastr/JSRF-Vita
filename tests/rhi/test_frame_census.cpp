@@ -505,3 +505,248 @@ TEST_CASE("RHI census backend reports its windows") {
     CHECK(text.find("\"windows\":[{\"first\":1,\"last\":1,\"frames\":1,\"draws\":1") != std::string::npos);
     CHECK(text.find("{\"first\":2,\"last\":9,\"frames\":0,\"draws\":0") != std::string::npos);
 }
+
+// ---- M17 Task 23: the full model (exact fragment blocks, uniform reuse, swizzled textures, patched families) ----
+namespace {
+// A FixedFunction draw that alpha-tests against `reference`: the stage family's fragment block holds the alpha field.
+rhi::DrawCall alpha_test_draw(rhi::FrameList& frame, float reference) {
+    auto draw = position_draw(frame, rhi::VertexMode::FixedFunction, rhi::Prim::TriangleList, 3);
+    draw.program.alpha_test = rhi::CompareFunc::Greater;
+    draw.pixel_uniforms.alpha_ref = reference;
+    return draw;
+}
+}
+
+TEST_CASE("RHI census full model sizes fragment blocks from the key's layout and reports reuse apart (M17-D5, D6)") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    FrameList frame; frame.begin_frame(1); frame.begin_pass({}, {});
+    frame.draw(position_draw(frame, VertexMode::FixedFunction, Prim::TriangleList, 3));   // reads no fragment uniform
+    frame.draw(position_draw(frame, VertexMode::FixedFunction, Prim::TriangleList, 3));
+    frame.draw(alpha_test_draw(frame, 0.5f));    // alpha field: 16 bytes, a 64-byte block (miss)
+    frame.draw(alpha_test_draw(frame, 0.5f));    // equal bytes (hit)
+    frame.draw(alpha_test_draw(frame, 0.25f));   // other reference (miss)
+    auto combiner = position_draw(frame, VertexMode::FixedFunction, Prim::TriangleList, 3);
+    combiner.program.combiners = true;
+    combiner.combiner.stage_count = 1;
+    combiner.combiner.rgb_inputs[0] = 0x01000000;   // input A names register 1: the stage constant c0
+    combiner.combiner.c0[0][0] = 0.5f;
+    frame.draw(combiner);                        // another layout (miss)
+    frame.end_pass(); frame.present();
+    REQUIRE_MESSAGE(census.observe(frame, err), err);
+
+    const auto& full = census.stats().full_slot;
+    // S9's fragment figure is an upper bound (64 a draw, 576 for a combiner); the layout's is 64 only where a field
+    // exists, and the combiner here reads one register.
+    CHECK(census.stats().peak_frame_slot.fragment_uniform_bytes == 5 * 64 + 576);
+    CHECK(full.peak_frame.vertex_index_run_bytes == 6 * 64);
+    CHECK(full.peak_frame.fragment_uniform_bytes == 4 * 64);
+    CHECK(full.peak_frame.fixed_vertex_uniform_bytes == 6 * 384);
+    CHECK(full.peak_frame.nv2a_constant_bytes == 0);
+    CHECK(full.peak_slot_bytes == 6 * 64 + 4 * 64 + 6 * 384 + 16);
+    // Reuse is separate: five fixed blocks and one fragment block need not be written or reserved again.
+    CHECK(full.reuse.fixed.blocks == 6); CHECK(full.reuse.fixed.hits == 5);
+    CHECK(full.reuse.fixed.bytes == 6 * 384); CHECK(full.reuse.fixed.hit_bytes == 5 * 384);
+    CHECK(full.reuse.fragment.blocks == 4); CHECK(full.reuse.fragment.hits == 1);
+    CHECK(full.reuse.fragment.hit_bytes == 64);
+    CHECK(full.reuse.nv2a.blocks == 0);
+    CHECK(full.peak_slot_bytes_with_reuse == full.peak_slot_bytes - 5 * 384 - 64);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"full_model\":{") != std::string::npos);
+    CHECK(report.str().find("\"peak_slot_bytes_with_reuse\":" + std::to_string(full.peak_slot_bytes_with_reuse)) !=
+          std::string::npos);
+}
+
+TEST_CASE("RHI census full model never reuses a block across frames and reuses NV2A constants by generation") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    const auto statics = static_program();
+    for (uint64_t number = 1; number <= 2; ++number) {
+        FrameList frame; frame.begin_frame(number); frame.begin_pass({}, {});
+        for (const uint64_t generation : {5u, 5u, 6u}) frame.draw(nv2a_draw(frame, statics, generation));
+        frame.draw(alpha_test_draw(frame, 0.5f));
+        frame.end_pass(); frame.present();
+        REQUIRE_MESSAGE(census.observe(frame, err), err);
+    }
+    const auto& reuse = census.stats().full_slot.reuse;
+    CHECK(reuse.nv2a.blocks == 6);
+    CHECK(reuse.nv2a.hits == 2);            // the second draw of each frame; the next frame starts again
+    CHECK(reuse.fixed.blocks == 2);
+    CHECK(reuse.fixed.hits == 0);
+    CHECK(reuse.fragment.blocks == 2);
+    CHECK(reuse.fragment.hits == 0);
+}
+
+TEST_CASE("RHI census full model windows carry the full slot peak and the reuse") {
+    using namespace rhi;
+    FrameCensus census(4096, {{1, 1}, {2, 2}});
+    std::string err;
+    FrameList frame; frame.begin_frame(1); frame.begin_pass({}, {});
+    frame.draw(alpha_test_draw(frame, 0.5f)); frame.draw(alpha_test_draw(frame, 0.5f));
+    frame.end_pass(); frame.present();
+    REQUIRE_MESSAGE(census.observe(frame, err), err);
+    const auto& windows = census.windows();
+    CHECK(windows[0].full_peak.fragment_uniform_bytes == 128);
+    CHECK(windows[0].full_peak_slot_bytes == 2 * 64 + 2 * 384 + 2 * 64 + 16);
+    CHECK(windows[0].full_peak_slot_bytes_with_reuse == windows[0].full_peak_slot_bytes - 384 - 64);
+    CHECK(windows[0].reuse.fragment.hits == 1);
+    CHECK(windows[1].full_peak_slot_bytes == 0);
+}
+
+namespace {
+rhi::FrameList texture_frame(uint64_t number) {
+    rhi::FrameList frame; frame.begin_frame(number);
+    return frame;
+}
+// One draw that samples texture `id` at stage 0.
+void draw_with_texture(rhi::FrameList& frame, rhi::TextureId id) {
+    frame.begin_pass({}, {});
+    auto draw = position_draw(frame, rhi::VertexMode::FixedFunction, rhi::Prim::TriangleList, 3);
+    draw.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current,
+                              rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current};
+    draw.textures[0].texture = id;
+    frame.draw(draw);
+    frame.end_pass();
+}
+void update_level0(rhi::FrameList& frame, rhi::TextureId id, size_t bytes) {
+    const std::vector<uint8_t> pixels(bytes, 0x7F);
+    frame.update_texture(id, 0, pixels.data(), pixels.size());
+}
+}
+
+TEST_CASE("RHI census full model keeps a swizzled revision until the frames that read it retire (M17-D7)") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    {   // Frame 1: an 8x8 RGBA8 chain of 4 levels (85 pixels, 340 bytes, a 384-byte allocation) and a 4x4 BC1 (64).
+        auto frame = texture_frame(1);
+        frame.create_texture(1, {TextureFormat::RGBA8, 8, 8, 4});
+        frame.create_texture(2, {TextureFormat::BC1, 4, 4, 1});
+        draw_with_texture(frame, 1);
+        frame.present();
+        REQUIRE_MESSAGE(census.observe(frame, err), err);
+    }
+    CHECK(census.stats().texture_arena.peak_live_bytes == 384 + 64);
+    CHECK(census.stats().texture_arena.peak_bytes == 384 + 64);
+    CHECK(census.stats().texture_arena.peak_live_images == 2);
+    {   // Frame 2: texture 1 was read by frame 1, which may still be on the GPU: the update is a new revision.
+        auto frame = texture_frame(2);
+        update_level0(frame, 1, 256);
+        frame.present();
+        REQUIRE_MESSAGE(census.observe(frame, err), err);
+    }
+    CHECK(census.stats().texture_arena.peak_bytes == 384 + 64 + 384);
+    CHECK(census.stats().texture_arena.peak_images == 3);
+    CHECK(census.stats().texture_arena.cow_revisions == 1);
+    {   // Frame 3 reads the new revision.
+        auto frame = texture_frame(3);
+        draw_with_texture(frame, 1);
+        frame.present();
+        REQUIRE_MESSAGE(census.observe(frame, err), err);
+    }
+    {   // Frame 4: frame 1's revision is retired (frame N releases epoch N-3), then frame 3's reader forces another.
+        auto frame = texture_frame(4);
+        update_level0(frame, 1, 256);
+        frame.present();
+        REQUIRE_MESSAGE(census.observe(frame, err), err);
+    }
+    CHECK(census.stats().texture_arena.cow_revisions == 2);
+    CHECK(census.stats().texture_arena.peak_bytes == 384 + 64 + 384);   // not three revisions at once
+    CHECK(census.stats().texture_arena.peak_live_bytes == 384 + 64);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"texture_arena\":{") != std::string::npos);
+    CHECK(report.str().find("\"peak_bytes\":" + std::to_string(384 + 64 + 384)) != std::string::npos);
+}
+
+TEST_CASE("RHI census full model updates an unread texture in place and holds a destroyed one while it is in flight") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    auto first = texture_frame(1);
+    first.create_texture(1, {TextureFormat::RGBA8, 8, 8, 1});
+    update_level0(first, 1, 256);          // never drawn: in place, twice
+    update_level0(first, 1, 256);
+    draw_with_texture(first, 1);
+    first.present();
+    REQUIRE_MESSAGE(census.observe(first, err), err);
+    CHECK(census.stats().texture_arena.cow_revisions == 0);
+    auto second = texture_frame(2);
+    second.destroy_texture(1);                              // frame 1 may still read it
+    second.create_texture(2, {TextureFormat::RGBA8, 8, 8, 1});
+    second.present();
+    REQUIRE_MESSAGE(census.observe(second, err), err);
+    CHECK(census.stats().texture_arena.peak_live_bytes == 256);
+    CHECK(census.stats().texture_arena.peak_bytes == 512);
+    CHECK(census.stats().texture_arena.peak_images == 2);
+}
+
+TEST_CASE("RHI census full model counts a non-power-of-two sampled texture the renderer would refuse, and no target") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    auto frame = texture_frame(1);
+    frame.create_texture(1, {TextureFormat::RGBA8, 3, 2, 1});     // padded to 4x2: 32 bytes, a 64-byte allocation
+    frame.create_texture(2, {TextureFormat::RGBA8, 64, 64, 1, TextureUsage::ColorTarget});
+    frame.present();
+    REQUIRE_MESSAGE(census.observe(frame, err), err);
+    CHECK(census.stats().texture_arena.sampled_creates == 1);
+    CHECK(census.stats().texture_arena.non_power_of_two_creates == 1);
+    CHECK(census.stats().texture_arena.peak_bytes == 64);
+}
+
+TEST_CASE("RHI census full model counts the bank's programs and the patched families (M17-D10)") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    const auto statics = static_program();
+    FrameList frame; frame.begin_frame(1); frame.begin_pass({}, {});
+    auto a = position_draw(frame, VertexMode::FixedFunction, Prim::TriangleList, 3);
+    frame.draw(a);                                          // fixed vertex key, stage fragment key
+    auto blended = a; blended.pipeline.blend_enable = true;
+    blended.pipeline.src = BlendFactor::SrcAlpha; blended.pipeline.dst = BlendFactor::OneMinusSrcAlpha;
+    frame.draw(blended);                                    // same keys, a second blend: one more patched fragment
+    auto wide = position_draw(frame, VertexMode::FixedFunction, Prim::TriangleList, 3);
+    wide.layout.stride = 32; wide.layout.count = 2;
+    wide.layout.attributes[1] = {AttribSlot::Diffuse, AttribType::Float4, 16};
+    wide.vertices = frame.allocate(3 * 32);
+    frame.draw(wide);                                       // another layout of the fixed program: one more patched vertex
+    frame.draw(nv2a_draw(frame, statics, 1));               // a strict NV2A program
+    auto combiner = a; combiner.program.combiners = true;
+    frame.draw(combiner);                                   // a combiner fragment key
+    frame.end_pass(); frame.present();
+    REQUIRE_MESSAGE(census.observe(frame, err), err);
+
+    const auto& patched = census.stats().patched;
+    CHECK(patched.nv2a_strict_keys == 1);
+    CHECK(patched.nv2a_bounded_keys == 0);
+    CHECK(patched.stage_keys == 1);
+    CHECK(patched.combiner_keys == 1);
+    CHECK(patched.vertex_keys == patched.nv2a_strict_keys + patched.nv2a_bounded_keys + patched.fixed_keys);
+    CHECK(patched.fragment_keys == patched.stage_keys + patched.combiner_keys);
+    CHECK(patched.fixed_keys >= 1);
+    // Vertex: (fixed key, layout a), (fixed key, layout wide) and the NV2A program at its layout; the combiner draw
+    // is at layout a again and adds none.
+    CHECK(patched.patched_vertex == 3);
+    // Fragment: (stage, opaque), (stage, blend), (combiner, opaque); the NV2A draw adds (stage, opaque) again.
+    CHECK(patched.patched_fragment == 3);
+    CHECK(patched.peak_frame_patched_vertex == 3);
+    CHECK(patched.peak_frame_patched_fragment == 3);
+    CHECK(patched.compat_added_fragment_keys == 0);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"patched_families\":{") != std::string::npos);
+    CHECK(report.str().find("\"patched_vertex\":3") != std::string::npos);
+}
+
+TEST_CASE("RHI census full model counts the fragment keys only --gxm-gles2-compat adds (M17-D10)") {
+    using namespace rhi;
+    FrameCensus census; std::string err;
+    auto frame = texture_frame(1);
+    frame.create_texture(1, {TextureFormat::RGBA8, 8, 8, 2});      // 2 of 4 levels: a partial chain
+    frame.begin_pass({}, {});
+    auto draw = position_draw(frame, VertexMode::FixedFunction, Prim::TriangleList, 3);
+    draw.program.stages[0] = {StageOp::SelectArg1, StageArg::Texture, StageArg::Current,
+                              StageOp::SelectArg1, StageArg::Texture, StageArg::Current};
+    draw.textures[0].texture = 1;
+    draw.textures[0].sampler.lod_bias = 0.5f;                      // compat samples level 0 only and drops the bias
+    frame.draw(draw);
+    frame.end_pass(); frame.present();
+    REQUIRE_MESSAGE(census.observe(frame, err), err);
+    CHECK(census.stats().patched.fragment_keys == 1);
+    CHECK(census.stats().patched.compat_added_fragment_keys == 1);
+}

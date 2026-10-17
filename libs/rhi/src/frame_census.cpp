@@ -4,7 +4,11 @@
 #include "gxm/combiner_bank.h"
 #include "gxm/diagnostic_support.h"
 #include "gxm/fixed_vertices.h"
+#include "gxm/m17/frame_walk.h"
 #include "gxm/m17/geometry_plan.h"
+#include "gxm/m17/program_keys.h"
+#include "gxm/m17/texture_layout.h"
+#include "gxm/m17/uniform_plan.h"
 #include "gxm/vertex_keys.h"
 #include "texture_table.h"
 #include <algorithm>
@@ -14,7 +18,9 @@
 #include <cstdio>
 #include <map>
 #include <ostream>
+#include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace rhi {
 namespace {
@@ -217,6 +223,198 @@ void json_mix(std::ostream& out, const FrameCensusChangeMix& mix) {
         << ",\"fragment_uniform_changes\":" << mix.fragment_uniform_changes << '}';
 }
 
+// ---- M17 Task 23: the full model, built on the real portable M17 code ----
+// A revision of a texture, or a destroyed texture, that the GPU may still read stays in the arena until the frame that
+// last read it has retired: a slot is reused three frames later (M16-D8, M17-D5), so frame N releases epoch N-3.
+constexpr uint64_t kRetireLagFrames = 3;
+
+void add_reuse_kind(FrameCensusReuseKind& total, const FrameCensusReuseKind& add) {
+    total.blocks += add.blocks; total.hits += add.hits; total.bytes += add.bytes; total.hit_bytes += add.hit_bytes;
+}
+void add_reuse(FrameCensusUniformReuse& total, const FrameCensusUniformReuse& add) {
+    add_reuse_kind(total.nv2a, add.nv2a); add_reuse_kind(total.fragment, add.fragment);
+    add_reuse_kind(total.fixed, add.fixed);
+}
+FrameCensusReuseKind reuse_since(const gxm::m17::KindStats& before, const gxm::m17::KindStats& after) {
+    FrameCensusReuseKind kind;
+    kind.hits = after.reused - before.reused;
+    kind.blocks = kind.hits + (after.written - before.written);
+    kind.hit_bytes = after.reused_bytes - before.reused_bytes;
+    kind.bytes = kind.hit_bytes + (after.written_bytes - before.written_bytes);
+    return kind;
+}
+uint64_t reused_bytes(const FrameCensusUniformReuse& reuse) {
+    return reuse.nv2a.hit_bytes + reuse.fragment.hit_bytes + reuse.fixed.hit_bytes;
+}
+
+// The swizzled texture arena of spec M17-D7, driven by the frame's commands in order. Only Sampled textures live in it
+// (targets are CDRAM surfaces, counted by TargetTracker). Allocations are rounded to the arena's 64-byte granule; the
+// model does not place them, so fragmentation is the headroom the caller adds.
+class TextureArenaModel {
+public:
+    void begin_frame(uint64_t serial) {
+        serial_ = serial;
+        auto released = std::remove_if(retiring_.begin(), retiring_.end(),
+            [&](const Retiring& entry) { return entry.release_at <= serial_; });
+        for (auto at = released; at != retiring_.end(); ++at) retiring_bytes_ -= at->bytes;
+        retiring_.erase(released, retiring_.end());
+    }
+    void create(const TextureCreate& create, FrameCensusTextureArena& stats) {
+        if (create.desc.usage != TextureUsage::Sampled) return;
+        ++stats.sampled_creates;
+        if (!is_power_of_two(create.desc.width) || !is_power_of_two(create.desc.height))
+            ++stats.non_power_of_two_creates;
+        const uint64_t bytes = round_up_64(gxm::m17::swizzled_texture_bytes(create.desc));
+        live_[create.id] = Texture{bytes, 0};
+        live_bytes_ += bytes;
+        note_peaks(stats);
+    }
+    // A draw that reads the texture: its current revision is in flight until this frame retires.
+    void read(TextureId id) {
+        const auto found = live_.find(id);
+        if (found != live_.end()) found->second.last_read = serial_;
+    }
+    void update(TextureId id, FrameCensusTextureArena& stats) {
+        const auto found = live_.find(id);
+        if (found == live_.end() || !in_flight(found->second)) return;   // an unread revision is written in place
+        // M17-D7: the GPU may still sample the old texels, so the update goes to a new revision. The new one is
+        // unread, so further updates in the same burst are in place.
+        retiring_.push_back({found->second.last_read + kRetireLagFrames, found->second.bytes});
+        retiring_bytes_ += found->second.bytes;
+        found->second.last_read = 0;
+        ++stats.cow_revisions;
+        note_peaks(stats);
+    }
+    void destroy(TextureId id, FrameCensusTextureArena& stats) {
+        const auto found = live_.find(id);
+        if (found == live_.end()) return;
+        live_bytes_ -= found->second.bytes;
+        if (in_flight(found->second)) {
+            retiring_.push_back({found->second.last_read + kRetireLagFrames, found->second.bytes});
+            retiring_bytes_ += found->second.bytes;
+        }
+        live_.erase(found);
+        note_peaks(stats);
+    }
+private:
+    struct Texture { uint64_t bytes = 0; uint64_t last_read = 0; };   // last_read: frame serial, 0 = never read
+    struct Retiring { uint64_t release_at; uint64_t bytes; };
+    static bool is_power_of_two(uint32_t value) { return value != 0 && (value & (value - 1)) == 0; }
+    bool in_flight(const Texture& texture) const {
+        return texture.last_read != 0 && texture.last_read + kRetireLagFrames > serial_;
+    }
+    void note_peaks(FrameCensusTextureArena& stats) const {
+        stats.peak_live_bytes = std::max(stats.peak_live_bytes, live_bytes_);
+        stats.peak_bytes = std::max(stats.peak_bytes, live_bytes_ + retiring_bytes_);
+        stats.peak_live_images = std::max<uint64_t>(stats.peak_live_images, live_.size());
+        stats.peak_images = std::max<uint64_t>(stats.peak_images, live_.size() + retiring_.size());
+    }
+    uint64_t serial_ = 0;
+    std::unordered_map<TextureId, Texture> live_;
+    std::vector<Retiring> retiring_;
+    uint64_t live_bytes_ = 0, retiring_bytes_ = 0;
+};
+// walk_frame's visitor for the texture arena: only texture commands and the textures a draw reads matter.
+struct TextureArenaVisitor {
+    TextureArenaModel& model;
+    FrameCensusTextureArena& stats;
+    void begin_frame(uint64_t) {}
+    void begin_pass(const gxm::m17::PassBegin&) {}
+    void clear(const ClearOp&) {}
+    void end_pass() {}
+    void present() {}
+    void draw(const DrawCall& call) {
+        for (int stage = 0; stage < 4; ++stage)
+            if (program_reads_texture(call.program, stage)) model.read(call.textures[stage].texture);
+    }
+    void create_texture(const TextureCreate& create) { model.create(create, stats); }
+    void update_texture(const TextureUpdate& update) { model.update(update.id, stats); }
+    void destroy_texture(TextureId id) { model.destroy(id, stats); }
+};
+
+// The bank entries and patched objects a run would need (M17-D10), from the same KeyDeriver the renderer and the
+// collector run. State that persists across frames lives here.
+uint64_t pack_blend(const gxm::BlendKey& blend) {
+    return uint64_t(blend.enabled) | uint64_t(blend.mask) << 1 | uint64_t(blend.op) << 5 |
+           uint64_t(blend.src) << 8 | uint64_t(blend.dst) << 13 | uint64_t(blend.alpha_src) << 18 |
+           uint64_t(blend.alpha_dst) << 23;
+}
+class PatchedModel {
+public:
+    // The keys of every draw of `frame`, in draw order (texture commands applied where they sit).
+    void derive_frame(const FrameList& frame) {
+        keys_.clear();
+        compat_fragments_.clear();
+        deriver_.walk(frame, [&](const DrawCall& draw) {
+            keys_.push_back(deriver_.derive(frame, draw, false));
+            compat_fragments_.push_back(deriver_.derive(frame, draw, true).fragment);
+        });
+    }
+    const gxm::m17::DrawKeys& keys(size_t draw_index) const { return keys_[draw_index]; }
+    void note_draw(size_t draw_index, size_t layout, const gxm::BlendKey& blend, FrameCensusPatchedFamilies& stats) {
+        const auto& draw_keys = keys_[draw_index];
+        const size_t vertex = vertex_id(draw_keys.vertex, stats);
+        if (draw_keys.strict_fallback) vertex_id(*draw_keys.strict_fallback, stats);
+        const size_t fragment = fragment_id(draw_keys.fragment, stats);
+        const std::pair<size_t, size_t> vertex_pair{vertex, layout};
+        const std::pair<size_t, uint64_t> fragment_pair{fragment, pack_blend(blend)};
+        patched_vertex_.insert(vertex_pair); patched_fragment_.insert(fragment_pair);
+        frame_vertex_.insert(vertex_pair); frame_fragment_.insert(fragment_pair);
+        const auto& compat = compat_fragments_[draw_index];
+        if (!fragment_ids_.count(compat)) compat_only_.insert(compat);
+    }
+    void finish_frame(FrameCensusPatchedFamilies& stats) {
+        stats.patched_vertex = patched_vertex_.size(); stats.patched_fragment = patched_fragment_.size();
+        stats.peak_frame_patched_vertex = std::max<uint64_t>(stats.peak_frame_patched_vertex, frame_vertex_.size());
+        stats.peak_frame_patched_fragment = std::max<uint64_t>(stats.peak_frame_patched_fragment, frame_fragment_.size());
+        frame_vertex_.clear(); frame_fragment_.clear();
+        // A key first seen as a compat-only one may have turned up as a normal key since.
+        for (auto at = compat_only_.begin(); at != compat_only_.end();)
+            at = fragment_ids_.count(*at) ? compat_only_.erase(at) : std::next(at);
+        stats.compat_added_fragment_keys = compat_only_.size();
+    }
+private:
+    size_t vertex_id(const gxm::m17::VertexProgramKey& key, FrameCensusPatchedFamilies& stats) {
+        const auto found = vertex_ids_.find(key);
+        if (found != vertex_ids_.end()) return found->second;
+        const size_t id = vertex_ids_.size();
+        vertex_ids_.emplace(key, id);
+        ++stats.vertex_keys;
+        if (key.family == gxm::m17::Family::FixedVertex) ++stats.fixed_keys;
+        else if (key.lowering == gxm::m17::Lowering::Bounded) ++stats.nv2a_bounded_keys;
+        else ++stats.nv2a_strict_keys;
+        return id;
+    }
+    size_t fragment_id(const gxm::m17::FragmentProgramKey& key, FrameCensusPatchedFamilies& stats) {
+        const auto found = fragment_ids_.find(key);
+        if (found != fragment_ids_.end()) return found->second;
+        const size_t id = fragment_ids_.size();
+        fragment_ids_.emplace(key, id);
+        ++stats.fragment_keys;
+        if (key.family == gxm::m17::Family::Combiner) ++stats.combiner_keys; else ++stats.stage_keys;
+        return id;
+    }
+    gxm::m17::KeyDeriver deriver_;
+    std::vector<gxm::m17::DrawKeys> keys_;
+    std::vector<gxm::m17::FragmentProgramKey> compat_fragments_;
+    std::unordered_map<gxm::m17::VertexProgramKey, size_t> vertex_ids_;
+    std::unordered_map<gxm::m17::FragmentProgramKey, size_t> fragment_ids_;
+    std::unordered_set<gxm::m17::FragmentProgramKey> compat_only_;
+    std::set<std::pair<size_t, size_t>> patched_vertex_, frame_vertex_;
+    std::set<std::pair<size_t, uint64_t>> patched_fragment_, frame_fragment_;
+};
+
+void json_reuse_kind(std::ostream& out, const FrameCensusReuseKind& kind) {
+    out << "{\"blocks\":" << kind.blocks << ",\"hits\":" << kind.hits << ",\"bytes\":" << kind.bytes
+        << ",\"hit_bytes\":" << kind.hit_bytes << '}';
+}
+void json_reuse(std::ostream& out, const FrameCensusUniformReuse& reuse) {
+    out << "{\"nv2a\":"; json_reuse_kind(out, reuse.nv2a);
+    out << ",\"fragment\":"; json_reuse_kind(out, reuse.fragment);
+    out << ",\"fixed\":"; json_reuse_kind(out, reuse.fixed);
+    out << '}';
+}
+
 // Follows the RHI target textures through a run, for the scenes per target size and the live target surfaces. A pass
 // with no color target draws to the 640x480 back buffer.
 class TargetTracker {
@@ -305,6 +503,10 @@ struct FrameCensus::State {
     std::vector<FrameCensusWindowStats> windows;
     DrawState previous;             // the last draw of any earlier frame or of this one
     bool have_previous = false;
+    // M17 Task 23.
+    gxm::m17::UniformPlanner planner;
+    TextureArenaModel arena;
+    PatchedModel patched;
 };
 FrameCensus::FrameCensus(size_t unique_limit, FrameCensusWindows windows)
     : state_(std::make_unique<State>(unique_limit, std::move(windows))) {}
@@ -341,6 +543,16 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     std::vector<size_t> generic_frame_pairs, specialized_frame_pairs;
     FrameCensusSlotBytes frame_slot;
     FrameCensusChangeMix frame_mix;
+    // Task 23: the swizzled texture arena follows the frame's commands, the keys come from the same walk, and the
+    // planner forgets every block (blocks are never reused across frames, M17-D6).
+    state.arena.begin_frame(stats.frames);
+    TextureArenaVisitor arena_visitor{state.arena, stats.texture_arena};
+    gxm::m17::walk_frame(frame, arena_visitor);
+    state.patched.derive_frame(frame);
+    state.planner.restart_reuse();
+    const gxm::m17::Stats planner_before = state.planner.stats();
+    uint64_t full_nv2a = 0, full_fragment = 0, full_fixed = 0;
+    size_t draw_index = 0;
     uint64_t generated_aligned_bytes = 0;
     DrawState last_nv2a;             // the previous NV2A draw of this frame, for constant block reuse
     bool have_last_nv2a = false;
@@ -469,6 +681,15 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
             if (vertex_changed || fragment_changed) ++frame_mix.uniform_buffer_changes;
             state.previous = now; state.have_previous = true; first_draw_of_frame = false;
         }
+        // ---- Task 23: this draw's blocks through the real planner, and its programs ----
+        {
+            const auto& draw_keys = state.patched.keys(draw_index);
+            if (program.vertex == VertexMode::FixedFunction) full_fixed += state.planner.fixed_block(draw.vertex_uniforms).bytes;
+            else if (program.vertex == VertexMode::Nv2a) full_nv2a += state.planner.nv2a_constants(*draw.vertex_data).bytes;
+            full_fragment += state.planner.fragment_block(draw_keys.fragment, draw).bytes;
+            state.patched.note_draw(draw_index, layout, gxm::blend_key(draw.pipeline), stats.patched);
+            ++draw_index;
+        }
         if (stats.vertex_pair_model_complete && (program.vertex==VertexMode::FixedFunction || native_accepted)) {
             VertexPair pair; pair.source=shader;
             const bool bound=program.vertex==VertexMode::FixedFunction ?
@@ -487,6 +708,27 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     frame_slot.slot_bytes = frame_slot.vertex_index_run_bytes + frame_slot.nv2a_constant_bytes + generated_aligned_bytes +
                       frame_slot.fixed_vertex_uniform_bytes + frame_slot.fragment_uniform_bytes +
                       (frame.draws().empty() ? 0 : kSlotGuardBytes);
+    // Task 23: the same frame with the planner's exact blocks (every one counted as a miss), and without the reused ones.
+    FrameCensusSlotBytes full_slot = frame_slot;
+    full_slot.nv2a_constant_bytes = full_nv2a;
+    full_slot.fixed_vertex_uniform_bytes = full_fixed;
+    full_slot.fragment_uniform_bytes = full_fragment;
+    full_slot.slot_bytes = frame_slot.vertex_index_run_bytes + full_nv2a + generated_aligned_bytes + full_fixed +
+                           full_fragment + (frame.draws().empty() ? 0 : kSlotGuardBytes);
+    FrameCensusUniformReuse frame_reuse;
+    frame_reuse.nv2a = reuse_since(planner_before.nv2a, state.planner.stats().nv2a);
+    frame_reuse.fragment = reuse_since(planner_before.fragment, state.planner.stats().fragment);
+    frame_reuse.fixed = reuse_since(planner_before.fixed, state.planner.stats().fixed);
+    const uint64_t full_slot_with_reuse = full_slot.slot_bytes - reused_bytes(frame_reuse);
+    {
+        auto& full = stats.full_slot;
+        max_slot(full.peak_frame, full_slot); sum_slot(full.total, full_slot);
+        full.peak_slot_bytes = std::max(full.peak_slot_bytes, full_slot.slot_bytes);
+        full.peak_slot_bytes_with_reuse = std::max(full.peak_slot_bytes_with_reuse, full_slot_with_reuse);
+        full.total_slot_bytes_with_reuse += full_slot_with_reuse;
+        add_reuse(full.reuse, frame_reuse);
+    }
+    state.patched.finish_frame(stats.patched);
     max_slot(stats.peak_frame_slot, frame_slot); sum_slot(stats.total_slot, frame_slot);
     stats.peak_slot_bytes = std::max(stats.peak_slot_bytes, frame_slot.slot_bytes);
     add_mix(stats.overall_mix, frame_mix);
@@ -496,6 +738,10 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
         add_mix(window.mix, frame_mix); max_slot(window.peak, frame_slot);
         window.peak_slot_bytes = std::max(window.peak_slot_bytes, frame_slot.slot_bytes);
         window.peak_frame_draws = std::max<uint64_t>(window.peak_frame_draws, frame.draws().size());
+        max_slot(window.full_peak, full_slot);
+        window.full_peak_slot_bytes = std::max(window.full_peak_slot_bytes, full_slot.slot_bytes);
+        window.full_peak_slot_bytes_with_reuse = std::max(window.full_peak_slot_bytes_with_reuse, full_slot_with_reuse);
+        add_reuse(window.reuse, frame_reuse);
     }
     if (stats.vertex_pair_model_complete) {
         state.generic_pairs.finish(std::move(generic_frame_pairs));
@@ -561,6 +807,28 @@ void FrameCensus::write_json(std::ostream& out) const {
     out << ",\"nv2a_draws\":" << n.nv2a_draws << ",\"nv2a_constant_block_reuses\":" << n.nv2a_constant_block_reuses
         << ",\"split_draws\":" << n.split_draws << '}';
     out << ",\"change_mix\":"; json_mix(out, n.overall_mix);
+    out << ",\"full_model\":{\"peak_frame\":"; json_slot(out, n.full_slot.peak_frame);
+    out << ",\"peak_slot_bytes\":" << n.full_slot.peak_slot_bytes
+        << ",\"peak_slot_bytes_with_reuse\":" << n.full_slot.peak_slot_bytes_with_reuse
+        << ",\"total_slot_bytes_with_reuse\":" << n.full_slot.total_slot_bytes_with_reuse << ",\"total\":";
+    json_slot(out, n.full_slot.total);
+    out << ",\"uniform_reuse\":"; json_reuse(out, n.full_slot.reuse);
+    out << '}';
+    const auto& arena = n.texture_arena;
+    out << ",\"texture_arena\":{\"granule\":" << kSlotAlignment << ",\"retire_lag_frames\":" << kRetireLagFrames
+        << ",\"peak_live_bytes\":" << arena.peak_live_bytes << ",\"peak_bytes\":" << arena.peak_bytes
+        << ",\"peak_live_images\":" << arena.peak_live_images << ",\"peak_images\":" << arena.peak_images
+        << ",\"cow_revisions\":" << arena.cow_revisions << ",\"sampled_creates\":" << arena.sampled_creates
+        << ",\"non_power_of_two_creates\":" << arena.non_power_of_two_creates << '}';
+    const auto& patched = n.patched;
+    out << ",\"patched_families\":{\"vertex_keys\":" << patched.vertex_keys
+        << ",\"nv2a_strict_keys\":" << patched.nv2a_strict_keys << ",\"nv2a_bounded_keys\":" << patched.nv2a_bounded_keys
+        << ",\"fixed_keys\":" << patched.fixed_keys << ",\"fragment_keys\":" << patched.fragment_keys
+        << ",\"combiner_keys\":" << patched.combiner_keys << ",\"stage_keys\":" << patched.stage_keys
+        << ",\"compat_added_fragment_keys\":" << patched.compat_added_fragment_keys
+        << ",\"patched_vertex\":" << patched.patched_vertex << ",\"patched_fragment\":" << patched.patched_fragment
+        << ",\"peak_frame_patched_vertex\":" << patched.peak_frame_patched_vertex
+        << ",\"peak_frame_patched_fragment\":" << patched.peak_frame_patched_fragment << '}';
     out << ",\"scenes_per_target_size\":[";
     bool first_scene = true;
     for (const auto& entry : n.scenes_per_target_size) {
@@ -588,7 +856,12 @@ void FrameCensus::write_json(std::ostream& out) const {
             << ",\"draws\":" << window.draws << ",\"peak_frame_draws\":" << window.peak_frame_draws
             << ",\"change_mix\":"; json_mix(out, window.mix);
         out << ",\"peak\":"; json_slot(out, window.peak);
-        out << ",\"peak_slot_bytes\":" << window.peak_slot_bytes << '}';
+        out << ",\"peak_slot_bytes\":" << window.peak_slot_bytes << ",\"full_peak\":";
+        json_slot(out, window.full_peak);
+        out << ",\"full_peak_slot_bytes\":" << window.full_peak_slot_bytes
+            << ",\"full_peak_slot_bytes_with_reuse\":" << window.full_peak_slot_bytes_with_reuse << ",\"reuse\":";
+        json_reuse(out, window.reuse);
+        out << '}';
     }
     out << ']';
     out << ",\"vertex_programs\":[";

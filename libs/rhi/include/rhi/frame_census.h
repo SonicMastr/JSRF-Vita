@@ -41,6 +41,47 @@ struct FrameCensusChangeMix {
     uint64_t uniform_buffer_changes = 0;  // vertex or fragment block differs (either one)
     uint64_t vertex_uniform_changes = 0, fragment_uniform_changes = 0;
 };
+// M17 Task 23, the full model: the S9 figures recomputed with the real portable M17 code (uniform_plan, texture_layout,
+// program_keys) instead of upper bounds.
+//
+// Blocks of one kind the uniform planner (spec M17-D6) saw. `bytes` are the reservations, rounded to 64; `hit_bytes`
+// are the part of them a reuse saved. A kind with nothing to upload (a program that reads no uniform) adds no block.
+struct FrameCensusReuseKind {
+    uint64_t blocks = 0, hits = 0, bytes = 0, hit_bytes = 0;
+};
+struct FrameCensusUniformReuse {
+    FrameCensusReuseKind nv2a, fragment, fixed;
+};
+// A slot's bytes with every block counted as a miss (M17-D6 sizes slots that way), and the same frame's size once the
+// planner's reuse is taken off.
+struct FrameCensusFullSlot {
+    FrameCensusSlotBytes peak_frame;          // per-field maxima; fragment blocks sized by fragment_layout()
+    FrameCensusSlotBytes total;               // sums over all frames
+    uint64_t peak_slot_bytes = 0;             // the largest frame, every block counted
+    uint64_t peak_slot_bytes_with_reuse = 0;  // the largest frame once reused blocks are neither written nor reserved
+    uint64_t total_slot_bytes_with_reuse = 0;
+    FrameCensusUniformReuse reuse;            // UniformPlanner, restarted at every frame
+};
+// The texture arena (spec M17-D3, D7): sampled textures only, in the swizzled layout, each allocation rounded to 64
+// bytes. A revision stays resident until the frame that last read it has retired (three frames, the slot lag).
+struct FrameCensusTextureArena {
+    uint64_t peak_live_bytes = 0;     // current revisions of the live textures
+    uint64_t peak_bytes = 0;          // live plus revisions and destroyed textures still in flight: the arena's demand
+    uint64_t peak_live_images = 0, peak_images = 0;
+    uint64_t cow_revisions = 0;       // updates of a texture the GPU may still read
+    uint64_t sampled_creates = 0;
+    uint64_t non_power_of_two_creates = 0;   // the renderer refuses these (M17-D7); sized from their padded extents
+};
+// Bank entries and patched objects (spec M17-D10), counted over all frames. The bank holds the strict fallback of every
+// bounded NV2A key, so `nv2a_strict_keys` includes those. A patched vertex program is a (bank vertex key, layout); a
+// patched fragment program a (bank fragment key, blend key) at the one output format (RGBA8, M8-D3).
+struct FrameCensusPatchedFamilies {
+    uint64_t vertex_keys = 0, nv2a_strict_keys = 0, nv2a_bounded_keys = 0, fixed_keys = 0;
+    uint64_t fragment_keys = 0, combiner_keys = 0, stage_keys = 0;
+    uint64_t compat_added_fragment_keys = 0;   // fragment keys only --gxm-gles2-compat derives, beyond fragment_keys
+    uint64_t patched_vertex = 0, patched_fragment = 0;
+    uint64_t peak_frame_patched_vertex = 0, peak_frame_patched_fragment = 0;
+};
 struct FrameCensusWindowStats {
     uint64_t first = 0, last = 0;       // the window as given
     uint64_t frames = 0, draws = 0;
@@ -48,6 +89,10 @@ struct FrameCensusWindowStats {
     FrameCensusSlotBytes peak;          // per-field maximum over the window's frames
     uint64_t peak_slot_bytes = 0;
     uint64_t peak_frame_draws = 0;
+    // Task 23's full model, over the window's frames.
+    FrameCensusSlotBytes full_peak;
+    uint64_t full_peak_slot_bytes = 0, full_peak_slot_bytes_with_reuse = 0;
+    FrameCensusUniformReuse reuse;
 };
 struct FrameCensusSceneStats {
     uint64_t total_passes = 0;
@@ -84,6 +129,10 @@ struct FrameCensusStats {
     // The RHI target textures only (width, height), with the most alive at once, and the largest bytes they held.
     std::map<std::pair<uint32_t, uint32_t>, FrameCensusTargetSize> target_sizes;
     uint64_t peak_target_surface_bytes = 0;
+    // M17 Task 23.
+    FrameCensusFullSlot full_slot;
+    FrameCensusTextureArena texture_arena;
+    FrameCensusPatchedFamilies patched;
 };
 class FrameCensus {
 public:
