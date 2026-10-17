@@ -691,6 +691,17 @@ void code(Codec& c, rhi::gxm::m17::BuildIdentity& id) {
     c.u32(id.cg_options_mask);
 }
 
+// The fewest bytes each element of a list takes in the file, which the reader checks a count against before it
+// allocates (Codec::count). They must not exceed the real size of the smallest element, or a valid file is refused
+// as damaged; each is the sum of the fields its code() below writes.
+//   alive texture: u32 id + TextureDesc (format byte, u32 width, height, mip levels, usage byte = 14)
+constexpr size_t kStartTextureBytes = 4 + 14;
+//   sampled texture: u32 id + the level list's u32 count (a level is at least u32 mip + u32 length = 8)
+constexpr size_t kSampledTextureMinBytes = 4 + 4;
+//   target colour: u32 id, width, height + the u32 lengths of the reason text and of the colour bytes
+constexpr size_t kTargetColourMinBytes = 3 * 4 + 2 * 4;
+constexpr size_t kTextureLevelMinBytes = 4 + 4;
+
 void code(Codec& c, StartTexture& t) {
     c.u32(t.id);
     code(c, t.desc);
@@ -710,7 +721,7 @@ void code_list(Codec& c, std::vector<T>& list, size_t min_bytes_each) {
 
 void code(Codec& c, SampledTexture& t) {
     c.u32(t.id);
-    code_list(c, t.levels, 8);
+    code_list(c, t.levels, kTextureLevelMinBytes);
 }
 
 void code(Codec& c, TargetColour& t) {
@@ -786,9 +797,9 @@ std::vector<uint8_t> serialize_frame_record(const FrameRecord& record, std::stri
     std::vector<StartTexture> alive = record.alive;
     std::vector<SampledTexture> sampled = record.sampled;
     std::vector<TargetColour> targets = record.targets;
-    code_list(c, alive, 20);
-    code_list(c, sampled, 8);
-    code_list(c, targets, 16);
+    code_list(c, alive, kStartTextureBytes);
+    code_list(c, sampled, kSampledTextureMinBytes);
+    code_list(c, targets, kTargetColourMinBytes);
     if (!write_frame(c, record.frame, err)) {
         if (err.empty()) err = c.error();
         return {};
@@ -829,9 +840,9 @@ bool parse_frame_record(const uint8_t* bytes, size_t size, FrameRecord& record, 
     Codec c(bytes + sizeof kFrameRecordMagic + 4, size - kEnvelope);
     FrameRecord parsed;
     code(c, parsed.recorder);
-    code_list(c, parsed.alive, 20);
-    code_list(c, parsed.sampled, 8);
-    code_list(c, parsed.targets, 16);
+    code_list(c, parsed.alive, kStartTextureBytes);
+    code_list(c, parsed.sampled, kSampledTextureMinBytes);
+    code_list(c, parsed.targets, kTargetColourMinBytes);
     if (c.ok()) read_frame(c, parsed.frame);
     if (c.ok() && c.remaining() != 0) c.fail("the file has bytes after the frame");
     if (!c.ok()) {

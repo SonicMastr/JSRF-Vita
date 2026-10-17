@@ -534,6 +534,30 @@ TEST_CASE("a file of another format version is refused by name, before anything 
     CHECK(record.frame.commands().empty());   // untouched
 }
 
+TEST_CASE("a clear-only frame with many alive textures is written and read back") {
+    // Each alive texture takes 18 bytes in the file (u32 id, then the 14-byte TextureDesc). The reader checks a list's
+    // count against the bytes left before allocating; with a larger minimum than the writer's real size, a frame that
+    // holds many textures and few commands was refused as damaged (a clear-only frame, with no arena and no sampled
+    // textures, is the smallest rest-of-file there is).
+    FrameRecord record;
+    record.recorder = rhi::gxm::m17::current_build_identity();
+    for (rhi::TextureId id = 1; id <= 200; ++id)
+        record.alive.push_back({id, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 4, 4, 1, rhi::TextureUsage::Sampled}});
+    record.frame.begin_frame(7);
+    record.frame.begin_pass(rhi::Target::Backbuffer, clear_op(true, false, false, 0.5f));
+    record.frame.end_pass();
+    record.frame.present();
+    REQUIRE(rhi::validate(record.frame) == "");
+    const std::vector<uint8_t> bytes = serialized(record);
+
+    FrameRecord back;
+    std::string err;
+    REQUIRE_MESSAGE(parse_frame_record(bytes.data(), bytes.size(), back, err), err);
+    CHECK(back.alive.size() == 200);
+    CHECK(back.frame_number() == 7);
+    CHECK(serialized(back) == bytes);
+}
+
 TEST_CASE("a file that is not a recording, a truncated one and a damaged one are refused") {
     const std::vector<uint8_t> good = serialized(every_command_record(5));
     FrameRecord record;
