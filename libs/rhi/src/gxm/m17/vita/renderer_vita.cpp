@@ -483,7 +483,7 @@ private:
         for (const std::string& line : stats_.statistic_lines()) log(line);
     }
 
-    // "gxm patcher: buffer <a>/<size>, vertex usse <a>/<size>, fragment usse <a>/<size>, host <a>" (spec M17-D3).
+    // "gxm patcher (boot|exit): buffer <a>/<size>, vertex usse <a>/<size>, fragment usse <a>/<size>, host <a>" (spec M17-D3).
     void log_patcher(const char* when) const {
         if (!device_.patcher) return;
         const auto size_of = [&](const char* pool) {

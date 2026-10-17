@@ -233,7 +233,7 @@ probe saw 11,534,336 bytes before context creation, `notes/2026-10-11-m16-gxm-de
 The boot logs `gxm memory: <pool> <kind> <mapping> <bytes>` per pool, then `gxm memory: free user <n>, cdram <n>,
 contiguous <n>` after the budget is held; when gxm is the selected renderer these lines take the place of the vitaGL
 free-RAM line (which is logged only when gles2 is selected). The patcher pools are reported at boot and at render-loop
-exit as `gxm patcher: buffer <a>/<size>, vertex usse <a>/<size>, fragment usse <a>/<size>, host <a>`
+exit as `gxm patcher (boot|exit): buffer <a>/<size>, vertex usse <a>/<size>, fragment usse <a>/<size>, host <a>`
 (`sceGxmShaderPatcherGet{Buffer,VertexUsse,FragmentUsse,HostMem}MemAllocated`).
 
 ### M17-D4: frame walk, shadow state and the render-thread budget
