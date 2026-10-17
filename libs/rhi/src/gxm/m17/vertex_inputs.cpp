@@ -163,7 +163,7 @@ bool fixed_vertex_inputs(const FixedVertexKey& key, const VertexLayout& layout, 
 VertexInputs present_vertex_inputs() {
     VertexInputs inputs;
     inputs.kind = InputKind::Present;
-    inputs.stride = kPresentVertexStride;
+    inputs.stride = uint16_t(kPresentVertexStride);
     inputs.inputs.push_back(VertexInput{0, 0, InputFormat::F32, 4, 0});    // position, clip space (xyzw)
     inputs.inputs.push_back(VertexInput{1, 0, InputFormat::F32, 2, 16});   // back buffer coordinate (u, v)
     return inputs;
@@ -172,7 +172,7 @@ VertexInputs present_vertex_inputs() {
 VertexInputs clear_vertex_inputs() {
     VertexInputs inputs;
     inputs.kind = InputKind::Clear;
-    inputs.stride = kClearVertexStride;
+    inputs.stride = uint16_t(kClearVertexStride);
     inputs.inputs.push_back(VertexInput{0, 0, InputFormat::F32, 4, 0});    // position, clip space (xyzw)
     inputs.inputs.push_back(VertexInput{1, 0, InputFormat::F32, 4, 16});   // colour (byte / 255 as floats)
     return inputs;

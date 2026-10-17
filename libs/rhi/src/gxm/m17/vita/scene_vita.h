@@ -40,6 +40,7 @@
 #include "gxm/m17/pass_plan.h"
 #include "gxm/m17/state_shadow.h"
 #include "gxm/m17/statistics.h"
+#include "gxm/m17/vertex_inputs.h"
 #include "gxm/m17/vita/device.h"
 #include "gxm/m17/vita/render_targets_vita.h"
 #include "gxm/m17/vita/target_sizes.h"
@@ -53,13 +54,9 @@ struct ClearPrograms {
     const SceGxmFragmentProgram* fragment = nullptr;
 };
 
-// One vertex of the clear triangle, as clear.vert.cg reads it: ATTR0 the clip-space position (float4) and ATTR1 the colour
-// (float4), interleaved in vertex stream 0. Task 30's ClearVertex program declares exactly this layout.
-struct ClearVertex {
-    float position[4];
-    float colour[4];
-};
-static_assert(sizeof(ClearVertex) == 32, "the clear vertex program's stream stride");
+// One vertex of the clear triangle is rhi::gxm::m17::ClearVertex (vertex_inputs.h), the layout of clear.vert.cg: ATTR0 the
+// clip-space position (float4) and ATTR1 the colour (float4), interleaved in vertex stream 0. Task 30's program cache
+// patches the ClearVertex program with the same struct's layout (clear_vertex_inputs()).
 constexpr uint32_t kClearVertexCount = 3;
 constexpr uint32_t kClearVertexBytes = kClearVertexCount * sizeof(ClearVertex);
 constexpr uint32_t kClearVertexAlign = 16;   // a vertex stream is read from a 16-byte aligned address

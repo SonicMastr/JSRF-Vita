@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 #include "../xshader/microcode_builder.h"
@@ -210,19 +211,26 @@ TEST_CASE("the constant block holds the defaults of spec M17-D9a and the white t
     CHECK(kWhiteTexelOffset + 16 <= kConstantBlockBytes);
 }
 
-TEST_CASE("the synthetic programs' layouts are the ones their Cg declares") {
+TEST_CASE("the synthetic programs' layouts are the structs the present and the clears write") {
+    // One definition each (M17 integration): PresentVertex in present_plan.h, ClearVertex in vertex_inputs.h. The patched
+    // programs' strides and attribute offsets are those structs', so the arena's present quad and the clear triangle the
+    // scenes write cannot disagree with the program that reads them.
+    static_assert(sizeof(PresentVertex) == 32, "the present stream's stride");
+    static_assert(kPresentVertexStride == sizeof(PresentVertex), "one present stride");
+    static_assert(kClearVertexStride == sizeof(ClearVertex), "one clear stride");
     const VertexInputs present = present_vertex_inputs();
     CHECK(present.kind == InputKind::Present);
-    CHECK(present.stride == kPresentVertexStride);
+    CHECK(present.stride == sizeof(PresentVertex));
     REQUIRE(present.inputs.size() == 2);
-    CHECK(present.inputs[0] == VertexInput{0, 0, InputFormat::F32, 4, 0});
-    CHECK(present.inputs[1] == VertexInput{1, 0, InputFormat::F32, 2, 16});
+    CHECK(present.inputs[0] == VertexInput{0, 0, InputFormat::F32, 4, uint16_t(offsetof(PresentVertex, position))});
+    CHECK(present.inputs[1] == VertexInput{1, 0, InputFormat::F32, 2, uint16_t(offsetof(PresentVertex, uv))});
     CHECK(present.stream_count() == 1);
     const VertexInputs clear = clear_vertex_inputs();
     CHECK(clear.kind == InputKind::Clear);
-    CHECK(clear.stride == kClearVertexStride);
+    CHECK(clear.stride == sizeof(ClearVertex));
     REQUIRE(clear.inputs.size() == 2);
-    CHECK(clear.inputs[1] == VertexInput{1, 0, InputFormat::F32, 4, 16});
+    CHECK(clear.inputs[0] == VertexInput{0, 0, InputFormat::F32, 4, uint16_t(offsetof(ClearVertex, position))});
+    CHECK(clear.inputs[1] == VertexInput{1, 0, InputFormat::F32, 4, uint16_t(offsetof(ClearVertex, colour))});
     // Names: the Cg's own.
     CHECK(input_parameter_name(InputKind::Present, 0) == "position");
     CHECK(input_parameter_name(InputKind::Present, 1) == "uv");

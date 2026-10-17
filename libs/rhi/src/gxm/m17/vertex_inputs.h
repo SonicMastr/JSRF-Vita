@@ -24,6 +24,7 @@
 #include <rhi/vertex_payload.h>
 
 #include "fixed_vertex_key.h"
+#include "gxm/m17/present_plan.h"
 
 namespace rhi::gxm::m17 {
 
@@ -90,11 +91,17 @@ bool nv2a_vertex_inputs(const VertexProgramSnapshot& snapshot, const VertexLayou
 // `reason` for a malformed layout.
 bool fixed_vertex_inputs(const FixedVertexKey& key, const VertexLayout& layout, VertexInputs& out, std::string& reason);
 
-// The synthetic programs' layouts (shaders/present.vert.cg, clear.vert.cg), which Tasks 27 and 29 write vertices in.
-//   present  stride 24: position float4 at 0, the back buffer coordinate (u, v) float2 at 16
-//   clear    stride 32: clip-space position float4 at 0, the colour float4 at 16
-constexpr uint16_t kPresentVertexStride = 24;
-constexpr uint16_t kClearVertexStride = 32;
+// The synthetic programs' layouts (shaders/present.vert.cg, clear.vert.cg), which the present (Task 27) and the clears
+// (Task 29) write vertices in. Each layout is one struct, defined once: PresentVertex (present_plan.h, stride 32:
+// position float4 at 0, the back buffer coordinate (u, v) float2 at 16, then padding because psp2cgc 3.5.0 reflects a
+// float2 attribute as four components) and ClearVertex below. A stride is sizeof of its struct.
+//   clear  stride 32: clip-space position float4 at 0, the colour float4 at 16
+struct ClearVertex {
+    float position[4];
+    float colour[4];
+};
+static_assert(sizeof(ClearVertex) == 32, "the clear vertex program's stream stride");
+constexpr uint32_t kClearVertexStride = sizeof(ClearVertex);
 VertexInputs present_vertex_inputs();
 VertexInputs clear_vertex_inputs();
 

@@ -7,6 +7,8 @@
 
 namespace scene_test {
 
+using rhi::gxm::m17::ClearVertex;   // defined once, in vertex_inputs.h (it is also what the clear program reads)
+
 constexpr uint32_t kRegionClipOutside = 0x80000000u;   // SCE_GXM_REGION_CLIP_OUTSIDE
 
 // The depth/stencil surface handed to the n-th sceGxmBeginScene.
