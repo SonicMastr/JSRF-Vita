@@ -11,6 +11,12 @@ target_sources(native_runtime PRIVATE runtime/collision_gather.cpp runtime/colli
 # only; MSVC keeps the configuration's flags.
 set_source_files_properties(runtime/collision_gather.cpp PROPERTIES
   COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Os>")
+target_sources(native_runtime PRIVATE runtime/attachment_install.cpp)
+# The native attachment simulation (its body is inlined into attachment_install.cpp) was qualified and measured on the
+# Vita compiled at -Os with -fno-strict-aliasing (private run 369, docs/superpowers/notes/
+# 2026-10-15-m16-attachment-simulation.md), so it keeps those flags. GCC and Clang only.
+set_source_files_properties(runtime/attachment_install.cpp PROPERTIES
+  COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Os>;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-strict-aliasing>")
 target_include_directories(native_runtime PUBLIC runtime)
 # The decompiled functions' overrides (runtime/game_overrides.cpp, spec M14-D11) name the core's functions, whose
 # headers are private to it (game/src), from the override lists the hybrid host shares (game/overrides/).

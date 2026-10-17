@@ -538,11 +538,15 @@ TEST_CASE("collision gather: metadata it cannot keep stable falls back to the or
     SUBCASE("too many leaves") { expect_fallback([](Cpu&) { write_word(kGroups + 0x1C, 65537); }); }
     SUBCASE("too many triangles") { expect_fallback([](Cpu&) { write_word(kLeaves + 0x64, 1048577); }); }
     SUBCASE("no vertices") { expect_fallback([](Cpu&) { write_word(kLeaves + 0x5C, 0); }); }
-    SUBCASE("more vertices than ten-bit indices reach") { expect_fallback([](Cpu&) { write_word(kLeaves + 0x5C, 1025); }); }
+    SUBCASE("more vertices than ten-bit indices reach") {
+        expect_fallback([](Cpu&) { write_word(kLeaves + 0x5C, 1025); });
+    }
     SUBCASE("source vertices past guest memory") {
         expect_fallback([](Cpu&) { write_word(kLeaves + 0x58, kGuestBytes - 16); });
     }
-    SUBCASE("an output past guest memory") { expect_fallback([](Cpu&) { write_word(kObject + 0x48, kGuestBytes - 0x200); }); }
+    SUBCASE("an output past guest memory") {
+        expect_fallback([](Cpu&) { write_word(kObject + 0x48, kGuestBytes - 0x200); });
+    }
     SUBCASE("an output over the object") { expect_fallback([](Cpu&) { write_word(kObject + 0x48, kObject - 0x100); }); }
     SUBCASE("an output over the stack frame") {
         expect_fallback([frame](Cpu&) { write_word(kObject + 0x48, frame - 0x800); });

@@ -268,9 +268,9 @@ void packed_triangles(Cpu& c) {
         packed_triangles<false>(c);
 }
 
-// The mesh hierarchy for one query, the first half of the query loop: for each node, each group whose box overlaps, each leaf
-// whose box overlaps, transform the leaf's vertices and test its triangles. Locals live in the guest frame and are
-// reloaded where the original reloads them.
+// The mesh hierarchy for one query, the first half of the query loop: for each node, each group whose box overlaps,
+// each leaf whose box overlaps, transform the leaf's vertices and test its triangles. Locals live in the guest frame
+// and are reloaded where the original reloads them.
 void hierarchy(Cpu& c, const Bindings& binding) {
     const uint32_t frame = c.esp;
     c.eax = load32(c.esi + 0x10);
@@ -349,8 +349,9 @@ void convert_floor_result(Cpu& c, uint32_t ret) {
     game::recomp::crt_ftol(c.st0, c.esp, ret, c.ebp, c.x87_control, c.eax, c.ecx, c.edx);
 }
 
-// The grid for one query, the second half of the query loop from 0x00016819: the query box's cells (128 units each, wrapped modulo 32 in x and
-// z), each cell's 8-byte bucket in each grid of the object's list, each bucket's objects whose box (+12) overlaps.
+// The grid for one query, the second half of the query loop from 0x00016819: the query box's cells (128 units each,
+// wrapped modulo 32 in x and z), each cell's 8-byte bucket in each grid of the object's list, each bucket's objects
+// whose box (+12) overlaps.
 void grid(Cpu& c, const Bindings& binding) {
     using game::recomp::x87_f32;
     using game::recomp::x87_store_f64;

@@ -1,10 +1,15 @@
 #include <doctest/doctest.h>
 #include <game/recomp/cpu.h>
+#include <math/math.h>
+#include <matrix/matrix.h>
 #include <overrides.h>
+#include <rng.h>
 #include <typed_game_row.h>
 
 #include <array>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 #include "native_fixture.h"
 
@@ -53,4 +58,151 @@ TEST_CASE("typed native game rows preserve generic bridge results and guest stac
         compare_bridge<&wide_result, xkrnl::CallConv::Fastcall>(memory + skew, address + skew);
         compare_bridge<&float_result, xkrnl::CallConv::Cdecl>(memory + skew, address + skew);
     }
+}
+
+// --- run_unobserved_typed_game_row against both bridges, for each of the attachment simulation's helpers -----------
+
+namespace {
+using game::recomp::store32;
+using game::recomp::store_f32;
+
+constexpr uint32_t kStackTop = 0x2F0000;   // ESP at the call: the return address, then the stack arguments
+constexpr uint32_t kVectors = 0x50000;     // vector i at kVectors + 0x40 * i, four floats each
+
+uint32_t vector_at(uint32_t i) { return kVectors + 0x40 * i; }
+
+// The guest memory every helper may read: the matrix stack, the angle table, rotate_axis's K vector, the RNG state,
+// a few vectors. Hand-picked values.
+std::vector<uint8_t> helper_memory() {
+    std::vector<uint8_t> bytes(0x300000, 0xA5);
+    const uintptr_t previous = xmem::base();
+    xmem::set_base(reinterpret_cast<uintptr_t>(bytes.data()));
+    store32(game::matrix::kCurrentCellPointer, game::matrix::kCurrentCell);
+    store32(game::matrix::kCurrentCell, 0x100040);
+    store32(game::matrix::kScratchMatrix, 0xFFFC0);
+    store32(game::matrix::kAngleTable, 0x110000);
+    store32(0x22E5B0, 0x120000);
+    for (uint32_t i = 0; i < 4; ++i) store_f32(0x120000 + i * 4, 1.0f);
+    for (uint32_t i = 0; i < 16; ++i) store_f32(0x100040 + i * 4, float(int(i % 7) - 3) / 4);
+    for (uint32_t i = 0; i < 4096; ++i) {
+        store_f32(0x110000 + i * 8, float(int(i % 31) - 15) / 16);
+        store_f32(0x110004 + i * 8, float(int(i % 29) - 14) / 16);
+    }
+    store32(0x22E58C, 123);
+    store_f32(0x1E0E9C, 1.0f / 65536);
+    for (uint32_t v = 0; v < 8; ++v)
+        for (uint32_t lane = 0; lane < 4; ++lane)
+            store_f32(vector_at(v) + lane * 4, float(int(v * 3 + lane) - 5) / 3);
+    store32(vector_at(7) + 12, 0x1234);   // rotate_axis's angle, an integer lane
+    store32(kStackTop, 0x00ABCDEF);       // the caller's return address
+    xmem::set_base(previous);
+    return bytes;
+}
+
+struct Call {
+    uint32_t ecx, edx;
+    uint32_t stack[2];   // the stack arguments' dwords, at ESP + 4 and + 8
+};
+
+enum class Bridge { Generic, Typed, Unobserved };
+
+game::recomp::Cpu helper_entry(const Call& call) {
+    game::recomp::Cpu c{};
+    c.eax = 0xAABBCCDD;
+    c.ecx = call.ecx;
+    c.edx = call.edx;
+    c.ebx = 31; c.ebp = 37; c.esi = 41; c.edi = 43;
+    c.esp = kStackTop;
+    c.st0 = 1.25;
+    c.returns_float = 1;
+    c.x87_status = 0x20;
+    return c;
+}
+
+template <auto F, xkrnl::CallConv C>
+std::pair<game::recomp::Cpu, std::vector<uint8_t>> call_with(Bridge bridge, const Call& call) {
+    std::vector<uint8_t> bytes = helper_memory();
+    const uintptr_t previous = xmem::base();
+    xmem::set_base(reinterpret_cast<uintptr_t>(bytes.data()));
+    store32(kStackTop + 4, call.stack[0]);
+    store32(kStackTop + 8, call.stack[1]);
+    game::recomp::Cpu c = helper_entry(call);
+    if (bridge == Bridge::Generic)
+        native::run_game_row(c, xkrnl::portable_adapter<F, C>(), xkrnl::portable_call_shape<F, C>());
+    else if (bridge == Bridge::Typed)
+        native::run_typed_game_row<F, C>(c);
+    else
+        native::run_unobserved_typed_game_row<F, C>(c);
+    xmem::set_base(previous);
+    return {c, bytes};
+}
+
+template <auto F, xkrnl::CallConv C>
+void compare_bridges(const Call& call) {
+    const auto generic = call_with<F, C>(Bridge::Generic, call);
+    const auto typed = call_with<F, C>(Bridge::Typed, call);
+    const auto unobserved = call_with<F, C>(Bridge::Unobserved, call);
+    CHECK(std::memcmp(&typed.first, &generic.first, sizeof(game::recomp::Cpu)) == 0);
+    CHECK(std::memcmp(&unobserved.first, &generic.first, sizeof(game::recomp::Cpu)) == 0);
+    CHECK(typed.second == generic.second);
+    CHECK(unobserved.second == generic.second);
+}
+
+uint32_t float_bits(float f) { return game::recomp::bits_of(f); }
+}  // namespace
+
+TEST_CASE("unobserved typed game rows leave what both other bridges leave, for each attachment helper") {
+    using xkrnl::CallConv;
+    namespace m = game::math;
+    namespace x = game::matrix;
+    const uint32_t v0 = vector_at(0), v1 = vector_at(1), v2 = vector_at(2), v7 = vector_at(7);
+    // A fastcall with one stack argument copies it to ESP - 16 and zeroes that copy after the call (the keeper's
+    // return address moved over it): an output there must end up zero on every bridge, so the zero follows the call.
+    const uint32_t over_copy = kStackTop - 16;
+    compare_bridges<&game::rng_next_unit, CallConv::Cdecl>({0, 0, {0, 0}});
+    compare_bridges<&m::add, CallConv::Fastcall>({v0, v1, {v2, 0}});
+    compare_bridges<&m::add, CallConv::Fastcall>({v1, v1, {v1, 0}});          // every operand the same
+    compare_bridges<&m::add, CallConv::Fastcall>({over_copy, v1, {v2, 0}});   // the output over the argument copy
+    compare_bridges<&m::normalize, CallConv::Fastcall>({v0, v1, {0, 0}});
+    compare_bridges<&m::normalize, CallConv::Fastcall>({v1, v1, {0, 0}});
+    compare_bridges<&m::normalize_and_length, CallConv::Fastcall>({v0, v2, {0, 0}});
+    compare_bridges<&m::subtract, CallConv::Fastcall>({v0, v1, {v2, 0}});
+    compare_bridges<&m::subtract, CallConv::Fastcall>({over_copy, v2, {v1, 0}});
+    compare_bridges<&m::distance, CallConv::Fastcall>({v1, v2, {0, 0}});
+    compare_bridges<&m::normalize_to, CallConv::Fastcall>({v0, v2, {float_bits(2.5f), 0}});
+    compare_bridges<&m::sin_of, CallConv::Fastcall>({0x2345, 0, {0, 0}});
+    compare_bridges<&m::round_float, CallConv::Cdecl>({0, 0, {float_bits(2.5f), 0}});
+    compare_bridges<&m::round_float, CallConv::Cdecl>({0, 0, {float_bits(-7.75f), 0}});   // a negative EAX
+    compare_bridges<&m::length, CallConv::Fastcall>({v2, 0, {0, 0}});
+    compare_bridges<&m::add_scaled_in_place, CallConv::Fastcall>({v0, v1, {float_bits(0.75f), 0}});
+    compare_bridges<&m::add_scaled_in_place, CallConv::Fastcall>({over_copy, v1, {float_bits(0.75f), 0}});
+    compare_bridges<&x::store, CallConv::Fastcall>({0x60000, 0, {0, 0}});
+    compare_bridges<&x::push, CallConv::Cdecl>({0, 0, {0, 0}});
+    compare_bridges<&x::push_identity, CallConv::Cdecl>({0, 0, {0, 0}});
+    compare_bridges<&x::pop, CallConv::Cdecl>({0, 0, {0, 0}});
+    compare_bridges<&x::translate_by, CallConv::Fastcall>({v1, 0, {0, 0}});
+    compare_bridges<&x::transform_point, CallConv::Fastcall>({v0, v1, {0, 0}});
+    compare_bridges<&x::transform_point, CallConv::Fastcall>({v1, v1, {0, 0}});
+    compare_bridges<&x::transform_vector, CallConv::Fastcall>({v0, v2, {0, 0}});
+    compare_bridges<&x::rotate_axis, CallConv::Fastcall>({v7, 0, {0, 0}});
+}
+
+TEST_CASE("unobserved typed game rows: the comparison sees a missing argument-copy zero") {
+    // Negative control: the generic bridge given a shape whose callee leaves its stack argument (wrongly, for this
+    // fastcall) skips the post-call zero and pops less, and the comparison must see both.
+    using xkrnl::CallConv;
+    const Call call{vector_at(0), vector_at(1), {game::recomp::bits_of(0.75f), 0}};
+    const auto right = call_with<&game::math::add_scaled_in_place, CallConv::Fastcall>(Bridge::Unobserved, call);
+    std::vector<uint8_t> bytes = helper_memory();
+    const uintptr_t previous = xmem::base();
+    xmem::set_base(reinterpret_cast<uintptr_t>(bytes.data()));
+    store32(kStackTop + 4, call.stack[0]);
+    store32(kStackTop + 8, call.stack[1]);
+    game::recomp::Cpu c = helper_entry(call);
+    xkrnl::CallShape wrong = xkrnl::portable_call_shape<&game::math::add_scaled_in_place, CallConv::Fastcall>();
+    wrong.callee_pops = false;
+    native::run_game_row(c, xkrnl::portable_adapter<&game::math::add_scaled_in_place, CallConv::Fastcall>(), wrong);
+    xmem::set_base(previous);
+    CHECK(bytes != right.second);
+    CHECK(c.esp != right.first.esp);
 }
