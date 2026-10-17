@@ -64,3 +64,77 @@ log on all frames, both pairings.
 - `scePowerSetArmClockFrequency(444)` etc. returned success before the renderer and
   left the clocks unchanged; the clock step now runs after the renderer and falls
   back to the power configuration modes (spec M16-D10).
+
+## Logic catch-up: what skipping the draw changes (spec M16-D12)
+
+Question: may a tick run without its draw 0x00013930 and Present (game+0x74
+set after the update) without changing the game's later logic? Answer: no.
+The draw feeds two things back into later updates.
+
+Method (hybrid host, `win-x86-debug`, deterministic unpaced, warm `Z:`,
+`new_game.txt`, 120 virtual s): run A presents every tick; run B adds
+`--skip-draw-every 2`, which leaves every odd game tick unpresented and waits
+for the next field in place of its Present, so virtual time moves alike. Both
+write `--tick-hash-log` (the three hashed regions after each mode-0 update,
+before the draw); `--tick-dump` dumps chosen ticks for a byte comparison, with
+heap pointers masked and the manager's task table (game+0x98, 0x1DF4 slots)
+compared task by task. Comparisons use odd ticks, where both runs drew the
+previous tick, so values the draw leaves behind agree.
+
+- Ticks: both runs have the same 7,199 mode-0 ticks, game ticks 0 to 7,459
+  (loading screens, menu and garage timing equal). The global generator
+  0x0022E58C never differs.
+- The hashes differ from tick 2 on in all three regions, because the draw and
+  Present own words inside them. Logos and title (ticks 2 to 2,100): only
+  draw- or Present-owned words differ: the device wrapper's state caches
+  (0x001FA1D0, 0x00251D54/58/88), the clear colour 0x00264C14 (wrapper slot
+  +0x60, 0x0014D020), a draw method's colour 0x001EC028/0x001EC040 (0x00024400),
+  the Present wrapper's frame-rate meter (0x00154C30: 0x00264FF8/0x00264FFC
+  and its heap object), the draw statistics game+0x7C..+0x88 (wrapper slot
+  +0x2C), the draw lists and iterator game+0x7FAC/+0x7FB0/+0x83B4/+0x87EC..
+  +0x87F4 and task+0x40, plus, on even ticks, what the last draw computed
+  (view matrices 0x00264C60, texture transforms 0x0022E9C0 from 0x00159890,
+  per-object depth keys). All 9 tasks equal at tick 2,100.
+- From the attract demo (tick about 2,300) RNG2 0x00251F28 differs (tick
+  2,401: 0x6E71 against 0x6111), the process heap's free lists and committed
+  size differ, and later allocations land 0x3100 bytes apart. Task contents,
+  pointers masked: 112 of 113 equal at ticks 2,401 and 2,601; 38 to 40 of 46
+  at ticks 3,001 to 7,001. The rest are bytes no constructor writes (stale
+  heap contents, some shaped like heap entries; e.g. task class 0x001CD5C8
+  +0x10 and +0x12C4..+0x12CC) and one QPC-derived float of the media manager
+  (class 0x001C4F68 +0x188): the draw and Present read QPC, and each read
+  moves the virtual clock by 1 us.
+
+The two couplings, found by logging every RNG2 step's return address
+(pristine replacements, 0x00066950 hooked; experiment code, not committed):
+
+1. In the draw only 0x0003E3C0 steps RNG2 (returning to 0x0003E3F2, 203
+   steps in the run): the draw slot of the phased drawing object (vtable
+   0x001CA490, `game/src/text/`) steps it every third call per object. The
+   update steps it at 13 sites (the phased object's constructor 0x0003D810 and
+   the particle spawner's 0x00061C3B..0x00062E94).
+2. With that step sent to a dummy dword in both runs, RNG2 still diverges.
+   The first differing tick is 2,304: run A spawns particles at every tick of
+   the demo, run B only after drawn ticks. The emitter (vtable 0x001CB000)
+   counts in +0x15C how often its draw method 0x00064E30 (slot +0x4C) found it
+   in view (the wrapper's sphere test, slot +0x9C at 0x00153C50, CPU code) and
+   in range (0x0005FE80, against +0x1544). Its update 0x00062F50 (slot +0x44,
+   called only from the task runner at 0x00011089) returns without spawning
+   while +0x15C is 0 (0x00062FE3) and clears it at 0x00063746. Each spawn
+   (0x00062520) draws about 13 RNG2 values and allocates 0x88 bytes plus a
+   trail array.
+
+Neither can be kept cheaply on its own: both depend on the draw's traversal
+and view (which phased objects are drawn, which emitters are in view).
+Running the game's whole draw code on an undrawn tick and discarding only the
+Direct3D work would keep every game-side write, since the visibility test is
+the game's own CPU code. It saves only the draw entries: the repeat398
+partition puts about 16.6 ms of a 49 ms instrumented Vita frame in draw
+entries, 18.1 ms in object callbacks around them and 9.4 ms in update
+children. Skipping the draw outright saves all but the update (about 7 ms a
+tick at 444 MHz, estimated), so 2 ticks and 1 draw fit about 34 ms, but
+changes particles and RNG2 as above.
+
+The full catch-up implementation (a debt-bounded pacing policy, its unit
+tests with a fake clock and a `--logic-catchup`/`--no-logic-catchup` option,
+on by default on the Vita) waits for a ruling and is not in the repository.
