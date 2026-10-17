@@ -287,6 +287,20 @@ class FnvAndIdentityFileTests(BankTestCase):
 
 
 class CollectTests(BankTestCase):
+    def test_a_build_with_the_lowering_on_accepts_identities_collected_with_it_off(self):
+        # The PC routes' identities were collected with the lowering off. Every key in them is a strict NV2A program or
+        # a non-vertex program, all valid in a bank of a build with the lowering on, whose XBE scan adds the bounded ones.
+        self.tools.identity_value['fast_vertex_lowering'] = 1
+        self.tools.xvs_scan = [nv2a_key(9, lowering=1), nv2a_key(9)]
+        xbe = self.root / 'default.xbe'
+        xbe.write_bytes(b'XBEH')
+        write_identity(self.ids, nv2a_key(9), fvl=0)
+        write_identity(self.ids, combiner_key(2), fvl=0)
+        self.builder().collect([self.ids], xbe)
+        keys = {e['key_hex'] for e in self.manifest()['entries'] if e['family'] == 'nv2a-vertex'}
+        self.assertEqual(keys, {nv2a_key(9, lowering=1).hex(), nv2a_key(9).hex()})
+        self.assertEqual(len([e for e in self.manifest()['entries'] if e['family'] == 'combiner']), 1)
+
     def test_merges_folders_dedups_and_adds_synthetic_programs(self):
         other = self.root / 'ids2'
         write_identity(self.ids, nv2a_key(1))
@@ -908,17 +922,8 @@ class RealCompilerTests(unittest.TestCase):
             b.collect([ids], None)
             b.emit()
             b.compile()
-            # The synthetic bounded program has data-dependent branches in the shared clip tail (nv_window_w); the
-            # spec wants none (M17-D9), so verify reports it. Everything else must verify.
-            with self.assertRaises(gb.BankError) as raised:
-                b.verify(perf_timeout=15, jobs=4)
-            self.assertIn('data-dependent branch', str(raised.exception))
-            failed = [e for e in json.loads((root / 'work' / 'manifest.json').read_text())['entries']
-                      if not e['verify']['ok']]
-            self.assertTrue(failed)
-            for entry in failed:
-                self.assertEqual((entry['family'], entry['lowering']), ('nv2a-vertex', 'bounded'))
-            b.verify(perf_timeout=15, jobs=4, allow_bounded_branches=True)
+            # The bounded Cg is branch-free (spec M17-D9), so the synthetic bounded program verifies like the rest.
+            b.verify(perf_timeout=15, jobs=4)
             out = root / 'bank.bin'
             b.pack(out)
             summary = b.check(out)
@@ -928,7 +933,7 @@ class RealCompilerTests(unittest.TestCase):
             b2.collect([ids], None)
             b2.emit()
             b2.compile()
-            b2.verify(perf_timeout=15, jobs=4, allow_bounded_branches=True)
+            b2.verify(perf_timeout=15, jobs=4)
             out2 = root / 'bank2.bin'
             b2.pack(out2)
             self.assertEqual(out.read_bytes(), out2.read_bytes())

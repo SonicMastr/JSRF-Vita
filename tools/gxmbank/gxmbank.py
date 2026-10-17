@@ -743,9 +743,14 @@ class Builder:
                 if path.name != '%016x.gxmkey' % fnv1a64(ident.key):
                     raise BankError('%s: file name does not match the FNV-1a 64 hash of its key (%016x)'
                                     % (path, fnv1a64(ident.key)))
-                if ident.fast_vertex_lowering != identity['fast_vertex_lowering']:
+                # An FVL-off run draws every NV2A program strict, so its keys are all valid keys of an FVL-on bank
+                # (which holds the strict twin of every bounded program, spec M17-D11); only the bounded lowering
+                # is missing from them, and the XBE scan below adds it for every program ('both'). A run with the
+                # lowering on holds bounded keys an FVL-off bank must not carry, so that direction stays refused.
+                if ident.fast_vertex_lowering > identity['fast_vertex_lowering']:
                     raise BankError('%s was collected with fast-vertex-lowering %d; this build (gxm_emit_tool) has %d, '
-                                    'and a bank must be built with the value of the build that uses it'
+                                    'and a bank must be built with the value of the build that uses it (identities '
+                                    'collected with the lowering off are accepted by a build with it on)'
                                     % (path, ident.fast_vertex_lowering, identity['fast_vertex_lowering']))
                 add(ident.key, 'identities:' + folder.name, ident.description)
                 if ident.family == 'nv2a-vertex':
@@ -1182,7 +1187,8 @@ def main(argv=None):
     parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     parser.add_argument('--perf-timeout', type=int, default=60, help='seconds psp2shaderperf may take per program')
     parser.add_argument('--accept-bounded-branches', action='store_true',
-                        help='record, rather than fail, branches in a bounded vertex program (the shared clip tail has them)')
+                        help='record, rather than fail, branches in a bounded vertex program (an escape hatch: the bounded Cg is branch-free, '
+                             'so a branch is a defect to fix, not to accept)')
     args = parser.parse_args(argv)
     try:
         tools = make_tools(args)
