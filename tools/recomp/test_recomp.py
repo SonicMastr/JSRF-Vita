@@ -110,6 +110,14 @@ class Translation(unittest.TestCase):
     def setUpClass(cls):
         cls.t, cls.bodies = translate(FIXTURES)
 
+    def test_a_loop_back_edge_rereads_guest_memory(self):
+        # Spec M16-D9: with the base in a register, a loop whose body has no call could keep a guest dword in a
+        # register for good (CRI's idle-counter thread 0x0013B180 polls a flag another thread sets, and became `b .`).
+        # x86 reads memory on every iteration, so every backward jump passes a compiler barrier; a forward one does not.
+        text = body(self.bodies, 0x00011200)
+        self.assertIn("if (!zf) { JSRF_RC_LOOP_BARRIER(); goto L_0001120E; }", text)
+        self.assertIn("if (zf) goto L_00011216;", text)
+
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
         self.assertEqual(len(self.bodies), 38)

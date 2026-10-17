@@ -135,7 +135,7 @@ void f_00011200(Cpu& JSRF_RC_RESTRICT c) {
         }
         // 00011214: jne 0x1120e
         {
-            if (!zf) goto L_0001120E;
+            if (!zf) { JSRF_RC_LOOP_BARRIER(); goto L_0001120E; }
         }
     L_00011216:
         // 00011216: ret 8

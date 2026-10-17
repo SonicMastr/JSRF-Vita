@@ -8,6 +8,7 @@
 // (the game's whole-program optimization, spec M12-D13) finds it there afterwards.
 #include <xmem/guest.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -242,6 +243,13 @@ class DirectMemory {
     uint8_t* base_;
 };
 #undef JSRF_RC_ACCESS
+
+// Every backward jump of a translation (a loop) passes this (tools/recomp/emit.py goto_label, spec M16-D9). The x86
+// code reads guest memory on every iteration, and another guest thread may write it: CRI's idle-counter thread
+// 0x0013B180 counts until a flag another thread sets. With the base in a local a loop whose body has no call has
+// nothing else that makes the compiler read memory again, and GCC kept that flag in a register for good. A signal
+// fence orders the compiler only: no instruction, on every compiler.
+#define JSRF_RC_LOOP_BARRIER() std::atomic_signal_fence(std::memory_order_seq_cst)
 
 // --- Bit casts ---------------------------------------------------------------------------------------------------
 

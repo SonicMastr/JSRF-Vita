@@ -169,6 +169,15 @@ class FunctionEmitter:
             return self.tail_call_text(target)
         if target not in self.flow.insns:
             return self.tail_call_text(target)
+        return self.goto_label(insn, target)
+
+    def goto_label(self, insn, target):
+        """A jump to `target` inside the function. A backward jump closes a loop: x86 reads guest memory on every
+        iteration, and another guest thread may change it (CRI's idle-counter thread 0x0013B180 polls a flag), so the
+        jump passes a compiler barrier first. Without one, a loop whose body has no call could keep a guest dword in a
+        register for good once the base is a local (spec M16-D9). The barrier is no instruction."""
+        if target <= insn.address:
+            return f"{{ JSRF_RC_LOOP_BARRIER(); goto L_{target:08X}; }}"
         return f"goto L_{target:08X};"
 
     def pass_flags(self, target):
@@ -308,7 +317,7 @@ class FunctionEmitter:
         self.line(f"const uint32_t {target} = {self.read(insn, op)};")
         self.line(f"switch ({target}) {{")
         for t in sw.targets:
-            self.line(f"case {hexu(t)}: goto L_{t:08X};")
+            self.line(f"case {hexu(t)}: {self.goto_label(insn, t)}")
         for t in sw.outside:
             self.line(f"case {hexu(t)}: {self.tail_call_text(t)}")
         self.line(f"default: stop({hexu(insn.address)}, \"a switch target outside its table\");")
