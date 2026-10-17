@@ -5,6 +5,7 @@
 #include <iterator>
 #include "gles2/program_cache.h"
 #include "gles2/shader_identity_log.h"
+#include "../support/temp_path.h"
 using namespace rhi::gles2;
 
 namespace {
@@ -15,9 +16,8 @@ std::string read_file(const std::filesystem::path& path) {
 }  // namespace
 
 TEST_CASE("shader identity log: one file per identity, named by the identity alone, never rewritten") {
-    const auto folder = std::filesystem::temp_directory_path() / "jsrf_shader_identity_log_test";
-    std::filesystem::remove_all(folder);
-    std::filesystem::create_directories(folder);
+    const test_support::TempDir temp_dir("shader_identity_log");
+    const auto folder = temp_dir.path();
     // Identities hold arbitrary bytes, newlines and the record's length prefixes included.
     const std::string identity = std::string("JSRF GLES2 program v2 pair semantics\nbindings\n0 in_position\n") +
                                  "vertex 3\nabcfragment 2\n\x01z";
@@ -34,7 +34,6 @@ TEST_CASE("shader identity log: one file per identity, named by the identity alo
     CHECK(read_file(folder / name).size() == 3);
     // Only the finished file is left behind: no temporary names.
     CHECK(std::distance(std::filesystem::directory_iterator(folder), std::filesystem::directory_iterator()) == 1);
-    std::filesystem::remove_all(folder);
 }
 
 TEST_CASE("shader identity log: a folder that does not exist is an error") {

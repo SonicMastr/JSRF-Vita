@@ -19,6 +19,7 @@
 #include "mix_engine.h"
 #include "mixer.h"
 #include "sound_support.h"
+#include "../support/temp_path.h"
 
 using namespace xdsound;
 using namespace sound_test;
@@ -238,7 +239,8 @@ TEST_CASE("the mix clock renders exactly the frames between its ticks, whatever 
 }
 
 TEST_CASE("the WAV output writes a 48 kHz stereo 16-bit file whose sizes are right after every flush") {
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / "jsrf_wav_output_test.wav";
+    const test_support::TempDir temp_dir("wav_output");
+    const std::filesystem::path path = temp_dir.path() / "output.wav";
     std::string err;
     {
         std::unique_ptr<AudioOutput> wav = open_wav_output(path.string(), err);
@@ -270,5 +272,4 @@ TEST_CASE("the WAV output writes a 48 kHz stereo 16-bit file whose sizes are rig
     std::memcpy(last, &bytes[44 + 12], 4);
     CHECK(last[0] == 1);
     CHECK(last[1] == -1);
-    std::filesystem::remove(path);
 }

@@ -5,6 +5,7 @@
 
 #include <xkrnl/exports.h>
 #include "symbols/symbol_db.h"
+#include "../support/temp_path.h"
 
 using namespace host::symbols;
 namespace fs = std::filesystem;
@@ -14,8 +15,8 @@ static void write(const fs::path& p, const std::string& text) {
 }
 
 TEST_CASE("SymbolDb loads every symbols file and answers address queries") {
-    const fs::path dir = fs::temp_directory_path() / "jsrf_symdb_test";
-    fs::create_directories(dir);
+    const test_support::TempDir temp_dir("symdb");
+    const fs::path dir = temp_dir.path();
     write(dir / "functions.csv",
           "address,size,name,section,origin\n"
           "0x00011000,16,FUN_00011000,.text,game\n"
@@ -67,13 +68,15 @@ TEST_CASE("SymbolDb loads every symbols file and answers address queries") {
 TEST_CASE("SymbolDb::load reports a missing file") {
     SymbolDb db;
     std::string err;
-    CHECK_FALSE(db.load(fs::temp_directory_path() / "jsrf_no_such_dir", err));
+    const test_support::TempDir temp_dir("symdb_missing");
+    // A folder inside a fresh TempDir that is never created.
+    CHECK_FALSE(db.load(temp_dir.path() / "no_such_dir", err));
     CHECK(err.find("functions.csv") != std::string::npos);
 }
 
 TEST_CASE("SymbolDb::load rejects an unknown fs: access class") {
-    const fs::path dir = fs::temp_directory_path() / "jsrf_symdb_badclass_test";
-    fs::create_directories(dir);
+    const test_support::TempDir temp_dir("symdb_badclass");
+    const fs::path dir = temp_dir.path();
     write(dir / "functions.csv", "address,size,name,section,origin\n");
     write(dir / "xdk.csv", "address,name,library,callconv,redirect,prologue\n");
     write(dir / "kernel_imports.csv", "slot,thunk_address,ordinal,name\n");
@@ -93,7 +96,6 @@ TEST_CASE("SymbolDb::load rejects an unknown fs: access class") {
         write(dir / "fs_accesses.csv", header + row_prefix + cls + "\n");
         CHECK_MESSAGE(db.load(dir, err), cls, ": ", err);
     }
-    fs::remove_all(dir);
 }
 
 TEST_CASE("committed symbols/kernel_imports.csv agrees with the xkrnl export table") {

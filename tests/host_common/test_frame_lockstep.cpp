@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "lockstep/frame_lockstep.h"
+#include "../support/temp_path.h"
 
 using namespace host::lockstep;
 
@@ -64,8 +65,8 @@ LockstepHeader header() {
 }  // namespace
 
 TEST_CASE("a run compared with its own hash log agrees, and a poke is caught at its frame, region and tick") {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_frame_lockstep";
-    std::filesystem::remove_all(dir);
+    const test_support::TempDir temp_dir("frame_lockstep");
+    const std::filesystem::path dir = temp_dir.path();
     std::filesystem::create_directories(dir / "dump");
     std::string err;
 
@@ -135,12 +136,11 @@ TEST_CASE("a run compared with its own hash log agrees, and a poke is caught at 
                   kGameGlobalsEnd - kGameGlobalsBegin);
     CHECK(map == std::string("# jsrf-lockstep-dump 1\n# frame 2 tick 0\n") + globals_line);
     CHECK(std::filesystem::file_size(dir / "dump" / "heap.bin") == 0);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("a reference from another host build is refused before the run starts (spec M4b-R6)") {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_frame_lockstep_build";
-    std::filesystem::remove_all(dir);
+    const test_support::TempDir temp_dir("frame_lockstep_build");
+    const std::filesystem::path dir = temp_dir.path();
     std::filesystem::create_directories(dir);
     LockstepHeader other_build = header();
     other_build.host_sha1 = std::string(40, 'c');
@@ -152,12 +152,11 @@ TEST_CASE("a reference from another host build is refused before the run starts 
     CHECK(FrameLockstep::create(options, header(), g.env(), err) == nullptr);
     CHECK(err == "--hash-compare " + (dir / "reference.txt").string() + ": host-sha1: reference " + std::string(40, 'c') +
                      ", this run " + std::string(40, 'b'));
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("a reference with a different header is refused before the run starts (spec M4b-D9)") {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_frame_lockstep_header";
-    std::filesystem::remove_all(dir);
+    const test_support::TempDir temp_dir("frame_lockstep_header");
+    const std::filesystem::path dir = temp_dir.path();
     std::filesystem::create_directories(dir);
     LockstepHeader cold = header();
     cold.zcache_warm = false;
@@ -168,12 +167,11 @@ TEST_CASE("a reference with a different header is refused before the run starts 
     std::string err;
     CHECK(FrameLockstep::create(options, header(), g.env(), err) == nullptr);
     CHECK(err == "--hash-compare " + (dir / "reference.txt").string() + ": zcache: reference cold, this run warm");
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("a poke through a pointer writes behind it, and is skipped when the pointer is 0 or leads nowhere") {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_poke_pointer";
-    std::filesystem::remove_all(dir);
+    const test_support::TempDir temp_dir("poke_pointer");
+    const std::filesystem::path dir = temp_dir.path();
     std::filesystem::create_directories(dir);
     FakeGuest g;
     const uint32_t object = 0x0022E600;   // the "object" the pointer at 0x0022E5A0 points to
@@ -199,12 +197,11 @@ TEST_CASE("a poke through a pointer writes behind it, and is skipped when the po
     CHECK(logged("lockstep: poke *0x0022E5A4+0x10 at frame 1 skipped: the pointer is 0"));
     CHECK(logged("lockstep: poke *0x0022E5A8+0x0 at frame 1 skipped: 0x50000000 is not committed guest memory"));
     lockstep.reset();
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("a poke through a pointer may write into a committed heap run") {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_poke_heap";
-    std::filesystem::remove_all(dir);
+    const test_support::TempDir temp_dir("poke_heap");
+    const std::filesystem::path dir = temp_dir.path();
     std::filesystem::create_directories(dir);
     FakeGuest g;
     std::vector<uint8_t> heap(0x1000);   // a committed run at 0x12000000, as the game object's heap is
@@ -235,5 +232,4 @@ TEST_CASE("a poke through a pointer may write into a committed heap run") {
     std::memcpy(&written, &heap[0x100 + 0x34], 4);
     CHECK(written == 0x80000001u);
     lockstep.reset();
-    std::filesystem::remove_all(dir);
 }

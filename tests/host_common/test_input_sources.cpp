@@ -15,6 +15,7 @@
 #include "input/recording_input.h"
 #include "input/script.h"
 #include "input/script_input.h"
+#include "../support/temp_path.h"
 
 using host::input::Script;
 
@@ -74,7 +75,8 @@ TEST_CASE("ScriptInput leaves the ports a script does not name unplugged") {
 TEST_CASE("RecordingInput writes the first poll, every change and the disconnect, and replays to the same changes") {
     const Script script = parse_ok("3 0 START\n5 0 -\n8 0 disconnect\n");
     host::input::ScriptInput inner(script);
-    const std::filesystem::path file = std::filesystem::temp_directory_path() / "jsrf_test_recording.txt";
+    const test_support::TempDir temp_dir("recording");
+    const std::filesystem::path file = temp_dir.path() / "recording.txt";
     std::string err;
     std::unique_ptr<host::input::RecordingInput> recorder = host::input::RecordingInput::create(inner, file, err);
     REQUIRE_MESSAGE(recorder, err);
@@ -88,12 +90,12 @@ TEST_CASE("RecordingInput writes the first poll, every change and the disconnect
     CHECK(text == std::string(host::input::kScriptHeader) + "\n0 0 -\n3 0 START\n5 0 -\n8 0 disconnect\n");
     const Script recorded = parse_ok(text);
     CHECK(host::input::normalized_changes(recorded) == host::input::normalized_changes(script));
-    std::filesystem::remove(file);
 }
 
 TEST_CASE("RecordingInput passes rumble and port generations through to the source it wraps") {
     FakeInner inner;
-    const std::filesystem::path file = std::filesystem::temp_directory_path() / "jsrf_test_recording_passthrough.txt";
+    const test_support::TempDir temp_dir("recording_passthrough");
+    const std::filesystem::path file = temp_dir.path() / "recording.txt";
     std::string err;
     std::unique_ptr<host::input::RecordingInput> recorder = host::input::RecordingInput::create(inner, file, err);
     REQUIRE_MESSAGE(recorder, err);
@@ -102,7 +104,6 @@ TEST_CASE("RecordingInput passes rumble and port generations through to the sour
     CHECK(inner.rumbles == rumbles);
     CHECK(recorder->port_generation(2) == 42);
     recorder.reset();
-    std::filesystem::remove(file);
 }
 
 TEST_CASE("RecordingInput::create says which file it cannot create") {
@@ -164,7 +165,8 @@ TEST_CASE("LiveInput reads the keyboard through xplat") {
 
 TEST_CASE("a recording starts with the lockstep header when given one, and still parses as a script (amendment A9)") {
     FakeInner inner;
-    const std::filesystem::path file = std::filesystem::temp_directory_path() / "jsrf_test_recording_preamble.txt";
+    const test_support::TempDir temp_dir("recording_preamble");
+    const std::filesystem::path file = temp_dir.path() / "recording.txt";
     std::string err;
     std::unique_ptr<host::input::RecordingInput> recorder =
         host::input::RecordingInput::create(inner, file, err, "# jsrf-lockstep 1\n# xbe-sha1 x\n");
@@ -175,5 +177,4 @@ TEST_CASE("a recording starts with the lockstep header when given one, and still
     CHECK(text.rfind("# jsrf-lockstep 1\n# xbe-sha1 x\n" + std::string(host::input::kScriptHeader) + "\n", 0) == 0);
     std::optional<Script> script = host::input::parse_script(text, err);
     CHECK_MESSAGE(script, err);
-    std::filesystem::remove(file);
 }

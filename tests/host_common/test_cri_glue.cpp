@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "lockstep/cri_glue.h"
+#include "../support/temp_path.h"
 
 using namespace host::lockstep;
 
@@ -367,8 +368,8 @@ TEST_CASE("jsrf_cri_glue_services accepts the real symbols and refuses an xdk.cs
     CHECK(err.find("GetThreadPriority") != std::string::npos);
 
     // A copy of the symbols folder whose ResumeThread row is renamed: the check is by name and address.
-    const fs::path copy = fs::temp_directory_path() / "jsrf_cri_glue_symbols";
-    fs::remove_all(copy);
+    const test_support::TempDir copy_dir("cri_glue_symbols");
+    const fs::path copy = copy_dir.path();
     fs::copy(real, copy);
     std::ifstream in(copy / "xdk.csv", std::ios::binary);
     std::stringstream text;
@@ -383,5 +384,4 @@ TEST_CASE("jsrf_cri_glue_services accepts the real symbols and refuses an xdk.cs
     REQUIRE_MESSAGE(renamed.load(copy, err), err);
     CHECK_FALSE(jsrf_cri_glue_services(renamed, err));
     CHECK(err.find("xapi__FUN_00147DD2") != std::string::npos);
-    fs::remove_all(copy);
 }

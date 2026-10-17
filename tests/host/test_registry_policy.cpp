@@ -13,6 +13,7 @@
 #include "patch/redirect.h"
 #include "patch/registry.h"
 #include "patch/trap.h"
+#include "../support/temp_path.h"
 #include "symbols/symbol_db.h"
 
 using namespace host;
@@ -79,8 +80,8 @@ TEST_CASE("runs_original: the game's own code runs when the row is untouched or 
 }
 
 TEST_CASE("plan_xdk takes each row's section from functions.csv, and patched_functions lists what gets a JMP") {
-    const auto dir = std::filesystem::temp_directory_path() / "jsrf_policy_test";
-    std::filesystem::create_directories(dir);
+    const test_support::TempDir temp_dir("policy");
+    const auto& dir = temp_dir.path();
     auto write = [&](const char* name, const std::string& text) { std::ofstream(dir / name, std::ios::binary) << text; };
     write("functions.csv",
           "address,size,name,section,origin\n"
@@ -104,7 +105,6 @@ TEST_CASE("plan_xdk takes each row's section from functions.csv, and patched_fun
     CHECK(plan[1].outcome == patch::XdkOutcome::Trapped);   // XInitDevices: XPP, not registered
     CHECK(plan[2].outcome == patch::XdkOutcome::Trapped);   // D3D8
     CHECK(patch::patched_functions(plan) == std::set<uint32_t>{0x001BD5FA, 0x0018E460});
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("apply_xdk_plan leaves native code alone, traps or jumps to the replacement, and checks callconv") {

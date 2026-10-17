@@ -10,6 +10,7 @@
 #include "cli.h"
 #include "gxm_options.h"
 #include "log.h"
+#include "../support/temp_path.h"
 
 TEST_CASE("log lines carry time, thread and level") {
     CHECK(host::log::format_line(1234, 77, host::log::Level::Error, "TRAP x") == "[1234][77] ERROR: TRAP x");
@@ -114,7 +115,8 @@ TEST_CASE("parse_cli applies defaults and validates flags") {
 }
 
 TEST_CASE("write_crash and write put complete lines in the log file") {
-    const auto path = std::filesystem::temp_directory_path() / "jsrf_test_log_crash.log";
+    const test_support::TempDir temp_dir("log_crash");
+    const auto path = temp_dir.path() / "crash.log";
     std::string err;
     REQUIRE_MESSAGE(host::log::init(path, err), err);
     host::log::write(host::log::Level::Info, "before %d", 7);
@@ -137,7 +139,6 @@ TEST_CASE("write_crash and write put complete lines in the log file") {
 
     // Release the temp file (re-pointing the logger at NUL closes it) so it can be deleted.
     REQUIRE_MESSAGE(host::log::init("NUL", err), err);
-    std::filesystem::remove(path);
 }
 
 TEST_CASE("parse_cli reads --hidden-window and --run-for") {
@@ -215,10 +216,11 @@ TEST_CASE("parse_cli reads --probe-frames and --probe-dir") {
 TEST_CASE("parse_cli reads --input-script and --record") {
     const std::filesystem::path exe = "C:/jsrf/bin";
     std::string err;
-    const std::filesystem::path script = std::filesystem::temp_directory_path() / "jsrf_cli_test_script.txt";
+    const test_support::TempDir temp_dir("cli_input");
+    const std::filesystem::path script = temp_dir.path() / "script.txt";
     std::ofstream(script, std::ios::binary) << "1 0 START\n";
     const std::string script_text = script.string();
-    const std::string record_text = (std::filesystem::temp_directory_path() / "jsrf_cli_test_record.txt").string();
+    const std::string record_text = (temp_dir.path() / "record.txt").string();
     {
         char a0[] = "jsrf", a1[] = "--xbe", a2[] = "x.xbe", a3[] = "--input-script", a5[] = "--record";
         std::string s = script_text, r = record_text;
@@ -267,7 +269,6 @@ TEST_CASE("parse_cli reads --input-script and --record") {
         CHECK_FALSE(host::parse_cli(7, argv, exe, err).has_value());
         CHECK(err == "--record must name a different file than --input-script");
     }
-    std::filesystem::remove(script);
 }
 
 TEST_CASE("parse_cli reads --deterministic and --unpaced, and --unpaced needs --deterministic (spec M4b-D3)") {
@@ -299,8 +300,8 @@ TEST_CASE("parse_cli reads --deterministic and --unpaced, and --unpaced needs --
 
 TEST_CASE("parse_cli reads the lockstep options and their rules (spec M4b-D11, amendment A8)") {
     const std::filesystem::path exe = "C:/jsrf/bin";
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "jsrf_test_cli_lockstep";
-    std::filesystem::create_directories(dir);
+    const test_support::TempDir temp_dir("cli_lockstep");
+    const std::filesystem::path dir = temp_dir.path();
     std::ofstream(dir / "reference.txt") << "x";
     const std::string log = (dir / "h.txt").string(), reference = (dir / "reference.txt").string(), folder = dir.string();
     std::string err;
@@ -351,7 +352,8 @@ TEST_CASE("parse_cli reads the lockstep options and their rules (spec M4b-D11, a
 TEST_CASE("parse_cli reads --mute and --audio-dump, whose folder must exist (spec M6-D7, criterion 3)") {
     const std::filesystem::path exe = "C:/jsrf/bin";
     std::string err;
-    const std::string dump = (std::filesystem::temp_directory_path() / "jsrf_cli_test.wav").string();
+    const test_support::TempDir temp_dir("cli_audio_dump");
+    const std::string dump = (temp_dir.path() / "out.wav").string();
     {
         char a0[] = "jsrf", a1[] = "--xbe", a2[] = "default.xbe", a3[] = "--mute", a4[] = "--audio-dump";
         std::string d = dump;
@@ -872,7 +874,8 @@ TEST_CASE("M17 Task 22: --gxm-identities refuses a folder inside the repository 
 }
 
 TEST_CASE("M17-D22: option files take the gxm flags without a value and the paths with one") {
-    const std::filesystem::path file = std::filesystem::temp_directory_path() / "jsrf_gxm_options_test.cfg";
+    const test_support::TempDir temp_dir("gxm_options");
+    const std::filesystem::path file = temp_dir.path() / "options.cfg";
     {
         std::ofstream out(file, std::ios::binary);
         out << "--gxm-strict-bank\n--gxm-bank ux0:data/other/bank.bin\n";
@@ -888,8 +891,6 @@ TEST_CASE("M17-D22: option files take the gxm flags without a value and the path
     args.clear();
     CHECK_FALSE(host::read_option_file(file, args, err));
     CHECK(err.find("--gxm-half-chains takes no value") != std::string::npos);
-    std::error_code ec;
-    std::filesystem::remove(file, ec);
 }
 
 TEST_CASE("kUsage names the gxm options") {

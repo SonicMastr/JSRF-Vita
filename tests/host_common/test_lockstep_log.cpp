@@ -13,6 +13,7 @@
 #include "lockstep/header.h"
 #include "lockstep/poke.h"
 #include "lockstep/zcache.h"
+#include "../support/temp_path.h"
 
 using namespace host::lockstep;
 
@@ -229,8 +230,8 @@ TEST_CASE("parse_poke reads *<pointer>+<offset>=<dword>@<frame>: a dword behind 
 }
 
 TEST_CASE("the Z: cache is warm when a cache partition holds the marker and no copy is half done (plan ruling R14)") {
-    const std::filesystem::path u = std::filesystem::temp_directory_path() / "jsrf_test_zcache";
-    std::filesystem::remove_all(u);
+    const test_support::TempDir temp_dir("zcache");
+    const std::filesystem::path u = temp_dir.path();
     std::filesystem::create_directories(u / "cache" / "5");
     CHECK_FALSE(zcache_warm(u));
     const std::filesystem::path marker = u / "cache" / "5" / std::filesystem::path(kWarmCacheMarker);
@@ -239,13 +240,11 @@ TEST_CASE("the Z: cache is warm when a cache partition holds the marker and no c
     CHECK(zcache_warm(u));
     std::ofstream(u / "cache" / "5" / "Media" / "half.bin~") << "x";   // a copy in progress
     CHECK_FALSE(zcache_warm(u));
-    std::filesystem::remove_all(u);
 }
 
 TEST_CASE("an unreadable Z: cache counts as cold, reports why, and never throws (task 7 fix round 1)") {
-    const std::filesystem::path u = std::filesystem::temp_directory_path() / "jsrf_test_zcache_io";
-    std::filesystem::remove_all(u);
-    std::filesystem::create_directories(u);
+    const test_support::TempDir temp_dir("zcache_io");
+    const std::filesystem::path u = temp_dir.path();
     std::string io_error;
     // No cache folder at all: cold, and that is not an error.
     CHECK_FALSE(zcache_warm(u, &io_error));
@@ -254,5 +253,4 @@ TEST_CASE("an unreadable Z: cache counts as cold, reports why, and never throws 
     std::ofstream(u / "cache") << "x";
     CHECK_FALSE(zcache_warm(u, &io_error));
     CHECK_FALSE(io_error.empty());
-    std::filesystem::remove_all(u);
 }

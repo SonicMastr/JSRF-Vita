@@ -2,7 +2,6 @@
 // here is synthetic: a recording of the game holds its art (AGENTS rule 3), so nothing in the repository ever does.
 #include <doctest/doctest.h>
 
-#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -21,6 +20,7 @@
 #include "util/file.h"
 #include "../../host_native/frame_replay.h"
 #include "../rhi/rhi_test_helpers.h"
+#include "../support/temp_path.h"
 #include "gxm_identities.h"   // path_is_inside_repository
 #include "gxm/m17/program_keys.h"   // hash_bytes
 #include "../xshader/microcode_builder.h"
@@ -38,21 +38,10 @@ namespace xt = xshader_test;
 // A fresh folder under the system temporary directory, removed with the object.
 class TempFolder {
 public:
-    TempFolder() {
-        static std::atomic<int> counter{0};
-        path_ = fs::temp_directory_path() / ("jsrf_frame_record_test_" + std::to_string(counter++) + "_" +
-                                              std::to_string(reinterpret_cast<uintptr_t>(this)));
-        fs::remove_all(path_);
-        fs::create_directories(path_);
-    }
-    ~TempFolder() {
-        std::error_code ignore;
-        fs::remove_all(path_, ignore);
-    }
-    const fs::path& path() const { return path_; }
+    const fs::path& path() const { return dir_.path(); }
 
 private:
-    fs::path path_;
+    test_support::TempDir dir_{"frame_record"};
 };
 
 // A vertex program snapshot as libs/xd3d8/src/shaders.cpp creates one for a shader; `bounded_program` also builds the

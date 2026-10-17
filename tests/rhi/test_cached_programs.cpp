@@ -3,6 +3,7 @@
 #include "gles2/programs.h"
 #include <rhi/draw_types.h>
 #include <rhi/vertex_payload.h>
+#include "../support/temp_path.h"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -578,9 +579,8 @@ TEST_CASE("Programs vertex pairs: the identity log holds the strict pair of ever
     for (const bool points : {false,true}) {
         for (const bool combiners : {false,true}) {
             CAPTURE(points); CAPTURE(combiners);
-            const auto folder = std::filesystem::temp_directory_path() / "jsrf_gles2_bounded_identity_log_test";
-            std::filesystem::remove_all(folder);
-            std::filesystem::create_directories(folder);
+            const test_support::TempDir temp_dir("gles2_bounded_identity_log");
+            const auto folder = temp_dir.path();
             const std::string bounded = identity_of(true,points,combiners,folder.string());
             // What an ordinary run, with no bounded pair, admits for the same draw: the pair the log must also hold.
             const std::string strict = identity_of(false,points,combiners,"");
@@ -590,14 +590,12 @@ TEST_CASE("Programs vertex pairs: the identity log holds the strict pair of ever
             const auto identities = logged(folder);
             CHECK(has(identities,bounded));
             CHECK(has(identities,strict));
-            std::filesystem::remove_all(folder);
         }
     }
 
     // A strict draw logs its own pair only: there is no twin of a pair that is already the strict one.
-    const auto folder = std::filesystem::temp_directory_path() / "jsrf_gles2_strict_identity_log_test";
-    std::filesystem::remove_all(folder);
-    std::filesystem::create_directories(folder);
+    const test_support::TempDir strict_temp_dir("gles2_strict_identity_log");
+    const auto folder = strict_temp_dir.path();
     const size_t startup = [&] {
         CacheContext context; gles2::Programs programs(gl,&context);
         std::string why; REQUIRE(programs.create(why));
@@ -606,7 +604,6 @@ TEST_CASE("Programs vertex pairs: the identity log holds the strict pair of ever
     const std::string strict = identity_of(false,false,false,folder.string());
     CHECK(logged(folder).size() == startup + 1);
     CHECK(has(logged(folder),strict));
-    std::filesystem::remove_all(folder);
 }
 
 TEST_CASE("Programs vertex pairs: a deferred draw gets its pair from its own arena bytes") {
