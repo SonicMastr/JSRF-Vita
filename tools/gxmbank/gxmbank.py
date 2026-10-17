@@ -3,7 +3,8 @@
 
 The renderer asks the offline bank for a program by key (rhi::gxm::m17::program_keys.h). This tool builds that bank:
 
-  collect   merge identity folders (--gxm-identities, host_common/gxm_identities.h) and the XBE's NV2A programs
+  collect   merge identity folders (--gxm-identities, host_common/gxm_identities.h), the device's miss files
+            (--misses, libs/rhi/src/gxm/m17/miss_policy.h) and the XBE's NV2A programs
   emit      write each key's Cg with the current emitters (gxm_emit_tool, tools/gxmbank/emit_tool.cpp)
   compile   psp2cgc, one program per folder, at the level the family needs (fallback recorded)
   verify    GXP and SDB checks, psp2cgnm reflection against the CPU layout, psp2shaderperf cost and branch checks
@@ -175,6 +176,35 @@ def parse_identity_file(text, name='identity file'):
         raise BankError('%s: the key bytes name another family than "%s"' % (name, fields['family']))
     return IdentityFile(fields['family'], key, fields['state'], int(fields['fast-vertex-lowering']),
                         fields['levers'], fields['description'])
+
+
+def parse_miss_file(text, name):
+    """The device's miss file (spec M17-D11, miss_policy.h): one "vertex <hex>" or "fragment <hex>" line per missed key,
+    the hex being the key's canonical bytes, the same as an identity file's `key:` line. Returns (line number, key)
+    pairs. A line that is not that, or whose kind disagrees with the key's family, stops the build naming the line."""
+    keys = []
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        where = '%s:%d' % (name, number)
+        kind, _, hex_text = line.partition(' ')
+        hex_text = hex_text.strip()
+        if kind not in ('vertex', 'fragment') or not hex_text:
+            raise BankError('%s: expected "vertex <hex>" or "fragment <hex>", found "%s"' % (where, line[:60]))
+        try:
+            key = bytes.fromhex(hex_text)
+        except ValueError:
+            raise BankError('%s: the key is not hexadecimal: "%s"' % (where, hex_text[:60]))
+        try:
+            family = family_of_key(key)
+        except BankError as error:
+            raise BankError('%s: %s' % (where, error))
+        is_vertex = family in ('nv2a-vertex', 'fixed-vertex')
+        if is_vertex != (kind == 'vertex'):
+            raise BankError('%s: a %s line holds a %s key (%s)' % (where, kind, 'vertex' if is_vertex else 'fragment', family))
+        keys.append((number, key))
+    return keys
 
 
 def family_of_key(key):
@@ -700,10 +730,12 @@ class Builder:
         return self.work / 'e' / entry['id']
 
     # -- collect --
-    def collect(self, identity_dirs, xbe):
+    def collect(self, identity_dirs, xbe, miss_files=()):
         require_outside_repository(self.work, 'work folder')
         for folder in identity_dirs:
             require_outside_repository(folder, 'identity folder')
+        for miss_file in miss_files:
+            require_outside_repository(miss_file, 'miss file')
         if xbe is not None:
             require_outside_repository(xbe, 'XBE')
         identity = self.tools.identity()
@@ -756,6 +788,19 @@ class Builder:
                 if ident.family == 'nv2a-vertex':
                     identity_nv2a.add('%016x' % fnv1a64(ident.key))
                 files += 1
+        # The keys a device run missed (spec M17-D11), for the next bank. Their derivation state is unknown, so they are
+        # held to the identity rule: a bounded NV2A key needs a build with the lowering on, which is the build that
+        # produced the miss.
+        for miss_file in miss_files:
+            miss_file = Path(miss_file)
+            if not miss_file.is_file():
+                raise BankError('miss file %s does not exist' % miss_file)
+            for number, key in parse_miss_file(miss_file.read_text(encoding='utf-8'), miss_file.name):
+                if family_of_key(key) == 'nv2a-vertex' and len(key) > 1 and key[1] == 1 and                         not identity['fast_vertex_lowering']:
+                    raise BankError('%s:%d is a bounded NV2A key, collected with fast-vertex-lowering 1; this build '
+                                    '(gxm_emit_tool) has 0, and a bank must be built with the value of the build that '
+                                    'uses it' % (miss_file.name, number))
+                add(key, 'misses:' + miss_file.name, 'missed on the device')
         scan = None
         scan_ids = set()
         if xbe is not None:
@@ -791,6 +836,7 @@ class Builder:
                                     'description': 'synthetic program from the repository'}
         manifest = {'schema': MANIFEST_SCHEMA, 'identity': identity, 'compiler': compiler,
                     'sources': {'identity_folders': [Path(f).name for f in identity_dirs], 'identity_files': files,
+                                'miss_files': [Path(f).name for f in miss_files],
                                 'xbe': None if xbe is None else {'name': Path(xbe).name, 'scan': scan}},
                     'entries': [entries[k] for k in sorted(entries)]}
         self.carry_over_results(manifest)
@@ -1176,6 +1222,8 @@ def main(argv=None):
     parser.add_argument('command', choices=['collect', 'emit', 'compile', 'verify', 'pack', 'check', 'report', 'build'])
     parser.add_argument('--work', required=True, type=Path, help='work folder (outside the repository)')
     parser.add_argument('--identities', nargs='*', type=Path, default=[], help='identity folders (*.gxmkey)')
+    parser.add_argument('--misses', nargs='*', type=Path, default=[],
+                        help='miss files the device wrote (--gxm-miss-file): "vertex <hex>" / "fragment <hex>" lines')
     parser.add_argument('--xbe', type=Path, help='default.xbe, scanned for every NV2A program')
     parser.add_argument('--bank', type=Path, help='bank file to write (pack, build) or read (check, report)')
     parser.add_argument('--emit-tool', type=Path)
@@ -1196,7 +1244,7 @@ def main(argv=None):
         steps = {'build': ['collect', 'emit', 'compile', 'verify', 'pack', 'check']}.get(args.command, [args.command])
         for step in steps:
             if step == 'collect':
-                builder.collect(args.identities, args.xbe)
+                builder.collect(args.identities, args.xbe, args.misses)
             elif step == 'emit':
                 builder.emit()
             elif step == 'compile':

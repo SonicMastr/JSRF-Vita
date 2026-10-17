@@ -348,6 +348,66 @@ class CollectTests(BankTestCase):
             self.builder().collect([self.ids], None)
 
 
+class MissFileTests(BankTestCase):
+    """The device's miss file (spec M17-D11, miss_policy.h: "vertex <hex>" / "fragment <hex>") feeds the next bank."""
+
+    def write_misses(self, *lines, name='gxm-misses.txt'):
+        path = self.root / 'device' / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(''.join(line + '\n' for line in lines), encoding='utf-8', newline='\n')
+        return path
+
+    def test_missed_keys_join_the_set_and_merge_with_identities(self):
+        write_identity(self.ids, combiner_key(2))
+        misses = self.write_misses('fragment ' + combiner_key(2).hex(), 'fragment ' + stage_key(3).hex(),
+                                   'vertex ' + fixed_key(4).hex(), '', 'vertex ' + nv2a_key(5).hex())
+        self.builder().collect([self.ids], None, [misses])
+        manifest = self.manifest()
+        by_key = {e['key_hex']: e for e in manifest['entries'] if e['family'] != 'synthetic'}
+        self.assertEqual(set(by_key), {combiner_key(2).hex(), stage_key(3).hex(), fixed_key(4).hex(), nv2a_key(5).hex()})
+        self.assertEqual(sorted(by_key[combiner_key(2).hex()]['origins']), ['identities:ids', 'misses:gxm-misses.txt'])
+        self.assertEqual(by_key[stage_key(3).hex()]['origins'], ['misses:gxm-misses.txt'])
+        self.assertEqual(manifest['sources']['miss_files'], ['gxm-misses.txt'])
+
+    def test_a_miss_file_alone_is_enough(self):
+        misses = self.write_misses('fragment ' + stage_key(3).hex())
+        self.builder().collect([], None, [misses])
+        self.assertEqual(len([e for e in self.manifest()['entries'] if e['family'] == 'stage']), 1)
+
+    def test_a_bounded_miss_brings_its_strict_twin(self):
+        self.tools.identity_value['fast_vertex_lowering'] = 1
+        misses = self.write_misses('vertex ' + nv2a_key(7, lowering=1).hex())
+        self.builder().collect([], None, [misses])
+        keys = {e['key_hex'] for e in self.manifest()['entries'] if e['family'] == 'nv2a-vertex'}
+        self.assertEqual(keys, {nv2a_key(7, lowering=1).hex(), nv2a_key(7).hex()})
+
+    def test_a_bounded_miss_is_refused_by_a_build_without_the_lowering(self):
+        misses = self.write_misses('vertex ' + nv2a_key(7, lowering=1).hex())
+        with self.assertRaisesRegex(gb.BankError, 'fast-vertex-lowering'):
+            self.builder().collect([], None, [misses])
+
+    def test_malformed_lines_are_refused_naming_the_line(self):
+        for line, reason in (('vertex', 'vertex <hex>'), ('texture 00', 'vertex <hex>'), ('vertex zz', 'hexadecimal'),
+                             ('vertex ' + combiner_key(2).hex(), 'fragment key'),
+                             ('fragment ' + nv2a_key(1).hex(), 'vertex key'), ('fragment 09', 'family')):
+            with self.subTest(line=line):
+                misses = self.write_misses(line)
+                with self.assertRaisesRegex(gb.BankError, r'gxm-misses\.txt:1.*' + reason):
+                    self.builder().collect([], None, [misses])
+
+    def test_a_missing_file_is_refused(self):
+        with self.assertRaisesRegex(gb.BankError, 'does not exist'):
+            self.builder().collect([], None, [self.root / 'device' / 'nothing.txt'])
+
+    def test_a_miss_file_inside_the_repository_is_refused(self):
+        repo = self.root / 'checkout'
+        (repo / '.git').mkdir(parents=True)
+        path = repo / 'misses.txt'
+        path.write_text('fragment ' + stage_key(3).hex() + '\n', encoding='utf-8')
+        with self.assertRaisesRegex(gb.BankError, 'inside the repository'):
+            self.builder().collect([], None, [path])
+
+
 class EmitAndRegenerationTests(BankTestCase):
     def test_emit_writes_one_cg_per_entry_with_its_digest(self):
         b = self.through_emit([combiner_key(1), nv2a_key(2)])

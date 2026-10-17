@@ -559,7 +559,7 @@ All files are C++17 with no libgxm include. Types that mirror libgxm enums are p
 
 **Interfaces:**
 - Consumes: Task 12's `KeyDeriver`.
-- Produces: identity files `<fnv64 of key text>.gxmkey`. Each holds the key as canonical text, the normal or compat flag, the fast-vertex-lowering value, the lever states under measurement, and the patched keys.
+- Produces: identity files `<fnv64 of key text>.gxmkey`. Each holds the key as canonical text, the normal or compat flag, the fast-vertex-lowering value, and the lever states under measurement (patched programs are made at run time and need no identity files, spec M17-D10).
 
 - [ ] **Step 1:** Write the tests:
   - a synthetic FrameList with one NV2A bounded draw writes the bounded, strict and compat keys;

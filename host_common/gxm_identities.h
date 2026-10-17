@@ -21,7 +21,8 @@
 //                                            authoritative content: encode_key's bytes (program_keys.h), which decode_key
 //                                            reads back and tools/gxmbank mirrors. The miss file's "vertex <hex>" and
 //                                            "fragment <hex>" lines (miss_policy.h) use the same hex, so a miss file
-//                                            feeds the bank builder like an identity folder does.
+//                                            feeds the bank builder like an identity folder does
+//                                            (tools/gxmbank --misses).
 //   state: normal|compat|both                the derivation state of the first draw that produced the key: "both" when its
 //                                            normal and compat keys are the same (every vertex key; a fragment key of a
 //                                            draw whose texture reads do not depend on --gxm-gles2-compat). A collector

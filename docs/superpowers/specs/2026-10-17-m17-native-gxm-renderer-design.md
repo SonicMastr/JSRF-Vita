@@ -357,9 +357,12 @@ literals and default uniforms, and register buffers are placed first (SDK tutori
   newlib's `memcmp` is a byte loop). A miss writes the block once, where vitaGL copies it twice and re-sends its default
   buffer; the census sizes slots as if every draw missed (3,072 bytes for a relative-addressed program, 16 bytes per
   static binding, each rounded up to 64) and reports the hit rate separately.
-- The bank build records each program's SA count and primary-program `lda` count, from `psp2shaderperf` for fragment
-  and bounded vertex programs and from a disassembly scan (with a timeout) for strict vertex programs, on which
-  `psp2shaderperf` hangs. A program whose register buffers fit in 128 SA must show no primary-program `lda` reading a register buffer (reads of
+- The bank build records each program's SA count and primary-program `lda` count from `psp2shaderperf`, with a
+  timeout (`--perf-timeout`, 60 s). It does not finish on strict NV2A vertex programs (246 of 248 in the spikes): for
+  those the manifest records `source: timeout` with no SA, `lda` or mode, and a count of branching constructs in the
+  emitted Cg instead; the `lda` rule below is therefore applied to the programs `psp2shaderperf` finishes, and a strict
+  program's placement is qualified by the device fixtures. A disassembly scan that would record them is not
+  implemented. A program whose register buffers fit in 128 SA must show no primary-program `lda` reading a register buffer (reads of
   a declared `memory_buffer`, such as the 192-entry relative-addressed constant file, are `lda` by design and are only
   counted); one that
   does not fit is reported with its demoted count (the compiler loads demoted data in the primary program). The bank
@@ -443,8 +446,8 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   that fails at a level is built at the next lower one, recorded in the bank manifest.
 - **Parallel mode**: bounded vertex programs and all fragment programs contain no data-dependent branches, checked
   with `psp2shaderperf` at bank build time. Strict programs keep their data-dependent helpers (`nv_add`,
-  `nv_colour4`); `psp2shaderperf` hangs on them, so the build records their mode from a disassembly branch scan with a
-  timeout. A branch-free strict helper set is a separate, fixture-qualified change.
+  `nv_colour4`); `psp2shaderperf` does not finish on them, so the build records a count of the branching constructs in
+  their emitted Cg source (a disassembly branch scan is not implemented). A branch-free strict helper set is a separate, fixture-qualified change.
   The bounded Cg (`VertexArithmetic::Bounded` in the Cg dialect only) is branch-free for every input, not only for the
   values a bounded program usually produces: its window tail's `nv_window_w` (`nv2a_vertex_cg.cpp`), the helpers
   `nv_add`, `nv_mul`, `nv_rcp`, `nv_rcc`, `nv_rsq`, `nv_colour` and the EXP, LOG and LIT helpers (`glsl_vertex.cpp`,
@@ -518,7 +521,9 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   `frames.preserve_all()` as the census does, and runs the gxm renderer's own portable key derivation over every
   FrameList as an observer around the null backend, keeping from frame 1 every piece of persistent state it reads: a
   texture table with alpha levels, the vertex scan, the per-binding sampler classes and the fragment bits derived from
-  vertex programs. It also writes each patched key. The collector build must match the Vita build's options; the
+  vertex programs. It writes one identity file per bank key and none for patched programs: those are made at run time
+  from a bank GXP and the draw's vertex layout or blend, are bounded by the census (36 vertex and 25 fragment per route,
+  `report_statistics`' patcher line counts them) and need no collection. The collector build must match the Vita build's options; the
   identity files record them. The NV2A vertex family is seeded from the static XBE scan (`tools/gxm/vertex_bank.py
   --scan`: all programs, both lowerings and the point variant), so it is complete by construction; routes supply the
   stage, combiner and fixed-function keys.
@@ -534,8 +539,9 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   over the four routes of M17-D3.
 - **Build**: a new bank builder compiles the collected keys with `psp2cgc`, regenerates each program's Cg from its key
   with the current emitter and refuses a byte mismatch, verifies each GXP (checks equivalent to `sceGxmProgramCheck`,
-  sizes, the SDB's options), and packs one file: a header, a sorted key table and 16-byte-aligned GXPs. It refuses
-  inputs (identities, miss files) and output inside the repository.
+  sizes, the SDB's options), and packs one file: a header, a sorted key table and 16-byte-aligned GXPs. It reads
+  identity folders and the device's miss files (`--misses`, one `vertex <hex>` or `fragment <hex>` line per key) and
+  refuses inputs (identities, miss files) and output inside the repository.
 - **Delivery**: a file on `ux0:` (`--gxm-bank <path>`, default `ux0:data/jsrf/gxm-bank.bin`), loaded once into the
   CDRAM bank block at renderer start. Rebuilding it needs no relink.
 
