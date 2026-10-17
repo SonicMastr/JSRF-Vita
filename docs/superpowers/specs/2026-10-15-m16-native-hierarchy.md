@@ -339,3 +339,68 @@ as the full-body corpus. A combined qualification runner must report failure
 when either phase throws; a prior successful phase cannot leave its result zero.
 Do not mask or repair FPSCR to hide compiler comparison-order changes. Investigate
 and optimize code generation, then measure the exact qualified image in JSRF.
+
+## Adoption in the repository (fold of the build417 chain)
+
+The private build417 chain that produced the measured Vita candidate is folded
+into readable source. Four native entries are now part of `jsrf-native` on every
+target, installed by `host_native/boot.cpp` after the decompiled game rows, in
+this order: model walker 0x0005E9B0, collision gather 0x000163D0, material
+record 0x0005C840, attachment simulation 0x00015520. Each checks its original's
+entry bytes in the XBE (read-only, from Ghidra) and logs one line:
+
+- `native model walker: 0x0005E9B0 with eight selected typed helpers`;
+- `native collision gather: 0x000163D0 with six retained helpers`
+  (entry bytes `55 8B EC 83 E4 F8 83 EC 50`, RET at 0x000169C2);
+- `native material record: 0x0005C840 with four selected typed helpers`;
+- `native attachment: 0x00015520 with nineteen selected typed helpers`
+  (entry bytes `55 8B EC 83 E4 E0 81 EC 94 00 00 00`, RET at 0x00015B9A).
+
+Rulings for the collision gather (`host_native/runtime/collision_gather.*`):
+
+- The body is the qualified private run 342 candidate: the metadata
+  qualification (bounds, stability against the frame, the object, the vertex
+  buffer and the matrix, the output overlap checks, the reserved-selector test)
+  runs before any guest write; a failing object runs the original's translation.
+  A query list with no query returns natively.
+- It installs whatever the write hook is (fold ruling R2): every write goes
+  through the hook when there is one, re-read at each write, and the packed
+  triangle loop chooses once per leaf, after its last helper returns.
+- It is skipped (`installed=false`) unless the four matrix rows it calls
+  (0x001BA9C0 push, 0x001BA8F0 load, 0x001BABA0 transform_points,
+  0x001BAA50 pop) are the selected game rows, as its siblings are, so
+  `--replacements none` keeps every translation for the M15 null comparison.
+- Its six helpers (those four and the CRT's floor and ceil, 0x0017C61D and
+  0x0017C54F) are called through their dispatch slots, read at each call. The
+  installer resolves them with `dispatch_entries()`, never through generated
+  symbol names, and requires RET 0 at 0x000163D0.
+- Guest memory for its bounds checks is the image and the arena,
+  0x00000000..0x0A000000 (`kArenaBase + kArenaBytes`), not the kernel-state slot.
+
+Rulings for the attachment simulation (`host_native/runtime/attachment_*`):
+
+- The body is the qualified private run 369 candidate, with portable forced-inline
+  stores that resolve the guest base at every write (never DirectMemory).
+- Its nineteen helpers run through `run_unobserved_typed_game_row`
+  (`typed_game_row.h`): the same guest stack and registers as
+  `run_typed_game_row`, without the write-observer branch. The installer requires
+  a null write hook, all nineteen rows selected exactly, RET 0 and an unowned
+  slot.
+
+Both units keep the code generation they were measured with: `-Os` for the
+collision gather, `-Os -fno-strict-aliasing` for the attachment installer (which
+inlines the body), on GCC and Clang only.
+
+Dropped in the fold: the private counters, the 25-second preboot collision
+probe, the oracle images and generated originals (game data, rule 3), the hash
+pins and the `-D` symbol-rename test seams. Their coverage moved to
+`tests/native/`: `test_model_walker.cpp` (the walker over hand-built graphs with
+a fake call policy), `test_collision_gather.cpp` (hand-worked collision scenes,
+every fallback, the exceptional-float compare matrix over four stack skews and
+four rounding controls, the write-hook cases and the exhaustive selector test),
+`test_attachment_install.cpp` (installer ownership and the installed body
+against the same body over generic bridges) and `test_typed_game_row.cpp` (the
+unobserved bridge against both other bridges for each helper). On the desktop,
+`integration_native` now runs the collision gather and the attachment
+simulation on x64, and must still match the hybrid host's `--recompiled all`
+hash log frame for frame.

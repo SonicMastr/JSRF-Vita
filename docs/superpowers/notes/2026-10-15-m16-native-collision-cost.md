@@ -103,3 +103,22 @@ profile and exact caveats. Private sources/tests/build logs are in the local
 native-collision281-v1 andnative-collision283-v1 directories. No new GPU timing
 trace belongs to these CPU trials. Separate official live279 and invalid
 high/high271 retain their own identities.
+
+## Adoption (fold of build417)
+
+The 342 body is now `host_native/runtime/collision_gather.{h,cpp}`, installed by
+`collision_gather_install.cpp` and logged as `native collision gather:
+0x000163D0 with six retained helpers`. The counters and the preboot probe are
+gone; the probe's coverage is `tests/native/test_collision_gather.cpp`, on
+hand-built scenes. Installation rulings are in the native-hierarchy spec
+("Adoption in the repository"). No new device measurement belongs to the fold.
+
+A temporary local count (not committed, fold ruling R4) on the x64 desktop
+`new_game.txt` route (60 virtual seconds, deterministic, every row on) saw 2,455
+native calls and about 1,400 fallbacks, the fallbacks all after the garage loads
+and all at one check: the worst-case output span (every triangle of the
+hierarchy times the query count, plus one record) overlaps the object, the
+frame, the matrix or the vertex buffer. The result is still exact (the fallback
+runs the original), and `integration_native` and the Linux GCC run match the
+hybrid host frame for frame. A tighter output bound would widen native coverage
+but needs its own qualification.

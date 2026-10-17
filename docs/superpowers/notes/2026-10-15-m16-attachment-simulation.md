@@ -98,7 +98,7 @@ source/build records and installer host tests. Its seal is
 Both180-second runs complete with zero CPU vertex fallbacks:87,940 control GPU
 draws and90,587 candidate draws. Each max-buffer1000ms requested CPU capture
 contains13 complete updates,26 late functions and52 simulation calls. Count
-only scheduled time on the owning game thread on cores0â€“2.
+only scheduled time on the owning game thread on cores0-2.
 
 | Scope | Control ms/update | Candidate ms/update |
 |---|---:|---:|
@@ -208,7 +208,7 @@ vertex fallbacks. Its484,703 samples span1088.289622ms and contain14 complete
 updates,28 late calls and56 simulations. Simulation measures0.638743ms/update
 (29.08% below359); attachments0.755770ms (24.18% lower); whole update9.569394ms
 (2.75% lower). Thus both candidate windows support a local simulation reduction
-of29.08–31.74% and whole-update reduction1.96–2.75%. The control retains one
+of29.08-31.74% and whole-update reduction1.96-2.75%. The control retains one
 window, and neighboring updates are correlated; these are observed matched
 window results, not population confidence bounds or project-wide CPU savings.
 
@@ -220,7 +220,7 @@ and restoration closure are sealed by
 `Attachment-359-369-repeat371-comparison.md/json` records the comparison.
 The owned app is absent; prior options and HUD are restored and read back.
 
-### Further wrapper follow-up370–381
+### Further wrapper follow-up370-381
 
 The retained370 candidate inlines x87 load/store wrappers without changing the
 source arithmetic. Compile-only ARM removes42 calls, but real ARM372 fails a
@@ -306,3 +306,14 @@ Agent preparing three corrected private envelopes/reflection proof, not a
 measured GPU improvement. Agent386 investigating opaque-stage scan CPU cost.
 All work preserves VitaGL, cores0-2, zero CPU vertex fallback, existing clocks,
 pacing, memory limits and profiling output location.
+
+## Adoption (fold of build417)
+
+The 369 body is now `host_native/runtime/attachment_simulation.h`, its bridge
+`run_unobserved_typed_game_row` in `typed_game_row.h`, installed by
+`attachment_install.cpp` and logged as `native attachment: 0x00015520 with
+nineteen selected typed helpers`. The private source-hash checks and the `-D`
+rename seam are gone; `tests/native/test_attachment_install.cpp` and
+`test_typed_game_row.cpp` carry the installer and bridge checks. Installation
+rulings are in the native-hierarchy spec ("Adoption in the repository"). No new
+device measurement belongs to the fold.
