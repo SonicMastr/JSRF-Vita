@@ -1,10 +1,10 @@
 // The recompiled code's runtime (game/include/game/recomp/runtime.h, spec M13-D7, D8, D11).
 #include "game/recomp/runtime.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <mutex>
+#include <vector>
 
 #include "game/kernel.h"
 
@@ -12,8 +12,6 @@ namespace game::recomp {
 namespace {
 
 const Hooks* g_hooks = nullptr;
-const DispatchEntry* g_dispatch = nullptr;
-size_t g_dispatch_count = 0;
 const char* g_xbe_sha1 = "";
 uint64_t g_timestamp_reads = 0;
 std::mutex g_atomic;
@@ -30,28 +28,95 @@ void set_hooks(const Hooks* hooks) {
     g_hooks = hooks;
 }
 
+namespace {
+
+// The page index over the dispatch table (M16 survey item 5: call_indirect was 2.4% of the Vita's CPU samples, 82% of
+// them in the binary search over the whole table). The span from the first entry's address to the last is cut into pages of
+// 2^shift bytes, counted from the first entry; first_entry[p] is the index of the first entry whose address is at or
+// past page p's start, and first_entry[pages] is the entry count. An address's entry, if it has one, lies in
+// [first_entry[p], first_entry[p + 1]), so a lookup is one index load and a scan of the few entries in its page.
+//
+// Pages are 256 bytes. The game's translation has 8,942 entries from 0x00011000 to 0x001C3EBD: 6,959 pages, a 27,840-byte
+// index, and at most 21 entries in one page (tools/dispatch_bench measures them). A wider span (a test's table) gets
+// larger pages, so that the index never passes kMaxPages; the scan is still exact, only longer.
+constexpr unsigned kPageShift = 8;
+constexpr uint64_t kMaxPages = 16384;   // at most 64 KiB of index
+
+struct DispatchIndex {
+    const DispatchEntry* entries = nullptr;
+    size_t count = 0;
+    uint32_t first_address = 0;   // the table's first and last addresses: outside them nothing is translated
+    uint32_t last_address = 0;
+    unsigned shift = kPageShift;
+    std::vector<uint32_t> first_entry;   // pages + 1 entry indices, empty when there is no table
+};
+
+DispatchIndex g_index;
+
+// Builds the index over a table already checked to be sorted. Called only by set_dispatch, never by translated code
+// (it allocates).
+void build_index(const DispatchEntry* entries, size_t count) {
+    g_index.entries = entries;
+    g_index.count = count;
+    g_index.first_entry.clear();
+    if (count == 0) return;
+    g_index.first_address = entries[0].address;
+    g_index.last_address = entries[count - 1].address;
+    const uint64_t span = uint64_t(g_index.last_address - g_index.first_address);
+    unsigned shift = kPageShift;
+    while ((span >> shift) + 1 > kMaxPages) ++shift;
+    g_index.shift = shift;
+    const size_t pages = size_t(span >> shift) + 1;
+    g_index.first_entry.resize(pages + 1);
+    size_t entry = 0;
+    for (size_t page = 0; page <= pages; ++page) {
+        // 64-bit, so the start past the last page cannot wrap around.
+        const uint64_t page_start = uint64_t(g_index.first_address) + (uint64_t(page) << shift);
+        while (entry < count && entries[entry].address < page_start) ++entry;
+        g_index.first_entry[page] = uint32_t(entry);
+    }
+}
+
+}  // namespace
+
 void set_dispatch(const DispatchEntry* entries, size_t count, const char* xbe_sha1) {
-    g_dispatch = entries;
-    g_dispatch_count = count;
+    // The index needs the table sorted, each address once (so its indices fit 32 bits). Checked before anything
+    // changes, so a table that stops leaves the one registered before it in place.
+    for (size_t i = 1; i < count; ++i)
+        if (entries[i].address <= entries[i - 1].address)
+            stop(entries[i].address, "a dispatch table not sorted by address, each address once");
+    build_index(entries, count);
     g_xbe_sha1 = xbe_sha1;
 }
 
 const DispatchEntry* dispatch_entries(size_t* count) {
-    *count = g_dispatch_count;
-    return g_dispatch;
+    *count = g_index.count;
+    return g_index.entries;
 }
 
 const char* translation_xbe_sha1() {
     return g_xbe_sha1;
 }
 
+size_t dispatch_index_bytes() {
+    return g_index.first_entry.size() * sizeof(uint32_t);
+}
+
 namespace {
 
+// The entry at `address`, through the page index: nothing outside the table's first and last addresses (checked before
+// the index is read), else the scan of the entries in the address's page, which stops at the first at or past it.
+// Like the translated code that calls it, it holds no object with a destructor (the reason is at atomic_begin in
+// runtime.h).
 const DispatchEntry* find_entry(uint32_t address) {
-    const DispatchEntry* end = g_dispatch + g_dispatch_count;
-    const DispatchEntry* it =
-        std::lower_bound(g_dispatch, end, address, [](const DispatchEntry& e, uint32_t a) { return e.address < a; });
-    return it != end && it->address == address ? it : nullptr;
+    if (g_index.count == 0 || address < g_index.first_address || address > g_index.last_address) return nullptr;
+    const uint32_t page = (address - g_index.first_address) >> g_index.shift;
+    const uint32_t* first_entry = g_index.first_entry.data();
+    const DispatchEntry* entries = g_index.entries;
+    for (uint32_t i = first_entry[page], end = first_entry[page + 1]; i < end; ++i) {
+        if (entries[i].address >= address) return entries[i].address == address ? &entries[i] : nullptr;
+    }
+    return nullptr;
 }
 
 }  // namespace

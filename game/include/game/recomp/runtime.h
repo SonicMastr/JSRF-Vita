@@ -47,10 +47,16 @@ struct Hooks {
 void set_hooks(const Hooks* hooks);
 
 // The translation's entry points, sorted by address, and the SHA-1 (40 hex digits) of the XBE it was made from, which a
-// host checks against the XBE it loads. The generated code registers them once at start.
+// host checks against the XBE it loads. The generated code registers them once at start, before any translated code
+// runs; a later call (a test's table) replaces the table and its index together, and must not race a lookup. It builds
+// a page index over the table, so the lookups below are one index load and a short scan; a table that is not sorted by
+// address, each address once, stops the run (game::unreachable) and leaves the table registered before it.
 void set_dispatch(const DispatchEntry* entries, size_t count, const char* xbe_sha1);
 const DispatchEntry* dispatch_entries(size_t* count);
 const char* translation_xbe_sha1();
+// The bytes of the page index set_dispatch built over the table (0 with no table): 4 per 256-byte page of the table's
+// span, at most 64 KiB.
+size_t dispatch_index_bytes();
 // The function an indirect call of `address` runs: its slot's (the translation, or the override the host installed),
 // or null when nothing is translated there.
 Function find_function(uint32_t address);
