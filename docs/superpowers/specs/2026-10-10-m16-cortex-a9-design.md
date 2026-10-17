@@ -1471,8 +1471,15 @@ rulings R1-R4). The four native entries of the
 are installed by `host_native/boot.cpp` after the decompiled game rows, in
 this order: model walker 0x0005E9B0, collision gather 0x000163D0, material
 record 0x0005C840, attachment simulation 0x00015520. Each resolves its
-helpers through `dispatch_entries()`, requires the translation's RET n,
-installs through `override_with_function`, checks its original's entry bytes
+entry through `dispatch_entries()`. A helper that is a translation (the
+collision gather's six, the walker's 0x5D3B0, the material record's 0x476C0)
+is resolved there too and called through its slot, read at each call. A helper
+that is a decompiled game row (the walker's other seven, the material record's
+and the attachment's nineteen) is bound at compile time with
+`run_typed_game_row` or `run_unobserved_typed_game_row`, after a startup
+`game_row_matches` check that the selected row is that function (the
+native-hierarchy spec's "selected typed helpers"). Each requires the
+translation's RET n, installs through `override_with_function`, checks its original's entry bytes
 and logs one line (`native collision gather: 0x000163D0 with six retained
 helpers`, `native attachment: 0x00015520 with nineteen selected typed
 helpers`). Each is skipped when the game rows it calls are not selected, so
