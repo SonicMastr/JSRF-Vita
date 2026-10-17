@@ -39,6 +39,15 @@ uint64_t FieldClock::next_field_start(uint64_t t) const {
     return field_start(field_at(t) + 1);
 }
 
+uint64_t FlipQueue::queue_flip(const FieldClock& clock, uint64_t now) {
+    // FLIP_STALL: the flip waits for a vblank, and for the flip before it, which already took the field it happened at.
+    const uint64_t previous = flips_[(swaps_ + 1) & 1];   // flip n-1
+    const uint64_t flip = clock.next_field_start(now > previous ? now : previous);
+    flips_[swaps_ & 1] = flip;   // replaces flip n-2, which Swap n has just waited for
+    ++swaps_;
+    return flip;
+}
+
 D3DRASTER_STATUS raster_status_at(const FieldClock& clock, uint64_t t) {
     const uint64_t field = clock.field_at(t);
     const uint64_t start = clock.field_start(field);
@@ -58,6 +67,10 @@ D3DRASTER_STATUS raster_status_at(const FieldClock& clock, uint64_t t) {
 void VblankSource::start() {
     clock_ = FieldClock(xkrnl::KeQueryInterruptTime());
     fields_ = 0;
+    // A new device starts a new field clock, so the flips queued on the old one are gone. A deterministic kernel has a
+    // virtual clock (spec M4b-D4); reading it here does not move it.
+    flips_ = FlipQueue{};
+    flip_queue_pacing_ = !xkrnl::virtual_clock_now_ns().has_value();
     timer_ = pool_new<xkrnl::KTIMER>();
     dpc_ = pool_new<xkrnl::KDPC>();
     data_ = pool_new<D3DVBLANKDATA>();
@@ -116,6 +129,21 @@ uint32_t VblankSource::on_dpc(const uint32_t* args, uint32_t) {
 void VblankSource::wait_for_next_field() const {
     const uint64_t now = xkrnl::KeQueryInterruptTime();
     xkrnl::delay_execution(xkrnl::kKernelMode, false, relative_until(clock_.next_field_start(now), now).QuadPart);
+}
+
+void VblankSource::wait_for_swap() {
+    if (!flip_queue_pacing_) {
+        wait_for_next_field();
+        return;
+    }
+    uint64_t now = xkrnl::KeQueryInterruptTime();
+    const uint64_t target = flips_.wait_target();
+    // A game slower than the display finds flip n-2 already past and goes on without a kernel call (spec M16-D11).
+    if (target > now) {
+        xkrnl::delay_execution(xkrnl::kKernelMode, false, relative_until(target, now).QuadPart);
+        now = xkrnl::KeQueryInterruptTime();
+    }
+    flips_.queue_flip(clock_, now);
 }
 
 }  // namespace xd3d8::detail

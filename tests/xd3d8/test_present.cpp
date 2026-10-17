@@ -42,18 +42,75 @@ TEST_CASE("a frame without a Clear presents with no colour clear") {
     CHECK_FALSE(frame.pass_clear(0).color);
 }
 
-TEST_CASE("Swap with interval ONE blocks until the next field") {
+// Spec M16-D11: in normal mode Swap n with interval ONE waits only for flip n-2, the entry of the original's two-entry
+// fence ring (D3DDevice_Swap 0x00198F10) that Swap n-2 wrote.
+TEST_CASE("Swap with interval ONE waits for the flip two Swaps back, not for the next field") {
     D3dFixture f;
     create_jsrf_device();
-    D3DDevice_Swap(0);   // align to a field boundary first
-    const uint64_t before = xkrnl::KeQueryInterruptTime();
-    // The exact field start the second Swap must not return before. A fixed lower bound on after - before would
-    // fail whenever the first Swap woke a little late (the test measures from its wake-up, not from the boundary).
-    const uint64_t expected = detail::device().vblank.clock().next_field_start(before);
+    const detail::VblankSource& vblank = detail::device().vblank;
+    REQUIRE(vblank.flip_queue_pacing());   // a normal-mode kernel (no virtual clock)
+    const uint64_t start = xkrnl::KeQueryInterruptTime();
+    D3DDevice_Swap(0);
+    D3DDevice_Swap(0);
+    // The first two Swaps wait for nothing: both return before the second field after the first call (the old rule
+    // waited for the next field after each, so the second could not return before then).
+    const uint64_t two_swaps = xkrnl::KeQueryInterruptTime();
+    CHECK(two_swaps < vblank.clock().field_start(vblank.clock().field_at(start) + 2));
+    // Swap 2 waits for flip 0, the first field start after Swap 0, and not much longer.
+    const uint64_t flip0 = vblank.flip_queue().wait_target();
+    CHECK(flip0 == vblank.clock().next_field_start(start));
     D3DDevice_Swap(0);
     const uint64_t after = xkrnl::KeQueryInterruptTime();
-    CHECK(after >= expected);
-    CHECK(after - before <= 250'000);   // and no more than about one field plus wake-up latency
+    CHECK(after >= flip0);
+    CHECK(after - flip0 <= 80'000);   // wake-up latency
+}
+
+TEST_CASE("Swap with interval ONE does not wait when the flip two Swaps back is past") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DDevice_Swap(0);
+    D3DDevice_Swap(0);
+    // A game frame longer than two fields: three waits for the next field put the clock past both flips queued above.
+    for (int i = 0; i < 3; ++i) D3DDevice_BlockUntilVerticalBlank();
+    const detail::VblankSource& vblank = detail::device().vblank;
+    const uint64_t before = xkrnl::KeQueryInterruptTime();
+    REQUIRE(vblank.flip_queue().wait_target() <= before);
+    D3DDevice_Swap(0);
+    const uint64_t after = xkrnl::KeQueryInterruptTime();
+    // The old rule would have slept until the next field; this Swap returns within the field it was called in.
+    CHECK(after < vblank.clock().next_field_start(before));
+}
+
+TEST_CASE("Swap with interval IMMEDIATE never waits and queues no flip") {
+    D3dFixture f;
+    D3DPRESENT_PARAMETERS p = jsrf_present_parameters();
+    p.FullScreen_PresentationInterval = kPresentIntervalImmediate;
+    xmem::GuestAddr device = 0;
+    REQUIRE(Direct3D_CreateDevice(0, 1, 0, 0x40, g(&p), g(&device)) == kS_OK);
+    const uint64_t before = xkrnl::KeQueryInterruptTime();
+    for (int i = 0; i < 5; ++i) D3DDevice_Swap(0);
+    const uint64_t after = xkrnl::KeQueryInterruptTime();
+    CHECK(after - before < 166'833);   // five Swaps in less than one field
+    CHECK(detail::device().vblank.flip_queue().wait_target() == 0);
+}
+
+TEST_CASE("the vblank source paces Swap with the flip queue only in normal mode (spec M16-D11)") {
+    {
+        D3dFixture f;
+        detail::VblankSource v;
+        v.start();
+        CHECK(v.flip_queue_pacing());
+        v.stop();
+    }
+    {
+        // Deterministic mode (a virtual clock, spec M4b-D4) keeps M3a's wait for the next field, so hash logs stay
+        // what they were.
+        KernelFixture f({}, /*deterministic=*/true);
+        detail::VblankSource v;
+        v.start();
+        CHECK_FALSE(v.flip_queue_pacing());
+        v.stop();
+    }
 }
 
 TEST_CASE("Swap drops the oldest frame when the render thread falls behind") {

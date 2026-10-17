@@ -76,9 +76,10 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
         d.stats = detail::DrawStats{};
     }
     d.vblank.note_swap();
-    // PresentationInterval ONE: a real Swap waits for the flip at the next vblank, which is the game's only frame
-    // limiter (notes survey §4 item 5).
-    if (d.params.FullScreen_PresentationInterval == kPresentIntervalOne) d.vblank.wait_for_next_field();
+    // PresentationInterval ONE: the game's only frame limiter (notes survey §4 item 5). The original Swap waits for the
+    // flip two Swaps back (its fence ring, 0x00198F10; spec M16-D11), which wait_for_swap models in normal mode; in
+    // deterministic mode it waits for the next field, as before.
+    if (d.params.FullScreen_PresentationInterval == kPresentIntervalOne) d.vblank.wait_for_swap();
     return DWORD(d.frames_presented);
 }
 
