@@ -9,8 +9,6 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr uint32_t kBackBufferWidth = 640, kBackBufferHeight = 480;   // the Xbox frame, as the renderers hold it
-
 // The colour targets one frame reads before it writes, in the order it first needs them (frame_recorder.h).
 class TargetReads {
 public:

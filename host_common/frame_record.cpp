@@ -707,8 +707,6 @@ void code(Codec& c, TargetColour& t) {
     c.blob(t.rgba);
 }
 
-constexpr uint32_t kBackBufferWidth = 640, kBackBufferHeight = 480;   // the Xbox frame (rhi GLES2 and gxm back buffers)
-
 // What a reader can check about a record without a renderer: that its parts describe one start state. Returns "" when
 // they do, otherwise the first problem. Replay relies on these, so a damaged file fails here, by name.
 std::string check_consistency(const FrameRecord& record) {

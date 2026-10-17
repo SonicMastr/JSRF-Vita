@@ -50,6 +50,8 @@ inline constexpr uint32_t kFrameRecordFormat = 1;
 
 // The surface id of the back buffer in a target list (a TextureId of 0 is "no texture" everywhere in rhi).
 inline constexpr rhi::TextureId kBackBufferTarget = 0;
+// The back buffer's size: the Xbox frame, as the GLES2 and gxm renderers hold it.
+inline constexpr uint32_t kBackBufferWidth = 640, kBackBufferHeight = 480;
 
 // A texture that was alive when the frame started.
 struct StartTexture {
