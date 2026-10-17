@@ -1195,7 +1195,7 @@ Measured on the devkit's production build at the M16-D10 clocks: warmed
 gameplay went from 29.97 fps, the old wait's cap of two fields a frame, to
 34.23 fps; the intro and menus from 44.8 to 59.92 fps, which is full speed.
 
-### M16-D12: logic catch-up is not logic-neutral; the draw-tick measurement hook
+### M16-D12: logic catch-up is not logic-neutral; the draw-tick hook (measurement, and production catch-up)
 
 JSRF runs one fixed 60 Hz logic tick per main-loop turn (0x00013A80; the
 full-speed facts note), so a Vita that shows a frame every two fields plays
@@ -1226,18 +1226,69 @@ writes state that later updates read, so skipping it changes the game:
 So the same input gives different particles and a different RNG2 sequence
 from the title's attract demo on; the tick structure (loading lengths, menu
 timing) and the global generator 0x0022E58C stayed equal over 7,459 ticks.
-Logic catch-up is not added to the hosts: a gameplay-changing pacing policy
-needs the user's ruling. A logic-preserving alternative runs the game's draw
+Logic catch-up was therefore held for the user's ruling. A logic-preserving alternative runs the game's draw
 code on undrawn ticks and discards only the Direct3D work; it saves the draw
 entries (16.6 of about 49 ms instrumented per Vita frame in the repeat398
 partition), not the 18.1 ms of object callbacks around them.
 
-The measurement stays: `--tick-hash-log`, `--tick-dump` and
+**Ruling of 2026-10-17: the user approved production catch-up** ("I approve
+catchup ticks"), reversing the hold above. It is implemented as follows; the
+measurements above stay the record of what it costs the game's state.
+
+- Option `--catch-up <n>` (both hosts): the most game ticks per shown frame,
+  a whole number from 1 to 4; 1 is off. The default is 3 on the PS Vita build
+  of `jsrf-native` and 1 (off) on every desktop host. The default is resolved
+  after the command line is parsed (`parse_vita_cli` does not prepend it to its
+  defaults), so `jsrf.cfg` and the command line may still give `--catch-up`
+  once, and `--deterministic` can drop it.
+- Deterministic and lockstep runs never use it: `--catch-up` above 1 together
+  with `--deterministic` is a bad command line (exit code 2), a deterministic
+  run's Vita default resolves to 1, and `draw_tick_config` ignores it there, so
+  hash logs, the integration tests and the devkit's deterministic probe runs are
+  unchanged (AGENTS lockstep rules: deterministic mode stays a function of the
+  input). Catch-up changes the game per shown frame on purpose (the RNG2 and
+  particle effects above), and only normal mode may.
+- The policy is `host_common/pacing/catch_up.{h,cpp}`, a pure class with an
+  injected clock, called by the draw-tick hook at every pacing-mode-0 tick with
+  `xplat_monotonic_ns()`. Constants:
+  - period 1e9 / 59.94 ns (16,683,350 ns), one NTSC field: the tick is
+    designed for 60 Hz and the vblank source runs 59.94 Hz, so this is the
+    rate the game has at full speed on the hardware it was made for;
+  - re-anchor (anchor = now, ticks = 0, unpresented run = 0) on the first call
+    and when more than 250 ms passed since the previous call: loading screens
+    run in pacing modes 1 and 2 without the hook, and a gap that long is a stall,
+    not a slow tick (a tick takes 17 to 60 ms on the Vita), so no debt is carried
+    over it;
+  - tick k is due at anchor + (k - 1) * period, and lag = now - that. A Present
+    is skipped when lag >= one period, the game has not set game+0x74 itself
+    (its flag is never cleared), and the run of unpresented ticks (the game's own
+    included) is shorter than n - 1, which is what bounds the ticks per shown
+    frame to n;
+  - clamp: when lag > n * period the anchor moves forward by the excess, so after
+    a hitch (under 250 ms) the game drops the excess instead of fast-forwarding;
+    a clamped debt of n periods is paid back by a few skipped ticks, never a
+    burst longer than n - 1;
+  - a skipped tick sets game+0x74 only. Unlike `--skip-draw-every` it does not
+    wait for a field, because the next update should run at once.
+  Steady state: at 60 shown fps it never skips; when each shown frame costs
+  26 ms (and an unpresented tick 5 ms) it runs 1.8 ticks per shown frame, and
+  the game's ticks stay at 59.94 a second while the shown rate is at least 60 / n.
+- Measurement: the pacing line gains `, game <T> ticks/s` (the hook's mode-0
+  ticks per real second over the window) when the hook is installed; the prefix
+  is unchanged. Device speed must be judged by ticks/s; per-presented-frame
+  medians no longer line up with scene time when catch-up is on.
+- The hook is installed by catch-up in normal mode on both hosts
+  (`symbols/game_patches.csv` row `draw_tick`); a run with catch-up off installs
+  nothing and stays byte-identical. Log line `catch-up: up to <n> game ticks per
+  shown frame (spec M16-D12)`.
+
+The developer measurement stays: `--tick-hash-log`, `--tick-dump` and
 `--skip-draw-every` (deterministic, hybrid host) install the draw-tick hook,
 a byte-checked game patch (M4b-D6) of the game's only RDTSC, 0x0015FA20,
 whose only caller is 0x00013B33, right after the update in pacing mode 0,
-and which discards the result. Runs without these options do not install
-it and stay byte-identical (`host_common/pacing/draw_tick.h`).
+and which discards the result. Runs without these options and without
+catch-up do not install it and stay byte-identical
+(`host_common/pacing/draw_tick.h`).
 
 ### M16-D13: the Vita compiles the translation for size; stale translations are refused
 

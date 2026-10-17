@@ -42,8 +42,11 @@ before it, so the percentages do not add.
 
 Gameplay at 34 fps still plays at about 57% speed: JSRF runs one logic tick
 per presented frame (the [full-speed facts](superpowers/notes/2026-10-16-m16-full-speed-facts.md)).
-Logic catch-up would restore the speed but changes the game: the draw steps
-RNG2 and gates particle spawns (spec M16-D12). It awaits a ruling.
+Logic catch-up restores the speed but changes the game: the draw steps
+RNG2 and gates particle spawns (spec M16-D12). The user approved it on
+2026-10-17, and it is implemented as `--catch-up <n>` (default 3 on the Vita,
+off with `--deterministic`); the on-device effect on game ticks a second is not
+yet measured.
 
 Stage B's first run on an empty shader cache compiled the generic combiner
 interpreter pair for about 300 s at renderer start, and a gameplay pair later

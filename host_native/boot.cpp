@@ -41,6 +41,7 @@
 #include "lockstep/watchdog.h"
 #include "lockstep/zcache.h"
 #include "log.h"
+#include "pacing/draw_tick.h"
 #include "patch/row_choice.h"
 #include "patch/xdk_policy.h"
 #include "platform.h"
@@ -488,6 +489,7 @@ int boot(const Options& o) {
                                         g_frame_lockstep ? &on_frame_presented : nullptr});
 
     // The XDK policy and the game patches, as overrides of the translation.
+    bool draw_tick_hook = false;   // installed by logic catch-up: the pacing line then adds game ticks/s
     XdkCounts xdk_counts;
     if (!override_xdk(syms, xdk_counts, err)) return fail(err + " (" + cert + ")");
     {
@@ -503,10 +505,14 @@ int boot(const Options& o) {
         lockstep::set_cri_glue_services(*glue);
         // Deterministic mode replaces the glue that would spin with the run token held; normal mode keeps CRI's lock
         // hooks per thread (host_common/lockstep/cri_glue.h).
-        if (!override_game_patches(syms,
-                                   o.deterministic ? lockstep::deterministic_game_replacements()
-                                                   : lockstep::normal_game_replacements(),
-                                   err))
+        std::vector<lockstep::GameReplacement> game_patches =
+            o.deterministic ? lockstep::deterministic_game_replacements() : lockstep::normal_game_replacements();
+        // Spec M16-D12: logic catch-up (--catch-up above 1; the Vita's default) installs the draw-tick hook in normal
+        // mode. The developer options that also install it are hybrid-only, so nothing else does here.
+        const pacing::DrawTickConfig draw_tick = pacing::draw_tick_config(o);
+        pacing::install_draw_tick(draw_tick, game_patches);
+        draw_tick_hook = draw_tick.active();
+        if (!override_game_patches(syms, game_patches, err))
             return fail("lockstep: " + err + " (" + cert + ")");
     }
     // The decompiled game functions, which reach the kernel through game::kernel's services (spec M11-D2).
@@ -636,6 +642,7 @@ int boot(const Options& o) {
 #else
     FrameStats stats([] { return game_ticks(); });
 #endif
+    if (draw_tick_hook) stats.set_tick_counter([] { return pacing::draw_tick_count(); });
     VitaCaptureControl capture_control;
     RenderLoopHooks hooks;
     hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };

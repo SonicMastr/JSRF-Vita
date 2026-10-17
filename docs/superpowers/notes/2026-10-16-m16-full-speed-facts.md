@@ -168,6 +168,28 @@ children. Skipping the draw outright saves all but the update (about 7 ms a
 tick at 444 MHz, estimated), so 2 ticks and 1 draw fit about 34 ms, but
 changes particles and RNG2 as above.
 
-The full catch-up implementation (a debt-bounded pacing policy, its unit
-tests with a fake clock and a `--logic-catchup`/`--no-logic-catchup` option,
-on by default on the Vita) waits for a ruling and is not in the repository.
+## Catch-up in production (spec M16-D12, ruling of 2026-10-17)
+
+The user approved the policy above ("I approve catchup ticks"), and it is in the
+repository as `--catch-up <n>` (1 to 4, 1 = off; default 3 on the Vita's
+`jsrf-native`, 1 on desktops; never with `--deterministic`):
+`host_common/pacing/catch_up.{h,cpp}` decides per mode-0 tick from a fake- or
+real-clock lag against the 59.94 Hz tick rate, and the draw-tick hook (0x0015FA20)
+sets game+0x74 for the ticks it picks. The constants and their reasons are in the
+spec. What the unit tests (`tests/host_common/test_catch_up.cpp`, fake clock)
+establish about the policy:
+
+- 60 shown fps: no skips. A shown frame of 26 ms with 5 ms for an unpresented
+  tick: 1.8 ticks per shown frame (not 26 / 16.68 = 1.56, because the
+  unpresented ticks cost time too: 26 + 5k = 16.68 (1 + k), k = 0.8) and 59.94
+  ticks a second.
+- A shown frame of 80 ms is bounded by the cap: n ticks per shown frame, at most
+  n - 1 in a row.
+- A gap of more than 250 ms between ticks re-anchors; a 220 ms hitch is clamped
+  to n periods and paid back by about 3 skipped ticks.
+
+What it does not establish: how the game feels, or that the Vita holds 59.94
+ticks a second (the update alone is about 7 ms a tick at 444 MHz, estimated
+above, and 2 ticks and 1 draw fit about 34 ms). That needs a device run, judged
+by the pacing line's `game <T> ticks/s`, not by the shown fps: with catch-up on,
+a median by presented-frame index no longer lines up with scene time.

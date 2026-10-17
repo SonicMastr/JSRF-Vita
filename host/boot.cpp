@@ -422,15 +422,19 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     patch::XdkCounts xdk_counts;
     if (!patch::apply_xdk_plan(plan, registry, mem, rt.traps(), xdk_counts, err, &rt.patch_log()))
         return fail(err + " (" + cert + ")");
+    // Whether the draw-tick hook is installed (catch-up or a developer option): the pacing line then adds game ticks/s.
+    bool draw_tick_hook = false;
     // Spec M4b-D6: deterministic mode replaces the CRI glue that would spin with the run token held (survey §9.1).
     if (o.deterministic) {
         const std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
         if (!glue) return fail("lockstep: " + err);
         lockstep::set_cri_glue_services(*glue);
         std::vector<lockstep::GameReplacement> game_replacements = lockstep::deterministic_game_replacements();
-        // Spec M16-D12: the draw-tick hook only for its developer options, so other deterministic runs stay unchanged.
-        pacing::install_draw_tick(pacing::draw_tick_config(o, g_tick_lockstep ? &on_draw_tick : nullptr),
-                                  game_replacements);
+        // Spec M16-D12: the draw-tick hook only for its developer options (never catch-up: draw_tick_config drops it in a
+        // deterministic run), so other deterministic runs stay unchanged.
+        const pacing::DrawTickConfig draw_tick = pacing::draw_tick_config(o, g_tick_lockstep ? &on_draw_tick : nullptr);
+        pacing::install_draw_tick(draw_tick, game_replacements);
+        draw_tick_hook = draw_tick.active();
         if (switch_stacks) {
             for (lockstep::GameReplacement& r : game_replacements) {
                 const uint32_t stub = guest_entry_stub(uint32_t(uintptr_t(r.function)));
@@ -447,7 +451,11 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         const std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
         if (!glue) return fail(err);
         lockstep::set_cri_glue_services(*glue);
-        const std::vector<lockstep::GameReplacement>& hooks = lockstep::normal_game_replacements();
+        std::vector<lockstep::GameReplacement> hooks = lockstep::normal_game_replacements();
+        // Spec M16-D12: logic catch-up (--catch-up above 1) is the one thing that installs the draw-tick hook here.
+        const pacing::DrawTickConfig draw_tick = pacing::draw_tick_config(o);
+        pacing::install_draw_tick(draw_tick, hooks);
+        draw_tick_hook = draw_tick.active();
         if (!lockstep::apply_game_patches(rows_used_by(syms, hooks), hooks, mem, err, &rt.patch_log()))
             return fail(err + " (" + cert + ")");
     }
@@ -722,6 +730,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         game_qpc(&ticks);
         return uint64_t(ticks);
     });
+    if (draw_tick_hook) stats.set_tick_counter([] { return pacing::draw_tick_count(); });
     RenderLoopHooks hooks;
     // With no window there is nothing to pump (and no window to close).
     hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };
