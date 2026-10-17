@@ -7,7 +7,8 @@
 //   (first child +0x28, siblings +0x2C/+0x30); the tasks without a parent form the manager's root list (+0x87DC).
 // - The task manager: the 0x8840-byte singleton at *(0x0022FCE0) (vtable 0x001C4458, constructor 0x00012210; the
 //   lockstep hash's `game_object`, spec M4b-D8). It holds a table of tasks by id (+0x98, 0x1DF4 slots), a table of
-//   game values (+0x7868, 0x1CD dwords), and two run lists (+0x7F9C and +0x7FA4).
+//   game values (+0x7868, 0x1CD dwords), two run lists (+0x7F9C and +0x7FA4), and a sort list with 256 buckets
+//   (+0x7FAC), which orders tasks by a key before the game walks them.
 // - A run list is BSD's TAILQ: a head (the first task, and the address of the last task's `run_next`, or of the head's
 //   own `first` when empty), and in each task the next task and the address of the dword that points at it.
 //
@@ -37,7 +38,8 @@ struct Task {
     int32_t id;                          // +0x08: the task's slot in the manager's table (signed: JL tests)
     uint32_t value_0x0C;                 // +0x0C: the constructor sets 1 (no function of this area reads it)
     uint8_t unknown_0x10[4];
-    uint32_t value_0x14;                 // +0x14: the constructor sets 0 (no function of this area reads it)
+    uint32_t value_0x14;                 // +0x14: the constructor sets 0; the sort key of a task on the manager's sort
+                                         //        list (SortNode)
     uint8_t unknown_0x18[0x0C];
     xmem::GuestPtr<Task> parent;         // +0x24: null for a root task
     xmem::GuestPtr<Task> first_child;    // +0x28
@@ -67,6 +69,22 @@ static_assert(sizeof(RunList) == 8, "two dwords");
 
 constexpr uint32_t kTaskSlots = 0x1DF4;    // 0x00012870's bound; 0x00012210 clears this many dwords at +0x98
 constexpr uint32_t kValueSlots = 0x1CD;    // 0x00012210 clears this many dwords at +0x7868
+constexpr uint32_t kSortBuckets = 0x100;   // 0x00012A20: one bucket per value of a key byte (MOV ECX,0x100)
+
+// A node of the manager's sort list, as 0x00012A20 sees it. The nodes are tasks: 0x000110A0 and its four siblings
+// (0x000112D0, 0x00011500, 0x00011730, 0x00011960) walk a run list, store a key at +0x14 made from the float at +0x10
+// (its bits with the sign bit set when it is not below the constant at 0x001C43D0, else the bits negated), append the
+// task (0x00012A00), sort the list (0x000131A0: passes at shifts 0, 8, 16, 24) and walk it from 0x000129F0 through
+// +0x40. The +0x40 dword lies past the root class, so the nodes are a derived class's tasks; this view names only the
+// two fields the sort reads and writes, which may be at any address (the pass reads and writes them as bytes).
+struct SortNode {
+    uint8_t unknown_0x00[0x14];
+    uint32_t sort_key;              // +0x14: Task::value_0x14
+    uint8_t unknown_0x18[0x28];
+    xmem::GuestAddr sort_next;      // +0x40: the next node, or 0 for the last
+};
+static_assert(offsetof(SortNode, sort_key) == 0x14 && offsetof(SortNode, sort_next) == 0x40,
+              "the key (MOV EAX,[EDX+0x14]) and the link (LEA ESI,[EDX+0x40]) of 0x00012A20");
 
 struct TaskManager {
     xmem::GuestAddr vtable;                      // +0x0000: 0x001C4458
@@ -74,7 +92,14 @@ struct TaskManager {
     xmem::GuestPtr<Task> tasks[kTaskSlots];      // +0x0098: by id
     uint32_t values[kValueSlots];                // +0x7868: game values by index (0x000127C0)
     RunList run_lists[2];                        // +0x7F9C: run list 0 (kFlagFirstRunList), +0x7FA4: run list 1
-    uint8_t unknown_0x7FAC[0x87DC - 0x7FAC];
+    // The sort list (see SortNode): a singly linked list of tasks with the address of its last link, which 0x000129D0
+    // empties (last link = &sort_first), 0x00012A00 appends to, 0x000129F0 reads the head of, and 0x00012A20's four
+    // passes sort through the buckets.
+    xmem::GuestAddr sort_first;                  // +0x7FAC: the first node, or 0
+    xmem::GuestAddr sort_last_link;              // +0x7FB0: the last node's sort_next, or &sort_first when empty
+    xmem::GuestAddr bucket_first[kSortBuckets];      // +0x7FB4: each bucket's first node, or 0
+    xmem::GuestAddr bucket_last_link[kSortBuckets];  // +0x83B4: its last node's sort_next, or &bucket_first[b]
+    uint8_t unknown_0x87B4[0x87DC - 0x87B4];
     xmem::GuestPtr<Task> first_root;             // +0x87DC: the first task without a parent
     uint8_t unknown_0x87E0[8];                   // +0x87E0 is the game tick (spec M4b-D8)
     uint32_t task_count;                         // +0x87E8: tasks constructed and not yet destroyed
@@ -89,6 +114,10 @@ static_assert(offsetof(TaskManager, tasks) == 0x98 && offsetof(TaskManager, valu
 static_assert(offsetof(TaskManager, tracked_object) == 0x87EC && offsetof(TaskManager, tracked_id) == 0x87F0 &&
                   offsetof(TaskManager, tracked_value) == 0x87F4,
               "the tracked object the graffiti spot task reads (0x0003EBC0)");
+static_assert(offsetof(TaskManager, sort_first) == 0x7FAC && offsetof(TaskManager, sort_last_link) == 0x7FB0 &&
+                  offsetof(TaskManager, bucket_first) == 0x7FB4 && offsetof(TaskManager, bucket_last_link) == 0x83B4 &&
+                  offsetof(TaskManager, unknown_0x87B4) == 0x87B4,
+              "the sort list and its buckets (0x000129D0, 0x00012A00, 0x00012A20)");
 static_assert(offsetof(TaskManager, first_root) == 0x87DC && offsetof(TaskManager, task_count) == 0x87E8,
               "the root list and the task count (0x00011000, 0x00012100)");
 static_assert(sizeof(TaskManager) == 0x8840, "the manager's allocation (spec M4b-D8's game_object)");
@@ -155,6 +184,15 @@ Task* find_task(TaskManager* self, int32_t id);
 // find_task on the game's manager, as 1,405 of 0x000128C0's 1,411 call sites make the call (PUSH id; MOV ECX,
 // [0x0022FCE0]; CALL): the task's guest address, or 0.
 xmem::GuestAddr find_in_game(int32_t id);
+
+// --- The sort list (radix_pass.cpp) ---
+
+// 0x00012A20, thiscall (RET 4): one pass of a least-significant-digit radix sort of the sort list. Empties the 256
+// buckets, moves each node in list order to the end of the bucket of its key's byte at `shift` ((key >> (shift & 31)) &
+// 0xFF: x86's SHR masks the count), clearing its sort_next, and joins the buckets from 255 down to 0 into the sort list
+// again. Equal bytes keep their order, so passes at 0, 8, 16 and 24 (0x000131A0) sort the list by key, descending.
+// Its callers read none of EAX, ECX or EDX after it (0x000131A0, 0x000131F0).
+void radix_pass_descending(TaskManager* self, uint32_t shift);
 
 // --- Chains of children (chain.cpp) ---
 
