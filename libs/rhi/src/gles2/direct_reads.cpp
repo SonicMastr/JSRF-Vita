@@ -1,7 +1,5 @@
 #include "gles2/direct_reads.h"
 
-#include <xshader/xshader.h>
-
 #include "gles2/gl_formats.h"
 
 namespace rhi::gles2 {
@@ -30,17 +28,6 @@ uint8_t lod_free_stages(const DrawCall& draw, const std::function<int(TextureId)
         if (lod_free) mask = uint8_t(mask | (1u << stage));
     }
     return mask;
-}
-
-uint8_t unwritten_texture_w(const xshader::Program& program) {
-    uint8_t written = 0;
-    for (const xshader::Instruction& ins : program.code) {
-        // Output masks use the NV2A bit order, x = 8 ... w = 1 (xshader.h).
-        if (ins.output < xshader::Output::T0 || ins.output > xshader::Output::T3 || (ins.output_mask & 1) == 0)
-            continue;
-        written = uint8_t(written | (1u << (unsigned(ins.output) - unsigned(xshader::Output::T0))));
-    }
-    return uint8_t(~written & 15u);
 }
 
 }  // namespace rhi::gles2
