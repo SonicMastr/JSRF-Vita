@@ -12,12 +12,21 @@
 #ifndef JSRF_VITA_SHADER_SEED_DIR
 #define JSRF_VITA_SHADER_SEED_DIR ""
 #endif
+// The cache's directory and namespace tag (libs/rhi/CMakeLists.txt; M16 shader-cache namespace). The directory is a
+// child of ux0:data/jsrf, which the writers below create first. Builds with different driver strings must not share a
+// directory: the warm-up plan files are named by slot, not by driver.
+#ifndef JSRF_VITA_SHADER_CACHE_DIR
+#define JSRF_VITA_SHADER_CACHE_DIR "ux0:data/jsrf/shaders"
+#endif
+#ifndef JSRF_VITA_SHADER_CACHE_TAG
+#define JSRF_VITA_SHADER_CACHE_TAG ""
+#endif
 
 namespace rhi::gles2 {
 namespace {
-constexpr char kDirectory[] = "ux0:data/jsrf/shaders";
-const std::string kDriver = std::string("vitaGL program format v1 " JSRF_VITAGL_SHA256 " ") +
-                            vita_shader_compiler_identity();
+constexpr char kDirectory[] = JSRF_VITA_SHADER_CACHE_DIR;
+const std::string kDriver =
+    vita_program_cache_driver(JSRF_VITAGL_SHA256, vita_shader_compiler_identity(), JSRF_VITA_SHADER_CACHE_TAG);
 void cache_log(const ProgramCacheLog& log, const std::string& text) {
     if (log) log("shader cache: " + text);
     else std::fprintf(stderr, "shader cache: %s\n", text.c_str());

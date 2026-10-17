@@ -183,6 +183,24 @@ if(VITA)
   target_sources(rhi PRIVATE src/gles2/context_vita.cpp src/gles2/program_cache_vita.cpp)
   # Set on the owning target before generation; no late source replacement.
   target_compile_definitions(rhi PRIVATE JSRF_VITA_SHADER_SEED_DIR="${JSRF_VITA_SHADER_SEED_DIR}")
+  # The program cache's directory and namespace tag (program_cache.h, vita_program_cache_driver). Both become C string
+  # literals, hence the bounded character sets. The directory is a child of ux0:data/jsrf, which the cache creates
+  # before it (program_cache_vita.cpp). An empty tag keeps the driver string, and so the warm cache, of every earlier
+  # build. Give each driver string its own directory: the warm-up plan files are named by slot, not by driver.
+  set(JSRF_VITA_SHADER_CACHE_DIR "ux0:data/jsrf/shaders" CACHE STRING "Vita program cache directory")
+  set(JSRF_VITA_SHADER_CACHE_TAG "" CACHE STRING "Vita program cache namespace tag (empty: the default namespace)")
+  if(NOT JSRF_VITA_SHADER_CACHE_DIR MATCHES "^ux0:data/jsrf/[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    message(FATAL_ERROR "JSRF_VITA_SHADER_CACHE_DIR must be ux0:data/jsrf/<name>: a letter or digit, then letters, "
+      "digits, _ . -")
+  endif()
+  string(LENGTH "${JSRF_VITA_SHADER_CACHE_TAG}" rhi_cache_tag_length)
+  if(rhi_cache_tag_length GREATER 512 OR
+     NOT JSRF_VITA_SHADER_CACHE_TAG MATCHES "^([A-Za-z0-9_.:=-]+( [A-Za-z0-9_.:=-]+)*)?$")
+    message(FATAL_ERROR "JSRF_VITA_SHADER_CACHE_TAG must be at most 512 characters: words of letters, digits and "
+      "_ . : = - separated by single spaces")
+  endif()
+  target_compile_definitions(rhi PRIVATE JSRF_VITA_SHADER_CACHE_DIR="${JSRF_VITA_SHADER_CACHE_DIR}"
+    JSRF_VITA_SHADER_CACHE_TAG="${JSRF_VITA_SHADER_CACHE_TAG}")
   set(JSRF_VITAGL_LIBRARY "" CACHE FILEPATH "User-built vitaGL archive; profiling flags belong to this driver")
   if(JSRF_VITAGL_LIBRARY)
     if(NOT EXISTS "${JSRF_VITAGL_LIBRARY}")

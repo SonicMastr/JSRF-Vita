@@ -99,3 +99,31 @@ TEST_CASE("program cache: GPU metadata bounds parameter names and matrix indices
     for (size_t i = 160; i < 164; ++i) bytes[i] = 0xFF;
     CHECK(valid_vita_program_metadata(bytes, shader));
 }
+
+// The Vita cache's driver string (M16 shader-cache namespace): the archive's SHA-256, the compiler settings and the
+// build's optional cache tag (JSRF_VITA_SHADER_CACHE_TAG). Records made under one driver string never load under
+// another, so each string must stay byte-exact.
+TEST_CASE("program cache: the Vita driver string names the archive, the compiler and the cache tag") {
+    const std::string archive = "2cfcb43d4e8625bd4bdfe84a2d28eab0b0c25120cf9e39b865c684be813fdcb5";
+    // SHARK_OPT_SAFE is O1 (vitashark.h); fastmath, fastprecision and fastint as context_vita.cpp sets them.
+    const std::string compiler = vita_compiler_identity(1, true, false, true);
+    CHECK(compiler == "shark O1 fastmath=1 fastprecision=0 fastint=1");
+    // No tag: exactly the string every earlier build used, so existing caches keep hitting.
+    CHECK(vita_program_cache_driver(archive, compiler, "") ==
+          "vitaGL program format v1 " + archive + " shark O1 fastmath=1 fastprecision=0 fastint=1");
+    CHECK(vita_program_cache_driver(archive, compiler, "experiment") ==
+          vita_program_cache_driver(archive, compiler, "") + " experiment");
+    CHECK(program_cache_key(vita_program_cache_driver(archive, compiler, "experiment"), "source") !=
+          program_cache_key(vita_program_cache_driver(archive, compiler, ""), "source"));
+    // The tag that reaches the warm cache of the M16 devkit's legacy offline-seeded build (2cfcb43d archive): its
+    // driver string, as that build's records hold it.
+    const std::string legacy_tag =
+        "offlineNv=qualifiedO3-runtimeO1 offlineFragment=qualifiedO3-runtimeO1 "
+        "vitaShaRK=df24065e65098b2d1ac533760109ad4367573f28 "
+        "archive=61744515a1ba61ce1a44aebc30a77716f5420bd7d1b7b6f1daf6ef9dfd948599 shader-association=ON";
+    CHECK(vita_program_cache_driver(archive, compiler, legacy_tag) ==
+          "vitaGL program format v1 2cfcb43d4e8625bd4bdfe84a2d28eab0b0c25120cf9e39b865c684be813fdcb5 shark O1 "
+          "fastmath=1 fastprecision=0 fastint=1 offlineNv=qualifiedO3-runtimeO1 offlineFragment=qualifiedO3-runtimeO1 "
+          "vitaShaRK=df24065e65098b2d1ac533760109ad4367573f28 "
+          "archive=61744515a1ba61ce1a44aebc30a77716f5420bd7d1b7b6f1daf6ef9dfd948599 shader-association=ON");
+}

@@ -52,6 +52,18 @@ std::string program_cache_key(const std::string& driver, const std::string& iden
     return key;
 }
 
+std::string vita_compiler_identity(int optimization, bool fast_math, bool fast_precision, bool fast_int) {
+    return "shark O" + std::to_string(optimization) + " fastmath=" + std::to_string(int(fast_math)) +
+           " fastprecision=" + std::to_string(int(fast_precision)) + " fastint=" + std::to_string(int(fast_int));
+}
+
+std::string vita_program_cache_driver(const std::string& archive_sha256, const std::string& compiler_identity,
+                                      const std::string& tag) {
+    std::string driver = "vitaGL program format v1 " + archive_sha256 + " " + compiler_identity;
+    if (!tag.empty()) driver += " " + tag;
+    return driver;
+}
+
 std::vector<uint8_t> encode_program_cache(const std::string& driver, const std::string& identity,
                                         const std::vector<uint8_t>& binary) {
     if (!valid_sizes(driver.size(), identity.size(), binary.size())) return {};
