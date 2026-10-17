@@ -236,10 +236,16 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
         }
         // Bounded vertex arithmetic (JSRF_GLES2_FAST_VERTEX_LOWERING): the
         // snapshot has a bounded program only when that option built it. Its
-        // exactness needs every float lane the GPU reads bounded, so scan the
-        // bytes appended below; constants are checked by VertexDrawData.
+        // exactness needs every float lane the GPU reads bounded, so scan
+        // exactly the vertices copied below; constants are checked by
+        // VertexDrawData. A compacted draw's GPU vertices are compacted->order()
+        // of `vertices`, not its first compacted->count() vertices: a used
+        // vertex past that prefix with a NaN, infinity or |x| > 2^24 lane must
+        // keep the strict program. Scanning before the copy keeps a skipped
+        // draw from touching the arena (the snapshot below can still refuse).
         const bool attributes_bounded = shader.gpu_program->bounded_lowering() &&
-            rhi::vertex_attributes_bounded(vertices, count, layout);
+            (compacted ? rhi::vertex_attributes_bounded(vertices, compacted->order().data(), compacted->count(), layout)
+                       : rhi::vertex_attributes_bounded(vertices, count, layout));
         std::string snapshot_reason;
         auto data = rhi::VertexDrawData::create(shader.gpu_program,d.state.vs_constants,
             space.width,space.height,space.zscale,snapshot_reason,attributes_bounded);

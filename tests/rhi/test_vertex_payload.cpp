@@ -923,3 +923,40 @@ TEST_CASE("vertex attribute bounds read only float lanes at every offset") {
     layout.attributes[0].type = rhi::AttribType::Float4; // now reads bytes 12-15 as a float lane
     CHECK_FALSE(rhi::vertex_attributes_bounded(bytes.data(), 3, layout));
 }
+
+TEST_CASE("vertex attribute bounds of a compacted draw read exactly the listed vertices") {
+    // FLOAT2 at offset 4 of a 12-byte vertex; five vertices, of which the draw
+    // uses 4, 1 and 3 in that order (xd3d8 IndexedVertices::order()).
+    rhi::VertexLayout layout;
+    layout.stride = 12; layout.count = 1;
+    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float2, 4};
+    std::vector<uint8_t> bytes(5 * 12, 0xFF); // bytes no attribute reads are NaN as floats
+    for (size_t vertex = 0; vertex < 5; ++vertex)
+        for (size_t lane = 0; lane < 2; ++lane) {
+            const float value = float(vertex) - 0x1p24f * float(lane); // y = -2^24 + vertex: within the bound
+            std::memcpy(bytes.data() + vertex * 12 + 4 + lane * 4, &value, 4);
+        }
+    const uint16_t order[] = {4, 1, 3};
+    CHECK(rhi::vertex_attributes_bounded(bytes.data(), order, 3, layout));
+    CHECK(rhi::vertex_attributes_bounded(bytes.data(), order, 0, layout));
+    // Vertices 0 and 2 are not listed: what they hold does not matter.
+    for (size_t unused : {size_t(0), size_t(2)}) {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        std::memcpy(bytes.data() + unused * 12 + 4, &nan, 4);
+    }
+    CHECK(rhi::vertex_attributes_bounded(bytes.data(), order, 3, layout));
+    // Every listed vertex is read, the last one included, at both lanes.
+    for (size_t listed : {size_t(4), size_t(1), size_t(3)})
+        for (size_t lane = 0; lane < 2; ++lane)
+            for (float value : {std::numeric_limits<float>::quiet_NaN(), -std::numeric_limits<float>::infinity(),
+                                std::nextafter(0x1p24f, 1.0e30f)}) {
+                CAPTURE(listed); CAPTURE(lane); CAPTURE(value);
+                uint8_t* at = bytes.data() + listed * 12 + 4 + lane * 4;
+                float saved;
+                std::memcpy(&saved, at, 4);
+                std::memcpy(at, &value, 4);
+                CHECK_FALSE(rhi::vertex_attributes_bounded(bytes.data(), order, 3, layout));
+                std::memcpy(at, &saved, 4);
+            }
+    CHECK(rhi::vertex_attributes_bounded(bytes.data(), order, 3, layout));
+}

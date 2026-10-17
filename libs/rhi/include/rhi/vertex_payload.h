@@ -15,6 +15,12 @@ namespace rhi {
 // xshader::vertex_value_bounded. Normalized-byte attributes are within [0, 1]
 // and are not read. One pass over the bytes, without branching per value.
 bool vertex_attributes_bounded(const uint8_t* vertices, size_t count, const VertexLayout& layout);
+// The same proof for a compacted indexed draw (xd3d8 IndexedVertices), whose
+// GPU vertices are vertices order[0], ..., order[count - 1] of `vertices`
+// (layout.stride bytes apart): exactly those are read, whatever the vertices
+// between them hold.
+bool vertex_attributes_bounded(const uint8_t* vertices, const uint16_t* order, size_t count,
+                               const VertexLayout& layout);
 
 class VertexProgramSnapshot {
 public:

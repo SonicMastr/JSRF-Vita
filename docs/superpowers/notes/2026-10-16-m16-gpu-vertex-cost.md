@@ -148,7 +148,13 @@ next to the strict one. A draw selects it only when:
 - every float attribute lane the layout reads passes
   `xshader::vertex_value_bounded` (finite, `|x| <= 2^24`):
   `rhi::vertex_attributes_bounded` scans the bytes xd3d8 appends, one
-  branch-free pass over count x float lanes (normalized bytes are skipped);
+  branch-free pass over count x float lanes (normalized bytes are skipped).
+  A compacted indexed draw (`IndexedVertices`) scans exactly the vertices
+  its gather copies, through `order()`; until 2026-10-17 it scanned the first
+  `count()` vertices of the index range instead, so a used vertex past that
+  prefix was never checked. No PC run reached that case: the attract demo
+  to frame 8700, fast-route213 for 900 s and the new, load and save game
+  routes for 600 s each selected the same program either way;
 - every bound constant passes the same check, folded into the copy
   `VertexDrawData` already makes (at most 192 rows).
 
@@ -172,7 +178,10 @@ measured on the device).
   assertions. Zero-vector RSQ and injected infinities/NaNs (which select the
   strict program) keep the zero rule.
 - `tests/rhi/test_vertex_payload.cpp`: selection by bindings and the
-  attribute scan.
+  attribute scan, of a compacted draw's listed vertices too.
+- `tests/xd3d8/test_vertex_program.cpp`: a compacted draw whose used vertex
+  past the prefix holds a NaN or 2^25 takes the strict program, and an
+  unused vertex's infinity does not matter.
 
 All 58 generated captured-program sources (strict and bounded, with the
 tail) pass `glslangValidator` as GLSL ES 1.00 vertex shaders.

@@ -794,3 +794,56 @@ TEST_CASE("GPU vertex recording selects the bounded program only when the option
     detail::device().state.vs_constants.clear();
     D3DDevice_DeleteVertexShader(handle);
 }
+
+TEST_CASE("GPU vertex recording proves bounded attributes over exactly the compacted vertices it gathers") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    const auto handle = create_vs144_like_shader();
+    const auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr); REQUIRE(bool(shader->gpu_program));
+    // A bounded snapshot whatever JSRF_GLES2_FAST_VERTEX_LOWERING says: the
+    // same limits CreateVertexShader passes with the option on (shaders.cpp).
+    xshader::VertexGlslLimits limits;
+    limits.constants = 192; limits.relative_constants = true;
+    limits.arithmetic = xshader::VertexArithmetic::Bounded;
+    limits.declared_inputs = 0;
+    for (uint8_t i = 0; i < shader->inputs.count; ++i)
+        limits.declared_inputs |= uint16_t(1u << shader->inputs.registers[i].reg);
+    std::string reason;
+    detail::VertexShaderState bounded_shader = *shader;
+    bounded_shader.gpu_program = rhi::VertexProgramSnapshot::create_microcode(shader->microcode.data(),
+        shader->microcode.size(), limits, reason, shader->native_kernel);
+    REQUIRE_MESSAGE(bool(bounded_shader.gpu_program), reason);
+    REQUIRE(bounded_shader.gpu_program->bounded_lowering() != nullptr);
+    // Nine vertices; the indices use source vertices 8, 1 and 3, which the
+    // recorder compacts to three vertices in that order (first use).
+    Vertex vertices[9];
+    for (size_t i = 0; i < 9; ++i) { vertices[i] = kVertices[i % 3]; vertices[i].uv[0] = float(i); }
+    const uint16_t indices[] = {8, 1, 3, 3, 1, 8};
+    const auto record = [&]() {
+        detail::IndexedVertices compact;
+        REQUIRE(compact.compact(bytes(vertices), sizeof(Vertex), 9, indices, 6, 0));
+        REQUIRE(compact.count() == 3);
+        rhi::FrameList frame; rhi::DrawCall call;
+        detail::SkipReason skip = detail::SkipReason::State;
+        REQUIRE(detail::record_program_vertices(detail::device(), bounded_shader, bytes(vertices), sizeof(Vertex),
+                                                compact.count(), frame, call, skip, &compact));
+        REQUIRE(bool(call.vertex_data));
+        return call.vertex_data->lowering().arithmetic;
+    };
+    CHECK(record() == xshader::VertexArithmetic::Bounded);
+    // A NaN in a used vertex the first three source vertices do not include:
+    // the bounded program would turn the NV2A's 0 * NaN = 0 (vs144's matrix
+    // rows have zero lanes) into NaN, so the draw must take the strict one.
+    vertices[8].position[1] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(record() == xshader::VertexArithmetic::Strict);
+    vertices[8].position[1] = 0x1p25f;   // finite, but past the 2^24 bound
+    CHECK(record() == xshader::VertexArithmetic::Strict);
+    vertices[8].position[1] = kVertices[2].position[1];
+    // Vertex 0 is not drawn: what it holds cannot change the draw's program.
+    vertices[0].position[1] = std::numeric_limits<float>::infinity();
+    CHECK(record() == xshader::VertexArithmetic::Bounded);
+    D3DDevice_DeleteVertexShader(handle);
+}

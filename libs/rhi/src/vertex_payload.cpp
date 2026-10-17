@@ -7,19 +7,34 @@
 #include <algorithm>
 
 namespace rhi {
+namespace {
+// Whether every float lane `layout` reads in the one vertex at `bytes` is bounded.
+bool vertex_bounded(const uint8_t* bytes, const VertexLayout& layout) {
+    bool bounded = true;
+    for (size_t i = 0; i < layout.count && i < 8; ++i) {
+        const auto& attribute = layout.attributes[i];
+        if (attribute.type == AttribType::UByte4Norm) continue; // bytes / 255 are within [0, 1]
+        const size_t lanes = size_t(attribute.type) + 1;        // Float1..Float4 read 1..4 floats
+        float values[4];
+        std::memcpy(values, bytes + attribute.offset, lanes * sizeof(float)); // offsets need not be aligned
+        bounded &= xshader::vertex_values_bounded(values, lanes);
+    }
+    return bounded;
+}
+} // namespace
+
 bool vertex_attributes_bounded(const uint8_t* vertices, size_t count, const VertexLayout& layout) {
     bool bounded = true;
-    for (size_t vertex = 0; vertex < count; ++vertex) {
-        const uint8_t* bytes = vertices + vertex * layout.stride;
-        for (size_t i = 0; i < layout.count && i < 8; ++i) {
-            const auto& attribute = layout.attributes[i];
-            if (attribute.type == AttribType::UByte4Norm) continue; // bytes / 255 are within [0, 1]
-            const size_t lanes = size_t(attribute.type) + 1;        // Float1..Float4 read 1..4 floats
-            float values[4];
-            std::memcpy(values, bytes + attribute.offset, lanes * sizeof(float)); // offsets need not be aligned
-            bounded &= xshader::vertex_values_bounded(values, lanes);
-        }
-    }
+    for (size_t vertex = 0; vertex < count; ++vertex)
+        bounded &= vertex_bounded(vertices + vertex * layout.stride, layout);
+    return bounded;
+}
+
+bool vertex_attributes_bounded(const uint8_t* vertices, const uint16_t* order, size_t count,
+                               const VertexLayout& layout) {
+    bool bounded = true;
+    for (size_t i = 0; i < count; ++i)
+        bounded &= vertex_bounded(vertices + size_t(order[i]) * layout.stride, layout);
     return bounded;
 }
 
