@@ -50,7 +50,9 @@ set(JSRF_GXM_EMITTER_SOURCES
   libs/rhi/src/gxm/shaders/sampling.cginc
   # The decisions that become key bits: the bias form and the mirror fold.
   libs/rhi/src/gxm/m17/sampler_words.h
-  libs/rhi/src/gxm/m17/sampler_words.cpp)
+  libs/rhi/src/gxm/m17/sampler_words.cpp
+  # The fixed-function key the emitter writes a program for.
+  libs/rhi/src/gxm/m17/fixed_vertex_key.h)
 
 function(jsrf_gxm_build_identity)
   cmake_parse_arguments(PARSE_ARGV 0 id "" "REPO;OUTPUT;FAST_VERTEX_LOWERING;CG_OPTIONS_MASK;DIGEST_VAR" "")
