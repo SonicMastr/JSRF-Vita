@@ -1670,7 +1670,10 @@ The user's 2026-10-13 renderer ruling supersedes earlier GXM interposition
 and manual transfer/pool compatibility work: the active RHI uses vitaGL's
 public GL/vgl APIs, supported flags and driver-owned profiling hooks. Do not
 wrap GXM functions or add manual GXM intervention while excessive draws and
-OpenGL usage remain the priority. Native GXM development is deferred.
+OpenGL usage remain the priority. Native GXM development is deferred. (On
+2026-10-17 the user lifted this deferral for a native renderer that must beat
+vitaGL on the device: spec M17, `2026-10-17-m17-native-gxm-renderer-design.md`.
+The wrapper ban stays for the GLES2 renderer.)
 
 Build GPU profiling vitaGL with HAVE_DEVKIT/HAVE_RAZOR and CPU profiling
 vitaGL separately with HAVE_CPU_TRACER. The driver owns HUD/capture loading,

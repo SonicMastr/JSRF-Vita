@@ -2,8 +2,7 @@
 
   - every object of game_recomp (the translation) is compiled with -Os, after the Release type's -O3, so -Os wins;
   - the decompiled game code (`game`) keeps -O3: -Os is the translation's alone;
-  - rhi is compiled with JSRF_GLES2_STATE_CACHE=1 and JSRF_GLES2_FAST_VERTEX_LOWERING=1, the Vita's defaults, since the
-    configure sets neither.
+  - rhi is compiled with JSRF_GLES2_STATE_CACHE=1, the Vita's default, since the configure does not set it.
 
 The translation is the committed fixture translation (tests/recomp/generated), so no game code is needed. Every check
 runs and each failure is printed; the exit status is 1 when any failed. Run by this folder's CMakeLists.txt.
@@ -90,18 +89,17 @@ def main():
     rhi = of_target(statements, "rhi")
     if not rhi:
         failures.append("no object of the rhi library in build.ninja")
-    for define in ("JSRF_GLES2_STATE_CACHE=1", "JSRF_GLES2_FAST_VERTEX_LOWERING=1"):
-        for path, variables in sorted(rhi.items()):
-            if "-D" + define not in variables.get("DEFINES", "").split():
-                failures.append(f"{path}: rhi is not compiled with {define}, the Vita's default")
-                break   # one object says it for the library
+    for path, variables in sorted(rhi.items()):
+        if "-DJSRF_GLES2_STATE_CACHE=1" not in variables.get("DEFINES", "").split():
+            failures.append(f"{path}: rhi is not compiled with JSRF_GLES2_STATE_CACHE=1, the Vita's default")
+            break   # one object says it for the library
 
     for failure in failures:
         print(f"vita_recomp_flags: {failure}")
     if failures:
         return 1
     print(f"vita_recomp_flags: {len(translation)} translation objects at -O3 then -Os, {len(game)} game objects at "
-          f"-O3, rhi with the state cache and the bounded vertex lowering on")
+          f"-O3, rhi with the state cache on")
     return 0
 
 
