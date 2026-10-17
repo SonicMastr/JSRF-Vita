@@ -527,3 +527,135 @@ TEST_CASE("GLSL vertex: nonfinite and subnormal bound data requires CPU fallback
     CHECK_FALSE(glsl_vertex_data_supported(out, constants, inputs, reason));
     CHECK(reason == "invalid vertex constant binding");
 }
+
+namespace {
+// M16 bounded vertex arithmetic: a MAC instruction over input v0 and c[0].
+Instruction bounded_mac(MacOp op, Output output) {
+    Instruction ins;
+    ins.mac = op; ins.output = output; ins.output_mask = 15; ins.final = true;
+    ins.a.type = RegType::Input; ins.b.type = RegType::Constant; ins.c.type = RegType::Constant;
+    return ins;
+}
+VertexGlslLimits bounded_limits() {
+    VertexGlslLimits limits;
+    limits.arithmetic = VertexArithmetic::Bounded;
+    return limits;
+}
+bool contains(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
+}
+
+TEST_CASE("GLSL vertex: bounded arithmetic is opt in and leaves strict source unchanged") {
+    Program program{{bounded_mac(MacOp::Mad, Output::T0)}};
+    VertexGlsl strict, explicit_strict, bounded;
+    std::string reason;
+    REQUIRE(build_glsl_vertex(program, {}, strict, reason));
+    VertexGlslLimits limits;
+    limits.arithmetic = VertexArithmetic::Strict;
+    REQUIRE(build_glsl_vertex(program, limits, explicit_strict, reason));
+    CHECK(explicit_strict.source == strict.source);
+    CHECK(strict.arithmetic == VertexArithmetic::Strict);
+    CHECK_FALSE(contains(strict.source, "nv_mulf"));
+    CHECK(contains(strict.source, "nv_mac.x = nv_add(nv_mul(nv_a.x, nv_b.x), nv_c.x);"));
+    // Each of the four lanes has one strict product and one strict sum.
+    CHECK(strict.strict_operations == 8); CHECK(strict.bounded_operations == 0);
+    REQUIRE(build_glsl_vertex(program, bounded_limits(), bounded, reason));
+    CHECK(bounded.arithmetic == VertexArithmetic::Bounded);
+    CHECK(bounded.inputs == strict.inputs); CHECK(bounded.constants == strict.constants);
+    CHECK(contains(bounded.source, "float nv_mulf(float left, float right)"));
+    CHECK(contains(bounded.source, "nv_mac.x = nv_mulf(nv_a.x, nv_b.x) + nv_c.x;"));
+    CHECK(contains(bounded.source, "nv_mac.w = nv_mulf(nv_a.w, nv_b.w) + nv_c.w;"));
+    CHECK(bounded.strict_operations == 0); CHECK(bounded.bounded_operations == 8);
+    // The native Cg bank keeps its strict qualification.
+    VertexCg cg;
+    REQUIRE(build_cg_vertex(program, {}, cg, reason));
+    CHECK_FALSE(contains(cg.source, "nv_mulf"));
+}
+
+TEST_CASE("GLSL vertex: bounded arithmetic orders dot products and computes only written lanes") {
+    auto dot = bounded_mac(MacOp::Dp4, Output::None);
+    dot.mac_temp = 2; dot.mac_temp_mask = 4; dot.final = false; // r2.y only
+    auto use = bounded_mac(MacOp::Mul, Output::T0);
+    use.a.type = RegType::Temp; use.a.index = 2; use.output_mask = 8; // oT0.x only
+    VertexGlsl out;
+    std::string reason;
+    REQUIRE(build_glsl_vertex(Program{{dot, use}}, bounded_limits(), out, reason));
+    // Facts section 4: left-to-right products and sums, never GLSL dot().
+    CHECK(contains(out.source, "float nv_dot = nv_mulf(nv_a.x, nv_b.x);\n"
+                               "nv_dot = nv_dot + nv_mulf(nv_a.y, nv_b.y);\n"
+                               "nv_dot = nv_dot + nv_mulf(nv_a.z, nv_b.z);\n"
+                               "nv_dot = nv_dot + nv_mulf(nv_a.w, nv_b.w);\n"));
+    CHECK(contains(out.source, "nv_mac.x = nv_mulf(nv_a.x, nv_b.x);\n"));
+    CHECK_FALSE(contains(out.source, "nv_mac.y = nv_mulf"));
+    CHECK(out.bounded_operations == 8); CHECK(out.strict_operations == 0);
+}
+
+TEST_CASE("GLSL vertex: bounded arithmetic keeps strict helpers for values that may be nonfinite") {
+    // r1.x = rsq(c0.x) may be infinity (rsq(0)); NV2A then needs 0 * inf = 0.
+    Instruction root;
+    root.ilu = IluOp::Rsq; root.c.type = RegType::Constant; root.mac_temp = 1; root.ilu_temp_mask = 8;
+    auto product = bounded_mac(MacOp::Mul, Output::T0);
+    product.b.type = RegType::Temp; product.b.index = 1; product.b.swizzle[1] = product.b.swizzle[2] =
+        product.b.swizzle[3] = 0;
+    VertexGlsl out;
+    std::string reason;
+    REQUIRE(build_glsl_vertex(Program{{root, product}}, bounded_limits(), out, reason));
+    CHECK(contains(out.source, "nv_mac.x = nv_mul(nv_a.x, nv_b.x);"));
+    CHECK(out.strict_operations == 4); CHECK(out.bounded_operations == 0);
+    // RCC is finite for every non-NaN operand (facts section 4 clamps), so its
+    // product with a bounded value is native. Its exponent bound is 64.
+    root.ilu = IluOp::Rcc;
+    REQUIRE(build_glsl_vertex(Program{{root, product}}, bounded_limits(), out, reason));
+    CHECK(contains(out.source, "nv_mac.x = nv_mulf(nv_a.x, nv_b.x);"));
+    CHECK(out.strict_operations == 0);
+}
+
+TEST_CASE("GLSL vertex: bounded arithmetic tracks overflow through chained products") {
+    // Each MUL by a bounded constant adds kBoundedBindingExponent to r0's bound.
+    Program program;
+    auto first = bounded_mac(MacOp::Mul, Output::None);
+    first.mac_temp = 0; first.mac_temp_mask = 8; first.final = false;
+    program.code.push_back(first);
+    auto again = first;
+    again.a.type = RegType::Temp; again.a.index = 0;
+    // Bounds 2^48, 2^72, 2^96 and 2^120 are finite, so the first five products
+    // have finite operands and are native. The fifth's bound, 2^144, may be
+    // infinity: the sixth and seventh products keep the strict zero rule.
+    for (int i = 0; i < 5; ++i) program.code.push_back(again);
+    auto last = again;
+    last.output = Output::T0; last.output_mask = 8; last.mac_temp_mask = 0; last.final = true;
+    program.code.push_back(last);
+    VertexGlsl out;
+    std::string reason;
+    static_assert(kBoundedBindingExponent == 24, "test arithmetic assumes 2^24 bindings");
+    REQUIRE(build_glsl_vertex(program, bounded_limits(), out, reason));
+    CHECK(out.bounded_operations == 5); CHECK(out.strict_operations == 2);
+    // A sum with one finite operand cannot meet an opposite infinity, so it is
+    // native even when the other operand may have overflowed (never NaN).
+    auto add = again;
+    add.mac = MacOp::Add; add.c.type = RegType::Constant;
+    program.code.back() = add; program.code.back().output = Output::T0; program.code.back().output_mask = 8;
+    program.code.back().final = true;
+    REQUIRE(build_glsl_vertex(program, bounded_limits(), out, reason));
+    CHECK(contains(out.source, "nv_mac.x = nv_a.x + nv_c.x;"));
+    CHECK(out.bounded_operations == 6); CHECK(out.strict_operations == 1);
+    // Two possibly infinite operands keep the strict opposite-infinity rule.
+    program.code.back().c.type = RegType::Temp; program.code.back().c.index = 0;
+    REQUIRE(build_glsl_vertex(program, bounded_limits(), out, reason));
+    CHECK(contains(out.source, "nv_mac.x = nv_add(nv_a.x, nv_c.x);"));
+}
+
+TEST_CASE("GLSL vertex: bounded bindings are finite with magnitude at most 2^24") {
+    CHECK(vertex_value_bounded(0.0f)); CHECK(vertex_value_bounded(-0.0f));
+    CHECK(vertex_value_bounded(0x1p24f)); CHECK(vertex_value_bounded(-0x1p24f));
+    CHECK(vertex_value_bounded(std::numeric_limits<float>::denorm_min()));
+    CHECK_FALSE(vertex_value_bounded(std::nextafter(0x1p24f, 1.0e30f)));
+    CHECK_FALSE(vertex_value_bounded(-std::nextafter(0x1p24f, 1.0e30f)));
+    CHECK_FALSE(vertex_value_bounded(std::numeric_limits<float>::infinity()));
+    CHECK_FALSE(vertex_value_bounded(-std::numeric_limits<float>::infinity()));
+    CHECK_FALSE(vertex_value_bounded(std::numeric_limits<float>::quiet_NaN()));
+    const float values[] = {1, -2, 0x1p24f, 3};
+    CHECK(vertex_values_bounded(values, 4));
+    float bad[] = {1, -2, std::numeric_limits<float>::quiet_NaN(), 3};
+    CHECK_FALSE(vertex_values_bounded(bad, 4));
+    CHECK(vertex_values_bounded(bad, 2));
+}

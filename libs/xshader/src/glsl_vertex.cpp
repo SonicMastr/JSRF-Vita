@@ -3,12 +3,30 @@
 #include "xshader/glsl_vertex.h"
 #include "xshader/cg_vertex.h"
 #include "nv2a_ops.h"
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <limits>
 #include <utility>
 
 namespace xshader {
+bool vertex_value_bounded(float value) {
+    // float32 bits of 2^kBoundedBindingExponent: biased exponent 127 + 24, no
+    // mantissa. Every larger finite magnitude, infinity and NaN compares above
+    // it as an unsigned integer once the sign bit is cleared.
+    constexpr uint32_t kLimitBits = uint32_t(127 + kBoundedBindingExponent) << 23;
+    static_assert(kLimitBits == 0x4B800000u, "2^24 is 0x4B800000");
+    uint32_t bits = 0;
+    static_assert(sizeof value == sizeof bits, "NV2A uses float32");
+    std::memcpy(&bits, &value, sizeof bits);
+    return (bits & 0x7FFFFFFFu) <= kLimitBits;
+}
+bool vertex_values_bounded(const float* values, size_t count) {
+    bool bounded = true;
+    for (size_t i = 0; i < count; ++i) bounded &= vertex_value_bounded(values[i]); // no early exit: no branch per value
+    return bounded;
+}
+
 bool glsl_vertex_data_supported(const VertexGlsl& program, const float (&constants)[192][4],
                                 const VertexIn& inputs, std::string& reason) {
     reason.clear();
@@ -139,7 +157,23 @@ void write_masked(std::string& code, const std::string& destination, const std::
             code += destination + "." + kComponents[lane] + " = " + value + "." + kComponents[lane] + ";\n";
 }
 
-void emit_mac(std::string& code, MacOp op, Dialect dialect) {
+// How many products and sums each lowering emitted (VertexGpuSource counts).
+struct OperationCounts {
+    size_t bounded = 0, strict = 0;
+};
+
+// Strict MAC arithmetic: every product and sum through nv_mul/nv_add. This
+// emission is the production source identity; keep its text unchanged.
+void emit_mac(std::string& code, MacOp op, Dialect dialect, OperationCounts& counts) {
+    switch (op) {   // products plus sums, all lanes emitted
+    case MacOp::Mul: case MacOp::Add: counts.strict += 4; break;
+    case MacOp::Mad: counts.strict += 8; break;
+    case MacOp::Dp3: counts.strict += 5; break;
+    case MacOp::Dph: counts.strict += 6; break;
+    case MacOp::Dp4: counts.strict += 7; break;
+    case MacOp::Dst: counts.strict += 1; break;
+    default: break;
+    }
     if (op == MacOp::Mov) { code += "nv_mac = nv_a;\n"; return; }
     if (op == MacOp::Arl) {
         // Facts §4: floor, NaN -> -1000, clamp before integer conversion.
@@ -179,15 +213,186 @@ void emit_mac(std::string& code, MacOp op, Dialect dialect) {
     }
 }
 
+// M16 bounded arithmetic (gpu_vertex.h VertexArithmetic). For each register
+// lane, what bounded bindings prove: Finite with |x| <= 2^exponent, NoNaN
+// (finite or an infinity, never NaN), or Any. Inputs and constants, relative
+// reads included (an out-of-range read is zero, facts section 4), are
+// Finite(kBoundedBindingExponent); r0-r11 and r12 = oPos start Finite(0).
+struct Bound {
+    enum Kind : uint8_t { Finite, NoNaN, Any };
+    Kind kind = Finite;
+    int exponent = 0;
+};
+// |x| <= 2^127 < FLT_MAX: rounding a result within this bound cannot reach
+// infinity (round-to-nearest is monotone and 2^127 is representable).
+constexpr int kLargestFiniteExponent = 127;
+Bound finite_bound(int exponent) {
+    return exponent <= kLargestFiniteExponent ? Bound{Bound::Finite, exponent} : Bound{Bound::NoNaN, 0};
+}
+bool finite(Bound bound) { return bound.kind == Bound::Finite; }
+bool any(Bound a, Bound b) { return a.kind == Bound::Any || b.kind == Bound::Any; }
+// |a * b| <= 2^(ea + eb). Finite operands never give NaN; the strict product of
+// an infinity and zero is zero (facts section 4), so NaN needs a NaN operand.
+Bound product_bound(Bound a, Bound b) {
+    if (finite(a) && finite(b)) return finite_bound(a.exponent + b.exponent);
+    return {any(a, b) ? Bound::Any : Bound::NoNaN, 0};
+}
+// |a + b| <= 2^(max + 1). A finite operand cannot cancel an infinity, so the
+// sum stays NaN-free; two possible infinities may be opposite (NaN).
+Bound sum_bound(Bound a, Bound b) {
+    if (finite(a) && finite(b)) return finite_bound(std::max(a.exponent, b.exponent) + 1);
+    if (any(a, b) || (!finite(a) && !finite(b))) return {Bound::Any, 0};
+    return {Bound::NoNaN, 0};
+}
+// MIN/MAX return one operand (MOV copies one).
+Bound either_bound(Bound a, Bound b) {
+    if (finite(a) && finite(b)) return {Bound::Finite, std::max(a.exponent, b.exponent)};
+    return {any(a, b) ? Bound::Any : Bound::NoNaN, 0};
+}
+using Bound4 = std::array<Bound, 4>;
+
+struct BoundTracker {
+    std::array<Bound4, 13> temps{};   // r0-r12; r12 aliases oPos (facts section 4)
+    Bound lane(const Source& source, unsigned lane) const {
+        if (source.type == RegType::Temp) return temps[source.index][source.swizzle[lane]];
+        return {Bound::Finite, kBoundedBindingExponent}; // negation keeps the magnitude
+    }
+    void write(unsigned index, const Bound4& value, uint8_t mask) {
+        for (unsigned lane = 0; lane < 4; ++lane)
+            if (mask & (8 >> lane)) temps[index][lane] = value[lane];
+    }
+};
+
+// Native operations are exact only for the operands described above. A
+// product of finite factors is nv_mulf: IEEE multiplication, then +0 for a
+// zero result. That equals nv_mul whenever neither factor is infinite or NaN,
+// except for the sign of a nonzero product that underflows to zero, where the
+// GPU's flush-to-zero already departs from the float32 reference (M16-D3).
+// A sum with a finite operand is native: NaN only from a NaN operand (same
+// NaN class as nv_add) and no opposite infinities. Values are GLSL text.
+struct Term { std::string text; Bound bound; };
+Term product(const Term& left, const Term& right, OperationCounts& counts) {
+    const bool native = finite(left.bound) && finite(right.bound);
+    ++(native ? counts.bounded : counts.strict);
+    return {std::string(native ? "nv_mulf(" : "nv_mul(") + left.text + ", " + right.text + ")",
+            product_bound(left.bound, right.bound)};
+}
+Term sum(const Term& left, const Term& right, OperationCounts& counts) {
+    const bool native = finite(left.bound) || finite(right.bound);
+    ++(native ? counts.bounded : counts.strict);
+    return {native ? left.text + " + " + right.text : "nv_add(" + left.text + ", " + right.text + ")",
+            sum_bound(left.bound, right.bound)};
+}
+
+// Bounded MAC arithmetic. Only the lanes some destination reads are computed
+// (`needed`, NV2A mask order); other nv_mac lanes keep their zero and are
+// never read. Returns each lane's bound.
+Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTracker& tracker,
+                        uint8_t needed, Dialect dialect, OperationCounts& counts) {
+    const auto operand = [&](const char* name, const Source& source, unsigned lane) {
+        return Term{std::string(name) + "." + kComponents[lane], tracker.lane(source, lane)};
+    };
+    Bound4 result{};
+    switch (ins.mac) {
+    case MacOp::Mov:
+        code += "nv_mac = nv_a;\n";
+        for (unsigned lane = 0; lane < 4; ++lane) result[lane] = tracker.lane(ins.a, lane);
+        return result;
+    case MacOp::Arl:
+        emit_mac(code, ins.mac, dialect, counts); // integer address, no float arithmetic
+        return result;
+    case MacOp::Dst: {
+        const auto y = product(operand("nv_a", ins.a, 1), operand("nv_b", ins.b, 1), counts);
+        code += std::string("nv_mac = ") + vector_type(dialect) + "(1.0, " + y.text + ", nv_a.z, nv_b.w);\n";
+        return {{{Bound::Finite, 0}, y.bound, tracker.lane(ins.a, 2), tracker.lane(ins.b, 3)}};
+    }
+    case MacOp::Dp3: case MacOp::Dp4: case MacOp::Dph: {
+        if (!needed) return result;
+        // Facts section 4: left-to-right products and sums, never GLSL dot().
+        const unsigned count = ins.mac == MacOp::Dp4 ? 4 : 3;
+        Term dot = product(operand("nv_a", ins.a, 0), operand("nv_b", ins.b, 0), counts);
+        // At most four addends of magnitude <= 2^largest sum to <= 2^(largest + 2),
+        // tighter than chaining sum_bound's +1 per addition.
+        bool all_finite = finite(dot.bound);
+        int largest = dot.bound.exponent;
+        code += "float nv_dot = " + dot.text + ";\n";
+        dot.text = "nv_dot";
+        for (unsigned lane = 1; lane <= count; ++lane) {
+            Term addend;
+            if (lane < count) addend = product(operand("nv_a", ins.a, lane), operand("nv_b", ins.b, lane), counts);
+            else if (ins.mac == MacOp::Dph) addend = operand("nv_b", ins.b, 3);
+            else break;
+            all_finite = all_finite && finite(addend.bound);
+            largest = std::max(largest, addend.bound.exponent);
+            dot = sum(dot, addend, counts);
+            code += "nv_dot = " + dot.text + ";\n";
+            dot.text = "nv_dot";
+        }
+        code += std::string("nv_mac = ") + vector_type(dialect) + "(nv_dot);\n";
+        result.fill(all_finite ? finite_bound(largest + 2) : dot.bound);
+        return result;
+    }
+    default: break;
+    }
+    for (unsigned lane = 0; lane < 4; ++lane) {
+        if (!(needed & (8 >> lane))) continue;
+        const auto a = operand("nv_a", ins.a, lane), b = operand("nv_b", ins.b, lane), c = operand("nv_c", ins.c, lane);
+        Term value;
+        switch (ins.mac) {
+        case MacOp::Mul: value = product(a, b, counts); break;
+        case MacOp::Add: value = sum(a, c, counts); break;
+        case MacOp::Mad: value = sum(product(a, b, counts), c, counts); break;
+        // Exact selects and comparisons: the same text as the strict lowering.
+        case MacOp::Min: value = {b.text + " < " + a.text + " ? " + b.text + " : " + a.text, either_bound(a.bound, b.bound)}; break;
+        case MacOp::Max: value = {a.text + " < " + b.text + " ? " + b.text + " : " + a.text, either_bound(a.bound, b.bound)}; break;
+        case MacOp::Slt: value = {a.text + " < " + b.text + " ? 1.0 : 0.0", {Bound::Finite, 0}}; break;
+        case MacOp::Sge: value = {a.text + " >= " + b.text + " ? 1.0 : 0.0", {Bound::Finite, 0}}; break;
+        default: continue;
+        }
+        code += std::string("nv_mac.") + kComponents[lane] + " = " + value.text + ";\n";
+        result[lane] = value.bound;
+    }
+    return result;
+}
+
+// ILU results: MOV copies; RCC is finite (clamped to 2^64) unless its operand
+// is NaN; RCP and RSQ reach infinity at zero; EXP, LOG and LIT stay Any.
+Bound4 ilu_bounds(const Instruction& ins, const BoundTracker& tracker) {
+    Bound4 result{};
+    const Bound x = tracker.lane(ins.c, 0);
+    switch (ins.ilu) {
+    case IluOp::Mov:
+        for (unsigned lane = 0; lane < 4; ++lane) result[lane] = tracker.lane(ins.c, lane);
+        break;
+    case IluOp::Rcc: result.fill(x.kind == Bound::Any ? Bound{Bound::Any, 0} : Bound{Bound::Finite, 64}); break;
+    case IluOp::Rcp: case IluOp::Rsq: result.fill({x.kind == Bound::Any ? Bound::Any : Bound::NoNaN, 0}); break;
+    default: result.fill({Bound::Any, 0}); break;
+    }
+    return result;
+}
+
 void emit_instruction(std::string& code, const Instruction& ins, const VertexGpuLimits& limits,
-                      bool relative_constants, Dialect dialect) {
+                      bool relative_constants, Dialect dialect, OperationCounts& counts,
+                      BoundTracker* tracker) {
     const bool mac = ins.mac != MacOp::Nop, ilu = ins.ilu != IluOp::Nop;
     append_template(code,"{\nvec4 nv_mac = vec4(0.0);\nvec4 nv_ilu = vec4(0.0);\n",dialect);
     // Facts §4 dual issue: snapshot all used sources before either destination.
     if (mac) code += std::string(vector_type(dialect))+" nv_a = " + source_expr(ins.a, ins, limits, relative_constants,dialect) + ";\n";
     if (detail::mac_reads_b(ins.mac)) code += std::string(vector_type(dialect))+" nv_b = " + source_expr(ins.b, ins, limits, relative_constants,dialect) + ";\n";
     if (ilu || detail::mac_reads_c(ins.mac)) code += std::string(vector_type(dialect))+" nv_c = " + source_expr(ins.c, ins, limits, relative_constants,dialect) + ";\n";
-    if (mac) emit_mac(code, ins.mac,dialect);
+    const bool mac_written = mac && ins.mac != MacOp::Arl && !(ilu && ins.mac_temp == 1);
+    Bound4 mac_bounds{}, ilu_values{};
+    if (mac && tracker) {
+        // Lanes a destination reads: the temp mask, and the output mask (oFog
+        // takes x whatever its mask, facts section 4 "oFog writes").
+        uint8_t needed = mac_written ? ins.mac_temp_mask : 0;
+        if (ins.output != Output::None && !ins.output_from_ilu)
+            needed |= ins.output == Output::Fog ? 8 : ins.output_mask;
+        mac_bounds = emit_mac_bounded(code, ins, *tracker, needed, dialect, counts);
+    } else if (mac) {
+        emit_mac(code, ins.mac, dialect, counts);
+    }
+    if (tracker) ilu_values = ilu_bounds(ins, *tracker); // sources are read before any write
     switch (ins.ilu) {
     case IluOp::Mov: code += "nv_ilu = nv_c;\n"; break;
     case IluOp::Rcp: append_template(code,"nv_ilu = vec4(nv_rcp(nv_c.x));\n",dialect); break;
@@ -200,8 +405,15 @@ void emit_instruction(std::string& code, const Instruction& ins, const VertexGpu
     }
     // ILU first; paired MAC-to-r1 is dropped, and r12 aliases oPos.
     if (ilu) write_masked(code, reg_name(mac ? 1 : ins.mac_temp), "nv_ilu", ins.ilu_temp_mask);
-    if (mac && ins.mac != MacOp::Arl && !(ilu && ins.mac_temp == 1))
+    if (mac_written)
         write_masked(code, reg_name(ins.mac_temp), "nv_mac", ins.mac_temp_mask);
+    if (tracker) {
+        // Same order as the writes above; an oPos write is also r12.
+        if (ilu) tracker->write(mac ? 1 : ins.mac_temp, ilu_values, ins.ilu_temp_mask);
+        if (mac_written) tracker->write(ins.mac_temp, mac_bounds, ins.mac_temp_mask);
+        if (ins.output == Output::Pos)
+            tracker->write(12, ins.output_from_ilu ? ilu_values : mac_bounds, ins.output_mask);
+    }
     if (ins.output != Output::None) {
         const std::string value = ins.output_from_ilu ? "nv_ilu" : "nv_mac";
         if (ins.output == Output::Fog) code += "nv_fog = " + value + ".x;\n";
@@ -243,6 +455,16 @@ float nv_rcc(float value) {
 float nv_rsq(float value) {
     float root = sqrt(abs(value));
     return nv_rcp(root);
+}
+)";
+// Bounded programs only (VertexArithmetic::Bounded): a product of finite
+// factors. A zero result becomes +0 (facts section 4 zero rule). The select
+// also keeps every product a separately rounded value: psp2cgc turns a plain
+// mul-add chain into dot.f32 or mad.f32 even at -bestprecision, as it cannot
+// through nv_mul's select (M16 GPU vertex-cost note).
+constexpr const char* kBoundedHelper = R"(float nv_mulf(float left, float right) {
+    float product = left * right;
+    return product == 0.0 ? 0.0 : product;
 }
 )";
 // Keep these helpers out of programs that do not use their operations. Besides
@@ -383,13 +605,22 @@ vec4 nv_constant_at(int nv_index) {
             result.source += std::string("uniform ")+vector_type(dialect)+" nv_constant_" + std::to_string(slot) + ";\n";
     }
     append_template(result.source,kArithmeticHelpers,dialect);
+    const bool bounded = limits.arithmetic == VertexArithmetic::Bounded;
+    result.arithmetic = limits.arithmetic;
+    if (bounded) append_template(result.source,kBoundedHelper,dialect);
     if (used_ilu[unsigned(IluOp::Exp)]) append_template(result.source,kExpHelper,dialect);
     if (used_ilu[unsigned(IluOp::Log)]) append_template(result.source,kLogHelper,dialect);
     if (used_ilu[unsigned(IluOp::Lit)]) append_template(result.source,kLitHelper,dialect);
     append_entry(result.source, result,dialect);
     for (unsigned i = 0; i < 12; ++i)
         result.source += std::string(vector_type(dialect))+" " + reg_name(i) + " = "+vector_type(dialect)+"(0.0);\n";
-    for (size_t i = 0; i < count; ++i) emit_instruction(result.source, program.code[i], limits, result.relative_constants,dialect);
+    OperationCounts counts;
+    BoundTracker tracker;
+    for (size_t i = 0; i < count; ++i)
+        emit_instruction(result.source, program.code[i], limits, result.relative_constants, dialect, counts,
+                         bounded ? &tracker : nullptr);
+    result.bounded_operations = counts.bounded;
+    result.strict_operations = counts.strict;
     result.source += "nv_d0 = nv_colour4(nv_d0);\nnv_d1 = nv_colour4(nv_d1);\n";
     if (result.auxiliary_outputs)
         // Facts 4: back colors have the same NaN-to-one/clamp rule as D0/D1.

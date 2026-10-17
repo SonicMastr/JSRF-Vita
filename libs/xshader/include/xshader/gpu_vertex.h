@@ -3,6 +3,27 @@
 #include "xshader.h"
 
 namespace xshader {
+// How a GPU lowering writes MUL/ADD/MAD/DP3/DPH/DP4/DST arithmetic (M16 GPU
+// vertex-cost note, docs/superpowers/notes/2026-10-16-m16-gpu-vertex-cost.md).
+// Strict: every product and sum goes through the exceptional-value helpers
+// (nv_mul's zero rule, nv_add's NaN order and opposite infinities; facts
+// section 4), whatever the data. Bounded: exact only while every bound input
+// and constant satisfies vertex_value_bounded. Products whose operands are
+// then provably finite use native multiplication with a zero-result select,
+// and sums with a provably finite operand use native addition. Values that
+// may be infinite or NaN (RCP/RSQ/EXP/LOG/LIT results, intermediates whose
+// bound exceeds 2^127) keep the strict helpers. The caller selects the strict
+// program for every draw whose bindings fail the check.
+enum class VertexArithmetic : uint8_t { Strict, Bounded };
+
+// Bounded bindings are finite with |x| <= 2^24. The game's 29 captured draws
+// peak below 2^24 for constants (the D24 depth scale 16777215) and below 2^6
+// for attributes (M16 GPU vertex-cost note, binding census).
+constexpr int kBoundedBindingExponent = 24;
+// Tests the float32 bits: NaN and infinity fail, -0 and subnormals pass.
+bool vertex_value_bounded(float value);
+bool vertex_values_bounded(const float* values, size_t count);
+
 struct VertexGpuLimits {
     uint16_t declared_inputs = 0xFFFF;
     size_t attributes = 8;
@@ -10,6 +31,7 @@ struct VertexGpuLimits {
     bool relative_constants = false; // explicit admission of the complete 192-slot array
     // Export oPts/oB0/oB1 without widening the ordinary CPU VertexOut.
     bool auxiliary_outputs = false;
+    VertexArithmetic arithmetic = VertexArithmetic::Strict;
 };
 struct VertexGpuSource {
     // Helpers plus nv2a_vertex. The backend appends its native entry and
@@ -21,5 +43,10 @@ struct VertexGpuSource {
     std::vector<uint8_t> constants;  // guest constant slots, biased by 96
     bool relative_constants = false;
     bool auxiliary_outputs = false;
+    VertexArithmetic arithmetic = VertexArithmetic::Strict;
+    // The products and sums of the MAC arithmetic above, as emitted: native
+    // operations (bounded programs only) and exceptional-value helper calls.
+    size_t bounded_operations = 0;
+    size_t strict_operations = 0;
 };
 } // namespace xshader
