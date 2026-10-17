@@ -145,7 +145,9 @@ private:
 
 class GxmRenderer final : public Backend {
 public:
-    explicit GxmRenderer(const GpuOptions& options) : options_(options), pending_probes_(options.probe_frames) {
+    explicit GxmRenderer(const GpuOptions& options)
+        : options_(options), pending_probes_(options.probe_frames),
+          scope_windows_(options.gxm_scope_windows, std::vector<std::string>(kScopeNames, kScopeNames + kScopeCount)) {
         std::sort(pending_probes_.begin(), pending_probes_.end());
         for (size_t i = 0; i < kScopeCount; ++i) stats_.time_scopes.push_back(TimeScope{kScopeNames[i], 0, 0});
     }
@@ -230,6 +232,7 @@ public:
         if (final_reported_) return;
         final_reported_ = true;
         report();
+        for (const std::string& line : scope_windows_.lines()) log(line);
         log_patcher("exit");
         flush_misses();
     }
@@ -275,6 +278,7 @@ public:
         // The miss file is written whatever happened: a strict-bank failure is the run that most needs it.
         flush_misses();
         if (ok && frame.frame_number() % 600 == 0) report();
+        if (ok && !scope_windows_.empty()) note_scope_windows();
         return ok;
     }
 
@@ -468,6 +472,17 @@ private:
 
     // ---- reporting --------------------------------------------------------------------------------------------------
 
+    // This frame's share of every scope, for --gxm-scope-windows: the render loop's frame number is the count of
+    // successful executes (render_loop.cpp), which is this one.
+    void note_scope_windows() {
+        uint64_t frame_us[kScopeCount];
+        for (size_t i = 0; i < kScopeCount; ++i) {
+            frame_us[i] = stats_.time_scopes[i].microseconds - scope_us_before_[i];
+            scope_us_before_[i] = stats_.time_scopes[i].microseconds;
+        }
+        scope_windows_.add_frame(++executed_frames_, frame_us);
+    }
+
     void add_time(Scope scope, Clock::time_point start) {
         TimeScope& entry = stats_.time_scopes[scope];
         entry.microseconds += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count());
@@ -537,6 +552,9 @@ private:
     GpuOptions options_;
     std::vector<uint64_t> pending_probes_;
     BackendStats stats_;
+    ScopeWindows scope_windows_;
+    uint64_t scope_us_before_[kScopeCount] = {};   // the scope totals after the previous frame
+    uint64_t executed_frames_ = 0;
     MissLog misses_;
     Device device_;
     bool device_created_ = false;

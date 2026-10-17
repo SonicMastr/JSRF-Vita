@@ -21,4 +21,27 @@ std::vector<std::string> BackendStats::statistic_lines() const {
     return lines;
 }
 
+ScopeWindows::ScopeWindows(std::vector<std::pair<uint64_t, uint64_t>> windows, std::vector<std::string> scopes)
+    : windows_(std::move(windows)), scopes_(std::move(scopes)), sums_(windows_.size() * scopes_.size(), 0),
+      frames_(windows_.size(), 0) {}
+
+void ScopeWindows::add_frame(uint64_t frame, const uint64_t* microseconds) {
+    for (size_t w = 0; w < windows_.size(); ++w) {
+        if (frame < windows_[w].first || frame > windows_[w].second) continue;
+        ++frames_[w];
+        for (size_t s = 0; s < scopes_.size(); ++s) sums_[w * scopes_.size() + s] += microseconds[s];
+    }
+}
+
+std::vector<std::string> ScopeWindows::lines() const {
+    using std::to_string;
+    std::vector<std::string> lines;
+    for (size_t w = 0; w < windows_.size(); ++w)
+        for (size_t s = 0; s < scopes_.size(); ++s)
+            lines.push_back("GXM time window " + to_string(windows_[w].first) + "-" + to_string(windows_[w].second) +
+                            " " + scopes_[s] + ": " + to_string(sums_[w * scopes_.size() + s]) + " us over " +
+                            to_string(frames_[w]) + " frames");
+    return lines;
+}
+
 }  // namespace rhi::gxm::m17

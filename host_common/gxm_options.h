@@ -18,6 +18,7 @@ inline void apply_gxm_options(const Options& options, rhi::GpuOptions& gpu) {
     gpu.gxm_drop_depth_store = options.gxm_drop_depth_store;
     gpu.gxm_alpha_one_targets = options.gxm_alpha_one_targets;
     gpu.gxm_display_queue = options.gxm_display_queue;
+    gpu.gxm_scope_windows = options.gxm_scope_windows;
     gpu.cache_opaque_scan = options.cache_opaque_scan;
 }
 

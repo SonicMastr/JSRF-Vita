@@ -87,6 +87,32 @@ TEST_CASE("M17-D22 (Vita build): --gxm-display-queue is 3 or 4 and the rest of t
     CHECK(err == "--gxm-display-queue requires --renderer gxm");
 }
 
+TEST_CASE("M17-D17 (Vita build): --gxm-scope-windows takes frame ranges, needs --renderer gxm and reaches GpuOptions") {
+    std::string err;
+    auto options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-scope-windows",
+                                  "121-1111,1171-1441,1531-1621,1681-2941"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    const std::vector<std::pair<uint64_t, uint64_t>> expected = {{121, 1111}, {1171, 1441}, {1531, 1621}, {1681, 2941}};
+    CHECK(options->gxm_scope_windows == expected);
+    rhi::GpuOptions gpu;
+    host::apply_gxm_options(*options, gpu);
+    CHECK(gpu.gxm_scope_windows == expected);
+    // None by default.
+    options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->gxm_scope_windows.empty());
+    // The --rhi-census-windows syntax: frame 1 or later, first no later than last, at most 64 ranges.
+    for (const char* bad : {"0-10", "20-10", "10", "1-2,", "x-3"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-scope-windows", bad}, err));
+        CHECK(err == "--gxm-scope-windows needs comma-separated inclusive frame ranges from frame 1, such as "
+                     "121-1111,1171-1441 (at most 64)");
+    }
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-scope-windows"}, err));
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-scope-windows", "1-2"}, err));
+    CHECK(err == "--gxm-scope-windows requires --renderer gxm");
+}
+
 TEST_CASE("M17-D22 (Vita build): gxm refuses --gpu-vertices and a value-less bank path") {
     std::string err;
     CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gpu-vertices"}, err));

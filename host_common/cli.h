@@ -90,6 +90,9 @@ struct Options {
     bool gxm_drop_depth_store = false;
     bool gxm_alpha_one_targets = false;
     uint32_t gxm_display_queue = 3;       // --gxm-display-queue <3|4>: display images queued ahead (M17-D13's trial)
+    // --gxm-scope-windows <first>-<last>[,...]: frame windows whose render-thread time scopes the gxm renderer reports
+    // at exit (M17-D17's "Reported"); the same range syntax as --rhi-census-windows.
+    std::vector<std::pair<uint64_t, uint64_t>> gxm_scope_windows;
     // --gxm-headroom-bytes <n>: the Vita native host holds an ordinary cached block of n bytes after its guest block,
     // whatever renderer draws (M17-D3). The only --gxm-* option that does not need --renderer gxm.
     uint64_t gxm_headroom_bytes = 0;

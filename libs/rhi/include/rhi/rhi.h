@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "rhi/draw_types.h"
@@ -260,6 +261,9 @@ struct GpuOptions {
     bool gxm_drop_depth_store = false;
     bool gxm_alpha_one_targets = false;
     uint32_t gxm_display_queue = 3;        // display images queued ahead (3 or 4): M17-D13's trial
+    // Inclusive windows of executed frames whose time scopes the gxm renderer sums and reports at exit (M17-D17's
+    // "Reported", --gxm-scope-windows). Empty: none.
+    std::vector<std::pair<uint64_t, uint64_t>> gxm_scope_windows;
     // The patched-program caches' budgets (M17-D10 "Patched objects": census-sized, never evicted; a full cache fails
     // execute()). Not command-line options: the game's routes patch at most 36 vertex and 25 fragment programs (the
     // census), so these defaults leave a margin; the device fixtures (apps/gxm_smoke), which patch every combiner and

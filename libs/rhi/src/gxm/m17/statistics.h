@@ -1,8 +1,10 @@
 #pragma once
 // M17 native GXM renderer: the counters the backend reports and their text (spec M17-D22; plan Task 15). Portable
 // code. report_statistics() writes these lines at render-loop exit and every 600 frames; README documents them.
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rhi::gxm::m17 {
@@ -47,6 +49,30 @@ struct BackendStats {
     // then one "GXM time <name>: <microseconds> us over <count>" per time scope (the spec names the scopes but not
     // their line, so this text is a choice).
     std::vector<std::string> statistic_lines() const;
+};
+
+// The backend's time scopes summed over chosen windows of frames (--gxm-scope-windows, spec M17-D17 "Reported"): a
+// device measurement reads a scene's render-thread cost per window without any log line during the run. Frames are
+// counted as the render loop counts them for its "frame <n>: <fps> fps" lines, so the windows of the FPS medians (intro
+// 121-1111, heavy 1171-1441, ...) select the same frames: the n-th execute() that succeeded is frame n.
+class ScopeWindows {
+public:
+    ScopeWindows() = default;
+    // `windows` are inclusive frame ranges; `scopes` the names of the scopes add_frame() is given, in that order.
+    ScopeWindows(std::vector<std::pair<uint64_t, uint64_t>> windows, std::vector<std::string> scopes);
+    bool empty() const { return windows_.empty(); }
+    // Frame `frame`'s microseconds in each scope (one value per scope name).
+    void add_frame(uint64_t frame, const uint64_t* microseconds);
+    // One line per window and scope, windows in the order given, scopes in theirs:
+    //   GXM time window <first>-<last> <scope>: <microseconds> us over <frames> frames
+    // <frames> counts the window's frames that ran; a window the run never reached says 0.
+    std::vector<std::string> lines() const;
+
+private:
+    std::vector<std::pair<uint64_t, uint64_t>> windows_;
+    std::vector<std::string> scopes_;
+    std::vector<uint64_t> sums_;     // window-major: sums_[w * scopes + s]
+    std::vector<uint64_t> frames_;   // per window
 };
 
 }  // namespace rhi::gxm::m17

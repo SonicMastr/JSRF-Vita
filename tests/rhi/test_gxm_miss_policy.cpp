@@ -275,6 +275,25 @@ TEST_CASE("backend statistics: a fresh run reports zeros") {
     CHECK(lines[5] == "GXM opaque alpha: 0 draws without fragment discard");
 }
 
+TEST_CASE("backend statistics: the time scopes summed over frame windows, one line per window and scope") {
+    ScopeWindows windows({{2, 3}, {3, 5}, {9, 9}}, {"execute", "keys and plans"});
+    CHECK_FALSE(windows.empty());
+    CHECK(ScopeWindows{}.empty());
+    // Frames 1-5: frame n spends 10 n us executing and n us on keys. Frame 3 belongs to both of the first two windows.
+    for (uint64_t frame = 1; frame <= 5; ++frame) {
+        const uint64_t us[2] = {10 * frame, frame};
+        windows.add_frame(frame, us);
+    }
+    const std::vector<std::string> lines = windows.lines();
+    REQUIRE(lines.size() == 6);
+    CHECK(lines[0] == "GXM time window 2-3 execute: 50 us over 2 frames");
+    CHECK(lines[1] == "GXM time window 2-3 keys and plans: 5 us over 2 frames");
+    CHECK(lines[2] == "GXM time window 3-5 execute: 120 us over 3 frames");
+    CHECK(lines[3] == "GXM time window 3-5 keys and plans: 12 us over 3 frames");
+    CHECK(lines[4] == "GXM time window 9-9 execute: 0 us over 0 frames");   // never reached
+    CHECK(lines[5] == "GXM time window 9-9 keys and plans: 0 us over 0 frames");
+}
+
 TEST_CASE("backend statistics: time scopes follow the six lines") {
     BackendStats stats;
     stats.time_scopes.push_back({"execute", 1500, 3});
