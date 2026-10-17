@@ -5,7 +5,7 @@ what the measurements actually establish. It follows the organization of the
 [Monster Hunter port's optimization guide](https://github.com/Grarak/mh3-wii/tree/main/docs/optimizations),
 using JSRF's own code, contracts and Vita measurements.
 
-Updated: 2026-10-15. Committed snapshot: `codex/m16`, through `ace6cb6`;
+Updated: 2026-10-16 (the section below); the history that follows it is from 2026-10-15. Committed snapshot: `codex/m16`, through `ace6cb6`;
 native decoder/key-search implementations below are current working candidates.
 The current working change removes GLES2 NV2A numeric admission and automatic
 CPU vertex fallback at the user's request. Focused tests pass. Exact host shader
@@ -21,6 +21,60 @@ live CSV279 measured late mean vertex/fragment job sums0.664/20.864ms across27
 reports; these include HUD jobs and are not additive frame latency or per-draw
 timings. No FPS improvement is qualified.
 See [GPU-only result270](superpowers/notes/2026-10-14-m16-gpu-only-result.md).
+
+## Production build and full speed (2026-10-16)
+
+The production Vita build is now the repository alone. The private build417
+chain (the repository plus about 18 hash-pinned CMake overlays) is folded into
+readable source with tests, and its pins, probes, counters and private markers
+are dropped (spec M16-D13 to D16). Measured on the devkit in the warm
+fast-route213 window unless noted; each change is compared with the build
+before it, so the percentages do not add.
+
+| Change | Spec | What it saves | Measured |
+|---|---|---|---|
+| Translation reaches memory directly (`DirectMemory`), `Cpu&` restrict, loop barriers | M16-D9 | Reloads of the guest base and write hook after every guest store; the out-of-line hook-checking `store32` | Game thread 48.895 -> 45.230 ms a frame (-7.5%); with restrict 44.836 and 45.520 ms (-8.3%, -6.9%). Hash parity: `integration_native`, Linux GCC and Clang |
+| Translation at `-Os` on the Vita | M16-D13 | Instruction-cache and code-memory pressure: text about 9.8 MB against 12.5 MB at `-O2` | `-O2` measured 47.269 against 44.836 ms (+5.4%): rejected |
+| Clocks 444/222/222/166 MHz, set after the renderer | M16-D10 | The GPU ran at 111 MHz and paced the frame | Warmed 17.45 -> 29.49 fps (+69%); game thread -20.7%; render-thread wall 78.5 -> 20.9 ms a frame |
+| Dispatch page index | M16-D9 | The binary search over 8,942 entries on every indirect call | Game thread -3.8% and -6.1% (two pairs); `call_indirect` 2.52% -> 1.10% of samples; 3.8-4.0x faster lookups on the desktop (`tools/dispatch_bench`) |
+| Swap waits for flip n-2, as the original | M16-D11 | Up to a field of pacing wait per frame (10-11.8 ms on the game thread) | Production build: warmed gameplay 29.97 (the old two-field cap) -> 34.23 fps; intro and menus 44.8 -> 59.92 fps (full speed) |
+| The fold: production vitaGL archive (`build_vitagl.sh production`), direct compressed uploads, shader-cache namespace, state cache on, native collision 0x000163D0 and attachment 0x00015520, radix pass 0x00012A20 as game code | M16-D14 to D16 | The private chain's 25.5 s preboot collision probe and its instrumentation | Stage B on the device: all four native installs log, clocks 444/222/222/166, boot to the native installs in about 3.9 s |
+
+Gameplay at 34 fps still plays at about 57% speed: JSRF runs one logic tick
+per presented frame (the [full-speed facts](superpowers/notes/2026-10-16-m16-full-speed-facts.md)).
+Logic catch-up would restore the speed but changes the game: the draw steps
+RNG2 and gates particle spawns (spec M16-D12). It awaits a ruling.
+
+Stage B's first run on an empty shader cache compiled the generic combiner
+interpreter pair for about 300 s at renderer start, and a gameplay pair later
+stalled the render thread for 35 s, which tripped the game's own fatal-error
+path (`JSRF_FATAL.ERR`). A production install ships, seeds
+(`JSRF_VITA_SHADER_SEED_DIR`) or warms its cache before play (spec M16-D15).
+No warmed frame-rate baseline of Stage B is recorded yet; it differs from the
+measured private build in its archive, shader optimization level and Razor.
+
+Also in the tree, not yet measured on the device:
+
+- Draw recording (`libs/xd3d8`): the per-draw accessors are inlined, a draw's
+  state snapshot is reused when the guest bytes 0x0019DEE0..0x0019E327 and the
+  host inputs compare equal (68% hits on the PC title run; versions bumped by
+  setters are never trusted), the frame's data is gathered straight into the
+  frame arena in one copy, and `Shadows::in_region` no longer accepts an
+  address that wraps (0xFFFFFFFE passed before).
+- `JSRF_GLES2_NONDEPENDENT_READS` (spec M16-D2b, default OFF): offline
+  psp2shaderperf counts the two retained direct combiners at 53 and 44 cycles
+  instead of 79 and 71; `GLES2 generic fragment draws: <n> of <total>` counts
+  the draws still on the interpreter.
+- `JSRF_GLES2_FAST_VERTEX_LOWERING` (spec M16-D3a, default OFF): bounded NV2A
+  arithmetic behind a per-draw finiteness gate, 3.4x fewer compiled vertex
+  instructions at O1 and 6.1x with O3
+  ([vertex cost note](superpowers/notes/2026-10-16-m16-gpu-vertex-cost.md)).
+
+Adopted in the fold, from the private trials below: index validation 288
+(`libs/rhi/src/index_bounds.h`), zero-base index recording 333, the collision
+stores 342 (native collision gather 0x000163D0), the attachment simulation 369
+(native 0x00015520), and the radix pass 186 as decompiled game code
+(`task::radix_pass_descending`, row 318).
 
 ## Latest measured and qualified work (2026-10-16)
 
@@ -103,6 +157,8 @@ measure simulation0.639ms/update (29.08% below control) and whole update9.569ms
 is29.08–31.74%, and whole-update reduction1.96–2.75%. The control still has one
 capture window; these inclusive CPU savings are not cumulative device usage or
 FPS gains. Raw captures, matching symbols and comparisons remain available.
+**Adopted (2026-10-16):** 369 is the native attachment simulation 0x00015520 in
+`host_native/runtime/attachment_*`, installed at boot (spec M16-D16).
 
 The [exact missing-pair follow-up291–293](superpowers/notes/2026-10-15-m16-shader-stall-identity.md)
 captures the later cold shader's genuine identity and prepares it offline with
@@ -135,7 +191,8 @@ Its metadata census finds no conservative two-copy FVF gather candidates among
 removes staging, rebasing and payload initialization before overwrite. Actual334
 and its same-image repeat reduce index-copy CPU42.5–43.1% for FVF draws and
 81.5–82.3% for NV2A draws; full control-weighted draw recording falls6.9–8.5%.
-The change is now in the public recorder, with245recording/native tests passing.
+The change is now in the public recorder, with245recording/native tests passing
+(adopted).
 Production already vectorizes index min/max, so explicit-NEON331 is deferred.
 These are
 instrumented local CPU results, not FPS or GPU-time improvements. Raw captures
@@ -158,7 +215,8 @@ Actual343 and its same-image repeat reduce observed geometry CPU11.0% and8.3%,
 to4.518 and4.655ms/call. The complete update falls5.7% and4.6%, to10.598 and
 10.719ms/call, against340's11.235ms. Both JSRF runs complete with zero CPU vertex
 fallbacks, matching images, raw CPU traces and restored device configuration.
-Keep342 for subsequent private trials; public integration review remains.
+**Adopted (2026-10-16):** 342 is the native collision gather 0x000163D0 in
+`host_native/runtime/collision_gather.*`, installed at boot (spec M16-D16).
 Independent gameplay windows differ in geometry population, so these CPU means
 do not qualify a production FPS gain.
 
@@ -266,7 +324,9 @@ and zeroCPUfallbacks, validation6.464ms/7scopes and renderer67.854ms/7scopes.
 Its six frame bars average168.966ms. Both candidate runs repeat the lower CPU
 validation cost; overall FPS improvement remains unqualified. Text grows1858bytes
 including the startup probe, with unchanged .bss and initializer placement.
-No production adoption is claimed.
+**Adopted (2026-10-16):** the bounded NEON scan is `libs/rhi/src/index_bounds.h`,
+checked by `test_index_bounds` in the portable tests (AArch64 under qemu and the
+ARMv7 compile); the startup probe is dropped.
 
 The separate specialized-entry286 experiment has a usable CPU287 title capture,
 but its extended run stalled at a new runtime shader compilation. Its generic
@@ -293,7 +353,9 @@ CPU archives also use HAVE_CPU_TRACER. GPU vertices remain experimental:
 the current `--gpu-vertices` path executes NV2A draws on the GPU and reports
 missing programs explicitly; it no longer routes rejected draws to CPU execution.
 Application cores 0–2 are the available CPU budget. No optimization here
-requires core 3 or a clock increase.
+requires core 3. Since spec M16-D10 the Vita runs at 444/222/222/166 MHz;
+measurements before 2026-10-16 ran at the device's default clocks and compare
+only with runs at the same clocks.
 
 Jump to [native CPU work](#recompilation-and-native-cpu-code),
 [shader work](#rendering-and-moving-cpu-work-to-shaders),
@@ -921,7 +983,12 @@ actual measured workload/platform, evidence links and limitations. Retain failed
 experiments. Generated game code, microcode, geometry, art, VPKs and traces stay
 outside version control.
 
-### Native byte partition: private CPU186 trial
+### Native byte partition: CPU186 trial, adopted as game code
+
+**Adopted (2026-10-16):** 0x00012A20 is decompiled as `task::radix_pass_descending`
+(`game/src/task/radix_pass.cpp`), a THISCALL row in `game/overrides/task.inc` with
+the `radix_pass_sorted` footprint (`each_or_clusters` over the nodes' links), so
+both hosts run it; the real rows go from 317 to 318 (spec M16-D16).
 
 Read-only Ghidra identifies0x00012A20 as integer linked-list byte partitioning.
 Replacing its translation with a readable native loop passes323 whole-memory,
