@@ -15,6 +15,8 @@
 
 #include "frame_record.h"
 #include "frame_recorder.h"
+#include "util/file.h"
+#include "../../host_native/frame_replay.h"
 #include "../rhi/rhi_test_helpers.h"
 #include "gxm_identities.h"   // path_is_inside_repository
 #include "gxm/m17/program_keys.h"   // hash_bytes
@@ -662,7 +664,7 @@ private:
 struct Recording {
     std::unique_ptr<rhi::Backend> backend;
     ColourBackend* inner = nullptr;
-    std::vector<std::string> log;
+    std::shared_ptr<std::vector<std::string>> log = std::make_shared<std::vector<std::string>>();
 };
 
 Recording make_recording(const fs::path& folder, RecordRange range) {
@@ -671,7 +673,7 @@ Recording make_recording(const fs::path& folder, RecordRange range) {
     r.inner = inner.get();
     std::string err;
     r.backend = create_recording_backend(std::move(inner), folder, range,
-                                         [&r](const std::string& line) { r.log.push_back(line); }, err);
+                                         [log = r.log](const std::string& line) { log->push_back(line); }, err);
     REQUIRE_MESSAGE(r.backend, err);
     return r;
 }
@@ -809,11 +811,11 @@ TEST_CASE("the recorder writes the frames of its range with the state they start
     // The colour was read before each frame it belongs to ran, and nothing was read for frames outside the range.
     const std::vector<std::string> expected = {"execute 1", "read 0", "read 5", "execute 2", "read 5", "execute 3"};
     CHECK(r.inner->events == expected);
-    REQUIRE(r.log.size() == 2);
-    CHECK(r.log[0] == "frame record: frame 2 written (3 textures alive, 1 sampled, 2 target colours)");
+    REQUIRE(r.log->size() == 2);
+    CHECK((*r.log)[0] == "frame record: frame 2 written (3 textures alive, 1 sampled, 2 target colours)");
     r.backend->report_statistics();
-    REQUIRE(r.log.size() == 3);
-    CHECK(r.log[2] == "frame record: 2 frames written to " + folder.path().string() + ", 0 that cannot be replayed "
+    REQUIRE(r.log->size() == 3);
+    CHECK((*r.log)[2] == "frame record: 2 frames written to " + folder.path().string() + ", 0 that cannot be replayed "
                       "(colour history unavailable)");
 }
 
@@ -936,4 +938,378 @@ TEST_CASE("the recording backend passes everything else through to the renderer"
     std::vector<fs::path> files;
     REQUIRE(list_frame_records(folder.path(), files, err));
     CHECK(files.empty());
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The replay.
+
+namespace {
+
+using host::native_host::kRestoreTextureBase;
+using host::native_host::replay_frames;
+using host::native_host::replay_probe_frames;
+using host::native_host::StartStateRestorer;
+
+// The null backend, keeping a copy of every frame it ran, so a test reads what a replay executed.
+class CapturingBackend : public rhi::NullBackend {
+public:
+    std::vector<rhi::FrameList> frames;
+
+    bool execute(const rhi::FrameList& frame, std::string& err) override {
+        if (!NullBackend::execute(frame, err)) return false;   // it validates and follows the textures, as a GPU backend does
+        frames.push_back(frame);
+        return true;
+    }
+};
+
+// Records frames 1-3 of the scenario above (frames 2 and 3 in the folder) and lists the files.
+std::vector<fs::path> record_scenario(const fs::path& folder) {
+    Recording r = make_recording(folder, RecordRange{2, 3});
+    std::string err;
+    for (const rhi::FrameList& frame : {first_frame(), second_frame(), third_frame()})
+        REQUIRE_MESSAGE(r.backend->execute(frame, err), err);
+    std::vector<fs::path> files;
+    REQUIRE_MESSAGE(list_frame_records(folder, files, err), err);
+    return files;
+}
+
+// The levels the frame's restore gives texture `id`, by mip, and the temporary textures it draws from.
+std::map<uint32_t, std::vector<uint8_t>> updates_of(const rhi::FrameList& f, rhi::TextureId id) {
+    std::map<uint32_t, std::vector<uint8_t>> levels;
+    for (const rhi::TextureUpdate& u : f.texture_updates())
+        if (u.id == id) levels[u.mip].assign(f.texture_bytes(u), f.texture_bytes(u) + u.data.size);
+    return levels;
+}
+
+std::vector<rhi::TextureId> created_by(const rhi::FrameList& f, bool temporary) {
+    std::vector<rhi::TextureId> ids;
+    for (const rhi::TextureCreate& c : f.texture_creates())
+        if ((c.id >= kRestoreTextureBase) == temporary) ids.push_back(c.id);
+    return ids;
+}
+
+}  // namespace
+
+TEST_CASE("a replay restores the start state of each frame, then runs the recorded frame itself") {
+    TempFolder folder;
+    const std::vector<fs::path> files = record_scenario(folder.path());
+    REQUIRE(files.size() == 2);
+    CapturingBackend backend;
+    std::vector<std::string> log;
+    uint64_t replayed = 0;
+    std::string err;
+    REQUIRE_MESSAGE(replay_frames(backend, files, [&log](const std::string& line) { log.push_back(line); }, replayed, err),
+                    err);
+    CHECK(replayed == 2);
+    REQUIRE(backend.frames.size() == 4);   // restore, frame 2, restore, frame 3
+    CHECK(backend.stats().frames == 4);
+
+    // Frame 2's restore: the textures it starts from, their recorded bytes, and the colour of both surfaces.
+    const rhi::FrameList& restore = backend.frames[0];
+    CHECK(restore.frame_number() == 0);   // nothing probes it
+    CHECK(created_by(restore, false) == std::vector<rhi::TextureId>{1, 2, 5});
+    const auto level_bytes = updates_of(restore, 1);
+    REQUIRE(level_bytes.size() == 2);
+    CHECK(level_bytes.at(0) == bytes_of(64, 1));   // the bytes before frame 2 changed them
+    CHECK(level_bytes.at(1) == bytes_of(16, 2));
+    CHECK(updates_of(restore, 2).empty());         // texture 2 is not drawn by the frame: created, not filled
+    REQUIRE(restore.pass_count() == 2);
+    CHECK(restore.pass_target(0) == rhi::Target::Backbuffer);
+    CHECK(restore.pass_target(1) == rhi::Target{5, 0});
+    const FrameRecord two = read_record(folder.path(), 2);
+    const std::vector<rhi::TextureId> temporary = created_by(restore, true);
+    REQUIRE(temporary.size() == 2);
+    CHECK(updates_of(restore, temporary[0]).at(0) == two.targets[0].rgba);   // the colour, as a texture
+    CHECK(updates_of(restore, temporary[1]).at(0) == two.targets[1].rgba);
+    CHECK(restore.texture_destroys() == temporary);                          // and nothing is left behind
+
+    // Each restore draw is the plain quad: one pre-transformed, unblended, point-sampled copy of the whole surface.
+    REQUIRE(restore.draws().size() == 2);
+    for (size_t i = 0; i < 2; ++i) {
+        const rhi::DrawCall& d = restore.draws()[i];
+        CHECK(d.program.vertex == rhi::VertexMode::PreTransformed);
+        CHECK(d.program.stages[0].color_op == rhi::StageOp::SelectArg1);
+        CHECK(d.program.stages[0].color_arg1 == rhi::StageArg::Texture);
+        CHECK(d.program.stages[0].alpha_op == rhi::StageOp::SelectArg1);
+        CHECK(d.program.stages[0].alpha_arg1 == rhi::StageArg::Texture);
+        CHECK(d.program.stages[1].color_op == rhi::StageOp::Disable);
+        CHECK(d.program.alpha_test == rhi::CompareFunc::Always);
+        CHECK_FALSE(d.pipeline.blend_enable);
+        CHECK_FALSE(d.pipeline.depth_enable);
+        CHECK(d.pipeline.color_write_mask == 0xF);
+        CHECK(d.pipeline.cull == rhi::CullMode::None);
+        CHECK(d.textures[0].texture == temporary[i]);
+        const rhi::Sampler& s = d.textures[0].sampler;
+        CHECK(s.min == rhi::Filter::Point);
+        CHECK(s.mag == rhi::Filter::Point);
+        CHECK_FALSE(s.mipmaps);
+        CHECK(s.u == rhi::AddressMode::Clamp);
+        CHECK(s.v == rhi::AddressMode::Clamp);
+        CHECK(d.prim == rhi::Prim::TriangleList);
+        CHECK(d.count == 6);
+        CHECK(d.viewport.width == (i == 0 ? 640.0f : 8.0f));
+        CHECK(d.viewport.height == (i == 0 ? 480.0f : 8.0f));
+        // Clip-space corners, top row first: the quad's first vertex is the top left with texel (0, 0).
+        float first[6];
+        std::memcpy(first, restore.arena().data() + d.vertices.offset, sizeof first);
+        CHECK(first[0] == -1.0f);
+        CHECK(first[1] == 1.0f);
+        CHECK(first[4] == 0.0f);
+        CHECK(first[5] == 0.0f);
+    }
+    CHECK(compare_frames(backend.frames[1], two.frame) == "");
+
+    // Frame 3: the renderer already holds texture 7, so only the bytes and the one surface are restored.
+    const rhi::FrameList& restore_three = backend.frames[2];
+    CHECK(created_by(restore_three, false).empty());
+    CHECK(updates_of(restore_three, 1).at(0) == bytes_of(64, 9));   // frame 2's new level 0
+    REQUIRE(restore_three.pass_count() == 1);
+    CHECK(restore_three.pass_target(0) == rhi::Target{5, 0});
+    CHECK(compare_frames(backend.frames[3], read_record(folder.path(), 3).frame) == "");
+
+    REQUIRE(log.size() == 2);
+    CHECK(log[0] == "replay: frame 2 restored (3 textures, 1 with bytes, 2 surfaces) and run");
+}
+
+TEST_CASE("a replay can start at any recording: the renderer is brought to its start state from nothing") {
+    TempFolder folder;
+    std::vector<fs::path> files = record_scenario(folder.path());
+    files.erase(files.begin());   // only frame 3
+    CapturingBackend backend;
+    uint64_t replayed = 0;
+    std::string err;
+    REQUIRE_MESSAGE(replay_frames(backend, files, {}, replayed, err), err);
+    REQUIRE(backend.frames.size() == 2);
+    CHECK(created_by(backend.frames[0], false) == std::vector<rhi::TextureId>{1, 2, 5, 7});
+    CHECK(compare_frames(backend.frames[1], read_record(folder.path(), 3).frame) == "");
+}
+
+TEST_CASE("a replay that skips ahead destroys the textures the skipped frames destroyed") {
+    TempFolder folder;
+    record_scenario(folder.path());
+    StartStateRestorer restorer;
+    std::string err;
+    rhi::FrameList restore;
+    FrameRecord two = read_record(folder.path(), 2), three = read_record(folder.path(), 3);
+    REQUIRE_MESSAGE(restorer.restore_frame(two, restore, err), err);
+    restorer.executed(two);
+    CHECK(restorer.alive_textures() == 4);   // 1, 2, 5 and the 7 that frame 2 created
+    // A recording that says texture 2 is gone at its start (as one made after frame 3 would).
+    three.alive.erase(three.alive.begin() + 1);
+    REQUIRE(three.alive[1].id == 5);
+    REQUIRE_MESSAGE(restorer.restore_frame(three, restore, err), err);
+    std::vector<rhi::TextureId> destroyed_non_temporary;
+    for (const rhi::TextureId id : restore.texture_destroys())
+        if (id < kRestoreTextureBase) destroyed_non_temporary.push_back(id);
+    CHECK(destroyed_non_temporary == std::vector<rhi::TextureId>{2});
+    restorer.executed(three);
+    CHECK(restorer.alive_textures() == 3);   // 1, 5 and 7: and frame 3 destroys nothing else here
+}
+
+TEST_CASE("a recording is replayed once, in frame order: a texture cannot come back") {
+    TempFolder folder;
+    record_scenario(folder.path());
+    const FrameRecord two = read_record(folder.path(), 2), three = read_record(folder.path(), 3);
+    std::string err;
+    rhi::FrameList restore;
+    {
+        // Frame 2 twice: the renderer holds texture 7, the recording does not, and the frame creates it.
+        StartStateRestorer restorer;
+        REQUIRE_MESSAGE(restorer.restore_frame(two, restore, err), err);
+        restorer.executed(two);
+        CHECK_FALSE(restorer.restore_frame(two, restore, err));
+        CHECK(err == "frame 2 cannot follow what was replayed: it creates texture 7, which this replay created before "
+                     "(replay each recording once, in frame order)");
+    }
+    {
+        // Frame 2 after frame 3: texture 2 is alive in the recording and was destroyed by this replay.
+        StartStateRestorer restorer;
+        REQUIRE_MESSAGE(restorer.restore_frame(three, restore, err), err);
+        restorer.executed(three);
+        CHECK_FALSE(restorer.restore_frame(two, restore, err));
+        CHECK(err == "frame 2 cannot follow what was replayed: texture 2 is alive at its start, but this replay destroyed "
+                     "it earlier (replay each recording once, in frame order)");
+    }
+    {
+        // A recording that names a texture twice in two descriptions.
+        StartStateRestorer restorer;
+        REQUIRE_MESSAGE(restorer.restore_frame(two, restore, err), err);
+        restorer.executed(two);
+        FrameRecord changed = three;
+        changed.alive[0].desc.width = 8;   // texture 1 was 4x4 in the frame before
+        changed.sampled.clear();
+        CHECK_FALSE(restorer.restore_frame(changed, restore, err));
+        CHECK(err == "frame 3 cannot follow what was replayed: texture 1 is 8x4 here and 4x4 in the renderer");
+    }
+}
+
+TEST_CASE("a recording whose surface colour was not read back is refused before any of it runs") {
+    TempFolder folder;
+    std::string err;
+    auto recorder = create_recording_backend(rhi::create_null_backend(), folder.path(), RecordRange{2, 2}, {}, err);
+    REQUIRE_MESSAGE(recorder, err);
+    REQUIRE_MESSAGE(recorder->execute(first_frame(), err), err);
+    REQUIRE_MESSAGE(recorder->execute(second_frame(), err), err);
+    std::vector<fs::path> files;
+    REQUIRE_MESSAGE(list_frame_records(folder.path(), files, err), err);
+
+    CapturingBackend backend;
+    uint64_t replayed = 0;
+    CHECK_FALSE(replay_frames(backend, files, {}, replayed, err));
+    CHECK(err == "frame 2 cannot be replayed: the colour of the back buffer was not recorded (the null renderer cannot "
+                 "read back colour)");
+    CHECK(replayed == 0);
+    CHECK(backend.frames.empty());   // not even its restore frame ran
+}
+
+TEST_CASE("a replay stops at a file it cannot read, naming it, and keeps what ran before") {
+    TempFolder folder;
+    const std::vector<fs::path> files = record_scenario(folder.path());
+    {
+        std::vector<uint8_t> bytes;
+        std::string err;
+        REQUIRE(read_file(files[1], bytes, err));
+        bytes[8] = uint8_t(kFrameRecordFormat + 1);
+        std::ofstream(files[1], std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    }
+    CapturingBackend backend;
+    uint64_t replayed = 0;
+    std::string err;
+    CHECK_FALSE(replay_frames(backend, files, {}, replayed, err));
+    CHECK(err.find(files[1].string()) != std::string::npos);
+    CHECK(err.find("frame record format version 2 is not supported") != std::string::npos);
+    CHECK(replayed == 1);
+    CHECK(backend.frames.size() == 2);
+}
+
+TEST_CASE("a recording from another build is replayed, and the log says which build") {
+    TempFolder folder, other;
+    const std::vector<fs::path> files = record_scenario(folder.path());
+    FrameRecord record = read_record(folder.path(), 2);
+    record.recorder.fast_vertex_lowering ^= 1u;
+    std::string err;
+    REQUIRE_MESSAGE(write_frame_record_file(other.path(), record, err), err);
+    CapturingBackend backend;
+    std::vector<std::string> log;
+    uint64_t replayed = 0;
+    REQUIRE_MESSAGE(replay_frames(backend, {other.path() / frame_record_file_name(2)},
+                                  [&log](const std::string& line) { log.push_back(line); }, replayed, err),
+                    err);
+    REQUIRE(log.size() == 2);
+    CHECK(log[0] == "replay: frame 2 was recorded by a different build (fast vertex lowering " +
+                    std::to_string(record.recorder.fast_vertex_lowering) + ", this build's " +
+                    std::to_string(rhi::gxm::m17::current_build_identity().fast_vertex_lowering) + ")");
+    CHECK(log[1].rfind("replay: frame 2 restored", 0) == 0);
+}
+
+TEST_CASE("the probe frames of a replay are the recorded frames") {
+    CHECK(replay_probe_frames({}).empty());
+    CHECK(replay_probe_frames({fs::path("a") / frame_record_file_name(12), fs::path("a") / frame_record_file_name(3)}) ==
+          std::vector<uint64_t>{12, 3});
+    CHECK(replay_probe_frames({"frame_5.jfrec"}).empty());   // not one of the recorder's names: no frame number
+}
+
+TEST_CASE("a replay on the GLES2 backend draws the recorded frame to the pixels the recording run drew") {
+    // Two textured triangles in the lower half of the back buffer, over what frame 1 left in the upper half.
+    struct Vertex { float position[4]; float uv[2]; };
+    const auto textured = [](rhi::FrameList& f, rhi::TextureId texture, const Vertex (&corners)[3]) {
+        rhi::DrawCall d;
+        d.program.vertex = rhi::VertexMode::PreTransformed;
+        d.program.stages[0].color_op = rhi::StageOp::SelectArg1;
+        d.program.stages[0].color_arg1 = rhi::StageArg::Texture;
+        d.program.stages[0].alpha_op = rhi::StageOp::SelectArg1;
+        d.program.stages[0].alpha_arg1 = rhi::StageArg::Texture;
+        d.layout.stride = sizeof(Vertex);
+        d.layout.count = 2;
+        d.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float4, 0};
+        d.layout.attributes[1] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float2, 16};
+        d.vertices = f.append(corners, sizeof corners);
+        d.count = 3;
+        d.textures[0].texture = texture;
+        d.textures[0].sampler.mipmaps = false;
+        d.textures[0].sampler.min = d.textures[0].sampler.mag = rhi::Filter::Point;
+        return d;
+    };
+    std::vector<uint8_t> checker(4 * 4 * 4);
+    for (int i = 0; i < 16; ++i) {
+        const bool light = ((i % 4) + (i / 4)) % 2 == 0;
+        checker[size_t(i) * 4 + 0] = light ? 250 : 20;
+        checker[size_t(i) * 4 + 1] = uint8_t(i * 15);
+        checker[size_t(i) * 4 + 2] = light ? 10 : 200;
+        checker[size_t(i) * 4 + 3] = 255;
+    }
+    const auto frame_one = [&] {
+        rhi::FrameList f;
+        f.begin_frame(1);
+        f.create_texture(1, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 4, 4, 1});
+        f.update_texture(1, 0, checker.data(), checker.size());
+        f.create_texture(5, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 64, 32, 1, rhi::TextureUsage::ColorTarget});
+        f.begin_pass(rhi::Target{5, 0}, colour_clear(0.0f));
+        rhi::DrawCall inside = rhi_test::color_draw(f, {{{-1, 1, 0.5f, 1}, {1, 0, 0, 1}}, {{1, 1, 0.5f, 1}, {0, 1, 0, 1}},
+                                                       {{-1, -1, 0.5f, 1}, {0, 0, 1, 1}}});
+        inside.viewport = {0, 0, 64, 32, 0, 1};
+        f.draw(inside);
+        f.end_pass();
+        f.begin_pass(rhi::Target::Backbuffer, colour_clear(0.1f));
+        f.draw(rhi_test::color_draw(f, {{{-1, 1, 0.5f, 1}, {1, 0.5f, 0, 1}}, {{1, 1, 0.5f, 1}, {0, 0.5f, 1, 1}},
+                                       {{-1, 0, 0.5f, 1}, {0.5f, 1, 0.5f, 1}}}));
+        f.end_pass();
+        f.present();
+        return f;
+    };
+    const auto frame_two = [&] {
+        rhi::FrameList f;
+        f.begin_frame(2);
+        f.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});   // keeps frame 1's picture
+        f.draw(textured(f, 1, {{{0, 0, 0.5f, 1}, {0, 0}}, {{1, 0, 0.5f, 1}, {1, 0}}, {{0, -1, 0.5f, 1}, {0, 1}}}));
+        f.draw(textured(f, 5, {{{-1, -0.2f, 0.5f, 1}, {0, 0}}, {{-0.1f, -0.2f, 0.5f, 1}, {1, 0}},
+                               {{-1, -1, 0.5f, 1}, {0, 1}}}));
+        f.end_pass();
+        f.present();
+        return f;
+    };
+
+    TempFolder folder;
+    rhi::ColorImage drawn_screen, drawn_target;
+    {
+        rhi_test::Gles2Session session;
+        if (!session.available()) return;
+        std::string err;
+        auto recorder = create_recording_backend(session.take_backend(), folder.path(), RecordRange{2, 2}, {}, err);
+        REQUIRE_MESSAGE(recorder, err);
+        REQUIRE_MESSAGE(recorder->execute(frame_one(), err), err);
+        REQUIRE_MESSAGE(recorder->execute(frame_two(), err), err);
+        REQUIRE_MESSAGE(recorder->read_color_image(0, drawn_screen, err), err);
+        REQUIRE_MESSAGE(recorder->read_color_image(5, drawn_target, err), err);
+    }
+    // The picture only exists if frame 1's colour was kept: the upper left holds frame 1's gradient, not the clear.
+    const auto pixel_at = [](const rhi::ColorImage& image, uint32_t x, uint32_t y) {
+        return std::vector<int>(image.rgba.begin() + (size_t(y) * image.width + x) * 4,
+                                image.rgba.begin() + (size_t(y) * image.width + x) * 4 + 4);
+    };
+    REQUIRE(drawn_screen.rgba.size() == size_t(640) * 480 * 4);
+    CHECK(pixel_at(drawn_screen, 100, 40) != pixel_at(drawn_screen, 630, 300));   // frame 1's gradient, not the clear colour
+
+    std::vector<fs::path> files;
+    std::string err;
+    REQUIRE_MESSAGE(list_frame_records(folder.path(), files, err), err);
+    REQUIRE(files.size() == 1);
+    FrameRecord record = read_record(folder.path(), 2);
+    REQUIRE(record.targets.size() == 2);
+    CHECK(record.targets[0].unavailable.empty());   // GLES2 read the colour back
+
+    // A second renderer, new and empty, replays the file: restore, then frame 2.
+    rhi_test::Gles2Session replay_session;
+    if (!replay_session.available()) return;
+    uint64_t replayed = 0;
+    REQUIRE_MESSAGE(replay_frames(replay_session.backend(), files, {}, replayed, err), err);
+    CHECK(replayed == 1);
+    rhi::ColorImage replayed_screen, replayed_target;
+    REQUIRE_MESSAGE(replay_session.backend().read_color_image(0, replayed_screen, err), err);
+    REQUIRE_MESSAGE(replay_session.backend().read_color_image(5, replayed_target, err), err);
+    CHECK(replayed_screen.width == 640);
+    // Byte for byte: frame 2's draws over the restored picture, and the restored target they sampled.
+    CHECK(replayed_screen.rgba == drawn_screen.rgba);
+    CHECK(replayed_target.rgba == drawn_target.rgba);
 }

@@ -35,6 +35,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -104,6 +105,9 @@ std::string compare_frames(const rhi::FrameList& a, const rhi::FrameList& b);
 
 // "frame_<16 decimal digits>.jfrec": sorting names sorts frames.
 std::string frame_record_file_name(uint64_t frame_number);
+
+// The frame number a recording file name spells (the name must be exactly frame_record_file_name's spelling), or none.
+std::optional<uint64_t> frame_record_file_number(const std::string& file_name);
 
 // The recordings in `folder`, by frame number: files named like frame_record_file_name, in ascending order. False
 // with `err` set when the folder cannot be read; other files in it are left alone.

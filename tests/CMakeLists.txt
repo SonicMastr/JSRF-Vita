@@ -232,7 +232,8 @@ target_sources(jsrf_tests PRIVATE host_common/test_xbe.cpp host_common/test_csv.
   host_common/test_input_script.cpp host_common/test_input_sources.cpp
   host_common/test_lockstep_watchdog.cpp host_common/test_lockstep_hash.cpp host_common/test_lockstep_log.cpp
   host_common/test_frame_lockstep.cpp host_common/test_cri_glue.cpp host_common/test_draw_tick.cpp host_common/test_catch_up.cpp
-  host_common/test_frame_record.cpp)
+  host_common/test_frame_record.cpp
+  ${CMAKE_SOURCE_DIR}/host_native/frame_replay.cpp)
 target_link_libraries(jsrf_tests PRIVATE jsrf_host_common)
 target_include_directories(jsrf_tests PRIVATE host_common)
 

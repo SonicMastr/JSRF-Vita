@@ -958,6 +958,24 @@ std::string frame_record_file_name(uint64_t frame_number) {
     return name;
 }
 
+std::optional<uint64_t> frame_record_file_number(const std::string& name) {
+    const std::string prefix = "frame_", suffix = ".jfrec";
+    if (name.size() <= prefix.size() + suffix.size() || name.compare(0, prefix.size(), prefix) != 0 ||
+        name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+        return std::nullopt;
+    const std::string digits = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+    if (digits.size() > 20 || digits.find_first_not_of("0123456789") != std::string::npos) return std::nullopt;
+    uint64_t number = 0;
+    for (const char digit : digits) {
+        const uint64_t value = uint64_t(digit - '0');
+        if (number > (UINT64_MAX - value) / 10) return std::nullopt;   // does not fit 64 bits
+        number = number * 10 + value;
+    }
+    // Only the recorder's own spelling: a name that parses to a number but is spelt another way is some other file.
+    if (frame_record_file_name(number) != name) return std::nullopt;
+    return number;
+}
+
 bool list_frame_records(const fs::path& folder, std::vector<fs::path>& files, std::string& err) {
     std::error_code ec;
     fs::directory_iterator it(platform::file_path(folder), ec);
@@ -968,23 +986,8 @@ bool list_frame_records(const fs::path& folder, std::vector<fs::path>& files, st
     std::vector<std::pair<uint64_t, fs::path>> found;
     for (const fs::directory_iterator end; it != end; it.increment(ec)) {
         if (ec) break;
-        const std::string name = it->path().filename().string();
-        const std::string prefix = "frame_", suffix = ".jfrec";
-        if (name.size() <= prefix.size() + suffix.size() || name.compare(0, prefix.size(), prefix) != 0 ||
-            name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
-            continue;
-        const std::string digits = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
-        if (digits.size() > 20 || digits.find_first_not_of("0123456789") != std::string::npos) continue;
-        uint64_t number = 0;
-        bool overflow = false;
-        for (const char digit : digits) {
-            const uint64_t value = uint64_t(digit - '0');
-            if (number > (UINT64_MAX - value) / 10) overflow = true;
-            number = number * 10 + value;
-        }
-        // Only the recorder's own spelling: a name that parses to a number but is spelt another way is some other file.
-        if (overflow || frame_record_file_name(number) != name) continue;
-        found.emplace_back(number, it->path());
+        const std::optional<uint64_t> number = frame_record_file_number(it->path().filename().string());
+        if (number) found.emplace_back(*number, it->path());
     }
     if (ec) {
         err = folder.string() + ": cannot read the folder (" + ec.message() + ")";
