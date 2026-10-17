@@ -75,6 +75,24 @@ void raise_clocks() {
             log::write(log::Level::Warn, "Vita clocks: setting %s to %d MHz failed 0x%08X", s.name, s.mhz,
                        unsigned(result));
     }
+    // A setter may return success and leave the clock as it was (the devkit did for ARM 444 and GPU 222 before the
+    // renderer, 2026-10-16), so the GPU clock is read back. The official way to a higher GPU clock is a power
+    // configuration mode (SDK System guide, "Clock configuration modes"): C keeps WLAN with limited brightness, B
+    // drops WLAN. The SDK headers available here carry no values for them; 0x10880 and 0x800 are the community's
+    // values, so each attempt and its readback are logged, and an invalid value only returns an error.
+    struct Mode {
+        const char* name;
+        int value;
+    };
+    constexpr Mode modes[] = {{"C", 0x00010880}, {"B", 0x00000800}};
+    for (const Mode& m : modes) {
+        if (scePowerGetGpuClockFrequency() >= 222) break;
+        const int result = scePowerSetConfigurationMode(m.value);
+        log::write(result < 0 ? log::Level::Warn : log::Level::Info,
+                   "Vita clocks: configuration mode %s (0x%X) returned 0x%08X; GPU %d, crossbar %d MHz", m.name,
+                   unsigned(m.value), unsigned(result), scePowerGetGpuClockFrequency(),
+                   scePowerGetGpuXbarClockFrequency());
+    }
 #endif
 }
 }  // namespace host::native_host::vita

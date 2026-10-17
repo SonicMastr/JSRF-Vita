@@ -351,9 +351,6 @@ int boot(const Options& o) {
     // The guest block (spec M14-D1): guest addresses 0 to 0x0A100000, anywhere in this process.
     static native::GuestMemory memory;   // lives until the process ends, like the guest threads that use it
 #if defined(__vita__)
-    // Spec M16-D10: run at the Vita's highest standard clocks unless asked to keep the device's (the log line below
-    // records the clocks in effect either way).
-    if (!o.stock_clocks) vita::raise_clocks();
     vita::log_free_memory("before guest block");
 #endif
     if (!memory.reserve(err)) return fail("guest memory: " + err);
@@ -586,6 +583,12 @@ int boot(const Options& o) {
 #endif
     }
     if (!backend) return fail("rhi: " + err);
+#if defined(__vita__)
+    // Spec M16-D10: the Vita's highest standard clocks, unless asked to keep the device's. After the renderer, because
+    // the GPU clock reads 0 until vitaGL has powered the GPU. The log line records the clocks in effect either way.
+    if (!o.stock_clocks) vita::raise_clocks();
+    vita::log_free_memory("after renderer");
+#endif
     xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices() || !o.rhi_census.empty());
     if (!o.rhi_census.empty()) log::write(log::Level::Info,
         "RHI census: raw snapshots, all frames retained; observer run excluded from performance baselines");
