@@ -36,6 +36,7 @@ target_sources(rhi_gxm PRIVATE src/gxm/m17/texture_layout.cpp src/gxm/m17/sample
 target_sources(rhi_gxm PRIVATE src/gxm/m17/program_keys.cpp src/gxm/m17/bank_format.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/uniform_plan.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/miss_policy.cpp src/gxm/m17/statistics.cpp)
+target_sources(rhi_gxm PRIVATE src/gxm/m17/native_cg_fragment.cpp)
 target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
 target_compile_features(rhi_gxm PUBLIC cxx_std_17)
 target_link_libraries(rhi_gxm PUBLIC rhi_commands)
