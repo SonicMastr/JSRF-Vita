@@ -199,6 +199,11 @@ target_sources(jsrf_tests PRIVATE rhi/test_gxm_synthetic_programs.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_key_decode.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_vertex_inputs.cpp)
 target_sources(jsrf_tests PRIVATE host_common/test_gxm_identities.cpp)
+# The GXM device fixtures' key collector (apps/gxm_smoke, spec M17-D15.3): it runs the fixtures' frames on the bank collector.
+if(TARGET gxm_smoke_collector)
+  target_sources(jsrf_tests PRIVATE host_common/test_gxm_smoke_collect.cpp)
+  target_link_libraries(jsrf_tests PRIVATE gxm_smoke_collector)
+endif()
 # The M17 bank builder (tools/gxmbank, plan Task 24): its unit tests and, with JSRF_PSP2CGC set, the real compiler.
 if(TARGET gxm_emit_tool)
   add_test(NAME gxmbank COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/gxmbank/test_gxmbank.py

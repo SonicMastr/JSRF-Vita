@@ -12,7 +12,12 @@ target_include_directories(gxm_smoke_checks PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} P
 target_link_libraries(gxm_smoke_checks PUBLIC rhi_gxm)
 target_compile_features(gxm_smoke_checks PUBLIC cxx_std_17)
 if(NOT VITA)
-  return()   # only the checks above build off the Vita
+  # The collector needs host_common's identity files, which the Vita build does not use for the fixtures.
+  add_library(gxm_smoke_collector STATIC collect_keys.cpp)
+  target_link_libraries(gxm_smoke_collector PUBLIC gxm_smoke_checks jsrf_host_common)
+  add_executable(gxm_smoke_collect collect_main.cpp)
+  target_link_libraries(gxm_smoke_collect PRIVATE gxm_smoke_collector)
+  return()
 endif()
 add_executable(jsrf_gxm_smoke main.cpp)
 target_link_libraries(jsrf_gxm_smoke PRIVATE gxm_smoke_checks rhi SceLibKernel_stub ScePower_stub)
