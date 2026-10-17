@@ -61,9 +61,16 @@ add_library(rhi STATIC
   src/gles2/gles2_backend.cpp)
 target_include_directories(rhi PUBLIC include PRIVATE src)
 target_compile_features(rhi PUBLIC cxx_std_17)
-# Suppression is opt-in until actual JSRF pixel/error qualification of the
-# reconciled public renderer. OFF preserves the original calls on all platforms.
-option(JSRF_GLES2_STATE_CACHE "Suppress identical GLES2 program and pipeline calls" OFF)
+# Skips GLES2 program binds and pipeline-state calls that would set what the context already holds
+# (pipeline_cache.h, state_cache_control.h). ON by default on the Vita, where vitaGL's per-call CPU cost is on the
+# game's frame. The M16 build measured at about 29.5 fps on the devkit ran with it (spec M16), as did the Actual152
+# device route (2026-10-13-m16-vitagl-only.md). OFF elsewhere keeps every original GL call on the desktops.
+if(VITA)
+  set(rhi_state_cache_default ON)
+else()
+  set(rhi_state_cache_default OFF)
+endif()
+option(JSRF_GLES2_STATE_CACHE "Suppress identical GLES2 program and pipeline calls" ${rhi_state_cache_default})
 target_compile_definitions(rhi PUBLIC JSRF_GLES2_STATE_CACHE=$<BOOL:${JSRF_GLES2_STATE_CACHE}>)
 # Non-dependent texture reads in the direct GLES2 fragment programs (spec M16-D2b, gles2/direct_reads.h). OFF keeps
 # every program source, and so every persistent pair identity and seeded Vita cache, unchanged until a device run

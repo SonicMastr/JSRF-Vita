@@ -38,7 +38,8 @@ case "$razor" in
     0|OFF) default_out="$repo/build/vita" ;;
     *) echo "vita build: JSRF_VITA_RAZOR must be ON/OFF or 1/0" >&2; exit 1 ;;
 esac
-state_cache="${JSRF_GLES2_STATE_CACHE:-OFF}"
+# The GLES2 state cache is on by default for the Vita (libs/rhi/CMakeLists.txt); OFF restores every original GL call.
+state_cache="${JSRF_GLES2_STATE_CACHE:-ON}"
 case "$state_cache" in
     1|0|ON|OFF) ;;
     *) echo "vita build: JSRF_GLES2_STATE_CACHE must be ON/OFF or 1/0" >&2; exit 1 ;;
