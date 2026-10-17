@@ -70,6 +70,13 @@ target_compile_definitions(rhi PUBLIC JSRF_GLES2_STATE_CACHE=$<BOOL:${JSRF_GLES2
 # qualifies the new sources. ON changes the identities of the pairs it affects: they compile cold once.
 option(JSRF_GLES2_NONDEPENDENT_READS "Direct GLES2 fragment programs read their texture varyings directly" OFF)
 target_compile_definitions(rhi PUBLIC JSRF_GLES2_NONDEPENDENT_READS=$<BOOL:${JSRF_GLES2_NONDEPENDENT_READS}>)
+# Bounded NV2A vertex arithmetic (xshader/gpu_vertex.h, M16 GPU vertex-cost
+# note): xd3d8 also builds the bounded program, and draws whose bound inputs and
+# constants are finite within 2^24 select it. OFF keeps every production pair's
+# source and binary identity until a device run qualifies it.
+option(JSRF_GLES2_FAST_VERTEX_LOWERING "Select bounded GPU vertex arithmetic for qualifying draws" OFF)
+target_compile_definitions(rhi PUBLIC
+  JSRF_GLES2_FAST_VERTEX_LOWERING=$<BOOL:${JSRF_GLES2_FAST_VERTEX_LOWERING}>)
 target_link_libraries(rhi PUBLIC xplat xshader rhi_commands rhi_gxm)
 target_link_libraries(rhi PRIVATE SDL3::SDL3-static)
 

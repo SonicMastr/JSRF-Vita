@@ -842,3 +842,84 @@ TEST_CASE("vertex payload rejects malformed dimensions constants and layouts bef
     CHECK_FALSE(bool(rhi::VertexProgramSnapshot::create(relative, {}, reason)));
     CHECK(reason == "relative vertex constants require CPU fallback");
 }
+
+TEST_CASE("bounded vertex lowering is selected only for bounded snapshots and bindings") {
+    std::string reason;
+    auto strict = rhi::VertexProgramSnapshot::create(source_program(), {}, reason);
+    REQUIRE_MESSAGE(bool(strict), reason);
+    CHECK(strict->bounded_lowering() == nullptr);
+    float constants[192][4]{};
+    constants[59][0] = 0x1p24f;
+    auto data = rhi::VertexDrawData::create(strict, constants, 640, 480, 1, reason, true);
+    REQUIRE(bool(data));
+    CHECK(&data->lowering() == &strict->lowered()); // no bounded program to select
+    xshader::VertexGlslLimits limits;
+    limits.arithmetic = xshader::VertexArithmetic::Bounded;
+    auto both = rhi::VertexProgramSnapshot::create(source_program(), limits, reason);
+    REQUIRE_MESSAGE(bool(both), reason);
+    // The strict lowering, and its program identity, are unchanged.
+    CHECK(both->lowered().arithmetic == xshader::VertexArithmetic::Strict);
+    CHECK(both->lowered().source == strict->lowered().source);
+    REQUIRE(both->bounded_lowering() != nullptr);
+    CHECK(both->bounded_lowering()->arithmetic == xshader::VertexArithmetic::Bounded);
+    CHECK(both->bounded_lowering()->constants == both->lowered().constants);
+    CHECK(both->bounded_lowering()->inputs == both->lowered().inputs);
+    data = rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, true);
+    REQUIRE(bool(data));
+    CHECK(&data->lowering() == both->bounded_lowering());
+    // Attributes the caller could not prove bounded select the strict program.
+    data = rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, false);
+    REQUIRE(bool(data));
+    CHECK(&data->lowering() == &both->lowered());
+    // So does any bound constant beyond 2^24, infinite or NaN; unbound slots do not matter.
+    constants[97][0] = std::numeric_limits<float>::quiet_NaN();
+    data = rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, true);
+    CHECK(&data->lowering() == both->bounded_lowering());
+    for (float value : {std::nextafter(0x1p24f, 1.0e30f), std::numeric_limits<float>::infinity(),
+                        -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        CAPTURE(value);
+        constants[59][3] = value;
+        data = rhi::VertexDrawData::create(both, constants, 640, 480, 1, reason, true);
+        REQUIRE(bool(data));
+        CHECK(&data->lowering() == &both->lowered());
+        CHECK(std::memcmp(data->constants()[0].data(), constants[59], 16) == 0); // bits still owned
+    }
+    // Microcode snapshots build the same pair.
+    xshader_test::Fields fields;
+    fields.mac = xshader_test::kMacMov; fields.a_mux = xshader_test::kMuxInput;
+    fields.input = 3; fields.out_mask = 15; fields.out_address = 0; fields.final = 1;
+    const auto words = xshader_test::program({xshader_test::encode(fields)});
+    auto microcode = rhi::VertexProgramSnapshot::create_microcode(words.data(), words.size(), limits, reason);
+    REQUIRE_MESSAGE(bool(microcode), reason);
+    CHECK(microcode->bounded_lowering() != nullptr);
+}
+
+TEST_CASE("vertex attribute bounds read only float lanes at every offset") {
+    // FLOAT3 at 0, normalized bytes at 12, FLOAT1 at 17 (unaligned), stride 21.
+    rhi::VertexLayout layout;
+    layout.stride = 21; layout.count = 3;
+    layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::Float3, 0};
+    layout.attributes[1] = {rhi::AttribSlot(1), rhi::AttribType::UByte4Norm, 12};
+    layout.attributes[2] = {rhi::AttribSlot(2), rhi::AttribType::Float1, 17};
+    std::vector<uint8_t> bytes(3 * 21, 0xFF); // normalized bytes 0xFF read as NaN if treated as floats
+    const auto put = [&](size_t vertex, size_t offset, float value) {
+        std::memcpy(bytes.data() + vertex * 21 + offset, &value, 4);
+    };
+    for (size_t vertex = 0; vertex < 3; ++vertex) {
+        put(vertex, 0, 1); put(vertex, 4, -0x1p24f); put(vertex, 8, -0.0f); put(vertex, 17, 0x1p24f);
+        bytes[vertex * 21 + 16] = 0xFF; // byte between the attributes: no attribute reads it
+    }
+    CHECK(rhi::vertex_attributes_bounded(bytes.data(), 3, layout));
+    CHECK(rhi::vertex_attributes_bounded(bytes.data(), 0, layout));
+    for (size_t offset : {size_t(0), size_t(4), size_t(8), size_t(17)})
+        for (float value : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                            -std::nextafter(0x1p24f, 1.0e30f)}) {
+            CAPTURE(offset); CAPTURE(value);
+            put(2, offset, value); // the last vertex: every vertex is read
+            CHECK_FALSE(rhi::vertex_attributes_bounded(bytes.data(), 3, layout));
+            CHECK(rhi::vertex_attributes_bounded(bytes.data(), 2, layout));
+            put(2, offset, 0);
+        }
+    layout.attributes[0].type = rhi::AttribType::Float4; // now reads bytes 12-15 as a float lane
+    CHECK_FALSE(rhi::vertex_attributes_bounded(bytes.data(), 3, layout));
+}

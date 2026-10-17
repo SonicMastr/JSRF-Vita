@@ -6,9 +6,16 @@
 #include <xshader/glsl_vertex.h>
 #include <xshader/batch.h>
 #include <xshader/native_vertex.h>
+#include "rhi/draw_types.h"
 #include "rhi/vertex_constants.h"
 
 namespace rhi {
+// Bounded vertex arithmetic (xshader/gpu_vertex.h VertexArithmetic): true when
+// every float lane the layout reads, in vertices [0, count), passes
+// xshader::vertex_value_bounded. Normalized-byte attributes are within [0, 1]
+// and are not read. One pass over the bytes, without branching per value.
+bool vertex_attributes_bounded(const uint8_t* vertices, size_t count, const VertexLayout& layout);
+
 class VertexProgramSnapshot {
 public:
     static std::shared_ptr<const VertexProgramSnapshot> create(const xshader::Program&,
@@ -20,7 +27,11 @@ public:
     const std::vector<uint32_t>& microcode() const { return microcode_; }
     const std::vector<uint8_t>& used_inputs() const { return used_inputs_; }
     const xshader::Program& program() const { return program_; }
+    // The strict lowering: production source identity and every binding list.
     const xshader::VertexGlsl& lowered() const { return lowered_; }
+    // Built only when the limits ask for VertexArithmetic::Bounded; it has the
+    // same inputs and constants as lowered(). VertexDrawData selects it.
+    const xshader::VertexGlsl* bounded_lowering() const { return has_bounded_ ? &bounded_ : nullptr; }
     const xshader::PreparedProgram& prepared() const { return prepared_; }
     xshader::NativeVertexKernel native_kernel() const { return native_kernel_; }
     // Explicit reference diagnostic only. GPU execution never calls this
@@ -29,8 +40,13 @@ public:
 private:
     VertexProgramSnapshot(xshader::Program program, xshader::VertexGlsl lowered, xshader::NativeVertexKernel kernel,
                           std::vector<uint32_t> microcode = {});
+    static std::shared_ptr<const VertexProgramSnapshot> create_lowered(xshader::Program program,
+        const xshader::VertexGlslLimits&, std::string& reason, xshader::NativeVertexKernel,
+        std::vector<uint32_t> microcode);
     xshader::Program program_;
     xshader::VertexGlsl lowered_;
+    xshader::VertexGlsl bounded_;
+    bool has_bounded_ = false;
     xshader::PreparedProgram prepared_;
     // Caller supplies only a static kernel verified by full microcode equality
     // (M16-D6); no guest pointer or shader-handle lifetime reaches the renderer.
@@ -41,13 +57,21 @@ private:
 
 class VertexDrawData {
 public:
+    // attributes_bounded: the caller checked the draw's vertex bytes with
+    // vertex_attributes_bounded. Only then, and when every bound constant
+    // passes the same check here, does lowering() select the bounded program.
     static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
-        const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason);
+        const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
+        bool attributes_bounded = false);
     static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
-        const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason);
+        const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason,
+        bool attributes_bounded = false);
     const VertexProgramSnapshot& shader() const { return *shader_; }
     const std::shared_ptr<const VertexProgramSnapshot>& shader_snapshot() const { return shader_; }
     const std::vector<std::array<float, 4>>& constants() const { return constants_; }
+    // The lowering this draw's GPU program uses: the snapshot's bounded one
+    // when the bindings qualified at creation, otherwise lowered().
+    const xshader::VertexGlsl& lowering() const { return *lowering_; }
     // Explicit CPU-reference diagnostic. GPU recording and execution never
     // classify constant values; snapshots retain their exact bound bits.
     bool constants_supported() const;
@@ -56,11 +80,12 @@ public:
     float depth_scale() const { return depth_scale_; }
 private:
     VertexDrawData(std::shared_ptr<const VertexProgramSnapshot>, std::vector<std::array<float, 4>>,
-                   float width, float height, float depth_scale);
+                   float width, float height, float depth_scale, const xshader::VertexGlsl* lowering);
     static std::shared_ptr<const VertexDrawData> create_owned(std::shared_ptr<const VertexProgramSnapshot>,
         const float (&constants)[192][4],
-        float width, float height, float depth_scale, std::string& reason);
+        float width, float height, float depth_scale, std::string& reason, bool attributes_bounded);
     std::shared_ptr<const VertexProgramSnapshot> shader_;
+    const xshader::VertexGlsl* lowering_; // owned by shader_
     std::vector<std::array<float, 4>> constants_; // only the shader's static bindings, in their order
     float width_, height_, depth_scale_;
 };

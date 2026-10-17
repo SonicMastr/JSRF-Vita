@@ -211,15 +211,6 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
             reason = SkipReason::Decl;
             return false;
         }
-        std::string snapshot_reason;
-        auto data = rhi::VertexDrawData::create(shader.gpu_program,d.state.vs_constants,
-            space.width,space.height,space.zscale,snapshot_reason);
-        if (!data) {
-            const std::string what = snapshot_reason + "; draw skipped (range)";
-            xkrnl::warn_once("GPU vertex recording", shader.handle, what.c_str());
-            reason = SkipReason::Range;
-            return false;
-        }
         rhi::VertexLayout layout;
         // The guest stride is 32-bit; the representability check above proves
         // that narrowing to RHI's 16-bit stride preserves it exactly.
@@ -241,6 +232,21 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
                 layout.attributes[layout.count] = {rhi::AttribSlot(layout.count),type,input.offset};
                 ++layout.count; break;
             }
+        }
+        // Bounded vertex arithmetic (JSRF_GLES2_FAST_VERTEX_LOWERING): the
+        // snapshot has a bounded program only when that option built it. Its
+        // exactness needs every float lane the GPU reads bounded, so scan the
+        // bytes appended below; constants are checked by VertexDrawData.
+        const bool attributes_bounded = shader.gpu_program->bounded_lowering() &&
+            rhi::vertex_attributes_bounded(vertices, count, layout);
+        std::string snapshot_reason;
+        auto data = rhi::VertexDrawData::create(shader.gpu_program,d.state.vs_constants,
+            space.width,space.height,space.zscale,snapshot_reason,attributes_bounded);
+        if (!data) {
+            const std::string what = snapshot_reason + "; draw skipped (range)";
+            xkrnl::warn_once("GPU vertex recording", shader.handle, what.c_str());
+            reason = SkipReason::Range;
+            return false;
         }
         call.vertices = frame.append(vertices,size_t(count)*stride);
         call.layout = layout; call.vertex_data = std::move(data);

@@ -337,7 +337,9 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
     }
     const bool points = draw.prim == Prim::PointList;
     const auto& snapshot = draw.vertex_data->shader_snapshot();
-    const auto& original = draw.vertex_data->shader().lowered();
+    // The draw's bounded lowering when its bindings qualified, else the strict
+    // one (VertexDrawData::lowering); both have the same bindings.
+    const auto& original = draw.vertex_data->lowering();
     CombinerKey fragment_key = draw.program.combiners ? make_combiner_key(draw) : CombinerKey{};
     StageProgramKey stage_key = draw.program.combiners ? StageProgramKey{} : make_stage_key(draw.program);
     if (nondependent_reads_) {
@@ -347,7 +349,8 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
     }
     const auto matches_draw = [&](const VertexVariant& variant) {
         return same_layout(variant.layout,draw.layout) && variant.combiners == draw.program.combiners &&
-            variant.points == points && variant.fragment_key == fragment_key && variant.stage_key == stage_key;
+            variant.points == points && variant.fragment_key == fragment_key && variant.stage_key == stage_key &&
+            variant.arithmetic == original.arithmetic;
     };
     // xd3d8 retains immutable snapshots per shader (M16-D3). First match
     // their owned identities, avoiding repeated long GLSL comparisons on
@@ -375,6 +378,7 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
     variant.snapshot = snapshot;
     variant.source = original.source; variant.combiners = draw.program.combiners;
     variant.points = points;
+    variant.arithmetic = original.arithmetic;
     variant.layout = draw.layout;
     variant.fragment_key = fragment_key;
     variant.stage_key = stage_key;
@@ -391,6 +395,7 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
         limits.relative_constants = original.relative_constants;
         limits.constants = original.relative_constants ? 192 : original.constants.size();
         limits.auxiliary_outputs = true;
+        limits.arithmetic = original.arithmetic;
         if (!xshader::build_glsl_vertex(draw.vertex_data->shader().program(), limits, point_lowering, variant.reason)) {
             reason = variant.reason; return nullptr;
         }

@@ -177,6 +177,7 @@ private:
         VertexLayout layout;
         bool combiners = false;
         bool points = false;
+        xshader::VertexArithmetic arithmetic = xshader::VertexArithmetic::Strict;
         CombinerKey fragment_key;
         StageProgramKey stage_key;
         NativeVertexProgram program;
