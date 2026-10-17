@@ -156,8 +156,11 @@ Programs::~Programs() {
     if (present_.id) delete_program(present_.id);
 }
 
-const FixedProgram& Programs::combiner(const DrawCall& draw, std::string& reason) {
-    const CombinerKey key = make_combiner_key(draw);
+const FixedProgram& Programs::combiner(const DrawCall& draw, std::string& reason, uint8_t lod_free) {
+    CombinerKey key = make_combiner_key(draw);
+    // The fixed vertex program's coordinates may have any w (a texture matrix gives w = 0, facts §8), so only the
+    // LOD-bias argument may go here; the divide stays (M16-D2b).
+    if (nondependent_reads_) set_direct_reads(key, lod_free, 0);
     reason.clear();
     // Eight keys make a plain full comparison cheaper and easier to audit
     // than hash buckets; there is no collision aliasing (M16-D2).
@@ -222,10 +225,12 @@ const FixedProgram& Programs::stages(const DrawCall& draw, std::string& reason) 
     return stages(draw,draw.program.alpha_test,reason);
 }
 
-const FixedProgram& Programs::stages(const DrawCall& draw, CompareFunc comparison, std::string& reason) {
+const FixedProgram& Programs::stages(const DrawCall& draw, CompareFunc comparison, std::string& reason,
+                                     uint8_t lod_free) {
     reason.clear();
     auto key = make_stage_key(draw.program);
     key.values.back() = uint8_t(comparison);
+    if (nondependent_reads_) set_direct_reads(key, lod_free);
     for (size_t i = 0; i < variant_count_; ++i) {
         const auto& variant = variants_[i];
         if (variant.stages && variant.stage_key == key) {
@@ -325,7 +330,7 @@ bool Programs::create(std::string& err) {
     return true;
 }
 
-const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& reason) {
+const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& reason, uint8_t lod_free) {
     reason.clear();
     if (draw.program.vertex != VertexMode::Nv2a || !draw.vertex_data || draw.layout.count > 8) {
         reason = "GPU vertex pair requires an owned NV2A draw"; return nullptr;
@@ -333,8 +338,13 @@ const NativeVertexProgram* Programs::vertex(const DrawCall& draw, std::string& r
     const bool points = draw.prim == Prim::PointList;
     const auto& snapshot = draw.vertex_data->shader_snapshot();
     const auto& original = draw.vertex_data->shader().lowered();
-    const CombinerKey fragment_key = draw.program.combiners ? make_combiner_key(draw) : CombinerKey{};
-    const StageProgramKey stage_key = draw.program.combiners ? StageProgramKey{} : make_stage_key(draw.program);
+    CombinerKey fragment_key = draw.program.combiners ? make_combiner_key(draw) : CombinerKey{};
+    StageProgramKey stage_key = draw.program.combiners ? StageProgramKey{} : make_stage_key(draw.program);
+    if (nondependent_reads_) {
+        // Part of both keys, so the pair lookups below never hand a draw a program its bias or w needs (M16-D2b).
+        if (draw.program.combiners) set_direct_reads(fragment_key, lod_free, unwritten_texture_w(snapshot->program()));
+        else set_direct_reads(stage_key, lod_free);
+    }
     const auto matches_draw = [&](const VertexVariant& variant) {
         return same_layout(variant.layout,draw.layout) && variant.combiners == draw.program.combiners &&
             variant.points == points && variant.fragment_key == fragment_key && variant.stage_key == stage_key;

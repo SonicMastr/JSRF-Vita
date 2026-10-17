@@ -36,6 +36,9 @@ public:
     // Binds texture `id` (0: the 1x1 opaque white texture) to texture unit `unit` with `sampler`'s parameters.
     void bind(int unit, TextureId id, const Sampler& sampler);
     bool opaque_alpha(TextureId id) const;
+    // Whether texture `id` holds a whole mip chain down to 1x1 (whole_mip_chain, gl_formats.h), which decides whether
+    // its GL min filter samples mipmaps: 1 yes, 0 no, -1 for an id the store does not hold (direct_reads.h).
+    int whole_chain(TextureId id) const;
 
     // Binds the framebuffer of a pass on a target texture (spec M8-D3), and says through the flags whether each
     // attachment has been written before (pass_clear.h). A target without a depth texture draws with a scratch depth

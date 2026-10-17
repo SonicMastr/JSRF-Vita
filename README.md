@@ -144,6 +144,21 @@ With `scripts/vita_build.sh`, use `JSRF_GLES2_STATE_CACHE=ON` in the environment
 The script accepts ON/OFF/1/0 and explicitly configures OFF when unset, including
 when reusing a build directory previously configured ON.
 
+`JSRF_GLES2_NONDEPENDENT_READS` (spec M16-D2b) also defaults to OFF on every
+platform. ON lets the direct stage and combiner programs read a texture varying as
+it arrives, so the Vita's GPU can prefetch the texel: a stage drops its LOD-bias
+argument when the bias cannot change the texel (zero, or a texture sampled without
+mipmaps with equal min/mag filters, which includes the game's partial mip chains),
+and an NV2A combiner stage drops PROJECT2D's divide when its vertex program never
+writes that coordinate's w. Both facts are part of the program key, so a draw whose
+bias or w matters keeps them. Offline psp2shaderperf on the device's translated
+programs counts every read dependent today; without the bias and divide the reads
+become non-dependent and the two retained direct combiners drop from 79 and 71 to 53
+and 44 cycles (O1). Program sources, and so persistent pair identities, change only
+with the option ON: the affected pairs compile cold once (see the M16-D2b device
+qualification). With `scripts/vita_build.sh`, set `JSRF_GLES2_NONDEPENDENT_READS=ON`
+in the environment; the script accepts ON/OFF/1/0 and configures OFF when unset.
+
 Draws whose fragment is still a generic interpreter are counted. An NV2A pair whose
 direct source is refused reports `GLES2 generic combiner fallback: <reason>` (or
 `GLES2 generic stage fallback: <reason>`) once per pair, and every 600 frames and at

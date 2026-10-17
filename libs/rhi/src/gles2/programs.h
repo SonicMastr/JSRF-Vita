@@ -13,6 +13,7 @@
 #include "gles2/program_binding_cache.h"
 #include "gles2/draw_uniforms.h"
 #include "gles2/combiner_source.h"
+#include "gles2/direct_reads.h"
 #include "gles2/stage_source.h"
 #include "gles2/shader_plan.h"
 
@@ -95,7 +96,12 @@ struct NativeVertexProgram {
 
 class Programs {
 public:
-    explicit Programs(const gl::Functions& gl, GlContext* context = nullptr) : gl_(gl), context_(context) {}
+    // `nondependent_reads`: emit the direct programs' non-dependent reads (M16-D2b, direct_reads.h). The default is
+    // the build's JSRF_GLES2_NONDEPENDENT_READS; off, every program source is what it was before the option.
+    explicit Programs(const gl::Functions& gl, GlContext* context = nullptr,
+                      bool nondependent_reads = kNondependentReadsDefault)
+        : gl_(gl), context_(context), nondependent_reads_(nondependent_reads) {}
+    bool nondependent_reads() const { return nondependent_reads_; }
     ~Programs();
     // Renderer and admission code share one current-program owner. Uniform
     // caches remain attached to each linked program and are not changed here.
@@ -113,16 +119,19 @@ public:
     const FixedProgram& stages(const DrawCall& draw, std::string& reason);
     // An opaque certificate changes only the fragment comparison key. A
     // rejected/cold admission returns the generic program with original uniforms.
-    const FixedProgram& stages(const DrawCall& draw, CompareFunc comparison, std::string& reason);
+    // `lod_free`: lod_free_stages() of the draw, which the backend knows from its textures. It is used only with
+    // nondependent_reads, and is part of the program key: a draw whose bias matters never gets a program without it.
+    const FixedProgram& stages(const DrawCall& draw, CompareFunc comparison, std::string& reason, uint8_t lod_free = 0);
     const FixedProgram& combiners() const { return combiners_; }
     // Renderer-owned, stable until destruction. Failed admissions are also
     // bounded/remembered; fallback renders with current generic uniforms.
-    const FixedProgram& combiner(const DrawCall& draw, std::string& reason);
+    const FixedProgram& combiner(const DrawCall& draw, std::string& reason, uint8_t lod_free = 0);
     // Two lazy point entries retain the ordinary vertex semantics plus PSIZE.
     const FixedProgram* points(bool combiners, std::string& reason);
     // nullptr supplies a remembered failure reason; the GPU-only caller fails
     // the frame. Numeric constants are uniforms, never per-draw admission input.
-    const NativeVertexProgram* vertex(const DrawCall& draw, std::string& reason);
+    // With nondependent_reads the pair's combiner key also takes unwritten_texture_w() of the draw's vertex program.
+    const NativeVertexProgram* vertex(const DrawCall& draw, std::string& reason, uint8_t lod_free = 0);
     // A pre-existing error, or an unexpected admission error, must still fail
     // the frame. Handled allocation rejection alone allows generic fallback.
     gl::GLenum admission_error() const { return admission_error_; }
@@ -148,6 +157,7 @@ private:
     ProgramBindingCache program_binding_;
     const gl::Functions& gl_;
     GlContext* context_ = nullptr;
+    bool nondependent_reads_ = kNondependentReadsDefault;
     FixedProgram stages_;
     FixedProgram combiners_;
     std::array<FixedProgram, 2> point_programs_;

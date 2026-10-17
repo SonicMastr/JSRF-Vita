@@ -121,6 +121,12 @@ bool TextureStore::opaque_alpha(TextureId id) const {
     return found != textures_.end() && found->second.alpha.all_opaque(found->second.desc);
 }
 
+int TextureStore::whole_chain(TextureId id) const {
+    const auto found = textures_.find(id);
+    if (found == textures_.end()) return -1;
+    return whole_mip_chain(found->second.desc) ? 1 : 0;
+}
+
 void TextureStore::bind(int unit, TextureId id, const Sampler& sampler) {
     gl_.ActiveTexture(gl::TEXTURE0 + gl::GLenum(unit));
     if (id == 0) {

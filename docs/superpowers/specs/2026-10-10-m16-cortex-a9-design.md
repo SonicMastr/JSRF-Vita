@@ -265,6 +265,44 @@ Then measure warm actual JSRF with own matching CPU/GPU capture artifacts.
 Offline cost estimates alone cannot authorize a production speedup claim.
 See [stage cost evidence](../notes/2026-10-12-m16-stage-specialization.md).
 
+### M16-D2b: non-dependent texture reads in direct programs
+
+The GPU295 trace is fragment-bound (the 640x480 scene's fragment pipe about
+97% busy, about 55 ms a frame). psp2shaderperf over the device's translated
+direct programs (offline-fragment184) counts every texture read dependent:
+vitaGL turns texture2D with a bias into tex2Dbias, and the combiners divide
+by w before sampling. Removing both from those exact Cg inputs makes every
+read non-dependent (offline, O1): stage 8be52995 10 to 9 cycles, direct
+combiners 18e723b3 79 to 53 and 5e15c41b 71 to 44; removing only the bias
+leaves the combiners dependent at 79 and 71. tex2Dproj of the whole varying
+is also non-dependent, but differs from M5's w = 0 rule.
+
+Behind `JSRF_GLES2_NONDEPENDENT_READS` (default OFF; `GpuOptions` may force
+it in tests), each direct stage and combiner key gains per-stage bits, kept
+outside the 42 GXM words and cleared for stages that do not sample:
+- lod_free: texture2D omits the bias. Set when the stage's bias is zero, its
+  texture is the white fallback, or the GL filters of the texture (those of
+  the last stage binding it) sample no mipmap and min equals mag, so the
+  LOD cannot change the texel (GL ES 2.0 §3.7.7-3.7.8). The latter covers
+  MIPFILTER NONE and the game's partial chains, which `gl_min_filter`
+  samples base-only despite LODBIAS -0.8 (facts §8, game parity note).
+- unit_q (NV2A combiner pairs only): PROJECT2D reads `frag_uvN.xy` without
+  the divide. Set when no instruction writes oTN.w, so it is the initial
+  1.0 at every vertex; the CPU reference divides by exactly that 1. Fixed
+  vertex coordinates keep the divide: a texture matrix yields w = 0.
+Stage-0 BUMPENVMAP divides as PROJECT2D; later bump stages keep their
+offset. The numeric bias stays a uniform. OFF emits byte-identical sources,
+so pair identities and seeded caches are unchanged; ON changes the
+identities of affected pairs, which compile cold once (or are prepared as
+seeds offline). NV2A pairs that still link the generic interpreter log
+`GLES2 generic combiner fallback: <reason>` once per pair; generic draws are
+counted with the vertex counters.
+
+Qualify on the device before enabling: offline psp2shaderperf of the
+translated new sources, cold compile or seed preparation of the new
+identities, rendered pixels within the M5 2/255 bound of OFF captures, then
+a matching GPU timeline. Offline estimates alone do not authorize it.
+
 ### M16-D3: GPU NV2A vertices
 
 GPU-pair lookup may first match an owned immutable shader snapshot and the

@@ -43,6 +43,11 @@ case "$state_cache" in
     1|0|ON|OFF) ;;
     *) echo "vita build: JSRF_GLES2_STATE_CACHE must be ON/OFF or 1/0" >&2; exit 1 ;;
 esac
+nondependent_reads="${JSRF_GLES2_NONDEPENDENT_READS:-OFF}"
+case "$nondependent_reads" in
+    1|0|ON|OFF) ;;
+    *) echo "vita build: JSRF_GLES2_NONDEPENDENT_READS must be ON/OFF or 1/0" >&2; exit 1 ;;
+esac
 out="${JSRF_VITA_BUILD_DIR:-$default_out}"
 
 if [ ! -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
@@ -114,6 +119,7 @@ cmake -S "$repo" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$config" --toolchain "$r
     -DJSRF_VITAGL_LIBRARY="${JSRF_VITAGL_LIBRARY:-}" \
     -DJSRF_VITA_SHADER_SEED_DIR="$seed_dir" \
     -DJSRF_GLES2_STATE_CACHE="$state_cache" \
+    -DJSRF_GLES2_NONDEPENDENT_READS="$nondependent_reads" \
     -DJSRF_NATIVE_VERTEX_SOURCE="${JSRF_NATIVE_VERTEX_SOURCE:-}" \
     -DJSRF_GXM_SHADER_DIR="${JSRF_GXM_SHADER_DIR:-}" \
     -DJSRF_GXM_VERTEX_DIR="${JSRF_GXM_VERTEX_DIR:-}" -DJSRF_GXM_VERTEX_TOOL="$vertex_tool" \

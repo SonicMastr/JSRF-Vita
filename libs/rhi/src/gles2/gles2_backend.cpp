@@ -95,7 +95,7 @@ public:
         : context_(std::move(context)),
           traits_(context_->traits()),
           textures_(gl_, traits_.keeps_depth_across_attach),
-          programs_(gl_, context_.get()),
+          programs_(gl_, context_.get(), options.gles2_nondependent_reads.value_or(kNondependentReadsDefault)),
           pending_probes_(options.probe_frames),
           probe_dir_(options.probe_dir), log_(options.log), gpu_vertices_(options.experimental_gpu_vertices) {
         std::sort(pending_probes_.begin(), pending_probes_.end());
@@ -338,6 +338,10 @@ private:
     bool draw(const FrameList& frame, const DrawCall& source, std::string& err) {
         const gl::GLuint vertex_buffer = arena_buffer_, index_buffer = draw_index_buffer_;
         const NativeVertexProgram* native_program = nullptr;
+        // Which stages may sample without their LOD bias (M16-D2b), from the filters their textures will carry. The
+        // bits are part of the program key; with non-dependent reads off they stay 0 and the programs are unchanged.
+        const uint8_t lod_free = programs_.nondependent_reads() ?
+            lod_free_stages(source, [&](TextureId id) { return textures_.whole_chain(id); }) : uint8_t(0);
         if (source.program.vertex == VertexMode::Nv2a) {
             // GPU-only design (2026-10-14): numeric behavior belongs to the
             // shader. Frame validation already checked owned ranges/layouts;
@@ -347,7 +351,7 @@ private:
                 return false;
             }
             std::string reason;
-            native_program = profile_step("GLES2 native program lookup", [&] { return programs_.vertex(source, reason); });
+            native_program = profile_step("GLES2 native program lookup", [&] { return programs_.vertex(source, reason, lod_free); });
             if (!native_program) {
                 err = "GLES2 GPU vertex program unavailable: " + reason;
                 return false;
@@ -365,8 +369,8 @@ private:
             textures_.opaque_alpha(d.textures[0].texture) && textures_.opaque_alpha(d.textures[1].texture) &&
             profile_step("GLES2 opaque vertex scan", [&] { return opaque_stage_vertices(frame.arena(),d); });
         const FixedProgram& program = native_program ? native_program->pixel :
-            point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback) :
-                programs_.stages(d,opaque ? CompareFunc::Always : d.program.alpha_test,fallback));
+            point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback, lod_free) :
+                programs_.stages(d,opaque ? CompareFunc::Always : d.program.alpha_test,fallback,lod_free));
         count_generic_fragment(d, program, native_program);
         if (opaque && program.id != programs_.stages().id) ++opaque_alpha_draws_;
         if (!fallback.empty()) {

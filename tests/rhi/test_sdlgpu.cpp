@@ -252,6 +252,82 @@ TEST_CASE("GLES2 NV2A pairs on the generic combiner interpreter are logged once 
                      "GLES2 generic fragment draws: 2 of 2 (NV2A pairs 2), 12 vertices") == 1);
 }
 
+// Non-dependent reads (spec M16-D2b) on an NV2A combiner pair: the program writes only oT0.xy, so oT0.w keeps its
+// initial 1.0 and PROJECT2D may sample frag_uv0.xy directly; the texture has one level of a 2x2 chain, so the
+// stage's LOD bias of -0.8 cannot change a texel and the bias goes too. Both settings must draw the same texels.
+TEST_CASE("GLES2 NV2A combiner pairs sample the same texels in both read settings") {
+    for (const bool direct_reads : {false, true}) {
+        CAPTURE(direct_reads);
+        TempDir dir("jsrf_direct_reads_nv2a");
+        rhi::GpuOptions options;
+        options.experimental_gpu_vertices = true;
+        options.probe_frames = {1};
+        options.probe_dir = dir.path.string();
+        options.gles2_nondependent_reads = direct_reads;
+        GpuFixture gpu(BackendKind::Gles2, options);
+        if (!gpu.backend) return;
+        xshader::Program program;
+        xshader::Instruction position;
+        position.mac = xshader::MacOp::Mov; position.a.type = xshader::RegType::Input;
+        position.input_index = 0; position.output = xshader::Output::Pos; position.output_mask = 15;
+        auto uv = position;
+        uv.input_index = 1; uv.output = xshader::Output::T0; uv.output_mask = 8 | 4; uv.final = true;   // xy only
+        program.code = {position, uv};
+        std::string reason;
+        auto shader = rhi::VertexProgramSnapshot::create(program, {}, reason);
+        REQUIRE_MESSAGE(shader, reason);
+        float constants[192][4]{};
+        auto data = rhi::VertexDrawData::create(shader, constants, 640, 480, 1, reason);
+        REQUIRE_MESSAGE(data, reason);
+        // Window coordinates over the whole target, UVs (0,0) at its top left to (1,1) at its bottom right.
+        struct RawVertex { float window[4], uv[4]; };
+        const RawVertex raw[] = {
+            {{0,0,0.5f,1},{0,0,0,1}}, {{0,480,0.5f,1},{0,1,0,1}}, {{640,0,0.5f,1},{1,0,0,1}},
+            {{640,0,0.5f,1},{1,0,0,1}}, {{0,480,0.5f,1},{0,1,0,1}}, {{640,480,0.5f,1},{1,1,0,1}}
+        };
+        // A 2x2 texture: red, green on the top row; blue, white below.
+        const uint8_t texels[16] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+        gpu.run(frame(1, color_clear(0,0,0),
+            [&](rhi::FrameList& f) {
+                f.create_texture(1, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 2, 2, 1});
+                f.update_texture(1, 0, f.append(texels, sizeof texels));
+            },
+            [&](rhi::FrameList& f) {
+                rhi::DrawCall draw;
+                draw.program.vertex = rhi::VertexMode::Nv2a; draw.vertex_data = data;
+                draw.program.combiners = true;
+                draw.program.combiner_textures = 1;
+                draw.combiner.texture_modes[0] = 1;   // PROJECT2D
+                // R0 = T0 times inverted ZERO (= 1), for colour and alpha.
+                draw.combiner.stage_count = 1;
+                draw.combiner.rgb_inputs[0] = 0x08200000;
+                draw.combiner.rgb_outputs[0] = 0x00000C00;
+                draw.combiner.alpha_inputs[0] = 0x18200000;
+                draw.combiner.alpha_outputs[0] = 0x00000C00;
+                draw.textures[0].texture = 1;
+                auto& sampler = draw.textures[0].sampler;
+                sampler.min = sampler.mag = rhi::Filter::Point;
+                sampler.u = sampler.v = rhi::AddressMode::Clamp;
+                sampler.lod_bias = -0.8f;   // the game's stage 0 bias (facts §8)
+                draw.layout.stride = sizeof(RawVertex); draw.layout.count = 2;
+                draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float4,0};
+                draw.layout.attributes[1] = {rhi::AttribSlot(1),rhi::AttribType::Float4,16};
+                draw.vertices = f.append(raw, sizeof raw); draw.count = 6;
+                f.draw(draw);
+            }));
+        const auto file = dir.path / "frame_1.bmp";
+        const Rgb expected[4] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}};
+        const int xs[4] = {160, 480, 160, 480}, ys[4] = {120, 120, 360, 360};
+        for (int i = 0; i < 4; ++i) {
+            const Rgb got = bmp_pixel(file, xs[i], ys[i]);
+            INFO("quadrant " << i);
+            CHECK(got.r == expected[i].r);
+            CHECK(got.g == expected[i].g);
+            CHECK(got.b == expected[i].b);
+        }
+    }
+}
+
 TEST_CASE_TEMPLATE("unqualified fixed point-size layouts reject before desktop resource changes", Api, SdlGpuApi, Gles2Api) {
     GpuFixture gpu(Api::kind);
     if (!gpu.backend) return;
@@ -604,6 +680,74 @@ TEST_CASE_TEMPLATE("BC1 and BC2 textures with a full mip chain down to 1x1 uploa
         CHECK(got.r == expected[level].r);
         CHECK(got.g == expected[level].g);
         CHECK(got.b == expected[level].b);
+    }
+}
+
+// Non-dependent reads (spec M16-D2b): a direct stage program may drop its LOD-bias argument only where the bias cannot
+// change a texel, and that fact is part of its key. The fixed-function draws below share one structural stage key, so
+// a program built without the bias for the first draw must not serve the second, whose bias picks the level. Both
+// settings of JSRF_GLES2_NONDEPENDENT_READS must draw the same.
+TEST_CASE("GLES2 direct stage programs keep every LOD bias that can change a texel, in both read settings") {
+    for (const bool direct_reads : {false, true}) {
+        CAPTURE(direct_reads);
+        TempDir dir("jsrf_direct_reads_test");
+        rhi::GpuOptions options;
+        options.probe_frames = {1, 2, 3};
+        options.probe_dir = dir.path.string();
+        options.gles2_nondependent_reads = direct_reads;
+        GpuFixture gpu(BackendKind::Gles2, options);
+        if (!gpu.backend) return;
+        // Level 0..4 = 16x16 ... 1x1 in red, green, blue, white, yellow; one texel per pixel at level 0, as above.
+        const uint16_t colours565[5] = {0xF800, 0x07E0, 0x001F, 0xFFFF, 0xFFE0};
+        const rhi::TextureDesc desc{rhi::TextureFormat::BC1, 16, 16, 5};
+        struct FixedVertex {
+            float xyz[3];
+            float uv[2];
+        };
+        const FixedVertex vertices[3] = {{{-1, -1, 0.5f}, {0, 30}}, {{-1, 3, 0.5f}, {0, -30}}, {{3, -1, 0.5f}, {80, 30}}};
+        // Frame 1: bias 0 draws level 0. Frame 2: bias 2 draws level 2. Frame 3: bias 2 with MIPFILTER NONE samples
+        // level 0 only, so the bias cannot matter there.
+        const float biases[3] = {0.0f, 2.0f, 2.0f};
+        const bool mipmaps[3] = {true, true, false};
+        const Rgb expected[3] = {{255, 0, 0}, {0, 0, 255}, {255, 0, 0}};
+        for (uint64_t n = 1; n <= 3; ++n) {
+            gpu.run(frame(
+                n, color_clear(0, 0, 0),
+                [&](rhi::FrameList& f) {
+                    if (n != 1) return;
+                    f.create_texture(1, desc);
+                    for (uint32_t mip = 0; mip < 5; ++mip) {
+                        const std::vector<uint8_t> data = solid_block_level(desc, mip, colours565[mip]);
+                        f.update_texture(1, mip, data.data(), data.size());
+                    }
+                },
+                [&](rhi::FrameList& f) {
+                    rhi::DrawCall d;
+                    d.program.vertex = rhi::VertexMode::FixedFunction;
+                    d.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current,
+                                           rhi::StageOp::SelectArg1, rhi::StageArg::Texture, rhi::StageArg::Current};
+                    d.layout.stride = sizeof(FixedVertex);
+                    d.layout.count = 2;
+                    d.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float3, 0};
+                    d.layout.attributes[1] = {rhi::AttribSlot::Tex0, rhi::AttribType::Float2, 12};
+                    // WORLD·VIEW·PROJECTION = identity: the positions are already clip space.
+                    const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+                    std::copy(identity, identity + 16, d.vertex_uniforms.world_view_proj);
+                    d.textures[0].texture = 1;
+                    auto& sampler = d.textures[0].sampler;
+                    sampler.min = sampler.mag = sampler.mip = rhi::Filter::Point;
+                    sampler.mipmaps = mipmaps[n - 1];
+                    sampler.lod_bias = biases[n - 1];
+                    d.vertices = f.append(vertices, sizeof vertices);
+                    d.count = 3;
+                    f.draw(d);
+                }));
+            const Rgb got = bmp_pixel(dir.path / ("frame_" + std::to_string(n) + ".bmp"), 320, 240);
+            INFO("frame " << n);
+            CHECK(got.r == expected[n - 1].r);
+            CHECK(got.g == expected[n - 1].g);
+            CHECK(got.b == expected[n - 1].b);
+        }
     }
 }
 

@@ -8,6 +8,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -204,6 +205,9 @@ struct GpuOptions {
     // Vita native host: cold NV2A pairs use CPU fallback and are compiled
     // before guest threads on the next launch. Tests may compile immediately.
     bool defer_vertex_compilation = false;
+    // GLES2 only: the direct fragment programs' non-dependent texture reads (spec M16-D2b). Unset takes the build's
+    // JSRF_GLES2_NONDEPENDENT_READS (OFF by default); hosts leave it unset, and tests set it to check both settings.
+    std::optional<bool> gles2_nondependent_reads;
 };
 using SdlGpuOptions = GpuOptions;   // the SDL GPU backend's name for them, from before the GLES2 backend
 
