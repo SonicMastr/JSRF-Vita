@@ -229,8 +229,9 @@ bool sampler_checks(SmokeRenderer& backend,unsigned& frames,std::string& error) 
         }
         auto retire=begin(frames); retire.destroy_texture(id++);
         if(!execute(backend,retire,frames,error)) return false;
-        // An in-flight whole mip update must preserve the predecessor draw and every unchanged level (copy on write,
-        // M17-D7).
+        // A mip update between two draws of one frame applies before the first draw (M17-D4): the draw recorded before
+        // it samples the new level too, and the levels the update leaves alone keep their texels. (Copy on write,
+        // M17-D7, protects scenes of earlier frames only; the desktop shim tests cover it.)
         const TextureDesc chain{format,16,8,4}; auto update=begin(frames); update.create_texture(id,chain);
         for(unsigned mip=0;mip<4;++mip) { const auto data=solid(chain,mip,mip); update.update_texture(id,mip,data.data(),data.size()); }
         Sampler sampler; sampler.min=sampler.mag=Filter::Linear; sampler.mip=Filter::Point;
@@ -238,7 +239,7 @@ bool sampler_checks(SmokeRenderer& backend,unsigned& frames,std::string& error) 
         const auto changed=solid(chain,1,3); update.update_texture(id,1,changed.data(),changed.size());
         draw(update,id,sampler,0,.5f,.5f,2.0f/16,left_edges[1],right_edges[1]);
         draw(update,id,sampler,0,.5f,.5f,0,left_edges[2],right_edges[2]); update.destroy_texture(id++);
-        if(!execute(backend,update,frames,error) || !pixel(backend,read_x[0],colors[1],error) ||
+        if(!execute(backend,update,frames,error) || !pixel(backend,read_x[0],colors[3],error) ||
             !pixel(backend,read_x[1],colors[3],error) || !pixel(backend,read_x[2],colors[0],error)) return false;
         references+=3;
     }
@@ -271,6 +272,6 @@ bool sampler_checks(SmokeRenderer& backend,unsigned& frames,std::string& error) 
     }
     auto retired=begin(frames);
     if(!execute(backend,retired,frames,error)) return false;
-    smoke_log("GXM sampler PASS: %u independent stage/combiner references at texel centres; mips, min/mag, bias, mirror and copy-on-write revisions; %u frames\n",references,frames);
+    smoke_log("GXM sampler PASS: %u independent stage/combiner references at texel centres; mips, min/mag, bias, mirror and mip updates; %u frames\n",references,frames);
     return true;
 }

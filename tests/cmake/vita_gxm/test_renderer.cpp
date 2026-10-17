@@ -131,6 +131,45 @@ GXM_TEST("a frame runs end to end: scenes paired, serials in order, the present 
     require_clean();
 }
 
+GXM_TEST("a frame's updates apply before its first draw, so draws around an update bind the same texels") {
+    // Spec M17-D4: "A frame's texture creates and uploads run before its first draw", as the GLES2 backend orders them.
+    // A draw recorded before an update therefore samples the update's texels. Copy on write (M17-D7) protects only
+    // the scenes of EARLIER frames that the GPU may still read. The device fixtures expect this order.
+    Rig rig;
+    FrameList frame;
+    frame.begin_frame(1);
+    frame.create_texture(1, TextureDesc{TextureFormat::RGBA8, 4, 4, 1, TextureUsage::Sampled});
+    const std::vector<uint8_t> first(4 * 4 * 4, 0x11), second(4 * 4 * 4, 0x22);
+    frame.update_texture(1, 0, first.data(), first.size());
+    frame.begin_pass(Target::Backbuffer, ClearOp{});
+    Sampler point;
+    point.min = point.mag = Filter::Point;
+    const Sampler samplers[2] = {point, Sampler{}};   // two samplers, so the second draw binds again
+    for (int i = 0; i < 2; ++i) {
+        DrawCall draw = t30::fixed_draw(frame);
+        draw.program.stages[0].color_op = draw.program.stages[0].alpha_op = StageOp::SelectArg1;
+        draw.textures[0] = {1, samplers[i]};
+        frame.draw(draw);
+        if (i == 0) frame.update_texture(1, 0, second.data(), second.size());   // between the two draws
+    }
+    frame.end_pass();
+    frame.present();
+    rig.bank.expect(frame);
+    rig.create_ok();
+    shim_set_auto_complete_on_wait(true);
+    const size_t start = shim_calls().size();
+    execute_ok(*rig.renderer, frame);
+    const std::vector<GxmCall> binds = t30::calls_named("sceGxmSetFragmentTexture", start);
+    // The two draws, then the present's own bind of the back buffer.
+    require(binds.size() == 3, "two draws and the present bind, not " + std::to_string(binds.size()));
+    for (size_t draw = 0; draw < 2; ++draw) {
+        const SceGxmTexture texture = blob_as<SceGxmTexture>(binds[draw], 2);
+        const uint8_t* texels = static_cast<const uint8_t*>(sceGxmTextureGetData(&texture));
+        require(texels[0] == 0x22 && texels[63] == 0x22, "the draw samples the update's texels, whichever side it is on");
+    }
+    require_clean();
+}
+
 GXM_TEST("the same frames make the same libgxm calls twice") {
     const auto run = [] {
         Rig rig;

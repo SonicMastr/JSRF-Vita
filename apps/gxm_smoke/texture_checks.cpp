@@ -136,11 +136,13 @@ bool compressed_checks(SmokeRenderer& backend,unsigned& frames,std::string& err)
     for(bool bc2:{false,true}) {
         const unsigned bytes=bc2?16:8; uint8_t block[16]{};
         auto f=begin(frames); f.create_texture(id,{bc2?rhi::TextureFormat::BC2:rhi::TextureFormat::BC1,4,4,1});
+        // A frame's creates and uploads all run before its first draw (M17-D4), so both draws sample the LAST upload,
+        // green; the red one is overwritten before anything reads it.
         encoded_block(block,bc2,0xF800); f.update_texture(id,0,block,bytes);
         draw(f,select_texture(),.5f,.5f,point,-1,0,4,id);
         encoded_block(block,bc2,0x07E0); f.update_texture(id,0,block,bytes);
         draw(f,select_texture(),.5f,.5f,point,0,1,4,id); f.destroy_texture(id);
-        if(!execute(backend,f,frames,err) || !pixel(backend,160,rgba[0],err) || !pixel(backend,480,rgba[1],err)) return false;
+        if(!execute(backend,f,frames,err) || !pixel(backend,160,rgba[1],err) || !pixel(backend,480,rgba[1],err)) return false;
         ++id;
     }
     // Independent DXT1 three-color/transparent and DXT3 four-color rules.
@@ -167,7 +169,7 @@ bool compressed_checks(SmokeRenderer& backend,unsigned& frames,std::string& err)
     }
     auto retired=begin(frames);
     if(!execute(backend,retired,frames,err)) return false;
-    smoke_log("GXM compressed PASS: %u point references, BC1/BC2 encoded blocks, rectangular storage, static reuse, alpha/selectors and same-frame revisions\n",checked);
+    smoke_log("GXM compressed PASS: %u point references, BC1/BC2 encoded blocks, rectangular storage, static reuse, alpha/selectors and same-frame uploads\n",checked);
     return true;
 }
 }
@@ -245,14 +247,17 @@ bool check_textures(SmokeRenderer& backend, unsigned& frames, std::string& err) 
         if (!execute(backend, frame, frames, err)) return false;
     }
     if (!pixel(backend, 320, kPixels[0], err)) return false;
-    // A draw before an update must retain the old revision through fragments (copy on write, M17-D7).
+    // A frame's uploads run before its first draw (M17-D4), so a draw recorded BEFORE an update in the same frame samples
+    // the update's texels too. Copy on write (M17-D7) protects only the scenes of earlier frames the GPU may still read;
+    // the desktop shim tests pin that rule (tests/cmake/vita_gxm), because a fixture that reads a pixel after each frame
+    // cannot keep a frame in flight.
     const uint8_t green[4][4] = {{0,255,0,255},{0,255,0,255},{0,255,0,255},{0,255,0,255}};
     {
         auto frame = begin(frames);
         draw(frame, select_texture(), .25f, .25f, point, -1, 0);
         frame.update_texture(kTexture, 0, green, sizeof green);
         draw(frame, select_texture(), .25f, .25f, point, 0, 1);
-        if (!execute(backend, frame, frames, err) || !pixel(backend, 160, kPixels[0], err) || !pixel(backend, 480, green[0], err)) return false;
+        if (!execute(backend, frame, frames, err) || !pixel(backend, 160, green[0], err) || !pixel(backend, 480, green[0], err)) return false;
     }
     // Repeated completed updates exercise cache coherency at reused addresses.
     for (unsigned i = 0; i < 32; ++i) {
@@ -281,6 +286,6 @@ bool check_textures(SmokeRenderer& backend, unsigned& frames, std::string& err) 
     final.destroy_texture(kTexture);
     if (!execute(backend, final, frames, err) || !pixel(backend, 320, green[0], err)) return false;
     if(!compressed_checks(backend,frames,err)) return false;
-    smoke_log("GXM textures PASS: 2x2 RGBA at texel centres, 40 RGB/alpha references, filters/addressing, 100 static reuses, updates, copy on write and mid-scene uniforms; %u frames\n", frames);
+    smoke_log("GXM textures PASS: 2x2 RGBA at texel centres, 40 RGB/alpha references, filters/addressing, 100 static reuses, updates (a frame's uploads before its first draw) and mid-scene uniforms; %u frames\n", frames);
     return true;
 }

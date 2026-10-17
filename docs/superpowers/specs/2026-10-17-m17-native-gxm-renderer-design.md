@@ -375,7 +375,9 @@ literals and default uniforms, and register buffers are placed first (SDK tutori
   created, with an error naming its size. All three address modes are native on swizzled textures.
 - **Uploads** are CPU writes straight into the CDRAM arena (Morton order for RGBA8, block reorder for BC), with no
   transfer and no `glFinish`/readback barrier; uploads total about 21.7 MB over the route. A texture updated while the
-  GPU may still read it gets a new revision (copy-on-write) and the old one retires by fragment notification. The
+  GPU may still read it gets a new revision (copy-on-write) and the old one retires by fragment notification. Only
+  scenes of earlier frames can be reading it: a frame's uploads all run before its first draw (D4), so a draw recorded
+  before an update in the same frame samples the update's texels, as on the GLES2 backend. The
   render-thread cost per uploaded byte is measured.
 - **Mip levels**: `Sampler::mipmaps == false` binds a control word with mip count 1 (`MIP_FILTER_DISABLED` still
   selects levels); mip Point is `MIP_FILTER_DISABLED` with the supplied count; mip Linear is `MIP_FILTER_ENABLED`.
