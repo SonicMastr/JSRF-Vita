@@ -460,7 +460,12 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   `nv_add`, `nv_mul`, `nv_rcp`, `nv_rcc`, `nv_rsq`, `nv_colour` and the EXP, LOG and LIT helpers (`glsl_vertex.cpp`,
   `kBranchFree*`), and the ARL clamp are written with selects over locals, in the order the strict function tests its
   cases, and return what the strict function returns for every float (signed zeros, denormals, the clamp edges,
-  infinities, NaNs), checked bit for bit in `tests/rhi/test_gxm_nv2a_branch_free.cpp`. psp2cgc turns an early return,
+  infinities, NaNs), checked bit for bit in `tests/rhi/test_gxm_nv2a_branch_free.cpp`. Two helpers are written for
+  the USSE instead (amended 2026-10-17, cycle tuning): `nv_mul` tests each factor in its own select and keeps the
+  strict bits; `nv_add` selects the uploaded NaN only when both operands are infinite (the smaller magnitude exceeds
+  FLT_MAX) with opposite signs (their product is negative), and otherwise returns the IEEE sum, so it equals the strict
+  helper bit for bit except that a NaN result carries no particular payload: the NaN-class exactness M16-D3a's native
+  sums already have, checked by NaN class under every reading of `min()` with a NaN operand. psp2cgc turns an early return,
   a select whose arm is an expression and a nested select into `br`; each arm is a local first. A NaN test is
   `!(x == x)`, never `x != x`: as a select condition psp2cgc compiles `x != x` (and `isnan`) to `x - x != 0`, which is
   also true for an infinity. The strict Cg and every GLSL dialect keep their text byte for byte

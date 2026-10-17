@@ -28,7 +28,8 @@
 // The two C++ functions are compared bit for bit over the domain (signed zeros, denormals, both clamp edges, 2^24 and its
 // neighbours, the edges of the float range, infinities, NaNs of both signs and a payload, and a dense random sample).
 // The comparison tests the transformation from branches to selects; the arithmetic of exp2, log2 and the division is the
-// same code on both sides.
+// same code on both sides. nv_add is the one exception: it is compared by NaN class (a NaN where the strict function
+// gives a NaN, the strict bits everywhere else), the exactness M16-D3a's native sums have (glsl_vertex.cpp).
 using namespace rhi;
 using namespace rhi::gxm::m17;
 
@@ -114,15 +115,30 @@ Vec4 strict_lit(Vec4 value) {
 
 // ---- the branch-free functions, line for line from the Cg texts in kBranchFree*Text below ----
 
-float free_add(float left, float right) {
-    bool opposite = (left > kSpecial[3] && right < -kSpecial[3]) || (right > kSpecial[3] && left < -kSpecial[3]);
-    float sum = opposite ? kSpecial[0] : left + right;
-    float checked_right = !(right == right) ? right : sum;
-    return !(left == left) ? left : checked_right;
+// Cg's min() of a NaN and a number is not specified, and the USSE may give either operand or the NaN. The model of
+// nv_add is checked under each: IEEE minNum (the number), a NaN-propagating min, and the two select spellings of min
+// with their operands in either order.
+enum class MinRule { MinNum, Propagate, SelectRightFirst, SelectLeftFirst };
+float cg_min(float a, float b, MinRule rule) {
+    switch (rule) {
+    case MinRule::MinNum: return std::fmin(a, b);
+    case MinRule::Propagate: return (a != a || b != b) ? kNaN : std::fmin(a, b);
+    case MinRule::SelectRightFirst: return b < a ? b : a;
+    case MinRule::SelectLeftFirst: return a < b ? a : b;
+    }
+    return a;
+}
+float free_add(float left, float right, MinRule rule) {
+    float sum = left + right;
+    float smaller = cg_min(std::fabs(left), std::fabs(right), rule);
+    float product = left * right;
+    float infinite_sum = product < 0.0f ? kSpecial[0] : sum;
+    return smaller > kSpecial[3] ? infinite_sum : sum;
 }
 float free_mul(float left, float right) {
     float product = left * right;
-    return left == 0.0f || right == 0.0f ? 0.0f : product;
+    float left_checked = left == 0.0f ? 0.0f : product;
+    return right == 0.0f ? 0.0f : left_checked;
 }
 float free_rcp(float value) {
     float reciprocal = 1.0f / value;
@@ -201,15 +217,17 @@ Vec4 free_lit(Vec4 value) {
 // ---- the Cg text of each branch-free function, as the emitter must write it ----
 
 const char* const kBranchFreeAddText = R"(float nv_add(float left, float right) {
-    bool opposite = (left > nv_special.w && right < -nv_special.w) || (right > nv_special.w && left < -nv_special.w);
-    float sum = opposite ? nv_special.x : left + right;
-    float checked_right = !(right == right) ? right : sum;
-    return !(left == left) ? left : checked_right;
+    float sum = left + right;
+    float smaller = min(abs(left), abs(right));
+    float product = left * right;
+    float infinite_sum = product < 0.0 ? nv_special.x : sum;
+    return smaller > nv_special.w ? infinite_sum : sum;
 }
 )";
 const char* const kBranchFreeMulText = R"(float nv_mul(float left, float right) {
     float product = left * right;
-    return left == 0.0 || right == 0.0 ? 0.0 : product;
+    float left_checked = left == 0.0 ? 0.0 : product;
+    return right == 0.0 ? 0.0 : left_checked;
 }
 )";
 const char* const kBranchFreeRcpText = R"(float nv_rcp(float value) {
@@ -396,8 +414,14 @@ void compare_one_argument(const char* name, Strict strict_function, Free free_fu
     CHECK(compared > 400000);
 }
 
+// Bit for bit, or (nan_class) a NaN wherever the strict result is a NaN and the same bits everywhere else.
+bool same_result(float expected, float actual, bool nan_class) {
+    if (nan_class && std::isnan(expected)) return std::isnan(actual);
+    return to_bits(expected) == to_bits(actual);
+}
+
 template <typename Strict, typename Free>
-void compare_two_arguments(const char* name, Strict strict_function, Free free_function) {
+void compare_two_arguments(const char* name, Strict strict_function, Free free_function, bool nan_class = false) {
     const std::vector<float> specials = special_values();
     std::vector<std::pair<float, float>> pairs;
     for (const float left : specials)
@@ -415,7 +439,7 @@ void compare_two_arguments(const char* name, Strict strict_function, Free free_f
     for (const auto& pair : pairs) {
         const float expected = strict_function(pair.first, pair.second);
         const float actual = free_function(pair.first, pair.second);
-        if (to_bits(expected) != to_bits(actual)) {
+        if (!same_result(expected, actual, nan_class)) {
             FAIL_CHECK(name << "(" << bits_text(pair.first) << ", " << bits_text(pair.second) << ") strict "
                             << bits_text(expected) << ", branch-free " << bits_text(actual));
             return;
@@ -469,12 +493,46 @@ TEST_CASE("branch-free window w: signed zeros, both clamp edges and the infiniti
 }
 
 TEST_CASE("branch-free helpers: nv_add, nv_mul, nv_rcp, nv_rcc, nv_rsq and nv_colour equal the strict ones") {
-    SUBCASE("nv_add") { compare_two_arguments("nv_add", strict_add, free_add); }
+    SUBCASE("nv_add") {
+        // NaN class (see the file comment), under every reading of min() with a NaN operand.
+        for (const MinRule rule : {MinRule::MinNum, MinRule::Propagate, MinRule::SelectRightFirst, MinRule::SelectLeftFirst}) {
+            CAPTURE(int(rule));
+            compare_two_arguments("nv_add", strict_add, [rule](float left, float right) { return free_add(left, right, rule); },
+                                  true);
+        }
+    }
     SUBCASE("nv_mul") { compare_two_arguments("nv_mul", strict_mul, free_mul); }
     SUBCASE("nv_rcp") { compare_one_argument("nv_rcp", strict_rcp, free_rcp); }
     SUBCASE("nv_rcc") { compare_one_argument("nv_rcc", strict_rcc, free_rcc); }
     SUBCASE("nv_rsq") { compare_one_argument("nv_rsq", strict_rsq, free_rsq); }
     SUBCASE("nv_colour") { compare_one_argument("nv_colour", strict_colour, free_colour); }
+}
+
+TEST_CASE("branch-free nv_add and nv_mul: the NV2A cases, spelled out") {
+    // Written from the NV2A's rules (facts section 4), not from either function: opposite infinities give a NaN, equal
+    // ones their infinity, an infinity plus a finite value the infinity; a zero factor gives +0 whatever the other.
+    for (const MinRule rule : {MinRule::MinNum, MinRule::Propagate, MinRule::SelectRightFirst, MinRule::SelectLeftFirst}) {
+        CAPTURE(int(rule));
+        CHECK(std::isnan(free_add(kInf, -kInf, rule)));
+        CHECK(std::isnan(free_add(-kInf, kInf, rule)));
+        CHECK(to_bits(free_add(kInf, kInf, rule)) == to_bits(kInf));
+        CHECK(to_bits(free_add(-kInf, -kInf, rule)) == to_bits(-kInf));
+        CHECK(to_bits(free_add(kInf, -kFloatMax, rule)) == to_bits(kInf));
+        CHECK(to_bits(free_add(-kFloatMax, kInf, rule)) == to_bits(kInf));
+        CHECK(to_bits(free_add(kFloatMax, kFloatMax, rule)) == to_bits(kInf));   // IEEE overflow, as the strict sum
+        CHECK(to_bits(free_add(-0.0f, -0.0f, rule)) == to_bits(-0.0f));
+        CHECK(to_bits(free_add(-0.0f, 0.0f, rule)) == to_bits(0.0f));
+        CHECK(to_bits(free_add(1.5f, -2.0f, rule)) == to_bits(-0.5f));
+        CHECK(std::isnan(free_add(kNaN, kInf, rule)));
+        CHECK(std::isnan(free_add(-kInf, kNaN, rule)));
+        CHECK(std::isnan(free_add(kNaN, 1.0f, rule)));
+    }
+    CHECK(to_bits(free_mul(0.0f, kInf)) == to_bits(0.0f));
+    CHECK(to_bits(free_mul(-kInf, -0.0f)) == to_bits(0.0f));
+    CHECK(to_bits(free_mul(-0.0f, 3.0f)) == to_bits(0.0f));   // +0, not the IEEE -0
+    CHECK(to_bits(free_mul(kNaN, 0.0f)) == to_bits(0.0f));
+    CHECK(std::isnan(free_mul(kNaN, 1.0f)));
+    CHECK(to_bits(free_mul(-2.0f, 3.0f)) == to_bits(-6.0f));
 }
 
 TEST_CASE("branch-free helpers: nv_exp, nv_log and nv_lit equal the strict ones") {

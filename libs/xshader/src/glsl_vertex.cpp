@@ -566,7 +566,7 @@ vec4 nv_colour4(vec4 value) {
 // branch, for every input. A program with a data-dependent branch runs in psp2cgc's per-instance mode, which the bank
 // builder refuses for a bounded program (tools/gxmbank verify). Two rules keep psp2cgc from branching:
 //   - No `if`, early `return` or loop. Each case is a value, and the cases are chosen by selects, in the order the
-//     strict function tests them (the last select is the first test).
+//     strict function tests them (the last select is the first test), except in nv_add and nv_mul (below).
 //   - A select between two plain values, never one whose arm is an expression: psp2cgc compiles `c ? min(max(x, a), b) :
 //     ...` to a `br` around the arm, and `c ? x : y` to a predicated move. Each arm is computed into a local first.
 //   - NaN is tested as !(x == x), never x != x: as a select condition psp2cgc compiles `x != x` (and isnan) to
@@ -574,19 +574,36 @@ vec4 nv_colour4(vec4 value) {
 //     `x == x` compiles to cmp.eq.f32, which is false for a NaN and true for an infinity, as IEEE says.
 // Every arm is evaluated whatever the data. GPU arithmetic does not trap, so a division by zero, a log2 of zero or
 // a NaN in an unused arm is not observable; the selects discard it. The GLSL dialect and the strict Cg keep the
-// helpers above, byte for byte. Unit tests: tests/rhi/test_gxm_nv2a_vertex_cg.cpp evaluates each of these against the
+// helpers above, byte for byte. Unit tests: tests/rhi/test_gxm_nv2a_branch_free.cpp evaluates each of these against the
 // strict form over the whole float domain.
+//
+// nv_add and nv_mul are written for the USSE rather than as the strict function's tests in order (psp2shaderperf: four
+// calls of the earlier select chain cost 121 and 42 cycles, these 24 and 16). A bounded program keeps them wherever a
+// bound passes 2^127, which in the game's programs is dozens of calls (89a00942dd99d11e: 41 nv_mul, 21 nv_add).
+//   - nv_mul tests each factor in its own select: two cmov.eqzero on the factors, no boolean materialized for `||`.
+//     It returns the strict function's bits for every pair, -0 factors included (a -0 compares equal to 0, the rule
+//     nv_mulf's select already relies on).
+//   - nv_add needs the explicit NaN only for opposite infinities (NV2A facts section 4; an infinity plus a finite value
+//     is the IEEE sum). Both operands are infinite exactly when the smaller magnitude exceeds FLT_MAX, and then the
+//     product's sign tells opposite infinities from equal ones. A NaN operand gives a NaN through the IEEE sum (and the
+//     product's NaN fails `< 0.0`), however min() treats the NaN: the result is a NaN wherever the strict function's
+//     is. Its payload is not the strict function's operand (left before right); the native sums of M16-D3a, which a
+//     bounded program uses wherever an operand is finite, give the same NaN class and no particular payload, and
+//     nothing reads a payload (a NaN colour becomes 1, a NaN position or coordinate is a NaN). Every non-NaN result is
+//     bit for bit the strict one's. No `x == x` test is used, so psp2cgc's x - x lowering of `x != x` cannot bite.
 constexpr const char* kBranchFreeArithmeticHelpers = R"(
 uniform vec4 nv_special;
 float nv_add(float left, float right) {
-    bool opposite = (left > nv_special.w && right < -nv_special.w) || (right > nv_special.w && left < -nv_special.w);
-    float sum = opposite ? nv_special.x : left + right;
-    float checked_right = !(right == right) ? right : sum;
-    return !(left == left) ? left : checked_right;
+    float sum = left + right;
+    float smaller = min(abs(left), abs(right));
+    float product = left * right;
+    float infinite_sum = product < 0.0 ? nv_special.x : sum;
+    return smaller > nv_special.w ? infinite_sum : sum;
 }
 float nv_mul(float left, float right) {
     float product = left * right;
-    return left == 0.0 || right == 0.0 ? 0.0 : product;
+    float left_checked = left == 0.0 ? 0.0 : product;
+    return right == 0.0 ? 0.0 : left_checked;
 }
 float nv_rcp(float value) {
     float reciprocal = 1.0 / value;
