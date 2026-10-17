@@ -150,9 +150,17 @@ if(recomp_sources)
   target_include_directories(game_recomp PRIVATE "${recomp_dir}")
   target_link_libraries(game_recomp PUBLIC game)
   target_compile_options(game_recomp PRIVATE ${JSRF_GAME_FP_OPTIONS})
-  # Spec M13-D10: the generated code is optimized everywhere, as the rest of this directory is (above), and compiles
-  # without warnings: it is mechanical, reads registers it just wrote, and leaves labels no jump uses.
+  # Spec M13-D10: the generated code is optimized in every configuration, as the rest of this directory is (above),
+  # and compiles without warnings: it is mechanical, reads registers it just wrote, and leaves labels no jump uses.
   jsrf_generated_code(game_recomp)
+  if(JSRF_VITA)
+    # The Vita compiles the whole translation for size: -Os comes after the build type's -O3 and GCC takes the last
+    # -O. The Cortex-A9's instruction cache and the Vita's code memory favour the smaller code: at -O2 the
+    # translation's text was about 12.5 MB against about 9.8 MB at -Os, and the measured game thread ran 47.269 ms
+    # a frame against 44.836 ms at -Os (docs/superpowers/notes/2026-10-16-m16-full-speed-facts.md, "Measured
+    # changes"). tests/cmake/vita_recomp_flags checks the flags.
+    target_compile_options(game_recomp PRIVATE -Os)
+  endif()
   if(MSVC)
     target_compile_options(game_recomp PRIVATE /bigobj)
   endif()
