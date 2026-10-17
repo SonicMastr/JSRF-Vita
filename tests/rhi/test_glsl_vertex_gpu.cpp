@@ -451,3 +451,35 @@ TEST_CASE("GLSL vertex GPU: nonfinite bindings select the strict program and kee
         CHECK(data->lowering().arithmetic == VertexArithmetic::Strict);
     }
 }
+
+TEST_CASE("GLSL vertex GPU: bounded relative addressing matches run bit for bit, out of range included") {
+    vertex_test::GpuFixture gpu;
+    if (!gpu.available) return;
+    gpu.exact = true;
+    gpu.limits.relative_constants = true; gpu.limits.constants = 192;
+    // arl a0.x, v0.x; then oT0 = DP4(v1, c[a0.x - 85]) + c[a0.x + 11] (MAD with
+    // the DP4 in r0): reads below c[-96] and above c[95] are zero (facts section 4).
+    auto arl = instruction(MacOp::Arl, Output::None);
+    arl.final = false;
+    auto dot = instruction(MacOp::Dp4, Output::None);
+    dot.input_index = 1; dot.constant_index = -85; dot.relative = true;
+    dot.mac_temp = 0; dot.mac_temp_mask = 15; dot.final = false;
+    auto sum = instruction(MacOp::Add, Output::T0);
+    sum.a.type = RegType::Temp; sum.constant_index = 11; sum.relative = true;
+    const Program program{{arl, dot, sum}};
+    for (auto arithmetic : {VertexArithmetic::Strict, VertexArithmetic::Bounded}) {
+        CAPTURE(int(arithmetic));
+        gpu.limits.arithmetic = arithmetic;
+        FiniteValues values;
+        bool first = true;
+        // a0 = floor(v0.x): -20.5 puts c[a0 - 85] below the file, 95.25 puts
+        // c[a0 + 11] above it, and the others stay inside.
+        for (float address : {-20.5f, -11.0f, 0.0f, 3.75f, 40.0f, 84.0f, 95.25f, 180.0f}) {
+            CAPTURE(address);
+            values.fill(gpu);
+            gpu.inputs.v[0][0] = address;
+            if (first) gpu.check(program, Output::T0); else gpu.check_current(program, Output::T0);
+            first = false;
+        }
+    }
+}

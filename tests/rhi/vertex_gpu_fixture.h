@@ -149,6 +149,12 @@ public:
             const auto location = gl_.GetUniformLocation(program_, ("nv_constant_" + std::to_string(slot)).c_str());
             if (location != -1) gl_.Uniform4fv(location, 1, constants[slot]);
         }
+        if (lowered_.relative_constants) {
+            // Relative programs read the whole array (bare name: vitaGL notes).
+            const auto array = gl_.GetUniformLocation(program_, "nv_constants");
+            REQUIRE(array != -1);
+            gl_.Uniform4fv(array, 192, &constants[0][0]);
+        }
         // CPU sees the same declaration contract as the GPU: missing inputs
         // are all zero, not the FLOATn padded (0,0,0,1) of a declared stream.
         auto in = inputs;

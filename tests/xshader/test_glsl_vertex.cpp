@@ -687,3 +687,34 @@ TEST_CASE("GLSL vertex: bounded programs clamp NaN-free colours without the NaN 
     CHECK(contains(out.source, "nv_d0 = nv_colour4(nv_d0);\n"));
     CHECK_FALSE(contains(out.source, "clamp("));
 }
+
+TEST_CASE("GLSL vertex: bounded programs address relative constants without branches") {
+    // arl a0.x, v0.x; mov oT0, c[a0.x + 11] (facts section 4: floor, clamp,
+    // zero outside c[-96..95]).
+    auto arl = bounded_mac(MacOp::Arl, Output::None);
+    arl.final = false;
+    auto read = bounded_mac(MacOp::Mov, Output::T0);
+    read.a.type = RegType::Constant; read.constant_index = 11; read.relative = true;
+    VertexGlslLimits limits = bounded_limits();
+    limits.relative_constants = true; limits.constants = 192;
+    VertexGlsl out, strict;
+    std::string reason;
+    REQUIRE(build_glsl_vertex(Program{{arl, read}}, limits, out, reason));
+    CHECK(contains(out.source, "float nv_a0f = 0.0;\n"));
+    CHECK(contains(out.source, "nv_a0f = clamp(floor(nv_a.x), -1000.0, 1000.0);\n"));
+    CHECK(contains(out.source, "vec4 nv_a = nv_constant_bounded(nv_a0f + 107.0).xyzw;\n"));
+    CHECK(contains(out.source, "vec4 nv_constant_bounded(float nv_index) {"));
+    // An ARL operand that may be NaN keeps the NaN-to--1000 select.
+    Instruction root;
+    root.ilu = IluOp::Rsq; root.c.type = RegType::Constant; root.mac_temp = 1; root.ilu_temp_mask = 8;
+    auto plus = bounded_mac(MacOp::Add, Output::None);
+    plus.a.type = RegType::Temp; plus.a.index = 1; plus.c.type = RegType::Temp; plus.c.index = 1;
+    plus.c.negate = true; plus.mac_temp = 2; plus.mac_temp_mask = 8; plus.final = false;
+    auto nan_arl = arl; nan_arl.a.type = RegType::Temp; nan_arl.a.index = 2;
+    REQUIRE(build_glsl_vertex(Program{{root, plus, nan_arl, read}}, limits, out, reason));
+    CHECK(contains(out.source, "nv_a0f = !(nv_floor >= -1000.0) ? -1000.0 : min(nv_floor, 1000.0);\n"));
+    limits.arithmetic = VertexArithmetic::Strict;
+    REQUIRE(build_glsl_vertex(Program{{arl, read}}, limits, strict, reason));
+    CHECK_FALSE(contains(strict.source, "nv_a0f"));
+    CHECK(contains(strict.source, "nv_constant_at(nv_a0 + 107)"));
+}

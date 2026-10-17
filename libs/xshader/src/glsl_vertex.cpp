@@ -139,7 +139,9 @@ std::string source_expr(const Source& source, const Instruction& ins, const Vert
                  "nv_input_" + std::to_string(ins.input_index) : std::string(vector_type(dialect))+"(0.0)";
         break;
     case RegType::Constant:
-        if (ins.relative)
+        if (ins.relative && limits.arithmetic == VertexArithmetic::Bounded)
+            result = "nv_constant_bounded(nv_a0f + " + std::to_string(ins.constant_index + 96) + ".0)";
+        else if (ins.relative)
             result = "nv_constant_at(nv_a0 + " + std::to_string(ins.constant_index + 96) + ")";
         else if (relative_constants)
             result = "nv_constants[" + std::to_string(ins.constant_index + 96) + "]";
@@ -314,7 +316,13 @@ Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTr
         for (unsigned lane = 0; lane < 4; ++lane) result[lane] = tracker.lane(ins.a, lane);
         return result;
     case MacOp::Arl:
-        emit_mac(code, ins.mac, dialect, counts); // integer address, no float arithmetic
+        // Facts section 4: floor, NaN -> -1000, clamp to +/-1000, into the
+        // float a0 of bounded programs. Without NaN the clamp alone is exact
+        // (floor of an infinity clamps to +/-1000) and compiles without a branch.
+        if (tracker.lane(ins.a, 0).kind == Bound::Any)
+            code += "float nv_floor = floor(nv_a.x);\n"
+                    "nv_a0f = !(nv_floor >= -1000.0) ? -1000.0 : min(nv_floor, 1000.0);\n";
+        else code += "nv_a0f = clamp(floor(nv_a.x), -1000.0, 1000.0);\n";
         return result;
     case MacOp::Dst: {
         const auto y = product(operand("nv_a", ins.a, 1), operand("nv_b", ins.b, 1), counts);
@@ -485,6 +493,16 @@ constexpr const char* kBoundedHelper = R"(float nv_mulf(float left, float right)
     return product == 0.0 ? 0.0 : product;
 }
 )";
+// Bounded programs with relative constants: nv_constant_at without branches.
+// nv_index is a0.x + offset as an integer-valued float. The clamp keeps the
+// load inside the array; |index - 95.5| < 96 holds exactly for 0..191, and the
+// select gives zero outside c[-96..95] (facts section 4). psp2cgc turns
+// nv_constant_at's integer selects into two branches per read.
+constexpr const char* kBoundedConstantHelper = R"(vec4 nv_constant_bounded(float nv_index) {
+    vec4 value = nv_constants[int(clamp(nv_index, 0.0, 191.0))];
+    return abs(nv_index - 95.5) < 96.0 ? value : vec4(0.0);
+}
+)";
 // Keep these helpers out of programs that do not use their operations. Besides
 // avoiding compile work, this preserves ordinary programs' prior source/cache
 // identity when extending the decoded instruction set (M16 vertex-op note).
@@ -626,10 +644,14 @@ vec4 nv_constant_at(int nv_index) {
     const bool bounded = limits.arithmetic == VertexArithmetic::Bounded;
     result.arithmetic = limits.arithmetic;
     if (bounded) append_template(result.source,kBoundedHelper,dialect);
+    if (bounded && result.relative_constants) append_template(result.source,kBoundedConstantHelper,dialect);
     if (used_ilu[unsigned(IluOp::Exp)]) append_template(result.source,kExpHelper,dialect);
     if (used_ilu[unsigned(IluOp::Log)]) append_template(result.source,kLogHelper,dialect);
     if (used_ilu[unsigned(IluOp::Lit)]) append_template(result.source,kLitHelper,dialect);
     append_entry(result.source, result,dialect);
+    // Bounded programs keep a0.x as an integer-valued float (|a0| <= 1000 is
+    // exact), avoiding int arithmetic and conversions per relative read.
+    if (bounded) result.source += "float nv_a0f = 0.0;\n";
     for (unsigned i = 0; i < 12; ++i)
         result.source += std::string(vector_type(dialect))+" " + reg_name(i) + " = "+vector_type(dialect)+"(0.0);\n";
     OperationCounts counts;
