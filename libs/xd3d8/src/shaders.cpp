@@ -278,7 +278,7 @@ void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, GuestPtr<const floa
         xkrnl::warn_once("D3DDevice_SetVertexShaderConstant", DWORD(Register), "constants outside c[-96..95]; ignored");
         return;
     }
-    s.vs_constants.write(size_t(first),pConstantData.get(),ConstantCount);
+    s.write_vs_constants(size_t(first),pConstantData.get(),ConstantCount);
 }
 
 HRESULT XBOXAPI D3DDevice_CreatePixelShader(GuestPtr<const BYTE> pPSDef, GuestPtr<DWORD> pHandle) {

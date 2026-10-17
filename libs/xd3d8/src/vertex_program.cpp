@@ -163,8 +163,10 @@ void write_viewport_constants(Device& d) {
     offset[1] = -sy + oy;
     offset[2] = vp.MinZ * zscale;
     offset[3] = 0.0f;
-    d.state.vs_constants.write(kViewportScaleSlot,scale,1);
-    d.state.vs_constants.write(kViewportOffsetSlot,offset,1);
+    // Written through write_vs_constants: this runs at every draw, and an unchanged viewport must not bump the
+    // constant generation (M17-D6).
+    d.state.write_vs_constants(kViewportScaleSlot,scale,1);
+    d.state.write_vs_constants(kViewportOffsetSlot,offset,1);
 }
 
 bool record_program_vertices(Device& d, const VertexShaderState& shader, const uint8_t* vertices, uint32_t stride,
@@ -248,7 +250,7 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
                        : rhi::vertex_attributes_bounded(vertices, count, layout));
         std::string snapshot_reason;
         auto data = rhi::VertexDrawData::create(shader.gpu_program,d.state.vs_constants,
-            space.width,space.height,space.zscale,snapshot_reason,attributes_bounded);
+            space.width,space.height,space.zscale,snapshot_reason,attributes_bounded,d.state.vs_constant_generation);
         if (!data) {
             const std::string what = snapshot_reason + "; draw skipped (range)";
             xkrnl::warn_once("GPU vertex recording", shader.handle, what.c_str());

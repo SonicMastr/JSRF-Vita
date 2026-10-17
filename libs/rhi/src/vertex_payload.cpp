@@ -102,9 +102,9 @@ std::shared_ptr<const VertexProgramSnapshot> VertexProgramSnapshot::create(const
 }
 VertexDrawData::VertexDrawData(std::shared_ptr<const VertexProgramSnapshot> shader,
     std::vector<std::array<float, 4>> constants, float width, float height, float depth_scale,
-    const xshader::VertexGlsl* lowering)
+    const xshader::VertexGlsl* lowering, uint64_t constant_generation)
     : shader_(std::move(shader)), lowering_(lowering), constants_(std::move(constants)),
-      width_(width), height_(height), depth_scale_(depth_scale) {}
+      width_(width), height_(height), depth_scale_(depth_scale), constant_generation_(constant_generation) {}
 bool VertexDrawData::constants_supported() const {
     for (const auto& constant : constants_)
         if (!VertexConstantRegisters::row_supported(constant.data())) return false;
@@ -112,17 +112,20 @@ bool VertexDrawData::constants_supported() const {
 }
 std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<const VertexProgramSnapshot> shader,
     const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
-    bool attributes_bounded) {
-    return create_owned(std::move(shader),constants,width,height,depth_scale,reason,attributes_bounded);
+    bool attributes_bounded, uint64_t constant_generation) {
+    return create_owned(std::move(shader),constants,width,height,depth_scale,reason,attributes_bounded,
+                        constant_generation);
 }
 std::shared_ptr<const VertexDrawData> VertexDrawData::create(std::shared_ptr<const VertexProgramSnapshot> shader,
     const VertexConstantRegisters& constants,float width,float height,float depth_scale,std::string& reason,
-    bool attributes_bounded) {
-    return create_owned(std::move(shader),constants.values(),width,height,depth_scale,reason,attributes_bounded);
+    bool attributes_bounded, uint64_t constant_generation) {
+    return create_owned(std::move(shader),constants.values(),width,height,depth_scale,reason,attributes_bounded,
+                        constant_generation);
 }
 std::shared_ptr<const VertexDrawData> VertexDrawData::create_owned(std::shared_ptr<const VertexProgramSnapshot> shader,
     const float (&constants)[192][4],
-    float width,float height,float depth_scale,std::string& reason,bool attributes_bounded) {
+    float width,float height,float depth_scale,std::string& reason,bool attributes_bounded,
+    uint64_t constant_generation) {
     reason.clear();
     if (!shader) { reason = "vertex snapshot has no program"; return {}; }
     if (!std::isfinite(width) || !std::isfinite(height) || !std::isfinite(depth_scale) ||
@@ -142,6 +145,6 @@ std::shared_ptr<const VertexDrawData> VertexDrawData::create_owned(std::shared_p
     }
     const auto* lowering = bounded ? shader->bounded_lowering() : &shader->lowered();
     return std::shared_ptr<const VertexDrawData>(new VertexDrawData(std::move(shader), std::move(values),
-        width,height,depth_scale,lowering));
+        width,height,depth_scale,lowering,constant_generation));
 }
 } // namespace rhi

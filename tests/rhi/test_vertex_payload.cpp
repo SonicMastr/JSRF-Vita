@@ -117,6 +117,19 @@ TEST_CASE("owned constant registers store only values and diagnose boundary bits
     CHECK_FALSE(bank.supported(0));CHECK_FALSE(bank.supported(1));CHECK(bank.supported(2));
 }
 
+TEST_CASE("draw data carries the constant generation it was created with") {
+    std::string reason;
+    auto shader = rhi::VertexProgramSnapshot::create(source_program(),{},reason);
+    REQUIRE_MESSAGE(bool(shader),reason);
+    rhi::VertexConstantRegisters registers;
+    float raw[192][4]{};
+    CHECK(rhi::VertexDrawData::create(shader,registers,640,480,1,reason)->constant_generation() == 0);
+    CHECK(rhi::VertexDrawData::create(shader,raw,640,480,1,reason)->constant_generation() == 0);
+    CHECK(rhi::VertexDrawData::create(shader,registers,640,480,1,reason,false,42)->constant_generation() == 42);
+    CHECK(rhi::VertexDrawData::create(shader,raw,640,480,1,reason,false,uint64_t(1) << 40)->constant_generation() ==
+          (uint64_t(1) << 40));
+}
+
 TEST_CASE("constant validity follows selected immutable snapshot values") {
     std::string reason;
     auto shader=rhi::VertexProgramSnapshot::create(source_program(),{},reason);

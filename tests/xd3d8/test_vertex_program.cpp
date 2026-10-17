@@ -311,6 +311,54 @@ TEST_CASE("GPU vertex recording owns exceptional input and constant bits without
     }
 }
 
+TEST_CASE("constant generation changes only when constant bytes change") {
+    D3dFixture f;
+    create_jsrf_device(); set_full_viewport();
+    struct RecordingReset { ~RecordingReset() { set_gpu_vertex_recording(false); } } reset;
+    set_gpu_vertex_recording(true);
+    const auto handle = create_vs144_like_shader();
+    auto* shader = detail::vertex_shader(handle);
+    REQUIRE(shader != nullptr); REQUIRE(bool(shader->gpu_program));
+    detail::Device& d = detail::device();
+    rhi::FrameList frame;
+    const auto record = [&]() {
+        rhi::DrawCall call; detail::SkipReason reason = detail::SkipReason::State;
+        REQUIRE(detail::record_program_vertices(d,*shader,bytes(&kVertices[0]),sizeof(Vertex),1,frame,call,reason));
+        REQUIRE(bool(call.vertex_data));
+        return call.vertex_data->constant_generation();
+    };
+    // The first draw writes the viewport registers; every later draw rewrites the same bytes.
+    const uint64_t first = record();
+    CHECK(record() == first);                      // no SetVertexShaderConstant between two draws
+    const uint32_t same_bits[] = {0x3FC00000u,0x40200000u,0x40600000u,0x40900000u};
+    const uint32_t other_bits[] = {0x3FC00000u,0x40200000u,0x40600000u,0x40B00000u};
+    D3DDevice_SetVertexShaderConstant(11,g_as<float>(same_bits),1);
+    const uint64_t after_new_value = record();
+    CHECK(after_new_value > first);                // different bytes bump it
+    D3DDevice_SetVertexShaderConstant(11,g_as<float>(same_bits),1);
+    CHECK(record() == after_new_value);            // identical bytes keep it
+    D3DDevice_SetVertexShaderConstant(11,g_as<float>(other_bits),1);
+    const uint64_t after_change = record();
+    CHECK(after_change > after_new_value);
+    // A multi-row write that differs in one row only still counts once as a change.
+    const uint32_t rows[8] = {0x3FC00000u,0x40200000u,0x40600000u,0x40B00000u,1,2,3,4};
+    D3DDevice_SetVertexShaderConstant(11,g_as<float>(rows),2);
+    CHECK(record() > after_change);
+    // The viewport registers: rewriting an unchanged viewport keeps the generation, a new viewport bumps it.
+    const uint64_t before_viewport = d.state.vs_constant_generation;
+    detail::write_viewport_constants(d);
+    CHECK(d.state.vs_constant_generation == before_viewport);
+    const D3DVIEWPORT8 smaller{0, 0, 320, 240, 0.0f, 1.0f};
+    D3DDevice_SetViewport(g(&smaller));
+    detail::write_viewport_constants(d);
+    CHECK(d.state.vs_constant_generation > before_viewport);
+    // An out-of-range write is refused and changes nothing.
+    const uint64_t before_refused = d.state.vs_constant_generation;
+    CHECK_FALSE(d.state.write_vs_constants(191,rows,2));
+    CHECK(d.state.vs_constant_generation == before_refused);
+    D3DDevice_DeleteVertexShader(handle);
+}
+
 TEST_CASE("GPU vertex recording copies raw bytes and constants without running the CPU program") {
     D3dFixture f;
     create_jsrf_device(); set_full_viewport();

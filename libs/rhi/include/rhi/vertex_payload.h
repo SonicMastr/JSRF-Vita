@@ -66,12 +66,17 @@ public:
     // attributes_bounded: the caller checked the draw's vertex bytes with
     // vertex_attributes_bounded. Only then, and when every bound constant
     // passes the same check here, does lowering() select the bounded program.
+    //
+    // constant_generation (M17-D6): the producer's counter for the whole constant register file, bumped only when a
+    // write changed bytes (xd3d8 StateBlock::vs_constant_generation). Two draws from one producer with equal
+    // generations have byte-equal constants, so a renderer may reuse a constant block it already wrote. A producer
+    // with no such counter leaves it 0, which a renderer must not take as proof of anything.
     static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
         const float (&constants)[192][4], float width, float height, float depth_scale, std::string& reason,
-        bool attributes_bounded = false);
+        bool attributes_bounded = false, uint64_t constant_generation = 0);
     static std::shared_ptr<const VertexDrawData> create(std::shared_ptr<const VertexProgramSnapshot>,
         const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason,
-        bool attributes_bounded = false);
+        bool attributes_bounded = false, uint64_t constant_generation = 0);
     const VertexProgramSnapshot& shader() const { return *shader_; }
     const std::shared_ptr<const VertexProgramSnapshot>& shader_snapshot() const { return shader_; }
     const std::vector<std::array<float, 4>>& constants() const { return constants_; }
@@ -84,15 +89,19 @@ public:
     float width() const { return width_; }
     float height() const { return height_; }
     float depth_scale() const { return depth_scale_; }
+    uint64_t constant_generation() const { return constant_generation_; }
 private:
     VertexDrawData(std::shared_ptr<const VertexProgramSnapshot>, std::vector<std::array<float, 4>>,
-                   float width, float height, float depth_scale, const xshader::VertexGlsl* lowering);
+                   float width, float height, float depth_scale, const xshader::VertexGlsl* lowering,
+                   uint64_t constant_generation);
     static std::shared_ptr<const VertexDrawData> create_owned(std::shared_ptr<const VertexProgramSnapshot>,
         const float (&constants)[192][4],
-        float width, float height, float depth_scale, std::string& reason, bool attributes_bounded);
+        float width, float height, float depth_scale, std::string& reason, bool attributes_bounded,
+        uint64_t constant_generation);
     std::shared_ptr<const VertexProgramSnapshot> shader_;
     const xshader::VertexGlsl* lowering_; // owned by shader_
     std::vector<std::array<float, 4>> constants_; // only the shader's static bindings, in their order
     float width_, height_, depth_scale_;
+    uint64_t constant_generation_;
 };
 } // namespace rhi
