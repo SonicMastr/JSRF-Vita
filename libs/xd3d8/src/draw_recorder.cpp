@@ -32,6 +32,7 @@ struct DrawSetup {
     rhi::Prim prim = rhi::Prim::TriangleList;
     PrimConversion conversion = PrimConversion::Direct;
     rhi::PipelineState pipeline;
+    DrawStateCache* snapshot = nullptr;           // this draw's cached state (draw_state.h begin_draw_snapshot)
 };
 
 void skip(Device& d, SkipReason reason) {
@@ -77,7 +78,8 @@ bool prepare(Device& d, DWORD primitive, DrawSetup& s) {
         return false;
     }
     bool unmapped = false;
-    s.pipeline = pipeline_state(d, &unmapped);
+    s.snapshot = &begin_draw_snapshot(d);
+    s.pipeline = cached_pipeline_state(d, *s.snapshot, unmapped);
     if (unmapped) {
         skip(d, SkipReason::State);
         return false;
@@ -170,9 +172,7 @@ void use_clip_vertices(const Device& d, const std::vector<ClipVertex>& clip, rhi
 rhi::DrawCall begin_call(const Device& d, const DrawSetup& s) {
     rhi::DrawCall call;
     call.pipeline = s.pipeline;
-    pixel_key(d, call.program);
-    call.pixel_uniforms = pixel_uniforms(d);
-    if (call.program.combiners) call.combiner = combiner_uniforms(d);   // spec M5-D1
+    cached_pixel_half(d, *s.snapshot, call);   // pixel_key, pixel_uniforms and the combiners' uniforms (spec M5-D1)
     return call;
 }
 
@@ -236,7 +236,7 @@ void submit(Device& d, const DrawSetup& s, const DrawIndices& indices, uint32_t 
     for (int n = 0; n < 4; ++n) {
         if (!rhi::program_reads_texture(call.program, n)) continue;
         call.textures[n].texture = textures().bind(d.state.textures[n], f);
-        call.textures[n].sampler = sampler(d, n);
+        call.textures[n].sampler = cached_sampler(d, *s.snapshot, n);
         if (call.textures[n].texture != 0 && call.textures[n].texture == d.pass_target.color) {
             // Spec M8-D3: the draw samples the target it draws to. Legal on the NV2A, a feedback loop on a GPU.
             xkrnl::warn_once("draw", 4, "a draw samples the render target it draws to; skipped (reason feedback)");

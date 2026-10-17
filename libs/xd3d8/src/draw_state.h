@@ -31,6 +31,20 @@ rhi::PixelUniforms pixel_uniforms(const Device& d);
 // MINFILTER, MAGFILTER, MIPFILTER, ADDRESSU, ADDRESSV and MIPMAPLODBIAS of `stage`.
 rhi::Sampler sampler(const Device& d, int stage);
 
+// ---- The cached snapshot (draw_snapshot.h; M16 plan, survey item 8) ----
+// One draw's view of d.draw_cache: begin_draw_snapshot compares the guarded shadow bytes and the host inputs with the
+// previous draw's and forgets the cached values when anything differs; each cached_* function then returns the value
+// its uncached namesake above would compute now, computing it on first use. Call begin_draw_snapshot once per draw,
+// before any cached_* call, and change no shadow or host input in between.
+DrawStateCache& begin_draw_snapshot(Device& d);
+// pipeline_state(d, &unmapped).
+const rhi::PipelineState& cached_pipeline_state(const Device& d, DrawStateCache& cache, bool& unmapped);
+// The pixel half of a new call (call.program is still a default ProgramKey): pixel_key, pixel_uniforms and, for the
+// combiners, combiner_uniforms.
+void cached_pixel_half(const Device& d, DrawStateCache& cache, rhi::DrawCall& call);
+// sampler(d, stage).
+const rhi::Sampler& cached_sampler(const Device& d, DrawStateCache& cache, int stage);
+
 // The rhi viewport of a fixed-function draw (plan ruling R7, spec §4.3 "Viewport"): the D3D viewport as SetViewport
 // stored it (clipped to the target), shifted by kScreenSpaceOffset in x and y because the NV2A adds that offset to
 // fixed-function positions too (VIEWPORT_OFFSET; facts §2), with MinZ and MaxZ as the depth range. Pre-transformed

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "draw_snapshot.h"
 #include "draw_stats.h"
 #include "render_targets.h"
 #include "state.h"
@@ -63,6 +64,7 @@ struct Device {
     DrawStats stats;                      // executed and skipped draws since the last `d3d: draws` line (M3b-D9)
     ImmediateDraw immediate;
     TextureCache texture_cache;           // rhi ids of the textures bound so far (spec M3b-D6)
+    DrawStateCache draw_cache;            // the previous draw's snapshot values and their inputs (draw_snapshot.h)
     VblankSource vblank;
 };
 

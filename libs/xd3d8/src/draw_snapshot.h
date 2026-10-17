@@ -1,0 +1,60 @@
+#pragma once
+// The draw state a run of draws shares (M16 plan, survey item 8 "draw-recording slimming"): the pipeline, the pixel
+// key, the pixel and combiner uniforms and the samplers that draw_state.cpp computes from the shadow globals, kept from
+// one draw to the next while everything they are computed from stays the same.
+//
+// The key is a copy of the guest bytes, not a version number that the setters bump: the game writes
+// D3D_g_RenderState and D3D_g_DeferredTextureState itself (the mirror after SetRenderState_Simple, its inlined
+// SetTextureStageState; notes 2026-10-02-m3a-surface.md §2.1, facts §11), so no setter sees every change. Each draw
+// compares the slots those functions read, 0x0019DEE0-0x0019E327, with the copy, and the host inputs the pixel key
+// also reads (whether a pixel shader is set, which stages have a texture). The draw snapshot still reads the slots
+// (AGENTS.md rendering rules): a cached value is one computed from bytes equal to the current ones.
+#include <rhi/rhi.h>
+
+#include <cstddef>
+#include <cstdint>
+
+#include "shadows.h"
+
+namespace xd3d8::detail {
+
+// D3D_g_DeferredTextureState (4 stages x 0x80 bytes from 0x0019DEE0) and, right after it, D3D_g_RenderState[0..145]
+// (0x0019E0E0 + 4 * state; state 145, DONOTCULLUNCOMPRESSED, is the last one, render_states.h kRsLast).
+constexpr DWORD kSnapshotBegin = kTextureStateBase;                   // 0x0019DEE0
+constexpr DWORD kSnapshotEnd = kRenderStateBase + (145 + 1) * 4;      // 0x0019E328
+constexpr size_t kSnapshotBytes = kSnapshotEnd - kSnapshotBegin;      // 0x448
+static_assert(kSnapshotBegin + 4 * 0x80 == kRenderStateBase, "the stage states end where the render states begin");
+
+// The host inputs of the pixel key (draw_state.cpp pixel_key): bit 0, a pixel shader is set; bit 1 + n, stage n has a
+// texture. Nothing else outside the guarded bytes reaches the cached values.
+uint32_t snapshot_host_inputs(bool pixel_shader_set, const bool (&stage_has_texture)[4]);
+
+// One draw's cached values and the inputs they were computed from. Each value is computed on first use after the
+// inputs change (draw_state.cpp), never before: the functions that compute them warn once about values they cannot
+// map, and a draw that never needs a value must not warn about it.
+class DrawStateCache {
+public:
+    // True when `guarded` (kSnapshotBytes bytes, the guest's 0x0019DEE0-0x0019E327) and `host` are byte for byte what
+    // the previous call saw. Otherwise the cache keeps them as its new inputs, forgets every value, and returns false.
+    bool same_inputs(const uint8_t* guarded, uint32_t host);
+
+    // Set by draw_state.cpp's cached_* functions. `has_*` is false after same_inputs returned false.
+    bool has_pipeline = false;
+    bool pipeline_unmapped = false;
+    rhi::PipelineState pipeline;
+    bool has_pixel = false;
+    rhi::ProgramKey pixel_key;          // pixel_key() applied to a default ProgramKey
+    rhi::PixelUniforms pixel_uniforms;
+    rhi::CombinerUniforms combiner;     // valid when pixel_key.combiners
+    uint8_t has_sampler = 0;            // bit n: samplers[n] is valid
+    rhi::Sampler samplers[4];
+
+private:
+    void forget_values();
+
+    bool primed_ = false;               // false until the first call: there is no previous input to match
+    uint32_t host_ = 0;
+    uint8_t guarded_[kSnapshotBytes] = {};
+};
+
+}  // namespace xd3d8::detail

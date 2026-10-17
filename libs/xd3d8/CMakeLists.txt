@@ -14,6 +14,7 @@ add_library(xd3d8 STATIC
   src/draws.cpp
   src/default_state.cpp
   src/draw_state.cpp
+  src/draw_snapshot.cpp
   src/frame_builder.cpp
   src/texture_cache.cpp
   src/vertex_path.cpp

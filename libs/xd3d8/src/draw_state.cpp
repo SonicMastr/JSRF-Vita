@@ -379,6 +379,45 @@ rhi::Sampler sampler(const Device&, int stage) {
     return s;
 }
 
+DrawStateCache& begin_draw_snapshot(Device& d) {
+    const bool has_texture[4] = {d.state.textures[0] != nullptr, d.state.textures[1] != nullptr,
+                                 d.state.textures[2] != nullptr, d.state.textures[3] != nullptr};
+    d.draw_cache.same_inputs(shadows().bytes(kSnapshotBegin, DWORD(kSnapshotBytes)),
+                             snapshot_host_inputs(d.state.pixel_shader != 0, has_texture));
+    return d.draw_cache;
+}
+
+const rhi::PipelineState& cached_pipeline_state(const Device& d, DrawStateCache& cache, bool& unmapped) {
+    if (!cache.has_pipeline) {
+        cache.pipeline = pipeline_state(d, &cache.pipeline_unmapped);
+        cache.has_pipeline = true;
+    }
+    unmapped = cache.pipeline_unmapped;
+    return cache.pipeline;
+}
+
+void cached_pixel_half(const Device& d, DrawStateCache& cache, rhi::DrawCall& call) {
+    if (!cache.has_pixel) {
+        cache.pixel_key = rhi::ProgramKey{};
+        pixel_key(d, cache.pixel_key);
+        cache.pixel_uniforms = pixel_uniforms(d);
+        if (cache.pixel_key.combiners) cache.combiner = combiner_uniforms(d);   // spec M5-D1
+        cache.has_pixel = true;
+    }
+    call.program = cache.pixel_key;
+    call.pixel_uniforms = cache.pixel_uniforms;
+    if (cache.pixel_key.combiners) call.combiner = cache.combiner;
+}
+
+const rhi::Sampler& cached_sampler(const Device& d, DrawStateCache& cache, int stage) {
+    const uint8_t bit = uint8_t(1u << stage);
+    if ((cache.has_sampler & bit) == 0) {
+        cache.samplers[stage] = sampler(d, stage);
+        cache.has_sampler |= bit;
+    }
+    return cache.samplers[stage];
+}
+
 void target_size(const Device& d, float& width, float& height) {
     DWORD w = d.params.BackBufferWidth, h = d.params.BackBufferHeight;
     if (d.render_target) surface_extent(*d.render_target, w, h);

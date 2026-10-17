@@ -601,3 +601,86 @@ TEST_CASE("a converted primitive whose generated pattern is empty draws nothing 
     REQUIRE(f.frames.pop_wait(presented, 0));
     CHECK(rhi::validate(presented).empty());
 }
+
+// The draw-state cache (draw_snapshot.h) must never hand a draw the previous draw's state when anything it is computed
+// from changed: here every change is a direct write to the shadow slots, as the game makes them, with no setter call.
+TEST_CASE("each draw follows the render and stage states the game writes directly between draws") {
+    D3dFixture f;
+    create_jsrf_device();
+    bind_stream(kLogoQuad);
+    D3DDevice_SetVertexShader(0x1C4);
+    logo_stage(f);
+    D3DTexture* tex = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, 0x0C, 0, out(tex)) == kS_OK);
+    D3DDevice_SetTexture(0, gp(tex));
+    D3DDevice_DrawVertices(6, 0, 4);   // 0: SRCBLEND ONE, MAGFILTER POINT, MODULATE(TEXTURE, DIFFUSE)
+    D3DDevice_DrawVertices(6, 0, 4);   // 1: nothing changed
+    f.set_render_state(62, 0x302);     // SRCBLEND SRCALPHA
+    D3DDevice_DrawVertices(6, 0, 4);   // 2
+    f.set_stage_state(0, 3, 2);        // MAGFILTER LINEAR
+    D3DDevice_DrawVertices(6, 0, 4);   // 3
+    f.set_stage_state(0, 12, 2);       // COLOROP SELECTARG1 (ARG1 is TEXTURE)
+    D3DDevice_DrawVertices(6, 0, 4);   // 4
+    f.set_render_state(61, 0x80);      // ALPHAREF 0x80
+    D3DDevice_DrawVertices(6, 0, 4);   // 5
+    f.set_render_state(62, 1);         // SRCBLEND ONE again
+    D3DDevice_DrawVertices(6, 0, 4);   // 6
+    const auto& draws = detail::frame().draws();
+    REQUIRE(draws.size() == 7);
+    CHECK(draws[0].pipeline.src == rhi::BlendFactor::One);
+    CHECK(draws[0].textures[0].sampler.mag == rhi::Filter::Point);
+    CHECK(draws[0].program.stages[0].color_op == rhi::StageOp::Modulate);
+    CHECK(draws[1].pipeline == draws[0].pipeline);
+    CHECK(draws[1].program == draws[0].program);
+    CHECK(draws[1].textures[0].sampler == draws[0].textures[0].sampler);
+    CHECK(draws[2].pipeline.src == rhi::BlendFactor::SrcAlpha);
+    CHECK(draws[2].textures[0].sampler.mag == rhi::Filter::Point);
+    CHECK(draws[3].pipeline.src == rhi::BlendFactor::SrcAlpha);
+    CHECK(draws[3].textures[0].sampler.mag == rhi::Filter::Linear);
+    CHECK(draws[3].program.stages[0].color_op == rhi::StageOp::Modulate);
+    CHECK(draws[4].program.stages[0].color_op == rhi::StageOp::SelectArg1);
+    CHECK(draws[4].program.stages[0].color_arg1 == rhi::StageArg::Texture);
+    CHECK(draws[4].pixel_uniforms.alpha_ref == 0.0f);
+    CHECK(draws[5].pixel_uniforms.alpha_ref == doctest::Approx(0x80 / 255.0f));
+    CHECK(draws[6].pipeline.src == rhi::BlendFactor::One);
+    CHECK(draws[6].program == draws[5].program);
+    D3DDevice_SetTexture(0, nullptr);
+    D3DResource_Release(resource(tex));
+}
+
+// SetTexture writes only the dirty word, which is outside the guarded bytes, and the pixel shader is host state: the
+// pixel key reads both, so the cache must miss on them.
+TEST_CASE("each draw's pixel key follows the bound textures and the pixel shader, which no guarded byte shows") {
+    D3dFixture f;
+    create_jsrf_device();
+    bind_stream(kLogoQuad);
+    D3DDevice_SetVertexShader(0x1C4);
+    logo_stage(f);
+    D3DTexture* tex = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, 0x0C, 0, out(tex)) == kS_OK);
+    D3DDevice_SetTexture(0, gp(tex));
+    D3DDevice_DrawVertices(6, 0, 4);   // 0: MODULATE(TEXTURE, DIFFUSE)
+    D3DDevice_SetTexture(0, nullptr);
+    D3DDevice_DrawVertices(6, 0, 4);   // 1: TEXTURE without a texture passes the diffuse colour through
+    D3DDevice_SetTexture(0, gp(tex));
+    D3DDevice_DrawVertices(6, 0, 4);   // 2: as 0
+    detail::Device& d = detail::device();
+    d.state.pixel_shader = 1;          // any non-zero handle selects the combiners; the key reads nothing else of it
+    D3DDevice_DrawVertices(6, 0, 4);   // 3
+    d.state.pixel_shader = 0;
+    D3DDevice_DrawVertices(6, 0, 4);   // 4: as 0
+    const auto& draws = detail::frame().draws();
+    REQUIRE(draws.size() == 5);
+    CHECK(draws[0].program.stages[0].color_op == rhi::StageOp::Modulate);
+    CHECK(draws[0].textures[0].texture != 0);
+    CHECK(draws[1].program.stages[0].color_op == rhi::StageOp::SelectArg1);
+    CHECK(draws[1].program.stages[0].color_arg1 == rhi::StageArg::Diffuse);
+    CHECK(draws[1].textures[0].texture == 0);
+    CHECK(draws[2].program == draws[0].program);
+    CHECK_FALSE(draws[2].program.combiners);
+    CHECK(draws[3].program.combiners);
+    CHECK_FALSE(draws[4].program.combiners);
+    CHECK(draws[4].program == draws[0].program);
+    D3DDevice_SetTexture(0, nullptr);
+    D3DResource_Release(resource(tex));
+}
