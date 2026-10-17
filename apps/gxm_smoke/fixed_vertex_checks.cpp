@@ -127,7 +127,19 @@ bool fixed_vertex_checks(SmokeRenderer& backend,unsigned& frames,std::string& er
             if (test==2) expected={0,0,255,255};
             else { draw.program.tex_matrix[0]=true; draw.vertex_uniforms.tex_matrix[0][12]=.5f; draw.vertex_uniforms.tex_matrix[0][13]=-.5f; }
         }
-        if (test==4) { draw.program.tex_source[0]=TexSource::UV1; draw.textures[0].sampler.min=draw.textures[0].sampler.mag=Filter::Linear; }
+        if (test==4) {
+            draw.program.tex_source[0]=TexSource::UV1; draw.textures[0].sampler.min=draw.textures[0].sampler.mag=Filter::Linear;
+            // Linear at texel (1,0)'s centre, wrapped: the SGX truncates the bilinear fraction to 64ths and the
+            // interpolated coordinate lands a hair under the centre, so the exact centre drew 1/64 of texel (0,0) and of
+            // the wrapped row (8,251,4 for 0,255,0; a sweep of 1/64-texel steps on the devkit, 2026-10-17). 1/256 of a
+            // texel past the centre samples the texel alone; the exact reference moves by under a byte.
+            for (unsigned i=0;i<4;++i) {
+                uint8_t* uv1=frame.arena_bytes(draw.vertices)+128*i+80;   // floats 20 and 21 of the vertex
+                float value[2]; std::memcpy(value,uv1,8);
+                value[0]+=1.0f/512; value[1]+=1.0f/512;   // a 2x2 texture: 1/256 of a texel
+                std::memcpy(uv1,value,8);
+            }
+        }
         if (!submit(backend,frame,draw,frames,expected,err)) return false;
     }
     // Exact full-pair linkage includes secondary color and all four UV sets.
