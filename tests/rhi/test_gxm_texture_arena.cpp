@@ -308,6 +308,20 @@ TEST_CASE("a full arena waits for retirements, retries once, then fails with the
         CHECK(f.arena.stats().waits == 1);
         CHECK(f.arena.stats().parked_bytes == 0);
     }
+    SUBCASE("the wait names the newest submitted scene, which the word cannot pass while the render thread waits") {
+        // sceGxmNotificationWait completes only when *address == value (gxm/init.h, spec M17-D2): a wait for the
+        // parked scene 7 after scene 9 was submitted could start after the word moved to 8 or 9 and never return.
+        Fixture f(arena_bytes);
+        REQUIRE(f.arena.create(1, full, err));
+        f.arena.note_use(1, 7);
+        f.arena.note_submitted(7);
+        f.notes.word = 6;
+        REQUIRE(f.arena.destroy(1, err));                   // parked behind scene 7
+        f.arena.note_submitted(9);                          // two more scenes ended since
+        REQUIRE(f.arena.create(2, full, err));
+        CHECK(f.notes.waits == std::vector<uint32_t>{9});
+        CHECK(f.arena.revision(2)->offset == 0);
+    }
     SUBCASE("the notification word already past the scene needs no wait") {
         Fixture f(arena_bytes);
         REQUIRE(f.arena.create(1, full, err));

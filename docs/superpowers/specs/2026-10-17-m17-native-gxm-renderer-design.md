@@ -164,7 +164,10 @@ precomputed draws in this milestone: they only parallelize or cache command buil
 a packet with an unchanged displayed rate; `notes/2026-10-14-m16-gxm-threading-reference.md`). `sceGxmFinish` is for
 teardown only, never inside `execute()`. An allocation that fails inside `execute()` (texture arena, a late render
 target, frame slots) first waits for pending retirements with `sceGxmNotificationWait` and retries once; if it still
-fails, `execute()` fails with an error naming the pool and the bytes.
+fails, `execute()` fails with an error naming the pool and the bytes. `sceGxmNotificationWait` completes only when
+`*address == value` (`gxm/init.h`), so a wait on a serial the GPU has already passed never returns: every wait names
+the newest submitted serial, which the word cannot pass while the render thread (the only thread that submits scenes)
+is waiting, and an older serial is only ever compared with the wrap-safe test of M17-D5, never waited on.
 
 Under `JSRF_VITA_RAZOR` the renderer owns the Razor contract that vitaGL's HAVE_RAZOR path used to cover: load
 `SCE_SYSMODULE_RAZOR_HUD` and `SCE_SYSMODULE_RAZOR_CAPTURE` (keeping a module already loaded) and start libperf
@@ -240,8 +243,12 @@ the default uniform buffer reservation (SDK guide §4.7-4.10), and `sceGxmBeginS
 Viewport and orientation: fixed-function and pre-transformed draws use `DrawCall::viewport` with its depth range;
 NV2A draws use the full target `(0, 0, w, h, 0, 1)` (`gles2_backend.cpp:446-447`). D3D pixel row r is surface memory
 row r for the back buffer and every target, so a texture coordinate v means the same row in an uploaded texture and a
-target; the viewport's y scale is negative, front faces follow D3D's clockwise rule under that y sign, and z follows
-D3D's [0, w] with a matching z scale and offset. Device fixtures check winding, depth range and orientation.
+target; the viewport's y scale is negative, front faces follow D3D's clockwise rule under that y sign. Depth: the
+vertex programs carry D3D's depth as GL clip z (`2·z − w`, as M16's device-checked entries did,
+`notes/2026-10-10-m16-gxm-raster.md`), so the viewport is `(x + w/2, w/2, y + h/2, −h/2, (max_z + min_z)/2,
+(max_z − min_z)/2)` (`raster_vita.cpp`); a clear (M17-D4a) draws instead with z offset 0, z scale 1, vertex z = `op.z`
+and w = 1, so the stored depth equals `op.z` exactly (`0.5 + 0.5·(2z − 1)` rounds for z < 0.25). Device fixtures check
+winding, depth range and orientation.
 
 The **GXM traps** found on the device are part of the shadow's tests: polygon mode survives scenes
 (`notes/2026-10-11-m16-gxm-resources.md`); lines without LINE mode draw black (`2026-10-11-m16-gxm-lines.md`);

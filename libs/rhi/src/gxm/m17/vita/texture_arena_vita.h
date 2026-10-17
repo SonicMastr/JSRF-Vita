@@ -41,11 +41,10 @@ private:
 // The fragment notification word the scenes signal (spec M17-D5). `word` is the address the renderer passed to
 // sceGxmEndScene as the fragment notification; the same word serves every scene, each storing its own serial.
 //
-// sceGxmNotificationWait returns when `*address == value` (SDK gxm/init.h), not when the word has passed `value`. The
-// word moves on to the next scene's serial when that scene ends, so a wait that starts after the word has passed
-// `value` would not return. wait() therefore checks the word first and calls the SDK only while the scene is still
-// pending; the remaining race (the word jumps past `value` between the check and the SDK's own test) needs two scenes
-// to finish inside a few microseconds, and is the first thing to look at if a device run ever hangs here.
+// sceGxmNotificationWait returns when `*address == value` (SDK gxm/init.h), not when the word has passed `value`, so
+// a wait for a serial the word has already passed would never return. The arena therefore only ever waits for the
+// newest submitted scene (spec M17-D2): no later scene is submitted while the render thread waits, so the word reaches
+// that value and stays there. wait() also returns at once when the word has reached it already.
 class GxmNotifications final : public NotificationSource {
 public:
     explicit GxmNotifications(volatile uint32_t* word) : word_(word) {}

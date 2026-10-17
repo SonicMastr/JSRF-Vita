@@ -177,21 +177,21 @@ std::optional<uint32_t> TextureArena::place(uint32_t bytes, const std::string& w
         note_peak();
         return offset;
     }
-    // The wait targets the latest parked scene that was submitted, so one wait frees every parked revision. A scene
-    // that is still being built has no EndScene yet and its notification never arrives: waiting for it would hang.
-    std::optional<uint32_t> target;
+    // The wait names the newest submitted scene, never an older parked one: sceGxmNotificationWait completes only when
+    // the word equals the value (gxm/init.h, spec M17-D2), and the word passes an older serial as later scenes end, but
+    // cannot pass the newest one while this thread, the only one that submits scenes, waits. It also frees every
+    // submitted parked revision at once. A scene still being built has no EndScene yet and its notification never
+    // arrives, so revisions parked behind it are not waited for.
+    bool any_submitted = false;
     uint32_t parked_bytes = 0, unsubmitted_bytes = 0;
     for (const Parked& parked : parked_) {
         parked_bytes += parked.bytes;
-        if (!scene_submitted(parked.serial)) {
-            unsubmitted_bytes += parked.bytes;
-        } else if (!target || serial_after(parked.serial, *target)) {
-            target = parked.serial;
-        }
+        if (!scene_submitted(parked.serial)) unsubmitted_bytes += parked.bytes;
+        else any_submitted = true;
     }
-    if (target) {
+    if (any_submitted) {
         ++stats_.waits;
-        notifications_.wait(*target);
+        notifications_.wait(submitted_);
         retire_up_to(notifications_.current());
         if (const auto offset = extents_.allocate(bytes)) {
             note_peak();

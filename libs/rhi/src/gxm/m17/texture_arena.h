@@ -16,9 +16,10 @@
 //    the old revision until that scene is done, so the frames in flight keep the old texels (plan Review Focus).
 //  - Retirement by notification. A parked revision, and a destroyed texture's, is freed when
 //    serial_pending(notified, serial) turns false (the wrap-safe test of slot_ring.h, spec M17-D5).
-//  - Exhaustion. A placement that does not fit retires what the notification word has reached, then waits ONCE for the
-//    latest submitted scene that holds a parked revision, retires again and tries once more; failing that it returns an
-//    error that names the bytes (spec M17-D3, M17-D5). Nothing here ever blocks otherwise.
+//  - Exhaustion. A placement that does not fit retires what the notification word has reached, then, when a parked
+//    revision's scene was submitted, waits ONCE for the newest submitted scene (the only serial a wait may name, spec
+//    M17-D2), retires again and tries once more; failing that it returns an error that names the bytes (spec M17-D3,
+//    M17-D5). Nothing here ever blocks otherwise.
 //  - Alpha. Each texture keeps a TextureAlphaLevels for the opaque-alpha certificate (M17-D20); every accepted level
 //    upload updates it, as GLES2's TextureStore does (gles2/texture_store.cpp). Render targets are not in this arena.
 //
@@ -50,7 +51,8 @@ public:
     // The notification word now.
     virtual uint32_t current() const = 0;
     // Blocks until the scene with this serial is done, so that serial_pending(current(), serial) is false afterwards.
-    // False when the wait failed. The caller has checked that the scene was submitted.
+    // False when the wait failed. The caller passes only the newest submitted serial: on the device the wait completes
+    // when the word equals the value (spec M17-D2), and the word cannot pass that serial while the caller waits.
     virtual bool wait(uint32_t serial) = 0;
 };
 
