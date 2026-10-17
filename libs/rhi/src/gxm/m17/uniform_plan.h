@@ -8,11 +8,12 @@
 // binds the slot address, and the state shadow (state_shadow.h) decides whether sceGxmSet*UniformBuffer is needed.
 //
 //   NV2A vertex constants  The bytes are VertexDrawData::constants() in ascending slot order (a relative-addressed
-//                          program: all 192 registers, 3,072 bytes; otherwise 16 bytes a static binding, rounded up to
-//                          64). Reuse is decided without looking at a byte: the producer's constant generation
+//                          program: all 192 registers, 3,072 bytes, and for the bounded program a zero row before and
+//                          after them, 3,104 bytes reserved as 3,136; otherwise 16 bytes a static binding, rounded up
+//                          to 64). Reuse is decided without looking at a byte: the producer's constant generation
 //                          (xd3d8 StateBlock::vs_constant_generation, bumped only when a write changed bytes) must be
-//                          equal and non-zero, and the shader snapshot and the selected lowering must be the same
-//                          objects. Generation 0 means "unknown" and never reuses. The PC census measured reuse at
+//                          equal and non-zero, and the shader snapshot, the selected lowering and the layout must be
+//                          the same. Generation 0 means "unknown" and never reuses. The PC census measured reuse at
 //                          3-10% of NV2A draws, so the check is two integer compares and two pointer compares, never a
 //                          byte compare of 3 KB.
 //   fragment               A key-specialized block holding only the numeric fields the program reads, laid out by
@@ -43,7 +44,9 @@ namespace rhi::gxm::m17 {
 // for and the census sized (frame_census.cpp). `data` and `data_bytes` are the payload to copy when `reuse` is false:
 //   - NV2A: the draw's own constants (valid while the VertexDrawData lives);
 //   - fragment and fixed: the planner's host copy of the block it just made (valid until the next call of the same
-//     kind, and until the planner is destroyed). The bytes between the end of the payload and `bytes` are padding.
+//     kind, and until the planner is destroyed).
+// The block the program reads is `zero_before` zero bytes, the payload, then `zero_after` zero bytes (copy_block writes
+// all three); only the padded NV2A block has zero rows. The bytes after them, up to `bytes`, are padding.
 // A kind with nothing to upload (a program with no static bindings, a fragment program that reads no uniform) returns
 // bytes == 0, reuse == false and no data: the caller reserves and binds nothing.
 struct Block {
@@ -52,7 +55,13 @@ struct Block {
     size_t align = 64;
     const uint8_t* data = nullptr;
     size_t data_bytes = 0;
+    size_t zero_before = 0;
+    size_t zero_after = 0;
 };
+
+// Writes the block a program reads into `destination`, which has room for `block.bytes`: the leading zero bytes, the
+// payload and the trailing zero bytes.
+void copy_block(const Block& block, uint8_t* destination);
 
 // ---- the fragment block's layout ----
 
@@ -141,8 +150,12 @@ struct Stats {
 
 class UniformPlanner {
 public:
-    // The block of an NV2A draw's static constants (see the file comment for the reuse rule).
-    Block nv2a_constants(const VertexDrawData& data);
+    // The block of an NV2A draw's constants (see the file comment for the reuse rule). `bounded_program` says which
+    // program the draw binds: the bounded lowering's (VertexDrawData::lowering() bounded, and the bank had it), or a
+    // strict one, the strict fallback of a bounded key included (spec M17-D11). A bounded relative-addressed program
+    // reads the padded buffer (xshader glsl_vertex.cpp padded_constants: nv_constants[194], a zero row, the 192
+    // registers, a zero row); a strict one the 192 registers.
+    Block nv2a_constants(const VertexDrawData& data, bool bounded_program);
 
     // The block of a combiner or stage draw, for the layout fragment_layout(key) names. Fills the fields from the draw:
     // the combiner uniforms, `pixel_uniforms.alpha_ref` and each stage's sampler LOD bias.
@@ -172,6 +185,7 @@ private:
         bool valid = false;
         const void* shader = nullptr;     // &VertexDrawData::shader(): the snapshot object (one per program)
         const void* lowering = nullptr;   // &VertexDrawData::lowering(): strict or bounded, within that snapshot
+        bool padded = false;              // the block holds the zero rows of a bounded relative-addressed program
         uint64_t generation = 0;
     };
     struct DefaultState {

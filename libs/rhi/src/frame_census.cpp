@@ -122,6 +122,9 @@ void json_pair_counts(std::ostream& out, const FrameCensusPairStats& counts) {
 constexpr uint64_t kSlotAlignment = 64;       // every run and block starts on a cache line (spec M17-D5)
 constexpr uint64_t kSlotGuardBytes = 16;      // each slot ends in a 16-byte overfetch guard (spec M17-D5)
 constexpr uint64_t kRelativeConstantBytes = 3072;   // c[0..191] x 16 bytes: a relative-addressed program binds the file
+// A bounded relative-addressed program's block also has a zero row before and after the file (gxm UniformPlanner):
+// 3,104 bytes, reserved as 3,136.
+constexpr uint64_t kPaddedRelativeConstantBytes = 3136;
 constexpr uint64_t kFixedVertexUniformBytes = 384;  // VertexUniforms is 352 bytes, rounded to 64
 constexpr uint64_t kCombinerFragmentBytes = 576;    // CombinerUniforms is 528 bytes, rounded to 64
 constexpr uint64_t kPlainFragmentBytes = 64;        // PixelUniforms is 16 bytes, rounded to 64 (an upper bound)
@@ -649,10 +652,11 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
                 frame_slot.fixed_vertex_uniform_bytes += kFixedVertexUniformBytes;
             } else if (program.vertex == VertexMode::Nv2a) {
                 const auto& lowering = draw.vertex_data->lowering();
-                const uint64_t bytes = lowering.relative_constants ? kRelativeConstantBytes
-                                                                   : round_up_64(16 * lowering.constants.size());
-                frame_slot.nv2a_constant_bytes += bytes;
                 now.bounded = &lowering != &draw.vertex_data->shader().lowered();
+                const uint64_t bytes = !lowering.relative_constants ? round_up_64(16 * lowering.constants.size())
+                                       : now.bounded               ? kPaddedRelativeConstantBytes
+                                                                   : kRelativeConstantBytes;
+                frame_slot.nv2a_constant_bytes += bytes;
                 now.constant_generation = draw.vertex_data->constant_generation();
                 if (bytes) now.vertex_block = VertexBlock::Nv2a;
                 ++stats.nv2a_draws;
@@ -685,7 +689,11 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
         {
             const auto& draw_keys = state.patched.keys(draw_index);
             if (program.vertex == VertexMode::FixedFunction) full_fixed += state.planner.fixed_block(draw.vertex_uniforms).bytes;
-            else if (program.vertex == VertexMode::Nv2a) full_nv2a += state.planner.nv2a_constants(*draw.vertex_data).bytes;
+            else if (program.vertex == VertexMode::Nv2a) {
+                // The program the key names: the bounded one when the draw's lowering is bounded.
+                const bool bounded = &draw.vertex_data->lowering() != &draw.vertex_data->shader().lowered();
+                full_nv2a += state.planner.nv2a_constants(*draw.vertex_data, bounded).bytes;
+            }
             full_fragment += state.planner.fragment_block(draw_keys.fragment, draw).bytes;
             state.patched.note_draw(draw_index, layout, gxm::blend_key(draw.pipeline), stats.patched);
             ++draw_index;

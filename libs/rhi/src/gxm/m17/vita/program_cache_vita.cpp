@@ -252,7 +252,10 @@ const ProgramCache::VertexSlot& ProgramCache::vertex_for(const VertexProgramKey&
             slot.error = "GXM bank: no vertex program for " + key_text(key);
         } else {
             slot.program = patch_vertex(program, inputs, "vertex", slot.error);
-            if (slot.program) ++vertex_live_;
+            if (slot.program) {
+                ++vertex_live_;
+                slot.program->bounded_nv2a = key.family == Family::Nv2aVertex && key.lowering == Lowering::Bounded;
+            }
         }
     }
     return vertices_.emplace(std::move(name), std::move(slot)).first->second;

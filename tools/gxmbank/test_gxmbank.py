@@ -759,6 +759,18 @@ class VerifyTests(BankTestCase):
         with self.assertRaisesRegex(gb.BankError, 'nv_constants'):
             gb.check_nv2a_reflection(cg, good.replace('nv_constants float4 192 0 0', 'nv_constants float4 100 0 0'))
 
+    def test_nv2a_bounded_relative_constants_are_the_padded_194_entry_array(self):
+        # A zero row, the 192 registers, a zero row: 3,104 bytes (UniformPlanner::nv2a_constants).
+        cg = ('#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[194] : BUFFER[0];\n'
+              'void main(float4 nv_input_0 : ATTR0, out float4 p : POSITION) {}\n')
+        good = cgnm_for(unibuf=3104, attrs=[('nv_input_0', 'ATTR0', 0)], uniforms=[('nv_constants', 194, 0, 0)])
+        self.assertTrue(gb.check_nv2a_reflection(cg, good)['relative'])
+        # The array the program reflects must be the one its source declares.
+        with self.assertRaisesRegex(gb.BankError, 'nv_constants'):
+            gb.check_nv2a_reflection(cg, good.replace('nv_constants float4 194 0 0', 'nv_constants float4 192 0 0'))
+        with self.assertRaisesRegex(gb.BankError, 'unibuf'):
+            gb.check_nv2a_reflection(cg, good.replace('unibuf 0 3104', 'unibuf 0 3120'))
+
     def test_fixed_vertex_reflection_checks_offsets_and_attribute_set(self):
         described = {'uniforms': [('world_view_proj', 0, 64), ('world_view', 64, 64), ('light_direction', 256, 16)],
                      'attributes_read': (1 << 0) | (1 << 4)}

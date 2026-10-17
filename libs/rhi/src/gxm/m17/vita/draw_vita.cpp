@@ -396,7 +396,7 @@ bool DrawEmitter::write_block(const Block& block, BlockKind kind, const void*& a
     }
     SlotBlock slot;
     if (!reserve(block.bytes, block.align, slot, err)) return false;
-    std::memcpy(slot.data, block.data, block.data_bytes);
+    copy_block(block, slot.data);
     last_block_[kind] = slot.data;
     address = slot.data;
     return true;
@@ -564,7 +564,10 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, const DrawK
     const void* vertex_buffer = nullptr;
     const void* fragment_buffer = nullptr;
     if (call.program.vertex == VertexMode::Nv2a) {
-        if (!write_block(uniforms_.nv2a_constants(*call.vertex_data), kNv2aBlock, vertex_buffer, err)) return false;
+        // The layout follows the program bound: a bounded key's strict fallback reads the unpadded block (M17-D11).
+        if (!write_block(uniforms_.nv2a_constants(*call.vertex_data, programs.vertex->bounded_nv2a), kNv2aBlock,
+                         vertex_buffer, err))
+            return false;
     } else if (call.program.vertex == VertexMode::FixedFunction) {
         if (!write_block(uniforms_.fixed_block(call.vertex_uniforms), kFixedBlock, vertex_buffer, err)) return false;
     }

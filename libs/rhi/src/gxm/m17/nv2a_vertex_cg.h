@@ -12,7 +12,8 @@
 //               program does not depend on the layout and one program serves every vertex declaration.
 //   constants   static: `#pragma register_buffer BUFFER[0]`, then `uniform float4 nv_constant_<slot> : BUFFER[0]` in
 //               ascending slot order; relative: `#pragma memory_buffer BUFFER[0]`, then
-//               `uniform float4 nv_constants[192] : BUFFER[0]`. The bytes are UniformPlanner::nv2a_constants.
+//               `uniform float4 nv_constants[192] : BUFFER[0]`, or for the bounded lowering `nv_constants[194]`, a
+//               zero row, the 192 registers and a zero row. The bytes are UniformPlanner::nv2a_constants.
 //   default     four float4 scalars, written by name after every sceGxmBeginScene and program change (M17-D6):
 //   uniforms    `nv_target` (width, height, depth scale of the bound target), `nv_texture_scale01` and
 //               `nv_texture_scale23` (the UV scales of stages 0/1 and 2/3, as xy and zw), and `nv_special`, the

@@ -567,11 +567,14 @@ def check_fixed_reflection(described, text):
 
 def check_nv2a_reflection(cg, text):
     """NV2A vertex program: constants in the buffer's declaration order (VertexDrawData::constants(), ascending
-    slots) or the 192-entry array; inputs ATTR<n> for the registers the program declares; default uniforms only the
-    four per-draw scalars (nv2a_vertex_cg.h)."""
+    slots) or the relative-addressed array: 192 entries, or 194 for a bounded program, whose buffer has a zero row
+    before and after the registers (UniformPlanner::nv2a_constants); inputs ATTR<n> for the registers the program
+    declares; default uniforms only the four per-draw scalars (nv2a_vertex_cg.h)."""
     parsed = parse_cgnm(text)
     slots = [int(m.group(1)) for m in re.finditer(r'uniform\s+float4\s+nv_constant_(\d+)\s*:\s*BUFFER\[0\]', cg)]
-    relative = re.search(r'uniform\s+float4\s+nv_constants\[192\]\s*:\s*BUFFER\[0\]', cg) is not None
+    array = re.search(r'uniform\s+float4\s+nv_constants\[(192|194)\]\s*:\s*BUFFER\[0\]', cg)
+    relative = array is not None
+    rows = int(array.group(1)) if relative else 0
     declared_inputs = sorted(int(m.group(1)) for m in re.finditer(r'float4\s+nv_input_(\d+)\s*:\s*ATTR\1\b', cg))
     constants = 0
     for name, _, array, resource, container in parsed['unis']:
@@ -580,8 +583,9 @@ def check_nv2a_reflection(cg, text):
                 raise BankError('NV2A reflection: default uniform %s is not one of %s' % (name, ', '.join(NV2A_DEFAULT_UNIFORMS)))
             continue
         if relative:
-            if name != 'nv_constants' or array != 192 or resource != 0:
-                raise BankError('NV2A reflection: buffer uniform %s[%d] at %d, expected nv_constants[192] at 0' % (name, array, resource))
+            if name != 'nv_constants' or array != rows or resource != 0:
+                raise BankError('NV2A reflection: buffer uniform %s[%d] at %d, expected nv_constants[%d] at 0'
+                                % (name, array, resource, rows))
             constants += 1
             continue
         match = re.fullmatch(r'nv_constant_(\d+)', name)
@@ -592,7 +596,7 @@ def check_nv2a_reflection(cg, text):
             raise BankError('NV2A reflection: %s is at word %d, declaration order puts it at %d' % (name, resource, expected))
         constants += 1
     size = parsed['unibufs'].get(0, 0)
-    limit = 3072 if relative else 16 * len(slots)
+    limit = 16 * rows if relative else 16 * len(slots)
     if size > limit:
         raise BankError('NV2A reflection: unibuf is %d bytes, the declared constants take %d' % (size, limit))
     reflected = []

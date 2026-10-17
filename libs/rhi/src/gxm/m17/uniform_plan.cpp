@@ -9,6 +9,9 @@ namespace {
 constexpr size_t kBlockAlignment = 64;        // every run and block starts on a cache line (spec M17-D5)
 constexpr size_t kRelativeConstantBytes = 192 * 16;   // c[0..191]: a relative-addressed program binds the whole file
 constexpr size_t kRegisterBytes = 16;
+// The padded block of a bounded relative-addressed program (xshader glsl_vertex.cpp padded_constants): one zero
+// register before c[0] and one after c[191], which every relative read outside c[-96..95] lands on.
+constexpr size_t kPaddingRowBytes = kRegisterBytes;
 
 constexpr size_t round_up(size_t bytes, size_t unit) { return (bytes + unit - 1) / unit * unit; }
 
@@ -202,21 +205,31 @@ bool operator==(const DefaultValues& a, const DefaultValues& b) {
 
 // ---- the planner ----
 
-Block UniformPlanner::nv2a_constants(const VertexDrawData& data) {
+void copy_block(const Block& block, uint8_t* destination) {
+    std::memset(destination, 0, block.zero_before);
+    std::memcpy(destination + block.zero_before, block.data, block.data_bytes);
+    std::memset(destination + block.zero_before + block.data_bytes, 0, block.zero_after);
+}
+
+Block UniformPlanner::nv2a_constants(const VertexDrawData& data, bool bounded_program) {
     const auto& lowering = data.lowering();
+    const bool padded = lowering.relative_constants && bounded_program;
+    const size_t padding = padded ? 2 * kPaddingRowBytes : 0;
     const size_t payload = lowering.relative_constants ? kRelativeConstantBytes : 16 * lowering.constants.size();
-    const size_t bytes = lowering.relative_constants ? kRelativeConstantBytes : round_up(payload, kBlockAlignment);
+    const size_t bytes = lowering.relative_constants ? round_up(kRelativeConstantBytes + padding, kBlockAlignment)
+                                                     : round_up(payload, kBlockAlignment);
     if (bytes == 0) return Block{};
 
     // Two integer compares and two pointer compares (spec M17-D6), never a byte compare of the 3 KB: the snapshot and
     // the lowering name the program (and so which registers the block holds); the generation says the registers are
-    // unchanged. Generation 0 is "unknown".
+    // unchanged; the layout must be the one the bound program reads (a bounded key's strict fallback reads no zero row).
+    // Generation 0 is "unknown".
     const void* shader = &data.shader();
     const void* chosen = &lowering;
     const uint64_t generation = data.constant_generation();
     const bool reuse = nv2a_last_.valid && generation != 0 && generation == nv2a_last_.generation &&
-                       shader == nv2a_last_.shader && chosen == nv2a_last_.lowering;
-    nv2a_last_ = Nv2aLast{true, shader, chosen, generation};
+                       shader == nv2a_last_.shader && chosen == nv2a_last_.lowering && padded == nv2a_last_.padded;
+    nv2a_last_ = Nv2aLast{true, shader, chosen, padded, generation};
 
     (reuse ? stats_.nv2a.reused : stats_.nv2a.written) += 1;
     (reuse ? stats_.nv2a.reused_bytes : stats_.nv2a.written_bytes) += bytes;
@@ -227,6 +240,10 @@ Block UniformPlanner::nv2a_constants(const VertexDrawData& data) {
     block.bytes = bytes;
     block.data = reinterpret_cast<const uint8_t*>(data.constants().data());
     block.data_bytes = std::min(payload, 16 * data.constants().size());
+    if (padded) {
+        block.zero_before = kPaddingRowBytes;
+        block.zero_after = kPaddingRowBytes;
+    }
     return block;
 }
 

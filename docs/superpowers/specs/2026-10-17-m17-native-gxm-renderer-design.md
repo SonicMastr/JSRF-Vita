@@ -342,7 +342,14 @@ literals and default uniforms, and register buffers are placed first (SDK tutori
 - **NV2A static bindings**: `uniform float4 nv_constant_<slot> : BUFFER[0]` in `VertexDrawData::constants()` order
   (ascending slot), declared `#pragma register_buffer`. The compiler demotes what exceeds the SA limit to memory.
 - **NV2A relative addressing**: `uniform float4 nv_constants[192] : BUFFER[0]`, `#pragma memory_buffer` (it cannot fit
-  in SA; vitaGL's default-buffer array is demoted to memory today as well).
+  in SA; vitaGL's default-buffer array is demoted to memory today as well). The bounded program's buffer is padded
+  (amended 2026-10-17, cycle tuning): `nv_constants[194]`, a zero row, c[-96..95], a zero row, so register K is row
+  K + 1 and a relative read is `nv_constants[int(clamp(a0 + K + 1, 0, 193))]`: every index outside c[-96..95] lands on
+  a zero row, which is what the NV2A reads there (facts section 4), with no validity select (about 15 instructions a
+  distinct read before). The ARL of an operand that cannot be NaN is then a plain `floor`: the ±1000 clamp changes no
+  read. The CPU writes the two zero rows around the 3,072 bytes (3,104 bytes, reserved as 3,136). The strict program,
+  which a bounded key's miss falls back to (M17-D11), keeps the 192-entry array, and the planner writes the layout of
+  the program the draw binds.
 - **Combiner and stage values**: a key-specialized block holding only the numeric fields that program reads (its
   c0/c1 entries, final c0/c1, bump, alpha reference, and the LOD bias of each stage that M17-D8 rule 3 reads in the
   shader), `#pragma register_buffer`; the CPU writes it with a layout

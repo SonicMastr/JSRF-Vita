@@ -14,6 +14,7 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <vector>
 
 // M17-D9 and D6: the Cg program of an NV2A vertex program (plan Task 19). The NV2A body is xshader::build_cg_vertex
 // (tests/xshader/test_glsl_vertex.cpp checks its constant declarations); these tests check the wrapper around it, the
@@ -90,15 +91,24 @@ TEST_CASE("NV2A Cg: a static program declares its constants as a register buffer
     CHECK(contains(cg, "uniform float4 nv_target;"));   // the per-draw scalars stay in the default buffer
 }
 
-TEST_CASE("NV2A Cg: a relative-addressed program declares one 192-entry memory buffer") {
+TEST_CASE("NV2A Cg: a relative-addressed program declares one memory buffer, padded with zero rows when bounded") {
     const auto shader = snapshot_of(relative_words(), true);
     REQUIRE(shader->lowered().relative_constants);
-    for (auto arithmetic : {xshader::VertexArithmetic::Strict, xshader::VertexArithmetic::Bounded}) {
-        const std::string cg = build_nv2a_vertex_cg(*shader, arithmetic, false);
-        REQUIRE_FALSE(cg.empty());
-        CHECK(contains(cg, "#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[192] : BUFFER[0];\n"));
-        CHECK_FALSE(contains(cg, "register_buffer"));
-        CHECK(declared_slots(cg).empty());
+    const std::string strict = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Strict, false);
+    const std::string bounded = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Bounded, false);
+    REQUIRE_FALSE(strict.empty());
+    REQUIRE_FALSE(bounded.empty());
+    CHECK(contains(strict, "#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[192] : BUFFER[0];\n"));
+    // The bounded program: a zero row, c[-96..95], a zero row (xshader glsl_vertex.cpp padded_constants). The read
+    // `mov oD0, c[a0 + 0]` is register 96, row 97, and its index is clamped to the buffer with no validity select.
+    CHECK(contains(bounded, "#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[194] : BUFFER[0];\n"));
+    CHECK(contains(bounded, "nv_constant_bounded(nv_a0f + 97.0)"));
+    CHECK(contains(bounded, "return nv_constants[int(clamp(nv_index, 0.0, 193.0))];"));
+    CHECK_FALSE(contains(bounded, "95.5"));
+    CHECK_FALSE(contains(bounded, "nv_constant_at"));   // indexes the unpadded array: left out
+    for (const std::string* cg : {&strict, &bounded}) {
+        CHECK_FALSE(contains(*cg, "register_buffer"));
+        CHECK(declared_slots(*cg).empty());
     }
 }
 
@@ -115,7 +125,7 @@ TEST_CASE("NV2A Cg: the declared constants have the byte layout the uniform plan
         std::string reason;
         const auto data = VertexDrawData::create(shader, registers, 640, 480, 1, reason, false, 1);
         REQUIRE_MESSAGE(bool(data), reason);
-        const Block block = planner.nv2a_constants(*data);
+        const Block block = planner.nv2a_constants(*data, false);
         const std::string cg = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Strict, false);
         const auto slots = declared_slots(cg);
         REQUIRE(block.data != nullptr);
@@ -130,6 +140,33 @@ TEST_CASE("NV2A Cg: the declared constants have the byte layout the uniform plan
         CHECK(block.bytes >= 16 * slots.size());
         CHECK(block.bytes % 64 == 0);
     }
+    SUBCASE("relative, bounded: nv_constants[194], register K at row K + 1 between two zero rows") {
+        xshader::VertexGlslLimits limits;
+        limits.constants = 192; limits.relative_constants = true;
+        limits.arithmetic = xshader::VertexArithmetic::Bounded;
+        std::string reason;
+        const auto words = relative_words();
+        const auto shader = VertexProgramSnapshot::create_microcode(words.data(), words.size(), limits, reason);
+        REQUIRE_MESSAGE(bool(shader), reason);
+        float registers[192][4]{};
+        for (unsigned slot = 0; slot < 192; ++slot)
+            for (unsigned lane = 0; lane < 4; ++lane) registers[slot][lane] = float(1000 * slot + lane + 1);
+        const auto data = VertexDrawData::create(shader, registers, 640, 480, 1, reason, true, 1);
+        REQUIRE_MESSAGE(bool(data), reason);
+        REQUIRE(data->lowering().arithmetic == xshader::VertexArithmetic::Bounded);
+        const std::string cg = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Bounded, false);
+        REQUIRE(contains(cg, "uniform float4 nv_constants[194] : BUFFER[0];"));
+        const Block block = planner.nv2a_constants(*data, true);
+        std::vector<uint8_t> buffer(block.bytes, 0xFF);
+        copy_block(block, buffer.data());
+        CHECK(block.bytes >= 194 * 16);
+        for (unsigned row = 0; row < 194; ++row) {      // nv_constants[row] as the shader reads it
+            float element[4];
+            std::memcpy(element, buffer.data() + 16 * row, sizeof(element));
+            for (unsigned lane = 0; lane < 4; ++lane)
+                CHECK(element[lane] == (row == 0 || row == 193 ? 0.0f : registers[row - 1][lane]));
+        }
+    }
     SUBCASE("relative") {
         const auto shader = snapshot_of(relative_words(), true);
         float registers[192][4]{};
@@ -138,7 +175,7 @@ TEST_CASE("NV2A Cg: the declared constants have the byte layout the uniform plan
         std::string reason;
         const auto data = VertexDrawData::create(shader, registers, 640, 480, 1, reason, false, 1);
         REQUIRE_MESSAGE(bool(data), reason);
-        const Block block = planner.nv2a_constants(*data);
+        const Block block = planner.nv2a_constants(*data, false);
         const std::string cg = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Strict, false);
         REQUIRE(contains(cg, "uniform float4 nv_constants[192] : BUFFER[0];"));
         REQUIRE(block.data != nullptr);

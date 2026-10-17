@@ -130,8 +130,18 @@ bool add_source(const Source& source, const Instruction& ins, const VertexGpuLim
     return false;
 }
 
+// Native Cg of a bounded relative-addressed program (spec M17-D6): the constant buffer is padded with a zero float4
+// before c[-96] and after c[95], 194 rows, so nv_constants[K + 1] is guest register K and a relative read outside
+// c[-96..95] lands on a zero row once its index is clamped to the buffer (kPaddedConstantHelper). The strict Cg, the
+// GLSL and the M16 diagnostic bank (cg_constant_buffer false) keep the 192-entry array.
+bool padded_constants(const VertexGpuLimits& limits, bool relative_constants, Dialect dialect) {
+    return dialect == Dialect::Cg && limits.cg_constant_buffer && limits.arithmetic == VertexArithmetic::Bounded &&
+           relative_constants;
+}
+
 std::string source_expr(const Source& source, const Instruction& ins, const VertexGpuLimits& limits,
                         bool relative_constants, Dialect dialect) {
+    const bool padded = padded_constants(limits, relative_constants, dialect);
     std::string result;
     switch (source.type) {
     case RegType::Temp: result = reg_name(source.index); break;
@@ -139,15 +149,18 @@ std::string source_expr(const Source& source, const Instruction& ins, const Vert
         result = (limits.declared_inputs & (1u << ins.input_index)) ?
                  "nv_input_" + std::to_string(ins.input_index) : std::string(vector_type(dialect))+"(0.0)";
         break;
-    case RegType::Constant:
+    case RegType::Constant: {
+        // A padded buffer holds register K at row K + 1 (padded_constants); the +1 is folded into the literal.
+        const int row = ins.constant_index + 96 + (padded ? 1 : 0);
         if (ins.relative && limits.arithmetic == VertexArithmetic::Bounded)
-            result = "nv_constant_bounded(nv_a0f + " + std::to_string(ins.constant_index + 96) + ".0)";
+            result = "nv_constant_bounded(nv_a0f + " + std::to_string(row) + ".0)";
         else if (ins.relative)
             result = "nv_constant_at(nv_a0 + " + std::to_string(ins.constant_index + 96) + ")";
         else if (relative_constants)
-            result = "nv_constants[" + std::to_string(ins.constant_index + 96) + "]";
+            result = "nv_constants[" + std::to_string(row) + "]";
         else result = "nv_constant_" + std::to_string(ins.constant_index + 96);
         break;
+    }
     }
     result += ".";
     for (const auto component : source.swizzle) result += kComponents[component];
@@ -306,7 +319,7 @@ Term sum(const Term& left, const Term& right, OperationCounts& counts) {
 // (`needed`, NV2A mask order); other nv_mac lanes keep their zero and are
 // never read. Returns each lane's bound.
 Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTracker& tracker,
-                        uint8_t needed, Dialect dialect, OperationCounts& counts) {
+                        uint8_t needed, Dialect dialect, bool padded, OperationCounts& counts) {
     const auto operand = [&](const char* name, const Source& source, unsigned lane) {
         return Term{std::string(name) + "." + kComponents[lane], tracker.lane(source, lane)};
     };
@@ -328,6 +341,10 @@ Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTr
         else if (tracker.lane(ins.a, 0).kind == Bound::Any)
             code += "float nv_floor = floor(nv_a.x);\n"
                     "nv_a0f = !(nv_floor >= -1000.0) ? -1000.0 : min(nv_floor, 1000.0);\n";
+        // With a padded buffer (padded_constants) the clamp to +/-1000 changes no read: a0 is only an index, and every
+        // a0 + K outside c[-96..95] reads a zero row whether a0 was clamped or not. An infinite a0 clamps to an end
+        // row, and a0 + K + 1 rounded for |a0| >= 2^24 is still outside [1, 192]. A NaN keeps its -1000 above.
+        else if (padded) code += "nv_a0f = floor(nv_a.x);\n";
         else code += "nv_a0f = clamp(floor(nv_a.x), -1000.0, 1000.0);\n";
         return result;
     case MacOp::Dst: {
@@ -417,7 +434,8 @@ void emit_instruction(std::string& code, const Instruction& ins, const VertexGpu
         uint8_t needed = mac_written ? ins.mac_temp_mask : 0;
         if (ins.output != Output::None && !ins.output_from_ilu)
             needed |= ins.output == Output::Fog ? 8 : ins.output_mask;
-        mac_bounds = emit_mac_bounded(code, ins, *tracker, needed, dialect, counts);
+        mac_bounds = emit_mac_bounded(code, ins, *tracker, needed, dialect,
+                                      padded_constants(limits, relative_constants, dialect), counts);
     } else if (mac) {
         emit_mac(code, ins.mac, dialect, counts);
     }
@@ -507,6 +525,14 @@ constexpr const char* kBoundedHelper = R"(float nv_mulf(float left, float right)
 constexpr const char* kBoundedConstantHelper = R"(vec4 nv_constant_bounded(float nv_index) {
     vec4 value = nv_constants[int(clamp(nv_index, 0.0, 191.0))];
     return abs(nv_index - 95.5) < 96.0 ? value : vec4(0.0);
+}
+)";
+// The same read from the padded buffer of native Cg (padded_constants): nv_index is a0.x + K + 1, an integer-valued
+// float. Rows 1..192 are c[-96..95] and rows 0 and 193 are zero, so the clamp alone gives what nv_constant_at gives for
+// every index: an index in [1, 192] reads its register, any other reads float4(0.0) (facts section 4). The validity
+// select and its compares are gone (psp2shaderperf: about 15 instructions per distinct relative read before).
+constexpr const char* kPaddedConstantHelper = R"(float4 nv_constant_bounded(float nv_index) {
+    return nv_constants[int(clamp(nv_index, 0.0, 193.0))];
 }
 )";
 // Keep these helpers out of programs that do not use their operations. Besides
@@ -758,10 +784,17 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
         // attributes and a dynamic index is a memory load either way, so the buffer is declared in memory
         // (Shader Compiler User's Guide, "Uniform Buffer Locations"). The GLSL declaration is unchanged.
         // limits.cg_constant_buffer false (the M16 diagnostic bank) keeps the named default uniform.
-        if (dialect == Dialect::Cg && limits.cg_constant_buffer)
+        const bool padded = padded_constants(limits, true, dialect);
+        if (padded)
+            // A zero row, the 192 registers, a zero row: UniformPlanner::nv2a_constants writes the two zero rows.
+            result.source += "\n#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[194] : BUFFER[0];\n";
+        else if (dialect == Dialect::Cg && limits.cg_constant_buffer)
             result.source += "\n#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[192] : BUFFER[0];\n";
         else result.source += std::string("\nuniform ")+vector_type(dialect)+" nv_constants[192];\n";
-        append_template(result.source,R"(vec4 nv_constant_at(int nv_index) {
+        // A padded program reads every register through nv_constant_bounded or a static row; nv_constant_at indexes
+        // the unpadded array, so it is left out there.
+        if (!padded)
+            append_template(result.source,R"(vec4 nv_constant_at(int nv_index) {
     int safe_index = nv_index < 0 ? 0 : (nv_index > 191 ? 191 : nv_index);
     vec4 value = nv_constants[safe_index];
     return nv_index < 0 || nv_index > 191 ? vec4(0.0) : value;
@@ -787,7 +820,8 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
     append_template(result.source,branch_free ? kBranchFreeArithmeticHelpers : kArithmeticHelpers,dialect);
     result.arithmetic = limits.arithmetic;
     if (bounded) append_template(result.source,kBoundedHelper,dialect);
-    if (bounded && result.relative_constants) append_template(result.source,kBoundedConstantHelper,dialect);
+    if (padded_constants(limits, result.relative_constants, dialect)) result.source += kPaddedConstantHelper;
+    else if (bounded && result.relative_constants) append_template(result.source,kBoundedConstantHelper,dialect);
     if (used_ilu[unsigned(IluOp::Exp)]) append_template(result.source,branch_free ? kBranchFreeExpHelper : kExpHelper,dialect);
     if (used_ilu[unsigned(IluOp::Log)]) append_template(result.source,branch_free ? kBranchFreeLogHelper : kLogHelper,dialect);
     if (used_ilu[unsigned(IluOp::Lit)]) append_template(result.source,branch_free ? kBranchFreeLitHelper : kLitHelper,dialect);

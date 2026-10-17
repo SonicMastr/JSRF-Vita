@@ -48,6 +48,9 @@ struct PatchedVertex {
     SceGxmVertexProgram* program = nullptr;
     const SceGxmProgram* gxp = nullptr;
     unsigned stream_count = 1;                    // 2 when an input reads the constant block (stream 1)
+    // The program is a bounded NV2A key's: a relative-addressed one reads the padded constant block
+    // (UniformPlanner::nv2a_constants). False for a strict NV2A program, the strict fallback of a bounded key included.
+    bool bounded_nv2a = false;
     // The default uniforms of an NV2A program (M17-D6), looked up by name. Null where the compiler stripped the uniform
     // or the program is not NV2A (nv2a_vertex_cg.h).
     const SceGxmProgramParameter* nv_target = nullptr;

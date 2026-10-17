@@ -1,8 +1,11 @@
 #include <doctest/doctest.h>
 #include "gxm/m17/uniform_plan.h"
 #include "../xshader/microcode_builder.h"
+#include <cmath>
 #include <cstring>
 #include <limits>
+#include <string>
+#include <vector>
 
 // M17-D6 uniform block planner (plan Task 13).
 using namespace rhi;
@@ -122,16 +125,16 @@ TEST_CASE("uniform plan: equal generation, snapshot and lowering reuse the NV2A 
     const auto first = draw_data(shader, 7);
     const auto second = draw_data(shader, 7);
 
-    const Block a = planner.nv2a_constants(*first);
+    const Block a = planner.nv2a_constants(*first, false);
     CHECK_FALSE(a.reuse);
-    const Block b = planner.nv2a_constants(*second);
+    const Block b = planner.nv2a_constants(*second, false);
     CHECK(b.reuse);
     CHECK(b.bytes == a.bytes);
 
     // A different generation writes a new block, and the block after that compares against it.
     const auto third = draw_data(shader, 8);
-    CHECK_FALSE(planner.nv2a_constants(*third).reuse);
-    CHECK(planner.nv2a_constants(*third).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*third, false).reuse);
+    CHECK(planner.nv2a_constants(*third, false).reuse);
 }
 
 TEST_CASE("uniform plan: a different snapshot under the same generation writes a new NV2A block") {
@@ -141,10 +144,10 @@ TEST_CASE("uniform plan: a different snapshot under the same generation writes a
     const auto one = snapshot(static_words(), false);
     const auto other = snapshot(static_words(), false);
     REQUIRE(one.get() != other.get());
-    CHECK_FALSE(planner.nv2a_constants(*draw_data(one, 5)).reuse);
-    CHECK_FALSE(planner.nv2a_constants(*draw_data(other, 5)).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*draw_data(one, 5), false).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*draw_data(other, 5), false).reuse);
     // Back on the first program the block of the second is no help.
-    CHECK_FALSE(planner.nv2a_constants(*draw_data(one, 5)).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*draw_data(one, 5), false).reuse);
 }
 
 TEST_CASE("uniform plan: the bounded and the strict lowering of one snapshot do not share an NV2A block") {
@@ -154,26 +157,26 @@ TEST_CASE("uniform plan: the bounded and the strict lowering of one snapshot do 
     const auto strict = draw_data(shader, 3, false);
     const auto bounded = draw_data(shader, 3, true);
     REQUIRE(&strict->lowering() != &bounded->lowering());
-    CHECK_FALSE(planner.nv2a_constants(*strict).reuse);
-    CHECK_FALSE(planner.nv2a_constants(*bounded).reuse);
-    CHECK(planner.nv2a_constants(*bounded).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*strict, false).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*bounded, true).reuse);
+    CHECK(planner.nv2a_constants(*bounded, true).reuse);
 }
 
 TEST_CASE("uniform plan: generation 0 means unknown and never reuses") {
     UniformPlanner planner;
     const auto shader = snapshot(static_words(), false);
-    CHECK_FALSE(planner.nv2a_constants(*draw_data(shader, 0)).reuse);
-    CHECK_FALSE(planner.nv2a_constants(*draw_data(shader, 0)).reuse);
-    CHECK_FALSE(planner.nv2a_constants(*draw_data(shader, 0)).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*draw_data(shader, 0), false).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*draw_data(shader, 0), false).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*draw_data(shader, 0), false).reuse);
 }
 
 TEST_CASE("uniform plan: restart_reuse forgets every block, so no block is reused across frames") {
     UniformPlanner planner;
     const auto shader = snapshot(static_words(), false);
-    CHECK_FALSE(planner.nv2a_constants(*draw_data(shader, 9)).reuse);
-    CHECK(planner.nv2a_constants(*draw_data(shader, 9)).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*draw_data(shader, 9), false).reuse);
+    CHECK(planner.nv2a_constants(*draw_data(shader, 9), false).reuse);
     planner.restart_reuse();
-    CHECK_FALSE(planner.nv2a_constants(*draw_data(shader, 9)).reuse);
+    CHECK_FALSE(planner.nv2a_constants(*draw_data(shader, 9), false).reuse);
 
     const VertexUniforms uniforms{};
     CHECK_FALSE(planner.fixed_block(uniforms).reuse);
@@ -194,7 +197,7 @@ TEST_CASE("uniform plan: relative-addressed blocks are 3072 bytes and static one
     const auto relative = snapshot(relative_words(), true);
     REQUIRE(relative->lowered().relative_constants);
     const auto relative_data = draw_data(relative, 1);
-    const Block big = planner.nv2a_constants(*relative_data);
+    const Block big = planner.nv2a_constants(*relative_data, false);
     CHECK(big.bytes == 3072);
     CHECK(big.align == 64);
 
@@ -203,18 +206,86 @@ TEST_CASE("uniform plan: relative-addressed blocks are 3072 bytes and static one
     const size_t bindings = static_data->lowering().constants.size();
     REQUIRE(bindings > 0);
     REQUIRE(bindings < 192);
-    const Block small = planner.nv2a_constants(*static_data);
+    const Block small = planner.nv2a_constants(*static_data, false);
     CHECK(small.bytes == round_up_64(16 * bindings));
     CHECK(small.bytes % 64 == 0);
     CHECK(small.data_bytes == 16 * bindings);
     CHECK(small.align == 64);
 }
 
+TEST_CASE("uniform plan: a bounded relative-addressed program reads a zero row, the 192 registers and a zero row") {
+    // xshader glsl_vertex.cpp padded_constants: the bounded Cg declares nv_constants[194] and reads register K at row
+    // K + 1; every relative read outside c[-96..95] lands on row 0 or 193, which must hold zeros (facts section 4).
+    UniformPlanner planner;
+    const auto relative = snapshot(relative_words(), true, true);
+    REQUIRE(relative->bounded_lowering() != nullptr);
+    float registers[192][4];
+    for (unsigned slot = 0; slot < 192; ++slot)
+        for (unsigned lane = 0; lane < 4; ++lane) registers[slot][lane] = float(1000 * slot + lane + 1);   // no zero
+    std::string reason;
+    const auto data = VertexDrawData::create(relative, registers, 640, 480, 1, reason, true, 4);
+    REQUIRE_MESSAGE(bool(data), reason);
+    REQUIRE(data->lowering().arithmetic == xshader::VertexArithmetic::Bounded);
+
+    const Block block = planner.nv2a_constants(*data, true);
+    CHECK(block.zero_before == 16);
+    CHECK(block.zero_after == 16);
+    CHECK(block.data_bytes == 3072);
+    CHECK(block.bytes == 3136);   // 194 rows, 3,104 bytes, rounded to 64
+    CHECK(block.bytes % block.align == 0);
+
+    // What the GPU reads: copy_block writes every byte of the 194 rows over a slot full of garbage.
+    std::vector<uint8_t> slot(block.bytes, 0xA5);
+    copy_block(block, slot.data());
+    const auto row = [&](size_t index, size_t lane) {
+        float value;
+        std::memcpy(&value, slot.data() + 16 * index + 4 * lane, sizeof value);
+        return value;
+    };
+    for (size_t lane = 0; lane < 4; ++lane) {
+        CHECK(row(0, lane) == 0.0f);
+        CHECK(std::signbit(row(0, lane)) == false);       // +0, what nv_constant_at returns outside the file
+        CHECK(row(193, lane) == 0.0f);
+        CHECK(std::signbit(row(193, lane)) == false);
+    }
+    for (size_t slot_index = 0; slot_index < 192; ++slot_index)
+        for (size_t lane = 0; lane < 4; ++lane) CHECK(row(slot_index + 1, lane) == registers[slot_index][lane]);
+
+    // A bounded key's strict fallback (spec M17-D11) binds the strict program, which reads the 192-entry array.
+    const Block strict = planner.nv2a_constants(*data, false);
+    CHECK_FALSE(strict.reuse);   // same draw, other layout: not the block written above
+    CHECK(strict.zero_before == 0);
+    CHECK(strict.zero_after == 0);
+    CHECK(strict.bytes == 3072);
+    CHECK_FALSE(planner.nv2a_constants(*data, true).reuse);   // and back
+    CHECK(planner.nv2a_constants(*data, true).reuse);
+
+    // A bounded program without relative addressing keeps its static bindings unpadded.
+    const auto statics = snapshot(static_words(), false, true);
+    const auto static_data = draw_data(statics, 5, true);
+    REQUIRE(&static_data->lowering() != &statics->lowered());
+    const Block plain = planner.nv2a_constants(*static_data, true);
+    CHECK(plain.zero_before == 0);
+    CHECK(plain.zero_after == 0);
+    CHECK(plain.data_bytes == 16 * static_data->constants().size());
+}
+
+TEST_CASE("uniform plan: copy_block writes the payload of an unpadded block as it is") {
+    UniformPlanner planner;
+    const auto shader = snapshot(static_words(), false);
+    const auto data = draw_data(shader, 4, false, 100.0f);
+    const Block block = planner.nv2a_constants(*data, false);
+    std::vector<uint8_t> slot(block.bytes, 0xA5);
+    copy_block(block, slot.data());
+    CHECK(std::memcmp(slot.data(), block.data, block.data_bytes) == 0);
+    if (block.data_bytes < block.bytes) CHECK(slot[block.data_bytes] == 0xA5);   // the padding is not the program's
+}
+
 TEST_CASE("uniform plan: the NV2A payload is the draw's constants in binding order") {
     UniformPlanner planner;
     const auto shader = snapshot(static_words(), false);
     const auto data = draw_data(shader, 4, false, 100.0f);
-    const Block block = planner.nv2a_constants(*data);
+    const Block block = planner.nv2a_constants(*data, false);
     REQUIRE(block.data != nullptr);
     REQUIRE(block.data_bytes == 16 * data->constants().size());
     for (size_t i = 0; i < data->constants().size(); ++i)
@@ -228,7 +299,7 @@ TEST_CASE("uniform plan: a program with no constants plans no NV2A block and cou
     position.out_mask = 15; position.out_address = 0; position.final = 1;
     const auto shader = snapshot(xt::program({xt::encode(position)}), false);
     REQUIRE(shader->lowered().constants.empty());
-    const Block block = planner.nv2a_constants(*draw_data(shader, 6));
+    const Block block = planner.nv2a_constants(*draw_data(shader, 6), false);
     CHECK(block.bytes == 0);
     CHECK_FALSE(block.reuse);
     CHECK(planner.stats().nv2a.total() == 0);
@@ -561,9 +632,9 @@ TEST_CASE("uniform plan: statistics count blocks written and reused, and their b
     UniformPlanner planner;
     const auto shader = snapshot(static_words(), false);
     const auto data = draw_data(shader, 1);
-    const size_t nv2a_bytes = planner.nv2a_constants(*data).bytes;   // written
-    planner.nv2a_constants(*data);                                    // reused
-    planner.nv2a_constants(*data);                                    // reused
+    const size_t nv2a_bytes = planner.nv2a_constants(*data, false).bytes;   // written
+    planner.nv2a_constants(*data, false);                                   // reused
+    planner.nv2a_constants(*data, false);                                   // reused
 
     const VertexUniforms uniforms{};
     planner.fixed_block(uniforms);                                    // written
