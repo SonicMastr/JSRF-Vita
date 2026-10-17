@@ -1088,6 +1088,54 @@ this decision. The "no clock relaxation" rule of Verification and exit still
 holds: every measurement records the clocks it ran at (the `Vita clocks` log
 lines), and comparisons are made only between runs at the same clocks.
 
+### M16-D11: Swap waits for the flip two frames back (normal mode)
+
+What the original waits for (Ghidra, read-only). `D3DDevice_Swap` (0x00198F10)
+turns flags 0 into 5 (COPY | FINISH). On the game's path (device word +0x8 bit
+0x4000 clear, flag 4 set) it:
+
+1. pushes a fence (`D3D_SetFence(2)`, 0x00191390);
+2. reads `fences[(swaps - 1) & 1]`, where `fences` is the two-dword ring at
+   device +0x2068 and `swaps` the counter at device +0x2ABC (the value Swap
+   returns), and, when that entry is non-zero, calls
+   `D3D_BlockOnTime(entry, 0)` (0x00191440): it returns once the GPU's
+   completed time (`**(device + 0x34)`) has passed the entry, by spinning or
+   by `KeWaitForSingleObject` on the GPU event at device +0x2440;
+3. increments `swaps`;
+4. pushes the flip (0x00198DC0: the buffer rotation and NV097 methods
+   0x12C FLIP_INCREMENT_WRITE and 0x130 FLIP_STALL, which holds the GPU until
+   the flip happens at a vblank);
+5. stores a new fence, `D3D_SetFence(0)`, into `fences[swaps & 1]`
+   (0x00198ED0).
+
+Swap n (`swaps` = n before step 3) reads the entry Swap n-2 wrote in step 5,
+so it waits only until the GPU has passed flip n-2, and the first two Swaps
+wait for nothing. Every flip stalls the GPU until a vblank, so flips happen
+at distinct vblanks, and a game whose frame takes longer than a field runs at
+its own frame time, not at the next whole number of fields.
+
+Before this decision the replacement waited for the next field after every
+Swap. That rounded a 50 ms frame up to 66.7 ms (four fields) and, on the
+Vita, cost the game thread 10-11.8 ms of pacing wait per frame
+(survey 417, item 3).
+
+Decision. In normal mode, `Swap` with `PresentationInterval` ONE models the
+fence ring on the field clock with an infinitely fast GPU
+(`xd3d8::detail::FlipQueue`, `libs/xd3d8/src/vblank.h`). Swap n's flip happens
+at the first field start after both its call and flip n-1, and Swap n waits
+only while flip n-2 is still in the future. When that flip is already past,
+Swap makes no kernel call at all. Rendering backpressure stays in the frame
+queue, as before. Only the thread that calls Swap touches the ring; device
+creation resets it with the field clock.
+
+Deterministic mode (a kernel with a virtual clock, decided once when the
+vblank source starts) keeps the old wait for the next field, call for call.
+The virtual clock therefore moves exactly as before, and hash logs, golden
+frames and the paced title criterion are unchanged. `PresentationInterval`
+IMMEDIATE still never waits, and `BlockUntilVerticalBlank` still waits for
+the next field. This amends the architecture spec's Present and timing
+amendment and M3a §4.6 (Waiting).
+
 ## Verification and exit
 
 - Synthetic CPU/GPU combiner scenes cover mappings, repeated destinations,

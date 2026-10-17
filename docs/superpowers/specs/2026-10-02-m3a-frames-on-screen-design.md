@@ -268,6 +268,8 @@ std::unique_ptr<NullBackend> create_null_backend();   // validates and counts co
 
     The callback runs at DISPATCH_LEVEL on a thread with a full guest context, like the Xbox's vblank DPC.
   - **Waiting:** `BlockUntilVerticalBlank` and `Swap` (interval ONE) call `KeDelayExecutionThread` until the next field's start time. Any number of threads can wait this way. A thread can suspend itself through the kernel (CRI's server thread does, §3.4); suspending another running thread is not implemented in M3a (R4).
+
+    **Amended by M16-D11:** in normal mode `Swap` (interval ONE) no longer waits for the next field. Like the original's two-entry fence ring (0x00198F10), Swap n waits only until flip n-2, where each flip happens at the first field start after its Swap and after the previous flip, and it makes no kernel call when that flip is already past. Deterministic mode keeps the wait for the next field.
 - **`QueryPerformanceFrequency`:** not replaced. It has no `xdk.csv` row and the original (`0x00145571`) already returns the constant 733,333,333 (`0x2BB5C755`), the rate the counter below uses.
 - **`QueryPerformanceCounter`:** returns `performance_ticks_from_ns(xplat_monotonic_ns())` (`libs/xapi/src/time.cpp`): the host's monotonic nanoseconds scaled to 733,333,333 Hz. The conversion is split so it cannot overflow, and the clock is monotonic.
 - **`NtUserIoApcDispatcher(ApcContext, IoStatusBlock, Reserved)`:** calls the completion routine `ApcContext` with `(error, Information, IoStatusBlock)`, where `error` is `RtlNtStatusToDosError(Status)` for an NT_ERROR status (severity bits `11`) and 0 otherwise, as XAPI's `ReadFileEx` expects (`0x00146375`–`0x001463C5`). The argument order was checked in Ghidra (plan Task 4): `ApcContext` is the caller's completion routine and `IoStatusBlock` is its `OVERLAPPED`.
@@ -283,7 +285,7 @@ std::unique_ptr<NullBackend> create_null_backend();   // validates and counts co
   - the shadow slot of every setter, against the offsets the plan records from the original code;
   - the `SetRenderState_Simple` method map;
   - shader handle tables;
-  - the vblank field arithmetic as pure functions (field start times, the next field after a time), and `Swap` blocking to the next field and dropping the oldest frame when the queue is full;
+  - the vblank field arithmetic as pure functions (field start times, the next field after a time), and `Swap` blocking to the next field (since M16-D11, in normal mode: to flip n-2 of the fence ring) and dropping the oldest frame when the queue is full;
   - draw counting;
   - `Clear` → `ClearOp`.
 - **`xdsound`:** with a controllable clock, the cursor advances, wraps in the loop region, stops one-shots at their end, and `Stop` clears PLAYING at once. Also `Lock` segments and effect-data round-trips.
