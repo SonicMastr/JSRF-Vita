@@ -2,6 +2,7 @@
 #include "gxm/m17/bank_format.h"
 #include "gxm/m17/miss_policy.h"
 #include "gxm/m17/statistics.h"
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,13 @@ BuildIdentity test_identity() {
     return id;
 }
 
-std::vector<uint8_t> gxp(uint8_t tag) { return std::vector<uint8_t>(32, tag); }
+// A GXP the bank accepts: the 0x40-byte header with its size field (bank_format.h kGxpHeaderBytes), then the tag.
+std::vector<uint8_t> gxp(uint8_t tag) {
+    std::vector<uint8_t> bytes(kGxpHeaderBytes, tag);
+    const uint32_t size = kGxpHeaderBytes;
+    std::memcpy(bytes.data() + kGxpSizeFieldOffset, &size, sizeof size);
+    return bytes;
+}
 
 VertexProgramKey nv2a_key(uint32_t tag, Lowering lowering) {
     VertexProgramKey key;

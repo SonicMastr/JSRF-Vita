@@ -554,7 +554,9 @@ No program is compiled on the device.
   next bank build. Under `--gxm-strict-bank` (every
   qualification run) and in every deterministic run any miss is fatal.
 - The bank file is read and its header, synthetic programs and GXPs (`sceGxmProgramCheck` inspects only the
-  program's bytes; S1 confirms it runs before `sceGxmInitialize`) are checked *before* `sceGxmInitialize`. A bank that is absent or refused there makes an explicit
+  program's bytes; S1 confirms it runs before `sceGxmInitialize`) are checked *before* `sceGxmInitialize`. Because that
+  check trusts the GXP's own header, the bank refuses first any GXP slot shorter than the 0x40-byte header or whose size
+  field (the dword at +8) is not within 3 bytes below the slot's size, as `gxmbank` checks when it builds the bank. A bank that is absent or refused there makes an explicit
   `--renderer gxm` fail renderer creation with that error (the existing renderer-creation failure path); once gxm is the
   default, the default instead falls back to gles2 with one log line naming the cause, and libgxm was never
   initialized, so vitaGL starts normally. A failure after `sceGxmInitialize` is an error, never a fallback.

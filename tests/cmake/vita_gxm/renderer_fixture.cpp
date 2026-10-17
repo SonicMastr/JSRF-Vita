@@ -26,12 +26,15 @@ std::string temp_name(const char* stem) {
 }
 
 // "GXP\0", the program's id, zeros: a program the shim knows by id (shim_define_program_by_id).
+// The size field at +8 is the one the bank checks (bank_format.h kGxpHeaderBytes, kGxpSizeFieldOffset).
 std::vector<uint8_t> fake_gxp(uint32_t id) {
-    std::vector<uint8_t> bytes(32, 0);
+    std::vector<uint8_t> bytes(kGxpHeaderBytes, 0);
     bytes[0] = 'G';
     bytes[1] = 'X';
     bytes[2] = 'P';
     std::memcpy(bytes.data() + 4, &id, sizeof id);
+    const uint32_t size = kGxpHeaderBytes;
+    std::memcpy(bytes.data() + kGxpSizeFieldOffset, &size, sizeof size);
     return bytes;
 }
 

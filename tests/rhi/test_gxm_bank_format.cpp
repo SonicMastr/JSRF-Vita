@@ -19,9 +19,15 @@ BuildIdentity test_identity() {
     return id;
 }
 
-// GXPs are opaque to the bank; any bytes do. Their first byte tells them apart.
-std::vector<uint8_t> gxp(uint8_t tag, size_t size = 40) {
+// The bank looks at a GXP's header and nothing else (BankView::open, M17-D11): at least the 0x40-byte header, whose size
+// field at +8 agrees with the slot. The body is opaque, and its first byte tells programs apart. `field` overrides the
+// size field, for the cases that corrupt it.
+std::vector<uint8_t> gxp(uint8_t tag, size_t size = 72, int64_t field = -1) {
     std::vector<uint8_t> bytes(size, tag);
+    if (size >= kGxpSizeFieldOffset + 4) {
+        const uint32_t declared = field < 0 ? uint32_t(size) : uint32_t(field);
+        std::memcpy(bytes.data() + kGxpSizeFieldOffset, &declared, 4);
+    }
     return bytes;
 }
 
@@ -48,7 +54,7 @@ BankWriter writer_with_synthetics(const BuildIdentity& id = test_identity()) {
     BankWriter writer(id);
     size_t index = 0;
     for (const SyntheticProgram program : kAllSynthetic) {
-        writer.set_synthetic(program, gxp(uint8_t(0xE0 + index), 24 + index));
+        writer.set_synthetic(program, gxp(uint8_t(0xE0 + index), 64 + index));
         ++index;
     }
     return writer;
@@ -114,7 +120,7 @@ TEST_CASE("GXM bank format: a well-formed bank opens and finds its programs") {
         const uint8_t* program = bank->synthetic(kAllSynthetic[i]);
         REQUIRE(program != nullptr);
         CHECK(program[0] == 0xE0 + i);
-        CHECK(bank->synthetic_program(kAllSynthetic[i]).size == 24 + i);
+        CHECK(bank->synthetic_program(kAllSynthetic[i]).size == 64 + i);
     }
 }
 
@@ -149,8 +155,8 @@ TEST_CASE("GXM bank format: lookup returns null for an absent key") {
 TEST_CASE("GXM bank format: every entry of a large bank is found and nothing else is") {
     auto writer = writer_with_synthetics();
     for (uint32_t i = 0; i < 300; ++i) {
-        writer.add(vertex_key(i), gxp(uint8_t(i), 16 + i % 7));
-        writer.add(fragment_key(i), gxp(uint8_t(i + 1), 32));
+        writer.add(vertex_key(i), gxp(uint8_t(i), 64 + i % 7));
+        writer.add(fragment_key(i), gxp(uint8_t(i + 1), 64));
     }
     const auto bytes = writer.finish();
     std::string why;
@@ -161,7 +167,7 @@ TEST_CASE("GXM bank format: every entry of a large bank is found and nothing els
         const auto vertex = bank->lookup(vertex_key(i));
         REQUIRE(vertex.gxp != nullptr);
         CHECK(vertex.gxp[0] == uint8_t(i));
-        CHECK(vertex.size == 16 + i % 7);
+        CHECK(vertex.size == 64 + i % 7);
         const uint8_t* fragment = bank->find(fragment_key(i));
         REQUIRE(fragment != nullptr);
         CHECK(fragment[0] == uint8_t(i + 1));
@@ -214,7 +220,7 @@ TEST_CASE("GXM bank format: a hash collision with unequal keys returns null (ful
 
 TEST_CASE("GXM bank format: GXP offsets are 16-byte aligned") {
     auto writer = writer_with_synthetics();
-    for (uint32_t i = 0; i < 20; ++i) writer.add(vertex_key(i), gxp(uint8_t(i), 17 + i));   // odd sizes
+    for (uint32_t i = 0; i < 20; ++i) writer.add(vertex_key(i), gxp(uint8_t(i), 65 + i));   // odd sizes
     const auto bytes = writer.finish();
     std::string why;
     const auto bank = BankView::open(view(bytes), test_identity(), why);
@@ -357,6 +363,49 @@ TEST_CASE("GXM bank format: a table or entry outside the file refuses") {
     CHECK(contains(refusal(bad_key), "entry 0"));
 }
 
+// A slot sceGxmProgramCheck would read past is refused before libgxm starts (M17-D11): it reads the 0x40-byte header and
+// the size the GXP declares at +8 (tools/gxmbank GXP_HEADER_MIN, GXP_SIZE_OFFSET; the file is that size rounded up to 4).
+TEST_CASE("GXM bank format: a table GXP too small for its header refuses") {
+    for (const size_t size : {size_t(0), size_t(16), size_t(63)}) {
+        auto writer = writer_with_synthetics();
+        writer.add(vertex_key(1), gxp(0x11, size));
+        const std::string why = refusal(writer.finish());
+        CHECK(contains(why, "entry 0"));
+        CHECK(contains(why, "GXP header"));
+        CHECK(contains(why, std::to_string(size)));
+    }
+}
+
+TEST_CASE("GXM bank format: a table GXP whose size field disagrees with its slot refuses") {
+    // The slot is the declared size rounded up to 4: 69 declares 69, 70 and 72 bytes fit it, 68 and 73 do not.
+    for (const int64_t declared : {int64_t(0), int64_t(60), int64_t(68), int64_t(73), int64_t(0x7FFFFFF0)}) {
+        auto writer = writer_with_synthetics();
+        writer.add(vertex_key(1), gxp(0x11, 72, declared));
+        const std::string why = refusal(writer.finish());
+        CHECK(contains(why, "entry 0"));
+        CHECK(contains(why, "size field"));
+        CHECK(contains(why, std::to_string(declared)));
+    }
+    for (const int64_t declared : {int64_t(69), int64_t(70), int64_t(71), int64_t(72)}) {
+        auto writer = writer_with_synthetics();
+        writer.add(vertex_key(1), gxp(0x11, 72, declared));
+        CHECK(refusal(writer.finish()).empty());
+    }
+}
+
+TEST_CASE("GXM bank format: a synthetic GXP is held to the same header rules") {
+    for (const SyntheticProgram broken : kAllSynthetic) {
+        for (const int small : {0, 1}) {
+            BankWriter writer(test_identity());
+            for (const SyntheticProgram program : kAllSynthetic)
+                writer.set_synthetic(program, program != broken ? gxp(1) : small ? gxp(1, 63) : gxp(1, 72, 40));
+            const std::string why = refusal(writer.finish());
+            CHECK(contains(why, synthetic_name(broken)));
+            CHECK(contains(why, small ? "GXP header" : "size field"));
+        }
+    }
+}
+
 TEST_CASE("GXM bank format: an unsorted table refuses") {
     auto writer = writer_with_synthetics();
     writer.add(vertex_key(1), gxp(0x11));
@@ -400,8 +449,8 @@ TEST_CASE("GXM bank format: the writer is deterministic whatever order entries a
 TEST_CASE("GXM bank format: for_each_program visits every table entry and every synthetic program once") {
     // The renderer checks each GXP with sceGxmProgramCheck before sceGxmInitialize (M17-D11); this is the walk it uses.
     auto writer = writer_with_synthetics();
-    writer.add(vertex_key(1), gxp(0x11, 33));
-    writer.add(fragment_key(2), gxp(0x22, 47));
+    writer.add(vertex_key(1), gxp(0x11, 65));
+    writer.add(fragment_key(2), gxp(0x22, 79));
     const std::vector<uint8_t> bytes = writer.finish();
     std::string why;
     const auto bank = BankView::open(view(bytes), test_identity(), why);
@@ -422,5 +471,5 @@ TEST_CASE("GXM bank format: for_each_program visits every table entry and every 
     CHECK(visited[0] != visited[1]);
     for (size_t i = 0; i < kSyntheticProgramCount; ++i)
         CHECK(visited[2 + i] == std::string("synthetic ") + synthetic_name(kAllSynthetic[i]));
-    CHECK(sizes[2] == 24);   // PresentVertex's GXP is 24 bytes in writer_with_synthetics
+    CHECK(sizes[2] == 64);   // PresentVertex's GXP is 64 bytes in writer_with_synthetics
 }

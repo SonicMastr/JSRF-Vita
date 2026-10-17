@@ -34,6 +34,21 @@ std::string printable(const char* bytes, size_t size) {
 
 bool range_inside(uint64_t offset, uint64_t size, uint64_t file_size) { return offset <= file_size && size <= file_size - offset; }
 
+// Why the GXP at `gxp` (a slot of `size` bytes inside the file) must not reach sceGxmProgramCheck, or an empty string.
+// The check reads the 0x40-byte header and the program's declared size (bank_format.h kGxpHeaderBytes), so a slot
+// shorter than the header, or one that cannot hold the declared size, would make libgxm read past it. The file is the
+// declared size rounded up to 4 bytes (tools/gxmbank check_gxp), hence the three bytes of slack.
+std::string gxp_problem(const uint8_t* gxp, uint32_t size) {
+    if (size < kGxpHeaderBytes)
+        return "GXP is " + number(size) + " bytes, smaller than the " + number(kGxpHeaderBytes) + "-byte GXP header";
+    uint32_t declared;
+    std::memcpy(&declared, gxp + kGxpSizeFieldOffset, sizeof declared);
+    if (declared > size || size - declared > 3)
+        return "GXP size field " + number(declared) + " disagrees with its " + number(size) +
+               "-byte slot (the slot is the size rounded up to 4)";
+    return "";
+}
+
 uint32_t align_up(uint64_t value) { return uint32_t((value + kBankAlignment - 1) / kBankAlignment * kBankAlignment); }
 
 void append(std::vector<uint8_t>& out, const void* bytes, size_t size) {
@@ -166,6 +181,8 @@ std::optional<BankView> BankView::open(ByteView bytes, const BuildIdentity& expe
         if (!range_inside(entry.gxp_offset, entry.gxp_size, file_size))
             return refuse(name + " GXP range [" + number(entry.gxp_offset) + ", +" + number(entry.gxp_size) +
                           ") lies outside the " + number(file_size) + "-byte file");
+        const std::string problem = gxp_problem(bytes.data + entry.gxp_offset, entry.gxp_size);
+        if (!problem.empty()) return refuse(name + " " + problem);
     }
     for (size_t i = 0; i < kSyntheticProgramCount; ++i) {
         const SyntheticProgram program = SyntheticProgram(i);
@@ -178,6 +195,8 @@ std::optional<BankView> BankView::open(ByteView bytes, const BuildIdentity& expe
         if (!range_inside(slot.offset, slot.size, file_size))
             return refuse(name + " range [" + number(slot.offset) + ", +" + number(slot.size) +
                           ") lies outside the " + number(file_size) + "-byte file");
+        const std::string problem = gxp_problem(bytes.data + slot.offset, slot.size);
+        if (!problem.empty()) return refuse(name + " " + problem);
         view.synthetic_[i] = {bytes.data + slot.offset, slot.size};
     }
     return view;

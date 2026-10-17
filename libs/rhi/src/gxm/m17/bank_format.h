@@ -75,6 +75,13 @@ std::string digest_hex(const std::array<uint8_t, 32>& digest);
 constexpr char kBankMagic[8] = {'J', 'S', 'R', 'F', 'G', 'X', 'M', 'B'};
 constexpr uint32_t kBankAlignment = 16;
 
+// What BankView::open reads of a GXP before sceGxmProgramCheck sees it (M17-D11). A GXP starts with a 0x40-byte header
+// (tools/gxmbank/gxmbank.py GXP_HEADER_MIN) whose dword at +8 is the program's size without the padding that rounds
+// the file up to 4 bytes (GXP_SIZE_OFFSET); the slot in the bank is that size rounded up. sceGxmProgramCheck trusts
+// the header and reads that many bytes, so a slot that cannot hold them is refused here, before libgxm starts.
+constexpr uint32_t kGxpHeaderBytes = 0x40;
+constexpr uint32_t kGxpSizeFieldOffset = 8;
+
 struct BankProgramSlot {
     uint32_t offset = 0;    // 0: absent
     uint32_t size = 0;
