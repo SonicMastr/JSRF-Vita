@@ -189,6 +189,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_psp2cgc_support.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_native_cg_fragment.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_fixed_vertex_cg.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_nv2a_vertex_cg.cpp)
+target_sources(jsrf_tests PRIVATE rhi/test_gxm_synthetic_programs.cpp)
 target_link_libraries(jsrf_tests PRIVATE rhi jsrf_smoke_scene)
 # The SDL GPU backend (Direct3D 12, DXBC programs) exists on Windows only (libs/rhi/CMakeLists.txt).
 if(WIN32)

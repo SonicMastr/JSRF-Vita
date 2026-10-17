@@ -66,7 +66,13 @@ set(JSRF_GXM_EMITTER_SOURCES
   libs/rhi/src/gxm/m17/stage_cg.cpp
   # The uniform layout the combiner and stage Cg declare in their register_buffer blocks, field for field.
   libs/rhi/src/gxm/m17/uniform_plan.h
-  libs/rhi/src/gxm/m17/uniform_plan.cpp)
+  libs/rhi/src/gxm/m17/uniform_plan.cpp
+  # The synthetic programs of the bank: present, clear and the magenta miss fragment (plan Task 20).
+  libs/rhi/src/gxm/m17/shaders/present.vert.cg
+  libs/rhi/src/gxm/m17/shaders/present.frag.cg
+  libs/rhi/src/gxm/m17/shaders/clear.vert.cg
+  libs/rhi/src/gxm/m17/shaders/clear.frag.cg
+  libs/rhi/src/gxm/m17/shaders/magenta.frag.cg)
 
 function(jsrf_gxm_build_identity)
   cmake_parse_arguments(PARSE_ARGV 0 id "" "REPO;OUTPUT;FAST_VERTEX_LOWERING;CG_OPTIONS_MASK;DIGEST_VAR" "")

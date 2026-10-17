@@ -1,0 +1,17 @@
+// M17 synthetic program: the present scene's vertex program (spec M17-D13, D10; plan Task 20).
+//
+// The present draws one quad of the 640x480 back buffer into the centred 725x544 rectangle of the 960x544 display
+// (x from 117, the bars stay black). The rectangle is geometry (plan Task 27); this program does no arithmetic, so the
+// quad is exactly what its vertices say: clip-space position (xyzw, w = 1) and the back buffer coordinate (u, v).
+// The pass has no depth surface, so z is unused.
+//
+// Names and attribute slots are the M16 present's, which a device run qualified, including its trap: SDK 3.5's
+// compiler reflects a float2 ATTR as four components, so the execution core accepts two or four (the stream supplies
+// two floats and the patcher pads the rest).
+//
+// Interpolants (M17-D9): TEXCOORD0 is the only one, so the fragment program is patched without a vertex program.
+void main(float4 position : ATTR0, float2 uv : ATTR1,
+          out float4 clip : POSITION, out float2 coordinates : TEXCOORD0) {
+    clip = position;
+    coordinates = uv;
+}

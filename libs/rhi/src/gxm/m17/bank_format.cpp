@@ -61,6 +61,19 @@ const char* synthetic_name(SyntheticProgram program) {
     return "?";
 }
 
+SyntheticSource synthetic_source(SyntheticProgram program) {
+    constexpr const char* vertex = "sce_vp_psp2";
+    constexpr const char* fragment = "sce_fp_psp2";
+    switch (program) {
+        case SyntheticProgram::PresentVertex: return {"libs/rhi/src/gxm/m17/shaders/present.vert.cg", vertex};
+        case SyntheticProgram::PresentFragment: return {"libs/rhi/src/gxm/m17/shaders/present.frag.cg", fragment};
+        case SyntheticProgram::ClearVertex: return {"libs/rhi/src/gxm/m17/shaders/clear.vert.cg", vertex};
+        case SyntheticProgram::ClearFragment: return {"libs/rhi/src/gxm/m17/shaders/clear.frag.cg", fragment};
+        case SyntheticProgram::MagentaFragment: return {"libs/rhi/src/gxm/m17/shaders/magenta.frag.cg", fragment};
+    }
+    return {"", ""};
+}
+
 std::string digest_hex(const std::array<uint8_t, 32>& digest) {
     static const char digits[] = "0123456789abcdef";
     std::string text;

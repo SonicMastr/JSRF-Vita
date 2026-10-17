@@ -44,6 +44,15 @@ enum class SyntheticProgram : uint8_t {
 constexpr size_t kSyntheticProgramCount = 5;
 const char* synthetic_name(SyntheticProgram program);
 
+// Where a synthetic program comes from (plan Task 20): the Cg source in the repository and the psp2cgc profile it is
+// compiled with. The bank builder (plan Task 24) looks each program up here by value, so it needs no list of its own;
+// each path is also in the emitter list of the build identity (libs/rhi/cmake/gxm_build_identity.cmake).
+struct SyntheticSource {
+    const char* path;       // relative to the repository root, '/' separators
+    const char* profile;    // psp2cgc -profile: "sce_vp_psp2" or "sce_fp_psp2"
+};
+SyntheticSource synthetic_source(SyntheticProgram program);
+
 // A bank file or a part of one in memory.
 struct ByteView {
     const uint8_t* data = nullptr;
