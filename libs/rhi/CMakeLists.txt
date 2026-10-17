@@ -26,6 +26,8 @@ target_link_libraries(rhi_commands PUBLIC xshader)
 # archive compatibility wrappers or runtime compiler into the geometry app.
 add_library(rhi_gxm STATIC src/gxm/stream_slots.cpp src/gxm/diagnostic_support.cpp src/gxm/blend_keys.cpp
   src/gxm/texture_heap.cpp src/gxm/raster_state.cpp src/gxm/combiner_bank.cpp src/gxm/combiner_keys.cpp src/gxm/vertex_bank.cpp src/gxm/vertex_keys.cpp src/gxm/vertex_fallback.cpp src/gxm/fixed_vertices.cpp)
+# M17 native GXM renderer, portable core: plans, walks and keys with no libgxm call (libs/rhi/src/gxm/m17/).
+target_sources(rhi_gxm PRIVATE src/gxm/m17/plan_types.cpp src/gxm/m17/frame_walk.cpp)
 target_include_directories(rhi_gxm PUBLIC include PRIVATE src)
 target_compile_features(rhi_gxm PUBLIC cxx_std_17)
 target_link_libraries(rhi_gxm PUBLIC rhi_commands)
