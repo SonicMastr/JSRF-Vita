@@ -41,6 +41,16 @@ const char* backend_label(BackendKind kind) {
     return kind == BackendKind::SdlGpu ? "SDL GPU" : "GLES2";
 }
 
+// What a backend logs for a scene whose first draw is PreTransformed and whose probes log `probes`. Spec M16-D2a lets
+// only FixedFunction draws admit a specialized GLES2 stage program; a PreTransformed draw with a key none admitted
+// draws with the generic stage shader (the same pixels) and the backend names that policy once, at the first such
+// draw, ahead of that frame's probe. SDL GPU has no specialized programs and logs the probes alone.
+std::vector<std::string> pretransformed_lines(BackendKind kind, std::vector<std::string> probes) {
+    if (kind == BackendKind::Gles2)
+        probes.insert(probes.begin(), "GLES2 stage fallback: stage admission reserved for fixed-function draws (total 1)");
+    return probes;
+}
+
 // A hidden window and a GPU backend on it. `lines` collects what the backend logs (the probe lines) without their
 // dHash, which `dhashes` keeps (16 hex digits each).
 struct GpuFixture {
@@ -521,7 +531,7 @@ TEST_CASE_TEMPLATE("a textured pre-transformed triangle shows its texture, and t
             d.count = 3;
             f.draw(d);
         }));
-    CHECK(gpu.lines == std::vector<std::string>{"probe frame 1: 100.0% differs from clear 000000, 4 colours"});
+    CHECK(gpu.lines == pretransformed_lines(Api::kind, {"probe frame 1: 100.0% differs from clear 000000, 4 colours"}));
     // Red left of green on top and blue left of white below: luminance rises left to right, so no dHash bit is set.
     CHECK(gpu.dhashes == std::vector<std::string>{"0000000000000000"});
     const std::filesystem::path bmp = dir.path / "frame_1.bmp";
@@ -594,7 +604,7 @@ TEST_CASE_TEMPLATE("draws whose vertices lie on both sides of a texture's bytes 
             f.draw(a);
             f.draw(b);
         }));
-    CHECK(gpu.lines == std::vector<std::string>{"probe frame 1: 100.0% differs from clear 000000, 2 colours"});
+    CHECK(gpu.lines == pretransformed_lines(Api::kind, {"probe frame 1: 100.0% differs from clear 000000, 2 colours"}));
     const Rgb left = bmp_pixel(dir.path / "frame_1.bmp", 160, 240);
     CHECK(left.r == 255);
     CHECK(left.g == 0);
@@ -661,8 +671,9 @@ TEST_CASE_TEMPLATE("a clear inside a pass replaces earlier draws for what it nam
         depth_stencil.stencil = true;
         f.clear(depth_stencil);
     }));
-    CHECK(gpu.lines == std::vector<std::string>{"probe frame 1: 0.0% differs from clear 00ff00, 1 colours",
-                                                "probe frame 2: 100.0% differs from clear 000000, 1 colours"});
+    // Both frames draw the same PreTransformed key, so GLES2 names the stage policy once, in frame 1.
+    CHECK(gpu.lines == pretransformed_lines(Api::kind, {"probe frame 1: 0.0% differs from clear 00ff00, 1 colours",
+                                                        "probe frame 2: 100.0% differs from clear 000000, 1 colours"}));
 }
 
 namespace {
