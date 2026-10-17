@@ -52,14 +52,16 @@ function(jsrf_recomp_direct_tests kind)
 endfunction()
 # The portable libraries' tests (spec M9-D8): xmem's guest addresses (M9-D2), the game core (M9 criterion 1; its
 # headers in game/src are private to the library, hence the include folder), xgraphics' Morton swizzle and pixel
-# expansion (M3b §4.1) and xshader's NV2A vertex-program decoder, interpreter and combiner reference (M3b §4.5, M5).
+# expansion (M3b §4.1), xshader's NV2A vertex-program decoder, interpreter and combiner reference (M3b §4.5, M5) and
+# rhi's index bounds check (libs/rhi/src/index_bounds.h).
 # Every configuration builds and runs them: in jsrf_tests below, and alone in the portable-only build.
 set(JSRF_PORTABLE_TESTS
   xmem/test_guest.cpp
   ${JSRF_GAME_TESTS}
   xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp
   xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp xshader/test_combiner.cpp
-  xshader/test_glsl_vertex.cpp)
+  xshader/test_glsl_vertex.cpp
+  rhi/test_index_bounds.cpp)
 list(APPEND JSRF_PORTABLE_TESTS xshader/test_native_vertex.cpp xshader/generated_native.cpp)
 if(TARGET native_vertex_fixture_generator)
   add_test(NAME native_vertex_generation COMMAND ${CMAKE_COMMAND}
@@ -80,6 +82,9 @@ function(jsrf_test_program target)
   target_sources(${target} PRIVATE ${JSRF_PORTABLE_TESTS})
   target_link_libraries(${target} PRIVATE ${JSRF_PORTABLE_TEST_LIBRARIES})
   target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
+  # rhi's header-only index bounds check (index_bounds.h, M16 index validation) is portable code with a NEON path, so
+  # its test runs with the other portable tests: under qemu on AArch64 and compiled for the Vita's ARMv7.
+  target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
 endfunction()
 
 if(JSRF_PORTABLE_ONLY)
@@ -140,7 +145,7 @@ target_sources(jsrf_tests PRIVATE native/test_model_walker_install.cpp)
 target_sources(jsrf_tests PRIVATE native/test_material_record_install.cpp)
 target_link_libraries(jsrf_tests PRIVATE native_runtime recomp_fixtures)
 
-target_sources(jsrf_tests PRIVATE rhi/test_index_bounds.cpp rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp
+target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.cpp rhi/test_null_backend.cpp
   rhi/test_frame_commands.cpp rhi/test_validate_draws.cpp rhi/test_null_backend_textures.cpp rhi/test_probe.cpp
   rhi/test_render_targets.cpp
   rhi/test_draw_types.cpp

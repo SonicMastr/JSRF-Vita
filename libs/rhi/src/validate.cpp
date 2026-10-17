@@ -1,5 +1,3 @@
-#include <cstring>
-
 #include "rhi/rhi.h"
 #include "rhi/vertex_payload.h"
 #include "index_bounds.h"
@@ -50,6 +48,9 @@ std::string check_layout(const VertexLayout& layout) {
 
 // Every index the draw uses must name a vertex inside its vertex range, or the GPU would read other arena bytes as
 // vertices. The recorder skips such draws itself (reason "range", spec M3b §4.3); this catches a recorder bug.
+// check_draw calls it only after its own checks have kept the index range inside the arena, made it whole 16-bit
+// values and kept first + count inside it: indices_fit_vertices reads exactly those count * 2 bytes and no more
+// (index_bounds.h, M16 index validation).
 bool indices_inside_vertices(const FrameList& frame, const DrawCall& d) {
     const uint32_t vertex_count = d.vertices.size / d.layout.stride;
     const uint8_t* first_index = frame.arena().data() + d.indices.offset + size_t(d.first) * 2;
