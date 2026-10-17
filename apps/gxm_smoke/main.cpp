@@ -11,12 +11,18 @@
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
+#include <malloc.h>
+#include <string>
 #include <rhi/gxm_renderer.h>
 #include "fixture_suite.h"
 #include "smoke_log.h"
 #include "smoke_renderer.h"
 
-unsigned int _newlib_heap_size_user = 8u << 20;
+// The checks allocate on the newlib heap what the game's frame queue would: the streaming frame alone reserves a
+// 5,898,240-byte FrameList arena (fixture_suite.cpp) while the cached 640x480 read-back image (1,228,800 bytes) is held
+// and a second one is read. 8 MiB threw std::bad_alloc before the streaming check on the devkit (2026-10-17), so the app
+// takes 32 MiB, half the game's heap (host_native/vita/budget.h, kHeapBytes); the app starts with ~519 MB free user RAM.
+unsigned int _newlib_heap_size_user = 32u << 20;
 // VitaSDK's main-thread startup override, as used by host_native/vita/budget.cpp.
 unsigned int sceUserMainThreadStackSize = 512u << 10;
 
@@ -27,8 +33,11 @@ bool memory(const char* phase, std::string& err, SceKernelFreeMemorySizeInfo* sn
     if (status < 0) { err = "GXM smoke memory query failed"; return false; }
     // SDK sysmem.h uses signed counters; pressure can report a negative user
     // balance, which must not wrap into apparent gigabytes of free memory.
-    sceClibPrintf("GXM memory %s: free user %d, CDRAM %d, contiguous %d bytes\n",
-        phase, info.size_user, info.size_cdram, info.size_phycont);
+    // newlib's own view of the heap above (mallinfo: arena = bytes taken from the heap block, uordblks = in use), so a
+    // run shows how close the checks come to _newlib_heap_size_user.
+    const struct mallinfo heap = mallinfo();
+    sceClibPrintf("GXM memory %s: free user %d, CDRAM %d, contiguous %d bytes; heap arena %u, in use %u\n",
+        phase, info.size_user, info.size_cdram, info.size_phycont, unsigned(heap.arena), unsigned(heap.uordblks));
     if (snapshot) *snapshot = info;
     return true;
 }
