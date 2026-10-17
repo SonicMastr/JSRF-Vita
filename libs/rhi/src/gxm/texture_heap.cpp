@@ -1,5 +1,6 @@
 #include "texture_heap.h"
 #include "../texture_table.h"
+#include "m17/texture_layout.h"
 #include <algorithm>
 #include <cstring>
 #include <utility>
@@ -33,34 +34,6 @@ uint32_t padded_extent(uint32_t value) {
     uint32_t result=1;
     while (result<value) result*=2;
     return result;
-}
-uint32_t block_address(uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
-    // SDK sce_texture_core common/swizzle.cpp: Morton order takes Y's bit
-    // first, then X's, and packs remaining bits of a rectangular extent.
-    uint32_t result=0, output_bit=1;
-    for (uint32_t bit=1; bit<width || bit<height; bit*=2) {
-        if (bit<height) { if (y&bit) result|=output_bit; output_bit*=2; }
-        if (bit<width) { if (x&bit) result|=output_bit; output_bit*=2; }
-    }
-    return result;
-}
-void copy_block(const uint8_t* source, uint8_t* destination, uint32_t bytes) {
-    if (bytes==8) { std::memcpy(destination,source,8); return; }
-    // M16-D8 / device BC v1: UBC2 ascending endpoints select the three-color palette,
-    // unlike BC2's mandatory four colors. Preserve DXT3 exactly by exchanging
-    // endpoints and XORing selector bit zero (0<->1, 2<->3). Equal endpoints
-    // make all four BC2 colors identical, so select color zero for every texel.
-    // Alpha is independent and unchanged. Only encoded bytes cross to CDRAM.
-    const uint16_t first=uint16_t(source[8])|uint16_t(uint16_t(source[9])<<8);
-    const uint16_t second=uint16_t(source[10])|uint16_t(uint16_t(source[11])<<8);
-    if (first>second) { std::memcpy(destination,source,16); return; }
-    uint8_t color[8]; std::memcpy(color,source+8,8);
-    if (first==second) std::memset(color+4,0,4);
-    else {
-        std::swap(color[0],color[2]); std::swap(color[1],color[3]);
-        for (unsigned i=4;i<8;++i) color[i]^=0x55;
-    }
-    std::memcpy(destination,source,8); std::memcpy(destination+8,color,8);
 }
 }
 bool compressed_texture(TextureFormat format) {
@@ -106,20 +79,9 @@ void copy_texture_pixels(const TextureImage& image, const void* source, void* de
             std::memcpy(dst+size_t(y)*level.row_bytes,src+size_t(y)*row,row);
         return;
     }
-    // SDK gxt_util.cpp: UBC blocks are 4x4, retain their encoded bytes and
-    // swizzle the block grid, padded to power-of-two extents. Compute column
-    // addresses once per dirty upload, not once per block or sampled draw.
-    const uint32_t block_bytes=image.desc.format==TextureFormat::BC1?8:16;
-    const uint32_t columns=(logical_width+3)/4, rows=(logical_height+3)/4;
-    const uint32_t width=level.storage_width/4, height=level.storage_height/4;
-    std::vector<uint32_t> column_offsets(columns);
-    for (uint32_t x=0;x<columns;++x) column_offsets[x]=block_address(x,0,width,height);
-    for (uint32_t y=0;y<rows;++y) {
-        const auto row=block_address(0,y,width,height);
-        for (uint32_t x=0;x<columns;++x)
-            copy_block(src+(size_t(y)*columns+x)*block_bytes,
-                dst+size_t(row|column_offsets[x])*block_bytes,block_bytes);
-    }
+    // The block reorder and the BC2 endpoint normalization live in m17/texture_layout (shared with the M17 renderer).
+    // The storage extents are the level's, derived from the base extents (texture_mip_layout), not its logical size.
+    m17::reorder_bc(image.desc.format,src,logical_width,logical_height,level.storage_width,level.storage_height,dst);
 }
 uint32_t initialize_texture_revision(const TextureWrite& write, void* pool) {
     auto* bytes=static_cast<uint8_t*>(pool);
