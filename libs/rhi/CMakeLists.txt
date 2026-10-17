@@ -80,6 +80,11 @@ if(NOT CMAKE_CROSSCOMPILING)
   add_executable(gxm_emit_tool ../../tools/gxmbank/emit_tool.cpp)
   target_include_directories(gxm_emit_tool PRIVATE src)
   target_link_libraries(gxm_emit_tool PRIVATE rhi_gxm)
+  # A host timing of the gxm renderer's per-draw work (tools/gxm_draw_bench), built only on request
+  # (`--target gxm_draw_bench`): it prints nanoseconds per draw and is not a test.
+  add_executable(gxm_draw_bench EXCLUDE_FROM_ALL ../../tools/gxm_draw_bench/gxm_draw_bench.cpp)
+  target_include_directories(gxm_draw_bench PRIVATE src)
+  target_link_libraries(gxm_draw_bench PRIVATE rhi_gxm)
 endif()
 
 add_library(rhi STATIC
