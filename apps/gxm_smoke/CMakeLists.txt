@@ -1,10 +1,21 @@
 # The device fixtures of the native GXM renderer (spec M17-D15.3): the product's renderer, a program bank at run time. They
 # need no compile-time shader directory (the diagnostic's JSRF_GXM_SHADER_DIR is not used here).
+#
+# The fixtures' frames and checks are portable C++ (fixture_suite.cpp and the *_checks.cpp files; smoke_log.h and the
+# renderer interface in smoke_renderer.h are all they need from the platform), so they build on the desktop too: the key
+# collector gxm_smoke_collect runs the very same suite on an observer backend to learn which programs the fixtures need
+# (collect_keys.h). The Vita app below runs them on the product renderer.
+add_library(gxm_smoke_checks STATIC fixture_suite.cpp smoke_log.cpp blend_checks.cpp texture_checks.cpp sampler_checks.cpp
+  combiner_checks.cpp combiner_cases.cpp state_checks.cpp target_checks.cpp line_checks.cpp point_checks.cpp
+  resource_checks.cpp fixed_vertex_checks.cpp pretransformed_vertex_checks.cpp)
+target_include_directories(gxm_smoke_checks PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
+target_link_libraries(gxm_smoke_checks PUBLIC rhi_gxm)
+target_compile_features(gxm_smoke_checks PUBLIC cxx_std_17)
 if(NOT VITA)
-  return()
+  return()   # only the checks above build off the Vita
 endif()
-add_executable(jsrf_gxm_smoke main.cpp blend_checks.cpp texture_checks.cpp sampler_checks.cpp combiner_checks.cpp combiner_cases.cpp state_checks.cpp target_checks.cpp line_checks.cpp point_checks.cpp resource_checks.cpp fixed_vertex_checks.cpp pretransformed_vertex_checks.cpp)
-target_link_libraries(jsrf_gxm_smoke PRIVATE rhi SceLibKernel_stub ScePower_stub)
+add_executable(jsrf_gxm_smoke main.cpp)
+target_link_libraries(jsrf_gxm_smoke PRIVATE gxm_smoke_checks rhi SceLibKernel_stub ScePower_stub)
 target_include_directories(jsrf_gxm_smoke PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
 vita_create_self(jsrf_gxm_smoke.self jsrf_gxm_smoke UNSAFE)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)

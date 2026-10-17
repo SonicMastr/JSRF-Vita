@@ -1,7 +1,7 @@
 #include "pretransformed_vertex_checks.h"
 #include "gxm/diagnostic_support.h"
 #include <xshader/combiner.h>
-#include <psp2/kernel/clib.h>
+#include "smoke_log.h"
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -15,6 +15,7 @@ constexpr Color kPixels[]={{255,0,0,255},{0,255,0,255},{0,0,255,255},{255,255,0,
 bool pixel(SmokeRenderer& backend,unsigned x,unsigned y,const Color& expected,std::string& err) {
     uint8_t actual[4]{};
     if (!backend.read_pixel(x,y,actual,err)) return false;
+    if (!backend.compares()) return true;   // collecting: nothing was drawn (smoke_renderer.h)
     for (unsigned i=0;i<4;++i) if (std::abs(int(actual[i])-int(expected[i]))>2) {
         err="GXM pretransformed UV pixel "+std::to_string(x)+","+std::to_string(y)+
             " channel "+std::to_string(i)+" expected "+std::to_string(expected[i])+
@@ -100,6 +101,6 @@ bool pretransformed_vertex_checks(SmokeRenderer& backend,unsigned& frames,std::s
     release.present();
     if (!backend.execute(release,err)) return false;
     ++frames;
-    sceClibPrintf("GXM pretransformed vertices PASS: %u submissions, 60 UV0/UV1/normal-selector pixels, compact missing UV1, four full stages, points, poisoned fixed uniforms\n",frames);
+    smoke_log("GXM pretransformed vertices PASS: %u submissions, 60 UV0/UV1/normal-selector pixels, compact missing UV1, four full stages, points, poisoned fixed uniforms\n",frames);
     return true;
 }

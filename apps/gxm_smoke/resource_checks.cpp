@@ -1,6 +1,6 @@
 #include "resource_checks.h"
 #include "gxm/diagnostic_support.h"
-#include <psp2/kernel/clib.h>
+#include "smoke_log.h"
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -14,6 +14,7 @@ FrameList begin(unsigned frames) { FrameList frame; frame.begin_frame(10000+fram
 bool pixels(SmokeRenderer& backend,const Color& expected,std::string& err) {
     uint8_t guest[4]{};
     if (!backend.read_pixel(320,240,guest,err)) return false;
+    if (!backend.compares()) return true;   // collecting: nothing was drawn (smoke_renderer.h)
     for (unsigned i=0;i<4;++i) if (guest[i]!=expected[i]) {
         err="GXM resource pixel mismatch: back buffer "+std::to_string(guest[0])+","+
             std::to_string(guest[1])+","+std::to_string(guest[2])+","+std::to_string(guest[3])+
@@ -108,6 +109,6 @@ bool resource_checks(SmokeRenderer& backend,unsigned& frames,std::string& err) {
     if (!submit(backend,cleanup,frames,err) || !pixels(backend,kBlue,err)) return false;
     auto final=begin(frames);
     if (!submit(backend,final,frames,err) || !pixels(backend,kBlue,err)) return false;
-    sceClibPrintf("GXM resources PASS: %u submissions, empty/create/owned upload/absorbed update/destroy, atomic rejection/recovery, back buffer after points and lines\n",frames);
+    smoke_log("GXM resources PASS: %u submissions, empty/create/owned upload/absorbed update/destroy, atomic rejection/recovery, back buffer after points and lines\n",frames);
     return true;
 }

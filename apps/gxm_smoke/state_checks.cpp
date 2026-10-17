@@ -1,6 +1,6 @@
 #include "state_checks.h"
 #include "gxm/diagnostic_support.h"
-#include <psp2/kernel/clib.h>
+#include "smoke_log.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -29,6 +29,7 @@ bool finish(SmokeRenderer& backend, FrameList& frame, unsigned& frames,
     frame.reset(); ++frames;
     uint8_t pixel[4]{};
     if (!backend.read_pixel(x, y, pixel, err)) return false;
+    if (!backend.compares()) return true;   // collecting: nothing was drawn (smoke_renderer.h)
     if (pixel[0] != 0 || pixel[1] != (green ? 255 : 0) || pixel[2] != 0 || pixel[3] != 255) {
         err = "GXM state case " + std::to_string(frames) + " pixel " + std::to_string(pixel[0]) + "," + std::to_string(pixel[1]);
         return false;
@@ -167,7 +168,7 @@ bool state_checks(SmokeRenderer& backend, unsigned& frames, std::string& err) {
         if (!finish(backend, frame, frames, true, err, 224, 152)) return false;
         uint8_t outside[4]{};
         if (!backend.read_pixel(32, 16, outside, err)) return false;
-        if (outside[0] || outside[1] || outside[2] || outside[3] != 255) {
+        if (backend.compares() && (outside[0] || outside[1] || outside[2] || outside[3] != 255)) {
             err = "GXM draw escaped its viewport"; return false;
         }
     }
@@ -205,6 +206,6 @@ bool state_checks(SmokeRenderer& backend, unsigned& frames, std::string& err) {
         draw(stencil_frame, .5f, state);
         if (!finish(backend, stencil_frame, frames, true, err)) return false;
     }
-    sceClibPrintf("GXM raster state PASS: %u reference frames, comparisons, stencil ops/masks, culling, ordered clears and history\n", frames);
+    smoke_log("GXM raster state PASS: %u reference frames, comparisons, stencil ops/masks, culling, ordered clears and history\n", frames);
     return true;
 }

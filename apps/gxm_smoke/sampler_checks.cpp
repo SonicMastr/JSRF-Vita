@@ -1,7 +1,7 @@
 #include "sampler_checks.h"
 #include "combiner_cases.h"
 #include "gxm/diagnostic_support.h"
-#include <psp2/kernel/clib.h>
+#include "smoke_log.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -85,6 +85,7 @@ bool execute(SmokeRenderer& backend,FrameList& frame,unsigned& frames,std::strin
 bool pixel(SmokeRenderer& backend,unsigned x,const uint8_t* expected,std::string& error) {
     uint8_t actual[4]{};
     if(!backend.read_pixel(x,240,actual,error)) return false;
+    if(!backend.compares()) return true;   // collecting: nothing was drawn (smoke_renderer.h)
     for(unsigned lane=0;lane<4;++lane) if(std::abs(int(actual[lane])-int(expected[lane]))>2) {
         char message[160]; std::snprintf(message,sizeof(message),"GXM sampler pixel x %u lane %u: %u vs %u",x,lane,unsigned(actual[lane]),unsigned(expected[lane]));
         error=message; return false;
@@ -196,7 +197,7 @@ bool sampler_checks(SmokeRenderer& backend,unsigned& frames,std::string& error) 
                 Sampler sampler; sampler.min=test.min; sampler.mag=test.mag; sampler.mip=test.mip;
                 sampler.lod_bias=test.bias; sampler.mipmaps=test.mipmaps;
                 auto frame=begin(frames); uint8_t expected[4]{}; lod_reference(test,expected);
-                sceClibPrintf("GXM sampler case format %u size %ux%u lambda %.5f bias %.5f\n",unsigned(format),size[0],size[1],double(test.lambda),double(test.bias));
+                smoke_log("GXM sampler case format %u size %ux%u lambda %.5f bias %.5f\n",unsigned(format),size[0],size[1],double(test.lambda),double(test.bias));
                 // Private float-bit traces (sampler-trace-v1/v2) show the SGX
                 // interpolating constant w=1 as 0.999984741 at x560. The
                 // projected derivative then crosses an analytic exact tie.
@@ -261,7 +262,7 @@ bool sampler_checks(SmokeRenderer& backend,unsigned& frames,std::string& error) 
             Sampler sampler;sampler.min=test.min;sampler.mag=test.mag;sampler.mip=test.mip;
             sampler.mipmaps=test.mipmaps;sampler.lod_bias=test.bias;sampler.u=sampler.v=AddressMode::Clamp;
             uint8_t expected[4]{};checker_reference(desc,test,expected);auto frame=begin(frames);
-            sceClibPrintf("GXM checker case format %u size %ux%u lambda %.5f min %u mag %u mip %u enabled %u\n",unsigned(format),size[0],size[1],double(test.lambda),unsigned(test.min),unsigned(test.mag),unsigned(test.mip),unsigned(test.mipmaps));
+            smoke_log("GXM checker case format %u size %ux%u lambda %.5f min %u mag %u mip %u enabled %u\n",unsigned(format),size[0],size[1],double(test.lambda),unsigned(test.min),unsigned(test.mag),unsigned(test.mip),unsigned(test.mipmaps));
             if(!triplet(backend,frame,id,sampler,checker_u,checker_v,std::exp2(test.lambda)/float(desc.width),expected,frames,error))return false;
             references+=3;
         }
@@ -270,6 +271,6 @@ bool sampler_checks(SmokeRenderer& backend,unsigned& frames,std::string& error) 
     }
     auto retired=begin(frames);
     if(!execute(backend,retired,frames,error)) return false;
-    sceClibPrintf("GXM sampler PASS: %u independent stage/combiner references at texel centres; mips, min/mag, bias, mirror and copy-on-write revisions; %u frames\n",references,frames);
+    smoke_log("GXM sampler PASS: %u independent stage/combiner references at texel centres; mips, min/mag, bias, mirror and copy-on-write revisions; %u frames\n",references,frames);
     return true;
 }

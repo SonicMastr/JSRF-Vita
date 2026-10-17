@@ -1,5 +1,5 @@
 #include "blend_checks.h"
-#include <psp2/kernel/clib.h>
+#include "smoke_log.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -67,6 +67,7 @@ bool check(SmokeRenderer& backend, const rhi::PipelineState& state, unsigned& fr
     uint8_t expected[4]{}, actual[4]{};
     reference(state, expected);
     if (!backend.read_pixel(320, 240, actual, err)) return false;
+    if (!backend.compares()) { ++frames; return true; }   // collecting: nothing was drawn (smoke_renderer.h)
     for (unsigned c = 0; c < 4; ++c) {
         // Same 2/255 image tolerance as M5 GPU/reference scenes. Unwritten
         // channels must be exact; masking cannot introduce rounding.
@@ -103,6 +104,6 @@ bool check_blends(SmokeRenderer& backend, unsigned& frames, std::string& err) {
     }
     // The diagnostic's 32-program bound is gone: a blend is part of a fragment program's patch key (M17-D10), the patcher
     // pools are census-sized, and the desktop shim tests cover the failure of a full pool.
-    sceClibPrintf("GXM blends PASS: all 11 factors, 5 operations and 16 channel masks; %u reference frames\n", frames);
+    smoke_log("GXM blends PASS: all 11 factors, 5 operations and 16 channel masks; %u reference frames\n", frames);
     return true;
 }

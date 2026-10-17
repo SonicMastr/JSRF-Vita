@@ -1,5 +1,5 @@
 #include "fixed_vertex_checks.h"
-#include <psp2/kernel/clib.h>
+#include "smoke_log.h"
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -34,6 +34,7 @@ DrawCall quad(FrameList& frame,bool lit=false) {
 }
 bool pixel(SmokeRenderer& backend,unsigned x,unsigned y,const Color& expected,std::string& err) {
     uint8_t actual[4]{}; if (!backend.read_pixel(x,y,actual,err)) return false;
+    if (!backend.compares()) return true;   // collecting: nothing was drawn (smoke_renderer.h)
     for (unsigned i=0;i<4;++i) if (std::abs(int(actual[i])-int(expected[i]))>2) {
         err="GXM fixed vertex pixel "+std::to_string(x)+","+std::to_string(y)+" expected "+
             std::to_string(expected[0])+","+std::to_string(expected[1])+","+std::to_string(expected[2])+","+std::to_string(expected[3])+
@@ -216,6 +217,6 @@ bool fixed_vertex_checks(SmokeRenderer& backend,unsigned& frames,std::string& er
     FrameList cleanup; cleanup.begin_frame(20000+frames); cleanup.destroy_texture(kTexture); cleanup.present();
     if (!backend.execute(cleanup,err)) return false;
     ++frames;
-    sceClibPrintf("GXM fixed vertices PASS: %u submissions, matrix/W, unnormalized lighting/clamps, typed/default colors, texgen/matrices, four UVs/full linkage, points/lines/indexing\n",frames);
+    smoke_log("GXM fixed vertices PASS: %u submissions, matrix/W, unnormalized lighting/clamps, typed/default colors, texgen/matrices, four UVs/full linkage, points/lines/indexing\n",frames);
     return true;
 }

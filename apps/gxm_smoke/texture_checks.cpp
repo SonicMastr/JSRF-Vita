@@ -1,5 +1,5 @@
 #include "texture_checks.h"
-#include <psp2/kernel/clib.h>
+#include "smoke_log.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -55,6 +55,7 @@ bool execute(SmokeRenderer& backend, rhi::FrameList& frame, unsigned& frames, st
 bool pixel(SmokeRenderer& backend, unsigned x, const uint8_t* expected, std::string& err) {
     uint8_t actual[4]{};
     if (!backend.read_pixel(x, 240, actual, err)) return false;
+    if (!backend.compares()) return true;   // collecting: nothing was drawn (smoke_renderer.h)
     for (unsigned c = 0; c < 4; ++c) if (std::abs(int(actual[c]) - int(expected[c])) > 2) {
         char message[180];
         std::snprintf(message, sizeof message, "GXM texture pixel x %u lane %u: %u vs %u",
@@ -166,7 +167,7 @@ bool compressed_checks(SmokeRenderer& backend,unsigned& frames,std::string& err)
     }
     auto retired=begin(frames);
     if(!execute(backend,retired,frames,err)) return false;
-    sceClibPrintf("GXM compressed PASS: %u point references, BC1/BC2 encoded blocks, rectangular storage, static reuse, alpha/selectors and same-frame revisions\n",checked);
+    smoke_log("GXM compressed PASS: %u point references, BC1/BC2 encoded blocks, rectangular storage, static reuse, alpha/selectors and same-frame revisions\n",checked);
     return true;
 }
 }
@@ -280,6 +281,6 @@ bool check_textures(SmokeRenderer& backend, unsigned& frames, std::string& err) 
     final.destroy_texture(kTexture);
     if (!execute(backend, final, frames, err) || !pixel(backend, 320, green[0], err)) return false;
     if(!compressed_checks(backend,frames,err)) return false;
-    sceClibPrintf("GXM textures PASS: 2x2 RGBA at texel centres, 40 RGB/alpha references, filters/addressing, 100 static reuses, updates, copy on write and mid-scene uniforms; %u frames\n", frames);
+    smoke_log("GXM textures PASS: 2x2 RGBA at texel centres, 40 RGB/alpha references, filters/addressing, 100 static reuses, updates, copy on write and mid-scene uniforms; %u frames\n", frames);
     return true;
 }

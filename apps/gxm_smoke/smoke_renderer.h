@@ -1,25 +1,36 @@
 #pragma once
-// The renderer under test in the GXM device fixtures (spec M17-D15.3; plan Task 31): the product's gxm renderer, made by
-// rhi::create_gxm_renderer, behind the small interface the checks use. Reading a pixel is the renderer's own test-only
-// read-back, Backend::read_color_image(0): a 2D-engine copy of the 640x480 back buffer into the probe buffer, waited on, so a
-// fixture sees what the GPU really drew. The renderer must be created with a probe frame listed (the probe buffer exists
-// then; the frame is never reached).
+// The renderer under test in the GXM device fixtures (spec M17-D15.3; plan Task 31), behind the small interface the checks
+// use. It has two modes:
+//
+//   Device   the product's gxm renderer (rhi::create_gxm_renderer, made by main.cpp). Reading a pixel is the renderer's
+//            own test-only read-back, Backend::read_color_image(0): a 2D-engine copy of the 640x480 back buffer into the
+//            probe buffer, waited on, so a fixture sees what the GPU really drew. The renderer must be created with a
+//            probe frame listed (the probe buffer exists then; the frame is never reached).
+//   Collect  any rhi::Backend that only observes frames (collect_main.cpp: the null backend around the bank key
+//            collector, spec M17-D10). Nothing is drawn, so a read returns zeros and compares() is false: every check
+//            skips its comparison and goes on, and the run submits exactly the frames the device run submits. A check
+//            that compares pixels asks compares() right after it reads them.
 //
 // Not a diagnostic: the checks that depended on the old diagnostic backend's contracts (texture and vertex statistics,
 // the poisoning of completed geometry, the display read-back, its fragment-program budget) are gone; what they
 // guarded is the product's own rules now (the frame slots, M17-D5; the bank, M17-D10) and is tested on the desktop
 // against the libgxm shim (tests/cmake/vita_gxm/).
-#include <rhi/gxm_renderer.h>
 #include <rhi/rhi.h>
 
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <vector>
+#include <utility>
 
 class SmokeRenderer {
 public:
-    explicit SmokeRenderer(std::unique_ptr<rhi::Backend> backend) : backend_(std::move(backend)) {}
+    enum class Mode { Device, Collect };
+
+    explicit SmokeRenderer(std::unique_ptr<rhi::Backend> backend, Mode mode = Mode::Device)
+        : backend_(std::move(backend)), mode_(mode) {}
+
+    // True when pixels are really read, so a check compares them with its reference. False when collecting.
+    bool compares() const { return mode_ == Mode::Device; }
 
     // Runs the frame. The image cached for read_pixel is dropped.
     bool execute(const rhi::FrameList& frame, std::string& err) {
@@ -28,6 +39,7 @@ public:
     }
     // The back buffer's pixel (x, y), rows top first as D3D numbers them. The whole image is read once per executed frame.
     bool read_pixel(uint32_t x, uint32_t y, uint8_t (&rgba)[4], std::string& err) {
+        if (mode_ == Mode::Collect) return zero_pixel(x, y, rgba, err);
         if (!cached_) {
             if (!backend_->read_color_image(0, image_, err)) return false;
             cached_ = true;
@@ -42,6 +54,7 @@ public:
     }
     // A colour target's pixel, for the checks that draw to a target.
     bool read_target_pixel(rhi::TextureId target, uint32_t x, uint32_t y, uint8_t (&rgba)[4], std::string& err) {
+        if (mode_ == Mode::Collect) return zero_pixel(x, y, rgba, err);
         rhi::ColorImage image;
         if (!backend_->read_color_image(target, image, err)) return false;
         if (x >= image.width || y >= image.height) {
@@ -55,7 +68,18 @@ public:
     void report_statistics() { backend_->report_statistics(); }
 
 private:
+    // The fixtures keep to 640x480 (M17-D15.3), so a collecting run still catches a read outside the image.
+    static bool zero_pixel(uint32_t x, uint32_t y, uint8_t (&rgba)[4], std::string& err) {
+        if (x >= 640 || y >= 480) {
+            err = "GXM smoke: pixel outside the 640x480 image";
+            return false;
+        }
+        for (unsigned c = 0; c < 4; ++c) rgba[c] = 0;
+        return true;
+    }
+
     std::unique_ptr<rhi::Backend> backend_;
+    Mode mode_;
     rhi::ColorImage image_;
     bool cached_ = false;
 };

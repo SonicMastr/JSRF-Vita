@@ -1,9 +1,7 @@
 #include "combiner_checks.h"
 #include "combiner_cases.h"
 #include <xshader/combiner.h>
-#include <psp2/kernel/clib.h>
-#include <psp2/kernel/processmgr.h>
-#include <psp2/kernel/sysmem.h>
+#include "smoke_log.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -199,20 +197,22 @@ bool run(SmokeRenderer& backend, const Case& test, unsigned index, unsigned& fra
     float lanes[] = {expected.r, expected.g, expected.b, expected.a};
     // Erase producer inputs before execute; FrameList owns all geometry/images.
     std::memset(vertices, 0xa5, sizeof vertices);
-    sceClibPrintf("GXM combiner case %u submit\n", index);
-    const auto start = sceKernelGetProcessTimeWide();
+    smoke_log("GXM combiner case %u submit\n", index);
+    const auto start = smoke_time_us();
     if (!backend.execute(frame, err))
         return false;
-    sceClibPrintf("GXM combiner case %u submitted\n", index);
+    smoke_log("GXM combiner case %u submitted\n", index);
     frame.reset();
     ++frames;
     uint8_t actual[4]{};
     if (!backend.read_pixel(320, 240, actual, err))
         return false;
     if (fullscreen)
-        sceClibPrintf(
+        smoke_log(
             "GXM full-screen combiner cost: %u stages, %llu us submit/retire/readback (not game FPS)\n",
-            test.config.stage_count, static_cast<unsigned long long>(sceKernelGetProcessTimeWide() - start));
+            test.config.stage_count, static_cast<unsigned long long>(smoke_time_us() - start));
+    if (!backend.compares())
+        return true;   // collecting: nothing was drawn (smoke_renderer.h)
     for (unsigned lane = 0; lane < 4; ++lane) {
         const auto byte = unsigned(std::floor(lanes[lane] * 255 + .5f));
         if (std::abs(int(actual[lane]) - int(byte)) > 2) {
@@ -238,12 +238,12 @@ bool combiner_checks(SmokeRenderer& backend, unsigned& frames, std::string& err)
     }
     if (!run(backend, base(), 200, frames, err, true) || !run(backend, eight, 201, frames, err, true))
         return false;
-    sceClibPrintf("GXM dependent eight-stage full-screen check\n");
+    smoke_log("GXM dependent eight-stage full-screen check\n");
     if (!run(backend, gxm_smoke::dependent_eight(), 202, frames, err, true)) return false;
     const auto cases = gxm_smoke::combiner_cases();
     for (unsigned i = 0; i < cases.size(); ++i)
         if (!run(backend, cases[i], i, frames, err))
             return false;
-    sceClibPrintf("GXM full combiner reference: %u cases within 2/255\n", unsigned(cases.size() + 3));
+    smoke_log("GXM full combiner reference: %u cases within 2/255\n", unsigned(cases.size() + 3));
     return true;
 }

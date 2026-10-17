@@ -1,6 +1,6 @@
 #include "line_checks.h"
 #include "gxm/diagnostic_support.h"
-#include <psp2/kernel/clib.h>
+#include "smoke_log.h"
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -57,6 +57,7 @@ DrawCall lines(FrameList& frame, unsigned family, Prim primitive, bool indexed) 
 bool pixel(SmokeRenderer& backend, unsigned x, unsigned y, unsigned green, std::string& err, unsigned alpha = 255) {
     uint8_t rgba[4]{};
     if (!backend.read_pixel(x,y,rgba,err)) return false;
+    if (!backend.compares()) return true;   // collecting: nothing was drawn (smoke_renderer.h)
     if (rgba[0] || std::abs(int(rgba[1])-int(green)) > 2 || rgba[2] || std::abs(int(rgba[3])-int(alpha)) > 2) {
         err = "GXM line pixel at " + std::to_string(x) + "," + std::to_string(y) +
             " expected green " + std::to_string(green) + " got " + std::to_string(rgba[0]) + "," +
@@ -141,6 +142,6 @@ bool line_checks(SmokeRenderer& backend, unsigned& frames, std::string& err) {
     FrameList cleanup; cleanup.begin_frame(++frames); cleanup.destroy_texture(kTexture);
     cleanup.begin_pass({},{}); cleanup.end_pass(); cleanup.present();
     if (!backend.execute(cleanup,err)) return false;
-    sceClibPrintf("GXM lines PASS: 108 fixed/texture/full indexed/generated raster/blend cases, strip flush/ordered clear/recycling, %u frames\n",frames);
+    smoke_log("GXM lines PASS: 108 fixed/texture/full indexed/generated raster/blend cases, strip flush/ordered clear/recycling, %u frames\n",frames);
     return true;
 }

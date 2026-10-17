@@ -1,6 +1,6 @@
 #include "point_checks.h"
 #include "gxm/diagnostic_support.h"
-#include <psp2/kernel/clib.h>
+#include "smoke_log.h"
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -50,6 +50,7 @@ DrawCall points(FrameList& frame, unsigned family, bool explicit_size, bool inde
 bool pixel(SmokeRenderer& backend,unsigned x,unsigned y,unsigned green,unsigned alpha,std::string& err) {
     uint8_t value[4]{};
     if (!backend.read_pixel(x,y,value,err)) return false;
+    if (!backend.compares()) return true;   // collecting: nothing was drawn (smoke_renderer.h)
     if (value[0] || std::abs(int(value[1])-int(green))>2 || value[2] || std::abs(int(value[3])-int(alpha))>2) {
         err="GXM point pixel "+std::to_string(x)+","+std::to_string(y)+" expected "+
             std::to_string(green)+","+std::to_string(alpha)+" got "+
@@ -136,6 +137,6 @@ bool point_checks(SmokeRenderer& backend,unsigned& frames,std::string& err) {
     FrameList cleanup; cleanup.begin_frame(++frames); cleanup.destroy_texture(kTexture);
     cleanup.begin_pass({},{}); cleanup.end_pass(); cleanup.present();
     if (!backend.execute(cleanup,err)) return false;
-    sceClibPrintf("GXM points PASS: 144 solid/wide/texture/full indexed/generated default/variable raster/blend cases, flush/ordered clear/mode restore, %u frames\n",frames);
+    smoke_log("GXM points PASS: 144 solid/wide/texture/full indexed/generated default/variable raster/blend cases, flush/ordered clear/mode restore, %u frames\n",frames);
     return true;
 }
