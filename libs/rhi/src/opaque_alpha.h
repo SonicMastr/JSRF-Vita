@@ -1,5 +1,6 @@
 #pragma once
 // M16: bounded certificates for the opaque two-texture stage material.
+#include <cstdint>
 #include <vector>
 #include "rhi/draw_types.h"
 
@@ -13,4 +14,16 @@ struct TextureAlphaLevels {
 };
 bool opaque_stage_material(const DrawCall& draw);
 bool opaque_stage_vertices(const std::vector<uint8_t>& arena, const DrawCall& draw);
+
+// M17-D20: how many draws the certificate held for. A renderer calls note() once per draw with the certificate's own
+// decision, before it chooses a program, so the count depends only on the draws and not on the program the renderer
+// then selects (a cold or saturated GLES2 variant still counts). Two renderers over the same deterministic input
+// therefore report equal counts, which M17-D17 compares.
+class OpaqueCounter {
+public:
+    uint64_t certified() const { return certified_; }
+    void note(bool certificate_holds);
+private:
+    uint64_t certified_ = 0;
+};
 } // namespace rhi::detail

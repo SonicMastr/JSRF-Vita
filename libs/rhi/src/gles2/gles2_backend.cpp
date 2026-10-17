@@ -382,11 +382,13 @@ private:
         const bool opaque = !native_program && !point_program && detail::opaque_stage_material(d) &&
             textures_.opaque_alpha(d.textures[0].texture) && textures_.opaque_alpha(d.textures[1].texture) &&
             profile_step("GLES2 opaque vertex scan", [&] { return detail::opaque_stage_vertices(frame.arena(),d); });
+        // M17-D20: the decision is counted here, before any program is chosen, so the count is the same whichever
+        // program (or fallback) the draw then gets, and equals the gxm renderer's over the same draws.
+        opaque_certificate_.note(opaque);
         const FixedProgram& program = native_program ? native_program->pixel :
             point_program ? *point_program : (d.program.combiners ? programs_.combiner(d, fallback, lod_free) :
                 programs_.stages(d,opaque ? CompareFunc::Always : d.program.alpha_test,fallback,lod_free));
         count_generic_fragment(d, program, native_program);
-        if (opaque && program.id != programs_.stages().id) ++opaque_alpha_draws_;
         if (!fallback.empty()) {
             ++combiner_fallbacks_;
             bool reported = false;
@@ -526,8 +528,8 @@ private:
     }
 
     void report_vertex_counts() const {
-        if (log_ && opaque_alpha_draws_)
-            log_("GLES2 opaque alpha: " + std::to_string(opaque_alpha_draws_) + " draws without fragment discard");
+        if (log_ && opaque_certificate_.certified())
+            log_("GLES2 opaque certificate: " + std::to_string(opaque_certificate_.certified()) + " draws");
         // A short trial may stop before the next 600-frame report, or the
         // queue may drop that frame. Render-loop exit reports every admission
         // even when the native host bypasses backend destruction.
@@ -624,7 +626,7 @@ private:
     std::function<void(const std::string&)> log_;
     bool gpu_vertices_ = false;
     uint64_t gpu_vertex_draws_ = 0;
-    uint64_t opaque_alpha_draws_ = 0;
+    detail::OpaqueCounter opaque_certificate_;
     uint64_t fragment_draws_ = 0, generic_draws_ = 0, generic_pair_draws_ = 0, generic_vertices_ = 0;
     detail::TextureTable table_;
 };

@@ -1,8 +1,13 @@
 #include <doctest/doctest.h>
 #include "opaque_alpha.h"
+#include <rhi/rhi.h>
+#include <xplat/xplat.h>
 #include <array>
 #include <cstring>
 #include <limits>
+#include <string>
+#include "../xplat/headless.h"
+#include "rhi_test_helpers.h"
 
 namespace {
 using namespace rhi;
@@ -126,4 +131,82 @@ TEST_CASE("Opaque alpha: packed coordinate classifications match the generic pad
             CHECK(opaque_stage_vertices(tight,packed)==opaque_stage_vertices(wide,padded));
         }
     }
+}
+
+// M17-D20: both renderers count every draw for which the certificate holds, before either chooses a program, so the
+// counts of two renderers over the same draws are equal whatever program each then selects.
+TEST_CASE("certificate decisions are counted before program selection") {
+    OpaqueCounter counter;
+    CHECK(counter.certified() == 0);
+    counter.note(false);
+    CHECK(counter.certified() == 0);   // a draw the certificate rejects is not counted
+    counter.note(true);
+    counter.note(false);
+    counter.note(true);
+    CHECK(counter.certified() == 2);
+
+    // The decision is the certificate's own: a material that fails it is not counted, one that passes is.
+    Scene scene;
+    OpaqueCounter decisions;
+    decisions.note(opaque_stage_material(scene.draw) && opaque_stage_vertices(scene.arena, scene.draw));
+    CHECK(decisions.certified() == 1);
+    scene.set_float(16, std::numeric_limits<float>::quiet_NaN());
+    decisions.note(opaque_stage_material(scene.draw) && opaque_stage_vertices(scene.arena, scene.draw));
+    CHECK(decisions.certified() == 1);
+}
+
+// The GLES2 backend counts the certificate before it picks a program, and reports the count on its own line.
+TEST_CASE("GLES2 reports the certificate count: certified draws only, whatever program they get") {
+    uint32_t flags = XPLAT_WINDOW_HIDDEN;
+#if !defined(__vita__)
+    flags |= XPLAT_WINDOW_OPENGL_ES;
+#endif
+    xplat_window* window = xplat_window_create_ex("opaque certificate count", 64, 64, flags);
+    if (skip_without_video(window)) return;
+    REQUIRE_MESSAGE(window, xplat_last_error());
+    std::vector<std::string> lines;
+    rhi::GpuOptions options;
+    options.log = [&](const std::string& line) { lines.push_back(line); };
+    std::string reason;
+    auto backend = rhi::create_gles2_backend(window, options, reason);
+    if (!backend && rhi_test::gles2_unavailable(reason)) {
+        MESSAGE(reason);
+        xplat_window_destroy(window);
+        return;
+    }
+    REQUIRE_MESSAGE(backend, reason);
+
+    Scene scene;
+    std::array<uint8_t, 16> opaque_texels; opaque_texels.fill(255);
+    std::array<uint8_t, 16> clear_texels = opaque_texels; clear_texels[3] = 0;   // one transparent texel
+    rhi::FrameList frame;
+    frame.begin_frame(1);
+    frame.create_texture(1, {TextureFormat::RGBA8, 2, 2, 1});
+    frame.create_texture(2, {TextureFormat::RGBA8, 2, 2, 1});
+    frame.create_texture(3, {TextureFormat::RGBA8, 2, 2, 1});
+    frame.update_texture(1, 0, opaque_texels.data(), opaque_texels.size());
+    frame.update_texture(2, 0, opaque_texels.data(), opaque_texels.size());
+    frame.update_texture(3, 0, clear_texels.data(), clear_texels.size());
+    rhi::ClearOp clear; clear.color = clear.depth = clear.stencil = true; clear.rgba[3] = 1;
+    frame.begin_pass(rhi::Target::Backbuffer, clear);
+    auto draw = scene.draw;
+    draw.vertices = frame.append(scene.arena.data() + 1, scene.arena.size() - 1);
+    draw.textures[0].texture = 1; draw.textures[1].texture = 2;
+    frame.draw(draw);   // certified
+    frame.draw(draw);   // certified again
+    draw.textures[1].texture = 3;
+    frame.draw(draw);   // a transparent texel: the certificate does not hold
+    frame.end_pass(); frame.present();
+    REQUIRE_MESSAGE(backend->execute(frame, reason), reason);
+    backend->report_statistics();
+
+    size_t certificate_lines = 0;
+    for (const std::string& line : lines) {
+        if (line.rfind("GLES2 opaque certificate:", 0) != 0) continue;
+        ++certificate_lines;
+        CHECK(line == "GLES2 opaque certificate: 2 draws");
+    }
+    CHECK(certificate_lines == 1);
+    backend.reset();
+    xplat_window_destroy(window);
 }
