@@ -14,6 +14,8 @@
 #include <rhi/vertex_payload.h>
 
 #include "frame_record.h"
+#include "frame_recorder.h"
+#include "../rhi/rhi_test_helpers.h"
 #include "gxm_identities.h"   // path_is_inside_repository
 #include "gxm/m17/program_keys.h"   // hash_bytes
 #include "../xshader/microcode_builder.h"
@@ -606,4 +608,332 @@ TEST_CASE("recordings refuse a folder inside the repository, and one that is not
     CHECK_FALSE(write_frame_record_file(folder.path() / "missing", record, err));
     CHECK(err.find("not a folder") != std::string::npos);
     CHECK(write_frame_record_file(folder.path(), record, err));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The recorder.
+
+namespace {
+
+// The null backend, plus colour it can read back: pixel (x, y) of surface `id` is a known function of all three, and
+// every read is logged in order with the frames, so a test sees that colour is read before the frame runs.
+class ColourBackend : public rhi::NullBackend {
+public:
+    std::vector<std::string> events;
+
+    bool execute(const rhi::FrameList& frame, std::string& err) override {
+        events.push_back("execute " + std::to_string(frame.frame_number()));
+        const bool ok = NullBackend::execute(frame, err);
+        if (ok) {
+            for (const rhi::TextureCreate& create : frame.texture_creates())
+                if (create.desc.usage == rhi::TextureUsage::ColorTarget) targets_[create.id] = create.desc;
+            for (const rhi::TextureId id : frame.texture_destroys()) targets_.erase(id);
+        }
+        return ok;
+    }
+    bool read_color_image(rhi::TextureId target, rhi::ColorImage& image, std::string& err) override {
+        events.push_back("read " + std::to_string(target));
+        uint32_t width = 640, height = 480;
+        if (target != 0) {
+            const auto found = targets_.find(target);
+            if (found == targets_.end()) {
+                err = "texture " + std::to_string(target) + " is not a live colour target";
+                return false;
+            }
+            width = found->second.width;
+            height = found->second.height;
+        }
+        image.width = width;
+        image.height = height;
+        image.rgba.resize(size_t(width) * height * 4);
+        for (uint32_t y = 0; y < height; ++y)
+            for (uint32_t x = 0; x < width; ++x) {
+                uint8_t* p = &image.rgba[(size_t(y) * width + x) * 4];
+                p[0] = uint8_t(target * 31 + x); p[1] = uint8_t(y * 7); p[2] = uint8_t(x ^ y); p[3] = 255;
+            }
+        return true;
+    }
+
+private:
+    std::map<rhi::TextureId, rhi::TextureDesc> targets_;
+};
+
+// Hands the fake to the recorder and keeps a view of it: the wrapper owns the backend, the test reads its events.
+struct Recording {
+    std::unique_ptr<rhi::Backend> backend;
+    ColourBackend* inner = nullptr;
+    std::vector<std::string> log;
+};
+
+Recording make_recording(const fs::path& folder, RecordRange range) {
+    Recording r;
+    auto inner = std::make_unique<ColourBackend>();
+    r.inner = inner.get();
+    std::string err;
+    r.backend = create_recording_backend(std::move(inner), folder, range,
+                                         [&r](const std::string& line) { r.log.push_back(line); }, err);
+    REQUIRE_MESSAGE(r.backend, err);
+    return r;
+}
+
+std::vector<uint8_t> bytes_of(size_t size, uint8_t seed) {
+    std::vector<uint8_t> bytes(size);
+    for (size_t i = 0; i < size; ++i) bytes[i] = uint8_t(seed + i * 5);
+    return bytes;
+}
+
+// A draw that samples `texture` in stage 0 and is otherwise the rhi tests' plain triangle.
+rhi::DrawCall sampling_draw(rhi::FrameList& f, rhi::TextureId texture) {
+    rhi::DrawCall d = rhi_test::color_draw(f, rhi_test::full_screen_triangle(1, 1, 1, 1));
+    d.program.stages[0].color_arg1 = rhi::StageArg::Texture;
+    d.textures[0].texture = texture;
+    return d;
+}
+
+rhi::ClearOp colour_clear(float r) {
+    rhi::ClearOp op;
+    op.color = true; op.rgba[0] = r; op.rgba[1] = 0; op.rgba[2] = 0; op.rgba[3] = 1;
+    return op;
+}
+
+// Frame 1 creates texture 1 (two levels), 2 (one) and the 8x8 colour target 5, fills them and writes both surfaces.
+rhi::FrameList first_frame() {
+    rhi::FrameList f;
+    f.begin_frame(1);
+    f.create_texture(1, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 4, 4, 2});
+    f.create_texture(2, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 8, 8, 1});
+    f.create_texture(5, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 8, 8, 1, rhi::TextureUsage::ColorTarget});
+    const std::vector<uint8_t> level0 = bytes_of(64, 1), level1 = bytes_of(16, 2), other = bytes_of(256, 3);
+    f.update_texture(1, 0, f.append(level0.data(), level0.size()));
+    f.update_texture(1, 1, level1.data(), level1.size());
+    f.update_texture(2, 0, other.data(), other.size());
+    f.begin_pass(rhi::Target{5, 0}, colour_clear(0.25f));
+    f.draw(rhi_test::color_draw(f, rhi_test::full_screen_triangle(0, 1, 0, 1)));
+    f.end_pass();
+    f.begin_pass(rhi::Target::Backbuffer, colour_clear(0.5f));
+    f.end_pass();
+    f.present();
+    return f;
+}
+
+// Frame 2: a back-buffer pass that keeps the colour it holds, a draw sampling texture 1 and one sampling target 5, a
+// new level for texture 1 and a texture created and sampled in the same frame.
+rhi::FrameList second_frame() {
+    rhi::FrameList f;
+    f.begin_frame(2);
+    f.create_texture(7, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 2, 2, 1});
+    const std::vector<uint8_t> fresh = bytes_of(64, 9), seven = bytes_of(16, 4);
+    f.update_texture(1, 0, fresh.data(), fresh.size());
+    f.update_texture(7, 0, seven.data(), seven.size());
+    f.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});
+    f.draw(sampling_draw(f, 1));
+    f.draw(sampling_draw(f, 5));
+    f.draw(sampling_draw(f, 7));
+    f.end_pass();
+    f.present();
+    return f;
+}
+
+// Frame 3: a pass on target 5 that keeps its colour, a draw sampling texture 1, texture 2 destroyed.
+rhi::FrameList third_frame() {
+    rhi::FrameList f;
+    f.begin_frame(3);
+    f.begin_pass(rhi::Target{5, 0}, rhi::ClearOp{});
+    f.draw(sampling_draw(f, 1));
+    f.end_pass();
+    f.begin_pass(rhi::Target::Backbuffer, colour_clear(0.75f));
+    f.end_pass();
+    f.destroy_texture(2);
+    f.present();
+    return f;
+}
+
+FrameRecord read_record(const fs::path& folder, uint64_t frame) {
+    FrameRecord record;
+    std::string err;
+    REQUIRE_MESSAGE(read_frame_record_file(folder / frame_record_file_name(frame), record, err), err);
+    return record;
+}
+
+}  // namespace
+
+TEST_CASE("the recorder writes the frames of its range with the state they start from, and no others") {
+    TempFolder folder;
+    Recording r = make_recording(folder.path(), RecordRange{2, 3});
+    std::string err;
+    const rhi::FrameList frames[] = {first_frame(), second_frame(), third_frame()};
+    for (const rhi::FrameList& frame : frames) REQUIRE_MESSAGE(r.backend->execute(frame, err), err);
+
+    std::vector<fs::path> files;
+    REQUIRE_MESSAGE(list_frame_records(folder.path(), files, err), err);
+    REQUIRE(files.size() == 2);
+    CHECK(files[0].filename() == frame_record_file_name(2));
+    CHECK(files[1].filename() == frame_record_file_name(3));
+
+    // Frame 2 starts from frame 1's state: its textures, their old bytes, and the colour its surfaces hold.
+    const FrameRecord two = read_record(folder.path(), 2);
+    CHECK(compare_frames(two.frame, frames[1]) == "");
+    REQUIRE(two.alive.size() == 3);   // 1, 2 and 5; texture 7 is created by the frame itself
+    CHECK(two.alive[0].id == 1);
+    CHECK(two.alive[1].id == 2);
+    CHECK(two.alive[2].id == 5);
+    CHECK(two.alive[2].desc.usage == rhi::TextureUsage::ColorTarget);
+    REQUIRE(two.sampled.size() == 1);   // texture 1 only: 2 is not drawn, 5 is a target, 7 has no start state
+    CHECK(two.sampled[0].id == 1);
+    REQUIRE(two.sampled[0].levels.size() == 2);
+    CHECK(two.sampled[0].levels[0].bytes == bytes_of(64, 1));   // before frame 2's own update
+    CHECK(two.sampled[0].levels[1].bytes == bytes_of(16, 2));
+    REQUIRE(two.targets.size() == 2);   // the back buffer (the pass keeps it) then target 5 (a draw samples it)
+    CHECK(two.targets[0].id == kBackBufferTarget);
+    CHECK(two.targets[0].width == 640);
+    CHECK(two.targets[0].unavailable.empty());
+    CHECK(two.targets[0].rgba[(5 * 640 + 9) * 4 + 0] == 9);
+    CHECK(two.targets[0].rgba[(5 * 640 + 9) * 4 + 1] == 35);
+    CHECK(two.targets[1].id == 5);
+    CHECK(two.targets[1].width == 8);
+    CHECK(two.targets[1].rgba[(3 * 8 + 2) * 4 + 0] == uint8_t(5 * 31 + 2));
+    CHECK(two.recorder.emitter_sha256 == rhi::gxm::m17::current_build_identity().emitter_sha256);
+
+    // Frame 3 starts from frame 2's: texture 7 exists, texture 1's level 0 is the new one, and only target 5 is read
+    // (the back buffer pass clears).
+    const FrameRecord three = read_record(folder.path(), 3);
+    CHECK(compare_frames(three.frame, frames[2]) == "");
+    REQUIRE(three.alive.size() == 4);
+    CHECK(three.alive[3].id == 7);
+    REQUIRE(three.sampled.size() == 1);
+    CHECK(three.sampled[0].levels[0].bytes == bytes_of(64, 9));
+    CHECK(three.sampled[0].levels[1].bytes == bytes_of(16, 2));
+    REQUIRE(three.targets.size() == 1);
+    CHECK(three.targets[0].id == 5);
+
+    // The colour was read before each frame it belongs to ran, and nothing was read for frames outside the range.
+    const std::vector<std::string> expected = {"execute 1", "read 0", "read 5", "execute 2", "read 5", "execute 3"};
+    CHECK(r.inner->events == expected);
+    REQUIRE(r.log.size() == 2);
+    CHECK(r.log[0] == "frame record: frame 2 written (3 textures alive, 1 sampled, 2 target colours)");
+    r.backend->report_statistics();
+    REQUIRE(r.log.size() == 3);
+    CHECK(r.log[2] == "frame record: 2 frames written to " + folder.path().string() + ", 0 that cannot be replayed "
+                      "(colour history unavailable)");
+}
+
+TEST_CASE("a surface no earlier pass wrote is not read, and is not in the recording") {
+    TempFolder folder;
+    Recording r = make_recording(folder.path(), RecordRange{1, 1});
+    rhi::FrameList f;
+    f.begin_frame(1);
+    f.create_texture(5, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 8, 8, 1, rhi::TextureUsage::ColorTarget});
+    f.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});   // keeps the back buffer, which nothing has written yet
+    f.end_pass();
+    f.begin_pass(rhi::Target{5, 0}, rhi::ClearOp{});         // keeps target 5, created just now
+    f.end_pass();
+    f.present();
+    std::string err;
+    REQUIRE_MESSAGE(r.backend->execute(f, err), err);
+    CHECK(r.inner->events == std::vector<std::string>{"execute 1"});
+    const FrameRecord record = read_record(folder.path(), 1);
+    CHECK(record.alive.empty());
+    CHECK(record.targets.empty());
+}
+
+TEST_CASE("a surface the frame writes before it reads is not read from the renderer") {
+    TempFolder folder;
+    Recording r = make_recording(folder.path(), RecordRange{2, 2});
+    std::string err;
+    REQUIRE_MESSAGE(r.backend->execute(first_frame(), err), err);
+    rhi::FrameList f;
+    f.begin_frame(2);
+    f.begin_pass(rhi::Target{5, 0}, colour_clear(0.1f));     // clears target 5 ...
+    f.end_pass();
+    f.begin_pass(rhi::Target::Backbuffer, colour_clear(0.2f));
+    f.draw(sampling_draw(f, 5));                              // ... so sampling it reads the frame's own contents
+    f.end_pass();
+    f.present();
+    REQUIRE_MESSAGE(r.backend->execute(f, err), err);
+    CHECK(r.inner->events == std::vector<std::string>{"execute 1", "execute 2"});
+    CHECK(read_record(folder.path(), 2).targets.empty());
+}
+
+TEST_CASE("a renderer that cannot read colour back leaves the target unavailable, with its reason") {
+    TempFolder folder;
+    std::string err;
+    std::vector<std::string> log;
+    auto backend = create_recording_backend(rhi::create_null_backend(), folder.path(), RecordRange{2, 2},
+                                            [&log](const std::string& line) { log.push_back(line); }, err);
+    REQUIRE_MESSAGE(backend, err);
+    CHECK(std::string(backend->name()) == "null");
+    REQUIRE_MESSAGE(backend->execute(first_frame(), err), err);
+    REQUIRE_MESSAGE(backend->execute(second_frame(), err), err);
+    const FrameRecord record = read_record(folder.path(), 2);
+    REQUIRE(record.targets.size() == 2);
+    for (const TargetColour& target : record.targets) {
+        CHECK(target.unavailable == "the null renderer cannot read back colour");
+        CHECK(target.rgba.empty());
+    }
+    CHECK(record.targets[1].width == 8);   // its size is kept, so the file still says what was needed
+    REQUIRE(log.size() == 1);
+    CHECK(log[0] == "frame record: frame 2 written (3 textures alive, 1 sampled, 2 target colours, 2 unavailable: "
+                    "cannot be replayed)");
+    backend->report_statistics();
+    CHECK(log.back().find("1 that cannot be replayed") != std::string::npos);
+}
+
+TEST_CASE("an invalid frame is left to the renderer to refuse, and is not recorded") {
+    TempFolder folder;
+    Recording r = make_recording(folder.path(), RecordRange{1, 1});
+    rhi::FrameList f;
+    f.begin_frame(1);   // no Present
+    std::string err;
+    CHECK_FALSE(r.backend->execute(f, err));
+    CHECK(err == "a frame must end with Present");
+    std::vector<fs::path> files;
+    REQUIRE(list_frame_records(folder.path(), files, err));
+    CHECK(files.empty());
+}
+
+TEST_CASE("a recording backend refuses what it cannot record into") {
+    TempFolder folder;
+    std::string err;
+    CHECK_FALSE(create_recording_backend(nullptr, folder.path(), RecordRange{1, 2}, {}, err));
+    CHECK(err == "--record-frames: there is no renderer to record");
+    CHECK_FALSE(create_recording_backend(rhi::create_null_backend(), folder.path(), RecordRange{0, 2}, {}, err));
+    CHECK(err == "--record-frames: frame numbers start at 1");
+    CHECK_FALSE(create_recording_backend(rhi::create_null_backend(), folder.path(), RecordRange{5, 4}, {}, err));
+    CHECK(err == "--record-frames: the last frame is before the first");
+    CHECK_FALSE(create_recording_backend(rhi::create_null_backend(), folder.path(), RecordRange{1, 10001}, {}, err));
+    CHECK(err == "--record-frames: at most 10000 frames can be recorded at once");
+    CHECK(create_recording_backend(rhi::create_null_backend(), folder.path(), RecordRange{1, 10000}, {}, err));
+    CHECK_FALSE(create_recording_backend(rhi::create_null_backend(), fs::path(__FILE__).parent_path(), RecordRange{1, 2},
+                                         {}, err));
+    CHECK(err.rfind("--record-dir: ", 0) == 0);
+    CHECK(err.find("inside the repository") != std::string::npos);
+    CHECK_FALSE(create_recording_backend(rhi::create_null_backend(), folder.path() / "missing", RecordRange{1, 2}, {},
+                                         err));
+    CHECK(err.find("is not a folder") != std::string::npos);
+}
+
+TEST_CASE("the frame queue keeps every probed and recorded frame") {
+    const RecordRange range{3, 5};
+    CHECK(frames_to_keep({}, nullptr).empty());
+    CHECK(frames_to_keep({9, 4, 1}, nullptr) == std::vector<uint64_t>{1, 4, 9});
+    CHECK(frames_to_keep({9, 4, 1}, &range) == std::vector<uint64_t>{1, 3, 4, 5, 9});
+    const RecordRange bad{0, 2};
+    CHECK(frames_to_keep({7}, &bad) == std::vector<uint64_t>{7});   // an unusable range keeps nothing (the host refuses it)
+}
+
+TEST_CASE("the recording backend passes everything else through to the renderer") {
+    TempFolder folder;
+    Recording r = make_recording(folder.path(), RecordRange{100, 100});
+    CHECK(std::string(r.backend->name()) == "null");
+    CHECK_FALSE(r.backend->supports_nv2a_vertices());
+    std::string err;
+    REQUIRE_MESSAGE(r.backend->execute(first_frame(), err), err);
+    rhi::ColorImage image;
+    REQUIRE_MESSAGE(r.backend->read_color_image(5, image, err), err);   // the wrapper itself is readable
+    CHECK(image.width == 8);
+    CHECK_FALSE(r.backend->read_color_image(99, image, err));
+    CHECK(err == "texture 99 is not a live colour target");
+    std::vector<fs::path> files;
+    REQUIRE(list_frame_records(folder.path(), files, err));
+    CHECK(files.empty());
 }
