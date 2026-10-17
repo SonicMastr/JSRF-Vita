@@ -51,8 +51,10 @@ set(JSRF_GXM_EMITTER_SOURCES
   # The decisions that become key bits: the bias form and the mirror fold.
   libs/rhi/src/gxm/m17/sampler_words.h
   libs/rhi/src/gxm/m17/sampler_words.cpp
-  # The fixed-function key the emitter writes a program for.
+  # The fixed-function key the emitter writes a program for, and the M17 emitter itself (plan Task 18).
   libs/rhi/src/gxm/m17/fixed_vertex_key.h
+  libs/rhi/src/gxm/m17/fixed_vertex_cg.h
+  libs/rhi/src/gxm/m17/fixed_vertex_cg.cpp
   # The Cg of a combiner key: joins the read bits and the uniform layout to the combiner emitter.
   libs/rhi/src/gxm/m17/native_cg_fragment.h
   libs/rhi/src/gxm/m17/native_cg_fragment.cpp
