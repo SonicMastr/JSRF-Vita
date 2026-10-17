@@ -165,6 +165,27 @@ public:
         report_vertex_counts();
     }
 
+    // M17-D18: the back buffer's or a color target's pixels, top row first (the orientation note above), as the frames
+    // so far left them. A target's framebuffer may have a depth buffer attached that the read does not need; the read
+    // binds only the framebuffer and the next pass binds its own.
+    bool read_color_image(TextureId target, ColorImage& image, std::string& err) override {
+        invalidate_draw_state();
+        uint32_t width = kBackBufferWidth, height = kBackBufferHeight;
+        if (target == 0) {
+            gl_.BindFramebuffer(gl::FRAMEBUFFER, back_.framebuffer);
+        } else if (!textures_.bind_for_readback(target, width, height)) {
+            err = "texture " + std::to_string(target) + " is not a live colour target";
+            return false;
+        }
+        std::vector<uint8_t> pixels(size_t(width) * height * 4);
+        gl_.ReadPixels(0, 0, gl::GLsizei(width), gl::GLsizei(height), gl::RGBA, gl::UNSIGNED_BYTE, pixels.data());
+        if (!check_error("reading back colour", err)) return false;
+        image.width = width;
+        image.height = height;
+        image.rgba = std::move(pixels);
+        return true;
+    }
+
     bool execute(const FrameList& frame, std::string& err) override {
         invalidate_draw_state();
         const xplat::ProfileScope profile("GLES2 frame execute");

@@ -1,9 +1,12 @@
 #pragma once
 // Builders shared by the rhi tests: vertices in the pre-transformed shape (a float4 clip-space position, then a float4
 // colour) and a draw whose pixels are the vertex colour.
+#include <doctest/doctest.h>
 #include <rhi/rhi.h>
+#include <xplat/xplat.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -52,5 +55,48 @@ inline bool gles2_unavailable(const std::string& err) {
     return err.rfind("SDL_GL_CreateContext", 0) == 0 || err.find(" lacks ") != std::string::npos ||
            err.rfind("the OpenGL ES 2.0 context has no ", 0) == 0;
 }
+
+// A hidden window and the GLES2 backend on it, for the tests that draw on the GPU. `available()` is false, after a
+// message, on a machine with no video device (POSIX only) or no OpenGL ES 2.0 driver; a test returns early then. A
+// backend that fails for another reason fails the test. The backend must be destroyed before the session is (declare
+// the session first), because the window holds the GL context.
+class Gles2Session {
+public:
+    explicit Gles2Session(const rhi::GpuOptions& options = {}) {
+        uint32_t flags = XPLAT_WINDOW_HIDDEN;
+#if !defined(__vita__)
+        flags |= XPLAT_WINDOW_OPENGL_ES;
+#endif
+        window_ = xplat_window_create_ex("jsrf gles2 test", 64, 64, flags);
+#if !defined(_WIN32)
+        if (!window_) {
+            MESSAGE("skipped, no video device: ", std::string(xplat_last_error()));
+            return;
+        }
+#endif
+        REQUIRE_MESSAGE(window_, xplat_last_error());
+        std::string err;
+        backend_ = rhi::create_gles2_backend(window_, options, err);
+        if (!backend_) {
+            if (gles2_unavailable(err)) MESSAGE("GLES2 unavailable, skipping: ", err);
+            else FAIL_CHECK("the GLES2 backend failed on a working driver: " << err);
+        }
+    }
+    ~Gles2Session() {
+        backend_.reset();
+        if (window_) xplat_window_destroy(window_);
+    }
+    Gles2Session(const Gles2Session&) = delete;
+    Gles2Session& operator=(const Gles2Session&) = delete;
+
+    bool available() const { return backend_ != nullptr; }
+    rhi::Backend& backend() { return *backend_; }
+    // Hands the backend over (to a wrapper); the caller destroys it before the session.
+    std::unique_ptr<rhi::Backend> take_backend() { return std::move(backend_); }
+
+private:
+    xplat_window* window_ = nullptr;
+    std::unique_ptr<rhi::Backend> backend_;
+};
 
 }  // namespace rhi_test

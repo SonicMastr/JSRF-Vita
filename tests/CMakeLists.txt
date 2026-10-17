@@ -168,6 +168,7 @@ target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_queue.c
   rhi/test_native_vertex_backend.cpp
   rhi/test_gles2_inputs.cpp rhi/test_gles2_mapping.cpp rhi/test_gles2_driver.cpp rhi/test_smoke_scene.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_draw_uniforms.cpp)
+target_sources(jsrf_tests PRIVATE rhi/test_read_color_image.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_stream_slots.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_gxm_diagnostic.cpp)
 target_sources(jsrf_tests PRIVATE rhi/test_frame_census.cpp)

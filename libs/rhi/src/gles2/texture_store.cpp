@@ -227,4 +227,13 @@ bool TextureStore::bind_target(const Target& target, bool*& color_written, bool*
     return true;
 }
 
+bool TextureStore::bind_for_readback(TextureId id, uint32_t& width, uint32_t& height) {
+    const auto found = textures_.find(id);
+    if (found == textures_.end() || found->second.desc.usage != TextureUsage::ColorTarget) return false;
+    gl_.BindFramebuffer(gl::FRAMEBUFFER, found->second.framebuffer);
+    width = found->second.desc.width;
+    height = found->second.desc.height;
+    return true;
+}
+
 }  // namespace rhi::gles2

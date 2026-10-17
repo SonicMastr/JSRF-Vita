@@ -62,6 +62,9 @@ public:
     // a framebuffer attaches it (vitaGL), a depth buffer the target's framebuffer attaches anew counts as unwritten, so
     // the pass clears it. False with `err` set when GL calls the framebuffer incomplete.
     bool bind_target(const Target& target, bool*& color_written, bool*& depth_written, std::string& err);
+    // Binds the framebuffer of color target `id` for reading its pixels (M17-D18, Backend::read_color_image) and
+    // gives its size. False for an id that is not a live color target. Draws no pass and changes no written flag.
+    bool bind_for_readback(TextureId id, uint32_t& width, uint32_t& height);
 
     // Creates the white texture. False with `err` set on failure.
     bool initialize(std::string& err);

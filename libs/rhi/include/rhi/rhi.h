@@ -138,6 +138,13 @@ private:
 // What needs earlier frames (does a texture exist, does an update fit its level) is the backends' check at execute.
 std::string validate(const FrameList& frame);
 
+// A colour image read back from a backend (Backend::read_color_image): RGBA8, rows top first, tightly packed, so
+// rgba.size() == width * height * 4. The back buffer's is 640x480 and a target's is its texture's size.
+struct ColorImage {
+    uint32_t width = 0, height = 0;
+    std::vector<uint8_t> rgba;
+};
+
 class Backend {
 public:
     virtual ~Backend() = default;
@@ -151,6 +158,15 @@ public:
     // The native host may exit without destructing the backend. The render
     // thread reports its final counters before returning to that host.
     virtual void report_statistics() {}
+    // M17-D18, FrameList recording: the colour contents of the back buffer (`target` 0) or of the live colour target
+    // texture `target`, as the frames executed so far left them. Called between frames by the thread that executes
+    // them, and it changes no rendering state a later frame depends on. Only a backend that keeps colour it can read
+    // back answers (GLES2 on the PC); the others refuse with the reason in `err`, and `image` is then untouched.
+    virtual bool read_color_image(TextureId target, ColorImage& image, std::string& err) {
+        (void)target; (void)image;
+        err = std::string("the ") + name() + " renderer cannot read back colour";
+        return false;
+    }
 };
 
 namespace detail {
