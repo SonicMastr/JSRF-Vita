@@ -636,8 +636,8 @@ int boot(const Options& o) {
             return fail("native attachment: original entry bytes differ (" + cert + ")");
         log::write(log::Level::Info, "native attachment: 0x00015520 with nineteen selected typed helpers");
     }
-    // Installed newlib omits %zu and would leave its argument unconsumed, also
-    // corrupting later fields. Explicit supported widths keep the log portable.
+    // The counts as unsigned long long, which every host reads the same way. (%zu works on the Vita too: VitaSDK's newlib
+    // reads no C99 length modifier, and xplat rewrites them for it, libs/xplat/src/vita/printf_wrap.cpp.)
     log::write(log::Level::Info, "translation: %llu entries; XDK: %llu replaced, %llu trapped, %llu translated; kernel: "
                "%llu implemented, %llu trapped; game: %llu decompiled functions on",
                static_cast<unsigned long long>(translated), static_cast<unsigned long long>(xdk_counts.registered),

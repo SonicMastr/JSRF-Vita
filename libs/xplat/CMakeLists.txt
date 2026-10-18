@@ -13,7 +13,8 @@ add_library(xplat STATIC
   src/common/vita_path.cpp
   src/common/vita_pad.cpp
   src/common/thread_registry.cpp
-  src/common/underrun_counter.cpp)
+  src/common/underrun_counter.cpp
+  src/common/printf_c99.cpp)
 if(WIN32)
   target_sources(xplat PRIVATE
     src/sdl/window.cpp
@@ -39,6 +40,7 @@ elseif(VITA)
     src/vita/stack_range.cpp
     src/vita/sleep.cpp
     src/vita/census.cpp
+    src/vita/printf_wrap.cpp
     src/posix/timers.cpp
     src/posix/cpu_relax.cpp
     src/posix/thread_sample.cpp)
@@ -64,6 +66,14 @@ if(WIN32)
 elseif(VITA)
   # SceLibKernel: the census's sceKernelGetThreadInfo and sceKernelGetSystemInfo (src/vita/census.cpp).
   target_link_libraries(xplat PRIVATE SceCtrl_stub SceTouch_stub SceLibKernel_stub)
+  # VitaSDK's newlib formats without C99's length modifiers ("%zu" printed "zu" and shifted the later arguments). Every
+  # executable that links xplat sends newlib's three formatters through src/vita/printf_wrap.cpp, which rewrites the
+  # format (src/common/printf_c99.h). The -u options name the wrappers from the start: the calls to them come from libc,
+  # whose archive the linker reaches after xplat's, so it would not come back for them. INTERFACE: the options belong on
+  # the executables' link lines (and reach them through static libraries' private links too, CMP0099).
+  target_link_options(xplat INTERFACE
+    "LINKER:--wrap=_svfprintf_r" "LINKER:--wrap=_vfprintf_r" "LINKER:--wrap=vfprintf"
+    "LINKER:-u,__wrap__svfprintf_r" "LINKER:-u,__wrap__vfprintf_r" "LINKER:-u,__wrap_vfprintf")
   if(JSRF_VITA_RAZOR)
     target_sources(xplat PRIVATE src/vita/profile.cpp)
     target_compile_definitions(xplat PUBLIC JSRF_ENABLE_RAZOR=1

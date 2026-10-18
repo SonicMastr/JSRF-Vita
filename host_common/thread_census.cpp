@@ -80,7 +80,8 @@ std::vector<std::string> census_window_lines(const std::string& label, const Cen
     const uint64_t frames = last.frame > first.frame ? last.frame - first.frame : 1;
     const uint64_t wall_ns = last.now_ns - first.now_ns;
     const std::string ticks = first.tick && last.tick ? std::to_string(*last.tick - *first.tick) : "?";
-    // %llu with casts, never PRIu64 or %zu: the Vita's newlib printf supports only the explicit widths (boot.cpp).
+    // %llu with casts: one spelling for the 64-bit counters on every host. (%zu and %ju work on the Vita too, where xplat
+    // rewrites them for newlib, which reads no C99 length modifier: libs/xplat/src/vita/printf_wrap.cpp.)
     lines.push_back(printf_string("thread census %s: %llu frames, %s ticks, %.2f ms a frame", w,
                                   static_cast<unsigned long long>(frames), ticks.c_str(), ms_a_frame_ns(wall_ns, frames)));
 

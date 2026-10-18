@@ -116,7 +116,10 @@ KernelState* state_or_null();
 inline uint32_t host_stack_bytes(const ThreadContext& t) {
     return std::max(t.stack_bytes, state().config.host_thread_stack_bytes);
 }
-// printf-style; one line to the host's log hook.
+// printf-style; one line to the host's log hook. GCC and Clang check every call's arguments against its format.
+#if defined(__GNUC__)
+__attribute__((format(printf, 2, 3)))
+#endif
 void log(LogLevel level, const char* format, ...);
 
 // Raise or lower `t`'s IRQL, taking or releasing the dispatch lock when crossing DISPATCH_LEVEL (src/ke_irql.cpp).

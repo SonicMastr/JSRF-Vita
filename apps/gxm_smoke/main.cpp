@@ -15,6 +15,9 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
 #include <malloc.h>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -99,6 +102,21 @@ bool memory(const char* phase, std::string& err, SceKernelFreeMemorySizeInfo* sn
     return true;
 }
 
+// VitaSDK's newlib reads no C99 length modifier: before xplat wrapped its formatters (libs/xplat/src/vita/printf_wrap.cpp)
+// "%zu" printed "zu" and took no argument, so a later conversion read the one before it ("GXM frame slots: a frame needs
+// zu bytes" on the devkit). The renderer's messages and every log line format through those wrappers.
+bool printf_check(std::string& err) {
+    char text[64];
+    std::snprintf(text, sizeof text, "%zu %jd %td %s", size_t(5898240), intmax_t(-1), ptrdiff_t(-2), "ok");
+    if (std::strcmp(text, "5898240 -1 -2 ok") != 0) {
+        err = std::string("newlib printed '") + text + "' for \"%zu %jd %td %s\" (5898240, -1, -2, ok): the C99 "
+              "formatter wrappers are not linked";
+        return false;
+    }
+    smoke_log("GXM printf PASS: \"%%zu %%jd %%td %%s\" prints \"%s\"\n", text);
+    return true;
+}
+
 bool run(std::string& err) {
     sceClibPrintf("GXM clocks: CPU %d, bus %d, GPU %d MHz\n", scePowerGetArmClockFrequency(),
         scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency());
@@ -140,7 +158,7 @@ int main() {
     set_smoke_log_sink([](const char* line) { sceClibPrintf("%s", line); });
     std::string err;
     SceKernelFreeMemorySizeInfo before{}, after{};
-    const bool measured = memory("start", err, &before);
+    const bool measured = printf_check(err) && memory("start", err, &before);
     const bool passed = measured && run(err);   // the renderer is gone when run() returns
     if (passed) {
         // Teardown has to give back every byte the renderer took.
