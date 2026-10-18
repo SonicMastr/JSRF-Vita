@@ -32,6 +32,15 @@ std::vector<AudioOutput*> g_outputs;
 bool g_outputs_set = false;   // the host called set_outputs: jsrf.exe always does, unit tests mostly do not
 uint64_t g_last_tick = 0;
 bool g_has_last_tick = false;
+// A tick allocates nothing (M6-D2): the DPC runs at DISPATCH_LEVEL on the timer/DPC thread, where an allocation can
+// fail on a full heap or wait for the allocator's lock. A cold-cache GLES2 run on the Vita (2026-10-18) died in this
+// path's operator new once a runtime shader compile had taken the whole newlib heap. So the mixer renders a tick into
+// g_render_chunk, one block of frames at a time, and each block's samples are converted into g_pcm, sized for the
+// longest tick when the host sets outputs (set_outputs, before the game starts); the outputs still get one write a
+// tick, as before. 480 frames are one 10 ms tick, so an on-time tick is one block.
+constexpr uint32_t kRenderChunkFrames = 480;
+float g_render_chunk[size_t(kRenderChunkFrames) * 2];
+std::vector<int16_t> g_pcm;
 
 // Under the API lock.
 struct RegisteredBuffer {
@@ -253,11 +262,15 @@ void mix_until(uint64_t t) {
     if (end - first > kMaxTickFrames) first = end - kMaxTickFrames;
     const uint32_t count = uint32_t(end - first);
     if (count == 0 || g_outputs.empty()) return;   // muted without a dump: the clock ticks, nothing is rendered
-    std::vector<float> mixed(size_t(count) * 2, 0.0f);
-    g_mixer.render(first, count, mixed.data());
-    std::vector<int16_t> pcm(mixed.size());
-    for (size_t i = 0; i < mixed.size(); ++i) pcm[i] = to_s16(mixed[i]);
-    for (AudioOutput* out : g_outputs) out->write(pcm.data(), count);
+    // Every output frame is a function of its index alone (mixer.h), and each frame's voices are summed in the same
+    // order whatever the block, so rendering in blocks gives the samples one call would.
+    for (uint32_t done = 0; done < count; done += kRenderChunkFrames) {
+        const uint32_t frames = std::min(kRenderChunkFrames, count - done);
+        std::fill(g_render_chunk, g_render_chunk + size_t(frames) * 2, 0.0f);
+        g_mixer.render(first + done, frames, g_render_chunk);
+        for (size_t i = 0; i < size_t(frames) * 2; ++i) g_pcm[size_t(done) * 2 + i] = to_s16(g_render_chunk[i]);
+    }
+    for (AudioOutput* out : g_outputs) out->write(g_pcm.data(), count);
 }
 
 void reset_mixing() {
@@ -281,6 +294,8 @@ void set_outputs(std::vector<AudioOutput*> outputs) {
     const std::lock_guard<std::timed_mutex> lock(detail::g_mixer_lock);
     detail::g_outputs = std::move(outputs);
     detail::g_outputs_set = true;
+    // The samples of the longest tick (one second, 192,000 bytes), set aside once here so no tick allocates.
+    if (!detail::g_outputs.empty() && detail::g_pcm.empty()) detail::g_pcm.resize(size_t(detail::kMaxTickFrames) * 2);
 }
 
 void flush_outputs() {
