@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include <rhi/vertex_draw_pool.h>
 #include <rhi/vertex_payload.h>
 
 #include "frame_record.h"
@@ -439,6 +440,36 @@ TEST_CASE("a deferred draw is recorded with the lowering its vertex bytes select
         const xshader::VertexGlsl& expected = nan_lane ? replayed.shader().lowered() : *replayed.shader().bounded_lowering();
         CHECK(&replayed.lowering() == &expected);
     }
+}
+
+// Spec M18-D4a item 1: a draw from the VertexDrawData pool is the same draw as one made with the heap, so the frame
+// record holds the same bytes, deferred lowering decision included.
+TEST_CASE("M18-D4a: a frame of pooled NV2A draws records the same bytes as one of heap draws") {
+    const auto program = nv2a_program(xt::vs144_like_program(), true);
+    rhi::VertexConstantRegisters constants;
+    for (const xt::ConstantValue& c : xt::vs144_like_constants()) {
+        const float row[4] = {c.x, c.y, c.z, c.w};
+        REQUIRE(constants.write(size_t(c.reg + 96), row, 1));
+    }
+    rhi::VertexDrawDataPool pool({8, 8});
+    const auto record_with = [&](bool from_pool) {
+        FrameRecord r;
+        r.frame.begin_frame(3);
+        r.frame.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});
+        for (int i = 0; i < 2; ++i) {
+            std::string reason;
+            auto data = from_pool ? pool.create_deferred(program, constants, 640, 480, 16777215.0f, reason, 11)
+                                  : rhi::VertexDrawData::create_deferred(program, constants, 640, 480, 16777215.0f,
+                                                                         reason, 11);
+            REQUIRE_MESSAGE(bool(data), reason);
+            r.frame.draw(nv2a_draw(r.frame, data));
+        }
+        r.frame.end_pass();
+        r.frame.present();
+        return serialized(r);
+    };
+    CHECK(record_with(true) == record_with(false));
+    CHECK(pool.stats().heap_fallbacks == 0);
 }
 
 TEST_CASE("compare_frames names the first difference, and sees one in every part of a frame") {

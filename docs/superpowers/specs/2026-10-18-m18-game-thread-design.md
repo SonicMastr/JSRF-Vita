@@ -866,7 +866,7 @@ pinned) waiting on it.
   - the packet ring (256 KiB at the Vita's start, at most 1 MiB in T4's sweep);
   - the back's once-set and message ring;
   - the back-private block, sized from the T2 build's peak use on the PC (the `d3d recorder` line logs it) × 1.5;
-  - the back's scratch, and the `VertexDrawData` pool (D4a item 1);
+  - the back's scratch, and the `VertexDrawData` pool (D4a item 1: 4,096,000 bytes, reserved at CreateDevice);
   - the recorder's stack: 256 KiB, the host stack the same xd3d8 code runs on today (`host_native/vita/budget.h:10`).
     Its use is measured on the PC with `xplat_stack_committed_bytes` (M15-D5).
 - The recorder runs no guest code, so it needs no guest stack, KPCR or TLS. None of the gaps for host-owned guest
@@ -933,6 +933,16 @@ dry run of the counts build and S15 decide the list instead [profile §9, §10]:
      producing thread pops (no ABA: a node is popped only by that thread, and slots are never freed).
    - Two classes of slot: up to 32 constant rows, and up to 192. T2a.1 measures the rows per draw on the PC routes
      before it sizes them. A draw the pool cannot hold falls back to the heap and is counted.
+   - T2a.1's measurement (jsrf-native, deterministic, GPU vertex recording, `fast_route213.txt` and
+     `rokkaku_stage.txt`): NV2A draws bind 11 rows (20,480 draws), 13 (288) or all 192 (414,099: the programs that
+     address the constants relatively), and at most 212 small and 810 full draws are alive at once. The pool holds 1.5
+     times that, 320 small and 1,216 full slots, reserved at CreateDevice: 4,096,000 bytes on the Vita (640 and 3,200
+     bytes a slot, the control block, the object and its rows). That is about 4 MB, not the 1 MB this section first
+     expected, because most NV2A draws bind all 192 rows; it replaces the heap's own peak of about 2.6 MB of live draws,
+     so the heap's margin shrinks by about 1.5 MB (`host_native/vita/budget.h`).
+   - One slot holds the shared_ptr's control block, the `VertexDrawData` and its rows (`std::allocate_shared` with the
+     pool's allocator), so a pooled draw makes no allocation. The returned slots go onto a lock-free stack that the
+     producer empties whole with one exchange when its own list runs out, so no node is ever popped one by one.
    - `VertexDrawData::constants()` returns a view with `data()`, `size()`, `front()`, `operator[]`, `begin()` and
      `end()`, so its readers, `libs/rhi/src/gxm/m17/uniform_plan.cpp` among them, compile unchanged and no
      emitter-digest input (`libs/rhi/cmake/gxm_build_identity.cmake`) changes: the format-4 bank stays valid.

@@ -64,8 +64,37 @@ private:
     std::vector<uint8_t> used_inputs_; // all referenced v registers, including undeclared zero inputs
 };
 
+// The constant rows a draw binds, in its program's binding order (VertexDrawData::constants): a view over storage the
+// draw owns, which is a vector for a draw made with the heap and its pool slot for one made by VertexDrawDataPool
+// (spec M18-D4a item 1). It reads like the vector it replaced, so every reader compiles unchanged.
+class ConstantRows {
+public:
+    using value_type = std::array<float, 4>;
+    ConstantRows() = default;
+    ConstantRows(const value_type* rows, size_t count) : rows_(rows), count_(count) {}
+    const value_type* data() const { return rows_; }
+    size_t size() const { return count_; }
+    bool empty() const { return count_ == 0; }
+    const value_type& front() const { return rows_[0]; }
+    const value_type& operator[](size_t i) const { return rows_[i]; }
+    const value_type* begin() const { return rows_; }
+    const value_type* end() const { return rows_ + count_; }
+
+private:
+    const value_type* rows_ = nullptr;
+    size_t count_ = 0;
+};
+
+namespace detail {
+template <size_t Rows>
+struct PooledVertexDrawData;   // vertex_draw_pool.cpp: a pool slot's object and rows
+}  // namespace detail
+
 class VertexDrawData {
 public:
+    // Whether create* accepts a draw on a target of these dimensions: finite and positive. A producer that must decide
+    // a refusal before it makes the draw (xd3d8's front, spec M18-D4.1) asks here.
+    static bool valid_target(float width, float height, float depth_scale);
     // attributes_bounded: the caller checked the draw's vertex bytes with
     // vertex_attributes_bounded. Only then, and when every bound constant
     // passes the same check here, does lowering() select the bounded program.
@@ -111,7 +140,7 @@ public:
     bool lowering_pending() const { return lowering_.load(std::memory_order_acquire) == nullptr; }
     const VertexProgramSnapshot& shader() const { return *shader_; }
     const std::shared_ptr<const VertexProgramSnapshot>& shader_snapshot() const { return shader_; }
-    const std::vector<std::array<float, 4>>& constants() const { return constants_; }
+    ConstantRows constants() const { return ConstantRows(rows_, row_count_); }
     // The lowering this draw's GPU program uses: the snapshot's bounded one
     // when the bindings qualified (at creation, or at resolve_lowering() for a
     // deferred draw), otherwise lowered().
@@ -127,7 +156,13 @@ public:
     float depth_scale() const { return depth_scale_; }
     uint64_t constant_generation() const { return constant_generation_; }
 private:
+    template <size_t Rows>
+    friend struct detail::PooledVertexDrawData;
     VertexDrawData(std::shared_ptr<const VertexProgramSnapshot>, std::vector<std::array<float, 4>>,
+                   float width, float height, float depth_scale, const xshader::VertexGlsl* lowering,
+                   uint64_t constant_generation);
+    // A draw whose `row_count` rows live at `rows`, storage that outlives it (a pool slot); filled by the caller.
+    VertexDrawData(std::shared_ptr<const VertexProgramSnapshot>, const std::array<float, 4>* rows, size_t row_count,
                    float width, float height, float depth_scale, const xshader::VertexGlsl* lowering,
                    uint64_t constant_generation);
     // Stores and returns the decision of a deferred draw: the bounded program when `bounded`, otherwise the strict one.
@@ -140,7 +175,11 @@ private:
     std::shared_ptr<const VertexProgramSnapshot> shader_;
     // Owned by shader_. Null only for a deferred draw that resolve_lowering() has not decided yet.
     mutable std::atomic<const xshader::VertexGlsl*> lowering_;
-    std::vector<std::array<float, 4>> constants_; // only the shader's static bindings, in their order
+    // Only the shader's static bindings, in their order: owned_rows_ for a draw made with the heap, a pool slot's rows
+    // otherwise; rows_ points at whichever holds them (the object never moves: its atomic forbids it).
+    std::vector<std::array<float, 4>> owned_rows_;
+    const std::array<float, 4>* rows_ = nullptr;
+    size_t row_count_ = 0;
     float width_, height_, depth_scale_;
     uint64_t constant_generation_;
 };

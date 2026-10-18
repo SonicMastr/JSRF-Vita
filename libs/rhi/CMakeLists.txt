@@ -8,6 +8,7 @@ add_library(rhi_commands STATIC
   src/pass_clear.cpp
   src/validate.cpp
   src/vertex_payload.cpp
+  src/vertex_draw_pool.cpp
   src/vertex_bounds.cpp
   src/native_vertices.cpp
   src/program_uniforms.cpp

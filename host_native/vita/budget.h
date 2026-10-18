@@ -29,6 +29,11 @@ inline constexpr uint32_t kRendererFreeRamBytes = 8u << 20;
 // heap).
 inline constexpr uint32_t kRecordingArenaMib = 8;
 inline constexpr uint32_t kRecordingDraws = 1024;
+// Spec M18-D4a item 1: xd3d8's VertexDrawData pool (libs/xd3d8/src/vertex_program.h kVertexDrawPoolSizes), reserved in
+// the heap at CreateDevice and never freed: 320 small slots of 640 bytes and 1,216 full slots of 3,200 bytes on the
+// Vita (rhi::VertexDrawDataPool::slot_bytes: a slot holds the control block, the object and its rows), 4,096,000 bytes
+// in all. It replaces the heap's own peak of live draws, about 2.6 MB (810 full and 212 small at once on
+// rokkaku_stage.txt), so the 40 MiB heap's margin above shrinks by about 1.5 MB.
 void log_free_memory(const char* phase);
 // One log line with newlib's heap state: bytes obtained from the system, in use, free (and the largest single free
 // block, which mallinfo does not report, is bounded by the free total). Fragmentation shows as a large free total

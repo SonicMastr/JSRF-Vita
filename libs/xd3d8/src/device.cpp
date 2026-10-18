@@ -11,6 +11,7 @@
 #include "guest_ptr.h"
 #include "shaders.h"
 #include "surfaces.h"
+#include "vertex_program.h"
 #include "xd3d8/xd3d8.h"
 
 namespace xd3d8 {
@@ -98,6 +99,8 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, GuestPtr<D3DPRE
     if (d.depth_target) detail::add_internal_ref(reinterpret_cast<D3DResource*>(d.depth_target));
     d.token = xkrnl::ExAllocatePool(16);
     d.refcount = 1;
+    // Spec M18-D4a item 1: the VertexDrawData pool's slots, reserved now, before the game loads its data.
+    detail::vertex_draw_pool();
     detail::mark_device_created();
     detail::load_default_state(d);   // spec M3b-D7: what 0x001919C0 does inside the original CreateDevice
     d.vblank.start();

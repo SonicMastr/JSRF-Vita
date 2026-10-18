@@ -378,7 +378,8 @@ void code_vertex_data(Codec& c, ProgramTable& table, std::shared_ptr<const rhi::
         height = data->height();
         depth_scale = data->depth_scale();
         generation = data->constant_generation();
-        constants = data->constants();
+        const rhi::ConstantRows rows = data->constants();
+        constants.assign(rows.begin(), rows.end());
     }
     c.u32(program);
     if (program == kNoProgram) return;

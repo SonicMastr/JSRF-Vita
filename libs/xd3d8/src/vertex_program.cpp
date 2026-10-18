@@ -7,6 +7,7 @@
 #include <xshader/batch.h>
 #include <xshader/xshader.h>
 #include <rhi/vertex_payload.h>
+#include <rhi/vertex_draw_pool.h>
 
 #include <algorithm>
 #include <cstring>
@@ -142,6 +143,14 @@ uint32_t part_size(uint32_t count, size_t thread_count) {
 
 }  // namespace
 
+rhi::VertexDrawDataPool& vertex_draw_pool() {
+    // Never destroyed: a draw's data outlives its recording (the FrameQueue and the renderers keep draws), and each
+    // slot goes back to the pool when its last owner lets go, which may be after any teardown. Sized by
+    // kVertexDrawPoolSizes (vertex_program.h).
+    static rhi::VertexDrawDataPool* const pool = new rhi::VertexDrawDataPool(kVertexDrawPoolSizes);
+    return *pool;
+}
+
 void write_viewport_constants(Device& d) {
     if (d.params.MultiSampleType != kMultisampleNone)
         xkrnl::warn_once("write_viewport_constants", d.params.MultiSampleType,
@@ -242,7 +251,8 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
         // game thread, which the heavy scenes bind, only owns the constants and copies the vertices. Everything that
         // can refuse the draw still runs before the arena is touched: a draw the snapshot refuses leaves it as it was.
         std::string snapshot_reason;
-        auto data = rhi::VertexDrawData::create_deferred(shader.gpu_program,d.state.vs_constants,
+        // Spec M18-D4a item 1: from the pool's slots, with create_deferred's contract and result.
+        auto data = vertex_draw_pool().create_deferred(shader.gpu_program,d.state.vs_constants,
             space.width,space.height,space.zscale,snapshot_reason,d.state.vs_constant_generation);
         if (!data) {
             const std::string what = snapshot_reason + "; draw skipped (range)";

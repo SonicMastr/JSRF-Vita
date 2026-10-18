@@ -41,6 +41,9 @@ uint32_t largest_magnitude(const std::array<float, 4>* rows, size_t count) {
 #endif
     return largest;
 }
+bool rows_bounded(const ConstantRows& rows) {
+    return largest_magnitude(rows.data(), rows.size()) <= xshader::kBoundedMagnitudeBits;
+}
 bool rows_bounded(const std::vector<std::array<float, 4>>& rows) {
     return largest_magnitude(rows.data(), rows.size()) <= xshader::kBoundedMagnitudeBits;
 }
@@ -120,10 +123,20 @@ std::shared_ptr<const VertexProgramSnapshot> VertexProgramSnapshot::create(const
 VertexDrawData::VertexDrawData(std::shared_ptr<const VertexProgramSnapshot> shader,
     std::vector<std::array<float, 4>> constants, float width, float height, float depth_scale,
     const xshader::VertexGlsl* lowering, uint64_t constant_generation)
-    : shader_(std::move(shader)), lowering_(lowering), constants_(std::move(constants)),
+    : shader_(std::move(shader)), lowering_(lowering), owned_rows_(std::move(constants)),
+      rows_(owned_rows_.data()), row_count_(owned_rows_.size()),
       width_(width), height_(height), depth_scale_(depth_scale), constant_generation_(constant_generation) {}
+VertexDrawData::VertexDrawData(std::shared_ptr<const VertexProgramSnapshot> shader, const std::array<float, 4>* rows,
+    size_t row_count, float width, float height, float depth_scale, const xshader::VertexGlsl* lowering,
+    uint64_t constant_generation)
+    : shader_(std::move(shader)), lowering_(lowering), rows_(rows), row_count_(row_count),
+      width_(width), height_(height), depth_scale_(depth_scale), constant_generation_(constant_generation) {}
+bool VertexDrawData::valid_target(float width, float height, float depth_scale) {
+    return std::isfinite(width) && std::isfinite(height) && std::isfinite(depth_scale) && width > 0 && height > 0 &&
+           depth_scale > 0;
+}
 bool VertexDrawData::constants_supported() const {
-    for (const auto& constant : constants_)
+    for (const auto& constant : constants())
         if (!VertexConstantRegisters::row_supported(constant.data())) return false;
     return true;
 }
@@ -156,8 +169,7 @@ std::shared_ptr<const VertexDrawData> VertexDrawData::create_owned(std::shared_p
     uint64_t constant_generation) {
     reason.clear();
     if (!shader) { reason = "vertex snapshot has no program"; return {}; }
-    if (!std::isfinite(width) || !std::isfinite(height) || !std::isfinite(depth_scale) ||
-        width <= 0 || height <= 0 || depth_scale <= 0) {
+    if (!valid_target(width, height, depth_scale)) {
         reason = "vertex snapshot has invalid target dimensions";
         return {};
     }
@@ -187,11 +199,11 @@ const xshader::VertexGlsl& VertexDrawData::resolve_lowering(const uint8_t* verti
                                                             const VertexLayout& layout) const {
     if (const auto* decided = lowering_.load(std::memory_order_acquire)) return *decided;
     // Cheapest first: the constants are already owned and few; the vertex bytes are scanned only if they pass.
-    return decide_lowering(rows_bounded(constants_) && VertexBoundsScan(layout).bounded(vertices, vertex_count));
+    return decide_lowering(rows_bounded(constants()) && VertexBoundsScan(layout).bounded(vertices, vertex_count));
 }
 const xshader::VertexGlsl& VertexDrawData::resolve_lowering_proved(bool vertices_bounded) const {
     if (const auto* decided = lowering_.load(std::memory_order_acquire)) return *decided;
     // The caller's verdict covers the vertex bytes; the constants are this draw's own and are checked here.
-    return decide_lowering(vertices_bounded && rows_bounded(constants_));
+    return decide_lowering(vertices_bounded && rows_bounded(constants()));
 }
 } // namespace rhi
