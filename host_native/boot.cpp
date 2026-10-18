@@ -530,10 +530,7 @@ int boot(const Options& o) {
     const uint32_t recording_arena_mib = o.recording_arena_mib.value_or(kDefaultRecordingArenaMib);
     const uint32_t recording_budget = o.recording_budget.value_or(kDefaultRecordingBudget);
     rhi::FrameReservation recording_reservation;
-    if (recording_arena_mib != 0) {
-        recording_reservation.arena_bytes = size_t(recording_arena_mib) << 20;
-        recording_reservation.draws = vita::kRecordingDraws;
-    }
+    if (recording_arena_mib != 0) recording_reservation = {size_t(recording_arena_mib) << 20, vita::kRecordingDraws};
     // Spec M17-D5a: on the Vita each recording's arena is a memblock of its own, allocated now, before the queue and any
     // guest thread, and lent to one recording for the run (never freed). The gxm renderer maps them and draws the runs
     // in place; GLES2's are cached. Desktop hosts and the observers keep heap arenas (host_common/frame_arena_plan.h).

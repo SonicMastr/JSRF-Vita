@@ -150,8 +150,9 @@ TEST_CASE("render-target driver memory is one unmapped contiguous block per size
     CHECK(budget.sizes[1].width == 960);
     CHECK(budget.sizes[1].height == 544);
     for (const m17::TargetSizeBudget& size : budget.sizes) {
-        const m17::Pool& block =
-            pool(budget, "render-target-" + std::to_string(size.width) + "x" + std::to_string(size.height));
+        // A named string: GCC's -Wdangling-reference cannot tell that the result does not refer to a temporary argument.
+        const std::string name = "render-target-" + std::to_string(size.width) + "x" + std::to_string(size.height);
+        const m17::Pool& block = pool(budget, name);
         CHECK(block.memory == m17::PoolMemory::Contiguous);
         CHECK(block.mapping == m17::PoolMapping::Unmapped);
         CHECK(block.requested == size.driver_bytes);

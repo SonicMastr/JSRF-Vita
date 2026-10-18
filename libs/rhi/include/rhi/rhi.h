@@ -438,6 +438,11 @@ void last_color_clear(const FrameList& frame, float rgba[4]);
 // and recycled-storage backpressure instead. Thread-safe after startup configuration.
 // The storage each recording of a FrameQueue is given when it is first acquired (FrameList::reserve).
 struct FrameReservation {
+    // A constructor rather than an aggregate, so `{arena_bytes, draws}` leaves the blocks empty without GCC's
+    // -Wmissing-field-initializers (-Wextra) warning for the member it does not name.
+    FrameReservation() = default;
+    FrameReservation(size_t arena, size_t draw_records, std::vector<ArenaBlock> lent = {})
+        : arena_bytes(arena), draws(draw_records), blocks(std::move(lent)) {}
     size_t arena_bytes = 0;   // 0: no fixed reservation; recordings grow as they need
     size_t draws = 0;
     // Spec M17-D5a: the storage the host allocated for the arenas (the PS Vita's memblocks), one block per recording.
