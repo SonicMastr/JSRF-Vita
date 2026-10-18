@@ -14,7 +14,7 @@
 
 - **GLSL must not change.** The GLES2 GLSL emitted by `build_glsl_vertex`, `build_combiner_source(GlslEs)`, `build_stage_source` and the fixed programs stays byte-identical through M17. It is pinned by Task 1's digest test (M17-D9).
 - **No device compile.** No program is compiled on the device (M17-D11). Every miss follows M17-D11 exactly: a bounded miss falls back to strict; a fragment miss draws magenta; a missing vertex program or a patch failure makes `execute()` fail.
-- **Memory placement.** GPU memory comes only from CDRAM or `USER_MAIN_PHYCONT_NC_RW` (M17-D3). Render-target driver memory is one unmapped contiguous memblock per target. `kHeapBytes` and the guest block do not change.
+- **Memory placement.** GPU memory comes only from CDRAM or `USER_MAIN_PHYCONT_NC_RW` (M17-D3), and, since M17-D5a (Phase 5a), the frame arenas: one uncached `USER_RW_UNCACHE` memblock per recording that the host allocates at boot and the renderer maps READ. Render-target driver memory is one unmapped contiguous memblock per target. The guest block does not change; `kHeapBytes` drops from 64 to 40 MiB by M17-D5a, which moves the arenas' 24 MiB out of the heap.
 - **No hidden waits.** `sceGxmFinish` is used only at teardown (M17-D2). Allocation failures inside `execute()` wait with `sceGxmNotificationWait`, retry once, then fail with the pool and byte count named.
 - **Game data stays out of the repository** (AGENTS rule 3). This covers identities, miss files, banks, recordings, probes and traces. Every tool that writes them refuses paths inside the repository.
 - **Discrete decisions are exact.** Alpha-test kill/keep and the LSB mux are exact; colour math is within 2/255 of `xshader::combiner` (M17-D1).
@@ -737,6 +737,117 @@ All files are C++17 with no libgxm include. Types that mirror libgxm enums are p
 - [ ] **Step 3 (D15.5):** Run deterministic probe runs, every 100 frames, on both renderers with `--gxm-gles2-compat`. Compare with the M17-D16 tolerances. Expect PASS, or a known-deviation entry with a cause found by replay. (2026-10-18: FAIL. Two causes found and removed under compat (the fixed-function viewport origin, which also explains the speech bubble's 1 px edge, and the W clamp); edge coverage flips and small regions remain, and the probe runs without hash logs drop frames, so the next comparison must be drop-free. Spikes note.)
 - [ ] **Step 4:** Take a parity measurement with D17's method (three interleaved runs each, Console Size). Record it; it blocks nothing. (2026-10-18: a DevKit Size baseline of the gated build is in the spikes note; Console Size not yet run.)
 - [ ] **Step 5:** Compare display queue depth 3 against 4 the same way. Record the choice.
+
+---
+
+## Phase 5a: zero-copy frame arenas (spec M17-D5a)
+
+Added 2026-10-17 after spike S6 (spikes note "S6"). The recordings' vertex and index runs are drawn where the arenas hold
+them: on the Vita every recording's arena is an 8 MiB memblock the host allocates at boot (`USER_RW_UNCACHE` mapped READ
+for gxm, cached `USER_RW` for gles2), the gxm renderer passes a vertex notification at every `sceGxmEndScene`, and the render
+loop parks each executed recording until the vertex notification of its frame's last scene. The tasks run in this order,
+each test first, each its own commit. Nothing here shapes emitted Cg, so the emitter digest must not change: the
+`gxm_build_identity` ctest and the digest the build prints are checked against main after Task 40.
+
+### Task 36: FrameList on a block
+
+**Files:**
+- Modify: `libs/rhi/include/rhi/rhi.h`, `libs/rhi/src/frame_list.cpp` (`rhi::ArenaBlock`, `rhi::ArenaView`, `FrameList::bind_block`, the spill)
+- Modify: the readers that bound `const std::vector<uint8_t>&`: `libs/rhi/src/opaque_alpha.{h,cpp}` (`opaque_stage_vertices`), `libs/rhi/src/gles2/texture_store.{h,cpp}` (`TextureStore::upload`), `libs/rhi/src/sdlgpu/frame_upload.cpp`; `host_common/frame_record.cpp` (copies the view's bytes)
+- Test: `tests/rhi/test_frame_arena_block.cpp`; the tests that compared `arena()` with a vector compare its bytes
+
+**Interfaces:**
+- Produces:
+  - `struct ArenaBlock { uint8_t* data; size_t bytes; size_t guard_bytes; }`: lent storage, `bytes` of arena followed by `guard_bytes` the arena never records into (the GPU's overfetch guard);
+  - `class ArenaView` with `data()`, `size()`, `capacity()`, `empty()`, `max_size()`, `begin()`, `end()` and `operator[]`, made implicitly from a `const std::vector<uint8_t>&` (tests and texture uploads pass vectors);
+  - `ArenaView FrameList::arena() const`, `void FrameList::bind_block(const ArenaBlock&)` (an empty recording only), `const ArenaBlock& FrameList::block() const`, `bool FrameList::outgrew_block() const`.
+- Rules: `append` and `allocate` keep their contracts (4-byte aligned ranges, offsets from the arena's start). On a block, `allocate` writes nothing and alignment padding is not zeroed; `reserve` never touches the arena (the draw and command vectors are still reserved). A range that would end past the block spills: the arena continues in a heap vector holding a copy of the bytes recorded so far, and `outgrew_block()` is true until `reset()`. `reset()` returns the recording to its block and frees the spill's vector. A moved recording takes its block with it; a copied one owns its bytes on the heap.
+
+- [ ] **Step 1:** Write the tests:
+  - append on a block writes the bytes in the block at 4-byte aligned offsets, and leaves the padding bytes as they were (the block filled with 0xCD first);
+  - allocate on a block returns the range and writes nothing to it;
+  - `reserve` on a block keeps `data()` and `capacity()` (the block) whatever it is asked for;
+  - a frame that outgrows its block continues on the heap with every byte it recorded, and `outgrew_block()` is set;
+  - `reset()` keeps the block and clears `outgrew_block()`; the next frame records into the block again;
+  - moving a bound recording moves the block; copying one gives a heap copy with the same bytes;
+  - `absorb_resources` into a bound frame within the queue's limits (`capacity()`) stays in the block;
+  - `opaque_stage_vertices`, `TextureStore::upload` and the SDL GPU upload accept the view.
+- [ ] **Step 2:** Run; expect FAIL (it does not compile). Implement. Run both presets; expect PASS. Commit.
+
+### Task 37: FrameQueue lends each block to one recording
+
+**Files:**
+- Modify: `libs/rhi/include/rhi/rhi.h` (`FrameReservation::blocks`), `libs/rhi/src/frame_queue.cpp`
+- Test: `tests/rhi/test_arena_bounds.cpp`
+
+**Interfaces:**
+- Produces: `FrameReservation { size_t arena_bytes; size_t draws; std::vector<ArenaBlock> blocks; }`. A fresh recording takes the next block not yet lent (under the queue's lock) instead of reserving `arena_bytes`; a fresh recording beyond the blocks reserves `arena_bytes` on the heap as before. Blocks need a fresh-recording budget (the queue then keeps every returned recording, so a block is never discarded); a queue given blocks without one stops at construction. `push` counts a frame that outgrew its block as "over their reservation".
+
+- [ ] **Step 1:** Write the tests:
+  - the three fresh recordings of a queue with three blocks are bound to the three blocks, one each, in order;
+  - recycled and re-acquired, the recordings come back on the same blocks, and no block is ever lent twice at once;
+  - a fourth fresh recording (budget 4, three blocks) reserves a heap arena;
+  - a dropped frame returns to the spares on its block, and its target passes move into the receiving frame's block;
+  - a frame that outgrew its block is counted in `frames_over_reservation`.
+- [ ] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS. Commit.
+
+### Task 38: arena fences and the render loop's parking
+
+**Files:**
+- Modify: `libs/rhi/include/rhi/rhi.h` (`Backend::arena_fence`, `arena_fence_passed`, `wait_arena_fence`), `host_common/frame_recorder.cpp` (forwards them), `host_common/render_loop.{h,cpp}` (parking, `LoopResult` counters), `host_native/boot.cpp` (the exit line)
+- Test: `tests/host_common/test_render_loop.cpp`
+
+**Interfaces:**
+- Produces: `virtual uint32_t arena_fence()` (0 when the backend reads nothing of the frame after `execute()`: GLES2, null, SDL GPU), `virtual bool arena_fence_passed(uint32_t)` (never waits), `virtual void wait_arena_fence(uint32_t)` (the loop passes the newest fence it holds, which is the newest submitted serial, M17-D2). `LoopResult` gains `recordings_parked`, `parked_peak`, `fence_waits` and `fence_wait_ns`; jsrf-native logs `render: recordings parked <n> (at most <m> at once), arena fence waits <k> (<ms> ms)` at exit.
+
+- [ ] **Step 1:** Write the tests, with a fake backend whose fences pass when the test says:
+  - fence 0 recycles the frame at once;
+  - a parked recording returns only after its fence passed, recycled at the top of a turn without a wait;
+  - parked recordings return oldest first;
+  - with the queue empty and a recording parked, the loop waits for the newest parked fence, never an older one, and recycles what passed;
+  - no wait while the queue has a frame to execute;
+  - a dropped frame is recycled by `push` at once and never parked;
+  - the counters.
+- [ ] **Step 2:** Run; expect FAIL. Implement. Run both presets; expect PASS. Commit.
+
+### Task 39: the gxm renderer's vertex notification and fence
+
+**Files:**
+- Modify: `libs/rhi/src/gxm/m17/vita/device.h` (`SceneSerials::vertex_word`, notification region entry 2), `device_vita.cpp` (zeroes it), `scene_vita.cpp` and `display_vita.cpp` (every `sceGxmEndScene` passes `{vertex_word, next}` beside `{word, next}`), `renderer_vita.cpp` (the three Backend calls)
+- Test: shim assertions in `tests/cmake/vita_gxm/scene_tests.cpp`, `test_display.cpp` and `test_renderer.cpp`
+
+- [ ] **Step 1:** Write the shim tests:
+  - every `sceGxmEndScene`, the present's included, passes both notifications with the same serial, the vertex one on region entry 2;
+  - `arena_fence()` is 0 after a frame that drew nothing in place, otherwise the frame's last (present) serial;
+  - `arena_fence_passed` stays false while only the fragment notification has completed and turns true when the vertex word reaches the fence;
+  - `wait_arena_fence` waits on the vertex word for the newest submitted serial.
+- [ ] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS. Commit.
+
+### Task 40: the gxm renderer draws the runs in place; 2 MiB slots
+
+**Files:**
+- Modify: `libs/rhi/include/rhi/rhi.h` (`GpuOptions::frame_arenas`), `libs/rhi/src/gxm/m17/budget.{h,cpp}` (`PoolMemory::UncachedMain`, pools `frame-arena-<i>` mapped READ, slots of 2 MiB), `vita/device.h` and `device_vita.cpp` (maps each host block READ once, logs its line, unmaps it at teardown and never frees it), `vita/draw_vita.{h,cpp}` (in place or the slot path; the FVL proof by `VertexBoundsScan::bounded` in place), `statistics.{h,cpp}` (the arena line)
+- Modify: `tests/cmake/vita_gxm/gxm_shim_memory.cpp` (user memory may be mapped only when uncached, `USER_RW_UNCACHE`)
+- Test: `tests/rhi/test_gxm_budget.cpp`, `tests/cmake/vita_gxm/test_device.cpp`, `test_draws_emitter.cpp` and `test_renderer.cpp`
+
+- [ ] **Step 1:** Write the tests:
+  - budget: three 2 MiB slots (8 MiB of contiguous memory with the two driver blocks, room for 18 more sizes); one `frame-arena-<i> uncached-main read <bytes>` pool per block, outside the CDRAM and contiguous totals, counted as a memblock;
+  - device: each frame arena mapped READ exactly once and logged, unmapped at teardown and not freed; the shim refuses to map cached user memory;
+  - emitter: a draw whose vertex and index runs lie in a mapped arena binds the run itself as its stream base and passes the index pointer into the arena, with no slot reservation for either; the same draw from a heap frame copies into the slot; a frame that outgrew its block takes the slot path; every stream and index pointer the shim sees lies in a mapped range;
+  - an undecided FVL draw in place is decided as `VertexBoundsScan::bounded` decides it, bounded and strict;
+  - renderer: the end-to-end frame on a mapped block puts no run in a slot, and `arena_fence()` is its present serial.
+- [ ] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS. Check the emitter digest is main's. Commit.
+
+### Task 41: the Vita host's frame arenas
+
+**Files:**
+- Create: `host_common/frame_arenas.h` (the portable plan: how many blocks, their size, cached or uncached, from the platform, the renderer, `--recording-budget`, `--recording-arena` and the census), `host_native/vita/frame_arenas.{h,cpp}` (allocates the blocks, zeroes each guard page, logs)
+- Modify: `host_native/vita/budget.h` (`kHeapBytes` 64 -> 40 MiB), `host_native/boot.cpp` (the blocks before the queue and any guest thread; the reservation lends them; gxm maps them), `host_native/CMakeLists.txt`, README (memory, log lines)
+- Test: `tests/host_common/test_frame_arenas.cpp`
+
+- [ ] **Step 1:** Write the tests: the Vita's default plan is three 8 MiB blocks with a 4 KiB guard (an arena of 8,384,512 bytes), uncached for gxm and cached for gles2 and null; no blocks with `--recording-budget 0`, `--recording-arena 0`, the census or the identity collector, or on a desktop; `--recording-budget 4` gives four; `--recording-arena <n>` sizes them.
+- [ ] **Step 2:** Run; expect FAIL. Implement. Run both presets, the shim, the portable check and the Vita build; expect PASS. Commit.
+- [ ] **Step 3 (devkit owner):** A-B-A-B on fast_route213 (three 180 s runs an arm, `--catch-up 1`, DevKit Size, a reboot before every run, the fast state): main's gxm, zero-copy gxm, main's GLES2 and zero-copy GLES2, gxm with `--gxm-strict-bank`, zero misses and `--gxm-scope-windows`; two `--deterministic` probe runs, copy (main) and zero-copy, byte-identical at frames 400, 1300, 1600 and 2000; one Console Size run of zero-copy gxm for the memory lines. Record the results in the spikes note's S6 section.
 
 ---
 
