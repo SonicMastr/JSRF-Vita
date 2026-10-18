@@ -3,7 +3,10 @@
 // 600 presented frames by default (10 s at 59.94 Hz); Vita uses a shorter window (M15 criterion 5). With the draw-tick
 // hook installed (logic catch-up, spec M16-D12) it ends ", game <T> ticks/s": the game's mode-0 ticks per real second
 // over the same window, which differs from the shown rate once ticks run without a shown frame. The prefix never
-// changes (device scripts parse "frame (\d+): ([\d.]+) fps"); without the hook the suffix is omitted.
+// changes (device scripts parse "frame (\d+): ([\d.]+) fps"); without the hook the suffix is omitted. With a game-tick
+// reader (spec M18-D10) the line then ends ", tick <k>": the game's own tick counter game+0x87E0 when the line is
+// written, so a window can be chosen by scene time when catch-up decouples frames from ticks (M18-D0); it is left out
+// while the game object does not exist yet.
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -26,6 +29,8 @@ public:
     // The count of game ticks so far (the draw-tick hook's draw_tick_count); read from the render thread. Set before the
     // first on_frame; without it the line has no ticks/s suffix.
     void set_tick_counter(std::function<uint64_t()> game_tick_count) { tick_count_ = std::move(game_tick_count); }
+    // The game's tick counter (pacing/game_tick.h read_game_tick), for the ", tick <k>" field; nullopt leaves it out.
+    void set_game_tick(std::function<std::optional<uint32_t>()> game_tick) { game_tick_ = std::move(game_tick); }
 
     // Called once per presented frame with the total count and the host time. Returns the line to log when
     // frames_per_line frames have passed since the last line (or since the first call).
@@ -40,6 +45,7 @@ private:
     uint64_t last_game_ticks_ = 0;
     std::function<uint64_t()> tick_count_;
     uint64_t last_tick_count_ = 0;
+    std::function<std::optional<uint32_t>()> game_tick_;
 };
 
 }  // namespace host

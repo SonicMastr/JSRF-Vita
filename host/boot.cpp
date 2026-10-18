@@ -35,6 +35,7 @@
 #include "lockstep/zcache.h"
 #include "log.h"
 #include "pacing/draw_tick.h"
+#include "pacing/game_tick.h"
 #include "patch/ab_harness.h"
 #include "patch/fs_rewrite.h"
 #include "patch/game_replacements.h"
@@ -763,6 +764,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         return uint64_t(ticks);
     });
     if (draw_tick_hook) stats.set_tick_counter([] { return pacing::draw_tick_count(); });
+    stats.set_game_tick([] { return pacing::read_game_tick(); });   // spec M18-D10: ", tick <k>"
     // M18's instruments (spec M18-D1): the render thread's part, at every presented frame and at the end.
     static RunMeasurements measurements(o, rt.frames());
     RenderLoopHooks hooks;

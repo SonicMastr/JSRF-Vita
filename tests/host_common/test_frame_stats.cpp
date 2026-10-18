@@ -88,3 +88,32 @@ TEST_CASE("FrameStats leaves the suffix out when no tick counter is set") {
     FakeGameClock clock;
     CHECK(line_after_ten_seconds(clock).find("ticks/s") == std::string::npos);
 }
+
+// Spec M18-D10: with a game-tick reader the line ends ", tick <k>", the game's own counter game+0x87E0, after the
+// ticks/s field when there is one, and leaves it out while the game object does not exist.
+TEST_CASE("M18-D10: FrameStats ends the line with the game's tick when a tick reader is set") {
+    FakeGameClock clock;
+    std::optional<uint32_t> tick;   // no game object yet
+    host::FrameStats stats([&clock] { return clock.ticks(); }, 300);
+    stats.set_game_tick([&tick] { return tick; });
+    CHECK_FALSE(stats.on_frame(1, clock.host_ns).has_value());
+    clock.host_ns = 10'010'000'000;
+    REQUIRE(stats.on_frame(601, clock.host_ns) == "frame 601: 59.94 fps, game QPC drift 0.00%");
+    tick = 3617u;
+    clock.host_ns = 20'020'000'000;
+    REQUIRE(stats.on_frame(1201, clock.host_ns) == "frame 1201: 59.94 fps, game QPC drift 0.00%, tick 3617");
+
+    uint64_t game_ticks_seen = 0;
+    host::FrameStats with_hook([&clock] { return clock.ticks(); }, 300);
+    with_hook.set_tick_counter([&game_ticks_seen] { return game_ticks_seen; });
+    with_hook.set_game_tick([&tick] { return tick; });
+    clock.host_ns = 0;
+    CHECK_FALSE(with_hook.on_frame(1, clock.host_ns).has_value());
+    clock.host_ns = 10'010'000'000;
+    game_ticks_seen = 600;
+    tick = 4217u;
+    const auto line = with_hook.on_frame(391, clock.host_ns);
+    REQUIRE(line.has_value());
+    CHECK(*line == "frame 391: 38.96 fps, game QPC drift 0.00%, game 59.94 ticks/s, tick 4217");
+    CHECK(line->rfind("frame 391: 38.96 fps", 0) == 0);   // the prefix device scripts parse is unchanged
+}

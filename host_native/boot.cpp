@@ -50,6 +50,7 @@
 #include "lockstep/zcache.h"
 #include "log.h"
 #include "pacing/draw_tick.h"
+#include "pacing/game_tick.h"
 #include "patch/row_choice.h"
 #include "patch/xdk_policy.h"
 #include "platform.h"
@@ -748,6 +749,7 @@ int boot(const Options& o) {
     FrameStats stats([] { return game_ticks(); });
 #endif
     if (draw_tick_hook) stats.set_tick_counter([] { return pacing::draw_tick_count(); });
+    stats.set_game_tick([] { return pacing::read_game_tick(); });   // spec M18-D10: ", tick <k>"
     VitaCaptureControl capture_control;
     // M18's instruments (spec M18-D1): the render thread's part, at every presented frame and at the end.
     static RunMeasurements measurements(o, frames);
