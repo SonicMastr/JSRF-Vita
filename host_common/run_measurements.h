@@ -12,6 +12,10 @@
 
 namespace host {
 
+// What the instruments set in the libraries before the guest starts (both boots call it after xd3d8::set_services):
+// --d3d-discard's xd3d8::set_discard_recording, with its log line.
+void set_up_measurements(const Options& o);
+
 class RunMeasurements {
 public:
     // `queue` is the run's frame queue; it must outlive this object (both live until the process ends).

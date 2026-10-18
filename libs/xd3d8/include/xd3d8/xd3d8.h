@@ -44,6 +44,13 @@ void set_gpu_vertex_recording(bool enabled);
 using SwapBegan = void (*)();
 using SwapEnded = void (*)(uint64_t frame);
 void set_swap_observers(SwapBegan began, SwapEnded ended);
+// Spec M18-D1 (--d3d-discard, a measurement mode refused with --deterministic, --probe-frames and --record-frames): with
+// it on, xd3d8 records no draw and no texture. Every draw entry returns right after its counters (DrawCounters, the
+// "d3d: first ..." lines), End records nothing, and CreateTexture creates no rhi texture, so nothing is ever uploaded;
+// the frames keep their passes, clears and Present, and Swap paces as before. Nothing the game can see changes: the
+// shadow globals, every return value and Swap's waits are the same, so the guest runs exactly the same code. Set before
+// the guest runs.
+void set_discard_recording(bool discard);
 
 const std::vector<xkrnl::XdkReplacement>& replacements();
 

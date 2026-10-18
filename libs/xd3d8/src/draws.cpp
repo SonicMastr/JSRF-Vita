@@ -76,6 +76,7 @@ void write_register(detail::ImmediateDraw& im, INT reg, const float v[4], const 
 void XBOXAPI D3DDevice_DrawVertices(DWORD PrimitiveType, UINT StartVertex, UINT VertexCount) {
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawVertices")) return;
     count(detail::kDrawVertices, PrimitiveType, VertexCount);
+    if (detail::discard_recording()) return;   // spec M18-D1: after the counters, nothing (xd3d8.h)
     detail::Device& d = detail::device();
     detail::DrawRequest r;
     r.primitive = PrimitiveType;
@@ -88,6 +89,7 @@ void XBOXAPI D3DDevice_DrawVertices(DWORD PrimitiveType, UINT StartVertex, UINT 
 void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const uint16_t> pIndexData) {
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawIndexedVertices")) return;
     count(detail::kDrawIndexedVertices, PrimitiveType, VertexCount);
+    if (detail::discard_recording()) return;
     if (!pIndexData) {
         xkrnl::warn_once("D3DDevice_DrawIndexedVertices", 0, "no index data; nothing drawn");
         return;
@@ -108,6 +110,7 @@ void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, Gue
                                       UINT VertexStreamZeroStride) {
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawVerticesUP")) return;
     count(detail::kDrawVerticesUP, PrimitiveType, VertexCount);
+    if (detail::discard_recording()) return;
     // The *UP draws hand their vertices over: the call itself bounds what is read (the game never uses them, survey
     // §2.2).
     detail::DrawRequest r;
@@ -122,6 +125,7 @@ void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCou
                                              GuestPtr<const BYTE> pVertexStreamZeroData, UINT VertexStreamZeroStride) {
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawIndexedVerticesUP")) return;
     count(detail::kDrawIndexedVerticesUP, PrimitiveType, VertexCount);
+    if (detail::discard_recording()) return;
     if (!pIndexData || VertexCount == 0) return;
     const uint16_t* indices = pIndexData.get();
     // D3D reads up to the largest index, so that is the extent the call vouches for.
@@ -174,7 +178,7 @@ void XBOXAPI D3DDevice_End() {
     // The "d3d: first Begin/End" line keeps M3a's count of SetVertexData calls.
     if (valid_primitive(d.immediate.primitive, "D3DDevice_End")) {
         count(detail::kDrawBeginEnd, d.immediate.primitive, d.immediate.data_calls);
-        detail::record_immediate(d);
+        if (!detail::discard_recording()) detail::record_immediate(d);
     }
     d.immediate = detail::ImmediateDraw{};
 }

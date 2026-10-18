@@ -16,6 +16,7 @@ namespace {
 Services g_services;
 SwapBegan g_swap_began = nullptr;   // spec M18-D1's phase timers (set_swap_observers)
 SwapEnded g_swap_ended = nullptr;
+bool g_discard_recording = false;   // spec M18-D1's --d3d-discard (set_discard_recording)
 
 float channel(D3DCOLOR color, int shift) {
     return float((color >> shift) & 0xFF) / 255.0f;
@@ -33,9 +34,11 @@ void set_swap_observers(SwapBegan began, SwapEnded ended) {
     g_swap_began = began;
     g_swap_ended = ended;
 }
+void set_discard_recording(bool discard) { g_discard_recording = discard; }
 
 namespace detail {
 bool gpu_vertex_recording_enabled() { return g_services.gpu_vertex_recording; }
+bool discard_recording() { return g_discard_recording; }
 
 rhi::FrameList acquire_recording_frame() {
     return g_services.frames ? g_services.frames->acquire_frame() : rhi::FrameList{};

@@ -176,6 +176,8 @@ void forget_texture(const void* resource) {
 }
 
 void create_texture_early(const D3DBaseTexture* texture) {
+    // --d3d-discard (spec M18-D1): no draw ever binds it, so no rhi texture is made, and Release finds none to destroy.
+    if (discard_recording()) return;
     if (Device* d = current_device()) d->texture_cache.create(texture, frame());
 }
 

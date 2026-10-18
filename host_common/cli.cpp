@@ -90,7 +90,8 @@ bool on_off_option(std::string_view name) {
 bool flag_option(std::string_view option) {
     constexpr std::string_view flags[] = {"--check-layout", "--hidden-window", "--deterministic", "--unpaced",
                                           "--mute", "--stack-scrub", "--gpu-vertices", "--stock-clocks",
-                                          "--gxm-strict-bank", "--gxm-gles2-compat", "--game-phase-timers"};
+                                          "--gxm-strict-bank", "--gxm-gles2-compat", "--game-phase-timers",
+                                          "--d3d-discard"};
     for (std::string_view flag : flags)
         if (option == flag) return true;
     return on_off_option(option_name(option));
@@ -168,6 +169,7 @@ const char* const kUsage =
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "            [--thread-census <first>-<last>|t<first>-<last>[,...] (PS Vita only)] [--game-phase-timers (normal mode)]\n"
+    "            [--d3d-discard (timing runs only)]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -344,6 +346,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             continue;
         }
         if (a == "--game-phase-timers") { o.game_phase_timers = true; continue; }
+        if (a == "--d3d-discard") { o.d3d_discard = true; continue; }
         if (a == "--gpu-vertices") { o.gpu_vertices = true; continue; }
         if (a == "--stock-clocks") { o.stock_clocks = true; continue; }
         if (a == "--renderer") {
@@ -647,6 +650,12 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     if (o.game_phase_timers && o.deterministic) {
         err = "--game-phase-timers needs normal mode (it installs the draw-tick hook; it cannot be combined with "
               "--deterministic)";
+        return std::nullopt;
+    }
+    // Spec M18-D10: a measurement mode whose frames hold no draw, so nothing may compare them or their images.
+    if (o.d3d_discard && (o.deterministic || !o.probe_frames.empty() || o.record_frames)) {
+        err = "--d3d-discard is for timing runs only; it cannot be combined with --deterministic, --probe-frames or "
+              "--record-frames";
         return std::nullopt;
     }
     if (o.dump_frame && !o.deterministic) {

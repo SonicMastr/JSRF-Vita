@@ -375,6 +375,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     xd3d8::set_services(xd3d8::Services{&rt.frames(), reinterpret_cast<uint8_t*>(uintptr_t(xd3d8::kD3DGlobalsBase)),
                                         reinterpret_cast<const uint8_t*>(uintptr_t(xd3d8::kD3DTablesBase)),
                                         g_frame_lockstep ? &on_frame_presented : nullptr});
+    set_up_measurements(o);   // spec M18-D1: --d3d-discard
     for (const xkrnl::XdkReplacement& r : xd3d8::replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }

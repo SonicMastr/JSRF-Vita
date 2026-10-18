@@ -84,6 +84,8 @@ inline Device& device() {
 }
 // Stops the vblank source and frees everything the device owns (tests; the game never destroys its device).
 void destroy_device();
+// --d3d-discard (xd3d8::set_discard_recording, spec M18-D1): record no draw and no texture (present.cpp).
+bool discard_recording();
 // For Direct3D_CreateDevice only, which fills the device in before it counts as created.
 Device& device_storage();
 void mark_device_created();

@@ -82,3 +82,28 @@ TEST_CASE("M18-D10: --game-phase-timers is a normal-mode flag on both hosts, als
     CHECK_FALSE(parse({"jsrf", "--options", with_value.path.string()}, true, err));
     CHECK(err.find("takes no value") != std::string::npos);
 }
+
+TEST_CASE("M18-D10: --d3d-discard is a timing-run flag: refused with --deterministic, --probe-frames, --record-frames") {
+    std::string err;
+    for (const bool vita : {false, true}) {
+        auto o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-discard"}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_discard);
+        const std::string refusal = "--d3d-discard is for timing runs only; it cannot be combined with --deterministic, "
+                                    "--probe-frames or --record-frames";
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-discard", "--deterministic"}, vita, err));
+        CHECK(err == refusal);
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-discard", "--probe-frames", "100"}, vita, err));
+        CHECK(err == refusal);
+    }
+    // --record-frames needs --deterministic and its folder; with both given, --d3d-discard is still refused.
+    const std::filesystem::path folder = std::filesystem::temp_directory_path();
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--record-frames", "1-10", "--record-dir",
+                       folder.string(), "--d3d-discard"}, false, err));
+    CHECK(err.find("--d3d-discard is for timing runs only") == 0);
+    const ConfigFile cfg("--xbe d.xbe\n--d3d-discard\n--game-phase-timers\n");
+    auto o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_discard);
+    CHECK(o->game_phase_timers);
+}
