@@ -15,16 +15,17 @@ namespace rhi {
 namespace {
 constexpr uint32_t kMagnitudeMask = 0x7FFFFFFFu; // clears the float32 sign bit
 #if JSRF_VERTEX_BOUNDS_NEON
-// How far ahead of its loads a copy asks for the source (PLD, a hint that never faults, even past the end of a range).
-// The frame arena a run comes from was written by the game thread on another core and is mostly not in this core's
-// caches, so without the hint every 32-byte line is a stall; the device measured the copies at 9 to 13 ms per MiB
-// (spikes note, "Render-thread cost per draw"). 256 bytes is eight Cortex-A9 cache lines, four 64-byte steps.
+// How far ahead of its loads a copy asks for the source (PLD, a hint). The frame arena a run comes from was written by
+// the game thread on another core and is mostly not in this core's caches, so without the hint every 32-byte line is a
+// stall; the device measured the copies at 9 to 13 ms per MiB (spikes note, "Render-thread cost per draw"). 256 bytes is
+// eight Cortex-A9 cache lines, four 64-byte steps. Only lines inside the source are asked for: a line past its end is
+// memory bandwidth the game thread could have used.
 constexpr size_t kPrefetchAhead = 256;
-// The address is formed as an integer: it may lie past the end of the source, where pointer arithmetic may not go.
-inline void prefetch_step(const uint8_t* step) {
-    const uintptr_t ahead = reinterpret_cast<uintptr_t>(step) + kPrefetchAhead;
-    __builtin_prefetch(reinterpret_cast<const void*>(ahead));
-    __builtin_prefetch(reinterpret_cast<const void*>(ahead + 32));
+// The two lines kPrefetchAhead past `at`, when the 64-byte step there lies within the `bytes` of `source`.
+inline void prefetch_step(const uint8_t* source, size_t at, size_t bytes) {
+    if (at + kPrefetchAhead + 64 > bytes) return;
+    __builtin_prefetch(source + at + kPrefetchAhead);
+    __builtin_prefetch(source + at + kPrefetchAhead + 32);
 }
 #endif
 
@@ -174,7 +175,7 @@ void copy_run(uint8_t* destination, const uint8_t* source, size_t bytes) {
     size_t at = 0;
 #if JSRF_VERTEX_BOUNDS_NEON
     for (; at + 64 <= bytes; at += 64) {
-        prefetch_step(source + at);
+        prefetch_step(source, at, bytes);
         const uint8x16_t a = vld1q_u8(source + at), b = vld1q_u8(source + at + 16);
         const uint8x16_t c = vld1q_u8(source + at + 32), d = vld1q_u8(source + at + 48);
         vst1q_u8(destination + at, a);
@@ -218,7 +219,7 @@ bool VertexBoundsScan::copy_bounded(uint8_t* destination, const uint8_t* source,
     for (; c + 4 <= shared_chunks; c += 4) {
         const uint8_t* from = source + c * 16;
         uint8_t* to = destination + c * 16;
-        prefetch_step(from);
+        prefetch_step(source, c * 16, shared_chunks * 16);
         const uint8x16_t a = vld1q_u8(from), b = vld1q_u8(from + 16), d = vld1q_u8(from + 32), e = vld1q_u8(from + 48);
         vst1q_u8(to, a);
         vst1q_u8(to + 16, b);
