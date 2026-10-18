@@ -841,7 +841,7 @@ each test first, each its own commit. Nothing here shapes emitted Cg, so the emi
 ### Task 41: the Vita host's frame arenas
 
 **Files:**
-- Create: `host_common/frame_arenas.h` (the portable plan: how many blocks, their size, cached or uncached, from the platform, the renderer, `--recording-budget`, `--recording-arena` and the census), `host_native/vita/frame_arenas.{h,cpp}` (allocates the blocks, zeroes each guard page, logs)
+- Create: `host_common/frame_arena_plan.h` (the portable plan: how many blocks, their size, cached or uncached, from the platform, the renderer, `--recording-budget`, `--recording-arena` and the census), `host_native/vita/frame_arenas.{h,cpp}` (allocates the blocks, zeroes each guard page, logs)
 - Modify: `host_native/vita/budget.h` (`kHeapBytes` 64 -> 40 MiB), `host_native/boot.cpp` (the blocks before the queue and any guest thread; the reservation lends them; gxm maps them), `host_native/CMakeLists.txt`, README (memory, log lines)
 - Test: `tests/host_common/test_frame_arenas.cpp`
 

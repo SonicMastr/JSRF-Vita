@@ -58,6 +58,10 @@
 #include "vita_capture_control.h"
 #include "run_setup.h"
 #include "vita/budget.h"   // constants only, unless on the Vita
+#include "frame_arena_plan.h"
+#if defined(__vita__)
+#include "vita/frame_arenas.h"
+#endif
 #include "symbols/csv.h"
 #include "symbols/symbol_db.h"
 #include "util/file.h"
@@ -524,12 +528,35 @@ int boot(const Options& o) {
 #endif
     // Fixed recordings (rhi::FrameReservation): see vita/budget.h for the sizes and the reason.
     const uint32_t recording_arena_mib = o.recording_arena_mib.value_or(kDefaultRecordingArenaMib);
+    const uint32_t recording_budget = o.recording_budget.value_or(kDefaultRecordingBudget);
     rhi::FrameReservation recording_reservation;
-    if (recording_arena_mib != 0) recording_reservation = {size_t(recording_arena_mib) << 20, vita::kRecordingDraws};
-    static rhi::FrameQueue frames(2, o.recording_budget.value_or(kDefaultRecordingBudget), recording_reservation);
+    if (recording_arena_mib != 0) {
+        recording_reservation.arena_bytes = size_t(recording_arena_mib) << 20;
+        recording_reservation.draws = vita::kRecordingDraws;
+    }
+    // Spec M17-D5a: on the Vita each recording's arena is a memblock of its own, allocated now, before the queue and any
+    // guest thread, and lent to one recording for the run (never freed). The gxm renderer maps them and draws the runs
+    // in place; GLES2's are cached. Desktop hosts and the observers keep heap arenas (host_common/frame_arena_plan.h).
+    host::FrameArenaRequest arena_request;
+#if defined(__vita__)
+    arena_request.vita = true;
+#endif
+    arena_request.renderer = o.renderer == Renderer::Gxm     ? host::FrameArenaRenderer::Gxm
+                             : o.renderer == Renderer::Gles2 ? host::FrameArenaRenderer::Gles2
+                                                             : host::FrameArenaRenderer::Other;
+    arena_request.recording_budget = recording_budget;
+    arena_request.arena_mib = recording_arena_mib;
+    arena_request.observer = !o.rhi_census.empty() || !o.gxm_identity_dir.empty();
+    const host::FrameArenaPlan arena_plan = host::plan_frame_arenas(arena_request);
+    std::vector<rhi::ArenaBlock> frame_arenas;
+#if defined(__vita__)
+    if (arena_plan.blocks != 0 && !vita::allocate_frame_arenas(arena_plan, frame_arenas, err)) return fail(err);
+#endif
+    recording_reservation.blocks = frame_arenas;
+    static rhi::FrameQueue frames(2, recording_budget, recording_reservation);
     // A probed frame is never dropped, so it is the frame asked for (spec M5-D8); nor is a frame being recorded (M17-D18).
     const std::optional<RecordRange> record_range = record_range_of(o);
-    keep_frames_for_run(frames, o.probe_frames, record_range, o.recording_budget.value_or(kDefaultRecordingBudget) != 0);
+    keep_frames_for_run(frames, o.probe_frames, record_range, recording_budget != 0);
     if (!o.rhi_census.empty() || !o.gxm_identity_dir.empty()) frames.preserve_all();
     xd3d8::set_services(xd3d8::Services{&frames, xmem::host<uint8_t>(xd3d8::kD3DGlobalsBase),
                                         xmem::host<const uint8_t>(xd3d8::kD3DTablesBase),
@@ -648,6 +675,8 @@ int boot(const Options& o) {
     gpu_options.probe_dir = o.probe_dir;
     gpu_options.shader_identity_dir = o.shader_identity_dir;
     apply_gxm_options(o, gpu_options);
+    // The gxm renderer maps the uncached arenas and draws from them in place (spec M17-D5a); the others copy.
+    if (arena_plan.uncached) gpu_options.frame_arenas = frame_arenas;
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
     if (o.renderer == Renderer::Gxm) {
