@@ -205,6 +205,7 @@ std::string describe_key(const rhi::gxm::m17::VertexProgramKey& key) {
         text = "NV2A vertex program, " + std::to_string(key.xvs.size()) + " words, " +
                (key.lowering == Lowering::Bounded ? "bounded" : "strict") + " lowering";
         if (key.points) text += ", point list";
+        if (key.gles2_arithmetic) text += ", GLES2 arithmetic (--gxm-gles2-compat)";
         return text;
     }
     const FixedVertexKey& fixed = key.fixed;
@@ -341,15 +342,15 @@ bool GxmIdentityCollector::observe(const rhi::FrameList& frame, std::string& err
         ++counts_.draws;
         const DrawKeys normal = deriver_.derive(frame, draw, false);
         const DrawKeys compat = deriver_.derive(frame, draw, true);
-        // The vertex key reads the compat state only for a fixed-function draw, whose --gxm-gles2-compat key is its
-        // GLES2-arithmetic twin (M17-D1 "vertex arithmetic"); an NV2A key and its strict fallback are the same in both.
-        if (normal.vertex == compat.vertex) {
-            if (!record(normal.vertex, IdentityState::Both, error)) break;
-        } else if (!record(normal.vertex, IdentityState::Normal, error) ||
-                   (compat_states_ != CompatStates::NormalOnly && !record(compat.vertex, IdentityState::Compat, error))) {
-            break;
-        }
-        if (normal.strict_fallback && !record(*normal.strict_fallback, IdentityState::Both, error)) break;
+        // Under --gxm-gles2-compat a vertex key is its GLES2-arithmetic twin (M17-D1 "vertex arithmetic"), and so is a
+        // bounded key's strict fallback; a pre-transformed key has no twin and is the same in both states.
+        const auto record_vertex = [&](const VertexProgramKey& in_normal, const VertexProgramKey& in_compat) {
+            if (in_normal == in_compat) return record(in_normal, IdentityState::Both, error);
+            return record(in_normal, IdentityState::Normal, error) &&
+                   (compat_states_ == CompatStates::NormalOnly || record(in_compat, IdentityState::Compat, error));
+        };
+        if (!record_vertex(normal.vertex, compat.vertex)) break;
+        if (normal.strict_fallback && !record_vertex(*normal.strict_fallback, *compat.strict_fallback)) break;
         if (compat_states_ == CompatStates::NormalOnly) {
             if (!record(normal.fragment, IdentityState::Normal, error)) break;
             continue;

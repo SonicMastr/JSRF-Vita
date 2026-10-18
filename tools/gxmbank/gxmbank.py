@@ -759,10 +759,12 @@ class Builder:
             entry = {'id': entry_id, 'family': family, 'key_hex': key.hex(), 'origins': [origin],
                      'description': description, 'profile': 'sce_vp_psp2' if key[0] < 2 else 'sce_fp_psp2'}
             if family == 'nv2a-vertex':
-                if len(key) < 7 or key[1] > 1 or key[2] > 1:
+                # u8 family, u8 lowering, u8 points, u8 gles2_arithmetic, u32 word count (program_keys.h, format 4).
+                if len(key) < 8 or key[1] > 1 or key[2] > 1 or key[3] > 1:
                     raise BankError('NV2A vertex key %s is malformed' % entry_id)
                 entry['lowering'] = 'bounded' if key[1] else 'strict'
                 entry['points'] = bool(key[2])
+                entry['gles2_arithmetic'] = bool(key[3])
             if family == 'fixed-vertex':
                 # The key's last byte (program_keys.h, bank format 3): the GLES2-arithmetic twin of --gxm-gles2-compat,
                 # compiled at vitaGL's settings (options_for).
@@ -919,6 +921,10 @@ class Builder:
         # NV2A order is part of what both lowerings reproduce (spec M16-D3a; the GLES2 path compiles every NV2A pair,
         # bounded ones included, with fast math off).
         if entry['family'] == 'nv2a-vertex':
+            # The GLES2-arithmetic twin of --gxm-gles2-compat (spec M17-D1): vitaGL's NV2A pair settings (shaderseed
+            # psp2cgc_arguments with the strict profile: -O1, -bestprecision, fast math off).
+            if entry.get('gles2_arithmetic'):
+                return ['-O%d' % level, '-bestprecision', '-nofastmath']
             return ['-O%d' % level, '-nofastmath']
         # Stage and combiner programs compare their alpha with the alpha test's exact threshold, so the order of the
         # alpha's multiplies must be the source's (fast math may reassociate texel1 * (texel0 * diffuse)). It costs a
@@ -935,7 +941,7 @@ class Builder:
     @staticmethod
     def requested_level(entry, strict_level):
         # Fragment, bounded vertex, fixed-function and synthetic programs: -O3. Strict NV2A: the qualified level. A
-        # fixed-function GLES2-arithmetic twin: vitaGL's -O1.
+        # fixed-function or NV2A GLES2-arithmetic twin: vitaGL's -O1.
         if entry.get('gles2_arithmetic'):
             return 1
         return strict_level if entry['family'] == 'nv2a-vertex' and entry['lowering'] == 'strict' else 3
@@ -1029,12 +1035,16 @@ class Builder:
         perf = {'source': 'psp2shaderperf'}
         is_strict = entry['family'] == 'nv2a-vertex' and entry['lowering'] == 'strict'
         is_bounded = entry['family'] == 'nv2a-vertex' and entry['lowering'] == 'bounded'
+        # A GLES2-arithmetic twin (spec M17-D1 "vertex arithmetic") is drawn only under --gxm-gles2-compat, the comparison
+        # mode, and is compiled as vitaGL compiles its programs: M17-D9's cost rules (parallel mode, no branch, no lda)
+        # do not apply to it, and its psp2shaderperf facts are recorded, not checked.
+        is_twin = bool(entry.get('gles2_arithmetic'))
         try:
             raw = self.tools.shaderperf(folder / 'program.gxp', perf_timeout)
         except BankError as error:
             raw, failures = None, failures + [str(error)]
         if isinstance(raw, PerfTimeout):
-            if is_strict:
+            if is_strict or is_twin:
                 perf = {'source': 'timeout', 'cycles': None, 'mode': None, 'sas': None, 'branches': None, 'lda': None,
                         'branches_in_cg': count_cg_branches(cg)}
                 notes.append('psp2shaderperf timed out after %d s; the Cg source scan stands in for the disassembly '
@@ -1047,7 +1057,7 @@ class Builder:
             except BankError as error:
                 failures.append(str(error))
             else:
-                if not is_strict and (perf['mode'] != 'parallel' or perf['branches']):
+                if not is_strict and not is_twin and (perf['mode'] != 'parallel' or perf['branches']):
                     message = ('%s program is in %s mode with %d branch instruction(s): a data-dependent branch '
                                '(spec M17-D9 wants none)' % (entry['family'], perf['mode'], perf['branches']))
                     if is_bounded and allow_bounded_branches:
@@ -1056,7 +1066,7 @@ class Builder:
                         failures.append(message)
                 memory_buffer = '#pragma memory_buffer' in cg
                 perf['demoted_lda'] = 0
-                if perf['lda'] and not memory_buffer:
+                if perf['lda'] and not memory_buffer and not is_twin:
                     # Spec M17-D6: a program whose register buffers fit in the 128 SA registers has no lda; one that does
                     # not fit has the compiler load the demoted data in the primary program.
                     if perf['sas'] < SA_LIMIT:

@@ -47,7 +47,8 @@ namespace rhi::gxm::m17 {
 // is part of the bank format (bank_format.h): change it only together with kBankFormat. tools/gxmbank mirrors it.
 //
 //   vertex    u8 family
-//             Nv2aVertex: u8 lowering, u8 points, u32 word count, the words as u32
+//             Nv2aVertex: u8 lowering, u8 points, u8 gles2_arithmetic (bank format 4), u32 word count, the words
+//                         as u32
 //             FixedVertex: u8 mode, u8 lighting, u8 tex_source[2], u8 tex_matrix[2], u8 diffuse_d3dcolor,
 //                          u8 specular_d3dcolor, u8 point_size_input, u8 points, u8 stage_fragment,
 //                          u8 gles2_arithmetic (bank format 3)
@@ -169,7 +170,7 @@ private:
     // 18-19 NV2A programs a route (spikes note "Census, full model"), the XBE has 124.
     struct ProgramMemo {
         std::shared_ptr<const VertexProgramSnapshot> snapshot;
-        KeyId keys[2][2] = {};   // [Lowering][points], 0 until first asked
+        KeyId keys[2][2][2] = {};   // [Lowering][points][gles2_arithmetic], 0 until first asked
         int unit_w = -1;         // unwritten_texture_w of the program, -1 until first asked
         uint64_t last_use = 0;
     };
@@ -188,7 +189,7 @@ private:
     bool alpha_certified(const FrameList& frame, const DrawCall& draw) const;
     SamplerWords sampler_words(const DrawCall& draw, int stage, bool compat) const;
     ProgramMemo& program_memo(const std::shared_ptr<const VertexProgramSnapshot>& snapshot);
-    KeyId nv2a_key_id(ProgramMemo& memo, Lowering lowering, bool points);
+    KeyId nv2a_key_id(ProgramMemo& memo, Lowering lowering, bool points, bool compat);
 
     std::unordered_map<TextureId, Texture> textures_;
     KeyTable table_;

@@ -63,6 +63,10 @@ TEST_CASE("GXM key decode: NV2A vertex keys round-trip") {
     check_round_trip(nv2a_key(Lowering::Strict, true, {0x80000000u, 0}));
     check_round_trip(nv2a_key(Lowering::Bounded, true, std::vector<uint32_t>(136, 0x12345678u)));
     check_round_trip(nv2a_key(Lowering::Strict, false, {}));   // no words: a draw without vertex data
+    // The GLES2-arithmetic twin of --gxm-gles2-compat (M17-D1).
+    VertexProgramKey twin = nv2a_key(Lowering::Bounded, true, {7, 8, 9});
+    twin.gles2_arithmetic = true;
+    check_round_trip(twin);
 }
 
 TEST_CASE("GXM key decode: every fixed-function vertex key round-trips") {
@@ -169,11 +173,12 @@ TEST_CASE("GXM key decode: bytes the encoding cannot produce are refused") {
         bytes.at(at) = value;
         return bytes;
     };
-    // NV2A: u8 family, u8 lowering, u8 points, u32 word count.
+    // NV2A: u8 family, u8 lowering, u8 points, u8 gles2_arithmetic, u32 word count.
     CHECK_FALSE(decode_key(with(nv2a, 1, 2), vertex));    // lowering
     CHECK_FALSE(decode_key(with(nv2a, 2, 2), vertex));    // points
-    CHECK_FALSE(decode_key(with(nv2a, 3, 4), vertex));    // a word count that does not match the bytes
-    CHECK_FALSE(decode_key(with(nv2a, 6, 0xFF), vertex)); // a huge word count must not allocate
+    CHECK_FALSE(decode_key(with(nv2a, 3, 2), vertex));    // gles2_arithmetic
+    CHECK_FALSE(decode_key(with(nv2a, 4, 4), vertex));    // a word count that does not match the bytes
+    CHECK_FALSE(decode_key(with(nv2a, 7, 0xFF), vertex)); // a huge word count must not allocate
     // Fixed: u8 family, mode, lighting, tex_source[2], tex_matrix[2], diffuse, specular, point size, points,
     // stage_fragment, gles2_arithmetic.
     CHECK_FALSE(decode_key(with(fixed, 1, 2), vertex));   // mode Nv2a is not a fixed-function mode

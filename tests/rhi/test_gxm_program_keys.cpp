@@ -158,6 +158,23 @@ TEST_CASE("GXM program keys: a bounded draw also yields the strict fallback key"
     CHECK(keys.strict_fallback->xvs == words);
     CHECK(keys.strict_fallback->family == Family::Nv2aVertex);
     CHECK_FALSE(keys.strict_fallback->points);
+    // Under --gxm-gles2-compat the key and its fallback are the GLES2-arithmetic twins (M17-D1 "vertex arithmetic"):
+    // the same program compiled at vitaGL's -O1, whose window tail rounds the depth as GLES2's does.
+    const DrawKeys twins = deriver.derive(frame, bounded, true);
+    CHECK(twins.vertex.gles2_arithmetic);
+    REQUIRE(twins.strict_fallback.has_value());
+    CHECK(twins.strict_fallback->gles2_arithmetic);
+    CHECK_FALSE(keys.vertex.gles2_arithmetic);
+    CHECK_FALSE(keys.strict_fallback->gles2_arithmetic);
+    CHECK_FALSE(twins.vertex == keys.vertex);
+    CHECK(encode_key(twins.vertex) != encode_key(keys.vertex));
+    // derive_ids interns the same twins.
+    const DrawKeyIds twin_ids = deriver.derive_ids(frame, bounded, true);
+    CHECK(deriver.table().vertex(twin_ids.vertex) == twins.vertex);
+    REQUIRE(twin_ids.strict_fallback != 0);
+    CHECK(deriver.table().vertex(twin_ids.strict_fallback) == *twins.strict_fallback);
+    const DrawKeyIds normal_ids = deriver.derive_ids(frame, bounded, false);
+    CHECK(deriver.table().vertex(normal_ids.vertex) == keys.vertex);
     // The same snapshot with bindings that did not qualify keys the strict program and needs no fallback.
     const DrawKeys strict = deriver.derive(frame, nv2a_combiner_draw(draw_data(both, false)), false);
     CHECK(strict.vertex.lowering == Lowering::Strict);
@@ -398,7 +415,10 @@ TEST_CASE("GXM program keys: compat changes the read bits of a partial-chain tex
     CHECK(normal.fragment.reads[0].bias == BiasForm::ShaderBias);
     CHECK(compat.fragment.reads[0].bias == BiasForm::Dropped);
     CHECK_FALSE(normal.fragment == compat.fragment);
-    CHECK(normal.vertex == compat.vertex);
+    // The vertex program differs only in its GLES2-arithmetic bit (M17-D1 "vertex arithmetic").
+    VertexProgramKey twin = normal.vertex;
+    twin.gles2_arithmetic = true;
+    CHECK(compat.vertex == twin);
     // A whole chain is sampled alike in both modes.
     create_texture(deriver, 2, 512, 10);
     draw.textures[0].texture = 2;

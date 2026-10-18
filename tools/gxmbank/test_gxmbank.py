@@ -36,8 +36,8 @@ SYNTHETIC = [('PresentVertex', 'libs/rhi/src/gxm/m17/shaders/present.vert.cg', '
 
 # Canonical key bytes (program_keys.h encode_key) of synthetic keys. Only the family byte and, for a vertex NV2A key,
 # the lowering and points bytes matter to the builder; the fake emitter never decodes the rest.
-def nv2a_key(tag, lowering=0, points=0):
-    return bytes([0, lowering, points]) + struct.pack('<I', 1) + struct.pack('<I', tag)
+def nv2a_key(tag, lowering=0, points=0, gles2_arithmetic=0):
+    return bytes([0, lowering, points, gles2_arithmetic]) + struct.pack('<I', 1) + struct.pack('<I', tag)
 
 def fixed_key(tag, gles2_arithmetic=0):
     # family, mode, lighting, tex_source[2], tex_matrix[2], diffuse, specular, point size, points, stage_fragment,
@@ -489,6 +489,18 @@ class CompileTests(BankTestCase):
         self.assertEqual(compiled[fixed_key(4, gles2_arithmetic=1).hex()]['options'], ['-O1', '-bestprecision', '-fastmath'])
         self.assertEqual(compiled[fixed_key(4, gles2_arithmetic=1).hex()]['level'], 1)
 
+    def test_an_nv2a_gles2_arithmetic_twin_is_compiled_as_vitagl_compiles_nv2a_pairs(self):
+        # Spec M17-D1 "vertex arithmetic": GLES2 compiles every NV2A pair at -O1 with fast math off.
+        b = self.through_emit([nv2a_key(5, lowering=1), nv2a_key(6, lowering=1, gles2_arithmetic=1),
+                               nv2a_key(7, gles2_arithmetic=1)])
+        b.compile(strict_level=2)
+        compiled = {entry['key_hex']: entry for entry in self.manifest()['entries'] if 'key_hex' in entry}
+        self.assertEqual(compiled[nv2a_key(5, lowering=1).hex()]['compile']['options'], ['-O3', '-nofastmath'])
+        for twin in (nv2a_key(6, lowering=1, gles2_arithmetic=1), nv2a_key(7, gles2_arithmetic=1)):
+            self.assertTrue(compiled[twin.hex()]['gles2_arithmetic'])
+            self.assertEqual(compiled[twin.hex()]['compile']['options'], ['-O1', '-bestprecision', '-nofastmath'])
+            self.assertEqual(compiled[twin.hex()]['compile']['level'], 1)
+
     def test_strict_level_is_an_option_and_recorded(self):
         b = self.through_emit([nv2a_key(4), combiner_key(1)])
         b.compile(strict_level=1)
@@ -650,6 +662,18 @@ class VerifyTests(BankTestCase):
         b = self.prepared([key])
         with self.assertRaisesRegex(gb.BankError, 'data-dependent branch'):
             b.verify()
+
+    def test_a_gles2_arithmetic_twin_is_recorded_not_failed_by_the_cost_rules(self):
+        # Spec M17-D1 "vertex arithmetic": a twin is drawn only by --gxm-gles2-compat and compiled as vitaGL compiles;
+        # M17-D9's parallel-mode, branch and lda rules are for the programs production draws.
+        bounded_twin = nv2a_key(3, lowering=1, gles2_arithmetic=1)
+        fixed_twin = fixed_key(4, gles2_arithmetic=1)
+        self.tools.perf[key_id(bounded_twin)] = make_test_perf(mode='per-instance', branches=4, lda=2, sas=20)
+        self.tools.perf[key_id(fixed_twin)] = gb.PerfTimeout()
+        b = self.prepared([bounded_twin, fixed_twin])
+        b.verify()
+        self.assertEqual(self.entry('nv2a-vertex', 'bounded')['verify']['perf']['branches'], 4)
+        self.assertEqual(self.entry('fixed-vertex')['verify']['perf']['source'], 'timeout')
 
     def test_a_strict_program_is_recorded_not_failed_when_it_has_branches(self):
         key = nv2a_key(3, lowering=0)
@@ -936,7 +960,7 @@ class RealEmitterTests(unittest.TestCase):
     def test_identity_comes_from_the_emit_tool(self):
         identity = self.sdk.identity()
         self.assertEqual(len(identity['emitter_sha256']), 64)
-        self.assertEqual(identity['format'], 3)   # gxm_build_identity.cmake JSRF_GXM_BANK_FORMAT
+        self.assertEqual(identity['format'], 4)   # gxm_build_identity.cmake JSRF_GXM_BANK_FORMAT
         self.assertIn(identity['fast_vertex_lowering'], (0, 1))
 
     def test_synthetic_list_names_the_five_repository_programs(self):

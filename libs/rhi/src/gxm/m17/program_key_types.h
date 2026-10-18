@@ -27,7 +27,11 @@ struct VertexProgramKey {
     std::vector<uint32_t> xvs;              // Nv2aVertex: the XVS words, header included (VertexProgramSnapshot::microcode)
     Lowering lowering = Lowering::Strict;   // Nv2aVertex
     bool points = false;                    // the primitive class: a point draw also exports PSIZE and the auxiliary outputs
-    FixedVertexKey fixed;                   // FixedVertex
+    // Nv2aVertex, --gxm-gles2-compat (spec M17-D1 "vertex arithmetic"): the same program compiled at vitaGL's settings
+    // (-O1, fast math off, as GLES2 compiles every NV2A pair). The bank's -O3 compile reassociates the window tail's
+    // depth, (p.z * rcp(t.z)) * w, as p.z * (rcp(t.z) * w), so its depths differ from GLES2's in the last bits.
+    bool gles2_arithmetic = false;
+    FixedVertexKey fixed;                   // FixedVertex (whose own gles2_arithmetic is FixedVertexKey's)
 
     // Equality looks only at the fields the family uses, exactly the fields encode_key writes.
     friend bool operator==(const VertexProgramKey& a, const VertexProgramKey& b);

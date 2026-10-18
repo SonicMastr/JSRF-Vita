@@ -67,7 +67,8 @@ uint8_t bit_of(int stage) { return uint8_t(1u << stage); }
 bool operator==(const VertexProgramKey& a, const VertexProgramKey& b) {
     if (a.family != b.family) return false;
     if (a.family == Family::FixedVertex) return a.fixed == b.fixed;
-    return a.lowering == b.lowering && a.points == b.points && a.xvs == b.xvs;
+    return a.lowering == b.lowering && a.points == b.points && a.gles2_arithmetic == b.gles2_arithmetic &&
+           a.xvs == b.xvs;
 }
 
 bool operator==(const FragmentProgramKey& a, const FragmentProgramKey& b) {
@@ -96,6 +97,7 @@ std::vector<uint8_t> encode_key(const VertexProgramKey& key) {
     }
     put_u8(out, uint32_t(key.lowering));
     put_u8(out, key.points);
+    put_u8(out, key.gles2_arithmetic);
     put_u32(out, uint32_t(key.xvs.size()));
     for (const uint32_t word : key.xvs) put_u32(out, word);
     return out;
@@ -177,12 +179,13 @@ bool decode_fixed(Reader& in, VertexProgramKey& key) {
 }
 
 bool decode_nv2a(Reader& in, VertexProgramKey& key) {
-    if (in.remaining() < 6) return false;   // lowering, points, word count
+    if (in.remaining() < 7) return false;   // lowering, points, gles2_arithmetic, word count
     bool ok = true;
     const uint8_t lowering = in.u8();
     if (lowering > uint8_t(Lowering::Bounded)) return false;
     key.lowering = Lowering(lowering);
     key.points = in.flag(ok);
+    key.gles2_arithmetic = in.flag(ok);
     if (!ok) return false;
     const uint32_t count = in.u32();
     // The count must account for exactly the rest of the bytes; checked before anything is allocated.
@@ -376,6 +379,8 @@ VertexProgramKey KeyDeriver::vertex_key(const DrawCall& draw, bool compat) const
             key.lowering = draw.vertex_data->lowering().arithmetic == xshader::VertexArithmetic::Bounded ?
                 Lowering::Bounded : Lowering::Strict;
         }
+        // M17-D1 "vertex arithmetic": compat draws with the twin compiled as GLES2 compiles its NV2A pairs.
+        key.gles2_arithmetic = compat;
     } else {
         key.family = Family::FixedVertex;
         key.fixed = make_fixed_vertex_key(draw, compat);
@@ -482,14 +487,15 @@ void KeyDeriver::release_unused_programs() {
         }
 }
 
-KeyId KeyDeriver::nv2a_key_id(ProgramMemo& memo, Lowering lowering, bool points) {
-    KeyId& id = memo.keys[size_t(lowering)][points ? 1 : 0];
+KeyId KeyDeriver::nv2a_key_id(ProgramMemo& memo, Lowering lowering, bool points, bool compat) {
+    KeyId& id = memo.keys[size_t(lowering)][points ? 1 : 0][compat ? 1 : 0];
     if (id == 0) {
         VertexProgramKey key;
         key.family = Family::Nv2aVertex;
         key.xvs = memo.snapshot->microcode();
         key.lowering = lowering;
         key.points = points;
+        key.gles2_arithmetic = compat;
         id = table_.intern(key);
     }
     return id;
@@ -504,8 +510,8 @@ DrawKeyIds KeyDeriver::derive_ids(const FrameList& frame, const DrawCall& draw, 
         ProgramMemo& memo = program_memo(draw.vertex_data->shader_snapshot());
         const bool points = draw.prim == Prim::PointList;
         const bool bounded = draw.vertex_data->lowering().arithmetic == xshader::VertexArithmetic::Bounded;
-        ids.vertex = nv2a_key_id(memo, bounded ? Lowering::Bounded : Lowering::Strict, points);
-        if (bounded) ids.strict_fallback = nv2a_key_id(memo, Lowering::Strict, points);
+        ids.vertex = nv2a_key_id(memo, bounded ? Lowering::Bounded : Lowering::Strict, points, compat);
+        if (bounded) ids.strict_fallback = nv2a_key_id(memo, Lowering::Strict, points, compat);
         if (draw.program.combiners) {
             if (memo.unit_w < 0) memo.unit_w = gles2::unwritten_texture_w(memo.snapshot->program());
             unit_w = uint8_t(memo.unit_w);

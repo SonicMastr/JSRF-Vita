@@ -270,7 +270,8 @@ TEST_CASE("GXM identities: a bounded NV2A draw writes the bounded, strict and co
     REQUIRE_FALSE(normal.fragment == compat.fragment);   // the partial chain and the -0.8 bias
 
     const auto files = read_folder(folder.path());
-    CHECK(files.size() == 4);   // bounded vertex, strict vertex, normal fragment, compat fragment
+    // bounded and strict vertex, their GLES2-arithmetic twins (compat, M17-D1), normal and compat fragment
+    CHECK(files.size() == 6);
     auto find = [&](const std::vector<uint8_t>& bytes) -> const IdentityFile* {
         const auto found = files.find(identity_file_name(bytes));
         return found == files.end() ? nullptr : &found->second;
@@ -279,14 +280,23 @@ TEST_CASE("GXM identities: a bounded NV2A draw writes the bounded, strict and co
     const IdentityFile* strict = find(encode_key(*normal.strict_fallback));
     const IdentityFile* fragment = find(encode_key(normal.fragment));
     const IdentityFile* fragment_compat = find(encode_key(compat.fragment));
+    const IdentityFile* bounded_twin = find(encode_key(compat.vertex));
+    REQUIRE(compat.strict_fallback.has_value());
+    const IdentityFile* strict_twin = find(encode_key(*compat.strict_fallback));
     REQUIRE(bounded); REQUIRE(strict); REQUIRE(fragment); REQUIRE(fragment_compat);
+    REQUIRE(bounded_twin); REQUIRE(strict_twin);
+    CHECK(compat.vertex.gles2_arithmetic);
+    CHECK(compat.strict_fallback->gles2_arithmetic);
     CHECK(bounded->family == Family::Nv2aVertex);
     CHECK(strict->family == Family::Nv2aVertex);
     CHECK(fragment->family == Family::Combiner);
     CHECK(fragment_compat->family == Family::Combiner);
-    // The vertex keys are the same in both states; the fragment keys differ.
-    CHECK(bounded->state == IdentityState::Both);
-    CHECK(strict->state == IdentityState::Both);
+    // Each vertex key has its twin in the compat state; the fragment keys differ too.
+    CHECK(bounded->state == IdentityState::Normal);
+    CHECK(strict->state == IdentityState::Normal);
+    CHECK(bounded_twin->state == IdentityState::Compat);
+    CHECK(strict_twin->state == IdentityState::Compat);
+    CHECK(bounded_twin->description.find("GLES2 arithmetic") != std::string::npos);
     CHECK(fragment->state == IdentityState::Normal);
     CHECK(fragment_compat->state == IdentityState::Compat);
     for (const auto& [name, file] : files) {
@@ -303,11 +313,11 @@ TEST_CASE("GXM identities: a bounded NV2A draw writes the bounded, strict and co
     CHECK(decoded_fragment == compat.fragment);
 
     const GxmIdentityCounts& counts = collector.counts();
-    CHECK(counts.keys[size_t(Family::Nv2aVertex)] == 2);
+    CHECK(counts.keys[size_t(Family::Nv2aVertex)] == 4);
     CHECK(counts.keys[size_t(Family::Combiner)] == 2);
     CHECK(counts.keys[size_t(Family::FixedVertex)] == 0);
     CHECK(counts.keys[size_t(Family::Stage)] == 0);
-    CHECK(counts.written == 4);
+    CHECK(counts.written == 6);
     CHECK(counts.draws == 1);
     CHECK(counts.frames == 1);
 }
@@ -318,15 +328,15 @@ TEST_CASE("GXM identities: a second identical frame writes nothing new, and noth
     {
         GxmIdentityCollector collector(folder.path(), 0);
         REQUIRE_MESSAGE(collector.observe(make_frame(1, true, [](FrameList& f) { f.draw(nv2a_draw(f, true)); }), err), err);
-        REQUIRE(collector.counts().written == 4);
+        REQUIRE(collector.counts().written == 6);   // with the two vertex twins
         // The same draw again, twice in one frame: no key is new.
         REQUIRE_MESSAGE(collector.observe(make_frame(2, false, [](FrameList& f) {
             f.draw(nv2a_draw(f, true));
             f.draw(nv2a_draw(f, true));
         }), err), err);
-        CHECK(collector.counts().written == 4);
+        CHECK(collector.counts().written == 6);
         CHECK(collector.counts().draws == 3);
-        CHECK(read_folder(folder.path()).size() == 4);
+        CHECK(read_folder(folder.path()).size() == 6);
     }
     // Mark every file, then run the same frames through a new collector on the same folder (a later run of the route):
     // the files stay as they are.
@@ -338,13 +348,13 @@ TEST_CASE("GXM identities: a second identical frame writes nothing new, and noth
     GxmIdentityCollector later(folder.path(), 0);
     REQUIRE_MESSAGE(later.observe(make_frame(1, true, [](FrameList& f) { f.draw(nv2a_draw(f, true)); }), err), err);
     CHECK(later.counts().written == 0);
-    CHECK(later.counts().already_present == 4);
-    CHECK(later.counts().keys[size_t(Family::Nv2aVertex)] == 2);   // still counted as keys of the run
+    CHECK(later.counts().already_present == 6);
+    CHECK(later.counts().keys[size_t(Family::Nv2aVertex)] == 4);   // still counted as keys of the run
     for (const auto& [path, text] : before) CHECK(read_text(path) == text);
     // A different program is new.
     REQUIRE_MESSAGE(later.observe(make_frame(2, false, [](FrameList& f) { f.draw(nv2a_draw(f, true, 1)); }), err), err);
     CHECK(later.counts().written >= 2);   // another bounded and strict vertex program (its fragment key is old)
-    CHECK(read_folder(folder.path()).size() > 4);
+    CHECK(read_folder(folder.path()).size() > 6);
 }
 
 TEST_CASE("GXM identities: fixed-function vertex and stage keys are written") {
@@ -355,7 +365,8 @@ TEST_CASE("GXM identities: fixed-function vertex and stage keys are written") {
     REQUIRE(validate(frame).empty());
     REQUIRE_MESSAGE(collector.observe(frame, err), err);
     const auto files = read_folder(folder.path());
-    // The fixed-function key in the normal state and its GLES2-arithmetic twin in the compat state (M17-D1).
+    // The fixed-function key in the normal state and its GLES2-arithmetic twin in the compat state (M17-D1; an NV2A key
+    // has one too, "nv2a twins" below).
     CHECK(count_family(files, Family::FixedVertex) == 2);
     CHECK(count_family(files, Family::Stage) >= 1);
     CHECK(count_family(files, Family::Nv2aVertex) == 0);
@@ -632,8 +643,8 @@ TEST_CASE("GXM identities: a collector told to derive only the normal state writ
     bool both_has_compat = false;
     for (const auto& [name, file] : both_files) both_has_compat = both_has_compat || file.state == IdentityState::Compat;
     REQUIRE_MESSAGE(both_has_compat, "the partial chain should give a compat-only fragment key");
-    CHECK(both_files.size() == 4);      // bounded vertex, strict vertex, normal fragment, compat fragment
-    CHECK(normal_files.size() == 3);    // the same without the compat fragment
+    CHECK(both_files.size() == 6);      // bounded and strict vertex, their twins, normal and compat fragment
+    CHECK(normal_files.size() == 3);    // the same without the twins and the compat fragment
     for (const auto& [name, file] : normal_files) CHECK(file.state != IdentityState::Compat);
     for (const auto& [name, file] : normal_files) CHECK(both_files.count(name) == 1);
 }
