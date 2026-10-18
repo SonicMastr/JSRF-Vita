@@ -147,7 +147,8 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        self.assertEqual(len(self.bodies), 39)
+        # 50 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
+        self.assertEqual(len(self.bodies), 51)
 
     def test_only_the_flags_a_later_instruction_reads_are_computed(self):
         # compare_both: CMP, then SETL (SF, OF) and SETB (CF). ZF and PF are never read.
@@ -228,6 +229,112 @@ class Translation(unittest.TestCase):
 
     def test_a_call_to_a_translated_function_names_it_and_pushes_the_original_return_address(self):
         self.assertIn("JSRF_RC_CALL(0x00011000u, f_00011000, 0x0001130Du);", body(self.bodies, 0x00011300))
+
+    # --- jump tables (docs/superpowers/notes/2026-10-18-recomp-table-coverage.md) ---
+
+    def test_a_dominating_bound_check_gives_the_rows_the_jump_can_select(self):
+        # (function, jump): (row indices, ascending, and how they were bounded). JA and JBE take n + 1 rows, JAE and
+        # JB n; a byte table's bytes are the rows; AND bounds by its mask; NEG and SUB's borrow select rows before the
+        # table.
+        expected = {
+            (0x00011800, 0x00011809): ([0, 1, 2], "cmp eax, 2; ja"),
+            (0x00013100, 0x00013109): ([0, 1, 2], "cmp eax, 3; jae"),
+            (0x00013200, 0x00013210): ([0, 1, 2], "cmp eax, edx = 2; jbe"),
+            (0x00013300, 0x00013310): ([0, 1], "cmp eax, 4; ja; movzx ecx, byte ptr [eax + 0x20160]"),
+            (0x00013400, 0x00013407): ([0, 1, 2, 3], "and eax, 3"),
+            (0x00013500, 0x0001350E): ([-2, -1, 0], "cmp ecx, 3; jb; neg ecx"),
+            (0x00013600, 0x0001360C): ([-2, -1], "sub ecx, 2; jb"),
+        }
+        for (fn, site), (indices, how) in expected.items():
+            with self.subTest(jump=f"0x{site:08X}"):
+                sw = self.t.flows[fn].switches[site]
+                self.assertEqual([k for k, _ in sw.rows], indices)
+                self.assertEqual(sw.bound, how)
+                self.assertTrue(sw.bounded)
+
+    def test_every_row_a_bound_check_allows_is_a_case_whether_the_export_marks_it_or_not(self):
+        # The export marks a row only where Ghidra has an instruction (0x0021FF8C's 0x00100AB0 was not), so the bound
+        # counts them; switch_jbe has no marked row at all.
+        jae = body(self.bodies, 0x00013100)
+        for target in (0x00013110, 0x00013116):
+            self.assertIn(f"case 0x{target:08X}u: goto L_{target:08X};", jae)
+        jbe = body(self.bodies, 0x00013200)
+        for target in (0x00013217, 0x0001321D, 0x00013223):
+            self.assertIn(f"case 0x{target:08X}u: goto L_{target:08X};", jbe)
+        two_level = body(self.bodies, 0x00013300)
+        for target in (0x00013317, 0x0001331D):
+            self.assertIn(f"case 0x{target:08X}u: goto L_{target:08X};", two_level)
+        backward = body(self.bodies, 0x00013500)
+        for target in (0x00013515, 0x0001351B, 0x00013521):
+            self.assertIn(f"case 0x{target:08X}u: goto L_{target:08X};", backward)
+
+    def test_a_row_outside_its_function_is_a_tail_call_of_a_function_of_its_own(self):
+        # switch_jae's third row lies past the function's end, where no known function starts: it becomes an entry,
+        # reached by a jump, so never a function start or call-only (the hybrid host never patches it).
+        self.assertIn(0x00013180, self.bodies)
+        self.assertEqual(self.t.entry_flags_of(0x00013180), 0)
+        self.assertEqual(self.t.flows[0x00013100].switches[0x00013109].outside, [0x00013180])
+        self.assertIn("case 0x00013180u: { c.returns_float = 0u; c.eax = eax;", body(self.bodies, 0x00013100))
+        self.assertIn("JSRF_RC_TAIL(0x00013180u, f_00013180); return; }", body(self.bodies, 0x00013100))
+
+    def test_a_row_that_is_not_code_is_no_case(self):
+        sw = self.t.flows[0x00013400].switches[0x00013407]
+        self.assertEqual(sw.not_code, [0x900017CF])
+        self.assertNotIn("0x900017CFu", body(self.bodies, 0x00013400))
+
+    def test_a_jump_with_no_bound_check_takes_the_marked_rows_known_functions_and_zeros(self):
+        # state_dispatch (as 0x00100770): the marked first row, then rows that are known functions or zero, up to the
+        # first that is neither (0xFFFFFFFF).
+        sw = self.t.flows[0x00013000].switches[0x00013003]
+        self.assertFalse(sw.bounded)
+        self.assertEqual(sw.bound, "unbounded")
+        self.assertEqual([v for _, v in sw.rows], [0x00013040, 0x00013050, 0, 0x00013060])
+        text = body(self.bodies, 0x00013000)
+        for state in (0x00013040, 0x00013050, 0x00013060):
+            self.assertIn(f"JSRF_RC_TAIL(0x{state:08X}u, f_{state:08X}); return; }}", text)
+        self.assertIn('case 0x00000000u: stop(0x00013003u, "a zero row of the jump table");', text)
+
+    def test_a_row_the_table_did_not_hold_when_translated_goes_through_the_dispatch_table(self):
+        # The tables are in .data, which the game may write: every table jump reads the live row, and one that is no
+        # case is an indirect tail call (state_d through state_dispatch's table, in test_recomp_fixtures.cpp).
+        for fn in (0x00011800, 0x00013000, 0x00013100, 0x00013200, 0x00013300, 0x00013400, 0x00013500, 0x00013600):
+            text = body(self.bodies, fn)
+            with self.subTest(function=f"0x{fn:08X}"):
+                self.assertNotIn("a switch target outside its table", text)
+                self.assertRegex(text, r"default: \{ c\.returns_float = 0u; c\.eax = eax; c\.ecx = ecx; c\.edx = edx; "
+                                       r"c\.ebx = ebx; c\.esp = esp; c\.ebp = ebp; c\.esi = esi; c\.edi = edi; "
+                                       r"JSRF_RC_TAIL_INDIRECT\(jt[0-9]+\); return; \}")
+
+    def test_a_bound_check_another_path_jumps_past_is_no_bound(self):
+        # cmp eax, 2; ja; jmp [eax*4 + table], with a JNE from before the check straight to the jump: that path's index
+        # is unbounded, so the jump is too (its rows are then read by their evidence: here, code near the function).
+        fixtures = [{"name": "bypassed", "address": 0x11000,
+                     "code": "8B442404 85C9 7505 83F802 7707 FF248500000200 33C0 C3",
+                     "asm": ["mov eax, dword ptr [esp + 4]", "test ecx, ecx", "jne 0x1100d", "cmp eax, 2",
+                             "ja 0x11014", "jmp dword ptr [eax*4 + 0x20000]", "xor eax, eax", "ret"],
+                     "data": {0x20000: [0x11014, 0x11014, 0x11014]}}]
+        with FixtureFile(fixtures) as path:
+            t, bodies = translate(path)
+            sw = t.flows[0x11000].switches[0x1100D]
+            self.assertFalse(sw.bounded)
+            self.assertEqual(sw.bound, "unbounded")
+            self.assertEqual([v for _, v in sw.rows], [0x11014, 0x11014, 0x11014])
+
+    def test_each_path_into_a_table_jump_is_bounded_and_the_rows_are_their_union(self):
+        # Two checks reach one jump: cmp eax, 1; jbe L on one path, cmp eax, 2; jbe L on the other (as the CRT's
+        # memmove reaches 0x0017CF1C from four). The rows are 0-2.
+        fixtures = [{"name": "two_checks", "address": 0x11000,
+                     "code": "8B442404 85C9 7407 83F801 760B EB05 83F802 7604 33C0 C3 90 FF248500000200 33C0 C3",
+                     "asm": ["mov eax, dword ptr [esp + 4]", "test ecx, ecx", "je 0x1100f", "cmp eax, 1",
+                             "jbe 0x11018", "jmp 0x11014", "cmp eax, 2", "jbe 0x11018", "xor eax, eax", "ret", "nop",
+                             "jmp dword ptr [eax*4 + 0x20000]", "xor eax, eax", "ret"],
+                     "data": {0x20000: [0x1101F, 0x1101F, 0x1101F]}}]
+        with FixtureFile(fixtures) as path:
+            t, bodies = translate(path)
+            sw = t.flows[0x11000].switches[0x11018]
+            self.assertTrue(sw.bounded)
+            self.assertEqual([k for k, _ in sw.rows], [0, 1, 2])
+            self.assertEqual(sw.bound, "cmp eax, 1; jbe | cmp eax, 2; jbe")
 
 
 def rel32_at(site, target):

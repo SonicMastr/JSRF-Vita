@@ -171,4 +171,66 @@ FIXTURES = [
      "code": "8B542404 33C0 40 833A00 74FA C3",
      "asm": ["mov edx, dword ptr [esp + 4]", "xor eax, eax", "inc eax", "cmp dword ptr [edx], 0", "je 0x12c06",
              "ret"]},
+    # --- jump tables (docs/superpowers/notes/2026-10-18-recomp-table-coverage.md) ---
+    # A state dispatch with no bound check, as 0x00100770: thiscall, jumps through the row of state [ecx+0x60] to the
+    # state's function. The export marks the first row only; the second and fourth are known functions, the third is
+    # zero. The rows are in .data, which the game may change: state_d is in no row until a test writes it there.
+    {"name": "state_dispatch", "address": 0x00013000,
+     "code": "8B4160 FF248500010200",
+     "asm": ["mov eax, dword ptr [ecx + 0x60]", "jmp dword ptr [eax*4 + 0x20100]"],
+     "tables": {0x00020100: [0x00013040]},
+     "data": {0x00020104: [0x00013050, 0, 0x00013060, 0xFFFFFFFF]}},
+    {"name": "state_a", "address": 0x00013040, "code": "B80A000000 C3", "asm": ["mov eax, 0xa", "ret"]},
+    {"name": "state_b", "address": 0x00013050, "code": "B814000000 C3", "asm": ["mov eax, 0x14", "ret"]},
+    {"name": "state_c", "address": 0x00013060, "code": "B81E000000 C3", "asm": ["mov eax, 0x1e", "ret"]},
+    {"name": "state_d", "address": 0x00013070, "code": "B828000000 C3", "asm": ["mov eax, 0x28", "ret"]},
+    # cdecl int(int x): 11, 12, 13 for 0-2, else 0. JAE takes n rows (cmp eax, 3: three); the export marks the first
+    # only. The third row lies outside the function, in code that starts no known function (outside_case).
+    {"name": "switch_jae", "address": 0x00013100,
+     "code": "8B442404 83F803 7313 FF248520010200 B80B000000 C3 B80C000000 C3 33C0 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "cmp eax, 3", "jae 0x1311c", "jmp dword ptr [eax*4 + 0x20120]",
+             "mov eax, 0xb", "ret", "mov eax, 0xc", "ret", "xor eax, eax", "ret"],
+     "tables": {0x00020120: [0x00013110]},
+     "data": {0x00020124: [0x00013116, 0x00013180]}},
+    {"name": "outside_case", "address": 0x00013180, "entries": [],   # code, but no function's start
+     "code": "B80D000000 C3", "asm": ["mov eax, 0xd", "ret"]},
+    # cdecl int(int x): 21, 22, 23 for 0-2, else 0. A JBE taken to the table jump, against a bound held in a register
+    # (cmp eax, edx with edx = 2: n + 1 rows), as 0x00026780 compares with EBX = 0x2C. No row is marked.
+    {"name": "switch_jbe", "address": 0x00013200,
+     "code": "8B442404 BA02000000 3BC2 7603 33C0 C3 FF248540010200 B815000000 C3 B816000000 C3 B817000000 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "mov edx, 2", "cmp eax, edx", "jbe 0x13210", "xor eax, eax", "ret",
+             "jmp dword ptr [eax*4 + 0x20140]", "mov eax, 0x15", "ret", "mov eax, 0x16", "ret", "mov eax, 0x17",
+             "ret"],
+     "data": {0x00020140: [0x00013217, 0x0001321D, 0x00013223]}},
+    # cdecl int(int x): a two-level switch, as 0x000FFFD0's at 0x00100006. x <= 4 picks a byte of the byte table
+    # (0, 1, 1, 0, 1), and the byte picks the row: 31 or 32; else 0.
+    {"name": "switch_bytes", "address": 0x00013300,
+     "code": "8B442404 83F804 771A 0FB68860010200 FF248D70010200 B81F000000 C3 B820000000 C3 33C0 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "cmp eax, 4", "ja 0x13323", "movzx ecx, byte ptr [eax + 0x20160]",
+             "jmp dword ptr [ecx*4 + 0x20170]", "mov eax, 0x1f", "ret", "mov eax, 0x20", "ret", "xor eax, eax",
+             "ret"],
+     "bytes": {0x00020160: "00 01 01 00 01"},
+     "data": {0x00020170: [0x00013317, 0x0001331D]}},
+    # cdecl int(int x): AND bounds the index to 0-3, as in the CRT's memmove (0x0017CF08), whose row 0 is not code
+    # (the code reaches it only when the destination is aligned, which it is not there): 41, 42, 43 for x & 3 = 1-3.
+    {"name": "switch_mask", "address": 0x00013400,
+     "code": "8B442404 83E003 FF248580010200 B829000000 C3 B82A000000 C3 B82B000000 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "and eax, 3", "jmp dword ptr [eax*4 + 0x20180]", "mov eax, 0x29", "ret",
+             "mov eax, 0x2a", "ret", "mov eax, 0x2b", "ret"],
+     "data": {0x00020180: [0x900017CF, 0x0001340E, 0x00013414, 0x0001341A]}},
+    # cdecl int(int x): x < 3, negated, selects the rows at and before the table's address, as the CRT's memmove's
+    # backward copy does (0x0017D082): 51, 52, 53 for 0-2, else 0.
+    {"name": "switch_negated", "address": 0x00013500,
+     "code": "8B4C2404 83F903 7203 33C0 C3 F7D9 FF248DA8010200 B833000000 C3 B834000000 C3 B835000000 C3",
+     "asm": ["mov ecx, dword ptr [esp + 4]", "cmp ecx, 3", "jb 0x1350c", "xor eax, eax", "ret", "neg ecx",
+             "jmp dword ptr [ecx*4 + 0x201a8]", "mov eax, 0x33", "ret", "mov eax, 0x34", "ret", "mov eax, 0x35",
+             "ret"],
+     "data": {0x000201A0: [0x00013521, 0x0001351B, 0x00013515]}},
+    # cdecl int(int x): SUB 2 borrows for x < 2, leaving -2 or -1, which select the rows before the table, as the CRT's
+    # memmove's tail does (0x0017CF03): 61, 62 for 0-1, else 0.
+    {"name": "switch_borrow", "address": 0x00013600,
+     "code": "8B4C2404 83E902 7203 33C0 C3 FF248DC8010200 B83D000000 C3 B83E000000 C3",
+     "asm": ["mov ecx, dword ptr [esp + 4]", "sub ecx, 2", "jb 0x1360c", "xor eax, eax", "ret",
+             "jmp dword ptr [ecx*4 + 0x201c8]", "mov eax, 0x3d", "ret", "mov eax, 0x3e", "ret"],
+     "data": {0x000201C0: [0x00013613, 0x00013619]}},
 ]

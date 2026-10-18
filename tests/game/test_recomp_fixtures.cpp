@@ -374,6 +374,99 @@ TEST_CASE("recomp: a jump table becomes a switch over the function's labels") {
     }
 }
 
+// The jump tables of tests/recomp/fixtures.py (docs/superpowers/notes/2026-10-18-recomp-table-coverage.md). The
+// translation reads each row from guest memory, as the original does, so each test writes its table there.
+namespace {
+void put_rows(Call& call, uint32_t address, std::initializer_list<uint32_t> rows) {
+    for (uint32_t row : rows) {
+        call.memory.at<uint32_t>(address) = row;
+        address += 4;
+    }
+}
+}  // namespace
+
+TEST_CASE("recomp: a state dispatch with no bound check jumps through the live row, a new one by the dispatch table") {
+    gen::register_translation();
+    // state_dispatch (as 0x00100770): thiscall, jumps to the function of state [ecx+0x60]. Row 2 is zero.
+    for (uint32_t state : {0u, 1u, 3u}) {
+        Call call({});
+        put_rows(call, 0x00020100, {0x00013040, 0x00013050, 0, 0x00013060});
+        call.memory.at<uint32_t>(kData + 0x60) = state;
+        call.c.ecx = kData;
+        gen::f_00013000(call.c);
+        const uint32_t expected[] = {10, 20, 0, 30};
+        CHECK(call.c.eax == expected[state]);
+        CHECK(call.popped(0) == 0);   // the state's RET popped the return address the dispatch's caller pushed
+    }
+    // The game may write its tables: state_d was in no row when translated, and is reached by the dispatch table.
+    Call call({});
+    put_rows(call, 0x00020100, {0x00013040, 0x00013070, 0, 0x00013060});
+    call.memory.at<uint32_t>(kData + 0x60) = 1;
+    call.c.ecx = kData;
+    gen::f_00013000(call.c);
+    CHECK(call.c.eax == 40u);
+    CHECK(call.popped(0) == 0);
+}
+
+TEST_CASE("recomp: JAE's bound gives every row, marked or not, and a row outside the function is its own function") {
+    for (uint32_t x = 0; x < 5; ++x) {
+        Call call({x});
+        put_rows(call, 0x00020120, {0x00013110, 0x00013116, 0x00013180});
+        gen::f_00013100(call.c);
+        const uint32_t expected[] = {11, 12, 13, 0, 0};   // 13: outside_case, past the function's end
+        CHECK(call.c.eax == expected[x]);
+        CHECK(call.popped(1) == 0);
+    }
+}
+
+TEST_CASE("recomp: a JBE taken to the table jump bounds it, against a bound held in a register") {
+    for (uint32_t x = 0; x < 5; ++x) {
+        Call call({x});
+        put_rows(call, 0x00020140, {0x00013217, 0x0001321D, 0x00013223});
+        gen::f_00013200(call.c);
+        const uint32_t expected[] = {21, 22, 23, 0, 0};
+        CHECK(call.c.eax == expected[x]);
+    }
+}
+
+TEST_CASE("recomp: a two-level switch: the bound picks a byte of the byte table, and the byte the row") {
+    for (uint32_t x = 0; x < 7; ++x) {
+        Call call({x});
+        const uint8_t bytes[] = {0, 1, 1, 0, 1};
+        for (uint32_t k = 0; k < 5; ++k) call.memory.at<uint8_t>(0x00020160 + k) = bytes[k];
+        put_rows(call, 0x00020170, {0x00013317, 0x0001331D});
+        gen::f_00013300(call.c);
+        const uint32_t expected[] = {31, 32, 32, 31, 32, 0, 0};
+        CHECK(call.c.eax == expected[x]);
+    }
+}
+
+TEST_CASE("recomp: AND bounds a jump table; its row that is not code is never selected (the CRT's memmove)") {
+    for (uint32_t x : {1u, 2u, 3u, 5u, 6u, 7u}) {
+        Call call({x});
+        put_rows(call, 0x00020180, {0x900017CF, 0x0001340E, 0x00013414, 0x0001341A});
+        gen::f_00013400(call.c);
+        CHECK(call.c.eax == 40u + (x & 3));
+    }
+}
+
+TEST_CASE("recomp: NEG and SUB's borrow select the rows before a table's address (the CRT's memmove)") {
+    for (uint32_t x = 0; x < 5; ++x) {
+        Call call({x});
+        put_rows(call, 0x000201A0, {0x00013521, 0x0001351B, 0x00013515});   // rows -2, -1 and 0 of 0x000201A8
+        gen::f_00013500(call.c);
+        const uint32_t expected[] = {51, 52, 53, 0, 0};
+        CHECK(call.c.eax == expected[x]);
+    }
+    for (uint32_t x = 0; x < 4; ++x) {
+        Call call({x});
+        put_rows(call, 0x000201C0, {0x00013613, 0x00013619});   // rows -2 and -1 of 0x000201C8
+        gen::f_00013600(call.c);
+        const uint32_t expected[] = {61, 62, 0, 0};
+        CHECK(call.c.eax == expected[x]);
+    }
+}
+
 TEST_CASE("recomp: REP MOVSD copies forward and leaves ESI, EDI and ECX as the loop does") {
     Call call({kData + 0x100, kData, 3});
     for (uint32_t i = 0; i < 3; ++i) call.memory.at<uint32_t>(kData + 4 * i) = 0x11111111u * (i + 1);
@@ -726,12 +819,15 @@ TEST_CASE("recomp: the dispatch table finds every entry point for indirect calls
     CHECK(rc::find_function(0x00011000) == &gen::f_00011000);
     CHECK(rc::find_function(0x00011E80) == &gen::f_00011E80);
     CHECK(rc::find_function(0x00011001) == nullptr);
-    // Flags: a function start, reached only by CALL; flags_entry is jumped into by less_than_5.
+    CHECK(rc::find_function(0x00013180) == &gen::f_00013180);   // a jump table's row outside its function
+    // Flags: a function start, reached only by CALL; flags_entry is jumped into by less_than_5; outside_case starts
+    // no known function and is reached by a jump.
     size_t count = 0;
     const rc::DispatchEntry* entries = rc::dispatch_entries(&count);
     for (size_t i = 0; i < count; ++i) {
         if (entries[i].address == 0x00011000)
             CHECK(entries[i].flags == (rc::kEntryFunctionStart | rc::kEntryCallOnly));
         if (entries[i].address == 0x00011E80) CHECK(entries[i].flags == rc::kEntryFunctionStart);
+        if (entries[i].address == 0x00013180) CHECK(entries[i].flags == 0u);
     }
 }

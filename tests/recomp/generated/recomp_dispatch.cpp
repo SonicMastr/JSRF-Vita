@@ -44,6 +44,18 @@ Function f_00012A80_slot = f_00012A80;
 Function f_00012B00_slot = f_00012B00;
 Function f_00012B80_slot = f_00012B80;
 Function f_00012C00_slot = f_00012C00;
+Function f_00013000_slot = f_00013000;
+Function f_00013040_slot = f_00013040;
+Function f_00013050_slot = f_00013050;
+Function f_00013060_slot = f_00013060;
+Function f_00013070_slot = f_00013070;
+Function f_00013100_slot = f_00013100;
+Function f_00013180_slot = f_00013180;
+Function f_00013200_slot = f_00013200;
+Function f_00013300_slot = f_00013300;
+Function f_00013400_slot = f_00013400;
+Function f_00013500_slot = f_00013500;
+Function f_00013600_slot = f_00013600;
 
 // Flags: 1 a function start, 2 reached only by CALL (game/recomp/runtime.h). The last field is the bytes the
 // function's RET pops besides the return address (0xFFFFFFFF: it has no RET of its own).
@@ -87,6 +99,18 @@ const DispatchEntry kDispatch[] = {
     {0x00012B00u, f_00012B00, 3u, &f_00012B00_slot, 0u},
     {0x00012B80u, f_00012B80, 3u, &f_00012B80_slot, 0u},
     {0x00012C00u, f_00012C00, 3u, &f_00012C00_slot, 0u},
+    {0x00013000u, f_00013000, 3u, &f_00013000_slot, 4294967295u},
+    {0x00013040u, f_00013040, 1u, &f_00013040_slot, 0u},
+    {0x00013050u, f_00013050, 1u, &f_00013050_slot, 0u},
+    {0x00013060u, f_00013060, 1u, &f_00013060_slot, 0u},
+    {0x00013070u, f_00013070, 3u, &f_00013070_slot, 0u},
+    {0x00013100u, f_00013100, 3u, &f_00013100_slot, 0u},
+    {0x00013180u, f_00013180, 0u, &f_00013180_slot, 0u},
+    {0x00013200u, f_00013200, 3u, &f_00013200_slot, 0u},
+    {0x00013300u, f_00013300, 3u, &f_00013300_slot, 0u},
+    {0x00013400u, f_00013400, 3u, &f_00013400_slot, 0u},
+    {0x00013500u, f_00013500, 3u, &f_00013500_slot, 0u},
+    {0x00013600u, f_00013600, 3u, &f_00013600_slot, 0u},
 };
 
 // Makes the translation's entry points known to call_indirect (spec M13-D7). The host calls it once at start.

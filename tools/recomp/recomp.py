@@ -30,7 +30,7 @@ from image import Function, Image, Program   # noqa: E402
 # (tools/recomp/format.cmake, from game/CMakeLists.txt): an older translation still compiles, but can lack what the
 # runtime now relies on, such as the loop barriers of spec M16-D9, without which a call-free spin never ends. Raise
 # it with any change to what the translator writes for the XBE. format.cmake reads this line, so keep its shape.
-TRANSLATION_FORMAT = 1
+TRANSLATION_FORMAT = 2
 
 HEADER = """{banner}
 #pragma once
@@ -148,6 +148,7 @@ class Translation:
         self.jumped_into = set()
         self.discover_origins = discover_origins
         self.found = {}          # entry -> gaps.Found
+        self.table_targets = set()   # jump-table rows outside their function that became entries (add_table_targets)
 
     def entry_flags_of(self, address):
         """kEntryFunctionStart (1) for an address that starts a function, kEntryCallOnly (2) when, besides, no code
@@ -176,21 +177,47 @@ class Translation:
         self.build_function_flows(sorted(self.functions))
         if self.discover_origins is not None:
             self.add_found_functions()
+        self.add_table_targets()
         self.analyse_flows()
 
     def build_function_flows(self, addresses):
         for a in addresses:
+            fn = self.program.functions.get(a)
+            extent = (a, a + fn.size) if fn is not None and fn.size > 0 else None
             try:
-                self.flows[a] = fl.build(a, self.decoder, self.program, stop_at=self.entries)
+                self.flows[a] = fl.build(a, self.decoder, self.program, stop_at=self.entries, extent=extent)
+                self.failures.pop(a, None)
             except (fl.TranslationError, em.Untranslatable) as error:
+                self.flows.pop(a, None)
                 self.failures[a] = str(error)
+
+    def add_table_targets(self):
+        """Makes each jump-table row that lies outside its function and starts no known function an entry of its own
+        (flow.Switch.outside, tables.py), as calls.csv's `inside` targets are: the table jump tail-calls it. x86 code
+        reaches it by a jump, so it is neither a function start nor call-only, and the hybrid host never patches it.
+        The flows that decoded through it stop there now, so they are decoded again, until no new row turns up."""
+        # A table jump with no bound check takes the rows that are known functions' starts (tables.unbounded_rows),
+        # and discovery has found more of those since the known functions were decoded (0x00100770's 0x00100AB0).
+        if self.found:
+            self.build_function_flows(sorted(a for a, f in self.flows.items()
+                                             if any(not sw.bounded for sw in f.switches.values())))
+        while True:
+            rows = {t for f in self.flows.values() for sw in f.switches.values() for t in sw.outside}
+            new = sorted(rows - self.entries)
+            if not new:
+                return
+            self.table_targets.update(new)
+            self.functions.update(new)
+            self.entries.update(new)
+            stopped = [a for a, f in self.flows.items() if any(t in f.insns for t in new)]
+            self.build_function_flows(sorted(set(stopped) | set(new)))
 
     def add_found_functions(self):
         """Adds the functions gaps.py finds from the known functions' pointers (spec M14-D12). None lies in code a known
         function's flow reaches, so those flows stay as they are."""
         code_immediates = [x for f in self.flows.values() for x in gaps.immediates(f)]
         known_code = {a for f in self.flows.values() for a in f.insns}
-        known_data = [(sw.table, sw.end) for f in self.flows.values() for sw in f.switches.values()]
+        known_data = [(sw.start, sw.end) for f in self.flows.values() for sw in f.switches.values()]
         self.found = gaps.discover(self.image, self.program, self.decoder, code_immediates, known_code, known_data)
         added = []
         for a, f in sorted(self.found.items()):

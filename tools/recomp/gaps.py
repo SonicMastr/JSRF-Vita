@@ -34,9 +34,8 @@ import bisect
 from capstone import x86
 
 import flow as fl
+from image import CODE_SECTIONS, DATA_SECTIONS
 
-CODE_SECTIONS = {".text", "D3D", "DSOUND", "MMATRIX", "XGRPH", "XPP"}   # as tools/ghidra/ExportSymbols.java
-DATA_SECTIONS = {".rdata", ".data"}
 PADDING_BYTES = (0x90, 0xCC)
 
 

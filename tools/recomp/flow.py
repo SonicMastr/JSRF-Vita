@@ -8,6 +8,8 @@ import capstone
 from capstone import x86
 
 import semantics as sem
+import tables
+from image import is_code_address
 
 OP_REG, OP_IMM, OP_MEM = x86.X86_OP_REG, x86.X86_OP_IMM, x86.X86_OP_MEM
 
@@ -42,11 +44,17 @@ X87_ARGUMENT_CALLS = {FTOL}
 
 
 class Switch:
-    """`jmp [table + index*4]`: the table's address, its entries that are labels of this function, those that are other
-    functions' entries, and the address after its last entry."""
+    """`jmp [table + index*4]` (tables.py): the table's address; its rows as (index, value), the index negative for a
+    row before the table's address; how they were bounded ("unbounded" when no check dominates the jump); the rows
+    that are labels of this function (`targets`), those that are other functions' entries or lie outside this one
+    (`outside`, tail calls), whether a row is zero, and the rows that are not code. [start, end) spans the rows."""
 
-    def __init__(self, table, targets, outside, end):
-        self.table, self.targets, self.outside, self.end = table, targets, outside, end
+    def __init__(self, table, rows, bound, bounded, targets, outside, zero, not_code):
+        self.table, self.rows, self.bound, self.bounded = table, rows, bound, bounded
+        self.targets, self.outside, self.zero, self.not_code = targets, outside, zero, not_code
+        indices = [k for k, _ in rows] or [0]
+        self.start = table + 4 * min(min(indices), 0)
+        self.end = table + 4 * (max(indices) + 1) if rows else table
 
 
 class Flow:
@@ -64,6 +72,9 @@ class Flow:
         self.flags_in = frozenset()
         self.x87_reason = None   # why the x87 depths did not resolve (the dynamic fallback)   # flags read at entry, which the caller passes in c.eflags
         self.ret_pop = None      # the n of RET n (None: no RET)
+        # address -> the instructions the walk has seen pass control to it so far, for a table jump's bound check
+        # while the walk still runs (tables.py); predecessors() gives them all once it is done.
+        self.walk_preds = {}
 
 
 def is_terminator(insn):
@@ -78,12 +89,34 @@ def jump_target(insn):
     return None
 
 
-def build(entry, decoder, program, stop_at=None):
-    """Recursive descent from `entry`. `stop_at` (the set of all function entries) ends a path at another entry."""
+def build(entry, decoder, program, stop_at=None, extent=None):
+    """Recursive descent from `entry`. `stop_at` (the set of all function entries) ends a path at another entry.
+    `extent`, the function's [start, end) when its size is known, tells a jump table's row that is a case of this
+    function from one outside it, which is a tail call (tables.py)."""
     entries = stop_at if stop_at is not None else program.entries()
     flow = Flow(entry)
     work = [entry]
     seen = set()
+    tables_of = TableReader(decoder, program, entry, entries, extent)
+    while True:
+        _walk(flow, work, seen, decoder, entries, tables_of)
+        flow.order = sorted(flow.insns)
+        if not _settle_tables(flow, work, tables_of):
+            break
+    for a in flow.order:
+        insn = flow.insns[a]
+        if insn.mnemonic in ("ret", "retn"):
+            n = insn.operands[0].imm if insn.operands else 0
+            if flow.ret_pop is not None and flow.ret_pop != n:
+                raise TranslationError(f"0x{entry:08X}: RET {flow.ret_pop} and RET {n}")
+            flow.ret_pop = n
+    return flow
+
+
+def _walk(flow, work, seen, decoder, entries, tables_of):
+    """Decodes from each address in `work` until every path ends: in a return, a jump out, a tail call, or code
+    already decoded. Records each edge in flow.walk_preds."""
+    entry = flow.entry
     while work:
         a = work.pop()
         while True:
@@ -104,10 +137,12 @@ def build(entry, decoder, program, stop_at=None):
                 _branch(flow, entry, entries, a, t, work)
                 if nxt in entries and nxt != entry:
                     flow.tail_calls[nxt] = nxt
+                flow.walk_preds.setdefault(nxt, set()).add(a)
                 a = nxt
                 continue
             if m in ("loop", "loope", "loopne"):
                 _branch(flow, entry, entries, a, jump_target(insn), work)
+                flow.walk_preds.setdefault(nxt, set()).add(a)
                 a = nxt
                 continue
             if m == "jmp":
@@ -115,28 +150,18 @@ def build(entry, decoder, program, stop_at=None):
                 if t is not None:
                     _branch(flow, entry, entries, a, t, work)
                 else:
-                    sw = _switch(insn, decoder, program, entry, entries)
+                    sw = tables_of.switch(flow, a, lambda x: flow.walk_preds.get(x, ()))
                     if sw is not None:
                         flow.switches[a] = sw
-                        for t2 in sw.targets:
-                            flow.labels.add(t2)
-                            work.append(t2)
+                        _follow_cases(flow, a, sw.targets, work)
                 break
             if is_terminator(insn):
                 break
             if nxt in entries and nxt != entry:
                 flow.tail_calls[a] = nxt   # falls through into the next function
                 break
+            flow.walk_preds.setdefault(nxt, set()).add(a)
             a = nxt
-    flow.order = sorted(flow.insns)
-    for a in flow.order:
-        insn = flow.insns[a]
-        if insn.mnemonic in ("ret", "retn"):
-            n = insn.operands[0].imm if insn.operands else 0
-            if flow.ret_pop is not None and flow.ret_pop != n:
-                raise TranslationError(f"0x{entry:08X}: RET {flow.ret_pop} and RET {n}")
-            flow.ret_pop = n
-    return flow
 
 
 def _branch(flow, entry, entries, at, target, work):
@@ -146,37 +171,99 @@ def _branch(flow, entry, entries, at, target, work):
         flow.tail_calls[at] = target
         return
     flow.labels.add(target)
+    flow.walk_preds.setdefault(target, set()).add(at)
     work.append(target)
 
 
-def _switch(insn, decoder, program, entry, entries):
-    """`jmp dword ptr [index*4 + table]`: the table's entries, read from the image while they are jump-table rows of
-    calls.csv (the export marks each dword of a switch table)."""
-    if not insn.operands or insn.operands[0].type != OP_MEM:
-        return None
-    mem = insn.operands[0].mem
-    if mem.base != 0 or mem.index == 0 or mem.scale != 4:
-        return None
-    table = mem.disp & 0xFFFFFFFF
-    targets, outside = [], []
-    site = table
-    while site in program.table_entries:
-        t = program.table_entries[site]
-        (outside if (t in entries and t != entry) else targets).append(t)
-        site += 4
-        if site - table > 4 * 4096:
-            break
-    if not targets and not outside:
-        # A table the export did not mark: read entries while they decode as code near the jump.
-        while True:
-            t = decoder.image.dword(site)
-            if not (entry <= t < entry + 0x10000) or decoder.at(t) is None:
-                break
-            targets.append(t)
-            site += 4
-    if not targets and not outside:
-        return None
-    return Switch(table, sorted(set(targets)), sorted(set(outside)), site)
+def _follow_cases(flow, site, targets, work):
+    for t in targets:
+        flow.labels.add(t)
+        flow.walk_preds.setdefault(t, set()).add(site)
+        work.append(t)
+
+
+class TableReader:
+    """Reads one function's table jumps (tables.py): the rows, and which are labels of this function, tail calls
+    (another function's entry, or code outside this function's extent), zero, or not code."""
+
+    def __init__(self, decoder, program, entry, entries, extent):
+        self.decoder, self.image, self.program = decoder, decoder.image, program
+        self.entry, self.entries, self.extent = entry, entries, extent
+
+    def switch(self, flow, site, preds_of):
+        """The Switch of `jmp dword ptr [index*4 + table]` at `site`, bounded over the predecessors `preds_of` gives;
+        None for any other indirect jump."""
+        insn = flow.insns[site]
+        if not insn.operands or insn.operands[0].type != OP_MEM:
+            return None
+        mem = insn.operands[0].mem
+        if mem.base != 0 or mem.index == 0 or mem.scale != 4 or mem.segment != 0:
+            return None
+        table = mem.disp & 0xFFFFFFFF
+        bound = tables.find_bound(flow, site, self.image, preds_of)
+        how, rows = "unbounded", None
+        if bound is not None:
+            rows = self.read_rows(table, bound.indices)
+            if rows is None or (not bound.masked and any(v and not is_code_address(self.image, v) for _, v in rows)):
+                # A compare's rows are all code; one that is not means the check bounds another value than the
+                # table's index (0x001958D9's byte table is indexed from a base lowered by the index's minimum).
+                how, bound, rows = f"unbounded ({bound.how} gives rows that are not code)", None, None
+        if bound is None:
+            rows = tables.unbounded_rows(table, self.entry, self.image, self.program, self.entries, self.decoder)
+        targets, outside, not_code, zero = set(), set(), [], False
+        for _, t in rows:
+            if t == 0:
+                zero = True
+            elif not is_code_address(self.image, t):
+                not_code.append(t)
+            elif t != self.entry and (t in self.entries or
+                                      (self.extent is not None and not self.extent[0] <= t < self.extent[1])):
+                outside.add(t)
+            else:
+                targets.add(t)
+        return Switch(table, rows, bound.how if bound else how, bound is not None, sorted(targets), sorted(outside),
+                      zero, not_code)
+
+    def read_rows(self, table, indices):
+        try:
+            return [(k, self.image.dword(table + 4 * k)) for k in indices]
+        except ValueError:   # a row in no section
+            return None
+
+
+def _settle_tables(flow, work, tables_of):
+    """Bounds each table jump again over all its predecessors, now that the walk is done: the walk bounded it over the
+    edges it had decoded when it reached it. A bound that grew adds the new rows as cases (into `work`, to decode); a
+    path that bypasses every check makes the jump unbounded, and the rows the check gave stay cases. True when there
+    is more to decode."""
+    if not flow.switches:
+        return False
+    preds = predecessors(flow)
+    for site in sorted(flow.switches):
+        old = flow.switches[site]
+        new = tables_of.switch(flow, site, lambda x: preds.get(x, ()))
+        if not new.bounded:
+            if old.bounded:
+                old.bounded = False
+                old.bound += ", which another path to the jump bypasses"
+            continue
+        if old.bounded and [k for k, _ in new.rows] == [k for k, _ in old.rows]:
+            continue
+        # A case the walk already decoded stays one: it is taken only when the live row is its address.
+        new.targets = sorted(set(new.targets) | set(old.targets))
+        new.outside = sorted(set(new.outside) | set(old.outside))
+        flow.switches[site] = new
+        _follow_cases(flow, site, [t for t in new.targets if t not in flow.insns], work)
+    return bool(work)
+
+
+def predecessors(flow):
+    """Each instruction's predecessors inside the function."""
+    preds = {a: set() for a in flow.order}
+    for a in flow.order:
+        for s in successors(flow, a):
+            preds[s].add(a)
+    return preds
 
 
 def successors(flow, a):
@@ -308,7 +395,11 @@ def analyse_x87(flow, float_returners, indirect_returns_float):
             d_after = d
         else:
             d_after = d
-        if (a in flow.tail_calls or a in flow.switches and flow.switches[a].outside or
+        # A table jump whose rows include tail calls, or that has no case (every row goes through the dispatch
+        # table), leaves the function. Its default case for a row it was not translated with does too, but only when
+        # the game changed the table; with values on the static stack that case stops instead (emit.py).
+        leaves_by_table = a in flow.switches and (flow.switches[a].outside or not flow.switches[a].targets)
+        if (a in flow.tail_calls or leaves_by_table or
                 (insn.mnemonic == "jmp" and jump_target(insn) is None and a not in flow.switches)) and d != 0:
             ok = False   # a tail call leaves with values on the stack
             flow.x87_reason = f"0x{a:08X} tail call with {d} values on the stack"

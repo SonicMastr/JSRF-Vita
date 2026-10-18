@@ -311,6 +311,11 @@ class FunctionEmitter:
         return "\n".join(head) + "\n" + "\n".join(body) + "\n}\n"
 
     def switch(self, insn):
+        """A table jump (tables.py): the row is read from guest memory, as the original reads it, and switched on. Each
+        row the translator found is a case: a label, a tail call, or, for a zero row, a stop (the original would jump
+        to address 0). Any other row, which the game wrote into the table later (they are in .data), is an indirect
+        tail call through the dispatch table; with values on the static x87 stack, which an indirect call cannot pass
+        on, that case stops instead (flow.analyse_x87)."""
         sw = self.flow.switches[insn.address]
         op = insn.operands[0]
         target = self.tmp("jt")
@@ -320,5 +325,14 @@ class FunctionEmitter:
             self.line(f"case {hexu(t)}: {self.goto_label(insn, t)}")
         for t in sw.outside:
             self.line(f"case {hexu(t)}: {self.tail_call_text(t)}")
-        self.line(f"default: stop({hexu(insn.address)}, \"a switch target outside its table\");")
+        if sw.zero:
+            self.line(f"case 0x00000000u: stop({hexu(insn.address)}, \"a zero row of the jump table\");")
+        if self.flow.x87_static and self.flow.x87_depth.get(insn.address):
+            self.line(f"default: stop({hexu(insn.address)}, \"a row the jump table did not hold when translated, with "
+                      f"values on the x87 stack\");")
+        else:
+            float_in = self.x87.before_tail_call() if self.x87 else ""
+            sync = ("c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; "
+                    "c.edi = edi;")
+            self.line(f"default: {{ {float_in}{sync} JSRF_RC_TAIL_INDIRECT({target}); return; }}")
         self.line("}")

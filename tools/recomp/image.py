@@ -10,6 +10,23 @@ from pathlib import Path
 THUNK_TABLE = 0x001C3F60
 THUNK_COUNT = 120
 
+# The sections that hold code and those that hold data, by name, as tools/ghidra/ExportSymbols.java has them.
+CODE_SECTIONS = {".text", "D3D", "DSOUND", "MMATRIX", "XGRPH", "XPP"}
+DATA_SECTIONS = {".rdata", ".data"}
+
+
+def section_named(image, va, names):
+    """The (start, end, name) of the section of `names` that holds `va` in `image` (an Image, or a test's image with
+    a `sections` list of the same shape), or None."""
+    for vaddr, vsize, raw, rawsize, name in getattr(image, "sections", ()):
+        if name in names and vaddr <= va < vaddr + vsize:
+            return vaddr, vaddr + vsize, name
+    return None
+
+
+def is_code_address(image, va):
+    return section_named(image, va, CODE_SECTIONS) is not None
+
 
 class Image:
     """The XBE's sections, read by virtual address."""
