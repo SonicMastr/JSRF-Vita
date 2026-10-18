@@ -1,9 +1,10 @@
 # Jump tables, a wrong Ghidra start, and the translation's coverage guard (2026-10-18)
 
-M18's coupling trace (private, `route_m18.txt`: `fast_route213` plus garage talk and skating) stopped
-`jsrf-native --deterministic --replacements none` in garage free roam. This note records what the recompiler missed,
-what changed in `tools/recomp/`, and how the build now proves the gaps are closed. Evidence is from the XBE (capstone),
-`symbols/`, and runs on the PC.
+M18's coupling trace (its route is now `tests/integration/inputs/garage_free_roam.txt`: `fast_route213` plus the
+garage talk and skating) stopped `jsrf-native --deterministic --replacements none` in garage free roam. This note
+records what the recompiler missed, what changed in `tools/recomp/`, how the build now proves the gaps are closed, what
+a whole-binary audit of the translation found, and what the guard still leaves unchecked and why. Evidence is from the
+XBE (capstone), `symbols/`, and runs on the PC.
 
 ## What stopped the run
 
@@ -78,38 +79,125 @@ the bytes of code decoded from it with no gap (`DispatchEntry::code_bytes`), and
 call-only row inside another translation's code (its log line counts them), which holds a stale translation to the
 same rule.
 
+
 ## The coverage guard (`coverage.py`)
 
-The manifest now ends with every table jump (rows, bound, cases, tail calls, zero and non-code rows) and every aligned
-`.rdata`/`.data` dword that holds a code address, with what lies there. Most non-entries are data that looks like an
-address, so only two kinds must resolve, and the generation fails (`missing` lines) when one does not:
+The manifest ends with a coverage report, and the generation fails (`missing` lines, exit code 1) when a target the
+game reaches through data has no translation. Five kinds must resolve, each to a translated entry or a function the
+build leaves to the host:
 
-- a table jump's case (a label decoded in its function, or a tail call that reaches a translation or a function the
-  build leaves to the host);
-- a vtable row: the run of code addresses from each data address a constructor stores at `[reg]`, the export's own
-  vtable rule.
+| Kind | What the guard reads | XBE |
+|---|---|---|
+| A table jump's case | the rows of `tables.py` (above): a label decoded in its function, or a tail call | 471 jumps (451 bounded, 20 unbounded), 3,043 cases, 89 tail calls |
+| A vtable row | the run of code addresses from each data address a constructor stores at `[reg]` (the export's own vtable rule) | 5,416 rows |
+| A call table's row | `call dword ptr [index*4 + table]`, or a row loaded into a register that is called or jumped to next, along the fall-through of a null check (`mov eax, [eax*4 + 0x1EC0F0] ; test eax, eax ; je ; call eax` at `0x00025324`). Rows within the bound `tables.find_bound` gives; with none, the run of code addresses and single zeros from the table, up to another table's start (a call table, a table jump's rows, a vtable) or two zeros | 142 tables (11 bounded, 131 unbounded), 2,172 rows |
+| A function pointer's value | `call`/`jmp dword ptr [variable]` in `.rdata`/`.data`, outside the kernel's thunk table: the variable's initial value and every immediate stored there | 10 pointers, 9 values |
+| A registered routine | the routine arguments of `CreateThread` (2), `_atexit` (0), `PsCreateSystemThreadEx` (5, 9), `KeInitializeDpc` (1), `KeInitializeApc` (2-4), `KeInitializeInterrupt` (1), `NtQueueApcThread` (1), `KeSynchronizeExecution` (1) when pushed as immediates, and the immediates stored in the block before `HalRegisterShutdownNotification` and `XRegisterThreadNotifyRoutine`, which take a record. Position matters: at `0x001A7299` the first argument of `KeSynchronizeExecution` is DSOUND's interrupt object `0x001BA680`, data in DSOUND's section | 54 routines |
 
-XBE counts: 471 table jumps, 3,043 cases, 89 tail calls; 8,503 data references to entries, 656 inside an instruction,
-404 to instruction starts inside a function, 81 to no translated code, 2 to table rows; 5,416 vtable rows; nothing
-missing. With discovery's claim turned off the guard fails with
+The report also lists every aligned `.rdata`/`.data` dword that holds a code address, with what lies there: 8,503
+entries, 656 inside an instruction, 404 instruction starts inside a function, 81 no translated code, 2 table rows.
+Nothing is missing on the XBE. With discovery's claim turned off the guard fails with
 `missing 0x000FFFD0: row 0x001D1CBC of the vtable at 0x001D1BF0, with no translation`.
 
 The translation grew from 8,942 entries (1,300 found) to 8,979 (1,308 found, 29 table rows, one demoted start); seven
-functions keep a dynamic x87 stack, as before. `TRANSLATION_FORMAT` is 4: a `JSRF_RECOMP_DIR` build takes only a
-translation that passed the guard.
+functions keep a dynamic x87 stack, as before. `TRANSLATION_FORMAT` is 5 (2: table jumps, 3: claimed and demoted
+starts, 4: the guard, 5: call tables, function pointers and registered routines): a `JSRF_RECOMP_DIR` build takes only
+a translation that passed the whole guard.
 
-## The trap, before and after
+## The whole-binary audit
 
-`jsrf-native --deterministic --unpaced --renderer null --replacements none` over `route_m18.txt` from the M18 warm
-userdata:
+A read-only audit of `a12967a`'s translation (private, `C:/Users/jaylo/jsrf-wt/recomp-audit/`: scripts and tables that
+hold disassembly of the XBE, never committed) classed every indexed jump and call (603 sites), every code-range value in
+data, code immediates and displacements (2,914 references to 1,640 targets), every callback immediate (1,226) and every
+start that lies inside another instruction. It found 26 targets the translation could reach and did not have, in nine
+mechanisms, all fixed above: the four short state switches (`0x00100773`: `0x00100AB0`, `0x00100BB0`; `0x00101183`:
+`0x00101410`; `0x00101193`: `0x001015E0`; `0x000C3D93`: `0x000C42E0`, the table's ninth row, which the export did not
+mark), the four table jumps of memmove (`0x0017CF0D`, `0x0017CF14`, `0x0017D082`, `0x0017D09D`, 17 targets), and
+`0x000FFFD0` with its own switch at `0x00100006` (`0x0010000D`, `0x001005A7`, `0x001005AE`); and the bogus start
+`FUN_00100000`. It confirmed that the 21 rows of `0x0004EF90` were all translated (as labels; they are entries now).
 
-- the repository's translation (`a12967a`, format 1): exit code 6 just after frame 3,001,
-  `recompiled code at 0x00100773: a switch target outside its table` (trap 2 comes later on this route; the M18 run
-  reached it only with trap 1 patched privately, and the guard above names it);
-- this branch's (format 4, 8,979 entries): exit code 0, `run-for elapsed` at 175 virtual seconds, past frame 10,201
-  (the route ends at poll 9,020), in 42 s.
+Its scripts, re-run over this branch's translation (8,979 entries; `C:/Users/jaylo/jsrf-wt/recomp-audit2/`), find no
+reachable target without a translation. What they still list is in the exemptions below, plus 57 rows of five unbounded
+jump tables (`0x0002C390`, `0x000348D0`, `0x00035670`, `0x00037580`, `0x00129341`) past where the audit's run of a
+table ends: each is a case of the same function's next table jump (the tables lie end to end), so it is translated;
+and the demoted translation of `0x00100000`, whose seven instruction starts overlap those of `0x000FFFD0`, as intended.
 
-Both presets build warning-free with `-Xbe`, and every ctest passes: `win-x64-debug` 17 of 17, `win-x86-debug` 28 of
-28, among them `integration_diff`, `integration_recomp` (the hybrid host's `--recompiled all` against the pristine hash
-log, and `--ab recompiled`) and `integration_native`. `scripts/portable_check.sh` passes (GCC, Clang, FMA, scalar,
-ARMv7 compile; AArch64 not installed).
+## What the guard does not require, and why
+
+1. **Rows of a table jump with no bound past the rows it read (20 jumps).** The seven state dispatches (`0x00085490`,
+   `0x000C3D93`, `0x000DAA5D`, `0x00100773`, `0x00101183`, `0x00101193`, `0x001011A3`) index a table by an object's
+   state and have no check; `0x001958E0` is the rejected compare; and twelve have a check the search does not model: an
+   offset after it (`lea ecx, [eax-1]` at `0x00198034`, `sub edx, 0x2a` at `0x00193923`), a bound register set out of
+   reach (`cmp eax, ebp` at `0x0009B84C` and `0x0009B8DE`, `cmp ecx, ebp` at `0x001384C8`), a path that bypasses the
+   check (`0x0011A7EB` to `0x0011A7FA`, `0x00046213` to `0x00046231`), the state of the CRT's `_output` from
+   `sar eax, 4` of its class table (`0x0017F4F8`, `0x0017FD77`), and four D3D dispatches on a byte of a surface or
+   format record (`0x00192C7F`, `0x00192D9B`, `0x00193926` in `D3DDevice_Clear`, `0x00193F80`). Their rows are the
+   export's marks (Ghidra's own switch recovery, which bounds a table to mark it), zero rows and known starts; the
+   audit's independent reading of the same tables found no other row. A row the game selects that is no case goes
+   through the dispatch table: an entry is reached, and a label of the function stops a native run with
+   `TRAP native: no translation and no host function at <row>`, naming it. The jumps with cases inside their function
+   are the ones that would stop: `0x0009B856`, `0x0009B8E8`, `0x00198037`, `0x00193926`, `0x0011A801`, `0x001384CD`,
+   `0x0017F4F8`, `0x0017FD77`, `0x00046231`.
+2. **Call tables the guard cannot read.** Tables the game fills at run time (`call [eax*8 + 0x00258560]` at `0x000ED044`
+   and `call [eax*8 + 0x00258778]` at `0x000F6A88`: {function, object} records in `.bss`, written from registers), a
+   table whose address is in a register (`call [edx + eax*4]` at `0x000CD1E9`, `edx` from `[esi+0x74]`), and the
+   `call [ebx + esi*4 + 8]` of `__local_unwind2` (`0x0017C38E`, exception unwinding). The only table of 8-byte records
+   with static rows is XPP's `0x001BC938`, whose callbacks are dead (the host replaces XPP's input functions) and
+   untranslated, so the guard reads 4-byte rows only.
+3. **Function pointers set from registers.** CRI's `0x0026A480` and `0x0026A484` (`jmp [variable]` at `0x00142EF0` and
+   `0x00142EB2`) have no store in translated code: CRI sets them through a pointer. `0x002653B0` holds the
+   unhandled-exception filter that XAPI's `0x00147E60` returns when the CRT swaps in its C++ filter `0x0018071A` (an
+   exception path). The audit found every immediate that reaches them to be an entry.
+4. **Data that only looks like an address.** The 656 data references inside an instruction, 404 at an instruction start
+   inside a function and 81 to no translated code, and the code immediates of the same kinds, are NV2A method words
+   (`0x0004xxxx`), sizes and flags (`0x00100000`), D3D and DSOUND data addresses in code sections, and exception
+   records. The audit judged each one; none is called.
+5. **Exception handlers (42 targets).** `_except_handler3` (`0x001804A0`), 15 SEH `__except`/`__finally` blocks, 22 C++
+   catch handlers, the catch continuation `0x00160785` and the unwind labels of the CRT. jsrf-native implements
+   `RtlRaiseException` and `RtlUnwind` only on x86 (`libs/xkrnl/src/implementations.cpp`), so a guest exception stops at
+   the raise before any handler would run; the hybrid host runs handlers as x86. They need translating once native
+   exception dispatch exists.
+6. **`OutputDebugStringA`** (`0x001473E1`, `redirect=yes` with no host replacement) is translated, but its `int 0x2d` at
+   `0x0014740C`, the print service of the kernel debugger, is an instruction the translation stops at, and the hybrid
+   host runs the original, which neither host's kernel serves. Only diagnostic paths call it (`0x0006EBA8`,
+   `0x000C0537`, `0x000C057A`, `0x001810CD`), and no route reaches them. It is no coverage gap: a host replacement (the
+   XDK route of spec M2) would remove it.
+7. **19 `int3` after calls that never return** (`ExitThread`, `HalReturnToFirmware`, the C++ throw helper `0x0017D5F9`,
+   `KeBugCheck`) and the code after them: reached only if the call returns.
+8. **XPP's USB-stack callbacks** (`0x001BCAA3`, `0x001BD853`, `0x001BE0B4`, `0x001BE689`, `0x001C213A` and the records
+   of `0x001BC938`): the XPP driver never runs, since the host replaces `XInitDevices`, `XGetDevices`, `XInputOpen` and
+   the rest.
+
+## Verification
+
+The trap, before and after: `jsrf-native --deterministic --unpaced --renderer null --replacements none` over
+`garage_free_roam.txt` from the M18 warm userdata stopped with the repository's translation (`a12967a`, format 1) just
+after frame 3,001 (`recompiled code at 0x00100773: a switch target outside its table`; the `0x000FFFD0` trap comes
+later on this route, and the guard above names it), and runs to `run-for elapsed` with this branch's.
+
+Every run below is deterministic, unpaced and `--renderer null`, from a copy of the same warm userdata (the M18
+snapshot, made by `jsrf.exe` with `new_game.txt`), on the debug builds of this branch (format 5, 8,979 entries):
+
+| Run | `garage_free_roam.txt`, `--run-for 160` | `rokkaku_stage.txt`, `--run-for 190` |
+|---|---|---|
+| hybrid, pristine: `--replacements none --stack-scrub` | exit 0, 9,591 frames, 497 s | exit 0, 11,389 frames, 536 s |
+| hybrid, `--recompiled all --stack-scrub` (8,480 translations on, 6,785 patched) | equal to the pristine hash log on all 9,591 frames | equal on all 11,389 frames |
+| hybrid, `--recompiled all` (every decompiled function on) | exit 0, 316 s | exit 0, 342 s |
+| `jsrf-native`, every override on (318 decompiled functions) | equal to the hybrid `--recompiled all` hash log on all 9,591 frames, 126 s | equal on all 11,389 frames, 116 s |
+| hybrid, `--recompiled all --stack-scrub --ab recompiled --ab-every 1` | exit 0 (no exit 5), 1,997 s: 36,568,459 comparisons of 682 functions, 49,482,064 calls not compared (they called out); equal to the pristine hash log on all 9,591 frames. Free roam starts near frame 3,400, so about 100 of its 160 virtual seconds are free roam and the stage | |
+
+On the hybrid host a found function such as `0x000FFFD0` is never patched (it is not call-only), so x86 code reaches its
+original; its translation runs on `jsrf-native`, whose runs match the hybrid's frame for frame.
+
+With no decompiled function on either host (`--replacements none`), `jsrf-native` matches the hybrid host's
+`--recompiled all` run on all 9,591 and 11,389 frames too, and its free-roam run, the M18 trap's command, ends with
+`run-for elapsed` (exit 0).
+
+Builds and suites: both presets build warning-free with `-Xbe` (`win-x64-debug`, `win-x86-debug`). With `JSRF_XBE`
+set, ctest passes: `win-x64-debug` 17 of 17 (179 s), `win-x86-debug` 28 of 28 (3,594 s), among them
+`integration_diff`, `integration_recomp` (`--recompiled all` against the pristine hash log, and `--ab recompiled`),
+`integration_native` and `integration_save`. `scripts/portable_check.sh` passes (GCC, Clang, GCC with FMA and scalar
+GCC, 3 of 3 tests each; ARMv7 compiles; AArch64 is not installed). The Vita production build from the repository alone
+(the private fold-stage `stageb.sh`: `scripts/vita_build.sh Release` with this branch's format-5 translation as
+`JSRF_RECOMP_DIR`) builds `jsrf.self` and the VPK, 369 steps, no warning, with the production vitaGL archive (direct
+compressed uploads and the verified shader cache on). Nothing ran on the devkit.
