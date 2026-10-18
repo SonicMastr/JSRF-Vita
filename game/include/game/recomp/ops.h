@@ -155,13 +155,19 @@ inline uint16_t x87_status_word(uint16_t conditions, uint32_t depth, uint16_t st
     return uint16_t((conditions & 0x4700) | (((8 - depth) & 7) << 11) | (sticky & kX87StickyMask) | kX87Precision);
 }
 
-// An x87 memory operand in single or double format, read as the x87 does: a denormal one sets DE.
+// An x87 memory operand in single or double format, read as the x87 does: a denormal one sets DE, and a signalling
+// NaN becomes its quiet NaN with the same payload (the x87 also sets IE, which FNSTSW does not track: spec M13-D6).
+// The quiet bit is set here, not left to the conversion: Clang folds a float widened to double and narrowed again
+// into nothing, which kept the signalling bit through FLD m32 / FSTP m32, and an m64 operand has no conversion at all.
+// A NaN's magnitude bits are above the infinity's, so one compare finds it; an infinity and a quiet NaN are unchanged.
 inline double x87_f32(Cpu& c, uint32_t bits) {
     if ((bits & 0x7F800000u) == 0 && (bits & 0x007FFFFFu) != 0) c.x87_status |= kX87Denormal;
+    if ((bits & 0x7FFFFFFFu) > 0x7F800000u) bits |= 0x00400000u;
     return double(as_f32(bits));
 }
 inline double x87_f64(Cpu& c, uint64_t bits) {
     if ((bits & 0x7FF0000000000000ull) == 0 && (bits & 0x000FFFFFFFFFFFFFull) != 0) c.x87_status |= kX87Denormal;
+    if ((bits & 0x7FFFFFFFFFFFFFFFull) > 0x7FF0000000000000ull) bits |= 0x0008000000000000ull;
     return as_f64(bits);
 }
 

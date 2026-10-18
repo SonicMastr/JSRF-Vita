@@ -63,7 +63,9 @@ COLLISION_INLINE void write_word(uint32_t address, uint32_t value) {
 // compared in VFP double precision. Written here, the compiler compares the two floats directly (a float widened to
 // double compares exactly as the float does) and overlap() makes no call, as in the private run-342 body (M16
 // native-collision note, "Stage A versus prod417"). Keep it equal to x87_f32: tests/native/test_collision_gather.cpp
-// checks DE and every exceptional coordinate against the translation.
+// checks DE and every exceptional coordinate against the translation. It leaves out x87_f32's quieting of a
+// signalling NaN on purpose: this value is only compared, and a signalling and a quiet NaN compare alike (unordered);
+// the coordinate that is stored (the FLD/FSTP below) goes through x87_f32 itself.
 COLLISION_INLINE double operand(Cpu& c, uint32_t address) {
     const uint32_t bits = load32(address);
     if ((bits & 0x7F800000u) == 0 && (bits & 0x007FFFFFu) != 0) c.x87_status |= game::recomp::kX87Denormal;

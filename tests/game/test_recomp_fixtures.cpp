@@ -599,6 +599,29 @@ TEST_CASE("recomp: FNSTSW reports PE always, and DE once an operand was a denorm
     CHECK((tiny.c.x87_status & game::recomp::kX87Denormal) != 0);   // sticky: it stays for later FNSTSWs
 }
 
+TEST_CASE("recomp: FLD of a signalling NaN gives its quiet NaN, in single and double format (game/recomp/ops.h)") {
+    // The x87 makes a signalling NaN operand quiet when it loads it (and sets IE, which FNSTSW does not track: spec
+    // M13-D6), keeping the payload: FLD m32 / FSTP m32 of 0x7F812345 stores 0x7FC12345, and FLD m64 / FSTP m64 sets the
+    // double's quiet bit the same way. Infinities and NaNs that are already quiet load as they are.
+    Call call({kData});
+    const auto round_trip_32 = [&](uint32_t bits) {
+        rc::x87_store_f32(call.c, kData, rc::x87_f32(call.c, bits));
+        return call.memory.at<uint32_t>(kData);
+    };
+    const auto round_trip_64 = [&](uint64_t bits) {
+        rc::x87_store_f64(call.c, kData, rc::x87_f64(call.c, bits));
+        return call.memory.at<uint64_t>(kData);
+    };
+    CHECK(round_trip_32(0x7F812345u) == 0x7FC12345u);
+    CHECK(round_trip_32(0xFF800001u) == 0xFFC00001u);
+    CHECK(round_trip_64(0x7FF0000000012345ull) == 0x7FF8000000012345ull);
+    CHECK(round_trip_64(0xFFF0000000000001ull) == 0xFFF8000000000001ull);
+    CHECK(round_trip_32(0x7F800000u) == 0x7F800000u);
+    CHECK(round_trip_32(0xFFC00001u) == 0xFFC00001u);
+    CHECK(round_trip_64(0xFFF0000000000000ull) == 0xFFF0000000000000ull);
+    CHECK(round_trip_64(0x7FF8000000000001ull) == 0x7FF8000000000001ull);
+}
+
 TEST_CASE("recomp: a value the caller keeps on the x87 stack stays under a callee's result (dynamic stacks)") {
     Call call({kData});
     call.memory.at<float>(kData) = 1.5f;
