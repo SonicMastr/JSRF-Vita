@@ -842,7 +842,10 @@ pinned) waiting on it.
   shares, so each kind is counted from the first frame: a pool miss, a scratch growth, a back-block miss. After frame
   600 their sum must be 0 (D0 rule 5). A recording that outgrows its reservation (`rhi::FrameReservation`) grows as
   today, and the `rhi arena:` line counts it.
-- **The FrameQueue's lock** is a leaf (AGENTS); the back holds it only inside `acquire_frame` and `push`, boosted.
+- **The FrameQueue's lock** is a leaf (AGENTS); the back holds it only inside `acquire_frame` and `push`, boosted. At
+  128 the recorder is still below every individual-queue thread, so the DPC thread (112, CPU2) can preempt it while it
+  holds the lock, for one DPC's length; the render thread's pops would wait that long. The census's render-pop waits
+  show it, and T4.6 reads them.
 
 **Tests.**
 
