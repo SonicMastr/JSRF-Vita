@@ -115,6 +115,12 @@ struct Options {
     std::optional<std::pair<uint64_t, uint64_t>> record_frames;
     std::filesystem::path record_dir;
     std::filesystem::path replay_dir;
+    // The draw-by-draw investigation of a probe difference (spec M17-D16), jsrf-native with --replay-dir only:
+    // --replay-draws <n>[,<n>...] replays the folder's one recording again through each of its n-th draws, each time
+    // from its start state, probed as frame * 100000 + n; --replay-describe logs one line per draw of each recorded
+    // frame (host_native/frame_replay.h).
+    std::vector<uint32_t> replay_draws;   // ascending, without repeats
+    bool replay_describe = false;
     std::string recompiled;               // --recompiled all|<f_XXXXXXXX>[,...]: run these translations (spec M13-D11)
     // Developer options for the draw-tick hook (spec M16-D12), deterministic mode:
     uint32_t skip_draw_every = 0;           // --skip-draw-every <n>: skip the draw and Present of every n-th tick

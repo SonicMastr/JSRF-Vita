@@ -1,5 +1,6 @@
 #include "cli.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <string_view>
@@ -91,7 +92,7 @@ bool flag_option(std::string_view option) {
     constexpr std::string_view flags[] = {"--check-layout", "--hidden-window", "--deterministic", "--unpaced",
                                           "--mute", "--stack-scrub", "--gpu-vertices", "--stock-clocks",
                                           "--gxm-strict-bank", "--gxm-gles2-compat", "--game-phase-timers",
-                                          "--d3d-discard", "--keep-every-frame"};
+                                          "--d3d-discard", "--keep-every-frame", "--replay-describe"};
     for (std::string_view flag : flags)
         if (option == flag) return true;
     return on_off_option(option_name(option));
@@ -166,7 +167,8 @@ const char* const kUsage =
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
     "            [--render-stall <frame>:<milliseconds>] [--recording-budget <0-8>] [--recording-arena <MiB>] (jsrf-native only)\n"
     "            [--record-frames <first>-<last> --record-dir <folder> (needs --deterministic; writes game data, keep it outside the repository)]\n"
-    "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)]\n"
+    "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)\n"
+    "             [--replay-draws <n>[,<n>...]] [--replay-describe]]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "            [--thread-census <first>-<last>|t<first>-<last>[,...] (PS Vita only)] [--game-phase-timers (normal mode)]\n"
     "            [--d3d-discard (timing runs only)] [--scene-windows <first>-<last>|t<first>-<last>[,...]]\n"
@@ -210,6 +212,34 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         }
         if (a == "--keep-every-frame") {
             o.keep_every_frame = true;
+            continue;
+        }
+        if (a == "--replay-describe") {
+            o.replay_describe = true;
+            continue;
+        }
+        if (a == "--replay-draws") {
+            // Draw counts from 1, below draw_cut_frame_number's scale of 100000 (host_native/frame_replay.h).
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            std::vector<uint32_t> counts;
+            size_t start = 0;
+            bool good = !value.empty();
+            while (good) {
+                const size_t comma = value.find(',', start);
+                const std::string item = value.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+                uint32_t count = 0;
+                good = parse_bounded(item, 1, 99999, count);
+                if (good) counts.push_back(count);
+                if (comma == std::string::npos) break;
+                start = comma + 1;
+            }
+            if (!good) {
+                err = "--replay-draws needs draw counts from 1 to 99999, separated by commas";
+                return std::nullopt;
+            }
+            std::sort(counts.begin(), counts.end());
+            counts.erase(std::unique(counts.begin(), counts.end()), counts.end());
+            o.replay_draws = counts;
             continue;
         }
         if (a == "--mute") {
@@ -620,6 +650,14 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     if (!o.replay_dir.empty() && o.record_frames) {
         err = "--replay-dir cannot be combined with --record-frames";
+        return std::nullopt;
+    }
+    if (!o.replay_draws.empty() && o.replay_dir.empty()) {
+        err = "--replay-draws needs --replay-dir";
+        return std::nullopt;
+    }
+    if (o.replay_describe && o.replay_dir.empty()) {
+        err = "--replay-describe needs --replay-dir";
         return std::nullopt;
     }
     // Amendment A8 (as ruled in Task 7 fix round 1): every lockstep option needs --deterministic. In normal mode the

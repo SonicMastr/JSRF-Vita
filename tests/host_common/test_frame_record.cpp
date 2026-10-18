@@ -1373,6 +1373,152 @@ TEST_CASE("the probe frames of a replay are the recorded frames") {
     CHECK(replay_probe_frames({"frame_5.jfrec"}).empty());   // not one of the recorder's names: no frame number
 }
 
+// ---- --replay-draws and --replay-describe: the draw-by-draw investigation of M17-D16 ----
+
+namespace {
+
+// Frame `number`: texture 1 updated, a pass on target 5 with a draw, a clear and a second draw, then a back-buffer pass
+// with a third draw. It creates and destroys nothing, so a replay can run it again.
+rhi::FrameList three_draw_frame(uint64_t number) {
+    rhi::FrameList f;
+    f.begin_frame(number);
+    const std::vector<uint8_t> level = bytes_of(64, 6);
+    f.update_texture(1, 0, level.data(), level.size());
+    f.begin_pass(rhi::Target{5, 0}, colour_clear(0.25f));
+    f.draw(rhi_test::color_draw(f, rhi_test::full_screen_triangle(1, 0, 0, 1)));
+    f.clear(colour_clear(0.5f));
+    f.draw(sampling_draw(f, 1));
+    f.end_pass();
+    f.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});
+    f.draw(sampling_draw(f, 5));
+    f.end_pass();
+    f.present();
+    return f;
+}
+
+}  // namespace
+
+TEST_CASE("frame_through_draw keeps a frame up to its n-th draw, closes that pass and presents") {
+    using C = rhi::Command;
+    const rhi::FrameList whole = three_draw_frame(9);
+    const rhi::FrameList one = host::native_host::frame_through_draw(whole, 1, 900001);
+    CHECK(one.frame_number() == 900001);
+    CHECK(one.commands() == std::vector<C>{C::BeginFrame, C::UpdateTexture, C::BeginPass, C::Draw, C::EndPass, C::Present});
+    CHECK(rhi::validate(one) == "");
+    REQUIRE(one.draws().size() == 1);
+    CHECK(one.draws()[0].vertices.offset == whole.draws()[0].vertices.offset);   // the arena is copied whole
+    CHECK(std::equal(whole.arena().begin(), whole.arena().end(), one.arena().begin(), one.arena().end()));
+    CHECK(one.pass_target(0) == rhi::Target{5, 0});
+    CHECK(one.pass_clear(0).rgba[0] == 0.25f);
+
+    const rhi::FrameList two = host::native_host::frame_through_draw(whole, 2, 900002);
+    CHECK(two.commands() == std::vector<C>{C::BeginFrame, C::UpdateTexture, C::BeginPass, C::Draw, C::Clear, C::Draw,
+                                           C::EndPass, C::Present});
+    REQUIRE(two.clears().size() == 1);
+    CHECK(two.clears()[0].rgba[0] == 0.5f);
+    CHECK(two.draws()[1].textures[0].texture == 1);
+
+    // Through the last draw is the whole frame under the new number.
+    const rhi::FrameList three = host::native_host::frame_through_draw(whole, 3, 900003);
+    CHECK(three.commands() == whole.commands());
+    CHECK(three.draws().size() == 3);
+    CHECK(three.pass_target(1) == rhi::Target::Backbuffer);
+}
+
+TEST_CASE("a cut frame's probe number names the frame and the draw") {
+    CHECK(host::native_host::draw_cut_frame_number(2000, 123) == 200000123u);
+    CHECK(host::native_host::draw_cut_frame_number(9500, 99999) == 950099999u);
+}
+
+TEST_CASE("--replay-draws replays a recording again through each listed draw, from its start state each time") {
+    TempFolder folder;
+    {
+        Recording r = make_recording(folder.path(), RecordRange{2, 2});
+        std::string err;
+        REQUIRE_MESSAGE(r.backend->execute(first_frame(), err), err);
+        REQUIRE_MESSAGE(r.backend->execute(three_draw_frame(2), err), err);
+    }
+    std::vector<fs::path> files;
+    std::string err;
+    REQUIRE_MESSAGE(list_frame_records(folder.path(), files, err), err);
+    REQUIRE(files.size() == 1);
+    CapturingBackend backend;
+    host::native_host::ReplaySettings settings;
+    settings.draw_counts = {1, 3};
+    uint64_t replayed = 0;
+    REQUIRE_MESSAGE(replay_frames(backend, files, {}, replayed, err, settings), err);
+    CHECK(replayed == 1);
+    // restore, frame 2; restore, frame 2 through draw 1; restore, frame 2 through draw 3.
+    REQUIRE(backend.frames.size() == 6);
+    CHECK(backend.frames[1].frame_number() == 2);
+    CHECK(backend.frames[2].frame_number() == 0);
+    CHECK(backend.frames[3].frame_number() == 200001);
+    CHECK(backend.frames[3].draws().size() == 1);
+    CHECK(backend.frames[4].frame_number() == 0);
+    CHECK(backend.frames[5].frame_number() == 200003);
+    CHECK(backend.frames[5].draws().size() == 3);
+    // Each cut starts from the recording's start state again: its restore gives texture 1 the recorded level back.
+    CHECK(updates_of(backend.frames[4], 1).at(0) == bytes_of(64, 1));
+    CHECK(backend.frames[4].pass_count() == backend.frames[0].pass_count());
+}
+
+TEST_CASE("--replay-draws refuses a frame it cannot run twice and a count beyond the frame's draws") {
+    TempFolder folder;
+    const std::vector<fs::path> files = record_scenario(folder.path());   // frame 2 creates texture 7
+    CapturingBackend backend;
+    host::native_host::ReplaySettings settings;
+    settings.draw_counts = {1};
+    uint64_t replayed = 0;
+    std::string err;
+    CHECK_FALSE(replay_frames(backend, {files[0]}, {}, replayed, err, settings));
+    CHECK(err == "frame 2 creates or destroys textures, so --replay-draws cannot run it again");
+
+    TempFolder plain;
+    {
+        Recording r = make_recording(plain.path(), RecordRange{2, 2});
+        REQUIRE_MESSAGE(r.backend->execute(first_frame(), err), err);
+        REQUIRE_MESSAGE(r.backend->execute(three_draw_frame(2), err), err);
+    }
+    std::vector<fs::path> one;
+    REQUIRE_MESSAGE(list_frame_records(plain.path(), one, err), err);
+    CapturingBackend other;
+    settings.draw_counts = {4};
+    CHECK_FALSE(replay_frames(other, one, {}, replayed, err, settings));
+    CHECK(err == "frame 2 has 3 draws; --replay-draws 4 is beyond them");
+}
+
+TEST_CASE("--replay-describe logs one line per draw of the recorded frame") {
+    const rhi::FrameList f = three_draw_frame(2);
+    CHECK(host::native_host::describe_draw(f, 0, 1, f.draws()[0]) ==
+          "replay: frame 2 draw 1: pass 1 on target 5, pre-transformed, triangle list of 3 vertices from 0, "
+          "stages, textures -, blend off, depth off, stencil off, cull none");
+    CHECK(host::native_host::describe_draw(f, 1, 3, f.draws()[2]) ==
+          "replay: frame 2 draw 3: pass 2 on the back buffer, pre-transformed, triangle list of 3 vertices from 0, "
+          "stages, textures 5, blend off, depth off, stencil off, cull none");
+}
+
+TEST_CASE("a replay's renderer takes the run's renderer options: GPU vertices, probes, the gxm options") {
+    // A GLES2 replay of a frame with NV2A draws needs --gpu-vertices, as the game's run did (on the Vita GLES2 runs every
+    // NV2A draw on the GPU); without it the backend refuses the frame ("NV2A draw requires GPU vertex execution").
+    host::Options o;
+    o.gpu_vertices = true;
+    o.probe_dir = "probes";
+    o.gxm_gles2_compat = true;
+    const std::vector<fs::path> files = {fs::path("a") / frame_record_file_name(7)};
+    rhi::GpuOptions gpu = host::native_host::replay_gpu_options(o, files);
+    CHECK(gpu.experimental_gpu_vertices);
+    CHECK(gpu.probe_frames == std::vector<uint64_t>{7});   // every recorded frame is probed
+    CHECK(gpu.probe_dir == "probes");
+    CHECK(gpu.gxm_gles2_compat);
+    // A replay compiles a missing pair at once: it is not a deterministic run, which defers one and drops its draws.
+    CHECK_FALSE(gpu.defer_vertex_compilation);
+    o.gpu_vertices = false;
+    CHECK_FALSE(host::native_host::replay_gpu_options(o, files).experimental_gpu_vertices);
+    // --replay-draws: each cut of the recording is probed too, under its own number.
+    o.replay_draws = {3, 10};
+    CHECK(host::native_host::replay_gpu_options(o, files).probe_frames == std::vector<uint64_t>{7, 700003, 700010});
+}
+
 TEST_CASE("a replay on the GLES2 backend draws the recorded frame to the pixels the recording run drew") {
     // Two textured triangles in the lower half of the back buffer, over what frame 1 left in the upper half.
     struct Vertex { float position[4]; float uv[2]; };

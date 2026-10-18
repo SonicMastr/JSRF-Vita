@@ -1039,6 +1039,29 @@ TEST_CASE("M17-D18: --replay-dir needs no XBE, an existing folder outside the re
     CHECK(err == "--replay-dir cannot be combined with --record-frames");
 }
 
+TEST_CASE("M17-D16: --replay-draws and --replay-describe go with --replay-dir") {
+    std::string err;
+    const std::string existing = std::filesystem::temp_directory_path().string();
+    auto options = parse_args({"jsrf", "--replay-dir", existing}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->replay_draws.empty());
+    CHECK_FALSE(options->replay_describe);
+    // Counts from 1, sorted and without repeats: each is one more replay of the recording, probed in order.
+    options = parse_args({"jsrf", "--replay-dir", existing, "--replay-draws", "40,7,40,1", "--replay-describe"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->replay_draws == std::vector<uint32_t>{1, 7, 40});
+    CHECK(options->replay_describe);
+    for (const char* bad : {"0", "1,0", "a", "", "1,,2", "100000", "-3", "5,"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(parse_args({"jsrf", "--replay-dir", existing, "--replay-draws", bad}, err));
+        CHECK(err == "--replay-draws needs draw counts from 1 to 99999, separated by commas");
+    }
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--replay-draws", "3"}, err));
+    CHECK(err == "--replay-draws needs --replay-dir");
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--replay-describe"}, err));
+    CHECK(err == "--replay-describe needs --replay-dir");
+}
+
 TEST_CASE("M17-D18: the recording options are not hybrid-only: both hosts parse them") {
     std::string err;
     const std::string existing = std::filesystem::temp_directory_path().string();

@@ -57,17 +57,52 @@ private:
 
 using ReplayLog = std::function<void(const std::string& line)>;
 
+// ---- The draw-by-draw investigation of a probe difference (spec M17-D16, --replay-draws and --replay-describe) ----
+
+// The probe number of recorded frame `frame` replayed through its first `draws` draws: frame * 100000 + draws, so
+// frame_200000123.bmp is frame 2000 through draw 123 (draw counts stay below 100000).
+inline constexpr uint64_t kDrawCutScale = 100000;
+uint64_t draw_cut_frame_number(uint64_t frame, uint32_t draws);
+
+// `frame` through its `draws`-th draw (counted from 1 in command order, across its passes), numbered `number`: every
+// command before that draw, the draw, the end of its pass and the present. The later commands (draws, clears, passes
+// and texture commands) are left out, so the probe shows the back buffer as the frame had drawn it by then. The arena
+// is copied whole, so every range keeps its offset. `draws` is from 1 to the frame's draw count.
+rhi::FrameList frame_through_draw(const rhi::FrameList& frame, size_t draws, uint64_t number);
+
+// One log line for draw `index` (from 1) of `frame`, which pass `pass` (from 0) holds: the pass and its surface, the
+// vertex path, the primitive and count, the fragment family, the textures, and the blend, depth, stencil and cull
+// state.
+std::string describe_draw(const rhi::FrameList& frame, size_t pass, size_t index, const rhi::DrawCall& draw);
+
+struct ReplaySettings {
+    // --replay-draws: after each recording, replay it again through each of these draws (ascending), each time from its
+    // start state, probed under draw_cut_frame_number. A frame that creates or destroys textures cannot run twice.
+    std::vector<uint32_t> draw_counts;
+    bool describe = false;   // --replay-describe: one describe_draw line per draw of each recorded frame
+};
+
 // The frame numbers of the recordings in `files` (named like frame_record_file_name), for GpuOptions::probe_frames.
 std::vector<uint64_t> replay_probe_frames(const std::vector<std::filesystem::path>& files);
 
-// Replays `files` in the order given on `backend`: for each, reads it, executes its restore frame and then the frame. One
-// log line per frame. `replayed` counts the frames that ran. False with `err` set at the first file that cannot be read
-// or replayed, or the first frame the renderer refuses; the frames before it stay executed.
+// The renderer options of a replay of `files`: every recorded frame probed (replay_probe_frames), and each cut of
+// --replay-draws (draw_cut_frame_number), into --probe-dir,
+// --gpu-vertices (a GLES2 replay of a frame with NV2A draws needs it, as the run that recorded the frame did) and the
+// gxm options. The Vita's renderer memory floor is the host's to add (run_frame_replay). A replay never defers a
+// missing GLES2 pair: deferral is for deterministic runs, where compiling would stall the run token.
+rhi::GpuOptions replay_gpu_options(const host::Options& options, const std::vector<std::filesystem::path>& files);
+
+// Replays `files` in the order given on `backend`: for each, reads it, executes its restore frame and then the frame,
+// and then each cut `settings` asks for (its own restore frame first). One log line per frame. `replayed` counts the
+// recordings that ran. False with `err` set at the first file that cannot be read or replayed, the first frame the
+// renderer refuses, or a cut the frame cannot give; the frames before it stay executed.
 bool replay_frames(rhi::Backend& backend, const std::vector<std::filesystem::path>& files, const ReplayLog& log,
-                   uint64_t& replayed, std::string& err);
+                   uint64_t& replayed, std::string& err, const ReplaySettings& settings = {});
 
 // The native host's --replay-dir: creates the renderer the options select, replays the folder and ends. Returns the
-// process exit code: 0 when every frame ran, 1 otherwise (the log says why). The log must be open (host::log::init).
+// process exit code: 0 when every frame ran, 1 otherwise (the log says why; --replay-draws also needs a folder that
+// holds exactly one recording, because the cuts' probe numbers would interleave with a later frame's). The log must be
+// open (host::log::init).
 int run_frame_replay(const host::Options& options);
 
 }  // namespace host::native_host

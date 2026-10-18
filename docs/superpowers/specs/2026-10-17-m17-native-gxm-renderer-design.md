@@ -975,7 +975,11 @@ pixel count are added to (a) and (b). A failure is investigated draw by draw wit
   runs) writes each frame list in a versioned binary format with the texture table and every texture's level bytes
   at frame start, and the colour contents of every target the frame reads before writing, read back from the
   recording renderer (GLES2 on the PC; colour only, because OpenGL ES 2.0 cannot read a depth renderbuffer);
-  `--replay-dir <folder>` on the Vita replays them under either renderer and probes each frame. Recordings refuse
+  `--replay-dir <folder>` on the Vita replays them under either renderer and probes each frame (amended 2026-10-18:
+  with the run's `--gpu-vertices`, which a GLES2 replay of NV2A draws needs; `--replay-draws <n>[,...]` replays one
+  recording again through each listed draw from its start state, probed as `frame * 100000 + n`, and
+  `--replay-describe` logs each draw's path, primitive, textures and blend, depth, stencil and cull state, so a probe
+  difference is followed down to the draw that makes it). Recordings refuse
   paths inside the repository; the tool's tests use synthetic frame lists only. Its limits are stated: depth and
   stencil are not restored, so a replayed frame is exact only when every pass on a surface clears depth and stencil
   before using them (the investigation picks such frames, or frames whose differing draws precede any carried depth);
@@ -1032,6 +1036,7 @@ scope; caching it by vertex-buffer identity is M17-D12 lever 5, measured on both
 | `--gxm-display-queue <3 or 4>` | `gxm_display_queue` | with `--renderer gxm`; M17-D13's trial | 3 |
 | `--gxm-headroom-bytes <n>` | host field | Vita native host, any renderer; M17-D3's held block | 0 |
 | `--record-frames <a>-<b>`, `--record-dir`, `--replay-dir` | host fields | M17-D18 | off |
+| `--replay-draws <n>[,...]`, `--replay-describe` | host fields | with `--replay-dir`; M17-D16's draw-by-draw investigation (amended 2026-10-18) | off |
 | `--keep-every-frame` | host field | both hosts, needs `--deterministic`; the probe comparison's drop-free queue (M17-D16, amended 2026-10-18) | off |
 
 `--gpu-vertices` with `--renderer gxm` is refused (M17-D0). A refused or absent bank fails renderer creation through the

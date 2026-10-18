@@ -187,6 +187,127 @@ std::vector<uint64_t> replay_probe_frames(const std::vector<fs::path>& files) {
     return numbers;
 }
 
+uint64_t draw_cut_frame_number(uint64_t frame, uint32_t draws) { return frame * kDrawCutScale + draws; }
+
+rhi::FrameList frame_through_draw(const rhi::FrameList& frame, size_t draws, uint64_t number) {
+    rhi::FrameList cut;
+    // The arena first, as the reader does (frame_record.cpp read_frame): an empty frame list starts it at offset 0, so
+    // the ranges the copied commands carry point at the same bytes.
+    cut.append(frame.arena().data(), frame.arena().size());
+    size_t passes = 0, creates = 0, updates = 0, destroys = 0, clears = 0, drawn = 0;
+    for (const rhi::Command command : frame.commands()) {
+        switch (command) {
+            case rhi::Command::BeginFrame: cut.begin_frame(number); break;
+            case rhi::Command::BeginPass:
+                cut.begin_pass(frame.pass_target(passes), frame.pass_clear(passes));
+                ++passes;
+                break;
+            case rhi::Command::EndPass: cut.end_pass(); break;
+            case rhi::Command::Present: cut.present(); break;
+            case rhi::Command::CreateTexture: {
+                const rhi::TextureCreate& create = frame.texture_creates()[creates++];
+                cut.create_texture(create.id, create.desc);
+                break;
+            }
+            case rhi::Command::UpdateTexture: {
+                const rhi::TextureUpdate& update = frame.texture_updates()[updates++];
+                if (update.pixels)
+                    cut.update_texture(update.id, update.mip, frame.texture_bytes(update), update.data.size);
+                else
+                    cut.update_texture(update.id, update.mip, update.data);
+                break;
+            }
+            case rhi::Command::DestroyTexture: cut.destroy_texture(frame.texture_destroys()[destroys++]); break;
+            case rhi::Command::Clear: cut.clear(frame.clears()[clears++]); break;
+            case rhi::Command::Draw:
+                cut.draw(frame.draws()[drawn++]);
+                if (drawn == draws) {
+                    // The cut: close the pass that holds the draw and present what the frame has drawn so far.
+                    cut.end_pass();
+                    cut.present();
+                    return cut;
+                }
+                break;
+        }
+    }
+    return cut;   // fewer draws than asked for: the whole frame (the caller checks the count first)
+}
+
+namespace {
+
+const char* vertex_path_name(const rhi::DrawCall& draw) {
+    switch (draw.program.vertex) {
+        case rhi::VertexMode::FixedFunction: return draw.program.lighting ? "fixed-function lit" : "fixed-function";
+        case rhi::VertexMode::PreTransformed: return "pre-transformed";
+        case rhi::VertexMode::Nv2a: return "NV2A";
+    }
+    return "?";
+}
+
+const char* prim_name(rhi::Prim prim) {
+    switch (prim) {
+        case rhi::Prim::TriangleList: return "triangle list";
+        case rhi::Prim::TriangleStrip: return "triangle strip";
+        case rhi::Prim::LineList: return "line list";
+        case rhi::Prim::LineStrip: return "line strip";
+        case rhi::Prim::PointList: return "point list";
+    }
+    return "?";
+}
+
+const char* cull_name(rhi::CullMode cull) {
+    switch (cull) {
+        case rhi::CullMode::None: return "none";
+        case rhi::CullMode::Front: return "front";
+        case rhi::CullMode::Back: return "back";
+    }
+    return "?";
+}
+
+}  // namespace
+
+std::string describe_draw(const rhi::FrameList& frame, size_t pass, size_t index, const rhi::DrawCall& draw) {
+    std::string text = "replay: frame " + std::to_string(frame.frame_number()) + " draw " + std::to_string(index) +
+                       ": pass " + std::to_string(pass + 1) + " on " + surface_name(frame.pass_target(pass).color) +
+                       ", " + vertex_path_name(draw) + ", " + prim_name(draw.prim) + " of " +
+                       std::to_string(draw.count) + (draw.indices.size != 0 ? " indices" : " vertices") + " from " +
+                       std::to_string(draw.first) + ", " + (draw.program.combiners ? "combiners" : "stages") +
+                       ", textures ";
+    std::string textures;
+    for (const rhi::TextureBinding& binding : draw.textures)
+        if (binding.texture != 0) textures += (textures.empty() ? "" : ",") + std::to_string(binding.texture);
+    text += textures.empty() ? "-" : textures;
+    const rhi::PipelineState& p = draw.pipeline;
+    // The blend factors and operation, the depth and stencil functions and the stencil operations (fail, depth fail,
+    // pass) as their rhi enumerator values (draw_types.h).
+    text += p.blend_enable ? ", blend src " + std::to_string(int(p.src)) + " dst " + std::to_string(int(p.dst)) +
+                                 " op " + std::to_string(int(p.blend_op))
+                           : std::string(", blend off");
+    text += p.depth_enable ? ", depth func " + std::to_string(int(p.depth_func)) + (p.depth_write ? " write" : " no write")
+                           : std::string(", depth off");
+    const rhi::StencilState& st = p.stencil;
+    text += st.enable ? ", stencil func " + std::to_string(int(st.func)) + " ref " + std::to_string(int(st.ref)) +
+                            " ops " + std::to_string(int(st.fail)) + "/" + std::to_string(int(st.depth_fail)) + "/" +
+                            std::to_string(int(st.pass))
+                      : std::string(", stencil off");
+    text += std::string(", cull ") + cull_name(p.cull);
+    return text;
+}
+
+rhi::GpuOptions replay_gpu_options(const host::Options& o, const std::vector<fs::path>& files) {
+    rhi::GpuOptions gpu_options;
+    gpu_options.probe_frames = replay_probe_frames(files);   // every recorded frame is probed (M17-D18)
+    // --replay-draws: each cut is probed under its own number (run_frame_replay allows one recording with cuts).
+    const std::vector<uint64_t> recorded = gpu_options.probe_frames;
+    for (const uint64_t frame : recorded)
+        for (const uint32_t draws : o.replay_draws) gpu_options.probe_frames.push_back(draw_cut_frame_number(frame, draws));
+    gpu_options.probe_dir = o.probe_dir;
+    gpu_options.experimental_gpu_vertices = o.gpu_vertices;
+    gpu_options.shader_identity_dir = o.shader_identity_dir;
+    host::apply_gxm_options(o, gpu_options);
+    return gpu_options;
+}
+
 namespace {
 
 // What differs between the build that recorded a frame and this one, for the log; "" when nothing does. A recording is
@@ -213,8 +334,50 @@ std::string identity_difference(const rhi::gxm::m17::BuildIdentity& recorded) {
 
 }  // namespace
 
+namespace {
+
+// Runs `record` again through each of `draw_counts` draws, each from the recording's start state (a restore frame
+// first), and probed under draw_cut_frame_number. The textures the renderer holds then match the recording's start
+// again, which only a frame that creates and destroys nothing leaves possible: a texture id is never used twice.
+bool replay_cuts(rhi::Backend& backend, const host::FrameRecord& record, const std::vector<uint32_t>& draw_counts,
+                 StartStateRestorer& restorer, const ReplayLog& log, std::string& err) {
+    if (draw_counts.empty()) return true;
+    const rhi::FrameList& frame = record.frame;
+    const std::string number = std::to_string(record.frame_number());
+    if (!frame.texture_creates().empty() || !frame.texture_destroys().empty()) {
+        err = "frame " + number + " creates or destroys textures, so --replay-draws cannot run it again";
+        return false;
+    }
+    for (const uint32_t draws : draw_counts) {
+        if (draws > frame.draws().size()) {
+            err = "frame " + number + " has " + std::to_string(frame.draws().size()) + " draws; --replay-draws " +
+                  std::to_string(draws) + " is beyond them";
+            return false;
+        }
+        rhi::FrameList restore;
+        if (!restorer.restore_frame(record, restore, err)) return false;
+        std::string failure;
+        if (!backend.execute(restore, failure)) {
+            err = "frame " + number + ": restoring its start state failed: " + failure;
+            return false;
+        }
+        const uint64_t cut_number = draw_cut_frame_number(record.frame_number(), draws);
+        if (!backend.execute(frame_through_draw(frame, draws, cut_number), failure)) {
+            err = "frame " + number + " through draw " + std::to_string(draws) + ": " + failure;
+            return false;
+        }
+        restorer.executed(record);
+        if (log)
+            log("replay: frame " + number + " through draw " + std::to_string(draws) + " run as frame " +
+                std::to_string(cut_number));
+    }
+    return true;
+}
+
+}  // namespace
+
 bool replay_frames(rhi::Backend& backend, const std::vector<fs::path>& files, const ReplayLog& log, uint64_t& replayed,
-                   std::string& err) {
+                   std::string& err, const ReplaySettings& settings) {
     replayed = 0;
     StartStateRestorer restorer;
     bool identity_noted = false;
@@ -245,6 +408,16 @@ bool replay_frames(rhi::Backend& backend, const std::vector<fs::path>& files, co
             log("replay: frame " + number + " restored (" + std::to_string(record.alive.size()) + " textures, " +
                 std::to_string(record.sampled.size()) + " with bytes, " + std::to_string(record.targets.size()) +
                 " surfaces) and run");
+        if (settings.describe && log) {
+            size_t passes = 0, drawn = 0;
+            for (const rhi::Command command : record.frame.commands()) {
+                if (command == rhi::Command::BeginPass) ++passes;
+                if (command != rhi::Command::Draw) continue;
+                log(describe_draw(record.frame, passes - 1, drawn + 1, record.frame.draws()[drawn]));
+                ++drawn;
+            }
+        }
+        if (!replay_cuts(backend, record, settings.draw_counts, restorer, log, err)) return false;
     }
     return true;
 }
@@ -259,6 +432,11 @@ int run_frame_replay(const host::Options& o) {
     std::string err;
     if (!host::list_frame_records(o.replay_dir, files, err)) return fail("--replay-dir: " + err);
     if (files.empty()) return fail("--replay-dir: " + o.replay_dir.string() + " holds no frame recordings");
+    // The cuts' probe numbers (frame * 100000 + draws) lie above every later recorded frame's, and a probe listed below
+    // a frame being executed is taken at that frame (probe_report.h), so one recording's cuts would take another's.
+    if (!o.replay_draws.empty() && files.size() != 1)
+        return fail("--replay-draws: " + o.replay_dir.string() + " holds " + std::to_string(files.size()) +
+                    " recordings; give a folder with one");
     log::write(log::Level::Info, "replay: %llu recordings from %s",
                static_cast<unsigned long long>(files.size()), o.replay_dir.string().c_str());
 
@@ -274,14 +452,10 @@ int run_frame_replay(const host::Options& o) {
 #endif
     xplat_window* window = needs_window ? xplat_window_create_ex("JSRF replay", 640, 480, window_flags) : nullptr;
     if (!window && needs_window) return fail(std::string("window: ") + xplat_last_error());
-    rhi::GpuOptions gpu_options;
+    rhi::GpuOptions gpu_options = replay_gpu_options(o, files);
 #if defined(__vita__)
     gpu_options.vita_free_ram_bytes = vita::kRendererFreeRamBytes;
 #endif
-    gpu_options.probe_frames = replay_probe_frames(files);   // every recorded frame is probed (M17-D18)
-    gpu_options.probe_dir = o.probe_dir;
-    gpu_options.shader_identity_dir = o.shader_identity_dir;
-    host::apply_gxm_options(o, gpu_options);
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
     if (o.renderer == host::Renderer::Gxm) {
@@ -301,9 +475,12 @@ int run_frame_replay(const host::Options& o) {
     log::write(log::Level::Info, "rhi: %s renderer", backend->name());
 
     uint64_t replayed = 0;
+    ReplaySettings settings;
+    settings.draw_counts = o.replay_draws;
+    settings.describe = o.replay_describe;
     const bool ok = replay_frames(*backend, files,
                                   [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); },
-                                  replayed, err);
+                                  replayed, err, settings);
     backend->report_statistics();
     // The backend before the window: its GL objects live in the window's context.
     backend.reset();
