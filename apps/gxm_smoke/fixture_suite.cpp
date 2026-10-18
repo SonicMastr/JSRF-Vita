@@ -10,6 +10,7 @@
 #include "nv2a_vertex_checks.h"
 #include "point_checks.h"
 #include "pretransformed_vertex_checks.h"
+#include "raster_offset_checks.h"
 #include "resource_checks.h"
 #include "sampler_checks.h"
 #include "smoke_log.h"
@@ -163,5 +164,7 @@ bool run_fixture_suite(SmokeRenderer& backend, std::string& err) {
     if (!pretransformed_vertex_checks(backend, pretransformed_frames, err)) return false;
     unsigned nv2a_frames = 0;
     if (!nv2a_vertex_checks(backend, nv2a_frames, err)) return false;
+    unsigned raster_frames = 0;
+    if (!raster_offset_checks(backend, raster_frames, err)) return false;
     return true;
 }
