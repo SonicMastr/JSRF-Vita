@@ -763,7 +763,7 @@ each test first, each its own commit. Nothing here shapes emitted Cg, so the emi
   - `ArenaView FrameList::arena() const`, `void FrameList::bind_block(const ArenaBlock&)` (an empty recording only), `const ArenaBlock& FrameList::block() const`, `bool FrameList::outgrew_block() const`.
 - Rules: `append` and `allocate` keep their contracts (4-byte aligned ranges, offsets from the arena's start). On a block, `allocate` writes nothing and alignment padding is not zeroed; `reserve` never touches the arena (the draw and command vectors are still reserved). A range that would end past the block spills: the arena continues in a heap vector holding a copy of the bytes recorded so far, and `outgrew_block()` is true until `reset()`. `reset()` returns the recording to its block and frees the spill's vector. A moved recording takes its block with it; a copied one owns its bytes on the heap.
 
-- [ ] **Step 1:** Write the tests:
+- [x] **Step 1:** Write the tests:
   - append on a block writes the bytes in the block at 4-byte aligned offsets, and leaves the padding bytes as they were (the block filled with 0xCD first);
   - allocate on a block returns the range and writes nothing to it;
   - `reserve` on a block keeps `data()` and `capacity()` (the block) whatever it is asked for;
@@ -772,7 +772,7 @@ each test first, each its own commit. Nothing here shapes emitted Cg, so the emi
   - moving a bound recording moves the block; copying one gives a heap copy with the same bytes;
   - `absorb_resources` into a bound frame within the queue's limits (`capacity()`) stays in the block;
   - `opaque_stage_vertices`, `TextureStore::upload` and the SDL GPU upload accept the view.
-- [ ] **Step 2:** Run; expect FAIL (it does not compile). Implement. Run both presets; expect PASS. Commit.
+- [x] **Step 2:** Run; expect FAIL (it does not compile). Implement. Run both presets; expect PASS. Commit.
 
 ### Task 37: FrameQueue lends each block to one recording
 
@@ -783,13 +783,13 @@ each test first, each its own commit. Nothing here shapes emitted Cg, so the emi
 **Interfaces:**
 - Produces: `FrameReservation { size_t arena_bytes; size_t draws; std::vector<ArenaBlock> blocks; }`. A fresh recording takes the next block not yet lent (under the queue's lock) instead of reserving `arena_bytes`; a fresh recording beyond the blocks reserves `arena_bytes` on the heap as before. Blocks need a fresh-recording budget (the queue then keeps every returned recording, so a block is never discarded); a queue given blocks without one stops at construction. `push` counts a frame that outgrew its block as "over their reservation".
 
-- [ ] **Step 1:** Write the tests:
+- [x] **Step 1:** Write the tests:
   - the three fresh recordings of a queue with three blocks are bound to the three blocks, one each, in order;
   - recycled and re-acquired, the recordings come back on the same blocks, and no block is ever lent twice at once;
   - a fourth fresh recording (budget 4, three blocks) reserves a heap arena;
   - a dropped frame returns to the spares on its block, and its target passes move into the receiving frame's block;
   - a frame that outgrew its block is counted in `frames_over_reservation`.
-- [ ] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS. Commit.
+- [x] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS. Commit.
 
 ### Task 38: arena fences and the render loop's parking
 
@@ -800,7 +800,7 @@ each test first, each its own commit. Nothing here shapes emitted Cg, so the emi
 **Interfaces:**
 - Produces: `virtual uint32_t arena_fence()` (0 when the backend reads nothing of the frame after `execute()`: GLES2, null, SDL GPU), `virtual bool arena_fence_passed(uint32_t)` (never waits), `virtual void wait_arena_fence(uint32_t)` (the loop passes the newest fence it holds, which is the newest submitted serial, M17-D2). `LoopResult` gains `recordings_parked`, `parked_peak`, `fence_waits` and `fence_wait_ns`; jsrf-native logs `render: recordings parked <n> (at most <m> at once), arena fence waits <k> (<ms> ms)` at exit.
 
-- [ ] **Step 1:** Write the tests, with a fake backend whose fences pass when the test says:
+- [x] **Step 1:** Write the tests, with a fake backend whose fences pass when the test says:
   - fence 0 recycles the frame at once;
   - a parked recording returns only after its fence passed, recycled at the top of a turn without a wait;
   - parked recordings return oldest first;
@@ -808,7 +808,7 @@ each test first, each its own commit. Nothing here shapes emitted Cg, so the emi
   - no wait while the queue has a frame to execute;
   - a dropped frame is recycled by `push` at once and never parked;
   - the counters.
-- [ ] **Step 2:** Run; expect FAIL. Implement. Run both presets; expect PASS. Commit.
+- [x] **Step 2:** Run; expect FAIL. Implement. Run both presets; expect PASS. Commit.
 
 ### Task 39: the gxm renderer's vertex notification and fence
 
@@ -816,12 +816,12 @@ each test first, each its own commit. Nothing here shapes emitted Cg, so the emi
 - Modify: `libs/rhi/src/gxm/m17/vita/device.h` (`SceneSerials::vertex_word`, notification region entry 2), `device_vita.cpp` (zeroes it), `scene_vita.cpp` and `display_vita.cpp` (every `sceGxmEndScene` passes `{vertex_word, next}` beside `{word, next}`), `renderer_vita.cpp` (the three Backend calls)
 - Test: shim assertions in `tests/cmake/vita_gxm/scene_tests.cpp`, `test_display.cpp` and `test_renderer.cpp`
 
-- [ ] **Step 1:** Write the shim tests:
+- [x] **Step 1:** Write the shim tests:
   - every `sceGxmEndScene`, the present's included, passes both notifications with the same serial, the vertex one on region entry 2;
   - `arena_fence()` is 0 after a frame that drew nothing in place, otherwise the frame's last (present) serial;
   - `arena_fence_passed` stays false while only the fragment notification has completed and turns true when the vertex word reaches the fence;
   - `wait_arena_fence` waits on the vertex word for the newest submitted serial.
-- [ ] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS. Commit.
+- [x] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS. Commit.
 
 ### Task 40: the gxm renderer draws the runs in place; 2 MiB slots
 
@@ -830,13 +830,13 @@ each test first, each its own commit. Nothing here shapes emitted Cg, so the emi
 - Modify: `tests/cmake/vita_gxm/gxm_shim_memory.cpp` (user memory may be mapped only when uncached, `USER_RW_UNCACHE`)
 - Test: `tests/rhi/test_gxm_budget.cpp`, `tests/cmake/vita_gxm/test_device.cpp`, `test_draws_emitter.cpp` and `test_renderer.cpp`
 
-- [ ] **Step 1:** Write the tests:
+- [x] **Step 1:** Write the tests:
   - budget: three 2 MiB slots (8 MiB of contiguous memory with the two driver blocks, room for 18 more sizes); one `frame-arena-<i> uncached-main read <bytes>` pool per block, outside the CDRAM and contiguous totals, counted as a memblock;
   - device: each frame arena mapped READ exactly once and logged, unmapped at teardown and not freed; the shim refuses to map cached user memory;
   - emitter: a draw whose vertex and index runs lie in a mapped arena binds the run itself as its stream base and passes the index pointer into the arena, with no slot reservation for either; the same draw from a heap frame copies into the slot; a frame that outgrew its block takes the slot path; every stream and index pointer the shim sees lies in a mapped range;
   - an undecided FVL draw in place is decided as `VertexBoundsScan::bounded` decides it, bounded and strict;
   - renderer: the end-to-end frame on a mapped block puts no run in a slot, and `arena_fence()` is its present serial.
-- [ ] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS. Check the emitter digest is main's. Commit.
+- [x] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS. Check the emitter digest is main's. Commit.
 
 ### Task 41: the Vita host's frame arenas
 
@@ -845,9 +845,11 @@ each test first, each its own commit. Nothing here shapes emitted Cg, so the emi
 - Modify: `host_native/vita/budget.h` (`kHeapBytes` 64 -> 40 MiB), `host_native/boot.cpp` (the blocks before the queue and any guest thread; the reservation lends them; gxm maps them), `host_native/CMakeLists.txt`, README (memory, log lines)
 - Test: `tests/host_common/test_frame_arenas.cpp`
 
-- [ ] **Step 1:** Write the tests: the Vita's default plan is three 8 MiB blocks with a 4 KiB guard (an arena of 8,384,512 bytes), uncached for gxm and cached for gles2 and null; no blocks with `--recording-budget 0`, `--recording-arena 0`, the census or the identity collector, or on a desktop; `--recording-budget 4` gives four; `--recording-arena <n>` sizes them.
-- [ ] **Step 2:** Run; expect FAIL. Implement. Run both presets, the shim, the portable check and the Vita build; expect PASS. Commit.
-- [ ] **Step 3 (devkit owner):** A-B-A-B on fast_route213 (three 180 s runs an arm, `--catch-up 1`, DevKit Size, a reboot before every run, the fast state): main's gxm, zero-copy gxm, main's GLES2 and zero-copy GLES2, gxm with `--gxm-strict-bank`, zero misses and `--gxm-scope-windows`; two `--deterministic` probe runs, copy (main) and zero-copy, byte-identical at frames 400, 1300, 1600 and 2000; one Console Size run of zero-copy gxm for the memory lines. Record the results in the spikes note's S6 section.
+- [x] **Step 1:** Write the tests: the Vita's default plan is three 8 MiB blocks with a 4 KiB guard (an arena of 8,384,512 bytes), uncached for gxm and cached for gles2 and null; no blocks with `--recording-budget 0`, `--recording-arena 0`, the census or the identity collector, or on a desktop; `--recording-budget 4` gives four; `--recording-arena <n>` sizes them.
+- [x] **Step 2:** Run; expect FAIL. Implement. Run both presets, the shim, the portable check and the Vita build; expect PASS. Commit.
+- [x] **Step 3 (devkit owner):** A-B-A-B on fast_route213 (three 180 s runs an arm, `--catch-up 1`, DevKit Size, a reboot before every run, the fast state): main's gxm, zero-copy gxm, main's GLES2 and zero-copy GLES2, gxm with `--gxm-strict-bank`, zero misses and `--gxm-scope-windows`; two `--deterministic` probe runs, copy (main) and zero-copy, byte-identical at frames 400, 1300, 1600 and 2000; one Console Size run of zero-copy gxm for the memory lines. Record the results in the spikes note's S6 section. Done
+  2026-10-18 (spikes note, S6 "Implemented and measured"): zero-copy gxm against main gxm heavy +7.5%, garage +3.8%,
+  gameplay +9.9%; GLES2 unchanged; probes byte-identical; heap high 31.1 MB.
 
 ---
 
