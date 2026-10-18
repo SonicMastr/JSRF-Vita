@@ -363,7 +363,8 @@ if(JSRF_BUILD_HOST)
   # (125 s with slack) and four deterministic unpaced runs of 60 virtual seconds held to kDeterministicBootSeconds plus
   # run()'s extra wait (275 s each): 1225, rounded up to 1300. The real total is about 4 minutes on the debug builds.
   add_test(NAME integration_native COMMAND jsrf_integration_tests --test-case=native:*)
-  set_tests_properties(integration_native PROPERTIES TIMEOUT 1300 RESOURCE_LOCK jsrf_boot)
+  # The new-game pairings (about 20 minutes) and spec M18's two routes (about 15 more on the debug builds).
+  set_tests_properties(integration_native PROPERTIES TIMEOUT 4200 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)
