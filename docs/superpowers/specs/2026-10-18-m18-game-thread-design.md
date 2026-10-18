@@ -953,6 +953,12 @@ dry run of the counts build and S15 decide the list instead [profile §9, §10]:
    with an exit at the first differing 64-byte block; elsewhere the portable loop stays. If the NEON loop reaches about
    0.7 µs (unmeasured), it saves about 0.1 ms a tick in gameplay and 0.9 ms in heavy, below E outside heavy. It is held
    to pass rules 2 and 4.
+   - The block compare is a template over its four lane operations (`snapshot_blocks_equal`, `draw_snapshot.h`): NEON
+     lanes on ARMv7 (`vld1q_u8`, `veorq_u8`, `vorrq_u8` and a fold), portable lanes in the tests, so every host tests
+     the logic the Vita runs at every offset and alignment. This WSL has neither qemu-arm nor an ARM Linux cross
+     compiler (T2a.2), so the NEON lanes are checked in the Vita object's disassembly (four unaligned `vld1.8` loads,
+     three `veor`, three `vorr`, the fold and one branch per 64-byte block, then the 8-byte tail) and on the device by
+     T3.8's microbenchmark.
 3. **Within-frame run dedupe: not built.** The PC counts put the duplicate raw-run bytes at 0.022 MiB a tick in
    gameplay, 0.038 in free roam, 0.056 in garage skating and 0.045 in heavy: 0.07-0.18 ms at 3.2 ms/MiB, below E in
    every goal window. Those counts ran vertex programs on the CPU, so they leave out the device's NV2A runs; T5's counts

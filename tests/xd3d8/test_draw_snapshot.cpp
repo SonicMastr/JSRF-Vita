@@ -90,3 +90,47 @@ TEST_CASE("a miss forgets every cached value and a hit keeps them") {
     CHECK_FALSE(cache.has_pixel);
     CHECK(cache.has_sampler == 0);
 }
+
+// Spec M18-D4a item 2: the compare the front makes at every draw. On ARMv7 it is the 64-byte block compare over NEON
+// lanes (snapshot_blocks_equal<NeonLanes>); elsewhere the portable loop. The block compare's logic is checked here with
+// the portable lanes, at every offset and across misaligned buffers, so the PC tests the code the Vita runs except for
+// its one-instruction lane operations.
+namespace {
+
+template <typename Compare>
+void check_compare(Compare equal, const char* what) {
+    INFO(what);
+    for (size_t misalign_a = 0; misalign_a < 16; misalign_a += 5) {
+        for (size_t misalign_b = 0; misalign_b < 16; misalign_b += 3) {
+            CAPTURE(misalign_a);
+            CAPTURE(misalign_b);
+            std::vector<uint8_t> storage_a(kSnapshotBytes + 16), storage_b(kSnapshotBytes + 16);
+            uint8_t* a = storage_a.data() + misalign_a;
+            uint8_t* b = storage_b.data() + misalign_b;
+            const std::vector<uint8_t> bytes = pattern();
+            std::memcpy(a, bytes.data(), kSnapshotBytes);
+            std::memcpy(b, bytes.data(), kSnapshotBytes);
+            REQUIRE(equal(a, b));
+            size_t wrong = 0;
+            for (size_t offset = 0; offset < kSnapshotBytes; ++offset) {
+                for (const uint8_t mask : {uint8_t(0x01), uint8_t(0x80), uint8_t(0xFF)}) {
+                    b[offset] ^= mask;
+                    if (equal(a, b)) ++wrong;
+                    if (equal(b, a)) ++wrong;
+                    b[offset] ^= mask;
+                }
+            }
+            CHECK(wrong == 0);
+            CHECK(equal(a, b));
+        }
+    }
+}
+
+}  // namespace
+
+TEST_CASE("M18-D4a: the shadow compare finds a single changed byte at every offset, with any alignment") {
+    static_assert(kSnapshotBytes == 17 * 64 + 8, "the block compare's 17 blocks and 8-byte tail");
+    check_compare([](const uint8_t* a, const uint8_t* b) { return snapshot_bytes_equal(a, b); }, "snapshot_bytes_equal");
+    check_compare([](const uint8_t* a, const uint8_t* b) { return snapshot_blocks_equal<PortableLanes>(a, b); },
+                  "snapshot_blocks_equal<PortableLanes>");
+}

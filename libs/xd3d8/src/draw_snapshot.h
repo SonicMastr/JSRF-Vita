@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include "shadows.h"
 
@@ -24,6 +25,49 @@ constexpr DWORD kSnapshotBegin = kTextureStateBase;                   // 0x0019D
 constexpr DWORD kSnapshotEnd = kRenderStateBase + (145 + 1) * 4;      // 0x0019E328
 constexpr size_t kSnapshotBytes = kSnapshotEnd - kSnapshotBegin;      // 0x448
 static_assert(kSnapshotBegin + 4 * 0x80 == kRenderStateBase, "the stage states end where the render states begin");
+
+// Whether two kSnapshotBytes buffers hold the same bytes; neither needs any alignment. It runs at every draw (spec
+// M18-D4a item 2: 2.23 us a draw on the Vita with the portable loop). On ARMv7 it is snapshot_blocks_equal over NEON
+// lanes; elsewhere the portable loop, 32 bytes a branch.
+bool snapshot_bytes_equal(const uint8_t* a, const uint8_t* b);
+
+// The block compare: 64 bytes a step, as four 16-byte lanes whose XORs are ORed together, leaving at the first block
+// that differs, then the last 8 bytes as one word (1,096 = 17 x 64 + 8). `Lanes` supplies the lane operations:
+//   V difference(a, b)       the XOR of 16 unaligned bytes at a and at b
+//   V either(V x, V y)       x | y
+//   bool any(V v)            whether a bit of v is set
+// NeonLanes (draw_snapshot.cpp) on ARMv7; PortableLanes for the tests, which check the block logic on any host.
+template <typename Lanes>
+bool snapshot_blocks_equal(const uint8_t* a, const uint8_t* b) {
+    static_assert(kSnapshotBytes == 17 * 64 + 8, "17 blocks of 64 bytes and an 8-byte tail");
+    for (size_t i = 0; i < 17 * 64; i += 64) {
+        const auto first = Lanes::either(Lanes::difference(a + i, b + i), Lanes::difference(a + i + 16, b + i + 16));
+        const auto second =
+            Lanes::either(Lanes::difference(a + i + 32, b + i + 32), Lanes::difference(a + i + 48, b + i + 48));
+        if (Lanes::any(Lanes::either(first, second))) return false;
+    }
+    uint64_t tail_a, tail_b;
+    std::memcpy(&tail_a, a + 17 * 64, sizeof tail_a);
+    std::memcpy(&tail_b, b + 17 * 64, sizeof tail_b);
+    return tail_a == tail_b;
+}
+
+// Two 8-byte words a lane, loaded with memcpy: the lanes of snapshot_blocks_equal on any host.
+struct PortableLanes {
+    struct V {
+        uint64_t low, high;
+    };
+    static V difference(const uint8_t* a, const uint8_t* b) {
+        uint64_t a0, a1, b0, b1;
+        std::memcpy(&a0, a, 8);
+        std::memcpy(&a1, a + 8, 8);
+        std::memcpy(&b0, b, 8);
+        std::memcpy(&b1, b + 8, 8);
+        return V{a0 ^ b0, a1 ^ b1};
+    }
+    static V either(V x, V y) { return V{x.low | y.low, x.high | y.high}; }
+    static bool any(V v) { return (v.low | v.high) != 0; }
+};
 
 // The host inputs of the pixel key (draw_state.cpp pixel_key): bit 0, a pixel shader is set; bit 1 + n, stage n has a
 // texture. Nothing else outside the guarded bytes reaches the cached values.
