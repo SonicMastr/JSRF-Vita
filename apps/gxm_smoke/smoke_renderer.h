@@ -65,6 +65,17 @@ public:
         for (unsigned c = 0; c < 4; ++c) rgba[c] = source[c];
         return true;
     }
+    // A whole image at once, for a check that reads many pixels: the back buffer (target 0) or a colour target, rows top
+    // first, RGBA. Collecting, it is a black 640x480 image with alpha 0 (nothing was drawn).
+    bool read_image(rhi::TextureId target, rhi::ColorImage& image, std::string& err) {
+        if (mode_ == Mode::Collect) {
+            image.width = 640;
+            image.height = 480;
+            image.rgba.assign(size_t(640) * 480 * 4, 0);
+            return true;
+        }
+        return backend_->read_color_image(target, image, err);
+    }
     void report_statistics() { backend_->report_statistics(); }
 
 private:

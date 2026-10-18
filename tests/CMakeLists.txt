@@ -201,7 +201,9 @@ target_sources(jsrf_tests PRIVATE rhi/test_gxm_vertex_inputs.cpp)
 target_sources(jsrf_tests PRIVATE host_common/test_gxm_identities.cpp)
 # The GXM device fixtures' key collector (apps/gxm_smoke, spec M17-D15.3): it runs the fixtures' frames on the bank collector.
 if(TARGET gxm_smoke_collector)
-  target_sources(jsrf_tests PRIVATE host_common/test_gxm_smoke_collect.cpp)
+  # ... and its camera-plane family on the desktop GLES2 backend (spec M17-D4): the family's reference against a GPU that
+  # clips in homogeneous space.
+  target_sources(jsrf_tests PRIVATE host_common/test_gxm_smoke_collect.cpp rhi/test_camera_plane_gles2.cpp)
   target_link_libraries(jsrf_tests PRIVATE gxm_smoke_collector)
 endif()
 # The M17 bank builder (tools/gxmbank, plan Task 24): its unit tests and, with JSRF_PSP2CGC set, the real compiler.

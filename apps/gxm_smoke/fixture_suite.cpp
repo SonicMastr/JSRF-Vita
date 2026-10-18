@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "blend_checks.h"
+#include "camera_plane_checks.h"
 #include "combiner_checks.h"
 #include "fixed_vertex_checks.h"
 #include "line_checks.h"
@@ -166,5 +167,7 @@ bool run_fixture_suite(SmokeRenderer& backend, std::string& err) {
     if (!nv2a_vertex_checks(backend, nv2a_frames, err)) return false;
     unsigned raster_frames = 0;
     if (!raster_offset_checks(backend, raster_frames, err)) return false;
+    unsigned camera_plane_frames = 0;
+    if (!camera_plane_checks(backend, camera_plane_frames, err)) return false;
     return true;
 }
