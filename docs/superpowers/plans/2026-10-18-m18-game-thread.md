@@ -57,7 +57,7 @@
 
   Run `jsrf_tests.exe -tc="*census*,*registry*,*measure*,*FrameQueue*"`; expect compile failures.
 - [ ] **Step 2:** Implement. The registry is a fixed table of 64 records under a mutex, with an overflow count. `pop_wait` times only its condition wait. The holder over a wait is re-evaluated at every queue event under the queue's lock (push, pop, recycle, `note_parked`): a recording the consumer popped and has not recycled is `Executing` until `note_parked()` moves it to the parked count; any parked recording makes the holder `GpuFence`; else a queued frame makes it `Queued`; else `Other`.
-- [ ] **Step 3:** Wire the census into `jsrf-native` on the Vita: register the main thread as `main (render)`, sample in `frame_presented` at window events only, log a window's lines when it closes, and `not reached` lines at exit. Lines:
+- [ ] **Step 3:** Wire the census into `jsrf-native` on the Vita: register the main thread as `main (render)`, name each guest thread `xbox thread 0x<start routine>` (the game thread is `0x00147FB4`, CRI's ADX server `0x0013B2A0`), sample in `frame_presented` at window events only, log a window's lines when it closes, and `not reached` lines at exit. Lines:
   - `thread census <w>: <frames> frames, <ticks> ticks, <ms> ms a frame`
   - `thread census <w> <name> (0x<id>): <ms> ms a frame on cpu <c>, <n> cpu changes, priority <p>, cpus 0x<mask>`
   - `thread census <w> cpu<i>: idle <ms> ms a frame, <n> switches`

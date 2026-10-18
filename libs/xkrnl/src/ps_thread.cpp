@@ -191,7 +191,12 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(xmem::GuestPtr<HANDLE> ThreadHandle, ULO
                 CreateSuspended ? ", suspended" : "");
     k.exit.guest_thread_starting();
     t->stack_bytes = std::max(KernelStackSize, detail::kMinStack);
-    xplat_thread* host_thread = xplat_thread_create(&detail::guest_thread_main, t, detail::host_stack_bytes(*t), "xbox thread");
+    // Named by its start routine, so the thread census (spec M18-D1) tells the game thread (0x00147FB4, XAPI's start of
+    // the main loop's thread) from CRI's idle counter (0x0013B180), vsync threads (0x0013B1C0, 0x0013B230) and ADX
+    // server (0x0013B2A0) (M18 facts §7).
+    char name[32];
+    std::snprintf(name, sizeof name, "xbox thread 0x%08X", unsigned(StartRoutine));
+    xplat_thread* host_thread = xplat_thread_create(&detail::guest_thread_main, t, detail::host_stack_bytes(*t), name);
     if (!host_thread) {
         detail::log(LogLevel::Error, "thread %u could not be started (host thread creation failed)", id);
         k.exit.guest_thread_start_failed();

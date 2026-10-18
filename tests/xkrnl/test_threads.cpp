@@ -5,9 +5,12 @@
 #include <xkrnl/status.h>
 #include <xplat/xplat.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "kernel_fixture.h"
 #include "kernel_state.h"
@@ -402,4 +405,27 @@ TEST_CASE("M18-D5: a self-suspended thread's wake records one wake-to-run sample
     REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
     NtClose(thread);
     self_resume_latency().reset();
+}
+
+// Spec M18-D1: the thread census names each guest thread by its start routine (the game thread is 0x00147FB4).
+TEST_CASE("M18-D1: a guest thread's host thread is registered as xbox thread <start routine>") {
+    KernelFixture f;
+    g_self_suspend_phase = 0;
+    HANDLE thread = 0;
+    const PKSTART_ROUTINE start = test_support::routine<&suspend_self_once>();
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, start, 0, FALSE, FALSE, 0) == STATUS_SUCCESS);
+    ThreadReleaser releaser(thread, 0);
+    wait_for_phase(1);
+    char expected[32];
+    std::snprintf(expected, sizeof expected, "xbox thread 0x%08X", unsigned(start));
+    std::vector<xplat_thread_record> records(64);
+    records.resize(std::min<size_t>(xplat_thread_registry(records.data(), records.size()), records.size()));
+    bool found = false;
+    for (const xplat_thread_record& r : records) found = found || std::string(r.name) == expected;
+    CHECK_MESSAGE(found, "no registered thread named ", expected);
+    releaser.release();
+    wait_for_phase(2);
+    LARGE_INTEGER five_seconds = relative_ms(5000);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
+    NtClose(thread);
 }

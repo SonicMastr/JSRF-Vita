@@ -124,3 +124,19 @@ TEST_CASE("M18-D10: --scene-windows takes frame and tick windows on both hosts, 
     REQUIRE_MESSAGE(o, err);
     CHECK(o->scene_windows == std::vector<host::MeasureWindow>{host::MeasureWindow{true, 5500, 6500}});
 }
+
+// The Vita's own entry (parse_vita_cli) reads ux0:data/jsrf/jsrf.cfg; a test passes its own file as the config.
+TEST_CASE("M18-D10: the Vita entry reads M18's options from its configuration file") {
+    const ConfigFile cfg("--game-phase-timers\n--d3d-discard\n--scene-windows 1681-2941,t3600-4400\n--catch-up 1\n");
+    std::string err;
+    const auto o = host::parse_vita_cli(0, nullptr, cfg.path, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->game_phase_timers);
+    CHECK(o->d3d_discard);
+    CHECK(o->scene_windows.size() == 2);
+    CHECK(o->catch_up_ticks == 1u);
+    // In normal mode only: the Vita's own --deterministic line refuses the timers as everywhere else.
+    const ConfigFile deterministic("--game-phase-timers\n--deterministic\n");
+    CHECK_FALSE(host::parse_vita_cli(0, nullptr, deterministic.path, err));
+    CHECK(err.find("--game-phase-timers needs normal mode") == 0);
+}
