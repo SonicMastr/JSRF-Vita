@@ -559,3 +559,32 @@ GXM_TEST("the emitter refuses a device whose static memory was not written by cr
         require(err.find(wanted[damage]) != std::string::npos, "the message names what is wrong: " + err);
     }
 }
+
+GXM_TEST("--gxm-gles2-compat truncates a fixed draw's viewport origin and leaves libgxm's W clamp on, as vitaGL does") {
+    // M17-D1's documented differences: GLES2's glViewport takes integers (a fixed-function viewport's 0.53125 screen-space
+    // offset is lost), and the production vitaGL archive is built without DISABLE_W_CLAMPING, so libgxm's default
+    // 1e-5 W clamp stays on. Without compat the viewport keeps its fraction and the clamp is turned off every scene.
+    for (const bool compat : {false, true}) {
+        shim_reset();
+        Rig rig;
+        rig.emitter_config.compat = compat;
+        const FrameList frame = make_frame([](FrameList& fr) {
+            DrawCall draw = fixed_draw(fr);
+            draw.viewport = Viewport{0.53125f, 0.53125f, 640, 480, 0, 1};
+            fr.draw(draw);
+        });
+        start_rig(rig, frame);
+        const size_t start = shim_calls().size();
+        run_ok(rig, frame);
+        const std::vector<GxmCall> viewports = calls_named("sceGxmSetViewport", start);
+        require(viewports.size() == 1, "one viewport for the scene's one draw");
+        const float origin = compat ? 0.0f : 0.53125f;
+        require(shim_arg_float(viewports[0], 1) == origin + 320 && shim_arg_float(viewports[0], 3) == origin + 240,
+                compat ? "compat: the origin truncated to (0, 0)" : "the origin kept at (0.53125, 0.53125)");
+        const std::vector<GxmCall> clamps = calls_named("sceGxmSetWClampEnable", start);
+        require(clamps.size() == 1, "the W clamp is set once a scene");
+        require(clamps[0].args[1] == uint64_t(compat ? SCE_GXM_WCLAMP_MODE_ENABLED : SCE_GXM_WCLAMP_MODE_DISABLED),
+                compat ? "compat: libgxm's default clamp, enabled" : "the NV2A tail clamps w itself: disabled");
+        require_clean();
+    }
+}

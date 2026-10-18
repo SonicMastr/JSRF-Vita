@@ -346,8 +346,11 @@ void DrawEmitter::scene_began() {
     scene_fresh_ = true;
     // The per-scene state: one front state serves both windings (two-sided off), and NV2A already clamps w itself (its
     // signed window w), so libgxm's default 1e-5 W clamp is turned off (SDK context.h; notes 2026-10-10-m16-gxm-vertices.md).
+    // Under --gxm-gles2-compat it stays on, as on GLES2: the production vitaGL archive is built without
+    // DISABLE_W_CLAMPING (scripts/build_vitagl.sh; vitaGL gxm.c), so vitaGL never turns it off (M17-D1's table).
     sceGxmSetTwoSidedEnable(device_.context, SCE_GXM_TWO_SIDED_DISABLED);
-    sceGxmSetWClampEnable(device_.context, SCE_GXM_WCLAMP_MODE_DISABLED);
+    sceGxmSetWClampEnable(device_.context,
+                          config_.compat ? SCE_GXM_WCLAMP_MODE_ENABLED : SCE_GXM_WCLAMP_MODE_DISABLED);
 }
 
 void DrawEmitter::note_external_programs(uint32_t vertex_id, uint32_t fragment_id) {

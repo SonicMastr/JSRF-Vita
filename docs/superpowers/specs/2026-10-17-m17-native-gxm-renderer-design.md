@@ -163,6 +163,7 @@ fixtures against the reference instead, and a kept D12 lever that changes pixels
 | LOD bias not an exact eighth | quantized only if D12 lever 1 is kept (`--gxm-quantize-lod-bias`) | exact `tex2Dbias` | the lever is off |
 | depth store across frames | always stored at a frame's last scene (M17-D4a) | lost (row above) | covered by the depth row |
 | viewport origin (amended 2026-10-18, D15.5) | float: a fixed-function draw's viewport starts at the NV2A screen-space offset 0.53125 (`xd3d8` `draw_state.cpp` `viewport`), as on the NV2A and SDL GPU | `glViewport` takes integers: `GLint(0.53125)` is 0, so every fixed-function draw lands 0.53 px up and left of GXM's (`gles2_backend.cpp`) | GXM truncates the origin toward zero (`state_shadow.h` `draw_viewport`) |
+| W clamp (amended 2026-10-18, D15.5) | off every scene: the NV2A tail clamps w itself (`notes/2026-10-10-m16-gxm-vertices.md`) | libgxm's default 1e-5 clamp stays on: the production archive is built without `DISABLE_W_CLAMPING` (`scripts/build_vitagl.sh`; vitaGL `gxm.c`), so a primitive reaching w near or below 0 projects differently | GXM leaves the clamp on (`draw_vita.cpp` `scene_began`) |
 
 ### M17-D2: one owner, one immediate context, a synchronous execute
 
