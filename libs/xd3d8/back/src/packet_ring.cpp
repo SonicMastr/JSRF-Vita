@@ -1,0 +1,97 @@
+#include "xd3d8_back/packet_ring.h"
+
+#include <cstdio>
+#include <cstdlib>
+
+namespace xd3d8::detail {
+namespace {
+
+constexpr size_t round_up(size_t value, size_t unit) { return (value + unit - 1) / unit * unit; }
+
+}  // namespace
+
+PacketRing::PacketRing(size_t capacity_bytes) : capacity_(capacity_bytes) {
+    if (capacity_bytes < 4 * kPacketUnit || (capacity_bytes & (capacity_bytes - 1)) != 0) {
+        std::fprintf(stderr, "xd3d8: a packet ring of %zu bytes (a power of two of at least 64 is needed)\n",
+                     capacity_bytes);
+        std::abort();
+    }
+    storage_.reset(new uint8_t[capacity_bytes]);
+}
+
+size_t PacketRing::packet_bytes(size_t body_bytes, size_t payload_bytes) {
+    return sizeof(PacketHeader) + round_up(body_bytes, kPacketUnit) + round_up(payload_bytes, kPacketUnit);
+}
+
+void* PacketRing::begin_raw(uint16_t type, size_t body_bytes, size_t payload_bytes, uint8_t*& payload) {
+    const size_t bytes = packet_bytes(body_bytes, payload_bytes);
+    if (open_ || type == kPaddingPacket || !fits_ever(bytes)) return nullptr;
+    // A packet that would cross the ring's end starts at its start instead, after a padding packet over the tail. The
+    // tail is a whole number of units, so a padding header always fits.
+    const size_t offset = size_t(write_ & (capacity_ - 1));
+    const size_t padding = offset + bytes > capacity_ ? capacity_ - offset : 0;
+    const uint64_t read = read_.load(std::memory_order_acquire);   // the consumer's frees, before their bytes are reused
+    if (write_ + padding + bytes - read > capacity_) return nullptr;
+    if (padding != 0) {
+        PacketHeader pad;
+        pad.type = kPaddingPacket;
+        pad.bytes = uint32_t(padding);
+        pad.sequence = produced_;
+        ::new (at(write_)) PacketHeader(pad);
+        write_ += padding;
+    }
+    PacketHeader header;
+    header.type = type;
+    header.bytes = uint32_t(bytes);
+    header.sequence = produced_;
+    uint8_t* start = at(write_);
+    ::new (start) PacketHeader(header);
+    begun_ = write_;
+    open_ = true;
+    payload = start + sizeof(PacketHeader) + round_up(body_bytes, kPacketUnit);
+    return start + sizeof(PacketHeader);
+}
+
+void PacketRing::commit() {
+    if (!open_) return;
+    const auto* header = reinterpret_cast<const PacketHeader*>(at(begun_));
+    write_ = begun_ + header->bytes;
+    ++produced_;
+    open_ = false;
+}
+
+void PacketRing::publish() {
+    published_.store(write_, std::memory_order_release);
+}
+
+size_t PacketRing::free_bytes() const {
+    return capacity_ - size_t(write_ - read_.load(std::memory_order_acquire));
+}
+
+const PacketHeader* PacketRing::peek() {
+    if (has_peeked_) return reinterpret_cast<const PacketHeader*>(at(peeked_));
+    uint64_t read = read_.load(std::memory_order_relaxed);   // the consumer's own position
+    const uint64_t published = published_.load(std::memory_order_acquire);
+    while (read < published) {
+        const auto* header = reinterpret_cast<const PacketHeader*>(at(read));
+        if (header->type == kPaddingPacket) {
+            read += header->bytes;
+            read_.store(read, std::memory_order_release);
+            continue;
+        }
+        peeked_ = read;
+        has_peeked_ = true;
+        return header;
+    }
+    return nullptr;
+}
+
+void PacketRing::release() {
+    if (!has_peeked_) return;
+    const auto* header = reinterpret_cast<const PacketHeader*>(at(peeked_));
+    has_peeked_ = false;
+    consumed_.store(consumed_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+    read_.store(peeked_ + header->bytes, std::memory_order_release);
+}
+
+}  // namespace xd3d8::detail
