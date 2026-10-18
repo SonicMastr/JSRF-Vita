@@ -40,7 +40,7 @@ if(NOT JSRF_BUILD_HOST AND (NOT JSRF_VITA OR TARGET game_recomp))
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/symbols $<TARGET_FILE_DIR:jsrf-native>/symbols)
   add_dependencies(jsrf-native jsrf_native_symbols)
   if(VITA)
-    target_sources(jsrf-native PRIVATE vita/budget.cpp vita/frame_arenas.cpp)
+    target_sources(jsrf-native PRIVATE vita/budget.cpp vita/frame_arenas.cpp vita/record_file.cpp)
     target_compile_definitions(jsrf-native PRIVATE JSRF_RAZOR_GPU_CAPTURE_FRAME=${JSRF_RAZOR_GPU_CAPTURE_FRAME})
     target_link_libraries(jsrf-native PRIVATE SceProcessmgr_stub ScePower_stub)
     # vita-elf-create appends the module's SCE data (its import and export tables, about 5 KiB) to the end of the text

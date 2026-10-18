@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -33,6 +34,17 @@
 
 namespace host::native_host {
 
+// One sampled level of a recording, held once and shared by every restore frame that uploads it, so a replay keeps a
+// single copy of a heavy frame's levels (about 15 MiB) in the Vita's 40 MiB heap.
+struct SharedLevel {
+    rhi::TextureId id = 0;
+    uint32_t mip = 0;
+    std::shared_ptr<const std::vector<uint8_t>> bytes;
+};
+
+// Moves `record`'s sampled level bytes into shared buffers, in record order; the record's levels are left empty.
+std::vector<SharedLevel> share_sampled_levels(host::FrameRecord& record);
+
 // The ids of the temporary textures a restore frame draws colour from. Far above any id the game's recorder hands out
 // (a counter from 1), and fresh for every use, because ids are never reused.
 inline constexpr rhi::TextureId kRestoreTextureBase = 0xF0000000u;
@@ -43,6 +55,9 @@ public:
     // The restore frame for `record`, or false with `err` set when the recording cannot be replayed on this renderer's
     // history: a surface's colour was unavailable, or the recording creates a texture this replay already created.
     bool restore_frame(const host::FrameRecord& record, rhi::FrameList& frame, std::string& err);
+    // The same, uploading the sampled levels from `levels` (share_sampled_levels of the record) without copying them.
+    bool restore_frame(const host::FrameRecord& record, const std::vector<SharedLevel>& levels, rhi::FrameList& frame,
+                       std::string& err);
 
     // The renderer has executed the restore frame and then the recorded frame: move the follower past both.
     void executed(const host::FrameRecord& record);
@@ -86,6 +101,9 @@ struct ReplaySettings {
     // start state, probed under draw_cut_frame_number. A frame that creates or destroys textures cannot run twice.
     std::vector<uint32_t> draw_counts;
     bool describe = false;   // --replay-describe: one describe_draw line per draw of each recorded frame
+    // Reads one recording file; empty for host::read_frame_record_file. The Vita reads the file outside its newlib heap
+    // (vita/record_file.h), which would otherwise hold the file and the parsed record at once.
+    std::function<bool(const std::filesystem::path&, host::FrameRecord&, std::string&)> read_record;
 };
 
 // The frame numbers of the recordings in `files` (named like frame_record_file_name), for GpuOptions::probe_frames.

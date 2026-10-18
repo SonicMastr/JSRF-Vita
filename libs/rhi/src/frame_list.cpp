@@ -199,6 +199,13 @@ void FrameList::update_texture(TextureId id, uint32_t mip, const void* bytes, si
     commands_.push_back(Command::UpdateTexture);
 }
 
+void FrameList::update_texture(TextureId id, uint32_t mip, std::shared_ptr<const std::vector<uint8_t>> pixels) {
+    const size_t size = pixels ? pixels->size() : 0;
+    if (size > std::numeric_limits<uint32_t>::max()) throw std::length_error("texture upload exceeds addressable storage");
+    texture_updates_.push_back(TextureUpdate{id, mip, {0, uint32_t(size)}, std::move(pixels)});
+    commands_.push_back(Command::UpdateTexture);
+}
+
 const uint8_t* FrameList::texture_bytes(const TextureUpdate& update) const {
     if (update.pixels) return update.pixels->data() + update.data.offset;
     return arena_.data() + update.data.offset;

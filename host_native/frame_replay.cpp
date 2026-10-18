@@ -14,6 +14,7 @@
 #include "log.h"
 #if defined(__vita__)
 #include "vita/budget.h"
+#include "vita/record_file.h"
 #endif
 
 namespace host::native_host {
@@ -29,15 +30,27 @@ struct QuadVertex {
     float uv[2];
 };
 
-// Draws `texture` (width x height RGBA8, rows top first) over the whole surface of the pass that is open: two triangles
-// from clip-space corner to corner, texel (0, 0) at the top left. D3D's row 0 is the top row, which every renderer stores
-// first (libs/rhi/src/gles2/gles2_backend.cpp, "Orientation"), so texture row r lands on surface row r. Point sampling
-// at texel centres, clamped, no mip chain, no blending, no depth and stage 0 selecting the texture for colour and
-// alpha: the copy asks nothing of the renderer except to sample a texel and store it.
-void draw_restore_quad(rhi::FrameList& frame, rhi::TextureId texture, uint32_t width, uint32_t height) {
+// The smallest power of two at least `size`: the gxm renderer's texture arena takes power-of-two textures only (spec
+// M17-D7: xd3d8 creates no other), so a restore texture is one, holding the surface in its top left.
+uint32_t power_of_two_at_least(uint32_t size) {
+    uint32_t pot = 1;
+    while (pot < size) pot <<= 1;
+    return pot;
+}
+
+// Draws the top-left `width` x `height` texels of `texture` (pot_width x pot_height RGBA8, rows top first) over the
+// whole surface of the pass that is open: two triangles from clip-space corner to corner, texel (0, 0) at the top left
+// and the coordinates running to (width / pot_width, height / pot_height), so each pixel centre lands on its texel's
+// centre. D3D's row 0 is the top row, which every renderer stores first (libs/rhi/src/gles2/gles2_backend.cpp,
+// "Orientation"), so texture row r lands on surface row r. Point sampling at texel centres, clamped, no mip chain, no
+// blending, no depth and stage 0 selecting the texture for colour and alpha: the copy asks nothing of the renderer
+// except to sample a texel and store it.
+void draw_restore_quad(rhi::FrameList& frame, rhi::TextureId texture, uint32_t width, uint32_t height,
+                       uint32_t pot_width, uint32_t pot_height) {
     constexpr float z = 0.5f, w = 1.0f;
-    const QuadVertex top_left = {{-1, 1, z, w}, {0, 0}}, top_right = {{1, 1, z, w}, {1, 0}};
-    const QuadVertex bottom_left = {{-1, -1, z, w}, {0, 1}}, bottom_right = {{1, -1, z, w}, {1, 1}};
+    const float u = float(width) / float(pot_width), v = float(height) / float(pot_height);   // exact: powers of two
+    const QuadVertex top_left = {{-1, 1, z, w}, {0, 0}}, top_right = {{1, 1, z, w}, {u, 0}};
+    const QuadVertex bottom_left = {{-1, -1, z, w}, {0, v}}, bottom_right = {{1, -1, z, w}, {u, v}};
     const QuadVertex corners[6] = {top_left, top_right, bottom_left, top_right, bottom_right, bottom_left};
 
     rhi::DrawCall draw;
@@ -71,7 +84,23 @@ std::string surface_name(rhi::TextureId id) {
 
 }  // namespace
 
+std::vector<SharedLevel> share_sampled_levels(host::FrameRecord& record) {
+    std::vector<SharedLevel> levels;
+    for (host::SampledTexture& texture : record.sampled)
+        for (host::TextureLevel& level : texture.levels)
+            levels.push_back(SharedLevel{texture.id, level.mip,
+                                         std::make_shared<const std::vector<uint8_t>>(std::move(level.bytes))});
+    return levels;
+}
+
 bool StartStateRestorer::restore_frame(const host::FrameRecord& record, rhi::FrameList& frame, std::string& err) {
+    host::FrameRecord copy;
+    copy.sampled = record.sampled;
+    return restore_frame(record, share_sampled_levels(copy), frame, err);
+}
+
+bool StartStateRestorer::restore_frame(const host::FrameRecord& record, const std::vector<SharedLevel>& levels,
+                                       rhi::FrameList& frame, std::string& err) {
     const std::string number = std::to_string(record.frame_number());
 
     // A surface whose colour the recording renderer could not read back: nothing honest can be drawn in its place.
@@ -129,16 +158,20 @@ bool StartStateRestorer::restore_frame(const host::FrameRecord& record, rhi::Fra
     // per surface to restore, holding its colour.
     for (const host::StartTexture& texture : record.alive)
         if (!alive_.count(texture.id)) frame.create_texture(texture.id, texture.desc);
-    for (const host::SampledTexture& texture : record.sampled)
-        for (const host::TextureLevel& level : texture.levels)
-            frame.update_texture(texture.id, level.mip, level.bytes.data(), level.bytes.size());
+    for (const SharedLevel& level : levels) frame.update_texture(level.id, level.mip, level.bytes);
     std::vector<rhi::TextureId> restore_textures;
     for (const host::TargetColour& target : record.targets) {
         const rhi::TextureId id = kRestoreTextureBase + next_restore_texture_++;
         restore_textures.push_back(id);
-        frame.create_texture(id, rhi::TextureDesc{rhi::TextureFormat::RGBA8, target.width, target.height, 1,
+        const uint32_t pot_width = power_of_two_at_least(target.width), pot_height = power_of_two_at_least(target.height);
+        frame.create_texture(id, rhi::TextureDesc{rhi::TextureFormat::RGBA8, pot_width, pot_height, 1,
                                                   rhi::TextureUsage::Sampled});
-        frame.update_texture(id, 0, target.rgba.data(), target.rgba.size());
+        // The surface's rows in the top left; the rest is never sampled.
+        std::vector<uint8_t> texels(size_t(pot_width) * pot_height * 4, 0);
+        for (uint32_t y = 0; y < target.height; ++y)
+            std::memcpy(texels.data() + size_t(y) * pot_width * 4, target.rgba.data() + size_t(y) * target.width * 4,
+                        size_t(target.width) * 4);
+        frame.update_texture(id, 0, texels.data(), texels.size());
     }
 
     // One pass per surface. The pass keeps nothing it does not draw (it covers the whole surface), and a surface this
@@ -146,7 +179,8 @@ bool StartStateRestorer::restore_frame(const host::FrameRecord& record, rhi::Fra
     for (size_t i = 0; i < record.targets.size(); ++i) {
         const host::TargetColour& target = record.targets[i];
         frame.begin_pass(rhi::Target{target.id, 0}, rhi::ClearOp{});
-        draw_restore_quad(frame, restore_textures[i], target.width, target.height);
+        draw_restore_quad(frame, restore_textures[i], target.width, target.height,
+                          power_of_two_at_least(target.width), power_of_two_at_least(target.height));
         frame.end_pass();
     }
 
@@ -364,8 +398,9 @@ namespace {
 // Runs `record` again through each of `draw_counts` draws, each from the recording's start state (a restore frame
 // first), and probed under draw_cut_frame_number. The textures the renderer holds then match the recording's start
 // again, which only a frame that creates and destroys nothing leaves possible: a texture id is never used twice.
-bool replay_cuts(rhi::Backend& backend, const host::FrameRecord& record, const std::vector<uint32_t>& draw_counts,
-                 StartStateRestorer& restorer, const ReplayLog& log, std::string& err) {
+bool replay_cuts(rhi::Backend& backend, const host::FrameRecord& record, const std::vector<SharedLevel>& levels,
+                 const std::vector<uint32_t>& draw_counts, StartStateRestorer& restorer, const ReplayLog& log,
+                 std::string& err) {
     if (draw_counts.empty()) return true;
     const rhi::FrameList& frame = record.frame;
     const std::string number = std::to_string(record.frame_number());
@@ -380,7 +415,7 @@ bool replay_cuts(rhi::Backend& backend, const host::FrameRecord& record, const s
             return false;
         }
         rhi::FrameList restore;
-        if (!restorer.restore_frame(record, restore, err)) return false;
+        if (!restorer.restore_frame(record, levels, restore, err)) return false;
         std::string failure;
         if (!backend.execute(restore, failure)) {
             err = "frame " + number + ": restoring its start state failed: " + failure;
@@ -408,7 +443,9 @@ bool replay_frames(rhi::Backend& backend, const std::vector<fs::path>& files, co
     bool identity_noted = false;
     for (const fs::path& file : files) {
         host::FrameRecord record;
-        if (!host::read_frame_record_file(file, record, err)) return false;
+        if (!(settings.read_record ? settings.read_record(file, record, err) : host::read_frame_record_file(file, record, err)))
+            return false;
+        const std::vector<SharedLevel> levels = share_sampled_levels(record);
         const std::string number = std::to_string(record.frame_number());
         if (!identity_noted) {
             const std::string difference = identity_difference(record.recorder);
@@ -417,12 +454,13 @@ bool replay_frames(rhi::Backend& backend, const std::vector<fs::path>& files, co
             identity_noted = true;
         }
         rhi::FrameList restore;
-        if (!restorer.restore_frame(record, restore, err)) return false;
+        if (!restorer.restore_frame(record, levels, restore, err)) return false;
         std::string failure;
         if (!backend.execute(restore, failure)) {
             err = "frame " + number + ": restoring its start state failed: " + failure;
             return false;
         }
+        restore.reset();   // its uploads were consumed; only the shared levels stay, for the cuts
         if (!backend.execute(record.frame, failure)) {
             err = "frame " + number + ": " + failure;
             return false;
@@ -448,7 +486,7 @@ bool replay_frames(rhi::Backend& backend, const std::vector<fs::path>& files, co
                 }
             }
         }
-        if (!replay_cuts(backend, record, settings.draw_counts, restorer, log, err)) return false;
+        if (!replay_cuts(backend, record, levels, settings.draw_counts, restorer, log, err)) return false;
     }
     return true;
 }
@@ -509,6 +547,9 @@ int run_frame_replay(const host::Options& o) {
     ReplaySettings settings;
     settings.draw_counts = o.replay_draws;
     settings.describe = o.replay_describe;
+#if defined(__vita__)
+    settings.read_record = vita::read_frame_record_outside_heap;   // the file outside the 40 MiB heap (vita/record_file.h)
+#endif
     const bool ok = replay_frames(*backend, files,
                                   [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); },
                                   replayed, err, settings);

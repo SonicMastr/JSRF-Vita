@@ -1182,8 +1182,30 @@ TEST_CASE("a replay restores the start state of each frame, then runs the record
     const FrameRecord two = read_record(folder.path(), 2);
     const std::vector<rhi::TextureId> temporary = created_by(restore, true);
     REQUIRE(temporary.size() == 2);
-    CHECK(updates_of(restore, temporary[0]).at(0) == two.targets[0].rgba);   // the colour, as a texture
-    CHECK(updates_of(restore, temporary[1]).at(0) == two.targets[1].rgba);
+    // The colour, as a texture whose sides are powers of two (the gxm renderer's texture arena takes no other, spec
+    // M17-D7), holding the surface's rows in its top left: the 640x480 back buffer in 1024x512, the 8x8 target as it is.
+    const auto pot_texel_rows = [&](rhi::TextureId id, uint32_t width, uint32_t height, uint32_t pot_width) {
+        const std::vector<uint8_t> level = updates_of(restore, id).at(0);
+        std::vector<uint8_t> rows;
+        for (uint32_t y = 0; y < height; ++y)
+            rows.insert(rows.end(), level.begin() + size_t(y) * pot_width * 4,
+                        level.begin() + size_t(y) * pot_width * 4 + size_t(width) * 4);
+        return rows;
+    };
+    REQUIRE(restore.texture_creates().size() >= 2);
+    for (const rhi::TextureCreate& create : restore.texture_creates()) {
+        if (create.id == temporary[0]) {
+            CHECK(create.desc.width == 1024);
+            CHECK(create.desc.height == 512);
+        }
+        if (create.id == temporary[1]) {
+            CHECK(create.desc.width == 8);
+            CHECK(create.desc.height == 8);
+        }
+    }
+    CHECK(updates_of(restore, temporary[0]).at(0).size() == size_t(1024) * 512 * 4);
+    CHECK(pot_texel_rows(temporary[0], 640, 480, 1024) == two.targets[0].rgba);
+    CHECK(pot_texel_rows(temporary[1], 8, 8, 8) == two.targets[1].rgba);
     CHECK(restore.texture_destroys() == temporary);                          // and nothing is left behind
 
     // Each restore draw is the plain quad: one pre-transformed, unblended, point-sampled copy of the whole surface.
@@ -1219,6 +1241,14 @@ TEST_CASE("a replay restores the start state of each frame, then runs the record
         CHECK(first[1] == 1.0f);
         CHECK(first[4] == 0.0f);
         CHECK(first[5] == 0.0f);
+        // The bottom-right corner samples the surface's last texel's far edge: (640 / 1024, 480 / 512) for the back
+        // buffer, (1, 1) for the 8x8 target, so a pixel centre lands on its texel's centre.
+        float corner[6];
+        std::memcpy(corner, restore.arena().data() + d.vertices.offset + 4 * sizeof corner, sizeof corner);
+        CHECK(corner[0] == 1.0f);
+        CHECK(corner[1] == -1.0f);
+        CHECK(corner[4] == (i == 0 ? 640.0f / 1024.0f : 1.0f));
+        CHECK(corner[5] == (i == 0 ? 480.0f / 512.0f : 1.0f));
     }
     CHECK(compare_frames(backend.frames[1], two.frame) == "");
 
@@ -1232,6 +1262,27 @@ TEST_CASE("a replay restores the start state of each frame, then runs the record
 
     REQUIRE(log.size() == 2);
     CHECK(log[0] == "replay: frame 2 restored (3 textures, 1 with bytes, 2 surfaces) and run");
+}
+
+TEST_CASE("a replay shares the recording's sampled levels with every restore frame instead of copying them") {
+    TempFolder folder;
+    const std::vector<fs::path> files = record_scenario(folder.path());
+    FrameRecord record;
+    std::string err;
+    REQUIRE_MESSAGE(read_frame_record_file(files[0], record, err), err);
+    REQUIRE_FALSE(record.sampled.empty());
+    const std::vector<uint8_t> first_level = record.sampled[0].levels[0].bytes;
+    const std::vector<host::native_host::SharedLevel> levels = host::native_host::share_sampled_levels(record);
+    REQUIRE_FALSE(levels.empty());
+    CHECK(*levels[0].bytes == first_level);
+    CHECK(record.sampled[0].levels[0].bytes.empty());   // moved, not copied
+    StartStateRestorer restorer;
+    rhi::FrameList restore;
+    REQUIRE_MESSAGE(restorer.restore_frame(record, levels, restore, err), err);
+    bool shared = false;
+    for (const rhi::TextureUpdate& update : restore.texture_updates())
+        if (update.pixels.get() == levels[0].bytes.get()) shared = true;
+    CHECK(shared);
 }
 
 TEST_CASE("a replay can start at any recording: the renderer is brought to its start state from nothing") {

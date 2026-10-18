@@ -194,6 +194,9 @@ public:
     void update_texture(TextureId id, uint32_t mip, ArenaRange data);   // one whole mip level, tightly packed
     // Copies a whole mip into separately owned storage, leaving the vertex/index arena small.
     void update_texture(TextureId id, uint32_t mip, const void* bytes, size_t size);
+    // Uploads a whole mip from `pixels`, shared rather than copied: a replay restores a recording's sampled levels before
+    // the frame and before each cut of it from one set of buffers (host_native/frame_replay.cpp).
+    void update_texture(TextureId id, uint32_t mip, std::shared_ptr<const std::vector<uint8_t>> pixels);
     const uint8_t* texture_bytes(const TextureUpdate& update) const;
     void destroy_texture(TextureId id);
     void clear(const ClearOp& op);                                     // inside a pass

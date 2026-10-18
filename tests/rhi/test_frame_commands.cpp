@@ -97,6 +97,28 @@ TEST_CASE("FrameList records texture commands, clears and draws with their recor
     CHECK(rhi::validate(f).empty());
 }
 
+TEST_CASE("FrameList::update_texture with a shared buffer uploads those bytes without copying them") {
+    // A replay restores a heavy frame's sampled levels (about 15 MiB) before the frame and before each cut of it; the
+    // frames share the recording's buffers instead of each holding a copy (host_native/frame_replay.cpp).
+    auto level = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+                                                                                 12, 13, 14, 15, 16});
+    rhi::FrameList f;
+    f.begin_frame(1);
+    f.create_texture(5, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 2, 2, 1});
+    f.update_texture(5, 0, level);
+    f.present();
+    REQUIRE(f.texture_updates().size() == 1);
+    const rhi::TextureUpdate& update = f.texture_updates()[0];
+    CHECK(update.id == 5);
+    CHECK(update.mip == 0);
+    CHECK(update.data.offset == 0);
+    CHECK(update.data.size == 16);
+    CHECK(f.texture_bytes(update) == level->data());   // the same storage
+    CHECK(level.use_count() == 2);
+    CHECK(f.arena().empty());
+    CHECK(rhi::validate(f).empty());
+}
+
 TEST_CASE("absorb_resources moves a dropped frame's texture commands and their bytes to the front (ruling R4)") {
     rhi::FrameList dropped;
     dropped.begin_frame(1);
