@@ -463,3 +463,22 @@ TEST_CASE("M18-D1: the render thread's pop waits are counted, and a pop that did
     CHECK(s.pop_wait_ns >= 10'000'000);
     CHECK(s.acquire_waits == 0);   // a queue without a budget never makes the game wait
 }
+
+TEST_CASE("M18-D1: queued_for_ns measures how long the queue has held an unpopped frame") {
+    rhi::FrameQueue q(2);
+    CHECK(q.queued_for_ns() == 0);   // empty
+    q.push(frame(1));
+    CHECK(q.queued_for_ns() > 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    q.push(frame(2));
+    CHECK(q.queued_for_ns() >= 15'000'000);   // still counted from frame 1's arrival
+    CHECK(q.push(frame(3)) == 1);              // a drop replaces a queued frame: the queue was never empty
+    CHECK(q.queued_for_ns() >= 15'000'000);
+    rhi::FrameList out;
+    REQUIRE(q.pop_wait(out, 0));
+    CHECK(q.queued_for_ns() >= 15'000'000);   // one frame is still queued
+    REQUIRE(q.pop_wait(out, 0));
+    CHECK(q.queued_for_ns() == 0);            // the pop that empties the queue ends the stretch
+    q.push(frame(4));
+    CHECK(q.queued_for_ns() < 15'000'000);    // a new stretch
+}

@@ -677,6 +677,8 @@ int boot(const Options& o) {
     apply_gxm_options(o, gpu_options);
     // The gxm renderer maps the uncached arenas and draws from them in place (spec M17-D5a); the others copy.
     if (arena_plan.uncached) gpu_options.frame_arenas = frame_arenas;
+    // M18-D1's GPU-limit signal: the part of the gxm renderer's GPU waits during which a frame was queued.
+    gpu_options.frame_queued_for_ns = [] { return frames.queued_for_ns(); };
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     std::unique_ptr<rhi::Backend> backend;
     if (o.renderer == Renderer::Gxm) {

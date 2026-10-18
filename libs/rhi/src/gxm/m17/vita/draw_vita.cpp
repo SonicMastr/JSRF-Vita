@@ -11,6 +11,7 @@
 #include <rhi/vertex_payload.h>
 
 #include "gxm/m17/sampler_words.h"
+#include "gxm/m17/vita/gpu_waits_vita.h"
 #include "gxm/m17/vita/texture_arena_vita.h"
 
 namespace rhi::gxm::m17::vita {
@@ -264,7 +265,8 @@ bool DrawEmitter::wait_for_submitted(std::string& err) {
     SceGxmNotification notification;
     notification.address = device_.serials.word;
     notification.value = submitted;
-    return !failed("wait for the frame slots", sceGxmNotificationWait(&notification), err);
+    // Timed for the GPU-limit signal (spec M18-D1, gpu_waits_vita.h).
+    return !failed("wait for the frame slots", timed_notification_wait(&notification), err);
 }
 
 void DrawEmitter::note_slot(size_t slot) {

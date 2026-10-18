@@ -372,8 +372,12 @@ struct GpuOptions {
     bool gxm_alpha_one_targets = false;
     uint32_t gxm_display_queue = 3;        // display images queued ahead (3 or 4): M17-D13's trial
     // Inclusive windows of executed frames whose time scopes the gxm renderer sums and reports at exit (M17-D17's
-    // "Reported", --gxm-scope-windows). Empty: none.
+    // "Reported", --gxm-scope-windows). Empty: none. The gxm renderer also reports its GPU-limit signals over them (spec
+    // M18-D1, gxm/m17/gpu_limit.h).
     std::vector<std::pair<uint64_t, uint64_t>> gxm_scope_windows;
+    // The gxm backend's GPU-limit signal (spec M18-D1): how long the run's FrameQueue has held a frame the render thread
+    // has not popped (FrameQueue::queued_for_ns), read at the end of each GPU wait inside execute(). Empty: never.
+    std::function<uint64_t()> frame_queued_for_ns;
     // The patched-program caches' budgets (M17-D10 "Patched objects": census-sized, never evicted; a full cache fails
     // execute()). Not command-line options: the game's routes patch at most 36 vertex and 25 fragment programs (the
     // census), so these defaults leave a margin; the device fixtures (apps/gxm_smoke), which patch every combiner and
@@ -510,6 +514,9 @@ public:
     // The consumer keeps the recording it popped last after execute() returned, because the GPU still reads its arena
     // (spec M17-D5a item 4). wait_stats counts the game's waits for it as GPU-fence waits until it is recycled.
     void note_parked();
+    // How long the queue has held at least one frame the consumer has not popped (xplat_monotonic_ns), or 0 when it
+    // holds none: for the GPU-limit signal of spec M18-D1, the part of a GPU wait during which a frame was waiting.
+    uint64_t queued_for_ns() const;
 
 private:
     void recycle_locked(FrameList&& frame); // Caller holds lock_; frame has already been reset.
@@ -539,6 +546,7 @@ private:
     bool producer_waiting_ = false;   // acquire_frame is waiting for storage
     Holder holder_ = Holder::Other;   // the waiting producer's holder since holder_since_ns_
     uint64_t holder_since_ns_ = 0;
+    uint64_t nonempty_since_ns_ = 0;  // when frames_ last went from empty to not empty; 0 while empty
     xplat_mutex* lock_;
     xplat_cond* arrived_;
     xplat_cond* recycled_;

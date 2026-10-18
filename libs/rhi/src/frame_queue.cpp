@@ -182,6 +182,7 @@ size_t FrameQueue::push(FrameList&& frame) {
          (frame.arena().size() > reservation_.arena_bytes || frame.draws().size() > reservation_.draws)))
         detail::note_frame_over_reservation();
     xplat_mutex_lock(lock_);
+    const bool was_empty = frames_.empty();
     size_t dropped_now = 0;
     // The oldest pending frame that keep() did not list, if the queue is full and there is one.
     auto victim = frames_.end();
@@ -210,6 +211,9 @@ size_t FrameQueue::push(FrameList&& frame) {
         ++dropped_;
         dropped_now = 1;
     }
+    // Only a queue that was empty before this push starts a new stretch of queued time: a drop replaces a queued frame
+    // with this one, and the queue was never empty in between.
+    if (was_empty) nonempty_since_ns_ = xplat_monotonic_ns();
     frames_.push_back(std::move(frame));
     xplat_cond_signal(arrived_);
     xplat_mutex_unlock(lock_);
@@ -233,6 +237,7 @@ bool FrameQueue::pop_wait(FrameList& out, uint64_t timeout_ns) {
         account_wait_locked();
         out = std::move(frames_.front());
         frames_.pop_front();
+        if (frames_.empty()) nonempty_since_ns_ = 0;
         ++consumer_executing_;
         account_wait_locked();
     }
@@ -245,6 +250,15 @@ FrameQueue::StorageWaits FrameQueue::storage_waits() const {
     const StorageWaits waits = storage_waits_;
     xplat_mutex_unlock(lock_);
     return waits;
+}
+
+uint64_t FrameQueue::queued_for_ns() const {
+    xplat_mutex_lock(lock_);
+    const uint64_t since = frames_.empty() ? 0 : nonempty_since_ns_;
+    xplat_mutex_unlock(lock_);
+    if (since == 0) return 0;
+    const uint64_t now = xplat_monotonic_ns();
+    return now > since ? now - since : 1;   // a frame queued at this very instant still counts as queued
 }
 
 uint64_t FrameQueue::dropped() const {

@@ -46,7 +46,11 @@ target_sources(rhi_gxm PRIVATE src/gxm/m17/texture_arena.cpp)
 # The device budget (plan Task 26), the present scene's plan and the constant data of the arena's first block (Task 27).
 target_sources(rhi_gxm PRIVATE src/gxm/m17/budget.cpp src/gxm/m17/present_plan.cpp src/gxm/m17/static_data.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/vertex_inputs.cpp)
+# M18's GPU-limit signals (spec M18-D1): the windows' arithmetic, portable.
+target_sources(rhi_gxm PRIVATE src/gxm/m17/gpu_limit.cpp)
 if(VITA)
+  # The render thread's timed GPU waits (spec M18-D1).
+  target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/gpu_waits_vita.cpp)
   # The M17 Vita core (libgxm, SceDisplay, sysmem, sysmodule); it needs no shader bank, so every Vita build compiles it.
   # device_vita and display_vita are plan Tasks 26 and 27; the texture arena's glue is Task 28's.
   target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/texture_arena_vita.cpp src/gxm/m17/vita/device_vita.cpp

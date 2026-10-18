@@ -3,13 +3,38 @@
 
 #include <psp2/display.h>
 
+#include <chrono>
 #include <cstdio>
 
 #include "gxm/m17/present_plan.h"
 
 namespace rhi::gxm::m17::vita {
 
+void FragmentLog::push(const Record& record) {
+    const uint32_t head = head_.load(std::memory_order_relaxed);
+    if (head - tail_.load(std::memory_order_acquire) == kSlots) {   // full: the render thread has not drained it
+        dropped_.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    records_[head % kSlots] = record;
+    head_.store(head + 1, std::memory_order_release);   // the record is written before the reader may see it
+}
+
+bool FragmentLog::pop(Record& record) {
+    const uint32_t tail = tail_.load(std::memory_order_relaxed);
+    if (tail == head_.load(std::memory_order_acquire)) return false;
+    record = records_[tail % kSlots];
+    tail_.store(tail + 1, std::memory_order_release);   // the slot is read before the writer may reuse it
+    return true;
+}
+
 namespace {
+
+// The GPU-limit signal's clock (spec M18-D1): the same steady clock the render thread stamps the submission with.
+uint64_t steady_ns() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 
 // plan_types.h's raster enums carry the SDK's values; the present passes them straight through.
 static_assert(uint32_t(DepthFunc::Always) == SCE_GXM_DEPTH_FUNC_ALWAYS, "DepthFunc values are SceGxmDepthFunc's");
@@ -68,12 +93,20 @@ void display_queue_callback(const void* entry) {
     // call fails with SCE_GXM_ERROR_INVALID_THREAD. The wait makes the old display buffer free for the GPU again once the
     // new one is on screen (SDK gxm/display_queue.h). A failure is left for the next present() to report.
     const DisplayEntry& queued = *static_cast<const DisplayEntry*>(entry);
+    // M18-D1: libgxm calls this once the frame's sync object says its fragment work is done (and the previous entry's
+    // callback has returned), so its start is the frame's end, unless the display thread was still busy (gpu_limit.h).
+    const uint64_t callback_ns = queued.fragments ? steady_ns() : 0;
     const SceDisplayFrameBuf frame = frame_buffer(queued.base);
     int status = sceDisplaySetFrameBuf(&frame, SCE_DISPLAY_SETBUF_NEXTFRAME);
     if (status >= 0) status = sceDisplayWaitSetFrameBuf();
     if (status < 0 && queued.error) {
         int none = 0;
         queued.error->compare_exchange_strong(none, status);
+    }
+    if (queued.fragments) {
+        FragmentLog& log = *queued.fragments;
+        log.push(FragmentLog::Record{queued.frame, queued.submit_ns, callback_ns, log.previous_end_ns});
+        log.previous_end_ns = steady_ns();
     }
 }
 
@@ -108,7 +141,8 @@ bool start_display(Device& device, std::string& err) {
     return true;
 }
 
-bool present(Device& device, const PresentPrograms& programs, BackendStats& stats, std::string& err) {
+bool present(Device& device, const PresentPrograms& programs, BackendStats& stats, std::string& err,
+             FragmentLog* fragments, uint64_t frame) {
     if (!device.display_started) {
         err = "GXM present: start_display has not run";
         return false;
@@ -170,6 +204,8 @@ bool present(Device& device, const PresentPrograms& programs, BackendStats& stat
     fragment_done.address = device.serials.word;
     fragment_done.value = device.serials.next;
     if (!gxm_ok(sceGxmEndScene(context, &vertex_done, &fragment_done), "end present scene", err)) return false;
+    // M18-D1: the frame's last scene is submitted; its display callback marks the end of its fragment work.
+    const uint64_t submit_ns = fragments ? steady_ns() : 0;
     device.serials.submitted = device.serials.next++;
     if (!drawn) {
         err = draw_error;
@@ -183,6 +219,9 @@ bool present(Device& device, const PresentPrograms& programs, BackendStats& stat
     DisplayEntry entry;
     entry.base = next.memory.base;
     entry.error = device.display_error.get();
+    entry.fragments = fragments;
+    entry.frame = frame;
+    entry.submit_ns = submit_ns;
     if (!gxm_ok(sceGxmDisplayQueueAddEntry(device.display[front].sync, next.sync, &entry), "display queue entry", err))
         return false;
     device.display_front = back;

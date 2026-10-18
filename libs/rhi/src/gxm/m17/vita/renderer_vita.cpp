@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "gxm/m17/bank_format.h"
+#include "gxm/m17/gpu_limit.h"
 #include "gxm/m17/miss_policy.h"
 #include "gxm/m17/pass_plan.h"
 #include "gxm/m17/present_plan.h"
@@ -50,6 +51,7 @@
 #include "gxm/m17/vita/device_vita.h"
 #include "gxm/m17/vita/display_vita.h"
 #include "gxm/m17/vita/draw_vita.h"
+#include "gxm/m17/vita/gpu_waits_vita.h"
 #include "gxm/m17/vita/program_cache_vita.h"
 #include "gxm/m17/vita/render_targets_vita.h"
 #include "gxm/m17/vita/scene_vita.h"
@@ -149,9 +151,11 @@ class GxmRenderer final : public Backend {
 public:
     explicit GxmRenderer(const GpuOptions& options)
         : options_(options), pending_probes_(options.probe_frames),
-          scope_windows_(options.gxm_scope_windows, std::vector<std::string>(kScopeNames, kScopeNames + kScopeCount)) {
+          scope_windows_(options.gxm_scope_windows, std::vector<std::string>(kScopeNames, kScopeNames + kScopeCount)),
+          gpu_limit_(options.gxm_scope_windows) {
         std::sort(pending_probes_.begin(), pending_probes_.end());
         for (size_t i = 0; i < kScopeCount; ++i) stats_.time_scopes.push_back(TimeScope{kScopeNames[i], 0, 0});
+        set_frame_queued_probe(options.frame_queued_for_ns);   // M18-D1: the waits' queued part (gpu_waits_vita.h)
     }
     ~GxmRenderer() override { shutdown(); }
 
@@ -254,6 +258,10 @@ public:
         final_reported_ = true;
         report();
         for (const std::string& line : scope_windows_.lines()) log(line);
+        if (!gpu_limit_.empty()) {
+            drain_fragments();
+            for (const std::string& line : gpu_limit_.lines()) log(line);
+        }
         log_patcher("exit");
         flush_misses();
     }
@@ -300,8 +308,11 @@ public:
         add_time(kScopeExecute, frame_start);
         // The miss file is written whatever happened: a strict-bank failure is the run that most needs it.
         flush_misses();
+        // The render loop's frame number is the count of successful executes (render_loop.cpp), which is this one.
+        if (ok) ++executed_frames_;
         if (ok && frame.frame_number() % 600 == 0) report();
         if (ok && !scope_windows_.empty()) note_scope_windows();
+        if (ok) note_gpu_limit();
         return ok;
     }
 
@@ -427,7 +438,10 @@ private:
 
     bool run_present(std::string& err) {
         const SyntheticPrograms& programs = cache_->present();
-        const bool ok = present(device_, PresentPrograms{programs.vertex->program, programs.fragment->program}, stats_, err);
+        // M18-D1: with GPU-limit windows the display callback records this frame's end (executed_frames_ + 1: the frame
+        // being executed, counted once it succeeds).
+        const bool ok = present(device_, PresentPrograms{programs.vertex->program, programs.fragment->program}, stats_, err,
+                                gpu_limit_.empty() ? nullptr : &fragments_, executed_frames_ + 1);
         arena_->note_submitted(device_.serials.submitted);
         // The present bound its programs, stream, texture and raster state behind the shadow's back.
         emitter_->shadow().invalidate(present_touched_fields());
@@ -504,7 +518,23 @@ private:
             frame_us[i] = stats_.time_scopes[i].microseconds - scope_us_before_[i];
             scope_us_before_[i] = stats_.time_scopes[i].microseconds;
         }
-        scope_windows_.add_frame(++executed_frames_, frame_us);
+        scope_windows_.add_frame(executed_frames_, frame_us);
+    }
+
+    // M18-D1's GPU-limit signals for this frame (gpu_limit.h): its GPU waits, and the frame ends the display thread has
+    // recorded since the last frame. The account is taken every frame, so a frame outside the windows starts the next
+    // one's from zero.
+    void note_gpu_limit() {
+        const GpuWaitAccount waits = take_gpu_wait_account();
+        if (gpu_limit_.empty()) return;
+        gpu_limit_.add_frame(executed_frames_, waits.wait_ns, waits.queued_ns);
+        drain_fragments();
+    }
+
+    void drain_fragments() {
+        FragmentLog::Record r;
+        while (fragments_.pop(r))
+            gpu_limit_.add_fragment(fragment_sample(r.frame, r.submit_ns, r.callback_ns, r.previous_end_ns));
     }
 
     void add_time(Scope scope, Clock::time_point start) {
@@ -579,6 +609,8 @@ private:
     ScopeWindows scope_windows_;
     uint64_t scope_us_before_[kScopeCount] = {};   // the scope totals after the previous frame
     uint64_t executed_frames_ = 0;
+    GpuLimitWindows gpu_limit_;   // M18-D1, over the scope windows
+    FragmentLog fragments_;       // filled by the display thread's callbacks (display_vita.h)
     MissLog misses_;
     Device device_;
     bool device_created_ = false;

@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "gxm/m17/slot_ring.h"
+#include "gxm/m17/vita/gpu_waits_vita.h"
 
 namespace rhi::gxm::m17::vita {
 
@@ -23,7 +24,7 @@ bool GxmNotifications::wait(uint32_t serial) {
     SceGxmNotification notification;
     notification.address = word_;
     notification.value = serial;
-    return sceGxmNotificationWait(&notification) >= 0;
+    return timed_notification_wait(&notification) >= 0;   // timed for the GPU-limit signal (spec M18-D1)
 }
 
 bool init_sampled_texture(const TextureDesc& desc, const void* texels, SceGxmTexture& out, std::string& err) {
