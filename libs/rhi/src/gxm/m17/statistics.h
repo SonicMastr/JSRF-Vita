@@ -36,7 +36,11 @@ struct BackendStats {
     uint64_t uniforms_total = 0;
     // GXM opaque alpha (M17-D20)
     uint64_t opaque_alpha_draws = 0;
-    // The backend's time scopes, reported after the six lines above; none gives no line.
+    // GXM frame arenas (M17-D5a): vertex and index runs drawn where the recording's arena holds them, and runs copied
+    // into the frame slots (a heap arena, or a frame that outgrew its block).
+    uint64_t arena_runs_in_place = 0;
+    uint64_t arena_runs_copied = 0;
+    // The backend's time scopes, reported after the seven lines above; none gives no line.
     std::vector<TimeScope> time_scopes;
 
     // The exact M17-D22 lines, in this order:
@@ -46,6 +50,7 @@ struct BackendStats {
     //   GXM patcher: failures <n>, vertex programs <n>, fragment programs <n>
     //   GXM uniforms: reused <n> of <m>
     //   GXM opaque alpha: <n> draws without fragment discard
+    //   GXM frame arenas: runs drawn in place <n>, runs copied <n>       (M17-D5a)
     // then one "GXM time <name>: <microseconds> us over <count>" per time scope (the spec names the scopes but not
     // their line, so this text is a choice).
     std::vector<std::string> statistic_lines() const;

@@ -160,7 +160,12 @@ bool initialize_gxm(Build& build) {
 }
 
 bool make_budget_and_check(Build& build) {
-    if (!make_budget(build.options.budget, driver_memory_bytes, build.device.budget, build.err)) return false;
+    // The host's frame arenas are pools of the budget too (logged, counted as memblocks), one per block, whole.
+    BudgetOptions options = build.options.budget;
+    options.frame_arena_bytes.clear();
+    for (const ArenaBlock& block : build.options.frame_arenas)
+        options.frame_arena_bytes.push_back(uint32_t(block.bytes + block.guard_bytes));
+    if (!make_budget(options, driver_memory_bytes, build.device.budget, build.err)) return false;
     return check_budget(build.device.budget, build.err);
 }
 
@@ -274,6 +279,34 @@ bool create_static_pools(Build& build) {
     return true;
 }
 
+// Spec M17-D5a item 1: the host's frame arenas, each mapped READ once as one whole block (arena and guard: an SGX
+// overfetch past a run at the arena's end reads the guard). The host allocated them and frees them never; teardown only
+// unmaps them (uid -1).
+bool map_frame_arenas(Build& build) {
+    Device& device = build.device;
+    for (size_t i = 0; i < build.options.frame_arenas.size(); ++i) {
+        const ArenaBlock& block = build.options.frame_arenas[i];
+        const std::string name = "frame-arena-" + std::to_string(i);
+        const Pool* pool = device.budget.find(name);
+        if (!pool) {
+            build.err = "gxm memory: the budget has no pool " + name;
+            return false;
+        }
+        MappedArena arena;
+        arena.block.base = block.data;
+        arena.block.bytes = uint32_t(block.bytes + block.guard_bytes);
+        arena.arena_bytes = uint32_t(block.bytes);
+        if (!gxm_ok(sceGxmMapMemory(arena.block.base, arena.block.bytes, SCE_GXM_MEMORY_ATTRIB_READ),
+                    ("map " + name).c_str(), build.err))
+            return false;
+        arena.block.mapped = true;
+        arena.block.map_kind = MapKind::Gpu;
+        device.frame_arenas.push_back(arena);
+        build.log(budget_line(*pool));
+    }
+    return true;
+}
+
 bool create_render_targets(Build& build) {
     Device& device = build.device;
     for (const TargetSizeBudget& size : device.budget.sizes) {
@@ -370,7 +403,10 @@ bool create_device(Device& device, const DeviceOptions& options, std::string& er
         !create_display_buffers(build) || !create_static_pools(build) || !create_render_targets(build))
         return fail(device);
 
-    // 7. What is left.
+    // 7. The host's frame arenas (spec M17-D5a).
+    if (!map_frame_arenas(build)) return fail(device);
+
+    // 8. What is left.
     log_free_memory(build);
     return true;
 }
@@ -409,6 +445,7 @@ void destroy_device(Device& device) {
     for (Span* span : spans) release(*span);
     for (DisplayBuffer& buffer : device.display) release(buffer.memory);
     for (Span& slot : device.frame_slots) release(slot);
+    for (MappedArena& arena : device.frame_arenas) release(arena.block);   // unmapped only: the host's memblock
 
     if (device.initialized) (void)sceGxmTerminate();
     // Only after sceGxmTerminate, and on an init failure too (spec M17-D2).

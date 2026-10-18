@@ -37,21 +37,24 @@ const m17::Pool& pool(const m17::Budget& budget, const std::string& name) {
 }
 }  // namespace
 
-TEST_CASE("granules: CDRAM rounds to 256 KiB, contiguous memory to 1 MiB") {
+TEST_CASE("granules: CDRAM rounds to 256 KiB, contiguous memory to 1 MiB, other main memory to 4 KiB") {
     CHECK(m17::round_to_granule(1, m17::PoolMemory::Cdram) == 256u << 10);
     CHECK(m17::round_to_granule(256u << 10, m17::PoolMemory::Cdram) == 256u << 10);
     CHECK(m17::round_to_granule((256u << 10) + 1, m17::PoolMemory::Cdram) == 512u << 10);
     CHECK(m17::round_to_granule(1, m17::PoolMemory::Contiguous) == kMiB);
     CHECK(m17::round_to_granule(kMiB + 1, m17::PoolMemory::Contiguous) == 2 * kMiB);
     CHECK(m17::round_to_granule(0, m17::PoolMemory::Contiguous) == 0);
+    CHECK(m17::round_to_granule(1, m17::PoolMemory::UncachedMain) == 4096);
+    CHECK(m17::round_to_granule(8u << 20, m17::PoolMemory::UncachedMain) == 8u << 20);
 }
 
 TEST_CASE("the default pool table is the spec's M17-D3 table and the spikes note's sizes") {
     const m17::Budget budget = default_budget();
-    // Frame slots: three of 7 MiB in uncached contiguous memory (spikes note, S1: 8 MiB slots left room for only two
-    // render-target driver blocks; the census peak frame is 6,253,840 bytes and a larger frame spills into the next slot).
+    // Frame slots: three of 2 MiB in uncached contiguous memory (spec M17-D5a item 5: the vertex and index runs are
+    // drawn from the frame arenas, so a slot holds uniform blocks and generated indices, a census peak of 0.8 MiB a
+    // frame; a larger frame continues into the next slot).
     for (const char* name : {"frame-slot-0", "frame-slot-1", "frame-slot-2"}) {
-        CHECK(pool(budget, name).bytes == 7 * kMiB);
+        CHECK(pool(budget, name).bytes == 2 * kMiB);
         CHECK(pool(budget, name).memory == m17::PoolMemory::Contiguous);
         CHECK(pool(budget, name).mapping == m17::PoolMapping::Read);
     }
@@ -89,9 +92,37 @@ TEST_CASE("the default pool table is the spec's M17-D3 table and the spikes note
     CHECK(pool(budget, "vertex-ring").requested >= 2 * kMiB);
     CHECK(pool(budget, "fragment-ring").requested >= 2 * kMiB);
     CHECK(pool(budget, "fragment-usse-ring").requested >= 16u << 10);
-    // Without --probe-frames there is no probe buffer, and without a bank file no bank pool.
+    // Without --probe-frames there is no probe buffer, and without a bank file no bank pool; without host blocks no
+    // frame arena.
     CHECK(budget.find("probe") == nullptr);
     CHECK(budget.find("bank") == nullptr);
+    CHECK(budget.find("frame-arena-0") == nullptr);
+}
+
+TEST_CASE("the host's frame arenas are pools of uncached main memory, mapped READ, outside the GPU budgets") {
+    // Spec M17-D5a item 1: three 8 MiB USER_RW_UNCACHE memblocks the Vita host allocates at boot; the renderer maps
+    // each once, READ, and logs it. They are user RAM, not CDRAM or contiguous memory, so neither total counts them,
+    // but each is one of the process's memblocks.
+    m17::BudgetOptions options;
+    options.frame_arena_bytes = {8 * kMiB, 8 * kMiB, 8 * kMiB};
+    const m17::Budget budget = default_budget(options);
+    const m17::Budget without = default_budget();
+    for (const char* name : {"frame-arena-0", "frame-arena-1", "frame-arena-2"}) {
+        CHECK(pool(budget, name).memory == m17::PoolMemory::UncachedMain);
+        CHECK(pool(budget, name).mapping == m17::PoolMapping::Read);
+        CHECK(pool(budget, name).bytes == 8 * kMiB);
+        CHECK(pool(budget, name).requested == 8 * kMiB);
+    }
+    CHECK(budget.cdram_bytes == without.cdram_bytes);
+    CHECK(budget.contiguous_bytes == without.contiguous_bytes);
+    CHECK(budget.memblocks == without.memblocks + 3);
+    std::string err;
+    CHECK(m17::check_budget(budget, err));
+    bool found = false;
+    for (const std::string& line : m17::budget_lines(budget))
+        found = found || line == "gxm memory: frame-arena-1 uncached-main read 8388608";
+    CHECK(found);
+    CHECK(std::string(m17::memory_name(m17::PoolMemory::UncachedMain)) == "uncached-main");
 }
 
 TEST_CASE("the texture arena pool is the portable arena's size") {
@@ -181,10 +212,10 @@ TEST_CASE("the budget refuses a bad size list") {
     CHECK(err.find("48") != std::string::npos);
 }
 
-TEST_CASE("the default budget fits: 23 of 26 MiB of contiguous memory, CDRAM with room") {
+TEST_CASE("the default budget fits: 8 of 26 MiB of contiguous memory, CDRAM with room") {
     const m17::Budget budget = default_budget();
-    // 3 frame slots of 7 MiB, plus one 1 MiB driver block for each of the two sizes: three more sizes fit.
-    CHECK(budget.contiguous_bytes == 23 * kMiB);
+    // 3 frame slots of 2 MiB, plus one 1 MiB driver block for each of the two sizes: eighteen more sizes fit.
+    CHECK(budget.contiguous_bytes == 8 * kMiB);
     CHECK(budget.contiguous_bytes <= m17::kContiguousBudgetBytes);
     CHECK(budget.cdram_bytes <= m17::kCdramBudgetBytes);
     CHECK(budget.cdram_bytes > 24 * kMiB);
@@ -194,22 +225,21 @@ TEST_CASE("the default budget fits: 23 of 26 MiB of contiguous memory, CDRAM wit
     CHECK(err.empty());
 }
 
-TEST_CASE("three more target sizes fit the contiguous budget, a sixth size does not, with a clear error") {
+TEST_CASE("eighteen more target sizes fit the contiguous budget, a nineteenth does not, with a clear error") {
     m17::BudgetOptions options;
     options.extra_sizes.push_back({512, 512, 1});   // the character select's target (M8 survey)
-    options.extra_sizes.push_back({256, 256, 1});
-    options.extra_sizes.push_back({128, 128, 1});
+    for (uint32_t i = 1; i < 18; ++i) options.extra_sizes.push_back({64 * i, 64, 1});
     std::string err;
     CHECK(m17::check_budget(default_budget(options), err));
     CHECK(default_budget(options).contiguous_bytes == 26 * kMiB);
-    options.extra_sizes.push_back({64, 64, 1});
+    options.extra_sizes.push_back({32, 32, 1});
     const m17::Budget budget = default_budget(options);
     CHECK(budget.contiguous_bytes == 27 * kMiB);
     CHECK_FALSE(m17::check_budget(budget, err));
     CHECK(err.find("contiguous") != std::string::npos);
     CHECK(err.find(std::to_string(27 * kMiB)) != std::string::npos);
     CHECK(err.find(std::to_string(m17::kContiguousBudgetBytes)) != std::string::npos);
-    CHECK(err.find("render-target-64x64") != std::string::npos);   // the pool that does not fit
+    CHECK(err.find("render-target-32x32") != std::string::npos);   // the pool that does not fit
 }
 
 TEST_CASE("CDRAM over 112 MiB is refused and names the biggest pool") {
@@ -239,7 +269,7 @@ TEST_CASE("the boot log lines are 'gxm memory: <pool> <kind> <mapping> <bytes>'"
     CHECK(lines.front() == "gxm memory: parameter-buffer cdram libgxm 16777216");
     bool found_slot = false, found_target = false, found_ring_usse = false;
     for (const std::string& line : lines) {
-        if (line == "gxm memory: frame-slot-0 contiguous read 7340032") found_slot = true;
+        if (line == "gxm memory: frame-slot-0 contiguous read 2097152") found_slot = true;
         if (line == "gxm memory: render-target-640x480 contiguous unmapped 1048576") found_target = true;
         if (line == "gxm memory: fragment-usse-ring cdram fragment-usse 262144") found_ring_usse = true;
         CHECK(line.rfind("gxm memory: ", 0) == 0);

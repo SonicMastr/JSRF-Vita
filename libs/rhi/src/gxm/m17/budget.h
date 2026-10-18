@@ -3,9 +3,12 @@
 // table the Vita core (vita/device_vita.cpp) allocates from, the check against the Vita's two GPU memory budgets, and
 // the boot log lines. tests/rhi/test_gxm_budget.cpp pins every figure.
 //
-// All GPU memory comes from CDRAM or from physically contiguous main memory (USER_MAIN_PHYCONT_NC_RW), never from the
-// user RAM the guest block and the heap leave (M17-D3). Memblocks come in granules: CDRAM 256 KiB, contiguous 1 MiB
-// (SDK sysmem; the contiguous granule is M16's depth-memory finding, notes/2026-10-11-m16-gxm-depth-memory.md).
+// The renderer's own GPU memory comes from CDRAM or from physically contiguous main memory (USER_MAIN_PHYCONT_NC_RW),
+// never from the user RAM the guest block and the heap leave (M17-D3). The one exception is the frame arenas (M17-D5a):
+// uncached user memory (USER_RW_UNCACHE) the Vita host allocates for the recordings and the renderer only maps, listed
+// here so that they are logged and counted as memblocks; they are user RAM, outside both GPU budgets. Memblocks come in
+// granules: CDRAM 256 KiB, contiguous 1 MiB (SDK sysmem; the contiguous granule is M16's depth-memory finding,
+// notes/2026-10-11-m16-gxm-depth-memory.md), other main memory 4 KiB.
 //
 // Sizes marked "census" are the spikes note's (notes/2026-10-17-m17-gxm-spikes.md, "Census, full model"); the rest are
 // provisional until the devkit run of gate D15 measures them, as the spec says.
@@ -18,6 +21,7 @@ namespace rhi::gxm::m17 {
 
 constexpr uint32_t kCdramGranule = 256u << 10;
 constexpr uint32_t kContiguousGranule = 1u << 20;
+constexpr uint32_t kMainGranule = 4u << 10;
 // What a process may take: 112 MiB of CDRAM and 26 MiB of contiguous memory (117,440,512 and 27,262,976 bytes free
 // before the renderer, spikes note "Console Size baseline").
 constexpr uint32_t kCdramBudgetBytes = 112u << 20;
@@ -27,13 +31,14 @@ constexpr uint32_t kMaxRenderTargetObjects = 48;   // spec M17-D3: the SDK's ren
 constexpr uint32_t kMaxScenesPerFrame = 8;         // SCE_GXM_MAX_SCENES_PER_RENDERTARGET
 constexpr uint32_t kMaxTargetSide = 4096;
 
-enum class PoolMemory : uint8_t { Cdram, Contiguous };
+// UncachedMain: uncached user memory (USER_RW_UNCACHE), the frame arenas of spec M17-D5a.
+enum class PoolMemory : uint8_t { Cdram, Contiguous, UncachedMain };
 
 // How a pool is made visible to the GPU. ByLibgxm is the parameter buffer, which libgxm allocates and maps itself;
 // Unmapped is render-target driver memory, which libgxm refuses when it is mapped.
 enum class PoolMapping : uint8_t { Read, ReadWrite, VertexUsse, FragmentUsse, ByLibgxm, Unmapped };
 
-const char* memory_name(PoolMemory memory);     // "cdram", "contiguous"
+const char* memory_name(PoolMemory memory);     // "cdram", "contiguous", "uncached-main"
 const char* mapping_name(PoolMapping mapping);  // "read", "read-write", "vertex-usse", "fragment-usse", "libgxm", "unmapped"
 
 // `bytes` rounded up to the memblock granule of `memory`. Zero stays zero.
@@ -77,13 +82,18 @@ struct BudgetOptions {
     // Colour and depth surfaces of RHI targets and the scratch depth per size (M8-D3, M17-D4a). No census route
     // creates one; 8 MiB holds three 512x512 colour + DF32_S8 pairs (the character select's), provisional.
     uint32_t target_pool_bytes = 8u << 20;
-    // Three slots of 7 MiB (M17-D3, D5). The census's largest frame is 6,253,840 bytes and a larger frame continues into
-    // the next slot. S1 found 8 MiB slots fill the 26 MiB contiguous pool with only two render-target driver blocks
-    // (1 MiB each); 7 MiB slots leave five. Each slot ends in the 16-byte overfetch guard, inside its size.
-    uint32_t frame_slot_bytes = 7u << 20;
+    // Three slots of 2 MiB (M17-D3, D5, amended by M17-D5a item 5). The vertex and index runs are drawn from the frame
+    // arenas, so a slot holds a frame's uniform blocks and generated line indices (the census peak of everything but
+    // the runs is 0.8 MiB a frame; S6's game run peaked at 672,576 bytes) and the runs of a frame that outgrew its
+    // arena; a larger frame continues into the next slot. 2 MiB slots leave 18 MiB of contiguous memory for
+    // render-target driver blocks (1 MiB each, S1). Each slot ends in the 16-byte overfetch guard, inside its size.
+    uint32_t frame_slot_bytes = 2u << 20;
     uint32_t bank_bytes = 0;   // the shader bank file's size; 0 = no bank pool
     bool probe = false;        // --probe-frames: the probe buffer exists
     std::vector<SizeCensus> extra_sizes;   // beyond 640x480 and 960x544
+    // The host's frame arenas (spec M17-D5a), one entry per memblock: its whole size, arena and guard. Pools
+    // "frame-arena-<i>", uncached main memory mapped READ, after every other pool.
+    std::vector<uint32_t> frame_arena_bytes;
 };
 
 // A render-target size with its object parameters (spec M17-D3: one SceGxmRenderTarget per size).
@@ -97,8 +107,9 @@ struct Budget {
     std::vector<Pool> pools;
     std::vector<TargetSizeBudget> sizes;   // 640x480, 960x544, then the extra sizes in order
     uint32_t cdram_bytes = 0;              // the sum of the CDRAM pools' bytes (the parameter buffer included)
-    uint32_t contiguous_bytes = 0;
-    uint32_t memblocks = 0;                // memblocks this process allocates (libgxm's parameter buffer is not one)
+    uint32_t contiguous_bytes = 0;         // the frame arenas are in neither total: they are user RAM
+    uint32_t memblocks = 0;                // memblocks of the process (libgxm's parameter buffer is not one; the host's
+                                           // frame arenas are)
 
     const Pool* find(const std::string& name) const;
 };

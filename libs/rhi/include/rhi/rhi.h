@@ -383,6 +383,11 @@ struct GpuOptions {
     // Both the GLES2 and the gxm renderers (M17-D12 lever 5): cache the opaque-alpha vertex scan by vertex-buffer
     // identity. Off until the lever is measured and kept.
     bool cache_opaque_scan = false;
+    // The gxm backend only (spec M17-D5a): the frame recordings' arenas, the uncached memblocks the Vita host lent the
+    // FrameQueue (FrameReservation::blocks). The renderer maps each whole block (arena and guard) READ once when it
+    // creates its device, and draws a vertex or index run that lies in one where it is instead of copying it into a
+    // frame slot. Empty: every run is copied, as on a desktop.
+    std::vector<ArenaBlock> frame_arenas;
 };
 using SdlGpuOptions = GpuOptions;   // the SDL GPU backend's name for them, from before the GLES2 backend
 

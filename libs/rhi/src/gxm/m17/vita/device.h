@@ -80,6 +80,15 @@ struct DisplayBuffer {
     SceGxmSyncObject* sync = nullptr;
 };
 
+// A frame arena (spec M17-D5a): a memblock the Vita host allocated at boot and lent to one frame recording's arena, which
+// create_device maps READ so that the draws read the recording's vertex and index runs in place. The host owns the
+// memblock (`block.uid` is -1: teardown unmaps it and never frees it). The recording uses its first `arena_bytes`; the
+// rest of the block is the overfetch guard (the SGX may read up to 3 bytes past an attribute, M17-D5), mapped with it.
+struct MappedArena {
+    Span block;
+    uint32_t arena_bytes = 0;
+};
+
 constexpr uint32_t kFrameSlots = 3;           // M17-D5
 constexpr uint32_t kDisplayBuffers = 3;       // M17-D13: displayQueueMaxPendingCount 3 until the depth trial
 
@@ -105,6 +114,7 @@ struct Device {
     Span target_pool;                            // colour and depth surfaces of RHI targets (M8-D3), scratch depth
     Span probe;                                  // --probe-frames only
     Span bank;                                   // the shader bank's GXPs, resident until unregistered (M17-D10)
+    std::vector<MappedArena> frame_arenas;       // the host's, mapped READ (M17-D5a); empty on a desktop
 
     // The back buffer: 640x480 colour + DF32_S8 depth/stencil (M17-D3, D4a).
     Span back_color;

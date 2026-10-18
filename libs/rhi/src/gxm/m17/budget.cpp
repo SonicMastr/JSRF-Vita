@@ -36,7 +36,14 @@ void add(Budget& budget, std::string name, PoolMemory memory, PoolMapping mappin
 
 }  // namespace
 
-const char* memory_name(PoolMemory memory) { return memory == PoolMemory::Cdram ? "cdram" : "contiguous"; }
+const char* memory_name(PoolMemory memory) {
+    switch (memory) {
+        case PoolMemory::Cdram: return "cdram";
+        case PoolMemory::Contiguous: return "contiguous";
+        case PoolMemory::UncachedMain: return "uncached-main";
+    }
+    return "unknown";
+}
 
 const char* mapping_name(PoolMapping mapping) {
     switch (mapping) {
@@ -51,7 +58,9 @@ const char* mapping_name(PoolMapping mapping) {
 }
 
 uint32_t round_to_granule(uint32_t bytes, PoolMemory memory) {
-    const uint32_t granule = memory == PoolMemory::Cdram ? kCdramGranule : kContiguousGranule;
+    const uint32_t granule = memory == PoolMemory::Cdram        ? kCdramGranule
+                             : memory == PoolMemory::Contiguous ? kContiguousGranule
+                                                                : kMainGranule;
     return (bytes + granule - 1) / granule * granule;
 }
 
@@ -127,9 +136,14 @@ bool make_budget(const BudgetOptions& options, const DriverSizeFn& driver_size, 
     for (const TargetSizeBudget& size : budget.sizes)
         add(budget, "render-target-" + size_name(size.width, size.height), PoolMemory::Contiguous, PoolMapping::Unmapped,
             size.driver_bytes);
+    // The host's frame arenas (spec M17-D5a): mapped by the device, last, after everything it allocates.
+    for (size_t i = 0; i < options.frame_arena_bytes.size(); ++i)
+        add(budget, "frame-arena-" + std::to_string(i), PoolMemory::UncachedMain, PoolMapping::Read,
+            options.frame_arena_bytes[i]);
 
     for (const Pool& pool : budget.pools) {
-        (pool.memory == PoolMemory::Cdram ? budget.cdram_bytes : budget.contiguous_bytes) += pool.bytes;
+        if (pool.memory == PoolMemory::Cdram) budget.cdram_bytes += pool.bytes;
+        if (pool.memory == PoolMemory::Contiguous) budget.contiguous_bytes += pool.bytes;
         if (pool.mapping != PoolMapping::ByLibgxm) ++budget.memblocks;
     }
     out = std::move(budget);

@@ -67,9 +67,12 @@ int map_range(const char* function, void* base_pointer, SceSize size, int kind, 
         violation(std::string(function) + ": the range is not inside one sceKernelAllocMemBlock block");
         return SCE_GXM_ERROR_INVALID_POINTER;
     }
-    if (block->kind == ShimMemory::User) {
-        // Global constraint of the M17 plan: GPU memory comes only from CDRAM or physically contiguous main memory.
-        violation(std::string(function) + ": mapped memory is in neither CDRAM nor contiguous main memory (M17-D3)");
+    if (block->kind == ShimMemory::User && block->type != SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE) {
+        // Global constraint of the M17 plan: GPU memory comes only from CDRAM, physically contiguous main memory, or
+        // uncached user memory (USER_RW_UNCACHE, the frame arenas of spec M17-D5a). The GPU reads cached user memory
+        // through the CPU's snooped port, 5.5 times slower (spikes note S6).
+        violation(std::string(function) + ": mapped memory is cached user memory, in neither CDRAM, contiguous nor "
+                  "uncached main memory (M17-D3, D5a)");
     }
     for (const MappingRec& mapping : s.mappings) {
         if (mapping.kind == kind && base < mapping.base + mapping.size && mapping.base < base + size) {

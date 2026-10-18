@@ -154,8 +154,9 @@ std::vector<std::string> Rig::log_with(const std::string& prefix) const {
     return found;
 }
 
-FrameList synthetic_frame(uint64_t number) {
+FrameList synthetic_frame(uint64_t number, const ArenaBlock* block) {
     FrameList frame;
+    if (block) frame.bind_block(*block);
     frame.begin_frame(number);
     frame.create_texture(1, TextureDesc{TextureFormat::RGBA8, 4, 4, 1, TextureUsage::Sampled});
     const std::vector<uint8_t> texels(4 * 4 * 4, 0xFF);

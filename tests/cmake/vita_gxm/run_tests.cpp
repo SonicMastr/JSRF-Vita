@@ -641,6 +641,31 @@ GXM_TEST("sceGxmMapMemory needs initialization, alignment, a memblock and a rang
     require(sceGxmUnmapMemory(base) == SCE_OK && sceGxmUnmapMemory(base) == code(SCE_GXM_ERROR_INVALID_POINTER), "unmap once");
 }
 
+GXM_TEST("user memory may be mapped for the GPU only when it is uncached (spec M17-D5a)") {
+    // The frame arenas are USER_RW_UNCACHE memblocks: the GPU reads them as fast as contiguous memory. Cached user memory
+    // (USER_RW, the newlib heap's kind) the GPU reads through the CPU's snooped port, 5.5 times slower (spikes note S6):
+    // mapping it is a mistake the shim reports.
+    shim_reset();
+    Session session;
+    session.open();
+    const SceUID uncached = sceKernelAllocMemBlock("arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 64 * 1024, nullptr);
+    const SceUID cached = sceKernelAllocMemBlock("heap", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, 64 * 1024, nullptr);
+    void* uncached_base = nullptr;
+    void* cached_base = nullptr;
+    require(uncached >= 0 && cached >= 0 && sceKernelGetMemBlockBase(uncached, &uncached_base) == SCE_OK &&
+                sceKernelGetMemBlockBase(cached, &cached_base) == SCE_OK,
+            "two user blocks");
+    require(sceGxmMapMemory(uncached_base, 64 * 1024, SCE_GXM_MEMORY_ATTRIB_READ) == SCE_OK, "uncached maps");
+    require(shim_violations().empty(), "without a violation: " + describe(shim_violations()));
+    sceGxmMapMemory(cached_base, 64 * 1024, SCE_GXM_MEMORY_ATTRIB_READ);
+    require(contains(shim_violations(), "cached user memory"), "cached user memory is reported: " + describe(shim_violations()));
+    sceGxmUnmapMemory(uncached_base);
+    sceGxmUnmapMemory(cached_base);
+    sceKernelFreeMemBlock(uncached);
+    sceKernelFreeMemBlock(cached);
+    session.close();
+}
+
 GXM_TEST("sysmodules load and unload in the order the core asks") {
     shim_reset();
     require(sceSysmoduleIsLoaded(SCE_SYSMODULE_RAZOR_HUD) == code(SCE_SYSMODULE_ERROR_UNLOADED), "not loaded");

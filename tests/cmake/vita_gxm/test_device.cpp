@@ -54,17 +54,17 @@ GXM_TEST("create_device logs the budget's pool lines in allocation order, then t
     require_clean();
 }
 
-GXM_TEST("the pools are the budget's: contiguous 23 of 26 MiB, one memblock per pool, spec M17-D3 mapping attributes") {
+GXM_TEST("the pools are the budget's: contiguous 8 of 26 MiB, one memblock per pool, spec M17-D3 mapping attributes") {
     DeviceFixture fixture;
     fixture.create_ok();
     const vita::Device& device = fixture.device;
-    require(shim_memory_in_use(ShimMemory::PhysicallyContiguous) == 23 * kMiB, "3 frame slots of 7 MiB and two 1 MiB driver blocks");
-    require(device.budget.contiguous_bytes == 23 * kMiB, "and the budget said so");
+    require(shim_memory_in_use(ShimMemory::PhysicallyContiguous) == 8 * kMiB, "3 frame slots of 2 MiB and two 1 MiB driver blocks");
+    require(device.budget.contiguous_bytes == 8 * kMiB, "and the budget said so");
     require(shim_memory_in_use(ShimMemory::Cdram) == device.budget.cdram_bytes - 16 * kMiB, "CDRAM: every pool but libgxm's parameter buffer");
     require(shim_memblock_count() == device.budget.memblocks, "memblocks == the budget's count");
     require(shim_count("sceKernelAllocMemBlock") == device.budget.memblocks, "and one alloc call each");
     // Frame slots are uncached contiguous memory, the texture arena is CDRAM.
-    for (const vita::Span& slot : device.frame_slots) require(slot.bytes == 7 * kMiB && slot.base != nullptr, "frame slot");
+    for (const vita::Span& slot : device.frame_slots) require(slot.bytes == 2 * kMiB && slot.base != nullptr, "frame slot");
     require(device.texture_arena.bytes == 24 * kMiB, "texture arena 24 MiB");
     require(device.texture_arena_bytes() == 24 * kMiB - m17::kArenaPrefixBytes, "less the constant prefix");
     require(reinterpret_cast<uintptr_t>(device.texture_arena_base()) % 64 == 0, "the arena starts on a granule");
@@ -249,14 +249,64 @@ GXM_TEST("a budget that does not fit fails with a clear error before anything is
     }
     {
         DeviceFixture fixture;
-        // 7 MiB slots leave room for three sizes beyond 640x480 and 960x544 (spikes note, S1); a sixth does not fit.
-        for (const uint32_t side : {512u, 256u, 128u, 64u}) fixture.options.budget.extra_sizes.push_back({side, side, 1});
+        // 2 MiB slots leave room for eighteen sizes beyond 640x480 and 960x544 (spec M17-D5a item 5); a nineteenth does
+        // not fit.
+        for (uint32_t i = 1; i <= 18; ++i) fixture.options.budget.extra_sizes.push_back({64 * i, 32, 1});
+        fixture.options.budget.extra_sizes.push_back({64, 64, 1});
         require(!fixture.create(), "contiguous over 26 MiB");
         require(fixture.err.find("contiguous") != std::string::npos && fixture.err.find("render-target-64x64") != std::string::npos,
                 "names the pool: " + fixture.err);
         require(shim_memblock_count() == 0, "nothing allocated");
         require_clean();
     }
+}
+
+GXM_TEST("the host's frame arenas are mapped READ once, logged, unmapped at teardown and never freed") {
+    // Spec M17-D5a item 1: the Vita host allocates one USER_RW_UNCACHE memblock per recording at boot and lends it to the
+    // recording's arena; the renderer maps each once, READ, when it creates the device. The last 4 KiB page of each is
+    // the overfetch guard, mapped with it.
+    DeviceFixture fixture;
+    std::vector<SceUID> uids;
+    for (int i = 0; i < 3; ++i) {
+        const SceUID uid = sceKernelAllocMemBlock("frame arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 8 * kMiB, nullptr);
+        void* base = nullptr;
+        require(uid >= 0 && sceKernelGetMemBlockBase(uid, &base) == SCE_OK, "the host's block");
+        uids.push_back(uid);
+        fixture.options.frame_arenas.push_back(rhi::ArenaBlock{static_cast<uint8_t*>(base), 8 * kMiB - 4096, 4096});
+    }
+    fixture.create_ok();
+    const vita::Device& device = fixture.device;
+    require(device.frame_arenas.size() == 3, "three frame arenas");
+    for (size_t i = 0; i < 3; ++i) {
+        const vita::MappedArena& arena = device.frame_arenas[i];
+        require(arena.block.base == fixture.options.frame_arenas[i].data && arena.block.bytes == 8 * kMiB,
+                "the whole block, guard included");
+        require(arena.arena_bytes == 8 * kMiB - 4096, "of which the arena");
+        require(arena.block.uid == -1 && arena.block.mapped, "mapped, not owned");
+        require(shim_memblock_is_mapped(uids[i]), "the shim sees it mapped");
+        const std::string line = "gxm memory: frame-arena-" + std::to_string(i) + " uncached-main read 8388608";
+        require(std::find(fixture.log.begin(), fixture.log.end(), line) != fixture.log.end(), "logged: " + line);
+    }
+    size_t reads = 0;
+    for (size_t index : find_all("sceGxmMapMemory")) {
+        const GxmCall& call = shim_calls()[index];
+        for (const rhi::ArenaBlock& block : fixture.options.frame_arenas)
+            if (call.args[0] == pointer_bits(block.data)) {
+                require(call.args[1] == 8 * kMiB && call.args[2] == SCE_GXM_MEMORY_ATTRIB_READ, "READ, the whole block");
+                ++reads;
+            }
+    }
+    require(reads == 3, "each mapped exactly once");
+    require(device.budget.memblocks == shim_memblock_count(), "the budget counts the host's blocks too");
+
+    vita::destroy_device(fixture.device);
+    for (SceUID uid : uids) {
+        void* base = nullptr;
+        require(!shim_memblock_is_mapped(uid), "unmapped at teardown");
+        require(sceKernelGetMemBlockBase(uid, &base) == SCE_OK, "and still the host's: never freed");
+        require(sceKernelFreeMemBlock(uid) == SCE_OK, "the host may free it");
+    }
+    require_clean();
 }
 
 GXM_TEST("the display buffers are zeroed once and have one sync object each") {

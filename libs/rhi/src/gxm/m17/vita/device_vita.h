@@ -9,6 +9,9 @@
 // Nothing else allocates GPU memory: scenes (Task 29), draws (Task 30) and the display (Task 27) take a Device&.
 #include <functional>
 #include <string>
+#include <vector>
+
+#include <rhi/rhi.h>
 
 #include "gxm/m17/budget.h"
 #include "gxm/m17/vita/device.h"
@@ -23,6 +26,10 @@ constexpr bool kRazorBuild = false;
 
 struct DeviceOptions {
     BudgetOptions budget;
+    // The host's frame arenas (spec M17-D5a; GpuOptions::frame_arenas), mapped READ once, after every pool the device
+    // allocates: "gxm memory: frame-arena-<i> uncached-main read <bytes>". The budget lists them from here (its own
+    // frame_arena_bytes is filled from these).
+    std::vector<ArenaBlock> frame_arenas;
     // displayQueueMaxPendingCount: 3 until the depth trial, then 3 or 4 (--gxm-display-queue, spec M17-D13, D22).
     uint32_t display_queue_depth = 3;
     // The Razor contract (M17-D2). A test can force it either way; the default follows the build.
@@ -46,7 +53,8 @@ struct DeviceOptions {
 //   6. the back buffer's colour and DF32_S8 surfaces, the display buffers (zeroed once) with their surfaces and sync
 //      objects, the sequential index buffer, the texture arena with its constant prefix, the frame slots, and one render
 //      target per size over unmapped, 1 MiB-rounded driver memory;
-//   7. the line "gxm memory: free user <n>, cdram <n>, contiguous <n>".
+//   7. the host's frame arenas mapped READ, each block whole (spec M17-D5a);
+//   8. the line "gxm memory: free user <n>, cdram <n>, contiguous <n>".
 // On a failure everything created so far is destroyed (Razor modules included) and `err` names the pool or call.
 // No sceGxmFinish runs here: nothing has been submitted.
 bool create_device(Device& device, const DeviceOptions& options, std::string& err);

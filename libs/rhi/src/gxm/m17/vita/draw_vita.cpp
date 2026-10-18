@@ -411,10 +411,47 @@ bool DrawEmitter::inputs_for(const DrawCall& call, KeyId vertex_key, const KeyTa
     return true;
 }
 
+const uint8_t* DrawEmitter::in_frame_arena(const uint8_t* data, size_t bytes) const {
+    // Compared as integers: the run and an arena it is not in are unrelated objects. The run must end inside the
+    // arena part of the block; the guard after it takes an overfetch past the arena's last run (M17-D5).
+    const uintptr_t start = reinterpret_cast<uintptr_t>(data);
+    for (const MappedArena& arena : device_.frame_arenas) {
+        const uintptr_t base = reinterpret_cast<uintptr_t>(arena.block.base);
+        if (start >= base && start - base <= arena.arena_bytes && bytes <= arena.arena_bytes - (start - base)) return data;
+    }
+    return nullptr;
+}
+
 bool DrawEmitter::copy_run(const FrameList& frame, ArenaRange run, size_t bytes, SlotBlock& out, std::string& err) {
     if (!reserve(bytes, kRunAlignment, out, err)) return false;
     // 64-byte NEON steps: the slot is uncached memory (M17-D5).
     rhi::copy_run(out.data, frame.arena().data() + run.offset, bytes);
+    ++stats_.arena_runs_copied;
+    return true;
+}
+
+// Whether `call` is an NV2A draw whose bounded-or-strict lowering is still undecided, and its whole run is in the arena.
+static bool lowering_pending(const FrameList& frame, const DrawCall& call) {
+    return call.program.vertex == VertexMode::Nv2a && call.vertex_data && call.vertex_data->lowering_pending() &&
+           call.layout.stride && size_t(call.vertices.offset) + call.vertices.size <= frame.arena().size();
+}
+
+bool DrawEmitter::place_vertices(const FrameList& frame, const DrawCall& call, size_t bytes, SlotBlock& out,
+                                 std::string& err) {
+    const uint8_t* run = frame.arena().data() + call.vertices.offset;
+    if (!in_frame_arena(run, bytes)) return copy_vertices(frame, call, bytes, out, err);
+    // Spec M17-D5a: the run is in a frame arena the GPU reads, so the draw reads it there. An undecided draw is decided
+    // from the vertices [0, size / stride) of its run, as KeyDeriver::derive would decide it (program_keys.cpp
+    // resolve_deferred), scanned where they are: the run is uncached memory, read once.
+    if (lowering_pending(frame, call)) {
+        const bool bounded = VertexBoundsScan(call.layout).bounded(run, call.vertices.size / call.layout.stride);
+        call.vertex_data->resolve_lowering_proved(bounded);
+    }
+    out.data = const_cast<uint8_t*>(run);   // the GPU only reads it (mapped READ)
+    out.slot = SIZE_MAX;                    // in no slot
+    out.offset = 0;
+    ++runs_in_place_;
+    ++stats_.arena_runs_in_place;
     return true;
 }
 
@@ -423,14 +460,12 @@ bool DrawEmitter::copy_vertices(const FrameList& frame, const DrawCall& call, si
     // An NV2A draw whose bounded-or-strict lowering is undecided is decided from the bytes it draws, the vertices
     // [0, size / stride) of its run, exactly as KeyDeriver::derive would decide it (program_keys.cpp resolve_deferred:
     // the same vertices, the same conditions). The proof rides on the copy, so the run is read once.
-    const bool pending = call.program.vertex == VertexMode::Nv2a && call.vertex_data &&
-                         call.vertex_data->lowering_pending() && call.layout.stride &&
-                         size_t(call.vertices.offset) + call.vertices.size <= frame.arena().size();
-    if (!pending) return copy_run(frame, call.vertices, bytes, out, err);
+    if (!lowering_pending(frame, call)) return copy_run(frame, call.vertices, bytes, out, err);
     if (!reserve(bytes, kRunAlignment, out, err)) return false;
     const bool bounded = VertexBoundsScan(call.layout).copy_bounded(
         out.data, frame.arena().data() + call.vertices.offset, bytes, call.vertices.size / call.layout.stride);
     call.vertex_data->resolve_lowering_proved(bounded);
+    ++stats_.arena_runs_copied;
     return true;
 }
 
@@ -569,14 +604,14 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, KeyDeriver&
         }
     }
 
-    // ---- the vertex run first, so a deferred lowering is decided from the bytes as they are copied (K1) ----
+    // ---- the vertex run first, so a deferred lowering is decided from the bytes it draws (K1, M17-D5a) ----
     SlotBlock vertices;
     if (!plan.splits.empty()) {
         size_t vertex_bytes = call.vertices.size;
         // A non-indexed draw reads vertices [first, first + count) only; an indexed draw may name any vertex of its run.
         if (!indexed)
             vertex_bytes = std::min(vertex_bytes, (size_t(call.first) + call.count) * call.layout.stride);
-        if (!copy_vertices(frame, call, vertex_bytes, vertices, err)) return false;
+        if (!place_vertices(frame, call, vertex_bytes, vertices, err)) return false;
     }
 
     // ---- keys and programs ----
@@ -599,13 +634,21 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, KeyDeriver&
     SlotBlock index_run;
     const uint8_t* index_base = nullptr;
     switch (plan.source) {
-        case IndexSource::ArenaIndices:
-            // Index values are relative to the start of the vertex run; `first` is the first index of the draw.
-            if (!copy_run(frame, ArenaRange{call.indices.offset + call.first * 2u, uint32_t(plan.arena_index_bytes)},
-                          plan.arena_index_bytes, index_run, err))
-                return false;
+        case IndexSource::ArenaIndices: {
+            // Index values are relative to the start of the vertex run; `first` is the first index of the draw. In a
+            // frame arena the GPU reads them where they are (2-byte aligned: the run starts on a 4-byte boundary,
+            // spec M17-D5a); otherwise they are copied into the slot.
+            const ArenaRange run{call.indices.offset + call.first * 2u, uint32_t(plan.arena_index_bytes)};
+            if (const uint8_t* in_place = in_frame_arena(frame.arena().data() + run.offset, plan.arena_index_bytes)) {
+                index_base = in_place;
+                ++runs_in_place_;
+                ++stats_.arena_runs_in_place;
+                break;
+            }
+            if (!copy_run(frame, run, plan.arena_index_bytes, index_run, err)) return false;
             index_base = index_run.data;
             break;
+        }
         case IndexSource::Generated:
             if (!reserve(plan.generated_index_bytes, kRunAlignment, index_run, err)) return false;
             write_generated_indices(frame, call, plan, index_run.data);
@@ -672,7 +715,8 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, KeyDeriver&
     // ---- one sceGxmDraw per piece ----
     const uint32_t joint_id = joint_program_id(programs.vertex->id, programs.fragment->id);
     for (const Split& piece : plan.splits) {
-        const uint8_t* stream = vertices.data + piece.stream_offset;   // slot + (first + first_vertex) x stride
+        // The run's place (its frame arena, or the slot) + (first + first_vertex) x stride.
+        const uint8_t* stream = vertices.data + piece.stream_offset;
         wanted.stream_base[0] = address_of(stream);
         bindings.streams[0] = stream;
         const Delta delta = shadow_.diff(wanted);

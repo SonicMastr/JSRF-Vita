@@ -78,6 +78,10 @@ struct Fixture {
     void load_bank(const TestBank& bank);
 
     rhi::gxm::m17::vita::Span allocate(const char* name, SceKernelMemBlockType type, uint32_t bytes, bool map);
+    // A frame arena the way the Vita host and create_device make one (spec M17-D5a item 1): a USER_RW_UNCACHE memblock
+    // of `block_bytes`, mapped READ and listed in Device::frame_arenas, whose last 4 KiB page is the overfetch guard.
+    // Returns the block to bind a FrameList to.
+    rhi::ArenaBlock add_frame_arena(uint32_t block_bytes);
 
     void begin_scene();
     // Ends the open scene with the fragment notification {serials.word, serials.next} and advances the serials the way
@@ -112,8 +116,9 @@ rhi::DrawCall nv2a_draw(rhi::FrameList& frame, const std::shared_ptr<const rhi::
 // The inputs a draw's vertex program is patched with, as the renderer works them out.
 rhi::gxm::m17::VertexInputs inputs_of(const rhi::DrawCall& call, const rhi::gxm::m17::DrawKeys& keys);
 
-// A frame with one pass on the back buffer and the draws `fill` adds. Frame numbers count up.
-rhi::FrameList make_frame(const std::function<void(rhi::FrameList&)>& fill);
+// A frame with one pass on the back buffer and the draws `fill` adds. Frame numbers count up. With `block` the frame
+// records into it (FrameList::bind_block), as a recording the Vita's queue lent a frame arena.
+rhi::FrameList make_frame(const std::function<void(rhi::FrameList&)>& fill, const rhi::ArenaBlock* block = nullptr);
 
 // A draw's whole path through the Vita core, in the order the renderer will walk a frame (plan Task 31): the programs a
 // frame needs are put in the bank first (expect), then the core is started (start) and frames are run.

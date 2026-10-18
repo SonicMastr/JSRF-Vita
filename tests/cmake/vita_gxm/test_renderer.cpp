@@ -436,6 +436,7 @@ GXM_TEST("report_statistics writes the lines of M17-D22 once, and every 600th fr
     require(lines_with("GXM patcher: failures 0, vertex programs ").size() == 1, "the patcher line");
     require(lines_with("GXM uniforms: reused ").size() == 1, "the uniforms line");
     require(lines_with("GXM opaque alpha: ").size() == 1, "the opaque-alpha line");
+    require(lines_with("GXM frame arenas: runs drawn in place 0, runs copied ").size() == 1, "the frame arenas line");
     require(!lines_with("GXM time execute: ").empty(), "and the time scopes");
 
     // At exit the same lines again, once, whatever the number of calls.
@@ -552,5 +553,53 @@ GXM_TEST("the arena fence is the vertex word's: never the fragment word's, and a
     require(rig.renderer->arena_fence_passed(3), "every fence has passed after it");
     rig.renderer->wait_arena_fence(3);
     require(shim_wait_calls() == waits + 1, "a fence that passed needs no wait");
+    require_clean();
+}
+
+GXM_TEST("a frame recorded into a mapped frame arena draws no run from a slot, and its arena fence is its present serial") {
+    // Spec M17-D5a: the host's blocks reach the renderer through GpuOptions::frame_arenas, create_device maps them, and
+    // the draws read the runs in place. The GPU reads them until the vertex notification of the frame's last scene.
+    Rig rig;
+    for (int i = 0; i < 3; ++i) {
+        const SceUID uid = sceKernelAllocMemBlock("frame arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 1u << 20, nullptr);
+        void* base = nullptr;
+        require(uid >= 0 && sceKernelGetMemBlockBase(uid, &base) == SCE_OK, "the host's block");
+        rig.options.frame_arenas.push_back(ArenaBlock{static_cast<uint8_t*>(base), (1u << 20) - 4096, 4096});
+    }
+    const FrameList frame = synthetic_frame(1, &rig.options.frame_arenas[1]);
+    require(frame.arena().data() == rig.options.frame_arenas[1].data, "the frame is on the second block");
+    rig.bank.expect(frame);
+    rig.create_ok();
+    require(rig.log_with("gxm memory: frame-arena-").size() == 3, "the three arenas' memory lines");
+    shim_set_auto_complete_on_wait(true);
+    const size_t start = shim_calls().size();
+    execute_ok(*rig.renderer, frame);
+
+    // Every draw of the two passes read its vertices from the block (the present reads its own quad).
+    const uint8_t* block = frame.arena().data();
+    const size_t present_begin = [&] {
+        size_t found = SIZE_MAX;
+        for (size_t i = start; i < shim_calls().size(); ++i)
+            if (shim_calls()[i].name == "sceGxmBeginScene") found = i;
+        return found;
+    }();
+    size_t in_block = 0;
+    for (size_t i = start; i < present_begin; ++i) {
+        const GxmCall& call = shim_calls()[i];
+        if (call.name != "sceGxmSetVertexStream" || call.args[1] != 0) continue;
+        const uintptr_t stream = uintptr_t(call.args[2]);
+        const uintptr_t base = reinterpret_cast<uintptr_t>(block);
+        const bool clear_geometry = stream < base || stream >= base + frame.arena().size();
+        in_block += clear_geometry ? 0 : 1;
+    }
+    require(in_block == 5, "each of the five draws' streams points into the block");
+    require(rig.renderer->arena_fence() == 3, "the fence is the present's serial");
+    require(!rig.renderer->arena_fence_passed(3), "pending until the vertex word reaches it");
+    require(shim_complete_vertex(3) == 3 && rig.renderer->arena_fence_passed(3), "then passed");
+    rig.renderer->report_statistics();
+    require(rig.log_with("GXM frame arenas: runs drawn in place ").size() == 1 &&
+                rig.log_with("GXM frame arenas: runs drawn in place 0").empty() &&
+                rig.log_with("GXM frame arenas: runs drawn in place ")[0].find(", runs copied 0") != std::string::npos,
+            "every run in place, none copied");
     require_clean();
 }

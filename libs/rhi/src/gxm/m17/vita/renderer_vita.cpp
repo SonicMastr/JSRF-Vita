@@ -186,6 +186,7 @@ public:
         device_options.budget.bank_bytes = uint32_t(file.size);
         device_options.budget.probe = !options_.probe_frames.empty();
         device_options.display_queue_depth = options_.gxm_display_queue;
+        device_options.frame_arenas = options_.frame_arenas;   // the recordings' blocks, drawn in place (M17-D5a)
         device_options.log = [this](const std::string& line) { log(line); };
         if (!create_device(device_, device_options, err)) return false;
         device_created_ = true;

@@ -127,6 +127,15 @@ vita::Span Fixture::allocate(const char* name, SceKernelMemBlockType type, uint3
     return span;
 }
 
+ArenaBlock Fixture::add_frame_arena(uint32_t block_bytes) {
+    vita::MappedArena arena;
+    arena.block = allocate("frame arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, block_bytes, true);
+    arena.block.uid = -1;   // the host's block: the device never frees it (the shim frees it at reset)
+    arena.arena_bytes = block_bytes - 4096;
+    device.frame_arenas.push_back(arena);
+    return ArenaBlock{static_cast<uint8_t*>(arena.block.base), arena.arena_bytes, 4096};
+}
+
 void Fixture::open() {
     constexpr uint32_t kMiB = 1u << 20;
     session.open();
@@ -301,9 +310,10 @@ VertexInputs inputs_of(const DrawCall& call, const DrawKeys& keys) {
     return inputs;
 }
 
-FrameList make_frame(const std::function<void(FrameList&)>& fill) {
+FrameList make_frame(const std::function<void(FrameList&)>& fill, const ArenaBlock* block) {
     static uint64_t number = 1000;
     FrameList frame;
+    if (block) frame.bind_block(*block);
     frame.begin_frame(number++);
     frame.begin_pass(Target::Backbuffer, ClearOp{});
     fill(frame);

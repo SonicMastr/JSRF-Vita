@@ -7,14 +7,17 @@
 //
 // A draw, in this order (the data a draw reads is always written before the sceGxmDraw that reads it, libgxm requires it):
 //   0. an indexed draw's indices are checked against the 16-bit limit (geometry_plan.h), before anything is written;
-//   1. the vertex run is copied into the current frame slot (M17-D5). For an NV2A draw whose lowering is still undecided
-//      (an FVL draw, VertexDrawData::create_deferred) the copy also proves the bytes (VertexBoundsScan::copy_bounded),
-//      and the bounded-or-strict decision is made from that verdict: the run is read once, not once to decide and once
-//      to copy (K1, spikes note "Render-thread cost per draw");
+//   1. the vertex run is placed. When it lies in one of the Device's mapped frame arenas (the recording's arena is a
+//      block the host lent it, spec M17-D5a) the GPU reads it where it is, and an NV2A draw whose lowering is still
+//      undecided (an FVL draw, VertexDrawData::create_deferred) is proved by scanning the run there
+//      (VertexBoundsScan::bounded). Otherwise the run is copied into the current frame slot (M17-D5), and the copy
+//      proves an undecided draw's bytes as it moves them (VertexBoundsScan::copy_bounded: the run is read once, K1,
+//      spikes note "Render-thread cost per draw"). Either way the bounded-or-strict decision is made from that verdict;
 //   2. the keys: KeyDeriver::derive_ids, which therefore sees the decided lowering (program_keys.h);
 //   3. the opaque-alpha certificate is counted (M17-D20);
 //   4. the programs: miss policy, bank lookup, patched programs, by key ids (program_cache_vita.h);
-//   5. the index run, or the generated indices, is copied into the slot;
+//   5. the index run is placed as the vertex run is (in place, or copied into the slot), or the generated indices are
+//      written into the slot;
 //   6. the uniform blocks are planned and written (M17-D6): NV2A constants, the fixed-function block, the fragment block;
 //   7. the textures are prepared: arena revisions noted against the scene about to be submitted, control words made once per
 //      (revision, sampler) and remembered (M17-D7);
@@ -152,7 +155,10 @@ private:
     enum BlockKind { kNv2aBlock, kFixedBlock, kFragmentBlock, kBlockKinds };
 
     bool inputs_for(const DrawCall& call, KeyId vertex_key, const KeyTable& keys, KeyId& out, std::string& err);
+    // [data, data + bytes) when it lies inside one of the Device's mapped frame arenas (spec M17-D5a), else nullptr.
+    const uint8_t* in_frame_arena(const uint8_t* data, size_t bytes) const;
     bool copy_run(const FrameList& frame, ArenaRange run, size_t bytes, SlotBlock& out, std::string& err);
+    bool place_vertices(const FrameList& frame, const DrawCall& call, size_t bytes, SlotBlock& out, std::string& err);
     bool copy_vertices(const FrameList& frame, const DrawCall& call, size_t bytes, SlotBlock& out, std::string& err);
     bool write_block(const Block& block, BlockKind kind, const void*& address, std::string& err);
     const PreparedTexture* prepare_texture(const DrawCall& call, int stage, std::string& err);

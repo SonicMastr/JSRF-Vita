@@ -84,7 +84,8 @@ struct Rig {
 // The frame of the end-to-end test: a texture, a 640x480 colour target (no depth texture), a pass on the target with a
 // fixed-function draw, then a pass on the back buffer with a leading clear, a stage draw sampling the texture, a stage
 // draw sampling the target, a combiner NV2A draw, a clear in the middle of the pass and a last draw, then the present.
-rhi::FrameList synthetic_frame(uint64_t number);
+// With `block` the frame records into it, as a recording on one of the Vita's frame arenas (spec M17-D5a).
+rhi::FrameList synthetic_frame(uint64_t number, const rhi::ArenaBlock* block = nullptr);
 // The same without resources: the target and texture of an earlier synthetic_frame still exist.
 rhi::FrameList later_frame(uint64_t number);
 // A frame whose only pass has one fixed-function draw with an alpha test the bank does not know (a fragment miss).
