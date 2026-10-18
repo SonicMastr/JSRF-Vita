@@ -56,17 +56,17 @@ TEST_CASE("M18-D4.1: after the setters, BackState holds what the StateBlock fiel
 
     const detail::Device& d = detail::device();
     for (size_t t = 0; t < d.state.transforms.size(); ++t)
-        CHECK(same_bytes(&d.back_state.transforms[t], &d.state.transforms[t], sizeof(D3DMATRIX)));
-    CHECK(same_bytes(&d.back_state.material, &d.state.material, sizeof(D3DMATERIAL8)));
-    REQUIRE(d.back_state.lights.size() == d.state.lights.size());
+        CHECK(same_bytes(&d.back_recorder.state().transforms[t], &d.state.transforms[t], sizeof(D3DMATRIX)));
+    CHECK(same_bytes(&d.back_recorder.state().material, &d.state.material, sizeof(D3DMATERIAL8)));
+    REQUIRE(d.back_recorder.state().lights.size() == d.state.lights.size());
     for (const auto& [index, slot] : d.state.lights) {
         CAPTURE(index);
-        REQUIRE(d.back_state.lights.count(index) == 1);
-        CHECK(d.back_state.lights.at(index).enabled == slot.enabled);
-        CHECK(same_bytes(&d.back_state.lights.at(index).light, &slot.light, sizeof(D3DLIGHT8)));
+        REQUIRE(d.back_recorder.state().lights.count(index) == 1);
+        CHECK(d.back_recorder.state().lights.at(index).enabled == slot.enabled);
+        CHECK(same_bytes(&d.back_recorder.state().lights.at(index).light, &slot.light, sizeof(D3DLIGHT8)));
     }
-    CHECK(same_bytes(&d.back_state.viewport, &d.state.viewport, sizeof(D3DVIEWPORT8)));
-    CHECK(d.back_state.multisample_type == d.params.MultiSampleType);
-    CHECK(d.back_state.vs_constants[-37 + 96][0] == 9.0f);
-    CHECK(d.back_state.vs_constant_generation > 0);
+    CHECK(same_bytes(&d.back_recorder.state().viewport, &d.state.viewport, sizeof(D3DVIEWPORT8)));
+    CHECK(d.back_recorder.state().multisample_type == d.params.MultiSampleType);
+    CHECK(d.back_recorder.state().vs_constants[-37 + 96][0] == 9.0f);
+    CHECK(d.back_recorder.state().vs_constant_generation > 0);
 }

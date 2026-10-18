@@ -160,10 +160,10 @@ TEST_CASE("shader constants are stored at their registers") {
     create_jsrf_device();
     const float c[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     D3DDevice_SetVertexShaderConstant(-96, g_as<float>(c), 2);   // c[-96] is the first NV2A constant
-    CHECK(detail::device().back_state.vs_constants[0][0] == 1.0f);
-    CHECK(detail::device().back_state.vs_constants[1][3] == 8.0f);
+    CHECK(detail::device().back_recorder.state().vs_constants[0][0] == 1.0f);
+    CHECK(detail::device().back_recorder.state().vs_constants[1][3] == 8.0f);
     D3DDevice_SetVertexShaderConstant(95, g_as<float>(c), 1);
-    CHECK(detail::device().back_state.vs_constants[191][2] == 3.0f);
+    CHECK(detail::device().back_recorder.state().vs_constants[191][2] == 3.0f);
     D3DDevice_SetPixelShaderConstant(2, g_as<float>(c), 1);
     CHECK(detail::device().state.ps_constants[2][1] == 2.0f);
 }
@@ -175,7 +175,7 @@ TEST_CASE("shader constants outside the register files are ignored with a warnin
     const float c[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     D3DDevice_SetVertexShaderConstant(95, g_as<float>(c), 2);   // c[96] does not exist
     D3DDevice_SetPixelShaderConstant(15, g_as<float>(c), 2);    // c16 does not exist
-    CHECK(detail::device().back_state.vs_constants[191][0] == 0.0f);
+    CHECK(detail::device().back_recorder.state().vs_constants[191][0] == 0.0f);
     CHECK(detail::device().state.ps_constants[15][0] == 0.0f);
     CHECK(count_log_lines_starting_with("D3DDevice_SetVertexShaderConstant") == 1);
     CHECK(count_log_lines_starting_with("D3DDevice_SetPixelShaderConstant") == 1);

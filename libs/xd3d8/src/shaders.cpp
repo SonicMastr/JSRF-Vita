@@ -272,13 +272,18 @@ void XBOXAPI D3DDevice_SetVertexShader(DWORD Handle) {
 }
 
 void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, GuestPtr<const float> pConstantData, DWORD ConstantCount) {
-    detail::BackState& s = detail::device().back_state;   // only production reads the constants (spec M18-D4.1)
     const INT first = Register + 96;   // c[-96..95] are stored at index 0..191 (umbrella spec §9.3)
     if (first < 0 || first >= 192 || ConstantCount > DWORD(192 - first)) {
         xkrnl::warn_once("D3DDevice_SetVertexShaderConstant", DWORD(Register), "constants outside c[-96..95]; ignored");
         return;
     }
-    s.write_vs_constants(size_t(first),pConstantData.get(),ConstantCount);
+    // Spec M18-D4.1: only production reads the constants, so they are the back's; the rows go by a view of the
+    // guest's data (16 bytes a register).
+    detail::VertexConstantsPacket packet;
+    packet.first = uint32_t(first);
+    packet.count = ConstantCount;
+    packet.rows = detail::View{reinterpret_cast<const uint8_t*>(pConstantData.get()), uint32_t(ConstantCount * 16)};
+    detail::device().recorder.send(packet);
 }
 
 HRESULT XBOXAPI D3DDevice_CreatePixelShader(GuestPtr<const BYTE> pPSDef, GuestPtr<DWORD> pHandle) {

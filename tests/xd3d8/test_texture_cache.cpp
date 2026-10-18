@@ -311,3 +311,47 @@ TEST_CASE("a texture released while SetTexture holds it is destroyed when the st
     CHECK(frame.texture_destroys()[0] == id);
     CHECK(detail::textures().find(tex) == nullptr);
 }
+
+// Spec M18-D4.1, D4.2: the texture bookkeeping is the front's, and its commands reach the frame as texture packets
+// whose levels the front converted into buffers of their own. A draw's binds go through the recorder, in stage order,
+// before the draw: a create at CreateTexture, an upload at the first bind and again after a Lock, a destroy at Release.
+TEST_CASE("M18-D4.2: draws upload through the recorder: a create at CreateTexture, uploads at the first bind and after a Lock") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(8, 8, 1, 0x06);   // swizzled A8R8G8B8
+    const std::vector<uint8_t> first = fill_level(tex, 0, 1);
+    // An XYZRHW triangle that samples stage 0's texture.
+    const float vertices[3][6] = {{0, 0, 0.5f, 1, 0, 0}, {8, 0, 0.5f, 1, 1, 0}, {0, 8, 0.5f, 1, 0, 1}};
+    D3DDevice_SetVertexShader(0x104);   // XYZRHW | TEX1
+    f.set_stage_state(0, 12, 2);        // COLOROP SELECTARG1
+    f.set_stage_state(0, 14, 2);        // COLORARG1 TEXTURE
+    f.set_stage_state(0, 16, 2);        // ALPHAOP SELECTARG1
+    f.set_stage_state(0, 18, 2);        // ALPHAARG1 TEXTURE
+    D3DDevice_SetTexture(0, gp(tex));
+    D3DDevice_DrawVerticesUP(5, 3, g_as<BYTE>(vertices), sizeof vertices[0]);
+    D3DDevice_DrawVerticesUP(5, 3, g_as<BYTE>(vertices), sizeof vertices[0]);   // clean: no upload
+    fill_level(tex, 0, 9);                                                      // a Lock: dirty again
+    D3DDevice_DrawVerticesUP(5, 3, g_as<BYTE>(vertices), sizeof vertices[0]);
+    D3DDevice_SetTexture(0, nullptr);
+    D3DResource_Release(resource(tex));   // destroyed: its rhi texture goes
+    D3DDevice_Swap(0);
+    rhi::FrameList frame;
+    REQUIRE(f.frames.pop_wait(frame, 0));
+    using C = rhi::Command;
+    const std::vector<C> expected = {C::BeginFrame, C::BeginPass, C::CreateTexture, C::UpdateTexture, C::Draw, C::Draw,
+                                     C::UpdateTexture, C::Draw, C::DestroyTexture, C::EndPass, C::Present};
+    CHECK(frame.commands() == expected);
+    REQUIRE(frame.texture_updates().size() == 2);
+    for (const rhi::TextureUpdate& u : frame.texture_updates()) {
+        CHECK(u.id == 1);
+        CHECK(u.mip == 0);
+        REQUIRE(bool(u.pixels));   // a buffer of its own, which the frame shares
+        CHECK(u.data.offset == 0);
+        CHECK(u.data.size == 8 * 8 * 4);
+    }
+    // The two uploads are each Lock's bytes, unswizzled and expanded: they differ.
+    CHECK(std::memcmp(texture_at(frame, frame.texture_updates()[0]), texture_at(frame, frame.texture_updates()[1]),
+                      8 * 8 * 4) != 0);
+    CHECK(frame.texture_destroys() == std::vector<rhi::TextureId>{1});
+    CHECK(rhi::validate(frame).empty());
+}

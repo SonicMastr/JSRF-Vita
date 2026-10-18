@@ -10,7 +10,8 @@ add_library(xd3d8_back STATIC
   src/fixed_function.cpp
   src/draw_state.cpp
   src/vertex_program.cpp
-  src/packet_ring.cpp)
+  src/packet_ring.cpp
+  src/back_recorder.cpp)
 target_include_directories(xd3d8_back PUBLIC include PRIVATE src)
 target_compile_features(xd3d8_back PUBLIC cxx_std_17)
 # The vertex-program worker pool (src/vertex_workers.cpp; spec M3b §4.5 "Cost") uses xplat's threads and locks.

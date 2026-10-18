@@ -57,8 +57,25 @@ namespace detail {
 bool gpu_vertex_recording_enabled() { return g_services.gpu_vertex_recording; }
 bool discard_recording() { return g_discard_recording; }
 
-rhi::FrameList acquire_recording_frame() {
+namespace {
+
+// The back's FrameSink (back_recorder.h): cleared storage from the render queue, acquired when recording starts rather
+// than at Swap so buffers completed during intervening guest work can be reused; the frame digest log's hook; the push.
+rhi::FrameList acquire_recording(void*) {
     return g_services.frames ? g_services.frames->acquire_frame() : rhi::FrameList{};
+}
+void frame_done(void*, const rhi::FrameList& frame) {
+    if (g_frame_finished) g_frame_finished(frame);   // spec M18-D10: before the queue, which may drop it
+}
+void push_frame(void*, rhi::FrameList&& frame) {
+    if (g_services.frames) g_services.frames->push(std::move(frame));
+}
+
+}  // namespace
+
+const FrameSink& front_frame_sink() {
+    static const FrameSink sink{&acquire_recording, &frame_done, &push_frame, nullptr};
+    return sink;
 }
 
 }  // namespace detail
@@ -84,7 +101,12 @@ void XBOXAPI D3DDevice_Clear(DWORD Count, GuestPtr<const D3DRECT>, DWORD Flags, 
     }
     // Each Clear is its own command in the frame's pass (spec M3b §4.3 Clears), so the Z + stencil clear the title
     // makes before its logo overlay (survey §2.2) lands between the draws it separates.
-    if (c.color || c.depth || c.stencil) detail::frame().clear(c);
+    if (c.color || c.depth || c.stencil) {
+        detail::ensure_frame();
+        detail::ClearPacket clear;
+        clear.op = c;
+        detail::device().recorder.send(clear);
+    }
 }
 
 DWORD XBOXAPI D3DDevice_Swap(DWORD) {
@@ -92,19 +114,18 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     if (g_swap_began) g_swap_began();
     // Every flag the game passes (0, 2 = BYPASSCOPY, 4 = FINISH; notes §2.4) presents the frame.
     detail::Device& d = detail::device();
-    rhi::FrameList frame = detail::finish_frame();
-    ++d.frames_presented;   // the number frame() gave this frame's BeginFrame
+    detail::end_frame();    // a Swap with nothing recorded still presents a frame
+    ++d.frames_presented;   // the number ensure_frame() gave this frame's BeginFrame
     // Spec M18-D0: the scene signature's totals, once a frame.
     uint64_t draws = 0;
     for (const uint64_t n : d.draws.by_kind) draws += n;
     g_published_draws.store(draws, std::memory_order_relaxed);
     g_published_run_bytes.store(d.draws.run_bytes, std::memory_order_relaxed);
     g_published_frames.store(d.frames_presented, std::memory_order_relaxed);
-    // Spec M18-D10: before the queue, which may drop it.
-    if (g_frame_finished) g_frame_finished(frame);
-    if (g_services.frames) {
-        g_services.frames->push(std::move(frame));
-    }
+    // The back ends the pass, presents, gives the frame to the digest log and hands it to the queue.
+    detail::PresentPacket present;
+    present.frame_number = d.frames_presented;
+    d.recorder.send(present);
     if (g_services.frame_presented) g_services.frame_presented(d.frames_presented);   // spec M4b-D8
     // M3b-D9: every 600th presented frame, the draws since the last line, then the counters restart.
     if (d.frames_presented % detail::kDrawStatsFrames == 0) {

@@ -145,7 +145,10 @@ void detail::set_transform(DWORD State, const D3DMATRIX& matrix) {
         return;
     }
     s.transforms[State] = matrix;
-    detail::device().back_state.transforms[State] = matrix;
+    detail::TransformPacket packet;   // spec M18-D4.1: production reads the transforms from the back's copy
+    packet.state = State;
+    packet.matrix = matrix;
+    detail::device().recorder.send(packet);
     shadows().or_dirty(transform_dirty(State));
 }
 
@@ -159,20 +162,31 @@ void XBOXAPI D3DDevice_GetTransform(DWORD State, GuestPtr<D3DMATRIX> pMatrix) {
 }
 
 void XBOXAPI D3DDevice_SetMaterial(GuestPtr<const D3DMATERIAL8> pMaterial) {
-    detail::device().state.material = *pMaterial;
-    detail::device().back_state.material = *pMaterial;
+    detail::Device& d = detail::device();
+    d.state.material = *pMaterial;
+    detail::MaterialPacket packet;
+    packet.material = d.state.material;
+    d.recorder.send(packet);
     shadows().or_dirty(0x1000);
 }
 
 void XBOXAPI D3DDevice_SetLight(DWORD Index, GuestPtr<const D3DLIGHT8> pLight) {
-    detail::device().state.lights[Index].light = *pLight;
-    detail::device().back_state.lights[Index].light = *pLight;
+    detail::Device& d = detail::device();
+    d.state.lights[Index].light = *pLight;
+    detail::LightPacket packet;
+    packet.index = Index;
+    packet.light = d.state.lights[Index].light;
+    d.recorder.send(packet);
     shadows().or_dirty(0x1000);
 }
 
 void XBOXAPI D3DDevice_LightEnable(DWORD Index, BOOL Enable) {
-    detail::device().state.lights[Index].enabled = Enable != 0;
-    detail::device().back_state.lights[Index].enabled = Enable != 0;
+    detail::Device& d = detail::device();
+    d.state.lights[Index].enabled = Enable != 0;
+    detail::LightEnablePacket packet;
+    packet.index = Index;
+    packet.enabled = Enable != 0;
+    d.recorder.send(packet);
     shadows().or_dirty(0x1000);
 }
 
@@ -191,7 +205,9 @@ void detail::set_viewport(const D3DVIEWPORT8& viewport) {
     stored.Height = bottom - viewport.Y;
     stored.MinZ = viewport.MinZ;
     stored.MaxZ = viewport.MaxZ;
-    d.back_state.viewport = stored;
+    detail::ViewportPacket packet;
+    packet.viewport = stored;
+    d.recorder.send(packet);
     shadows().or_dirty(0x100);
 }
 

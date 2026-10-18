@@ -3,12 +3,16 @@
 // (notes §0 item 5), so xd3d8 has one Device and the pointer the game gets back from CreateDevice is a token it
 // only passes to AddRef and Release (notes §1 rows 0x0018E460, 0x0018CDD0, 0x0018CDF0).
 #include <rhi/rhi.h>
+#include <xd3d8_back/back_recorder.h>
+#include <xd3d8_back/packets.h>
 
 #include <cstdint>
 #include <vector>
 
 #include "draw_snapshot.h"
 #include "draw_stats.h"
+#include "kernel_log.h"
+#include "recorder.h"
 #include "render_targets.h"
 #include "state.h"
 #include "texture_cache.h"
@@ -26,14 +30,7 @@ struct DrawCounters {
     // vertex range plus 2 bytes an index (draw_recorder.cpp), whatever the renderer then does with them.
     uint64_t run_bytes = 0;
 };
-// One vertex of Begin/End: the attribute registers as they were when D3DVSDE_VERTEX (-1) was written. Before any
-// write a vertex is white with no specular, at (0, 0, 0, 1).
-struct ImmediateVertex {
-    float position[4] = {0, 0, 0, 1};
-    float diffuse[4] = {1, 1, 1, 1};
-    float specular[4] = {0, 0, 0, 0};
-    float tex[4][2] = {};                 // TEXCOORD0-3 (registers 9-12)
-};
+// ImmediateVertex, one vertex of Begin/End: xd3d8_back/packets.h (End's packet carries them).
 
 struct ImmediateDraw {   // Begin ... End (0x001996A0, 0x001996E0)
     bool active = false;
@@ -42,6 +39,10 @@ struct ImmediateDraw {   // Begin ... End (0x001996A0, 0x001996E0)
     ImmediateVertex current;              // what SetVertexData last wrote to each register
     std::vector<ImmediateVertex> vertices;   // one per VERTEX write
 };
+
+// The back's door to the FrameQueue and the frame digest log (present.cpp): the services' queue and set_frame_finished's
+// hook.
+const FrameSink& front_frame_sink();
 
 // The device is host state. Its header pointers (front ... depth_target, and the state block's bound resources) are
 // host pointers into guest memory, used only by xd3d8; the game is given their guest addresses (spec M14-D3).
@@ -55,17 +56,16 @@ struct Device {
     D3DSurface* render_target = nullptr;  // the current target: the back buffer, or an off-screen one (spec M8-D3)
     D3DSurface* depth_target = nullptr;
     D3DTILE tiles[8] = {};                // SetTile/GetTile slots (notes §E); unused slots are all zeros
-    rhi::FrameList recording;             // the frame recorded since the last Swap (frame_builder.cpp)
-    bool recording_open = false;          // recording has had BeginFrame + BeginPass and no Present yet
-    rhi::Target pass_target;              // the target of recording's open pass (frame_builder.cpp)
+    // Spec M18-D4.1: the back, which records the frame (its recording, last frame's sizes, BackState: the fields of
+    // `state` production reads, and the vertex constants), and the front's recorder, which hands it the packets. The
+    // back is declared first: the recorder refers to it.
+    BackRecorder back_recorder{front_frame_sink(), kernel_log()};
+    Recorder recorder{back_recorder};
+    bool recording_open = false;          // the front has opened a frame (OpenFrame + BeginPass) and not presented it
+    rhi::Target pass_target;              // the target of the open pass (frame_builder.cpp)
     RenderTargets render_targets;         // off-screen targets by surface memory (spec M8-D3)
-    size_t last_frame_draw_bytes = 0;    // recurring vertices/indices only; texture-upload bursts are not reserved again
-    size_t last_frame_draws = 0;         // previous frame's draw count, for the next reservation (frame_builder.cpp)
     uint64_t frames_presented = 0;
     StateBlock state;                     // what the setters recorded for M3b (state.cpp)
-    // Spec M18-D4.1: the fields of `state` that draw production reads, and the vertex constants, which only it reads.
-    // The setters write both; production reads only this.
-    BackState back_state;
     DrawCounters draws;                   // draws the game issued, by kind (M3a, draws.cpp)
     DrawStats stats;                      // executed and skipped draws since the last `d3d: draws` line (M3b-D9)
     ImmediateDraw immediate;

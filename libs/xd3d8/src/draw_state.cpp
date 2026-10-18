@@ -45,7 +45,7 @@ rhi::Sampler sampler(const Device&, int stage) {
 }
 
 void fixed_function_program(const Device& d, DWORD fvf, rhi::ProgramKey& key, rhi::VertexUniforms& uniforms) {
-    fixed_function_program(live_shadows(), d.back_state, fvf, key, uniforms, kernel_log());
+    fixed_function_program(live_shadows(), d.back_recorder.state(), fvf, key, uniforms, kernel_log());
 }
 
 bool fvf_info(DWORD fvf, FvfInfo& info) {

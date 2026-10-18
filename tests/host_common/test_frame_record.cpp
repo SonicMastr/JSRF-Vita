@@ -472,6 +472,28 @@ TEST_CASE("M18-D4a: a frame of pooled NV2A draws records the same bytes as one o
     CHECK(pool.stats().heap_fallbacks == 0);
 }
 
+// Spec M18-D4.2: the front converts a texture level into a buffer the frame list shares (FrameList::update_texture's
+// shared overload); the frame records exactly what the copying overload made it record.
+TEST_CASE("M18-D4.2: a level uploaded as a shared buffer records the same bytes as one copied") {
+    const std::vector<uint8_t> level = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    const auto record_with = [&level](bool shared) {
+        FrameRecord r;
+        r.frame.begin_frame(4);
+        r.frame.create_texture(3, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 2, 2, 1});
+        if (shared) r.frame.update_texture(3, 0, std::make_shared<const std::vector<uint8_t>>(level));
+        else r.frame.update_texture(3, 0, level.data(), level.size());
+        r.frame.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});
+        r.frame.end_pass();
+        r.frame.present();
+        const rhi::TextureUpdate& u = r.frame.texture_updates()[0];
+        CHECK(u.data.offset == 0);
+        CHECK(u.data.size == level.size());
+        CHECK(bool(u.pixels));
+        return serialized(r);
+    };
+    CHECK(record_with(true) == record_with(false));
+}
+
 TEST_CASE("compare_frames names the first difference, and sees one in every part of a frame") {
     const rhi::FrameList base = every_command_frame(7);
     CHECK(compare_frames(base, base) == "");

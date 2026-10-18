@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "texture_cache.h"
 #include "xd3d8/d3d_types.h"
 
 namespace xd3d8::detail {
@@ -23,22 +24,22 @@ public:
     };
 
     // The rhi target a pass draws to while `color` and `depth` are the device's targets: Target::Backbuffer for the
-    // back buffer, otherwise the targets of their memory, created in `frame` the first time (or when the memory now
+    // back buffer, otherwise the targets of their memory, created through `sink` the first time (or when the memory now
     // holds a surface of another size). `next_id` gives each new texture its id.
     rhi::Target target_for(const D3DSurface* color, const D3DSurface* depth, const D3DSurface* back_buffer,
-                           rhi::FrameList& frame, rhi::TextureId (*next_id)());
+                           TextureSink& sink, rhi::TextureId (*next_id)());
     // The color target `texture` samples: one on its memory, when the texture is linear (Size set) and of the
     // target's size. A target the game drew into is level 0 of such a texture (survey §4). Anything else, such as a
     // texture placed later on memory a target once used, is not an alias. nullptr when there is none.
     const Entry* color_for(const D3DBaseTexture& texture) const;
     // Whether a target lives on `data`.
     bool has(DWORD data) const;
-    // The memory at `data` is freed: its targets are destroyed in `frame`.
-    void forget(DWORD data, rhi::FrameList& frame);
+    // The memory at `data` is freed: its targets are destroyed through `sink`.
+    void forget(DWORD data, TextureSink& sink);
 
 private:
     rhi::TextureId find_or_create(std::vector<Entry>& entries, const D3DSurface& surface, rhi::TextureUsage usage,
-                                  rhi::FrameList& frame, rhi::TextureId (*next_id)());
+                                  TextureSink& sink, rhi::TextureId (*next_id)());
     std::vector<Entry> colors_;
     std::vector<Entry> depths_;
 };

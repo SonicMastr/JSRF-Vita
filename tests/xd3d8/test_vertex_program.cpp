@@ -85,8 +85,8 @@ TEST_CASE("write_viewport_constants writes c[-38] and c[-37] for the 640x480 vie
     detail::Device& d = detail::device();
     detail::write_viewport_constants(d);
     // Facts §2 worked values (D24S8, no multisampling, screen-space offset 0.53125). Slots: register + 96.
-    const float* scale = d.back_state.vs_constants[-38 + 96];
-    const float* offset = d.back_state.vs_constants[-37 + 96];
+    const float* scale = d.back_recorder.state().vs_constants[-38 + 96];
+    const float* offset = d.back_recorder.state().vs_constants[-37 + 96];
     CHECK(scale[0] == 320.0f);
     CHECK(scale[1] == -240.0f);
     CHECK(scale[2] == 16777215.0f);
@@ -297,7 +297,7 @@ TEST_CASE("GPU vertex recording owns exceptional input and constant bits without
         draws.push_back(call);
         std::memset(&input,0,sizeof input);
     }
-    detail::device().back_state.vs_constants.clear();
+    detail::device().back_recorder.state().vs_constants.clear();
     D3DDevice_DeleteVertexShader(handle);
     CHECK_FALSE(ran_cpu_kernel);
     for (size_t i = 0; i < draws.size(); ++i) {
@@ -345,17 +345,17 @@ TEST_CASE("constant generation changes only when constant bytes change") {
     D3DDevice_SetVertexShaderConstant(11,g_as<float>(rows),2);
     CHECK(record() > after_change);
     // The viewport registers: rewriting an unchanged viewport keeps the generation, a new viewport bumps it.
-    const uint64_t before_viewport = d.back_state.vs_constant_generation;
+    const uint64_t before_viewport = d.back_recorder.state().vs_constant_generation;
     detail::write_viewport_constants(d);
-    CHECK(d.back_state.vs_constant_generation == before_viewport);
+    CHECK(d.back_recorder.state().vs_constant_generation == before_viewport);
     const D3DVIEWPORT8 smaller{0, 0, 320, 240, 0.0f, 1.0f};
     D3DDevice_SetViewport(g(&smaller));
     detail::write_viewport_constants(d);
-    CHECK(d.back_state.vs_constant_generation > before_viewport);
+    CHECK(d.back_recorder.state().vs_constant_generation > before_viewport);
     // An out-of-range write is refused and changes nothing.
-    const uint64_t before_refused = d.back_state.vs_constant_generation;
-    CHECK_FALSE(d.back_state.write_vs_constants(191,rows,2));
-    CHECK(d.back_state.vs_constant_generation == before_refused);
+    const uint64_t before_refused = d.back_recorder.state().vs_constant_generation;
+    CHECK_FALSE(d.back_recorder.state().write_vs_constants(191,rows,2));
+    CHECK(d.back_recorder.state().vs_constant_generation == before_refused);
     D3DDevice_DeleteVertexShader(handle);
 }
 
@@ -393,7 +393,7 @@ TEST_CASE("GPU vertex recording copies raw bytes and constants without running t
     REQUIRE(detail::record_program_vertices(detail::device(),*shader,bytes(input.data()),sizeof(Vertex),
         uint32_t(input.size()),cpu,cpu_draw,reason));
     std::memset(input.data(),0,input.size() * sizeof(Vertex));
-    detail::device().back_state.vs_constants.clear();
+    detail::device().back_recorder.state().vs_constants.clear();
     D3DDevice_DeleteVertexShader(handle);
     rhi::NativeVertexFallback fallback;
     std::string why;
@@ -419,8 +419,8 @@ TEST_CASE("write_viewport_constants follows the viewport's position, size and de
     D3DDevice_SetViewport(g(&vp));
     detail::Device& d = detail::device();
     detail::write_viewport_constants(d);
-    const float* scale = d.back_state.vs_constants[-38 + 96];
-    const float* offset = d.back_state.vs_constants[-37 + 96];
+    const float* scale = d.back_recorder.state().vs_constants[-38 + 96];
+    const float* offset = d.back_recorder.state().vs_constants[-37 + 96];
     CHECK(scale[0] == 50.0f);            // W/2
     CHECK(scale[1] == -25.0f);           // -H/2
     CHECK(scale[2] == 8388607.5f);       // (0.75 - 0.25) * 16777215
@@ -499,7 +499,7 @@ TEST_CASE("record_program_vertices interprets every vertex into pre-transformed 
     CHECK(out[1].uv[0][1] == 0.125f);
     CHECK(out[0].uv[1][0] == 0.0f);       // oT1 never written
     // The call wrote the viewport constants it used.
-    CHECK(detail::device().back_state.vs_constants[-38 + 96][0] == 320.0f);
+    CHECK(detail::device().back_recorder.state().vs_constants[-38 + 96][0] == 320.0f);
 }
 
 TEST_CASE("record_program_vertices gives every vertex of a long draw what run() gives it, in order") {
@@ -528,7 +528,7 @@ TEST_CASE("record_program_vertices gives every vertex of a long draw what run() 
         xshader::VertexIn in;
         detail::fetch_inputs(shader.inputs, reinterpret_cast<const uint8_t*>(&vertices[i]), in);
         xshader::VertexOut want;
-        REQUIRE(xshader::run(shader.program, d.back_state.vs_constants.values(), in, want, nullptr));
+        REQUIRE(xshader::run(shader.program, d.back_recorder.state().vs_constants.values(), in, want, nullptr));
         float position[4];
         detail::hw_to_clip(want.pos, 640.0f, 480.0f, 16777215.0f, position);
         detail::ClipVertex got;
@@ -841,7 +841,7 @@ TEST_CASE("GPU vertex recording selects the bounded program only when the option
     const float infinite[] = {1, -2, std::numeric_limits<float>::infinity(), 1};
     D3DDevice_SetVertexShaderConstant(11,g_as<float>(infinite),1);
     CHECK(record(kVertices[0]) == xshader::VertexArithmetic::Strict);
-    detail::device().back_state.vs_constants.clear();
+    detail::device().back_recorder.state().vs_constants.clear();
     D3DDevice_DeleteVertexShader(handle);
 }
 

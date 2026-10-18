@@ -235,7 +235,8 @@ void submit(Device& d, const DrawSetup& s, const DrawIndices& indices, uint32_t 
     // Only the slots the program reads get a texture; rhi stage n is D3D stage n (draw_state.cpp).
     for (int n = 0; n < 4; ++n) {
         if (!rhi::program_reads_texture(call.program, n)) continue;
-        call.textures[n].texture = textures().bind(d.state.textures[n], f);
+        // Spec M18-D4.1: the bookkeeping is the front's; its commands reach the frame as texture packets.
+        call.textures[n].texture = textures().bind(d.state.textures[n], d.recorder);
         call.textures[n].sampler = cached_sampler(d, *s.snapshot, n);
         if (call.textures[n].texture != 0 && call.textures[n].texture == d.pass_target.color) {
             // Spec M8-D3: the draw samples the target it draws to. Legal on the NV2A, a feedback loop on a GPU.

@@ -84,7 +84,7 @@ ClipTarget clip_target(const Device& d) {
 }
 
 void write_viewport_constants(Device& d) {
-    write_viewport_constants(d.back_state, depth_scale(d), kernel_log());
+    write_viewport_constants(d.back_recorder.state(), depth_scale(d), d.back_recorder.log());
 }
 
 bool record_program_vertices(Device& d, const VertexShaderState& shader, const uint8_t* vertices, uint32_t stride,
@@ -96,8 +96,8 @@ bool record_program_vertices(Device& d, const VertexShaderState& shader, const u
     write_viewport_constants(d);
     const ClipTarget target = clip_target(d);
     if (refused_after_constants(shader, stride, gpu, target, compacted != nullptr, reason)) return false;
-    if (!produce_program_vertices(d.back_state, shader, vertices, stride, count, target, gpu, frame, call, kernel_log(),
-                                  compacted)) {
+    if (!produce_program_vertices(d.back_recorder.state(), shader, vertices, stride, count, target, gpu, frame, call,
+                                  d.back_recorder.log(), compacted)) {
         reason = SkipReason::Range;
         return false;
     }

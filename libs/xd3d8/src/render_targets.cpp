@@ -7,7 +7,7 @@
 namespace xd3d8::detail {
 
 rhi::TextureId RenderTargets::find_or_create(std::vector<Entry>& entries, const D3DSurface& surface,
-                                             rhi::TextureUsage usage, rhi::FrameList& frame,
+                                             rhi::TextureUsage usage, TextureSink& sink,
                                              rhi::TextureId (*next_id)()) {
     DWORD width = 0, height = 0;
     surface_extent(surface, width, height);
@@ -15,7 +15,7 @@ rhi::TextureId RenderTargets::find_or_create(std::vector<Entry>& entries, const 
         if (it->data != surface.Data) continue;
         if (it->width == width && it->height == height) return it->id;
         // The memory now holds a surface of another size: its old texture goes, a new one comes.
-        frame.destroy_texture(it->id);
+        sink.destroy(it->id);
         entries.erase(it);
         break;
     }
@@ -24,7 +24,7 @@ rhi::TextureId RenderTargets::find_or_create(std::vector<Entry>& entries, const 
     const bool depth = usage == rhi::TextureUsage::DepthTarget;
     const rhi::TextureDesc desc{depth ? rhi::TextureFormat::D24S8 : rhi::TextureFormat::RGBA8, width, height, 1, usage};
     const rhi::TextureId id = next_id();
-    frame.create_texture(id, desc);
+    sink.create(id, desc);
     entries.push_back(Entry{surface.Data, width, height, id});
     xkrnl::log(xkrnl::LogLevel::Info, "d3d: %s target %ux%u format 0x%02X at 0x%08X", depth ? "depth" : "color",
                unsigned(width), unsigned(height), unsigned(format_code(surface.Format)), unsigned(surface.Data));
@@ -32,16 +32,16 @@ rhi::TextureId RenderTargets::find_or_create(std::vector<Entry>& entries, const 
 }
 
 rhi::Target RenderTargets::target_for(const D3DSurface* color, const D3DSurface* depth, const D3DSurface* back_buffer,
-                                      rhi::FrameList& frame, rhi::TextureId (*next_id)()) {
+                                      TextureSink& sink, rhi::TextureId (*next_id)()) {
     if (!color || color == back_buffer) return rhi::Target::Backbuffer;
     rhi::Target t;
-    t.color = find_or_create(colors_, *color, rhi::TextureUsage::ColorTarget, frame, next_id);
+    t.color = find_or_create(colors_, *color, rhi::TextureUsage::ColorTarget, sink, next_id);
     if (depth) {
         // rhi needs a depth target of the color target's size; a depth surface of another size draws without one.
         DWORD cw = 0, ch = 0, dw = 0, dh = 0;
         surface_extent(*color, cw, ch);
         surface_extent(*depth, dw, dh);
-        if (cw == dw && ch == dh) t.depth = find_or_create(depths_, *depth, rhi::TextureUsage::DepthTarget, frame, next_id);
+        if (cw == dw && ch == dh) t.depth = find_or_create(depths_, *depth, rhi::TextureUsage::DepthTarget, sink, next_id);
     }
     return t;
 }
@@ -62,11 +62,11 @@ bool RenderTargets::has(DWORD data) const {
     return false;
 }
 
-void RenderTargets::forget(DWORD data, rhi::FrameList& frame) {
+void RenderTargets::forget(DWORD data, TextureSink& sink) {
     for (std::vector<Entry>* entries : {&colors_, &depths_}) {
         for (auto it = entries->begin(); it != entries->end();) {
             if (it->data == data) {
-                frame.destroy_texture(it->id);
+                sink.destroy(it->id);
                 it = entries->erase(it);
             } else {
                 ++it;

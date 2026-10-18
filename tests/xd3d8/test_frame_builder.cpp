@@ -188,3 +188,41 @@ TEST_CASE("a Clear of a render target other than the back buffer is recorded in 
     D3DResource_Release(resource(back));
     D3DResource_Release(resource(image));
 }
+
+// Spec M18-D4.1: the front decides when a frame opens and which target each pass draws to, and sends the frame and
+// texture packets; the back makes today's FrameList calls in today's order. A frame that opens at CreateTexture, clears,
+// moves to an off-screen target and back, and presents, has exactly today's command sequence.
+TEST_CASE("M18-D4.1: the frame packets record today's command sequence, frame by frame") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, 0x0C, 0, out(tex)) == kS_OK);   // opens frame 1, creates the texture
+    D3DDevice_Clear(0, nullptr, 0xF0, 0, 1.0f, 0);
+    D3DSurface* image = nullptr;
+    REQUIRE(D3DDevice_CreateImageSurface(32, 32, 0x12, out(image)) == kS_OK);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(image), nullptr) == kS_OK);   // a colour target, a pass on it
+    D3DSurface* back = nullptr;
+    D3DDevice_GetBackBuffer(0, 0, out(back));
+    REQUIRE(D3DDevice_SetRenderTarget(gp(back), nullptr) == kS_OK);    // back to the back buffer's pass
+    D3DDevice_Swap(0);
+    D3DDevice_Swap(0);                                                // frame 2: nothing recorded, still presented
+    rhi::FrameList one, two;
+    REQUIRE(f.frames.pop_wait(one, 0));
+    REQUIRE(f.frames.pop_wait(two, 0));
+    using C = rhi::Command;
+    const std::vector<C> expected_one = {C::BeginFrame, C::BeginPass, C::CreateTexture, C::Clear, C::CreateTexture,
+                                         C::EndPass, C::BeginPass, C::EndPass, C::BeginPass, C::EndPass, C::Present};
+    CHECK(one.commands() == expected_one);
+    CHECK(one.frame_number() == 1);
+    REQUIRE(one.pass_count() == 3);
+    CHECK(one.pass_target(0) == rhi::Target::Backbuffer);
+    CHECK(one.pass_target(1) != rhi::Target::Backbuffer);
+    CHECK(one.pass_target(2) == rhi::Target::Backbuffer);
+    CHECK(rhi::validate(one).empty());
+    const std::vector<C> expected_two = {C::BeginFrame, C::BeginPass, C::EndPass, C::Present};
+    CHECK(two.commands() == expected_two);
+    CHECK(two.frame_number() == 2);
+    D3DResource_Release(resource(back));
+    D3DResource_Release(resource(image));
+    D3DResource_Release(resource(tex));
+}

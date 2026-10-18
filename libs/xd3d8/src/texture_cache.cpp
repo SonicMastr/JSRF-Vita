@@ -5,6 +5,7 @@
 #include <xkrnl/log.h>
 
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 #include "device.h"
@@ -72,46 +73,49 @@ bool convertible(const D3DBaseTexture& t, Conversion& c) {
     return false;
 }
 
-// Records the upload of every level of `t` (spec §4.3: "a bind of a dirty texture uploads every level").
-void upload_levels(const D3DBaseTexture& t, const Conversion& c, const TextureEntry& e, rhi::FrameList& frame) {
-    std::vector<uint8_t> linear, rgba;
+// Records the upload of every level of `t` (spec §4.3: "a bind of a dirty texture uploads every level"). Spec
+// M18-D4.2: each level is converted now, on the front, into a buffer of its own that nothing changes afterwards and the
+// frame list shares, so the back reads no guest memory and allocates nothing for it.
+void upload_levels(const D3DBaseTexture& t, const Conversion& c, const TextureEntry& e, TextureSink& sink) {
+    std::vector<uint8_t> linear;
     for (uint32_t level = 0; level < e.levels; ++level) {
         const LevelLayout l = level_layout(t, level);
         const uint8_t* src = guest_ptr<const uint8_t>(t.Data + l.offset);
         if (!c.swizzled) {
-            frame.update_texture(e.id, level, src, l.bytes);   // BC blocks, tightly packed
+            // BC blocks, tightly packed, as they are.
+            sink.upload(e.id, level, std::make_shared<const std::vector<uint8_t>>(src, src + l.bytes));
             continue;
         }
         // Each level is a swizzled surface of its own size (resources.cpp level_layout).
         linear.resize(size_t(l.width) * l.height * c.bytes_per_pixel);
         xgraphics::unswizzle_rect(src, l.width, l.height, c.bytes_per_pixel, linear.data(), l.width * c.bytes_per_pixel);
-        rgba.resize(size_t(l.width) * l.height * 4);
-        c.expand(linear.data(), l.width * l.height, rgba.data());
-        frame.update_texture(e.id, level, rgba.data(), rgba.size());
+        auto rgba = std::make_shared<std::vector<uint8_t>>(size_t(l.width) * l.height * 4);
+        c.expand(linear.data(), l.width * l.height, rgba->data());
+        sink.upload(e.id, level, std::move(rgba));
     }
 }
 
 }  // namespace
 
-TextureEntry& TextureCache::add(const D3DBaseTexture* texture, const Conversion& conversion, rhi::FrameList& frame) {
+TextureEntry& TextureCache::add(const D3DBaseTexture* texture, const Conversion& conversion, TextureSink& sink) {
     TextureEntry e;
     e.id = next_id_++;
     e.format = texture->Format;
     e.width = 1u << format_log2_width(texture->Format);
     e.height = 1u << format_log2_height(texture->Format);
     e.levels = std::max<uint32_t>(1, format_levels(texture->Format));
-    frame.create_texture(e.id, rhi::TextureDesc{conversion.format, e.width, e.height, e.levels});
+    sink.create(e.id, rhi::TextureDesc{conversion.format, e.width, e.height, e.levels});
     return entries_.emplace(texture, e).first->second;
 }
 
-void TextureCache::create(const D3DBaseTexture* texture, rhi::FrameList& frame) {
+void TextureCache::create(const D3DBaseTexture* texture, TextureSink& sink) {
     Conversion conversion;
     // Silent: a texture xd3d8 cannot convert warns at its first bind, the only time it matters.
     if (entries_.count(texture) != 0 || refusal_for(*texture, conversion) != Refusal::None) return;
-    add(texture, conversion, frame);
+    add(texture, conversion, sink);
 }
 
-rhi::TextureId TextureCache::bind(D3DBaseTexture* texture, rhi::FrameList& frame) {
+rhi::TextureId TextureCache::bind(D3DBaseTexture* texture, TextureSink& sink) {
     if (!texture) return 0;
     // Spec M8-D3: the NV2A samples whatever is in the texture's memory; when a render target was drawn there, that is
     // the target texture (the character select's portrait is level 0 of the texture it samples).
@@ -119,16 +123,16 @@ rhi::TextureId TextureCache::bind(D3DBaseTexture* texture, rhi::FrameList& frame
     auto it = entries_.find(texture);
     if (it != entries_.end() && it->second.format != texture->Format) {
         // The header now describes another texture (rebuilt in place): its old rhi texture goes, a new one comes.
-        frame.destroy_texture(it->second.id);
+        sink.destroy(it->second.id);
         entries_.erase(it);
         it = entries_.end();
     }
     Conversion conversion;
-    if (!convertible(*texture, conversion)) return magenta(frame);
+    if (!convertible(*texture, conversion)) return magenta(sink);
     // A texture D3DDevice_CreateTexture made has its entry already; one made any other way is created here.
-    TextureEntry& e = it != entries_.end() ? it->second : add(texture, conversion, frame);
+    TextureEntry& e = it != entries_.end() ? it->second : add(texture, conversion, sink);
     if (e.dirty) {
-        upload_levels(*texture, conversion, e, frame);
+        upload_levels(*texture, conversion, e, sink);
         e.dirty = false;
     }
     return e.id;
@@ -139,10 +143,10 @@ void TextureCache::mark_dirty(const void* header) {
     if (it != entries_.end()) it->second.dirty = true;
 }
 
-void TextureCache::forget(const void* header, rhi::FrameList& frame) {
+void TextureCache::forget(const void* header, TextureSink& sink) {
     const auto it = entries_.find(header);
     if (it == entries_.end()) return;
-    frame.destroy_texture(it->second.id);
+    sink.destroy(it->second.id);
     entries_.erase(it);
 }
 
@@ -151,12 +155,12 @@ const TextureEntry* TextureCache::find(const void* header) const {
     return it == entries_.end() ? nullptr : &it->second;
 }
 
-rhi::TextureId TextureCache::magenta(rhi::FrameList& frame) {
+rhi::TextureId TextureCache::magenta(TextureSink& sink) {
     if (magenta_id_ == 0) {
         magenta_id_ = next_id_++;
-        frame.create_texture(magenta_id_, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 1, 1, 1});
-        const uint8_t texel[4] = {255, 0, 255, 255};   // opaque magenta (spec M3b-D9)
-        frame.update_texture(magenta_id_, 0, texel, sizeof texel);
+        sink.create(magenta_id_, rhi::TextureDesc{rhi::TextureFormat::RGBA8, 1, 1, 1});
+        // Opaque magenta (spec M3b-D9).
+        sink.upload(magenta_id_, 0, std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{255, 0, 255, 255}));
     }
     return magenta_id_;
 }
@@ -165,20 +169,31 @@ TextureCache& textures() {
     return device().texture_cache;
 }
 
+// Each of these opens the frame where today's code called frame() (spec M18-D4.1): before the bookkeeping, and only
+// when there is a command to record.
 void forget_render_targets(DWORD data) {
     Device* d = current_device();
-    if (d && d->render_targets.has(data)) d->render_targets.forget(data, frame());   // frame() only when there is one
+    if (d && d->render_targets.has(data)) {
+        ensure_frame();
+        d->render_targets.forget(data, d->recorder);
+    }
 }
 
 void forget_texture(const void* resource) {
     Device* d = current_device();
-    if (d && d->texture_cache.find(resource)) d->texture_cache.forget(resource, frame());
+    if (d && d->texture_cache.find(resource)) {
+        ensure_frame();
+        d->texture_cache.forget(resource, d->recorder);
+    }
 }
 
 void create_texture_early(const D3DBaseTexture* texture) {
     // --d3d-discard (spec M18-D1): no draw ever binds it, so no rhi texture is made, and Release finds none to destroy.
     if (discard_recording()) return;
-    if (Device* d = current_device()) d->texture_cache.create(texture, frame());
+    if (Device* d = current_device()) {
+        ensure_frame();   // today's code opened the frame whether or not the texture could be converted
+        d->texture_cache.create(texture, d->recorder);
+    }
 }
 
 void mark_texture_dirty(const void* resource) {
