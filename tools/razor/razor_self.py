@@ -45,10 +45,21 @@ def make_razor_self(elf, stock):
         raise ValueError('SELF and VELF headers differ')
     payload = bytearray(elf)
     load_ranges = []
+    self_alignments = []
     for i, ph in enumerate(phdrs):
         own = unpack('<8I',stock,self_phoff+i*32)
-        if own != ph:
+        # vita-make-fself writes a 4 KiB page as each load segment's p_align
+        # (0x1000), while host_native links jsrf-native with
+        # -z max-page-size=0x10000 (host_native/CMakeLists.txt), so the VELF
+        # says 0x10000. The alignment is not a load address: every other field
+        # must match, and the SELF's alignment must be a power of two dividing
+        # the VELF's. The result's ELF view then takes the SELF's alignment, so
+        # both views agree as they did with 4 KiB pages.
+        align = own[7]
+        same_page = align == ph[7] or (align and not align & (align-1) and ph[7] % align == 0)
+        if own[:7] != ph[:7] or not same_page:
             raise ValueError('SELF and VELF program headers differ')
+        self_alignments.append(align)
         offset,length,compression,encryption = unpack('<4Q',stock,segments_off+i*32)
         if compression != 1 or encryption != 2 or length != ph[4]:
             raise ValueError('expected uncompressed plain SELF segments')
@@ -64,6 +75,8 @@ def make_razor_self(elf, stock):
             raise ValueError('symbol/header rewrite overlaps a load segment')
 
     writable(phoff,phnum*32)
+    for i, align in enumerate(self_alignments):
+        struct.pack_into('<I',payload,phoff+i*32+28,align)
     writable(shoff,shnum*40)
     names_section = sections[shstrings]
     names = checked(payload,names_section[4],names_section[5])

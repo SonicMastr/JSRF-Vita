@@ -185,6 +185,34 @@ class SelfTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_razor_self(elf[:100],stock)
 
+    def test_wider_linker_page_alignment_takes_the_self_alignment(self):
+        # host_native links jsrf-native with -z max-page-size=0x10000 (its CMakeLists.txt), and vita-make-fself writes
+        # 4 KiB pages: the VELF's load segments say p_align 0x10000, the stock SELF's 0x1000.
+        elf, stock = fixture()
+        elf, stock = bytearray(elf), bytearray(stock)
+        struct.pack_into('<I', elf, 52+28, 0x10000)
+        struct.pack_into('<I', stock, 224+28, 0x1000)
+        result, _ = make_razor_self(bytes(elf), bytes(stock))
+        self.assertEqual(struct.unpack_from('<I', result, 224+28)[0], 0x1000)        # the SELF's own table
+        self.assertEqual(struct.unpack_from('<I', result, 4096+52+28)[0], 0x1000)    # the ELF view agrees with it
+        self.assertEqual(result[4096+128:4096+160], stock[4096+128:4096+160])
+
+    def test_program_headers_that_differ_beyond_alignment_are_refused(self):
+        for field, value in ((1, 136), (2, 0x81000100), (5, 72), (6, 6)):
+            with self.subTest(field=field):
+                elf, stock = fixture()
+                elf = bytearray(elf)
+                struct.pack_into('<I', elf, 52+4*field, value)
+                with self.assertRaisesRegex(ValueError, 'program headers differ'):
+                    make_razor_self(bytes(elf), stock)
+        # A SELF alignment that does not divide the VELF's is not a page size the linker's could have become.
+        elf, stock = fixture()
+        elf, stock = bytearray(elf), bytearray(stock)
+        struct.pack_into('<I', elf, 52+28, 0x1000)
+        struct.pack_into('<I', stock, 224+28, 0x10000)
+        with self.assertRaisesRegex(ValueError, 'program headers differ'):
+            make_razor_self(bytes(elf), bytes(stock))
+
     def test_reject_symbol_rewrite_inside_load_segment(self):
         elf, stock = fixture()
         changed=bytearray(elf)
