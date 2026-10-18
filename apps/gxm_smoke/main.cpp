@@ -53,8 +53,10 @@ bool run(std::string& err) {
     // The fixtures' own census: they patch every combiner case (155 bank keys) and blend they check, far past the game's
     // 25 fragment programs a route (the default budget of 64 failed at the second combiner case on the devkit). The whole
     // suite patched 43 vertex and 222 fragment programs on the devkit (2026-10-17), 59,144 bytes of the 4 MiB fragment
-    // USSE pool (M17-D3); the budgets add about 45% for fixtures to come.
-    options.gxm_patched_vertex_programs = 64;
+    // USSE pool (M17-D3); the budgets add about 45% for fixtures to come. The NV2A family (nv2a_vertex_checks.cpp)
+    // brought the vertex programs past 64 on the devkit (2026-10-18: the 65th failed the run, with 48 patched before the
+    // family), so the vertex budget is the game's 96.
+    options.gxm_patched_vertex_programs = 96;
     options.gxm_patched_fragment_programs = 320;
     // The read-back needs the probe buffer; listing a frame that is never reached creates it without probing anything.
     options.probe_frames = {~uint64_t(0)};
