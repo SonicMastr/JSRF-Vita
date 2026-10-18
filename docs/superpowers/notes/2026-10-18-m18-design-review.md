@@ -2,8 +2,10 @@
 
 The M18 draft (`docs/superpowers/specs/2026-10-18-m18-game-thread-design.md`, written outside the repository on
 2026-10-18) had two adversarial reviews: a correctness lens (15 findings) and a performance lens (13 findings). The
-committed spec is the revision. This note maps each finding to its resolution and to the spec sections that carry it.
-"Applied" means the reviewer's fix, as proposed. "Resolved differently" names the difference and why.
+spec at `a809e65` is the revision. An independent re-check of that revision then found 27 of the 28 findings resolved,
+C7 only partly, and twelve new problems; the last section maps those to the second revision. This note maps each
+finding to its resolution and to the spec sections that carry it. "Applied" means the reviewer's fix, as proposed.
+"Resolved differently" names the difference and why.
 
 Section names are the spec's (M18-Dn, Tn, Sn). Facts are cited from `notes/2026-10-18-m18-game-thread-facts.md`.
 
@@ -89,7 +91,8 @@ Section names are the spec's (M18-Dn, Tn, Sn). Facts are cited from `notes/2026-
       frames are counted.
   - Stronger than proposed: the FrameQueue push stays on the front, after the drain, so the back never takes that
     lock.
-  - Logging's leaf locks are accepted, because they are taken only on a message's first occurrence; this is stated.
+  - Logging's leaf locks were accepted, as taken only on a message's first occurrence. The re-check showed that
+    premise false, and the boost restore racy (R-C7, N4 and N5 below).
 - **C8 [important] `sceUserMainThreadPriority` = 96 also re-prioritizes SDL's audio thread, which lands at 95 in the
   individual queue, unpinned.**
   - Resolved differently: instead of opening audio on a helper thread, two changes (D5):
@@ -107,10 +110,13 @@ Section names are the spec's (M18-Dn, Tn, Sn). Facts are cited from `notes/2026-
     - D3 rule 3: a start strictly inside another function's instruction is emitted with neither
       `kEntryFunctionStart` nor `kEntryCallOnly`, and reported;
     - guard (c), with a fixture;
-    - a hybrid-host refusal to patch such a row, with a test.
+    - a hybrid-host refusal to patch such a row, with a test. Its criterion and outcome were refined after the re-check
+      (N9).
 - **C10 [minor] `deferred` mode can hang on a full ring, and the 0.5 MiB ring estimate is unsupported.**
   - Applied: a full job ring or staging ring is an "everything" fence that, in `deferred` mode, runs the back. Both
     rings are sized from run e's peak per tick × 1.5 (D4.2, D4.7).
+  - Revised after the re-check (N6): a full ring now waits only for room, the staging ring's size comes from S15, and
+    a capture larger than the whole ring runs inline after a drain. `deferred` still cannot hang.
 - **C11 [minor] D7's per-thread record "reached from the KPCR" would put host state in guest memory.**
   - Applied in D7: the record is reached from `Cpu`, or from a `HostTable` keyed by the KPCR's guest address, and is
     never a KPCR field.
@@ -126,7 +132,8 @@ Section names are the spec's (M18-Dn, Tn, Sn). Facts are cited from `notes/2026-
     normal-mode training.
 - **C13 [minor] D0 and D11 contain statements that cannot hold.**
   - Applied:
-    - free roam is compared with the hybrid host's pristine run, because base traps there (D0 rule 4);
+    - free roam is compared with the hybrid host's pristine run, because base traps there (D0 rule 4). Superseded:
+      base now includes T1 (N10), so every route compares with base;
     - exact catch-up would discard only draw and state-recording jobs, never texture or resource jobs (D11);
     - base is built with T0a's counters, with the layout and the recorder off (D0 arms).
 - **C14 [minor] D4's spin assumes D5's layout, but rule 3 can reject D5 on its own.**
@@ -179,7 +186,7 @@ Section names are the spec's (M18-Dn, Tn, Sn). Facts are cited from `notes/2026-
     - rule 2's tolerance is max(S, 1%), with one repeat before rejecting.
   - The error rates are stated, from a simulation with iid normal noise at M17's measured spreads: a no-op passes at
     most 0.02% of the time at σ 0.2 fps (never above 1 in 32); a 2% gain passes 99.8%; rule 2 failed no no-op in 4,000
-    evaluations. Windows as noisy as σ 0.5 fps get seven pairs.
+    evaluations. Windows as noisy as σ 0.5 fps got seven pairs, which the re-check showed lowers power (N8).
 - **P5 [important] T0's stop rules depend on instruments that do not exist and are not in T0's task list.**
   - Applied: T0a commits, with tests:
     - F0's census: the xplat UID registry, `CensusWindows`, `FrameQueue::wait_stats` with the waits classified;
@@ -252,3 +259,112 @@ Section names are the spec's (M18-Dn, Tn, Sn). Facts are cited from `notes/2026-
   (facts §4).
 - The draft's SDL audio priority of 159 would have been 95 (C8). The recorder stack is 256 KiB, not 128 KiB (C15).
 - The draft's expected-gains Result row (P9), and its summed-idle test (P1), are replaced.
+
+## Re-check of the revision (2026-10-18)
+
+An independent re-check read the revision at `a809e65` against the code and verified 27 of the 28 findings as
+resolved. C7 was only partly resolved, and the revision introduced twelve problems (N1-N12, most severe first). The
+second revision resolves each as follows, in the sections named.
+
+- **R-C7 [important] Priority inversion, partly resolved.** The boost covered waits on the recorder's progress, but not
+  the logging locks, whose "first occurrence only" premise was false (N4), and the boost's restore raced (N5).
+  - Resolved by N4 and N5. The back now takes no lock that another thread takes, so a thread can wait on it only for
+    its progress, which the boost covers (D4.6 "Locks").
+  - Beyond the finding: every container the back owns allocates from a back-private block, and a fallback to newlib's
+    heap, whose lock every thread shares, is counted and must be 0 after frame 600 (D0 rule 5). Without that, a stage
+    load after frame 600 would allocate texture entries on the back under newlib's lock.
+- **N1 [important] Inline mode contradicted the compile-time front/back split.**
+  - Resolved by views (the reviewer's first option). Every byte a job reads arrives as a view the front made at the
+    call: staged (a copy in the staging ring), lazy (guest memory under the fences), or direct (guest memory or the
+    shadows, inline only, read inside the call). `lazy_read`'s assertion is defined for both lazy and direct views
+    (D4.1 "What the back may touch").
+  - `xd3d8_back` still cannot name a guest address or xmem, so the split holds in every mode; what changes per mode is
+    where a view points. Inline copies nothing and reads today's bytes at today's moment, VertexWorkers included, at
+    today's cost plus a job record and a call (D4.2 "Inline mode copies nothing").
+  - Why views rather than inline captures: copies would add the eager capture cost to the desktops' default and to the
+    Vita's GLES2 path, and inline exists to run the split at today's cost.
+  - T2 no longer claims rings in inline mode: it builds `inline` (direct views) and `deferred` (copies, rings and
+    fences, on one thread), with D4.4 items 1-3, which `deferred` needs for lazy identity. T4 keeps the thread, the
+    handshake, the boost, the tracer report and the check (plan table).
+- **N2 [important] The lost-wake counter counted benign races.**
+  - Applied, in the reviewer's first form. A lost wake is now a skipped post: each waker records the last value it
+    published after which it read the sleeper's flag clear, and a sleeper that wakes by timeout counts a lost wake only
+    when that record satisfies its condition (D4.6 "Timeouts").
+  - By the Dekker order such a record is impossible unless the fences are wrong, so the counter counts only real
+    failures. The reviewer's race, a post made and late, is a timeout wake, reported but not held to zero.
+  - Added: a planted waker that misreads the flag must count a lost wake, and the stress test fails on any lost wake.
+- **N3 [important] The main thread's CPU mask is fixed at link time.**
+  - Resolved by the reviewer's second option: on the Vita the render loop moves to a thread that `main` creates with
+    the layout's placement and today's 512 KiB stack, and `main` waits for it (D5 "The render thread").
+  - Evidence: a thread's mask is fixed when it starts [facts §7, §8]; SDL takes the first thread that initializes it
+    as its main thread (`external/SDL/src/SDL.c:292-299`), and jsrf-native does not use `SDL_main`
+    (`host_native/main.cpp:40`), so the created thread can own SDL.
+  - So `--thread-layout default` keeps today's placement for every thread (the render thread at 160 on all CPUs), and
+    T3 compares the layouts and the game's CPU in one build. Separate builds were rejected because they would make
+    `default` differ from today and double T3's builds. The device check of the render thread's input and display is
+    T3's.
+- **N4 [minor] The logging-lock premise was false.**
+  - Confirmed: `warn_once` locks `warned_lock` on every call (`libs/xkrnl/src/kernel.cpp:166-173`), the back would call
+    it per skipped draw (`draw_recorder.cpp:42-44`) and per approximated filter (`draw_state.cpp:196`), and the host
+    log takes its mutex per line and flushes warnings under it (`host_common/log.cpp:62-69`).
+  - Applied, and taken one step further: the back keeps a local once-set, as proposed, and also never calls the
+    registered log function. First occurrences go into a fixed message ring that the front empties after each drain
+    and forwards to `warn_once`, so the back takes no logging lock even once. Drops are counted (D4.1).
+- **N5 [minor] The boost restore raced.**
+  - Applied: one atomic waiter count decides the level; the waiter that moves it from 0 raises, the one that moves it
+    to 0 restores, and each re-reads the count after its priority call and calls again while the level differs. The
+    last call to take effect therefore matches the final count, with no lock (D4.6 "Priority boost"). A doctest drives
+    it against a fake setter that reorders calls.
+- **N6 [minor] The staging ring's size and cost were inconsistent.**
+  - Applied: the ring holds the back's backlog, not a tick. Its size is the one of 256 KiB to 2 MiB with the lowest
+    capture plus read cost in S15, at most 2 MiB, inside the 7.2 MB the 40 MiB heap keeps free after D5a (D4.2). A full
+    ring waits only for room, not for everything, and a capture larger than the ring runs inline after a drain.
+  - The back's read of the ring is priced at 4-6 ms/MiB with PLD (9-13 without), not the warm 2.24 [facts §5], and
+    S15 measures it (c_read).
+  - G2a now separates the front's kept work (Xk) from its new capture copies (Xcap), and W_back adds the cross-core
+    read cost B × Δc for both arms, so G2a no longer leans toward building D4 (D1 "G2a").
+- **N7 [minor] D4a's run dedupe had gaps.**
+  - (a) Applied, by restriction: dedupe applies only to raw runs (the fixed-function append and the uncompacted
+    GPU-program append), whose bytes the key determines and which nothing rewrites later. Gathers, XYZRHW conversions
+    and CPU-program output are never deduplicated.
+  - (b) Applied: a run that overlaps a write-open range is neither entered nor reused. The table is also reset at the
+    tick check, so a reuse never spans an update.
+  - (c) Applied: T2a builds the kernel hook, the write-open state and the tick check when it builds dedupe, and runs
+    dedupe's tracer gate itself; T2 reuses them. T2a's tests cover the hooks' invalidations.
+  - (d) Applied: the hook is installed whenever dedupe or the lazy policy is on; under eager it invalidates dedupe
+    entries and raises no fence (D4.3 "Kernel hooks").
+  - Added: hooks run on whichever thread calls the kernel, so events from other threads reach the front's table through
+    a bounded multi-producer log; a full log clears the table, counted (D4a item 1).
+- **N8 [minor] Seven pairs lowered power under the every-pair rule.**
+  - Confirmed by simulation (200,000 evaluations a case): at σ 0.5 fps a 2% gain passes 60% with five pairs and 51%
+    with seven.
+  - Applied, as "at least k of n": windows with σ ≤ 0.6 E keep five pairs, all favouring; windows with
+    0.6 E < σ ≤ E take eleven pairs with at least nine favouring (no-op 0.36-0.93%, never above 67 in 2,048; a 2% gain
+    97.8% at σ 0.4 and 91.3% at σ 0.5); a window noisier than E is lengthened or moved (D0 rule 3). A paired t bound
+    was not chosen, because the sign count does not assume normal noise.
+- **N9 [minor] The host's refusal criterion differed from the translator's guard.**
+  - Resolved by T1 as it landed (`8a45369`): `plan_recompiled` skips a call-only row inside the code another
+    translation decoded from its entry with no gap (`DispatchEntry::code_bytes`), which is the instruction criterion,
+    not a function's extent. Such a row stays on as a translation, is never patched, and is counted in the boot's
+    `recomp:` line; the boot does not fail. The nine starts inside seven other functions' extents in
+    `symbols/functions.csv` are untouched (D3).
+- **N10 [minor] Base omitted T1.**
+  - Applied: base includes T1, now on main, so the live-row load and compare are in every base number, and free roam
+    and the stage compare with base like the other routes (D0 arms, rule 4).
+- **N11 [minor] Eager texture capture relied on a front mirror of the back's upload decision.**
+  - Applied: the front keeps a conservative superset (a header new to it, a changed Format, a Lock since the last
+    capture, and every bind of a texture that overlaps a surface ever bound as a render target), and a back that must
+    upload levels it was not given binds magenta and counts an eager texture miss, which must be 0 (D4.2 "Eager texture
+    capture", D0 rule 5).
+- **N12 [nit] Rule 1's description was imprecise.**
+  - Applied: D3 now states the landed rules, and says that at `a12967a` the decode fallback ran only when no row was
+    marked, and that `0x0021FF88` has 11 nonzero rows while its row 3, which is 0, stops with `game::unreachable`.
+
+T1's landing also changed the spec:
+
+- D3 is rewritten as done, citing `notes/2026-10-18-recomp-table-coverage.md`.
+- The committed routes are `tests/integration/inputs/garage_free_roam.txt` and `rokkaku_stage.txt`, not one
+  `free_roam.txt`. The free-roam window is `garage_free_roam.txt` ticks 3600-4400 (free roam at frames 3,400-4,500 on
+  the PC), and the stage window `rokkaku_stage.txt` ticks 5500-6500 (the stage at 5,100-10,500).
+- The six routes replace the five everywhere. T0a adds both routes to `integration_native`, which still runs
+  `new_game.txt` only, and T0b runs T1's device check, because nothing ran on the devkit.

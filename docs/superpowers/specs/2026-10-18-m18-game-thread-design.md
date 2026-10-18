@@ -1,7 +1,9 @@
 # M18: the game thread to 60 fps on the Cortex-A9
 
 Status: design, 2026-10-18, revised the same day after two adversarial reviews (a correctness lens and a performance
-lens, 28 findings; `notes/2026-10-18-m18-design-review.md` maps each finding to its resolution). Nothing is built.
+lens, 28 findings) and again after an independent re-check of that revision (one finding partly resolved, twelve new
+problems). `notes/2026-10-18-m18-design-review.md` maps each finding and problem to its resolution. Only Task T1 is
+built (on main at `8a45369`, M18-D3).
 Builds on M16 (clocks, DirectMemory, the dispatch page index, the four native installs, logic catch-up M16-D12) and M17
 (the gxm renderer, K1, zero-copy frame arenas M17-D5a). The facts it rests on, with their sources, are in
 `notes/2026-10-18-m18-game-thread-facts.md`, cited as [facts §n]; that note condenses four reader reports of 2026-10-17
@@ -38,10 +40,13 @@ with catch-up (M18-D0 pass rule 1).
 
 **Arms**
 
-- **Base**: the build at the end of Task T0a. That is M17's gxm renderer with K1 and M17-D5a, plus T0a's committed
-  instruments: the census, the audio counters and the scene signature, with the phase timers off.
-  - At HEAD `a12967a`, D5a exists only as spec text: there is no `arena_fence` in `libs/`, and `kHeapBytes` is still
-    64 MiB (`host_native/vita/budget.h:7`). Base waits for D5a.
+- **Base**: the build at the end of Task T0a. That is M17's gxm renderer with K1 and M17-D5a, plus T1's translator fix
+  (M18-D3), plus T0a's committed instruments: the census, the audio counters and the scene signature, with the phase
+  timers off.
+  - T1 is in base, not in the candidate. It changes every table jump's translation (a live-row load and compare), so
+    its cost is part of every base number, and free roam and the stage run on base at all.
+  - At HEAD `a12967a`, and still on main at `8a45369`, D5a exists only as spec text: there is no `arena_fence` in
+    `libs/`, and `kHeapBytes` is still 64 MiB (`host_native/vita/budget.h:7`). Base waits for D5a.
   - K1 and D5a together have never been measured [facts §5]. T0b re-baselines this build.
 - **Candidate**: the same `jsrf.cfg` with M18's options at their defaults.
 
@@ -68,11 +73,17 @@ Both arms use:
 | garage | fast_route213 frames 1531-1621 | frame | the talk's speech bubble: 79.2 draws |
 | gameplay | fast_route213 frames 1681-2941 | frame | the garage talk on the PC: 71.9 draws [facts §1] |
 | attract | `none.txt` frames 2942-6000 | frame | 310 draws a frame in the census; T0b names the scene |
-| free roam | `free_roam.txt` ticks 3800-4600 | tick | garage free roam: 81 draws a tick in the trace |
-| stage | `free_roam.txt` ticks 5300-6300 | tick | Rokkaku-dai Heights: 212 draws a tick in the trace |
+| free roam | `garage_free_roam.txt` ticks 3600-4400 | tick | garage free roam: 81 draws a tick in the trace |
+| stage | `rokkaku_stage.txt` ticks 5500-6500 | tick | Rokkaku-dai Heights: 212 draws a tick in the trace |
 
 With `--catch-up 3` every window is selected by tick, using the pacing line's tick field (M18-D10). Frame numbers no
 longer follow scene time with catch-up on (measurement note, rule 3).
+
+The last two windows use T1's committed routes (`tests/integration/inputs/`, M18-D3). On the PC, garage free roam runs
+from frame 3,400 to 4,500 of `garage_free_roam.txt`, and the stage from frame 5,100 to 10,500 of `rokkaku_stage.txt`
+(`notes/2026-10-18-recomp-table-coverage.md`, the routes' headers). Each window keeps a margin inside its scene for the
+device's different loading ticks. The draws a tick in the table come from the trace's private route [facts §1, §3];
+T0b counts them again on the committed routes, and the scene signature rejects a run that lands elsewhere.
 
 **Scene signature.** The device's landing in these windows is unverified: its loading ticks differ from the PC's, and
 free roam is driven by the stick [facts §1]. So every timing run logs, per window:
@@ -105,37 +116,51 @@ word that does, found on the hybrid host and logged as a number.
 3. **Per mechanism.** Each mechanism's task names its target window in the plan before its first device run. That is
    the goal window (gameplay, free roam or stage) where T0b predicts its largest gain.
 
-   A mechanism becomes a default only when all of these hold, against the build before it, in at least five
-   interleaved pairs in its target window:
-   - every paired difference favours it;
+   A mechanism becomes a default only when all of these hold, against the build before it, in its target window:
+   - the paired differences favour it, by the window's sign rule below;
    - the median paired difference is at least E, which is 1% of the base value;
    - rule 2 holds.
 
-   Error rates, simulated with independent normal run noise:
-   - at the noise M17 measured in gameplay (σ about 0.1-0.2 fps; spreads 0.05-0.40), a change that does nothing passes
-     in at most 0.02% of evaluations. It can never pass in more than 1 in 32, the chance that the sign rule alone
-     passes;
-   - a real 2% gain passes in more than 99%;
-   - rule 2, over its 14 comparisons with the repeat, failed a change that does nothing in none of 4,000 simulated
-     evaluations;
-   - at σ 0.5 fps a 2% gain passes only 60% of the time, so a window that noisy gets seven pairs.
+   The sign rule depends on σ, the standard deviation of base's run values in the window, which T0b measures. The plan
+   records each target window's σ and rule before the first device run.
+   - **σ ≤ 0.6 E** (0.29 fps in gameplay; M17 measured σ about 0.1-0.2 fps, spreads 0.05-0.40): at least five
+     interleaved pairs, and every paired difference favours it.
+   - **0.6 E < σ ≤ E**: eleven interleaved pairs, of which at least nine favour it. Past 0.6 E the first rule's power
+     falls fast (a 2% gain passes in 92.8% of evaluations at σ 0.3 fps, 76.5% at 0.4 and 60% at 0.5), and more pairs
+     under the every-pair rule lower it further, not raise it: 51% with seven pairs at σ 0.5.
+   - **σ > E**: the window is too noisy for rule 3. T0b lengthens it, or moves it within its scene, until σ ≤ E.
+
+   Error rates, simulated with independent normal run noise (200,000 evaluations a case; base 47.76 fps, E = 1%, rules
+   2 and 3 together):
+
+   | Rule | σ (fps) | A change that does nothing passes | A 2% gain passes |
+   |---|---|---|---|
+   | five pairs, all favour | 0.2 | 0.02-0.03% | 99.7% |
+   | five pairs, all favour | 0.25 | 0.13% | 97.7% |
+   | eleven pairs, nine favour | 0.4 | 0.36% | 97.8% |
+   | eleven pairs, nine favour | 0.5 | 0.93% | 91.3% |
+
+   - Whatever the noise, a change that does nothing can never pass in more than 1 in 32 under the first rule, or 67 in
+     2,048 (1 in 31) under the second: the chance that the sign rule alone passes.
+   - Rule 2, over its 14 comparisons with the repeat, failed a change that does nothing in none of 4,000 simulated
+     evaluations.
 
    D5 is an enabler rather than a lever:
    - on its own it is held only to rules 2 and 5, because its own expected gain is 0 to 0.5 ms;
    - D4's thread mode is measured with D5 on (D4.6).
 4. **Correctness.** Checked twice: with every M18 option off, and with every one on.
-   - Deterministic guest hash logs and probes are byte-identical to base on fast_route213, attract, `new_game.txt` and
-     `save_game.txt`.
-   - On `free_roam.txt` they are compared with the hybrid host's pristine run instead, because base traps there before
-     T1.
+   - Deterministic guest hash logs and probes are byte-identical to base on the six routes: fast_route213, attract,
+     `new_game.txt`, `save_game.txt`, `garage_free_roam.txt` and `rokkaku_stage.txt`. Base runs the last two because
+     it includes T1, whose own check tied them to the hybrid host's pristine run (M18-D3).
    - Both hold on the hybrid host, jsrf-native x64, Linux GCC and Clang, and the Vita.
    - `integration_native`, `integration_diff` and `integration_lockstep` pass.
    - The `--record-frames` frame lists are byte-identical to base in every recorder mode and capture policy, because D4
      leaves the arena's bytes unchanged (D4.2).
    - With D4a's run dedupe on, the frame lists differ by design, but probes and hash logs must still match.
 5. **Normal-mode safety.** A normal-mode device run of every route must show:
-   - zero in each of D4's must-be-zero counters (D10): lost wakes, lazy jobs past their tick, foreign D3D entries,
-     unwaitable fences, and the mismatches of both checks (`--d3d-recorder-check`, `--dedupe-check`);
+   - zero in each of D4's must-be-zero counters (D10): lost wakes (D4.6's skipped posts, not its timeout wakes), lazy
+     jobs past their tick, foreign D3D entries, unwaitable fences, eager texture misses, the back's heap allocations
+     after frame 600, and the mismatches of both checks (`--d3d-recorder-check`, `--dedupe-check`);
    - D5's audio thresholds met.
 
 If pass rule 1 fails after T7:
@@ -161,14 +186,14 @@ If pass rule 1 fails after T7:
 | Scratch both phases write | the matrix stack `0x00264C04`/`0x00264C10`; `0x00231D40` (an immediate in 17 functions); `0x00264BB4`; `0x00264BD8`; per-object matrix palettes | [facts §4] |
 | Dynamic vertex-buffer brackets | `NtProtectVirtualMemory` in the draw: 4.3 a tick in the title, 0.69 in free roam, none in the talk or the stage. Two of the six callers are separate open and close methods. | [facts §1, §3] |
 | Cores in gameplay | Render thread about 85% of one core (17.8 of 20.9 ms, of which about 2.4 ms is fence-wait idle). DPC and mix about 18% at 333 MHz; `SceShellMain` 157 ms a second on a core; the third core unmeasured. Nothing is pinned except libgxm's display queue. | [facts §5, §7] |
-| Free roam does not run natively | Three translator defects; Task T1 is fixing them now | [facts §9] |
+| Free roam did not run natively | Three translator defects at `a12967a`. Task T1 fixed them on main at `8a45369`, and both committed routes now run to their end on the PC | [facts §9], `notes/2026-10-18-recomp-table-coverage.md` |
 
 ## Decisions
 
 ### M18-D1: measure first (Tasks T0a and T0b), with stop rules
 
-T0a commits the instruments, with tests. T0b runs them on the device on base, after T1, because free roam and the
-stage need T1's translator fix.
+T0a commits the instruments, with tests. T0b runs them on the device on base, which includes T1's translator fix
+(done), because free roam and the stage need it.
 
 **Instruments committed in T0a**
 
@@ -205,6 +230,10 @@ stage need T1's translator fix.
 - **Audio counters and CRI timestamps** (D5). The kernel stamps each `NtResumeThread` of a suspended thread and that
   thread's return from its `NtSuspendThread`, so the ADX server's wake-to-run latency per resume is measured.
 - **The scene signature** (D0) and **the pacing line's tick field** (D10).
+- **The committed routes in `integration_native`.** T1 verified `garage_free_roam.txt` and `rokkaku_stage.txt` by hand
+  (M18-D3), and `integration_native` still runs `new_game.txt` alone (`tests/integration/test_native.cpp:28`, `:47`).
+  T0a adds both routes to it, from a warm snapshot on which they reach free roam and the stage (T1's runs used one made
+  by `jsrf.exe` with `new_game.txt`), because pass rule 4 rests on them.
 
 **Scratch tools for T0b** (not committed)
 
@@ -212,7 +241,9 @@ stage need T1's translator fix.
 - S15, a two-core push microbenchmark;
 - run c's interference helper.
 
-**Device runs (T0b).** They use `--catch-up 1`, per window, on fast_route213, attract and `free_roam.txt`:
+**Device runs (T0b).** First, T1's device check (M18-D3): both committed routes run to their end in deterministic mode
+with the PC's hash log. Then, with `--catch-up 1`, per window, on fast_route213, attract, `garage_free_roam.txt` and
+`rokkaku_stage.txt`:
 
 | Run | What it gives |
 |---|---|
@@ -221,7 +252,7 @@ stage need T1's translator fix.
 | c. b plus a scratch helper on CPU2 | The helper copies the window's mean run bytes per tick into a `USER_RW_UNCACHE` block during the draw phase. **I_c** = draw(c) − draw(b). It is only a lower bound of the bus interference: its source is warm and private, it writes in one burst, and the discard world's bus is quieter than production's. S14 measures the real interference. |
 | d. census and profiles, with the timers, nothing pinned | Per-CPU idle, for the whole frame and inside the draw phase; per-thread run clocks and CPUs; per-thread PC samples (Razor without scopes); the render loop's waits; the G1 signals. |
 | e. counts per tick (scratch build) | Host crossings by entry. `__emutls_get_address` calls (`-Wl,--wrap`). xd3d8 calls by D4 class, and jobs. Fences by kind (Lock, protect to writable, protect to read-only, free, file read) and their ranges. Captured bytes: indices, UP vertices, shadow captures, pointer arguments. Vertex-run bytes per frame, total and unique, keyed by (stream Data, lo, hi, stride) and reset at every Lock, protect and Swap. NV2A draws and their heap allocations. The snapshot reuse hit rate. Texture uploads. Peak job and staging bytes per tick. |
-| S15. push microbenchmark (scratch app, two cores) | **c_push**: the front's cost per job, with the real job record size, the release store and D4.6's handshake. **c_capture**: the cached staging copy rate per MiB at the ring's size. **c_compare**: the shadow compare per draw. |
+| S15. push microbenchmark (scratch app, two cores) | **c_push**: the front's cost per job, with the real job record size, the release store and D4.6's handshake. **c_capture**: the front's copy rate per MiB into the cached staging ring. **c_read**: the back's copy rate per MiB, with PLD, from ring bytes the front has just written on its own core into the uncached arena. Both rates at ring sizes of 256 KiB, 512 KiB, 1 MiB and 2 MiB; the size with the lowest c_capture + c_read is the ring's (D4.2). **c_compare**: the shadow compare per draw. |
 
 The results go into `notes/<date>-m18-game-thread-profile.md`.
 
@@ -236,24 +267,32 @@ The results go into `notes/<date>-m18-game-thread-profile.md`.
 | **G4, ports** | A game-thread function is at least 2% of the game thread's samples in gameplay, free roam or the stage. | It becomes a D8 candidate. |
 | **G5, milestone** | Evaluated at the end of T0b, and again after S14. Below. | The spec is revised before T2a, or before T2. |
 
-**G2a.** This is the recorder's full net prediction, per window, at the 16.68 ms target frame:
+**G2a.** This is the recorder's full net prediction, per window and per capture policy (D4.0), at the 16.68 ms target
+frame:
 
-G = X_direct − Xc − N_jobs × c_push − T_tail − F_fence − I_c
+G = X_direct − Xk − Xcap − N_jobs × c_push − T_tail − F_fence − I_c
 
 - **X_direct** comes from run b.
-- **Xc** is what the front keeps: the captured bytes from run e times c_capture, N_draws × c_compare, and the work
-  D4.1 leaves on the front.
+- **Xk** is today's work that the front keeps: N_draws × c_compare, and the rest of what D4.1 leaves on the front.
+- **Xcap** is the front's new work, the capture copies: run e's captured bytes times c_capture. It is not part of
+  X_direct, so it is not subtracted from the moved work below.
 - **N_jobs** comes from run e, and **c_push** from S15.
 - **T_tail** is the back's work left at Swap, plus the cost of waking the front:
   - T_tail = max(0, W_back − A_draw) + the wake cost;
-  - W_back = X_direct − Xc is the moved work;
+  - W_back = (X_direct − Xk) + B × Δc is the moved work, at the back's cost. B is the bytes the back reads that the
+    game thread's core wrote just before: every captured byte, and under lazy also the vertex runs and texture levels
+    it reads from guest memory. Δc is what reading them on another core adds: S15's c_read less the warm copy rate.
+    Until S15, the planning value is 4-6 ms/MiB (a copy with PLD from bytes in no cache of the copying core) less 2.7
+    (from a warm source) [facts §5]. Today the game thread reads those bytes warm, so taking W_back as the front's own
+    cost would understate the back's work and T_tail, and lean G2a toward building D4;
   - A_draw is the CPU time the back can get inside the draw phase: the sum, over the two CPUs other than the game
     thread's, of max(0, idle_draw(c) − ΔD). Here idle_draw(c) comes from run d, and ΔD is the base frame's excess over
     16.68 ms. This assumes the other threads' work per tick is unchanged, so their idle time shrinks as the frame does;
   - the wake cost is 0 when the front spins, and 0.1-1.9 ms otherwise (MH3's measured parked wake, [facts §8]).
 - **F_fence** is run e's fences a tick, times the back's mean backlog at a fence. Because the ring is in call order, a
   fence waits for every earlier job, so the backlog is predicted as half the tick's moved work. This is zero under the
-  eager capture policy, which has no range fences (D4.0).
+  eager capture policy, which has no range fences (D4.0). Waits for room in a full ring (D4.2) are not predicted: S14
+  measures them at S15's ring size.
 - **I_c** comes from run c.
 
 G2a holds when both of these are true in gameplay, free roam or the stage:
@@ -324,82 +363,90 @@ Why the pipelined draw is rejected for M18:
    instrumented shares). That is a larger cut than D4's. But reasons 1-5 make it a different game that no lockstep
    tool can check, while D4 keeps the game exact.
 
-### M18-D3: the translation reaches free roam (Task T1, in progress)
+### M18-D3: the translation reaches free roam (Task T1, done)
 
-Task T1 is being implemented now by another agent, in the worktree `C:/Users/jaylo/jsrf-wt/recomp-coverage` (branch
-`claude/wt-recomp-coverage`). This section is its contract, and its tests are the gate. [facts §9] found three
-defects, and a Vita build stops at the same places.
+Task T1 is on main at `8a45369` (commits `a41efb9` to `8a45369`). Its note, `notes/2026-10-18-recomp-table-coverage.md`
+(cited here as [coverage]), records the defects, the changes to `tools/recomp/`, the coverage guard, a whole-binary
+audit, what the guard leaves unchecked and why, and the PC verification. This section states what later tasks rely on,
+in the form that landed. The code it cites is main's at `8a45369`. [facts §9] describes the defects at `a12967a`.
 
-**Rule 1: table jumps read the live row.** Every `jmp [index*4 + table]` translates to code that reads the live table
-dword at the index through translated memory. The tables are in `.data` and writable. Then:
+**Rule 1: table jumps read the live row.** Every `jmp [index*4 + table]` reads the live table dword at the index through
+translated memory, because the tables are in `.data` and writable. Then:
 
-- a dword equal to a target the translator resolved goes straight to it: a label in the function, or a direct tail
-  call to a translated function;
-- any other nonzero dword leaves through the dispatch table as an indirect tail jump (`JSRF_RC_TAIL_INDIRECT`), as
-  the original's jump would reach it. A value with no translation stops the run with M14-D12's `TRAP` line;
-- a zero dword stops with `game::unreachable`, naming the site and the index (the original would jump to address 0).
+- a row that is a label of the function is a `goto`;
+- a row that is another function's entry, or code outside the function's extent, is a tail call;
+- a zero row stops with `game::unreachable` (the original would jump to address 0);
+- any other row, which the game wrote into the table later, leaves through the dispatch table as an indirect tail
+  jump (`JSRF_RC_TAIL_INDIRECT`). A value with no translation stops the run with M14-D12's `TRAP` line. With values on
+  the static x87 stack this case stops instead.
 
-The trace used this default privately, as "an indirect tail call". The rows translated statically are the ones rule 2
-allows. When no bound check exists, they are the rows the old walk finds: the rows `calls.csv` marks, then the rows
-that decode as code near the jump (`tools/recomp/flow.py:150-176`). These stay direct targets, and rule 1's default
-covers every other row. Table `0x0021FF88`, whose unbounded switch at `0x00100773` trapped, now reaches all 12 rows,
-the bare-`ret` row `0x00011C90` included.
+**Rule 2: which rows are translated statically.** The checks on every path to the jump bound the rows
+(`tools/recomp/tables.py`; the forms are [coverage]'s table):
 
-**Rule 2: the bound check sets the count.** When `cmp r, n` and a conditional branch on its result dominate the jump:
+- `cmp r, n` with `ja` (fallen through) or `jbe` (taken) gives rows 0 to n, and with `jae` or `jb` rows 0 to n-1;
+- masks, byte tables after the check, and negative indices have their own forms, and a merge takes the union of its
+  paths' rows;
+- `0x0004EF90`'s guard is `cmp eax,0x15; jae` at `0x0004EF93`-`0x0004EF96`, so it has 21 rows, and its row 21
+  (`0x001CAAF0`) is not a target. Its seven rows outside its extent are functions of their own now.
 
-- `ja`/`jbe` (the default taken above n) give n+1 rows;
-- `jae`/`jb` give n rows;
-- rows past the bound are never read.
+With no bound, the rows are read from the table's start while the export marks them, or while they are zero or a known
+start (read again after discovery), with trailing zeros dropped. Failing that, they are read while they are code near
+the function. Rule 1 covers every row this misses.
 
-`0x0004EF90`'s guard is `cmp eax,0x15; jae` at `0x0004EF93`-`0x0004EF96`, so it has 21 rows, and its row 21
-(`0x001CAAF0`) is not a target. Every row inside the bound is a target. It is translated as a label or a tail call, or
-discovered as a function (spec M14-D12) when it starts no known one. That gives `0x0004EF90`'s seven missing targets
-their translations.
+The previous revision described the old walk inexactly. At `a12967a`, `flow._switch` took the marked rows, and fell
+back to the rows that decode as code near the jump only when no row was marked (`tools/recomp/flow.py:160-174` there).
+Table `0x0021FF88` (the jump at `0x00100773`, which has no bound) now gets its 11 nonzero rows as cases, the bare-`ret`
+row `0x00011C90` included. Its row 3 is 0, so it stops with `game::unreachable`. On the XBE there are 471 table jumps:
+451 bounded and 20 unbounded.
 
-**Rule 3: a start inside an instruction is not a start.** Take a function start from `functions.csv`,
-`discovered_functions.csv` or `gaps.py` that lies strictly inside an instruction of the code running into it. It does
-not end that code. It is emitted with neither `kEntryFunctionStart` nor `kEntryCallOnly`
-(`game/include/game/recomp/runtime.h:30-33`), and `recomp_manifest.txt` reports the overlap. As a result:
+**Rule 3: a start inside another function's instruction is demoted.**
 
-- `0x000FFFD0` is found (vtable entry `0x001D1CBC`);
-- `FUN_00100000` is no longer a call-only start. Ghidra made it from the flag constant in `test eax,0x100000`, and it
-  starts inside `0x000FFFFF`'s `movzx`. Without this rule, the hybrid host's `--recompiled` and `--ab recompiled` would
-  patch a JMP into `0x000FFFD0`'s body (`host/patch/recompiled.cpp:91-106`).
+- A discovery candidate whose instruction runs over a known start claims that start's code, so `0x000FFFD0` is found
+  (vtable row `0x001D1CBC`, 1,509 bytes).
+- The translator demotes every entry that lies strictly inside another translated function's instruction. The entry
+  keeps its translation, but it is neither a function start nor call-only
+  (`game/include/game/recomp/runtime.h:32-39`). On the XBE that is `0x00100000` alone, Ghidra's `FUN_00100000`, which
+  starts inside `0x000FFFFF`'s `movzx`.
+- The Ghidra project is unchanged (AGENTS "Working with Ghidra").
 
-The fix is in the translator. The Ghidra project is unchanged (AGENTS "Working with Ghidra").
+**The hybrid host's check uses the same criterion.** `plan_recompiled` never patches a call-only row that lies inside
+the code another translation decoded from its entry with no gap (`DispatchEntry::code_bytes`;
+`host/patch/recompiled.cpp:84-95`, `:113-116`).
 
-**Rule 4: guards.** The translator fails, naming the site, in three cases:
+- A translation's decode stops at every other entry it reaches. So a row inside its decoded code lies inside one of
+  its instructions: rule 3's criterion, not a function's extent.
+- Extents that overlap in `symbols/functions.csv` without this defect are untouched, because each decode stops at the
+  inner start. Nine starts there lie inside seven other functions' extents, among them `0x00052090` inside
+  `0x00052050`'s 755 bytes, `0x0017E6F3` inside `0x0017E64C`, and `0x001811EE` inside `__lseek`.
+- Such a row is skipped and counted: it stays on as a translation, it is never patched (`RecompiledPlan::inside`), and
+  the plan's log line counts it. The boot does not fail. `tests/host/test_recompiled.cpp` covers it.
 
-- (a) a bounded table whose rows inside the bound do not all translate;
-- (b) a table jump without rule 1's default (by construction there is none);
-- (c) a call-only or patched start strictly inside another translated function's instruction.
+**Rule 4: the coverage guard.** The generation fails, naming each target, when a target the game reaches through data
+has no translation: a table jump's case, a vtable row, a call table's row, a function pointer's value, or a registered
+routine (`tools/recomp/coverage.py`). [coverage] lists what the guard does not require, and why. Nothing is missing on
+the XBE, and `TRANSLATION_FORMAT` is 5.
 
-The hybrid host also refuses to patch a call-only row that lies inside another function's extent (`plan_recompiled`),
-with a test in `tests/host/`.
+**The routes.** Both are committed in `tests/integration/inputs/`, hold pad timings only (spec M4a), run from a warm
+`--userdata` snapshot, and replace the previous revision's single `free_roam.txt`:
 
-**Tests.** AGENTS "Recompiling game code": the translator test comes first.
+- `garage_free_roam.txt`: fast_route213, the rest of the garage talk, then garage free roam from frame 3,400 to 4,500
+  (`0x00100770`'s state dispatch and the vtable row `0x001D1CBC` first run there). It leaves for Rokkaku-dai Heights at
+  about frame 4,600 and pushes into the stage's first wall. `--run-for 160`.
+- `rokkaku_stage.txt`: the same to poll 4640, then a stage pattern from frame 5,100 to 10,500. `--run-for 190`.
 
-- Fixtures in `tests/recomp/fixtures.py`:
-  - an unbounded table with a zero row and an unmarked row, the `0x0021FF88` shape;
-  - a `jae`-bounded table followed by a non-code dword, the `0x001FA008` shape;
-  - a `ja`-bounded table;
-  - an under-filled bounded table that must fail;
-  - a bogus start inside an instruction.
-- Their behaviour in `tests/game/test_recomp_fixtures.cpp`: the default reaches a row the walk never saw, and a row the
-  program rewrites is followed.
-- The translator's decisions in `tools/recomp/test_recomp.py`.
-- `TRANSLATION_FORMAT` raised, and `tests/recomp/generated/` regenerated.
+**Verification on the PC** ([coverage], "Verification"). It was run on both routes, deterministic, unpaced and with
+`--renderer null`:
 
-**The route.** It is committed as `tests/integration/inputs/free_roam.txt`. It holds pad timings only (spec M4a) and is
-derived from the trace's private `route_m18.txt`: fast_route213, A presses to finish the talk, then the left stick
-forward with alternating turns. It reaches garage free roam by tick 3800 and Rokkaku-dai Heights by tick 5300 [facts
-§1]. If T1 lands without the route, T0a adds it.
+- the hybrid host's `--recompiled all --stack-scrub` hash log equals its pristine log on all 9,591 and 11,389 frames;
+- jsrf-native with every override equals the hybrid host's `--recompiled all` log on every frame, and so does
+  jsrf-native with `--replacements none`;
+- `--ab recompiled --ab-every 1` ran `garage_free_roam.txt` to its end with no exit code 5.
 
-`integration_native` gains the route: jsrf-native's deterministic hash log must match the hybrid host's
-`--recompiled all` log.
+**What T1 leaves to M18.**
 
-**Device.** The route runs to its end in deterministic mode with the PC's hash log. Free roam and the stage get their
-base numbers in T0b.
+- The routes are in no ctest. T0a adds them to `integration_native` (D1).
+- Nothing ran on the devkit. The routes' device check moves to T0b: each route runs to its end in deterministic mode
+  with the PC's hash log.
 
 ### M18-D4: the Direct3D recorder (Tasks T2 and T4)
 
@@ -410,11 +457,11 @@ xd3d8 does behind each Direct3D call moves.
 
 | Policy | The front copies at the call | The back reads |
 |---|---|---|
-| `eager` | Everything a job reads: shadow bytes, header fields, pointer arguments, indices, UP vertices, each draw's vertex run ([lo, hi] × stride), and the levels of any dirty texture it binds. | Only the job ring, the staging ring and host state. No guest memory. |
+| `eager` | Everything a job reads: shadow bytes, header fields, pointer arguments, indices, UP vertices, each draw's vertex run ([lo, hi] × stride), and the levels of every texture it binds that the back may upload (D4.2). | Only the job ring, the staging ring and host state. No guest memory. |
 | `lazy` | The same, except vertex runs and texture levels. | Vertex runs and texture levels from guest memory, under D4.3's fences and D4.4's invariant. |
 
 Eager needs no range fence and no lazy-read invariant, because nothing the back reads can change. Its price is a
-cached copy of every run on the game thread, into a staging ring sized to stay in the L2 cache.
+cached copy of every run on the game thread, into the staging ring (D4.2), and the back's cross-core read of it.
 
 Lazy moves the whole append. It rests on one argument: the game rewrites a draw's vertex data only through calls the
 host sees. M16's lifetime audit 325 found that this does not hold across frames: "raw Data pointers escape,
@@ -427,7 +474,7 @@ header/payload aliases remain writable" [facts §6]. D4.4 states the within-fram
   a helper thread through an SPSC queue and drained at Swap. The front reserves each range with `allocate`, so the
   offsets do not change, and the helper writes it.
 - It has two arms. In the lazy arm the helper reads the guest bytes. In the eager arm the front copies them into a
-  cached ring, and the helper copies the ring into the arena.
+  cached ring at S15's size (D4.2), and the helper copies the ring into the arena.
 - The helper runs where D5 puts the recorder, with D5's layout.
 - It is measured in gameplay, heavy, free roam and the stage: at least five interleaved pairs per arm against base,
   with the census and the helper's tail at Swap.
@@ -438,8 +485,9 @@ S14 measures, in one number per arm, what G2a predicts from parts:
 - the moved appends;
 - less the front's pushes, the tail and the bus interference (S6 measured +44% on a CPU0 pointer chase while CPU1
   copied into uncached memory);
-- and, for lazy, less the cross-core reads of vertex lines the game thread just wrote (9-13 ms/MiB from a source in no
-  cache of the reading core) [facts §5].
+- and less the cross-core reads: for lazy, of vertex lines the game thread just wrote; for eager, of the ring the front
+  just wrote. A copy from a source in no cache of the copying core costs 9-13 ms/MiB, or 4-6 with PLD, against 2.7 from
+  a warm source [facts §5].
 
 **The decision (G2b).** D4 is built with the arm that passes pass rule 3 in its target window.
 
@@ -451,9 +499,11 @@ S14 measures, in one number per arm, what G2a predicts from parts:
 
 - The **front** runs on the thread that calls Direct3D. That is the game thread; CRI's vsync threads call only
   `BlockUntilVerticalBlank` [facts §3].
-- The **back** runs on the recorder thread, or inline.
-- Each entry runs its front part, then queues its back part as a job.
-- Jobs go through one single-producer, single-consumer ring, in call order.
+- The **back** runs on the recorder thread (`thread`), on the thread whose fence needs it (`deferred`), or inside each
+  call (`inline`) (D4.5).
+- Each entry runs its front part, then hands its back part over as a job.
+- In `thread` and `deferred` mode, jobs go through one single-producer, single-consumer ring, in call order. In `inline`
+  mode each job runs at once (D4.2).
 - The ring's release store orders every earlier guest store before the back's reads. ARMv7 needs that barrier, because
   translated stores are plain [facts §7].
 
@@ -461,7 +511,7 @@ Every piece of xd3d8 state has one owner:
 
 | State | Owner | Notes |
 |---|---|---|
-| `Shadows g_shadows` (`0x0019DCE0`-`0x0019E340`), `shadows()` | front | Guest-visible. The back reads a captured copy. |
+| `Shadows g_shadows` (`0x0019DCE0`-`0x0019E340`), `shadows()` | front | Guest-visible. The back reads them through a view: a captured copy, or a direct view in `inline` mode. |
 | `Device::params`, `token`, `refcount`, `front`, `back[2]`, `depth`, `render_target`, `depth_target`, `tiles` | front | `Get*` results and out-parameters |
 | `Device::frames_presented` | front | Swap's result. The BeginFrame job carries the number that `frame()` reads today (`present.cpp:67-68`). |
 | `Device::vblank` | front | Atomic. CRI's vsync threads wait on it. |
@@ -470,7 +520,10 @@ Every piece of xd3d8 state has one owner:
 | `Device::immediate` (Begin/End) | front | The front accumulates the values; End's job carries the vertices. |
 | `Device::recording`, `recording_open`, `pass_target`, `last_frame_draw_bytes`, `last_frame_draws` | back, from the recording's acquire to Swap's drain | The front acquires the recording (`frame_builder.cpp:11-14`) and hands it over in a job. After the drain, the front pushes it as today. |
 | `render_targets` (`RenderTargets`) | back | |
-| `texture_cache` (`TextureCache`) | back | Lock's `mark_texture_dirty` becomes a job. The front keeps its own dirty set for eager capture. |
+| `texture_cache` (`TextureCache`) | back | Lock's `mark_texture_dirty` becomes a job. |
+| the eager texture marks | front | Which bound textures the back may upload, kept by the front for eager capture (D4.2). |
+| D4a's dedupe table | front | Each key names the earlier run's job; the back maps that job to its arena range (D4a). |
+| the back's log once-set and message ring | back; the front empties the ring | Logging without a lock on the back (below). |
 | `draw_cache` (`DrawStateCache`), `stats` (`DrawStats`) | back | The front reads `stats` after Swap's drain, for the `d3d: draws` line. |
 | `g_vertex_handles`, `g_pixel_handles` (`shaders.cpp:66-67`) | front | |
 | `g_vertex_states` (`HostTable<VertexShaderState>`, `shaders.cpp:70`) | front | Jobs carry a `const VertexShaderState*`. `DeleteVertexShader` retires the record to a list that is freed after the next Swap's drain. |
@@ -480,16 +533,39 @@ Every piece of xd3d8 state has one owner:
 | `g_services`, the default-state tables `g_tables` | set before the guest starts | Read-only afterwards. |
 | `g_device_created` | front | Set at CreateDevice, before any job. |
 
-**What the back may touch.** The back reads no guest memory and calls no kernel service, except through two doors:
+**What the back may touch.** The back reads guest memory only through views the front gives it, calls no kernel
+service, and takes no lock another thread takes.
 
-- `lazy_read(range)`, under the lazy policy only. In debug and test builds it asserts that a pending job registered
-  the range;
-- logging, through a log function the host registers. It forwards to `xkrnl::log` and `warn_once`, which take leaf
-  locks, and only on a message's first occurrence.
+- **Views.** Every byte a job reads arrives as a view: a host pointer and a size that the front made at the call. A
+  view is one of three kinds:
+  - *staged*: a copy in the staging ring (D4.2), in `thread` and `deferred` mode;
+  - *lazy*: guest memory, under the lazy policy in `thread` and `deferred` mode, read under D4.3's fences and D4.4's
+    invariant;
+  - *direct*: guest memory or the shadows, in `inline` mode only, where the job runs inside its own call.
+
+  The back reads a lazy or direct view through `lazy_read`. In debug and test builds it asserts that a pending job
+  registered a lazy view's range, and that a direct view belongs to the job running inside its call.
+- **Logging.** The back never calls `warn_once` or `xkrnl::log`.
+  - `warn_once` locks `warned_lock` on every call, not only on a message's first occurrence
+    (`libs/xkrnl/src/kernel.cpp:166-173`). The back would reach it on every skipped draw, such as the range skips the
+    title has (`libs/xd3d8/src/draw_recorder.cpp:42-44`), and on every draw with an approximated filter
+    (`draw_state.cpp:196`).
+  - The host's log takes its mutex for every line, and flushes warnings to the file under it
+    (`host_common/log.cpp:62-69`).
+  - Instead, the back keeps its own once-set of (function, value) pairs. It is a fixed table reserved at boot that only
+    the back touches, so a repeat costs one lookup and no lock.
+  - A first occurrence goes into a fixed message ring (single producer, single consumer), also reserved at boot. The
+    front empties it after each drain and passes each message to `warn_once` or `xkrnl::log` on its own thread, so the
+    kernel's set still removes duplicates across the front and the back.
+  - A full ring or once-set drops the message, and the drop is counted (D10).
+  - In `inline` mode the back runs on the front's thread, and its log function forwards directly, as today.
+  - The previous revision accepted logging's locks as "taken only on a message's first occurrence". That premise was
+    false.
 
 This is enforced at compile time. The back is its own CMake target, `xd3d8_back`, whose include path holds neither
-xmem's headers, nor xkrnl's, nor the shadows', so a direct read does not compile. It works on captured values in its
-own structures, never on guest-layout records. A CMake test checks the include path.
+xmem's headers, nor xkrnl's, nor the shadows', so it can neither name a guest address nor log through the kernel. It
+works on views and on captured values in its own structures, never on guest-layout records. A CMake test checks the
+include path.
 
 Through captures, the back still receives everything today's recording path reads live:
 
@@ -510,14 +586,36 @@ foreign D3D entry. The count must be 0 on every route (D0 rule 5), because front
 xd3d8's exact-table test (`tests/xd3d8/test_replacements.cpp`, 92 rows) gains a class for every row: front only, front
 plus job, or fence (on everything, or on a guest range).
 
-**D4.2 Captures and the staging ring.** The front writes what it captures into a staging ring in cached memory. The
-ring has a fixed size, allocated at boot from T0b's peak captured bytes a tick with a margin of 1.5.
+**D4.2 Captures and the staging ring.** In `thread` and `deferred` mode the front writes what it captures into a
+staging ring in cached memory.
+
+- **Size.** The ring holds the back's backlog, not a whole tick.
+  - Under eager every vertex run is captured: about 1.17 MiB a frame in gameplay and 5.17 MiB in heavy [facts §5].
+    A ring sized from a tick's peak with a margin of 1.5, as the previous revision had it, would be about 1.8-7.8 MiB.
+    That is beyond the L2 cache it claimed to stay in, and for heavy beyond the 7.2 MB the 40 MiB heap keeps free
+    after D5a (`specs/2026-10-17-m17-native-gxm-renderer-design.md:432-434`).
+  - The ring's size is fixed at boot. It is whichever of 256 KiB, 512 KiB, 1 MiB and 2 MiB has the lowest
+    c_capture + c_read in S15, and it enters the heap ledger (D4.7).
+  - On desktops, where memory is not the limit, it is sized from T0b's peak captured bytes a tick with a margin of
+    1.5, so `deferred` mode reaches each fence with the tick's jobs still pending.
+- **A full ring waits for room.** When a capture does not fit, the front waits until the back's progress frees the
+  bytes it needs. That is a wait for the oldest jobs, not for everything. A full job ring waits the same way. Both
+  waits are counted, with their time, and S14 measures them. In `deferred` mode the same event runs the back until the
+  room exists, so deferred mode cannot hang on a full ring.
+- **A capture larger than the whole ring** cannot wait for room, for example the levels of a large texture under
+  eager. The front drains the back and runs that job as `inline` mode does, with direct views. That is exact, because
+  no earlier job is pending. It is counted as staging oversize.
 
 Captures never go into the uncached arena, because the back reads every captured byte at least once:
 
 - NV2A compaction remaps and gathers indices (`draw_recorder.cpp:296-311`);
 - XYZRHW conversion reads every UP vertex (`:321-331`);
-- the CPU reads uncached memory at 7.59 ms/MiB, against 2.24 ms/MiB from cached memory with a prefetch [facts §5].
+- the CPU reads uncached memory at 7.59 ms/MiB [facts §5].
+
+Reading the ring has a cost too. The front wrote it on another core, and a copy with PLD from bytes in no cache of the
+copying core costs 4-6 ms/MiB (9-13 without), against 2.7 from a warm source [facts §5]. The previous revision priced
+the back's reads at the warm 2.24 ms/MiB. G2a now counts the difference in W_back, and S15 measures the ring's own rate
+(c_read).
 
 The back appends to the arena exactly as today, in call order. So the arena's bytes and every FrameList are
 unchanged, and these keep their one-region contracts: D5a's spill rule, the frame-record format, `rhi::validate` and
@@ -533,17 +631,38 @@ What is captured:
   rows. The front computes the minimum and maximum while it copies, so today's `index_range` scan moves into the copy;
 - UP vertex data;
 - every pointer argument: constants, matrices, lights, viewports, gamma ramps;
-- under eager only: vertex runs, and the levels of dirty textures a draw binds.
+- under eager only: vertex runs, and the levels of the textures a draw binds that the back may upload (below).
 
-**Inline mode captures nothing.** A job that runs at the call reads what today's code reads, so inline costs today's
-work plus a job's dispatch.
+**Eager texture capture.** The back's TextureCache uploads a bound texture's levels in three cases, and skips the
+upload in one (`TextureCache::bind`, `libs/xd3d8/src/texture_cache.cpp:114-135`):
 
-**A full ring.** A full job ring or staging ring acts as an "everything" fence: the front waits for the back to drain.
-It is counted. In deferred mode, the same event runs the back, so deferred mode cannot hang on a full ring.
+- it uploads when the texture has no entry, when its header's Format changed in place, or when a Lock has marked it
+  dirty;
+- it uploads nothing while a render target aliases the texture's memory (`color_for`).
+
+The entries and the render targets are back state, so the front cannot mirror that decision exactly. It keeps a
+conservative superset instead. The front captures a bound texture's levels when:
+
+- the header is new to the front, that is, never bound since its creation or its Release;
+- its Format differs from the last one the front captured;
+- a Lock has marked it since its last capture;
+- its memory overlaps a surface the front has ever bound as a render target (`SetRenderTarget` is a front entry).
+  Such a texture is captured at every bind, because the front cannot see when the alias ends.
+
+Extra captures cost copies only, and run e counts them. Under eager the back has no guest-read door. So when the back
+must upload levels its job does not carry, it binds magenta, as it does for a texture it cannot convert, and counts an
+eager texture miss. That counter must be 0 (D0 rule 5). The deterministic identity runs (D4.9) would also show a miss
+as a frame-list difference against base.
+
+**Inline mode copies nothing.** In `inline` mode every capture is a direct view, read by the job that runs inside its
+own call. So inline reads what today's code reads, when today's code reads it, VertexWorkers included: on the GLES2
+renderer, CPU vertex programs read the draw's vertex bytes through the view. Inline builds each job record on the
+stack and calls the back's handler. It uses neither ring, and its cost is today's work plus that record and one call.
+`--d3d-capture` therefore applies only to `thread` and `deferred` (D10).
 
 **D4.3 Fences.** A fence makes a thread wait until the back has finished every job that reads a given guest range, or
 every job. Under the lazy policy every row below applies. Under eager, the back reads no guest memory, so only the last
-row applies.
+two rows apply. In `inline` mode no job outlives its call, so no fence ever waits.
 
 | Fence | Range | Raised by |
 |---|---|---|
@@ -552,10 +671,15 @@ row applies.
 | `NtProtectVirtualMemory` to a writable protection | the range, which stays write-open until a protect back to read-only (D4.4) | any thread |
 | Kernel paths that free, decommit or re-protect guest pages. These are `xkrnl::free_virtual_memory`, which `NtFreeVirtualMemory` reaches and the decompiled heap also reaches directly through `game::kernel` (`game/hybrid/src/kernel_services.cpp:21-22`, `host_native/runtime/game_services.cpp:22-23`); the protect implementation; and `MmFreeContiguousMemory`, which xd3d8's own Release path also calls (`surfaces.cpp:71`). | the range | any thread |
 | Kernel paths that write file data into guest memory: `NtReadFile`'s buffer (`libs/xkrnl/src/io_file.cpp:276-302`), which CRI's ADX server calls [facts §3] | the buffer | any thread |
-| `D3DDevice_Swap`, `Reset`, a full ring | everything | the front |
+| `D3DDevice_Swap`, `Reset`, a capture larger than the whole staging ring | everything | the front |
+| A full job ring or staging ring | room: the oldest jobs (D4.2) | the front |
 
 **Kernel hooks.** xkrnl gains a guest-range hook that the host registers, because xkrnl must not depend on xd3d8. It is
 called at service entry, before any kernel lock is taken.
+
+The hook has two users: the lazy fences, and D4a's dedupe invalidation. It is installed whenever the lazy policy or
+dedupe is on. T2a builds it for dedupe, before D4 exists, and T2 adds the fences. Under eager with dedupe on, it
+invalidates dedupe entries and raises no fence.
 
 At DISPATCH_LEVEL, or with the dispatch lock held, the hook never waits: it counts an unwaitable fence and logs it
 once. D0 rule 5 requires that count to be 0.
@@ -614,7 +738,8 @@ Swap. Inside that interval, a lazy range changes only through a fenced call.
 4. **The tracer report: lazy's entry gate (T4).**
    - The private M18 tracer [facts §11] is extended to log xd3d8's lazy ranges as host reads, and to report every guest
      write into a pending lazy range, by function and thread.
-   - It runs on the five routes, the intro and a load.
+   - It runs on the six routes (D0 rule 4), the intro and a load.
+   - T2a runs the same report over D4a's reused runs first (D4a).
    - A report with any such write blocks lazy until either the writer is fenced through a call the host sees (a new
      D4.3 row, with Ghidra evidence), or its resource class goes eager.
 5. **`--d3d-recorder-check`**, normal mode, on the device.
@@ -626,7 +751,7 @@ Swap. Inside that interval, a lazy range changes only through a fenced call.
 
 | Mode | What it does |
 |---|---|
-| `inline` | Each job runs at the call, on the calling thread, with no captures. The desktops' default. |
+| `inline` | Each job runs at the call, on the calling thread, with direct views and no copies (D4.2). The desktops' default. |
 | `thread` | The jobs run on the recorder thread. |
 | `deferred` | For tests only. The back runs a job only when a fence or a full ring needs it. That is the latest moment D4.3 allows, so any guest write that the fences miss changes the frame lists. |
 
@@ -665,32 +790,66 @@ The handshake is a Dekker pattern, and its order matters: ARMv7 and x86 both let
 - **Foreign waiters** (D4.3) never spin. Each one registers the job it needs in a small waiter table, issues the fence,
   re-reads the progress and sleeps on its own semaphore. The back, after the same fence, posts every registered waiter
   whose job it has passed.
-- **Timeouts.** Every sleep is timed (1 ms) and rechecks its condition. A sleep that ends by timeout while its
-  condition already held is a lost wake. It is counted, and D0 rule 5 requires 0.
+- **Timeouts.** Every sleep is timed (1 ms) and rechecks its condition when it wakes.
+  - A timeout whose recheck finds the condition true is not by itself a lost wake. The waker may have seen the
+    sleeper's flag and be about to post: the front publishes the head, fences, reads `back_sleeping` set, and the
+    back's 1 ms runs out before the post. With frequent idle sleeps that race recurs, so such wakes are counted only as
+    timeout wakes, which are reported and not held to zero.
+  - A lost wake is a skipped post. Each waker records the last value it published after which it read the sleeper's
+    flag clear, and so did not post. The front records the sequence number of such a push. The back records its
+    progress after such a check: one record for the front, and one for the foreign waiters with the slots its check
+    saw registered.
+  - A sleeper that wakes by timeout reads that record before it clears its own flag. It counts a lost wake only when
+    the record satisfies its condition: a job past the head the back read before it slept, or progress at or past the
+    job the waiter needs.
+  - Why that counts only real failures: the sleeper's re-read missed the publication, so by the Dekker order the
+    waker's read of the flag came after the sleeper set it, and the flag stays set until the sleeper reads the record.
+    A skipped post with a satisfying value is then possible only if the fences are wrong. A post that was made and is
+    late is a timeout wake.
+  - D0 rule 5 requires 0 lost wakes.
 - **No spinning without the layout.** With `--thread-layout default`, neither side spins. The Vita does not time-slice
   equal priorities [facts §7].
 
 **Priority boost.** The recorder's base priority is the lowest (D5). While any thread waits on the recorder (a fence,
-the drain, a full ring):
+the drain, a full ring), it runs at 128, the top of the common queue. The level is set with
+`sceKernelChangeThreadPriority` by UID: a running thread's priority can be changed, and only its affinity cannot
+[facts §7].
 
-- the waiter raises it to 128, the top of the common queue, with `sceKernelChangeThreadPriority` by UID. A running
-  thread's priority can be changed; only its affinity cannot [facts §7];
-- the waiter restores the base priority when its wait ends;
-- boosts and boosted time are counted.
+- **One count decides the level.** Each waiter increments an atomic waiter count before it first waits, and decrements
+  it when its wait ends. The waiter whose increment found 0 raises the recorder to 128. The one whose decrement left 0
+  restores 191.
+- **Overlapping waiters.** The front and a foreign fence can wait at once, and their raise and restore can reach the
+  kernel out of order: the first to finish would otherwise drop the recorder to 191 while the other still waits. So
+  after each priority call the caller re-reads the count, and calls again while the level the count asks for differs
+  from the one it set.
+- **Why that needs no lock.** Take the last priority call to take effect. Its caller re-read the count after the call
+  returned, and stopped only because the level it set matched that count. A later move of the count to or from 0
+  would be followed by its own waiter's call, which would take effect later still. So the level the recorder is left
+  at always matches the final count.
+- Boosts and boosted time are counted.
 
-**Locks.** In steady state, the back takes no lock the game thread or the render thread needs.
+**Locks.** The back takes no lock that another thread takes. So a thread can wait on the back only for its progress,
+which the boost covers. A lock wait would not be boosted.
 
-- `VertexDrawData`, clip vertices and upload staging come from pools reserved at boot. D4a's allocation-free
-  `VertexDrawData` is the first of them.
-- The FrameQueue lock stays with the front, which pushes after the drain.
-- Heap allocations on the back after the first 600 frames are counted.
-- Logging takes xkrnl's leaf locks, and only on a message's first occurrence.
+- **Logging** goes through the back's once-set and message ring (D4.1). The back never reaches `warned_lock` or the
+  host log's mutex.
+- **Memory.** `VertexDrawData`, clip vertices and upload staging come from pools reserved at boot; D4a's
+  allocation-free `VertexDrawData` is the first of them. Every container the back owns (the TextureCache and
+  RenderTargets maps, the StateBlock copy, the DrawStateCache) allocates from a back-private block reserved at boot,
+  through an allocator only the back uses (`std::pmr::unsynchronized_pool_resource`).
+- **newlib's heap.** An allocation that falls back to newlib's heap would take a lock every thread shares, so it is
+  counted from the first frame. After frame 600 the count must be 0 (D0 rule 5). A recording that outgrows its
+  reservation (`rhi::FrameReservation`) grows on the back's thread, as today, and counts as such an allocation too.
+- **The FrameQueue lock** stays with the front, which pushes after the drain.
 
 **Tests.**
 
 - A stress doctest of random push, fence, foreign-fence and drain interleavings, run on x86 (where the store buffer
   lets a store pass a later load), on AArch64 hosts where present, and compiled for ARMv7.
-- The test sets the timeout to 2 s and fails if any wait reaches it.
+- The test sets the timeout to 2 s, and fails if any wait reaches it or any lost wake is counted.
+- A planted waker that reads the sleeper's flag as clear, as a missing fence would let it, must count a lost wake.
+- The boost's count runs from several threads against a fake priority setter that delays and reorders its calls. The
+  level left must match the final count in every interleaving.
 - Under qemu-arm the ARMv7 build runs the same test. That checks its logic but not ARM's weaker ordering, because qemu
   on an x86 host orders memory more strongly. The device's lost-wake counter covers the rest.
 
@@ -698,7 +857,9 @@ the drain, a full ring):
 
 - The recorder's memory goes into M17-D5a's heap ledger (the 40 MiB heap's margins) and is held through M17-D15.2's
   headroom check:
-  - the job ring and the staging ring, sized from T0b's peak per tick × 1.5;
+  - the job ring, sized from T0b's peak jobs a tick × 1.5, and the staging ring, at S15's size (D4.2, at most 2 MiB);
+  - the back's log once-set and message ring;
+  - the back-private block for the back's containers (D4.6), sized from T0b's peak × 1.5;
   - the recorder's stack: 256 KiB, the host stack the same xd3d8 code runs on today (`host_native/vita/budget.h:10`).
     Its use is measured on the PC with `xplat_stack_committed_bytes` (M15-D5);
   - the back's StateBlock copy, and its pools.
@@ -730,11 +891,15 @@ The recorder writes nothing the game can read.
   - a write-open range forces eager capture;
   - the tick check drains a job past its tick;
   - a planted test that drops one fence must fail in `deferred`;
-  - a full ring in `deferred` mode drains instead of hanging;
-  - D4.6's stress test;
+  - a full ring in `deferred` mode drains instead of hanging, and a full ring in `thread` mode waits only for room;
+  - a capture larger than the whole ring runs inline after a drain, with identical frame lists;
+  - eager texture marks: a texture rebuilt in place, a texture re-created after its Release, and a texture that
+    aliases a render target are captured; a planted front that drops a mark must count an eager texture miss;
+  - the back's messages reach `warn_once` through the front, once each;
+  - D4.6's stress test, its planted lost wake and the boost test;
   - the include test of `xd3d8_back`.
-- **Game.** Run fast_route213 (whole, in chunks), attract, new_game, save_game and `free_roam.txt` under
-  `--record-frames`, both plain and with `--skip-draw-every 2` and `--skip-draw-every 3`.
+- **Game.** Run the six routes (D0 rule 4; fast_route213 whole, in chunks) under `--record-frames`, both plain and with
+  `--skip-draw-every 2` and `--skip-draw-every 3`.
   - The frame lists and hash logs must be byte-identical across `inline`, `thread` and `deferred`, under both
     policies, and to base.
   - `integration_native` also runs in `thread`.
@@ -746,14 +911,41 @@ The frame-prep review concluded "prefer levers that remove work rather than move
 built only when run e predicts at least E in a goal window, and kept only by pass rule 3.
 
 1. **Within-frame run dedupe.**
-   - A draw whose (stream Data, lo, hi, stride) equals a run already appended in this frame reuses that run's arena
-     range, provided no Lock, protect or free of the range has happened since (the D4.3 hooks).
-   - Run e counts unique against total run bytes. M16's census 328 counted shared ranges twice and measured no unique
-     records [facts §6].
-   - Dedupe rests on the same within-frame argument as lazy reads, so it carries the same tracer gate (D4.4 item 4) and
-     its own check: `--dedupe-check` (normal mode) compares a reused range's guest bytes with the earlier run's.
-     Mismatches must be 0.
+   - **Only raw runs.** Dedupe applies only to runs whose arena bytes are the guest bytes of [lo, hi] × stride,
+     verbatim: the fixed-function append (`libs/xd3d8/src/draw_recorder.cpp:334`) and the uncompacted GPU-program
+     append (`libs/xd3d8/src/vertex_program.cpp:262`).
+     - For those runs, and only for them, the key (stream Data, lo, hi, stride) determines the appended bytes.
+       Nothing rewrites them later: `scale_target_coordinates` rewrites only pre-transformed runs, and scales an NV2A
+       draw's uniforms instead (`draw_recorder.cpp:205-224`).
+     - Every other run depends on more than the key: an NV2A gather on the index set (`vertex_program.cpp:259-260`),
+       an XYZRHW conversion on the target size, the depth scale and the stages' coordinate sets
+       (`draw_recorder.cpp:321-331`), and a CPU vertex program on its constants.
+     - `--dedupe-check` compares guest bytes only, so it could not catch a wrong reuse of those runs. They are never
+       deduplicated.
+   - **Reuse.** A raw run whose key equals that of one appended earlier in the same tick and recording reuses that
+     run's arena range. It does not when an event has touched the range since the first append: a Lock of its
+     resource, a protect, a free or decommit, or a file read into it (the Lock entries and D4.3's kernel hooks).
+   - **Scope.** The table is reset at each Swap and at the tick check (D4.4 item 2), so a reuse never spans an update.
+   - **Write-open ranges.** A run that overlaps a write-open range (D4.4 item 1) is neither entered nor reused. Between
+     a protect to writable (the bracket `0x00159C90`) and the protect back to read-only (`0x00159D00`), the game can
+     rewrite the range with no event at all [facts §1].
+   - **Events from other threads.** A kernel hook runs on whichever thread calls the kernel (an ADX file read runs on
+     CRI's server), but the table is the front's. A hook on another thread appends its range to a bounded
+     multi-producer log, which the front applies before each lookup. A full log clears the table, and is counted.
+   - **What it needs, built first.** Dedupe needs the kernel hooks, the write-open state and the tick check under every
+     policy, eager included, and before D4 exists. So T2a builds all three (D4.3's hook, D4.4 items 1 and 2), and T2
+     reuses them for the fences.
+   - **Gate and check.** Dedupe rests on the same within-frame argument as lazy reads, so it carries the same tracer
+     gate, run in T2a. The private tracer (D4.4 item 4) logs the reused runs' ranges, and reports every guest write into
+     one between its first append and its reuse, by function and thread. A report with any such write blocks dedupe
+     until the writer is fenced through a call the host sees, or its resource class is left out. Dedupe also has its
+     own check: `--dedupe-check` (normal mode) compares a reused range's guest bytes with the earlier run's. Mismatches
+     must be 0.
+   - Run e counts unique against total raw run bytes. M16's census 328 counted shared ranges twice and measured no
+     unique records [facts §6].
    - Frame lists change by design, because the arena holds fewer bytes. Probes and hash logs must not change.
+   - Under D4, the front keeps the table (each key names the earlier run's job), and the back maps that job to its
+     arena range. Under eager, a reused run is not captured again.
 2. **Allocation-free `VertexDrawData`.** The `shared_ptr` node and the constants vector of each NV2A draw
    (`libs/rhi/src/vertex_payload.cpp:142-180`) come from a per-recording pool that is reset at Swap. The census counts
    244 NV2A draws a heavy frame and 18 in gameplay. D4 needs this pool anyway (D4.6).
@@ -781,14 +973,17 @@ The eager staging copy is not a D4a item. It moves work, so it is D4's eager arm
   a main thread at 96, it would run at 95: in the individual range, and unpinned.
 - **A running thread's affinity cannot be changed** (MH3). Its priority can, by UID.
 - **The main thread's affinity** comes from `sceUserMainThreadCpuAffinityMask` when the process starts (VitaSDK's
-  `vita-elf-create`). Its priority can be changed at run time.
+  `vita-elf-create`), so it is fixed when the program is linked. Its priority can be changed at run time.
+- **SDL's main thread is the first thread that initializes SDL** (`SDL_InitMainThread`,
+  `external/SDL/src/SDL.c:292-299`). jsrf-native does not use `SDL_main` (`host_native/main.cpp:40`), so any thread
+  can be SDL's main thread.
 
 **Layout** (`--thread-layout m18`):
 
 | Thread | Vita priority | CPUs | Queue |
 |---|---|---|---|
 | game: the XBE entry thread | 96 at Xbox NORMAL, 80 at HIGH, 64 at TIME_CRITICAL (inside CRI's lock), 120 at LOW | one CPU, G: T3 chooses CPU0 or CPU1 from T0b's per-CPU foreign load, because CPU2 holds libgxm's display queue (M17-D14) | individual |
-| render: the process main thread | 96, set after SDL and audio start (160 before) | the other of CPU0 and CPU1 | individual |
+| render: created by `main` with this placement (below) | 96, set after SDL and audio start (160 before) | the other of CPU0 and CPU1 | individual |
 | timer/DPC | 112, as today (`libs/xkrnl/src/ke_timer_dpc.cpp:228-236`) | CPU2 | individual |
 | libgxm display queue | libgxm's | CPU2 | |
 | every other guest thread: CRI vsync, ADX server, save threads | TIME_CRITICAL 129, HIGH 140, NORMAL 160, LOW 180 (LOW was 191) | all | common |
@@ -815,19 +1010,37 @@ What follows from it:
 - `xplat_thread_set_priority_of(xplat_thread*, ...)`: changes another xplat thread's priority. On the Vita it calls
   `sceKernelChangeThreadPriority` by UID; on Windows, `SetThreadPriority`; on POSIX it does nothing. D4.6's boost uses
   it.
-- **The main thread.** Its mask comes from `sceUserMainThreadCpuAffinityMask`. The render loop raises its own priority
-  to 96 after audio has started.
+- **The render thread.** On the Vita the render loop leaves the process main thread, because a thread's CPUs are fixed
+  when it starts, and the main thread's when the program is linked.
+  - `main` (`host_native/main.cpp:40`) parses the command line, as today. It then creates the render thread with
+    `xplat_thread_create_placed`, the layout's render placement, and the 512 KiB stack the main thread has today
+    (`kMainStackBytes`, `host_native/vita/budget.h:11`), and waits for it to end.
+  - The render thread runs `boot` exactly as the main thread does today: SDL, the renderer, the game's start and the
+    render loop. It is SDL's main thread, because it initializes SDL first. When it ends, `main` exits the process as
+    today.
+  - `--thread-layout m18` creates it at 160 on the CPU of the render row. It raises its own priority to 96 after the
+    audio get-callback's first call (below), so SDL's audio thread is never created from a thread at 96.
+  - `--thread-layout default` creates it at 160 with mask 0 (all CPUs). That is the main thread's placement today, so
+    the default layout keeps today's placement for every thread.
+  - Why not the link-time mask: `sceUserMainThreadCpuAffinityMask` would fix the render thread's CPU in the build.
+    Then `--thread-layout default` could not keep today's all-CPU render thread, T3's comparison of the two layouts and
+    its CPU0-against-CPU1 choice would need separate builds, and a main thread raised to 96 with mask "all" would be
+    the unpinned individual-queue case that C8 warned about.
+  - The process main thread keeps its link-time stack size until T3 measures its use. The render thread's stack
+    enters the M15 memory budget.
+  - Desktops keep the render loop on the main thread, because they place no thread.
 - **SDL audio.** xplat registers a get-callback on the playback stream (`SDL_SetAudioStreamGetCallback`). It runs on
   SDL's audio thread. On its first call, it records the thread's UID for the census and sets the thread's own priority
   to the audio role's (159 on the Vita). So the thread lands where the table says, whatever its creator's priority. The
   same callback counts underruns.
 - xkrnl's `host_priority` is keyed by role: the game thread, other guest threads, the DPC thread, the tick thread.
-- Without `--thread-layout m18`, everything stays as today, and D4's spins are off.
+- Without `--thread-layout m18`, every thread keeps today's priority and CPUs (the render thread as above), and D4's
+  spins are off.
 
 **Thread log.** This is T3's device check, replacing the table above as a claim.
 
 - At boot and in every census window, the host logs `thread <name>: priority <p>, cpus <mask>, queue <individual|common>`
-  for every thread xplat created, the main thread and SDL's audio thread.
+  for every thread xplat created (the render thread among them), the process main thread and SDL's audio thread.
 - The values are read with `sceKernelGetThreadInfo` (`currentPriority`, `currentCpuAffinityMask`).
 - Threads the process cannot name, such as system threads, show only as per-CPU busy time beyond our own threads' run
   time.
@@ -842,7 +1055,8 @@ What follows from it:
 
 **Device.**
 
-- T3 measures this layout against today's (rules 2 and 5), with the game on CPU0 and on CPU1.
+- T3 measures this layout against today's (rules 2 and 5), with the game on CPU0 and on CPU1, all in one build.
+- T3 also checks on the device that the render thread's pad, touch and display work as the main thread's did.
 - T4 measures D4 on it.
 
 ### M18-D6: profile-guided compilation of the Vita build (Task T7)
@@ -858,7 +1072,8 @@ What follows from it:
 
 **Training** uses two sets of runs:
 
-- deterministic runs of fast_route213, attract and `free_roam.txt`, for the translation;
+- deterministic runs of fast_route213, attract and `rokkaku_stage.txt` (which includes garage free roam), for the
+  translation;
 - normal-mode runs with `--catch-up 3` and D4 and D5 at their defaults, for the host paths deterministic mode never
   runs: pacing, catch-up, CRI's spin, the recorder thread.
 
@@ -983,7 +1198,7 @@ counters, the check modes and the audio counters.
 | Option | Rule | Default |
 |---|---|---|
 | `--d3d-recorder inline\|thread\|deferred` | `deferred` needs `--deterministic`. `thread` without `--thread-layout m18` runs with both spins off. | Vita: `thread` once T4 passes, with a GPU-vertex renderer. Elsewhere: `inline`. |
-| `--d3d-capture eager\|lazy` | applies to `thread` and `deferred` | the policy S14 chose |
+| `--d3d-capture eager\|lazy` | applies to `thread` and `deferred`; `inline` always reads direct views (D4.2) | the policy S14 chose |
 | `--d3d-recorder-check` | normal mode; a diagnostic; lazy policy | off |
 | `--dedupe-check` | normal mode; a diagnostic; with D4a's dedupe | off |
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |
@@ -995,9 +1210,11 @@ counters, the check modes and the audio counters.
 New log lines:
 
 - every 600 frames and at exit:
-  `d3d recorder: <mode> <policy>, jobs <n>, fences <range n, everything n, foreign n> (waited <k>, <ms> ms), boosts <n> (<ms> ms), ring full <n>, staging full <n>, staging peak <bytes>, back allocations <n>`;
+  `d3d recorder: <mode> <policy>, jobs <n>, fences <range n, everything n, foreign n> (waited <k>, <ms> ms), boosts <n> (<ms> ms), ring full <n> (<ms> ms), staging full <n> (<ms> ms), staging oversize <n>, staging peak <bytes>, timeout wakes <n>, log drops <n>, eager extra captures <bytes>`;
 - every 600 frames and at exit, the must-be-zero counters (D0 rule 5):
-  `d3d recorder faults: lost wakes <n>, lazy past tick <n>, foreign entries <n>, unwaitable fences <n>`;
+  `d3d recorder faults: lost wakes <n>, lazy past tick <n>, foreign entries <n>, unwaitable fences <n>, eager texture misses <n>, back heap allocations after frame 600 <n>`;
+- with D4a's dedupe on, every 600 frames and at exit:
+  `dedupe: reused <n> runs (<MiB>), invalidated <n>, foreign log full <n>`;
 - with a check: `d3d recorder check: <n> mismatches` and `dedupe check: <n> mismatches`;
 - when each thread starts, and in census windows: `thread <name>: priority <p>, cpus <mask>, queue <q>`;
 - every 600 frames and at exit:
@@ -1011,10 +1228,13 @@ The README documents each option and log line, and the PGO build.
 AGENTS changes:
 
 - "Never call run() from any thread but the game thread" becomes "the recording thread";
+- "Workers only read the draw's guest vertex bytes" becomes "the draw's vertex bytes through its view" (direct,
+  lazy or staged, D4.1);
 - `libs/xd3d8/src/vertex_workers.h:34-35` is updated to match;
-- a new xd3d8 rule covering the front and back split, the ownership table, what the back may read (`xd3d8_back`), the
-  fences and their hooks, and that the back never writes guest memory;
-- the thread table and its priorities.
+- a new xd3d8 rule covering the front and back split, the ownership table, the views and `xd3d8_back`, the back's
+  logging through the front, its private allocator, the fences and their hooks, and that the back never writes guest
+  memory;
+- the thread table and its priorities, and that on the Vita the render loop runs on a thread `main` creates (D5).
 
 ### M18-D11: what M18 does not do
 
@@ -1032,14 +1252,14 @@ AGENTS changes:
 
 | Task | Work | Tests | Device | Needs |
 |---|---|---|---|---|
-| **T0a** | D1's committed instruments: the census, GPU-limit signals, `--game-phase-timers`, `--d3d-discard`, the audio counters and CRI timestamps, the scene signature, the pacing line's tick. | CLI tests and refusals; census aggregation on synthetic samples; `FrameQueue::wait_stats`; timer accounting on a fake clock; the audio counters on synthetic due times and callbacks | none | D5a landed |
-| **T1** | D3: the switch rules, the overlap rule, the guards, the host's refusal, `free_roam.txt`. In progress in `C:/Users/jaylo/jsrf-wt/recomp-coverage`. | D3's fixtures; `integration_native` on the route | The route to its end with the PC hash log | |
-| **T0b** | D1's runs a-e and S15 on base, per window, free roam and stage included; the profile note; G1, G2a, G3, G4, and G5's first evaluation | | Runs a-e, S15 | T0a, T1 |
-| **T2a** | D4a items that pass their run-e prediction, one sub-task each | Doctests; frame lists (pool) or probes and hash logs (dedupe) against base; `--dedupe-check` | A-B per item, pass rule 3 | T0b |
+| **T1** | **Done**, on main at `8a45369`: D3's table-jump rules, the demoted starts, the host's skip, the coverage guard, and the routes `tests/integration/inputs/garage_free_roam.txt` and `rokkaku_stage.txt`; `notes/2026-10-18-recomp-table-coverage.md` | D3's fixtures and translator tests; the routes by hand on the PC (D3, "Verification") | Moved to T0b | |
+| **T0a** | D1's committed instruments: the census, GPU-limit signals, `--game-phase-timers`, `--d3d-discard`, the audio counters and CRI timestamps, the scene signature, the pacing line's tick; both committed routes in `integration_native`. | CLI tests and refusals; census aggregation on synthetic samples; `FrameQueue::wait_stats`; timer accounting on a fake clock; the audio counters on synthetic due times and callbacks; `integration_native` on both routes | none | D5a landed |
+| **T0b** | T1's device check; D1's runs a-e and S15 on base, per window, free roam and stage included; σ per window for pass rule 3; the profile note; G1, G2a, G3, G4, and G5's first evaluation | | Both routes to their end with the PC hash log; runs a-e, S15 | T0a |
+| **T2a** | D4a items that pass their run-e prediction, one sub-task each. Dedupe brings D4.3's kernel hook, the write-open state and the tick check (D4.4 items 1 and 2), and runs its tracer gate | Doctests; frame lists (pool) or probes and hash logs (dedupe) against base; the hooks' invalidations, foreign events included; `--dedupe-check` | A-B per item, pass rule 3 | T0b |
 | **S14** | D4.0's scratch spike, lazy and eager arms; G2b; G5's second evaluation | | Five or more pairs per arm, four windows | T2a, T3 |
-| **T3** | D5: placement in xplat, xkrnl roles, the main thread, SDL audio's callback, the thread log | Role-mapping doctests; `KeQueryBasePriorityThread`; the callback's priority and UID on a desktop stand-in | This layout against today's (rules 2 and 5), game on CPU0 and CPU1; the thread log matches the table | T0b |
-| **T2** | D4.1-D4.3 in `inline` mode: the split, the ownership table, `xd3d8_back`, captures, the staging and job rings, the kernel hooks | Doctests; byte-identical hash logs, probes and frame lists against base on all five routes; the include test | `inline` against base: rule 2 | G2b |
-| **T4** | D4.4-D4.9: the recorder thread, the handshake, the boost, `deferred`, and for lazy the tracer report and the check | D4.9 in full | `thread` against `inline` with D5 on, pass rule 3; check runs with 0 mismatches; the counters | T2, T3 |
+| **T3** | D5: placement in xplat, xkrnl roles, the render thread that `main` creates on the Vita, SDL audio's callback, the thread log | Role-mapping doctests; `KeQueryBasePriorityThread`; the callback's priority and UID on a desktop stand-in | This layout against today's (rules 2 and 5), game on CPU0 and CPU1, in one build; the thread log matches the table; the render thread's input and display | T0b |
+| **T2** | D4.1-D4.3 and D4.4 items 1-3, with `inline` and `deferred` mode: the split, the ownership table, `xd3d8_back`, the views, the captures and eager texture marks, the staging and job rings, the back's logging and private allocator, the fences, and the kernel hook, write-open state and tick check unless T2a built them. `inline` exercises the direct views, and `deferred` the copies, the rings and the fences, on one thread. | Doctests; byte-identical hash logs, probes and frame lists against base on the six routes, in `inline` and in `deferred` under both policies, plain and with `--skip-draw-every 2` and `3`; the include test | `inline` against base: rule 2 | G2b |
+| **T4** | D4.4 items 4-5 and D4.5-D4.9: the recorder thread, the handshake and its counters, the boost, and for lazy the tracer report and the check | D4.9 in full | `thread` against `inline` with D5 on, pass rule 3; check runs with 0 mismatches; the counters | T2, T3 |
 | **T5** | D7 items above G3 | Unit tests where code changes | A-B per item | T0b |
 | **T6** | D8 ports, one sub-task each | AGENTS decompile rules; A/B; `integration_native` | A-B per port | T4, or G2b's rejection of D4 |
 | **T7** | D6: S16, `generate`, training, `use`, both `PGO_OPT` arms, the LTO arm | `tests/cmake/vita_pgo/` | The device hash log against the PC's; A-B per arm | the rest |
@@ -1072,17 +1292,20 @@ settle early, and G5 sends the spec back for revision when they do not.
 - **Bus interference.** The recorder's uncached appends slow the game thread's memory-latency-bound code: S6 measured
   +44-103% on a pointer chase while copying ran flat out. S14 measures it in the game before T2.
 - **A write the fences miss (lazy).** It would change a frame's picture, never the game's state. The tracer report,
-  `deferred` mode on five routes with unpresented ticks, and the normal-mode check exist to find it. Eager is the
+  `deferred` mode on the six routes with unpresented ticks, and the normal-mode check exist to find it. Eager is the
   fallback.
 - **Priorities.** A role mapping could delay CRI or audio. The audio counters must hold (pass rule 5), T3 measures the
   layout before the recorder uses it, and the boost keeps a waiting game thread from sitting behind a low-priority
   recorder.
-- **D5a and T1 land late.** Base needs D5a; T0b's free roam and stage need T1. Both are being implemented now in other
-  worktrees.
+- **D5a lands late.** Base needs D5a, which is still spec text on main at `8a45369`. T1 is done.
+- **The render thread off the main thread (Vita).** SDL, the renderer and input move to a thread `main` creates (D5).
+  SDL takes the first thread that initializes it as its main thread, and T3 checks input and display on the device
+  before the layout becomes a default.
 - **Scene alignment.** A device run can land in a different scene than the PC's. The scene signature rejects such
   runs.
 - **PGO tooling on the Vita.** gcov paths, counter races and memory. The probe comes first, and function ordering is
   the fallback.
-- **Untested routes.** Police, bosses and multiplayer may hit more untranslated tables. D3's live-row default reaches
-  them, and its guards catch bounded tables at build time.
+- **Untested routes.** Police, bosses and multiplayer may reach code the PC routes never ran. D3's live-row default
+  reaches any table row, and the coverage guard fails the build for a target reached through data with no
+  translation. The cases the guard does not require are listed in `notes/2026-10-18-recomp-table-coverage.md`.
 - **Devkit state.** Every comparison follows the measurement note: reboot first, and interleave the runs in one session.
