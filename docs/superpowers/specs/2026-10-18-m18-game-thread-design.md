@@ -2,8 +2,17 @@
 
 Status: design, 2026-10-18, revised the same day after two adversarial reviews (a correctness lens and a performance
 lens, 28 findings) and again after an independent re-check of that revision (one finding partly resolved, twelve new
-problems). `notes/2026-10-18-m18-design-review.md` maps each finding and problem to its resolution. Only Task T1 is
-built (on main at `8a45369`, M18-D3).
+problems). `notes/2026-10-18-m18-design-review.md` maps each finding and problem to its resolution. Tasks T1 (on main
+at `8a45369`, M18-D3) and T0a (on main at `da091d8`) are built.
+
+Revised again on 2026-10-18 after Task T0b, whose results are in `notes/2026-10-18-m18-t0b-profile.md` (cited as
+[profile §n]). The user stopped T0b after nine of its runs and ruled: "we have enough information. So let's make a
+recorder thread and do this huge optimization." On that ruling the spike S14 and the gate G2b are skipped (M18-D1,
+"T0b's outcome"). With the ruling the user forwarded the advice of vitaGL's author: encapsulate the display list in an
+immutable package that another thread draws from while the front end handles frame N+1. D4 is therefore built with the
+eager capture policy, and the lazy policy, its fences and its checks are not built (M18-D4.0). Within-frame dedupe is
+not built (M18-D4a). G1's first condition held in gameplay and free roam; the ruling proceeds, and the render thread's
+cost is recorded as a risk. The "stage" window was garage skating and is renamed (M18-D0).
 Builds on M16 (clocks, DirectMemory, the dispatch page index, the four native installs, logic catch-up M16-D12) and M17
 (the gxm renderer, K1, zero-copy frame arenas M17-D5a). The facts it rests on, with their sources, are in
 `notes/2026-10-18-m18-game-thread-facts.md`, cited as [facts §n]; that note condenses four reader reports of 2026-10-17
@@ -45,9 +54,10 @@ with catch-up (M18-D0 pass rule 1).
   timers off.
   - T1 is in base, not in the candidate. It changes every table jump's translation (a live-row load and compare), so
     its cost is part of every base number, and free roam and the stage run on base at all.
-  - At HEAD `a12967a`, and still on main at `8a45369`, D5a exists only as spec text: there is no `arena_fence` in
-    `libs/`, and `kHeapBytes` is still 64 MiB (`host_native/vita/budget.h:7`). Base waits for D5a.
-  - K1 and D5a together have never been measured [facts §5]. T0b re-baselines this build.
+  - D5a landed before T0a (main `4f3ed19`-`eb9367d`, M17 plan Tasks 36-41: lent arena blocks, recordings parked until
+    the arena fence passes, runs drawn in place, the arenas in memblocks of their own, a 40 MiB heap). T0b's base is
+    main `da091d8` [profile §1].
+  - K1 and D5a together were first measured by T0b [profile §3, §5].
 - **Candidate**: the same `jsrf.cfg` with M18's options at their defaults.
 
 Both arms use:
@@ -70,20 +80,23 @@ Both arms use:
 |---|---|---|---|
 | intro | fast_route213 frames 121-1111 | frame | vblank-capped |
 | heavy | fast_route213 frames 1171-1441 | frame | the title-screen city flyover: 576.5 draws a frame in the census |
-| garage | fast_route213 frames 1531-1621 | frame | the talk's speech bubble: 79.2 draws |
-| gameplay | fast_route213 frames 1681-2941 | frame | the garage talk on the PC: 71.9 draws [facts §1] |
-| attract | `none.txt` frames 2942-6000 | frame | 310 draws a frame in the census; T0b names the scene |
-| free roam | `garage_free_roam.txt` ticks 3600-4400 | tick | garage free roam: 81 draws a tick in the trace |
-| stage | `rokkaku_stage.txt` ticks 5500-6500 | tick | Rokkaku-dai Heights: 212 draws a tick in the trace |
+| garage | fast_route213 frames 1531-1621 | frame | the talk's speech bubble: 79.9 draws on the PC. On the device these frames land before the bubble (95.8-101.8 draws, the last file not yet `TE001.bin`), so the signature rejects them; T3.8 re-selects the window's frames on the device [profile §2] |
+| gameplay | fast_route213 frames 1681-2941 | frame | the garage talk: 71.9 draws on the PC, 71.7 on the device [profile §2] |
+| attract | `none.txt` frames 2942-6000 | frame | 310 draws a frame in the census; 290.8 in the PC reference [profile §2] |
+| free roam | `rokkaku_stage.txt` (or `garage_free_roam.txt`) ticks 3600-4400 | tick | garage free roam: 86.7 draws a frame on the committed routes, on the PC and the device |
+| garage skating | `rokkaku_stage.txt` ticks 5500-6500 | tick | the player skating in the GG's Garage: 112.3 draws a frame. The route never leaves the garage (its last file is free roam's, and the save cannot reach Rokkaku-dai Heights), so this is not a stage [profile §2] |
+| stage | none yet | tick | A route that reaches a stage is being built separately. Until it lands, no stage goal or stage gate is evaluated |
 
 With `--catch-up 3` every window is selected by tick, using the pacing line's tick field (M18-D10). Frame numbers no
 longer follow scene time with catch-up on (measurement note, rule 3).
 
-The last two windows use T1's committed routes (`tests/integration/inputs/`, M18-D3). On the PC, garage free roam runs
-from frame 3,400 to 4,500 of `garage_free_roam.txt`, and the stage from frame 5,100 to 10,500 of `rokkaku_stage.txt`
-(`notes/2026-10-18-recomp-table-coverage.md`, the routes' headers). Each window keeps a margin inside its scene for the
-device's different loading ticks. The draws a tick in the table come from the trace's private route [facts §1, §3];
-T0b counts them again on the committed routes, and the scene signature rejects a run that lands elsewhere.
+Free roam and garage skating use T1's committed routes (`tests/integration/inputs/`, M18-D3). On the PC, garage free
+roam runs from frame 3,400 to 4,500 of `garage_free_roam.txt`, and garage skating from frame 5,100 to 10,500 of
+`rokkaku_stage.txt` (`notes/2026-10-18-recomp-table-coverage.md`, the routes' headers, which call it a stage pattern).
+`rokkaku_stage.txt` repeats `garage_free_roam.txt`'s inputs to poll 4,640, so its free-roam window is the same scene
+[profile §2]. Each window keeps a margin inside its scene for the device's different loading ticks. The trace's 212
+draws a tick [facts §1, §3] are not either window's; T0b counted the committed routes again (the table), and the scene
+signature rejects a run that lands elsewhere.
 
 **Scene signature.** The device's landing in these windows is unverified: its loading ticks differ from the PC's, and
 free roam is driven by the stick [facts §1]. So every timing run logs, per window:
@@ -109,12 +122,16 @@ word that does, found on the hybrid host and logged as a number.
 1. **Goal.**
    - Gameplay reaches at least 59.4 fps with `--catch-up 1`. That is within 0.5 fps of 59.94 Hz, M17-D17's rule for a
      capped window.
-   - Gameplay, garage, free roam and stage reach at least 59.4 ticks/s with `--catch-up 3`.
+   - Gameplay, garage, free roam and garage skating reach at least 59.4 ticks/s with `--catch-up 3`. The stage joins
+     this rule when a route reaches one (the windows table).
 2. **No regression.**
    - In every window and for both measures: candidate ≥ base − max(S, 1% of base).
    - A window that fails is measured once more with fresh pairs, and the candidate fails only if it fails again.
 3. **Per mechanism.** Each mechanism's task names its target window in the plan before its first device run. That is
-   the goal window (gameplay, free roam or stage) where T0b predicts its largest gain.
+   the goal window (gameplay, free roam or, once a route reaches one, the stage) where T0b predicts its largest gain.
+   T0b measured no σ (one run a window and arm, [profile §6]), so T3.8's device session measures base's σ in free roam
+   and gameplay with at least five base runs each, and the plan records each sign rule before any mechanism's first
+   paired run.
 
    A mechanism becomes a default only when all of these hold, against the build before it, in its target window:
    - the paired differences favour it, by the window's sign rule below;
@@ -154,13 +171,12 @@ word that does, found on the hybrid host and logged as a number.
      it includes T1, whose own check tied them to the hybrid host's pristine run (M18-D3).
    - Both hold on the hybrid host, jsrf-native x64, Linux GCC and Clang, and the Vita.
    - `integration_native`, `integration_diff` and `integration_lockstep` pass.
-   - The `--record-frames` frame lists are byte-identical to base in every recorder mode and capture policy, because D4
-     leaves the arena's bytes unchanged (D4.2).
-   - With D4a's run dedupe on, the frame lists differ by design, but probes and hash logs must still match.
+   - The `--record-frames` frame lists are byte-identical to base in every recorder mode (`inline`, `deferred`,
+     `thread`), because the back makes today's FrameList calls in today's order from bytes captured at today's moments
+     (D4.2), and with D4a's trims on.
 5. **Normal-mode safety.** A normal-mode device run of every route must show:
-   - zero in each of D4's must-be-zero counters (D10): lost wakes (D4.6's skipped posts, not its timeout wakes), lazy
-     jobs past their tick, foreign D3D entries, unwaitable fences, eager texture misses, the back's heap allocations
-     after frame 600, and the mismatches of both checks (`--d3d-recorder-check`, `--dedupe-check`);
+   - zero in each of D4's must-be-zero counters (D10): lost wakes (D4.6's skipped posts, not its timeout wakes), foreign
+     D3D entries, and the recorder's heap allocations on the draw path after frame 600;
    - D5's audio thresholds met.
 
 If pass rule 1 fails after T7:
@@ -187,6 +203,13 @@ If pass rule 1 fails after T7:
 | Dynamic vertex-buffer brackets | `NtProtectVirtualMemory` in the draw: 4.3 a tick in the title, 0.69 in free roam, none in the talk or the stage. Two of the six callers are separate open and close methods. | [facts §1, §3] |
 | Cores in gameplay | Render thread about 85% of one core (17.8 of 20.9 ms, of which about 2.4 ms is fence-wait idle). DPC and mix about 18% at 333 MHz; `SceShellMain` 157 ms a second on a core; the third core unmeasured. Nothing is pinned except libgxm's display queue. | [facts §5, §7] |
 | Free roam did not run natively | Three translator defects at `a12967a`. Task T1 fixed them on main at `8a45369`, and both committed routes now run to their end on the PC | [facts §9], `notes/2026-10-18-recomp-table-coverage.md` |
+| T0b: the frame and the game thread (base, `da091d8`) | Gameplay 47.91 fps, the game thread 20.81 ms of CPU a frame; garage free roam 40.25 fps, 25.04 ms; garage skating 39.05 fps, 28.16 ms; heavy 10.57 fps, 93.84 ms | [profile §5, §6] |
+| T0b: Direct3D recording on the game thread (X) | gameplay 7.48 ms a tick, free roam 7.70, heavy 44.97 (the garage's 12.87 compares different content). With recording discarded, gameplay and free roam run at 59.94 fps and heavy at 20.7 | [profile §3] |
+| T0b: the render thread | 15.74 ms of CPU a frame in gameplay, 16.52 in free roam, 25.52 in garage skating, 54.58 in heavy; 0.74-1.16 with nothing recorded. GPU waits with a frame queued: none | [profile §5] |
+| T0b: idle CPU inside the draw phase | CPU2 8.32 ms a tick in gameplay, 10.20 in free roam, 39.72 in heavy; CPU0 and CPU1 2.3-5.3 outside heavy | [profile §3] |
+| T0b: waits for recording storage | 0.23-0.39 ms a frame in gameplay and free roam; 3.30 in garage skating, 3.12 of it for the GPU's arena fence | [profile §5] |
+| T0b: bus interference at real volume | A CPU2 copy of a draw phase's run bytes into uncached memory cost the game thread nothing measurable in gameplay (one run); heavy unmeasured | [profile §4] |
+| S15 (device) | a push 0.43-0.44 µs; the shadow compare 2.23 µs a draw; an NV2A draw's allocations 3.17 µs; a parked wake 21-23 µs; a cold capture into a 256 KiB ring 3.69 ms/MiB, the back's read of it 2.32; a warm copy 1.03; today's append 3.20 cold, 1.43 warm | [profile §8] |
 
 ## Decisions
 
@@ -254,21 +277,22 @@ with the PC's hash log. Then, with `--catch-up 1`, per window, on fast_route213,
 | e. counts per tick (scratch build) | Host crossings by entry. `__emutls_get_address` calls (`-Wl,--wrap`). xd3d8 calls by D4 class, and jobs. Fences by kind (Lock, protect to writable, protect to read-only, free, file read) and their ranges. Captured bytes: indices, UP vertices, shadow captures, pointer arguments. Vertex-run bytes per frame, total and unique, keyed by (stream Data, lo, hi, stride) and reset at every Lock, protect and Swap. NV2A draws and their heap allocations. The snapshot reuse hit rate. Texture uploads. Peak job and staging bytes per tick. |
 | S15. push microbenchmark (scratch app, two cores) | **c_push**: the front's cost per job, with the real job record size, the release store and D4.6's handshake. **c_capture**: the front's copy rate per MiB into the cached staging ring. **c_read**: the back's copy rate per MiB, with PLD, from ring bytes the front has just written on its own core into the uncached arena. Both rates at ring sizes of 256 KiB, 512 KiB, 1 MiB and 2 MiB; the size with the lowest c_capture + c_read is the ring's (D4.2). **c_compare**: the shadow compare per draw. |
 
-The results go into `notes/<date>-m18-game-thread-profile.md`.
+The results are in `notes/2026-10-18-m18-t0b-profile.md` ("T0b's outcome", below).
 
 **Stop rules**
 
 | Rule | Condition | Effect |
 |---|---|---|
-| **G1, renderer first** | In gameplay or free roam, any one of: the render thread busy (execute less its waits) more than 15.5 ms a frame; the render loop waiting on the GPU with a frame queued for at least 1 ms a frame; a frame's submission-to-fragment-notification time over 15.5 ms. | Game-thread work alone cannot reach 60 there. M18 stops and the spec is revised. |
-| **G2a, recorder prediction** | Below. | S14 runs only if G2a holds. |
-| **G2b, recorder decision** | S14 (D4.0). | T2 and T4 are built only if G2b holds. |
+| **G1, renderer first** | In gameplay or free roam, any one of: the render thread busy (execute less its waits) more than 15.5 ms a frame; the render loop waiting on the GPU with a frame queued for at least 1 ms a frame; a frame's submission-to-fragment-notification time over 15.5 ms. | Game-thread work alone cannot reach 60 there. M18 stops and the spec is revised. Its first condition held at T0b; the user's ruling proceeds ("T0b's outcome"). |
+| **G2a, recorder prediction** | Below. | S14 runs only if G2a holds. Not evaluated: the ruling skipped S14 ("T0b's outcome"). |
+| **G2b, recorder decision** | S14 (D4.0). | T2 and T4 are built only if G2b holds. Skipped on the user's ruling of 2026-10-18 ("T0b's outcome"). |
 | **G3, runtime** | An item's cost (its calls a tick from run e, times its per-call cost measured once on the device) is at least 0.3 ms a tick in a goal window. | The D7 item is built. |
 | **G4, ports** | A game-thread function is at least 2% of the game thread's samples in gameplay, free roam or the stage. | It becomes a D8 candidate. |
-| **G5, milestone** | Evaluated at the end of T0b, and again after S14. Below. | The spec is revised before T2a, or before T2. |
+| **G5, milestone** | Evaluated at the end of T0b, and again after S14. Below. | The spec is revised before T2a, or before T2. Not evaluated: the ruling decided the next tasks ("T0b's outcome"). |
 
-**G2a.** This is the recorder's full net prediction, per window and per capture policy (D4.0), at the 16.68 ms target
-frame:
+**G2a.** (As designed before T0b; not evaluated, see "T0b's outcome" below, and the profile note's indicative
+prediction for the eager policy [profile §10].) This is the recorder's full net prediction, per window and per capture
+policy (D4.0), at the 16.68 ms target frame:
 
 G = X_direct − Xk − Xcap − N_jobs × c_push − T_tail − F_fence − I_c
 
@@ -303,9 +327,9 @@ G2a holds when both of these are true in gameplay, free roam or the stage:
 This replaces the draft's summed-idle test. Idle time outside the draw phase is of no use to the back (frame-prep
 review L1175(c)), and idle time measured on 20.9 ms frames overstates what is left at 16.68 ms.
 
-**G2b.** This is the decision. It comes from S14 (D4.0), run on top of the D4a levers that landed. D4's thread mode is
-built only when S14's better arm passes pass rule 3 in its target window. Otherwise T2 and T4 are not built, and the
-numbers go into the profile note.
+**G2b.** (Skipped on the user's ruling.) This was the decision. It came from S14 (D4.0), run on top of the D4a levers
+that landed. D4's thread mode was to be built only when S14's better arm passed pass rule 3 in its target window.
+Otherwise T2 and T4 were not to be built, and the numbers would go into the profile note.
 
 **G5.** The combined ceiling is the sum of:
 
@@ -325,12 +349,45 @@ The spec is revised before the next task if either of these holds:
 
 Only then is the pipelined draw (D2) reconsidered, using T0b's update/draw split.
 
+**T0b's outcome (2026-10-18)** [profile]:
+
+- **What ran.** S15, a calibration run, and the first round of runs a-c: all four arms on fast_route213, base and timers
+  on `rokkaku_stage.txt`, and a discard run there that the user stopped at tick 4,648. Rounds 2-5, run c on
+  `rokkaku_stage.txt`, runs d and e on the device, and U were not made. Run e's counts build ran on the PC instead, a dry
+  run with the null renderer [profile §1, §9].
+- **The ruling.** The user stopped T0b and ruled: "we have enough information. So let's make a recorder thread and do
+  this huge optimization." Therefore:
+  - S14 is not built, and G2a and G2b are not evaluated. T2 and T4 are built on the ruling.
+  - With the ruling the user forwarded the advice of vitaGL's author (Rinnegatamante): make the display list an
+    immutable package that can be sent to another thread for the draws while the front end handles frame N+1; "that
+    usually works", and it is how the RE4 port was set up. D4 is built with the eager capture policy and lets the
+    recorder finish frame N while the game runs tick N+1 (D4.0, D4.5).
+  - D4's thread mode still becomes the Vita's default only when it passes pass rule 3 in its target window, garage free
+    roam (T4).
+- **X.** Direct3D recording costs the game thread 7.48 ms a tick in gameplay, 7.70 in free roam and 44.97 in heavy
+  (draw with recording less draw with it discarded); with it discarded gameplay and free roam reach 59.94 fps
+  [profile §3].
+- **G1.** Its first condition held in gameplay (the render thread busy 15.74 ms a frame) and in free roam (16.52 ms).
+  Its second held nowhere (no GPU wait with a frame queued). Its third held in free roam in one of the two base runs
+  (46 frames over 15.5 ms) and in garage skating. By the table above M18 would stop; the user's ruling proceeds, and the
+  render thread is recorded as the next limit (Risks) [profile §5].
+- **I_c.** No measurable game-thread cost from a CPU2 copy of a draw phase's run bytes into uncached memory in gameplay
+  and the garage; the helper did not run in heavy, so heavy's interference is unmeasured [profile §4].
+- **G3** is not evaluated (no device counts). S15 priced the calls: emulated TLS costs 32 ns, so it passes G3 only at
+  about 9,000 calls a tick. T5 starts from run e's counts, taken on the T4 build.
+- **G4** is not evaluated (no samples). T6 ranks from a sampled run of the T4 build, with heavy's update and draw ranked
+  separately, as the user directed at 14:50 [profile, header].
+- **G5** is not evaluated: the ruling decides the next tasks.
+- **σ** is unmeasured in every window (pass rule 3); T3.8 measures it in free roam and gameplay.
+
 ### M18-D2: what M18 builds, and what it rejects
 
 | Option | Verdict | Evidence |
 |---|---|---|
-| Remove recording work from the game thread: within-frame run dedupe, allocation-free `VertexDrawData` | **Built first (D4a), by measurement** | "Prefer levers that remove work rather than move it" (frame-prep review L1167); gameplay's render-thread history bore it out (L1166). |
-| Direct3D recording moved off the game thread (the "host-side split" b1) | **Built (D4), only past G2a and G2b** | It is exact, because all guest code stays on the game thread in its original order [facts §4]. |
+| Remove recording work from the game thread: allocation-free `VertexDrawData`, a faster shadow compare | **Built first (D4a)** | "Prefer levers that remove work rather than move it" (frame-prep review L1167); gameplay's render-thread history bore it out (L1166). The compare stays on the front under D4, and the allocations must leave the recorder thread [profile §10]. |
+| Within-frame run dedupe | **Not built** | T0b's PC counts put the duplicate runs at 0.07-0.18 ms a tick, below E in every goal window [profile §10]. |
+| Direct3D recording moved off the game thread (the "host-side split" b1), as an immutable package (eager capture) | **Built (D4), on the user's ruling of 2026-10-18; S14 and G2b skipped** | It is exact, because all guest code stays on the game thread in its original order [facts §4], and the back reads nothing the game can change. T0b measured 7.5-45 ms of recording a tick on the game thread [profile §3]. |
+| The lazy capture policy, with its fences, kernel hooks, write-open ranges, tick check, tracer gate and check | **Not built** | Eager needs none of them (D4.0). |
 | Thread placement: priorities and affinities | **Built (D5), as D4's enabler** | The scheduler facts [facts §7]. |
 | Profile-guided compilation of the Vita build | **Built (D6), measured; planned at 0** | The translation is I-cache bound in MH3's measurements, and `-O2` lost 5.4% to `-Os` in one instrumented JSRF run [facts §5, §8]. |
 | Runtime costs: emutls, bridges, barriers | **Conditional (D7)** | Costs in ms from T0b decide (G3). |
@@ -362,6 +419,10 @@ Why the pipelined draw is rejected for M18:
 6. **Not worth its cost.** Its ceiling, the draw side alone, is about 75-80% of today's frame (an estimate from
    instrumented shares). That is a larger cut than D4's. But reasons 1-5 make it a different game that no lockstep
    tool can check, while D4 keeps the game exact.
+
+D4's overlap is not this. Under D4 the recorder may still be turning frame N's package into a FrameList while the game
+thread runs tick N+1 (D4.5), but every guest instruction of tick N, its draw included, has run on the game thread
+before tick N+1 begins, in its original order. Only host work overlaps, and the host work reads only the package.
 
 ### M18-D3: the translation reaches free roam (Task T1, done)
 
@@ -451,316 +512,259 @@ the XBE, and `TRANSLATION_FORMAT` is 5.
 ### M18-D4: the Direct3D recorder (Tasks T2 and T4)
 
 This is the host-side split (b1). All guest code stays on the game thread, in its original order. Only the host work
-xd3d8 does behind each Direct3D call moves.
+xd3d8 does behind each Direct3D call moves, and it moves as an immutable package: everything the recorder reads is
+copied at the call or is a host object that no longer changes.
 
-**D4.0 Capture policy, and the spike that decides it (S14).**
+**D4.0 Capture policy: eager (the user's ruling; S14 skipped).**
 
-| Policy | The front copies at the call | The back reads |
-|---|---|---|
-| `eager` | Everything a job reads: shadow bytes, header fields, pointer arguments, indices, UP vertices, each draw's vertex run ([lo, hi] × stride), and the levels of every texture it binds that the back may upload (D4.2). | Only the job ring, the staging ring and host state. No guest memory. |
-| `lazy` | The same, except vertex runs and texture levels. | Vertex runs and texture levels from guest memory, under D4.3's fences and D4.4's invariant. |
+| Policy | The front copies at the call | The back reads | Built |
+|---|---|---|---|
+| `eager` | Everything a packet's production reads: the shadow snapshot when it changed, header fields, pointer arguments, indices, UP and Begin/End vertices, each draw's vertex run ([lo, hi] × stride), and the setters' values. Texture levels are converted on the front into immutable buffers the packet names (D4.2). | Only the packet ring, immutable host objects the packets name, and the back's own state. No guest memory, no shadow, no kernel. | **Yes** |
+| `lazy` | The same, except vertex runs and texture levels. | Vertex runs and texture levels from guest memory, under range fences and a lazy-read invariant. | No |
 
-Eager needs no range fence and no lazy-read invariant, because nothing the back reads can change. Its price is a
-cached copy of every run on the game thread, into the staging ring (D4.2), and the back's cross-core read of it.
+**Why eager.** The user forwarded the advice of vitaGL's author with the ruling: make the display list an immutable
+package another thread draws from while the front end handles frame N+1 ("T0b's outcome", M18-D1). Eager is that
+package. Nothing the back reads can change after the call, so it needs no range fence, no kernel hook, no write-open
+range, no tick check, no tracer gate and no recorder check, and it lets the back finish frame N while the game runs tick
+N+1 (D4.5), because no Swap has to wait for the back's reads to end.
 
-Lazy moves the whole append. It rests on one argument: the game rewrites a draw's vertex data only through calls the
-host sees. M16's lifetime audit 325 found that this does not hold across frames: "raw Data pointers escape,
-header/payload aliases remain writable" [facts §6]. D4.4 states the within-frame form of the argument and enforces it.
+Its price is the front's copy of every run [profile §10]:
 
-**S14** is a scratch build, never merged, made after T2a:
+- about 1.04 MiB a tick in gameplay, 1.10 in free roam and 5.46 in heavy (the device's runs and indices from the scene
+  signature, plus the PC counts' pointer arguments, shadow snapshots and immediate vertices);
+- at S15's warm rates (1.03 ms/MiB cached to cached, 1.43 into the arena) 1.1-1.5 ms a tick in gameplay and 5.6-7.8 in
+  heavy; at its cold rate (3.69 ms/MiB into a 256 KiB ring, no prefetch) 3.8 and 20;
+- today's append reads the same bytes at the same point of the same thread (3.20 ms/MiB cold, 1.43 warm), so the copy
+  costs about what today's append costs, and every other part of X moves. Against X of 7.48 ms in gameplay and 44.97
+  in heavy, immutability and no lazy-read risk outweigh it.
 
-- It starts from base plus the D4a levers that landed.
-- `record_draw`'s run appends, gathers and NV2A compaction (`libs/xd3d8/src/draw_recorder.cpp:296-341`) are deferred to
-  a helper thread through an SPSC queue and drained at Swap. The front reserves each range with `allocate`, so the
-  offsets do not change, and the helper writes it.
-- It has two arms. In the lazy arm the helper reads the guest bytes. In the eager arm the front copies them into a
-  cached ring at S15's size (D4.2), and the helper copies the ring into the arena.
-- The helper runs where D5 puts the recorder, with D5's layout.
-- It is measured in gameplay, heavy, free roam and the stage: at least five interleaved pairs per arm against base,
-  with the census and the helper's tail at Swap.
-- It has no fences. It is for timing only.
+The front keeps the copy cheap: it copies into the cached packet ring, with a prefetch 256 bytes ahead of the source
+(S6's best distance for cached reads, [facts §5]), and the back appends the ring's bytes into the uncached arena.
 
-S14 measures, in one number per arm, what G2a predicts from parts:
+What eager removes from the previous revision: D4.3's range fences and their kernel hooks, D4.4's lazy-read invariant
+and its enforcement (write-open ranges, the tick check, the tracer report, `--d3d-recorder-check`), the foreign fences
+and their waiter table, the eager texture marks (replaced by the front's own texture bookkeeping, D4.1), the drain at
+every Swap (replaced by the one-frame lag, D4.3) and `--d3d-capture`. The previous revision's lazy design stays in this
+file's history and in `notes/2026-10-18-m18-design-review.md`.
 
-- the moved appends;
-- less the front's pushes, the tail and the bus interference (S6 measured +44% on a CPU0 pointer chase while CPU1
-  copied into uncached memory);
-- and less the cross-core reads: for lazy, of vertex lines the game thread just wrote; for eager, of the ring the front
-  just wrote. A copy from a source in no cache of the copying core costs 9-13 ms/MiB, or 4-6 with PLD, against 2.7 from
-  a warm source [facts §5].
+S14 would have timed both policies; on the user's ruling it is skipped, and T4's device runs measure the built policy.
 
-**The decision (G2b).** D4 is built with the arm that passes pass rule 3 in its target window.
+**D4.1 The split: the front decides, the back produces.**
 
-- When both arms pass, lazy is built only if it beats eager by E in paired runs. Otherwise eager is built, because it
-  carries no lazy-read risk.
-- When neither arm passes, D4's thread mode is rejected.
-
-**D4.1 Ownership.** xd3d8 is split in two.
+xd3d8 is split in two.
 
 - The **front** runs on the thread that calls Direct3D. That is the game thread; CRI's vsync threads call only
   `BlockUntilVerticalBlank` [facts §3].
-- The **back** runs on the recorder thread (`thread`), on the thread whose fence needs it (`deferred`), or inside each
-  call (`inline`) (D4.5).
-- Each entry runs its front part, then hands its back part over as a job.
-- In `thread` and `deferred` mode, jobs go through one single-producer, single-consumer ring, in call order. In `inline`
-  mode each job runs at once (D4.2).
-- The ring's release store orders every earlier guest store before the back's reads. ARMv7 needs that barrier, because
-  translated stores are plain [facts §7].
+- The **back** runs inside each call (`inline`), on the front's thread when a wait needs it (`deferred`), or on the
+  recorder thread (`thread`) (D4.5).
+- Each entry runs its front part, then hands its back part over as a packet (D4.2). In `inline` mode the packet is
+  built on the stack and executed at once.
+
+**The front decides.** The front makes every decision today's code makes that changes host state the front owns, or
+that a later front decision depends on. These are today's functions, called from the front:
+
+- every skip of a draw, for every reason (`prepare`'s checks; the range check; an empty draw; the vertex program's
+  refusals in `record_program_vertices`; the feedback skip in `submit`). The front therefore owns `DrawStats` and the
+  `d3d: draws` line, as well as `DrawCounters`. Three of the vertex program's refusals (no GPU program, a stride past
+  65,535, an invalid target size for `VertexDrawData`) come after today's `write_viewport_constants`
+  (`vertex_program.cpp:199-251`), which may change the vertex constants and their generation; such a draw still sends
+  a packet that applies the viewport constants on the back, so the generation stays today's;
+- the draw's vertex range: the index minimum and maximum (fused with the index copy in `thread` and `deferred` mode),
+  `lo`, `hi` and the scene signature's run bytes;
+- the snapshot decisions: the compare of the 1,096 shadow bytes (D4a item 2), the pipeline state and its unmapped flag
+  (at `prepare`, as today), and the pixel key, which tells which stages read a texture (at the point today's
+  `cached_pixel_half` computes it, so it warns for the same draws);
+- the texture and render-target bookkeeping: `TextureCache` (which textures have rhi textures, their ids, formats and
+  dirty marks, the magenta texture) and `RenderTargets` (which targets exist on which memory, and their ids). Every bind
+  decision today's `TextureCache::bind` makes is made on the front, at the draw, for the stages the pixel key reads;
+  the levels it uploads are converted on the front (D4.2);
+- the frame's shape: when a frame opens (where today's code first calls `frame()` in the call; a vertex-program draw
+  opens it before its refusals are checked, because `record_program_vertices` takes `frame()` as an argument,
+  `draw_recorder.cpp:318`), which target each pass draws to (`target_for`, `retarget`), and the pass target's ids that
+  the feedback skip compares.
+
+**The back produces.** Everything else of today's recording runs on the back: the pixel uniforms, combiner uniforms and
+samplers (from the snapshot's bytes), the fixed-function program and its uniforms, the vertex programs (the viewport
+constants, `VertexDrawData`, the CPU interpreter and `VertexWorkers`), NV2A compaction, XYZRHW conversion, index
+rebasing and converted topologies, and every `rhi::FrameList` call: the frame, its passes, clears and draws, the arena
+appends and gathers, the texture commands, and the recording's acquire and push.
+
+The back makes today's FrameList calls in today's order, from inputs captured at the moments today's code reads them.
+So the arena's bytes and every FrameList are unchanged, and these keep their contracts: D5a's spill rule, the
+frame-record format, `rhi::validate` and `compare_frames`.
 
 Every piece of xd3d8 state has one owner:
 
 | State | Owner | Notes |
 |---|---|---|
-| `Shadows g_shadows` (`0x0019DCE0`-`0x0019E340`), `shadows()` | front | Guest-visible. The back reads them through a view: a captured copy, or a direct view in `inline` mode. |
-| `Device::params`, `token`, `refcount`, `front`, `back[2]`, `depth`, `render_target`, `depth_target`, `tiles` | front | `Get*` results and out-parameters |
-| `Device::frames_presented` | front | Swap's result. The BeginFrame job carries the number that `frame()` reads today (`present.cpp:67-68`). |
+| `Shadows g_shadows` (`0x0019DCE0`-`0x0019E340`), `shadows()` | front | Guest-visible. The back sees a snapshot's bytes: a copy (`thread`, `deferred`) or the live bytes inside the call (`inline`). |
+| `Device::params`, `token`, `refcount`, `front`, `back[2]`, `depth`, `render_target`, `depth_target`, `tiles` | front | `Get*` results and out-parameters. A draw packet carries the target's size and depth scale. |
+| `Device::frames_presented` | front | Swap's result. Open-frame and Present packets carry the frame number. |
 | `Device::vblank` | front | Atomic. CRI's vsync threads wait on it. |
-| `Device::draws` (`DrawCounters`) | front | Counted at the call, as today. |
-| `Device::state` (`StateBlock`) | both | The front's copy answers `Get*`. The back keeps a recording copy, updated by jobs. |
-| `Device::immediate` (Begin/End) | front | The front accumulates the values; End's job carries the vertices. |
-| `Device::recording`, `recording_open`, `pass_target`, `last_frame_draw_bytes`, `last_frame_draws` | back, from the recording's acquire to Swap's drain | The front acquires the recording (`frame_builder.cpp:11-14`) and hands it over in a job. After the drain, the front pushes it as today. |
-| `render_targets` (`RenderTargets`) | back | |
-| `texture_cache` (`TextureCache`) | back | Lock's `mark_texture_dirty` becomes a job. |
-| the eager texture marks | front | Which bound textures the back may upload, kept by the front for eager capture (D4.2). |
-| D4a's dedupe table | front | Each key names the earlier run's job; the back maps that job to its arena range (D4a). |
-| the back's log once-set and message ring | back; the front empties the ring | Logging without a lock on the back (below). |
-| `draw_cache` (`DrawStateCache`), `stats` (`DrawStats`) | back | The front reads `stats` after Swap's drain, for the `d3d: draws` line. |
-| `g_vertex_handles`, `g_pixel_handles` (`shaders.cpp:66-67`) | front | |
-| `g_vertex_states` (`HostTable<VertexShaderState>`, `shaders.cpp:70`) | front | Jobs carry a `const VertexShaderState*`. `DeleteVertexShader` retires the record to a list that is freed after the next Swap's drain. |
-| `g_gpu_vertex_program_failures` (`shaders.cpp:73`) | front | The reason moves into `VertexShaderState`, so the back needs no map. |
-| `thread_local IndexedVertices compact` (`draw_recorder.cpp:300`) | back | A member of the back's context, which is also one emutls site fewer. |
-| `VertexWorkers` | back | `run()` is called only from the recording thread (AGENTS). |
+| `Device::draws` (`DrawCounters`), `Device::stats` (`DrawStats`) | front | The front decides every draw's outcome, so it counts it. The `d3d: draws` line stays at Swap. |
+| `Device::state` (`StateBlock`) | front | It answers `Get*`. The back's `BackState` holds copies of the fields production reads (transforms, material, lights, the stored viewport, the multisample type), updated by setter packets in call order. |
+| The vertex constants and their generation (today `StateBlock::vs_constants`, `vs_constant_generation`) | back (`BackState`) | Only production reads them. `SetVertexShaderConstant` sends its rows; `write_viewport_constants` rewrites two rows at each vertex-program draw on the back, as today. |
+| `Device::immediate` (Begin/End) | front | End's packet carries the vertices. |
+| `Device::recording_open`, `pass_target` | front | The front decides when a frame opens and which target a pass draws to. |
+| `Device::recording`, `last_frame_draw_bytes`, `last_frame_draws` | back | The back acquires the recording at the open-frame packet, records it, presents it and pushes it (D4.6's self-boost around the FrameQueue's lock). |
+| `render_targets` (`RenderTargets`) | front | Bookkeeping. Its creates and destroys become texture packets; its `d3d: color target` line stays on the front. |
+| `texture_cache` (`TextureCache`) | front | Bookkeeping and the conversion of uploaded levels. Its creates, uploads and destroys become texture packets. |
+| `FrontSnapshot` (the key of today's `draw_cache`, and the decisions) | front | The 1,096 shadow bytes last seen, the host inputs, a generation, the pipeline, its unmapped flag and the pixel key. |
+| The values of today's `draw_cache` (`DrawStateCache`): pixel uniforms, combiner uniforms, samplers | back | Computed from the snapshot packet's bytes on first use and dropped at the next snapshot generation. The back never compares shadow bytes. |
+| `g_vertex_handles`, `g_pixel_handles`, `g_vertex_states`, `g_gpu_vertex_program_failures` (`shaders.cpp`) | front | Packets carry a `const VertexShaderState*`. `DeleteVertexShader` retires the state through its packet (D4.4). |
+| `thread_local IndexedVertices compact` (`draw_recorder.cpp:302`) | back | A member of the back's context, which is also one emutls site fewer. |
+| `VertexWorkers` | back | `run()` is called only from the thread that executes packets. |
+| The `VertexDrawData` pool | back; any thread frees | D4a item 1. |
+| The back's once-set and message ring | back; the front empties the ring | `thread` mode (below). |
 | `g_services`, the default-state tables `g_tables` | set before the guest starts | Read-only afterwards. |
-| `g_device_created` | front | Set at CreateDevice, before any job. |
+| `g_device_created` | front | Set at CreateDevice, before any packet. |
 
-**What the back may touch.** The back reads guest memory only through views the front gives it, calls no kernel
-service, and takes no lock another thread takes.
+**What the back may touch.** The packets, the back's own state, and the immutable host objects packets name (D4.4).
+It never reads guest memory or the shadows, never calls the kernel, and takes no lock another thread takes except the
+FrameQueue's, inside its self-boost (D4.6).
 
-- **Views.** Every byte a job reads arrives as a view: a host pointer and a size that the front made at the call. A
-  view is one of three kinds:
-  - *staged*: a copy in the staging ring (D4.2), in `thread` and `deferred` mode;
-  - *lazy*: guest memory, under the lazy policy in `thread` and `deferred` mode, read under D4.3's fences and D4.4's
-    invariant;
-  - *direct*: guest memory or the shadows, in `inline` mode only, where the job runs inside its own call.
+This is enforced at compile time. The back is its own CMake target, `xd3d8_back` (`libs/xd3d8/back/`), whose include
+path holds rhi's, xshader's, xplat's and its own headers only: neither xmem's, nor xkrnl's, nor the front's
+`libs/xd3d8/src` (the shadows). The D3D structure layouts both halves use move into a header with no guest-memory types
+(`xd3d8_back/d3d_layouts.h`), which the front's `xd3d8/d3d_types.h` includes. One translation unit of the back fails to
+compile when any of those headers is reachable from its include path (`__has_include`), so every build checks it, and a
+CMake test proves that the check fires.
 
-  The back reads a lazy or direct view through `lazy_read`. In debug and test builds it asserts that a pending job
-  registered a lazy view's range, and that a direct view belongs to the job running inside its call.
-- **Logging.** The back never calls `warn_once` or `xkrnl::log`.
-  - `warn_once` locks `warned_lock` on every call, not only on a message's first occurrence
-    (`libs/xkrnl/src/kernel.cpp:166-173`). The back would reach it on every skipped draw, such as the range skips the
-    title has (`libs/xd3d8/src/draw_recorder.cpp:42-44`), and on every draw with an approximated filter
-    (`draw_state.cpp:196`).
-  - The host's log takes its mutex for every line, and flushes warnings to the file under it
-    (`host_common/log.cpp:62-69`).
-  - Instead, the back keeps its own once-set of (function, value) pairs. It is a fixed table reserved at boot that only
-    the back touches, so a repeat costs one lookup and no lock.
-  - A first occurrence goes into a fixed message ring (single producer, single consumer), also reserved at boot. The
-    front empties it after each drain and passes each message to `warn_once` or `xkrnl::log` on its own thread, so the
-    kernel's set still removes duplicates across the front and the back.
-  - A full ring or once-set drops the message, and the drop is counted (D10).
-  - In `inline` mode the back runs on the front's thread, and its log function forwards directly, as today.
-  - The previous revision accepted logging's locks as "taken only on a message's first occurrence". That premise was
-    false.
+**Logging.** The back never calls `warn_once` or `xkrnl::log` itself (it cannot include them).
 
-This is enforced at compile time. The back is its own CMake target, `xd3d8_back`, whose include path holds neither
-xmem's headers, nor xkrnl's, nor the shadows', so it can neither name a guest address nor log through the kernel. It
-works on views and on captured values in its own structures, never on guest-layout records. A CMake test checks the
-include path.
+- It logs through a `BackLog`, a table of two function pointers the front sets: warn once (function, value, message)
+  and info (message).
+- When the back runs on the front's thread (`inline`, `deferred`), the table forwards to `xkrnl::warn_once` and
+  `xkrnl::log` directly, as today.
+- In `thread` mode it uses the back's own once-set of (function, value) pairs, a fixed table reserved at boot that only
+  the back touches, so a repeat costs one lookup and no lock. A first occurrence goes into a fixed message ring (single
+  producer, single consumer), also reserved at boot. The front empties it at each Swap and each wait and passes each
+  message to `warn_once` or `xkrnl::log` on its own thread, so the kernel's set still removes duplicates.
+- A full ring or once-set drops the message, and the drop is counted (D10).
+- `warn_once` locks `warned_lock` on every call, not only on a message's first occurrence
+  (`libs/xkrnl/src/kernel.cpp:166-173`), and the host's log takes its mutex for every line
+  (`host_common/log.cpp:62-69`), which is why the recorder thread may reach neither.
 
-Through captures, the back still receives everything today's recording path reads live:
+**Entry check.** Every xd3d8 entry checks that it runs on the front thread, and the check stays on in release builds:
+the address of a local against the front thread's host stack range, which CreateDevice records with
+`xplat_thread_host_stack_range` (two compares, no TLS). `BlockUntilVerticalBlank`, `d3d__FUN_0018D660` and the vblank
+source's own paths are exempt. An entry from another thread is counted as a foreign D3D entry, logged once, and then
+runs as today; the count must be 0 on every route (D0 rule 5), because front state has no lock.
 
-- the shadow bytes `prepare` and `stage_tex_sets` read (`draw_recorder.cpp:72-74`, `:153-155`);
-- the snapshot compare's bytes (`draw_state.cpp:385`);
-- texture header fields and levels (`texture_cache.cpp:80`; `draw_recorder.cpp:238`, `:246-248`);
-- the stream's base and readable size. For the readable size, the front calls `MmQueryAllocationSize`
-  (`draws.cpp:41-47`).
+xd3d8's exact-table test (`tests/xd3d8/test_replacements.cpp`, 92 rows) gains a class for every row: front only, or
+front plus packet.
 
-**Entry check.** Every xd3d8 entry checks that it runs on the registered front thread, and the check stays on in
-release builds. T2 picks the cheapest exact test on each host, for example the stack pointer against the front's
-recorded stack ranges, which is how MH3 identifies its threads [facts §8]; run e prices it. `BlockUntilVerticalBlank`
-and the vblank source's own paths are exempt.
+**D4.2 Packets, views and the ring.**
 
-An entry from another thread first drains the back (MH3's QuiesceDraw, [facts §8]), then runs, and is counted as a
-foreign D3D entry. The count must be 0 on every route (D0 rule 5), because front state has no lock.
+A packet is a header (type, size, sequence number) and a body: plain values, and **views** of the bytes its production
+reads. A view is a host pointer and a size:
 
-xd3d8's exact-table test (`tests/xd3d8/test_replacements.cpp`, 92 rows) gains a class for every row: front only, front
-plus job, or fence (on everything, or on a guest range).
+- *staged*: the bytes, copied by the front into the packet's own payload (`thread`, `deferred`);
+- *direct*: the live bytes, in `inline` mode only, read by the packet that runs inside its own call. So `inline` reads
+  what today's code reads, when today's code reads it, `VertexWorkers` included, and copies nothing.
 
-**D4.2 Captures and the staging ring.** In `thread` and `deferred` mode the front writes what it captures into a
-staging ring in cached memory.
+**What a packet carries.**
 
-- **Size.** The ring holds the back's backlog, not a whole tick.
-  - Under eager every vertex run is captured: about 1.17 MiB a frame in gameplay and 5.17 MiB in heavy [facts §5].
-    A ring sized from a tick's peak with a margin of 1.5, as the previous revision had it, would be about 1.8-7.8 MiB.
-    That is beyond the L2 cache it claimed to stay in, and for heavy beyond the 7.2 MB the 40 MiB heap keeps free
-    after D5a (`specs/2026-10-17-m17-native-gxm-renderer-design.md:432-434`).
-  - The ring's size is fixed at boot. It is whichever of 256 KiB, 512 KiB, 1 MiB and 2 MiB has the lowest
-    c_capture + c_read in S15, and it enters the heap ledger (D4.7).
-  - On desktops, where memory is not the limit, it is sized from T0b's peak captured bytes a tick with a margin of
-    1.5, so `deferred` mode reaches each fence with the tick's jobs still pending.
-- **A full ring waits for room.** When a capture does not fit, the front waits until the back's progress frees the
-  bytes it needs. That is a wait for the oldest jobs, not for everything. A full job ring waits the same way. Both
-  waits are counted, with their time, and S14 measures them. In `deferred` mode the same event runs the back until the
-  room exists, so deferred mode cannot hang on a full ring.
-- **A capture larger than the whole ring** cannot wait for room, for example the levels of a large texture under
-  eager. The front drains the back and runs that job as `inline` mode does, with direct views. That is exact, because
-  no earlier job is pending. It is counted as staging oversize.
+- **Snapshot**: the generation, the host inputs, the pipeline, its unmapped flag, the pixel key, and a view of the
+  1,096 shadow bytes (`0x0019DEE0`-`0x0019E327`). The front sends one before the first draw after its snapshot changed.
+  Every shadow word production reads lies in that range (the render states 0-145 and the four stages' states); the back's
+  `ShadowView` asserts the range in test builds.
+- **Draw** (the four draw entries) and **Immediate** (End): the FVF information or the `const VertexShaderState*`, the
+  primitive and its conversion, `lo` and the vertex count, the stride, a view of the vertex run ([lo, hi] × stride, or
+  the UP vertices, or the Begin/End vertices), a view of the guest's indices with their smallest value and the draw's
+  count, the bound target's size and depth scale, the GPU-vertex flag, per stage the texture id the front bound and the
+  size of the render target it aliases (0 for none), and whether the draw ends in the feedback skip after its appends.
+- **Texture** commands, before the draw that needs them, in today's order: create (id, description), upload (id, level,
+  an immutable buffer), destroy (id). Render targets use the same three.
+- **Frame**: open (the frame number), begin pass (the target), end pass, clear, present (the frame number).
+- **Setters**: a transform, the material, a light, a light's enable, the viewport as `SetViewport` stores it, vertex
+  constant rows, the device parameters the back reads (the multisample type). The pointer arguments are copied at the
+  call, as today's setters copy them.
+- **Retire**: a `VertexShaderState` that `DeleteVertexShader` removed (D4.4).
 
-Captures never go into the uncached arena, because the back reads every captured byte at least once:
+Today's texture commands write nothing into the arena (`FrameList::update_texture`'s copying overload keeps the level
+in a buffer of its own, `libs/rhi/src/frame_list.cpp:194-200`), so issuing a draw's texture commands before its appends
+leaves the commands, the arena and every vector of the FrameList as they are today.
 
-- NV2A compaction remaps and gathers indices (`draw_recorder.cpp:296-311`);
-- XYZRHW conversion reads every UP vertex (`:321-331`);
-- the CPU reads uncached memory at 7.59 ms/MiB [facts §5].
+**Texture levels are converted on the front.** The front runs today's `upload_levels` (unswizzle and expand, or the DXT
+blocks as they are) into a new `std::shared_ptr<const std::vector<uint8_t>>`, and the upload packet names it. The back
+records it with `FrameList::update_texture`'s shared overload (`frame_list.cpp:202-207`), which builds the same
+`TextureUpdate` the copying overload builds. The level bytes therefore never pass through the ring, the back allocates
+nothing for them, and the front keeps today's conversion cost: a few hundred bytes a tick in the goal windows, more at
+loads [profile §9].
 
-Reading the ring has a cost too. The front wrote it on another core, and a copy with PLD from bytes in no cache of the
-copying core costs 4-6 ms/MiB (9-13 without), against 2.7 from a warm source [facts §5]. The previous revision priced
-the back's reads at the warm 2.24 ms/MiB. G2a now counts the difference in W_back, and S15 measures the ring's own rate
-(c_read).
+**The ring.** One ring of packets, single producer and single consumer, in call order, in cached memory, fixed in size at
+boot (`--d3d-ring`, D10).
 
-The back appends to the arena exactly as today, in call order. So the arena's bytes and every FrameList are
-unchanged, and these keep their one-region contracts: D5a's spill rule, the frame-record format, `rhi::validate` and
-`compare_frames`.
+- On the Vita it starts at 256 KiB, the size with the lowest c_capture + c_read in S15 [profile §8]; T4 sweeps 256 KiB
+  to 1 MiB in free roam and sets the default. It enters the heap ledger (D4.7). On desktops, where memory is not the
+  limit, it is 16 MiB, so `deferred` mode usually holds a whole frame's packets.
+- A packet never straddles the ring's end: a padding packet fills the tail.
+- **A full ring waits for room.** When a packet does not fit, the front waits until the back has freed a quarter of the
+  ring or the packet's size, whichever is larger. The quarter keeps a back that is behind from waking the front for
+  every packet. The wait is counted, with its time.
+- **A packet larger than half the ring** (a draw of more than 128 KiB of vertices and indices at the Vita's start size)
+  cannot wait for room. The front waits until the ring is empty and runs that packet as `inline` mode does, with direct
+  views. That is exact, because no earlier packet is pending. It is counted as oversize.
+- Captures never go into the uncached arena, because the back reads captured bytes: NV2A compaction remaps and gathers
+  vertices (`draw_recorder.cpp:296-311`), XYZRHW conversion reads every UP vertex (`:321-331`), and the CPU reads
+  uncached memory at 7.59 ms/MiB [facts §5]. The back's read of the ring, which the front wrote on another core, costs
+  2.32 ms/MiB into the arena at 256 KiB [profile §8].
 
-What is captured:
+**D4.3 When the front waits.**
 
-- the shadow bytes: the 1,096 bytes the draw snapshot compares (`0x0019DEE0`-`0x0019E327`), plus any other shadow word
-  the back reads. The back's accessor asserts the range in test builds. They are captured only when they differ from
-  the last capture, which costs one compare per draw on the front, as the snapshot reuse does today;
-- resource header fields, and a stream's base and readable size;
-- indices. `DrawIndexedVertices` takes a raw pointer (`draws.cpp:88`), and no index-buffer Lock exists among the 92
-  rows. The front computes the minimum and maximum while it copies, so today's `index_range` scan moves into the copy;
-- UP vertex data;
-- every pointer argument: constants, matrices, lights, viewports, gamma ramps;
-- under eager only: vertex runs, and the levels of the textures a draw binds that the back may upload (below).
-
-**Eager texture capture.** The back's TextureCache uploads a bound texture's levels in three cases, and skips the
-upload in one (`TextureCache::bind`, `libs/xd3d8/src/texture_cache.cpp:114-135`):
-
-- it uploads when the texture has no entry, when its header's Format changed in place, or when a Lock has marked it
-  dirty;
-- it uploads nothing while a render target aliases the texture's memory (`color_for`).
-
-The entries and the render targets are back state, so the front cannot mirror that decision exactly. It keeps a
-conservative superset instead. The front captures a bound texture's levels when:
-
-- the header is new to the front, that is, never bound since its creation or its Release;
-- its Format differs from the last one the front captured;
-- a Lock has marked it since its last capture;
-- its memory overlaps a surface the front has ever bound as a render target (`SetRenderTarget` is a front entry).
-  Such a texture is captured at every bind, because the front cannot see when the alias ends.
-
-Extra captures cost copies only, and run e counts them. Under eager the back has no guest-read door. So when the back
-must upload levels its job does not carry, it binds magenta, as it does for a texture it cannot convert, and counts an
-eager texture miss. That counter must be 0 (D0 rule 5). The deterministic identity runs (D4.9) would also show a miss
-as a frame-list difference against base.
-
-**Inline mode copies nothing.** In `inline` mode every capture is a direct view, read by the job that runs inside its
-own call. So inline reads what today's code reads, when today's code reads it, VertexWorkers included: on the GLES2
-renderer, CPU vertex programs read the draw's vertex bytes through the view. Inline builds each job record on the
-stack and calls the back's handler. It uses neither ring, and its cost is today's work plus that record and one call.
-`--d3d-capture` therefore applies only to `thread` and `deferred` (D10).
-
-**D4.3 Fences.** A fence makes a thread wait until the back has finished every job that reads a given guest range, or
-every job. Under the lazy policy every row below applies. Under eager, the back reads no guest memory, so only the last
-two rows apply. In `inline` mode no job outlives its call, so no fence ever waits.
-
-| Fence | Range | Raised by |
+| Wait | Raised by | Waits until |
 |---|---|---|
-| Lock entries: `D3DVertexBuffer_Lock` (`resources.cpp:326`) and the three texture or surface Locks | the resource's memory | the front |
-| A front part that writes guest memory, such as `CopyRects` (`targets.cpp:74`) | its destination | the front |
-| `NtProtectVirtualMemory` to a writable protection | the range, which stays write-open until a protect back to read-only (D4.4) | any thread |
-| Kernel paths that free, decommit or re-protect guest pages. These are `xkrnl::free_virtual_memory`, which `NtFreeVirtualMemory` reaches and the decompiled heap also reaches directly through `game::kernel` (`game/hybrid/src/kernel_services.cpp:21-22`, `host_native/runtime/game_services.cpp:22-23`); the protect implementation; and `MmFreeContiguousMemory`, which xd3d8's own Release path also calls (`surfaces.cpp:71`). | the range | any thread |
-| Kernel paths that write file data into guest memory: `NtReadFile`'s buffer (`libs/xkrnl/src/io_file.cpp:276-302`), which CRI's ADX server calls [facts §3] | the buffer | any thread |
-| `D3DDevice_Swap`, `Reset`, a capture larger than the whole staging ring | everything | the front |
-| A full job ring or staging ring | room: the oldest jobs (D4.2) | the front |
+| Room | a packet that does not fit (D4.2) | the back has freed a quarter of the ring, or the packet |
+| Oversize | a packet larger than half the ring | the ring is empty |
+| The one-frame lag | `D3DDevice_Swap` of frame N+1 | the back has run frame N's present packet |
+| Teardown | `xd3d8::stop_recorder` (each host's exit path), `destroy_device` | the ring is empty and the recorder has stopped |
 
-**Kernel hooks.** xkrnl gains a guest-range hook that the host registers, because xkrnl must not depend on xd3d8. It is
-called at service entry, before any kernel lock is taken.
+- Nothing guest-side needs a fence: a Lock, a protect, a free, a file read, or `CopyRects` writing a surface
+  (`targets.cpp:74`) cannot change a byte the back reads, because the back reads only copies.
+- **The one-frame lag** lets the back finish frame N while the game runs tick N+1. The game thread never waits for the
+  back at Swap N, only at Swap N+1, and only if frame N is still unfinished then. So the recorder is never more than
+  one frame behind, a frame reaches the render thread at most one frame later than today, and the back holds at most
+  one recording at a time, as the game thread does today (the FrameQueue's three recordings suffice).
+- In `inline` mode no packet outlives its call, and nothing waits.
+- In `deferred` mode each wait runs the back on the front's thread until its condition holds.
 
-The hook has two users: the lazy fences, and D4a's dedupe invalidation. It is installed whenever the lazy policy or
-dedupe is on. T2a builds it for dedupe, before D4 exists, and T2 adds the fences. Under eager with dedupe on, it
-invalidates dedupe entries and raises no fence.
+**D4.4 Immutability, in place of the lazy-read invariant.**
 
-At DISPATCH_LEVEL, or with the dispatch lock held, the hook never waits: it counts an unwaitable fence and logs it
-once. D0 rule 5 requires that count to be 0.
+The package is immutable when these hold:
 
-**Foreign fences.**
+1. A packet holds values, and views. A staged view points into the packet itself. A direct view points at live bytes
+   only while the call that made it runs (`inline`, and the oversize path).
+2. A packet may name a host object only when that object never changes after it is made, and lives until the back has
+   run every packet that names it:
+   - a `VertexShaderState` is written only by `D3DDevice_CreateVertexShader` (`shaders.cpp:206-245`), before its handle
+     is published. `DeleteVertexShader` takes it out of `g_vertex_states` (`HostTable::remove` hands over the
+     `unique_ptr`) and moves it into a retire packet. The back passes it back through its message ring after running
+     that packet, which follows every packet that names it, and the front frees it. In `inline` and `deferred` mode the
+     retire packet frees it at once;
+   - a texture upload buffer is a `std::shared_ptr<const std::vector<uint8_t>>`, which the FrameList then shares.
+3. The back writes only its own state, the FrameList it records, and the `VertexDrawData` it creates.
 
-- The front publishes each lazy job's range and sequence number into a single-writer table of records that any thread
-  may read.
-- A reader validates a record by reading its sequence number before and after the range (a seqlock), so it never acts
-  on a torn record.
-- A fence from any thread finds the newest pending job whose range overlaps its own, and waits until the back's
-  progress passes that job.
-- A foreign fence never waits for everything. An ADX file read therefore stalls only behind a job that reads its own
-  buffer, and the traced routes have none.
+Item 1 and the back's side of item 3 are enforced by `xd3d8_back`'s include path (D4.1). `deferred` mode on the six
+routes checks the rest (D4.9): every packet of frame N runs during Swap N+1, after the game has run all of tick N+1's
+update and draw, so any packet that still depended on front state or guest memory would change a frame list.
 
-**D4.4 The lazy-read invariant, and how it is enforced.**
-
-**The invariant.** A job with a lazy range is pending only between its tick's first draw and the drain at that tick's
-Swap. Inside that interval, a lazy range changes only through a fenced call.
-
-**Why it should hold.** In the trace's four windows [facts §3, §4]:
-
-- the draw side freed nothing;
-- the draw side wrote dynamic vertex buffers only inside VirtualProtect brackets;
-- no other guest thread touched a word the draw side touched.
-
-**Why that alone is not enough.**
-
-- The tracer cannot see xd3d8's own reads.
-- The brackets are separate open and close methods (`0x00159C90` and `0x00159D00`), so writes happen in the callers
-  while a bracket is open [facts §1].
-- A tick with `game+0x74` set still issues SetRenderTarget, Clear, SetTexture and slot-0x14C jobs
-  (`0x0001394B`-`0x00013A1E`), then skips Present (`0x00013F1C`). Those jobs outlive their tick.
-- Audit 325's escaped pointers.
-
-**Enforcement.**
-
-1. **Write-open ranges.** Between a protect to a writable protection and the next protect of the range to read-only,
-   the range is write-open. A draw whose lazy range overlaps a write-open range is captured eagerly at the call.
-2. **Ticks.**
-   - The front stamps each lazy job with `game+0x87E0`, the tick counter, which is incremented at `0x00013F68` after
-     Present's call. The host registers the function that reads it, because the game's addresses are host_common's
-     knowledge (`kGameObjectPointer` and `kGameTickOffset`, `host_common/pacing/draw_tick.h`), not xd3d8's.
-   - xapi's QueryPerformanceCounter replacement calls a tick check that the host registers, on the front thread only.
-     xapi does not depend on xd3d8.
-   - If a pending lazy job's stamp is older than the current `game+0x87E0`, the front drains and counts a lazy job past
-     its tick. The count must be 0 on every route.
-   - That QPC call opens the update: it is reached from `0x000123E0` with no branch [facts §1]. So a job that
-     outlives its tick is drained before any update code runs.
-   - Before it, only PRE runs: its input handling and table clears (`0x00065C80`, `0x000659C0`), one `malloc`, one
-     `free` and two critical-section pairs [facts §1]. None of them writes D3D resource memory, and a heap decommit
-     there passes D4.3's kernel hook anyway.
-3. **Unpresented ticks in deterministic mode.** D4.9's deterministic identity runs include `--skip-draw-every 2` and
-   `--skip-draw-every 3` on every route. Catch-up is refused in deterministic mode, so these are its only path through
-   unpresented ticks.
-4. **The tracer report: lazy's entry gate (T4).**
-   - The private M18 tracer [facts §11] is extended to log xd3d8's lazy ranges as host reads, and to report every guest
-     write into a pending lazy range, by function and thread.
-   - It runs on the six routes (D0 rule 4), the intro and a load.
-   - T2a runs the same report over D4a's reused runs first (D4a).
-   - A report with any such write blocks lazy until either the writer is fenced through a call the host sees (a new
-     D4.3 row, with Ghidra evidence), or its resource class goes eager.
-5. **`--d3d-recorder-check`**, normal mode, on the device.
-   - The front hashes each lazy range at the call, and the back hashes it again when it reads it.
-   - A mismatch is counted and logged with the range's resource.
-   - D0 rule 5 requires 0 mismatches, and a mismatch is handled as in item 4.
-
-**D4.5 Modes.** `--d3d-recorder` and `--d3d-capture` choose the mode and the policy.
+**D4.5 Modes.** `--d3d-recorder` chooses the mode.
 
 | Mode | What it does |
 |---|---|
-| `inline` | Each job runs at the call, on the calling thread, with direct views and no copies (D4.2). The desktops' default. |
-| `thread` | The jobs run on the recorder thread. |
-| `deferred` | For tests only. The back runs a job only when a fence or a full ring needs it. That is the latest moment D4.3 allows, so any guest write that the fences miss changes the frame lists. |
+| `inline` | Each packet runs at the call, on the calling thread, with direct views and no copies (D4.2). The desktops' default, and the Vita's until T4 passes. |
+| `thread` | Packets are copied into the ring at the call, and the recorder thread runs them as they arrive. |
+| `deferred` | For tests only. Packets are copied into the ring, and the back runs them on the front's thread only when a wait needs it (D4.3): frame N's packets run during Swap N+1, or earlier when the ring fills. That is the latest moment D4.3 allows, so any packet that is not self-contained changes the frame lists. |
 
-All three modes are legal with `--deterministic` (D9).
+All three modes are legal with `--deterministic` (D9); `deferred` needs it.
 
 Defaults:
 
-- the Vita uses `thread`, with the policy S14 chose, once T4 passes pass rule 3. This needs a GPU-vertex renderer and
-  `--thread-layout m18` (D4.6);
+- the Vita uses `thread` once T4 passes pass rule 3 in garage free roam. That needs a GPU-vertex renderer and
+  `--thread-layout m18`: at the default layout CRI's ADX server runs at 191, the recorder's priority, and the Vita does
+  not time-slice equal priorities [facts §7], so `thread` without `--thread-layout m18` is refused on the Vita (exit
+  code 2);
 - with CPU vertex programs (the default GLES2 renderer), `VertexWorkers` would compete for the game thread's core, so
   `inline` stays.
 
@@ -769,105 +773,105 @@ Defaults:
 The handshake is a Dekker pattern, and its order matters: ARMv7 and x86 both let a store pass a later load.
 
 - **Push.**
-  1. The front writes the job.
-  2. It publishes the ring head with a release store.
-  3. It issues a sequentially consistent fence (`dmb ish` on ARMv7).
-  4. It reads `back_sleeping`. When that is set, it posts the back's semaphore.
+  1. The front writes the packet.
+  2. At a check point it publishes the ring head with a release store, issues a sequentially consistent fence (`dmb
+     ish` on ARMv7), and reads `back_sleeping`. When that is set, it posts the back's semaphore.
+
+  The check points are every draw and Immediate packet, every wait of the front, every Swap, and the 32nd packet since
+  the last check point. A packet between check points makes only step 1. S15's 0.43 µs a push includes step 2, and
+  heavy pushes about 5,200 packets a tick against 577 draws [profile §8, §9]. A back that went to sleep just before such
+  a packet wakes at the next check point.
 - **The back, idle.**
-  1. The back spins for its next job, for up to 50 µs.
+  1. The back spins for its next packet, for up to 50 µs, only with `--thread-layout m18`, where nothing else runs at its
+     priority. Without it, it does not spin.
   2. It sets `back_sleeping`.
   3. It issues the same fence.
   4. It re-reads the head, and sleeps only if the ring is still empty.
-- **The front, waiting** (for a fence, the drain, or a full ring).
-  1. It posts the back's semaphore unconditionally.
-  2. It waits for the back's progress to pass the job it needs. It spins for up to 1 ms, MH3's tuned value (a parked
-     wake took 0.1-1.9 ms on the devkit [facts §8]), but only when it owns its CPU, that is with
-     `--thread-layout m18` (D5).
-  3. After the spin, or without it, it sets `front_waiting_for`, issues the fence, re-reads the progress, and sleeps on
-     its semaphore.
-  4. After each job, the back publishes its progress with a release store, issues the fence, and posts the front when
-     its progress passes `front_waiting_for`.
-- **Foreign waiters** (D4.3) never spin. Each one registers the job it needs in a small waiter table, issues the fence,
-  re-reads the progress and sleeps on its own semaphore. The back, after the same fence, posts every registered waiter
-  whose job it has passed.
+- **The front, waiting** (D4.3).
+  1. It publishes and posts the back's semaphore unconditionally.
+  2. It never spins. S15 measured a parked wake at 21 µs (p50) and 23 µs (p99), 67 µs at most, not MH3's 0.1-1.9 ms
+     [profile §8, facts §8], and a spinning front would keep the recorder off the game thread's CPU just when the back
+     most needs a CPU. (The previous revision spun for up to 1 ms with `--thread-layout m18`.)
+  3. It sets `front_waiting_for`, issues the fence, re-reads the back's progress, and sleeps on its semaphore.
+  4. After each packet, the back publishes its progress with a release store, issues the fence, and posts the front
+     when its progress passes `front_waiting_for`.
 - **Timeouts.** Every sleep is timed (1 ms) and rechecks its condition when it wakes.
   - A timeout whose recheck finds the condition true is not by itself a lost wake. The waker may have seen the
-    sleeper's flag and be about to post: the front publishes the head, fences, reads `back_sleeping` set, and the
-    back's 1 ms runs out before the post. With frequent idle sleeps that race recurs, so such wakes are counted only as
-    timeout wakes, which are reported and not held to zero.
+    sleeper's flag and be about to post. Such wakes are counted as timeout wakes, which are reported and not held to
+    zero.
   - A lost wake is a skipped post. Each waker records the last value it published after which it read the sleeper's
-    flag clear, and so did not post. The front records the sequence number of such a push. The back records its
-    progress after such a check: one record for the front, and one for the foreign waiters with the slots its check
-    saw registered.
+    flag clear, and so did not post: the front records the sequence number of such a check point, the back its
+    progress after such a check.
   - A sleeper that wakes by timeout reads that record before it clears its own flag. It counts a lost wake only when
-    the record satisfies its condition: a job past the head the back read before it slept, or progress at or past the
-    job the waiter needs.
+    the record satisfies its condition: a packet past the head the back read before it slept, or progress at or past
+    the packet the front needs.
   - Why that counts only real failures: the sleeper's re-read missed the publication, so by the Dekker order the
     waker's read of the flag came after the sleeper set it, and the flag stays set until the sleeper reads the record.
     A skipped post with a satisfying value is then possible only if the fences are wrong. A post that was made and is
     late is a timeout wake.
   - D0 rule 5 requires 0 lost wakes.
-- **No spinning without the layout.** With `--thread-layout default`, neither side spins. The Vita does not time-slice
-  equal priorities [facts §7].
 
-**Priority boost.** The recorder's base priority is the lowest (D5). While any thread waits on the recorder (a fence,
-the drain, a full ring), it runs at 128, the top of the common queue. The level is set with
+**Priority boost.** The recorder's base priority is the lowest (D5). While the front waits on it, and while the back
+itself holds the FrameQueue's lock, it runs at 128, the top of the common queue. The level is set with
 `sceKernelChangeThreadPriority` by UID: a running thread's priority can be changed, and only its affinity cannot
 [facts §7].
 
-- **One count decides the level.** Each waiter increments an atomic waiter count before it first waits, and decrements
-  it when its wait ends. The waiter whose increment found 0 raises the recorder to 128. The one whose decrement left 0
-  restores 191.
-- **Overlapping waiters.** The front and a foreign fence can wait at once, and their raise and restore can reach the
-  kernel out of order: the first to finish would otherwise drop the recorder to 191 while the other still waits. So
-  after each priority call the caller re-reads the count, and calls again while the level the count asks for differs
-  from the one it set.
+- **One count decides the level.** Each raiser increments an atomic count before it waits, or before the back calls
+  `FrameQueue::acquire_frame` or `push`, and decrements it after. The raiser whose increment found 0 raises the
+  recorder to 128. The one whose decrement left 0 restores 191.
+- **Overlapping raisers.** The front and the back can raise at once, and their raise and restore can reach the kernel
+  out of order: the first to finish would otherwise drop the recorder to 191 while the other still needs 128. So after
+  each priority call the caller re-reads the count, and calls again while the level the count asks for differs from
+  the one it set.
 - **Why that needs no lock.** Take the last priority call to take effect. Its caller re-read the count after the call
   returned, and stopped only because the level it set matched that count. A later move of the count to or from 0
-  would be followed by its own waiter's call, which would take effect later still. So the level the recorder is left
+  would be followed by its own raiser's call, which would take effect later still. So the level the recorder is left
   at always matches the final count.
 - Boosts and boosted time are counted.
 
-**Locks.** The back takes no lock that another thread takes. So a thread can wait on the back only for its progress,
-which the boost covers. A lock wait would not be boosted.
+**Locks.** The back takes no lock that another thread takes, except the FrameQueue's, and that only while boosted. A
+thread at 191 holding a shared lock could be preempted by any common-queue thread and leave the render thread (96,
+pinned) waiting on it.
 
-- **Logging** goes through the back's once-set and message ring (D4.1). The back never reaches `warned_lock` or the
-  host log's mutex.
-- **Memory.** `VertexDrawData`, clip vertices and upload staging come from pools reserved at boot; D4a's
-  allocation-free `VertexDrawData` is the first of them. Every container the back owns (the TextureCache and
-  RenderTargets maps, the StateBlock copy, the DrawStateCache) allocates from a back-private block reserved at boot,
-  through an allocator only the back uses (`std::pmr::unsynchronized_pool_resource`).
-- **newlib's heap.** An allocation that falls back to newlib's heap would take a lock every thread shares, so it is
-  counted from the first frame. After frame 600 the count must be 0 (D0 rule 5). A recording that outgrows its
-  reservation (`rhi::FrameReservation`) grows on the back's thread, as today, and counts as such an allocation too.
-- **The FrameQueue lock** stays with the front, which pushes after the drain.
+- **Logging** goes through the back's once-set and message ring (D4.1).
+- **Memory.** The `VertexDrawData` pool (D4a item 1), the back's scratch (clip vertices, converted indices, the
+  compaction's vectors), which grows to its peak and is kept, and a back-private block, reserved at boot, for the
+  containers the back owns (the `BackState` light map), through an allocator only the back uses
+  (`std::pmr::unsynchronized_pool_resource`).
+- **newlib's heap.** An allocation on the draw path that falls back to newlib's heap would take a lock every thread
+  shares, so each kind is counted from the first frame: a pool miss, a scratch growth, a back-block miss. After frame
+  600 their sum must be 0 (D0 rule 5). A recording that outgrows its reservation (`rhi::FrameReservation`) grows as
+  today, and the `rhi arena:` line counts it.
+- **The FrameQueue's lock** is a leaf (AGENTS); the back holds it only inside `acquire_frame` and `push`, boosted.
 
 **Tests.**
 
-- A stress doctest of random push, fence, foreign-fence and drain interleavings, run on x86 (where the store buffer
-  lets a store pass a later load), on AArch64 hosts where present, and compiled for ARMv7.
-- The test sets the timeout to 2 s, and fails if any wait reaches it or any lost wake is counted.
+- A stress doctest of random packet sizes, check points, room waits, oversize drains and one-frame-lag waits, run on
+  x86 (where the store buffer lets a store pass a later load), on AArch64 hosts where present, and compiled for ARMv7.
+- The test sets the timeout to 2 s, and fails if any wait reaches it or any lost wake is counted. Its pushes mix check
+  points and plain packets, so a back that sleeps between check points must wake at the next one.
 - A planted waker that reads the sleeper's flag as clear, as a missing fence would let it, must count a lost wake.
-- The boost's count runs from several threads against a fake priority setter that delays and reorders its calls. The
-  level left must match the final count in every interleaving.
-- Under qemu-arm the ARMv7 build runs the same test. That checks its logic but not ARM's weaker ordering, because qemu
-  on an x86 host orders memory more strongly. The device's lost-wake counter covers the rest.
+- The boost's count runs from two raisers against a fake priority setter that delays and reorders its calls. The level
+  left must match the final count in every interleaving.
+- Under qemu-arm the ARMv7 build runs the same test where it is installed. That checks its logic but not ARM's weaker
+  ordering, because qemu on an x86 host orders memory more strongly. The device's lost-wake counter covers the rest.
 
 **D4.7 Memory.**
 
 - The recorder's memory goes into M17-D5a's heap ledger (the 40 MiB heap's margins) and is held through M17-D15.2's
   headroom check:
-  - the job ring, sized from T0b's peak jobs a tick × 1.5, and the staging ring, at S15's size (D4.2, at most 2 MiB);
-  - the back's log once-set and message ring;
-  - the back-private block for the back's containers (D4.6), sized from T0b's peak × 1.5;
+  - the packet ring (256 KiB at the Vita's start, at most 1 MiB in T4's sweep);
+  - the back's once-set and message ring;
+  - the back-private block, sized from the T2 build's peak use on the PC (the `d3d recorder` line logs it) × 1.5;
+  - the back's scratch, and the `VertexDrawData` pool (D4a item 1);
   - the recorder's stack: 256 KiB, the host stack the same xd3d8 code runs on today (`host_native/vita/budget.h:10`).
-    Its use is measured on the PC with `xplat_stack_committed_bytes` (M15-D5);
-  - the back's StateBlock copy, and its pools.
+    Its use is measured on the PC with `xplat_stack_committed_bytes` (M15-D5).
 - The recorder runs no guest code, so it needs no guest stack, KPCR or TLS. None of the gaps for host-owned guest
   threads applies to it [facts §7].
 
-**D4.8 The game's order is unchanged.** All guest code still runs on the game thread, in its original order. So every
-write the draw makes that the next update reads keeps its place by construction. That covers:
+**D4.8 The game's order is unchanged.** All guest code still runs on the game thread, in its original order, and the
+front's decisions run at the points of each call where today's code makes them. So every write the draw makes that the
+next update reads keeps its place by construction. That covers:
 
 - RNG2 `0x00251F28`, stepped in the draw only by `0x0003E3C0`;
 - the emitters' +0x15C: `0x00064E30` increments it through `0x0005FE80`, and `0x00062F50` reads and clears it at
@@ -883,75 +887,67 @@ The recorder writes nothing the game can read.
 **D4.9 Tests.**
 
 - **Doctests** (`tests/xd3d8/`):
-  - for every row class, call sequences give identical frame lists in `inline`, `thread` and `deferred`, under both
-    policies;
-  - a range fence waits exactly for the jobs whose ranges overlap it;
-  - a foreign fence raised from a second thread while the front pushes;
-  - a foreign fence that overlaps nothing returns without waiting;
-  - a write-open range forces eager capture;
-  - the tick check drains a job past its tick;
-  - a planted test that drops one fence must fail in `deferred`;
-  - a full ring in `deferred` mode drains instead of hanging, and a full ring in `thread` mode waits only for room;
-  - a capture larger than the whole ring runs inline after a drain, with identical frame lists;
-  - eager texture marks: a texture rebuilt in place, a texture re-created after its Release, and a texture that
-    aliases a render target are captured; a planted front that drops a mark must count an eager texture miss;
-  - the back's messages reach `warn_once` through the front, once each;
+  - for every packet type, call sequences give identical frame lists in `inline`, `deferred` and `thread`;
+  - every skip reason the front decides leaves the frame as today's code leaves it, the feedback skip's appends
+    included, and every call opens the frame where today's code first calls `frame()`;
+  - the texture bookkeeping on the front issues today's command sequence: a create at CreateTexture, an upload at the
+    first bind and after a Lock, a destroy and create for a texture rebuilt in place, a target bound for a texture over
+    a render target, magenta for a format xd3d8 cannot convert, a destroy at Release;
+  - a shared-buffer upload records the same frame-record bytes as a copied one (`tests/rhi/`);
+  - a deleted vertex shader stays valid until its last draw packet has run, in `deferred` mode;
+  - a planted packet that keeps a pointer into front state the front then changes makes `deferred` differ from
+    `inline`, so the identity runs can catch such a packet;
+  - a full ring in `deferred` mode runs the back instead of hanging, and a full ring in `thread` mode waits only for
+    room;
+  - a packet larger than half the ring runs inline after an empty-ring wait, with identical frame lists;
+  - the one-frame lag: in `deferred` mode frame N's packets run during Swap N+1;
+  - the back's messages reach `warn_once` through the front, once each, in order;
   - D4.6's stress test, its planted lost wake and the boost test;
-  - the include test of `xd3d8_back`.
-- **Game.** Run the six routes (D0 rule 4; fast_route213 whole, in chunks) under `--record-frames`, both plain and with
-  `--skip-draw-every 2` and `--skip-draw-every 3`.
-  - The frame lists and hash logs must be byte-identical across `inline`, `thread` and `deferred`, under both
-    policies, and to base.
+  - the include fence of `xd3d8_back` (a CMake test).
+- **Game.** Run the six routes (D0 rule 4; fast_route213 whole) deterministically with `--frame-digest-log` and
+  `--hash-log`, both plain and with `--skip-draw-every 2` and `--skip-draw-every 3`, with CPU vertex programs and with
+  GPU vertex recording (`--renderer null`, and `--renderer null --gxm-identities`). `--record-frames` over a few frames
+  names the field when a digest differs.
+  - The frame digest logs and hash logs must be byte-identical across `inline`, `deferred` and `thread`, and to base.
   - `integration_native` also runs in `thread`.
-- **Normal mode.** The check (D4.4 item 5) and D10's counters.
+- **Normal mode.** D10's counters.
 
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
-The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). Each candidate below is
-built only when run e predicts at least E in a goal window, and kept only by pass rule 3.
+The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). The previous revision
+built each candidate only when run e predicted at least E in a goal window. Run e was not made on the device; T0b's PC
+dry run of the counts build and S15 decide the list instead [profile §9, §10]:
 
-1. **Within-frame run dedupe.**
-   - **Only raw runs.** Dedupe applies only to runs whose arena bytes are the guest bytes of [lo, hi] × stride,
-     verbatim: the fixed-function append (`libs/xd3d8/src/draw_recorder.cpp:334`) and the uncompacted GPU-program
-     append (`libs/xd3d8/src/vertex_program.cpp:262`).
-     - For those runs, and only for them, the key (stream Data, lo, hi, stride) determines the appended bytes.
-       Nothing rewrites them later: `scale_target_coordinates` rewrites only pre-transformed runs, and scales an NV2A
-       draw's uniforms instead (`draw_recorder.cpp:205-224`).
-     - Every other run depends on more than the key: an NV2A gather on the index set (`vertex_program.cpp:259-260`),
-       an XYZRHW conversion on the target size, the depth scale and the stages' coordinate sets
-       (`draw_recorder.cpp:321-331`), and a CPU vertex program on its constants.
-     - `--dedupe-check` compares guest bytes only, so it could not catch a wrong reuse of those runs. They are never
-       deduplicated.
-   - **Reuse.** A raw run whose key equals that of one appended earlier in the same tick and recording reuses that
-     run's arena range. It does not when an event has touched the range since the first append: a Lock of its
-     resource, a protect, a free or decommit, or a file read into it (the Lock entries and D4.3's kernel hooks).
-   - **Scope.** The table is reset at each Swap and at the tick check (D4.4 item 2), so a reuse never spans an update.
-   - **Write-open ranges.** A run that overlaps a write-open range (D4.4 item 1) is neither entered nor reused. Between
-     a protect to writable (the bracket `0x00159C90`) and the protect back to read-only (`0x00159D00`), the game can
-     rewrite the range with no event at all [facts §1].
-   - **Events from other threads.** A kernel hook runs on whichever thread calls the kernel (an ADX file read runs on
-     CRI's server), but the table is the front's. A hook on another thread appends its range to a bounded
-     multi-producer log, which the front applies before each lookup. A full log clears the table, and is counted.
-   - **What it needs, built first.** Dedupe needs the kernel hooks, the write-open state and the tick check under every
-     policy, eager included, and before D4 exists. So T2a builds all three (D4.3's hook, D4.4 items 1 and 2), and T2
-     reuses them for the fences.
-   - **Gate and check.** Dedupe rests on the same within-frame argument as lazy reads, so it carries the same tracer
-     gate, run in T2a. The private tracer (D4.4 item 4) logs the reused runs' ranges, and reports every guest write into
-     one between its first append and its reuse, by function and thread. A report with any such write blocks dedupe
-     until the writer is fenced through a call the host sees, or its resource class is left out. Dedupe also has its
-     own check: `--dedupe-check` (normal mode) compares a reused range's guest bytes with the earlier run's. Mismatches
-     must be 0.
-   - Run e counts unique against total raw run bytes. M16's census 328 counted shared ranges twice and measured no
-     unique records [facts §6].
-   - Frame lists change by design, because the arena holds fewer bytes. Probes and hash logs must not change.
-   - Under D4, the front keeps the table (each key names the earlier run's job), and the back maps that job to its
-     arena range. Under eager, a reused run is not captured again.
-2. **Allocation-free `VertexDrawData`.** The `shared_ptr` node and the constants vector of each NV2A draw
-   (`libs/rhi/src/vertex_payload.cpp:142-180`) come from a per-recording pool that is reset at Swap. The census counts
-   244 NV2A draws a heavy frame and 18 in gameplay. D4 needs this pool anyway (D4.6).
-3. **Any further item** that run e ranks above E, such as the snapshot compare's hit rate or texture-bind lookups.
+1. **Allocation-free `VertexDrawData`** (T2a.1). The `shared_ptr` node, the object and the constants vector of each
+   NV2A draw (`libs/rhi/src/vertex_payload.cpp:153-180`) come from a pool instead of newlib's heap.
+   - S15 priced the three allocations at 3.17 µs a draw, and the M17 census counts 244 NV2A draws a heavy frame and 18
+     in gameplay: 0.77 and 0.06 ms a frame, below E in the goal windows. It is built because D4's back may take nothing
+     from newlib's heap on the draw path after frame 600 (D4.6), so it is held to pass rules 2 and 4, as D5 is.
+   - A draw's `VertexDrawData` outlives its recording's reset: the FrameQueue moves a dropped frame's target passes,
+     draws included, into the next frame (`FrameList::absorb_resources`), and a renderer may keep one. So the pool is not
+     rewound with a recording. Its slots are reference-counted through `std::allocate_shared`, and the last owner, on
+     whichever thread, returns a slot to its class's free list, a lock-free stack that any thread pushes and only the
+     producing thread pops (no ABA: a node is popped only by that thread, and slots are never freed).
+   - Two classes of slot: up to 32 constant rows, and up to 192. T2a.1 measures the rows per draw on the PC routes
+     before it sizes them. A draw the pool cannot hold falls back to the heap and is counted.
+   - `VertexDrawData::constants()` returns a view with `data()`, `size()`, `front()`, `operator[]`, `begin()` and
+     `end()`, so its readers, `libs/rhi/src/gxm/m17/uniform_plan.cpp` among them, compile unchanged and no
+     emitter-digest input (`libs/rhi/cmake/gxm_build_identity.cmake`) changes: the format-4 bank stays valid.
+2. **A faster shadow compare** (T2a.2). `same_bytes` (`libs/xd3d8/src/draw_snapshot.cpp:16`) compares the 1,096 shadow
+   bytes in 2.23 µs a draw (S15): 0.16 ms a tick in gameplay, 0.19 in free roam, 0.25 in garage skating and 1.29 in
+   heavy. It stays on the front under D4, which compares to decide whether to send a snapshot, and the back takes the
+   generation from the packet instead of comparing again (D4.1). On ARMv7 it becomes a NEON compare, 16 bytes a load,
+   with an exit at the first differing 64-byte block; elsewhere the portable loop stays. If the NEON loop reaches about
+   0.7 µs (unmeasured), it saves about 0.1 ms a tick in gameplay and 0.9 ms in heavy, below E outside heavy. It is held
+   to pass rules 2 and 4.
+3. **Within-frame run dedupe: not built.** The PC counts put the duplicate raw-run bytes at 0.022 MiB a tick in
+   gameplay, 0.038 in free roam, 0.056 in garage skating and 0.045 in heavy: 0.07-0.18 ms at 3.2 ms/MiB, below E in
+   every goal window. Those counts ran vertex programs on the CPU, so they leave out the device's NV2A runs; T5's counts
+   on the T4 build may reopen it. The previous revision's design (raw runs only, keyed by stream Data, lo, hi and
+   stride, reset at Swap and at the tick check, with its own tracer gate and `--dedupe-check`) is in this file's
+   history and in `notes/2026-10-18-m18-design-review.md`.
 
-The eager staging copy is not a D4a item. It moves work, so it is D4's eager arm.
+The eager copy is not a D4a item: it moves work, so it is part of D4.
 
 ### M18-D5: threads, priorities and cores (Task T3)
 
@@ -982,14 +978,14 @@ The eager staging copy is not a D4a item. It moves work, so it is D4's eager arm
 
 | Thread | Vita priority | CPUs | Queue |
 |---|---|---|---|
-| game: the XBE entry thread | 96 at Xbox NORMAL, 80 at HIGH, 64 at TIME_CRITICAL (inside CRI's lock), 120 at LOW | one CPU, G: T3 chooses CPU0 or CPU1 from T0b's per-CPU foreign load, because CPU2 holds libgxm's display queue (M17-D14) | individual |
+| game: the guest thread whose start routine is `0x00147FB4`, which runs the main loop `0x00013F80` (the XBE entry thread creates it and then waits: 0.00 ms a frame in T0b's census) | 96 at Xbox NORMAL, 80 at HIGH, 64 at TIME_CRITICAL (inside CRI's lock), 120 at LOW | one CPU, G: CPU0 or CPU1 (`--game-cpu`), because CPU2 holds libgxm's display queue (M17-D14). T0b's census cannot split CPU0's foreign load from CPU1's while nothing is pinned [profile §5], so T3's device runs choose | individual |
 | render: created by `main` with this placement (below) | 96, set after SDL and audio start (160 before) | the other of CPU0 and CPU1 | individual |
 | timer/DPC | 112, as today (`libs/xkrnl/src/ke_timer_dpc.cpp:228-236`) | CPU2 | individual |
 | libgxm display queue | libgxm's | CPU2 | |
 | every other guest thread: CRI vsync, ADX server, save threads | TIME_CRITICAL 129, HIGH 140, NORMAL 160, LOW 180 (LOW was 191) | all | common |
 | xkrnl's 1 kHz tick thread | 160 | all | common |
 | SDL audio | 159 | all | common |
-| D3D recorder | 191, the lowest; 128 while a thread waits on it (D4.6) | all | common |
+| D3D recorder | 191, the lowest; 128 while the front waits on it or while it holds the FrameQueue's lock (D4.6) | all | common |
 
 What follows from it:
 
@@ -1001,12 +997,16 @@ What follows from it:
 - The kernel keeps each thread's Xbox increment (`ThreadContext::base_priority`, `ps_thread.cpp:40-46`), and the guest
   reads priorities only through the kernel. Only the host level changes, so nothing the guest can read changes. T3
   checks this with a doctest over `KeQueryBasePriorityThread`.
+- The previous revision named the XBE entry thread as the game thread. T0b's census shows the entry thread idle and the
+  main loop on the thread it starts at `0x00147FB4` [profile §5]. The host passes that start routine to xkrnl, because
+  the game's addresses are the host's knowledge, as `kGameObjectPointer` is (`host_common/pacing/draw_tick.h`).
 
 **Changes.**
 
 - `xplat_thread_create_placed(fn, arg, stack, name, xplat_placement)`: a role becomes a priority and a mask through
-  `sceKernelCreateThread` on the Vita. Desktops map the level and ignore the mask. xplat records every UID it creates,
-  for the census.
+  `sceKernelCreateThread` on the Vita, called by xplat itself, because SDL's Vita thread creation passes priority 0 and
+  mask 0 (`SDL_systhread.c:74-82`). Desktops create through SDL, map the level and ignore the mask. xplat records every
+  UID it creates, for the census.
 - `xplat_thread_set_priority_of(xplat_thread*, ...)`: changes another xplat thread's priority. On the Vita it calls
   `sceKernelChangeThreadPriority` by UID; on Windows, `SetThreadPriority`; on POSIX it does nothing. D4.6's boost uses
   it.
@@ -1034,8 +1034,9 @@ What follows from it:
   to the audio role's (159 on the Vita). So the thread lands where the table says, whatever its creator's priority. The
   same callback counts underruns.
 - xkrnl's `host_priority` is keyed by role: the game thread, other guest threads, the DPC thread, the tick thread.
-- Without `--thread-layout m18`, every thread keeps today's priority and CPUs (the render thread as above), and D4's
-  spins are off.
+- `--game-cpu 0|1` (Vita, with `--thread-layout m18`) picks G; the render thread takes the other of CPU0 and CPU1.
+- Without `--thread-layout m18`, every thread keeps today's priority and CPUs (the render thread as above), the
+  recorder's idle spin is off, and `--d3d-recorder thread` is refused on the Vita (D4.5).
 
 **Thread log.** This is T3's device check, replacing the table above as a claim.
 
@@ -1051,11 +1052,13 @@ What follows from it:
 |---|---|---|
 | Late mix ticks | The mix clock DPC's due time, against when it runs (`libs/xdsound/src/mix_engine.cpp:22`, `:98-111`) | No tick later than 10 ms on any route. |
 | Underruns | SDL's get-callback asks for more bytes than are queued (`additional_amount > 0`), after the first 2 s of output | 0 on every route. |
-| ADX wake-to-run latency | The kernel's timestamps at the server's `NtResumeThread` and at its return from `NtSuspendThread` (D1) | p99 within 1 ms of base, and max at most 16.68 ms (one field). |
+| ADX wake-to-run latency | The kernel's timestamps at the server's `NtResumeThread` and at its return from `NtSuspendThread` (D1) | p99 within 1 ms of base, and max at most the larger of 16.68 ms (one field) and the largest max among base's runs of the same session. T0b's base runs reach 21-28 ms, against 1.2-1.6 ms with recording discarded [profile §7], so the previous revision's flat 16.68 ms failed base itself. |
 
 **Device.**
 
-- T3 measures this layout against today's (rules 2 and 5), with the game on CPU0 and on CPU1, all in one build.
+- T3 measures this layout against today's (rules 2 and 5), with the game on CPU0 and on CPU1 (`--game-cpu`), all in
+  one build. Its first session also measures base's σ in garage free roam and gameplay (five base runs each, pass rule
+  3) and finds the device's frames for the garage window (M18-D0).
 - T3 also checks on the device that the render thread's pad, touch and display work as the main thread's did.
 - T4 measures D4 on it.
 
@@ -1119,7 +1122,7 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
 
 - **Emulated TLS.** With VitaSDK GCC 15.2.0, `thread_local` compiles to `__emutls_get_address`. The sites are
   `libs/xkrnl/src/thread_context.cpp:17-21`, `libs/xkrnl/src/ke_dispatcher.cpp:19`,
-  `host_native/runtime/guest_calls.cpp:46`, `libs/xd3d8/src/draw_recorder.cpp:300` (removed by D4.1) and
+  `host_native/runtime/guest_calls.cpp:46`, `libs/xd3d8/src/draw_recorder.cpp:302` (removed by D4.1) and
   `host_common/lockstep/cri_glue.cpp:20-21`.
   - **The replacement is the TPIDRURW thread register.** The SDK says it is "zero-initialized, context-switched, and
     free for application use". A scan of VitaSDK's libc, libpthread, libgcc, libgcov, SDL3 and vitaGL found no CP15
@@ -1166,56 +1169,55 @@ M18 changes neither what guest code runs nor its order:
 - D7 changes the host runtime;
 - D8 adds replacements under the usual exactness rules.
 
-So every M18 mechanism is allowed under `--deterministic` and is checked there. Three exceptions:
+So every M18 mechanism is allowed under `--deterministic` and is checked there. Two exceptions:
 
 - `--game-phase-timers` is normal mode only, because it installs the draw-tick game patch, and only runs without that
   patch are byte-identical (`draw_tick.h:22-23`);
-- `--d3d-discard` is refused there;
-- `--d3d-recorder-check` and `--dedupe-check` are normal-mode diagnostics.
+- `--d3d-discard` is refused there.
 
 **Why the recorder stays deterministic.**
 
 - It is a host thread outside the run token, which admits only the guest threads the kernel starts
   (`libs/xkrnl/src/run_token.h:11-12`).
-- It never needs the token: it calls neither the kernel nor guest code.
-- Its lazy reads are bounded by fences that every thread raises in its own program order. A foreign fence waits for
-  the back, and the back needs no token, so the wait always ends.
-- The tick check (D4.4) bounds a lazy job to its tick.
-- `deferred` mode, with `--skip-draw-every`, tests that bound at its latest point.
+- It never needs the token: it calls neither the kernel nor guest code, and it reads no guest memory (D4.4).
+- The front's waits (D4.3) wait only for the back's progress, and the back needs no token, so every wait ends. A wait
+  moves no virtual clock and changes nothing the guest reads.
+- `deferred` mode, with `--skip-draw-every`, runs every packet at the latest moment D4.3 allows.
 
 **Other checks.**
 
-- The M4b-D8 hash taken in Swap runs after the drain, as it runs after recording today.
+- The M4b-D8 hash taken in Swap hashes guest memory only (`host/boot.cpp`'s `on_frame_presented`), which the back never
+  writes, so it needs no wait for the back.
 - `--ab` is unchanged, because xd3d8 is not a game row. D8's rows go through A/B as usual.
 - `integration_native` runs in both `inline` and `thread`.
-- D4a's dedupe changes frame lists, not hash logs.
+- D4a's trims change neither frame lists nor hash logs.
 
 Lockstep cannot see the recorder's real lag or the effects of priorities. Pass rule 5 checks them, with D10's
-counters, the check modes and the audio counters.
+counters and the audio counters.
 
 ### M18-D10: options, statistics, documentation
 
 | Option | Rule | Default |
 |---|---|---|
-| `--d3d-recorder inline\|thread\|deferred` | `deferred` needs `--deterministic`. `thread` without `--thread-layout m18` runs with both spins off. | Vita: `thread` once T4 passes, with a GPU-vertex renderer. Elsewhere: `inline`. |
-| `--d3d-capture eager\|lazy` | applies to `thread` and `deferred`; `inline` always reads direct views (D4.2) | the policy S14 chose |
-| `--d3d-recorder-check` | normal mode; a diagnostic; lazy policy | off |
-| `--dedupe-check` | normal mode; a diagnostic; with D4a's dedupe | off |
+| `--d3d-recorder inline\|thread\|deferred` | `deferred` needs `--deterministic` (exit code 2). On the Vita, `thread` needs `--thread-layout m18` (exit code 2, D4.5). On desktops `thread` runs with the back's idle spin off. | Vita: `thread` once T4 passes, with a GPU-vertex renderer. Elsewhere: `inline`. |
+| `--frame-digest-log <file>` | `--deterministic` only, both hosts (exit code 2 otherwise, or when the file's folder does not exist): a line per finished frame, a digest of the bytes `--record-frames` writes for the frame itself, taken before the FrameQueue so a dropped frame still has its line; the identity check of D4.9 (plan T2a.0) | off |
+| `--d3d-ring <KiB>` | the packet ring's size: a power of two from 64 to 16384; used by `thread` and `deferred`; exit code 2 outside that range | Vita: 256 until T4's sweep sets it. Desktops: 16384 |
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |
 | `--d3d-discard` | measurement only; refused with `--deterministic`, `--probe-frames` or `--record-frames` (exit code 2) | off |
 | `--thread-census <windows>` | Vita only (exit code 2 on a PC build); from M17's F0 | off |
 | `--thread-layout default\|m18` | Vita | `m18` once T3 passes |
+| `--game-cpu 0\|1` | Vita, with `--thread-layout m18` (exit code 2 otherwise): the game thread's CPU; the render thread takes the other | the CPU T3 chooses |
 | CMake `JSRF_VITA_PGO=off\|generate\|use`, `JSRF_VITA_PGO_DIR`, `JSRF_VITA_PGO_OPT=os\|o2`, `JSRF_VITA_LTO` | Vita build | `off` |
 
 New log lines:
 
-- every 600 frames and at exit:
-  `d3d recorder: <mode> <policy>, jobs <n>, fences <range n, everything n, foreign n> (waited <k>, <ms> ms), boosts <n> (<ms> ms), ring full <n> (<ms> ms), staging full <n> (<ms> ms), staging oversize <n>, staging peak <bytes>, timeout wakes <n>, log drops <n>, eager extra captures <bytes>`;
+- every 600 frames and at exit, in every mode (a count the mode does not have reads 0):
+  `d3d recorder: <mode>, ring <KiB> KiB, packets <n> (<MiB> MiB), check points <n>, waits: room <n> (<ms> ms), oversize <n> (<ms> ms), lag <n> (<ms> ms); boosts <n> (<ms> ms), timeout wakes <n>, log drops <n>, back block peak <bytes>, scratch peak <bytes>, vertex pool peak <small>/<full>`;
 - every 600 frames and at exit, the must-be-zero counters (D0 rule 5):
-  `d3d recorder faults: lost wakes <n>, lazy past tick <n>, foreign entries <n>, unwaitable fences <n>, eager texture misses <n>, back heap allocations after frame 600 <n>`;
-- with D4a's dedupe on, every 600 frames and at exit:
-  `dedupe: reused <n> runs (<MiB>), invalidated <n>, foreign log full <n>`;
-- with a check: `d3d recorder check: <n> mismatches` and `dedupe check: <n> mismatches`;
+  `d3d recorder faults: lost wakes <n>, foreign entries <n>, back heap allocations after frame 600 <n> (pool <a>, scratch <b>, block <c>)`;
+- with `--frame-digest-log`, one line a frame in its file: `frame <n> <16 hex digits>`;
+- the recorder thread registers with the census as `d3d recorder`, and the census's `game acquire` waits are the
+  producer's: the recorder's in `thread` mode (D4.1);
 - when each thread starts, and in census windows: `thread <name>: priority <p>, cpus <mask>, queue <q>`;
 - every 600 frames and at exit:
   `audio: late mix ticks <n> (max <ms> ms), underruns <n>, adx wake p50 <a> p99 <b> max <c> ms`;
@@ -1228,12 +1230,13 @@ The README documents each option and log line, and the PGO build.
 AGENTS changes:
 
 - "Never call run() from any thread but the game thread" becomes "the recording thread";
-- "Workers only read the draw's guest vertex bytes" becomes "the draw's vertex bytes through its view" (direct,
-  lazy or staged, D4.1);
+- "Workers only read the draw's guest vertex bytes" becomes "the draw's vertex bytes through its view" (direct or
+  staged, D4.2);
 - `libs/xd3d8/src/vertex_workers.h:34-35` is updated to match;
-- a new xd3d8 rule covering the front and back split, the ownership table, the views and `xd3d8_back`, the back's
-  logging through the front, its private allocator, the fences and their hooks, and that the back never writes guest
-  memory;
+- a new xd3d8 rule covering the split (the front decides, the back produces), the ownership table, packets and views,
+  `xd3d8_back` and its include fence, immutability (D4.4), the back's logging through the front, its pools, scratch and
+  private allocator, the FrameQueue's lock only while boosted, and that the back reads no guest memory and writes
+  nothing the game can read;
 - the thread table and its priorities, and that on the Vita the render loop runs on a thread `main` creates (D5).
 
 ### M18-D11: what M18 does not do
@@ -1241,10 +1244,10 @@ AGENTS changes:
 - **The pipelined guest draw, the guest worker, parallel object draws, renderer levers.** Renderer levers are M17-D12
   and D23.
 - **Exact catch-up.** That would mean running the game's draw on skipped ticks and dropping only the recording. D4
-  makes it a small step: the front would discard a skipped tick's draw jobs and state-recording jobs, but never its
-  texture or resource jobs (CreateTexture, the Lock dirty marks, Release, SetRenderTarget). Dropping one of those would
-  desynchronize the TextureCache and RenderTargets from the guest, and rhi already requires that texture commands are
-  always moved (`libs/rhi/include/rhi/rhi.h:110-114`). The facts note shows that running the draw keeps every write on
+  makes it a small step: on a skipped tick the front would still make every decision and send every packet except the
+  draws' own, so the back's state, the texture and target bookkeeping and the FrameList's textures stay in step with the
+  guest. Dropping a texture packet would desynchronize them, and rhi already requires that texture commands are always
+  moved (`libs/rhi/include/rhi/rhi.h:110-114`). The facts note shows that running the draw keeps every write on
   the game side (`notes/2026-10-16-m16-full-speed-facts.md:160-169`). It would cost the draw's guest time on every
   skipped tick, so it is left for a later milestone.
 
@@ -1253,56 +1256,74 @@ AGENTS changes:
 | Task | Work | Tests | Device | Needs |
 |---|---|---|---|---|
 | **T1** | **Done**, on main at `8a45369`: D3's table-jump rules, the demoted starts, the host's skip, the coverage guard, and the routes `tests/integration/inputs/garage_free_roam.txt` and `rokkaku_stage.txt`; `notes/2026-10-18-recomp-table-coverage.md` | D3's fixtures and translator tests; the routes by hand on the PC (D3, "Verification") | Moved to T0b | |
-| **T0a** | D1's committed instruments: the census, GPU-limit signals, `--game-phase-timers`, `--d3d-discard`, the audio counters and CRI timestamps, the scene signature, the pacing line's tick; both committed routes in `integration_native`. | CLI tests and refusals; census aggregation on synthetic samples; `FrameQueue::wait_stats`; timer accounting on a fake clock; the audio counters on synthetic due times and callbacks; `integration_native` on both routes | none | D5a landed |
-| **T0b** | T1's device check; D1's runs a-e and S15 on base, per window, free roam and stage included; σ per window for pass rule 3; the profile note; G1, G2a, G3, G4, and G5's first evaluation | | Both routes to their end with the PC hash log; runs a-e, S15 | T0a |
-| **T2a** | D4a items that pass their run-e prediction, one sub-task each. Dedupe brings D4.3's kernel hook, the write-open state and the tick check (D4.4 items 1 and 2), and runs its tracer gate | Doctests; frame lists (pool) or probes and hash logs (dedupe) against base; the hooks' invalidations, foreign events included; `--dedupe-check` | A-B per item, pass rule 3 | T0b |
-| **S14** | D4.0's scratch spike, lazy and eager arms; G2b; G5's second evaluation | | Five or more pairs per arm, four windows | T2a, T3 |
-| **T3** | D5: placement in xplat, xkrnl roles, the render thread that `main` creates on the Vita, SDL audio's callback, the thread log | Role-mapping doctests; `KeQueryBasePriorityThread`; the callback's priority and UID on a desktop stand-in | This layout against today's (rules 2 and 5), game on CPU0 and CPU1, in one build; the thread log matches the table; the render thread's input and display | T0b |
-| **T2** | D4.1-D4.3 and D4.4 items 1-3, with `inline` and `deferred` mode: the split, the ownership table, `xd3d8_back`, the views, the captures and eager texture marks, the staging and job rings, the back's logging and private allocator, the fences, and the kernel hook, write-open state and tick check unless T2a built them. `inline` exercises the direct views, and `deferred` the copies, the rings and the fences, on one thread. | Doctests; byte-identical hash logs, probes and frame lists against base on the six routes, in `inline` and in `deferred` under both policies, plain and with `--skip-draw-every 2` and `3`; the include test | `inline` against base: rule 2 | G2b |
-| **T4** | D4.4 items 4-5 and D4.5-D4.9: the recorder thread, the handshake and its counters, the boost, and for lazy the tracer report and the check | D4.9 in full | `thread` against `inline` with D5 on, pass rule 3; check runs with 0 mismatches; the counters | T2, T3 |
-| **T5** | D7 items above G3 | Unit tests where code changes | A-B per item | T0b |
-| **T6** | D8 ports, one sub-task each | AGENTS decompile rules; A/B; `integration_native` | A-B per port | T4, or G2b's rejection of D4 |
+| **T0a** | **Done**, on main at `da091d8`: D1's committed instruments: the census, GPU-limit signals, `--game-phase-timers`, `--d3d-discard`, the audio counters and CRI timestamps, the scene signature, the pacing line's tick; both committed routes in `integration_native`. | CLI tests and refusals; census aggregation on synthetic samples; `FrameQueue::wait_stats`; timer accounting on a fake clock; the audio counters on synthetic due times and callbacks; `integration_native` on both routes | none | D5a landed |
+| **T0b** | **Stopped by the user after nine runs** (2026-10-18): S15, a calibration run, round 1 of runs a-c; run e's counts build as a PC dry run; `notes/2026-10-18-m18-t0b-profile.md`; G1. Not made: T1's device check, rounds 2-5, runs d and e on the device, U, σ | | S15 and nine runs | T0a |
+| **T2a** | The frame digest log and the identity baseline (T2a.0); D4a's two trims: the `VertexDrawData` pool, the NEON shadow compare | Doctests; frame digest logs and hash logs identical to T2a.0's baseline on the six routes | With T3.8's session: against base, pass rules 2 and 4 | T0b |
+| **S14** | **Skipped** on the user's ruling (M18-D1) | | | |
+| **T3** | D5: placement in xplat, xkrnl roles, the render thread that `main` creates on the Vita, SDL audio's callback, the thread log, `--thread-layout`, `--game-cpu` | Role-mapping doctests; `KeQueryBasePriorityThread`; the Vita frontends against SDK shims; the callback's priority and UID on a desktop stand-in | This layout against today's (rules 2 and 5), game on CPU0 and CPU1, in one build; base's σ in free roam and gameplay; the garage window's device frames; the thread log matches the table; the render thread's input and display | T0b |
+| **T2** | D4.1-D4.5 and D4.7-D4.9 without the thread: the layouts header, `xd3d8_back` and its fence, `ShadowView` and `BackState`, the packets and the ring, the split of every entry into its front and back parts, the texture and target bookkeeping on the front, the frame's lifecycle on the back, the back's logging and the retire path, `inline` and `deferred` mode, `--d3d-ring`, the entry check | Doctests; byte-identical hash logs, probes and frame lists against base on the six routes, in `inline` and in `deferred`, plain and with `--skip-draw-every 2` and `3`; the include fence | `inline` against base: rule 2 | T2a, on the user's ruling |
+| **T4** | D4.5's `thread` mode and D4.6: the recorder thread, the handshake and its counters, the boost, the back's pools, scratch and private block, the log lines | D4.9 in full, the stress test under qemu-arm where installed | `thread` against `inline` with D5 on, pass rule 3 in garage free roam; the ring sweep; the counters at 0; a sampled run for T5 and T6 | T2, T3 |
+| **T5** | D7 items above G3, from run e's counts on the T4 build | Unit tests where code changes | A-B per item | T4 |
+| **T6** | D8 ports, one sub-task each, ranked from a sampled run of the T4 build (heavy's update and draw ranked separately) | AGENTS decompile rules; A/B; `integration_native` | A-B per port | T4 |
 | **T7** | D6: S16, `generate`, training, `use`, both `PGO_OPT` arms, the LTO arm | `tests/cmake/vita_pgo/` | The device hash log against the PC's; A-B per arm | the rest |
 | **T8** | D0 on the final build; README, AGENTS, spec status | Full suite on both presets, portable check, Linux and Vita builds | D0's runs; the whole-branch `sdd-reviewer` review | all |
 
-## Expected gains (all estimates, unmeasured)
+## Expected gains (all estimates)
 
-The base column for free roam and the stage comes from the two-point model [facts §5]. A recorder range runs from
-eager's low end to lazy's high end, net of the front's pushes, the tail, fences and interference. Ports are at 10% of
-their sample shares. PGO is shown as its range, but G5 plans it at 0.
+Revised after T0b. The base row is T0b's measured base frame (median fps of the base runs [profile §6]). The recorder
+row is the indicative prediction for eager in `thread` mode [profile §10]: its low end copies the runs at S15's cold
+rate, its high end at the warm rate. Garage skating has no X (its discard run was stopped), and the stage has no route.
+Ports are at 10% of their sample shares. PGO is shown as its range, but planned at 0.
 
-| Lever | Gameplay (about 20.9 ms) | Free roam (about 22-24 ms) | Stage (about 40-46 ms) | Garage (27.6-31 ms) | Heavy (about 97 ms) |
-|---|---|---|---|---|---|
-| D4a: dedupe, allocation-free `VertexDrawData` | 0 to −0.8 ms | 0 to −0.8 ms | 0 to −2 ms | 0 to −1 ms | 0 to −5 ms |
-| D4 recorder | −0.5 to −4 ms | −0.5 to −4.5 ms | −3 to −10 ms | −1 to −5 ms | −5 to −20 ms |
-| D5 placement | 0 to −0.5 ms | 0 to −0.5 ms | 0 to −0.5 ms | 0 to −0.5 ms | about 0 |
-| D7 runtime | 0 to −0.5 ms | 0 to −0.5 ms | 0 to −1 ms | 0 to −0.5 ms | 0 to −2 ms |
-| D8 ports | −0.2 to −1 ms | −0.2 to −1 ms | −0.2 to −2 ms | −0.2 to −1 ms | −0.5 to −3 ms |
-| D6 PGO (planned at 0) | 0 to −1.5 ms | 0 to −1.5 ms | 0 to −3 ms | 0 to −2 ms | 0 to −6 ms |
-| **Result** | 12.6-20.2 ms: 49.5-60 fps shown | 13.2-23.3 ms | 21.5-43 ms: 23-46 fps shown | 17.6-29.8 ms | 61-91.5 ms |
-| With `--catch-up 3` | full speed | full speed | full speed only in the upper half (S ≤ 34-38 ms) | full speed | about 28-39 ticks/s |
+| Lever | Gameplay | Garage free roam | Garage skating | Heavy |
+|---|---|---|---|---|
+| Base, T0b | 20.87 ms (47.91 fps) | 24.84 ms (40.25 fps) | 25.61 ms (39.05 fps) | 94.6 ms (10.57 fps) |
+| D4a: the `VertexDrawData` pool, the NEON compare | about −0.15 ms | about −0.2 ms | about −0.2 ms | −1 to −1.7 ms |
+| D4 recorder (eager, `thread`) | −3.2 to −6.0 ms | −3.2 to −6.1 ms | not estimated; its 3.30 ms of waits for recording storage move to the recorder | −22 to −36 ms; the recorder then needs 38-48 ms a tick |
+| D5 placement | 0 to −0.5 ms | 0 to −0.5 ms | 0 to −0.5 ms | about 0 |
+| D7 runtime | 0 to −0.5 ms | 0 to −0.5 ms | 0 to −0.5 ms | 0 to −2 ms |
+| D8 ports | −0.2 to −1 ms | −0.2 to −1 ms | −0.2 to −1 ms | −0.5 to −3 ms |
+| D6 PGO (planned at 0) | 0 to −1.5 ms | 0 to −1.5 ms | 0 to −1.5 ms | 0 to −6 ms |
+| **Result, game thread** | 12.7-17.3 ms | 16.5-21.2 ms | | 52-71 ms, or the recorder's time if longer |
+| **Shown, with the render thread's 15.7-16.6 ms a frame** [profile §5] | 58-60 fps | 47-60 fps | | 14-19 fps |
+| With `--catch-up 3` | full speed | full speed | full speed (base's 25.6 ms frame is inside S ≤ 34-38 ms; unmeasured) | about 23-29 ticks/s (an unpresented tick costs at least heavy's 24 ms update) |
 
-Pass rule 1 needs roughly the upper half of every range in gameplay and in the stage. M18 is a bet that T0b and S14
-settle early, and G5 sends the spec back for revision when they do not.
+Pass rule 1 in gameplay needs about the upper half of the recorder's range and the render thread at most 16.68 ms a
+frame. In garage free roam it needs the recorder's upper end plus about 1.5 ms from D5-D8, and the render thread's
+16.5 ms leaves almost no margin. The user's direction of 2026-10-18 (14:50) keeps heavy as a game-thread target for
+later ports [profile, header].
 
 ## Risks
 
-- **Little xd3d8 work to move.** If G2a or G2b fails, D4 is not built. M18 then rests on D4a, PGO and ports, and G5
-  sends the spec back for revision.
+- **A cold copy on the front.** If the vertex runs are in no cache at the call, the front's copy costs S15's cold rate
+  (3.69 ms/MiB, 3.8 ms a tick in gameplay) and the recorder moves only the low end of its range [profile §10]. Today's
+  append reads the same bytes, so this is no worse than today; the copy prefetches 256 bytes ahead, and T4 measures the
+  front's draw phase.
+- **The recorder's CPU time.** The recorder is one thread. In gameplay and free roam its 6-8 ms a tick fit CPU2's idle
+  time; in heavy it needs 38-48 ms and becomes the limit unless it also finds CPU0 and CPU1 idle. The one-frame lag lets
+  it use the next update's time, the common-queue placement and the boost give it any free CPU, and the front never
+  spins (D4.6). T4 measures it (the census's `d3d recorder` row and the `lag` waits).
+- **The render thread is the next limit.** G1's first condition held: the render thread executes 15.7-16.6 ms a frame
+  in gameplay and garage free roam [profile §5]. However fast the game thread gets, those windows show at most the
+  render thread's frame rate. Renderer levers are M17-D12 and D23, outside M18 (D11).
+- **One frame of latency.** The one-frame lag lets a frame reach the render thread up to one frame later than today
+  (D4.3). It is the price of drawing frame N while the front end handles frame N+1.
 - **Bus interference.** The recorder's uncached appends slow the game thread's memory-latency-bound code: S6 measured
-  +44-103% on a pointer chase while copying ran flat out. S14 measures it in the game before T2.
-- **A write the fences miss (lazy).** It would change a frame's picture, never the game's state. The tracer report,
-  `deferred` mode on the six routes with unpresented ticks, and the normal-mode check exist to find it. Eager is the
-  fallback.
-- **Priorities.** A role mapping could delay CRI or audio. The audio counters must hold (pass rule 5), T3 measures the
-  layout before the recorder uses it, and the boost keeps a waiting game thread from sitting behind a low-priority
-  recorder.
-- **D5a lands late.** Base needs D5a, which is still spec text on main at `8a45369`. T1 is done.
+  +44-103% on a pointer chase while copying ran flat out. Run c measured no game-thread cost at real volume in gameplay
+  and the garage [profile §4]; heavy is unmeasured, and T4's device runs measure the real back.
+- **A packet that is not self-contained.** A packet that kept a pointer into front state or guest memory would change
+  a frame's picture, never the game's state. `xd3d8_back`'s include fence rules out guest memory, and `deferred` mode on
+  the six routes, which runs every packet a frame late, checks the rest (D4.4, D4.9).
+- **Priorities and shared locks.** A role mapping could delay CRI or audio, and a recorder preempted while it holds a
+  lock another thread needs would stall that thread. The audio counters must hold (pass rule 5), T3 measures the layout
+  before the recorder uses it, the boost keeps a waiting game thread from sitting behind a low-priority recorder, and
+  the recorder takes only the FrameQueue's lock, boosted, and no heap on its draw path (D4.6).
 - **The render thread off the main thread (Vita).** SDL, the renderer and input move to a thread `main` creates (D5).
   SDL takes the first thread that initializes it as its main thread, and T3 checks input and display on the device
   before the layout becomes a default.
 - **Scene alignment.** A device run can land in a different scene than the PC's. The scene signature rejects such
-  runs.
+  runs. It rejected T0b's garage window (frames 1531-1621), which T3.8 re-selects, and no committed route reaches a
+  stage (M18-D0).
 - **PGO tooling on the Vita.** gcov paths, counter races and memory. The probe comes first, and function ordering is
   the fallback.
 - **Untested routes.** Police, bosses and multiplayer may reach code the PC routes never ran. D3's live-row default

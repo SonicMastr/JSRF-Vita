@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (the main session executes inline, AGENTS "How work is organised") or superpowers:subagent-driven-development for a task handed to a worktree batch. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The game thread to 60 fps shown in gameplay and full game speed with catch-up in gameplay, the garage, free roam and the stage, on the Cortex-A9, measured first and built lever by lever behind gates.
+**Goal:** The game thread to 60 fps shown in gameplay and full game speed with catch-up in gameplay, the garage, free roam and garage skating (and the stage, once a route reaches one), on the Cortex-A9, measured first and built lever by lever behind gates.
 
-**Architecture:** T0a commits the instruments (thread census, GPU-limit signals, game phase timers, a recording-discard mode, audio counters with the ADX server's wake latency, a scene signature, the pacing line's tick) and puts the two T1 routes into `integration_native`. T0b measures base on the devkit and evaluates the stop rules G1-G5. Each later mechanism (D4a, D4, D5, D6, D7, D8) is built only past its gate, and kept only by pass rule 3.
+**Architecture:** T0a committed the instruments (thread census, GPU-limit signals, game phase timers, a recording-discard mode, audio counters with the ADX server's wake latency, a scene signature, the pacing line's tick) and put the two T1 routes into `integration_native`. T0b measured base on the devkit until the user stopped it and ruled for the recorder (2026-10-18; `notes/2026-10-18-m18-t0b-profile.md`). T2a removes two costs, T3 places the threads, T2 splits xd3d8 into a front that decides and a back that produces from an immutable package (eager capture), and T4 runs the back on its own thread, one frame behind at most. Each mechanism is kept only by pass rule 3 (or, for an enabler, rules 2 and 4).
 
 **Tech Stack:** C++17 (libraries), C++20 (hosts), SDL3, VitaSDK (`sceKernelGetSystemInfo`, `sceKernelGetThreadInfo`, libgxm), doctest, Python 3 for the T0b analysis, PowerShell 5 for the device harness.
 
@@ -19,6 +19,9 @@
 - **CLI and README.** Options, defaults and exit codes are exactly M18-D10's table. README's options table, exit codes and "What a run shows" change in the same commit as each option or line (AGENTS rule 6). A flag the Vita reads from `ux0:data/jsrf/jsrf.cfg` is listed in `flag_option` (`host_common/cli.cpp`), so the file's line takes no value.
 - **Process.** Test first, doctest. Build with `scripts/build.ps1`, one PowerShell process per preset, warning-free. Commit per instrument with `Co-Authored-By:` naming the model. Never `git add -A`.
 - **Device runs** follow `notes/2026-10-17-vita-devkit-measurement.md` and M18-D0's method: reboot first, interleaved pairs, Console Size, scene signature checked.
+- **The recorder keeps every frame list.** From T2a.0 on, every T2 and T4 sub-task leaves the hash logs and frame digest logs of T2a.0's baseline byte-identical (`identity.ps1`), in every mode the sub-task has built. A difference is a defect of that sub-task, found with the first differing frame, never re-baselined.
+- **The back reads only its packets.** Nothing under `libs/xd3d8/back/` may include xmem, xkrnl or the front's `libs/xd3d8/src`; the include fence (T2.1) fails the build otherwise. A packet holds values and views; it names a host object only when the object never changes and outlives the packet (spec M18-D4.4).
+- **Worktree and device.** One worktree for the workflow (`C:/Users/jaylo/jsrf-wt/recorder`, branch `claude/wt-recorder`), `git -c diff.ignoreSubmodules=all`; WSL builds under `$HOME/jsrf-builds/recorder-<name>` or `$HOME/.cache/recorder-<name>`; deterministic runs from copies of `C:/Users/jaylo/AppData/Local/Temp/jsrf_lockstep_warm_77072`; the devkit through its lock (`jsrf-devkit.lockdir`, one owner at a time) and the measurement note; frozen SELFs in `C:/Users/jaylo/jsrf-wt/recorder.out/selfs`; the format-4 bank `C:/Users/jaylo/jsrf-wt/m17-probes.out/bank/game-f4r/gxm-bank.bin` while no emitter-digest input changes.
 
 ## Review Focus
 
@@ -26,10 +29,17 @@
 - **A window that never closes, or closes on a tick the frame lines skip.** The census and the scene signature open a window at the first presented frame whose frame (or tick) reaches its first, and close it at the first that reaches its last. Catch-up 3 presents one frame in up to three ticks. Tests "tick windows open and close on the first frame at or past their bounds" and "a window the run never reaches says so".
 - **An instrument that changes the game.** The hash compare of `integration_native` runs jsrf-native with `--scene-windows` against the hybrid host's run without it (Task T0a.8).
 - **The display queue's backlog read as GPU time.** The submit-to-fragment time is taken at the display-queue callback, which libgxm calls after the frame's fragment work and after the previous entry's flip. A frame whose callback found the display thread still busy with the previous entry is counted as display-bound, not as a GPU sample. Test "a callback right after the previous flip is display-bound" in `tests/rhi/test_gxm_gpu_limit.cpp`.
+- **A decision moved to the wrong point.** The front must make each of today's decisions where today's code makes it: the frame's open where today's code first calls `frame()` in the call (a vertex-program draw opens it before its refusals, because `record_program_vertices` takes `frame()` as an argument, `draw_recorder.cpp:318`), the pipeline's unmapped flag at `prepare`, the pixel key where `cached_pixel_half` computes it, the binds in `submit`'s stage order, the feedback skip after the earlier stages' binds and the draw's appends. Tests in `tests/xd3d8/test_draw_plan.cpp` (T2.5).
+- **A refused draw that still changed the back's state.** A vertex-program draw refused after `write_viewport_constants` must still apply the viewport constants on the back, or every later `VertexDrawData` carries another generation. Test "the vertex-constant generation after a refused vertex-program draw equals today's" (T2.5).
+- **A packet that is not self-contained.** A pointer into front state or guest memory kept past its call. `deferred` mode runs every packet a frame late; the planted test of T2.7 proves the identity runs catch it.
+- **Texture commands out of order.** A draw's texture packets go before its draw packet, in today's stage order; the arena is unchanged because texture updates keep their bytes outside it. Tests in `tests/xd3d8/test_texture_cache.cpp` and `tests/rhi/test_frame_list.cpp` (T2.4).
+- **A lost wake, a wrong boost.** The handshake's check points, the skipped-post records and the boost's count are the parts a missing fence or a race breaks. Tests in `tests/xd3d8/test_handshake.cpp` and `test_priority_boost.cpp` (T4.1, T4.2).
 
 ---
 
 ## Phase 0: instruments (T0a, PC) and base measurement (T0b, device)
+
+T0a is done (on main at `da091d8`); its tasks stay below as built.
 
 ### Task T0a.1: thread census
 
@@ -172,6 +182,8 @@
 
 ### Task T0b: base on the device (devkit owner)
 
+**Stopped by the user after nine runs** (2026-10-18). What ran, what did not, and every number are in `docs/superpowers/notes/2026-10-18-m18-t0b-profile.md`: S15, a calibration run and round 1 of runs a-c (steps 3-4 in part); run e as a PC dry run; no T1 device check, no σ (step 5), no gates beyond G1 (step 6). The steps below are as planned.
+
 Base is the build at T0a's end with D5a merged (M18-D0 "Arms"). Every run: `--renderer gxm --gxm-strict-bank`, Console Size (DevKit Size reported beside it), 444/222/222/166 MHz, release libgxm, no probes, no hashing, after a reboot, interleaved in one session.
 
 - [ ] **Step 1 (T1's device check):** `garage_free_roam.txt` and `rokkaku_stage.txt` run to their end in deterministic mode with `--hash-compare` against the PC's hash log (jsrf.exe `--recompiled all`, every decompiled function on).
@@ -189,42 +201,345 @@ The harness (outside the repository, `C:/Users/jaylo/jsrf-wt/m18-t0a.out/harness
 
 ---
 
-## Phase 1: remove work, then decide on moving it (to be detailed when reached)
+## Phase 1: remove work, and place the threads
 
-### Task T2a: D4a items that pass their run-e prediction
+On the user's ruling of 2026-10-18 (spec "T0b's outcome"), S14 and the gate G2b are skipped, and D4 is built with the
+eager capture policy. Phase 1 first adds the frame digest log and records the baseline every later identity check
+compares with (T2a.0), then lands the two D4a trims (T2a.1, T2a.2) and the thread placement the recorder needs (T3);
+T3's device session also gives the σ every later sign rule needs. T2a and T3 touch different files and may run in
+parallel once T2a.0 is in.
 
-- Each item is one sub-task, built only when run e predicts at least E in a goal window, and kept only by pass rule 3 in its named target window (M18-D4a).
-- **Dedupe** brings D4.3's guest-range kernel hook (`xkrnl` calls a host-registered function at service entry, before any kernel lock), the write-open state (D4.4 item 1) and the tick check (D4.4 item 2, through xapi's QPC replacement), then within-frame raw-run dedupe keyed by (stream Data, lo, hi, stride), reset at Swap and at the tick check, with the bounded multi-producer event log for hooks on other threads, `--dedupe-check`, and the tracer gate over reused runs.
-- **Allocation-free `VertexDrawData`**: a per-recording pool reset at Swap (`libs/rhi/src/vertex_payload.cpp:142-180`).
-- Tests: doctests for invalidation by each event (foreign ones included); frame lists from the pool byte-identical to base; probes and hash logs identical to base with dedupe on; `--dedupe-check` with 0 mismatches.
-- Device: A-B per item in its target window; the plan records each target window's σ and sign rule first.
+### Task T2a.0: the frame digest log, and the baseline
 
-### Task S14: the recorder spike (scratch, never merged)
+**Files:**
+- Create: `host_common/frame_digest.h`, `host_common/frame_digest.cpp`
+- Modify: `libs/xd3d8/include/xd3d8/xd3d8.h` (`Services::frame_finished`), `libs/xd3d8/src/present.cpp` (calls it with each finished frame right before the push), `host_common/cli.{h,cpp}` (`--frame-digest-log <file>`), `host_common/CMakeLists.txt`, `host/boot.cpp`, `host_native/boot.cpp`, `README.md`
+- Test: `tests/host_common/test_frame_digest.cpp` (new), `tests/host_common/test_cli_m18.cpp`, `tests/xd3d8/test_present.cpp`
 
-- On base plus the landed D4a items: `record_draw`'s run appends, gathers and NV2A compaction deferred to a helper thread through an SPSC queue, drained at Swap; the front reserves each range with `allocate`. Two arms, lazy and eager (S15's ring size), D5's layout, no fences.
-- Five or more interleaved pairs per arm against base in gameplay, heavy, free roam and the stage, with the census and the helper's tail at Swap. G2b and G5's second evaluation follow.
+**Interfaces:**
+- `uint64_t host::frame_list_digest(const rhi::FrameList&)`: `rhi::gxm::m17::hash_bytes` over the bytes `--record-frames` writes for the frame itself (`serialize_frame_record` of a record with this frame, no start state and a zero identity).
+- `class host::FrameDigestLog { bool open(const std::string& path, std::string& err); void add(const rhi::FrameList&); }` writes `frame <n> <16 hex digits>` per frame, from whichever thread finishes frames.
+- `void (*xd3d8::Services::frame_finished)(const rhi::FrameList&)`: called on the thread that records, right before the frame is handed to the FrameQueue; null in normal runs.
+- CLI: `--frame-digest-log <file>`, both hosts, `--deterministic` only (exit code 2 otherwise, or when the file's folder does not exist). Because the digest is taken before the FrameQueue, a frame the queue drops still has its line.
 
-### Task T3: threads, priorities and cores (M18-D5)
+- [ ] **Step 1:** Write the failing tests: equal frame lists give equal digests, a one-byte arena change or a changed draw field a different one; the log's lines; Swap calls `frame_finished` once a frame, before the push; the CLI's refusals. Expect failures.
+- [ ] **Step 2:** Implement. README: the option and its line.
+- [ ] **Step 3 (the baseline, outside the repository):** on this task's build (base plus the digest log), from copies of the warm snapshot, deterministic, the six routes of spec M18-D0 rule 4 (fast_route213 whole, `none.txt` for attract, `new_game.txt`, `save_game.txt`, `garage_free_roam.txt`, `rokkaku_stage.txt`), each in two recording configurations: `--renderer null` (CPU vertex programs) and `--renderer null --gxm-identities <scratch>` (GPU vertex recording, the device's path). jsrf-native x64 plain, and jsrf.exe with `--skip-draw-every 2` and `--skip-draw-every 3` (hybrid-only options). Keep each run's `--hash-log` and `--frame-digest-log` in `C:/Users/jaylo/jsrf-wt/recorder.out/baseline/` with the command lines in its `README.txt`; a script `C:/Users/jaylo/jsrf-wt/recorder.out/identity.ps1 <build> <label>` (not committed) reruns every one of them on a build and compares each log with `cmp`, naming the first differing line. Commit.
 
-- `xplat_thread_create_placed`, `xplat_thread_set_priority_of`, xkrnl's `host_priority` by role, the Vita render thread that `main` creates (`--thread-layout default|m18`), SDL audio's get-callback setting its own priority, the thread log line.
-- Tests: role-mapping doctests; `KeQueryBasePriorityThread` unchanged by the layout; the callback's priority and UID on a desktop stand-in.
-- Device: the layout against today's (rules 2 and 5), the game on CPU0 and on CPU1, in one build; the thread log matches the table; the render thread's pad, touch and display.
+### Task T2a.1: the `VertexDrawData` pool (M18-D4a item 1)
+
+**Files:**
+- Create: `libs/rhi/include/rhi/vertex_draw_pool.h`, `libs/rhi/src/vertex_draw_pool.cpp`
+- Modify: `libs/rhi/include/rhi/vertex_payload.h` (`ConstantRows`; storage in the pool or a vector), `libs/rhi/src/vertex_payload.cpp`, `libs/rhi/CMakeLists.txt`, `host_common/frame_record.cpp` (`constants.assign(rows.begin(), rows.end())` where it copied the vector), `libs/xd3d8/src/device.h` (the pool, until T2.4 moves it into the back's context), `libs/xd3d8/src/vertex_program.cpp` (create through the pool), `host_native/vita/budget.h` (the pool's bytes in the heap ledger)
+- Test: `tests/rhi/test_vertex_draw_pool.cpp` (new), `tests/rhi/test_vertex_payload.cpp`, `tests/host_common/test_frame_record.cpp` (unchanged expectations must still pass)
+
+**Interfaces:**
+- `class rhi::ConstantRows`: `data()`, `size()`, `empty()`, `front()`, `operator[](size_t)`, `begin()`, `end()` over `const std::array<float, 4>`; `VertexDrawData::constants()` returns it. Every reader keeps compiling unchanged, `libs/rhi/src/gxm/m17/uniform_plan.cpp` among them, so no emitter-digest input changes (`libs/rhi/cmake/gxm_build_identity.cmake`) and the format-4 bank `C:/Users/jaylo/jsrf-wt/m17-probes.out/bank/game-f4r/gxm-bank.bin` stays valid.
+- `class rhi::VertexDrawDataPool`: `struct Sizes { size_t small_slots, full_slots; }`; `static constexpr size_t kSmallRows = 32, kFullRows = 192;` `explicit VertexDrawDataPool(Sizes)` reserves every slot at construction; `std::shared_ptr<const VertexDrawData> create_deferred(std::shared_ptr<const VertexProgramSnapshot>, const VertexConstantRegisters&, float width, float height, float depth_scale, std::string& reason, uint64_t constant_generation)` with `VertexDrawData::create_deferred`'s contract; `struct Stats { size_t in_use[2], peak[2]; uint64_t heap_fallbacks; }; Stats stats() const`.
+- Threads: one producing thread at a time calls `create_deferred` (the game thread in `inline`, the recorder in `thread`); the last owner of a draw's data releases its slot from any thread. Each class keeps a lock-free free list (a Treiber stack) that any thread pushes and only the producer pops: no ABA, because a node is popped only by the producer and slots are never freed. `std::allocate_shared` with the pool's allocator puts the control block and the object in one slot; the constants go into a slot of their class. A draw whose rows exceed 192, or a class with no free slot, falls back to the heap and counts a fallback.
+
+- [ ] **Step 1:** Measure the rows a draw binds (a scratch counter, not committed): jsrf-native x64 deterministic with `--renderer null --gxm-identities <scratch folder>` (which turns GPU vertex recording on, `host_native/boot.cpp:724`) on `fast_route213.txt` and `rokkaku_stage.txt` from a copy of `C:/Users/jaylo/AppData/Local/Temp/jsrf_lockstep_warm_77072`: the histogram of `lowered().constants.size()` per NV2A draw, and the peak of live `VertexDrawData` (constructions less destructions). Record both in the ledger, and size `Sizes` as 1.5 times each class's peak (the M17 census's 244 NV2A draws a heavy frame, three recordings in flight, is the expected order: about 1,000 small slots). Put the pool's bytes in `budget.h`'s ledger comment.
+- [ ] **Step 2:** Write the failing tests: `ConstantRows` over a vector and over pool storage gives the same `data()`, `size()` and elements; a pooled draw's constants equal the registers' bound rows; releasing the last `shared_ptr` returns its slot (in-use drops, peak stays); a draw of more than 192 rows and an exhausted class each fall back to the heap and count one fallback; a stress case of one producer and three releasing threads for 100,000 draws ends with every slot free and no fallback; a frame list holding pooled draws records the same frame-record bytes as one holding heap draws (`tests/host_common/test_frame_record.cpp`'s round trip). Run `jsrf_tests.exe -tc="*VertexDrawData*,*pool*,*frame record*"`; expect compile failures.
+- [ ] **Step 3:** Implement. `vertex_program.cpp` calls the pool's `create_deferred`; the heap `create` and `create_deferred` stay for frame replay and tests. The x86 preset, the x64 preset and the Vita build, warning-free; the libgxm shim test (`tests/cmake/vita_gxm`) on the desktop; the build's emitter-digest line unchanged.
+- [ ] **Step 4:** Identity: `identity.ps1` (T2a.0) on all six routes, both configurations: every hash log and frame digest log equals T2a.0's baseline. Commit.
+
+### Task T2a.2: the NEON shadow compare (M18-D4a item 2)
+
+**Files:**
+- Modify: `libs/xd3d8/src/draw_snapshot.cpp` (`same_bytes` becomes `snapshot_bytes_equal`, with a NEON body under `__ARM_NEON` and today's portable loop otherwise), `libs/xd3d8/src/draw_snapshot.h` (declares it for the tests)
+- Test: `tests/xd3d8/test_draw_snapshot.cpp`
+
+**Interfaces:**
+- `bool xd3d8::detail::snapshot_bytes_equal(const uint8_t* a, const uint8_t* b)` over `kSnapshotBytes` (1,096) bytes, neither pointer aligned. The NEON body loads 16 bytes at a time (`vld1q_u8`), ORs the XORs of a 64-byte block, and exits at the first block that differs; the last 8 bytes (1,096 = 17 × 64 + 8) are compared as one 64-bit word.
+
+- [ ] **Step 1:** Write the failing tests: equal buffers compare equal; a buffer that differs in exactly one byte, at each of the 1,096 offsets and with each of the bit masks 0x01, 0x80 and 0xFF, compares unequal; both buffers misaligned by 1-15 bytes; `DrawStateCache::same_inputs` keeps its behaviour. Run `jsrf_tests.exe -tc="*snapshot*"`; expect a compile failure.
+- [ ] **Step 2:** Implement. On ARM the test runs where an ARM host can run it: the ARMv7 build of `tests/xd3d8/test_draw_snapshot.cpp` under qemu-arm in WSL when `arm-linux-gnueabihf-g++` and `qemu-arm` are installed (say so in the commit when they are not), and on the device through a scratch microbenchmark (S15's harness, `C:/Users/jaylo/jsrf-wt/m18-t0b.out/scratch/s15/`, not committed) that also checks `snapshot_bytes_equal` against the portable loop on 1,000,000 random pairs with random single-byte differences and records the µs a draw.
+- [ ] **Step 3:** Both presets; the Vita build warning-free; `identity.ps1` on `new_game.txt` and `rokkaku_stage.txt` (the PC runs the portable loop, so this checks the call sites). Commit.
+
+T2a's device check (rules 2 and 4: no regression against base, deterministic identity) runs in T3.8's first device session, so no session is spent on two items whose gains are below E.
+
+### Task S14: skipped
+
+On the user's ruling (spec M18-D1, "T0b's outcome"). G2b is not evaluated, and T2 and T4 are built.
+
+### Task T3.1: thread placement in xplat (M18-D5)
+
+**Files:**
+- Create: `libs/xplat/src/vita/thread_placed.cpp` (`sceKernelCreateThread`, `sceKernelStartThread`, `sceKernelWaitThreadEnd`, `sceKernelDeleteThread`, `sceKernelChangeThreadPriority`), `libs/xplat/src/win32/thread_priority.cpp` (`OpenThread` + `SetThreadPriority`), `libs/xplat/src/posix/thread_priority.cpp` (does nothing)
+- Modify: `libs/xplat/include/xplat/xplat.h`, `libs/xplat/src/sdl/thread.cpp` (desktop placed creation through SDL; join and detach for both kinds of `xplat_thread`), `libs/xplat/src/common/thread_registry.cpp` (placed threads register as `xplat_thread_create`'s do), `libs/xplat/CMakeLists.txt`
+- Test: `tests/xplat/test_thread_placement.cpp` (new), `tests/cmake/vita_threads/` (new: the Vita frontend against a shim that records `sceKernelCreateThread`'s priority, CPU mask and stack size and `sceKernelChangeThreadPriority`'s calls, in the style of `tests/cmake/vita_sleep/`)
+
+**Interfaces:**
+- `typedef struct xplat_placement { int vita_priority; uint32_t vita_cpu_mask; xplat_priority desktop_level; } xplat_placement;` (`vita_cpu_mask` 0 = every CPU; the SDK's `SCE_KERNEL_CPU_MASK_USER_0` and so on otherwise).
+- `xplat_thread* xplat_thread_create_placed(xplat_thread_fn fn, void* arg, size_t stack_size, const char* name, xplat_placement placement)`: on the Vita xplat calls `sceKernelCreateThread` itself, because SDL's Vita thread creation passes priority 0 and mask 0 (`external/SDL/src/thread/vita/SDL_systhread.c:74-82`); desktops create through SDL and set `desktop_level`. The thread registers in the census registry.
+- `int xplat_thread_set_priority_of(xplat_thread* thread, xplat_placement placement)`: another thread's priority (the Vita by UID, Windows by `SetThreadPriority`, POSIX nothing); 1 on success. `int xplat_thread_set_own_placement(xplat_placement placement)` sets the calling thread's priority (the Vita's raw priority, a desktop's level; the CPU mask cannot change after creation): the render thread raising itself to 96 (T3.3) and SDL's audio thread, which xplat did not create (T3.4).
+
+- [ ] **Step 1:** Write the failing tests: a placed desktop thread runs, registers under its name and joins with its result; `set_priority_of` on a running placed thread returns 1 on Windows and 1 on POSIX (where it does nothing); the Vita shim test sees priority 96, mask CPU1 and a 512 KiB stack for a placed thread, and a later `sceKernelChangeThreadPriority(uid, 128)`. Run `jsrf_tests.exe -tc="*placement*"` and the shim test; expect failures.
+- [ ] **Step 2:** Implement. The Vita `xplat_thread` keeps the UID and the start trampoline's argument; join waits with `sceKernelWaitThreadEnd` and deletes.
+- [ ] **Step 3:** Both presets; the Vita build; the shim test configured, built and run on the desktop. Commit.
+
+### Task T3.2: the layout table and xkrnl's roles (M18-D5)
+
+**Files:**
+- Create: `libs/xkrnl/include/xkrnl/thread_layout.h`, `libs/xkrnl/src/thread_layout.cpp`, `host_common/thread_layout.h`, `host_common/thread_layout.cpp`
+- Modify: `libs/xkrnl/src/ps_thread.cpp` (`host_priority` becomes the policy's placement; the game thread is created with its mask), `libs/xkrnl/src/ke_timer_dpc.cpp` (the DPC thread placed), `libs/xkrnl/src/ke_time.cpp` (the tick thread placed), `libs/xkrnl/CMakeLists.txt`, `host_common/CMakeLists.txt`, `host/boot.cpp`, `host_native/boot.cpp`
+- Test: `tests/xkrnl/test_thread_layout.cpp` (new), `tests/xkrnl/test_threads.cpp`, `tests/host_common/test_thread_layout.cpp` (new)
+
+**Interfaces:**
+- xkrnl: `enum class HostThreadRole { Game, Guest, Dpc, Tick };` `using PlacementPolicy = xplat_placement (*)(HostThreadRole role, LONG increment);` `void set_placement_policy(PlacementPolicy policy, uint32_t game_start_routine);` set before the guest starts. With no policy, today's `host_priority` levels and no mask. The guest thread whose start routine is `game_start_routine` takes `Game`; every other guest thread `Guest`. The kernel keeps `ThreadContext::base_priority` as today, so `KeQueryBasePriorityThread` is unchanged.
+- host_common: `enum class ThreadLayout { Default, M18 };` `enum class ThreadRole { Game, Render, Dpc, Guest, Tick, Audio, Recorder };` `xplat_placement placement_of(ThreadRole, ThreadLayout, int game_cpu, LONG increment);` holding spec M18-D5's table row for row (game 96/80/64/120 on CPU G; render 96 on the other of CPU0 and CPU1, 160 until raised; DPC 112 on CPU2; other guests 129/140/160/180; tick 160; audio 159; recorder 191, all CPUs). `ThreadLayout::Default` gives today's placement for every role. Both boots pass `0x00147FB4` (the game thread's start routine, [profile §5]) and an adapter over `placement_of` to xkrnl.
+
+- [ ] **Step 1:** Write the failing tests: `placement_of` returns every row of the table for both layouts and both `game_cpu` values; a guest thread created with the game start routine is created with the game's mask and priority, another with the common-queue level; LOW guests map to 180 under `M18` and to today's 191 under `Default`; `KeQueryBasePriorityThread` returns the Xbox increment in both layouts; with no policy the levels are today's. Run `jsrf_tests.exe -tc="*layout*,*thread*"`; expect compile failures.
+- [ ] **Step 2:** Implement. Both presets. Commit.
+
+### Task T3.3: the Vita render thread (M18-D5)
+
+**Files:**
+- Create: `host_native/vita/render_thread.h`, `host_native/vita/render_thread.cpp`
+- Modify: `host_native/main.cpp` (on the Vita: parse, create the render thread, join it, exit as today), `host_native/boot.cpp` (under `M18`, the render loop raises its own placement to 96 with `xplat_thread_set_own_placement` at the first frame after `xplat_audio_first_callback_seen` is true), `host_native/CMakeLists.txt`, `host_native/vita/budget.h` (the render thread's 512 KiB stack, `kMainStackBytes`, enters the M15 budget)
+- Test: `tests/cmake/vita_threads/` (the frontend creates the render thread at 160 with the render row's mask and stack, and boot runs on it)
+
+**Interfaces:**
+- `int host::native_host::run_on_render_thread(const host::Options& options)`: creates the render thread with `xplat_thread_create_placed` and `placement_of(Render, layout, game_cpu, 0)` at 160, runs `boot(options)` on it, and returns its result. `--thread-layout default` creates it at 160 with mask 0, today's main-thread placement. Desktops keep the render loop on the main thread.
+
+- [ ] **Step 1:** Write the failing shim test. Expect a failure.
+- [ ] **Step 2:** Implement. The main thread keeps its link-time stack size until T3.8 measures its use with `xplat_stack_committed_bytes`. The Vita build; the shim test. Commit.
+
+### Task T3.4: SDL audio's own priority (M18-D5)
+
+**Files:**
+- Modify: `libs/xplat/src/sdl/audio.cpp` (the get-callback T0a.5 registered: on its first call, after registering `SDL audio`, it applies the stored placement with `xplat_thread_set_own_placement` and sets the first-call flag), `libs/xplat/include/xplat/xplat.h` (`xplat_audio_set_role_priority(xplat_audio*, xplat_placement)`, `int xplat_audio_first_callback_seen(const xplat_audio*)`)
+- Test: `tests/xplat/test_audio.cpp`
+
+- [ ] **Step 1:** Write the failing tests: the desktop stand-in's callback applies the placement once, on its first call, and the first-call flag is set after it. Expect a failure.
+- [ ] **Step 2:** Implement. Both presets; the Vita build. Commit.
+
+### Task T3.5: the options and the thread log (M18-D5, D10)
+
+**Files:**
+- Modify: `host_common/cli.{h,cpp}` (`--thread-layout default|m18`, `--game-cpu 0|1`), `host_common/thread_census.{h,cpp}` (`thread <name>: priority <p>, cpus <mask>, queue <individual|common>` at boot and in each census window; queue is individual for priorities 64-127), both boots, `README.md` (the options rows, exit code 2's refusals, the thread line, the render thread on the Vita), `AGENTS.md` (the thread table and its priorities, and that on the Vita the render loop runs on a thread `main` creates)
+- Test: `tests/host_common/test_cli_m18.cpp`, `tests/host_common/test_thread_census.cpp`
+
+**Interfaces:**
+- CLI: `--thread-layout default|m18` (Vita; exit code 2 on a PC build, `--thread-layout is PS Vita only`); `--game-cpu 0|1` (Vita, with `--thread-layout m18`; exit code 2 otherwise). Both read from `jsrf.cfg` as valued options. Defaults: `default` and CPU0 until T3.8 chooses.
+
+- [ ] **Step 1:** Write the failing tests: the parses and refusals; the thread line's format and its queue word for priorities 64, 127, 128 and 191. Expect failures.
+- [ ] **Step 2:** Implement. README and AGENTS in the same commit. Both presets. Commit.
+
+### Task T3.6: the layout's verification on the PC
+
+- [ ] Both presets with `-Xbe`, full `jsrf_tests` and ctest with `JSRF_XBE` (integration tests included; rerun a pacing-only failure on an idle machine before calling it a regression); the Vita production build with the format-5 translation (`stageb.sh`), warning-free; `tests/cmake/vita_threads/` and `tests/cmake/vita_gxm` on the desktop. `integration_native`'s hash compare is unchanged by the layout (the desktop ignores masks).
+
+### Task T3.7: the frozen SELFs for the device session
+
+- [ ] Freeze in `C:/Users/jaylo/jsrf-wt/recorder.out/selfs`: `base` (this workflow's starting commit `4462229e`: main `da091d8` plus O2's tools, the D15.5 ruling and bank format 4; T0b's frozen base SELF was built for the game3 bank before format 4, so it is not reused), `t2a` (T2a.1 and T2a.2), `t3` (T2a plus T3), each with its `jsrf-native` ELF, `param.sfo` and a `FROZEN.txt` of SHA-256 digests. Every SELF uses the format-4 bank `gxm-bank.bin` above (its 40 emitter-digest inputs equal base's, and T2a and T3 change none).
+
+### Task T3.8: the device session (devkit owner)
+
+Take the devkit lock (`C:/Users/jaylo/AppData/Local/Temp/jsrf-devkit.lockdir`, `owner.txt` naming `recorder`); reboot before every run; Console Size; `--renderer gxm --gxm-strict-bank`; `--scene-windows` and `--thread-census` over the route's windows; run folders `C:/Users/jaylo/Desktop/jsrf-razor/JSRF-rec-<arm>-<date>`.
+
+- [ ] **Step 1 (σ):** five interleaved base runs of `rokkaku_stage.txt` and five of `fast_route213.txt` with `--catch-up 1`; the fast_route213 runs' `--scene-windows` also hold ten 30-frame windows from frame 1471 to 1770, for Step 4. σ of the run values in free roam (ticks 3600-4400) and gameplay (frames 1681-2941), and each window's sign rule (spec M18-D0 rule 3), go into this plan under "Sign rules" before any paired run of a mechanism.
+- [ ] **Step 2 (T2a):** five interleaved pairs, base against `t2a`, on each route: pass rule 2 in every window. Deterministic `new_game.txt` on `t2a` with the PC's hash log (pass rule 4).
+- [ ] **Step 3 (the layout):** `t3` with `--thread-layout default` against `--thread-layout m18 --game-cpu 0` and `--game-cpu 1`, five interleaved triples on `rokkaku_stage.txt`: rules 2 and 5 (the audio thresholds of spec M18-D5, the ADX maximum relative to base); the CPU with the better free-roam median becomes `--game-cpu`'s default.
+- [ ] **Step 4 (the garage window):** from Step 1's 30-frame windows, the run of windows whose draws, MiB and last file match the PC's 1531-1621 (79.9 draws, 1.08 MiB, `TE001.bin`), checked against the hybrid host's reference with the same windows; the spec's windows table takes the device's frames.
+- [ ] **Step 5 (checks):** the thread lines match spec M18-D5's table; the render thread's pad, touch and display work as the main thread's did.
+- [ ] **Step 6:** a note `docs/superpowers/notes/<date>-m18-t3-device.md` with the numbers (no game data); delete the run folders' `eboot.bin`, ELFs and probes once it is committed; reboot idle in DevKit Size; release the lock (only one whose `owner.txt` names `recorder`).
+
+**Sign rules** (filled by T3.8 Step 1): free roam σ = …, rule …; gameplay σ = …, rule ….
 
 ---
 
-## Phase 2: the recorder (only past G2b; to be detailed when reached)
+## Phase 2: the recorder (the ruling; eager)
 
-### Task T2: the split, `inline` and `deferred` (M18-D4.1-D4.3, D4.4 items 1-3)
+T2 splits xd3d8 into its front and back and runs the back on the game thread (`inline`, `deferred`); T4 adds the
+recorder thread. Every T2 sub-task leaves `inline`'s frame lists and hash logs byte-identical to T2a.0's baseline.
 
-- The front and the back, the ownership table, `xd3d8_back` (its include path holds no xmem, xkrnl or shadow header; a CMake test checks it), the views, the captures and the eager texture marks, the staging and job rings, the back's once-set and message ring, its private allocator, the fences, and the hook, write-open state and tick check unless T2a built them.
-- Tests: D4.9's doctests that `inline` and `deferred` exercise; byte-identical hash logs, probes and frame lists against base on the six routes, in `inline` and in `deferred` under both policies, plain and with `--skip-draw-every 2` and `3`.
-- Device: `inline` against base (rule 2).
+### Task T2.1: the layouts header, `xd3d8_back` and its fence (M18-D4.1)
 
-### Task T4: the recorder thread (M18-D4.4 items 4-5, D4.5-D4.9)
+**Files:**
+- Create: `libs/xd3d8/back/CMakeLists.txt`, `libs/xd3d8/back/include/xd3d8_back/d3d_layouts.h` (every D3D structure and constant of `xd3d8/d3d_types.h` that needs no guest-memory type), `libs/xd3d8/back/include/xd3d8_back/render_state_ids.h` (the `kRs*` and `kTss*` constants of `render_states.h`), `libs/xd3d8/back/src/include_fence.cpp`, `tests/cmake/xd3d8_back_fence/CMakeLists.txt` and its planted source
+- Modify: `libs/xd3d8/include/xd3d8/d3d_types.h` (includes `xd3d8_back/d3d_layouts.h`, keeps `D3DVBLANKCALLBACK` and what needs xmem), `libs/xd3d8/src/render_states.h` (includes `render_state_ids.h`, keeps the shadow accessors), `libs/xd3d8/CMakeLists.txt` (`add_subdirectory(back)`, `xd3d8` links `xd3d8_back` PUBLIC), `tests/CMakeLists.txt`
+- Test: the fence's CMake test; every existing xd3d8 test unchanged
 
-- `--d3d-recorder thread`, the D4.6 handshake with its counters, the priority boost, and for lazy the tracer report and `--d3d-recorder-check`.
-- Tests: D4.9 in full, the stress test on x86 and ARMv7 (qemu), the planted lost wake, the boost's interleavings.
-- Device: `thread` against `inline` with D5 on (pass rule 3); check runs with 0 mismatches; the D10 counters at 0.
+**Interfaces:**
+- CMake target `xd3d8_back`: C++17, `target_include_directories(xd3d8_back PUBLIC include PRIVATE src)`, links `rhi`, `xshader` and `xplat` only. `include_fence.cpp` holds `#if __has_include(<xmem/guest.h>) || __has_include(<xkrnl/log.h>) || __has_include("shadows.h") || __has_include(<xd3d8/xd3d8.h>)` then `#error "xd3d8_back must not see guest memory, the kernel or the shadows (spec M18-D4.1)"`.
+- `tests/cmake/xd3d8_back_fence/`: configures a copy of the back's fence with xmem's include directory added and expects the build to fail; a ctest with `WILL_FAIL` (or a `try_compile` that must fail), run by `ctest -R xd3d8_back_fence`.
+
+- [ ] **Step 1:** Write the fence's CMake test; it fails before the target exists.
+- [ ] **Step 2:** Create the target and move the layouts. Both presets; `ctest -R xd3d8_back_fence`; the Vita build. Commit.
+
+### Task T2.2: production in `xd3d8_back`, through `ShadowView`, `BackState` and `BackLog` (M18-D4.1)
+
+The production code moves into the back library and reads its inputs through three interfaces instead of `Device` and
+`shadows()`. Nothing is deferred yet: today's `draw_recorder.cpp` calls it synchronously, and the setters keep `BackState`
+up to date directly.
+
+**Files:**
+- Create: `libs/xd3d8/back/include/xd3d8_back/shadow_view.h` (`ShadowView`), `libs/xd3d8/back/include/xd3d8_back/back_state.h` (`BackState`), `libs/xd3d8/back/include/xd3d8_back/back_log.h` (`BackLog`), `libs/xd3d8/back/include/xd3d8_back/vertex_shader_state.h` (`VertexShaderState`, moved from `shaders.h`)
+- Move into `libs/xd3d8/back/src/` (and their headers into `back/include/xd3d8_back/`), reading `ShadowView`, `BackState` and per-draw values instead of `Device`: `draw_state.{h,cpp}` (pipeline, pixel key, combiner config and uniforms, pixel uniforms, sampler), the value half of `draw_snapshot.{h,cpp}` (`DrawStateCache`'s values), `fixed_function.{h,cpp}`, `vertex_path.{h,cpp}` (`fvf_info`, the layouts, `xyzrhw_vertex`; `depth_scale` and `target_size` stay on the front), `vertex_program.{h,cpp}` (the production half), `indexed_vertices.{h,cpp}`, `vertex_workers.{h,cpp}`, `declaration.{h,cpp}`
+- Modify: `libs/xd3d8/src/draw_recorder.cpp`, `libs/xd3d8/src/state.cpp` and `shaders.cpp` (each setter also writes `BackState`), `libs/xd3d8/src/state.h` (`StateBlock` loses `vs_constants` and `vs_constant_generation`: only production reads them, `SetVertexShaderConstant` writes them and `write_viewport_constants` rewrites two rows at each vertex-program draw, so they move into `BackState`), `libs/xd3d8/src/device.h` (the device owns a `BackState`), `libs/xd3d8/src/present.cpp` (sets `BackLog` to `xkrnl::warn_once` and `xkrnl::log`), `libs/xd3d8/CMakeLists.txt`, `libs/xd3d8/back/CMakeLists.txt`, `tests/CMakeLists.txt` (the xd3d8 tests also see `libs/xd3d8/back/src`)
+- Test: `tests/xd3d8/test_shadow_view.cpp` (new), `tests/xd3d8/test_back_state.cpp` (new); every existing xd3d8 test (`tests/xd3d8/test_shaders.cpp` and `test_vertex_program.cpp` read the constants from the back's state)
+
+**Interfaces:**
+- `class ShadowView { explicit ShadowView(const uint8_t* snapshot_bytes); DWORD render_state(DWORD state) const; DWORD stage_state(DWORD stage, DWORD state) const; const uint8_t* bytes() const; }` over the 1,096 bytes from `0x0019DEE0`; a state past 145 or a stage past 3 aborts in test builds.
+- `struct BackState { std::array<D3DMATRIX, 10> transforms; D3DMATERIAL8 material; std::map<DWORD, LightSlot> lights; D3DVIEWPORT8 viewport; DWORD multisample_type; rhi::VertexConstantRegisters vs_constants; uint64_t vs_constant_generation; bool write_vs_constants(size_t first, const void* rows, size_t count); }` with `StateBlock::write_vs_constants`'s generation rule (T4.3 gives the map the back's allocator).
+- `struct BackLog { void (*warn_once)(void* ctx, const char* function, uint32_t value, const char* message); void (*info)(void* ctx, const char* message); void* ctx; }`; the back's code calls `log.warn_once(...)` where it called `xkrnl::warn_once`. A message built from parts is formatted into a fixed buffer with `std::snprintf`, never a `std::string`.
+- Per draw, the production functions take the target's size and the depth scale as values (the front computes them with today's `target_size` and `depth_scale`).
+
+- [ ] **Step 1:** Write the failing tests: `ShadowView` reads the same words as `render_state()` and `stage_state()` over a test shadow block, and refuses a state past the snapshot; `BackState::write_vs_constants` bumps the generation exactly when bytes change, as `StateBlock` does; after a sequence of setters, `BackState` equals the `StateBlock` fields it mirrors, and its constants and generation equal what `StateBlock` held before the move. Expect compile failures.
+- [ ] **Step 2:** Move and adapt the code. Every existing xd3d8 test passes unchanged; `ctest -R xd3d8_back_fence` still fails as it must and the real target builds.
+- [ ] **Step 3:** Identity: `identity.ps1` on `new_game.txt` and `rokkaku_stage.txt` (both configurations) gives T2a.0's logs. Both presets; the Vita build. Commit.
+
+### Task T2.3: packets and the ring (M18-D4.2)
+
+**Files:**
+- Create: `libs/xd3d8/back/include/xd3d8_back/packets.h`, `libs/xd3d8/back/include/xd3d8_back/packet_ring.h`, `libs/xd3d8/back/src/packet_ring.cpp`
+- Test: `tests/xd3d8/test_packet_ring.cpp` (new: the ring alone, with test bodies; the C++17 standard library only), `tests/xd3d8/test_packets.cpp` (new: every packet type)
+
+**Interfaces:**
+- `enum class PacketType : uint16_t { Padding, Snapshot, Draw, Immediate, TextureCreate, TextureUpload, TextureDestroy, OpenFrame, BeginPass, EndPass, Clear, Present, Transform, Material, Light, LightEnable, Viewport, VertexConstants, DeviceParams, ViewportConstants, Retire };` and one body struct per type, in `packets.h` (spec M18-D4.2's list). Every body is trivially copyable except `TextureUploadPacket` (a `std::shared_ptr<const std::vector<uint8_t>>`) and `RetirePacket` (a `std::unique_ptr<VertexShaderState>`), which the consumer moves out and destroys; `static_assert`s list which.
+- `struct View { const uint8_t* bytes; uint32_t size; };` a staged view points into its own packet's payload, a direct view at live bytes (spec M18-D4.2).
+- `struct PacketHeader { uint16_t type; uint16_t flags; uint32_t bytes; uint64_t sequence; };` in `packet_ring.h`, which knows nothing of the packet types.
+- `class PacketRing { explicit PacketRing(size_t capacity_bytes); template <typename Body> Body* begin(uint16_t type, size_t payload_bytes, uint8_t*& payload); void commit(); void publish(); size_t free_bytes() const; bool fits_ever(size_t bytes) const; const PacketHeader* peek(); void release(); uint64_t produced() const; uint64_t consumed() const; }`: capacity a power of two, 8-byte alignment, a padding packet instead of a straddle, `begin` returns null when the packet does not fit now, `fits_ever` is false past half the capacity, `publish` is a release store and `peek` an acquire load. `packet_ring.h`, `packet_ring.cpp` and `test_packet_ring.cpp` use the C++17 standard library only, so the portable check can build them (T4.5).
+
+- [ ] **Step 1:** Write the failing tests: one-thread round trips of test bodies with payloads of 0-200,000 bytes, and of every packet type (`test_packets.cpp`); wrap with padding; `begin` refusing a packet that does not fit and accepting it after `release`; `fits_ever` at half the capacity; an owning packet destroyed exactly once (a counting `shared_ptr` deleter); a two-thread case where a spinning consumer checks 1,000,000 packets' sequence numbers and payload bytes. Expect compile failures.
+- [ ] **Step 2:** Implement. Both presets. Commit.
+
+### Task T2.4: the back's context, and setters, frames and textures through packets (M18-D4.1, D4.2)
+
+**Files:**
+- Create: `libs/xd3d8/back/include/xd3d8_back/back_recorder.h`, `libs/xd3d8/back/src/back_recorder.cpp` (`BackRecorder::execute`), `libs/xd3d8/src/recorder.h`, `libs/xd3d8/src/recorder.cpp` (the front's `Recorder`: builds packets and, in `inline` mode, executes each at once)
+- Modify: `libs/xd3d8/src/state.cpp` and `shaders.cpp` (setters send packets instead of writing `BackState`), `libs/xd3d8/src/frame_builder.{h,cpp}` (the front decides when a frame opens and which target a pass draws to, and sends open, pass, clear and present packets; the back acquires, reserves, begins, ends, presents, keeps `last_frame_draw_bytes` and pushes), `libs/xd3d8/src/present.cpp` (Clear and Swap: the front's part), `libs/xd3d8/src/texture_cache.{h,cpp}` (front bookkeeping; `upload_levels` converts into a `std::shared_ptr<const std::vector<uint8_t>>`; creates, uploads and destroys become packets), `libs/xd3d8/src/render_targets.{h,cpp}` (front bookkeeping; its creates and destroys become packets; its log line stays), `libs/xd3d8/src/device.{h,cpp}` (the `Recorder` and the back's context; the `VertexDrawData` pool moves into the back's context), `libs/xd3d8/src/draw_recorder.cpp` (until T2.5 it reads the recording through the back's context)
+- Test: `tests/xd3d8/test_frame_builder.cpp`, `tests/xd3d8/test_texture_cache.cpp`, `tests/xd3d8/test_render_targets.cpp`, `tests/xd3d8/test_present.cpp`, `tests/xd3d8/test_state.cpp`, `tests/rhi/test_frame_list.cpp`
+
+**Interfaces:**
+- `struct FrameSink { rhi::FrameList (*acquire)(void* ctx); void (*push)(void* ctx, rhi::FrameList&&); void (*finished)(const rhi::FrameList&); void* ctx; };` the back's only door to the FrameQueue and to `Services::frame_finished` (T4.2 wraps `acquire` and `push` in the self-boost).
+- `class BackRecorder { BackRecorder(const FrameSink&, const BackLog&, rhi::VertexDrawDataPool&); void execute(const PacketHeader& packet); const BackState& state() const; }`.
+- `class Recorder { enum class Mode { Inline, Deferred, Thread }; template <typename Body> Body& packet(size_t payload_bytes, uint8_t*& payload); void send(); }`: in `Inline` mode `packet` builds on a stack-sized scratch of the front and `send` executes at once.
+
+- [ ] **Step 1:** Write the failing tests: the frame packets record today's command sequence (a Swap with nothing recorded presents a frame; a Clear before any draw opens the frame; SetRenderTarget to another surface ends the pass and begins one on the new target; frame numbers); the texture bookkeeping issues today's sequence (a create at CreateTexture, an upload at the first bind and after a Lock, a destroy and create for a texture rebuilt in place, a target for a texture over a render target, magenta for a format it cannot convert, a destroy at Release); a shared-buffer upload records the same frame-record bytes as a copied one; `BackState` after setter packets equals the front's `StateBlock` fields it mirrors. Expect failures.
+- [ ] **Step 2:** Implement, `inline` only.
+- [ ] **Step 3:** Identity on `new_game.txt` and `rokkaku_stage.txt`, both configurations. Both presets; the Vita build. Commit.
+
+### Task T2.5: draws: the front plans, the back produces (M18-D4.1, D4.2)
+
+**Files:**
+- Create: `libs/xd3d8/src/draw_plan.h`, `libs/xd3d8/src/draw_plan.cpp` (the front: today's `prepare`, the range check, the program's refusals, the binds, `FrontSnapshot`), `libs/xd3d8/back/include/xd3d8_back/draw_production.h`, `libs/xd3d8/back/src/draw_production.cpp` (the back: today's `begin_call`, compaction, program vertices, XYZRHW, fixed function, appends, `submit`'s production)
+- Delete: `libs/xd3d8/src/draw_recorder.{h,cpp}` (split into the two above)
+- Modify: `libs/xd3d8/src/draws.cpp` (the entries call the plan), `libs/xd3d8/src/draw_snapshot.{h,cpp}` (`FrontSnapshot`: the bytes, the host inputs, a generation, the pipeline, its unmapped flag and the pixel key), `libs/xd3d8/back/src/draw_state.cpp` (the back's value cache keyed by the snapshot generation), `libs/xd3d8/CMakeLists.txt`, `libs/xd3d8/back/CMakeLists.txt`
+- Test: `tests/xd3d8/test_draw_recording.cpp`, `tests/xd3d8/test_draw_plan.cpp` (new), `tests/xd3d8/test_vertex_program.cpp`, `tests/xd3d8/test_draw_snapshot.cpp`
+
+**Interfaces:**
+- `bool plan_draw(Device&, const DrawRequest&, Recorder&)` and `bool plan_immediate(Device&, Recorder&)`: false when the draw is skipped (counted in `DrawStats`, its cause warned once on the front).
+- `uint32_t converted_index_count(PrimConversion, uint32_t n)`: the size `converted_indices` would produce, so the front decides an empty draw without generating indices.
+- `void produce_draw(BackRecorder&, const DrawPacket&)` and `produce_immediate(BackRecorder&, const ImmediatePacket&)`.
+- A vertex-program draw refused after today's `write_viewport_constants` (no GPU program, a stride past 65,535, an invalid target size) sends a `ViewportConstants` packet (spec M18-D4.1).
+
+- [ ] **Step 1:** Write the failing tests: each skip reason decided on the front leaves the frame as today and counts the same `DrawStats`; a draw opens the frame where today's code first calls `frame()`, a refused vertex-program draw included; the feedback skip keeps its appends; `converted_index_count` equals `converted_indices(...).size()` for every conversion and every n up to 4,096; the vertex-constant generation after a refused vertex-program draw equals today's; a snapshot packet is sent once per change and the back computes its pixel uniforms, combiner uniforms and samplers once per generation; the pixel key warns for the same draws as today; a `VertexShaderState` named by a draw packet is the one `SetVertexShader` selected. Expect failures.
+- [ ] **Step 2:** Implement, `inline` only (direct views).
+- [ ] **Step 3:** Identity on all six routes, both configurations, jsrf-native plain and jsrf.exe with `--skip-draw-every 2` and `3`. Both presets; the Vita build. Commit.
+
+### Task T2.6: the back's logging and the retire path (M18-D4.1, D4.4)
+
+**Files:**
+- Create: `libs/xd3d8/back/include/xd3d8_back/back_messages.h`, `libs/xd3d8/back/src/back_messages.cpp` (the once-set and the message ring)
+- Modify: `libs/xd3d8/src/shaders.cpp` (`DeleteVertexShader` moves the state out of `g_vertex_states` into a retire packet), `libs/xd3d8/back/src/back_recorder.cpp` (a retire packet: free at once on the front's thread, or post it back), `libs/xd3d8/src/recorder.cpp` (the front empties the ring at each Swap and each wait: `warn_once`, `xkrnl::log`, frees)
+- Test: `tests/xd3d8/test_back_messages.cpp` (new), `tests/xd3d8/test_shaders.cpp`
+
+**Interfaces:**
+- `class BackMessages { BackMessages(size_t once_slots, size_t ring_slots); BackLog log(); void post_retire(std::unique_ptr<VertexShaderState>); template <typename Fn> void drain(Fn&& deliver); uint64_t drops() const; }`: a message is `{kind, function, value, text[160]}`; `once_slots` 1,024 and `ring_slots` 256 (fixed at boot).
+
+- [ ] **Step 1:** Write the failing tests: a repeated (function, value) posts once; messages reach the front's `warn_once` once each, in order; a full ring or once-set drops and counts; a deleted vertex shader stays valid until its retire packet has run, and is freed by the front then. Expect failures.
+- [ ] **Step 2:** Implement. Both presets. Commit.
+
+### Task T2.7: `deferred` mode, the waits, the options and the entry check (M18-D4.1, D4.3, D4.5, D10)
+
+**Files:**
+- Modify: `libs/xd3d8/src/recorder.{h,cpp}` (copy views into the ring; run the back on the front's thread at a room wait, an oversize packet, the one-frame lag at Swap and teardown), `libs/xd3d8/src/present.cpp` (the lag at Swap; `xd3d8::stop_recorder`), `libs/xd3d8/include/xd3d8/xd3d8.h` (`set_recorder_mode`, `stop_recorder`, `foreign_entries`), `libs/xd3d8/src/device.cpp` (CreateDevice records the front thread's host stack range with `xplat_thread_host_stack_range`; `destroy_device` drains), every entry file under `libs/xd3d8/src/` (the entry check), `libs/xd3d8/src/replacements.cpp` (each row's class), `host_common/cli.{h,cpp}` (`--d3d-recorder inline|deferred`, `--d3d-ring <KiB>`), both boots (set the mode before the guest starts; call `stop_recorder` on the exit path before the render loop's last pop), `README.md`
+- Test: `tests/xd3d8/test_recorder_modes.cpp` (new), `tests/xd3d8/test_replacements.cpp` (each of the 92 rows' class), `tests/host_common/test_cli_m18.cpp`
+
+**Interfaces:**
+- `void xd3d8::set_recorder_mode(RecorderMode mode, size_t ring_bytes)` before the guest starts; `void xd3d8::stop_recorder()` (drains; idempotent); `uint64_t xd3d8::foreign_entries()`.
+- CLI: `--d3d-recorder inline|deferred` (`deferred` needs `--deterministic`, exit code 2); `--d3d-ring <KiB>` (a power of two from 64 to 16384, exit code 2 otherwise). `thread` is added by T4.1.
+
+- [ ] **Step 1:** Write the failing tests: synthetic call sequences covering every packet type give identical frame lists in `inline` and `deferred`; frame N's packets run during Swap N+1 in `deferred`; a 64 KiB ring in `deferred` runs the back at room waits instead of hanging; a packet larger than half the ring runs inline after an empty-ring wait, with identical frame lists; a planted packet that keeps a pointer into front state the front then changes makes `deferred` differ from `inline`; an entry from a second thread counts one foreign entry; `stop_recorder` drains; the CLI's parses and refusals. Expect failures.
+- [ ] **Step 2:** Implement. README: both options, their refusals, the `d3d recorder:` and `d3d recorder faults:` lines in their T2 form (the thread's counts read 0).
+- [ ] **Step 3:** Both presets. Commit.
+
+### Task T2.8: T2's verification, and AGENTS
+
+- [ ] **Identity:** `identity.ps1` on all six routes in `inline` and in `deferred`, both configurations, jsrf-native plain and jsrf.exe with `--skip-draw-every 2` and `3`: every hash log and frame digest log equals T2a.0's.
+- [ ] **Suites:** both presets with `-Xbe`, full `jsrf_tests` and ctest with `JSRF_XBE` (`integration_native`, `integration_diff`, `integration_lockstep`); `ctest -R xd3d8_back_fence`; `JSRF_PORTABLE_BUILD=$HOME/.cache/recorder-portable bash scripts/portable_check.sh`; Linux jsrf-native with GCC and Clang (README "jsrf-native"), under `$HOME/jsrf-builds/recorder-linux-gcc` and `recorder-linux-clang`; the Vita production build (`stageb.sh`, `STAGEB_BUILD_DIR=$HOME/jsrf-builds/recorder-stageb`), warning-free; the libgxm shim test.
+- [ ] **AGENTS:** the new xd3d8 rule of spec M18-D10 (the split, the ownership table, packets and views, `xd3d8_back` and its fence, immutability, the back's logging, the FrameQueue's lock only while boosted, the back reads no guest memory and writes nothing the game reads); "Workers only read the draw's guest vertex bytes" becomes "the draw's vertex bytes through its view"; `libs/xd3d8/src/vertex_workers.h:34-35` (now under `back/`) to match. Commit.
+- [ ] **Device** (in T4.6's first session): `inline` against base, five interleaved pairs on each route: pass rule 2 in every window.
+
+### Task T4.1: the recorder thread and the handshake (M18-D4.5, D4.6)
+
+**Files:**
+- Create: `libs/xd3d8/back/include/xd3d8_back/handshake.h`, `libs/xd3d8/back/src/handshake.cpp` (the Dekker handshake over atomics and a `Waker` interface; C++17 standard library only), `libs/xd3d8/src/recorder_thread.cpp` (the thread's loop and its xplat semaphores)
+- Modify: `libs/xd3d8/src/recorder.{h,cpp}` (`Mode::Thread`: check points, waits through the handshake), `libs/xd3d8/include/xd3d8/xd3d8.h` (`Services::recorder_placement` and `recorder_boosted_placement`: 191 and 128 on the Vita from `placement_of(Recorder, ...)`, LOW and NORMAL on desktops), `host_common/cli.{h,cpp}` (`--d3d-recorder thread`; on the Vita it needs `--thread-layout m18`, exit code 2), both boots (pass the placements; xd3d8 creates the thread with `xplat_thread_create_placed` under the name `d3d recorder` before the guest starts), `README.md`
+- Test: `tests/xd3d8/test_handshake.cpp` (new), `tests/xd3d8/test_recorder_modes.cpp`, `tests/host_common/test_cli_m18.cpp`
+
+**Interfaces:**
+- `struct Waker { void (*post)(void* ctx); bool (*wait)(void* ctx, uint32_t timeout_us); void* ctx; };` (xplat semaphores in the recorder, `std::condition_variable` in tests).
+- `class Handshake { void front_check_point(uint64_t head); void front_wait_until(uint64_t progress); bool back_wait_for(uint64_t head_seen, bool may_spin); void back_published(uint64_t progress); struct Counters { uint64_t check_points, front_waits, front_wait_ns, timeout_wakes, lost_wakes; } counters() const; }` implementing spec M18-D4.6 step for step: check points every draw and Immediate packet, every front wait, every Swap and the 32nd packet; the front never spins; the back spins up to 50 µs only when told it may (`--thread-layout m18`); timed 1 ms sleeps; each waker's skipped-post record; a sleeper counts a lost wake only from a satisfying record.
+- Room waits free a quarter of the ring or the packet, whichever is larger (spec M18-D4.2).
+
+- [ ] **Step 1:** Write the failing tests: the stress test of spec M18-D4.6 (random packet sizes, check points, room waits, oversize drains, lag waits; 2 s timeout; no lost wake); a planted waker that reads the sleeper's flag as clear counts a lost wake; a back that sleeps between check points wakes at the next one; `thread` and `inline` give identical frame lists on the synthetic sequences of T2.7; the CLI. Expect failures.
+- [ ] **Step 2:** Implement. Both presets. Commit.
+
+### Task T4.2: the priority boost (M18-D4.6)
+
+**Files:**
+- Create: `libs/xd3d8/back/include/xd3d8_back/priority_boost.h`, `libs/xd3d8/back/src/priority_boost.cpp` (C++17 standard library only)
+- Modify: `libs/xd3d8/src/recorder.cpp` and `recorder_thread.cpp` (the front raises around its waits; the back's `FrameSink` raises around `acquire` and `push`; the setter calls `xplat_thread_set_priority_of` with `Services`' two placements)
+- Test: `tests/xd3d8/test_priority_boost.cpp` (new)
+
+**Interfaces:**
+- `class PriorityBoost { using Setter = void (*)(void* ctx, bool boosted); PriorityBoost(Setter, void* ctx); void raise(); void lower(); uint64_t boosts() const; uint64_t boosted_ns() const; }`: one atomic count; the raiser whose increment found 0 sets 128, the one whose decrement left 0 sets 191; after each call the caller re-reads the count and calls again while the level the count asks for differs from the one it set.
+
+- [ ] **Step 1:** Write the failing tests: two raisers against a fake setter that delays and reorders its calls, over 100,000 interleavings: the level left matches the final count every time; boosts and boosted time are counted. Expect failures.
+- [ ] **Step 2:** Implement. Both presets. Commit.
+
+### Task T4.3: the back's memory (M18-D4.6, D4.7)
+
+**Files:**
+- Create: `libs/xd3d8/back/include/xd3d8_back/back_memory.h`, `libs/xd3d8/back/src/back_memory.cpp` (the back-private block, a counting `std::pmr::unsynchronized_pool_resource` over it, and the scratch growth counters)
+- Modify: `libs/xd3d8/back/include/xd3d8_back/back_state.h` (the light map takes the back's allocator), `libs/xd3d8/back/src/draw_production.cpp` (clip vertices, converted indices and the compaction's vectors are members of the back's context and count their growth), `libs/xd3d8/back/src/back_recorder.cpp` (the counters by kind, and the frame-600 rule), `host_native/vita/budget.h` (the block, the scratch peak, the ring, the message ring and the recorder's 256 KiB stack in the ledger and M17-D15.2's headroom check)
+- Test: `tests/xd3d8/test_back_memory.cpp` (new)
+
+**Interfaces:**
+- `struct BackAllocations { uint64_t pool_fallbacks, scratch_growths, block_misses, after_frame_600; };` read by the `d3d recorder faults:` line; the block is sized from the T2 build's peak use on the PC (`back block peak` in the `d3d recorder` line) × 1.5.
+
+- [ ] **Step 1:** Write the failing tests: a steady synthetic sequence of 1,000 frames makes no back allocation after its first frames; growing past the scratch's peak counts one growth; a block miss and a pool fallback are counted by kind; the frame-600 count counts only what comes after frame 600. Expect failures.
+- [ ] **Step 2:** Implement. Both presets; the Vita build. Commit.
+
+### Task T4.4: the recorder's log lines (M18-D10)
+
+**Files:**
+- Modify: `libs/xd3d8/src/present.cpp` (every 600 frames and at exit: `d3d recorder:` and `d3d recorder faults:`, formatted on the front from the counters of T2.7 and T4.1-T4.3), `README.md` ("What a run shows": both lines and the census's `d3d recorder` row; the census's `game acquire` waits are the producer's, the recorder's in `thread` mode), `host_common/thread_census.cpp` (nothing to change if the registry names the thread; checked by a test)
+- Test: `tests/xd3d8/test_present.cpp`, `tests/host_common/test_thread_census.cpp`
+
+- [ ] **Step 1:** Write the failing tests: both lines' formats in each mode. Expect failures.
+- [ ] **Step 2:** Implement. README. Both presets. Commit.
+
+### Task T4.5: T4's verification on the PC
+
+- [ ] **Identity:** `identity.ps1` on all six routes in `thread`, both configurations, jsrf-native plain and jsrf.exe with `--skip-draw-every 2` and `3`: every log equals T2a.0's.
+- [ ] **`integration_native` in `thread`:** a `TEST_CASE` in `tests/integration/test_native.cpp` runs `new_game.txt` with `--d3d-recorder thread` against the hybrid host's `--recompiled all` run.
+- [ ] **Portable:** `scripts/portable_check.sh` also builds `packet_ring.cpp`, `handshake.cpp` and `priority_boost.cpp` with `tests/xd3d8/test_packet_ring.cpp`, `test_handshake.cpp` and `test_priority_boost.cpp` (the C++17 standard library only) with GCC and Clang, runs them, and compiles them for ARMv7 and AArch64; under qemu-arm the ARMv7 build runs where `qemu-arm` is installed.
+- [ ] **Suites:** as T2.8's, and the Vita production build. Commit what the checks needed.
+
+### Task T4.6: the device sessions (devkit owner)
+
+Freeze `t2` (T2's head, `inline`) and `t4` (T4's head) SELFs in `C:/Users/jaylo/jsrf-wt/recorder.out/selfs`, with the format-4 bank. Every run as in T3.8; `--thread-layout m18 --game-cpu <T3.8's choice>` in both arms of each comparison.
+
+- [ ] **Step 1 (T2):** `inline` (`t2`) against base, five interleaved pairs on each route: pass rule 2 in every window.
+- [ ] **Step 2 (the recorder):** `--d3d-recorder thread` (`t4`) against `inline` (`t4`), interleaved, as many pairs as T3.8's sign rule for free roam asks, on `rokkaku_stage.txt`; and five pairs on `fast_route213.txt`. Pass rule 3 in garage free roam (ticks 3600-4400); rule 2 in every window; gameplay, garage skating and heavy reported.
+- [ ] **Step 3 (the ring):** `--d3d-ring 256`, `512` and `1024` in `thread`, five interleaved triples on `rokkaku_stage.txt`: the size with the best free-roam median, unless its `waits: room` and `oversize` counts say otherwise, becomes the Vita's default (spec M18-D10).
+- [ ] **Step 4 (safety):** a normal-mode run of every route with the default: the `d3d recorder faults:` line at 0, the audio thresholds (spec M18-D5); a deterministic `new_game.txt` with the PC's hash log in `thread`.
+- [ ] **Step 5 (for T5 and T6):** one Razor-sampled run of `t4` in `thread` (the `sampling` build recipe of T0b, scopes off) covering heavy, gameplay and free roam, with heavy's update and draw ranked separately (the user's direction of 2026-10-18, 14:50).
+- [ ] **Step 6:** when Step 2 passes, `thread` becomes the Vita's default with a GPU-vertex renderer and `--thread-layout m18` (`host_common/cli.cpp`, README, spec M18-D10's table); a note `docs/superpowers/notes/<date>-m18-t4-device.md` with the numbers; the run folders' `eboot.bin`, ELFs and probes deleted once it is committed; reboot idle in DevKit Size; release the lock.
 
 ---
 
@@ -232,11 +547,11 @@ The harness (outside the repository, `C:/Users/jaylo/jsrf-wt/m18-t0a.out/harness
 
 ### Task T5: runtime costs past G3 (M18-D7)
 
-- Emulated TLS through TPIDRURW (after the ELF scan), host crossings and specialized entries, barriers; each item only past G3 (0.3 ms a tick in a goal window), A-B each.
+- Run e's counts on the T4 build first (the counts build of T0b, rebased on T4). Then emulated TLS through TPIDRURW (after the ELF scan), host crossings and specialized entries, barriers; each item only past G3 (0.3 ms a tick in a goal window), A-B each.
 
 ### Task T6: native hot paths by ranking (M18-D8)
 
-- G4's candidates after D4 (or after G2b rejects it), one sub-task each, under AGENTS' native-install and decompile rules, A/B and `integration_native`; kept only on a whole-frame gain.
+- G4's candidates from T4.6's sampled run, heavy's update and draw ranked separately, one sub-task each, under AGENTS' native-install and decompile rules, A/B and `integration_native`; kept only on a whole-frame gain.
 
 ### Task T7: profile-guided compilation (M18-D6)
 
