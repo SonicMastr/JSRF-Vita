@@ -3,9 +3,11 @@
 #include <rhi/rhi.h>
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "render_loop.h"
@@ -191,6 +193,7 @@ struct FencedBackend : rhi::Backend {
     std::map<uint64_t, uint32_t> fence_of;   // frame number -> its fence; absent: 0 (recycle at once)
     uint32_t passed_up_to = 0;               // every fence <= this has passed (fences are serials, in order)
     bool wait_passes = true;                 // a wait makes its fence pass
+    std::chrono::milliseconds wait_sleep{0}; // how long a wait takes in real time (the queue's census clock)
     std::vector<uint32_t> waits;
     uint32_t last = 0;
     bool execute(const rhi::FrameList& frame, std::string&) override {
@@ -205,6 +208,7 @@ struct FencedBackend : rhi::Backend {
     void wait_arena_fence(uint32_t fence) override {
         events->push_back("wait " + std::to_string(fence));
         waits.push_back(fence);
+        if (wait_sleep.count() != 0) std::this_thread::sleep_for(wait_sleep);
         if (wait_passes) passed_up_to = std::max(passed_up_to, fence);
     }
 };
@@ -333,4 +337,35 @@ TEST_CASE("a frame the queue drops is recycled by push at once and never parked"
     const host::LoopResult r = host::run_render_loop(backend, queue, parking_hooks(events, pumps, 2), 0);
     CHECK(events == std::vector<std::string>{"execute 2", "wait 2"});
     CHECK(r.recordings_parked == 1);
+}
+
+TEST_CASE("M18-D1: the loop tells the queue it parked a recording, and its idle fence waits reach the census") {
+    // One recording: the game thread's next acquire waits for the one the loop parks (spec M17-D5a item 4). The
+    // census must count that wait as held by the GPU's fence (FrameQueue::note_parked), not by execution, and the
+    // loop's wait for the fence with nothing to execute goes to RenderLoopCounters (spec M18-D1).
+    std::vector<std::string> events;
+    FencedBackend backend;
+    backend.events = &events;
+    backend.fence_of = {{1, 10}};
+    backend.wait_sleep = std::chrono::milliseconds(40);   // the GPU passes the fence 40 ms into the wait
+    rhi::FrameQueue queue(2, 1);
+    rhi::FrameList recording = queue.acquire_frame();
+    recording.begin_frame(1);
+    queue.push(std::move(recording));
+    rhi::FrameList acquired;
+    std::thread producer([&queue, &acquired] { acquired = queue.acquire_frame(); });
+    while (queue.wait_stats().acquire_waits == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    host::RenderLoopCounters counters;
+    int pumps = 0;
+    host::RenderLoopHooks hooks = parking_hooks(events, pumps, 2);
+    hooks.counters = &counters;
+    // Turn 1 executes frame 1 and parks it; turn 2 finds the queue empty and waits for fence 10, then returns it.
+    const host::LoopResult r = host::run_render_loop(backend, queue, hooks, 0);
+    producer.join();
+    CHECK(events == std::vector<std::string>{"execute 1", "wait 10", "recycle 1"});
+    CHECK(counters.fence_idle_waits == 1);
+    CHECK(counters.fence_idle_ns == r.fence_wait_ns);
+    const rhi::FrameQueue::WaitStats s = queue.wait_stats();
+    CHECK(s.acquire_ns[size_t(rhi::FrameQueue::Holder::GpuFence)] >= 30'000'000);
+    CHECK(s.acquire_ns[size_t(rhi::FrameQueue::Holder::Executing)] < 30'000'000);
 }

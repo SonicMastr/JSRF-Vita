@@ -81,8 +81,14 @@ LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const 
             if (!parked.empty() && recycle_passed() == 0) {
                 const uint64_t wait_start = hooks.now_ns();
                 backend.wait_arena_fence(parked.back().fence);
-                result.fence_wait_ns += hooks.now_ns() - wait_start;
+                const uint64_t waited = hooks.now_ns() - wait_start;
+                result.fence_wait_ns += waited;
                 ++result.fence_waits;
+                // The census's render-thread idle time (spec M18-D1): waiting for the GPU with nothing to execute.
+                if (hooks.counters) {
+                    hooks.counters->fence_idle_ns += waited;
+                    ++hooks.counters->fence_idle_waits;
+                }
                 recycle_passed();
             }
             continue;
@@ -98,6 +104,8 @@ LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const 
         if (hooks.frame_executed) hooks.frame_executed(last_frame_number, execute_end - execute_start);
         if (const uint32_t fence = backend.arena_fence()) {
             parked.push_back(Parked{std::move(frame), fence});
+            // From now until it is recycled, a game thread waiting for this recording waits for the GPU (spec M18-D1).
+            queue.note_parked();
             ++result.recordings_parked;
             result.parked_peak = std::max<uint64_t>(result.parked_peak, parked.size());
         } else {
