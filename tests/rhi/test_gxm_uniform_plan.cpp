@@ -62,8 +62,8 @@ constexpr uint32_t kStageCount = 34, kFlags = 35, kTextureModes = 36, kTextures 
 constexpr uint32_t kFinalAbcd = 32, kFinalEfg = 33;
 constexpr uint32_t kUniqueC0 = 2, kUniqueC1 = 4;
 
-// One combiner input byte: register in bits 0-3, bit 4 alpha channel, mapping in bits 5-7 (combiner_source.cpp).
-constexpr uint32_t input_byte(uint32_t reg) { return reg; }
+// Four combiner input bytes, each a register in bits 0-3, bit 4 the alpha channel, the mapping in bits 5-7
+// (combiner_source.cpp).
 constexpr uint32_t four_inputs(uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return a << 24 | b << 16 | c << 8 | d; }
 constexpr uint32_t kC0 = 1, kC1 = 2, kFog = 3, kR0 = 12;
 

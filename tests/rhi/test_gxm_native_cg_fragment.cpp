@@ -167,7 +167,6 @@ TEST_CASE("native Cg fragment: the emitter reads every field the layout holds an
 }
 
 TEST_CASE("native Cg fragment: the read bits reach the sampling code") {
-    Random none;
     // Dropped and ControlWord: tex2D. unit_q: the varying as it arrives.
     for (const BiasForm form : {BiasForm::Dropped, BiasForm::ControlWord}) {
         FragmentProgramKey key = key_of(textured(1));
