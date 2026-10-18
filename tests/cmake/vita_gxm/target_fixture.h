@@ -33,6 +33,7 @@ struct World {
         device.context = session.context;
         device.patcher = session.patcher;
         device.serials.word = sceGxmGetNotificationRegion() + 4;
+        device.serials.vertex_word = device.serials.word + vita::kVertexWordOffset;
         device.target_pool = alloc_cdram("target pool", pool_bytes);
         device.sequential_indices = alloc_cdram("indices", 256 * 1024);
         uint16_t* indices = static_cast<uint16_t*>(device.sequential_indices.base);

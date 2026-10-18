@@ -160,11 +160,16 @@ bool present(Device& device, const PresentPrograms& programs, BackendStats& stat
     }
     const std::string draw_error = err;
 
-    // Every scene ends with the fragment notification {word, next} and then submitted = next++ (spec M17-D2, D5).
+    // Every scene ends with the vertex and fragment notifications {vertex_word, next} and {word, next}, then
+    // submitted = next++ (spec M17-D2, D5, D5a). The present is a frame's last scene: its vertex notification is the
+    // frame's arena fence.
+    SceGxmNotification vertex_done;
+    vertex_done.address = device.serials.vertex_word;
+    vertex_done.value = device.serials.next;
     SceGxmNotification fragment_done;
     fragment_done.address = device.serials.word;
     fragment_done.value = device.serials.next;
-    if (!gxm_ok(sceGxmEndScene(context, nullptr, &fragment_done), "end present scene", err)) return false;
+    if (!gxm_ok(sceGxmEndScene(context, &vertex_done, &fragment_done), "end present scene", err)) return false;
     device.serials.submitted = device.serials.next++;
     if (!drawn) {
         err = draw_error;

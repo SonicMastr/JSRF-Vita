@@ -135,6 +135,10 @@ public:
     // fields). False with `err` set on any failure; the render loop ends with it.
     bool draw(const FrameList& frame, const DrawCall& call, KeyDeriver& deriver, bool depth_attachment, std::string& err);
 
+    // The vertex and index runs of the current (or last) frame drawn where its arena holds them (spec M17-D5a): the GPU
+    // reads them after execute() returns, until the frame's last scene's vertex notification.
+    uint64_t runs_in_place() const { return runs_in_place_; }
+
     StateShadow& shadow() { return shadow_; }
     UniformPlanner& uniforms() { return uniforms_; }
     const SlotRing& slots() const { return *slots_; }
@@ -170,6 +174,7 @@ private:
     detail::OpaqueCounter opaque_;
 
     bool frame_open_ = false;
+    uint64_t runs_in_place_ = 0;   // this frame's (begin_frame resets it)
     size_t current_slot_ = SIZE_MAX;
     bool slot_changed_ = false;
     const void* last_block_[kBlockKinds] = {};

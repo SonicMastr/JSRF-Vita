@@ -151,6 +151,9 @@ bool initialize_gxm(Build& build) {
     }
     device.serials.word = region;
     *device.serials.word = 0;
+    // The vertex notification of every scene (spec M17-D5a), two entries on: entry 1 is the probe copies' word.
+    device.serials.vertex_word = region + kVertexWordOffset;
+    *device.serials.vertex_word = 0;
     device.serials.next = 1;
     device.serials.submitted = 0;
     return true;

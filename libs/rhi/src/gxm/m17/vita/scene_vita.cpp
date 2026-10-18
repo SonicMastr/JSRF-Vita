@@ -301,11 +301,16 @@ bool SceneRunner::end_scene(std::string& err) {
         err = "end_scene: no scene is open";
         return false;
     }
-    // The scene signals the fragment notification {word, next}; the vertex notification is not used (spec M17-D2, D5).
+    // The scene signals the fragment notification {word, next} (the slots, textures and targets retire by it, M17-D2,
+    // D5) and the vertex notification {vertex_word, next}: the frame arenas the scene drew from are free once its vertex
+    // work is done (spec M17-D5a item 4).
+    SceGxmNotification vertex;
+    vertex.address = device_.serials.vertex_word;
+    vertex.value = device_.serials.next;
     SceGxmNotification fragment;
     fragment.address = device_.serials.word;
     fragment.value = device_.serials.next;
-    const int status = sceGxmEndScene(device_.context, nullptr, &fragment);
+    const int status = sceGxmEndScene(device_.context, &vertex, &fragment);
     if (status < 0) {
         err = "end_scene: sceGxmEndScene failed: " + code_text(status);
         return false;

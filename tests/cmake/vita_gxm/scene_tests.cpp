@@ -10,7 +10,7 @@ using namespace scene_test;
 
 // ---- scenes -------------------------------------------------------------------------------------------------------
 
-GXM_TEST("BeginScene and EndScene pair up, and each scene ends with {word, next} and then submitted = next++") {
+GXM_TEST("BeginScene and EndScene pair up; each scene ends with {vertex_word, next} and {word, next}, then submitted = next++") {
     shim_reset();
     SceneWorld world;
     std::string err;
@@ -33,13 +33,17 @@ GXM_TEST("BeginScene and EndScene pair up, and each scene ends with {word, next}
     require(begins.size() == 2 && ends.size() == 2 && begins[0] < ends[0] && ends[0] < begins[1] && begins[1] < ends[1],
             "begin, end, begin, end");
     const volatile unsigned int* word = world.device.serials.word;
+    const volatile unsigned int* vertex_word = world.device.serials.vertex_word;
     for (size_t i = 0; i < 2; ++i) {
         const GxmCall& end = shim_calls()[ends[i]];
-        require(end.args[1] == 0, "no vertex notification");
+        // Spec M17-D5a item 4: the vertex notification, with the same serial, tells when the frame arenas are free.
+        const SceGxmNotification vertex = blob_as<SceGxmNotification>(end, 1);
+        require(vertex.address == vertex_word && vertex.value == i + 1, "the vertex notification is {vertex_word, serial}");
         const SceGxmNotification fragment = blob_as<SceGxmNotification>(end, 2);
         require(fragment.address == word && fragment.value == i + 1, "the fragment notification is {word, serial}");
     }
-    require(shim_pending_fragment() == 2 && shim_pending_vertex() == 0, "two fragment notifications queued, no vertex one");
+    require(shim_pending_fragment() == 2 && shim_pending_vertex() == 2, "two notifications of each kind queued");
+    require(shim_complete_vertex(2) == 2 && *vertex_word == 2 && *word == 0, "the vertex word moves on its own");
     require(shim_complete_fragment(2) == 2 && *word == 2, "the GPU finishes both: the word holds the newest serial");
 
     const GxmCall& begin = shim_calls()[begins[0]];

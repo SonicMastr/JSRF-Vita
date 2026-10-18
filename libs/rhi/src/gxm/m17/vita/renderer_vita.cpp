@@ -64,8 +64,10 @@ using namespace rhi::gxm::m17;
 using namespace rhi::gxm::m17::vita;
 using Clock = std::chrono::steady_clock;
 
-// The notification word of the probe and read-back copies: region entry 1 (entry 0 is the scenes', Device::serials.word).
+// The notification word of the probe and read-back copies: region entry 1 (entry 0 is the scenes' fragment word,
+// Device::serials.word; entry 2 their vertex word, kVertexWordOffset).
 constexpr size_t kCopyWordOffset = 1;
+static_assert(kCopyWordOffset != kVertexWordOffset, "the copies and the scenes' vertex notifications have their own words");
 
 // Indices of the time scopes (M17-D4's "the backend's time scopes"); the names are what statistic_lines() prints.
 enum Scope : size_t { kScopeExecute, kScopeValidate, kScopeKeys, kScopeScenes, kScopePresent, kScopeCount };
@@ -228,6 +230,24 @@ public:
     const char* name() const override { return "gxm"; }
     bool supports_nv2a_vertices() const override { return true; }   // GXM is GPU-only (M17-D0)
 
+    // Spec M17-D5a item 4: a frame whose runs were drawn in place is read by the GPU until the vertex notification of
+    // its last scene, the present, whose serial is the newest submitted. A frame that drew nothing in place is read no
+    // more once execute() returned.
+    uint32_t arena_fence() override { return arena_read_after_execute_ ? device_.serials.submitted : 0; }
+    bool arena_fence_passed(uint32_t fence) override {
+        return !ready_ || !serial_pending(*device_.serials.vertex_word, fence);
+    }
+    void wait_arena_fence(uint32_t fence) override {
+        if (!ready_ || !serial_pending(*device_.serials.vertex_word, fence)) return;
+        // A wait names the newest submitted serial (M17-D2): the word cannot pass it while this thread, the only one that
+        // submits scenes, waits, and once it is reached every older fence has passed too. A failed wait returns; the
+        // render loop asks again.
+        SceGxmNotification notification;
+        notification.address = device_.serials.vertex_word;
+        notification.value = device_.serials.submitted;
+        (void)sceGxmNotificationWait(&notification);
+    }
+
     void report_statistics() override {
         if (final_reported_) return;
         final_reported_ = true;
@@ -274,6 +294,8 @@ public:
         }
         const Clock::time_point frame_start = Clock::now();
         const bool ok = run_frame(frame, err);
+        // Whatever the GPU still reads of this frame's arena after it returns (arena_fence).
+        arena_read_after_execute_ = emitter_->runs_in_place() != 0;
         add_time(kScopeExecute, frame_start);
         // The miss file is written whatever happened: a strict-bank failure is the run that most needs it.
         flush_misses();
@@ -561,6 +583,7 @@ private:
     bool device_created_ = false;
     bool ready_ = false;
     bool final_reported_ = false;
+    bool arena_read_after_execute_ = false;   // the last frame drew runs in place (arena_fence)
     uint32_t copy_serial_ = 0;
     // Before the program cache, which holds a reference to its key table.
     KeyDeriver deriver_;

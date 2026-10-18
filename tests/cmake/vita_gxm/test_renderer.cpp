@@ -506,3 +506,51 @@ GXM_TEST("textures and targets are destroyed by a frame of their own, and a dest
     require(!rig.renderer->execute(again, err), "a destroyed id cannot be created again");
     require_clean();
 }
+
+// ---- the arena fence (spec M17-D5a item 4; plan Task 39) ---------------------------------------------------------------
+
+namespace {
+// The index of the last recorded call named `name`, or SIZE_MAX.
+size_t last_named(const char* name) {
+    size_t found = SIZE_MAX;
+    const std::vector<GxmCall>& calls = shim_calls();
+    for (size_t i = 0; i < calls.size(); ++i)
+        if (calls[i].name == name) found = i;
+    return found;
+}
+}  // namespace
+
+GXM_TEST("the arena fence is the vertex word's: never the fragment word's, and a wait names the newest submitted serial") {
+    Rig rig;
+    const FrameList frame = synthetic_frame(1);   // a heap arena: nothing of it is read after execute()
+    rig.bank.expect(frame);
+    rig.create_ok();
+    shim_set_auto_complete_on_wait(true);
+    execute_ok(*rig.renderer, frame);
+    require(rig.renderer->arena_fence() == 0, "a frame that drew nothing in place is recycled at once");
+
+    // Every scene ended with both notifications; the present, the last, with serial 3.
+    const GxmCall& present_end = shim_calls()[last_named("sceGxmEndScene")];
+    const SceGxmNotification vertex = blob_as<SceGxmNotification>(present_end, 1);
+    const SceGxmNotification fragment = blob_as<SceGxmNotification>(present_end, 2);
+    require(vertex.value == 3 && fragment.value == 3 && vertex.address != fragment.address,
+            "the present's two notifications: serial 3 on two words");
+    require(vertex.address == fragment.address + 2, "the vertex word is entry 2 after the scenes' word");
+
+    require(!rig.renderer->arena_fence_passed(3), "pending while the vertex work is");
+    require(shim_complete_fragment(3) == 3 && !rig.renderer->arena_fence_passed(3),
+            "the fragment word reaching 3 does not pass the fence");
+    require(shim_complete_vertex(1) == 1 && rig.renderer->arena_fence_passed(1) && !rig.renderer->arena_fence_passed(2),
+            "the vertex word decides, serial by serial");
+
+    // A wait names the newest submitted serial, on the vertex word, whatever older fence it was given (M17-D2).
+    const unsigned waits = shim_wait_calls();
+    rig.renderer->wait_arena_fence(2);
+    require(shim_wait_calls() == waits + 1, "one wait");
+    const SceGxmNotification named = blob_as<SceGxmNotification>(shim_calls()[last_named("sceGxmNotificationWait")], 0);
+    require(named.address == vertex.address && named.value == 3, "the newest submitted serial on the vertex word");
+    require(rig.renderer->arena_fence_passed(3), "every fence has passed after it");
+    rig.renderer->wait_arena_fence(3);
+    require(shim_wait_calls() == waits + 1, "a fence that passed needs no wait");
+    require_clean();
+}

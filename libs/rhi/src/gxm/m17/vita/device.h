@@ -4,9 +4,10 @@
 // and clears (Task 29) and draws (Task 30) use it and never allocate GPU memory themselves.
 //
 // One immediate context, used only by the render thread inside execute() (M17-D2). Every scene ends with the fragment
-// notification `serials.word = serial`; `serials.submitted` is the newest serial handed to sceGxmEndScene and the only
-// serial a sceGxmNotificationWait may name (it completes when the word *equals* the value, gxm/init.h); an older serial
-// is only compared with the wrap-safe test serial_pending (slot_ring.h).
+// notification `serials.word = serial` and the vertex notification `serials.vertex_word = serial` (M17-D5a);
+// `serials.submitted` is the newest serial handed to sceGxmEndScene and the only serial a sceGxmNotificationWait may name
+// (it completes when the word *equals* the value, gxm/init.h); an older serial is only compared with the wrap-safe test
+// serial_pending (slot_ring.h).
 #include <psp2/gxm.h>
 #include <psp2/kernel/sysmem.h>
 
@@ -37,11 +38,19 @@ struct Span {
     MapKind map_kind = MapKind::None;   // which of them (device_vita unmaps accordingly)
 };
 
-// The fragment notification word the scenes signal, and the serials (M17-D2, D5).
+// The notification words, as offsets from SceneSerials::word in sceGxmGetNotificationRegion(): the scenes' fragment
+// notification at +0, the probe and read-back copies' at +1 (renderer_vita.cpp) and the scenes' vertex notification at
+// +2 (spec M17-D5a).
+constexpr size_t kVertexWordOffset = 2;
+
+// The notification words the scenes signal, and the serials (M17-D2, D5, D5a).
 struct SceneSerials {
-    volatile uint32_t* word = nullptr;   // one entry of sceGxmGetNotificationRegion()
-    uint32_t next = 1;                   // the serial the next scene ends with
-    uint32_t submitted = 0;              // the newest serial handed to sceGxmEndScene
+    volatile uint32_t* word = nullptr;          // one entry of sceGxmGetNotificationRegion(): fragment work done
+    // word + kVertexWordOffset: the vertex work of the scene with that serial is done, so the GPU reads nothing more of
+    // the frame arenas it drew from (SDK graphics guide 11.2; spec M17-D5a item 4). Same serials, reached sooner.
+    volatile uint32_t* vertex_word = nullptr;
+    uint32_t next = 1;                          // the serial the next scene ends with
+    uint32_t submitted = 0;                     // the newest serial handed to sceGxmEndScene
 };
 
 // A DF32_S8 depth/stencil surface with its memory (M17-D4a).

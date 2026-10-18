@@ -273,7 +273,7 @@ GXM_TEST("the present draws only the 725x544 rectangle at x=117, bilinear from t
     require_clean();
 }
 
-GXM_TEST("the present scene follows the serial rule: fragment notification {word, next}, then submitted = next++") {
+GXM_TEST("the present scene follows the serial rule: notifications {vertex_word, next} and {word, next}, then submitted = next++") {
     DisplayFixture fixture;
     vita::Device& device = fixture.device;
     for (uint32_t frame = 1; frame <= 3; ++frame) {
@@ -282,10 +282,14 @@ GXM_TEST("the present scene follows the serial rule: fragment notification {word
         require(fixture.present(), fixture.err);
         require(device.serials.submitted == frame && device.serials.next == frame + 1, "after the scene");
         const GxmCall& end = shim_calls()[nth_scene(frame - 1).end];
-        require(end.args[1] == 0, "no vertex notification");
+        // The present is a frame's last scene: its vertex notification is the frame's arena fence (spec M17-D5a).
+        const SceGxmNotification vertex = blob_as<SceGxmNotification>(end, 1);
+        require(vertex.address == device.serials.vertex_word && vertex.value == frame, "the vertex notification");
         const SceGxmNotification notification = blob_as<SceGxmNotification>(end, 2);
         require(notification.address == device.serials.word && notification.value == frame, "the fragment notification");
     }
+    require(shim_pending_vertex() == 3 && shim_complete_vertex(3) == 3 && *device.serials.vertex_word == 3,
+            "the vertex notifications complete in order");
     // The GPU completing the newest serial is what a wait names (never an older one).
     require(shim_pending_fragment() == 3 && shim_complete_fragment(3) == 3 && *device.serials.word == 3, "completes in order");
     require_clean();

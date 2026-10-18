@@ -315,6 +315,7 @@ bool DrawEmitter::begin_frame(uint32_t last_scene_serial, std::string& err) {
     slots_->retired(*device_.serials.word);
     slots_->begin_frame(last_scene_serial);
     frame_open_ = true;
+    runs_in_place_ = 0;
     current_slot_ = SIZE_MAX;
     slot_changed_ = false;
     // Blocks are never reused across frames, so slot retirement stays per frame (M17-D6).

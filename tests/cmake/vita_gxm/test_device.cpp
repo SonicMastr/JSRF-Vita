@@ -176,6 +176,11 @@ GXM_TEST("the notification word is an entry of the region, and the first serial 
     require(device.serials.word != nullptr && device.serials.word >= region && device.serials.word < region + kShimNotificationCount,
             "inside the region");
     require(*device.serials.word == 0 && device.serials.next == 1 && device.serials.submitted == 0, "nothing submitted yet");
+    // Spec M17-D5a: the vertex notification word is entry 2 after it (entry 1 is the probe copies'), zeroed.
+    require(device.serials.vertex_word == device.serials.word + vita::kVertexWordOffset && vita::kVertexWordOffset == 2,
+            "the vertex word is two entries on");
+    require(device.serials.vertex_word < region + kShimNotificationCount && *device.serials.vertex_word == 0,
+            "inside the region, zero");
 }
 
 GXM_TEST("create_device leaves the W clamp and the two-sided state to the scenes") {
