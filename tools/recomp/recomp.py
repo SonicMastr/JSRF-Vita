@@ -10,9 +10,12 @@ Writes into <out> (never into the repository: the output is a translation of the
   recomp_generated.h       declarations, the JSRF_RC_* call macros, the format stamp (TRANSLATION_FORMAT below)
   recomp_NN.cpp            the functions, in N shards by address
   recomp_dispatch.cpp      every entry point and its function, sorted by address, for indirect calls
-  recomp_manifest.txt      what was translated, what fell back to a dynamic x87 stack, what could not be translated
+  recomp_manifest.txt      what was translated, what fell back to a dynamic x87 stack, what could not be translated,
+                           and the coverage report (coverage.py): every table jump with its rows and how they were
+                           bounded, every data reference to code with what lies there, and each `missing` target
 Exits 1 when a function cannot be translated (they are listed; one the translator found itself, spec M14-D12, is only
-listed in the manifest), 2 on a usage error.
+listed in the manifest) or when a table jump's case or a vtable's row has no translation (the `missing` lines), 2 on a
+usage error.
 """
 import hashlib
 import sys
@@ -20,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import coverage              # noqa: E402
 import emit as em            # noqa: E402
 import flow as fl            # noqa: E402
 import gaps                  # noqa: E402
@@ -30,7 +34,7 @@ from image import Function, Image, Program   # noqa: E402
 # (tools/recomp/format.cmake, from game/CMakeLists.txt): an older translation still compiles, but can lack what the
 # runtime now relies on, such as the loop barriers of spec M16-D9, without which a call-free spin never ends. Raise
 # it with any change to what the translator writes for the XBE. format.cmake reads this line, so keep its shape.
-TRANSLATION_FORMAT = 3
+TRANSLATION_FORMAT = 4
 
 HEADER = """{banner}
 #pragma once
@@ -368,7 +372,11 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
               for a, (owner, at) in sorted(translation.claimed.items())]
     lines += [f"demoted 0x{a:08X}: inside the instruction at 0x{at:08X} of 0x{owner:08X}"
               for a, (owner, at) in sorted(translation.demoted.items())]
+    report = coverage.check(translation)
+    lines += [""] + report.lines
+    lines += [f"missing 0x{a:08X}: {why}" for a, why in report.missing]
     (out_dir / "recomp_manifest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return report
 
 
 def main(argv):
@@ -428,18 +436,23 @@ def main(argv):
     t.summarise_x87()
     bodies = t.emit_all()
     if fixtures:
-        write_outputs(out, t, bodies, shards, FIXTURE_BANNER, FIXTURE_NAMESPACE)
+        report = write_outputs(out, t, bodies, shards, FIXTURE_BANNER, FIXTURE_NAMESPACE)
     else:
         # The host refuses a translation of another XBE than the one it loads (spec M13-D11).
-        write_outputs(out, t, bodies, shards, source=hashlib.sha1(Path(xbe).read_bytes()).hexdigest())
+        report = write_outputs(out, t, bodies, shards, source=hashlib.sha1(Path(xbe).read_bytes()).hexdigest())
     print(f"recomp: {len(bodies)} functions translated ({len(t.found)} found outside Ghidra's), {len(t.failures)} not, "
           f"{sum(1 for f in t.flows.values() if not f.x87_static)} with a dynamic x87 stack")
+    for line in report.lines:
+        if line.startswith("coverage: "):
+            print(f"recomp: {line}")
     fatal = t.fatal_failures()
-    if fatal:
-        for a, why in sorted(fatal.items())[:40]:
-            print(f"  0x{a:08X}: {why}", file=sys.stderr)
-        return 1
-    return 0
+    for a, why in sorted(fatal.items())[:40]:
+        print(f"  0x{a:08X}: {why}", file=sys.stderr)
+    # A target the game reaches through data with no translation stops a native run when it gets there (garage free
+    # roam reached 0x000FFFD0 through its vtable): the generation fails instead, naming each.
+    for a, why in report.missing[:40]:
+        print(f"  missing 0x{a:08X}: {why}", file=sys.stderr)
+    return 1 if fatal or report.missing else 0
 
 
 if __name__ == "__main__":

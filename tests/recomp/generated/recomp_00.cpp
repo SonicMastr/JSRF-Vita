@@ -2315,4 +2315,62 @@ void f_00013701(Cpu& JSRF_RC_RESTRICT c) {
         }
 }
 
+void f_00013800(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013800:
+        // 00013800: mov dword ptr [ecx], 0x20200
+        {
+            mem.store32(ecx, 0x00020200u);
+        }
+        // 00013806: mov eax, ecx
+        {
+            eax = ecx;
+        }
+        // 00013808: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00013840(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013840:
+        // 00013840: mov eax, 1
+        {
+            eax = 0x00000001u;
+        }
+        // 00013845: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00013850(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013850:
+        // 00013850: mov eax, 2
+        {
+            eax = 0x00000002u;
+        }
+        // 00013855: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
 }  // namespace game::recomp::fixtures

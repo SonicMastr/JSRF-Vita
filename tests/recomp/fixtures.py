@@ -238,4 +238,12 @@ FIXTURES = [
     # so it is demoted: neither a function start nor call-only, never patched.
     {"name": "overlapped", "address": 0x00013700, "entries": [0x00013700, 0x00013701],
      "code": "B8C3000000 C3", "asm": ["mov eax, 0xc3", "ret"]},
+    # A constructor and its vtable, as the game's classes have (0x001D1CB0's): thiscall, stores the vtable's address at
+    # [ecx] and returns ecx. Both methods are rows of the vtable, which the coverage guard requires to be translated
+    # entries (the row 0x001D1CBC held 0x000FFFD0, which was not).
+    {"name": "ctor", "address": 0x00013800, "code": "C70100020200 8BC1 C3",
+     "asm": ["mov dword ptr [ecx], 0x20200", "mov eax, ecx", "ret"],
+     "data": {0x00020200: [0x00013840, 0x00013850, 0]}},
+    {"name": "method_a", "address": 0x00013840, "code": "B801000000 C3", "asm": ["mov eax, 1", "ret"]},
+    {"name": "method_b", "address": 0x00013850, "code": "B802000000 C3", "asm": ["mov eax, 2", "ret"]},
 ]

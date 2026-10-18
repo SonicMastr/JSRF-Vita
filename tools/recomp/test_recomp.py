@@ -149,8 +149,8 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        # 52 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
-        self.assertEqual(len(self.bodies), 53)
+        # 55 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
+        self.assertEqual(len(self.bodies), 56)
 
     def test_a_start_inside_another_functions_instruction_is_demoted(self):
         # overlapped: 0x00013701 lies inside the MOV at 0x00013700, as Ghidra's FUN_00100000 lies inside
@@ -560,6 +560,69 @@ class ClaimedStarts(unittest.TestCase):
         self.assertEqual(t.entry_flags_of(0x11011), 0)
         self.assertEqual(t.entry_flags_of(0x11010), 1)   # found: a start, never call-only
         self.assertEqual(t.code_bytes_of(0x11010), 6)
+
+
+class Coverage(unittest.TestCase):
+    """The coverage guard (tools/recomp/coverage.py): the manifest lists every table jump and every data reference to
+    code, and a case or vtable row with no translation fails the generation."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as out:
+            cls.status = recomp.main(["--fixtures", str(FIXTURES), "--out", out, "--shards", "1"])
+            cls.manifest = (Path(out) / "recomp_manifest.txt").read_text(encoding="utf-8")
+
+    def test_the_committed_fixtures_have_every_target_translated(self):
+        self.assertEqual(self.status, 0)
+        self.assertNotIn("missing ", self.manifest)
+
+    def test_every_table_jump_is_listed_with_its_rows_its_bound_and_its_cases(self):
+        for line in ("table 0x00011809 in 0x00011800: 3 rows at 0x00020000, cmp eax, 2; ja; 3 cases, 0 tail calls",
+                     "table 0x00013003 in 0x00013000: 4 rows at 0x00020100, unbounded; 0 cases, 3 tail calls, "
+                     "a zero row",
+                     "table 0x00013109 in 0x00013100: 3 rows at 0x00020120, cmp eax, 3; jae; 2 cases, 1 tail calls",
+                     "table 0x00013407 in 0x00013400: 4 rows at 0x00020180, and eax, 3; 3 cases, 0 tail calls, "
+                     "1 rows that are not code",
+                     "table 0x0001350E in 0x00013500: 3 rows at 0x000201A8, cmp ecx, 3; jb; neg ecx; 3 cases, "
+                     "0 tail calls"):
+            self.assertIn(line + "\n", self.manifest)
+        self.assertIn("coverage: 8 table jumps (7 bounded, 1 unbounded), 18 cases, 4 tail calls\n", self.manifest)
+
+    def test_every_data_reference_to_code_is_listed_with_what_lies_there(self):
+        for line in ("data 0x00020000 -> 0x00011810: table row of the jump at 0x00011809",
+                     "data 0x00020104 -> 0x00013050: entry",
+                     "data 0x00020184 -> 0x0001340E: table row of the jump at 0x00013407",
+                     "data 0x00020200 -> 0x00013840: entry (vtable 0x00020200)",
+                     "data 0x00020204 -> 0x00013850: entry (vtable 0x00020200)"):
+            self.assertIn(line + "\n", self.manifest)
+        self.assertRegex(self.manifest, r"coverage: [0-9]+ data references to entry, .*; 2 vtable rows\n")
+
+    def test_a_vtable_row_with_no_translation_fails_the_generation_and_the_manifest_names_it(self):
+        # The second row is code no function starts at, as 0x001D1CBC's 0x000FFFD0 was before discovery found it.
+        fixtures = [{"name": "ctor", "address": 0x11000, "code": "C70100000200 C3",
+                     "asm": ["mov dword ptr [ecx], 0x20000", "ret"], "data": {0x20000: [0x11040, 0x11050]}},
+                    {"name": "method", "address": 0x11040, "code": "C3", "asm": ["ret"]},
+                    {"name": "unknown", "address": 0x11050, "entries": [], "code": "C3", "asm": ["ret"]}]
+        with FixtureFile(fixtures) as path, tempfile.TemporaryDirectory() as out:
+            self.assertEqual(recomp.main(["--fixtures", str(path), "--out", out, "--shards", "1"]), 1)
+            manifest = (Path(out) / "recomp_manifest.txt").read_text(encoding="utf-8")
+            self.assertIn("missing 0x00011050: row 0x00020004 of the vtable at 0x00020000, with no translation\n",
+                          manifest)
+            self.assertNotIn("missing 0x00011040", manifest)
+
+    def test_a_tail_call_case_with_no_translation_fails_the_generation(self):
+        # A state dispatch whose second row is a known function the translator refuses (XLATB): the failure already
+        # fails the run, and the guard names the table jump that reaches it.
+        fixtures = [{"name": "dispatch", "address": 0x11000, "code": "8B4160 FF248500000200",
+                     "asm": ["mov eax, dword ptr [ecx + 0x60]", "jmp dword ptr [eax*4 + 0x20000]"],
+                     "tables": {0x20000: [0x11040, 0x11050]}},
+                    {"name": "state_a", "address": 0x11040, "code": "C3", "asm": ["ret"]},
+                    {"name": "state_b", "address": 0x11050, "code": "D7 C3", "asm": ["xlatb", "ret"]}]
+        with FixtureFile(fixtures) as path, tempfile.TemporaryDirectory() as out:
+            self.assertEqual(recomp.main(["--fixtures", str(path), "--out", out, "--shards", "1"]), 1)
+            manifest = (Path(out) / "recomp_manifest.txt").read_text(encoding="utf-8")
+            self.assertIn("missing 0x00011050: tail call of the table jump at 0x00011003, with no translation\n",
+                          manifest)
 
 
 class Refusals(unittest.TestCase):

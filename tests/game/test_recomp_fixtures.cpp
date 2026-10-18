@@ -840,6 +840,25 @@ TEST_CASE("recomp: the dispatch table finds every entry point for indirect calls
     }
 }
 
+TEST_CASE("recomp: a constructor stores its vtable, whose rows reach their functions through the dispatch table") {
+    // ctor (thiscall) stores the vtable 0x00020200 at [ecx]; a virtual call reads a row and calls what is there, which
+    // the coverage guard (tools/recomp/coverage.py) requires to be a translated entry.
+    gen::register_translation();
+    Call call({});
+    call.c.ecx = kData;
+    gen::f_00013800(call.c);
+    CHECK(call.c.eax == kData);
+    CHECK(call.memory.dword(kData) == 0x00020200u);
+    put_rows(call, 0x00020200, {0x00013840, 0x00013850});
+    for (uint32_t k = 0; k < 2; ++k) {
+        const rc::Function method = rc::find_function(call.memory.dword(0x00020200 + 4 * k));
+        REQUIRE(method != nullptr);
+        Call virtual_call({});
+        method(virtual_call.c);
+        CHECK(virtual_call.c.eax == k + 1);   // method_a returns 1, method_b 2
+    }
+}
+
 TEST_CASE("recomp: a start inside another function's instruction keeps the translation of the bytes there") {
     Call outer({});
     gen::f_00013700(outer.c);   // mov eax, 0xc3; ret
