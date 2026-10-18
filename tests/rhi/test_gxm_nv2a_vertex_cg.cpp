@@ -258,7 +258,8 @@ TEST_CASE("NV2A Cg: the window-to-clip tail is the GLES2 tail term for term") {
     struct Term { const char* glsl; const char* cg; };
     const Term terms[] = {
         {"float nv_window_w(float value) {", "float nv_window_w(float value) {"},
-        {"if (value != value) return value;", "if (value != value) return value;"},
+        // The NaN test is the one difference in the text: nv_isnan in Cg (glsl_vertex.cpp kCgNanTest).
+        {"if (value != value) return value;", "if (nv_isnan(value)) return value;"},
         {"bool positive = value > 0.0 || (value == 0.0 && 1.0 / value > 0.0);",
          "bool positive = value > 0.0 || (value == 0.0 && 1.0 / value > 0.0);"},
         {"return positive ? min(max(value, 5.42101086242752217e-20), 18446744073709551616.0)",
@@ -458,60 +459,61 @@ std::vector<FixtureProgram> fixture_programs() {
 
 TEST_CASE("NV2A Cg: the strict programs are byte-identical to the pre-bounded-tail emitter") {
     // FNV-1a 64 of the strict Cg of every fixture program, triangles and points, written before the bounded lowering
-    // got its branch-free tail and helpers. The strict text is what the strict programs of the production bank compile
-    // from (compiled with -nofastmath, qualified on the device), so a change to it is a re-qualification, not a
-    // refactor: re-baseline a row only on purpose and say so in the commit.
+    // got its branch-free tail and helpers, and re-baselined on 2026-10-18 when every NaN test became nv_isnan (the
+    // device fixtures found the SGX takes an infinity for a NaN in `x != x`). The strict text is what the strict
+    // programs of the production bank compile from (compiled with -nofastmath, qualified on the device), so a change to
+    // it is a re-qualification, not a refactor: re-baseline a row only on purpose and say so in the commit.
     const std::map<std::string, uint64_t> pinned = {
-        {"fixture 0", 0x19bd3c0398e19577ull},
-        {"fixture 0 points", 0x0309ef612add18e9ull},
-        {"fixture 1", 0x06ef75f26991a274ull},
-        {"fixture 1 points", 0xe3dc27b5c664affaull},
-        {"fixture 2", 0xabe35654d9603034ull},
-        {"fixture 2 points", 0x3186fbee61bc82d6ull},
-        {"fixture 3", 0x1f42b7d2fe0fd6d5ull},
-        {"fixture 3 points", 0x8e384409f5f84bb9ull},
-        {"fixture 4", 0x156c1877c8094e68ull},
-        {"fixture 4 points", 0xfd421d3e0edb45baull},
-        {"fixture 5", 0x2476259bb76f781full},
-        {"fixture 5 points", 0xcdb228b033655de7ull},
-        {"fixture 6", 0x1bd85d6c9893e10cull},
-        {"fixture 6 points", 0x6dcbd689aadf83a0ull},
-        {"fixture 7", 0x1f6658883b254f5dull},
-        {"fixture 7 points", 0x49ce248e6741b937ull},
-        {"fixture 8", 0x1bc50560ee665e34ull},
-        {"fixture 8 points", 0x4abf031b8a153eb6ull},
-        {"fixture 9", 0x46f2fa272b07bec0ull},
-        {"fixture 9 points", 0x90fab8fc603193c2ull},
-        {"fixture 10", 0x951c9316c7a03230ull},
-        {"fixture 10 points", 0x77d8041e7a532ce2ull},
-        {"fixture 11", 0xdb0d3a10e0e73514ull},
-        {"fixture 11 points", 0xcbf93543216526baull},
-        {"fixture 12", 0x9a400676fb3bc896ull},
-        {"fixture 12 points", 0x56bc38a4d8b0a5aaull},
-        {"fixture 13", 0xe5421cd75ac4c132ull},
-        {"fixture 13 points", 0x8ec46d59fac41b42ull},
-        {"fixture 14", 0xe57a6f64ac495c5dull},
-        {"fixture 14 points", 0x4572c97daea4c23dull},
-        {"fixture 15", 0x3fd8153533a46c4bull},
-        {"fixture 15 points", 0x4dddc6cfbe2df5f7ull},
-        {"fixture 16", 0xc08d7dfad4355f9cull},
-        {"fixture 16 points", 0x4388adacdcca10c8ull},
-        {"fixture 17", 0xb2c1378dd1ae9d38ull},
-        {"fixture 17 points", 0xf0e6c193156c9438ull},
-        {"fixture 18", 0x55cf3c519d795285ull},
-        {"fixture 18 points", 0x4f8a1c658acbf0a5ull},
-        {"fixture 19", 0xf0d7e23a173cf57full},
-        {"fixture 19 points", 0xe4091b8146733d6full},
-        {"fixture 20", 0xf6a42d2c8fe7c09bull},
-        {"fixture 20 points", 0xd8604d6666afade3ull},
-        {"fixture 21", 0x79bdd9d54a105845ull},
-        {"fixture 21 points", 0xbd30c828ea722c41ull},
-        {"fixture 22", 0x04606c70e1d879b9ull},
-        {"fixture 22 points", 0xd29c39c855635b17ull},
-        {"relative", 0x4e4df594c7653469ull},
-        {"relative points", 0xce2390adfa2321f3ull},
-        {"arl after a log", 0x447606d19751b633ull},
-        {"arl after a log points", 0xf2c2ea96e169e9ffull},
+        {"fixture 0", 0xa2db1a499532b313ull},
+        {"fixture 0 points", 0x626b5c699936718bull},
+        {"fixture 1", 0xbbcb78709af309beull},
+        {"fixture 1 points", 0x4d33f73700b12cdaull},
+        {"fixture 2", 0x01399e16826a7b6aull},
+        {"fixture 2 points", 0xd6497bd2151b9272ull},
+        {"fixture 3", 0x7782d582a786282dull},
+        {"fixture 3 points", 0x1825548dd1c72067ull},
+        {"fixture 4", 0x3a4c04949caa0392ull},
+        {"fixture 4 points", 0x38aecd86a80f0392ull},
+        {"fixture 5", 0x68102cd7ba9d8f1bull},
+        {"fixture 5 points", 0xa7f18700300e66e1ull},
+        {"fixture 6", 0x4f5fd26cc703eaf6ull},
+        {"fixture 6 points", 0xb4c5c5b8fe902d80ull},
+        {"fixture 7", 0xda89c0beeba51c71ull},
+        {"fixture 7 points", 0x55b07332d1a0bbd1ull},
+        {"fixture 8", 0x3de61256d345e896ull},
+        {"fixture 8 points", 0x810ade19b962ed96ull},
+        {"fixture 9", 0x3d0dc52ab4a38b52ull},
+        {"fixture 9 points", 0xce4cb9f4df9f7d52ull},
+        {"fixture 10", 0xfed4d59e9e1facdaull},
+        {"fixture 10 points", 0x106c684dbab25cc2ull},
+        {"fixture 11", 0x56bab0f7c320e00eull},
+        {"fixture 11 points", 0x01becb31aa610a7aull},
+        {"fixture 12", 0xaf37315c945935e8ull},
+        {"fixture 12 points", 0xcf07a09a4c94ec3aull},
+        {"fixture 13", 0x82a89eec43216144ull},
+        {"fixture 13 points", 0x791bcdda680297baull},
+        {"fixture 14", 0x8ce794e69e7ed74dull},
+        {"fixture 14 points", 0x7f585e6d6ea13efbull},
+        {"fixture 15", 0xabec699ebca4f67full},
+        {"fixture 15 points", 0x9e2de6829a369fe1ull},
+        {"fixture 16", 0x8f80525266f880f0ull},
+        {"fixture 16 points", 0x27d9774c35c71a72ull},
+        {"fixture 17", 0x16596cb6bd32c081ull},
+        {"fixture 17 points", 0x370660b92bdeffebull},
+        {"fixture 18", 0xa4b6d8a2e36667fdull},
+        {"fixture 18 points", 0x7d2cbf7499c0e4f3ull},
+        {"fixture 19", 0x80e8b89d3e05587full},
+        {"fixture 19 points", 0x1afd4589decc5255ull},
+        {"fixture 20", 0x669ed917745c33bbull},
+        {"fixture 20 points", 0xad62f41b705543a1ull},
+        {"fixture 21", 0xfb7c713bac90c2bdull},
+        {"fixture 21 points", 0xe6f387d3133c615full},
+        {"fixture 22", 0x0ad25ef3b4662b63ull},
+        {"fixture 22 points", 0x7df8914f87e79edfull},
+        {"relative", 0x9883d4dd7cadb367ull},
+        {"relative points", 0x7c595e303b2fe017ull},
+        {"arl after a log", 0xdae64faf24df60deull},
+        {"arl after a log points", 0xf53219f3c28a83dcull},
     };
     std::set<std::string> seen;
     for (const FixtureProgram& program : fixture_programs()) {
@@ -577,4 +579,26 @@ TEST_CASE("NV2A Cg: psp2shaderperf finds no branch and parallel mode in the boun
         }
     }
     MESSAGE(analysed << " bounded fixture programs, " << total_cycles << " cycles in all");
+}
+
+TEST_CASE("NV2A Cg: no NaN test compares a float with itself, in either lowering") {
+    // The SGX takes an infinity for a NaN in `x != x` and `x == x` (an infinity minus itself is a NaN; the GXM device
+    // fixtures, apps/gxm_smoke nv2a_vertex_checks.cpp), so every NaN test of the native Cg is nv_isnan, an integer
+    // compare of the bits (glsl_vertex.cpp kCgNanTest). The GLSL keeps `x != x` (test_glsl_digests.cpp pins it).
+    const std::regex self_compare(R"(([A-Za-z_][A-Za-z0-9_.]*) *(!=|==) *\1\b)");
+    for (const FixtureProgram& program : fixture_programs()) {
+        for (const auto arithmetic : {xshader::VertexArithmetic::Strict, xshader::VertexArithmetic::Bounded}) {
+            for (bool points : {false, true}) {
+                const std::string cg = build_nv2a_vertex_cg(*program.snapshot, arithmetic, points);
+                REQUIRE_FALSE(cg.empty());
+                const std::string label = program.label + (points ? " points" : "") +
+                                          (arithmetic == xshader::VertexArithmetic::Bounded ? " bounded" : " strict");
+                std::smatch found;
+                CHECK_MESSAGE(!std::regex_search(cg, found, self_compare), label << ": '" << found.str() << "'");
+                if (cg.find("nv_isnan(") != std::string::npos)
+                    CHECK_MESSAGE(cg.find("bool nv_isnan(float value) {") < cg.find("nv_isnan("),
+                                  label << ": nv_isnan used before it is declared");
+            }
+        }
+    }
 }

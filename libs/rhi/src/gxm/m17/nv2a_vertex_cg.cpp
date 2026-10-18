@@ -16,14 +16,15 @@ namespace {
 //
 // Exactness: the strict tail's nv_window_w holds the NV2A's signed-zero test, `1.0 / value`, evaluated on the actual
 // value; a compiler that folds it with fast math could change the sign of a zero w, which is why the strict program is
-// compiled with -nofastmath (M17-D9 "Compile"). The strict text is the production GLSL's, term for term, and stays as
-// it is.
+// compiled with -nofastmath (M17-D9 "Compile"). The strict text is the production GLSL's, term for term, except that
+// the NaN test is nv_isnan (xshader glsl_vertex.cpp kCgNanTest, which the program body declares): the SGX takes an
+// infinite w for a NaN in `value != value`, and an infinite w must clamp, not pass through.
 constexpr const char* kStrictTailDeclarations = R"(
 uniform float4 nv_target;
 uniform float4 nv_texture_scale01;
 uniform float4 nv_texture_scale23;
 float nv_window_w(float value) {
-    if (value != value) return value;
+    if (nv_isnan(value)) return value;
     bool positive = value > 0.0 || (value == 0.0 && 1.0 / value > 0.0);
     return positive ? min(max(value, 5.42101086242752217e-20), 18446744073709551616.0)
                     : min(max(value, -18446744073709551616.0), -5.42101086242752217e-20);
@@ -44,9 +45,8 @@ float nv_window_w(float value) {
 //   - A positive w is clamped to [lo, hi] and a negative one to [-hi, -lo]. min(max(|v|, lo), hi) negated for a
 //     negative w is min(max(v, -hi), -lo): lo < hi, so the clamp is odd-symmetric. An infinity clamps to the edge.
 //   - A NaN fails probe > 0, takes the negative arm, and is replaced by the NaN itself in the last select. The test is
-//     !(value == value), not value != value: psp2cgc compiles `x != x` used as a select condition to `x - x != 0`,
-//     which is true for an infinity too, and an infinite w must clamp, not pass through (glsl_vertex.cpp, the
-//     branch-free helpers).
+//     nv_isnan, an integer compare of the bits (glsl_vertex.cpp kCgNanTest): the SGX takes an infinity for a NaN in
+//     every float comparison of a value with itself, and an infinite w must clamp, not pass through.
 constexpr const char* kBoundedTailDeclarations = R"(
 uniform float4 nv_target;
 uniform float4 nv_texture_scale01;
@@ -55,7 +55,7 @@ float nv_window_w(float value) {
     float probe = value == 0.0 ? 1.0 / value : value;
     float magnitude = min(max(abs(value), 5.42101086242752217e-20), 18446744073709551616.0);
     float window = probe > 0.0 ? magnitude : -magnitude;
-    return !(value == value) ? value : window;
+    return nv_isnan(value) ? value : window;
 }
 )";
 

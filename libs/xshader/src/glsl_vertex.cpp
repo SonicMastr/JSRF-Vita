@@ -66,12 +66,44 @@ bool glsl_vertex_data_supported(const VertexGlsl& program, const float (&constan
 namespace {
 enum class Dialect { Glsl, Cg };
 const char* vector_type(Dialect dialect) { return dialect == Dialect::Cg ? "float4" : "vec4"; }
+// Native Cg's NaN test (spec M17-D9 "Parallel mode"): a NaN's bits with the sign cleared, read as an integer, exceed an
+// infinity's (exponent all ones, mantissa nonzero). A float comparison of a value with itself cannot be used on the
+// SGX: psp2cgc writes `x != x` as `x - x != 0` in a select and as `cmp.ne.f32 x, x` in a branch, and `x == x` as
+// `cmp.eq.f32 x, x`, and the devkit fixtures (apps/gxm_smoke nv2a_vertex_checks.cpp, 2026-10-18: RCC of signed zeros,
+// colours of infinities, in both lowerings) showed all three take an infinity for a NaN, as an infinity minus itself is
+// a NaN. psp2cgc compiles this to and.u32 and cmp.gt.i32, which have no such case and no branch.
+constexpr const char* kCgNanTest = R"(bool nv_isnan(float value) {
+    return (floatToRawIntBits(value) & 0x7fffffff) > 0x7f800000;
+}
+)";
+bool identifier_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+// The GLSL helper templates test NaN as `x != x`, which the GLES2 path keeps byte for byte; in native Cg each of those
+// self-comparisons becomes nv_isnan(x) (kCgNanTest). The names are the helpers' own (kArithmeticHelpers, kLogHelper,
+// kColourHelpers).
+std::string cg_nan_tests(std::string text) {
+    for (const char* name : {"left", "right", "reciprocal", "magnitude", "value"}) {
+        const std::string test = std::string(name) + " != " + name;
+        const std::string call = std::string("nv_isnan(") + name + ")";
+        size_t at = text.find(test);
+        while (at != std::string::npos) {
+            const size_t end = at + test.size();
+            const bool whole = (at == 0 || !identifier_char(text[at - 1])) &&
+                               (end == text.size() || !identifier_char(text[end]));
+            if (whole) text.replace(at, test.size(), call);
+            at = text.find(test, at + (whole ? call.size() : 1));
+        }
+    }
+    return text;
+}
 // Fixed helper templates share arithmetic, not a generated GLSL translation.
-// Only the vector type differs. GLSL templates are appended byte-for-byte to
-// retain qualified cache identities; native Cg uses its actual float4 type.
+// Only the vector type and the NaN test differ. GLSL templates are appended
+// byte-for-byte to retain qualified cache identities; native Cg uses its
+// actual float4 type and nv_isnan.
 void append_template(std::string& code, const char* text, Dialect dialect) {
     if (dialect == Dialect::Glsl) { code += text; return; }
-    const std::string helper(text);
+    const std::string helper = cg_nan_tests(text);
     size_t first = 0;
     for (size_t at = helper.find("vec4"); at != std::string::npos; at = helper.find("vec4",first)) {
         code.append(helper,first,at-first); code += "float4"; first = at+4;
@@ -645,13 +677,12 @@ vec4 nv_colour4(vec4 value) {
 //     strict function tests them (the last select is the first test), except in nv_add and nv_mul (below).
 //   - A select between two plain values, never one whose arm is an expression: psp2cgc compiles `c ? min(max(x, a), b) :
 //     ...` to a `br` around the arm, and `c ? x : y` to a predicated move. Each arm is computed into a local first.
-//   - NaN is tested as !(x == x), never x != x: as a select condition psp2cgc compiles `x != x` (and isnan) to
-//     `x - x != 0` (cmov.nezero), which is true for an infinity as well, so an infinite value would take the NaN arm.
-//     `x == x` compiles to cmp.eq.f32, which is false for a NaN and true for an infinity, as IEEE says.
+//   - NaN is tested with nv_isnan (kCgNanTest), an integer compare of the bits, never by comparing a float with
+//     itself: the SGX takes an infinity for a NaN in both `x != x` and `x == x` (kCgNanTest says why).
 // Every arm is evaluated whatever the data. GPU arithmetic does not trap, so a division by zero, a log2 of zero or
-// a NaN in an unused arm is not observable; the selects discard it. The GLSL dialect and the strict Cg keep the
-// helpers above, byte for byte. Unit tests: tests/rhi/test_gxm_nv2a_branch_free.cpp evaluates each of these against the
-// strict form over the whole float domain.
+// a NaN in an unused arm is not observable; the selects discard it. The GLSL dialect keeps the helpers above byte for
+// byte, and the strict Cg keeps them with nv_isnan for each NaN test. Unit tests: tests/rhi/test_gxm_nv2a_branch_free.cpp
+// evaluates each of these against the strict form over the whole float domain.
 //
 // nv_add and nv_mul are written for the USSE rather than as the strict function's tests in order (psp2shaderperf: four
 // calls of the earlier select chain cost 121 and 42 cycles, these 24 and 16). A bounded program keeps them wherever a
@@ -666,7 +697,7 @@ vec4 nv_colour4(vec4 value) {
 //     is. Its payload is not the strict function's operand (left before right); the native sums of M16-D3a, which a
 //     bounded program uses wherever an operand is finite, give the same NaN class and no particular payload, and
 //     nothing reads a payload (a NaN colour becomes 1, a NaN position or coordinate is a NaN). Every non-NaN result is
-//     bit for bit the strict one's. No `x == x` test is used, so psp2cgc's x - x lowering of `x != x` cannot bite.
+//     bit for bit the strict one's. It needs no NaN test at all.
 constexpr const char* kBranchFreeArithmeticHelpers = R"(
 uniform vec4 nv_special;
 float nv_add(float left, float right) {
@@ -691,7 +722,7 @@ float nv_rcc(float value) {
     float sign_probe = reciprocal == 0.0 ? 1.0 / reciprocal : reciprocal;
     float magnitude = min(max(abs(reciprocal), 5.42101086242752217e-20), 18446744073709551616.0);
     float clamped = sign_probe > 0.0 ? magnitude : -magnitude;
-    return !(reciprocal == reciprocal) ? reciprocal : clamped;
+    return nv_isnan(reciprocal) ? reciprocal : clamped;
 }
 float nv_rcc_not_nan(float value) {
     float reciprocal = nv_rcp(value);
@@ -735,7 +766,7 @@ constexpr const char* kBranchFreeLogHelper = R"(vec4 nv_log(float value) {
     vec4 not_a_number = vec4(magnitude, magnitude, magnitude, 1.0);
     vec4 infinite = vec4(magnitude, 1.0, magnitude, 1.0);
     vec4 zero = vec4(negative_inf, 1.0, negative_inf, 1.0);
-    result = !(magnitude == magnitude) ? not_a_number : result;
+    result = nv_isnan(magnitude) ? not_a_number : result;
     result = magnitude > 3.4028234663852886e38 ? infinite : result;
     return magnitude == 0.0 ? zero : result;
 }
@@ -756,7 +787,7 @@ constexpr const char* kBranchFreeLitHelper = R"(vec4 nv_lit(vec4 value) {
 )";
 constexpr const char* kBranchFreeColourHelpers = R"(float nv_colour(float value) {
     float clamped = min(max(value, 0.0), 1.0);
-    return !(value == value) ? 1.0 : clamped;
+    return nv_isnan(value) ? 1.0 : clamped;
 }
 vec4 nv_colour4(vec4 value) {
     return vec4(nv_colour(value.x), nv_colour(value.y), nv_colour(value.z), nv_colour(value.w));
@@ -873,6 +904,7 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
     // Bounded native Cg is held to M17-D9's "no data-dependent branch" (kBranchFreeArithmeticHelpers). The GLSL
     // dialects and the strict Cg keep their helpers, byte for byte.
     const bool branch_free = bounded && dialect == Dialect::Cg;
+    if (dialect == Dialect::Cg) result.source += kCgNanTest;   // before every helper that tests for NaN
     append_template(result.source,branch_free ? kBranchFreeArithmeticHelpers : kArithmeticHelpers,dialect);
     result.arithmetic = limits.arithmetic;
     if (bounded) append_template(result.source,kBoundedHelper,dialect);

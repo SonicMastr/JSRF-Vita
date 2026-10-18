@@ -30,6 +30,10 @@
 // The comparison tests the transformation from branches to selects; the arithmetic of exp2, log2 and the division is the
 // same code on both sides. nv_add is the one exception: it is compared by NaN class (a NaN where the strict function
 // gives a NaN, the strict bits everywhere else), the exactness M16-D3a's native sums have (glsl_vertex.cpp).
+//
+// Every NaN test of the native Cg, strict and bounded, is nv_isnan (glsl_vertex.cpp kCgNanTest): an integer compare of
+// the bits, because the SGX takes an infinity for a NaN when a float is compared with itself (the GXM device fixtures,
+// apps/gxm_smoke nv2a_vertex_checks.cpp). The models call cg_isnan, nv_isnan line for line.
 using namespace rhi;
 using namespace rhi::gxm::m17;
 
@@ -46,6 +50,12 @@ const float kInf = std::numeric_limits<float>::infinity();
 const float kSpecial[4] = {kNaN, kInf, -kInf, kFloatMax};
 
 float glsl_min(float a, float b) { return b < a ? b : a; }
+// kCgNanTest's nv_isnan: (floatToRawIntBits(value) & 0x7fffffff) > 0x7f800000.
+bool cg_isnan(float value) {
+    int32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof bits);
+    return (bits & 0x7fffffff) > 0x7f800000;
+}
 float glsl_max(float a, float b) { return a < b ? b : a; }
 
 struct Vec4 { float x, y, z, w; };
@@ -54,8 +64,8 @@ struct Vec4 { float x, y, z, w; };
 // ---- nv2a_vertex_cg.cpp kStrictTailDeclarations) ----
 
 float strict_add(float left, float right) {
-    if (left != left) return left;
-    if (right != right) return right;
+    if (cg_isnan(left)) return left;
+    if (cg_isnan(right)) return right;
     if ((left > kSpecial[3] && right < -kSpecial[3]) || (right > kSpecial[3] && left < -kSpecial[3])) return kSpecial[0];
     return left + right;
 }
@@ -66,17 +76,17 @@ float strict_rcp(float value) {
 }
 float strict_rcc(float value) {
     float reciprocal = strict_rcp(value);
-    if (reciprocal != reciprocal) return reciprocal;
+    if (cg_isnan(reciprocal)) return reciprocal;
     bool positive = reciprocal > 0.0f || (reciprocal == 0.0f && 1.0f / reciprocal > 0.0f);
     return positive ? glsl_min(glsl_max(reciprocal, kLow), kHigh) : glsl_min(glsl_max(reciprocal, -kHigh), -kLow);
 }
 float strict_rsq(float value) { return strict_rcp(std::sqrt(std::fabs(value))); }
 float strict_window_w(float value) {
-    if (value != value) return value;
+    if (cg_isnan(value)) return value;
     bool positive = value > 0.0f || (value == 0.0f && 1.0f / value > 0.0f);
     return positive ? glsl_min(glsl_max(value, kLow), kHigh) : glsl_min(glsl_max(value, -kHigh), -kLow);
 }
-float strict_colour(float value) { return value != value ? 1.0f : glsl_min(glsl_max(value, 0.0f), 1.0f); }
+float strict_colour(float value) { return cg_isnan(value) ? 1.0f : glsl_min(glsl_max(value, 0.0f), 1.0f); }
 Vec4 strict_exp(float value) {
     float exponential = std::exp2(value);
     if (exponential == 0.0f || exponential > kFloatMax) return {exponential, 0.0f, exponential, 1.0f};
@@ -90,7 +100,7 @@ Vec4 strict_log(float value) {
         return {negative_inf, 1.0f, negative_inf, 1.0f};
     }
     if (magnitude > kFloatMax) return {magnitude, 1.0f, magnitude, 1.0f};
-    if (magnitude != magnitude) return {magnitude, magnitude, magnitude, 1.0f};
+    if (cg_isnan(magnitude)) return {magnitude, magnitude, magnitude, 1.0f};
     float logarithm = std::log2(magnitude);
     float exponent = std::floor(logarithm);
     float mantissa = magnitude / std::exp2(exponent);
@@ -150,7 +160,7 @@ float free_rcc(float value) {
     float sign_probe = reciprocal == 0.0f ? 1.0f / reciprocal : reciprocal;
     float magnitude = glsl_min(glsl_max(std::fabs(reciprocal), kLow), kHigh);
     float clamped = sign_probe > 0.0f ? magnitude : -magnitude;
-    return !(reciprocal == reciprocal) ? reciprocal : clamped;
+    return cg_isnan(reciprocal) ? reciprocal : clamped;
 }
 float free_rsq(float value) {
     float root = std::sqrt(std::fabs(value));
@@ -172,11 +182,11 @@ float free_window_w(float value) {
     float probe = value == 0.0f ? 1.0f / value : value;
     float magnitude = glsl_min(glsl_max(std::fabs(value), kLow), kHigh);
     float window = probe > 0.0f ? magnitude : -magnitude;
-    return !(value == value) ? value : window;
+    return cg_isnan(value) ? value : window;
 }
 float free_colour(float value) {
     float clamped = glsl_min(glsl_max(value, 0.0f), 1.0f);
-    return !(value == value) ? 1.0f : clamped;
+    return cg_isnan(value) ? 1.0f : clamped;
 }
 Vec4 free_exp(float value) {
     float exponential = std::exp2(value);
@@ -208,7 +218,7 @@ Vec4 free_log(float value) {
     Vec4 not_a_number = {magnitude, magnitude, magnitude, 1.0f};
     Vec4 infinite = {magnitude, 1.0f, magnitude, 1.0f};
     Vec4 zero = {negative_inf, 1.0f, negative_inf, 1.0f};
-    result = !(magnitude == magnitude) ? not_a_number : result;
+    result = cg_isnan(magnitude) ? not_a_number : result;
     result = magnitude > kFloatMax ? infinite : result;
     return magnitude == 0.0f ? zero : result;
 }
@@ -253,7 +263,7 @@ const char* const kBranchFreeRccText = R"(float nv_rcc(float value) {
     float sign_probe = reciprocal == 0.0 ? 1.0 / reciprocal : reciprocal;
     float magnitude = min(max(abs(reciprocal), 5.42101086242752217e-20), 18446744073709551616.0);
     float clamped = sign_probe > 0.0 ? magnitude : -magnitude;
-    return !(reciprocal == reciprocal) ? reciprocal : clamped;
+    return nv_isnan(reciprocal) ? reciprocal : clamped;
 }
 )";
 const char* const kBranchFreeRccNotNaNText = R"(float nv_rcc_not_nan(float value) {
@@ -278,12 +288,12 @@ const char* const kBranchFreeWindowText = R"(float nv_window_w(float value) {
     float probe = value == 0.0 ? 1.0 / value : value;
     float magnitude = min(max(abs(value), 5.42101086242752217e-20), 18446744073709551616.0);
     float window = probe > 0.0 ? magnitude : -magnitude;
-    return !(value == value) ? value : window;
+    return nv_isnan(value) ? value : window;
 }
 )";
 const char* const kBranchFreeColourText = R"(float nv_colour(float value) {
     float clamped = min(max(value, 0.0), 1.0);
-    return !(value == value) ? 1.0 : clamped;
+    return nv_isnan(value) ? 1.0 : clamped;
 }
 )";
 const char* const kBranchFreeExpText = R"(float4 nv_exp(float value) {
@@ -317,7 +327,7 @@ const char* const kBranchFreeLogText = R"(float4 nv_log(float value) {
     float4 not_a_number = float4(magnitude, magnitude, magnitude, 1.0);
     float4 infinite = float4(magnitude, 1.0, magnitude, 1.0);
     float4 zero = float4(negative_inf, 1.0, negative_inf, 1.0);
-    result = !(magnitude == magnitude) ? not_a_number : result;
+    result = nv_isnan(magnitude) ? not_a_number : result;
     result = magnitude > 3.4028234663852886e38 ? infinite : result;
     return magnitude == 0.0 ? zero : result;
 }
@@ -690,8 +700,8 @@ TEST_CASE("bounded Cg: RCC and the window tail drop their NaN test where the bou
     const std::string may_be_nan = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Bounded, false);
     CHECK(function_text(may_be_nan, "float nv_window_w(") == kBranchFreeWindowText);
     CHECK(may_be_nan.find("nv_ilu = float4(nv_rcc(nv_c.x));") != std::string::npos);
-    // The strict tail and the strict RCC are unchanged.
-    CHECK(function_text(strict_cg(14), "float nv_window_w(").find("if (value != value) return value;") != std::string::npos);
+    // The strict tail and the strict RCC keep their NaN test.
+    CHECK(function_text(strict_cg(14), "float nv_window_w(").find("if (nv_isnan(value)) return value;") != std::string::npos);
     CHECK(strict_cg(14).find("nv_rcc_not_nan") == std::string::npos);
 }
 
@@ -701,11 +711,39 @@ TEST_CASE("branch-free helpers: the strict programs keep the branching helpers")
     for (const size_t index : {size_t(1), size_t(16), size_t(17), size_t(18)}) {
         const std::string cg = strict_cg(index);
         REQUIRE_FALSE(cg.empty());
-        CHECK(function_text(cg, "float nv_add(").find("if (left != left) return left;") != std::string::npos);
-        CHECK(function_text(cg, "float nv_window_w(").find("if (value != value) return value;") != std::string::npos);
-        CHECK(function_text(cg, "float nv_rcc(").find("if (reciprocal != reciprocal) return reciprocal;") != std::string::npos);
+        CHECK(function_text(cg, "float nv_add(").find("if (nv_isnan(left)) return left;") != std::string::npos);
+        CHECK(function_text(cg, "float nv_window_w(").find("if (nv_isnan(value)) return value;") != std::string::npos);
+        CHECK(function_text(cg, "float nv_rcc(").find("if (nv_isnan(reciprocal)) return reciprocal;") != std::string::npos);
     }
     CHECK(function_text(strict_cg(16), "float4 nv_exp(").find("if (exponential == 0.0") != std::string::npos);
     CHECK(function_text(strict_cg(17), "float4 nv_log(").find("if (magnitude == 0.0)") != std::string::npos);
     CHECK(function_text(strict_cg(18), "float4 nv_lit(").find("if (diffuse > 0.0)") != std::string::npos);
+}
+
+TEST_CASE("Cg NaN test: nv_isnan is true for exactly the NaNs, and both lowerings carry its text") {
+    // glsl_vertex.cpp kCgNanTest. The SGX takes an infinity for a NaN when a float is compared with itself (the GXM
+    // device fixtures: colours of infinities, RCC of signed zeros), so the Cg tests the bits: a NaN's, sign cleared,
+    // exceed an infinity's. cg_isnan is that text in C++; it must agree with std::isnan on every float of the domain.
+    for (const float value : domain()) {
+        if (cg_isnan(value) != std::isnan(value)) {
+            FAIL_CHECK("nv_isnan(" << bits_text(value) << ")");
+            break;
+        }
+    }
+    CHECK_FALSE(cg_isnan(kInf));
+    CHECK_FALSE(cg_isnan(-kInf));
+    CHECK_FALSE(cg_isnan(kFloatMax));
+    CHECK_FALSE(cg_isnan(-0.0f));
+    CHECK_FALSE(cg_isnan(std::numeric_limits<float>::denorm_min()));
+    CHECK(cg_isnan(kNaN));
+    CHECK(cg_isnan(-kNaN));
+    const uint32_t payload_bits = 0xFFC00001u;   // a negative NaN with a payload
+    float payload = 0.0f;
+    std::memcpy(&payload, &payload_bits, sizeof payload);
+    CHECK(cg_isnan(payload));
+    const char* const text = "bool nv_isnan(float value) {\n"
+                             "    return (floatToRawIntBits(value) & 0x7fffffff) > 0x7f800000;\n"
+                             "}\n";
+    CHECK(function_text(bounded_cg(1), "bool nv_isnan(") == text);
+    CHECK(function_text(strict_cg(1), "bool nv_isnan(") == text);
 }

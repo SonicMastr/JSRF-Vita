@@ -665,10 +665,16 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
   DPH whose products are all native, are one `nv_mulf4` (lane for lane `nv_mulf`), with the sums still scalar and
   left to right. Where the bounds prove an RCC operand or the final oPos.w is not a NaN, `nv_rcc_not_nan` and the
   window tail leave out the NaN pass-through, whose condition cannot hold there. psp2cgc turns an early return,
-  a select whose arm is an expression and a nested select into `br`; each arm is a local first. A NaN test is
-  `!(x == x)`, never `x != x`: as a select condition psp2cgc compiles `x != x` (and `isnan`) to `x - x != 0`, which is
-  also true for an infinity. The strict Cg and every GLSL dialect keep their text byte for byte
-  (`tests/rhi/test_gxm_nv2a_vertex_cg.cpp` pins the strict Cg of the fixture programs; `test_glsl_digests.cpp` the GLSL).
+  a select whose arm is an expression and a nested select into `br`; each arm is a local first. Every NaN test of the
+  native Cg, strict and bounded, helpers and window tails, is `nv_isnan(x)`, `(floatToRawIntBits(x) & 0x7fffffff) >
+  0x7f800000`, which psp2cgc compiles to `and.u32` and `cmp.gt.i32` (amended 2026-10-18 after the D15.3 device
+  fixtures): the SGX takes an infinity for a NaN whenever a float is compared with itself. psp2cgc writes `x != x` as
+  `x - x != 0` in a select and as `cmp.ne.f32 x, x` in a branch, and `x == x` as `cmp.eq.f32 x, x`; on the devkit all
+  three treated +-inf as a NaN (an infinity minus itself is a NaN), so RCC of +-0 kept the infinity instead of +-2^64
+  and a colour of -inf became 1 instead of 0, in both lowerings (`apps/gxm_smoke/nv2a_vertex_checks.cpp`; spikes note,
+  "Device gates and baseline"). The GLSL dialects keep their text byte for byte (`test_glsl_digests.cpp`); the strict
+  Cg is that text with `nv_isnan(x)` for each `x != x` (`tests/rhi/test_gxm_nv2a_vertex_cg.cpp` pins it and requires
+  that no Cg compares a float with itself).
   `tests/rhi/test_gxm_nv2a_vertex_cg.cpp` compiles the bounded fixture programs and requires parallel mode and no `br`
   in the `psp2shaderperf` listing.
 - **Rules**: AGENTS.md's shader rules gain the gxm route in the change that lands it: the specialized emitters'
