@@ -31,7 +31,7 @@ window will be re-measured without it:
 | Window (frames) | GLES2 control | GLES2 + FVL | Reading |
 |---|---:|---:|---|
 | intro, 121-1111 | 59.4-59.9 | 59.7 | vblank-capped |
-| heavy scene, 1171-1441 (about 294 draws a frame) | 9.82-9.85 | 7.93-7.94 | FVL is slower here; the leading hypothesis is FVL's per-draw attribute scan on the game thread (`libs/xd3d8/src/vertex_program.cpp:241`). The limiter is unmeasured until step 1's profile |
+| heavy scene, 1171-1441 (576.5 draws a frame in the census, spikes note S9; this table first said about 294, corrected by M18) | 9.82-9.85 | 7.93-7.94 | FVL is slower here; the leading hypothesis is FVL's per-draw attribute scan on the game thread (`libs/xd3d8/src/vertex_program.cpp:241`). The limiter is unmeasured until step 1's profile |
 | garage, 1531-1621 | 25.7-25.8 | 28.1-28.5 | GPU-sensitive |
 | gameplay, 1681-2941 (about 72-103 draws a frame) | 34.98-35.00 | 38.23-38.32 | GPU-sensitive: a vertex-only change gains 9.2% |
 
@@ -48,9 +48,11 @@ Instrumented costs (markers inflate them by an estimated 2-4 ms a frame; the M16
   the whole default buffer re-sent, and the NV2A constants of each draw (3,072 bytes for a relative-addressed program,
   113 of the 124 programs in the XBE; one vec4 per binding otherwise). The opaque-alpha vertex scan is another 7.6 ms
   and frame validation 1.768 ms (`notes/2026-10-16-m16-whole-frame-costs.md`). Marker-free, the render thread is busy 55.4% of wall time.
-- **Game thread**: 35.8 ms scheduled with Razor scopes at 444 MHz. The scopes cost about 9 ms a frame at 333 MHz
-  (`notes/2026-10-16-m16-full-speed-facts.md`), about 6.75 ms scaled to 444 MHz, so roughly 29 ms without them; busy
-  72.8% of wall time marker-free. A co-limiter.
+- **Game thread**: 35.8 ms scheduled with Razor scopes at 444 MHz, on a build before the dispatch page index and the
+  M16-D11 Swap fix; busy 72.8% of wall time marker-free. A co-limiter. This bullet first estimated "roughly 29 ms
+  without" the scopes, by subtracting a scaled guess of their cost. M18 corrects it to about 20-21 ms: a marker-free
+  capture measured 21.5 ms, and zero-copy gameplay ran at 47.76 fps while the game thread limited the frame
+  (`notes/2026-10-18-m18-game-thread-facts.md` §5).
 - **GPU**: no trace at the 222 MHz clock. At 111 MHz the vertex job was 48.6-49.8 ms and the fragment job 52.4-55.0
   ms a frame (`notes/2026-10-16-m16-gpu-vertex-cost.md`).
 
@@ -958,9 +960,10 @@ pixel count are added to (a) and (b). A failure is investigated draw by draw wit
 
 ### M17-D19: what this milestone does not do
 
-- The game thread (roughly 29 ms a frame without Razor scopes, see "What the evidence says") is the other 60 fps limiter.
+- The game thread (about 20-21 ms a frame without Razor scopes, corrected by M18; see "What the evidence says") is the other 60 fps limiter.
   Overlapping the game's draw with the next update on another core (MH3's pipelined draw: 36.2 to 42.9 fps) and further
-  native hot paths are a separate milestone; M17 reports the game thread's time next to the renderer's.
+  native hot paths are a separate milestone (M18, `2026-10-18-m18-game-thread-design.md`, which rejects the pipelined
+  draw for now); M17 reports the game thread's time next to the renderer's.
 - No precomputed draws, deferred contexts, MSAA, widescreen or upscaling.
 
 ### M17-D20: the opaque-alpha certificate is shared

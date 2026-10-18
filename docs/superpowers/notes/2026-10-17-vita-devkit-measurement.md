@@ -10,7 +10,8 @@ How every device FPS comparison in M16 and M17 is taken, and why.
    chasing that device state. After a reboot, run `psp2ctrl connect` until `psp2ctrl ls ux0:data/jsrf` answers:
    TMAPI-based harnesses fail with `TMAPI_COMMS_ERR_NO_CONNECT` until then.
 2. **Interleave.** Compare builds A-B-A-B (M17-D17 asks for three runs of each) in one session, with the production
-   build as the control, rather than against numbers from another session.
+   build as the control, rather than against numbers from another session. M18-D0 asks for at least five pairs and
+   decides on the paired differences.
 3. **Windows by frame.** FPS is the median of the host's 30-frame `frame N: X fps` lines inside a frame window of the
    route (`tests/integration/inputs/fast_route213.txt`): intro 121-1111, heavy scene 1171-1441, garage 1531-1621,
    gameplay 1681-2941. With logic catch-up on (`--catch-up` above 1, the Vita default outside `--deterministic`,
