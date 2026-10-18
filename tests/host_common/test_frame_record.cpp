@@ -1495,6 +1495,19 @@ TEST_CASE("--replay-describe logs one line per draw of the recorded frame") {
     CHECK(host::native_host::describe_draw(f, 1, 3, f.draws()[2]) ==
           "replay: frame 2 draw 3: pass 2 on the back buffer, pre-transformed, triangle list of 3 vertices from 0, "
           "stages, textures 5, blend off, depth off, stencil off, cull none");
+    // The passes' and the in-pass clears, which decide what depth and stencil a draw meets (a replay restores neither).
+    CHECK(host::native_host::describe_clear(f, 0, nullptr, f.pass_clear(0)) ==
+          "replay: frame 2 pass 1 on target 5 begins, clearing colour (0.25, 0, 0, 1)");
+    CHECK(host::native_host::describe_clear(f, 1, nullptr, f.pass_clear(1)) ==
+          "replay: frame 2 pass 2 on the back buffer begins, clearing nothing");
+    rhi::ClearOp depth_stencil;
+    depth_stencil.depth = true;
+    depth_stencil.z = 1.0f;
+    depth_stencil.stencil = true;
+    depth_stencil.s = 3;
+    const size_t before = 2;
+    CHECK(host::native_host::describe_clear(f, 0, &before, depth_stencil) ==
+          "replay: frame 2 pass 1 clears before draw 2: depth 1, stencil 3");
 }
 
 TEST_CASE("a replay's renderer takes the run's renderer options: GPU vertices, probes, the gxm options") {

@@ -1,6 +1,7 @@
 #include "frame_replay.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 #include <memory>
@@ -294,6 +295,30 @@ std::string describe_draw(const rhi::FrameList& frame, size_t pass, size_t index
     return text;
 }
 
+namespace {
+
+// A float as printf's %g writes it: 0.25, 1, 1e-05.
+std::string short_float(float value) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%g", double(value));
+    return text;
+}
+
+}  // namespace
+
+std::string describe_clear(const rhi::FrameList& frame, size_t pass, const size_t* next_draw, const rhi::ClearOp& clear) {
+    std::string text = "replay: frame " + std::to_string(frame.frame_number()) + " pass " + std::to_string(pass + 1);
+    text += next_draw ? " clears before draw " + std::to_string(*next_draw) + ": "
+                      : " on " + surface_name(frame.pass_target(pass).color) + " begins, clearing ";
+    std::string what;
+    if (clear.color)
+        what = "colour (" + short_float(clear.rgba[0]) + ", " + short_float(clear.rgba[1]) + ", " +
+               short_float(clear.rgba[2]) + ", " + short_float(clear.rgba[3]) + ")";
+    if (clear.depth) what += (what.empty() ? "" : ", ") + std::string("depth ") + short_float(clear.z);
+    if (clear.stencil) what += (what.empty() ? "" : ", ") + std::string("stencil ") + std::to_string(int(clear.s));
+    return text + (what.empty() ? "nothing" : what);
+}
+
 rhi::GpuOptions replay_gpu_options(const host::Options& o, const std::vector<fs::path>& files) {
     rhi::GpuOptions gpu_options;
     gpu_options.probe_frames = replay_probe_frames(files);   // every recorded frame is probed (M17-D18)
@@ -409,12 +434,18 @@ bool replay_frames(rhi::Backend& backend, const std::vector<fs::path>& files, co
                 std::to_string(record.sampled.size()) + " with bytes, " + std::to_string(record.targets.size()) +
                 " surfaces) and run");
         if (settings.describe && log) {
-            size_t passes = 0, drawn = 0;
+            size_t passes = 0, drawn = 0, clears = 0;
             for (const rhi::Command command : record.frame.commands()) {
-                if (command == rhi::Command::BeginPass) ++passes;
-                if (command != rhi::Command::Draw) continue;
-                log(describe_draw(record.frame, passes - 1, drawn + 1, record.frame.draws()[drawn]));
-                ++drawn;
+                if (command == rhi::Command::BeginPass) {
+                    log(describe_clear(record.frame, passes, nullptr, record.frame.pass_clear(passes)));
+                    ++passes;
+                } else if (command == rhi::Command::Clear) {
+                    const size_t next = drawn + 1;
+                    log(describe_clear(record.frame, passes - 1, &next, record.frame.clears()[clears++]));
+                } else if (command == rhi::Command::Draw) {
+                    log(describe_draw(record.frame, passes - 1, drawn + 1, record.frame.draws()[drawn]));
+                    ++drawn;
+                }
             }
         }
         if (!replay_cuts(backend, record, settings.draw_counts, restorer, log, err)) return false;

@@ -75,6 +75,12 @@ rhi::FrameList frame_through_draw(const rhi::FrameList& frame, size_t draws, uin
 // state.
 std::string describe_draw(const rhi::FrameList& frame, size_t pass, size_t index, const rhi::DrawCall& draw);
 
+// One log line for a clear of pass `pass` (from 0): the pass's own when `next_draw` is null ("pass <p> on <surface>
+// begins, clearing ..."), else a Clear command before draw *next_draw ("pass <p> clears before draw <n>: ..."). What it
+// clears: colour (r, g, b, a), depth z, stencil s, or nothing. A replay restores neither depth nor stencil, so these
+// say whether a draw's depth and stencil tests meet a cleared value or what earlier frames left.
+std::string describe_clear(const rhi::FrameList& frame, size_t pass, const size_t* next_draw, const rhi::ClearOp& clear);
+
 struct ReplaySettings {
     // --replay-draws: after each recording, replay it again through each of these draws (ascending), each time from its
     // start state, probed under draw_cut_frame_number. A frame that creates or destroys textures cannot run twice.
