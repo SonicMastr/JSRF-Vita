@@ -176,14 +176,18 @@ private:
     bool scene_fresh_ = false;
     bool scene_state_set_ = false;
 
-    // The inputs ids of recent (program, layout) pairs: an NV2A program is its snapshot (held, so its address cannot be
-    // reused while remembered), a fixed-function program its key id. A draw mostly repeats one of the last few; an entry
-    // not found is worked out (nv2a_vertex_inputs, fixed_vertex_inputs) and interned, replacing the least recently used.
+    // The inputs ids of recent (program, layout) pairs: an NV2A program is its snapshot, a fixed-function program its key
+    // id. A draw mostly repeats one of the last few; an entry not found is worked out (nv2a_vertex_inputs,
+    // fixed_vertex_inputs) and interned, replacing the least recently used. An NV2A entry watches its snapshot with a
+    // weak_ptr and matches only while the snapshot lives: a live object's address cannot belong to another, and the memo
+    // keeps no deleted program alive (holding it would also stop KeyDeriver::release_unused_programs, which lets go of
+    // a program only the key memo still holds).
     struct InputsMemo {
         bool valid = false;
         VertexMode mode = VertexMode::FixedFunction;
         VertexLayout layout;
-        std::shared_ptr<const VertexProgramSnapshot> snapshot;
+        const VertexProgramSnapshot* address = nullptr;
+        std::weak_ptr<const VertexProgramSnapshot> snapshot;
         KeyId fixed_key = 0;
         KeyId inputs = 0;
         uint64_t last_use = 0;

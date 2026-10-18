@@ -199,6 +199,31 @@ GXM_TEST("an FVL draw's run is in the slot before its draw, and its lowering is 
     require(huge.draws()[0].vertex_data->lowering_pending(), "no copy, no decision");
 }
 
+GXM_TEST("a deleted NV2A program is let go by the draw path's caches once the frame is done") {
+    // The key memo holds a program's snapshot so that its address cannot be reused while remembered, and lets go of it
+    // when nothing else holds it (KeyDeriver::release_unused_programs, which the renderer calls each frame); the
+    // emitter's inputs memo only watches it. So a shader the game deleted frees its program within a frame or two.
+    shim_reset();
+    Rig rig;
+    std::weak_ptr<const VertexProgramSnapshot> watched;
+    {
+        const auto snapshot = nv2a_snapshot();
+        watched = snapshot;
+        const auto fill = [&](FrameList& fr) { fr.draw(nv2a_draw(fr, snapshot, 1)); };
+        rig.expect(make_frame(fill));
+        std::string err;
+        require(rig.start(err), err);
+        const FrameList frame = make_frame(fill);
+        require(rig.run(frame, err), "frame failed: " + err);
+        rig.deriver.release_unused_programs();
+        require(!watched.expired(), "the frame and the test still hold the program");
+    }
+    require(!watched.expired(), "the key memo still holds it");
+    rig.deriver.release_unused_programs();
+    require(watched.expired(), "nothing holds it once the key memo lets go");
+    require_clean();
+}
+
 GXM_TEST("a reservation comes before each draw that needs a default buffer, and only when the planner says so") {
     shim_reset();
     Rig rig;

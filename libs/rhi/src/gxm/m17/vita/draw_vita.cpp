@@ -328,10 +328,6 @@ void DrawEmitter::end_frame() {
     if (!frame_open_) return;
     slots_->end_frame();
     frame_open_ = false;
-    // A remembered NV2A program nothing else holds (the game deleted its shader) is let go, so its memory is not kept
-    // alive by this cache (KeyDeriver::release_unused_programs does the same for the keys).
-    for (InputsMemo& memo : inputs_memo_)
-        if (memo.snapshot && memo.snapshot.use_count() == 1) memo = InputsMemo{};
     const SlotStats slot_stats = slots_->stats();
     stats_.slot_overflows = slot_stats.overflows;
     stats_.slot_peak_bytes = std::max<uint64_t>(stats_.slot_peak_bytes, slot_stats.peak_frame_bytes);
@@ -370,7 +366,8 @@ bool DrawEmitter::inputs_for(const DrawCall& call, KeyId vertex_key, const KeyTa
     const VertexProgramSnapshot* snapshot = nv2a ? call.vertex_data->shader_snapshot().get() : nullptr;
     const KeyId fixed_key = nv2a ? 0 : vertex_key;
     const auto matches = [&](const InputsMemo& memo) {
-        return memo.valid && memo.mode == call.program.vertex && memo.snapshot.get() == snapshot &&
+        return memo.valid && memo.mode == call.program.vertex && memo.address == snapshot &&
+               (snapshot == nullptr || !memo.snapshot.expired()) &&
                memo.fixed_key == fixed_key && memo.layout == call.layout;
     };
     ++inputs_clock_;
@@ -398,6 +395,7 @@ bool DrawEmitter::inputs_for(const DrawCall& call, KeyId vertex_key, const KeyTa
             memo.valid = true;
             memo.mode = call.program.vertex;
             memo.layout = call.layout;
+            memo.address = snapshot;
             memo.snapshot = nv2a ? call.vertex_data->shader_snapshot() : nullptr;
             memo.fixed_key = fixed_key;
             memo.inputs = programs_.intern_inputs(inputs);
