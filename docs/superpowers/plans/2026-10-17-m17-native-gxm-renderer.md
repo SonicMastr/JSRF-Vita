@@ -85,7 +85,7 @@ These tasks produce measurements, not product code. Private spike code lives in 
 
 ### Task S6/S7: memory and uniform placement
 
-- [ ] **Step 1 (S6):** Measure GPU vertex-fetch time for about 5 MB a frame from uncached contiguous main memory against CDRAM, using draws over each pool and PMON. Also measure a GPU-mapped arena variant, where the CPU writes geometry directly where the GPU reads it.
+- [x] **Step 1 (S6):** Measure GPU vertex-fetch time for about 5 MB a frame from uncached contiguous main memory against CDRAM, using draws over each pool and PMON. Also measure a GPU-mapped arena variant, where the CPU writes geometry directly where the GPU reads it. Done 2026-10-17 with notification timing instead of PMON, plus CPU write/read costs, contention and a game-level scratch build (spikes note "S6"); the design is spec M17-D5a.
 - [ ] **Step 2 (S7):** Build one static-binding NV2A vertex program and one combiner program three ways: `#pragma register_buffer`, `#pragma memory_buffer`, and default uniforms. Compare PMON vertex and fragment job time, and psp2shaderperf SA and `lda` counts.
 - [ ] **Step 3:** Record both in the note. M17-D5 and D6 are revised if the numbers say so.
 

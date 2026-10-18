@@ -1,8 +1,8 @@
 # M17: a native libgxm renderer that beats vitaGL
 
-Status: design, 2026-10-17, revised after a five-lens adversarial review. Builds on M16
-(`2026-10-10-m16-cortex-a9-design.md`): its GPU-only vertex contract (`2026-10-14-m16-gpu-only-vertices.md`),
-offline shader seed, clocks, pacing and logic catch-up stay.
+Status: design, 2026-10-17, revised after a five-lens adversarial review; M17-D5a (zero-copy frame arenas) added after
+spike S6 the same day. Builds on M16 (`2026-10-10-m16-cortex-a9-design.md`): its GPU-only vertex contract
+(`2026-10-14-m16-gpu-only-vertices.md`), offline shader seed, clocks, pacing and logic catch-up stay.
 
 ## Mandate
 
@@ -202,7 +202,8 @@ margin. Until measured, figures are provisional.
 | back buffer colour + DF32_S8 depth/stencil | CDRAM | READ\|WRITE | 1,228,800 + 1,536,000 B, rounded to 256 KiB |
 | colour and depth surfaces of RHI targets (M8-D3), scratch depth per size (M17-D4a) | CDRAM pool | READ\|WRITE | census of target sizes |
 | texture arena (best fit, 64-byte granules) | CDRAM | READ | census (swizzled layout, M17-D7) |
-| frame-slot rings (M17-D5) | uncached contiguous main (`USER_MAIN_PHYCONT_NC_RW`) | READ | 3 slots of 7 MiB: the census peak frame is 5.96 MiB (vertex and index runs, generated indices, uniform blocks, overfetch guard) and a larger frame continues into the next slot; S1 found three 8 MiB slots leave room for only two 1 MiB render-target driver blocks, 7 MiB slots leave five |
+| frame-slot rings (M17-D5) | uncached contiguous main (`USER_MAIN_PHYCONT_NC_RW`) | READ | 3 slots of 2 MiB (amended by M17-D5a, which moves the vertex and index runs to the frame arenas): uniform blocks, generated line indices and the overfetch guard, a census peak of 0.8 MiB a frame; a larger frame continues into the next slot. Before M17-D5a they were 7 MiB, for a census peak frame of 5.96 MiB with the runs (S1 found three 8 MiB slots leave room for only two 1 MiB render-target driver blocks, 7 MiB slots five, 2 MiB slots twenty) |
+| frame arenas (M17-D5a): the recordings' vertex and index runs, drawn in place | uncached main (`USER_RW_UNCACHE`), one memblock per recording, allocated by the host at boot | READ, by the renderer | 3 × 8 MiB, the last 4 KiB page of each the overfetch guard; outside the newlib heap, which shrinks by the same 24 MiB |
 | constant block (M17-D9a, D13): the zero input (offset 0), the fixed-function defaults (64), the white texel (256), the present quad (512) and its indices (768) | CDRAM | READ | 1 KiB, the texture arena's first block, written by `create_device` alone (`static_data.h`) |
 | static sequential `uint16_t` index buffer (M17-D5) | CDRAM | READ | 65,536 × 2 = 128 KiB |
 | probe buffer (`--probe-frames` only) | CDRAM | READ\|WRITE | 1,228,800 B |
@@ -227,10 +228,12 @@ the GPU budget is held and before the guest starts, touches every 4 KiB page and
 the game later creates must fit beside it. The gate's n is M15's initial thread-stack budget (2.5 MiB,
 `notes/2026-10-09-m15-memory.md:107-110`; a budget, not a measurement) plus 1 MiB; S1 measures the stacks the game
 actually commits and n is revised from it. At render-loop exit the native host logs
-`memory: heap arena <n>, in use <n>, free user <n>, cdram <n>, contiguous <n>` (newlib `mallinfo` and the free bytes); the in-use peak with the bank loaded stays within the
-64 MiB heap and its margin is reported against the 14,864,804-byte PC margin. `kHeapBytes` and the guest block do not
-change. The free user RAM in Console Size at HEAD (the `-Os` translation, M16-D13) is measured in step 1 (an `-Os`
-probe saw 11,534,336 bytes before context creation, `notes/2026-10-11-m16-gxm-depth-memory.md:50`).
+`memory: heap arena <n>, in use <n>, free user <n>, cdram <n>, contiguous <n>` (newlib `mallinfo` and the free bytes);
+the in-use peak with the bank loaded stays within the heap and its margin is reported against the 14,864,804-byte PC
+margin. The guest block does not change; `kHeapBytes` drops from 64 to 40 MiB because M17-D5a moves the three 8 MiB
+frame arenas out of the heap into memblocks of their own, so user RAM is unchanged. The free user RAM in Console Size
+at HEAD (the `-Os` translation, M16-D13) is measured in step 1 (an `-Os` probe saw 11,534,336 bytes before context
+creation, `notes/2026-10-11-m16-gxm-depth-memory.md:50`).
 
 The boot logs `gxm memory: <pool> <kind> <mapping> <bytes>` per pool, then `gxm memory: free user <n>, cdram <n>,
 contiguous <n>` after the budget is held; when gxm is the selected renderer these lines take the place of the vitaGL
@@ -308,6 +311,9 @@ Step 1's spike S8 checks this budget before the large emitter and bank work begi
 
 ### M17-D5: frame slots instead of per-draw buffers
 
+Amended by M17-D5a: the vertex and index runs are drawn where the recordings' arenas hold them, and the slots keep
+the uniform blocks, the generated line indices and the runs of a frame that outgrew its arena.
+
 - Three frame slots in uncached contiguous main memory, each holding a frame's vertex runs, index runs, generated
   indices and uniform blocks, filled with sequential NEON copies of only the runs a draw references. A slot is reused
   after the fragment notification of the last scene that used it, compared with wrap-safe serials
@@ -331,6 +337,161 @@ Step 1's spike S8 checks this budget before the large emitter and bank work begi
   order, repeated vertices and the closing segment of a converted loop (`vertex_path.cpp:233-236`); the bytes are
   reserved before the draw.
 - Data is written before the draw call that reads it (libgxm requires it).
+
+### M17-D5a: zero-copy frame arenas (amends M17-D5 and M17-D3)
+
+Spike S6 (2026-10-17, `notes/2026-10-17-m17-gxm-spikes.md`, "S6") replaced the render thread's copy of every vertex
+and index run into the frame slots, which cost about 23 ms a heavy frame in the bring-up, with arenas the GPU reads in
+place. Its measurements decide where the arenas live:
+
+| A heavy frame's runs (584 draws, 4.96 MiB) | cached `USER_RW` | uncached `USER_RW_UNCACHE` | uncached contiguous (the slots today) | CDRAM |
+|---|---:|---:|---:|---:|
+| CPU: run-by-run `memcpy` into it from cached memory | 24.6 ms | 16.0 ms | 16.9 ms | 15.2-16.3 ms |
+| CPU: the same, each range zeroed first (`FrameList::allocate`) | 26.3 ms | 22.8 ms | 23.9 ms | 28.1 ms |
+| CPU: NEON read of every word, no prefetch (as the FVL and certificate scans read) | 40.1 ms | 37.6 ms | 37.7 ms | 47.8 ms |
+| CPU: the same with a PLD 256 bytes ahead | 11.1 ms | 37.6 ms | 37.6 ms | 47.8 ms |
+| GPU: vertex job of the frame, all triangles culled | 22.07 ms | 4.03 ms | 4.03 ms | 3.35 ms |
+| GPU: frames back to back, three in flight, visible | 23.27 ms | 6.15 ms | 6.13 ms | 6.01 ms |
+| CPU0 pointer chase while CPU1 copies a frame into it, flat out (idle 5.46 ms) | +48% | +44% | +85% | +34% |
+| CPU0 pointer chase while the GPU reads it, flat out | +12% | +13% | +17% | +3% |
+
+The CPU0 pointer chase while CPU1 copies into the contiguous slots *and* the GPU reads them (today's renderer, flat
+out) is +103%. Reading any kind with the CPU barely loads the bus (+0-1%). The GPU read cached `USER_RW` and uncached
+contiguous memory correctly with no cache maintenance, whether the drawing core or another core wrote it (0 of 500
+moved quads wrong in each case).
+
+**Not worth it, and rejected: zero-copy from cached memory.** Mapping the newlib heap and drawing the arenas where
+they are today (vitaGL maps the heap the same way) costs no copy, but the GPU reads cached memory through the CPU's
+snooped port ("cached memory has a narrow access port — slow for GPU", SDK Tutorials, "Memory Management"): the vertex
+job is 5.5 times longer, 3.64 ms more per MiB, so gameplay (0.97 MiB, GPU-sensitive) would lose about 3.5 ms of GPU
+time a frame. The same holds for `USER_MAIN_PHYCONT_RW`.
+
+**Worth it: zero-copy from uncached main memory.** The GPU reads `USER_RW_UNCACHE` exactly as fast as today's
+contiguous slots, the CPU writes it a third faster than cached memory (no line fills), and the render thread's copy
+and its bus traffic disappear.
+
+1. **Where the arenas live.** On the Vita every recording's arena is one 8 MiB memblock outside the newlib heap: three
+   blocks, one per recording (`rhi::FrameReservation`, `vita::kRecordingArenaMib`), allocated by the host at boot
+   before the queue exists and before any guest thread starts, and never freed. With `--renderer gxm` the blocks are
+   `SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE` (0x0C208060) and the renderer maps each once, READ, when it creates the
+   device; they are pools of the M17-D3 budget and logged as such (`gxm memory: frame-arena-<i> uncached-main read
+   8388608`). The last 4 KiB page of each block is the overfetch guard of M17-D5 (zeroed once, never part of an
+   arena), so an arena holds 8,384,512 bytes; every measured GPU-vertex frame fits with a third to spare (5,260 KiB
+   in fast_route213, 64% of the arena; the census peak is 5.17 MiB of runs on all four routes). With `--renderer
+   gles2` the blocks are cached `USER_RW` and never mapped (vitaGL copies from them, and a prefetching reader reads
+   cached memory at 2.2 ms/MiB against 7.6 uncached). Desktop hosts, tests and the census keep growable heap arenas.
+2. **How xd3d8 appends.** Unchanged: `FrameList::append`, `allocate` and `arena_bytes` keep their contracts (4-byte
+   aligned ranges, offsets from the arena's start). Only the storage behind them changes: a recording acquired from a
+   queue with blocks is bound to its block (`FrameList` holds a data pointer, size and capacity instead of a
+   `std::vector`; `FrameList::arena()` returns a view with the members its readers use, `data()`, `size()`,
+   `capacity()`, `empty()` and `max_size()`, and the three readers that bind it as `const std::vector<uint8_t>&`,
+   `opaque_stage_vertices`, GLES2's `TextureStore::upload` and SDL GPU's `frame_upload`, take the view). `reserve()`
+   inside the block does nothing, so xd3d8's size hint (`frame_builder.cpp`) never reallocates a bound recording. On
+   a block, `allocate` leaves the range unwritten (its documented contract: "contents are unspecified until written";
+   every caller fills it) and alignment padding is not zeroed: zeroing uncached memory first costs 6.8 ms a heavy
+   frame. Texture updates keep their owned storage (`update_texture(bytes, size)`), so an
+   arena holds vertex and index runs only. A frame that would outgrow its block continues in a heap vector holding a
+   copy of what it recorded, as a frame over its reservation grows today, and is counted as "over their
+   reservation"; GLES2 draws it as before. Under gxm its runs are not in a mapped block, so they take M17-D5's slot
+   path; a frame whose runs do not fit two slots fails `execute()` with the bytes named, as M17-D5 already rules.
+3. **Cache maintenance: none.** Uncached stores leave the game thread's core through its write buffer; the frame
+   reaches the render thread through the queue's lock and the GPU through the render thread's scene submission, and
+   S6 drew 500 quads written on another core with only a release/acquire hand-off without a stale read. A user process
+   has no data-cache writeback call in SDK 3.570 (cache maintenance by address is PL1-only on ARMv7); the only cache
+   call it may make, `sceKernelSyncVMDomain`, accepts a `USER_RW` block but costs 51 ms per heavy frame, more than the
+   copy it would replace, and nothing needs it: the GPU snoops the CPU's caches for cached memory (SDK Graphics §3.2,
+   §11.1), and the gxm arenas are uncached.
+4. **Recycling after the GPU's last read.** The arena holds data only the vertex pipeline reads, which may be
+   overwritten once the vertex notification of the scene that read it has fired (SDK Graphics §11.2). Every
+   `sceGxmEndScene` therefore also passes a vertex notification, `{vertex word, serial}`, beside M17-D5's fragment
+   one; a second notification word carries the same serials. `rhi::Backend` gains `arena_fence()` (the serial of the
+   frame's last scene, its present, or 0 when the renderer does not read the arena after `execute()`: GLES2, null,
+   SDL GPU), `arena_fence_passed(fence)` (the wrap-safe compare of M17-D5 on the vertex word, never a wait) and
+   `wait_arena_fence(fence)`. The render loop (`host_common/render_loop.cpp`) recycles a frame at once when its fence
+   is 0, as today; otherwise it parks the recording, oldest first, recycles every parked recording whose fence has
+   passed at the top of each turn, and, when the queue has no frame to pop and a recording is parked, waits for the
+   newest parked fence and recycles. That fence is the newest submitted serial, because only `execute()` submits
+   scenes (M17-D2: a wait names nothing older). No wait happens under the queue's lock, `FrameQueue::recycle_frame`
+   takes it only to return the recording, and the queue's other rules stay (AGENTS.md: the lock is a leaf, recordings
+   are acquired only by the producer, never from a DPC). A frame the queue drops was never executed, so the GPU never
+   read it and `FrameQueue::push` recycles it at once, as today. The S6 heavy frame's vertex job ended 4.1 ms after
+   submission and its fragment job 9.8 ms after, so the vertex rule returns a recording about 5.7 ms sooner than the
+   fragment rule would, and in the game the fragment rule cost 16% of gameplay's frame rate (below). The budget stays
+   three recordings, the game thread's, one queued or executing and one parked; a fourth gained nothing.
+5. **What stays in the frame slots.** Uniform blocks (M17-D6) and generated line indices, with M17-D5's rules (written
+   before the draw, fragment-notification retirement, a frame spanning at most two slots, the 16-byte guard). The census
+   peak of everything but the runs is 0.8 MiB a frame (6,264,592 bytes less 5.17 MiB of runs) with every uniform
+   block counted as a miss, and the game run below peaked at 672,576 bytes, so the slots shrink from 7 MiB to 2 MiB
+   each; contiguous memory then holds 6 MiB of slots, the render-target driver blocks and 18 MiB for more targets
+   (S1: each target size needs a whole 1 MiB block, and 7 MiB slots left room for five).
+6. **Memory budget.** `vita::kHeapBytes` drops from 64 MiB to 40 MiB for both renderers (the heap size is fixed when
+   the process starts, before the renderer is chosen), and the three 8 MiB blocks take the 24 MiB the heap gave up: user
+   RAM is unchanged, and so is Console Size's 10 MiB of free user RAM after the GXM pools (S1). The guest block does not
+   change. The heap's peaks without the arenas (3 × 8,388,608 = 25,165,824 bytes) leave the margins it has today: the
+   bring-up's gxm peak of 59.9 MB with the 3.5 MiB headroom block becomes 34.7 MB (7.2 MB under 40 MiB, as 59.9 MB is
+   under 64 MiB), 56.25 MB without it becomes 31.1 MB (10.9 MB), and GLES2's 56.91 MB becomes 31.7 MB (10.2 MB).
+   The heap no longer holds any 8 MiB block, which ends the fragmentation that needed an 8 MiB hole
+   (`notes/2026-10-17-arena-fragmentation.md`). `rhi::FrameReservation`'s draw records (1,024 per recording, about
+   3.4 MiB) stay in the heap and are in those peaks.
+7. **GLES2.** It must keep working and gains nothing: vitaGL copies every buffer it is given. Its arenas move to the
+   cached blocks of item 1, its recycling is immediate (fence 0), and its frames, including CPU-vertex frames up to
+   the 7.9 MiB new_game peak, fit the same 8 MiB blocks as before. Whether GLES2 would gain from uncached arenas (the
+   game thread's appends are a third faster; vitaGL's copies would read uncached memory at 7.6 ms/MiB instead of the
+   prefetched 2.2 ms/MiB) is a separate measurement, not part of M17.
+8. **Rejected alternatives, with their numbers.** CDRAM arenas are the GPU's fastest source (3.35 against 4.03 ms) and
+   barely load the CPU's bus (+3%), and they would free the heap's 24 MiB of user RAM; but they take 24 of the 33 MiB
+   (34,603,008 bytes) of CDRAM the bring-up left free after the M17 pools, the CPU reads them 27% slower (the render
+   thread's scans), and GLES2 cannot use them (vitaGL takes all CDRAM). Contiguous uncached arenas cost the CPU and
+   GPU what `USER_RW_UNCACHE` does but need 24 of the 26 MiB of contiguous memory, which leaves no room for the slots
+   and the render-target driver blocks. Either is the fallback if Console Size's user RAM becomes the binding limit.
+
+**Expected savings**, estimated from S6's per-MiB costs and the bring-up's frames (heavy 5.1 MiB of runs, gameplay
+0.97 MiB, garage up to 2.27 MiB):
+
+| Where | Heavy | Gameplay | Garage |
+|---|---:|---:|---:|
+| render thread: the slot copy goes (3.41 ms/MiB; the bring-up's scope said 23.0 ms in heavy) | -17.4 to -23.0 ms | -3.3 ms (bring-up 4.1) | about -7.7 ms |
+| game thread: appends into uncached instead of cached memory (1.74 ms/MiB) | -8.9 ms | -1.7 ms | about -3.9 ms |
+| game thread: the copy's bus traffic goes (+85-103% on a latency-bound loop while it ran) | not separable | | |
+| GPU | no change (4.03 ms per 4.96 MiB, as from the slots) | | |
+| render thread: the arena's readers (validation, FVL proof, certificate) read uncached memory | about equal by S6's unprefetched reads, worse in the game (below) | | |
+
+**Measured in the game.** S6 built the renderer with this design in scratch (never merged: the three arenas as
+`USER_RW_UNCACHE` blocks, every run drawn in place, recordings parked by the render loop; `allocate` still zeroed its
+ranges) and timed it against the same build copying into the slots, on fast_route213 in DevKit Size, the device in
+its fast state (GLES2 gameplay 39.94-39.99), three interleaved 180 s runs an arm, `--catch-up 1`, zero bank misses.
+Window medians in fps, the spread in brackets:
+
+| Arm | intro | heavy | garage | gameplay |
+|---|---:|---:|---:|---:|
+| GLES2 (series 1) | 59.55 [0.22] | 10.04 [0.07] | 32.62 [0.47] | 39.97 [0.05] |
+| gxm, slot copy (series 1) | 59.37 [0.69] | 9.54 [0.02] | 31.70 [0.04] | 43.75 [0.07] |
+| gxm, zero-copy, recycled at the *fragment* notification (series 1) | 59.68 [0.23] | 10.27 [0.06] | 32.27 [0.05] | 36.56 [0.16] |
+| gxm, slot copy (series 2) | 59.73 [0.60] | 9.54 [0.02] | 31.66 [0.21] | 43.70 [0.23] |
+| **gxm, zero-copy, recycled at the vertex notification: this design** (series 2) | 59.42 [0.72] | **10.34** [0.04] | **32.24** [0.25] | **47.76** [0.13] |
+| the same with four recordings (`--recording-budget 4`, series 2) | 59.39 [0.56] | 10.35 [0.07] | 32.00 [0.20] | 47.68 [0.40] |
+
+Zero-copy gains 8.4% in the heavy scene (now 3.0% over GLES2), 1.8% in the garage (0.38 fps under GLES2, inside its
+0.47 spread) and 9.3% in gameplay (19.5% over GLES2). Recycling at the fragment notification instead starves the game
+thread of recordings whenever the GPU is the limiter (gameplay -16%), so item 4's vertex rule is what makes zero-copy
+pay; a fourth recording adds nothing. On the render thread (the renderer's scopes, ms a frame in 600-frame chunks) the
+copies go (scenes and draws 32.3 to 19.1 in frames 1200-1800, 9.3 to 5.0 in gameplay), but the readers of the arena
+now miss to uncached memory where they used to find the game thread's freshly written lines in the L2 cache (keys and
+plans 13.8 to 17.9 and 6.3 to 10.8, validation 4.0 to 4.2 and 1.5 to 1.8), so execute is 51.3 to 42.3 in frames
+1200-1800 and 17.5 to 17.8 in gameplay. The runs were drawn in place: the slots peaked at 672,576 bytes, uniform
+blocks only (6,054,244 with the copies), with no libgxm error from the arena's 4-byte-aligned streams and 2-byte-
+aligned index pointers, and two `--deterministic` runs, copy and zero-copy, wrote byte-identical probes at frames 400,
+1300, 1600 and 2000. Reading the vertex bytes where they are still cached (on the game thread
+while it appends them, or once per vertex buffer, M17-D12 lever 5) is the next render-thread lever. The heap's high
+water with the arenas out was 31,358,976 bytes obtained and 31,085,864 in use (the copy build: 56,524,800 and
+56,252,696), as item 6 predicts.
+
+Tests (M17-D18): doctests for `FrameList` on a block (append, allocate without zeroing, the spill to a heap vector,
+reset keeping the block), for `FrameQueue` lending each block to exactly one recording, and for the render loop's
+parking with a fake backend (fence 0 recycles at once; a parked recording returns only after its fence passed; with an
+empty queue the loop waits for the newest fence, never an older one); the recording shim asserts that every vertex
+stream and index pointer lies in a mapped range, that `sceGxmEndScene` passes both notifications, and that no recording
+is recycled before the vertex word reached its fence.
 
 ### M17-D6: uniforms by change frequency and placement
 
@@ -883,7 +1044,7 @@ option, these lines, the PSP2 SDK host tools a bank build needs (`psp2cgc`, `psp
      and the heavy scene, release and debug libgxm, against the GLES2 backend's `execute()` on the same
      synthetic frame lists in the same session. If native time per draw is not clearly under GLES2's and under
      M17-D4's budget, stop and revise the design.
-   - S6: GPU vertex-fetch cost of the census's peak frame geometry (estimated at about 5 MB; the census gives the figure) from uncached contiguous main memory against CDRAM, and a
+   - S6 (done 2026-10-17, M17-D5a): GPU vertex-fetch cost of the census's peak frame geometry (estimated at about 5 MB; the census gives the figure) from uncached contiguous main memory against CDRAM, and a
      GPU-mapped FrameList arena (the game thread writes geometry where the GPU reads it, no render-thread copy) as the
      measured alternative to M17-D5's copy.
    - S7: register, memory and default uniform placement of one static-binding NV2A program and one combiner program;
