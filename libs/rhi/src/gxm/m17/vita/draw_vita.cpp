@@ -328,6 +328,10 @@ void DrawEmitter::end_frame() {
     if (!frame_open_) return;
     slots_->end_frame();
     frame_open_ = false;
+    // A remembered NV2A program nothing else holds (the game deleted its shader) is let go, so its memory is not kept
+    // alive by this cache (KeyDeriver::release_unused_programs does the same for the keys).
+    for (InputsMemo& memo : inputs_memo_)
+        if (memo.snapshot && memo.snapshot.use_count() == 1) memo = InputsMemo{};
     const SlotStats slot_stats = slots_->stats();
     stats_.slot_overflows = slot_stats.overflows;
     stats_.slot_peak_bytes = std::max<uint64_t>(stats_.slot_peak_bytes, slot_stats.peak_frame_bytes);

@@ -469,6 +469,15 @@ KeyDeriver::ProgramMemo& KeyDeriver::program_memo(const std::shared_ptr<const Ve
     return programs_[index];
 }
 
+void KeyDeriver::release_unused_programs() {
+    // use_count() == 1: the memo's reference is the only one, and no other thread can make another from it.
+    for (size_t i = 0; i < kProgramMemoEntries; ++i)
+        if (programs_[i].snapshot && programs_[i].snapshot.use_count() == 1) {
+            programs_[i] = ProgramMemo{};
+            program_addresses_[i] = nullptr;
+        }
+}
+
 KeyId KeyDeriver::nv2a_key_id(ProgramMemo& memo, Lowering lowering, bool points) {
     KeyId& id = memo.keys[size_t(lowering)][points ? 1 : 0];
     if (id == 0) {

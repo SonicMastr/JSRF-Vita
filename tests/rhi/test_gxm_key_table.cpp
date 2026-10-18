@@ -274,6 +274,9 @@ TEST_CASE("derive_ids names the keys derive builds, over random frames whose pro
         }
         cached.apply_destroys(frame);
         fresh.apply_destroys(frame);
+        // As the renderer does at every frame's end. Some frames skip it, so programs are also pushed out of the memo
+        // by newer ones.
+        if (!rng.chance(4)) cached.release_unused_programs();
     }
     CHECK(cached.table().vertex_count() == vertex_ids.size());
     CHECK(cached.table().fragment_count() == fragment_ids.size());
@@ -381,4 +384,28 @@ TEST_CASE("blend_bits tells apart every pair of blend keys that compare unequal"
             CAPTURE(a); CAPTURE(b);
             CHECK((keys[a] == keys[b]) == (blend_bits(keys[a]) == blend_bits(keys[b])));
         }
+}
+
+TEST_CASE("the deriver lets go of a remembered program once nothing else holds it") {
+    KeyDeriver deriver;
+    std::weak_ptr<const VertexProgramSnapshot> watched;
+    {
+        Random rng{0x51};
+        const ProgramPool pool;
+        const auto snapshot = make_snapshot(pool.words[0], true);
+        watched = snapshot;
+        FrameList frame;
+        frame.begin_frame(1);
+        frame.begin_pass(Target::Backbuffer, ClearOp{});
+        bool deferred = false;
+        frame.draw(random_nv2a_draw(frame, snapshot, rng, deferred));
+        frame.end_pass();
+        frame.present();
+        deriver.derive_ids(frame, frame.draws()[0], false);
+        deriver.release_unused_programs();   // the frame and `snapshot` still hold it
+        CHECK_FALSE(watched.expired());
+    }
+    CHECK_FALSE(watched.expired());          // only the memo holds it now
+    deriver.release_unused_programs();
+    CHECK(watched.expired());
 }

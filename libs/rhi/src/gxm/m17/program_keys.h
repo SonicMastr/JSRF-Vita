@@ -109,6 +109,11 @@ public:
     DrawKeyIds derive_ids(const FrameList& frame, const DrawCall& draw, bool compat);
     const KeyTable& table() const { return table_; }
     KeyTable& table() { return table_; }
+    // Lets go of the remembered programs nothing else holds any more (the game deleted the shader and no queued frame
+    // draws it), so a deleted program's memory goes back to the heap within a frame or two instead of waiting to be
+    // pushed out of the memo. Only a cache entry is dropped: the next derive_ids of that program, should another
+    // snapshot take its address, starts from scratch. A renderer calls it once a frame.
+    void release_unused_programs();
 
     // Applies the frame's texture commands (create, update, destroy) in command order.
     void apply_texture_commands(const FrameList& frame);

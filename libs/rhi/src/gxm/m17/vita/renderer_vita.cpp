@@ -337,6 +337,7 @@ private:
 
         // 9. The destroys, after the last draw that could sample them.
         deriver_.apply_destroys(frame);
+        deriver_.release_unused_programs();
         for (const TextureId id : frame.texture_destroys())
             if (!destroy_texture(id, err)) return false;
         return true;
