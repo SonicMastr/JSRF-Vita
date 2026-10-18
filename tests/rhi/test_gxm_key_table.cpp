@@ -349,8 +349,12 @@ TEST_CASE("the key table gives one id per distinct key, keeps references valid a
     alpha.src = BlendFactor::SrcAlpha;
     blended.blend = blend_bits(alpha);
     CHECK(blended.blend != pair.blend);
-    CHECK(pairs.intern(pair, key_hash(pair)) != pairs.intern(blended, key_hash(blended)));
-    CHECK(pairs.intern(PairKey(pair), key_hash(pair)) == 1);
+    // Intern in two statements: the order in which the operands of `!=` are evaluated is unspecified (GCC takes the
+    // right one first), and which key gets the first id depends on it.
+    const KeyId pair_id = pairs.intern(pair, key_hash(pair));
+    const KeyId blended_id = pairs.intern(blended, key_hash(blended));
+    CHECK(pair_id != blended_id);
+    CHECK(pairs.intern(PairKey(pair), key_hash(pair)) == pair_id);
 }
 
 TEST_CASE("blend_bits tells apart every pair of blend keys that compare unequal") {
