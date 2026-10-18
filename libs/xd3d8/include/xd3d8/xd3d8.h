@@ -38,6 +38,12 @@ void set_services(const Services& services);
 // Publish the renderer's experimental owned-vertex capability before any
 // guest thread starts. Tests may change it only between synchronous draws.
 void set_gpu_vertex_recording(bool enabled);
+// Spec M18-D1 (--game-phase-timers, normal mode only): Swap calls `began` first thing and `ended` last thing, after its
+// vblank wait, with the number of the frame it presented; both on the game thread. They must not throw or take a lock
+// a guest thread may hold. Set before the guest runs; null: none (set_services leaves them as they are).
+using SwapBegan = void (*)();
+using SwapEnded = void (*)(uint64_t frame);
+void set_swap_observers(SwapBegan began, SwapEnded ended);
 
 const std::vector<xkrnl::XdkReplacement>& replacements();
 

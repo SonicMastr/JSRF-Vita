@@ -48,7 +48,12 @@ struct DrawTickConfig {
     uint32_t skip_every = 0;                      // skip ticks with tick % n == n - 1; 0 = off
     std::function<void(uint32_t tick)> on_tick;   // called first at every mode-0 tick with game+0x87E0
     uint32_t catch_up_ticks = 1;                  // --catch-up: most game ticks per shown frame; 1 = off
-    bool active() const { return skip_every != 0 || on_tick != nullptr || catch_up_ticks > 1; }
+    // --game-phase-timers (spec M18-D1, normal mode only): called first at every mode-0 tick with game+0x87E0, the end
+    // of the update phase (pacing/phase_timers.h). A plain function: it runs inside guest code.
+    void (*phase_tick)(uint32_t tick) = nullptr;
+    bool active() const {
+        return skip_every != 0 || on_tick != nullptr || catch_up_ticks > 1 || phase_tick != nullptr;
+    }
 };
 
 // Sets what the hook does. Called before the guest runs.

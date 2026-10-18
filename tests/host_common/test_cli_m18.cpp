@@ -63,3 +63,22 @@ TEST_CASE("M18-D10: --thread-census takes frame and tick windows on the PS Vita 
     CHECK_FALSE(parse({"jsrf", "--options", valueless.path.string()}, true, err));
     CHECK(err.find("needs a value") != std::string::npos);
 }
+
+TEST_CASE("M18-D10: --game-phase-timers is a normal-mode flag on both hosts, also in jsrf.cfg") {
+    std::string err;
+    for (const bool vita : {false, true}) {
+        auto o = parse({"jsrf", "--xbe", "d.xbe", "--game-phase-timers"}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->game_phase_timers);
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--game-phase-timers", "--deterministic"}, vita, err));
+        CHECK(err == "--game-phase-timers needs normal mode (it installs the draw-tick hook; it cannot be combined with "
+                     "--deterministic)");
+    }
+    const ConfigFile cfg("--xbe d.xbe\n--game-phase-timers\n");
+    auto o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->game_phase_timers);
+    const ConfigFile with_value("--xbe d.xbe\n--game-phase-timers on\n");
+    CHECK_FALSE(parse({"jsrf", "--options", with_value.path.string()}, true, err));
+    CHECK(err.find("takes no value") != std::string::npos);
+}

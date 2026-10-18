@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "pacing/draw_tick.h"
+#include "pacing/phase_timers.h"
 
 using host::pacing::DrawTickConfig;
 using host::pacing::DrawTickServices;
@@ -203,4 +204,38 @@ TEST_CASE("draw tick hook: install_draw_tick adds the game patch for catch-up an
     REQUIRE(replacements.size() == 1);
     CHECK(std::string(replacements[0].name) == "draw_tick");
     host::pacing::set_draw_tick(fake_services(), DrawTickConfig{});
+}
+
+namespace {
+std::vector<uint32_t> g_phase_ticks;
+void record_phase(uint32_t tick) {
+    // The phase observer runs first: before the observer and before game+0x74 can be set.
+    CHECK(g_observed.empty());
+    g_phase_ticks.push_back(tick);
+}
+}  // namespace
+
+TEST_CASE("M18-D1: the phase observer sees each tick first and makes the hook active on its own") {
+    DrawTickConfig config;
+    config.phase_tick = &record_phase;
+    CHECK(config.active());   // with skipping and catch-up off
+    config.on_tick = [](uint32_t tick) { g_observed.push_back(tick); };
+    host::pacing::set_draw_tick(fake_services(), config);
+    g_phase_ticks.clear();
+    reset_game(41, 0);
+    host::pacing::draw_tick_point();
+    CHECK(g_phase_ticks == std::vector<uint32_t>{41});
+    CHECK(g_observed == std::vector<uint32_t>{41});
+    CHECK(game_dword(host::pacing::kSkipPresentOffset) == 0);   // the timers never skip a draw
+    host::pacing::set_draw_tick(fake_services(), DrawTickConfig{});
+}
+
+TEST_CASE("M18-D1: draw_tick_config takes --game-phase-timers in normal mode only") {
+    host::Options o;
+    o.game_phase_timers = true;
+    CHECK(host::pacing::draw_tick_config(o).phase_tick == &host::pacing::phase_draw_tick);
+    CHECK(host::pacing::draw_tick_config(o).active());
+    o.deterministic = true;   // the command line refuses this pair; the hook refuses it too
+    CHECK(host::pacing::draw_tick_config(o).phase_tick == nullptr);
+    CHECK_FALSE(host::pacing::draw_tick_config(o).active());
 }

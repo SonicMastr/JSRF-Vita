@@ -123,6 +123,9 @@ struct Options {
     // --thread-census <windows>: per window, each thread's run time and CPU, each CPU's idle time and the hand-off
     // waits (host_common/thread_census.h). PS Vita only: a PC build refuses it (exit code 2).
     std::vector<MeasureWindow> thread_census_windows;
+    // --game-phase-timers: the update, draw and swap phases of each tick, and each CPU's idle time inside the draw
+    // phase, every 30 frames (host_common/pacing/phase_timers.h). Normal mode only: it installs the draw-tick hook.
+    bool game_phase_timers = false;
     // The options given that only the hybrid host has, because they patch or run the original x86 code (spec M14-D9),
     // or only its boot wires them (the draw-tick developer options, spec M16-D12): --check-layout, --ab, --ab-every,
     // --stack-scrub, --recompiled, --skip-draw-every, --tick-hash-log and --tick-dump, each once, in the order first

@@ -3,6 +3,8 @@
 #include <xkrnl/functions.h>
 
 #include <atomic>
+#include <string>
+#include <vector>
 
 #include "d3d_fixture.h"
 
@@ -173,4 +175,25 @@ TEST_CASE("Swap reports each presented frame to the frame_presented hook (spec M
     D3DDevice_Swap(0);
     D3DDevice_Swap(0);
     CHECK(g_presented == std::vector<uint64_t>{1, 2});
+}
+
+namespace {
+std::vector<std::string> g_swap_events;
+void swap_began() { g_swap_events.push_back("began"); }
+void swap_ended(uint64_t frame) { g_swap_events.push_back("ended " + std::to_string(frame)); }
+}  // namespace
+
+// Spec M18-D1 (--game-phase-timers): the draw phase ends at Swap's entry, and the swap phase at its exit, after the
+// pacing wait; the exit reports the frame Swap presented.
+TEST_CASE("M18-D1: Swap calls its observers first and last, once each, with the frame it presented") {
+    D3dFixture f;
+    create_jsrf_device();
+    g_swap_events.clear();
+    xd3d8::set_swap_observers(&swap_began, &swap_ended);
+    const DWORD first = D3DDevice_Swap(0);
+    const DWORD second = D3DDevice_Swap(0);
+    xd3d8::set_swap_observers(nullptr, nullptr);
+    D3DDevice_Swap(0);   // none once cleared
+    CHECK(g_swap_events == std::vector<std::string>{"began", "ended " + std::to_string(first), "began",
+                                                     "ended " + std::to_string(second)});
 }

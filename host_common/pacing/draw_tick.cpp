@@ -10,6 +10,7 @@
 #include <atomic>
 
 #include "log.h"
+#include "pacing/phase_timers.h"
 
 namespace host::pacing {
 namespace {
@@ -44,6 +45,8 @@ uint64_t XCDECL draw_tick_point() {
     // 0x00013A80 runs with the object (0x00013F80 passes *(0x0022FCE0)), so this is only a guard.
     if (game == 0) return stamp;
     const uint32_t tick = dword(game + kGameTickOffset);
+    // Spec M18-D1: the update phase ends here (--game-phase-timers), before anything else the hook does.
+    if (g_config.phase_tick) g_config.phase_tick(tick);
     g_tick_count.fetch_add(1, std::memory_order_relaxed);
     if (g_config.on_tick) g_config.on_tick(tick);
     uint32_t& skip_present = dword(game + kSkipPresentOffset);
@@ -81,6 +84,8 @@ DrawTickConfig draw_tick_config(const Options& o, std::function<void(uint32_t ti
     // Deterministic mode must stay a function of the input: the command line refuses --catch-up above 1 there, and the
     // Vita's default resolves to 1, so this is only a guard.
     config.catch_up_ticks = o.deterministic ? 1 : o.catch_up_ticks;
+    // Spec M18-D1: the phase timers, normal mode only (the command line refuses them with --deterministic; a guard).
+    if (o.game_phase_timers && !o.deterministic) config.phase_tick = &phase_draw_tick;
     return config;
 }
 
@@ -97,6 +102,13 @@ void install_draw_tick(const DrawTickConfig& config, std::vector<lockstep::GameR
     if (config.catch_up_ticks > 1)
         log::write(log::Level::Info, "catch-up: up to %u game ticks per shown frame (spec M16-D12)",
                    unsigned(config.catch_up_ticks));
+    if (config.phase_tick) {
+        // The timers exist before the guest runs, so the game thread never constructs them (phase_timers.h).
+        phase_timers();
+        xd3d8::set_swap_observers(&phase_swap_began, &phase_swap_ended);
+        log::write(log::Level::Info, "phase timers: update, draw and swap every 30 frames, draw-phase idle %s (spec M18-D1)",
+                   read_cpu_idle().cpus ? "per CPU" : "not on this platform");
+    }
 }
 
 }  // namespace host::pacing

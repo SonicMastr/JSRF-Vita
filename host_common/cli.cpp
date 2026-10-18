@@ -90,7 +90,7 @@ bool on_off_option(std::string_view name) {
 bool flag_option(std::string_view option) {
     constexpr std::string_view flags[] = {"--check-layout", "--hidden-window", "--deterministic", "--unpaced",
                                           "--mute", "--stack-scrub", "--gpu-vertices", "--stock-clocks",
-                                          "--gxm-strict-bank", "--gxm-gles2-compat"};
+                                          "--gxm-strict-bank", "--gxm-gles2-compat", "--game-phase-timers"};
     for (std::string_view flag : flags)
         if (option == flag) return true;
     return on_off_option(option_name(option));
@@ -167,7 +167,7 @@ const char* const kUsage =
     "            [--record-frames <first>-<last> --record-dir <folder> (needs --deterministic; writes game data, keep it outside the repository)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
-    "            [--thread-census <first>-<last>|t<first>-<last>[,...] (PS Vita only)]\n"
+    "            [--thread-census <first>-<last>|t<first>-<last>[,...] (PS Vita only)] [--game-phase-timers (normal mode)]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -343,6 +343,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             o.tick_dump = tick;
             continue;
         }
+        if (a == "--game-phase-timers") { o.game_phase_timers = true; continue; }
         if (a == "--gpu-vertices") { o.gpu_vertices = true; continue; }
         if (a == "--stock-clocks") { o.stock_clocks = true; continue; }
         if (a == "--renderer") {
@@ -642,6 +643,12 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         return std::nullopt;
     }
     if (!have_catch_up) o.catch_up_ticks = o.deterministic ? 1 : default_catch_up;
+    // Spec M18-D9: the timers install the draw-tick hook, and only runs without it stay byte-identical (draw_tick.h).
+    if (o.game_phase_timers && o.deterministic) {
+        err = "--game-phase-timers needs normal mode (it installs the draw-tick hook; it cannot be combined with "
+              "--deterministic)";
+        return std::nullopt;
+    }
     if (o.dump_frame && !o.deterministic) {
         err = "--dump-frame needs --deterministic";
         return std::nullopt;

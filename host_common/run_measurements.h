@@ -28,6 +28,7 @@ private:
     const rhi::FrameQueue& queue_;
     RenderLoopCounters counters_;
     CensusWindows census_;
+    bool phase_timers_;   // --game-phase-timers: log each window the game thread finished
 };
 
 }  // namespace host

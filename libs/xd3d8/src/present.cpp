@@ -14,6 +14,8 @@ namespace xd3d8 {
 namespace {
 
 Services g_services;
+SwapBegan g_swap_began = nullptr;   // spec M18-D1's phase timers (set_swap_observers)
+SwapEnded g_swap_ended = nullptr;
 
 float channel(D3DCOLOR color, int shift) {
     return float((color >> shift) & 0xFF) / 255.0f;
@@ -27,6 +29,10 @@ void set_services(const Services& services) {
     detail::attach_default_state_tables(services.d3d_tables);
 }
 void set_gpu_vertex_recording(bool enabled) { g_services.gpu_vertex_recording = enabled; }
+void set_swap_observers(SwapBegan began, SwapEnded ended) {
+    g_swap_began = began;
+    g_swap_ended = ended;
+}
 
 namespace detail {
 bool gpu_vertex_recording_enabled() { return g_services.gpu_vertex_recording; }
@@ -62,6 +68,8 @@ void XBOXAPI D3DDevice_Clear(DWORD Count, GuestPtr<const D3DRECT>, DWORD Flags, 
 }
 
 DWORD XBOXAPI D3DDevice_Swap(DWORD) {
+    // Spec M18-D1: the draw phase ends here (--game-phase-timers).
+    if (g_swap_began) g_swap_began();
     // Every flag the game passes (0, 2 = BYPASSCOPY, 4 = FINISH; notes §2.4) presents the frame.
     detail::Device& d = detail::device();
     rhi::FrameList frame = detail::finish_frame();
@@ -80,6 +88,8 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     // flip two Swaps back (its fence ring, 0x00198F10; spec M16-D11), which wait_for_swap models in normal mode; in
     // deterministic mode it waits for the next field, as before.
     if (d.params.FullScreen_PresentationInterval == kPresentIntervalOne) d.vblank.wait_for_swap();
+    // Spec M18-D1: and the swap phase here, after the pacing wait.
+    if (g_swap_ended) g_swap_ended(d.frames_presented);
     return DWORD(d.frames_presented);
 }
 
