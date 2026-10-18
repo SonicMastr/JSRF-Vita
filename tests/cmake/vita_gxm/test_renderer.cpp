@@ -145,6 +145,49 @@ GXM_TEST("a frame runs end to end: scenes paired, serials in order, the present 
     require_clean();
 }
 
+GXM_TEST("every scene draws with libgxm's 1e-5 W clamp on, on a colour target and on the back buffer, in both modes") {
+    // Spec M17-D4 (amended 2026-10-18): libgxm divides by w (after the W clamp) before the MTE's back-face and
+    // off-screen culls (GPU User's Guide, MTE; context.h, sceGxmSetViewport). With the clamp off, a vertex behind the
+    // camera (w < 0, which the fixed-function programs and the NV2A tail both pass on) lands mirrored through the screen
+    // centre, and near-camera triangles of the ground and walls were culled whole. The clamp is libgxm's default
+    // (context.h: value 1e-5, enabled); the renderer enables it after every sceGxmBeginScene, in both modes, and never
+    // changes its value or turns it off.
+    for (const bool compat : {false, true}) {
+        Rig rig;
+        rig.options.gxm_gles2_compat = compat;
+        const FrameList frame = synthetic_frame(1);   // a colour-target pass, a back-buffer pass, the present
+        rig.bank.expect(frame, compat);
+        rig.create_ok();
+        shim_set_auto_complete_on_wait(true);
+        const size_t start = shim_calls().size();
+        execute_ok(*rig.renderer, frame);
+        const std::string mode = compat ? "compat: " : "normal: ";
+        // Each scene's draws, and the clamp calls made between its sceGxmBeginScene and its first draw.
+        size_t scenes_with_draws = 0;
+        const std::vector<GxmCall>& calls = shim_calls();
+        for (size_t i = start; i < calls.size(); ++i) {
+            if (calls[i].name != "sceGxmBeginScene") continue;
+            const size_t end = shim_find("sceGxmEndScene", i);
+            require(end != SIZE_MAX, mode + "every scene ends");
+            const size_t first_draw = shim_find("sceGxmDraw", i);
+            if (first_draw > end) continue;
+            ++scenes_with_draws;
+            const size_t present = shim_find("sceGxmDisplayQueueAddEntry", end);
+            const bool is_present_scene = present != SIZE_MAX && shim_find("sceGxmBeginScene", end) > present;
+            if (is_present_scene) continue;   // the present's quad has w = 1; the clamp the earlier scenes set stays
+            const size_t enable = shim_find("sceGxmSetWClampEnable", i);
+            require(enable < first_draw, mode + "the scene sets the W clamp before its first draw");
+            require(calls[enable].args[1] == uint64_t(SCE_GXM_WCLAMP_MODE_ENABLED), mode + "the W clamp is enabled");
+        }
+        require(scenes_with_draws == 3, mode + "the target pass, the back-buffer pass and the present drew");
+        for (size_t i = start; i < calls.size(); ++i)
+            require(calls[i].name != "sceGxmSetWClampEnable" || calls[i].args[1] == uint64_t(SCE_GXM_WCLAMP_MODE_ENABLED),
+                    mode + "the W clamp is never turned off");
+        require(count_named("sceGxmSetWClampValue") == 0, mode + "the clamp value stays libgxm's default, 1e-5");
+        require_clean();
+    }
+}
+
 GXM_TEST("a frame's updates apply before its first draw, so draws around an update bind the same texels") {
     // Spec M17-D4: "A frame's texture creates and uploads run before its first draw", as the GLES2 backend orders them.
     // A draw recorded before an update therefore samples the update's texels. Copy on write (M17-D7) protects only

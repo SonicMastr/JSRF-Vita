@@ -164,7 +164,7 @@ fixtures against the reference instead, and a kept D12 lever that changes pixels
 | depth store across frames | always stored at a frame's last scene (M17-D4a) | lost (row above) | covered by the depth row |
 | viewport origin (amended 2026-10-18, D15.5) | float: a fixed-function draw's viewport starts at the NV2A screen-space offset 0.53125 (`xd3d8` `draw_state.cpp` `viewport`), as on the NV2A and SDL GPU | `glViewport` takes integers: `GLint(0.53125)` is 0, so every fixed-function draw lands 0.53 px up and left of GXM's (`gles2_backend.cpp`) | GXM truncates the origin toward zero (`state_shadow.h` `draw_viewport`) |
 | vertex arithmetic (amended 2026-10-18, D15.5) | the bank's fixed-function programs (psp2cgc `-O3`, fast math) sum `v × M` as `r3 + z·r2 + y·r1 + x·r0` in three MADs | vitaGL compiles `fixed.vert.glsl` at `-O1` (the seed's records): `((x·r0 + y·r1) + z·r2) + r3`, each product and sum rounded, so 87% of a garage frame's fixed-function vertices land in other last bits; x and y move by about 1e-4 px, too little to flip coverage, but depth does too, and a shadow volume's GreaterEqual test against a nearly equal scene depth flips pixels along the volume's intersections with the walls (spikes note, "D15.5 drop-free") | GXM draws every fixed-function draw with its key's GLES2-arithmetic twin (`FixedVertexKey::gles2_arithmetic`: `mul(v, float4x4(rows))` for the position, normal and texture matrices, as vitaGL's translation writes `m * v`), which the bank compiles at vitaGL's `-O1 -bestprecision -fastmath`: the same instructions as GLES2's program; and every NV2A draw with its key's twin (`VertexProgramKey::gles2_arithmetic`), the same Cg compiled at GLES2's NV2A settings (`-O1 -bestprecision -nofastmath`): the bank's `-O3` compile computes the window tail's depth as `p.z × (rcp(t.z) × w)`, GLES2's as `(p.z × rcp(t.z)) × w`. The collector records the twins of the keys a run draws (the XBE scan adds none), and the bank's cost rules do not apply to them (bank formats 3 and 4) |
-| W clamp (amended 2026-10-18, D15.5) | off every scene: the NV2A tail clamps w itself (`notes/2026-10-10-m16-gxm-vertices.md`) | libgxm's default 1e-5 clamp stays on: the production archive is built without `DISABLE_W_CLAMPING` (`scripts/build_vitagl.sh`; vitaGL `gxm.c`), so a primitive reaching w near or below 0 projects differently | GXM leaves the clamp on (`draw_vita.cpp` `scene_began`) |
+| W clamp (amended 2026-10-18 twice: D15.5, then the vanishing ground) | on every scene at libgxm's 1e-5 default, in both modes (M17-D4): the GPU divides by w before its back-face and off-screen culls, so with the clamp off a vertex behind the camera landed mirrored and near-camera ground and walls were culled or misplaced (`notes/2026-10-17-m17-gxm-spikes.md`, "The W clamp and the vanishing ground") | the same: the production archive is built without `DISABLE_W_CLAMPING` (`scripts/build_vitagl.sh`; vitaGL `gxm.c`) | none: no difference remains |
 
 ### M17-D2: one owner, one immediate context, a synchronous execute
 
@@ -273,10 +273,18 @@ The **GXM traps** found on the device are part of the shadow's tests: polygon mo
 points need PSIZE (`2026-10-11-m16-gxm-points.md`); scalar and float2 attributes reflect as four components; a zero
 colour mask disables the fragment program, which loses the alpha discard and the depth/stencil effects of a program
 that discards or replaces depth, so a draw with a zero mask keeps its program and is drawn with ZERO/ONE ADD blending
-(`2026-10-10-m16-gxm-raster.md`; a program without discard, such as the clear program of M17-D4a, loses nothing); the default 1e-5 W clamp is disabled (with the two-sided state) after every `sceGxmBeginScene`, the form the M16 code validated on the device, by
-`DrawEmitter::scene_began` alone (two void calls a scene; it drops to once if the devkit shows BeginScene keeps it), and
+(`2026-10-10-m16-gxm-raster.md`; a program without discard, such as the clear program of M17-D4a, loses nothing); libgxm's
+W clamp is enabled at its 1e-5 default (and two-sided rendering disabled) after every `sceGxmBeginScene`, in every mode,
+by `DrawEmitter::scene_began` alone (two void calls a scene), and nothing turns it off or changes its value; and
 `sceGxmProgramGetSize` excludes 4-byte padding (`2026-10-10-m16-gxm-vertices.md`); viewport admission is not tied to
-attachment size (`2026-10-11-m16-gxm-viewport.md`).
+attachment size (`2026-10-11-m16-gxm-viewport.md`). The W clamp was amended 2026-10-18: M16 turned it off as a second
+copy of the NV2A tail's w clamp, but the GPU divides by the (clamped) w before its back-face and off-screen culls and
+before clipping (GPU User's Guide, MTE; `context.h`, `sceGxmSetViewport`), and every vertex family hands it a negative w
+for a vertex behind the camera (the fixed-function and pre-transformed programs pass the D3D clip w on, the NV2A tail keeps
+w's sign). With the clamp off such a vertex lands mirrored through the screen centre, so a large near-camera triangle of
+the ground or a wall was culled for the wrong winding or drawn above the horizon: the user saw ground and walls vanish at
+some camera angles. The evidence (a PC model of the cull over recorded frames, the device fixtures' camera-plane family,
+probes before and after) is in `notes/2026-10-17-m17-gxm-spikes.md`, "The W clamp and the vanishing ground".
 
 **Render-thread budget**: the backend's own work in `execute()` (the walk, state deltas, slot copies, uniform blocks,
 libgxm calls) stays under 1.0 ms per 100 draws plus 2.0 ms per MiB copied into the frame slot, measured on the devkit

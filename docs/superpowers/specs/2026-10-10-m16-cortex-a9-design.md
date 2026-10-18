@@ -767,6 +767,11 @@ after any mid-scene flush, and release after context draining/unbinding.
 Missing entries, numeric rejections and exhausted keys use counted bounded
 CPU fallback; driver failures drain instead of retrying partial handles.
 The SDK's default 1e-5 W clamp must be disabled when the NV2A tail clamps W.
+(Amended 2026-10-18: wrong, and reversed. The tail keeps w's sign, and the GPU
+divides by w before its back-face and off-screen culls, so with the clamp off a
+vertex behind the camera lands mirrored and near-camera triangles are culled.
+The clamp stays on at its 1e-5 default; spec M17-D4 and the M17 spikes note,
+"The W clamp and the vanishing ground", have the evidence.)
 Native Cg conversion uses clip Z `2*depth-W` for the diagnostic GXM viewport's
 0.5/0.5 depth transform. CPU fallback retains ordinary RHI clip depth; its
 fixed GXM vertex entry applies that conversion once. SDK program size excludes

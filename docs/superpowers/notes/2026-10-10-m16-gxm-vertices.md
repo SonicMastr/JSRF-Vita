@@ -73,7 +73,11 @@ Two SDK details were checked on the installed headers and actual device:
   Checking raw file length for equality rejected valid compiled programs.
 - `gxm/context.h` documents the initial enabled W clamp at 1e-5. The native
   diagnostic path disables it because its NV2A tail already clamps W; a
-  second clamp would change small-W geometry.
+  second clamp would change small-W geometry. (Corrected 2026-10-18: the
+  tail keeps w's sign, and the GPU culls on positions divided by w, so with
+  the clamp off a vertex behind the camera lands mirrored and near-camera
+  ground and walls are culled. Both GXM paths now leave the clamp on; see
+  the M17 spikes note, "The W clamp and the vanishing ground".)
 
 ## Actual RHI device evidence
 

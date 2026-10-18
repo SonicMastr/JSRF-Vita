@@ -470,8 +470,10 @@ bool Diagnostic::execute(const FrameList& frame, std::string& err) {
                 slots_.abort(lease); failed_ = true; break;
             }
             scene_open_ = true;
-            // SDK context.h: NV2A already performs its signed W clamp.
-            sceGxmSetWClampEnable(context_, SCE_GXM_WCLAMP_MODE_DISABLED);
+            // libgxm's 1e-5 W clamp stays on (its default, SDK context.h), as in the M17 renderer (spec M17-D4, amended
+            // 2026-10-18): the GPU divides by w before it culls and clips, so a vertex behind the camera (the NV2A tail
+            // keeps w's sign) would otherwise land mirrored and cull near-camera triangles.
+            sceGxmSetWClampEnable(context_, SCE_GXM_WCLAMP_MODE_ENABLED);
             last_vertex = nullptr; last_raster.reset(); last_polygon.reset();
             if (!clear(op, target_viewport, lease, err)) { failed_ = true; break; }
             continue;
