@@ -233,4 +233,9 @@ FIXTURES = [
      "asm": ["mov ecx, dword ptr [esp + 4]", "sub ecx, 2", "jb 0x1360c", "xor eax, eax", "ret",
              "jmp dword ptr [ecx*4 + 0x201c8]", "mov eax, 0x3d", "ret", "mov eax, 0x3e", "ret"],
      "data": {0x000201C0: [0x00013613, 0x00013619]}},
+    # Two starts that overlap, as Ghidra's FUN_00100000 lies inside 0x000FFFD0's MOVZX at 0x000FFFFF: overlapped's
+    # MOV's immediate begins with C3, so 0x00013701 is a start too, of a RET. 0x00013700's translation decodes over it,
+    # so it is demoted: neither a function start nor call-only, never patched.
+    {"name": "overlapped", "address": 0x00013700, "entries": [0x00013700, 0x00013701],
+     "code": "B8C3000000 C3", "asm": ["mov eax, 0xc3", "ret"]},
 ]

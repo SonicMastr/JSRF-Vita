@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <iterator>
 #include <sstream>
+#include <utility>
 
 #include "game/hybrid/recomp_rows.h"
 #include "patch/game_replacements.h"
@@ -79,6 +81,18 @@ RecompiledPlan plan_recompiled(std::span<const game::recomp::DispatchEntry> chos
         const std::span<const uint8_t> file = original(address, kJmpBytes);
         return !now || file.size() != kJmpBytes || std::memcmp(now, file.data(), kJmpBytes) != 0;
     };
+    // Each translation's entry, with the furthest end of the code decoded from any entry at or below it: one lookup
+    // then says whether an address lies inside an earlier entry's code.
+    std::vector<std::pair<uint32_t, uint32_t>> code_ends;   // (entry, furthest end of code up to it)
+    code_ends.reserve(translations.size());
+    for (const game::recomp::DispatchEntry& e : translations) code_ends.emplace_back(e.address, e.address + e.code_bytes);
+    std::sort(code_ends.begin(), code_ends.end());
+    for (size_t i = 1; i < code_ends.size(); ++i)
+        code_ends[i].second = std::max(code_ends[i].second, code_ends[i - 1].second);
+    const auto inside_other_code = [&](uint32_t address) {
+        const auto at_or_after = std::lower_bound(code_ends.begin(), code_ends.end(), std::make_pair(address, 0u));
+        return at_or_after != code_ends.begin() && std::prev(at_or_after)->second > address;
+    };
     // The entries only translations reach: always on, never patched.
     for (const game::recomp::DispatchEntry& row : translations) {
         if (row.flags & game::recomp::kEntryCallOnly) continue;
@@ -96,6 +110,10 @@ RecompiledPlan plan_recompiled(std::span<const game::recomp::DispatchEntry> chos
         }
         const uint8_t* now = mem.ptr(row.address, kJmpBytes);
         plan.on.push_back(row);
+        if (inside_other_code(row.address)) {
+            plan.inside.push_back(row.address);
+            continue;
+        }
         // The next known start after this one: a JMP's 5 bytes must not reach it.
         const auto next = std::upper_bound(starts.begin(), starts.end(), row.address);
         if (next != starts.end() && *next < row.address + kJmpBytes) continue;

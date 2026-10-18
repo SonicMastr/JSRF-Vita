@@ -23,10 +23,16 @@ struct DispatchEntry {
     // The bytes the original's RET pops besides the return address (its RET n), or kRetUnknown (0xFFFFFFFF) when it
     // has no RET of its own: a host checks that an override pops the same (spec M14-D11).
     uint32_t ret_bytes = 0xFFFFFFFFu;
+    // The bytes of code the translation decoded from the entry with no gap (0: unknown). A translation stops at every
+    // other entry it reaches, so another entry inside them lies inside one of this function's instructions: the
+    // hybrid host never patches it (docs/superpowers/notes/2026-10-18-recomp-table-coverage.md).
+    uint32_t code_bytes = 0;
 };
 constexpr uint32_t kRetUnknown = 0xFFFFFFFFu;
-// The address starts a function (symbols/functions.csv or discovered_functions.csv); otherwise it is an entry inside
-// one that calls and jumps reach (spec M13-D7).
+// The address starts a function (symbols/functions.csv, discovered_functions.csv, or one the translator found);
+// otherwise it is an entry inside one that calls and jumps reach (spec M13-D7), or a start that lies inside another
+// function's instruction (Ghidra made FUN_00100000 inside 0x000FFFD0's MOVZX from a constant), which the translator
+// demotes.
 constexpr uint32_t kEntryFunctionStart = 1;
 // A function start that code reaches only by CALL, never by a jump or by falling into it, so x86 code that reaches it
 // always has its return address at ESP: the hybrid host may patch it (spec M13-D11).

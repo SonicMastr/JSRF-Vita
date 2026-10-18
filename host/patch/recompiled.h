@@ -25,6 +25,8 @@ struct RecompiledPlan {
     std::vector<game::recomp::DispatchEntry> on;        // the rows whose translations run
     std::vector<game::recomp::DispatchEntry> patched;   // those of them x86 callers reach through a JMP
     std::vector<uint32_t> owned;                        // left out: another patch is already at the address
+    std::vector<uint32_t> inside;                       // call-only rows inside another translation's code: on,
+                                                        // never patched
 };
 
 // Decides each row:
@@ -35,7 +37,10 @@ struct RecompiledPlan {
 //   may have something other than a return address at ESP, so it is never patched;
 // - a chosen call-only start is on, and patched too unless another known start (`starts`, sorted) lies inside its
 //   first 5 bytes, or the function (`size_of`, 0 when unknown) is shorter than 5 bytes and the rest are not padding
-//   (CC or 90): a JMP there would cut into other code.
+//   (CC or 90): a JMP there would cut into other code;
+// - nor when it lies inside the code another translation decoded from its entry (DispatchEntry::code_bytes): it is
+//   inside one of that function's instructions (Ghidra's FUN_00100000 inside 0x000FFFD0's MOVZX at 0x000FFFFF), and a
+//   JMP there would cut into it. The translator demotes such a start; this check holds a stale translation to that.
 // `translations` is every entry of the translation, `chosen` those --recompiled names.
 RecompiledPlan plan_recompiled(std::span<const game::recomp::DispatchEntry> chosen,
                                std::span<const game::recomp::DispatchEntry> translations,

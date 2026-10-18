@@ -84,10 +84,12 @@ class CommittedTranslation(unittest.TestCase):
         self.assertIn("#define JSRF_RC_TAIL(target, fn) fn##_slot(c)", header)
         dispatch = (GENERATED / "recomp_dispatch.cpp").read_text(encoding="utf-8")
         self.assertIn("Function f_00011000_slot = f_00011000;", dispatch)
-        # The last field is the bytes the function's RET pops besides the return address: add_args's RET pops none,
-        # sum_dwords's RET 8 eight. A host checks an override's pops against it (spec M14-D11).
-        self.assertIn("{0x00011000u, f_00011000, 3u, &f_00011000_slot, 0u},", dispatch)
-        self.assertIn("{0x00011200u, f_00011200, 3u, &f_00011200_slot, 8u},", dispatch)
+        # The fifth field is the bytes the function's RET pops besides the return address: add_args's RET pops none,
+        # sum_dwords's RET 8 eight. A host checks an override's pops against it (spec M14-D11). The last is the bytes
+        # of code its translation decoded from the entry with no gap (9 and 25), inside which the hybrid host
+        # patches no other start.
+        self.assertIn("{0x00011000u, f_00011000, 3u, &f_00011000_slot, 0u, 9u},", dispatch)
+        self.assertIn("{0x00011200u, f_00011200, 3u, &f_00011200_slot, 8u, 25u},", dispatch)
 
     def test_every_function_reaches_guest_memory_through_its_own_memory_value(self):
         # Spec M16-D9: a native build holds the guest base in a local, so a guest store cannot make the compiler
@@ -147,8 +149,26 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        # 50 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
-        self.assertEqual(len(self.bodies), 51)
+        # 52 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
+        self.assertEqual(len(self.bodies), 53)
+
+    def test_a_start_inside_another_functions_instruction_is_demoted(self):
+        # overlapped: 0x00013701 lies inside the MOV at 0x00013700, as Ghidra's FUN_00100000 lies inside
+        # 0x000FFFD0's MOVZX. It keeps its translation (x86 code that reached it would run those bytes so), but is
+        # neither a function start nor call-only, so the hybrid host never patches a JMP into the other's MOV.
+        self.assertEqual(self.t.demoted, {0x00013701: (0x00013700, 0x00013700)})
+        self.assertEqual(self.t.entry_flags_of(0x00013701), 0)
+        self.assertEqual(self.t.entry_flags_of(0x00013700), 3)
+        self.assertIn(0x00013701, self.bodies)
+        with tempfile.TemporaryDirectory() as out:
+            recomp.write_outputs(out, self.t, self.bodies, 1)
+            manifest = (Path(out) / "recomp_manifest.txt").read_text(encoding="utf-8")
+            self.assertIn("demoted 0x00013701: inside the instruction at 0x00013700 of 0x00013700", manifest)
+
+    def test_each_entry_gives_the_bytes_of_code_decoded_from_it_with_no_gap(self):
+        self.assertEqual(self.t.code_bytes_of(0x00013700), 6)    # MOV, RET
+        self.assertEqual(self.t.code_bytes_of(0x00013701), 1)    # RET
+        self.assertEqual(self.t.code_bytes_of(0x00011800), 0x25)  # switch3, its cases and its default
 
     def test_only_the_flags_a_later_instruction_reads_are_computed(self):
         # compare_both: CMP, then SETL (SF, OF) and SETB (CF). ZF and PF are never read.
@@ -492,6 +512,54 @@ class GapDiscovery(unittest.TestCase):
         self.assertIn(0x11090, t.failures)
         self.assertNotIn(0x11090, bodies)
         self.assertEqual(t.fatal_failures(), {})
+
+
+def claim_program():
+    """A function Ghidra made from a constant, as FUN_00100000 from `test eax, 0x100000` at 0x0001350E: its start
+    lies inside an instruction of a function only a data pointer reaches, as 0x000FFFD0 from the vtable 0x001D1CB0.
+         0x11000 A (known)   xor eax, eax; ret
+         0x11010 V           mov eax, 0xc3; ret          the MOV's immediate begins with C3
+         0x11011 B (known)   ret                         Ghidra's function, inside V's MOV
+         0x11020 C (known)   push 0x11011; pop eax; ret  the constant that made B (an immediate, not a call)"""
+    code = bytearray(b"\xCC" * 0x200)
+    for address, hex_bytes in ((0x11000, "33C0 C3"), (0x11010, "B8C3000000 C3"), (0x11020, "6811100100 58 C3")):
+        b = bytes.fromhex(hex_bytes.replace(" ", ""))
+        code[address - 0x11000:address - 0x11000 + len(b)] = b
+    image = GapImage([(0x11000, bytes(code)), (0x20000, (0x11010).to_bytes(4, "little"))])
+    from image import Function
+    functions = {0x11000: Function(0x11000, 3, "game", "A", ".text"),
+                 0x11011: Function(0x11011, 1, "game", "B", ".text"),
+                 0x11020: Function(0x11020, 7, "game", "C", ".text")}
+    return image, fx.FixtureProgram(functions, {})
+
+
+class ClaimedStarts(unittest.TestCase):
+    def test_a_pointer_target_whose_instruction_runs_over_a_known_start_claims_that_start_s_code(self):
+        import flow as fl
+        import gaps
+        image, program = claim_program()
+        code_of = {0x11000: {0x11000, 0x11002}, 0x11011: {0x11011}, 0x11020: {0x11020, 0x11025, 0x11026}}
+        known_code = set().union(*code_of.values())
+        claimed = {}
+        found = gaps.discover(image, program, fl.Decoder(image), [], known_code=known_code, code_of=code_of,
+                              claimed=claimed)
+        self.assertEqual(sorted(found), [0x11010])
+        self.assertEqual(found[0x11010].size, 6)
+        self.assertEqual(claimed, {0x11011: (0x11010, 0x11010)})
+        # Without the known functions' code by start, the MOV runs into known code and V is no function.
+        self.assertEqual(gaps.discover(image, program, fl.Decoder(image), [], known_code=known_code), {})
+
+    def test_the_translation_finds_the_function_and_demotes_the_start_inside_it(self):
+        image, program = claim_program()
+        t = recomp.Translation(image, program, set(program.functions), discover_origins={"game"})
+        t.build_flows()
+        t.summarise_x87()
+        bodies = t.emit_all()
+        self.assertIn(0x11010, bodies)
+        self.assertEqual(t.demoted, {0x11011: (0x11010, 0x11010)})
+        self.assertEqual(t.entry_flags_of(0x11011), 0)
+        self.assertEqual(t.entry_flags_of(0x11010), 1)   # found: a start, never call-only
+        self.assertEqual(t.code_bytes_of(0x11010), 6)
 
 
 class Refusals(unittest.TestCase):

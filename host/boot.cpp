@@ -587,8 +587,10 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         if (!patch::apply_recompiled(recompiled_plan, mem, rt.arena(), err, &rt.patch_log()))
             return fail(err + " (" + cert + ")");
         log::write(log::Level::Info,
-                   "recomp: %zu translations on, %zu of them patched; %zu addresses left to other patches",
-                   recompiled_plan.on.size(), recompiled_plan.patched.size(), recompiled_plan.owned.size());
+                   "recomp: %zu translations on, %zu of them patched; %zu addresses left to other patches; %zu inside "
+                   "another translation's code",
+                   recompiled_plan.on.size(), recompiled_plan.patched.size(), recompiled_plan.owned.size(),
+                   recompiled_plan.inside.size());
         if (!recompiled_ab_names.empty()) {
             patch::RecompiledAbConfig ab;
             for (const std::string& name : recompiled_ab_names) {

@@ -821,13 +821,32 @@ TEST_CASE("recomp: the dispatch table finds every entry point for indirect calls
     CHECK(rc::find_function(0x00011001) == nullptr);
     CHECK(rc::find_function(0x00013180) == &gen::f_00013180);   // a jump table's row outside its function
     // Flags: a function start, reached only by CALL; flags_entry is jumped into by less_than_5; outside_case starts
-    // no known function and is reached by a jump.
+    // no known function and is reached by a jump; 0x00013701 lies inside overlapped's MOV at 0x00013700, so it is
+    // demoted, and the six bytes of code decoded from 0x00013700 cover it.
     size_t count = 0;
     const rc::DispatchEntry* entries = rc::dispatch_entries(&count);
     for (size_t i = 0; i < count; ++i) {
-        if (entries[i].address == 0x00011000)
+        if (entries[i].address == 0x00011000) {
             CHECK(entries[i].flags == (rc::kEntryFunctionStart | rc::kEntryCallOnly));
+            CHECK(entries[i].code_bytes == 9u);
+        }
         if (entries[i].address == 0x00011E80) CHECK(entries[i].flags == rc::kEntryFunctionStart);
         if (entries[i].address == 0x00013180) CHECK(entries[i].flags == 0u);
+        if (entries[i].address == 0x00013700) {
+            CHECK(entries[i].flags == (rc::kEntryFunctionStart | rc::kEntryCallOnly));
+            CHECK(entries[i].code_bytes == 6u);
+        }
+        if (entries[i].address == 0x00013701) CHECK(entries[i].flags == 0u);
     }
+}
+
+TEST_CASE("recomp: a start inside another function's instruction keeps the translation of the bytes there") {
+    Call outer({});
+    gen::f_00013700(outer.c);   // mov eax, 0xc3; ret
+    CHECK(outer.c.eax == 0xC3u);
+    Call inner({});
+    inner.c.eax = 7;
+    gen::f_00013701(inner.c);   // the C3 inside the MOV: ret
+    CHECK(inner.c.eax == 7u);
+    CHECK(inner.popped(0) == 0);
 }

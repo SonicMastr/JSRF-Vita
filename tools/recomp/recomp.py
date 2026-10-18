@@ -30,7 +30,7 @@ from image import Function, Image, Program   # noqa: E402
 # (tools/recomp/format.cmake, from game/CMakeLists.txt): an older translation still compiles, but can lack what the
 # runtime now relies on, such as the loop barriers of spec M16-D9, without which a call-free spin never ends. Raise
 # it with any change to what the translator writes for the XBE. format.cmake reads this line, so keep its shape.
-TRANSLATION_FORMAT = 2
+TRANSLATION_FORMAT = 3
 
 HEADER = """{banner}
 #pragma once
@@ -103,8 +103,9 @@ namespace game::recomp::{space} {{
 // (game/recomp/runtime.h set_override, spec M14-D11).
 {slots}
 
-// Flags: 1 a function start, 2 reached only by CALL (game/recomp/runtime.h). The last field is the bytes the
-// function's RET pops besides the return address (0xFFFFFFFF: it has no RET of its own).
+// Flags: 1 a function start, 2 reached only by CALL (game/recomp/runtime.h). Then the bytes the function's RET pops
+// besides the return address (0xFFFFFFFF: it has no RET of its own), and the bytes of code decoded from the entry with
+// no gap, inside which the hybrid host patches no other entry.
 const DispatchEntry kDispatch[] = {{
 {entries}
 }};
@@ -149,12 +150,19 @@ class Translation:
         self.discover_origins = discover_origins
         self.found = {}          # entry -> gaps.Found
         self.table_targets = set()   # jump-table rows outside their function that became entries (add_table_targets)
+        # Known starts a found function claimed (gaps.discover): {start: (found function, its instruction over it)}.
+        self.claimed = {}
+        # Entries that lie inside another function's instruction (demote_overlapped_starts): {entry: (function,
+        # instruction)}.
+        self.demoted = {}
 
     def entry_flags_of(self, address):
         """kEntryFunctionStart (1) for an address that starts a function, kEntryCallOnly (2) when, besides, no code
         jumps or falls into it (game/recomp/runtime.h, spec M13-D11). A function the translator found itself (spec
         M14-D12) is never call-only: the hybrid host patches only what Ghidra's evidence backs, since a false positive
-        could be data the game reads."""
+        could be data the game reads. A start inside another function's instruction is neither (self.demoted)."""
+        if address in self.demoted:
+            return 0
         fn = self.program.functions.get(address)
         start = fn is not None
         call_only = start and address not in self.jumped_into and address not in self.found
@@ -170,6 +178,28 @@ class Translation:
         f = self.flows.get(address)
         return f.ret_pop if f is not None and f.ret_pop is not None else 0xFFFFFFFF
 
+    def code_bytes_of(self, address):
+        """The bytes of code the translation decoded from `address` with no gap (game/recomp/runtime.h
+        DispatchEntry::code_bytes): the hybrid host patches no other entry inside them."""
+        f = self.flows.get(address)
+        end = address
+        while f is not None and end in f.insns:
+            end += f.insns[end].size
+        return end - address
+
+    def demote_overlapped_starts(self):
+        """Finds each entry that lies strictly inside an instruction of another function's translation (Ghidra made
+        FUN_00100000 from the constant in `test eax, 0x100000` at 0x0001350E, and it lies inside 0x000FFFD0's MOVZX at
+        0x000FFFFF). x86 code never calls such an address as a function, and a JMP patched there would cut into the
+        other function's instruction, so it is demoted: neither a function start nor call-only (entry_flags_of). It
+        keeps its translation, which runs those bytes as x86 code reaching it would."""
+        entries = set(self.flows)
+        for owner, f in self.flows.items():
+            for a, insn in f.insns.items():
+                for inside in range(a + 1, a + insn.size):
+                    if inside in entries and inside != owner and inside not in self.demoted:
+                        self.demoted[inside] = (owner, a)
+
     def callee_name(self, target):
         return f"f_{target:08X}" if target in self.functions and target not in self.failures else None
 
@@ -178,6 +208,7 @@ class Translation:
         if self.discover_origins is not None:
             self.add_found_functions()
         self.add_table_targets()
+        self.demote_overlapped_starts()
         self.analyse_flows()
 
     def build_function_flows(self, addresses):
@@ -214,11 +245,14 @@ class Translation:
 
     def add_found_functions(self):
         """Adds the functions gaps.py finds from the known functions' pointers (spec M14-D12). None lies in code a known
-        function's flow reaches, so those flows stay as they are."""
+        function's flow reaches, so those flows stay as they are; one may run over a known start that lies inside its
+        instruction (self.claimed), which demote_overlapped_starts then demotes."""
         code_immediates = [x for f in self.flows.values() for x in gaps.immediates(f)]
-        known_code = {a for f in self.flows.values() for a in f.insns}
+        code_of = {a: set(f.insns) for a, f in self.flows.items()}
+        known_code = set().union(*code_of.values()) if code_of else set()
         known_data = [(sw.start, sw.end) for f in self.flows.values() for sw in f.switches.values()]
-        self.found = gaps.discover(self.image, self.program, self.decoder, code_immediates, known_code, known_data)
+        self.found = gaps.discover(self.image, self.program, self.decoder, code_immediates, known_code, known_data,
+                                   code_of=code_of, claimed=self.claimed)
         added = []
         for a, f in sorted(self.found.items()):
             self.program.functions[a] = Function(a, f.size, f.origin, f"sub_{a:08X}", f.section)
@@ -320,8 +354,8 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
                                                      newline="\n")
     slots = "\n".join(f"Function f_{a:08X}_slot = f_{a:08X};" for a in names)
     entries = "\n".join(f"    {{0x{a:08X}u, f_{a:08X}, {translation.entry_flags_of(a)}u, &f_{a:08X}_slot, "
-                        f"{translation.ret_bytes_of(a)}u}},"
-                        for a in names) or "    {0u, nullptr, 0u, nullptr, 0u},"
+                        f"{translation.ret_bytes_of(a)}u, {translation.code_bytes_of(a)}u}},"
+                        for a in names) or "    {0u, nullptr, 0u, nullptr, 0u, 0u},"
     (out_dir / "recomp_dispatch.cpp").write_text(DISPATCH.format(banner=banner, space=space, slots=slots, entries=entries,
                                                                  source=source), encoding="utf-8", newline="\n")
     dynamic = sorted(a for a, f in translation.flows.items() if not f.x87_static and a in bodies)
@@ -330,6 +364,10 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
     lines += [f"dynamic-x87 0x{a:08X}: {translation.flows[a].x87_reason}" for a in dynamic]
     lines += [f"failed 0x{a:08X}: {why}" for a, why in sorted(translation.failures.items())]
     lines += [f"found 0x{a:08X} size {f.size} origin {f.origin} {f.evidence}" for a, f in sorted(translation.found.items())]
+    lines += [f"claimed 0x{a:08X}: the found function 0x{owner:08X}'s instruction at 0x{at:08X} runs over it"
+              for a, (owner, at) in sorted(translation.claimed.items())]
+    lines += [f"demoted 0x{a:08X}: inside the instruction at 0x{at:08X} of 0x{owner:08X}"
+              for a, (owner, at) in sorted(translation.demoted.items())]
     (out_dir / "recomp_manifest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 

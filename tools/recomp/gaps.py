@@ -28,6 +28,12 @@ export's:
   function's own immediates are candidates too, until nothing new turns up, and so are its calls' targets, since
   Ghidra never saw those calls (0x00080688 calls 0x0006F890). A call's target is a function start by being called, so
   it needs neither the boundary nor to be outside an earlier body.
+- A known start can be wrong. Ghidra made FUN_00100000 from the constant in `test eax, 0x100000` (0x0001350E), and
+  it lies inside the MOVZX at 0x000FFFFF of the real function 0x000FFFD0, which a vtable row (0x001D1CBC) points
+  at; 0x000FFFD0's body then ran into FUN_00100000's code at the gap's end and was refused. A candidate whose
+  instruction runs over the known start at its gap's end claims that start's code: the gap is taken again without
+  it, and the candidate is a function when its body fits there (the translator then demotes the start it lies in,
+  recomp.py demote_overlapped_starts).
 """
 import bisect
 
@@ -73,13 +79,15 @@ def merge(spans):
 
 
 class Gaps:
-    """The code-section bytes outside the known code, each run with its instruction starts."""
+    """The code-section bytes outside the known code, each run with its instruction starts. A known start in
+    `ignored` (one a found function claimed) counts for nothing: its code is left out of `known_code` by the caller,
+    and its range is not known either."""
 
-    def __init__(self, image, program, decoder, known_code, known_data):
+    def __init__(self, image, program, decoder, known_code, known_data, ignored=frozenset()):
         self.image, self.decoder = image, decoder
         spans = [(a, a + decoder.at(a).size) for a in known_code] + list(known_data)
         spans += [(f.address, f.address + f.size) for f in program.functions.values()
-                  if f.size > 0 and f.address not in known_code]
+                  if f.size > 0 and f.address not in known_code and f.address not in ignored]
         covered = merge(spans)
         self.cover_starts = [s for s, _ in covered]
         self.cover_ends = [e for _, e in covered]
@@ -200,14 +208,36 @@ def tail_exits(body, lo, hi, entries):
     return sorted(exits)
 
 
-def discover(image, program, decoder, code_immediates, known_code=frozenset(), known_data=()):
+def discover(image, program, decoder, code_immediates, known_code=frozenset(), known_data=(), code_of=None,
+             claimed=None):
     """The functions outside the known code that a pointer reaches, by the rules above: {entry: Found}.
     `known_code` is every instruction address the known functions' flows reach, `known_data` their jump tables'
-    [start, end) spans."""
+    [start, end) spans. With `code_of`, the same addresses by known start, a candidate may claim a known start that
+    lies inside one of its instructions; `claimed` receives {start: (candidate, its instruction over it)}."""
     if not hasattr(image, "sections"):
         return {}
+    if claimed is None:
+        claimed = {}
+    ignored = set()   # the known starts claimed so far
     gaps = Gaps(image, program, decoder, known_code, known_data)
     evidence = {}   # candidate -> (site, kind) of its lowest-addressed reference
+
+    def claim(v, body, hi, entries):
+        """When an instruction of v's body runs over the known start at its gap's end, the Gaps without that start's
+        code, if v's body fits in its gap there; else None."""
+        if code_of is None or hi not in code_of or hi in ignored:
+            return None
+        over = [a for a, insn in body.insns.items() if a < hi < a + insn.size]
+        if not over:
+            return None
+        without = ignored | {hi}
+        trial = Gaps(image, program, decoder, set().union(*(c for s, c in code_of.items() if s not in without)),
+                     known_data, without)
+        gap = trial.gap_of(v)
+        if gap is None or tail_exits(body, *gap, entries) != [] or any(not gap[0] <= a < gap[1] for a in body.insns):
+            return None
+        claimed[hi] = (v, over[0])
+        return trial
 
     def consider(site, value, kind):
         if gaps.gap_of(value) is None:
@@ -244,6 +274,15 @@ def discover(image, program, decoder, code_immediates, known_code=frozenset(), k
             # tried again after it.
             exits = tail_exits(body, lo, hi, entries)
             if exits is None:
+                trial = claim(v, body, hi, entries)
+                if trial is not None:
+                    # v claimed the start at its gap's end: from here on that start's code is a gap, and v is tried
+                    # again first, before a candidate inside its body could be.
+                    gaps = trial
+                    ignored.add(hi)
+                    tried.discard(v)
+                    new = True
+                    break
                 continue
             if exits:
                 if any(gaps.gap_of(t) is None or (t in tried and t not in found)

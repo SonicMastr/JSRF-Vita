@@ -95,6 +95,28 @@ TEST_CASE("plan_recompiled: an entry code jumps into is never patched, and alway
     CHECK(plan.patched[0].address == 0x00011000);
 }
 
+TEST_CASE("plan_recompiled: a call-only start inside another translation's code is never patched") {
+    // As Ghidra's FUN_00100000 lies inside 0x000FFFD0's MOVZX at 0x000FFFFF: the translation of 0x11000 decoded 0x14
+    // bytes of code from its entry with no gap, which covers 0x11010, so a JMP there would cut into its instructions
+    // (a stale translation could still call 0x11010 a call-only start). It runs for calls from translations only.
+    Image image;
+    for (size_t i = 0x22; i < 0x30; ++i) image.memory[i] = image.file[i] = 0xCC;
+    const game::recomp::DispatchEntry translations[] = {
+        {0x00011000, f_a, kCallOnlyStart, nullptr, 0, 0x14}, {0x00011010, f_b, kCallOnlyStart, nullptr, 0, 0x10},
+        {0x00011020, f_c, kCallOnlyStart, nullptr, 0, 2}};
+    const std::vector<uint32_t> starts = {0x00011000, 0x00011010, 0x00011020};
+    const auto original = [&](uint32_t va, uint32_t n) { return image.original(va, n); };
+    const host::patch::RecompiledPlan plan = host::patch::plan_recompiled(
+        translations, translations, starts, [](uint32_t a) { return a == 0x00011020 ? 2u : 0u; }, original,
+        image.span());
+    REQUIRE(plan.on.size() == 3);
+    REQUIRE(plan.patched.size() == 2);
+    CHECK(plan.patched[0].address == 0x00011000);
+    CHECK(plan.patched[1].address == 0x00011020);   // 0x11010's code ends at 0x11020: no start lies inside it
+    REQUIRE(plan.inside.size() == 1);
+    CHECK(plan.inside[0] == 0x00011010);
+}
+
 TEST_CASE("apply_recompiled: a JMP to a stub that stores EAX, loads the row's address and jumps to the entry") {
     Image image;
     const std::vector<uint32_t> starts = {0x00011000, 0x00011010, 0x00011020};
