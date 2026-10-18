@@ -910,7 +910,12 @@ pinned it goes on a core other than the display queue's.
    - the clear scenes of `tests/rhi/test_sdlgpu.cpp` (in-pass colour clear, depth+stencil clear keeping colour, masked
      stencil after a clear, first-use black/1/0), byte-exact against `to_byte()`;
    - each address mode on a power-of-two texture and on a non-power-of-two target; mip count 1, partial chains, LOD
-     bias forms.
+     bias forms;
+   - (amended 2026-10-18) every frame recorded into one of three 8 MiB uncached frame arenas, as the game's under
+     `--renderer gxm` (M17-D5a), its runs drawn in place and the recording overwritten as soon as its arena fence
+     passes; the title's heaviest geometry, 5,898,240 bytes of runs in one pass, drawn in place; and a 2,949,120-byte
+     stream from the heap through the frame slots, which spans two slots (M17-D5, D5a item 2). Before the fixtures
+     recorded into arenas, the heavy frame's runs were copied into the 2 MiB slots and the suite stopped there.
 4. fast_route213, attract, `new_game.txt` and `save_game.txt` run to the end under `--renderer gxm --gxm-strict-bank`
    with zero bank misses, strict fallbacks and magenta draws, only xd3d8's allowed `range` skips in the `d3d: draws`
    lines, zero libgxm scene splits and partial renders (debug libgxm warnings and the Razor PB metric), guest hash

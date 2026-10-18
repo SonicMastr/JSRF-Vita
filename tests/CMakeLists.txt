@@ -204,6 +204,8 @@ if(TARGET gxm_smoke_collector)
   # ... and its camera-plane family on the desktop GLES2 backend (spec M17-D4): the family's reference against a GPU that
   # clips in homogeneous space.
   target_sources(jsrf_tests PRIVATE host_common/test_gxm_smoke_collect.cpp rhi/test_camera_plane_gles2.cpp)
+  # ... and the frame arenas the device app records every frame into, as the game's frames reach the renderer (M17-D5a).
+  target_sources(jsrf_tests PRIVATE host_common/test_gxm_smoke_arenas.cpp)
   target_link_libraries(jsrf_tests PRIVATE gxm_smoke_collector)
 endif()
 # The M17 bank builder (tools/gxmbank, plan Task 24): its unit tests and, with JSRF_PSP2CGC set, the real compiler.

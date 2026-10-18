@@ -1,7 +1,7 @@
 #include "fixture_suite.h"
 
+#include <cstddef>
 #include <cstring>
-#include <vector>
 
 #include "blend_checks.h"
 #include "camera_plane_checks.h"
@@ -16,6 +16,7 @@
 #include "sampler_checks.h"
 #include "smoke_log.h"
 #include "state_checks.h"
+#include "streaming_frames.h"
 #include "target_checks.h"
 #include "texture_checks.h"
 
@@ -49,8 +50,10 @@ rhi::FrameList frame(unsigned number) {
     return f;
 }
 
-// The frame's bytes are the renderer's to copy: erase them as soon as execute returns, as a queue that recycles the frame
-// would (spec M17-D5: the frame slots hold the copies).
+// The frame a check built is the renderer's to read only while execute runs: the device app ran a copy of it from a frame
+// arena (smoke_renderer.h, which overwrites that copy itself once its arena fence passed, spec M17-D5a), and a frame run
+// from the heap has its runs copied into the frame slots (M17-D5). Erase it as soon as execute returns, as a queue that
+// recycles the frame would.
 void erase(rhi::FrameList& f) {
     if (!f.arena().empty())
         std::memset(f.arena_bytes({0, static_cast<uint32_t>(f.arena().size())}), 0xA5, f.arena().size());
@@ -105,39 +108,29 @@ bool run_fixture_suite(SmokeRenderer& backend, std::string& err) {
         if (!backend.read_pixel((q & 1) ? 480 : 160, (q & 2) ? 360 : 120, rgba, err)) return false;
         if (backend.compares() && std::memcmp(rgba, colors[q], 4) != 0) { err = "GXM quadrant differs"; return false; }
     }
-    // About the measured title's geometry-upload volume, with every supplied
-    // vertex referenced: 6 MiB of vertex runs in one pass, which has to fit a frame slot.
-    {
-        constexpr unsigned vertex_count = 7680, draw_count = 24;
-        std::vector<float> vertices(vertex_count * 8);
-        const float xy[4][2] = {{-1,-1},{1,-1},{-1,1},{1,1}};
-        for (unsigned i = 0; i < vertex_count; ++i) {
-            vertices[i * 8] = xy[i % 4][0]; vertices[i * 8 + 1] = xy[i % 4][1];
-            vertices[i * 8 + 2] = .5f; vertices[i * 8 + 3] = 1;
-            vertices[i * 8 + 7] = 1;
-        }
-        rhi::FrameList stress;
-        stress.reserve(size_t(vertex_count) * 32 * draw_count, draw_count);
-        stress.begin_frame(122); stress.begin_pass({}, {});
-        auto draw = frame(1).draws()[0];
-        draw.count = vertex_count;
-        for (unsigned d = 0; d < draw_count; ++d) {
-            for (unsigned i = 0; i < vertex_count; ++i) {
-                vertices[i * 8 + 4] = (d & 1) ? 0.0f : 1.0f;
-                vertices[i * 8 + 5] = (d & 1) ? 1.0f : 0.0f;
-            }
-            draw.vertices = stress.append(vertices.data(), vertices.size() * sizeof(float));
-            stress.draw(draw);
-        }
-        stress.end_pass(); stress.present();
-        if (!backend.execute(stress, err)) return false;
-        erase(stress);
+    // The two streaming frames (streaming_frames.h): the title's heaviest geometry, drawn in place from a frame arena as
+    // the game's frames are (spec M17-D5a), then a stream through the frame slots that crosses from one into the next
+    // (M17-D5). Each ends green.
+    const auto stream = [&](rhi::FrameList& streamed, bool from_heap, const char* passed) {
+        if (!(from_heap ? backend.execute_from_heap(streamed, err) : backend.execute(streamed, err))) return false;
+        const size_t bytes = streamed.arena().size();
+        erase(streamed);
         uint8_t rgba[4]{};
         if (!backend.read_pixel(320, 240, rgba, err)) return false;
         if (backend.compares() && (rgba[0] || rgba[1] != 255 || rgba[2] || rgba[3] != 255)) {
             err = "GXM streaming changed the final pixel"; return false;
         }
-        smoke_log("GXM streaming PASS: 6266880 vertex/index bytes, 184320 referenced vertices in one pass\n");
+        smoke_log("%s: %llu vertex bytes, %llu referenced vertices in one pass\n", passed,
+            static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(bytes / 32));
+        return true;
+    };
+    {
+        auto heavy = gxm_smoke::streaming_frame(122, gxm_smoke::kArenaStreamingDraws);
+        if (!stream(heavy, false, "GXM streaming PASS, in place from a frame arena")) return false;
+    }
+    {
+        auto slots = gxm_smoke::streaming_frame(123, gxm_smoke::kSlotStreamingDraws);
+        if (!stream(slots, true, "GXM slot streaming PASS, copied into two frame slots")) return false;
     }
     smoke_log("GXM RHI PASS: 120 frames, indexed/non-indexed, 40 exact readbacks; %llu us (ownership check)\n",
         static_cast<unsigned long long>(smoke_time_us() - start));

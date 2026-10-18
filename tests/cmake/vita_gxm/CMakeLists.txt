@@ -27,6 +27,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/m17_device.cmake")    # plan Tasks 26 and 27:
 include("${CMAKE_CURRENT_LIST_DIR}/scene_tests.cmake")   # plan Task 29
 include("${CMAKE_CURRENT_LIST_DIR}/t30_draws.cmake")     # plan Task 30
 include("${CMAKE_CURRENT_LIST_DIR}/t31_renderer.cmake")  # plan Task 31
+include("${CMAKE_CURRENT_LIST_DIR}/fixture_streaming.cmake")  # the device fixtures' streaming frames (M17-D5a)
 
 # ---- the shim ---------------------------------------------------------------------------------------------------------
 set(shim_sources

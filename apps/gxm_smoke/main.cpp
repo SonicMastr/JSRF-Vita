@@ -2,6 +2,9 @@
 // (rhi::create_gxm_renderer) on the device, read back through the renderer's test-only read-back (smoke_renderer.h). No
 // game data and no vitaGL.
 //
+// The frames run as the game's do, from frame arenas the renderer draws their vertex and index runs from in place (spec
+// M17-D5a; frame_arenas.h): three 8 MiB uncached memblocks, allocated here as the Vita host allocates them.
+//
 // The renderer needs a program bank holding every program these frames use, at ux0:data/jsrf/gxm-smoke-bank.bin (a bank of
 // its own, so the game's is untouched). The bank is read in strict mode: the first missing key fails the fixture, and the
 // keys that are missing are in ux0:data/jsrf/gxm-smoke-misses.txt. The frames are fixture_suite.cpp's, which the PC key
@@ -12,21 +15,75 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
 #include <malloc.h>
+#include <cstring>
 #include <string>
+#include <vector>
 #include <rhi/gxm_renderer.h>
 #include "fixture_suite.h"
+#include "frame_arena_plan.h"
 #include "smoke_log.h"
 #include "smoke_renderer.h"
+#include "vita/budget.h"
 
-// The checks allocate on the newlib heap what the game's frame queue would: the streaming frame alone reserves a
-// 5,898,240-byte FrameList arena (fixture_suite.cpp) while the cached 640x480 read-back image (1,228,800 bytes) is held
-// and a second one is read. 8 MiB threw std::bad_alloc before the streaming check on the devkit (2026-10-17), so the app
-// takes 32 MiB, half the game's heap (host_native/vita/budget.h, kHeapBytes); the app starts with ~519 MB free user RAM.
+// The checks allocate on the newlib heap what the game's frame queue would: the heavy streaming frame alone reserves a
+// 5,898,240-byte FrameList arena (streaming_frames.cpp) while the cached 640x480 read-back image (1,228,800 bytes) is held
+// and a second one is read (the copies the renderer draws are in the frame arenas, outside the heap). 8 MiB threw
+// std::bad_alloc before the streaming check on the devkit (2026-10-17), so the app takes 32 MiB (the game's heap is 40
+// MiB: host_native/vita/budget.h, kHeapBytes); the app starts with ~519 MB free user RAM.
 unsigned int _newlib_heap_size_user = 32u << 20;
 // VitaSDK's main-thread startup override, as used by host_native/vita/budget.cpp.
 unsigned int sceUserMainThreadStackSize = 512u << 10;
 
 namespace {
+// The game's frame arenas under --renderer gxm (host_native/boot.cpp, vita/frame_arenas.cpp; spec M17-D5a item 1): one
+// USER_RW_UNCACHE memblock of vita::kRecordingArenaMib MiB for each of the queue's three recordings, the last 4 KiB page
+// of each the GPU's overfetch guard, zeroed once. The game never frees them; the app does, after the renderer that
+// mapped them is gone, so that teardown gives back every byte.
+struct FrameArenas {
+    std::vector<SceUID> uids;
+    std::vector<rhi::ArenaBlock> blocks;
+    FrameArenas() = default;
+    FrameArenas(const FrameArenas&) = delete;
+    FrameArenas& operator=(const FrameArenas&) = delete;
+    ~FrameArenas() {
+        for (const SceUID uid : uids) sceKernelFreeMemBlock(uid);
+    }
+};
+
+bool allocate_frame_arenas(FrameArenas& arenas, std::string& err) {
+    host::FrameArenaRequest request;
+    request.vita = true;
+    request.renderer = host::FrameArenaRenderer::Gxm;
+    request.recording_budget = 3;   // host_native/boot.cpp's kDefaultRecordingBudget on the Vita
+    request.arena_mib = host::native_host::vita::kRecordingArenaMib;
+    const host::FrameArenaPlan plan = host::plan_frame_arenas(request);
+    if (plan.blocks == 0 || !plan.uncached) {
+        err = "GXM smoke: the frame arena plan has no uncached blocks";
+        return false;
+    }
+    for (uint32_t i = 0; i < plan.blocks; ++i) {
+        const SceUID uid =
+            sceKernelAllocMemBlock("jsrf-smoke-frame-arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, plan.block_bytes,
+                                   nullptr);
+        if (uid < 0) {
+            err = "GXM smoke: cannot allocate frame arena " + std::to_string(i);
+            return false;
+        }
+        arenas.uids.push_back(uid);
+        void* base = nullptr;
+        if (sceKernelGetMemBlockBase(uid, &base) < 0) {
+            err = "GXM smoke: no base for frame arena " + std::to_string(i);
+            return false;
+        }
+        uint8_t* data = static_cast<uint8_t*>(base);
+        std::memset(data + plan.arena_bytes(), 0, plan.guard_bytes);   // the GPU may read into it, never a recording
+        arenas.blocks.push_back(rhi::ArenaBlock{data, plan.arena_bytes(), plan.guard_bytes});
+    }
+    sceClibPrintf("GXM frame arenas: %u x %u bytes USER_RW_UNCACHE (arena %u, guard %u), drawn in place\n",
+        unsigned(plan.blocks), unsigned(plan.block_bytes), unsigned(plan.arena_bytes()), unsigned(plan.guard_bytes));
+    return true;
+}
+
 bool memory(const char* phase, std::string& err, SceKernelFreeMemorySizeInfo* snapshot = nullptr) {
     SceKernelFreeMemorySizeInfo info{}; info.size = sizeof info;
     const int status = sceKernelGetFreeMemorySize(&info);
@@ -60,9 +117,13 @@ bool run(std::string& err) {
     options.gxm_patched_fragment_programs = 320;
     // The read-back needs the probe buffer; listing a frame that is never reached creates it without probing anything.
     options.probe_frames = {~uint64_t(0)};
+    // Declared before the renderer, so that they outlive it: it maps them when it creates its device.
+    FrameArenas arenas;
+    if (!allocate_frame_arenas(arenas, err)) return false;
+    options.frame_arenas = arenas.blocks;
     auto created = rhi::create_gxm_renderer(nullptr, options, err);
     if (!created) return false;
-    SmokeRenderer backend(std::move(created));
+    SmokeRenderer backend(std::move(created), SmokeRenderer::Mode::Device, arenas.blocks);
     if (!memory("after renderer", err)) return false;
     sceClibPrintf("GXM active clocks: CPU %d, bus %d, GPU %d MHz\n", scePowerGetArmClockFrequency(),
         scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency());

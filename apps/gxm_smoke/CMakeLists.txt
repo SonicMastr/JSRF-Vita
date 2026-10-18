@@ -8,7 +8,7 @@
 add_library(gxm_smoke_checks STATIC fixture_suite.cpp smoke_log.cpp blend_checks.cpp texture_checks.cpp sampler_checks.cpp
   combiner_checks.cpp combiner_cases.cpp state_checks.cpp target_checks.cpp line_checks.cpp point_checks.cpp
   resource_checks.cpp fixed_vertex_checks.cpp pretransformed_vertex_checks.cpp nv2a_vertex_checks.cpp
-  raster_offset_checks.cpp camera_plane_checks.cpp)
+  raster_offset_checks.cpp camera_plane_checks.cpp streaming_frames.cpp frame_arenas.cpp)
 # tests/xshader holds microcode_builder.h, the NV2A microcode encoder nv2a_vertex_checks.cpp writes its programs with
 # (header-only, the standard library alone).
 target_include_directories(gxm_smoke_checks PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
@@ -25,7 +25,10 @@ if(NOT VITA)
 endif()
 add_executable(jsrf_gxm_smoke main.cpp)
 target_link_libraries(jsrf_gxm_smoke PRIVATE gxm_smoke_checks rhi SceLibKernel_stub ScePower_stub)
-target_include_directories(jsrf_gxm_smoke PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
+# host_common/frame_arena_plan.h and host_native/vita/budget.h: the game's frame arenas, which main.cpp allocates the same
+# way (header-only decisions and sizes; nothing of either host is linked).
+target_include_directories(jsrf_gxm_smoke PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src ${CMAKE_SOURCE_DIR}/host_common
+  ${CMAKE_SOURCE_DIR}/host_native)
 vita_create_self(jsrf_gxm_smoke.self jsrf_gxm_smoke UNSAFE)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(gxm_art ${CMAKE_CURRENT_BINARY_DIR}/livearea)
