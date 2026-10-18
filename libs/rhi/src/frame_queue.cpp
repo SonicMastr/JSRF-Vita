@@ -175,6 +175,17 @@ void FrameQueue::preserve_all() {
     fresh_recordings_left_ = capacity_ + 1;
 }
 
+void FrameQueue::keep_every_frame() {
+    // Without a budget the producer has never waited: give it preserve_all()'s capacity + 1 recordings. With one, the
+    // producer already waits for recycled storage, and only the drops have to stop: replacing the budget would hand
+    // out more recordings than the host sized (on the Vita, more than it has arena blocks for).
+    if (!wait_for_recycled_) {
+        preserve_all();
+        return;
+    }
+    preserve_all_ = true;
+}
+
 size_t FrameQueue::push(FrameList&& frame) {
     detail::note_frame_pushed(frame.arena().size(), frame.draws().size(), frame.draws().capacity() * sizeof(DrawCall));
     if (frame.outgrew_block() ||

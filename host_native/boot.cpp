@@ -555,9 +555,10 @@ int boot(const Options& o) {
 #endif
     recording_reservation.blocks = frame_arenas;
     static rhi::FrameQueue frames(2, recording_budget, recording_reservation);
-    // A probed frame is never dropped, so it is the frame asked for (spec M5-D8); nor is a frame being recorded (M17-D18).
+    // A probed frame is never dropped, so it is the frame asked for (spec M5-D8); nor is a frame being recorded
+    // (M17-D18); with --keep-every-frame no frame is (M17-D16).
     const std::optional<RecordRange> record_range = record_range_of(o);
-    keep_frames_for_run(frames, o.probe_frames, record_range, recording_budget != 0);
+    keep_frames_for_run(frames, o, recording_budget != 0);
     if (!o.rhi_census.empty() || !o.gxm_identity_dir.empty()) frames.preserve_all();
     xd3d8::set_services(xd3d8::Services{&frames, xmem::host<uint8_t>(xd3d8::kD3DGlobalsBase),
                                         xmem::host<const uint8_t>(xd3d8::kD3DTablesBase),
@@ -801,6 +802,10 @@ int boot(const Options& o) {
                    static_cast<unsigned long long>(storage_waits.count),
                    static_cast<unsigned long long>(storage_waits.ns / 1'000'000));
     measurements.run_ended();
+    // Spec M17-D16: a probe comparison's queue drops nothing; the line lets the comparison check that it did not.
+    if (o.keep_every_frame)
+        log::write(log::Level::Info, "render: --keep-every-frame: the frame queue dropped %llu frames",
+                   static_cast<unsigned long long>(frames.dropped()));
 #if defined(__vita__)
     vita::log_exit_memory();   // M17-D3: the heap and the free bytes at the end of the run
 #endif

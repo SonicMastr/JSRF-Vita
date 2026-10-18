@@ -80,6 +80,75 @@ TEST_CASE("FrameQueue census preserves all frames with bounded recycled recordin
     CHECK(queue.dropped() == 0);
 }
 
+// Spec M17-D16 (amended 2026-10-18, D15.5): a probe comparison's queue drops nothing, so no frame's target passes are
+// absorbed into a later frame (or discarded for want of room) and two runs execute the same commands.
+TEST_CASE("FrameQueue::keep_every_frame drops nothing, absorbs nothing and makes the producer wait instead") {
+    const uint8_t texels[4] = {1, 2, 3, 4};
+    SUBCASE("a queue without a recording budget gets capacity + 1 recordings") {
+        rhi::FrameQueue queue(2);
+        queue.keep_every_frame();
+        std::vector<rhi::FrameList> owned;
+        for (uint64_t number = 1; number <= 3; ++number) {
+            owned.push_back(queue.acquire_frame());
+            owned.back().begin_frame(number);
+            // Each frame carries a texture command of its own: a drop would move it into the frame after it.
+            owned.back().update_texture(rhi::TextureId(number), 0, texels, sizeof texels);
+            owned.back().present();
+        }
+        for (rhi::FrameList& f : owned) CHECK(queue.push(std::move(f)) == 0);   // three pending, more than capacity 2
+        CHECK(queue.dropped() == 0);
+        // The fourth recording waits for one to come back.
+        rhi::FrameList out;
+        REQUIRE(queue.pop_wait(out, 0));
+        CHECK(out.frame_number() == 1);
+        rhi::FrameList fourth = acquire_after_recycle(queue, std::move(out));
+        CHECK(fourth.commands().empty());
+        for (uint64_t number : {2u, 3u}) {
+            REQUIRE(queue.pop_wait(out, 0));
+            CHECK(out.frame_number() == number);
+            REQUIRE(out.texture_updates().size() == 1);   // its own, and only its own
+            CHECK(out.texture_updates()[0].id == rhi::TextureId(number));
+        }
+        CHECK_FALSE(queue.pop_wait(out, 0));
+    }
+    SUBCASE("a queue with a recording budget keeps it") {
+        // The Vita's queue has a budget of three recordings (each bound to one of its three lent arena blocks) and
+        // capacity 2. preserve_all() would hand out capacity + 1 = 3 whatever the budget; keep_every_frame keeps the
+        // budget, here 2.
+        rhi::FrameQueue queue(2, 2);
+        queue.keep_every_frame();
+        rhi::FrameList first = queue.acquire_frame();
+        rhi::FrameList second = queue.acquire_frame();
+        first.begin_frame(1);
+        first.present();
+        second.begin_frame(2);
+        second.present();
+        CHECK(queue.push(std::move(first)) == 0);
+        CHECK(queue.push(std::move(second)) == 0);
+        rhi::FrameList out;
+        REQUIRE(queue.pop_wait(out, 0));
+        acquire_after_recycle(queue, std::move(out));   // the third recording waits: the budget is still 2
+        CHECK(queue.dropped() == 0);
+    }
+    SUBCASE("probed frames stay kept, and the queue holds more than its capacity rather than drop") {
+        rhi::FrameQueue queue(1, 4);
+        queue.keep({2});
+        queue.keep_every_frame();
+        for (uint64_t number = 1; number <= 4; ++number) {
+            rhi::FrameList f = queue.acquire_frame();
+            f.begin_frame(number);
+            f.present();
+            CHECK(queue.push(std::move(f)) == 0);
+        }
+        rhi::FrameList out;
+        for (uint64_t number = 1; number <= 4; ++number) {
+            REQUIRE(queue.pop_wait(out, 0));
+            CHECK(out.frame_number() == number);
+        }
+        CHECK(queue.dropped() == 0);
+    }
+}
+
 TEST_CASE("FrameQueue consumes completed readiness once without spending a fresh recording") {
     rhi::FrameQueue queue(2, 1);
     queue.recycle_frame(frame(1));

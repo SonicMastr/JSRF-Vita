@@ -69,10 +69,13 @@ std::vector<uint64_t> frames_to_keep(const std::vector<uint64_t>& probes, const 
     return frames;
 }
 
-void keep_frames_for_run(rhi::FrameQueue& queue, const std::vector<uint64_t>& probes,
-                         const std::optional<RecordRange>& range, bool producer_waits) {
-    queue.keep(frames_to_keep(probes, range));
-    if (range && check_record_range(*range).empty() && !producer_waits) queue.preserve_all();
+void keep_frames_for_run(rhi::FrameQueue& queue, const Options& options, bool producer_waits) {
+    const std::optional<RecordRange> range = record_range_of(options);
+    queue.keep(frames_to_keep(options.probe_frames, range));
+    if (options.keep_every_frame)
+        queue.keep_every_frame();
+    else if (range && check_record_range(*range).empty() && !producer_waits)
+        queue.preserve_all();
 }
 
 FrameRecord FrameRecorder::capture(const rhi::FrameList& frame, const ReadColour& read) const {

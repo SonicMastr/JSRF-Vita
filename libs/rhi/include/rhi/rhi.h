@@ -439,7 +439,8 @@ void last_color_clear(const FrameList& frame, float rgba[4]);
 // worth showing (spec M3a §4.3, Swap); the dropped frame's texture commands move into the frame after it (plan ruling
 // R4). Frames listed with keep() are never dropped (spec M5-D8): the oldest frame not listed goes instead, so the
 // queue may exceed its capacity by the number of listed frames pending. The separate M16 census uses preserve_all()
-// and recycled-storage backpressure instead. Thread-safe after startup configuration.
+// and recycled-storage backpressure instead, and so does a probe comparison (keep_every_frame, spec M17-D16).
+// Thread-safe after startup configuration.
 // The storage each recording of a FrameQueue is given when it is first acquired (FrameList::reserve).
 struct FrameReservation {
     // A constructor rather than an aggregate, so `{arena_bytes, draws}` leaves the blocks empty without GCC's
@@ -479,6 +480,14 @@ public:
     // M16-D1 census: call before the first acquisition. Keep every recording,
     // warming at most capacity+1 owners, then waiting for recycled storage.
     void preserve_all();
+    // Spec M17-D16 (amended 2026-10-18, D15.5), --keep-every-frame: the queue drops no frame, so nothing is absorbed
+    // into a later frame and two runs of one deterministic input execute the same frames with the same commands (a
+    // dropped frame's target passes move into the next frame, or are discarded for want of room, and colour a later
+    // frame reads from a target then differs). push() never drops; acquire_frame() makes the producer wait for a
+    // recording to come back instead. A queue with a fresh-recording budget keeps it (its recordings, and the Vita's
+    // lent arena blocks, stay as many); one without gets preserve_all()'s capacity + 1. Call before the first
+    // acquisition, like preserve_all().
+    void keep_every_frame();
     // Returns how many frames were dropped to make room: 0, or 1 when the queue was full.
     size_t push(FrameList&& frame);
     // Takes the oldest frame, waiting up to timeout_ns for one (0 = do not wait). False on timeout.
@@ -531,7 +540,7 @@ private:
     size_t blocks_lent_ = 0;   // reservation_.blocks[0, blocks_lent_) are bound to recordings
     size_t fresh_recordings_left_;
     bool wait_for_recycled_;
-    bool preserve_all_ = false;
+    bool preserve_all_ = false;   // push() never drops (preserve_all, keep_every_frame)
     bool reusable_ready_ = false; // A clear-only frame is ready even with no vertex bytes.
     FrameList reusable_;
     std::vector<FrameList> spares_;   // reserved recordings that came back, ready to be acquired (see recycle_locked)

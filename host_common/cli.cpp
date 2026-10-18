@@ -91,7 +91,7 @@ bool flag_option(std::string_view option) {
     constexpr std::string_view flags[] = {"--check-layout", "--hidden-window", "--deterministic", "--unpaced",
                                           "--mute", "--stack-scrub", "--gpu-vertices", "--stock-clocks",
                                           "--gxm-strict-bank", "--gxm-gles2-compat", "--game-phase-timers",
-                                          "--d3d-discard"};
+                                          "--d3d-discard", "--keep-every-frame"};
     for (std::string_view flag : flags)
         if (option == flag) return true;
     return on_off_option(option_name(option));
@@ -151,7 +151,7 @@ bool headroom_block_size(uint64_t bytes, uint64_t largest_size, size_t& size) {
 const char* const kUsage =
     "usage: jsrf [--options <file>] --xbe <default.xbe> [--data <dir>] [--userdata <dir>] [--log <file>] [--symbols <dir>] [--hidden-window] [--run-for <seconds>]\n"
     "            [--probe-frames <n>[,<n>...]] [--probe-dir <folder>] [--input-script <file>] [--record <file>]\n"
-    "            [--deterministic [--unpaced]] [--hash-log <file>] [--hash-compare <file>]\n"
+    "            [--deterministic [--unpaced] [--keep-every-frame]] [--hash-log <file>] [--hash-compare <file>]\n"
     "            [--poke <addr>=<dword>@<frame> | *<pointer>+<offset>=<dword>@<frame>] [--dump-frame <n> --dump-dir <folder>]\n"
     "            [--mute] [--audio-dump <file>] [--replacements <file>|none] [--ab <name>[,<name>...] [--ab-every <n>]]\n"
     "            [--stack-scrub] [--recompiled all|<name>[,<name>...]] [--renderer sdlgpu|gles2|null] [--gpu-vertices]\n"
@@ -206,6 +206,10 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         }
         if (a == "--unpaced") {
             o.unpaced = true;
+            continue;
+        }
+        if (a == "--keep-every-frame") {
+            o.keep_every_frame = true;
             continue;
         }
         if (a == "--mute") {
@@ -572,6 +576,12 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     if (o.unpaced && !o.deterministic) {
         err = "--unpaced needs --deterministic";
+        return std::nullopt;
+    }
+    // Spec M17-D16: the game thread then waits for the render thread whenever every recording is in use. Only the run
+    // token and the virtual clock keep that wait out of what the game sees, as for --record-frames.
+    if (o.keep_every_frame && !o.deterministic) {
+        err = "--keep-every-frame needs --deterministic";
         return std::nullopt;
     }
     // A replay runs recorded frames and loads no game, so it is the one run that needs no XBE.

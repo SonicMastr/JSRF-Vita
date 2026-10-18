@@ -932,6 +932,27 @@ TEST_CASE("parse_cli: --rhi-census-windows lists inclusive frame ranges for the 
     CHECK_FALSE(parse(nullptr, true) == std::nullopt);   // the census alone stays valid
 }
 
+// ---- M17-D16 (amended 2026-10-18): the drop-free frame queue of a probe comparison ----
+
+TEST_CASE("M17-D16: --keep-every-frame is off by default and needs --deterministic") {
+    std::string err;
+    auto options = parse_args({"jsrf", "--xbe", "d.xbe"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK_FALSE(options->keep_every_frame);
+    options = parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--keep-every-frame"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->keep_every_frame);
+    // Any renderer, and in either order with --deterministic.
+    options = parse_args({"jsrf", "--xbe", "d.xbe", "--keep-every-frame", "--renderer", "gles2", "--deterministic"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->keep_every_frame);
+    // Outside deterministic mode the game thread's waits for the render thread would change what the game sees.
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--keep-every-frame"}, err));
+    CHECK(err == "--keep-every-frame needs --deterministic");
+    // It is a flag: a value after it is a stray argument.
+    CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", "--deterministic", "--keep-every-frame", "on"}, err));
+}
+
 // ---- M17-D18, D22: the FrameList recording options ----
 
 TEST_CASE("M17-D18: the frame recording options default to off") {

@@ -48,6 +48,11 @@ struct Options {
     std::vector<uint64_t> probe_frames;   // --probe-frames <n>[,<n>...]: frames whose image is checked (spec M3b §4.7)
     std::string probe_dir;                // --probe-dir <folder>: an existing folder for frame_<n>.bmp; "" = none
     std::optional<RenderStall> render_stall;   // --render-stall <frame>:<milliseconds>
+    // --keep-every-frame (both hosts, needs --deterministic): the frame queue drops no frame, and the game thread waits
+    // for the render thread's storage instead (rhi::FrameQueue::keep_every_frame). For probe comparisons of two runs
+    // (spec M17-D16): a dropped frame's target passes move into the next frame or are discarded, so colour a later
+    // frame reads from a target can differ between runs for that reason alone.
+    bool keep_every_frame = false;
     // --recording-budget <0-8> (jsrf-native, developer option): how many frame recordings the queue allocates fresh
     // before it waits for the render thread's storage (rhi::FrameQueue's fresh_recordings). Unset: 3 on the PS Vita
     // (M15 memory note), 0 (never wait) on a desktop. A desktop run with 3 reproduces the Vita's queue.

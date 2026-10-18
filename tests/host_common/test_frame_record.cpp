@@ -1017,10 +1017,12 @@ bool acquire_blocks(rhi::FrameQueue& queue) {
 TEST_CASE("a recording run makes the game thread wait for the renderer instead of queueing every kept frame") {
     // Every frame of the range is kept, so push() never drops one; the desktop queue never waits by default. Without
     // a bound the producer runs ahead of a slow recorder and the queue grows until memory runs out.
-    const std::optional<RecordRange> range = RecordRange{1, 100};
+    Options recording;
+    recording.deterministic = true;
+    recording.record_frames = std::make_pair(uint64_t(1), uint64_t(100));
     {
         rhi::FrameQueue queue(2);
-        keep_frames_for_run(queue, {}, range, false);
+        keep_frames_for_run(queue, recording, false);
         // capacity + 1 recordings are in flight (two pending, one executing); the next acquisition waits.
         std::vector<rhi::FrameList> owned;
         for (uint64_t number = 1; number <= 3; ++number) {
@@ -1035,16 +1037,52 @@ TEST_CASE("a recording run makes the game thread wait for the renderer instead o
     {
         // A queue that already waits (a fresh-recording budget) is left as it was set.
         rhi::FrameQueue queue(2, 1);
-        keep_frames_for_run(queue, {}, range, true);
+        keep_frames_for_run(queue, recording, true);
         queue.acquire_frame();
         CHECK(acquire_blocks(queue));
     }
     {
         // No range, or probes only: the queue keeps its behaviour and never waits.
+        Options probes;
+        probes.probe_frames = {5};
         rhi::FrameQueue queue(2);
-        keep_frames_for_run(queue, {5}, std::nullopt, false);
+        keep_frames_for_run(queue, probes, false);
         for (int i = 0; i < 6; ++i) queue.acquire_frame();
         CHECK_FALSE(acquire_blocks(queue));
+    }
+}
+
+TEST_CASE("--keep-every-frame makes the queue drop nothing, before or after the probed frames (spec M17-D16)") {
+    Options comparison;
+    comparison.deterministic = true;
+    comparison.keep_every_frame = true;
+    comparison.probe_frames = {100};
+    SUBCASE("a desktop queue, which never waited, now waits for the renderer instead of dropping") {
+        rhi::FrameQueue queue(2);
+        keep_frames_for_run(queue, comparison, false);
+        std::vector<rhi::FrameList> owned;
+        for (uint64_t number = 1; number <= 3; ++number) {
+            owned.push_back(queue.acquire_frame());
+            owned.back().begin_frame(number);
+            owned.back().present();
+        }
+        CHECK(acquire_blocks(queue));
+        // Frames 1-3 are not probed; without the option the third push would drop frame 1.
+        for (rhi::FrameList& f : owned) CHECK(queue.push(std::move(f)) == 0);
+        CHECK(queue.dropped() == 0);
+    }
+    SUBCASE("a queue that already waits keeps its budget and stops dropping") {
+        rhi::FrameQueue queue(2, 3);   // the Vita's
+        keep_frames_for_run(queue, comparison, true);
+        std::vector<rhi::FrameList> owned;
+        for (uint64_t number = 1; number <= 3; ++number) {
+            owned.push_back(queue.acquire_frame());
+            owned.back().begin_frame(number);
+            owned.back().present();
+        }
+        CHECK(acquire_blocks(queue));
+        for (rhi::FrameList& f : owned) CHECK(queue.push(std::move(f)) == 0);
+        CHECK(queue.dropped() == 0);
     }
 }
 

@@ -919,7 +919,13 @@ buffer under the copy (probes are off the timing path). Probes are written top r
 use a `host0:` folder (`notes/2026-10-17-vita-devkit-measurement.md`, rule 4).
 
 GXM probes are compared with GLES2 probes of the same deterministic run with `--gxm-gles2-compat` on; the GLES2 run
-must log zero `shader cache: miss` lines. A probe frame
+must log zero `shader cache: miss` lines. Every run of a comparison, the GLES2 control included, passes
+`--keep-every-frame` and logs `the frame queue dropped 0 frames` (amended 2026-10-18, D15.5): M5-D8 keeps the probed
+frames themselves, but a frame dropped before one moves its target passes into the next frame, or loses them for want
+of room, so a target the probed frame reads can hold other colour in each run (L0 measured 19 to 206 dropped frames
+per probe run, and two GLES2 controls differed from their reference that way). The game thread waits for the render
+thread instead (`rhi::FrameQueue::keep_every_frame`), which the run token and the virtual clock keep out of the guest:
+hash logs do not change. A probe frame
 passes when (a) at most 0.1% of pixels (307 of 640×480) differ by more than 2/255 in any channel, (b) no pixel differs
 by more than 16/255 outside draws listed as known deviations (a table in `notes/2026-10-17-m17-gxm-spikes.md`: frame,
 draw index, reason, owner; a draw enters it only with a cause found by the record/replay investigation), and (c) the dHash Hamming distance is 6 or less (M5-D6).
@@ -1026,6 +1032,7 @@ scope; caching it by vertex-buffer identity is M17-D12 lever 5, measured on both
 | `--gxm-display-queue <3 or 4>` | `gxm_display_queue` | with `--renderer gxm`; M17-D13's trial | 3 |
 | `--gxm-headroom-bytes <n>` | host field | Vita native host, any renderer; M17-D3's held block | 0 |
 | `--record-frames <a>-<b>`, `--record-dir`, `--replay-dir` | host fields | M17-D18 | off |
+| `--keep-every-frame` | host field | both hosts, needs `--deterministic`; the probe comparison's drop-free queue (M17-D16, amended 2026-10-18) | off |
 
 `--gpu-vertices` with `--renderer gxm` is refused (M17-D0). A refused or absent bank fails renderer creation through the
 existing renderer-creation failure path; a strict-bank miss or any `execute()` failure ends the render loop with
