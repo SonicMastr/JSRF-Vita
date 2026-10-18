@@ -95,6 +95,10 @@ struct FrameRecord {
 // has no microcode, or a record the format cannot hold.
 std::vector<uint8_t> serialize_frame_record(const FrameRecord& record, std::string& err);
 
+// The bytes serialize_frame_record writes for a record that holds `frame` with no start state and a zero identity,
+// without copying the frame: what the frame digest log hashes (frame_digest.h, spec M18-D10).
+std::vector<uint8_t> serialize_frame_alone(const rhi::FrameList& frame, std::string& err);
+
 // The inverse. False with `err` set, and `record` untouched, for a file that is not a recording, is of another format
 // version, fails its checksum, is truncated or malformed, names a value this build does not know, or holds a frame
 // that fails rhi::validate. NV2A vertex programs are rebuilt from their microcode with this build's lowering.

@@ -140,3 +140,29 @@ TEST_CASE("M18-D10: the Vita entry reads M18's options from its configuration fi
     CHECK_FALSE(host::parse_vita_cli(0, nullptr, deterministic.path, err));
     CHECK(err.find("--game-phase-timers needs normal mode") == 0);
 }
+
+TEST_CASE("M18-D10: --frame-digest-log takes a file in a folder that exists, on both hosts, in deterministic runs only") {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path();
+    const std::string file = (folder / "jsrf_digests.txt").string();
+    std::string err;
+    for (const bool vita : {false, true}) {
+        auto o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--frame-digest-log", file}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->frame_digest_log == std::filesystem::path(file));
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--frame-digest-log", file}, vita, err));
+        CHECK(err == "--frame-digest-log needs --deterministic");
+        const std::string missing = (folder / "jsrf_no_such_folder_m18" / "d.txt").string();
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--frame-digest-log", missing}, vita, err));
+        CHECK(err == "--frame-digest-log: folder does not exist");
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--frame-digest-log"}, vita, err));
+        CHECK(err == "--frame-digest-log needs a value");
+    }
+    // Not a hybrid-only option: jsrf-native records frames too.
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--frame-digest-log", file}, false, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->hybrid_only_options.empty());
+    const ConfigFile cfg("--xbe d.xbe\n--deterministic\n--frame-digest-log " + file + "\n");
+    o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->frame_digest_log == std::filesystem::path(file));
+}

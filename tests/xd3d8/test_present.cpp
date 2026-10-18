@@ -197,3 +197,35 @@ TEST_CASE("M18-D1: Swap calls its observers first and last, once each, with the 
     CHECK(g_swap_events == std::vector<std::string>{"began", "ended " + std::to_string(first), "began",
                                                      "ended " + std::to_string(second)});
 }
+
+namespace {
+std::vector<uint64_t> g_finished;
+rhi::FrameQueue* g_finished_queue = nullptr;
+bool g_finished_before_push = true;
+void record_finished(const rhi::FrameList& frame) {
+    g_finished.push_back(frame.frame_number());
+    // The test pops every frame after its Swap, so a queue that holds a frame here means the push came first.
+    if (g_finished_queue->queued_for_ns() != 0) g_finished_before_push = false;
+}
+}  // namespace
+
+// Spec M18-D10 (--frame-digest-log): the frame is digested before the FrameQueue sees it, so a dropped frame has its
+// line too.
+TEST_CASE("M18-D10: Swap reports each finished frame to frame_finished once, before the push") {
+    D3dFixture f;
+    create_jsrf_device();
+    g_finished.clear();
+    g_finished_queue = &f.frames;
+    g_finished_before_push = true;
+    xd3d8::set_frame_finished(&record_finished);
+    rhi::FrameList popped;
+    for (int i = 0; i < 3; ++i) {
+        D3DDevice_Clear(0, nullptr, 0xF0, 0, 1.0f, 0);
+        D3DDevice_Swap(0);
+        REQUIRE(f.frames.pop_wait(popped, 0));
+    }
+    xd3d8::set_frame_finished(nullptr);
+    D3DDevice_Swap(0);   // none once cleared
+    CHECK(g_finished == std::vector<uint64_t>{1, 2, 3});
+    CHECK(g_finished_before_push);
+}

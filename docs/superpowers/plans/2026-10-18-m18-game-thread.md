@@ -213,13 +213,13 @@ parallel once T2a.0 is in.
 
 **Files:**
 - Create: `host_common/frame_digest.h`, `host_common/frame_digest.cpp`
-- Modify: `libs/xd3d8/include/xd3d8/xd3d8.h` (`Services::frame_finished`), `libs/xd3d8/src/present.cpp` (calls it with each finished frame right before the push), `host_common/cli.{h,cpp}` (`--frame-digest-log <file>`), `host_common/CMakeLists.txt`, `host/boot.cpp`, `host_native/boot.cpp`, `README.md`
+- Modify: `libs/xd3d8/include/xd3d8/xd3d8.h` (`set_frame_finished`), `libs/xd3d8/src/present.cpp` (calls it with each finished frame right before the push), `host_common/frame_record.{h,cpp}` (`serialize_frame_alone`), `host_common/cli.{h,cpp}` (`--frame-digest-log <file>`), `host_common/run_measurements.{h,cpp}` (opens the log; `set_up_measurements` now reports a failure), `host_common/CMakeLists.txt`, `host/boot.cpp`, `host_native/boot.cpp`, `README.md`
 - Test: `tests/host_common/test_frame_digest.cpp` (new), `tests/host_common/test_cli_m18.cpp`, `tests/xd3d8/test_present.cpp`
 
 **Interfaces:**
-- `uint64_t host::frame_list_digest(const rhi::FrameList&)`: `rhi::gxm::m17::hash_bytes` over the bytes `--record-frames` writes for the frame itself (`serialize_frame_record` of a record with this frame, no start state and a zero identity).
-- `class host::FrameDigestLog { bool open(const std::string& path, std::string& err); void add(const rhi::FrameList&); }` writes `frame <n> <16 hex digits>` per frame, from whichever thread finishes frames.
-- `void (*xd3d8::Services::frame_finished)(const rhi::FrameList&)`: called on the thread that records, right before the frame is handed to the FrameQueue; null in normal runs.
+- `bool host::frame_list_digest(const rhi::FrameList&, uint64_t& digest, std::string& err)`: `rhi::gxm::m17::hash_bytes` over the bytes `--record-frames` writes for the frame itself (`host::serialize_frame_alone`: the bytes `serialize_frame_record` writes for a record with this frame, no start state and a zero identity, without copying the frame).
+- `class host::FrameDigestLog { bool open(const std::filesystem::path& path, std::string& err); void add(const rhi::FrameList&); }` writes `frame <n> <16 hex digits>` per frame (`frame <n> none (<reason>)` for a frame that cannot be serialized), flushed per line, from whichever thread finishes frames.
+- `void xd3d8::set_frame_finished(void (*)(const rhi::FrameList&))`: called on the thread that records, right before the frame is handed to the FrameQueue; null in normal runs. A setter of its own, like `set_swap_observers`, because `set_services` replaces the whole `Services` and `host::set_up_measurements` sets the hook after it.
 - CLI: `--frame-digest-log <file>`, both hosts, `--deterministic` only (exit code 2 otherwise, or when the file's folder does not exist). Because the digest is taken before the FrameQueue, a frame the queue drops still has its line.
 
 - [ ] **Step 1:** Write the failing tests: equal frame lists give equal digests, a one-byte arena change or a changed draw field a different one; the log's lines; Swap calls `frame_finished` once a frame, before the push; the CLI's refusals. Expect failures.

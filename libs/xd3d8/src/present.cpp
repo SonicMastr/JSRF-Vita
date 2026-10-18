@@ -17,6 +17,7 @@ namespace {
 Services g_services;
 SwapBegan g_swap_began = nullptr;   // spec M18-D1's phase timers (set_swap_observers)
 SwapEnded g_swap_ended = nullptr;
+FrameFinished g_frame_finished = nullptr;   // spec M18-D10's frame digest log (set_frame_finished)
 bool g_discard_recording = false;   // spec M18-D1's --d3d-discard (set_discard_recording)
 // Spec M18-D0's scene signature (published_draw_totals): written by Swap, read by the render thread. Each is atomic on
 // its own; a reader may see one Swap's frames with the next one's draws, which a window of hundreds of frames absorbs.
@@ -40,6 +41,7 @@ void set_swap_observers(SwapBegan began, SwapEnded ended) {
     g_swap_began = began;
     g_swap_ended = ended;
 }
+void set_frame_finished(FrameFinished finished) { g_frame_finished = finished; }
 void set_discard_recording(bool discard) { g_discard_recording = discard; }
 
 DrawTotals published_draw_totals() {
@@ -98,6 +100,8 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     g_published_draws.store(draws, std::memory_order_relaxed);
     g_published_run_bytes.store(d.draws.run_bytes, std::memory_order_relaxed);
     g_published_frames.store(d.frames_presented, std::memory_order_relaxed);
+    // Spec M18-D10: before the queue, which may drop it.
+    if (g_frame_finished) g_frame_finished(frame);
     if (g_services.frames) {
         g_services.frames->push(std::move(frame));
     }

@@ -783,30 +783,38 @@ std::string check_consistency(const FrameRecord& record) {
     return {};
 }
 
-}  // namespace
-
-std::vector<uint8_t> serialize_frame_record(const FrameRecord& record, std::string& err) {
+// The file bytes of a record made of these parts. The lists are copied so the one function that describes each record
+// can serve reading and writing; only the frame, which is large and has no setters, is described apart (write_frame,
+// read_frame), and is never copied.
+std::vector<uint8_t> serialize_parts(const rhi::gxm::m17::BuildIdentity& recorder, std::vector<StartTexture> alive,
+                                     std::vector<SampledTexture> sampled, std::vector<TargetColour> targets,
+                                     const rhi::FrameList& frame, std::string& err) {
     std::vector<uint8_t> out(kFrameRecordMagic, kFrameRecordMagic + sizeof kFrameRecordMagic);
     Codec c(out);
     uint32_t format = kFrameRecordFormat;
     c.u32(format);
-    rhi::gxm::m17::BuildIdentity identity = record.recorder;
+    rhi::gxm::m17::BuildIdentity identity = recorder;
     code(c, identity);
-    // The lists are copied so the one function that describes each record can serve reading and writing; only the
-    // frame, which is large and has no setters, is described apart (write_frame, read_frame).
-    std::vector<StartTexture> alive = record.alive;
-    std::vector<SampledTexture> sampled = record.sampled;
-    std::vector<TargetColour> targets = record.targets;
     code_list(c, alive, kStartTextureBytes);
     code_list(c, sampled, kSampledTextureMinBytes);
     code_list(c, targets, kTargetColourMinBytes);
-    if (!write_frame(c, record.frame, err)) {
+    if (!write_frame(c, frame, err)) {
         if (err.empty()) err = c.error();
         return {};
     }
     uint64_t checksum = rhi::gxm::m17::hash_bytes(out.data(), out.size());
     c.u64(checksum);
     return out;
+}
+
+}  // namespace
+
+std::vector<uint8_t> serialize_frame_record(const FrameRecord& record, std::string& err) {
+    return serialize_parts(record.recorder, record.alive, record.sampled, record.targets, record.frame, err);
+}
+
+std::vector<uint8_t> serialize_frame_alone(const rhi::FrameList& frame, std::string& err) {
+    return serialize_parts(rhi::gxm::m17::BuildIdentity{}, {}, {}, {}, frame, err);
 }
 
 bool parse_frame_record(const uint8_t* bytes, size_t size, FrameRecord& record, std::string& err) {

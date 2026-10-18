@@ -563,7 +563,7 @@ int boot(const Options& o) {
     xd3d8::set_services(xd3d8::Services{&frames, xmem::host<uint8_t>(xd3d8::kD3DGlobalsBase),
                                         xmem::host<const uint8_t>(xd3d8::kD3DTablesBase),
                                         g_frame_lockstep ? &on_frame_presented : nullptr});
-    set_up_measurements(o);   // spec M18-D1: --d3d-discard
+    if (!set_up_measurements(o, err)) return fail(err);   // spec M18-D1, D10: --d3d-discard, --frame-digest-log
 
     // The XDK policy and the game patches, as overrides of the translation.
     bool draw_tick_hook = false;   // installed by logic catch-up: the pacing line then adds game ticks/s

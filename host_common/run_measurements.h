@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include "cli.h"
 #include "render_loop.h"
@@ -14,8 +15,9 @@
 namespace host {
 
 // What the instruments set in the libraries before the guest starts (both boots call it after xd3d8::set_services):
-// --d3d-discard's xd3d8::set_discard_recording, with its log line.
-void set_up_measurements(const Options& o);
+// --d3d-discard's xd3d8::set_discard_recording, with its log line, and --frame-digest-log's file and
+// xd3d8::set_frame_finished (spec M18-D10). False with `err` set when the digest log cannot be created.
+bool set_up_measurements(const Options& o, std::string& err);
 
 class RunMeasurements {
 public:

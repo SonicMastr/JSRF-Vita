@@ -44,6 +44,11 @@ void set_gpu_vertex_recording(bool enabled);
 using SwapBegan = void (*)();
 using SwapEnded = void (*)(uint64_t frame);
 void set_swap_observers(SwapBegan began, SwapEnded ended);
+// Spec M18-D10 (--frame-digest-log, deterministic runs only): called with each finished frame on the thread that
+// records it, right before the frame is handed to the FrameQueue, so a frame the queue drops is seen too. It must not
+// change the frame. Set before the guest runs; null: none (set_services leaves it as it is).
+using FrameFinished = void (*)(const rhi::FrameList& frame);
+void set_frame_finished(FrameFinished finished);
 // Spec M18-D1 (--d3d-discard, a measurement mode refused with --deterministic, --probe-frames and --record-frames): with
 // it on, xd3d8 records no draw and no texture. Every draw entry returns right after its counters (DrawCounters, the
 // "d3d: first ..." lines), End records nothing, and CreateTexture creates no rhi texture, so nothing is ever uploaded;

@@ -20,7 +20,7 @@ target_sources(jsrf_host_common PRIVATE measure_windows.cpp pacing/game_tick.cpp
 # headers are in rhi's private source folder, so that folder is on the include path of this target and its users.
 target_sources(jsrf_host_common PRIVATE gxm_identities.cpp)
 # M17 FrameList record and replay (--record-frames, --replay-dir; plan Task 32): the file format and the recorder.
-target_sources(jsrf_host_common PRIVATE frame_record.cpp frame_recorder.cpp)
+target_sources(jsrf_host_common PRIVATE frame_record.cpp frame_recorder.cpp frame_digest.cpp)
 target_include_directories(jsrf_host_common PUBLIC ${CMAKE_SOURCE_DIR}/libs/rhi/src)
 if(WIN32)
   target_sources(jsrf_host_common PRIVATE win32/platform.cpp)

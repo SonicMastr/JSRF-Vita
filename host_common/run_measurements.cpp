@@ -4,17 +4,37 @@
 #include <xkrnl/kernel.h>
 
 #include "audio_stats.h"
+#include "frame_digest.h"
 #include "log.h"
 #include "pacing/game_tick.h"
 #include "pacing/phase_timers.h"
 
 namespace host {
 
-void set_up_measurements(const Options& o) {
+namespace {
+
+// --frame-digest-log's file (spec M18-D10). Never freed: frames are finished until the process ends.
+FrameDigestLog* g_frame_digests = nullptr;
+void digest_finished_frame(const rhi::FrameList& frame) {
+    g_frame_digests->add(frame);
+}
+
+}  // namespace
+
+bool set_up_measurements(const Options& o, std::string& err) {
     xd3d8::set_discard_recording(o.d3d_discard);
     if (o.d3d_discard)
         log::write(log::Level::Info, "d3d: recording discarded: no draw or texture reaches the renderer "
                                      "(--d3d-discard, spec M18-D1)");
+    if (!o.frame_digest_log.empty()) {
+        auto digests = std::make_unique<FrameDigestLog>();
+        if (!digests->open(o.frame_digest_log, err)) return false;
+        g_frame_digests = digests.release();
+        xd3d8::set_frame_finished(&digest_finished_frame);
+        log::write(log::Level::Info, "frame digests: one line per finished frame into %s (spec M18-D10)",
+                   o.frame_digest_log.string().c_str());
+    }
+    return true;
 }
 
 RunMeasurements::RunMeasurements(const Options& o, const rhi::FrameQueue& queue)

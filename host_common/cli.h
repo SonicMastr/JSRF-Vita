@@ -142,6 +142,9 @@ struct Options {
     bool d3d_discard = false;
     // --scene-windows <windows>: the scene signature per window (host_common/scene_signature.h); any mode, both hosts.
     std::vector<MeasureWindow> scene_windows;
+    // --frame-digest-log <file>: one digest line per finished frame (host_common/frame_digest.h, spec M18-D10), the
+    // identity check of the Direct3D recorder. Deterministic runs only, both hosts; the file's folder must exist.
+    std::filesystem::path frame_digest_log;
     // The options given that only the hybrid host has, because they patch or run the original x86 code (spec M14-D9),
     // or only its boot wires them (the draw-tick developer options, spec M16-D12): --check-layout, --ab, --ab-every,
     // --stack-scrub, --recompiled, --skip-draw-every, --tick-hash-log and --tick-dump, each once, in the order first

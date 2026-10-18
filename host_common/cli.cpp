@@ -172,6 +172,7 @@ const char* const kUsage =
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "            [--thread-census <first>-<last>|t<first>-<last>[,...] (PS Vita only)] [--game-phase-timers (normal mode)]\n"
     "            [--d3d-discard (timing runs only)] [--scene-windows <first>-<last>|t<first>-<last>[,...]]\n"
+    "            [--frame-digest-log <file> (needs --deterministic)]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -573,6 +574,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         else if (a == "--record") target = &o.record;
         else if (a == "--hash-log") target = &o.hash_log;
         else if (a == "--hash-compare") target = &o.hash_compare;
+        else if (a == "--frame-digest-log") target = &o.frame_digest_log;
         else if (a == "--tick-hash-log") target = &o.tick_hash_log;
         else if (a == "--dump-dir") target = &o.dump_dir;
         else if (a == "--audio-dump") target = &o.audio_dump;
@@ -671,6 +673,11 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         err = "--hash-compare needs --deterministic";
         return std::nullopt;
     }
+    // Spec M18-D10: the digests name the same frames only in a deterministic run, as the hash log's lines do.
+    if (!o.frame_digest_log.empty() && !o.deterministic) {
+        err = "--frame-digest-log needs --deterministic";
+        return std::nullopt;
+    }
     if (!o.pokes.empty() && !o.deterministic) {
         err = "--poke needs --deterministic";
         return std::nullopt;
@@ -760,6 +767,13 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         if (!o.hash_log.empty() &&
             platform::comparison_path(o.hash_log) == platform::comparison_path(o.tick_hash_log)) {
             err = "--tick-hash-log must name a different file than --hash-log";
+            return std::nullopt;
+        }
+    }
+    if (!o.frame_digest_log.empty()) {
+        const std::filesystem::path folder = o.frame_digest_log.parent_path();
+        if (!folder.empty() && !std::filesystem::is_directory(folder, ec)) {
+            err = "--frame-digest-log: folder does not exist";
             return std::nullopt;
         }
     }
