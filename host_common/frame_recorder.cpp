@@ -200,6 +200,10 @@ public:
 
     const char* name() const override { return inner_->name(); }
     bool supports_nv2a_vertices() const override { return inner_->supports_nv2a_vertices(); }
+    // The inner renderer's arena fences (spec M17-D5a): recording a frame never keeps it.
+    uint32_t arena_fence() override { return inner_->arena_fence(); }
+    bool arena_fence_passed(uint32_t fence) override { return inner_->arena_fence_passed(fence); }
+    void wait_arena_fence(uint32_t fence) override { inner_->wait_arena_fence(fence); }
     bool read_color_image(rhi::TextureId target, rhi::ColorImage& image, std::string& err) override {
         return inner_->read_color_image(target, image, err);
     }

@@ -1,4 +1,7 @@
 #include "render_loop.h"
+
+#include <algorithm>
+#include <deque>
 #include <utility>
 
 namespace host {
@@ -25,7 +28,30 @@ LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const 
     } final_statistics{backend};
     LoopResult result;
     uint64_t last_frame_number = 0;   // of the last frame executed, for the slow-step lines
+    // Executed recordings whose arena the GPU may still read, oldest first, with their fences (spec M17-D5a item 4).
+    struct Parked {
+        rhi::FrameList frame;
+        uint32_t fence;
+    };
+    std::deque<Parked> parked;
+    const auto recycle = [&](rhi::FrameList&& frame) {
+        const uint64_t number = frame.frame_number();
+        queue.recycle_frame(std::move(frame));
+        if (hooks.frame_recycled) hooks.frame_recycled(number);
+    };
+    // Returns every parked recording whose fence passed, oldest first, and how many. Fences are scene serials in
+    // submission order, so the first that has not passed ends the walk. Never waits.
+    const auto recycle_passed = [&] {
+        size_t returned = 0;
+        while (!parked.empty() && backend.arena_fence_passed(parked.front().fence)) {
+            recycle(std::move(parked.front().frame));
+            parked.pop_front();
+            ++returned;
+        }
+        return returned;
+    };
     for (;;) {
+        recycle_passed();
         const uint64_t pump_start = hooks.now_ns();
         const bool window_open = hooks.pump_events();
         report_if_slow(hooks, "event pump", pump_start, hooks.now_ns(), last_frame_number);
@@ -46,8 +72,21 @@ LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const 
         }
         rhi::FrameList frame;
         // A timed wait that returns early (timeout or spurious wake-up) just starts the next turn: events are pumped
-        // again and the exit and deadline checks run again.
-        if (!queue.pop_wait(frame, kFrameWaitNs)) continue;
+        // again and the exit and deadline checks run again. With recordings parked the loop does not wait for a frame:
+        // the game thread may be waiting for one of them.
+        if (!queue.pop_wait(frame, parked.empty() ? kFrameWaitNs : 0)) {
+            // Nothing to execute. Return what passed while this turn pumped events (it may be what the game thread
+            // waits for); if nothing did, wait for the newest parked fence, the newest scene submitted (M17-D2), which
+            // frees every parked recording, and return them. The queue's lock is not held here.
+            if (!parked.empty() && recycle_passed() == 0) {
+                const uint64_t wait_start = hooks.now_ns();
+                backend.wait_arena_fence(parked.back().fence);
+                result.fence_wait_ns += hooks.now_ns() - wait_start;
+                ++result.fence_waits;
+                recycle_passed();
+            }
+            continue;
+        }
         const uint64_t execute_start = hooks.now_ns();
         if (!backend.execute(frame, result.error)) {
             result.end = LoopEnd::BackendFailed;
@@ -57,7 +96,13 @@ LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const 
         const uint64_t execute_end = hooks.now_ns();
         report_if_slow(hooks, "execute", execute_start, execute_end, last_frame_number);
         if (hooks.frame_executed) hooks.frame_executed(last_frame_number, execute_end - execute_start);
-        queue.recycle_frame(std::move(frame));
+        if (const uint32_t fence = backend.arena_fence()) {
+            parked.push_back(Parked{std::move(frame), fence});
+            ++result.recordings_parked;
+            result.parked_peak = std::max<uint64_t>(result.parked_peak, parked.size());
+        } else {
+            recycle(std::move(frame));
+        }
         ++result.frames;
         if (hooks.frame_presented) hooks.frame_presented(result.frames, hooks.now_ns());
     }

@@ -273,6 +273,23 @@ public:
     // The native host may exit without destructing the backend. The render
     // thread reports its final counters before returning to that host.
     virtual void report_statistics() {}
+    // Spec M17-D5a item 4: a backend that still reads a frame's arena after execute() returned (the gxm renderer draws
+    // the vertex and index runs in place, so the GPU reads them until the vertex notification of the frame's last
+    // scene) keeps the recording from being reused before then. The render loop calls these on the thread that
+    // executes frames (host_common/render_loop.cpp):
+    //   arena_fence()          after execute(): the fence of the frame just executed, or 0 when nothing reads its
+    //                          arena any more, so the recording may be recycled at once (GLES2, null and SDL GPU always:
+    //                          they copy what they need inside execute());
+    //   arena_fence_passed(f)  whether the GPU is done with fence f; never waits;
+    //   wait_arena_fence(f)    waits until fence f has passed. The caller passes the newest fence it holds, which is
+    //                          the newest scene submitted (only execute() submits scenes; a wait names nothing older,
+    //                          M17-D2). It may return early (a failed wait); the caller then asks again.
+    virtual uint32_t arena_fence() { return 0; }
+    virtual bool arena_fence_passed(uint32_t fence) {
+        (void)fence;
+        return true;
+    }
+    virtual void wait_arena_fence(uint32_t fence) { (void)fence; }
     // M17-D18, FrameList recording: the colour contents of the back buffer (`target` 0) or of the live colour target
     // texture `target`, as the frames executed so far left them. Called between frames by the thread that executes
     // them, and it changes no rendering state a later frame depends on. Only a backend that keeps colour it can read
@@ -458,6 +475,13 @@ public:
     FrameList acquire_frame();
     void recycle_frame(FrameList&& frame);
     uint64_t dropped() const;
+    // How often, and for how long in all, acquire_frame waited for a recording to come back: the game thread waiting
+    // for the render thread (and, while recordings are parked, for the GPU, spec M17-D5a).
+    struct StorageWaits {
+        uint64_t count = 0;
+        uint64_t ns = 0;
+    };
+    StorageWaits storage_waits() const;
 
 private:
     void recycle_locked(FrameList&& frame); // Caller holds lock_; frame has already been reset.
@@ -475,6 +499,7 @@ private:
     std::vector<uint64_t> kept_;   // sorted
     std::deque<FrameList> frames_;
     uint64_t dropped_ = 0;
+    StorageWaits storage_waits_;
     xplat_mutex* lock_;
     xplat_cond* arrived_;
     xplat_cond* recycled_;

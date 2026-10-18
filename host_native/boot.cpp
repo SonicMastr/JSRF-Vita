@@ -748,6 +748,20 @@ int boot(const Options& o) {
     const uint64_t run_for_ns = uint64_t(o.run_for_seconds) * 1'000'000'000;
     const uint64_t deadline = !o.run_for_seconds ? 0 : o.deterministic ? run_for_ns : boot_start_ns + run_for_ns;
     const LoopResult result = run_render_loop(*backend, frames, hooks, deadline);
+    // Spec M17-D5a: how the recordings circulated. Parked: held by the render loop until the GPU's vertex notification
+    // (gxm); fence waits: the render thread waiting for one with nothing to execute; the game thread's waits for a
+    // recording to come back. Only a queue with a recording budget (the Vita's) waits, so a desktop logs nothing.
+    const rhi::FrameQueue::StorageWaits storage_waits = frames.storage_waits();
+    if (result.recordings_parked != 0 || storage_waits.count != 0)
+        log::write(log::Level::Info,
+                   "render: recordings parked %llu (at most %llu at once), arena fence waits %llu (%llu ms); the game "
+                   "thread waited %llu times (%llu ms) for a recording",
+                   static_cast<unsigned long long>(result.recordings_parked),
+                   static_cast<unsigned long long>(result.parked_peak),
+                   static_cast<unsigned long long>(result.fence_waits),
+                   static_cast<unsigned long long>(result.fence_wait_ns / 1'000'000),
+                   static_cast<unsigned long long>(storage_waits.count),
+                   static_cast<unsigned long long>(storage_waits.ns / 1'000'000));
 #if defined(__vita__)
     vita::log_exit_memory();   // M17-D3: the heap and the free bytes at the end of the run
 #endif

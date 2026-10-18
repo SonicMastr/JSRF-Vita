@@ -18,6 +18,12 @@ struct LoopResult {
     xkrnl::ExitReason reason = xkrnl::ExitReason::AllThreadsExited;   // set for GuestStopped
     uint64_t frames = 0;                                              // frames executed
     std::string error;                                                // set for BackendFailed
+    // Spec M17-D5a item 4: executed recordings held until the backend's arena fence passed, the most held at once, and
+    // the waits for the newest fence when the queue had no frame to execute (time on now_ns's clock).
+    uint64_t recordings_parked = 0;
+    uint64_t parked_peak = 0;
+    uint64_t fence_waits = 0;
+    uint64_t fence_wait_ns = 0;
 };
 
 // What the loop needs from outside, so tests can drive it with fakes.
@@ -34,6 +40,9 @@ struct RenderLoopHooks {
     // The clock --run-for's deadline is counted on; empty: now_ns. Deterministic mode passes the kernel's virtual
     // time (plan ruling R10).
     std::function<uint64_t()> deadline_now_ns;
+    // After a frame's storage went back to the queue: at once after its execute, or later when the backend's arena
+    // fence passed (spec M17-D5a). May be empty.
+    std::function<void(uint64_t frame_number)> frame_recycled;
 };
 
 // How long one turn of the loop waits for a frame before pumping events again: about one 60 Hz frame, so the
@@ -47,6 +56,13 @@ constexpr uint64_t kFrameWaitNs = 16'000'000;
 // otherwise show only as dropped frames in the pacing line.
 constexpr uint64_t kSlowStepNs = 100'000'000;
 
+// Recycling (spec M17-D5a item 4): after a frame executed, the backend's arena_fence() says whether the GPU still reads
+// its arena. Fence 0: the recording goes back to the queue at once. Otherwise it is parked, oldest first, and every
+// parked recording whose fence passed goes back at the top of each turn, without waiting. When the queue has no frame
+// to execute and recordings are parked, those whose fence passed go back; if none did, the loop waits for the NEWEST
+// parked fence (the newest scene submitted, M17-D2) and returns what passed. No wait happens under the queue's lock. A
+// frame the queue drops was never executed, so FrameQueue::push recycles it at once.
+//
 // deadline_ns: the now_ns() value at which to stop with RunForElapsed; 0 means no deadline.
 LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const RenderLoopHooks& hooks,
                            uint64_t deadline_ns);

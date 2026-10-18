@@ -49,6 +49,9 @@ TEST_CASE("FrameQueue waits for completed storage after its recording warmup") {
     }
 
     auto reused = acquire_after_recycle(queue, std::move(completed));
+    // The wait is counted (the native host logs the game thread's waits for storage at exit, spec M17-D5a).
+    CHECK(queue.storage_waits().count == 1);
+    CHECK(queue.storage_waits().ns > 0);
     CHECK(reused.frame_number() == 0);
     CHECK(reused.commands().empty());
     CHECK(reused.arena().empty());

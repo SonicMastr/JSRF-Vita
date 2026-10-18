@@ -16,8 +16,13 @@ FrameList FrameQueue::acquire_frame() {
     bool fresh = true;
     ArenaBlock block;   // the block a fresh recording is bound to, if one is left to lend
     xplat_mutex_lock(lock_);
-    while (wait_for_recycled_ && !reusable_ready_ && spares_.empty() && fresh_recordings_left_ == 0)
-        xplat_cond_wait(recycled_, lock_);
+    if (wait_for_recycled_ && !reusable_ready_ && spares_.empty() && fresh_recordings_left_ == 0) {
+        const uint64_t wait_start = xplat_monotonic_ns();
+        while (wait_for_recycled_ && !reusable_ready_ && spares_.empty() && fresh_recordings_left_ == 0)
+            xplat_cond_wait(recycled_, lock_);
+        ++storage_waits_.count;
+        storage_waits_.ns += xplat_monotonic_ns() - wait_start;
+    }
     if (!spares_.empty()) {
         frame = std::move(spares_.back());
         spares_.pop_back();
@@ -167,6 +172,13 @@ bool FrameQueue::pop_wait(FrameList& out, uint64_t timeout_ns) {
     }
     xplat_mutex_unlock(lock_);
     return got;
+}
+
+FrameQueue::StorageWaits FrameQueue::storage_waits() const {
+    xplat_mutex_lock(lock_);
+    const StorageWaits waits = storage_waits_;
+    xplat_mutex_unlock(lock_);
+    return waits;
 }
 
 uint64_t FrameQueue::dropped() const {

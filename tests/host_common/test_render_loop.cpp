@@ -2,6 +2,8 @@
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
 
+#include <algorithm>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -176,4 +178,159 @@ TEST_CASE("with a deadline clock, --run-for counts that clock and not host time 
     const host::LoopResult r = host::run_render_loop(*backend, queue, h, 50'000'000);
     CHECK(r.end == host::LoopEnd::RunForElapsed);
     CHECK(virtual_now == 50'000'000);   // the fifth look reached the deadline
+}
+
+// ---- parking recordings the GPU still reads (spec M17-D5a item 4; plan Task 38) -------------------------------------
+
+namespace {
+
+// A backend that hands out arena fences, whose fences pass when the test says (passed_up_to) or when it is waited on.
+// Every call is written to `events`, with the loop's recycling, so a test reads the order.
+struct FencedBackend : rhi::Backend {
+    std::vector<std::string>* events = nullptr;
+    std::map<uint64_t, uint32_t> fence_of;   // frame number -> its fence; absent: 0 (recycle at once)
+    uint32_t passed_up_to = 0;               // every fence <= this has passed (fences are serials, in order)
+    bool wait_passes = true;                 // a wait makes its fence pass
+    std::vector<uint32_t> waits;
+    uint32_t last = 0;
+    bool execute(const rhi::FrameList& frame, std::string&) override {
+        events->push_back("execute " + std::to_string(frame.frame_number()));
+        const auto found = fence_of.find(frame.frame_number());
+        last = found == fence_of.end() ? 0 : found->second;
+        return true;
+    }
+    const char* name() const override { return "fenced"; }
+    uint32_t arena_fence() override { return last; }
+    bool arena_fence_passed(uint32_t fence) override { return fence <= passed_up_to; }
+    void wait_arena_fence(uint32_t fence) override {
+        events->push_back("wait " + std::to_string(fence));
+        waits.push_back(fence);
+        if (wait_passes) passed_up_to = std::max(passed_up_to, fence);
+    }
+};
+
+// Hooks that record recycling into `events`, run `on_pump(n)` at the n-th pump (from 1) and close the window after
+// `pumps` pumps.
+host::RenderLoopHooks parking_hooks(std::vector<std::string>& events, int& pump_count, int pumps,
+                                    std::function<void(int)> on_pump = {}) {
+    host::RenderLoopHooks h;
+    h.pump_events = [&pump_count, pumps, on_pump] {
+        ++pump_count;
+        if (on_pump) on_pump(pump_count);
+        return pump_count <= pumps;
+    };
+    h.poll_exit = []() -> std::optional<xkrnl::ExitReason> { return std::nullopt; };
+    h.now_ns = [t = uint64_t(0)]() mutable { return t += 1'000'000; };
+    h.frame_recycled = [&events](uint64_t frame) { events.push_back("recycle " + std::to_string(frame)); };
+    return h;
+}
+
+}  // namespace
+
+TEST_CASE("a frame whose arena fence is 0 is recycled at once, before the next frame executes") {
+    std::vector<std::string> events;
+    FencedBackend backend;
+    backend.events = &events;
+    rhi::FrameQueue queue(4);
+    queue.push(frame(1));
+    queue.push(frame(2));
+    int pumps = 0;
+    const host::LoopResult r = host::run_render_loop(backend, queue, parking_hooks(events, pumps, 3), 0);
+    CHECK(events == std::vector<std::string>{"execute 1", "recycle 1", "execute 2", "recycle 2"});
+    CHECK(r.recordings_parked == 0);
+    CHECK(r.fence_waits == 0);
+    CHECK(backend.waits.empty());
+}
+
+TEST_CASE("a parked recording returns only after its fence passed, at the top of a turn and without a wait") {
+    std::vector<std::string> events;
+    FencedBackend backend;
+    backend.events = &events;
+    backend.fence_of = {{1, 10}, {2, 11}};
+    rhi::FrameQueue queue(4);
+    queue.push(frame(1));
+    queue.push(frame(2));
+    int pumps = 0;
+    // The GPU passes fence 10 while the loop pumps events for the second time, after frame 1 executed.
+    const auto on_pump = [&](int n) {
+        if (n == 2) backend.passed_up_to = 10;
+    };
+    const host::LoopResult r = host::run_render_loop(backend, queue, parking_hooks(events, pumps, 3, on_pump), 0);
+    // Turn 1 executes frame 1 and parks it; turn 2 executes frame 2 (its pump passed 10, but a turn recycles before it
+    // pumps); turn 3 returns frame 1 without waiting, then finds the queue empty and waits for 11.
+    CHECK(events == std::vector<std::string>{"execute 1", "execute 2", "recycle 1", "wait 11", "recycle 2"});
+    CHECK(r.recordings_parked == 2);
+    CHECK(r.parked_peak == 2);
+    CHECK(r.fence_waits == 1);
+    CHECK(r.fence_wait_ns > 0);
+}
+
+TEST_CASE("parked recordings return oldest first, and an empty queue waits for the newest parked fence only") {
+    std::vector<std::string> events;
+    FencedBackend backend;
+    backend.events = &events;
+    backend.fence_of = {{1, 5}, {2, 6}, {3, 7}};
+    backend.wait_passes = false;   // the GPU is slow: a wait returns before the fence passed
+    rhi::FrameQueue queue(4);
+    for (uint64_t n = 1; n <= 3; ++n) queue.push(frame(n));
+    int pumps = 0;
+    const auto on_pump = [&](int n) {
+        if (n == 5) backend.passed_up_to = 6;   // frames 1 and 2 are done, frame 3 is not
+    };
+    const host::LoopResult r = host::run_render_loop(backend, queue, parking_hooks(events, pumps, 6, on_pump), 0);
+    // Three turns execute the three frames with no wait (the queue had a frame each time). The fourth finds the queue
+    // empty and waits for 7, the newest, never 5 or 6. The fifth pump passes 6: that turn finds the queue empty again,
+    // returns frames 1 and 2 in their order and does not wait (a returned recording may let the game thread push a
+    // frame). The sixth waits for 7 again.
+    CHECK(events == std::vector<std::string>{"execute 1", "execute 2", "execute 3", "wait 7", "recycle 1", "recycle 2",
+                                             "wait 7"});
+    CHECK(backend.waits == std::vector<uint32_t>{7, 7});
+    CHECK(r.parked_peak == 3);
+    CHECK(r.fence_waits == 2);
+}
+
+TEST_CASE("a recording whose fence passed goes back to the queue for the game thread, on its block") {
+    // The Vita's queue: three recordings on three blocks. The loop parks each executed recording, and the game thread
+    // gets it back once its fence passed.
+    std::vector<std::vector<uint8_t>> storage(3, std::vector<uint8_t>(4096));
+    std::vector<rhi::ArenaBlock> blocks;
+    for (auto& s : storage) blocks.push_back(rhi::ArenaBlock{s.data(), s.size(), 0});
+    rhi::FrameQueue queue(2, 3, rhi::FrameReservation{4096, 16, blocks});
+    rhi::FrameList recordings[3];
+    for (uint64_t n = 0; n < 3; ++n) {
+        recordings[n] = queue.acquire_frame();
+        recordings[n].begin_frame(n + 1);
+        recordings[n].present();
+    }
+    queue.push(std::move(recordings[0]));   // the queue holds two: no frame is dropped
+    queue.push(std::move(recordings[1]));
+    std::vector<std::string> events;
+    FencedBackend backend;
+    backend.events = &events;
+    backend.fence_of = {{1, 1}, {2, 2}};
+    int pumps = 0;
+    const host::LoopResult r = host::run_render_loop(backend, queue, parking_hooks(events, pumps, 3), 0);
+    CHECK(r.recordings_parked == 2);
+    CHECK(events == std::vector<std::string>{"execute 1", "execute 2", "wait 2", "recycle 1", "recycle 2"});
+    // Both came back: two acquisitions return at once, each on one of the first two blocks.
+    const rhi::FrameList a = queue.acquire_frame();
+    const rhi::FrameList b = queue.acquire_frame();
+    CHECK(a.block().data != b.block().data);
+    CHECK((a.block().data == storage[0].data() || a.block().data == storage[1].data()));
+    CHECK((b.block().data == storage[0].data() || b.block().data == storage[1].data()));
+}
+
+TEST_CASE("a frame the queue drops is recycled by push at once and never parked") {
+    std::vector<std::string> events;
+    FencedBackend backend;
+    backend.events = &events;
+    backend.fence_of = {{1, 1}, {2, 2}};
+    backend.wait_passes = false;
+    rhi::FrameQueue queue(1);
+    queue.push(frame(1));
+    CHECK(queue.push(frame(2)) == 1);   // frame 1 is dropped: never executed, so the GPU never read it
+    int pumps = 0;
+    const host::LoopResult r = host::run_render_loop(backend, queue, parking_hooks(events, pumps, 2), 0);
+    CHECK(events == std::vector<std::string>{"execute 2", "wait 2"});
+    CHECK(r.recordings_parked == 1);
 }
