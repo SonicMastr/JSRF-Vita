@@ -995,6 +995,11 @@ M18 measures the PS Vita's game thread before it changes anything (spec M18-D1).
       phases: update <u>, draw <d>, swap <s> ms a tick; draw-phase idle cpu0 <a>, cpu1 <b>, cpu2 <c> ms; frames <f0>-<f1>, ticks <t0>-<t1>
 
   `update` runs from one Swap's exit to the next draw-tick hook (0x0015FA20, right after the update returns), `draw` from the hook to Swap's entry, `swap` is Swap itself, each a mean over the window's ticks; the idle times are each CPU's idle clock (`sceKernelGetSystemInfo`) during the draw phase, a mean over the window's draw phases, and read `draw-phase idle not on this platform` on a desktop. A window with ticks that reached no Swap (catch-up, or the game's own unpresented ticks) appends `; unpresented ticks <n> (<ms> ms each)`: such an interval runs from one hook to the next and mixes a draw with an update.
+- Always, on both hosts, every 600 presented frames and once more when the run ends, totals since the run started (spec M18-D5's audio counters):
+
+      audio: late mix ticks <n> (max <ms> ms), underruns <n>, adx wake p50 <a> p99 <b> max <c> ms (<k> wakes)
+
+  `late mix ticks` counts the mix clock's 10 ms ticks whose DPC ran more than 10 ms after its boundary, with the latest any ran; `underruns` counts the playback device asking for more audio than was queued, once audio has been queued for 2 s (SDL's get-callback; 0 with `--mute`); `adx wake` is CRI's ADX server's wake-to-run time, from the `NtResumeThread` that ended its own suspension to its return from `NtSuspendThread`, to 20 µs. They are host clocks only, so deterministic runs are unchanged by them. The device queues its 50 ms cushion of silence with the mix clock's first output, so nothing is queued, and nothing can run short, before the game's sound starts.
 
 ### Input
 

@@ -19,6 +19,7 @@ add_library(xkrnl STATIC
   src/ke_irql.cpp
   src/ke_time.cpp
   src/ke_timer_dpc.cpp
+  src/latency.cpp
   src/log.cpp
   src/low_pool.cpp
   src/mm.cpp

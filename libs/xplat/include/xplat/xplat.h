@@ -356,6 +356,10 @@ const char* xplat_audio_device_name(xplat_audio* audio);
 int xplat_audio_queue(xplat_audio* audio, const int16_t* samples, uint32_t frames);
 /* How many queued frames the device has not played yet. Any thread. */
 uint32_t xplat_audio_queued_frames(xplat_audio* audio);
+/* Spec M18-D5: how often the device asked for more audio than was queued, counted once audio has been queued for 2 s
+ * (SDL's get-callback, additional_amount > 0). That callback also registers SDL's audio thread with the thread census
+ * as "SDL audio". Any thread. */
+uint64_t xplat_audio_underruns(xplat_audio* audio);
 void xplat_audio_close(xplat_audio* audio);
 
 #ifdef __cplusplus

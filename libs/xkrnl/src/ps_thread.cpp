@@ -11,6 +11,7 @@
 #include "stack_blocks.h"
 #include "xkrnl/functions.h"
 #include "xkrnl/kpcr.h"
+#include "xkrnl/latency.h"
 #include "xkrnl/status.h"
 
 namespace xkrnl {
@@ -233,6 +234,9 @@ NTSTATUS XBOXAPI NtResumeThread(HANDLE ThreadHandle, xmem::GuestPtr<ULONG> Previ
         if (!t) return 0;   // the thread has ended
         const ULONG count = t->suspend_count;
         if (count > 0 && --t->suspend_count == 0) {
+            // Spec M18-D1, D5: a started thread with a count is asleep in its own NtSuspendThread (suspending another
+            // running thread is refused), so this is the wake its return from there measures. Host time, host state.
+            if (t->started) t->resume_stamp_ns = xplat_monotonic_ns();
             xplat_cond_signal(t->wake);   // open the start gate
             if (k.token) k.token->resumed_locked(*t);   // spec M4b-D5: ready again
         }
@@ -280,6 +284,12 @@ NTSTATUS XBOXAPI NtSuspendThread(HANDLE ThreadHandle, xmem::GuestPtr<ULONG> Prev
             while (t->suspend_count > 0) k.token->suspend_self_locked(*t);   // spec M4b-D5: gives up the token
         } else {
             while (t->suspend_count > 0) k.dispatcher.sleep_locked(*t);
+        }
+        // Spec M18-D1, D5: CRI's ADX server's wake-to-run latency, from the resume that ended this suspension.
+        if (t->resume_stamp_ns != 0) {
+            const uint64_t now = xplat_monotonic_ns();
+            self_resume_latency().record(now > t->resume_stamp_ns ? now - t->resume_stamp_ns : 0);
+            t->resume_stamp_ns = 0;
         }
     } else if (t->started) {
         unsupported = true;

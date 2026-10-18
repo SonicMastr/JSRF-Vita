@@ -1,6 +1,7 @@
 #include "mix_engine.h"
 
 #include <xkrnl/functions.h>
+#include <xkrnl/latency.h>
 #include <xkrnl/log.h>
 
 #include <algorithm>
@@ -50,6 +51,11 @@ bool g_listener_pending = false;
 xkrnl::KTIMER* g_timer = nullptr;
 xkrnl::KDPC* g_dpc = nullptr;
 std::atomic<bool> g_clock_running{false};
+// Spec M18-D5's late mix ticks: the boundary (kernel interrupt time, 100 ns) the clock's timer was last armed for,
+// written and read on the mix clock's own path (start_mix_clock, then the DPC), and how late each DPC ran after it.
+// The threshold is D5's: no tick later than 10 ms.
+uint64_t g_tick_due = 0;
+xkrnl::LatencyHistogram g_tick_lateness(10'000'000);
 
 VoiceState voice_state(const Buffer& b) {
     VoiceState v;
@@ -98,8 +104,9 @@ int16_t to_s16(float x) {
 void arm_next_tick() {
     // The next 10 ms boundary of kernel time, so the ticks keep their phase whatever the DPC's own delay.
     const uint64_t now = xkrnl::KeQueryInterruptTime();
+    g_tick_due = (now / kTickTicks + 1) * kTickTicks;
     xkrnl::LARGE_INTEGER due;
-    due.QuadPart = -int64_t((now / kTickTicks + 1) * kTickTicks - now);
+    due.QuadPart = -int64_t(g_tick_due - now);
     xkrnl::KeSetTimer(xmem::GuestPtr<xkrnl::KTIMER>::from(g_timer), due, xmem::GuestPtr<xkrnl::KDPC>::from(g_dpc));
 }
 
@@ -107,12 +114,23 @@ void arm_next_tick() {
 // mode). It takes only the mixer lock and calls no guest code (M6-D9). A host routine (spec M14-D5).
 uint32_t on_tick(const uint32_t*, uint32_t) {
     if (!g_clock_running) return 0;
-    mix_until(now());
+    const uint64_t t = now();
+    note_tick_ran(g_tick_due, t);
+    mix_until(t);
     arm_next_tick();
     return 0;
 }
 
 }  // namespace
+
+void note_tick_ran(uint64_t due, uint64_t ran) {
+    if (due == 0) return;   // not armed yet
+    g_tick_lateness.record(ran > due ? (ran - due) * 100 : 0);   // 100 ns ticks to nanoseconds
+}
+
+xkrnl::LatencyHistogram& tick_lateness() {
+    return g_tick_lateness;
+}
 
 void register_buffer(Buffer& b) {
     g_buffers.push_back(RegisteredBuffer{&b, VoiceState{}, false});
@@ -271,6 +289,17 @@ void flush_outputs() {
     std::unique_lock<std::timed_mutex> lock(detail::g_mixer_lock, std::chrono::milliseconds(250));
     if (!lock.owns_lock()) return;
     for (AudioOutput* out : detail::g_outputs) out->flush();
+}
+
+xkrnl::LatencySummary mix_tick_lateness() {
+    return detail::tick_lateness().summary();
+}
+
+uint64_t audio_underruns() {
+    // The outputs are set once, before the game starts, and live until the process ends; each one's count is atomic.
+    uint64_t total = 0;
+    for (const AudioOutput* out : detail::g_outputs) total += out->underruns();
+    return total;
 }
 
 }  // namespace xdsound

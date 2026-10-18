@@ -12,7 +12,8 @@ add_library(xplat STATIC
   src/common/vm_book.cpp
   src/common/vita_path.cpp
   src/common/vita_pad.cpp
-  src/common/thread_registry.cpp)
+  src/common/thread_registry.cpp
+  src/common/underrun_counter.cpp)
 if(WIN32)
   target_sources(xplat PRIVATE
     src/sdl/window.cpp

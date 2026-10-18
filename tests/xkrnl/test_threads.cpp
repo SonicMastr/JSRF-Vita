@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 #include <xkrnl/functions.h>
 #include <xkrnl/kpcr.h>
+#include <xkrnl/latency.h>
 #include <xkrnl/status.h>
 #include <xplat/xplat.h>
 
@@ -374,4 +375,31 @@ TEST_CASE("destroying the kernel waits for guest threads that are still running"
         f.kernel.reset();   // the thread is still sleeping in its routine, then goes through finish_guest_thread
         CHECK(g_slow_routine_done);
     }
+}
+
+// Spec M18-D1, D5: CRI's ADX server's wake-to-run latency. The resume that ends a started thread's own suspension is
+// stamped, and the thread's return from its NtSuspendThread records the time since; a thread resumed at its start gate
+// records nothing.
+TEST_CASE("M18-D5: a self-suspended thread's wake records one wake-to-run sample; a start-gate resume none") {
+    KernelFixture f;
+    self_resume_latency().reset();
+    g_self_suspend_phase = 0;
+    HANDLE thread = 0;
+    REQUIRE(PsCreateSystemThreadEx(g(&thread), 0, 0, 0, nullptr, test_support::routine<&suspend_self_once>(), 0, TRUE,
+                                   FALSE, 0) == STATUS_SUCCESS);   // created suspended
+    ThreadReleaser releaser(thread, 0);
+    ULONG previous = 99;
+    CHECK(NtResumeThread(thread, g(&previous)) == STATUS_SUCCESS);   // opens the start gate: not a wake from a suspend
+    wait_for_phase(1);
+    xplat_sleep_ns(50'000'000);
+    CHECK(self_resume_latency().summary().count == 0);
+    CHECK(NtResumeThread(thread, g(&previous)) == STATUS_SUCCESS);   // ends the self-suspension
+    wait_for_phase(2);
+    const LatencySummary s = self_resume_latency().summary();
+    CHECK(s.count == 1);
+    CHECK(s.max_ns < 1'000'000'000);   // the wake-up of a thread that was waiting, not the 50 ms it slept before
+    LARGE_INTEGER five_seconds = relative_ms(5000);
+    REQUIRE(NtWaitForSingleObject(thread, FALSE, g(&five_seconds)) == STATUS_WAIT_0);
+    NtClose(thread);
+    self_resume_latency().reset();
 }

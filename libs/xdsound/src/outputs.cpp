@@ -18,24 +18,31 @@ constexpr uint32_t kChannels = 2;
 // The device keeps at most 150 ms queued; a tick that would add to more is not queued (an unpaced run produces audio
 // faster than real time, M6-D7).
 constexpr uint32_t kMaxQueuedFrames = detail::kMixRate * 150 / 1000;
-// The device starts with 50 ms of silence queued, so the first ticks do not underrun its first periods.
+// The device's first output starts with 50 ms of silence, so the first ticks do not underrun its first periods.
 constexpr uint32_t kCushionFrames = detail::kMixRate * 50 / 1000;
 
 class DeviceOutput : public AudioOutput {
 public:
-    explicit DeviceOutput(xplat_audio* audio) : audio_(audio) {
-        const std::vector<int16_t> silence(size_t(kCushionFrames) * kChannels, 0);
-        xplat_audio_queue(audio_, silence.data(), kCushionFrames);
-    }
+    explicit DeviceOutput(xplat_audio* audio) : audio_(audio) {}
     ~DeviceOutput() override { xplat_audio_close(audio_); }
     void write(const int16_t* frames, uint32_t count) override {
+        // The cushion goes in with the mix clock's first output, not when the device opens: until then the device has
+        // nothing to play and nothing to run short of, so the underrun count (spec M18-D5, from the first queued audio)
+        // starts with the game's sound.
+        if (!cushioned_) {
+            const std::vector<int16_t> silence(size_t(kCushionFrames) * kChannels, 0);
+            xplat_audio_queue(audio_, silence.data(), kCushionFrames);
+            cushioned_ = true;
+        }
         if (xplat_audio_queued_frames(audio_) > kMaxQueuedFrames) return;
         xplat_audio_queue(audio_, frames, count);
     }
     uint32_t queued_frames() const override { return xplat_audio_queued_frames(audio_); }
+    uint64_t underruns() const override { return xplat_audio_underruns(audio_); }
 
 private:
     xplat_audio* audio_;
+    bool cushioned_ = false;   // the mix clock's DPC is the only writer
 };
 
 // A RIFF WAVE file, 16-bit PCM stereo at 48000 Hz. Samples are kept in memory and written to the file once a second

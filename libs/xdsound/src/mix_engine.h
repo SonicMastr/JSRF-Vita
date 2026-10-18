@@ -4,6 +4,8 @@
 //
 // Locks: the API lock (lock.h) is taken first, then the mixer lock, a leaf. The mix clock's DPC takes only the mixer
 // lock, so it never waits for a guest thread inside a DirectSound call.
+#include <xkrnl/latency.h>
+
 #include <cstdint>
 
 #include "buffer.h"
@@ -51,5 +53,11 @@ void mix_until(uint64_t t);
 void reset_mixing();
 // Forgets every DirectSound object's host state (dsound.cpp; reset_mixing calls it).
 void forget_directsound_objects();
+
+// Spec M18-D5's late mix ticks: the DPC that was due at `due` (kernel interrupt time, 100 ns) ran at `ran`; due 0 (the
+// timer not armed yet) records nothing. The DPC calls it; tests call it with their own times.
+void note_tick_ran(uint64_t due, uint64_t ran);
+// The lateness of every mix tick so far, threshold 10 ms (xdsound::mix_tick_lateness summarizes it).
+xkrnl::LatencyHistogram& tick_lateness();
 
 }  // namespace xdsound::detail

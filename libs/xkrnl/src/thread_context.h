@@ -68,6 +68,10 @@ struct ThreadContext {
     // thread and adopted host threads have no gate, so they are marked started when they are set up.
     ULONG suspend_count = 0;
     bool started = false;
+    // Spec M18-D1, D5: the host time (xplat_monotonic_ns) of the NtResumeThread that ended this started thread's own
+    // suspension; 0 when none is pending. Its NtSuspendThread records the wake-to-run latency (self_resume_latency) and
+    // clears it. Guarded by the dispatcher lock; host state only.
+    uint64_t resume_stamp_ns = 0;
     // KeSetBasePriorityThread's increment, kept here (spec M2 §4.3). `priority_pending`: set before the thread
     // started, so the thread applies it to itself at its start gate.
     LONG base_priority = 0;

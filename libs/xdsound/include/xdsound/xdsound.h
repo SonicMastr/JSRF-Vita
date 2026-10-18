@@ -1,6 +1,7 @@
 #pragma once
 // xdsound: DirectSound (spec M3a §4.4, M6). Every buffer keeps time with a play cursor on the kernel's clock, and a
 // mixer renders the playing buffers into 48 kHz stereo for the host's audio outputs.
+#include <xkrnl/latency.h>
 #include <xkrnl/xdk_replacement.h>
 
 #include <cstdint>
@@ -29,7 +30,17 @@ public:
     virtual void flush() {}
     // Frames written but not yet played (a device's queue); 0 for a file.
     virtual uint32_t queued_frames() const { return 0; }
+    // Spec M18-D5: how often the device asked for more audio than was queued, once it had played for 2 s
+    // (xplat_audio_underruns); 0 for a file.
+    virtual uint64_t underruns() const { return 0; }
 };
+
+// ---- Audio counters (spec M18-D5, committed in T0a; the hosts log them, host_common/audio_stats.h) ----
+
+// How late each mix clock DPC ran after its 10 ms boundary, over the run; `over` counts the ticks later than 10 ms.
+xkrnl::LatencySummary mix_tick_lateness();
+// The outputs' underruns, summed (AudioOutput::underruns).
+uint64_t audio_underruns();
 
 // The outputs, set once by the host before the game starts; they must live until the process ends. Once they are set
 // (even to none: --mute without --audio-dump), DirectSoundCreate starts the mix clock, so a run has the same kernel

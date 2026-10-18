@@ -2,6 +2,7 @@
 
 #include <xd3d8/xd3d8.h>
 
+#include "audio_stats.h"
 #include "log.h"
 #include "pacing/game_tick.h"
 #include "pacing/phase_timers.h"
@@ -19,6 +20,9 @@ RunMeasurements::RunMeasurements(const Options& o, const rhi::FrameQueue& queue)
     : queue_(queue), census_(o.thread_census_windows), phase_timers_(o.game_phase_timers && !o.deterministic) {}
 
 void RunMeasurements::frame_presented(uint64_t frames, uint64_t now_ns) {
+    // Spec M18-D5: the audio counters, always (base has them), every 600 presented frames.
+    if (frames % kAudioLineFrames == 0)
+        log::write(log::Level::Info, "%s", format_audio_line(read_audio_counters()).c_str());
     if (phase_timers_) {
         pacing::PhaseWindow window;
         if (pacing::phase_timers().take_window(window))
@@ -35,6 +39,7 @@ void RunMeasurements::frame_presented(uint64_t frames, uint64_t now_ns) {
 
 void RunMeasurements::run_ended() {
     for (const std::string& line : census_.unfinished_lines()) log::write(log::Level::Info, "%s", line.c_str());
+    log::write(log::Level::Info, "%s", format_audio_line(read_audio_counters()).c_str());
 }
 
 }  // namespace host

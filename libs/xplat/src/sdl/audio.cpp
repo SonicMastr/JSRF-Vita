@@ -3,16 +3,34 @@
 // xplat_audio_queue and xplat_audio_queued_frames may be called from any thread.
 #include <SDL3/SDL.h>
 
+#include <atomic>
 #include <new>
 #include <string>
 
+#include "common/underrun_counter.h"
 #include "xplat/xplat.h"
 
 struct xplat_audio {
     SDL_AudioStream* stream = nullptr;
     uint32_t bytes_per_frame = 0;
     std::string name;
+    // Spec M18-D5: the device's underruns, and whether its thread is in the census registry yet.
+    xplat::detail::UnderrunCounter underruns;
+    std::atomic<bool> thread_registered{false};
 };
+
+namespace {
+
+// SDL's get-callback (SDL_SetAudioStreamGetCallback), on SDL's audio thread before every read of the stream:
+// `additional_amount` is how many bytes it needs beyond those the stream holds. It adds nothing (the mix clock queues);
+// it counts the underruns and names the thread for the census (spec M18-D1, D5) the first time.
+void SDLCALL on_stream_read(void* userdata, SDL_AudioStream*, int additional_amount, int) {
+    xplat_audio& audio = *static_cast<xplat_audio*>(userdata);
+    if (!audio.thread_registered.exchange(true, std::memory_order_relaxed)) xplat_thread_register_current("SDL audio");
+    audio.underruns.requested(xplat_monotonic_ns(), additional_amount);
+}
+
+}  // namespace
 
 extern "C" xplat_audio* xplat_audio_open(const char* driver, uint32_t rate, uint32_t channels) {
     // The driver is chosen when the audio subsystem starts. SDL_InitSubSystem counts its calls; xplat_audio_close
@@ -36,6 +54,8 @@ extern "C" xplat_audio* xplat_audio_open(const char* driver, uint32_t rate, uint
     audio->bytes_per_frame = 2 * channels;
     const char* name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(stream));
     audio->name = name ? name : "unknown device";
+    // After the object exists: the callback reads it. Destroying the stream (xplat_audio_close) stops the callbacks.
+    SDL_SetAudioStreamGetCallback(stream, &on_stream_read, audio);
     return audio;
 }
 
@@ -45,6 +65,7 @@ extern "C" const char* xplat_audio_device_name(xplat_audio* audio) {
 
 extern "C" int xplat_audio_queue(xplat_audio* audio, const int16_t* samples, uint32_t frames) {
     if (!audio) return 0;
+    if (frames != 0) audio->underruns.queued(xplat_monotonic_ns());
     return SDL_PutAudioStreamData(audio->stream, samples, int(frames * audio->bytes_per_frame)) ? 1 : 0;
 }
 
@@ -52,6 +73,10 @@ extern "C" uint32_t xplat_audio_queued_frames(xplat_audio* audio) {
     if (!audio) return 0;
     const int bytes = SDL_GetAudioStreamQueued(audio->stream);
     return bytes > 0 ? uint32_t(bytes) / audio->bytes_per_frame : 0;
+}
+
+extern "C" uint64_t xplat_audio_underruns(xplat_audio* audio) {
+    return audio ? audio->underruns.underruns() : 0;
 }
 
 extern "C" void xplat_audio_close(xplat_audio* audio) {

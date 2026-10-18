@@ -213,14 +213,17 @@ TEST_CASE("a buffer playing the game's memory through SetBufferData is heard, an
     IDirectSoundBuffer_Release(b);
 }
 
-TEST_CASE("the device output starts with a cushion and never holds more than 150 ms (spec M6-D7)") {
+TEST_CASE("the device output starts its first write with a cushion and never holds more than 150 ms (spec M6-D7)") {
     std::string name, err;
     std::unique_ptr<AudioOutput> device = open_device_output(name, err, "dummy");
     REQUIRE_MESSAGE(device, err);
     CHECK_FALSE(name.empty());
-    CHECK(device->queued_frames() > 0);   // the 50 ms cushion of silence
+    // Nothing is queued until the mix clock's first output, so the underrun count (spec M18-D5) starts with the sound.
+    CHECK(device->queued_frames() == 0);
     const std::vector<int16_t> tick(480 * 2, 0);   // 10 ms
-    for (int i = 0; i < 100; ++i) device->write(tick.data(), 480);   // 1 s offered at once
+    device->write(tick.data(), 480);
+    CHECK(device->queued_frames() > 480);   // the 50 ms cushion of silence came first
+    for (int i = 0; i < 99; ++i) device->write(tick.data(), 480);   // 1 s offered at once
     // A write is dropped while more than 150 ms (7200 frames) is queued, so at most one tick lies beyond it.
     CHECK(device->queued_frames() <= 7200 + 480);
     CHECK(device->queued_frames() > 2400);
@@ -272,4 +275,20 @@ TEST_CASE("the WAV output writes a 48 kHz stereo 16-bit file whose sizes are rig
     std::memcpy(last, &bytes[44 + 12], 4);
     CHECK(last[0] == 1);
     CHECK(last[1] == -1);
+}
+
+// Spec M18-D5's late mix ticks: each DPC's lateness after the 10 ms boundary its timer was armed for, in kernel
+// interrupt time (100 ns units); D5's threshold is 10 ms.
+TEST_CASE("M18-D5: the mix clock records how late each tick ran and counts the ones later than 10 ms") {
+    detail::tick_lateness().reset();
+    detail::note_tick_ran(0, 5'000'000);              // not armed yet: nothing
+    detail::note_tick_ran(100'000, 100'000);          // on time
+    detail::note_tick_ran(200'000, 250'000);          // 5 ms late
+    detail::note_tick_ran(300'000, 420'000);          // 12 ms late: one late tick
+    detail::note_tick_ran(400'000, 390'000);          // a clock read before the boundary counts as on time
+    const xkrnl::LatencySummary s = mix_tick_lateness();
+    CHECK(s.count == 4);
+    CHECK(s.over == 1);
+    CHECK(s.max_ns == 12'000'000);
+    detail::tick_lateness().reset();
 }

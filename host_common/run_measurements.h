@@ -18,6 +18,8 @@ void set_up_measurements(const Options& o);
 
 class RunMeasurements {
 public:
+    static constexpr uint64_t kAudioLineFrames = 600;   // spec M18-D10: the audio line every 600 frames and at exit
+
     // `queue` is the run's frame queue; it must outlive this object (both live until the process ends).
     RunMeasurements(const Options& o, const rhi::FrameQueue& queue);
 
