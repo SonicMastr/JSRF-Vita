@@ -3,6 +3,8 @@
 // own tables in the mapped XBE (kD3DTablesBase..kD3DTablesEnd, reached through Services::d3d_tables).
 #include <cstdint>
 
+#include <xd3d8_back/render_state_ids.h>
+
 #include "device.h"
 
 namespace xd3d8::detail {
@@ -11,11 +13,7 @@ constexpr DWORD kIdentityMatrix = 0x0019A170;        // 16 floats, the identity 
 constexpr DWORD kDefaultStageStates = 0x0019A5A0;    // 32 bytes, one per texture-stage state
 constexpr DWORD kDefaultRenderStates = 0x0019A5C0;   // 89 dwords, render states 57-145
 
-// SetScreenSpaceOffset(0, 0), the last call of 0x001919C0, stores 0.53125 + 0 in both coordinates (0x0018E3C0; the
-// constant at 0x0019A040): the NV2A pixel-centre bias that every pre-transformed position gets (facts §2). xd3d8 does
-// not replace SetScreenSpaceOffset (xdk.csv row 0x0018E3C0), so this default is the value the vertex path uses
-// (xyzrhw_to_clip, Task 7; c[-37], Task 10).
-constexpr float kScreenSpaceOffset = 0.53125f;
+// kScreenSpaceOffset, SetScreenSpaceOffset(0, 0)'s 0.53125: xd3d8_back/render_state_ids.h.
 
 // Where the tables are: the host address of guest kD3DTablesBase. set_services calls this.
 void attach_default_state_tables(const uint8_t* base);

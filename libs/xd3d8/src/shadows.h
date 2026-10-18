@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include <xd3d8_back/render_state_ids.h>
+
 #include "xd3d8/xd3d8.h"
 
 namespace xd3d8::detail {
@@ -16,9 +18,7 @@ constexpr DWORD kDirtyFlags = 0x0019DED8;           // ORed by setters and by th
 constexpr DWORD kIndexDataShadow = 0x0019DED4;      // SetIndices: the index buffer's Data (0x0018E0A6)
 constexpr DWORD kStreamShadow = 0x0019DCE8;         // D3D_g_Stream: 12 bytes per stream {Stride, ?, pVB} (0x001900D0)
 constexpr DWORD kStreamStride = 12;
-constexpr DWORD kTextureStateBase = 0x0019DEE0;     // D3D_g_DeferredTextureState: 0x80 bytes per stage
-constexpr DWORD kTextureStageStride = 0x80;
-constexpr DWORD kRenderStateBase = 0x0019E0E0;      // D3D_g_RenderState: index = (address - base) / 4
+// kTextureStateBase, kTextureStageStride and kRenderStateBase: xd3d8_back/render_state_ids.h.
 
 class Shadows {
 public:

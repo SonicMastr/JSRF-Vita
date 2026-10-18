@@ -19,12 +19,7 @@
 
 namespace xd3d8::detail {
 
-// D3D_g_DeferredTextureState (4 stages x 0x80 bytes from 0x0019DEE0) and, right after it, D3D_g_RenderState[0..145]
-// (0x0019E0E0 + 4 * state; state 145, DONOTCULLUNCOMPRESSED, is the last one, render_states.h kRsLast).
-constexpr DWORD kSnapshotBegin = kTextureStateBase;                   // 0x0019DEE0
-constexpr DWORD kSnapshotEnd = kRenderStateBase + (145 + 1) * 4;      // 0x0019E328
-constexpr size_t kSnapshotBytes = kSnapshotEnd - kSnapshotBegin;      // 0x448
-static_assert(kSnapshotBegin + 4 * 0x80 == kRenderStateBase, "the stage states end where the render states begin");
+// kSnapshotBegin, kSnapshotEnd and kSnapshotBytes: xd3d8_back/render_state_ids.h.
 
 // Whether two kSnapshotBytes buffers hold the same bytes; neither needs any alignment. It runs at every draw (spec
 // M18-D4a item 2: 2.23 us a draw on the Vita with the portable loop). On ARMv7 it is snapshot_blocks_equal over NEON

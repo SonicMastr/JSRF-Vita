@@ -104,6 +104,20 @@ jsrf_recomp_direct_tests(EXECUTABLE)
 add_executable(jsrf_tests test_main.cpp test_smoke.cpp)
 jsrf_test_program(jsrf_tests)
 add_test(NAME unit COMMAND jsrf_tests)
+# Spec M18-D4.1: the include fence of xd3d8_back (libs/xd3d8/back/src/include_fence.cpp) builds with the back's own include
+# path, and stops the build with its message when guest memory (xmem), the kernel (xkrnl) or the front's headers are
+# reachable (tests/cmake/xd3d8_back_fence). `ctest -R xd3d8_back_fence` runs every case.
+foreach(fence_case clean xmem xkrnl front_include front_src)
+  add_test(NAME xd3d8_back_fence_${fence_case}
+    COMMAND ${CMAKE_CTEST_COMMAND} --build-and-test "${CMAKE_SOURCE_DIR}/tests/cmake/xd3d8_back_fence"
+            "${CMAKE_BINARY_DIR}/xd3d8_back_fence/${fence_case}" --build-generator "${CMAKE_GENERATOR}"
+            --build-makeprogram "${CMAKE_MAKE_PROGRAM}" --build-target fence_${fence_case}
+            --build-options "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}")
+  if(NOT fence_case STREQUAL "clean")
+    set_tests_properties(xd3d8_back_fence_${fence_case} PROPERTIES
+      PASS_REGULAR_EXPRESSION "xd3d8_back must not see guest memory, the kernel or the shadows")
+  endif()
+endforeach()
 # A hang (for example a guest thread left blocked, which ~Kernel waits for) must fail the test, not stall the run.
 set_tests_properties(unit PROPERTIES TIMEOUT 600)
 

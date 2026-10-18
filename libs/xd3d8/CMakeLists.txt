@@ -1,4 +1,7 @@
-# Xbox D3D8 replacements (spec M3a §4.3): portable C++17 over rhi and xkrnl.
+# Xbox D3D8 replacements (spec M3a §4.3): portable C++17 over rhi and xkrnl. Since spec M18-D4.1 in two parts: the front
+# here (the entry points, the guest-visible state and every decision) and the back in back/ (production from packets),
+# which the front links.
+add_subdirectory(back)
 add_library(xd3d8 STATIC
   src/formats.cpp
   src/vblank.cpp
@@ -28,6 +31,6 @@ add_library(xd3d8 STATIC
   src/replacements.cpp)
 target_include_directories(xd3d8 PUBLIC include PRIVATE src)
 target_compile_features(xd3d8 PUBLIC cxx_std_17)
-target_link_libraries(xd3d8 PUBLIC rhi xkrnl xgraphics xshader)
+target_link_libraries(xd3d8 PUBLIC xd3d8_back rhi xkrnl xgraphics xshader)
 # The vertex-program worker pool (src/vertex_workers.cpp; spec M3b §4.5 "Cost") uses xplat's threads and locks.
 target_link_libraries(xd3d8 PRIVATE xplat)
