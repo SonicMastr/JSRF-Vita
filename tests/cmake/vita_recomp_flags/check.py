@@ -3,6 +3,8 @@
   - every object of game_recomp (the translation) is compiled with -Os, after the Release type's -O3, so -Os wins;
   - the decompiled game code (`game`) keeps -O3: -Os is the translation's alone;
   - rhi is compiled with JSRF_GLES2_STATE_CACHE=1, the Vita's default, since the configure does not set it;
+  - jsrf-native links with a 64 KiB max page size, so the data segment leaves room for vita-elf-create's SCE data after
+    the text segment;
   - rhi is compiled with JSRF_FAST_VERTEX_LOWERING=1 by default on the Vita (spec M16-D3a: qualified on the devkit, no
     heavy-scene loss and no heap failure), =0 with -DJSRF_FAST_VERTEX_LOWERING=OFF, and =1 with the deprecated alias
     -DJSRF_GLES2_FAST_VERTEX_LOWERING=ON (which also makes CMake warn that the name is deprecated). The option is
@@ -87,6 +89,20 @@ def cache_directories(statements):
         for found in re.findall(r'-DJSRF_VITA_SHADER_CACHE_DIR=\\*"([^"\\]*)', variables.get("DEFINES", "")):
             values.add(found)
     return values
+
+
+def link_flags(ninja, target):
+    """The LINK_FLAGS of `target`'s link statement (a `build` line whose rule starts with CXX_EXECUTABLE_LINKER__<target>),
+    or None when there is none."""
+    current = False
+    for line in ninja.splitlines():
+        if line.startswith("build "):
+            current = f": CXX_EXECUTABLE_LINKER__{target}_" in line
+        elif current and line.strip().startswith("LINK_FLAGS = "):
+            return line.strip()[len("LINK_FLAGS = "):]
+        elif not line.startswith("  "):
+            current = False
+    return None
 
 
 def check_fast_vertex_lowering(args, default_rhi, default_statements):
@@ -175,6 +191,15 @@ def main():
         if "-DJSRF_GLES2_STATE_CACHE=1" not in variables.get("DEFINES", "").split():
             failures.append(f"{path}: rhi is not compiled with JSRF_GLES2_STATE_CACHE=1, the Vita's default")
             break   # one object says it for the library
+
+    # vita-elf-create puts the module's SCE data (about 5 KiB) after the text segment, so jsrf-native links with a 64 KiB
+    # max page size, which starts the data segment at least 64 KiB after the text (host_native/CMakeLists.txt).
+    flags = link_flags(ninja, "jsrf-native")
+    if flags is None:
+        failures.append("no link statement for jsrf-native in build.ninja")
+    elif "-Wl,-z,max-page-size=0x10000" not in flags.split():
+        failures.append(f"jsrf-native links with {flags!r}; expected -Wl,-z,max-page-size=0x10000 (room for "
+                        "vita-elf-create's SCE data after the text segment)")
 
     failures += check_fast_vertex_lowering(args, rhi, statements)
 

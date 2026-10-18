@@ -43,6 +43,13 @@ if(NOT JSRF_BUILD_HOST AND (NOT JSRF_VITA OR TARGET game_recomp))
     target_sources(jsrf-native PRIVATE vita/budget.cpp vita/frame_arenas.cpp)
     target_compile_definitions(jsrf-native PRIVATE JSRF_RAZOR_GPU_CAPTURE_FRAME=${JSRF_RAZOR_GPU_CAPTURE_FRAME})
     target_link_libraries(jsrf-native PRIVATE SceProcessmgr_stub ScePower_stub)
+    # vita-elf-create appends the module's SCE data (its import and export tables, about 5 KiB) to the end of the text
+    # segment, so the data segment must start at least that far after the text. VitaSDK's linker script starts it one
+    # MAXPAGESIZE step on, rounded up to 64 KiB: with the default 4 KiB page a text segment that ends within 5 KiB of a
+    # 64 KiB boundary fails ("Cannot allocate ... bytes for SCE data at end of segment 0; segment 1 overlaps"), as the
+    # M18 T0a build did with 0x1204 bytes left. A 64 KiB max page size puts the data segment at least 64 KiB after the
+    # text, whatever the text's size; the data segment is 64 KiB-aligned in either case.
+    target_link_options(jsrf-native PRIVATE -Wl,-z,max-page-size=0x10000)
     # UNSAFE for vitaGL's contiguous memory and DMA, as in the smoke app (M15-D1).
     vita_create_self(jsrf.self jsrf-native UNSAFE)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
