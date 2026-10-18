@@ -418,6 +418,12 @@ void last_color_clear(const FrameList& frame, float rgba[4]);
 struct FrameReservation {
     size_t arena_bytes = 0;   // 0: no fixed reservation; recordings grow as they need
     size_t draws = 0;
+    // Spec M17-D5a: the storage the host allocated for the arenas (the PS Vita's memblocks), one block per recording.
+    // Each fresh recording is bound to the next block not yet lent (FrameList::bind_block), in order, instead of
+    // reserving arena_bytes on the heap; a fresh recording beyond the blocks reserves arena_bytes as before. A block is
+    // lent once and comes back with its recording: the queue keeps every returned recording, which needs a nonzero
+    // fresh-recording budget (the constructor throws std::invalid_argument without one).
+    std::vector<ArenaBlock> blocks;
 };
 
 class FrameQueue {
@@ -431,7 +437,7 @@ public:
     // storage when it is acquired, and the queue lets a dropped frame's passes move only into room the receiver
     // already has. The recordings then never allocate again as they circulate (docs/superpowers/notes/
     // 2026-10-17-arena-fragmentation.md). A frame that outgrows its reservation still records, and is counted in
-    // rhi::arena_stats().
+    // rhi::arena_stats(), as is a frame that outgrew its block (FrameList::outgrew_block).
     explicit FrameQueue(size_t capacity = 2, size_t fresh_recordings = 0, FrameReservation reservation = {});
     ~FrameQueue();
     FrameQueue(const FrameQueue&) = delete;
@@ -455,8 +461,11 @@ public:
 
 private:
     void recycle_locked(FrameList&& frame); // Caller holds lock_; frame has already been reset.
+    // Whether recordings have fixed storage (a reservation or blocks): the queue then keeps every recording returned.
+    bool reserved() const { return reservation_.arena_bytes != 0 || !reservation_.blocks.empty(); }
     size_t capacity_;
     FrameReservation reservation_;
+    size_t blocks_lent_ = 0;   // reservation_.blocks[0, blocks_lent_) are bound to recordings
     size_t fresh_recordings_left_;
     bool wait_for_recycled_;
     bool preserve_all_ = false;

@@ -6,6 +6,7 @@
 #include <rhi/rhi.h>
 
 #include <algorithm>
+#include <stdexcept>
 #include <vector>
 
 #include "rhi_test_helpers.h"
@@ -338,4 +339,136 @@ TEST_CASE("a reserved FrameQueue's dropped frames return to the same recordings"
         frames[i] = std::move(again);   // keep it out, as a recording being filled
     }
     CHECK(rhi::arena_stats().allocations == allocations);
+}
+
+// ---- blocks lent by the queue (spec M17-D5a items 1 and 2; plan Task 37) ----------------------------------------------
+
+namespace {
+
+// `count` blocks of `bytes` each, with a 64-byte guard after each, in storage the test owns (the Vita host's memblocks).
+struct Blocks {
+    std::vector<std::vector<uint8_t>> storage;
+    std::vector<rhi::ArenaBlock> list;
+    Blocks(size_t count, size_t bytes) {
+        for (size_t i = 0; i < count; ++i) {
+            storage.emplace_back(bytes + 64, uint8_t(0xCD));
+            list.push_back(rhi::ArenaBlock{storage.back().data(), bytes, 64});
+        }
+    }
+    // Which block `frame` is bound to, or -1.
+    int index_of(const rhi::FrameList& frame) const {
+        for (size_t i = 0; i < list.size(); ++i)
+            if (frame.block().data == list[i].data) return int(i);
+        return -1;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a FrameQueue lends each of its blocks to exactly one fresh recording, in order") {
+    Blocks blocks(3, 4096);
+    rhi::reset_arena_stats();
+    rhi::FrameQueue queue(2, 3, rhi::FrameReservation{4096, 16, blocks.list});
+    rhi::FrameList held[3];
+    for (int i = 0; i < 3; ++i) {
+        held[i] = queue.acquire_frame();
+        CHECK(blocks.index_of(held[i]) == i);
+        CHECK(held[i].arena().data() == blocks.list[size_t(i)].data);
+        CHECK(held[i].arena().capacity() == 4096);
+        CHECK(held[i].arena().empty());
+        CHECK(held[i].draws().capacity() >= 16);
+    }
+    CHECK(rhi::arena_stats().allocations == 0);   // the blocks are the arenas: no heap arena was allocated
+}
+
+TEST_CASE("recordings come back on their blocks as they circulate, and no block is lent twice at once") {
+    Blocks blocks(3, 8192);
+    rhi::FrameQueue queue(2, 3, rhi::FrameReservation{8192, 16, blocks.list});
+    rhi::FrameList recording = queue.acquire_frame();   // the game thread's
+    rhi::FrameList queued = queue.acquire_frame();      // one more in flight
+    rhi::FrameList spare = queue.acquire_frame();
+    queue.recycle_frame(std::move(spare));
+    for (uint64_t n = 1; n <= 30; ++n) {
+        recording.begin_frame(n);
+        recording.begin_pass(rhi::Target::Backbuffer, {});
+        recording.draw(rhi_test::color_draw(recording, vertices(1 + n % 50)));
+        recording.end_pass();
+        recording.present();
+        queue.push(std::move(recording));
+        rhi::FrameList popped;
+        REQUIRE(queue.pop_wait(popped, 0));
+        CHECK(blocks.index_of(popped) >= 0);
+        CHECK_FALSE(popped.outgrew_block());
+        queue.recycle_frame(std::move(popped));
+        recording = queue.acquire_frame();
+        // The two recordings out of the queue hold two different blocks.
+        CHECK(blocks.index_of(recording) >= 0);
+        CHECK(blocks.index_of(recording) != blocks.index_of(queued));
+    }
+}
+
+TEST_CASE("a fresh recording beyond the blocks reserves a heap arena") {
+    Blocks blocks(3, 4096);
+    rhi::FrameQueue queue(2, 4, rhi::FrameReservation{65536, 16, blocks.list});
+    rhi::FrameList held[4];
+    for (auto& f : held) f = queue.acquire_frame();
+    for (int i = 0; i < 3; ++i) CHECK(blocks.index_of(held[i]) == i);
+    CHECK(held[3].block().data == nullptr);
+    CHECK(held[3].arena().capacity() >= 65536);
+}
+
+TEST_CASE("a dropped frame returns to the spares on its block, and its target passes move into the receiving block") {
+    Blocks blocks(3, 8192);
+    rhi::FrameQueue queue(1, 3, rhi::FrameReservation{8192, 16, blocks.list});
+    rhi::FrameList first = queue.acquire_frame();
+    rhi::FrameList second = queue.acquire_frame();
+    REQUIRE(blocks.index_of(first) == 0);
+    REQUIRE(blocks.index_of(second) == 1);
+    first.begin_frame(1);
+    add_target_pass(first, 50, 30);   // 960 bytes in block 0
+    first.present();
+    second.begin_frame(2);
+    second.present();
+    CHECK(queue.push(std::move(first)) == 0);
+    CHECK(queue.push(std::move(second)) == 1);   // the queue holds one: the first is dropped, its pass moves on
+    rhi::FrameList popped;
+    REQUIRE(queue.pop_wait(popped, 0));
+    CHECK(blocks.index_of(popped) == 1);
+    CHECK(pass_colors(popped) == std::vector<rhi::TextureId>{50});
+    CHECK(popped.arena().data() == blocks.list[1].data);
+    CHECK(popped.arena().size() == 960);
+    CHECK_FALSE(popped.outgrew_block());
+    CHECK(rhi::validate(popped) == "");
+    // The dropped recording is a spare again, on block 0.
+    rhi::FrameList again = queue.acquire_frame();
+    CHECK(blocks.index_of(again) == 0);
+    CHECK(again.arena().empty());
+}
+
+TEST_CASE("a frame that outgrew its block is counted over the reservation") {
+    Blocks blocks(1, 1024);
+    rhi::reset_arena_stats();
+    rhi::FrameQueue queue(2, 1, rhi::FrameReservation{1024, 16, blocks.list});
+    rhi::FrameList f = queue.acquire_frame();
+    f.begin_frame(1);
+    add_target_pass(f, 50, 64);   // 2,048 bytes: more than the block
+    f.present();
+    CHECK(f.outgrew_block());
+    queue.push(std::move(f));
+    CHECK(rhi::arena_stats().frames_over_reservation == 1);
+    rhi::FrameList popped;
+    REQUIRE(queue.pop_wait(popped, 0));
+    queue.recycle_frame(std::move(popped));
+    rhi::FrameList g = queue.acquire_frame();
+    CHECK(blocks.index_of(g) == 0);   // back on its block, the spill gone
+    CHECK_FALSE(g.outgrew_block());
+    g.begin_frame(2);
+    g.present();
+    queue.push(std::move(g));
+    CHECK(rhi::arena_stats().frames_over_reservation == 1);
+}
+
+TEST_CASE("a FrameQueue refuses blocks without a fresh-recording budget, which would discard recordings") {
+    Blocks blocks(2, 1024);
+    CHECK_THROWS_AS(rhi::FrameQueue(2, 0, rhi::FrameReservation{1024, 16, blocks.list}), std::invalid_argument);
 }
