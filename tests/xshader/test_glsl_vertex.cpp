@@ -773,6 +773,8 @@ TEST_CASE("Cg vertex: a program with no constants declares no buffer, and the GL
 }
 
 TEST_CASE("Cg vertex: relative bounded and strict programs both read the memory-buffer array") {
+    // The strict program reads the 192 registers; the bounded one a buffer padded with a zero row before and after
+    // them (glsl_vertex.cpp padded_constants), register K at row K + 1, its index clamped to the buffer.
     auto ins = move_input(7,Output::Pos);
     ins.mac = MacOp::Mov; ins.a.type = RegType::Constant; ins.constant_index = 4; ins.relative = true;
     VertexCgLimits limits;
@@ -782,9 +784,20 @@ TEST_CASE("Cg vertex: relative bounded and strict programs both read the memory-
         VertexCg cg;
         std::string reason;
         REQUIRE(build_cg_vertex(Program{{ins}},limits,cg,reason));
-        CHECK(cg.source.find("#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[192] : BUFFER[0];") !=
+        const bool strict = arithmetic == VertexArithmetic::Strict;
+        CHECK(cg.source.find(strict ? "#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[192] : BUFFER[0];"
+                                    : "#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[194] : BUFFER[0];") !=
               std::string::npos);
-        CHECK(cg.source.find(arithmetic == VertexArithmetic::Strict ? "nv_constants[safe_index]" :
-                             "nv_constants[int(clamp(nv_index, 0.0, 191.0))]") != std::string::npos);
+        CHECK(cg.source.find(strict ? "nv_constants[safe_index]" : "nv_constants[int(clamp(nv_index, 0.0, 193.0))]") !=
+              std::string::npos);
+        if (!strict) CHECK(cg.source.find("nv_constant_bounded(nv_a0f + 101.0)") != std::string::npos);   // c[4]: row 101
     }
+    // The M16 diagnostic bank's named array (cg_constant_buffer false) is not padded.
+    limits.arithmetic = VertexArithmetic::Bounded;
+    limits.cg_constant_buffer = false;
+    VertexCg named;
+    std::string reason;
+    REQUIRE(build_cg_vertex(Program{{ins}},limits,named,reason));
+    CHECK(named.source.find("uniform float4 nv_constants[192];") != std::string::npos);
+    CHECK(named.source.find("nv_constants[int(clamp(nv_index, 0.0, 191.0))]") != std::string::npos);
 }
