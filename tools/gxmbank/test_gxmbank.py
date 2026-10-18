@@ -923,7 +923,7 @@ class RealEmitterTests(unittest.TestCase):
     def test_identity_comes_from_the_emit_tool(self):
         identity = self.sdk.identity()
         self.assertEqual(len(identity['emitter_sha256']), 64)
-        self.assertEqual(identity['format'], 1)
+        self.assertEqual(identity['format'], 2)   # gxm_build_identity.cmake JSRF_GXM_BANK_FORMAT
         self.assertIn(identity['fast_vertex_lowering'], (0, 1))
 
     def test_synthetic_list_names_the_five_repository_programs(self):
