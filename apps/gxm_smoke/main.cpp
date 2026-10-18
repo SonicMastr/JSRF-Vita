@@ -88,7 +88,8 @@ int main() {
             return 2;
         }
         sceClibPrintf("GXM RHI checks PASS: presentation, streaming, blend, texture, sampler, state, target, line, point, "
-                      "resource, vertex and combiner references through the product renderer\n");
+                      "resource, fixed, pre-transformed and NV2A vertex and combiner references through the product "
+                      "renderer\n");
         sceKernelExitProcess(0);
         return 0;
     }

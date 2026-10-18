@@ -7,6 +7,7 @@
 #include "combiner_checks.h"
 #include "fixed_vertex_checks.h"
 #include "line_checks.h"
+#include "nv2a_vertex_checks.h"
 #include "point_checks.h"
 #include "pretransformed_vertex_checks.h"
 #include "resource_checks.h"
@@ -160,5 +161,7 @@ bool run_fixture_suite(SmokeRenderer& backend, std::string& err) {
     if (!fixed_vertex_checks(backend, fixed_frames, err)) return false;
     unsigned pretransformed_frames = 0;
     if (!pretransformed_vertex_checks(backend, pretransformed_frames, err)) return false;
+    unsigned nv2a_frames = 0;
+    if (!nv2a_vertex_checks(backend, nv2a_frames, err)) return false;
     return true;
 }

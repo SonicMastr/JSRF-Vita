@@ -7,8 +7,11 @@
 # (collect_keys.h). The Vita app below runs them on the product renderer.
 add_library(gxm_smoke_checks STATIC fixture_suite.cpp smoke_log.cpp blend_checks.cpp texture_checks.cpp sampler_checks.cpp
   combiner_checks.cpp combiner_cases.cpp state_checks.cpp target_checks.cpp line_checks.cpp point_checks.cpp
-  resource_checks.cpp fixed_vertex_checks.cpp pretransformed_vertex_checks.cpp)
-target_include_directories(gxm_smoke_checks PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src)
+  resource_checks.cpp fixed_vertex_checks.cpp pretransformed_vertex_checks.cpp nv2a_vertex_checks.cpp)
+# tests/xshader holds microcode_builder.h, the NV2A microcode encoder nv2a_vertex_checks.cpp writes its programs with
+# (header-only, the standard library alone).
+target_include_directories(gxm_smoke_checks PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+  PRIVATE ${CMAKE_SOURCE_DIR}/libs/rhi/src ${CMAKE_SOURCE_DIR}/tests/xshader)
 target_link_libraries(gxm_smoke_checks PUBLIC rhi_gxm)
 target_compile_features(gxm_smoke_checks PUBLIC cxx_std_17)
 if(NOT VITA)
