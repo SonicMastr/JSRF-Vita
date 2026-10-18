@@ -1,6 +1,12 @@
 #include <doctest/doctest.h>
 
 #include "gxm/m17/state_shadow.h"
+#include "../xshader/microcode_builder.h"
+
+#include <rhi/vertex_payload.h>
+
+#include <string>
+#include <vector>
 
 // M17-D4: the shadow of libgxm's sticky state. Each test names the rule it checks.
 namespace m17 = rhi::gxm::m17;
@@ -248,4 +254,56 @@ TEST_CASE("gxm state shadow: clear invalidation marks exactly the touched fields
     CHECK(has(after, Field::RegionClip));
     CHECK(has(after, Field::VertexDefault));
     CHECK(has(after, Field::FragmentDefault));
+}
+
+TEST_CASE("gxm draw viewport: NV2A draws take the full target, compat truncates the origin as glViewport does") {
+    // A fixed-function draw's viewport starts at the NV2A screen-space offset (xd3d8 draw_state.cpp viewport: 0.53125).
+    // GXM keeps it; GLES2's glViewport takes integers and drops it (gles2_backend.cpp), so --gxm-gles2-compat truncates
+    // the origin toward zero, as the float-to-GLint conversion does. Size and depth range are kept in both modes.
+    rhi::DrawCall fixed;
+    fixed.program.vertex = rhi::VertexMode::FixedFunction;
+    fixed.viewport = rhi::Viewport{0.53125f, 0.53125f, 640, 480, 0.25f, 0.75f};
+    const rhi::Viewport kept = m17::draw_viewport(fixed, false);
+    CHECK(kept.x == 0.53125f);
+    CHECK(kept.y == 0.53125f);
+    const rhi::Viewport truncated = m17::draw_viewport(fixed, true);
+    CHECK(truncated.x == 0.0f);
+    CHECK(truncated.y == 0.0f);
+    CHECK(truncated.width == 640.0f);
+    CHECK(truncated.height == 480.0f);
+    CHECK(truncated.min_z == 0.25f);
+    CHECK(truncated.max_z == 0.75f);
+    fixed.viewport.x = 100.75f;
+    fixed.viewport.y = -3.5f;
+    CHECK(m17::draw_viewport(fixed, true).x == 100.0f);
+    CHECK(m17::draw_viewport(fixed, true).y == -3.0f);   // toward zero, as GLint(-3.5f) is -3
+
+    // An NV2A draw is drawn over the whole target its tail computed for, whatever its own viewport says, in both modes.
+    rhi::DrawCall nv2a;
+    nv2a.program.vertex = rhi::VertexMode::Nv2a;
+    nv2a.viewport = rhi::Viewport{0.53125f, 0.53125f, 100, 100, 0.25f, 0.75f};
+    std::string reason;
+    namespace xt = xshader_test;
+    xt::Fields position;   // mov oPos, v0 (END)
+    position.mac = xt::kMacMov;
+    position.a_mux = xt::kMuxInput;
+    position.out_mask = 15;
+    position.out_address = xt::output_address(0);
+    position.final = 1;
+    const std::vector<uint32_t> words = xt::program({xt::encode(position)});
+    xshader::VertexGlslLimits limits;
+    auto snapshot = rhi::VertexProgramSnapshot::create_microcode(words.data(), words.size(), limits, reason);
+    REQUIRE_MESSAGE(bool(snapshot), reason);
+    float constants[192][4] = {};
+    nv2a.vertex_data = rhi::VertexDrawData::create(snapshot, constants, 512, 256, 1.0f, reason);
+    REQUIRE_MESSAGE(bool(nv2a.vertex_data), reason);
+    for (bool compat : {false, true}) {
+        const rhi::Viewport full = m17::draw_viewport(nv2a, compat);
+        CHECK(full.x == 0.0f);
+        CHECK(full.y == 0.0f);
+        CHECK(full.width == 512.0f);
+        CHECK(full.height == 256.0f);
+        CHECK(full.min_z == 0.0f);
+        CHECK(full.max_z == 1.0f);
+    }
 }

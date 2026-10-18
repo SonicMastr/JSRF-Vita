@@ -147,6 +147,14 @@ BlendKey effective_blend(const PipelineState& pipeline);
 void set_raster_fields(BoundState& wanted, const rhi::DrawCall& draw, const rhi::Viewport& viewport,
                        bool depth_attachment = true);
 
+// The viewport a draw is drawn with (spec M17 "Viewport and orientation"): the full target with depth 0..1 for an NV2A
+// draw, whose window-to-clip tail already did the viewport transform, and the draw's own otherwise. A fixed-function
+// draw's own viewport starts at the NV2A screen-space offset, (0.53125, 0.53125) for a viewport at the origin (xd3d8
+// draw_state.cpp viewport), which GXM's float viewport keeps. GLES2's glViewport takes integers and drops it
+// (gles2_backend.cpp), so `gles2_compat` (--gxm-gles2-compat, M17-D1 "Documented differences") truncates the origin
+// toward zero as the float-to-GLint conversion does, and keeps the size and the depth range.
+rhi::Viewport draw_viewport(const rhi::DrawCall& draw, bool gles2_compat);
+
 // The fields a clear draw (M17-D4a) rebinds behind the shadow: its programs, vertex stream, depth, stencil (the clear
 // always sets the stencil function, so an earlier draw's stencil test cannot cut the clear), cull, polygon mode,
 // fragment enable, viewport, region clip, and the default reservations its program change drops. Textures and user

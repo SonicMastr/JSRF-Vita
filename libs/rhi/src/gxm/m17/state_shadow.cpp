@@ -2,6 +2,8 @@
 
 #include "gxm/raster_state.h"
 
+#include <rhi/vertex_payload.h>
+
 namespace rhi::gxm::m17 {
 namespace {
 
@@ -153,6 +155,18 @@ void set_raster_fields(BoundState& wanted, const rhi::DrawCall& draw, const rhi:
     wanted.polygon = polygon_mode_for(draw.prim);
     wanted.fragment_enabled = raster.fragment_enable;
     wanted.viewport = viewport;
+}
+
+rhi::Viewport draw_viewport(const rhi::DrawCall& draw, bool gles2_compat) {
+    if (draw.program.vertex == rhi::VertexMode::Nv2a && draw.vertex_data)
+        return rhi::Viewport{0, 0, draw.vertex_data->width(), draw.vertex_data->height(), 0, 1};
+    rhi::Viewport viewport = draw.viewport;
+    if (gles2_compat) {
+        // float to int truncates toward zero, as gles2_backend.cpp's GLint(viewport.x) does.
+        viewport.x = float(int(viewport.x));
+        viewport.y = float(int(viewport.y));
+    }
+    return viewport;
 }
 
 Field clear_touched_fields() {
