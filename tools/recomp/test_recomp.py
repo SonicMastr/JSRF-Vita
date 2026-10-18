@@ -149,8 +149,8 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        # 55 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
-        self.assertEqual(len(self.bodies), 56)
+        # 60 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
+        self.assertEqual(len(self.bodies), 61)
 
     def test_a_start_inside_another_functions_instruction_is_demoted(self):
         # overlapped: 0x00013701 lies inside the MOV at 0x00013700, as Ghidra's FUN_00100000 lies inside
@@ -609,6 +609,79 @@ class Coverage(unittest.TestCase):
             self.assertIn("missing 0x00011050: row 0x00020004 of the vtable at 0x00020000, with no translation\n",
                           manifest)
             self.assertNotIn("missing 0x00011040", manifest)
+
+    def test_every_call_table_function_pointer_and_registered_routine_is_listed(self):
+        for line in ("call table 0x00013909 in 0x00013900: 2 rows at 0x00020240, cmp eax, 1; ja",
+                     "call table 0x00013923 in 0x00013920: 2 rows at 0x00020250, unbounded",
+                     "function pointer 0x00020300 called at 0x0001394A: 2 values",
+                     "routine 0x00013840 passed to _atexit at 0x00013975: entry"):
+            self.assertIn(line + "\n", self.manifest)
+        self.assertIn("coverage: 2 call tables (1 bounded, 1 unbounded), 4 rows; 1 function pointers, 2 values; "
+                      "1 routines passed to registrars\n", self.manifest)
+
+    def run_guard(self, fixtures):
+        """The generation's exit status and manifest for `fixtures`."""
+        with FixtureFile(fixtures) as path, tempfile.TemporaryDirectory() as out:
+            status = recomp.main(["--fixtures", str(path), "--out", out, "--shards", "1"])
+            return status, (Path(out) / "recomp_manifest.txt").read_text(encoding="utf-8")
+
+    # A function the translation knows and code it does not: no function starts at 0x00011050.
+    KNOWN_AND_UNKNOWN = [{"name": "method", "address": 0x11040, "code": "C3", "asm": ["ret"]},
+                         {"name": "unknown", "address": 0x11050, "entries": [], "code": "C3", "asm": ["ret"]}]
+
+    def test_a_call_table_row_with_no_translation_fails_the_generation(self):
+        # A call through the row of state [ecx+0x10], with no bound, as 0x000213EE calls through 0x001EBD60: every row
+        # of the run of code addresses is called by some state.
+        status, manifest = self.run_guard(
+            [{"name": "caller", "address": 0x11000, "code": "8B4110 FF148500000200 C3",
+              "asm": ["mov eax, dword ptr [ecx + 0x10]", "call dword ptr [eax*4 + 0x20000]", "ret"],
+              "data": {0x20000: [0x11040, 0x11050]}}] + self.KNOWN_AND_UNKNOWN)
+        self.assertEqual(status, 1)
+        self.assertIn("missing 0x00011050: row 0x00020004 of the call table at 0x00011003, with no translation\n",
+                      manifest)
+        self.assertNotIn("missing 0x00011040", manifest)
+
+    def test_a_bound_check_limits_the_call_table_rows_that_must_be_translated(self):
+        # cmp eax, 0 ; ja: only row 0 can be called.
+        status, manifest = self.run_guard(
+            [{"name": "caller", "address": 0x11000, "code": "8B442404 83F800 7707 FF148500000200 C3",
+              "asm": ["mov eax, dword ptr [esp + 4]", "cmp eax, 0", "ja 0x11010", "call dword ptr [eax*4 + 0x20000]",
+                      "ret"],
+              "data": {0x20000: [0x11040, 0x11050]}}] + self.KNOWN_AND_UNKNOWN)
+        self.assertEqual(status, 0)
+        self.assertIn("call table 0x00011009 in 0x00011000: 1 rows at 0x00020000, cmp eax, 0; ja\n", manifest)
+
+    def test_a_row_loaded_into_a_register_and_called_must_be_translated(self):
+        # mov edx, [eax*4 + table] ; call edx, as 0x00025324 loads a row and calls it.
+        status, manifest = self.run_guard(
+            [{"name": "caller", "address": 0x11000, "code": "8B4110 8B148500000200 FFD2 C3",
+              "asm": ["mov eax, dword ptr [ecx + 0x10]", "mov edx, dword ptr [eax*4 + 0x20000]", "call edx", "ret"],
+              "data": {0x20000: [0x11040, 0x11050]}}] + self.KNOWN_AND_UNKNOWN)
+        self.assertEqual(status, 1)
+        self.assertIn("missing 0x00011050: row 0x00020004 of the call table at 0x00011003, with no translation\n",
+                      manifest)
+
+    def test_a_value_stored_into_a_called_function_pointer_must_be_translated(self):
+        # CRI's callback variables (0x0026A480, called by jmp [0x0026A480]) hold what the code stores there.
+        status, manifest = self.run_guard(
+            [{"name": "caller", "address": 0x11000, "code": "C7050003020050100100 FF1500030200 C3",
+              "asm": ["mov dword ptr [0x20300], 0x11050", "call dword ptr [0x20300]", "ret"],
+              "data": {0x20300: [0x11040]}}] + self.KNOWN_AND_UNKNOWN)
+        self.assertEqual(status, 1)
+        self.assertIn("missing 0x00011050: stored into the function pointer 0x00020300 at 0x00011000 (called at "
+                      "0x0001100A), with no translation\n", manifest)
+        self.assertNotIn("missing 0x00011040", manifest)   # its initial value is a translated entry
+
+    def test_a_routine_passed_to_a_registrar_must_be_translated(self):
+        # _atexit, CreateThread and the kernel's KeInitializeDpc and the like call the routine they are given later.
+        status, manifest = self.run_guard(
+            [{"name": "caller", "address": 0x11000, "code": "6850100100 E816000000 83C404 C3",
+              "asm": ["push 0x11050", "call 0x11020", "add esp, 4", "ret"]},
+             {"name": "_atexit", "address": 0x11020, "code": "8B442404 C3",
+              "asm": ["mov eax, dword ptr [esp + 4]", "ret"]}] + self.KNOWN_AND_UNKNOWN)
+        self.assertEqual(status, 1)
+        self.assertIn("missing 0x00011050: the routine passed to _atexit at 0x00011005, with no translation\n",
+                      manifest)
 
     def test_a_tail_call_case_with_no_translation_fails_the_generation(self):
         # A state dispatch whose second row is a known function the translator refuses (XLATB): the failure already

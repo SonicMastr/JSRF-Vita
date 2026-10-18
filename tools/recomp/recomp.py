@@ -12,10 +12,12 @@ Writes into <out> (never into the repository: the output is a translation of the
   recomp_dispatch.cpp      every entry point and its function, sorted by address, for indirect calls
   recomp_manifest.txt      what was translated, what fell back to a dynamic x87 stack, what could not be translated,
                            and the coverage report (coverage.py): every table jump with its rows and how they were
-                           bounded, every data reference to code with what lies there, and each `missing` target
+                           bounded, every data reference to code with what lies there, every call table, function
+                           pointer and routine handed to a registrar, and each `missing` target
 Exits 1 when a function cannot be translated (they are listed; one the translator found itself, spec M14-D12, is only
-listed in the manifest) or when a table jump's case or a vtable's row has no translation (the `missing` lines), 2 on a
-usage error.
+listed in the manifest) or when a target the game reaches through data has no translation (the `missing` lines: a
+table jump's case, a vtable's or call table's row, a function pointer's value, a registered routine), 2 on a usage
+error.
 """
 import hashlib
 import sys
@@ -34,7 +36,7 @@ from image import Function, Image, Program   # noqa: E402
 # (tools/recomp/format.cmake, from game/CMakeLists.txt): an older translation still compiles, but can lack what the
 # runtime now relies on, such as the loop barriers of spec M16-D9, without which a call-free spin never ends. Raise
 # it with any change to what the translator writes for the XBE. format.cmake reads this line, so keep its shape.
-TRANSLATION_FORMAT = 4
+TRANSLATION_FORMAT = 5
 
 HEADER = """{banner}
 #pragma once

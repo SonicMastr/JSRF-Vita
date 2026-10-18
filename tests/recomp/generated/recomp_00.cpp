@@ -2373,4 +2373,160 @@ void f_00013850(Cpu& JSRF_RC_RESTRICT c) {
         }
 }
 
+void f_00013900(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    bool cf = false, zf = false;
+    uint16_t fsw = c.x87_status;
+    L_00013900:
+        // 00013900: mov eax, dword ptr [esp + 4]
+        {
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
+        }
+        // 00013904: cmp eax, 1
+        {
+            const uint32_t a1 = eax;
+            const uint32_t b2 = 0x00000001u;
+            const uint32_t r3 = a1 - b2;
+            cf = a1 < b2;
+            zf = r3 == 0;
+        }
+        // 00013907: ja 0x13911
+        {
+            if ((!cf && !zf)) goto L_00013911;
+        }
+        // 00013909: call dword ptr [eax*4 + 0x20240]
+        {
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            JSRF_RC_CALL_INDIRECT(mem.load32(uint32_t(eax * 4u + 0x00020240u)), 0x00013910u);
+            eax = c.eax; ecx = c.ecx; edx = c.edx; ebx = c.ebx; esp = c.esp; ebp = c.ebp; esi = c.esi; edi = c.edi;
+        }
+        // 00013910: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+    L_00013911:
+        // 00013911: xor eax, eax
+        {
+            const uint32_t a4 = eax;
+            const uint32_t b5 = eax;
+            const uint32_t r6 = a4 ^ b5;
+            eax = r6;
+        }
+        // 00013913: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00013920(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013920:
+        // 00013920: mov eax, dword ptr [ecx + 0x10]
+        {
+            eax = mem.load32(uint32_t(ecx + 0x00000010u));
+        }
+        // 00013923: mov edx, dword ptr [eax*4 + 0x20250]
+        {
+            edx = mem.load32(uint32_t(eax * 4u + 0x00020250u));
+        }
+        // 0001392A: call edx
+        {
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            JSRF_RC_CALL_INDIRECT(edx, 0x0001392Cu);
+            eax = c.eax; ecx = c.ecx; edx = c.edx; ebx = c.ebx; esp = c.esp; ebp = c.ebp; esi = c.esi; edi = c.edi;
+        }
+        // 0001392C: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00013940(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013940:
+        // 00013940: mov dword ptr [0x20300], 0x13850
+        {
+            mem.store32(0x00020300u, 0x00013850u);
+        }
+        // 0001394A: call dword ptr [0x20300]
+        {
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            JSRF_RC_CALL_INDIRECT(mem.load32(0x00020300u), 0x00013950u);
+            eax = c.eax; ecx = c.ecx; edx = c.edx; ebx = c.ebx; esp = c.esp; ebp = c.ebp; esi = c.esi; edi = c.edi;
+        }
+        // 00013950: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00013960(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013960:
+        // 00013960: mov eax, dword ptr [esp + 4]
+        {
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
+        }
+        // 00013964: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00013970(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013970:
+        // 00013970: push 0x13840
+        {
+            const uint32_t t1 = 0x00013840u;
+            esp -= 4u;
+            mem.store32(esp, uint32_t(t1));
+        }
+        // 00013975: call 0x13960
+        {
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            JSRF_RC_CALL(0x00013960u, f_00013960, 0x0001397Au);
+            eax = c.eax; ecx = c.ecx; edx = c.edx; ebx = c.ebx; esp = c.esp; ebp = c.ebp; esi = c.esi; edi = c.edi;
+        }
+        // 0001397A: add esp, 4
+        {
+            const uint32_t a2 = esp;
+            const uint32_t b3 = 0x00000004u;
+            const uint64_t w5 = uint64_t(a2) + b3;
+            const uint32_t r4 = uint32_t(w5);
+            esp = r4;
+        }
+        // 0001397D: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
 }  // namespace game::recomp::fixtures

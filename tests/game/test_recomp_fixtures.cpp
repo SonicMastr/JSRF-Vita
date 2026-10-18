@@ -859,6 +859,55 @@ TEST_CASE("recomp: a constructor stores its vtable, whose rows reach their funct
     }
 }
 
+// Calls through data (fixtures.py "calls through data"): each target is reached through the dispatch table, which the
+// coverage guard requires to hold it.
+TEST_CASE("recomp: a call table calls the row its bound check allows, through the dispatch table") {
+    gen::register_translation();
+    for (uint32_t x = 0; x < 4; ++x) {
+        Call call({x});
+        put_rows(call, 0x00020240, {0x00013840, 0x00013850});
+        gen::f_00013900(call.c);
+        const uint32_t expected[] = {1, 2, 0, 0};   // method_a, method_b, then past cmp eax, 1 ; ja
+        CHECK(call.c.eax == expected[x]);
+        CHECK(call.popped(1) == 0);   // cdecl: the caller pops its argument
+    }
+}
+
+TEST_CASE("recomp: a row loaded into a register and called runs the state's function") {
+    gen::register_translation();
+    for (uint32_t state = 0; state < 2; ++state) {
+        Call call({});
+        put_rows(call, 0x00020250, {0x00013850, 0x00013840});
+        call.memory.at<uint32_t>(kData + 0x10) = state;
+        call.c.ecx = kData;
+        gen::f_00013920(call.c);
+        CHECK(call.c.eax == 2u - state);   // state 0: method_b's 2, state 1: method_a's 1
+        CHECK(call.popped(0) == 0);
+    }
+}
+
+TEST_CASE("recomp: a call through a function pointer runs what the code stored there") {
+    gen::register_translation();
+    Call call({});
+    put_rows(call, 0x00020300, {0x00013840});
+    gen::f_00013940(call.c);
+    CHECK(call.memory.dword(0x00020300) == 0x00013850u);
+    CHECK(call.c.eax == 2u);   // method_b, stored over method_a
+}
+
+TEST_CASE("recomp: a routine handed to a registrar is a translated entry the registrar's caller can call") {
+    gen::register_translation();
+    Call call({});
+    gen::f_00013970(call.c);
+    CHECK(call.c.eax == 0x00013840u);   // _atexit returns the routine it was given
+    CHECK(call.popped(0) == 0);
+    const rc::Function routine = rc::find_function(call.c.eax);
+    REQUIRE(routine != nullptr);
+    Call later({});
+    routine(later.c);
+    CHECK(later.c.eax == 1u);   // method_a
+}
+
 TEST_CASE("recomp: a start inside another function's instruction keeps the translation of the bytes there") {
     Call outer({});
     gen::f_00013700(outer.c);   // mov eax, 0xc3; ret

@@ -81,12 +81,23 @@ def branch_target(insn):
     return op.imm & 0xFFFFFFFF if op is not None and op.type == OP_IMM else None
 
 
+def indexed_operand(insn):
+    """The memory operand `[index*4 + table]` of `insn` (no base register, no segment), or None: a table jump's, a
+    call table's (`call dword ptr [index*4 + table]`), or a row's load (`mov reg, dword ptr [index*4 + table]`)."""
+    for op in insn.operands:
+        if (op.type == OP_MEM and op.mem.base == 0 and op.mem.index != 0 and op.mem.scale == 4
+                and op.mem.segment == 0):
+            return op.mem
+    return None
+
+
 def find_bound(flow, site, image, preds_of):
-    """The Bound of the table jump at `site`, or None. `preds_of(address)` gives the instructions that pass control to
-    an address: flow.build asks first during its walk, with the edges it has decoded so far, for the rows to follow,
-    and again once the function is decoded, with all of them, for the bound that holds."""
-    jump = flow.insns[site]
-    index = jump.reg_name(jump.operands[0].mem.index)
+    """The Bound of the table jump, call or row load at `site` (its operand `[index*4 + table]`), or None.
+    `preds_of(address)` gives the instructions that pass control to an address: flow.build asks first during its walk,
+    with the edges it has decoded so far, for the rows to follow, and again once the function is decoded, with all of
+    them, for the bound that holds. The coverage guard asks for a call table's (coverage.py)."""
+    insn = flow.insns[site]
+    index = insn.reg_name(indexed_operand(insn).index)
     if FULL_REGISTER.get(index) != index:
         return None
     return _bound_before(flow, site, index, None, image, preds_of, ())

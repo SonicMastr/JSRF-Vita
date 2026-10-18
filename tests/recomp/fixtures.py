@@ -246,4 +246,30 @@ FIXTURES = [
      "data": {0x00020200: [0x00013840, 0x00013850, 0]}},
     {"name": "method_a", "address": 0x00013840, "code": "B801000000 C3", "asm": ["mov eax, 1", "ret"]},
     {"name": "method_b", "address": 0x00013850, "code": "B802000000 C3", "asm": ["mov eax, 2", "ret"]},
+    # --- calls through data (the coverage guard requires each target to be translated) ---
+    # cdecl int(int x): calls row x of a call table for x <= 1 (cmp eax, 1 ; ja: two rows), else returns 0:
+    # method_a's 1, method_b's 2, as 0x0007BDDB calls through 0x0020D2B8 under cmp eax, 0x40 ; jae.
+    {"name": "call_table", "address": 0x00013900,
+     "code": "8B442404 83F801 7708 FF148540020200 C3 33C0 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "cmp eax, 1", "ja 0x13911", "call dword ptr [eax*4 + 0x20240]", "ret",
+             "xor eax, eax", "ret"],
+     "data": {0x00020240: [0x00013840, 0x00013850]}},
+    # thiscall int(): loads the row of state [ecx+0x10] and calls it, with no bound check, as 0x00025324 loads its
+    # row before calling it: method_b's 2 for state 0, method_a's 1 for state 1.
+    {"name": "call_register", "address": 0x00013920,
+     "code": "8B4110 8B148550020200 FFD2 C3",
+     "asm": ["mov eax, dword ptr [ecx + 0x10]", "mov edx, dword ptr [eax*4 + 0x20250]", "call edx", "ret"],
+     "data": {0x00020250: [0x00013850, 0x00013840]}},
+    # int(): stores method_b into a function pointer that holds method_a, and calls through it: 2. CRI's callback
+    # variables (0x0026A480) are set and called so.
+    {"name": "pointer_variable", "address": 0x00013940,
+     "code": "C7050003020050380100 FF1500030200 C3",
+     "asm": ["mov dword ptr [0x20300], 0x13850", "call dword ptr [0x20300]", "ret"],
+     "data": {0x00020300: [0x00013840]}},
+    # A registrar of routines, as the CRT's _atexit (0x0017C53D): returns the routine it is given. registers_routine
+    # passes it method_a, which the registrar's caller later calls.
+    {"name": "_atexit", "address": 0x00013960, "code": "8B442404 C3", "asm": ["mov eax, dword ptr [esp + 4]", "ret"]},
+    {"name": "registers_routine", "address": 0x00013970,
+     "code": "6840380100 E8E6FFFFFF 83C404 C3",
+     "asm": ["push 0x13840", "call 0x13960", "add esp, 4", "ret"]},
 ]
