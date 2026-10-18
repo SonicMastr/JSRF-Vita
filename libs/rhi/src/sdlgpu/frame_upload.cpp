@@ -46,7 +46,7 @@ bool FrameUpload::reserve(uint32_t size, std::string& err) {
 
 bool FrameUpload::record(SDL_GPUCommandBuffer* cmd, const FrameList& frame, const TextureStore& textures,
                          std::string& err) {
-    const std::vector<uint8_t>& arena = frame.arena();
+    const ArenaView arena = frame.arena();
     // Texture snapshots are separate from vertices on the CPU (M15 memory note). Pack them only into SDL's
     // transfer buffer; their destinations remain textures, while draw offsets still address the original arena.
     uint64_t total = arena.size();

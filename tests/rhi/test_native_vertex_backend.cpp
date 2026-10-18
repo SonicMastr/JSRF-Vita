@@ -2,6 +2,7 @@
 // geometry only; compare every RGB channel against the owned CPU fallback.
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
+#include "frame_arena_bytes.h"
 #include <rhi/native_vertices.h>
 #include <rhi/vertex_payload.h>
 #include "native_vertex_packing.h"
@@ -598,7 +599,7 @@ TEST_CASE("NV2A backend GPU determined comparisons retain reciprocal colors with
         draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float4,0};
         draw.layout.attributes[1] = {rhi::AttribSlot(1),rhi::AttribType::Float4,16};
         draw.vertices = bytes.append(vertices,sizeof(vertices));
-        const auto original = bytes.arena();
+        const auto original = test_support::arena_bytes(bytes);
         REQUIRE_MESSAGE(rhi::native_vertex_bindings_supported(bytes,draw,reason),reason);
         rhi::NativeVertexFallback reference;
         REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(bytes,draw,reference,reason),reason);
@@ -611,7 +612,7 @@ TEST_CASE("NV2A backend GPU determined comparisons retain reciprocal colors with
             error = std::max(error,std::abs(int(actual[i])-int(expected[i])));
         CHECK(error <= 2);
         CHECK(actual[0] == 255); CHECK(actual[1] == 255); CHECK(actual[2] == 255);
-        CHECK(bytes.arena() == original);
+        CHECK(test_support::arena_bytes(bytes) == original);
         number += 2;
     }
     gpu.backend->report_statistics();

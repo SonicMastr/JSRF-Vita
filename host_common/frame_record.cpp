@@ -515,7 +515,7 @@ bool write_frame(Codec& c, const rhi::FrameList& frame, std::string& err) {
     c.u64(number);
     const uint32_t programs = c.count(table.entries.size(), 1);
     for (uint32_t i = 0; i < programs; ++i) code(c, table.entries[i]);
-    std::vector<uint8_t> arena = frame.arena();
+    std::vector<uint8_t> arena(frame.arena().begin(), frame.arena().end());
     c.blob(arena);
     c.count(frame.commands().size(), 1);
     size_t passes = 0, creates = 0, updates = 0, destroys = 0, clears = 0, draws = 0;

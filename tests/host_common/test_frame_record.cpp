@@ -1,6 +1,7 @@
 // FrameList record and replay (spec M17-D18; plan Task 32): the file format, the recorder, the replay. Every frame in
 // here is synthetic: a recording of the game holds its art (AGENTS rule 3), so nothing in the repository ever does.
 #include <doctest/doctest.h>
+#include "frame_arena_bytes.h"
 
 #include <chrono>
 #include <cstring>
@@ -292,7 +293,7 @@ TEST_CASE("a frame with every command and field round-trips command for command 
     const rhi::FrameList& a = original.frame;
     const rhi::FrameList& b = back.frame;
     CHECK(a.commands() == b.commands());
-    CHECK(a.arena() == b.arena());
+    CHECK(test_support::arena_bytes(a) == test_support::arena_bytes(b));
     REQUIRE(a.pass_count() == b.pass_count());
     for (size_t i = 0; i < a.pass_count(); ++i) {
         CHECK(a.pass_target(i) == b.pass_target(i));

@@ -196,7 +196,7 @@ bool packed_vertices(const uint8_t* begin, size_t size, const float* transform) 
     return true;
 }
 }
-bool opaque_stage_vertices(const std::vector<uint8_t>& arena, const DrawCall& draw) {
+bool opaque_stage_vertices(const ArenaView& arena, const DrawCall& draw) {
     if (!opaque_stage_material(draw)) return false;
     const auto& layout = draw.layout;
     if (!layout.stride || layout.count > 8 || !draw.vertices.size ||

@@ -1,4 +1,5 @@
 #include <doctest/doctest.h>
+#include "frame_arena_bytes.h"
 #include <rhi/rhi.h>
 #include <rhi/vertex_payload.h>
 #include <rhi/vertex_constants.h>
@@ -37,7 +38,7 @@ TEST_CASE("backend native qualified RCC admission preserves binding and point gu
     draw.layout.count = 1; draw.layout.stride = 4;
     draw.layout.attributes[0] = {rhi::AttribSlot(0),rhi::AttribType::Float1,0};
     const float values[] = {-1,0,1}; draw.vertices = frame.append(values,sizeof values);
-    const auto original = frame.arena();
+    const auto original = test_support::arena_bytes(frame);
     xshader::VertexDomainOptions qualified; qualified.clamped_reciprocal_zero = true;
     CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
     CHECK(rhi::native_vertex_bindings_supported(frame,draw,reason,qualified));
@@ -50,7 +51,7 @@ TEST_CASE("backend native qualified RCC admission preserves binding and point gu
     CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason,qualified));
     CHECK(reason == "exceptional vertex input requires CPU fallback");
     std::memcpy(frame.arena_bytes(draw.vertices),original.data()+draw.vertices.offset,draw.vertices.size);
-    CHECK(frame.arena() == original);
+    CHECK(test_support::arena_bytes(frame) == original);
 }
 size_t kernel_calls = 0, kernel_vertices = 0;
 void padding_kernel(const float (&)[192][4], const xshader::VertexIn* inputs, size_t count,
@@ -254,7 +255,7 @@ TEST_CASE("backend native vertex fallback renders exclusively from owned snapsho
     auto source = record_draw(data);
     REQUIRE(rhi::validate(source).empty());
     constants[59][0] = 99; program.code.clear(); shader.reset(); data.reset();
-    const auto source_bytes = source.arena();
+    const auto source_bytes = test_support::arena_bytes(source);
     SUBCASE("inherited fixed-function state leaves every programmable output unchanged") {
         rhi::NativeVertexFallback baseline, altered;
         REQUIRE(rhi::lower_native_vertex_draw(source, source.draws()[0], baseline, reason));
@@ -267,13 +268,13 @@ TEST_CASE("backend native vertex fallback renders exclusively from owned snapsho
         // snapshot must not read them or apply another coordinate transform.
         std::memset(&draw.vertex_uniforms, 0xFF, sizeof draw.vertex_uniforms);
         REQUIRE(rhi::lower_native_vertex_draw(source, draw, altered, reason));
-        CHECK(altered.storage.arena() == baseline.storage.arena());
+        CHECK(test_support::arena_bytes(altered.storage) == test_support::arena_bytes(baseline.storage));
         CHECK(altered.draw.program == baseline.draw.program);
-        CHECK(source.arena() == source_bytes);
+        CHECK(test_support::arena_bytes(source) == source_bytes);
     }
     rhi::NativeVertexFallback fallback;
     REQUIRE_MESSAGE(rhi::lower_native_vertex_draw(source, source.draws()[0], fallback, reason), reason);
-    CHECK(source.arena() == source_bytes);
+    CHECK(test_support::arena_bytes(source) == source_bytes);
     CHECK(fallback.draw.program.vertex == rhi::VertexMode::PreTransformed);
     CHECK_FALSE(bool(fallback.draw.vertex_data));
     CHECK(fallback.draw.layout.count == 7);
@@ -377,10 +378,10 @@ TEST_CASE("backend native vertex fallback owns point sizes without widening ordi
     CHECK(kernel_calls == 2); CHECK(kernel_vertices == xshader::kBatchLanes + 3);
     CHECK(fallback.point_sizes.empty());
     REQUIRE(rhi::lower_native_vertex_draw(source,source.draws()[0],fallback,reason));
-    const auto retained_bytes = fallback.storage.arena();
+    const auto retained_bytes = test_support::arena_bytes(fallback.storage);
     CHECK_FALSE(rhi::lower_native_vertex_draw(fallback.storage,fallback.draw,fallback,reason));
     CHECK(fallback.point_sizes.empty());
-    CHECK(fallback.storage.arena() == retained_bytes);
+    CHECK(test_support::arena_bytes(fallback.storage) == retained_bytes);
     REQUIRE(rhi::lower_native_vertex_draw(source,source.draws()[0],fallback,reason));
     auto invalid = source.draws()[0]; invalid.vertex_data.reset();
     CHECK_FALSE(rhi::lower_native_vertex_draw(source,invalid,fallback,reason));
@@ -501,10 +502,10 @@ TEST_CASE("vertex payload admission scans groups tails padding and packed bytes 
     draw.vertices = frame.append(vertices,sizeof vertices);
     CHECK_MESSAGE(rhi::native_vertex_bindings_supported(frame,draw,reason),reason);
     vertices[129] = 0; draw.vertices = frame.append(vertices,sizeof vertices);
-    const auto before = frame.arena();
+    const auto before = test_support::arena_bytes(frame);
     CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
     CHECK(reason == "vertex intermediate range requires CPU fallback at instruction 0");
-    CHECK(frame.arena() == before);
+    CHECK(test_support::arena_bytes(frame) == before);
     // FLOAT1's declared W is one, not an undeclared zero lane.
     for (auto& lane : ins.c.swizzle) lane = 3;
     shader = rhi::VertexProgramSnapshot::create(xshader::Program{{ins}},{},reason);
@@ -548,10 +549,10 @@ TEST_CASE("vertex payload admission keeps mixed unaligned declarations and group
     const float zero=0;
     std::memcpy(raw+(count-1)*stride+17,&zero,sizeof zero);
     draw.vertices=frame.append(raw,sizeof raw);
-    const auto before=frame.arena();
+    const auto before=test_support::arena_bytes(frame);
     CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
     CHECK(reason=="vertex intermediate range requires CPU fallback at instruction 1");
-    CHECK(frame.arena()==before);
+    CHECK(test_support::arena_bytes(frame)==before);
     const uint32_t denormal_bits=1;
     std::memcpy(raw+129*stride+1,&denormal_bits,sizeof denormal_bits);
     draw.vertices=frame.append(raw,sizeof raw);
@@ -581,9 +582,9 @@ TEST_CASE("vertex payload admission refines small rejected ranges without admitt
         draw.layout.stride=4; draw.layout.count=1;
         draw.layout.attributes[0]={rhi::AttribSlot(0),rhi::AttribType::Float1,0};
         draw.vertices=frame.append(values.data(),values.size()*sizeof(float));
-        const auto before=frame.arena();
+        const auto before=test_support::arena_bytes(frame);
         CHECK(rhi::native_vertex_bindings_supported(frame,draw,reason)==(count<=32));
-        CHECK(frame.arena()==before);
+        CHECK(test_support::arena_bytes(frame)==before);
         auto point_program=reciprocal;
         point_program.output=xshader::Output::Pts; point_program.output_mask=8;
         auto point_shader=rhi::VertexProgramSnapshot::create(xshader::Program{{point_program}},{},reason);
@@ -592,14 +593,14 @@ TEST_CASE("vertex payload admission refines small rejected ranges without admitt
         point_draw.vertex_data=rhi::VertexDrawData::create(point_shader,constants,640,480,1,reason);
         REQUIRE(bool(point_draw.vertex_data));
         CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,point_draw,reason));
-        CHECK(frame.arena()==before);
+        CHECK(test_support::arena_bytes(frame)==before);
         // Failure retains the original group diagnostic, including late tails.
         values.back()=0;
         draw.vertices=frame.append(values.data(),values.size()*sizeof(float));
-        const auto with_zero=frame.arena();
+        const auto with_zero=test_support::arena_bytes(frame);
         CHECK_FALSE(rhi::native_vertex_bindings_supported(frame,draw,reason));
         CHECK(reason=="vertex intermediate range requires CPU fallback at instruction 0");
-        CHECK(frame.arena()==with_zero);
+        CHECK(test_support::arena_bytes(frame)==with_zero);
     }
 }
 
@@ -639,10 +640,10 @@ TEST_CASE("vertex payload admission preserves normalized byte extrema across gro
             draw.layout.count = 1;
             draw.layout.attributes[0] = {rhi::AttribSlot(0), rhi::AttribType::UByte4Norm, 1};
             draw.vertices = frame.append(raw.data(), raw.size());
-            const auto before = frame.arena();
+            const auto before = test_support::arena_bytes(frame);
             CHECK(rhi::native_vertex_bindings_supported(frame, draw, reason) == (value != 0));
             CHECK(reason == (value == 0 ? "vertex intermediate range requires CPU fallback at instruction 0" : ""));
-            CHECK(frame.arena() == before);
+            CHECK(test_support::arena_bytes(frame) == before);
         }
     }
 }
@@ -767,7 +768,7 @@ TEST_CASE("GXM CPU vertex fallback writes final packets without an intermediate 
         draw.indices = frame.append(indices, sizeof indices);
         draw.vertex_texture_scale[0][0] = 0.125f;
         draw.vertex_texture_scale[0][1] = 0.25f;
-        const auto original = frame.arena();
+        const auto original = test_support::arena_bytes(frame);
         rhi::NativeVertexFallback reference, scratch;
         REQUIRE(rhi::lower_native_vertex_draw(frame, draw, reference, reason));
         rhi::FrameList packed; rhi::DrawCall output;
@@ -786,7 +787,7 @@ TEST_CASE("GXM CPU vertex fallback writes final packets without an intermediate 
             CHECK(std::memcmp(actual, &expected, mode == 2 ? 112 : 32) == 0);
             if (mode == 1) CHECK(std::memcmp(actual + 32, expected.t[0], 16) == 0);
         }
-        CHECK(frame.arena() == original);
+        CHECK(test_support::arena_bytes(frame) == original);
     }
 }
 

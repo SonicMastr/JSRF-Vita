@@ -75,30 +75,121 @@ struct AbsorbResult {
     uint64_t bytes_discarded = 0;
 };
 
+// Storage a recording's arena may be bound to instead of a heap vector (spec M17-D5a): on the PS Vita every recording's
+// arena is a memblock the host allocated at boot and never frees, which the gxm renderer maps and reads in place.
+// `bytes` is the arena's capacity; the `guard_bytes` after it belong to the block but never to the arena (the GPU's
+// overfetch guard: the SGX may read up to 3 bytes past an attribute, M17-D5). The FrameQueue lends each block to
+// exactly one recording (FrameReservation::blocks).
+struct ArenaBlock {
+    uint8_t* data = nullptr;
+    size_t bytes = 0;
+    size_t guard_bytes = 0;
+};
+
+// A read-only view of a frame's arena (FrameList::arena()): the members its readers use. A vector converts to one, so
+// code that holds its bytes in a vector (texture uploads in tests, the certificate's tests) passes it directly.
+class ArenaView {
+public:
+    ArenaView() = default;
+    ArenaView(const uint8_t* data, size_t size, size_t capacity, size_t max_size)
+        : data_(data), size_(size), capacity_(capacity), max_size_(max_size) {}
+    ArenaView(const std::vector<uint8_t>& bytes)   // NOLINT(google-explicit-constructor): a vector is an arena
+        : ArenaView(bytes.data(), bytes.size(), bytes.capacity(), bytes.max_size()) {}
+    const uint8_t* data() const { return data_; }
+    size_t size() const { return size_; }
+    size_t capacity() const { return capacity_; }
+    bool empty() const { return size_ == 0; }
+    size_t max_size() const { return max_size_; }
+    const uint8_t* begin() const { return data_; }
+    const uint8_t* end() const { return data_ + size_; }
+    const uint8_t& operator[](size_t i) const { return data_[i]; }
+
+private:
+    const uint8_t* data_ = nullptr;
+    size_t size_ = 0, capacity_ = 0, max_size_ = 0;
+};
+
+namespace detail {
+// The storage behind FrameList's arena: a heap vector, or a lent ArenaBlock (spec M17-D5a item 2). Moving a recording
+// moves its block with it; copying one copies its bytes into a heap vector, so a block is never shared by two
+// recordings. FrameList's own copy and move are then the default ones.
+class FrameArena {
+public:
+    FrameArena() = default;
+    FrameArena(const FrameArena& other);
+    FrameArena& operator=(const FrameArena& other);
+    FrameArena(FrameArena&& other) noexcept;
+    FrameArena& operator=(FrameArena&& other) noexcept;
+    ~FrameArena() = default;   // a block is lent, never owned: nothing to free but the heap vector
+
+    bool in_block() const { return block_.data != nullptr && !spilled_; }
+    const uint8_t* data() const { return in_block() ? block_.data : heap_.data(); }
+    uint8_t* data() { return in_block() ? block_.data : heap_.data(); }
+    size_t size() const { return in_block() ? block_size_ : heap_.size(); }
+    size_t capacity() const { return in_block() ? block_.bytes : heap_.capacity(); }
+    size_t max_size() const { return heap_.max_size(); }
+    const ArenaBlock& block() const { return block_; }
+    bool spilled() const { return spilled_; }
+
+    // Binds an arena that holds no bytes to `block`, freeing any heap capacity it had. Throws std::logic_error when
+    // the arena holds bytes.
+    void bind(const ArenaBlock& block);
+    // Drops the bytes. A heap arena keeps its capacity; a bound one returns to its block and frees a spill's vector.
+    void clear();
+    // A heap arena makes room for `bytes` (detail::reserve_frame_arena's MiB classes); a bound arena ignores it.
+    void reserve(size_t bytes);
+    // Makes the arena `offset + size` bytes long (offset >= size(); the caller checked the sum) and returns the new
+    // range's start. The bytes between the old end and `offset` are alignment padding. On the heap the padding is
+    // zeroed, and the range is copied from `source`, or zeroed when `source` is null. In a block the padding is left as
+    // it was and the range is written only from `source`. A range that would end past the block spills first: the
+    // arena moves to a heap vector holding a copy of the bytes recorded so far, and stays there until clear().
+    uint8_t* extend(size_t offset, size_t size, const void* source);
+
+private:
+    void spill(size_t needed);
+
+    std::vector<uint8_t> heap_;   // the arena when unbound or spilled
+    ArenaBlock block_;            // the lent block; data == nullptr when unbound
+    size_t block_size_ = 0;       // bytes recorded in the block while it is the arena
+    bool spilled_ = false;        // the frame outgrew the block: heap_ is the arena until clear()
+};
+}  // namespace detail
+
 // One frame's commands, in order. Arguments live in side vectors so the command list itself stays a flat sequence:
 // the i-th command of a kind uses the i-th record of that kind (the i-th BeginPass the i-th pass, the i-th Draw
 // draws()[i], and so on).
 class FrameList {
 public:
-    void reset(); // Discard commands and data, retaining vector capacity for another recording.
+    // Discard commands and data, retaining vector capacity for another recording. A recording bound to a block keeps
+    // the block (bind_block) and lets go of a spill's heap vector.
+    void reset();
     void begin_frame(uint64_t frame_number);
     void begin_pass(Target target, const ClearOp& clear);
     void end_pass();
     void present();
 
     // Copies `size` bytes into the arena, starting at a 4-byte boundary, and returns where they went. size 0 records
-    // nothing and returns an empty range.
+    // nothing and returns an empty range. The padding before a range is zeroed on the heap and left as it was in a
+    // block (bind_block).
     ArenaRange append(const void* bytes, size_t size);
     // Reserves `size` bytes in the arena, placed as append places them, for the caller to fill in place through
     // arena_bytes() (xd3d8 writes interpreted vertices straight there, with no copy in between; spec M3b §4.5 "Cost").
-    // Their contents are unspecified until written. The pointer stays valid until the next append or allocate, which
-    // may move the arena. size 0 reserves nothing and returns an empty range.
+    // Their contents are unspecified until written: zero on the heap, untouched in a block (spec M17-D5a: every caller
+    // fills its range, and zeroing uncached memory first would cost 6.8 ms a heavy frame). The pointer stays valid until
+    // the next append or allocate, which may move the arena. size 0 reserves nothing and returns an empty range.
     ArenaRange allocate(size_t size);
     uint8_t* arena_bytes(ArenaRange range) { return arena_.data() + range.offset; }
     // Makes room for `arena_bytes` of arena and `draw_count` draws without recording anything, so a frame about as
     // large as the last one fills it without regrowing (xd3d8 passes the previous frame's sizes; spec M3b §4.5
-    // "Cost"). A hint only: more data still fits.
+    // "Cost"). A hint only: more data still fits. A recording bound to a block never reserves arena: the block is
+    // its arena.
     void reserve(size_t arena_bytes, size_t draw_count);
+    // Spec M17-D5a: makes `block` this recording's arena (the FrameQueue lends it: FrameReservation::blocks). The
+    // recording must hold no arena bytes (std::logic_error otherwise). A frame that would outgrow the block continues
+    // in a heap vector holding a copy of what it recorded (outgrew_block() is then true until reset()).
+    void bind_block(const ArenaBlock& block);
+    const ArenaBlock& block() const { return arena_.block(); }   // data == nullptr: not bound
+    bool outgrew_block() const { return arena_.spilled(); }
     void create_texture(TextureId id, const TextureDesc& desc);
     void update_texture(TextureId id, uint32_t mip, ArenaRange data);   // one whole mip level, tightly packed
     // Copies a whole mip into separately owned storage, leaving the vertex/index arena small.
@@ -124,7 +215,9 @@ public:
     Target pass_target(size_t pass) const { return passes_.at(pass).target; }
     const ClearOp& pass_clear(size_t pass) const { return passes_.at(pass).clear; }
     uint64_t frame_number() const { return frame_number_; }
-    const std::vector<uint8_t>& arena() const { return arena_; }
+    // The arena's bytes, wherever they live (a heap vector or a lent block). Valid until the next append, allocate or
+    // reset.
+    ArenaView arena() const { return ArenaView(arena_.data(), arena_.size(), arena_.capacity(), arena_.max_size()); }
     const std::vector<TextureCreate>& texture_creates() const { return texture_creates_; }
     const std::vector<TextureUpdate>& texture_updates() const { return texture_updates_; }
     const std::vector<TextureId>& texture_destroys() const { return texture_destroys_; }
@@ -139,7 +232,7 @@ private:
     std::vector<Command> commands_;
     std::vector<Pass> passes_;
     uint64_t frame_number_ = 0;
-    std::vector<uint8_t> arena_;
+    detail::FrameArena arena_;
     std::vector<TextureCreate> texture_creates_;
     std::vector<TextureUpdate> texture_updates_;
     std::vector<TextureId> texture_destroys_;

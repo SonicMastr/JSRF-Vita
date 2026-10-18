@@ -98,7 +98,7 @@ bool TextureStore::create(const TextureCreate& create, std::string& err) {
     return true;
 }
 
-bool TextureStore::upload(const TextureUpdate& update, const std::vector<uint8_t>& arena, std::string& err) {
+bool TextureStore::upload(const TextureUpdate& update, const ArenaView& arena, std::string& err) {
     if (!upload_error_.empty()) {
         err = upload_error_;
         return false;

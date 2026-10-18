@@ -8,6 +8,111 @@
 
 namespace rhi {
 
+namespace detail {
+
+FrameArena::FrameArena(const FrameArena& other) : heap_(other.data(), other.data() + other.size()) {}
+
+FrameArena& FrameArena::operator=(const FrameArena& other) {
+    if (this == &other) return *this;
+    // A copy owns its bytes: it is never bound, so assigning one over a bound arena lets go of that block (the caller
+    // is replacing the recording).
+    std::vector<uint8_t> bytes(other.data(), other.data() + other.size());
+    heap_.swap(bytes);
+    block_ = ArenaBlock{};
+    block_size_ = 0;
+    spilled_ = false;
+    return *this;
+}
+
+FrameArena::FrameArena(FrameArena&& other) noexcept
+    : heap_(std::move(other.heap_)), block_(other.block_), block_size_(other.block_size_), spilled_(other.spilled_) {
+    // The block moves with the recording: the source lets go of it, so it is never lent twice.
+    other.heap_.clear();
+    other.block_ = ArenaBlock{};
+    other.block_size_ = 0;
+    other.spilled_ = false;
+}
+
+FrameArena& FrameArena::operator=(FrameArena&& other) noexcept {
+    if (this == &other) return *this;
+    heap_ = std::move(other.heap_);
+    block_ = other.block_;
+    block_size_ = other.block_size_;
+    spilled_ = other.spilled_;
+    other.heap_.clear();
+    other.block_ = ArenaBlock{};
+    other.block_size_ = 0;
+    other.spilled_ = false;
+    return *this;
+}
+
+void FrameArena::bind(const ArenaBlock& block) {
+    if (size() != 0) throw std::logic_error("FrameList::bind_block: the recording holds arena bytes");
+    // A recycled recording may still hold heap capacity from before; the block replaces it.
+    std::vector<uint8_t>().swap(heap_);
+    block_ = block;
+    block_size_ = 0;
+    spilled_ = false;
+}
+
+void FrameArena::clear() {
+    if (block_.data) {
+        block_size_ = 0;
+        if (spilled_) std::vector<uint8_t>().swap(heap_);   // a spill is the exception: do not keep its vector
+        spilled_ = false;
+        return;
+    }
+    heap_.clear();
+}
+
+void FrameArena::reserve(size_t bytes) {
+    if (block_.data) return;   // the block is the arena, spilled or not
+    reserve_frame_arena(heap_, bytes);
+}
+
+void FrameArena::spill(size_t needed) {
+    // As a frame over its reservation grows on the heap: 1.5 times the block, or what is needed.
+    const size_t extra = block_.bytes / 2;
+    const size_t grown = block_.bytes > heap_.max_size() - extra ? heap_.max_size() : block_.bytes + extra;
+    reserve_frame_arena(heap_, std::max(needed, grown));
+    heap_.assign(block_.data, block_.data + block_size_);
+    spilled_ = true;
+}
+
+uint8_t* FrameArena::extend(size_t offset, size_t size, const void* source) {
+    const size_t needed = offset + size;
+    if (in_block()) {
+        if (needed <= block_.bytes) {
+            // Uncached memory on the Vita: write only what the caller gave, never padding or an allocated range.
+            if (source) std::memcpy(block_.data + offset, source, size);
+            block_size_ = needed;
+            return block_.data + offset;
+        }
+        spill(needed);
+    }
+    if (needed > heap_.capacity()) {
+        // M15 device memory note: libstdc++ doubles on resize, holding old and new arenas together and
+        // exhausting the 64 MiB heap at the title. Explicit 1.5x growth keeps that transient peak lower
+        // on every STL; reserve still makes the last-frame size estimate a single allocation normally.
+        const size_t capacity = heap_.capacity();
+        const size_t extra = capacity / 2;
+        const size_t grown = capacity > heap_.max_size() - extra ? heap_.max_size() : capacity + extra;
+        reserve_frame_arena(heap_, std::max(needed, grown));
+    }
+    // Insert constructs the payload from its bytes once; only the alignment padding needs value initialization, and
+    // an allocated range is zeroed (resize value-initializes).
+    heap_.resize(offset);
+    if (source) {
+        const auto* input = static_cast<const uint8_t*>(source);
+        heap_.insert(heap_.end(), input, input + size);
+    } else {
+        heap_.resize(needed);
+    }
+    return heap_.data() + offset;
+}
+
+}  // namespace detail
+
 void FrameList::reset() {
     frame_number_ = 0;
     commands_.clear();
@@ -42,9 +147,9 @@ ArenaRange FrameList::append(const void* bytes, size_t size) {
     if (size == 0) return ArenaRange{};
     const auto source_address = reinterpret_cast<uintptr_t>(bytes);
     const auto arena_address = reinterpret_cast<uintptr_t>(arena_.data());
-    if (source_address >= arena_address && source_address - arena_address < arena_.size()) {
-        // vector::insert cannot take a range from itself (C++ sequence.reqmts).
-        // Keep an offset across reserve so growth cannot leave a dangling source.
+    if (arena_.size() != 0 && source_address >= arena_address && source_address - arena_address < arena_.size()) {
+        // vector::insert cannot take a range from itself (C++ sequence.reqmts), and growth or a spill moves the
+        // arena: keep an offset across the allocation so the source cannot dangle.
         const size_t source_offset = source_address - arena_address;
         const auto range = allocate(size);
         std::memcpy(arena_bytes(range), arena_.data() + source_offset, size);
@@ -54,21 +159,7 @@ ArenaRange FrameList::append(const void* bytes, size_t size) {
     // place from the uploaded arena, so each element must start naturally aligned.
     const size_t offset = (arena_.size() + 3) & ~size_t(3);
     if (size > arena_.max_size() - offset) throw std::length_error("frame arena exceeds addressable storage");
-    const size_t needed = offset + size;
-    if (needed > arena_.capacity()) {
-        // M15 device memory note: libstdc++ doubles on resize, holding old and new arenas together and
-        // exhausting the 64 MiB heap at the title. Explicit 1.5x growth keeps that transient peak lower
-        // on every STL; reserve still makes the last-frame size estimate a single allocation normally.
-        const size_t capacity = arena_.capacity();
-        const size_t extra = capacity / 2;
-        const size_t grown = capacity > arena_.max_size() - extra ? arena_.max_size() : capacity + extra;
-        detail::reserve_frame_arena(arena_, std::max(needed, grown));
-    }
-    // Insert constructs the payload from its bytes once. Only alignment padding
-    // needs value initialization. Keep allocate() zero-initializing for its callers.
-    arena_.resize(offset);
-    const auto* input = static_cast<const uint8_t*>(bytes);
-    arena_.insert(arena_.end(), input, input + size);
+    arena_.extend(offset, size, bytes);
     return ArenaRange{uint32_t(offset), uint32_t(size)};
 }
 
@@ -78,25 +169,17 @@ ArenaRange FrameList::allocate(size_t size) {
     // place from the uploaded arena, so each element must start naturally aligned.
     const size_t offset = (arena_.size() + 3) & ~size_t(3);
     if (size > arena_.max_size() - offset) throw std::length_error("frame arena exceeds addressable storage");
-    const size_t needed = offset + size;
-    if (needed > arena_.capacity()) {
-        // M15 device memory note: libstdc++ doubles on resize, holding old and new arenas together and
-        // exhausting the 64 MiB heap at the title. Explicit 1.5x growth keeps that transient peak lower
-        // on every STL; reserve still makes the last-frame size estimate a single allocation normally.
-        const size_t capacity = arena_.capacity();
-        const size_t extra = capacity / 2;
-        const size_t grown = capacity > arena_.max_size() - extra ? arena_.max_size() : capacity + extra;
-        detail::reserve_frame_arena(arena_, std::max(needed, grown));
-    }
-    arena_.resize(needed);
+    arena_.extend(offset, size, nullptr);
     return ArenaRange{uint32_t(offset), uint32_t(size)};
 }
 
 void FrameList::reserve(size_t arena_bytes, size_t draw_count) {
-    detail::reserve_frame_arena(arena_, arena_bytes);
+    arena_.reserve(arena_bytes);
     draws_.reserve(draw_count);
     commands_.reserve(draw_count + 8);   // a frame's commands are mostly its draws
 }
+
+void FrameList::bind_block(const ArenaBlock& block) { arena_.bind(block); }
 
 void FrameList::create_texture(TextureId id, const TextureDesc& desc) {
     texture_creates_.push_back(TextureCreate{id, desc});

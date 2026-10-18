@@ -1,5 +1,6 @@
 // rhi::FrameList recording and validation (spec M3a §4.2).
 #include <doctest/doctest.h>
+#include "frame_arena_bytes.h"
 #include <rhi/arena_stats.h>
 #include <rhi/rhi.h>
 #include <algorithm>
@@ -119,22 +120,22 @@ TEST_CASE("FrameList append owns exact bytes through alignment, growth and alloc
         const auto copied = frame.append(source.data(), source.size());
         CHECK(copied.offset == offset);
         CHECK(copied.size == size);
-        CHECK(frame.arena() == expected);
+        CHECK(test_support::arena_bytes(frame) == expected);
         std::fill(source.begin(), source.end(), 0xA7);
-        CHECK(frame.arena() == expected);
+        CHECK(test_support::arena_bytes(frame) == expected);
     }
     const auto zero = frame.append(nullptr, 0);
     CHECK(zero.offset == 0);
     CHECK(zero.size == 0);
-    CHECK(frame.arena() == expected);
+    CHECK(test_support::arena_bytes(frame) == expected);
     CHECK_THROWS_AS(frame.append(nullptr, SIZE_MAX), std::length_error);
-    CHECK(frame.arena() == expected);
+    CHECK(test_support::arena_bytes(frame) == expected);
     const size_t offset = (expected.size() + 3) & ~size_t(3);
     const auto blank = frame.allocate(17);
     expected.resize(offset + 17, 0);
     CHECK(blank.offset == offset);
     CHECK(blank.size == 17);
-    CHECK(frame.arena() == expected);
+    CHECK(test_support::arena_bytes(frame) == expected);
 }
 
 TEST_CASE("FrameList append copies an owned arena slice across growth") {

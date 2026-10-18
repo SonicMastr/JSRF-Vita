@@ -47,7 +47,7 @@ public:
     // Defines one level from the frame's arena bytes (or the update's own pixels). The texture is bound to texture
     // unit 0 afterwards. The first failure is kept: it and every later call return false with
     // "texture <id> mip <n>: <reason>", and no later call touches GL.
-    bool upload(const TextureUpdate& update, const std::vector<uint8_t>& arena, std::string& err);
+    bool upload(const TextureUpdate& update, const ArenaView& arena, std::string& err);
     void destroy(TextureId id);
     // Binds texture `id` (0: the 1x1 opaque white texture) to texture unit `unit` with `sampler`'s parameters.
     void bind(int unit, TextureId id, const Sampler& sampler);
