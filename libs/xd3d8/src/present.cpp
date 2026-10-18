@@ -2,6 +2,7 @@
 #include <xkrnl/functions.h>
 #include <xkrnl/log.h>
 
+#include <atomic>
 #include <utility>
 
 #include "default_state.h"
@@ -17,6 +18,11 @@ Services g_services;
 SwapBegan g_swap_began = nullptr;   // spec M18-D1's phase timers (set_swap_observers)
 SwapEnded g_swap_ended = nullptr;
 bool g_discard_recording = false;   // spec M18-D1's --d3d-discard (set_discard_recording)
+// Spec M18-D0's scene signature (published_draw_totals): written by Swap, read by the render thread. Each is atomic on
+// its own; a reader may see one Swap's frames with the next one's draws, which a window of hundreds of frames absorbs.
+std::atomic<uint64_t> g_published_frames{0};
+std::atomic<uint64_t> g_published_draws{0};
+std::atomic<uint64_t> g_published_run_bytes{0};
 
 float channel(D3DCOLOR color, int shift) {
     return float((color >> shift) & 0xFF) / 255.0f;
@@ -35,6 +41,15 @@ void set_swap_observers(SwapBegan began, SwapEnded ended) {
     g_swap_ended = ended;
 }
 void set_discard_recording(bool discard) { g_discard_recording = discard; }
+
+DrawTotals published_draw_totals() {
+    DrawTotals t;
+    t.frames = g_published_frames.load(std::memory_order_relaxed);
+    t.draws = g_published_draws.load(std::memory_order_relaxed);
+    t.run_bytes = g_published_run_bytes.load(std::memory_order_relaxed);
+    t.discarded = g_discard_recording;
+    return t;
+}
 
 namespace detail {
 bool gpu_vertex_recording_enabled() { return g_services.gpu_vertex_recording; }
@@ -77,6 +92,12 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     detail::Device& d = detail::device();
     rhi::FrameList frame = detail::finish_frame();
     ++d.frames_presented;   // the number frame() gave this frame's BeginFrame
+    // Spec M18-D0: the scene signature's totals, once a frame.
+    uint64_t draws = 0;
+    for (const uint64_t n : d.draws.by_kind) draws += n;
+    g_published_draws.store(draws, std::memory_order_relaxed);
+    g_published_run_bytes.store(d.draws.run_bytes, std::memory_order_relaxed);
+    g_published_frames.store(d.frames_presented, std::memory_order_relaxed);
     if (g_services.frames) {
         g_services.frames->push(std::move(frame));
     }

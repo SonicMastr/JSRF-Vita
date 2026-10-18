@@ -129,6 +129,8 @@ struct Options {
     // --d3d-discard: xd3d8 records no draw and no texture, nothing the game sees changes (xd3d8::set_discard_recording).
     // For measurement only: refused with --deterministic, --probe-frames and --record-frames.
     bool d3d_discard = false;
+    // --scene-windows <windows>: the scene signature per window (host_common/scene_signature.h); any mode, both hosts.
+    std::vector<MeasureWindow> scene_windows;
     // The options given that only the hybrid host has, because they patch or run the original x86 code (spec M14-D9),
     // or only its boot wires them (the draw-tick developer options, spec M16-D12): --check-layout, --ab, --ab-every,
     // --stack-scrub, --recompiled, --skip-draw-every, --tick-hash-log and --tick-dump, each once, in the order first

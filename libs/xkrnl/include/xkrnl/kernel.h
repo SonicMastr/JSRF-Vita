@@ -248,6 +248,10 @@ std::optional<uint64_t> virtual_clock_now_ns();
 // (LockstepProgress::handoffs); nullopt in normal mode or with no current kernel. The A/B harness reads it to know
 // whether other guest code ran during a call (spec M7-D4).
 std::optional<uint64_t> token_handoffs();
+// Spec M18-D0's scene signature: the Xbox path, as the game gave it, of the last file a successful NtCreateFile or
+// NtOpenFile opened in this process (a directory does not count, nor does a refused open); "" before any. Host state,
+// read from any thread.
+std::string last_opened_file();
 
 // NtAllocateVirtualMemory and NtFreeVirtualMemory for host callers (game::kernel's services, spec M11-D2): the guest's
 // base address and size, in host variables, in and out (spec M14-D2: the exports read and write them in guest memory).

@@ -51,6 +51,17 @@ void set_swap_observers(SwapBegan began, SwapEnded ended);
 // shadow globals, every return value and Swap's waits are the same, so the guest runs exactly the same code. Set before
 // the guest runs.
 void set_discard_recording(bool discard);
+// Spec M18-D0's scene signature: the device's totals as the last Swap left them, published by Swap on the game thread
+// for the render thread: frames presented, draws issued (every kind, as DrawCounters counts them at the call), and the
+// guest bytes the recorded draws read (each draw's vertex range times its stride, plus 2 bytes an index; the same on
+// every renderer). Under --d3d-discard no draw is recorded, so run_bytes stays 0 and `discarded` is set. Any thread.
+struct DrawTotals {
+    uint64_t frames = 0;
+    uint64_t draws = 0;
+    uint64_t run_bytes = 0;
+    bool discarded = false;
+};
+DrawTotals published_draw_totals();
 
 const std::vector<xkrnl::XdkReplacement>& replacements();
 

@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include <xkrnl/functions.h>
+#include <xkrnl/kernel.h>
 #include <xkrnl/status.h>
 #include <xplat/xplat.h>
 
@@ -643,4 +644,25 @@ TEST_CASE("a read, write or directory query that is refused still fills the stat
     CHECK(iosb.Status == untouched);
     NtClose(file);
     NtClose(directory);
+}
+
+// Spec M18-D0's scene signature: the last file the game opened names the scene a run is in.
+TEST_CASE("M18-D0: the last opened file is the Xbox path of the last successful open of a file, not a directory") {
+    KernelFixture f;
+    link_drives();
+    write_host_file(f.root / "data" / "Media" / "Stage" / "stg00.dat", "stage");
+    XPath file("\\??\\D:\\Media\\Stage\\stg00.dat");
+    HANDLE h = 0;
+    IO_STATUS_BLOCK iosb{};
+    REQUIRE(NtOpenFile(g(&h), GENERIC_READ, file.get(), g(&iosb), FILE_SHARE_READ, FILE_NON_DIRECTORY_FILE) ==
+            STATUS_SUCCESS);
+    NtClose(h);
+    CHECK(last_opened_file() == "\\??\\D:\\Media\\Stage\\stg00.dat");   // as the game gave it
+    XPath dir("\\??\\E:\\saves");
+    REQUIRE(NtCreateFile(g(&h), GENERIC_READ, dir.get(), g(&iosb), nullptr, 0, 0, FILE_OPEN_IF, FILE_DIRECTORY_FILE) ==
+            STATUS_SUCCESS);
+    NtClose(h);
+    XPath missing("\\??\\D:\\Media\\none.bin");
+    CHECK(NtOpenFile(g(&h), GENERIC_READ, missing.get(), g(&iosb), 0, 0) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(last_opened_file() == "\\??\\D:\\Media\\Stage\\stg00.dat");   // neither the directory nor the refused open
 }

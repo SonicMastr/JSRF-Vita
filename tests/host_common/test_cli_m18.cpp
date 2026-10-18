@@ -107,3 +107,20 @@ TEST_CASE("M18-D10: --d3d-discard is a timing-run flag: refused with --determini
     CHECK(o->d3d_discard);
     CHECK(o->game_phase_timers);
 }
+
+TEST_CASE("M18-D10: --scene-windows takes frame and tick windows on both hosts, in any mode, also from jsrf.cfg") {
+    std::string err;
+    for (const bool vita : {false, true}) {
+        auto o = parse({"jsrf", "--xbe", "d.xbe", "--scene-windows", "1681-2941,t3600-4400", "--deterministic"}, vita,
+                       err);
+        REQUIRE_MESSAGE(o, err);
+        REQUIRE(o->scene_windows.size() == 2);
+        CHECK(o->scene_windows[1] == host::MeasureWindow{true, 3600, 4400});
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--scene-windows", "5-1"}, vita, err));
+        CHECK(err.find("--scene-windows needs comma-separated windows") == 0);
+    }
+    const ConfigFile cfg("--xbe d.xbe\n--scene-windows t5500-6500\n");
+    auto o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->scene_windows == std::vector<host::MeasureWindow>{host::MeasureWindow{true, 5500, 6500}});
+}

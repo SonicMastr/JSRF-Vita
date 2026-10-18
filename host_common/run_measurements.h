@@ -8,6 +8,7 @@
 
 #include "cli.h"
 #include "render_loop.h"
+#include "scene_signature.h"
 #include "thread_census.h"
 
 namespace host {
@@ -34,6 +35,7 @@ private:
     const rhi::FrameQueue& queue_;
     RenderLoopCounters counters_;
     CensusWindows census_;
+    SceneWindows scenes_;
     bool phase_timers_;   // --game-phase-timers: log each window the game thread finished
 };
 

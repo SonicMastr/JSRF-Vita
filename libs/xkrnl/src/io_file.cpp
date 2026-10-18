@@ -4,15 +4,32 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
+#include <string>
 
 #include "io_constants.h"
 #include "io_raw.h"
 #include "kernel_state.h"
 #include "time_util.h"
 #include "xkrnl/functions.h"
+#include "xkrnl/kernel.h"
 #include "xkrnl/status.h"
 
 namespace xkrnl {
+namespace {
+
+// Spec M18-D0's scene signature: the Xbox path of the last file a successful open opened, for the render thread to read.
+// Host state; a leaf lock, taken by the opening thread and the reader only.
+std::mutex g_last_file_lock;
+std::string g_last_file;
+
+}  // namespace
+
+std::string last_opened_file() {
+    const std::lock_guard<std::mutex> lock(g_last_file_lock);
+    return g_last_file;
+}
+
 namespace detail {
 namespace {
 
@@ -79,10 +96,10 @@ NTSTATUS open_on_host(FileObject& f, ACCESS_MASK access, ULONG disposition, ULON
     return STATUS_SUCCESS;
 }
 
-// Creates the File object for `where` and opens the host file into it. On success the handle is inserted and
-// `information` is the IO_STATUS_BLOCK Information value.
+// Creates the File object for `where` and opens the host file into it. On success the handle is inserted,
+// `information` is the IO_STATUS_BLOCK Information value and `directory` says whether a directory was opened.
 NTSTATUS open_object(KernelState& k, const ResolvedPath& where, ACCESS_MASK access, ULONG disposition, ULONG options,
-                     HANDLE* handle, std::string& host, ULONG_PTR& information) {
+                     HANDLE* handle, std::string& host, ULONG_PTR& information, bool& directory) {
     void* body = k.ob.create(k.ob.file_type, kFileBodySize);
     if (!body) return STATUS_INSUFFICIENT_RESOURCES;
     FileObject* f = &file_objects().add(xmem::guest(body));
@@ -91,6 +108,7 @@ NTSTATUS open_object(KernelState& k, const ResolvedPath& where, ACCESS_MASK acce
     f->xbox_path = k.ns.xbox_path(where);
     f->host_path = host = k.ns.host_path(where);
     NTSTATUS status = open_on_host(*f, access, disposition, options, information);
+    directory = f->directory;
     if (nt_success(status)) status = k.ob.insert_handle(body, handle);
     // Only now may closing the object delete the host file. Setting it earlier would let a failed open (a COLLISION
     // on an existing file, a refused write to the disc) delete the file that was already there.
@@ -118,7 +136,14 @@ NTSTATUS create_file(const char* function, HANDLE* handle, ACCESS_MASK access, O
         status = STATUS_NOT_IMPLEMENTED;
     }
     if (nt_success(status)) status = k.ns.resolve(requested, where);
-    if (nt_success(status)) status = open_object(k, where, access, disposition, options, handle, host, information);
+    bool directory = false;
+    if (nt_success(status))
+        status = open_object(k, where, access, disposition, options, handle, host, information, directory);
+    // Spec M18-D0: a file the game opened (not a directory, not a refused open) names the scene the run is in.
+    if (nt_success(status) && !directory) {
+        const std::lock_guard<std::mutex> lock(g_last_file_lock);
+        g_last_file = requested;
+    }
     // One line per open (spec M2 §4.5): Xbox path as given, host path, status.
     log(LogLevel::Info, "%s \"%s\" -> \"%s\": 0x%08X", function, requested.c_str(), host.c_str(), unsigned(status));
     iosb->Status = status;

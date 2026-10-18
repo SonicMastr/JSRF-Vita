@@ -22,6 +22,9 @@ enum DrawKind { kDrawVertices, kDrawIndexedVertices, kDrawVerticesUP, kDrawIndex
 struct DrawCounters {
     uint64_t by_kind[kDrawKinds] = {};
     uint64_t vertices = 0;
+    // Spec M18-D0's scene signature: the guest bytes the recorded draws read, (hi - lo + 1) x stride of each draw's
+    // vertex range plus 2 bytes an index (draw_recorder.cpp), whatever the renderer then does with them.
+    uint64_t run_bytes = 0;
 };
 // One vertex of Begin/End: the attribute registers as they were when D3DVSDE_VERTEX (-1) was written. Before any
 // write a vertex is white with no specular, at (0, 0, 0, 1).

@@ -285,6 +285,8 @@ void record_draw(Device& d, const DrawRequest& r) {
         skip_range(d);
         return;
     }
+    // Spec M18-D0's scene signature: what this draw reads from guest memory, counted before anything is recorded.
+    d.draws.run_bytes += vertex_count * stride + (indexed ? uint64_t(n) * 2 : 0);
     DrawIndices indices = draw_indices(s.conversion, r.indices, n, smallest);
     const uint32_t count = draw_count(s, indices, n);
     if (count == 0) return;   // nothing to draw: neither executed nor skipped, as for any empty draw

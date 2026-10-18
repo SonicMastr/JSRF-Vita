@@ -169,7 +169,7 @@ const char* const kUsage =
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "            [--thread-census <first>-<last>|t<first>-<last>[,...] (PS Vita only)] [--game-phase-timers (normal mode)]\n"
-    "            [--d3d-discard (timing runs only)]\n"
+    "            [--d3d-discard (timing runs only)] [--scene-windows <first>-<last>|t<first>-<last>[,...]]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -245,6 +245,15 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             }
             if (i + 1 >= argc || !parse_measure_windows(argv[++i], o.thread_census_windows)) {
                 err = "--thread-census needs comma-separated windows of frames (121-1111) or of game ticks "
+                      "(t3600-4400), each first-last with first <= last (at most 64)";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (a == "--scene-windows") {
+            // Spec M18-D0: the reference is the hybrid host's deterministic run, so it works everywhere, in any mode.
+            if (i + 1 >= argc || !parse_measure_windows(argv[++i], o.scene_windows)) {
+                err = "--scene-windows needs comma-separated windows of frames (121-1111) or of game ticks "
                       "(t3600-4400), each first-last with first <= last (at most 64)";
                 return std::nullopt;
             }
