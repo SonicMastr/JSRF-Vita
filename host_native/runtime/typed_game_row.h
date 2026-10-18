@@ -137,6 +137,9 @@ struct Unobserved<F, C> {
         // The keeper zeroes its own return address, moved over the last argument copy, after the call: the helper may
         // have written its output there, so the zero must follow the call, not be folded into the saves above.
         const auto zero_keeper_return = [keeper_return] {
+            // Clang warns that the capture is unused (-Wunused-lambda-capture) in the shapes whose branch below is
+            // discarded; the cast marks it used in every shape.
+            static_cast<void>(keeper_return);
             if constexpr (shape.callee_pops && args != 0) {
                 const uint32_t zero = 0;
                 std::memcpy(xmem::host<uint8_t>(keeper_return + args), &zero, sizeof zero);
