@@ -6,6 +6,7 @@
 #include <thread>
 #include <type_traits>
 
+#include "common/thread_registry.h"
 #include "xplat/xplat.h"
 
 // The thread entry function is handed to SDL as-is, so the two function types must be identical. SDL_ThreadFunction
@@ -28,12 +29,17 @@ extern "C" xplat_thread* xplat_thread_create(xplat_thread_fn fn, void* arg, size
     SDL_Thread* t = SDL_CreateThreadWithProperties(props);
     SDL_DestroyProperties(props);
     if (!t) return nullptr;
+    // The census (spec M18-D1): every SDL backend sets the thread's id on the creating thread (the Vita's is the
+    // SceUID, src/thread/vita/SDL_systhread.c), and it equals what SDL_GetCurrentThreadID returns inside the thread.
+    xplat::detail::register_thread(SDL_GetThreadID(t), name ? name : "xplat");
     return new xplat_thread{t};
 }
 
 extern "C" int xplat_thread_join(xplat_thread* thread) {
     int status = 0;
+    const SDL_ThreadID id = SDL_GetThreadID(thread->sdl);
     SDL_WaitThread(thread->sdl, &status);
+    xplat::detail::unregister_thread(id);
     delete thread;
     return status;
 }

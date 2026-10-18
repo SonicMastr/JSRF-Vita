@@ -17,9 +17,18 @@ FrameList FrameQueue::acquire_frame() {
     ArenaBlock block;   // the block a fresh recording is bound to, if one is left to lend
     xplat_mutex_lock(lock_);
     if (wait_for_recycled_ && !reusable_ready_ && spares_.empty() && fresh_recordings_left_ == 0) {
+        // Both accountings time this one wait: storage_waits (spec M17-D5a, the end-of-run line) in all, and the
+        // census (spec M18-D1) by whoever holds the oldest outstanding recording, from now until it changes
+        // (account_wait_locked at every queue event) or the wait ends.
         const uint64_t wait_start = xplat_monotonic_ns();
+        ++wait_stats_.acquire_waits;
+        producer_waiting_ = true;
+        holder_since_ns_ = wait_start;
+        holder_ = holder_locked();
         while (wait_for_recycled_ && !reusable_ready_ && spares_.empty() && fresh_recordings_left_ == 0)
             xplat_cond_wait(recycled_, lock_);
+        account_wait_locked();
+        producer_waiting_ = false;
         ++storage_waits_.count;
         storage_waits_.ns += xplat_monotonic_ns() - wait_start;
     }
@@ -69,8 +78,57 @@ void FrameQueue::recycle_locked(FrameList&& frame) {
 void FrameQueue::recycle_frame(FrameList&& frame) {
     frame.reset();
     xplat_mutex_lock(lock_);
+    account_wait_locked();
+    // The consumer gives back the recording it executed, or (with D5a's parking) one it parked earlier. A recording the
+    // producer recycles itself (tests) was never popped, and changes neither count.
+    if (consumer_executing_ > 0) --consumer_executing_;
+    else if (consumer_parked_ > 0) --consumer_parked_;
     recycle_locked(std::move(frame));
+    account_wait_locked();
     xplat_mutex_unlock(lock_);
+}
+
+void FrameQueue::note_parked() {
+    xplat_mutex_lock(lock_);
+    account_wait_locked();
+    if (consumer_executing_ > 0) {
+        --consumer_executing_;
+        ++consumer_parked_;
+    }
+    account_wait_locked();
+    xplat_mutex_unlock(lock_);
+}
+
+FrameQueue::Holder FrameQueue::holder_locked() const {
+    // The oldest outstanding recording: a parked one was executed before the one executing now, and a queued one has
+    // not been executed yet.
+    if (consumer_parked_ > 0) return Holder::GpuFence;
+    if (consumer_executing_ > 0) return Holder::Executing;
+    if (!frames_.empty()) return Holder::Queued;
+    return Holder::Other;   // the consumer holds nothing and nothing is queued: a hand-off in progress
+}
+
+void FrameQueue::account_wait_locked() {
+    if (!producer_waiting_) return;
+    const uint64_t now = xplat_monotonic_ns();
+    wait_stats_.acquire_ns[size_t(holder_)] += now - holder_since_ns_;
+    holder_since_ns_ = now;
+    holder_ = holder_locked();
+}
+
+uint64_t FrameQueue::WaitStats::acquire_total_ns() const {
+    uint64_t total = 0;
+    for (const uint64_t ns : acquire_ns) total += ns;
+    return total;
+}
+
+FrameQueue::WaitStats FrameQueue::wait_stats() const {
+    xplat_mutex_lock(lock_);
+    WaitStats stats = wait_stats_;
+    // A wait in progress counts up to now, so a census sample taken while the game waits is not short of it.
+    if (producer_waiting_) stats.acquire_ns[size_t(holder_)] += xplat_monotonic_ns() - holder_since_ns_;
+    xplat_mutex_unlock(lock_);
+    return stats;
 }
 
 FrameQueue::FrameQueue(size_t capacity, size_t fresh_recordings, FrameReservation reservation)
@@ -162,13 +220,21 @@ bool FrameQueue::pop_wait(FrameList& out, uint64_t timeout_ns) {
     xplat_mutex_lock(lock_);
     if (frames_.empty() && timeout_ns > 0) {
         // One timed wait, then re-check: a spurious wake-up only shortens the wait, which the render loop tolerates
-        // (it calls pop_wait again).
+        // (it calls pop_wait again). The census counts it: the render thread waiting for the game (spec M18-D1).
+        const uint64_t wait_start = xplat_monotonic_ns();
         xplat_cond_wait_timeout_ns(arrived_, lock_, timeout_ns);
+        ++wait_stats_.pop_waits;
+        wait_stats_.pop_wait_ns += xplat_monotonic_ns() - wait_start;
     }
     const bool got = !frames_.empty();
     if (got) {
+        // The producer cannot be waiting in acquire_frame while it pushes (one producer), so only a pop, a recycle or
+        // note_parked can move the holder of its wait.
+        account_wait_locked();
         out = std::move(frames_.front());
         frames_.pop_front();
+        ++consumer_executing_;
+        account_wait_locked();
     }
     xplat_mutex_unlock(lock_);
     return got;

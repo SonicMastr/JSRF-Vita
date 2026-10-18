@@ -13,6 +13,8 @@ add_library(jsrf_host_common STATIC
   lockstep/regions.cpp lockstep/header.cpp lockstep/host_build.cpp lockstep/hash_log.cpp lockstep/poke.cpp
   lockstep/zcache.cpp lockstep/frame_dump.cpp lockstep/frame_lockstep.cpp lockstep/watchdog.cpp
   lockstep/cri_glue.cpp patch/xdk_policy.cpp patch/row_choice.cpp pacing/draw_tick.cpp pacing/catch_up.cpp)
+# M18's instruments (spec M18-D1): the measurement windows, the game tick reader and the thread census.
+target_sources(jsrf_host_common PRIVATE measure_windows.cpp pacing/game_tick.cpp thread_census.cpp run_measurements.cpp)
 # The M17 bank collector (--gxm-identities, plan Task 22): it runs the gxm renderer's portable key derivation, whose
 # headers are in rhi's private source folder, so that folder is on the include path of this target and its users.
 target_sources(jsrf_host_common PRIVATE gxm_identities.cpp)

@@ -244,6 +244,9 @@ target_sources(jsrf_tests PRIVATE host_common/test_xbe.cpp host_common/test_csv.
   host_common/test_frame_lockstep.cpp host_common/test_cri_glue.cpp host_common/test_draw_tick.cpp host_common/test_catch_up.cpp
   host_common/test_frame_record.cpp host_common/test_frame_arenas.cpp support/test_temp_path.cpp
   ${CMAKE_SOURCE_DIR}/host_native/frame_replay.cpp)
+# M18's instruments (spec M18-D1, D10).
+target_sources(jsrf_tests PRIVATE host_common/test_measure_windows.cpp host_common/test_thread_census.cpp
+  host_common/test_cli_m18.cpp xplat/test_thread_registry.cpp)
 target_link_libraries(jsrf_tests PRIVATE jsrf_host_common)
 target_include_directories(jsrf_tests PRIVATE host_common)
 

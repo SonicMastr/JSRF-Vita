@@ -167,6 +167,7 @@ const char* const kUsage =
     "            [--record-frames <first>-<last> --record-dir <folder> (needs --deterministic; writes game data, keep it outside the repository)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
+    "            [--thread-census <first>-<last>|t<first>-<last>[,...] (PS Vita only)]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -229,6 +230,20 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         if (a == "--probe-frames") {
             if (i + 1 >= argc || !parse_frame_list(argv[++i], o.probe_frames)) {
                 err = "--probe-frames needs a comma-separated list of frame numbers";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (a == "--thread-census") {
+            // Spec M18-D10: the census reads the Vita kernel's thread and CPU statistics, which no desktop gives. gxm's
+            // availability is the PS Vita build's (cli.h).
+            if (!gxm_available) {
+                err = "--thread-census is PS Vita only";
+                return std::nullopt;
+            }
+            if (i + 1 >= argc || !parse_measure_windows(argv[++i], o.thread_census_windows)) {
+                err = "--thread-census needs comma-separated windows of frames (121-1111) or of game ticks "
+                      "(t3600-4400), each first-last with first <= last (at most 64)";
                 return std::nullopt;
             }
             continue;

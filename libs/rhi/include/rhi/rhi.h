@@ -493,10 +493,32 @@ public:
     };
     StorageWaits storage_waits() const;
 
+    // The thread census's waits (spec M18-D1, the frame-prep review's fix L1175-1176). While acquire_frame waits for
+    // recycled storage, its time is split by who held the oldest outstanding recording: a recording the consumer
+    // popped and parked until the GPU's fence passes (M17-D5a; note_parked), one it popped and is executing, or one
+    // still queued. The split is re-evaluated at every queue event, so a wait that starts while the render thread
+    // executes and ends after it parked the recording is split between the two. Times are xplat_monotonic_ns.
+    enum class Holder : uint8_t { GpuFence, Queued, Executing, Other, kCount };
+    struct WaitStats {
+        uint64_t acquire_waits = 0;                         // how often acquire_frame waited
+        uint64_t acquire_ns[size_t(Holder::kCount)] = {};   // its waiting time by holder
+        uint64_t pop_waits = 0;                             // pop_wait calls that waited for a frame
+        uint64_t pop_wait_ns = 0;                           // and how long, in all: the render thread idle for the game
+        uint64_t acquire_total_ns() const;
+    };
+    WaitStats wait_stats() const;
+    // The consumer keeps the recording it popped last after execute() returned, because the GPU still reads its arena
+    // (spec M17-D5a item 4). wait_stats counts the game's waits for it as GPU-fence waits until it is recycled.
+    void note_parked();
+
 private:
     void recycle_locked(FrameList&& frame); // Caller holds lock_; frame has already been reset.
     // Whether recordings have fixed storage (a reservation or blocks): the queue then keeps every recording returned.
     bool reserved() const { return reservation_.arena_bytes != 0 || !reservation_.blocks.empty(); }
+    // Under lock_, before and after a change that can move the holder: adds the time since the last change to the
+    // current holder of a waiting producer, then re-evaluates it.
+    void account_wait_locked();
+    Holder holder_locked() const;
     size_t capacity_;
     FrameReservation reservation_;
     size_t blocks_lent_ = 0;   // reservation_.blocks[0, blocks_lent_) are bound to recordings
@@ -510,6 +532,13 @@ private:
     std::deque<FrameList> frames_;
     uint64_t dropped_ = 0;
     StorageWaits storage_waits_;
+    // The census's wait accounting (wait_stats), under lock_.
+    WaitStats wait_stats_;
+    size_t consumer_executing_ = 0;   // popped and neither parked nor recycled
+    size_t consumer_parked_ = 0;      // parked (note_parked) and not recycled
+    bool producer_waiting_ = false;   // acquire_frame is waiting for storage
+    Holder holder_ = Holder::Other;   // the waiting producer's holder since holder_since_ns_
+    uint64_t holder_since_ns_ = 0;
     xplat_mutex* lock_;
     xplat_cond* arrived_;
     xplat_cond* recycled_;

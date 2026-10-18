@@ -1,0 +1,65 @@
+// M18's instrument options (spec M18-D10): their parsing and refusals, on the PC path and on the PS Vita's (where an
+// option may also come from ux0:data/jsrf/jsrf.cfg, read by the same option-file reader as --options).
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "cli.h"
+
+namespace {
+
+struct ConfigFile {
+    std::filesystem::path path = std::filesystem::temp_directory_path() /
+        ("jsrf_m18_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".cfg");
+    explicit ConfigFile(const std::string& contents) {
+        std::ofstream file(path, std::ios::binary);
+        file << contents;
+        REQUIRE(file.good());
+    }
+    ~ConfigFile() {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+};
+
+// The PC build's parser (vita = false) or the PS Vita build's (vita = true: gxm's availability, cli.h).
+std::optional<host::Options> parse(std::vector<std::string> args, bool vita, std::string& err) {
+    std::vector<char*> argv;
+    for (std::string& a : args) argv.push_back(a.data());
+    return host::parse_cli_with_gxm(int(argv.size()), argv.data(), "bin", vita, err);
+}
+
+}  // namespace
+
+TEST_CASE("M18-D10: --thread-census takes frame and tick windows on the PS Vita and is refused on a PC build") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--thread-census", "1681-2941,t3600-4400"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    REQUIRE(o->thread_census_windows.size() == 2);
+    CHECK(o->thread_census_windows[0] == host::MeasureWindow{false, 1681, 2941});
+    CHECK(o->thread_census_windows[1] == host::MeasureWindow{true, 3600, 4400});
+
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-census", "1681-2941"}, false, err));
+    CHECK(err == "--thread-census is PS Vita only");
+
+    for (const char* bad : {"", "0-10", "10-5", "t", "1-2,,3-4"}) {
+        INFO(bad);
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-census", bad}, true, err));
+        CHECK(err.find("--thread-census needs comma-separated windows") == 0);
+    }
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-census"}, true, err));
+
+    // The Vita reads it from jsrf.cfg as a valued option, and allows it in deterministic mode: it only reads.
+    const ConfigFile cfg("--xbe d.xbe\n--thread-census 121-1111,1171-1441\n--deterministic\n");
+    o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_census_windows.size() == 2);
+    const ConfigFile valueless("--xbe d.xbe\n--thread-census\n");
+    CHECK_FALSE(parse({"jsrf", "--options", valueless.path.string()}, true, err));
+    CHECK(err.find("needs a value") != std::string::npos);
+}

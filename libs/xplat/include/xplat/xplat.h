@@ -73,6 +73,44 @@ XPLAT_NORETURN void xplat_thread_exit(int code);
 /* The number of logical CPU cores (hardware threads) the machine has, at least 1. */
 int xplat_cpu_count(void);
 
+/* ---- Thread census (spec M18-D1) ------------------------------------------------------------------------ */
+
+/* A thread the census can name: its xplat_thread_current_id() (the thread's SceUID on the PS Vita) and a name. */
+typedef struct xplat_thread_record {
+    uint64_t id;
+    char name[32];
+} xplat_thread_record;
+/* Registers the calling thread under `name` (cut to 31 bytes). xplat_thread_create registers every thread it starts;
+ * the host registers the threads xplat did not create (the process main thread, SDL's audio thread). The registry
+ * holds the 64 newest records: past that the oldest is dropped. A joined thread's record is removed. */
+void xplat_thread_register_current(const char* name);
+/* Copies up to `max` records, oldest first, into `out` (which may be NULL when max is 0); returns how many are
+ * registered. */
+size_t xplat_thread_registry(xplat_thread_record* out, size_t max);
+
+/* One thread's scheduling statistics. On the PS Vita they come from sceKernelGetThreadInfo (VitaSDK
+ * psp2common/kernel/threadmgr.h): runClocks (microseconds the thread has run, a SceKernelSysClock), lastExecutedCpuId,
+ * changeCpuCount, currentPriority and currentCpuAffinityMask. */
+typedef struct xplat_thread_stats {
+    uint64_t run_us;
+    int32_t last_cpu;
+    int32_t cpu_changes;
+    int32_t priority;
+    uint32_t affinity;
+} xplat_thread_stats;
+/* 1 and the thread's statistics in *out; 0 (out unchanged) when the thread is gone or the platform gives none (every
+ * desktop: per-OS, src/vita/census.cpp and src/common/census_none.cpp). */
+int xplat_thread_stats_of(uint64_t id, xplat_thread_stats* out);
+
+/* One CPU's statistics since boot. On the PS Vita they come from sceKernelGetSystemInfo (VitaSDK
+ * psp2/kernel/threadmgr/thread.h): cpuInfo[i].idleClock (microseconds idle) and threadSwitchCount. */
+typedef struct xplat_cpu_stats {
+    uint64_t idle_us;
+    uint32_t switches;
+} xplat_cpu_stats;
+/* Fills up to `max` CPUs' statistics, CPU 0 first, and returns how many it filled; 0 where the platform gives none. */
+int xplat_read_cpu_stats(xplat_cpu_stats* out, int max);
+
 /* A hint for one turn of a busy-wait loop: on x86 the PAUSE instruction, which lets the core's other hardware thread
  * run and avoids the memory-order mis-speculation penalty when the loop ends. It never sleeps or yields the time slice.
  * A no-op where no such hint is implemented. Per-OS (src/win32/cpu_relax.cpp, src/posix/cpu_relax.cpp). */

@@ -55,6 +55,7 @@
 #include "platform.h"
 #include "render_loop.h"
 #include "render_stall.h"
+#include "run_measurements.h"
 #include "vita_capture_control.h"
 #include "run_setup.h"
 #include "vita/budget.h"   // constants only, unless on the Vita
@@ -360,6 +361,8 @@ bool override_game_functions(const std::string& replacements, size_t& count, std
 
 int boot(const Options& o) {
     xplat_request_precise_timers();
+    // The thread census (spec M18-D1) names the threads xplat creates; this one, which runs the render loop, it did not.
+    xplat_thread_register_current("main (render)");
     std::string err;
     if (!log::init(o.log_file, err)) {
         std::fprintf(stderr, "jsrf-native: %s\n", err.c_str());
@@ -743,11 +746,15 @@ int boot(const Options& o) {
 #endif
     if (draw_tick_hook) stats.set_tick_counter([] { return pacing::draw_tick_count(); });
     VitaCaptureControl capture_control;
+    // M18's instruments (spec M18-D1): the render thread's part, at every presented frame and at the end.
+    static RunMeasurements measurements(o, frames);
     RenderLoopHooks hooks;
     hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };
     hooks.poll_exit = [] { return kernel.wait_for_exit_for(0); };
     hooks.now_ns = [] { return xplat_monotonic_ns(); };
+    hooks.counters = measurements.counters();
     hooks.frame_presented = [window, &stats, &o, &capture_control](uint64_t frames_presented, uint64_t now_ns) {
+        measurements.frame_presented(frames_presented, now_ns);
         if (capture_control.frame_presented(frames_presented))
             log::write(log::Level::Info, "Razor GPU capture requested after %llu successful frames for next actual frame: host0:jsrf-razor-gpu.sgx",
                        static_cast<unsigned long long>(frames_presented));
@@ -788,6 +795,7 @@ int boot(const Options& o) {
                    static_cast<unsigned long long>(result.fence_wait_ns / 1'000'000),
                    static_cast<unsigned long long>(storage_waits.count),
                    static_cast<unsigned long long>(storage_waits.ns / 1'000'000));
+    measurements.run_ended();
 #if defined(__vita__)
     vita::log_exit_memory();   // M17-D3: the heap and the free bytes at the end of the run
 #endif

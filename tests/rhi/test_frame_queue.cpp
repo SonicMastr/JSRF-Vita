@@ -381,3 +381,85 @@ TEST_CASE("FrameQueue moves the texture commands of a frame dropped behind a lis
     REQUIRE(out.texture_creates().size() == 1);
     CHECK(out.texture_creates()[0].id == 6);
 }
+
+namespace {
+
+using Holder = rhi::FrameQueue::Holder;
+
+uint64_t holder_ns(const rhi::FrameQueue::WaitStats& s, Holder h) {
+    return s.acquire_ns[size_t(h)];
+}
+
+// Starts a producer that waits in acquire_frame for recycled storage, and returns once its wait has begun.
+std::thread waiting_producer(rhi::FrameQueue& q, rhi::FrameList& acquired) {
+    std::thread producer([&q, &acquired] { acquired = q.acquire_frame(); });
+    while (q.wait_stats().acquire_waits == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return producer;
+}
+
+}  // namespace
+
+TEST_CASE("M18-D1: an acquire wait is split by the holder over time: executing, then parked for the GPU") {
+    rhi::FrameQueue q(2, 1);   // one recording: the second acquire waits for it to come back
+    q.push(q.acquire_frame());
+    rhi::FrameList executing;
+    REQUIRE(q.pop_wait(executing, 0));
+    rhi::FrameList acquired;
+    std::thread producer = waiting_producer(q, acquired);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));   // the render thread executes the recording
+    q.note_parked();                                              // execute() returned; the GPU still reads it
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));   // parked until its fence passes
+    q.recycle_frame(std::move(executing));
+    producer.join();
+    const rhi::FrameQueue::WaitStats s = q.wait_stats();
+    CHECK(s.acquire_waits == 1);
+    CHECK(holder_ns(s, Holder::Executing) >= 30'000'000);
+    CHECK(holder_ns(s, Holder::GpuFence) >= 30'000'000);
+    CHECK(holder_ns(s, Holder::Queued) == 0);
+    CHECK(s.acquire_total_ns() >= 70'000'000);
+    CHECK(s.acquire_total_ns() == holder_ns(s, Holder::Executing) + holder_ns(s, Holder::GpuFence) +
+                                      holder_ns(s, Holder::Other));
+}
+
+TEST_CASE("M18-D1: a wait for a recording still queued counts as queued until the render thread pops it") {
+    rhi::FrameQueue q(2, 1);
+    q.push(q.acquire_frame());   // queued, not yet popped
+    rhi::FrameList acquired;
+    std::thread producer = waiting_producer(q, acquired);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    rhi::FrameList popped;
+    REQUIRE(q.pop_wait(popped, 0));
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    q.recycle_frame(std::move(popped));
+    producer.join();
+    const rhi::FrameQueue::WaitStats s = q.wait_stats();
+    CHECK(holder_ns(s, Holder::Queued) >= 30'000'000);
+    CHECK(holder_ns(s, Holder::Executing) >= 30'000'000);
+    CHECK(holder_ns(s, Holder::GpuFence) == 0);
+}
+
+TEST_CASE("M18-D1: a census sample taken during a wait includes the wait so far") {
+    rhi::FrameQueue q(2, 1);
+    q.push(q.acquire_frame());
+    rhi::FrameList popped;
+    REQUIRE(q.pop_wait(popped, 0));
+    rhi::FrameList acquired;
+    std::thread producer = waiting_producer(q, acquired);
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    CHECK(holder_ns(q.wait_stats(), Holder::Executing) >= 20'000'000);
+    q.recycle_frame(std::move(popped));
+    producer.join();
+}
+
+TEST_CASE("M18-D1: the render thread's pop waits are counted, and a pop that did not wait is not") {
+    rhi::FrameQueue q(2);
+    rhi::FrameList out;
+    CHECK_FALSE(q.pop_wait(out, 20'000'000));   // nothing comes: the whole timeout is waited
+    q.push(frame(1));
+    REQUIRE(q.pop_wait(out, 20'000'000));       // a frame is there: no wait
+    CHECK_FALSE(q.pop_wait(out, 0));            // no timeout: no wait
+    const rhi::FrameQueue::WaitStats s = q.wait_stats();
+    CHECK(s.pop_waits == 1);
+    CHECK(s.pop_wait_ns >= 10'000'000);
+    CHECK(s.acquire_waits == 0);   // a queue without a budget never makes the game wait
+}

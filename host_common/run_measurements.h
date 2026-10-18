@@ -1,0 +1,33 @@
+#pragma once
+// M18's host-side instruments (spec M18-D1, D10), set up the same way by both hosts: what the render thread does for
+// them at every presented frame and at the end of the run. Each instrument logs only when its option asks for it.
+#include <rhi/rhi.h>
+
+#include <cstdint>
+#include <memory>
+
+#include "cli.h"
+#include "render_loop.h"
+#include "thread_census.h"
+
+namespace host {
+
+class RunMeasurements {
+public:
+    // `queue` is the run's frame queue; it must outlive this object (both live until the process ends).
+    RunMeasurements(const Options& o, const rhi::FrameQueue& queue);
+
+    // The render loop's counters for the census (RenderLoopHooks::counters).
+    RenderLoopCounters* counters() { return &counters_; }
+    // From the render loop's frame_presented hook, on the render thread: `frames` presented so far, at `now_ns`.
+    void frame_presented(uint64_t frames, uint64_t now_ns);
+    // After the render loop returned, before the process ends: the lines of windows that never closed.
+    void run_ended();
+
+private:
+    const rhi::FrameQueue& queue_;
+    RenderLoopCounters counters_;
+    CensusWindows census_;
+};
+
+}  // namespace host

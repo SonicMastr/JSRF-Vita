@@ -11,7 +11,8 @@ add_library(xplat STATIC
   src/sdl/audio.cpp
   src/common/vm_book.cpp
   src/common/vita_path.cpp
-  src/common/vita_pad.cpp)
+  src/common/vita_pad.cpp
+  src/common/thread_registry.cpp)
 if(WIN32)
   target_sources(xplat PRIVATE
     src/sdl/window.cpp
@@ -22,7 +23,8 @@ if(WIN32)
     src/win32/timers.cpp
     src/win32/cpu_relax.cpp
     src/win32/thread_sample.cpp
-    src/win32/stack_range.cpp)
+    src/win32/stack_range.cpp
+    src/common/census_none.cpp)
 elseif(VITA)
   # The PS Vita (spec M13 §3, M15): no SDL video (the GLES2 backend owns the display through vitaGL), virtual memory
   # as bookkeeping over memory blocks, and the kernel's thread calls. The POSIX files that need nothing from the OS
@@ -35,6 +37,7 @@ elseif(VITA)
     src/vita/file_size.cpp
     src/vita/stack_range.cpp
     src/vita/sleep.cpp
+    src/vita/census.cpp
     src/posix/timers.cpp
     src/posix/cpu_relax.cpp
     src/posix/thread_sample.cpp)
@@ -49,7 +52,8 @@ else()
     src/posix/timers.cpp
     src/posix/cpu_relax.cpp
     src/posix/thread_sample.cpp
-    src/posix/stack_range.cpp)
+    src/posix/stack_range.cpp
+    src/common/census_none.cpp)
 endif()
 target_include_directories(xplat PUBLIC include PRIVATE src)
 target_compile_features(xplat PUBLIC cxx_std_17)
@@ -57,7 +61,8 @@ target_link_libraries(xplat PRIVATE SDL3::SDL3-static)
 if(WIN32)
   target_link_libraries(xplat PRIVATE winmm)   # timeBeginPeriod (src/win32/timers.cpp)
 elseif(VITA)
-  target_link_libraries(xplat PRIVATE SceCtrl_stub SceTouch_stub)
+  # SceLibKernel: the census's sceKernelGetThreadInfo and sceKernelGetSystemInfo (src/vita/census.cpp).
+  target_link_libraries(xplat PRIVATE SceCtrl_stub SceTouch_stub SceLibKernel_stub)
   if(JSRF_VITA_RAZOR)
     target_sources(xplat PRIVATE src/vita/profile.cpp)
     target_compile_definitions(xplat PUBLIC JSRF_ENABLE_RAZOR=1

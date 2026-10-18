@@ -46,6 +46,7 @@
 #include "patch/trap.h"
 #include "render_loop.h"
 #include "render_stall.h"
+#include "run_measurements.h"
 #include "run_setup.h"
 #include "runtime/crash.h"
 #include "runtime/fs_tls.h"
@@ -158,6 +159,8 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     // Keep timed waits at 1 ms even when the window is hidden or minimised: Windows 11 otherwise ignores SDL's timer
     // request and Swap's vblank waits wake up to 15.6 ms late (docs/superpowers/notes/2026-10-02-m3a-surface.md).
     xplat_request_precise_timers();
+    // The thread census (spec M18-D1) names the threads xplat creates; this one, which runs the render loop, it did not.
+    xplat_thread_register_current("main (render)");
     // Step 1: log init.
     std::string err;
     if (!log::init(o.log_file, err)) {
@@ -759,13 +762,17 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
         return uint64_t(ticks);
     });
     if (draw_tick_hook) stats.set_tick_counter([] { return pacing::draw_tick_count(); });
+    // M18's instruments (spec M18-D1): the render thread's part, at every presented frame and at the end.
+    static RunMeasurements measurements(o, rt.frames());
     RenderLoopHooks hooks;
     // With no window there is nothing to pump (and no window to close).
     hooks.pump_events = [window] { return !window || xplat_pump_events() == 1; };
     hooks.poll_exit = [&rt] { return rt.kernel().wait_for_exit_for(0); };
     hooks.now_ns = [] { return xplat_monotonic_ns(); };
+    hooks.counters = measurements.counters();
     hooks.frame_presented = [window, &stats, &o](uint64_t frames, uint64_t now_ns) {
         presented_frames.store(frames);
+        measurements.frame_presented(frames, now_ns);
         if (window && frames % 60 == 0) {
             const std::string title = "JSRF - frame " + std::to_string(frames);
             xplat_window_set_title(window, title.c_str());
@@ -786,6 +793,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     const uint64_t run_for_ns = uint64_t(o.run_for_seconds) * 1'000'000'000;
     const uint64_t deadline = !o.run_for_seconds ? 0 : o.deterministic ? run_for_ns : boot_start_ns + run_for_ns;
     const LoopResult result = run_render_loop(*backend, rt.frames(), hooks, deadline);
+    measurements.run_ended();
     switch (result.end) {
         case LoopEnd::GuestStopped: runtime::end_process_after_guest_stop(result.reason);
         case LoopEnd::WindowClosed: runtime::end_process(0, "window closed");

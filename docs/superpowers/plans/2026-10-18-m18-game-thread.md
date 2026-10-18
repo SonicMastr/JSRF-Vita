@@ -42,13 +42,13 @@
 - Produces (xplat, C):
   - `void xplat_thread_register_current(const char* name)`; `size_t xplat_thread_registry(xplat_thread_record* out, size_t max)` with `xplat_thread_record { uint64_t id; char name[32]; }`, id = `xplat_thread_current_id()` of the thread (the SceUID on the Vita). `xplat_thread_create` registers every thread it starts.
   - `int xplat_thread_stats_of(uint64_t id, xplat_thread_stats* out)`: `{ run_us, last_cpu, cpu_changes, priority, affinity }` from `sceKernelGetThreadInfo` (`runClocks`, `lastExecutedCpuId`, `changeCpuCount`, `currentPriority`, `currentCpuAffinityMask`); 0 on a desktop.
-  - `int xplat_cpu_stats(xplat_cpu_stats* out, int max)`: `{ idle_us, switches }` per CPU from `sceKernelGetSystemInfo` (`cpuInfo[i].idleClock`, `threadSwitchCount`); returns how many CPUs it filled, 0 on a desktop.
+  - `int xplat_read_cpu_stats(xplat_cpu_stats* out, int max)`: `{ idle_us, switches }` per CPU from `sceKernelGetSystemInfo` (`cpuInfo[i].idleClock`, `threadSwitchCount`); returns how many CPUs it filled, 0 on a desktop.
 - Produces (rhi): `FrameQueue::WaitStats { acquire_waits, acquire_ns[Holder], pop_waits, pop_wait_ns }`, `enum class FrameQueue::Holder { GpuFence, Queued, Executing, Other }`, `WaitStats wait_stats() const`, `void note_parked()`.
 - Produces (host_common): `struct MeasureWindow { bool by_tick; uint64_t first, last; std::string label() const; }`, `bool parse_measure_windows(const std::string&, std::vector<MeasureWindow>&)` (`a-b` frames, `ta-b` ticks, at most 64), `class WindowTracker` (opens a window at the first frame whose frame or tick reaches `first`, closes it at the first that reaches `last`), `struct CensusSample`, `class CensusWindows` and `CensusSample take_census_sample(const rhi::FrameQueue&, const RenderLoopCounters&, uint64_t frame, uint32_t tick, uint64_t now_ns)`; `std::optional<uint32_t> read_game_tick()` (`*(0x0022FCE0)` + `0x87E0`).
 - Produces (CLI): `--thread-census <windows>`, Vita only: on a PC build exit code 2, `--thread-census is PS Vita only`.
 
 - [ ] **Step 1:** Write the failing tests:
-  - `xplat_thread_create` registers its thread under its name and id; `xplat_thread_register_current` adds the caller; a desktop's `xplat_thread_stats_of` and `xplat_cpu_stats` return 0.
+  - `xplat_thread_create` registers its thread under its name and id; `xplat_thread_register_current` adds the caller; a desktop's `xplat_thread_stats_of` and `xplat_read_cpu_stats` return 0.
   - `FrameQueue::wait_stats`: a producer that waits for recycled storage while the consumer executes counts its wait as `Executing`; after `note_parked()` the rest of the wait counts as `GpuFence`; a frame still queued counts as `Queued`; `pop_wait` that waits counts a pop wait; the sum of the holders equals the wait's time within the test's clock tolerance.
   - `parse_measure_windows`: frames, ticks, mixed lists, the 64 limit, `t` without digits, `0-5`, `9-3` refused.
   - `WindowTracker`: frame windows open at their first frame and close at their last; tick windows open and close on the first frame at or past their bounds when catch-up skips ticks; overlapping windows each get their events.
@@ -93,11 +93,11 @@
 
 **Interfaces:**
 - Produces: `class PhaseTimers` with `on_draw_tick(now_ns, const CpuIdle&, tick)`, `on_swap_entry(now_ns, const CpuIdle&)`, `on_swap_exit(now_ns, frame)` (game thread, plain data only) and `std::optional<std::string> take_line()` (render thread); `std::string format_phase_line(const PhaseWindow&)`.
-- Line, every 30 presented frames: `phases: update <u>, draw <d>, swap <s> ms a tick; draw-phase idle cpu0 <a>, cpu1 <b>, cpu2 <c> ms; frames <f0>-<f1>, ticks <t0>-<t1>`, with `; unpresented ticks <n> (<ms> ms each)` appended when the window had ticks without a Swap, and `draw-phase idle not on this platform` where `xplat_cpu_stats` gives nothing.
+- Line, every 30 presented frames: `phases: update <u>, draw <d>, swap <s> ms a tick; draw-phase idle cpu0 <a>, cpu1 <b>, cpu2 <c> ms; frames <f0>-<f1>, ticks <t0>-<t1>`, with `; unpresented ticks <n> (<ms> ms each)` appended when the window had ticks without a Swap, and `draw-phase idle not on this platform` where `xplat_read_cpu_stats` gives nothing.
 - CLI: `--game-phase-timers` (flag; normal mode only: exit code 2, `--game-phase-timers needs normal mode (it installs the draw-tick hook; it cannot be combined with --deterministic)`).
 
 - [ ] **Step 1:** Write the failing tests: a fake clock and idle samples over three presented ticks give the expected update, draw and swap means and the draw-phase idle per CPU; an unpresented tick (hook, hook) is counted as unpresented and not as update; the line appears after 30 Swaps and resets; the "not on this platform" form; `xd3d8`'s Swap calls `swap_began` first and `swap_ended` last (after the vblank wait), once each; the draw-tick hook calls its phase observer with the tick and is active with the observer alone; CLI accepts the flag, refuses it with `--deterministic`, reads it from `jsrf.cfg` as a flag.
-- [ ] **Step 2:** Implement. Three clock reads a tick: the draw-tick hook, Swap's entry and Swap's exit; at the hook and at Swap's entry also `xplat_cpu_stats`. The game thread publishes each finished 30-frame window through a sequence counter; the render thread's `frame_presented` takes and logs it.
+- [ ] **Step 2:** Implement. Three clock reads a tick: the draw-tick hook, Swap's entry and Swap's exit; at the hook and at Swap's entry also `xplat_read_cpu_stats`. The game thread publishes each finished 30-frame window through a sequence counter; the render thread's `frame_presented` takes and logs it.
 - [ ] **Step 3:** README. Both presets' tests. Commit.
 
 ### Task T0a.4: `--d3d-discard`

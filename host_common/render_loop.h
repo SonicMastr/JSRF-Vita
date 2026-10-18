@@ -26,6 +26,16 @@ struct LoopResult {
     uint64_t fence_wait_ns = 0;
 };
 
+// The render thread's own waits that the thread census reads (spec M18-D1), beside the FrameQueue's pop waits
+// (rhi::FrameQueue::wait_stats): the waits for a parked recording's GPU fence while the queue had no frame to execute,
+// the render thread idle on the GPU. Only M17-D5a's parking waits for a fence outside execute(), so until it lands
+// nothing adds to them; where it waits for the newest parked fence, it adds that wait here. Written and read on the
+// render thread only.
+struct RenderLoopCounters {
+    uint64_t fence_idle_waits = 0;
+    uint64_t fence_idle_ns = 0;
+};
+
 // What the loop needs from outside, so tests can drive it with fakes.
 struct RenderLoopHooks {
     std::function<bool()> pump_events;                                // false once the window was closed
@@ -43,6 +53,8 @@ struct RenderLoopHooks {
     // After a frame's storage went back to the queue: at once after its execute, or later when the backend's arena
     // fence passed (spec M17-D5a). May be empty.
     std::function<void(uint64_t frame_number)> frame_recycled;
+    // Where the loop counts the waits the census reads (RenderLoopCounters); may be null.
+    RenderLoopCounters* counters = nullptr;
 };
 
 // How long one turn of the loop waits for a frame before pumping events again: about one 60 Hz frame, so the

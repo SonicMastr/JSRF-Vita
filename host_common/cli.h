@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "lockstep/poke.h"
+#include "measure_windows.h"
 
 // M17-D22: --renderer gxm exists only where libgxm does. The PS Vita build defines JSRF_RHI_GXM_AVAILABLE for
 // host_common (host_common/CMakeLists.txt); on a desktop build the option is a bad command line. Written as a macro,
@@ -118,6 +119,10 @@ struct Options {
     // it; without the option the platform's default applies (1 on a desktop host, 3 on the PS Vita), and a
     // deterministic run is always 1. Both hosts take the option and the hook runs in normal mode.
     uint32_t catch_up_ticks = 1;
+    // M18's instruments (spec M18-D1, D10).
+    // --thread-census <windows>: per window, each thread's run time and CPU, each CPU's idle time and the hand-off
+    // waits (host_common/thread_census.h). PS Vita only: a PC build refuses it (exit code 2).
+    std::vector<MeasureWindow> thread_census_windows;
     // The options given that only the hybrid host has, because they patch or run the original x86 code (spec M14-D9),
     // or only its boot wires them (the draw-tick developer options, spec M16-D12): --check-layout, --ab, --ab-every,
     // --stack-scrub, --recompiled, --skip-draw-every, --tick-hash-log and --tick-dump, each once, in the order first
@@ -135,7 +140,9 @@ bool read_option_file(const std::filesystem::path& path, std::vector<std::string
 std::optional<Options> parse_cli(int argc, char** argv, const std::filesystem::path& exe_dir, std::string& err);
 
 // parse_cli with the availability of --renderer gxm given instead of taken from the build (parse_cli passes
-// JSRF_CLI_GXM_AVAILABLE). Tests use it to check the Vita's acceptance path and the PC's refusal on one machine.
+// JSRF_CLI_GXM_AVAILABLE). Tests use it to check the Vita's acceptance path and the PC's refusal on one machine. libgxm
+// exists only on the PS Vita, so the flag also stands for "a PS Vita build" for the options that are the Vita's alone
+// (--thread-census, spec M18-D10).
 std::optional<Options> parse_cli_with_gxm(int argc, char** argv, const std::filesystem::path& exe_dir,
                                           bool gxm_available, std::string& err);
 
