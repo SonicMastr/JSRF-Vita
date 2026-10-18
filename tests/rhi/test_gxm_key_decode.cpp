@@ -72,7 +72,7 @@ TEST_CASE("GXM key decode: every fixed-function vertex key round-trips") {
     for (int source0 = 0; source0 < 3; ++source0)
     for (int source1 = 0; source1 < 3; ++source1)
     for (int matrix = 0; matrix < 4; ++matrix)
-    for (int flags = 0; flags < 32; ++flags) {
+    for (int flags = 0; flags < 64; ++flags) {
         VertexProgramKey key;
         key.family = Family::FixedVertex;
         key.fixed.mode = VertexMode(mode);
@@ -86,11 +86,12 @@ TEST_CASE("GXM key decode: every fixed-function vertex key round-trips") {
         key.fixed.point_size_input = (flags & 4) != 0;
         key.fixed.points = (flags & 8) != 0;
         key.fixed.stage_fragment = (flags & 16) != 0;
+        key.fixed.gles2_arithmetic = (flags & 32) != 0;
         key.points = key.fixed.points;   // the derivation sets both (program_keys.cpp vertex_key)
         check_round_trip(key);
         ++count;
     }
-    CHECK(count == 2 * 2 * 3 * 3 * 4 * 32);
+    CHECK(count == 2 * 2 * 3 * 3 * 4 * 64);
 }
 
 TEST_CASE("GXM key decode: a decoded fixed-function key carries the primitive class like a derived one") {
@@ -174,9 +175,10 @@ TEST_CASE("GXM key decode: bytes the encoding cannot produce are refused") {
     CHECK_FALSE(decode_key(with(nv2a, 3, 4), vertex));    // a word count that does not match the bytes
     CHECK_FALSE(decode_key(with(nv2a, 6, 0xFF), vertex)); // a huge word count must not allocate
     // Fixed: u8 family, mode, lighting, tex_source[2], tex_matrix[2], diffuse, specular, point size, points,
-    // stage_fragment.
+    // stage_fragment, gles2_arithmetic.
     CHECK_FALSE(decode_key(with(fixed, 1, 2), vertex));   // mode Nv2a is not a fixed-function mode
-    for (size_t at : {2u, 5u, 6u, 7u, 8u, 9u, 10u, 11u}) CHECK_FALSE(decode_key(with(fixed, at, 2), vertex));   // booleans
+    for (size_t at : {2u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u})
+        CHECK_FALSE(decode_key(with(fixed, at, 2), vertex));   // booleans
     CHECK_FALSE(decode_key(with(fixed, 3, 3), vertex));   // tex_source
     CHECK_FALSE(decode_key(with(fixed, 4, 3), vertex));
     // Fragment: u8 family, u8 certified_alpha, four times (bias, flags).

@@ -763,6 +763,10 @@ class Builder:
                     raise BankError('NV2A vertex key %s is malformed' % entry_id)
                 entry['lowering'] = 'bounded' if key[1] else 'strict'
                 entry['points'] = bool(key[2])
+            if family == 'fixed-vertex':
+                # The key's last byte (program_keys.h, bank format 3): the GLES2-arithmetic twin of --gxm-gles2-compat,
+                # compiled at vitaGL's settings (options_for).
+                entry['gles2_arithmetic'] = len(key) >= 13 and key[12] == 1
             entries[entry_id] = entry
 
         files = 0
@@ -921,11 +925,19 @@ class Builder:
         # stage program no cycle and saves a combiner one, once the range-proven clamps are gone.
         if entry['family'] in ('stage', 'combiner'):
             return ['-O%d' % level, '-nofastmath']
+        # A fixed-function program's GLES2-arithmetic twin (spec M17-D1 "vertex arithmetic", fixed_vertex_key.h) is
+        # compiled as vitaGL compiles fixed.vert.glsl on the device (tools/shaderseed psp2cgc_arguments: -O1,
+        # -bestprecision, then fast math on), so its transforms are the GLES2 program's instructions.
+        if entry.get('gles2_arithmetic'):
+            return ['-O%d' % level, '-bestprecision', '-fastmath']
         return ['-O%d' % level]
 
     @staticmethod
     def requested_level(entry, strict_level):
-        # Fragment, bounded vertex, fixed-function and synthetic programs: -O3. Strict NV2A: the qualified level.
+        # Fragment, bounded vertex, fixed-function and synthetic programs: -O3. Strict NV2A: the qualified level. A
+        # fixed-function GLES2-arithmetic twin: vitaGL's -O1.
+        if entry.get('gles2_arithmetic'):
+            return 1
         return strict_level if entry['family'] == 'nv2a-vertex' and entry['lowering'] == 'strict' else 3
 
     def compile(self, strict_level=3, jobs=1, timeout=600):

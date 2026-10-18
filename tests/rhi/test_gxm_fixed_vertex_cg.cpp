@@ -85,6 +85,73 @@ TEST_CASE("fixed vertex Cg: the position is (xyz, 1) even for a Float4 position"
                    "d3d_transform(vec4(in_position.xyz, 1.0), world_view_proj)"));
 }
 
+// M17-D1 "vertex arithmetic" (--gxm-gles2-compat): the twin of a fixed-function program computes every transform as
+// GLES2's program does. vitaGL translates fixed.vert.glsl's `m * v` to Cg's mul(v, M) (vglMul) with M's rows the
+// uploaded D3D rows, and the bank compiles the twin at vitaGL's settings (-O1, fast math), so the same products and
+// sums come out in the same order: ((x r0 + y r1) + z r2) + r3, each rounded.
+namespace {
+
+FixedVertexKey gles2_twin(FixedVertexKey key) {
+    key.gles2_arithmetic = true;
+    return key;
+}
+
+}  // namespace
+
+TEST_CASE("fixed vertex Cg: a GLES2-arithmetic twin transforms with mul(v, M) as vitaGL's translation does") {
+    FixedVertexKey key = fixed_function();
+    key.lighting = true;
+    key.tex_source[0] = TexSource::CameraSpaceNormal;
+    key.tex_matrix[0] = true;
+    key.tex_matrix[1] = true;
+    const std::string source = build_fixed_vertex_cg(gles2_twin(key));
+    CHECK(contains(source, "float4 d3d_position = mul(float4(in_position.xyz, 1.0), float4x4(world_view_proj[0], "
+                           "world_view_proj[1], world_view_proj[2], world_view_proj[3]));"));
+    CHECK(contains(source, "float3 camera_normal = mul(float4(in_normal.xyz, 0.0), float4x4(world_view[0], "
+                           "world_view[1], world_view[2], world_view[3])).xyz;"));
+    CHECK(contains(source, "coordinates = mul(coordinates, float4x4(tex_matrix0[0], tex_matrix0[1], tex_matrix0[2], "
+                           "tex_matrix0[3]));"));
+    CHECK(contains(source, "coordinates = mul(coordinates, float4x4(tex_matrix1[0], tex_matrix1[1], tex_matrix1[2], "
+                           "tex_matrix1[3]));"));
+    CHECK_FALSE(contains(source, "transform_rows"));
+    // Everything else is the program the key names: the same tail, outputs and lighting.
+    const std::string normal = build_fixed_vertex_cg(key);
+    CHECK(contains(normal, "transform_rows("));
+    CHECK(contains(source, "out_clip = float4(d3d_position.x, d3d_position.y, d3d_position.z - d3d_position.w, "
+                           "d3d_position.w);"));
+    CHECK(contains(source, "float n_dot_l = max(0.0, dot(camera_normal, -light_direction.xyz));"));
+    // A pre-transformed program does no transform: the bit changes nothing (the derivation never sets it there).
+    CHECK(build_fixed_vertex_cg(gles2_twin(pre_transformed())) == build_fixed_vertex_cg(pre_transformed()));
+}
+
+TEST_CASE("fixed vertex Cg: the GLES2 twin compiles to GLES2's position instructions") {
+    // The instructions psp2shaderperf -disasm shows for the position in vitaGL's O1 compile of fixed.vert.glsl (the
+    // GLES2 arm's cache record of fixed.vert.glsl, spikes note "D15.5 drop-free"): x times row 0, y times row 1, their
+    // sum, z times row 2 and the sum, then row 3 added (a mad by {1, 1}, exact) for x and y; z and w sum the same way.
+    // The bank's -O3 fast-math program is r3 + z r2 + y r1 + x r0 as three mads instead.
+    if (test_support::psp2cgc_path().empty()) {
+        MESSAGE("JSRF_PSP2CGC is not set: psp2cgc compile checks skipped");
+        return;
+    }
+    const auto compiled = test_support::compile_cg(build_fixed_vertex_cg(gles2_twin(fixed_function())), "sce_vp_psp2",
+                                                   {"-O1", "-bestprecision", "-fastmath"}, true);
+    REQUIRE(compiled.ok);
+    if (compiled.perf.empty()) {
+        MESSAGE("psp2shaderperf is not beside psp2cgc: the instruction check is skipped");
+        return;
+    }
+    const std::regex sequence(
+        "mul\\.f32 +(i\\d)\\.xyzw, sa0\\.xyzw, pa\\d\\.xxxx[^\\n]*\\n[^\\n]*"
+        "mul\\.f32 +(i\\d)\\.xyzw, sa4\\.xyzw, pa\\d\\.yyyy[^\\n]*\\n[^\\n]*"
+        "add\\.f32 +\\1\\.xyzw, \\1\\.xyzw, \\2\\.xyzw[^\\n]*\\n[^\\n]*"
+        "mul\\.f32 +\\2\\.xyzw, sa8\\.xyzw, pa\\d\\.[xz]{4}[^\\n]*\\n[^\\n]*"
+        "add\\.f32 +\\1\\.xyzw, \\1\\.xyzw, \\2\\.xyzw[^\\n]*\\n[^\\n]*"
+        "mad\\.f32 +o0\\.xy, sa12\\.xy, \\{1, 1\\}, \\1\\.xy");
+    CHECK_MESSAGE(std::regex_search(compiled.perf, sequence), compiled.perf);
+    // No position product is folded into a mad with the running sum.
+    CHECK_FALSE(std::regex_search(compiled.perf, std::regex("mad\\.f32 [^\\n]*sa(0|4|8)\\.xyzw, pa")));
+}
+
 TEST_CASE("fixed vertex Cg: a pre-transformed position passes through with its own w") {
     const std::string source = build_fixed_vertex_cg(pre_transformed());
     CHECK(contains(source, "float4 d3d_position = in_position;"));

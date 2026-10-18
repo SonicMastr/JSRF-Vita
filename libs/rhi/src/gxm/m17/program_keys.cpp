@@ -27,7 +27,7 @@ uint8_t read_flags(const StageReadBits& bits) {
 
 bool is_d3dcolor(const VertexAttribute& attribute) { return attribute.type == AttribType::UByte4Norm; }
 
-FixedVertexKey make_fixed_vertex_key(const DrawCall& draw) {
+FixedVertexKey make_fixed_vertex_key(const DrawCall& draw, bool compat) {
     FixedVertexKey key;
     const ProgramKey& program = draw.program;
     key.mode = program.vertex;
@@ -40,6 +40,8 @@ FixedVertexKey make_fixed_vertex_key(const DrawCall& draw) {
         key.tex_source[1] = program.tex_source[1];
         key.tex_matrix[0] = program.tex_matrix[0];
         key.tex_matrix[1] = program.tex_matrix[1];
+        // M17-D1 "vertex arithmetic": compat draws with the twin compiled as GLES2's program is (fixed_vertex_key.h).
+        key.gles2_arithmetic = compat;
     } else {
         // Pre-transformed: no lighting and no matrices, and a stage reads UV1 when its source is UV1 and UV0 for any
         // other source (M17-D9a, plan ruling R8). Everything else is not in the program, so it is not in the key.
@@ -89,6 +91,7 @@ std::vector<uint8_t> encode_key(const VertexProgramKey& key) {
         put_u8(out, fixed.point_size_input);
         put_u8(out, fixed.points);
         put_u8(out, fixed.stage_fragment);
+        put_u8(out, fixed.gles2_arithmetic);
         return out;
     }
     put_u8(out, uint32_t(key.lowering));
@@ -149,8 +152,8 @@ private:
 
 bool decode_fixed(Reader& in, VertexProgramKey& key) {
     // mode, lighting, tex_source[2], tex_matrix[2], diffuse_d3dcolor, specular_d3dcolor, point_size_input, points,
-    // stage_fragment
-    if (in.remaining() != 11) return false;
+    // stage_fragment, gles2_arithmetic
+    if (in.remaining() != 12) return false;
     bool ok = true;
     FixedVertexKey& fixed = key.fixed;
     const uint8_t mode = in.u8();
@@ -168,6 +171,7 @@ bool decode_fixed(Reader& in, VertexProgramKey& key) {
     fixed.point_size_input = in.flag(ok);
     fixed.points = in.flag(ok);
     fixed.stage_fragment = in.flag(ok);
+    fixed.gles2_arithmetic = in.flag(ok);
     key.points = fixed.points;
     return ok;
 }
@@ -361,7 +365,7 @@ bool KeyDeriver::alpha_certified(const FrameList& frame, const DrawCall& draw) c
     return detail::opaque_stage_vertices(frame.arena(), draw);
 }
 
-VertexProgramKey KeyDeriver::vertex_key(const DrawCall& draw) const {
+VertexProgramKey KeyDeriver::vertex_key(const DrawCall& draw, bool compat) const {
     VertexProgramKey key;
     key.points = draw.prim == Prim::PointList;
     if (draw.program.vertex == VertexMode::Nv2a) {
@@ -374,7 +378,7 @@ VertexProgramKey KeyDeriver::vertex_key(const DrawCall& draw) const {
         }
     } else {
         key.family = Family::FixedVertex;
-        key.fixed = make_fixed_vertex_key(draw);
+        key.fixed = make_fixed_vertex_key(draw, compat);
     }
     return key;
 }
@@ -429,7 +433,7 @@ void KeyDeriver::resolve_deferred(const FrameList& frame, const DrawCall& draw) 
 DrawKeys KeyDeriver::derive(const FrameList& frame, const DrawCall& draw, bool compat) const {
     resolve_deferred(frame, draw);
     DrawKeys keys;
-    keys.vertex = vertex_key(draw);
+    keys.vertex = vertex_key(draw, compat);
     if (keys.vertex.family == Family::Nv2aVertex && keys.vertex.lowering == Lowering::Bounded) {
         keys.strict_fallback = keys.vertex;
         keys.strict_fallback->lowering = Lowering::Strict;
@@ -509,7 +513,7 @@ DrawKeyIds KeyDeriver::derive_ids(const FrameList& frame, const DrawCall& draw, 
     } else {
         // A fixed-function or pre-transformed key is a few bytes made from the draw; an NV2A draw without vertex data
         // (which validation refuses) keys the empty program as derive() does.
-        ids.vertex = table_.intern(vertex_key(draw));
+        ids.vertex = table_.intern(vertex_key(draw, compat));
     }
     ids.fragment = table_.intern(fragment_key(frame, draw, compat, unit_w));
     return ids;

@@ -118,6 +118,16 @@ std::string rows_of(const std::string& matrix) {
     return matrix + "[0], " + matrix + "[1], " + matrix + "[2], " + matrix + "[3]";
 }
 
+// `value` times the D3D matrix `matrix` (four float4 rows), as the key computes it. The bank's program sums
+// value.x * row0 + value.y * row1 + value.z * row2 + value.w * row3 (transform_rows; psp2cgc -O3 with fast math orders
+// it as it likes). The GLES2-arithmetic twin (FixedVertexKey::gles2_arithmetic) writes it as vitaGL's translation of
+// fixed.vert.glsl's `m * v` does, Cg's mul(v, M) with M built from the rows (vglMul), which the bank compiles at
+// vitaGL's -O1 like the GLES2 program: ((x r0 + y r1) + z r2) + w r3, each product and sum rounded.
+std::string transform(const FixedVertexKey& key, const std::string& value, const std::string& matrix) {
+    if (key.gles2_arithmetic) return "mul(" + value + ", float4x4(" + rows_of(matrix) + "))";
+    return "transform_rows(" + value + ", " + rows_of(matrix) + ")";
+}
+
 std::string colour_expression(const char* attribute, bool d3dcolor) {
     // A D3DCOLOR is stored as bytes B, G, R, A; read as normalised unsigned bytes it arrives as (x = B, y = G,
     // z = R, w = A), so .zyxw puts it in R, G, B, A (fixed.vert.glsl, vertex_color).
@@ -138,8 +148,7 @@ std::string fixed_function_stage(const FixedVertexKey& key, int stage) {
         text += key.tex_matrix[stage] ? "        float4 coordinates = float4(uv.xy, 1.0, 0.0);\n"
                                       : "        float4 coordinates = uv;\n";
     }
-    if (key.tex_matrix[stage])
-        text += "        coordinates = transform_rows(coordinates, " + rows_of("tex_matrix" + number) + ");\n";
+    if (key.tex_matrix[stage]) text += "        coordinates = " + transform(key, "coordinates", "tex_matrix" + number) + ";\n";
     text += "        out_uv" + number + (stage_outputs(key) ? " = coordinates.xy;\n    }\n" : " = coordinates;\n    }\n");
     return text;
 }
@@ -206,9 +215,10 @@ std::string build_fixed_vertex_cg(const FixedVertexKey& key) {
         text += "\n// rhi::VertexUniforms, one float4 row at a time, at the C++ struct's offsets (M17-D6). The matrices are\n"
                 "// D3D's: row-major, multiplying row vectors, so v * M is the sum of v's components times M's rows.\n";
         text += uniform_declarations(declared_field_count(key));
-        text += "\nfloat4 transform_rows(float4 value, float4 row0, float4 row1, float4 row2, float4 row3) {\n"
-                "    return value.x * row0 + value.y * row1 + value.z * row2 + value.w * row3;\n"
-                "}\n";
+        if (!key.gles2_arithmetic)
+            text += "\nfloat4 transform_rows(float4 value, float4 row0, float4 row1, float4 row2, float4 row3) {\n"
+                    "    return value.x * row0 + value.y * row1 + value.z * row2 + value.w * row3;\n"
+                    "}\n";
     }
 
     // One attribute per rhi::AttribSlot (ATTR0-ATTR7, and the point size as ATTR8 when it is read). An attribute the
@@ -231,11 +241,9 @@ std::string build_fixed_vertex_cg(const FixedVertexKey& key) {
     if (fixed) {
         // The position is (xyz, 1) whatever the attribute's w (D3D transforms an XYZ position; a Float4 position's w
         // is ignored).
-        text += "    float4 d3d_position = transform_rows(float4(in_position.xyz, 1.0), " + rows_of("world_view_proj") +
-                ");\n";
+        text += "    float4 d3d_position = " + transform(key, "float4(in_position.xyz, 1.0)", "world_view_proj") + ";\n";
         if (needs_camera_normal(key))
-            text += "    float3 camera_normal = transform_rows(float4(in_normal.xyz, 0.0), " + rows_of("world_view") +
-                    ").xyz;\n";
+            text += "    float3 camera_normal = " + transform(key, "float4(in_normal.xyz, 0.0)", "world_view") + ".xyz;\n";
     } else {
         // XYZRHW vertices and the interpreter's output are already in clip space (plan rulings R5, R7).
         text += "    float4 d3d_position = in_position;\n";

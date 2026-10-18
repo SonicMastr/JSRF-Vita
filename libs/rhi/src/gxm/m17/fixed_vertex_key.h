@@ -22,13 +22,21 @@ struct FixedVertexKey {
     // TEXCOORD0 and TEXCOORD1 only (gles2/stage_source.cpp, NativeCg), so the vertex program writes nothing else
     // (fixed_vertex_cg.h). A combiner program reads every output.
     bool stage_fragment = false;
+    // --gxm-gles2-compat (spec M17-D1, "vertex arithmetic"): the GLES2 program's arithmetic instead of the bank's.
+    // vitaGL compiles fixed.vert.glsl at -O1 and sums v * M as ((x r0 + y r1) + z r2) + r3, while the bank's -O3
+    // fast-math program sums r3 + z r2 + y r1 + x r0 in three mads, so positions and depths differ in their last bits
+    // (a shadow volume's depth test against nearly equal scene depth then flips pixels). The twin writes each transform
+    // as vitaGL's translation does, mul(v, float4x4(rows)), and the bank compiles it at vitaGL's settings. Only a
+    // fixed-function key has one: a pre-transformed program transforms nothing.
+    bool gles2_arithmetic = false;
 
     friend bool operator==(const FixedVertexKey& a, const FixedVertexKey& b) {
         return a.mode == b.mode && a.lighting == b.lighting && a.tex_source[0] == b.tex_source[0] &&
                a.tex_source[1] == b.tex_source[1] && a.tex_matrix[0] == b.tex_matrix[0] &&
                a.tex_matrix[1] == b.tex_matrix[1] && a.diffuse_d3dcolor == b.diffuse_d3dcolor &&
                a.specular_d3dcolor == b.specular_d3dcolor && a.point_size_input == b.point_size_input &&
-               a.points == b.points && a.stage_fragment == b.stage_fragment;
+               a.points == b.points && a.stage_fragment == b.stage_fragment &&
+               a.gles2_arithmetic == b.gles2_arithmetic;
     }
     friend bool operator!=(const FixedVertexKey& a, const FixedVertexKey& b) { return !(a == b); }
 };

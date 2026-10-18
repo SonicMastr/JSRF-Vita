@@ -39,8 +39,10 @@ SYNTHETIC = [('PresentVertex', 'libs/rhi/src/gxm/m17/shaders/present.vert.cg', '
 def nv2a_key(tag, lowering=0, points=0):
     return bytes([0, lowering, points]) + struct.pack('<I', 1) + struct.pack('<I', tag)
 
-def fixed_key(tag):
-    return bytes([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, tag])
+def fixed_key(tag, gles2_arithmetic=0):
+    # family, mode, lighting, tex_source[2], tex_matrix[2], diffuse, specular, point size, points, stage_fragment,
+    # gles2_arithmetic (bank format 3); the tag rides in the stage_fragment byte's place.
+    return bytes([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, tag, gles2_arithmetic])
 
 def combiner_key(tag):
     return bytes([2, 0]) + bytes([tag]) * 8
@@ -475,6 +477,17 @@ class CompileTests(BankTestCase):
             self.assertEqual(len(compile_info['gxp_sha256']), 64)
         for _, options in [(c[0], c[2]) for c in self.tools.compile_calls]:
             self.assertNotIn('-fastprecision', options)
+
+    def test_a_gles2_arithmetic_twin_is_compiled_as_vitagl_compiles_fixed_vert(self):
+        # Spec M17-D1 "vertex arithmetic": the twin of --gxm-gles2-compat at vitaGL's -O1 with fast math (shaderseed's
+        # psp2cgc_arguments), the ordinary fixed-function program at -O3.
+        b = self.through_emit([fixed_key(3), fixed_key(4, gles2_arithmetic=1)])
+        b.compile()
+        compiled = {entry['key_hex']: entry['compile'] for entry in self.manifest()['entries'] if 'key_hex' in entry}
+        self.assertEqual(compiled[fixed_key(3).hex()]['options'], ['-O3'])
+        self.assertEqual(compiled[fixed_key(3).hex()]['level'], 3)
+        self.assertEqual(compiled[fixed_key(4, gles2_arithmetic=1).hex()]['options'], ['-O1', '-bestprecision', '-fastmath'])
+        self.assertEqual(compiled[fixed_key(4, gles2_arithmetic=1).hex()]['level'], 1)
 
     def test_strict_level_is_an_option_and_recorded(self):
         b = self.through_emit([nv2a_key(4), combiner_key(1)])
@@ -923,7 +936,7 @@ class RealEmitterTests(unittest.TestCase):
     def test_identity_comes_from_the_emit_tool(self):
         identity = self.sdk.identity()
         self.assertEqual(len(identity['emitter_sha256']), 64)
-        self.assertEqual(identity['format'], 2)   # gxm_build_identity.cmake JSRF_GXM_BANK_FORMAT
+        self.assertEqual(identity['format'], 3)   # gxm_build_identity.cmake JSRF_GXM_BANK_FORMAT
         self.assertIn(identity['fast_vertex_lowering'], (0, 1))
 
     def test_synthetic_list_names_the_five_repository_programs(self):

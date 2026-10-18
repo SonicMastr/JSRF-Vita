@@ -583,6 +583,35 @@ TEST_CASE("GXM program keys: equality, encoding and hashing use every field") {
     staged.fixed.stage_fragment = true;
     CHECK_FALSE(staged == fixed);
     CHECK(encode_key(staged) != encode_key(fixed));
+    // So is its gles2_arithmetic byte (--gxm-gles2-compat's twin, M17-D1 "vertex arithmetic"), the key's last.
+    auto twin = fixed;
+    twin.fixed.gles2_arithmetic = true;
+    CHECK_FALSE(twin == fixed);
+    CHECK(encode_key(twin) != encode_key(fixed));
+    CHECK(encode_key(twin).size() == 13);
+    CHECK(encode_key(twin).back() == 1);
+}
+
+TEST_CASE("GXM program keys: under --gxm-gles2-compat a fixed-function key asks for GLES2's vertex arithmetic") {
+    // M17-D1 "vertex arithmetic": the bank's fixed-function programs sum v * M as r3 + z r2 + y r1 + x r0 (psp2cgc -O3,
+    // fast math), GLES2's (vitaGL's -O1 compile of fixed.vert.glsl) as ((x r0 + y r1) + z r2) + r3, so positions and
+    // depths differ in their last bits. Compat derives the twin compiled GLES2's way. A pre-transformed program does
+    // no arithmetic on positions or coordinates, so it has no twin.
+    FrameList frame;
+    DrawCall draw;
+    draw.program.vertex = VertexMode::FixedFunction;
+    KeyDeriver deriver;
+    CHECK_FALSE(deriver.derive(frame, draw, false).vertex.fixed.gles2_arithmetic);
+    CHECK(deriver.derive(frame, draw, true).vertex.fixed.gles2_arithmetic);
+    draw.program.vertex = VertexMode::PreTransformed;
+    CHECK_FALSE(deriver.derive(frame, draw, true).vertex.fixed.gles2_arithmetic);
+    // derive_ids interns the same keys.
+    draw.program.vertex = VertexMode::FixedFunction;
+    const DrawKeyIds compat = deriver.derive_ids(frame, draw, true);
+    const DrawKeyIds normal = deriver.derive_ids(frame, draw, false);
+    CHECK(compat.vertex != normal.vertex);
+    CHECK(deriver.table().vertex(compat.vertex) == deriver.derive(frame, draw, true).vertex);
+    CHECK(deriver.table().vertex(normal.vertex) == deriver.derive(frame, draw, false).vertex);
 }
 
 TEST_CASE("GXM program keys: a fixed-function key says whether the fragment program is a stage one") {

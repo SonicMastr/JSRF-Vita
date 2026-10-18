@@ -10,7 +10,8 @@ using namespace rhi::gxm::m17::identity;
 TEST_CASE("GXM M17 build identity: the generated stamp is well formed") {
     CHECK(std::strlen(kEmitterDigest) == 64);
     for (const char c : std::string(kEmitterDigest)) CHECK(((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')));
-    CHECK(kBankFormat == 2);   // 2: the fixed-function vertex key gained its stage_fragment byte
+    // 2: the fixed-function vertex key gained its stage_fragment byte; 3: its gles2_arithmetic byte (M17-D1).
+    CHECK(kBankFormat == 3);
     CHECK(kCgOptionsMask == 0);
 }
 TEST_CASE("GXM M17 build identity: the fast-vertex-lowering value is the build's setting") {

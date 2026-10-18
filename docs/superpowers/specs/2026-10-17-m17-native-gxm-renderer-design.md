@@ -163,6 +163,7 @@ fixtures against the reference instead, and a kept D12 lever that changes pixels
 | LOD bias not an exact eighth | quantized only if D12 lever 1 is kept (`--gxm-quantize-lod-bias`) | exact `tex2Dbias` | the lever is off |
 | depth store across frames | always stored at a frame's last scene (M17-D4a) | lost (row above) | covered by the depth row |
 | viewport origin (amended 2026-10-18, D15.5) | float: a fixed-function draw's viewport starts at the NV2A screen-space offset 0.53125 (`xd3d8` `draw_state.cpp` `viewport`), as on the NV2A and SDL GPU | `glViewport` takes integers: `GLint(0.53125)` is 0, so every fixed-function draw lands 0.53 px up and left of GXM's (`gles2_backend.cpp`) | GXM truncates the origin toward zero (`state_shadow.h` `draw_viewport`) |
+| vertex arithmetic (amended 2026-10-18, D15.5) | the bank's fixed-function programs (psp2cgc `-O3`, fast math) sum `v × M` as `r3 + z·r2 + y·r1 + x·r0` in three MADs | vitaGL compiles `fixed.vert.glsl` at `-O1` (the seed's records): `((x·r0 + y·r1) + z·r2) + r3`, each product and sum rounded, so 87% of a garage frame's fixed-function vertices land in other last bits; x and y move by about 1e-4 px, too little to flip coverage, but depth does too, and a shadow volume's GreaterEqual test against a nearly equal scene depth flips pixels along the volume's intersections with the walls (spikes note, "D15.5 drop-free") | GXM draws every fixed-function draw with its key's GLES2-arithmetic twin (`FixedVertexKey::gles2_arithmetic`: `mul(v, float4x4(rows))` for the position, normal and texture matrices, as vitaGL's translation writes `m * v`), which the bank compiles at vitaGL's `-O1 -bestprecision -fastmath`: the same instructions as GLES2's program (bank format 3) |
 | W clamp (amended 2026-10-18, D15.5) | off every scene: the NV2A tail clamps w itself (`notes/2026-10-10-m16-gxm-vertices.md`) | libgxm's default 1e-5 clamp stays on: the production archive is built without `DISABLE_W_CLAMPING` (`scripts/build_vitagl.sh`; vitaGL `gxm.c`), so a primitive reaching w near or below 0 projects differently | GXM leaves the clamp on (`draw_vita.cpp` `scene_began`) |
 
 ### M17-D2: one owner, one immediate context, a synchronous execute
@@ -700,7 +701,8 @@ retained CPU fallback. SDL GPU keeps its HLSL interpreter and GLES2 its generic 
 - **Key**: vertex mode (FixedFunction or PreTransformed), `lighting`, `tex_source[0..1]` (UV0, UV1,
   CameraSpaceNormal), `tex_matrix[0..1]`, diffuse and specular as D3DCOLOR (UByte4Norm), point-size input present,
   primitive class (point or not), and (amended 2026-10-17, cycle tuning; bank format 2) whether the draw's fragment
-  program is a stage one. Each is a compile-time branch, not a uniform.
+  program is a stage one, and (amended 2026-10-18, D15.5; bank format 3) under `--gxm-gles2-compat` the GLES2
+  arithmetic of M17-D1 (a fixed-function key only). Each is a compile-time branch, not a uniform.
 - **Outputs for a stage fragment program**: a stage program reads COLOR0 and the .xy of TEXCOORD0 and TEXCOORD1 only,
   so with that key bit the program writes POSITION, COLOR0 and float2 TEXCOORD0/1 (still one range from 0, M17-D9
   "Interpolants"), each the value the full program writes, and reads no specular, UV2 or UV3 attribute

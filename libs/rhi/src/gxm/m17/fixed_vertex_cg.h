@@ -10,6 +10,11 @@
 //     negative y scale (spec M17-D4, orientation);
 //   - the point size is written only by a point program (libgxm needs PSIZE for SCE_GXM_PRIMITIVE_POINTS and the
 //     other programs must not write it), as max(1, PointSize) or 1.
+// The same terms need not round the same: the bank compiles these programs at -O3 with fast math, which sums v * M
+// as r3 + z r2 + y r1 + x r0 in three mads, where vitaGL's -O1 compile of the GLSL sums ((x r0 + y r1) + z r2) + r3.
+// A key's GLES2-arithmetic twin (FixedVertexKey::gles2_arithmetic, --gxm-gles2-compat, spec M17-D1) writes every
+// transform as mul(v, float4x4(rows)), as vitaGL's translation does, and the bank compiles it at -O1, so its
+// positions, depths, normals and coordinates are the GLES2 program's bit for bit.
 //
 // Interface of the program:
 //   attributes   one per rhi::AttribSlot, ATTR0 (position) to ATTR8 (point size), all float4 but the point size. The

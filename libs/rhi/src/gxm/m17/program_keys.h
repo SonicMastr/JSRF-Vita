@@ -49,7 +49,8 @@ namespace rhi::gxm::m17 {
 //   vertex    u8 family
 //             Nv2aVertex: u8 lowering, u8 points, u32 word count, the words as u32
 //             FixedVertex: u8 mode, u8 lighting, u8 tex_source[2], u8 tex_matrix[2], u8 diffuse_d3dcolor,
-//                          u8 specular_d3dcolor, u8 point_size_input, u8 points, u8 stage_fragment
+//                          u8 specular_d3dcolor, u8 point_size_input, u8 points, u8 stage_fragment,
+//                          u8 gles2_arithmetic (bank format 3)
 //   fragment  u8 family, u8 certified_alpha, four times (u8 bias, u8 flags: bit 0 unit_q, 1 fold_u, 2 fold_v)
 //             Combiner: u8 lod_free, u8 unit_q (CombinerKey's own fields), the 42 words as u32
 //             Stage: u8 lod_free, the 13 stage values
@@ -180,7 +181,8 @@ private:
     const Texture* find(TextureId id) const;
     // A deferred FVL draw's lowering, decided from the bytes it draws (derive explains why).
     static void resolve_deferred(const FrameList& frame, const DrawCall& draw);
-    VertexProgramKey vertex_key(const DrawCall& draw) const;
+    // `compat`: --gxm-gles2-compat, which gives a fixed-function draw its GLES2-arithmetic twin (fixed_vertex_key.h).
+    VertexProgramKey vertex_key(const DrawCall& draw, bool compat) const;
     // `unit_w` is unwritten_texture_w of an NV2A combiner draw's program (0 for any other draw).
     FragmentProgramKey fragment_key(const FrameList& frame, const DrawCall& draw, bool compat, uint8_t unit_w) const;
     bool alpha_certified(const FrameList& frame, const DrawCall& draw) const;

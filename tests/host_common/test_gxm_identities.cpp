@@ -355,14 +355,21 @@ TEST_CASE("GXM identities: fixed-function vertex and stage keys are written") {
     REQUIRE(validate(frame).empty());
     REQUIRE_MESSAGE(collector.observe(frame, err), err);
     const auto files = read_folder(folder.path());
-    CHECK(count_family(files, Family::FixedVertex) == 1);
+    // The fixed-function key in the normal state and its GLES2-arithmetic twin in the compat state (M17-D1).
+    CHECK(count_family(files, Family::FixedVertex) == 2);
     CHECK(count_family(files, Family::Stage) >= 1);
     CHECK(count_family(files, Family::Nv2aVertex) == 0);
     CHECK(count_family(files, Family::Combiner) == 0);
+    int twins = 0;
     for (const auto& [name, file] : files) {
         CHECK(file.fast_vertex_lowering == 0);
-        if (file.family == Family::FixedVertex) CHECK(file.description.find("fixed-function") != std::string::npos);
+        if (file.family != Family::FixedVertex) continue;
+        CHECK(file.description.find("fixed-function") != std::string::npos);
+        const bool twin = file.description.find("GLES2 arithmetic") != std::string::npos;
+        twins += twin;
+        CHECK(file.state == (twin ? IdentityState::Compat : IdentityState::Normal));
     }
+    CHECK(twins == 1);
 }
 
 TEST_CASE("GXM identities: a file and a miss-file entry name a key by the same hex") {

@@ -217,6 +217,7 @@ std::string describe_key(const rhi::gxm::m17::VertexProgramKey& key) {
     if (fixed.point_size_input) text += ", point size input";
     if (fixed.points) text += ", point list";
     if (fixed.stage_fragment) text += ", outputs for a stage fragment program";
+    if (fixed.gles2_arithmetic) text += ", GLES2 arithmetic (--gxm-gles2-compat)";
     return text;
 }
 
@@ -339,15 +340,21 @@ bool GxmIdentityCollector::observe(const rhi::FrameList& frame, std::string& err
     for (const rhi::DrawCall& draw : frame.draws()) {
         ++counts_.draws;
         const DrawKeys normal = deriver_.derive(frame, draw, false);
-        // The vertex key does not read the compat state, so it is the same in both.
-        if (!record(normal.vertex, IdentityState::Both, error)) break;
+        const DrawKeys compat = deriver_.derive(frame, draw, true);
+        // The vertex key reads the compat state only for a fixed-function draw, whose --gxm-gles2-compat key is its
+        // GLES2-arithmetic twin (M17-D1 "vertex arithmetic"); an NV2A key and its strict fallback are the same in both.
+        if (normal.vertex == compat.vertex) {
+            if (!record(normal.vertex, IdentityState::Both, error)) break;
+        } else if (!record(normal.vertex, IdentityState::Normal, error) ||
+                   (compat_states_ != CompatStates::NormalOnly && !record(compat.vertex, IdentityState::Compat, error))) {
+            break;
+        }
         if (normal.strict_fallback && !record(*normal.strict_fallback, IdentityState::Both, error)) break;
         if (compat_states_ == CompatStates::NormalOnly) {
             if (!record(normal.fragment, IdentityState::Normal, error)) break;
             continue;
         }
         // Both states of every draw (M17-D10): --gxm-gles2-compat changes the texture reads and so the fragment key.
-        const DrawKeys compat = deriver_.derive(frame, draw, true);
         if (normal.fragment == compat.fragment) {
             if (!record(normal.fragment, IdentityState::Both, error)) break;
         } else if (!record(normal.fragment, IdentityState::Normal, error) ||
