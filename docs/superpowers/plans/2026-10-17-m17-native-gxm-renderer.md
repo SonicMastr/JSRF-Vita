@@ -714,7 +714,7 @@ All files are C++17 with no libgxm include. Types that mirror libgxm enums are p
   - a refused bank fails creation before any `sceGxmInitialize` call.
 - [ ] **Step 2:** Run; expect FAIL. Implement. Run; expect PASS.
 - [ ] **Step 3:** Build the Vita package: `bash scripts/vita_build.sh`. Expect warning-free.
-- [ ] **Step 4:** Devkit owner: run gxm_smoke's fixtures (gate D15.3). Expect every family to pass, including the exact discrete checks. Commit.
+- [x] **Step 4:** Devkit owner: run gxm_smoke's fixtures (gate D15.3). Expect every family to pass, including the exact discrete checks. Commit. (2026-10-18: PASS, every family, after the NV2A family (`nv2a_vertex_checks.cpp`) found the native Cg's NaN tests taking an infinity for a NaN, fixed with `nv_isnan`; `raster_offset_checks.cpp` added. Spikes note, "Device gates D15.3-D15.5 and the baseline".)
 
 ### Task 32: FrameList record/replay
 
@@ -726,16 +726,16 @@ All files are C++17 with no libgxm include. Types that mirror libgxm enums are p
 
 ### Task 33: correctness gates and the parity measurement (devkit owner)
 
-- [ ] **Step 1:** Build the bank from all four routes plus the XBE scan. Stage it to `ux0:data/jsrf/gxm-bank.bin`.
-- [ ] **Step 2 (D15.4):** Run the four routes under `--renderer gxm --gxm-strict-bank --deterministic`. Expect:
+- [x] **Step 1:** Build the bank from all four routes plus the XBE scan. Stage it to `ux0:data/jsrf/gxm-bank.bin`. (2026-10-18: emitter `e535d80e...`, bank `24d3dd63...`, 532 + 5 programs.)
+- [x] **Step 2 (D15.4):** Run the four routes under `--renderer gxm --gxm-strict-bank --deterministic`. Expect: (2026-10-18: PASS on all four routes, DevKit Size; libgxm scene splits and partial renders not observable with the release libgxm and no Razor build. Spikes note.)
   - zero misses;
   - only `range` skips;
   - zero scene splits and partial renders;
   - hash logs byte-identical to `--renderer gles2 --gpu-vertices`;
   - equal opaque-certified counts;
   - the headroom block held throughout.
-- [ ] **Step 3 (D15.5):** Run deterministic probe runs, every 100 frames, on both renderers with `--gxm-gles2-compat`. Compare with the M17-D16 tolerances. Expect PASS, or a known-deviation entry with a cause found by replay.
-- [ ] **Step 4:** Take a parity measurement with D17's method (three interleaved runs each, Console Size). Record it; it blocks nothing.
+- [ ] **Step 3 (D15.5):** Run deterministic probe runs, every 100 frames, on both renderers with `--gxm-gles2-compat`. Compare with the M17-D16 tolerances. Expect PASS, or a known-deviation entry with a cause found by replay. (2026-10-18: FAIL. Two causes found and removed under compat (the fixed-function viewport origin, which also explains the speech bubble's 1 px edge, and the W clamp); edge coverage flips and small regions remain, and the probe runs without hash logs drop frames, so the next comparison must be drop-free. Spikes note.)
+- [ ] **Step 4:** Take a parity measurement with D17's method (three interleaved runs each, Console Size). Record it; it blocks nothing. (2026-10-18: a DevKit Size baseline of the gated build is in the spikes note; Console Size not yet run.)
 - [ ] **Step 5:** Compare display queue depth 3 against 4 the same way. Record the choice.
 
 ---
