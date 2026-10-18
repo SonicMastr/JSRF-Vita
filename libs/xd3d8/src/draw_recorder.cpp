@@ -15,7 +15,7 @@
 #include "texture_cache.h"
 #include "vertex_path.h"
 #include "vertex_program.h"
-#include "indexed_vertices.h"
+#include <xd3d8_back/indexed_vertices.h>
 
 namespace xd3d8::detail {
 namespace {

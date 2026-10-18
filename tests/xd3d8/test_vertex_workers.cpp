@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "vertex_workers.h"
+#include <xd3d8_back/vertex_workers.h>
 
 using xd3d8::detail::VertexWorkers;
 

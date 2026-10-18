@@ -145,6 +145,7 @@ void detail::set_transform(DWORD State, const D3DMATRIX& matrix) {
         return;
     }
     s.transforms[State] = matrix;
+    detail::device().back_state.transforms[State] = matrix;
     shadows().or_dirty(transform_dirty(State));
 }
 
@@ -159,16 +160,19 @@ void XBOXAPI D3DDevice_GetTransform(DWORD State, GuestPtr<D3DMATRIX> pMatrix) {
 
 void XBOXAPI D3DDevice_SetMaterial(GuestPtr<const D3DMATERIAL8> pMaterial) {
     detail::device().state.material = *pMaterial;
+    detail::device().back_state.material = *pMaterial;
     shadows().or_dirty(0x1000);
 }
 
 void XBOXAPI D3DDevice_SetLight(DWORD Index, GuestPtr<const D3DLIGHT8> pLight) {
     detail::device().state.lights[Index].light = *pLight;
+    detail::device().back_state.lights[Index].light = *pLight;
     shadows().or_dirty(0x1000);
 }
 
 void XBOXAPI D3DDevice_LightEnable(DWORD Index, BOOL Enable) {
     detail::device().state.lights[Index].enabled = Enable != 0;
+    detail::device().back_state.lights[Index].enabled = Enable != 0;
     shadows().or_dirty(0x1000);
 }
 
@@ -187,6 +191,7 @@ void detail::set_viewport(const D3DVIEWPORT8& viewport) {
     stored.Height = bottom - viewport.Y;
     stored.MinZ = viewport.MinZ;
     stored.MaxZ = viewport.MaxZ;
+    d.back_state.viewport = stored;
     shadows().or_dirty(0x100);
 }
 

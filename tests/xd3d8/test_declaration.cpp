@@ -7,7 +7,7 @@
 #include <cstring>
 #include <vector>
 
-#include "declaration.h"
+#include <xd3d8_back/declaration.h>
 
 using namespace xd3d8;
 using xd3d8::detail::ShaderInputs;

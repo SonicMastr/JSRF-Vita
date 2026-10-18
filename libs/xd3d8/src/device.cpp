@@ -83,6 +83,7 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, GuestPtr<D3DPRE
     }
     Device& d = detail::device_storage();   // not device(): it does not exist yet
     d.params = *p;
+    d.back_state.multisample_type = p->MultiSampleType;   // what write_viewport_constants warns about
     const UINT w = p->BackBufferWidth, h = p->BackBufferHeight;
     // Three colour surfaces: the front buffer and two back buffers (GetBackBuffer -1, 0 and 1, notes §1 row
     // 0x0018D620). Each carries one internal reference, so the game's GetBackBuffer + Release never frees it.

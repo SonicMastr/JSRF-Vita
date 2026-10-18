@@ -1,7 +1,6 @@
 // The CPU side of the vertex path (spec M3b §4.3; facts §1, §2, §6, §9; rulings R5, R7).
-#include "vertex_path.h"
+#include "xd3d8_back/vertex_path.h"
 
-#include <xkrnl/log.h>
 #include <xshader/xshader.h>
 #include <xshader/vertex_output.h>
 
@@ -9,7 +8,7 @@
 #include <cstddef>
 #include <cstring>
 
-#include "default_state.h"
+#include "xd3d8_back/render_state_ids.h"
 
 namespace xd3d8::detail {
 namespace {
@@ -82,10 +81,10 @@ rhi::VertexLayout clip_vertex_layout() {
     return l;
 }
 
-bool fvf_info(DWORD fvf, FvfInfo& info) {
+bool fvf_info(DWORD fvf, FvfInfo& info, const BackLog& log) {
     info = FvfInfo{};
     if ((fvf & ~kFvfKnown) != 0) {
-        xkrnl::warn_once("fvf_layout", fvf, "an FVF with bits that are not FVF bits; draws are skipped (reason fvf)");
+        log.warn_once("fvf_layout", fvf, "an FVF with bits that are not FVF bits; draws are skipped (reason fvf)");
         return false;
     }
     const DWORD position = fvf & kFvfPositionMask;
@@ -100,7 +99,7 @@ bool fvf_info(DWORD fvf, FvfInfo& info) {
         // stay unused: VERTEXBLEND is always 0 in this game (facts §8).
         offset = 12 + 4 * (((position - kFvfXyzb1) >> 1) + 1);
     } else {
-        xkrnl::warn_once("fvf_layout", fvf, "an FVF without a position; draws are skipped (reason fvf)");
+        log.warn_once("fvf_layout", fvf, "an FVF without a position; draws are skipped (reason fvf)");
         return false;
     }
     if (fvf & kFvfNormal) {
@@ -117,7 +116,7 @@ bool fvf_info(DWORD fvf, FvfInfo& info) {
     }
     info.tex_count = (fvf & kFvfTexCountMask) >> kFvfTexCountShift;
     if (info.tex_count > kMaxTexSets) {
-        xkrnl::warn_once("fvf_layout", fvf, "an FVF with more than four texture-coordinate sets; draws are skipped "
+        log.warn_once("fvf_layout", fvf, "an FVF with more than four texture-coordinate sets; draws are skipped "
                                             "(reason fvf)");
         return false;
     }
@@ -146,9 +145,9 @@ rhi::VertexLayout fvf_vertex_layout(const FvfInfo& info) {
     return l;
 }
 
-bool fvf_layout(DWORD fvf, rhi::VertexLayout& layout) {
+bool fvf_layout(DWORD fvf, rhi::VertexLayout& layout, const BackLog& log) {
     FvfInfo info;
-    if (!fvf_info(fvf, info)) return false;
+    if (!fvf_info(fvf, info, log)) return false;
     layout = fvf_vertex_layout(info);
     return true;
 }
@@ -171,8 +170,7 @@ void xyzrhw_to_clip(const float xyzrhw[4], float width, float height, float zsca
     hw_to_clip(hw, width, height, zscale, clip);
 }
 
-float depth_scale(const Device& d) {
-    const DWORD code = d.depth_target ? format_code(d.depth_target->Format) : 0;
+float depth_scale_for(DWORD code) {
     switch (code) {
         case 0x2A: case 0x2E: return 16777215.0f;   // D24S8, LIN_D24S8: 0x4B7FFFFF
         // FUN_00192D90 jumps through an 8-entry table at 0x00192DD8 indexed by code - 0x2A: the four swizzled codes

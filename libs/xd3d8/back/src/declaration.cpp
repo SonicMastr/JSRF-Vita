@@ -3,7 +3,7 @@
 //  * STREAM: the stream number in bits 0-3; bit 28 marks a tessellator stream;
 //  * STREAMDATA: a register (data type in bits 16-23, register in bits 0-4), or with bit 28 set a skip of bits 16-19
 //    dwords, or bytes when bit 27 is set too (D3DVSD_SKIPBYTES). Offsets accumulate in token order.
-#include "declaration.h"
+#include "xd3d8_back/declaration.h"
 
 #include <cstring>
 

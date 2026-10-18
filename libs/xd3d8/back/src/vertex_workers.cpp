@@ -1,5 +1,5 @@
 // The vertex-program worker pool (vertex_workers.h; spec M3b §4.5 "Cost").
-#include "vertex_workers.h"
+#include "xd3d8_back/vertex_workers.h"
 
 #include <algorithm>
 

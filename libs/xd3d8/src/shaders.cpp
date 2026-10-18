@@ -272,7 +272,7 @@ void XBOXAPI D3DDevice_SetVertexShader(DWORD Handle) {
 }
 
 void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, GuestPtr<const float> pConstantData, DWORD ConstantCount) {
-    detail::StateBlock& s = detail::device().state;
+    detail::BackState& s = detail::device().back_state;   // only production reads the constants (spec M18-D4.1)
     const INT first = Register + 96;   // c[-96..95] are stored at index 0..191 (umbrella spec §9.3)
     if (first < 0 || first >= 192 || ConstantCount > DWORD(192 - first)) {
         xkrnl::warn_once("D3DDevice_SetVertexShaderConstant", DWORD(Register), "constants outside c[-96..95]; ignored");

@@ -63,6 +63,9 @@ struct Device {
     size_t last_frame_draws = 0;         // previous frame's draw count, for the next reservation (frame_builder.cpp)
     uint64_t frames_presented = 0;
     StateBlock state;                     // what the setters recorded for M3b (state.cpp)
+    // Spec M18-D4.1: the fields of `state` that draw production reads, and the vertex constants, which only it reads.
+    // The setters write both; production reads only this.
+    BackState back_state;
     DrawCounters draws;                   // draws the game issued, by kind (M3a, draws.cpp)
     DrawStats stats;                      // executed and skipped draws since the last `d3d: draws` line (M3b-D9)
     ImmediateDraw immediate;

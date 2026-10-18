@@ -1,19 +1,16 @@
 // The vertex half of fixed-function draws (spec M3b §4.4): transforms, texture-coordinate sources and matrices, and
 // lighting. Shading here is approximate by design (spec §1: exact shading is M5); each approximation is named below.
-#include "fixed_function.h"
+#include "xd3d8_back/fixed_function.h"
 
-#include <xkrnl/log.h>
 #include <xshader/combiner.h>
 
 #include <cmath>
 #include <cstring>
 
-#include "render_states.h"
-
 namespace xd3d8::detail {
 namespace {
 
-// StateBlock::transforms slots: D3DTS_VIEW 0, PROJECTION 1, TEXTURE0-3 2-5, WORLD0-3 6-9 (state.h).
+// BackState::transforms slots: D3DTS_VIEW 0, PROJECTION 1, TEXTURE0-3 2-5, WORLD0-3 6-9 (back_state.h).
 constexpr size_t kView = 0, kProjection = 1, kTexture0 = 2, kWorld0 = 6;
 // TEXCOORDINDEX: the UV set in the low word, the generation mode in the high word (facts §7 "TCI high word").
 constexpr DWORD kTexgenMask = 0xFFFF0000;
@@ -50,25 +47,25 @@ float channel(D3DCOLOR color, int shift) {
 // Whether stage `stage` reads texture coordinates. With fixed-function stages: pixel_key left it active (ruling R8:
 // rhi stage n is D3D stage n). Under a pixel shader pixel_key leaves every stage Disable, and the combiners read a
 // stage whose PSTEXTUREMODES mode is not NONE (spec M5-D5).
-bool stage_used(const rhi::ProgramKey& key, DWORD stage) {
+bool stage_used(const ShadowView& shadows, const rhi::ProgramKey& key, DWORD stage) {
     namespace cmb = xshader::combiner;
-    if (key.combiners) return cmb::texture_mode(render_state(kRsPsTextureModes), int(stage)) != cmb::kModeNone;
+    if (key.combiners) return cmb::texture_mode(shadows.render_state(kRsPsTextureModes), int(stage)) != cmb::kModeNone;
     // Only combiners have stages 2 and 3 (M5-D5); the fixed-function key holds two stages.
     if (stage >= 2) return false;
     return key.stages[stage].color_op != rhi::StageOp::Disable || key.stages[stage].alpha_op != rhi::StageOp::Disable;
 }
 
 // Where stage `stage` takes its texture coordinates from, for the FVF's vertices.
-rhi::TexSource texture_source(DWORD stage, DWORD fvf) {
-    const DWORD index = stage_state(stage, kTssTexCoordIndex);
+rhi::TexSource texture_source(const ShadowView& shadows, DWORD stage, DWORD fvf, const BackLog& log) {
+    const DWORD index = shadows.stage_state(stage, kTssTexCoordIndex);
     const DWORD texgen = index & kTexgenMask;
     if (texgen == kTexgenCameraSpaceNormal) {
         if ((fvf & kFvfNormal) != 0) return rhi::TexSource::CameraSpaceNormal;
-        xkrnl::warn_once("fixed-function texgen", fvf, "CAMERASPACENORMAL without vertex normals; UV set 0 is used");
+        log.warn_once("fixed-function texgen", fvf, "CAMERASPACENORMAL without vertex normals; UV set 0 is used");
         return rhi::TexSource::UV0;
     }
     if (texgen != 0) {
-        xkrnl::warn_once("fixed-function texgen", index,
+        log.warn_once("fixed-function texgen", index,
                          "a texture-coordinate generation mode other than CAMERASPACENORMAL; UV set 0 is used");
         return rhi::TexSource::UV0;
     }
@@ -76,33 +73,33 @@ rhi::TexSource texture_source(DWORD stage, DWORD fvf) {
     const DWORD sets = (fvf >> kFvfTexCountShift) & kFvfTexCountMask;
     if (set == 1 && sets >= 2) return rhi::TexSource::UV1;
     if (set != 0 && sets != 0)
-        xkrnl::warn_once("fixed-function texgen", index,
+        log.warn_once("fixed-function texgen", index,
                          "TEXCOORDINDEX names a UV set the vertices do not have (or one past set 1); UV set 0 is used");
     return rhi::TexSource::UV0;   // also when the vertices have no UV set at all: the stage reads nothing useful
 }
 
-bool texture_transform_enabled(DWORD stage) {
-    const DWORD flags = stage_state(stage, kTssTextureTransformFlags);
+bool texture_transform_enabled(const ShadowView& shadows, DWORD stage, const BackLog& log) {
+    const DWORD flags = shadows.stage_state(stage, kTssTextureTransformFlags);
     if (flags == kTextureTransformDisable) return false;
     if (flags != kTextureTransformCount2)
-        xkrnl::warn_once("fixed-function texture transform", flags,
+        log.warn_once("fixed-function texture transform", flags,
                          "TEXTURETRANSFORMFLAGS other than COUNT2; applied as COUNT2 (x and y, no projection)");
     return true;
 }
 
 // The one light M3b draws: the lowest-indexed enabled directional light (facts §8 item 11: the game enables only light
 // 0, a directional light). Other enabled lights warn once and are ignored.
-const D3DLIGHT8* directional_light(const StateBlock& s) {
+const D3DLIGHT8* directional_light(const BackState& s, const BackLog& log) {
     const D3DLIGHT8* chosen = nullptr;
     for (const auto& [index, slot] : s.lights) {
         if (!slot.enabled) continue;
         if (slot.light.Type != kLightDirectional) {
-            xkrnl::warn_once("fixed-function lighting", slot.light.Type,
+            log.warn_once("fixed-function lighting", slot.light.Type,
                              "only directional lights are drawn; this light is ignored");
             continue;
         }
         if (chosen) {
-            xkrnl::warn_once("fixed-function lighting", index,
+            log.warn_once("fixed-function lighting", index,
                              "more than one enabled directional light; only the first is drawn");
             continue;
         }
@@ -115,7 +112,8 @@ const D3DLIGHT8* directional_light(const StateBlock& s) {
 // emissive + ambient (AMBIENT x material ambient) + the light's ambient x material ambient + one directional light's
 // diffuse term; specular is off on every lit draw of the game (facts §8). Material colour sources are not modelled:
 // the lit draws have no vertex colour, so D3D uses the material too (facts §8).
-void lighting(const Device& d, DWORD fvf, rhi::ProgramKey& key, rhi::VertexUniforms& u) {
+void lighting(const ShadowView& shadows, const BackState& s, DWORD fvf, rhi::ProgramKey& key, rhi::VertexUniforms& u,
+              const BackLog& log) {
     store(0, 0, 0, 0, u.light_direction);
     store(0, 0, 0, 0, u.light_diffuse);
     store(0, 0, 0, 0, u.light_ambient);
@@ -123,26 +121,25 @@ void lighting(const Device& d, DWORD fvf, rhi::ProgramKey& key, rhi::VertexUnifo
     store(0, 0, 0, 0, u.material_emissive);
     store(0, 0, 0, 0, u.material_diffuse);
     key.lighting = false;
-    if (render_state(kRsLighting) == 0) return;
+    if (shadows.render_state(kRsLighting) == 0) return;
     if ((fvf & kFvfPositionMask) == kFvfXyzRhw) return;   // D3D never lights pre-transformed vertices (facts amendment 13)
     if ((fvf & kFvfNormal) == 0) {
-        xkrnl::warn_once("fixed-function lighting", fvf, "LIGHTING without vertex normals; drawn unlit");
+        log.warn_once("fixed-function lighting", fvf, "LIGHTING without vertex normals; drawn unlit");
         return;
     }
     if ((fvf & kFvfDiffuse) != 0)
-        xkrnl::warn_once("fixed-function lighting", fvf,
+        log.warn_once("fixed-function lighting", fvf,
                          "vertex colours with LIGHTING: material colour sources are not modelled; the material is used");
     key.lighting = true;
 
-    const StateBlock& s = d.state;
     const D3DMATERIAL8& m = s.material;
     store(m.Emissive.r, m.Emissive.g, m.Emissive.b, 0, u.material_emissive);
     store(m.Diffuse.r, m.Diffuse.g, m.Diffuse.b, m.Diffuse.a, u.material_diffuse);
-    const D3DCOLOR ambient = render_state(kRsAmbient);
+    const D3DCOLOR ambient = shadows.render_state(kRsAmbient);
     store(channel(ambient, 16) * m.Ambient.r, channel(ambient, 8) * m.Ambient.g, channel(ambient, 0) * m.Ambient.b, 0,
           u.ambient);
 
-    const D3DLIGHT8* light = directional_light(s);
+    const D3DLIGHT8* light = directional_light(s, log);
     if (!light) return;
     store(light->Diffuse.r, light->Diffuse.g, light->Diffuse.b, light->Diffuse.a, u.light_diffuse);
     store(light->Ambient.r * m.Ambient.r, light->Ambient.g * m.Ambient.g, light->Ambient.b * m.Ambient.b, 0,
@@ -176,8 +173,8 @@ void multiply(const D3DMATRIX& a, const D3DMATRIX& b, D3DMATRIX& out) {
     out = r;   // through a temporary, so out may alias a or b
 }
 
-void fixed_function_program(const Device& d, DWORD fvf, rhi::ProgramKey& key, rhi::VertexUniforms& uniforms) {
-    const StateBlock& s = d.state;
+void fixed_function_program(const ShadowView& shadows, const BackState& s, DWORD fvf, rhi::ProgramKey& key,
+                            rhi::VertexUniforms& uniforms, const BackLog& log) {
     key.vertex = rhi::VertexMode::FixedFunction;
     std::memset(&uniforms, 0, sizeof uniforms);
 
@@ -189,22 +186,22 @@ void fixed_function_program(const Device& d, DWORD fvf, rhi::ProgramKey& key, rh
     store(world_view_proj, uniforms.world_view_proj);
 
     for (DWORD stage = 0; stage < 2; ++stage) {
-        const bool used = stage_used(key, stage);
-        key.tex_source[stage] = used ? texture_source(stage, fvf) : rhi::TexSource::UV0;
-        key.tex_matrix[stage] = used && texture_transform_enabled(stage);
+        const bool used = stage_used(shadows, key, stage);
+        key.tex_source[stage] = used ? texture_source(shadows, stage, fvf, log) : rhi::TexSource::UV0;
+        key.tex_matrix[stage] = used && texture_transform_enabled(shadows, stage, log);
         // The matrix as the game set it: the program feeds it D3D's (u, v, 1, 0) or (nx, ny, nz, 1) (spec §4.4).
         store(s.transforms[kTexture0 + stage], uniforms.tex_matrix[stage]);
     }
     // Stages 2 and 3, which only the combiners read, take UV sets 2 and 3 as they are (spec M5-D5): the vertex program
     // has no coordinate source or matrix for them. Anything else the game asks for is not drawn, and said once.
     for (DWORD stage = 2; stage < 4; ++stage) {
-        if (!stage_used(key, stage)) continue;
-        if (stage_state(stage, kTssTexCoordIndex) != stage || texture_transform_enabled(stage))
-            xkrnl::warn_once("pixel-shader stage coordinates", stage_state(stage, kTssTexCoordIndex),
+        if (!stage_used(shadows, key, stage)) continue;
+        if (shadows.stage_state(stage, kTssTexCoordIndex) != stage || texture_transform_enabled(shadows, stage, log))
+            log.warn_once("pixel-shader stage coordinates", shadows.stage_state(stage, kTssTexCoordIndex),
                              "stages 2 and 3 of a fixed-function draw read UV sets 2 and 3 untransformed");
     }
 
-    lighting(d, fvf, key, uniforms);
+    lighting(shadows, s, fvf, key, uniforms, log);
 }
 
 }  // namespace xd3d8::detail

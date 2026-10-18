@@ -5,8 +5,9 @@
 #include <cstring>
 #include <map>
 
+#include <xd3d8_back/back_state.h>
+
 #include "xd3d8/d3d_types.h"
-#include <rhi/vertex_constants.h>
 
 namespace xd3d8::detail {
 
@@ -14,10 +15,7 @@ namespace xd3d8::detail {
 // GPU-only270 records a missing lowering as a Vsh skip, never a CPU route.
 const char* gpu_vertex_program_failure(DWORD handle);
 
-struct LightSlot {
-    D3DLIGHT8 light{};
-    bool enabled = false;
-};
+// LightSlot: xd3d8_back/back_state.h.
 
 struct StreamSlot {
     D3DVertexBuffer* buffer = nullptr;
@@ -45,21 +43,8 @@ struct StateBlock {
     // device+0x374 in the original: def[0x24] | def[0x20] of the last non-NULL pixel shader set. SetPixelShader(0) ORs
     // its 0x2000 dirty bit only while this is non-zero (0x00199C0E-0x00199C1F); the NULL path does not clear it.
     DWORD pixel_shader_flags = 0;
-    rhi::VertexConstantRegisters vs_constants;  // c[-96..95] at Register+96; values and validity mutate together
-    // M17-D6: counts the writes to vs_constants that changed a byte. Every write goes through write_vs_constants, so
-    // two draws with equal generations have byte-equal constants. rhi::VertexDrawData copies it at creation.
-    uint64_t vs_constant_generation = 0;
+    // The vertex constants are the back's (BackState::vs_constants, spec M18-D4.1): only production reads them.
     float ps_constants[16][4] = {};
-
-    // Writes `count` constant rows (16 bytes each) from `source` into rows first.., and bumps the generation only when
-    // the rows already held different bytes: SetVertexShaderConstant repeats the same values every frame and
-    // write_viewport_constants rewrites the viewport registers at every draw. False, with nothing changed, for a range
-    // outside c[-96..95].
-    bool write_vs_constants(size_t first, const void* source, size_t count) {
-        if (first > 192 || count > 192 - first || (!source && count)) return false;
-        if (count && std::memcmp(vs_constants[first], source, count * 16) != 0) ++vs_constant_generation;
-        return vs_constants.write(first, source, count);
-    }
 };
 
 }  // namespace xd3d8::detail

@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "xd3d8/d3d_types.h"
+#include "xd3d8_back/d3d_layouts.h"
 
 namespace xd3d8::detail {
 
