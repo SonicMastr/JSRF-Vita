@@ -160,6 +160,16 @@ void radix_pass_sorted(const FootprintCall& call, Footprint& out) {
     if (truncated) out.overflowed = true;
 }
 
+void sort_node_appended(const FootprintCall& call, Footprint& out) {
+    if (call.ecx == 0 || call.stack_count < 1) return;
+    constexpr uint32_t kLastLink = uint32_t(offsetof(TaskManager, sort_last_link));
+    out.add(call.stack[0] + uint32_t(offsetof(task::SortNode, sort_next)), 4);
+    out.add(call.ecx + kLastLink, 4);
+    uint32_t last_link;
+    std::memcpy(&last_link, xmem::host<uint8_t>(call.ecx + kLastLink), 4);
+    out.add(last_link, 4);
+}
+
 void collision_entry_added(const FootprintCall& call, Footprint& out) {
     out.add(call.ecx, sizeof(collision::World));
     if (call.stack_count < 1) return;

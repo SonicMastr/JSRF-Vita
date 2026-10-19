@@ -35,6 +35,9 @@ void chain_cleared(const FootprintCall& call, Footprint& out);
 // of them cut at the widest gaps (each_or_clusters: the nodes are tasks, which lie in more than one heap). A list of
 // more than 0x10000 nodes overflows the footprint.
 void radix_pass_sorted(const FootprintCall& call, Footprint& out);
+// 0x00012A00 (ECX: the manager; stack: the node): the node's sort_next (+0x40), the dword the sort list's last link
+// names (the manager's sort_first, or the last node's sort_next), and the last link itself (+0x7FB0).
+void sort_node_appended(const FootprintCall& call, Footprint& out);
 
 // --- The collision world (game/src/collision/) ---
 
