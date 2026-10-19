@@ -287,4 +287,11 @@ FIXTURES = [
              "addps xmm0, xmm2", "movaps xmm1, xmm0", "movaps xmm2, xmm0", "shufps xmm1, xmm1, 0x55",
              "shufps xmm2, xmm2, 0xaa", "mov ecx, dword ptr [esp + 0xc]", "movss dword ptr [ecx], xmm0",
              "movss dword ptr [ecx + 4], xmm1", "movss dword ptr [ecx + 8], xmm2", "ret"]},
+    # cdecl uint16_t(double* p): FLD of the double p[0], FST of it as a float into p+8 and FSTP of it as a double into
+    # p+0x10, then FNSTSW AX: the status word with the DE that FLD m64 sets and the UE that each store sets
+    # (game/recomp/ops.h: x87_f64, x87_fst_f32, x87_fst_f64).
+    {"name": "x87_narrow", "address": 0x00013B00,
+     "code": "8B442404 DD00 D95008 DD5810 DFE0 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "fld qword ptr [eax]", "fst dword ptr [eax + 8]",
+             "fstp qword ptr [eax + 0x10]", "fnstsw ax", "ret"]},
 ]

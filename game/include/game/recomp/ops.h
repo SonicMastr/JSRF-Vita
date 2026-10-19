@@ -132,8 +132,8 @@ inline uint16_t x87_compare(double a, double b) {
 //   it set and nothing tracks it.
 // - DE (denormal operand, 0x02): an x87 instruction whose memory operand is a denormal float or double sets it
 //   (x87_f32, x87_f64).
-// - UE (underflow, 0x10): a store whose value is below the destination's smallest normal and rounds (x87_store_f32,
-//   x87_store_f64).
+// - UE (underflow, 0x10): a store whose value is below the destination's smallest normal and rounds (x87_fst_f32,
+//   x87_fst_f64).
 // - IE, ZE and OE (invalid, division by zero, overflow) are not tracked.
 // The hybrid host keeps the FPU's own flags and these the same in both directions at every crossing (M13-D11).
 constexpr uint16_t kX87Precision = 0x0020;
@@ -155,34 +155,104 @@ inline uint16_t x87_status_word(uint16_t conditions, uint32_t depth, uint16_t st
     return uint16_t((conditions & 0x4700) | (((8 - depth) & 7) << 11) | (sticky & kX87StickyMask) | kX87Precision);
 }
 
+// The x87's memory operands in single and double format: FLD (and every arithmetic instruction with an m32 or m64
+// operand) reads one through x87_f32 or x87_f64; FST and FSTP m32 or m64 convert the value they write with
+// x87_fst_f32 or x87_fst_f64. The game's translation has 14,354 single and 1,097 double loads, and 5,226 single and
+// 452 double stores (spec M18 T5.2). Each helper is in two parts:
+// - the part every site runs, forced inline: integer compares of the operand's magnitude (its bits without the sign),
+//   which find the rare operands with an effect (a denormal, a NaN, a value too small for the format), then the
+//   conversion;
+// - the rest, outlined (and marked cold for GCC and Clang): the whole rule, run for those rare operands only.
+// Each part is written `if (common) return the conversion; return the rule;`, with the common test marked likely
+// (JSRF_RC_X87_COMMON) and kept to one compare where it can be: GCC at -Os lays the `if` arm on the straight path,
+// whatever the hint, and the other order put the conversion at the function's end, two taken branches away from
+// every site, with the call to the rule on the straight path instead.
+// When they were only `inline`, GCC at -Os called them out of line from every site, with the caller's x87 and SSE
+// values spilled around each call: on the Vita x87_store_f32 and x87_f32 took 1.66 and 1.14 ms of the game thread's
+// tick in the heavy window (the M18 T6 profile, device run d). The tests are integer compares on the bits, not VFP
+// compares, and send the rule every operand it could change (tests/game/test_recomp_fixtures.cpp checks the split
+// against the rule as one function on every exponent edge).
+#if defined(__GNUC__)
+#define JSRF_RC_X87_INLINE __attribute__((always_inline)) inline
+#define JSRF_RC_X87_OUTLINED __attribute__((cold, noinline)) inline
+#define JSRF_RC_X87_COMMON(condition) __builtin_expect(!!(condition), 1)
+#elif defined(_MSC_VER)
+#define JSRF_RC_X87_INLINE __forceinline
+#define JSRF_RC_X87_OUTLINED __declspec(noinline) inline
+#define JSRF_RC_X87_COMMON(condition) (condition)
+#else
+#define JSRF_RC_X87_INLINE inline
+#define JSRF_RC_X87_OUTLINED inline
+#define JSRF_RC_X87_COMMON(condition) (condition)
+#endif
+
 // An x87 memory operand in single or double format, read as the x87 does: a denormal one sets DE, and a signalling
 // NaN becomes its quiet NaN with the same payload (the x87 also sets IE, which FNSTSW does not track: spec M13-D6).
 // The quiet bit is set here, not left to the conversion: Clang folds a float widened to double and narrowed again
 // into nothing, which kept the signalling bit through FLD m32 / FSTP m32, and an m64 operand has no conversion at all.
 // A NaN's magnitude bits are above the infinity's, so one compare finds it; an infinity and a quiet NaN are unchanged.
-inline double x87_f32(Cpu& c, uint32_t bits) {
+JSRF_RC_X87_OUTLINED double x87_f32_rule(Cpu& c, uint32_t bits) {
     if ((bits & 0x7F800000u) == 0 && (bits & 0x007FFFFFu) != 0) c.x87_status |= kX87Denormal;
     if ((bits & 0x7FFFFFFFu) > 0x7F800000u) bits |= 0x00400000u;
     return double(as_f32(bits));
 }
-inline double x87_f64(Cpu& c, uint64_t bits) {
+JSRF_RC_X87_OUTLINED double x87_f64_rule(Cpu& c, uint64_t bits) {
     if ((bits & 0x7FF0000000000000ull) == 0 && (bits & 0x000FFFFFFFFFFFFFull) != 0) c.x87_status |= kX87Denormal;
     if ((bits & 0x7FFFFFFFFFFFFFFFull) > 0x7FF0000000000000ull) bits |= 0x0008000000000000ull;
     return as_f64(bits);
 }
+// Only a NaN (a magnitude above the infinity's) or a denormal (a magnitude from 1 to the largest fraction, all below
+// the smallest normal) has an effect; zero, the normal numbers and the infinities convert as they are. The denormal
+// compare takes 1 off first, so zero's magnitude wraps to the top and is not one.
+JSRF_RC_X87_INLINE double x87_f32(Cpu& c, uint32_t bits) {
+    const uint32_t magnitude = bits & 0x7FFFFFFFu;
+    if (JSRF_RC_X87_COMMON(magnitude <= 0x7F800000u && magnitude - 1u >= 0x007FFFFFu)) return double(as_f32(bits));
+    return x87_f32_rule(c, bits);
+}
+JSRF_RC_X87_INLINE double x87_f64(Cpu& c, uint64_t bits) {
+    const uint64_t magnitude = bits & 0x7FFFFFFFFFFFFFFFull;
+    if (JSRF_RC_X87_COMMON(magnitude <= 0x7FF0000000000000ull && magnitude - 1u >= 0x000FFFFFFFFFFFFFull))
+        return as_f64(bits);
+    return x87_f64_rule(c, bits);
+}
 
-// FST/FSTP to single or double format: a value below the format's smallest normal that does not fit exactly sets UE
-// (the x87 tests tininess before rounding; masked, it reports underflow only for an inexact result).
-inline void x87_store_f32(Cpu& c, uint32_t address, double v) {
+// FST/FSTP to single or double format: the value converted, and UE when it is below the format's smallest normal and
+// does not fit exactly (the x87 tests tininess before rounding; masked, it reports underflow only for an inexact
+// result). The translation writes the result through its own Memory: `mem.store_f32(address, x87_fst_f32(c, v))`, so
+// a native build's store is DirectMemory's, from the base in a register (spec M16-D9).
+JSRF_RC_X87_OUTLINED float x87_fst_f32_rule(Cpu& c, double v) {
     const float f = float(v);
     if (v != 0.0 && std::fabs(v) < 1.17549435082228750797e-38 && double(f) != v) c.x87_status |= kX87Underflow;
-    store_f32(address, f);
+    return f;
 }
-inline void x87_store_f64(Cpu& c, uint32_t address, double v) {
-    // The value is already a double: one in the denormal range was rounded there, as the store would round it.
-    if (std::fpclassify(v) == FP_SUBNORMAL) c.x87_status |= kX87Underflow;
-    store_f64(address, v);
+// Only a value that is not zero and below FLT_MIN can underflow: a magnitude from 1 to just below FLT_MIN's double,
+// 2^-126 = 0x3810000000000000 (exponent field 1023 - 126 = 897). The compare takes 1 off first, so zero's magnitude
+// wraps to the top; an infinity or a NaN is above.
+JSRF_RC_X87_INLINE float x87_fst_f32(Cpu& c, double v) {
+    const uint64_t magnitude = bits_of(v) & 0x7FFFFFFFFFFFFFFFull;
+    if (JSRF_RC_X87_COMMON(magnitude - 1u >= 0x380FFFFFFFFFFFFFull)) return float(v);
+    return x87_fst_f32_rule(c, v);
 }
+// The value is already a double: one in the denormal range (a magnitude from 1 to the largest fraction) was rounded
+// there, as the store would round it.
+JSRF_RC_X87_INLINE double x87_fst_f64(Cpu& c, double v) {
+    const uint64_t magnitude = bits_of(v) & 0x7FFFFFFFFFFFFFFFull;
+    if (JSRF_RC_X87_COMMON(magnitude - 1u >= 0x000FFFFFFFFFFFFFull)) return v;
+    c.x87_status |= kX87Underflow;
+    return v;
+}
+// FST/FSTP through the tracked accessors (store_f32, store_f64, which check the write hook and read the global base):
+// for the native hot paths written outside the translation (host_native/runtime: the collision gather, the
+// attachment simulation) and the tests. The translation never calls these.
+JSRF_RC_X87_INLINE void x87_store_f32(Cpu& c, uint32_t address, double v) {
+    store_f32(address, x87_fst_f32(c, v));
+}
+JSRF_RC_X87_INLINE void x87_store_f64(Cpu& c, uint32_t address, double v) {
+    store_f64(address, x87_fst_f64(c, v));
+}
+#undef JSRF_RC_X87_INLINE
+#undef JSRF_RC_X87_OUTLINED
+#undef JSRF_RC_X87_COMMON
 
 // The x87's transcendental and remainder instructions. A null hook runs the portable body (std::); the hybrid host
 // installs bodies that run the instruction itself (game/hybrid/src/recomp_rows.cpp), whose results are then rounded to

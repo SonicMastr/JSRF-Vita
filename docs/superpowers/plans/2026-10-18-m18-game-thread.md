@@ -233,6 +233,7 @@ The harness (outside the repository, `C:/Users/jaylo/jsrf-wt/m18-t0a.out/harness
 ### Task T5: runtime costs past G3 (M18-D7)
 
 - Emulated TLS through TPIDRURW (after the ELF scan), host crossings and specialized entries, barriers; each item only past G3 (0.3 ms a tick in a goal window), A-B each.
+- T5.2, the x87 operand helpers (spec M18-D7): inline integer exponent tests, the rule outlined and cold, FST/FSTP through the function's `Memory`; `TRANSLATION_FORMAT` 6.
 
 ### Task T6: decompiles and native hot paths by ranking (M18-D8)
 

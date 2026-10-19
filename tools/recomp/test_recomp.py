@@ -109,6 +109,10 @@ class CommittedTranslation(unittest.TestCase):
         # No access bypasses it: every load and store of a width the emitter writes is a member call.
         bare = re.findall(r"(?<![A-Za-z0-9_.])(?:load|store)(?:8|16|32|64|128|_f32|_f64)\(", text)
         self.assertEqual(bare, [])
+        # Nor does an x87 store: the runtime's x87_store_f32 and x87_store_f64 write through the tracked accessors
+        # whatever Memory is, so FST/FSTP m32 and m64 convert the value (x87_fst_f32, x87_fst_f64) and store it
+        # through mem (spec M18 T5.2).
+        self.assertEqual(re.findall(r"x87_store_f(?:32|64)\(", text), [])
 
     def test_the_fixture_translation_is_marked_as_test_code_in_its_own_namespace(self):
         text = (GENERATED / "recomp_00.cpp").read_text(encoding="utf-8")
@@ -149,8 +153,8 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        # 61 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
-        self.assertEqual(len(self.bodies), 62)
+        # 62 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
+        self.assertEqual(len(self.bodies), 63)
 
     def test_a_start_inside_another_functions_instruction_is_demoted(self):
         # overlapped: 0x00013701 lies inside the MOV at 0x00013700, as Ghidra's FUN_00100000 lies inside
@@ -209,6 +213,16 @@ class Translation(unittest.TestCase):
         text = body(self.bodies, 0x00011400)
         self.assertIn("x87_multiply(", text)
         self.assertIn("x87_add(", text)
+
+    def test_an_x87_store_converts_its_value_and_writes_it_through_the_functions_memory(self):
+        # x87_narrow: FLD m64, FST m32, FSTP m64. The conversion (and its UE, game/recomp/ops.h) is x87_fst_f32 or
+        # x87_fst_f64; the write is the function's own mem, DirectMemory's base register in a native build, so the
+        # store neither reloads the global base nor checks a write hook there (spec M16-D9, M18 T5.2).
+        text = body(self.bodies, 0x00013B00)
+        self.assertIn("x0 = x87_f64(c, mem.load64(eax));", text)
+        self.assertIn("mem.store_f32(uint32_t(eax + 0x00000008u), x87_fst_f32(c, x0));", text)
+        self.assertIn("mem.store_f64(uint32_t(eax + 0x00000010u), x87_fst_f64(c, x0));", text)
+        self.assertIn("mem.store_f32(eax, x87_fst_f32(c, x0));", body(self.bodies, 0x00011500))
 
     def test_fs_0_is_the_tib_and_other_offsets_the_kpcr(self):
         text = body(self.bodies, 0x00012100)

@@ -431,7 +431,7 @@ the code another translation decoded from its entry with no gap (`DispatchEntry:
 **Rule 4: the coverage guard.** The generation fails, naming each target, when a target the game reaches through data
 has no translation: a table jump's case, a vtable row, a call table's row, a function pointer's value, or a registered
 routine (`tools/recomp/coverage.py`). [coverage] lists what the guard does not require, and why. Nothing is missing on
-the XBE, and `TRANSLATION_FORMAT` is 5.
+the XBE, and `TRANSLATION_FORMAT` was 5 here (6 since D7's x87 stores, Task T5.2).
 
 **The routes.** Both are committed in `tests/integration/inputs/`, hold pad timings only (spec M4a), run from a warm
 `--userdata` snapshot, and replace the previous revision's single `free_roam.txt`:
@@ -1271,6 +1271,18 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
     once more on the combined tree, since the recorder changes when XDK calls run in thread mode.
 - **Barriers.** A per-function `dmb` count over the Vita ELF [facts §8]. A barrier on a per-call path is removed only
   with a written argument that the ordering stays the same.
+- **The x87 operand helpers** (Task T5.2). `x87_f32`, `x87_f64` and the FST/FSTP m32/m64 stores were only `inline`,
+  and at `-Os` the Vita's translation called them out of line from 20,680 sites (14,046, 1,083, 5,106 and 445 calls in
+  `libgame_recomp.a`); the stores also wrote through the tracked `store_f32`, bypassing `DirectMemory` (M16-D9). T6's
+  profile put `x87_store_f32` and `x87_f32` at 1.66 and 1.14 ms of the heavy window's tick. Each helper is now
+  integer compares of the operand's magnitude, forced inline, and the whole rule outlined (and `cold`) for the rare
+  operands it changes: a denormal (DE), a signalling NaN (quieted) and a store below the format's smallest normal (UE).
+  The common test is the `if` arm, marked likely, because GCC at `-Os` lays that arm on the straight path whatever the
+  hint. The translation writes `mem.store_f32(a, x87_fst_f32(c, v))` (format 6). Results and flags are unchanged on
+  every operand (`tests/game/test_recomp_fixtures.cpp`; offline, every float pattern and the double exponent edges).
+  The cost is text: the Vita's `libgame_recomp.a` grows from 5.36 to 6.14 MB (+14.6%; the ELF's text +7.5%), the
+  inline tests and each site's call to the rule, laid out after the function's return; the device A-B decides
+  whether the item is kept (pass rule 3).
 
 ### M18-D8: native hot paths, chosen by the profile (Task T6)
 

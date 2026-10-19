@@ -259,7 +259,7 @@ void f_00011500(Cpu& JSRF_RC_RESTRICT c) {
         }
         // 00011510: fstp dword ptr [eax]
         {
-            x87_store_f32(c, eax, x0);
+            mem.store_f32(eax, x87_fst_f32(c, x0));
             
         }
         // 00011512: ret
@@ -888,12 +888,12 @@ void f_00012380(Cpu& JSRF_RC_RESTRICT c) {
         }
         // 0001238E: fstp dword ptr [eax + 8]
         {
-            x87_store_f32(c, uint32_t(eax + 0x00000008u), c.st[c.st_top - 1]);
+            mem.store_f32(uint32_t(eax + 0x00000008u), x87_fst_f32(c, c.st[c.st_top - 1]));
             c.st_top -= 1;
         }
         // 00012391: fstp dword ptr [eax + 0xc]
         {
-            x87_store_f32(c, uint32_t(eax + 0x0000000Cu), c.st[c.st_top - 1]);
+            mem.store_f32(uint32_t(eax + 0x0000000Cu), x87_fst_f32(c, c.st[c.st_top - 1]));
             c.st_top -= 1;
         }
         // 00012394: ret
@@ -949,7 +949,7 @@ void f_00012500(Cpu& JSRF_RC_RESTRICT c) {
         }
         // 0001250D: fstp dword ptr [eax + 8]
         {
-            x87_store_f32(c, uint32_t(eax + 0x00000008u), x0);
+            mem.store_f32(uint32_t(eax + 0x00000008u), x87_fst_f32(c, x0));
             
         }
         // 00012510: ret
@@ -996,7 +996,7 @@ void f_00012580(Cpu& JSRF_RC_RESTRICT c) {
     L_0001258F:
         // 0001258F: fstp dword ptr [eax + 8]
         {
-            x87_store_f32(c, uint32_t(eax + 0x00000008u), x1);
+            mem.store_f32(uint32_t(eax + 0x00000008u), x87_fst_f32(c, x1));
             
         }
         // 00012592: fstp st(0)
@@ -2732,6 +2732,42 @@ void f_00013A00(Cpu& JSRF_RC_RESTRICT c) {
             mem.store32(uint32_t(ecx + 0x00000008u), c.xmm[2].lane[0]);
         }
         // 00013A53: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00013B00(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    uint16_t fsw = c.x87_status;
+    double x0 = 0;
+    L_00013B00:
+        // 00013B00: mov eax, dword ptr [esp + 4]
+        {
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
+        }
+        // 00013B04: fld qword ptr [eax]
+        {
+            x0 = x87_f64(c, mem.load64(eax));
+        }
+        // 00013B06: fst dword ptr [eax + 8]
+        {
+            mem.store_f32(uint32_t(eax + 0x00000008u), x87_fst_f32(c, x0));
+        }
+        // 00013B09: fstp qword ptr [eax + 0x10]
+        {
+            mem.store_f64(uint32_t(eax + 0x00000010u), x87_fst_f64(c, x0));
+            
+        }
+        // 00013B0C: fnstsw ax
+        {
+            eax = (eax & 0xFFFF0000u) | x87_status_word(fsw, 0, c.x87_status);
+        }
+        // 00013B0E: ret
         {
             c.returns_float = 0u;
             esp += 4u;
