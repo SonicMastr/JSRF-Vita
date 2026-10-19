@@ -6,6 +6,10 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 #include "common/underrun_counter.h"
 
 TEST_CASE("xplat audio queues frames on the default device and counts what is still to play") {
@@ -45,4 +49,37 @@ TEST_CASE("M18-D5: a freshly opened device has counted no underrun") {
     CHECK(xplat_audio_underruns(audio) == 0);
     xplat_audio_close(audio);
     CHECK(xplat_audio_underruns(nullptr) == 0);
+}
+
+// Spec M18-D5: SDL's audio thread is not xplat's, so it takes its role's placement itself, at its next get-callback,
+// whoever created it (on the Vita SDL starts it one step above its creator's priority). Here the dummy driver's thread
+// lowers itself; the first-callback flag is what the Vita's render thread waits for before raising itself to 96.
+TEST_CASE("M18-D5: SDL's audio thread applies its placement at its first callback, and says it has called") {
+    xplat_audio* audio = xplat_audio_open("dummy", 48000, 2);
+    REQUIRE_MESSAGE(audio, xplat_last_error());
+    xplat_placement low{};
+    low.vita_priority = 159;
+    low.desktop_level = XPLAT_PRIORITY_LOW;
+    xplat_audio_set_role_priority(audio, low);
+    const std::vector<int16_t> silence(4800 * 2, 0);
+    for (int i = 0; i < 2000 && !xplat_audio_first_callback_seen(audio); ++i) {
+        xplat_audio_queue(audio, silence.data(), 4800);
+        xplat_sleep_ns(1'000'000);
+    }
+    REQUIRE(xplat_audio_first_callback_seen(audio) == 1);
+#if defined(_WIN32)
+    // The thread named itself "SDL audio" in the census registry; its level is now LOW (THREAD_PRIORITY_LOWEST).
+    std::vector<xplat_thread_record> records(xplat_thread_registry(nullptr, 0));
+    records.resize(xplat_thread_registry(records.data(), records.size()));
+    uint64_t audio_thread = 0;
+    for (const xplat_thread_record& r : records)
+        if (std::string(r.name) == "SDL audio") audio_thread = r.id;
+    REQUIRE(audio_thread != 0);
+    HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, DWORD(audio_thread));
+    REQUIRE(h != nullptr);
+    CHECK(GetThreadPriority(h) == THREAD_PRIORITY_LOWEST);
+    CloseHandle(h);
+#endif
+    xplat_audio_close(audio);
+    CHECK(xplat_audio_first_callback_seen(nullptr) == 0);
 }

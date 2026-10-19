@@ -17,6 +17,11 @@ struct xplat_audio {
     // Spec M18-D5: the device's underruns, and whether its thread is in the census registry yet.
     xplat::detail::UnderrunCounter underruns;
     std::atomic<bool> thread_registered{false};
+    // Spec M18-D5: a placement SDL's thread applies to itself at its next callback (xplat_audio_set_role_priority):
+    // `placement` is written before `placement_pending` is set (a release store), and read after it is taken.
+    xplat_placement placement{};
+    std::atomic<bool> placement_pending{false};
+    std::atomic<bool> first_callback_seen{false};
 };
 
 namespace {
@@ -27,6 +32,11 @@ namespace {
 void SDLCALL on_stream_read(void* userdata, SDL_AudioStream*, int additional_amount, int) {
     xplat_audio& audio = *static_cast<xplat_audio*>(userdata);
     if (!audio.thread_registered.exchange(true, std::memory_order_relaxed)) xplat_thread_register_current("SDL audio");
+    // Spec M18-D5: SDL made this thread, so it places itself; one load a callback while nothing is pending.
+    if (audio.placement_pending.load(std::memory_order_relaxed) &&
+        audio.placement_pending.exchange(false, std::memory_order_acquire))
+        xplat_thread_set_own_placement(audio.placement);
+    audio.first_callback_seen.store(true, std::memory_order_release);
     audio.underruns.requested(xplat_monotonic_ns(), additional_amount);
 }
 
@@ -73,6 +83,16 @@ extern "C" uint32_t xplat_audio_queued_frames(xplat_audio* audio) {
     if (!audio) return 0;
     const int bytes = SDL_GetAudioStreamQueued(audio->stream);
     return bytes > 0 ? uint32_t(bytes) / audio->bytes_per_frame : 0;
+}
+
+extern "C" void xplat_audio_set_role_priority(xplat_audio* audio, xplat_placement placement) {
+    if (!audio) return;
+    audio->placement = placement;
+    audio->placement_pending.store(true, std::memory_order_release);
+}
+
+extern "C" int xplat_audio_first_callback_seen(const xplat_audio* audio) {
+    return audio && audio->first_callback_seen.load(std::memory_order_acquire) ? 1 : 0;
 }
 
 extern "C" uint64_t xplat_audio_underruns(xplat_audio* audio) {

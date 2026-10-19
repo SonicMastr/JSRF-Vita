@@ -389,6 +389,14 @@ uint32_t xplat_audio_queued_frames(xplat_audio* audio);
  * (SDL's get-callback, additional_amount > 0). That callback also registers SDL's audio thread with the thread census
  * as "SDL audio". Any thread. */
 uint64_t xplat_audio_underruns(xplat_audio* audio);
+/* Spec M18-D5: the placement the device's own thread (SDL's, which xplat does not create) gives itself at its next
+ * get-callback, with xplat_thread_set_own_placement, so it lands at its role's priority whoever created it. Any thread;
+ * set it once, before the thread is needed there. */
+void xplat_audio_set_role_priority(xplat_audio* audio, xplat_placement placement);
+/* 1 once the device's thread has made its first get-callback, a placement set before it applied; 0 before, and for
+ * NULL. Any thread. The PS Vita's render thread waits for it before it raises itself above the creator SDL's thread
+ * took its priority from. */
+int xplat_audio_first_callback_seen(const xplat_audio* audio);
 void xplat_audio_close(xplat_audio* audio);
 
 #ifdef __cplusplus

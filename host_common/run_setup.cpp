@@ -58,6 +58,10 @@ bool set_up_audio(const Options& o, std::vector<std::unique_ptr<xdsound::AudioOu
         std::string device_name;
         if (std::unique_ptr<xdsound::AudioOutput> device = xdsound::open_device_output(device_name, err)) {
             log::write(log::Level::Info, "audio: %s, 48000 Hz stereo", device_name.c_str());
+            // Spec M18-D5: SDL created that thread (on the Vita one step above its creator's priority), so it places
+            // itself at its first callback. The default layout leaves it where SDL put it.
+            if (o.thread_layout != ThreadLayout::Default)
+                device->place_thread(placement_of(ThreadRole::Audio, o.thread_layout, o.game_cpu, 0));
             outputs.push_back(std::move(device));
         } else {
             log::write(log::Level::Warn, "audio: no device (%s); silent", err.c_str());
@@ -75,6 +79,12 @@ bool set_up_audio(const Options& o, std::vector<std::unique_ptr<xdsound::AudioOu
     std::vector<xdsound::AudioOutput*> raw;
     for (const auto& out : outputs) raw.push_back(out.get());
     xdsound::set_outputs(raw);
+    return true;
+}
+
+bool audio_threads_started(const std::vector<std::unique_ptr<xdsound::AudioOutput>>& outputs) {
+    for (const auto& out : outputs)
+        if (!out->thread_started()) return false;
     return true;
 }
 

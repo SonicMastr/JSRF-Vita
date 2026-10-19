@@ -39,6 +39,8 @@ public:
     }
     uint32_t queued_frames() const override { return xplat_audio_queued_frames(audio_); }
     uint64_t underruns() const override { return xplat_audio_underruns(audio_); }
+    void place_thread(const xplat_placement& placement) override { xplat_audio_set_role_priority(audio_, placement); }
+    bool thread_started() const override { return xplat_audio_first_callback_seen(audio_) != 0; }
 
 private:
     xplat_audio* audio_;

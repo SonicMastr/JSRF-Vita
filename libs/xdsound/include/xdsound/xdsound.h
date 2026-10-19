@@ -11,6 +11,8 @@
 
 #include "xdsound/dsound_types.h"
 
+struct xplat_placement;   // xplat/xplat.h: a thread's placement (spec M18-D5)
+
 namespace xdsound {
 
 const std::vector<xkrnl::XdkReplacement>& replacements();
@@ -33,6 +35,11 @@ public:
     // Spec M18-D5: how often the device asked for more audio than was queued, once it had played for 2 s
     // (xplat_audio_underruns); 0 for a file.
     virtual uint64_t underruns() const { return 0; }
+    // Spec M18-D5: the placement a device's own playback thread gives itself at its next callback
+    // (xplat_audio_set_role_priority), and whether that thread has called yet (xplat_audio_first_callback_seen). A file
+    // has no thread: nothing to place, and nothing to wait for.
+    virtual void place_thread(const xplat_placement&) {}
+    virtual bool thread_started() const { return true; }
 };
 
 // ---- Audio counters (spec M18-D5, committed in T0a; the hosts log them, host_common/audio_stats.h) ----

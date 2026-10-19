@@ -30,6 +30,10 @@ bool set_up_input(const Options& o, const lockstep::LockstepHeader& header, RunI
 // Opens the audio outputs (the device unless --mute, the --audio-dump file) into `outputs` and sets them as xdsound's,
 // before DirectSoundCreate starts the mix clock. A missing device is not an error: the game runs silent. The boot
 // keeps `outputs` until the process ends.
+// Under --thread-layout m18 the device's own playback thread is given the audio role's placement (spec M18-D5: 159 on
+// the Vita), which it applies to itself at its first callback.
 bool set_up_audio(const Options& o, std::vector<std::unique_ptr<xdsound::AudioOutput>>& outputs, std::string& err);
+// Whether every output's playback thread has made its first callback (spec M18-D5): true with none, or for a file.
+bool audio_threads_started(const std::vector<std::unique_ptr<xdsound::AudioOutput>>& outputs);
 
 }  // namespace host
