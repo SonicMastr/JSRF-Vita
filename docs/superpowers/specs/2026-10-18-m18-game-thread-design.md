@@ -781,8 +781,9 @@ All three modes are legal with `--deterministic` (D9); `deferred` needs it.
 
 Defaults:
 
-- the Vita uses `thread` once T4 passes pass rule 3 in garage free roam. That needs a GPU-vertex renderer and
-  `--thread-layout m18`: at the default layout CRI's ADX server runs at 191, the recorder's priority, and the Vita does
+- the Vita uses `thread` (T4 passed pass rule 3 in garage free roam: plan Task T4.6,
+  `notes/2026-10-19-m18-t4-device.md`) when the mode is not named. That needs a GPU-vertex renderer and
+  `--thread-layout m18`, the Vita's default layout: at the default layout CRI's ADX server runs at 191, the recorder's priority, and the Vita does
   not time-slice equal priorities [facts §7], so `thread` without `--thread-layout m18` is refused on the Vita (exit
   code 2);
 - with CPU vertex programs (the default GLES2 renderer), `VertexWorkers` would compete for the game thread's core, so
@@ -1248,9 +1249,9 @@ counters and the audio counters.
 
 | Option | Rule | Default |
 |---|---|---|
-| `--d3d-recorder inline\|thread\|deferred` | `deferred` needs `--deterministic` (exit code 2). On the Vita, `thread` needs `--thread-layout m18` (exit code 2, D4.5). On desktops `thread` runs with the back's idle spin off. | Vita: `thread` once T4 passes, with a GPU-vertex renderer. Elsewhere: `inline`. |
+| `--d3d-recorder inline\|thread\|deferred` | `deferred` needs `--deterministic` (exit code 2). On the Vita, `thread` needs `--thread-layout m18` (exit code 2, D4.5). On desktops `thread` runs with the back's idle spin off. | Vita: `thread` with a GPU-vertex renderer (gxm, or gles2 with `--gpu-vertices`) under `--thread-layout m18` (T4.6 passed). Elsewhere: `inline`. |
 | `--frame-digest-log <file>` | `--deterministic` only, both hosts (exit code 2 otherwise, or when the file's folder does not exist): a line per finished frame, a digest of the bytes `--record-frames` writes for the frame itself, taken before the FrameQueue so a dropped frame still has its line; the identity check of D4.9 (plan T2a.0) | off |
-| `--d3d-ring <KiB>` | the packet ring's size: a power of two from 64 to 16384; used by `thread` and `deferred`; exit code 2 outside that range | Vita: 256 until T4's sweep sets it. Desktops: 16384 |
+| `--d3d-ring <KiB>` | the packet ring's size: a power of two from 64 to 16384; used by `thread` and `deferred`; exit code 2 outside that range | Vita: 512 (T4.6's sweep: `notes/2026-10-19-m18-t4-device.md`). Desktops: 16384 |
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |
 | `--d3d-discard` | measurement only; refused with `--deterministic`, `--probe-frames` or `--record-frames` (exit code 2) | off |
 | `--thread-census <windows>` | Vita only (exit code 2 on a PC build); from M17's F0 | off |

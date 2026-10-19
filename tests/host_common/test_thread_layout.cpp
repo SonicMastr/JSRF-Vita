@@ -52,10 +52,11 @@ TEST_CASE("M18-D5: the m18 layout places every role as the spec's table says") {
         check(ThreadRole::Tick, ThreadLayout::M18, g, 0, {160, 0, XPLAT_PRIORITY_NORMAL});
         check(ThreadRole::Audio, ThreadLayout::M18, g, 0, {159, 0, XPLAT_PRIORITY_NORMAL});
         check(ThreadRole::Recorder, ThreadLayout::M18, g, 0, {191, 0, XPLAT_PRIORITY_LOW});
+        // Plan Task T4.6: under m18 the recorder is not boosted; its boosted placement is its own (191, every CPU).
         const xplat_placement boosted = host::recorder_boosted_placement(ThreadLayout::M18);
-        CHECK(boosted.vita_priority == 128);
+        CHECK(boosted.vita_priority == 191);
         CHECK(boosted.vita_cpu_mask == 0);
-        CHECK(boosted.desktop_level == XPLAT_PRIORITY_NORMAL);
+        CHECK(boosted.desktop_level == XPLAT_PRIORITY_LOW);
         const xplat_placement start = host::render_start_placement(ThreadLayout::M18, g);
         CHECK(start.vita_priority == 160);
         CHECK(start.vita_cpu_mask == render);
@@ -80,7 +81,9 @@ TEST_CASE("M18-D5: the default layout keeps every thread where it was before M18
         CHECK(start.vita_priority == 160);
         CHECK(start.vita_cpu_mask == 0);   // the process main thread's placement before M18: every CPU
     }
+    // A desktop (always the default layout) still raises the recorder from LOW to NORMAL while the front waits on it.
     CHECK(host::recorder_boosted_placement(ThreadLayout::Default).vita_priority == 128);
+    CHECK(host::recorder_boosted_placement(ThreadLayout::Default).desktop_level == XPLAT_PRIORITY_NORMAL);
 }
 
 TEST_CASE("M18-D10: the thread line names the queue: individual for 64-127, common for 128-191") {

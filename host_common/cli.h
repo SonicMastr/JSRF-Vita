@@ -149,10 +149,11 @@ struct Options {
     // --d3d-recorder inline|deferred|thread (spec M18-D4.5): how xd3d8's recorder runs its back. `deferred`
     // (deterministic runs only) runs frame N's packets during Swap N+1, the identity check of the packets'
     // immutability; `thread` runs them on the recorder thread while the game goes on (on the Vita only with
-    // --thread-layout m18).
+    // --thread-layout m18). The parser makes `thread` the PS Vita's default with a GPU-vertex renderer under m18 (spec
+    // M18-D10, plan Task T4.6).
     D3dRecorder d3d_recorder = D3dRecorder::Inline;
     // --d3d-ring <KiB>: the packet ring's size, a power of two from 64 to 16384; 0 when not given (the platform's
-    // default: 256 on the PS Vita, 16384 elsewhere).
+    // default: 512 on the PS Vita, plan Task T4.6's sweep; 16384 elsewhere).
     uint32_t d3d_ring_kib = 0;
     // --thread-layout default|m18 (spec M18-D5, PS Vita only): where the threads run. `default` keeps every thread where
     // it was before M18; `m18` pins the game, render and timer/DPC threads and puts the rest in the common queue. The

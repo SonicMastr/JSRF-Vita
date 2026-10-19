@@ -101,7 +101,11 @@ xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu,
     return make(160, 0, XPLAT_PRIORITY_NORMAL);
 }
 
-xplat_placement recorder_boosted_placement(ThreadLayout) {
+xplat_placement recorder_boosted_placement(ThreadLayout layout) {
+    // Plan Task T4.6 (notes/2026-10-19-m18-t4-device.md): on the Vita a recorder raised to 128 while the game thread
+    // waited made the mix clock's DPC late (to 11.75 ms) and stretched the ADX server's wake-ups (to 45 ms); left at
+    // its own 191 it kept both inside base's with the same frame rates. So under m18 its boosted placement is its own.
+    if (layout == ThreadLayout::M18) return placement_of(ThreadRole::Recorder, layout, 0, 0);
     return make(128, 0, XPLAT_PRIORITY_NORMAL);
 }
 

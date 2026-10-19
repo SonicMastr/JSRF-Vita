@@ -60,9 +60,10 @@ void set_frame_finished(FrameFinished finished);
 // Set before CreateDevice, which applies it.
 enum class RecorderMode { Inline, Deferred, Thread };
 // Spec M18-D4.5, D4.6: the recorder thread's placement in Thread mode. `placement` is its own, the lowest (191 on the
-// Vita); `boosted` its level while the front waits on it or it holds the FrameQueue's lock (128). With `may_spin` the
-// thread spins up to 50 us for its next packet before it sleeps (only with --thread-layout m18, where nothing else runs
-// at its priority). Every sleep of the handshake is limited to `timeout_us` (spec M18-D4.6: 1 ms).
+// Vita); `boosted` its level while the front waits on it or it holds the FrameQueue's lock (NORMAL on a desktop; on the
+// Vita its own 191, no boost, since plan Task T4.6). With `may_spin` the thread spins up to 50 us for its next packet
+// before it sleeps (only with --thread-layout m18, where nothing else runs at its priority). Every sleep of the
+// handshake is limited to `timeout_us` (spec M18-D4.6: 1 ms).
 struct RecorderThreadConfig {
     xplat_placement placement{0, 0, XPLAT_PRIORITY_LOW};
     xplat_placement boosted{0, 0, XPLAT_PRIORITY_NORMAL};

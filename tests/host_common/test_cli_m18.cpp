@@ -314,3 +314,48 @@ TEST_CASE("M18-D10: the PS Vita runs the m18 layout with the game on CPU1 unless
     REQUIRE_MESSAGE(o, err);
     CHECK(o->thread_layout == host::ThreadLayout::Default);
 }
+
+TEST_CASE("M18-D4.5, D10: the PS Vita runs the recorder thread with a GPU-vertex renderer under m18 (plan Task T4.6)") {
+    std::string err;
+    // T4.6's device A-B kept the thread against inline in garage free roam (docs/superpowers/notes/
+    // 2026-10-19-m18-t4-device.md): the default with gxm, or with gles2 and --gpu-vertices, under the m18 layout.
+    for (const std::vector<std::string>& renderer :
+         {std::vector<std::string>{"--renderer", "gxm"}, std::vector<std::string>{"--renderer", "gles2", "--gpu-vertices"}}) {
+        std::vector<std::string> args = {"jsrf", "--xbe", "d.xbe"};
+        args.insert(args.end(), renderer.begin(), renderer.end());
+        auto o = parse(args, true, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_recorder == host::D3dRecorder::Thread);
+        // Any mode: the recorder runs no guest code and reads no guest memory.
+        args.push_back("--deterministic");
+        o = parse(args, true, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_recorder == host::D3dRecorder::Thread);
+    }
+    // CPU vertex programs (gles2 without --gpu-vertices, the Vita's default renderer; or null): VertexWorkers would
+    // compete for the game thread's core, so inline stays.
+    for (const char* renderer : {"gles2", "null"}) {
+        auto o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", renderer}, true, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_recorder == host::D3dRecorder::Inline);
+    }
+    // The old layout keeps inline, and a named mode wins.
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--thread-layout", "default"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_recorder == host::D3dRecorder::Inline);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--d3d-recorder", "inline"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_recorder == host::D3dRecorder::Inline);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--deterministic", "--d3d-recorder", "deferred"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_recorder == host::D3dRecorder::Deferred);
+    // From the Vita's jsrf.cfg, as the device runs take it.
+    const ConfigFile cfg("--xbe d.xbe\n--renderer gxm\n--gxm-strict-bank\n");
+    o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_recorder == host::D3dRecorder::Thread);
+    // A desktop keeps inline whatever its renderer.
+    o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gpu-vertices"}, false, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_recorder == host::D3dRecorder::Inline);
+}
