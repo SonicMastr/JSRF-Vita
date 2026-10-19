@@ -234,6 +234,26 @@ The harness (outside the repository, `C:/Users/jaylo/jsrf-wt/m18-t0a.out/harness
 
 - Emulated TLS through TPIDRURW (after the ELF scan), host crossings and specialized entries, barriers; each item only past G3 (0.3 ms a tick in a goal window), A-B each.
 - T5.2, the x87 operand helpers (spec M18-D7): inline integer exponent tests, the rule outlined and cold, FST/FSTP through the function's `Memory`; `TRANSLATION_FORMAT` 6.
+- T5.3, indirect-call dispatch (spec M18-D7): `game::recomp::call_indirect` took 2.38 ms of heavy's tick and 1.63 of the
+  stage's (10,942 and 8,845 calls at 0.22 and 0.18 µs, the T6 profile). Done as: the indirect-call table
+  (`game/recomp/runtime.h`), a hash table over every dispatch entry that `set_dispatch` builds, whose buckets hold the
+  entry's address and a pointer to its slot (so every call reads the live slot); each translated indirect call and
+  jump checks its target's home bucket inline and calls from the site (`call_indirect_at_site`), and a miss goes
+  through `call_indirect`'s search, then `call_external`. `JSRF_RC_CALL_INDIRECT` reads its operand before it pushes
+  the return address. `TRANSLATION_FORMAT` 7.
+  - [x] Step 1: count the sites and targets: the T6 counting build's counts (by target and return address) hold for
+    this base, since the first wave changed no indirect call site; the translation's 5,285 indirect calls and 678
+    indirect jumps.
+  - [x] Step 2: the failing tests: the translator test of the macros, the fixture `call_below_stack` (fails with format
+    6's push-first macro), the fixture tests of a live override at an indirect site and of a target with no entry,
+    and the dispatch tests of every address (calls included), shared and wrapping home buckets, address 0, and the
+    table's capacity.
+  - [x] Step 3: the table, the macros, `tests/recomp/generated/` regenerated; `tools/dispatch_bench` times whole calls.
+  - [x] Step 4: unit tests on both presets, `integration_native`, `integration_recomp`, `integration_diff`, the
+    remaining routes by hand (fast_route213, save_game), `--recompiled all` and `--ab recompiled` on fast_route213 and
+    the stage, the portable check, Linux GCC and Clang, the Vita build (the spec has the results).
+  - [ ] Step 5 (device): A-B against 77060b1a's SELF in the stage, heavy beside it (pass rule 3); talk and free roam
+    are below G3 and are reported only.
 
 ### Task T6: decompiles and native hot paths by ranking (M18-D8)
 
@@ -408,8 +428,8 @@ typed after the port; indirect calls stay.
   line `native billboard group: 0x000C3A60 with <n> selected typed helpers`), `host_native/CMakeLists.txt`,
   `tests/CMakeLists.txt`, README (the boot's lines).
 - Helpers: typed `matrix::push`, `pop`, `translate_by`, `rotate_y`, `transform_point`, `math::absolute`; the children's
-  methods, the renderer's +0x128 and +0x9C and the model's +0x14 through `call_indirect`, the return address pushed
-  first as the generated macro does; `0x000C29C0` called from `0x000C2FE0` through its slot, read at each call (the
+  methods, the renderer's +0x128 and +0x9C and the model's +0x14 through `call_indirect_at_site` (T5.3), the target
+  read before the return address is pushed, as the generated macro does; `0x000C29C0` called from `0x000C2FE0` through its slot, read at each call (the
   native body when this install owns it).
 - [ ] Step 1: failing tests with a fake policy: the three passes' filters (`+0x30 & 2`, `+0x4C == 2`, the depth test
   against `0x001CCA24`), the render-state calls' arguments and order, the per-child stack effects; the install's skips
