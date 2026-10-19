@@ -9,5 +9,9 @@ JSRF_ROW(FASTCALL, 0x00048100, draw::construct_draw_object,
 JSRF_ROW(CDECL, 0x0004A750, draw::transform_volume,
          "8B4424045355",
          (footprints::object_at_argument<0, sizeof(draw::Volume)>), nullptr)
-// The renderer's gamma ramp (gamma.cpp; plan M18 T6.4): it returns an HRESULT in EAX.
+// The renderer's gamma ramp and material colours (gamma.cpp, colour.cpp; plan M18 T6.3, T6.4). Each returns an HRESULT
+// or a packed colour in EAX. The packers are thiscalls that never read ECX (bound as stdcall); they write nothing.
 JSRF_ROW(STDCALL, 0x00151DD0, draw::build_gamma_ramp, "558BEC83E4F8", footprints::gamma_tables_written, nullptr)
+JSRF_ROW(STDCALL, 0x001560C0, draw::pack_rgb, "5356578B7C24", footprints::nothing, nullptr)
+JSRF_ROW(STDCALL, 0x00156050, draw::pack_argb, "5355568B7424", footprints::nothing, nullptr)
+JSRF_ROW(STDCALL, 0x00150D90, draw::get_material_colour, "8B4424088B15", footprints::material_colour_written, nullptr)

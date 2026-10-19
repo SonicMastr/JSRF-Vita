@@ -10,8 +10,9 @@
 // What the class draws is not known yet [I], so most fields are named for their offset and the value the constructor
 // gives them.
 //
-// Since plan M18 T6.4 the area also holds a function of the renderer's source file at 0x0014xxxx-0x0015xxxx
-// (gamma.cpp): the gamma ramp's builder, a method of the object whose vtable is at 0x001E1270.
+// Since plan M18 T6.3 and T6.4 the area also holds three functions of the renderer's source file at
+// 0x0014xxxx-0x0015xxxx (gamma.cpp, colour.cpp): the gamma ramp's builder, a method of the object whose vtable is at
+// 0x001E1270, and the material table's colour packers.
 #include <xmem/guest.h>
 
 #include <cstddef>
@@ -107,5 +108,50 @@ constexpr uint32_t kInvalidArgument = 0x80070057;
 // from `contrast` and `brightness` (each in [-1, 1]) and copies it into the tables `channels` names. Returns 0, or
 // kInvalidArgument with nothing written.
 uint32_t build_gamma_ramp(GammaControl* self, float contrast, float brightness, uint32_t channels);
+
+// --- The material table's colours (colour.cpp, plan M18 T6.3) ---
+
+// A colour of four floats, D3DCOLORVALUE's layout.
+struct ColourValue {
+    float r, g, b, a;
+};
+static_assert(sizeof(ColourValue) == 16, "four floats");
+
+// A record of the material table whose address is at 0x00264D4C: D3DMATERIAL8's layout (0x44 bytes, which
+// 0x00150D90's selector 0x100 copies whole), then 12 bytes 0x00150D90 never reads.
+struct MaterialRecord {
+    ColourValue diffuse;    // +0x00: packed as ARGB (selector 1)
+    ColourValue ambient;    // +0x10: packed as RGB (selector 4)
+    ColourValue specular;   // +0x20: packed as RGB (selector 2)
+    ColourValue emissive;   // +0x30: packed as RGB (selector 8)
+    float power;            // +0x40: copied as a dword (selector 0x10)
+    uint8_t unknown_0x44[0x0C];
+};
+static_assert(offsetof(MaterialRecord, ambient) == 0x10 && offsetof(MaterialRecord, specular) == 0x20 &&
+                  offsetof(MaterialRecord, emissive) == 0x30 && offsetof(MaterialRecord, power) == 0x40 &&
+                  sizeof(MaterialRecord) == 0x50,
+              "0x00150D90 indexes the table by index * 0x50 (LEA ESI,[EAX+EAX*4]; SHL ESI,4)");
+constexpr xmem::GuestAddr kMaterialTablePointer = 0x00264D4C;
+
+// What 0x00150D90's selector 0x20 writes: the four colours packed, and the power.
+struct PackedMaterial {
+    uint32_t diffuse;    // ARGB
+    uint32_t specular;   // RGB: the order the original writes them in, specular before ambient
+    uint32_t ambient;
+    uint32_t emissive;
+    float power;
+};
+static_assert(sizeof(PackedMaterial) == 0x14, "five dwords");
+
+// 0x001560C0, a thiscall that never reads ECX, bound as stdcall (RET 4): the colour's r, g and b, each times 255 and
+// rounded (CVTSS2SI), as (r << 16) | (g << 8) | b, with no clamp: a channel out of 0-255 spills into the others' bits.
+uint32_t pack_rgb(const ColourValue* colour);
+// 0x00156050, the same: (a << 24) | (r << 16) | (g << 8) | b, alpha from the fourth float.
+uint32_t pack_argb(const ColourValue* colour);
+// 0x00150D90, stdcall (RET 0x10; the vtable slot 0x001E10BC): the record `index` of the material table, one of its
+// colours packed into `out` by `selector` (1, 2, 4, 8, 0x10, 0x20: the five of PackedMaterial, 0x100: the record's
+// first 0x44 bytes). Returns 0, or kInvalidArgument for another selector, with nothing written. `self` is passed on
+// as the packers' ECX (+4), which they never read.
+uint32_t get_material_colour(xmem::GuestAddr self, uint32_t index, uint32_t selector, uint32_t* out);
 
 }  // namespace game::draw

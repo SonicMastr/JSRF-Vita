@@ -269,7 +269,7 @@ TEST_CASE("a game override leaves the guest stack and registers as the hybrid ho
 
 TEST_CASE("the native host's game overrides are the override lists' rows, each with an adapter (spec M14-D11)") {
     const std::vector<native::GameOverride>& rows = native::game_overrides();
-    CHECK(rows.size() == 325);   // every area's list (game/overrides/), the hybrid host's real rows
+    CHECK(rows.size() == 328);   // every area's list (game/overrides/), the hybrid host's real rows
     for (const native::GameOverride& r : rows) {
         INFO(r.name);
         CHECK(r.entry != nullptr);

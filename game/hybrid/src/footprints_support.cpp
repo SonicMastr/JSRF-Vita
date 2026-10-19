@@ -305,6 +305,16 @@ void gamma_tables_written(const FootprintCall& call, Footprint& out) {
     }
 }
 
+void material_colour_written(const FootprintCall& call, Footprint& out) {
+    if (call.stack_count < 4 || call.stack[3] == 0) return;
+    switch (call.stack[2]) {
+    case 1: case 2: case 4: case 8: case 0x10: out.add(call.stack[3], 4); break;
+    case 0x20: out.add(call.stack[3], sizeof(draw::PackedMaterial)); break;
+    case 0x100: out.add(call.stack[3], uint32_t(offsetof(draw::MaterialRecord, unknown_0x44))); break;
+    default: break;
+    }
+}
+
 void digits_written(const FootprintCall& call, Footprint& out) {
     if (call.stack_count < 3 || call.stack[1] == 0) return;   // a count of 0 stops the program (game::unreachable)
     out.add(call.stack[2], call.stack[1] * 4);

@@ -302,7 +302,7 @@ TEST_CASE("support footprints: the collision tree's box helpers, point-set move 
     CHECK(footprint_of("collision::move_tree", 0x0022FCE8, {kNodes}).overflowed);
 }
 
-TEST_CASE("support footprints: the gamma ramp's tables by channel") {
+TEST_CASE("support footprints: the gamma ramp's tables by channel, and the material colour's bytes by selector") {
     test_support::GuestMemory f(0x00239000, 0x0023B000);
     constexpr uint32_t kObject = 0x00239000;
     check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 1}), 0, kObject + 0x004, 256);
@@ -310,4 +310,12 @@ TEST_CASE("support footprints: the gamma ramp's tables by channel") {
     check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 3}), 0, kObject + 0x204, 256);
     check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 4}), 0, kObject + 0x004, 0x300);
     CHECK(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 5}).count == 0);
+    CHECK(footprint_of("draw::pack_rgb", 0, {kObject}).count == 0);
+    CHECK(footprint_of("draw::pack_argb", 0, {kObject}).count == 0);
+    constexpr uint32_t kOut = 0x0023A000;
+    for (uint32_t selector : {1u, 2u, 4u, 8u, 0x10u})
+        check_region(footprint_of("draw::get_material_colour", 0, {kObject, 0, selector, kOut}), 0, kOut, 4);
+    check_region(footprint_of("draw::get_material_colour", 0, {kObject, 0, 0x20, kOut}), 0, kOut, 0x14);
+    check_region(footprint_of("draw::get_material_colour", 0, {kObject, 0, 0x100, kOut}), 0, kOut, 0x44);
+    CHECK(footprint_of("draw::get_material_colour", 0, {kObject, 0, 3, kOut}).count == 0);
 }
