@@ -272,6 +272,41 @@ bool callee_saved_registers_survive() {
     return ebx_after == 0x11111111u && esi_after == 0x22222222u && edi_after == 0x33333333u && ebp_after == ebp_before;
 }
 
+// What a stub call leaves in its save area's EAX, ECX and EDX slots on the guest stack (xkrnl_guest_entry_common: below
+// the return address the target, then EBP, ESI, EDI, EAX, ECX, EDX), read back after the call as guest code reading
+// stack it never wrote would. EAX and EDX hold whatever the last host function left there (the hybrid host's are its
+// compiler's, spec M4b-R6), so the switch writes 0 over both slots; ECX is the guest's own (spec M14-D10).
+struct SaveAreaSlots {
+    uint32_t eax = 0xFFFFFFFF, ecx = 0xFFFFFFFF, edx = 0xFFFFFFFF;
+};
+SaveAreaSlots save_area_after_a_call() {
+    int(XBOXAPI * fn)(int, int, int) = g_sum_stub;
+    uint32_t eax_slot = 0, ecx_slot = 0, edx_slot = 0;
+    __asm {
+        push ebx
+        push 3
+        push 2
+        push 1
+        mov ebx, esp                     ; the CALL puts the return address at ebx-4, the save area below it
+        mov eax, 0x0A0A0A0A
+        mov ecx, 0x0C0C0C0C
+        mov edx, 0x0E0E0E0E
+        call fn
+        mov eax, [ebx-24]                ; return address - 20: EAX
+        mov eax_slot, eax
+        mov eax, [ebx-28]                ; return address - 24: ECX
+        mov ecx_slot, eax
+        mov eax, [ebx-32]                ; return address - 28: EDX
+        mov edx_slot, eax
+        pop ebx
+    }
+    SaveAreaSlots s;
+    s.eax = eax_slot;
+    s.ecx = ecx_slot;
+    s.edx = edx_slot;
+    return s;
+}
+
 // ---- The root (guest code).
 struct Results {
     bool root_on_guest = false;
@@ -292,6 +327,7 @@ struct Results {
     bool regs_guest_side = false;
     bool mxcsr_kept = false;
     int recorder = 0;
+    SaveAreaSlots save_area;
     uintptr_t block = 0;   // the stack block's offset in the arena
 };
 Results g_results;
@@ -343,6 +379,7 @@ void XBOXAPI root(PVOID) {
     g_stubs.sse_flags(0);
     r.mxcsr_kept = _mm_getcsr() == mxcsr;
     r.recorder = g_stubs.recorder(9);
+    r.save_area = save_area_after_a_call();
 }
 
 // ---- With no guest code range, call_guest runs a function where it is called: the thread routine stays on the host
@@ -480,6 +517,13 @@ TEST_CASE("stack switch: guest code host code calls starts with fixed registers,
         CHECK(seen->ebp == 0u);
     }
     CHECK(r.registers_survive);   // and the guest code that made the host call gets its own back
+}
+
+TEST_CASE("stack switch: a host call's save area keeps the guest's ECX, and 0 where EAX and EDX were (spec M14-D10)") {
+    const Results r = run_root();
+    CHECK(r.save_area.eax == 0u);
+    CHECK(r.save_area.ecx == 0x0C0C0C0Cu);
+    CHECK(r.save_area.edx == 0u);
 }
 
 TEST_CASE("stack switch: call_guest runs a function outside the guest code range where it is called") {

@@ -49,7 +49,8 @@ struct Direct<F, C> {
     // What the hybrid host's register-keeping entry and its stack switch leave below the caller's return address at E
     // (host/patch/register_keeper.cpp, libs/xkrnl/src/x86/stack_switch.cpp; run_game_row lists them), as one block,
     // from its lowest address:
-    //   +0                 the switch's save area: EDX, ECX, EAX, EDI, ESI, EBP;
+    //   +0                 the switch's save area: EDX, ECX, EAX, EDI, ESI, EBP, with 0 written over EDX and EAX
+    //                      (the switch does so, spec M14-D10);
     //   +24                the switch's target slot, zeroed;
     //   +28                the keeper's CALL's return address, zeroed (run_game_row's keeper_return);
     //   +32                the copies of the stack arguments;
@@ -109,9 +110,9 @@ struct Direct<F, C> {
         // The block. With no observer the order of these writes cannot be seen: they do not overlap, and nothing runs
         // until all of them are done.
         const uint32_t block = entry_sp - kBlockBytes;
-        store(base, block + 0, edx);
+        store(base, block + 0, 0);   // the save area's EDX and EAX: 0, as the switch writes them (run_game_row)
         store(base, block + 4, ecx);
-        store(base, block + 8, eax);
+        store(base, block + 8, 0);
         store(base, block + 12, cpu.edi);
         store(base, block + 16, cpu.esi);
         store(base, block + 20, cpu.ebp);

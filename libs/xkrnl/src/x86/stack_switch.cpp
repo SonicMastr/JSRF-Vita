@@ -52,8 +52,12 @@ bool make_tls_slot() {
 //   3. Build a frame on the host stack: kArgDwords argument dwords copied from the guest stack, then the save-area
 //      pointer, the old host_sp and guest_sp, and the state pointer. host_sp/guest_sp move below the frames in use,
 //      so nested entries and call_guest calls stack up below them.
-//   4. Keep the guest's MXCSR, restore EAX, ECX, EDX (register arguments) and CALL the target with ESP at the copied
-//      arguments.
+//   4. Keep the guest's MXCSR, restore EAX, ECX, EDX (register arguments), write 0 over the save area's EAX and EDX
+//      and CALL the target with ESP at the copied arguments. The save area stays on the guest stack, where the game
+//      may read it later as stale stack (0x00067B60 copies a 720-byte stack struct of its caller, unwritten fields
+//      included, into the heap), and EAX and EDX are often what the last host function left there: this build's
+//      compiler's values (spec M4b-R6), which the native host cannot leave. So both hosts leave 0 in those two slots
+//      (spec M14-D10); ECX after a host call is the guest's own (step 5), so its slot keeps it.
 //   5. ESP - (frame base) is what the callee popped. Put the guest's MXCSR back: the host function's own SSE math
 //      raises sticky flags (PE, DE) that the game would read later (0x0015F0F0 stores MXCSR in a hashed global), and
 //      the native host's host functions never touch the guest's MXCSR (spec M14-D10). Put host_sp/guest_sp back, move
@@ -116,6 +120,8 @@ extern "C" __declspec(naked) void xkrnl_guest_entry_common() {
         mov edx, [esi]
         mov ecx, [esi+4]
         mov eax, [esi+8]
+        mov dword ptr [esi], 0           ; the save area's EDX and EAX: residue the native host leaves as 0 too
+        mov dword ptr [esi+8], 0
         call dword ptr [esi+24]
         ; back: ESI and EDI survived (callee-saved), EAX/EDX hold the result
         ldmxcsr dword ptr [edi+144]      ; the guest's MXCSR, without the host function's flags

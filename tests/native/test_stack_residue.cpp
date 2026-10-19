@@ -77,9 +77,10 @@ TEST_CASE("native stack residue batching preserves unaligned bytes and tracking 
         // Every first write observes the old bytes; the final overwrite
         // observes the copied argument, proving the hook precedes mutation.
         for (auto value : before) CHECK(value == 0xCCCCCCCC);
-        CHECK(game::recomp::load32(keeper - 28) == 0xD0D0D0D0);
+        // The switch's save area keeps ECX, and 0 where EDX and EAX were (spec M14-D10).
+        CHECK(game::recomp::load32(keeper - 28) == 0);
         CHECK(game::recomp::load32(keeper - 24) == 0xC0C0C0C0);
-        CHECK(game::recomp::load32(keeper - 20) == 0xA0A0A0A0);
+        CHECK(game::recomp::load32(keeper - 20) == 0);
         CHECK(game::recomp::load32(keeper - 16) == 0x71717171);
         CHECK(game::recomp::load32(keeper - 12) == 0x51515151);
         CHECK(game::recomp::load32(keeper - 8) == 0xB0B0B0B0);

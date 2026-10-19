@@ -112,11 +112,12 @@ void run_adapter(Cpu& c, xkrnl::NativeEntry entry) {
     // xkrnl_guest_entry_common), so the two hosts' runs hash alike (spec M14-D10): the game reads stack it never wrote
     // (MSVC's `push ecx` reserves a local; 0x0006EA90 copies a part-filled stack buffer into the heap), and what it
     // reads there is what host calls left. Below the return address at ESP the switch pushes the target, zeroed on
-    // the way out, and its save area: EBP, ESI, EDI, EAX, ECX, EDX. Guest code a host function calls (an APC, a DPC as
-    // the virtual clock moves) runs below the save area.
+    // the way out, and its save area: EBP, ESI, EDI, EAX, ECX, EDX, with 0 written over EAX and EDX before the call
+    // (they often hold what the last host function left, which differs between the hosts, below). Guest code a host
+    // function calls (an APC, a DPC as the virtual clock moves) runs below the save area.
     const uint32_t ret_slot = c.esp;
     const uint32_t ret = game::recomp::load32(ret_slot);
-    const uint32_t saved[] = {c.edx, c.ecx, c.eax, c.edi, c.esi, c.ebp, 0};
+    const uint32_t saved[] = {0, c.ecx, 0, c.edi, c.esi, c.ebp, 0};
     store_stack_words(ret_slot - sizeof saved, saved);
     xkrnl::GuestFrame frame;
     frame.eax = c.eax;
@@ -129,8 +130,10 @@ void run_adapter(Cpu& c, xkrnl::NativeEntry entry) {
     // would have left ESP), over the last argument, and with ECX pointing at it. EAX and EDX differ on purpose: the
     // hybrid switch leaves the host function's own (whatever its compiler left there for a void or 32-bit result,
     // spec M4b-R6), which no other host can reproduce, so here EDX comes back as it was unless the result is 64 bits,
-    // and EAX unless the result is in it. No caller reads them (MSVC treats them as clobbered by a call), and the
-    // cross-host compare shows no game code copying them to memory.
+    // and EAX unless the result is in it. No caller reads them (MSVC treats them as clobbered by a call), but the next
+    // host call's save area did keep them on the guest stack, where save_game.txt's save copied one into the heap at
+    // frame 5033 (0x00067B60 copies a 720-byte stack struct, unwritten fields included): so both hosts write 0 over the
+    // save area's EAX and EDX (above). A game function that pushes such a register itself would still differ.
     const uint32_t popped = frame.esp - ret_slot - 4;
     game::recomp::store32(ret_slot + popped, ret);
     c.eax = frame.eax;
@@ -150,7 +153,7 @@ void run_game_row(Cpu& c, xkrnl::NativeEntry entry, const xkrnl::CallShape& shap
     //   - copies of the stack arguments, the last one zeroed when the callee pops them (the switch moved the keeper's
     //     return address there, and the keeper zeroes it);
     //   - the keeper's CALL's return address, zeroed;
-    //   - the switch's target slot, zeroed, and its save area: EBP, ESI, EDI, EAX, ECX, EDX.
+    //   - the switch's target slot, zeroed, and its save area: EBP, ESI, EDI, EAX (0), ECX, EDX (0).
     // Guest code the function calls (XAPI's SetLastError) runs below that. The keeper then gives back ECX, EDX unless
     // the result is 64 bits, and EAX unless the result is there, and returns as the original's RET n would.
     const uint32_t e = c.esp;
@@ -166,7 +169,7 @@ void run_game_row(Cpu& c, xkrnl::NativeEntry entry, const xkrnl::CallShape& shap
     }
     copy_stack_arguments(p - args, e + 4, args);
     const uint32_t keeper_return = p - args - 4;
-    const uint32_t saved[] = {edx, ecx, eax, c.edi, c.esi, c.ebp, 0, 0};
+    const uint32_t saved[] = {0, ecx, 0, c.edi, c.esi, c.ebp, 0, 0};
     store_stack_words(keeper_return - 28, saved);
     xkrnl::GuestFrame frame;
     frame.eax = eax;

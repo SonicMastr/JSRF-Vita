@@ -112,7 +112,8 @@ TEST_CASE("translated code reaches a host function by address through its adapte
 
 TEST_CASE("a host call leaves the guest stack and ECX as the hybrid host's stack switch does (spec M14-D10)") {
     // libs/xkrnl/src/x86/stack_switch.cpp, xkrnl_guest_entry_common: below the return address the target (zeroed on
-    // the way out) and the save area EBP, ESI, EDI, EAX, ECX, EDX; nested guest calls below that; the return address
+    // the way out) and the save area EBP, ESI, EDI, EAX, ECX, EDX, with 0 written over EAX and EDX (what the last host
+    // function left in them differs between the hosts, spec M4b-R6); nested guest calls below that; the return address
     // moved up by the bytes the callee popped, and ECX pointing at it. Translated code that reads stack it never wrote
     // then reads the same bytes on both hosts.
     FixtureTranslation f;
@@ -137,9 +138,9 @@ TEST_CASE("a host call leaves the guest stack and ECX as the hybrid host's stack
     CHECK(game::recomp::load32(ret_slot - 8) == 0x0B0B0B0B);
     CHECK(game::recomp::load32(ret_slot - 12) == 0x05050505);
     CHECK(game::recomp::load32(ret_slot - 16) == 0x0D0D0D0D);
-    CHECK(game::recomp::load32(ret_slot - 20) == 0x0A0A0A0A);
+    CHECK(game::recomp::load32(ret_slot - 20) == 0);   // EAX's slot
     CHECK(game::recomp::load32(ret_slot - 24) == 0x0C0C0C0C);
-    CHECK(game::recomp::load32(ret_slot - 28) == 0x0E0E0E0E);
+    CHECK(game::recomp::load32(ret_slot - 28) == 0);   // EDX's slot
     CHECK(g_inner_esp == ret_slot - 28);
     CHECK(game::recomp::load32(ret_slot + 8) == 0x00012345);   // RET 8 moved it over the last argument
     CHECK(game::recomp::load32(ret_slot + 4) == 5);
@@ -300,7 +301,8 @@ void check_game_override_call(FixtureTranslation& f) {
         0, 7,                         // e-12, e-16: the argument copies; the last one where the switch put the return
         0,                            // e-20: the keeper's CALL's return address, zeroed
         0,                            // e-24: the switch's target slot, zeroed
-        0x0B0B0B0B, 0x05050505, 0x0D0D0D0D, 0x0A0A0A0A, this_address, 0x0E0E0E0E,   // e-28...e-48: the switch's save area
+        0x0B0B0B0B, 0x05050505, 0x0D0D0D0D, 0, this_address, 0,   // e-28...e-48: the switch's save area, EAX and
+                                                                // EDX written over with 0
     };
     for (uint32_t i = 0; i < 12; ++i) {
         INFO("e - ", 4 * (i + 1));
