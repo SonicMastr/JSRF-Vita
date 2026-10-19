@@ -267,7 +267,8 @@ if(JSRF_BUILD_HOST)
     game_hybrid/test_kernel_services.cpp game_hybrid/test_graffiti_footprints.cpp
     game_hybrid/test_graffiti_placement_footprints.cpp
     game_hybrid/test_footprints_text.cpp game_hybrid/test_footprints_support.cpp
-    game_hybrid/test_footprints_text_tasks.cpp game_hybrid/test_recomp_hooks.cpp)
+    game_hybrid/test_footprints_text_tasks.cpp game_hybrid/test_recomp_hooks.cpp
+    game_hybrid/test_x87_store_hardware.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # The footprint templates (spec M12-D6) live in the hybrid's private footprints.h.
   target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/hybrid/src)

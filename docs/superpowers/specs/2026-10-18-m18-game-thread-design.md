@@ -1278,8 +1278,13 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
   integer compares of the operand's magnitude, forced inline, and the whole rule outlined (and `cold`) for the rare
   operands it changes: a denormal (DE), a signalling NaN (quieted) and a store below the format's smallest normal (UE).
   The common test is the `if` arm, marked likely, because GCC at `-Os` lays that arm on the straight path whatever the
-  hint. The translation writes `mem.store_f32(a, x87_fst_f32(c, v))` (format 6). Results and flags are unchanged on
-  every operand (`tests/game/test_recomp_fixtures.cpp`; offline, every float pattern and the double exponent edges).
+  hint. The translation writes `mem.store_f32(a, x87_fst_f32(c, v))` (format 6). Results and flags are the previous
+  rule's on every operand (`tests/game/test_recomp_fixtures.cpp`; offline, every float pattern and the double exponent
+  edges), but for one correction the branch's review found: the rule tested FST m32's tininess before rounding, and
+  the x87 tests it after (M13-D5, amended), so a magnitude in [2^-126 - 2^-151, 2^-126) no longer sets UE. The
+  correction is in the outlined rule only, so the inlined test is unchanged; `tests/game_hybrid/test_x87_store_hardware.cpp`
+  compares the rules with the PC's x87, and offline 100 million operands matched it (FSTP m64's UE on a denormal copy
+  stays M13-D5's documented deviation).
   The cost is text: the Vita's `libgame_recomp.a` grows from 5.36 to 6.14 MB (+14.6%; the ELF's text +7.5%), the
   inline tests and each site's call to the rule, laid out after the function's return; the device A-B decides
   whether the item is kept (pass rule 3).

@@ -667,8 +667,11 @@ uint64_t bits_of_double(double d) {
 
 TEST_CASE("recomp: FLD m64 sets DE on a denormal, FST m32 and FSTP m64 set UE on a tiny inexact value (x87_narrow)") {
     // FLD p[0] (a double), FST it as a float at p+8, FSTP it as a double at p+0x10, FNSTSW AX with the stack empty:
-    // TOP is 0, PE (0x20) is always reported, UE is 0x10 and DE 0x02 (game/recomp/ops.h). The x87 tests tininess before
-    // rounding, and with underflow masked reports it only when the rounded value differs.
+    // TOP is 0, PE (0x20) is always reported, UE is 0x10 and DE 0x02 (game/recomp/ops.h). The x87 detects tininess
+    // after rounding (the value rounded to 24 bits with an unbounded exponent is below 2^-126), and with underflow
+    // masked reports it only when the stored value differs (Intel SDM vol. 1, 4.9.1.5). The status words are the
+    // x87's own: tests/game_hybrid/test_x87_store_hardware.cpp runs the same instructions on the PC's x87. The FSTP m64
+    // adds nothing here: a value it could underflow is a double denormal, which FST m32 has already flagged.
     struct Case {
         uint64_t input;
         uint32_t single;     // the float FST m32 stores
@@ -682,8 +685,14 @@ TEST_CASE("recomp: FLD m64 sets DE on a denormal, FST m32 and FSTP m64 set UE on
         {bits_of_double(std::ldexp(1.0, -130)), 0x00080000u, 0x0020, "a float denormal that fits: tiny but exact"},
         {bits_of_double(std::ldexp(1.0, -130) + std::ldexp(1.0, -160)), 0x00080000u, 0x0030,
          "tiny and inexact as a float"},
-        {bits_of_double(std::ldexp(1.0, -126) - std::ldexp(1.0, -151)), 0x00800000u, 0x0030,
-         "rounds up to FLT_MIN: tiny before rounding"},
+        {bits_of_double(std::ldexp(1.0, -126) - std::ldexp(1.0, -151)), 0x00800000u, 0x0020,
+         "2^-126 - 2^-151: 24 bits round it to FLT_MIN (a tie, to even), so it is not tiny after rounding: no UE"},
+        {0x380FFFFFEFFFFFFFull, 0x00800000u, 0x0030,
+         "just below 2^-126 - 2^-151: stored as FLT_MIN, but 24 bits round it to 2^-126 - 2^-150, which is tiny"},
+        {bits_of_double(std::ldexp(1.0, -126) - std::ldexp(1.0, -150)), 0x00800000u, 0x0030,
+         "2^-126 - 2^-150: 24 bits hold it (tiny), and as a denormal it ties to FLT_MIN"},
+        {bits_of_double(std::ldexp(1.0, -126) - std::ldexp(1.0, -149)), 0x007FFFFFu, 0x0020,
+         "the largest float denormal: tiny but exact"},
         {bits_of_double(-std::ldexp(1.0, -150)), 0x80000000u, 0x0030, "half the smallest float denormal: ties to -0"},
         {0x0000000000000001ull, 0x00000000u, 0x0032, "the smallest double denormal: DE, then UE"},
         {0x800FFFFFFFFFFFFFull, 0x80000000u, 0x0032, "the largest negative double denormal"},
@@ -705,11 +714,15 @@ TEST_CASE("recomp: FLD m64 sets DE on a denormal, FST m32 and FSTP m64 set UE on
     }
 }
 
-TEST_CASE("recomp: FSTP m64 sets UE for a denormal double only (x87_fst_f64)") {
-    // The translation's values are doubles, so one in the double denormal range was rounded there: the store sets UE
-    // for it and for nothing else, not for zero, the smallest normal, an infinity or a NaN (game/recomp/ops.h). The
-    // NaNs are quiet: FLD quiets a signalling one, so no store sees one (and a 32-bit x86 build returns a double in
-    // ST0, whose load would quiet it here too).
+TEST_CASE("recomp: FSTP m64 sets UE for every denormal double, the rule's documented approximation (x87_fst_f64)") {
+    // Not the x87's behaviour, a known deviation (spec M13-D5, AGENTS.md "Recompiling game code"). The x87 sets UE on
+    // FSTP m64 only when the store rounds: its register's 15-bit exponent holds a denormal double's value exactly, so
+    // FLD m64 of a denormal stored back, or an exact product, sets none (tests/game_hybrid/test_x87_store_hardware.cpp
+    // shows it on the PC's x87), while an inexact result rounded into the denormal range sets it. The translation's
+    // value is a double already: it cannot show whether the x87's value was exact, and the rule sets UE for every
+    // denormal double and for nothing else, not for zero, the smallest normal, an infinity or a NaN
+    // (game/recomp/ops.h). The NaNs are quiet: FLD quiets a signalling one, so no store sees one (and a 32-bit x86
+    // build returns a double in ST0, whose load would quiet it here too).
     const std::pair<uint64_t, bool> cases[] = {
         {0x0000000000000001ull, true},  {0x000FFFFFFFFFFFFFull, true},  {0x8000000000000001ull, true},
         {0x0008000000000000ull, true},  {0x0000000000000000ull, false}, {0x8000000000000000ull, false},
@@ -726,8 +739,10 @@ TEST_CASE("recomp: FSTP m64 sets UE for a denormal double only (x87_fst_f64)") {
 }
 
 namespace {
-// The x87 helpers' rules as they were written before spec M18 T5.2 split each into an inlined test and an outlined
-// rest (game/recomp/ops.h): the reference the split must equal, on every operand.
+// The x87 helpers' rules written as one function each (game/recomp/ops.h splits each into an inlined test and an
+// outlined rest, spec M18 T5.2): the reference the split must equal, on every operand. The float store's UE is the
+// x87's: tiny after rounding to 24 bits with an unbounded exponent, which to nearest is a magnitude below
+// 2^-126 - 2^-151 (0x380FFFFFF0000000), and inexact.
 double reference_f32(uint16_t& status, uint32_t bits) {
     if ((bits & 0x7F800000u) == 0 && (bits & 0x007FFFFFu) != 0) status |= rc::kX87Denormal;
     if ((bits & 0x7FFFFFFFu) > 0x7F800000u) bits |= 0x00400000u;
@@ -740,7 +755,8 @@ double reference_f64(uint16_t& status, uint64_t bits) {
 }
 float reference_fst_f32(uint16_t& status, double v) {
     const float f = float(v);
-    if (v != 0.0 && std::fabs(v) < 1.17549435082228750797e-38 && double(f) != v) status |= rc::kX87Underflow;
+    if (v != 0.0 && std::fabs(v) < std::ldexp(1.0, -126) - std::ldexp(1.0, -151) && double(f) != v)
+        status |= rc::kX87Underflow;
     return f;
 }
 void reference_fst_f64(uint16_t& status, double v) {

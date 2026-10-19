@@ -132,8 +132,9 @@ inline uint16_t x87_compare(double a, double b) {
 //   it set and nothing tracks it.
 // - DE (denormal operand, 0x02): an x87 instruction whose memory operand is a denormal float or double sets it
 //   (x87_f32, x87_f64).
-// - UE (underflow, 0x10): a store whose value is below the destination's smallest normal and rounds (x87_fst_f32,
-//   x87_fst_f64).
+// - UE (underflow, 0x10): a store that underflows (x87_fst_f32, x87_fst_f64): its value, rounded with an unbounded
+//   exponent, is below the destination's smallest normal, and the stored value is inexact. A double store sets it for
+//   every denormal double, a documented approximation (spec M13-D5; see x87_fst_f64).
 // - IE, ZE and OE (invalid, division by zero, overflow) are not tracked.
 // The hybrid host keeps the FPU's own flags and these the same in both directions at every crossing (M13-D11).
 constexpr uint16_t kX87Precision = 0x0020;
@@ -216,25 +217,35 @@ JSRF_RC_X87_INLINE double x87_f64(Cpu& c, uint64_t bits) {
     return x87_f64_rule(c, bits);
 }
 
-// FST/FSTP to single or double format: the value converted, and UE when it is below the format's smallest normal and
-// does not fit exactly (the x87 tests tininess before rounding; masked, it reports underflow only for an inexact
-// result). The translation writes the result through its own Memory: `mem.store_f32(address, x87_fst_f32(c, v))`, so
-// a native build's store is DirectMemory's, from the base in a register (spec M16-D9).
+// FST/FSTP to single or double format: the value converted, and UE when the store underflows. The translation writes
+// the result through its own Memory: `mem.store_f32(address, x87_fst_f32(c, v))`, so a native build's store is
+// DirectMemory's, from the base in a register (spec M16-D9).
+// The x87 detects tininess after rounding: the value rounded to the destination's precision with an unbounded
+// exponent is not zero and below the smallest normal (Intel SDM vol. 1, 4.9.1.5); with underflow masked it reports UE
+// only when the stored, denormalized value is also inexact. To 24 bits and to nearest (FST's only rounding in the
+// translation, spec M13-D5), a magnitude rounds below FLT_MIN (2^-126) exactly when it is below 2^-126 - 2^-151
+// (0x380FFFFFF0000000): the midpoint between 2^-126 and the largest 24-bit value under it, 2^-126 - 2^-150, which ties
+// to 2^-126 (the even one). From there up to FLT_MIN a value is not tiny, though stored as a denormal it may round, so
+// it sets no UE (tests/game_hybrid/test_x87_store_hardware.cpp checks this rule against the PC's x87).
 JSRF_RC_X87_OUTLINED float x87_fst_f32_rule(Cpu& c, double v) {
     const float f = float(v);
-    if (v != 0.0 && std::fabs(v) < 1.17549435082228750797e-38 && double(f) != v) c.x87_status |= kX87Underflow;
+    const uint64_t magnitude = bits_of(v) & 0x7FFFFFFFFFFFFFFFull;
+    if (magnitude != 0 && magnitude < 0x380FFFFFF0000000ull && double(f) != v) c.x87_status |= kX87Underflow;
     return f;
 }
 // Only a value that is not zero and below FLT_MIN can underflow: a magnitude from 1 to just below FLT_MIN's double,
-// 2^-126 = 0x3810000000000000 (exponent field 1023 - 126 = 897). The compare takes 1 off first, so zero's magnitude
-// wraps to the top; an infinity or a NaN is above.
+// 2^-126 = 0x3810000000000000 (exponent field 1023 - 126 = 897), goes to the rule, which decides the rest. The compare
+// takes 1 off first, so zero's magnitude wraps to the top; an infinity or a NaN is above.
 JSRF_RC_X87_INLINE float x87_fst_f32(Cpu& c, double v) {
     const uint64_t magnitude = bits_of(v) & 0x7FFFFFFFFFFFFFFFull;
     if (JSRF_RC_X87_COMMON(magnitude - 1u >= 0x380FFFFFFFFFFFFFull)) return float(v);
     return x87_fst_f32_rule(c, v);
 }
-// The value is already a double: one in the denormal range (a magnitude from 1 to the largest fraction) was rounded
-// there, as the store would round it.
+// The value is already a double, and UE is set for every one in the denormal range (a magnitude from 1 to the largest
+// fraction). That is the rule's approximation, a documented deviation (spec M13-D5): the x87's register has a 15-bit
+// exponent, so it holds such a value exactly, and its FSTP m64 sets UE only when the store must round. A rounded
+// arithmetic result does set it; a denormal double loaded and stored back, or an exact result, sets none. A double
+// cannot show whether the x87's value was exact.
 JSRF_RC_X87_INLINE double x87_fst_f64(Cpu& c, double v) {
     const uint64_t magnitude = bits_of(v) & 0x7FFFFFFFFFFFFFFFull;
     if (JSRF_RC_X87_COMMON(magnitude - 1u >= 0x000FFFFFFFFFFFFFull)) return v;
