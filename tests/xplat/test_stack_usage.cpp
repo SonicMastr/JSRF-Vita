@@ -4,6 +4,8 @@
 #if defined(_WIN32)
 #include <windows.h>
 
+#include <thread>
+
 TEST_CASE("host stack budget: full-width bounds contain the calling stack and have committed pages") {
     uintptr_t low = 0, high = 0;
     REQUIRE(xplat_thread_host_stack_range(&low, &high) == 1);
@@ -14,6 +16,19 @@ TEST_CASE("host stack budget: full-width bounds contain the calling stack and ha
     REQUIRE(xplat_stack_committed_bytes(low, high, &bytes) == 1);
     CHECK(bytes > 0);
     CHECK(bytes <= high - low);
+    // An OS thread's range is its whole reservation, the pages the stack may still grow into included, on the main
+    // thread and on any other (the stack-block case is tests/xkrnl/test_stack_switch.cpp's).
+    auto whole_reservation = [] {
+        uintptr_t lo = 0, hi = 0;
+        MEMORY_BASIC_INFORMATION info{};
+        if (xplat_thread_host_stack_range(&lo, &hi) != 1 || !VirtualQuery(&info, &info, sizeof info)) return false;
+        return lo == reinterpret_cast<uintptr_t>(info.AllocationBase) && reinterpret_cast<uintptr_t>(&info) < hi;
+    };
+    CHECK(whole_reservation());
+    bool other = false;
+    std::thread t([&] { other = whole_reservation(); });
+    t.join();
+    CHECK(other);
 }
 
 TEST_CASE("host stack budget: committed scan excludes holes and counts guard pages") {

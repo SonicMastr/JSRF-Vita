@@ -460,4 +460,61 @@ TEST_CASE("stack switch: guest_stack_below_entry names the guest stack below the
     CHECK(g_scrub.above[3] == 0x33333333u);
 }
 
+namespace {
+
+// ---- Host stack ranges on the block (spec M18-D4.1's entry check): host code on a thread's stack block reports its
+// host stack exactly, [host_low, host_high), not the arena below it. The arena is one allocation with the XBE image, so
+// the allocation's base would make the "front" range cover every thread whose block lies lower.
+struct HostRange {
+    bool ok = false;
+    uintptr_t low = 0, high = 0;            // what xplat_thread_host_stack_range said
+    uintptr_t host_low = 0, host_high = 0;  // the thread's host stack (ThreadStacks)
+    uintptr_t local = 0;                    // a local of the host function
+};
+HostRange g_first_range, g_second_range;
+HostRange* g_range_out = nullptr;
+int(XBOXAPI* g_range_stub)(int) = nullptr;
+
+int XBOXAPI host_records_range(int) {
+    HostRange& r = *g_range_out;
+    r.ok = xplat_thread_host_stack_range(&r.low, &r.high) == 1;
+    r.host_low = stacks().sw.host_low;
+    r.host_high = stacks().sw.host_high;
+    r.local = here();
+    return 0;
+}
+
+void XBOXAPI second_range_thread(PVOID) {
+    g_range_out = &g_second_range;
+    g_range_stub(0);
+}
+
+void XBOXAPI range_root(PVOID) {
+    g_range_out = &g_first_range;
+    g_range_stub(0);
+    HANDLE h = 0;
+    PsCreateSystemThreadEx(g(&h), 0, 0, 0, nullptr, code_address(&second_range_thread), 0, FALSE, FALSE, 0);
+    NtWaitForSingleObject(h, FALSE, nullptr);
+    NtClose(h);
+}
+
+}  // namespace
+
+TEST_CASE("stack switch: host code on the block reports its host stack alone, so another thread's entry is foreign") {
+    if (!g_range_stub) g_range_stub = stub_for(&host_records_range);
+    g_first_range = HostRange{};
+    g_second_range = HostRange{};
+    run_thread(code_address(&range_root));
+    for (const HostRange* r : {&g_first_range, &g_second_range}) {
+        REQUIRE(r->ok);
+        CHECK(r->low == r->host_low);
+        CHECK(r->high == r->host_high);
+        CHECK(r->low <= r->local);
+        CHECK(r->local < r->high);
+    }
+    // xd3d8's check_front_entry with the first thread as the front: the second thread's local lies outside its range.
+    const uintptr_t other = g_second_range.local;
+    CHECK((other < g_first_range.low || other >= g_first_range.high));
+}
+
 #endif  // _M_IX86
