@@ -317,3 +317,9 @@ installed). Nothing ran on the devkit.
    spec M13-D6 and is not taken here. With `0x0015F600`-`0x0015F800` left out, every-call A/B of every other
    translation over the route's first 200 virtual seconds (to frame 11,400, where the broadcast begins) found no
    difference.
+   Later on the route a second function shows the same deviation (M18 T5.3's checks, 2026-10-19, every 64th call,
+   scrubbed): with `0x0015F600`-`0x0015F800` left out, `--ab recompiled` stops at `f_0015F3F0` call 83,328 (frame
+   13,698) on the same DE and UE flags. Its own SSE work leaves those flags in the original's MXCSR, as `0x0015F6B0`'s
+   does, and the translation does not collect them. With `0x0015F000`-`0x0015F800` left out the stage runs to its end (all 25,475 frames): 2,635,585
+   comparisons of 930 functions, no difference, and the hash log equals the `--recompiled all` run's. Leave that range
+   out of A/B on this route until M13-D6 decides whether the translation tracks DE and UE.
