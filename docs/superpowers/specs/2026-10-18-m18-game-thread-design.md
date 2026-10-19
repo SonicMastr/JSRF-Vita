@@ -1152,6 +1152,33 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
 - **Host crossings.** T0b counts them, and S15's harness measures the bridge's cost. When their product passes G3,
   the specialized native entries (`specs/2026-10-15-m16-specialized-native-entries.md`: +152 KB of text, never
   measured) are measured for the rows with the most calls.
+  - **T5.1, built.** The T6 profile (`notes/2026-10-18-m18-t6-profile.md` §3) put row crossings past G3 in every
+    window: 30,163 a tick in heavy and 32,544 in the stage at 0.36-0.42 µs, 11.9 and 11.7 ms, plus a `sceClibMemcpy`
+    of the argument bytes each. Every override-list row's slot now runs its compile-time bridge,
+    `native::run_typed_game_row<F, C>` (`host_native/runtime/typed_game_row.h`, the `JSRF_ROW` expansion in
+    `game_overrides.cpp`): the M14-D10 residue as one block of fixed-size moves from the base read once, the
+    arguments read with xkrnl's layout and conversions, the function called directly, and `run_game_row` itself when
+    a write observer is installed. `run_adapter` stores its save area word by word. The bridge files compile with the
+    vectorizers off (`JSRF_BRIDGE_OPTIONS`): GCC 15.2 at -O3 moved a bridge's argument pair through a NEON register
+    and back to a core register, and built `run_adapter`'s save area with `vtbl` and lane stores.
+  - **Measured on the PC** (`tools/bridge_bench`, GCC 13.3 -O3, Ryzen 9 7950X, one pinned core of a loaded machine;
+    a crossing's cost over the function called directly, the mean of eleven hot rows): the generic bridge 21.3-21.7
+    ns, the compile-time bridge 7.0 ns (0.33 of it; 11-22 ns saved per crossing by row); an XDK crossing through
+    `run_adapter` 25.6-27.2 ns before, 13.0-14.3 ns after (0.52). On the Vita's compiler the `max_float` bridge is 45
+    instructions with no vector instruction and no library call. Text: `game_overrides.o` grows from 40,054 to
+    109,130 bytes (+69 KB for 318 bridges); bss +8 KB (one pointer in each of the 2,048 override records).
+  - **Expected on the device (estimate, not measured):** a row crossing at 0.33-0.50 of its T6 price saves 0.20-0.28
+    µs, and an XDK crossing about half of `run_adapter`'s time: heavy 6.6-8.6 ms a tick (of 93.8), Dogenzaka stage
+    6.1-8.1 ms (of 64.0), garage talk 1.1-1.5 ms (of 20.8), free roam 1.5-1.9 ms (of 25.4), before the removed
+    `sceClibMemcpy` calls, which the T6 profile counts in the shared code. The device run decides it (pass rule 3).
+  - **Exactness.** `tests/native/test_typed_game_row.cpp` compares the bridges for every parameter and result kind at
+    four alignments, with and without an observer (its writes and their order included). `integration_native` (new
+    game with no row and with every row, garage free roam, the Dogenzaka stage), a hash compare of
+    `fast_route213.txt` (3,597 frames) and the Linux GCC and Clang builds on `new_game.txt` (3,597 frames) match the
+    hybrid host. `save_game.txt` matches the previous jsrf-native frame for frame (5,995 frames); both diverge from
+    the hybrid host at frame 5033 (tick 5299), in two heap dwords at 0x05CABF84 and 0x05CABF88 that the hybrid host
+    holds as 0x0408F690 and 0x040DFDE8 and jsrf-native as 0, during the save's file calls: a difference that predates
+    T5.1.
 - **Barriers.** A per-function `dmb` count over the Vita ELF [facts §8]. A barrier on a per-call path is removed only
   with a written argument that the ordering stays the same.
 
