@@ -67,6 +67,34 @@ typedef enum xplat_priority {
 /* Sets the calling thread's scheduling priority. */
 int xplat_thread_set_priority(xplat_priority priority);
 
+/* ---- Thread placement (spec M18-D5) ------------------------------------------------------------------------ */
+
+/* Where a thread runs: on the PS Vita a raw priority and a CPU mask, elsewhere one of the four levels.
+ *   vita_priority: 64 (highest) to 191; 64-127 are per-CPU individual queues, 128-191 the common queue (VitaSDK
+ *                  thread.h; the SDK System guide's scheduler). 0 at creation means the creating thread's priority, as
+ *                  SDL's Vita threads are made (external/SDL/src/thread/vita/SDL_systhread.c), and in a change "leave it".
+ *   vita_cpu_mask: SCE_KERNEL_CPU_MASK_USER_0 (0x10000) << n, or their sum; 0 = every CPU. Fixed once the thread runs.
+ *   desktop_level: the level on a desktop, which ignores the Vita fields. */
+typedef struct xplat_placement {
+    int vita_priority;
+    uint32_t vita_cpu_mask;
+    xplat_priority desktop_level;
+} xplat_placement;
+/* xplat_thread_create with a placement. On the PS Vita xplat calls sceKernelCreateThread itself (src/vita/
+ * thread_placed.cpp), because SDL's Vita threads are always created at the creator's priority on every CPU; desktops
+ * create through SDL and the new thread sets its level before fn runs. The thread is registered for the census as
+ * xplat_thread_create's are. NULL on failure. */
+xplat_thread* xplat_thread_create_placed(xplat_thread_fn fn, void* arg, size_t stack_size, const char* name,
+                                         xplat_placement placement);
+/* Changes another running thread's priority (any xplat thread): the PS Vita by its UID (sceKernelChangeThreadPriority,
+ * vita_priority; its CPUs cannot change), Windows by SetThreadPriority (desktop_level, SDL's mapping), POSIX not at all
+ * (it accepts the call). 1 on success. */
+int xplat_thread_set_priority_of(xplat_thread* thread, xplat_placement placement);
+/* Sets the calling thread's priority from a placement: the Vita's raw priority (nothing when it is 0), a desktop's
+ * level. For threads xplat did not create, which raise or lower themselves (the Vita's render thread, SDL's audio
+ * thread). 1 on success. */
+int xplat_thread_set_own_placement(xplat_placement placement);
+
 /* Ends the calling thread at once, from any call depth (per-OS: SDL3 can only end a thread by returning from
  * its function). The thread must have been detached; joining it afterwards is not supported. */
 XPLAT_NORETURN void xplat_thread_exit(int code);

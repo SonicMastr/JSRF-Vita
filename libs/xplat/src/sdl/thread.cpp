@@ -6,6 +6,7 @@
 #include <thread>
 #include <type_traits>
 
+#include "common/thread_handle.h"
 #include "common/thread_registry.h"
 #include "xplat/xplat.h"
 
@@ -14,10 +15,8 @@
 static_assert(std::is_same_v<xplat_thread_fn, SDL_ThreadFunction>,
               "xplat_thread_fn must match SDL_ThreadFunction (calling convention included)");
 
-// Wraps SDL's handle so the C API does not expose SDL types.
-struct xplat_thread {
-    SDL_Thread* sdl = nullptr;
-};
+// xplat_thread wraps SDL's handle so the C API does not expose SDL types (common/thread_handle.h); on the PS Vita it may
+// instead be a thread xplat created itself (src/vita/thread_placed.cpp).
 
 extern "C" xplat_thread* xplat_thread_create(xplat_thread_fn fn, void* arg, size_t stack_size, const char* name) {
     SDL_PropertiesID props = SDL_CreateProperties();
@@ -32,10 +31,15 @@ extern "C" xplat_thread* xplat_thread_create(xplat_thread_fn fn, void* arg, size
     // The census (spec M18-D1): every SDL backend sets the thread's id on the creating thread (the Vita's is the
     // SceUID, src/thread/vita/SDL_systhread.c), and it equals what SDL_GetCurrentThreadID returns inside the thread.
     xplat::detail::register_thread(SDL_GetThreadID(t), name ? name : "xplat");
-    return new xplat_thread{t};
+    auto* thread = new xplat_thread;
+    thread->sdl = t;
+    return thread;
 }
 
 extern "C" int xplat_thread_join(xplat_thread* thread) {
+#if defined(__vita__)
+    if (thread->placed) return xplat::detail::placed_join(thread);
+#endif
     int status = 0;
     const SDL_ThreadID id = SDL_GetThreadID(thread->sdl);
     SDL_WaitThread(thread->sdl, &status);
@@ -45,9 +49,58 @@ extern "C" int xplat_thread_join(xplat_thread* thread) {
 }
 
 extern "C" void xplat_thread_detach(xplat_thread* thread) {
+#if defined(__vita__)
+    if (thread->placed) {
+        xplat::detail::placed_detach(thread);
+        return;
+    }
+#endif
     SDL_DetachThread(thread->sdl);
     delete thread;
 }
+
+extern "C" int xplat_thread_set_priority_of(xplat_thread* thread, xplat_placement placement) {
+    if (!thread) return 0;
+#if defined(__vita__)
+    const uint64_t id = thread->placed ? xplat::detail::placed_id(thread) : uint64_t(SDL_GetThreadID(thread->sdl));
+#else
+    const uint64_t id = uint64_t(SDL_GetThreadID(thread->sdl));
+#endif
+    return xplat::detail::set_thread_priority_by_id(id, placement);
+}
+
+#if !defined(__vita__)
+namespace {
+
+// A desktop's placed thread (spec M18-D5): SDL creates it, and it sets its level before its function runs, since SDL
+// takes no priority at creation. The Vita's own creation is src/vita/thread_placed.cpp.
+struct DesktopStart {
+    xplat_thread_fn fn;
+    void* arg;
+    xplat_priority level;
+};
+
+int SDLCALL run_at_level(void* data) {
+    const DesktopStart start = *static_cast<DesktopStart*>(data);
+    delete static_cast<DesktopStart*>(data);
+    xplat_thread_set_priority(start.level);
+    return start.fn(start.arg);
+}
+
+}  // namespace
+
+extern "C" xplat_thread* xplat_thread_create_placed(xplat_thread_fn fn, void* arg, size_t stack_size, const char* name,
+                                                    xplat_placement placement) {
+    auto* start = new DesktopStart{fn, arg, placement.desktop_level};
+    xplat_thread* thread = xplat_thread_create(&run_at_level, start, stack_size, name);
+    if (!thread) delete start;
+    return thread;
+}
+
+extern "C" int xplat_thread_set_own_placement(xplat_placement placement) {
+    return xplat_thread_set_priority(placement.desktop_level);
+}
+#endif
 
 extern "C" uint64_t xplat_thread_current_id(void) {
     return SDL_GetCurrentThreadID();

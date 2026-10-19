@@ -25,6 +25,7 @@ if(WIN32)
     src/win32/cpu_relax.cpp
     src/win32/thread_sample.cpp
     src/win32/stack_range.cpp
+    src/win32/thread_priority.cpp
     src/common/census_none.cpp)
 elseif(VITA)
   # The PS Vita (spec M13 §3, M15): no SDL video (the GLES2 backend owns the display through vitaGL), virtual memory
@@ -39,6 +40,7 @@ elseif(VITA)
     src/vita/stack_range.cpp
     src/vita/sleep.cpp
     src/vita/census.cpp
+    src/vita/thread_placed.cpp
     src/posix/timers.cpp
     src/posix/cpu_relax.cpp
     src/posix/thread_sample.cpp)
@@ -54,6 +56,7 @@ else()
     src/posix/cpu_relax.cpp
     src/posix/thread_sample.cpp
     src/posix/stack_range.cpp
+    src/posix/thread_priority.cpp
     src/common/census_none.cpp)
 endif()
 target_include_directories(xplat PUBLIC include PRIVATE src)
