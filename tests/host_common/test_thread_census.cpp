@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -136,4 +137,37 @@ TEST_CASE("M18-D1: CensusWindows samples only at window edges and logs a window 
     REQUIRE_FALSE(logged.empty());
     CHECK(logged.front() == "thread census 3-5: 2 frames, ? ticks, 500.00 ms a frame");
     CHECK(census.unfinished_lines() == std::vector<std::string>{"thread census 100-200: not reached"});
+}
+
+TEST_CASE("M18-D10: the thread log names each thread with statistics once, with its priority, CPUs and queue") {
+    std::vector<host::ThreadSample> threads(3);
+    threads[0].id = 0x40010003;
+    threads[0].name = "xbox thread 0x00147FB4";
+    threads[0].has_stats = true;
+    threads[0].priority = 96;
+    threads[0].affinity = 0x10000;
+    threads[1].id = 0x40010005;
+    threads[1].name = "SDL audio";
+    threads[1].has_stats = true;
+    threads[1].priority = 159;
+    threads[1].affinity = 0x70000;
+    threads[2].id = 0x40010007;
+    threads[2].name = "gone";   // no statistics (exited, or a desktop): no line
+    std::set<uint64_t> logged;
+    const std::vector<std::string> first = host::thread_log_lines(threads, &logged);
+    REQUIRE(first.size() == 2);
+    CHECK(first[0] == "thread xbox thread 0x00147FB4: priority 96, cpus 0x00010000, queue individual");
+    CHECK(first[1] == "thread SDL audio: priority 159, cpus 0x00070000, queue common");
+    CHECK(host::thread_log_lines(threads, &logged).empty());   // each thread once at its start
+    host::ThreadSample recorder;
+    recorder.id = 0x40010009;
+    recorder.name = "d3d recorder";
+    recorder.has_stats = true;
+    recorder.priority = 191;
+    threads.push_back(recorder);
+    const std::vector<std::string> later = host::thread_log_lines(threads, &logged);
+    REQUIRE(later.size() == 1);
+    CHECK(later[0] == "thread d3d recorder: priority 191, cpus 0x00000000, queue common");
+    // In a census window every thread is logged again (no set).
+    CHECK(host::thread_log_lines(threads, nullptr).size() == 3);
 }

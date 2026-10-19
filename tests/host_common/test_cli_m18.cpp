@@ -210,3 +210,53 @@ TEST_CASE("M18-D10: --d3d-ring takes a power of two from 64 to 16384 KiB") {
         CHECK(err == "--d3d-ring needs a power of two from 64 to 16384 (KiB)");
     }
 }
+
+TEST_CASE("M18-D5: --thread-layout takes default or m18 on the PS Vita and is refused on a PC build") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_layout == host::ThreadLayout::Default);   // until T3's device session keeps m18
+    CHECK(o->game_cpu == 0);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "m18"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_layout == host::ThreadLayout::M18);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "default"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_layout == host::ThreadLayout::Default);
+    for (const char* bad : {"", "M18", "m17", "none"}) {
+        INFO(bad);
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", bad}, true, err));
+        CHECK(err == "--thread-layout needs default or m18");
+    }
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-layout"}, true, err));
+    CHECK(err == "--thread-layout needs default or m18");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "m18"}, false, err));
+    CHECK(err == "--thread-layout is PS Vita only");
+    // The Vita reads it from jsrf.cfg as a valued option.
+    const ConfigFile cfg("--xbe d.xbe\n--thread-layout m18\n--game-cpu 1\n");
+    o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_layout == host::ThreadLayout::M18);
+    CHECK(o->game_cpu == 1);
+}
+
+TEST_CASE("M18-D5: --game-cpu takes 0 or 1 and needs --thread-layout m18") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "m18", "--game-cpu", "1"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->game_cpu == 1);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--game-cpu", "0", "--thread-layout", "m18"}, true, err);   // either order
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->game_cpu == 0);
+    for (const char* bad : {"", "2", "-1", "x"}) {
+        INFO(bad);
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "m18", "--game-cpu", bad}, true, err));
+        CHECK(err == "--game-cpu needs 0 or 1");
+    }
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--game-cpu", "1"}, true, err));
+    CHECK(err == "--game-cpu needs --thread-layout m18");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "default", "--game-cpu", "1"}, true, err));
+    CHECK(err == "--game-cpu needs --thread-layout m18");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--game-cpu", "1"}, false, err));
+    CHECK(err == "--game-cpu is PS Vita only");
+}

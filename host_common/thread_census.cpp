@@ -5,6 +5,8 @@
 #include <cstdarg>
 #include <cstdio>
 
+#include "thread_layout.h"
+
 namespace host {
 namespace {
 
@@ -42,12 +44,8 @@ const ThreadSample* find_thread(const std::vector<ThreadSample>& threads, uint64
 
 }  // namespace
 
-CensusSample take_census_sample(const rhi::FrameQueue& queue, const RenderLoopCounters& counters, uint64_t frame,
-                                std::optional<uint32_t> tick, uint64_t now_ns) {
-    CensusSample s;
-    s.frame = frame;
-    s.tick = tick;
-    s.now_ns = now_ns;
+std::vector<ThreadSample> sample_registered_threads() {
+    std::vector<ThreadSample> threads;
     xplat_thread_record records[kMaxThreads];
     const size_t registered = xplat_thread_registry(records, kMaxThreads);
     for (size_t i = 0; i < registered && i < kMaxThreads; ++i) {
@@ -63,8 +61,28 @@ CensusSample take_census_sample(const rhi::FrameQueue& queue, const RenderLoopCo
             t.priority = stats.priority;
             t.affinity = stats.affinity;
         }
-        s.threads.push_back(std::move(t));
+        threads.push_back(std::move(t));
     }
+    return threads;
+}
+
+std::vector<std::string> thread_log_lines(const std::vector<ThreadSample>& threads, std::set<uint64_t>* logged) {
+    std::vector<std::string> lines;
+    for (const ThreadSample& t : threads) {
+        if (!t.has_stats) continue;
+        if (logged && !logged->insert(t.id).second) continue;   // logged when it first appeared
+        lines.push_back(format_thread_line(t.name.c_str(), t.priority, t.affinity));
+    }
+    return lines;
+}
+
+CensusSample take_census_sample(const rhi::FrameQueue& queue, const RenderLoopCounters& counters, uint64_t frame,
+                                std::optional<uint32_t> tick, uint64_t now_ns) {
+    CensusSample s;
+    s.frame = frame;
+    s.tick = tick;
+    s.now_ns = now_ns;
+    s.threads = sample_registered_threads();
     xplat_cpu_stats cpus[kMaxCpus] = {};
     const int count = xplat_read_cpu_stats(cpus, kMaxCpus);
     for (int i = 0; i < count; ++i) s.cpus.push_back(CpuSample{cpus[i].idle_us, cpus[i].switches});

@@ -62,14 +62,25 @@ void RunMeasurements::frame_presented(uint64_t frames, uint64_t now_ns) {
         if (pacing::phase_timers().take_window(window))
             log::write(log::Level::Info, "%s", pacing::format_phase_line(window).c_str());
     }
+    // Spec M18-D10's thread log: each thread when it first appears (looked for every kThreadLogFrames frames), on the
+    // platforms with thread statistics (the Vita).
+    if (frames == 1 || frames % kThreadLogFrames == 0) {
+        for (const std::string& line : thread_log_lines(sample_registered_threads(), &logged_threads_))
+            log::write(log::Level::Info, "%s", line.c_str());
+    }
     if (census_.empty() && scenes_.empty()) return;
     // The windows by tick read the game's counter once a frame; the samples are taken only at a window's edges.
     const std::optional<uint32_t> tick = pacing::read_game_tick();
     if (!census_.empty()) {
-        for (const std::string& line : census_.on_frame(frames, tick, [&] {
-                 return take_census_sample(queue_, counters_, frames, tick, now_ns);
-             }))
-            log::write(log::Level::Info, "%s", line.c_str());
+        const std::vector<std::string> closed = census_.on_frame(frames, tick, [&] {
+            return take_census_sample(queue_, counters_, frames, tick, now_ns);
+        });
+        for (const std::string& line : closed) log::write(log::Level::Info, "%s", line.c_str());
+        // A window closed: every thread's placement as it is now, beside the window's lines.
+        if (!closed.empty()) {
+            for (const std::string& line : thread_log_lines(sample_registered_threads(), nullptr))
+                log::write(log::Level::Info, "%s", line.c_str());
+        }
     }
     if (!scenes_.empty()) {
         for (const std::string& line : scenes_.on_frame(frames, tick, [] {

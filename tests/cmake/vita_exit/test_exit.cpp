@@ -27,6 +27,7 @@ void flush() { flushed = true; }
 }
 }
 int sceKernelExitProcess(int result) { throw ProcessExit{result}; }
+extern "C" void xplat_thread_register_current(const char*) {}   // main names itself for the census (spec M18-D5)
 int main() {
     // boot() can refuse startup after VitaGL maps the heap. Returning main would free mapped memory.
     for (const int result : {0, 1, 2}) {

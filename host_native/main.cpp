@@ -9,6 +9,7 @@
 #include "log.h"
 #include "vita/render_thread.h"
 #include <psp2/kernel/processmgr.h>
+#include <xplat/xplat.h>
 #endif
 
 namespace {
@@ -36,7 +37,8 @@ int run(int argc, char** argv) {
     }
 #if defined(__vita__)
     // Spec M18-D5: the render loop runs on a thread made with the layout's render placement, not on this one, whose
-    // CPUs were fixed when the program was linked.
+    // CPUs were fixed when the program was linked. This thread waits for it; the census and the thread log name it.
+    xplat_thread_register_current("main");
     return host::native_host::run_on_render_thread(*options);
 #else
     return host::native_host::boot(*options);

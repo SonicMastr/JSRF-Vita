@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,15 @@ struct CensusSample {
     rhi::FrameQueue::WaitStats waits;
     uint64_t fence_idle_ns = 0;          // RenderLoopCounters::fence_idle_ns
 };
+
+// Every registered thread with its statistics (where the platform has them), as take_census_sample reads them.
+std::vector<ThreadSample> sample_registered_threads();
+
+// Spec M18-D10's thread log: "thread <name>: priority <p>, cpus 0x<mask>, queue <individual|common>"
+// (thread_layout.h format_thread_line) for each thread that has statistics, in registry order. With `logged`, only the
+// threads whose ids are not in it yet, which it then holds: the host logs each thread once when it first appears, and
+// every thread again in each census window. A desktop gives no statistics, so no lines.
+std::vector<std::string> thread_log_lines(const std::vector<ThreadSample>& threads, std::set<uint64_t>* logged);
 
 // Reads the sample from xplat's registry and statistics, the queue and the render loop's counters.
 CensusSample take_census_sample(const rhi::FrameQueue& queue, const RenderLoopCounters& counters, uint64_t frame,

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 
 #include "cli.h"
@@ -22,6 +23,7 @@ bool set_up_measurements(const Options& o, std::string& err);
 class RunMeasurements {
 public:
     static constexpr uint64_t kAudioLineFrames = 600;   // spec M18-D10: the audio line every 600 frames and at exit
+    static constexpr uint64_t kThreadLogFrames = 60;    // spec M18-D10: new threads looked for once a second
 
     // `queue` is the run's frame queue; it must outlive this object (both live until the process ends).
     RunMeasurements(const Options& o, const rhi::FrameQueue& queue);
@@ -39,6 +41,7 @@ private:
     CensusWindows census_;
     SceneWindows scenes_;
     bool phase_timers_;   // --game-phase-timers: log each window the game thread finished
+    std::set<uint64_t> logged_threads_;   // the thread log's threads so far (thread_log_lines)
 };
 
 }  // namespace host

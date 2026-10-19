@@ -174,6 +174,7 @@ const char* const kUsage =
     "            [--d3d-discard (timing runs only)] [--scene-windows <first>-<last>|t<first>-<last>[,...]]\n"
     "            [--frame-digest-log <file> (needs --deterministic)] [--d3d-recorder inline|deferred (deferred needs --deterministic)]\n"
     "            [--d3d-ring <KiB> (a power of two from 64 to 16384)]\n"
+    "            [--thread-layout default|m18 (PS Vita only) [--game-cpu 0|1 (needs --thread-layout m18)]]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -189,6 +190,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     bool have_data = false;
     bool have_catch_up = false;
     bool have_ab_every = false;
+    bool game_cpu_given = false;   // --game-cpu needs --thread-layout m18, given before or after it
     // Defaults that live next to the executable.
     o.userdata = exe_dir / "userdata";
     o.log_file = exe_dir / "jsrf.log";
@@ -402,6 +404,40 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                 err = "--d3d-recorder needs inline or deferred";
                 return std::nullopt;
             }
+            continue;
+        }
+        if (a == "--thread-layout") {
+            // Spec M18-D5: places the Vita's threads by role; a desktop places none (its thread priorities are xplat's
+            // four levels, and no CPU mask is set).
+            if (!gxm_available) {
+                err = "--thread-layout is PS Vita only";
+                return std::nullopt;
+            }
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            if (value == "default") {
+                o.thread_layout = ThreadLayout::Default;
+            } else if (value == "m18") {
+                o.thread_layout = ThreadLayout::M18;
+            } else {
+                err = "--thread-layout needs default or m18";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (a == "--game-cpu") {
+            // Spec M18-D5: the game thread's CPU under --thread-layout m18; the render thread takes the other of CPU0
+            // and CPU1 (CPU2 holds libgxm's display queue and the timer/DPC thread).
+            if (!gxm_available) {
+                err = "--game-cpu is PS Vita only";
+                return std::nullopt;
+            }
+            uint32_t cpu = 0;
+            if (i + 1 >= argc || !parse_bounded(argv[++i], 0, 1, cpu)) {
+                err = "--game-cpu needs 0 or 1";
+                return std::nullopt;
+            }
+            o.game_cpu = int(cpu);
+            game_cpu_given = true;
             continue;
         }
         if (a == "--d3d-ring") {
@@ -702,6 +738,10 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         return std::nullopt;
     }
     // Spec M18-D4.5: deferred mode runs the back a frame late on the game's thread, an identity check only.
+    if (game_cpu_given && o.thread_layout != ThreadLayout::M18) {
+        err = "--game-cpu needs --thread-layout m18";
+        return std::nullopt;
+    }
     if (o.d3d_recorder_deferred && !o.deterministic) {
         err = "--d3d-recorder deferred needs --deterministic";
         return std::nullopt;
