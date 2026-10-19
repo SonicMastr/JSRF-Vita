@@ -225,10 +225,12 @@ void multiply_left(const Matrix* left) {
 }
 
 // 0x001BAE90 (fastcall, ECX): current = current * m, the same affine product the other way round. All of m is read
-// first (MOVUPS, any alignment); the current matrix's row i is read just before it is stored.
+// first (MOVUPS, any alignment, hence row_any_alignment); the current matrix's row i is read just before it is stored.
 void multiply_right(const Matrix* right) {
-    const Float4Unchecked m0 = row<Float4Unchecked>(*right, 0), m1 = row<Float4Unchecked>(*right, 1),
-                          m2 = row<Float4Unchecked>(*right, 2), m3 = row<Float4Unchecked>(*right, 3);
+    const Float4Unchecked m0 = row_any_alignment<Float4Unchecked>(*right, 0),
+                          m1 = row_any_alignment<Float4Unchecked>(*right, 1),
+                          m2 = row_any_alignment<Float4Unchecked>(*right, 2),
+                          m3 = row_any_alignment<Float4Unchecked>(*right, 3);
     Matrix& m = current();
     for (int i = 0; i < 3; ++i) store_product_row(m, i, m.m[i], m0, m1, m2);
     store_product_row3(m, m.m[3], m0, m1, m2, m3);

@@ -139,6 +139,9 @@ struct Float4Scalar {
 struct Float4ScalarUnchecked {
     float v[4];
 
+    // `p` must be a multiple of 4: ARMv7 compiles these float loads and stores to VLDR and VSTR, which fault on any
+    // other address whatever SCTLR.A says (Float4Scalar's memcpy does not). Memory the original reads with MOVUPS, at
+    // any alignment, is copied out first (game/src/matrix/rows.h, row_any_alignment).
     static Float4ScalarUnchecked load(const float* p) { return Float4ScalarUnchecked{{p[0], p[1], p[2], p[3]}}; }
     // GCC's ARMv7 vectorizer merges these four stores into one NEON store of a register it builds on the stack, so
     // game/CMakeLists.txt compiles the matrix files without it there (spec M18-D8).
