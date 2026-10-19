@@ -9,8 +9,10 @@
 #include <xd3d8_back/back_messages.h>
 #include <xd3d8_back/back_recorder.h>
 #include <xd3d8_back/handshake.h>
+#include <xd3d8_back/priority_boost.h>
 #include <xplat/xplat.h>
 
+#include <atomic>
 #include <cstddef>
 
 #include "xd3d8/xd3d8.h"
@@ -32,19 +34,36 @@ public:
     const RingChannel& channel() const { return channel_; }
     BackMessages& messages() { return messages_; }
     const BackMessages& messages() const { return messages_; }
+    // Spec M18-D4.6: the recorder at 128 while the front waits on it (Recorder's waits) or it holds the FrameQueue's lock
+    // (its frame sink, below); at its base priority otherwise.
+    PriorityBoost& boost() { return boost_; }
+    const PriorityBoost& boost() const { return boost_; }
 
 private:
     static int main(void* arg);
     static void post(void* sem);
     static bool wait(void* sem, uint32_t timeout_us);
+    // PriorityBoost's setter: the thread's boosted or base placement, by xplat_thread_set_priority_of.
+    static void set_level(void* self, bool boosted);
+    // The back's frame sink in thread mode: the front's (front_sink_) with acquire and push inside the boost, so the
+    // recorder never holds the FrameQueue's lock at 191, where any common-queue thread could keep the render thread
+    // (96, pinned) waiting on it.
+    static rhi::FrameList acquire_boosted(void* self);
+    static void finished(void* self, const rhi::FrameList& frame);
+    static void push_boosted(void* self, rhi::FrameList&& frame);
 
     BackRecorder& back_;
     xplat_semaphore* front_sem_;
     xplat_semaphore* back_sem_;
     RingChannel channel_;
     BackMessages messages_;
+    PriorityBoost boost_;
+    xplat_placement placement_;
+    xplat_placement boosted_;
+    FrameSink front_sink_;
     bool may_spin_;
-    xplat_thread* thread_ = nullptr;
+    // Set once the thread exists; the boost's setter, which the thread itself may call, reads it.
+    std::atomic<xplat_thread*> thread_{nullptr};
 };
 
 }  // namespace xd3d8::detail

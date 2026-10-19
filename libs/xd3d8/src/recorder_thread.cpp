@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 namespace xd3d8::detail {
 namespace {
@@ -38,14 +39,22 @@ RecorderThread::RecorderThread(BackRecorder& back, size_t ring_bytes, const Reco
                Waker{&RecorderThread::post, &RecorderThread::wait, back_sem_},
                Handshake::Config{config.timeout_us, 50}),
       messages_(kOnceSlots, kRingSlots),
+      boost_(&RecorderThread::set_level, this),
+      placement_(config.placement),
+      boosted_(config.boosted),
+      front_sink_(back.sink()),
       may_spin_(config.may_spin) {
     // From here the back's warnings and retired shaders go through the message ring, which the front empties at each
     // Swap and each wait (spec M18-D4.1): the recorder may take neither the kernel's warned-set lock nor the log's.
     back_.set_log(messages_.log());
     back_.set_messages(&messages_);
+    back_.set_sink(FrameSink{&RecorderThread::acquire_boosted, &RecorderThread::finished, &RecorderThread::push_boosted,
+                             this});
     // The stack the same xd3d8 code runs on today on the game thread (spec M18-D4.7: host_native/vita/budget.h).
-    thread_ = xplat_thread_create_placed(&RecorderThread::main, this, 256u << 10, "d3d recorder", config.placement);
-    if (!thread_) {
+    xplat_thread* thread =
+        xplat_thread_create_placed(&RecorderThread::main, this, 256u << 10, "d3d recorder", config.placement);
+    thread_.store(thread, std::memory_order_release);
+    if (!thread) {
         std::fprintf(stderr, "xd3d8: cannot create the d3d recorder thread (%s)\n", xplat_last_error());
         std::abort();
     }
@@ -53,9 +62,36 @@ RecorderThread::RecorderThread(BackRecorder& back, size_t ring_bytes, const Reco
 
 RecorderThread::~RecorderThread() {
     channel_.stop();
-    xplat_thread_join(thread_);
+    xplat_thread_join(thread_.load(std::memory_order_acquire));
+    back_.set_sink(front_sink_);
     xplat_semaphore_destroy(front_sem_);
     xplat_semaphore_destroy(back_sem_);
+}
+
+void RecorderThread::set_level(void* self, bool boosted) {
+    auto* t = static_cast<RecorderThread*>(self);
+    xplat_thread* thread = t->thread_.load(std::memory_order_acquire);
+    if (thread) xplat_thread_set_priority_of(thread, boosted ? t->boosted_ : t->placement_);
+}
+
+rhi::FrameList RecorderThread::acquire_boosted(void* self) {
+    auto* t = static_cast<RecorderThread*>(self);
+    t->boost_.raise();
+    rhi::FrameList frame = t->front_sink_.acquire ? t->front_sink_.acquire(t->front_sink_.ctx) : rhi::FrameList{};
+    t->boost_.lower();
+    return frame;
+}
+
+void RecorderThread::finished(void* self, const rhi::FrameList& frame) {
+    auto* t = static_cast<RecorderThread*>(self);
+    if (t->front_sink_.finished) t->front_sink_.finished(t->front_sink_.ctx, frame);
+}
+
+void RecorderThread::push_boosted(void* self, rhi::FrameList&& frame) {
+    auto* t = static_cast<RecorderThread*>(self);
+    t->boost_.raise();
+    if (t->front_sink_.push) t->front_sink_.push(t->front_sink_.ctx, std::move(frame));
+    t->boost_.lower();
 }
 
 int RecorderThread::main(void* arg) {

@@ -54,18 +54,26 @@ bool Recorder::run_one() {
     return true;
 }
 
+// Spec M18-D4.6: while the front waits on the recorder, the recorder runs boosted, so no common-queue thread keeps the
+// game thread waiting behind a thread at 191.
 void Recorder::wait_for_room(size_t bytes) {
+    thread_->boost().raise();
     thread_->channel().wait_for_room(bytes);
+    thread_->boost().lower();
     deliver_messages();
 }
 
 void Recorder::wait_until_empty() {
+    thread_->boost().raise();
     thread_->channel().wait_until_empty();
+    thread_->boost().lower();
     deliver_messages();
 }
 
 void Recorder::wait_until_released(uint64_t position) {
+    thread_->boost().raise();
     thread_->channel().wait_until_released(position);
+    thread_->boost().lower();
     deliver_messages();
 }
 
@@ -120,6 +128,14 @@ Handshake::Counters Recorder::handshake_counts() const {
     return thread_ ? thread_->channel().handshake().counters() : Handshake::Counters{};
 }
 
+uint64_t Recorder::boosts() const {
+    return thread_ ? thread_->boost().boosts() : 0;
+}
+
+uint64_t Recorder::boosted_ns() const {
+    return thread_ ? thread_->boost().boosted_ns() : 0;
+}
+
 void Recorder::publish_counts() {
     const uint64_t fields[8] = {counts_.packets,   counts_.bytes,       counts_.room_waits, counts_.room_ns,
                                 counts_.oversize, counts_.oversize_ns, counts_.lag_waits,  counts_.lag_ns};
@@ -164,11 +180,12 @@ std::string format_recorder_line(const Device& d) {
     std::snprintf(line, sizeof line,
                   "d3d recorder: %s, ring %zu KiB, packets %" PRIu64 " (%.2f MiB), check points %" PRIu64
                   ", waits: room %" PRIu64 " (%.2f ms), oversize %" PRIu64 " (%.2f ms), lag %" PRIu64
-                  " (%.2f ms); boosts 0 (0.00 ms), timeout wakes %" PRIu64 ", log drops %" PRIu64
+                  " (%.2f ms); boosts %" PRIu64 " (%.2f ms), timeout wakes %" PRIu64 ", log drops %" PRIu64
                   ", back block peak 0, scratch peak %zu, vertex pool peak %zu/%zu",
                   mode_name(d.recorder.mode()), d.recorder.ring_bytes() / 1024, c.packets,
                   double(c.bytes) / (1024.0 * 1024.0), h.check_points, c.room_waits, ms(c.room_ns), c.oversize,
-                  ms(c.oversize_ns), c.lag_waits, ms(c.lag_ns), h.timeout_wakes, d.recorder.log_drops(),
+                  ms(c.oversize_ns), c.lag_waits, ms(c.lag_ns), d.recorder.boosts(), ms(d.recorder.boosted_ns()),
+                  h.timeout_wakes, d.recorder.log_drops(),
                   d.back_recorder.scratch_peak(), pool.peak[0], pool.peak[1]);
     return line;
 }

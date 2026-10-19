@@ -43,6 +43,10 @@ public:
     // `thread` mode: the back logs through its message ring (BackMessages::log) instead of the kernel (spec M18-D4.1);
     // back to the front's kernel log when the thread goes. Set while no packet runs.
     void set_log(const BackLog& log) { log_ = log; }
+    // `thread` mode: the FrameQueue's calls wrapped in the recorder's priority boost (spec M18-D4.6); the front's own
+    // sink again when the thread goes. Set while no packet runs.
+    const FrameSink& sink() const { return sink_; }
+    void set_sink(const FrameSink& sink) { sink_ = sink; }
     BackState& state() { return state_; }
     const BackState& state() const { return state_; }
 

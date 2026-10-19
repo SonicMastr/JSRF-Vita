@@ -118,6 +118,9 @@ public:
     // zeros in the other modes. Any thread.
     Handshake::Counters handshake_counts() const;
     uint64_t log_drops() const { return thread_ ? thread_->messages().drops() : 0; }
+    // `thread` mode: the recorder's priority boosts and their time (spec M18-D4.6); 0 in the other modes. Any thread.
+    uint64_t boosts() const;
+    uint64_t boosted_ns() const;
 
 private:
     const PacketRing* ring() const { return thread_ ? &thread_->channel().ring() : ring_.get(); }

@@ -450,3 +450,20 @@ TEST_CASE("M18-D4.1: an entry from another thread counts one foreign entry; the 
     D3DDevice_SetShaderConstantMode(0);
     CHECK(foreign_entries() == before + 1);
 }
+
+TEST_CASE("M18-D4.6: in thread mode the recorder is boosted around the FrameQueue's calls and the front's waits") {
+    ModeScope scope(RecorderMode::Thread, 1u << 20);
+    D3dFixture f;
+    create_jsrf_device();
+    for (int frame = 0; frame < 3; ++frame) {
+        draw_colored(5, 0xFFFFFFFF, 0);
+        D3DDevice_Swap(0);
+    }
+    stop_recorder();   // the front waits until the thread has run every packet
+    const detail::Recorder& recorder = detail::device().recorder;
+    // Each frame's acquire and push, and the front's lag waits; overlapping raises count once.
+    CHECK(recorder.boosts() > 0);
+    CHECK(recorder.handshake_counts().check_points > 0);
+    CHECK(recorder.handshake_counts().lost_wakes == 0);
+    CHECK(g_frames.size() == 3);
+}
