@@ -339,14 +339,25 @@ On the user's ruling (spec M18-D1, "T0b's outcome"). G2b is not evaluated, and T
 
 Take the devkit lock (`C:/Users/jaylo/AppData/Local/Temp/jsrf-devkit.lockdir`, `owner.txt` naming `recorder`); reboot before every run; Console Size; `--renderer gxm --gxm-strict-bank`; `--scene-windows` and `--thread-census` over the route's windows; run folders `C:/Users/jaylo/Desktop/jsrf-razor/JSRF-rec-<arm>-<date>`.
 
-- [ ] **Step 1 (σ):** five interleaved base runs of `rokkaku_stage.txt` and five of `fast_route213.txt` with `--catch-up 1`; the fast_route213 runs' `--scene-windows` also hold ten 30-frame windows from frame 1471 to 1770, for Step 4. σ of the run values in free roam (ticks 3600-4400) and gameplay (frames 1681-2941), and each window's sign rule (spec M18-D0 rule 3), go into this plan under "Sign rules" before any paired run of a mechanism.
-- [ ] **Step 2 (T2a):** five interleaved pairs, base against `t2a`, on each route: pass rule 2 in every window. Deterministic `new_game.txt` on `t2a` with the PC's hash log (pass rule 4).
-- [ ] **Step 3 (the layout):** `t3` with `--thread-layout default` against `--thread-layout m18 --game-cpu 0` and `--game-cpu 1`, five interleaved triples on `rokkaku_stage.txt`: rules 2 and 5 (the audio thresholds of spec M18-D5, the ADX maximum relative to base); the CPU with the better free-roam median becomes `--game-cpu`'s default.
-- [ ] **Step 4 (the garage window):** from Step 1's 30-frame windows, the run of windows whose draws, MiB and last file match the PC's 1531-1621 (79.9 draws, 1.08 MiB, `TE001.bin`), checked against the hybrid host's reference with the same windows; the spec's windows table takes the device's frames.
-- [ ] **Step 5 (checks):** the thread lines match spec M18-D5's table; the render thread's pad, touch and display work as the main thread's did.
+- [x] **Step 1 (σ):** five interleaved base runs of `rokkaku_stage.txt` and five of `fast_route213.txt` with `--catch-up 1`; the fast_route213 runs' `--scene-windows` also hold ten 30-frame windows from frame 1471 to 1770, for Step 4. σ of the run values in free roam (ticks 3600-4400) and gameplay (frames 1681-2941), and each window's sign rule (spec M18-D0 rule 3), go into this plan under "Sign rules" before any paired run of a mechanism.
+- [x] **Step 2 (T2a):** five interleaved pairs, base against `t2a`, on each route: pass rule 2 in every window. Deterministic `new_game.txt` on `t2a` with the PC's hash log (pass rule 4).
+- [x] **Step 3 (the layout):** `t3` with `--thread-layout default` against `--thread-layout m18 --game-cpu 0` and `--game-cpu 1`, five interleaved triples on `rokkaku_stage.txt`: rules 2 and 5 (the audio thresholds of spec M18-D5, the ADX maximum relative to base); the CPU with the better free-roam median becomes `--game-cpu`'s default.
+- [x] **Step 4 (the garage window):** from Step 1's 30-frame windows, the run of windows whose draws, MiB and last file match the PC's 1531-1621 (79.9 draws, 1.08 MiB, `TE001.bin`), checked against the hybrid host's reference with the same windows; the spec's windows table takes the device's frames.
+- [x] **Step 5 (checks):** the thread lines match spec M18-D5's table; the render thread's pad, touch and display work as the main thread's did.
 - [ ] **Step 6:** a note `docs/superpowers/notes/<date>-m18-t3-device.md` with the numbers (no game data); delete the run folders' `eboot.bin`, ELFs and probes once it is committed; reboot idle in DevKit Size; release the lock (only one whose `owner.txt` names `recorder`).
 
-**Sign rules** (filled by T3.8 Step 1): free roam σ = …, rule …; gameplay σ = …, rule ….
+**As built (2026-10-19, `notes/2026-10-19-m18-t3-device.md`):** one session with T4.6's. Steps 1 and 3 ran as written,
+in one interleaved series with `t4` standing for `t3` (T4 at its defaults is T3's inline build plus the thread code,
+which inline mode does not run): `m18` passed rules 2 and 5 against the default layout and CPU1 had the better
+free-roam median, so both became the Vita's defaults. Step 2 ran as three interleaved rounds of base, `t2a`, `t2` and
+`t4` on `fast_route213.txt` only (the bisection of inline mode's gameplay difference, note §5); pass rule 4 on the
+Vita is T4.6's deterministic run of the final build instead of `t2a`'s. Step 4 found no device frames that match the
+PC's garage signature (left open). Step 5's thread lines match the table; the render thread's live pad and touch
+input were not exercised (scripted routes only).
+
+**Sign rules** (filled by T3.8 Step 1, 2026-10-19, five base runs each; `notes/2026-10-19-m18-t3-device.md` §2): free roam
+σ = 0.056 fps (E 0.402), rule: five interleaved pairs, every pair favours; gameplay σ = 0.098 fps (E 0.485), rule: five
+interleaved pairs, every pair favours.
 
 ---
 

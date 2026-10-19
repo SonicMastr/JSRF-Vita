@@ -783,8 +783,9 @@ All three modes are legal with `--deterministic` (D9); `deferred` needs it.
 
 Defaults:
 
-- the Vita uses `thread` once T4 passes pass rule 3 in garage free roam. That needs a GPU-vertex renderer and
-  `--thread-layout m18`: at the default layout CRI's ADX server runs at 191, the recorder's priority, and the Vita does
+- the Vita uses `thread` (T4 passed pass rule 3 in garage free roam: plan Task T4.6,
+  `notes/2026-10-19-m18-t4-device.md`) when the mode is not named. That needs a GPU-vertex renderer and
+  `--thread-layout m18`, the Vita's default layout: at the default layout CRI's ADX server runs at 191, the recorder's priority, and the Vita does
   not time-slice equal priorities [facts §7], so `thread` without `--thread-layout m18` is refused on the Vita (exit
   code 2);
 - with CPU vertex programs (the default GLES2 renderer), `VertexWorkers` would compete for the game thread's core, so
@@ -998,7 +999,7 @@ shape), the copy (the eager ruling), and the oversize path (T4.6 Step 3's ring s
 
 *What did not change, on the evidence.*
 
-- The recorder's placement stays D5's row (191, every CPU, the common queue; 128 boosted). It never preempts the game
+- The recorder's placement stays D5's row (191, every CPU, the common queue; not boosted on the Vita since T4.6). It never preempts the game
   or the render thread: both are pinned in the individual queues at 96, which each CPU serves before the common queue.
   In heavy it runs about 18 of its 42 ms a frame on CPU0 while the render thread waits for a frame, time CPU0 would
   otherwise idle; the render thread's execute grew by the same 0.4-0.9 ms a frame in the windows where the recorder
@@ -1108,7 +1109,7 @@ The eager copy is not a D4a item: it moves work, so it is part of D4.
 | every other guest thread: CRI vsync, ADX server, save threads | TIME_CRITICAL 129, HIGH 140, NORMAL 160, LOW 180 (LOW was 191) | all | common |
 | xkrnl's 1 kHz tick thread | 160 | all | common |
 | SDL audio | 159 | all | common |
-| D3D recorder | 191, the lowest; 128 while the front waits on it or while it holds the FrameQueue's lock (D4.6) | all | common |
+| D3D recorder | 191, the lowest, also while the front waits on it (T4.6: a boost to 128 made the mix clock late); a desktop raises LOW to NORMAL then (D4.6) | all | common |
 
 What follows from it:
 
@@ -1173,7 +1174,7 @@ What follows from it:
 
 | Counter | Source | Threshold |
 |---|---|---|
-| Late mix ticks | The mix clock DPC's due time, against when it runs (`libs/xdsound/src/mix_engine.cpp:22`, `:98-111`) | No tick later than 10 ms on any route. |
+| Late mix ticks | The mix clock DPC's due time, against when it runs (`libs/xdsound/src/mix_engine.cpp:22`, `:98-111`) | No tick later than the larger of 10 ms and the latest tick among base's runs of the same session, on any route. T3.8's base reached 10.75 ms on fast_route213 (`notes/2026-10-19-m18-t3-device.md` §3), so the previous revision's flat 10 ms failed base itself, as the ADX maximum's did. |
 | Underruns | SDL's get-callback asks for more bytes than are queued (`additional_amount > 0`), after the first 2 s of output | 0 on every route. |
 | ADX wake-to-run latency | The kernel's timestamps at the server's `NtResumeThread` and at its return from `NtSuspendThread` (D1) | p99 within 1 ms of base, and max at most the larger of 16.68 ms (one field) and the largest max among base's runs of the same session. T0b's base runs reach 21-28 ms, against 1.2-1.6 ms with recording discarded [profile §7], so the previous revision's flat 16.68 ms failed base itself. |
 
@@ -1322,9 +1323,9 @@ counters and the audio counters.
 
 | Option | Rule | Default |
 |---|---|---|
-| `--d3d-recorder inline\|thread\|deferred` | `deferred` needs `--deterministic` (exit code 2). On the Vita, `thread` needs `--thread-layout m18` (exit code 2, D4.5). On desktops `thread` runs with the back's idle spin off. | Vita: `thread` once T4 passes, with a GPU-vertex renderer. Elsewhere: `inline`. |
+| `--d3d-recorder inline\|thread\|deferred` | `deferred` needs `--deterministic` (exit code 2). On the Vita, `thread` needs `--thread-layout m18` (exit code 2, D4.5). On desktops `thread` runs with the back's idle spin off. | Vita: `thread` with a GPU-vertex renderer (gxm, or gles2 with `--gpu-vertices`) under `--thread-layout m18` (T4.6 passed). Elsewhere: `inline`. |
 | `--frame-digest-log <file>` | `--deterministic` only, both hosts (exit code 2 otherwise, or when the file's folder does not exist): a line per finished frame, a digest of the bytes `--record-frames` writes for the frame itself, taken before the FrameQueue so a dropped frame still has its line; the identity check of D4.9 (plan T2a.0) | off |
-| `--d3d-ring <KiB>` | the packet ring's size: a power of two from 64 to 16384; used by `thread` and `deferred`; exit code 2 outside that range | Vita: 256 until T4's sweep sets it. Desktops: 16384 |
+| `--d3d-ring <KiB>` | the packet ring's size: a power of two from 64 to 16384; used by `thread` and `deferred`; exit code 2 outside that range | Vita: 512 (T4.6's sweep: `notes/2026-10-19-m18-t4-device.md`). Desktops: 16384 |
 | `--d3d-copy prefetch\|plain` | the front's copy of a packet's views in `thread` and `deferred` (D4.10): NEON with a PLD 256 bytes ahead on ARMv7, or memcpy; the same bytes either way, and memcpy for both off ARMv7; exit code 2 otherwise | `prefetch` |
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |
 | `--d3d-discard` | measurement only; refused with `--deterministic`, `--probe-frames` or `--record-frames` (exit code 2) | off |

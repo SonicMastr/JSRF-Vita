@@ -196,6 +196,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     bool have_ab_every = false;
     bool game_cpu_given = false;   // --game-cpu needs --thread-layout m18, given before or after it
     bool thread_layout_given = false;   // without it the PS Vita takes m18 (spec M18-D10)
+    bool d3d_recorder_given = false;    // without it the PS Vita may take thread (spec M18-D4.5, D10)
     // Defaults that live next to the executable.
     o.userdata = exe_dir / "userdata";
     o.log_file = exe_dir / "jsrf.log";
@@ -401,6 +402,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         if (a == "--d3d-discard") { o.d3d_discard = true; continue; }
         if (a == "--d3d-recorder") {
             const std::string value = i + 1 < argc ? argv[++i] : "";
+            d3d_recorder_given = true;
             if (value == "inline") {
                 o.d3d_recorder = D3dRecorder::Inline;
             } else if (value == "deferred") {
@@ -928,6 +930,13 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         err = "--gpu-vertices currently requires --renderer gles2";
         return std::nullopt;
     }
+    // Spec M18-D4.5, D10: the PS Vita runs the recorder thread when the mode is not named, under the m18 layout and with
+    // a renderer that runs NV2A vertex programs on the GPU (gxm, or gles2 with --gpu-vertices); plan Task T4.6's
+    // device A-B kept it in garage free roam (docs/superpowers/notes/2026-10-19-m18-t4-device.md). With CPU vertex
+    // programs VertexWorkers would compete for the game thread's core, so inline stays, as it does on a desktop.
+    if (gxm_available && !d3d_recorder_given && o.thread_layout == ThreadLayout::M18 &&
+        (o.renderer == Renderer::Gxm || (o.renderer == Renderer::Gles2 && o.gpu_vertices)))
+        o.d3d_recorder = D3dRecorder::Thread;
     if (!o.shader_identity_dir.empty() && o.renderer != Renderer::Gles2) {
         err = "--shader-identities requires --renderer gles2";
         return std::nullopt;

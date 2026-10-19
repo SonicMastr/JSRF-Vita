@@ -22,14 +22,15 @@ enum class ThreadRole { Game, Render, Dpc, Guest, Tick, Audio, Recorder };
 // takes the other. Spec M18-D5's table, row for row:
 //   M18:     game 96 at Xbox NORMAL, 80 at HIGH, 64 at TIME_CRITICAL, 120 at LOW, on CPU game_cpu; render 96 on the
 //            other of CPU0 and CPU1 (created at 160 and raised, render_start_placement); timer/DPC 112 on CPU2; other
-//            guest threads 129, 140, 160, 180 on every CPU; tick 160; SDL audio 159; recorder 191 (128 boosted).
+//            guest threads 129, 140, 160, 180 on every CPU; tick 160; SDL audio 159; recorder 191 (not boosted).
 //   Default: what each thread had before M18: the guests' four levels as xplat maps them (191, 160, 112, 64) on every
 //            CPU, the DPC thread at 112 unpinned, the render (process main) thread at 160, the tick thread at 160,
 //            SDL's audio thread left where SDL puts it (priority 0, "leave it"), the recorder at 191 (128 boosted).
 // A desktop uses only desktop_level: the Xbox levels as before M18, the recorder LOW (NORMAL boosted).
 xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu, int32_t increment);
-// The recorder while the front waits on it or it holds the FrameQueue's lock (spec M18-D4.6): 128, the common queue's
-// top.
+// The recorder while the front waits on it or it holds the FrameQueue's lock (spec M18-D4.6): under m18 (the Vita) its
+// own placement, 191, since plan Task T4.6's device runs; at the default layout 128, the common queue's top (a
+// desktop raises it from LOW to NORMAL).
 xplat_placement recorder_boosted_placement(ThreadLayout layout);
 // The render thread's placement when `main` creates it on the Vita: the render row's CPU, at 160 until it raises itself
 // (spec M18-D5, "The render thread").

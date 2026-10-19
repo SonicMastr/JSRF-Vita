@@ -24,7 +24,10 @@ void digest_finished_frame(const rhi::FrameList& frame) {
 bool set_up_measurements(const Options& o, std::string& err) {
     // Spec M18-D4.5, D10: the recorder's mode and ring, before the guest starts (CreateDevice applies them).
 #if defined(__vita__)
-    constexpr uint32_t kDefaultRingKib = 256;
+    // Plan Task T4.6 Step 3's sweep (notes/2026-10-19-m18-t4-device.md): 512 KiB matched 256's free-roam median within
+    // its spread, ran no packet over half the ring (256 ran about 3,400 a run on the front) and kept the mix clock's
+    // ticks within base's; at 1,024 every window lost about 1 fps, the game thread's own time rising 1.4 ms a frame.
+    constexpr uint32_t kDefaultRingKib = 512;
 #else
     constexpr uint32_t kDefaultRingKib = 16384;
 #endif
@@ -40,8 +43,8 @@ bool set_up_measurements(const Options& o, std::string& err) {
         log::write(log::Level::Info, "d3d recorder: deferred, ring %u KiB, copy %s: frame N's packets run during Swap "
                                      "N+1 (--d3d-recorder deferred, spec M18-D4.5)", ring_kib, copy_name);
     if (mode == xd3d8::RecorderMode::Thread) {
-        // Spec M18-D4.5, D4.6, D5: the recorder at the layout's lowest priority, 128 while boosted, spinning before it
-        // sleeps only under --thread-layout m18, where nothing else runs at its priority.
+        // Spec M18-D4.5, D4.6, D5: the recorder at the layout's lowest priority (on the Vita not boosted, plan Task T4.6),
+        // spinning before it sleeps only under --thread-layout m18, where nothing else runs at its priority.
         xd3d8::RecorderThreadConfig thread;
         thread.placement = placement_of(ThreadRole::Recorder, o.thread_layout, o.game_cpu, 0);
         thread.boosted = recorder_boosted_placement(o.thread_layout);
