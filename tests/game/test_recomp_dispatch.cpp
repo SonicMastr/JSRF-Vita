@@ -62,6 +62,7 @@ uint32_t ran_through_call_indirect(uint32_t address) {
     rc::call_indirect(c, address);
     return c.eax;
 }
+// The mark `function` (one of the three above) leaves in EAX.
 uint32_t mark_of(rc::Function function) {
     return function == &first_function ? kRanFirst : function == &second_function ? kRanSecond : kRanOverride;
 }
@@ -252,8 +253,8 @@ TEST_CASE("recomp dispatch: entries that share a home bucket, and a run of them 
         check_address(table, address - 1);
         check_address(table, address + 1);
     }
-    // Each but the first of a home's entries lies outside it, as does the entry of bucket 0, which the run from the last
-    // bucket took: only call_indirect's search finds them, after the call site's check of the home bucket.
+    // Each but the first of a home's entries lies outside it, as does the entry of bucket 0, which the run from the
+    // last bucket took: only call_indirect's search finds them, after the call site's check of the home bucket.
     size_t outside_home = 0;
     for (uint32_t address : addresses)
         if (rc::g_indirect_table[rc::indirect_home(address)].address != address) ++outside_home;
@@ -299,7 +300,8 @@ TEST_CASE("recomp dispatch: a table longer than half the indirect-call table's b
     addresses.pop_back();   // half the buckets: accepted, every entry found
     const Table half(addresses);
     half.install();
-    for (size_t i = 0; i < addresses.size(); ++i) CHECK(rc::find_function(addresses[i]) == half.entries[i].function);
+    for (size_t i = 0; i < addresses.size(); ++i)
+        CHECK(rc::find_function(addresses[i]) == half.entries[i].function);
     CHECK(ran_at_site(addresses.back()) == mark_of(half.entries.back().function));
     CHECK(ran_at_site(addresses.back() + 1) == kRanExternal);
 }
