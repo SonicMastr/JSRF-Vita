@@ -61,7 +61,8 @@ set(JSRF_PORTABLE_TESTS
   xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp
   xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp xshader/test_combiner.cpp
   xshader/test_glsl_vertex.cpp
-  rhi/test_index_bounds.cpp)
+  rhi/test_index_bounds.cpp
+  xd3d8/test_packet_ring.cpp xd3d8/test_handshake.cpp xd3d8/test_priority_boost.cpp)
 list(APPEND JSRF_PORTABLE_TESTS xshader/test_native_vertex.cpp xshader/generated_native.cpp)
 if(TARGET native_vertex_fixture_generator)
   add_test(NAME native_vertex_generation COMMAND ${CMAKE_COMMAND}
@@ -71,6 +72,13 @@ if(TARGET native_vertex_fixture_generator)
     -P "${CMAKE_CURRENT_SOURCE_DIR}/xshader/check_native_generation.cmake")
 endif()
 set(JSRF_PORTABLE_TEST_LIBRARIES xmem game recomp_fixtures xgraphics xshader)
+# The recorder's ring, handshake and boost (spec M18-D4.6): xd3d8_sync alone in the portable build
+# (cmake/portable.cmake), within xd3d8_back in the full one.
+if(TARGET xd3d8_sync)
+  list(APPEND JSRF_PORTABLE_TEST_LIBRARIES xd3d8_sync)
+else()
+  list(APPEND JSRF_PORTABLE_TEST_LIBRARIES xd3d8_back)
+endif()
 
 # Settings both test programs share.
 function(jsrf_test_program target)
@@ -264,10 +272,9 @@ target_sources(jsrf_tests PRIVATE host_common/test_measure_windows.cpp host_comm
   host_common/test_cli_m18.cpp xplat/test_thread_registry.cpp rhi/test_gxm_gpu_limit.cpp
   host_common/test_phase_timers.cpp xd3d8/test_discard.cpp xkrnl/test_latency.cpp host_common/test_audio_stats.cpp
   host_common/test_scene_signature.cpp xd3d8/test_draw_totals.cpp host_common/test_frame_digest.cpp
-  xd3d8/test_shadow_view.cpp xd3d8/test_back_state.cpp xd3d8/test_packet_ring.cpp xd3d8/test_packets.cpp
+  xd3d8/test_shadow_view.cpp xd3d8/test_back_state.cpp xd3d8/test_packets.cpp
   xd3d8/test_draw_plan.cpp xd3d8/test_back_messages.cpp xd3d8/test_recorder_modes.cpp xd3d8/test_row_classes.cpp
-  host_common/test_thread_layout.cpp xd3d8/test_handshake.cpp xd3d8/test_priority_boost.cpp
-  xd3d8/test_back_memory.cpp)
+  host_common/test_thread_layout.cpp xd3d8/test_back_memory.cpp)
 target_link_libraries(jsrf_tests PRIVATE jsrf_host_common)
 target_include_directories(jsrf_tests PRIVATE host_common)
 

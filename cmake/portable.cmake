@@ -21,6 +21,18 @@ add_subdirectory(libs/xshader)
 add_subdirectory(libs/xgraphics)
 add_subdirectory(game)
 
+# The Direct3D recorder's thread primitives (spec M18-D4.2, D4.6; plan Task T4.5): its packet ring, the handshake and
+# the priority boost, which are the C++17 standard library only, so every compiler and ISA here builds them and runs
+# their stress tests. The full build compiles the same files into xd3d8_back (libs/xd3d8/back).
+find_package(Threads REQUIRED)
+add_library(xd3d8_sync STATIC
+  libs/xd3d8/back/src/packet_ring.cpp
+  libs/xd3d8/back/src/handshake.cpp
+  libs/xd3d8/back/src/priority_boost.cpp)
+target_include_directories(xd3d8_sync PUBLIC libs/xd3d8/back/include)
+target_compile_features(xd3d8_sync PUBLIC cxx_std_17)
+target_link_libraries(xd3d8_sync PUBLIC Threads::Threads)
+
 # A cross target that cannot link or run programs compiles the tests without linking them
 # (cmake/toolchains/armv7-gcc.cmake), which still compiles every header they use (Float4's NEON backend among them).
 option(JSRF_PORTABLE_COMPILE_ONLY "Compile the portable tests without linking or running them" OFF)

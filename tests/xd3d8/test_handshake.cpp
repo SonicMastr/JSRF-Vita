@@ -203,11 +203,15 @@ TEST_CASE("M18-D4.6: PLANTED: a front that reads the back's flag as clear makes 
     p.channel.handshake().plant_front_reads_flag_clear(true);
     REQUIRE(push(p.channel.ring(), kDraw, 0, 16));
     p.channel.check_point();   // no post: the planted front thinks the back is awake
-    for (int i = 0; i < 2000 && p.checker.next == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    CHECK(p.checker.next == 1);   // the back ran it after its timeout
+    // The back's own checker is read only after finish() joins it; until then the ring's count (an atomic) says.
+    for (int i = 0; i < 2000 && p.channel.ring().consumed() == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(p.channel.ring().consumed() == 1);   // the back ran it after its timeout
     CHECK(p.channel.handshake().counters().lost_wakes >= 1);
     p.channel.handshake().plant_front_reads_flag_clear(false);
     p.finish();
+    CHECK(p.checker.next == 1);
+    CHECK(p.checker.wrong == 0);
 }
 
 TEST_CASE("M18-D4.6: a back asleep between check points sees nothing until the next check point wakes it") {
