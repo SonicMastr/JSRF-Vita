@@ -49,6 +49,7 @@ enum class PacketType : uint16_t {
     DeviceParams,
     ViewportConstants,
     Retire,
+    Freeze,
     kCount,
 };
 
@@ -107,7 +108,11 @@ struct DrawPacket {
     PrimConversion conversion = PrimConversion::Direct;
     uint32_t stride = 0;
     uint32_t vertex_count = 0;                    // hi - lo + 1
-    View vertices;                                // vertex_count * stride bytes from vertex lo
+    View vertices;                                // vertex_count * stride bytes from vertex lo (empty when resident)
+    // Spec M18-D4.11: the same vertex_count * stride bytes where they lie in guest memory, a vertex buffer the game is not
+    // writing: the back names them (rhi::resident_range) instead of copying them, and `vertices` stays empty, so staging
+    // copies nothing for them. Null: the bytes are in `vertices`.
+    const uint8_t* resident_vertices = nullptr;
     bool indexed = false;
     View indices;                                 // an indexed draw's index_count indices, as the guest gave them
     uint32_t index_count = 0;                     // indices (indexed) or vertices (not) the primitive is built from
@@ -241,6 +246,15 @@ struct RetirePacket {
     std::unique_ptr<VertexShaderState> state;
 };
 
+// Spec M18-D4.11, the freeze: the game is about to write a vertex buffer that draws earlier in this frame named in
+// place. `bytes` is the span [span, span + bytes.size) the draws named, staged before the Lock returned, so as it was;
+// the back repoints those draws to an arena copy of it (rhi::FrameList::repoint_resident).
+struct FreezePacket {
+    static constexpr PacketType kType = PacketType::Freeze;
+    const uint8_t* span = nullptr;
+    View bytes;
+};
+
 // The views of a packet, which staging copies: each body type lists its own.
 template <typename P, typename F>
 void for_each_view(P&, F&&) {}
@@ -255,6 +269,8 @@ template <typename F>
 void for_each_view(ImmediatePacket& p, F&& f) { f(p.vertices); }
 template <typename F>
 void for_each_view(VertexConstantsPacket& p, F&& f) { f(p.rows); }
+template <typename F>
+void for_each_view(FreezePacket& p, F&& f) { f(p.bytes); }
 
 // Whether a body owns something the consumer must destroy after the packet ran.
 template <typename P>

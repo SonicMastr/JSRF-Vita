@@ -135,6 +135,7 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, GuestPtr<D3DPRE
     // Spec M18-D4.5: the recorder's mode, before the first packet; spec M18-D4.1: this is the front's thread.
     d.recorder.set_mode(detail::g_recorder_mode, detail::g_recorder_ring_bytes, detail::g_recorder_thread);
     d.recorder.set_capture_copy(detail::g_capture_copy);
+    d.resident_buffers.set_enabled(detail::resident_vertices_enabled());   // spec M18-D4.11
     uintptr_t low = 0, high = 0;
     if (xplat_thread_host_stack_range(&low, &high)) {
         detail::g_front_stack_low = low;

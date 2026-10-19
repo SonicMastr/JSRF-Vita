@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "device.h"
 #include "formats.h"
 #include "guest_ptr.h"
 #include "texture_cache.h"
@@ -68,6 +69,8 @@ void destroy_resource(D3DResource* resource) {
         // Spec M8-D3: the render targets on this memory go with it (a surface level's memory is its texture's, so
         // only the owner's destroy frees it).
         forget_render_targets(resource->Data);
+        // Spec M18-D4.11: draws may name a vertex buffer's memory in place; they stop before it is freed.
+        if (Device* d = current_device()) prepare_buffer_write(*d, resource->Data, true);
         xkrnl::MmFreeContiguousMemory(resource->Data);
     }
     if (created) pool_free(resource);

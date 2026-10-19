@@ -184,6 +184,10 @@ public:
     const uint8_t* bytes(ArenaRange range) const { return range.resident ? range.resident : arena_.data() + range.offset; }
     // Whether the range lies inside this frame's arena, or inside the registered resident memory for a resident one.
     bool holds(ArenaRange range) const;
+    // Spec M18-D4.11, the freeze: every draw already recorded whose resident vertex run lies inside [span, span + size)
+    // gets an arena copy of its bytes from `copy`, which holds the span's `size` bytes as they were before the game
+    // wrote them; the draw then names the copy. Returns how many draws moved.
+    size_t repoint_resident(const uint8_t* span, size_t size, const uint8_t* copy);
     // Makes room for `arena_bytes` of arena and `draw_count` draws without recording anything, so a frame about as
     // large as the last one fills it without regrowing (xd3d8 passes the previous frame's sizes; spec M3b §4.5
     // "Cost"). A hint only: more data still fits. A recording bound to a block never reserves arena: the block is
@@ -539,6 +543,11 @@ public:
     // The consumer keeps the recording it popped last after execute() returned, because the GPU still reads its arena
     // (spec M17-D5a item 4). wait_stats counts the game's waits for it as GPU-fence waits until it is recycled.
     void note_parked();
+    // Spec M18-D4.11: waits until every frame pushed so far has been recycled: none queued, executing or parked, so the
+    // GPU has finished reading every one of them (a parked recording is recycled when its fence passes). The producer's
+    // own recording, not pushed yet, does not count. For the rare Lock of a vertex buffer that a pushed frame still
+    // names in place; it polls every 200 us rather than adding a condition to every recycle.
+    void wait_until_drained();
     // How long the queue has held at least one frame the consumer has not popped (xplat_monotonic_ns), or 0 when it
     // holds none: for the GPU-limit signal of spec M18-D1, the part of a GPU wait during which a frame was waiting.
     uint64_t queued_for_ns() const;

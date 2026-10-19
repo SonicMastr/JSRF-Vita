@@ -21,6 +21,14 @@ void digest_finished_frame(const rhi::FrameList& frame) {
 
 }  // namespace
 
+void set_up_resident_vertices(const Options& o, const xkrnl::GuestArenaRange& arena) {
+    if (!o.d3d_resident || !arena.base) return;
+    rhi::set_resident_memory(arena.base, arena.size);
+    xd3d8::set_resident_vertices(true);
+    log::write(log::Level::Info, "d3d resident: on, the guest arena's %zu MiB: draws name quiet vertex buffers in place "
+                                 "(--d3d-resident, spec M18-D4.11)", arena.size >> 20);
+}
+
 bool set_up_measurements(const Options& o, std::string& err) {
     // Spec M18-D4.5, D10: the recorder's mode and ring, before the guest starts (CreateDevice applies them).
 #if defined(__vita__)

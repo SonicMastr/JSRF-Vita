@@ -61,8 +61,10 @@ detail::VertexSource stream_zero(detail::Device& d) {
     const detail::StreamSlot& s = d.state.streams[0];
     if (!s.buffer) return {};
     void* data = detail::guest_ptr<void>(s.buffer->Data);
-    return detail::VertexSource{static_cast<const uint8_t*>(data), d.allocation_sizes.size_of(s.buffer->Data),
-                                 s.stride};
+    detail::VertexSource source{static_cast<const uint8_t*>(data), d.allocation_sizes.size_of(s.buffer->Data), s.stride};
+    // Spec M18-D4.11: only a buffer D3D created may be named in place; its memory is freed through destroy_resource.
+    if (s.buffer->Common & kCommonD3DCreated) source.buffer = s.buffer->Data;
+    return source;
 }
 
 // The D3DVSDE registers (facts §8 item 9): -1 (VERTEX) writes the position and emits a vertex (NV097_SET_VERTEX4F);

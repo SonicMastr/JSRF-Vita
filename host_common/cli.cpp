@@ -197,6 +197,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     bool game_cpu_given = false;   // --game-cpu needs --thread-layout m18, given before or after it
     bool thread_layout_given = false;   // without it the PS Vita takes m18 (spec M18-D10)
     bool d3d_recorder_given = false;    // without it the PS Vita may take thread (spec M18-D4.5, D10)
+    bool d3d_resident_given = false;    // without it gxm on the PS Vita takes on (spec M18-D4.11)
     // Defaults that live next to the executable.
     o.userdata = exe_dir / "userdata";
     o.log_file = exe_dir / "jsrf.log";
@@ -448,6 +449,16 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             }
             o.game_cpu = int(cpu);
             game_cpu_given = true;
+            continue;
+        }
+        if (a == "--d3d-resident") {
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            if (value != "on" && value != "off") {
+                err = "--d3d-resident needs on or off";
+                return std::nullopt;
+            }
+            o.d3d_resident = value == "on";
+            d3d_resident_given = true;
             continue;
         }
         if (a == "--recorder-cpu") {
@@ -956,6 +967,13 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     if (gxm_available && !d3d_recorder_given && o.thread_layout == ThreadLayout::M18 &&
         (o.renderer == Renderer::Gxm || (o.renderer == Renderer::Gles2 && o.gpu_vertices)))
         o.d3d_recorder = D3dRecorder::Thread;
+    // Spec M18-D4.11: the gxm renderer reads resident runs where they lie, and the null renderer reads them through
+    // FrameList::bytes; the GLES2 and SDL GPU backends bind offsets into one uploaded arena.
+    if (gxm_available && !d3d_resident_given && o.renderer == Renderer::Gxm) o.d3d_resident = true;
+    if (o.d3d_resident && o.renderer != Renderer::Gxm && o.renderer != Renderer::Null) {
+        err = "--d3d-resident on needs --renderer gxm or null";
+        return std::nullopt;
+    }
     // Spec M18-D5: only the recorder thread can be pinned (inline and deferred run the back on the game thread).
     if (o.recorder_cpu >= 0 && o.d3d_recorder != D3dRecorder::Thread) {
         err = "--recorder-cpu needs --d3d-recorder thread";

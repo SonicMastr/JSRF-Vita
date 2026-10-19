@@ -15,6 +15,7 @@ add_library(xd3d8 STATIC
   src/state.cpp
   src/shaders.cpp
   src/draws.cpp
+  src/resident_buffers.cpp
   src/default_state.cpp
   src/draw_state.cpp
   src/draw_snapshot.cpp

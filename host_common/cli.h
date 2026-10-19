@@ -172,6 +172,10 @@ struct Options {
     // priority; -1 (`any`, the default) for every application CPU. CPU3 is usable only where the kernel lets an
     // application use it, which set_up_measurements checks before the thread starts.
     int recorder_cpu = -1;
+    // --d3d-resident on|off (spec M18-D4.11): draws name a quiet stream-0 vertex buffer where it lies in the guest arena
+    // instead of copying it. Only with a renderer that reads resident runs (gxm, null); the parser makes it on by
+    // default with gxm on the PS Vita.
+    bool d3d_resident = false;
     // --frame-digest-log <file>: one digest line per finished frame (host_common/frame_digest.h, spec M18-D10), the
     // identity check of the Direct3D recorder. Deterministic runs only, both hosts; the file's folder must exist.
     std::filesystem::path frame_digest_log;

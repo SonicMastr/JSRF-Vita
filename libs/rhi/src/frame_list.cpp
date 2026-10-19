@@ -184,6 +184,21 @@ bool FrameList::holds(ArenaRange range) const {
     return uint64_t(range.offset) + range.size <= arena_.size();
 }
 
+size_t FrameList::repoint_resident(const uint8_t* span, size_t size, const uint8_t* copy) {
+    size_t moved = 0;
+    const uintptr_t start = reinterpret_cast<uintptr_t>(span);
+    for (DrawCall& draw : draws_) {
+        const uint8_t* resident = draw.vertices.resident;
+        if (!resident) continue;
+        // Compared as integers: the run and the span may be unrelated objects.
+        const uintptr_t at = reinterpret_cast<uintptr_t>(resident);
+        if (at < start || at - start > size || draw.vertices.size > size - (at - start)) continue;
+        draw.vertices = append(copy + (at - start), draw.vertices.size);
+        ++moved;
+    }
+    return moved;
+}
+
 ArenaRange FrameList::append(const void* bytes, size_t size) {
     if (size == 0) return ArenaRange{};
     const auto source_address = reinterpret_cast<uintptr_t>(bytes);

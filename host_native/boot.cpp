@@ -688,6 +688,10 @@ int boot(const Options& o) {
     apply_gxm_options(o, gpu_options);
     // The gxm renderer maps the uncached arenas and draws from them in place (spec M17-D5a); the others copy.
     if (arena_plan.uncached) gpu_options.frame_arenas = frame_arenas;
+    // Spec M18-D4.11: the gxm renderer maps the guest arena READ and draws resident runs where they lie.
+    if (o.d3d_resident)
+        gpu_options.resident_memory =
+            rhi::ArenaBlock{static_cast<uint8_t*>(kernel_config.arena.base), kernel_config.arena.size, 0};
     // M18-D1's GPU-limit signal: the part of the gxm renderer's GPU waits during which a frame was queued.
     gpu_options.frame_queued_for_ns = [] { return frames.queued_for_ns(); };
     gpu_options.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
@@ -731,6 +735,7 @@ int boot(const Options& o) {
     // The collector reads the NV2A programs, so recording is on from the first frame (M17-D10).
     xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices() || !o.rhi_census.empty() ||
                                     !o.gxm_identity_dir.empty());
+    set_up_resident_vertices(o, kernel_config.arena);   // spec M18-D4.11
     if (!o.gxm_identity_dir.empty()) log::write(log::Level::Info,
         "gxm identities: raw snapshots, all frames retained; collecting program keys into %s",
         o.gxm_identity_dir.string().c_str());

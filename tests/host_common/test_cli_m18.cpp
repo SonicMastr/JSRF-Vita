@@ -424,3 +424,38 @@ TEST_CASE("M18-D5: --recorder-cpu takes any or a CPU from 0 to 3, PS Vita only, 
     REQUIRE_MESSAGE(o, err);
     CHECK(o->recorder_cpu == 3);
 }
+
+TEST_CASE("M18-D4.11: --d3d-resident takes on or off; on by default with gxm on the PS Vita; gxm or null only") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_resident);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--d3d-resident", "off"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK_FALSE(o->d3d_resident);
+    // Off by default with any other renderer, and on any desktop.
+    o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "null"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK_FALSE(o->d3d_resident);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "null", "--d3d-resident", "on"}, false, err);
+    REQUIRE_MESSAGE(o, err);   // the PC's identity runs and tests use the null renderer
+    CHECK(o->d3d_resident);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "null", "--d3d-resident", "on", "--deterministic"}, false, err);
+    REQUIRE_MESSAGE(o, err);
+    for (const char* bad : {"", "yes", "1"}) {
+        INFO(bad);
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "null", "--d3d-resident", bad}, false, err));
+        CHECK(err == "--d3d-resident needs on or off");
+    }
+    // The GLES2 and SDL GPU backends bind offsets into one uploaded arena and cannot read resident runs.
+    for (const char* renderer : {"gles2", "sdlgpu"}) {
+        INFO(renderer);
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", renderer, "--d3d-resident", "on"}, false, err));
+        CHECK(err == "--d3d-resident on needs --renderer gxm or null");
+    }
+    // From the Vita's jsrf.cfg.
+    const ConfigFile cfg("--xbe d.xbe\n--renderer gxm\n--d3d-resident off\n");
+    o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK_FALSE(o->d3d_resident);
+}

@@ -719,6 +719,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     // The collector reads the NV2A programs, so recording is on from the first frame (M17-D10).
     xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices() || !o.rhi_census.empty() ||
                                     !o.gxm_identity_dir.empty());
+    set_up_resident_vertices(o, kernel_config.arena);   // spec M18-D4.11
     if (!o.gxm_identity_dir.empty()) log::write(log::Level::Info,
         "gxm identities: raw snapshots, all frames retained; collecting program keys into %s",
         o.gxm_identity_dir.string().c_str());

@@ -335,6 +335,9 @@ HRESULT XBOXAPI D3DVolumeTexture_LockBox(GuestPtr<D3DVolumeTexture> pVolumeTextu
 
 HRESULT XBOXAPI D3DVertexBuffer_Lock(GuestPtr<D3DVertexBuffer> pVB, UINT OffsetToLock, UINT, GuestSlot ppbData, DWORD) {
     detail::check_front_entry();
+    // Spec M18-D4.11: the game writes the buffer next, so the frames that name it in place first stop reading it (the
+    // XDK's Lock waits for the GPU the same way, BlockOnResource).
+    detail::prepare_buffer_write(detail::device(), pVB->Data, false);
     *ppbData = pVB->Data + OffsetToLock;   // a guest address; (Data | 0x80000000) + offset in the original
     return kS_OK;
 }

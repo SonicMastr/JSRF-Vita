@@ -2,6 +2,7 @@
 // M18's host-side instruments (spec M18-D1, D10), set up the same way by both hosts: what the render thread does for
 // them at every presented frame and at the end of the run. Each instrument logs only when its option asks for it.
 #include <rhi/rhi.h>
+#include <xkrnl/kernel.h>
 
 #include <cstdint>
 #include <memory>
@@ -14,6 +15,10 @@
 #include "thread_census.h"
 
 namespace host {
+
+// Spec M18-D4.11 (--d3d-resident): registers the guest arena as rhi's resident memory and lets xd3d8's draws name quiet
+// vertex buffers in it in place, with its log line; nothing when the option is off. Before CreateDevice.
+void set_up_resident_vertices(const Options& o, const xkrnl::GuestArenaRange& arena);
 
 // What the instruments set in the libraries before the guest starts (both boots call it after xd3d8::set_services):
 // --d3d-discard's xd3d8::set_discard_recording, with its log line, and --frame-digest-log's file and

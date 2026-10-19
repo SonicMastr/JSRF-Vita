@@ -14,6 +14,7 @@
 #include "kernel_log.h"
 #include "recorder.h"
 #include "render_targets.h"
+#include "resident_buffers.h"
 #include "state.h"
 #include "texture_cache.h"
 #include "vblank.h"
@@ -88,6 +89,7 @@ struct Device {
     FrontSnapshot snapshot;               // the previous draw's snapshot, its generation and decisions (draw_snapshot.h)
     uint64_t snapshot_sent = 0;           // the generation of the last snapshot packet the back was sent
     AllocationSizes allocation_sizes;     // the vertex buffers' sizes, by the arena's block generation (draws.cpp)
+    ResidentBuffers resident_buffers;     // which vertex buffers draws name in place (spec M18-D4.11)
     VblankSource vblank;
 };
 

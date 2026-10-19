@@ -1559,6 +1559,7 @@ counters and the audio counters.
 | `--frame-digest-log <file>` | `--deterministic` only, both hosts (exit code 2 otherwise, or when the file's folder does not exist): a line per finished frame, a digest of the bytes `--record-frames` writes for the frame itself, taken before the FrameQueue so a dropped frame still has its line; the identity check of D4.9 (plan T2a.0) | off |
 | `--d3d-ring <KiB>` | the packet ring's size: a power of two from 64 to 16384; used by `thread` and `deferred`; exit code 2 outside that range | Vita: 512 (T4.6's sweep: `notes/2026-10-19-m18-t4-device.md`). Desktops: 16384 |
 | `--d3d-copy prefetch\|plain` | the front's copy of a packet's views in `thread` and `deferred` (D4.10): NEON with a PLD 256 bytes ahead on ARMv7, or memcpy; the same bytes either way, and memcpy for both off ARMv7; exit code 2 otherwise | `prefetch` |
+| `--d3d-resident on\|off` | draws name quiet vertex buffers in place (D4.11); `on` needs `--renderer gxm` or `null`; exit code 2 otherwise | Vita with gxm: `on`. Elsewhere: `off` |
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |
 | `--d3d-discard` | measurement only; refused with `--deterministic`, `--probe-frames` or `--record-frames` (exit code 2) | off |
 | `--thread-census <windows>` | Vita only (exit code 2 on a PC build); from M17's F0 | off |

@@ -181,7 +181,7 @@ void write_viewport_constants(BackState& state, float zscale, const BackLog& log
 bool produce_program_vertices(BackState& state, const VertexShaderState& shader, const uint8_t* vertices,
                               uint32_t stride, uint32_t count, const ClipTarget& target, bool gpu,
                               rhi::FrameList& frame, rhi::DrawCall& call, const BackLog& log,
-                              const IndexedVertices* compacted) {
+                              const IndexedVertices* compacted, bool resident) {
     const ClipSpace space{target.width, target.height, target.zscale};
     if (gpu) {
         rhi::VertexLayout layout;
@@ -230,6 +230,8 @@ bool produce_program_vertices(BackState& state, const VertexShaderState& shader,
             // source vertices with a NaN, infinity or |x| > 2^24 lane keeps the strict program.
             call.vertices = frame.allocate(size_t(compacted->count()) * compacted->stride());
             compacted->gather(frame.arena_bytes(call.vertices));
+        } else if (resident) {
+            call.vertices = rhi::resident_range(vertices, uint32_t(size_t(count) * stride));   // spec M18-D4.11
         } else {
             call.vertices = frame.append(vertices,size_t(count)*stride);
         }

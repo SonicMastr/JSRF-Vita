@@ -112,3 +112,34 @@ TEST_CASE("M18-D4.11: a dropped frame's passes move their resident vertices with
     CHECK(next.arena().size() == arena_before);
     CHECK(rhi::validate(next) == "");
 }
+
+TEST_CASE("M18-D4.11: repoint_resident gives the resident runs inside a span a copy of the span's earlier bytes") {
+    // The freeze path: draws earlier in this frame named a buffer in place, and the game is about to write it. The
+    // front copied the span the draws named before the Lock returned; the back repoints those draws to that copy.
+    std::vector<uint8_t> memory(4096);
+    put_triangle(memory, 256);    // the buffer the game will write: draws at 256 and 352
+    put_triangle(memory, 352);
+    put_triangle(memory, 2048);   // another buffer
+    ResidentMemoryScope scope(memory);
+    rhi::FrameList f;
+    f.begin_frame(1);
+    f.begin_pass(rhi::Target::Backbuffer, {});
+    f.draw(resident_draw(memory, 256));
+    f.draw(resident_draw(memory, 352));
+    f.draw(resident_draw(memory, 2048));
+    // The front's copy of the span [256, 448), taken before the game writes.
+    const std::vector<uint8_t> frozen(memory.begin() + 256, memory.begin() + 448);
+    std::memset(memory.data() + 256, 0xEE, 192);   // the game's write after the Lock
+    CHECK(f.repoint_resident(memory.data() + 256, 192, frozen.data()) == 2);
+    f.end_pass();
+    f.present();
+    REQUIRE(f.draws().size() == 3);
+    for (size_t i = 0; i < 2; ++i) {
+        const rhi::ArenaRange& range = f.draws()[i].vertices;
+        CHECK(range.resident == nullptr);   // now in the arena
+        CHECK(range.size == 96);
+        CHECK(std::memcmp(f.bytes(range), frozen.data() + 96 * i, 96) == 0);   // the bytes before the write
+    }
+    CHECK(f.draws()[2].vertices.resident == memory.data() + 2048);   // outside the span: still resident
+    CHECK(rhi::validate(f) == "");
+}

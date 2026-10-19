@@ -212,6 +212,15 @@ bool plan_draw(Device& d, const DrawRequest& r) {
             return false;
         }
     }
+    // Spec M18-D4.11: a run the GPU reads as it is (a vertex program on the GPU, or fixed function; not XYZRHW or the CPU
+    // route, which the back converts) of a quiet vertex buffer is named where it lies instead of copied.
+    const bool gpu_reads_run = s.program ? p.gpu : !s.fvf.xyzrhw;
+    if (gpu_reads_run && r.source.buffer && d.resident_buffers.may_name(r.source.buffer, d.frames_presented)) {
+        d.resident_buffers.note_named(r.source.buffer, r.source.base, p.vertices.bytes, p.vertices.size,
+                                      d.frames_presented);
+        p.resident_vertices = p.vertices.bytes;
+        p.vertices = View{};
+    }
     const bool recorded = plan_binds(d, key, p.binds);
     p.pass_without_depth = pass_without_depth(d);
     send_snapshot(d, *s.snapshot);

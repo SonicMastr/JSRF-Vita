@@ -13,6 +13,9 @@ struct VertexSource {
     const uint8_t* base = nullptr;   // vertex 0 of the stream
     uint32_t readable = 0;           // bytes that may be read from base; 0 = unknown, which skips the draw (range)
     uint32_t stride = 0;
+    // Spec M18-D4.11: the guest address of the vertex buffer's memory when the stream is a vertex buffer D3D created
+    // (base is then that memory), which may be named in place; 0 otherwise (a *UP draw, a header the game built).
+    uint32_t buffer = 0;
 };
 
 struct DrawRequest {

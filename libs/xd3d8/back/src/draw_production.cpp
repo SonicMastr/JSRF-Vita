@@ -193,14 +193,17 @@ void BackRecorder::run(DrawPacket& p) {
         indices.converted = &converted_;
     }
     rhi::DrawCall call = begin_call(p.pipeline, p.pixel_key);
-    const uint8_t* first = p.vertices.bytes;
+    // Spec M18-D4.11: a resident run is read where it lies; the front sets it only for GPU-read runs (vertex programs on
+    // the GPU and fixed function), never for XYZRHW or the CPU route, which convert the vertices here.
+    const uint8_t* first = p.resident_vertices ? p.resident_vertices : p.vertices.bytes;
     uint32_t recorded_vertices = p.vertex_count;
     // M16 indexed-vertex ruling: compact only experimental owned NV2A draws. Shader execution has no per-vertex side
     // effects or vertex-id input. Converted indices already encode primitive order; retaining their occurrences also
     // preserves winding and provoking vertices. The compacted vertices are not copied here: production gathers them
     // straight into the arena.
     const IndexedVertices* compacted = nullptr;
-    if (p.program && p.program->gpu_program && p.gpu && p.stride <= 65535 && indices.size()) {
+    // A resident run is not compacted: the gather is a copy (spec M18-D4.11).
+    if (p.program && p.program->gpu_program && p.gpu && p.stride <= 65535 && indices.size() && !p.resident_vertices) {
         const uint16_t* input = indices.source ? indices.source : indices.converted->data();
         const uint16_t base = indices.source ? indices.base : 0;
         if (compact_.compact(first, p.stride, recorded_vertices, input, p.count, base)) {
@@ -216,7 +219,7 @@ void BackRecorder::run(DrawPacket& p) {
         // it decided; the viewport registers first, as today's code wrote them.
         write_viewport_constants(state_, p.target.zscale, log_);
         if (!produce_program_vertices(state_, *p.program, first, p.stride, recorded_vertices, p.target, p.gpu,
-                                      recording_, call, log_, compacted)) {
+                                      recording_, call, log_, compacted, p.resident_vertices != nullptr)) {
             note_scratch();
             return;
         }
@@ -229,7 +232,8 @@ void BackRecorder::run(DrawPacket& p) {
         use_clip_vertices(p.target, call);
     } else {
         // Fixed function (spec §4.3, M3b-D5): the raw vertex bytes, transformed on the GPU.
-        call.vertices = recording_.append(first, size_t(p.vertex_count) * p.stride);
+        const size_t bytes = size_t(p.vertex_count) * p.stride;
+        call.vertices = p.resident_vertices ? rhi::resident_range(first, uint32_t(bytes)) : recording_.append(first, bytes);
         call.layout = fvf_vertex_layout(p.fvf);
         call.layout.stride = uint16_t(p.stride);   // D3D steps by the stream's stride, even past the FVF's own size
         fixed_function_program(shadows(), state_, p.vertex_shader, call.program, call.vertex_uniforms, log_);
@@ -268,6 +272,10 @@ void BackRecorder::run(ImmediatePacket& p) {
     use_clip_vertices(p.target, call);
     submit(indices, p.prim, p.count, p.binds, p.pass_without_depth, call);
     note_scratch();
+}
+
+void BackRecorder::run(FreezePacket& p) {
+    recording_.repoint_resident(p.span, p.bytes.size, p.bytes.bytes);
 }
 
 }  // namespace xd3d8::detail

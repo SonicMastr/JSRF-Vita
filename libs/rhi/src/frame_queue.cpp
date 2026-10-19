@@ -88,6 +88,16 @@ void FrameQueue::recycle_frame(FrameList&& frame) {
     xplat_mutex_unlock(lock_);
 }
 
+void FrameQueue::wait_until_drained() {
+    for (;;) {
+        xplat_mutex_lock(lock_);
+        const bool drained = frames_.empty() && consumer_executing_ == 0 && consumer_parked_ == 0;
+        xplat_mutex_unlock(lock_);
+        if (drained) return;
+        xplat_sleep_ns(200'000);
+    }
+}
+
 void FrameQueue::note_parked() {
     xplat_mutex_lock(lock_);
     account_wait_locked();

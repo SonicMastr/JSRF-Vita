@@ -18,6 +18,7 @@ Services g_services;
 SwapBegan g_swap_began = nullptr;   // spec M18-D1's phase timers (set_swap_observers)
 SwapEnded g_swap_ended = nullptr;
 FrameFinished g_frame_finished = nullptr;   // spec M18-D10's frame digest log (set_frame_finished)
+bool g_resident_vertices = false;           // spec M18-D4.11 (set_resident_vertices)
 bool g_discard_recording = false;   // spec M18-D1's --d3d-discard (set_discard_recording)
 // Spec M18-D0's scene signature (published_draw_totals): written by Swap, read by the render thread. Each is atomic on
 // its own; a reader may see one Swap's frames with the next one's draws, which a window of hundreds of frames absorbs.
@@ -37,6 +38,7 @@ void set_services(const Services& services) {
     detail::attach_default_state_tables(services.d3d_tables);
 }
 void set_gpu_vertex_recording(bool enabled) { g_services.gpu_vertex_recording = enabled; }
+void set_resident_vertices(bool enabled) { g_resident_vertices = enabled; }
 void set_swap_observers(SwapBegan began, SwapEnded ended) {
     g_swap_began = began;
     g_swap_ended = ended;
@@ -55,6 +57,10 @@ DrawTotals published_draw_totals() {
 
 namespace detail {
 bool gpu_vertex_recording_enabled() { return g_services.gpu_vertex_recording; }
+bool resident_vertices_enabled() { return g_resident_vertices; }
+void wait_for_frames_recycled() {
+    if (g_services.frames) g_services.frames->wait_until_drained();
+}
 bool discard_recording() { return g_discard_recording; }
 
 namespace {
@@ -132,6 +138,7 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     d.recorder.send(present);
     d.recorder.after_present();
     d.recorder.publish_counts();   // spec M18-D10: what the recorder's lines read on any thread
+    d.resident_buffers.publish();
     if (g_services.frame_presented) g_services.frame_presented(d.frames_presented);   // spec M4b-D8
     // M3b-D9: every 600th presented frame, the draws since the last line, then the counters restart.
     if (d.frames_presented % detail::kDrawStatsFrames == 0) {
@@ -158,6 +165,7 @@ void stop_recorder() {
     if (detail::on_front_thread()) {
         d->recorder.drain();
         d->recorder.publish_counts();
+        d->resident_buffers.publish();
     }
     detail::log_recorder_lines(*d);
 }

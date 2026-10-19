@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 #include <rhi/rhi.h>
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <thread>
@@ -550,4 +551,30 @@ TEST_CASE("M18-D1: queued_for_ns measures how long the queue has held an unpoppe
     CHECK(q.queued_for_ns() == 0);            // the pop that empties the queue ends the stretch
     q.push(frame(4));
     CHECK(q.queued_for_ns() < 15'000'000);    // a new stretch
+}
+
+TEST_CASE("M18-D4.11: wait_until_drained returns once every pushed frame is recycled: none queued, executing or parked") {
+    rhi::FrameQueue q(2, 3);
+    // Nothing pushed: it returns at once.
+    q.wait_until_drained();
+    q.push(q.acquire_frame());
+    q.push(q.acquire_frame());
+    rhi::FrameList current = q.acquire_frame();   // the producer's own recording does not count
+    std::atomic<bool> drained{false};
+    std::thread waiter([&] {
+        q.wait_until_drained();
+        drained = true;
+    });
+    rhi::FrameList first, second;
+    REQUIRE(q.pop_wait(first, 0));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_FALSE(drained);   // one queued, one executing
+    q.note_parked();        // the first is parked for the GPU
+    REQUIRE(q.pop_wait(second, 0));
+    q.recycle_frame(std::move(second));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_FALSE(drained);   // the first is still parked
+    q.recycle_frame(std::move(first));
+    waiter.join();
+    CHECK(drained);
 }

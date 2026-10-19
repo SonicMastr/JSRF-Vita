@@ -191,6 +191,7 @@ void BackRecorder::execute(const PacketHeader& header) {
         case PacketType::Immediate: run_body<ImmediatePacket>(*this, header); return;
         case PacketType::ViewportConstants: run_body<ViewportConstantsPacket>(*this, header); return;
         case PacketType::Retire: run_body<RetirePacket>(*this, header); return;
+        case PacketType::Freeze: run_body<FreezePacket>(*this, header); return;
         default: break;
     }
     log_.warn_once("BackRecorder::execute", header.type, "a packet type the back does not run; ignored");

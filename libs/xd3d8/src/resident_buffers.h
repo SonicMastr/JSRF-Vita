@@ -1,0 +1,89 @@
+#pragma once
+// Resident vertex buffers (spec M18-D4.11): which stream-0 vertex buffers a draw may name where they lie in guest
+// memory instead of copying, and what the front must do before the game writes one that recordings name.
+//
+// A buffer is named in place while it has gone two whole frames without a Lock (the game rewrites some buffers every
+// frame; those stay copied), and only a buffer D3D created: its memory is freed only through destroy_resource, which
+// calls before_write, while a header the game built keeps memory the game frees without telling xd3d8. Before a write
+// (D3DVertexBuffer_Lock, or destroy_resource freeing the memory) of a buffer recordings name:
+//   - draws earlier in this frame named it: the front copies the span they named into a freeze packet before the Lock
+//     returns, and the back repoints those draws to the copy;
+//   - a frame before this one named it: the front drains the recorder and waits until the frame queue has recycled
+//     every pushed frame, so the GPU has finished reading it (the Xbox's own rule: a Lock waits for the GPU).
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+namespace xd3d8::detail {
+
+struct Device;
+
+// The `d3d resident:` line's counts (spec M18-D4.11), the front's thread only.
+struct ResidentCounts {
+    uint64_t runs = 0;           // draws whose vertex run was named in place
+    uint64_t bytes = 0;          // and their bytes
+    uint64_t lock_waits = 0;     // writes that waited for the frames naming the buffer to be recycled
+    uint64_t lock_wait_ns = 0;
+    uint64_t freezes = 0;        // writes that froze this frame's runs (a freeze packet)
+};
+
+class ResidentBuffers {
+public:
+    static constexpr uint64_t kNever = UINT64_MAX;
+    // How many frames a buffer must go without a Lock before draws name it in place.
+    static constexpr uint64_t kQuietFrames = 2;
+
+    void set_enabled(bool enabled) { enabled_ = enabled; }
+    bool enabled() const { return enabled_; }
+
+    // Whether a draw in front frame `frame` may name the run of the vertex buffer whose memory starts at guest `data`
+    // in place. False when disabled.
+    bool may_name(uint32_t data, uint64_t frame) const;
+    // A draw in frame `frame` named [run, run + size) of the buffer at guest `data`, whose memory starts at host `base`.
+    void note_named(uint32_t data, const uint8_t* base, const uint8_t* run, uint32_t size, uint64_t frame);
+
+    // What a write of the buffer at guest `data` in frame `frame` needs, and the buffer's record of it: the write counts
+    // as a Lock (the buffer is copied until it is quiet again), or, with `freed`, the record is dropped.
+    struct WritePlan {
+        bool freeze = false;           // draws earlier in this frame named [span, span + span_bytes)
+        const uint8_t* span = nullptr;
+        uint32_t span_bytes = 0;
+        bool wait_for_earlier = false; // an earlier frame named it
+        bool named() const { return freeze || wait_for_earlier; }
+    };
+    WritePlan before_write(uint32_t data, uint64_t frame, bool freed);
+
+    ResidentCounts counts;
+    // Copies `counts` where other threads read them (published): at every Swap. The front's thread only.
+    void publish();
+    // The counts as of the last publish. Any thread; each field is its own relaxed atomic.
+    ResidentCounts published() const;
+
+private:
+    struct Entry {
+        uint64_t last_lock = kNever;     // the frame of the last write; kNever: none seen
+        uint64_t named_frame = kNever;   // the last frame whose draws named it in place
+        bool named_earlier = false;      // a frame before named_frame did too, and nothing has waited for it since
+        const uint8_t* base = nullptr;   // the buffer's memory, host address
+        uint32_t lo = 0, hi = 0;         // named_frame's runs, as offsets from base: [lo, hi)
+    };
+    std::unordered_map<uint32_t, Entry> entries_;
+    bool enabled_ = false;
+    std::atomic<uint64_t> published_[5] = {};
+};
+
+// `d3d resident: runs <n> (<MiB> MiB), lock waits <n> (<ms> ms), freezes <n>`, from the published counts (spec
+// M18-D4.11), with the recorder's lines at every census window's edge.
+std::string format_resident_line(const Device& d);
+// The frame queue's wait until every pushed frame is recycled (rhi::FrameQueue::wait_until_drained); nothing without a
+// queue (tests). present.cpp, which holds the queue.
+void wait_for_frames_recycled();
+// Whether draws may name vertex buffers in place (xd3d8::set_resident_vertices), read when the device is made.
+bool resident_vertices_enabled();
+
+// Runs before_write's plan on the device: the freeze packet, the drain and the frame queue's wait, and tells rhi that
+// resident bytes are about to change (rhi::note_resident_write). The front's thread only.
+void prepare_buffer_write(Device& d, uint32_t data, bool freed);
+
+}  // namespace xd3d8::detail

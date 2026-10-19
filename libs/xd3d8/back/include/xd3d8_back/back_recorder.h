@@ -82,6 +82,8 @@ public:
     // A vertex shader DeleteVertexShader removed (spec M18-D4.4): every packet that named it ran before this one, so it
     // is freed now when the back runs on the front's thread, or posted back to the front to free (set_messages).
     void run(RetirePacket& p);
+    // Spec M18-D4.11: the current recording's resident runs in the frozen span move to an arena copy of its bytes.
+    void run(FreezePacket& p);
     // `thread` mode: the back's messages to the front, through which retired shaders go back (null: freed at once).
     void set_messages(BackMessages* messages) { messages_ = messages; }
 

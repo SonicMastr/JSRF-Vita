@@ -48,10 +48,12 @@ struct ClipTarget {
 //     constants and their generation, and the vertices are `count` vertices from `vertices`, `stride` bytes apart, or,
 //     with `compacted`, the compacted->count() vertices compacted->order() names, gathered straight into the arena.
 //   - otherwise the CPU route: the program runs on the worker pool over the `count` vertices into the arena.
+// With `resident` (spec M18-D4.11, the GPU route, never compacted) the draw names the vertices where they lie instead of
+// copying them.
 // False only when the pool refuses a draw the front accepted, which its checks rule out; it is said once through `log`.
 bool produce_program_vertices(BackState& state, const VertexShaderState& shader, const uint8_t* vertices,
                               uint32_t stride, uint32_t count, const ClipTarget& target, bool gpu,
                               rhi::FrameList& frame, rhi::DrawCall& call, const BackLog& log,
-                              const IndexedVertices* compacted = nullptr);
+                              const IndexedVertices* compacted = nullptr, bool resident = false);
 
 }  // namespace xd3d8::detail
