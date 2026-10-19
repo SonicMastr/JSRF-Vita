@@ -7,6 +7,8 @@
 #include <xshader/native_vertex.h>
 #include <xshader/xshader.h>
 
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -37,6 +39,20 @@ struct VertexShaderState {
     // The declaration's stream-0 registers. inputs_ok = false: draws skip with "decl".
     ShaderInputs inputs;
     bool inputs_ok = false;
+
+    // How many states have been destroyed, on any thread: spec M18-D4.9's check that a retired state outlives the
+    // packets that name it (tests/xd3d8/test_recorder_modes.cpp). One relaxed increment per DeleteVertexShader.
+    static uint64_t destroyed() { return Lifetime::count().load(std::memory_order_relaxed); }
+
+private:
+    struct Lifetime {
+        static std::atomic<uint64_t>& count() {
+            static std::atomic<uint64_t> n{0};
+            return n;
+        }
+        ~Lifetime() { count().fetch_add(1, std::memory_order_relaxed); }
+    };
+    Lifetime lifetime_;
 };
 
 }  // namespace xd3d8::detail

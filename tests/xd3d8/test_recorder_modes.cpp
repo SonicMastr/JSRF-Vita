@@ -253,6 +253,39 @@ TEST_CASE("M18-D4.3: in deferred mode frame N's packets run during Swap N+1, and
     CHECK(g_frames.size() == 2);
 }
 
+TEST_CASE("M18-D4.4: in deferred mode a deleted vertex shader's state lives until its retire packet has run") {
+    // Frame N's draw packets name the shader's state, and DeleteVertexShader in frame N retires it through the ring:
+    // the back must still find it when it runs frame N during Swap N+1, so it is freed only then (spec M18-D4.4, D4.9).
+    // If DeleteVertexShader freed it at once, the deferred back would read freed memory, which could still hold the same
+    // bytes; so this counts the states' destructions instead of comparing frames.
+    for (const RecorderMode mode : {RecorderMode::Inline, RecorderMode::Deferred}) {
+        INFO(int(mode));
+        ModeScope scope(mode, 1u << 20);
+        D3dFixture f;
+        create_jsrf_device();
+        set_gpu_vertex_recording(true);
+        const DWORD shader = create_vs144_like_shader();
+        const ShaderVertex sv[3] = {{{0, 0, 0}, {0, 0, 1}, {0, 0}}, {{1, 0, 0}, {0, 0, 1}, {1, 0}},
+                                    {{0, 1, 0}, {0, 0, 1}, {0, 1}}};
+        D3DDevice_SetVertexShader(shader);
+        D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(sv), sizeof(ShaderVertex));   // frame 1 names the state
+        D3DDevice_SetVertexShader(0x042);
+        const uint64_t destroyed = detail::VertexShaderState::destroyed();
+        D3DDevice_DeleteVertexShader(shader);
+        if (mode == RecorderMode::Inline) {
+            CHECK(detail::VertexShaderState::destroyed() == destroyed + 1);   // its packet ran inside the call
+            continue;
+        }
+        CHECK(detail::VertexShaderState::destroyed() == destroyed);
+        D3DDevice_Swap(0);   // frame 1's packets, the retire packet among them, wait in the ring
+        CHECK(detail::VertexShaderState::destroyed() == destroyed);
+        draw_colored(5, 0xFFFFFFFF, 0);
+        D3DDevice_Swap(0);   // runs frame 1: the draw, then the retire
+        CHECK(detail::VertexShaderState::destroyed() == destroyed + 1);
+        CHECK(g_frames.size() == 1);
+    }
+}
+
 TEST_CASE("M18-D4.3: stop_recorder off the front's thread only logs: it runs no packet the front still produces") {
     // Both hosts call stop_recorder on the render thread at exit, while the game thread may still be producing (and, in
     // deferred mode, consuming) packets: a second consumer of the single-consumer ring would race. The front is found
