@@ -258,6 +258,11 @@ std::string last_opened_file();
 int32_t allocate_virtual_memory(xmem::GuestAddr& base, uint32_t zero_bits, uint32_t& size, uint32_t allocation_type,
                                 uint32_t protect);
 int32_t free_virtual_memory(xmem::GuestAddr& base, uint32_t& size, uint32_t free_type);
+// The guest arena's block generation: it moves whenever a block is reserved or released (any Nt*, Mm* or pool
+// allocation that makes or frees a block), and only then, so MmQueryAllocationSize gives every address the same answer
+// while it stays the same. Host callers that ask that question often (xd3d8's draws, spec M18-D4.1) remember the answer
+// with the generation. Any thread; 0 with no current kernel.
+uint64_t arena_block_generation();
 
 // KeDelayExecutionThread for host code on a guest thread (the host's CRI glue, xd3d8's vblank wait): `interval` in
 // 100 ns, negative for relative, as the LARGE_INTEGER the export reads from guest memory. Returns its NTSTATUS.

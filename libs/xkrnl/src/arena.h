@@ -12,6 +12,7 @@
 // libs/xdsound/src/dsound.cpp:165).
 #include <xplat/xplat.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -85,6 +86,10 @@ public:
     bool protect(uintptr_t start, size_t size, int prot, int* old_prot);
 
     std::optional<ArenaBlockInfo> block_containing(const void* p) const;
+    // Counts the changes to the set of blocks (a reserve or a release): every block's base, size and kind, and so every
+    // answer of block_containing, stays as it was while this does. Any thread. Commits, decommits and protection
+    // changes do not move it.
+    uint64_t block_generation() const { return block_generation_.load(std::memory_order_acquire); }
     // NtQueryVirtualMemory's view of the page that holds `p`, which must be inside the arena: in a block, the run of
     // pages from there with the same state and protection (never past the block's end); in free space, the free run
     // up to the next block or the end of the arena.
@@ -123,6 +128,8 @@ private:
     mutable std::mutex lock_;
     std::map<uintptr_t, size_t> free_;    // start -> length; neighbours are merged
     std::map<uintptr_t, Block> blocks_;   // start -> block
+    // block_generation(): bumped under lock_ with every change to blocks_, before the lock is released.
+    std::atomic<uint64_t> block_generation_{0};
     ArenaStats stats_;
     size_t reported_steps_ = 0;
 };

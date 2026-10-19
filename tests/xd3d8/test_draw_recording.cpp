@@ -547,6 +547,32 @@ TEST_CASE("DrawVerticesUP draws the vertices the call hands over") {
     CHECK(clip_vertex(c, 3).position[0] == doctest::Approx(1.0f));
 }
 
+TEST_CASE("M18-D4.1: a vertex buffer made again at a freed one's address is bounded by its own size") {
+    // The draws remember MmQueryAllocationSize's answer for a buffer with the arena's block generation (device.h
+    // AllocationSizes): a buffer of two pages freed and one of one page made at the same Data must be read as one page.
+    D3dFixture f;
+    create_jsrf_device();
+    D3DDevice_SetVertexShader(0x042);
+    auto make_buffer = [](UINT bytes) {
+        D3DVertexBuffer* vb = nullptr;
+        REQUIRE(D3DDevice_CreateVertexBuffer(bytes, 0, 0, 0, out(vb)) == kS_OK);
+        D3DDevice_SetStreamSource(0, gp(vb), sizeof(ColorVertex));
+        D3DResource_Release(resource(vb));   // the stream's internal reference keeps it
+        return vb->Data;
+    };
+    const DWORD first = make_buffer(8192);
+    D3DDevice_DrawVertices(5, 500, 3);       // vertices 500-502: bytes 8000-8047 of 8192
+    D3DDevice_DrawVertices(5, 500, 3);       // the same buffer again: the remembered size
+    CHECK(detail::device().stats.executed == 2);
+    D3DDevice_SetStreamSource(0, nullptr, 0);   // its last reference: the two pages are freed
+    const DWORD second = make_buffer(4096);
+    REQUIRE(second == first);                // first fit: the freed pages' address
+    D3DDevice_DrawVertices(5, 500, 3);       // bytes 8000-8047 of 4096: range
+    D3DDevice_DrawVertices(5, 200, 3);       // bytes 3200-3247: in range
+    CHECK(detail::device().stats.executed == 3);
+    CHECK(detail::device().stats.skipped[size_t(detail::SkipReason::Range)] == 1);
+}
+
 TEST_CASE("Swap logs the d3d: draws line every 600th presented frame, then counts afresh") {
     g_log.clear();
     D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});

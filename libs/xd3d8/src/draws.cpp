@@ -4,6 +4,7 @@
 // 0x001991C0, Begin 0x001996A0, End 0x001996E0, SetVertexData2f 0x00199600, SetVertexData4f 0x00199640); none writes
 // a shadow or dirty bit (notes §2.2).
 #include <xkrnl/functions.h>
+#include <xkrnl/kernel.h>
 #include <xkrnl/log.h>
 
 #include <algorithm>
@@ -15,6 +16,23 @@
 #include "xd3d8/xd3d8.h"
 
 namespace xd3d8 {
+
+namespace detail {
+
+uint32_t AllocationSizes::size_of(DWORD data) {
+    // The generation first: a block made or freed after this read moves it, so the entry written below is asked again
+    // next time (spec M18-D4.1; xkrnl::arena_block_generation).
+    const uint64_t generation = xkrnl::arena_block_generation();
+    Entry& e = entries[(data >> 12) & 255];
+    if (e.generation == generation && e.data == data) return e.size;
+    e.size = xkrnl::MmQueryAllocationSize(data);
+    e.data = data;
+    e.generation = generation;
+    return e.size;
+}
+
+}  // namespace detail
+
 namespace {
 
 constexpr DWORD kMaxPrimitive = 10;   // XDK D3DPRIMITIVETYPE: 1 point list ... 10 polygon (notes §2.4, facts §9)
@@ -37,12 +55,13 @@ void count(detail::DrawKind kind, DWORD prim, DWORD vertices) {
 
 // Stream 0, the only stream the game uses (survey §2.2). Every vertex buffer is one MmAllocateContiguousMemoryEx
 // block starting at Data (resources.cpp), so MmQueryAllocationSize(Data) is how much may be read (page-rounded). For a
-// Data that is not an allocation start it is 0, and the draw is skipped (reason range) rather than read blind.
-detail::VertexSource stream_zero(const detail::Device& d) {
+// Data that is not an allocation start it is 0, and the draw is skipped (reason range) rather than read blind. The answer
+// comes from the device's remembered ones while the arena's blocks stay as they were (device.h AllocationSizes).
+detail::VertexSource stream_zero(detail::Device& d) {
     const detail::StreamSlot& s = d.state.streams[0];
     if (!s.buffer) return {};
     void* data = detail::guest_ptr<void>(s.buffer->Data);
-    return detail::VertexSource{static_cast<const uint8_t*>(data), xkrnl::MmQueryAllocationSize(s.buffer->Data),
+    return detail::VertexSource{static_cast<const uint8_t*>(data), d.allocation_sizes.size_of(s.buffer->Data),
                                  s.stride};
 }
 

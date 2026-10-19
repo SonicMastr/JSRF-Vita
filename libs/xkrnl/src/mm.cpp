@@ -353,6 +353,11 @@ ULONG XBOXAPI MmQueryAllocationSize(PVOID BaseAddress) {
     return ours ? ULONG(block->size) : 0;
 }
 
+uint64_t arena_block_generation() {
+    const detail::KernelState* k = detail::state_or_null();
+    return k ? k->arena.block_generation() : 0;
+}
+
 // The host never pages memory out and does not survive a reboot, so locking pages and keeping contiguous memory
 // across a reboot need nothing.
 void XBOXAPI MmLockUnlockBufferPages(PVOID, ULONG, BOOLEAN) {}

@@ -203,6 +203,51 @@ TEST_CASE("contiguous memory is aligned, sized in pages, identity-mapped and fre
     MmFreeContiguousMemory(q);
 }
 
+TEST_CASE("the arena's block generation moves with every block made or freed, and only then") {
+    // Spec M18-D4.1: xd3d8 remembers MmQueryAllocationSize's answers while this stays the same, so it must move with
+    // every change that could change an answer, and may stay put across commits and protection changes.
+    KernelFixture f;
+    uint64_t seen = arena_block_generation();
+    auto moved = [&seen] {
+        const uint64_t now = arena_block_generation();
+        const bool changed = now != seen;
+        seen = now;
+        return changed;
+    };
+    PVOID p = MmAllocateContiguousMemory(0x3000);
+    REQUIRE(p != 0);
+    CHECK(moved());
+    CHECK(MmQueryAllocationSize(p) == 0x3000);
+    CHECK_FALSE(moved());   // a query changes nothing
+    MmSetAddressProtect(p, 0x1000, PAGE_READONLY);
+    CHECK_FALSE(moved());   // nor does a protection change
+    MmFreeContiguousMemory(p);
+    CHECK(moved());
+    PVOID base = 0;
+    SIZE_T size = 0x10000;
+    REQUIRE(NtAllocateVirtualMemory(g(&base), 0, g(&size), MEM_RESERVE, PAGE_READWRITE) == STATUS_SUCCESS);
+    CHECK(moved());   // a reservation is a block too
+    PVOID commit = base;
+    SIZE_T commit_size = 0x1000;
+    REQUIRE(NtAllocateVirtualMemory(g(&commit), 0, g(&commit_size), MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    CHECK_FALSE(moved());   // a commit inside it is not
+    PVOID release = base;
+    SIZE_T zero = 0;
+    REQUIRE(NtFreeVirtualMemory(g(&release), g(&zero), MEM_RELEASE) == STATUS_SUCCESS);
+    CHECK(moved());
+    // A block freed and another made at the same address with another size: the generation has moved twice, so an
+    // answer remembered with the first generation is never reused.
+    PVOID a = MmAllocateContiguousMemory(0x1000);
+    REQUIRE(a != 0);
+    const uint64_t with_a = arena_block_generation();
+    MmFreeContiguousMemory(a);
+    PVOID b = MmAllocateContiguousMemory(0x5000);
+    REQUIRE(b != 0);
+    CHECK(arena_block_generation() != with_a);
+    CHECK(MmQueryAllocationSize(b) == 0x5000);
+    MmFreeContiguousMemory(b);
+}
+
 TEST_CASE("system memory and address protection") {
     KernelFixture f;
     PVOID p = MmAllocateSystemMemory(0x3000, PAGE_READWRITE);

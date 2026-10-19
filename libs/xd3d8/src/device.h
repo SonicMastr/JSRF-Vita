@@ -32,6 +32,21 @@ struct DrawCounters {
 };
 // ImmediateVertex, one vertex of Begin/End: xd3d8_back/packets.h (End's packet carries them).
 
+// MmQueryAllocationSize's answers for the vertex buffers draws read (draws.cpp stream_zero), remembered with the guest
+// arena's block generation, under which every answer stays the same (xkrnl::arena_block_generation). The query takes
+// the arena's lock and walks its block map, and every draw asked it (the front-cost audit's item 6; spec M18-D4.1).
+// 256 entries, chosen by the buffer's page number: a vertex buffer is a whole-page Mm block (resources.cpp).
+struct AllocationSizes {
+    struct Entry {
+        DWORD data = 0;
+        uint32_t size = 0;
+        uint64_t generation = ~uint64_t(0);   // none yet: the arena's generation never reaches all ones
+    };
+    Entry entries[256];
+    // MmQueryAllocationSize(data), from the entry when it holds `data` at the arena's current generation.
+    uint32_t size_of(DWORD data);
+};
+
 struct ImmediateDraw {   // Begin ... End (0x001996A0, 0x001996E0)
     bool active = false;
     DWORD primitive = 0;
@@ -72,6 +87,7 @@ struct Device {
     TextureCache texture_cache;           // rhi ids of the textures bound so far (spec M3b-D6)
     FrontSnapshot snapshot;               // the previous draw's snapshot, its generation and decisions (draw_snapshot.h)
     uint64_t snapshot_sent = 0;           // the generation of the last snapshot packet the back was sent
+    AllocationSizes allocation_sizes;     // the vertex buffers' sizes, by the arena's block generation (draws.cpp)
     VblankSource vblank;
 };
 
