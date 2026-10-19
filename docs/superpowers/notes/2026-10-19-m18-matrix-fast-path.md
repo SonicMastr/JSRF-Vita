@@ -128,3 +128,24 @@ address that is not a multiple of 4. `multiply_right`'s matrix now goes through 
 typed: `multiply_left`'s `left` coefficients (0x001BADB0 reads them with MOVSS), the point and vector transforms' `in`,
 and the math functions' vector arguments except `lerp`'s, which already copies them (the M15 device note's packed
 vector at 0x075D6C2A). A caller passing such a pointer would fault on the Vita as it would under b4a5cbab.
+
+## Verification of the branch after the review (2026-10-19, at 5cb44741's code)
+
+On the PC, from copies of a warm snapshot whose Z: cache is complete (`Media/Cache/JSRF_CACHE_COMPLETE*.CMP`
+present; spec M4b-D8's hash logs need it):
+
+- **Hash logs.** The hybrid host, `--recompiled all` with every replacement, equals b4a5cbab's on every frame line:
+  new_game (3,597 frames), fast_route213 (4,196), garage_free_roam (9,591), dogenzaka_stage (25,475), and save_game
+  (5,995) against b4a5cbab's run made beside it.
+- **A/B** of 37 rows (the rows the fast path changes, the scales, and their decompiled callers): 30,414,325
+  comparisons with no difference: every call on new_game (5,994,142), fast_route213 (9,026,338) and save_game
+  (9,916,002); 1 in 8 on garage free roam (3,920,069); 1 in 64 on the stage (1,557,774). `multiply_right` has no
+  caller through its row on any route; `look_at`, which calls it, was compared 47,955 times.
+- **Native.** `integration_native`, `integration_recomp` and `integration_diff` pass. Windows jsrf-native equals the
+  hybrid on fast_route213; the Linux jsrf-native built with the scalar `Float4` (the Vita's backend) and the PC's SSE
+  estimate profile equals it on new_game, fast_route213, garage free roam and the stage. Save route: above.
+- **Tests and builds.** Windows x86 and x64 debug, Linux GCC, Clang and scalar, and the Vita stage B SELF build with no
+  warning; every unit test passes, the x86 suite twice in a row under the load of ten game runs (2,445 of 2,445: the
+  one failure the first implementation round saw under load, never identified, did not recur). The portable check
+  passes (its armv7-qemu and AArch64 steps skip in WSL); the armv7-qemu step, run in Docker as the README describes,
+  passes 620 of 620 test cases on an emulated Cortex-A9.
