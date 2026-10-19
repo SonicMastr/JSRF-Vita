@@ -658,8 +658,13 @@ finds the front by the thread id CreateDevice recorded (`xplat_thread_current_id
 unknown front as another thread: before the split's review it trusted a missing range, so on Linux the render thread
 became a second consumer of the ring at exit.
 
-xd3d8's exact-table test (`tests/xd3d8/test_replacements.cpp`, 92 rows) gains a class for every row: front only, or
-front plus packet.
+Every one of xd3d8's 92 rows has a class (`xd3d8::replacement_class`): front only (no path through it sends a packet),
+front plus packet (some path does), or exempt from the entry check (the vblank wait and the raster status). The classes
+are checked by behaviour, not by a restated list (`tests/xd3d8/test_row_classes.cpp`): each front-only row runs in a
+world one step from a packet (a frame open, a released texture still bound, released buffers bound) and must send none,
+and each front-plus-packet row is driven through a path that sends one. The split's review found six rows classed front
+only that do send packets (CreateTexture, the two multisample modes, SetTexture, SetStreamSource, SetIndices) and one the
+other way (`D3DDevice_Release`, which only counts).
 
 **D4.2 Packets, views and the ring.**
 

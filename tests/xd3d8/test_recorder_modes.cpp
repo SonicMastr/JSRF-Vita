@@ -342,35 +342,3 @@ TEST_CASE("M18-D4.1: an entry from another thread counts one foreign entry; the 
     D3DDevice_SetShaderConstantMode(0);
     CHECK(foreign_entries() == before + 1);
 }
-
-TEST_CASE("M18-D4.1: a front-only row sends no packet and a front-and-packet row sends one") {
-    D3dFixture f;
-    create_jsrf_device();
-    const detail::Recorder::Counts& counts = detail::device().recorder.counts();
-    uint64_t packets = counts.packets.load();
-    auto sent = [&counts, &packets] {
-        const uint64_t now = counts.packets.load();
-        const bool any = now != packets;
-        packets = now;
-        return any;
-    };
-    D3DDevice_SetShaderConstantMode(0);
-    D3DDevice_SetRenderState_Simple(0x0004035C, 1);   // a simple state's (method, value)
-    D3DDevice_SetVertexShader(0x042);
-    D3DDevice_SetPixelShader(0);
-    D3DDevice_SetTexture(0, nullptr);
-    CHECK_FALSE(sent());
-    CHECK(replacement_class("D3DDevice_SetShaderConstantMode") == RowClass::FrontOnly);
-    CHECK(replacement_class("D3DDevice_SetVertexShader") == RowClass::FrontOnly);
-    D3DMATRIX world{};
-    D3DDevice_SetTransform(6, g(&world));
-    CHECK(sent());
-    D3DDevice_Clear(0, nullptr, 0x1, 0, 1.0f, 0);
-    CHECK(sent());
-    draw_colored(5, 0xFFFFFFFF, 0);
-    CHECK(sent());
-    D3DDevice_Swap(0);
-    CHECK(sent());
-    for (const char* row : {"D3DDevice_SetTransform", "D3DDevice_Clear", "D3DDevice_DrawVerticesUP", "D3DDevice_Swap"})
-        CHECK(replacement_class(row) == RowClass::FrontAndPacket);
-}

@@ -6,17 +6,23 @@
 namespace xd3d8 {
 
 RowClass replacement_class(const char* name) {
-    // Spec M18-D4.1. A row sends a packet when it changes what the back records: the frame's lifecycle (Clear, Swap,
-    // the target), a texture (created, uploaded at a draw's bind, destroyed with its memory), the transforms, lights,
-    // material, viewport and vertex constants the back keeps (BackState), a draw, or a retired vertex shader. Reset
-    // sets the target and clears; CreateDevice sends the device's parameters and the default state's transforms and
-    // viewport; a Release that frees memory destroys its textures and targets.
+    // Spec M18-D4.1. A row is front plus packet when some path through it sends a packet: it changes what the back
+    // records. That is the frame's lifecycle (Clear, Swap, the target), a texture (created, uploaded at a draw's bind,
+    // destroyed with its memory), the transforms, lights, material, viewport and vertex constants the back keeps
+    // (BackState), a draw, or a retired vertex shader. Reset sets the target and clears; CreateDevice sends the
+    // device's parameters and the default state's transforms and viewport; CreateTexture makes the rhi texture at once
+    // (spec M3b-D6), which opens the frame; the two multisample modes re-run SetRenderTarget (0x0018E8A0,
+    // 0x0018E8D0); D3DResource_Release, SetTexture, SetStreamSource and SetIndices may let go of the last reference
+    // to a resource, whose textures, and the render targets on its memory, are then destroyed. Every other row
+    // touches front state only. tests/xd3d8/test_row_classes.cpp drives every row and checks its class by what it does.
     static const char* const kPacketRows[] = {
-        "Direct3D_CreateDevice", "D3DDevice_Release", "D3DDevice_Reset", "D3DResource_Release", "D3DDevice_Clear",
-        "D3DDevice_Swap", "D3DDevice_SetRenderTarget", "D3DDevice_SetTransform", "D3DDevice_SetMaterial",
-        "D3DDevice_SetLight", "D3DDevice_LightEnable", "D3DDevice_SetViewport", "D3DDevice_DeleteVertexShader",
+        "Direct3D_CreateDevice", "D3DDevice_Reset", "D3DResource_Release", "D3DDevice_Clear", "D3DDevice_Swap",
+        "D3DDevice_SetRenderTarget", "D3DDevice_SetTransform", "D3DDevice_SetMaterial", "D3DDevice_SetLight",
+        "D3DDevice_LightEnable", "D3DDevice_SetViewport", "D3DDevice_DeleteVertexShader",
         "D3DDevice_SetVertexShaderConstant", "D3DDevice_DrawVertices", "D3DDevice_DrawIndexedVertices",
-        "D3DDevice_DrawVerticesUP", "D3DDevice_DrawIndexedVerticesUP", "D3DDevice_End",
+        "D3DDevice_DrawVerticesUP", "D3DDevice_DrawIndexedVerticesUP", "D3DDevice_End", "D3DDevice_CreateTexture",
+        "D3DDevice_SetRenderState_MultiSampleMode", "D3DDevice_SetRenderState_MultiSampleRenderTargetMode",
+        "D3DDevice_SetTexture", "D3DDevice_SetStreamSource", "D3DDevice_SetIndices",
     };
     static const char* const kExemptRows[] = {"D3DDevice_BlockUntilVerticalBlank", "d3d__FUN_0018D660"};
     for (const char* row : kPacketRows)

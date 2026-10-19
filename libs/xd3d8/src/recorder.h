@@ -83,6 +83,8 @@ public:
     };
     const Counts& counts() const { return counts_; }
     size_t ring_bytes() const { return ring_ ? ring_->capacity() : 0; }
+    // Packets sent so far (the front's thread).
+    uint64_t packets_sent() const { return counts_.packets.load(std::memory_order_relaxed); }
     // Packets the back has run from the ring, and packets staged that it has not run yet (0 in `inline` mode).
     uint64_t ring_consumed() const { return ring_ ? ring_->consumed() : 0; }
     uint64_t ring_pending() const { return ring_ ? ring_->produced() - ring_->consumed() : 0; }

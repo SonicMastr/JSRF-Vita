@@ -57,9 +57,9 @@ void set_frame_finished(FrameFinished finished);
 //   Thread:   the recorder thread (plan Task T4).
 // Set before CreateDevice, which applies it.
 enum class RecorderMode { Inline, Deferred, Thread };
-// Spec M18-D4.1: what each replacement row does, by xd3d8's exact-table test (tests/xd3d8/test_replacements.cpp).
-//   FrontOnly:      front state only; the call sends no packet.
-//   FrontAndPacket: front state, and one or more packets for the back.
+// Spec M18-D4.1: what each replacement row does, checked by driving every row (tests/xd3d8/test_row_classes.cpp).
+//   FrontOnly:      front state only; no path through the call sends a packet.
+//   FrontAndPacket: front state, and on some path one or more packets for the back.
 //   Exempt:         no entry check: BlockUntilVerticalBlank and d3d__FUN_0018D660 (the raster status) may run on any
 //                   thread; front only.
 enum class RowClass { FrontOnly, FrontAndPacket, Exempt };
