@@ -24,8 +24,10 @@ TEST_CASE("colour: pack_rgb and pack_argb put each channel times 255, rounded, i
     // 255, 0, 127.5 -> 128 (CVTSS2SI rounds a tie to even), 63.75 -> 64.
     CHECK(dr::pack_rgb(&c) == 0x00FF0080u);
     CHECK(dr::pack_argb(&c) == 0x40FF0080u);
-    // Ties to even: x * 255 lands exactly on 2.5, 3.5, 126.5 and 127.5 for these floats (the product is exact at the
-    // x87's 53 bits, then stored as a float).
+    // Ties to even after the float store: the exact products x * 255 (exact at the x87's 53 bits) are 2.50000009,
+    // 3.50000003 and 126.50000006, just above the ties, and only storing them as floats (FSTP dword) makes them 2.5, 3.5
+    // and 126.5, which CVTSS2SI then rounds to even. So these also check that the product is stored as a float before
+    // it is rounded: rounded from the double, the first and third would give 3 and 127. The alpha 0.5 is 127.5 exactly.
     const dr::ColourValue ties{from_bits(0x3C20A0A1u), from_bits(0x3C60E0E1u), from_bits(0x3EFDFDFEu), 0.5f};
     CHECK(dr::pack_rgb(&ties) == 0x0002047Eu);    // 2, 4, 126
     CHECK(dr::pack_argb(&ties) == 0x8002047Eu);   // alpha 128

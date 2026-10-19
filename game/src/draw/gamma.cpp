@@ -68,9 +68,14 @@ uint32_t build_gamma_ramp(GammaControl* self, float contrast, float brightness, 
 
     if (!(brightness == kZero)) {
         // 0x00151FBA: FLD b; FMUL 255.0; FSTP dword; truncate_float, then each entry plus that through
-        // clamp_int(ECX = entry + it, EDX = 0, stack 0xFF) (0x0014CC60): the sum clamped to 0-255.
+        // clamp_int(ECX = entry + it, EDX = 0, stack 0xFF) (0x0014CC60). clamp_int's parameters are (high = ECX,
+        // low = EDX, value = stack), so the original passes the sum as the high limit and 0xFF as the value:
+        // min(0xFF, sum), then max(that, 0), which is the sum clamped to 0-255 all the same.
         const int32_t add = math::truncate_float(float(double(brightness) * kFull));
-        for (uint32_t i = 0; i < 256; ++i) ramp[i] = uint8_t(math::clamp_int(int32_t(ramp[i]) + add, 0, 0xFF));
+        for (uint32_t i = 0; i < 256; ++i) {
+            const int32_t sum = int32_t(ramp[i]) + add;
+            ramp[i] = uint8_t(math::clamp_int(/*high, ECX*/ sum, /*low, EDX*/ 0, /*value, stack*/ 0xFF));
+        }
     }
 
     // 0x00151FF3-0x00152045: REP MOVSD of 0x40 dwords into each table the channel names, red, then green, then blue.

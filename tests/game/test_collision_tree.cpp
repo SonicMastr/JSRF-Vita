@@ -101,6 +101,14 @@ TEST_CASE("collision tree: box_of_points grows the box by min_float and max_floa
     CHECK(f.box()->min.z == -1.0f);
     c::box_of_points(f.box(), p, 3);
     check_box(*f.box(), {0.5f, -2.0f, -1.0f}, {1.0f, 5.0f, 4.0f});
+
+    // A signalling NaN in a later point reaches the smaller corner through min_float's FLD and the FSTP at 0x00017D2C,
+    // which leave it quieted (bit 22 set); the larger corner keeps the box's value. The test writes the bits itself.
+    const uint32_t snan_points[6] = {0x3F800000u, 0x40000000u, 0x40400000u, 0x7F800001u, 0x40A00000u, 0xBF800000u};
+    f.write(BoxFixture::kPoints, snan_points, sizeof snan_points);
+    c::box_of_points(f.box(), f.points(), 2);
+    CHECK(f.dword(BoxFixture::kBox) == 0x7FC00001u);          // min.x
+    CHECK(f.dword(BoxFixture::kBox + 0x0C) == 0x3F800000u);   // max.x: 1
 }
 
 TEST_CASE("collision tree: box_of_points of 33 points") {
@@ -267,9 +275,12 @@ TEST_CASE("collision tree: move_tree walks children before the next sibling and 
 
 TEST_CASE("collision tree: move_tree of a null node does nothing; move_tree_at walks the tree's root") {
     TreeFixture f;
+    // A current matrix that is not all zeros, so a push would show in the next slot (the fixture's memory is zeroed).
+    f.current() = {{{2, 0, 0, 0}, {0, 3, 0, 0}, {0, 0, 4, 0}, {10, 20, 30, 1}}};
     const uint32_t cell_before = f.at<uint32_t>(MatrixFixture::kCell);
     c::move_tree(nullptr);
-    CHECK(f.dword(cell_before + 64) == 0u);   // no push
+    CHECK(f.at<uint32_t>(MatrixFixture::kCell) == cell_before);   // no unbalanced push
+    CHECK(f.dword(cell_before + 64) == 0u);                        // and no push at all: the next slot is untouched
     f.make_set(0, 0, {{1.0f, 2.0f, 3.0f}});
     f.make_node(0, {10.0f, 20.0f, 30.0f}, 1.0f, 0);
     f.current() = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
